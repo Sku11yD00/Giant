@@ -12463,6 +12463,41 @@ data are shown as they are (`item_note`), never parsed. Every panel's tab (or ti
 and what it is for (`PanelSpec::about`), so a panel added later explains
 itself; the View and Window menus explain each choice.
 
+## The editor's bars (editor redesign, piece 2)
+
+The menu bar carries the menus, a Find anything box in its middle (a
+click runs `show_find_anything`, as Ctrl+P does) and, at its right, the
+open world's folder name with an amber dot while it has changes not
+saved. The toolbar under it has three groups: on the left how the
+viewport's mouse works (Pick, Move, Turn and Size, keys Q, W, E and R;
+World or Local axes; Snap and its step) and Add; in the middle Play,
+Simulate, Pause (F7) and Step (F8); on the right Undo, Redo, Mute, Save
+and the layout. Buttons are icons with a tooltip card each; the middle
+group stays centred, and as the window narrows no group is drawn over
+another (`ui/bars.h` `place_bar_groups`, tested), so a button added to a
+group moves the rest instead of hiding them.
+
+The tool is view state in `EditorState::tool`, set only by
+`set_viewport_tool` (the toolbar and the keys both run it); Pick shows no
+handles. Pause is `EditorState::pause`, set by `pause_game` (refused
+unless playing or simulating, forgotten once both stop): while paused the
+game's seconds are 0 (scripts too, and in play the mouse is the
+editor's, so settings can be changed), and each step lets one frame of
+1/60 s through (`GamePause::take`, steps capped at 600); paused in play,
+the player takes no keys or mouse. F7 and F8 are read from the window's
+keys in main, as in play the panels get none; a world that binds either
+in play (`bind_key`) keeps it, and a cutscene export's frames drop the
+pause.
+
+While playing or simulating the viewport's edge is lit (amber in play,
+the accent simulating) with a banner at its top saying which and how to
+stop or pause, over the scene and under the panels, so play is never
+mistaken for editing. The status bar shows what is picked, how many
+things, saved or not, and at its right the panels' time on the main
+thread, the GPU's frame, video memory used of the budget, the frame
+averaged and frames a second (`frame_numbers_text`; refreshed twice a
+second so it can be read; what the device does not know is left out).
+
 ## Asset thumbnails (editor UI plan, piece 4)
 
 Tiles show a 128-texel picture of the asset where its kind has a maker

@@ -28,6 +28,8 @@
 #include "../hair_state.h"
 #include "giant/world/weather.h"
 
+#include "bars.h"
+#include "icons.h"
 #include "look.h"
 
 #include <imgui.h>
@@ -223,6 +225,7 @@ void EditorPanels::draw(const FrameInfo& frame) {
         view_min = central->Pos;
         view_max = ImVec2(central->Pos.x + central->Size.x, central->Pos.y + central->Size.y);
         m_viewport.draw(view_min.x, view_min.y, view_max.x, view_max.y);
+        draw_play_ring(view_min.x, view_min.y, view_max.x, view_max.y);
     }
     {
         const ImVec2 all = ImGui::GetIO().DisplaySize;
@@ -676,34 +679,208 @@ void EditorPanels::draw_menu_bar() {
         ImGui::MenuItem("UI demo (for developers)", nullptr, &m_show_demo);
         ImGui::EndMenu();
     }
+    // The world at the right: its folder's name, and a dot while it has changes not saved; the find box
+    // in the room between (centred while it fits).
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const bool world_open = m_state.world != nullptr && m_state.world->is_open();
+    const std::string name = world_open ? m_state.world->folder().filename().string() : std::string("Unsaved scene");
+    const bool dirty = world_open && unsaved();
+    const float dot = ImGui::GetFontSize() * 0.7f;
+    const float name_w = ImGui::CalcTextSize(name.c_str()).x + (dirty ? dot + style.ItemInnerSpacing.x : 0.0f);
+    // (The menu bar's right margin: as BeginMenuBar keeps it.)
+    const float name_x = ImGui::GetWindowWidth() - name_w - std::max(style.WindowPadding.x, style.ItemSpacing.x);
+    draw_find_box(name_x - style.ItemSpacing.x * 2.0f);
+    ImGui::SameLine(std::max(ImGui::GetCursorPosX(), name_x));
+    ImGui::BeginGroup();
+    ImGui::TextColored(look().text2, "%s", name.c_str());
+    if (dirty) {
+        ImGui::SameLine(0.0f, style.ItemInnerSpacing.x);
+        const ImVec2 at = ImGui::GetCursorScreenPos();
+        ImGui::Dummy(ImVec2(dot, ImGui::GetTextLineHeight()));
+        ImGui::GetWindowDrawList()->AddCircleFilled(ImVec2(at.x + dot * 0.5f, at.y + ImGui::GetFrameHeight() * 0.5f), dot * 0.3f,
+                                                    ImGui::ColorConvertFloat4ToU32(to_imvec(k_warn)));
+    }
+    ImGui::EndGroup();
+    if (!world_open) {
+        item_help("Unsaved scene", "Not a world yet. Save makes it one, in a folder of its own.", "Ctrl+S");
+    } else if (dirty) {
+        item_help(name, "Has changes not saved yet. Save keeps them.", "Ctrl+S");
+    } else {
+        item_help(name, "The world open now. Everything is saved.");
+    }
     ImGui::EndMainMenuBar();
+}
+
+// The menu bar's middle: a box that looks like a search field and opens find anything (show_find_anything).
+// Between the menus and `room_end` (a window x): narrower as the window narrows, then the icon alone.
+void EditorPanels::draw_find_box(float room_end) {
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float font = ImGui::GetFontSize();
+    const float start = ImGui::GetCursorPosX() + style.ItemSpacing.x * 2.0f;
+    const float room = room_end - start;
+    const float frame = ImGui::GetFrameHeight();
+    if (room < frame) return; // (no room at all: Ctrl+P and the Window menu still find)
+    const float wanted = std::clamp(ImGui::GetWindowWidth() * 0.3f, font * 12.0f, font * 26.0f);
+    const float width = std::max(frame, std::min(wanted, room));
+    const bool icon_only = width < font * 8.0f;
+    const float box_w = icon_only ? frame : width;
+    // The menu bar's row is a frame high (BeginMenuBar), the box a little less, in its middle.
+    const float inset = std::max(1.0f, std::round(style.FramePadding.y * 0.3f));
+    const float height = frame - inset * 2.0f;
+    ImGui::SameLine(std::max(start, (ImGui::GetWindowWidth() - box_w) * 0.5f));
+    if (ImGui::GetCursorPosX() + box_w > room_end) ImGui::SameLine(start);
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float top = at.y + inset; // (the button the row's height, the box drawn inside it: the row's line stays the bar's)
+    const bool pressed = ImGui::InvisibleButton("##find_anything", ImVec2(box_w, frame));
+    const bool hovered = ImGui::IsItemHovered();
+    const bool held = ImGui::IsItemActive();
+    if (hovered) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const Look& l = look();
+    const ImVec4 fill = held ? ImGui::GetStyleColorVec4(ImGuiCol_FrameBgActive) : hovered ? l.raised : l.field;
+    draw->AddRectFilled(ImVec2(at.x, top), ImVec2(at.x + box_w, top + height), ImGui::ColorConvertFloat4ToU32(fill), style.FrameRounding);
+    draw->AddRect(ImVec2(at.x, top), ImVec2(at.x + box_w, top + height), ImGui::ColorConvertFloat4ToU32(l.line), style.FrameRounding);
+    const float pad = style.FramePadding.x;
+    const float text_y = top + (height - ImGui::GetTextLineHeight()) * 0.5f;
+    const ImU32 hint = ImGui::ColorConvertFloat4ToU32(l.text3);
+    if (icon_only) {
+        const float icon_w = ImGui::CalcTextSize(icons::search).x;
+        draw->AddText(ImVec2(at.x + (box_w - icon_w) * 0.5f, text_y), hint, icons::search);
+    } else {
+        const std::string label = std::string(icons::search) + "  Find anything";
+        draw->PushClipRect(ImVec2(at.x, top), ImVec2(at.x + box_w - pad * 0.5f, top + height), true);
+        draw->AddText(ImVec2(at.x + pad, text_y), hint, label.c_str());
+        draw->PopClipRect();
+        const char* keys = "Ctrl P";
+        const float keys_w = ImGui::CalcTextSize(keys).x;
+        if (keys_w + ImGui::CalcTextSize(label.c_str()).x + pad * 4.0f < box_w) {
+            draw->AddText(ImVec2(at.x + box_w - pad - keys_w, text_y), hint, keys);
+        }
+    }
+    item_help("Find anything", "Things in the scene, assets, panels, layouts, what Add makes and every command, as you type.", "Ctrl+P");
+    if (pressed) run("show_find_anything");
+}
+
+// While playing or simulating, the viewport's edge is lit (amber in play, the accent simulating) with a
+// banner at its top saying so and how to stop: never mistaken for editing (changes in play are lost).
+void EditorPanels::draw_play_ring(float min_x, float min_y, float max_x, float max_y) {
+    const bool playing = m_state.play != nullptr && m_state.play->playing();
+    const bool simulating = m_state.physics != nullptr && m_state.physics->simulating();
+    if ((!playing && !simulating) || max_x <= min_x || max_y <= min_y) return;
+    ImDrawList* draw = ImGui::GetBackgroundDrawList(); // over the scene, under the panels
+    const ImVec4 colour = playing ? to_imvec(k_warn) : look().accent_fill;
+    const ImU32 ring = ImGui::ColorConvertFloat4ToU32(colour);
+    const float thick = std::max(2.0f, std::round(ImGui::GetFontSize() * 0.13f)); // 2 points at 100%
+    draw->AddRect(ImVec2(min_x + thick * 0.5f, min_y + thick * 0.5f), ImVec2(max_x - thick * 0.5f, max_y - thick * 0.5f), ring, 0.0f, 0,
+                  thick);
+    const bool paused = m_state.pause.on;
+    std::string text = playing ? "Playing" : "Simulating";
+    if (paused) text += ", paused   F7 resumes, F8 steps";
+    else text += playing ? "   Esc stops, F7 pauses" : "   F7 pauses";
+    ImFont* bold = look().bold_font;
+    const float size = ImGui::GetFontSize();
+    const ImVec2 t = bold != nullptr ? bold->CalcTextSizeA(size, FLT_MAX, 0.0f, text.c_str()) : ImGui::CalcTextSize(text.c_str());
+    const float pad_x = size * 0.8f, pad_y = size * 0.3f;
+    const float x = (min_x + max_x - t.x) * 0.5f;
+    const float y = min_y + thick + size * 0.4f;
+    if (x - pad_x < min_x || x + t.x + pad_x > max_x) return; // (too narrow a viewport: the edge alone)
+    draw->AddRectFilled(ImVec2(x - pad_x, y - pad_y), ImVec2(x + t.x + pad_x, y + t.y + pad_y), ring, (t.y + pad_y * 2.0f) * 0.5f);
+    const ImU32 ink = ImGui::ColorConvertFloat4ToU32(playing ? to_imvec(text_on(k_warn)) : look().on_accent);
+    draw->AddText(bold, size, ImVec2(x, y), ink, text.c_str());
+}
+
+bool EditorPanels::unsaved() {
+    if (m_state.world == nullptr || !m_state.world->is_open()) return false;
+    // Changes made since the world was opened or last saved (not the world's own diff of every
+    // cell, which costs too much to make each frame; an edit undone again still counts).
+    const WorldStreaming& w = *m_state.world;
+    if (w.session() != m_world_session || w.saves() != m_world_saves) {
+        m_world_session = w.session();
+        m_world_saves = w.saves();
+        m_changes_at_save = m_commands.changes();
+    }
+    return m_commands.changes() != m_changes_at_save;
 }
 
 namespace {
 
-// A toolbar button: highlighted while `on`.
-bool tool_button(const char* label, bool on, const char* tip, const ImVec4* tint = nullptr) {
-    int pushed = 0;
+// A bar button with an icon (and a label, or none: square): lit in the accent while `on`; its tooltip card
+// says what it does. `id` keeps it apart from another with the same icon.
+bool bar_button(const char* icon, const char* label, const char* id, bool on, std::string_view title, std::string_view about,
+                std::string_view keys = {}, const Rgb* fill = nullptr, float width = 0.0f) {
+    const Look& l = look();
+    int colours = 0;
     if (on) {
-        ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
-        ++pushed;
-    } else if (tint != nullptr) {
-        ImGui::PushStyleColor(ImGuiCol_Button, *tint);
-        ++pushed;
+        ImGui::PushStyleColor(ImGuiCol_Button, l.accent_fill);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, l.accent_fill);
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, l.accent_fill);
+        ImGui::PushStyleColor(ImGuiCol_Text, l.on_accent);
+        colours = 4;
+    } else if (fill != nullptr) {
+        // Its own colour throughout (lighter hovered, darker held), with text readable on it.
+        ImGui::PushStyleColor(ImGuiCol_Button, to_imvec(*fill));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, to_imvec(mix(*fill, Rgb{255, 255, 255}, 0.15f)));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, to_imvec(mix(*fill, Rgb{0, 0, 0}, 0.15f)));
+        ImGui::PushStyleColor(ImGuiCol_Text, to_imvec(text_on(*fill)));
+        colours = 4;
+    } else {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.0f, 0.0f, 0.0f)); // flat until hovered
+        colours = 1;
     }
-    const bool pressed = ImGui::Button(label);
-    ImGui::PopStyleColor(pushed);
-    if (tip != nullptr) item_help(tip);
+    std::string text = icon;
+    if (label != nullptr && label[0] != '\0') (text += "  ") += label;
+    (text += "##") += id;
+    const float side = ImGui::GetFrameHeight();
+    const bool icon_only = label == nullptr || label[0] == '\0';
+    const bool pressed = ImGui::Button(text.c_str(), ImVec2(icon_only ? side : width, icon_only ? side : 0.0f));
+    ImGui::PopStyleColor(colours);
+    item_help(title, about, keys);
     return pressed;
 }
 
-void toolbar_gap() {
-    ImGui::SameLine(0.0f, ImGui::GetStyle().ItemSpacing.x * 3.0f);
+// How wide bar_button draws.
+float bar_button_width(const char* icon, const char* label) {
+    if (label == nullptr || label[0] == '\0') return ImGui::GetFrameHeight();
+    const std::string text = std::string(icon) + "  " + label;
+    return ImGui::CalcTextSize(text.c_str()).x + ImGui::GetStyle().FramePadding.x * 2.0f;
 }
+
+// Between buttons of one group.
+float bar_tight() { return ImGui::GetStyle().ItemSpacing.x * 0.35f; }
+
+// A thin upright line between groups, and how wide it is with the room on each side.
+float bar_divider_width() { return ImGui::GetStyle().ItemSpacing.x * 4.0f + 1.0f; }
+void bar_divider() {
+    const ImGuiStyle& style = ImGui::GetStyle();
+    ImGui::SameLine(0.0f, style.ItemSpacing.x * 2.0f);
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const float h = ImGui::GetFrameHeight();
+    ImGui::GetWindowDrawList()->AddLine(ImVec2(at.x, at.y + h * 0.2f), ImVec2(at.x, at.y + h * 0.8f),
+                                        ImGui::ColorConvertFloat4ToU32(look().line), 1.0f);
+    ImGui::Dummy(ImVec2(1.0f, h));
+    ImGui::SameLine(0.0f, style.ItemSpacing.x * 2.0f);
+}
+
+struct ToolChoice {
+    ViewportTool::Kind kind;
+    const char* icon;
+    const char* name;
+    const char* about;
+    const char* key;
+};
+constexpr std::array<ToolChoice, 4> k_tools = {{
+    {ViewportTool::Kind::pick, icons::mouse_pointer_2, "Pick", "Click a thing in the viewport to pick it. No handles.", "Q"},
+    {ViewportTool::Kind::move, icons::move, "Move", "Arrows on what is picked: drag one to move it along it.", "W"},
+    {ViewportTool::Kind::turn, icons::rotate_cw, "Turn", "Rings on what is picked: drag one to turn it.", "E"},
+    {ViewportTool::Kind::size, icons::scale_3d, "Size", "Boxes on what is picked: drag one to make it bigger or smaller.", "R"},
+}};
 
 } // namespace
 
-// The strip under the menus: what is used most, one click away.
+// The strip under the menus, in three groups: on the left how the viewport's mouse works (the tool, its
+// axes and steps) and Add; in the middle Play, Simulate, Pause and Step; on the right undo, redo, sound,
+// save and the layout. The middle stays centred and the groups never overlap as the window narrows
+// (place_bar_groups).
 void EditorPanels::draw_toolbar() {
     const ImGuiStyle& style = ImGui::GetStyle();
     const float height = ImGui::GetFrameHeight() + style.WindowPadding.y * 1.2f;
@@ -712,52 +889,141 @@ void EditorPanels::draw_toolbar() {
                                                    ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings);
     ImGui::PopStyleVar();
     if (shown) {
-        ImGui::BeginDisabled(!m_commands.can_undo());
-        if (tool_button("Undo", false, "Undo (Ctrl+Z)")) run("undo");
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        ImGui::BeginDisabled(!m_commands.can_redo());
-        if (tool_button("Redo", false, "Redo (Ctrl+Y)")) run("redo");
-        ImGui::EndDisabled();
-        toolbar_gap();
-        const bool world_open = m_state.world != nullptr && m_state.world->is_open();
-        if (tool_button("Save", false, world_open ? "Save the world (Ctrl+S)" : "Save the scene as a new world (Ctrl+S)")) save();
-        toolbar_gap();
-        if (tool_button("+ Add", false, "Put something in front of the camera")) ImGui::OpenPopup("add");
+        const float tight = bar_tight();
+        // The tool, its axes and its steps (set_viewport_tool).
+        const ViewportTool& tool = m_state.tool;
+        for (const ToolChoice& t : k_tools) {
+            if (t.kind != ViewportTool::Kind::pick) ImGui::SameLine(0.0f, tight);
+            if (bar_button(t.icon, nullptr, t.name, tool.kind == t.kind, t.name, t.about, t.key)) {
+                run("set_viewport_tool", {{"tool", tool_name(t.kind)}});
+            }
+        }
+        bar_divider();
+        {
+            const bool sizing = tool.kind == ViewportTool::Kind::size;
+            ImGui::BeginDisabled(sizing || tool.kind == ViewportTool::Kind::pick);
+            const bool local = tool.local || sizing; // (size handles: always the thing's own)
+            if (bar_button(local ? icons::box : icons::globe, local ? "Local" : "World", "axes", false, local ? "Local axes" : "World axes",
+                           sizing ? "Size handles always follow the thing's own axes."
+                                  : "Click to switch: handles along the world's axes, or the thing's own (Local).")) {
+                run("set_viewport_tool", {{"local", !tool.local}});
+            }
+            ImGui::EndDisabled();
+        }
+        ImGui::SameLine(0.0f, tight);
+        if (bar_button(icons::magnet, nullptr, "snap", tool.snap, "Snap",
+                       "Drag in even steps (the step is beside it). Holding Ctrl while dragging does the opposite: free when snapping, in steps when not.")) {
+            run("set_viewport_tool", {{"snap", !tool.snap}});
+        }
+        ImGui::SameLine(0.0f, tight);
+        {
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 4.0f);
+            float step = tool.kind == ViewportTool::Kind::turn ? tool.snap_turn : tool.kind == ViewportTool::Kind::size ? tool.snap_size : tool.snap_move;
+            const char* field = tool.kind == ViewportTool::Kind::turn ? "snap_turn" : tool.kind == ViewportTool::Kind::size ? "snap_size" : "snap_move";
+            bool changed = false;
+            if (tool.kind == ViewportTool::Kind::turn) {
+                changed = ImGui::DragFloat("##step", &step, 0.5f, 1.0f, 90.0f, "%.0f deg", ImGuiSliderFlags_AlwaysClamp);
+            } else if (tool.kind == ViewportTool::Kind::size) {
+                changed = ImGui::DragFloat("##step", &step, 0.01f, 0.01f, 10.0f, "x%.2f", ImGuiSliderFlags_AlwaysClamp);
+            } else {
+                changed = ImGui::DragFloat("##step", &step, 0.05f, 0.01f, 100.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
+            }
+            if (changed) run("set_viewport_tool", {{field, step}});
+            item_help("Snap step", "How far each step goes while snapping: metres moving, degrees turning, a part of the size sizing. "
+                                   "Drag sideways or double-click to type.");
+        }
+        bar_divider();
+        if (bar_button(icons::plus, "Add", "add", false, "Add", "Put something in front of the camera: shapes, lights, people, kits or a model file."))
+            ImGui::OpenPopup("add");
         draw_add_menu();
-        toolbar_gap();
-        const ImVec4 go(0.16f, 0.42f, 0.22f, 1.0f);
+        const float left_end = ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x;
+
+        // The middle group: Play, Simulate, Pause, Step.
+        const bool playing = m_state.play != nullptr && m_state.play->playing();
+        const bool simulating = m_state.physics != nullptr && m_state.physics->simulating();
+        const char* play_label = playing ? "Stop" : "Play";
+        const char* sim_label = simulating ? "Stop" : "Simulate";
+        // (Play and Stop one width, so the group stays put as it changes.)
+        const float play_w = std::max(bar_button_width(icons::play, "Play"), bar_button_width(icons::square, "Stop"));
+        const float sim_w = std::max(bar_button_width(icons::atom, "Simulate"), bar_button_width(icons::square, "Stop"));
+        float middle = 0.0f;
+        if (m_state.play != nullptr) middle += play_w + tight;
+        if (m_state.physics != nullptr) middle += sim_w + tight;
+        middle += ImGui::GetFrameHeight() * 2.0f + tight;
+        // The right group: undo, redo, sound, save, then the layout.
+        EditorLayout& layout = m_state.layout;
+        const float combo = ImGui::CalcTextSize("World building").x + ImGui::GetFrameHeight() + style.FramePadding.x * 2.0f;
+        // (Undo, Redo | Mute, Save | the layout: what is drawn below, in order.)
+        const float right = ImGui::GetFrameHeight() * 4.0f + tight * 2.0f + bar_divider_width() * 2.0f + combo;
+        const BarPlaces places = place_bar_groups(ImGui::GetWindowWidth() * 0.5f, ImGui::GetWindowContentRegionMax().x, left_end, middle,
+                                                  right, style.ItemSpacing.x * 3.0f);
+
+        ImGui::SameLine(places.middle);
+        bool first = true;
+        const auto next = [&] {
+            if (!first) ImGui::SameLine(0.0f, tight);
+            first = false;
+        };
         if (m_state.play != nullptr) {
-            const bool playing = m_state.play->playing();
-            if (tool_button(playing ? "Stop" : "Play", playing, playing ? "Stop playing (Esc)" : "Walk the scene as the player",
-                            playing ? nullptr : &go)) {
+            next();
+            if (bar_button(playing ? icons::square : icons::play, play_label, "play", playing, playing ? "Stop playing" : "Play",
+                           playing ? "Back to editing: the player is taken away, the camera put back." :
+                                     "Walk the scene as the player, from where the camera is. Changes made in play are not kept.",
+                           playing ? "Esc" : "", playing ? nullptr : &k_ok, play_w)) {
                 run("play", {{"on", !playing}});
             }
-            ImGui::SameLine();
         }
         if (m_state.physics != nullptr) {
-            const bool on = m_state.physics->simulating();
-            if (tool_button(on ? "Stop simulating" : "Simulate", on, "Things fall and move; stopping puts them back")) {
-                run("simulate", {{"on", !on}});
+            next();
+            if (bar_button(simulating ? icons::square : icons::atom, sim_label, "simulate", simulating, simulating ? "Stop simulating" : "Simulate",
+                           simulating ? "Things go back to where they were." : "Things fall and move, without a player. Stopping puts them back.",
+                           {}, nullptr, sim_w)) {
+                run("simulate", {{"on", !simulating}});
             }
         }
-        toolbar_gap();
+        {
+            const bool running = playing || simulating;
+            ImGui::BeginDisabled(!running);
+            next();
+            if (bar_button(icons::pause, nullptr, "pause", m_state.pause.on, m_state.pause.on ? "Resume" : "Pause",
+                           running ? (m_state.pause.on ? "Let play and simulating go on." : "Hold play and simulating still: nothing moves, and the mouse is yours.")
+                                   : "Pauses play or simulating: start one first.",
+                           "F7")) {
+                run("pause_game", {{"on", !m_state.pause.on}});
+            }
+            next();
+            if (bar_button(icons::step_forward, nullptr, "step", false, "Step", running ? "Move on one frame (1/60 s), then hold still again." : "Steps play or simulating: start one first.", "F8")) {
+                run("pause_game", {{"step", 1}});
+            }
+            ImGui::EndDisabled();
+        }
+
+        ImGui::SameLine(places.right);
+        ImGui::BeginDisabled(!m_commands.can_undo());
+        if (bar_button(icons::undo_2, nullptr, "undo", false, "Undo", "Take back the last change.", "Ctrl+Z")) run("undo");
+        ImGui::EndDisabled();
+        ImGui::SameLine(0.0f, tight);
+        ImGui::BeginDisabled(!m_commands.can_redo());
+        if (bar_button(icons::redo_2, nullptr, "redo", false, "Redo", "Do again what Undo took back.", "Ctrl+Y")) run("redo");
+        ImGui::EndDisabled();
+        bar_divider();
         {
             // Lit while every sound is muted, so a muted editor is seen at a glance.
-            const bool muted = m_state.layout.muted();
-            if (tool_button(muted ? "Muted" : "Sound", muted,
-                            muted ? "Every sound muted: click to hear them again (Ctrl+M)" : "Mute every sound (Ctrl+M)")) {
+            const bool muted = layout.muted();
+            if (bar_button(muted ? icons::volume_x : icons::volume_2, nullptr, "mute", muted, muted ? "Muted" : "Mute",
+                           muted ? "Every sound is muted. Click to hear them again." : "Mute every sound in the editor.", "Ctrl+M")) {
                 run("mute_sounds", {{"on", !muted}});
             }
         }
-        // The layout, at the right.
-        EditorLayout& layout = m_state.layout;
-        const float combo = ImGui::CalcTextSize("World building").x + ImGui::GetFrameHeight() + style.FramePadding.x * 2.0f;
-        const float label = ImGui::CalcTextSize("Layout").x + style.ItemInnerSpacing.x;
-        ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetContentRegionMax().x - combo - label));
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextDisabled("Layout");
-        ImGui::SameLine(0.0f, style.ItemInnerSpacing.x);
+        ImGui::SameLine(0.0f, tight);
+        {
+            const bool world_open = m_state.world != nullptr && m_state.world->is_open();
+            if (bar_button(icons::save, nullptr, "save", false, "Save",
+                           world_open ? "Save the world." : "Save the scene as a new world, in a folder of its own.", "Ctrl+S")) {
+                save();
+            }
+        }
+        bar_divider();
         ImGui::SetNextItemWidth(combo);
         if (ImGui::BeginCombo("##layout", layout.preset().c_str())) {
             for (const LayoutPreset& preset : layout.presets()) {
@@ -768,6 +1034,7 @@ void EditorPanels::draw_toolbar() {
             }
             ImGui::EndCombo();
         }
+        item_help("Layout", "Which panels show and where, made for a kind of work. Window > Layout puts panels back.");
         draw_save_as();
     }
     ImGui::End();
@@ -829,7 +1096,8 @@ void EditorPanels::draw_save_as() {
     }
 }
 
-// The strip at the bottom: what is picked, how big the scene is, whether the world is saved, the frame time.
+// The strip at the bottom: what is picked, how big the scene is, whether the world is saved; at the right
+// the frame's numbers (the panels' time, the GPU's, video memory, the frame), made again twice a second.
 void EditorPanels::draw_status_bar() {
     const float height = ImGui::GetFrameHeight();
     if (ImGui::BeginViewportSideBar("##status", ImGui::GetMainViewport(), ImGuiDir_Down, height,
@@ -845,24 +1113,34 @@ void EditorPanels::draw_status_bar() {
             ImGui::TextDisabled("%zu things", m_state.scene.entities().size());
             if (m_state.world != nullptr && m_state.world->is_open()) {
                 ImGui::Separator();
-                // Changes made since the world was opened or last saved (not the world's own diff of every
-                // cell, which costs too much to make each frame; an edit undone again still counts).
-                const WorldStreaming& w = *m_state.world;
-                if (w.session() != m_world_session || w.saves() != m_world_saves) {
-                    m_world_session = w.session();
-                    m_world_saves = w.saves();
-                    m_changes_at_save = m_commands.changes();
-                }
-                if (m_commands.changes() != m_changes_at_save) {
-                    ImGui::TextColored(level_color(LogLevel::warning), "Unsaved changes (Ctrl+S)");
+                if (unsaved()) {
+                    ImGui::TextColored(to_imvec(k_warn), "Unsaved changes");
+                    item_help("Unsaved changes", "The world has changes not saved yet.", "Ctrl+S");
                 } else {
                     ImGui::TextDisabled("Saved");
                 }
             }
-            char ms[32];
-            std::snprintf(ms, sizeof ms, "%.2f ms", static_cast<double>(m_frame.frame_ms));
-            ImGui::SameLine(std::max(ImGui::GetCursorPosX(), ImGui::GetContentRegionMax().x - ImGui::CalcTextSize(ms).x));
-            ImGui::TextDisabled("%s", ms);
+            const double now = ImGui::GetTime();
+            if (m_frame_numbers_at < 0.0 || now - m_frame_numbers_at >= 0.5) {
+                m_frame_numbers_at = now;
+                FrameNumbers n;
+                n.frame_ms = m_state.frame_times.size() > 0 ? m_state.frame_times.average() : m_frame.frame_ms;
+                n.ui_ms = m_frame.ui_ms;
+                if (m_state.device != nullptr) {
+                    n.gpu_ms = m_state.device->gpu_frame_ms();
+                    const rhi::VideoMemory video = m_state.device->video_memory();
+                    n.vram_used = video.used;
+                    n.vram_budget = video.budget;
+                }
+                m_frame_numbers = frame_numbers_text(n);
+            }
+            const char* numbers = m_frame_numbers.c_str();
+            ImGui::SameLine(std::max(ImGui::GetCursorPosX() + ImGui::GetStyle().ItemSpacing.x * 2.0f,
+                                     ImGui::GetContentRegionMax().x - ImGui::CalcTextSize(numbers).x));
+            ImGui::TextDisabled("%s", numbers);
+            item_help("This frame", "UI: the panels' time on the main thread. GPU: the graphics card's frame. VRAM: video memory "
+                                    "used of what the card offers. Then the whole frame, averaged, and frames a second. "
+                                    "Window > Profiler shows more.");
             ImGui::EndMenuBar();
         }
     }

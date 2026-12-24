@@ -941,7 +941,7 @@ int run(const Options& options) {
     state.game_ui = &game_ui;
     editor::GameMenus menus(state); // the pause, saves and settings menus, on the game UI
     // (Made once: asked before each bound key's command, see key_binds.handle_input below.)
-    const std::function<bool()> keys_may_run = [&play, &menus, &photo] { return play.playing() && !menus.paused() && !photo.on(); };
+    const std::function<bool()> keys_may_run = [&play, &menus, &photo, &state] { return play.playing() && !menus.paused() && !photo.on() && !state.pause.holds(); };
     state.menus = &menus;
     if (!options.game.empty()) {
         menus.set_settings(kept);
@@ -1731,9 +1731,26 @@ int run(const Options& options) {
             frame_release_ms = 0.0f;
         }
         cpu_mark = cpu_now;
+        frame_info.ui_ms = phase_ms[static_cast<usize>(editor::FramePhase::ui)]; // (the last frame's: the status bar's)
         phase_ms = {};
 
-        scripts.update(menus.paused() || photo.on() ? 0.0f : delta); // (a menu over play, photo mode: scripts stand still too)
+        // The toolbar's Pause and Step (pause_game; F7, F8 here, as in play the keys are the player's):
+        // forgotten once neither plays nor simulates, and while an export takes its frames (its time is its own).
+        if ((!play.playing() && !physics.simulating()) || cutscene_export.taking_frames()) state.pause = {};
+        if (!state.game_mode && (play.playing() || physics.simulating()) && !cutscene_export.taking_frames() && !ui->wants_keyboard()) {
+            for (const platform::InputEvent& e : input) {
+                if (e.type != platform::InputEvent::Type::key || !e.down || e.repeat) continue;
+                // (A key the world binds in play is the world's: the toolbar's buttons still pause.)
+                if (play.playing() && key_binds.keys.bind_of(e.key, state.scene.key_binds) != nullptr) continue;
+                if (e.key == platform::Key::f7) {
+                    (void)commands.execute("pause_game", {{"on", !state.pause.on}}, {});
+                } else if (e.key == platform::Key::f8) {
+                    (void)commands.execute("pause_game", {{"step", 1}}, {});
+                }
+            }
+        }
+        const float script_delta = !state.pause.on ? delta : state.pause.holds() ? 0.0f : editor::GamePause::k_step_seconds;
+        scripts.update(menus.paused() || photo.on() ? 0.0f : script_delta); // (a menu over play, photo mode: scripts stand still too)
         chat.update(); // (a command Claude asked for, if one waits)
         state.chat_stamp = chat.stamp();
         state.chat_busy = chat.busy();
@@ -1748,7 +1765,9 @@ int run(const Options& options) {
             was_playing = play.playing();
             viewport_camera.reset(); // keys held when play started or stopped never arrive
         }
-        if (const bool captured = play.playing() && !(menus.paused() && !state.game_mode); captured != ui_captured) {
+        // (Paused from the toolbar or F7: the mouse is the editor's too.)
+        if (const bool captured = play.playing() && !(menus.paused() && !state.game_mode) && !(state.pause.on && !photo.on());
+            captured != ui_captured) {
             ui_captured = captured;
             ui->set_captured(captured);
         }
@@ -1813,6 +1832,7 @@ int run(const Options& options) {
             menus.update(photo_took ? no_input : (panels_free ? menu_input : *play_input), pixels_per_point) || photo_took;
         // While a menu is open over play, or photo mode is on, the game stands still.
         float game_delta = photo.on() ? 0.0f : static_cast<float>(menus.game_seconds(delta));
+        if (!menus.paused() && !photo.on()) game_delta = state.pause.take(game_delta); // paused from the toolbar: still, or a step's 1/60 s
         if (photo_took) play.release_keys(); // (nothing the player held moves them when it ends)
         if (!play.playing()) key_binds.drop_waiting();
         if (play.playing() && export_step) {
@@ -1821,7 +1841,8 @@ int run(const Options& options) {
         } else if (play.playing()) {
             // The player's keys and mouse, not the editor camera's. A cutscene that locks the player
             // while it drives the view holds them still (nothing held moves them); Esc still reaches play.
-            if (!menu_took && cutscenes.locks_player()) {
+            // Paused from the toolbar (F7) likewise: the pointer free over the panels turns no one.
+            if (!menu_took && (cutscenes.locks_player() || state.pause.on)) {
                 play.release_keys();
                 std::vector<platform::InputEvent> escapes; // (made only when Esc is pressed)
                 for (const platform::InputEvent& e : *play_input) {
@@ -1944,7 +1965,7 @@ int run(const Options& options) {
         }
         // The player's wanted motion (or play stopped: Esc, a new scene).
         const bool playing = play.before_step(state.scene, state.camera, state.scene_generation, game_delta);
-        window->set_relative_mouse(playing && !menus.paused()); // mouse look (a menu: the pointer is free)
+        window->set_relative_mouse(playing && !menus.paused() && !(state.pause.on && !photo.on())); // mouse look (a menu, paused: the pointer is free)
         weather.update(saves.weather() != nullptr ? *saves.weather() : state.scene.weather, game_delta, state.camera.position,
                        state.scene_generation); // after the panels' changes (a loaded game's shown over the scene's)
         // Play moves the time on, and simulating when asked to (`simulate` with `clock`).
