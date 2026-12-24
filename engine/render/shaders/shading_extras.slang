@@ -501,7 +501,7 @@ float3 lamps_on_ball(Extras e, Frame f, float2 position, float3 p, float view_z,
         const LocalLight lamp = load_light(b, e.local.lights + index * k_light_bytes);
         const float3 to_light = lamp.position - p;
         const float d2 = dot(to_light, to_light);
-        if (d2 >= lamp.range * lamp.range || d2 < 1e-8) {
+        if (d2 >= lamp.range * lamp.range || d2 < 1e-8 || !light_boxed_in(lamp, to_light)) {
             continue;
         }
         const float3 l = to_light * rsqrt(d2);

@@ -5322,6 +5322,333 @@ GIANT_TEST("render: local lights in view are counted, lit views only, and can be
     device->destroy(target);
 }
 
+GIANT_TEST("render: lamps hidden behind walls: none on a device that draws nothing (null device)") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    rhi::TextureDesc target_desc;
+    target_desc.width = 64;
+    target_desc.height = 32;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    std::vector<Instance> instances(1);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[0].position = {0.0, 0.0, -3.0};
+    instances[0].scale = {20.0f, 6.0f, 0.3f};
+    std::vector<LocalLight> lights(2);
+    lights[0].position = {0.0, 1.0, -2.0};
+    lights[1].position = {0.0, 1.0, -20.0};
+    FrameInput frame;
+    frame.instances = instances;
+    frame.lights = lights;
+    for (int i = 0; i < 8; ++i) {
+        rhi::CommandList* cmd = device->begin_frame(nullptr);
+        GIANT_CHECK(cmd != nullptr);
+        if (cmd == nullptr) break;
+        renderer->render(*cmd, target, frame);
+        device->end_frame();
+        // (The null device's depth reads as the sky: nothing is ever hidden behind it.)
+        GIANT_CHECK(renderer->last_stats().lights == 2 && renderer->last_stats().lights_hidden == 0);
+    }
+    device->destroy(target);
+}
+
+GIANT_TEST("render: d3d12 a lamp behind a wall is left out, the picture the same; out from behind it, back at once") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 128, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // A floor, a wall 6 m ahead across the whole view, a lamp before it and three in the room behind.
+    std::vector<Instance> instances(2);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = DVec3{700.0, 0.0, -20.0};
+    instances[0].scale = {80.0f, 1.0f, 80.0f};
+    instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[1].position = DVec3{700.0, 4.0, -6.0};
+    instances[1].scale = {60.0f, 8.0f, 0.4f};
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.8f, 0.8f, 0.8f};
+    materials[0].roughness = 0.9f;
+    std::vector<LocalLight> lights(4);
+    lights[0].position = {700.0, 1.0, -3.0};
+    lights[0].range = 2.5f;
+    for (u32 i = 1; i < 4; ++i) {
+        lights[i].position = {698.0 + 2.0 * i - 2.0, 1.5, -12.0};
+        lights[i].range = 3.0f;
+        lights[i].shadow_id = 40 + i;
+    }
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.gi = false;
+    frame.settings.physical_sky = false;
+    frame.settings.reflections = false;
+    frame.settings.screen_space_reflections = false;
+    frame.settings.antialiasing = false;
+    frame.view.position = {700.0, 1.6, 0.0};
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lights = lights;
+    frame.lighting.background = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sun_direction = {0.0f, 1.0f, 0.0f};
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sky_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.ground_light = {0.0f, 0.0f, 0.0f};
+    const auto draw = [&](int frames) {
+        for (int i = 0; i < frames; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const std::vector<u8> hiding = draw(12);
+    const RenderStats hid = renderer->last_stats();
+    std::printf("    behind the wall: lights %u, hidden %u\n", hid.lights, hid.lights_hidden);
+    GIANT_CHECK(hid.lights == 1 && hid.lights_hidden == 3);
+    frame.settings.light_occlusion = false;
+    const std::vector<u8> every = draw(12);
+    GIANT_CHECK(renderer->last_stats().lights == 4 && renderer->last_stats().lights_hidden == 0);
+    // The same picture: the hidden lamps lit nothing that shows.
+    int worst = 0;
+    for (usize i = 0; i < hiding.size() && i < every.size(); ++i) worst = std::max(worst, std::abs(int(hiding[i]) - int(every[i])));
+    std::printf("    picture with and without hiding: at most %d apart\n", worst);
+    GIANT_CHECK(hiding.size() == every.size() && worst <= 1);
+    // Occlusion culling off: nothing is hidden.
+    frame.settings.light_occlusion = true;
+    frame.settings.occlusion_culling = false;
+    draw(6);
+    GIANT_CHECK(renderer->last_stats().lights == 4 && renderer->last_stats().lights_hidden == 0);
+    frame.settings.occlusion_culling = true;
+    draw(12);
+    GIANT_CHECK(renderer->last_stats().lights_hidden == 3);
+    // The camera through the wall's plane in one frame (a teleport): never hidden from a copy
+    // drawn on the other side; seen in the first frame.
+    frame.view.position = {700.0, 1.6, -10.0};
+    draw(1);
+    GIANT_CHECK(renderer->last_stats().lights_hidden == 0 && renderer->last_stats().lights >= 3);
+    // The window changes size: copies of the old size are never read.
+    target_desc.width = 96;
+    const rhi::TextureHandle smaller = device->create_texture(target_desc);
+    frame.view.position = {700.0, 1.6, 0.0};
+    for (int i = 0; i < 12; ++i) {
+        rhi::CommandList* cmd = device->begin_frame(nullptr);
+        if (cmd == nullptr) break;
+        renderer->render(*cmd, (i & 1) != 0 ? smaller : target, frame);
+        device->end_frame();
+    }
+    device->wait_idle();
+    GIANT_CHECK(renderer->last_stats().lights + renderer->last_stats().lights_hidden == 4);
+    device->destroy(smaller);
+    device->destroy(target);
+}
+
+GIANT_TEST("render: d3d12 a lamp in a closed room whose reach comes through the wall is hidden once its shadow is read") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    rhi::TextureDesc target_desc;
+    target_desc.width = 128;
+    target_desc.height = 64;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // A floor; a room 12 m wide, 4 m tall and 12 m deep behind a wall 6 m ahead (its front wall
+    // across the whole view), closed all round; a lamp in it whose 10 m reach comes through the
+    // front wall to 2 m from the camera (its sphere is never hidden).
+    std::vector<Instance> instances;
+    const auto add = [&](BuiltinMesh m, const DVec3& p, const Vec3& scale) {
+        Instance i;
+        i.mesh = renderer->builtin(m);
+        i.position = p;
+        i.scale = scale;
+        instances.push_back(i);
+    };
+    add(BuiltinMesh::plane, {500.0, 0.0, -20.0}, {80.0f, 1.0f, 80.0f});
+    add(BuiltinMesh::cube, {500.0, 4.0, -6.0}, {60.0f, 8.0f, 0.4f});   // front wall
+    add(BuiltinMesh::cube, {500.0, 2.0, -18.2}, {12.4f, 4.0f, 0.4f});  // back
+    add(BuiltinMesh::cube, {493.8, 2.0, -12.0}, {0.4f, 4.0f, 12.4f});  // sides
+    add(BuiltinMesh::cube, {506.2, 2.0, -12.0}, {0.4f, 4.0f, 12.4f});
+    add(BuiltinMesh::cube, {500.0, 4.2, -12.0}, {12.8f, 0.4f, 12.8f}); // ceiling
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.8f, 0.8f, 0.8f};
+    materials[0].roughness = 0.9f;
+    std::vector<LocalLight> lights(1);
+    lights[0].position = {500.0, 2.0, -12.0};
+    lights[0].range = 10.0f;
+    lights[0].shadow_id = 77;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.gi = false;
+    frame.settings.physical_sky = false;
+    frame.settings.reflections = false;
+    frame.settings.screen_space_reflections = false;
+    frame.settings.antialiasing = false;
+    frame.view.position = {500.0, 1.6, 0.0};
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lights = lights;
+    frame.lighting.background = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sun_direction = {0.0f, 1.0f, 0.0f};
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sky_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.ground_light = {0.0f, 0.0f, 0.0f};
+    const auto draw = [&](int frames) {
+        for (int i = 0; i < frames; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const std::vector<u8> hiding = draw(24);
+    const RenderStats hid = renderer->last_stats();
+    std::printf("    in its room: lights %u, hidden %u\n", hid.lights, hid.lights_hidden);
+    GIANT_CHECK(hid.lights == 0 && hid.lights_hidden == 1);
+    // The same picture with it shaded: its light never came through the wall.
+    frame.settings.light_occlusion = false;
+    const std::vector<u8> every = draw(24);
+    GIANT_CHECK(renderer->last_stats().lights == 1);
+    int worst = 0;
+    for (usize i = 0; i < hiding.size() && i < every.size(); ++i) worst = std::max(worst, std::abs(int(hiding[i]) - int(every[i])));
+    std::printf("    picture with and without: at most %d apart\n", worst);
+    GIANT_CHECK(hiding.size() == every.size() && worst <= 1);
+    // The front wall taken away: shaded again within a few frames (its box grows by all the
+    // wall may have shadowed; the depth the CPU tests against is two frames old).
+    frame.settings.light_occlusion = true;
+    draw(24);
+    GIANT_CHECK(renderer->last_stats().lights_hidden == 1);
+    instances[1].position = DVec3{500.0, 4.0, 30.0};
+    frame.instances = instances;
+    const std::vector<u8> opened = draw(6);
+    GIANT_CHECK(renderer->last_stats().lights == 1);
+    // ...lighting the floor before the room as it does with lit boxes off (shading clips it to
+    // its box: the box grew with the wall's going).
+    frame.settings.light_occlusion = false;
+    const std::vector<u8> plain = draw(6);
+    worst = 0;
+    for (usize i = 0; i < opened.size() && i < plain.size(); ++i) worst = std::max(worst, std::abs(int(opened[i]) - int(plain[i])));
+    std::printf("    opened, with and without lit boxes: at most %d apart\n", worst);
+    GIANT_CHECK(opened.size() == plain.size() && worst <= 1);
+    device->destroy(target);
+}
+
+GIANT_TEST("render: d3d12 a long thin thing wholly behind a wall is culled by its box, though its sphere reaches past the wall") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    rhi::TextureDesc target_desc;
+    target_desc.width = 128;
+    target_desc.height = 64;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // A floor, a wall 6 m ahead across the whole view; behind it a plank 40 m long and 5 cm
+    // thin (its sphere, 35 m round, reaches back past the camera: never hidden by a sphere),
+    // and a small cube (hidden by its sphere as by its box).
+    std::vector<Instance> instances(4);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = DVec3{-300.0, 0.0, -20.0};
+    instances[0].scale = {80.0f, 1.0f, 80.0f};
+    instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[1].position = DVec3{-300.0, 4.0, -6.0};
+    instances[1].scale = {60.0f, 8.0f, 0.4f};
+    instances[2].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[2].position = DVec3{-300.0, 2.0, -7.5};
+    instances[2].scale = {40.0f, 0.05f, 0.3f};
+    instances[3].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[3].position = DVec3{-300.0, 2.0, -7.0};
+    instances[3].scale = {0.5f, 0.5f, 0.5f};
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.8f, 0.8f, 0.8f};
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.gi = false;
+    frame.view.position = {-300.0, 1.6, 0.0};
+    frame.instances = instances;
+    frame.materials = materials;
+    const auto draw = [&]() {
+        frame.instances = instances;
+        for (int i = 0; i < 12; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return renderer->last_stats();
+    };
+    RenderStats s = draw();
+    std::printf("    behind the wall: instances %u, occluded %u\n", s.instances, s.occluded_instances);
+    GIANT_CHECK(s.from_gpu && s.instances == 2); // the floor and the wall
+    // Before the wall: drawn.
+    instances[2].position = DVec3{-300.0, 2.0, -5.0};
+    GIANT_CHECK(draw().instances == 3);
+    // Turned a quarter round y (40 m deep), its near end before the wall: drawn.
+    instances[2].rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, 1.5707964f);
+    instances[2].position = DVec3{-300.0, 2.0, -24.0};
+    GIANT_CHECK(draw().instances == 3);
+    // Turned and wholly behind: culled.
+    instances[2].position = DVec3{-300.0, 2.0, -28.0};
+    GIANT_CHECK(draw().instances == 2);
+    // Looking down on a floor slab: a slab hanging under it is culled (its sphere, 10 m round,
+    // reaches up past the camera), as is the ground far under it; one lying on it is drawn.
+    instances[0].position = DVec3{-300.0, -100.0, -2.0};
+    instances[1].position = DVec3{-300.0, 0.0, -2.0};
+    instances[1].scale = {60.0f, 0.3f, 60.0f};
+    instances[2].rotation = Quat{};
+    instances[2].scale = {12.0f, 0.1f, 12.0f};
+    instances[2].position = DVec3{-300.0, -0.5, -2.0};
+    instances[3].position = DVec3{-300.0, -3.0, -2.0};
+    frame.view.position = {-300.0, 1.6, -2.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -1.5707964f);
+    s = draw();
+    std::printf("    under the floor: instances %u\n", s.instances);
+    GIANT_CHECK(s.instances == 1);
+    instances[2].position = DVec3{-300.0, 0.2, -2.0};
+    GIANT_CHECK(draw().instances == 2);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 a lamp lights the floor round it, fading to nothing at its range; a spot only its cone") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;

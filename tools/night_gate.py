@@ -57,7 +57,9 @@ LAMP_BUDGET_MS = 2.0         # the lamps' GPU time (shadows, shading, the voxel 
 MIN_IN_VIEW = 1000           # lamps in view at once, some time in the flight
 SHADOWED = 64                # lamps shaded with shadows at once, in the town, at least (the renderer's most is 128)
 LAMPS_OFF = {"local_lights": False}
-LAMPS_ON = {"local_lights": True, "local_shadows": True}
+# (Lamps behind the town's houses are not left out: the gate measures the cost of a thousand lamps in
+# view, as the street would be with nothing in front.)
+LAMPS_ON = {"local_lights": True, "local_shadows": True, "light_occlusion": False}
 
 
 def lantern_lamp(i):

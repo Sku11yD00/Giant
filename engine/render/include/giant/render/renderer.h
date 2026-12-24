@@ -74,8 +74,10 @@ class VoxelLightBudget; // src/voxel_light.h
 struct ShadowWindows;
 struct DecalBins;       // src/decals.h
 struct LightBins;       // src/lights.h
+struct DepthSnapshot;   // src/light_occlusion.h
 struct MirrorView;      // src/mirror.h
 class LocalShadows;     // src/local_shadows.h
+struct LampBoundsReading; // src/local_shadows.h
 class VoxelLamps;       // src/voxel_lamps.h
 class WaterSim;         // src/water_sim.h
 class VoxelBodies;      // src/voxel_bodies.h
@@ -1304,6 +1306,10 @@ struct RenderSettings {
     bool gi_characters = true;
     // Local lights (FrameInput::lights; lit views).
     bool local_lights = true;
+    // Lights whose whole reach a finished frame's depth hid (behind walls, floors, hills) are
+    // left out: not shaded, no shadow tiles (src/light_occlusion.h; with GPU and occlusion
+    // culling). Off: every light in the view is.
+    bool light_occlusion = true;
     // Glass (Material::glass; the lit view): seen through. Off: drawn solid.
     bool glass = true;
     // Water (FrameInput::water_vertices; lit views).
@@ -2152,6 +2158,14 @@ struct RenderStats {
     bool light_overflow = false; // too many: the furthest were left out of some clusters or of the frame
     u32 light_lamps = 0;         // lamps the lights stand for (far lamps merged: each counted)
     u32 lights_merged = 0;       // of the lights, far lamps merged into one (src/lights.h)
+    u32 lights_hidden = 0;       // lights in the view left out as hidden behind walls (RenderSettings::light_occlusion)
+    u32 lights_boxed = 0;        // lamps tested by the box their shadow says they light (lights part L7)
+    u32 lights_box_hidden = 0;   // of them, hidden behind walls (counted in lights_hidden too)
+    u32 lights_box_untried = 0;  // of them, shown untested: the binning's texel tests ran out
+    u32 lamp_boxes_known = 0;    // lamps with every shadow face read back (a lit box)
+    u64 lamp_faces_read = 0;     // shadow faces read back so far (all frames)
+    u64 lamp_readings_refused = 0; // readings dropped as drawn before casters changed unseen (all frames)
+    u64 lamp_box_forgets = 0;    // times every lit box was dropped (everything changed, a setting; all frames)
     u32 local_shadows = 0;        // lights shaded with shadows this frame
     u32 local_shadow_drawn = 0;   // shadow tile faces drawn this frame
     u32 local_shadow_culls = 0;   // GPU cullings they took (one per light: its faces share it)
@@ -2696,6 +2710,10 @@ private:
         rhi::BufferHandle nodes;      // gpu::Node (shared)
         u32 tree_levels = 0;          // deepest node, plus one
         float top = 0.0f;             // the highest vertex's y (wind: what sways bends from 0 to this)
+        // The box round its vertices (mesh units; every level's): occlusion tests
+        // a thin or long thing by it, not by its far rounder sphere. box_half.x < 0: none.
+        Vec3 box_center{};
+        Vec3 box_half{-1.0f, -1.0f, -1.0f};
         bool live = false;
     };
     // Buffers the GPU culling passes work in, made on first use.
@@ -2794,6 +2812,14 @@ private:
     // What the water pass saw a frame or two ago of the seas [0] and of the
     // other water [1], of the screen (all of it: 4; 0: none, or no count).
     void water_seen(float seen[2]) const;
+    // The HZB's coarse levels into this frame's readback slot (after the last build).
+    void copy_light_depth(rhi::CommandList& cmd);
+    // Lamps' lit boxes (lights part L7): this frame's drawn shadow faces measured and copied
+    // for the CPU; the copies the GPU is done with read into m_local_shadows.
+    void measure_lamp_faces(rhi::CommandList& cmd);
+    void read_lamp_faces();
+    // The newest copy the GPU has finished, read out (null: none usable).
+    const DepthSnapshot* light_depth();
     void drop_mirror_targets() {
         drop_mirror_targets(0);
         drop_mirror_targets(1);
@@ -2867,6 +2893,12 @@ private:
     std::unique_ptr<DecalBins> m_decal_bins; // this frame's, reused
     std::unique_ptr<LightBins> m_light_bins; // this frame's, reused
     std::unique_ptr<LocalShadows> m_local_shadows;
+    // The drawn faces' lit boxes (lamp_bounds.slang), and a ring of copies for the CPU, each
+    // with the faces it holds (made with the atlas).
+    rhi::BufferHandle m_lamp_bounds;
+    rhi::BufferHandle m_lamp_bounds_back[3];
+    std::unique_ptr<LampBoundsReading[]> m_lamp_bounds_reading;
+    bool m_lamp_boxes_were_on = false; // lit boxes kept last frame (turned on: lamps' faces drawn again)
     rhi::BufferHandle m_local_atlas; // u32 depths, quarter tile after quarter tile of 128 x 128 (a large face four in a row: 256 x 256; made when first wanted)
     bool m_local_atlas_failed = false;
     bool m_local_planned = false; // this frame
@@ -3211,6 +3243,17 @@ private:
     float m_hzb_p00 = 0.0f;
     float m_hzb_p11 = 0.0f;
     float m_hzb_near = 0.0f;
+    // The HZB's coarse levels read back for the CPU (lamps hidden behind walls, src/light_occlusion.h):
+    // a ring of copies, each with the camera that drew it (its depths empty), and the newest the
+    // GPU is done with, read out (m_light_depth_taken: its frame).
+    rhi::BufferHandle m_light_depth_readback[3];
+    u64 m_light_depth_frame[3] = {~u64{0}, ~u64{0}, ~u64{0}};
+    std::unique_ptr<DepthSnapshot[]> m_light_depth_meta;
+    std::unique_ptr<DepthSnapshot> m_light_depth;
+    u64 m_light_depth_taken = ~u64{0};
+    bool m_light_depth_copied = false; // this frame's HZB was copied (its meta is set where m_hzb_valid is)
+    u32 m_light_depth_slot = 0;        // ...into this slot, as frame:
+    u64 m_light_depth_index = 0;
     CullBuffers m_cull;
     // Sun shadows.
     std::unique_ptr<ShadowPages> m_shadows;
@@ -3295,6 +3338,7 @@ private:
     void follow_shown_groups(bool shadows_on);
     rhi::PipelineHandle m_shadow_clear_pages;
     rhi::PipelineHandle m_shadow_clear_words;
+    rhi::PipelineHandle m_lamp_bounds_faces;
     std::vector<u8> m_casts; // per frame instance: drawn as a mesh, so it casts
     std::vector<u32> m_shadow_requests_cpu;
     std::vector<u32> m_shadow_table;
