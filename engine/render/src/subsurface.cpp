@@ -130,6 +130,14 @@ gpu::EyeLook to_gpu(const EyeLook& look) {
     out.limbal_to = finite_in(look.limbal_to, 0.0f, 4.0f, 0.0f);
     if (out.limbal_to > 0.0f) out.limbal_to = std::max(out.limbal_to, 0.02f);
     out.limbal_from = out.limbal_to > 0.0f ? finite_in(look.limbal_from, 0.0f, out.limbal_to - 0.02f, 0.0f) : 0.0f;
+    // (A painted iris's soft edge into the white: over 0.02 of the iris radius at least, as the
+    // ring's; its colour 10 bits a channel, linear.)
+    out.white_to = finite_in(look.white_to, 0.0f, 4.0f, 0.0f);
+    if (out.white_to > 0.0f) out.white_to = std::max(out.white_to, 0.02f);
+    out.white_from = out.white_to > 0.0f ? finite_in(look.white_from, 0.0f, out.white_to - 0.02f, 0.0f) : 0.0f;
+    const auto ten = [](float v, float fallback) { return static_cast<u32>(std::lround(finite_in(v, 0.0f, 1.0f, fallback) * 1023.0f)); };
+    out.white_color = ten(look.white_color.x, d.white_color.x) | (ten(look.white_color.y, d.white_color.y) << 10) |
+                      (ten(look.white_color.z, d.white_color.z) << 20);
     out.cornea_roughness = finite_in(look.cornea_roughness, 0.045f, 1.0f, d.cornea_roughness);
     out.bulge = finite_in(look.bulge, 0.0f, 1.0f, d.bulge);
     out.shade = finite_in(look.shade, 0.0f, 1.0f, d.shade);

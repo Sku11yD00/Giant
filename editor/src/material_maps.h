@@ -249,6 +249,17 @@ inline ai::Json eye_schema() {
                                          "its Limbus Dark Scale).")},
               {"limbal_from", number(0, 4, "Where that darkening starts, of the iris radius (up to "
                                            "limbal_to). Default 0.")},
+              {"white_to", number(0, 4, "A painted iris (painted true) gives way softly to white_color "
+                                        "from white_from out to here (of the iris radius), then back to "
+                                        "its painted white as far past it: its edge soft, as Character "
+                                        "Creator draws it. 0, the default: as painted.")},
+              {"white_from", number(0, 4, "Where that starts, of the iris radius (up to white_to). Default 0.")},
+              {"white_color", {{"type", "array"},
+                               {"items", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}},
+                               {"minItems", 3},
+                               {"maxItems", 3},
+                               {"description", "The white the painted iris gives way to, linear RGB (an "
+                                               "import: the painted white by the iris)."}}},
               {"iris_color", {{"type", "array"},
                               {"items", {{"type", "number"}, {"minimum", 0}, {"maximum", 1}}},
                               {"minItems", 3},
@@ -315,6 +326,11 @@ inline void apply_eye(const ai::Json& json, std::optional<world::EyeLook>& eye) 
     e.limbal_darkness = json.value("limbal_darkness", e.limbal_darkness);
     e.limbal_from = json.value("limbal_from", e.limbal_from);
     e.limbal_to = json.value("limbal_to", e.limbal_to);
+    e.white_from = json.value("white_from", e.white_from);
+    e.white_to = json.value("white_to", e.white_to);
+    if (const auto c = json.find("white_color"); c != json.end()) {
+        e.white_color = {(*c)[0].get<float>(), (*c)[1].get<float>(), (*c)[2].get<float>()};
+    }
     if (const auto c = json.find("iris_color"); c != json.end()) {
         e.iris_color = {(*c)[0].get<float>(), (*c)[1].get<float>(), (*c)[2].get<float>()};
     }
@@ -340,6 +356,7 @@ inline void apply_eye(const ai::Json& json, std::optional<world::EyeLook>& eye) 
     e.shade_from = std::min(e.shade_from, e.shade_to);
     e.lid_from = std::min(e.lid_from, e.lid_to);
     e.limbal_from = std::min(e.limbal_from, e.limbal_to);
+    e.white_from = std::min(e.white_from, e.white_to);
     eye = e;
 }
 
@@ -351,6 +368,9 @@ inline ai::Json eye_json(const world::EyeLook& e) {
                   {"limbal_darkness", e.limbal_darkness},
                   {"limbal_from", e.limbal_from},
                   {"limbal_to", e.limbal_to},
+                  {"white_from", e.white_from},
+                  {"white_to", e.white_to},
+                  {"white_color", ai::Json::array({e.white_color.x, e.white_color.y, e.white_color.z})},
                   {"iris_color", ai::Json::array({e.iris_color.x, e.iris_color.y, e.iris_color.z})},
                   {"cornea_roughness", e.cornea_roughness},
                   {"bulge", e.bulge},

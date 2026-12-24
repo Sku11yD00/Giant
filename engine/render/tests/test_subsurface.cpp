@@ -249,6 +249,28 @@ GIANT_TEST("eyes: an eye look for the GPU keeps its values in range, the default
         reach.limbal_to = std::numeric_limits<float>::quiet_NaN();
         GIANT_CHECK(to_gpu(reach).limbal_to == 0.0f);
     }
+    {
+        // A painted iris's soft edge: none by default; in range, its start before its end; its white
+        // 10 bits a channel (out of range or NaN: the default's).
+        GIANT_CHECK(to_gpu(EyeLook{}).white_from == 0.0f && to_gpu(EyeLook{}).white_to == 0.0f);
+        EyeLook soft;
+        soft.white_from = 0.6f;
+        soft.white_to = 0.87f;
+        soft.white_color = {1.0f, 0.5f, 0.0f};
+        const gpu::EyeLook g = to_gpu(soft);
+        GIANT_CHECK(g.white_from == 0.6f && g.white_to == 0.87f);
+        GIANT_CHECK((g.white_color & 1023u) == 1023u && ((g.white_color >> 10) & 1023u) == 512u && (g.white_color >> 20) == 0u);
+        soft.white_from = 2.0f;
+        soft.white_to = 1.0f;
+        GIANT_CHECK(to_gpu(soft).white_to == 1.0f && std::abs(to_gpu(soft).white_from - 0.98f) < 1e-6f);
+        soft.white_to = 9.0f;
+        GIANT_CHECK(to_gpu(soft).white_to == 4.0f);
+        soft.white_to = std::numeric_limits<float>::quiet_NaN();
+        GIANT_CHECK(to_gpu(soft).white_to == 0.0f && to_gpu(soft).white_from == 0.0f);
+        soft.white_color = {std::numeric_limits<float>::quiet_NaN(), 7.0f, -1.0f};
+        const u32 c = to_gpu(soft).white_color;
+        GIANT_CHECK((c & 1023u) == static_cast<u32>(std::lround(0.85f * 1023.0f)) && ((c >> 10) & 1023u) == 1023u && (c >> 20) == 0u);
+    }
     look.iris_radius = 9.0f;
     look.pupil_radius = 2.0f;
     look.iris_depth = -1.0f;

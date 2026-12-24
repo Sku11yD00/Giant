@@ -1688,6 +1688,8 @@ struct Eye {
     float limbal;
     float limbal_darkness;
     float2 limbal_reach; // (from, to: iris radii; to 0, the ring)
+    float2 white_reach;  // (a painted iris's soft edge, from, to: iris radii; to 0, as painted)
+    float3 white_color;
     float3 iris_color;
     bool painted;
     float roughness;
@@ -1716,6 +1718,8 @@ Eye eye_surface(Extras e, inout Hit s, float3 view, inout float3 n) {
     o.limbal = 0.0;
     o.limbal_darkness = 0.0;
     o.limbal_reach = float2(0.0, 0.0);
+    o.white_reach = float2(0.0, 0.0);
+    o.white_color = float3(0.0, 0.0, 0.0);
     o.iris_color = float3(0.0, 0.0, 0.0);
     o.painted = true;
     o.roughness = 1.0;
@@ -1762,6 +1766,9 @@ Eye eye_surface(Extras e, inout Hit s, float3 view, inout float3 n) {
     o.limbal = a.w;
     o.limbal_darkness = c.x;
     o.limbal_reach = asfloat(looks.Load2(at + 108)); // limbal from, to
+    const uint3 w = looks.Load3(at + 116); // white from, to, colour (10 bits a channel)
+    o.white_reach = asfloat(w.xy);
+    o.white_color = float3(w.z & 1023u, (w.z >> 10) & 1023u, (w.z >> 20) & 1023u) * (1.0 / 1023.0);
     o.iris_color = b.rgb;
     o.painted = b.a > 0.5;
     o.roughness = c.y;
@@ -1805,6 +1812,15 @@ void eye_colors(Eye o, inout float3 base, inout float rough, inout float metal) 
     // the iris alone, before the white takes over, as Reallusion's Unity shader does.)
     const bool reach = o.limbal_reach.y > 0.0;
     const float reach_dark = reach ? o.limbal_darkness * smoothstep(o.limbal_reach.x, o.limbal_reach.y, o.ring) : 0.0;
+    // (A painted iris's edge, soft as Character Creator draws it: the painted iris gives way to the
+    // white by it over its edge (and the painted white comes back as far past), so the thin dark
+    // outline painted round her iris drew as a dark rim, Character Creator's a soft blue-grey band:
+    // the owner's PC against Character Creator 5, 2026-12-23.)
+    if (o.painted && o.white_reach.y > 0.0) {
+        const float2 r = o.white_reach;
+        const float soft = smoothstep(r.x, r.y, o.ring) * (1.0 - smoothstep(r.y, 2.0 * r.y - r.x, o.ring));
+        base = lerp(base, o.white_color, soft);
+    }
     if (!o.painted) {
         const float pupil = smoothstep(o.pupil_radius * 0.92, o.pupil_radius * 1.08 + 1e-3, o.ring);
         const float3 iris = o.iris_color * (lerp(0.7, 1.0, smoothstep(o.pupil_radius, 1.0, o.ring)) * pupil);

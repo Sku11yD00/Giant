@@ -134,6 +134,19 @@ void cc_lid_shade(const CcCharacter& cc, std::string_view eye_name, float lid_an
 // True if `named` (a path the JSON or the FBX gives, from `folder`) is a file.
 bool cc_is_file(const std::string& folder, const std::string& named);
 
+// The painted iris's radius in an eye's colour map (uv from the image's centre):
+// going out from the centre (0.06 to 0.4), the outermost place where the mean
+// over 0.02 past it is brighter than over 0.02 before it by half the most
+// (the iris's edge into the white, not its pupil's), alike all round (12 of
+// 16 ways within 0.012 of their middle, by 12 levels at least); NaN when it
+// can't be told (a light iris on a darker white too).
+float cc_painted_iris_radius(u32 width, u32 height, const std::vector<u8>& rgba);
+
+// The painted white right by an iris `iris` (uv) wide in an eye's colour map
+// (sRGB bytes): its linear mean from 1.1 to 1.3 iris radii out, all round; NaN
+// when the image or radius can't be read.
+Vec3 cc_painted_white(u32 width, u32 height, const std::vector<u8>& rgba, float iris);
+
 // Every image file the JSON names that the import may read (each once), from its folder.
 std::vector<std::string> cc_image_names(const CcCharacter& character);
 

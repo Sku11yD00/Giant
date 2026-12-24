@@ -9762,6 +9762,34 @@ GIANT_TEST("render: d3d12 an eye: a black pupil in a coloured iris with a dark r
         looks[0].limbal_to = 0.0f;
         looks[0].limbal_darkness = EyeLook{}.limbal_darkness;
     }
+    // A painted iris's soft edge (Character Creator's iris fading into its white): over its band it
+    // gives way to the white's colour, whole at white_to, and the painted colour comes back as far
+    // past it; inside and far out untouched. (Painted here with no map: the material's white.)
+    {
+        looks[0].painted = true;
+        const std::vector<u8> sharp = draw();
+        looks[0].white_from = 0.6f;
+        looks[0].white_to = 0.8f;
+        looks[0].white_color = {0.05f, 0.05f, 0.6f};
+        const std::vector<u8> soft = draw();
+        const auto band = at(soft, 16, 32); // about 0.8 of the radius out: its middle
+        const auto band_was = at(sharp, 16, 32);
+        std::printf("    soft edge: band %d %d %d (was %d %d %d), inside %d -> %d, white %d -> %d\n", band[0], band[1], band[2],
+                    band_was[0], band_was[1], band_was[2], at(sharp, 27, 32)[0], at(soft, 27, 32)[0], at(sharp, 4, 32)[0],
+                    at(soft, 4, 32)[0]);
+        GIANT_CHECK(band[0] + 40 < band_was[0] && band[2] > band[0] + 40);
+        GIANT_CHECK(std::abs(at(sharp, 27, 32)[0] - at(soft, 27, 32)[0]) <= 3 && std::abs(at(sharp, 4, 32)[0] - at(soft, 4, 32)[0]) <= 3);
+        // (Stressed: its start past its end, out of range or NaN: draws, the white far out untouched.)
+        for (const float odd : {-1.0f, 9.0f, std::numeric_limits<float>::quiet_NaN()}) {
+            looks[0].white_from = 9.0f;
+            looks[0].white_to = odd;
+            const std::vector<u8> stressed = draw();
+            GIANT_CHECK(at(stressed, 4, 32)[0] >= 0 && std::abs(at(stressed, 4, 32)[0] - at(sharp, 4, 32)[0]) <= 3);
+        }
+        looks[0].white_from = 0.0f;
+        looks[0].white_to = 0.0f;
+        looks[0].painted = false;
+    }
     // From 45 degrees (the camera toward +Z of it): the pupil shows nearer
     // the viewer than it does with no depth under the cornea.
     frame.view.position = {300.0, 0.35, 0.35};

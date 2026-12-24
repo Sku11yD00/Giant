@@ -173,6 +173,12 @@ struct EyeLook {
     // limbal_darkness deep, smoothly from limbal_from (0 to limbal_to) out to limbal_to.
     float limbal_from = 0.0f;
     float limbal_to = 0.0f;
+    // With white_to (iris radii, 0 to 4; 0: as painted), a painted iris gives way softly to
+    // white_color (linear, 0 to 1) from white_from (0 to white_to) out to white_to, then back to its
+    // painted white as far past it: Character Creator's iris fading into its white over its edge.
+    float white_from = 0.0f;
+    float white_to = 0.0f;
+    Vec3 white_color{0.85f, 0.8f, 0.78f};
 };
 
 inline constexpr u32 k_no_hair_card_look = ~0u;
