@@ -99,14 +99,23 @@ struct TerrainPatch {
     }
 };
 constexpr u32 k_terrain_patch_ways = 16;
-// Across a patch's edge whole stones win (the renderer's colours; the relief keeps the plain
-// shares): up to four ways' shares of a point (`w`: adding up to 1, 0 for a way not there) by how
+// Across a patch's edge whole stones win (the renderer's colours; the relief's mesh too where its
+// vertices are fine enough to show it, terrain_patch_sharp): up to four ways' shares of a point (`w`: adding up to 1, 0 for a way not there) by how
 // high each way's image stands there (`h`: 0 to 1), so the higher one covers the other over most
 // of the edge. `sharp` 0: the plain shares, 1: all of it. As terrain.slang's.
 constexpr float k_terrain_patch_height = 1.0f;   // how far a way a whole image higher reaches into the other's side mid-edge, in shares
 constexpr float k_terrain_patch_soft = 0.25f;    // the shares over which one way gives over to the next, mid-edge
 constexpr float k_terrain_patch_soft_rim = 0.6f; // and towards where a way ends: a stone there fades out, not cut off on a line
 std::array<float, 4> terrain_patch_shares(const std::array<float, 4>& w, const std::array<float, 4>& h, float sharp);
+// How much of that shows (`sharp`) where an edge is `steps` pixels, or vertices of a mesh, wide:
+// all of it from 12, none under 4 (the step from one way to the next is a sixth of the edge:
+// under a step or two it would crawl in a picture and stand as teeth in a mesh). An edge is
+// k_terrain_patch_edge_repeats of a repeat wide. As terrain.slang's.
+constexpr float k_terrain_patch_edge_repeats = 0.03f;
+constexpr float terrain_patch_sharp(float steps) {
+    const float t = (steps - 4.0f) / 8.0f;
+    return t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
+}
 TerrainPatch terrain_patch(double x, double z, float tiling);
 u32 terrain_patch_cells(float tiling); // the first noise's cells a period (the others: 7/9, 11/9 and 10/9 of them)
 // A layer's images' place at world (x, z) in a patch's variant (bits: 1 turned a quarter, 2 moved,

@@ -238,6 +238,13 @@ gpu::TerrainLayer to_gpu(const TerrainLayer& l, const DVec3& camera, Descriptor&
         out.top_far[i][2] = static_cast<float>(turn_c);
         out.top_far[i][3] = static_cast<float>(turn_s);
     }
+    // The height image (as bits in the two floats the larger sizes' offsets leave free).
+    const u32 height = descriptor(l.height_read ? l.height_texture : k_no_texture, false);
+    const float low = finite_in(l.height_low, 0.0f, 1.0f, 0.0f);
+    const float high = finite_in(l.height_high, 0.0f, 1.0f, 1.0f);
+    const u32 between = static_cast<u32>(std::lround(low * 65535.0f)) | (static_cast<u32>(std::lround(high * 65535.0f)) << 16);
+    std::memcpy(&out.uv_offset_far[0][3], &height, sizeof(u32));
+    std::memcpy(&out.uv_offset_far[1][3], &between, sizeof(u32));
     return out;
 }
 
@@ -250,6 +257,7 @@ constexpr u32 k_feedback_materials = 1u << 16;
 constexpr u64 k_feedback_window = 32;
 // note_wanted's q for "the finest level" (past any texture's size).
 constexpr u32 k_sharpest = 31;
+constexpr u32 k_terrain_height_sharpness = 10; // a ground layer's height image: 2^10 texels a side
 
 bool is_srgb(rhi::Format f) {
     return f == rhi::Format::rgba8_srgb || f == rhi::Format::bc1_srgb || f == rhi::Format::bc7_srgb;
@@ -6223,6 +6231,9 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             for (const TextureId id : {l.base_color_texture, l.normal_texture, l.roughness_metal_texture}) {
                 if (id != k_no_texture) note_wanted(id, k_sharpest);
             }
+            // (The height image only says whose stone wins over a patch's edge: 1024 a side tells
+            // stones apart, as the relief's own mesh reads it, at a sixteenth of a 4096 image's memory.)
+            if (l.height_texture != k_no_texture) note_wanted(l.height_texture, k_terrain_height_sharpness);
         }
         data.terrain_layers = cmd.upload({reinterpret_cast<const u8*>(layers.data()), count * sizeof(gpu::TerrainLayer)});
         data.terrain_count = data.terrain_layers.data != nullptr ? static_cast<u32>(count) : 0u;

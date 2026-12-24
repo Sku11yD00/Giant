@@ -474,6 +474,19 @@ bool terrain_layers(const world::Scene& scene, SceneFrame& out) {
             r.normal_texture = out.textures->id(refs[1]);
             r.roughness_metal_texture = out.textures->id(refs[2]);
         }
+        // The relief's height image, where patches meet (the heights it is read between: GroundRelief's).
+        if (out.textures != nullptr && r.patches && l.relief > 0.0f && !l.relief_map.empty()) {
+            refs[3] = out.textures->request_height(l.relief_map);
+            // (Named as soon as it has an id, so the renderer wants it at the size it is read,
+            // 1024 a side; read once it is whole and that sharp: from its small first version the
+            // edges would change hands twice more while it loads.)
+            const TextureLibrary::Entry* e = out.textures->entry(refs[3]);
+            const u32 side = e != nullptr ? std::max(e->width, e->height) : 0u;
+            if (e != nullptr && e->status == TextureLibrary::Status::ready) {
+                r.height_texture = e->id;
+                r.height_read = !e->previewed && (side >> e->first_mip) >= std::min(side, 1024u);
+            }
+        }
         out.terrain_layers.push_back(r);
         out.terrain_layer_textures.push_back(refs);
     }

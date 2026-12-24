@@ -524,9 +524,28 @@ an offline cooker can use it without a device.
   so a stone that reaches over a patch's rim fades out and is not cut
   off on a line). Where an
   edge is under 12 pixels wide the plain shares come back, all of them
-  under 4: no hard line to crawl far off. The relief keeps the plain
-  shares (its heights are mixed, not picked: within an edge a stone's
-  colour can stand on half its own bump and half the other's). The relief (GroundRelief's `relief_at`) reads its
+  under 4: no hard line to crawl far off. A layer with a relief image shares its
+  edges by its true heights: the relief's height image goes to the GPU
+  as a one-channel texture (`render::TerrainLayer::height_texture`,
+  wanted at 1024 texels a side: enough to tell stones apart, a sixteenth
+  of a 4096 image's memory; read only over an edge seen close: one more
+  sample a way there, none elsewhere), read between the image's own low
+  and high (`ReliefImage::low`, `high`: its heights but for the darkest
+  and brightest fiftieth of its texels, since a scan's heights fill a
+  part of the range only; never under 16 grey levels apart, so flat sand
+  is not stretched into stones; `GroundRelief::height_ranges` hands them
+  to the renderer's layers). The texture is handed over once it is whole
+  and that sharp, and the relief's image read: until then the edges go
+  by brightness, and change hands once. So dark stones that stand high
+  are not covered by bright sand that lies low (by brightness they
+  were). Whether the relief is drawn or switched off (`set_terrain_relief`)
+  makes no difference to it. The relief's mesh shares an edge out by the
+  same rule only where it can show it (`world::terrain_patch_sharp`: an
+  edge four vertices wide and more; at the usual detail an edge is
+  narrower than one triangle, and picking there would stand as teeth
+  along every edge), else by the plain shares: within an edge a stone's
+  colour then lies on the mixed heights of both ways. A layer without a
+  relief image goes by its colour image's brightness as before. The relief (GroundRelief's `relief_at`) reads its
   image by the same patches, so inside a patch a stone's colour stays on its bump, and its tiles are made again when a layer's far
   tiling goes on or off; a layer's edge against the one under it is
   sharpened by the image as it lies there; the

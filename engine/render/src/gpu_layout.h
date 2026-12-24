@@ -139,7 +139,9 @@ struct TerrainLayer {
     float height_blend;
     float far_tiling;   // the images this many times larger a step, far off (1: never)
     float uv_offset[4]; // frac(camera / tiling) on x, y, z: world uvs continue as the camera moves; w: far_from
-    float uv_offset_far[2][4]; // the same for the two larger sizes (tiling * far_tiling, * far_tiling again)
+    float uv_offset_far[2][4]; // the same for the two larger sizes (tiling * far_tiling, * far_tiling again); w, as
+                               // bits: [0] the height texture's read descriptor, [1] the heights it is read
+                               // between (low in the low 16 bits, high above, each of 65535)
     // The larger sizes from above are turned about y (their grid does not run along the small
     // one's): frac(turned camera xz / size), then the turn's cosine and sine.
     float top_far[2][4];
