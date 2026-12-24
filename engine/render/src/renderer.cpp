@@ -7667,8 +7667,13 @@ std::vector<float> foam_pattern() {
             const float v = (static_cast<float>(j) + 0.5f) / static_cast<float>(n);
             float a = 0.0f, b = 0.0f;
             const float lace = lace_of(u, v, 10u, 11u, 0.45f, 0.09f, 0.27f);
-            nearest(u, v, 23u, 23u, a, b);
-            const float body = 0.55f + 0.45f * ramp(0.0f, 0.3f, b - a);
+            // (The body's cells are bent too, and their walls shallow: straight and dark, thick foam read
+            // as cracked paving from close above, PC water_ocean21.)
+            const float bend = 0.5f / 23.0f;
+            const float bu = u + bend * ((noise(u, v, 11u, 123u) - 0.5f) * 2.0f + (noise(u, v, 33u, 125u) - 0.5f) * 0.7f);
+            const float bv = v + bend * ((noise(u, v, 11u, 124u) - 0.5f) * 2.0f + (noise(u, v, 33u, 126u) - 0.5f) * 0.7f);
+            nearest(bu, bv, 23u, 23u, a, b);
+            const float body = 0.72f + 0.28f * ramp(0.0f, 0.3f, b - a) * (0.6f + 0.4f * noise(u, v, 9u, 127u));
             const float coarse = lace_of(u, v, 4u, 37u, 0.5f, 0.1f, 0.28f);
             float* o = out.data() + (static_cast<usize>(j) * n + i) * 4;
             o[0] = lace;
