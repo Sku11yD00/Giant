@@ -1267,12 +1267,14 @@ void EditorPanels::draw_terrain_layers() {
     ImGui::BeginDisabled(m_scan_folder[0] == '\0');
     if (ImGui::SmallButton("+ From scan") || (entered && m_scan_folder[0] != '\0')) {
         run("set_terrain_layer_scan", {{"folder", std::string(m_scan_folder.data())}});
+        m_scan_folder.fill('\0'); // (Enter twice is not two layers)
     }
     ImGui::EndDisabled();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
         ImGui::SetTooltip("A new layer from a ground scan's folder: its colour, normal, roughness, occlusion and\n"
                           "height images are found by their names, and it lies at the size and height the scan's\n"
-                          "own json says.");
+                          "own json says. It lies everywhere, over the layers before it, until its slope and\n"
+                          "height are set.");
     }
     ImGui::EndDisabled();
 }

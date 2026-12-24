@@ -629,6 +629,9 @@ def terrain_gate(tool, call, check):
           f"the stroke raises the ground, got {sculpted} and {raised}")
     tool("undo")
     check(tool("get_terrain", {"points": [[0, 0]]})["heights"][0] == height[0], "undo puts the ground back")
+    # A layer from a scan's folder: one that is not there is refused, and nothing changes.
+    missing = call("tools/call", {"name": "set_terrain_layer_scan", "arguments": {"folder": "no/such/scan"}})
+    check(missing.get("isError") is True, f"a scan folder that is not there is refused, got {missing}")
     # Photoreal 5c: a second layer painted on (drawn from the tiles' paint); undone, it goes.
     tool("set_terrain_layers", {"layers": [{"base_color": [0.1, 0.4, 0.1]}, {"base_color": [0.5, 0.1, 0.1],
                                                                              "min_height": 9000}]})

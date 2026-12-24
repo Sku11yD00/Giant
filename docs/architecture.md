@@ -575,7 +575,10 @@ an offline cooker can use it without a device.
   the metres a repeat covers and the relief's height read from the json
   beside them), so a scan lies at its true size without numbers looked up
   by hand: a scan laid at twice its size is half as sharp, and a relief
-  several times too high tears its stones' sides into streaks.
+  several times too high tears its stones' sides into streaks. The walk
+  is on the main thread like the other commands' file checks, and bounded:
+  two folders down, 4096 entries, eight jsons of a megabyte at most. A
+  folder of several scans is refused, never mixed into one layer.
 - **Painted terrain layers (photoreal part 5c-1).** `world::Terrain` keeps
   a tile's paint apart from its heights: `k_paint_channels` (8) bytes a
   height sample, the weights of layers 1 to 7 (the last byte spare), with

@@ -180,6 +180,8 @@ def main() -> int:
                 wait()
                 shots(surface, "scan")
                 tool("set_terrain_relief", {"on": False})
+                tool("set_terrain_layers", {"layers": [plain]})
+                wait()
             if os.environ.get("GROUND_DIAG"):
                 diagnose(surface, plain)
                 continue

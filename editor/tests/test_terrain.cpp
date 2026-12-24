@@ -21,6 +21,7 @@
 #include <chrono>
 #include <map>
 #include <set>
+#include <random>
 #include <thread>
 
 using namespace giant;
@@ -957,8 +958,13 @@ GIANT_TEST("terrain commands: layers set as a whole, read back, undone, and thei
 GIANT_TEST("ground scans: lengths, a json's sizes and which file is which channel") {
     GIANT_CHECK(scan_metres("2x2 m") == 2.0f && scan_metres("1x1") == 1.0f && scan_metres("0.042 m") == 0.042f);
     GIANT_CHECK(scan_metres("9.2 cm") == 0.092f && scan_metres("92mm") == 0.092f && scan_metres(" 4 ") == 4.0f);
+    GIANT_CHECK(scan_metres("2 x 1.5 m") == 2.0f && scan_metres("3 metres") == 3.0f && scan_metres("2X2M") == 2.0f);
+    // Nothing, no number, a unit not known, more words after: not a length (not a guess).
     GIANT_CHECK(scan_metres("") == 0.0f && scan_metres("wide") == 0.0f && scan_metres("0 m") == 0.0f &&
-                scan_metres("1.2.3") == 0.0f);
+                scan_metres("1.2.3") == 0.0f && scan_metres("2x2 m (symmetric)") == 0.0f && scan_metres("0.5 ft") == 0.0f &&
+                scan_metres("20 in") == 0.0f && scan_metres("4096 px/m") == 0.0f && scan_metres("2x m") == 0.0f &&
+                scan_metres("1e3") == 0.0f && scan_metres("2,5 m") == 0.0f);
+    GIANT_CHECK(scan_metres("99999999999999999999999999999999999999999999 km") == 1e9f);
     // The list of facts scans carry; the area before the physical size, either alone.
     ScanSizes sizes = scan_sizes(R"({"meta": [{"key": "scanArea", "name": "Scan Area", "value": "2x2 m"},
         {"key": "height", "value": "0.092 m"}, {"key": "tileable", "value": true},
@@ -968,7 +974,11 @@ GIANT_TEST("ground scans: lengths, a json's sizes and which file is which channe
     GIANT_CHECK(sizes.tiling == 1.0f && sizes.relief == 0.042f);
     // Said only at the top, or only with each image; numbers as well as text.
     GIANT_CHECK(scan_sizes(R"({"physicalSize": "4x4", "meta": []})").tiling == 4.0f);
-    GIANT_CHECK(scan_sizes(R"({"physicalSize": null, "maps": [{"physicalSize": "0.5x0.5"}]})").tiling == 0.5f);
+    GIANT_CHECK(scan_sizes(R"({"physicalSize": null, "maps": [{"type": "albedo"}, 3, {"physicalSize": "0.5x0.5"}]})").tiling == 0.5f);
+    // Said twice, once empty: the one that says something. A number past any float: held, not infinite.
+    GIANT_CHECK(scan_sizes(R"({"meta": [{"key": "scanArea", "value": "2x2 m"}, {"key": "scanArea", "value": ""}]})").tiling == 2.0f);
+    GIANT_CHECK(scan_sizes(R"({"meta": [{"key": "height", "value": 1e300}, {"key": "scanArea", "value": 1e300}]})").relief ==
+                world::k_max_terrain_relief);
     GIANT_CHECK(scan_sizes(R"({"meta": [{"key": "height", "value": 0.2}]})").relief == 0.2f);
     // Out of what a layer takes: held to it. Not json, not an object, facts of the wrong kind: nothing.
     sizes = scan_sizes(R"({"meta": [{"key": "scanArea", "value": "5000 m"}, {"key": "height", "value": "30 m"}]})");
@@ -1000,11 +1010,34 @@ GIANT_TEST("ground scans: lengths, a json's sizes and which file is which channe
                 scan.maps.occlusion == "gravel_ao_4k.jpg" && scan.relief_map == "gravel_disp_4k.png");
     scan = sort_scan_files({"gravel_nor_gl_4k.jpg", "gravel_diff_4k.jpg"});
     GIANT_CHECK(scan.maps.normal == "gravel_nor_gl_4k.jpg" && !scan.maps.normal_green_down);
+    // Kept both ways: the one with green up. Sizes as plain numbers; a number in the surface's name; "lodge" is no level.
+    scan = sort_scan_files({"t/Ground037_4K-JPG_Color.jpg", "t/Ground037_4K-JPG_NormalDX.jpg", "t/Ground037_4K-JPG_NormalGL.jpg",
+                            "t/Ground037_4K-JPG_AmbientOcclusion.jpg", "t/Ground037_4K-JPG_Roughness.jpg", "t/Ground037_4K-JPG_Displacement.tga"});
+    GIANT_CHECK(scan.maps.base_color == "t/Ground037_4K-JPG_Color.jpg" && scan.maps.normal == "t/Ground037_4K-JPG_NormalGL.jpg" &&
+                !scan.maps.normal_green_down && scan.maps.occlusion == "t/Ground037_4K-JPG_AmbientOcclusion.jpg" &&
+                scan.relief_map == "t/Ground037_4K-JPG_Displacement.tga" && scan.notes.empty());
+    scan = sort_scan_files({"lodge_floor_Albedo_2048.png", "lodge_floor_Albedo_4096x4096.png", "lodge_floor_Albedo_1024.png",
+                            "lodge_floor_Normal_2048x2048.png", "lodge_floor_ORM_2048.png", "lodge_floor_Roughness_2048.png"});
+    GIANT_CHECK(scan.maps.base_color == "lodge_floor_Albedo_4096x4096.png" && scan.maps.normal == "lodge_floor_Normal_2048x2048.png" &&
+                scan.maps.roughness_metal == "lodge_floor_ORM_2048.png" && scan.maps.roughness.empty());
+    // Hidden files and what unpacking on another system leaves are no images of the scan.
+    scan = sort_scan_files({"s/._ygc_4K_Basecolor.jpg", "s/ygc_4K_Basecolor.jpg", "s/__MACOSX/._ygc_4K_Normal.jpg", "s/ygc_4K_Normal.jpg"});
+    GIANT_CHECK(scan.maps.base_color == "s/ygc_4K_Basecolor.jpg" && scan.maps.normal == "s/ygc_4K_Normal.jpg" && !scan.several);
+    // A folder of several scans: no layer is mixed from them. One scan with its images a folder down: its own only.
+    scan = sort_scan_files({"fab/cave/a_4K_Basecolor.jpg", "fab/cave/a_4K_Normal.jpg", "fab/snow/b_4K_Basecolor.jpg",
+                            "fab/snow/b_4K_Roughness.jpg", "fab/snow/b_8K_Displacement.jpg"});
+    GIANT_CHECK(scan.several && scan.maps.empty() && scan.relief_map.empty());
+    scan = sort_scan_files({"rock/textures/r_Albedo.png", "rock/previews/r_Normal.png", "rock/r_Roughness.png", "rock/textures/r_AO.png"});
+    GIANT_CHECK(!scan.several && scan.maps.base_color == "rock/textures/r_Albedo.png" && scan.maps.normal.empty() &&
+                scan.maps.roughness.empty() && scan.maps.occlusion == "rock/textures/r_AO.png");
+    // The colour image in a format the editor does not read: said so.
+    scan = sort_scan_files({"e/rock_diff_4k.exr", "e/rock_nor_gl_4k.exr"});
+    GIANT_CHECK(scan.maps.base_color.empty() && scan.colour_unread && scan.notes.front().find("format") != std::string::npos);
 }
 
 GIANT_TEST("terrain commands: a layer from a scan's folder lies at the scan's own size") {
     namespace fs = std::filesystem;
-    const fs::path root = fs::temp_directory_path() / "giant_scan_test";
+    const fs::path root = fs::temp_directory_path() / ("giant_scan_test_" + std::to_string(std::random_device{}()));
     fs::remove_all(root);
     fs::create_directories(root / "gravel" / "textures");
     fs::create_directories(root / "bare");
@@ -1017,6 +1050,18 @@ GIANT_TEST("terrain commands: a layer from a scan's folder lies at the scan's ow
     write(root / "gravel" / "uk4.json",
           R"({"id": "uk4", "meta": [{"key": "scanArea", "value": "2x2"}, {"key": "height", "value": "0.092 m"}]})");
     write(root / "gravel" / "other.json", "not json");
+    write(root / "gravel" / "textures" / ".uk4_4K_Basecolor.jpg", "x"); // (a hidden copy: not the scan's)
+    // Too deep to be looked at (and never counted): three folders down.
+    fs::create_directories(root / "gravel" / "a" / "b" / "c");
+    write(root / "gravel" / "a" / "b" / "c" / "deep_Basecolor.jpg", "x");
+    // A folder of two scans; one whose json lies beside the other's images, not its own.
+    fs::create_directories(root / "both" / "one");
+    fs::create_directories(root / "both" / "two");
+    write(root / "both" / "one" / "one_Albedo.png", "x");
+    write(root / "both" / "two" / "two_Albedo.png", "x");
+    write(root / "both" / "two" / "two_Height.png", "x");
+    write(root / "both" / "one" / "one.json", R"({"meta": [{"key": "scanArea", "value": "7x7"}, {"key": "height", "value": "1 m"}]})");
+    write(root / "both" / "sizes.json", R"({"meta": [{"key": "scanArea", "value": "3x3"}]})");
     write(root / "bare" / "soil_Albedo.png", "x");
     write(root / "bare" / "soil_Height.png", "x");
     write(root / "none" / "readme.txt", "x");
@@ -1047,6 +1092,29 @@ GIANT_TEST("terrain commands: a layer from a scan's folder lies at the scan's ow
     GIANT_CHECK(layers[1].tiling == 8.0f && layers[1].relief == 0.0f && layers[1].relief_map.ends_with("soil_Height.png") &&
                 layers[1].maps.normal.empty() && layers[1].roughness == 0.4f && r.value["scan"]["tiling_from"] == "kept" &&
                 r.value["scan"]["relief_from"] == "none" && r.value["scan"]["notes"].size() == 5 && r.value["scan"]["described_by"] == "");
+    // A layer that stood high under one scan does not keep that height under another's image; its plain
+    // roughness, which stood at 1 under a roughness image, goes back to the plain default without one.
+    GIANT_CHECK(f.run("set_terrain_layer_scan", Json{{"folder", gravel + "/"}, {"layer", 1}}).ok && layers[1].relief == 0.092f &&
+                layers[1].roughness == 1.0f && layers[1].min_slope == 35.0f);
+    r = f.run("set_terrain_layer_scan", Json{{"folder", "  \"" + path_to_utf8(root / "bare") + "\" "}, {"layer", 1}});
+    GIANT_CHECK(r.ok && layers[1].relief == 0.0f && layers[1].relief_map.ends_with("soil_Height.png") &&
+                layers[1].roughness == world::TerrainLayer{}.roughness && layers[1].maps.roughness.empty() &&
+                layers[1].maps.occlusion.empty() && r.value["scan"]["relief_from"] == "none");
+    GIANT_CHECK(f.commands.undo() && f.commands.undo() && layers[1].relief_map.ends_with("soil_Height.png") && layers[1].roughness == 0.4f);
+    // A scan's own folder inside a folder of scans: its images only, the size from the json above them,
+    // never from the other scan's. The folder of both: refused.
+    r = f.run("set_terrain_layer_scan", Json{{"folder", path_to_utf8(root / "both" / "two")}, {"layer", 1}, {"relief", 0.1}});
+    GIANT_CHECK(r.ok && layers[1].relief == 0.1f && r.value["scan"]["tiling_from"] == "kept");
+    GIANT_CHECK(f.commands.undo());
+    r = f.run("set_terrain_layer_scan", Json{{"folder", path_to_utf8(root / "both")}});
+    GIANT_CHECK(!r.ok && r.error.find("several scans") != std::string::npos);
+    // A relief asked for where there is no height image: said, not set.
+    fs::remove(root / "bare" / "soil_Height.png");
+    r = f.run("set_terrain_layer_scan", Json{{"folder", path_to_utf8(root / "bare")}, {"layer", 1}, {"relief", 0.3}});
+    GIANT_CHECK(r.ok && layers[1].relief == 0.0f && layers[1].relief_map.empty() &&
+                r.value["scan"]["notes"].back().get<std::string>().find("no height image") != std::string::npos);
+    GIANT_CHECK(f.commands.undo());
+    write(root / "bare" / "soil_Height.png", "x");
     // Sizes given win over the scan's; a new layer by the count of layers.
     r = f.run("set_terrain_layer_scan", Json{{"folder", gravel}, {"layer", 2}, {"tiling", 3}, {"relief", 0.2}, {"normal_green_down", true}});
     GIANT_CHECK(r.ok && layers.size() == 3 && layers[2].tiling == 3.0f && layers[2].relief == 0.2f && layers[2].maps.normal_green_down &&
@@ -1063,11 +1131,18 @@ GIANT_TEST("terrain commands: a layer from a scan's folder lies at the scan's ow
     GIANT_CHECK(!f.run("set_terrain_layer_scan", Json{{"folder", gravel}, {"layer", 5}}).ok);
     GIANT_CHECK(!f.run("set_terrain_layer_scan", Json{{"folder", gravel}, {"layer", 8}}).ok);
     GIANT_CHECK(!f.run("set_terrain_layer_scan", Json{{"folder", gravel}, {"relief", 3}}).ok);
-    GIANT_CHECK(!f.run("set_terrain_layer_scan", Json{{"folder", ""}}).ok && layers.size() == 2);
+    GIANT_CHECK(!f.run("set_terrain_layer_scan", Json{{"folder", ""}}).ok && !f.run("set_terrain_layer_scan", Json{{"folder", " \"\" "}}).ok);
+    // A folder of thousands of files is no scan: given up on, not walked to its end.
+    fs::create_directories(root / "heap");
+    for (int i = 0; i < 4100; ++i) write(root / "heap" / ("f" + std::to_string(i) + ".txt"), "");
+    r = f.run("set_terrain_layer_scan", Json{{"folder", path_to_utf8(root / "heap")}});
+    GIANT_CHECK(!r.ok && r.error.find("too many files") != std::string::npos);
+    GIANT_CHECK(layers.size() == 2);
     GIANT_CHECK(f.run("set_terrain_layers", {{"layers", Json(std::vector<Json>(8, Json::object()))}}).ok);
     r = f.run("set_terrain_layer_scan", Json{{"folder", gravel}});
     GIANT_CHECK(!r.ok && r.error.find("already") != std::string::npos && layers.size() == 8);
     GIANT_CHECK(f.run("set_terrain_layer_scan", Json{{"folder", gravel}, {"layer", 7}}).ok && layers[7].tiling == 2.0f);
+    GIANT_CHECK(f.commands.undo() && layers.size() == 8 && layers[7].maps.empty());
     fs::remove_all(root);
 }
 
