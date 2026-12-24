@@ -268,10 +268,10 @@ void LocalShadows::invalidate_all(bool bounds) {
 }
 
 void LocalShadows::forget_bounds() {
+    if (!m_bounds.empty()) ++m_forgets; // (counted when there was something to forget)
     m_bounds.clear();
     m_change_log.clear();
     m_bounds_cleared_at = m_frame; // (readings of plans up to this one may hold what changed unseen)
-    ++m_forgets;
 }
 
 u32 LocalShadows::bounds_whole() const {

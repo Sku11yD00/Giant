@@ -7,7 +7,9 @@
 #include "giant/render/renderer.h"
 #include "giant_test.h"
 
+#include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <vector>
 
 using namespace giant;
@@ -37,6 +39,7 @@ DepthSnapshot wall_ahead(const View& view, float wall, bool sky = false) {
     s.first = light_occlusion_first_level(k_width, k_height, k_levels);
     s.depths.assign(light_occlusion_texels(k_width, k_height, s.first, k_levels),
                     sky ? 0.0f : view.near_plane / wall);
+    light_occlusion_nearest(s);
     return s;
 }
 
@@ -56,13 +59,12 @@ LocalLight lamp(const DVec3& p, float range) {
 
 GIANT_TEST("light occlusion: the coarse levels copied") {
     const u32 first = light_occlusion_first_level(k_width, k_height, k_levels);
-    GIANT_CHECK(first == 3); // 128 x 64
-    GIANT_CHECK(light_occlusion_offset(k_width, k_height, first) ==
-                u64{1024 * 512} + 512 * 256 + 256 * 128);
+    GIANT_CHECK(first == 2); // 256 x 128
+    GIANT_CHECK(light_occlusion_offset(k_width, k_height, first) == u64{1024 * 512} + 512 * 256);
     GIANT_CHECK(light_occlusion_texels(k_width, k_height, first, k_levels) ==
-                u64{128 * 64} + 64 * 32 + 32 * 16 + 16 * 8 + 8 * 4 + 4 * 2 + 2 * 1 + 1);
+                u64{256 * 128} + 128 * 64 + 64 * 32 + 32 * 16 + 16 * 8 + 8 * 4 + 4 * 2 + 2 * 1 + 1);
     GIANT_CHECK(light_occlusion_first_level(64, 32, 7) == 0);
-    GIANT_CHECK(light_occlusion_first_level(4096, 2048, 13) == 5);
+    GIANT_CHECK(light_occlusion_first_level(4096, 2048, 13) == 4);
 }
 
 GIANT_TEST("light occlusion: a lamp wholly behind a wall is hidden, one before it or through it is not") {
@@ -103,6 +105,7 @@ GIANT_TEST("light occlusion: a doorway in the wall shows the lamp behind it") {
         s.depths[base + u64{y} * w + x] = 0.0f;
         if (x > 0) s.depths[base + u64{y} * w + x - 1] = 0.0f;
     }
+    light_occlusion_nearest(s);
     GIANT_CHECK(!hidden(s, view.position, {0.0, 0.0, -20.0}, 3.0f));   // seen through the doorway
     GIANT_CHECK(hidden(s, view.position, {-25.0, 8.0, -40.0}, 3.0f));  // off to the side: still hidden
 }
@@ -140,6 +143,7 @@ GIANT_TEST("light occlusion: stepping out past a wall's edge near the eye hides 
             }
         }
     }
+    light_occlusion_nearest(s);
     // A lamp in the room behind the jamb: hidden from where the copy was drawn...
     const DVec3 at{-1.5, 0.0, -6.0};
     GIANT_CHECK(hidden(s, view.position, at, 0.6f));
@@ -238,7 +242,146 @@ GIANT_TEST("light occlusion: a box wholly behind the wall is hidden, one reachin
     // side), still behind; not when that brings it through.
     const DVec3 on{0.0, 0.0, -0.2};
     GIANT_CHECK(light_hidden_box(s, on, {-3.0f, -1.0f, -17.0f}, {3.0f, 2.0f, -6.3f}));
-    GIANT_CHECK(!light_hidden_box(s, on, {-3.0f, -1.0f, -17.0f}, {3.0f, 2.0f, -5.5f}));
+    GIANT_CHECK(!light_hidden_box(s, on, {-3.0f, -1.0f, -17.0f}, {3.0f, 2.0f, -4.7f}));
     // Gone 5 m: not used.
     GIANT_CHECK(!light_hidden_box(s, DVec3{0.0, 0.0, 5.0}, {-3.0f, -1.0f, -40.0f}, {3.0f, 2.0f, -30.0f}));
+}
+
+namespace {
+
+// A snapshot from `view` (at the origin, looking down -z) of a room: ceiling `up` metres over
+// the eye, floor `down` under it, side walls `side` either way, the far wall `back` ahead.
+// Each texel the farthest of what it covers (sampled), coarser levels the farthest of theirs.
+template <typename Distance> // (x / z, y / z) -> metres ahead
+DepthSnapshot pyramid_from(const View& view, const Distance& distance) {
+    DepthSnapshot s = wall_ahead(view, 1.0f);
+    u64 at = 0;
+    for (u32 m = s.first; m < s.levels; ++m) {
+        const u32 w = std::max(k_width >> m, 1u);
+        const u32 h = std::max(k_height >> m, 1u);
+        if (m == s.first) {
+            for (u32 y = 0; y < h; ++y) {
+                for (u32 x = 0; x < w; ++x) {
+                    float far = 0.0f;
+                    for (u32 j = 0; j <= 6; ++j) {
+                        for (u32 i = 0; i <= 6; ++i) {
+                            const float u = (float(x) + float(i) / 6.0f) / float(w);
+                            const float v = (float(y) + float(j) / 6.0f) / float(h);
+                            far = std::max(far, distance((2.0f * u - 1.0f) / s.p00, (1.0f - 2.0f * v) / s.p11));
+                        }
+                    }
+                    s.depths[at + u64{y} * w + x] = view.near_plane / far;
+                }
+            }
+        } else {
+            const u32 cw = std::max(k_width >> (m - 1), 1u);
+            const u32 ch = std::max(k_height >> (m - 1), 1u);
+            const u64 child = at - u64{cw} * ch;
+            for (u32 y = 0; y < h; ++y) {
+                for (u32 x = 0; x < w; ++x) {
+                    float d = 1.0f;
+                    for (u32 j = 0; j < 2; ++j) {
+                        for (u32 i = 0; i < 2; ++i) {
+                            d = std::min(d, s.depths[child + u64{std::min(y * 2 + j, ch - 1)} * cw + std::min(x * 2 + i, cw - 1)]);
+                        }
+                    }
+                    s.depths[at + u64{y} * w + x] = d;
+                }
+            }
+        }
+        at += u64{w} * h;
+    }
+    light_occlusion_nearest(s);
+    return s;
+}
+
+DepthSnapshot room_from(const View& view, float up, float down, float side, float back) {
+    return pyramid_from(view, [&](float dx, float dy) { // dx, dy: x / z and y / z (+z ahead)
+        float z = back;
+        if (dy > 0.0f) z = std::min(z, up / dy);
+        if (dy < 0.0f) z = std::min(z, down / -dy);
+        if (dx != 0.0f) z = std::min(z, side / std::fabs(dx));
+        return z;
+    });
+}
+
+} // namespace
+
+GIANT_TEST("light occlusion: a lit box over the ceiling, under the floor or past a side wall is hidden texel by texel") {
+    const View view{};
+    // The eye 1.6 m over the floor, ceiling 1.5 m over it, 0.3 m slabs; walls 5 m either side, 10 m ahead.
+    const DepthSnapshot s = room_from(view, 1.5f, 1.6f, 5.0f, 10.0f);
+    const auto box = [&](const Vec3& lo, const Vec3& hi, bool edges = true) {
+        return light_hidden_box(s, view.position, lo, hi, edges);
+    };
+    // The room above (it spans over the eye: its part ahead), below, the one beside.
+    GIANT_CHECK(box({-5.0f, 1.8f, -10.0f}, {5.0f, 4.8f, 3.0f}));
+    GIANT_CHECK(box({-5.0f, -4.9f, -10.0f}, {5.0f, -1.9f, 3.0f}));
+    GIANT_CHECK(box({5.3f, -1.6f, -10.0f}, {15.0f, 1.5f, 3.0f}));
+    // A room above further off, its box off the view's edges.
+    GIANT_CHECK(box({-30.0f, 1.8f, -40.0f}, {30.0f, 4.8f, -5.0f}));
+    // Without leave to cut at the edges (the view turned meanwhile): never.
+    GIANT_CHECK(!box({-5.0f, 1.8f, -10.0f}, {5.0f, 4.8f, 3.0f}, false));
+    // Reaching down through the ceiling, or lighting this room: shown.
+    GIANT_CHECK(!box({-5.0f, 1.4f, -10.0f}, {5.0f, 4.8f, 3.0f}));
+    GIANT_CHECK(!box({-2.0f, -1.6f, -8.0f}, {2.0f, 1.5f, -2.0f}));
+    GIANT_CHECK(!box({4.0f, -1.6f, -6.0f}, {15.0f, 1.5f, -4.0f})); // through the side wall
+    // Gone on 3.5 cm since (three frames' walk): still hidden over the ceiling, an unbroken
+    // surface the way from here to it must cross; gone 5 m: not used.
+    GIANT_CHECK(light_hidden_box(s, DVec3{0.0, 0.0, -0.035}, {-5.0f, 1.8f, -10.0f}, {5.0f, 4.8f, 3.0f}, true));
+    GIANT_CHECK(!light_hidden_box(s, DVec3{0.0, 0.0, -5.0}, {-5.0f, 1.8f, -10.0f}, {5.0f, 4.8f, 3.0f}, true));
+}
+
+GIANT_TEST("light occlusion: a view looks within the snapshot's only while turned no further than its edges") {
+    const View view{};
+    const DepthSnapshot s = wall_ahead(view, 5.0f);
+    const float p11 = s.p11;
+    const float p00 = s.p00;
+    GIANT_CHECK(light_view_within(s, {1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, -1.0f}, p00, p11, view.near_plane));
+    // Narrower (zoomed in): within; turned 20 degrees: not.
+    GIANT_CHECK(light_view_within(s, {1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, -1.0f}, p00 * 1.5f, p11 * 1.5f, view.near_plane));
+    // A nearer near plane: it may see what that frame's eye did not.
+    GIANT_CHECK(!light_view_within(s, {1.0f, 0.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, -1.0f}, p00, p11,
+                                   view.near_plane * 0.5f));
+    const float a = degrees_to_radians(20.0f);
+    GIANT_CHECK(!light_view_within(s, {std::cos(a), 0.0f, -std::sin(a)}, {0.0f, 1.0f, 0.0f},
+                                   {-std::sin(a), 0.0f, -std::cos(a)}, p00, p11, view.near_plane));
+}
+
+GIANT_TEST("light occlusion: lit box cost") {
+    const View view{};
+    const DepthSnapshot s = room_from(view, 1.5f, 1.6f, 5.0f, 10.0f);
+    const auto time = [&](const Vec3& lo, const Vec3& hi) {
+        const auto t0 = std::chrono::steady_clock::now();
+        bool h = false;
+        for (int i = 0; i < 100; ++i) h = light_hidden_box(s, view.position, lo, hi, true);
+        const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - t0).count() / 100.0;
+        std::printf("    %s %.1f us\n", h ? "hidden" : "shown", us);
+    };
+    time({-5.0f, 1.8f, -10.0f}, {5.0f, 4.8f, 3.0f});
+    time({-5.0f, 1.8f, -5.0f}, {0.0f, 4.8f, 0.0f});
+    time({0.0f, 1.8f, -10.0f}, {5.0f, 4.8f, -5.0f});
+    time({5.3f, -1.6f, -10.0f}, {15.0f, 1.5f, 3.0f});
+    time({-2.0f, -1.6f, -8.0f}, {2.0f, 1.5f, -2.0f});
+    // The room over this one's half as its lamp's lit box comes (the slab's 0.3 m less the
+    // reading's margin, about 12 cm): hidden standing and walking (3.5 and 7 cm since: three
+    // frames at 120 and 60 a second).
+    for (const float gone : {0.0f, 0.035f, 0.07f}) {
+        GIANT_CHECK(light_hidden_box(s, DVec3{0.0, 0.0, -gone}, {-5.0f, 1.675f, -10.0f}, {0.0f, 4.8f, 0.0f}, true));
+        GIANT_CHECK(light_hidden_box(s, DVec3{0.0, 0.0, -gone}, {0.0f, -4.8f, -6.0f}, {5.0f, -1.775f, 3.0f}, true));
+    }
+}
+
+GIANT_TEST("light occlusion: a box behind a near wall's edge shows once the camera has moved past it") {
+    // The left half of the view a wall 1 m off; the right half open out to a wall 30 m off.
+    const View view{};
+    const DepthSnapshot s = pyramid_from(view, [](float dx, float) { return dx < 0.0f ? 1.0f : 30.0f; });
+    const Vec3 lo{-10.0f, -1.0f, -40.0f}; // (behind the far wall, and reaching left behind the near one)
+    const Vec3 hi{5.0f, 1.0f, -31.0f};
+    // Still: wholly behind what was drawn.
+    GIANT_CHECK(light_hidden_box(s, view.position, lo, hi, true));
+    // Gone 10 cm or 3.5 cm right since: the near edge has moved across the far side; through
+    // the gap beside it the box may show (only the parallax of the near edge says so).
+    GIANT_CHECK(!light_hidden_box(s, DVec3{0.1, 0.0, 0.0}, lo, hi, true));
+    GIANT_CHECK(!light_hidden_box(s, DVec3{0.035, 0.0, 0.0}, lo, hi, true));
 }

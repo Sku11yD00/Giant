@@ -2466,7 +2466,7 @@ bool Renderer::ensure_targets(u32 width, u32 height, bool super, bool hdr) {
     hzb.name = "depth pyramid (HZB)";
     m_hzb = m_device.create_buffer(hzb);
     m_hzb_valid = false;
-    // Its coarse levels' copies for the CPU (lamps hidden behind walls): a few KiB each.
+    // Its coarse levels' copies for the CPU (lamps hidden behind walls): up to about 350 KiB each.
     {
         const u32 first = light_occlusion_first_level(m_hzb_width, m_hzb_height, m_hzb_mips);
         rhi::BufferDesc back;
@@ -5128,6 +5128,7 @@ const DepthSnapshot* Renderer::light_depth() {
         d.levels = meta.levels;
         d.depths.resize(texels);
         std::memcpy(d.depths.data(), bytes, texels * 4);
+        light_occlusion_nearest(d);
         d.valid = true;
         m_light_depth_taken = m_light_depth_frame[best];
     }
@@ -6533,11 +6534,14 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     const bool boxes_on = settings.light_occlusion && settings.local_shadows && m_shadows_on;
     if (boxes_on) {
+        // (Back on: every lamp's faces drawn again, a few a frame, for readings to come.)
+        if (!m_lamp_boxes_were_on) m_local_shadows->invalidate_all(false);
         m_local_shadows->note_changes(m_local_changed, m_shadows->changed_all());
         read_lamp_faces();
     } else {
         m_local_shadows->forget_bounds(); // (and readings drawn meanwhile refused)
     }
+    m_lamp_boxes_were_on = boxes_on;
     // Local lights near enough, binned into the view's clusters (lit views).
     if (!frame.lights.empty() && settings.local_lights && lit_view) {
         const bool hide = settings.light_occlusion && settings.occlusion_culling && settings.gpu_culling &&
@@ -6566,6 +6570,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         m_light_bins->hidden = 0;
         m_light_bins->boxed = 0;
         m_light_bins->box_hidden = 0;
+        m_light_bins->box_untried = 0;
         m_light_bins->hidden_shadows.clear();
     }
     // Their shadows (with the sun's: GPU culling, a lit view): the nearest
@@ -9049,6 +9054,7 @@ void Renderer::finish_stats(const FrameData& data) {
     m_stats.lights_hidden = m_light_bins->hidden;
     m_stats.lights_boxed = m_light_bins->boxed;
     m_stats.lights_box_hidden = m_light_bins->box_hidden;
+    m_stats.lights_box_untried = m_light_bins->box_untried;
     m_stats.lamp_boxes_known = m_local_shadows->bounds_whole();
     m_stats.lamp_faces_read = m_local_shadows->faces_read();
     m_stats.lamp_readings_refused = m_local_shadows->readings_refused();

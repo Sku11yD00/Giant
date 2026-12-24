@@ -70,6 +70,7 @@ struct LightBins {
     std::vector<u32> hidden_shadows; // of them, the shadow ids of those that cast (their tiles are kept a while)
     u32 boxed = 0;                  // lamps placed and tested by their lit box (LocalShadows::bound)
     u32 box_hidden = 0;             // of them, those hidden behind what was drawn
+    u32 box_untried = 0;            // of them, those shown as the binning's texel tests ran out
 };
 
 // The depth slices: slice = floor(log2(depth / k_light_near) * light_slice_scale()).

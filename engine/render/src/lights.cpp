@@ -188,6 +188,7 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
     out.hidden = 0;
     out.boxed = 0;
     out.box_hidden = 0;
+    out.box_untried = 0;
     out.hidden_shadows.clear();
     out.clusters.assign(usize{k_light_clusters} * 2, 0);
     if (lights.empty() || !(aspect > 0.0f)) {
@@ -222,6 +223,9 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
     // In the frustum, not wholly past the far distance, and not hidden behind what a
     // finished frame drew.
     const bool test_depth = drawn_depth != nullptr && drawn_depth->valid;
+    // (The view looks nowhere that frame did not: a lit box's part off that frame's view is off this one's.)
+    const bool edges_seen = test_depth && light_view_within(*drawn_depth, right, up, forward, p00, p11, near_plane);
+    u32 box_tests_left = k_light_box_frame_tests;
     const auto seen = [&](const Vec3& c, float r, u32 shadow_id) {
         if (!geometry::sphere_in_frustum(frustum, c, r) || dot(c, forward) - r > k_light_far) return false;
         if (test_depth && light_hidden(*drawn_depth, view.position, c, r)) {
@@ -253,7 +257,8 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
         const Vec3 m = (lo + hi) * 0.5f;
         const float ahead = dot(m, forward) - (std::fabs(forward.x) * e.x + std::fabs(forward.y) * e.y + std::fabs(forward.z) * e.z);
         if (ahead > k_light_far) return false;
-        if (test_depth && light_hidden_box(*drawn_depth, view.position, lo, hi)) {
+        if (test_depth && box_tests_left == 0) ++out.box_untried;
+        if (test_depth && light_hidden_box(*drawn_depth, view.position, lo, hi, edges_seen, &box_tests_left)) {
             ++out.hidden;
             ++out.box_hidden;
             if (shadow_id != 0) out.hidden_shadows.push_back(shadow_id);
@@ -261,6 +266,13 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
         }
         return true;
     };
+    struct BoxedLamp {
+        u32 index;
+        u32 shadow_id;
+        float key; // the box's distance (0 round the camera)
+        Vec3 lo, hi;
+    };
+    std::vector<BoxedLamp> boxed_waiting;
     // A lamp near enough to stand alone: by its lit box where it has one, else its sphere.
     const auto take = [&](u32 i, const LocalLight& l, const Vec3& c, float r) {
         Vec3 lo, hi;
@@ -271,14 +283,9 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
         }
         if (lit_box(l, c, r, lo, hi)) {
             ++out.boxed;
-            if (!seen_box(lo, hi, l.shadow_id)) return;
-            const Vec3 e = (hi - lo) * 0.5f;
-            const Vec3 m = (lo + hi) * 0.5f;
+            // (Tried after all, nearest first: the frame's texel tests go to the lamps that matter most.)
             const Vec3 out_of{std::max({lo.x, 0.0f, -hi.x}), std::max({lo.y, 0.0f, -hi.y}), std::max({lo.z, 0.0f, -hi.z})};
-            Candidate cand{i, length(out_of), m, length(e)};
-            cand.half = e;
-            cand.boxed = true;
-            candidates.push_back(cand);
+            boxed_waiting.push_back({i, l.shadow_id, length(out_of), lo, hi});
             return;
         }
         if (seen(c, r, l.shadow_id)) candidates.push_back({i, std::max(length(c) - r, 0.0f), c, r});
@@ -416,6 +423,15 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
         candidates.push_back({static_cast<u32>(merged.size()), std::max(length(c) - r, 0.0f), c, r, true,
                               static_cast<u32>(g.lamps.size())});
         merged.push_back(m);
+    }
+    std::stable_sort(boxed_waiting.begin(), boxed_waiting.end(),
+                     [](const BoxedLamp& a, const BoxedLamp& b) { return a.key < b.key; });
+    for (const BoxedLamp& b : boxed_waiting) {
+        if (!seen_box(b.lo, b.hi, b.shadow_id)) continue;
+        Candidate cand{b.index, b.key, (b.lo + b.hi) * 0.5f, length((b.hi - b.lo) * 0.5f)};
+        cand.half = (b.hi - b.lo) * 0.5f;
+        cand.boxed = true;
+        candidates.push_back(cand);
     }
     std::stable_sort(candidates.begin(), candidates.end(),
                      [](const Candidate& a, const Candidate& b) { return a.key < b.key; });

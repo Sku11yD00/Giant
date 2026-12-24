@@ -1112,7 +1112,7 @@ Json render_settings_json(const EditorState& state) {
               {"lights", s.lights}, {"light_overflow", s.light_overflow}, {"lamps_in_view", s.light_lamps},
               {"lights_merged", s.lights_merged}, {"lights_hidden", s.lights_hidden},
               {"lamp_boxes",
-               {{"binned", s.lights_boxed}, {"hidden", s.lights_box_hidden}, {"known", s.lamp_boxes_known},
+               {{"binned", s.lights_boxed}, {"hidden", s.lights_box_hidden}, {"untried", s.lights_box_untried}, {"known", s.lamp_boxes_known},
                 {"faces_read", s.lamp_faces_read}, {"refused", s.lamp_readings_refused}, {"forgets", s.lamp_box_forgets}}},
               {"planar_reflection", s.planar_reflection},
               {"planar_reflector", s.planar_reflector},

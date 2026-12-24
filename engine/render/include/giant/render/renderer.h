@@ -2132,6 +2132,7 @@ struct RenderStats {
     u32 lights_hidden = 0;       // lights in the view left out as hidden behind walls (RenderSettings::light_occlusion)
     u32 lights_boxed = 0;        // lamps tested by the box their shadow says they light (lights part L7)
     u32 lights_box_hidden = 0;   // of them, hidden behind walls (counted in lights_hidden too)
+    u32 lights_box_untried = 0;  // of them, shown untested: the binning's texel tests ran out
     u32 lamp_boxes_known = 0;    // lamps with every shadow face read back (a lit box)
     u64 lamp_faces_read = 0;     // shadow faces read back so far (all frames)
     u64 lamp_readings_refused = 0; // readings dropped as drawn before casters changed unseen (all frames)
@@ -2863,6 +2864,7 @@ private:
     rhi::BufferHandle m_lamp_bounds;
     rhi::BufferHandle m_lamp_bounds_back[3];
     std::unique_ptr<LampBoundsReading[]> m_lamp_bounds_reading;
+    bool m_lamp_boxes_were_on = false; // lit boxes kept last frame (turned on: lamps' faces drawn again)
     rhi::BufferHandle m_local_atlas; // u32 depths, quarter tile after quarter tile of 128 x 128 (a large face four in a row: 256 x 256; made when first wanted)
     bool m_local_atlas_failed = false;
     bool m_local_planned = false; // this frame

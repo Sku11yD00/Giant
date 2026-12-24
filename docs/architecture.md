@@ -1030,8 +1030,40 @@ an offline cooker can use it without a device.
   Boxes are kept by shadow id after a lamp gives its tiles up (forgotten
   after 3,600 frames unasked), so lamps hidden in their rooms stay
   hidden; far lamp groups' are not kept. Mirrors bin by them too. Off
-  with `light_occlusion`. Fog's lamp glow and hair are not clipped (fog
-  takes the lamp's nearest point on the ray, hair its middle).
+  with `light_occlusion` (turned back on, the faces of every lamp still
+  holding tiles are drawn again, a few a frame, for readings to come).
+  Fog's lamp glow and hair are not clipped (fog takes the lamp's nearest
+  point on the ray, hair its middle).
+  A lit box is hidden texel by texel (the tower's PC run: the boxes were
+  known, 100 to 140 binned by them, yet 0 to 4 hidden; a room's box over
+  the ceiling is nearer than the ceiling's far end, so one nearest point
+  against the farthest drawn over its whole rectangle never hid it). From
+  the finest level spanning it in 2 x 2, each texel's pyramid from half
+  the near plane out to its farthest drawn is tried against the box (the
+  pyramid's six faces, then the box's three axes); a texel it misses
+  hides its part, one it meets is tried finer, and meeting one of the
+  finest copied shows the lamp. Boxed lamps are tried nearest first, at
+  most 4,096 texels a box and 40,000 a binning (under a millisecond);
+  past them shown, counted as `lamp_boxes.untried`. The copied levels
+  start at most 256 across (was 128: 256 x 128 at 1440p, whose pyramid
+  is 2048 x 1024): near the horizon a coarse texel over the ceiling
+  reaches higher above it than the slab is thick. When the view now looks
+  nowhere that frame's did not, with no nearer near plane
+  (`light_view_within`), the box's part off that frame's view, or behind
+  its eye (the room above or below spans the camera), is off this view
+  too and is cut away (behind the eye: the box round its part ahead).
+  The box is widened 2 cm (it is measured). The camera moved since the
+  copy: a ray from it to the box crosses the surface drawn round its way
+  wherever that runs on unbroken, but may slip past an edge (a door's
+  jamb before the room beyond, the sky past a roof). So round each texel,
+  as far as the nearest there swings (gone over its distance; the
+  nearest of the first level's texels under each, a second pyramid made
+  on the CPU, `DepthSnapshot::nearest`), on the level where that is one
+  texel either way: the farthest there past twice the nearest is an edge
+  and the texel is unsure (tried finer, or shown). With the reading's own
+  margin a 30 cm slab leaves about 12 cm over the ceiling: the rooms over
+  and under are hidden standing and walking (3.5 and 7 cm since the
+  copy), not running (10 cm: shown, never wrong, only not saved).
   In the world (lights part L2b), any entity can carry a `world::Lamp`
   (saved with it, only when set; kept while off) and so can a kit piece,
   lighting every placement. The editor's scene frame turns each into a
