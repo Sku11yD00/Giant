@@ -210,16 +210,16 @@ geometry::ClusterMesh ClusterCache::build(const geometry::TriangleMesh& mesh, st
     if (!bytes.empty()) {
         geometry::ClusterMesh read;
         if (unpack(bytes, read)) {
-            ++m_stats.read;
+            ++m_read;
             return read;
         }
-        ++m_stats.refused;
+        ++m_refused;
         log_warning("editor", "the kept clusters in " + hex(h) + hex(h2) + ".gclusters could not be read: built again");
     }
     bytes = {};
     geometry::ClusterMesh made = make();
     if (made.empty()) return made;
-    if (write_file(file, pack(made))) ++m_stats.built;
+    if (write_file(file, pack(made))) ++m_built;
     return made;
 }
 
@@ -245,16 +245,16 @@ geometry::TriangleMesh ClusterCache::simplify(const geometry::TriangleMesh& part
     if (!bytes.empty()) {
         geometry::TriangleMesh read;
         if (unpack_mesh(bytes, read)) {
-            ++m_stats.read;
+            ++m_read;
             return read;
         }
-        ++m_stats.refused;
+        ++m_refused;
         log_warning("editor", "the kept far part in " + hex(h) + hex(h2) + ".gsimple could not be read: made again");
     }
     bytes = {};
     geometry::TriangleMesh made = geometry::simplify_part(part, error, leaf_triangles, locked);
     if (made.indices.empty()) return made;
-    if (write_file(file, pack_mesh(made))) ++m_stats.built;
+    if (write_file(file, pack_mesh(made))) ++m_built;
     return made;
 }
 

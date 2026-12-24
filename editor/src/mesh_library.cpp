@@ -1178,6 +1178,11 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
     bool choppable = false;
     if (source_path.starts_with(k_assembly_prefix) || is_assembly_file(source_path)) {
         std::string why;
+        // (What was being prepared for it on other threads is waited for, then read back.)
+        if (chop) {
+            for (std::future<void>& warming : m_warming) warming.wait();
+            m_warming.clear();
+        }
         // (A chop mesh reads the assembly its tree kept, without a copy of its own.)
         const std::shared_ptr<const AssemblySource> kept = chop ? chop_assembly(source_path) : nullptr;
         if (kept == nullptr) assembly = read_assembly(source_path, why);
@@ -1191,7 +1196,23 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
             // (A piece of the cut trunk keeps its open edges in place: they meet the other pieces'.)
             if (!assembly) chop_locks = geometry::locks_on_edges(imported.mesh);
         } else {
-            choppable = leaf_triangles == 0 && chop_source(path, assembly->assembly, true) != nullptr;
+            const std::shared_ptr<const ChopSource> cut = leaf_triangles == 0 ? chop_source(path, assembly->assembly, true) : nullptr;
+            choppable = cut != nullptr;
+            // Its two cut trunks are asked for right after it (import_chop), each as long to
+            // prepare as the whole one: with a folder to keep them in they are prepared now on
+            // threads of their own, beside this one's work on the whole trunk, and read back then.
+            if (choppable && m_clusters.keeps()) {
+                const float far_error = assembly->assembly.far_error;
+                for (const bool top : {false, true}) {
+                    m_warming.push_back(std::async(std::launch::async, [this, cut, top, far_error] {
+                        const geometry::TriangleMesh& trunk = top ? cut->meshes.top : cut->meshes.open;
+                        if (trunk.indices.size() / 3 < ClusterCache::k_least_triangles) return;
+                        const std::vector<u8> locks = geometry::locks_at(trunk, cut->meshes.cut.center.y, cut->meshes.over.center.y);
+                        (void)m_clusters.simplify(trunk, far_error, 0, locks);
+                        (void)m_clusters.build(trunk, locks, 0);
+                    }));
+                }
+            }
             if (choppable) chop_assembly(path, std::make_shared<const AssemblySource>(*assembly), true);
         }
         step("cut");
