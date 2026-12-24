@@ -12777,6 +12777,21 @@ changed; a changed one gets the reset dot, which puts it back to automatic.
 The hover tip says the automatic value either way. The command's field
 takes the value, or null for automatic.
 
+## The Outliner's kinds (editor redesign, piece 4)
+
+Each row of the Outliner starts with an icon for what the thing is, in a
+colour (`ui/entity_kinds.h`): a person, a light, an effect, a prefab's
+part, then by shape (a model, a kit, a decal, cloth, a rope; planes,
+spheres and cubes in grey); the first kind that fits is shown. Colours
+are hues fitted to the theme and accent so they stand off its panel,
+fields, cards and a picked row at 3:1 or more (tested), worked out once
+per theme. A hidden thing's icon and name are dimmed, and an eye at the
+row's right (shown while the row is hovered, or always while hidden;
+none on a person, whom `set_person` changes) hides or shows it
+(`set_entity` visible). The row's card names its kind and prefab. A kind
+is one table entry with a test of what it fits; a feature adds its own
+with `add_entity_kind`, tried before the plain shapes.
+
 ## Asset thumbnails (editor UI plan, piece 4)
 
 Tiles show a 128-texel picture of the asset where its kind has a maker
