@@ -739,7 +739,18 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
             if (!over) break;
         }
     };
+    // (Its reach makes no point faster: it puts the length right, each point after the last all the way to the
+    // end, and what that moved a long tail by would else be speed the tail never had. A long rope hung against a
+    // ball was thrown about by it for good.)
+    m_scratch.resize(n);
+    for (u32 i = 0; i < n; ++i) m_scratch[i] = m_points[i] - m_previous[i];
     reach(false);
+    for (u32 i = 0; i < n; ++i) {
+        if (m_inverse_mass[i] == 0.0f) continue;
+        const Vec3 v = m_points[i] - m_previous[i];
+        const float fast = length_squared(v), was_fast = length_squared(m_scratch[i]);
+        if (fast > was_fast && fast > 1e-12f) m_previous[i] = m_points[i] - v * std::sqrt(was_fast / fast);
+    }
     // Held at both ends and all but taut, the passes can end with what is left
     // over at the first piece: shared among them all instead (reached along
     // from the origin's end once more, and each point put between the two

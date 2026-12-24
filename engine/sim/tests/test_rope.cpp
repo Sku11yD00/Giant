@@ -2423,3 +2423,30 @@ GIANT_TEST("rope movers stress: crates and balls thrown about a yard of hanging 
     }
     std::printf("    a frame of 24 lines among 60 movers: %.3f ms on average, %.3f ms at worst\n", all_ms / static_cast<double>(std::max<u64>(frames_timed, 1)), worst_ms);
 }
+GIANT_TEST("rope solids: a long rope hanging against a ball is not thrown about by its own length: it calms and comes to rest") {
+    // (The pass that puts a line's length right from its held end moved the whole tail below a ball each step,
+    // and that was speed to it: a rope over 5 m long thrashed at up to 30 m/s for good.)
+    for (const float metres : {5.0f, 6.0f, 7.9f}) {
+        for (const float off : {0.1f, 0.25f, 0.38f}) {
+            for (const bool late : {false, true}) {
+                Hung h(metres);
+                RopeSolid solid;
+                solid.round = true;
+                solid.half = {0.4f, 0.4f, 0.4f};
+                solid.center = {100.0 + static_cast<double>(off), 3.0, 50.0};
+                if (late) run(h.ropes, {}, 60.0f);
+                GIANT_CHECK(h.ropes.set_solid(9, solid));
+                float early = 0.0f, later = 0.0f;
+                for (int i = 0; i < 9000; ++i) {
+                    const std::vector<Vec3> before = h.line().points();
+                    h.ropes.step(1.0 / 60.0, {}, {});
+                    if (i >= 1200 && i < 3600) early = std::max(early, h.fastest(before));
+                    if (i >= 8400) later = std::max(later, h.fastest(before));
+                }
+                std::printf("    %.1f m, the ball %.2f m aside, %s: fastest point from 20 s to 60 s %.3f m a step, in the last 10 s of 150 %.4f; asleep %d\n", static_cast<double>(metres),
+                            static_cast<double>(off), late ? "set once it hung at rest" : "there from the start", static_cast<double>(early), static_cast<double>(later), h.line().asleep() ? 1 : 0);
+                GIANT_CHECK(early < 0.1f && later < 0.001f && h.line().asleep() && deepest(h.ropes, 1, solid) < 0.002f && h.ropes.stats().resets == 0);
+            }
+        }
+    }
+}
