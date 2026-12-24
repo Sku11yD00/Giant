@@ -157,6 +157,7 @@ class WaterFalls;
 class WaterSurf;
 class WaterRocks;
 class NavState;
+class LinkClips;
 class WalkerState;
 class FollowerState;
 class HandState;
@@ -527,6 +528,8 @@ struct EditorState {
     NavState* nav = nullptr;
     // Entities sent walking (walk_to); set by main (and tests). Null: none walk.
     WalkerState* walkers = nullptr;
+    // What walkers' characters play over nav links (link_clips.h); set by main (and tests). Null: not told.
+    LinkClips* link_clips = nullptr;
     // Entities grown on screen (grow); set by main (and tests). Null: none grow.
     GrowthState* growth = nullptr;
     // Growth pulses on those (growth_pulse.h); set by main (and tests). Null: none pulse.

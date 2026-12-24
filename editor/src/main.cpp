@@ -71,6 +71,7 @@
 #include "swing_state.h"
 #include "nav_state.h"
 #include "ragdoll_state.h"
+#include "link_clips.h"
 #include "walker_state.h"
 #include "audio_state.h"
 #include "profiler.h"
@@ -758,6 +759,8 @@ int run(const Options& options) {
     ropes.set_loose(&physics.bodies().piece_poses()); // (and no rope is kept out of what has come down)
     state.nav = &nav;
     editor::WalkerState walkers(physics, nav); // after both: its characters and searches go first
+    editor::LinkClips link_clips;
+    state.link_clips = &link_clips;
     state.walkers = &walkers;
     editor::GrowthState growth;
     state.growth = &growth;
@@ -2133,6 +2136,8 @@ int run(const Options& options) {
                 animation.set_goal(id, editor::AnimationState::goal_of(editor::WalkerState::clip_velocity(walker), walker.yaw));
             }
         }
+        // Those over a nav link leap, drop or climb (their files' clips of those names, or the link's own).
+        link_clips.update(state.scene, meshes, walkers, animation);
         // Those reaching: each hand's goal for the pose to come, then its palm where that pose has it.
         hands.update(hands_around, game_delta);
         animation.update(state.scene, meshes, scene_frame.take_for_animation(), game_delta);
