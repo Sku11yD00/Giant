@@ -2225,7 +2225,6 @@ GIANT_TEST("rope movers stress: crates and balls thrown about a yard of hanging 
         float deepest = 0.0f, longest = 0.0f; // (longest: of its rest length)
     };
     Tally hung, strung;
-    static int dbg_hist[8] = {}, dbg_tick[3] = {}, dbg_balls = 0, dbg_tip = 0, dbg_tip3 = 0; static int dbg_which = 0; static usize dbg_m = 0, dbg_mi = 0; static int dbg_x[3][2][3][2] = {}; static int dbg_shown = 0, dbg_line = -1;
     double worst_ms = 0.0, all_ms = 0.0;
     u64 frames_timed = 0;
     for (const u32 first_seed : seeds) {
@@ -2293,7 +2292,6 @@ GIANT_TEST("rope movers stress: crates and balls thrown about a yard of hanging 
                 given[k] = t.mover;
             }
         };
-        float dbg_fast = 0.0f, dbg_size = 0.0f; bool dbg_round = false; u32 dbg_in = 0, dbg_p = 0, dbg_n = 0;
         std::vector<std::vector<u32>> caught(k_lines, std::vector<u32>(thrown.size(), 0u)); // looks left in which a line is caught on a mover
         const auto look = [&](bool judged) {
             for (u32 i = 0; i < k_lines; ++i) {
@@ -2304,7 +2302,7 @@ GIANT_TEST("rope movers stress: crates and balls thrown about a yard of hanging 
                 Tally& tally = (i & 1u) == 0 ? hung : strung;
                 tally.longest = std::max(tally.longest, measured(line) / line.metres());
                 if (!judged) continue;
-                float deep = 0.0f; dbg_in = 0;
+                float deep = 0.0f;
                 bool at_hold = false, taut = false;
                 const float half = 0.5f * line.settings().thickness;
                 for (u32 p = 0; p < line.points().size(); ++p) {
@@ -2355,18 +2353,9 @@ GIANT_TEST("rope movers stress: crates and balls thrown about a yard of hanging 
                                 in_it = 0.0f;
                             }
                         }
-                        if (in_it > deep) { deep = in_it; dbg_fast = length(thrown[static_cast<usize>(&m - given.data())].speed); dbg_round = m.solid.round; dbg_size = reach; dbg_p = p; dbg_n = static_cast<u32>(line.points().size()); dbg_mi = static_cast<usize>(&m - given.data()); }
-                        if (in_it > 0.0f) ++dbg_in;
+                        deep = std::max(deep, in_it);
                     }
                 }
-                if (((deep > 0.05f && dbg_fast < 7.0f && (i & 1u) == 0 && dbg_line < 0) || dbg_line == static_cast<int>(i)) && dbg_which == 0 && dbg_shown < 7) { dbg_line = static_cast<int>(i); ++dbg_shown; std::printf("DBG line %u (%s) point %u of %u deep %.3f in %s size %.2f speed %.1f; asleep %d touching %u movers-in %u steps %u\n", i, (i & 1u) == 0 ? "hung" : "strung", dbg_p, dbg_n, static_cast<double>(deep), dbg_round ? "ball" : "crate", static_cast<double>(dbg_size), static_cast<double>(dbg_fast), line.asleep() ? 1 : 0, line.touching(), dbg_in, ropes.stats().steps);
-                    if (dbg_shown == 1) dbg_m = dbg_mi;
-                    const RopeMover& mm = given[dbg_m]; const Thrown& tt = thrown[dbg_m];
-                    std::printf("   crate half %.2f %.2f %.2f speed %.2f %.2f %.2f spin %.2f; points in its frame:", static_cast<double>(mm.solid.half.x), static_cast<double>(mm.solid.half.y), static_cast<double>(mm.solid.half.z), static_cast<double>(tt.speed.x), static_cast<double>(tt.speed.y), static_cast<double>(tt.speed.z), static_cast<double>(tt.spin));
-                    for (u32 pp = 0; pp < 9; ++pp) { const Vec3 w = at(line, pp, places[i]); const Vec3 q = rotate(conjugate(mm.solid.rotation), w - Vec3{static_cast<float>(mm.solid.center.x), static_cast<float>(mm.solid.center.y), static_cast<float>(mm.solid.center.z)}); std::printf(" (%.2f %.2f %.2f)", static_cast<double>(q.x), static_cast<double>(q.y), static_cast<double>(q.z)); }
-                    std::printf("\n"); }
-                if (deep > 0.01f) { ++dbg_x[deep > 0.2f ? 2 : deep > 0.05f ? 1 : 0][dbg_fast < 7.0f ? 0 : 1][dbg_which][(i & 1u)]; }
-                if (deep > 0.01f) { ++dbg_hist[std::min(static_cast<int>(dbg_fast / 2.0f), 7)]; dbg_tick[dbg_which]++; if (dbg_round) ++dbg_balls; if (dbg_p + 1 == dbg_n) ++dbg_tip; if (dbg_p + 3 >= dbg_n) ++dbg_tip3; }
                 ++tally.looks;
                 tally.at_hold += at_hold ? 1u : 0u;
                 tally.taut += taut ? 1u : 0u;
@@ -2379,7 +2368,6 @@ GIANT_TEST("rope movers stress: crates and balls thrown about a yard of hanging 
         };
         // Ten seconds at 60 frames a second, ten at 144 (frames with no step between), then three of long frames (20 a second).
         for (const float tick : {1.0f / 60.0f, 1.0f / 144.0f, 1.0f / 20.0f}) {
-            dbg_which = tick > 0.04f ? 2 : tick < 0.01f ? 1 : 0;
             for (float t = 0.0f; t < (tick > 0.04f ? 3.0f : 10.0f); t += tick) {
                 fly(tick);
                 GIANT_CHECK(ropes.set_movers(given) == 0);
@@ -2426,9 +2414,12 @@ GIANT_TEST("rope movers stress: crates and balls thrown about a yard of hanging 
                     static_cast<unsigned long long>(t.looks), static_cast<unsigned long long>(t.touched), static_cast<unsigned long long>(t.at_hold), static_cast<unsigned long long>(t.taut), static_cast<unsigned long long>(t.over_1cm), static_cast<unsigned long long>(t.over_5cm),
                     static_cast<unsigned long long>(t.over_20cm), static_cast<double>(t.deepest), static_cast<double>(t.longest));
     };
-    std::printf("DBG by speed/2:"); for (int v : dbg_hist) std::printf(" %d", v); std::printf(" | tick60 %d tick144 %d tick20 %d | balls %d tip %d tip3 %d\n", dbg_tick[0], dbg_tick[1], dbg_tick[2], dbg_balls, dbg_tip, dbg_tip3);
-    for (int d = 0; d < 3; ++d) for (int f = 0; f < 2; ++f) { std::printf("DBG depth class %d %s:", d, f ? "fast" : "slow"); for (int t = 0; t < 3; ++t) std::printf("  tick%d hung %d strung %d", t, dbg_x[d][f][t][0], dbg_x[d][f][t][1]); std::printf("\n"); }
     say("hanging ropes", hung);
     say("strung lines", strung);
+    // What is left: a rope drawn fast over a mover's edge cuts the corner for a few frames (its length has the
+    // last word). Seldom, by centimetres, and never by much.
+    for (const Tally* t : {&hung, &strung}) {
+        GIANT_CHECK(t->touched >= 500 && t->over_1cm * 25 <= t->touched && t->over_5cm * 40 <= t->touched && t->over_20cm * 500 <= t->touched && t->longest < 1.06f);
+    }
     std::printf("    a frame of 24 lines among 60 movers: %.3f ms on average, %.3f ms at worst\n", all_ms / static_cast<double>(std::max<u64>(frames_timed, 1)), worst_ms);
 }
