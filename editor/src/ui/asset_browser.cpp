@@ -258,7 +258,8 @@ void AssetBrowser::draw_bar(const AssetIndex& index) {
         ImGui::SameLine();
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5.0f);
         float size = m_state.asset_view.tile_size;
-        if (ImGui::SliderFloat("##tile_size", &size, AssetView::k_tile_smallest, AssetView::k_tile_largest, "Size")) show({{"tile_size", size}});
+        if (ImGui::SliderFloat("##tile_size", &size, AssetView::k_tile_smallest, AssetView::k_tile_largest, "Size",
+                               ImGuiSliderFlags_AlwaysClamp)) show({{"tile_size", size}});
         item_help("How big the tiles are (or hold Ctrl and turn the mouse wheel over them)");
     }
     ImGui::SameLine();
@@ -307,7 +308,11 @@ void AssetBrowser::draw_folders(const AssetIndex& index) {
         ImGui::Dummy(ImVec2(ImGui::GetFrameHeight(), ImGui::GetFrameHeight()));
         ImGui::SameLine();
         if (ImGui::Selectable(label, view.favorites)) show({{"favorites", !view.favorites}, {"tag", ""}, {"folder", ""}});
-        for (const auto& [tag, count] : m_state.asset_notes->all_tags()) {
+        if (m_tags_of != m_state.asset_notes) {
+            m_tags_of = m_state.asset_notes;
+            m_tags = m_tags_of->all_tags();
+        }
+        for (const auto& [tag, count] : m_tags) {
             std::snprintf(label, sizeof label, "#%s (%zu)", tag.c_str(), count);
             ImGui::Dummy(ImVec2(ImGui::GetFrameHeight(), ImGui::GetFrameHeight()));
             ImGui::SameLine();

@@ -213,7 +213,8 @@ void register_layout_commands(ai::CommandRegistry& registry, EditorState& state)
          "layouts to pick from (set_editor_layout) and the one picked, what the toolbar's Add menu places (each a "
          "create_entity's arguments), the UI's size (ui_scale: 0 is automatic), and what drawing each panel costs a frame "
          "(`ui_ms` on each, and `ui_ms` by name with the bars' and the viewport overlays' own: smoothed over some 20 frames; "
-         "a panel not drawn keeps its last).",
+         "a closed panel keeps its last; one behind another tab costs about nothing; Find anything and the asset drawer "
+         "are under \"(find anything)\").",
          Json{{"type", "object"}, {"additionalProperties", false}},
          true,
          [&state](const Json&, CommandContext&) { return CommandResult::success(state.layout.to_json()); }});

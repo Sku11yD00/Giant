@@ -135,9 +135,10 @@ public:
     bool settings_read() const { return m_settings_read; }
 
     // What drawing each panel costs (its contents, on the main thread), smoothed over the last 20 frames
-    // or so; the bars and the viewport's overlays under "(menu bar)", "(toolbar)", "(status bar)",
-    // "(side rail)" and "(viewport)". Shown in list_panels (`ui_ms`): which panel to look at when the UI
-    // grows slow.
+    // or so (a panel behind another tab costs about nothing, so its number falls; a closed one keeps its
+    // last). The rest under "(menu bar)", "(toolbar)", "(status bar)", "(side rail)", "(viewport)" (with
+    // the play ring), "(viewport tools)" (scatter graph overlay, path pen) and "(find anything)" (with the
+    // asset drawer). Shown in list_panels (`ui_ms`): which panel to look at when the UI grows slow.
     void note_ui_ms(std::string_view panel, float ms);
     float ui_ms(std::string_view panel) const;
     const std::vector<std::pair<std::string, float>>& ui_costs() const { return m_ui_costs; }
