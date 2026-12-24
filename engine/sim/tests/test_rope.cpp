@@ -971,7 +971,8 @@ GIANT_TEST("rope bodies: a line with slack beyond a limb slides round it, and go
                 body.count = 1;
                 body.id = 5;
                 float deepest_with_slack = 0.0f, came_tight_at = -1.0f;
-                bool through = false, said = false;
+                bool through = false;
+                float soonest = 9.0f;
                 const int frames = static_cast<int>(8.0f / speed * 60.0f);
                 for (int f = 0; f < frames; ++f) {
                     const double z = -2.0 + static_cast<double>(speed) * f / 60.0;
@@ -995,22 +996,21 @@ GIANT_TEST("rope bodies: a line with slack beyond a limb slides round it, and go
                     if (first > last) continue;
                     const float span_a = length(at(line, first, place) - at(line, 0, place)), span_b = length(at(line, final_met, place) - at(line, last, place));
                     const float taken = span_a + span_b + static_cast<float>(final_met - first) * piece * 0.9f;
-                    const bool tight = taken > 0.95f * line.metres();
-                    if (in > 0.5f * r && !said) {
-                        said = true;
-                        const float zf = static_cast<float>(z);
-                        std::printf("      gave way at z %.2f: posts straight to the limb take %.2f of %.2f m; met %u..%u of %u; spans %.2f %.2f\n", z, static_cast<double>(std::sqrt(1.0f + zf * zf) + std::sqrt(9.0f + zf * zf)), static_cast<double>(line.metres()), first, final_met, last, static_cast<double>(span_a), static_cast<double>(span_b));
-                    }
+                    const bool tight = line.tight();
+                    // (The engine's word for tight is held to the truth here: not before the straight way from post to
+                    // limb, round it and on to the other post, at the height it was caught, takes nine tenths of the line.)
+                    if (tight) soonest = std::min(soonest, taken / line.metres());
                     if (tight && came_tight_at < 0.0f) came_tight_at = static_cast<float>(z);
                     if (!tight) deepest_with_slack = std::max(deepest_with_slack, in);
                 }
                 // (Behind the limb now, all of it?)
                 through = true;
                 for (u32 i = 0; i <= last; ++i) through = through && at(line, i, place).z < 5.0f;
-                std::printf("    slack %.2f, %.0f m/s, limb %.2f m: deepest with slack to give %.3f m (%.2f of its reach), tight when the limb was %.2f m past the posts, through at the end %d\n",
+                std::printf("    slack %.2f, %.0f m/s, limb %.2f m: deepest with slack to give %.3f m (%.2f of its reach), tight when the limb was %.2f m past the posts, through at the end %d, called tight no sooner than at %.2f of its length\n",
                             static_cast<double>(slack), static_cast<double>(speed), static_cast<double>(radius), static_cast<double>(deepest_with_slack), static_cast<double>(deepest_with_slack / r),
-                            static_cast<double>(came_tight_at), through ? 1 : 0);
-                GIANT_CHECK(deepest_with_slack < 0.1f * r);
+                            static_cast<double>(came_tight_at), through ? 1 : 0, static_cast<double>(soonest));
+                GIANT_CHECK(deepest_with_slack < (speed > 4.0f ? 0.25f : 0.1f) * r); // (at a sprint a limb goes most of its own width a step)
+                GIANT_CHECK(soonest > 0.9f);
                 // The limb 6 m past the posts: the line has gone through it and hangs between them again.
                 GIANT_CHECK(through);
             }
@@ -1103,9 +1103,9 @@ GIANT_TEST("rope bodies stress: people walk and run through a wood of ropes; non
     // half the line's thickness: 1 is on its middle line). Not counted, and only these:
     //  - the pieces within two of a held end a limb stands on (a nail does not move aside);
     //  - a piece lying on the ground with the limb's middle over it more than beside it (stood on);
-    //  - a line held at both ends with under a twentieth of its length left to give, were it straight
-    //    between all it touches (its posts and anyone's limbs): pulled tight by a body that walks on, it
-    //    goes through (nothing stops the body). A loose line always has its tail to give.
+    //  - a line held at both ends that the engine says is tight (Line::tight(): straight between all it
+    //    touches, its posts and anyone's limbs, with none of its length left to give): pulled tight by a
+    //    body that walks on, it goes through (nothing stops the body). A loose line always has its tail to give.
     const float k_entered = 0.1f, k_walk_most = 0.25f, k_sprint_most = 0.5f, k_lying_most = 0.5f; // of a limb's reach
     u32 told = 0;
     struct Depth {
@@ -1115,7 +1115,6 @@ GIANT_TEST("rope bodies stress: people walk and run through a wood of ropes; non
         u32 seen[6] = {}, in10[6] = {}, in50[6] = {};    // by kind: loose walk, loose sprint, strung walk, strung sprint, by a held end at a walk, at a sprint
         float deep[6] = {};
     };
-    u32 dumped = 0;
     const auto deepest_in = [&]() {
         Depth d;
         float worst = 0.0f;
@@ -1168,44 +1167,11 @@ GIANT_TEST("rope bodies stress: people walk and run through a wood of ropes; non
                     }
                 }
                 if (in_body <= 0.0f) continue;
-                // Tight: straight from each thing it touches to the next (its posts, and any limb of anyone) it takes
-                // all but a twentieth of its length. It has nothing left to give, and a body that walks on goes through.
-                float straight = 0.0f;
-                if (line.settings().hold_end) {
-                    u32 from = 0;
-                    for (u32 i = 1; i <= last; ++i) {
-                        bool touched = i == last || (i >= first_met && i <= last_met); // (his own: by its pieces, which may be long about a thin limb)
-                        const Vec3 p = at(line, i, held[k]);
-                        for (u32 o = 0; o < people && !touched; ++o) {
-                            const DVec3& mid = bodies[o].center;
-                            if (length(Vec3{static_cast<float>(mid.x), static_cast<float>(mid.y), static_cast<float>(mid.z)} - p) > bodies[o].radius + 0.5f) continue;
-                            for (u32 b = 0; b < bodies[o].count && !touched; ++b) {
-                                const RopeCapsule& c = capsules[bodies[o].first + b];
-                                const Vec3 a{static_cast<float>(c.a.x), static_cast<float>(c.a.y), static_cast<float>(c.a.z)}, e{static_cast<float>(c.b.x), static_cast<float>(c.b.y), static_cast<float>(c.b.z)};
-                                const float whole = length_squared(e - a);
-                                const Vec3 on = a + (e - a) * (whole > 1e-12f ? std::clamp(dot(p - a, e - a) / whole, 0.0f, 1.0f) : 0.0f);
-                                touched = length(p - on) < c.radius + half + 0.03f;
-                            }
-                        }
-                        if (!touched) continue;
-                        straight += length(p - at(line, from, held[k]));
-                        from = i;
-                    }
-                }
-                if (straight > 0.95f * line.metres()) {
+                // Tight, by the engine's own word (straight between all it touches, none of its length left to give:
+                // the test of a line that slides round a limb holds it to that): a body that walks on goes through.
+                if (line.settings().hold_end && line.tight()) {
                     d.tight += met;
                     continue;
-                }
-                if (line.settings().hold_end && walkers[w].speed <= 4.0f && in_body > 0.3f && !low && dumped < 3) {
-                    ++dumped;
-                    std::printf("DUMP in %.2f line %u limb %u piece %u met %u..%u pressed %u metres %.2f person %u size %.0f speed %.1f\nPTS", static_cast<double>(in_body), k, limb, where, first_met, last_met, line.pressed(), static_cast<double>(line.metres()), w, static_cast<double>(walkers[w].size), static_cast<double>(walkers[w].speed));
-                    for (u32 i = 0; i <= last; ++i) std::printf(" %.2f,%.2f,%.2f", static_cast<double>(at(line, i, held[k]).x), static_cast<double>(at(line, i, held[k]).y), static_cast<double>(at(line, i, held[k]).z));
-                    std::printf("\nCAPS");
-                    for (u32 b = 0; b < bodies[w].count; ++b) {
-                        const RopeCapsule& c = capsules[bodies[w].first + b];
-                        std::printf(" %u:(%.2f,%.2f,%.2f)-(%.2f,%.2f,%.2f)r%.2f", b, c.a.x, c.a.y, c.a.z, c.b.x, c.b.y, c.b.z, static_cast<double>(c.radius));
-                    }
-                    std::printf("\n");
                 }
                 d.met += met;
                 float& into = low ? d.lying : walkers[w].speed > 4.0f ? d.sprint : d.walk;

@@ -75,6 +75,7 @@ struct RopeStats {
     u32 touching = 0;  // and points against a solid, of the same lines
     u32 solids = 0;    // solids known
     u32 pressed = 0;   // last step: points against a body's capsule (counted in `touching` too)
+    u32 tight = 0;     // last step: lines pulled tight about a body and taken through it
     u32 bodies = 0;    // bodies known
     u64 resets = 0;    // in all: lines put back at rest after going wrong (numbers not finite)
 };
@@ -167,6 +168,9 @@ public:
         u32 threaded() const { return static_cast<u32>(m_threaded.size()); }
         // Points against a body's capsule at the last step (counted in touching() too).
         u32 pressed() const { return m_pressed; }
+        // Last step: pulled tight about a body (straight between all it touched, none of its length left to
+        // give) and so taken through it. A game may read it as a trip line run into.
+        bool tight() const { return m_tight; }
 
     private:
         friend class Ropes;
@@ -237,6 +241,7 @@ public:
         std::vector<Vec3> m_pressed_out; // scratch: and the way out of the limb each was moved
         std::vector<Vec3> m_laid;        // scratch: the line as its length left it, before the bodies' last word
         u32 m_pressed = 0;
+        bool m_tight = false;
         float m_time = 0.0f; // seconds of steps not yet taken
     };
 

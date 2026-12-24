@@ -34,7 +34,7 @@ constexpr float k_body_stood = 0.5f;      // of the way from a limb's middle to 
 constexpr float k_body_side = 0.25f;      // of a limb's reach, squared: a piece that began a step this far from its middle or more keeps that side of it
 constexpr float k_body_tight = 0.97f;     // of its length taken by the straight runs between all it touches: a line that has no more to give a body
 constexpr float k_body_whole = 1.25f;     // of its whole length a line is never left, whatever holds it
-constexpr u32 k_body_last = 3;            // passes of the bodies' last word
+constexpr u32 k_body_last = 6;            // passes of the bodies' last word
 constexpr float k_body_by = 0.01f;        // metres from a limb's skin a piece still counts as touching it
 constexpr float k_body_stretch = 1.1f;    // of its length a piece may be left as a step ends, laid round a body, before it is taken through it
 constexpr float k_body_carry = 0.25f;     // metres: pushed further by a body in a step, it gains no speed from it
@@ -176,6 +176,7 @@ void Ropes::Line::reset(const Vec3& down_in) {
     m_grounded = 0;
     m_touching = 0;
     m_pressed = 0;
+    m_tight = false;
     m_placed = true;
     m_solids_stale = true;
     m_time = 0.0f;
@@ -762,6 +763,7 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
         reach(true);
         m_pressed = std::max(m_pressed, on_bodies(1.0f, 1.0f));
     }
+    m_tight = false;
     if (m_pressed > 0) {
         reach(false, k_body_stretch);
         // The length has had its word piece by piece; the body has the last one while the line has length left
@@ -792,7 +794,8 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
             last_touch = i;
         }
         const float rest = m_spacing * static_cast<float>(n - 1);
-        if (straight > k_body_tight * rest || whole > k_body_whole * rest) std::copy(m_laid.begin(), m_laid.end(), m_points.begin());
+        m_tight = straight > k_body_tight * rest || whole > k_body_whole * rest;
+        if (m_tight) std::copy(m_laid.begin(), m_laid.end(), m_points.begin());
         // (And a limb pushes it through no wall: the solids have the word over the bodies.)
         m_touching = on_solids(true);
     }
@@ -1488,9 +1491,11 @@ void Ropes::step(double seconds, const WindState& wind, const DVec3& camera, con
     }
     m_stats.simulated = static_cast<u32>(m_moving.size());
     m_stats.pressed = 0;
+    m_stats.tight = 0;
     bool stepped = m_moving.empty();
     for (usize k = 0; k < m_moving.size(); ++k) {
         m_stats.pressed += m_moving[k]->m_pressed;
+        m_stats.tight += m_moving[k]->m_tight ? 1u : 0u;
         m_stats.steps += steps[k];
         stepped = stepped || steps[k] > 0;
         m_stats.resets += broke[k];
