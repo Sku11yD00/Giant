@@ -856,6 +856,90 @@ GIANT_TEST("rope solids: a house set down over a resting rope lifts it onto its 
     std::printf("    its middle hung at %.3f m; the slab's top is at %.3f m; it lies at %.3f m\n", static_cast<double>(low), static_cast<double>(low) + 0.13, static_cast<double>(mid));
     GIANT_CHECK(line.threaded() == 0 && deepest(ropes, 1, wall) < 0.002f && deepest(ropes, 1, slab) < 0.002f);
     GIANT_CHECK(mid > low + 0.13f && line.touching() > 0 && ropes.stats().resets == 0);
+
+GIANT_TEST("rope bodies: a limb pushes a hanging rope aside and carries it, a thin arm is not jumped, a sleeper wakes") {
+    Ropes ropes;
+    world::RopeSettings s;
+    s.end = {0.0f, -3.0f, 0.0f};
+    s.hold_end = false;
+    s.slack = 1.0f;
+    s.thickness = 0.04f;
+    world::Transform high;
+    high.position = {100.0, 5.0, 50.0}; // far from the origin: bodies are given in the world
+    ropes.set(1, s, high);
+    run(ropes, {}, 12.0f, nullptr);
+    GIANT_CHECK(ropes.find(1)->asleep()); // hanging straight down, at rest
+    // An arm (5 cm thick, level, across the rope's way) comes at it from the side at walking pace and stops under where it hangs from.
+    RopeCapsule arm;
+    arm.radius = 0.05f;
+    RopeBody body;
+    body.radius = 1.0f;
+    body.count = 1;
+    const auto place_arm = [&](double x) {
+        arm.a = {100.0 + x, 3.5, 49.5};
+        arm.b = {100.0 + x, 3.5, 50.5};
+        body.center = {100.0 + x, 3.5, 50.0};
+        ropes.set_bodies({&body, 1}, {&arm, 1});
+    };
+    // Near, not touching: it sleeps on.
+    place_arm(-0.5);
+    run(ropes, {}, 0.1f, nullptr);
+    GIANT_CHECK(ropes.find(1)->asleep() && ropes.stats().bodies == 1 && ropes.stats().pressed == 0);
+    float deepest_in = 0.0f;
+    u32 most_pressed = 0;
+    for (int frame = 0; frame < 90; ++frame) {
+        const double x = std::min(-0.5 + 1.5 * (frame / 60.0), 0.6); // 1.5 m/s, to 0.6 m past where it hung
+        place_arm(x);
+        run(ropes, {}, 1.0f / 60.0f, nullptr);
+        const Ropes::Line& line = *ropes.find(1);
+        most_pressed = std::max(most_pressed, line.pressed());
+        for (u32 i = 0; i < line.points().size(); ++i) {
+            const Vec3 p = at(line, i, high);
+            // How far inside the arm's skin (its middle line runs along z).
+            const float dz = std::clamp(p.z, 49.5f, 50.5f);
+            const float from = length(Vec3{p.x - static_cast<float>(100.0 + x), p.y - 3.5f, p.z - dz});
+            deepest_in = std::max(deepest_in, 0.05f + 0.02f - from);
+        }
+    }
+    const Ropes::Line& line = *ropes.find(1);
+    std::printf("    an arm through a hanging rope: %u points against it at most, deepest %.4f m in\n", most_pressed, static_cast<double>(deepest_in));
+    GIANT_CHECK(!line.asleep() && most_pressed >= 1 && deepest_in < 0.002f);
+    // The rope hangs over the arm now: bent aside at its height, its tail down the far side or carried along.
+    run(ropes, {}, 4.0f, nullptr);
+    float aside = 0.0f;
+    for (u32 i = 0; i < line.points().size(); ++i) {
+        const Vec3 p = at(line, i, high);
+        if (p.y < 3.5f) aside = std::max(aside, p.x - 100.0f);
+    }
+    GIANT_CHECK(aside > 0.5f && line.pressed() >= 1 && line.touching() >= line.pressed());
+    GIANT_CHECK(!line.asleep()); // against a body it never sleeps: the body may leave
+    // The arm gone: it swings back and comes to rest hanging straight.
+    ropes.set_bodies({}, {});
+    run(ropes, {}, 30.0f, nullptr);
+    GIANT_CHECK(line.asleep() && line.pressed() == 0 && std::fabs(at(line, static_cast<u32>(line.points().size()) - 1, high).x - 100.0f) < 0.05f);
+    // A thin arm thrown through it in one frame (2 m in a sixtieth) is not jumped: the rope is found on its far side... of the arm's skin.
+    place_arm(-1.0);
+    run(ropes, {}, 1.0f / 60.0f, nullptr);
+    place_arm(0.02);
+    run(ropes, {}, 1.0f / 60.0f, nullptr);
+    float in_now = 0.0f;
+    for (u32 i = 0; i < line.points().size(); ++i) {
+        const Vec3 p = at(line, i, high);
+        const float from = length(Vec3{p.x - 100.02f, p.y - 3.5f, 0.0f});
+        in_now = std::max(in_now, 0.07f - from);
+    }
+    GIANT_CHECK(in_now < 0.002f && !line.asleep());
+    // Bad bodies are left out; no number goes wrong.
+    RopeBody bad = body;
+    bad.first = 5;
+    RopeCapsule nan_capsule = arm;
+    nan_capsule.radius = std::numeric_limits<float>::quiet_NaN();
+    ropes.set_bodies({&bad, 1}, {&arm, 1});
+    GIANT_CHECK(ropes.body_count() == 0);
+    ropes.set_bodies({&body, 1}, {&nan_capsule, 1});
+    GIANT_CHECK(ropes.body_count() == 0);
+    run(ropes, {}, 1.0f, nullptr);
+    GIANT_CHECK(ropes.stats().resets == 0);
 }
 
 GIANT_TEST("rope solids: a thin wall is not jumped at speed, a turned box and a turned rope agree, bad ones are refused") {
