@@ -927,10 +927,19 @@ void Ropes::wake_near(const RopeSolid& solid) {
 }
 
 usize Ropes::set_solids(world::EntityId id, std::span<const SolidPart> parts) {
-    // Those no longer among them go (few a placement loses at a time: looked up one by one).
+    // Those no longer among them go. (Given in rising order of part, as a kit's pieces are, both are walked
+    // side by side: a kit of thousands of pieces is one pass.)
+    const bool rising = std::is_sorted(parts.begin(), parts.end(), [](const SolidPart& a, const SolidPart& b) { return a.part < b.part; });
+    usize at = 0;
     for (auto it = m_solid_list.lower_bound({id, 0}); it != m_solid_list.end() && it->first.first == id;) {
         const u32 part = it->first.second;
-        const bool stays = std::any_of(parts.begin(), parts.end(), [&](const SolidPart& p) { return p.part == part; });
+        bool stays = false;
+        if (rising) {
+            while (at < parts.size() && parts[at].part < part) ++at;
+            stays = at < parts.size() && parts[at].part == part;
+        } else {
+            stays = std::any_of(parts.begin(), parts.end(), [&](const SolidPart& p) { return p.part == part; });
+        }
         if (stays) {
             ++it;
             continue;
@@ -941,6 +950,17 @@ usize Ropes::set_solids(world::EntityId id, std::span<const SolidPart> parts) {
     usize refused = 0;
     for (const SolidPart& p : parts) refused += set_solid(id, p.solid, p.part) ? 0u : 1u;
     return refused;
+}
+
+void Ropes::forget_threaded(world::EntityId id) {
+    for (auto& [line_id, line] : m_lines) {
+        const bool through = std::any_of(line.m_threaded.begin(), line.m_threaded.end(), [&](const auto& key) { return key.first == id; });
+        if (!through) continue;
+        // Judged anew where it lies, as one just made: what it runs through now is found again.
+        line.m_placed = true;
+        line.m_solids_stale = true;
+        line.wake();
+    }
 }
 
 bool Ropes::set_solid(world::EntityId id, const RopeSolid& solid, u32 part) {

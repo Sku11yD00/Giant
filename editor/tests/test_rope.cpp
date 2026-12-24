@@ -4,6 +4,8 @@
 // pieces.
 #include "../src/editor_commands.h"
 #include "../src/mesh_library.h"
+#include "../src/physics_state.h"
+#include "../src/play_state.h"
 #include "../src/rope_state.h"
 #include "../src/scene_render.h"
 #include "../src/viewport_pick.h"
@@ -16,9 +18,12 @@
 #include "giant/rhi/rhi.h"
 #include "giant/world/scene.h"
 
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <string>
+#include <unordered_map>
+#include <vector>
 
 using namespace giant;
 using namespace giant::editor;
@@ -446,31 +451,58 @@ GIANT_TEST("rope: characters as posed and the player keep a rope out; far ones a
 
 namespace {
 
-// How deep (metres) the world point `p` is in a piece of `kit` as `placed` (evenly scaled) draws it, worked out
-// from the placement inward, piece by piece (not as the ropes are told): 0 outside them all. `down`: pieces not standing.
+// How deep (metres) the world point `p` is in a piece of `kit` as `placed` has it, worked out from the placement
+// inward, piece by piece (not as the ropes are told): 0 outside them all. A piece is where physics has it: its
+// offset scaled by the placement's sizes, its own sizes times the placement's along its own axes. `down`: pieces not standing.
 float deep_in_kit(const world::Kit& kit, const world::Transform& placed, const DVec3& p, const std::vector<u32>& down = {}) {
-    const float s = placed.scale.x;
+    const Vec3 ps = placed.scale;
     const DVec3 d = p - placed.position;
-    const Vec3 v = rotate(conjugate(placed.rotation), Vec3{static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.z)}) * (1.0f / s);
+    const Vec3 v = rotate(conjugate(placed.rotation), Vec3{static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.z)});
     float deepest = 0.0f;
     for (u32 i = 0; i < static_cast<u32>(kit.pieces.size()); ++i) {
         const world::KitPiece& piece = kit.pieces[i];
         if (std::find(down.begin(), down.end(), i) != down.end()) continue;
-        const Vec3 at{static_cast<float>(piece.transform.position.x), static_cast<float>(piece.transform.position.y), static_cast<float>(piece.transform.position.z)};
+        const Vec3 at{static_cast<float>(piece.transform.position.x) * ps.x, static_cast<float>(piece.transform.position.y) * ps.y, static_cast<float>(piece.transform.position.z) * ps.z};
         const Vec3 w = rotate(conjugate(piece.transform.rotation), v - at);
-        const Vec3 size = piece.transform.scale;
+        const Vec3 size{std::fabs(piece.transform.scale.x * ps.x), std::fabs(piece.transform.scale.y * ps.y), std::fabs(piece.transform.scale.z * ps.z)};
         float in = 0.0f;
         if (piece.shape == world::Shape::cube) {
-            in = std::min({0.5f * size.x - std::fabs(w.x), 0.5f * size.y - std::fabs(w.y), 0.5f * size.z - std::fabs(w.z)}) * s;
+            in = std::min({0.5f * size.x - std::fabs(w.x), 0.5f * size.y - std::fabs(w.y), 0.5f * size.z - std::fabs(w.z)});
         } else if (piece.shape == world::Shape::plane) {
-            // (Its slab is half a metre thick whatever the placement's size.)
-            in = std::min({0.5f * size.x * s - std::fabs(w.x) * s, 0.5f * size.z * s - std::fabs(w.z) * s, -w.y * s, 0.5f + w.y * s});
-        } else if (piece.shape == world::Shape::sphere && size.x == size.y && size.y == size.z) {
-            in = (0.5f * size.x - length(w)) * s;
+            in = std::min({0.5f * size.x - std::fabs(w.x), 0.5f * size.z - std::fabs(w.z), -w.y, 0.5f + w.y}); // (a slab half a metre thick under it)
+        } else if (piece.shape == world::Shape::sphere && std::fabs(size.x - size.y) < 1e-4f * size.x && std::fabs(size.y - size.z) < 1e-4f * size.x) {
+            in = 0.5f * size.x - length(w);
         }
         deepest = std::max(deepest, in);
     }
     return deepest;
+}
+
+// How far (metres) the world point `p` is from the nearest piece of `kit` as `placed` has it (0: in or on one).
+float gap_to_kit(const world::Kit& kit, const world::Transform& placed, const DVec3& p) {
+    const Vec3 ps = placed.scale;
+    const DVec3 d = p - placed.position;
+    const Vec3 v = rotate(conjugate(placed.rotation), Vec3{static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.z)});
+    float nearest = 1.0e9f;
+    for (const world::KitPiece& piece : kit.pieces) {
+        const Vec3 at{static_cast<float>(piece.transform.position.x) * ps.x, static_cast<float>(piece.transform.position.y) * ps.y, static_cast<float>(piece.transform.position.z) * ps.z};
+        Vec3 w = rotate(conjugate(piece.transform.rotation), v - at);
+        const Vec3 size{std::fabs(piece.transform.scale.x * ps.x), std::fabs(piece.transform.scale.y * ps.y), std::fabs(piece.transform.scale.z * ps.z)};
+        Vec3 half = size * 0.5f;
+        if (piece.shape == world::Shape::sphere) {
+            nearest = std::min(nearest, std::max(length(w) - half.x, 0.0f));
+            continue;
+        }
+        if (piece.shape == world::Shape::plane) {
+            w.y += 0.25f;
+            half.y = 0.25f;
+        } else if (piece.shape != world::Shape::cube) {
+            continue;
+        }
+        const Vec3 out{std::max(std::fabs(w.x) - half.x, 0.0f), std::max(std::fabs(w.y) - half.y, 0.0f), std::max(std::fabs(w.z) - half.z, 0.0f)};
+        nearest = std::min(nearest, length(out));
+    }
+    return nearest;
 }
 
 // A house: a floor, four walls, a pitched roof of two slabs, a ball on a post beside it, and what keeps no
@@ -489,9 +521,10 @@ world::Kit house(const char* name, float pitch) {
     piece(world::Shape::plane, {0.0f, 0.02f, 0.0f}, {4.4f, 1.0f, 4.4f});
     piece(world::Shape::cube, {-2.0f, 1.25f, 0.0f}, {0.2f, 2.5f, 4.0f});
     piece(world::Shape::cube, {2.0f, 1.25f, 0.0f}, {0.2f, 2.5f, 4.0f});
-    piece(world::Shape::cube, {0.0f, 1.25f, -2.0f}, {4.0f, 2.5f, 0.2f});
-    piece(world::Shape::cube, {0.0f, 1.25f, 2.0f}, {4.0f, 2.5f, 0.2f});
+    // (The end walls go up to the ridge: the gables are shut, no way in under the roof.)
     const float lean = degrees_to_radians(pitch), run = 1.25f / std::cos(lean), rise = 1.25f * std::tan(lean);
+    piece(world::Shape::cube, {0.0f, 0.5f * (2.5f + rise), -2.0f}, {4.0f, 2.5f + rise, 0.2f});
+    piece(world::Shape::cube, {0.0f, 0.5f * (2.5f + rise), 2.0f}, {4.0f, 2.5f + rise, 0.2f});
     piece(world::Shape::cube, {-1.25f, 2.5f + 0.5f * rise, 0.0f}, {2.0f * run + 0.3f, 0.2f, 4.6f}, quat_from_axis_angle({0, 0, 1}, lean));
     piece(world::Shape::cube, {1.25f, 2.5f + 0.5f * rise, 0.0f}, {2.0f * run + 0.3f, 0.2f, 4.6f}, quat_from_axis_angle({0, 0, 1}, -lean));
     piece(world::Shape::sphere, {0.0f, 1.0f, 3.5f}, {1.0f, 1.0f, 1.0f});
@@ -505,17 +538,45 @@ world::Kit house(const char* name, float pitch) {
 }
 constexpr u32 k_house_solids = 8, k_house_roof_a = 5, k_house_roof_b = 6;
 
-// The deepest any point of the rope entity `id` lies in the kit as placed.
-float rope_in_kit(const Fixture& f, world::EntityId id, const world::Kit& kit, const world::Transform& placed, const std::vector<u32>& down = {}) {
+// The deepest the rope entity `id` lies in the kit as placed: its points, and (`along`) six places along each of
+// its pieces besides (between two points on the slopes either side of a ridge a piece cuts the corner by design:
+// what is asked of those is a looser bar).
+float rope_in_kit(const Fixture& f, world::EntityId id, const world::Kit& kit, const world::Transform& placed, const std::vector<u32>& down = {}, bool along = false) {
     const sim::Ropes::Line* line = f.ropes->ropes().find(id);
     const world::Entity* e = f.state.scene.find(id);
     if (line == nullptr || e == nullptr) return 1.0e9f;
     float deepest = 0.0f;
-    for (const Vec3& p : line->points()) {
-        const Vec3 w = rotate(e->transform.rotation, p);
-        deepest = std::max(deepest, deep_in_kit(kit, placed, e->transform.position + DVec3{static_cast<double>(w.x), static_cast<double>(w.y), static_cast<double>(w.z)}, down));
+    const std::vector<Vec3>& points = line->points();
+    for (usize i = 0; i < points.size(); ++i) {
+        const int parts = along && i + 1 < points.size() ? 6 : 1;
+        for (int k = 0; k < parts; ++k) {
+            const Vec3 at = parts == 1 ? points[i] : points[i] + (points[i + 1] - points[i]) * (static_cast<float>(k) / static_cast<float>(parts));
+            const Vec3 w = rotate(e->transform.rotation, at);
+            deepest = std::max(deepest, deep_in_kit(kit, placed, e->transform.position + DVec3{static_cast<double>(w.x), static_cast<double>(w.y), static_cast<double>(w.z)}, down));
+        }
     }
     return deepest;
+}
+
+// How many places along the rope (its points and five between each two) are in the room of a house as placed
+// (evenly sized): between its walls, over its floor and under its eaves. A line strung over the roof has no
+// business there: one found there went through the roof or a wall, however clear of every piece it lies now.
+u32 rope_in_room(const Fixture& f, world::EntityId id, const world::Transform& placed) {
+    const sim::Ropes::Line* line = f.ropes->ropes().find(id);
+    const world::Entity* e = f.state.scene.find(id);
+    if (line == nullptr || e == nullptr) return 1000000;
+    u32 in = 0;
+    const std::vector<Vec3>& points = line->points();
+    for (usize i = 0; i + 1 < points.size(); ++i) {
+        for (int k = 0; k < 6; ++k) {
+            const Vec3 at = points[i] + (points[i + 1] - points[i]) * (static_cast<float>(k) / 6.0f);
+            const Vec3 w = rotate(e->transform.rotation, at);
+            const DVec3 d = e->transform.position + DVec3{static_cast<double>(w.x), static_cast<double>(w.y), static_cast<double>(w.z)} - placed.position;
+            const Vec3 v = rotate(conjugate(placed.rotation), Vec3{static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.z)}) * (1.0f / placed.scale.x);
+            in += std::fabs(v.x) < 1.8f && std::fabs(v.z) < 1.8f && v.y > 0.1f && v.y < 2.3f ? 1u : 0u;
+        }
+    }
+    return in;
 }
 
 } // namespace
@@ -577,6 +638,8 @@ GIANT_TEST("rope: a kit's pieces and a plane keep a rope out; kit edits, placeme
     // (Its middle is on the ridge, over 5 m up: strung without the house it would sag to 1.25 m.)
     const std::vector<Vec3>& lies = f.ropes->ropes().find(over)->points();
     GIANT_CHECK(frames < 4000 && 6.5f + lies[lies.size() / 2].y > 4.9f && rope_in_kit(f, over, whole, home.transform) < 0.002f);
+    // (Along its pieces too it is in none by more than a corner cut, and no part of it is in the room under the roof.)
+    GIANT_CHECK(rope_in_kit(f, over, whole, home.transform, {}, true) < 0.16f && rope_in_room(f, over, home.transform) == 0);
     GIANT_CHECK(f.ropes->ropes().find(over)->touching() >= 8);
     GIANT_CHECK(lowest(dropped) > -0.002f && lowest(dropped) < 0.05f && f.ropes->ropes().find(dropped)->touching() >= 4);
     // Its roof comes loose (a breakable kit struck, as physics tells it): the line falls in onto the walls and the floor.
@@ -589,6 +652,7 @@ GIANT_TEST("rope: a kit's pieces and a plane keep a rope out; kit edits, placeme
     frames = rest(4000);
     std::printf("    its roof gone: at rest after %d frames, lowest %.2f m, %.4f m in a standing piece at most\n", frames, static_cast<double>(lowest(over)),
                 static_cast<double>(rope_in_kit(f, over, whole, home.transform, {k_house_roof_a, k_house_roof_b})));
+    GIANT_CHECK(rope_in_room(f, over, home.transform) > 0); // (it fell in)
     GIANT_CHECK(frames < 4000 && lowest(over) < 3.0f && rope_in_kit(f, over, whole, home.transform, {k_house_roof_a, k_house_roof_b}) < 0.002f);
     // Put back whole (the play stopped): the roof is there again, and lifts what lay where it stands.
     loose.clear();
@@ -596,12 +660,31 @@ GIANT_TEST("rope: a kit's pieces and a plane keep a rope out; kit edits, placeme
     GIANT_CHECK(f.ropes->ropes().solid_count() == k_house_solids + 1);
     frames = rest(4000);
     GIANT_CHECK(frames < 4000 && rope_in_kit(f, over, whole, home.transform) < 0.002f);
+    // (It fell in while the roof was off, and is in the room still: the roof came back over it. Strung anew
+    // over the roof, it lies on it again.)
+    GIANT_CHECK(rope_in_room(f, over, home.transform) > 0);
+    scene.modify(over)->transform.position.y += 0.25;
+    frames = rest(4000);
+    const auto middle = [&] {
+        const std::vector<Vec3>& points = f.ropes->ropes().find(over)->points();
+        return static_cast<float>(scene.find(over)->transform.position.y) + points[points.size() / 2].y;
+    };
+    GIANT_CHECK(frames < 4000 && middle() > 4.9f && rope_in_room(f, over, home.transform) == 0);
     // The kit itself changed (a steeper roof for every placement): seen without any entity changing.
     scene.kits[0] = house("house", 50.0f);
     f.frame_step();
     GIANT_CHECK(!f.ropes->ropes().find(over)->asleep());
     frames = rest(4000);
-    std::printf("    a steeper roof: at rest after %d frames, %.4f m in a piece at most\n", frames, static_cast<double>(rope_in_kit(f, over, scene.kits[0], home.transform)));
+    std::printf("    a steeper roof: at rest after %d frames, its middle %.2f m up, %.4f m in a piece at most (%.4f along its pieces)\n", frames, static_cast<double>(middle()),
+                static_cast<double>(rope_in_kit(f, over, scene.kits[0], home.transform)), static_cast<double>(rope_in_kit(f, over, scene.kits[0], home.transform, {}, true)));
+    GIANT_CHECK(frames < 4000 && rope_in_kit(f, over, scene.kits[0], home.transform) < 0.002f);
+    // (The line lay on the old roof: where the new one, put there at once, came to stand over it, it is left under it.)
+    // A kit edit that keeps the count of pieces (a wall moved out half a metre) is seen too.
+    const float before = static_cast<float>(scene.kits[0].pieces[1].transform.position.x);
+    scene.kits[0].pieces[1].transform.position.x = static_cast<double>(before) - 0.5;
+    f.frame_step();
+    GIANT_CHECK(!f.ropes->ropes().find(over)->asleep());
+    frames = rest(4000);
     GIANT_CHECK(frames < 4000 && rope_in_kit(f, over, scene.kits[0], home.transform) < 0.002f);
     // Fewer pieces, an unknown kit, a placement with no body, one that swings, one deleted: each followed.
     scene.kits[0].pieces.resize(5);
@@ -629,17 +712,276 @@ GIANT_TEST("rope: a kit's pieces and a plane keep a rope out; kit edits, placeme
     f.ropes->set_loose(nullptr);
 }
 
-// A town: houses of four kits on a grid, each turned and sized its own way, a line strung over each one's roof
-// every which way and loose ropes hung by them; as they settle roofs come loose, a kit is changed under its
-// placements, houses are moved and taken away. At the end every line is at rest and none is in a piece that stands.
-GIANT_TEST("rope stress: lines strung over a town of kit houses, as roofs come loose and kits and houses change; none ends in a piece") {
+GIANT_TEST("rope: each shape a kit's piece may have keeps a rope out where physics has it: turned, unevenly sized, mirrored") {
+    struct Case {
+        const char* what;
+        world::Shape shape;
+        Vec3 at;       // the piece in the kit
+        Vec3 size;
+        Quat turned;
+        float yaw;     // the placement
+        Vec3 scale;
+        bool keeps;    // (false: physics has it as something ropes do not mind yet, or as nothing)
+    };
+    const Case cases[] = {
+        {"a cube", world::Shape::cube, {0.0f, 1.0f, 0.0f}, {2.0f, 2.0f, 2.0f}, {}, 0.0f, {1.0f, 1.0f, 1.0f}, true},
+        {"a turned cube in a turned, unevenly sized placement", world::Shape::cube, {0.3f, 1.2f, 0.4f}, {1.0f, 2.0f, 3.0f}, quat_from_axis_angle({0, 1, 0}, 0.5f), 40.0f, {2.0f, 1.0f, 0.5f}, true},
+        {"a tipped cube", world::Shape::cube, {0.0f, 1.4f, 0.0f}, {2.5f, 0.3f, 2.5f}, quat_from_axis_angle({0, 0, 1}, 0.6f), 115.0f, {1.3f, 1.3f, 1.3f}, true},
+        {"a cube off to one side of a mirrored placement", world::Shape::cube, {0.9f, 1.0f, 0.0f}, {1.0f, 2.0f, 2.0f}, {}, 20.0f, {-1.2f, 1.2f, 1.2f}, true},
+        {"a ball", world::Shape::sphere, {0.0f, 1.2f, 0.0f}, {2.0f, 2.0f, 2.0f}, {}, 70.0f, {1.3f, 1.3f, 1.3f}, true},
+        {"a tilted plane in a turned, sized placement", world::Shape::plane, {0.0f, 1.2f, 0.0f}, {3.0f, 1.0f, 3.0f}, quat_from_axis_angle({0, 0, 1}, 0.4f), 70.0f, {1.5f, 1.5f, 1.5f}, true},
+        {"a ball in an unevenly sized placement (an egg)", world::Shape::sphere, {0.0f, 1.2f, 0.0f}, {2.0f, 2.0f, 2.0f}, {}, 0.0f, {2.0f, 1.0f, 1.0f}, false},
+        {"a ball under a centimetre", world::Shape::sphere, {0.0f, 1.2f, 0.0f}, {0.005f, 0.005f, 0.005f}, {}, 0.0f, {1.0f, 1.0f, 1.0f}, false},
+        {"a mesh", world::Shape::mesh, {0.0f, 1.2f, 0.0f}, {2.0f, 2.0f, 2.0f}, {}, 0.0f, {1.0f, 1.0f, 1.0f}, false},
+    };
+    for (const Case& c : cases) {
+        Fixture f;
+        world::Scene& scene = f.state.scene;
+        world::Kit kit;
+        kit.name = "one";
+        world::KitPiece piece;
+        piece.shape = c.shape;
+        if (c.shape == world::Shape::mesh) piece.mesh = "thing.glb";
+        piece.transform.position = {static_cast<double>(c.at.x), static_cast<double>(c.at.y), static_cast<double>(c.at.z)};
+        piece.transform.scale = c.size;
+        piece.transform.rotation = c.turned;
+        kit.pieces.push_back(piece);
+        scene.kits.push_back(kit);
+        world::Entity placed;
+        placed.shape = world::Shape::kit;
+        placed.kit = "one";
+        placed.transform.rotation = quat_from_axis_angle({0, 1, 0}, degrees_to_radians(c.yaw));
+        placed.transform.scale = c.scale;
+        scene.add(placed);
+        // Two lines strung high across where the piece is (found from the kit outward), crossing over it, with
+        // slack to sag 3.3 m: onto it, or through where it would be.
+        const Vec3 local{c.at.x * c.scale.x, c.at.y * c.scale.y, c.at.z * c.scale.z};
+        const Vec3 middle = rotate(placed.transform.rotation, local);
+        world::EntityId lines[2];
+        for (int k = 0; k < 2; ++k) {
+            world::Entity e;
+            e.shape = world::Shape::rope;
+            const Vec3 way = k == 0 ? Vec3{1.0f, 0.0f, 0.0f} : Vec3{0.0f, 0.0f, 1.0f};
+            e.transform.position = {static_cast<double>(middle.x - 4.0f * way.x), 4.5, static_cast<double>(middle.z - 4.0f * way.z)};
+            e.rope.end = way * 8.0f;
+            e.rope.hold_end = true;
+            e.rope.slack = 1.3f;
+            lines[k] = scene.add(e);
+        }
+        int frames = 0;
+        for (; frames < 4000; ++frames) {
+            f.frame_step();
+            if (frames > 30 && f.ropes->ropes().find(lines[0])->asleep() && f.ropes->ropes().find(lines[1])->asleep()) break;
+        }
+        float deepest = 0.0f, nearest = 1.0e9f;
+        u32 touching = 0;
+        for (const world::EntityId id : lines) {
+            deepest = std::max(deepest, rope_in_kit(f, id, kit, placed.transform));
+            const sim::Ropes::Line& line = *f.ropes->ropes().find(id);
+            touching += line.touching();
+            for (const Vec3& p : line.points()) {
+                nearest = std::min(nearest, gap_to_kit(kit, placed.transform, scene.find(id)->transform.position + DVec3{static_cast<double>(p.x), static_cast<double>(p.y), static_cast<double>(p.z)}));
+            }
+        }
+        std::printf("    %s: %zu solids, at rest after %d frames, %u points against it, %.4f m in it at most, %.4f m from it at the nearest\n", c.what,
+                    f.ropes->ropes().solid_count(), frames, touching, static_cast<double>(deepest), static_cast<double>(nearest));
+        GIANT_CHECK(frames < 4000);
+        if (c.keeps) {
+            // Kept out of where it is, and lying against where it is (half the rope's 4 cm from it): the solid
+            // is neither somewhere else nor of another size.
+            GIANT_CHECK(f.ropes->ropes().solid_count() == 1 && touching >= 2 && deepest < 0.002f && nearest < 0.02f + 0.01f);
+        } else {
+            GIANT_CHECK(f.ropes->ropes().solid_count() == 0 && touching == 0);
+        }
+    }
+}
+
+GIANT_TEST("rope: solids refused for want of room are taken once there is room; a kit of thousands of pieces costs little to follow") {
     Fixture f;
     world::Scene& scene = f.state.scene;
+    // (Followed without drawing: thirty thousand cubes drawn by the null renderer would take the test's time.)
+    const auto follow = [&] {
+        const auto t0 = std::chrono::steady_clock::now();
+        f.ropes->follow(scene, scene.take_changes());
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    };
+    scene.kits.push_back(house("house", 35.0f));
+    // More fixed cubes than are kept, then a house: the last cubes and the house's pieces are refused.
+    constexpr u32 k_over = 20;
+    std::vector<world::EntityId> cubes;
+    for (u32 i = 0; i < sim::k_max_rope_solids + k_over; ++i) {
+        world::Entity e;
+        e.transform.position = {1000.0 + 3.0 * (i % 512), 0.5, 3.0 * (i / 512)};
+        cubes.push_back(scene.add(e));
+    }
+    (void)follow();
+    world::Entity home;
+    home.shape = world::Shape::kit;
+    home.kit = "house";
+    const world::EntityId placed = scene.add(home);
+    world::Entity r;
+    r.shape = world::Shape::rope;
+    r.transform.position = {-7.0, 6.5, 0.0};
+    r.rope.end = {14.0f, 0.0f, 0.0f};
+    r.rope.hold_end = true;
+    r.rope.slack = 1.25f;
+    const world::EntityId over = scene.add(r);
+    (void)follow();
+    GIANT_CHECK(f.ropes->ropes().solid_count() == sim::k_max_rope_solids);
+    for (int i = 0; i < 120; ++i) f.ropes->update(wind(0.0f), {0.0, 1.0, 6.0}, 1.0 / 60.0);
+    GIANT_CHECK(f.ropes->ropes().find(over)->solids() == 0 && rope_in_room(f, over, home.transform) > 0); // (nothing of the house keeps it out)
+    // While full, nothing is given again each frame (following costs nothing to speak of).
+    double idle = 0.0;
+    for (int i = 0; i < 20; ++i) idle = std::max(idle, follow());
+    // Room made (cubes deleted): every one refused is taken at the next follow, the house's pieces too.
+    for (u32 i = 0; i < 100; ++i) scene.remove(cubes[i]);
+    (void)follow();
+    GIANT_CHECK(f.ropes->ropes().solid_count() == sim::k_max_rope_solids + k_over - 100 + k_house_solids);
+    GIANT_CHECK(!f.ropes->ropes().find(over)->asleep());
+    for (int i = 0; i < 5; ++i) {
+        (void)follow();
+        f.ropes->update(wind(0.0f), {0.0, 1.0, 6.0}, 1.0 / 60.0);
+    }
+    GIANT_CHECK(f.ropes->ropes().find(over)->solids() >= 4);
+    // The house moved while full of others' solids again: its pieces are still its own (given again, not refused).
+    scene.modify(placed)->transform.position.x = 0.5;
+    (void)follow();
+    GIANT_CHECK(f.ropes->ropes().solid_count() == sim::k_max_rope_solids + k_over - 100 + k_house_solids);
+    for (const world::EntityId id : cubes) scene.remove(id);
+    scene.remove(placed);
+    (void)follow();
+    GIANT_CHECK(f.ropes->ropes().solid_count() == 0);
+
+    // A kit of 4,096 pieces placed seven times (28,672 solids): followed as it is placed, as the kit is edited
+    // (every placement given again), and as one placement comes down a piece a frame.
+    world::Kit big;
+    big.name = "big";
+    for (u32 i = 0; i < world::k_max_kit_pieces; ++i) {
+        world::KitPiece p;
+        p.transform.position = {0.6 * (i % 16), 0.3 + 0.6 * ((i / 16) % 16), 0.6 * (i / 256)};
+        p.transform.scale = {0.5f, 0.5f, 0.5f};
+        big.pieces.push_back(p);
+    }
+    scene.kits.push_back(big);
+    std::vector<world::EntityId> towers;
+    for (int k = 0; k < 7; ++k) {
+        world::Entity e;
+        e.shape = world::Shape::kit;
+        e.kit = "big";
+        e.transform.position = {2000.0 + 40.0 * k, 0.0, 0.0};
+        towers.push_back(scene.add(e));
+    }
+    const double placing = follow();
+    GIANT_CHECK(f.ropes->ropes().solid_count() == 7 * world::k_max_kit_pieces);
+    double quiet = 0.0;
+    for (int i = 0; i < 20; ++i) quiet = std::max(quiet, follow()); // (nothing changed: the kits' hash only)
+    scene.kits[1].pieces[77].transform.position.y += 0.1;
+    const double edit = follow();
+    std::unordered_map<world::EntityId, std::vector<sim::PiecePose>> loose;
+    f.ropes->set_loose(&loose);
+    double collapse = 0.0;
+    for (u32 i = 0; i < 600; ++i) {
+        loose[towers[3]].push_back({i * 5, {}});
+        collapse = std::max(collapse, follow());
+    }
+    GIANT_CHECK(f.ropes->ropes().solid_count() == 7 * world::k_max_kit_pieces - 600);
+    loose.clear();
+    const double whole = follow();
+    GIANT_CHECK(f.ropes->ropes().solid_count() == 7 * world::k_max_kit_pieces);
+    std::printf("    full of solids, a frame's follow: %.3f ms at most. Seven placements of a 4,096-piece kit: placed in %.1f ms, a frame with nothing changed %.3f ms, the kit "
+                "edited %.1f ms, a frame of one coming down %.2f ms at most, put back whole %.2f ms\n",
+                idle, placing, quiet, edit, collapse, whole);
 #ifdef NDEBUG
-    constexpr int k_side = 7; // 49 houses, 61 lines (over the budget: they take turns)
-#else
-    constexpr int k_side = 3;
+    // (Loose bars, for a loaded machine: an order over what it takes.)
+    GIANT_CHECK(idle < 2.0 && quiet < 3.0 && edit < 100.0 && collapse < 10.0 && whole < 10.0);
 #endif
+    f.ropes->set_loose(nullptr);
+}
+
+GIANT_TEST("rope: a breakable kit's roof knocked down by a blow (the real physics) lets the rope on it fall; stopping puts both back") {
+    Fixture f;
+    PhysicsState physics;
+    PlayState play{physics};
+    f.state.physics = &physics;
+    f.state.play = &play;
+    register_physics_commands(f.commands, f.state);
+    f.ropes->set_loose(&physics.piece_poses());
+    GIANT_CHECK(f.run("create_entity", {{"shape", "plane"}, {"scale", {100, 1, 100}}}).ok);
+    const Json wall_x = {{"shape", "cube"}, {"position", {1.9, 1.5, 0}}, {"scale", {0.2, 3, 3.6}}};
+    const Json wall_w = {{"shape", "cube"}, {"position", {-1.9, 1.5, 0}}, {"scale", {0.2, 3, 3.6}}};
+    const Json roof = {{"shape", "cube"}, {"position", {0, 3.1, 0}}, {"scale", {4.2, 0.2, 4}}};
+    GIANT_CHECK(f.run("create_kit", {{"name", "hut"}, {"breakable", true}, {"pieces", {wall_x, wall_w, roof}}}).ok);
+    GIANT_CHECK(f.run("set_kit_breakable", {{"name", "hut"}, {"breakable", true}, {"strength", 2000}}).ok);
+    const auto placed = f.run("create_entity", {{"kit", "hut"}, {"position", {0, 0, 0}}});
+    GIANT_CHECK(placed.ok);
+    const world::EntityId hut = placed.value["id"].get<world::EntityId>();
+    // A line over its flat roof (its top 3.2 m up) from tall post to tall post, with slack to lie on it.
+    const auto made = f.run("create_entity", {{"shape", "rope"}, {"position", {-5.0, 4.5, 0.0}}, {"rope", {{"end", {10.0, 0.0, 0.0}}, {"hold_end", true}, {"slack", 1.2}}}});
+    GIANT_CHECK(made.ok);
+    const world::EntityId id = made.value["id"].get<world::EntityId>();
+    const auto rest = [&] {
+        int frames = 0;
+        for (; frames < 4000; ++frames) {
+            f.frame_step();
+            if (frames > 30 && f.ropes->ropes().find(id)->asleep()) break;
+        }
+        return frames < 4000;
+    };
+    const auto middle = [&] {
+        const std::vector<Vec3>& points = f.ropes->ropes().find(id)->points();
+        return 4.5f + points[points.size() / 2].y;
+    };
+    GIANT_CHECK(rest() && f.ropes->ropes().solid_count() == 4 && f.ropes->ropes().find(id)->touching() >= 8 && middle() > 3.2f && middle() < 3.3f);
+    // Both walls struck out while simulating: the roof comes down with them, and the line with the roof.
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    GIANT_CHECK(f.run("impact", {{"point", {2.3, 1.5, 0}}, {"radius", 0.5}, {"impulse", 8000}}).ok);
+    f.frame_step();
+    GIANT_CHECK(f.ropes->ropes().solid_count() == 3 && !f.ropes->ropes().find(id)->asleep()); // (a wall gone: the roof stands on the other yet)
+    GIANT_CHECK(f.run("step_physics", {{"seconds", 2}}).ok);
+    const auto struck = f.run("impact", {{"point", {-2.3, 1.5, 0}}, {"radius", 0.5}, {"impulse", 8000}});
+    GIANT_CHECK(struck.ok && physics.piece_poses().count(hut) == 1 && physics.piece_poses().at(hut).size() == 3);
+    f.frame_step();
+    GIANT_CHECK(f.ropes->ropes().solid_count() == 1);
+    GIANT_CHECK(rest());
+    std::printf("    the hut knocked down: the line's middle hangs %.2f m up (it lay on the roof at 3.2)\n", static_cast<double>(middle()));
+    GIANT_CHECK(middle() < 2.0f && middle() > -0.002f); // (its sag hangs free, well under where the roof was)
+    // Stopped: the hut whole again, its roof where the line hangs. The line is left under it (put there at once).
+    GIANT_CHECK(f.run("simulate", {{"on", false}}).ok && physics.piece_poses().empty());
+    f.frame_step();
+    GIANT_CHECK(f.ropes->ropes().solid_count() == 4);
+    GIANT_CHECK(rest());
+    world::Kit hut_kit = *f.state.scene.find_kit("hut");
+    GIANT_CHECK(rope_in_kit(f, id, hut_kit, f.state.scene.find(hut)->transform) < 0.002f);
+    f.ropes->set_loose(nullptr);
+}
+
+namespace {
+
+// A town: houses of four kits on a grid, each turned and sized its own way, a line strung over each one's roof
+// every which way and lines strung low over the open ground; as they settle roofs come loose, a kit is changed
+// under its placements, houses are moved and taken away. Looked at every 30 frames and at the end.
+// `bodies` false: the houses have no bodies (the control: what the measure finds when nothing keeps a rope out).
+struct Town {
+    u32 houses = 0;
+    u32 lines = 0;
+    usize solids = 0;
+    bool counts_right = true; // the solids kept were those expected, at every stage
+    u32 looks = 0;
+    u32 in_pieces = 0;       // looks at a line that found a point of it over 5 mm in a standing piece (after its first second)
+    float deepest = 0.0f;    // the worst of those
+    float deepest_along = 0.0f; // and along its pieces
+    u32 in_rooms = 0;        // looks at a line over a house never opened or moved that found it in the room under the roof
+    u32 roofed = 0;          // such houses at the end
+    u32 on_roofs = 0;        // whose line lies against something (with none of it in the room: the roof)
+    u32 awake = 0;           // lines not at rest at the end
+    int frames_to_rest = 0;
+    u32 waited = 0;          // lines without a turn in the first frames
+};
+
+Town town(u32 seed, bool bodies, int side) {
+    Fixture f;
+    Town t;
+    world::Scene& scene = f.state.scene;
     const float pitches[4] = {20.0f, 30.0f, 40.0f, 52.0f};
     const char* names[4] = {"house a", "house b", "house c", "house d"};
     for (int k = 0; k < 4; ++k) scene.kits.push_back(house(names[k], pitches[k]));
@@ -647,8 +989,6 @@ GIANT_TEST("rope stress: lines strung over a town of kit houses, as roofs come l
     ground.shape = world::Shape::plane;
     ground.transform.scale = {400.0f, 1.0f, 400.0f};
     scene.add(ground);
-    u32 seed = 90210;
-    if (const std::string asked = giant::environment_path("GIANT_ROPE_SEED").string(); !asked.empty()) seed = static_cast<u32>(std::atoi(asked.c_str()));
     const auto unit = [&] {
         seed = seed * 1664525u + 1013904223u;
         return static_cast<float>(seed >> 8) / 16777216.0f;
@@ -660,29 +1000,14 @@ GIANT_TEST("rope stress: lines strung over a town of kit houses, as roofs come l
         world::Transform at;
         std::vector<u32> down;
         bool gone = false;
-        bool moved = false;
+        bool opened = false; // its roof came off or it was moved: its line may rightly be in its room
     };
     std::vector<Home> homes;
-    const auto string_over = [&](const Home& h) {
-        // From one side to the other through the air well over the ridge, turned any way about the house.
-        const Quat turn = quat_from_axis_angle({0, 1, 0}, unit() * 6.2831853f);
-        const float reach = (5.5f + 2.0f * unit()) * h.at.scale.x, up = (5.6f + unit()) * h.at.scale.x + 0.5f;
-        const Vec3 way = rotate(turn, Vec3{1.0f, 0.0f, 0.0f});
-        world::Entity e;
-        e.shape = world::Shape::rope;
-        e.transform.position = h.at.position + DVec3{static_cast<double>(-way.x * reach), static_cast<double>(up), static_cast<double>(-way.z * reach)};
-        e.rope.end = way * (2.0f * reach) + Vec3{0.0f, (unit() - 0.5f) * 1.5f, 0.0f};
-        e.rope.hold_end = true;
-        e.rope.slack = 1.1f + 0.35f * unit();
-        e.rope.thickness = 0.02f + 0.08f * unit();
-        e.rope.look = unit() < 0.3f ? world::RopeLook::chain : world::RopeLook::rope;
-        return scene.add(e);
-    };
-    for (int z = 0; z < k_side; ++z) {
-        for (int x = 0; x < k_side; ++x) {
+    for (int z = 0; z < side; ++z) {
+        for (int x = 0; x < side; ++x) {
             Home h;
             h.kit = static_cast<u32>(unit() * 3.999f);
-            h.at.position = {(x - (k_side - 1) * 0.5) * 16.0 + static_cast<double>(unit()), 0.0, (z - (k_side - 1) * 0.5) * 16.0 + 6.0 + static_cast<double>(unit())};
+            h.at.position = {(x - (side - 1) * 0.5) * 16.0 + static_cast<double>(unit()), 0.0, (z - (side - 1) * 0.5) * 16.0 + 6.0 + static_cast<double>(unit())};
             h.at.rotation = quat_from_axis_angle({0, 1, 0}, unit() * 6.2831853f);
             const float size = 0.7f + 0.8f * unit();
             h.at.scale = {size, size, size};
@@ -690,13 +1015,26 @@ GIANT_TEST("rope stress: lines strung over a town of kit houses, as roofs come l
             e.shape = world::Shape::kit;
             e.kit = names[h.kit];
             e.transform = h.at;
+            e.body = bodies ? world::BodyKind::fixed : world::BodyKind::none;
             h.id = scene.add(e);
-            h.line = string_over(h);
+            // From one side to the other through the air well over the ridge, turned any way about the house.
+            const Quat turn = quat_from_axis_angle({0, 1, 0}, unit() * 6.2831853f);
+            const float reach = (5.5f + 2.0f * unit()) * size, up = (5.6f + unit()) * size + 0.5f;
+            const Vec3 way = rotate(turn, Vec3{1.0f, 0.0f, 0.0f});
+            world::Entity r;
+            r.shape = world::Shape::rope;
+            r.transform.position = h.at.position + DVec3{static_cast<double>(-way.x * reach), static_cast<double>(up), static_cast<double>(-way.z * reach)};
+            r.rope.end = way * (2.0f * reach) + Vec3{0.0f, (unit() - 0.5f) * 1.5f, 0.0f};
+            r.rope.hold_end = true;
+            r.rope.slack = 1.1f + 0.35f * unit();
+            r.rope.thickness = 0.02f + 0.08f * unit();
+            r.rope.look = unit() < 0.3f ? world::RopeLook::chain : world::RopeLook::rope;
+            h.line = scene.add(r);
             homes.push_back(h);
         }
     }
     // Lines strung low over the open ground between the houses, with slack to lie on it (the ground a plane).
-    std::vector<world::EntityId> hung;
+    std::vector<world::EntityId> low;
     for (usize k = 0; k < homes.size(); k += 4) {
         world::Entity e;
         e.shape = world::Shape::rope;
@@ -704,89 +1042,101 @@ GIANT_TEST("rope stress: lines strung over a town of kit houses, as roofs come l
         e.rope.end = {3.0f + unit(), 0.0f, unit() - 0.5f};
         e.rope.hold_end = true;
         e.rope.slack = 1.2f + 0.3f * unit();
-        hung.push_back(scene.add(e));
+        low.push_back(scene.add(e));
     }
+    t.houses = static_cast<u32>(homes.size());
+    t.lines = static_cast<u32>(homes.size() + low.size());
     std::unordered_map<world::EntityId, std::vector<sim::PiecePose>> loose;
     f.ropes->set_loose(&loose);
-    usize expected = 0;
     const auto count = [&] {
-        expected = 1;
+        usize expected = 1;
         for (const Home& h : homes) {
-            if (h.gone) continue;
-            u32 pieces = 0;
+            if (h.gone || !bodies) continue;
             for (u32 i = 0; i < static_cast<u32>(scene.kits[h.kit].pieces.size()); ++i) {
                 const world::KitPiece& p = scene.kits[h.kit].pieces[i];
                 const bool keeps = p.shape == world::Shape::cube || p.shape == world::Shape::plane ||
                                    (p.shape == world::Shape::sphere && p.transform.scale.x == p.transform.scale.y);
-                if (keeps && std::find(h.down.begin(), h.down.end(), i) == h.down.end()) ++pieces;
+                if (keeps && std::find(h.down.begin(), h.down.end(), i) == h.down.end()) ++expected;
             }
-            expected += pieces;
         }
-        return f.ropes->ropes().solid_count() == expected;
+        t.solids = f.ropes->ropes().solid_count();
+        if (t.solids != expected) t.counts_right = false;
     };
-    // The worst any line is in a standing piece of any house near it, and how many lines are in one at all.
-    struct In {
-        float deepest = 0.0f;
-        u32 lines = 0;
-        u32 awake = 0;
-        u32 on_roofs = 0; // lines over a house that still has its roof, lying against something
-        u32 roofed = 0;   // of how many
-    };
-    bool tell = false;
-    const auto look = [&] {
-        In in;
-        const auto one = [&](world::EntityId id) {
+    int frame = 0;
+    int settled_at = 0; // the frame the town last changed: lines are given a second after it to come out of what came over them
+    const auto look = [&](bool last) {
+        t.awake = 0;
+        t.roofed = 0;
+        t.on_roofs = 0;
+        const bool judged = frame - settled_at >= 60;
+        const auto one = [&](world::EntityId id, const Home* over) {
             const sim::Ropes::Line* line = f.ropes->ropes().find(id);
             const world::Entity* e = scene.find(id);
-            if (line == nullptr || e == nullptr) return;
-            in.awake += line->asleep() ? 0u : 1u;
-            float worst = 0.0f;
+            if (line == nullptr || e == nullptr) {
+                ++t.in_pieces; // (a line gone is a fault)
+                return;
+            }
+            t.awake += line->asleep() ? 0u : 1u;
+            ++t.looks;
+            float worst = 0.0f, along = 0.0f;
             for (const Vec3& p : line->points()) worst = std::max(worst, -(static_cast<float>(e->transform.position.y) + p.y)); // (under the ground)
             for (const Home& h : homes) {
                 if (h.gone) continue;
                 const DVec3 d = h.at.position - e->transform.position;
                 if (d.x * d.x + d.z * d.z > 40.0 * 40.0) continue;
                 worst = std::max(worst, rope_in_kit(f, id, scene.kits[h.kit], h.at, h.down));
+                if (last) along = std::max(along, rope_in_kit(f, id, scene.kits[h.kit], h.at, h.down, true));
             }
-            in.deepest = std::max(in.deepest, worst);
-            in.lines += worst > 0.005f ? 1u : 0u;
-            if (worst > 0.005f && tell) std::printf("      line %llu: %.3f m in, threaded %u, asleep %d, held %d, solids %u\n", static_cast<unsigned long long>(id), static_cast<double>(worst), line->threaded(), line->asleep() ? 1 : 0, e->rope.hold_end ? 1 : 0, line->solids());
+            if (judged || last) {
+                t.deepest = std::max(t.deepest, worst);
+                t.deepest_along = std::max(t.deepest_along, along);
+                t.in_pieces += worst > 0.005f ? 1u : 0u;
+            }
+            if (over == nullptr || over->gone || over->opened) return;
+            const u32 room = rope_in_room(f, id, over->at);
+            t.in_rooms += room > 0 ? 1u : 0u;
+            if (last) {
+                ++t.roofed;
+                t.on_roofs += room == 0 && line->touching() >= 1 ? 1u : 0u;
+            }
         };
-        for (const Home& h : homes) {
-            one(h.line);
-            if (h.gone || !h.down.empty() || h.moved) continue;
-            ++in.roofed;
-            in.on_roofs += f.ropes->ropes().find(h.line)->touching() >= 1 ? 1u : 0u; // (over a ridge it lies on a point or two)
-        }
-        for (const world::EntityId id : hung) one(id);
-        return in;
+        for (const Home& h : homes) one(h.line, &h);
+        for (const world::EntityId id : low) one(id, nullptr);
     };
     const auto run = [&](int frames) {
-        for (int i = 0; i < frames; ++i) f.frame_step();
+        for (int i = 0; i < frames; ++i) {
+            f.frame_step();
+            if (++frame % 30 == 0) look(false);
+        }
     };
-    run(2);
-    GIANT_CHECK(count());
-    const sim::RopeStats first = f.ropes->ropes().stats();
-    std::printf("    %zu houses, %zu solids, %u lines: %u moved in the first frames, %u waited for a turn\n", homes.size(), expected, first.lines, first.simulated,
-                first.waiting);
+    const auto changed = [&] {
+        run(2);
+        count();
+        settled_at = frame;
+    };
+    changed();
+    t.waited = f.ropes->ropes().stats().waiting;
     run(600);
     // Roofs come loose off every third house, a slab at a time.
     for (usize k = 0; k < homes.size(); k += 3) {
         homes[k].down.push_back(k_house_roof_a);
-        loose[homes[k].id].push_back({k_house_roof_a, {}});
+        homes[k].opened = true;
+        if (bodies) loose[homes[k].id].push_back({k_house_roof_a, {}});
     }
+    changed();
     run(40);
-    GIANT_CHECK(count());
     for (usize k = 0; k < homes.size(); k += 3) {
         homes[k].down.push_back(k_house_roof_b);
-        loose[homes[k].id].push_back({k_house_roof_b, {}});
+        if (bodies) loose[homes[k].id].push_back({k_house_roof_b, {}});
     }
+    changed();
     run(300);
-    GIANT_CHECK(count());
     // A kit changed under its placements: every "house b" gets a steeper roof, up into what lay on the old one.
+    // (Their lines lay on the old roofs, and may be left under the new, put there at once: no longer judged by the room.)
     scene.kits[1] = house(names[1], 58.0f);
+    for (Home& h : homes) h.opened = h.opened || h.kit == 1;
+    changed();
     run(300);
-    GIANT_CHECK(count());
     // Houses moved (with their lines left where they were strung), turned, sized anew; some taken away; some
     // put back whole.
     for (usize k = 1; k < homes.size(); k += 5) {
@@ -795,7 +1145,7 @@ GIANT_TEST("rope stress: lines strung over a town of kit houses, as roofs come l
         const float size = h.at.scale.x * (0.85f + 0.3f * unit());
         h.at.scale = {size, size, size};
         h.at.position.x += static_cast<double>(unit() - 0.5f);
-        h.moved = true; // (its line may no longer lie over it)
+        h.opened = true;
         scene.modify(h.id)->transform = h.at;
     }
     for (usize k = 2; k < homes.size(); k += 7) {
@@ -808,22 +1158,51 @@ GIANT_TEST("rope stress: lines strung over a town of kit houses, as roofs come l
         homes[k].down.clear();
         loose.erase(homes[k].id);
     }
-    run(2);
-    GIANT_CHECK(count());
+    changed();
     // They come to rest, in calm air, each in its turn.
-    int frames = 0;
-    In in = look();
-    for (; frames < 12000 && in.awake > 0; frames += 120) {
+    const int from = frame;
+    look(false);
+    while (frame - from < 12000 && t.awake > 0) {
         run(120);
-        in = look();
+        look(false);
     }
-    { tell = true; (void)look(); tell = false; }
-    const sim::RopeStats last = f.ropes->ropes().stats();
-    std::printf("    after it all: %u lines in a standing piece (deepest %.4f m), %u still awake after %d more frames; %u of %u lines over whole roofs lie on them; %zu solids\n",
-                in.lines, static_cast<double>(in.deepest), in.awake, frames, in.on_roofs, in.roofed, expected);
-    GIANT_CHECK(count() && in.awake == 0 && last.simulated == 0);
-    GIANT_CHECK(in.lines == 0 && in.deepest < 0.005f);
-    // (The lines met the houses: nearly every one over a whole roof lies on it. A short one may hang clear.)
-    GIANT_CHECK(in.roofed >= 3 && in.on_roofs * 10 >= in.roofed * 7);
+    t.frames_to_rest = frame - from;
+    look(true);
+    count();
     f.ropes->set_loose(nullptr);
+    return t;
+}
+
+} // namespace
+
+GIANT_TEST("rope stress: lines strung over towns of kit houses, as roofs come loose and kits and houses change; none goes through a piece, all rest") {
+#ifdef NDEBUG
+    constexpr int k_side = 7; // 49 houses, 62 lines (over the budget: they take turns)
+    std::vector<u32> seeds = {90210, 7, 19};
+#else
+    constexpr int k_side = 3;
+    std::vector<u32> seeds = {90210};
+#endif
+    if (const std::string asked = giant::environment_path("GIANT_ROPE_SEED").string(); !asked.empty()) seeds = {static_cast<u32>(std::strtoul(asked.c_str(), nullptr, 10))};
+    for (const u32 seed : seeds) {
+        const Town t = town(seed, true, k_side);
+        std::printf("    town %u: %u houses, %zu solids, %u lines (%u waited for a turn at first); %u looks: %u in a standing piece (deepest %.4f m, %.4f along the pieces at the "
+                    "end), %u in a room under a whole roof; at rest after %d frames (%u awake); %u of %u lines over whole roofs lie on them\n",
+                    seed, t.houses, t.solids, t.lines, t.waited, t.looks, t.in_pieces, static_cast<double>(t.deepest), static_cast<double>(t.deepest_along), t.in_rooms,
+                    t.frames_to_rest, t.awake, t.on_roofs, t.roofed);
+        GIANT_CHECK(t.counts_right && t.awake == 0);
+        // No point of any line in a standing piece at any look (a second after the town last changed), no line
+        // over a whole roof ever in the room under it, and at the end none is in a piece along its pieces either
+        // beyond the corner a piece may cut (15 cm: a rope over the top of a thin wall has a point either side of it).
+        GIANT_CHECK(t.in_pieces == 0 && t.deepest < 0.005f && t.in_rooms == 0 && t.deepest_along < 0.16f);
+        // (The lines met the houses: most over a whole roof lie on it. A short one may hang clear.)
+        GIANT_CHECK(t.roofed >= 3 && t.on_roofs * 10 >= t.roofed * 7 && t.looks > 100);
+    }
+    // The control: the same town with no bodies to its houses. The same measure finds the lines in the pieces
+    // and in the rooms, so it is not blind.
+    const Town open = town(seeds[0], false, k_side);
+    std::printf("    the control (houses with no bodies): %u of %u looks found a line in a piece (deepest %.2f m), %u in a room\n", open.in_pieces, open.looks,
+                static_cast<double>(open.deepest), open.in_rooms);
+    GIANT_CHECK(open.counts_right && open.solids == 1);
+    GIANT_CHECK(open.in_pieces * 4 >= open.looks && open.in_rooms * 8 >= open.looks && open.deepest > 0.05f);
 }

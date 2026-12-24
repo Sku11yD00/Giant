@@ -285,6 +285,10 @@ public:
     bool set_solid(world::EntityId id, const RopeSolid& solid, u32 part = 0);
     usize set_solids(world::EntityId id, std::span<const SolidPart> parts);
     void remove_solid(world::EntityId id);
+    // `id`'s parts no longer mean the solids they did (a kit's pieces
+    // were changed: piece 3 may be another wall now): lines made running
+    // through any of them are judged anew where they lie, as when made.
+    void forget_threaded(world::EntityId id);
     void clear_solids();
     usize solid_count() const { return m_solid_list.size(); }
     // The bodies there are now, in place of those given before (kept until

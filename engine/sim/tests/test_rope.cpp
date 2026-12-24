@@ -1865,6 +1865,61 @@ GIANT_TEST("rope solids: one id may have many (a kit's pieces): given whole, the
     GIANT_CHECK(ropes.solid_count() == 2 && ropes.set_solids(7, house) == 0 && ropes.solid_count() == 3);
 }
 
+GIANT_TEST("rope solids: a line made through one piece of a house is kept out of its others; pieces renumbered, it is judged anew") {
+    // A rope hanging 6 m straight down through a table (piece 4 of house 7), its tail lying against a crate
+    // on the ground (piece 5 of the same house). Another line beside it lies on the table.
+    Ropes ropes;
+    world::RopeSettings s;
+    s.end = {4.0f, 0.0f, 0.0f};
+    s.hold_end = false;
+    s.slack = 1.5f;
+    world::Transform high;
+    high.position = {0.0, 4.0, 0.0};
+    ropes.set(1, s, high);
+    world::RopeSettings across;
+    across.end = {0.0f, 0.0f, 3.0f};
+    across.slack = 1.6f;
+    world::Transform beside_it;
+    beside_it.position = {0.6, 3.0, -1.5};
+    ropes.set(2, across, beside_it); // (its ends over the table's edges, its sag onto its top)
+    RopeSolid table;
+    table.center = {0.0, 2.0, 0.0};
+    table.half = {1.0f, 0.5f, 1.0f};
+    RopeSolid crate = table;
+    crate.center = {0.5, 0.5, 0.0};
+    crate.half = {0.3f, 0.5f, 1.0f};
+    std::vector<Ropes::SolidPart> house = {{4, table}, {5, crate}};
+    GIANT_CHECK(ropes.set_solids(7, house) == 0);
+    const Ropes::Ground flat = [](double, double) { return std::optional<double>(0.0); };
+    run(ropes, {}, 45.0f, &flat);
+    // Through the table (that piece keeps it out no more), kept out of the crate; the other line is kept out of both.
+    GIANT_CHECK(ropes.find(1)->threaded() == 1 && ropes.find(1)->solids() == 1 && ropes.find(1)->asleep());
+    GIANT_CHECK(deepest(ropes, 1, table) > 0.4f && deepest(ropes, 1, crate) < 0.001f);
+    GIANT_CHECK(ropes.find(2)->threaded() == 0 && deepest(ropes, 2, table) < 0.001f && ropes.find(2)->touching() >= 2);
+    // Another house's piece 4, set down where the tail lies: it is not the one run through, and keeps it out.
+    RopeSolid block = crate;
+    block.center = {-0.6, 0.3, 0.0};
+    block.half = {0.3f, 0.3f, 1.0f};
+    GIANT_CHECK(ropes.set_solid(8, block, 4));
+    run(ropes, {}, 20.0f, &flat);
+    GIANT_CHECK(ropes.find(1)->threaded() == 1 && ropes.find(1)->solids() == 2 && deepest(ropes, 1, block) < 0.001f && deepest(ropes, 1, crate) < 0.001f);
+    ropes.remove_solid(8);
+    // The house's pieces renumbered (one taken out before them): piece 4 is the crate now, 3 the table. Told
+    // so, the line is judged anew where it lies: still through the table, still kept out of the crate.
+    house = {{3, table}, {4, crate}};
+    GIANT_CHECK(ropes.set_solids(7, house) == 0);
+    ropes.forget_threaded(7);
+    GIANT_CHECK(!ropes.find(1)->asleep() && ropes.find(2)->threaded() == 0);
+    run(ropes, {}, 30.0f, &flat);
+    std::printf("    renumbered: through %u, minds %u, %.3f m in the table, %.4f m in the crate; the other %.4f m in the table\n", ropes.find(1)->threaded(), ropes.find(1)->solids(),
+                static_cast<double>(deepest(ropes, 1, table)), static_cast<double>(deepest(ropes, 1, crate)), static_cast<double>(deepest(ropes, 2, table)));
+    GIANT_CHECK(ropes.find(1)->threaded() == 1 && ropes.find(1)->solids() == 1 && ropes.find(1)->asleep());
+    GIANT_CHECK(deepest(ropes, 1, table) > 0.4f && deepest(ropes, 1, crate) < 0.001f && deepest(ropes, 2, table) < 0.001f);
+    // Forgetting for an id no line runs through wakes nothing.
+    ropes.forget_threaded(99);
+    GIANT_CHECK(ropes.find(1)->asleep());
+}
+
 GIANT_TEST("rope solids: with more in reach than a line minds, it minds those where it lies, the same way every time") {
     const auto lie = [](std::vector<Vec3>& out) {
         Ropes ropes;

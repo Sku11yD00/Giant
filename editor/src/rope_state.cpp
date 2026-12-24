@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <string>
 
 namespace giant::editor {
@@ -192,6 +193,7 @@ std::optional<sim::RopeSolid> solid_of(world::Shape shape, const Vec3& scale, co
     }
     if (shape == world::Shape::sphere) {
         const float lo = std::min({size.x, size.y, size.z}), hi = std::max({size.x, size.y, size.z});
+        if (lo < 0.01f) return std::nullopt; // (flattened under a centimetre: no body either)
         if (hi - lo > 1e-4f * hi) return std::nullopt;
         solid.round = true;
         solid.half = {0.5f * hi, 0.5f * hi, 0.5f * hi};
@@ -200,10 +202,17 @@ std::optional<sim::RopeSolid> solid_of(world::Shape shape, const Vec3& scale, co
     return std::nullopt;
 }
 
-// (FNV-1a over the bytes of what is given.)
+// (FNV-1a over what is given, eight bytes at a time and then the rest.)
 void mix(u64& h, const void* data, usize bytes) {
     const unsigned char* p = static_cast<const unsigned char*>(data);
-    for (usize i = 0; i < bytes; ++i) h = (h ^ p[i]) * 1099511628211ull;
+    usize i = 0;
+    for (; i + 8 <= bytes; i += 8) {
+        u64 word = 0;
+        std::memcpy(&word, p + i, 8);
+        h = (h ^ word) * 1099511628211ull;
+        h ^= h >> 29;
+    }
+    for (; i < bytes; ++i) h = (h ^ p[i]) * 1099511628211ull;
 }
 
 // What of the scene's kits ropes mind: each one's name and its pieces' shapes and places.
@@ -246,13 +255,20 @@ void rope_solids(const world::Scene& scene, const world::Entity& e, const std::v
     const world::Kit* kit = scene.find_kit(e.kit);
     if (kit == nullptr) return;
     const Vec3& ps = e.transform.scale;
+    // (The loose ones come in piece order: walked alongside. Out of order, each is looked for.)
+    const bool rising = loose != nullptr && std::is_sorted(loose->begin(), loose->end(), [](const sim::PiecePose& a, const sim::PiecePose& b) { return a.piece < b.piece; });
+    usize next_loose = 0;
     for (u32 i = 0; i < static_cast<u32>(kit->pieces.size()); ++i) {
         const world::KitPiece& p = kit->pieces[i];
-        if (p.shape != world::Shape::cube && p.shape != world::Shape::plane && p.shape != world::Shape::sphere) continue;
-        if (loose != nullptr &&
-            std::any_of(loose->begin(), loose->end(), [&](const sim::PiecePose& l) { return l.piece == i; })) {
-            continue;
+        bool down = false;
+        if (rising) {
+            while (next_loose < loose->size() && (*loose)[next_loose].piece < i) ++next_loose;
+            down = next_loose < loose->size() && (*loose)[next_loose].piece == i;
+        } else if (loose != nullptr) {
+            down = std::any_of(loose->begin(), loose->end(), [&](const sim::PiecePose& l) { return l.piece == i; });
         }
+        if (down) continue;
+        if (p.shape != world::Shape::cube && p.shape != world::Shape::plane && p.shape != world::Shape::sphere) continue;
         const Vec3 offset = rotate(e.transform.rotation, Vec3{static_cast<float>(p.transform.position.x) * ps.x,
                                                               static_cast<float>(p.transform.position.y) * ps.y,
                                                               static_cast<float>(p.transform.position.z) * ps.z});
@@ -338,10 +354,13 @@ void RopeState::catch_up(const world::Scene& scene, const world::SceneChanges& c
     } else {
         for (const world::EntityId id : changed.ids) follow_one(scene, id);
         // A kit's pieces changed: its placements' solids are made again (all kits': which changed is not kept).
-        if (const u64 kits = kits_hash(scene); kits != m_kits) {
+        // (Looked at only while there are ropes: with none, a kit edit waits for the first, which finds it.)
+        if (const u64 kits = m_wanted.empty() ? m_kits : kits_hash(scene); kits != m_kits) {
             m_kits = kits;
             for (const world::Entity& e : scene.entities()) {
-                if (e.shape == world::Shape::kit) solids_of(scene, &e, e.id);
+                if (e.shape != world::Shape::kit) continue;
+                solids_of(scene, &e, e.id);
+                m_ropes.forget_threaded(e.id); // (its pieces' numbers may mean other pieces now)
             }
         }
     }
