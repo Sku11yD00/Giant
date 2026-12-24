@@ -570,6 +570,12 @@ an offline cooker can use it without a device.
   materials'). The far voxel world past the meshes keeps the terrain
   material's own `base_color`. MCP `set_terrain_layers` (undoable, replaces
   them all), `get_terrain` lists them; the scene panel edits them.
+  `set_terrain_layer_scan` makes a layer from a scan's folder
+  (`editor/src/ground_scan.*`: the images found by their names' last word,
+  the metres a repeat covers and the relief's height read from the json
+  beside them), so a scan lies at its true size without numbers looked up
+  by hand: a scan laid at twice its size is half as sharp, and a relief
+  several times too high tears its stones' sides into streaks.
 - **Painted terrain layers (photoreal part 5c-1).** `world::Terrain` keeps
   a tile's paint apart from its heights: `k_paint_channels` (8) bytes a
   height sample, the weights of layers 1 to 7 (the last byte spare), with
