@@ -3119,6 +3119,22 @@ GIANT_TEST("rope solids: moved lines, the rest: moves of metres, a deck that mov
                     static_cast<double>(worst_under), line.threaded(), line.asleep() ? 1 : 0);
         GIANT_CHECK(worst_over < 0.1f && worst_deep < 0.002f && worst_under < 0.1f && line.threaded() == 0 && line.asleep() && ropes.stats().resets == 0);
     }
+    // Kept where it lay on a frame too short for a step (a hundred and forty-four frames a second), its points
+    // in its space are others at once: what draws it is told so by its version, that frame.
+    {
+        Ropes ropes;
+        GIANT_CHECK(ropes.set_solid(10, shed) && ropes.set_solid(11, near_slab) && ropes.set_solid(12, far_slab));
+        ropes.set(1, s, held);
+        run(ropes, {}, 30.0f, &flat);
+        const Ropes::Line& line = *ropes.find(1);
+        const u64 version = line.version();
+        const Vec3 was = line.points()[20];
+        world::Transform to = held;
+        to.position.y -= 0.1;
+        ropes.set(1, s, to);
+        ropes.step(1.0 / 1000.0, {}, {}, &flat);
+        GIANT_CHECK(ropes.stats().steps == 0 && length(line.points()[20] - was) > 0.05f && line.version() != version);
+    }
     // Drawn after its holds, a line falls as fast as any: lying on a table, its holds dragged off two metres
     // beside the table in half a second (and a little down each frame: it stays where it lay, and is drawn off
     // the edge), its slack hangs under them two seconds on, at sixty steps a second and at fifteen.
