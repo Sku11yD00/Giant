@@ -1,0 +1,33 @@
+indoor_outdoor: NVIDIA GeForce RTX 5090
+indoor_outdoor: W noon: outside scene -2.4633591175079346 stops, inside -3.5544888973236084: 1.09 stops apart; eye -0.01 out / +1.08 in (+1.09); settles 10.44 s going in, 0.0 s coming out; under-shoot coming out -0.05; start/end outside differ -0.10; frames median 8.34 p99 9.32 worst 10.7 hitches 0
+indoor_outdoor: W noon_run: outside scene -2.463447332382202 stops, inside -3.5544888973236084: 1.09 stops apart; eye -0.01 out / +1.08 in (+1.09); settles 4.33 s going in, 0.08 s coming out; under-shoot coming out -0.04; start/end outside differ -0.10; frames median 8.35 p99 9.26 worst 9.6 hitches 0
+indoor_outdoor: W_noon_out_door {'mult': 1.3506100177764893, 'stops': -2.9075422286987305, 'lum': 0.1125, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.655}
+indoor_outdoor: W_noon_threshold {'mult': 2.98591947555542, 'stops': -4.0521063804626465, 'lum': 0.2007, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.436}
+indoor_outdoor: W_noon_room {'mult': 2.7806167602539062, 'stops': -3.949336051940918, 'lum': 0.1466, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.404}
+indoor_outdoor: W_noon_room_out {'mult': 2.189006805419922, 'stops': -3.6042075157165527, 'lum': 0.2203, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.589}
+indoor_outdoor: W_noon_back_room {'mult': 2.338740587234497, 'stops': -3.699662923812866, 'lum': 0.125, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.497}
+indoor_outdoor: W_noon_ceiling_joint {'mult': 3.0282700061798096, 'stops': -4.07242488861084, 'lum': 0.1222, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.287}
+indoor_outdoor: W_noon_window_patch {'mult': 2.4793078899383545, 'stops': -3.7838685512542725, 'lum': 0.1609, 'clipped': 0.001, 'crushed': 0.0, 'blue_red': 0.421}
+indoor_outdoor: W_noon_corner_floor {'mult': 2.7756459712982178, 'stops': -3.9467546939849854, 'lum': 0.1505, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.424}
+indoor_outdoor: W noon: room still for 60 frames, scene stops spread 0.000
+indoor_outdoor: W noon: room lum 0.1466 clipped 0.0 crushed 0.0 blue/red 0.404; looking out: doorway clipped 0.001, wall lum 0.1928; back room lum 0.125
+indoor_outdoor: F_12.0_street {'mult': 1.5297602415084839, 'stops': -3.0872366428375244, 'lum': 0.1655, 'clipped': 0.002, 'crushed': 0.0, 'blue_red': 1.948}
+indoor_outdoor: F_12.0_house_sunny_wall {'mult': 0.9812594652175903, 'stops': -2.4466376304626465, 'lum': 0.1651, 'clipped': 0.0, 'crushed': 0.001, 'blue_red': 1.04}
+indoor_outdoor: F_12.0_house_shade_wall {'mult': 1.0515574216842651, 'stops': -2.5464587211608887, 'lum': 0.0966, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 1.756}
+indoor_outdoor: F_12.0_grove_under {'mult': 1.4412773847579956, 'stops': -3.00127911567688, 'lum': 0.1324, 'clipped': 0.0, 'crushed': 0.02, 'blue_red': 1.426}
+indoor_outdoor: F_12.0_grove_up {'mult': 3.1981852054595947, 'stops': -4.151184558868408, 'lum': 0.1384, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 5.119}
+indoor_outdoor: F_12.0_forest_edge {'mult': 1.368719220161438, 'stops': -2.926757574081421, 'lum': 0.1433, 'clipped': 0.0, 'crushed': 0.004, 'blue_red': 1.359}
+indoor_outdoor: F_12.0_town_above {'mult': 0.6616097688674927, 'stops': -1.877983570098877, 'lum': 0.131, 'clipped': 0.0, 'crushed': 0.001, 'blue_red': 0.526}
+indoor_outdoor: F_18.0_street {'mult': 3.1351158618927, 'stops': -4.12244987487793, 'lum': 0.2285, 'clipped': 0.017, 'crushed': 0.0, 'blue_red': 1.729}
+indoor_outdoor: F_18.0_house_sunny_wall {'mult': 2.7419469356536865, 'stops': -3.9291317462921143, 'lum': 0.126, 'clipped': 0.0, 'crushed': 0.001, 'blue_red': 1.886}
+indoor_outdoor: F_18.0_house_shade_wall {'mult': 2.145142078399658, 'stops': -3.5750043392181396, 'lum': 0.1905, 'clipped': 0.0, 'crushed': 0.002, 'blue_red': 0.885}
+indoor_outdoor: F_18.0_grove_under {'mult': 4.147127151489258, 'stops': -4.52604341506958, 'lum': 0.1406, 'clipped': 0.0, 'crushed': 0.038, 'blue_red': 2.031}
+indoor_outdoor: F_18.0_grove_up {'mult': 5.527400493621826, 'stops': -4.940532207489014, 'lum': 0.1174, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 6.324}
+indoor_outdoor: F_18.0_forest_edge {'mult': 3.3714351654052734, 'stops': -4.227293968200684, 'lum': 0.2103, 'clipped': 0.0, 'crushed': 0.004, 'blue_red': 1.487}
+indoor_outdoor: F_18.0_town_above {'mult': 2.9122910499572754, 'stops': -4.016085624694824, 'lum': 0.1669, 'clipped': 0.001, 'crushed': 0.0, 'blue_red': 0.421}
+indoor_outdoor: SUMMARY
+   W noon: outside scene -2.4633591175079346 stops, inside -3.5544888973236084: 1.09 stops apart; eye -0.01 out / +1.08 in (+1.09); settles 10.44 s going in, 0.0 s coming out; under-shoot coming out -0.05; start/end outside differ -0.10; frames median 8.34 p99 9.32 worst 10.7 hitches 0
+   W noon_run: outside scene -2.463447332382202 stops, inside -3.5544888973236084: 1.09 stops apart; eye -0.01 out / +1.08 in (+1.09); settles 4.33 s going in, 0.08 s coming out; under-shoot coming out -0.04; start/end outside differ -0.10; frames median 8.35 p99 9.26 worst 9.6 hitches 0
+   W noon: room still for 60 frames, scene stops spread 0.000
+   W noon: room lum 0.1466 clipped 0.0 crushed 0.0 blue/red 0.404; looking out: doorway clipped 0.001, wall lum 0.1928; back room lum 0.125
+indoor_outdoor: PROBLEMS 0

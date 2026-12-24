@@ -1,0 +1,6 @@
+W noon: outside scene -2.4633591175079346 stops, inside -3.5544888973236084: 1.09 stops apart; eye -0.01 out / +1.08 in (+1.09); settles 10.44 s going in, 0.0 s coming out; under-shoot coming out -0.05; start/end outside differ -0.10; frames median 8.34 p99 9.32 worst 10.7 hitches 0
+W noon_run: outside scene -2.463447332382202 stops, inside -3.5544888973236084: 1.09 stops apart; eye -0.01 out / +1.08 in (+1.09); settles 4.33 s going in, 0.08 s coming out; under-shoot coming out -0.04; start/end outside differ -0.10; frames median 8.35 p99 9.26 worst 9.6 hitches 0
+W noon: room still for 60 frames, scene stops spread 0.000
+W noon: room lum 0.1466 clipped 0.0 crushed 0.0 blue/red 0.404; looking out: doorway clipped 0.001, wall lum 0.1928; back room lum 0.125
+
+PROBLEMS:

@@ -1,0 +1,45 @@
+[info] editor: the main thread runs a step ahead of the worker threads
+[info] platform: window created (1600x900 pixels, video driver windows)
+[info] rhi: device: d3d12 on NVIDIA GeForce RTX 5090, mesh shaders yes, shader model 6.6 yes
+[info] rhi: d3d12: HDR10 output on
+[info] editor: renderer ready
+[info] audio: playing on dummy
+[info] editor: commands ready
+[info] editor: MCP server listening on stdin/stdout
+[info] platform: gamepad: Xbox One Controller
+[info] editor: first frame drawn
+[info] editor: imported @tree/broadleaf/1/wood: 23427 triangles, 489 clusters in 9 levels (0.12 s)
+[info] editor: imported @tree/broadleaf/1/leaves: 175896 triangles, 4662 clusters in 16 levels (0.25 s)
+[info] editor: imported @tree/broadleaf/2/wood: 25686 triangles, 526 clusters in 9 levels (0.14 s)
+[info] editor: imported @tree/broadleaf/2/leaves: 176208 triangles, 4688 clusters in 16 levels (0.25 s)
+[info] editor: imported @tree/broadleaf/3/wood: 24030 triangles, 481 clusters in 9 levels (0.13 s)
+[info] editor: imported @tree/broadleaf/3/leaves: 176064 triangles, 4687 clusters in 16 levels (0.23 s)
+[info] editor: imported @tree/conifer/1/wood: 28328 triangles, 679 clusters in 9 levels (0.16 s)
+[info] editor: imported @tree/conifer/1/leaves: 197584 triangles, 8331 clusters in 17 levels (0.41 s)
+[info] editor: imported @tree/conifer/2/wood: 35502 triangles, 862 clusters in 10 levels (0.17 s)
+[info] editor: imported @tree/conifer/2/leaves: 197000 triangles, 8314 clusters in 17 levels (0.31 s)
+[info] editor: frame time 14.720619 ms
+[info] editor: frame time 8.330773 ms
+[info] editor: frame time 8.334111 ms
+[info] editor: frame time 8.333866 ms
+[info] editor: frame time 8.335019 ms
+[info] editor: frame time 8.332440 ms
+[info] editor: frame time 8.333741 ms
+[info] editor: frame time 8.332101 ms
+[info] editor: frame time 8.333970 ms
+[info] editor: frame time 8.334176 ms
+[info] editor: frame time 8.333252 ms
+[info] editor: frame time 8.346165 ms
+[info] editor: frame time 8.361423 ms
+[info] editor: frame time 8.361332 ms
+[info] editor: frame time 8.348045 ms
+[info] editor: frame time 8.374020 ms
+[info] editor: frame time 8.362363 ms
+[info] editor: frame time 8.347925 ms
+[info] editor: frame time 8.545076 ms
+[info] editor: frame time 8.835007 ms
+[info] editor: frame time 8.447575 ms
+[info] editor: frame time 8.388823 ms
+[info] editor: frame time 8.501947 ms
+[info] editor: frame time 8.489664 ms
+[info] editor: rendered 14600 frames

@@ -1,0 +1,213 @@
+[info] editor: the main thread runs a step ahead of the worker threads
+[info] platform: window created (1600x900 pixels, video driver windows)
+[info] rhi: device: d3d12 on NVIDIA GeForce RTX 5090, mesh shaders yes, shader model 6.6 yes
+[info] rhi: d3d12: HDR10 output on
+shader instance_store_rebase_cs: NOT the built-in one, 3592 bytes from GIANT_SHADER_DIR
+shader water_sim_carry_cs: NOT the built-in one, 6208 bytes from GIANT_SHADER_DIR
+shader water_sim_accelerate_cs: NOT the built-in one, 10528 bytes from GIANT_SHADER_DIR
+shader water_sim_flux_cs: NOT the built-in one, 4640 bytes from GIANT_SHADER_DIR
+shader water_sim_share_cs: NOT the built-in one, 4784 bytes from GIANT_SHADER_DIR
+shader water_sim_scale_cs: NOT the built-in one, 4640 bytes from GIANT_SHADER_DIR
+shader water_sim_apply_cs: NOT the built-in one, 4968 bytes from GIANT_SHADER_DIR
+shader water_sim_sources_cs: NOT the built-in one, 4620 bytes from GIANT_SHADER_DIR
+shader water_sim_lift_cs: NOT the built-in one, 6444 bytes from GIANT_SHADER_DIR
+shader water_sim_lift_end_cs: NOT the built-in one, 4596 bytes from GIANT_SHADER_DIR
+shader water_sim_mesh_cs: NOT the built-in one, 7076 bytes from GIANT_SHADER_DIR
+shader cull_reset_cs: NOT the built-in one, 4292 bytes from GIANT_SHADER_DIR
+shader cull_prepare_cs: NOT the built-in one, 4944 bytes from GIANT_SHADER_DIR
+shader cull_instances_cs: NOT the built-in one, 9664 bytes from GIANT_SHADER_DIR
+shader cull_traverse_cs: NOT the built-in one, 10720 bytes from GIANT_SHADER_DIR
+shader cull_retest_cs: NOT the built-in one, 8020 bytes from GIANT_SHADER_DIR
+shader hzb_first_cs: NOT the built-in one, 4120 bytes from GIANT_SHADER_DIR
+shader hzb_down_cs: NOT the built-in one, 4392 bytes from GIANT_SHADER_DIR
+shader shadow_clear_pages_cs: NOT the built-in one, 3660 bytes from GIANT_SHADER_DIR
+shader shadow_clear_words_cs: NOT the built-in one, 3412 bytes from GIANT_SHADER_DIR
+shader light_clear_cs: NOT the built-in one, 4276 bytes from GIANT_SHADER_DIR
+shader light_voxels_cs: NOT the built-in one, 58148 bytes from GIANT_SHADER_DIR
+shader sky_view_cs: NOT the built-in one, 8448 bytes from GIANT_SHADER_DIR
+shader cloud_map_cs: NOT the built-in one, 12376 bytes from GIANT_SHADER_DIR
+shader cloud_shadow_cs: NOT the built-in one, 6384 bytes from GIANT_SHADER_DIR
+shader cloud_stir_cs: NOT the built-in one, 5680 bytes from GIANT_SHADER_DIR
+shader clouds_cs: NOT the built-in one, 38092 bytes from GIANT_SHADER_DIR
+shader cloud_filter_cs: NOT the built-in one, 6108 bytes from GIANT_SHADER_DIR
+shader weather_cover_cs: NOT the built-in one, 10076 bytes from GIANT_SHADER_DIR
+shader sky_multi_cs: NOT the built-in one, 6236 bytes from GIANT_SHADER_DIR
+shader sky_aerial_cs: NOT the built-in one, 6780 bytes from GIANT_SHADER_DIR
+shader fog_light_cs: NOT the built-in one, 13668 bytes from GIANT_SHADER_DIR
+shader sky_ambient_cs: NOT the built-in one, 8100 bytes from GIANT_SHADER_DIR
+shader skin_cs: NOT the built-in one, 8820 bytes from GIANT_SHADER_DIR
+shader histogram_clear_cs: NOT the built-in one, 3912 bytes from GIANT_SHADER_DIR
+shader histogram_cs: NOT the built-in one, 5068 bytes from GIANT_SHADER_DIR
+shader bloom_down_cs: NOT the built-in one, 19432 bytes from GIANT_SHADER_DIR
+shader dof_cs: NOT the built-in one, 6112 bytes from GIANT_SHADER_DIR
+shader ao_gtao_cs: NOT the built-in one, 8872 bytes from GIANT_SHADER_DIR
+shader resolve_bounce_cs: NOT the built-in one, 76564 bytes from GIANT_SHADER_DIR
+shader resolve_sun_cs: NOT the built-in one, 161880 bytes from GIANT_SHADER_DIR
+shader resolve_edge_reset_cs: NOT the built-in one, 4180 bytes from GIANT_SHADER_DIR
+shader resolve_edge_args_cs: NOT the built-in one, 4408 bytes from GIANT_SHADER_DIR
+shader resolve_edges_cs: NOT the built-in one, 325260 bytes from GIANT_SHADER_DIR
+shader ao_denoise_cs: NOT the built-in one, 5852 bytes from GIANT_SHADER_DIR
+shader ao_contact_cs: NOT the built-in one, 7104 bytes from GIANT_SHADER_DIR
+shader occlusion_cs: NOT the built-in one, 10636 bytes from GIANT_SHADER_DIR
+shader particles_prepare_cs: NOT the built-in one, 77308 bytes from GIANT_SHADER_DIR
+shader terrain_cs: NOT the built-in one, 137820 bytes from GIANT_SHADER_DIR
+shader foliage_grow_cs: NOT the built-in one, 12228 bytes from GIANT_SHADER_DIR
+shader assembly_emit_cs: NOT the built-in one, 5296 bytes from GIANT_SHADER_DIR
+shader foliage_shade_cs: NOT the built-in one, 10016 bytes from GIANT_SHADER_DIR
+shader subsurface_cs: NOT the built-in one, 5360 bytes from GIANT_SHADER_DIR
+shader bloom_up_cs: NOT the built-in one, 5180 bytes from GIANT_SHADER_DIR
+shader raster_vs: NOT the built-in one, 10084 bytes from GIANT_SHADER_DIR
+shader raster_ps: NOT the built-in one, 2944 bytes from GIANT_SHADER_DIR
+shader raster_ms: NOT the built-in one, 11024 bytes from GIANT_SHADER_DIR
+shader raster_cut_vs: NOT the built-in one, 10592 bytes from GIANT_SHADER_DIR
+shader raster_cut_ps: NOT the built-in one, 5256 bytes from GIANT_SHADER_DIR
+shader raster_cut_ms: NOT the built-in one, 11464 bytes from GIANT_SHADER_DIR
+shader raster_cut_samples_ps: NOT the built-in one, 6264 bytes from GIANT_SHADER_DIR
+shader raster_cut_samples8_ps: NOT the built-in one, 6816 bytes from GIANT_SHADER_DIR
+shader samples_vs: NOT the built-in one, 2976 bytes from GIANT_SHADER_DIR
+shader samples_ps: NOT the built-in one, 12588 bytes from GIANT_SHADER_DIR
+shader samples8_ps: NOT the built-in one, 27612 bytes from GIANT_SHADER_DIR
+shader hzb_first_samples_cs: NOT the built-in one, 4256 bytes from GIANT_SHADER_DIR
+shader relief_step_cs: NOT the built-in one, 5348 bytes from GIANT_SHADER_DIR
+shader relief_pick_cs: NOT the built-in one, 6364 bytes from GIANT_SHADER_DIR
+shader relief_need_cs: NOT the built-in one, 8748 bytes from GIANT_SHADER_DIR
+shader relief_emit_cs: NOT the built-in one, 10320 bytes from GIANT_SHADER_DIR
+shader raster_relief_vs: NOT the built-in one, 11228 bytes from GIANT_SHADER_DIR
+shader raster_shadow_ps: NOT the built-in one, 5268 bytes from GIANT_SHADER_DIR
+shader raster_shadow_cut_ps: NOT the built-in one, 7032 bytes from GIANT_SHADER_DIR
+shader resolve_vs: NOT the built-in one, 2976 bytes from GIANT_SHADER_DIR
+shader resolve_ps: NOT the built-in one, 575844 bytes from GIANT_SHADER_DIR
+shader resolve_lean_ps: NOT the built-in one, 370360 bytes from GIANT_SHADER_DIR
+shader resolve_direct_ps: NOT the built-in one, 573784 bytes from GIANT_SHADER_DIR
+shader resolve_direct_lean_ps: NOT the built-in one, 368324 bytes from GIANT_SHADER_DIR
+shader resolve_glass_ps: NOT the built-in one, 497804 bytes from GIANT_SHADER_DIR
+shader resolve_direct_spread_ps: NOT the built-in one, 574852 bytes from GIANT_SHADER_DIR
+shader resolve_direct_spread_lean_ps: NOT the built-in one, 369372 bytes from GIANT_SHADER_DIR
+shader resolve_spread_ps: NOT the built-in one, 576764 bytes from GIANT_SHADER_DIR
+shader resolve_spread_lean_ps: NOT the built-in one, 371280 bytes from GIANT_SHADER_DIR
+shader reflect_vs: NOT the built-in one, 2976 bytes from GIANT_SHADER_DIR
+shader reflect_ps: NOT the built-in one, 11720 bytes from GIANT_SHADER_DIR
+shader water_copy_vs: NOT the built-in one, 2976 bytes from GIANT_SHADER_DIR
+shader water_copy_ps: NOT the built-in one, 76572 bytes from GIANT_SHADER_DIR
+shader water_vs: NOT the built-in one, 21088 bytes from GIANT_SHADER_DIR
+shader water_ps: NOT the built-in one, 254844 bytes from GIANT_SHADER_DIR
+shader particles_vs: NOT the built-in one, 7136 bytes from GIANT_SHADER_DIR
+shader particles_ps: NOT the built-in one, 8332 bytes from GIANT_SHADER_DIR
+shader particles_full_vs: NOT the built-in one, 2976 bytes from GIANT_SHADER_DIR
+shader particles_composite_ps: NOT the built-in one, 13084 bytes from GIANT_SHADER_DIR
+shader hair_pose_cs: NOT the built-in one, 5464 bytes from GIANT_SHADER_DIR
+shader hair_light_cs: NOT the built-in one, 70988 bytes from GIANT_SHADER_DIR
+shader hair_shadow_vs: NOT the built-in one, 6632 bytes from GIANT_SHADER_DIR
+shader hair_shadow_front_ps: NOT the built-in one, 3272 bytes from GIANT_SHADER_DIR
+shader hair_shadow_sums_ps: NOT the built-in one, 5336 bytes from GIANT_SHADER_DIR
+shader hair_ribbon_vs: NOT the built-in one, 7092 bytes from GIANT_SHADER_DIR
+shader hair_front_ps: NOT the built-in one, 3348 bytes from GIANT_SHADER_DIR
+shader hair_ps: NOT the built-in one, 6236 bytes from GIANT_SHADER_DIR
+shader hair_full_vs: NOT the built-in one, 2976 bytes from GIANT_SHADER_DIR
+shader hair_composite_ps: NOT the built-in one, 11880 bytes from GIANT_SHADER_DIR
+shader hair_depth_ps: NOT the built-in one, 4628 bytes from GIANT_SHADER_DIR
+shader post_vs: NOT the built-in one, 2976 bytes from GIANT_SHADER_DIR
+shader post_ps: NOT the built-in one, 17772 bytes from GIANT_SHADER_DIR
+shader smaa_vs: NOT the built-in one, 2976 bytes from GIANT_SHADER_DIR
+shader smaa_edges_ps: NOT the built-in one, 5804 bytes from GIANT_SHADER_DIR
+shader smaa_weights_ps: NOT the built-in one, 7128 bytes from GIANT_SHADER_DIR
+shader smaa_blend_ps: NOT the built-in one, 5088 bytes from GIANT_SHADER_DIR
+shader shrink_vs: NOT the built-in one, 2976 bytes from GIANT_SHADER_DIR
+shader shrink_ps: NOT the built-in one, 8768 bytes from GIANT_SHADER_DIR
+shader voxels_vs: NOT the built-in one, 2976 bytes from GIANT_SHADER_DIR
+shader voxels_ps: NOT the built-in one, 14816 bytes from GIANT_SHADER_DIR
+[info] editor: renderer ready
+[info] audio: playing on dummy
+[info] editor: commands ready
+[info] editor: MCP server listening on stdin/stdout
+[info] platform: gamepad: Xbox One Controller
+[info] editor: first frame drawn
+[info] editor: imported @tree/broadleaf/1/wood: 23427 triangles, 489 clusters in 9 levels (0.10 s)
+[info] editor: imported @tree/broadleaf/1/leaves: 175896 triangles, 4662 clusters in 16 levels (0.23 s)
+[info] editor: imported @tree/broadleaf/2/wood: 25686 triangles, 526 clusters in 9 levels (0.15 s)
+[info] editor: imported @tree/broadleaf/2/leaves: 176208 triangles, 4688 clusters in 16 levels (0.23 s)
+[info] editor: imported @tree/broadleaf/3/wood: 24030 triangles, 481 clusters in 9 levels (0.11 s)
+[info] editor: imported @tree/broadleaf/3/leaves: 176064 triangles, 4687 clusters in 16 levels (0.24 s)
+[info] editor: imported @tree/conifer/1/wood: 28328 triangles, 679 clusters in 9 levels (0.21 s)
+[info] editor: imported @tree/conifer/1/leaves: 197584 triangles, 8331 clusters in 17 levels (0.43 s)
+[info] editor: imported @tree/conifer/2/wood: 35502 triangles, 862 clusters in 10 levels (0.23 s)
+[info] editor: imported @tree/conifer/2/leaves: 197000 triangles, 8314 clusters in 17 levels (0.40 s)
+[info] editor: frame time 16.747124 ms
+[info] editor: frame time 8.375886 ms
+[info] editor: frame time 8.360099 ms
+[info] editor: frame time 8.361230 ms
+[info] editor: frame time 8.361432 ms
+[info] editor: frame time 8.347526 ms
+[info] editor: frame time 8.375272 ms
+[info] editor: frame time 8.375880 ms
+[info] editor: frame time 8.375281 ms
+[info] editor: frame time 8.388940 ms
+[info] editor: frame time 8.361422 ms
+[info] editor: frame time 8.389639 ms
+[info] editor: frame time 8.387852 ms
+[info] editor: frame time 8.376722 ms
+[info] editor: frame time 8.360411 ms
+[info] editor: frame time 8.360760 ms
+[info] editor: frame time 8.376558 ms
+[info] editor: frame time 8.373317 ms
+[info] editor: frame time 8.390277 ms
+[info] editor: frame time 8.361420 ms
+[info] editor: frame time 8.375790 ms
+[info] editor: frame time 8.374640 ms
+[info] editor: frame time 8.389446 ms
+[info] editor: frame time 8.361241 ms
+[info] editor: frame time 8.375294 ms
+[info] editor: frame time 8.359989 ms
+[info] editor: frame time 8.361901 ms
+[info] editor: frame time 8.361838 ms
+[info] editor: frame time 8.375774 ms
+[info] editor: frame time 8.389419 ms
+[info] editor: frame time 8.334552 ms
+[info] editor: frame time 8.331711 ms
+[info] editor: frame time 8.334566 ms
+[info] editor: frame time 8.333510 ms
+[info] editor: frame time 8.333661 ms
+[info] editor: frame time 8.333486 ms
+[info] editor: frame time 8.333456 ms
+[info] editor: frame time 8.332004 ms
+[info] editor: frame time 8.334782 ms
+[info] editor: frame time 8.333528 ms
+[info] editor: frame time 8.346541 ms
+[info] editor: frame time 8.345923 ms
+[info] editor: frame time 8.375912 ms
+[info] editor: frame time 8.347382 ms
+[info] editor: frame time 8.361800 ms
+[info] editor: frame time 8.347525 ms
+[info] editor: frame time 8.332410 ms
+[info] editor: frame time 8.333760 ms
+[info] editor: frame time 8.333578 ms
+[info] editor: frame time 8.333643 ms
+[info] editor: frame time 8.334079 ms
+[info] editor: frame time 8.334183 ms
+[info] editor: frame time 8.360766 ms
+[info] editor: frame time 8.345055 ms
+[info] editor: frame time 8.390079 ms
+[info] editor: frame time 8.348242 ms
+[info] editor: frame time 8.361336 ms
+[info] editor: frame time 8.348164 ms
+[info] editor: frame time 8.331777 ms
+[info] editor: frame time 8.333963 ms
+[info] editor: frame time 8.334471 ms
+[info] editor: frame time 8.334044 ms
+[info] editor: frame time 8.333395 ms
+[info] editor: frame time 8.333503 ms
+[info] editor: frame time 8.331016 ms
+[info] editor: frame time 8.361359 ms
+[info] editor: frame time 8.376243 ms
+[info] editor: frame time 8.348011 ms
+[info] editor: frame time 8.373729 ms
+[info] editor: frame time 8.349124 ms
+[info] editor: frame time 8.361103 ms
+[info] editor: frame time 8.516624 ms
+[info] editor: frame time 8.517943 ms
+[info] editor: frame time 8.650834 ms
+[info] editor: frame time 8.489237 ms
+[info] editor: frame time 8.361919 ms
+[info] editor: frame time 8.515486 ms
+[info] editor: frame time 8.772911 ms
+[info] editor: rendered 46731 frames
