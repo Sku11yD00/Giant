@@ -4896,6 +4896,117 @@ GIANT_TEST("render: d3d12 a giant's leg through an overcast deck clears a hole i
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 the aurora: green curtains in the night sky, none at 0, by day's sky or under the horizon, moving with the time") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 128, k_h = 96;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // Nothing but sky, wide, 50 degrees up; a black sky with the sun down: only what the night adds.
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.physical_sky = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    frame.view.position = {0.0, 2.0, 0.0};
+    frame.view.vertical_fov_degrees = 80.0f;
+    frame.lighting.sun_direction = {0.0f, -1.0f, 0.0f};
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sky_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.ground_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.exposure = 4.0f;
+    frame.sky.on = true;
+    frame.sky.stars = 10.0f; // (the night's brightness times ten, at a day's exposure)
+    const auto draw = [&](float pitch, float yaw) {
+        frame.view.orientation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, degrees_to_radians(yaw)) *
+                                 quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(pitch));
+        for (int i = 0; i < 3; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    struct Seen {
+        long lit = 0, red = 0, green = 0, blue = 0;
+    };
+    // What the aurora adds to the stars' sky, over four ways round.
+    const auto seen = [&](float aurora, double time, float pitch) {
+        Seen out;
+        for (int way = 0; way < 4; ++way) {
+            frame.sky.time = time;
+            frame.sky.aurora = 0.0f;
+            const std::vector<u8> bare = draw(pitch, 90.0f * static_cast<float>(way));
+            frame.sky.aurora = aurora;
+            const std::vector<u8> with = draw(pitch, 90.0f * static_cast<float>(way));
+            GIANT_CHECK(bare.size() == usize{k_w} * k_h * 4 && with.size() == bare.size());
+            if (bare.size() != usize{k_w} * k_h * 4 || with.size() != bare.size()) return out;
+            for (usize i = 0; i < with.size(); i += 4) {
+                const int r = with[i] - bare[i], g = with[i + 1] - bare[i + 1], b = with[i + 2] - bare[i + 2];
+                GIANT_CHECK(r >= -2 && g >= -2 && b >= -2); // (it only adds light)
+                out.lit += g > 24 ? 1 : 0;
+                out.red += std::max(r, 0);
+                out.green += std::max(g, 0);
+                out.blue += std::max(b, 0);
+            }
+        }
+        return out;
+    };
+    const long pixels = 4L * k_w * k_h;
+    const Seen full = seen(1.0f, 100.0, 50.0f);
+    std::printf("aurora: full lit %ld of %ld, red %ld green %ld blue %ld\n", full.lit, pixels, full.red, full.green, full.blue);
+    // Curtains: some of the sky, not all of it; green before red and blue.
+    GIANT_CHECK(full.lit * 100 > pixels && full.lit * 10 < pixels * 8);
+    GIANT_CHECK(full.green * 10 > full.red * 13 && full.green * 10 > full.blue * 13);
+    // None at 0.
+    const Seen none = seen(0.0f, 100.0, 50.0f);
+    GIANT_CHECK(none.lit == 0 && none.green == 0 && none.red == 0);
+    // A faint one: less of it than a full one.
+    const Seen faint = seen(0.3f, 100.0, 50.0f);
+    std::printf("aurora: faint lit %ld, green %ld\n", faint.lit, faint.green);
+    GIANT_CHECK(faint.green < full.green);
+    // None under the horizon.
+    const Seen under = seen(1.0f, 100.0, -50.0f);
+    GIANT_CHECK(under.lit == 0 && under.green == 0);
+    // None without the night's stars (the day's sky).
+    frame.sky.stars = 0.0f;
+    const Seen day = seen(1.0f, 100.0, 50.0f);
+    GIANT_CHECK(day.lit == 0 && day.green == 0);
+    frame.sky.stars = 10.0f;
+    // It moves: a quarter of an hour on, the curtains hang elsewhere.
+    frame.sky.aurora = 1.0f;
+    frame.sky.time = 100.0;
+    const std::vector<u8> then = draw(50.0f, 0.0f);
+    frame.sky.time = 1000.0;
+    const std::vector<u8> later = draw(50.0f, 0.0f);
+    GIANT_CHECK(then.size() == later.size());
+    long moved = 0;
+    for (usize i = 0; i < then.size() && i < later.size(); i += 4) moved += std::abs(then[i + 1] - later[i + 1]) > 24 ? 1 : 0;
+    std::printf("aurora: %ld pixels changed over 900 s\n", moved);
+    GIANT_CHECK(moved * 200 > static_cast<long>(k_w * k_h));
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 night sky: stars that turn with the sky, a moon lit by its phase") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;

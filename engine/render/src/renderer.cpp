@@ -9623,6 +9623,7 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     // (The high clouds: 5 bits in atmosphere's 3 to 7; a thin layer, a thirtieth a step. Off with the clouds.)
     p.atmosphere = (p.atmosphere & ~0xf8u) | (static_cast<u32>((settings.clouds ? unit(sky.high_clouds) : 0.0f) * 31.0f + 0.5f) << 3u);
     p.rainbow[0] = unit(sky.rainbow);
+    p.rainbow[1] = unit(sky.aurora);
     // (Snow blown off the ground: 8 bits in atmosphere's 8 to 15.)
     p.atmosphere = (p.atmosphere & ~0xff00u) | (static_cast<u32>(unit(sky.blown) * 255.0f + 0.5f) << 8u);
     // (Still water frozen over: 16 bits in atmosphere's 16 to 31; fine steps, as the ice's
