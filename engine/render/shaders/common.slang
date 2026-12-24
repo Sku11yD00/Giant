@@ -453,18 +453,21 @@ float laid_ground_share(float soft, float2 xz) {
 }
 // The grain of a laid mesh with no images of its own (a road's tarmac), at its texture coordinates
 // (a repeat is the road's tiling, 4 m unless set) for a pixel `footprint` of a repeat wide: what its
-// colour is multiplied by (x) and its roughness raised by (y). Three sizes: the stones (a
-// 256th of a repeat), blotches (a 24th) and long worn patches (most of a repeat across, three
-// along). Each fades to its mean as its cells near a pixel's width: nothing here is blended over
+// colour is multiplied by (x) and its roughness raised by (y). Four sizes: the stones (a
+// 256th of a repeat), blotches (a 24th), long worn patches (most of a repeat across, three
+// along) and stretches of older and newer surface (nine repeats across, thirty along: what is
+// left to see from far off and from the air). Each fades to its mean as its cells near a pixel's width: nothing here is blended over
 // frames, and finer grain than a pixel would shimmer.
 float2 laid_grain(float2 uv, float footprint) {
     const float stones = laid_noise(frac(uv) * 256.0, 256.0) - 0.5;
     const float blotches = laid_noise(uv * 24.0, 1024.0) - 0.5;
     const float patches = laid_noise(uv * float2(1.3, 0.35), 64.0) - 0.5;
-    const float fine = 1.0 - smoothstep(0.2, 0.5, footprint * 256.0);
-    const float mid = 1.0 - smoothstep(0.2, 0.5, footprint * 24.0);
-    const float wide = 1.0 - smoothstep(0.2, 0.5, footprint * 1.3);
-    const float shade = stones * 0.5 * fine + blotches * 0.22 * mid + patches * 0.3 * wide;
+    const float stretches = laid_noise(uv * float2(0.11, 0.033), 64.0) - 0.5;
+    const float fine = 1.0 - smoothstep(0.15, 0.4, footprint * 256.0);
+    const float mid = 1.0 - smoothstep(0.15, 0.4, footprint * 24.0);
+    const float wide = 1.0 - smoothstep(0.15, 0.4, footprint * 1.3);
+    const float widest = 1.0 - smoothstep(0.15, 0.4, footprint * 0.11);
+    const float shade = stones * 0.5 * fine + blotches * 0.22 * mid + patches * 0.3 * wide + stretches * 0.24 * widest;
     // (Paler stones are the drier, rougher ones; the grain too fine to draw roughens all of it.)
     return float2(1.0 + shade, shade * 0.25 + 0.04 * (1.0 - fine));
 }

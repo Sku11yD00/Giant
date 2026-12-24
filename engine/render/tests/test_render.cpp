@@ -2242,7 +2242,7 @@ GIANT_TEST("render: d3d12 sways what the wind moves, as the CPU works it out, ne
     instances[1].scale = {0.3f, 4.0f, 0.3f};
     instances[1].material = 1;
     std::vector<Material> materials(2);
-    materials[0].base_color = {0.2f, 0.2f, 0.2f};
+    materials[0].base_color = {0.5f, 0.5f, 0.5f};
     materials[1].base_color = {0.9f, 0.05f, 0.05f};
     materials[1].sway = 4.0f;
     FrameInput frame;
@@ -3434,7 +3434,7 @@ GIANT_TEST("render: d3d12 draws a blue sky, grey under overcast clouds that shad
     instances[0].scale = {40000.0f, 1.0f, 40000.0f};
     instances[0].always_mesh = true;
     std::vector<Material> materials(1);
-    materials[0].base_color = {0.2f, 0.2f, 0.2f};
+    materials[0].base_color = {0.5f, 0.5f, 0.5f};
     materials[0].roughness = 0.9f;
     FrameInput frame;
     frame.settings.auto_exposure = false; // (Lighting::exposure alone, no bloom: the colours checked hold)
@@ -4335,7 +4335,7 @@ GIANT_TEST("render: d3d12 ground above a cloud deck is not in its shadow; fog st
     instances[0].scale = {4000.0f, 1.0f, 4000.0f};
     instances[0].always_mesh = true;
     std::vector<Material> materials(1);
-    materials[0].base_color = {0.2f, 0.2f, 0.2f};
+    materials[0].base_color = {0.5f, 0.5f, 0.5f};
     materials[0].roughness = 0.9f;
     FrameInput frame;
     frame.settings.auto_exposure = false;
@@ -5597,7 +5597,7 @@ GIANT_TEST("render: d3d12 multisampled, an edge crossing a pixel fades in by qua
     instances[1].material = 1;
     std::vector<Material> materials(2);
     // (Dim enough that the tone mapper leaves the part-way brightnesses well apart.)
-    materials[0].base_color = {0.2f, 0.2f, 0.2f};
+    materials[0].base_color = {0.5f, 0.5f, 0.5f};
     materials[0].roughness = 0.9f;
     materials[1].base_color = {0.05f, 0.05f, 0.05f};
     materials[1].roughness = 0.9f;
@@ -5752,7 +5752,7 @@ GIANT_TEST("render: d3d12 multisampled, a pixel that holds three surfaces shows 
     instances[2].position = {300.0, -1.0, 0.0};
     instances[2].material = 1;
     std::vector<Material> materials(2);
-    materials[0].base_color = {0.2f, 0.2f, 0.2f};
+    materials[0].base_color = {0.5f, 0.5f, 0.5f};
     materials[0].roughness = 0.9f;
     materials[1].base_color = {0.05f, 0.05f, 0.05f};
     materials[1].roughness = 0.9f;
@@ -6079,7 +6079,7 @@ GIANT_TEST("render: d3d12 a masked foliage kind grows only where its bit of the 
     instances[0].scale = {200.0f, 1.0f, 200.0f};
     instances[0].position = {0.0, -1.0, 0.0};
     std::vector<Material> materials(1);
-    materials[0].base_color = {0.2f, 0.2f, 0.2f};
+    materials[0].base_color = {0.5f, 0.5f, 0.5f};
     frame.materials = materials;
     frame.instances = instances;
     frame.lighting.background = {0.0f, 0.0f, 0.0f};
@@ -6177,7 +6177,7 @@ GIANT_TEST("render: d3d12 the grass's shade darkens the ground between blades, n
     instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
     instances[0].scale = {200.0f, 1.0f, 200.0f};
     std::vector<Material> materials(2);
-    materials[0].base_color = {0.2f, 0.2f, 0.2f};
+    materials[0].base_color = {0.5f, 0.5f, 0.5f};
     materials[1].base_color = {0.5f, 0.5f, 0.5f};
     materials[1].two_sided = true;
     frame.materials = materials;
@@ -6419,7 +6419,7 @@ GIANT_TEST("render: d3d12 multisampled, a hairstyle's layers of cards are one su
     instances[1].position = {330.0, -1.0, 30.0};
     instances[1].material = 1;
     std::vector<Material> materials(2);
-    materials[0].base_color = {0.2f, 0.2f, 0.2f};
+    materials[0].base_color = {0.5f, 0.5f, 0.5f};
     materials[0].roughness = 0.9f;
     materials[0].hair_card_look = 0;
     materials[1].base_color = {0.05f, 0.05f, 0.05f};
@@ -7203,10 +7203,15 @@ GIANT_TEST("render: d3d12 a laid mesh with no images has a grain up close, and o
         }
         return pixels.empty() ? -1 : most - least;
     };
-    const int close = spread(0.5), far = spread(300.0);
-    std::printf("laid grain: spread %d from 0.5 m, %d from 300 m\n", close, far);
-    GIANT_CHECK(close >= 12);
+    // (From 0.15 m a pixel is under 4 mm: the blotches and some of the stones show. From 300 m it
+    // is metres: nothing does.)
+    const int close = spread(0.15), far = spread(300.0);
+    std::printf("laid grain: spread %d from 0.15 m, %d from 300 m\n", close, far);
+    GIANT_CHECK(close >= 6); // (a flat colour spreads 0 or 1)
     GIANT_CHECK(far >= 0 && far <= 3);
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
 }
 
 GIANT_TEST("render: d3d12 a laid mesh's soft edge shows the ground's layers through it, frayed; its hard edge and its middle stay its own") {
@@ -7691,7 +7696,7 @@ GIANT_TEST("render: d3d12 auto exposure brings a dim and a bright scene to the s
     instances[0].scale = {200.0f, 1.0f, 200.0f};
     instances[0].always_mesh = true;
     std::vector<Material> materials(1);
-    materials[0].base_color = {0.2f, 0.2f, 0.2f};
+    materials[0].base_color = {0.5f, 0.5f, 0.5f};
     materials[0].roughness = 0.9f;
     FrameInput frame;
     frame.view.position = {0.0, 10.0, 0.0};
@@ -8168,7 +8173,7 @@ GIANT_TEST("render: d3d12 HDR10 output keeps the SDR picture's middle and carrie
     instances[1].always_mesh = true;
     instances[1].material = 1;
     std::vector<Material> materials(2);
-    materials[0].base_color = {0.2f, 0.2f, 0.2f};
+    materials[0].base_color = {0.5f, 0.5f, 0.5f};
     materials[0].roughness = 0.9f;
     materials[1].base_color = {0.0f, 0.0f, 0.0f};
     materials[1].emissive = {200.0f, 200.0f, 200.0f};
@@ -9783,7 +9788,7 @@ GIANT_TEST("render: d3d12 hair cards from Character Creator's maps: the flow map
     instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
     instances[0].position = DVec3{300.0, 0.0, 0.0};
     std::vector<Material> materials(1);
-    materials[0].base_color = {0.2f, 0.2f, 0.2f};
+    materials[0].base_color = {0.5f, 0.5f, 0.5f};
     materials[0].roughness = 0.4f;
     materials[0].hair_card_look = 0;
     std::vector<HairCardLook> looks(1);

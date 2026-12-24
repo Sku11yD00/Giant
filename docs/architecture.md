@@ -3291,8 +3291,9 @@ moved, turned off or given other numbers, and the ground follows.
   stippled streak); the sun's shadow pages still fall on it.
   A laid mesh whose material has no base colour image (a road given no
   `road.maps`) gets tarmac's grain from resolve.slang (common.slang's
-  `laid_grain`): three sizes of noise over its texture coordinates
-  (stones a 256th of a repeat, blotches, long worn patches) on its colour
+  `laid_grain`): four sizes of noise over its texture coordinates
+  (stones a 256th of a repeat, blotches, long worn patches, stretches of
+  older and newer surface seen from far) on its colour
   and roughness, each fading to its mean as its cells near a pixel's
   width, so nothing finer than a pixel shimmers. No texture, no memory.
   A road's side frays into the ground (`road.soft_edge`, 0 to 1): the

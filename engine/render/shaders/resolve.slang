@@ -2121,7 +2121,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     }
     if (s.laid && s.textures.x == k_no_texture) {
         // A road given no images of its own: tarmac's grain, not one flat colour.
-        const float2 grain = laid_grain(s.uv, max(length(s.uv_dx), length(s.uv_dy)));
+        const float2 grain = laid_grain(s.uv, sqrt(dot(s.uv_dx, s.uv_dx) + dot(s.uv_dy, s.uv_dy))); // (the footprint's diagonal)
         base *= grain.x;
         rough = saturate(rough + grain.y);
     }
