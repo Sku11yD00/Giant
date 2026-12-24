@@ -3122,13 +3122,20 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   crosses over a line between the curtains' foot and top is found, not
   stepped through (no bands): the stretch is cut in eight, the waves taken once
   at the cuts for all five lines, and each change of side closed in on with
-  four Illinois steps and one of Newton's, so a curtain folded back along the view shows each of
+  three Illinois steps and one of Newton's, so a curtain folded back along the view shows each of
   its faces (a first version took one crossing a curtain and lost the folds'
   bright edges looking along them). The light is taken by the ray's height
   there: green from the foot, a violet hem in a strong display, red far
   above, brighter where the ray runs along the curtain, in fine rays with
   ragged feet, fading out just over the horizon. Flat mirrors show it as they
   show the stars; no light on the ground from it yet, and none in water.
+  Each line is four waves running along it both ways, the two short ones
+  close in length (of one length their ripples stood as even beads, a
+  twisted rope, where a curtain was seen end on, on the PC); the time is in
+  the waves at the cuts and a curtain's own phase a constant turn of them,
+  which with the cuts' waves turned on from the first by a fixed step took
+  the cost from 0.24 ms at 1600x900 on an RTX 5090. Its light goes by the
+  strength's square (0.35 was already bright).
   The rainbow
   (`Weather::rainbow`, 1 by default; `rainbow` in sky_common.slang, after the
   clouds and fog in `under_sky`) is light added round the point opposite the

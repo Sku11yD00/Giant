@@ -647,19 +647,21 @@ static const int k_aurora_spans = 8; // stretches of the ray looked through for 
 // The northern lights along `dir`: five curtains hanging from 97 km up to some 290, standing
 // in the world over a round earth (a walk does not move them, and their rays, upright there,
 // draw together overhead as real ones do into a corona). Each is a wavy line over the ground
-// lying east to west: so far north of the camera (km) `x` km to its east, three waves, the
-// long one swaying, the short ones running along it. Where the view ray, between the heights
-// of the curtains' foot and top, crosses over a line is found (no steps through the sky to
-// show as bands): the ray's stretch is cut in eight, the waves taken once at the nine cuts
-// for all five lines, and each cut-to-cut change of side closed in on (the Illinois rule, four
+// lying east to west: so far north of the camera (km) `x` km to its east, four waves running
+// along it both ways (the two short ones close in length, so its ripples come and go: of one
+// length they stood as a row of even beads, a twisted rope, where a curtain was seen end on).
+// Where the view ray, between the heights of the curtains' foot and top, crosses over a line
+// is found (no steps through the sky to show as bands): the ray's stretch is cut in eight, the
+// waves taken at the nine cuts once for all five lines (a curtain's own phase is a constant
+// turn of them), and each cut-to-cut change of side closed in on (the Illinois rule, three
 // steps, and one of Newton's), so a curtain folded back along the view shows each of its
-// faces. (Against every crossing found by fine sampling: 4 to 11% of the light is missed
-// looking along the curtains, in pairs of crossings closer than a cut; none looking across.) The curtain's
-// light is taken at the ray's height there: green from its foot (oxygen's 558 nm, brightest
-// about 106 km), a thin violet hem under that in a strong display, red far above; more of it
-// where the ray runs along the curtain (its folds' bright edges), fine rays along it with
-// ragged feet. They lie towards the pole (the stars' frame's z) and come overhead as `aurora`
-// grows. The time's turns are whole in its 3584 s wrap: no jump.
+// faces. (Against every crossing found by fine sampling: 3 to 10% of the light is missed
+// looking along the curtains, in pairs of crossings closer than a cut; none looking across.)
+// The curtain's light is taken at the ray's height there: green from its foot (oxygen's
+// 558 nm, brightest about 106 km), a thin violet hem under that in a strong display, red far
+// above; more of it where the ray runs along the curtain (its folds' bright edges), fine rays
+// along it with ragged feet. They lie towards the pole (the stars' frame's z) and come
+// overhead as `aurora` grows. The time's turns are whole in its 3584 s wrap: no jump.
 float3 aurora_light(Sky s, float3 dir) {
     // (Faded out to nothing 1.2 degrees over the horizon, where it ends: no cut line.)
     const float air = saturate((dir.y - 0.02) * 6.0);
@@ -685,23 +687,33 @@ float3 aurora_light(Sky s, float3 dir) {
     const float low = k_aurora_foot - rag - 2.0;
     const float near = 2.0 * low / (rise + sqrt(rise * rise + 2.0 * low / earth));
     const float far = 2.0 * k_aurora_top / (rise + sqrt(rise * rise + 2.0 * k_aurora_top / earth));
-    // The three waves at the cuts, once for every curtain (a curtain's own phase turns them).
-    const float3 wave = float3(1.0 / 310.0, 1.0 / 83.0, 1.0 / 23.0);
-    const float3 size = float3(70.0, 22.0, 6.0);
-    float3 cut_sin[k_aurora_spans + 1];
-    float3 cut_cos[k_aurora_spans + 1];
-    [unroll] for (int j = 0; j <= k_aurora_spans; ++j) {
-        const float3 a = wave * (e * lerp(near, far, float(j) / float(k_aurora_spans)));
-        cut_sin[j] = sin(a);
-        cut_cos[j] = cos(a);
+    // The four waves at the cuts, once for every curtain: at the first cut, then turned on by
+    // a cut's step each time (the time is in them: the waves run along the lines).
+    const float4 wave = float4(1.0 / 310.0, 1.0 / 83.0, 1.0 / 23.0, 1.0 / 31.0);
+    const float4 size = float4(70.0, 22.0, 3.5, 3.5);
+    const float4 run = turn * float4(1.0, -4.0, 16.0, -12.0);
+    float4 cut_sin[k_aurora_spans + 1];
+    float4 cut_cos[k_aurora_spans + 1];
+    {
+        const float4 first = wave * (e * near) + run;
+        const float4 on = wave * (e * (far - near) / float(k_aurora_spans));
+        const float4 on_sin = sin(on);
+        const float4 on_cos = cos(on);
+        cut_sin[0] = sin(first);
+        cut_cos[0] = cos(first);
+        [unroll] for (int j = 1; j <= k_aurora_spans; ++j) {
+            cut_sin[j] = cut_sin[j - 1] * on_cos + cut_cos[j - 1] * on_sin;
+            cut_cos[j] = cut_cos[j - 1] * on_cos - cut_sin[j - 1] * on_sin;
+        }
     }
     float3 light = float3(0.0, 0.0, 0.0);
     [unroll] for (int k = 0; k < k_aurora_curtains; ++k) {
         const float phase = float(k) * 2.399;
         const float at = belt_at + (float(k) - 0.5 * float(k_aurora_curtains - 1)) * 130.0 + 40.0 * sin(phase * 3.1);
-        const float3 turned = float3(phase + sin(turn * 3.0 + phase), phase * 1.7 + turn * 8.0, phase * 2.9 - turn * 16.0);
-        const float3 turned_sin = sin(turned);
-        const float3 turned_cos = cos(turned);
+        // (A constant for each curtain: folded by the compiler.)
+        const float4 turned = phase * float4(1.0, 1.7, 2.9, 4.3);
+        const float4 turned_sin = sin(turned);
+        const float4 turned_cos = cos(turned);
         const float pulse = 0.6 + 0.4 * sin(turn * 5.0 + phase * 4.0);
         // (Which side of the line the ray is on at a cut: under 0 south of it.)
         float side0 = n * near - (at + dot(size, cut_sin[0] * turned_cos + cut_cos[0] * turned_sin));
@@ -720,8 +732,8 @@ float3 aurora_light(Sky s, float3 dir) {
             float f1 = side1;
             float d = d0 + (d1 - d0) * f0 / (f0 - f1);
             int kept = 0; // which end the last step left in place: -1 the near one, 1 the far one
-            [unroll] for (int step = 0; step < 4; ++step) {
-                const float fd = n * d - (at + dot(size, sin(wave * (e * d) + turned)));
+            [unroll] for (int step = 0; step < 3; ++step) {
+                const float fd = n * d - (at + dot(size, sin(wave * (e * d) + run + turned)));
                 // (An end left in place twice running has its value halved: a plain secant stalls
                 // on a bend and left dark specks.)
                 if (fd * f0 > 0.0) {
@@ -738,17 +750,18 @@ float3 aurora_light(Sky s, float3 dir) {
                 const float over = f0 - f1;
                 d = d0 + (d1 - d0) * f0 / (abs(over) > 1.0e-9 ? over : 1.0e-9);
             }
+            // The line there, and one step of Newton's along its slope.
+            const float4 angle = wave * (e * d) + run + turned;
+            const float line_at = at + dot(size, sin(angle));
+            const float slope = dot(size * wave, cos(angle));
+            const float short_by = n * d - line_at;
+            const float found = saturate(1.0 - abs(short_by) / 3.0);
             {
-                const float3 last = wave * (e * d) + turned;
-                const float fall = n - e * dot(size * wave, cos(last));
-                const float better = d - (n * d - (at + dot(size, sin(last)))) / (abs(fall) > 1.0e-3 ? fall : 1.0e-3);
+                const float fall = n - e * slope;
+                const float better = d - short_by / (abs(fall) > 1.0e-3 ? fall : 1.0e-3);
                 d = better > min(d0, d1) && better < max(d0, d1) ? better : d;
             }
             const float x = e * d;
-            const float3 angle = wave * x + turned;
-            const float line_at = at + dot(size, sin(angle));
-            const float slope = dot(size * wave, cos(angle));
-            const float found = saturate(1.0 - abs(n * d - line_at) / 3.0);
             // How long the ray runs through the curtain: more along it than across.
             const float across = abs((n - e * slope) * flat) / sqrt(1.0 + slope * slope);
             const float path = k_aurora_thick / max(across, 0.1);
@@ -767,7 +780,8 @@ float3 aurora_light(Sky s, float3 dir) {
             light += glow * (rays * belt * path * found);
         }
     }
-    return light * (k_aurora_light * (0.25 + 0.75 * strength) * s.stars * air);
+    // (A faint display is faint: by the strength's square.)
+    return light * (k_aurora_light * (0.08 + 0.92 * strength * strength) * s.stars * air);
 }
 
 // What the sky shows along `dir`: the air, the sun's disc (or the moon's,
