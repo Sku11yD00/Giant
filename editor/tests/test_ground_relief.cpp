@@ -667,7 +667,7 @@ GIANT_TEST("ground relief: an image lies in the ground's patches (turned, moved)
     usize lying[world::k_terrain_patch_ways] = {};
     for (double x = 0.3; x < 60.0; x += 0.7) {
         const double z = 20.0;
-        const world::TerrainPatch patch = world::terrain_patch(x, z, 4.0f);
+        const world::TerrainPatch patch = world::terrain_patch(x, z, 4.0f, world::k_terrain_patch_edge_default);
         u32 way = world::k_terrain_patch_ways;
         for (u32 w = 0; w < world::k_terrain_patch_ways; ++w) way = patch.weight(w) == 1.0f ? w : way;
         if (way == world::k_terrain_patch_ways) continue; // (on an edge)
@@ -698,7 +698,7 @@ GIANT_TEST("ground relief: an image lies in the ground's patches (turned, moved)
             for (double x = 0.05; x < 60.0; x += step) {
                 const double wx = cell.x * world::k_cell_size + x;
                 const double wz = cell.z * world::k_cell_size + 20.0;
-                const world::TerrainPatch patch = world::terrain_patch(wx, wz, tiling);
+                const world::TerrainPatch patch = world::terrain_patch(wx, wz, tiling, world::k_terrain_patch_edge_default);
                 // (The ways that have any of the place, each with its share and the height it reads.)
                 std::array<float, 4> share{}, read{}, stands{};
                 usize ways = 0;

@@ -510,7 +510,7 @@ an offline cooker can use it without a device.
   eye at 5 to 20 m). A pixel inside a patch takes one sample a texture
   as before; over the patches' thin edges (a layer's `patch_edge`, 0.03 of a
   repeat unless set: a third of that in the noise either side
-  of its middle, about 6 cm at 2 m tiling; wider, up to 0.18, a stone that crosses an edge stands whole further and more ground is read twice; its last hundredths counted
+  of its middle, about 6 cm at 2 m tiling; wider, up to 0.09, a stone that crosses an edge stands whole further and more ground is read twice; its last hundredths counted
   as one way: about a tenth of the ground; at 0.02 it was a fifth, and
   a scan of fine detail looked softer near the eye, with doubled spots) two ways are mixed, four where
   two edges cross (a third rule's edge there is whole: four ways at most).

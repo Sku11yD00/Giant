@@ -1080,7 +1080,7 @@ GIANT_TEST("terrain patches: a patch is one of sixteen ways to lie, its edges th
     usize samples = 0;
     for (double z = -200.0; z < 200.0; z += 0.37) {
         for (double x = -200.0; x < 200.0; x += 0.41) {
-            const TerrainPatch p = terrain_patch(x, z, 4.0f);
+            const TerrainPatch p = terrain_patch(x, z, 4.0f, k_terrain_patch_edge_default);
             GIANT_CHECK(p.turn >= 0.0f && p.turn <= 1.0f && p.shift >= 0.0f && p.shift <= 1.0f);
             ++samples;
             GIANT_CHECK(p.shift2 >= 0.0f && p.shift2 <= 1.0f && p.half >= 0.0f && p.half <= 1.0f);
@@ -1111,8 +1111,8 @@ GIANT_TEST("terrain patches: a patch is one of sixteen ways to lie, its edges th
     for (const usize w : ways) GIANT_CHECK(w * 40 > samples && w * 10 < samples);
     // The patches repeat with the renderer's period (its camera offset wraps there), on both axes.
     for (const double x : {-37.25, 3.5, 911.125}) {
-        const TerrainPatch a = terrain_patch(x, 17.75, 4.0f);
-        const TerrainPatch b = terrain_patch(x + k_terrain_patch_period, 17.75 - 2.0 * k_terrain_patch_period, 4.0f);
+        const TerrainPatch a = terrain_patch(x, 17.75, 4.0f, k_terrain_patch_edge_default);
+        const TerrainPatch b = terrain_patch(x + k_terrain_patch_period, 17.75 - 2.0 * k_terrain_patch_period, 4.0f, k_terrain_patch_edge_default);
         GIANT_CHECK(std::abs(a.turn - b.turn) < 1e-3f && std::abs(a.shift - b.shift) < 1e-3f);
         GIANT_CHECK(std::abs(a.shift2 - b.shift2) < 1e-3f && std::abs(a.half - b.half) < 1e-3f);
     }
@@ -1120,20 +1120,20 @@ GIANT_TEST("terrain patches: a patch is one of sixteen ways to lie, its edges th
     GIANT_CHECK(terrain_patch_cells(4.0f) == 1138 && terrain_patch_cells(1.0f) == 4551 && terrain_patch_cells(1000.0f) == 5);
     // Pinned (terrain.slang's terrain_patch computes the same from the same hash: change both or neither).
     const auto is = [](double x, float turn, float shift) {
-        const TerrainPatch p = terrain_patch(x, 20.0, 4.0f);
+        const TerrainPatch p = terrain_patch(x, 20.0, 4.0f, k_terrain_patch_edge_default);
         return std::abs(p.turn - turn) < 2e-3f && std::abs(p.shift - shift) < 2e-3f;
     };
     // (Both noises, each on an edge and off it, and a place under zero.)
     GIANT_CHECK(is(7.5, 0.0f, 0.5916f) && is(7.7, 0.0f, 0.1367f) && is(2.2, 1.0f, 0.5266f) && is(20.0, 1.0f, 1.0f) && is(35.4, 0.7184f, 1.0f));
     GIANT_CHECK(is(18.0, 1.0f, 0.0f) && is(4.5, 0.0f, 1.0f) && is(-3.3, 1.0f, 0.0f));
     const auto more = [](double x, float shift2, float half) {
-        const TerrainPatch p = terrain_patch(x, 20.0, 4.0f);
+        const TerrainPatch p = terrain_patch(x, 20.0, 4.0f, k_terrain_patch_edge_default);
         return std::abs(p.shift2 - shift2) < 2e-3f && std::abs(p.half - half) < 2e-3f;
     };
     GIANT_CHECK(more(4.4, 0.6155f, 0.0f) && more(24.8, 1.0f, 0.2132f) && more(20.0, 0.0f, 1.0f) && more(-3.3, 0.0f, 0.0f) && more(77.7, 1.0f, 1.0f));
     // The last hundredths of an edge are one way (no second sample for them).
     for (double x = 0.0; x < 80.0; x += 0.013) {
-        const TerrainPatch p = terrain_patch(x, 33.3, 4.0f);
+        const TerrainPatch p = terrain_patch(x, 33.3, 4.0f, k_terrain_patch_edge_default);
         GIANT_CHECK((p.turn == 0.0f || p.turn >= 0.02f) && (p.turn == 1.0f || p.turn <= 0.98f));
         GIANT_CHECK((p.shift == 0.0f || p.shift >= 0.02f) && (p.shift == 1.0f || p.shift <= 0.98f));
         GIANT_CHECK((p.shift2 == 0.0f || p.shift2 >= 0.02f) && (p.shift2 == 1.0f || p.shift2 <= 0.98f));
@@ -1162,17 +1162,15 @@ GIANT_TEST("terrain patches: a layer's edges are as wide as it says, within limi
     };
     const double thin = edges(k_min_terrain_patch_edge);
     const double usual = edges(k_terrain_patch_edge_default);
-    const double wide = edges(0.09f);
+    const double wide = edges(0.06f);
     const double widest = edges(k_max_terrain_patch_edge);
-    std::printf("    ground on an edge: %.3f at %.3f of a repeat, %.3f at %.2f, %.3f at 0.09, %.3f at %.2f\n", thin,
+    std::printf("    ground on an edge: %.3f at %.3f of a repeat, %.3f at %.2f, %.3f at 0.06, %.3f at %.2f\n", thin,
                 static_cast<double>(k_min_terrain_patch_edge), usual, static_cast<double>(k_terrain_patch_edge_default), wide, widest,
                 static_cast<double>(k_max_terrain_patch_edge));
-    GIANT_CHECK(thin > 0.03 && thin < usual && usual > 0.07 && usual < 0.14 && wide > 2.0 * usual && wide < 3.5 * usual && widest > wide);
+    GIANT_CHECK(thin > 0.03 && thin < usual && usual > 0.07 && usual < 0.14 && wide > 1.6 * usual && wide < 2.4 * usual && widest > wide && widest < 0.35);
     for (double x = -40.0; x < 40.0; x += 0.17) {
-        const TerrainPatch a = terrain_patch(x, 7.3, 2.0f);
-        const TerrainPatch def = terrain_patch(x, 7.3, 2.0f, k_terrain_patch_edge_default);
-        const TerrainPatch b = terrain_patch(x, 7.3, 2.0f, 0.09f);
-        GIANT_CHECK(a.turn == def.turn && a.shift == def.shift && a.shift2 == def.shift2 && a.half == def.half);
+        const TerrainPatch a = terrain_patch(x, 7.3, 2.0f, k_terrain_patch_edge_default);
+        const TerrainPatch b = terrain_patch(x, 7.3, 2.0f, k_max_terrain_patch_edge);
         const float thin4[4] = {a.turn, a.shift, a.shift2, a.half};
         const float wide4[4] = {b.turn, b.shift, b.shift2, b.half};
         u32 wide_between = 0;
@@ -1193,6 +1191,22 @@ GIANT_TEST("terrain patches: a layer's edges are as wide as it says, within limi
     GIANT_CHECK(terrain_patch_edge(layer) == k_max_terrain_patch_edge);
     layer.patch_edge = -1.0f;
     GIANT_CHECK(terrain_patch_edge(layer) == k_min_terrain_patch_edge);
+    layer.patch_edge = 0.0456f; // (in whole thousandths, as the renderer's layer carries it)
+    GIANT_CHECK(std::abs(terrain_patch_edge(layer) - 0.046f) < 1e-6f);
+    // Where three rules' edges cross, the last is one way: a hard line inside a soft band. Rare at
+    // the widest a layer takes (measured: a step a 22 m walked, a 176 m at the default).
+    usize steps = 0;
+    float before[4] = {};
+    for (int i = 0; i < 2000000; ++i) {
+        const TerrainPatch p = terrain_patch(i * 0.0002, 11.7, 2.0f, k_max_terrain_patch_edge);
+        const float now[4] = {p.turn, p.shift, p.shift2, p.half};
+        bool jump = false;
+        for (u32 k = 0; k < 4; ++k) jump = jump || (i > 0 && std::abs(now[k] - before[k]) > 0.05f);
+        steps += jump ? 1u : 0u;
+        std::copy(now, now + 4, before);
+    }
+    std::printf("    hard steps along 400 m at the widest edge: %zu\n", steps);
+    GIANT_CHECK(steps < 40);
     layer.patch_edge = std::numeric_limits<float>::quiet_NaN();
     GIANT_CHECK(terrain_patch_edge(layer) == k_terrain_patch_edge_default);
 }

@@ -438,7 +438,8 @@ Json layer_schema() {
                                     "How wide the edge between two patches is, in repeats of the images. Over it both sides "
                                     "are read and the stone that stands higher wins (by the relief's height image where the "
                                     "layer has one, else by brightness): wider, a stone that crosses an edge stands whole "
-                                    "further, and more of the ground is read twice. Default 0.03.")},
+                                    "further, more of the ground is read twice, and the relief's mesh, which mixes both sides' "
+                                    "heights over an edge, lies flatter there. Default 0.03.")},
               {"min_slope", number(0, 90, "Lies where the ground is at least this steep, degrees from level. Default 0.")},
               {"max_slope", number(0, 90, "And at most this steep. Default 90.")},
               {"slope_blend", number(0, 90, "Degrees over which it fades in at the slope band's edges. Default 5.")},
@@ -2028,7 +2029,7 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
          "_Roughness, _AO, _Displacement; PNG or JPEG; the sharpest of each), at the scan's true size: the metres a "
          "repeat covers and how high its relief stands are read from the json beside the images (its `meta`: "
          "scanArea or physicalSize, and height), so nothing is looked up by hand. `layer` given: that layer takes "
-         "the scan and keeps where it lies (its slope and height bands), its far tiling and patches, and nothing "
+         "the scan and keeps where it lies (its slope and height bands), its far tiling and patches (and their edges' width), and nothing "
          "else of its look (its images go, its colour becomes white so the scan shows as painted, its roughness 1 "
          "under a roughness image); left out: a new layer over the rest, everywhere (it covers the layers under it "
          "until its bands are set or it is painted on instead). A folder holding several scans is refused: name one "

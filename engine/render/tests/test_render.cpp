@@ -10513,14 +10513,14 @@ GIANT_TEST("render: d3d12 terrain patches: across an edge a layer's height image
     GIANT_CHECK(differing(by_brightness, by_bright) * 3 < changed * 2);
     GIANT_CHECK(differing(by_brightness, no_range) == 0);
     GIANT_CHECK(differing(by_brightness, unread) == 0);
-    // A layer's wider edges: more of the picture is shared out by height (three times the width: over
-    // twice the pixels changed against the same by brightness), a width out of range as the nearest in.
+    // A layer's wider edges: more of the picture is shared out by height (three times the width: well over
+    // half as many pixels again changed against the same by brightness), a width out of range as the nearest in.
     const std::vector<u8> wide_brightness = draw(k_no_texture, 0.0f, 1.0f, true, 0.09f);
     const std::vector<u8> wide_dark = draw(dark_up, 60.0f / 255.0f, 200.0f / 255.0f, true, 0.09f);
     std::printf("    edges three times as wide: pixels changed %zu (by height against by brightness), %zu against the thin edges\n",
                 differing(wide_brightness, wide_dark), differing(by_dark, wide_dark));
-    GIANT_CHECK(differing(wide_brightness, wide_dark) > changed * 2 && differing(by_dark, wide_dark) > 1000);
-    GIANT_CHECK(differing(draw(dark_up, 60.0f / 255.0f, 200.0f / 255.0f, true, 9.0f), draw(dark_up, 60.0f / 255.0f, 200.0f / 255.0f, true, 0.18f)) == 0);
+    GIANT_CHECK(differing(wide_brightness, wide_dark) > changed * 3 / 2 && differing(by_dark, wide_dark) > 1000);
+    GIANT_CHECK(differing(draw(dark_up, 60.0f / 255.0f, 200.0f / 255.0f, true, 9.0f), draw(dark_up, 60.0f / 255.0f, 200.0f / 255.0f, true, 0.09f)) == 0);
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }

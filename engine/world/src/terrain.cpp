@@ -488,8 +488,9 @@ u32 terrain_patch_cells(float tiling) {
 }
 
 float terrain_patch_edge(const TerrainLayer& layer) {
-    return std::isfinite(layer.patch_edge) ? std::clamp(layer.patch_edge, k_min_terrain_patch_edge, k_max_terrain_patch_edge)
-                                           : k_terrain_patch_edge_default;
+    const float edge = std::isfinite(layer.patch_edge) ? std::clamp(layer.patch_edge, k_min_terrain_patch_edge, k_max_terrain_patch_edge)
+                                                       : k_terrain_patch_edge_default;
+    return std::round(edge * 1000.0f) / 1000.0f;
 }
 
 TerrainPatch terrain_patch(double x, double z, float tiling, float edge) {

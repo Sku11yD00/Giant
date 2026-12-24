@@ -33,7 +33,7 @@ bool valid_terrain_samples(u32 samples);
 constexpr float k_max_terrain_height = 10000.0f;
 constexpr float k_terrain_patch_edge_default = 0.03f; // repeats (TerrainLayer::patch_edge)
 constexpr float k_min_terrain_patch_edge = 0.015f;
-constexpr float k_max_terrain_patch_edge = 0.18f;
+constexpr float k_max_terrain_patch_edge = 0.09f; // (wider, the edges of three rules cross often: one of them is then a hard line)
 
 // One of the ground's materials (render::TerrainLayer): its colour and
 // roughness, image files mapped by world position every `tiling` metres
@@ -55,7 +55,7 @@ struct TerrainLayer {
     // direction (wind ripples, paving), which a quarter turn would break. Only with far tiling on.
     bool patches = true;
     // How wide the edge between two patches is, in repeats (k_min_terrain_patch_edge to
-    // k_max_terrain_patch_edge). Over it both sides are read and the higher stone wins: a wider one
+    // k_max_terrain_patch_edge, in thousandths). Over it both sides are read and the higher stone wins: a wider one
     // lets a stone that crosses the edge stand whole further, for more of the ground read twice.
     float patch_edge = k_terrain_patch_edge_default;
     float min_slope = 0.0f;
@@ -123,8 +123,8 @@ constexpr float terrain_patch_sharp(float steps) {
     return t < 0.0f ? 0.0f : (t > 1.0f ? 1.0f : t);
 }
 // (`edge`: a layer's patch_edge, the edges' width in repeats.)
-TerrainPatch terrain_patch(double x, double z, float tiling, float edge = k_terrain_patch_edge_default);
-float terrain_patch_edge(const TerrainLayer& layer); // a layer's patch_edge, within its limits
+TerrainPatch terrain_patch(double x, double z, float tiling, float edge);
+float terrain_patch_edge(const TerrainLayer& layer); // a layer's patch_edge, within its limits, in whole thousandths (as the renderer is given it)
 u32 terrain_patch_cells(float tiling); // the first noise's cells a period (the others: 7/9, 11/9 and 10/9 of them)
 // A layer's images' place at world (x, z) in a patch's variant (bits: 1 turned a quarter, 2 moved,
 // 4 moved again, 8 turned a half), in repeats.

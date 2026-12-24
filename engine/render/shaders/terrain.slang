@@ -388,7 +388,7 @@ float4 terrain_patch_shares(float4 w, float4 h, float sharp) {
 }
 // How wide a layer's patches' edges are, in repeats (TerrainLayer::textures.w above its flags, in thousandths).
 float terrain_patch_edge(TerrainLayer l) {
-    return clamp(float((l.textures.w >> 8) & 0xFFu) * 0.001, 0.015, 0.18);
+    return clamp(float((l.textures.w >> 8) & 0xFFu) * 0.001, 0.015, 0.09);
 }
 
 // Whether a layer's images lie in patches (world::terrain_layer_patches), and it has any.

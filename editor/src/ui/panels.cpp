@@ -1209,7 +1209,7 @@ void EditorPanels::draw_terrain_layers() {
                 ImGui::SetTooltip("Near by the images lie in irregular patches (turned, moved), so the same stone does not\n"
                                   "stand in rows. Off for ground with a direction: wind ripples, paving. Needs far tiling on.");
             }
-            if (l.patches) {
+            if (world::terrain_layer_patches(l)) {
                 float patch_edge = l.patch_edge * 100.0f;
                 if (ImGui::SliderFloat("Patch edges (% of a repeat)", &patch_edge, world::k_min_terrain_patch_edge * 100.0f,
                                        world::k_max_terrain_patch_edge * 100.0f, "%.1f")) {
