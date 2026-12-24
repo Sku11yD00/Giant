@@ -241,6 +241,7 @@ public:
         std::vector<Vec3> m_shift;    // a step's: what each point's length pass may not add to its speed
         std::vector<Vec3> m_safe;     // a step's start: where each point was last out of every solid
         std::vector<float> m_drawn_speed; // a step's: each point's speed before its length pass, while drawn
+        bool m_kept = false; // scratch (Ropes::gather): moved, it stays where it lay
         u32 m_drawn = 0; // steps left in which it is drawn after holds moved from it (its length adds no speed)
         Vec3 m_run{1.0f, 0.0f, 0.0f}; // the way it ran from its first point when last bounded,
         Quat m_turn;                  // and its pose's frame there
@@ -403,6 +404,8 @@ private:
     std::vector<NearSolid> m_solids_near;      // scratch
     std::vector<Line::Solid> m_solids_local;   // scratch: those, in the line's space
     std::vector<u8> m_free;                    // scratch: a line's points outside every solid
+    std::vector<Line::Solid> m_solids_before;  // scratch: a moved line's solids as they were in its space
+    std::vector<u8> m_came;                    // scratch: which of m_solids_local moved with the line
     std::vector<Vec3> m_scratch_points;        // scratch: a line as it lay
     bool m_solids_all_stale = false;      // every line is to gather afresh (the list was cleared): no need to look for which
     std::vector<RopeBody> m_bodies;
@@ -423,7 +426,9 @@ private:
     bool gather_movers(Line& line, const world::Transform& place);
     void wake_lying_on(const RopeSolid& solid); // sleeping lines whose sphere reaches it
     void gather(Line& line, const world::Transform& place);
-    void thread(Line& line, const world::Transform& place, const Vec3& up);
+    void thread(Line& line, const Vec3& up);
+    void lift(Line& line, const Vec3& up);
+    u32 lay_moved(Line& line, const world::Transform& place);
     RopeStats m_stats;
 };
 

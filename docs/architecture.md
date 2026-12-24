@@ -6623,24 +6623,38 @@ on both sides that shares no face to be beyond runs through that box (a
 rope through a wall, a chain through a crate): it stays threaded and
 that box keeps it out no more, until it is moved again; a stretch that
 only dips in (or an end dangling in) is put out by the face both sides
-are beyond. That is for a rope made, or moved further than it is
-long. One only moved (its entity nudged or dragged, no further than
-its length, and not run through anything) is not judged anew: where the
-move would put a point of it into a solid, or carry it through one (a
-roof thinner than the nudge), the whole line stays where it lay in the
-world and only its held ends go with the move, and its length draws
-the rest after them over the next steps, adding no speed to any point
-while a piece is still too long. (Judged anew, a line lying on a roof
-and nudged three centimetres into it had its slack turned about and
-stood three metres in the air; left to its length with the speed of
-the correction, its first pieces were thrown half a metre over the
-hold.) A rope fallen into a room is so not strung over the roof again
-by a small move: by a change to it (its slack, its end), which makes
-it anew. Over 43 seeds of 150 nudges of up to 30 cm with turns, and a
-drag of a third of a metre a second down into the roof, at 60 and 144
-frames a second and over a round roof: no point in the roof, none
-above the higher hold; a dragged line of 53 points costs 0.05 ms a
-frame. A solid put over a rope later moves all of the rope inside
+are beyond. That is for a rope made, or one whose holds are moved more
+than 60 cm at once. One only moved a little (its entity nudged or
+dragged) is not judged anew: where the move would put a point of it
+into a solid, carry one through a solid (a roof thinner than the
+nudge) or lay a piece across one, the whole line stays where it lay in
+the world; its holds are walked to where they are held, half a piece a
+step, and its length draws the rest after them, adding no speed to any
+point until no piece is long (it does not sleep meanwhile). A solid
+that moved with it (the deck it lies on) is not in its way: it rides
+on that as it lay. It keeps running through what it ran through, until
+it is carried out of it. (Judged anew, a line lying on a roof and
+nudged three centimetres into it had its slack turned about and stood
+three metres in the air; its holds moved at once, its length took the
+line after them in one step through the roof, was refused, and left it
+stretched for good; left to the speed of the correction, its first
+pieces were thrown half a metre over the hold.) A rope fallen into a
+room is so not strung over the roof again by a small move: by a change
+to it (its slack, its end) or a move of more than 60 cm, which make it
+anew. Over 43 seeds of 150 nudges of up to 30 cm with turns and a drag
+down into the roof, at 60 and 144 frames a second and over a round
+roof: no point in the roof or under it, none above the higher hold; a
+dragged line of 53 points costs 0.05 ms a frame. Also held: a rope on
+a deck moved with it at 2.3 m/s for ten seconds (1.6 cm from where it
+lay), a hold nudged into a wall, a loose rope dragged up over an eave
+and nudged a hundred times, one hung through a box with its tail on a
+table, one dragged off a table (it hangs a metre under its holds two
+seconds on, at 60 and at 15 steps a second). Known and not this
+rule's: a line drawn across a ridge where two slabs' ends stand over
+each other, or into the nook between a ball and a box, can catch there
+and rest with one piece long (over 1.5 of its rest length in 4 runs of
+129, 3.6 at most; after a move of a metre or more, laid anew, up to
+3.5). A solid put over a rope later moves all of the rope inside
 it out by one face. No step hands a point through a solid: one that
 ends a step inside a solid it began outside, or whose straight way from
 where the step began passes through one (pushed out of a slab into the
