@@ -239,7 +239,14 @@ public:
         float m_time = 0.0f; // seconds of steps not yet taken
     };
 
-    explicit Ropes(const RopeSettingsSim& settings = {}) : m_settings(settings) {}
+    explicit Ropes(const RopeSettingsSim& settings = {}) : m_settings(settings) {
+        // (Room for a crowd before the first is given: none made as the first body comes near a rope.)
+        m_bodies.reserve(256);
+        m_stepped_bodies.reserve(256);
+        m_body_capsules.reserve(4096);
+        m_body_was.reserve(4096);
+        m_stepped_capsules.reserve(4096);
+    }
 
     // Adds the line or follows changes to it: new settings make it again
     // (hanging at rest); a new place moves it whole. Bad numbers are clamped.
@@ -305,9 +312,9 @@ private:
     bool m_solids_all_stale = false;      // every line is to gather afresh (the list was cleared): no need to look for which
     std::vector<RopeBody> m_bodies;
     std::vector<RopeCapsule> m_body_capsules;
-    std::vector<RopeCapsule> m_body_was; // each capsule where it was given last (itself, for one not known then)
-    std::vector<RopeBody> m_last_bodies; // scratch: those given before
-    std::vector<RopeCapsule> m_last_capsules;
+    std::vector<RopeCapsule> m_body_was;         // each capsule where it was as the last step was taken (itself, for one not known then)
+    std::vector<RopeBody> m_stepped_bodies;      // the bodies as the last step was taken
+    std::vector<RopeCapsule> m_stepped_capsules;
     void wake_near(const RopeSolid& solid);
     // The capsules near `line` put in its space (true: one of them holds a point of it).
     bool gather_capsules(Line& line, const world::Transform& place);

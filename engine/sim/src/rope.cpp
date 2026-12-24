@@ -2,8 +2,6 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
-#include <cstdlib>
 
 namespace giant::sim {
 
@@ -150,6 +148,7 @@ Ropes::Line::Line(const world::RopeSettings& settings, const Vec3& down) : m_set
     m_safe.resize(n);
     m_pressed_at.assign(n, 0);
     m_pressed_out.assign(n, Vec3{});
+    m_capsules.reserve(k_max_line_capsules);
     m_inverse_mass.assign(n, 1.0f / (m_settings.weight * m_spacing));
     m_floor.assign(n, k_no_floor);
     for (u32 i = 0; i < n; ++i) m_rest[i] = Vec3{m_spacing * static_cast<float>(i), 0.0f, 0.0f};
@@ -540,7 +539,7 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
                 // limb's middle by its own pieces (or right through and out) it is put back out on that side.
                 // (Each as the step began: the limb where it was then. So a limb that moves further in a step than
                 // it is thick still has the rope before it, and one that would step past a rope carries it.)
-                const Vec3 began = flat(m_safe[i] + (m_safe[i + 1] - m_safe[i]) * along - (c.was_a + (c.was_b - c.was_a) * on_limb));
+                const Vec3 began = flat(m_safe[i] + (m_safe[i + 1] - m_safe[i]) * along - (given.was_a + (given.was_b - given.was_a) * on_limb));
                 const float began2 = length_squared(began);
                 bool crossed = false;
                 if (!lying && began2 > r * r * k_body_side && dot(out, began) <= 0.0f) {
@@ -595,7 +594,10 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
                 const float share[2] = {s0, s1};
                 for (u32 e = 0; e < 2; ++e) {
                     if (share[e] <= 0.0f) continue;
-                    const Vec3 shove = push * share[e];
+                    Vec3 shove = push * share[e];
+                    // (Met close by its held end, the free end's share is a long lever: no further than clears it and a piece more.)
+                    const float far_shoved = length(shove), most_shoved = clear + m_spacing;
+                    if (far_shoved > most_shoved) shove = shove * (most_shoved / far_shoved);
                     m_points[ends[e]] = m_points[ends[e]] + shove;
                     // (Pushed far in a step, a limb put through it at once, it gains no speed from that.)
                     if (length_squared(shove) > k_body_carry * k_body_carry) m_previous[ends[e]] = m_previous[ends[e]] + shove;
@@ -608,6 +610,7 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
         for (u32 i = 0; i < n; ++i) against += m_pressed_at[i];
         return against;
     };
+    (void)on_solids(true);
     u32 stage = 0; // of the three its limbs are brought up in before the step's end
     (void)on_bodies(0.0f, 1.0f / 3.0f);
     (void)on_ground(true); // before the pieces pull on each other: a point pressed into it would push its neighbours along it
@@ -754,7 +757,11 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
         reach(true);
         m_pressed = std::max(m_pressed, on_bodies(1.0f, 1.0f));
     }
-    if (m_pressed > 0) reach(false, k_body_stretch);
+    if (m_pressed > 0) {
+        reach(false, k_body_stretch);
+        // (And a limb pushes it through no wall: the solids have the word over the bodies.)
+        m_touching = on_solids(true);
+    }
 
     for (Capsule& c : m_capsules) c.was_a = c.a, c.was_b = c.b; // (a second step this frame: they have not moved again)
     m_touching += m_pressed;
@@ -950,8 +957,6 @@ void Ropes::gather(Line& line, const world::Transform& place) {
 }
 
 void Ropes::set_bodies(std::span<const RopeBody> bodies, std::span<const RopeCapsule> capsules) {
-    std::swap(m_bodies, m_last_bodies);
-    std::swap(m_body_capsules, m_last_capsules);
     m_bodies.clear();
     m_body_capsules.clear();
     m_body_was.clear();
@@ -966,7 +971,11 @@ void Ropes::set_bodies(std::span<const RopeBody> bodies, std::span<const RopeCap
         kept.count = 0;
         for (u32 k = 0; k < body.count; ++k) {
             const RopeCapsule& c = capsules[body.first + k];
-            if (!good(c.a) || !good(c.b) || !std::isfinite(c.radius) || !(c.radius > 0.0f)) continue;
+            if (!good(c.a) || !good(c.b) || !std::isfinite(c.radius) || !(c.radius > 0.0f) || c.radius > body.radius) continue;
+            // (Within the body's sphere, as said: all but, a limb reaching out of it by its own length.)
+            const DVec3 da = c.a - body.center, db = c.b - body.center;
+            const double most_out = 4.0 * static_cast<double>(body.radius) * 4.0 * static_cast<double>(body.radius);
+            if (da.x * da.x + da.y * da.y + da.z * da.z > most_out || db.x * db.x + db.y * db.y + db.z * db.z > most_out) continue;
             m_body_capsules.push_back(c);
             ++kept.count;
         }
@@ -976,10 +985,10 @@ void Ropes::set_bodies(std::span<const RopeBody> bodies, std::span<const RopeCap
         const usize at = m_bodies.size() - 1;
         const RopeBody* before = nullptr;
         if (kept.id != 0) {
-            if (at < m_last_bodies.size() && m_last_bodies[at].id == kept.id) {
-                before = &m_last_bodies[at];
+            if (at < m_stepped_bodies.size() && m_stepped_bodies[at].id == kept.id) {
+                before = &m_stepped_bodies[at];
             } else {
-                for (const RopeBody& last : m_last_bodies) {
+                for (const RopeBody& last : m_stepped_bodies) {
                     if (last.id == kept.id) {
                         before = &last;
                         break;
@@ -991,7 +1000,7 @@ void Ropes::set_bodies(std::span<const RopeBody> bodies, std::span<const RopeCap
             const RopeCapsule& now = m_body_capsules[kept.first + k];
             RopeCapsule was = now;
             if (before != nullptr && before->count == kept.count) {
-                const RopeCapsule& then = m_last_capsules[before->first + k];
+                const RopeCapsule& then = m_stepped_capsules[before->first + k];
                 const DVec3 da = now.a - then.a, db = now.b - then.b;
                 const double leap = static_cast<double>(k_rope_body_leap) * static_cast<double>(k_rope_body_leap);
                 if (da.x * da.x + da.y * da.y + da.z * da.z <= leap && db.x * db.x + db.y * db.y + db.z * db.z <= leap) was = then;
@@ -1010,6 +1019,7 @@ bool Ropes::gather_capsules(Line& line, const world::Transform& place) {
     const Vec3 lies = rotate(place.rotation, line.m_center);
     const DVec3 middle = place.position + DVec3{static_cast<double>(lies.x), static_cast<double>(lies.y), static_cast<double>(lies.z)};
     const Quat back = conjugate(place.rotation);
+    const Vec3 up = rotate(back, Vec3{0.0f, 1.0f, 0.0f});
     const auto local = [&](const DVec3& p) {
         const DVec3 d = p - place.position;
         return rotate(back, Vec3{static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.z)});
@@ -1039,6 +1049,13 @@ bool Ropes::gather_capsules(Line& line, const world::Transform& place) {
                 nearest_on(line.m_points[i], line.m_points[i + 1], mine.a, mine.b, along, on_limb);
                 const Vec3 gap = line.m_points[i] + (line.m_points[i + 1] - line.m_points[i]) * along - (mine.a + run * on_limb);
                 if (length_squared(gap) < r * r) {
+                    // (Not a limb that stands on a piece lying on the ground, as advance() has it: that one is left to lie.)
+                    const usize low = dot(line.m_points[i], up) - line.m_floor[i] < dot(line.m_points[i + 1], up) - line.m_floor[i + 1] ? i : i + 1;
+                    const float above = dot(gap, up);
+                    if (line.m_floor[low] > 0.5f * k_no_floor && dot(line.m_points[low], up) - line.m_floor[low] - half < k_body_lying && above < 0.0f &&
+                        above * above > k_body_stood * length_squared(gap)) {
+                        continue;
+                    }
                     holds = true;
                     break;
                 }
@@ -1437,12 +1454,21 @@ void Ropes::step(double seconds, const WindState& wind, const DVec3& camera, con
     }
     m_stats.simulated = static_cast<u32>(m_moving.size());
     m_stats.pressed = 0;
+    bool stepped = m_moving.empty();
     for (usize k = 0; k < m_moving.size(); ++k) {
         m_stats.pressed += m_moving[k]->m_pressed;
         m_stats.steps += steps[k];
+        stepped = stepped || steps[k] > 0;
         m_stats.resets += broke[k];
         m_stats.grounded += m_moving[k]->m_grounded;
         m_stats.touching += m_moving[k]->m_touching;
+    }
+    // The bodies' way since they were given is taken: from here on they are followed from where they are now
+    // (a frame too short for a step keeps the way it came, for the step that comes).
+    if (stepped) {
+        m_stepped_bodies = m_bodies;
+        m_stepped_capsules = m_body_capsules;
+        m_body_was = m_body_capsules;
     }
 }
 
