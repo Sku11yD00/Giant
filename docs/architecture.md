@@ -3178,8 +3178,9 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   down, where they reach out to 49 degrees: the nearest cylinder is under
   the ground at the feet), a whole number of spans a cycle, new drops each
   pass: a sheet coming down at the eye spreads as real drops do (a rain
-  streak there lies out from the view's middle as its cell does, straight, and
-  is as long looking down as up: shorter, the feet stood in a dry circle). By day a
+  streak there lies out from the view's middle as its drop does, straight,
+  its length by one rule up and down, at most 0.3 of its cell: shorter at
+  the feet, they stood in a dry circle). By day a
   drop against something as bright as its own light (the sky, a shining wet
   road) is drawn dark and up to three times plainer (`drop_look`, once a
   pixel from the colour before any drops: half of what is behind it; a flake
