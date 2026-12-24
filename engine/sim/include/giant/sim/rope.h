@@ -82,6 +82,7 @@ struct RopeStats {
     u32 pressed = 0;   // last step: points against a body's capsule (counted in `touching` too)
     u32 tight = 0;     // last step: lines pulled tight about a body and taken through it
     u32 bodies = 0;    // bodies known
+    u32 movers = 0;    // moving solids known
     u64 resets = 0;    // in all: lines put back at rest after going wrong (numbers not finite)
 };
 
@@ -133,6 +134,21 @@ struct RopeBody {
     u64 id = 0;
 };
 inline constexpr float k_rope_body_leap = 1.5f; // metres
+// A solid that moves (a crate pushed or falling, a ball rolling, a piece of
+// a wall on its way down): given anew each frame, where it is now.
+struct RopeMover {
+    // Who it is, the same from frame to frame (0: no one known, new each
+    // time). One known is followed from where it was as the last step was
+    // taken, so however fast it comes it carries a rope before it and does
+    // not step past it. One that moved more than k_rope_body_leap since, or
+    // changed its size, is taken as new.
+    u64 id = 0;
+    RopeSolid solid;
+};
+// The most movers known at once (the first given), and the most one line
+// minds (the first given of those near it).
+inline constexpr usize k_max_rope_movers = 1024;
+inline constexpr u32 k_max_line_movers = 32;
 // The most capsules one line minds at once (the first given of those near it).
 inline constexpr u32 k_max_line_capsules = 96;
 
@@ -231,8 +247,13 @@ public:
             Vec3 half{};
             float reach = 0.0f; // the sphere round it
             bool round = false;
+            // Where it was a step ago, for one that moves (one that stands: the same).
+            Vec3 was_center{};
+            Quat was_to_box;
         };
         std::vector<Solid> m_solids;
+        // The movers near it this frame, in its space (after m_solids among those a step minds).
+        std::vector<Solid> m_movers;
         // Solids it was made (or moved) running through, in one face and out another:
         // it stays threaded through them, and they do not keep it out.
         std::vector<std::pair<world::EntityId, u32>> m_threaded; // (id, part)
@@ -265,6 +286,10 @@ public:
         m_body_capsules.reserve(4096);
         m_body_was.reserve(4096);
         m_stepped_capsules.reserve(4096);
+        m_movers.reserve(k_max_rope_movers);
+        m_mover_was.reserve(k_max_rope_movers);
+        m_mover_stirs.reserve(k_max_rope_movers);
+        m_stepped_movers.reserve(k_max_rope_movers);
     }
 
     // Adds the line or follows changes to it: new settings make it again
@@ -309,6 +334,18 @@ public:
     // body), it is taken through it: Line::tight() that step.
     void set_bodies(std::span<const RopeBody> bodies, std::span<const RopeCapsule> capsules);
     usize body_count() const { return m_bodies.size(); }
+    // The solids that move, where they are now (all of them, each frame;
+    // those not given again are gone). A rope's points are kept out of one
+    // as out of a solid that stands, met along the way both have come since
+    // the last step: a crate pushed into a rope carries it before it, a
+    // rope lying on a crate rides on it, a ball rolled at it does not pass
+    // through. One set down over a rope at once (new, or come by a leap)
+    // puts it out by the nearest face. A sleeping line one has moved
+    // against wakes at the next step. (Only its points, as with any solid:
+    // between two a corner may cut in by a piece's length.) Returns how
+    // many were left out (bad numbers, or past k_max_rope_movers).
+    usize set_movers(std::span<const RopeMover> movers);
+    usize mover_count() const { return m_movers.size(); }
     // Time moves on: the nearest lines in reach move under `wind`, over
     // `ground` (null: none). With `jobs`, lines step on its workers
     // (`ground` is only called here, on the caller's thread).
@@ -366,6 +403,13 @@ private:
     void wake_near(const RopeSolid& solid);
     // The capsules near `line` put in its space (true: one of them holds a point of it).
     bool gather_capsules(Line& line, const world::Transform& place);
+    std::vector<RopeMover> m_movers;         // by id
+    std::vector<RopeSolid> m_mover_was;      // each where it was as the last step was taken (itself, for one not known then)
+    std::vector<u8> m_mover_stirs;           // each: new, or moved since then (it wakes what it touches)
+    std::vector<RopeMover> m_stepped_movers; // the movers as the last step was taken, by id
+    // The movers near `line` put in its space (true: one that stirs is at a point of it).
+    bool gather_movers(Line& line, const world::Transform& place);
+    void wake_lying_on(const RopeSolid& solid); // sleeping lines whose sphere reaches it
     void gather(Line& line, const world::Transform& place);
     void thread(Line& line, const Vec3& up);
     RopeStats m_stats;
