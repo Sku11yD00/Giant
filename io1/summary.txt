@@ -1,0 +1,56 @@
+L noon sealed wall 0.1 m: scene -3.59 stops (+0.80 vs the 1 m box), picture lum 0.123
+L noon sealed wall 0.25 m: scene -3.59 stops (+0.79 vs the 1 m box), picture lum 0.1203
+L noon sealed wall 0.5 m: scene -3.53 stops (+0.86 vs the 1 m box), picture lum 0.1191
+L noon sealed wall 1.0 m: scene -4.39 stops (+0.00 vs the 1 m box), picture lum 0.1258
+L low_east sealed wall 0.1 m: scene -4.87 stops (+0.69 vs the 1 m box), picture lum 0.1327
+L low_east sealed wall 0.25 m: scene -4.87 stops (+0.69 vs the 1 m box), picture lum 0.1201
+L low_east sealed wall 0.5 m: scene -5.23 stops (+0.34 vs the 1 m box), picture lum 0.1196
+L low_east sealed wall 1.0 m: scene -5.57 stops (+0.00 vs the 1 m box), picture lum 0.1257
+L low_south_west sealed wall 0.1 m: scene -4.20 stops (+0.95 vs the 1 m box), picture lum 0.1464
+L low_south_west sealed wall 0.25 m: scene -4.05 stops (+1.09 vs the 1 m box), picture lum 0.1253
+L low_south_west sealed wall 0.5 m: scene -4.00 stops (+1.14 vs the 1 m box), picture lum 0.1086
+L low_south_west sealed wall 1.0 m: scene -5.14 stops (+0.00 vs the 1 m box), picture lum 0.1076
+W noon: outside scene -2.462606191635132 stops, inside -3.5508737564086914: 1.09 stops apart; eye -0.01 out / +1.08 in (+1.09); settles 20.63 s going in, 0.0 s coming out; under-shoot coming out -0.05; start/end outside differ -0.10; frames median 8.33 p99 9.46 worst 10.6 hitches 0
+W noon_run: outside scene -2.4628677368164062 stops, inside -3.5508720874786377: 1.09 stops apart; eye -0.01 out / +1.08 in (+1.09); settles 9.75 s going in, 0.08 s coming out; under-shoot coming out -0.04; start/end outside differ -0.10; frames median 8.33 p99 9.37 worst 9.7 hitches 0
+W noon: room still for 60 frames, scene stops spread 0.000
+W noon: room lum 0.1466 clipped 0.0 crushed 0.0 blue/red 0.404; looking out: doorway clipped 0.001, wall lum 0.1929; back room lum 0.1251
+W morning: outside scene -2.9901201725006104 stops, inside -4.394375801086426: 1.40 stops apart; eye +0.52 out / +1.92 in (+1.40); settles 20.63 s going in, 0.97 s coming out; under-shoot coming out -0.3; start/end outside differ -0.01; frames median 8.33 p99 9.51 worst 10.0 hitches 0
+W morning: room still for 60 frames, scene stops spread 0.000
+W morning: room lum 0.1221 clipped 0.0 crushed 0.0 blue/red 0.341; looking out: doorway clipped 0.009, wall lum 0.1728; back room lum 0.1309
+W evening: outside scene -3.4779419898986816 stops, inside -4.310989856719971: 0.83 stops apart; eye +1.00 out / +1.84 in (+0.83); settles 20.63 s going in, 4.68 s coming out; under-shoot coming out -0.0; start/end outside differ -0.93; frames median 8.33 p99 9.52 worst 10.0 hitches 0
+W evening: room still for 60 frames, scene stops spread 0.000
+W evening: room lum 0.195 clipped 0.0 crushed 0.0 blue/red 0.349; looking out: doorway clipped 0.301, wall lum 0.1861; back room lum 0.1383
+W overcast: outside scene -3.1140239238739014 stops, inside -3.4452688694000244: 0.33 stops apart; eye +0.29 out / +0.62 in (+0.33); settles 20.62 s going in, 0.0 s coming out; under-shoot coming out -0.0; start/end outside differ -0.00; frames median 8.34 p99 9.42 worst 10.3 hitches 0
+W overcast: room still for 60 frames, scene stops spread 0.000
+W overcast: room lum 0.1062 clipped 0.0 crushed 0.0 blue/red 0.299; looking out: doorway clipped 0.001, wall lum 0.1418; back room lum 0.0955
+W storm: outside scene -3.374753713607788 stops, inside -3.2846262454986572: -0.09 stops apart; eye -0.10 out / -0.19 in (-0.09); settles 7.99 s going in, 0.0 s coming out; under-shoot coming out -0.11; start/end outside differ +0.13; frames median 8.33 p99 9.38 worst 9.9 hitches 0
+W storm: room still for 60 frames, scene stops spread 0.001
+W storm: room lum 0.0617 clipped 0.0 crushed 0.0 blue/red 0.253; looking out: doorway clipped 0.0, wall lum 0.0777; back room lum 0.0514
+W blizzard: outside scene -3.2210426330566406 stops, inside -3.417161226272583: 0.20 stops apart; eye +0.11 out / +0.30 in (+0.20); settles 9.95 s going in, 0.0 s coming out; under-shoot coming out -0.05; start/end outside differ +0.03; frames median 8.33 p99 9.49 worst 10.0 hitches 0
+W blizzard: room still for 60 frames, scene stops spread 0.000
+W blizzard: room lum 0.0777 clipped 0.0 crushed 0.0 blue/red 0.361; looking out: doorway clipped 0.0, wall lum 0.104; back room lum 0.0725
+W fog: outside scene -2.4458649158477783 stops, inside -4.080822944641113: 1.63 stops apart; eye -0.07 out / +1.56 in (+1.63); settles 20.63 s going in, 0.0 s coming out; under-shoot coming out -0.11; start/end outside differ -0.74; frames median 8.33 p99 9.48 worst 10.0 hitches 0
+W fog: room still for 60 frames, scene stops spread 0.000
+W fog: room lum 0.1184 clipped 0.0 crushed 0.0 blue/red 0.421; looking out: doorway clipped 0.0, wall lum 0.1606; back room lum 0.1253
+W night_lamp: outside scene -10.613465309143066 stops, inside -6.607550144195557: -4.01 stops apart; eye +5.64 out / +3.60 in (-2.04); settles 20.63 s going in, 0.0 s coming out; under-shoot coming out -0.24; start/end outside differ +0.11; frames median 8.32 p99 9.51 worst 10.0 hitches 0
+W night_lamp: room still for 60 frames, scene stops spread 0.000
+W night_lamp: room lum 0.1683 clipped 0.006 crushed 0.0 blue/red 0.27; looking out: doorway clipped 0.002, wall lum 0.3116; back room lum 0.1664
+W night_dark: outside scene -10.618797302246094 stops, inside -11.617889404296875: 1.00 stops apart; eye +5.64 out / +6.64 in (+1.00); settles 20.63 s going in, 0.0 s coming out; under-shoot coming out -0.0; start/end outside differ -0.38; frames median 8.32 p99 9.54 worst 10.1 hitches 0
+W night_dark: room still for 60 frames, scene stops spread 0.000
+W night_dark: room lum 0.0122 clipped 0.0 crushed 0.0 blue/red 2.072; looking out: doorway clipped 0.024, wall lum 0.0118; back room lum 0.0116
+D door_shut: scene -3.99808406829834 -> -4.142215251922607 stops, settled after 0.00 s, biggest frame-to-frame jump 0.12 stops
+D door_open: scene -4.142215251922607 -> -3.99808406829834 stops, settled after 0.00 s, biggest frame-to-frame jump 0.13 stops
+D lamp_off: scene -4.763587951660156 -> -11.999518394470215 stops, settled after 1.48 s, biggest frame-to-frame jump 2.46 stops
+D lamp_on: scene -11.999518394470215 -> -4.763597011566162 stops, settled after 0.29 s, biggest frame-to-frame jump 6.98 stops
+D wall_out: scene -4.0012688636779785 -> -4.002894878387451 stops, settled after 0.00 s, biggest frame-to-frame jump 0.00 stops
+D out_of_back_room: eye +1.04 -> +0.52 stops, within 0.25 after 0.18 s
+D into_back_room: eye +0.53 -> +1.04 stops, within 0.25 after 0.00 s
+D doorway turning every second: eye swings +0.52 to +1.54 stops
+
+PROBLEMS:
+light leaks into a sealed box with 0.25 m walls (low_south_west): +1.09 stops
+light leaks into a sealed box with 0.5 m walls (low_south_west): +1.14 stops
+evening: coming out, the eye takes 4.68 s to settle (blown out meanwhile)
+evening: the same outside spot ends -0.93 stops off where it began
+fog: the same outside spot ends -0.74 stops off where it began
+night_dark: the same outside spot ends -0.38 stops off where it began
