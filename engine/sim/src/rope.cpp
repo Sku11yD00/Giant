@@ -711,10 +711,17 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
                 if (share <= 0.0f) continue;
                 const float side = at[face] + by[face] * t < 0.0f ? -1.0f : 1.0f;
                 const float most_out = 0.5f * m_spacing;
+                // (Through a slab, the whole of its way through goes clear of that face, both ends alike: pushed
+                // by its middle only, half of it stayed in, the pull drew its ends back, and a line taut under and
+                // over a slab's end that stands over the other never came round the end.)
+                const bool pierces = enters_by == leaves_by;
+                if (pierces) depth = e[face] - side * (at[face] + by[face] * (side * by[face] < 0.0f ? leave : enter));
                 Vec3 out{};
                 (face == 0 ? out.x : face == 1 ? out.y : out.z) = side * (depth + k_skin);
                 out = rotate(conjugate(solid.to_box), out);
-                const Vec3 shove_a = out * std::min(wa * (1.0f - t) / share, most_out / (depth + k_skin)), shove_b = out * std::min(wb * t / share, most_out / (depth + k_skin));
+                const float far_out = most_out / (depth + k_skin);
+                const Vec3 shove_a = out * std::min(pierces ? (wa > 0.0f ? 1.0f : 0.0f) : wa * (1.0f - t) / share, far_out);
+                const Vec3 shove_b = out * std::min(pierces ? (wb > 0.0f ? 1.0f : 0.0f) : wb * t / share, far_out);
                 if (wa > 0.0f && !in_one(m_points[i] + shove_a) && !went_through(m_safe[i], m_points[i] + shove_a, false, k_seam, true)) {
                     m_points[i] = m_points[i] + shove_a;
                     m_previous[i] = m_previous[i] + shove_a;
