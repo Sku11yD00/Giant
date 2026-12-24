@@ -4834,8 +4834,9 @@ left only a hard orange line on the helix (the owner's PC, 2026-12-24, 1x
 to 300x). The thickness still gates it: none passes past twice
 `k_skin_through_thin` (3 cm, an ear or a finger with a texel's slack) times
 the character's size, so the head behind a backlit ear or her other hand
-blocks it, and a giant's ears glow as a person's do (the size from the
-look's least thickness, 1 + z / `k_skin_least_through`). The map is
+blocks it, and a giant's ears glow as a person's do (a sized look's
+`Instance::max_scale`, below 1 too: a doll's head is not thin). Where the
+map is black no thickness is looked up (most of a body). The map is
 wanted at most 1024 texels a side (`k_skin_through_sharpness`: the glow is
 an ear's breadth) and is not in streaming's feedback. A look's `detail_normal` (linear, e.g. BC5)
 is sampled at the uvs times `detail_tiling` and bends the shading normal

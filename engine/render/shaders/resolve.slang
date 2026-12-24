@@ -1544,19 +1544,18 @@ static const float k_skin_through_thin = 0.03; // metres, at a person's size
 // is `light`, crossing `thickness` metres of it (negative: not known):
 // the diffuse it gives the far side, wrapped a little past the terminator
 // (Jimenez's 0.3). `through`: the look's (shade_surface's skin_through):
-// y, mm of the measured profile a metre of the look's skin; z, the
-// thickness taken at least (a grown character's: k_skin_least_through a
-// size grown past 1); w, its transmission map's share here (negative:
-// none, the profile by the thickness instead).
+// y, mm of the measured profile a metre of the look's skin; w, its
+// transmission map's share here (negative: none, the profile by the
+// thickness instead); z, without a map the thickness taken at least (a
+// grown character's: k_skin_least_through a size grown past 1), with one
+// the thickness it passes whole (k_skin_through_thin times her size).
 float3 through_skin(float3 base, float3 n, float3 l, float3 light, float thickness, float4 through) {
     if (thickness < 0.0) {
         return float3(0.0, 0.0, 0.0);
     }
     const float wrap = saturate(0.3 - dot(n, l)) / k_pi;
     if (through.w >= 0.0) {
-        // (Her size from the least thickness: 1 + z / k_skin_least_through, 1 for a person.)
-        const float thin = k_skin_through_thin * (1.0 + through.z / k_skin_least_through);
-        const float open = 1.0 - smoothstep(thin, 2.0 * thin, thickness);
+        const float open = 1.0 - smoothstep(through.z, 2.0 * through.z, thickness);
         return k_skin_through_tint * base * (through.w * open * wrap) * light;
     }
     return skin_transmittance(max(thickness, through.z) * through.y) * base * wrap * light;
@@ -2161,10 +2160,18 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         // specks on her shaded hand at 10x; a person's thin ears and fingers are unchanged.
         skin_through = float4(b.y, k_skin_reach_mm / max(a.x, 1e-4),
                               sized ? k_skin_least_through * max(s.scale - 1.0, 0.0) : 0.0, -1.0);
-        // Where it is thin, by its transmission map (Character Creator's), when it has one.
+        // Where it is thin, by its transmission map (Character Creator's), when it has one:
+        // then the least thickness and the profile are not used (a black texel's light, a
+        // speck a shadow texel off, is the map's, none), and what passes whole is as thick
+        // as an ear or a finger at her size, smaller ones' too. Where the map is black nothing
+        // passes: no thickness is looked up for it (most of a body).
         const uint through_map = looks.Load(skin_at + k_skin_through_look);
         if (through_map != k_no_texture && b.y > 0.0) {
             skin_through.w = saturate(material_sample(through_map, s).r);
+            skin_through.z = k_skin_through_thin * (sized ? s.scale : 1.0);
+            if (!(skin_through.w > 0.0)) {
+                skin_through.x = 0.0;
+            }
         }
         emissive += skin_glow(extras, skin_at, s, world, n, safe_normalize(-from_eye, n),
                               length(from_eye) * 2.0 / max(f.p11 * f.height, 1e-6));

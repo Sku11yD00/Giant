@@ -993,6 +993,39 @@ GIANT_TEST("textures: skin looks go to the renderer, one per skin material; thei
         GIANT_CHECK(displaced == 1);
         GIANT_CHECK(map_asked() == 1);
     }
+    {
+        // A transmission map makes a look of its own (the face's alike but for it is another),
+        // resolved to the renderer's texture; with no transmission it is not asked for.
+        world::Entity thin = face;
+        thin.material.skin->transmission_map = pores;
+        thin.transform.position = {8.0, 0.0, 0.0};
+        world::Entity shut = thin;
+        shut.material.skin->transmission = 0.0f;
+        world::Scene alone;
+        alone.add(shut);
+        SceneFrame alone_frame;
+        alone_frame.textures = &textures;
+        scene_frame(alone, *renderer, meshes, alone_frame);
+        textures.finish();
+        scene_frame(alone, *renderer, meshes, alone_frame);
+        GIANT_CHECK(alone_frame.skin_looks.size() == 1 && alone_frame.skin_looks[0].transmission_map == render::k_no_texture);
+        world::Scene ears;
+        ears.add(face);
+        ears.add(thin);
+        SceneFrame ears_frame;
+        ears_frame.textures = &textures;
+        scene_frame(ears, *renderer, meshes, ears_frame);
+        textures.finish();
+        scene_frame(ears, *renderer, meshes, ears_frame);
+        GIANT_CHECK(ears_frame.skin_looks.size() == 2);
+        usize mapped = 0;
+        for (const render::SkinLook& l : ears_frame.skin_looks) {
+            if (l.transmission_map == render::k_no_texture) continue;
+            ++mapped;
+            GIANT_CHECK(renderer->texture(l.transmission_map) != nullptr);
+        }
+        GIANT_CHECK(mapped == 1);
+    }
     // Unused, its material is not skin for the renderer (skin's pass would
     // run for it); used again, it is.
     const auto skin_materials = [&] {
