@@ -1,0 +1,78 @@
+ropes6: roofs stress rerun, 2026-12-24 10:00 (local Central time)
+
+Package: Actions artifact 17780663431 (giant-editor-windows, run 51613525635, main 9041037f, has PR #593 "ropes over the budget take turns")
+Probe: tools/rope_roofs_stress_probe.py from claude/looks-probe-1797900000 (byte-identical to the one ropes5 ran)
+Run: python rope_roofs_stress_probe.py <ropes6\pkg\giant_editor.exe> 2560 1440 --background
+     SDL_AUDIO_DRIVER=dummy, --muted (the probe adds it); log says "audio: playing on dummy"
+GPU: NVIDIA GeForce RTX 5090 (d3d12), 2560x1440, 4302 frames rendered, editor closed itself at the end.
+Setup: 90 ropes over 9 cube sheds (8 held lines + 2 loose per shed), 90 made, 0 refused.
+
+Long-wait measurement: NOT done. The probe has no option for how many frames it hovers
+(fixed: 1500 frames settle, 3 pushes x 120 frames, 1500 frames settle again), so it ran as is.
+The last measurement is about 3400 frames after the ropes were made.
+
+get_ropes scalars
+                 after settle (1500 fr)   last (after pushes + 1500 fr)   ropes5 settle / last
+  lines          90                       90                              90 / 90
+  drawn          90                       90                              90 / 90
+  simulated      35                       32                              34 / 33
+  max_simulated  64                       64                              64 / 64
+  unmoved        55                       58                              (no such field)
+  asleep         0                        0                               0 / 0
+  steps          0                        32                              22 / 33
+  grounded       0                        0                               0 / 0
+  touching       1130                     1095                            498 / 498
+  solids         28                       28                              28 / 28
+  bodies         0                        0                               (no such field)
+  pressed        0                        0                               (no such field)
+  tight          0                        0                               (no such field)
+  poses          30836                    79656                           30233 / 77263
+  resets         0                        0                               0 / 0
+  waiting        0                        0                               0 / 0
+  distance       80.0                     80.0
+  max_points     2048                     2048
+
+Probe verdicts (lines with a point more than 6 cm under their roof's top or inside the shed)
+                     under_their_roof  deepest_under_m  deepest_line  touching_a_solid  asleep  unread
+  settled            17 / 90           1.050            92            82                0       0
+  after push 0       9                 0.645            70            57                0       0
+  after push 1       5                 0.586            70            39                0       0
+  after push 2       9                 1.660            136           72                0       0
+  last               20 / 90           1.599            136           82                0       0
+  (ropes5 for compare: settled 41, last 41, deepest 3.937 m)
+
+The probe has no verdict line for ropes standing up in the air / frozen in their placement pose.
+The nearest number is get_ropes "unmoved": 55 of 90 after the first settle and 58 of 90 at the end.
+So the count of lines that never moved went UP, not down, over ~3400 frames, while only 32-35 are
+simulated at a time out of a cap of 64. With PR #593 I expected the unmoved count to fall as lines take turns.
+
+Frame times (ms)
+  picture   median  worst
+  front     9.36    10.52
+  top       8.53    9.39
+  close     9.68    10.56
+  pushed    10.09   11.12
+  last      9.69    10.55
+  editor log lines: 17.68 (first), then 9.34, 9.37, 9.55, 10.08, 10.18, 9.81, 9.76
+  (ropes5: 8.26-9.72 median, worst 11.06; about the same, maybe 0.1-0.4 ms slower)
+
+Pictures (what I see)
+  front:  Many lines sag and drape over the white pitched roofs and down the walls, which looks right.
+          But a lot of thick white ropes still stick out in stiff, smooth arcs well above and beside the
+          sheds, not touching anything: they look like they were never simulated.
+  top:    From above, each shed has ropes radiating out like spikes / a starburst past its walls in
+          straight curves. Few lie flat on the roofs; several cross the street.
+  close:  Clearest view of the problem. Several thick white ropes rise from the roofs at steep angles
+          like rigid poles; one loose rope stands straight up out of the red roof on the right like a
+          stick with its foot on the roof. Chains hang down walls and between sheds, and some chains
+          do drape over the ridge. I see no rope clearly sagging through a roof here.
+  pushed: Simulated ropes were flung high into the sky in big loops (expected after the push), while
+          the same stiff white ropes from the close picture are in exactly the same place: the push did
+          not move them either.
+  last:   After 1500 more frames the flung ropes have come back down and drape over roofs and walls
+          again. The stiff standing ropes (including the pole on the red roof) are unchanged from the
+          close picture: still frozen in their placement pose, standing in the air.
+
+Summary: ropes that get simulated now lie on the roofs much better than ropes5 (under-roof 41 -> 17/20,
+deepest 3.9 m -> 1.6 m). But about 55-58 of 90 lines never move at all and stand in the air in their
+placement pose; within this run's ~3400 frames the "take turns" change did not reach them.
