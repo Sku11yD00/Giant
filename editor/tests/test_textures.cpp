@@ -268,6 +268,58 @@ GIANT_TEST("textures: a ground layer's height image is a one-channel texture of 
                 e->key.slot == TextureLibrary::Slot::occlusion);
 }
 
+GIANT_TEST("textures: a trunk's end grain is an image the library makes: rings round a darker heart") {
+    texture::Image image;
+    GIANT_CHECK(!TextureLibrary::built_in_image("@image/nothing", image) && !TextureLibrary::built_in_image("end_grain.png", image));
+    GIANT_CHECK(TextureLibrary::built_in_image(TextureLibrary::k_end_grain, image));
+    GIANT_CHECK(image.width == 512 && image.height == 512 && image.rgba.size() == 512u * 512u * 4u);
+    const auto grey = [&](float u, float v) {
+        const u32 x = std::min<u32>(static_cast<u32>(u * 512.0f), 511), y = std::min<u32>(static_cast<u32>(v * 512.0f), 511);
+        const u8* t = &image.rgba[(static_cast<usize>(y) * 512 + x) * 4];
+        GIANT_CHECK(t[3] == 255); // all there (a tint of the cut's plain brown: greys about 1)
+        return (static_cast<float>(t[0]) + static_cast<float>(t[1]) + static_cast<float>(t[2])) / 3.0f;
+    };
+    // Along four radii: many rings (dark lines crossed, each darker than the wood about it), and
+    // the heart darker than the sapwood.
+    const float edge = 0.5f / 1.1f;
+    for (const auto& [dx, dy] : {std::pair{1.0f, 0.0f}, std::pair{0.0f, 1.0f}, std::pair{-0.7071f, 0.7071f}, std::pair{-0.6f, -0.8f}}) {
+        std::vector<float> along(400);
+        for (u32 k = 0; k < 400; ++k) {
+            const float r = (0.08f + 0.9f * (static_cast<float>(k) + 0.5f) / 400.0f) * edge;
+            along[k] = grey(0.5f + dx * r, 0.5f + dy * r);
+        }
+        u32 lines = 0;
+        bool dark = false;
+        double heart = 0.0, sap = 0.0;
+        for (u32 k = 0; k < 400; ++k) {
+            float about = 0.0f;
+            u32 n = 0;
+            for (u32 o = k >= 8 ? k - 8 : 0; o < std::min<u32>(k + 9, 400); ++o, ++n) about += along[o];
+            const bool now = along[k] < 0.95f * about / static_cast<float>(n);
+            if (now && !dark) ++lines;
+            dark = now;
+            if (k < 100) heart += along[k] / 100.0;
+            if (k >= 250) sap += along[k] / 150.0;
+        }
+        GIANT_CHECK(lines >= 8 && lines <= 30);
+        GIANT_CHECK(heart < 0.97 * sap);
+        // The cambium's line at the rim, darker than the wood inside it.
+        GIANT_CHECK(static_cast<double>(grey(0.5f + dx * 0.995f * edge, 0.5f + dy * 0.995f * edge)) < 0.75 * sap);
+    }
+    // It cooks like any image a material names, by its name as it is (no file is looked for).
+    const std::filesystem::path dir = fresh_dir("giant_texture_end_grain");
+    for (int round = 0; round < 2; ++round) {
+        TextureLibrary textures(nullptr, dir / "cache");
+        const TextureLibrary::Key key{std::string(TextureLibrary::k_end_grain), TextureLibrary::Slot::base_color, false, {}};
+        const TextureLibrary::Ref ref = textures.request(key);
+        GIANT_CHECK(ref != TextureLibrary::k_no_ref && textures.request(key) == ref);
+        textures.finish();
+        const TextureLibrary::Entry* e = textures.entry(ref);
+        GIANT_CHECK(e != nullptr && e->status == TextureLibrary::Status::ready);
+        GIANT_CHECK(e != nullptr && e->from_cache == (round == 1)); // (made once, then read back)
+    }
+}
+
 GIANT_TEST("textures: a missing or bad file fails with why; a texture that was good keeps drawing") {
     const std::filesystem::path dir = fresh_dir("giant_texture_failures");
     TextureLibrary textures(nullptr, {}); // no cache: always cooked

@@ -270,6 +270,8 @@ public:
         std::vector<anim::JointTransform> local;
         std::vector<Mat4> model;
         std::vector<Mat4> skin;
+        std::vector<Mat4> unswelled;                // its pose without a growth pulse's swell (swelling: the springs follow it)
+        std::vector<anim::JointTransform> unswelled_local; // (scratch)
         // How it was moving: the pose worked out before `model`, and the
         // seconds between the two (0: none, or a cut between them: a clip
         // started, the matcher taking over), and the seconds since `model`
@@ -353,6 +355,7 @@ public:
         world::Transform at{};
         double jiggle_seconds = 0.0;
         JiggleKick jiggle_kick{}; // kick_jiggle's, for its next pose
+        float jiggle_tempo = 0.0f; // (0: by its size alone, until advanced) how fast its motion plays (tempo_of x its clip's speed): its springs keep up
         u64 poses = 0;         // handed to the renderer
         u64 pose_serial = 0;   // when it last changed (as skinned()'s serials: never the same twice)
     };

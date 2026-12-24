@@ -230,6 +230,16 @@ float TrunkSection::reach(float angle) const {
     return outline[k] + (outline[(k + 1) % k_outline_steps] - outline[k]) * t;
 }
 
+TexCoord grain_uv(const TrunkSection& at, const Vec3& p) {
+    const float dx = p.x - at.center.x, dz = p.z - at.center.z;
+    const float far = std::sqrt(dx * dx + dz * dz);
+    if (!(far > 1e-6f)) return {0.5f, 0.5f};
+    // (Angles as reach() takes them: from +Z toward +X.)
+    const float bark = std::max(at.reach(std::atan2(dx, dz)), 1e-4f);
+    const float r = std::min(far / bark, 1.0f) * 0.5f / k_grain_margin;
+    return {0.5f + dx / far * r, 0.5f + dz / far * r};
+}
+
 TriangleMesh make_cut_face(const TrunkSection& at, bool up, u32 sides) {
     TriangleMesh mesh;
     if (!usable(at)) return mesh;
@@ -239,7 +249,7 @@ TriangleMesh make_cut_face(const TrunkSection& at, bool up, u32 sides) {
         Vertex v;
         v.position = p;
         v.normal = normal;
-        v.uv = {p.x - at.center.x, p.z - at.center.z};
+        v.uv = grain_uv(at, p);
         return v;
     };
     for (u32 s = 0; s < sides; ++s) {
@@ -338,7 +348,7 @@ NotchMeshes make_notch(const TrunkSection& low, const TrunkSection& high, u32 st
         Vertex v;
         v.position = place(a, up);
         v.normal = normal;
-        v.uv = {v.position.x - low.center.x, v.position.z - low.center.z};
+        v.uv = grain_uv(low, v.position);
         return v;
     };
     const Vec3 up{0.0f, 1.0f, 0.0f};
@@ -399,7 +409,7 @@ NotchMeshes make_notch(const TriangleMesh& band, const TrunkSection& low, const 
         Vertex v;
         v.position = p;
         v.normal = normal;
-        v.uv = {p.x - low.center.x, p.z - low.center.z};
+        v.uv = grain_uv(low, p);
         return v;
     };
     const auto near_trunk = [&](const Vec3& p) {

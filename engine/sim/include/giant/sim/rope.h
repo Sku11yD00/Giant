@@ -29,7 +29,11 @@
 // a house's walls, a crate at rest) keep it out: a point that would enter
 // one stops at its face and slides along it, so a rope drapes over a
 // roof's edge and lies on a table. Only its points are kept out: between
-// two of them (15 cm) it may cut a corner by that much. View state: nothing of it is saved.
+// two of them (15 cm) it may cut a corner by that much. Bodies
+// (set_bodies: capsules that move, a character's limbs as its animation
+// poses them, the player) push it aside as they pass and carry it where
+// it lies on them; they are given anew whenever they move.
+// View state: nothing of it is saved.
 #pragma once
 
 #include "giant/core/jobs.h"
@@ -70,6 +74,9 @@ struct RopeStats {
     u32 grounded = 0;  // last step: points lying on the ground, of the lines in reach (those asleep too)
     u32 touching = 0;  // and points against a solid, of the same lines
     u32 solids = 0;    // solids known
+    u32 pressed = 0;   // last step: points against a body's capsule (counted in `touching` too)
+    u32 tight = 0;     // last step: lines pulled tight about a body and taken through it
+    u32 bodies = 0;    // bodies known
     u64 resets = 0;    // in all: lines put back at rest after going wrong (numbers not finite)
 };
 
@@ -98,6 +105,31 @@ struct RopeSolid {
 // once (the nearest to where it lies, of those its length can reach).
 inline constexpr u32 k_max_rope_solids = 8192;
 inline constexpr u32 k_max_line_solids = 48;
+
+// A moving thing a rope cannot pass: a capsule in the world (the segment a
+// to b, `radius` round it), and a body of them (a character): `count`
+// capsules from `first` of the list given with it, all of them within
+// `radius` of `center`.
+struct RopeCapsule {
+    DVec3 a{};
+    DVec3 b{};
+    float radius = 0.0f;
+};
+struct RopeBody {
+    DVec3 center{};
+    float radius = 0.0f;
+    u32 first = 0;
+    u32 count = 0;
+    // Who it is, the same from frame to frame (0: no one known). A body known
+    // by it is followed from where its capsules were given last, so a limb
+    // faster than it is thick still carries a rope before it and does not
+    // step past it. One that moved more than k_rope_body_leap since (set
+    // down somewhere else) is taken as new.
+    u64 id = 0;
+};
+inline constexpr float k_rope_body_leap = 1.5f; // metres
+// The most capsules one line minds at once (the first given of those near it).
+inline constexpr u32 k_max_line_capsules = 96;
 
 class Ropes {
 public:
@@ -134,6 +166,18 @@ public:
         u32 solids() const { return static_cast<u32>(m_solids.size()); }
         /// How many solids it was made running through (they do not keep it out).
         u32 threaded() const { return static_cast<u32>(m_threaded.size()); }
+        // Points against a body's capsule at the last step (counted in touching() too).
+        u32 pressed() const { return m_pressed; }
+        // Last step: pulled tight about a body and so allowed through it, as far as its length made it go. A
+        // line held at both ends is tight when the way from end to end, straight between all the bodies touch
+        // of it, takes 97% of its length (judged where the bodies pushed it to, at the height they caught it:
+        // one that sags deep is nearly that from each end to its lowest place, and is tight as soon as a thick
+        // limb catches it there, though kept out for as long as its length allows; and a limb that throws a
+        // few points far can have it called a step early, about one call in 250 in the stress test). Any line
+        // is tight when its pieces add up to a quarter over its length. A line with a free end is otherwise
+        // never tight: its tail has itself to give. False for a line that does not move (asleep, out of the
+        // camera's reach, over the budget). A game may read it as a trip line run into.
+        bool tight() const { return m_tight; }
 
     private:
         friend class Ropes;
@@ -191,10 +235,31 @@ public:
         std::vector<u32> m_active; // scratch: those of them near enough to meet this step
         std::vector<int> m_exit;   // scratch: the face a rope inside each leaves by (-1: not yet asked)
         u32 m_touching = 0;
-        float m_time = 0.0f; // seconds of steps not yet taken
+        // The bodies' capsules near it this frame, in its space.
+        struct Capsule {
+            Vec3 a{};
+            Vec3 b{};
+            float radius = 0.0f;
+            Vec3 was_a{}; // where it was a step ago
+            Vec3 was_b{};
+        };
+        std::vector<Capsule> m_capsules;
+        std::vector<u8> m_pressed_at; // scratch: its points a body's limb moved this pass
+        std::vector<Vec3> m_pressed_out; // scratch: and the way out of the limb each was moved
+        std::vector<Vec3> m_laid;        // scratch: the line as its length left it, before the bodies' last word
+        u32 m_pressed = 0;
+        bool m_tight = false;
+        bool m_moves = false; // scratch (Ropes::step)
     };
 
-    explicit Ropes(const RopeSettingsSim& settings = {}) : m_settings(settings) {}
+    explicit Ropes(const RopeSettingsSim& settings = {}) : m_settings(settings) {
+        // (Room for a crowd before the first is given: none made as the first body comes near a rope.)
+        m_bodies.reserve(256);
+        m_stepped_bodies.reserve(256);
+        m_body_capsules.reserve(4096);
+        m_body_was.reserve(4096);
+        m_stepped_capsules.reserve(4096);
+    }
 
     // Adds the line or follows changes to it: new settings make it again
     // (hanging at rest); a new place moves it whole. Bad numbers are clamped.
@@ -207,6 +272,24 @@ public:
     void remove_solid(world::EntityId id);
     void clear_solids();
     usize solid_count() const { return m_solid_list.size(); }
+    // The bodies there are now, in place of those given before (kept until
+    // given again, standing where they were last given; none: no bodies).
+    // A body's capsules are `capsules[first]` on; one with bad numbers, or
+    // capsules the list has not, is left out. A body with an `id` it had
+    // when last given, and as many capsules, has moved from there to here
+    // (unless by more than k_rope_body_leap: then it was set down anew): a
+    // line it would step past is carried before it, however thin the limb
+    // and long the step. Given more than once between two steps, its way
+    // is from where it was at the last step. With no id it is new each
+    // time: a line it lands in is pushed out the nearest way. A line minds
+    // the first k_max_line_capsules near it, in the order given: give first
+    // those that matter most. A sleeping line one of them has come into, or
+    // gone by, wakes at the next step.
+    // Held between a body and its held ends with slack left, a line goes
+    // round the body. Pulled tight by a body that walks on (nothing stops a
+    // body), it is taken through it: Line::tight() that step.
+    void set_bodies(std::span<const RopeBody> bodies, std::span<const RopeCapsule> capsules);
+    usize body_count() const { return m_bodies.size(); }
     // Time moves on: the nearest lines in reach move under `wind`, over
     // `ground` (null: none). With `jobs`, lines step on its workers
     // (`ground` is only called here, on the caller's thread).
@@ -232,9 +315,12 @@ private:
     std::map<world::EntityId, world::Transform> m_places;
     std::vector<std::pair<double, world::EntityId>> m_near; // scratch
     std::vector<Line*> m_moving;                             // scratch
+    std::vector<world::EntityId> m_moving_ids;               // scratch: theirs
+    std::vector<world::EntityId> m_moved;                    // the lines that moved at the last step
     std::vector<Vec3> m_wind;                                // scratch: each moving line's, in its space
     std::vector<Vec3> m_down;                                // scratch: gravity, in its space
     std::vector<Vec3> m_up;                                  // scratch: the world's up, in its space
+    float m_clock = 0.0f; // seconds of steps not yet taken (one clock for every line)
     std::vector<u32> m_steps;                                // scratch
     std::vector<u8> m_broke;                                 // scratch
     u32 m_looked = 0; // which sleeping line's ground is looked at next
@@ -250,7 +336,14 @@ private:
     std::vector<u8> m_free;                    // scratch: a line's points outside every solid
     std::vector<Vec3> m_scratch_points;        // scratch: a line as it lay
     bool m_solids_all_stale = false;      // every line is to gather afresh (the list was cleared): no need to look for which
+    std::vector<RopeBody> m_bodies;
+    std::vector<RopeCapsule> m_body_capsules;
+    std::vector<RopeCapsule> m_body_was;         // each capsule where it was as the last step was taken (itself, for one not known then)
+    std::vector<RopeBody> m_stepped_bodies;      // the bodies as the last step was taken
+    std::vector<RopeCapsule> m_stepped_capsules;
     void wake_near(const RopeSolid& solid);
+    // The capsules near `line` put in its space (true: one of them holds a point of it).
+    bool gather_capsules(Line& line, const world::Transform& place);
     void gather(Line& line, const world::Transform& place);
     void thread(Line& line, const Vec3& up);
     RopeStats m_stats;
