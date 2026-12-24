@@ -6582,22 +6582,24 @@ default): 60 crates and balls of every size and turn thrown at up to
 15 m/s through 12 hanging ropes and 12 strung lines for 23 s at 60,
 144 and 20 frames a second: none broken, none over 2.4% longer than it
 is at any frame and no piece over a quarter, all at rest out of every
-mover when they stop and again when they are gone. Of 12,200 looks
+mover when they stop and again when they are gone. Of 12,400 looks
 that found a line within a centimetre of a mover (not counting the
 rope by a held end that a mover is on, or was half a second before,
 4,000 looks; nor a point of a line drawn all but straight through it
-with no rope left to go round, 115 looks, the deepest 14 cm), 165 had
-a point over 1 cm in it, 55 over 5 cm, none over 15 cm, for a quarter
-of a second at the longest (most of them a strung line dragged by one
+with no rope left to go round, 115 looks, the deepest 16 cm), 143 had
+a point over 1 cm in it, 47 over 5 cm, none over 20 cm (the deepest
+15), for a third of a second at the longest (most of them a strung line dragged by one
 end's side while its slack is on the other); a frame of the 24 lines
 among the 60 movers costs 0.4 ms. The pass that puts a line's length
-right from its held end makes no point of a long line faster than it
-was (it moved the whole tail below a kink each step, and that was
+right from its held end makes a long line as a whole no faster than
+it was, its points free to hand their speed on to one another (it
+moved the whole tail below a kink each step, and that was
 speed to it: a rope over 5 m long hung against a ball thrashed at up
 to 30 m/s for good; now it calms, and rests in a minute or two). The
-rule comes in from 24 points and is whole from 32: a rope under 3.5 m
-swings, leans in a storm and is thrown by a blast or a push as it was
-before, to the millimetre (its own test). Stress: three towns of 49 kit houses turned and sized every way
+rule comes in from 24 points and is whole from 32: a rope of up to
+3.45 m leans in a storm and is thrown by a blast or a push as it was
+before (its own test, with what was measured before as its bars;
+longer ones are thrown and lean too, a little less). Stress: three towns of 49 kit houses turned and sized every way
 with 62 lines over them, as roofs come loose, a kit changes and houses
 move and go: in 21,000 looks (every half second, each line) no point
 in a standing piece and no line over a whole roof in the room under

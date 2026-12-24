@@ -259,7 +259,10 @@ void RopeState::set_movers(const world::Scene& scene, std::span<const Poses* con
         return;
     }
     // Where the ropes are, on the ground plan: a mover is asked about only in a cell one reaches (or the next).
-    if (++m_cell_mark == 0) std::fill(m_cell_marks.begin(), m_cell_marks.end(), 0u), m_cell_mark = 1;
+    if (++m_cell_mark == 0) {
+        std::fill(m_cell_marks.begin(), m_cell_marks.end(), 0u);
+        m_cell_mark = 1;
+    }
     m_cells_filled = 0;
     m_all_cells = false;
     const auto slot_of = [&](u64 key) { // where the key is, or the free place it would take

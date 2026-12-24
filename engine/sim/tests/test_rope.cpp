@@ -2270,7 +2270,7 @@ GIANT_TEST("rope movers: a crate or a ball driven through the middle of a line s
                 // Not stretched: no piece over the quarter the length's last word leaves, the whole within 3%.
                 GIANT_CHECK(piece < 1.26f && whole < 1.03f);
                 // Not thrown: no point faster than the mover and the pieces' pull (three pieces a step at most).
-                GIANT_CHECK(fastest < std::max(1.5f * speed / 60.0f + 0.1f, 0.2f));
+                GIANT_CHECK(fastest < 1.5f * speed / 60.0f + 0.1f);
                 // It gives way over or under the mover and is never in it, at any of these speeds.
                 GIANT_CHECK(deep < 0.005f && in_it_most == 0);
                 // At rest it is out of it and back where it hung.
@@ -2313,7 +2313,8 @@ GIANT_TEST("rope movers: a bar spinning in place through a hanging rope bats it 
                     static_cast<double>(spin) * 1.5 / 60.0, touched, static_cast<double>(deep), static_cast<double>(piece), static_cast<double>(fastest));
         GIANT_CHECK(touched > 0 && piece < 1.26f && h.ropes.stats().resets == 0 && h.line().asleep() && deepest(h.ropes, 1, bar.solid) < 0.005f);
         // (Slow, it is never in it. Faster, the rope wound on it is drawn tight and its length has the last
-        // word: in it by less than the bar is thick. It is batted no faster than the bar's skin goes there.)
+        // word: in it by less than the bar is thick. It is batted little faster than the bar's skin goes
+        // there (the rope wound round it comes off with a flick: a third of a metre a step at most beyond that).)
         GIANT_CHECK(deep < (spin <= 1.0f ? 0.005f : 0.1f) && fastest < 1.2f * spin * 1.5f / 60.0f + 0.3f);
     }
     // Driven by at the height of the rope's middle (2 m of it hang below): the rope bends round it and slides off.
@@ -2578,14 +2579,15 @@ GIANT_TEST("rope movers stress: crates and balls thrown about a yard of hanging 
     // What is left: a rope drawn fast over a mover's edge cuts the corner for a few frames (its length has the
     // last word). Seldom, by centimetres, and never by much.
     for (const Tally* t : {&hung, &strung}) {
-        GIANT_CHECK(t->least_touched >= 300 && t->over_1cm * 20 <= t->touched && t->over_5cm * 60 <= t->touched && t->longest_run <= 30);
+        GIANT_CHECK(t->least_touched >= 300 && t->over_1cm * 20 <= t->touched && t->over_5cm * 60 <= t->touched && t->longest_run <= 20);
         GIANT_CHECK(t->over_20cm == 0 && t->deepest < 0.2f && t->taut_over_20cm == 0 && t->longest < 1.03f && t->longest_piece < 1.26f);
     }
     std::printf("    a frame of 24 lines among 60 movers: %.3f ms on average, %.3f ms at worst\n", all_ms / static_cast<double>(std::max<u64>(frames_timed, 1)), worst_ms);
 }
 GIANT_TEST("rope: one with no solid near leans in a storm and is thrown by a blast and a push as it ever was; beside a wall it is thrown too, and rests") {
-    // (The rule that a line's length pass adds no speed is for lines by a solid. The bars: a tenth either side of
-    // what was measured before there was such a rule, which is what is measured now.)
+    // (The rule that a line's length pass adds no speed is for long lines, from 24 points: this one has 21.
+    // The bars: a tenth either side of what was measured before there was such a rule, which is what is
+    // measured now.)
     for (const bool walled : {false, true}) {
         RopeSolid wall; // (behind it, out of its way: not touched)
         wall.half = {0.1f, 2.0f, 2.0f};
@@ -2626,6 +2628,42 @@ GIANT_TEST("rope: one with no solid near leans in a storm and is thrown by a bla
             GIANT_CHECK(h.line().asleep() && h.ropes.stats().resets == 0 && (walled ? deepest(h.ropes, 1, wall) < 0.002f : std::fabs(h.tip_x()) < 0.05f));
             if (walled && !blast) GIANT_CHECK(std::fabs(h.tip_x()) < 0.05f);
         }
+    }
+}
+
+GIANT_TEST("rope: longer ropes, where the length pass adds less speed to the line and then none (26, 31 and 41 points), are still thrown by a blast and a push, lean in a storm, and rest") {
+    for (const float metres : {3.75f, 4.5f, 6.0f}) {
+        float lean = 0.0f, thrown[2] = {0.0f, 0.0f};
+        {
+            Hung h(metres);
+            run(h.ropes, blowing(25.0f), 10.0f);
+            const u32 last = static_cast<u32>(h.line().points().size() - 1);
+            for (int i = 0; i < 60; ++i) {
+                h.ropes.step(1.0 / 60.0, blowing(25.0f), {});
+                lean += (at(h.line(), last, h.high).z - 50.0f) / 60.0f;
+            }
+            run(h.ropes, {}, 120.0f);
+            GIANT_CHECK(h.line().asleep() && std::fabs(at(h.line(), last, h.high).z - 50.0f) < 0.05f && h.ropes.stats().resets == 0);
+        }
+        for (const int blast : {1, 0}) {
+            Hung h(metres);
+            run(h.ropes, {}, 30.0f);
+            if (blast != 0) h.ropes.blast({99.0, 3.0, 50.0}, 4.0f, 50.0f);
+            else h.ropes.push({100.0, 3.0, 50.0}, 2.0f, {3.0f, 0.0f, 0.0f});
+            for (int i = 0; i < 180; ++i) {
+                h.ropes.step(1.0 / 60.0, {}, {});
+                thrown[blast] = std::max(thrown[blast], h.tip_x());
+            }
+            run(h.ropes, {}, 120.0f);
+            GIANT_CHECK(h.line().asleep() && std::fabs(h.tip_x()) < 0.05f && h.ropes.stats().resets == 0 && measured(h.line()) < metres * 1.02f);
+        }
+        std::printf("    %.2f m (%zu points): its end leans %.2f m in a storm of 25 m/s, is thrown %.2f m by a blast and %.2f m by a push\n", static_cast<double>(metres), Hung(metres).line().points().size(),
+                    static_cast<double>(lean), static_cast<double>(thrown[1]), static_cast<double>(thrown[0]));
+        // (Bars: five sixths of what is measured. With no point allowed more speed than it had, as the rule first
+        // was, a push at its middle moved the end of the 6 m one 2 cm: the line as a whole it is.)
+        const int which = metres < 4.0f ? 0 : metres < 5.0f ? 1 : 2;
+        const float least_lean[3] = {1.2f, 2.5f, 3.3f}, least_blast[3] = {2.1f, 2.7f, 3.8f}, least_push[3] = {1.5f, 0.95f, 0.75f};
+        GIANT_CHECK(lean > least_lean[which] && thrown[1] > least_blast[which] && thrown[0] > least_push[which]);
     }
 }
 
