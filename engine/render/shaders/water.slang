@@ -134,6 +134,7 @@ static const float k_caustic_ripples = 3.0;  // the waves' curvature taken this 
 static const float k_empty_bend_full = 0.99756; // cos 4 degrees: the cone starts where the mirrored view saw nothing (ps_main)
 static const float k_empty_bend_none = 0.99027; // cos 8 degrees: from here on it starts at the surface again
 static const float k_water_cone = 0.05;      // the voxel cone's width (tangent) for the mirror (trace_reflection widens it to a sixth of its distance)
+static const float k_traced_from = 0.025;   // the mirror's share of a pixel under which the screen's ray and the voxel cone are not traced (whole by twice it)
 static const uint k_seen_step = 8;           // one water pixel in this many each way is counted (Renderer::water_seen)
 static const float k_mirror_margin = 0.005;    // mirror.h's: the mirrored view's plane that far under the water's
 static const float k_planar_ray_least = 1.0;  // metres: the nearest the mirrored view's image is looked up along the ray
@@ -2273,7 +2274,12 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     const float aerated = saturate(max((rapids - 0.9) * 10.0, (length(i.slope) - 0.2) / 0.3)) * (1.0 - frozen) * sheet_white;
     // The screen's ray and the voxel cone, unless foam hides the mirror
     // (water reflects at least a fiftieth even seen straight down: no cut-off by angle).
-    const bool mirror_shows = foam < 0.95;
+    // (But the traced part of it, what stands over the sky in the mirror, only where the mirror is a
+    // fortieth of the pixel and more, wholly by a twentieth: seen from steeply above, through foam or at
+    // the water's thin edge, a hill's reflection in place of the sky's is a few hundredths of the pixel,
+    // and its cone a third of the water pass, PC water_cost1. Ice mirrors by its own share.)
+    const float traced_share = frozen > 0.0 ? 1.0 : smoothstep(k_traced_from, 2.0 * k_traced_from, fresnel * edge * (1.0 - foam));
+    const bool mirror_shows = foam < 0.95 && traced_share > 0.0;
     // The mirror: the sky along it (its air alone; the sun's disc is the
     // glint), or the flat hemisphere without the sky; a cone through the
     // lit voxel world in front of that where the screen will not show it.
@@ -2486,12 +2492,13 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         w.lamps_on = e.gi_lamps_on;
         const float4 cone = trace_reflection(w, write_buffer(e.gi_light), f, p, float3(0.0, 1.0, 0.0), r_up, k_water_cone,
                                              empty_to);
-        mirrored = cone.rgb + (1.0 - cone.a) * mirrored;
+        mirrored = lerp(mirrored, cone.rgb + (1.0 - cone.a) * mirrored, traced_share);
     }
     // The mirrored view's image over both: planar of it, the rest the sky's
     // or the cone's with the screen's over them (added below, against the
     // mirror it was traced over).
     const float3 traced = mirrored;
+    trust *= traced_share;
     mirrored = lerp(mirrored, planar_light, planar);
     trust *= 1.0 - planar;
     // The sun's glint off the waves (GGX), and the lamps'.
