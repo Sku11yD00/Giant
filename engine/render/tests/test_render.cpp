@@ -5310,8 +5310,16 @@ GIANT_TEST("render: d3d12 a lamp in a closed room whose reach comes through the 
     GIANT_CHECK(renderer->last_stats().lights_hidden == 1);
     instances[1].position = DVec3{500.0, 4.0, 30.0};
     frame.instances = instances;
-    draw(6);
+    const std::vector<u8> opened = draw(6);
     GIANT_CHECK(renderer->last_stats().lights == 1);
+    // ...lighting the floor before the room as it does with lit boxes off (shading clips it to
+    // its box: the box grew with the wall's going).
+    frame.settings.light_occlusion = false;
+    const std::vector<u8> plain = draw(6);
+    worst = 0;
+    for (usize i = 0; i < opened.size() && i < plain.size(); ++i) worst = std::max(worst, std::abs(int(opened[i]) - int(plain[i])));
+    std::printf("    opened, with and without lit boxes: at most %d apart\n", worst);
+    GIANT_CHECK(opened.size() == plain.size() && worst <= 1);
     device->destroy(target);
 }
 

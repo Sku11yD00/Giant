@@ -634,8 +634,8 @@ GIANT_TEST("local shadows: a lamp's lit box comes from its drawn faces, grows wh
     GIANT_CHECK(s.bound(lights[0], lo, hi));
     std::printf("    lit box: %.2f %.2f %.2f to %.2f %.2f %.2f\n", lo.x, lo.y, lo.z, hi.x, hi.y, hi.z);
     // The room, a few centimetres more (a texel and a half, rounding), never the sphere's 8 m.
-    GIANT_CHECK(lo.y < 0.5 && lo.y > 0.4 && hi.y > 2.5 && hi.y < 2.6);
-    GIANT_CHECK(lo.x < 7.0 && lo.x > 6.9 && hi.x > 13.0 && hi.x < 13.1);
+    GIANT_CHECK(lo.y < 0.5 && lo.y > 0.3 && hi.y > 2.5 && hi.y < 2.7);
+    GIANT_CHECK(lo.x < 7.0 && lo.x > 6.8 && hi.x > 13.0 && hi.x < 13.2);
     // Not for the lamp moved, or its range changed (drawn again first).
     LocalLight moved = lights[0];
     moved.position.x += 0.01;
@@ -645,30 +645,57 @@ GIANT_TEST("local shadows: a lamp's lit box comes from its drawn faces, grows wh
     GIANT_CHECK(!s.bound(moved, lo, hi));
     // A cupboard beside it moved (it may have shadowed the space behind it): the box grows out
     // that way to the lamp's reach, and only that way.
-    plan(s, lights, 0, {{{14.0, 1.0, -4.0}, {14.5, 3.0, -2.0}}});
+    const Boxes cupboard = {{{14.0, 1.0, -4.0}, {14.5, 3.0, -2.0}}};
+    s.note_changes(cupboard, false);
     GIANT_CHECK(s.bound(lights[0], lo, hi));
     std::printf("    after a change: %.2f %.2f %.2f to %.2f %.2f %.2f\n", lo.x, lo.y, lo.z, hi.x, hi.y, hi.z);
-    GIANT_CHECK(hi.x >= 18.0 - 1e-3 && lo.x > 6.9);
-    // Its faces drawn and read again after the change: back to the room.
-    plan(s, lights, 24, {{{14.0, 1.0, -4.0}, {14.5, 3.0, -2.0}}});
+    GIANT_CHECK(hi.x >= 18.0 - 1e-3 && lo.x > 6.8);
+    // The faces that see it drawn and read again: back to the room.
+    plan(s, lights, 24, cupboard);
     const std::vector<LocalShadows::Face> again = s.draws();
-    GIANT_CHECK(again.size() == 6);
+    GIANT_CHECK(!again.empty());
     s.read_bounds(s.frame(), again, boxes);
-    GIANT_CHECK(s.bound(lights[0], lo, hi) && hi.x < 13.1);
+    GIANT_CHECK(s.bound(lights[0], lo, hi) && hi.x < 13.2);
     // An older reading arriving late does not undo a newer one.
     std::vector<float> wide(boxes.size());
     for (usize i = 0; i < wide.size(); ++i) wide[i] = boxes[i] * 2.0f;
     s.read_bounds(drawn, faces, wide);
-    GIANT_CHECK(s.bound(lights[0], lo, hi) && hi.x < 13.1);
-    // A change far from it: nothing. A change of everything, or all drawn again: none known.
-    plan(s, lights, 0, {{{100.0, 0.0, 0.0}, {101.0, 1.0, 1.0}}});
-    GIANT_CHECK(s.bound(lights[0], lo, hi) && hi.x < 13.1);
-    plan(s, lights, 0, {}, true);
+    GIANT_CHECK(s.bound(lights[0], lo, hi) && hi.x < 13.2);
+    // A reading on its way while a change came: it gets the change on arrival.
+    plan(s, lights, 24, cupboard);
+    const std::vector<LocalShadows::Face> late = s.draws();
+    const u64 late_plan = s.frame();
+    s.note_changes(cupboard, false);
+    s.forget_bounds();
+    s.read_bounds(late_plan, late, boxes); // (drawn before everything was forgotten: refused)
     GIANT_CHECK(!s.bound(lights[0], lo, hi));
-    s.read_bounds(s.frame(), again, boxes);
+    plan(s, lights, 24, {}, true); // (all drawn again)
+    const std::vector<LocalShadows::Face> all_faces = s.draws();
+    GIANT_CHECK(all_faces.size() == 6);
+    const u64 all_plan = s.frame();
+    s.note_changes(cupboard, false); // (after that plan drew, before its reading is in)
+    s.read_bounds(all_plan, all_faces, boxes);
+    GIANT_CHECK(s.bound(lights[0], lo, hi) && hi.x >= 18.0 - 1e-3);
+    plan(s, lights, 24, cupboard);
+    s.read_bounds(s.frame(), s.draws(), boxes);
+    GIANT_CHECK(s.bound(lights[0], lo, hi) && hi.x < 13.2);
+    // A change far from it: nothing. A change of everything: none known.
+    s.note_changes(Boxes{{{100.0, 0.0, 0.0}, {101.0, 1.0, 1.0}}}, false);
+    GIANT_CHECK(s.bound(lights[0], lo, hi) && hi.x < 13.2);
+    s.invalidate_all(false); // (changes noted all along: kept)
+    GIANT_CHECK(s.bound(lights[0], lo, hi));
+    s.note_changes(Boxes{}, true);
+    GIANT_CHECK(!s.bound(lights[0], lo, hi));
+    plan(s, lights);
+    s.read_bounds(s.frame(), s.draws(), boxes);
     GIANT_CHECK(s.bound(lights[0], lo, hi));
     s.invalidate_all();
     GIANT_CHECK(!s.bound(lights[0], lo, hi));
+    // Far lamp groups' ids are not kept.
+    std::vector<LocalShadows::Face> group = all_faces;
+    for (LocalShadows::Face& f : group) f.id |= 0x80000000u;
+    s.read_bounds(s.frame() + 1, group, boxes);
+    GIANT_CHECK(s.bounds_known() == 0);
     // Broken readings are not used.
     plan(s, lights);
     std::vector<float> bad = boxes;

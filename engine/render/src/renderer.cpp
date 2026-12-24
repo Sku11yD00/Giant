@@ -6523,13 +6523,26 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         m_mirror_set = m_mirror->water ? 1u : 0u;
         m_mirror_sea = m_mirror->reflector >= frame.reflectors.size();
     }
+    // Lamps' lit boxes (every frame, lamps or not): what changed since grows them (casters
+    // changed: the sun pages' boxes, posed skinned meshes', plants to parts or back), then the
+    // readings in. Off with light occlusion (the way to see a lamp's whole sphere); with sun
+    // shadows off nothing tracks changes: none kept.
+    if (m_shadows_on) {
+        for (const auto& [key, box] : m_shadows->changed_boxes()) m_local_changed.push_back(box);
+        m_local_changed.insert(m_local_changed.end(), m_assembly_dirty.begin(), m_assembly_dirty.end());
+    }
+    const bool boxes_on = settings.light_occlusion && settings.local_shadows && m_shadows_on;
+    if (boxes_on) {
+        m_local_shadows->note_changes(m_local_changed, m_shadows->changed_all());
+        read_lamp_faces();
+    } else {
+        m_local_shadows->forget_bounds(); // (and readings drawn meanwhile refused)
+    }
     // Local lights near enough, binned into the view's clusters (lit views).
     if (!frame.lights.empty() && settings.local_lights && lit_view) {
         const bool hide = settings.light_occlusion && settings.occlusion_culling && settings.gpu_culling &&
                           settings.debug_view == DebugView::lit;
-        read_lamp_faces();
-        // (Lamps' lit boxes: off with light occlusion, the way to see a lamp's whole sphere.)
-        const LocalShadows* lit_boxes = settings.light_occlusion && settings.local_shadows ? m_local_shadows.get() : nullptr;
+        const LocalShadows* lit_boxes = boxes_on ? m_local_shadows.get() : nullptr;
         bin_lights(frame.lights, frame.view, aspect, frustum, *m_light_bins, hide ? light_depth() : nullptr, lit_boxes);
         if (m_mirror->on) {
             // And into the mirrored view's: those reaching what the reflector can show (not
@@ -6586,7 +6599,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         for (usize i = 0; i < m_light_bins->sources.size(); ++i) any = any || lamp_of(i).shadow_id != 0;
         if (any && ensure_local_atlas()) {
             if (!m_local_were_on) {
-                m_local_shadows->invalidate_all(); // casters may have changed meanwhile
+                // Casters may have changed meanwhile (the lit boxes heard of it: note_changes).
+                m_local_shadows->invalidate_all(false);
                 m_local_were_on = true;
             }
             std::vector<ShadowCandidate> candidates;
@@ -6609,9 +6623,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                 std::stable_sort(candidates.begin(), candidates.end(),
                                  [&](const ShadowCandidate& x, const ShadowCandidate& y) { return away(x) < away(y); });
             }
-            // Casters changed: the sun pages' boxes and posed skinned meshes'.
-            for (const auto& [key, box] : m_shadows->changed_boxes()) m_local_changed.push_back(box);
-            m_local_changed.insert(m_local_changed.end(), m_assembly_dirty.begin(), m_assembly_dirty.end()); // (plants to parts or back)
+            // (Casters changed: the sun pages' boxes and posed skinned meshes', gathered before
+            // binning: m_local_changed.)
             // (A pixel's angle: small tiles for lamps whose texels are no larger.)
             const float view_fov = degrees_to_radians(std::clamp(frame.view.vertical_fov_degrees, 1.0f, 170.0f));
             m_local_shadows->pixel_angle = 2.0f * std::tan(view_fov * 0.5f) / static_cast<float>(m_frame_height);

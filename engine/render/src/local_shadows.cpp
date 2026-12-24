@@ -262,15 +262,25 @@ void LocalShadows::undo_draws(usize from) {
     m_draws.resize(std::min(from, m_draws.size()));
 }
 
-void LocalShadows::invalidate_all() {
+void LocalShadows::invalidate_all(bool bounds) {
     for (auto& [id, e] : m_entries) e.dirty = (1u << e.count) - 1u;
-    m_bounds.clear(); // (casters may have changed unseen)
+    if (bounds) forget_bounds();
+}
+
+void LocalShadows::forget_bounds() {
+    m_bounds.clear();
+    m_change_log.clear();
+    m_bounds_cleared_at = m_frame; // (readings of plans up to this one may hold what changed unseen)
 }
 
 namespace {
 
 constexpr u64 k_bound_forget_frames = 3600; // a lit box unasked this long is dropped
 constexpr usize k_most_grown = 16;          // changes kept apart per lamp (more: the oldest two as one)
+constexpr usize k_logged_plans = 8;         // changes kept by plan, for readings arriving late
+constexpr usize k_logged_boxes = 64;        // a plan's changes kept apart (more: the rest as one)
+
+bool shadow_id_merged(u32 id) { return (id & 0x80000000u) != 0u; } // (lights.cpp: far lamp groups' ids)
 
 // What a caster box may have shadowed of a lamp at `p` reaching `range`: the space behind it
 // from the lamp out to its reach (the box's corners and their rays cut where they are `range`
@@ -298,54 +308,92 @@ void shadowed_by(const DVec3& p, double range, const DVec3& lo, const DVec3& hi,
     out_hi = {std::min(b.x, out_hi.x), std::min(b.y, out_hi.y), std::min(b.z, out_hi.z)};
 }
 
+DVec3 dmin(const DVec3& a, const DVec3& b) { return {std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z)}; }
+DVec3 dmax(const DVec3& a, const DVec3& b) { return {std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)}; }
+
 } // namespace
 
-void LocalShadows::grow_bounds(std::span<const std::pair<DVec3, DVec3>> changed, bool all) {
+// A changed caster box (sway margin in) grows the lamp's lit box by what it may have shadowed,
+// marked with the faces that see it: gone once those are all read drawn at `stamp` or later.
+void LocalShadows::grow_bound(Bound& b, u64 stamp, const DVec3& clo, const DVec3& chi) const {
+    const DVec3 grow{k_sway_margin, k_sway_margin, k_sway_margin};
+    const DVec3 lo = clo - grow;
+    const DVec3 hi = chi + grow;
+    const bool finite = std::isfinite(lo.x + lo.y + lo.z + hi.x + hi.y + hi.z);
+    if (finite && !sphere_touches_box(b.position, b.range, lo, hi)) return;
+    u32 mask = 0;
+    for (u32 face = 0; face < b.count; ++face) {
+        // (As plan marks faces to draw again: those it marks are among these, whatever their size.)
+        if (!finite || face_sees_box(b.kind, b.direction, b.outer, face, b.position, lo, hi, k_local_shadow_size)) {
+            mask |= 1u << face;
+        }
+    }
+    if (mask == 0u) return; // (no face sees it: it shadows nothing the lamp lights)
+    Grown g{stamp, mask, {}, {}};
+    if (finite) {
+        shadowed_by(b.position, b.range, lo, hi, g.lo, g.hi);
+    } else {
+        g.lo = b.position - DVec3{b.range, b.range, b.range};
+        g.hi = b.position + DVec3{b.range, b.range, b.range};
+    }
+    b.grown.push_back(g);
+    if (b.grown.size() > k_most_grown) {
+        Grown& x = b.grown[0];
+        const Grown& y = b.grown[1];
+        x.stamp = std::max(x.stamp, y.stamp);
+        x.mask |= y.mask;
+        x.lo = dmin(x.lo, y.lo);
+        x.hi = dmax(x.hi, y.hi);
+        b.grown.erase(b.grown.begin() + 1);
+    }
+    b.fresh = false;
+}
+
+void LocalShadows::note_changes(std::span<const std::pair<DVec3, DVec3>> changed, bool all) {
     if (all) {
-        m_bounds.clear();
+        forget_bounds();
         return;
     }
-    for (auto it = m_bounds.begin(); it != m_bounds.end();) {
-        if (it->second.used + k_bound_forget_frames < m_frame) {
-            it = m_bounds.erase(it);
-        } else {
-            ++it;
+    // (This frame's plan, if any, is the next: what it draws holds these.)
+    const u64 stamp = m_frame + 1;
+    if ((++m_notes & 63u) == 0u) {
+        for (auto it = m_bounds.begin(); it != m_bounds.end();) {
+            it = it->second.used + k_bound_forget_frames < m_frame ? m_bounds.erase(it) : std::next(it);
         }
     }
     if (changed.empty()) return;
+    // Kept by plan for readings still on their way (their lamps' boxes get them on arrival).
+    if (m_change_log.empty() || m_change_log.back().first != stamp) {
+        m_change_log.push_back({stamp, {}});
+        if (m_change_log.size() > k_logged_plans) m_change_log.erase(m_change_log.begin());
+    }
+    auto& logged = m_change_log.back().second;
+    DVec3 all_lo{1e300, 1e300, 1e300};
+    DVec3 all_hi{-1e300, -1e300, -1e300};
+    for (const auto& [lo, hi] : changed) {
+        all_lo = dmin(all_lo, lo);
+        all_hi = dmax(all_hi, hi);
+        if (logged.size() < k_logged_boxes) {
+            logged.push_back({lo, hi});
+        } else {
+            logged.back() = {dmin(logged.back().first, lo), dmax(logged.back().second, hi)};
+        }
+    }
+    if (m_bounds.empty()) return;
+    const bool finite = std::isfinite(all_lo.x + all_lo.y + all_lo.z + all_hi.x + all_hi.y + all_hi.z);
     const DVec3 grow{k_sway_margin, k_sway_margin, k_sway_margin};
     for (auto& [id, b] : m_bounds) {
-        for (const auto& [clo, chi] : changed) {
-            const DVec3 lo = clo - grow;
-            const DVec3 hi = chi + grow;
-            const bool finite = std::isfinite(lo.x + lo.y + lo.z + hi.x + hi.y + hi.z);
-            if (finite && !sphere_touches_box(b.position, b.range, lo, hi)) continue;
-            DVec3 slo, shi;
-            if (finite) {
-                shadowed_by(b.position, b.range, lo, hi, slo, shi);
-            } else {
-                slo = b.position - DVec3{b.range, b.range, b.range};
-                shi = b.position + DVec3{b.range, b.range, b.range};
-            }
-            b.grown.push_back({m_frame, {slo, shi}});
-            if (b.grown.size() > k_most_grown) {
-                auto& x = b.grown[0];
-                const auto& y = b.grown[1];
-                x.first = std::max(x.first, y.first);
-                x.second.first = {std::min(x.second.first.x, y.second.first.x), std::min(x.second.first.y, y.second.first.y),
-                                  std::min(x.second.first.z, y.second.first.z)};
-                x.second.second = {std::max(x.second.second.x, y.second.second.x), std::max(x.second.second.y, y.second.second.y),
-                                   std::max(x.second.second.z, y.second.second.z)};
-                b.grown.erase(b.grown.begin() + 1);
-            }
-        }
+        // (Most lamps are nowhere near any of them.)
+        if (finite && !sphere_touches_box(b.position, b.range, all_lo - grow, all_hi + grow)) continue;
+        for (const auto& [lo, hi] : changed) grow_bound(b, stamp, lo, hi);
     }
 }
 
 void LocalShadows::read_bounds(u64 frame, std::span<const Face> faces, std::span<const float> boxes) {
     for (usize i = 0; i < faces.size() && (i + 1) * 6 <= boxes.size(); ++i) {
         const Face& f = faces[i];
-        if (f.face >= 6 || f.count == 0 || f.count > 6 || f.id == 0) continue;
+        if (f.face >= 6 || f.count == 0 || f.count > 6 || f.id == 0 || shadow_id_merged(f.id)) continue;
+        if (frame <= m_bounds_cleared_at) continue; // (drawn before what changed unseen)
         const float* v = &boxes[i * 6];
         bool finite = true;
         for (u32 k = 0; k < 6; ++k) finite = finite && std::isfinite(v[k]);
@@ -361,28 +409,38 @@ void LocalShadows::read_bounds(u64 frame, std::span<const Face> faces, std::span
             b.range = f.range;
             b.count = f.count;
             b.used = m_frame;
+            // What changed since these were drawn (it reached no box of this lamp's then).
+            for (const auto& [stamp, logged] : m_change_log) {
+                if (stamp <= frame) continue;
+                for (const auto& [lo, hi] : logged) grow_bound(b, stamp, lo, hi);
+            }
         }
         if (frame < b.drawn[f.face] && (b.have & (1u << f.face)) != 0u) continue; // (an older reading)
+        b.fresh = false;
         if (!finite) {
             b.have &= ~(1u << f.face);
             continue;
         }
-        // Each way, a texel and a half more at the farthest it reaches (lights.slang moves the
-        // point that far off its surface before it looks), and a little for rounding.
-        const float most = std::max({std::fabs(v[0]), std::fabs(v[1]), std::fabs(v[2]), std::fabs(v[3]), std::fabs(v[4]),
-                                     std::fabs(v[5])});
-        const float margin = 1.6f * 2.0f * f.tan_half * most / static_cast<float>(std::max(f.size, 1u)) + 0.05f;
-        b.lo[f.face] = Vec3{v[0], v[1], v[2]} - Vec3{margin, margin, margin};
-        b.hi[f.face] = Vec3{v[3], v[4], v[5]} + Vec3{margin, margin, margin};
+        // Each way, a texel and a half more (lights.slang moves the point that far off its
+        // surface before it looks; a small tile's texel, the larger: old tiles of another size
+        // may stand in) at the farthest along the face's axis it reaches, and a little for rounding.
+        const Vec3 lo{v[0], v[1], v[2]};
+        const Vec3 hi{v[3], v[4], v[5]};
+        const float along = std::max(lo.x * f.forward.x, hi.x * f.forward.x) + std::max(lo.y * f.forward.y, hi.y * f.forward.y) +
+                            std::max(lo.z * f.forward.z, hi.z * f.forward.z);
+        const float margin =
+            1.6f * 2.0f * f.tan_half * std::max(along, 0.0f) / static_cast<float>(k_local_shadow_small) + 0.05f;
+        b.lo[f.face] = lo - Vec3{margin, margin, margin};
+        b.hi[f.face] = hi + Vec3{margin, margin, margin};
         b.drawn[f.face] = frame;
         b.have |= 1u << f.face;
-        // Changes before every face was drawn again are in what they hold.
-        const u32 every = (1u << b.count) - 1u;
-        if ((b.have & every) == every) {
-            u64 oldest = b.drawn[0];
-            for (u32 k = 1; k < b.count; ++k) oldest = std::min(oldest, b.drawn[k]);
-            std::erase_if(b.grown, [oldest](const auto& g) { return g.first <= oldest; });
-        }
+        // A change is in what every face that sees it holds once they are all drawn after it.
+        std::erase_if(b.grown, [&b](const Grown& g) {
+            for (u32 k = 0; k < b.count; ++k) {
+                if ((g.mask & (1u << k)) != 0u && ((b.have & (1u << k)) == 0u || b.drawn[k] < g.stamp)) return false;
+            }
+            return true;
+        });
     }
 }
 
@@ -395,30 +453,36 @@ bool LocalShadows::bound(const LocalLight& l, DVec3& lo, DVec3& hi) const {
     const u32 every = (1u << b.count) - 1u;
     if (b.count == 0 || (b.have & every) != every) return false;
     // Only for the light as its faces were drawn (moved, turned or changed: drawn again first).
+    if (!(b.position == l.position) || b.kind != l.kind) return false;
     const float range = light_reach(l);
     const Vec3 direction = l.kind == LightKind::spot ? unit_or(l.direction, {0.0f, -1.0f, 0.0f}) : Vec3{};
     const float outer = l.kind == LightKind::spot ? l.outer_angle : 0.0f;
-    if (!(b.position == l.position) || b.kind != l.kind || !(b.direction == direction) || b.outer != outer ||
-        b.range != range || b.near != clamped_near(l, range) || b.count != (l.kind == LightKind::spot ? 1u : 6u)) {
+    if (!(b.direction == direction) || b.outer != outer || b.range != range || b.near != clamped_near(l, range) ||
+        b.count != (l.kind == LightKind::spot ? 1u : 6u)) {
         return false;
     }
-    // The faces' boxes, and round the lamp out to its shadow's near distance (nearer than
-    // that a face sees nothing: lit).
-    Vec3 a{-b.near, -b.near, -b.near};
-    Vec3 c{b.near, b.near, b.near};
-    for (u32 k = 0; k < b.count; ++k) {
-        a = {std::min(a.x, b.lo[k].x), std::min(a.y, b.lo[k].y), std::min(a.z, b.lo[k].z)};
-        c = {std::max(c.x, b.hi[k].x), std::max(c.y, b.hi[k].y), std::max(c.z, b.hi[k].z)};
+    if (!b.fresh) {
+        // The faces' boxes, and round the lamp out to its shadow's near distance (nearer than
+        // that a face sees nothing: lit); what changed since; within its reach.
+        Vec3 a{-b.near, -b.near, -b.near};
+        Vec3 c{b.near, b.near, b.near};
+        for (u32 k = 0; k < b.count; ++k) {
+            a = {std::min(a.x, b.lo[k].x), std::min(a.y, b.lo[k].y), std::min(a.z, b.lo[k].z)};
+            c = {std::max(c.x, b.hi[k].x), std::max(c.y, b.hi[k].y), std::max(c.z, b.hi[k].z)};
+        }
+        DVec3 wlo = b.position + DVec3{a.x, a.y, a.z};
+        DVec3 whi = b.position + DVec3{c.x, c.y, c.z};
+        for (const Grown& g : b.grown) {
+            wlo = dmin(wlo, g.lo);
+            whi = dmax(whi, g.hi);
+        }
+        const double r = b.range;
+        b.world_lo = dmax(wlo, b.position - DVec3{r, r, r});
+        b.world_hi = dmin(whi, b.position + DVec3{r, r, r});
+        b.fresh = true;
     }
-    lo = b.position + DVec3{a.x, a.y, a.z};
-    hi = b.position + DVec3{c.x, c.y, c.z};
-    for (const auto& [frame, box] : b.grown) {
-        lo = {std::min(lo.x, box.first.x), std::min(lo.y, box.first.y), std::min(lo.z, box.first.z)};
-        hi = {std::max(hi.x, box.second.x), std::max(hi.y, box.second.y), std::max(hi.z, box.second.z)};
-    }
-    const double r = range;
-    lo = {std::max(lo.x, b.position.x - r), std::max(lo.y, b.position.y - r), std::max(lo.z, b.position.z - r)};
-    hi = {std::min(hi.x, b.position.x + r), std::min(hi.y, b.position.y + r), std::min(hi.z, b.position.z + r)};
+    lo = b.world_lo;
+    hi = b.world_hi;
     return lo.x <= hi.x && lo.y <= hi.y && lo.z <= hi.z;
 }
 
@@ -449,7 +513,6 @@ void LocalShadows::plan(std::span<const ShadowCandidate> candidates, const DVec3
             ++it;
         }
     }
-    grow_bounds(changed, all);
     // Casters near a light came, went or moved: drawn again (the old depths
     // stand in meanwhile), whether it is wanted this frame or not.
     for (auto& [id, e] : m_entries) {

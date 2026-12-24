@@ -215,6 +215,10 @@ GIANT_TEST("light occlusion: a lamp whose sphere reaches through the wall is hid
     GIANT_CHECK(bins.lights.size() == 1 && bins.hidden == 0);
     std::printf("    clusters: box %zu, sphere %zu\n", bins.entries.size(), by_sphere.entries.size());
     GIANT_CHECK(!bins.entries.empty() && bins.entries.size() < by_sphere.entries.size());
+    // Shading is told the box (from the light): it lights nothing outside.
+    GIANT_CHECK(bins.lights[0].boxed == 1u && by_sphere.lights[0].boxed == 0u);
+    GIANT_CHECK(bins.lights[0].box_lo[2] < -5.0f && bins.lights[0].box_lo[2] > -5.5f);
+    GIANT_CHECK(bins.lights[0].box_hi[0] > 2.0f && bins.lights[0].box_hi[0] < 2.5f);
     // Without lit boxes (light occlusion off): its sphere.
     bin_lights(lights, view, k_aspect, frustum, bins, &s, nullptr);
     GIANT_CHECK(bins.entries.size() == by_sphere.entries.size());

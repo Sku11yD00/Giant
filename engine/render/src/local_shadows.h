@@ -87,7 +87,8 @@ public:
     void plan(std::span<const ShadowCandidate> candidates, const DVec3& camera,
               std::span<const std::pair<DVec3, DVec3>> changed, bool all, u32 budget,
               std::span<const u32> hidden = {});
-    void invalidate_all();
+    // `bounds`: the lit boxes too (false: changes were noted all along, note_changes).
+    void invalidate_all(bool bounds = true);
     // (draws() keeps each light's faces together, in face order.)
     // This frame's faces from `from` on could not be drawn: drawn again
     // later, their lights unshadowed there until then.
@@ -113,10 +114,14 @@ public:
     // plan number `frame`, as draws() gave them), 6 floats read back from the GPU
     // (lamp_bounds.slang: low x y z, high x y z, metres from the lamp): each the box the face
     // lets light into. A lamp has a lit box once every face of it is read back, drawn from
-    // where it is now; casters changed near it since grow it by all they may have shadowed
-    // (until its faces are drawn and read again), and invalidate_all or `all` changed drop
-    // them all.
+    // where it is now. Casters changed near it (note_changes, every frame they are known,
+    // before binning) grow it by all they may have shadowed until every face that sees them is
+    // drawn and read again; readings arriving late get the changes since they were drawn.
+    // Far lamp groups' (merged) ids are not kept.
     void read_bounds(u64 frame, std::span<const Face> faces, std::span<const float> boxes);
+    void note_changes(std::span<const std::pair<DVec3, DVec3>> changed, bool all);
+    // Every lit box dropped, and readings of plans so far refused (changes went unseen).
+    void forget_bounds();
     // The box (world) `light` (with its shadow id) can light, kept within its reach; false:
     // none known (its sphere stands).
     bool bound(const LocalLight& light, DVec3& lo, DVec3& hi) const;
@@ -180,7 +185,14 @@ private:
     void release(u32 id);
 
     // A lamp's lit box as its faces were read back (lamp space, margins in), and what changed
-    // near it since (world boxes, by plan number).
+    // near it since (world boxes; the plan they are in what is drawn from, and the faces that
+    // see them).
+    struct Grown {
+        u64 stamp = 0;
+        u32 mask = 0;
+        DVec3 lo{};
+        DVec3 hi{};
+    };
     struct Bound {
         DVec3 position{};
         LightKind kind = LightKind::point;
@@ -193,11 +205,17 @@ private:
         u64 drawn[6]{};    // the plan each was drawn in
         Vec3 lo[6]{};
         Vec3 hi[6]{};
-        std::vector<std::pair<u64, std::pair<DVec3, DVec3>>> grown;
+        std::vector<Grown> grown;
         mutable u64 used = 0;
+        mutable bool fresh = false; // world_lo/hi are up to date
+        mutable DVec3 world_lo{};
+        mutable DVec3 world_hi{};
     };
-    void grow_bounds(std::span<const std::pair<DVec3, DVec3>> changed, bool all);
+    void grow_bound(Bound& b, u64 stamp, const DVec3& lo, const DVec3& hi) const;
     std::unordered_map<u32, Bound> m_bounds;
+    std::vector<std::pair<u64, std::vector<std::pair<DVec3, DVec3>>>> m_change_log; // by plan stamp
+    u64 m_bounds_cleared_at = 0;
+    u64 m_notes = 0;
 
     u32 m_tiles;
     std::vector<u32> m_owner; // per quarter tile: the id using it, or k_free

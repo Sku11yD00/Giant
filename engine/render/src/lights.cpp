@@ -261,6 +261,11 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
     // A lamp near enough to stand alone: by its lit box where it has one, else its sphere.
     const auto take = [&](u32 i, const LocalLight& l, const Vec3& c, float r) {
         Vec3 lo, hi;
+        // (Its sphere out of view: so is its box. Tested first, the box is looked up for few.)
+        if (lit_boxes != nullptr && l.shadow_id != 0 &&
+            (!geometry::sphere_in_frustum(frustum, c, r) || dot(c, forward) - r > k_light_far)) {
+            return;
+        }
         if (lit_box(l, c, r, lo, hi)) {
             if (!seen_box(lo, hi, l.shadow_id)) return;
             const Vec3 e = (hi - lo) * 0.5f;
@@ -458,6 +463,20 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
         b.z1 = std::min(light_slice(d1), k_light_slices - 1);
         boxes.push_back(b);
         out.lights.push_back(to_gpu(c.merged ? merged[c.index] : lights[c.index], view.position));
+        if (c.boxed) {
+            // Its lit box from the light: shading lights nothing outside it (lights.slang).
+            gpu::Light& g = out.lights.back();
+            g.boxed = 1u;
+            const Vec3 from{g.position[0], g.position[1], g.position[2]};
+            const Vec3 lo = c.center - c.half - from;
+            const Vec3 hi = c.center + c.half - from;
+            g.box_lo[0] = lo.x;
+            g.box_lo[1] = lo.y;
+            g.box_lo[2] = lo.z;
+            g.box_hi[0] = hi.x;
+            g.box_hi[1] = hi.y;
+            g.box_hi[2] = hi.z;
+        }
         out.sources.push_back(c.merged ? k_merged_light : c.index);
         out.merged_at.push_back(c.merged ? c.index : k_merged_light);
         out.merged += c.merged ? 1u : 0u;

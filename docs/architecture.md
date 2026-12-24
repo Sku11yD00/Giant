@@ -1012,15 +1012,26 @@ an offline cooker can use it without a device.
   more, and round the lamp to its shadow's near distance; within its
   sphere): no point outside it is lit. Binning then places it by that
   box, tests it for view and hides it by it (`light_hidden_box`, the box
-  in the snapshot's view, widened as the sphere is). Casters changed
-  near it (`plan`'s boxes, sway margin in) grow the box by all they may
-  have shadowed (from the lamp through their corners out to its reach;
-  all its reach when it is in or beside them) until every face is drawn
-  and read again after the change; all changed, `invalidate_all`, or the
-  lamp moved, turned or changed: no box until drawn again. Boxes are
-  kept by shadow id after a lamp gives its tiles up (forgotten after
-  3,600 frames unasked), so lamps hidden in their rooms stay hidden.
-  Mirrors bin by them too. Off with `light_occlusion`.
+  in the snapshot's view, widened as the sphere is), and shading is told
+  it (`gpu::Light::boxed`, `light_boxed_in`: resolve, water and the
+  extras light nothing outside it), so a lamp without its shadow this
+  frame (past the 128, no room, a face not drawn yet) no longer leaks
+  through the walls round its room either. Casters changed near it (the
+  sun pages' changed boxes, posed skins, plants to parts: gathered
+  before binning every frame, `note_changes`, sway margin in) grow the
+  box by all they may have shadowed (from the lamp through their
+  corners out to its reach; all its reach when it is in or beside them),
+  marked with the faces that see them, until those are drawn and read
+  again after the change; a reading arriving late gets the changes
+  logged since its plan (8 plans kept). All changed, the casters'
+  cut-outs changed, sun shadows off (nothing tracks changes) or lit
+  boxes off: every box dropped and the readings already on their way
+  refused; the lamp moved, turned or changed: no box until drawn again.
+  Boxes are kept by shadow id after a lamp gives its tiles up (forgotten
+  after 3,600 frames unasked), so lamps hidden in their rooms stay
+  hidden; far lamp groups' are not kept. Mirrors bin by them too. Off
+  with `light_occlusion`. Fog's lamp glow and hair are not clipped (fog
+  takes the lamp's nearest point on the ray, hair its middle).
   In the world (lights part L2b), any entity can carry a `world::Lamp`
   (saved with it, only when set; kept while off) and so can a kit piece,
   lighting every placement. The editor's scene frame turns each into a

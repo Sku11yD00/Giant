@@ -185,9 +185,14 @@ struct Light {
     float half_width;  // rect: metres (0: not a rect)
     float half_height; // rect: metres
     float right[3];    // rect: along its width (unit, square to direction)
-    u32 pad;
+    // Its lit box (lights part L7, LocalShadows::bound), from the light: it lights nothing
+    // outside (boxed 0: none, its range alone).
+    u32 boxed;
+    float box_lo[3];
+    float box_hi[3];
+    float pad[2];
 };
-static_assert(sizeof(Light) == 80);
+static_assert(sizeof(Light) == 112);
 
 // A local light's shadow tiles (src/local_shadows.h): the first tile (a
 // spot has one, a point light six: +x, -x, +y, -y, +z, -z), which are
