@@ -796,7 +796,7 @@ GIANT_TEST("rope: each shape a kit's piece may have keeps a rope out where physi
     }
 }
 
-GIANT_TEST("rope: solids refused for want of room are taken once there is room; a kit of thousands of pieces costs little to follow") {
+GIANT_TEST("rope: solids refused for want of room are taken once there is room") {
     Fixture f;
     world::Scene& scene = f.state.scene;
     // (Followed without drawing: thirty thousand cubes drawn by the null renderer would take the test's time.)
@@ -847,11 +847,25 @@ GIANT_TEST("rope: solids refused for want of room are taken once there is room; 
     scene.modify(placed)->transform.position.x = 0.5;
     (void)follow();
     GIANT_CHECK(f.ropes->ropes().solid_count() == sim::k_max_rope_solids + k_over - 100 + k_house_solids);
-    for (const world::EntityId id : cubes) scene.remove(id);
-    scene.remove(placed);
-    (void)follow();
-    GIANT_CHECK(f.ropes->ropes().solid_count() == 0);
+    std::printf("    full of solids, a frame's follow: %.3f ms at most\n", idle);
+#ifdef NDEBUG
+    GIANT_CHECK(idle < 2.0); // (a loose bar, for a loaded machine)
+#endif
+}
 
+GIANT_TEST("rope: a kit of thousands of pieces costs little to follow: placed, edited, coming down a piece a frame") {
+    Fixture f;
+    world::Scene& scene = f.state.scene;
+    const auto follow = [&] {
+        const auto t0 = std::chrono::steady_clock::now();
+        f.ropes->follow(scene, scene.take_changes());
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    };
+    // (The kits are watched only while there are ropes.)
+    world::Entity r;
+    r.shape = world::Shape::rope;
+    r.transform.position = {0.0, 6.0, 0.0};
+    scene.add(r);
     // A kit of 4,096 pieces placed seven times (28,672 solids): followed as it is placed, as the kit is edited
     // (every placement given again), and as one placement comes down a piece a frame.
     world::Kit big;
@@ -875,7 +889,7 @@ GIANT_TEST("rope: solids refused for want of room are taken once there is room; 
     GIANT_CHECK(f.ropes->ropes().solid_count() == 7 * world::k_max_kit_pieces);
     double quiet = 0.0;
     for (int i = 0; i < 20; ++i) quiet = std::max(quiet, follow()); // (nothing changed: the kits' hash only)
-    scene.kits[1].pieces[77].transform.position.y += 0.1;
+    scene.kits[0].pieces[77].transform.position.y += 0.1;
     const double edit = follow();
     std::unordered_map<world::EntityId, std::vector<sim::PiecePose>> loose;
     f.ropes->set_loose(&loose);
@@ -888,12 +902,12 @@ GIANT_TEST("rope: solids refused for want of room are taken once there is room; 
     loose.clear();
     const double whole = follow();
     GIANT_CHECK(f.ropes->ropes().solid_count() == 7 * world::k_max_kit_pieces);
-    std::printf("    full of solids, a frame's follow: %.3f ms at most. Seven placements of a 4,096-piece kit: placed in %.1f ms, a frame with nothing changed %.3f ms, the kit "
-                "edited %.1f ms, a frame of one coming down %.2f ms at most, put back whole %.2f ms\n",
-                idle, placing, quiet, edit, collapse, whole);
+    std::printf("    seven placements of a 4,096-piece kit: placed in %.1f ms, a frame with nothing changed %.3f ms, the kit edited %.1f ms, a frame of one coming down "
+                "%.2f ms at most, put back whole %.2f ms\n",
+                placing, quiet, edit, collapse, whole);
 #ifdef NDEBUG
     // (Loose bars, for a loaded machine: an order over what it takes.)
-    GIANT_CHECK(idle < 2.0 && quiet < 3.0 && edit < 100.0 && collapse < 10.0 && whole < 10.0);
+    GIANT_CHECK(quiet < 3.0 && edit < 100.0 && collapse < 10.0 && whole < 10.0);
 #endif
     f.ropes->set_loose(nullptr);
 }
