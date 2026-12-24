@@ -1,0 +1,3 @@
+ERROR the editor closed the connection during tools/call
+close [Errno 22] Invalid argument
+done 26

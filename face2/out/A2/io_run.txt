@@ -1,0 +1,3 @@
+indoor_outdoor: NVIDIA GeForce RTX 5090
+indoor_outdoor: SUMMARY
+indoor_outdoor: PROBLEMS 0
