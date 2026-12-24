@@ -368,7 +368,7 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
         m_exit.assign(m_active.size(), -1);
         for (u32 i = 0; i < n; ++i) {
             if (m_inverse_mass[i] == 0.0f) continue;
-            bool met = false, near_one = false;
+            bool met = false, near_one = false, by_mover = false;
             // (How far it has come this step, the pieces' pull on it too.)
             const float came = length(m_points[i] - m_previous[i]);
             for (u32 active = 0; active < static_cast<u32>(m_active.size()); ++active) {
@@ -518,7 +518,7 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
                     m_points[i] = solid.center + rotate(from_box, Vec3{put[0], put[1], put[2]});
                 }
                 met = true;
-                if (moves) mover_met = true;
+                if (moves) mover_met = by_mover = true;
                 if (!grips) continue;
                 // (Its slide over the solid: on one that moves, what it has come more than the solid under it.)
                 const Vec3 slid = m_points[i] - m_previous[i] - carried;
@@ -544,6 +544,18 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
                         m_points[i] = with_it;
                         m_previous[i] = m_safe[i];
                     }
+                } else if (by_mover) {
+                    // (Put by one that moves through one that stands, a crate come down on it over a floor:
+                    // as far that way as is short of the one that stands, and no speed. It lies on the floor
+                    // with the crate on it.)
+                    const Vec3 way = m_points[i] - m_safe[i];
+                    float clear = 0.0f, not_clear = 1.0f;
+                    for (int halve = 0; halve < 6; ++halve) {
+                        const float mid = 0.5f * (clear + not_clear);
+                        (went_through(m_safe[i], m_safe[i] + way * mid) ? not_clear : clear) = mid;
+                    }
+                    m_points[i] = m_safe[i] + way * clear;
+                    m_previous[i] = m_points[i];
                 } else {
                     m_points[i] = m_safe[i];
                     m_previous[i] = m_safe[i];
