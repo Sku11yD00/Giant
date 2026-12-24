@@ -624,3 +624,32 @@ GIANT_TEST("jiggle: her clip slowed or paused mid-swing keeps the swing as far, 
                 static_cast<double>(paused));
     GIANT_CHECK(slowed < same * 1.2f && paused < same * 1.2f && paused < 0.9f);
 }
+
+GIANT_TEST("jiggle: a grown giant's sudden stop swings as far as a person's (her slower pace, the same pull)") {
+    // Walking 1.4 m/s at a person's size (sqrt(size) faster grown, her clips a 1 / sqrt(size) pace),
+    // then stopped dead in one frame: a probe's stop. Grown or not, as far of its reach.
+    const auto stop = [](float size) {
+        JiggleSettings set;
+        world::Transform at;
+        at.scale = {size, size, size};
+        JiggleState st;
+        const Vec3 here{0.0f, 1.0f, 0.12f};
+        Vec3 off{};
+        const float tempo = 1.0f / std::sqrt(size);
+        const double v = 1.4 * std::sqrt(static_cast<double>(size));
+        jiggle_point(set, 0.1f, 1.7f, 1.0f, st, at, here, 0.0, off, {}, tempo);
+        float most = 0.0f;
+        // (Walking long enough for its start's swing to settle: 4 s at a person's pace.)
+        const int walk = static_cast<int>(240.0f * std::sqrt(size)), all = walk + static_cast<int>(600.0f * std::sqrt(size));
+        for (int f = 1; f <= all; ++f) {
+            if (f <= walk) at.position.z += v / 60.0;
+            jiggle_point(set, 0.1f, 1.7f, 1.0f, st, at, here, 1.0 / 60.0, off, {}, tempo);
+            if (f > walk) most = std::max(most, length(st.offset) / (0.1f * size));
+        }
+        return most;
+    };
+    const float person = stop(1.0f), ten = stop(10.0f), hundred = stop(100.0f);
+    std::printf("    stop's swing of its reach: person %.2f, grown 10x %.2f, grown 100x %.2f\n", static_cast<double>(person),
+                static_cast<double>(ten), static_cast<double>(hundred));
+    GIANT_CHECK(person < 0.95f && std::fabs(ten - person) < 0.1f && std::fabs(hundred - person) < 0.1f);
+}
