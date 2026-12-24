@@ -3213,7 +3213,7 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   pass: a sheet coming down at the eye spreads as real drops do (a rain
   streak there lies out from the view's middle as its drop does, straight,
   its length by one rule up and down, at most 0.3 of its cell: shorter at
-  the feet, they stood in a dry circle). By day a
+  the feet, they stood in a dry circle). Where the ground (or a ceiling) cuts the sheets' span short each sheet fades out as it meets it, and the four sheets' fades are scaled to their mean over a pass (`even`), so as much falls at the feet at every moment: cut off whole, it came and went by a third. By day a
   drop against something as bright as its own light (the sky, a shining wet
   road) is drawn dark and up to three times plainer (`drop_look`, once a
   pixel from the colour before any drops: half of what is behind it; a flake
