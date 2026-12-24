@@ -18,7 +18,8 @@ python skyscraper_cull_probe.py exe B I):
   L  light through walls: at night, one room's lamp off and its neighbours on (lamps without shadows,
      with shadows, and as many casting lamps as the tower has): any light in the dark room leaked
   E  weather: in at the street door, through an office to the corridor and out again, walking (1.4 m/s) and
-     running (6 m/s), in noon, morning, evening, overcast, storm, blizzard, fog and night: the eye's
+     running (6 m/s), in every weather preset (clear, fair, cloudy, overcast, rain, storm, thunderheads, snow,
+     blizzard, fog) at noon, and clear morning, evening and night, and a storm at night: the eye's
      exposure, the pictures' light and the frame times (the house's in/out light is the lighting thread's)
   P  popping: at night, a run (0.2 m every two frames) along the corridor, through a doorway and round an
      office, pictured every stop with lamps hidden by the depth and without (and without twice: the noise);
@@ -602,11 +603,11 @@ def main() -> int:
                         (lf.get("exposure", {}).get("scene_stops"), lf.get("lights"), lf.get("lights_hidden"))))
                     return frame_stats(times), trace
 
-                conditions = [("noon", 12.0, {"preset": "clear"}), ("morning", 7.0, {"preset": "clear"}),
-                              ("evening", 18.5, {"preset": "clear"}), ("overcast", 12.0, {"preset": "overcast"}),
-                              ("storm", 14.0, {"preset": "storm", "precipitation": 0.9, "temperature": 14}),
-                              ("blizzard", 12.0, {"preset": "blizzard"}), ("fog", 8.0, {"preset": "fog"}),
-                              ("night", 23.0, {"preset": "clear"})]
+                conditions = [(name, 12.0, {"preset": name}) for name in
+                              ("clear", "fair", "cloudy", "overcast", "rain", "storm", "thunderheads", "snow", "blizzard",
+                               "fog")]
+                conditions += [("morning", 7.0, {"preset": "clear"}), ("evening", 18.5, {"preset": "clear"}),
+                               ("night", 23.0, {"preset": "clear"}), ("storm_night", 23.0, {"preset": "storm"})]
                 for name, hours, weather in conditions:
                     try:
                         tool("set_weather", {**weather, "weather_seconds": 1000})
