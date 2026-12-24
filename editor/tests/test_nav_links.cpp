@@ -9,10 +9,13 @@
 
 #include "giant_test.h"
 
+#include "giant/core/text_files.h"
 #include "giant/world/scene.h"
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -334,4 +337,257 @@ GIANT_TEST("nav links: over a link both ways, walkers from each side pass and al
     }
     std::printf("    six from each side over one link: %zu of 12 arrived, %llu crossings\n", arrived, static_cast<unsigned long long>(f.walkers.crossed()));
     GIANT_CHECK(arrived == 12 && f.walkers.crossed() == 12);
+}
+
+GIANT_TEST("nav links stress: crowds at a ladder, a plank and a gap: never two over a link that takes one at a time, and all arrive") {
+#ifdef NDEBUG
+    const u32 seeds[] = {4242u, 7u, 19u};
+#else
+    const u32 seeds[] = {4242u};
+#endif
+    // (GIANT_NAV_SEED: one other seed instead.)
+    const std::string asked = giant::environment_path("GIANT_NAV_SEED").string();
+    const u32 given = asked.empty() ? 0u : static_cast<u32>(std::strtoul(asked.c_str(), nullptr, 10));
+    usize sent = 0, home = 0, worst_over = 0, most_together = 0, waited = 0;
+    double longest_wait = 0.0, longest_trip = 0.0;
+    u64 crossings = 0;
+    for (const u32 listed : seeds) {
+        if (given != 0 && listed != seeds[0]) break;
+        const u32 first = given != 0 ? given : listed;
+        Fixture f;
+        u32 seed = first;
+        const auto rnd = [&seed](double lo, double hi) {
+            seed = seed * 1664525u + 1013904223u;
+            return lo + (hi - lo) * static_cast<double>(seed >> 8) / 16777216.0;
+        };
+        // Over the wall: a ladder both ways, a plank one way, a gap any number leap at once.
+        GIANT_CHECK(f.run("set_nav_link", {{"name", "ladder"}, {"from", {30.5, 0.0, 22.0}}, {"to", {33.5, 0.0, 22.0}}, {"both_ways", true}, {"kind", "climb"}}).ok);
+        GIANT_CHECK(f.run("set_nav_link", {{"name", "plank"}, {"from", {30.5, 0.0, 32.0}}, {"to", {33.5, 0.0, 32.0}}}).ok);
+        GIANT_CHECK(f.run("set_nav_link", {{"name", "gap"}, {"from", {30.5, 0.0, 42.0}}, {"to", {33.5, 0.0, 42.0}}, {"together", true}}).ok);
+        GIANT_CHECK(f.run("get_nav_links").value["links"][0]["together"] == false && f.run("get_nav_links").value["links"][2]["together"] == true);
+        struct One {
+            world::EntityId id = 0;
+            bool west = true; // where it began
+            double to_x = 0.0;
+        };
+        std::vector<One> crowd;
+        for (int k = 0; k < 40; ++k) crowd.push_back({f.person(16.0 + (k % 8) * 1.3, 16.0 + (k / 8) * 7.0 + rnd(0.0, 1.0)), true, 0.0});
+        for (int k = 0; k < 12; ++k) crowd.push_back({f.person(40.0 + (k % 4) * 1.3, 18.0 + (k / 4) * 2.0), false, 0.0});
+        GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+        GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok);
+        for (usize k = 0; k < crowd.size(); ++k) {
+            One& o = crowd[k];
+            o.to_x = o.west ? rnd(36.0, 48.0) : rnd(16.0, 28.0);
+            GIANT_CHECK(f.run("walk_to", {{"id", o.id}, {"to", {o.to_x, 0.0, rnd(16.0, 48.0)}}}).ok);
+        }
+        sent += crowd.size();
+        usize arrived = 0, gone = 0;
+        double clock = 0.0;
+        bool plank_off = false;
+        for (int step = 0; step < 6000 && arrived + gone < crowd.size(); ++step) {
+            f.nav.update(f.state.scene);
+            const double dt = step % 7 == 0 ? 0.25 : step % 3 == 0 ? 1.0 / 60.0 : rnd(0.02, 0.12);
+            GIANT_CHECK(f.run("step_physics", {{"seconds", dt}}).ok);
+            clock += dt;
+            // Who is over which link now.
+            // (By where each crossing goes, not by the place in the list the engine keeps.)
+            usize over[3] = {0, 0, 0};
+            for (const auto& [id, w] : f.walkers.walkers()) {
+                if (w.crossing) {
+                    const double z = 0.5 * (w.crossing->from.z + w.crossing->to.z);
+                    ++over[z < 27.0 ? 0 : z < 37.0 ? 1 : 2];
+                }
+                longest_wait = std::max(longest_wait, w.turn_wait);
+                if (w.turn_wait > 0.0) ++waited;
+            }
+            worst_over = std::max({worst_over, over[0], over[1]});
+            most_together = std::max(most_together, over[2]);
+            // Trouble on the way: the plank drawn up for a while with a queue at it; one taken out of the world
+            // in mid-air over the ladder (the next in line must not wait for it for ever).
+            if (step == 150) {
+                GIANT_CHECK(f.run("set_nav_link", {{"name", "plank"}, {"enabled", false}}).ok);
+                plank_off = true;
+            }
+            if (plank_off && step == 260) GIANT_CHECK(f.run("set_nav_link", {{"name", "plank"}, {"enabled", true}}).ok);
+            if (step > 60 && gone < 2) {
+                for (const auto& [id, w] : f.walkers.walkers()) {
+                    if (w.crossing && w.crossing->link == 0 && w.crossing->done > 0.3 * w.crossing->seconds) {
+                        const world::EntityId out = id;
+                        GIANT_CHECK(f.run("delete_entities", {{"ids", {out}}}).ok);
+                        for (One& o : crowd) {
+                            if (o.id == out) o.id = 0;
+                        }
+                        ++gone;
+                        break;
+                    }
+                }
+            }
+            arrived = 0;
+            for (const One& o : crowd) {
+                if (o.id == 0) continue;
+                const auto at = f.walkers.walkers().find(o.id);
+                if (at == f.walkers.walkers().end()) continue;
+                const WalkerState::Walker& w = at->second;
+                // (At its end: within what a crowd packed round one spot takes up, not merely over the wall.)
+                arrived += w.phase == WalkerState::Phase::arrived && (o.west ? w.feet.x > 32.25 : w.feet.x < 31.75) && std::hypot(w.feet.x - w.target.x, w.feet.z - w.target.z) < 4.0 ? usize{1} : usize{0};
+            }
+        }
+        for (const One& o : crowd) {
+            if (o.id == 0) continue;
+            const auto at = f.walkers.walkers().find(o.id);
+            if (at == f.walkers.walkers().end()) {
+                std::printf("    seed %u: %s walker is no walker any more\n", first, o.west ? "west" : "east");
+                continue;
+            }
+            const WalkerState::Walker& w = at->second;
+            if (w.phase == WalkerState::Phase::arrived && (o.west ? w.feet.x > 32.25 : w.feet.x < 31.75) && std::hypot(w.feet.x - w.target.x, w.feet.z - w.target.z) < 4.0) continue;
+            std::printf("    seed %u: %s walker %s at (%.1f, %.1f) %s, searches %u, waited %.1f s, links ahead %zu, target (%.1f, %.1f)\n", first, o.west ? "west" : "east",
+                        WalkerState::to_string(w.phase), w.feet.x, w.feet.z, w.reason.c_str(), w.searches, w.turn_wait, w.rest_links.size(), w.target.x, w.target.z);
+        }
+        home += arrived + gone;
+        longest_trip = std::max(longest_trip, clock);
+        crossings += f.walkers.crossed();
+        // Nobody left waiting once all are over, and none still says so.
+        f.nav.update(f.state.scene);
+        GIANT_CHECK(f.run("step_physics", {{"seconds", 0.05}}).ok);
+        GIANT_CHECK(f.walkers.waiting_turns() == 0);
+        for (const auto& [id, w] : f.walkers.walkers()) {
+            GIANT_CHECK(w.turn_wait == 0.0 && w.link_wait == 0.0);
+            GIANT_CHECK(!f.run("get_walker", {{"id", id}}).value["walker"].contains("waiting_turn"));
+        }
+    }
+    std::printf("    %zu walkers: %zu over and arrived (or taken out in mid-air), %llu crossings; most over a one-at-a-time link at once %zu, over the gap %zu; "
+                "%zu waits seen, the longest %.1f s; the slowest crowd took %.0f s\n",
+                sent, home, static_cast<unsigned long long>(crossings), worst_over, most_together, waited, longest_wait, longest_trip);
+    // (A climb takes about 4 s and some two dozen go by the ladder: a wait is at most the line ahead, and the
+    // whole crowd is over in a few minutes. Without turns it takes 41 s; seen with them over 28 seeds: 41 s waited at most, 174 s.)
+    GIANT_CHECK(home == sent && worst_over == 1 && most_together >= 2 && waited > 0 && longest_wait < 90.0 && longest_trip < 300.0);
+}
+
+GIANT_TEST("nav links: a link taken out of the list while walkers queue at another: still one at a time, and all arrive") {
+    Fixture f;
+    GIANT_CHECK(f.run("set_nav_link", {{"name", "first"}, {"from", {30.5, 0.0, 46.0}}, {"to", {33.5, 0.0, 46.0}}, {"cost", 5000.0}}).ok);
+    GIANT_CHECK(f.run("set_nav_link", {{"name", "ladder"}, {"from", {30.5, 0.0, 22.0}}, {"to", {33.5, 0.0, 22.0}}, {"both_ways", true}, {"kind", "climb"}}).ok);
+    std::vector<world::EntityId> ids;
+    for (int k = 0; k < 16; ++k) ids.push_back(f.person(22.0 + (k % 4) * 1.2, 19.0 + (k / 4) * 1.5));
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok);
+    for (int k = 0; k < 16; ++k) GIANT_CHECK(f.run("walk_to", {{"id", ids[static_cast<usize>(k)]}, {"to", {38.0 + (k % 4) * 1.5, 0.0, 18.0 + (k / 4) * 2.0}}}).ok);
+    usize worst = 0, arrived = 0;
+    bool removed = false, put_back = false;
+    for (int step = 0; step < 8000 && arrived < ids.size(); ++step) {
+        f.nav.update(f.state.scene);
+        GIANT_CHECK(f.run("step_physics", {{"seconds", 0.05}}).ok);
+        usize over = 0;
+        for (const auto& [id, w] : f.walkers.walkers()) over += w.crossing && std::fabs(w.crossing->to.z - 22.0) < 0.6 ? usize{1} : usize{0};
+        worst = std::max(worst, over);
+        // The ladder's place in the list changes under one in mid-air with others waiting; and back again.
+        if (!removed && f.walkers.crossed() >= 3 && over == 1 && f.walkers.waiting_turns() > 0) {
+            GIANT_CHECK(f.run("remove_nav_link", {{"name", "first"}}).ok);
+            removed = true;
+        } else if (removed && !put_back && f.walkers.crossed() >= 7 && over == 1 && f.walkers.waiting_turns() > 0) {
+            GIANT_CHECK(f.run("set_nav_link", {{"name", "first"}, {"from", {30.5, 0.0, 46.0}}, {"to", {33.5, 0.0, 46.0}}, {"cost", 5000.0}}).ok);
+            put_back = true;
+        }
+        arrived = 0;
+        for (const world::EntityId id : ids) {
+            const WalkerState::Walker& w = f.walkers.walkers().at(id);
+            arrived += w.phase == WalkerState::Phase::arrived && std::hypot(w.feet.x - w.target.x, w.feet.z - w.target.z) < 2.0 ? usize{1} : usize{0};
+        }
+    }
+    std::printf("    the list changed under a queue: %zu of 16 arrived, most over the ladder at once %zu\n", arrived, worst);
+    GIANT_CHECK(removed && put_back && worst == 1 && arrived == ids.size());
+}
+
+GIANT_TEST("nav links stress: two hundred at one ladder all cross in turn and arrive, in about a climb's time each") {
+#ifdef NDEBUG
+    const int count = 200;
+#else
+    const int count = 30;
+#endif
+    Fixture f;
+    // (Fenced: a crowd this size pressed against the wall spreads along it, and the floor's edge is 20 m off.
+    // Before the fence the test had walkers shoved off the edge and walking on under the world.)
+    for (const double side : {11.9, 52.1}) {
+        f.create({{"shape", "cube"}, {"position", {32.0, 1.0, side}}, {"scale", {40.4, 2.0, 0.2}}});
+        f.create({{"shape", "cube"}, {"position", {side, 1.0, 32.0}}, {"scale", {0.2, 2.0, 40.4}}});
+    }
+    GIANT_CHECK(f.run("set_nav_link", {{"name", "ladder"}, {"from", {30.5, 0.0, 32.0}}, {"to", {33.5, 0.0, 32.0}}, {"both_ways", true}, {"kind", "climb"}}).ok);
+    std::vector<world::EntityId> ids;
+    for (int k = 0; k < count; ++k) ids.push_back(f.person(14.0 + (k % 10) * 1.2, 16.0 + (k / 10) * 1.6));
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok);
+    for (int k = 0; k < count; ++k) {
+        GIANT_CHECK(f.run("walk_to", {{"id", ids[static_cast<usize>(k)]}, {"to", {36.0 + (k % 10) * 1.4, 0.0, 15.0 + (k / 10) * 1.7}}}).ok);
+    }
+    usize worst = 0, arrived = 0, failed = 0;
+    double clock = 0.0, longest = 0.0, climb = 0.0, lowest = 0.0;
+    for (int step = 0; step < 60000 && arrived + failed < ids.size(); ++step) {
+        f.nav.update(f.state.scene);
+        GIANT_CHECK(f.run("step_physics", {{"seconds", 0.05}}).ok);
+        clock += 0.05;
+        usize over = 0;
+        arrived = 0;
+        failed = 0;
+        for (const auto& [id, w] : f.walkers.walkers()) {
+            if (w.crossing) {
+                ++over;
+                climb = std::max(climb, w.crossing->seconds);
+            }
+            longest = std::max(longest, w.turn_wait);
+            lowest = std::min(lowest, w.feet.y);
+            arrived += w.phase == WalkerState::Phase::arrived && w.feet.x > 32.25 ? usize{1} : usize{0};
+            failed += w.phase == WalkerState::Phase::failed ? usize{1} : usize{0};
+        }
+        worst = std::max(worst, over);
+    }
+    std::printf("    %d at one ladder: %zu arrived, %zu gave up, most over at once %zu, a climb takes %.1f s, the longest wait %.0f s, all over in %.0f s (%.1f s each)\n", count,
+                arrived, failed, worst, climb, longest, clock, clock / count);
+    GIANT_CHECK(arrived == ids.size() && failed == 0 && worst == 1 && lowest > -0.2);
+    // (Each in turn: a climb and the step up to the ladder, not many times that.)
+    GIANT_CHECK(climb < 8.0 && clock < 2.0 * climb * count + 60.0);
+}
+
+GIANT_TEST("nav links stress: twenty from each side of one ladder pass in turn; none is stuck where it lands in the line") {
+#ifdef NDEBUG
+    const u32 firsts[] = {4u, 31337u, 11u}; // (4 and 31337: the two that showed one stuck where it landed)
+#else
+    const u32 firsts[] = {4u};
+#endif
+    for (const u32 first : firsts) {
+        Fixture f;
+        u32 seed = first;
+        const auto rnd = [&seed](double lo, double hi) {
+            seed = seed * 1664525u + 1013904223u;
+            return lo + (hi - lo) * static_cast<double>(seed >> 8) / 16777216.0;
+        };
+        GIANT_CHECK(f.run("set_nav_link", {{"name", "ladder"}, {"from", {30.5, 0.0, 32.0}}, {"to", {33.5, 0.0, 32.0}}, {"both_ways", true}, {"kind", "climb"}}).ok);
+        std::vector<world::EntityId> ids;
+        for (int k = 0; k < 20; ++k) ids.push_back(f.person(20.0 + (k % 5) * 1.3, 28.0 + (k / 5) * 1.6 + rnd(0.0, 0.5)));
+        for (int k = 0; k < 20; ++k) ids.push_back(f.person(38.0 + (k % 5) * 1.3, 28.0 + (k / 5) * 1.6 + rnd(0.0, 0.5)));
+        GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+        GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok);
+        for (int k = 0; k < 40; ++k) {
+            GIANT_CHECK(f.run("walk_to", {{"id", ids[static_cast<usize>(k)]}, {"to", {k < 20 ? rnd(36.0, 46.0) : rnd(18.0, 28.0), 0.0, rnd(20.0, 44.0)}}}).ok);
+        }
+        usize worst = 0, arrived = 0, failed = 0;
+        double clock = 0.0;
+        for (int step = 0; step < 20000 && arrived + failed < ids.size(); ++step) {
+            f.nav.update(f.state.scene);
+            GIANT_CHECK(f.run("step_physics", {{"seconds", 0.05}}).ok);
+            clock += 0.05;
+            usize over = 0;
+            arrived = 0;
+            failed = 0;
+            for (usize k = 0; k < ids.size(); ++k) {
+                const WalkerState::Walker& w = f.walkers.walkers().at(ids[k]);
+                over += w.crossing ? usize{1} : usize{0};
+                arrived += w.phase == WalkerState::Phase::arrived && (k < 20 ? w.feet.x > 32.25 : w.feet.x < 31.75) && std::hypot(w.feet.x - w.target.x, w.feet.z - w.target.z) < 2.0 ? usize{1} : usize{0};
+                failed += w.phase == WalkerState::Phase::failed ? usize{1} : usize{0};
+            }
+            worst = std::max(worst, over);
+        }
+        std::printf("    seed %u: twenty from each side: %zu arrived, %zu gave up, most over at once %zu, %.0f s\n", first, arrived, failed, worst, clock);
+        GIANT_CHECK(arrived == ids.size() && failed == 0 && worst == 1 && clock < 600.0);
+    }
 }

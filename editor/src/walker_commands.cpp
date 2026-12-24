@@ -56,6 +56,7 @@ Json walker_json(world::EntityId id, const WalkerState::Walker& w) {
                                {"seconds", w.crossing->seconds},
                                {"done", w.crossing->done}};
     }
+    if (w.turn_wait > 0.0) out["waiting_turn"] = w.turn_wait; // seconds, at a link another is over
     // The links still ahead on its way (each its place in get_nav_links when the way was found).
     Json links = Json::array();
     for (const u32 link : w.rest_links) {
