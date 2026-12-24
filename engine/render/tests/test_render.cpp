@@ -3786,6 +3786,106 @@ GIANT_TEST("render: d3d12 snow and rain fall in the middle of the view looking s
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 snow in a gale looking straight up or down is not in rows: the smeared flakes lie as freely as calm ones") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 128, k_h = 128;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // Night, a lamp at the eye: what falls shines against the dark.
+    std::vector<LocalLight> lights(1);
+    lights[0].position = {0.0, 2.0, 0.0};
+    lights[0].range = 20.0f;
+    lights[0].intensity = 40.0f;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    frame.settings.physical_sky = false;
+    frame.settings.air_light = false;
+    frame.settings.air_dust = 0.0f;
+    frame.view.position = {0.0, 2.0, 0.0};
+    frame.view.vertical_fov_degrees = 40.0f;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, -0.8f, 0.2f});
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sky_light = {0.004f, 0.005f, 0.008f};
+    frame.lighting.ground_light = {0.002f, 0.002f, 0.002f};
+    frame.lighting.exposure = 4.0f;
+    frame.lights = lights;
+    frame.sky.on = true;
+    const auto draw = [&] {
+        for (int i = 0; i < 6; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    // How unevenly what falls is shared out over the picture's lines (its rows, and its columns;
+    // the more uneven of the two), summed over many moments: flakes pinned to the middles of
+    // their cells across the wind pile up on the same lines, free ones fill every line alike.
+    const auto uneven = [&](float pitch, float wind) {
+        frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(pitch));
+        frame.sky.wind = {wind, 0.0f, 0.0f};
+        frame.sky.snow = 0.0f;
+        const std::vector<u8> bare = draw();
+        std::vector<double> rows(k_h, 0.0), columns(k_w, 0.0);
+        if (bare.size() != usize{k_w} * k_h * 4) return -1.0;
+        for (int moment = 0; moment < 16; ++moment) {
+            frame.sky.time = 10.0 + 1.37 * moment;
+            frame.sky.snow = 1.0f;
+            const std::vector<u8> with = draw();
+            GIANT_CHECK(with.size() == bare.size());
+            if (with.size() != bare.size()) return -1.0;
+            for (u32 y = 0; y < k_h; ++y) {
+                for (u32 x = 0; x < k_w; ++x) {
+                    const usize i = (usize{y} * k_w + x) * 4;
+                    const int more = std::max(with[i] + with[i + 1] + with[i + 2] - bare[i] - bare[i + 1] - bare[i + 2], 0);
+                    rows[y] += more;
+                    columns[x] += more;
+                }
+            }
+        }
+        const auto spread = [](const std::vector<double>& lines) {
+            double mean = 0.0;
+            for (const double v : lines) mean += v;
+            mean /= static_cast<double>(lines.size());
+            double var = 0.0;
+            for (const double v : lines) var += (v - mean) * (v - mean);
+            return mean > 0.0 ? std::sqrt(var / static_cast<double>(lines.size())) / mean : -1.0;
+        };
+        return std::max(spread(rows), spread(columns));
+    };
+    for (const float pitch : {90.0f, -90.0f}) {
+        const double calm = uneven(pitch, 0.0f);
+        const double gale = uneven(pitch, 20.0f);
+        std::printf("gale snow looking %s: lines uneven by %.3f calm, %.3f in a gale\n", pitch > 0.0f ? "up" : "down", calm, gale);
+        GIANT_CHECK(calm > 0.0 && gale > 0.0);
+        GIANT_CHECK(gale < calm * 1.6 + 0.05);
+    }
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 rain and snow by day can be told from the sky behind them looking up") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
