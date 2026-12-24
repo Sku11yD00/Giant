@@ -45,7 +45,8 @@ constexpr float k_ground_change = 0.01f;  // metres: the ground under a sleeping
 constexpr float k_no_floor = -1.0e30f;
 constexpr float k_seam = 1.0e-3f;         // metres: deeper than this in a solid after all of them had their say, it is in a seam between two
 constexpr float k_mover_last = 1.25f;     // and none leaves a piece this much too long as a step ends: the line goes through it instead
-constexpr u32 k_mover_rounds = 12;
+constexpr u32 k_mover_rounds = 40;
+constexpr float k_calm_from = 24.0f, k_calm_whole = 32.0f; // points: from where a line's length pass may add less speed, and none
 constexpr float k_mover_stretch = 1.05f;  // a solid that moves neither holds nor carries a point where a piece would be this much too long
 constexpr float k_skin = 1.0e-4f;         // metres: this little inside a solid's face is on it
 
@@ -746,12 +747,18 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
             if (!over) break;
         }
     };
-    // (Its reach makes no point faster: it puts the length right, each point after the last all the way to the
+    // (Of a long line (more points than its passes settle: wholly from k_calm_whole of them, not at all up to
+    // k_calm_from, so a rope under 3.5 m is as it ever was) its reach makes no point faster: it puts the length right, each point after the last all the way to the
     // end, and what that moved a long tail by would else be speed the tail never had. A long rope hung against a
     // ball was thrown about by it for good.)
     // (Where it "was" is moved for that only once the solids have had their word below: they judge a point
     // by the way it came.)
-    const auto calm_reach = [&](float scale) {
+    const auto calm_reach = [&](float scale, float bounded) {
+        if (bounded <= 0.0f) {
+            reach(false, scale);
+            for (u32 i = 0; i < n; ++i) m_shift[i] = Vec3{};
+            return;
+        }
         for (u32 i = 0; i < n; ++i) m_scratch[i] = m_points[i] - m_previous[i];
         reach(false, scale);
         for (u32 i = 0; i < n; ++i) {
@@ -759,13 +766,13 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
             if (m_inverse_mass[i] == 0.0f) continue;
             const Vec3 v = m_points[i] - m_previous[i];
             const float fast = length_squared(v), was_fast = length_squared(m_scratch[i]);
-            if (fast > was_fast && fast > 1e-12f) m_shift[i] = v * (1.0f - std::sqrt(was_fast / fast));
+            if (fast > was_fast && fast > 1e-12f) m_shift[i] = v * (bounded * (1.0f - std::sqrt(was_fast / fast)));
         }
     };
     const auto calmed = [&] {
         for (u32 i = 0; i < n; ++i) m_previous[i] = m_previous[i] + m_shift[i];
     };
-    calm_reach(k_stretch);
+    calm_reach(k_stretch, std::clamp((static_cast<float>(n) - k_calm_from) / (k_calm_whole - k_calm_from), 0.0f, 1.0f));
     // Held at both ends and all but taut, the passes can end with what is left
     // over at the first piece: shared among them all instead (reached along
     // from the origin's end once more, and each point put between the two
@@ -905,11 +912,11 @@ float Ropes::Line::advance(float dt, const Vec3& gravity, const Vec3& wind, cons
             return false;
         };
         for (u32 again = 0; again < k_mover_rounds && stretched(); ++again) {
-            calm_reach(k_stretch);
+            calm_reach(k_stretch, 1.0f);
             (void)on_solids(false);
             calmed();
         }
-        calm_reach(k_mover_last);
+        calm_reach(k_mover_last, 1.0f);
         calmed();
     }
     for (Capsule& c : m_capsules) c.was_a = c.a, c.was_b = c.b; // (a second step this frame: they have not moved again)
