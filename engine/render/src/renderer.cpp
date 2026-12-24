@@ -489,7 +489,7 @@ Renderer::~Renderer() {
           m_raster_vertex_samples8[0], m_raster_vertex_samples8[1], m_raster_vertex_samples8[2],
           m_raster_vertex_samples8[3],
           m_resolve, m_cull_reset, m_cull_prepare, m_cull_instances,
-          m_cull_traverse, m_cull_retest, m_hzb_first, m_hzb_down, m_smaa_edges, m_smaa_weights,
+          m_cull_traverse, m_cull_retest, m_hzb_first, m_hzb_down, m_hzb_drawn, m_smaa_edges, m_smaa_weights,
           m_smaa_blend, m_shrink, m_voxel_view, m_smaa_blend_hdr, m_shrink_hdr, m_voxel_view_hdr, m_post_hdr, m_reflect, m_resolve_direct, m_shadow_mesh, m_shadow_vertex,
           m_shadow_clear_pages, m_shadow_clear_words, m_lamp_bounds_faces, m_light_clear, m_light_voxels, m_sky_view_pass,
           m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_sky_multi_pass, m_sky_aerial_pass,
@@ -562,7 +562,7 @@ Renderer::~Renderer() {
         m_device.destroy(t.next);
     }
     for (const rhi::BufferHandle b : {m_feedback, m_feedback_zero, m_feedback_readback[0], m_feedback_readback[1],
-                                      m_feedback_readback[2], m_dfg, m_water_seen, m_water_seen_readback[0],
+                                      m_feedback_readback[2], m_dfg, m_water_seen, m_mirror_coarse, m_water_seen_readback[0],
                                       m_water_seen_readback[1], m_water_seen_readback[2]}) {
         m_device.destroy(b);
     }
@@ -716,6 +716,7 @@ bool Renderer::init() {
     m_cull_retest = compute(shaders::cull_retest_cs(), "cull: retest hidden clusters");
     m_hzb_first = compute(shaders::hzb_first_cs(), "HZB: from depth");
     m_hzb_down = compute(shaders::hzb_down_cs(), "HZB: down");
+    m_hzb_drawn = compute(shaders::hzb_drawn_cs(), "water's mirror: where anything is drawn");
     m_shadow_clear_pages = compute(shaders::shadow_clear_pages_cs(), "shadows: clear pages");
     m_shadow_clear_words = compute(shaders::shadow_clear_words_cs(), "shadows: clear requests");
     m_lamp_bounds_faces = compute(shaders::lamp_bounds_faces_cs(), "lamp shadows: lit boxes");
@@ -1101,7 +1102,7 @@ bool Renderer::init() {
     m_voxel_view_hdr = m_device.create_pipeline(voxels);
     for (const rhi::PipelineHandle p :
          {m_cull_reset, m_cull_prepare, m_cull_instances, m_cull_traverse, m_cull_retest, m_hzb_first,
-          m_hzb_down, m_raster_vertex[0], m_raster_vertex[1], m_raster_vertex[2], m_raster_vertex[3],
+          m_hzb_down, m_hzb_drawn, m_raster_vertex[0], m_raster_vertex[1], m_raster_vertex[2], m_raster_vertex[3],
           m_shadow_vertex_cut, m_resolve, m_smaa_edges, m_smaa_weights, m_smaa_blend, m_shrink, m_voxel_view,
           m_smaa_blend_hdr, m_shrink_hdr, m_voxel_view_hdr, m_post_hdr,
           m_reflect, m_resolve_direct, m_shadow_vertex, m_shadow_clear_pages, m_shadow_clear_words, m_lamp_bounds_faces, m_light_clear,
@@ -1172,13 +1173,17 @@ bool Renderer::init() {
         seen.usage = rhi::BufferUsage::shader_read | rhi::BufferUsage::shader_write;
         seen.name = "water seen";
         m_water_seen = m_device.create_buffer(seen);
+        seen.size = usize{gpu::k_mirror_coarse} * gpu::k_mirror_coarse * 4;
+        seen.name = "water's mirror, where drawn";
+        m_mirror_coarse = m_device.create_buffer(seen);
+        seen.size = 8;
         seen.usage = rhi::BufferUsage::none;
         seen.memory = rhi::Memory::readback;
         seen.name = "water seen (read back)";
         for (rhi::BufferHandle& b : m_water_seen_readback) {
             b = m_device.create_buffer(seen);
         }
-        if (!m_water_seen.valid() || !m_water_seen_readback[0].valid() || !m_water_seen_readback[1].valid() ||
+        if (!m_water_seen.valid() || !m_mirror_coarse.valid() || !m_water_seen_readback[0].valid() || !m_water_seen_readback[1].valid() ||
             !m_water_seen_readback[2].valid()) {
             log_error("render", "could not create the water pass's counts");
             return false;
@@ -7376,6 +7381,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     extras.hair_card_looks = data.hair_card_look_count != 0 ? data.hair_card_looks.descriptor : data.frame.descriptor;
     extras.hair_card_looks_offset = data.hair_card_look_count != 0 ? data.hair_card_looks.offset : 0u;
     extras.hair_card_look_count = data.hair_card_look_count;
+    extras.planar_coarse = data.frame.descriptor;
     extras.hair_grooms = data.hair_tiles ? data.hair.descriptor : data.frame.descriptor;
     extras.hair_grooms_offset = data.hair_tiles ? data.hair.offset : 0u;
     extras.hair_casters =
@@ -7388,7 +7394,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     extras.planar_depth = data.frame.descriptor;
     // (What the water pass sees of the water, for the choice of a reflector: water_seen.)
     extras.water_seen = m_water_seen.valid() ? m_device.write_descriptor(m_water_seen) : data.frame.descriptor;
-    extras.water_seen_on = (m_water_seen.valid() && frame.settings.water ? 1u : 0u) | ((frame.settings.water_parts_off & k_water_parts) << 8); // (bit 0: counted; from bit 8: the parts left out)
+    extras.water_seen_on = (m_water_seen.valid() && frame.settings.water ? 1u : 0u) | ((frame.settings.water_parts_off & k_water_parts) << 8); // (bit 0: counted; bit 1: planar_coarse is there, set below; from bit 8: the parts left out)
     // The shore map: a new one written into the texture not in use (three frames after the last at
     // the soonest: the frames still on the GPU read the other), then that one in use.
     extras.shore = data.frame.descriptor;
@@ -7445,6 +7451,28 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         extras.planar = m_device.read_descriptor(m_mirror_targets[m_mirror_set].radiance);
         extras.planar_on = mirror.water ? 2u : 1u;
         extras.planar_depth = m_device.read_descriptor(m_mirror_targets[m_mirror_set].depth);
+        if (mirror.water && m_mirror_box[2] > 0 && m_mirror_box[3] > 0) {
+            // Where it drew anything, coarsely: the water's voxel cone starts past its reach where it
+            // drew nothing round the cone's way (water.slang).
+            const MirrorTargets& drawn = m_mirror_targets[m_mirror_set];
+            cmd.barrier(drawn.depth, rhi::ResourceState::shader_read);
+            cmd.barrier(m_mirror_coarse, rhi::ResourceState::shader_write);
+            gpu::HzbPush coarse{};
+            coarse.depth = extras.planar_depth;
+            coarse.hzb = m_device.write_descriptor(m_mirror_coarse);
+            coarse.width = drawn.width;
+            coarse.height = drawn.height;
+            coarse.hzb_width = gpu::k_mirror_coarse;
+            coarse.hzb_height = gpu::k_mirror_coarse;
+            coarse.mip = std::min(m_mirror_box[0], 0xffffu) | (std::min(m_mirror_box[1], 0xffffu) << 16);
+            coarse.samples = std::min(m_mirror_box[0] + m_mirror_box[2], 0xffffu) | (std::min(m_mirror_box[1] + m_mirror_box[3], 0xffffu) << 16);
+            cmd.set_pipeline(m_hzb_drawn);
+            cmd.push(coarse);
+            cmd.dispatch(groups_of(gpu::k_mirror_coarse, 8), groups_of(gpu::k_mirror_coarse, 8));
+            cmd.barrier(m_mirror_coarse, rhi::ResourceState::shader_read);
+            extras.planar_coarse = m_device.read_descriptor(m_mirror_coarse);
+            extras.water_seen_on |= 2u; // (bit 1: the map is there)
+        }
         // (A sea rides its swell about the plane; a lake lies in it, and a river beside it must not take its image.)
         extras.planar_reach = m_mirror_sea ? 1.0f : 0.1f;
         extras.planar_far = mirror_reach(frame.settings, mirror.water);

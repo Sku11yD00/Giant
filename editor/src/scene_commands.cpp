@@ -2811,7 +2811,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "water_parts_off: for measuring what the water's shading costs, the parts of it left out, bits added: 1 what "
          "stands in the water, 2 the made-up waves, 4 the chop's slopes, 8 shadows on it, 16 caustics, 32 the water's "
          "own colour, 64 lumps of froth, 128 the chop's whitecaps, 256 the sky in the mirror, 512 lamps, 1024 the air "
-         "in front of it (default 0; the picture is wrong with any set). "
+         "in front of it, 2048 the voxel reflection started past what the mirrored view saw empty (default 0; the picture is wrong with any set). "
          "debug_view lighting shows the lit view in plain white (the light alone); shadow_search and "
          "shadow_filter show how the sun's soft shadow edge was found and filtered (see docs). "
          "View state: not undoable.",
