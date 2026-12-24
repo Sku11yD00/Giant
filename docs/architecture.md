@@ -6499,10 +6499,37 @@ each minding 48, about 2.5 ms a frame on one core against 0.5 ms with
 no boxes (release build). The roof stress test (`GIANT_ROPE_ROOFS`,
 `GIANT_ROPE_SEED`) strings lines every which way over pitched roofs:
 400 by default in a release build, up to 1,600 a set.
+Characters keep it out too (`RopeCapsule`, `RopeBody`, `Ropes::set_bodies`,
+given every frame: the editor gives each character's hit capsules as posed
+this frame, of those within the ropes' reach of the camera, and the
+player's own capsule as he walks; `get_ropes` tells `bodies` and
+`pressed`). Each piece of a line (not only its points) is kept out of
+each capsule near it, the push shared by its two ends; a body known by
+its `id` is followed from where its capsules were a frame ago and
+brought up in three stages through a step's passes, so a limb that moves
+further in a step than it is thick carries the rope before it and does
+not step past it (one that moved more than 1.5 m is taken as set down
+anew). As a step ends the slack a line has is drawn to the limb from
+both sides, its length given back from its held ends with each point put
+round the limb, and the limbs once more, four times at most; then its
+length has the last word (a piece may stay a tenth long round a body):
+a line pulled straight from a held end by a body that walks on goes
+through it, since nothing stops the body. A piece lying on the ground
+with a limb set down on top of it is stood on, not ploughed along. A
+line against a body does not sleep; a sleeping one wakes when a limb
+comes into it or goes by it. The stress test (`GIANT_ROPE_SEED`; 30
+seeds run) walks and sprints 24 people of 15 capsules, one in five four
+times the size, through 120 lines for 40 s, stops them, then takes them
+away: no line broken or reset, all asleep after; none entered while they
+stand; one a walker drags sinks 4 cm into his capsules at most, one a
+sprinter (over 4 m/s) drags 9 cm for the steps it takes to come round
+him, a piece on the ground beside a foot that stands on the next 4 cm.
+Cost: 1.2 to 2.5 ms a frame on one core for that crowd among 120 waking
+lines (release build); nothing when no body is near a line.
 Known limits: it holds nothing up (no joint between bodies yet: hang the
-load as a swinging thing beside it); of the scene it is kept out of
+load as a swinging thing beside it) and stops no one who walks into it; of the scene it is kept out of
 fixed cubes and evenly scaled spheres only (below), passing through
-kits, meshes, things that fall or swing and characters, and does not
+kits, meshes and things that fall or swing, and does not
 slide down a slope; shots pass through it; the wind is sampled once for each line;
 picking uses the rest curve, not where the wind or the ground has it; a
 line that has never been near the camera shows its rest curve, which

@@ -8,6 +8,7 @@
 #include "../src/scene_render.h"
 #include "../src/viewport_pick.h"
 
+#include "giant/sim/hit_shapes.h"
 #include "giant_test.h"
 
 #include "giant/geometry/clusters.h"
@@ -331,4 +332,76 @@ GIANT_TEST("rope: the scene's fixed cubes and balls keep a rope out, and follow 
     GIANT_CHECK(f.run("get_ropes", Json::object()).value["solids"] == 1);
     GIANT_CHECK(f.run("delete_entities", {{"ids", {ball.value["id"].get<world::EntityId>()}}}).ok);
     GIANT_CHECK(f.run("get_ropes", Json::object()).value["solids"] == 0);
+}
+
+GIANT_TEST("rope: characters as posed and the player keep a rope out; far ones are not asked about") {
+    Fixture f;
+    const auto made = f.run("create_entity", {{"shape", "rope"}, {"position", {0.0, 4.0, 0.0}}, {"rope", {{"end", {0.0, -3.0, 0.0}}, {"hold_end", false}, {"slack", 1.0}}}});
+    GIANT_CHECK(made.ok);
+    const world::EntityId id = made.value["id"].get<world::EntityId>();
+    for (int i = 0; i < 30; ++i) f.frame_step();
+    // A character of one limb (an arm held out level, 1.5 m under the rope's nail) walks through it at 1.2 m/s;
+    // another stands a kilometre off.
+    sim::HitShapes shapes;
+    const DVec3 camera{0.0, 1.0, 6.0};
+    const auto arm_at = [&](double x) {
+        sim::HitCharacter one;
+        one.capsules.push_back({{x, 2.5, -0.6}, {x, 2.5, 0.6}, 0.06f, 0, sim::k_no_zone});
+        shapes.set(77, std::move(one));
+    };
+    sim::HitCharacter far_off;
+    far_off.capsules.push_back({{1000.0, 0.5, 0.0}, {1000.0, 1.5, 0.0}, 0.3f, 0, sim::k_no_zone});
+    shapes.set(78, std::move(far_off));
+    u32 most = 0;
+    float deepest = 0.0f, aside = 0.0f;
+    for (int i = 0; i < 120; ++i) {
+        const double x = -1.2 + 0.02 * i;
+        arm_at(x);
+        f.ropes->set_bodies(shapes, camera, nullptr);
+        f.frame_step();
+        const auto got = f.run("get_ropes", {{"id", id}});
+        GIANT_CHECK(got.ok && got.value["bodies"] == 1); // (the far one is not given to the ropes)
+        most = std::max(most, got.value["line"]["pressed"].get<u32>());
+        GIANT_CHECK(got.value["pressed"] == got.value["line"]["pressed"]);
+        for (const auto& p : got.value["line"]["points"]) {
+            // (In the rope's space: its nail is at 4 m, so the arm's middle line is at y -1.5.)
+            const float px = p[0].get<float>(), py = p[1].get<float>(), pz = p[2].get<float>();
+            if (std::fabs(pz) < 0.6f) deepest = std::max(deepest, 0.06f + 0.01f - std::hypot(px - static_cast<float>(x), py + 1.5f));
+            aside = std::max(aside, px);
+        }
+    }
+    std::printf("    an arm walked through a hanging rope: %u points against it at most, deepest %.4f m in, carried %.2f m aside\n", most, static_cast<double>(deepest), static_cast<double>(aside));
+    GIANT_CHECK(most >= 1 && deepest < 0.01f && aside > 0.4f);
+    GIANT_CHECK(f.run("get_ropes", {{"id", id}}).value["line"]["asleep"] == false);
+    // The player's capsule is one more body, when there is one; with no character and no player there is none.
+    sim::RopeCapsule walker{{0.0, 0.4, 0.0}, {0.0, 1.4, 0.0}, 0.4f};
+    f.ropes->set_bodies(shapes, camera, &walker);
+    GIANT_CHECK(f.run("get_ropes", Json::object()).value["bodies"] == 2);
+    for (int i = 0; i < 120; ++i) {
+        f.ropes->set_bodies(shapes, camera, &walker);
+        f.frame_step();
+    }
+    auto got = f.run("get_ropes", {{"id", id}});
+    for (const auto& p : got.value["line"]["points"]) {
+        // No point of it inside the player (his middle line from y -3.6 to -2.6 under the nail).
+        const float px = p[0].get<float>(), py = p[1].get<float>(), pz = p[2].get<float>();
+        const float along = std::clamp(py, -3.6f, -2.6f);
+        GIANT_CHECK(std::sqrt(px * px + pz * pz + (py - along) * (py - along)) > 0.4f);
+    }
+    shapes.clear();
+    f.ropes->set_bodies(shapes, camera, nullptr);
+    GIANT_CHECK(f.run("get_ropes", Json::object()).value["bodies"] == 0);
+    // Left alone it comes to rest and sleeps again.
+    int frames = 0;
+    for (; frames < 3000 && !f.ropes->ropes().find(id)->asleep(); ++frames) {
+        f.ropes->set_bodies(shapes, camera, nullptr);
+        f.frame_step();
+    }
+    GIANT_CHECK(f.ropes->ropes().find(id)->asleep());
+    // The rope deleted: no body is kept for no rope.
+    GIANT_CHECK(f.run("delete_entities", {{"ids", {id}}}).ok);
+    arm_at(0.0);
+    f.frame_step();
+    f.ropes->set_bodies(shapes, camera, &walker);
+    GIANT_CHECK(f.ropes->ropes().body_count() == 0);
 }

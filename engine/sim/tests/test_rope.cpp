@@ -1077,7 +1077,7 @@ GIANT_TEST("rope bodies stress: people walk and run through a wood of ropes; non
                     }
                 }
             }
-            if (on_nail) continue;
+            if (on_nail || in_line <= 0.0f) continue;
             // (Before a sprinter: all but straight. In the few steps before he pulls it straight it cannot be
             // swung round fast enough to keep ahead of him, and gives way already.)
             const bool fast = walkers[who].speed > 4.0f;
