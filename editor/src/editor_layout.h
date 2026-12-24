@@ -134,6 +134,14 @@ public:
     // Whether a kept line was read (a layout file from before this list has none).
     bool settings_read() const { return m_settings_read; }
 
+    // What drawing each panel costs (its contents, on the main thread), smoothed over the last 20 frames
+    // or so; the bars and the viewport's overlays under "(menu bar)", "(toolbar)", "(status bar)",
+    // "(side rail)" and "(viewport)". Shown in list_panels (`ui_ms`): which panel to look at when the UI
+    // grows slow.
+    void note_ui_ms(std::string_view panel, float ms);
+    float ui_ms(std::string_view panel) const;
+    const std::vector<std::pair<std::string, float>>& ui_costs() const { return m_ui_costs; }
+
     // What list_panels says.
     ai::Json to_json() const;
 
@@ -152,6 +160,7 @@ private:
     float m_settled_high = 0.0f; // the window height the UI follows (settled_ui_scale)
     float m_seen_high = 0.0f;    // the height last seen, and since when
     double m_seen_since = 0.0;
+    std::vector<std::pair<std::string, float>> m_ui_costs; // (few: a panel's name and its smoothed ms)
 };
 
 const char* dock_slot_name(DockSlot slot);

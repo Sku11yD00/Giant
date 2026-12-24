@@ -13146,6 +13146,23 @@ new picture is a new thumbnail. Kinds with no picture yet show a Lucide icon
 for their kind; Ctrl and the mouse wheel over the tiles size them; the list
 view shows each one's small picture before its name.
 
+## The editor UI under load (editor redesign, piece 6)
+
+The editor's own drawing is held to half a millisecond a frame on a
+mainstream card's computer with 100,000 things in the scene and 50,000
+assets, at 4K with the UI at 200% and at 720p. Each panel's drawing is timed
+(`EditorLayout::note_ui_ms`, smoothed over about 20 frames) and listed by
+list_panels as `ui_ms`, per panel and for the bars ("(menu bar)",
+"(toolbar)", "(status bar)", "(side rail)") and the viewport's overlays, so
+a new panel that grows slow shows by name. Every long list in the editor is
+drawn through ImGui's list clipper: only rows in sight cost anything (the
+Outliner, the Assets tiles and list, the Commands panel's list of every
+command, one line each with the whole description in its hover tip). Find
+anything splits its query into lower-case words once per search, refuses a
+name at once unless each word's letters are in it in order, and looks
+through names for at most 0.4 ms a frame, so 150,000 names are searched in
+a few frames with no frame much slower than the rest.
+
 ## Asset thumbnails (editor UI plan, piece 4)
 
 Tiles show a 128-texel picture of the asset where its kind has a maker

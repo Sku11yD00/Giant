@@ -40,6 +40,7 @@
 #include "giant/core/assert.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cfloat>
 #include <cstdio>
 #include <cstring>
@@ -232,10 +233,21 @@ void EditorPanels::draw(const FrameInfo& frame) {
     m_frame = frame;
     EditorLayout& layout = m_state.layout;
     // The bars first: the dock space fills what they leave.
+    using Clock = std::chrono::steady_clock;
+    const auto ms_since = [](Clock::time_point t) { return std::chrono::duration<float, std::milli>(Clock::now() - t).count(); };
+    Clock::time_point from_bar = Clock::now();
+    const auto bar_done = [&](std::string_view name) {
+        layout.note_ui_ms(name, ms_since(from_bar));
+        from_bar = Clock::now();
+    };
     draw_menu_bar();
+    bar_done("(menu bar)");
     draw_toolbar();
+    bar_done("(toolbar)");
     draw_status_bar();
+    bar_done("(status bar)");
     draw_rail();
+    bar_done("(side rail)");
     const ImGuiID dockspace =
         ImGui::DockSpaceOverViewport(0, nullptr, ImGuiDockNodeFlags_PassthruCentralNode);
     if (const std::optional<std::string> preset = layout.take_dock_request()) {
@@ -249,8 +261,10 @@ void EditorPanels::draw(const FrameInfo& frame) {
     if (const ImGuiDockNode* central = ImGui::DockBuilderGetCentralNode(dockspace)) {
         view_min = central->Pos;
         view_max = ImVec2(central->Pos.x + central->Size.x, central->Pos.y + central->Size.y);
+        const Clock::time_point view_from = Clock::now();
         m_viewport.draw(view_min.x, view_min.y, view_max.x, view_max.y);
         draw_play_ring(view_min.x, view_min.y, view_max.x, view_max.y);
+        layout.note_ui_ms("(viewport)", ms_since(view_from));
     }
     {
         const ImVec2 all = ImGui::GetIO().DisplaySize;
@@ -301,12 +315,14 @@ void EditorPanels::draw(const FrameInfo& frame) {
         const bool shown = ImGui::Begin(panel.name.c_str(), &panel.open, panel.window_flags);
         // Its tab (or title bar) explains the panel when hovered (Begin leaves it as the last item).
         item_help(panel.name, panel.about);
+        const Clock::time_point from = Clock::now();
         if (shown) {
             if (panel.draw) panel.draw();
         } else if (panel.hidden) {
             panel.hidden();
         }
         ImGui::End();
+        layout.note_ui_ms(panel.name, ms_since(from));
     }
     // (A preview the timeline holds ends with its panel, or another scene.)
     const PanelSpec* timeline_panel = layout.find(TimelinePanel::k_name);
@@ -3517,16 +3533,30 @@ void EditorPanels::draw_commands() {
             ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, 140.0f);
             ImGui::TableSetupColumn("What it does");
             ImGui::TableHeadersRow();
-            for (const auto& command : m_commands.commands()) {
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn();
-                ImGui::TextUnformatted(command.name.c_str());
-                if (command.read_only) {
-                    ImGui::SameLine();
-                    ImGui::TextDisabled("(read)");
+            // One line a command (the whole description in its hover tip), and only the rows in sight
+            // are drawn: a few hundred commands cost what a screenful does.
+            const auto& commands = m_commands.commands();
+            ImGuiListClipper clipper;
+            clipper.Begin(static_cast<int>(commands.size()));
+            while (clipper.Step()) {
+                for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
+                    const auto& command = commands[static_cast<usize>(row)];
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn();
+                    ImGui::TextUnformatted(command.name.c_str());
+                    if (command.read_only) {
+                        ImGui::SameLine();
+                        ImGui::TextDisabled("(read)");
+                    }
+                    ImGui::TableNextColumn();
+                    const std::string& text = command.description;
+                    const usize line_end = std::min(text.find('\n'), text.size());
+                    ImGui::TextUnformatted(text.data(), text.data() + line_end);
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip) &&
+                        (line_end < text.size() || ImGui::GetItemRectMax().x > ImGui::GetWindowPos().x + ImGui::GetWindowWidth())) {
+                        ImGui::SetTooltip("%s", text.c_str());
+                    }
                 }
-                ImGui::TableNextColumn();
-                ImGui::TextWrapped("%s", command.description.c_str());
             }
             ImGui::EndTable();
         }
