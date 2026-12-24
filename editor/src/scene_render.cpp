@@ -1740,9 +1740,7 @@ bool same_kit(const world::Kit& a, const world::Kit& b) {
             !(p.material.maps == q.material.maps) || !(p.material.skin == q.material.skin) ||
             !(p.material.eye == q.material.eye) || p.material.casts_shadow != q.material.casts_shadow ||
             !(p.material.hair_cards == q.material.hair_cards) ||
-            p.decal.shape != q.decal.shape || p.decal.opacity != q.decal.opacity ||
-            p.decal.softness != q.decal.softness || p.decal.seed != q.decal.seed || p.decal.depth != q.decal.depth ||
-            !(p.lamp == q.lamp)) {
+            !(p.decal == q.decal) || !(p.lamp == q.lamp)) {
             return false;
         }
     }

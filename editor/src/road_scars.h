@@ -92,7 +92,8 @@ private:
     std::vector<world::SurfacedPath> m_paths;
     std::vector<std::pair<Vec3, float>> m_looks; // each surfaced step's road colour and roughness, in m_paths' order
     std::vector<Vec3> m_tints;                   // (set_tints)
-    std::vector<std::pair<Vec3, world::MaterialMaps>> m_surfaces; // beside m_looks: the road's own colour and images
+    std::vector<u32> m_steps;                    // beside m_looks: each one's step in the recipe
+    const world::GroundRecipe* m_recipe = nullptr; // (within update)
     std::vector<world::PathRun> m_runs;          // scratch
     u64 m_runs_seen = 0, m_scene_seen = 0;
     world::PathTiles m_tiles;

@@ -412,6 +412,11 @@ void register_road_commands(ai::CommandRegistry& registry, EditorState& state) {
                  if (!(to > from)) return CommandResult::failure("the path is baked to its end");
              }
              const bool streamed = state.world != nullptr && state.world->active(state.scene_generation);
+             // (A textured road's wear takes its shades from its image: baked before that is
+             // read, they would be kept wrong.)
+             if (state.road_wear != nullptr && !state.road_wear->tint_known(state.scene.recipe, *k)) {
+                 return CommandResult::failure("the road's colour image is not read yet: bake again in a moment");
+             }
              world::RecipeStep out;
              BakeCounts counts;
              if (const auto bad = bake_stretch(state.scene, *k, from, to, streamed, out, counts,

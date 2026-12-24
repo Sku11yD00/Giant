@@ -148,7 +148,8 @@ Json entity_json(const Entity& e) {
     if (e.person != 0) j["person"] = e.person; // it stands for this person (get_people): made by the editor, never saved
     const world::DecalSettings none;
     if (e.shape == world::Shape::decal || e.decal.shape != none.shape || e.decal.opacity != none.opacity ||
-        e.decal.softness != none.softness || e.decal.seed != none.seed || e.decal.depth != none.depth) {
+        e.decal.softness != none.softness || e.decal.seed != none.seed || e.decal.depth != none.depth ||
+        e.decal.height_map != none.height_map || e.decal.height_surface != none.height_surface || e.decal.reach != none.reach) {
         j["decal"] = decal_json(e.decal); // kept when the shape changes, as mesh and kit are
     }
     if (e.shape == world::Shape::cloth || !(e.cloth == world::ClothSettings{})) {

@@ -91,7 +91,7 @@ inline constexpr usize k_max_baked_layers = 64;       // layer names a stretch's
 
 // A wear decal frozen (RoadWear's): its middle on the ground, turned `yaw` (radians, about up) from
 // +x, `along` by `across` metres; its stamp (render::DecalShape: 0 disc, 1 rectangle, 2 ring,
-// 3 splat, 4 cracks), colour (linear, 0 to 4: a pale patch is brighter than its road), opacity, roughness, softness, hole depth (metres) and seed.
+// 3 splat, 4 cracks, 6 a picture: the step's wear picture whose place in its list is `seed`), colour (linear, 0 to 4: a pale patch is brighter than its road), opacity, roughness, softness, hole depth (metres) and seed.
 // A picture the wear lays along a trail or road (RecipeStep::wear_pictures): a scanned crack, a
 // pothole, an oil stain, a tyre mark. Its maps as an image decal's (base colour cut out by its
 // alpha or the opacity map, normal, roughness), `height_map` sinking it `depth` metres where it

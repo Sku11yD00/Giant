@@ -269,20 +269,22 @@ void RoadWear::style_of(const world::RecipeStep& s, Style& st, u64 bake_key, con
     st.seed = mix(st.seed ^ bits_of(s.path.back().x) ^ mix(bits_of(s.path.back().z) + s.path.size()));
     st.key = mix(st.seed ^ mix(bits_of(st.wear) ^ (bits_of(st.roughness) << 32))) ^
              mix(bits_of(st.color.x) ^ (bits_of(st.color.y) << 21) ^ (bits_of(st.color.z) << 42)) ^ bake_key;
-    if (!(st.pictures == s.wear_pictures)) {
+    if (!(st.pictures == s.wear_pictures) || (st.pictures.empty() && st.pictures_key != 0)) {
         st.pictures = s.wear_pictures;
         st.picture_ids.clear();
-    }
-    for (const world::WearPicture& w : st.pictures) {
-        u64 k = mix(bits_of(w.size) ^ (bits_of(w.aspect) << 32)) ^ mix(bits_of(w.spread) ^ (bits_of(w.every) << 32)) ^
-                mix(bits_of(w.turn) ^ (bits_of(w.depth) << 32)) ^ mix(bits_of(w.height_surface) ^ (bits_of(w.roughness) << 32)) ^
-                mix(bits_of(w.opacity) ^ (bits_of(w.color.x) << 11) ^ (bits_of(w.color.y) << 22) ^ (bits_of(w.color.z) << 31));
-        for (const std::string* path : {&w.maps.base_color, &w.maps.normal, &w.maps.roughness_metal, &w.maps.roughness,
-                                        &w.maps.opacity, &w.height_map}) {
-            k = mix(k ^ std::hash<std::string>{}(*path));
+        st.pictures_key = 0;
+        for (const world::WearPicture& w : st.pictures) {
+            u64 k = mix(bits_of(w.size) ^ (bits_of(w.aspect) << 32)) ^ mix(bits_of(w.spread) ^ (bits_of(w.every) << 32)) ^
+                    mix(bits_of(w.turn) ^ (bits_of(w.depth) << 32)) ^ mix(bits_of(w.height_surface) ^ (bits_of(w.roughness) << 32)) ^
+                    mix(bits_of(w.opacity) ^ (bits_of(w.color.x) << 11) ^ (bits_of(w.color.y) << 22) ^ (bits_of(w.color.z) << 31));
+            for (const std::string* path : {&w.maps.base_color, &w.maps.normal, &w.maps.roughness_metal, &w.maps.roughness,
+                                            &w.maps.opacity, &w.height_map}) {
+                k = mix(k ^ std::hash<std::string>{}(*path));
+            }
+            st.pictures_key = mix(st.pictures_key ^ k);
         }
-        st.key = mix(st.key ^ k);
     }
+    st.key = mix(st.key ^ st.pictures_key);
 }
 
 namespace {
@@ -433,6 +435,16 @@ Vec3 RoadWear::tint_of(const world::GroundRecipe& recipe, usize step) const {
         ++k;
     }
     return {1.0f, 1.0f, 1.0f};
+}
+
+bool RoadWear::tint_known(const world::GroundRecipe& recipe, usize step) const {
+    usize k = 0;
+    for (usize i = 0; i < recipe.steps.size() && i <= step; ++i) {
+        if (!surfaced_step(recipe.steps[i])) continue;
+        if (i == step) return k >= m_tints_known.size() || m_tints_known[k] != 0;
+        ++k;
+    }
+    return true;
 }
 
 std::vector<world::BakedDecal> RoadWear::bake(const world::RecipeStep& step, double from, double to, const Vec3& tint) {

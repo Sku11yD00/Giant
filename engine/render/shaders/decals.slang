@@ -229,7 +229,7 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
                 const float reach = min(hole / max(sink, 1e-4), leave);
                 const float across = reach * run / aa;
                 if (across > 1.0) {
-                    const uint steps = uint(clamp(ceil(across), 2.0, 12.0));
+                    const uint steps = uint(clamp(ceil(across), 2.0, 8.0));
                     float before = 0.0;
                     float s = reach;
                     for (uint k = 1; k <= steps; ++k) {
@@ -281,7 +281,7 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
             base = lerp(base, d.color_opacity.rgb * colour.rgb * shade, a);
             float rough = d.emissive_roughness.a;
             if (d.maps[2] != k_decal_no_map) {
-                rough = decal_sample(d.maps[2], uv, dx, dy).g;
+                rough = decal_sample(d.maps[2], uv, dx, dy).r; // (a material's roughness-metal image: roughness in red)
             }
             roughness = lerp(roughness, rough, a);
             metallic = lerp(metallic, d.metallic, a);

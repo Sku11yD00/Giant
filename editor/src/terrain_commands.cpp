@@ -1236,7 +1236,7 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
          "mud holes, scattered along it as decals, the same each time; stomps clear those in their bowl) and `wear_pictures` (at most 16 "
          "picture decals scattered with the wear, each {maps (as a material's: its colour image's alpha is its outline), "
          "height_map (an image whose dark parts sink into the surface) with height_surface (the image's level that is the "
-         "surface, 0.01 to 1, default 0.5) and depth (metres its darkest sinks, 0 to 2), size (metres, 0.1 to 16, default 1.5), "
+         "surface, 0.01 to 1, default 0.5) and depth (metres its darkest sinks, 0 to 2), size (metres, 0.1 to 8, default 1.5), "
          "aspect (width over length, 0.1 to 10), spread (how much smaller some are, 0 to 0.9), every (metres of path a "
          "picture at wear 1, 1 to 1000, default 20), turn (0 along the path to 1 any way round), color, roughness, opacity}; "
          "all wear fades out by 256 m from the camera) and `baked` (bake_path's "

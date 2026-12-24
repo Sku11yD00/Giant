@@ -882,6 +882,32 @@ GIANT_TEST("road wear: a road's wear pictures are laid along it by their own rat
     GIANT_CHECK(more > 2 * tyres);
     // Baked: a picture decal keeps its place, size and which of the path's pictures it is.
     const std::vector<world::BakedDecal> baked = RoadWear::bake(recipe.steps[0], 0.0, 200.0);
+    {
+        // A step carrying them is a valid one (a bake's own check, a saved scene's): pictures
+        // yes, a wet decal no; nor pictures enough to cover the road more than twice over.
+        world::RecipeStep kept = recipe.steps[0];
+        world::BakedStretch stretch;
+        stretch.from = 0.0;
+        stretch.to = 200.0;
+        stretch.decals = baked;
+        kept.baked = world::BakedStretches{std::vector<world::BakedStretch>{stretch}};
+        GIANT_CHECK(!world::check_recipe_step(kept).has_value());
+        world::RecipeStep wet = kept;
+        std::vector<world::BakedStretch> wet_list{stretch};
+        if (!wet_list[0].decals.empty()) wet_list[0].decals[0].shape = 5;
+        wet.baked = world::BakedStretches{wet_list};
+        GIANT_CHECK(baked.empty() || world::check_recipe_step(wet).has_value());
+        world::RecipeStep thick = recipe.steps[0];
+        thick.wear_pictures.assign(16, world::WearPicture{});
+        for (world::WearPicture& w : thick.wear_pictures) {
+            w.size = 8.0f;
+            w.every = 1.0f;
+        }
+        const auto refused = world::check_recipe_step(thick);
+        GIANT_CHECK(refused.has_value() && refused->find("twice over") != std::string::npos);
+        thick.wear_pictures[0].size = 9.0f;
+        GIANT_CHECK(world::check_recipe_step(thick).has_value());
+    }
     usize baked_pictures = 0;
     for (const world::BakedDecal& b : baked) {
         if (b.shape != static_cast<u32>(render::DecalShape::image)) continue;
@@ -935,6 +961,12 @@ GIANT_TEST("road wear and scars: a textured road's wear, scars and thrown slabs 
     wear.update(recipe, terrain, {}, {}, false, 0, 0, camera);
     for (int k = 0; k < 8; ++k) wear.update(recipe, terrain, {}, {}, false, 0, 0, camera);
     GIANT_CHECK(brightest(wear) <= 0.2f * 1.5f + 1e-4f);
+    // (Its image not read yet: said so, for a bake to wait on.)
+    GIANT_CHECK(wear.tint_known(recipe, 1));
+    wear.set_tints(std::vector<Vec3>{tint}, std::vector<u8>{0});
+    GIANT_CHECK(!wear.tint_known(recipe, 1) && wear.tint_known(recipe, 0));
+    wear.set_tints(std::vector<Vec3>{tint}, std::vector<u8>{1});
+    GIANT_CHECK(wear.tint_known(recipe, 1));
     GIANT_CHECK(wear.tint_of(recipe, 1) == tint && wear.tint_of(recipe, 0) == (Vec3{1.0f, 1.0f, 1.0f}) &&
                 wear.tint_of(recipe, 7) == (Vec3{1.0f, 1.0f, 1.0f}));
     // A bake keeps the shades too.

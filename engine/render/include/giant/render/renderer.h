@@ -623,8 +623,8 @@ enum class DecalShape : u32 {
     wet,
     // A picture (a scanned crack, a pothole, an oil stain, a tyre mark): the stamp's face shows
     // `color_map` (times base_color; u along the box's x, v along its z), cut out by its alpha
-    // and faded over `softness` at the box's edges; `normal_map` bends the surface's normal, `roughness_map` (its green, so a
-    // grey image or a packed occlusion-roughness-metal one both read) sets the roughness. With
+    // and faded over `softness` at the box's edges; `normal_map` bends the surface's normal, `roughness_map` (its red, as a
+    // material's cooked roughness-metal image holds it) sets the roughness. With
     // `depth` and a `height_map` it is sunk by parallax as a hole is, by the map: `depth` metres
     // down where the map is black, level with the surface where it is `height_surface` or
     // brighter. Any map may be missing (no colour map: base_color alone).

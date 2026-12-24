@@ -55,7 +55,11 @@ public:
     // Each surfaced step's colour image's average colour, in the recipe's order (white: none, or
     // not read yet): a textured road's own colour only multiplies its image, so its wear's shades
     // come from both. Kept until set again.
-    void set_tints(std::span<const Vec3> tints) { m_tints.assign(tints.begin(), tints.end()); }
+    // `known`: beside each, whether its image has been read (none given: all).
+    void set_tints(std::span<const Vec3> tints, std::span<const u8> known = {}) {
+        m_tints.assign(tints.begin(), tints.end());
+        m_tints_known.assign(known.begin(), known.end());
+    }
     RoadWearStats stats() const;
     // This run's dents the wear was cleared by (the newest k_kept_dents; none when not simulating).
     std::span<const PhysicsState::DentMark> dents() const { return m_dents; }
@@ -83,6 +87,8 @@ public:
                                                const Vec3& tint = {1.0f, 1.0f, 1.0f});
     // The tint (set_tints) of step `step` of `recipe` (white: not a surfaced one, or none set).
     Vec3 tint_of(const world::GroundRecipe& recipe, usize step) const;
+    // Whether that tint is the image's (false: not read yet, so a bake now would keep white shades).
+    bool tint_known(const world::GroundRecipe& recipe, usize step) const;
     // A baked decal as drawn (its box not yet fitted to the ground), and back.
     static render::Decal decal_of(const world::BakedDecal& d);
     static world::BakedDecal baked_of(const render::Decal& d);
@@ -99,6 +105,7 @@ public:
         std::vector<world::WearPicture> pictures;
         std::vector<u32> picture_ids;
         std::vector<std::pair<double, double>> baked; // its baked stretches: no slots there
+        u64 pictures_key = 0; // (its pictures', worked out when they change)
         u64 key = 0;  // all of the above
     };
     // (`tint`: the average colour of the road's colour image, which its colour multiplies.)
@@ -138,6 +145,7 @@ private:
     std::vector<world::SurfacedPath> m_paths;
     std::vector<Style> m_styles; // in m_paths' order
     std::vector<Vec3> m_tints;   // (set_tints)
+    std::vector<u8> m_tints_known;
     std::vector<world::WearPicture> m_pictures; // every path's, each kind once
     world::PathTiles m_path_tiles;
     std::unordered_map<world::CellCoord, Tile, world::CellCoordHash> m_tiles;

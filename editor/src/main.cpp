@@ -681,6 +681,13 @@ int run(const Options& options) {
     editor::RoadMeshes road_meshes(renderer.get());
     editor::RoadScars road_scars; // what stomps leave on roads and trails
     std::vector<Vec3> road_tints; // each surfaced path's colour image's average colour (scratch)
+    std::vector<u8> road_tints_known; // beside it: read (or none to read)
+    struct RoadTintSeen {
+        editor::TextureLibrary::Ref ref = editor::TextureLibrary::k_no_ref;
+        Vec3 tint{1.0f, 1.0f, 1.0f};
+        bool known = false;
+    };
+    std::unordered_map<std::string, RoadTintSeen> road_tints_seen; // by colour image, as asked for
     road_scars.chunk_mesh = renderer->builtin(render::BuiltinMesh::cube);
     state.road_meshes = &road_meshes;
     state.road_scars = &road_scars;
@@ -2158,18 +2165,36 @@ int run(const Options& options) {
             const std::vector<editor::PhysicsState::DentMark> dents = physics.take_dents();
             // A textured road's colour multiplies its image: its wear, scars and thrown chunks
             // take their shades from the image's average colour too (white until it is read).
+            // Each image is asked for once (not every frame: asking marks it used) and its
+            // average kept once read, so a reload or an unload leaves the shades as they were.
             road_tints.clear();
+            road_tints_known.clear();
             for (const world::RecipeStep& s : state.scene.recipe.steps) {
                 if (!(s.enabled && s.kind == world::RecipeStepKind::path && s.surface != world::PathSurface::plain && s.path.size() >= 2)) continue;
                 Vec3 tint{1.0f, 1.0f, 1.0f};
+                bool known = true;
                 if (!s.road_maps.base_color.empty()) {
-                    const editor::TextureLibrary::Entry* e = textures.entry(textures.request(s.road_maps)[0]);
-                    if (e != nullptr && e->status == editor::TextureLibrary::Status::ready) tint = e->summary.average[0];
+                    auto seen = road_tints_seen.find(s.road_maps.base_color);
+                    if (seen == road_tints_seen.end()) {
+                        if (road_tints_seen.size() >= 4096) road_tints_seen.clear(); // (a session's worth of looks tried)
+                        seen = road_tints_seen.emplace(s.road_maps.base_color, RoadTintSeen{textures.request(s.road_maps)[0]}).first;
+                    }
+                    RoadTintSeen& t = seen->second;
+                    const editor::TextureLibrary::Entry* e = textures.entry(t.ref);
+                    if (e != nullptr && e->status == editor::TextureLibrary::Status::ready && !e->previewed) {
+                        t.tint = e->summary.average[0];
+                        t.known = true;
+                    } else if (e != nullptr && e->status == editor::TextureLibrary::Status::failed) {
+                        t.known = true; // (no image: its colour alone)
+                    }
+                    tint = t.tint;
+                    known = t.known;
                 }
                 road_tints.push_back(tint);
+                road_tints_known.push_back(known ? 1 : 0);
             }
             road_scars.set_tints(road_tints);
-            road_wear.set_tints(road_tints);
+            road_wear.set_tints(road_tints, road_tints_known);
             road_scars.update(dents, state.scene.recipe, state.scene.terrain, physics.simulating(), physics.runs(),
                               state.scene.identity());
             road_wear.update(state.scene.recipe, state.scene.terrain, terrain_meshes.last_changes(), dents,
