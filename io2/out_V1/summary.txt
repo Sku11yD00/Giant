@@ -1,0 +1,33 @@
+L noon sealed wall 0.1 m: scene -5.49 stops (+0.69 vs the 1 m box), picture lum 0.1413
+L noon sealed wall 0.25 m: scene -5.97 stops (+0.21 vs the 1 m box), picture lum 0.157
+L noon sealed wall 0.5 m: scene -5.39 stops (+0.79 vs the 1 m box), picture lum 0.1277
+L noon sealed wall 1.0 m: scene -6.18 stops (+0.00 vs the 1 m box), picture lum 0.1469
+L low_east sealed wall 0.1 m: scene -6.38 stops (+1.34 vs the 1 m box), picture lum 0.1169
+L low_east sealed wall 0.25 m: scene -6.68 stops (+1.04 vs the 1 m box), picture lum 0.0909
+L low_east sealed wall 0.5 m: scene -7.30 stops (+0.42 vs the 1 m box), picture lum 0.047
+L low_east sealed wall 1.0 m: scene -7.72 stops (+0.00 vs the 1 m box), picture lum 0.0251
+L low_south_west sealed wall 0.1 m: scene -6.22 stops (+0.85 vs the 1 m box), picture lum 0.134
+L low_south_west sealed wall 0.25 m: scene -6.59 stops (+0.48 vs the 1 m box), picture lum 0.0989
+L low_south_west sealed wall 0.5 m: scene -6.45 stops (+0.61 vs the 1 m box), picture lum 0.093
+L low_south_west sealed wall 1.0 m: scene -7.06 stops (+0.00 vs the 1 m box), picture lum 0.0515
+W noon: outside scene -2.557729482650757 stops, inside -5.781885147094727: 3.22 stops apart; eye +0.08 out / +3.31 in (+3.22); settles 10.44 s going in, 0.0 s coming out; under-shoot coming out -0.07; start/end outside differ -0.11; frames median 8.32 p99 9.42 worst 9.9 hitches 0
+W noon_run: outside scene -2.5580689907073975 stops, inside -5.781857490539551: 3.22 stops apart; eye +0.08 out / +3.31 in (+3.22); settles 4.32 s going in, 1.18 s coming out; under-shoot coming out -0.0; start/end outside differ -0.11; frames median 8.33 p99 9.37 worst 9.7 hitches 0
+W noon: room still for 60 frames, scene stops spread 0.000
+W noon: room lum 0.1576 clipped 0.0 crushed 0.0 blue/red 0.688; looking out: doorway clipped 0.462, wall lum 0.245; back room lum 0.1403
+W morning: outside scene -3.0715248584747314 stops, inside -6.355784893035889: 3.28 stops apart; eye +0.60 out / +3.60 in (+3.00); settles 10.44 s going in, 1.17 s coming out; under-shoot coming out -0.29; start/end outside differ +0.05; frames median 8.33 p99 9.41 worst 9.9 hitches 0
+W morning: room still for 60 frames, scene stops spread 0.000
+W morning: room lum 0.0881 clipped 0.0 crushed 0.0 blue/red 0.64; looking out: doorway clipped 0.378, wall lum 0.2456; back room lum 0.0652
+W storm: outside scene -3.4597859382629395 stops, inside -5.599114894866943: 2.14 stops apart; eye -0.01 out / +2.13 in (+2.14); settles 10.44 s going in, 0.0 s coming out; under-shoot coming out -0.03; start/end outside differ +0.11; frames median 8.33 p99 9.46 worst 9.8 hitches 0
+W storm: room still for 60 frames, scene stops spread 0.000
+W storm: room lum 0.0583 clipped 0.0 crushed 0.0 blue/red 0.413; looking out: doorway clipped 0.0, wall lum 0.0754; back room lum 0.0537
+W night_lamp: outside scene -10.732060432434082 stops, inside -8.153166770935059: -2.58 stops apart; eye +5.76 out / +3.60 in (-2.16); settles 10.44 s going in, 0.0 s coming out; under-shoot coming out -0.24; start/end outside differ +0.06; frames median 8.33 p99 9.48 worst 10.0 hitches 0
+W night_lamp: room still for 60 frames, scene stops spread 0.000
+W night_lamp: room lum 0.1707 clipped 0.003 crushed 0.0 blue/red 0.294; looking out: doorway clipped 0.002, wall lum 0.3258; back room lum 0.1223
+W night_dark: outside scene -10.73082160949707 stops, inside -12.701022148132324: 1.97 stops apart; eye +5.76 out / +7.73 in (+1.97); settles 10.44 s going in, 0.0 s coming out; under-shoot coming out -0.02; start/end outside differ -0.37; frames median 8.32 p99 9.47 worst 10.2 hitches 0
+W night_dark: room still for 60 frames, scene stops spread 0.000
+W night_dark: room lum 0.0116 clipped 0.0 crushed 0.0 blue/red 2.282; looking out: doorway clipped 0.027, wall lum 0.0125; back room lum 0.0131
+
+PROBLEMS:
+light leaks into a sealed box with 0.1 m walls (low_east): +1.34 stops
+light leaks into a sealed box with 0.25 m walls (low_east): +1.04 stops
+night_dark: the same outside view ends -0.37 stops off where it began
