@@ -275,6 +275,41 @@ void RopeState::pose(Drawn& d, const sim::Ropes::Line& line) {
     }
 }
 
+void RopeState::set_bodies(const sim::HitShapes& characters, const DVec3& camera, const sim::RopeCapsule* player) {
+    m_bodies.clear();
+    m_capsules.clear();
+    if (m_wanted.empty()) { // no ropes: nothing to keep out of
+        m_ropes.set_bodies({}, {});
+        return;
+    }
+    // (A rope further than this from the camera does not move: a body near it is not asked about.)
+    const double reach = static_cast<double>(m_ropes.settings().distance);
+    characters.all(m_characters);
+    for (const sim::HitShapes::Bounded& c : m_characters) {
+        const DVec3 d = c.center - camera;
+        const double far = reach + c.radius;
+        if (c.character->capsules.empty() || !(d.x * d.x + d.y * d.y + d.z * d.z < far * far)) continue;
+        sim::RopeBody body;
+        body.center = c.center;
+        body.radius = static_cast<float>(c.radius);
+        body.first = static_cast<u32>(m_capsules.size());
+        body.count = static_cast<u32>(c.character->capsules.size());
+        for (const sim::HitCapsule& capsule : c.character->capsules) m_capsules.push_back({capsule.a, capsule.b, capsule.radius});
+        m_bodies.push_back(body);
+    }
+    if (player != nullptr) {
+        sim::RopeBody body;
+        body.center = (player->a + player->b) * 0.5;
+        const DVec3 span = player->b - player->a;
+        body.radius = 0.5f * static_cast<float>(std::sqrt(span.x * span.x + span.y * span.y + span.z * span.z)) + player->radius;
+        body.first = static_cast<u32>(m_capsules.size());
+        body.count = 1;
+        m_capsules.push_back(*player);
+        m_bodies.push_back(body);
+    }
+    m_ropes.set_bodies(m_bodies, m_capsules);
+}
+
 void RopeState::update(const WindState& wind, const DVec3& camera, double seconds, const sim::Ropes::Ground* ground) {
     m_ropes.step(seconds, wind, camera, ground, &m_jobs);
     if (m_renderer == nullptr) return;

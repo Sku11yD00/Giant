@@ -80,6 +80,14 @@ public:
     bool contains(u64 owner) const { return m_characters.contains(owner); }
     const HitCharacter* find(u64 owner) const;
     usize size() const { return m_characters.size(); }
+    // Every character with the sphere round its capsules, lowest owner first (the same order every time).
+    struct Bounded {
+        u64 owner = 0;
+        DVec3 center{};
+        double radius = 0.0;
+        const HitCharacter* character = nullptr;
+    };
+    void all(std::vector<Bounded>& out) const; // `out` is emptied first
 
     // The nearest capsule along the ray (direction unit) within
     // max_distance, of any character but `ignore` (0: none).

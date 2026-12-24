@@ -129,6 +129,12 @@ void HitShapes::remove(u64 owner) { m_characters.erase(owner); }
 
 void HitShapes::clear() { m_characters.clear(); }
 
+void HitShapes::all(std::vector<Bounded>& out) const {
+    out.clear();
+    for (const auto& [owner, entry] : m_characters) out.push_back({owner, entry.center, entry.radius, &entry.character});
+    std::sort(out.begin(), out.end(), [](const Bounded& a, const Bounded& b) { return a.owner < b.owner; });
+}
+
 const HitCharacter* HitShapes::find(u64 owner) const {
     const auto it = m_characters.find(owner);
     return it == m_characters.end() ? nullptr : &it->second.character;
