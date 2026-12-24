@@ -1844,8 +1844,8 @@ void falling_kind(Sky s, inout Falling f, float3 behind, float3 dir, float dista
             const float2 downwind = wind > 1e-4 ? s.wind / wind : float2(1.0, 0.0);
             // (Each way of the cell its own margin, the smear's reach that way: one margin for
             // both, the long one, also pinned the flakes across the wind, in columns.)
-            const float2 reach = drawn * sqrt((stretch * stretch - 1.0) * downwind * downwind + 1.0);
-            const float2 margin = min(reach / cell_m, 0.45);
+            const float2 smear = drawn * sqrt((stretch * stretch - 1.0) * downwind * downwind + 1.0);
+            const float2 margin = min(smear / cell_m, 0.45);
             const float2 centre = margin + float2(weather_unit(key + uint3(0u, 0u, 1u)), weather_unit(key + uint3(0u, 0u, 2u))) * (1.0 - 2.0 * margin);
             const float2 d0 = (g - gi - centre) * cell_m;
             const float2 d = float2(dot(d0, downwind) / stretch, dot(d0, float2(-downwind.y, downwind.x)));
@@ -1890,7 +1890,7 @@ void falling_kind(Sky s, inout Falling f, float3 behind, float3 dir, float dista
         // (Faded in at the span's one end and out at its other, or where the ground (a ceiling)
         // cuts the span short: none pops; and evened over the four sheets, see `even`.)
         const float from_eye = up ? 1.0 - along : along;
-        alpha *= open * steep * even * smoothstep(0.0, ramp, from_eye) * smoothstep(reach, reach - ramp, from_eye);
+        alpha = min(alpha * open * steep * even * smoothstep(0.0, ramp, from_eye) * smoothstep(reach, reach - ramp, from_eye), 1.0);
         if (alpha <= 1.0 / 512.0) {
             continue;
         }

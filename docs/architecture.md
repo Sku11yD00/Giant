@@ -3134,7 +3134,7 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   snowfield mid grey), and rain adds a grey haze to the fog
   (`world::snow_haze`, a downpour about 1.2 km of sight).
   Lightning that comes down to the ground (`StormCell::to_ground`, one
-  strike in four) is drawn as a bolt. A cell keeps its newest grounded
+  strike in four) is drawn as a bolt. The lift goes by the snow in view (`editor::snow_in_view`: less under a roof, none with snow not drawn) and never takes the exposure past its limit (`exposure_lifted`): a room or a wood the limit holds back gets none. A cell keeps its newest grounded
   strike apart from its newest strike of any kind (`ground_flash`,
   `ground_strike`, `ground_at`), so a later flash in the cloud neither
   hides nor relights the bolt. Its channel is `world::strike_channel`

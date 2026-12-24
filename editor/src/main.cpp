@@ -883,6 +883,7 @@ int run(const Options& options) {
     editor::AudioState audio("giant_cache/lipsync"); // the speakers when shown (hidden runs: tests, gates, stay silent)
     editor::WaterHearing water_hearing; // the water heard round the camera, a few ways a frame
     editor::WeatherShelter weather_shelter; // how much cover the listener is under (the rain, wind and thunder heard by it)
+    float weather_cover = 0.0f; // (the last frame's: how much of a roof the camera is under)
     if (!options.hidden) audio.open_device();
     state.audio = &audio;
     if (options.muted) state.layout.mute_for_run();
@@ -1210,7 +1211,8 @@ int run(const Options& options) {
         input.view.orientation = photo.tilted(input.view.orientation); // (photo mode's tilt: the picture's alone)
         // The sun (or at night the moon) where the clock puts it.
         const editor::ClockLight lit = editor::clock_light(state.scene.lighting, time_of_day.shown());
-        input.lighting = editor::weather_lighting(lit.lighting, weather.shown(), lit.daylight, weather.ground().snow_cover);
+        input.lighting = editor::weather_lighting(lit.lighting, weather.shown(), lit.daylight,
+            editor::snow_in_view(weather.ground().snow_cover, weather_cover, state.render_settings.wet_surfaces));
         input.sky = editor::weather_sky(lit.lighting, weather.shown(), weather.cloud_offset(), weather.ground(),
                                         weather.time());
         const float lightning = editor::weather_storms(
@@ -2255,6 +2257,7 @@ int run(const Options& options) {
                         return hit->distance;
                     },
                     state.camera.position, static_cast<double>(delta));
+                weather_cover = found.cover;
                 audio.set_weather(&*weather.shown(), weather.ground(), weather.wind().velocity, found.cover,
                                   found.roof_near, found.open);
                 // (Asked for each frame, with no storms too: those on their way still arrive.)
@@ -2268,6 +2271,7 @@ int run(const Options& options) {
                               found.cover, found.open);
             } else {
                 weather_shelter.reset();
+                weather_cover = 0.0f;
                 audio.set_weather(nullptr, weather.ground());
                 audio.thunder({}, static_cast<double>(delta)); // (those already on their way still arrive)
             }

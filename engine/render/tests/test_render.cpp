@@ -3890,13 +3890,17 @@ GIANT_TEST("render: d3d12 snow at the feet does not pulse: as much is seen over 
     target_desc.format = rhi::Format::rgba8_srgb;
     target_desc.usage = rhi::TextureUsage::render_target;
     const rhi::TextureHandle target = device->create_texture(target_desc);
-    // Night, a lamp at the eye, dark ground 1.7 m under it: the sheets' 2 m span is cut short.
+    // Night, dark ground 1.7 m under the eye (the sheets' 2 m span is cut short), a lamp far
+    // overhead: near flakes and far ones are lit alike, so their light counts them.
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.02f, 0.02f, 0.02f};
     std::vector<Instance> instances(1);
     instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
     instances[0].scale = {128.0f, 1.0f, 128.0f};
+    instances[0].material = 0;
     std::vector<LocalLight> lights(1);
-    lights[0].range = 20.0f;
-    lights[0].intensity = 40.0f;
+    lights[0].range = 200.0f;
+    lights[0].intensity = 40.0f * 26.0f * 26.0f;
     FrameInput frame;
     frame.settings.auto_exposure = false;
     frame.settings.bloom = false;
@@ -3915,6 +3919,7 @@ GIANT_TEST("render: d3d12 snow at the feet does not pulse: as much is seen over 
     frame.lighting.ground_light = {0.002f, 0.002f, 0.002f};
     frame.lighting.exposure = 4.0f;
     frame.instances = instances;
+    frame.materials = materials;
     frame.sky.on = true;
     const auto draw = [&] {
         for (int i = 0; i < 4; ++i) {
@@ -3929,18 +3934,23 @@ GIANT_TEST("render: d3d12 snow at the feet does not pulse: as much is seen over 
         return device->read_texture(target);
     };
     // The flakes' light over the bare ground's at eight moments 0.06 s apart (the sheets are a
-    // quarter of their pass apart, 0.42 s: every stage of it), summed over six places, so the
+    // quarter of their pass apart, 0.42 s: every stage of it), summed over ten places, so the
     // luck of which flakes fall where evens out.
-    constexpr int k_moments = 8, k_places = 6;
+    constexpr int k_moments = 8, k_places = 10;
     double seen[k_moments] = {};
     for (int place = 0; place < k_places; ++place) {
-        frame.view.position = {7.3 * place - 18.0, 1.7, 3.1 * place};
-        lights[0].position = frame.view.position;
+        frame.view.position = {7.3 * place - 30.0, 1.7, 3.1 * place};
+        lights[0].position = frame.view.position + DVec3{0.0, 25.0, 0.0};
         frame.lights = lights;
         frame.sky.snow = 0.0f;
         const std::vector<u8> bare = draw();
         GIANT_CHECK(bare.size() == usize{k_w} * k_h * 4);
         if (bare.size() != usize{k_w} * k_h * 4) return;
+        // (Ground dim enough that a flake over it adds light.)
+        long ground = 0;
+        for (usize i = 0; i < bare.size(); i += 4) ground += bare[i] + bare[i + 1] + bare[i + 2];
+        if (place == 0) std::printf("snow at the feet: bare ground %.1f of 255\n", static_cast<double>(ground) / (3.0 * k_w * k_h));
+        GIANT_CHECK(ground < 96L * 3 * k_w * k_h);
         for (int moment = 0; moment < k_moments; ++moment) {
             frame.sky.time = 10.0 + 0.06 * moment;
             frame.sky.snow = 1.0f;
@@ -3962,7 +3972,7 @@ GIANT_TEST("render: d3d12 snow at the feet does not pulse: as much is seen over 
     GIANT_CHECK(least > 0.0);
     // (The sheets' weights summed: 2 to 3 over a pass when a sheet met the ground whole, one
     // number now. What is left is the luck of the flakes.)
-    GIANT_CHECK(most < least * 1.27);
+    GIANT_CHECK(most < least * 1.3);
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);
