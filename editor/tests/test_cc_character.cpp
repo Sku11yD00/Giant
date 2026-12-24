@@ -225,6 +225,8 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
     if (cornea.eye) {
         // (Painted: where the iris lies in the image, 0.147 of the sclera's 0.93, not the eye's own size.)
         GIANT_CHECK(cornea.eye->painted && std::abs(cornea.eye->iris_radius - 0.147f / 0.93f) < 1e-5f);
+        // (Its map not to be read here: its iris's edge as painted.)
+        GIANT_CHECK(cornea.eye->white_to == 0.0f && cornea.eye->white_from == 0.0f);
         // (The darkening as Reallusion's Unity importer has it for a Limbus Dark Scale of 8: whole,
         // from 0.01^0.2 / 8 / 0.15 = 0.332 iris radii out to 0.332 + 2 (0.5^0.2 - 0.01^0.2) / 8 /
         // 0.15 = 1.119.)
@@ -790,4 +792,44 @@ GIANT_TEST("character creator: an eye's opening is measured in its uvs from the 
     GIANT_CHECK(std::isnan(uv_opening(mesh, materials, 0, 5, 180.0f)[0]));
     GIANT_CHECK(std::isnan(uv_opening(mesh, materials, 0, 1, std::numeric_limits<float>::quiet_NaN())[0]));
     GIANT_CHECK(std::isnan(uv_opening(mesh, materials, 7, 1, 180.0f)[1]));
+}
+
+GIANT_TEST("character creator: a painted eye's iris is measured where its map's iris ends") {
+    // An eye map: a black pupil (0.05) in an iris, a dark ring fading into the white over 0.015
+    // past the iris's edge (0.12), thin veins in the white, a little noise; any size, square or not.
+    const auto eye = [](u32 width, u32 height, float iris_level, float centre_u) {
+        std::vector<u8> rgba(static_cast<usize>(width) * height * 4);
+        for (u32 y = 0; y < height; ++y) {
+            for (u32 x = 0; x < width; ++x) {
+                const float u = (static_cast<float>(x) + 0.5f) / static_cast<float>(width) - centre_u;
+                const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(height) - 0.5f;
+                const float r = std::sqrt(u * u + v * v);
+                float level = r < 0.05f ? 8.0f : r < 0.12f ? iris_level : 210.0f - 150.0f * std::max(0.0f, 1.0f - (r - 0.12f) / 0.015f);
+                if (r > 0.18f && std::abs(std::fmod(std::atan2(v, u) * 7.0f, 1.0f)) < 0.01f) level -= 60.0f; // veins
+                level += static_cast<float>(static_cast<int>((x * 7 + y * 13) % 9) - 4);
+                u8* p = &rgba[(static_cast<usize>(y) * width + x) * 4];
+                p[0] = p[1] = p[2] = static_cast<u8>(std::clamp(level, 0.0f, 255.0f));
+                p[3] = 255;
+            }
+        }
+        return rgba;
+    };
+    for (const float iris : {60.0f, 140.0f}) { // (brown, then blue: its pupil's edge rises as much)
+        // (Where the ring fades into the white, 0.12 to 0.135: about its middle.)
+        GIANT_CHECK(std::abs(cc_painted_iris_radius(512, 512, eye(512, 512, iris, 0.5f)) - 0.1275f) < 0.008f);
+        GIANT_CHECK(std::abs(cc_painted_iris_radius(1024, 512, eye(1024, 512, iris, 0.5f)) - 0.1275f) < 0.008f);
+    }
+    // Off its centre, all one colour, or too small: it can't be told.
+    GIANT_CHECK(std::isnan(cc_painted_iris_radius(512, 512, eye(512, 512, 60.0f, 0.53f))));
+    std::vector<u8> flat(static_cast<usize>(256) * 256 * 4, 200);
+    GIANT_CHECK(std::isnan(cc_painted_iris_radius(256, 256, flat)));
+    GIANT_CHECK(std::isnan(cc_painted_iris_radius(16, 16, eye(16, 16, 60.0f, 0.5f))));
+    // The white right by it, linear: 210 (0.644), its veins and noise averaged away; nothing told
+    // of an image too small or an iris of none.
+    const Vec3 white = cc_painted_white(512, 512, eye(512, 512, 60.0f, 0.5f), 0.1275f);
+    const float want = std::pow((210.0f / 255.0f + 0.055f) / 1.055f, 2.4f);
+    GIANT_CHECK(std::abs(white.x - want) < 0.02f && white.x == white.y && white.y == white.z);
+    GIANT_CHECK(std::isnan(cc_painted_white(16, 16, eye(16, 16, 60.0f, 0.5f), 0.12f).x));
+    GIANT_CHECK(std::isnan(cc_painted_white(512, 512, eye(512, 512, 60.0f, 0.5f), 0.0f).x));
+    GIANT_CHECK(std::isnan(cc_painted_white(512, 512, eye(512, 512, 60.0f, 0.5f), std::numeric_limits<float>::quiet_NaN()).x));
 }

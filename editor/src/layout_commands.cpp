@@ -3,6 +3,7 @@
 // graph panel shows (show_scatter_graph: ScatterGraphView). View state, like
 // the camera: not undoable.
 #include "editor_commands.h"
+#include "ui/theme.h"
 
 #include "giant/core/assert.h"
 #include "giant/world/scatter_graph.h"
@@ -263,6 +264,36 @@ void register_layout_commands(ai::CommandRegistry& registry, EditorState& state)
              }
              if (args.value("redock", false)) layout.request_dock(layout.preset());
              return CommandResult::success({{"preset", state.layout.preset()}, {"ui_scale", state.layout.ui_scale_setting()}});
+         }});
+
+    add(registry,
+        {"set_editor_theme",
+         "The editor's look: theme (Dark, Midnight or Light), accent (a colour as \"#rrggbb\": what is picked, held or "
+         "chosen; the View menu offers Blue #4d8dff, Violet #8b6cff, Teal #2fb38a, Orange #f08a3c, Rose #e8578a and Gold "
+         "#d9a520) and density (comfortable or compact: compact trims padding, never text). Fields left out stay as they "
+         "are; with none it changes nothing and reports the look. View state, kept between runs: not undoable. Nothing "
+         "changes if any argument is refused.",
+         Json::parse(R"({"type": "object", "additionalProperties": false,
+             "properties": {"theme": {"enum": ["Dark", "Midnight", "Light"]},
+                            "accent": {"type": "string", "pattern": "^#?[0-9a-fA-F]{6}$"},
+                            "density": {"enum": ["comfortable", "compact"]}}})"),
+         false,
+         [&state](const Json& args, CommandContext&) {
+             ThemeSettings theme = state.layout.theme();
+             if (args.contains("theme")) theme.theme = args["theme"].get<std::string>();
+             if (args.contains("accent")) {
+                 const std::optional<Rgb> rgb = parse_hex(args["accent"].get<std::string>());
+                 if (!rgb) return CommandResult::failure("accent is a colour as #rrggbb");
+                 theme.accent = *rgb;
+             }
+             if (args.contains("density")) {
+                 const std::optional<Density> d = density_from(args["density"].get<std::string>());
+                 if (!d) return CommandResult::failure("density is comfortable or compact");
+                 theme.density = *d;
+             }
+             if (!state.layout.set_theme(theme)) return CommandResult::failure("theme is Dark, Midnight or Light");
+             const ThemeSettings& now = state.layout.theme();
+             return CommandResult::success({{"theme", now.theme}, {"accent", to_hex(now.accent)}, {"density", density_name(now.density)}});
          }});
 }
 

@@ -90,11 +90,17 @@ private:
 // Metres the cloud pattern repeats over.
 double cloud_tile_metres(const world::Weather& weather);
 
+// The snow the camera's picture is of, for `weather_lighting`'s lift: the ground's cover, less
+// under a roof (`shelter` 0 open to 1 covered: a room is no snowfield), none where snow is not
+// drawn (`drawn`: RenderSettings::wet_surfaces). Bad numbers: none.
+float snow_in_view(float snow_cover, float shelter, bool drawn);
+
 // The renderer's lighting for a scene: its own, or under its weather (the
 // sun through the air, the sky's light greyed by clouds). `daylight`: the
 // sky's light against the day's (a clock's, ClockLight); none: by the sun.
+// (`snow_cover`: the ground's, which holds the picture lighter by day.)
 render::Lighting weather_lighting(const world::Lighting& lighting, const std::optional<world::Weather>& weather,
-                                  std::optional<float> daylight = std::nullopt);
+                                  std::optional<float> daylight = std::nullopt, float snow_cover = 0.0f);
 // The renderer's sky for a weather (off without one), with what falls
 // and the ground (`ground`, `time`: WeatherState's).
 render::Sky weather_sky(const world::Lighting& lighting, const std::optional<world::Weather>& weather,

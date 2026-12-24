@@ -7,10 +7,13 @@
 #include "giant/platform/window.h"
 #include "giant/rhi/rhi.h"
 
+#include "theme.h"
+
 #include <memory>
 #include <vector>
 
 struct ImGuiContext;
+struct ImFont;
 
 namespace giant::editor {
 
@@ -46,6 +49,10 @@ public:
     static constexpr float k_max_scale = 3.0f;
     float ui_scale() const { return m_scale; }
 
+    // The look (theme, accent, density), taken at the next begin_frame when it changed.
+    void set_theme(const ThemeSettings& theme);
+    const ThemeSettings& theme() const { return m_theme; }
+
     // True when the UI wants the keyboard (a text field has focus), so
     // shortcuts and game input should leave it alone.
     bool wants_keyboard() const;
@@ -72,6 +79,9 @@ private:
     float m_scale = 1.0f;         // asked for (set_ui_scale)
     float m_scale_applied = 0.0f; // the style's now
     bool m_create_failed = false; // logged once
+    ThemeSettings m_theme, m_theme_applied;
+    ImFont* m_text_font = nullptr;
+    ImFont* m_bold_font = nullptr;
 
     // ImGui's textures on the GPU, and their rows still to copy there.
     struct UiTexture {

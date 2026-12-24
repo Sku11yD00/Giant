@@ -3,6 +3,7 @@
 // entities. Selection and the camera are view state; duplicate_entities is an
 // undoable scene change.
 #include "editor_commands.h"
+#include "physics_state.h"
 #include "play_state.h"
 #include "viewport_pick.h"
 
@@ -10,6 +11,7 @@
 #include "giant/world/prefab.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <memory>
 #include <set>
@@ -41,6 +43,25 @@ Json triple(double limit, const char* description) {
 
 DVec3 dvec3(const Json& j) { return {j[0].get<double>(), j[1].get<double>(), j[2].get<double>()}; }
 Json json(const DVec3& v) { return Json::array({v.x, v.y, v.z}); }
+
+constexpr std::array<const char*, 4> k_tool_names = {"pick", "move", "turn", "size"};
+
+} // namespace
+
+const char* tool_name(ViewportTool::Kind kind) { return k_tool_names[static_cast<usize>(kind)]; }
+
+namespace {
+
+Json tool_json(const ViewportTool& t) {
+    return {{"tool", tool_name(t.kind)}, {"local", t.local}, {"snap", t.snap},
+            {"snap_move", t.snap_move}, {"snap_turn", t.snap_turn}, {"snap_size", t.snap_size}};
+}
+
+Json pause_json(const EditorState& state) {
+    const bool playing = state.play != nullptr && state.play->playing();
+    const bool simulating = state.physics != nullptr && state.physics->simulating();
+    return {{"paused", state.pause.on}, {"steps_left", state.pause.steps}, {"playing", playing}, {"simulating", simulating}};
+}
 
 } // namespace
 
@@ -231,6 +252,67 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
                      if (state.scene.find(created->back().id) != nullptr) state.selected = created->back().id;
                  }));
              return CommandResult::success({{"ids", std::move(ids)}});
+         }});
+
+    add(registry,
+        {"set_viewport_tool",
+         "Sets the viewport's tool (the toolbar's Pick, Move, Turn and Size; keys Q, W, E, R): pick only picks what is "
+         "clicked, the others show their handles on it. Also `local` (the handles along the thing's own axes, else "
+         "the world's), `snap` (drag in steps; Ctrl held while dragging does the other) and the steps: `snap_move` "
+         "(metres), `snap_turn` (degrees), `snap_size` (of the size). Any part, all checked first. View state: not "
+         "undoable. Returns the tool as it is now.",
+         Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
+             "tool": {"type": "string", "enum": ["pick", "move", "turn", "size"]},
+             "local": {"type": "boolean"},
+             "snap": {"type": "boolean"},
+             "snap_move": {"type": "number", "minimum": 0.001, "maximum": 100},
+             "snap_turn": {"type": "number", "minimum": 1, "maximum": 90},
+             "snap_size": {"type": "number", "minimum": 0.001, "maximum": 10}}})"),
+         false,
+         [&state](const Json& args, CommandContext&) {
+             ViewportTool t = state.tool;
+             if (args.contains("tool")) {
+                 const std::string name = args["tool"].get<std::string>();
+                 const auto it = std::find_if(k_tool_names.begin(), k_tool_names.end(), [&](const char* n) { return name == n; });
+                 if (it == k_tool_names.end()) return CommandResult::failure("no tool " + name);
+                 t.kind = static_cast<ViewportTool::Kind>(it - k_tool_names.begin());
+             }
+             if (args.contains("local")) t.local = args["local"].get<bool>();
+             if (args.contains("snap")) t.snap = args["snap"].get<bool>();
+             if (args.contains("snap_move")) t.snap_move = args["snap_move"].get<float>();
+             if (args.contains("snap_turn")) t.snap_turn = args["snap_turn"].get<float>();
+             if (args.contains("snap_size")) t.snap_size = args["snap_size"].get<float>();
+             state.tool = t;
+             return CommandResult::success(tool_json(t));
+         }});
+
+    add(registry,
+        {"pause_game",
+         "Pauses (`on` true) or resumes (false) play and simulating, as the toolbar's Pause (F7): while paused "
+         "nothing moves, scripts wait and in play the mouse is the editor's, so settings can be changed. `step` "
+         "(1 to 600) lets that many frames of 1/60 s through and pauses again (the toolbar's Step, F8); it pauses "
+         "first if not paused. Refused when neither plays nor simulates; the pause is forgotten once both have "
+         "stopped. View state: not undoable. Returns whether it is paused, steps left, playing, simulating.",
+         Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
+             "on": {"type": "boolean"},
+             "step": {"type": "integer", "minimum": 1, "maximum": 600}}})"),
+         false,
+         [&state](const Json& args, CommandContext&) {
+             const bool playing = state.play != nullptr && state.play->playing();
+             const bool simulating = state.physics != nullptr && state.physics->simulating();
+             if (!playing && !simulating) return CommandResult::failure("nothing to pause: neither playing nor simulating");
+             if (args.contains("on") && args.contains("step") && !args["on"].get<bool>()) {
+                 return CommandResult::failure("step pauses: it cannot go with on false");
+             }
+             if (args.contains("on")) {
+                 state.pause.on = args["on"].get<bool>();
+                 state.pause.steps = 0;
+             }
+             if (args.contains("step")) {
+                 state.pause.on = true;
+                 state.pause.steps = std::min(state.pause.steps + args["step"].get<u32>(), 600u); // (steps asked again add up)
+             }
+             return CommandResult::success(pause_json(state));
          }});
 }
 

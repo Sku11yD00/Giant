@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -3873,6 +3874,111 @@ GIANT_TEST("render: d3d12 rain at the feet is no dry circle: as much falls strai
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 snow at the feet does not pulse: as much is seen over the ground at every moment of the sheets' pass") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 128, k_h = 128;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // Night, dark ground 1.7 m under the eye (the sheets' 2 m span is cut short), a lamp far
+    // overhead: near flakes and far ones are lit alike, so their light counts them.
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.02f, 0.02f, 0.02f};
+    std::vector<Instance> instances(1);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].scale = {128.0f, 1.0f, 128.0f};
+    instances[0].material = 0;
+    std::vector<LocalLight> lights(1);
+    lights[0].range = 200.0f;
+    lights[0].intensity = 0.4f * 26.0f * 26.0f; // (0.4 at the flakes: the ground, 0.02 of it back, stays dark)
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    frame.settings.physical_sky = false;
+    frame.settings.air_light = false;
+    frame.settings.air_dust = 0.0f;
+    frame.view.vertical_fov_degrees = 50.0f;
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(-90.0f));
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, -0.8f, 0.2f});
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sky_light = {0.004f, 0.005f, 0.008f};
+    frame.lighting.ground_light = {0.002f, 0.002f, 0.002f};
+    frame.lighting.exposure = 4.0f;
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.sky.on = true;
+    const auto draw = [&] {
+        for (int i = 0; i < 4; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    // The flakes' light over the bare ground's at eight moments 0.06 s apart (the sheets are a
+    // quarter of their pass apart, 0.42 s: every stage of it), summed over ten places, so the
+    // luck of which flakes fall where evens out.
+    constexpr int k_moments = 8, k_places = 10;
+    double seen[k_moments] = {};
+    for (int place = 0; place < k_places; ++place) {
+        frame.view.position = {7.3 * place - 30.0, 1.7, 3.1 * place};
+        lights[0].position = frame.view.position + DVec3{0.0, 25.0, 0.0};
+        frame.lights = lights;
+        frame.sky.snow = 0.0f;
+        const std::vector<u8> bare = draw();
+        GIANT_CHECK(bare.size() == usize{k_w} * k_h * 4);
+        if (bare.size() != usize{k_w} * k_h * 4) return;
+        // (Ground dim enough that a flake over it adds light.)
+        long ground = 0;
+        for (usize i = 0; i < bare.size(); i += 4) ground += bare[i] + bare[i + 1] + bare[i + 2];
+        if (place == 0) std::printf("snow at the feet: bare ground %.1f of 255\n", static_cast<double>(ground) / (3.0 * k_w * k_h));
+        GIANT_CHECK(ground < 96L * 3 * k_w * k_h);
+        for (int moment = 0; moment < k_moments; ++moment) {
+            frame.sky.time = 10.0 + 0.06 * moment;
+            frame.sky.snow = 1.0f;
+            const std::vector<u8> with = draw();
+            GIANT_CHECK(renderer->last_stats().falling);
+            GIANT_CHECK(with.size() == bare.size());
+            if (with.size() != bare.size()) return;
+            for (usize i = 0; i < with.size(); i += 4) {
+                seen[moment] += std::max(with[i] + with[i + 1] + with[i + 2] - (bare[i] + bare[i + 1] + bare[i + 2]), 0);
+            }
+        }
+    }
+    double least = seen[0], most = seen[0];
+    for (const double s : seen) {
+        std::printf("snow at the feet: %.0f\n", s);
+        least = std::min(least, s);
+        most = std::max(most, s);
+    }
+    GIANT_CHECK(least > 0.0);
+    // (The sheets' weights summed: 2 to 3 over a pass when a sheet met the ground whole, one
+    // number now. What is left is the luck of the flakes.)
+    GIANT_CHECK(most < least * 1.3);
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 snow in a gale looking straight up or down is not in rows: the smeared flakes lie as freely as calm ones") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
@@ -5165,6 +5271,333 @@ GIANT_TEST("render: local lights in view are counted, lit views only, and can be
     frame.settings.local_lights = false;
     draw();
     GIANT_CHECK(renderer->last_stats().lights == 0);
+    device->destroy(target);
+}
+
+GIANT_TEST("render: lamps hidden behind walls: none on a device that draws nothing (null device)") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    rhi::TextureDesc target_desc;
+    target_desc.width = 64;
+    target_desc.height = 32;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    std::vector<Instance> instances(1);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[0].position = {0.0, 0.0, -3.0};
+    instances[0].scale = {20.0f, 6.0f, 0.3f};
+    std::vector<LocalLight> lights(2);
+    lights[0].position = {0.0, 1.0, -2.0};
+    lights[1].position = {0.0, 1.0, -20.0};
+    FrameInput frame;
+    frame.instances = instances;
+    frame.lights = lights;
+    for (int i = 0; i < 8; ++i) {
+        rhi::CommandList* cmd = device->begin_frame(nullptr);
+        GIANT_CHECK(cmd != nullptr);
+        if (cmd == nullptr) break;
+        renderer->render(*cmd, target, frame);
+        device->end_frame();
+        // (The null device's depth reads as the sky: nothing is ever hidden behind it.)
+        GIANT_CHECK(renderer->last_stats().lights == 2 && renderer->last_stats().lights_hidden == 0);
+    }
+    device->destroy(target);
+}
+
+GIANT_TEST("render: d3d12 a lamp behind a wall is left out, the picture the same; out from behind it, back at once") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 128, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // A floor, a wall 6 m ahead across the whole view, a lamp before it and three in the room behind.
+    std::vector<Instance> instances(2);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = DVec3{700.0, 0.0, -20.0};
+    instances[0].scale = {80.0f, 1.0f, 80.0f};
+    instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[1].position = DVec3{700.0, 4.0, -6.0};
+    instances[1].scale = {60.0f, 8.0f, 0.4f};
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.8f, 0.8f, 0.8f};
+    materials[0].roughness = 0.9f;
+    std::vector<LocalLight> lights(4);
+    lights[0].position = {700.0, 1.0, -3.0};
+    lights[0].range = 2.5f;
+    for (u32 i = 1; i < 4; ++i) {
+        lights[i].position = {698.0 + 2.0 * i - 2.0, 1.5, -12.0};
+        lights[i].range = 3.0f;
+        lights[i].shadow_id = 40 + i;
+    }
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.gi = false;
+    frame.settings.physical_sky = false;
+    frame.settings.reflections = false;
+    frame.settings.screen_space_reflections = false;
+    frame.settings.antialiasing = false;
+    frame.view.position = {700.0, 1.6, 0.0};
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lights = lights;
+    frame.lighting.background = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sun_direction = {0.0f, 1.0f, 0.0f};
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sky_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.ground_light = {0.0f, 0.0f, 0.0f};
+    const auto draw = [&](int frames) {
+        for (int i = 0; i < frames; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const std::vector<u8> hiding = draw(12);
+    const RenderStats hid = renderer->last_stats();
+    std::printf("    behind the wall: lights %u, hidden %u\n", hid.lights, hid.lights_hidden);
+    GIANT_CHECK(hid.lights == 1 && hid.lights_hidden == 3);
+    frame.settings.light_occlusion = false;
+    const std::vector<u8> every = draw(12);
+    GIANT_CHECK(renderer->last_stats().lights == 4 && renderer->last_stats().lights_hidden == 0);
+    // The same picture: the hidden lamps lit nothing that shows.
+    int worst = 0;
+    for (usize i = 0; i < hiding.size() && i < every.size(); ++i) worst = std::max(worst, std::abs(int(hiding[i]) - int(every[i])));
+    std::printf("    picture with and without hiding: at most %d apart\n", worst);
+    GIANT_CHECK(hiding.size() == every.size() && worst <= 1);
+    // Occlusion culling off: nothing is hidden.
+    frame.settings.light_occlusion = true;
+    frame.settings.occlusion_culling = false;
+    draw(6);
+    GIANT_CHECK(renderer->last_stats().lights == 4 && renderer->last_stats().lights_hidden == 0);
+    frame.settings.occlusion_culling = true;
+    draw(12);
+    GIANT_CHECK(renderer->last_stats().lights_hidden == 3);
+    // The camera through the wall's plane in one frame (a teleport): never hidden from a copy
+    // drawn on the other side; seen in the first frame.
+    frame.view.position = {700.0, 1.6, -10.0};
+    draw(1);
+    GIANT_CHECK(renderer->last_stats().lights_hidden == 0 && renderer->last_stats().lights >= 3);
+    // The window changes size: copies of the old size are never read.
+    target_desc.width = 96;
+    const rhi::TextureHandle smaller = device->create_texture(target_desc);
+    frame.view.position = {700.0, 1.6, 0.0};
+    for (int i = 0; i < 12; ++i) {
+        rhi::CommandList* cmd = device->begin_frame(nullptr);
+        if (cmd == nullptr) break;
+        renderer->render(*cmd, (i & 1) != 0 ? smaller : target, frame);
+        device->end_frame();
+    }
+    device->wait_idle();
+    GIANT_CHECK(renderer->last_stats().lights + renderer->last_stats().lights_hidden == 4);
+    device->destroy(smaller);
+    device->destroy(target);
+}
+
+GIANT_TEST("render: d3d12 a lamp in a closed room whose reach comes through the wall is hidden once its shadow is read") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    rhi::TextureDesc target_desc;
+    target_desc.width = 128;
+    target_desc.height = 64;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // A floor; a room 12 m wide, 4 m tall and 12 m deep behind a wall 6 m ahead (its front wall
+    // across the whole view), closed all round; a lamp in it whose 10 m reach comes through the
+    // front wall to 2 m from the camera (its sphere is never hidden).
+    std::vector<Instance> instances;
+    const auto add = [&](BuiltinMesh m, const DVec3& p, const Vec3& scale) {
+        Instance i;
+        i.mesh = renderer->builtin(m);
+        i.position = p;
+        i.scale = scale;
+        instances.push_back(i);
+    };
+    add(BuiltinMesh::plane, {500.0, 0.0, -20.0}, {80.0f, 1.0f, 80.0f});
+    add(BuiltinMesh::cube, {500.0, 4.0, -6.0}, {60.0f, 8.0f, 0.4f});   // front wall
+    add(BuiltinMesh::cube, {500.0, 2.0, -18.2}, {12.4f, 4.0f, 0.4f});  // back
+    add(BuiltinMesh::cube, {493.8, 2.0, -12.0}, {0.4f, 4.0f, 12.4f});  // sides
+    add(BuiltinMesh::cube, {506.2, 2.0, -12.0}, {0.4f, 4.0f, 12.4f});
+    add(BuiltinMesh::cube, {500.0, 4.2, -12.0}, {12.8f, 0.4f, 12.8f}); // ceiling
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.8f, 0.8f, 0.8f};
+    materials[0].roughness = 0.9f;
+    std::vector<LocalLight> lights(1);
+    lights[0].position = {500.0, 2.0, -12.0};
+    lights[0].range = 10.0f;
+    lights[0].shadow_id = 77;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.gi = false;
+    frame.settings.physical_sky = false;
+    frame.settings.reflections = false;
+    frame.settings.screen_space_reflections = false;
+    frame.settings.antialiasing = false;
+    frame.view.position = {500.0, 1.6, 0.0};
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lights = lights;
+    frame.lighting.background = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sun_direction = {0.0f, 1.0f, 0.0f};
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sky_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.ground_light = {0.0f, 0.0f, 0.0f};
+    const auto draw = [&](int frames) {
+        for (int i = 0; i < frames; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const std::vector<u8> hiding = draw(24);
+    const RenderStats hid = renderer->last_stats();
+    std::printf("    in its room: lights %u, hidden %u\n", hid.lights, hid.lights_hidden);
+    GIANT_CHECK(hid.lights == 0 && hid.lights_hidden == 1);
+    // The same picture with it shaded: its light never came through the wall.
+    frame.settings.light_occlusion = false;
+    const std::vector<u8> every = draw(24);
+    GIANT_CHECK(renderer->last_stats().lights == 1);
+    int worst = 0;
+    for (usize i = 0; i < hiding.size() && i < every.size(); ++i) worst = std::max(worst, std::abs(int(hiding[i]) - int(every[i])));
+    std::printf("    picture with and without: at most %d apart\n", worst);
+    GIANT_CHECK(hiding.size() == every.size() && worst <= 1);
+    // The front wall taken away: shaded again within a few frames (its box grows by all the
+    // wall may have shadowed; the depth the CPU tests against is two frames old).
+    frame.settings.light_occlusion = true;
+    draw(24);
+    GIANT_CHECK(renderer->last_stats().lights_hidden == 1);
+    instances[1].position = DVec3{500.0, 4.0, 30.0};
+    frame.instances = instances;
+    const std::vector<u8> opened = draw(6);
+    GIANT_CHECK(renderer->last_stats().lights == 1);
+    // ...lighting the floor before the room as it does with lit boxes off (shading clips it to
+    // its box: the box grew with the wall's going).
+    frame.settings.light_occlusion = false;
+    const std::vector<u8> plain = draw(6);
+    worst = 0;
+    for (usize i = 0; i < opened.size() && i < plain.size(); ++i) worst = std::max(worst, std::abs(int(opened[i]) - int(plain[i])));
+    std::printf("    opened, with and without lit boxes: at most %d apart\n", worst);
+    GIANT_CHECK(opened.size() == plain.size() && worst <= 1);
+    device->destroy(target);
+}
+
+GIANT_TEST("render: d3d12 a long thin thing wholly behind a wall is culled by its box, though its sphere reaches past the wall") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    rhi::TextureDesc target_desc;
+    target_desc.width = 128;
+    target_desc.height = 64;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // A floor, a wall 6 m ahead across the whole view; behind it a plank 40 m long and 5 cm
+    // thin (its sphere, 35 m round, reaches back past the camera: never hidden by a sphere),
+    // and a small cube (hidden by its sphere as by its box).
+    std::vector<Instance> instances(4);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = DVec3{-300.0, 0.0, -20.0};
+    instances[0].scale = {80.0f, 1.0f, 80.0f};
+    instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[1].position = DVec3{-300.0, 4.0, -6.0};
+    instances[1].scale = {60.0f, 8.0f, 0.4f};
+    instances[2].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[2].position = DVec3{-300.0, 2.0, -7.5};
+    instances[2].scale = {40.0f, 0.05f, 0.3f};
+    instances[3].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[3].position = DVec3{-300.0, 2.0, -7.0};
+    instances[3].scale = {0.5f, 0.5f, 0.5f};
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.8f, 0.8f, 0.8f};
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.gi = false;
+    frame.view.position = {-300.0, 1.6, 0.0};
+    frame.instances = instances;
+    frame.materials = materials;
+    const auto draw = [&]() {
+        frame.instances = instances;
+        for (int i = 0; i < 12; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return renderer->last_stats();
+    };
+    RenderStats s = draw();
+    std::printf("    behind the wall: instances %u, occluded %u\n", s.instances, s.occluded_instances);
+    GIANT_CHECK(s.from_gpu && s.instances == 2); // the floor and the wall
+    // Before the wall: drawn.
+    instances[2].position = DVec3{-300.0, 2.0, -5.0};
+    GIANT_CHECK(draw().instances == 3);
+    // Turned a quarter round y (40 m deep), its near end before the wall: drawn.
+    instances[2].rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, 1.5707964f);
+    instances[2].position = DVec3{-300.0, 2.0, -24.0};
+    GIANT_CHECK(draw().instances == 3);
+    // Turned and wholly behind: culled.
+    instances[2].position = DVec3{-300.0, 2.0, -28.0};
+    GIANT_CHECK(draw().instances == 2);
+    // Looking down on a floor slab: a slab hanging under it is culled (its sphere, 10 m round,
+    // reaches up past the camera), as is the ground far under it; one lying on it is drawn.
+    instances[0].position = DVec3{-300.0, -100.0, -2.0};
+    instances[1].position = DVec3{-300.0, 0.0, -2.0};
+    instances[1].scale = {60.0f, 0.3f, 60.0f};
+    instances[2].rotation = Quat{};
+    instances[2].scale = {12.0f, 0.1f, 12.0f};
+    instances[2].position = DVec3{-300.0, -0.5, -2.0};
+    instances[3].position = DVec3{-300.0, -3.0, -2.0};
+    frame.view.position = {-300.0, 1.6, -2.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -1.5707964f);
+    s = draw();
+    std::printf("    under the floor: instances %u\n", s.instances);
+    GIANT_CHECK(s.instances == 1);
+    instances[2].position = DVec3{-300.0, 0.2, -2.0};
+    GIANT_CHECK(draw().instances == 2);
     device->destroy(target);
 }
 
@@ -7366,7 +7799,9 @@ GIANT_TEST("render: d3d12 a laid instance a few centimetres under the ground's t
     std::vector<Material> materials(2);
     materials[0].base_color = {0.05f, 0.05f, 0.05f};
     materials[0].roughness = 0.9f;
-    materials[1].base_color = {0.9f, 0.05f, 0.05f};
+    // (Red enough that the grain of a laid mesh with no images, laid_grain, leaves every pixel
+    // of it red: its paler stones not washed out, its bitumen not too dim to tell.)
+    materials[1].base_color = {0.6f, 0.02f, 0.02f};
     materials[1].roughness = 0.9f;
     FrameInput frame;
     frame.settings.auto_exposure = false;
@@ -7406,10 +7841,18 @@ GIANT_TEST("render: d3d12 a laid instance a few centimetres under the ground's t
     GIANT_CHECK(laid.size() == size && plain.size() == size && deep.size() == size);
     if (laid.size() == size && plain.size() == size && deep.size() == size) {
         usize red_laid = 0, red_plain = 0, red_deep = 0;
+        int shown = 0;
         for (u32 y = k_h / 2; y < k_h; ++y) {
             for (u32 x = 0; x < k_w; ++x) {
                 const usize i = (static_cast<usize>(y) * k_w + x) * 4;
-                const auto red = [i](const std::vector<u8>& p) { return int{p[i]} > 3 * int{p[i + 1]} + 20 ? usize{1} : usize{0}; };
+                // (Red against the grey ground, by a margin its grain keeps: a laid mesh with no
+                // images has tarmac's grain, laid_grain, whose bitumen is dim and whose stones
+                // shine a little.)
+                const auto red = [i](const std::vector<u8>& p) { return int{p[i]} > int{p[i + 1]} * 3 / 2 + 10 ? usize{1} : usize{0}; };
+                if (red(laid) == 0 && shown < 4) {
+                    std::printf("laid: not red at %u, %u: %d %d %d\n", x, y, int{laid[i]}, int{laid[i + 1]}, int{laid[i + 2]});
+                    ++shown;
+                }
                 red_laid += red(laid);
                 red_plain += red(plain);
                 red_deep += red(deep);
@@ -7419,6 +7862,98 @@ GIANT_TEST("render: d3d12 a laid instance a few centimetres under the ground's t
         std::printf("laid: red pixels of %zu: laid %zu, not %zu, deep %zu\n", half, red_laid, red_plain, red_deep);
         GIANT_CHECK(red_laid == half && red_plain == 0 && red_deep == 0);
     }
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
+GIANT_TEST("render: d3d12 a laid mesh with no images has a grain up close, and nearly one colour from far (nothing finer than a pixel)") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 96, k_h = 48;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // A grey slab 800 m square, a repeat of its texture coordinates 4 m, seen from straight above.
+    geometry::TriangleMesh slab;
+    for (const float z : {-400.0f, 400.0f}) {
+        for (const float x : {-400.0f, 400.0f}) {
+            geometry::Vertex v;
+            v.position = {x, 0.03f, z};
+            v.normal = {0.0f, 1.0f, 0.0f};
+            v.uv = {x * 0.25f, z * 0.25f};
+            slab.vertices.push_back(v);
+        }
+    }
+    slab.indices = {0, 2, 1, 1, 2, 3};
+    const MeshId mesh = renderer->add_mesh(geometry::build_clusters(slab));
+    GIANT_CHECK(mesh != k_no_mesh);
+    std::vector<Instance> instances(1);
+    instances[0].mesh = mesh;
+    instances[0].laid = true;
+    instances[0].always_mesh = true;
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.2f, 0.2f, 0.2f};
+    materials[0].roughness = 0.9f;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    frame.settings.multisampling = false;
+    frame.settings.tone_mapper = ToneMapper::linear;
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -1.5707963f);
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.sun_direction = {0.0f, 1.0f, 0.0f};
+    frame.lighting.sun_light = {1.0f, 1.0f, 1.0f};
+    frame.lighting.sky_light = {0.1f, 0.1f, 0.1f};
+    frame.lighting.ground_light = {0.05f, 0.05f, 0.05f};
+    // How far the picture's greens spread (the greatest less the least), from `height` up.
+    const auto spread = [&](double height) {
+        frame.view.position = {0.0, height, 0.0};
+        for (int i = 0; i < 3; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        const auto pixels = device->read_texture(target);
+        GIANT_CHECK(pixels.size() == usize{k_w} * k_h * 4);
+        int least = 255, most = 0;
+        for (usize i = 1; i < pixels.size(); i += 4) {
+            least = std::min(least, int{pixels[i]});
+            most = std::max(most, int{pixels[i]});
+        }
+        return pixels.empty() ? -1 : most - least;
+    };
+    // (From 0.15 m a pixel is under 4 mm: the blotches and some of the stones show. From 300 m it
+    // is metres: nothing does.)
+    const int close = spread(0.15), far = spread(300.0);
+    std::printf("laid grain: spread %d from 0.15 m, %d from 300 m\n", close, far);
+    GIANT_CHECK(close >= 6); // (a flat colour spreads 0 or 1)
+    // (From far only the widest stretches of older and newer surface are left, tens of metres
+    // across: a few levels over the whole picture, none of the stones' contrast.)
+    GIANT_CHECK(far >= 0 && far <= 8 && far * 4 <= close);
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);
@@ -8318,6 +8853,207 @@ GIANT_TEST("render: a colour-blind filter leaves greys alone, tells apart what s
     GIANT_CHECK(colour_filter_bits(checking) == 0);
 }
 
+GIANT_TEST("render: the UI's colour-blind filter is the picture's: the same bits by another layout, none where the picture has none") {
+    RenderSettings s;
+    GIANT_CHECK(ui_colour_filter(s) == 0);
+    for (u32 kind = 1; kind < k_colour_filter_count; ++kind) {
+        s.colour_filter = static_cast<ColourFilter>(kind);
+        s.colour_filter_strength = 1.0f;
+        GIANT_CHECK(ui_colour_filter(s) == (kind | (255u << 8)));
+        s.colour_filter_strength = 0.5f;
+        GIANT_CHECK(ui_colour_filter(s) == (kind | (128u << 8)));
+        s.colour_filter_strength = NAN; // (as 1)
+        GIANT_CHECK(ui_colour_filter(s) == (kind | (255u << 8)));
+        s.colour_filter_strength = 0.0f;
+        GIANT_CHECK(ui_colour_filter(s) == 0);
+        s.colour_filter_strength = 1.0f;
+        s.debug_view = DebugView::clusters; // (a view that checks the light: its UI keeps its colours too)
+        GIANT_CHECK(ui_colour_filter(s) == 0);
+        s.debug_view = DebugView::lit;
+    }
+    s.colour_filter = static_cast<ColourFilter>(9);
+    GIANT_CHECK(ui_colour_filter(s) == 0);
+}
+
+GIANT_TEST("render: d3d12 a UI list's colour-blind filter changes its tints, images and blends as the picture's would, by kind and amount") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    const std::unique_ptr<rhi::Device> device = rhi::create_device(desc);
+#if GIANT_RHI_HAS_D3D12
+    GIANT_CHECK(device != nullptr);
+#endif
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+#if defined(GIANT_REQUIRE_VALIDATION)
+    GIANT_CHECK(device->validation_enabled());
+#endif
+    constexpr u32 k_w = 96, k_h = 64;
+    rhi::TextureDesc t;
+    t.width = 4;
+    t.height = 4;
+    t.format = rhi::Format::rgba8_unorm;
+    t.usage = rhi::TextureUsage::render_target | rhi::TextureUsage::sampled;
+    const rhi::TextureHandle white = device->create_texture(t);
+    const rhi::TextureHandle picture = device->create_texture(t); // an image a screen shows: an orange
+    t.width = k_w;
+    t.height = k_h;
+    t.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(t);
+    const auto rgba = [](u32 r, u32 g, u32 b, u32 a) { return r | (g << 8) | (b << 16) | (a << 24); };
+    // A sheet of colours: two wide quads whose corners differ (every hue between, blended in gamma space as
+    // the UI is), a row of flat tints, the image untinted and tinted, and a half-clear red over a green.
+    std::vector<rhi::UiVertex> vertices;
+    std::vector<u32> indices;
+    std::vector<rhi::UiDrawCommand> commands;
+    const auto quad = [&](float x0, float y0, float x1, float y1, u32 c00, u32 c10, u32 c11, u32 c01, rhi::TextureHandle texture) {
+        const u32 base = static_cast<u32>(vertices.size());
+        vertices.push_back({x0, y0, 0.0f, 0.0f, c00});
+        vertices.push_back({x1, y0, 1.0f, 0.0f, c10});
+        vertices.push_back({x1, y1, 1.0f, 1.0f, c11});
+        vertices.push_back({x0, y1, 0.0f, 1.0f, c01});
+        rhi::UiDrawCommand cmd;
+        cmd.first_index = static_cast<u32>(indices.size());
+        cmd.index_count = 6;
+        cmd.clip_max_x = 1e9f;
+        cmd.clip_max_y = 1e9f;
+        cmd.texture = rhi::ui_texture_id(texture);
+        for (const u32 i : {0u, 1u, 2u, 0u, 2u, 3u}) indices.push_back(base + i);
+        commands.push_back(cmd);
+    };
+    quad(0, 0, 48, 32, rgba(255, 0, 0, 255), rgba(0, 255, 0, 255), rgba(0, 0, 255, 255), rgba(255, 255, 255, 255), white);
+    quad(48, 0, 96, 32, rgba(255, 255, 0, 255), rgba(0, 255, 255, 255), rgba(255, 0, 255, 255), rgba(0, 0, 0, 255), white);
+    const u32 tints[8] = {rgba(220, 40, 40, 255), rgba(40, 200, 60, 255), rgba(40, 60, 230, 255), rgba(128, 128, 128, 255),
+                          rgba(255, 255, 255, 255), rgba(230, 200, 40, 255), rgba(20, 20, 20, 255), rgba(180, 80, 200, 255)};
+    for (u32 k = 0; k < 8; ++k) quad(static_cast<float>(k * 8), 32, static_cast<float>(k * 8 + 8), 48, tints[k], tints[k], tints[k], tints[k], white);
+    quad(64, 32, 80, 48, rgba(255, 255, 255, 255), rgba(255, 255, 255, 255), rgba(255, 255, 255, 255), rgba(255, 255, 255, 255), picture);
+    quad(80, 32, 96, 48, rgba(120, 255, 120, 255), rgba(120, 255, 120, 255), rgba(120, 255, 120, 255), rgba(120, 255, 120, 255), picture);
+    quad(0, 48, 96, 64, rgba(30, 180, 50, 255), rgba(30, 180, 50, 255), rgba(30, 180, 50, 255), rgba(30, 180, 50, 255), white);
+    quad(16, 48, 80, 64, rgba(230, 30, 30, 128), rgba(230, 30, 30, 128), rgba(230, 30, 30, 128), rgba(230, 30, 30, 128), white);
+    // (`second`: the sheet drawn once more over the first as another list of the same frame, with that filter.)
+    const auto draw = [&](u32 filter, std::optional<u32> second = std::nullopt) {
+        const rhi::UiDrawList lists[2] = {{vertices, indices, commands, filter}, {vertices, indices, commands, second.value_or(0u)}};
+        // (Twice: the textures are cleared in the first frame's passes and read from then on.)
+        for (int i = 0; i < 2; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd == nullptr) break;
+            rhi::RenderPassDesc pass;
+            pass.colors[0] = {white, rhi::LoadOp::clear, {1, 1, 1, 1}};
+            cmd->begin_render_pass(pass);
+            cmd->end_render_pass();
+            pass.colors[0] = {picture, rhi::LoadOp::clear, {0.9f, 0.45f, 0.1f, 1}};
+            cmd->begin_render_pass(pass);
+            cmd->end_render_pass();
+            pass.colors[0] = {target, rhi::LoadOp::clear, {0, 0, 0, 1}};
+            cmd->begin_render_pass(pass);
+            cmd->end_render_pass();
+            cmd->draw_ui(target, rhi::UiFrame{std::span<const rhi::UiDrawList>(lists, second ? 2u : 1u)});
+            device->end_frame();
+            device->wait_idle();
+        }
+        return device->read_texture(target);
+    };
+    const auto decode = [](u8 v) {
+        const float c = static_cast<float>(v) / 255.0f;
+        return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+    };
+    const auto encode = [](float c) {
+        c = std::clamp(c, 0.0f, 1.0f);
+        return 255.0f * (c <= 0.0031308f ? c * 12.92f : 1.055f * std::pow(c, 1.0f / 2.4f) - 0.055f);
+    };
+    const std::vector<u8> plain = draw(0);
+    GIANT_CHECK(plain.size() == static_cast<usize>(k_w) * k_h * 4);
+    if (plain.size() != static_cast<usize>(k_w) * k_h * 4) return;
+    // With no filter it is what was asked for: each flat tint its own bytes, the image its orange.
+    for (u32 k = 0; k < 8; ++k) {
+        const usize i = (static_cast<usize>(40) * k_w + k * 8 + 4) * 4;
+        GIANT_CHECK(static_cast<u32>(plain[i]) == (tints[k] & 255u) && static_cast<u32>(plain[i + 1]) == ((tints[k] >> 8) & 255u) && static_cast<u32>(plain[i + 2]) == ((tints[k] >> 16) & 255u) && plain[i + 3] == 255);
+    }
+    {
+        const usize i = (static_cast<usize>(40) * k_w + 72) * 4;
+        GIANT_CHECK(std::abs(plain[i] - 230) <= 1 && std::abs(plain[i + 1] - 115) <= 1 && std::abs(plain[i + 2] - 26) <= 1);
+    }
+    // Bits that are no filter leave it as it was, to the bit: no kind (whatever the amount), a kind with no
+    // amount, bits the list does not use.
+    GIANT_CHECK(draw(255u << 8) == plain && draw(0xffff0000u) == plain && draw(0x000000fcu) == plain && draw(2u) == plain && draw(0x00ff0003u) == plain);
+    for (u32 kind = 1; kind < k_colour_filter_count; ++kind) {
+        for (const u32 amount : {255u, 128u, 26u}) {
+            const u32 filter = kind | (amount << 8) | 0x00ab0000u; // (with bits the list does not use)
+            const std::vector<u8> got = draw(filter);
+            GIANT_CHECK(got.size() == plain.size());
+            if (got.size() != plain.size()) return;
+            // A list's filter is its own: the same sheet drawn over it by a list with none (the editor's panels
+            // over a game's HUD) is as with no filter at all, and a filtered list over an unfiltered one is as
+            // filtered. (Where the sheet is opaque: its top three quarters.)
+            if (amount == 255u) {
+                const usize opaque = static_cast<usize>(48) * k_w * 4;
+                const std::vector<u8> under = draw(filter, 0u), over = draw(0u, filter);
+                GIANT_CHECK(under.size() == plain.size() && over.size() == plain.size());
+                if (under.size() != plain.size() || over.size() != plain.size()) return;
+                GIANT_CHECK(std::equal(under.begin(), under.begin() + static_cast<std::ptrdiff_t>(opaque), plain.begin()));
+                GIANT_CHECK(std::equal(over.begin(), over.begin() + static_cast<std::ptrdiff_t>(opaque), got.begin()));
+            }
+            // Every pixel: what colour_filtered makes of the colour drawn without the filter (as it was read
+            // back, so half a step of rounding in what goes in: up to some 17 steps out where the curve is
+            // steep, in the darkest of the blends, for under one pixel in a thousand).
+            int worst = 0, changed = 0;
+            usize far_off = 0, alpha_off = 0;
+            for (u32 y = 0; y < 48; ++y) { // (the blend below is looked at apart)
+                for (u32 x = 0; x < k_w; ++x) {
+                    const usize i = (static_cast<usize>(y) * k_w + x) * 4;
+                    const Vec3 shown{decode(plain[i]), decode(plain[i + 1]), decode(plain[i + 2])};
+                    const Vec3 want = colour_filtered(shown, static_cast<ColourFilter>(kind), static_cast<float>(amount) / 255.0f);
+                    const float wants[3] = {encode(want.x), encode(want.y), encode(want.z)};
+                    int off = 0;
+                    for (usize c = 0; c < 3; ++c) {
+                        off = std::max(off, static_cast<int>(std::lround(std::fabs(static_cast<float>(got[i + c]) - wants[c]))));
+                        changed += std::abs(static_cast<int>(got[i + c]) - static_cast<int>(plain[i + c])) > 8 ? 1 : 0;
+                    }
+                    alpha_off += got[i + 3] != plain[i + 3] ? 1u : 0u;
+                    worst = std::max(worst, off);
+                    far_off += off > 6 ? 1u : 0u;
+                }
+            }
+            std::printf("    UI filter %s at %u/255: worst %d steps from colour_filtered over %u pixels, %zu over 6; %d channels changed by more than 8\n",
+                        k_colour_filter_names[kind], amount, worst, k_w * 48, far_off, changed);
+            GIANT_CHECK(worst <= 24 && far_off * 200 <= static_cast<usize>(k_w) * 48 && alpha_off == 0);
+            // (And it does something: at full strength a good part of the sheet is another colour.)
+            if (amount == 255u) GIANT_CHECK(changed > 1500);
+            // The flat tints and the image, read at their middles: within two and a half steps. Grey and white are as they were.
+            for (u32 k = 0; k < 11; ++k) {
+                const u32 x = k < 8 ? k * 8 + 4 : (k < 10 ? 64 + (k - 8) * 16 + 8 : 8u);
+                const u32 y = k < 10 ? 40u : 56u;
+                const usize i = (static_cast<usize>(y) * k_w + x) * 4;
+                const Vec3 shown{decode(plain[i]), decode(plain[i + 1]), decode(plain[i + 2])};
+                const Vec3 want = colour_filtered(shown, static_cast<ColourFilter>(kind), static_cast<float>(amount) / 255.0f);
+                const float wants[3] = {encode(want.x), encode(want.y), encode(want.z)};
+                for (usize c = 0; c < 3; ++c) GIANT_CHECK(std::fabs(static_cast<float>(got[i + c]) - wants[c]) <= 2.5f);
+                if (k == 3 || k == 4 || k == 6) {
+                    for (usize c = 0; c < 3; ++c) GIANT_CHECK(std::abs(static_cast<int>(got[i + c]) - static_cast<int>(plain[i + c])) <= 1);
+                }
+            }
+            // The half-clear red over the green: each is filtered as it is drawn and then blended as the UI
+            // blends (in gamma space), so it is the blend of the two filtered colours.
+            {
+                const usize under = (static_cast<usize>(56) * k_w + 8) * 4, over = (static_cast<usize>(56) * k_w + 48) * 4;
+                const Vec3 red = colour_filtered({decode(230), decode(30), decode(30)}, static_cast<ColourFilter>(kind), static_cast<float>(amount) / 255.0f);
+                const float reds[3] = {encode(red.x), encode(red.y), encode(red.z)};
+                const float a = 128.0f / 255.0f;
+                for (usize c = 0; c < 3; ++c) {
+                    GIANT_CHECK(std::fabs(static_cast<float>(got[over + c]) - (reds[c] * a + static_cast<float>(got[under + c]) * (1.0f - a))) <= 3.0f);
+                }
+            }
+        }
+    }
+    device->destroy(white);
+    device->destroy(picture);
+    device->destroy(target);
+    GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
+}
+
 GIANT_TEST("render: depth of field is off by default; its sharp band, falloff and limits; bad numbers held") {
     RenderSettings s;
     GIANT_CHECK(!focus_look(s).on);
@@ -8365,6 +9101,120 @@ std::array<float, 3> hdr10_nits(const std::vector<u8>& image, u32 width, u32 x, 
     return out;
 }
 } // namespace
+
+GIANT_TEST("render: d3d12 a UI list's colour-blind filter on an HDR10 target: the filtered colour as light at the paper white") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    const std::unique_ptr<rhi::Device> device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    rhi::TextureDesc t;
+    t.width = 4;
+    t.height = 4;
+    t.format = rhi::Format::rgba8_unorm;
+    t.usage = rhi::TextureUsage::render_target | rhi::TextureUsage::sampled;
+    const rhi::TextureHandle white = device->create_texture(t);
+    constexpr u32 k_tints = 6, k_w = k_tints * 8, k_h = 8;
+    t.width = k_w;
+    t.height = k_h;
+    t.format = rhi::Format::rgb10a2_unorm;
+    t.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(t);
+    const u8 tints[k_tints][3] = {{220, 40, 40}, {40, 200, 60}, {40, 60, 230}, {128, 128, 128}, {255, 255, 255}, {230, 200, 40}};
+    std::vector<rhi::UiVertex> vertices;
+    std::vector<u32> indices;
+    std::vector<rhi::UiDrawCommand> commands;
+    for (u32 k = 0; k < k_tints; ++k) {
+        const u32 c = static_cast<u32>(tints[k][0]) | (static_cast<u32>(tints[k][1]) << 8) | (static_cast<u32>(tints[k][2]) << 16) | (255u << 24);
+        const float x0 = static_cast<float>(k * 8), x1 = x0 + 8.0f;
+        const u32 base = static_cast<u32>(vertices.size());
+        vertices.push_back({x0, 0.0f, 0.0f, 0.0f, c});
+        vertices.push_back({x1, 0.0f, 1.0f, 0.0f, c});
+        vertices.push_back({x1, 8.0f, 1.0f, 1.0f, c});
+        vertices.push_back({x0, 8.0f, 0.0f, 1.0f, c});
+        rhi::UiDrawCommand cmd;
+        cmd.first_index = static_cast<u32>(indices.size());
+        cmd.index_count = 6;
+        cmd.clip_max_x = 1e9f;
+        cmd.clip_max_y = 1e9f;
+        cmd.texture = rhi::ui_texture_id(white);
+        for (const u32 i : {0u, 1u, 2u, 0u, 2u, 3u}) indices.push_back(base + i);
+        commands.push_back(cmd);
+    }
+    constexpr float k_paper = 200.0f;
+    const auto draw = [&](u32 filter) {
+        const rhi::UiDrawList list{vertices, indices, commands, filter};
+        rhi::UiFrame ui{std::span<const rhi::UiDrawList>(&list, 1)};
+        ui.paper_white_nits = k_paper;
+        for (int i = 0; i < 2; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd == nullptr) break;
+            rhi::RenderPassDesc pass;
+            pass.colors[0] = {white, rhi::LoadOp::clear, {1, 1, 1, 1}};
+            cmd->begin_render_pass(pass);
+            cmd->end_render_pass();
+            pass.colors[0] = {target, rhi::LoadOp::clear, {0, 0, 0, 1}};
+            cmd->begin_render_pass(pass);
+            cmd->end_render_pass();
+            cmd->draw_ui(target, ui);
+            device->end_frame();
+            device->wait_idle();
+        }
+        return device->read_texture(target);
+    };
+    const auto decode = [](u8 v) {
+        const float c = static_cast<float>(v) / 255.0f;
+        return c <= 0.04045f ? c / 12.92f : std::pow((c + 0.055f) / 1.055f, 2.4f);
+    };
+    // What the target should hold, nits a channel: the colour as light, filtered, in BT.2020, at the paper white.
+    const auto wanted = [&](u32 k, u32 kind, float amount) {
+        const Vec3 c = colour_filtered({decode(tints[k][0]), decode(tints[k][1]), decode(tints[k][2])}, static_cast<ColourFilter>(kind), amount);
+        return std::array<float, 3>{k_paper * (0.6274040f * c.x + 0.3292820f * c.y + 0.0433136f * c.z), k_paper * (0.0690970f * c.x + 0.9195400f * c.y + 0.0113612f * c.z),
+                                    k_paper * (0.0163916f * c.x + 0.0880132f * c.y + 0.8955950f * c.z)};
+    };
+    const std::vector<u8> plain = draw(0);
+    GIANT_CHECK(plain.size() == static_cast<usize>(k_w) * k_h * 4);
+    if (plain.size() != static_cast<usize>(k_w) * k_h * 4) return;
+    GIANT_CHECK(draw(255u << 8) == plain && draw(2u) == plain);
+    for (u32 kind = 0; kind < k_colour_filter_count; ++kind) {
+        for (const u32 amount : {255u, 128u}) {
+            if (kind == 0 && amount != 255u) continue;
+            const std::vector<u8> got = kind == 0 ? plain : draw(kind | (amount << 8));
+            GIANT_CHECK(got.size() == plain.size());
+            if (got.size() != plain.size()) return;
+            float worst = 0.0f;
+            for (u32 k = 0; k < k_tints; ++k) {
+                const std::array<float, 3> nits = hdr10_nits(got, k_w, k * 8 + 4, 4);
+                const std::array<float, 3> want = wanted(k, kind, static_cast<float>(amount) / 255.0f);
+                for (usize c = 0; c < 3; ++c) {
+                    // (Ten bits of PQ: a step is about 1% of the light there; dark channels to within a nit.)
+                    const float off = std::fabs(nits[c] - want[c]);
+                    worst = std::max(worst, off / (0.04f * want[c] + 1.0f));
+                    GIANT_CHECK(off <= 0.04f * want[c] + 1.0f);
+                }
+                // Grey and white are as they were.
+                if (kind != 0 && (k == 3 || k == 4)) {
+                    const usize i = (static_cast<usize>(4) * k_w + k * 8 + 4) * 4;
+                    u32 a = 0, b = 0;
+                    std::memcpy(&a, got.data() + i, 4);
+                    std::memcpy(&b, plain.data() + i, 4);
+                    for (u32 c = 0; c < 3; ++c) GIANT_CHECK(std::abs(static_cast<int>((a >> (10u * c)) & 1023u) - static_cast<int>((b >> (10u * c)) & 1023u)) <= 2);
+                }
+            }
+            std::printf("    UI filter %s at %u/255 into HDR10: worst %.2f of what is allowed\n", k_colour_filter_names[kind], amount, static_cast<double>(worst));
+        }
+    }
+    // (And it does something: red is another colour for a protanope.)
+    const std::array<float, 3> red = hdr10_nits(plain, k_w, 4, 4), red_seen = hdr10_nits(draw(1u | (255u << 8)), k_w, 4, 4);
+    GIANT_CHECK(red_seen[1] > red[1] * 1.3f + 1.0f);
+    device->destroy(white);
+    device->destroy(target);
+    GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
+}
 
 GIANT_TEST("render: d3d12 HDR10 output keeps the SDR picture's middle and carries highlights past paper white") {
     WarpScene w;
@@ -9761,6 +10611,40 @@ GIANT_TEST("render: d3d12 an eye: a black pupil in a coloured iris with a dark r
         looks[0].limbal_from = 0.0f;
         looks[0].limbal_to = 0.0f;
         looks[0].limbal_darkness = EyeLook{}.limbal_darkness;
+    }
+    // A painted iris's soft edge (Character Creator's iris fading into its white): over its band it
+    // gives way to the white's colour, whole at white_to, and the painted colour comes back as far
+    // past it; inside and far out untouched. (Painted here with no map: the material's white.)
+    {
+        looks[0].painted = true;
+        const std::vector<u8> sharp = draw();
+        looks[0].white_from = 0.6f;
+        looks[0].white_to = 0.8f;
+        looks[0].white_color = {0.05f, 0.05f, 0.6f};
+        const std::vector<u8> soft = draw();
+        const auto band = at(soft, 16, 32); // about 0.8 of the radius out: its middle
+        const auto band_was = at(sharp, 16, 32);
+        std::printf("    soft edge: band %d %d %d (was %d %d %d), inside %d -> %d, white %d -> %d\n", band[0], band[1], band[2],
+                    band_was[0], band_was[1], band_was[2], at(sharp, 27, 32)[0], at(soft, 27, 32)[0], at(sharp, 4, 32)[0],
+                    at(soft, 4, 32)[0]);
+        GIANT_CHECK(band[0] + 40 < band_was[0] && band[2] > band[0] + 40);
+        GIANT_CHECK(std::abs(at(sharp, 27, 32)[0] - at(soft, 27, 32)[0]) <= 3 && std::abs(at(sharp, 4, 32)[0] - at(soft, 4, 32)[0]) <= 3);
+        // (Stressed: its start past its end, out of range or NaN: draws, the white far out untouched.)
+        for (const float odd : {-1.0f, 9.0f, std::numeric_limits<float>::quiet_NaN()}) {
+            looks[0].white_from = 9.0f;
+            looks[0].white_to = odd;
+            const std::vector<u8> stressed = draw();
+            GIANT_CHECK(std::abs(at(stressed, 4, 32)[0] - at(sharp, 4, 32)[0]) <= 3);
+        }
+        // (A NaN or out-of-range white: the default's, in range.)
+        looks[0].white_from = 0.6f;
+        looks[0].white_to = 0.8f;
+        looks[0].white_color = {std::numeric_limits<float>::quiet_NaN(), 9.0f, -1.0f};
+        const auto odd_white = at(draw(), 16, 32);
+        GIANT_CHECK(odd_white[1] >= odd_white[2] && std::abs(at(draw(), 4, 32)[0] - at(sharp, 4, 32)[0]) <= 3);
+        looks[0].white_from = 0.0f;
+        looks[0].white_to = 0.0f;
+        looks[0].painted = false;
     }
     // From 45 degrees (the camera toward +Z of it): the pupil shows nearer
     // the viewer than it does with no depth under the cornea.

@@ -114,11 +114,16 @@ void WeatherState::set_ground(const world::Ground& ground) {
     m_ground_on = true;
 }
 
+float snow_in_view(float snow_cover, float shelter, bool drawn) {
+    if (!drawn || !std::isfinite(snow_cover) || !std::isfinite(shelter)) return 0.0f;
+    return std::clamp(snow_cover, 0.0f, 1.0f) * (1.0f - std::clamp(shelter, 0.0f, 1.0f));
+}
+
 render::Lighting weather_lighting(const world::Lighting& lighting, const std::optional<world::Weather>& weather,
-                                  std::optional<float> daylight) {
+                                  std::optional<float> daylight, float snow_cover) {
     render::Lighting out = scene_lighting(lighting, daylight);
     if (weather) {
-        const world::WeatherLight w = world::weather_light(lighting, *weather, daylight);
+        const world::WeatherLight w = world::weather_light(lighting, *weather, daylight, snow_cover);
         out.sun_light = w.sun_light;
         out.sky_light = w.sky_light;
         out.ground_light = w.ground_light;

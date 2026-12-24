@@ -282,7 +282,7 @@ Vec3 sun_above_air(const Lighting& l) {
     return {l.sun_color.x / through.x, l.sun_color.y / through.y, l.sun_color.z / through.z};
 }
 
-WeatherLight weather_light(const Lighting& l, const Weather& w, std::optional<float> daylight) {
+WeatherLight weather_light(const Lighting& l, const Weather& w, std::optional<float> daylight, float snow_cover) {
     WeatherLight out;
     // Below the horizon the sun stops lighting (night); the sky dims with it.
     const float sun = l.sun_intensity * sun_share(l.sun_elevation_degrees);
@@ -309,6 +309,11 @@ WeatherLight weather_light(const Lighting& l, const Weather& w, std::optional<fl
     out.gloom = std::isfinite(deep) && std::isfinite(shut) ? shut * shut * shut * (0.3f + 0.7f * std::min(deep, 1.0f)) * day : 0.0f;
     if (!std::isfinite(out.gloom)) out.gloom = 0.0f; // (a sun or a deck that is no number)
     out.gloom = std::clamp(out.gloom, 0.0f, 1.0f);
+    // Snow on the ground: lighter by day, by how much of it lies (a meter reads a snowfield as
+    // mid grey, and so the snow was drawn: flat grey at noon).
+    const float snow = std::isfinite(snow_cover) ? std::clamp(snow_cover, 0.0f, 1.0f) : 0.0f;
+    const float lift = k_snow_lift * snow * day;
+    if (std::isfinite(lift)) out.gloom -= std::clamp(lift, 0.0f, k_snow_lift); // (a sun that is no number: none)
     return out;
 }
 

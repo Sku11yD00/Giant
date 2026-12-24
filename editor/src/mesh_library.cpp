@@ -1,5 +1,7 @@
 #include "mesh_library.h"
 
+#include "texture_library.h"
+
 #include "cc_character.h"
 #include "live_snapshot.h"
 
@@ -947,7 +949,10 @@ std::shared_ptr<const AssemblySource> chop_assembly(const std::string& base, std
 // The pale wood a cut shows.
 world::Material cut_wood_look() {
     world::Material look;
-    look.base_color = {0.56f, 0.42f, 0.25f}; // (fresh sapwood: paler than this glares in the sun beside bark)
+    // Its end grain (rings, heart and sapwood: an image the texture library makes) as a tint of
+    // the wood's plain colour, which is what a cut shows until the image is cooked.
+    look.base_color = {TextureLibrary::k_cut_wood[0], TextureLibrary::k_cut_wood[1], TextureLibrary::k_cut_wood[2]};
+    look.maps.base_color = std::string(TextureLibrary::k_end_grain);
     look.roughness = 0.8f;
     return look;
 }
@@ -955,17 +960,20 @@ world::Material cut_wood_look() {
 // Turns an assembly read for "<base>#chop/<what>" into what that draws: for open and top the
 // assembly with its trunk cut (it stays one); else a plain mesh into `mesh` with its look
 // (`assembly` is let go). False with why.
-bool apply_chop(const ChopName& name, std::optional<AssemblySource>& assembly, geometry::TriangleMesh& mesh,
+bool apply_chop(const ChopName& name, const AssemblySource& from, std::optional<AssemblySource>& assembly, geometry::TriangleMesh& mesh,
                 std::optional<world::Material>& look, std::string& error, std::array<float, 2>& cut_heights) {
-    const std::shared_ptr<const ChopSource> source = chop_source(name.base, assembly->assembly, false);
+    const std::shared_ptr<const ChopSource> source = chop_source(name.base, from.assembly, false);
     if (source == nullptr) {
         error = "the assembly has no trunk to chop (a part placed once that stands through " +
                 std::to_string(geometry::k_chop_height) + " m)";
         return false;
     }
     const geometry::ChopMeshes& c = source->meshes;
-    geometry::Assembly& a = assembly->assembly;
     if (name.what == "open" || name.what == "top") {
+        // (Only these two draw the assembly: the stump, faces and notches are meshes of their
+        // own, and never copy a trunk of millions of triangles to throw it away.)
+        if (!assembly) assembly = from;
+        geometry::Assembly& a = assembly->assembly;
         const bool top = name.what == "top";
         a.parts[source->part] = top ? c.top : c.open;
         std::vector<geometry::AssemblyPlacement> kept;
@@ -984,7 +992,7 @@ bool apply_chop(const ChopName& name, std::optional<AssemblySource>& assembly, g
         cut_heights = {c.cut.center.y, c.over.center.y};
         return true;
     }
-    const std::optional<world::Material> bark = assembly->look;
+    const std::optional<world::Material> bark = from.look;
     const auto stage_of = [&](std::string_view prefix) -> const geometry::NotchMeshes* {
         if (!name.what.starts_with(prefix)) return nullptr;
         // "<stage>", or "<stage>t<turn>" for a trunk not round (turn 1 on).
@@ -1160,16 +1168,15 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
     bool choppable = false;
     if (source_path.starts_with(k_assembly_prefix) || is_assembly_file(source_path)) {
         std::string why;
-        if (const std::shared_ptr<const AssemblySource> read = chop ? chop_assembly(source_path) : nullptr) {
-            assembly = *read;
-        } else {
-            assembly = read_assembly(source_path, why);
-        }
-        if (!assembly) return {nullptr, path + ": " + why};
-        leaf_triangles = assembly->leaf_triangles;
-        imported.warnings.insert(imported.warnings.end(), assembly->warnings.begin(), assembly->warnings.end());
+        // (A chop mesh reads the assembly its tree kept, without a copy of its own.)
+        const std::shared_ptr<const AssemblySource> kept = chop ? chop_assembly(source_path) : nullptr;
+        if (kept == nullptr) assembly = read_assembly(source_path, why);
+        if (kept == nullptr && !assembly) return {nullptr, path + ": " + why};
+        const AssemblySource& read = kept != nullptr ? *kept : *assembly;
+        leaf_triangles = read.leaf_triangles;
+        imported.warnings.insert(imported.warnings.end(), read.warnings.begin(), read.warnings.end());
         if (chop) {
-            if (!apply_chop(*chop, assembly, imported.mesh, chop_look, why, cut_heights)) return {nullptr, path + ": " + why};
+            if (!apply_chop(*chop, read, assembly, imported.mesh, chop_look, why, cut_heights)) return {nullptr, path + ": " + why};
             // (A piece of the cut trunk keeps its open edges in place: they meet the other pieces'.)
             if (!assembly) chop_locks = geometry::locks_on_edges(imported.mesh);
         } else {
@@ -1303,8 +1310,8 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
         }
     }
     // (A tree's leaves merge into fewer, larger ones far away, rather than simplify as a surface.)
-    geometry::ClusterMesh clusters = leaf_triangles > 0 ? geometry::build_piece_clusters(imported.mesh, leaf_triangles)
-                                                        : geometry::build_clusters(imported.mesh, chop_locks.size() == imported.mesh.vertices.size() ? std::span<const u8>(chop_locks) : std::span<const u8>{});
+    // (Kept on disk when big: a trunk of millions of triangles builds once, not every session.)
+    geometry::ClusterMesh clusters = m_clusters.build(imported.mesh, chop_locks.size() == imported.mesh.vertices.size() ? std::span<const u8>(chop_locks) : std::span<const u8>{}, leaf_triangles);
     // (A Character Creator eye's upper lid, which way in its uvs: worked out while the
     // triangles are at hand.)
     // (And how far its opening reaches along that way: the eye occlusion shell over it, not drawn.)
@@ -1724,7 +1731,7 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
             const geometry::Assembly& a = assembly->assembly;
             for (usize p = 0; p < a.parts.size(); ++p) {
                 const u32 leaf = p < a.leaf_triangles.size() ? a.leaf_triangles[p] : 0u;
-                geometry::ClusterMesh part = leaf > 0 ? geometry::build_piece_clusters(a.parts[p], leaf) : geometry::build_clusters(a.parts[p], p < a.locked.size() ? std::span<const u8>(a.locked[p]) : std::span<const u8>{});
+                geometry::ClusterMesh part = m_clusters.build(a.parts[p], p < a.locked.size() ? std::span<const u8>(a.locked[p]) : std::span<const u8>{}, leaf);
                 const render::MeshId id = part.empty() ? render::k_no_mesh : m_renderer->add_mesh(std::move(part));
                 if (id == render::k_no_mesh) {
                     m_renderer->remove_mesh(mesh->id);

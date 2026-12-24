@@ -44,6 +44,11 @@ bool histogram_stops(std::span<const u32> bins, float low, float high, float& st
 // moonless night, which asks for 7 stops more, is not left black). No
 // dark_stops (not finite, or negative): max_stops is the end.
 float exposure_target(float scene_stops, float compensation, float min_stops, float max_stops, float dark_stops);
+
+// A target held `lift` stops lighter (a snowfield, metered down to mid grey), never past
+// `max_stops` by it: a view the limit already holds back (a wood, a room) gets none. A lift
+// under 0 or no number: none.
+float exposure_lifted(float target, float lift, float max_stops);
 // The most any exposure is, whatever is asked (stops).
 inline constexpr float k_exposure_most = 20.0f;
 

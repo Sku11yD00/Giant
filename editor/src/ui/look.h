@@ -1,0 +1,43 @@
+// The editor's look as it is drawn now (the theme in use, as ImGui colours,
+// and its fonts), and the tooltip card every button, tab and tool shows.
+//
+// Panels take colours from here, never their own: a hint is look().text3, a
+// picked row look().accent, a warning k_warn. So a new panel matches every
+// theme, and a theme change reaches it the next frame.
+#pragma once
+
+#include "theme.h"
+
+#include <imgui.h>
+
+#include <string_view>
+
+namespace giant::editor {
+
+struct Look {
+    ThemeSettings settings;
+    const ThemeColors* colors = nullptr; // never null once the layer has begun
+    ImVec4 text, text2, text3, accent, accent_fill, on_accent, field, raised, line;
+    ImFont* text_font = nullptr; // Roboto Regular with the icons merged in
+    ImFont* bold_font = nullptr; // Roboto Medium with the icons
+};
+
+// The look in use (set by ImGuiLayer as its style is made).
+const Look& look();
+void set_look(const Look& look);
+
+ImVec4 to_imvec(Rgb rgb, float alpha = 1.0f);
+
+// A tooltip card on the item just drawn, once it has been hovered a moment
+// (disabled items too, so a greyed button says why). `title` in bold, `keys`
+// as a key chip beside it, then `about`, wrapped. Any may be empty.
+void item_help(std::string_view title, std::string_view about, std::string_view keys = {});
+// One text: a trailing "(Ctrl+Z)" or "(F)" becomes the key chip, the rest the card's body.
+void item_help(std::string_view text);
+// A text from data (a path, a name, what a kind of asset is): shown as it is, never parsed for a shortcut.
+void item_note(std::string_view text);
+// The card's contents alone, inside a tooltip begun some other way.
+void help_card(std::string_view title, std::string_view about, std::string_view keys);
+
+
+} // namespace giant::editor

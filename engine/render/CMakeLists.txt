@@ -3,6 +3,7 @@ giant_module(render
     src/renderer.cpp
     src/decals.cpp
     src/occluders.cpp
+    src/light_occlusion.cpp
     src/lights.cpp
     src/ltc.cpp
     src/mirror.cpp
@@ -57,6 +58,7 @@ giant_shaders(render
     shaders/raster.slang:ps_shadow_cut:pixel:raster_shadow_cut_ps
     shaders/shadow_clear.slang:cs_pages:compute:shadow_clear_pages_cs
     shaders/shadow_clear.slang:cs_words:compute:shadow_clear_words_cs
+    shaders/lamp_bounds.slang:cs_faces:compute:lamp_bounds_faces_cs
     shaders/instance_store.slang:cs_rebase:compute:instance_store_rebase_cs
     shaders/resolve.slang:vs_main:vertex:resolve_vs
     shaders/resolve.slang:ps_main:pixel:resolve_ps
@@ -158,6 +160,7 @@ giant_module_tests(render
     tests/test_occluders.cpp
     tests/test_particles.cpp
     tests/test_hair_render.cpp
+    tests/test_light_occlusion.cpp
     tests/test_lights.cpp
     tests/test_mirror.cpp
     tests/test_local_shadows.cpp

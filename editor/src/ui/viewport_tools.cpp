@@ -7,6 +7,8 @@
 
 #include "giant/core/log.h"
 
+#include "look.h"
+
 #include <imgui.h>
 #include <ImGuizmo.h>
 
@@ -73,7 +75,6 @@ void ViewportTools::draw(float view_min_x, float view_min_y, float view_max_x, f
         m_pressed_in_view = false;
     }
     draw_drop(view_min_x, view_min_y, view_max_x, view_max_y);
-    draw_strip(view_min_x + ImGui::GetStyle().WindowPadding.x, view_min_y + ImGui::GetStyle().WindowPadding.y);
 }
 
 void ViewportTools::draw_drop(float view_min_x, float view_min_y, float view_max_x, float view_max_y) {
@@ -179,9 +180,12 @@ void ViewportTools::keys() {
     // Not while typing in a field, and not while flying (WASD, Q and E move the camera with the right button held).
     const ImGuiIO& io = ImGui::GetIO();
     if (io.WantTextInput || ImGui::IsMouseDown(ImGuiMouseButton_Right) || any_popup()) return;
-    if (viewport_key(ImGuiKey_W)) m_handles = Handles::move;
-    if (viewport_key(ImGuiKey_E)) m_handles = Handles::turn;
-    if (viewport_key(ImGuiKey_R)) m_handles = Handles::size;
+    // (Not mid-drag: the handles must see the drag end, or they keep the mouse.)
+    if (m_dragging || ImGuizmo::IsUsing()) return;
+    if (viewport_key(ImGuiKey_Q)) run("set_viewport_tool", {{"tool", "pick"}});
+    if (viewport_key(ImGuiKey_W)) run("set_viewport_tool", {{"tool", "move"}});
+    if (viewport_key(ImGuiKey_E)) run("set_viewport_tool", {{"tool", "turn"}});
+    if (viewport_key(ImGuiKey_R)) run("set_viewport_tool", {{"tool", "size"}});
     const world::Entity* e = movable_selection(m_state);
     if (e == nullptr) return;
     const world::EntityId id = e->id;
@@ -195,7 +199,8 @@ void ViewportTools::keys() {
 
 void ViewportTools::draw_handles() {
     const world::Entity* e = movable_selection(m_state);
-    if (e == nullptr || m_state.mouse_tool_active()) {
+    const ViewportTool& tool = m_state.tool;
+    if (e == nullptr || m_state.mouse_tool_active() || tool.kind == ViewportTool::Kind::pick) {
         m_dragging = false;
         return;
     }
@@ -214,13 +219,14 @@ void ViewportTools::draw_handles() {
     const Mat4 view = handle_view(m_state.camera);
     const Mat4 projection = handle_projection(m_state.camera, width / height);
     Mat4 model = handle_matrix(e->transform, m_state.camera.position);
-    const ImGuizmo::OPERATION operation = m_handles == Handles::move   ? ImGuizmo::TRANSLATE
-                                          : m_handles == Handles::turn ? ImGuizmo::ROTATE
-                                                                       : ImGuizmo::SCALE;
+    using Kind = ViewportTool::Kind;
+    const ImGuizmo::OPERATION operation = tool.kind == Kind::move   ? ImGuizmo::TRANSLATE
+                                          : tool.kind == Kind::turn ? ImGuizmo::ROTATE
+                                                                    : ImGuizmo::SCALE;
     // Size handles are always the entity's own axes.
-    const ImGuizmo::MODE mode = m_local || m_handles == Handles::size ? ImGuizmo::LOCAL : ImGuizmo::WORLD;
-    const bool snapping = m_snap != io.KeyCtrl; // Ctrl turns snapping the other way for the drag
-    const float step = m_handles == Handles::move ? m_snap_move : m_handles == Handles::turn ? m_snap_turn : m_snap_size;
+    const ImGuizmo::MODE mode = tool.local || tool.kind == Kind::size ? ImGuizmo::LOCAL : ImGuizmo::WORLD;
+    const bool snapping = tool.snap != io.KeyCtrl; // Ctrl turns snapping the other way for the drag
+    const float step = tool.kind == Kind::move ? tool.snap_move : tool.kind == Kind::turn ? tool.snap_turn : tool.snap_size;
     const float snap[3] = {step, step, step};
     const bool changed = ImGuizmo::Manipulate(view.m, projection.m, operation, mode, model.m, nullptr, snapping ? snap : nullptr);
 
@@ -230,57 +236,15 @@ void ViewportTools::draw_handles() {
     if (!changed) return;
     const world::Transform t = transform_from_handle(model, m_state.camera.position);
     ai::Json args = {{"id", e->id}};
-    if (m_handles == Handles::move) {
+    if (tool.kind == Kind::move) {
         args["position"] = ai::Json::array({t.position.x, t.position.y, t.position.z});
-    } else if (m_handles == Handles::turn) {
+    } else if (tool.kind == Kind::turn) {
         const EulerDegrees r = euler_from_quat(t.rotation);
         args["rotation"] = {{"pitch", r.pitch}, {"yaw", r.yaw}, {"roll", r.roll}};
     } else {
         args["scale"] = ai::Json::array({t.scale.x, t.scale.y, t.scale.z});
     }
     run("set_entity", args, k_drag_groups | m_drag);
-}
-
-void ViewportTools::draw_strip(float x, float y) {
-    ImGui::SetNextWindowPos(ImVec2(x, y), ImGuiCond_Always);
-    ImGui::SetNextWindowBgAlpha(0.75f);
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_AlwaysAutoResize |
-                                   ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav |
-                                   ImGuiWindowFlags_NoMove;
-    if (ImGui::Begin("##viewport_strip", nullptr, flags)) {
-        const auto choice = [this](const char* label, Handles h, const char* tip) {
-            const bool on = m_handles == h;
-            if (on) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
-            if (ImGui::Button(label)) m_handles = h;
-            if (on) ImGui::PopStyleColor();
-            ImGui::SetItemTooltip("%s", tip);
-            ImGui::SameLine();
-        };
-        choice("Move", Handles::move, "Move handles (W)");
-        choice("Turn", Handles::turn, "Turn handles (E)");
-        choice("Size", Handles::size, "Size handles (R)");
-        ImGui::BeginDisabled(m_handles == Handles::size);
-        if (ImGui::Button(m_local ? "Local" : "World")) m_local = !m_local;
-        ImGui::SetItemTooltip("Handles along the thing's own axes (Local) or the world's");
-        ImGui::EndDisabled();
-        ImGui::SameLine();
-        ImGui::Checkbox("Snap", &m_snap);
-        ImGui::SetItemTooltip("Move in steps (hold Ctrl while dragging to do the other)");
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 3.5f);
-        if (m_handles == Handles::move) {
-            ImGui::DragFloat("##step", &m_snap_move, 0.05f, 0.01f, 100.0f, "%.2f m");
-        } else if (m_handles == Handles::turn) {
-            ImGui::DragFloat("##step", &m_snap_turn, 0.5f, 1.0f, 90.0f, "%.0f deg");
-        } else {
-            ImGui::DragFloat("##step", &m_snap_size, 0.01f, 0.01f, 10.0f, "%.2f");
-        }
-        if (movable_selection(m_state) == nullptr) {
-            ImGui::SameLine();
-            ImGui::TextDisabled("Click something to pick it");
-        }
-    }
-    ImGui::End();
 }
 
 } // namespace giant::editor

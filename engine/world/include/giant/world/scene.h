@@ -323,7 +323,11 @@ struct SkinLook {
 // radius), `limbal_darkness` deep (0 to 1), rims the iris; or, with
 // `limbal_to` (iris radii from the centre, 0 to 4; 0: that ring), the iris
 // darkens that deep from `limbal_from` (0 to limbal_to) smoothly out to
-// limbal_to, as Character Creator's Limbus Dark Scale. The eye is wet:
+// limbal_to, as Character Creator's Limbus Dark Scale. A painted iris, with
+// `white_to` (iris radii, 0 to 4; 0: as painted), gives way softly to
+// `white_color` (linear) from `white_from` (0 to white_to) out to white_to,
+// and back to its painted white as far past it, as Character Creator fades
+// the iris into its white across the iris's edge. The eye is wet:
 // its highlight at `cornea_roughness` (0.045 to 1) off a cornea bulging by
 // `bulge` (0 to 1); `shade` (0 to 1) darkens the white toward the lids,
 // toward `shade_color` (linear; black: darker alone, Character Creator's
@@ -362,6 +366,9 @@ struct EyeLook {
     float lid_angle = 0.0f;
     float limbal_from = 0.0f;
     float limbal_to = 0.0f;
+    float white_from = 0.0f;
+    float white_to = 0.0f;
+    Vec3 white_color{0.85f, 0.8f, 0.78f};
     bool operator==(const EyeLook&) const = default;
 };
 

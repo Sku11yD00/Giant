@@ -257,11 +257,11 @@ GIANT_TEST("rope: its pose takes the straight rope to where it lies, turned as i
     GIANT_CHECK(line.bounds_radius() > 2.0f && line.bounds_radius() < 6.0f);
 }
 
-GIANT_TEST("rope: work is bounded: the nearest lines move, the rest hold still; far ones are not looked at") {
+GIANT_TEST("rope: work is bounded: the nearest lines move every frame, the rest in turns and none never; far ones are not looked at") {
     RopeSettingsSim limits;
     limits.max_simulated = 4;
     limits.max_points = 100;
-    limits.distance = 50.0;
+    limits.distance = 51.5; // (between two lines: 18 in reach)
     Ropes ropes(limits);
     world::RopeSettings s; // 16 points each
     for (u32 i = 0; i < 40; ++i) {
@@ -274,6 +274,65 @@ GIANT_TEST("rope: work is bounded: the nearest lines move, the rest hold still; 
     GIANT_CHECK(stats.lines == 40 && stats.simulated == 4 && stats.steps == 4);
     const u64 fresh = ropes.find(40)->version();
     GIANT_CHECK(ropes.find(1)->version() != fresh && ropes.find(4)->version() != fresh && ropes.find(5)->version() == fresh);
+    // More are awake in reach than the budget holds: the two nearest move every frame, the others two at a
+    // time in turn, and how many had no turn is told.
+    const u32 in_reach = stats.simulated + stats.waiting;
+    GIANT_CHECK(in_reach == 18);
+    std::vector<u64> before(40);
+    std::vector<u32> turns(40, 0);
+    const u32 frames = 4 * in_reach;
+    for (u32 f = 0; f < frames; ++f) {
+        for (u32 i = 0; i < 40; ++i) before[i] = ropes.find(i + 1)->version();
+        ropes.step(1.0 / 60.0, blowing(8.0f), {});
+        GIANT_CHECK(ropes.stats().simulated == 4 && ropes.stats().waiting == in_reach - 4);
+        for (u32 i = 0; i < 40; ++i) turns[i] += ropes.find(i + 1)->version() != before[i] ? 1u : 0u;
+    }
+    GIANT_CHECK(turns[0] == frames && turns[1] == frames);
+    // (Each of the others once in every (in_reach - 2) / 2 frames, to the frame.)
+    for (u32 i = 2; i < in_reach; ++i) GIANT_CHECK(turns[i] == 2 * frames / (in_reach - 2));
+    for (u32 i = in_reach; i < 40; ++i) GIANT_CHECK(turns[i] == 0);
+    // Frames half a step long: a frame with no step is no turn, so each still has its share.
+    std::fill(turns.begin(), turns.end(), 0u);
+    for (u32 f = 0; f < 2 * frames; ++f) {
+        for (u32 i = 0; i < 40; ++i) before[i] = ropes.find(i + 1)->version();
+        ropes.step(1.0 / 120.0, blowing(8.0f), {});
+        for (u32 i = 0; i < 40; ++i) turns[i] += ropes.find(i + 1)->version() != before[i] ? 1u : 0u;
+    }
+    GIANT_CHECK(turns[0] == frames);
+    for (u32 i = 2; i < in_reach; ++i) GIANT_CHECK(turns[i] == 2 * frames / (in_reach - 2));
+    // One moved since it was laid among its solids has the first turn, whoever's turn it is: twice running.
+    for (u32 again = 0; again < 2; ++again) {
+        world::Transform moved;
+        moved.position = {0.01 * (again + 1), 0.0, 3.0 * 10.0};
+        ropes.set(11, s, moved);
+        const u64 was = ropes.find(11)->version();
+        ropes.step(1.0 / 60.0, blowing(8.0f), {});
+        GIANT_CHECK(ropes.find(11)->version() != was && ropes.stats().simulated == 4);
+    }
+    // Lines moved every frame (on a thing that moves) do not keep the turns from the others.
+    std::fill(turns.begin(), turns.end(), 0u);
+    for (u32 f = 0; f < frames; ++f) {
+        for (u32 i = 2; i < 8; ++i) {
+            world::Transform moved;
+            moved.position = {0.001 * (f + 1), 0.0, 3.0 * static_cast<double>(i)};
+            ropes.set(i + 1, s, moved);
+        }
+        for (u32 i = 0; i < 40; ++i) before[i] = ropes.find(i + 1)->version();
+        ropes.step(1.0 / 60.0, blowing(8.0f), {});
+        GIANT_CHECK(ropes.stats().simulated == 4);
+        for (u32 i = 0; i < 40; ++i) turns[i] += ropes.find(i + 1)->version() != before[i] ? 1u : 0u;
+    }
+    for (u32 i = 8; i < in_reach; ++i) GIANT_CHECK(turns[i] >= 3);
+    for (u32 i = 2; i < 8; ++i) {
+        world::Transform back;
+        back.position = {0.0, 0.0, 3.0 * static_cast<double>(i)};
+        ropes.set(i + 1, s, back);
+    }
+    // The wind dropped, every one of them comes to rest in its turn: none is left as it was made.
+    float took = 0.0f;
+    for (; took < 600.0f && ropes.stats().asleep < in_reach; took += 5.0f) run(ropes, {}, 5.0f);
+    std::printf("    %u lines awake in reach with a budget of 4: all at rest %.0f s after the wind dropped\n", in_reach, static_cast<double>(took));
+    GIANT_CHECK(ropes.stats().asleep == in_reach && ropes.stats().waiting == 0);
     // The point budget: 100 points is 6 lines of 16.
     limits.max_simulated = 64;
     Ropes by_points(limits);
@@ -284,6 +343,62 @@ GIANT_TEST("rope: work is bounded: the nearest lines move, the rest hold still; 
     }
     by_points.step(1.0 / 60.0, blowing(8.0f), {});
     GIANT_CHECK(by_points.stats().simulated == 6);
+    {
+        // In turns by points too: the three nearest every frame, the fifteen others three at a time.
+        std::vector<u64> was(40);
+        std::vector<u32> moved(40, 0);
+        for (u32 f = 0; f < 60; ++f) {
+            for (u32 i = 0; i < 40; ++i) was[i] = by_points.find(i + 1)->version();
+            by_points.step(1.0 / 60.0, blowing(8.0f), {});
+            GIANT_CHECK(by_points.stats().simulated == 6 && by_points.stats().waiting == 12);
+            for (u32 i = 0; i < 40; ++i) moved[i] += by_points.find(i + 1)->version() != was[i] ? 1u : 0u;
+        }
+        for (u32 i = 0; i < 3; ++i) GIANT_CHECK(moved[i] == 60);
+        for (u32 i = 3; i < 18; ++i) GIANT_CHECK(moved[i] == 12);
+    }
+    {
+        // A budget of one line: each has it in turn. A budget of none: nothing moves.
+        limits.max_simulated = 1;
+        Ropes one(limits);
+        limits.max_simulated = 0;
+        Ropes none(limits);
+        for (u32 i = 0; i < 3; ++i) {
+            world::Transform t;
+            t.position = {0.0, 0.0, 3.0 * static_cast<double>(i)};
+            one.set(i + 1, s, t);
+            none.set(i + 1, s, t);
+        }
+        u32 moved[3] = {};
+        for (u32 f = 0; f < 30; ++f) {
+            const u64 was[3] = {one.find(1)->version(), one.find(2)->version(), one.find(3)->version()};
+            one.step(1.0 / 60.0, blowing(8.0f), {});
+            none.step(1.0 / 60.0, blowing(8.0f), {});
+            GIANT_CHECK(one.stats().simulated == 1 && one.stats().waiting == 2 && none.stats().simulated == 0);
+            for (u32 i = 0; i < 3; ++i) moved[i] += one.find(i + 1)->version() != was[i] ? 1u : 0u;
+        }
+        GIANT_CHECK(moved[0] == 10 && moved[1] == 10 && moved[2] == 10);
+        // A long line among short ones, longer than what the nearest leave of the points: it has its turn all the same.
+        limits.max_simulated = 64;
+        limits.max_points = 60;
+        Ropes mixed(limits);
+        world::RopeSettings long_one;
+        long_one.end = {0.0f, -9.0f, 0.0f};
+        long_one.hold_end = false;
+        for (u32 i = 0; i < 6; ++i) {
+            world::Transform t;
+            t.position = {0.0, 20.0, 3.0 * static_cast<double>(i)};
+            mixed.set(i + 1, i == 4 ? long_one : s, t);
+        }
+        GIANT_CHECK(mixed.find(5)->points().size() > 60);
+        u32 long_moved = 0, short_moved = 0;
+        for (u32 f = 0; f < 60; ++f) {
+            const u64 was_long = mixed.find(5)->version(), was_short = mixed.find(6)->version();
+            mixed.step(1.0 / 60.0, blowing(8.0f), {});
+            long_moved += mixed.find(5)->version() != was_long ? 1u : 0u;
+            short_moved += mixed.find(6)->version() != was_short ? 1u : 0u;
+        }
+        GIANT_CHECK(long_moved >= 10 && short_moved >= 10);
+    }
     // A long frame: at most max_steps, the rest of the time dropped.
     by_points.step(5.0, blowing(8.0f), {});
     GIANT_CHECK(by_points.stats().steps == 6 * 4);
@@ -644,22 +759,15 @@ GIANT_TEST("rope solids: a line strung over a pitched roof, its slack starting i
     GIANT_CHECK(ropes.find(2)->solids() == 0 && deepest(ropes, 2, wall) > 0.1f);
 }
 
-GIANT_TEST("rope stress: lines strung every which way over pitched roofs end in none of them") {
-    // GIANT_ROPE_ROOFS: how many roofs (a release build takes 1,600, all the solids kept allow, in three minutes),
-    // GIANT_ROPE_SEED: another set.
-#ifdef NDEBUG
-    u32 roofs = 400;
-#else
-    u32 roofs = 8; // (a checked build steps a hundred times slower)
-#endif
-    // (Read as the engine reads them: not by the getenv one compiler warns of.)
-    if (const std::string asked = environment_path("GIANT_ROPE_ROOFS").string(); !asked.empty()) {
-        roofs = static_cast<u32>(std::clamp(std::atoi(asked.c_str()), 1, static_cast<int>(k_max_rope_solids / 5)));
-    }
+// Lines strung every which way over pitched roofs. `in_turns`: with a budget for a quarter of them, so that
+// they take turns to move.
+static void roofs_stress(u32 roofs, bool in_turns) {
     RopeSettingsSim sim;
-    sim.max_simulated = roofs;
-    sim.max_points = roofs * k_max_rope_points;
+    sim.max_simulated = in_turns ? std::max(roofs / 4, 2u) : roofs;
+    sim.max_points = sim.max_simulated * k_max_rope_points;
     sim.distance = 1.0e6;
+    // (In turns: an eighth of them move every frame, the rest have a seventh of the steps.)
+    const float patience = in_turns ? 7.0f : 1.0f;
     Ropes ropes(sim);
     u32 seed = 12345u;
     if (const std::string asked = environment_path("GIANT_ROPE_SEED").string(); !asked.empty()) seed = static_cast<u32>(std::atoll(asked.c_str()));
@@ -788,17 +896,20 @@ GIANT_TEST("rope stress: lines strung every which way over pitched roofs end in 
         }
     };
     look(false);
+    // (Within the budget, and every line told of: moving, waiting for its turn or asleep.)
+    GIANT_CHECK(ropes.stats().simulated <= sim.max_simulated && ropes.stats().simulated + ropes.stats().waiting + ropes.stats().asleep == roofs);
+    if (in_turns) GIANT_CHECK(ropes.stats().waiting + ropes.stats().asleep >= roofs - sim.max_simulated);
     // A minute of calm air and most rest; one still on its way down a roof is given its time.
     float took = 62.0f;
     run(ropes, {}, took, &flat);
-    for (; took < 300.0f && ropes.stats().asleep < roofs; took += 5.0f) run(ropes, {}, 5.0f, &flat);
+    for (; took < 300.0f * patience && ropes.stats().asleep < roofs; took += 5.0f) run(ropes, {}, 5.0f, &flat);
     look(true);
     std::printf("    %u roofs, %u lines looked at (the rest run through their roof, as their straight way does), %u up in the air\n", roofs, looked, aloft);
     std::printf("    %u roofs, %u lines with a clear straight way: %u run through a roof, %u inside one (deepest %.4f m), %u under a roof's slabs, %u lie on one, %u still awake, %llu resets\n",
                 roofs, clear_ways, threaded_clear, in_roof, static_cast<double>(worst), in_attic, on_roof, awake, static_cast<unsigned long long>(ropes.stats().resets));
     GIANT_CHECK(roofs < 100 || (clear_ways * 3 >= roofs && looked * 2 >= roofs)); // the test tests something
     GIANT_CHECK(threaded_clear == 0 && in_roof == 0 && in_attic == 0 && aloft == 0 && ropes.stats().resets == 0);
-    GIANT_CHECK(awake == 0 && took < 300.0f);
+    GIANT_CHECK(awake == 0 && took < 300.0f * patience);
     // And where each rests it lies: stirred awake, none has further to fall (one that tired while its slack still
     // worked between two holds settles a hand's width more, no line is left in the air or part way down a roof).
     const auto height = [&](u32 k) {
@@ -813,7 +924,7 @@ GIANT_TEST("rope stress: lines strung every which way over pitched roofs end in 
     u32 woken = 0;
     for (u32 k = 0; k < roofs; ++k) woken += ropes.find(k + 1)->asleep() ? 0u : 1u;
     GIANT_CHECK(woken == roofs);
-    run(ropes, {}, 5.0f, &flat);
+    run(ropes, {}, 5.0f * patience, &flat);
     u32 sank = 0, settled = 0;
     float furthest = 0.0f;
     for (u32 k = 0; k < roofs; ++k) {
@@ -830,6 +941,35 @@ GIANT_TEST("rope stress: lines strung every which way over pitched roofs end in 
     // And stirred, each is still where it may be.
     look(true);
     GIANT_CHECK(threaded_clear == 0 && in_roof == 0 && in_attic == 0 && aloft == 0 && ropes.stats().resets == 0);
+}
+
+GIANT_TEST("rope stress: lines strung every which way over pitched roofs end in none of them") {
+    // GIANT_ROPE_ROOFS: how many roofs (a release build takes 1,600, all the solids kept allow, in three minutes),
+    // GIANT_ROPE_SEED: another set.
+#ifdef NDEBUG
+    u32 roofs = 400;
+#else
+    u32 roofs = 8; // (a checked build steps a hundred times slower)
+#endif
+    // (Read as the engine reads them: not by the getenv one compiler warns of.)
+    if (const std::string asked = environment_path("GIANT_ROPE_ROOFS").string(); !asked.empty()) {
+        roofs = static_cast<u32>(std::clamp(std::atoi(asked.c_str()), 1, static_cast<int>(k_max_rope_solids / 5)));
+    }
+    roofs_stress(roofs, false);
+}
+
+GIANT_TEST("rope stress: four times the lines the budget holds, over roofs, take turns and end in none of them") {
+    // (Found on a PC: 90 lines over nine sheds with the budget of 2,048 points. The 56 it did not hold stood as
+    // they were made, through the roofs, for as long as the camera stayed.)
+#ifdef NDEBUG
+    u32 roofs = 120;
+#else
+    u32 roofs = 8;
+#endif
+    if (const std::string asked = environment_path("GIANT_ROPE_ROOFS").string(); !asked.empty()) {
+        roofs = static_cast<u32>(std::clamp(std::atoi(asked.c_str()), 1, static_cast<int>(k_max_rope_solids / 5)));
+    }
+    roofs_stress(roofs, true);
 }
 
 GIANT_TEST("rope solids: a house set down over a resting rope lifts it onto its roof") {
@@ -1655,6 +1795,129 @@ GIANT_TEST("rope solids: a thin wall is not jumped at speed, a turned box and a 
     GIANT_CHECK(ropes.solid_count() == k_max_rope_solids);
     ropes.clear_solids();
     GIANT_CHECK(ropes.solid_count() == 0);
+}
+
+GIANT_TEST("rope solids: one id may have many (a kit's pieces): given whole, the same wake nothing, those left out go") {
+    // A line held at both ends whose sag lies on a table: the table is piece 3 of a house (id 7), which has a
+    // far wall (piece 9) and a ball (piece 0) too.
+    Ropes ropes;
+    world::RopeSettings s;
+    s.end = {4.0f, 0.0f, 0.0f};
+    s.slack = 1.5f;
+    s.thickness = 0.04f;
+    world::Transform high;
+    high.position = {0.0, 4.0, 0.0};
+    ropes.set(1, s, high);
+    RopeSolid table;
+    table.center = {2.0, 1.25, 0.0};
+    table.half = {0.7f, 1.25f, 1.0f};
+    RopeSolid wall = table;
+    wall.center = {300.0, 1.25, 0.0};
+    RopeSolid ball;
+    ball.center = {2.0, 0.6, 40.0};
+    ball.half = {0.6f, 0.6f, 0.6f};
+    ball.round = true;
+    std::vector<Ropes::SolidPart> house = {{3, table}, {9, wall}, {0, ball}};
+    GIANT_CHECK(ropes.set_solids(7, house) == 0 && ropes.solid_count() == 3);
+    const Ropes::Ground flat = [](double, double) { return std::optional<double>(0.0); };
+    const auto rest = [&] {
+        int f = 0;
+        for (; f < 60 * 40 && !(f > 10 && ropes.find(1)->asleep()); ++f) ropes.step(1.0 / 60.0, {}, {}, &flat);
+        return f < 60 * 40;
+    };
+    GIANT_CHECK(rest() && ropes.find(1)->touching() >= 4 && ropes.find(1)->solids() == 1 && deepest(ropes, 1, table) < 0.001f);
+    // Given again the same, in another order: nothing wakes. Its far piece moved: nothing here wakes either.
+    std::swap(house[0], house[2]);
+    GIANT_CHECK(ropes.set_solids(7, house) == 0 && ropes.solid_count() == 3 && ropes.find(1)->asleep());
+    house[1].solid.center.x = 310.0;
+    GIANT_CHECK(ropes.set_solids(7, house) == 0 && ropes.find(1)->asleep());
+    // Another id's piece 3 is another solid; taking that id away leaves this one's.
+    GIANT_CHECK(ropes.set_solid(8, wall, 3) && ropes.solid_count() == 4);
+    ropes.remove_solid(8);
+    GIANT_CHECK(ropes.solid_count() == 3 && ropes.find(1)->asleep());
+    // The table left out (come loose): gone, and the line wakes and hangs where it stood.
+    house.pop_back(); // (the table: swapped to the back)
+    GIANT_CHECK(ropes.set_solids(7, house) == 0 && ropes.solid_count() == 2 && !ropes.find(1)->asleep());
+    GIANT_CHECK(rest() && ropes.find(1)->solids() == 0 && ropes.find(1)->touching() == 0);
+    float lowest = 0.0f;
+    for (const Vec3& p : ropes.find(1)->points()) lowest = std::min(lowest, p.y);
+    GIANT_CHECK(lowest < -1.9f); // (its top was 1.5 m under the ends; the sag is 2.2 m)
+    // Back (put whole again): the line is lifted onto it.
+    house.push_back({3, table});
+    GIANT_CHECK(ropes.set_solids(7, house) == 0 && !ropes.find(1)->asleep());
+    GIANT_CHECK(rest() && ropes.find(1)->touching() >= 4 && deepest(ropes, 1, table) < 0.001f);
+    // A piece with bad numbers is refused and counted, and dropped if it was kept; the rest are kept.
+    house[0].solid.center.y = std::numeric_limits<double>::quiet_NaN(); // (the ball)
+    GIANT_CHECK(ropes.set_solids(7, house) == 1 && ropes.solid_count() == 2 && ropes.find(1)->asleep());
+    // None given: all of the id's go. An id that has none: nothing happens.
+    GIANT_CHECK(ropes.set_solids(7, {}) == 0 && ropes.solid_count() == 0 && !ropes.find(1)->asleep());
+    GIANT_CHECK(ropes.set_solids(99, {}) == 0);
+    ropes.remove_solid(99);
+    // Past the most kept, a placement's pieces are refused and counted; room made, they are taken.
+    for (u32 i = 0; i + 2 < k_max_rope_solids; ++i) {
+        RopeSolid far = wall;
+        far.center = {1000.0 + 3.0 * static_cast<double>(i % 4096), 0.0, 3.0 * static_cast<double>(i / 4096)};
+        GIANT_CHECK(ropes.set_solid(100, far, i));
+    }
+    house[0].solid = ball;
+    GIANT_CHECK(ropes.set_solids(7, house) == 1 && ropes.solid_count() == k_max_rope_solids);
+    ropes.remove_solid(100);
+    GIANT_CHECK(ropes.solid_count() == 2 && ropes.set_solids(7, house) == 0 && ropes.solid_count() == 3);
+}
+
+GIANT_TEST("rope solids: a line made through one piece of a house is kept out of its others; pieces renumbered, it is judged anew") {
+    // A rope hanging 6 m straight down through a table (piece 4 of house 7), its tail lying against a crate
+    // on the ground (piece 5 of the same house). Another line beside it lies on the table.
+    Ropes ropes;
+    world::RopeSettings s;
+    s.end = {4.0f, 0.0f, 0.0f};
+    s.hold_end = false;
+    s.slack = 1.5f;
+    world::Transform high;
+    high.position = {0.0, 4.0, 0.0};
+    ropes.set(1, s, high);
+    world::RopeSettings across;
+    across.end = {0.0f, 0.0f, 3.0f};
+    across.slack = 1.6f;
+    world::Transform beside_it;
+    beside_it.position = {0.6, 3.0, -1.5};
+    ropes.set(2, across, beside_it); // (its ends over the table's edges, its sag onto its top)
+    RopeSolid table;
+    table.center = {0.0, 2.0, 0.0};
+    table.half = {1.0f, 0.5f, 1.0f};
+    RopeSolid crate = table;
+    crate.center = {0.5, 0.5, 0.0};
+    crate.half = {0.3f, 0.5f, 1.0f};
+    std::vector<Ropes::SolidPart> house = {{4, table}, {5, crate}};
+    GIANT_CHECK(ropes.set_solids(7, house) == 0);
+    const Ropes::Ground flat = [](double, double) { return std::optional<double>(0.0); };
+    run(ropes, {}, 45.0f, &flat);
+    // Through the table (that piece keeps it out no more), kept out of the crate; the other line is kept out of both.
+    GIANT_CHECK(ropes.find(1)->threaded() == 1 && ropes.find(1)->solids() == 1 && ropes.find(1)->asleep());
+    GIANT_CHECK(deepest(ropes, 1, table) > 0.4f && deepest(ropes, 1, crate) < 0.001f);
+    GIANT_CHECK(ropes.find(2)->threaded() == 0 && deepest(ropes, 2, table) < 0.001f && ropes.find(2)->touching() >= 2);
+    // Another house's piece 4, set down where the tail lies: it is not the one run through, and keeps it out.
+    RopeSolid block = crate;
+    block.center = {-0.6, 0.3, 0.0};
+    block.half = {0.3f, 0.3f, 1.0f};
+    GIANT_CHECK(ropes.set_solid(8, block, 4));
+    run(ropes, {}, 20.0f, &flat);
+    GIANT_CHECK(ropes.find(1)->threaded() == 1 && ropes.find(1)->solids() == 2 && deepest(ropes, 1, block) < 0.001f && deepest(ropes, 1, crate) < 0.001f);
+    ropes.remove_solid(8);
+    // The house's pieces renumbered (one taken out before them): piece 4 is the crate now, 3 the table. Told
+    // so, the line is judged anew where it lies: still through the table, still kept out of the crate.
+    house = {{3, table}, {4, crate}};
+    GIANT_CHECK(ropes.set_solids(7, house) == 0);
+    ropes.forget_threaded(7);
+    GIANT_CHECK(!ropes.find(1)->asleep() && ropes.find(2)->threaded() == 0);
+    run(ropes, {}, 30.0f, &flat);
+    std::printf("    renumbered: through %u, minds %u, %.3f m in the table, %.4f m in the crate; the other %.4f m in the table\n", ropes.find(1)->threaded(), ropes.find(1)->solids(),
+                static_cast<double>(deepest(ropes, 1, table)), static_cast<double>(deepest(ropes, 1, crate)), static_cast<double>(deepest(ropes, 2, table)));
+    GIANT_CHECK(ropes.find(1)->threaded() == 1 && ropes.find(1)->solids() == 1 && ropes.find(1)->asleep());
+    GIANT_CHECK(deepest(ropes, 1, table) > 0.4f && deepest(ropes, 1, crate) < 0.001f && deepest(ropes, 2, table) < 0.001f);
+    // Forgetting for an id no line runs through wakes nothing.
+    ropes.forget_threaded(99);
+    GIANT_CHECK(ropes.find(1)->asleep());
 }
 
 GIANT_TEST("rope solids: with more in reach than a line minds, it minds those where it lies, the same way every time") {

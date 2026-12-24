@@ -1,3 +1,4 @@
+#include <limits>
 // Auto exposure's arithmetic (src/exposure.h): the histogram's middle in
 // stops, the exposure that brings it to middle grey, and the easing.
 #include "exposure.h"
@@ -61,6 +62,13 @@ GIANT_TEST("exposure: the target brings the scene to middle grey, compensated, w
     GIANT_CHECK(std::abs(exposure_target(std::log2(k_middle_grey), 0.0f, -16.0f, 16.0f, -1.0f)) < 1e-5f);
     GIANT_CHECK(std::abs(exposure_target(std::log2(k_middle_grey) + 1.0f, 0.0f, -16.0f, 16.0f, -1.0f) + 1.0f) < 1e-5f);
     GIANT_CHECK(std::abs(exposure_target(std::log2(k_middle_grey), 1.5f, -16.0f, 16.0f, -1.0f) - 1.5f) < 1e-5f);
+    // A lift (snow): whole under the limit, none past it, none for a view the limit holds back.
+    GIANT_CHECK(std::abs(exposure_lifted(0.0f, 1.0f, 3.6f) - 1.0f) < 1e-5f);
+    GIANT_CHECK(std::abs(exposure_lifted(3.0f, 1.0f, 3.6f) - 3.6f) < 1e-5f);
+    GIANT_CHECK(std::abs(exposure_lifted(4.2f, 1.0f, 3.6f) - 4.2f) < 1e-5f);
+    GIANT_CHECK(exposure_lifted(0.5f, -1.0f, 3.6f) == 0.5f);
+    GIANT_CHECK(exposure_lifted(0.5f, std::numeric_limits<float>::quiet_NaN(), 3.6f) == 0.5f);
+    GIANT_CHECK(exposure_lifted(0.5f, 1.0f, std::numeric_limits<float>::quiet_NaN()) == 1.5f);
     // A black scene is not brightened past the limit, nor the sun darkened.
     GIANT_CHECK(exposure_target(-40.0f, 0.0f, -4.0f, 6.0f, -1.0f) == 6.0f);
     GIANT_CHECK(exposure_target(40.0f, 0.0f, -4.0f, 6.0f, -1.0f) == -4.0f);

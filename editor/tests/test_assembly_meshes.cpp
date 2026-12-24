@@ -159,7 +159,9 @@ GIANT_TEST("assembly meshes: a wood assembly brings the meshes that draw it notc
     GIANT_CHECK(chop->stump->assembly_placements == 0 && chop->stump->box_max.y < chop->height + 1e-3f);
     GIANT_CHECK(chop->top->path == "@assembly/broadleaf/3/wood#chop/top" && meshes.find(chop->top->path) == chop->top);
     GIANT_CHECK(chop->stump->material && wood.mesh->material && chop->stump->material->base_color == wood.mesh->material->base_color);
-    GIANT_CHECK(chop->stump_face->material && chop->stump_face->material->base_color.x > 0.5f); // pale cut wood
+    GIANT_CHECK(chop->stump_face->material && chop->stump_face->material->maps.base_color == "@image/end_grain"); // cut wood: its end grain
+    GIANT_CHECK(chop->stump_face->material->base_color.x > 0.4f && chop->stump_face->material->base_color.x < 0.6f &&
+                chop->stump_face->material->base_color.z < 0.3f); // (wood's brown while the image is not there, not white)
     for (usize k = 0; k < chop->bark.size(); ++k) {
         GIANT_CHECK(chop->bark[k] != nullptr && chop->wood[k] != nullptr);
         if (chop->bark[k] == nullptr || chop->wood[k] == nullptr) return;
@@ -219,6 +221,8 @@ GIANT_TEST("assembly meshes: a kit made of a file whole has a piece for each mat
     GIANT_CHECK(made.ok);
     if (made.ok) {
         GIANT_CHECK(made.value["pieces"] == 2 && made.value["made_of"].size() == 2);
+        // (Its meshes are small: none worth keeping on disk.)
+        GIANT_CHECK(made.value["import_seconds"].get<double>() >= 0.0 && made.value["big_meshes_built"] == 0 && made.value["big_meshes_read"] == 0);
         const world::Kit* kit = state.scene.find_kit("maple");
         GIANT_CHECK(kit != nullptr && kit->pieces.size() == 2);
         if (kit != nullptr && kit->pieces.size() == 2) {

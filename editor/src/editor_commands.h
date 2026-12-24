@@ -363,6 +363,35 @@ struct FreeInShares {
     }
 };
 
+// The viewport's tool (the toolbar's Pick, Move, Turn and Size; Q, W, E, R) and its steps
+// (set_viewport_tool). View state, not undoable.
+struct ViewportTool {
+    enum class Kind : u8 { pick, move, turn, size };
+    Kind kind = Kind::move;  // pick: a click picks, no handles shown
+    bool local = false;      // the handles along the thing's own axes (else the world's)
+    bool snap = false;       // moves in steps (Ctrl held while dragging does the other)
+    float snap_move = 0.5f;  // metres
+    float snap_turn = 15.0f; // degrees
+    float snap_size = 0.1f;  // of the size
+};
+const char* tool_name(ViewportTool::Kind kind);
+
+// The toolbar's Pause and Step (pause_game; F7 and F8): play and simulating stand still while paused,
+// and a step lets `steps` frames of 1/60 s through. Forgotten once neither plays nor simulates. View state.
+struct GamePause {
+    bool on = false;
+    u32 steps = 0;
+    static constexpr float k_step_seconds = 1.0f / 60.0f;
+    // The game's seconds this frame (a step taken from `steps`), given the frame's.
+    float take(float seconds) {
+        if (!on) return seconds;
+        if (steps == 0) return 0.0f;
+        --steps;
+        return k_step_seconds;
+    }
+    bool holds() const { return on && steps == 0; }
+};
+
 struct EditorState {
     // The computer's RAM in bytes (platform::physical_memory; 0: not known, as in tests): ground
     // that would fill half of it is refused (terrain_commands.cpp).
@@ -417,6 +446,10 @@ struct EditorState {
     std::optional<std::string> find_request;
     // The asset drawer (Ctrl+Space): the Assets panel over the bottom of the viewport. View state.
     bool asset_drawer = false;
+    // The viewport's tool and its steps (set_viewport_tool). View state.
+    ViewportTool tool;
+    // Play and simulating paused (pause_game). View state.
+    GamePause pause;
     // Material textures cooked from image files (get_textures); set by main
     // (and tests). Null: materials draw their plain values.
     TextureLibrary* textures = nullptr;
@@ -811,7 +844,7 @@ void register_snapshot_commands(ai::CommandRegistry& registry, EditorState& stat
 void register_mod_commands(ai::CommandRegistry& registry, EditorState& state);
 // list_panels, show_panel, set_editor_layout (editor_layout.h), show_scatter_graph (ScatterGraphView).
 void register_layout_commands(ai::CommandRegistry& registry, EditorState& state);
-// select_entity, pick_entity, focus_entity, duplicate_entities (viewport_pick.h).
+// select_entity, pick_entity, focus_entity, duplicate_entities (viewport_pick.h), set_viewport_tool, pause_game.
 void register_viewport_commands(ai::CommandRegistry& registry, EditorState& state);
 // The asset browser's: list_asset_types, list_assets, rescan_assets (asset_commands.cpp).
 void register_asset_commands(ai::CommandRegistry& registry, EditorState& state);

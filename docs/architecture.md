@@ -252,7 +252,17 @@ an offline cooker can use it without a device.
   reprojected with the camera's movement. What it hides is kept aside and
   tested again in pass 1 against the HZB of what pass 0 just drew, so
   nothing visible is lost when the camera or objects move. The HZB of the
-  finished frame is kept for the next.
+  finished frame is kept for the next. An instance is tested by the box round
+  its mesh's vertices, its sides turned straight into the view
+  (`instance_occluded`: `MeshEntry::box_center`/`box_half`, grown by wind,
+  relief and growing, where it overlaps the sphere; a laid road's nearest
+  depth counted a quarter nearer, as raster draws it), not by
+  its bounding sphere alone: a desk, slab or wall piece is round only in
+  its sphere, which for a 1.4 m by 5 cm desk top reached 1.2 m down through
+  the 30 cm floor it stood on into the room under it, so the skyscraper
+  probe drew 55-90% of what it drew on one storey from the storeys above
+  and below. Skinned meshes (a pose moves them off the bind box) and
+  clusters keep their spheres.
 - **Visibility buffer.** One raster pipeline draws every visible cluster:
   mesh shaders (one group per cluster, 128 threads) where the GPU has them,
   else a vertex shader that pulls 384 vertices per cluster instance. The
@@ -956,6 +966,104 @@ an offline cooker can use it without a device.
   field (which takes them from the voxel world instead, below);
   `RenderSettings::local_lights` turns them off. Lights without a shadow
   id light through walls.
+  Lamps hidden behind walls (lights part L6, `src/light_occlusion.h`,
+  found by `tools/skyscraper_cull_probe.py`: from a 40-storey tower's
+  corridor 164 lamps were shaded where one storey has 15, and past the
+  128 that cast the rest lit through walls and slabs). After the
+  frame's last HZB build its levels from the first at most 128 texels
+  across (43 KiB at 1600 x 900) are copied to a readback ring with the
+  camera that drew them; binning takes the newest the GPU has finished
+  (`k_frames_in_flight` old, at most 8) and leaves out a light, or a
+  merged group, whose bounding sphere lay wholly behind what that frame
+  drew, tested as the GPU's `occluded` does (the sphere's rectangle,
+  2 x 2 texels at its level, its nearest point farther than the
+  farthest depth there). Every surface the light reaches is inside the
+  sphere, and the air it lights in front of the wall is not in it, so
+  such a light lights no pixel that shows: it is not shaded, listed or
+  given shadow tiles (its tiles stay kept by id). The copy's age is
+  allowed for: the sphere is widened by how far the camera has gone
+  since and 0.25 m, and, when hidden so, again by the parallax of what
+  hid it (the camera's way times the sphere's distance over the
+  farthest drawn there: round a wall's edge near the eye a moving
+  camera hides nothing); a sphere not wholly inside that frame's view,
+  or reaching its near plane, is never hidden; a camera gone over 4 m
+  tests nothing. Left: what moves in front of a lamp with the camera
+  still (a door opening) shows it a copy's age late, on the pixels the
+  move uncovered. A hidden lamp that casts keeps its shadow tiles
+  (`LocalShadows::plan`'s `hidden`: given up after those of lamps out
+  of view, before any wanted one's, and not forgotten while hidden), so
+  coming into sight it is shadowed at once rather than lit through its
+  walls until its faces are drawn again. Glass, water, hair and particles are drawn after and
+  in front of the HZB, so a lamp behind a window is never hidden by
+  it. Mirrors' bins and the voxel world's lamps (bounce light) are not
+  tested. `RenderSettings::light_occlusion` (default on; with GPU and
+  occlusion culling, the lit view); `RenderStats::lights_hidden`.
+  Lamps' lit boxes (lights part L7, `LocalShadows::bound`,
+  `shaders/lamp_bounds.slang`): a lamp's sphere crosses the walls and
+  slabs of the room it is in (the tower's 9 m office lamps reached two
+  storeys up and down and into the next rooms), so L6 hid few of them
+  inside. Each lamp shadow face drawn is measured on the GPU (one group
+  a face): the box of all points its taps could call lit (each texel's
+  ray out to what it holds there, `* 1.0005`, or the range where it holds
+  nothing, over the texel and its neighbours, as `light_shadow` reads
+  them bilinearly), read back through a ring like L6's. Once all of a
+  lamp's faces are read, drawn from where it is now, it has a lit box
+  (the faces' boxes, each a texel and a half wider at its far end, 5 cm
+  more, and round the lamp to its shadow's near distance; within its
+  sphere): no point outside it is lit. Binning then places it by that
+  box, tests it for view and hides it by it (`light_hidden_box`, the box
+  in the snapshot's view, widened as the sphere is), and shading is told
+  it (`gpu::Light::boxed`, `light_boxed_in`: resolve, water and the
+  extras light nothing outside it), so a lamp without its shadow this
+  frame (past the 128, no room, a face not drawn yet) no longer leaks
+  through the walls round its room either. Casters changed near it (the
+  sun pages' changed boxes, posed skins, plants to parts: gathered
+  before binning every frame, `note_changes`, sway margin in) grow the
+  box by all they may have shadowed (from the lamp through their
+  corners out to its reach; all its reach when it is in or beside them),
+  marked with the faces that see them, until those are drawn and read
+  again after the change; a reading arriving late gets the changes
+  logged since its plan (8 plans kept). All changed, the casters'
+  cut-outs changed, sun shadows off (nothing tracks changes) or lit
+  boxes off: every box dropped and the readings already on their way
+  refused; the lamp moved, turned or changed: no box until drawn again.
+  Boxes are kept by shadow id after a lamp gives its tiles up (forgotten
+  after 3,600 frames unasked), so lamps hidden in their rooms stay
+  hidden; far lamp groups' are not kept. Mirrors bin by them too. Off
+  with `light_occlusion` (turned back on, the faces of every lamp still
+  holding tiles are drawn again, a few a frame, for readings to come).
+  Fog's lamp glow and hair are not clipped (fog takes the lamp's nearest
+  point on the ray, hair its middle).
+  A lit box is hidden texel by texel (the tower's PC run: the boxes were
+  known, 100 to 140 binned by them, yet 0 to 4 hidden; a room's box over
+  the ceiling is nearer than the ceiling's far end, so one nearest point
+  against the farthest drawn over its whole rectangle never hid it). From
+  the finest level spanning it in 2 x 2, each texel's pyramid from half
+  the near plane out to its farthest drawn is tried against the box (the
+  pyramid's six faces, then the box's three axes); a texel it misses
+  hides its part, one it meets is tried finer, and meeting one of the
+  finest copied shows the lamp. Boxed lamps are tried nearest first, at
+  most 4,096 texels a box and 40,000 a binning (under a millisecond);
+  past them shown, counted as `lamp_boxes.untried`. The copied levels
+  start at most 256 across (was 128: 256 x 128 at 1440p, whose pyramid
+  is 2048 x 1024): near the horizon a coarse texel over the ceiling
+  reaches higher above it than the slab is thick. When the view now looks
+  nowhere that frame's did not, with no nearer near plane
+  (`light_view_within`), the box's part off that frame's view, or behind
+  its eye (the room above or below spans the camera), is off this view
+  too and is cut away (behind the eye: the box round its part ahead).
+  The box is widened 2 cm (it is measured). The camera moved since the
+  copy: a ray from it to the box crosses the surface drawn round its way
+  wherever that runs on unbroken, but may slip past an edge (a door's
+  jamb before the room beyond, the sky past a roof). So round each texel,
+  as far as the nearest there swings (gone over its distance; the
+  nearest of the first level's texels under each, a second pyramid made
+  on the CPU, `DepthSnapshot::nearest`), on the level where that is one
+  texel either way: the farthest there past twice the nearest is an edge
+  and the texel is unsure (tried finer, or shown). With the reading's own
+  margin a 30 cm slab leaves about 12 cm over the ceiling: the rooms over
+  and under are hidden standing and walking (3.5 and 7 cm since the
+  copy), not running (10 cm: shown, never wrong, only not saved).
   In the world (lights part L2b), any entity can carry a `world::Lamp`
   (saved with it, only when set; kept while off) and so can a kit piece,
   lighting every placement. The editor's scene frame turns each into a
@@ -1374,6 +1482,18 @@ triangles but draws ~245,000; a conifer ~500,000.
   the one command for it: it finds the project's engine, runs the export
   without a window (the project is only read) and prints the `create_kit`
   line for each mesh.
+- **Big meshes prepared once**: building a mesh's cluster hierarchy
+  takes a few seconds per million triangles, and an exported tree's
+  trunk is built three times over (whole, and its two cut pieces), about
+  20 seconds in all for a pack's maple. `ClusterCache` (editor/src/
+  cluster_cache.h) keeps each hierarchy of 50,000 triangles or more in
+  `giant_cache/clusters`, named by a hash of every vertex, index and
+  lock, how leaves merge and `geometry::k_cluster_build_version`, so the
+  next session reads it back and an export made anew builds anew. A
+  file is written beside and renamed, checked by a sum and by its own
+  numbers when read (a spoiled one is built again), and the folder holds
+  8 GB, the longest unread going first. Change what `build_clusters`
+  gives for the same triangles and that version moves on.
 - **Files' parts** must sit beside the `.assembly` file or in a folder
   under it (no absolute paths, nothing up out of it).
 - **Frame budget.** Importing an assembly builds its far mesh on the
@@ -3129,7 +3249,11 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   the sky's `sun_top` and `weather_light`, so noon is not reddened twice.
   `WeatherLight::gloom` (stops, up to 1 under a storm by day) goes to the
   renderer as `Lighting::gloom`, taken off auto exposure's compensation
-  (within its limits), so a storm is not lifted to a sunny day's brightness, and rain adds a grey haze to the fog
+  (within its limits), so a storm is not lifted to a sunny day's brightness (and under 0, to
+  `k_snow_lift` of a stop lighter by day over ground all under snow: a meter alone draws a
+  snowfield mid grey; the lift goes by the snow in view, `editor::snow_in_view`: less under a
+  roof, none with snow not drawn, and never takes the exposure past its limit,
+  `exposure_lifted`: a room or a wood the limit holds back gets none), and rain adds a grey haze to the fog
   (`world::snow_haze`, a downpour about 1.2 km of sight).
   Lightning that comes down to the ground (`StormCell::to_ground`, one
   strike in four) is drawn as a bolt. A cell keeps its newest grounded
@@ -3211,7 +3335,7 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   pass: a sheet coming down at the eye spreads as real drops do (a rain
   streak there lies out from the view's middle as its drop does, straight,
   its length by one rule up and down, at most 0.3 of its cell: shorter at
-  the feet, they stood in a dry circle). By day a
+  the feet, they stood in a dry circle). Where the ground (or a ceiling) cuts the sheets' span short each sheet fades out as it meets it, and the four sheets' fades are scaled to their mean over a pass (`even`), so as much falls at the feet at every moment: cut off whole, it came and went by a third. By day a
   drop against something as bright as its own light (the sky, a shining wet
   road) is drawn dark and up to three times plainer (`drop_look`, once a
   pixel from the colour before any drops: half of what is behind it; a flake
@@ -3333,6 +3457,14 @@ moved, turned off or given other numbers, and the ground follows.
   found in the drawn depth, are left off a laid mesh's own surface (seen
   low along it, the raised depth shadowed the road with itself in a dark
   stippled streak); the sun's shadow pages still fall on it.
+  A laid mesh whose material has no base colour image (a road given no
+  `road.maps`) gets tarmac's grain from resolve.slang (common.slang's
+  `laid_grain`): stones set in bitumen at two sizes (a 256th and a 96th
+  of a repeat: one stone's middle a cell, the nearest the stone, the
+  bitumen where the next is as near), then long worn patches and stretches
+  of older and newer surface seen from far, on its colour
+  and roughness, each fading to its mean as its cells near a pixel's
+  width, so nothing finer than a pixel shimmers. No texture, no memory.
   A road's side frays into the ground (`road.soft_edge`, 0 to 1): the
   mesh's edge vertices, and its wall's, carry a mark in their u, a whole
   4096 texture repeats out for each of up to 7 levels (`k_road_soft_shift`;
@@ -4487,7 +4619,15 @@ parts):
   importer scales both by its iris scale): the iris giving way to the
   white over that width inside its edge, the ring darkening the iris
   there and never the white past it (as Character Creator 5 shows her
-  eyes; darkened past the edge it laid a grey band round the iris), the white darkening toward its
+  eyes; darkened past the edge it laid a grey band round the iris), a
+  painted iris's edge soft: where the map's own iris ends is measured
+  (the outermost rise into the white, alike all round) and the iris gives
+  way to the painted white by it (its linear mean 1.1 to 1.3 iris radii
+  out, drawn as bright as the white) from half the limbus's width inside that edge to a fifth past,
+  the painted white coming back as far past again (drawn sharp, the thin
+  dark outline painted round her iris drew as a dark rim where Character
+  Creator 5 shows a soft blue-grey band; across her iris's edge against
+  his close-up this is 0.27 off in brightness in all, sharp 0.70), the white darkening toward its
   corners to "Eye Corner Darkness Color" (bytes as linear) wholly from
   "Shadow Radius" x "Sclera UV Radius" out from the centre, fading in
   from "Shadow Hardness" of that, and wet at "_Iris Roughness" (0.045 at
@@ -6491,11 +6631,24 @@ back along itself. Numbers that stop being finite put the line back at
 rest (`resets`); wind, gravity or a step length that are not numbers are
 taken as none or the default.
 
-Work is bounded (rule 9): the nearest `max_simulated` (64) lines within
-`distance` (80 m) of the camera move (measured from the line's sphere,
-so a long rope's far end counts), at most `max_points` (2048) points
-between them (the nearest always), in fixed 1/60 s steps, at most 4 a
-frame; the rest hold their last pose. In calm air a line sleeps after a
+Work is bounded (rule 9): at most `max_simulated` (64) lines within
+`distance` (80 m) of the camera move in a frame (measured from the
+line's sphere, so a long rope's far end counts), at most `max_points`
+(2048) points between them (the nearest always), in fixed 1/60 s steps,
+at most 4 a frame. When more are awake in reach than that, the nearest
+move every frame, up to half the budget, and the rest take turns at the
+other half in order of distance (`unmoved` in `get_ropes`: how many had
+no turn last step; a frame too short for a step is no turn): they move
+slower, but all come to rest, and one
+made or moved since it was last laid among its solids has the first
+turn (half the turns at most, so ropes on moving things do not keep the
+others out). The first in turn always moves, as the nearest does, so a
+line longer than what is left of the points is not left out; a budget
+of one line goes round them all. A waiting line is `pressed` or `tight`
+only on the frames it moves. (Until this the lines past the budget held the pose they were
+made in for as long as the camera stayed: 56 of 90 lines strung over
+nine sheds stood through the roofs on a PC run.) Lines out of reach
+hold their last pose. In calm air a line sleeps after a
 second moving under 0.1 mm a step, or four seconds under 0.6 mm, or when
 two looks running (97 and 61 steps apart, so no swing keeps time with
 both) find no point 1 cm from where it lay (pieces pressing on each
@@ -6541,8 +6694,30 @@ falls when the table is taken away (lines a changed solid could touch
 wake and gather their solids again; others are left asleep). Only its
 points are kept out: between two (15 cm) it cuts a corner by that much.
 A line minds the 48 solids nearest where it lies, of those its length
-can reach, and each step only those near its points; at most 8,192
-solids are kept (more are left out, with a warning in the log). As a
+can reach, and each step only those near its points; at most 32,768
+solids are kept (more are left out, with a warning in the log, and
+given again once there is room). A fixed plane keeps ropes out too (the
+slab half a metre thick physics gives it), and so does a kit placement:
+each of its pieces that is a cube, a plane or an evenly scaled sphere,
+placed as physics places it (`rope_solids`, a solid a piece:
+`Ropes::set_solids` by the placement's id and the piece's index). An
+edit to a kit is seen by a hash of its pieces' shapes and places each
+frame (only while there are ropes) and gives every placement's solids
+again (the same ones wake nothing; lines made running through one of
+its pieces are judged anew where they lie, `Ropes::forget_threaded`:
+piece 3 may be another wall now); a breakable kit's pieces that have
+come loose keep no rope out (`RopeState::set_loose`), so a rope strung
+over a house falls with its roof. A solid put somewhere at once (a kit
+given a taller roof, a hut put back whole when the play stops) does
+not sweep a rope along: one it came to stand over is left under it.
+Imported meshes keep no rope out: they have no collision of any kind
+yet. Stress: three towns of 49 kit houses turned and sized every way
+with 62 lines over them, as roofs come loose, a kit changes and houses
+move and go: in 21,000 looks (every half second, each line) no point
+in a standing piece and no line over a whole roof in the room under
+it; the same towns with no bodies fail half their looks. Seven
+placements of a 4,096-piece kit cost 0.13 ms a frame to watch, 4 ms
+when the kit is edited and under 1 ms a frame as one comes down. As a
 rope is made or moved, a stretch that would be taken to run through a
 box, while the straight way between free points either side of it
 (those next to it first, then ones twice as far along the rope each
@@ -11968,6 +12143,28 @@ and load, settings), which also route the real mouse and keys to screens.
   `checkpoint` section every time (none when not playing, so a slot
   saved over keeps no old one). Nothing is made per frame: `update` reads
   the player's state and writes three small values.
+- **What a play has used, in game saves.** A save's `used` section keeps
+  the use points and trigger zones of the scene that have anything to
+  keep (`UseState::kept`, `TriggerState::kept`): that it fired (one that
+  works `once` stays used after a load; until this a lever pulled or a
+  one-time zone crossed worked again in a loaded game), its counts, what
+  `enable_use` or `enable_trigger` said of it, the seconds left of its
+  cooldown, and for a zone whether its enter had fired for who stood in
+  it (`inside`). They are given back (`restore`) to the play a load
+  starts, before its first frame; a save from before the section has
+  none, as a new game, and a load that leaves nothing playing brings
+  none back (a save made with nothing playing holds none). A zone
+  restored with `inside` takes whoever stands in it at its first look as
+  entered already: no second enter, and its exit fires when they leave.
+  One saved without it (nobody in, or its enter kept back by a cooldown)
+  enters anew. A point or a zone whose own commands were still running
+  when the save was made (a camp that saves the game and then does
+  more) is kept as not yet fired, so a load of that save runs them all
+  again instead of losing the rest for good; which entities stood in a
+  zone is not kept by name. A file with more entries than a scene may
+  hold (1,024 each), an unknown key, a bad name or a number out of range
+  is refused whole. Stress: a scene's full 1,024 points and 1,024 zones,
+  each with its own counts, switch and cooldown, come back the same.
 - **Trigger zones.** A scene or world may hold zones that run commands
   as things go in or come out while it is played (`world::TriggerZone`,
   `Scene::triggers`, Godot's Area3D and s&box's triggers): a box (sides,
@@ -12025,7 +12222,16 @@ and load, settings), which also route the real mouse and keys to screens.
   player's (`GameMenus::Settings`, the Accessibility page opened from the
   settings menu) is laid over a frame's settings by
   `GameMenus::lay_colour_filter` while the game is played, never over a
-  photo or an exported cutscene. The same page holds the subtitles (on,
+  photo or an exported cutscene. The game's UI drawn over the picture
+  (HUD, prompts, menus, a screen's images) takes the same filter: its
+  draw list carries the kind and strength (`rhi::UiDrawList::colour_filter`,
+  from `render::ui_colour_filter` of the frame's settings, so it is on
+  exactly where the picture's is), and the UI's pixel shader runs the
+  one function the last pass does (`colour_filter_by` in
+  `giant/display.slang`) on the colour as light, before it is blended:
+  tints, images, signed-distance text and its outlines alike, on an
+  rgba8 or an HDR10 target. Off it costs a compare a pixel; the
+  editor's own panels never take it. The same page holds the subtitles (on,
   size, band darkness, speaker names: applied to `GameUi::subtitles`,
   which `set_subtitles` also writes through) and run pressed once
   (`PlayState::run_toggles`: a press latches the run until the walk
@@ -12324,6 +12530,81 @@ asked), `rescan_assets` (wait: for scripts and tests; the editor pauses) and
 Known limit: placing a model imports it on the main thread the first time
 (as + Add's "Model from a file" does, "Frame budget"); a big model pauses
 the editor then.
+
+## The editor's look and tooltips (editor redesign, piece 1)
+
+The editor's colours, spacing and fonts come from one place
+(`ui/theme.h`, data only, and `ui/look.h`, the look in use): a theme is
+twelve greys (app, panel, raised, field, chip, picked, two lines, three
+text greys and the tooltip's), with one accent and a density over it.
+Dark (the default), Midnight (near black) and Light; six accents in the
+View menu, or any `#rrggbb`; Comfortable or Compact (padding only, never
+the text). Every theme's text, labels and hints pass 4.5:1 on each
+surface they sit on, and a filled accent button is darkened (at most 40%)
+until white text on it does (tests/test_theme.cpp). It is kept with the
+layout (`Theme=`, `Accent=`, `Density=` lines in the layout file), set by
+the View menu or `set_editor_theme`, reported by `list_panels`, and taken
+by the UI layer at the next frame: the style is made again only when it
+changed. A panel never names a colour for a part of the UI: it asks
+`look()` (text, text2, text3, accent, accent_fill, on_accent, field,
+raised, line) or the fixed meanings in theme.h (ok, warn, error, the X, Y
+and Z axes), so a new panel matches every theme by itself.
+
+Fonts: Roboto Regular for text and Roboto Medium for titles (Apache 2.0;
+its digits are all one width, so columns of numbers line up), each with
+Lucide's icon font merged in (ISC, MIT for its Feather icons), all built
+into the editor (`editor_fonts.h`; licences copied to `licenses/` beside
+it). An icon is a character of any text (`icons.h`: `icons::play` and the
+others, one square wide so labels line up), for the buttons, tabs and
+lists of the pieces that follow; its glyphs are rasterised only when first
+drawn, at the size drawn. A test checks each icon `icons.h` names is in
+the font.
+
+Tooltips: `item_help` on the item just drawn shows a card once the
+pointer has rested on it a moment (0.12 s still, then 0.25 s; disabled
+items too, so a greyed button says why): a bold title, the shortcut as a
+key chip, and the explanation wrapped at a reading width. A tooltip text
+ending in a shortcut, "Undo (Ctrl+Z)", gets the chip by itself
+(`split_help`: modifier keys, F1 to F12, named keys, or one capital letter
+or symbol; "Height (m)" and "Copy (2)" stay text). Names and paths from
+data are shown as they are (`item_note`), never parsed. Every panel's tab (or title bar) shows the panel's name
+and what it is for (`PanelSpec::about`), so a panel added later explains
+itself; the View and Window menus explain each choice.
+
+## The editor's bars (editor redesign, piece 2)
+
+The menu bar carries the menus, a Find anything box in its middle (a
+click runs `show_find_anything`, as Ctrl+P does) and, at its right, the
+open world's folder name with an amber dot while it has changes not
+saved. The toolbar under it has three groups: on the left how the
+viewport's mouse works (Pick, Move, Turn and Size, keys Q, W, E and R;
+World or Local axes; Snap and its step) and Add; in the middle Play,
+Simulate, Pause (F7) and Step (F8); on the right Undo, Redo, Mute, Save
+and the layout. Buttons are icons with a tooltip card each; the middle
+group stays centred, and as the window narrows no group is drawn over
+another (`ui/bars.h` `place_bar_groups`, tested), so a button added to a
+group moves the rest instead of hiding them.
+
+The tool is view state in `EditorState::tool`, set only by
+`set_viewport_tool` (the toolbar and the keys both run it); Pick shows no
+handles. Pause is `EditorState::pause`, set by `pause_game` (refused
+unless playing or simulating, forgotten once both stop): while paused the
+game's seconds are 0 (scripts too, and in play the mouse is the
+editor's, so settings can be changed), and each step lets one frame of
+1/60 s through (`GamePause::take`, steps capped at 600); paused in play,
+the player takes no keys or mouse. F7 and F8 are read from the window's
+keys in main, as in play the panels get none; a world that binds either
+in play (`bind_key`) keeps it, and a cutscene export's frames drop the
+pause.
+
+While playing or simulating the viewport's edge is lit (amber in play,
+the accent simulating) with a banner at its top saying which and how to
+stop or pause, over the scene and under the panels, so play is never
+mistaken for editing. The status bar shows what is picked, how many
+things, saved or not, and at its right the panels' time on the main
+thread, the GPU's frame, video memory used of the budget, the frame
+averaged and frames a second (`frame_numbers_text`; refreshed twice a
+second so it can be read; what the device does not know is left out).
 
 ## Asset thumbnails (editor UI plan, piece 4)
 

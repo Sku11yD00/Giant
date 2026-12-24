@@ -32,11 +32,14 @@
 #include "giant/geometry/clusters.h"
 #include "giant/render/renderer.h"
 #include "gpu_layout.h"
+#include "light_occlusion.h"
 
 #include <span>
 #include <vector>
 
 namespace giant::render {
+
+class LocalShadows;
 
 inline constexpr u32 k_light_columns = 16;
 inline constexpr u32 k_light_rows = 9;
@@ -63,6 +66,11 @@ struct LightBins {
     bool overflow = false;          // a limit was reached: some lights were left out somewhere
     u32 lamps = 0;                  // lamps the lights shaded stand for (each merged one counted)
     u32 merged = 0;                 // of the lights, far lamps merged into one
+    u32 hidden = 0;                 // lights (or merged groups) in the view left out as hidden behind what was drawn
+    std::vector<u32> hidden_shadows; // of them, the shadow ids of those that cast (their tiles are kept a while)
+    u32 boxed = 0;                  // lamps placed and tested by their lit box (LocalShadows::bound)
+    u32 box_hidden = 0;             // of them, those hidden behind what was drawn
+    u32 box_untried = 0;            // of them, those shown as the binning's texel tests ran out
 };
 
 // The depth slices: slice = floor(log2(depth / k_light_near) * light_slice_scale()).
@@ -84,7 +92,12 @@ void light_bounds(const LocalLight& light, const DVec3& camera, Vec3& center, fl
 // Cluster index of tile (x, y) in slice z.
 constexpr u32 light_cluster(u32 x, u32 y, u32 z) { return (z * k_light_rows + y) * k_light_columns + x; }
 
+// `drawn_depth`: a finished frame's depth pyramid; lights whose reach it hides are
+// left out (light_occlusion.h). Null: none are. `lit_boxes`: lamps' lit boxes as their
+// shadows tell (LocalShadows::bound): a lamp with one is placed, tested for view and hidden
+// by that box (its light goes no further), not its whole sphere. Null: spheres.
 void bin_lights(std::span<const LocalLight> lights, const View& view, float aspect,
-                const geometry::Frustum& frustum, LightBins& out);
+                const geometry::Frustum& frustum, LightBins& out, const DepthSnapshot* drawn_depth = nullptr,
+                const LocalShadows* lit_boxes = nullptr);
 
 } // namespace giant::render

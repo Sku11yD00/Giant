@@ -1,0 +1,86 @@
+#include "look.h"
+
+#include <algorithm>
+
+namespace giant::editor {
+
+namespace {
+
+// Main thread only: set as the style is made, read by panels as they draw.
+Look g_look = [] {
+    Look l;
+    l.colors = &theme_colors(l.settings.theme);
+    return l;
+}();
+
+// A key chip: the keys on a raised pill.
+void key_chip(std::string_view keys) {
+    const Look& lk = look();
+    const ImVec2 size = ImGui::CalcTextSize(keys.data(), keys.data() + keys.size());
+    const ImVec2 pad(ImGui::GetFontSize() * 0.35f, ImGui::GetFontSize() * 0.1f);
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    draw->AddRectFilled(at, ImVec2(at.x + size.x + pad.x * 2.0f, at.y + size.y + pad.y * 2.0f),
+                        ImGui::ColorConvertFloat4ToU32(lk.field), ImGui::GetFontSize() * 0.25f);
+    draw->AddText(ImVec2(at.x + pad.x, at.y + pad.y), ImGui::ColorConvertFloat4ToU32(lk.text2), keys.data(), keys.data() + keys.size());
+    ImGui::Dummy(ImVec2(size.x + pad.x * 2.0f, size.y + pad.y * 2.0f));
+}
+
+} // namespace
+
+const Look& look() { return g_look; }
+void set_look(const Look& l) { g_look = l; }
+
+ImVec4 to_imvec(Rgb rgb, float alpha) {
+    return ImVec4(static_cast<float>(rgb.r) / 255.0f, static_cast<float>(rgb.g) / 255.0f, static_cast<float>(rgb.b) / 255.0f, alpha);
+}
+
+void help_card(std::string_view title, std::string_view about, std::string_view keys) {
+    const Look& lk = look();
+    const float wrap = ImGui::GetFontSize() * 22.0f;
+    if (!title.empty() || !keys.empty()) {
+        if (!title.empty()) {
+            if (lk.bold_font != nullptr) ImGui::PushFont(lk.bold_font, 0.0f);
+            ImGui::PushStyleColor(ImGuiCol_Text, lk.text);
+            ImGui::TextUnformatted(title.data(), title.data() + title.size());
+            ImGui::PopStyleColor();
+            if (lk.bold_font != nullptr) ImGui::PopFont();
+        }
+        if (!keys.empty()) {
+            if (!title.empty()) ImGui::SameLine(0.0f, ImGui::GetFontSize() * 0.8f);
+            key_chip(keys);
+        }
+    }
+    if (!about.empty()) {
+        // Wrapped at a reading width, never wider than it needs.
+        const float width = std::min(wrap, ImGui::CalcTextSize(about.data(), about.data() + about.size()).x);
+        ImGui::PushStyleColor(ImGuiCol_Text, title.empty() ? lk.text : lk.text2);
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + width + 1.0f);
+        ImGui::TextUnformatted(about.data(), about.data() + about.size());
+        ImGui::PopTextWrapPos();
+        ImGui::PopStyleColor();
+    }
+}
+
+void item_help(std::string_view title, std::string_view about, std::string_view keys) {
+    if (about.empty() && keys.empty()) return; // (a title alone says nothing the item does not)
+    if (!ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) return;
+    const float pad = ImGui::GetFontSize() * 0.7f;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, pad * 0.85f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, ImGui::GetFontSize() * 0.3f));
+    if (ImGui::BeginTooltip()) {
+        help_card(title, about, keys);
+        ImGui::EndTooltip();
+    }
+    ImGui::PopStyleVar(2);
+}
+
+void item_note(std::string_view text) { item_help({}, text, {}); }
+
+void item_help(std::string_view text) {
+    if (!ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) return; // (no parsing every frame)
+    const HelpText split = split_help(text);
+    item_help({}, split.body, split.keys);
+}
+
+} // namespace giant::editor

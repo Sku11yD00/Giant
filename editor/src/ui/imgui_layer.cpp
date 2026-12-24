@@ -2,7 +2,9 @@
 
 #include "giant/core/assert.h"
 #include "giant/core/log.h"
-#include "giant/ui/font.h"
+#include "editor_fonts.h"
+#include "icons.h"
+#include "look.h"
 
 #include <imgui.h>
 
@@ -101,84 +103,142 @@ platform::Window::Cursor to_cursor(ImGuiMouseCursor cursor) {
 }
 
 
-constexpr float k_font_size = 16.0f; // points, at UI scale 1
+constexpr float k_font_size = 15.0f; // points, at UI scale 1
 
-// The editor's look: a calm graphite with one blue accent for what is chosen
-// or held, rounded a little, roomy enough to hit with a mouse at any size.
-void set_colors(ImGuiStyle& style) {
+ImVec4 c4(Rgb rgb, float a = 1.0f) { return to_imvec(rgb, a); }
+
+// The theme's greys and accent into ImGui's colours: panels on `panel`, fields and buttons on `field` (lit
+// toward `chip` when hovered), picked rows tinted with the accent, the accent alone for what is chosen or held.
+void set_colors(ImGuiStyle& style, const ThemeSettings& settings) {
     ImGui::StyleColorsDark(&style);
+    const ThemeColors& t = theme_colors(settings.theme);
+    const Rgb accent = settings.accent;
+    const Rgb control = control_accent(t, accent);
+    // Hover goes one step further from the background: lighter in a dark theme, darker in a light one.
+    const Rgb away = t.light ? Rgb{0, 0, 0} : Rgb{0xff, 0xff, 0xff};
     ImVec4* c = style.Colors;
-    const auto rgb = [](int r, int g, int b, float a = 1.0f) {
-        return ImVec4(static_cast<float>(r) / 255.0f, static_cast<float>(g) / 255.0f, static_cast<float>(b) / 255.0f, a);
-    };
-    const ImVec4 accent = rgb(66, 140, 230);
-    c[ImGuiCol_Text] = rgb(225, 227, 230);
-    c[ImGuiCol_TextDisabled] = rgb(128, 132, 138);
-    c[ImGuiCol_WindowBg] = rgb(30, 31, 34);
-    c[ImGuiCol_ChildBg] = rgb(30, 31, 34, 0.0f);
-    c[ImGuiCol_PopupBg] = rgb(36, 37, 41, 0.98f);
-    c[ImGuiCol_Border] = rgb(52, 54, 58);
-    c[ImGuiCol_FrameBg] = rgb(43, 45, 49);
-    c[ImGuiCol_FrameBgHovered] = rgb(54, 57, 62);
-    c[ImGuiCol_FrameBgActive] = rgb(60, 64, 70);
-    c[ImGuiCol_TitleBg] = rgb(24, 25, 27);
-    c[ImGuiCol_TitleBgActive] = rgb(24, 25, 27);
-    c[ImGuiCol_TitleBgCollapsed] = rgb(24, 25, 27);
-    c[ImGuiCol_MenuBarBg] = rgb(24, 25, 27);
-    c[ImGuiCol_ScrollbarBg] = rgb(30, 31, 34, 0.0f);
-    c[ImGuiCol_ScrollbarGrab] = rgb(62, 65, 70);
-    c[ImGuiCol_ScrollbarGrabHovered] = rgb(78, 82, 88);
-    c[ImGuiCol_ScrollbarGrabActive] = rgb(92, 96, 104);
-    c[ImGuiCol_CheckMark] = accent;
-    c[ImGuiCol_SliderGrab] = rgb(110, 116, 125);
-    c[ImGuiCol_SliderGrabActive] = accent;
-    c[ImGuiCol_Button] = rgb(48, 50, 55);
-    c[ImGuiCol_ButtonHovered] = rgb(62, 66, 72);
-    c[ImGuiCol_ButtonActive] = rgb(52, 112, 184);
-    c[ImGuiCol_Header] = rgb(48, 50, 55);
-    c[ImGuiCol_HeaderHovered] = rgb(58, 62, 68);
-    c[ImGuiCol_HeaderActive] = rgb(40, 92, 160);
-    c[ImGuiCol_Separator] = rgb(52, 54, 58);
-    c[ImGuiCol_SeparatorHovered] = accent;
-    c[ImGuiCol_SeparatorActive] = accent;
-    c[ImGuiCol_ResizeGrip] = rgb(0, 0, 0, 0.0f);
-    c[ImGuiCol_ResizeGripHovered] = accent;
-    c[ImGuiCol_ResizeGripActive] = accent;
-    c[ImGuiCol_Tab] = rgb(30, 31, 34);
-    c[ImGuiCol_TabHovered] = rgb(54, 57, 62);
-    c[ImGuiCol_TabSelected] = rgb(44, 46, 51);
-    c[ImGuiCol_TabSelectedOverline] = accent;
-    c[ImGuiCol_TabDimmed] = rgb(26, 27, 29);
-    c[ImGuiCol_TabDimmedSelected] = rgb(36, 38, 42);
-    c[ImGuiCol_TabDimmedSelectedOverline] = rgb(80, 84, 90);
-    c[ImGuiCol_DockingPreview] = rgb(66, 140, 230, 0.6f);
-    c[ImGuiCol_DockingEmptyBg] = rgb(20, 20, 22, 0.0f);
-    c[ImGuiCol_TableHeaderBg] = rgb(38, 40, 44);
-    c[ImGuiCol_TableRowBgAlt] = rgb(255, 255, 255, 0.025f);
-    c[ImGuiCol_TextSelectedBg] = rgb(66, 140, 230, 0.35f);
-    c[ImGuiCol_NavCursor] = accent;
+    c[ImGuiCol_Text] = c4(t.text);
+    c[ImGuiCol_TextDisabled] = c4(t.text3);
+    c[ImGuiCol_WindowBg] = c4(t.panel);
+    c[ImGuiCol_ChildBg] = c4(t.panel, 0.0f);
+    c[ImGuiCol_PopupBg] = c4(t.tip, 0.99f);
+    c[ImGuiCol_Border] = c4(t.line);
+    c[ImGuiCol_BorderShadow] = c4(t.app, 0.0f);
+    c[ImGuiCol_FrameBg] = c4(t.field);
+    c[ImGuiCol_FrameBgHovered] = c4(mix(t.field, t.chip, 0.6f));
+    c[ImGuiCol_FrameBgActive] = c4(t.chip);
+    c[ImGuiCol_TitleBg] = c4(t.app);
+    c[ImGuiCol_TitleBgActive] = c4(t.app);
+    c[ImGuiCol_TitleBgCollapsed] = c4(t.app);
+    c[ImGuiCol_MenuBarBg] = c4(t.app);
+    c[ImGuiCol_ScrollbarBg] = c4(t.panel, 0.0f);
+    c[ImGuiCol_ScrollbarGrab] = c4(t.chip);
+    c[ImGuiCol_ScrollbarGrabHovered] = c4(t.line2);
+    c[ImGuiCol_ScrollbarGrabActive] = c4(t.text3);
+    c[ImGuiCol_CheckMark] = c4(control);
+    c[ImGuiCol_CheckboxSelectedBg] = c4(t.field); // a ticked box stays a field: its mark says it is on
+    c[ImGuiCol_SliderGrab] = c4(mix(control, t.field, 0.2f));
+    c[ImGuiCol_SliderGrabActive] = c4(control);
+    c[ImGuiCol_Button] = c4(t.field);
+    c[ImGuiCol_ButtonHovered] = c4(mix(t.chip, away, 0.04f));
+    c[ImGuiCol_ButtonActive] = c4(pressed_fill(t, accent)); // (the theme's text stays readable while held)
+    c[ImGuiCol_Header] = c4(mix(t.field, accent, 0.18f));
+    c[ImGuiCol_HeaderHovered] = c4(mix(t.field, accent, 0.10f));
+    c[ImGuiCol_HeaderActive] = c4(mix(t.field, accent, 0.30f));
+    c[ImGuiCol_Separator] = c4(t.line);
+    c[ImGuiCol_SeparatorHovered] = c4(accent, 0.8f);
+    c[ImGuiCol_SeparatorActive] = c4(accent);
+    c[ImGuiCol_ResizeGrip] = c4(t.panel, 0.0f);
+    c[ImGuiCol_ResizeGripHovered] = c4(accent, 0.7f);
+    c[ImGuiCol_ResizeGripActive] = c4(accent);
+    c[ImGuiCol_InputTextCursor] = c4(t.text);
+    c[ImGuiCol_Tab] = c4(t.app);
+    c[ImGuiCol_TabHovered] = c4(t.field);
+    c[ImGuiCol_TabSelected] = c4(t.panel);
+    c[ImGuiCol_TabSelectedOverline] = c4(accent);
+    c[ImGuiCol_TabDimmed] = c4(t.app);
+    c[ImGuiCol_TabDimmedSelected] = c4(t.panel);
+    c[ImGuiCol_TabDimmedSelectedOverline] = c4(t.line2);
+    c[ImGuiCol_DockingPreview] = c4(accent, 0.55f);
+    c[ImGuiCol_DockingEmptyBg] = c4(t.app);
+    c[ImGuiCol_PlotLines] = c4(accent);
+    c[ImGuiCol_PlotLinesHovered] = c4(k_warn);
+    c[ImGuiCol_PlotHistogram] = c4(accent);
+    c[ImGuiCol_PlotHistogramHovered] = c4(k_warn);
+    c[ImGuiCol_TableHeaderBg] = c4(t.raised);
+    c[ImGuiCol_TableBorderStrong] = c4(t.line2);
+    c[ImGuiCol_TableBorderLight] = c4(t.line);
+    c[ImGuiCol_TableRowBg] = c4(t.panel, 0.0f);
+    c[ImGuiCol_TableRowBgAlt] = c4(t.text, t.light ? 0.03f : 0.025f);
+    c[ImGuiCol_TextLink] = c4(t.light ? mix(accent, Rgb{0, 0, 0}, 0.25f) : mix(accent, Rgb{0xff, 0xff, 0xff}, 0.2f));
+    c[ImGuiCol_TextSelectedBg] = c4(accent, 0.35f);
+    c[ImGuiCol_TreeLines] = c4(t.line2);
+    c[ImGuiCol_DragDropTarget] = c4(control);
+    c[ImGuiCol_DragDropTargetBg] = c4(accent, 0.12f);
+    c[ImGuiCol_UnsavedMarker] = c4(k_warn);
+    c[ImGuiCol_NavCursor] = c4(control);
+    c[ImGuiCol_NavWindowingHighlight] = c4(accent, 0.7f);
+    c[ImGuiCol_NavWindowingDimBg] = c4(Rgb{0, 0, 0}, 0.35f);
+    c[ImGuiCol_ModalWindowDimBg] = c4(Rgb{0, 0, 0}, 0.45f);
 }
 
-void set_sizes(ImGuiStyle& style) {
-    style.WindowPadding = ImVec2(8, 8);
-    style.FramePadding = ImVec2(7, 4);
-    style.ItemSpacing = ImVec2(8, 5);
+// Roomy enough to hit with a mouse at any size; Compact trims the padding, never the text.
+void set_sizes(ImGuiStyle& style, Density density) {
+    const bool compact = density == Density::compact;
+    style.WindowPadding = compact ? ImVec2(7, 7) : ImVec2(10, 10);
+    style.FramePadding = compact ? ImVec2(6, 3) : ImVec2(8, 5);
+    style.ItemSpacing = compact ? ImVec2(6, 4) : ImVec2(8, 6);
     style.ItemInnerSpacing = ImVec2(6, 4);
+    style.CellPadding = compact ? ImVec2(4, 2) : ImVec2(6, 3);
     style.IndentSpacing = 16;
-    style.ScrollbarSize = 13;
+    style.ScrollbarSize = 12;
     style.GrabMinSize = 10;
-    style.WindowRounding = 4;
-    style.ChildRounding = 3;
-    style.FrameRounding = 3;
-    style.PopupRounding = 4;
+    style.WindowRounding = 6;
+    style.ChildRounding = 8;
+    style.FrameRounding = 6;
+    style.PopupRounding = 8;
     style.ScrollbarRounding = 6;
-    style.GrabRounding = 3;
-    style.TabRounding = 3;
+    style.GrabRounding = 4;
+    style.TabRounding = 6;
     style.WindowBorderSize = 1;
+    style.ChildBorderSize = 1;
+    style.PopupBorderSize = 1;
     style.FrameBorderSize = 0;
     style.TabBorderSize = 0;
+    style.TabBarBorderSize = 1;
+    style.TabBarOverlineSize = 2;
+    style.DockingSeparatorSize = 2;
     style.WindowMenuButtonPosition = ImGuiDir_None; // panels close from their tab's x
-    style.SeparatorTextBorderSize = 2;
+    style.SeparatorTextBorderSize = 1;
+    style.SeparatorTextPadding = ImVec2(0, 3);
+    // Tooltips: after the pointer rests a moment (a quick pass over a toolbar shows none), disabled items too.
+    style.HoverStationaryDelay = 0.12f;
+    style.HoverDelayShort = 0.25f;
+    style.HoverDelayNormal = 0.45f;
+    style.HoverFlagsForTooltipMouse = ImGuiHoveredFlags_Stationary | ImGuiHoveredFlags_DelayShort | ImGuiHoveredFlags_AllowWhenDisabled;
+}
+
+// One of the editor's fonts with Lucide's icons merged in (icons.h): an icon is a character of any text.
+ImFont* add_font(ImGuiIO& io, std::span<const std::uint8_t> ttf, const char* name) {
+    if (ttf.empty()) return nullptr;
+    ImFontConfig font;
+    font.FontDataOwnedByAtlas = false; // the bytes are built in and outlive the atlas
+    std::snprintf(font.Name, sizeof(font.Name), "%s", name);
+    ImFont* added = io.Fonts->AddFontFromMemoryTTF(const_cast<std::uint8_t*>(ttf.data()), static_cast<int>(ttf.size()), k_font_size, &font);
+    if (added == nullptr) return nullptr;
+    const std::span<const std::uint8_t> icon_ttf = fonts::icons();
+    ImFontConfig icon;
+    icon.FontDataOwnedByAtlas = false;
+    icon.MergeMode = true;
+    icon.GlyphOffset = ImVec2(0.0f, 2.0f); // Lucide's glyphs sit on the baseline: down to the middle of the text
+    icon.GlyphMinAdvanceX = k_font_size; // every icon one square wide, so labels after them line up
+    std::snprintf(icon.Name, sizeof(icon.Name), "Lucide icons");
+    static const ImWchar k_icon_range[] = {static_cast<ImWchar>(icons::first_code), static_cast<ImWchar>(icons::last_code), 0};
+    icon.GlyphRanges = k_icon_range; // only the icons from this font (Lucide also has Latin letters)
+    if (io.Fonts->AddFontFromMemoryTTF(const_cast<std::uint8_t*>(icon_ttf.data()), static_cast<int>(icon_ttf.size()), k_font_size, &icon) == nullptr) {
+        log_warning("editor", "the icon font could not be read: icons are left out");
+    }
+    return added;
 }
 
 } // namespace
@@ -186,13 +246,34 @@ void set_sizes(ImGuiStyle& style) {
 void ImGuiLayer::apply_style() {
     ImGuiStyle& style = ImGui::GetStyle();
     style = ImGuiStyle();
-    set_colors(style);
-    set_sizes(style);
+    set_colors(style, m_theme);
+    set_sizes(style, m_theme.density);
     style.ScaleAllSizes(m_scale);
     style.FontSizeBase = k_font_size;
     style.FontScaleMain = m_scale;
     m_scale_applied = m_scale;
+    m_theme_applied = m_theme;
+    // What the panels draw with (look.h).
+    const ThemeColors& t = theme_colors(m_theme.theme);
+    const Rgb fill = solid_fill(m_theme.accent);
+    Look l = look();
+    l.settings = m_theme;
+    l.colors = &t;
+    l.text = c4(t.text);
+    l.text2 = c4(t.text2);
+    l.text3 = c4(t.text3);
+    l.accent = c4(m_theme.accent);
+    l.accent_fill = c4(fill);
+    l.on_accent = c4(text_on(fill));
+    l.field = c4(t.field);
+    l.raised = c4(t.raised);
+    l.line = c4(t.line);
+    l.text_font = m_text_font;
+    l.bold_font = m_bold_font;
+    set_look(l);
 }
+
+void ImGuiLayer::set_theme(const ThemeSettings& theme) { m_theme = theme; }
 
 void ImGuiLayer::set_ui_scale(float scale) {
     m_scale = std::isfinite(scale) ? std::clamp(scale, k_min_scale, k_max_scale) : 1.0f;
@@ -216,17 +297,17 @@ std::unique_ptr<ImGuiLayer> ImGuiLayer::create(platform::Window& window, rhi::De
     io.BackendRendererName = "giant_rhi";
     layer->apply_style();
 
-    // Roboto Medium, built into the engine (giant/ui/font.h); ImGui reads it
-    // from there and keeps no copy.
-    const std::span<const u8> ttf = ui::default_font_ttf();
-    ImFontConfig font;
-    font.FontDataOwnedByAtlas = false;
-    std::snprintf(font.Name, sizeof(font.Name), "Roboto Medium");
+    // The editor's fonts, built in (editor_fonts.h), each with the icons; ImGui reads them from there and
+    // keeps no copy. Roboto Regular first: the default for every panel.
     io.Fonts->TexDesiredFormat = ImTextureFormat_RGBA32;
-    if (io.Fonts->AddFontFromMemoryTTF(const_cast<u8*>(ttf.data()), static_cast<int>(ttf.size()), k_font_size, &font) == nullptr) {
+    layer->m_text_font = add_font(io, fonts::text(), "Roboto");
+    layer->m_bold_font = add_font(io, fonts::bold(), "Roboto Medium");
+    if (layer->m_text_font == nullptr) {
         log_warning("editor", "the UI font could not be read; ImGui's own is used");
-        io.Fonts->AddFontDefault();
+        layer->m_text_font = io.Fonts->AddFontDefault();
     }
+    io.FontDefault = layer->m_text_font;
+    layer->apply_style(); // (again: the look now names the fonts)
     return layer;
 }
 
@@ -315,8 +396,8 @@ void ImGuiLayer::begin_frame(float delta_seconds, const std::vector<InputEvent>&
                    static_cast<float>(m_window.pixel_height()) / points_h);
     }
     io.DeltaTime = delta_seconds > 0.0f ? delta_seconds : 1.0f / 60.0f;
-    if (m_scale != m_scale_applied) {
-        apply_style(); // before the frame: every size is read as panels begin
+    if (m_scale != m_scale_applied || !(m_theme == m_theme_applied)) {
+        apply_style(); // before the frame: every size and colour is read as panels begin
     }
 
     if (m_captured) {

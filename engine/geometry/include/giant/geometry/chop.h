@@ -77,6 +77,13 @@ bool round_enough(const TrunkSection& s);
 // The ways a notch opens on a trunk that is not round (even steps of yaw; the nearest is drawn).
 inline constexpr u32 k_chop_turns = 8;
 // A cut trunk's flat end at a section, facing up (a stump's top) or down (a felled trunk's foot).
+// Where a point of cut wood lies on an image of the trunk's end grain (growth rings round the
+// image's middle): the trunk's middle at (0.5, 0.5) and its bark, round or not, on the circle
+// 0.5 / k_grain_margin from it, so the rings follow the trunk's own outline and every cut of one
+// trunk (stump, foot, notch) shows the same rings in place.
+inline constexpr float k_grain_margin = 1.1f;
+TexCoord grain_uv(const TrunkSection& at, const Vec3& p);
+
 TriangleMesh make_cut_face(const TrunkSection& at, bool up, u32 sides = k_chop_sides);
 
 // A log to be scaled to its size (radius, length, radius): a cylinder's side 1 in radius along

@@ -1,5 +1,7 @@
 #include "editor_layout.h"
 
+#include "ui/theme.h"
+
 #include <algorithm>
 #include <charconv>
 #include <cmath>
@@ -165,7 +167,8 @@ std::vector<std::string> EditorLayout::settings_lines() const {
         closed += p.name;
     }
     return {"Open=" + open, "Closed=" + closed, "Preset=" + m_preset, "UiScale=" + std::string(scale, end),
-            std::string("Muted=") + (m_muted ? "1" : "0")};
+            std::string("Muted=") + (m_muted ? "1" : "0"), "Theme=" + m_theme.theme, "Accent=" + to_hex(m_theme.accent),
+            "Density=" + std::string(density_name(m_theme.density))};
 }
 
 void EditorLayout::read_setting_line(std::string_view line) {
@@ -193,7 +196,19 @@ void EditorLayout::read_setting_line(std::string_view line) {
         if (ec == std::errc() && ptr == value.data() + value.size()) (void)set_ui_scale_setting(scale);
     } else if (key == "Muted") {
         if (value == "1" || value == "0") m_muted = value == "1";
+    } else if (key == "Theme") {
+        if (find_theme(value) != nullptr) m_theme.theme = std::string(value);
+    } else if (key == "Accent") {
+        if (const std::optional<Rgb> rgb = parse_hex(value)) m_theme.accent = *rgb;
+    } else if (key == "Density") {
+        if (const std::optional<Density> d = density_from(value)) m_theme.density = *d;
     }
+}
+
+bool EditorLayout::set_theme(const ThemeSettings& theme) {
+    if (find_theme(theme.theme) == nullptr) return false;
+    m_theme = theme;
+    return true;
 }
 
 ai::Json EditorLayout::to_json() const {
@@ -212,7 +227,8 @@ ai::Json EditorLayout::to_json() const {
             {"preset", m_preset},
             {"placeables", placeables},
             {"ui_scale", m_ui_scale},
-            {"muted", muted()}};
+            {"muted", muted()},
+            {"theme", {{"theme", m_theme.theme}, {"accent", to_hex(m_theme.accent)}, {"density", density_name(m_theme.density)}}}};
 }
 
 std::vector<Placeable> default_placeables() {

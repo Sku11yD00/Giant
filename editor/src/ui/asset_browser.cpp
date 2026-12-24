@@ -6,6 +6,8 @@
 
 #include "giant/core/log.h"
 
+#include "look.h"
+
 #include <imgui.h>
 
 #include <algorithm>
@@ -198,19 +200,19 @@ void AssetBrowser::draw_bar(const AssetIndex& index) {
         if (ImGui::Selectable("All kinds", view.type.empty())) show({{"type", ""}});
         for (const AssetType& t : m_state.assets->types().all()) {
             if (ImGui::Selectable(t.label.c_str(), view.type == t.name)) show({{"type", t.name}});
-            ImGui::SetItemTooltip("%s", t.about.c_str());
+            item_note(t.about);
         }
         ImGui::EndCombo();
     }
     ImGui::SameLine();
     bool below = view.below;
     if (ImGui::Checkbox("Sub-folders", &below)) show({{"below", below}});
-    ImGui::SetItemTooltip("Show the assets in folders below this one too");
+    item_help("Show the assets in folders below this one too");
     ImGui::SameLine();
     if (ImGui::SmallButton(m_tiles ? "List" : "Tiles")) m_tiles = !m_tiles;
     ImGui::SameLine();
     ImGui::Checkbox("Preview", &m_preview);
-    ImGui::SetItemTooltip("The picked asset, big, with what it is and what can be done with it");
+    item_help("The picked asset, big, with what it is and what can be done with it");
     if (m_tiles) {
         ImGui::SameLine();
         ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5.0f);
@@ -220,7 +222,7 @@ void AssetBrowser::draw_bar(const AssetIndex& index) {
     ImGui::BeginDisabled(m_state.assets->scanning());
     if (ImGui::SmallButton("Look again")) run("rescan_assets");
     ImGui::EndDisabled();
-    ImGui::SetItemTooltip("Look at the files again (it also does by itself every half minute)");
+    item_help("Look at the files again (it also does by itself every half minute)");
     ImGui::SameLine();
     const AssetAnswer* answer = m_state.assets->answer();
     if (m_state.importer != nullptr && m_state.importer->busy()) {
@@ -462,7 +464,7 @@ void AssetBrowser::draw_popups() {
                 ImGui::PopID();
                 break; // (the list changed)
             }
-            ImGui::SetItemTooltip("Take this tag off");
+            item_help("Take this tag off");
             ImGui::PopID();
             ImGui::SameLine();
         }
@@ -556,7 +558,7 @@ void AssetBrowser::draw_preview(const AssetIndex& index) {
     }
     const bool fav = m_state.asset_notes->favorite(entry.path);
     if (ImGui::Button(fav ? "Unstar" : "Star")) toggle_favorite(entry.path);
-    ImGui::SetItemTooltip("%s", fav ? "Remove from favourites" : "Add to favourites");
+    item_help(fav ? "Remove from favourites" : "Add to favourites");
     ImGui::SameLine();
     if (ImGui::Button("Tags...")) {
         m_tags_path = entry.path;
@@ -728,7 +730,7 @@ void AssetBrowser::draw_list(const AssetAnswer& answer) {
                     star(ImGui::GetWindowDrawList(), at_star.x + r * 1.2f, at_star.y + ImGui::GetTextLineHeight() * 0.5f, r,
                          fav ? IM_COL32(255, 205, 60, 255) : 0xb0ffffffu, fav);
                 }
-                ImGui::SetItemTooltip("%s", fav ? "Remove from favourites" : "Add to favourites");
+                item_help(fav ? "Remove from favourites" : "Add to favourites");
             }
             ImGui::TableSetColumnIndex(1);
             const std::string name(e.name());
@@ -737,7 +739,7 @@ void AssetBrowser::draw_list(const AssetAnswer& answer) {
                 if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) use(e, type);
             }
             drag_source(index, e, type);
-            if (!(ImGui::GetDragDropPayload() != nullptr)) ImGui::SetItemTooltip("%s", e.path.c_str());
+            if (!(ImGui::GetDragDropPayload() != nullptr)) item_note(e.path);
             context_menu(e, type);
             ImGui::PopID();
             ImGui::TableSetColumnIndex(2);

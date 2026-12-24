@@ -307,8 +307,10 @@ struct MeshEntry {
     uint levels; // 0: no mesh (removed); nothing is drawn
     float pose_reach; // skinned: how far a pose may move a vertex from bind (LOD spheres widen by it); else 0
     float4 bounds; // whole mesh: centre, radius
+    float3 box_center; // the box round its vertices (mesh units)
+    float3 box_half;   // x < 0: none (skinned): only the sphere is tested
 };
-static const uint k_mesh_bytes = 48;
+static const uint k_mesh_bytes = 80;
 
 MeshEntry load_mesh(ByteAddressBuffer b, uint at) {
     MeshEntry m;
@@ -323,6 +325,8 @@ MeshEntry load_mesh(ByteAddressBuffer b, uint at) {
     m.levels = c.z;
     m.pose_reach = asfloat(c.w);
     m.bounds = load4(b, at + 32);
+    m.box_center = asfloat(b.Load3(at + 48));
+    m.box_half = asfloat(b.Load3(at + 64));
     return m;
 }
 
@@ -450,6 +454,63 @@ float laid_ground_share(float soft, float2 xz) {
     const float ragged = laid_noise(xz * 1.25, 5120.0) * 0.4 + laid_noise(xz * 6.0, 24576.0) * 0.35 +
                          laid_noise(xz * 20.0, 81920.0) * 0.25;
     return smoothstep(ragged * 0.7, ragged * 0.7 + 0.3, soft);
+}
+// A bed of stones set in bitumen at `p` (a stone a cell or so across, the cells repeating every
+// `period`): what the colour is multiplied by there. Each cell holds one stone's middle; the
+// nearest is the stone at `p` (its tone its own: most near the mean, a few pale), and where the
+// next nearest is almost as near, the dark bitumen between two.
+float laid_stones(float2 p, float period) {
+    const float2 cell = floor(p);
+    const float2 within = p - cell;
+    float nearest = 9.0;
+    float next = 9.0;
+    float tone = 0.5;
+    for (int dy = -1; dy <= 1; ++dy) {
+        for (int dx = -1; dx <= 1; ++dx) {
+            const float2 by = float2(float(dx), float(dy));
+            const float2 at = cell + by - period * floor((cell + by) / period);
+            const float2 middle = float2(laid_hash(at), laid_hash(at + float2(57.0, 113.0)));
+            const float d = length(by + middle - within);
+            if (d < nearest) {
+                next = nearest;
+                nearest = d;
+                tone = middle.x * 0.6 + middle.y * 0.4;
+            } else {
+                next = min(next, d);
+            }
+        }
+    }
+    const float stone = smoothstep(0.02, 0.14, next - nearest);
+    return lerp(0.55, 1.0 + (tone - 0.5) * 0.5 + smoothstep(0.8, 0.95, tone) * 0.5, stone);
+}
+static const float k_laid_stones_mean = 0.93; // laid_stones' mean (measured), what it fades to
+// The grain of a laid mesh with no images of its own (a road's tarmac), at its texture coordinates
+// (a repeat is the road's tiling, 4 m unless set) for a pixel `footprint` of a repeat wide: what its
+// colour is multiplied by (x) and its roughness raised by (y). Stones of two sizes (a 256th and
+// a 96th of a repeat: soft noise alone read as clouds on the road, the owner's PC, 2026-12-23),
+// then long worn patches (most of a repeat across, three along) and stretches of older and newer
+// surface (nine repeats across, thirty along: what is left to see from far off and from the
+// air). Each fades to its mean as its cells near a pixel's width: nothing here is blended over
+// frames, and finer grain than a pixel would shimmer.
+float2 laid_grain(float2 uv, float footprint) {
+    const float fine = 1.0 - smoothstep(0.15, 0.4, footprint * 256.0);
+    const float coarse = 1.0 - smoothstep(0.15, 0.4, footprint * 96.0);
+    const float wide = 1.0 - smoothstep(0.15, 0.4, footprint * 1.3);
+    const float widest = 1.0 - smoothstep(0.15, 0.4, footprint * 0.11);
+    float small = k_laid_stones_mean;
+    float large = k_laid_stones_mean;
+    if (fine > 0.0) {
+        small = lerp(small, laid_stones(frac(uv) * 256.0, 256.0), fine);
+    }
+    if (coarse > 0.0) {
+        large = lerp(large, laid_stones(frac(uv) * 96.0 + float2(7.3, 3.1), 96.0), coarse);
+    }
+    const float stones = small * large / (k_laid_stones_mean * k_laid_stones_mean);
+    const float patches = laid_noise(uv * float2(1.3, 0.35), 64.0) - 0.5;
+    const float stretches = laid_noise(uv * float2(0.11, 0.033), 64.0) - 0.5;
+    const float shade = stones * (1.0 + patches * 0.16 * wide + stretches * 0.14 * widest);
+    // (Paler stones are the drier, rougher ones; the grain too fine to draw roughens all of it.)
+    return float2(shade, clamp((shade - 1.0) * 0.2, -0.1, 0.1) + 0.04 * (1.0 - fine));
 }
 // The way a vertex grows (geometry's pack_grow: two snorm12 octahedral
 // coordinates, the length in 64ths above them), in the mesh's space; zero
@@ -614,25 +675,20 @@ bool project_sphere(float3 c, float r, float near_plane, float p00, float p11, o
     return true;
 }
 
-// True when a sphere (camera-relative centre `c`, radius `r`) is certainly
-// hidden behind what the HZB holds. `previous`: test against the HZB of
-// the last frame (from where that camera stood and looked).
-bool occluded(Frame f, ByteAddressBuffer hzb, float3 c, float r, bool previous) {
-    if (f.occlusion == 0 || f.hzb_mips == 0 || (previous && f.camera_delta.w == 0.0)) {
-        return false; // off, or no HZB from a last frame to test against yet
-    }
-    float3 v;
+// The view of a camera-relative point: this frame's, or (`previous`) the
+// last frame's (from where that camera stood and looked).
+float3 hzb_view(Frame f, float3 c, bool previous) {
     if (previous) {
         const float3 p = c + f.camera_delta.xyz;
-        v = float3(dot(f.prev_view_rows[0].xyz, p), dot(f.prev_view_rows[1].xyz, p),
-                   -dot(f.prev_view_rows[2].xyz, p));
-    } else {
-        v = float3(dot(f.view_rows[0].xyz, c), dot(f.view_rows[1].xyz, c), -dot(f.view_rows[2].xyz, c));
+        return float3(dot(f.prev_view_rows[0].xyz, p), dot(f.prev_view_rows[1].xyz, p),
+                      -dot(f.prev_view_rows[2].xyz, p));
     }
-    float4 aabb;
-    if (!project_sphere(v, r, f.near_plane, f.p00, f.p11, aabb)) {
-        return false;
-    }
+    return float3(dot(f.view_rows[0].xyz, c), dot(f.view_rows[1].xyz, c), -dot(f.view_rows[2].xyz, c));
+}
+
+// True when a screen rectangle (uv, y down) whose nearest point is at depth
+// `nearest` (near / distance) is certainly behind what the HZB holds there.
+bool hzb_hides(Frame f, ByteAddressBuffer hzb, float4 aabb, float nearest) {
     aabb = saturate(aabb);
     const float w = (aabb.z - aabb.x) * float(f.hzb_width);
     const float h = (aabb.w - aabb.y) * float(f.hzb_height);
@@ -663,10 +719,91 @@ bool occluded(Frame f, ByteAddressBuffer hzb, float3 c, float r, bool previous) 
             farthest = min(farthest, asfloat(hzb.Load((base + y * size.x + x) * 4)));
         }
     }
-    // Reverse-Z with no far plane: depth = near / distance. The sphere's
-    // nearest point is hidden when it is farther than everything there.
-    const float nearest = f.near_plane / (v.z - r);
+    // Reverse-Z with no far plane: depth = near / distance. Hidden when its
+    // nearest point is farther than everything there.
     return nearest < farthest;
+}
+
+bool hzb_usable(Frame f, bool previous) {
+    // Off, or no HZB from a last frame to test against yet.
+    return f.occlusion != 0 && f.hzb_mips != 0 && !(previous && f.camera_delta.w == 0.0);
+}
+
+// True when a sphere (camera-relative centre `c`, radius `r`) is certainly
+// hidden behind what the HZB holds. `previous`: test against the HZB of
+// the last frame (from where that camera stood and looked).
+bool occluded(Frame f, ByteAddressBuffer hzb, float3 c, float r, bool previous) {
+    if (!hzb_usable(f, previous)) {
+        return false;
+    }
+    const float3 v = hzb_view(f, c, previous);
+    float4 aabb;
+    if (!project_sphere(v, r, f.near_plane, f.p00, f.p11, aabb)) {
+        return false;
+    }
+    return hzb_hides(f, hzb, aabb, f.near_plane / (v.z - r));
+}
+
+// Of the way to the eye a laid instance's depth is brought at most (raster.slang): its
+// depth in the HZB may be that much nearer than where it is.
+static const float k_laid_most = 0.25;
+
+// The same for a box (camera-relative centre `bc`; `axes`: its three half
+// sides as camera-relative vectors, any lengths and turns) grown by `extra`
+// metres every way, and kept within the sphere (`c`, `r`), which holds it too:
+// what tells a thin slab or a long wall hidden, whose sphere reaches far past
+// it (through the floor it lies on into the room under it, say). `depth_share`:
+// its depth may be drawn that much nearer (laid instances).
+bool occluded_box(Frame f, ByteAddressBuffer hzb, float3 bc, float3x3 axes, float extra, float3 c, float r,
+                  float depth_share, bool previous) {
+    if (!hzb_usable(f, previous)) {
+        return false;
+    }
+    const float3 row0 = previous ? f.prev_view_rows[0].xyz : f.view_rows[0].xyz;
+    const float3 row1 = previous ? f.prev_view_rows[1].xyz : f.view_rows[1].xyz;
+    const float3 row2 = previous ? f.prev_view_rows[2].xyz : f.view_rows[2].xyz;
+    // In view space: its centre, and how far it reaches along each view axis (the box's
+    // own sides turned into the view, then `extra`; rows are unit, so `extra` stays metres).
+    const float3 vc = hzb_view(f, bc, previous);
+    float3 reach = float3(extra, extra, extra);
+    [unroll] for (uint k = 0; k < 3; ++k) {
+        reach += float3(abs(dot(row0, axes[k])), abs(dot(row1, axes[k])), abs(dot(row2, axes[k])));
+    }
+    // (The sphere's box in view space too: where the two overlap.)
+    const float3 vs = hzb_view(f, c, previous);
+    const float3 vlo = max(vc - reach, vs - r);
+    const float3 vhi = max(min(vc + reach, vs + r), vlo);
+    if (vlo.z < f.near_plane) {
+        return false; // reaches the near plane (or behind the eye): never culled
+    }
+    // Every point's x / z (and y / z) lies between these (z > 0 throughout).
+    const float minx = vlo.x >= 0.0 ? vlo.x / vhi.z : vlo.x / vlo.z;
+    const float maxx = vhi.x >= 0.0 ? vhi.x / vlo.z : vhi.x / vhi.z;
+    const float miny = vlo.y >= 0.0 ? vlo.y / vhi.z : vlo.y / vlo.z;
+    const float maxy = vhi.y >= 0.0 ? vhi.y / vlo.z : vhi.y / vhi.z;
+    // (As project_sphere: uv, y down.)
+    const float4 aabb = float4(minx * f.p00, maxy * f.p11, maxx * f.p00, miny * f.p11) * float4(0.5, -0.5, 0.5, -0.5) +
+                        float4(0.5, 0.5, 0.5, 0.5);
+    return hzb_hides(f, hzb, aabb, f.near_plane / (vlo.z * (1.0 - depth_share)));
+}
+
+// An instance hidden by its mesh's box where it has one, else by its sphere
+// (`c`, `r`). `r0`: the sphere before growing (with wind and relief): the box
+// grows by as much, and by growing worked out for the box itself (smaller).
+bool instance_occluded(Frame f, ByteAddressBuffer hzb, Instance inst, MeshEntry mesh, float3 c, float r0, float r,
+                       bool previous) {
+    if (mesh.box_half.x < 0.0) {
+        return occluded(f, hzb, c, r, previous);
+    }
+    const float moves = max(r0 - mesh.bounds.w * inst.max_scale, 0.0); // wind, relief
+    const float3 bc = to_world(inst, mesh.box_center);
+    // Its half sides: the model's columns (scale and turn) times the mesh's half sizes.
+    const float3x3 axes = float3x3(float3(inst.model[0].x, inst.model[1].x, inst.model[2].x) * mesh.box_half.x,
+                                   float3(inst.model[0].y, inst.model[1].y, inst.model[2].y) * mesh.box_half.y,
+                                   float3(inst.model[0].z, inst.model[1].z, inst.model[2].z) * mesh.box_half.z);
+    const float holds = length(axes[0]) + length(axes[1]) + length(axes[2]) + moves; // (holds the box, moved)
+    const float extra = moves + grow_reach(f, bc, holds);
+    return occluded_box(f, hzb, bc, axes, extra, c, r, inst.laid ? k_laid_most : 0.0, previous);
 }
 
 // --- Wind (giant/core/wind.h: the same numbers in the same order) ---------------

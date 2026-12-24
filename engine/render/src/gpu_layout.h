@@ -185,9 +185,14 @@ struct Light {
     float half_width;  // rect: metres (0: not a rect)
     float half_height; // rect: metres
     float right[3];    // rect: along its width (unit, square to direction)
-    u32 pad;
+    // Its lit box (lights part L7, LocalShadows::bound), from the light: it lights nothing
+    // outside (boxed 0: none, its range alone).
+    u32 boxed;
+    float box_lo[3];
+    float box_hi[3];
+    float pad[2];
 };
-static_assert(sizeof(Light) == 80);
+static_assert(sizeof(Light) == 112);
 
 // A local light's shadow tiles (src/local_shadows.h): the first tile (a
 // spot has one, a point light six: +x, -x, +y, -y, +z, -z), which are
@@ -215,9 +220,13 @@ struct MeshEntry {
     // units), so the LOD spheres (at bind) are widened by it; else 0.
     float pose_reach;
     float bounds[4];
+    // The box round its vertices (mesh units): centre, then half sizes; half x < 0: none
+    // (skinned meshes: a pose moves them), only the sphere is tested.
+    float box_center[4];
+    float box_half[4];
 };
 inline constexpr u32 k_not_resident = 0xFFFF'FFFFu;
-static_assert(sizeof(MeshEntry) == 48);
+static_assert(sizeof(MeshEntry) == 80);
 
 // A loaded group's geometry, in the pool: per cluster, its vertices
 // (geometry::PackedVertex, 32 bytes: position, octahedral normal and
@@ -532,6 +541,15 @@ struct ShadowClearPush {
 };
 static_assert(sizeof(ShadowClearPush) == 16);
 
+// lamp_bounds.slang's LampBoundsPush: the lit boxes of the lamp shadow faces drawn this frame.
+struct LampBoundsPush {
+    u32 atlas;  // read descriptor
+    u32 faces;  // read descriptor: 12 words a face (first word, size, tan_half, near, range, forward, right, spare)
+    u32 faces_offset;
+    u32 out;    // write descriptor: 6 floats a face
+};
+static_assert(sizeof(LampBoundsPush) == 16);
+
 // instance_store.slang's RebasePush: the instances a grown store copied over
 // on the GPU, their anchor offsets moved up by `delta` bytes.
 struct InstanceRebasePush {
@@ -834,9 +852,11 @@ struct EyeLook {
     float lid_to;
     float limbal_from; // iris radii; limbal_to 0: the ring over the outer `limbal`
     float limbal_to;
-    float pad[3];
+    float white_from; // iris radii; white_to 0: the painted iris as painted
+    float white_to;
+    u32 white_color; // linear, 10 bits each: red low, then green, then blue
 };
-static_assert(sizeof(EyeLook) == 128 && offsetof(EyeLook, limbal_from) == 108);
+static_assert(sizeof(EyeLook) == 128 && offsetof(EyeLook, limbal_from) == 108 && offsetof(EyeLook, white_from) == 116);
 inline constexpr u32 k_eye_look_bytes = 128; // resolve.slang's
 
 // A skin look (render::SkinLook, cleaned): resolve.slang's two-lobe

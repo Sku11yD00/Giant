@@ -16,6 +16,7 @@ struct UiPush {
     float outline;      // sdf: distance units the outline reaches out
     uint outline_color; // sdf: RGBA8
     float paper_white;  // into an HDR10 target: the UI's white, nits; 0: an rgba8 target
+    uint filter;        // rhi::UiDrawList::colour_filter: bits 0-1 the kind (0: none), bits 8-15 how much in 255ths
 };
 ConstantBuffer<UiPush> push : register(b0);
 
@@ -64,8 +65,17 @@ float4 ui_colour(VsOut i) {
 [shader("pixel")]
 float4 ps_main(VsOut i) : SV_Target {
     const float4 c = ui_colour(i);
-    if (push.paper_white <= 0.0) {
+    const uint kind = push.filter & 3u;
+    if (push.paper_white <= 0.0 && kind == 0u) {
         return c;
     }
-    return float4(hdr10_encode(srgb_to_linear(c.rgb), push.paper_white), c.a);
+    // (A colour-blind filter works on light, as over the picture: the colour out of gamma space and back.)
+    float3 light = srgb_to_linear(c.rgb);
+    if (kind != 0u) {
+        light = colour_filter_by(light, kind, float((push.filter >> 8u) & 255u) / 255.0);
+    }
+    if (push.paper_white <= 0.0) {
+        return float4(srgb_from_linear(light), c.a);
+    }
+    return float4(hdr10_encode(light, push.paper_white), c.a);
 }

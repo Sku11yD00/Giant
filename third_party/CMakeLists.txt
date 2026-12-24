@@ -79,6 +79,70 @@ target_include_directories(stb_truetype SYSTEM INTERFACE ${imgui_SOURCE_DIR})
 add_library(third_party::stb_truetype ALIAS stb_truetype)
 set(GIANT_DEFAULT_FONT ${imgui_SOURCE_DIR}/misc/fonts/Roboto-Medium.ttf CACHE INTERNAL "The game UI's default font")
 
+# The editor's look (never part of a game): Roboto Regular and Medium for its
+# text (Apache 2.0, the googlefonts/roboto v2.138 files at commit ab4876f;
+# Roboto v3 is under another licence; its digits are all one width, so
+# numbers line up) and Lucide's icon font (ISC, with MIT for the icons it
+# took from Feather; from the lucide-static npm archive, of which only the
+# font and its licence are unpacked). Each SHA-256 pinned; built into the
+# editor (editor/CMakeLists.txt).
+# A pinned file: kept when one that matches is there already (so it works offline), else fetched, tried
+# up to four times (a CI runner's download can be refused for a moment: HTTP 429 or 5xx), and its SHA-256
+# checked.
+function(giant_download_pinned url destination sha256)
+  if(EXISTS ${destination})
+    file(SHA256 ${destination} have)
+    if(have STREQUAL sha256)
+      return()
+    endif()
+  endif()
+  foreach(attempt RANGE 1 4)
+    file(DOWNLOAD ${url} ${destination} TLS_VERIFY ON STATUS status)
+    list(GET status 0 code)
+    if(code EQUAL 0)
+      file(SHA256 ${destination} have)
+      if(have STREQUAL sha256)
+        return()
+      endif()
+      message(FATAL_ERROR "${url}: SHA-256 ${have}, expected ${sha256}")
+    endif()
+    list(GET status 1 why)
+    message(STATUS "Download of ${url} failed (${why}), attempt ${attempt} of 4")
+    if(attempt LESS 4)
+      execute_process(COMMAND ${CMAKE_COMMAND} -E sleep 5)
+    endif()
+  endforeach()
+  file(REMOVE ${destination})
+  message(FATAL_ERROR "Could not download ${url}")
+endfunction()
+
+set(roboto_commit ab4876f650a4aeb9b661c83fee47f908c739bb70) # v2.138
+set(roboto_dir ${CMAKE_BINARY_DIR}/_deps/roboto-${roboto_commit})
+foreach(pair IN ITEMS
+    "src/hinted/Roboto-Regular.ttf=56a45233d29f11b4dfb86d248e921939d115778f87325e7ae8cc108383d6664d"
+    "src/hinted/Roboto-Medium.ttf=2879a5ecb7fbfa13a7fc3e2cdd7fecbf73aa45e91b541dfdfa2c442eed0aac21"
+    "LICENSE=c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4")
+  string(REPLACE "=" ";" pair "${pair}")
+  list(GET pair 0 roboto_file)
+  list(GET pair 1 roboto_hash)
+  get_filename_component(roboto_name ${roboto_file} NAME)
+  giant_download_pinned(https://raw.githubusercontent.com/googlefonts/roboto/${roboto_commit}/${roboto_file}
+                        ${roboto_dir}/${roboto_name} ${roboto_hash})
+endforeach()
+set(lucide_dir ${CMAKE_BINARY_DIR}/_deps/lucide-static-1.96.0)
+giant_download_pinned(https://registry.npmjs.org/lucide-static/-/lucide-static-1.96.0.tgz ${lucide_dir}/lucide-static-1.96.0.tgz
+                      55faf332b704730797ac13af8158324f35ac6e700076f9850c537d342a21ee58)
+if(NOT EXISTS ${lucide_dir}/package/font/lucide.ttf OR NOT EXISTS ${lucide_dir}/package/LICENSE)
+  # (Two of its 7,000 files: the archive's SVGs and scripts are never unpacked.)
+  file(ARCHIVE_EXTRACT INPUT ${lucide_dir}/lucide-static-1.96.0.tgz DESTINATION ${lucide_dir}
+       PATTERNS package/font/lucide.ttf package/LICENSE)
+endif()
+set(GIANT_EDITOR_FONT_TEXT ${roboto_dir}/Roboto-Regular.ttf CACHE INTERNAL "The editor's text font")
+set(GIANT_EDITOR_FONT_BOLD ${roboto_dir}/Roboto-Medium.ttf CACHE INTERNAL "The editor's titles' font")
+set(GIANT_EDITOR_FONT_ICONS ${lucide_dir}/package/font/lucide.ttf CACHE INTERNAL "The editor's icon font")
+set(GIANT_EDITOR_LICENSE_ROBOTO ${roboto_dir}/LICENSE CACHE INTERNAL "Roboto's licence (Apache 2.0)")
+set(GIANT_EDITOR_LICENSE_LUCIDE ${lucide_dir}/package/LICENSE CACHE INTERNAL "Lucide's licence (ISC, MIT for the Feather icons)")
+
 # meshoptimizer: cluster building and simplification for virtual geometry
 # (MIT licence), plus its clusterlod.h cluster-LOD builder from demo/, which
 # the author publishes for engines to use as is. Built here from its sources

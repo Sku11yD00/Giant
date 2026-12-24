@@ -129,6 +129,32 @@ bool TriggerState::set_enabled(const world::Scene& scene, const std::string& nam
     return true;
 }
 
+std::vector<TriggerState::Kept> TriggerState::kept() const {
+    std::vector<Kept> out;
+    for (const auto& [name, zone] : m_zones) {
+        // (Commands of its enter still wait: as not fired, so that a load runs them.)
+        const bool unfinished = std::any_of(m_waiting.begin(), m_waiting.end(), [&](const Waiting& w) { return w.enter && w.zone == name; });
+        const double quiet_for = unfinished ? 0.0 : std::max(0.0, zone.quiet_until - m_seconds);
+        const bool fired = zone.fired_once && !unfinished;
+        const bool occupied = !unfinished && (zone.group_fired || std::any_of(zone.inside.begin(), zone.inside.end(), [](const auto& in) { return in.second; }));
+        if (!fired && zone.enters == 0 && zone.exits == 0 && !zone.enabled && quiet_for <= 0.0) continue;
+        out.push_back({name, fired, zone.enabled, zone.enters, zone.exits, quiet_for, occupied});
+    }
+    std::sort(out.begin(), out.end(), [](const Kept& a, const Kept& b) { return a.name < b.name; });
+    return out;
+}
+
+void TriggerState::restore(const Kept& kept) {
+    Zone& zone = m_zones[kept.name];
+    zone.fired_once = kept.fired_once;
+    zone.enabled = kept.enabled;
+    if (kept.enabled && !*kept.enabled) zone.on = false;
+    zone.enters = kept.enters;
+    zone.exits = kept.exits;
+    zone.quiet_until = m_seconds + (std::isfinite(kept.quiet_for) ? std::max(0.0, kept.quiet_for) : 0.0);
+    zone.held = kept.occupied;
+}
+
 void TriggerState::stop() {
     m_zones.clear();
     m_waiting.clear();
@@ -314,9 +340,10 @@ usize TriggerState::update(const world::Scene& scene, const TriggerWatch& watch,
                 }
                 ++a;
             } else if (a == zone.inside.size() || m_found[b] < zone.inside[a].first) {
-                const bool fire = z.each && may_enter();
+                // (Restored occupied: inside already when the game was saved, its enter fired then.)
+                const bool fire = !zone.held && z.each && may_enter();
                 if (fire) entered(m_found[b]);
-                m_next.emplace_back(m_found[b], fire);
+                m_next.emplace_back(m_found[b], fire || (zone.held && z.each));
                 ++b;
             } else {
                 m_next.push_back(zone.inside[a]);
@@ -326,7 +353,9 @@ usize TriggerState::update(const world::Scene& scene, const TriggerWatch& watch,
         }
         if (!z.each) {
             // As a group: in as the first goes in, out as the last comes out.
-            if (was_empty && !m_next.empty() && may_enter()) {
+            if (was_empty && !m_next.empty() && zone.held) {
+                zone.group_fired = true;
+            } else if (was_empty && !m_next.empty() && may_enter()) {
                 zone.group_fired = true;
                 entered(m_next.front().first);
             } else if (!was_empty && m_next.empty() && zone.group_fired) {
@@ -336,6 +365,7 @@ usize TriggerState::update(const world::Scene& scene, const TriggerWatch& watch,
             }
         }
         zone.inside.swap(m_next);
+        zone.held = false;
     }
     m_cursor = count == 0 ? 0 : (m_cursor + m_looked) % count;
 

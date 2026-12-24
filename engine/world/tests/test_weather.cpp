@@ -98,6 +98,12 @@ GIANT_TEST("weather: the sun reddens low and in haze; clouds grey the sky") {
     l.sun_elevation_degrees = 50.0f;
     GIANT_CHECK(weather_light(l, clear).gloom == 0.0f);
     GIANT_CHECK(weather_light(l, *weather_preset("fair")).gloom < 0.03f);
+    // Snow on the ground holds the day lighter, by how much lies; not the night; no number is none.
+    GIANT_CHECK(std::abs(weather_light(l, clear, std::nullopt, 1.0f).gloom + k_snow_lift) < 1e-5f);
+    GIANT_CHECK(std::abs(weather_light(l, clear, std::nullopt, 0.5f).gloom + 0.5f * k_snow_lift) < 1e-5f);
+    GIANT_CHECK(weather_light(l, clear, 0.0f, 1.0f).gloom == 0.0f);
+    GIANT_CHECK(weather_light(l, clear, std::nullopt, std::nanf("")).gloom == 0.0f);
+    GIANT_CHECK(weather_light(l, clear, std::nullopt, 7.0f).gloom >= -k_snow_lift - 1e-5f);
     const float dull = weather_light(l, overcast).gloom;
     const float stormy = weather_light(l, *weather_preset("storm")).gloom;
     GIANT_CHECK(dull > 0.25f && dull < 0.6f);
@@ -836,6 +842,8 @@ GIANT_TEST("weather: light, haze, ground and storms stay numbers in range whatev
         const bool sound = !check_weather(w).has_value() && std::isfinite(l.sun_elevation_degrees) &&
                            l.sun_intensity >= 0.0f && l.sun_intensity <= 100.0f; // (a scene's limits)
         const WeatherLight light = weather_light(l, w);
+        const float lit_snow = weather_light(l, w, std::nullopt, value(-1.0f, 2.0f)).gloom;
+        GIANT_CHECK(fine(lit_snow, -k_snow_lift, 1.0f));
         const SnowHaze haze = snow_haze(w, value(0.0f, 1.0f));
         const Falling f = falling(w);
         ground = weather_ground(ground, w, static_cast<double>(value(0.0f, 600.0f)));
