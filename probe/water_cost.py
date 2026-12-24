@@ -156,6 +156,9 @@ def main():
                 ("particles", {"particles": False}),
                 ("clouds", {"clouds": False}),
             ]
+            # (The parts of the shading itself: RenderSettings::water_parts_off's bits, from PR 595's builds on.)
+            parts = [("obstacles", 1), ("made_up_waves", 2), ("chop_slopes", 4), ("shadows", 8), ("caustics", 16), ("own_colour", 32),
+                     ("froth", 64), ("whitecaps", 128), ("sky_mirror", 256), ("lamps", 512), ("air", 1024), ("all_parts", 2047)]
             for name, eye, look in views:
                 if name not in ("beach", "side", "top", "sea", "opendown"):
                     continue
@@ -179,6 +182,21 @@ def main():
                         say(f"{name}: {tag} refused ({error!r})")
                     finally:
                         tool("set_render_settings", {k: True for k in change})
+                        wait(0.6)
+                for tag, bits in parts:
+                    try:
+                        tool("set_render_settings", {"water_parts_off": bits})
+                        wait(1.2)
+                        got = gpu_ms()
+                        say(f"{name}: part {tag} off: water {got.water:.2f} (saves {on.water - got.water:+.2f}), all passes {got.passes:.2f} (saves {on.passes - got.passes:+.2f})")
+                    except Exception as error:
+                        say(f"{name}: part {tag} refused ({error!r})")
+                        break
+                    finally:
+                        try:
+                            tool("set_render_settings", {"water_parts_off": 0})
+                        except Exception:
+                            pass
                         wait(0.6)
                 again = gpu_ms()
                 say(f"{name}: all on again {again:.2f} ms")
