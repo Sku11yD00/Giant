@@ -6471,9 +6471,14 @@ line's sphere, so a long rope's far end counts), at most `max_points`
 at most 4 a frame. When more are awake in reach than that, the nearest
 move every frame, up to half the budget, and the rest take turns at the
 other half in order of distance (`unmoved` in `get_ropes`: how many had
-no turn last step): they move slower, but all come to rest, and one
+no turn last step; a frame too short for a step is no turn): they move
+slower, but all come to rest, and one
 made or moved since it was last laid among its solids has the first
-turn. (Until this the lines past the budget held the pose they were
+turn (half the turns at most, so ropes on moving things do not keep the
+others out). The first in turn always moves, as the nearest does, so a
+line longer than what is left of the points is not left out; a budget
+of one line goes round them all. A waiting line is `pressed` or `tight`
+only on the frames it moves. (Until this the lines past the budget held the pose they were
 made in for as long as the camera stayed: 56 of 90 lines strung over
 nine sheds stood through the roofs on a PC run.) Lines out of reach
 hold their last pose. In calm air a line sleeps after a

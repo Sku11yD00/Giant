@@ -261,7 +261,7 @@ GIANT_TEST("rope: work is bounded: the nearest lines move every frame, the rest 
     RopeSettingsSim limits;
     limits.max_simulated = 4;
     limits.max_points = 100;
-    limits.distance = 50.0;
+    limits.distance = 51.5; // (between two lines: 18 in reach)
     Ropes ropes(limits);
     world::RopeSettings s; // 16 points each
     for (u32 i = 0; i < 40; ++i) {
@@ -277,7 +277,7 @@ GIANT_TEST("rope: work is bounded: the nearest lines move every frame, the rest 
     // More are awake in reach than the budget holds: the two nearest move every frame, the others two at a
     // time in turn, and how many had no turn is told.
     const u32 in_reach = stats.simulated + stats.waiting;
-    GIANT_CHECK(in_reach >= 16 && in_reach < 40 && stats.waiting == in_reach - 4);
+    GIANT_CHECK(in_reach == 18);
     std::vector<u64> before(40);
     std::vector<u32> turns(40, 0);
     const u32 frames = 4 * in_reach;
@@ -288,9 +288,46 @@ GIANT_TEST("rope: work is bounded: the nearest lines move every frame, the rest 
         for (u32 i = 0; i < 40; ++i) turns[i] += ropes.find(i + 1)->version() != before[i] ? 1u : 0u;
     }
     GIANT_CHECK(turns[0] == frames && turns[1] == frames);
-    // (Each of the others once in every (in_reach - 2) / 2 frames: eight turns or so in these.)
-    for (u32 i = 2; i < in_reach; ++i) GIANT_CHECK(turns[i] >= 7 && turns[i] <= 9);
+    // (Each of the others once in every (in_reach - 2) / 2 frames, to the frame.)
+    for (u32 i = 2; i < in_reach; ++i) GIANT_CHECK(turns[i] == 2 * frames / (in_reach - 2));
     for (u32 i = in_reach; i < 40; ++i) GIANT_CHECK(turns[i] == 0);
+    // Frames half a step long: a frame with no step is no turn, so each still has its share.
+    std::fill(turns.begin(), turns.end(), 0u);
+    for (u32 f = 0; f < 2 * frames; ++f) {
+        for (u32 i = 0; i < 40; ++i) before[i] = ropes.find(i + 1)->version();
+        ropes.step(1.0 / 120.0, blowing(8.0f), {});
+        for (u32 i = 0; i < 40; ++i) turns[i] += ropes.find(i + 1)->version() != before[i] ? 1u : 0u;
+    }
+    GIANT_CHECK(turns[0] == frames);
+    for (u32 i = 2; i < in_reach; ++i) GIANT_CHECK(turns[i] == 2 * frames / (in_reach - 2));
+    // One moved since it was laid among its solids has the first turn, whoever's turn it is: twice running.
+    for (u32 again = 0; again < 2; ++again) {
+        world::Transform moved;
+        moved.position = {0.01 * (again + 1), 0.0, 3.0 * 10.0};
+        ropes.set(11, s, moved);
+        const u64 was = ropes.find(11)->version();
+        ropes.step(1.0 / 60.0, blowing(8.0f), {});
+        GIANT_CHECK(ropes.find(11)->version() != was && ropes.stats().simulated == 4);
+    }
+    // Lines moved every frame (on a thing that moves) do not keep the turns from the others.
+    std::fill(turns.begin(), turns.end(), 0u);
+    for (u32 f = 0; f < frames; ++f) {
+        for (u32 i = 2; i < 8; ++i) {
+            world::Transform moved;
+            moved.position = {0.001 * (f + 1), 0.0, 3.0 * static_cast<double>(i)};
+            ropes.set(i + 1, s, moved);
+        }
+        for (u32 i = 0; i < 40; ++i) before[i] = ropes.find(i + 1)->version();
+        ropes.step(1.0 / 60.0, blowing(8.0f), {});
+        GIANT_CHECK(ropes.stats().simulated == 4);
+        for (u32 i = 0; i < 40; ++i) turns[i] += ropes.find(i + 1)->version() != before[i] ? 1u : 0u;
+    }
+    for (u32 i = 8; i < in_reach; ++i) GIANT_CHECK(turns[i] >= 3);
+    for (u32 i = 2; i < 8; ++i) {
+        world::Transform back;
+        back.position = {0.0, 0.0, 3.0 * static_cast<double>(i)};
+        ropes.set(i + 1, s, back);
+    }
     // The wind dropped, every one of them comes to rest in its turn: none is left as it was made.
     float took = 0.0f;
     for (; took < 600.0f && ropes.stats().asleep < in_reach; took += 5.0f) run(ropes, {}, 5.0f);
@@ -306,6 +343,62 @@ GIANT_TEST("rope: work is bounded: the nearest lines move every frame, the rest 
     }
     by_points.step(1.0 / 60.0, blowing(8.0f), {});
     GIANT_CHECK(by_points.stats().simulated == 6);
+    {
+        // In turns by points too: the three nearest every frame, the fifteen others three at a time.
+        std::vector<u64> was(40);
+        std::vector<u32> moved(40, 0);
+        for (u32 f = 0; f < 60; ++f) {
+            for (u32 i = 0; i < 40; ++i) was[i] = by_points.find(i + 1)->version();
+            by_points.step(1.0 / 60.0, blowing(8.0f), {});
+            GIANT_CHECK(by_points.stats().simulated == 6 && by_points.stats().waiting == 12);
+            for (u32 i = 0; i < 40; ++i) moved[i] += by_points.find(i + 1)->version() != was[i] ? 1u : 0u;
+        }
+        for (u32 i = 0; i < 3; ++i) GIANT_CHECK(moved[i] == 60);
+        for (u32 i = 3; i < 18; ++i) GIANT_CHECK(moved[i] == 12);
+    }
+    {
+        // A budget of one line: each has it in turn. A budget of none: nothing moves.
+        limits.max_simulated = 1;
+        Ropes one(limits);
+        limits.max_simulated = 0;
+        Ropes none(limits);
+        for (u32 i = 0; i < 3; ++i) {
+            world::Transform t;
+            t.position = {0.0, 0.0, 3.0 * static_cast<double>(i)};
+            one.set(i + 1, s, t);
+            none.set(i + 1, s, t);
+        }
+        u32 moved[3] = {};
+        for (u32 f = 0; f < 30; ++f) {
+            const u64 was[3] = {one.find(1)->version(), one.find(2)->version(), one.find(3)->version()};
+            one.step(1.0 / 60.0, blowing(8.0f), {});
+            none.step(1.0 / 60.0, blowing(8.0f), {});
+            GIANT_CHECK(one.stats().simulated == 1 && one.stats().waiting == 2 && none.stats().simulated == 0);
+            for (u32 i = 0; i < 3; ++i) moved[i] += one.find(i + 1)->version() != was[i] ? 1u : 0u;
+        }
+        GIANT_CHECK(moved[0] == 10 && moved[1] == 10 && moved[2] == 10);
+        // A long line among short ones, longer than what the nearest leave of the points: it has its turn all the same.
+        limits.max_simulated = 64;
+        limits.max_points = 60;
+        Ropes mixed(limits);
+        world::RopeSettings long_one;
+        long_one.end = {0.0f, -9.0f, 0.0f};
+        long_one.hold_end = false;
+        for (u32 i = 0; i < 6; ++i) {
+            world::Transform t;
+            t.position = {0.0, 20.0, 3.0 * static_cast<double>(i)};
+            mixed.set(i + 1, i == 4 ? long_one : s, t);
+        }
+        GIANT_CHECK(mixed.find(5)->points().size() > 60);
+        u32 long_moved = 0, short_moved = 0;
+        for (u32 f = 0; f < 60; ++f) {
+            const u64 was_long = mixed.find(5)->version(), was_short = mixed.find(6)->version();
+            mixed.step(1.0 / 60.0, blowing(8.0f), {});
+            long_moved += mixed.find(5)->version() != was_long ? 1u : 0u;
+            short_moved += mixed.find(6)->version() != was_short ? 1u : 0u;
+        }
+        GIANT_CHECK(long_moved >= 10 && short_moved >= 10);
+    }
     // A long frame: at most max_steps, the rest of the time dropped.
     by_points.step(5.0, blowing(8.0f), {});
     GIANT_CHECK(by_points.stats().steps == 6 * 4);
@@ -673,8 +766,8 @@ static void roofs_stress(u32 roofs, bool in_turns) {
     sim.max_simulated = in_turns ? std::max(roofs / 4, 2u) : roofs;
     sim.max_points = sim.max_simulated * k_max_rope_points;
     sim.distance = 1.0e6;
-    // (In turns each has a sixth of the steps or so: six times the time to come to rest.)
-    const float patience = in_turns ? 6.0f : 1.0f;
+    // (In turns: an eighth of them move every frame, the rest have a seventh of the steps.)
+    const float patience = in_turns ? 7.0f : 1.0f;
     Ropes ropes(sim);
     u32 seed = 12345u;
     if (const std::string asked = environment_path("GIANT_ROPE_SEED").string(); !asked.empty()) seed = static_cast<u32>(std::atoll(asked.c_str()));
@@ -803,6 +896,9 @@ static void roofs_stress(u32 roofs, bool in_turns) {
         }
     };
     look(false);
+    // (Within the budget, and every line told of: moving, waiting for its turn or asleep.)
+    GIANT_CHECK(ropes.stats().simulated <= sim.max_simulated && ropes.stats().simulated + ropes.stats().waiting + ropes.stats().asleep == roofs);
+    if (in_turns) GIANT_CHECK(ropes.stats().waiting + ropes.stats().asleep >= roofs - sim.max_simulated);
     // A minute of calm air and most rest; one still on its way down a roof is given its time.
     float took = 62.0f;
     run(ropes, {}, took, &flat);

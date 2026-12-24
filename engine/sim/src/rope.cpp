@@ -1401,7 +1401,8 @@ void Ropes::step(double seconds, const WindState& wind, const DVec3& camera, con
     // always move, up to half of it; the rest take turns at the other half, each as far from the camera as it
     // is: slower than the near ones, but none stands frozen where it was made (through a roof, as it hung
     // before it was laid on it) for as long as the camera stays.
-    const u32 most_lines = std::max(m_settings.max_simulated, 1u), near_lines = std::max(most_lines / 2, 1u);
+    // (A budget of one line: it is the turn-takers'.)
+    const u32 most_lines = m_settings.max_simulated, near_lines = most_lines / 2;
     const u32 near_points = m_settings.max_points / 2;
     bool near_full = false;
     m_waiting.clear();
@@ -1469,6 +1470,7 @@ void Ropes::step(double seconds, const WindState& wind, const DVec3& camera, con
         }
         const u32 count = static_cast<u32>(s.m_points.size());
         near_full = near_full || m_moving.size() >= near_lines || (!m_moving.empty() && points + count > near_points);
+        if (most_lines == 0) continue;
         if (near_full) {
             m_waiting.push_back({id, local_wind});
             continue;
@@ -1476,31 +1478,48 @@ void Ropes::step(double seconds, const WindState& wind, const DVec3& camera, con
         moves(s, id, local_wind);
     }
     if (!m_waiting.empty()) {
-        const u32 near_moving = static_cast<u32>(m_moving.size());
+        const u32 near_moving = static_cast<u32>(m_moving.size()), near_took = points;
         // From where the last frame's turns ended, in order, until the next does not fit (in order: a long
-        // line is not passed over for ever by shorter ones behind it).
+        // line is not passed over for ever by shorter ones behind it). A frame too short for a step is no
+        // turn: the same lines as at the last step stand in the list, and what was said of them stays.
         const u32 waiting = static_cast<u32>(m_waiting.size());
-        const u32 first = m_turn % waiting;
-        u32 took = 0;
+        const u32 first = (due > 0 ? m_turn : m_turn_was) % waiting;
         // (First those not yet laid among their solids, made or moved since: as they were made they may run
-        // through a roof.)
+        // through a roof. Half the turns at most: ropes that are moved every frame do not keep the others out.)
+        const u32 first_lines = near_moving + std::max((most_lines - std::min(most_lines, near_moving)) / 2, 1u);
+        const u32 first_points = near_took + (m_settings.max_points - std::min(m_settings.max_points, near_took)) / 2;
         for (const auto& [id, local_wind] : m_waiting) {
             Line& s = m_lines.at(id);
             if (!(s.m_solids_stale && s.m_placed)) continue;
-            if (m_moving.size() >= most_lines || points + static_cast<u32>(s.m_points.size()) > m_settings.max_points) break;
+            if (m_moving.size() >= std::min(first_lines, most_lines) || points + static_cast<u32>(s.m_points.size()) > first_points) break;
             moves(s, id, local_wind);
             s.m_moves = true;
         }
-        for (u32 k = 0; k < waiting; ++k, ++took) {
-            const auto& [id, local_wind] = m_waiting[(first + k) % waiting];
+        u32 took = 0, in_turn = 0;
+        for (; took < waiting; ++took) {
+            const auto& [id, local_wind] = m_waiting[(first + took) % waiting];
             Line& s = m_lines.at(id);
             if (s.m_moves) continue; // (laid just now: it has its turn)
-            if (m_moving.size() >= most_lines || points + static_cast<u32>(s.m_points.size()) > m_settings.max_points) break;
+            if (m_moving.size() >= most_lines) break;
+            // (The first in turn always moves, as the nearest does: a line longer than what is left of the
+            // budget is not left out for good.)
+            if (in_turn > 0 && points + static_cast<u32>(s.m_points.size()) > m_settings.max_points) break;
             moves(s, id, local_wind);
+            s.m_moves = true;
+            ++in_turn;
         }
-        // (Only a frame with a step is a turn taken: a frame too short for one moved nothing.)
-        if (due > 0) m_turn = (first + std::max(took, 1u)) % waiting;
+        if (due > 0) {
+            m_turn_was = first;
+            m_turn = (first + std::max(took, 1u)) % waiting;
+        }
         m_stats.waiting = waiting - (static_cast<u32>(m_moving.size()) - near_moving);
+        // (Those without a turn lie as they lay: what is on the ground or against a solid is there yet.)
+        for (const auto& [id, local_wind] : m_waiting) {
+            const Line& s = m_lines.at(id);
+            if (s.m_moves) continue;
+            m_stats.grounded += s.m_grounded;
+            m_stats.touching += s.m_touching;
+        }
     }
     m_looked = sleeping > 0 ? (m_looked + 1) % sleeping : 0;
     m_solids_all_stale = false;

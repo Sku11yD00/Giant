@@ -180,7 +180,8 @@ public:
         // few points far can have it called a step early, about one call in 250 in the stress test). Any line
         // is tight when its pieces add up to a quarter over its length. A line with a free end is otherwise
         // never tight: its tail has itself to give. False for a line that does not move (asleep, out of the
-        // camera's reach, over the budget). A game may read it as a trip line run into.
+        // camera's reach, or waiting for its turn when more are awake than the budget holds: such a line is
+        // pressed or tight only on the frames it moves). A game may read it as a trip line run into.
         bool tight() const { return m_tight; }
 
     private:
@@ -329,6 +330,7 @@ private:
     std::vector<u8> m_broke;                                 // scratch
     u32 m_looked = 0; // which sleeping line's ground is looked at next
     u32 m_turn = 0;   // which waiting line moves next, when more are awake than the budget holds
+    u32 m_turn_was = 0; // and which was first at the last step
     std::vector<std::pair<world::EntityId, Vec3>> m_waiting; // scratch: awake lines past the near half of the budget, and their wind
     std::map<world::EntityId, RopeSolid> m_solid_list;
     struct NearSolid {
