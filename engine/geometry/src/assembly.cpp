@@ -323,7 +323,7 @@ TriangleMesh simplify_part(const TriangleMesh& part, float error, u32 leaf_trian
     return out;
 }
 
-TriangleMesh assembly_far_mesh(const Assembly& assembly, std::vector<u32>* triangles_kept) {
+TriangleMesh assembly_far_mesh(const Assembly& assembly, std::vector<u32>* triangles_kept, const PartSimplifier& simplify) {
     std::vector<TriangleMesh> simple;
     simple.reserve(assembly.parts.size());
     // Each part simplified in its own space, so within the error over its largest placement's
@@ -336,8 +336,10 @@ TriangleMesh assembly_far_mesh(const Assembly& assembly, std::vector<u32>* trian
     for (usize p = 0; p < assembly.parts.size(); ++p) {
         const u32 leaf = p < assembly.leaf_triangles.size() ? assembly.leaf_triangles[p] : 0u;
         const float error = biggest[p] > 0.0f ? assembly.far_error / biggest[p] : 0.0f; // (unplaced: kept, unused)
-        simple.push_back(biggest[p] > 0.0f ? simplify_part(assembly.parts[p], error, leaf, p < assembly.locked.size() ? std::span<const u8>(assembly.locked[p]) : std::span<const u8>{})
-                                           : TriangleMesh{});
+        const std::span<const u8> locked = p < assembly.locked.size() ? std::span<const u8>(assembly.locked[p]) : std::span<const u8>{};
+        simple.push_back(biggest[p] <= 0.0f ? TriangleMesh{}
+                         : simplify ? simplify(assembly.parts[p], error, leaf, locked)
+                                    : simplify_part(assembly.parts[p], error, leaf, locked));
     }
     if (triangles_kept != nullptr) {
         triangles_kept->clear();

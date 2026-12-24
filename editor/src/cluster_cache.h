@@ -10,8 +10,10 @@
 
 #include <filesystem>
 #include <span>
+#include <vector>
 
 #include "giant/core/types.h"
+#include "giant/geometry/assembly.h"
 #include "giant/geometry/clusters.h"
 #include "giant/geometry/mesh.h"
 
@@ -33,6 +35,10 @@ public:
     // geometry::build_piece_clusters(mesh, leaf_triangles): read back if kept.
     geometry::ClusterMesh build(const geometry::TriangleMesh& mesh, std::span<const u8> locked, u32 leaf_triangles = 0);
 
+    // geometry::simplify_part(part, error, leaf_triangles, locked), kept the same way (an
+    // assembly's far mesh simplifies its trunk each time it is made: assembly_far_mesh's `simplify`).
+    geometry::TriangleMesh simplify(const geometry::TriangleMesh& part, float error, u32 leaf_triangles, std::span<const u8> locked);
+
     struct Stats {
         u64 read = 0;    // builds read back
         u64 built = 0;   // builds made and kept
@@ -43,8 +49,15 @@ public:
     // The file as bytes and back (its own check: a cut-off or altered file reads as nothing).
     static std::vector<u8> pack(const geometry::ClusterMesh& mesh);
     static bool unpack(std::span<const u8> bytes, geometry::ClusterMesh& out);
+    static std::vector<u8> pack_mesh(const geometry::TriangleMesh& mesh);
+    static bool unpack_mesh(std::span<const u8> bytes, geometry::TriangleMesh& out);
 
 private:
+    // The file's bytes with its time moved to now; none: no such file.
+    static std::vector<u8> read_file(const std::filesystem::path& file);
+    // Written whole or not at all; then the folder kept within its room.
+    bool write_file(const std::filesystem::path& file, const std::vector<u8>& bytes);
+
     std::filesystem::path m_folder;
     Stats m_stats;
 };

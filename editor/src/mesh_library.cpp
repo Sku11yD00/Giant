@@ -1195,7 +1195,11 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
             if (choppable) chop_assembly(path, std::make_shared<const AssemblySource>(*assembly), true);
         }
         step("cut");
-        if (assembly) imported.mesh = geometry::assembly_far_mesh(assembly->assembly);
+        if (assembly) {
+            imported.mesh = geometry::assembly_far_mesh(assembly->assembly, nullptr, [this](const geometry::TriangleMesh& part, float error, u32 leaf, std::span<const u8> locked) {
+                return m_clusters.simplify(part, error, leaf, locked);
+            });
+        }
         step("far mesh");
         // (The whole cut tree's far mesh too: its trunk stands where it was cut, so the heights hold.)
         if (assembly && std::isfinite(cut_heights[0])) {
