@@ -115,6 +115,13 @@ inline ai::Json skin_schema() {
               {"lobe_mix", number(0, 1, "How much of the highlight the second (broad) lobe is. Default 0.15.")},
               {"transmission", number(0, 1, "How much light from the sun or a lamp casting shadows passes "
                                             "through its thin parts (ears, fingers), reddened. Default 1.")},
+              {"transmission_map", {{"type", "string"},
+                                    {"maxLength", world::k_max_mesh_path_bytes},
+                                    {"description", "Where it is thin, over the uvs (Character Creator's "
+                                                    "Transmission Map: white ears, nostrils and fingers): "
+                                                    "light from behind glows through by it, the same at "
+                                                    "any size; \"\" for none (the default: how far the "
+                                                    "light goes through, by its shadow depths, decides)."}}},
               {"detail_normal", {{"type", "string"},
                                  {"maxLength", world::k_max_mesh_path_bytes},
                                  {"description", "A fine normal map (pores, wrinkles; green up unless "
@@ -200,6 +207,11 @@ inline std::string apply_skin(const ai::Json& json, std::optional<world::SkinLoo
             return bad;
         }
     }
+    if (const auto map = json.find("transmission_map"); map != json.end()) {
+        if (std::string bad = look_image(map->get<std::string>(), "skin.transmission_map", s.transmission_map); !bad.empty()) {
+            return bad;
+        }
+    }
     if (const auto map = json.find("displacement"); map != json.end()) {
         if (std::string bad = look_image(map->get<std::string>(), "skin.displacement", s.displacement); !bad.empty()) {
             return bad;
@@ -221,6 +233,7 @@ inline ai::Json skin_json(const world::SkinLook& s) {
                   {"displacement_depth", s.displacement_depth},
                   {"relief_levels", s.relief_levels}};
     if (!s.displacement.empty()) j["displacement"] = s.displacement;
+    if (!s.transmission_map.empty()) j["transmission_map"] = s.transmission_map;
     if (!s.detail_normal.empty()) j["detail_normal"] = s.detail_normal;
     if (s.detail_green_down) j["detail_green_down"] = true;
     return j;

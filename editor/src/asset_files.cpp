@@ -33,7 +33,8 @@ bool names_in(const world::MaterialMaps& m, const std::string& from) {
     return false;
 }
 bool names_in(const world::Material& m, const std::string& from) {
-    return names_in(m.maps, from) || (m.skin && (renamed_path(m.skin->detail_normal, from, from) || renamed_path(m.skin->displacement, from, from)));
+    return names_in(m.maps, from) || (m.skin && (renamed_path(m.skin->detail_normal, from, from) || renamed_path(m.skin->displacement, from, from) ||
+                                            renamed_path(m.skin->transmission_map, from, from)));
 }
 bool names_in(const world::Entity& e, const std::string& from) {
     if (renamed_path(e.mesh, from, from) || renamed_path(e.hair.file, from, from) || names_in(e.material, from)) return true;
@@ -53,6 +54,7 @@ usize rename_material(world::Material& m, const std::string& from, const std::st
     if (m.skin) {
         n += rename_one(m.skin->detail_normal, from, to);
         n += rename_one(m.skin->displacement, from, to);
+        n += rename_one(m.skin->transmission_map, from, to);
     }
     return n;
 }

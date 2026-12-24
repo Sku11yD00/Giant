@@ -993,6 +993,39 @@ GIANT_TEST("textures: skin looks go to the renderer, one per skin material; thei
         GIANT_CHECK(displaced == 1);
         GIANT_CHECK(map_asked() == 1);
     }
+    {
+        // A transmission map makes a look of its own (the face's alike but for it is another),
+        // resolved to the renderer's texture; with no transmission it is not asked for.
+        world::Entity thin = face;
+        thin.material.skin->transmission_map = pores;
+        thin.transform.position = {8.0, 0.0, 0.0};
+        world::Entity shut = thin;
+        shut.material.skin->transmission = 0.0f;
+        world::Scene alone;
+        alone.add(shut);
+        SceneFrame alone_frame;
+        alone_frame.textures = &textures;
+        scene_frame(alone, *renderer, meshes, alone_frame);
+        textures.finish();
+        scene_frame(alone, *renderer, meshes, alone_frame);
+        GIANT_CHECK(alone_frame.skin_looks.size() == 1 && alone_frame.skin_looks[0].transmission_map == render::k_no_texture);
+        world::Scene ears;
+        ears.add(face);
+        ears.add(thin);
+        SceneFrame ears_frame;
+        ears_frame.textures = &textures;
+        scene_frame(ears, *renderer, meshes, ears_frame);
+        textures.finish();
+        scene_frame(ears, *renderer, meshes, ears_frame);
+        GIANT_CHECK(ears_frame.skin_looks.size() == 2);
+        usize mapped = 0;
+        for (const render::SkinLook& l : ears_frame.skin_looks) {
+            if (l.transmission_map == render::k_no_texture) continue;
+            ++mapped;
+            GIANT_CHECK(renderer->texture(l.transmission_map) != nullptr);
+        }
+        GIANT_CHECK(mapped == 1);
+    }
     // Unused, its material is not skin for the renderer (skin's pass would
     // run for it); used again, it is.
     const auto skin_materials = [&] {
@@ -1334,6 +1367,16 @@ GIANT_TEST("textures: set_entity takes maps, refuses missing files, and get_text
     const auto unmapped = run("set_entity", {{"id", id}, {"skin", {{"displacement", ""}}}});
     GIANT_CHECK(unmapped.ok && !unmapped.value["skin"].contains("displacement") &&
                 state.scene.find(id)->material.skin->relief_levels == 3);
+    // Where it is thin (a transmission map): set, read back, a missing file refused, "" takes it off.
+    const auto thin = run("set_entity", {{"id", id}, {"skin", {{"transmission_map", albedo}}}});
+    GIANT_CHECK(thin.ok && thin.value["skin"]["transmission_map"] == albedo &&
+                state.scene.find(id)->material.skin->transmission_map == albedo &&
+                thin.value["skin"]["detail_strength"].get<float>() == 0.4f);
+    GIANT_CHECK(!run("set_entity", {{"id", id}, {"skin", {{"transmission_map", (dir / "none.png").generic_string()}}}}).ok);
+    GIANT_CHECK(state.scene.find(id)->material.skin->transmission_map == albedo);
+    const auto unthin = run("set_entity", {{"id", id}, {"skin", {{"transmission_map", ""}}}});
+    GIANT_CHECK(unthin.ok && !unthin.value["skin"].contains("transmission_map") &&
+                state.scene.find(id)->material.skin->transmission_map.empty());
     const auto no_file = run("set_entity", {{"id", id}, {"skin", {{"detail_normal", (dir / "none.png").generic_string()}}}});
     GIANT_CHECK(!no_file.ok && no_file.error.find("none.png") != std::string::npos);
     GIANT_CHECK(!run("set_entity", {{"id", id}, {"skin", {{"scatter", 0.5}}}}).ok);

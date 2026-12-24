@@ -51,7 +51,7 @@ std::array<float, 3> skin_transmittance(float mm) {
     return out;
 }
 
-gpu::SkinLook to_gpu(const SkinLook& look, u32 detail, u32 displacement) {
+gpu::SkinLook to_gpu(const SkinLook& look, u32 detail, u32 displacement, u32 through) {
     gpu::SkinLook out{};
     out.scatter = finite_in(look.scatter, 0.0005f, 100.0f, 0.012f);
     out.strength = finite_in(look.strength, 0.0f, 1.0f, 1.0f);
@@ -68,6 +68,7 @@ gpu::SkinLook to_gpu(const SkinLook& look, u32 detail, u32 displacement) {
     out.displacement = displacement;
     out.displacement_depth = finite_in(look.displacement_depth, 0.0f, 1.0f, 0.0f);
     out.relief_levels = std::min(look.relief_levels, k_relief_most_levels);
+    out.transmission_map = out.transmission > 0.0f ? through : rhi::k_no_descriptor;
     return out;
 }
 
