@@ -627,7 +627,7 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
          "whole screen, at once), `vsync` (taken up when the program next starts) and `language` (a code of "
          "get_languages: the game's text in it; \"\" or one the world has not: the game's own). "
          "The Accessibility page's: `colour_filter` (none, protanopia, deuteranopia, tritanopia: colours such eyes confuse are pushed apart "
-         "in the game's picture (the world as drawn: the game's UI over it keeps its colours), greys untouched, at no extra pass; not in photos or exported cutscenes; a filter the world's own "
+         "in the game's picture and in its UI over it (HUD, menus, images and text alike), greys untouched, at no extra pass; not in photos or exported cutscenes; a filter the world's own "
          "set_render_settings asks for stays when this is none), `colour_filter_strength` (0.1 to 1), `subtitles`, `subtitle_size` (0.5 to 2), "
          "`subtitle_background` (the band behind them, 0 none to 1 solid, default 0.6), `subtitle_names` and `run_toggle` (run is pressed "
          "once, not held: it runs the walk, or the next one when standing, until pressed again or the player has stood still a moment). Returns get_menu.",

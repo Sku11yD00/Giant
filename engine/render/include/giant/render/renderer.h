@@ -2305,8 +2305,13 @@ PictureLook picture_look(const RenderSettings& settings);
 // The colour-blind filter as the image's last pass takes it: bits 6 and 7
 // of its flags the kind, bits 8 to 15 the strength in 255ths (0: no filter).
 u32 colour_filter_bits(const RenderSettings& settings);
+// The same filter as a UI draw list takes it (rhi::UiDrawList::colour_filter:
+// bits 0 and 1 the kind, bits 8 to 15 the strength in 255ths), for the
+// game's HUD and menus drawn over that image: none wherever the image has
+// none (a view that checks the light keeps its colours, and so does its UI).
+u32 ui_colour_filter(const RenderSettings& settings);
 // A shown colour (linear, 1 the paper white) as that pass's filter leaves
-// it, and as eyes with `kind`'s deficiency see one: post.slang's numbers,
+// it, and as eyes with `kind`'s deficiency see one: the shaders' numbers (colour_filter_by),
 // for tests and tools.
 Vec3 colour_filtered(const Vec3& shown, ColourFilter kind, float strength);
 Vec3 colour_seen_by(const Vec3& shown, ColourFilter kind);

@@ -3270,6 +3270,7 @@ void D3D12CommandList::draw_ui(TextureHandle target, const UiFrame& ui) {
         float outline;
         u32 outline_color;
         float paper_white; // ui.slang: 0 for an rgba8 target
+        u32 filter;        // the list's colour_filter
     };
     static_assert(sizeof(UiVertex) == 20, "ui.slang reads 20-byte vertices");
 
@@ -3314,6 +3315,9 @@ void D3D12CommandList::draw_ui(TextureHandle target, const UiFrame& ui) {
             push.outline = std::isfinite(cmd.outline) ? std::clamp(cmd.outline, 0.0f, 0.5f) : 0.0f;
             push.outline_color = cmd.outline_color;
             push.paper_white = hdr ? paper_white : 0.0f;
+            // (A kind with no amount, or an amount with no kind: no filter, and the colour is not touched at all.)
+            const u32 filter = list.colour_filter & 0xff03u;
+            push.filter = (filter & 3u) != 0 && (filter >> 8) != 0 ? filter : 0u;
             set_push_constants(&push, sizeof(push));
             flush_push(false);
             m_list->DrawInstanced(cmd.index_count, 1, 0, 0);

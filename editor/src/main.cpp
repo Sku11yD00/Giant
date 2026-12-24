@@ -1525,7 +1525,10 @@ int run(const Options& options) {
         ui_lists.clear();
         // (Photo mode may hide the game's UI; a picture being taken leaves the editor's panels out.)
         if (game_ui.shown() && !(photo.on() && photo.shot().hide_ui) && !(state.picture_only && !state.picture_ui)) {
-            ui_lists.push_back(game_ui.list()); // under the panels
+            // (Under the player's colour-blind filter wherever the picture is: the HUD's reds and greens too.)
+            rhi::UiDrawList hud = game_ui.list();
+            hud.colour_filter = render::ui_colour_filter(input.settings);
+            ui_lists.push_back(hud); // under the panels
         }
         if (!state.picture_only) {
             for (const rhi::UiDrawList& l : ui->frame().lists) ui_lists.push_back(l);
