@@ -1259,6 +1259,23 @@ void EditorPanels::draw_terrain_layers() {
                                       : ai::Json{{"base_color", {0.35, 0.34, 0.32}}, {"min_slope", 35.0}});
         set(std::move(list));
     }
+    // A scan's folder as a new layer, at the size and height its own json says (set_terrain_layer_scan).
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 16.0f);
+    const bool entered = ImGui::InputTextWithHint("##scan", "a scan's folder (assets/ground/gravel)", m_scan_folder.data(),
+                                                  m_scan_folder.size(), ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::SameLine();
+    ImGui::BeginDisabled(m_scan_folder[0] == '\0');
+    if (ImGui::SmallButton("+ From scan") || (entered && m_scan_folder[0] != '\0')) {
+        run("set_terrain_layer_scan", {{"folder", std::string(m_scan_folder.data())}});
+        m_scan_folder.fill('\0'); // (Enter twice is not two layers)
+    }
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+        ImGui::SetTooltip("A new layer from a ground scan's folder: its colour, normal, roughness, occlusion and\n"
+                          "height images are found by their names, and it lies at the size and height the scan's\n"
+                          "own json says. It lies everywhere, over the layers before it, until its slope and\n"
+                          "height are set.");
+    }
     ImGui::EndDisabled();
 }
 

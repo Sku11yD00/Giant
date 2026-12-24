@@ -7,6 +7,7 @@ Env: GROUND_SETS: a folder with one folder a surface (unpacked texture sets: loc
 never committed), GROUND_TILING metres a repeat (default 2), GROUND_RELIEF metres (default 0.3;
 0: none), GROUND_ONLY: surface names to take, comma separated (default all, at most 8),
 GROUND_WEATHER: the weather preset the sky comes from (default clear; none: the flat sky colours),
+GROUND_SCAN=1: also as set_terrain_layer_scan lays the folder (the scan's own size and height: the "scan" pictures),
 GROUND_DIAG=1: after the plain views, the same with one light or setting changed at a time.
 Run beside gate_common.py. Pictures go to screenshots/ground_<surface>_<view>[_<variant>].png;
 the views and the sun are printed, and written to ground_views.json for the other engine."""
@@ -170,6 +171,17 @@ def main() -> int:
             tool("set_terrain_layers", {"layers": [plain]})
             wait()
             shots(surface, "plain")
+            if os.environ.get("GROUND_SCAN"):
+                # As set_terrain_layer_scan lays it: the size and height the scan's own json says.
+                tool("set_terrain_relief", {"on": True, "detail": 6, "reach": 1})
+                tool("set_terrain_layers", {"layers": []})
+                laid = tool("set_terrain_layer_scan", {"folder": os.path.relpath(folder, here).replace("\\", "/")})
+                print(f"ground: {surface}: scan {json.dumps(laid['scan'])}", flush=True)
+                wait()
+                shots(surface, "scan")
+                tool("set_terrain_relief", {"on": False})
+                tool("set_terrain_layers", {"layers": [plain]})
+                wait()
             if os.environ.get("GROUND_DIAG"):
                 diagnose(surface, plain)
                 continue
