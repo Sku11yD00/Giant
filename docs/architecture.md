@@ -972,9 +972,18 @@ an offline cooker can use it without a device.
   such a light lights no pixel that shows: it is not shaded, listed or
   given shadow tiles (its tiles stay kept by id). The copy's age is
   allowed for: the sphere is widened by how far the camera has gone
-  since and 0.25 m; a sphere not wholly inside that frame's view, or
-  reaching its near plane, is never hidden; a camera gone over 4 m
-  tests nothing. Glass, water, hair and particles are drawn after and
+  since and 0.25 m, and, when hidden so, again by the parallax of what
+  hid it (the camera's way times the sphere's distance over the
+  farthest drawn there: round a wall's edge near the eye a moving
+  camera hides nothing); a sphere not wholly inside that frame's view,
+  or reaching its near plane, is never hidden; a camera gone over 4 m
+  tests nothing. Left: what moves in front of a lamp with the camera
+  still (a door opening) shows it a copy's age late, on the pixels the
+  move uncovered. A hidden lamp that casts keeps its shadow tiles
+  (`LocalShadows::plan`'s `hidden`: given up after those of lamps out
+  of view, before any wanted one's, and not forgotten while hidden), so
+  coming into sight it is shadowed at once rather than lit through its
+  walls until its faces are drawn again. Glass, water, hair and particles are drawn after and
   in front of the HZB, so a lamp behind a window is never hidden by
   it. Mirrors' bins and the voxel world's lamps (bounce light) are not
   tested. `RenderSettings::light_occlusion` (default on; with GPU and
