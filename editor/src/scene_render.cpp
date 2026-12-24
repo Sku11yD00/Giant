@@ -512,11 +512,13 @@ render::DecalShape decal_shape(world::DecalShape s) {
 
 // A lamp an entity or kit piece carries, where it is drawn (`t`).
 // (Cloth's scale is unused: `scaled` false keeps the offset in metres.)
-// The id a lamp's shadows are kept by in the renderer, the same frame to
-// frame: its entity and which of its lamps (0 the entity's own, 1 + i kit
-// piece i's); 0 (no shadows) unless it casts them.
+// The id a lamp's shadows (or, casting none, its lit room) are kept by in
+// the renderer, the same frame to frame: its entity and which of its lamps
+// (0 the entity's own, 1 + i kit piece i's). put_lamp gives it as the
+// shadow id of a lamp that casts and the room id of one that does not
+// (render::LocalLight::room_id: its light kept to its room all the same).
 u32 lamp_shadow_id(const world::Lamp& lamp, world::EntityId entity, u32 which) {
-    if (!lamp.shadows) return 0;
+    (void)lamp;
     u64 h = entity * 0x9e3779b97f4a7c15ull + which;
     h ^= h >> 33;
     h *= 0xff51afd7ed558ccdull;
@@ -548,7 +550,8 @@ void put_lamp(render::LocalLight& out, const world::Lamp& lamp, const world::Tra
     out.right = rotate(t.rotation, {1.0f, 0.0f, 0.0f});
     out.width = lamp.width * std::abs(s.x);
     out.height = lamp.height * std::abs(s.z);
-    out.shadow_id = shadow_id;
+    out.shadow_id = lamp.shadows ? shadow_id : 0u;
+    out.room_id = lamp.shadows ? 0u : shadow_id;
     out.shadow_near = lamp.shadow_near;
 }
 

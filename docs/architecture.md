@@ -1034,6 +1034,19 @@ an offline cooker can use it without a device.
   holding tiles are drawn again, a few a frame, for readings to come).
   Fog's lamp glow and hair are not clipped (fog takes the lamp's nearest
   point on the ray, hair its middle).
+  Lamps without a tile are measured too (`LocalShadows::measure`): a
+  lamp casting no shadows (the editor gives it its id as a room id,
+  `LocalLight::room_id`, so its light keeps to its room; unshadowed
+  within) and a casting one with none to be had (past the 128, no room).
+  After the plan, those binned whose box is unknown, or grown by changes
+  (only the faces that see them), have those faces drawn on small tiles
+  of their own past the shadow tiles (24 a frame, whole lamps, nearest
+  first; 1.5 MiB more atlas), measured and read as the rest, and shade
+  nothing. A lamp is not measured again before its reading is due (8
+  plans), and one that moved meanwhile waits twice as long each time (to
+  256: a swinging lantern's box never fits). The tower's dark room beside
+  lit ones: lamps without shadows lit it as much as ten times its own
+  floor at night (0.0077 against 0.0009, the eye held).
   A lit box is hidden texel by texel (the tower's PC run: the boxes were
   known, 100 to 140 binned by them, yet 0 to 4 hidden; a room's box over
   the ceiling is nearer than the ceiling's far end, so one nearest point

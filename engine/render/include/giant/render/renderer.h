@@ -976,7 +976,8 @@ struct HairDraw {
 // and widens its highlights. With a shadow_id it casts shadows (the
 // nearest few in view; the id must stay the same from frame to frame, as
 // the shadows are kept by it and drawn again only when the light or what
-// is near it changes); without, it lights through walls.
+// is near it changes); without, it lights through walls, unless it has a
+// room_id: then it lights the room it is in, unshadowed.
 // point: all round; spot: a cone; rect: a glowing panel (a window, a TV, a
 // softbox, a strip light) facing `direction`, lit by its whole face (its
 // highlights are its shape, its light soft from a broad one), not a point.
@@ -999,6 +1000,10 @@ struct LocalLight {
     float height = 1.0f;
     Vec3 right{1.0f, 0.0f, 0.0f};
     u32 shadow_id = 0;          // nonzero: casts shadows (unique among the frame's lights)
+    // Without a shadow_id, nonzero: its light is kept to the room it is in (its lit box, measured
+    // now and then from depth views round it), not let through walls and floors; unshadowed
+    // within. The same frame to frame, unique among the frame's lights (and their shadow ids).
+    u32 room_id = 0;
     float shadow_near = 0.1f;   // metres: nothing nearer the light than this casts (its own lamp's shade)
 };
 // Lights one frame shades at most (the nearest of FrameInput::lights in
@@ -2140,6 +2145,7 @@ struct RenderStats {
     u32 lights_box_hidden = 0;   // of them, hidden behind walls (counted in lights_hidden too)
     u32 lights_box_untried = 0;  // of them, shown untested: the binning's texel tests ran out
     u32 lamp_boxes_known = 0;    // lamps with every shadow face read back (a lit box)
+    u32 lamp_faces_measured = 0; // faces drawn this frame for lamps' lit boxes alone (lamps without tiles)
     u64 lamp_faces_read = 0;     // shadow faces read back so far (all frames)
     u64 lamp_readings_refused = 0; // readings dropped as drawn before casters changed unseen (all frames)
     u64 lamp_box_forgets = 0;    // times every lit box was dropped (everything changed, a setting; all frames)

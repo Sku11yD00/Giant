@@ -4220,7 +4220,8 @@ bool Renderer::ensure_local_atlas() {
     if (m_local_atlas.valid()) return true;
     if (m_local_atlas_failed || m_local_shadows->tiles() == 0) return false;
     rhi::BufferDesc desc;
-    desc.size = u64{m_local_shadows->tiles()} * k_local_shadow_size * k_local_shadow_size * 4;
+    // (And past them, room for the faces drawn for lit boxes alone: LocalShadows::measure.)
+    desc.size = (u64{m_local_shadows->tiles()} + k_lamp_measure_faces / 4) * k_local_shadow_size * k_local_shadow_size * 4;
     desc.usage = rhi::BufferUsage::shader_read | rhi::BufferUsage::shader_write;
     desc.memory = rhi::Memory::gpu;
     desc.name = "local light shadow tiles";
@@ -4360,7 +4361,11 @@ void Renderer::draw_local_shadows(rhi::CommandList& cmd, FrameData& data, const 
         cmd.dispatch(page_words / 4 / 64, push.count);
     }
     cmd.barrier(m_local_atlas, rhi::ResourceState::shader_write); // cleared before drawn
-    if (data.instance_count == 0) m_local_drawn = static_cast<u32>(faces.size()); // drawn empty
+    // (Counted: the shadow tiles' faces, not those drawn for lit boxes alone past them.)
+    const auto shadow_face = [&](const LocalShadows::Face& f) { return f.tile < m_local_shadows->tiles() * 4; };
+    if (data.instance_count == 0) {
+        m_local_drawn = static_cast<u32>(std::count_if(faces.begin(), faces.end(), shadow_face)); // drawn empty
+    }
     // A light's faces drawn this frame (plan keeps them together) share one
     // culling: what is within its reach (a lone face: what it sees), each
     // face then rasterising that into its tile (the rest clipped). The cull
@@ -4458,7 +4463,7 @@ void Renderer::draw_local_shadows(rhi::CommandList& cmd, FrameData& data, const 
             ++m_shadow_draws;
         }
         cmd.end_render_pass();
-        ++m_local_drawn;
+        if (shadow_face(f)) ++m_local_drawn;
     }
     cmd.barrier(m_local_atlas, rhi::ResourceState::shader_read);
     measure_lamp_faces(cmd);
@@ -6621,7 +6626,16 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             return s != k_merged_light ? frame.lights[s] : m_light_bins->merged_lamps[m_light_bins->merged_at[i]];
         };
         for (usize i = 0; i < m_light_bins->sources.size(); ++i) any = any || lamp_of(i).shadow_id != 0;
-        if (any && ensure_local_atlas()) {
+        // Lamps whose lit box comes from measuring alone (no tile: without shadows, or none to be
+        // had), nearest first as binned (LocalShadows::measure picks those still wanting one).
+        std::vector<ShadowCandidate> measures;
+        if (boxes_on) {
+            for (u32 i = 0; i < m_light_bins->sources.size(); ++i) {
+                const LocalLight& l = lamp_of(i);
+                if (LocalShadows::box_key(l) != 0) measures.push_back({i, &l});
+            }
+        }
+        if ((any || !measures.empty()) && ensure_local_atlas()) {
             if (!m_local_were_on) {
                 // Casters may have changed meanwhile (the lit boxes heard of it: note_changes).
                 m_local_shadows->invalidate_all(false);
@@ -6658,6 +6672,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                                   std::clamp<u32>(settings.local_shadow_faces_per_frame, 1u, 384u),
                                   m_light_bins->hidden_shadows);
             m_local_planned = true;
+            if (!measures.empty()) m_local_shadows->measure(measures);
             const std::vector<LocalShadows::Shadowed>& shadowed = m_local_shadows->shadowed();
             for (u32 i = 0; i < shadowed.size(); ++i) {
                 const u32 which = shadowed[i].light;
@@ -9106,6 +9121,7 @@ void Renderer::finish_stats(const FrameData& data) {
     m_stats.lamp_faces_read = m_local_shadows->faces_read();
     m_stats.lamp_readings_refused = m_local_shadows->readings_refused();
     m_stats.lamp_box_forgets = m_local_shadows->forgets();
+    m_stats.lamp_faces_measured = m_local_planned ? m_local_shadows->measured() : 0u;
     m_stats.local_shadows = data.local_shadows;
     m_stats.local_shadow_drawn = m_local_drawn;
     m_stats.local_shadow_culls = m_local_culls;

@@ -235,10 +235,11 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
         }
         return true;
     };
-    // A lamp's lit box (camera-relative, within its sphere), if its shadow tells one.
+    // A lamp's lit box (camera-relative, within its sphere), if its shadow (or its room's
+    // measuring, LocalShadows::measure) tells one.
     const auto lit_box = [&](const LocalLight& l, const Vec3& c, float r, Vec3& lo, Vec3& hi) {
         DVec3 wlo, whi;
-        if (lit_boxes == nullptr || l.shadow_id == 0 || !lit_boxes->bound(l, wlo, whi)) return false;
+        if (lit_boxes == nullptr || LocalShadows::box_key(l) == 0 || !lit_boxes->bound(l, wlo, whi)) return false;
         lo = to_camera_relative(wlo, view.position);
         hi = to_camera_relative(whi, view.position);
         lo = {std::max(lo.x, c.x - r), std::max(lo.y, c.y - r), std::max(lo.z, c.z - r)};
@@ -277,7 +278,7 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
     const auto take = [&](u32 i, const LocalLight& l, const Vec3& c, float r) {
         Vec3 lo, hi;
         // (Its sphere out of view: so is its box. Tested first, the box is looked up for few.)
-        if (lit_boxes != nullptr && l.shadow_id != 0 &&
+        if (lit_boxes != nullptr && LocalShadows::box_key(l) != 0 &&
             (!geometry::sphere_in_frustum(frustum, c, r) || dot(c, forward) - r > k_light_far)) {
             return;
         }

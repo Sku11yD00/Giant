@@ -271,6 +271,7 @@ void LocalShadows::forget_bounds() {
     if (!m_bounds.empty()) ++m_forgets; // (counted when there was something to forget)
     m_bounds.clear();
     m_change_log.clear();
+    m_measured_at.clear(); // (their readings refused: measured again)
     m_bounds_cleared_at = m_frame; // (readings of plans up to this one may hold what changed unseen)
 }
 
@@ -289,6 +290,10 @@ constexpr u64 k_bound_forget_frames = 3600; // a lit box unasked this long is dr
 constexpr usize k_most_grown = 16;          // changes kept apart per lamp (more: the oldest two as one)
 constexpr usize k_logged_plans = 8;         // changes kept by plan, for readings arriving late
 constexpr usize k_logged_boxes = 64;        // a plan's changes kept apart (more: the rest as one)
+// Plans a lamp measured alone waits before it is again (its reading on its way: the frames in
+// flight and the ring of copies, with room to spare).
+constexpr u64 k_measure_wait = 8;
+constexpr u64 k_measure_most_wait = 256; // (one moving every time it is measured)
 
 bool shadow_id_merged(u32 id) { return (id & 0x80000000u) != 0u; } // (lights.cpp: far lamp groups' ids)
 
@@ -370,6 +375,7 @@ void LocalShadows::note_changes(std::span<const std::pair<DVec3, DVec3>> changed
         for (auto it = m_bounds.begin(); it != m_bounds.end();) {
             it = it->second.used + k_bound_forget_frames < m_frame ? m_bounds.erase(it) : std::next(it);
         }
+        std::erase_if(m_measured_at, [this](const auto& m) { return m.second.at + k_measure_most_wait * 2 < m_frame; });
     }
     if (changed.empty()) return;
     // Kept by plan for readings still on their way (their lamps' boxes get them on arrival).
@@ -459,8 +465,9 @@ void LocalShadows::read_bounds(u64 frame, std::span<const Face> faces, std::span
 }
 
 bool LocalShadows::bound(const LocalLight& l, DVec3& lo, DVec3& hi) const {
-    if (l.shadow_id == 0) return false;
-    const auto it = m_bounds.find(l.shadow_id);
+    const u32 key = box_key(l);
+    if (key == 0) return false;
+    const auto it = m_bounds.find(key);
     if (it == m_bounds.end()) return false;
     const Bound& b = it->second;
     b.used = m_frame;
@@ -498,6 +505,80 @@ bool LocalShadows::bound(const LocalLight& l, DVec3& lo, DVec3& hi) const {
     lo = b.world_lo;
     hi = b.world_hi;
     return lo.x <= hi.x && lo.y <= hi.y && lo.z <= hi.z;
+}
+
+u32 LocalShadows::faces_wanted(const LocalLight& l, u32 key) const {
+    const u32 count = l.kind == LightKind::spot ? 1u : 6u;
+    const u32 every = (1u << count) - 1u;
+    const auto it = m_bounds.find(key);
+    if (it == m_bounds.end()) return every;
+    const Bound& b = it->second;
+    const float range = light_reach(l);
+    const Vec3 direction = l.kind == LightKind::spot ? unit_or(l.direction, {0.0f, -1.0f, 0.0f}) : Vec3{};
+    const float outer = l.kind == LightKind::spot ? l.outer_angle : 0.0f;
+    if (!(b.position == l.position) || b.kind != l.kind || !(b.direction == direction) || b.outer != outer ||
+        b.range != range || b.near != clamped_near(l, range) || b.count != count) {
+        return every; // (as the lamp is now: a reading resets it)
+    }
+    u32 want = every & ~b.have;
+    for (const Grown& g : b.grown) {
+        for (u32 k = 0; k < count; ++k) {
+            if ((g.mask & (1u << k)) != 0u && b.drawn[k] < g.stamp) want |= 1u << k;
+        }
+    }
+    return want;
+}
+
+void LocalShadows::measure(std::span<const ShadowCandidate> lamps, u32 budget) {
+    m_measured = 0;
+    budget = std::min(budget, k_lamp_measure_faces);
+    const u32 scratch = m_tiles * 4; // (the quarter tiles past the shadow tiles)
+    for (const ShadowCandidate& c : lamps) {
+        if (m_measured >= budget) break;
+        if (c.source == nullptr) continue;
+        const LocalLight& l = *c.source;
+        const u32 key = box_key(l);
+        if (key == 0 || key == k_free || shadow_id_merged(key)) continue;
+        // (Shadowed this plan: its own faces are read. A rect lamp's faces as a point's: plan's way.)
+        const auto entry = m_entries.find(key);
+        if (entry != m_entries.end() && entry->second.used == m_frame) continue;
+        const auto at = m_measured_at.find(key);
+        if (at != m_measured_at.end() && at->second.at + at->second.wait > m_frame) continue;
+        if (!std::isfinite(l.position.x + l.position.y + l.position.z)) continue;
+        const u32 want = faces_wanted(l, key);
+        if (want == 0u) continue;
+        if (static_cast<u32>(std::popcount(want)) > budget - m_measured) continue; // (a smaller one may fit)
+        const u32 count = l.kind == LightKind::spot ? 1u : 6u;
+        const float range = light_reach(l);
+        const Vec3 direction = l.kind == LightKind::spot ? unit_or(l.direction, {0.0f, -1.0f, 0.0f}) : Vec3{};
+        const float outer = l.kind == LightKind::spot ? l.outer_angle : 0.0f;
+        const u32 first = scratch + m_measured;
+        for (u32 face = 0; face < count; ++face) {
+            if ((want & (1u << face)) == 0u) continue;
+            Face f;
+            f.tile = scratch + m_measured;
+            f.size = k_local_shadow_small;
+            f.position = l.position;
+            face_axes(l.kind, direction, face, f.forward, f.right);
+            f.tan_half = tan_half(l.kind, outer, k_local_shadow_small);
+            f.near = clamped_near(l, range);
+            f.range = range;
+            f.first_tile = first; // (its faces share one culling)
+            f.id = key;
+            f.face = face;
+            f.count = count;
+            f.kind = l.kind;
+            f.direction = direction;
+            f.outer = outer;
+            m_draws.push_back(f);
+            ++m_measured;
+        }
+        Measuring& m = m_measured_at[key];
+        m.wait = m.at != 0 && !(m.position == l.position) ? std::min(std::max(m.wait, k_measure_wait) * 2, k_measure_most_wait)
+                                                          : k_measure_wait;
+        m.at = m_frame;
+        m.position = l.position;
+    }
 }
 
 void LocalShadows::plan(std::span<const ShadowCandidate> candidates, const DVec3& camera,

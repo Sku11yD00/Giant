@@ -710,3 +710,103 @@ GIANT_TEST("local shadows: a lamp's lit box comes from its drawn faces, grows wh
     s.read_bounds(s.frame(), s.draws(), std::vector<float>{-1.0f, -3.0f, -1.0f, 1.0f, 0.0f, 1.0f});
     GIANT_CHECK(s.bound(spot[0], lo, hi) && lo.y > -0.2 && hi.y < 3.2);
 }
+
+GIANT_TEST("local shadows: lamps without tiles are measured for their lit boxes alone, on tiles past the atlas's") {
+    LocalShadows s(16);
+    // Two lamps casting no shadows (room ids), one casting.
+    std::vector<LocalLight> lights = {lamp(0, {1.0, 2.0, 0.0}), lamp(0, {9.0, 2.0, 0.0}, LightKind::spot), lamp(7, {5.0, 2.0, 0.0})};
+    lights[0].room_id = 11;
+    lights[1].room_id = 12;
+    lights[1].direction = {0.0f, -1.0f, 0.0f};
+    GIANT_CHECK(LocalShadows::box_key(lights[0]) == 11 && LocalShadows::box_key(lights[2]) == 7);
+    plan(s, lights);
+    const usize shadow_faces = s.draws().size();
+    GIANT_CHECK(shadow_faces == 6); // (the casting lamp's)
+    s.measure(candidates(lights));
+    const std::vector<LocalShadows::Face> faces = s.draws();
+    GIANT_CHECK(faces.size() == shadow_faces + 7 && s.measured() == 7); // a point lamp's 6, a spot's 1
+    for (usize i = shadow_faces; i < faces.size(); ++i) {
+        const LocalShadows::Face& f = faces[i];
+        GIANT_CHECK(f.tile == 16 * 4 + (i - shadow_faces)); // past the shadow tiles, a quarter each
+        GIANT_CHECK(f.size == k_local_shadow_small);
+        GIANT_CHECK(f.id == (i - shadow_faces < 6 ? 11u : 12u));
+    }
+    GIANT_CHECK(faces[shadow_faces].first_tile == faces[shadow_faces + 5].first_tile); // (one culling a lamp)
+    GIANT_CHECK(faces[shadow_faces + 6].first_tile != faces[shadow_faces].first_tile);
+    // They shade nothing: no shadow records for them.
+    GIANT_CHECK(s.shadowed().size() == 1 && s.shadowed()[0].light == 2);
+    // Read back: the lamps without shadows have lit boxes, as a casting one does.
+    std::vector<float> boxes;
+    for (usize i = 0; i < faces.size(); ++i) boxes.insert(boxes.end(), {-2.0f, -1.5f, -2.0f, 2.0f, 0.5f, 2.0f});
+    s.read_bounds(s.frame(), faces, boxes);
+    DVec3 lo, hi;
+    GIANT_CHECK(s.bound(lights[0], lo, hi) && hi.x < 3.2 && lo.x > -1.2);
+    GIANT_CHECK(s.bound(lights[1], lo, hi));
+    GIANT_CHECK(s.bound(lights[2], lo, hi));
+    // Known: not measured again.
+    plan(s, lights);
+    s.measure(candidates(lights));
+    GIANT_CHECK(s.measured() == 0);
+    // A change near one: grown, then the faces that see it measured again (once its last
+    // reading is due), and tight again when read.
+    const Boxes chair = {{{5.5, 1.0, -0.5}, {5.9, 2.5, 0.5}}}; // (2 m of sway margin round it)
+    s.note_changes(chair, false);
+    GIANT_CHECK(s.bound(lights[0], lo, hi) && hi.x > 5.0);
+    u32 again = 0;
+    std::vector<LocalShadows::Face> remeasured;
+    for (int k = 0; k < 10 && again == 0; ++k) {
+        plan(s, lights, 24, chair);
+        s.measure(candidates(lights));
+        again = s.measured();
+        remeasured.assign(s.draws().begin() + static_cast<std::ptrdiff_t>(s.draws().size() - again), s.draws().end());
+    }
+    const auto of_first = std::count_if(remeasured.begin(), remeasured.end(), [](const LocalShadows::Face& f) { return f.id == 11; });
+    std::printf("    faces measured again after a change: %u (%d the near lamp's)\n", again, int(of_first));
+    GIANT_CHECK(of_first >= 1 && of_first < 6); // (the faces that see it, not all six; the spot's too: in its reach)
+    s.read_bounds(s.frame(), remeasured, boxes);
+    GIANT_CHECK(s.bound(lights[0], lo, hi) && hi.x < 3.2);
+    // The budget: no more faces than it allows, a lamp's faces whole (a spot fits where a point does not).
+    LocalShadows t(16);
+    std::vector<LocalLight> many;
+    for (u32 i = 0; i < 10; ++i) {
+        many.push_back(lamp(0, {double(i) * 3.0, 2.0, 0.0}, i == 4 ? LightKind::spot : LightKind::point));
+        many.back().room_id = 100 + i;
+    }
+    plan(t, many);
+    t.measure(candidates(many));
+    GIANT_CHECK(t.measured() == 24 && t.draws().back().id == 103); // four points: the rest wait
+    plan(t, many);
+    t.measure(candidates(many));
+    // (Those measured wait for their readings.) The spot, three points (19), and no point more fits.
+    GIANT_CHECK(t.measured() == 19 && t.draws().front().id == 104 && t.draws().back().id == 107);
+    // Without a room id or a shadow id: lights through walls, never measured.
+    LocalShadows u(16);
+    std::vector<LocalLight> bare = {lamp(0, {0.0, 2.0, 0.0})};
+    plan(u, bare);
+    u.measure(candidates(bare));
+    GIANT_CHECK(u.measured() == 0 && u.draws().empty());
+    // A casting lamp with no tile to be had is measured alone too.
+    LocalShadows full(1); // (room for no point lamp's six)
+    std::vector<LocalLight> casting = {lamp(3, {0.0, 2.0, 0.0})};
+    plan(full, casting);
+    GIANT_CHECK(full.no_room() == 1);
+    full.measure(candidates(casting));
+    GIANT_CHECK(full.measured() == 6 && full.draws().front().tile == 4 && full.draws().front().id == 3);
+}
+
+GIANT_TEST("local shadows: a lamp moving every time it is measured is measured less and less often") {
+    LocalShadows s(16);
+    std::vector<LocalLight> lights = {lamp(0, {0.0, 2.0, 0.0})};
+    lights[0].room_id = 21;
+    std::vector<u64> when;
+    for (int frame = 0; frame < 600; ++frame) {
+        lights[0].position.x = 0.1 * std::sin(frame * 0.1); // a lantern swinging
+        plan(s, lights);
+        s.measure(candidates(lights));
+        if (s.measured() != 0) when.push_back(s.frame());
+        s.read_bounds(s.frame(), s.draws(), std::vector<float>(s.draws().size() * 6, 1.0f)); // (its readings never fit)
+    }
+    std::printf("    a swinging lamp measured %zu times in 600 frames\n", when.size());
+    GIANT_CHECK(when.size() >= 3 && when.size() <= 12);
+    GIANT_CHECK(when.back() - when[when.size() - 2] >= 128);
+}
