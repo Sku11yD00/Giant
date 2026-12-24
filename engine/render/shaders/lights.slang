@@ -207,9 +207,9 @@ float light_shadow(LocalLights ls, ByteAddressBuffer b, LocalLight light, float3
 // holds to the point (bilinear between four taps), looked up a texel
 // and a half into the surface (so an edge's taps land on it, not past
 // it), with the sideways part of that push put back (shadow_pages.slang's
-// sun_thickness_on says why). -1: not known (not drawn, nothing held,
-// outside, or what the tile holds there lies well beyond the point: lit
-// straight on).
+// sun_thickness_on says why). Taps that hold nothing, or what lies well
+// beyond the point, are left out of the four. -1: not known (not drawn,
+// outside, or all four taps left out: lit straight on).
 float light_thickness(LocalLights ls, ByteAddressBuffer b, LocalLight light, float3 world, float3 surface_n) {
     LightTexel t;
     if (!light_texel(ls, b, light, world - light.position, -surface_n, 1.5, t)) {
@@ -223,18 +223,26 @@ float light_thickness(LocalLights ls, ByteAddressBuffer b, LocalLight light, flo
     const int2 i = int2(floor(t.p));
     const float2 w = t.p - floor(t.p);
     ByteAddressBuffer atlas = read_buffer(ls.atlas);
-    float through[4];
+    float sum = 0.0;
+    float weight = 0.0;
     [unroll] for (uint k = 0; k < 4; ++k) {
-        const int2 q = clamp(i + int2(k & 1u, k >> 1u), int2(0, 0),
-                             int2(t.size - 1, t.size - 1));
+        const int2 d = int2(k & 1u, k >> 1u);
+        const int2 q = clamp(i + d, int2(0, 0), int2(t.size - 1, t.size - 1));
         const float stored = asfloat(atlas.Load((t.first + uint(q.y) * t.size + uint(q.x)) * 4));
         const float raw = (along - t.near_dist / max(stored, 1e-20)) * to_ray + slant;
-        if (stored <= 0.0 || raw < -2.0 * t.texel) {
-            return -1.0;
+        // A tap past the edge of what stands in front (or on nothing) is
+        // left out, the others weighed up: one such tap of four made a
+        // thin part's whole pixel "not known", and an ear lit by a lamp
+        // beside it glowed in hard blotches along the edges its tile's
+        // texels drew (the owner's PC, 2026-12-24).
+        const float wk = (d.x != 0 ? w.x : 1.0 - w.x) * (d.y != 0 ? w.y : 1.0 - w.y);
+        if (stored > 0.0 && raw >= -2.0 * t.texel) {
+            sum += max(raw, 0.0) * wk;
+            weight += wk;
         }
-        through[k] = max(raw, 0.0);
     }
-    return lerp(lerp(through[0], through[1], w.x), lerp(through[2], through[3], w.x), w.y);
+    // (A tap's weight can be 0 where the point sits on a texel's middle.)
+    return weight > 1e-3 ? sum / weight : -1.0;
 }
 
 // The pixel's cluster: its first entry and how many (count 0: none, or

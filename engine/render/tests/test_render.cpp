@@ -10528,11 +10528,14 @@ GIANT_TEST("render: d3d12 skin's transmission map lets the sun and a lamp throug
     const Vec3 sun_direction = normalize_or_zero(Vec3{0.1f, -1.0f, 0.05f});
     // `top`: the slab's top face's height; the camera 0.5 m over it (times `size`), the lamp
     // 0.3 m under its bottom.
+    std::vector<u8> image;
+    double camera_x = 300.0;
+    double camera_up = 0.5;
     const auto draw = [&](bool sun, bool lamp, double top, double size) {
         frame.instances = instances;
         frame.materials = materials;
         frame.skin_looks = looks;
-        frame.view.position = {300.0, top + 0.5 * size, 0.0};
+        frame.view.position = {camera_x, top + camera_up * size, 0.0};
         lights[0].position = {300.0, top - instances[0].scale.y - 0.3 * size, 0.0};
         lights[0].range = static_cast<float>(3.0 * size);
         lights[0].intensity = static_cast<float>(0.3 * size * size);
@@ -10553,14 +10556,31 @@ GIANT_TEST("render: d3d12 skin's transmission map lets the sun and a lamp throug
                         : 0;
         }
         device->wait_idle();
-        const std::vector<u8> image = device->read_texture(target);
+        image = device->read_texture(target);
         const usize i = (static_cast<usize>(k_h / 2) * k_w + k_w / 2) * 4;
         return i + 2 < image.size() ? std::array<int, 3>{image[i], image[i + 1], image[i + 2]}
                                     : std::array<int, 3>{-1, -1, -1};
     };
+    const auto red_at = [&](int dx) {
+        const usize i = (static_cast<usize>(k_h / 2) * k_w + static_cast<usize>(k_w / 2 + dx)) * 4;
+        return i < image.size() ? int{image[i]} : -1;
+    };
     const double thin_top = 0.0025;
     const auto sun_map = draw(true, false, thin_top, 1.0);
     const auto lamp_map = draw(false, true, thin_top, 1.0);
+    // Up to the edge of the ear as the lamp sees it: the camera 10 cm over the slab, 1 cm in
+    // from its edge (about 1.8 mm a pixel: the edge some 5 pixels right of the middle). The
+    // glow holds to the edge (the lamp's tile taps past it are left out, not the pixel), and
+    // fades by no more than its light does there.
+    camera_x = 300.5 - 0.01;
+    camera_up = 0.1;
+    frame.view.near_plane = 0.01f;
+    draw(false, true, thin_top, 1.0);
+    frame.view.near_plane = View{}.near_plane;
+    const int lamp_inside = red_at(-16); // about 4 cm in
+    const int lamp_by_edge = red_at(4);  // about 2 mm in
+    camera_x = 300.0;
+    camera_up = 0.5;
     looks[0].transmission_map = k_no_texture; // the profile alone: next to nothing through 5 mm
     const auto sun_profile = draw(true, false, thin_top, 1.0);
     looks[0].transmission_map = black;
@@ -10589,6 +10609,8 @@ GIANT_TEST("render: d3d12 skin's transmission map lets the sun and a lamp throug
                 sun_map[0], sun_map[1], sun_map[2], lamp_map[0], lamp_map[1], lamp_map[2], sun_profile[0], sun_black[0],
                 sun_none[0], sun_thick[0], lamp_thick[0], sun_grown[0], sun_grown[1], sun_grown[2], lamp_grown[0],
                 sun_grown_thick[0]);
+    std::printf("    lamp's glow 4 cm in from the edge %d, by the edge %d\n", lamp_inside, lamp_by_edge);
+    GIANT_CHECK(lamp_inside > 30 && lamp_by_edge * 2 > lamp_inside);
     GIANT_CHECK(sun_map[0] > 60 && sun_map[0] > sun_map[1] + 15 && sun_map[1] >= sun_map[2]);
     GIANT_CHECK(lamp_map[0] > 40 && lamp_map[0] > lamp_map[1] + 15 && lamp_map[1] >= lamp_map[2]);
     GIANT_CHECK(sun_profile[0] * 2 < sun_map[0]);
