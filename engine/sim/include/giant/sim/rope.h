@@ -35,7 +35,10 @@
 // two of them (15 cm) it may cut a corner by that much. Bodies
 // (set_bodies: capsules that move, a character's limbs as its animation
 // poses them, the player) push it aside as they pass and carry it where
-// it lies on them; they are given anew whenever they move.
+// it lies on them; they are given anew whenever they move. Movers
+// (set_movers: boxes and balls that move, a crate pushed, a wall's piece
+// on its way down) keep it out as solids do, met along the way both have
+// come, and carry what lies on them.
 // View state: nothing of it is saved.
 #pragma once
 

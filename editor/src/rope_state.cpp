@@ -327,8 +327,8 @@ void RopeState::set_movers(const world::Scene& scene, std::span<const Poses* con
 
 std::optional<sim::RopeSolid> rope_solid(const world::Entity& e) {
     // What stands still and has a plain shape: a wall, a roof, a floor, a
-    // crate at rest, a ball. (Things that fall or are pushed, meshes and
-    // unevenly scaled balls keep no rope out yet.)
+    // crate at rest, a ball. (Things that fall or swing are movers:
+    // set_movers. Meshes and unevenly scaled balls keep no rope out yet.)
     if (e.body != world::BodyKind::fixed || e.swing.on) return std::nullopt; // (swinging: it does not stand still)
     return solid_of(e.shape, e.transform.scale, e.transform.position, e.transform.rotation);
 }
