@@ -745,6 +745,57 @@ def main() -> int:
                 row(f"M {key} refused", why=str(error)[:120])
         shot("base_again")
 
+    def section_o():
+        """The thin dark line across a crossing, from above, with every on/off render setting flipped in turn,
+        then with the roads' edges hard and with the roads given the other way round (a real GPU)."""
+        if not real:
+            row("O skipped", why="no real GPU")
+            return
+        ground(size=256)
+        main_path = [{"x": -220 + 11 * k, "z": 50 * math.sin(k * 0.22), "width": 7} for k in range(41)]
+        side_path = [{"x": 20 + 25 * math.sin(k * 0.25), "z": -210 + 10.5 * k, "width": 5} for k in range(41)]
+
+        def steps(soft, swapped=False):
+            roads = [{"kind": "path", "name": "main road", "path": main_path, "surface": "road", "layer": 1,
+                      "falloff": 6, "road": {"soft_edge": soft}},
+                     {"kind": "path", "name": "side road", "path": side_path, "surface": "road", "layer": 1,
+                      "falloff": 6, "road": {"soft_edge": soft}}]
+            return roads[::-1] if swapped else roads
+        tool("set_terrain_layers", {"layers": [{"base_color": [0.16, 0.32, 0.08], "tiling": 4.0},
+                                               {"base_color": [0.45, 0.36, 0.24], "tiling": 4.0}]})
+        tool("set_ground_recipe", {"steps": steps(1.0)})
+        tool("set_time", {"on": True, "hours": 15, "day": 172, "latitude": 48, "speed": 1.0})
+        h = heights([[5, -50], [5.5, -49]])
+        tool("set_camera", {"position": [5, (h[0] or 0) + 22, -50], "look_at": [5.5, (h[1] or 0) + 0.2, -49]})
+
+        def shot(name):
+            time.sleep(0.8)
+            editor.hover(40)
+            tool("capture_screenshot", {"max_width": 1920, "file_name": f"line_{name}"})
+        shot("base")
+        settings = tool("get_render_settings")
+        flags = sorted(k for k, v in settings.items() if isinstance(v, bool))
+        row("O flags", flags=flags)
+        for key in flags:
+            try:
+                tool("set_render_settings", {key: not settings[key]})
+                shot(key)
+                tool("set_render_settings", {key: settings[key]})
+            except Exception as error:
+                row(f"O {key} refused", why=str(error)[:120])
+        for name, hours in (("hour_9", 9), ("hour_12", 12)):
+            tool("set_time", {"on": True, "hours": hours, "day": 172, "latitude": 48, "speed": 1.0})
+            shot(name)
+        tool("set_time", {"on": True, "hours": 15, "day": 172, "latitude": 48, "speed": 1.0})
+        tool("set_ground_recipe", {"steps": steps(0.0)})
+        shot("hard_edges")
+        tool("set_ground_recipe", {"steps": steps(1.0, swapped=True)})
+        shot("swapped")
+        tool("set_ground_recipe", {"steps": steps(1.0)[:1]})
+        shot("one_road")
+        tool("set_ground_recipe", {"steps": steps(1.0)})
+        shot("base_again")
+
     def section_n():
         """Pictures of soft road edges on a ground of real scans (a real GPU): TRAILS_FAB names a folder beside
         the probe with one folder a surface (unpacked texture sets; local test files, never committed)."""
@@ -846,7 +897,7 @@ def main() -> int:
         row("start", adapter=info.get("adapter"), backend=info.get("backend"), version=info.get("version"))
         for letter, fn in (("A", section_a), ("B", section_b), ("C", section_c), ("D", section_d),
                            ("E", section_e), ("F", section_f), ("G", section_g), ("H", section_h),
-                           ("I", section_i), ("J", section_j), ("K", section_k), ("L", section_l), ("M", section_m), ("N", section_n)):
+                           ("I", section_i), ("J", section_j), ("K", section_k), ("L", section_l), ("M", section_m), ("N", section_n), ("O", section_o)):
             if letter in sections:
                 safe(letter, fn)
         errors = [line for line in tool("get_log").get("lines", []) if "error" in str(line).lower()][:20]
