@@ -77,6 +77,7 @@ struct LightBins;       // src/lights.h
 struct DepthSnapshot;   // src/light_occlusion.h
 struct MirrorView;      // src/mirror.h
 class LocalShadows;     // src/local_shadows.h
+struct LampBoundsReading; // src/local_shadows.h
 class VoxelLamps;       // src/voxel_lamps.h
 class WaterSim;         // src/water_sim.h
 class VoxelBodies;      // src/voxel_bodies.h
@@ -2772,6 +2773,10 @@ private:
     void water_seen(float seen[2]) const;
     // The HZB's coarse levels into this frame's readback slot (after the last build).
     void copy_light_depth(rhi::CommandList& cmd);
+    // Lamps' lit boxes (lights part L7): this frame's drawn shadow faces measured and copied
+    // for the CPU; the copies the GPU is done with read into m_local_shadows.
+    void measure_lamp_faces(rhi::CommandList& cmd);
+    void read_lamp_faces();
     // The newest copy the GPU has finished, read out (null: none usable).
     const DepthSnapshot* light_depth();
     void drop_mirror_targets() {
@@ -2847,6 +2852,11 @@ private:
     std::unique_ptr<DecalBins> m_decal_bins; // this frame's, reused
     std::unique_ptr<LightBins> m_light_bins; // this frame's, reused
     std::unique_ptr<LocalShadows> m_local_shadows;
+    // The drawn faces' lit boxes (lamp_bounds.slang), and a ring of copies for the CPU, each
+    // with the faces it holds (made with the atlas).
+    rhi::BufferHandle m_lamp_bounds;
+    rhi::BufferHandle m_lamp_bounds_back[3];
+    std::unique_ptr<LampBoundsReading[]> m_lamp_bounds_reading;
     rhi::BufferHandle m_local_atlas; // u32 depths, quarter tile after quarter tile of 128 x 128 (a large face four in a row: 256 x 256; made when first wanted)
     bool m_local_atlas_failed = false;
     bool m_local_planned = false; // this frame
@@ -3283,6 +3293,7 @@ private:
     void follow_shown_groups(bool shadows_on);
     rhi::PipelineHandle m_shadow_clear_pages;
     rhi::PipelineHandle m_shadow_clear_words;
+    rhi::PipelineHandle m_lamp_bounds_faces;
     std::vector<u8> m_casts; // per frame instance: drawn as a mesh, so it casts
     std::vector<u32> m_shadow_requests_cpu;
     std::vector<u32> m_shadow_table;

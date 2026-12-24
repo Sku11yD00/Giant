@@ -998,6 +998,29 @@ an offline cooker can use it without a device.
   it. Mirrors' bins and the voxel world's lamps (bounce light) are not
   tested. `RenderSettings::light_occlusion` (default on; with GPU and
   occlusion culling, the lit view); `RenderStats::lights_hidden`.
+  Lamps' lit boxes (lights part L7, `LocalShadows::bound`,
+  `shaders/lamp_bounds.slang`): a lamp's sphere crosses the walls and
+  slabs of the room it is in (the tower's 9 m office lamps reached two
+  storeys up and down and into the next rooms), so L6 hid few of them
+  inside. Each lamp shadow face drawn is measured on the GPU (one group
+  a face): the box of all points its taps could call lit (each texel's
+  ray out to what it holds there, `* 1.0005`, or the range where it holds
+  nothing, over the texel and its neighbours, as `light_shadow` reads
+  them bilinearly), read back through a ring like L6's. Once all of a
+  lamp's faces are read, drawn from where it is now, it has a lit box
+  (the faces' boxes, each a texel and a half wider at its far end, 5 cm
+  more, and round the lamp to its shadow's near distance; within its
+  sphere): no point outside it is lit. Binning then places it by that
+  box, tests it for view and hides it by it (`light_hidden_box`, the box
+  in the snapshot's view, widened as the sphere is). Casters changed
+  near it (`plan`'s boxes, sway margin in) grow the box by all they may
+  have shadowed (from the lamp through their corners out to its reach;
+  all its reach when it is in or beside them) until every face is drawn
+  and read again after the change; all changed, `invalidate_all`, or the
+  lamp moved, turned or changed: no box until drawn again. Boxes are
+  kept by shadow id after a lamp gives its tiles up (forgotten after
+  3,600 frames unasked), so lamps hidden in their rooms stay hidden.
+  Mirrors bin by them too. Off with `light_occlusion`.
   In the world (lights part L2b), any entity can carry a `world::Lamp`
   (saved with it, only when set; kept while off) and so can a kit piece,
   lighting every placement. The editor's scene frame turns each into a

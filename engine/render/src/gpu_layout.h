@@ -536,6 +536,15 @@ struct ShadowClearPush {
 };
 static_assert(sizeof(ShadowClearPush) == 16);
 
+// lamp_bounds.slang's LampBoundsPush: the lit boxes of the lamp shadow faces drawn this frame.
+struct LampBoundsPush {
+    u32 atlas;  // read descriptor
+    u32 faces;  // read descriptor: 12 words a face (first word, size, tan_half, near, range, forward, right, spare)
+    u32 faces_offset;
+    u32 out;    // write descriptor: 6 floats a face
+};
+static_assert(sizeof(LampBoundsPush) == 16);
+
 // instance_store.slang's RebasePush: the instances a grown store copied over
 // on the GPU, their anchor offsets moved up by `delta` bytes.
 struct InstanceRebasePush {

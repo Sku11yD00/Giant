@@ -39,6 +39,8 @@
 
 namespace giant::render {
 
+class LocalShadows;
+
 inline constexpr u32 k_light_columns = 16;
 inline constexpr u32 k_light_rows = 9;
 inline constexpr u32 k_light_slices = 24;
@@ -88,8 +90,11 @@ void light_bounds(const LocalLight& light, const DVec3& camera, Vec3& center, fl
 constexpr u32 light_cluster(u32 x, u32 y, u32 z) { return (z * k_light_rows + y) * k_light_columns + x; }
 
 // `drawn_depth`: a finished frame's depth pyramid; lights whose reach it hides are
-// left out (light_occlusion.h). Null: none are.
+// left out (light_occlusion.h). Null: none are. `lit_boxes`: lamps' lit boxes as their
+// shadows tell (LocalShadows::bound): a lamp with one is placed, tested for view and hidden
+// by that box (its light goes no further), not its whole sphere. Null: spheres.
 void bin_lights(std::span<const LocalLight> lights, const View& view, float aspect,
-                const geometry::Frustum& frustum, LightBins& out, const DepthSnapshot* drawn_depth = nullptr);
+                const geometry::Frustum& frustum, LightBins& out, const DepthSnapshot* drawn_depth = nullptr,
+                const LocalShadows* lit_boxes = nullptr);
 
 } // namespace giant::render

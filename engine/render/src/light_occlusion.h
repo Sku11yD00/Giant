@@ -58,5 +58,7 @@ u64 light_occlusion_offset(u32 width, u32 height, u32 first);
 // True when the sphere (centre relative to `camera`, the camera drawing now)
 // was wholly hidden in the snapshot, widened as above. False whenever unsure.
 bool light_hidden(const DepthSnapshot& snapshot, const DVec3& camera, const Vec3& center, float radius);
+// The same for a box (camera-relative, world axes): a lamp's lit box (local_shadows.h).
+bool light_hidden_box(const DepthSnapshot& snapshot, const DVec3& camera, const Vec3& lo, const Vec3& hi);
 
 } // namespace giant::render

@@ -2,6 +2,7 @@
 // pyramid on the CPU leaves out lights whose whole reach it hid.
 #include "light_occlusion.h"
 #include "lights.h"
+#include "local_shadows.h"
 
 #include "giant/render/renderer.h"
 #include "giant_test.h"
@@ -179,4 +180,61 @@ GIANT_TEST("light occlusion: binning leaves hidden lamps out of shading and shad
     none.valid = false;
     bin_lights(lights, view, k_aspect, frustum, bins, &none);
     GIANT_CHECK(bins.lights.size() == all && bins.hidden == 0);
+}
+
+GIANT_TEST("light occlusion: a lamp whose sphere reaches through the wall is hidden by its lit box, and binned by it") {
+    const View view{};
+    const Mat4 vp = Renderer::view_projection(view, k_aspect);
+    const geometry::Frustum frustum = geometry::frustum_from_view_projection(vp);
+    const DepthSnapshot s = wall_ahead(view, 5.0f);
+    // A lamp in the room behind the wall (from 6 m to 20 m away) whose 12 m reach comes through
+    // the wall to 3 m from the camera.
+    std::vector<LocalLight> lights = {lamp({0.0, 0.0, -15.0}, 12.0f)};
+    lights[0].shadow_near = 0.1f;
+    LocalShadows shadows(64);
+    const std::vector<ShadowCandidate> wanted = {{0, &lights[0]}};
+    shadows.plan(wanted, view.position, {}, false, 24);
+    const std::vector<LocalShadows::Face> faces = shadows.draws();
+    GIANT_CHECK(faces.size() == 6);
+    std::vector<float> room;
+    for (usize i = 0; i < faces.size(); ++i) room.insert(room.end(), {-4.0f, -1.0f, -5.0f, 4.0f, 2.0f, 8.5f});
+    LightBins bins;
+    bin_lights(lights, view, k_aspect, frustum, bins, &s, &shadows);
+    GIANT_CHECK(bins.lights.size() == 1 && bins.hidden == 0); // no lit box yet: its sphere
+    shadows.read_bounds(shadows.frame(), faces, room);
+    bin_lights(lights, view, k_aspect, frustum, bins, &s, &shadows);
+    GIANT_CHECK(bins.lights.empty() && bins.hidden == 1 && bins.hidden_shadows.size() == 1);
+    // The room opened to this side (its box reaching past the wall): shaded, in fewer
+    // clusters than its sphere took.
+    LightBins by_sphere;
+    bin_lights(lights, view, k_aspect, frustum, by_sphere);
+    std::vector<float> open;
+    for (usize i = 0; i < faces.size(); ++i) open.insert(open.end(), {-2.0f, -1.0f, -5.0f, 2.0f, 2.0f, 12.0f});
+    shadows.read_bounds(shadows.frame(), faces, open);
+    bin_lights(lights, view, k_aspect, frustum, bins, &s, &shadows);
+    GIANT_CHECK(bins.lights.size() == 1 && bins.hidden == 0);
+    std::printf("    clusters: box %zu, sphere %zu\n", bins.entries.size(), by_sphere.entries.size());
+    GIANT_CHECK(!bins.entries.empty() && bins.entries.size() < by_sphere.entries.size());
+    // Without lit boxes (light occlusion off): its sphere.
+    bin_lights(lights, view, k_aspect, frustum, bins, &s, nullptr);
+    GIANT_CHECK(bins.entries.size() == by_sphere.entries.size());
+}
+
+GIANT_TEST("light occlusion: a box wholly behind the wall is hidden, one reaching this side or off the view is not") {
+    const View view{};
+    const DepthSnapshot s = wall_ahead(view, 5.0f);
+    const auto box = [&](const Vec3& lo, const Vec3& hi) { return light_hidden_box(s, view.position, lo, hi); };
+    GIANT_CHECK(box({-3.0f, -1.0f, -20.0f}, {3.0f, 2.0f, -6.0f}));
+    GIANT_CHECK(!box({-3.0f, -1.0f, -20.0f}, {3.0f, 2.0f, -4.5f}));   // through the wall
+    GIANT_CHECK(!box({-3.0f, -1.0f, -20.0f}, {3.0f, 2.0f, 1.0f}));    // round the camera
+    GIANT_CHECK(!box({-80.0f, -1.0f, -20.0f}, {3.0f, 2.0f, -6.0f}));  // past that frame's view
+    GIANT_CHECK(!box({3.0f, 0.0f, -20.0f}, {-3.0f, 2.0f, -6.0f}));    // empty
+    GIANT_CHECK(!box({-3.0f, -1.0f, -20.0f}, {3.0f, std::nanf(""), -6.0f}));
+    // Gone on 20 cm since: widened (by the way gone, and that again for parallax at its far
+    // side), still behind; not when that brings it through.
+    const DVec3 on{0.0, 0.0, -0.2};
+    GIANT_CHECK(light_hidden_box(s, on, {-3.0f, -1.0f, -17.0f}, {3.0f, 2.0f, -6.3f}));
+    GIANT_CHECK(!light_hidden_box(s, on, {-3.0f, -1.0f, -17.0f}, {3.0f, 2.0f, -5.5f}));
+    // Gone 5 m: not used.
+    GIANT_CHECK(!light_hidden_box(s, DVec3{0.0, 0.0, 5.0}, {-3.0f, -1.0f, -40.0f}, {3.0f, 2.0f, -30.0f}));
 }

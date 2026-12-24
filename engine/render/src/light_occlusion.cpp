@@ -31,13 +31,35 @@ bool project_sphere(const Vec3& c, float r, float near_plane, float p00, float p
 }
 
 
-// The sphere (view space of the snapshot, +z forward) wholly behind what it holds; `occluder`:
-// the farthest distance drawn over it, metres.
+// A rectangle (uv) whose nearest point is `nearest_z` metres ahead wholly behind what the
+// snapshot holds; `occluder`: the farthest distance drawn over it, metres.
+bool rect_behind_drawn(const DepthSnapshot& s, const float aabb[4], float nearest_z, float& occluder);
+
+// The sphere (view space of the snapshot, +z forward) wholly behind what it holds.
 bool behind_drawn(const DepthSnapshot& s, const Vec3& v, float r, float& occluder) {
     float aabb[4];
     if (!project_sphere(v, r, s.near_plane, s.p00, s.p11, aabb)) {
         return false;
     }
+    return rect_behind_drawn(s, aabb, v.z - r, occluder);
+}
+
+// A view-space box (centre `v`, half sizes `h`, +z forward) wholly behind what it holds.
+bool box_behind_drawn(const DepthSnapshot& s, const Vec3& v, const Vec3& h, float& occluder) {
+    const Vec3 lo = v - h;
+    const Vec3 hi = v + h;
+    if (!(lo.z >= s.near_plane)) return false;
+    const float minx = lo.x >= 0.0f ? lo.x / hi.z : lo.x / lo.z;
+    const float maxx = hi.x >= 0.0f ? hi.x / lo.z : hi.x / hi.z;
+    const float miny = lo.y >= 0.0f ? lo.y / hi.z : lo.y / lo.z;
+    const float maxy = hi.y >= 0.0f ? hi.y / lo.z : hi.y / hi.z;
+    float aabb[4] = {minx * s.p00 * 0.5f + 0.5f, -(maxy * s.p11) * 0.5f + 0.5f, maxx * s.p00 * 0.5f + 0.5f,
+                     -(miny * s.p11) * 0.5f + 0.5f};
+    if (!std::isfinite(aabb[0] + aabb[1] + aabb[2] + aabb[3])) return false;
+    return rect_behind_drawn(s, aabb, lo.z, occluder);
+}
+
+bool rect_behind_drawn(const DepthSnapshot& s, const float aabb[4], float nearest_z, float& occluder) {
     // Wholly within that frame's view, or it may reach what that frame did not see.
     if (!(aabb[0] >= 0.0f && aabb[1] >= 0.0f && aabb[2] <= 1.0f && aabb[3] <= 1.0f)) {
         return false;
@@ -73,8 +95,8 @@ bool behind_drawn(const DepthSnapshot& s, const Vec3& v, float r, float& occlude
             farthest = std::min(farthest, std::isfinite(d) ? d : 0.0f);
         }
     }
-    // Reverse Z: the sphere's nearest point is hidden when farther (smaller depth) than all there.
-    const float nearest = s.near_plane / (v.z - r);
+    // Reverse Z: the nearest point is hidden when farther (smaller depth) than all there.
+    const float nearest = s.near_plane / nearest_z;
     if (!(farthest > 0.0f) || !(nearest < farthest)) {
         return false;
     }
@@ -128,6 +150,44 @@ bool light_hidden(const DepthSnapshot& s, const DVec3& camera, const Vec3& cente
                             k_light_occlusion_margin;
         if (wider > radius + gone + k_light_occlusion_margin) {
             return std::isfinite(wider) && behind_drawn(s, v, wider, occluder);
+        }
+    }
+    return true;
+}
+
+bool light_hidden_box(const DepthSnapshot& s, const DVec3& camera, const Vec3& lo, const Vec3& hi) {
+    if (!s.valid || s.levels == 0 || s.first >= s.levels || s.width == 0 || s.height == 0 ||
+        s.depths.size() < light_occlusion_texels(s.width, s.height, s.first, s.levels)) {
+        return false;
+    }
+    if (!(lo.x <= hi.x && lo.y <= hi.y && lo.z <= hi.z) || !std::isfinite(lo.x + lo.y + lo.z + hi.x + hi.y + hi.z)) {
+        return false;
+    }
+    const Vec3 moved = to_camera_relative(camera, s.camera);
+    const float gone = length(moved);
+    if (!(gone <= k_light_occlusion_reach)) {
+        return false;
+    }
+    // In the snapshot's view: the box's centre, and its half sizes along the view's axes.
+    const Vec3 p = (lo + hi) * 0.5f + moved;
+    const Vec3 e = (hi - lo) * 0.5f;
+    const Vec4 v4 = s.view * Vec4{p.x, p.y, p.z, 1.0f};
+    const Vec3 v{v4.x, v4.y, -v4.z}; // +z forward
+    const auto across = [&](int row) {
+        return std::fabs(s.view.at(row, 0)) * e.x + std::fabs(s.view.at(row, 1)) * e.y + std::fabs(s.view.at(row, 2)) * e.z;
+    };
+    const Vec3 h{across(0), across(1), across(2)};
+    // Widened by the way gone since, then (parallax, as light_hidden) by the difference at its
+    // distance.
+    const float grow = gone + k_light_occlusion_margin;
+    float occluder = 0.0f;
+    if (!box_behind_drawn(s, v, h + Vec3{grow, grow, grow}, occluder)) {
+        return false;
+    }
+    if (gone > 0.0f) {
+        const float wider = gone * std::max(1.0f, (v.z + h.z) / std::max(occluder, 1e-3f)) + k_light_occlusion_margin;
+        if (wider > grow) {
+            return std::isfinite(wider) && box_behind_drawn(s, v, h + Vec3{wider, wider, wider}, occluder);
         }
     }
     return true;
