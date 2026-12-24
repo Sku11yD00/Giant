@@ -1,5 +1,6 @@
 // Assemblies as the mesh library's meshes: "@assembly/<kind>/<seed>/<wood|leaves>" (a tree made
 // as parts) and ".assembly" files (geometry/assembly.h), each drawn far as its merged mesh.
+#include "../src/editor_commands.h"
 #include "../src/material_maps.h"
 #include "../src/mesh_library.h"
 
@@ -144,4 +145,73 @@ GIANT_TEST("assembly meshes: a wood assembly brings the meshes that draw it notc
     GIANT_CHECK(meshes.load("@assembly/broadleaf/3/leaves#chop/open").mesh == nullptr);
     GIANT_CHECK(meshes.load("@tree/broadleaf/3/wood#chop/open").mesh == nullptr);
     std::printf("  wood import %.2f s (with its chop meshes)\n", static_cast<double>(wood.mesh->import_seconds));
+}
+
+GIANT_TEST("assembly meshes: a kit made of a file whole has a piece for each material an assembly names") {
+    const fs::path dir = fs::temp_directory_path() / ("giant_assembly_kit_" + std::to_string(std::random_device{}()));
+    fs::create_directories(dir);
+    {
+        const std::vector<u8> glb = geometry::testing::two_material_quad("normal.png", "PNGDATA1", R"({"name":"MI_Maple_Leaf_Master"})");
+        std::ofstream(dir / "maple.glb", std::ios::binary).write(reinterpret_cast<const char*>(glb.data()),
+                                                                 static_cast<std::streamsize>(glb.size()));
+        std::ofstream(dir / "maple.assembly") << "assembly 1\n"
+                                                 "part wood maple.glb rust\n"
+                                                 "part crown maple.glb MI_Maple_Leaf_Master\n"
+                                                 "place wood 0 0 0 0 0 0 1 1 1 1\n"
+                                                 "place crown 0 1 0 0 0 0 1 1 1 1\n"
+                                                 "place crown 1 1 0 0 0 0 1 1 1 1\n";
+        std::ofstream(dir / "broken.assembly") << "assembly 1\npart stem maple.glb\nplace twig 0 0 0 0 0 0 1 1 1 1\n";
+        std::ofstream(dir / "missing.assembly") << "assembly 1\npart stem nowhere.glb rust\nplace stem 0 0 0 0 0 0 1 1 1 1\n";
+    }
+    const std::string maple = MeshLibrary::normalize((dir / "maple.assembly").string());
+    std::string why;
+    const std::vector<std::string> paths = MeshLibrary::whole_file_paths(maple, why);
+    GIANT_CHECK(why.empty() && paths.size() == 2);
+    if (paths.size() == 2) {
+        GIANT_CHECK(paths[0] == maple + "|rust" && paths[1] == maple + "|MI_Maple_Leaf_Master");
+    }
+    // (A part asked for by name, a made tree and any other file: themselves.)
+    GIANT_CHECK(MeshLibrary::whole_file_paths(maple + "|rust", why) == std::vector<std::string>{maple + "|rust"});
+    GIANT_CHECK(MeshLibrary::whole_file_paths("@assembly/broadleaf/2/wood", why) ==
+                std::vector<std::string>{"@assembly/broadleaf/2/wood"});
+    GIANT_CHECK(MeshLibrary::whole_file_paths("a\\rock.glb", why) == std::vector<std::string>{"a/rock.glb"});
+    GIANT_CHECK(MeshLibrary::whole_file_paths((dir / "nothing.assembly").string(), why).empty() &&
+                why.find("could not open") != std::string::npos);
+
+    ai::CommandRegistry commands;
+    MeshLibrary meshes{nullptr};
+    EditorState state;
+    state.meshes = &meshes;
+    register_scene_commands(commands, state);
+    const auto run = [&](const char* name, const ai::Json& args) { return commands.execute(name, args, {}); };
+    const ai::CommandResult made = run("create_kit", {{"name", "maple"}, {"from_file", maple}, {"sway", 0.1}});
+    GIANT_CHECK(made.ok);
+    if (made.ok) {
+        GIANT_CHECK(made.value["pieces"] == 2 && made.value["made_of"].size() == 2);
+        const world::Kit* kit = state.scene.find_kit("maple");
+        GIANT_CHECK(kit != nullptr && kit->pieces.size() == 2);
+        if (kit != nullptr && kit->pieces.size() == 2) {
+            GIANT_CHECK(kit->pieces[0].name == "rust" && kit->pieces[0].mesh == maple + "|rust");
+            GIANT_CHECK(kit->pieces[1].name == "MI_Maple_Leaf_Master" && kit->pieces[1].mesh == maple + "|MI_Maple_Leaf_Master");
+            // (Each with its file's look: the leaves lit from both sides, the wood not.)
+            GIANT_CHECK(kit->pieces[1].material.two_sided && kit->pieces[1].material.canopy > 0.0f);
+            GIANT_CHECK(!kit->pieces[0].material.two_sided);
+            GIANT_CHECK(kit->pieces[0].material.sway == 0.1f && kit->pieces[1].material.sway == 0.1f);
+        }
+        // And it is placed as any kit.
+        GIANT_CHECK(run("create_entities", {{"entities", {{{"kit", "maple"}}}}}).ok);
+    }
+    // What is wrong with a file is said, and no kit made of it; one way of giving pieces at a time.
+    const ai::CommandResult broken = run("create_kit", {{"name", "b"}, {"from_file", (dir / "broken.assembly").string()}});
+    GIANT_CHECK(!broken.ok && broken.error.find("line 3") != std::string::npos);
+    const ai::CommandResult missing = run("create_kit", {{"name", "m"}, {"from_file", (dir / "missing.assembly").string()}});
+    GIANT_CHECK(!missing.ok && missing.error.find("part \"stem\"") != std::string::npos);
+    GIANT_CHECK(state.scene.find_kit("b") == nullptr && state.scene.find_kit("m") == nullptr);
+    GIANT_CHECK(!run("create_kit", {{"name", "x"}, {"from_file", maple}, {"pieces", {{{"shape", "cube"}}}}}).ok);
+    GIANT_CHECK(!run("create_kit", {{"name", "x"}, {"pieces", {{{"shape", "cube"}}}}, {"sway", 0.1}}).ok);
+    // A plain mesh file: one piece, its materials its parts.
+    const ai::CommandResult plain = run("create_kit", {{"name", "quad"}, {"from_file", (dir / "maple.glb").string()}});
+    GIANT_CHECK(plain.ok && plain.value["pieces"] == 1);
+    std::error_code ignored;
+    fs::remove_all(dir, ignored);
 }

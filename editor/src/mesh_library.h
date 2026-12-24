@@ -315,6 +315,12 @@ public:
     // Why a file cannot be given clips: it is not skinned. (One wording, for whoever refuses.)
     static std::string not_skinned(const std::string& path);
 
+    // The mesh paths that draw a file whole, one a piece of a kit: an `.assembly` file's
+    // "<file>|<material>" for each material its parts name, in the order first named (a tree of
+    // bark and leaves: two); any other file itself (its materials are its parts). None, with why
+    // in `error`, for an assembly file that cannot be read.
+    static std::vector<std::string> whole_file_paths(std::string_view path, std::string& error);
+
     // "a/./b\\c.glb" -> "a/b/c.glb": one spelling per file, forward slashes.
     static std::string normalize(std::string_view path);
     // A scene's lists with their paths so (normalize), a character listed twice made one and its

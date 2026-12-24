@@ -1524,6 +1524,18 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                   {"minItems", 1},
                   {"maxItems", world::k_max_kit_pieces},
                   {"items", {{"type", "integer"}, {"minimum", 1}, {"maximum", 9007199254740991.0}}}}},
+                {"from_file",
+                 {{"type", "string"},
+                  {"minLength", 1},
+                  {"maxLength", world::k_max_mesh_path_bytes},
+                  {"description", "A mesh file to make the kit of, whole: a plant's .assembly file (as the Unreal "
+                                  "export writes) gives a piece for each material its parts name, bark and leaves "
+                                  "each with its file's look; any other mesh file one piece. Imports them."}}},
+                {"sway",
+                 {{"type", "number"},
+                  {"minimum", 0},
+                  {"maximum", 1},
+                  {"description", "With from_file: every piece's sway in the wind (default 0)."}}},
                 {"origin", triple(-1e8, 1e8, "With from_entities: the kit's origin in the world.")},
                 {"replace_entities",
                  {{"type", "boolean"},
@@ -1547,9 +1559,37 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                  return CommandResult::failure("a kit named \"" + name +
                                                "\" exists; give replace: true to change it");
              }
-             if (args.contains("pieces") == args.contains("from_entities")) {
-                 return CommandResult::failure("give either pieces or from_entities");
+             if (int{args.contains("pieces")} + int{args.contains("from_entities")} + int{args.contains("from_file")} != 1) {
+                 return CommandResult::failure("give one of pieces, from_entities and from_file");
              }
+             if (args.contains("sway") && !args.contains("from_file")) {
+                 return CommandResult::failure("sway goes with from_file (a piece has its own)");
+             }
+             // A file whole: its pieces as if given, each imported now (so what is wrong with the
+             // file is said here, not by a kit that draws nothing).
+             Json file_pieces = Json::array();
+             if (args.contains("from_file")) {
+                 if (state.meshes == nullptr) return CommandResult::failure("meshes cannot be imported in this editor");
+                 const std::string file = args["from_file"].get<std::string>();
+                 std::string why;
+                 const std::vector<std::string> paths = MeshLibrary::whole_file_paths(file, why);
+                 if (paths.empty()) return CommandResult::failure(MeshLibrary::normalize(file) + ": " + why);
+                 if (paths.size() > world::k_max_kit_pieces) {
+                     return CommandResult::failure(MeshLibrary::normalize(file) + ": names " + std::to_string(paths.size()) +
+                                                   " materials, more than a kit's " + std::to_string(world::k_max_kit_pieces) +
+                                                   " pieces");
+                 }
+                 for (const std::string& path : paths) {
+                     const MeshLibrary::Loaded m = state.meshes->load(path);
+                     if (m.mesh == nullptr) return CommandResult::failure(path + ": " + m.error);
+                     const usize bar = path.find('|');
+                     Json made{{"name", bar == std::string::npos ? std::string("whole") : path.substr(bar + 1)}, {"mesh", path}};
+                     if (args.contains("sway")) made["sway"] = args["sway"];
+                     file_pieces.push_back(std::move(made));
+                 }
+             }
+             const bool given = args.contains("pieces") || args.contains("from_file");
+             const Json& pieces_given = args.contains("pieces") ? args["pieces"] : file_pieces;
              if (!args.contains("from_entities") &&
                  (args.contains("origin") || args.contains("replace_entities"))) {
                  return CommandResult::failure("origin and replace_entities go with from_entities");
@@ -1565,9 +1605,9 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
              kit.strength = args.value("strength", kit.strength);
              std::vector<EntityId> sources;
              DVec3 origin{};
-             if (args.contains("pieces")) {
+             if (given) {
                  usize index = 0;
-                 for (const Json& item : args["pieces"]) {
+                 for (const Json& item : pieces_given) {
                      Entity e;
                      e.name = "";
                      if (std::string error = apply_fields(item, e, state); !error.empty()) {
@@ -1658,6 +1698,7 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
              Json result = {{"name", name}, {"pieces", kit.pieces.size()},
                             {"placements", placements(state.scene, name)}};
              if (placed->id != 0) result["placed"] = placed->id;
+             if (args.contains("from_file")) result["made_of"] = file_pieces;
              return CommandResult::success(std::move(result));
          }});
 

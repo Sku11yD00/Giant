@@ -1027,6 +1027,33 @@ bool apply_chop(const ChopName& name, std::optional<AssemblySource>& assembly, g
     return true;
 }
 
+std::vector<std::string> MeshLibrary::whole_file_paths(std::string_view path, std::string& error) {
+    error.clear();
+    const std::string file = normalize(path.substr(0, path.find('|')));
+    if (path.find('|') != std::string_view::npos || tree_name(path) || path.starts_with(k_assembly_prefix) ||
+        !is_assembly_file(file)) {
+        return {normalize(path)};
+    }
+    std::ifstream in(from_utf8(file), std::ios::binary);
+    if (!in) {
+        error = "could not open the file";
+        return {};
+    }
+    std::stringstream text;
+    text << in.rdbuf();
+    const geometry::AssemblyFileResult read = geometry::parse_assembly_file(text.str());
+    if (!read.error.empty()) {
+        error = read.error;
+        return {};
+    }
+    std::vector<std::string> paths;
+    for (const std::string& material : geometry::assembly_materials(read.file)) {
+        paths.push_back(material.empty() ? file : file + "|" + material);
+    }
+    if (paths.empty()) paths.push_back(file);
+    return paths;
+}
+
 std::string MeshLibrary::normalize(std::string_view path) {
     if (tree_name(path) || path.starts_with(k_assembly_prefix)) return std::string(path);
     std::string slashes(path);
