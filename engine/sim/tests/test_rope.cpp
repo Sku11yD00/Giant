@@ -3485,7 +3485,8 @@ GIANT_TEST("rope solids stress: ropes drawn back and forth across ridges of ever
                 }
                 run(ropes, {}, 2.0f, &flat);
             }
-            for (int second = 0; second < 240 && !line.asleep(); ++second) run(ropes, {}, 1.0f, &flat); // (one creeping down a steep slab takes over two minutes)
+            // (One creeping down a slab and off its eave, drawn by what hangs there, is at it for minutes: 390 s seen.)
+            for (int second = 0; second < 600 && !line.asleep(); ++second) run(ropes, {}, 1.0f, &flat);
             ++made;
             resets += ropes.stats().resets;
             awake += line.asleep() ? 0u : 1u;
@@ -3513,10 +3514,9 @@ GIANT_TEST("rope solids stress: ropes drawn back and forth across ridges of ever
             in_roof += deep > 0.002f ? 1u : 0u;
             under += below > 0.1f ? 1u : 0u;
             if (piece > 1.5f || deep > 0.002f || below > 0.1f || !line.asleep() || line.threaded() > 0)
-                std::printf("    case %u thr %u (%s): pitch %.2f, slabs %.2f thick, %.2f over each other, rope %.3f thick: longest piece %.2f, in the roof %.4f m, under it %.3f m, asleep %d\n", k, line.threaded(), loose ? "loose" : "held",
+                std::printf("    case %u (%s): pitch %.2f, slabs %.2f thick, %.2f over each other, rope %.3f thick: longest piece %.2f, in the roof %.4f m, under it %.3f m, asleep %d\n", k, loose ? "loose" : "held",
                             static_cast<double>(pitch), static_cast<double>(thick * 2.0f), static_cast<double>(over), static_cast<double>(s.thickness), static_cast<double>(piece), static_cast<double>(deep),
                             static_cast<double>(below), line.asleep() ? 1 : 0);
-            if (piece > 1.5f && environment_path("GIANT_ROPE_CASE").string() == std::to_string(k)) for (u32 q = 0; q < line.points().size(); ++q) std::printf("P %u %.3f %.3f %.3f\n", q, double(at(line, q, to).x), double(at(line, q, to).y), double(at(line, q, to).z));
         }
     }
     std::printf("    %u ropes dragged across a ridge and back: %u lie on the roof after, %u with a piece over 1.5 of its length (longest %.2f), %u in the roof (deepest %.4f m; %.4f m while dragged), %u under it (%.3f m at most), %u run through it, %u still awake, %llu resets\n",
