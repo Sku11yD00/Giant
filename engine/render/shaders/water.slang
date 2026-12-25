@@ -2351,6 +2351,8 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // need only look past it. (The costliest part of the cone is its first metres, a voxel or
     // less a step; on a lake mirroring the sky that was most of the water pass.)
     float empty_to = 0.0;
+    // How much the mirrored view stands for this pixel's reflections (1: all its reach round it).
+    float mirror_here = 0.0;
     if (mirror_shows && have && e.planar_on == 2u) {
         const float off = dot(e.planar_plane.xyz, p) + e.planar_plane.w;
         const float3 q = p - e.planar_center;
@@ -2360,6 +2362,9 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         const bool in_reach = e.planar_far <= 0.0 || length(p - mirrored_eye) < e.planar_far;
         const float box = max(abs(dot(q, e.planar_across)), abs(dot(q, e.planar_up)));
         if (on_plane > 0.0 && in_reach && box <= 1.0) {
+            // (Fading out over the image's last tenth and the reach's, as the image itself does.)
+            mirror_here = e.planar_fade * on_plane * saturate((1.0 - box) * 10.0) *
+                          (e.planar_far > 0.0 ? saturate(10.0 * (1.0 - length(p - mirrored_eye) / e.planar_far)) : 1.0);
             // How far the still mirror's ray runs from here to what the view drew there (its depth at this
             // point, which every point along that ray lies over): a wave's lean moves the image by that
             // distance times its angle. At a fixed 20 m a bank a few metres off swung about in blobs as
@@ -2524,9 +2529,13 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // (The cone by what of the pixel is left for it: the mirror's share less the mirrored view's image and
     // what the screen's ray found. Where those two show nearly all, it was traced in full for a hundredth.)
     // (Ice mirrors by its own share: all of it there.)
-    const float cone_left = fresnel * edge * (1.0 - foam) * (1.0 - planar) * (1.0 - trust);
+    // (Not where the water has the mirrored view, unless asked for, RenderSettings::planar_water_cone:
+    // what that view leaves out shows the sky. Its coarse light lay on a choppy sea as murky patches,
+    // and was the costliest part of the pass.)
+    const float cone_for = (e.reflect_on & 16u) != 0u ? 1.0 : 1.0 - mirror_here;
+    const float cone_left = fresnel * edge * (1.0 - foam) * (1.0 - planar) * (1.0 - trust) * cone_for;
     const float cone_share = planar < 0.999 && trust < 0.99
-                                 ? min(traced_share, lerp(smoothstep(k_traced_from, 2.0 * k_traced_from, cone_left), 1.0, frozen))
+                                 ? min(traced_share, lerp(smoothstep(k_traced_from, 2.0 * k_traced_from, cone_left), cone_for, frozen))
                                  : 0.0;
     if (cone_share > 0.0 && traced_shows && have && (e.reflect_on & 1u) != 0u && e.gi_on != 0u) {
         VoxelWorld w;

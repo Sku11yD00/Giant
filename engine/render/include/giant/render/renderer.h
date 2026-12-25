@@ -1149,6 +1149,15 @@ struct RenderSettings {
     // voxel cone's blocks. Within it a mirror with a far limit leaves out what
     // its image shows under 3 pixels across.
     float planar_water_far = 500.0f;
+    // Whether water that has the mirrored view traces the voxels' reflection
+    // as well, for what that view leaves out (small things past its reach,
+    // what its image does not hold where waves turn the mirror direction
+    // far). Off by default: the cone's blocky light lay over a choppy sea
+    // near a wooded shore as murky green patches, and it was the costliest
+    // part of the water's shading (0.5 to 1.9 ms of a 1920 x 1080 screen of
+    // sea on an RTX 5090, PC water_cost6). Water without the view (rivers,
+    // water past planar_water_distance) traces it as before.
+    bool planar_water_cone = false;
     // How far from the mirrored eye water's image shows the GPU foliage
     // grown for the frame (grass, bushes; metres, 0 to 1000; 0: none): its
     // blades are many small triangles, and nothing hides them in the image.

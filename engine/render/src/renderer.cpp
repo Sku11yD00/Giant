@@ -7249,7 +7249,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         }
     }
     extras.reflect_on = (voxel_reflections ? 1u : 0u) | (screen_reflections ? 2u : 0u) | (glossy_reflections ? 4u : 0u) |
-                        (settings.smooth_reflections ? 8u : 0u);
+                        (settings.smooth_reflections ? 8u : 0u) | (settings.planar_water_cone ? 16u : 0u); // (16: water.slang's alone)
     extras.sky_params = sky ? sky_params.descriptor : data.frame.descriptor;
     extras.sky_params_offset = sky ? sky_params.offset : 0u;
     extras.sky_on = sky ? 1u : 0u;

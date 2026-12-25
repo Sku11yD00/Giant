@@ -1008,6 +1008,7 @@ Json render_settings_json(const EditorState& state) {
             {"planar_water_scale", state.render_settings.planar_water_scale},
             {"planar_water_distance", state.render_settings.planar_water_distance},
             {"planar_water_far", state.render_settings.planar_water_far},
+            {"planar_water_cone", state.render_settings.planar_water_cone},
             {"planar_water_foliage", state.render_settings.planar_water_foliage},
             {"shadows", state.render_settings.shadows},
             {"shadow_pages_per_frame", state.render_settings.shadow_pages_per_frame},
@@ -2653,7 +2654,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "the camera's height over it). planar_water_far: metres from the mirrored camera past which nothing is "
          "drawn into water's image but what is big, as for a mirror (default 500; 0: no limit; planar_reflection_far "
          "is a mirror's): further "
-         "things show by the screen's and the voxels' reflections as before. Water gets a view only while the "
+         "things show by the screen's reflections, and by the voxels' where planar_water_cone is on (default off: "
+         "water with the image leaves the voxels' reflection out, its costliest part, which lay on a choppy sea as "
+         "murky patches; water without the image, a river, always traces it). Water gets a view only while the "
          "frame draws some of it, and the image has no ground textures (terrain shows its flat colour). "
          "planar_water_foliage: metres from the mirrored camera within which water's image shows the GPU grass and "
          "bushes grown for the frame (default 60; 0: none; a mirror's image never does). "
@@ -2837,6 +2840,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"planar_reflection_far",
                  number(0, 100000, "Metres past which nothing is drawn into a mirror's image. Default 250; 0: no limit.")},
                 {"planar_water", {{"type", "boolean"}}},
+                {"planar_water_cone", {{"type", "boolean"}}},
                 {"planar_water_scale", number(0.25, 1, "Water's mirror image, of the frame's size. Default 0.5.")},
                 {"planar_water_distance", number(0, 10000, "Metres within which water gets its mirror image. Default 150.")},
                 {"planar_water_far", number(0, 100000, "Metres past which nothing but big things is drawn into water's image. Default 500; 0: no limit.")},
@@ -3021,6 +3025,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.planar_water_scale = args.value("planar_water_scale", r.planar_water_scale);
              r.planar_water_distance = args.value("planar_water_distance", r.planar_water_distance);
              r.planar_water_far = args.value("planar_water_far", r.planar_water_far);
+             r.planar_water_cone = args.value("planar_water_cone", r.planar_water_cone);
              r.planar_water_foliage = args.value("planar_water_foliage", r.planar_water_foliage);
              r.shadows = args.value("shadows", r.shadows);
              r.shadow_pages_per_frame = args.value("shadow_pages_per_frame", r.shadow_pages_per_frame);
