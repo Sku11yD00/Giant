@@ -71,6 +71,7 @@
 #include "swing_state.h"
 #include "nav_state.h"
 #include "ragdoll_state.h"
+#include "link_clips.h"
 #include "walker_state.h"
 #include "audio_state.h"
 #include "profiler.h"
@@ -140,6 +141,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <string_view>
 #include <system_error>
 
@@ -758,6 +760,8 @@ int run(const Options& options) {
     ropes.set_loose(&physics.bodies().piece_poses()); // (and no rope is kept out of what has come down)
     state.nav = &nav;
     editor::WalkerState walkers(physics, nav); // after both: its characters and searches go first
+    editor::LinkClips link_clips;
+    state.link_clips = &link_clips;
     state.walkers = &walkers;
     editor::GrowthState growth;
     state.growth = &growth;
@@ -946,6 +950,23 @@ int run(const Options& options) {
     if (!options.game.empty()) {
         menus.set_settings(kept);
         menus.keep_in(kept_in);
+    }
+    {
+        // What this PC has: the graphics level is picked for it (on Auto, once for each PC: a game's file keeps the pick).
+        render::Hardware hardware;
+        const rhi::AdapterInfo& adapter = device->adapter();
+        hardware.gpu = adapter.name;
+        hardware.gpu_vendor = adapter.vendor_id;
+        hardware.video_memory = adapter.dedicated_video_memory;
+        hardware.software = adapter.software;
+        hardware.mesh_shaders = adapter.mesh_shaders;
+        hardware.system_memory = state.machine_memory;
+        hardware.cpu_threads = std::thread::hardware_concurrency();
+        const platform::Window::ScreenMode screen = window->screen_mode();
+        hardware.screen_width = screen.width;
+        hardware.screen_height = screen.height;
+        hardware.refresh_hz = screen.refresh_hz;
+        menus.detect_graphics(hardware);
     }
     play.escape_stops = false; // Esc in play opens the pause menu (its Quit stops play)
     std::vector<rhi::UiDrawList> ui_lists; // the game's UI, then the panels
@@ -1262,6 +1283,9 @@ int run(const Options& options) {
         // view, a photo taken or a cutscene's exported frames (pictures others will look at).
         if ((state.game_mode || play.playing()) && !state.picture_only && !cutscene_export.taking_frames())
             editor::GameMenus::lay_colour_filter(input.settings, menus.settings());
+        // The player's graphics level (Auto: picked for this PC as the program started): a game's frames
+        // and its photos; in the editor's play only a level picked by hand; never an exported cutscene's.
+        menus.lay_graphics_now(input.settings, play.playing(), cutscene_export.taking_frames());
         input.display_peak_nits = state.display.peak_nits;
         // (The far field begins where the far scatter's tiles do, if nearer: they have no mesh to show before it.)
         input.settings.far_field_distance =
@@ -2128,7 +2152,12 @@ int run(const Options& options) {
         // Animation LOD by screen size: the export's image's while it takes frames.
         animation.set_view(editor::to_view(state.camera), export_frames ? cutscene_export.job().height : window->pixel_height());
         // (Those posed for skin relief alone only while it runs: it needs GPU culling.)
-        animation.skin_relief = state.render_settings.skin_relief && state.render_settings.gpu_culling;
+        // (The player's graphics level as the frame lays it: Low draws no skin relief, so poses none for it.)
+        {
+            render::RenderSettings laid = state.render_settings;
+            menus.lay_graphics_now(laid, play.playing(), cutscene_export.taking_frames());
+            animation.skin_relief = laid.skin_relief && laid.gpu_culling;
+        }
         // Matched characters walk as their walkers are steered (the rest stand).
         for (const auto& [id, walker] : walkers.walkers()) {
             if (walker.phase == editor::WalkerState::Phase::walking) {
@@ -2136,6 +2165,8 @@ int run(const Options& options) {
                 animation.set_goal(id, editor::AnimationState::goal_of(editor::WalkerState::clip_velocity(walker), walker.yaw));
             }
         }
+        // Those over a nav link leap, drop or climb (their files' clips of those names, or the link's own).
+        link_clips.update(state.scene, meshes, walkers, animation);
         // Those reaching: each hand's goal for the pose to come, then its palm where that pose has it.
         hands.update(hands_around, game_delta);
         animation.update(state.scene, meshes, scene_frame.take_for_animation(), game_delta);

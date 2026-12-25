@@ -9473,6 +9473,46 @@ character still stands in the world as it is moved, and animation sees only
 its speed over the ground. Cost: 2,000 links far from a way change nothing a
 search can measure; nothing is allocated per frame.
 
+Over a link a walker's character plays a clip of its own file
+(`LinkClips`, `link_clips.h`, after the walkers' step and before the
+animation's update): the one the link names (`NavLink::clip`), or with none
+named the clip called as the way it crosses, `jump`, `drop` or `climb` (a
+drop taken upwards is a climb), so a character that has clips of those
+names leaps and climbs with nothing set (a scene made before plays them
+too; a link that names a clip the file lacks plays none). A jump or a drop
+plays once at the speed that ends it with the crossing (`LinkClips::fit`;
+0.05 to 20 times its own, over the character's tempo: one grown plays its
+clips slower, and its leap still ends as it lands); a climb goes round a
+whole number of times over what is left of the crossing (a link's own clip
+on a ladder, the kind's own whenever the crossing is a climb). Only a
+character animated now and showing its own animation is played: one with
+nothing to play or past the animation's budget is moved as it stands (and
+takes the clip up as far in as the crossing is if it becomes animated part
+way over), one a command plays keeps that, and a pose held from outside (a
+ragdoll) shows instead. At most 8 clips begin a frame (each play poses its
+character at once: 200 begun in one frame took 10 ms), the rest of a crowd
+leaping together over the next frames. A file with no such clip is asked
+once a crossing. When the crossing ends, or the walker goes, its own
+animation shows again (`AnimationState::end_play`: as `restart_saved`, but
+morphs a command holds stay held and a face goes on speaking); a clip a
+command played over the crossing's meanwhile, or a saved animation set
+meanwhile, stays for the rest of the crossing and after. View state: not
+saved, and nothing a save depends on. `get_walker` tells the clip
+(`crossing.clip`). (Stress: 48 characters to and fro over a ladder, a
+plank and a gap for five simulated minutes, three seeds, while commands
+play other clips on them, saved animations are set, characters are hidden,
+deleted and stopped, links are removed and name other clips, and the
+simulation is turned off and on: about 465 clips over 770 crossings; every
+frame whoever plays a crossing's clip is over a link, what a command
+played is still playing, and afterwards nobody plays a crossing's clip.
+1.6 us a frame for the 48. Six changes that break a rule each, made to the
+code by hand, each failed a test. Limits: a clip's own movement of the
+hips is not taken out, so a leap animated forward travels twice; the clip
+is not matched to the arc's height; a command that plays the very clip the
+crossing plays cannot be told from it and ends with the crossing; not
+tried: a ledge climbed back up, people with activities at links, a save
+loaded in mid-air.)
+
 A long way (`SearchLimits::long_trip`, 128 m, or more between its ends) is
 searched in two layers. Every tile carries a coarse map of itself
 (`build_coarse`, made by `build_tile` on the worker, about 0.1 ms): its
@@ -12702,6 +12742,54 @@ and load, settings), which also route the real mouse and keys to screens.
   `set_player_input` asked for goes on. It is refused under a menu or a
   loading screen. A loading screen standing ends a jump's own burst (it
   gives the same shares).
+- **Graphics picked for the PC (render/graphics_quality.h).** A game
+  looks, as it starts, at the PC it runs on: the graphics card (its name,
+  maker, own memory and whether it has mesh shaders, from the device), the
+  system's memory, the CPU's threads and the desktop size of the screen
+  its window is on (`Window::screen_mode`; the desktop's, not the window's:
+  players go fullscreen). The card is rated against an RTX 3060's 100 by
+  its name (a table of NVIDIA RTX 20 to 50, GTX 10 and 16, Titans and the
+  pro cards, AMD RX 500 to 9000, Intel Arc and the built-in graphics of
+  both; a Ti, Super, XT or GRE the table has not is its plain card; a
+  laptop's card is four fifths of its desktop namesake for the small ones
+  down to a half for the biggest, whose chips are smaller; a card not in
+  the table by its memory, but never above a 3060: an old card can have
+  much of it; an AMD or Intel one that is no RX, Pro or Arc card is built-in
+  graphics, whatever the BIOS sets aside for it). The level picked is the
+  highest the card holds at 60 frames a second at the screen's size: Ultra
+  needs 150, High 95, Medium 55 at 1080p, times (pixels / 1080p's)^0.75.
+  Then held down by memory (on the card: Ultra 9.5 GiB, High 7, Medium
+  3.5; in the system, built-in graphics' share counted with it: under 11
+  GiB Medium, under 5.5 Low), threads (under 6 Medium, under 4 Low) and a
+  card without mesh shaders (Medium: it draws geometry the slower way). So
+  the most common Steam PC (an RTX 3060, 16 GB, 1080p) is High, the 3060
+  at 1440p Medium, an RTX 5090 at 4K Ultra, built-in graphics and the Steam
+  Deck Low. The pick is kept in the game's settings with the hardware it
+  was made for (`graphics.picked_for`, which begins with the picker's
+  version, `k_picker_version`): on Auto it is made once for each PC and
+  again when the card, the memory, the threads or the screen change, or
+  the engine's table or lines do. The settings' Graphics page steps a
+  level by hand (- and +, one level from the one in use: each change draws
+  the shadow pages again and remakes the mirrors' images, once; never
+  through the levels between) and Detect again (Auto); it says when a
+  level by hand is not what the PC is recommended. `get_graphics` (also
+  for any PC given, as a dry run), `set_graphics`.
+  The levels change what frames cost, not how the world is made to look
+  (`lay_graphics_quality`, laid over the world's own render settings each
+  frame): High is the world as authored (for the RTX 3060 at 1080p);
+  Medium and Low only lower budgets, reaches and steps (cloud steps,
+  mirror sizes and reach, GI and shadow updates a frame, plants' and
+  hair's detail and reach, swaying's reach, the far field's start, the LOD
+  error; Low also leaves out water's mirror and skin relief, and what
+  poses only for it), a value the world has lower staying and a limit of
+  0 (none) capped; Ultra only raises them, a 0 that is a choice (nothing
+  sways, no GI time cap, always the far mesh) staying. Light, colour,
+  exposure, tone, ambient occlusion and the light in the air are never
+  touched; no level draws smaller than the screen and scales up, or
+  blends frames; supersampling is never picked. The editor's play lays a
+  level only when one is picked by hand (Auto there: the world as
+  authored); exported cutscenes never. game_gate sets High, so its
+  numbers stay the world's as authored.
 - **A game as a folder (N7 part 3).** `package_game` writes the open
   world, as saved, as a game into a new folder (`editor/src/game_package.h`;
   never over anything: the folder must not be there, or be empty): the
@@ -12984,6 +13072,21 @@ dimmed with "Auto" beside it (a choice reads "Auto (High)") until it is
 changed; a changed one gets the reset dot, which puts it back to automatic.
 The hover tip says the automatic value either way. The command's field
 takes the value, or null for automatic.
+
+## The Outliner's kinds (editor redesign, piece 4)
+
+Each row of the Outliner starts with an icon for what the thing is, in a
+colour (`ui/entity_kinds.h`): a person, a light, an effect, a prefab's
+part, then by shape (a model, a kit, a decal, cloth, a rope; planes,
+spheres and cubes in grey); the first kind that fits is shown. Colours
+are hues fitted to the theme and accent so they stand off its panel,
+fields, cards and a picked row at 3:1 or more (tested), worked out once
+per theme. A hidden thing's icon and name are dimmed, and an eye at the
+row's right (shown while the row is hovered, or always while hidden;
+none on a person, whom `set_person` changes) hides or shows it
+(`set_entity` visible). The row's card names its kind and prefab. A kind
+is one table entry with a test of what it fits; a feature adds its own
+with `add_entity_kind`, tried before the plain shapes.
 
 ## Asset thumbnails (editor UI plan, piece 4)
 
