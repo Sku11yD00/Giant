@@ -686,7 +686,7 @@ GIANT_TEST("rope solids: a rope made running through a box stays threaded throug
     s.hold_end = false;
     s.slack = 1.5f;
     world::Transform high;
-    high.position = {0.0, 4.0, 0.0};
+    high.position = {0.0, 2.9, 0.0}; // (made close over it: from half a metre up it would land on it)
     ropes.set(1, s, high); // hangs 6 m down, straight through the table under it
     RopeSolid table;
     table.center = {0.0, 2.0, 0.0};
@@ -1898,7 +1898,7 @@ GIANT_TEST("rope solids: a line made through one piece of a house is kept out of
     s.hold_end = false;
     s.slack = 1.5f;
     world::Transform high;
-    high.position = {0.0, 4.0, 0.0};
+    high.position = {0.0, 2.9, 0.0}; // (made close over it: from half a metre up it would land on it)
     ropes.set(1, s, high);
     world::RopeSettings across;
     across.end = {0.0f, 0.0f, 3.0f};
@@ -2866,12 +2866,12 @@ GIANT_TEST("rope solids: a line lying over a pitched roof, nudged or dragged, st
         r.hold_end = false;
         r.slack = 1.0f;
         world::Transform top;
-        top.position = {0.0, 4.0, 0.0};
+        top.position = {0.0, 2.9, 0.0}; // (made close over it: from half a metre up it would land on it)
         through.set(2, r, top);
         run(through, {}, 10.0f, &flat);
         GIANT_CHECK(through.find(2)->threaded() == 1 && deepest(through, 2, box) > 0.3f);
         for (int k = 0; k < 20; ++k) {
-            top.position = DVec3{static_cast<double>(rnd(-0.1f, 0.1f)), 4.0 + static_cast<double>(rnd(-0.1f, 0.1f)), static_cast<double>(rnd(-0.1f, 0.1f))};
+            top.position = DVec3{static_cast<double>(rnd(-0.1f, 0.1f)), 2.8 + static_cast<double>(rnd(-0.1f, 0.1f)), static_cast<double>(rnd(-0.1f, 0.1f))};
             through.set(2, r, top);
             run(through, {}, 1.0f, &flat);
             GIANT_CHECK(through.find(2)->threaded() == 1 && deepest(through, 2, box) > 0.3f);
@@ -3040,12 +3040,12 @@ GIANT_TEST("rope solids: moved lines, the rest: moves of metres, a deck that mov
         table.half = {1.0f, 0.2f, 1.0f};
         GIANT_CHECK(ropes.set_solid(20, box));
         world::RopeSettings r;
-        r.end = {0.0f, -3.5f, 0.0f};
+        r.end = {0.0f, -3.0f, 0.0f};
         r.hold_end = false;
         r.slack = 1.0f;
         r.thickness = 0.05f;
         world::Transform top;
-        top.position = {0.0, 4.0, 0.0};
+        top.position = {0.0, 3.6, 0.0}; // (made close over it: from half a metre up it would land on it)
         ropes.set(1, r, top);
         run(ropes, {}, 10.0f, &flat);
         const Ropes::Line& line = *ropes.find(1);
@@ -3057,7 +3057,7 @@ GIANT_TEST("rope solids: moved lines, the rest: moves of metres, a deck that mov
         float deep = 0.0f;
         u32 kept_through = 0;
         for (int k = 0; k < 60; ++k) {
-            top.position = DVec3{static_cast<double>(rnd(-0.1f, 0.1f)), 4.0 + static_cast<double>(rnd(-0.15f, 0.1f)), static_cast<double>(rnd(-0.1f, 0.1f))};
+            top.position = DVec3{static_cast<double>(rnd(-0.1f, 0.1f)), 3.6 + static_cast<double>(rnd(-0.15f, 0.1f)), static_cast<double>(rnd(-0.1f, 0.1f))};
             ropes.set(1, r, top);
             for (int f = 0; f < 60; ++f) {
                 ropes.step(1.0 / 60.0, {}, {}, &flat);
@@ -3168,4 +3168,249 @@ GIANT_TEST("rope solids: moved lines, the rest: moves of metres, a deck that mov
                     static_cast<double>(deepest(ropes, 1, table)));
         GIANT_CHECK(lowest < -0.7f && deepest(ropes, 1, table) < 0.002f);
     }
+}
+
+// A rope with a free end made in the air over something (dropped onto a roof) lands on it: it used to hang
+// straight down through whatever was under it, for good. Hundreds of them over pitched roofs, tables and
+// balls, from half a metre to three metres up, short and long, thin and thick, and under a ceiling that
+// leaves no room to fold it back up (it is gathered at one point there). One made close over a box (a lamp's
+// chain out of a ceiling) still runs through it. GIANT_ROPE_SEED: another set.
+GIANT_TEST("rope solids stress: loose ropes made hanging in the air over roofs, tables and balls land on them; one made close over a box hangs through it") {
+    std::vector<u32> seeds = {4242u, 7u, 19u};
+    if (const std::string asked = environment_path("GIANT_ROPE_SEED").string(); !asked.empty()) seeds.assign(1, static_cast<u32>(std::atoll(asked.c_str())));
+#ifdef NDEBUG
+    const u32 each = 80;
+#else
+    const u32 each = 6;
+#endif
+    const Ropes::Ground flat = [](double, double) { return std::optional<double>(0.0); };
+    u32 made = 0, through = 0, in_something = 0, under = 0, awake = 0, on_it = 0, on_ground = 0, nowhere = 0, stretched = 0, coiled = 0, ceilings = 0, folded = 0, over_ceiling = 0, close_through = 0, close_made = 0;
+    float worst_deep = 0.0f, worst_under = 0.0f, worst_piece = 0.0f;
+    u64 resets = 0;
+    for (const u32 from : seeds) {
+        u32 seed = from;
+        const auto rnd = [&](float lo, float hi) {
+            seed = seed * 1664525u + 1013904223u;
+            return lo + (hi - lo) * (static_cast<float>(seed >> 8) / 16777216.0f);
+        };
+        for (u32 k = 0; k < each; ++k) {
+            const u32 kind = k % 5; // 0, 1: a pitched roof; 2: a table; 3: a ball; 4: a roof with a ceiling close over the rope's hold
+            Ropes ropes;
+            std::vector<RopeSolid> solids;
+            float top = 0.0f; // what is under the hold, there
+            world::Transform hold;
+            if (kind == 0 || kind == 1 || kind == 4) {
+                RopeSolid shed;
+                shed.center = {0.0, 1.25, 0.0};
+                shed.half = {5.0f, 1.25f, 1.5f};
+                RopeSolid near_slab;
+                near_slab.center = {0.0, 3.0, 0.8};
+                near_slab.half = {5.2f, rnd(0.04f, 0.12f), 1.0f};
+                near_slab.rotation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, 0.5236f);
+                RopeSolid far_slab = near_slab;
+                far_slab.center.z = -0.8;
+                far_slab.rotation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -0.5236f);
+                solids = {shed, near_slab, far_slab};
+                const float z = rnd(-1.3f, 1.3f);
+                top = 3.0f + (0.8f - std::fabs(z)) * 0.57735f + near_slab.half.y / 0.866f;
+                hold.position = {static_cast<double>(rnd(-3.0f, 3.0f)), 0.0, static_cast<double>(z)};
+            } else if (kind == 2) {
+                RopeSolid table;
+                table.center = {0.0, 1.0, 0.0};
+                table.half = {rnd(0.5f, 1.5f), rnd(0.03f, 0.5f), rnd(0.5f, 1.5f)};
+                solids = {table};
+                top = 1.0f + table.half.y;
+                hold.position = {static_cast<double>(rnd(-0.3f, 0.3f)), 0.0, static_cast<double>(rnd(-0.3f, 0.3f))};
+            } else {
+                RopeSolid ball;
+                ball.round = true;
+                const float r = rnd(0.5f, 1.5f);
+                ball.half = {r, r, r};
+                ball.center = {0.0, static_cast<double>(r), 0.0};
+                solids = {ball};
+                top = 2.0f * r;
+                hold.position = {static_cast<double>(rnd(-0.5f, 0.5f) * r), 0.0, static_cast<double>(rnd(-0.5f, 0.5f) * r)};
+            }
+            const float up = rnd(0.7f, 3.0f);
+            hold.position.y = static_cast<double>(top + up);
+            if (kind == 4) {
+                RopeSolid ceiling;
+                ceiling.center = {hold.position.x, hold.position.y + 0.3, hold.position.z};
+                ceiling.half = {0.6f, 0.05f, 0.6f};
+                solids.push_back(ceiling);
+            }
+            for (u32 q = 0; q < solids.size(); ++q) GIANT_CHECK(ropes.set_solid(10 + q, solids[q]));
+            world::RopeSettings r;
+            // (Under the ceiling: more of it past the roof than there is room for over it, so that it cannot be folded up.)
+            r.end = {0.0f, -(up + (kind == 4 ? up + 0.5f : 0.5f) + rnd(0.0f, kind == 4 ? 3.0f : 4.5f)), 0.0f};
+            r.hold_end = false;
+            r.slack = 1.0f;
+            r.thickness = k % 7 == 6 ? rnd(0.1f, 0.3f) : rnd(0.02f, 0.1f);
+            ropes.set(1, r, hold);
+            ++made;
+            const Ropes::Line& line = *ropes.find(1);
+            float deep = 0.0f, below = 0.0f;
+            for (int f = 0; f < 60 * 240; ++f) {
+                if (f > 60 * 60 && line.asleep()) break; // (most rest within the minute; long thick ones take up to four)
+                ropes.step(1.0 / 60.0, {}, {}, &flat);
+                if (f == 0) {
+                    // As it was laid: folded back up over what is under it (its end well over that), or, under
+                    // the ceiling, coiled a piece wide (no point of it over its hold, some of it a way aside).
+                    float aside = 0.0f, high = -1.0e9f, low = 1.0e9f;
+                    for (const Vec3& p : line.points()) {
+                        aside = std::max(aside, std::sqrt(p.x * p.x + p.z * p.z));
+                        high = std::max(high, p.y);
+                        low = std::min(low, p.y);
+                    }
+                    if (kind == 4) {
+                        ++ceilings;
+                        coiled += aside > 0.5f * line.spacing() && high < 0.02f ? 1u : 0u;
+                        over_ceiling += high > 0.3f ? 1u : 0u; // (folded up after all, its tail lifted onto the ground short enough: under it still)
+                    } else {
+                        folded += line.points().back().y > low + 0.2f && aside < 0.5f ? 1u : 0u; // (aside: its doubled pieces part a little at the fold)
+                    }
+                }
+                if (kind == 4) {
+                    for (const Vec3& p : line.points()) over_ceiling += p.y > 0.3f ? 1u : 0u;
+                }
+                // (And no piece's middle in anything by more than a piece across a ridge or an edge cuts its corner:
+                // points are what is kept out, and the middle of one 15 cm long over a 60 degree ridge is 4 to 5 cm in.)
+                for (u32 q = 0; q + 1 < line.points().size(); ++q) {
+                    const Vec3 mid = (at(line, q, hold) + at(line, q + 1, hold)) * 0.5f;
+                    for (const RopeSolid& solid : solids) deep = std::max(deep, inside(solid, mid) - 0.06f);
+                }
+                if (kind == 2) below = std::max(below, under_top(line, hold, solids[0], {solids[0].half.x - 0.05f, 0.0f, solids[0].half.z - 0.05f}));
+                for (const RopeSolid& solid : solids) deep = std::max(deep, deepest(ropes, 1, solid));
+                if (kind != 2 && kind != 3) below = std::max({below, under_top(line, hold, solids[1], {4.95f, 0.0f, 1.45f}), under_top(line, hold, solids[2], {4.95f, 0.0f, 1.45f})});
+            }
+            through += line.threaded();
+            in_something += deep > 0.002f ? 1u : 0u;
+            under += below > 0.1f ? 1u : 0u;
+            const float piece = longest_piece(line);
+            if (deep > 0.0015f || below > 0.1f || line.threaded() > 0 || !line.asleep() || piece > 1.5f)
+                std::printf("    seed %u case %u (kind %u, %.2f m up, %.2f m long, %.3f thick): in a solid %.4f m, under the roof %.3f m, through %u, asleep %d, longest piece %.2f, touching %u\n", from, k, kind, static_cast<double>(up),
+                            static_cast<double>(-r.end.y), static_cast<double>(r.thickness), static_cast<double>(deep), static_cast<double>(below), line.threaded(), line.asleep() ? 1 : 0, static_cast<double>(piece), line.touching());
+            worst_deep = std::max(worst_deep, deep);
+            worst_under = std::max(worst_under, below);
+            awake += line.asleep() ? 0u : 1u;
+            worst_piece = std::max(worst_piece, piece);
+            stretched += piece > 1.5f ? 1u : 0u;
+            (line.touching() > 0 ? on_it : line.grounded() > 0 ? on_ground : nowhere) += 1;
+            resets += ropes.stats().resets;
+        }
+        // Made close over a box, less than half a metre up: through it, as before.
+        for (u32 k = 0; k < 8; ++k) {
+            Ropes ropes;
+            RopeSolid box;
+            box.center = {0.0, 2.0, 0.0};
+            box.half = {0.5f, rnd(0.1f, 0.5f), 0.5f};
+            GIANT_CHECK(ropes.set_solid(10, box));
+            world::RopeSettings r;
+            r.end = {0.0f, -3.0f, 0.0f};
+            r.hold_end = false;
+            r.slack = 1.0f;
+            world::Transform hold;
+            hold.position = {0.0, 2.0 + static_cast<double>(box.half.y) + static_cast<double>(rnd(0.02f, 0.4f)), 0.0};
+            ropes.set(1, r, hold);
+            for (int f = 0; f < 60 * 120 && !ropes.find(1)->asleep(); ++f) ropes.step(1.0 / 60.0, {}, {}, &flat); // (its tail lies on the ground: twenty seconds and more to lie still)
+            ++close_made;
+            close_through += ropes.find(1)->threaded() == 1 && deepest(ropes, 1, box) > 0.02f && ropes.find(1)->asleep() && longest_piece(*ropes.find(1)) < 1.5f ? 1u : 0u;
+        }
+    }
+    // Where the one becomes the other, 0.40 to 0.75 m over a table, thin and thick: it runs through it or it
+    // lands on it, and is in order either way (through and hanging, or on it and in nothing); under 0.42 m all
+    // run through, from 0.60 m all land.
+    u32 sweep_through = 0, sweep_landed = 0, sweep_wrong = 0;
+    for (u32 k = 0; k < 30; ++k) {
+        Ropes ropes;
+        RopeSolid table;
+        table.center = {0.0, 1.0, 0.0};
+        table.half = {1.0f, 0.2f, 1.0f};
+        GIANT_CHECK(ropes.set_solid(10, table));
+        world::RopeSettings r;
+        r.end = {0.0f, -2.5f, 0.0f};
+        r.hold_end = false;
+        r.slack = 1.0f;
+        r.thickness = k % 2 == 0 ? 0.03f : 0.1f;
+        const float up = 0.40f + 0.025f * static_cast<float>(k / 2);
+        world::Transform hold;
+        hold.position = {0.0, 1.2 + static_cast<double>(up), 0.0};
+        ropes.set(1, r, hold);
+        float deep = 0.0f;
+        for (int f = 0; f < 60 * 40; ++f) {
+            ropes.step(1.0 / 60.0, {}, {}, &flat);
+            deep = std::max(deep, deepest(ropes, 1, table));
+        }
+        const Ropes::Line& line = *ropes.find(1);
+        const bool runs = line.threaded() == 1 && deep > 0.05f, lands = line.threaded() == 0 && deep < 0.002f && line.touching() > 0;
+        sweep_through += runs ? 1u : 0u;
+        sweep_landed += lands ? 1u : 0u;
+        sweep_wrong += (runs == lands) || !line.asleep() || longest_piece(line) > 1.5f || (up < 0.42f && !runs) || (up >= 0.60f && !lands) ? 1u : 0u;
+    }
+    std::printf("    0.40 to 0.75 m over a table: %u run through it, %u land on it, %u neither or not at rest\n", sweep_through, sweep_landed, sweep_wrong);
+    GIANT_CHECK(sweep_wrong == 0 && sweep_through >= 4 && sweep_landed >= 4);
+    // What one runs through taken away and put back, and one that lies on a table renumbered: judged anew
+    // where it lies, it is not folded up (that is for one being made): through it again, or on it still.
+    {
+        Ropes ropes;
+        RopeSolid box;
+        box.center = {0.0, 2.0, 0.0};
+        box.half = {0.5f, 0.3f, 0.5f};
+        GIANT_CHECK(ropes.set_solid(10, box));
+        world::RopeSettings r;
+        r.end = {0.0f, -2.0f, 0.0f};
+        r.hold_end = false;
+        r.slack = 1.0f;
+        world::Transform hold;
+        hold.position = {0.0, 2.6, 0.0};
+        ropes.set(1, r, hold);
+        run(ropes, {}, 20.0f, &flat);
+        GIANT_CHECK(ropes.find(1)->threaded() == 1 && ropes.find(1)->asleep());
+        hold.position.x = 3.0; // (moved far and back: judged as made there and here)
+        ropes.set(1, r, hold);
+        run(ropes, {}, 2.0f, &flat);
+        hold.position.x = 0.0;
+        ropes.set(1, r, hold);
+        float high = -1.0e9f;
+        for (int f = 0; f < 60 * 30; ++f) {
+            ropes.step(1.0 / 60.0, {}, {}, &flat);
+            for (const Vec3& p : ropes.find(1)->points()) high = std::max(high, p.y);
+        }
+        std::printf("    one through a box moved 3 m off and back: through %u, asleep %d, longest piece %.2f, a point %.3f m over its hold at most\n", ropes.find(1)->threaded(), ropes.find(1)->asleep() ? 1 : 0,
+                    static_cast<double>(longest_piece(*ropes.find(1))), static_cast<double>(high));
+        GIANT_CHECK(ropes.find(1)->asleep() && longest_piece(*ropes.find(1)) < 1.5f && high < 0.05f && ropes.stats().resets == 0);
+        Ropes on;
+        RopeSolid table;
+        table.center = {0.0, 1.0, 0.0};
+        table.half = {1.0f, 0.2f, 1.0f};
+        std::vector<Ropes::SolidPart> house = {{4, table}};
+        GIANT_CHECK(on.set_solids(7, house) == 0);
+        hold.position = {0.0, 2.7, 0.0};
+        r.end = {0.0f, -3.0f, 0.0f};
+        on.set(1, r, hold);
+        run(on, {}, 30.0f, &flat);
+        GIANT_CHECK(on.find(1)->threaded() == 0 && on.find(1)->asleep() && on.find(1)->touching() > 0);
+        on.forget_threaded(7);
+        high = -1.0e9f;
+        float deep = 0.0f;
+        for (int f = 0; f < 60 * 20; ++f) {
+            on.step(1.0 / 60.0, {}, {}, &flat);
+            for (const Vec3& p : on.find(1)->points()) high = std::max(high, p.y);
+            deep = std::max(deep, deepest(on, 1, table));
+        }
+        std::printf("    one lying on a table whose pieces are renumbered: through %u, in it %.4f m, a point %.3f m over its hold at most, asleep %d\n", on.find(1)->threaded(), static_cast<double>(deep),
+                    static_cast<double>(high), on.find(1)->asleep() ? 1 : 0);
+        GIANT_CHECK(on.find(1)->threaded() == 0 && deep < 0.002f && high < 0.05f && on.find(1)->asleep());
+    }
+    std::printf("    %u loose ropes made in the air over something: %u run through it, %u in a solid at some step (deepest %.4f m), %u under a roof (%.3f m at most); at rest %u lie on it, %u on the ground, %u on neither; %u still awake after 240 s, %u with a piece over 1.5 of its length (longest %.2f), %llu resets; folded up %u of %u, coiled under a ceiling %u of %u (%u looks with a point over the ceiling)\n",
+                made, through, in_something, static_cast<double>(worst_deep), under, static_cast<double>(worst_under), on_it, on_ground, nowhere, awake, stretched, static_cast<double>(worst_piece),
+                static_cast<unsigned long long>(resets), folded, made - ceilings, coiled, ceilings, over_ceiling);
+    std::printf("    made close over a box: %u of %u run through it\n", close_through, close_made);
+    GIANT_CHECK(through == 0 && in_something == 0 && under == 0 && resets == 0);
+    // (KNOWN, and not this rule's: a long rope drawn down over the ridge where the two slabs' ends stand over
+    // each other can catch there and rest with a piece several times its length, about one in forty of those
+    // on a pitched roof. The bar on that is what is measured, to be tightened when lines slide over a ridge.)
+    GIANT_CHECK(awake == 0 && stretched <= made / 40 + 1 && worst_piece < 6.0f && nowhere <= made / 40 + 1);
+    GIANT_CHECK(folded == made - ceilings && coiled * 2 >= ceilings && over_ceiling == 0);
+    GIANT_CHECK(close_through == close_made);
 }
