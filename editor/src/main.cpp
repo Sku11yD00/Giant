@@ -882,6 +882,7 @@ int run(const Options& options) {
     state.ragdolls = &ragdolls;
     // The cells something live is in now (live_cells.h; kept to reuse its storage).
     std::unordered_set<world::CellCoord, world::CellCoordHash> live_cells_now;
+    std::vector<editor::LivePlace> live_places;
     people.ragdolls = &ragdolls;
     editor::connect_ragdolls(state);
     editor::connect_growth(state);
@@ -2331,12 +2332,13 @@ int run(const Options& options) {
         mark(editor::FramePhase::effects);
         nav.update(state.scene); // tiles taken and started, searches moved on (bounded)
         mark(editor::FramePhase::nav);
+        float outside_shut = 0.0f; // how far the listener is shut in from what sounds outside
         {
             // How sheltered the listener is (editor::WeatherShelter: cover overhead, how near it
             // is, how open the sides are), by the physics' rays against what stands still; the
             // weather heard by it, and the thunder of each new strike.
             const sim::PhysicsWorld& pw = physics.world();
-            if (weather.shown()) {
+            if (weather.shown() || fire.heard().gain > 0.0f) {
                 sim::PhysicsWorld::RayFilter still;
                 still.fixed_only = true;
                 const editor::WeatherShelter::Found found = weather_shelter.update(
@@ -2346,21 +2348,26 @@ int run(const Options& options) {
                         return hit->distance;
                     },
                     state.camera.position, static_cast<double>(delta));
-                weather_cover = found.cover;
-                audio.set_weather(&*weather.shown(), weather.ground(), weather.wind().velocity, found.cover,
-                                  found.roof_near, found.open);
-                // (Asked for each frame, with no storms too: those on their way still arrive.)
-                std::array<world::StormCell, world::k_storm_cells> cells{};
-                const std::size_t n = weather.shown()->storms > 0.0f
-                                          ? world::storm_cells(*weather.shown(), state.camera.position.x,
-                                                               state.camera.position.z, weather.storm_offset(),
-                                                               weather.time(), cells)
-                                          : 0;
-                audio.thunder(std::span<const world::StormCell>(cells.data(), n), static_cast<double>(delta),
-                              found.cover, found.open);
+                outside_shut = found.cover * (1.0f - found.open);
+                weather_cover = weather.shown() ? found.cover : 0.0f;
+                if (weather.shown()) {
+                    audio.set_weather(&*weather.shown(), weather.ground(), weather.wind().velocity, found.cover,
+                                      found.roof_near, found.open);
+                    // (Asked for each frame, with no storms too: those on their way still arrive.)
+                    std::array<world::StormCell, world::k_storm_cells> cells{};
+                    const std::size_t n = weather.shown()->storms > 0.0f
+                                              ? world::storm_cells(*weather.shown(), state.camera.position.x,
+                                                                   state.camera.position.z, weather.storm_offset(),
+                                                                   weather.time(), cells)
+                                              : 0;
+                    audio.thunder(std::span<const world::StormCell>(cells.data(), n), static_cast<double>(delta),
+                                  found.cover, found.open);
+                }
             } else {
                 weather_shelter.reset();
                 weather_cover = 0.0f;
+            }
+            if (!weather.shown()) {
                 audio.set_weather(nullptr, weather.ground());
                 audio.thunder({}, static_cast<double>(delta)); // (those already on their way still arrive)
             }
@@ -2379,7 +2386,7 @@ int run(const Options& options) {
                 editor::hear_rush(heard, state.camera.position, water_wake.rush().at, water_wake.rush().loud);
             }
             audio.set_water(heard);
-            audio.set_fire(fire.heard().gain, fire.heard().direction, fire.heard().spread);
+            audio.set_fire(fire.heard().gain * (1.0f - 0.9f * outside_shut * fire.heard().outside), fire.heard().direction, fire.heard().spread);
         }
         // The scene's sound emitters (heard through walls) and the reverb zone the camera is in.
         if (!play.playing()) audio.clear_emitter_overrides(); // (a game's play_sound_emitter lasts its play)
@@ -2514,7 +2521,14 @@ int run(const Options& options) {
             // (What play moved stays, wherever the camera goes: the outside goes on while you are deep in a dungeon.)
             if (world_streaming.unloads_next()) {
                 const editor::LiveSource live[] = {{&physics.poses(), false}, {&walkers.poses(), true}, {&ragdolls.poses(), true}};
-                editor::live_cells(state.scene, live, &physics.piece_poses(), live_cells_now);
+                editor::live_cells(state.scene, live, &physics.piece_poses(), live_cells_now,
+                                   [&physics](world::EntityId id) { return physics.as_kept(id); });
+                live_places.clear();
+                for (const editor::Explosives::Charge& c : explosives.charges()) live_places.push_back({c.on, c.at});
+                for (const editor::FireState::Spot& s : fire.spots()) {
+                    if (s.lit) live_places.push_back({s.entity, s.at});
+                }
+                editor::hold_places(state.scene, live_places, live_cells_now);
                 world_streaming.set_held(live_cells_now);
             }
             // (What has grown is seen from as far as its size now takes it.)

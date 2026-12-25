@@ -85,6 +85,7 @@ public:
     // How loud and which way (AudioState::set_fire).
     struct Heard {
         float gain = 0.0f;
+        float outside = 0.0f; // so much of it from too far to be in the room with the listener
         Vec3 direction{0.0f, 0.0f, 1.0f};
         float spread = 1.0f;
     };

@@ -561,16 +561,18 @@ void FireState::show(EditorState& state, double seconds) {
     std::vector<Place> near = places(m_spots, k_light_place);
     // Heard: all of it, from where most of it is.
     Vec3 toward{};
-    float loud = 0.0f;
+    float loud = 0.0f, outside = 0.0f;
     for (const Place& p : near) {
         const Vec3 way = narrow(p.at - eye);
         const float far_off = std::max(length(way), 1.0f);
         const float one = 0.35f * std::sqrt(p.area) / far_off;
         loud += one;
+        if (far_off > 12.0f) outside += one;
         toward = toward + way * (one / far_off);
     }
     m_heard.gain = std::min(loud, 1.0f);
     if (loud > 0.0f) {
+        m_heard.outside = outside / loud;
         const float one_way = std::min(length(toward) / loud, 1.0f);
         m_heard.spread = 1.0f - one_way;
         if (one_way > 1.0e-3f) m_heard.direction = normalize_or_zero(toward);

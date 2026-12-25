@@ -545,7 +545,7 @@ GIANT_TEST("breakage: kept damage stands a placement with its pieces down where 
     scene.set_damage(world::cell_of(damage[0].position), cell);
     GIANT_CHECK(scene.kept_kit(t) != nullptr);
     run(physics, follow, scene, 1);
-    // Made again from the record: the two pieces down where kept, with no bodies.
+    // Made again from the record: the two pieces down where kept, with no bodies of their own.
     ScenePhysicsStats s = follow.stats();
     GIANT_CHECK(s.broken_kits == 1 && s.loose_pieces == 0 && s.kept_pieces == 2 && s.rubble == 0);
     const PiecePose* m = loose(follow, t, 1);
@@ -556,10 +556,14 @@ GIANT_TEST("breakage: kept damage stands a placement with its pieces down where 
     GIANT_CHECK(s.broken_kits == 1 && s.kept_pieces == 2 && loose(follow, t, 2) != nullptr);
     const auto hit = physics.raycast({0.0, 10.0, 0.0}, {0.0f, -1.0f, 0.0f}, 20.0);
     GIANT_CHECK(hit && follow.entity_of(hit->body) == t && std::fabs(hit->point.y - 1.0) < 0.01);
+    GIANT_CHECK(follow.as_kept(t)); // (streamed out and in again, it is the same)
     // Struck again, the bottom comes loose too, as with any break.
     GIANT_CHECK(follow.impact({0.6, 0.5, 0.0}, 0.3f, 6000.0f) == 1);
     s = follow.stats();
-    GIANT_CHECK(s.loose_pieces == 1 && s.kept_pieces == 2);
+    // (What lay out of the blow's reach lies on.)
+    GIANT_CHECK(s.loose_pieces == 1 && s.kept_pieces == 2 && !follow.as_kept(t));
+    follow.reset_poses();
+    GIANT_CHECK(follow.stats().loose_pieces == 0 && follow.stats().kept_pieces == 2 && loose(follow, t, 1)->at.position == middle);
     // A fresh ScenePhysics (the scene opened again) applies it at once.
     {
         PhysicsWorld other(jobs);
@@ -3095,6 +3099,308 @@ GIANT_TEST("bending: what a save has hanging comes down once what it hung from g
     GIANT_CHECK(loose(follow, s.id, 1)->at.position.y > 1.0 && follow.stats().kept_pieces == 2);
 }
 
+GIANT_TEST("breakage: what a save has lying is stood on, holds what falls on it, and is struck, shot and blown about as it was") {
+    // A row of slabs: all down but the one at the end, lying flat where the save has them.
+    world::Kit k;
+    k.name = "row";
+    k.breakable = true;
+    for (int i = 0; i < 4; ++i) k.pieces.push_back(cube({3.0 * i, 1.0, 0.0}, {1.6f, 2.0f, 0.4f}));
+    const auto flat = [](int i) {
+        world::KeptPiece p;
+        p.piece = static_cast<u32>(i);
+        p.position = {3.0 * i, 0.201, 4.0};
+        p.rotation = normalize(Quat{0.70710678f, 0.0f, 0.0f, 0.70710678f});
+        p.scale = {1.6f, 2.0f, 0.4f};
+        return p;
+    };
+    const auto wrecked = [&](Site& s) {
+        world::KeptKit damage;
+        damage.entity = s.id;
+        damage.kit = "row";
+        for (int i = 0; i < 3; ++i) damage.pieces.push_back(flat(i));
+        world::CellDamage cell;
+        cell.kits.push_back(damage);
+        s.scene.set_damage(world::cell_of(DVec3{0.0, 0.0, 0.0}), cell);
+        run(s.physics, s.follow, s.scene, 5);
+        GIANT_CHECK(s.follow.stats().kept_pieces == 3 && s.follow.stats().loose_pieces == 0);
+    };
+    const auto top = [](Site& s, double x) {
+        const auto hit = s.physics.raycast({x, 5.0, 4.0}, {0.0f, -1.0f, 0.0f}, 10.0);
+        return hit ? hit->point.y : -1.0;
+    };
+    const world::Kit made = made_of(std::move(k), world::Surface::concrete);
+    {
+        Site s(made, all_loose());
+        wrecked(s);
+        // One body for all of them, and which is which is told.
+        for (int i = 0; i < 3; ++i) GIANT_CHECK(std::fabs(top(s, 3.0 * i) - 0.4) < 0.02);
+        const auto hit = s.physics.raycast({3.0, 5.0, 4.0}, {0.0f, -1.0f, 0.0f}, 10.0);
+        const ScenePhysics::Owner on = s.follow.owner_of(hit->body, hit->part);
+        GIANT_CHECK(on.entity == s.id && on.piece == std::optional<u32>(1));
+        // Something light laid on it leaves it; something heavy dropped on it finds it loose.
+        BodyDesc box;
+        box.motion = Motion::dynamic;
+        box.position = {0.0, 0.56, 4.0};
+        box.mass = 5.0f;
+        box.parts.push_back({BoxShape{{0.15f, 0.15f, 0.15f}}, {}, {}, {}});
+        const BodyId light = s.physics.add(box);
+        run(s.physics, s.follow, s.scene, 60);
+        GIANT_CHECK(s.follow.stats().kept_pieces == 3 && std::fabs(s.physics.state(light)->position.y - 0.55) < 0.03);
+        box.position = {3.0, 4.0, 4.0};
+        box.mass = 3000.0f;
+        const BodyId heavy = s.physics.add(box);
+        run(s.physics, s.follow, s.scene, 240);
+        GIANT_CHECK(s.follow.stats().kept_pieces == 2 && s.follow.stats().loose_pieces == 1); // (that one alone)
+        GIANT_CHECK(s.physics.state(heavy)->position.y > 0.4 && std::fabs(top(s, 6.0) - 0.4) < 0.05);
+    }
+    {
+        // Blown away; put back as the save has it once stopped, and solid there again.
+        Site s(made, all_loose());
+        wrecked(s);
+        GIANT_CHECK(s.follow.throw_loose({3.0, 0.0, 2.5}, 4.0f, 20000.0f) > 0);
+        run(s.physics, s.follow, s.scene, 120);
+        GIANT_CHECK(length(loose(s.follow, s.id, 1)->at.position - DVec3{3.0, 0.2, 4.0}) > 0.5);
+        s.follow.reset_poses();
+        run(s.physics, s.follow, s.scene, 3);
+        GIANT_CHECK(s.follow.stats().kept_pieces == 3 && std::fabs(top(s, 3.0) - 0.4) < 0.02);
+        // Burnt through, one goes and the others lie on; its placement gone, nothing of it is left.
+        GIANT_CHECK(!s.follow.crumbled(s.id, 1));
+        const std::pair<EntityId, u32> burnt{s.id, 1};
+        GIANT_CHECK(s.follow.give_way(std::span(&burnt, 1)) == 1 && s.follow.crumbled(s.id, 1));
+        GIANT_CHECK(top(s, 3.0) < 0.05 && top(s, 0.0) > 0.35);
+        s.follow.reset_poses();
+        const usize before = s.physics.size();
+        GIANT_CHECK(s.scene.remove(s.id));
+        run(s.physics, s.follow, s.scene, 3);
+        GIANT_CHECK(s.physics.size() == before - 2 && s.follow.stats().kept_pieces == 0);
+    }
+    {
+        // Pushed at speed, something heavy goes on through what lies in its way.
+        Site s(made, all_loose());
+        wrecked(s);
+        BodyDesc car;
+        car.motion = Motion::dynamic;
+        car.position = {-6.0, 0.75, 4.0};
+        car.mass = 1500.0f;
+        car.linear_velocity = {25.0f, 0.0f, 0.0f};
+        car.parts.push_back({BoxShape{{2.0f, 0.7f, 0.9f}}, {}, {}, {}});
+        const BodyId body = s.physics.add(car);
+        run(s.physics, s.follow, s.scene, 90);
+        std::printf("  a car at 25 m/s came to %.1f m, through slabs at 0 m on\n", s.physics.state(body)->position.x);
+        GIANT_CHECK(s.physics.state(body)->position.x > 1.0 && s.follow.stats().kept_pieces < 3);
+    }
+}
+
+GIANT_TEST("breakage: what lies under a blow leaves room for what it breaks, and what lay on it does not hang in the air") {
+    const auto keep = [](Site& s, world::EntityId id, const char* kit, const std::vector<DVec3>& at, const std::vector<Vec3>& size) {
+        world::KeptKit damage;
+        damage.entity = id;
+        damage.kit = kit;
+        for (usize i = 0; i < at.size(); ++i) {
+            world::KeptPiece p;
+            p.piece = static_cast<u32>(i);
+            p.position = at[i];
+            p.scale = size[i];
+            damage.pieces.push_back(p);
+        }
+        world::CellDamage cell;
+        cell.kits.push_back(damage);
+        s.scene.set_damage(world::cell_of(DVec3{0.0, 0.0, 0.0}), cell);
+        run(s.physics, s.follow, s.scene, 5);
+        GIANT_CHECK(s.follow.stats().kept_pieces == at.size());
+    };
+    {
+        // A heap of sixty blocks lying by a wall of twenty; room for forty.
+        world::Kit heap;
+        heap.name = "heap";
+        heap.breakable = true;
+        std::vector<DVec3> at;
+        std::vector<Vec3> size;
+        for (int i = 0; i < 60; ++i) {
+            heap.pieces.push_back(cube({0.6 * (i % 10), 0.25 + 0.5 * (i / 30), 0.6 * (i / 10 % 3)}, {0.5f, 0.5f, 0.5f}));
+            at.push_back(heap.pieces.back().transform.position);
+            size.push_back({0.5f, 0.5f, 0.5f});
+        }
+        ScenePhysicsSettings how = all_loose();
+        how.max_loose = 40;
+        Site s(made_of(std::move(heap), world::Surface::concrete), how);
+        world::Kit wall;
+        wall.name = "wall";
+        wall.breakable = true;
+        for (int i = 0; i < 20; ++i) wall.pieces.push_back(cube({0.6 * (i % 10), 0.25 + 0.5 * (i / 10), 0.0}, {0.6f, 0.5f, 0.3f}));
+        s.scene.kits.push_back(made_of(std::move(wall), world::Surface::brick));
+        Entity e;
+        e.shape = world::Shape::kit;
+        e.kit = "wall";
+        e.transform.position = {0.0, 0.0, 3.0};
+        const EntityId other = s.scene.add(e);
+        keep(s, s.id, "heap", at, size);
+        (void)s.follow.throw_loose({2.7, 0.3, 2.2}, 6.0f, 6000.0f);
+        GIANT_CHECK(s.follow.impact({2.7, 0.3, 2.2}, 6.0f, 6.0e5f) == 20);
+        u32 falling = 0;
+        for (u32 i = 0; i < 20; ++i) falling += s.follow.crumbled(other, i) ? 0u : 1u;
+        const ScenePhysicsStats after = s.follow.stats();
+        std::printf("  of the wall's 20, %u fall as bodies; of the heap's 60, %u loose, %u lie on\n", falling, after.loose_pieces - falling, after.kept_pieces);
+        GIANT_CHECK(falling >= 10 && after.loose_pieces <= 40 && after.loose_pieces - falling > 10);
+        run(s.physics, s.follow, s.scene, 400);
+        GIANT_CHECK(s.follow.stats().loose_pieces + s.follow.stats().rubble + s.follow.stats().kept_pieces == 80);
+    }
+    {
+        // A slab with a big block and four bricks on it: the slab blown from under them, none stays up there.
+        world::Kit pile;
+        pile.name = "pile";
+        pile.breakable = true;
+        std::vector<DVec3> at{{0.0, 0.5, 0.0}, {0.0, 1.3, 0.0}};
+        std::vector<Vec3> size{{2.0f, 1.0f, 2.0f}, {0.6f, 0.6f, 0.6f}};
+        for (int i = 0; i < 4; ++i) {
+            at.push_back({i % 2 == 0 ? -0.7 : 0.7, 1.05, i < 2 ? -0.7 : 0.7});
+            size.push_back({0.2f, 0.1f, 0.1f});
+        }
+        for (usize i = 0; i < at.size(); ++i) pile.pieces.push_back(cube(at[i], size[i]));
+        Site s(made_of(std::move(pile), world::Surface::concrete), all_loose());
+        keep(s, s.id, "pile", at, size);
+        GIANT_CHECK(s.follow.throw_loose({-1.6, 0.1, 0.0}, 2.5f, 60000.0f) > 0);
+        run(s.physics, s.follow, s.scene, 400);
+        for (u32 i = 1; i < 6; ++i) {
+            const DVec3 now = loose(s.follow, s.id, i)->at.position;
+            GIANT_CHECK(now.y < 0.65 || (i == 1 && now.y < 1.4));
+        }
+        GIANT_CHECK(s.follow.stats().kept_pieces == 0);
+    }
+}
+
+GIANT_TEST("breakage: what lay on something that goes comes down: burnt far off, with no room for bodies, off a neighbour's roof") {
+    const auto kept = [](Site& s, world::EntityId id, const char* kit, const DVec3& place, const std::vector<world::KeptPiece>& pieces) {
+        world::KeptKit damage;
+        damage.entity = id;
+        damage.kit = kit;
+        damage.position = place;
+        damage.pieces = pieces;
+        world::CellDamage cell;
+        cell.kits.push_back(damage);
+        s.scene.set_damage(world::cell_of(place), cell);
+        run(s.physics, s.follow, s.scene, 5);
+        GIANT_CHECK(s.follow.stats().kept_pieces == pieces.size());
+    };
+    const auto lies = [](u32 i, const DVec3& at, const Vec3& size) {
+        world::KeptPiece p;
+        p.piece = i;
+        p.position = at;
+        p.scale = size;
+        return p;
+    };
+    {
+        // Two slabs lying about, a crate asleep on one: burnt from under it, out of sight too.
+        world::Kit k;
+        k.name = "slabs";
+        k.breakable = true;
+        for (int i = 0; i < 4; ++i) k.pieces.push_back(cube({4.0 * i, 0.5, 0.0}, {2.0f, 1.0f, 2.0f}));
+        for (const double off : {0.0, 900.0}) {
+            Site s(made_of(k, world::Surface::concrete), all_loose());
+            kept(s, s.id, "slabs", {}, {lies(0, {0.0, 0.5, 10.0}, {2.0f, 1.0f, 2.0f}), lies(1, {20.0, 0.5, 10.0}, {2.0f, 1.0f, 2.0f})});
+            Entity e;
+            e.shape = world::Shape::cube;
+            e.body = world::BodyKind::dynamic;
+            e.mass = 50.0f;
+            e.transform.position = {0.0, 1.6, 10.0};
+            const EntityId crate = s.scene.add(e);
+            run(s.physics, s.follow, s.scene, 200);
+            GIANT_CHECK(std::fabs(s.follow.body_at(crate)->position.y - 1.5) < 0.05 && s.physics.stats().active == 0);
+            s.follow.set_camera(DVec3{off, 2.0, 0.0});
+            const std::pair<EntityId, u32> burnt[] = {{s.id, 0}};
+            GIANT_CHECK(s.follow.give_way(burnt) == 1 && s.follow.crumbled(s.id, 0));
+            run(s.physics, s.follow, s.scene, 120);
+            GIANT_CHECK(s.follow.body_at(crate)->position.y < 0.6);
+        }
+    }
+    for (const u32 cap : {4096u, 40u}) {
+        // Sixty blocks a save has on a floor whose posts are struck out.
+        world::Kit k;
+        k.name = "hall";
+        k.breakable = true;
+        for (int i = 0; i < 4; ++i) k.pieces.push_back(cube({i % 2 * 8.0, 2.0, i / 2 * 8.0}, {1.0f, 4.0f, 1.0f}));
+        for (int i = 0; i < 100; ++i) k.pieces.push_back(cube({-0.5 + i % 10, 4.1, -0.5 + i / 10}, {1.0f, 0.2f, 1.0f}));
+        for (int i = 0; i < 60; ++i) k.pieces.push_back(cube({30.0 + 2 * (i % 10), 0.5, 2.0 * (i / 10)}, {0.8f, 0.8f, 0.8f}));
+        ScenePhysicsSettings how = all_loose();
+        how.max_loose = cap;
+        Site s(made_of(std::move(k), world::Surface::concrete), how);
+        std::vector<world::KeptPiece> on;
+        for (int i = 0; i < 60; ++i) on.push_back(lies(104 + static_cast<u32>(i), {1.0 * (i % 8), 4.6, 1.0 * (i / 8)}, {0.8f, 0.8f, 0.8f}));
+        kept(s, s.id, "hall", {}, on);
+        std::vector<ScenePhysics::Strike> posts;
+        for (u32 i = 0; i < 4; ++i) posts.push_back({s.id, i, 1.0e7f, {0.0f, 0.0f, 1.0f}, 3.0f});
+        (void)s.follow.strike(posts);
+        run(s.physics, s.follow, s.scene, 400);
+        for (u32 i = 104; i < 164; ++i) GIANT_CHECK(loose(s.follow, s.id, i)->at.position.y < 4.0);
+    }
+    {
+        // A slab of one house on the roof of another: that one's posts gone, both come down.
+        world::Kit k;
+        k.name = "shed";
+        k.breakable = true;
+        for (int i = 0; i < 4; ++i) k.pieces.push_back(cube({i % 2 * 4.0, 2.0, i / 2 * 4.0}, {1.0f, 4.0f, 1.0f}));
+        k.pieces.push_back(cube({2.0, 4.1, 2.0}, {5.0f, 0.2f, 5.0f}));
+        Site s(made_of(std::move(k), world::Surface::concrete), all_loose());
+        Entity e;
+        e.shape = world::Shape::kit;
+        e.kit = "shed";
+        e.transform.position = {12.0, 0.0, 0.0};
+        const EntityId other = s.scene.add(e);
+        kept(s, other, "shed", {12.0, 0.0, 0.0}, {lies(4, {2.0, 4.3, 2.0}, {5.0f, 0.2f, 5.0f})});
+        std::vector<ScenePhysics::Strike> posts;
+        for (u32 i = 0; i < 4; ++i) posts.push_back({s.id, i, 1.0e7f, {0.0f, 0.0f, 1.0f}, 3.0f});
+        (void)s.follow.strike(posts);
+        run(s.physics, s.follow, s.scene, 400);
+        GIANT_CHECK(loose(s.follow, other, 4)->at.position.y < 3.0);
+    }
+}
+
+GIANT_TEST("breakage: loose pieces that make way for others lie as solid as before, and come loose again when they are touched") {
+    world::Kit k;
+    k.name = "row";
+    k.breakable = true;
+    for (int i = 0; i < 4; ++i) k.pieces.push_back(cube({3.0 * i, 1.0, 0.0}, {1.6f, 2.0f, 0.4f}));
+    ScenePhysicsSettings how = all_loose();
+    how.max_loose = 3;
+    Site s(made_of(std::move(k), world::Surface::concrete), how);
+    Entity again = *s.scene.find(s.id);
+    again.id = 0;
+    again.transform.position = {0.0, 0.0, 40.0};
+    const EntityId other = s.scene.add(again);
+    run(s.physics, s.follow, s.scene, 5);
+    std::vector<ScenePhysics::Strike> blows;
+    for (u32 i = 0; i < 3; ++i) blows.push_back({s.id, i, 1.0e6f, {0.0f, 0.0f, 1.0f}, 3.0f});
+    s.follow.strike(blows);
+    run(s.physics, s.follow, s.scene, 400);
+    GIANT_CHECK(s.follow.stats().loose_pieces == 3 && s.follow.stats().rubble == 0);
+    const auto over = [&](u32 i) { // how high it is solid where a piece lies
+        const DVec3 at = loose(s.follow, s.id, i)->at.position;
+        const auto hit = s.physics.raycast({at.x, 5.0, at.z}, {0.0f, -1.0f, 0.0f}, 10.0);
+        return hit && s.follow.owner_of(hit->body, hit->part).piece == std::optional<u32>(i) ? hit->point.y : -1.0;
+    };
+    double had[3];
+    for (u32 i = 0; i < 3; ++i) had[i] = over(i);
+    // Three of another fall: these give up their bodies for them.
+    for (ScenePhysics::Strike& b : blows) b.entity = other;
+    s.follow.strike(blows);
+    run(s.physics, s.follow, s.scene, 3);
+    GIANT_CHECK(s.follow.stats().loose_pieces == 3 && s.follow.stats().rubble == 3);
+    for (u32 i = 0; i < 3; ++i) GIANT_CHECK(had[i] > 0.3 && std::fabs(over(i) - had[i]) < 0.03);
+    // Blown about once those lie still: they are loose again, and those lie solid in turn.
+    run(s.physics, s.follow, s.scene, 400);
+    const DVec3 was = loose(s.follow, s.id, 1)->at.position;
+    GIANT_CHECK(s.follow.throw_loose(was + DVec3{0.0, -0.2, -1.5}, 4.0f, 20000.0f) > 0);
+    run(s.physics, s.follow, s.scene, 120);
+    GIANT_CHECK(length(loose(s.follow, s.id, 1)->at.position - was) > 0.5);
+    GIANT_CHECK(s.follow.stats().loose_pieces == 3 && s.follow.stats().rubble == 3);
+    // Whole again: nothing of them is left behind.
+    s.follow.reset_poses();
+    run(s.physics, s.follow, s.scene, 3);
+    GIANT_CHECK(s.follow.stats().loose_pieces == 0 && s.follow.stats().rubble == 0 && s.follow.stats().broken_kits == 0);
+    const auto clear = s.physics.raycast({was.x, 5.0, was.z}, {0.0f, -1.0f, 0.0f}, 10.0);
+    GIANT_CHECK(clear && clear->point.y < 0.05);
+}
+
 GIANT_TEST("bending: slabs torn off together hang each by one hinge, some of them; the rest go with the beam") {
     world::Kit k;
     k.name = "balcony";
@@ -3301,5 +3607,5 @@ GIANT_TEST("bending: a chain a save has hanging comes down whole; what lies alre
     const world::Transform lay = loose(s.follow, s.id, 4)->at;
     knocked(s, 0, {-1.0f, 0.0f, 0.0f}, 5.0f, 300);
     for (u32 i = 1; i < 4; ++i) GIANT_CHECK(loose(s.follow, s.id, i)->at.position.y < 0.7);
-    GIANT_CHECK(loose(s.follow, s.id, 4)->at.position == lay.position && s.follow.stats().kept_pieces == 1);
+    GIANT_CHECK(length(loose(s.follow, s.id, 4)->at.position - lay.position) < 0.3 && s.follow.stats().kept_pieces == 0);
 }

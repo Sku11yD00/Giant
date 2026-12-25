@@ -101,6 +101,7 @@ public:
     // them there); and which to draw again (taken by the frame).
     const std::unordered_map<world::EntityId, world::Transform>& poses() const { return m_bodies.poses(); }
     std::vector<world::EntityId> take_redraw() { return m_bodies.take_redraw(); }
+    bool as_kept(world::EntityId entity) const { return m_bodies.as_kept(entity); }
     const std::unordered_map<world::EntityId, std::vector<sim::PiecePose>>& piece_poses() const {
         return m_bodies.piece_poses();
     }

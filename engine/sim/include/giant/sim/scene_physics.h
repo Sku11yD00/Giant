@@ -242,6 +242,9 @@ public:
     usize give_way(std::span<const std::pair<world::EntityId, u32>> pieces);
     // That it came down as rubble (or was down already, as the scene's kept damage says): no body of it is left.
     bool crumbled(world::EntityId entity, u32 piece) const;
+    // That what is down of it lies just as the scene's kept damage says, nothing more since: taken out
+    // of the scene and put back, it is the same.
+    bool as_kept(world::EntityId entity) const;
     // Moves on whenever the kits it goes by change.
     u64 kits_version() const { return m_kits_version; }
     // A blow (N s) on something loose of a kit (a chunk come down, a piece): its blows add up as a
@@ -366,6 +369,30 @@ private:
     // A placement broken as `kept` says (Tracked::broken, its poses): returns
     // the body of what still stands (no parts: none).
     BodyDesc make_kept(world::EntityId id, Tracked& t, const world::Kit& kit, std::span<const world::KeptPiece> kept);
+    // What of a placement lies as its kept damage says, or has lain long enough to give up its body
+    // (retire_still), as one fixed body (Broken::lies): a wrecked town costs a body a building, and is
+    // stood on all the same. (The chips: none.) Made again when there is more of it.
+    // `wake`: what slept on it is woken (some of it is gone from under that).
+    void lay_kept(world::EntityId id, Tracked& t, const world::Kit& kit, bool wake = false);
+    // Where something touches what lies: those there, and what is on top of them, are loose bodies
+    // again as they were (as many as leave room for what breaks next), the chips among them come down
+    // on what is left, and the rest lies on. Returns how many are loose.
+    struct Box {
+        DVec3 middle{};
+        Vec3 half{};
+    };
+    usize wake_kept(world::EntityId id, Tracked& t, std::span<const Box> touched);
+    static bool meet(const Box& x, const Box& y); // nearer than touching pieces lie
+    // These of its poses, which lie: loose bodies, and down as rubble. Returns how many are bodies.
+    usize free_lying(world::EntityId id, Tracked& t, const world::Kit& kit, std::span<const u32> bodied, std::span<const u32> dropped);
+    // What was at `from` no longer holds anything: what lay on it, of any building, and has nothing else
+    // under it comes down, and what lay on that; as bodies while there is room, else as rubble.
+    void let_go(std::vector<Box> from);
+    // The pieces of what lies as they lie.
+    static Box lying_box(const world::KitPiece& piece, const world::Transform& at);
+    // One that lay there comes down as rubble (its pose, and the counts).
+    void drop_lying(world::EntityId id, Tracked& t, const world::Kit& kit, PiecePose& pose);
+    usize wake_kept_near(const DVec3& point, float radius);
     // The standing pieces of a broken placement as one fixed body (its standing_parts set).
     BodyDesc standing_body(world::EntityId id, Tracked& t, const world::Kit& kit) const;
     // A broken kit's bodies gone (into `gone`), its pieces drawn whole again.
@@ -655,6 +682,7 @@ private:
     BreakEvents m_told;
     u32 m_rubble = 0;
     u32 m_kept = 0; // pieces down as kept damage says
+    u32 m_laid = 0; // placements with a body of what lies (Broken::lies)
     mutable u32 m_rays_left = 0; // rubble_rays left in this blow
     // Ground tiles to look at, and those whose shape is being made.
     std::unordered_map<world::CellCoord, Tile, world::CellCoordHash> m_tiles;

@@ -197,6 +197,13 @@ GIANT_TEST("world streaming: cells play holds (something live in them) stay load
     pieces[crate].push_back(piece);
     live_cells(w.scene, lists, &pieces, live);
     GIANT_CHECK(live.size() == 2 && live.contains({40, 0}) && live.contains({42, 0}));
+    // One lying as the save has it holds nothing.
+    live_cells(w.scene, lists, &pieces, live, [&](world::EntityId id) { return id == crate; });
+    GIANT_CHECK(live.empty());
+    // A charge planted on something, and where something burns.
+    const LivePlace places[] = {{crate, {2700.0, 1.0, 20.0}}, {0, {-10.0, 0.0, 5.0}}, {0, {std::nan(""), 0.0, 0.0}}};
+    hold_places(w.scene, places, live);
+    GIANT_CHECK(live.size() == 3 && live.contains({40, 0}) && live.contains({42, 0}) && live.contains({-1, 0}));
 }
 
 GIANT_TEST("world streaming: cells with unsaved edits stay until saved") {

@@ -1709,7 +1709,9 @@ cell's work, not the world's:
   camera goes (deep in a dungeon: the outside goes on), where it is now
   and where its entity is kept; for walkers and ragdolls the cells round
   it too (the ground ahead). Worked out only on the frames unloading
-  runs (`unloads_next`, every `unload_every`). Stopping play drops the
+  runs (`unloads_next`, every `unload_every`). Charges planted and what
+  is alight hold theirs too (`hold_places`); a kit lying just as its save
+  has it holds none (`ScenePhysics::as_kept`). Stopping play drops the
   poses and the hold. Known limit: no cap, so a whole town knocked over
   and walked away from stays loaded until play stops. An
   entity moved (or put back by an undo) into a cell still on disk makes
