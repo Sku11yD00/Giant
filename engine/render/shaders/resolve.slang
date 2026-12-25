@@ -1623,14 +1623,16 @@ float3 skin_transmittance(float mm) {
 static const float k_skin_least_through = 0.002; // metres a size grown past 1 (a thin ear's)
 
 // With a transmission map (gpu::SkinLook::transmission_map): its share
-// passes, tinted k_skin_through_tint (Character Creator's skin Subsurface
-// Falloff, 255, 94, 77: its importers' transmission is map x falloff x base
-// colour), wherever what stands between the point and the light is no
+// passes, k_skin_through_tint of the light a lit side gives back (measured in
+// Character Creator 5, one lamp behind her ear, 2026-12-25: 0.18 of it, and
+// that redder than its skin Subsurface Falloff of 255, 94, 77 taken as it
+// stands, which with all of the light passing made ears glow salmon pink
+// several times brighter than there), wherever what stands between the point and the light is no
 // thicker than k_skin_through_thin times the character's size (an ear's or
 // a finger's, with a shadow texel's slack), none past twice that (the head
 // behind a backlit ear, her other hand). The same at any size: a giant's
 // ears glow as a person's do, as Character Creator draws them.
-static const float3 k_skin_through_tint = float3(1.0, 0.37, 0.3);
+static const float3 k_skin_through_tint = float3(0.18, 0.043, 0.022);
 static const float k_skin_through_thin = 0.03; // metres, at a person's size
 
 // A transmission map's texel as the share that passes: Character Creator's
