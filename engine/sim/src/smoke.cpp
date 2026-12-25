@@ -187,7 +187,7 @@ void Smoke::spread(Cloud& c, const PhysicsWorld& physics, const Vec3& wind, floa
             if ((s == 2 && hot > 0.0f) || (s == 3 && hot < 0.0f)) out += own * std::fabs(hot) * std::clamp(1.0f - there / std::max(k_full, own), 0.0f, 1.0f); // (up, till it is full there; dust down)
             if (blown > 0.0f) out += own * std::min(blown * seconds / c.cell, 0.8f);
             if (!(out > 1.0e-6f)) continue;
-            if (c.nodes[i].way[s] == Way::unknown || (c.nodes[i].stale >> s & 1u) != 0) {
+            if (c.nodes[i].way[s] == Way::unknown || (static_cast<u32>(c.nodes[i].stale) >> s & 1u) != 0) {
                 if (m_rays < m_settings.rays_per_tick) look(c, static_cast<u32>(i), s, physics);
                 else if (c.nodes[i].way[s] == Way::unknown) continue; // (its next step)
             }

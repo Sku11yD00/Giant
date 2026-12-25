@@ -3967,7 +3967,6 @@ void ScenePhysics::bend(world::EntityId id, Tracked& t, const world::Kit& kit, s
     constexpr float k_least = 0.12f;     // metres across: smaller ones just fall
     constexpr float k_flat = 0.05f;      // seams this far off one plane are not one hinge
     constexpr float k_spare = 4.0f;      // times what hangs on it that it must stand (it falls with a jerk)
-    constexpr float k_gravity = 9.81f;
     constexpr float k_crumpled = 0.35f;  // of it, what lands crumpled: it holds together, it does not stand
     constexpr float k_hit = 4.0f;        // what a blow knocked out is off at half the speed
     constexpr float k_blow = 5.0f;       // 1/s: how hard a throw bends it, as the weight does
