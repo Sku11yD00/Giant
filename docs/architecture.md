@@ -6940,7 +6940,63 @@ point in a solid at any step or ends under a roof, and all rest within
 four minutes, most within one.) That is only for one being made: one
 judged anew where it lies (moved far, what it ran through renumbered)
 is not folded. One made in a solid or less than about 0.4 m over it (a
-lamp's chain out of a ceiling) hangs through as before. Else a
+lamp's chain out of a ceiling) hangs through as before.
+
+Only a rope's points are kept out of solids, so a piece between two
+points that are both out of a box can run through the box's corner, or
+right through a slab. Drawn that way the pull on its ends is into the
+box's faces and nothing slides them round its edge: a rope hanging off
+an eave and drawn up the roof stayed against the slab's lower end, one
+drawn across a ridge against the end of the slab that stands over the
+other, the piece between several times its length for good. So after
+the points, each pass looks at the pieces left long (over 1.25 of their
+length) that run through a box that stands with both ends out of it.
+In by one face and out by the one across (through a slab): both ends
+go the same way, toward the nearest of the faces between, until the
+whole way through is clear of it. In by one face and out by the one
+beside it (across a corner): the middle of its way through is pushed
+out by the nearest face, and each end also goes along the face it is
+on toward the edge between the two. Half a piece a pass at most, no
+speed gained, and an end that would come into a solid by it, or through
+one, stays. With that go three smaller rules: a point lying on a solid
+beside a piece drawn long has no grip on it; one lying on a face, drawn
+on, and a centimetre or less under the face beside it leaves by that
+one; and a point whose way is refused goes back to where the step's
+last pass left it clear, not to where the step began. (Before: of 180 ropes dragged a centimetre a
+frame across ridges of 15 to 50 degrees and back, slabs 10 to 40 cm
+thick, 30 to 39 rested with a piece over 1.5 of its length, up to 42
+times. After: two of 1,900 over 32 seeds, at 1.53 and 1.87, over the
+end of a slab near 40 cm thick on a steep roof; the rest 1.41 at most. Cost among 2,000
+boxes is unchanged within the measure's noise.) A piece of a line held at
+both ends that is right through a box is pushed out whatever its length:
+over a wall about as thick as a piece is long, only the piece crosses
+the wall, and its ends slid down either side, the wall cutting the rope
+like a knife. (Better, not done: of 480 lines laid slack over walls 2 to
+50 cm thick 361 were cut into, now 127.) A loose line's point left the
+other side of a box from the one before it (its way round over the
+nearest edge more than 1.25 of a piece, or the piece drawn long over a
+corner) is drawn after that one the way it has to go, up its side, over
+and down, its tail behind it, and until it is round the piece between
+the two does not pull (`m_round`): the straight pull is into the wall,
+and brought it level with the other each step. The climb is a piece and
+a half a step at most; once round, its length brings it up to the other
+at once, as fast as a rope's length ever does. An edge that another
+solid stands against (the next panel of the wall) or that is under the
+ground is no way round. Where there is none, or a point is pinned on a
+box's very edge, a second (`k_cut_steps`) after it was left there the
+far side is laid back along the near one and falls from there: the rope
+slips through the wall once, rather than hang stretched through it for
+good. (Of 3,000 loose ropes blasted at walls 10 to 60 cm thick 903
+rested with a piece over 1.25 of its length, 12.6 times at most. Now, of
+9,800 at walls, tilted ones, panels, corners, posts, rooms and stacks,
+three, 1.49 at most, and no piece is over 1.5 for more than a second.
+About 7% more a step for a loose rope by a wall. A rope whose hold
+stands in a solid still rests stretched at the hold.) A point's own way is
+never let round a box's edge by any of this: a rule that did took a
+taut line pulled down onto a ridge into the attic, in by each slab's
+end and out by its underside, and the test of hollow houses is there
+for that. Pieces are not kept out of balls, nor out of solids that
+move. A
 stretch of it found inside a box with free rope
 on both sides that shares no face to be beyond runs through that box (a
 rope through a wall, a chain through a crate): it stays threaded and
