@@ -9298,7 +9298,37 @@ walker crosses: the character is moved along a line (`crossing_point`: an
 arc for a jump, a fall for a drop, straight for a climb, a drop taken
 upwards climbed) for as long as that takes at its pace, with no steering and
 no stuck test meanwhile, then it is given the rest and walks on. It waits up
-to 3 s while someone walks where it would land. Over a link, a save or a new
+to 3 s while someone walks where it would land. One at a time: while
+another is over the link, either way, it waits at its end for as long as
+that takes (a crossing always ends), unless the link is `together` (a wide
+gap a crowd leaps). `WalkerState` lists the links in use once a step
+(`m_over`, a scratch list, each link told by its two ends, so the list of
+links may change under a crossing): who is over each, and the longest
+anyone has waited for it. The turn is the longest waiter's; one beginning
+to cross marks the link, so two in one step cannot both begin. A wait not
+gone on with at the next look is over (`waited_at`: pushed off the start,
+stopped, failed). Those in line are not stuck while their link is in use:
+near its start, or right behind one who is in the line (`lined_at`, handed
+back along the line a walker a step), so a line of any length, trailing
+any way, holds; one kept back by something else is stuck as any. One that
+lands in the line for the way back has the queue's patience until it is
+8 m clear or sent anew. The follower's rule that one standing nearer the
+end ends a walk (`pack`) is for a crowd sent to one spot:
+`nav::Neighbour::in_line` switches it off for a neighbour, and
+`WalkerState` leaves it on only between walkers whose ends are within a
+metre of each other, once the other has come to rest (arrived or failed).
+Before, any walker standing nearer one's end ended one's walk on the last
+stretch, metres short, and some of a crowd never set off because those
+beside them had not yet. Near its end a walker kept from it by one
+standing there is not sent to look for its way again: the near-end rule
+ends its walk after 10 s. (Stress: 16 seeds of 52 walkers at a ladder both
+ways, a plank and a wide gap, the plank drawn up for a while and walkers
+taken out of the world in mid-air; 200 at one ladder; 20 from each side of
+one; the list of links changed under a queue. Never two over a link that
+takes one, every walker at its own spot, none given up. 200 take 5.2 s
+each where a climb takes 4 to 6, the longest wait 31 s. Known: a crowd
+sent to one spot stops in a trail behind the first to
+come, not in a ring round it.) Over a link, a save or a new
 way asked for goes by where it lands (`standing`, `from_where`). A link
 taken away, switched off or moved before a walker reaches it is not
 leapt: at its start the walker checks that the link in that place of the

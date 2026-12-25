@@ -109,11 +109,18 @@ public:
             float arc = 0.0f;     // metres its hop rises over the straight line, at the middle
             world::NavLinkKind kind = world::NavLinkKind::jump;
             u32 link = 0;         // its place in the scene's list when taken
+            DVec3 link_from{}, link_to{}; // the link's own ends then (which link it is, wherever the list puts it since)
             std::vector<DVec3> rest; // its way on from where it lands (emptied if it is given another meanwhile)
             std::vector<u32> rest_links;
         };
         std::optional<Crossing> crossing;
         double link_wait = 0.0; // simulated seconds it has waited for the far end of the link before it to be free
+        // Where it last came off a link, until it is clear of there (the line for the way back stands
+        // round it: slow going out of it is not being stuck).
+        std::optional<DVec3> landed;
+        double turn_wait = 0.0; // ... and for its turn on the link (another over it; world::NavLink::together)
+        u64 waited_at = 0;      // the look (m_looks) it last waited at a link in: a wait not gone on with is over
+        u64 lined_at = 0;       // the look it was last in the line for a busy link (at its start, or behind one who is)
         float radius() const { return settings.radius * size; }
     };
 
@@ -147,6 +154,8 @@ public:
     static constexpr double k_climb_pace = 0.5;
     // Links crossed by walkers, ever.
     u64 crossed() const { return m_crossed; }
+    // Walkers waiting now for their turn on a link another is over.
+    u32 waiting_turns() const { return m_waiting_turns; }
     static constexpr usize k_max_walkers = 512;
     static constexpr u32 k_max_searches = 4;
 
@@ -257,6 +266,18 @@ private:
     // Where a way looked for now starts: its feet, or where it lands if it is over a link.
     static DVec3 from_where(const Walker& w);
     u64 m_crossed = 0;
+    u32 m_waiting_turns = 0;
+    // Scratch: the links walkers are over this step, by their ends, and the longest anyone has waited for a
+    // turn on each (the turn is that one's).
+    struct Over {
+        DVec3 from{}, to{};
+        bool crossed = false;  // someone is over it
+        double waited = 0.0;   // the longest wait for it
+    };
+    std::vector<Over> m_over;
+    Over* over(const DVec3& from, const DVec3& to, bool add);
+    bool in_line_for(const world::Scene& scene, const Walker& w);
+    u64 m_looks = 0; // steps looked at (before_step's)
 
     PhysicsState& m_physics;
     NavState& m_nav;
