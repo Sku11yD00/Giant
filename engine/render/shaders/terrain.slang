@@ -23,6 +23,7 @@
 // but the paint table's probe (short: the table is at most half full).
 #include "common.slang"
 #include "sample_groups.slang"
+#include "ground_heights.slang"
 
 struct TerrainPush {
     uint frame;
@@ -410,21 +411,29 @@ float4 terrain_sample(uint descriptor, float2 uv, float2 gx, float2 gy) {
 // Whether a visibility buffer entry (x 0: nothing drawn) is of an instance
 // with a terrain material.
 // What a visibility buffer entry is to this pass: 0 nothing of its, 1 the ground, 2 a laid instance
-// (a road, not itself the ground: its soft edge takes the ground's shading under it, cs_terrain).
-uint ground_kind(uint2 vis) {
+// (a road, not itself the ground: its soft edge takes the ground's shading under it, cs_terrain),
+// 3 something standing on the ground that the ground creeps up (seam_shows).
+// `flags`: its material's.
+uint ground_kind(uint2 vis, out uint flags) {
+    flags = 0u;
     if (vis.x == 0u) {
         return 0u;
     }
     const uint instance = read_buffer(push.visible).Load(push.visible_offset + (vis.x - 1) * 8);
     const uint material = read_buffer(push.instances).Load(push.instance_offset + instance * k_instance_bytes + 52);
     const uint material_at = push.material_offset + min(material & k_material_index_mask, push.material_count & 0xFFFFFFu) * k_material_bytes;
-    if ((read_buffer(push.materials).Load(material_at + 48) & k_material_terrain) != 0u) {
+    flags = read_buffer(push.materials).Load(material_at + 48);
+    if ((flags & k_material_terrain) != 0u) {
         return 1u;
     }
-    return (material & 0x40000000u) != 0u ? 2u : 0u; // (laid: gpu::k_laid_bit)
+    if ((material & 0x40000000u) != 0u) { // (laid: gpu::k_laid_bit)
+        return 2u;
+    }
+    return (flags & k_material_seam_bits) != 0u && (material & (k_blotches_own_bit | k_blotches_none_bit)) == 0u ? 3u : 0u;
 }
 bool is_ground(uint2 vis) {
-    return ground_kind(vis) == 1u;
+    uint flags;
+    return ground_kind(vis, flags) == 1u;
 }
 
 // --- Far grass (foliage.slang's growing rules, read from its kinds' gpu::FoliageGrow) ---
@@ -644,6 +653,44 @@ float wall_drop(float3 a, float3 b, float3 c, float3 at) {
     return clamp(edge - at.y, 0.0, high - low);
 }
 
+// Whether the ground creeps up what stands on it at a pixel (gpu::TerrainSeam; ground_heights.slang's
+// seam_share, whose share resolve.slang works out for each surface it shades: here, only whether any).
+// `foot`: seam_share's. Cheapest first: most of what is in view is higher than a lip up.
+bool seam_shows(Frame f, uint2 vis, uint flags, uint2 pixel, float2 position, out float4 foot) {
+    foot = float4(0.0, 1.0, 0.0, 0.0);
+    ByteAddressBuffer extra = read_buffer(push.layers);
+    const uint at = push.layers_offset + clamp(push.material_count >> 24, 1u, k_max_terrain_layers) * k_terrain_layer_bytes;
+    const uint2 head = extra.Load2(at);
+    if (head.y == 0u) {
+        return false;
+    }
+    const float d = read_texture_float(head.x).Load(int3(int2(pixel), 0));
+    if (d * k_grime_ground_reach <= f.near_plane) { // (nothing there, or past the heights' reach)
+        return false;
+    }
+    const float2 ndc = float2((position.x / f.width) * 2.0 - 1.0, 1.0 - (position.y / f.height) * 2.0);
+    const float3 world = (f.ray_x.xyz * ndc.x + f.ray_y.xyz * ndc.y + f.ray_z.xyz) * (f.near_plane / d);
+    const float metres = length(world) * 2.0 / max(f.p11 * f.height, 1e-6);
+    const float lip = seam_lip(flags);
+    const WaterBed heights = load_ground_heights(extra, at + 16u);
+    if (!(seam_share(heights, world, 0.0, lip, 1.0e6, metres, push.camera_xz, foot) > 0.0)) {
+        return false;
+    }
+    // (Near its foot: now by its size, and by its flattest corner, as much as any place on the triangle has.)
+    const uint2 entry = read_buffer(push.visible).Load2(push.visible_offset + (vis.x - 1) * 8);
+    const Instance inst = load_instance(read_buffer(push.instances), push.instance_offset + entry.x * k_instance_bytes);
+    const MeshEntry mesh = load_mesh(read_buffer(push.meshes), push.mesh_offset + inst.mesh * k_mesh_bytes);
+    const Cluster cluster = load_cluster(read_buffer_nonuniform(mesh.clusters), entry.y & 0x7FFFFFFFu);
+    ByteAddressBuffer pool = read_buffer(f.pool);
+    const uint geometry = group_offset(mesh, cluster.group);
+    const uint3 corners = cluster_triangle(pool, geometry, cluster, vis.y);
+    const float3 up = float3(0.0, 1.0, 0.0);
+    const float n_y = min(min(safe_normalize(to_world_normal(inst, cluster_normal(pool, geometry, cluster, corners.x)), up).y,
+                              safe_normalize(to_world_normal(inst, cluster_normal(pool, geometry, cluster, corners.y)), up).y),
+                          safe_normalize(to_world_normal(inst, cluster_normal(pool, geometry, cluster, corners.z)), up).y);
+    return seam_share(heights, world, n_y, lip, mesh.bounds.w * inst.max_scale, metres, push.camera_xz, foot) > 0.0;
+}
+
 // How much of the ground shows through a laid mesh at a pixel (common.slang's laid_ground_share
 // of its triangle's corners' softness there): 0 away from a soft edge.
 float laid_share(Frame f, uint2 vis, float2 position) {
@@ -671,6 +718,9 @@ float laid_share(Frame f, uint2 vis, float2 position) {
     return laid_ground_share(dot(soft, w), world.xz + push.camera_xz);
 }
 
+// The normal image's w where the ground is shaded under a seam (resolve.slang's; a road's edge: 0 to -1).
+static const float k_seam_mark = 2.0;
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void cs_terrain(uint3 id : SV_DispatchThreadID) {
@@ -682,14 +732,19 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
     float2 position = float2(id.xy) + 0.5;
     // The pixel's own surface: the ground, or a laid mesh's soft edge where the ground shows
     // through it (its share: laid_share). Else the ground among the pixel's other samples.
-    const uint own = ground_kind(vis);
+    uint own_flags;
+    const uint own = ground_kind(vis, own_flags);
     float laid_ground = -1.0; // (not a laid mesh's)
+    float4 foot = float4(0.0, 1.0, 0.0, 0.0); // (where the ground creeps up something: its normal, metres up from it)
     if (own == 2u) {
         laid_ground = laid_share(f, vis, position);
+    } else if (own == 3u) {
+        laid_ground = seam_shows(f, vis, own_flags, id.xy, position, foot) ? k_seam_mark : 0.0;
     }
     bool ground = own == 1u || laid_ground > 0.0;
+    uint groups = 0u;
     if (!ground && push.sample_groups != k_no_texture) {
-        const uint groups = read_texture_uint(push.sample_groups).Load(int3(int2(id.xy), 0));
+        groups = read_texture_uint(push.sample_groups).Load(int3(int2(id.xy), 0));
         Texture2DMS<uint2> samples = read_texture_ms_uint2(push.sample_vis);
         [loop] for (uint g = 0u; g < 3u && !ground; ++g) {
             if (group_samples(groups, g) == 0u) {
@@ -705,14 +760,14 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
         }
     }
     if (!ground) {
-        if (own == 2u) {
-            // (A laid mesh with none of the ground showing here: resolve.slang reads that, not what
-            // an earlier frame left.)
+        if (own >= 2u || groups != 0u) {
+            // (A laid mesh, or what stands on the ground, with none of the ground showing here, the pixel's own
+            // surface or another of its samples': resolve.slang reads that, not what an earlier frame left.)
             write_texture(push.normal)[id.xy] = float4(0.0, 0.0, 1.0, 2.0); // (2: nothing of the ground's here)
         }
         return; // nothing drawn, or not the ground
     }
-    if (own == 2u && !(laid_ground > 0.0)) {
+    if (own >= 2u && !(laid_ground > 0.0)) {
         laid_ground = -1.0; // (the ground of another sample is shaded: its own, whole)
     }
     const uint2 entry = read_buffer(push.visible).Load2(push.visible_offset + (vis.x - 1) * 8);
@@ -733,13 +788,20 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
                                  cluster_normal(pool, geometry, cluster, corners.y) * w3.y +
                                  cluster_normal(pool, geometry, cluster, corners.z) * w3.z;
     float3 geo = safe_normalize(to_world_normal(inst, object_normal), float3(0.0, 1.0, 0.0));
+    const float3 object_normal_world = geo;
     float3 world = a * w3.x + b3 * w3.y + c3 * w3.z; // camera-relative
+    // Creeping up something: shaded as the ground at its foot, on that thing's own plane.
+    const bool seam = own == 3u && laid_ground > 0.0;
     // A road's wall is the ground beside it, not a cliff's layers: shaded as level ground, the wall
     // laid out flat from its top (else its layers, laid from above, run down it in streaks).
-    const bool wall = laid_ground > 0.0 && geo.y < 0.5;
+    const bool wall = !seam && laid_ground > 0.0 && geo.y < 0.5;
     float3 seen_n = geo; // the plane the footprint is taken on
     float2 out_of_wall = float2(0.0, 0.0);
-    if (wall) {
+    if (seam) {
+        geo = foot.xyz;
+        seen_n = safe_normalize(cross(b3 - a, c3 - a), geo);
+        seen_n = dot(seen_n, object_normal_world) < 0.0 ? -seen_n : seen_n;
+    } else if (wall) {
         seen_n = safe_normalize(cross(b3 - a, c3 - a), geo);
         out_of_wall = safe_normalize(float3(geo.x, 0.0, geo.z), float3(1.0, 0.0, 0.0)).xz;
         geo = float3(0.0, 1.0, 0.0);
@@ -775,6 +837,12 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
         const float drop = wall_drop(a, b3, c3, world);
         world.x += out_of_wall.x * drop;
         world.z += out_of_wall.y * drop;
+    } else if (seam) {
+        // The ground's pattern folded up its side: seen from above, a wall would stretch one line of it.
+        const float2 side = seen_n.xz / max(length(seen_n.xz), 1e-3) * (1.0 - saturate(seen_n.y));
+        dpdx.xz -= side * dpdx.y;
+        dpdy.xz -= side * dpdy.y;
+        world.xz -= side * foot.w;
     }
     // Painted weights here (layers 1 to 7).
     float4 paint_lo;

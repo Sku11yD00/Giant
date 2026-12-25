@@ -542,6 +542,13 @@ struct Grime {
     // How far up it reaches: metres (0.05 to 10). Automatic by surface: brick and concrete 0.8, wood
     // and standard 0.6, metal 0.4.
     std::optional<float> ground_height;
+    // The ground's own look (its layers: grass, sand, snow) creeps up the foot of what stands on it, metres
+    // (0 to 0.5) with a ragged edge, so nothing meets the terrain in a hard line. Where `ground` shows,
+    // and on a rock's shoulders; not on flat tops, on a small thing at most a tenth of its size, on what
+    // stands on a road none. Inside walls whose floor lies flush with the terrain take it too: 0 on those.
+    // From the terrain's own heights: relief under 0.1 m or so. Automatic by surface: dirt 0.15, brick and concrete
+    // 0.1, wood and standard 0.08, metal 0.05, foliage and flesh 0.
+    std::optional<float> seam;
     bool operator==(const Grime&) const = default;
 };
 // Grime::noise_size's range, metres.
@@ -550,6 +557,7 @@ inline constexpr float k_grime_noise_size_max = 64.0f;
 // Grime::ground_height's.
 inline constexpr float k_grime_ground_height_min = 0.05f;
 inline constexpr float k_grime_ground_height_max = 10.0f;
+inline constexpr float k_grime_seam_max = 0.5f; // Grime::seam's most
 // A material's grime as drawn: each value the material gives, else its surface's.
 struct GrimeValues {
     float copy_tone = 0.0f;
@@ -557,6 +565,7 @@ struct GrimeValues {
     float noise_size = 3.0f;
     float ground = 0.0f;
     float ground_height = 0.6f;
+    float seam = 0.0f;
 };
 // A physically based material (metal/roughness, as artists know it).
 struct Material {

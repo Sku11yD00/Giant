@@ -8529,7 +8529,9 @@ byte block before the swell's in the water's data, `gpu::WaterBed`), the
 editor feeding tiles out to `k_water_bed_reach` (192 m) round the camera
 while a visible sea swells, with or without foliage (and to
 `k_grime_ground_reach`, 128 m, for shading's dirt splashed up from the
-ground, `ResolveExtras::grime_ground`; the crush only with foliage). The sea's vertex
+ground, `ResolveExtras::grime_ground`, and for the terrain's layers
+creeping up the foot of what stands on it, `gpu::TerrainSeam` and
+`seam_share` in terrain.slang; the crush only with foliage). The sea's vertex
 shader reads the ground under each corner (`shoaling` in water.slang):
 the swell's height fades to nothing over the last `k_shoal_depth` (2.5 m,
 times the sea's `waves`) of water and on dry ground, rising a little

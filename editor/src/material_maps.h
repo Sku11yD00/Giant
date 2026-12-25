@@ -820,7 +820,16 @@ inline ai::Json grime_schema() {
                 {"minimum", world::k_grime_ground_height_min},
                 {"maximum", world::k_grime_ground_height_max},
                 {"description", "How far up that dirt reaches, metres. Automatic by surface (brick, concrete, "
-                                "stone and plaster 0.8, wood and standard 0.6, metal 0.4); null: automatic again."}}}}},
+                                "stone and plaster 0.8, wood and standard 0.6, metal 0.4); null: automatic again."}}},
+              {"seam",
+               {{"type", {"number", "null"}},
+                {"minimum", 0},
+                {"maximum", world::k_grime_seam_max},
+                {"description", "How far up it the terrain's own look (grass, sand, snow) creeps, metres, with a "
+                                "ragged edge, so nothing meets the ground in a hard line; a rock's shoulders too, "
+                                "not flat tops, nor what stands on a road; 0 on inside walls whose floor lies flush with "
+                                "the terrain keeps them clean. Automatic by surface (dirt 0.15, brick, concrete, "
+                                "stone and plaster 0.1, wood and standard 0.08, metal 0.05, foliage, drywall and flesh 0); 0 turns it off; null: automatic again."}}}}},
             {"description", "Grime laid over the material where it is drawn, automatic by its surface "
                             "until a value is given. Under decals; not on the ground (its layers have "
                             "their own drift), skin, eyes, hair cards or glass."}};
@@ -838,6 +847,7 @@ inline void apply_grime(const ai::Json& json, world::Grime& grime) {
     apply("noise", grime.noise);
     apply("noise_size", grime.noise_size);
     apply("ground", grime.ground);
+    apply("seam", grime.seam);
     apply("ground_height", grime.ground_height);
 }
 
@@ -846,14 +856,14 @@ inline void apply_grime(const ai::Json& json, world::Grime& grime) {
 inline ai::Json grime_json(const world::Grime& grime) {
     const auto value = [](const std::optional<float>& v) { return v ? ai::Json(*v) : ai::Json(nullptr); };
     return {{"copy_tone", value(grime.copy_tone)}, {"noise", value(grime.noise)}, {"noise_size", value(grime.noise_size)},
-            {"ground", value(grime.ground)}, {"ground_height", value(grime.ground_height)}};
+            {"ground", value(grime.ground)}, {"ground_height", value(grime.ground_height)}, {"seam", value(grime.seam)}};
 }
 
 // What is drawn, automatic values and all (get_entity's `grime_drawn`).
 inline ai::Json grime_drawn_json(const world::Material& m) {
     const world::GrimeValues drawn = world::grime_of(m);
     return {{"copy_tone", drawn.copy_tone}, {"noise", drawn.noise}, {"noise_size", drawn.noise_size},
-            {"ground", drawn.ground}, {"ground_height", drawn.ground_height}};
+            {"ground", drawn.ground}, {"ground_height", drawn.ground_height}, {"seam", drawn.seam}};
 }
 
 } // namespace giant::editor

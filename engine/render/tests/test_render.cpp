@@ -2108,6 +2108,154 @@ GIANT_TEST("render: d3d12 dirt splashed up from the ground darkens the foot of w
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 the ground's own layers creep up the foot of what stands on it, frayed; not up a flat top, nor what can move") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 64, k_h = 96;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // Green ground (a terrain layer) 100 m up, its heights over the tiles round the place.
+    const DVec3 foot{-6'400.0 + 20.0, 100.0, 640.0 + 20.0};
+    renderer->set_foliage_ground_grid(64.0, 64);
+    const auto ground = [&](float height) {
+        for (i32 z = 9; z <= 11; ++z) {
+            for (i32 x = -101; x <= -99; ++x) {
+                GIANT_CHECK(renderer->set_foliage_heights(x, z, std::vector<float>(usize{64} * 64, height)));
+            }
+        }
+    };
+    ground(100.0f);
+    std::vector<Material> materials(2);
+    materials[0].terrain = true;
+    materials[0].base_color = {0.05f, 0.5f, 0.05f};
+    materials[1].base_color = {0.9f, 0.03f, 0.03f};
+    materials[1].roughness = 0.9f;
+    std::vector<TerrainLayer> layers(1);
+    layers[0].base_color = {0.05f, 0.5f, 0.05f};
+    // A red wall 4 m high, its foot on the ground, seen square on.
+    std::vector<Instance> instances(2);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = foot;
+    instances[0].scale = {200.0f, 1.0f, 200.0f};
+    instances[0].always_mesh = true;
+    instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[1].position = foot + DVec3{0.0, 2.0, 0.0};
+    instances[1].scale = {8.0f, 4.0f, 0.4f};
+    instances[1].material = 1;
+    instances[1].always_mesh = true;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.antialiasing = false;
+    frame.settings.gi = false;
+    frame.settings.shadows = false;
+    frame.settings.contact_shadows = false;
+    frame.settings.voxel_world = false;
+    frame.settings.multisampling = false; // (each pixel one surface)
+    frame.settings.tone_mapper = ToneMapper::linear;
+    frame.settings.ambient_occlusion = false;
+    frame.view.position = foot + DVec3{0.0, 1.0, 3.0};
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.0f, 1.0f, 1.0f});
+    frame.lighting.sun_light = {1.0f, 1.0f, 1.0f};
+    frame.lighting.sky_light = {0.1f, 0.1f, 0.1f};
+    frame.lighting.ground_light = {0.1f, 0.1f, 0.1f};
+    const auto draw = [&](float amount, Blotches blotches) {
+        materials[1].grime_seam = amount;
+        instances[1].blotches = blotches;
+        frame.materials = materials;
+        frame.instances = instances;
+        frame.terrain_layers = layers;
+        for (int i = 0; i < 12; ++i) { // (the heights' tiles uploaded within the frames' budget)
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    // How many of the rows' pixels between two heights over the wall's foot are green, in hundredths.
+    const auto greens = [&](const std::vector<u8>& p, double low, double high) {
+        if (p.size() != usize{k_w} * k_h * 4) return -1;
+        const double across = std::tan(degrees_to_radians(frame.view.vertical_fov_degrees) * 0.5);
+        const auto row = [&](double up) { return (0.5 - 0.5 * (up - 1.0) / (2.8 * across)) * k_h; }; // (its face 0.2 m nearer)
+        int seen = 0, green = 0;
+        for (u32 y = 0; y < k_h; ++y) {
+            if (y < row(high) || y + 1.0 > row(low)) continue;
+            for (u32 x = 0; x < k_w; ++x) {
+                const usize i = (usize{y} * k_w + x) * 4;
+                ++seen;
+                green += p[i + 1] > p[i] ? 1 : 0;
+            }
+        }
+        return seen > 0 ? green * 100 / seen : -1;
+    };
+    const auto off = draw(0.0f, Blotches::world);
+    const auto on = draw(0.5f, Blotches::world);
+    const auto rides = draw(0.5f, Blotches::own); // (what can move takes none)
+    std::printf("ground creeping up: off %d; on, foot %d middle %d over it %d; own %d\n", greens(off, 0.0, 0.5), greens(on, 0.0, 0.12),
+                greens(on, 0.12, 0.38), greens(on, 0.55, 1.5), greens(rides, 0.0, 0.5));
+    GIANT_CHECK(greens(off, 0.0, 0.5) == 0);
+    GIANT_CHECK(greens(on, 0.0, 0.12) >= 80);
+    GIANT_CHECK(greens(on, 0.12, 0.38) >= 15 && greens(on, 0.12, 0.38) <= 90); // (ragged: neither all nor none)
+    GIANT_CHECK(greens(on, 0.55, 1.5) == 0);
+    GIANT_CHECK(greens(rides, 0.0, 0.5) == 0);
+    frame.settings.grime = false;
+    GIANT_CHECK(greens(draw(0.5f, Blotches::world), 0.0, 0.5) == 0);
+    frame.settings.grime = true;
+    // Multisampled, no dotted line of bare wall where the two meet (pixels most of the ground's).
+    frame.settings.multisampling = true;
+    const auto smooth = draw(0.5f, Blotches::world);
+    std::printf("multisampled: foot %d over it %d\n", greens(smooth, -0.04, 0.12), greens(smooth, 0.55, 1.5));
+    GIANT_CHECK(greens(smooth, -0.04, 0.12) >= 80 && greens(smooth, 0.55, 1.5) == 0);
+    // Then up at the wall's top edge against the sky, where its foot was in the picture: nothing left of that.
+    const Quat level = frame.view.orientation;
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, 1.08f);
+    const auto top = draw(0.5f, Blotches::world);
+    const auto bare = draw(0.0f, Blotches::world);
+    int worst = 0;
+    for (usize i = 0; i < top.size() && i < bare.size(); ++i) worst = std::max(worst, std::abs(int{top[i]} - int{bare[i]}));
+    std::printf("top edge: worst %d\n", worst);
+    GIANT_CHECK(top.size() == usize{k_w} * k_h * 4 && worst <= 2);
+    frame.view.orientation = level;
+    frame.settings.multisampling = false;
+    // A slab a hand high, seen from straight above: its flat top stays its own.
+    instances[1].position = foot + DVec3{0.0, 0.05, 0.0};
+    instances[1].scale = {20.0f, 0.1f, 20.0f};
+    frame.view.position = foot + DVec3{0.0, 3.1, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -1.5707963f);
+    const auto slab = draw(0.5f, Blotches::world);
+    usize lost = 0;
+    for (usize i = 0; i + 3 < slab.size(); i += 4) lost += slab[i + 1] > slab[i] ? 1u : 0u;
+    GIANT_CHECK(slab.size() == usize{k_w} * k_h * 4 && lost == 0);
+    frame.view = {};
+    frame.view.position = foot + DVec3{0.0, 1.0, 3.0};
+    instances[1].position = foot + DVec3{0.0, 2.0, 0.0};
+    instances[1].scale = {8.0f, 4.0f, 0.4f};
+    ground(98.0f); // (the ground's heights 2 m under its foot: clean)
+    GIANT_CHECK(greens(draw(0.5f, Blotches::world), 0.0, 0.5) == 0);
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 a material that casts no shadow (eyelashes) leaves none; made to cast, it does") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;

@@ -85,7 +85,7 @@ static_assert(sizeof(Instance) == 64);
 inline constexpr u32 k_always_mesh_bit = 0x8000'0000u;
 inline constexpr u32 k_laid_bit = 0x4000'0000u; // Instance::material: Instance::laid
 inline constexpr u32 k_blotches_own_bit = 0x2000'0000u;  // Instance::material: render::Blotches::own
-inline constexpr u32 k_blotches_none_bit = 0x1000'0000u; // and Blotches::none
+inline constexpr u32 k_blotches_none_bit = 0x1000'0000u; // and Blotches::none; both: Blotches::paved
 // Instance::material: the material's index is its low 20 bits; over them, 8 bits of the copy's tone
 // (render::Instance::seed hashed, 0 to k_copy_tones - 1: Material::copy_tone), then the four flags.
 inline constexpr u32 k_material_index_mask = 0x000F'FFFFu;
@@ -120,6 +120,10 @@ inline constexpr u32 k_material_look_shift = 8;
 inline constexpr u32 k_material_blades = 1u << 16;
 // Material::flags: not drawn into shadow pages (render::Material::casts_shadow false).
 inline constexpr u32 k_material_no_shadow = 1u << 17;
+// Material::flags: how far up what stands on the ground it creeps (render::Material::grime_seam), 8 bits,
+// 255 of them k_seam_most metres; 0: not at all.
+inline constexpr u32 k_material_seam_shift = 18;
+inline constexpr float k_seam_most = 0.5f;
 // RasterPush::kinds: the pass draws a shadow (its materials with k_material_no_shadow left out).
 inline constexpr u32 k_kinds_shadow = 1u << 8;
 // A material's kind, as the visibility raster draws it in its own pass
@@ -1342,6 +1346,15 @@ struct TerrainPush {
     float paint_origin[2]; // the camera from that tile's corner, metres
 };
 static_assert(sizeof(TerrainPush) == 128);
+// Right after the layers at TerrainPush::layers: what the ground creeping up things needs (terrain.slang's
+// seam_share).
+struct TerrainSeam {
+    u32 depth; // read descriptor: the scene's depth
+    u32 on;    // 1: some material has it, and the ground's heights are there
+    u32 pad[2];
+    WaterBed heights;
+};
+static_assert(sizeof(TerrainSeam) == 64);
 
 // smaa.slang's SmaaPush (all three passes).
 struct SmaaPush {

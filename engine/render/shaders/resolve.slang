@@ -171,6 +171,7 @@ struct Hit {
     uint copy_tone; // the instance's tone (common.slang Instance::copy_tone)
     bool blotches_own;  // grime's blotches lie in its own space, not the world (common.slang's Instance)
     bool blotches_none; // it takes none
+    bool paved;         // it stands on a road: the ground does not creep up it
     float3 blotch_at;   // where they are read, metres: camera-relative, unbent by the wind, or (own) along
                         // its own axes, moved by its tone
     uint cluster;  // the visible list's cluster index
@@ -204,6 +205,7 @@ Hit no_hit() {
     h.copy_tone = 0;
     h.blotches_own = false;
     h.blotches_none = true;
+    h.paved = false;
     h.blotch_at = float3(0.0, 0.0, 0.0);
     h.cluster = 0;
     h.level = 0;
@@ -458,6 +460,7 @@ Hit surface_at(Frame f, Extras e, float4 position, uint2 vis) {
     h.copy_tone = inst.copy_tone;
     h.blotches_own = inst.blotches_own;
     h.blotches_none = inst.blotches_none;
+    h.paved = inst.paved;
     const float3 at_rest = pa * w.x + pb * w.y + pc * w.z;
     h.blotch_at = to_world(inst, at_rest); // (not where the wind bends it to: they would crawl over a tree)
     if (inst.blotches_own) {
@@ -524,9 +527,8 @@ float grime_layers(float3 p, float3 period, float finer, float2 weights, uint sa
     return sum;
 }
 
-// Dirt splashed up from the ground: within k_grime_ground_reach of the camera (renderer.h's), what its
+// Dirt splashed up from the ground (within ground_heights.slang's k_grime_ground_reach of the camera): what its
 // colour is times at its worst (a brown darkening, not a grey one).
-static const float k_grime_ground_reach = 128.0;
 static const float3 k_grime_ground_tint = float3(0.42, 0.34, 0.26);
 static const float k_grime_wrap = 4096.0;   // gpu::k_grime_wrap
 static const uint k_grime_ground_at = 632u; // gpu::ResolveExtras::grime_ground
@@ -2481,7 +2483,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         far_grass_light = tn.a < 0.0 ? 1.0 : saturate(tn.a); // (negative: a road's soft edge over it, terrain.slang)
         n = from_behind ? -n : n;
         metal = 0.0;
-    } else if (extras.terrain_on != 0u && s.laid_soft > 0.0) {
+    } else if (extras.terrain_on != 0u &&
+               (s.laid_soft > 0.0 || (!s.laid && !s.blotches_own && !s.blotches_none && !s.paved && seam_lip(s.flags) > 0.0))) {
         // A road's soft edge: the ground's own shading there (terrain.slang's pass shades it as the
         // ground under it, and gives how much of it shows), so the surface frays into the ground.
         const float4 tn = read_texture(extras.terrain_normal).Load(int3(int2(pixel), 0));
@@ -2489,7 +2492,16 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         // ground's was shaded here. Else the pixel's own surface is the ground and this the
         // road's share of the pixel, at its very edge: the ground's look by its softness, or
         // the edge shows as a dotted dark line.)
-        const float ground = tn.a < 0.0 ? saturate(-tn.a) : (tn.a > 1.5 ? 0.0 : s.laid_soft);
+        // (Under -1: shaded there as the ground creeping up something, not under a road.)
+        float ground = tn.a > 1.5 ? 0.0 : (tn.a < 0.0 && tn.a >= -1.0 ? -tn.a : s.laid_soft);
+        if (!s.laid && tn.a <= 1.5) {
+            // What stands on the ground: how much of it creeps up it here, worked out for this surface
+            // itself (a pixel at an edge has others: the ground at its foot, a wall far behind it).
+            const WaterBed heights = load_ground_heights(read_buffer(push.extras), push.extras_offset + k_grime_ground_at);
+            float4 foot;
+            ground = seam_share(heights, s.world, s.n.y, seam_lip(s.flags), s.radius,
+                                length(s.world) * 2.0 / max(f.p11 * f.height, 1e-6), extras.grime_place.xz, foot);
+        }
         if (ground > 0.0) {
             const float4 sr = read_texture(extras.terrain_surface).Load(int3(int2(pixel), 0));
             base = lerp(base, sr.rgb, ground);
@@ -2497,7 +2509,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
             metal *= 1.0 - ground;
             emissive *= 1.0 - ground;
             const float3 ground_n = safe_normalize(ao_octahedral(tn.xy).xzy, surface_n);
-            n = safe_normalize(lerp(n, from_behind ? -ground_n : ground_n, ground), n);
+            n = safe_normalize(lerp(n, from_behind && s.laid ? -ground_n : ground_n, ground), n);
             layer_occlusion = lerp(1.0, saturate(tn.b), ground);
         }
     }

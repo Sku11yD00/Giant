@@ -299,14 +299,16 @@ float lod_error_of(const RenderSettings& s) {
 
 gpu::MaterialWind wind_of(const Material& m) { return {wind_value(m.sway), wind_value(m.flutter)}; }
 
+// Material::flags of what shades by its own look: no grime.
+constexpr u32 k_grime_own_look = gpu::k_material_terrain | gpu::k_material_skin | gpu::k_material_eye |
+                                 gpu::k_material_hair_cards | gpu::k_material_glass;
+
 // What a material lays over its colour (gpu::MaterialGrime): none on what shades by its own look
 // (the ground, skin, an eye, hair cards, glass), nor anything not a number.
 // (`flags`: its gpu::Material's, which say what it is drawn as this frame.)
 gpu::MaterialGrime grime_of(const Material& m, u32 flags) {
     gpu::MaterialGrime g{};
-    const u32 own_look = gpu::k_material_terrain | gpu::k_material_skin | gpu::k_material_eye |
-                         gpu::k_material_hair_cards | gpu::k_material_glass;
-    if ((flags & own_look) != 0u) return g;
+    if ((flags & k_grime_own_look) != 0u) return g;
     g.copy_tone = std::isfinite(m.copy_tone) ? std::clamp(m.copy_tone, 0.0f, 1.0f) : 0.0f;
     g.noise = std::isfinite(m.grime_noise) ? std::clamp(m.grime_noise, 0.0f, 1.0f) : 0.0f;
     // A whole number of cells across the wrap, so the world's wrapped place shows no seam.
@@ -316,6 +318,13 @@ gpu::MaterialGrime grime_of(const Material& m, u32 flags) {
     g.ground = std::isfinite(m.grime_ground) ? std::clamp(m.grime_ground, 0.0f, 1.0f) : 0.0f;
     g.ground_height = std::isfinite(m.grime_ground_height) ? std::clamp(m.grime_ground_height, 0.05f, 10.0f) : 0.6f;
     return g;
+}
+
+// How far the ground creeps up it, as Material::flags keep it (gpu::k_material_seam_shift).
+u32 seam_bits(const Material& m, u32 flags) {
+    if ((flags & k_grime_own_look) != 0u || !std::isfinite(m.grime_seam) || !(m.grime_seam > 0.0f)) return 0;
+    const float share = std::min(m.grime_seam / gpu::k_seam_most, 1.0f) * 255.0f;
+    return std::max(1u, static_cast<u32>(share + 0.5f)) << gpu::k_material_seam_shift;
 }
 
 // How far an instance can sway past its bounds this frame (common.slang's
@@ -400,7 +409,8 @@ struct Renderer::FrameData {
     bool skin = false;              // a skin material this frame (with its looks)
     bool spread = false;            // one whose look spreads its light (strength over 0)
     bool relief = false;            // skin relief's lists made and drawn this frame (main view, GPU culling)
-    bool grime_ground = false; // some material has dirt splashed up from the ground
+    bool grime_ground = false; // some material has dirt splashed up from the ground, or a seam (the heights are wanted)
+    bool grime_seam = false;   // the ground creeps up some material
     rhi::TransientMemory grime; // a gpu::MaterialGrime per material, the default last (none: no grime anywhere)
     rhi::TransientMemory relief_reach; // with relief: a float per material, the default last (gpu::CullPush::relief_reach)
     rhi::TransientMemory skin_looks; // gpu::SkinLook each
@@ -6661,7 +6671,14 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     m_gpu_grime.clear();
     bool any_grime = false;
     data.grime_ground = false;
+    data.grime_seam = false;
     for (usize i = 0; i < material_limit; ++i) {
+        // (The ground creeping up it: in its flags, terrain.slang's pass reads no table for it.)
+        if (const u32 seam = frame.settings.grime ? seam_bits(frame.materials[i], m_gpu_materials[i].flags) : 0u; seam != 0u) {
+            m_gpu_materials[i].flags |= seam;
+            data.grime_ground = true;
+            data.grime_seam = true;
+        }
         m_gpu_grime.push_back(grime_of(frame.materials[i], m_gpu_materials[i].flags));
         any_grime = any_grime || m_gpu_grime.back().copy_tone > 0.0f || m_gpu_grime.back().noise > 0.0f || m_gpu_grime.back().ground > 0.0f;
         data.grime_ground = data.grime_ground || m_gpu_grime.back().ground > 0.0f;
@@ -6815,7 +6832,12 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             // stones apart, as the relief's own mesh reads it, at a sixteenth of a 4096 image's memory.)
             if (l.height_texture != k_no_texture) note_wanted(l.height_texture, k_terrain_height_sharpness);
         }
-        data.terrain_layers = cmd.upload({reinterpret_cast<const u8*>(layers.data()), count * sizeof(gpu::TerrainLayer)});
+        // (With room after them for gpu::TerrainSeam, filled in before their pass.)
+        data.terrain_layers = cmd.allocate(static_cast<u32>(count * sizeof(gpu::TerrainLayer) + sizeof(gpu::TerrainSeam)));
+        if (data.terrain_layers.data != nullptr) {
+            std::memcpy(data.terrain_layers.data, layers.data(), count * sizeof(gpu::TerrainLayer));
+            std::memset(data.terrain_layers.data + count * sizeof(gpu::TerrainLayer), 0, sizeof(gpu::TerrainSeam));
+        }
         data.terrain_count = data.terrain_layers.data != nullptr ? static_cast<u32>(count) : 0u;
     }
 
@@ -7503,6 +7525,17 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             tp.paint_origin[0] = static_cast<float>(frame.view.position.x - tx * size);
             tp.paint_origin[1] = static_cast<float>(frame.view.position.z - tz * size);
         }
+        if (data.grime_seam && m_foliage_heights->tiles() > 0) {
+            if (!m_bed_asked) take_ground_heights(cmd); // (nothing culled on the GPU this frame: no foliage pass)
+            if (m_bed_on && m_foliage_heights->samples() > 0) {
+                gpu::TerrainSeam seam{};
+                seam.depth = m_device.read_descriptor(m_depth);
+                seam.on = 1;
+                seam.heights = ground_heights_of(frame.view);
+                std::memcpy(data.terrain_layers.data + data.terrain_count * sizeof(gpu::TerrainLayer), &seam, sizeof(seam));
+                cmd.barrier(m_depth, rhi::ResourceState::shader_read);
+            }
+        }
         cmd.set_pipeline(m_terrain_pass);
         cmd.push(tp);
         cmd.dispatch((m_width + 7) / 8, (m_height + 7) / 8);
@@ -7598,6 +7631,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         extras.grime_offset = static_cast<u32>(data.grime.offset);
         extras.grime_count = data.material_count;
         extras.grime_on = 1u;
+    }
+    if (settings.grime) {
         const auto wrap = [](double v) {
             const double m = std::fmod(v, gpu::k_grime_wrap);
             return std::isfinite(m) ? static_cast<float>(m < 0.0 ? m + gpu::k_grime_wrap : m) : 0.0f;
@@ -7605,10 +7640,10 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         extras.grime_place[0] = wrap(frame.view.position.x);
         extras.grime_place[1] = wrap(frame.view.position.y);
         extras.grime_place[2] = wrap(frame.view.position.z);
-        if (data.grime_ground && m_foliage_heights->tiles() > 0) {
-            if (!m_bed_asked) take_ground_heights(cmd); // (nothing culled on the GPU this frame: no foliage pass)
-            if (m_bed_on && m_foliage_heights->samples() > 0) extras.grime_ground = ground_heights_of(frame.view);
-        }
+    }
+    if (settings.grime && data.grime_ground && m_foliage_heights->tiles() > 0) {
+        if (!m_bed_asked) take_ground_heights(cmd); // (nothing culled on the GPU this frame: no foliage pass)
+        if (m_bed_on && m_foliage_heights->samples() > 0) extras.grime_ground = ground_heights_of(frame.view);
     }
     const bool shadows = m_shadows_on && data.shadow_table.data != nullptr && data.shadow_levels.data != nullptr;
     // Nothing the far field could show (no level has stand-ins): no march.

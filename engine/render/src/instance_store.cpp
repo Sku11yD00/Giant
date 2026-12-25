@@ -59,8 +59,8 @@ gpu::Instance to_gpu(const Instance& in, const DVec3& anchor, u32 anchor_at, u32
     out.material |= copy_tone_of(in.seed) << gpu::k_copy_tone_shift;
     out.material |= in.always_mesh ? gpu::k_always_mesh_bit : 0u;
     out.material |= in.laid ? gpu::k_laid_bit : 0u;
-    out.material |= in.blotches == Blotches::own ? gpu::k_blotches_own_bit : 0u;
-    out.material |= in.blotches == Blotches::none ? gpu::k_blotches_none_bit : 0u;
+    out.material |= in.blotches == Blotches::own || in.blotches == Blotches::paved ? gpu::k_blotches_own_bit : 0u;
+    out.material |= in.blotches == Blotches::none || in.blotches == Blotches::paved ? gpu::k_blotches_none_bit : 0u;
     out.max_scale = std::max({std::fabs(in.scale.x), std::fabs(in.scale.y), std::fabs(in.scale.z)});
     out.anchor = anchor_at;
     return out;
