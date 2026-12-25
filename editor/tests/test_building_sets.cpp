@@ -3,9 +3,12 @@
 // and pieces placed by role, fitted and shared.
 #include "../src/building_commands.h"
 #include "../src/mesh_library.h"
+#include "../src/scene_render.h"
 #include "../src/viewport_pick.h"
 
 #include "giant/core/text.h"
+#include "giant/rhi/rhi.h"
+#include "giant/render/renderer.h"
 #include "gltf_test_files.h"
 #include "giant_test.h"
 
@@ -585,4 +588,46 @@ GIANT_TEST("building tool: Shift sides step by eighths of a turn and whole modul
     GIANT_CHECK(f.run("remove_building_set", {{"name", "b"}}).ok);
     // (Its set gone: the tool takes the first there is.)
     GIANT_CHECK(f.run("set_viewport_tool", {{"tool", "build"}}).value["build_set"] == "grey box");
+}
+
+GIANT_TEST("building draw cost: a 20,000-piece street shares its meshes and materials, unbroken pieces draw as whole boxes") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    const std::unique_ptr<rhi::Device> device = rhi::create_device(desc);
+    const std::unique_ptr<render::Renderer> renderer = render::Renderer::create(*device);
+    ai::CommandRegistry commands;
+    MeshLibrary meshes(renderer.get());
+    EditorState state;
+    state.meshes = &meshes;
+    register_scene_commands(commands, state);
+    register_building_commands(commands, state);
+    const auto run = [&](const char* name, const Json& args) { return commands.execute(name, args, {}); };
+    GIANT_CHECK(run("make_grey_box_set", Json::object()).ok);
+    // 500 houses of 40 pieces: rooms 12 x 8 with walls, floor and ceiling, three storeys tall in walls.
+    usize pieces = 0;
+    for (int h = 0; h < 500 && pieces < 20000; ++h) {
+        const double x = (h % 25) * 16.0;
+        const double z = (h / 25) * 12.0;
+        const ai::CommandResult r = run("build_room", {{"set", "grey box"},
+                                                     {"points", {at(x, 0, z), at(x + 12, 0, z), at(x + 12, 0, z + 8), at(x, 0, z + 8)}},
+                                                     {"ceiling", true}});
+        GIANT_CHECK(r.ok);
+        pieces += r.value["ids"].size();
+    }
+    SceneFrame frame;
+    const auto t0 = std::chrono::steady_clock::now();
+    scene_frame(state.scene, *renderer, meshes, frame);
+    const double first = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    const auto t1 = std::chrono::steady_clock::now();
+    scene_frame(state.scene, *renderer, meshes, frame);
+    const double again = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t1).count();
+    usize drawn = 0;
+    for (const render::Instance& i : frame.instances) drawn += i.mesh != render::k_no_mesh;
+    std::printf("    %zu pieces: %zu instances drawn, %zu materials, first frame %.0f ms, next %.1f ms\n", pieces, drawn,
+                frame.materials.size(), first, again);
+    // Every unbroken piece draws as its whole boxes: a wall as one, a window as four, a floor as one...
+    GIANT_CHECK(drawn <= pieces * 4);
+    GIANT_CHECK(drawn >= pieces);
+    // ...and every placement shares the set's few looks (one material entry each, whatever the count).
+    GIANT_CHECK(frame.materials.size() <= usize{8});
 }
