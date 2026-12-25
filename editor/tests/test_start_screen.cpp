@@ -21,6 +21,7 @@ namespace {
 
 struct Screen {
     std::unique_ptr<platform::Window> window;
+    std::unique_ptr<rhi::Device> device;
 
     Screen() {
         platform::WindowDesc desc;
@@ -28,8 +29,11 @@ struct Screen {
         desc.width = 800;
         desc.height = 450;
         window = platform::Window::create(desc);
+        rhi::DeviceDesc device_desc;
+        device_desc.backend = rhi::Backend::null;
+        device = rhi::create_device(device_desc);
     }
-    bool ok() const { return window != nullptr; }
+    bool ok() const { return window != nullptr && device != nullptr; }
 };
 
 rhi::PipelineProgress at(u32 done, u32 total, double seconds) {
