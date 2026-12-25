@@ -1193,6 +1193,7 @@ GIANT_TEST("render: shadow pages asked for are drawn, a pass per level, and cach
     frame.settings.shadows = false;
     st = s.draw(frame);
     GIANT_CHECK(!st.shadows && st.shadow_draws == 0);
+    GIANT_CHECK(!st.sun_pass && st.lean_shading); // (no sun to look up: the smaller shader)
     frame.settings.shadows = true;
     frame.settings.shadow_pages_per_frame = 64;
     st = s.draw(frame);
@@ -1517,7 +1518,9 @@ GIANT_TEST("render: d3d12 lights a scene on the software adapter") {
         const TextureId height_map = renderer->add_texture(material_desc(16, 16, rhi::Format::rgba8_unorm), stripes);
         GIANT_CHECK(decals[0].color_map != k_no_texture && height_map != k_no_texture);
         const Vec3 side_sun = frame.lighting.sun_direction;
+        const Vec3 dim_sky = frame.lighting.sky_light, dim_ground = frame.lighting.ground_light;
         frame.lighting.sun_direction = {0.0f, 0.5f, 0.8660254f}; // (over the camera, across the stripes)
+        frame.lighting.sky_light = frame.lighting.ground_light = {0.2f, 0.2f, 0.2f}; // (what is left in full shade: not black)
         for (const bool gpu : {false, true}) {
             decals[0].height_map = k_no_texture;
             decals[0].depth = 0.0f;
@@ -1543,6 +1546,8 @@ GIANT_TEST("render: d3d12 lights a scene on the software adapter") {
             }
         }
         frame.lighting.sun_direction = side_sun;
+        frame.lighting.sky_light = dim_sky;
+        frame.lighting.ground_light = dim_ground;
         decals[0].height_map = k_no_texture;
     }
     // Anti-aliasing (on by default) only softens edges: with it off the
@@ -2321,6 +2326,7 @@ GIANT_TEST("render: d3d12 a soft shadow crosses the seam of two ground pieces wi
     GIANT_CHECK(renderer->last_stats().multisampled);
     GIANT_CHECK(renderer->last_stats().shadows && renderer->last_stats().shadow_waiting == 0);
     const auto search = draw(DebugView::shadow_search, 0.0);
+    GIANT_CHECK(!renderer->last_stats().screen_reflections && !renderer->last_stats().lean_shading);
     // A step of 10 cm at the seam (five pixels and more from the upper piece's plane): two faces,
     // the lower of which may lie in the upper's shadow, so its share keeps its own lookup.
     const auto step = draw(DebugView::shadow_search, 0.1);
