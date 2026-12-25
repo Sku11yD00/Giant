@@ -38,6 +38,9 @@ struct NativeWindow {
 // Opens a folder in the system's file manager (Explorer, Finder, the desktop's). False if it could not.
 bool open_in_file_manager(const std::filesystem::path& folder);
 
+// The PC runs on its battery now (false: plugged in, no battery, or not known).
+bool on_battery();
+
 class Window {
 public:
     // Returns null (and logs why) if the window cannot be created.

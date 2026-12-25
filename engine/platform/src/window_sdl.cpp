@@ -125,6 +125,8 @@ bool Window::request_fullscreen(bool on) {
 
 bool Window::fullscreen() const { return (SDL_GetWindowFlags(m_impl->window) & SDL_WINDOW_FULLSCREEN) != 0; }
 
+bool on_battery() { return SDL_GetPowerInfo(nullptr, nullptr) == SDL_POWERSTATE_ON_BATTERY; }
+
 Window::ScreenMode Window::screen_mode() const {
     ScreenMode out;
     const SDL_DisplayID display = SDL_GetDisplayForWindow(m_impl->window);

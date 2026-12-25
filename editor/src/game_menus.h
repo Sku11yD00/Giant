@@ -108,8 +108,9 @@ public:
         bool graphics_auto = true;
         render::GraphicsQuality graphics = render::GraphicsQuality::high;
         std::string graphics_picked_for;
-        // On Auto: this PC held the level through k_held_seconds of play (FrameCheck), and is watched no more.
-        bool graphics_checked = false;
+        // On Auto: the picture's pixels this PC held the level at through k_held_seconds of play
+        // (FrameCheck); it is watched no more unless the picture is made larger. 0: not yet.
+        u32 graphics_checked = 0;
         bool operator==(const Settings&) const = default;
     };
     const Settings& settings() const { return m_settings; }
@@ -130,9 +131,18 @@ public:
     void detect_graphics(const render::Hardware& hardware, bool again = false);
     // A frame of the program, timed: a game on Auto whose graphics card cannot hold the level's frame
     // rate goes one level down (FrameCheck; kept, as the pick is, until another PC or Detect again),
-    // one that holds it is watched no more. `watched`: the frame was play and nothing else (the
-    // window in front, no export); menus and loading screens are left out here.
-    void check_frame(float frame_ms, float gpu_ms, bool watched);
+    // one that holds it is watched no more. The lower level comes with the next menu or loading
+    // screen, where making its images anew is not seen, or after k_lower_within seconds of play.
+    struct TimedFrame {
+        float frame_ms = 0.0f, gpu_ms = 0.0f;
+        u32 pixels = 0;     // of the picture drawn
+        u32 refresh_hz = 0; // of the screen the window is on now (0: not known)
+        // Play and nothing else: the window in front, no photo mode, pause, view jump or export, not
+        // on a battery (menus and loading screens are left out here).
+        bool watched = true;
+    };
+    static constexpr double k_lower_within = 120.0;
+    void check_frame(const TimedFrame& frame);
     static constexpr usize k_most_hardware_key = 512; // (longer, from a file: picked again)
     const render::Hardware& hardware() const { return m_hardware; }
     const render::GraphicsPick& graphics_pick() const { return m_pick; }
@@ -312,6 +322,9 @@ private:
     render::Hardware m_hardware;
     render::GraphicsPick m_pick;
     FrameCheck m_frame_check;
+    u32 m_checked_pixels = 0;    // the picture's size what m_frame_check counted was drawn at
+    double m_lower_wait = -1.0;  // a level to go down, this many seconds of play from now at most (< 0: none)
+    void lower_graphics();
     std::string graphics_shown() const; // "Auto (High)", "Medium", in the game's language
     Settings m_written; // as the file has them (or will, once the job under way is done)
     std::string m_file;

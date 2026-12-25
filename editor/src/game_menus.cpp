@@ -517,6 +517,7 @@ GameMenus::Settings GameMenus::clamped(const Settings& s) {
     if (!out.language.empty() && !world::language_code_problem(out.language).empty()) out.language.clear();
     out.keys = s.keys.cleaned();
     if (static_cast<u32>(s.graphics) >= render::k_graphics_quality_count) out.graphics = render::GraphicsQuality::high;
+    if (!out.graphics_auto) out.graphics_checked = 0; // (a level by hand is not watched)
     if (out.graphics_picked_for.size() > k_most_hardware_key) out.graphics_picked_for.clear(); // (picked again)
     if (s.window_width == 0 || s.window_height == 0) { // (none kept: as the program makes it)
         out.window_width = 0;
@@ -740,8 +741,9 @@ GameMenus::Settings settings_from_text(std::string_view text, std::vector<std::s
         } else {
             s.graphics_auto = is_auto->get<bool>();
             s.graphics = *named;
-            // (Not there, or no true or false: the game watches again, no harm done.)
-            if (const auto checked = graphics->find("checked"); checked != graphics->end() && checked->is_boolean()) s.graphics_checked = checked->get<bool>();
+            // (Not there, or no count of pixels: the game watches again, no harm done.)
+            if (const auto checked = graphics->find("checked"); checked != graphics->end() && checked->is_number_unsigned())
+                s.graphics_checked = static_cast<u32>(std::min<u64>(checked->get<u64>(), 0xffffffffu));
             if (picked_for != graphics->end()) s.graphics_picked_for = picked_for->get<std::string>().substr(0, GameMenus::k_most_hardware_key + 1);
         }
     }
@@ -1042,7 +1044,7 @@ void GameMenus::show_values() {
     v.set("graphics.quality", graphics_shown());
     v.set("graphics.pc", m_hardware.gpu.empty() ? std::string() : with_parts(said(&v, "graphics.this_pc"), {{"pc", render::hardware_text(m_hardware)}}));
     // (Not what this PC is recommended: picked by hand, or on Auto lowered as it was too slow: said.)
-    v.set("graphics.note", m_hardware.gpu.empty() || m_settings.graphics == m_pick.quality
+    v.set("graphics.note", m_hardware.gpu.empty() || m_settings.graphics == m_pick.quality || (m_settings.graphics_auto && m_settings.graphics > m_pick.quality)
                                ? std::string()
                                : with_parts(said(&v, m_settings.graphics_auto ? "graphics.lowered" : "graphics.recommended"),
                                             {{"level", said(&v, std::string("graphics.") + render::to_string(m_pick.quality))}}));
@@ -1071,8 +1073,9 @@ void GameMenus::detect_graphics(const render::Hardware& hardware, bool again) {
     if (s.graphics_auto && (again || s.graphics_picked_for != key)) {
         s.graphics = m_pick.quality;
         s.graphics_picked_for = key;
-        s.graphics_checked = false;
+        s.graphics_checked = 0;
         m_frame_check.restart();
+        m_lower_wait = -1.0;
         std::string why;
         for (const std::string& w : m_pick.why) why += (why.empty() ? "" : "; ") + w;
         log_info("graphics", "this PC: " + render::hardware_text(hardware) + ". Picked " + render::to_string(m_pick.quality) + " (" + why + ")");
@@ -1084,27 +1087,50 @@ void GameMenus::detect_graphics(const render::Hardware& hardware, bool again) {
     show_values();
 }
 
-void GameMenus::check_frame(float frame_ms, float gpu_ms, bool watched) {
-    if (!m_state.game_mode || !m_settings.graphics_auto || m_settings.graphics_checked ||
-        m_settings.graphics == render::GraphicsQuality::low)
+void GameMenus::lower_graphics() {
+    m_lower_wait = -1.0;
+    m_frame_check.restart();
+    Settings s = m_settings;
+    s.graphics = static_cast<render::GraphicsQuality>(static_cast<u32>(s.graphics) - 1);
+    log_info("graphics", std::string("this PC does not hold ") + render::to_string(m_settings.graphics) + ": " + render::to_string(s.graphics) + " from now on");
+    set_settings(s);
+}
+
+void GameMenus::check_frame(const TimedFrame& frame) {
+    if (!m_state.game_mode || !m_settings.graphics_auto || m_settings.graphics == render::GraphicsQuality::low) {
+        m_lower_wait = -1.0;
         return;
-    if (!watched || m_menu != Menu::none || m_state.play == nullptr || !m_state.play->playing()) {
+    }
+    // (A tenth more or less is the same size: a window's edge dragged a little.)
+    const auto larger = [](u32 a, u32 b) { return static_cast<u64>(a) * 10 > static_cast<u64>(b) * 11; };
+    if (m_settings.graphics_checked != 0 && !larger(frame.pixels, m_settings.graphics_checked)) return;
+    if (frame.pixels == 0) return; // (minimized)
+    if (larger(frame.pixels, m_checked_pixels) || larger(m_checked_pixels, frame.pixels)) {
+        m_checked_pixels = frame.pixels;
+        m_lower_wait = -1.0;
+        m_frame_check.restart();
+    }
+    const bool covered = m_menu != Menu::none || m_arriving.on || m_state.play == nullptr || !m_state.play->playing();
+    if (m_lower_wait >= 0.0) {
+        m_lower_wait -= static_cast<double>(frame.frame_ms) / 1000.0;
+        if (covered || !(m_lower_wait > 0.0)) lower_graphics();
+        return;
+    }
+    if (!frame.watched || covered) {
         m_frame_check.interrupted();
         return;
     }
-    const FrameCheck::Verdict verdict = m_frame_check.frame(frame_ms, gpu_ms, m_hardware.refresh_hz);
-    if (verdict == FrameCheck::Verdict::watching) return;
-    Settings s = m_settings;
-    if (verdict == FrameCheck::Verdict::holds) {
-        s.graphics_checked = true;
+    switch (m_frame_check.frame(frame.frame_ms, frame.gpu_ms, frame.refresh_hz)) {
+    case FrameCheck::Verdict::watching: break;
+    case FrameCheck::Verdict::too_slow: m_lower_wait = k_lower_within; break;
+    case FrameCheck::Verdict::holds: {
+        Settings s = m_settings;
+        s.graphics_checked = frame.pixels;
         log_info("graphics", std::string("this PC holds ") + render::to_string(s.graphics));
-    } else {
-        s.graphics = static_cast<render::GraphicsQuality>(static_cast<u32>(s.graphics) - 1);
-        log_info("graphics", std::string("this PC does not hold ") + render::to_string(m_settings.graphics) + " (the graphics card's frame: " +
-                                 std::to_string(gpu_ms) + " ms): " + render::to_string(s.graphics) + " from now on");
+        set_settings(s);
+        break;
     }
-    set_settings(s);
-    show_values();
+    }
 }
 
 GameMenus::Menu GameMenus::before() const {
