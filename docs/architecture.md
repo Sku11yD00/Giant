@@ -2229,7 +2229,10 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   slope, noise thinning, distance to water), added when missing so a user
   edits the rule once. Its `area` and `outline` go in as nodes after each
   graph's first points (`points`); dense layers take them as their own
-  `area` and `outline` and keep out of water (grass masks, below). Reeds and shore stones are made `along` the
+  `area` and `outline` and keep out of water (grass masks, below). Its
+  rocks lie along the banks and, large, in a row across a river at each of
+  its steps (`along`'s `sides` steps, `ScatterLine::steps`: from the river's
+  own levels, so they are placed again when those change). Reeds and shore stones are made `along` the
   water's lines rather than sampled everywhere and filtered. The trailside
   preset (roads piece 6: rocks, roots, sticks, pebbles) is made `along` the
   recipe's paths alone, all out from a path's edge (none on a road's
@@ -7384,7 +7387,10 @@ height fallen downhill, two phases 32 m apart faded across each one's
 wrap, the ground's pattern faded into it by how steep, its noise faded by
 the face's own pixel width, the froth falling at 4 to 12 m/s, streaked: by the ground place alone a
 face's whole height lay over a metre or two of it, its lumps grey smudges
-as tall as the fall; between the froth whole rapids and steep faces are
+as tall as the fall; down a river's own steps and steep stretches, from a
+0.2 lean, its white is threads, strands and clumps running down the
+course at 3 m/s with clear dark tongues between, `drop_drawn`: of round
+lumps each step of a brook was one flat white slab; between the froth whole rapids and steep faces are
 aerated, pale and lit through, the bed hidden) (value noise
 over the ground place, 1.6 and 0.8 m, from two starts half a period apart
 as the waves are, scaled back to one's spread where they cross-fade;

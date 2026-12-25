@@ -124,12 +124,14 @@ const char* to_string(ScatterSides sides) {
     case ScatterSides::left: return "left";
     case ScatterSides::right: return "right";
     case ScatterSides::middle: return "middle";
+    case ScatterSides::steps: return "steps";
     default: return "both";
     }
 }
 
 std::optional<ScatterSides> scatter_sides_from_string(std::string_view text) {
-    for (const ScatterSides v : {ScatterSides::both, ScatterSides::left, ScatterSides::right, ScatterSides::middle}) {
+    for (const ScatterSides v : {ScatterSides::both, ScatterSides::left, ScatterSides::right, ScatterSides::middle,
+                                 ScatterSides::steps}) {
         if (text == to_string(v)) return v;
     }
     return std::nullopt;
@@ -722,7 +724,7 @@ bool same_shape(const Water& a, const Water& b) {
     if (a.name != b.name || a.kind != b.kind || a.outline != b.outline || a.path.size() != b.path.size()) return false;
     for (usize k = 0; k < a.path.size(); ++k) {
         const RiverPoint &p = a.path[k], &q = b.path[k];
-        if (p.x != q.x || p.z != q.z || p.width != q.width) return false;
+        if (p.x != q.x || p.z != q.z || p.width != q.width || p.level != q.level) return false; // (its steps)
     }
     return a.kind != WaterKind::sea || a.level == b.level; // (the sea is all level)
 }
@@ -944,6 +946,19 @@ ScatterFeatures make_scatter_features(const ScatterFeatureInputs& in) {
             if (!body.outline.empty()) add(body.outline[0].x, body.outline[0].z, 0.0f); // closed
         } else {
             for (const RiverPoint& p : body.path) add(p.x, p.z, p.width * 0.5f);
+            // Where its water steps down: runs of its path falling steeply, each from its lip.
+            for (usize k = 0; k + 1 < line.samples.size();) {
+                const auto falls = [&](usize i) {
+                    const double run = line.samples[i + 1].along - line.samples[i].along;
+                    const double drop = static_cast<double>(body.path[i].level) - static_cast<double>(body.path[i + 1].level);
+                    return run > 0.0 && drop >= k_step_steep * run;
+                };
+                usize to = k;
+                while (to + 1 < line.samples.size() && falls(to)) ++to;
+                const double drop = static_cast<double>(body.path[k].level) - static_cast<double>(body.path[to].level);
+                if (drop >= k_step_least && drop < k_step_most) line.steps.push_back({line.samples[k].along, static_cast<float>(drop)});
+                k = std::max(to, k + 1);
+            }
         }
         finish(line);
     }
@@ -1540,6 +1555,43 @@ void scatter_detail::graph_placements(std::span<const ScatterLayer> layers, usiz
                     }
                 }
                 first = end;
+                if (node.sides == ScatterSides::steps) {
+                    auto next = line.steps.begin(); // (a step near two runs is placed once)
+                    for (const auto& [a0, a1] : runs) {
+                        auto at = std::lower_bound(next, line.steps.end(), a0 - std::max(offset, 0.0) - step,
+                                                   [](const ScatterLine::Step& s, double along) { return s.along < along; });
+                        for (; at != line.steps.end() && at->along < a1 + std::fabs(offset) + step && !full; ++at) {
+                            const u64 own = mix(line.seed ^ mix(static_cast<u64>(at - line.steps.begin()) + 0x57E9u) ^ salt);
+                            // (From its lip's place: the row lies square across the river there.)
+                            const auto after = std::upper_bound(line.samples.begin(), line.samples.end(), at->along + offset,
+                                                                [](double along, const ScatterLine::Sample& s) { return along < s.along; });
+                            const usize i = std::min(static_cast<usize>(std::max<std::ptrdiff_t>(after - line.samples.begin() - 1, 0)), last - 1);
+                            const ScatterLine::Sample &a = line.samples[i], &b = line.samples[i + 1];
+                            const double dx = b.x - a.x, dz = b.z - a.z, dl = std::hypot(dx, dz);
+                            if (!(dl > 0.0)) continue;
+                            const double tx = dx / dl, tz = dz / dl, t = std::clamp(at->along + offset - a.along, 0.0, dl);
+                            const double half = a.half + (b.half - a.half) * (t / dl);
+                            const i64 row = std::max<i64>(1, static_cast<i64>(std::lround(2.0 * half / step)));
+                            const double apart = 2.0 * half / static_cast<double>(row);
+                            for (i64 k = 0; k < row; ++k) {
+                                const u64 h = mix(own ^ mix(static_cast<u64>(k) + 1));
+                                const double across = half - (static_cast<double>(k) + 0.5 + (unit(h) - 0.5) * jitter) * apart;
+                                const double down = t + (unit(mix(h ^ 0xD0u)) - 0.5) * jitter * 0.6 * step;
+                                Pt p;
+                                p.x = a.x + tx * down + tz * across;
+                                p.z = a.z + tz * down - tx * across;
+                                if (!region.holds(p.x, p.z)) continue;
+                                p.yaw = static_cast<float>(std::atan2(tx, tz));
+                                p.hash = mix(h);
+                                pts.push_back(p);
+                                full = pts.size() >= k_max_world_points;
+                                if (full) break;
+                            }
+                        }
+                        next = at;
+                    }
+                    continue;
+                }
                 usize j = 0; // the stretch [j, j + 1] the point lies on
                 for (const auto& [a0, a1] : runs) {
                     for (i64 k = static_cast<i64>(std::floor(a0 / step)); k <= static_cast<i64>(std::floor(a1 / step)) && !full; ++k) {
