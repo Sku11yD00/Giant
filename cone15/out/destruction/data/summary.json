@@ -1,0 +1,93 @@
+{
+ "H_sealed": {
+  "label": "H_sealed",
+  "first": 0.00467,
+  "final": 0.00467,
+  "settle_s": 0.0,
+  "lowest": 0.00467,
+  "highest": 0.00467,
+  "flicker_last2s": 0.0,
+  "pending_most": 0,
+  "missing_most": 0,
+  "overflow_most": 0,
+  "gi_waiting_most": 0,
+  "pictures": 93
+ },
+ "H_hole": {
+  "label": "H_hole",
+  "first": 0.00459,
+  "final": 0.00249,
+  "settle_s": 3.284,
+  "lowest": 0.00249,
+  "highest": 0.01522,
+  "flicker_last2s": 0.0,
+  "pending_most": 0,
+  "missing_most": 0,
+  "overflow_most": 0,
+  "gi_waiting_most": 0,
+  "pictures": 351,
+  "loosened": 4,
+  "open_ways": 0
+ },
+ "H_gone": {
+  "label": "H_gone",
+  "first": 0.07995,
+  "final": 0.01526,
+  "settle_s": 1.275,
+  "lowest": 0.01526,
+  "highest": 0.07995,
+  "flicker_last2s": 0.0,
+  "pending_most": 0,
+  "missing_most": 0,
+  "overflow_most": 0,
+  "gi_waiting_most": 0,
+  "pictures": 355,
+  "open_ways": 17,
+  "stops_over_sealed": 1.71
+ },
+ "H_shut": {
+  "label": "H_shut",
+  "first": 0.01526,
+  "final": 0.00467,
+  "settle_s": 0.624,
+  "lowest": 0.00467,
+  "highest": 0.01526,
+  "flicker_last2s": 0.0,
+  "pending_most": 0,
+  "missing_most": 0,
+  "overflow_most": 0,
+  "gi_waiting_most": 0,
+  "pictures": 361
+ },
+ "C_before": {
+  "label": "C_before",
+  "first": 0.08468,
+  "final": 0.08468,
+  "settle_s": 0.0,
+  "lowest": 0.08468,
+  "highest": 0.08468,
+  "flicker_last2s": 0.0,
+  "pending_most": 0,
+  "missing_most": 0,
+  "overflow_most": 0,
+  "gi_waiting_most": 0,
+  "pictures": 96
+ },
+ "C_collapse": {
+  "label": "C_collapse",
+  "first": 0.08468,
+  "final": 0.10302,
+  "settle_s": 1.259,
+  "lowest": 0.0,
+  "highest": 0.10788,
+  "flicker_last2s": 0.0,
+  "pending_most": 192,
+  "missing_most": 0,
+  "overflow_most": 0,
+  "gi_waiting_most": 8,
+  "pictures": 357
+ },
+ "problems": [
+  "H: the blow left the wall shut (4 panels loosened)"
+ ]
+}
