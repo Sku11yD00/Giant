@@ -1062,6 +1062,7 @@ Json render_settings_json(const EditorState& state) {
             {"exposure_speed_down", state.render_settings.exposure_speed_down},
             {"bloom", state.render_settings.bloom},
             {"bloom_strength", state.render_settings.bloom_strength},
+            {"grime", state.render_settings.grime},
             {"night_vision", state.render_settings.night_vision},
             {"tone_mapper", render::k_tone_mapper_names[static_cast<u32>(state.render_settings.tone_mapper) % render::k_tone_mapper_count]},
             {"colour_filter", render::k_colour_filter_names[static_cast<u32>(state.render_settings.colour_filter) % render::k_colour_filter_count]},
@@ -2892,6 +2893,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"exposure_speed_down", number(0, 100, "Stops a second darkening. Default 1.5.")},
                 {"bloom", {{"type", "boolean"}}},
                 {"bloom_strength", number(0, 1, "Share of each pixel's light spread round. Default 0.04.")},
+                {"grime", {{"type", "boolean"}, {"description", "Copies of one material differ in brightness as their materials' grime asks. Default true; false to compare or measure."}}},
                 {"night_vision", number(0, 1, "How much light too dim for colour (moon, stars) goes a cool grey, as eyes see in the dark. Default 1; 0 off.")},
                 {"tone_mapper", {{"enum", std::vector<std::string>(std::begin(render::k_tone_mapper_names),
                                                                   std::end(render::k_tone_mapper_names))}}},
@@ -3069,6 +3071,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.exposure_speed_down = args.value("exposure_speed_down", r.exposure_speed_down);
              r.bloom = args.value("bloom", r.bloom);
              r.bloom_strength = args.value("bloom_strength", r.bloom_strength);
+             r.grime = args.value("grime", r.grime);
              r.night_vision = args.value("night_vision", r.night_vision);
              if (args.contains("tone_mapper")) {
                  const auto* const names = std::begin(render::k_tone_mapper_names);

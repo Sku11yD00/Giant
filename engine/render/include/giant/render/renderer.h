@@ -1389,6 +1389,11 @@ struct RenderSettings {
     // (so it only moves light about: none is added).
     bool bloom = true;
     float bloom_strength = 0.04f;
+    // Grime (lit views): copies of one material differ in brightness by
+    // their seeds, as much as each material's grime asks (automatic by
+    // surface). Off draws every copy at its material's own brightness, to
+    // compare and to measure what grime costs.
+    bool grime = true;
     ToneMapper tone_mapper = ToneMapper::pbr_neutral;
     // The tone mapper's look (lit views; changed freely while the game
     // runs). tone_white: the exposed light that comes out white with ACES,
