@@ -881,7 +881,7 @@ AirAlong air_along(Sky s, float3 dir) {
         a.most = dir.y < -1e-4 ? min(h / -dir.y, 3.0e5) : 3.0e5;
     }
     if (a.fog_on) {
-        g_fog_walk = fog_walk(s, dir, 30000.0);
+        g_fog_walk = fog_walk(s, dir, 30000.0, fall_near(s));
     }
     // The storm's shade the ray meets first (the camera's own before all: the air and the fog
     // are nearly all in the first kilometres), of two the camera is in the longer.
@@ -1085,8 +1085,8 @@ float4 march_storm(Sky s, Storm c, float3 dir, float scene, float jitter, float3
 
 static const uint k_fall_steps = 16u;
 // How far what falls leans with the wind, metres a metre up at most, and its curtains repeat over.
-static const float k_fall_lean = 0.5;
-static const float k_fall_metres = 700.0;
+static const float k_fall_lean = 0.22;
+static const float k_fall_metres = 1300.0;
 static const float k_fall_top = 150.0; // metres into the clouds it goes on for
 
 // How far off its circle a zone's curtains reach, a share of its edge.
@@ -1120,7 +1120,9 @@ float2 fall_at(Sky s, float3 p, float up, float top, float2 lean, out float insi
         // world::snow_haze: as deep as the clouds, a downpour hid the sky from under it.)
         const float within = sky_zone_reach(shape, float2(0.0, 0.0));
         const float base = max(top, 1.0);
-        const float2 thin = lerp(float2(1.0, 1.0), exp2(-up / float2(0.5 * base, min(0.5 * base, 200.0))), within);
+        float2 thin = lerp(float2(1.0, 1.0), exp2(-up / float2(0.5 * base, min(0.5 * base, 200.0))), within);
+        // (A zone of a few metres is snow about a spot: gone a few times its width up, no pillar.)
+        thin *= lerp(1.0, exp2(-up / (3.0 * max(shape.z, 1.0))), saturate(1.0 - shape.z / 300.0));
         shape.z += shape.w * (n.b - 0.6) * sky_zone(s, i, 64u).x;
         const float reach = sky_zone_reach(shape, foot);
         if (reach > 0.0) {
@@ -1129,7 +1131,7 @@ float2 fall_at(Sky s, float3 p, float up, float top, float2 lean, out float insi
             inside = lerp(inside, saturate((shape.z - off) / max(shape.z * 0.6, 1.0)), share);
         }
     }
-    const float curtains = clamp((n.r * 1.5 + n.g * 1.1) * 1.9 - 0.65, 0.12, 2.2); // (about 1 over all)
+    const float curtains = clamp((n.r * 1.5 + n.g * 1.1) * 1.4 - 0.2, 0.25, 1.9); // (about 1 over all)
     return fall * (curtains * (1.0 - smoothstep(top, top + k_fall_top, up)));
 }
 
@@ -1144,7 +1146,7 @@ float4 march_fall(Sky s, float3 dir, float scene, float jitter, float3 above, fl
     // Between the ground and the clouds.
     const float top = max(s.cloud_base - s.fog_floor, 100.0);
     const float eye = s.cam_alt - s.fog_floor;
-    float near = k_fall_near;
+    float near = max(fall_near(s), 1.0);
     float far = min(scene, 40000.0);
     if (dir.y > 1e-5) {
         far = min(far, (top + k_fall_top - eye) / dir.y);
@@ -1155,6 +1157,10 @@ float4 march_fall(Sky s, float3 dir, float scene, float jitter, float3 above, fl
         return float4(0.0, 0.0, 0.0, 1.0);
     }
     if (far <= near) {
+        return float4(0.0, 0.0, 0.0, 1.0);
+    }
+    // (Nothing of it is seen through the fog before it, as in a blizzard.)
+    if (air.fog_on && fog_walk_to(s, dir, g_fog_walk, near) < 0.01) {
         return float4(0.0, 0.0, 0.0, 1.0);
     }
     const float wind = length(s.wind);
@@ -1266,14 +1272,17 @@ float4 march_fall(Sky s, float3 dir, float scene, float jitter, float3 above, fl
     }
     // Its light: the sky's from round under the clouds' edge, less far in and up under the base; the
     // ground's from below; the sun's where the clouds let it by. Snow pale, rain a dark grey.
-    const float sunlit = cloud_shadow(s, dir * mean);
+    // (Their mean shade there, not the shadow map's: one look at one distance a texel drew the
+    // clouds' shadow over the curtain in wavy bands, and cut it off from its cloud.)
+    const float sunlit = 0.6 * cloud_mean_shade_of(s, cloud_here(s, dir.xz * mean));
+    const float3 sun = sun_through_cloud(s);
     const float mu = dot(dir, s.sun_direction);
     const float3 grey = float3(0.2126, 0.7152, 0.0722);
-    const float3 open = lerp(above, dot(above, grey).xxx, 0.6);
-    const float3 land = lerp(below, dot(below, grey).xxx, 0.6);
+    const float3 open = lerp(above, dot(above, grey).xxx, 0.8);
+    const float3 land = lerp(below, dot(below, grey).xxx, 0.8);
     const float under = lerp(1.0, 0.55, deep) * lerp(1.0, 0.7, high);
-    const float3 snow = open * 0.62 + land * 0.3 + s.sun_light * (sunlit * (0.05 + 0.09 * (0.5 - 0.5 * mu) + 0.06 * min(hg_phase(mu, 0.7) * 2.0, 1.5)));
-    const float3 rain = open * 0.3 + land * 0.2 + s.sun_light * (sunlit * (0.01 + 0.05 * min(hg_phase(mu, 0.8), 1.0)));
+    const float3 snow = open * 0.62 + land * 0.3 + sun * (sunlit * (0.05 + 0.09 * (0.5 - 0.5 * mu) + 0.06 * min(hg_phase(mu, 0.7) * 2.0, 1.5)));
+    const float3 rain = open * 0.3 + land * 0.2 + sun * (sunlit * (0.01 + 0.05 * min(hg_phase(mu, 0.8), 1.0)));
     const float3 lit = lerp(rain, snow, snowy) * under + float3(0.8, 0.86, 1.0) * (s.flash * 0.3);
     return float4(through_air(s, air, lit, mean) * (1.0 - transmittance), transmittance);
 }
@@ -1301,7 +1310,7 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
     const float scene_km = min(scene * 0.001, k_no_cloud_km);
 
     // (Weather zones: those the ray comes by, or its samples' light on the way to the sun.)
-    s.zones_on = zones_along(s, dir, 1.5 * max(s.cloud_top - s.cloud_base, 0.0) + 300.0 +
+    s.zones_on = zones_along(s, dir, 1.5 * max(s.cloud_top - s.cloud_base, 0.0) + k_zone_cloud_bends +
                                          k_fall_lean * max(s.cloud_base - s.fog_floor, 0.0)); // (their rims' bends, and what falls leaning)
     const AirAlong air = air_along(s, dir);
     float3 light = float3(0.0, 0.0, 0.0);
@@ -1347,7 +1356,10 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
     const float fade_from = 25000.0 + max(s.cam_alt - s.cloud_top, 0.0);
     const float2 met = cloud_here(s, dir.xz * enter); // (the clouds where the ray comes to them)
     const bool clouds = s.zone_count > 0u ? s.zone_clouds != 0u : s.cloud_cover > 0.0 && s.cloud_density > 0.0;
-    if (leave > enter && enter < fade_from + 35000.0 && clouds) {
+    // (None through a fog that hides them, as a blizzard's.)
+    const bool hidden = clouds && air.fog_on && leave > enter && s.cam_alt < s.cloud_base &&
+                        fog_walk_to(s, dir, g_fog_walk, min(enter, 30000.0)) < 0.003;
+    if (leave > enter && enter < fade_from + 35000.0 && clouds && !hidden) {
         const uint steps = clamp(uint(s.cloud_steps), 8u, 256u);
         const float ds = (leave - enter) / float(steps);
         const float mu = dot(dir, s.sun_direction);

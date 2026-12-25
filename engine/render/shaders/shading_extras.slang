@@ -442,7 +442,7 @@ float3 clouds_and_fog(Sky s, float3 color, float3 dir, float distance, uint2 pix
     color = color * air.through + air.light;
     const float air_through = (air.through.r + air.through.g + air.through.b) * (1.0 / 3.0);
     // (One walk through the fog, the nearest asked first.)
-    FogWalk walk = fog_walk(s, dir, min(distance, 30000.0));
+    FogWalk walk = fog_walk(s, dir, min(distance, 30000.0), fall_near(s));
     const float3 fog = fog_color(s, dir);
     // The light in the air (fog_light.slang): the fog within its reach is
     // darker by the share of it the sun does not reach (light shafts), and

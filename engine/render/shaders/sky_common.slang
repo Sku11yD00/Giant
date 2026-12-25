@@ -58,8 +58,11 @@ static const uint k_rainbow_at = k_bolt_at + 16u + 172u * 16u + 28u * 16u + 16u;
 static const uint k_zones_at = k_rainbow_at + 16u;
 static const uint k_max_sky_zones = 8u;
 // A zone's clouds reach this many metres past its rim (seen from under them they are kilometres
-// off: a deck no wider than its rain stood over it like a lid), thinning over that and its edge.
-static const float k_zone_cloud_out = 800.0;
+// up: no wider than the zone, it rained out of a blue sky with one cloud in it), thinning out over
+// so many more than its edge.
+static const float k_zone_cloud_out = 1800.0;
+static const float k_zone_cloud_edge = 1000.0;
+static const float k_zone_cloud_bends = 500.0; // (and off the circle)
 // The physical sky's tables (sizes the CPU makes them): light scattered
 // many times by height and the sun's height; the air over the view
 // (k_aerial_size froxels across, up and deep, the slices side by side).
@@ -343,6 +346,21 @@ float zone_bends(float2 from, float width) {
                     0.2 * sin((q.x + q.y) * 3.1 + sin(q.x * 2.3 - q.y * 2.9)));
 }
 
+// How much of a zone with an outline that bends (by `bends` metres at most) is at a place. (Most
+// places are well in or well out: no bends to work out there.)
+float sky_zone_reach_bent(float4 shape, float2 xz, float bends) {
+    const float2 from = xz - shape.xy;
+    const float off = length(from);
+    if (off >= shape.z + bends) {
+        return 0.0;
+    }
+    if (off <= shape.z - shape.w - bends) {
+        return 1.0;
+    }
+    const float t = saturate((shape.z + (bends > 0.0 ? zone_bends(from, bends) : 0.0) - off) / shape.w);
+    return t * t * (3.0 - 2.0 * t);
+}
+
 // How much of a zone (its middle's x and z, radius and edge) is at a camera-relative place
 // (as world::weather_zone_reach).
 float sky_zone_reach(float4 shape, float2 xz) {
@@ -358,9 +376,8 @@ float2 cloud_here(Sky s, float2 xz) {
     float2 here = s.outside.xy;
     [loop] for (uint left = s.zones_on; left != 0u; left &= left - 1u) {
         const uint i = firstbitlow(left);
-        const float4 shape = sky_zone(s, i, 0u) + float4(0.0, 0.0, k_zone_cloud_out, k_zone_cloud_out);
-        const float bends = zone_bends(xz - shape.xy, 300.0 * sky_zone(s, i, 64u).x);
-        const float reach = sky_zone_reach(shape + float4(0.0, 0.0, bends, 0.0), xz);
+        const float4 shape = sky_zone(s, i, 0u) + float4(0.0, 0.0, k_zone_cloud_out, k_zone_cloud_edge);
+        const float reach = sky_zone_reach_bent(shape, xz, k_zone_cloud_bends * sky_zone(s, i, 64u).x);
         if (reach > 0.0) {
             const float2 own = sky_zone(s, i, 16u).xy;
             const float share = reach * sky_zone(s, i, 48u).y;
@@ -381,8 +398,7 @@ float3 ground_here(Sky s, float2 xz) {
     [loop] for (uint left = s.zones_on; left != 0u; left &= left - 1u) {
         const uint i = firstbitlow(left);
         const float4 shape = sky_zone(s, i, 0u);
-        const float bends = zone_bends(xz - shape.xy, 0.3 * min(shape.w, 1000.0) * sky_zone(s, i, 64u).x);
-        const float reach = sky_zone_reach(shape + float4(0.0, 0.0, bends, 0.0), xz);
+        const float reach = sky_zone_reach_bent(shape, xz, 0.3 * min(shape.w, 1000.0) * sky_zone(s, i, 64u).x);
         if (reach > 0.0) {
             const float2 more = sky_zone(s, i, 48u).xy;
             here = lerp(here, float3(sky_zone(s, i, 16u).zw, more.x), reach * more.y);
@@ -1305,17 +1321,29 @@ float fog_depth(Sky s, float3 dir, float density, float b, float t0, float t1) {
 // Fog along a ray from the camera: what is left of what lies `distance` metres on. Inside a
 // weather zone its own fog takes the place of what is there without it (the scene's, or an
 // earlier zone's), as fog_density_at has it: the ray is taken in the pieces the zones' rims cut
-// it into, each fog's depth over a piece in closed form. A zone's edge is three rims one in
-// another, each its share of the way in, so it has no outline.
+// it into, each fog's depth over a piece in closed form. A zone's edge is cut by three rims one in
+// another, and a piece has as much of the zone as its middle is in it, so it has no outline.
 // Asked for one distance after another along the same ray (a march's samples), the walk goes on
 // from the last piece's start and not from the camera; a nearer one starts it again.
-static const float k_zone_rims[4] = { 0.0, 0.2592593, 0.7407407, 1.0 }; // (smoothstep's rise over each third)
 static const float k_fog_end = 1.0e9;
 // Metres from the camera a zone's falling snow and rain are fog; further off the cloud pass draws
 // them, as curtains under its clouds (sky.slang march_fall).
 static const float k_fall_near = 150.0;
 // Metres the billows of a zone's fog bank repeat over.
 static const float k_bank_billow = 520.0;
+// How far from the camera that is: all of it for a camera in a zone, none for one outside them all
+// (beside a zone what falls in it is curtains right up to the camera, no tube of fog).
+float fall_near(Sky s) {
+    float in_one = 0.0;
+    [loop] for (uint i = 0u; i < s.zone_count; ++i) {
+        const float2 falls = sky_zone(s, i, 48u).zw;
+        if (falls.x + falls.y > 0.0) {
+            in_one = max(in_one, sky_zone_reach(sky_zone(s, i, 0u), float2(0.0, 0.0)));
+        }
+    }
+    return k_fall_near * in_one;
+}
+
 struct FogWalk {
     float2 rims[k_max_sky_zones * 3u]; // where the ray is inside each zone's rims, the outermost first (none: 0 to 0)
     uint all;    // the zones it meets, a bit each
@@ -1323,7 +1351,9 @@ struct FogWalk {
     float from;  // where the piece begins that the walk is in
     float depth; // the fog's depth to there
     float near;  // metres to which what falls in the zones is fog
+    int alone;   // the one zone all of the ray is well inside of (its own fog, no pieces); -1 none
     float billow[k_max_sky_zones]; // how thick each zone's fog is along the ray, past `near`
+    float rim[k_max_sky_zones];    // metres its rim lies off its circle that way
     float bank[k_max_sky_zones];   // how much of its light is a bank's, seen from outside (bank_light)
     float sunlit[k_max_sky_zones]; // and the share of that the sun reaches
     float2 lit;  // of the fog's light to `from`: the share that is a bank's, and that share by its sun
@@ -1332,9 +1362,10 @@ struct FogWalk {
 
 // `limit`: metres past which it will not be asked. `near`: metres to which what falls in the zones
 // is fog (all the way where no cloud pass draws the rest).
-FogWalk fog_walk(Sky s, float3 dir, float limit, float near = k_fall_near) {
+FogWalk fog_walk(Sky s, float3 dir, float limit, float near) {
     FogWalk w;
     w.near = near;
+    w.alone = -1;
     w.lit = float2(0.0, 0.0);
     w.lit_to = float2(0.0, 0.0);
     w.all = 0u;
@@ -1342,6 +1373,24 @@ FogWalk fog_walk(Sky s, float3 dir, float limit, float near = k_fall_near) {
     w.depth = 0.0;
     if (s.zone_count > 0u && s.fog_density > 0.0) {
         const float flat2 = dot(dir.xz, dir.xz);
+        // Well inside the zone laid over the rest, and what is asked for too: no rims to look for
+        // (the ground about a camera in a zone, most of the screen).
+        const float along_ground = limit * sqrt(flat2);
+        [loop] for (uint left = s.zones_on; left != 0u;) {
+            const uint i = firstbithigh(left);
+            left &= ~(1u << i);
+            const float4 shape = sky_zone(s, i, 0u);
+            const float off = length(shape.xy);
+            if (off - along_ground >= shape.z + shape.w * 0.45) {
+                continue; // (it is nowhere near)
+            }
+            if (off + along_ground <= shape.z - shape.w * 1.45 && sky_zone(s, i, 48u).y >= 1.0) {
+                w.alone = int(i);
+                w.left = 0u;
+                return w;
+            }
+            break;
+        }
         [loop] for (uint left = s.zones_on; left != 0u; left &= left - 1u) {
             const uint i = firstbitlow(left);
             float4 shape = sky_zone(s, i, 0u);
@@ -1351,6 +1400,7 @@ FogWalk fog_walk(Sky s, float3 dir, float limit, float near = k_fall_near) {
             // ray passes nearest its middle or meets the ground (none of it close by, and none for
             // the camera in it: it is in the weather itself).
             w.billow[i] = 1.0;
+            w.rim[i] = 0.0;
             w.bank[i] = 0.0;
             w.sunlit[i] = 0.0;
             const float bank = sky_zone(s, i, 64u).x * (1.0 - sky_zone_reach(shape, float2(0.0, 0.0)));
@@ -1368,7 +1418,8 @@ FogWalk fog_walk(Sky s, float3 dir, float limit, float near = k_fall_near) {
                 if (amount > 0.0) {
                     const float4 n = cloud_noise(s, billow_at(s, dir * min(at, 60000.0), k_bank_billow));
                     w.billow[i] = lerp(1.0, clamp(n.g * 1.6 + n.r * 1.4 - 0.05, 0.15, 2.0), amount);
-                    shape.z = max(shape.z + shape.w * (n.b - 0.55) * amount, 1.0);
+                    w.rim[i] = shape.w * (n.b - 0.55) * amount;
+                    shape.z = max(shape.z + w.rim[i], 1.0);
                 }
                 w.bank[i] = bank;
                 w.sunlit[i] = bank * cloud_mean_shade_of(s, sky_zone(s, i, 16u).xy);
@@ -1400,6 +1451,12 @@ float fog_walk_to(Sky s, float3 dir, inout FogWalk w, float distance) {
     w.lit_to = float2(0.0, 0.0);
     if (s.fog_density <= 0.0) {
         return 1.0;
+    }
+    if (w.alone >= 0) {
+        // (Seen from inside: no bank.)
+        const float4 fog = sky_zone(s, uint(w.alone), 32u);
+        const float split = min(w.near, distance);
+        return exp(-(fog_depth(s, dir, fog.x, fog.y, 0.0, split) + fog_depth(s, dir, fog.z, fog.w, split, distance)));
     }
     if (w.all == 0u) {
         const float2 fog = s.zone_count == 0u ? float2(s.fog_density, s.fog_falloff) : s.outside_fog;
@@ -1434,22 +1491,23 @@ float fog_walk_to(Sky s, float3 dir, inout FogWalk w, float distance) {
                 to = min(to, outer.x);
                 continue;
             }
-            uint inside = 1u;
             to = min(to, outer.y);
             [unroll] for (uint k = 1u; k < 3u; ++k) {
                 const float2 r = w.rims[i * 3u + k];
                 to = r.x > w.from ? min(to, r.x) : (r.y > w.from ? min(to, r.y) : to);
-                inside += w.from >= r.x && w.from < r.y ? 1u : 0u;
             }
-            if (share > 0.0) {
-                const float own = k_zone_rims[inside] * sky_zone(s, i, 48u).y;
-                const float4 fog = sky_zone(s, i, 32u);
-                fogs[count] = near ? fog.xy : fog.zw;
-                shares[count] = share * own * (near ? 1.0 : w.billow[i]);
-                whose[count] = i;
-                share *= 1.0 - own;
-                ++count;
-            }
+            whose[count] = i;
+            ++count;
+        }
+        // Each one's share: as far in as the piece's middle is.
+        const float2 middle = dir.xz * (0.5 * (w.from + min(to, 40000.0)));
+        [loop] for (uint m = 0u; m < count; ++m) {
+            const uint i = whose[m];
+            const float own = sky_zone_reach(sky_zone(s, i, 0u) + float4(0.0, 0.0, w.rim[i], 0.0), middle) * sky_zone(s, i, 48u).y;
+            const float4 fog = sky_zone(s, i, 32u);
+            fogs[m] = near ? fog.xy : fog.zw;
+            shares[m] = share * own * (near ? 1.0 : w.billow[i]);
+            share *= 1.0 - own;
         }
         const float end = min(to, distance);
         float depth = share > 0.0 ? share * fog_depth(s, dir, s.outside_fog.x, s.outside_fog.y, w.from, end) : 0.0;
@@ -1481,7 +1539,7 @@ void bank_light(Sky s, float3 dir, out float3 sky, out float3 sun) {
     sky = lerp(open, float3(grey, grey, grey), 0.5) * 0.85 + float3(0.8, 0.86, 1.0) * (s.flash * 0.4);
     const float mu = dot(dir, s.sun_direction);
     const float face = 0.5 - 0.5 * mu; // 1 with the sun behind the camera
-    sun = night_seen_by(s.night, s.sun_light * ((0.85 / k_pi_sky) * (0.3 + 0.5 * face + 0.35 * min(hg_phase(mu, 0.7) * 2.0, 1.5))));
+    sun = night_seen_by(s.night, sun_through_cloud(s) * ((0.85 / k_pi_sky) * (0.3 + 0.5 * face + 0.35 * min(hg_phase(mu, 0.7) * 2.0, 1.5))));
     sky = night_seen_by(s.night, sky);
 }
 
@@ -1511,13 +1569,14 @@ float fog_density_at(Sky s, float3 p) {
     if (s.zone_count == 0u) {
         return s.fog_density * exp(clamp(-s.fog_falloff * up, -80.0, 80.0));
     }
+    const float near = dot(p, p) < k_fall_near * k_fall_near ? fall_near(s) : 0.0;
     float density = s.outside_fog.x * exp(clamp(-s.outside_fog.y * up, -80.0, 80.0));
     [loop] for (uint left = s.zones_on; left != 0u; left &= left - 1u) {
         const uint i = firstbitlow(left);
         const float reach = sky_zone_reach(sky_zone(s, i, 0u), p.xz);
         if (reach > 0.0) {
             const float4 parts = sky_zone(s, i, 32u);
-            const float2 fog = dot(p, p) < k_fall_near * k_fall_near ? parts.xy : parts.zw;
+            const float2 fog = dot(p, p) < near * near ? parts.xy : parts.zw;
             density = lerp(density, fog.x * exp(clamp(-fog.y * up, -80.0, 80.0)), reach * sky_zone(s, i, 48u).y);
         }
     }
@@ -1567,6 +1626,13 @@ float fog_sun_share(Sky s) {
     return min(sun / max(sun + sky, 1e-6), k_fog_sun_most);
 }
 
+// The sun's light once thick cloud or fog has scattered it with the sky's: by day the two together
+// are white (each alone warm or blue); low, it stays the colour it is.
+float3 sun_through_cloud(Sky s) {
+    const float grey = dot(s.sun_light, float3(0.2126, 0.7152, 0.0722));
+    return lerp(s.sun_light, float3(grey, grey, grey), 0.8 * saturate((s.sun_direction.y - 0.1) * 3.0));
+}
+
 // The colour fog fades towards, looking along `dir`: the horizon's.
 float3 fog_color(Sky s, float3 dir) {
     const float3 level = normalize(float3(dir.x, max(dir.y, 0.03), dir.z));
@@ -1584,8 +1650,8 @@ float3 fog_color(Sky s, float3 dir) {
         const float3 open = sky_light_of(s);
         const float grey = dot(open, float3(0.2126, 0.7152, 0.0722));
         const float down = saturate(0.2 + s.sun_direction.y); // (the sun's light on the fog's top)
-        const float3 white = lerp(open, float3(grey, grey, grey), 0.6) * 0.85 + float3(0.8, 0.86, 1.0) * (s.flash * 0.4) +
-                             s.sun_light * ((0.6 / k_pi_sky) * down * cloud_mean_shade(s) * (0.4 + 0.4 * min(hg_phase(mu, 0.6) * 2.0, 1.5)));
+        const float3 white = lerp(open, float3(grey, grey, grey), 0.75) * 0.85 + float3(0.8, 0.86, 1.0) * (s.flash * 0.4) +
+                             sun_through_cloud(s) * ((0.6 / k_pi_sky) * down * cloud_mean_shade(s) * (0.4 + 0.4 * min(hg_phase(mu, 0.6) * 2.0, 1.5)));
         fog = lerp(fog, white * lerp(0.9, 1.1, saturate(dir.y)), thick);
     }
     // (By night as the clouds it stands before are seen: left as it was, they showed blue in it.)
@@ -2690,7 +2756,7 @@ float3 bolt_glow(Sky s, float3 dir, float distance, float cloud_first, float clo
     const float cloud_last = min(cloud_end, distance);
     const float before = saturate((at - cloud_first) / max(cloud_last - cloud_first, 100.0));
     const float hidden = pow(max(cloud_through, 1e-4), before);
-    FogWalk walk = fog_walk(s, dir, min(at, 30000.0)); // (what falls in the zones is in `cloud_through`)
+    FogWalk walk = fog_walk(s, dir, min(at, 30000.0), fall_near(s)); // (what falls in the zones is in `cloud_through`)
     return float3(0.8, 0.86, 1.0) *
            (min(most, 1.0) * hidden * s.bolt_light * k_bolt_radiance * exp(-at / k_bolt_air) *
             fog_walk_to(s, dir, walk, min(at, 30000.0)));

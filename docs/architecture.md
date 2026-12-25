@@ -11384,19 +11384,22 @@ Drawing: `weather_sky_zones` gives the renderer the eight nearest
 (`src/sky_zones.h`). What the camera is in (light, sound, what falls round
 it, the sky's own air) still goes by the blended values; what stands
 somewhere goes by its place: `cloud_here` (the march, its light and the
-cloud shadow map; a zone's clouds reach 800 m past its rim, as they hang
+cloud shadow map; a zone's clouds reach 1.8 km past its rim, as they hang
 kilometres up), `ground_here` (wet, snowy and icy surfaces, water) and the
 fog, whose depth along a ray is taken in the pieces the zones' rims cut it
-into, each in closed form, the edge as three rims one in another. A
-ray's samples share one walk through those pieces (`FogWalk`: each goes on
+into, each in closed form, the edge cut by three rims one in another and
+each piece as much in the zone as its middle is; a ray well inside one zone
+takes that zone's fog in one piece. A ray's samples share one walk through those pieces (`FogWalk`: each goes on
 from the last). The cloud
 march leaves out the zones its ray does not come by (`zones_along`).
 Falling rain and snow are in that fog (`world::snow_haze`) for the first
-150 m from the camera; further off the cloud march draws them
+150 m from a camera in the zone (`fall_near`: none from outside, growing
+over the edge as it comes in); further off the cloud march draws them
 (`march_fall`): curtains from the clouds' base to the ground, torn by the
 billows' noise and leaning with the wind, lit by the sky under the clouds'
 edge and the sun they let by, so a snowfall is seen from afar and stops at
-its clouds (as fog it was a smooth tube in the sky's own colour). Only the
+its clouds (as fog it was a smooth tube in the sky's own colour). Where the
+fog before them hides clouds and curtains, neither is marched. Only the
 rest is fog there (`SkyPlace::rest_density`), and seen from outside that is
 a bank (`SkyZone::bank`): billowed, its rim uneven, lit as the cloud it is
 (`bank_light`), which goes over to the fog's colour from within as the
