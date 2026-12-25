@@ -1,0 +1,20 @@
+specs 115 commit 2eb0760f0547ba7bb449c2575b7cf5dc5bfc68c7 19:21:07
+N_ci compiled 115 / 115 19:22:28
+N_ci cube rc 0 3.6 min clean driver resets 0 19:26:05
+N_ci io rc 1 5.0 min clean driver resets 0 19:31:07
+N_ci tower rc 0 0.4 min clean driver resets 0 19:31:29
+destruction dl rc 0 1.7 min clean driver resets 0 19:33:13
+A1 compiled 115 / 115 19:34:28
+A1 cube rc 0 3.4 min clean driver resets 0 19:37:54
+A1 io rc 1 5.0 min clean driver resets 0 19:42:56
+A1 tower rc 0 0.4 min clean driver resets 0 19:43:18
+A2 compiled 115 / 115 19:44:31
+A2 cube rc 0 1.5 min clean driver resets 0 19:46:03
+A2 io rc 1 5.0 min clean driver resets 0 19:51:04
+A2 tower rc 0 0.4 min clean driver resets 0 19:51:26
+F1 compiled 115 / 115 19:52:40
+F1 cube rc 0 1.5 min clean driver resets 0 19:54:12
+F1 io rc 1 5.0 min clean driver resets 0 19:59:13
+F1 tower rc 0 0.4 min clean driver resets 0 19:59:35
+out of time before A3
+ALLDONE 19:59:35

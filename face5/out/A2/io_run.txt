@@ -1,0 +1,155 @@
+indoor_outdoor: NVIDIA GeForce RTX 5090
+indoor_outdoor: L_noon_t0.1_south {'mult': 5.314931392669678, 'stops': -4.883982181549072, 'lum': 0.1347, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.734}
+indoor_outdoor: L_noon_t0.1_corner {'mult': 6.214404106140137, 'stops': -5.109547138214111, 'lum': 0.138, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.462}
+indoor_outdoor: L_noon_t0.1_east {'mult': 5.938867568969727, 'stops': -5.044118881225586, 'lum': 0.1635, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.773}
+indoor_outdoor: L_noon_t0.25_south {'mult': 4.112618923187256, 'stops': -4.513988494873047, 'lum': 0.1457, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.735}
+indoor_outdoor: L_noon_t0.25_corner {'mult': 4.711583614349365, 'stops': -4.710143089294434, 'lum': 0.1286, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.496}
+indoor_outdoor: L_noon_t0.25_east {'mult': 5.3668742179870605, 'stops': -4.898013114929199, 'lum': 0.1702, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.78}
+indoor_outdoor: L_noon_t0.5_south {'mult': 6.2126545906066895, 'stops': -5.109140872955322, 'lum': 0.1479, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.68}
+indoor_outdoor: L_noon_t0.5_corner {'mult': 7.7449140548706055, 'stops': -5.427180290222168, 'lum': 0.1246, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.522}
+indoor_outdoor: L_noon_t0.5_east {'mult': 6.348358154296875, 'stops': -5.14031457901001, 'lum': 0.1627, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.737}
+indoor_outdoor: L_noon_t1.0_south {'mult': 6.038430690765381, 'stops': -5.0681047439575195, 'lum': 0.1669, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.658}
+indoor_outdoor: L_noon_t1.0_corner {'mult': 8.089465141296387, 'stops': -5.489975452423096, 'lum': 0.1436, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.487}
+indoor_outdoor: L_noon_t1.0_east {'mult': 6.145019054412842, 'stops': -5.093348503112793, 'lum': 0.136, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.652}
+indoor_outdoor: L_noon_teaves_south {'mult': 6.354002952575684, 'stops': -5.141596794128418, 'lum': 0.1307, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.777}
+indoor_outdoor: L_noon_teaves_corner {'mult': 6.5797576904296875, 'stops': -5.191965579986572, 'lum': 0.1416, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.527}
+indoor_outdoor: L_noon_teaves_east {'mult': 7.448507785797119, 'stops': -5.370882511138916, 'lum': 0.1805, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.791}
+indoor_outdoor: L_noon_tattic_south {'mult': 4.181230068206787, 'stops': -4.537858486175537, 'lum': 0.1576, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.693}
+indoor_outdoor: L_noon_tattic_corner {'mult': 3.5748348236083984, 'stops': -4.311807632446289, 'lum': 0.1456, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.687}
+indoor_outdoor: L_noon_tattic_east {'mult': 5.229741096496582, 'stops': -4.860670566558838, 'lum': 0.1613, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.723}
+indoor_outdoor: L_noon_t0.1_lighting {'mult': 4.126455307006836, 'stops': -4.518834114074707, 'lum': 0.1636, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.733}
+indoor_outdoor: L_noon_t0.1_bounce_light {'mult': 4.063904285430908, 'stops': -4.496797561645508, 'lum': 0.1645, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.681}
+indoor_outdoor: L_noon_t0.25_lighting {'mult': 3.1105313301086426, 'stops': -4.1110920906066895, 'lum': 0.1599, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.817}
+indoor_outdoor: L_noon_t0.25_bounce_light {'mult': 3.0285983085632324, 'stops': -4.0725812911987305, 'lum': 0.1648, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.808}
+indoor_outdoor: L_noon_t0.5_lighting {'mult': 5.254809379577637, 'stops': -4.867569446563721, 'lum': 0.1497, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.814}
+indoor_outdoor: L_noon_t0.5_bounce_light {'mult': 5.150891304016113, 'stops': -4.8387532234191895, 'lum': 0.1549, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.801}
+indoor_outdoor: L_noon_t1.0_lighting {'mult': 5.114935398101807, 'stops': -4.828647136688232, 'lum': 0.151, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.731}
+indoor_outdoor: L_noon_t1.0_bounce_light {'mult': 5.012075901031494, 'stops': -4.799339294433594, 'lum': 0.1539, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.718}
+indoor_outdoor: L_noon_teaves_lighting {'mult': 4.386359214782715, 'stops': -4.606955051422119, 'lum': 0.1751, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.809}
+indoor_outdoor: L_noon_teaves_bounce_light {'mult': 4.235100746154785, 'stops': -4.5563273429870605, 'lum': 0.1793, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.804}
+indoor_outdoor: L_noon_tattic_lighting {'mult': 3.4704928398132324, 'stops': -4.269071578979492, 'lum': 0.1469, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.821}
+indoor_outdoor: L_noon_tattic_bounce_light {'mult': 3.4295339584350586, 'stops': -4.251943588256836, 'lum': 0.1524, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.814}
+indoor_outdoor: L noon sealed 0.1: scene -5.11 stops (+0.38 vs the 1 m box), picture lum 0.138
+indoor_outdoor: L noon sealed 0.25: scene -4.71 stops (+0.78 vs the 1 m box), picture lum 0.1286
+indoor_outdoor: L noon sealed 0.5: scene -5.43 stops (+0.06 vs the 1 m box), picture lum 0.1246
+indoor_outdoor: L noon sealed 1.0: scene -5.49 stops (+0.00 vs the 1 m box), picture lum 0.1436
+indoor_outdoor: L noon sealed eaves: scene -5.19 stops (+0.30 vs the 1 m box), picture lum 0.1416
+indoor_outdoor: L noon sealed attic: scene -4.31 stops (+1.18 vs the 1 m box), picture lum 0.1456
+indoor_outdoor: PROBLEM light leaks into a sealed box (attic, noon): +1.18 stops
+indoor_outdoor: L_low_east_t0.1_south {'mult': 12.125731468200684, 'stops': -6.1505537033081055, 'lum': 0.1458, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.609}
+indoor_outdoor: L_low_east_t0.1_corner {'mult': 12.125731468200684, 'stops': -6.317800998687744, 'lum': 0.1015, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.341}
+indoor_outdoor: L_low_east_t0.1_east {'mult': 12.125731468200684, 'stops': -6.119471073150635, 'lum': 0.1417, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.627}
+indoor_outdoor: L_low_east_t0.25_south {'mult': 11.423942565917969, 'stops': -5.987919807434082, 'lum': 0.1515, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.644}
+indoor_outdoor: L_low_east_t0.25_corner {'mult': 11.631319999694824, 'stops': -6.013874053955078, 'lum': 0.1195, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.427}
+indoor_outdoor: L_low_east_t0.25_east {'mult': 11.793792724609375, 'stops': -6.033886909484863, 'lum': 0.1484, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.647}
+indoor_outdoor: L_low_east_t0.5_south {'mult': 12.125731468200684, 'stops': -6.83057975769043, 'lum': 0.0676, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.754}
+indoor_outdoor: L_low_east_t0.5_corner {'mult': 12.125731468200684, 'stops': -7.251084327697754, 'lum': 0.0428, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.663}
+indoor_outdoor: L_low_east_t0.5_east {'mult': 12.125731468200684, 'stops': -6.87891149520874, 'lum': 0.0672, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.937}
+indoor_outdoor: L_low_east_t1.0_south {'mult': 12.125731468200684, 'stops': -6.787257671356201, 'lum': 0.0832, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.744}
+indoor_outdoor: L_low_east_t1.0_corner {'mult': 12.125731468200684, 'stops': -7.138390064239502, 'lum': 0.0488, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.501}
+indoor_outdoor: L_low_east_t1.0_east {'mult': 12.125731468200684, 'stops': -6.944508075714111, 'lum': 0.0539, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.837}
+indoor_outdoor: L_low_east_teaves_south {'mult': 12.125731468200684, 'stops': -6.680049419403076, 'lum': 0.0771, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.827}
+indoor_outdoor: L_low_east_teaves_corner {'mult': 12.125731468200684, 'stops': -6.818227291107178, 'lum': 0.079, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.541}
+indoor_outdoor: L_low_east_teaves_east {'mult': 12.125731468200684, 'stops': -6.756748199462891, 'lum': 0.0866, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.774}
+indoor_outdoor: L_low_east_tattic_south {'mult': 11.001008987426758, 'stops': -5.933495044708252, 'lum': 0.1477, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.527}
+indoor_outdoor: L_low_east_tattic_corner {'mult': 9.280346870422363, 'stops': -5.688109874725342, 'lum': 0.1563, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.481}
+indoor_outdoor: L_low_east_tattic_east {'mult': 11.111579895019531, 'stops': -5.947923183441162, 'lum': 0.1441, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.518}
+indoor_outdoor: L_low_east_t0.1_lighting {'mult': 10.23201847076416, 'stops': -5.828949928283691, 'lum': 0.1682, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.559}
+indoor_outdoor: L_low_east_t0.1_bounce_light {'mult': 10.21069049835205, 'stops': -5.825939655303955, 'lum': 0.1687, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.497}
+indoor_outdoor: L_low_east_t0.25_lighting {'mult': 8.23007869720459, 'stops': -5.514837265014648, 'lum': 0.162, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.647}
+indoor_outdoor: L_low_east_t0.25_bounce_light {'mult': 7.985060214996338, 'stops': -5.471234321594238, 'lum': 0.165, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.641}
+indoor_outdoor: L_low_east_t0.5_lighting {'mult': 12.125731468200684, 'stops': -6.678901195526123, 'lum': 0.0762, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.88}
+indoor_outdoor: L_low_east_t0.5_bounce_light {'mult': 12.125731468200684, 'stops': -6.641993522644043, 'lum': 0.0812, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.876}
+indoor_outdoor: L_low_east_t1.0_lighting {'mult': 12.125731468200684, 'stops': -6.556145191192627, 'lum': 0.0949, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.781}
+indoor_outdoor: L_low_east_t1.0_bounce_light {'mult': 12.125731468200684, 'stops': -6.52345085144043, 'lum': 0.1008, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.766}
+indoor_outdoor: L_low_east_teaves_lighting {'mult': 12.125731468200684, 'stops': -6.211729526519775, 'lum': 0.1478, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.779}
+indoor_outdoor: L_low_east_teaves_bounce_light {'mult': 12.125731468200684, 'stops': -6.196647644042969, 'lum': 0.1593, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.785}
+indoor_outdoor: L_low_east_tattic_lighting {'mult': 8.930156707763672, 'stops': -5.6326165199279785, 'lum': 0.1555, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.575}
+indoor_outdoor: L_low_east_tattic_bounce_light {'mult': 8.764232635498047, 'stops': -5.6055588722229, 'lum': 0.1581, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.559}
+indoor_outdoor: L low_east sealed 0.1: scene -6.32 stops (+0.82 vs the 1 m box), picture lum 0.1015
+indoor_outdoor: L low_east sealed 0.25: scene -6.01 stops (+1.12 vs the 1 m box), picture lum 0.1195
+indoor_outdoor: PROBLEM light leaks into a sealed box (0.25, low_east): +1.12 stops
+indoor_outdoor: L low_east sealed 0.5: scene -7.25 stops (-0.11 vs the 1 m box), picture lum 0.0428
+indoor_outdoor: L low_east sealed 1.0: scene -7.14 stops (+0.00 vs the 1 m box), picture lum 0.0488
+indoor_outdoor: L low_east sealed eaves: scene -6.82 stops (+0.32 vs the 1 m box), picture lum 0.079
+indoor_outdoor: L low_east sealed attic: scene -5.69 stops (+1.45 vs the 1 m box), picture lum 0.1563
+indoor_outdoor: PROBLEM light leaks into a sealed box (attic, low_east): +1.45 stops
+indoor_outdoor: L_low_south_west_t0.1_south {'mult': 7.424533367156982, 'stops': -5.366231441497803, 'lum': 0.1344, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.682}
+indoor_outdoor: L_low_south_west_t0.1_corner {'mult': 9.330461502075195, 'stops': -5.6958794593811035, 'lum': 0.1292, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.431}
+indoor_outdoor: L_low_south_west_t0.1_east {'mult': 8.114360809326172, 'stops': -5.49440860748291, 'lum': 0.1695, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.709}
+indoor_outdoor: L_low_south_west_t0.25_south {'mult': 6.179708957672119, 'stops': -5.101469993591309, 'lum': 0.1418, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.682}
+indoor_outdoor: L_low_south_west_t0.25_corner {'mult': 7.32462215423584, 'stops': -5.346685409545898, 'lum': 0.1221, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.48}
+indoor_outdoor: L_low_south_west_t0.25_east {'mult': 7.763862133026123, 'stops': -5.430705547332764, 'lum': 0.1654, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.73}
+indoor_outdoor: L_low_south_west_t0.5_south {'mult': 7.961589813232422, 'stops': -5.466987609863281, 'lum': 0.1393, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.602}
+indoor_outdoor: L_low_south_west_t0.5_corner {'mult': 10.400553703308105, 'stops': -5.852519512176514, 'lum': 0.1146, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.459}
+indoor_outdoor: L_low_south_west_t0.5_east {'mult': 8.453873634338379, 'stops': -5.553543567657471, 'lum': 0.1574, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.673}
+indoor_outdoor: L_low_south_west_t1.0_south {'mult': 10.482995986938477, 'stops': -5.86391019821167, 'lum': 0.1435, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.748}
+indoor_outdoor: L_low_south_west_t1.0_corner {'mult': 12.125731468200684, 'stops': -6.35028600692749, 'lum': 0.0952, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.509}
+indoor_outdoor: L_low_south_west_t1.0_east {'mult': 11.239358901977539, 'stops': -5.964418888092041, 'lum': 0.1538, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.73}
+indoor_outdoor: L_low_south_west_teaves_south {'mult': 10.638115882873535, 'stops': -5.885101795196533, 'lum': 0.1287, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.835}
+indoor_outdoor: L_low_south_west_teaves_corner {'mult': 11.704071044921875, 'stops': -6.02286958694458, 'lum': 0.1449, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.574}
+indoor_outdoor: L_low_south_west_teaves_east {'mult': 11.390507698059082, 'stops': -5.983691215515137, 'lum': 0.157, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.845}
+indoor_outdoor: L_low_south_west_tattic_south {'mult': 6.649474620819092, 'stops': -5.207171440124512, 'lum': 0.1445, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.653}
+indoor_outdoor: L_low_south_west_tattic_corner {'mult': 5.857041358947754, 'stops': -5.024103164672852, 'lum': 0.1497, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.631}
+indoor_outdoor: L_low_south_west_tattic_east {'mult': 8.103292465209961, 'stops': -5.492439270019531, 'lum': 0.1584, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.691}
+indoor_outdoor: L_low_south_west_t0.1_lighting {'mult': 6.029984474182129, 'stops': -5.066085338592529, 'lum': 0.1485, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.671}
+indoor_outdoor: L_low_south_west_t0.1_bounce_light {'mult': 5.955864906311035, 'stops': -5.048242092132568, 'lum': 0.1486, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.611}
+indoor_outdoor: L_low_south_west_t0.25_lighting {'mult': 4.912644863128662, 'stops': -4.770431041717529, 'lum': 0.1536, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.76}
+indoor_outdoor: L_low_south_west_t0.25_bounce_light {'mult': 4.757038593292236, 'stops': -4.723994731903076, 'lum': 0.1569, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.754}
+indoor_outdoor: L_low_south_west_t0.5_lighting {'mult': 7.056656360626221, 'stops': -5.2929158210754395, 'lum': 0.1425, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.72}
+indoor_outdoor: L_low_south_west_t0.5_bounce_light {'mult': 6.9206342697143555, 'stops': -5.264835357666016, 'lum': 0.1465, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.707}
+indoor_outdoor: L_low_south_west_t1.0_lighting {'mult': 9.75552749633789, 'stops': -5.760150909423828, 'lum': 0.1486, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.814}
+indoor_outdoor: L_low_south_west_t1.0_bounce_light {'mult': 9.563591003417969, 'stops': -5.731483459472656, 'lum': 0.1535, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.801}
+indoor_outdoor: L_low_south_west_teaves_lighting {'mult': 7.805768966674805, 'stops': -5.438471794128418, 'lum': 0.1749, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.832}
+indoor_outdoor: L_low_south_west_teaves_bounce_light {'mult': 7.538172721862793, 'stops': -5.388145923614502, 'lum': 0.1795, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.834}
+indoor_outdoor: L_low_south_west_tattic_lighting {'mult': 5.709189414978027, 'stops': -4.987216949462891, 'lum': 0.1517, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.756}
+indoor_outdoor: L_low_south_west_tattic_bounce_light {'mult': 5.619671821594238, 'stops': -4.964416980743408, 'lum': 0.1563, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.745}
+indoor_outdoor: L low_south_west sealed 0.1: scene -5.70 stops (+0.65 vs the 1 m box), picture lum 0.1292
+indoor_outdoor: L low_south_west sealed 0.25: scene -5.35 stops (+1.00 vs the 1 m box), picture lum 0.1221
+indoor_outdoor: PROBLEM light leaks into a sealed box (0.25, low_south_west): +1.00 stops
+indoor_outdoor: L low_south_west sealed 0.5: scene -5.85 stops (+0.50 vs the 1 m box), picture lum 0.1146
+indoor_outdoor: L low_south_west sealed 1.0: scene -6.35 stops (+0.00 vs the 1 m box), picture lum 0.0952
+indoor_outdoor: L low_south_west sealed eaves: scene -6.02 stops (+0.33 vs the 1 m box), picture lum 0.1449
+indoor_outdoor: L low_south_west sealed attic: scene -5.02 stops (+1.33 vs the 1 m box), picture lum 0.1497
+indoor_outdoor: PROBLEM light leaks into a sealed box (attic, low_south_west): +1.33 stops
+indoor_outdoor: W noon: outside scene -2.478411912918091 stops, inside -4.938749313354492: 2.46 stops apart; eye +0.00 out / +2.46 in (+2.46); settles 10.44 s going in, 0.0 s coming out; under-shoot coming out -0.05; start/end outside differ -0.13; frames median 8.33 p99 9.30 worst 10.2 hitches 0
+indoor_outdoor: W noon_run: outside scene -2.4784767627716064 stops, inside -4.938719749450684: 2.46 stops apart; eye +0.00 out / +2.46 in (+2.46); settles 4.32 s going in, 0.67 s coming out; under-shoot coming out -0.02; start/end outside differ -0.13; frames median 8.35 p99 9.28 worst 9.5 hitches 0
+indoor_outdoor: W_noon_out_door {'mult': 1.4799154996871948, 'stops': -3.0394458770751953, 'lum': 0.112, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.806}
+indoor_outdoor: W_noon_threshold {'mult': 6.621888637542725, 'stops': -5.201173782348633, 'lum': 0.2233, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.552}
+indoor_outdoor: W_noon_room {'mult': 5.960305690765381, 'stops': -5.049317359924316, 'lum': 0.1576, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.546}
+indoor_outdoor: W_noon_room_out {'mult': 3.974560499191284, 'stops': -4.464726448059082, 'lum': 0.2797, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.777}
+indoor_outdoor: W_noon_back_room {'mult': 6.525700092315674, 'stops': -5.180063724517822, 'lum': 0.1551, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.785}
+indoor_outdoor: W_noon_ceiling_joint {'mult': 5.328327178955078, 'stops': -4.887613773345947, 'lum': 0.1227, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.33}
+indoor_outdoor: W_noon_window_patch {'mult': 5.4024882316589355, 'stops': -4.907555103302002, 'lum': 0.1867, 'clipped': 0.029, 'crushed': 0.0, 'blue_red': 0.604}
+indoor_outdoor: W_noon_corner_floor {'mult': 6.2283148765563965, 'stops': -5.1127729415893555, 'lum': 0.1592, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.698}
+indoor_outdoor: W noon: room still for 60 frames, scene stops spread 0.000
+indoor_outdoor: W noon: room lum 0.1576 clipped 0.0 crushed 0.0 blue/red 0.546; looking out: doorway clipped 0.002, wall lum 0.2349; back room lum 0.1551
+indoor_outdoor: SUMMARY
+   L noon sealed 0.1: scene -5.11 stops (+0.38 vs the 1 m box), picture lum 0.138
+   L noon sealed 0.25: scene -4.71 stops (+0.78 vs the 1 m box), picture lum 0.1286
+   L noon sealed 0.5: scene -5.43 stops (+0.06 vs the 1 m box), picture lum 0.1246
+   L noon sealed 1.0: scene -5.49 stops (+0.00 vs the 1 m box), picture lum 0.1436
+   L noon sealed eaves: scene -5.19 stops (+0.30 vs the 1 m box), picture lum 0.1416
+   L noon sealed attic: scene -4.31 stops (+1.18 vs the 1 m box), picture lum 0.1456
+   L low_east sealed 0.1: scene -6.32 stops (+0.82 vs the 1 m box), picture lum 0.1015
+   L low_east sealed 0.25: scene -6.01 stops (+1.12 vs the 1 m box), picture lum 0.1195
+   L low_east sealed 0.5: scene -7.25 stops (-0.11 vs the 1 m box), picture lum 0.0428
+   L low_east sealed 1.0: scene -7.14 stops (+0.00 vs the 1 m box), picture lum 0.0488
+   L low_east sealed eaves: scene -6.82 stops (+0.32 vs the 1 m box), picture lum 0.079
+   L low_east sealed attic: scene -5.69 stops (+1.45 vs the 1 m box), picture lum 0.1563
+   L low_south_west sealed 0.1: scene -5.70 stops (+0.65 vs the 1 m box), picture lum 0.1292
+   L low_south_west sealed 0.25: scene -5.35 stops (+1.00 vs the 1 m box), picture lum 0.1221
+   L low_south_west sealed 0.5: scene -5.85 stops (+0.50 vs the 1 m box), picture lum 0.1146
+   L low_south_west sealed 1.0: scene -6.35 stops (+0.00 vs the 1 m box), picture lum 0.0952
+   L low_south_west sealed eaves: scene -6.02 stops (+0.33 vs the 1 m box), picture lum 0.1449
+   L low_south_west sealed attic: scene -5.02 stops (+1.33 vs the 1 m box), picture lum 0.1497
+   W noon: outside scene -2.478411912918091 stops, inside -4.938749313354492: 2.46 stops apart; eye +0.00 out / +2.46 in (+2.46); settles 10.44 s going in, 0.0 s coming out; under-shoot coming out -0.05; start/end outside differ -0.13; frames median 8.33 p99 9.30 worst 10.2 hitches 0
+   W noon_run: outside scene -2.4784767627716064 stops, inside -4.938719749450684: 2.46 stops apart; eye +0.00 out / +2.46 in (+2.46); settles 4.32 s going in, 0.67 s coming out; under-shoot coming out -0.02; start/end outside differ -0.13; frames median 8.35 p99 9.28 worst 9.5 hitches 0
+   W noon: room still for 60 frames, scene stops spread 0.000
+   W noon: room lum 0.1576 clipped 0.0 crushed 0.0 blue/red 0.546; looking out: doorway clipped 0.002, wall lum 0.2349; back room lum 0.1551
+indoor_outdoor: PROBLEMS 5
+   light leaks into a sealed box (attic, noon): +1.18 stops
+   light leaks into a sealed box (0.25, low_east): +1.12 stops
+   light leaks into a sealed box (attic, low_east): +1.45 stops
+   light leaks into a sealed box (0.25, low_south_west): +1.00 stops
+   light leaks into a sealed box (attic, low_south_west): +1.33 stops
