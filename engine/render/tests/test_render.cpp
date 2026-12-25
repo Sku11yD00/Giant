@@ -5031,6 +5031,21 @@ GIANT_TEST("render: d3d12 the aurora: green curtains in the night sky, none at 0
     long moved = 0;
     for (usize i = 0; i < then.size() && i < later.size(); i += 4) moved += std::abs(then[i + 1] - later[i + 1]) > 24 ? 1 : 0;
     std::printf("aurora: %ld pixels changed over 900 s\n", moved);
+    // Kept up an eighth a frame (src/aurora_map.h), it is the picture drawn whole at that time:
+    // no seams between strips of different ages. (draw makes 3 frames: 24 of them, each 1/60 s on.)
+    std::vector<u8> kept;
+    for (int i = 0; i < 8; ++i) {
+        frame.sky.time += 1.0 / 60.0;
+        kept = draw(50.0f, 0.0f);
+    }
+    frame.sky.aurora = 0.5f; // (another strength: the map is made whole again, and again back at 1)
+    draw(50.0f, 0.0f);
+    frame.sky.aurora = 1.0f;
+    const std::vector<u8> fresh = draw(50.0f, 0.0f);
+    long apart = 0;
+    for (usize i = 0; i < kept.size() && i < fresh.size(); i += 4) apart += std::abs(kept[i + 1] - fresh[i + 1]) > 12 ? 1 : 0;
+    std::printf("aurora: %ld pixels of the map kept up apart from the map made whole\n", apart);
+    GIANT_CHECK(kept.size() == fresh.size() && apart * 200 < static_cast<long>(k_w * k_h));
     GIANT_CHECK(moved * 200 > static_cast<long>(k_w * k_h));
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);

@@ -3308,6 +3308,9 @@ private:
     rhi::PipelineHandle m_sky_multi_pass;
     rhi::PipelineHandle m_sky_aerial_pass;
     rhi::PipelineHandle m_sky_ambient_pass;
+    rhi::PipelineHandle m_aurora_pass;
+    rhi::TextureHandle m_aurora_map;   // rgba16_float, the northern lights by direction (src/aurora_map.h; made when there first are any)
+    std::unique_ptr<struct AuroraMap> m_aurora_kept; // what is in it
     rhi::TextureHandle m_sky_view;     // rgba16_float, the sky's light by direction
     rhi::TextureHandle m_sky_multi;    // rgba16_float, light scattered many times (32 square)
     rhi::TextureHandle m_sky_aerial;   // rgba16_float, the air over the view's light (32 slices of 32 square, side by side)
@@ -3353,6 +3356,7 @@ private:
     bool m_cloud_map_made = false;
     bool m_sky_ambient_made = false; // filled by a frame before (global illumination reads it before the sky's passes)
     float m_sky_multi_haze = -1.0f;  // the haze the multiple-scattering table was made for (-1: none; it depends on nothing else)
+    bool m_aurora_failed = false; // its map could not be made: tried again with the others'
     bool m_sky_failed = false; // its textures could not be made: tried again when the frame's targets are remade
     bool m_overflow_logged = false;
     bool m_cull_buffers_logged = false;
