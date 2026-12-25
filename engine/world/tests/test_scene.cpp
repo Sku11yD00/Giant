@@ -1505,6 +1505,52 @@ GIANT_TEST("world: grime is automatic by surface, saves only what is given, and 
     GIANT_CHECK(error.has_value() && contains(error->message, "tone"));
 }
 
+GIANT_TEST("world: grime's blotches are automatic by surface, kept in range, and saved only when given") {
+    Material plain;
+    GIANT_CHECK(grime_of(plain).noise == 0.2f && grime_of(plain).noise_size == 3.0f);
+    Material concrete;
+    concrete.surface = Surface::concrete;
+    GIANT_CHECK(grime_of(concrete).noise == 0.3f && grime_of(concrete).noise_size == 4.0f);
+    Material wood;
+    wood.surface = Surface::wood;
+    GIANT_CHECK(grime_of(wood).noise == 0.15f && grime_of(wood).noise_size == 1.5f);
+    Material flesh;
+    flesh.surface = Surface::flesh;
+    GIANT_CHECK(grime_of(flesh).noise == 0.0f);
+    Material glass;
+    glass.glass = true;
+    GIANT_CHECK(grime_of(glass).noise == 0.0f);
+    // Given: kept, within range; what is not a number is automatic.
+    Material given = concrete;
+    given.grime.noise = 0.0f;
+    given.grime.noise_size = 1000.0f;
+    GIANT_CHECK(grime_of(given).noise == 0.0f && grime_of(given).noise_size == k_grime_noise_size_max);
+    given.grime.noise = std::numeric_limits<float>::quiet_NaN();
+    given.grime.noise_size = 0.01f;
+    GIANT_CHECK(grime_of(given).noise == 0.3f && grime_of(given).noise_size == k_grime_noise_size_min);
+
+    Scene scene;
+    Entity wall = named("Wall");
+    wall.material.grime.noise = 0.5f;
+    wall.material.grime.noise_size = 8.0f;
+    scene.add(wall);
+    scene.add(named("Rock"));
+    const std::string text = save_scene(scene);
+    GIANT_CHECK(contains(text, "\"noise\"") && contains(text, "\"noise_size\""));
+    Scene loaded;
+    GIANT_CHECK(!load_scene(text, loaded).has_value());
+    GIANT_CHECK(loaded.find(1) && loaded.find(1)->material.grime.noise == 0.5f && loaded.find(1)->material.grime.noise_size == 8.0f);
+    GIANT_CHECK(loaded.find(2) && loaded.find(2)->material.grime == Grime{});
+    GIANT_CHECK(save_scene(loaded) == text);
+    Scene bad;
+    auto error = load_scene(
+        R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "material": {"grime": {"noise_size": 0.1}}}]})", bad);
+    GIANT_CHECK(error.has_value() && contains(error->message, "noise_size"));
+    error = load_scene(
+        R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "material": {"grime": {"noise": -1}}}]})", bad);
+    GIANT_CHECK(error.has_value() && contains(error->message, "noise"));
+}
+
 GIANT_TEST("world: skin saves and loads, only when set, and is checked") {
     Scene scene;
     Entity face = named("Face");

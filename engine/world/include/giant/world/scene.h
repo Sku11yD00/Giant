@@ -463,11 +463,28 @@ struct Grime {
     // 0.18, concrete 0.14, metal 0.08, dirt 0.22, foliage 0.16, standard 0.12, flesh 0. On a mesh in
     // parts, every part takes the entity's.
     std::optional<float> copy_tone;
+    // Large soft blotches of dirt and wear (0 to 1), laid in the world (so a row of walls or a
+    // pavement runs on across its pieces with no seam and no repeat), darker and a little rougher
+    // where dirtier: colour times 1 - noise * 0.6 to 1 + noise * 0.6 at the extremes. Things that
+    // can move (a body that is not fixed, a swing) carry theirs with them instead; what bends out of shape (characters, cloth, ropes) and what is
+    // very smooth (roughness under 0.1) takes none. Automatic by
+    // surface (grime_of): concrete and dirt 0.3, brick 0.25, metal and standard 0.2, wood 0.15,
+    // foliage 0.1, flesh 0.
+    std::optional<float> noise;
+    // The blotches' size: metres across the largest (0.25 to 64; a finer layer half as large lies
+    // over them). Automatic by surface: concrete and dirt 4, brick and standard 3, metal 2, foliage
+    // 2, wood 1.5.
+    std::optional<float> noise_size;
     bool operator==(const Grime&) const = default;
 };
+// Grime::noise_size's range, metres.
+inline constexpr float k_grime_noise_size_min = 0.25f;
+inline constexpr float k_grime_noise_size_max = 64.0f;
 // A material's grime as drawn: each value the material gives, else its surface's.
 struct GrimeValues {
     float copy_tone = 0.0f;
+    float noise = 0.0f;
+    float noise_size = 3.0f;
 };
 // A physically based material (metal/roughness, as artists know it).
 struct Material {

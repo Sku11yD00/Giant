@@ -191,6 +191,68 @@ GIANT_TEST("scene cells: copies share one material and keep tones of their own, 
     GIANT_CHECK(off);
 }
 
+GIANT_TEST("scene cells: grime's blotches are automatic by surface; what can move carries its own") {
+    Cells c;
+    if (c.renderer == nullptr) return;
+    // A concrete wall that stands, a crate that is a physics body, a swinging sign.
+    world::Entity wall;
+    wall.transform.position = {10.0, 0.0, 10.0};
+    wall.material.surface = world::Surface::concrete;
+    const world::EntityId wall_id = c.scene.add(wall);
+    world::Entity crate;
+    crate.transform.position = {14.0, 0.0, 10.0};
+    crate.material.surface = world::Surface::wood;
+    crate.body = world::BodyKind::dynamic;
+    const world::EntityId crate_id = c.scene.add(crate);
+    world::Entity sign;
+    sign.transform.position = {18.0, 0.0, 10.0};
+    sign.swing.on = true;
+    c.scene.add(sign);
+    c.build();
+    std::vector<render::Instance> now = c.live();
+    GIANT_CHECK(now.size() == 3);
+    if (now.size() != 3) return;
+    const render::Material& w = c.frame.materials[now[0].material];
+    const render::Material& k = c.frame.materials[now[1].material];
+    GIANT_CHECK(w.grime_noise == 0.3f && w.grime_noise_size == 4.0f);
+    GIANT_CHECK(k.grime_noise == 0.15f && k.grime_noise_size == 1.5f);
+    GIANT_CHECK(now[0].blotches == render::Blotches::world && now[1].blotches == render::Blotches::own &&
+                now[2].blotches == render::Blotches::own);
+    // Given on one: a material of its own; the crate keeps its own as it stays a body.
+    c.scene.modify(wall_id)->material.grime.noise = 0.0f;
+    c.scene.modify(crate_id)->transform.position.x += 3.0;
+    c.build();
+    now = c.live();
+    GIANT_CHECK(now.size() == 3);
+    if (now.size() != 3) return;
+    GIANT_CHECK(c.frame.materials[now[0].material].grime_noise == 0.0f && now[1].blotches == render::Blotches::own);
+}
+
+GIANT_TEST("scene cells: a kit's piece given other grime or another surface is drawn anew") {
+    Cells c;
+    if (c.renderer == nullptr) return;
+    world::Kit kit;
+    kit.name = "wall";
+    kit.pieces.push_back({});
+    kit.pieces[0].material.surface = world::Surface::brick;
+    c.scene.kits.push_back(kit);
+    world::Entity e;
+    e.shape = world::Shape::kit;
+    e.kit = "wall";
+    e.transform.position = {10.0, 0.0, 10.0};
+    c.scene.add(e);
+    const auto noise = [&] {
+        c.build();
+        const std::vector<render::Instance> now = c.live();
+        return now.size() == 1 ? c.frame.materials[now[0].material].grime_noise : -1.0f;
+    };
+    GIANT_CHECK(noise() == 0.25f);
+    c.scene.kits[0].pieces[0].material.surface = world::Surface::concrete;
+    GIANT_CHECK(noise() == 0.3f);
+    c.scene.kits[0].pieces[0].material.grime.noise = 0.0f;
+    GIANT_CHECK(noise() == 0.0f);
+}
+
 GIANT_TEST("scene cells: a scattered item keeps its tone when the ground moves under it") {
     const u32 seed = scattered_copy_seed({120.25, 4.0, -33.5});
     GIANT_CHECK(scattered_copy_seed({120.25, -2.5, -33.5}) == seed);   // dented down

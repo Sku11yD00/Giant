@@ -471,6 +471,11 @@ struct Material {
     // times 1 - copy_tone / 2 to 1 + copy_tone / 2 by its Instance::seed, under decals. Meshes
     // only (not the ground, skin, an eye, hair cards or glass; not the voxel world's colours).
     float copy_tone = 0.0f;
+    // Large soft blotches (0 to 1; world::Grime::noise) noise_size metres across (0.25 to 64), in
+    // the world's own place (or as Instance::blotches says), under decals; the same meshes. The
+    // smoother the material the fainter (none under roughness 0.1: mirrors and polish stay clean).
+    float grime_noise = 0.0f;
+    float grime_noise_size = 3.0f;
 };
 
 // One of the ground's layers (FrameInput::terrain_layers), for materials
@@ -528,6 +533,12 @@ struct TerrainLayer {
     float height_blend = 10.0f; // metres
 };
 
+// Where an instance's blotches of grime lie: in the `world` (a row of pieces runs on with no seam);
+// in its `own` space, moved by its seed (what can move, a physics body or a swinging sign: they
+// ride with it); or on `none` of it (what bends out of shape, a character or cloth: they would
+// slide over it in either).
+enum class Blotches : u8 { world, own, none };
+
 struct Instance {
     DVec3 position{};
     Quat rotation{};
@@ -560,6 +571,8 @@ struct Instance {
     // tone never changes as it moves or as cells stream. 0: none, drawn at the middle tone (as
     // without grime).
     u32 seed = 0;
+    // Where its grime's blotches (Material::grime_noise) lie.
+    Blotches blotches = Blotches::world;
 };
 
 // A placement of an assembly's part (Renderer::set_assembly; geometry/assembly.h): the part's

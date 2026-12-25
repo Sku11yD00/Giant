@@ -2899,7 +2899,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"exposure_speed_down", number(0, 100, "Stops a second darkening. Default 1.5.")},
                 {"bloom", {{"type", "boolean"}}},
                 {"bloom_strength", number(0, 1, "Share of each pixel's light spread round. Default 0.04.")},
-                {"grime", {{"type", "boolean"}, {"description", "Copies of one material differ in brightness as their materials' grime asks. Default true; false to compare or measure."}}},
+                {"grime", {{"type", "boolean"}, {"description", "Materials' grime (copies' brightness, blotches) as each asks. Default true; false to compare or measure."}}},
                 {"night_vision", number(0, 1, "How much light too dim for colour (moon, stars) goes a cool grey, as eyes see in the dark. Default 1; 0 off.")},
                 {"tone_mapper", {{"enum", std::vector<std::string>(std::begin(render::k_tone_mapper_names),
                                                                   std::end(render::k_tone_mapper_names))}}},

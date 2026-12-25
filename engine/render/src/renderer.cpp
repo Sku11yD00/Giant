@@ -303,6 +303,11 @@ gpu::MaterialGrime grime_of(const Material& m, u32 flags) {
                          gpu::k_material_hair_cards | gpu::k_material_glass;
     if ((flags & own_look) != 0u) return g;
     g.copy_tone = std::isfinite(m.copy_tone) ? std::clamp(m.copy_tone, 0.0f, 1.0f) : 0.0f;
+    g.noise = std::isfinite(m.grime_noise) ? std::clamp(m.grime_noise, 0.0f, 1.0f) : 0.0f;
+    // A whole number of cells across the wrap, so the world's wrapped place shows no seam.
+    const float size = std::isfinite(m.grime_noise_size) ? std::clamp(m.grime_noise_size, 0.25f, 64.0f) : 3.0f;
+    g.noise_period = std::max(1u, static_cast<u32>(std::lround(gpu::k_grime_wrap / size)));
+    g.noise_frequency = static_cast<float>(g.noise_period / gpu::k_grime_wrap);
     return g;
 }
 
@@ -6327,7 +6332,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     bool any_grime = false;
     for (usize i = 0; i < material_limit; ++i) {
         m_gpu_grime.push_back(grime_of(frame.materials[i], m_gpu_materials[i].flags));
-        any_grime = any_grime || m_gpu_grime.back().copy_tone > 0.0f;
+        any_grime = any_grime || m_gpu_grime.back().copy_tone > 0.0f || m_gpu_grime.back().noise > 0.0f;
     }
     m_gpu_grime.push_back(gpu::MaterialGrime{});
     data.grime = any_grime ? cmd.upload(bytes_of(m_gpu_grime)) : rhi::TransientMemory{};
@@ -7235,6 +7240,13 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         extras.grime_offset = static_cast<u32>(data.grime.offset);
         extras.grime_count = data.material_count;
         extras.grime_on = 1u;
+        const auto wrap = [](double v) {
+            const double m = std::fmod(v, gpu::k_grime_wrap);
+            return std::isfinite(m) ? static_cast<float>(m < 0.0 ? m + gpu::k_grime_wrap : m) : 0.0f;
+        };
+        extras.grime_place[0] = wrap(frame.view.position.x);
+        extras.grime_place[1] = wrap(frame.view.position.y);
+        extras.grime_place[2] = wrap(frame.view.position.z);
     }
     const bool shadows = m_shadows_on && data.shadow_table.data != nullptr && data.shadow_levels.data != nullptr;
     // Nothing the far field could show (no level has stand-ins): no march.

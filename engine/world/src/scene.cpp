@@ -225,19 +225,27 @@ GrimeValues grime_of(const Material& m) {
     GrimeValues g;
     if (m.skin || m.eye || m.hair_cards || m.glass) return g; // (shaded by their own looks)
     // Each surface's: brick and wood vary most from copy to copy, metal least.
+    // Concrete and dirt take the most blotches, foliage the fewest.
     float tone = 0.12f;
+    float noise = 0.2f;
+    float size = 3.0f;
     switch (m.surface) {
-    case Surface::standard: tone = 0.12f; break;
-    case Surface::flesh: tone = 0.0f; break;
-    case Surface::wood: tone = 0.18f; break;
-    case Surface::glass: tone = 0.0f; break;
-    case Surface::dirt: tone = 0.22f; break;
-    case Surface::foliage: tone = 0.16f; break;
-    case Surface::brick: tone = 0.18f; break;
-    case Surface::concrete: tone = 0.14f; break;
-    case Surface::metal: tone = 0.08f; break;
+    case Surface::standard: tone = 0.12f; noise = 0.2f; size = 3.0f; break;
+    case Surface::flesh: tone = 0.0f; noise = 0.0f; break;
+    case Surface::wood: tone = 0.18f; noise = 0.15f; size = 1.5f; break;
+    case Surface::glass: tone = 0.0f; noise = 0.0f; break;
+    case Surface::dirt: tone = 0.22f; noise = 0.3f; size = 4.0f; break;
+    case Surface::foliage: tone = 0.16f; noise = 0.1f; size = 2.0f; break;
+    case Surface::brick: tone = 0.18f; noise = 0.25f; size = 3.0f; break;
+    case Surface::concrete: tone = 0.14f; noise = 0.3f; size = 4.0f; break;
+    case Surface::metal: tone = 0.08f; noise = 0.2f; size = 2.0f; break;
     }
-    g.copy_tone = m.grime.copy_tone ? std::clamp(*m.grime.copy_tone, 0.0f, 1.0f) : tone;
+    const auto given = [](const std::optional<float>& v, float automatic, float lo, float hi) {
+        return v && std::isfinite(*v) ? std::clamp(*v, lo, hi) : automatic;
+    };
+    g.copy_tone = given(m.grime.copy_tone, tone, 0.0f, 1.0f);
+    g.noise = given(m.grime.noise, noise, 0.0f, 1.0f);
+    g.noise_size = given(m.grime.noise_size, size, k_grime_noise_size_min, k_grime_noise_size_max);
     return g;
 }
 
@@ -797,6 +805,8 @@ void write_wind(Json& material, const Material& m) {
     if (m.grime != Grime{}) { // (only values given: the rest stay automatic)
         Json grime = Json::object();
         if (m.grime.copy_tone) grime["copy_tone"] = *m.grime.copy_tone;
+        if (m.grime.noise) grime["noise"] = *m.grime.noise;
+        if (m.grime.noise_size) grime["noise_size"] = *m.grime.noise_size;
         material["grime"] = std::move(grime);
     }
     write_maps(material, m.maps);
@@ -3532,11 +3542,16 @@ bool read_pair(const Json& v, double limit, double& a, double& b); // ([a, b], e
 void read_grime(Reader& r, const std::string& path, Grime& out, std::string& error) {
     if (const Json* m = r.get("grime", false); m != nullptr && r.ok()) {
         Reader gr(*m, path + ".grime", error);
-        if (gr.get("copy_tone", false) != nullptr) {
-            float v = out.copy_tone.value_or(0.0f);
-            gr.number("copy_tone", v, 0, 1);
-            out.copy_tone = v;
-        }
+        const auto optional = [&gr](const char* key, std::optional<float>& value, double lo, double hi) {
+            if (gr.get(key, false) != nullptr) {
+                float v = value.value_or(static_cast<float>(lo));
+                gr.number(key, v, lo, hi);
+                value = v;
+            }
+        };
+        optional("copy_tone", out.copy_tone, 0, 1);
+        optional("noise", out.noise, 0, 1);
+        optional("noise_size", out.noise_size, k_grime_noise_size_min, k_grime_noise_size_max);
         gr.finish();
     }
 }
