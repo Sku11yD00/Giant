@@ -7698,6 +7698,10 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     extras.sun = sun_pass ? m_device.read_descriptor(m_sun_shadow) : data.frame.descriptor;
     extras.sun_on = sun_pass ? 1u : 0u;
     m_stats.sun_pass = sun_pass;
+    // The lean shading, with no soft lookup of its own: also with no shadows at all, where every such
+    // lookup comes to full sun (a third less shader, for the same picture).
+    const bool lean = sun_pass || (!m_shadows_on && m_sun_ready);
+    m_stats.lean_shading = lean;
     // Edge pixels' other surfaces in a pass of their own (resolve.slang's cs_edges): with the
     // own surface's sun and bounce light from their passes, which it lends them.
     if (!m_multisampled && m_edge_surfaces.valid()) {
@@ -7833,7 +7837,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     cmd.begin_timing("shading"); // (after the mirror's own)
     cmd.begin_render_pass(pass);
-    if (sun_pass) {
+    if (lean) {
         cmd.set_pipeline(screen_reflections ? (spread ? m_resolve_spread_lean : m_resolve_lean)
                                             : (spread ? m_resolve_direct_spread_lean : m_resolve_direct_lean));
     } else {

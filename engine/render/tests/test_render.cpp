@@ -1527,6 +1527,9 @@ GIANT_TEST("render: d3d12 lights a scene on the software adapter") {
         widened += std::abs(int{sharp[i]} - int{filtered[i]}) > 2 ? 1 : 0;
     }
     GIANT_CHECK(widened > 0);
+    // No shadows: no pass for the sun's, and the lean shading all the same.
+    GIANT_CHECK(!renderer->last_stats().shadows && !renderer->last_stats().sun_pass);
+    GIANT_CHECK(renderer->last_stats().lean_shading);
     device->destroy(target);
     renderer.reset();
     device->wait_idle();
@@ -2076,7 +2079,7 @@ GIANT_TEST("render: d3d12 a shadow's edge is soft far from what casts it and sha
     GIANT_CHECK(renderer->last_stats().sun_pass);
     frame.settings.sun_pass = false;
     const auto in_shading = draw(1.0f);
-    GIANT_CHECK(!renderer->last_stats().sun_pass);
+    GIANT_CHECK(!renderer->last_stats().sun_pass && !renderer->last_stats().lean_shading);
     frame.settings.sun_pass = true;
     if (in_shading.size() == soft.size()) {
         int most = 0;

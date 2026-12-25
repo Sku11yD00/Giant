@@ -205,9 +205,6 @@ follow without touching the renderer.
   and emulates memory, clears and copies, so tests read results back without
   a GPU. Windows CI runs every GPU test on WARP with the validation layer and
   fails on any validation error.
-  WARP compiles shaders when a submission first draws with them and loses the
-  device when one brings in too many, so on it alone a frame is cut where the
-  next new pipeline comes in (`DeviceCounts::frame_cuts`).
 - **Shaders** are Slang, compiled at build time by `giant_shaders()`
   (cmake/GiantShaders.cmake) to DXIL and embedded in the module; one Linux
   CI job compiles them too, to catch errors there. For tuning a look on a

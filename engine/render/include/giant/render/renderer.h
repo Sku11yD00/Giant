@@ -2146,6 +2146,7 @@ struct RenderStats {
     bool ambient_occlusion = false;  // GTAO on
     bool half_size_bounce = false;   // bounce light worked out at half size (RenderSettings::half_size_bounce)
     bool sun_pass = false;           // sun shadows looked up in their own pass (RenderSettings::sun_pass)
+    bool lean_shading = false;       // shaded by the shader without sun lookups (sun_pass, or no shadows)
     bool edge_pass = false;          // edge pixels' other surfaces shaded in their own pass (RenderSettings::edge_pass)
     u32 edge_room = 0;               // the surfaces it has room to list (more are shaded by shading itself)
     bool contact_shadows = false;    // the sun's contact shadows marched
