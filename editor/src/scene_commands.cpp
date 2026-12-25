@@ -66,8 +66,11 @@ std::string utf8_stem(const std::string& path) {
 }
 
 Json decal_json(const world::DecalSettings& d) {
-    return {{"shape", world::to_string(d.shape)}, {"opacity", d.opacity}, {"softness", d.softness},
-            {"seed", d.seed}, {"depth", d.depth}};
+    Json j{{"shape", world::to_string(d.shape)}, {"opacity", d.opacity}, {"softness", d.softness},
+           {"seed", d.seed}, {"depth", d.depth}, {"reach", d.reach}};
+    if (!d.height_map.empty()) j["height_map"] = d.height_map;
+    if (d.shape == world::DecalShape::image) j["height_surface"] = d.height_surface;
+    return j;
 }
 
 // The look an entity gives a part of its mesh (world::PartLook), as `parts` takes it.
@@ -148,7 +151,8 @@ Json entity_json(const Entity& e) {
     if (e.person != 0) j["person"] = e.person; // it stands for this person (get_people): made by the editor, never saved
     const world::DecalSettings none;
     if (e.shape == world::Shape::decal || e.decal.shape != none.shape || e.decal.opacity != none.opacity ||
-        e.decal.softness != none.softness || e.decal.seed != none.seed || e.decal.depth != none.depth) {
+        e.decal.softness != none.softness || e.decal.seed != none.seed || e.decal.depth != none.depth ||
+        e.decal.height_map != none.height_map || e.decal.height_surface != none.height_surface || e.decal.reach != none.reach) {
         j["decal"] = decal_json(e.decal); // kept when the shape changes, as mesh and kit are
     }
     if (e.shape == world::Shape::cloth || !(e.cloth == world::ClothSettings{})) {
@@ -318,9 +322,12 @@ Json entity_properties() {
           {"additionalProperties", false},
           {"properties",
            {{"shape",
-             {{"enum", {"disc", "rectangle", "ring", "splat", "cracks"}},
+             {{"enum", {"disc", "rectangle", "ring", "splat", "cracks", "image"}},
               {"description", "The stamp's mask. splat (mud, blood, scorch) and cracks "
-                              "(impacts, footfalls) vary with seed. Default disc."}}},
+                              "(impacts, footfalls) vary with seed. image: a picture (a scanned crack, a "
+                              "pothole, an oil stain): the entity's `maps` over the stamp, base_color "
+                              "(times its colour) cut out by its alpha or the opacity map, normal and "
+                              "roughness; softness fades the box's edges. Default disc."}}},
             {"opacity", number(0, 1, "How much it covers the surface. Default 1.")},
             {"softness", number(0, 1, "Edge fade, as a fraction of the stamp. Default 0.1.")},
             {"seed", {{"type", "integer"}, {"minimum", 0}, {"maximum", 4294967295.0},
@@ -328,7 +335,17 @@ Json entity_properties() {
             {"depth", number(0, world::k_max_decal_depth,
                              "Metres: a hole this deep seen in a disc, rectangle or splat stamp (a pothole, a "
                              "crater), by parallax: its walls slope over softness (small: steep). The surface "
-                             "itself does not change. Default 0 (flat).")}}},
+                             "itself does not change. An image sinks by its height_map instead. Default 0 "
+                             "(flat).")},
+            {"height_map", {{"type", "string"},
+                            {"description", "An image decal's height image (its red; \"\" none): with depth, "
+                                            "the picture sinks by it, depth metres where it is black, level "
+                                            "with the surface where it is height_surface or brighter."}}},
+            {"height_surface", number(0.01, 1, "The height image's value level with the surface. Default 0.5 "
+                                               "(a scan's displacement); 1 for white-is-level images.")},
+            {"reach", number(0, world::k_max_decal_reach,
+                             "Metres from the camera it is drawn to, fading out over the last quarter so it "
+                             "never pops; past it it costs nothing. Default 0: any distance.")}}},
           {"description", "Decal settings (shape decal). The box's scale is its size: x and z "
                           "the stamp, y how deep it reaches. Rotate it to stamp walls. Uses "
                           "base_color, roughness, metallic and emissive."}}},
@@ -731,6 +748,22 @@ std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
         e.decal.softness = d.value("softness", e.decal.softness);
         e.decal.seed = d.value("seed", e.decal.seed);
         e.decal.depth = d.value("depth", e.decal.depth);
+        e.decal.height_surface = d.value("height_surface", e.decal.height_surface);
+        e.decal.reach = d.value("reach", e.decal.reach);
+        if (d.contains("height_map")) {
+            const std::string given = d["height_map"].get<std::string>();
+            if (given.empty()) {
+                e.decal.height_map.clear();
+            } else {
+                const std::string file = MeshLibrary::normalize(given);
+                std::error_code ec;
+                const std::u8string utf8(file.begin(), file.end());
+                if (!std::filesystem::is_regular_file(std::filesystem::path(utf8), ec)) {
+                    return "decal.height_map: no file " + file;
+                }
+                e.decal.height_map = file;
+            }
+        }
     }
     if (args.contains("cloth")) {
         const Json& c = args["cloth"];
@@ -1869,7 +1902,7 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
 
     add(registry,
         {"delete_kit",
-         "Removes a kit. Refused while entities or scatter layers place it (delete or change those first). Undoable.",
+         "Removes a kit. Refused while entities, scatter layers or roadside props place it (delete or change those first). Undoable.",
          Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["name"],
              "properties": {"name": {"type": "string", "minLength": 1, "maxLength": 128}}})"),
          false,
@@ -1896,6 +1929,14 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                          return CommandResult::failure("prefab \"" + p.name + "\" places \"" + name +
                                                        "\"; change or remove it first");
                      }
+                 }
+             }
+             for (usize k = 0; k < state.scene.recipe.steps.size(); ++k) {
+                 const world::RecipeStep& s = state.scene.recipe.steps[k];
+                 if (std::any_of(s.props.begin(), s.props.end(), [&](const world::RoadPropRule& r) { return r.kit == name; }) ||
+                     std::any_of(s.prop_changes.begin(), s.prop_changes.end(), [&](const world::RoadPropChange& p) { return p.kit == name; })) {
+                     return CommandResult::failure("the ground recipe's step " + std::to_string(k) + " stands \"" + name +
+                                                   "\" along its path; change its props first (dress_road, set_ground_recipe)");
                  }
              }
              if (state.world != nullptr && state.world->active(state.scene_generation) &&

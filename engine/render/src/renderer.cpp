@@ -943,8 +943,8 @@ bool Renderer::init() {
     resolve.cull = rhi::CullMode::none;
     resolve.name = "shade visibility";
     m_resolve = m_device.create_pipeline(resolve);
-    resolve.pixel = shaders::resolve_lean_ps(); // the same, the sun from cs_sun (RenderSettings::sun_pass)
-    resolve.name = "shade visibility (sun from its pass)";
+    resolve.pixel = shaders::resolve_lean_ps(); // the same, the sun from cs_sun (RenderSettings::sun_pass), or no shadows
+    resolve.name = "shade visibility (lean: no sun lookup)";
     m_resolve_lean = m_device.create_pipeline(resolve);
     resolve.pixel = shaders::resolve_direct_ps(); // without screen reflections: the radiance alone
     resolve.color_formats = {};
@@ -953,7 +953,7 @@ bool Renderer::init() {
     resolve.name = "shade visibility (no screen reflections)";
     m_resolve_direct = m_device.create_pipeline(resolve);
     resolve.pixel = shaders::resolve_direct_lean_ps();
-    resolve.name = "shade visibility (no screen reflections; sun from its pass)";
+    resolve.name = "shade visibility (no screen reflections; lean: no sun lookup)";
     m_resolve_direct_lean = m_device.create_pipeline(resolve);
     // Glass over the light (ps_glass): the same vertex shader and push constants.
     resolve.pixel = shaders::resolve_glass_ps();
@@ -966,7 +966,7 @@ bool Renderer::init() {
     resolve.name = "shade visibility, skin set aside (no screen reflections)";
     m_resolve_direct_spread = m_device.create_pipeline(resolve);
     resolve.pixel = shaders::resolve_direct_spread_lean_ps();
-    resolve.name = "shade visibility, skin set aside (no screen reflections; sun from its pass)";
+    resolve.name = "shade visibility, skin set aside (no screen reflections; lean: no sun lookup)";
     m_resolve_direct_spread_lean = m_device.create_pipeline(resolve);
     resolve.pixel = shaders::resolve_spread_ps();
     resolve.color_formats[0] = rhi::Format::rgba16_float;
@@ -977,7 +977,7 @@ bool Renderer::init() {
     resolve.name = "shade visibility, skin set aside";
     m_resolve_spread = m_device.create_pipeline(resolve);
     resolve.pixel = shaders::resolve_spread_lean_ps();
-    resolve.name = "shade visibility, skin set aside (sun from its pass)";
+    resolve.name = "shade visibility, skin set aside (lean: no sun lookup)";
     m_resolve_spread_lean = m_device.create_pipeline(resolve);
     rhi::GraphicsPipelineDesc reflect;
     reflect.vertex = shaders::reflect_vs();
@@ -6664,7 +6664,15 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
 
     // Decals in view, binned into screen tiles (lit view only).
     if (!frame.decals.empty() && settings.debug_view == DebugView::lit) {
-        bin_decals(frame.decals, frame.view.position, view_proj, frustum, width, height, *m_decal_bins);
+        // An image decal's textures: asked for at the level its size on screen needs (a texel a
+        // pixel), as no material's feedback covers them.
+        const DecalTexture decal_texture = [this](TextureId id, bool srgb, float pixels) {
+            const TextureSlot* slot = texture_slot(id);
+            if (slot == nullptr || slot->srgb != srgb) return rhi::k_no_descriptor;
+            note_wanted(id, static_cast<u32>(std::bit_width(static_cast<u32>(std::clamp(pixels, 1.0f, 65536.0f)))));
+            return slot->descriptor;
+        };
+        bin_decals(frame.decals, frame.view.position, view_proj, frustum, width, height, *m_decal_bins, decal_texture);
     } else {
         m_decal_bins->decals.clear();
         m_decal_bins->overflow = false;
@@ -7154,7 +7162,9 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // Reflections (lit views): voxel cones need the lit voxel world.
     const bool reflections = settings.reflections && lit_view;
     const bool voxel_reflections = reflections && gi;
-    const bool screen_reflections = reflections && settings.screen_space_reflections;
+    // (Not in the shadow views, which show the sun lookup's own working and no light.)
+    const bool shadow_view = settings.debug_view == DebugView::shadow_search || settings.debug_view == DebugView::shadow_filter;
+    const bool screen_reflections = reflections && settings.screen_space_reflections && !shadow_view;
     const bool glossy_reflections = screen_reflections && settings.glossy_reflections && m_bloom_ready;
     // The sky (lit views): its view table, cloud shadows and clouds, before shading.
     rhi::TransientMemory sky_params{};
@@ -7696,12 +7706,14 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     extras.bounce_on = half_bounce ? 1u : 0u;
     m_stats.half_size_bounce = half_bounce;
     // The sun's shadows likewise (but in the shadow views, which show the lookup's own working).
-    const bool sun_pass = frame.settings.sun_pass && m_shadows_on && lit_view && m_sun_ready &&
-                          frame.settings.debug_view != DebugView::shadow_search &&
-                          frame.settings.debug_view != DebugView::shadow_filter;
+    const bool sun_pass = frame.settings.sun_pass && m_shadows_on && lit_view && m_sun_ready && !shadow_view;
     extras.sun = sun_pass ? m_device.read_descriptor(m_sun_shadow) : data.frame.descriptor;
     extras.sun_on = sun_pass ? 1u : 0u;
     m_stats.sun_pass = sun_pass;
+    // The lean shading, with no soft lookup of its own: also with no shadows at all, where every such
+    // lookup comes to full sun (a third less shader, for the same picture).
+    const bool lean = sun_pass || (!m_shadows_on && m_sun_ready);
+    m_stats.lean_shading = lean;
     // Edge pixels' other surfaces in a pass of their own (resolve.slang's cs_edges): with the
     // own surface's sun and bounce light from their passes, which it lends them.
     if (!m_multisampled && m_edge_surfaces.valid()) {
@@ -7837,7 +7849,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     cmd.begin_timing("shading"); // (after the mirror's own)
     cmd.begin_render_pass(pass);
-    if (sun_pass) {
+    if (lean) {
         cmd.set_pipeline(screen_reflections ? (spread ? m_resolve_spread_lean : m_resolve_lean)
                                             : (spread ? m_resolve_direct_spread_lean : m_resolve_direct_lean));
     } else {

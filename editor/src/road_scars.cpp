@@ -83,10 +83,26 @@ bool fit_box(const world::Terrain& terrain, render::Decal& decal, double floor) 
     return fit_decal_box(terrain, decal, floor);
 }
 
-// Lays a chunk on the ground: no corner of its tilted slab under the ground beneath it. False
-// where there is no ground.
+// Lays a chunk on the ground: lying along the slope under it (a slab thrown onto a crater's rim
+// lies on the rim, not level over it with an end in the air), no corner of it under the ground
+// beneath it. False where there is no ground.
 bool lay(const world::Terrain& terrain, RoadChunk& c) {
     if (!terrain.height_at(c.position.x, c.position.z)) return false;
+    {
+        // The ground's slope across the slab (its half size either way, at least a ground square's
+        // worth so a small chunk does not take a single square's tilt for the slope).
+        const double e = std::max(0.5 * static_cast<double>(std::max(c.size.x, c.size.z)), 0.25);
+        const auto h = [&](double dx, double dz) { return terrain.height_at(c.position.x + dx, c.position.z + dz); };
+        const std::optional<double> x0 = h(-e, 0.0), x1 = h(e, 0.0), z0 = h(0.0, -e), z1 = h(0.0, e);
+        Quat slope{};
+        if (x0 && x1 && z0 && z1) {
+            const Vec3 up = normalize_or_zero(Vec3{static_cast<float>((*x0 - *x1) / (2.0 * e)), 1.0f, static_cast<float>((*z0 - *z1) / (2.0 * e))});
+            const Vec3 axis = Vec3{up.z, 0.0f, -up.x}; // (cross of straight up and the ground's up)
+            const float len = std::sqrt(length_squared(axis));
+            if (len > 1e-5f && up.y > 0.0f) slope = quat_from_axis_angle(axis * (1.0f / len), std::atan2(len, up.y));
+        }
+        c.rotation = normalize(slope * c.own);
+    }
     double top = std::numeric_limits<double>::lowest();
     for (int k = 0; k < 8; ++k) {
         const Vec3 corner{(k & 1) != 0 ? 0.5f * c.size.x : -0.5f * c.size.x, (k & 2) != 0 ? 0.5f * c.size.y : -0.5f * c.size.y,
@@ -201,6 +217,11 @@ void RoadScars::scar(const PhysicsState::DentMark& d, bool road, const world::Te
                     best = c;
                     s.look = m_looks[run.path].first;
                     s.roughness = m_looks[run.path].second;
+                    if (m_recipe != nullptr && run.path < m_steps.size() && m_steps[run.path] < m_recipe->steps.size()) {
+                        const world::RecipeStep& step = m_recipe->steps[m_steps[run.path]];
+                        s.chunk_color = step.road_color;
+                        s.maps = step.road_maps;
+                    }
                 }
             }
         }
@@ -239,7 +260,7 @@ void RoadScars::scar(const PhysicsState::DentMark& d, bool road, const world::Te
         // Chunks over the rim: slabs of the road, tilted as they landed.
         const u32 count = std::clamp<u32>(static_cast<u32>(std::lround(dent.radius * (stretch > 1.0f ? 0.6 : 1.5))), 2u,
                                           k_most_chunks);
-        const float thick = std::clamp(0.03f * r, 0.08f, 0.6f);
+        const float thick = std::clamp(0.03f * r, 0.08f, 0.3f);
         const double cy = std::cos(static_cast<double>(dent.yaw)), sy = std::sin(static_cast<double>(dent.yaw));
         for (u32 k = 0; k < count; ++k) {
             const double a = 2.0 * std::numbers::pi * (static_cast<double>(k) + static_cast<double>(dice.unit())) /
@@ -247,14 +268,16 @@ void RoadScars::scar(const PhysicsState::DentMark& d, bool road, const world::Te
             const double out = dent.radius * (1.05 + 0.45 * static_cast<double>(dice.unit()));
             const double lx = std::cos(a) * out * static_cast<double>(stretch), lz = std::sin(a) * out;
             RoadChunk c;
-            const float w = std::clamp(r * (0.12f + 0.16f * dice.unit()), 0.15f, 3.0f);
+            // (Up to 1.6 m: a wider plate bridges the rim's curve with an end in the air.)
+            const float w = std::clamp(r * (0.12f + 0.16f * dice.unit()), 0.15f, 1.6f);
             c.size = {w, thick, w * (0.5f + 0.5f * dice.unit())};
             c.position = {d.x + lx * cy - lz * sy, 0.0, d.z + lx * sy + lz * cy};
             const Quat yaw = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, 6.2831853f * dice.unit());
             Vec3 axis = normalize_or_zero(Vec3{dice.unit() - 0.5f, 0.0f, dice.unit() - 0.5f});
             if (length_squared(axis) < 0.5f) axis = {1.0f, 0.0f, 0.0f};
-            const Quat tilt = quat_from_axis_angle(axis, 0.5f * dice.unit());
-            c.rotation = normalize(tilt * yaw);
+            const Quat tilt = quat_from_axis_angle(axis, 0.2f * dice.unit());
+            c.own = normalize(tilt * yaw);
+            c.rotation = c.own;
             if (lay(terrain, c)) s.chunks.push_back(c);
         }
     } else {
@@ -288,8 +311,14 @@ void RoadScars::update(std::span<const PhysicsState::DentMark> dents, const worl
         m_tiles = world::path_tiles(m_paths, world::k_cell_size);
     }
     m_looks.clear();
+    m_steps.clear();
+    m_recipe = &recipe;
     for (const world::RecipeStep& s : recipe.steps) {
-        if (surfaced_step(s)) m_looks.emplace_back(s.road_color, s.road_roughness);
+        if (!surfaced_step(s)) continue;
+        const usize k = m_looks.size();
+        const Vec3 tint = k < m_tints.size() ? m_tints[k] : Vec3{1.0f, 1.0f, 1.0f};
+        m_looks.emplace_back(Vec3{s.road_color.x * tint.x, s.road_color.y * tint.y, s.road_color.z * tint.z}, s.road_roughness);
+        m_steps.push_back(static_cast<u32>(&s - recipe.steps.data()));
     }
     if (!simulating || runs != m_runs_seen || scene != m_scene_seen) {
         clear();

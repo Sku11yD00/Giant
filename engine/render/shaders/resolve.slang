@@ -2013,9 +2013,19 @@ SunLent no_sun_lent() {
 // Bounce light from its own pass (RenderSettings::half_size_bounce, cs_bounce): shade_pixel's
 // own pixels, the main view's frame alone.
 static bool g_bounce_pass = false;
-// Set by the lean entries (ps_main_lean and the rest), the main view's with the sun pass on: the
-// sun's shadows read from cs_sun's, no soft lookup in the shader at all (a constant once inlined).
+// Set by the lean entries (ps_main_lean and the rest), the main view's with the sun pass on, or with
+// no shadows: the sun's shadows read from cs_sun's, no soft lookup in the shader at all (a constant
+// once inlined).
 static bool g_lean = false;
+
+// What cs_sun found for a pixel's own surface: the sun's share on the side towards it, and through
+// from behind. No pass, for want of shadows: all of it.
+float2 sun_from_pass(Extras extras, uint2 pixel) {
+    if (extras.sun_on == 0u) {
+        return float2(1.0, 1.0); // (`sun` is no texture then: never read)
+    }
+    return asfloat(read_texture_uint2(extras.sun).Load(int3(int2(pixel), 0)));
+}
 
 // `spread`: skin's diffuse light goes to Shaded::subsurface (for
 // subsurface.slang to spread) instead of radiance.
@@ -2350,8 +2360,10 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     const float eye_distance = length(from_eye);
     const float pixel_size = eye_distance * 2.0 / max(f.p11 * f.height, 1e-6);
     float decal_wet;
+    float decal_sun; // the sun a hole decal's own walls let in
     apply_decals(push.decals, push.decal_offset, push.tile_offset, push.entry_offset, push.tile_columns,
-                 push.tile_rows, pixel, world, from_eye, n, pixel_size, base, rough, metal, emissive, decal_wet);
+                 push.tile_rows, pixel, world, from_eye, n, pixel_size, base, rough, metal, emissive,
+                 f.sun_direction.xyz, decal_wet, decal_sun);
     // The water beside it: the ground under it and in a band over its edge wet (shore_wet; by what the
     // ground is, as any wet: porous earth and sand darken, rock and what is smooth gloss).
     // (Under the water it is soaked, not filmed: darker by its pores, its gloss left to the water over it.)
@@ -2445,7 +2457,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         // (The own surface's from its pass, cs_sun, in the lean shading (g_lean), which holds no
         // soft lookup of its own: the others' 4 taps there, hair cards' too.)
         if (g_lean) {
-            sun = own ? asfloat(read_texture_uint2(extras.sun).Load(int3(int2(pixel), 0)).x)
+            sun = own ? sun_from_pass(extras, pixel).x
                       : sun_visibility(extras.shadows, s.shadow_world, sun_side, f.sun_direction.xyz,
                                        pixel_size * shown_pixels(f), false, false, steepest);
         } else {
@@ -2546,7 +2558,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     if (screen && !s.laid && extras.contact_on != 0u && sun > 0.0 && dot(surface_n, f.sun_direction.xyz) > 0.0) {
         small_shadow = min(small_shadow, read_texture_float(extras.contact).Load(int3(int2(pixel), 0)));
     }
-    sun *= small_shadow;
+    sun *= small_shadow * decal_sun;
     // The grass's shade (foliage.h): the sun and sky through the blades over this point.
     const float2 grass = grass_through(extras, world, f.sun_direction.y);
     sun *= grass.x * far_grass_light;
@@ -2672,7 +2684,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                                 : saturate(-dot(n, f.sun_direction.xyz));
         if (back > 0.0) {
             const float shine = leaf  ? leaf_shine
-                                : g_lean ? (own ? asfloat(read_texture_uint2(extras.sun).Load(int3(int2(pixel), 0)).y)
+                                : g_lean ? (own ? sun_from_pass(extras, pixel).y
                                                 : sun_visibility(extras.shadows, s.shadow_world, -surface_n, f.sun_direction.xyz,
                                                                  pixel_size * shown_pixels(f), false, false, steepest)) * clouds
                                 : sun_visibility(extras.shadows, s.shadow_world, -surface_n, f.sun_direction.xyz, pixel_size * shown_pixels(f),
@@ -2959,7 +2971,7 @@ static const float k_glass_bend = 0.25;  // metres to the side at refraction 1, 
 static const float k_glass_blur = 40.0;  // pixels (at 1080 lines) a wholly rough glass spreads what is behind it
 static const uint k_glass_taps = 9u;
 
-// The same with the sun from cs_sun (g_lean).
+// The same with the sun from cs_sun, or no shadows (g_lean).
 
 [shader("pixel")]
 Output ps_main_lean(float4 position : SV_Position) {
