@@ -597,10 +597,11 @@ void RopeState::follow_ties(const world::Scene& scene, std::span<const Poses* co
             DVec3 at = place->position + DVec3{static_cast<double>(off.x), static_cast<double>(off.y), static_cast<double>(off.z)};
             // (Not one the physics had moved, or would: it was put back, or stands where the scene has it.)
             const bool physical = thing->body == world::BodyKind::dynamic || on_piece;
-            if (more && !posed && before && t.at_of[k] == thing->id && !t.physical[k] && !physical && t.had[k] == thing->transform) at = *before;
+            if (more && !posed && before && t.at_of[k] == thing->id && t.at_on[k] == on && !t.physical[k] && !physical && t.had[k] == thing->transform) at = *before;
             if (!std::isfinite(at.x) || !std::isfinite(at.y) || !std::isfinite(at.z)) continue;
             t.at[k] = at;
             t.at_of[k] = thing->id;
+            t.at_on[k] = on;
             t.physical[k] = physical;
             t.had[k] = thing->transform;
             ties[k] = {at, thing->id};
@@ -676,6 +677,7 @@ void RopeState::follow(const world::Scene& scene, const world::SceneChanges& cha
 
 void RopeState::catch_up(const world::Scene& scene, const world::SceneChanges& changed) {
     if (scene.identity() != m_scene || changed.all) {
+        if (scene.identity() != m_scene) m_tied.clear(); // (its ids are others')
         m_scene = scene.identity();
         m_refused.clear();
         std::vector<world::EntityId> ids(m_wanted.begin(), m_wanted.end());

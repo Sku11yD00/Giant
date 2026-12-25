@@ -1597,6 +1597,102 @@ GIANT_TEST("tethers: a rope let go or added, or an end put elsewhere, does not f
     }
     std::printf("    an end put up to 2.4 m higher: %.2f m/s\n", fastest);
     GIANT_CHECK(fastest < 5.0);
+    for (const double speed : {3.0, 6.0, 20.0}) { // an end moved every few frames, or on through hitches, tows as well
+        for (const int every : {1, 2, 3, 4, 0}) {
+            PhysicsWorld physics(jobs);
+            BodyDesc ground;
+            ground.position = {0.0, -0.5, 0.0};
+            ground.parts.push_back({BoxShape{{500.0f, 0.5f, 5.0f}}});
+            physics.add(ground);
+            const BodyId towed = physics.add(box({-2.0, 0.3, 0.0}, {0.3f, 0.3f, 0.3f}, 50.0f));
+            Tether t = to({0.0, 0.3, 0.0}, towed, {0.3f, 0.0f, 0.0f}, 1.7f, 1);
+            double time = 0.0, over = 0.0;
+            for (int f = 0; f < 600; ++f) {
+                const double frame = every == 0 && f % 60 == 0 ? 0.3 : k_step;
+                time += frame;
+                if (every == 0 || f % every == 0) t.ends[0].at.x = speed * time;
+                physics.set_tethers({&t, 1});
+                (void)physics.step(frame);
+                if (f > 300) over = std::max(over, t.ends[0].at.x - physics.state(towed)->position.x - 0.3 - 1.7);
+            }
+            if (over > 0.05 * speed) std::printf("    towed at %.0f m/s, moved every %d frames: %.2f m past\n", speed, every, over);
+            GIANT_CHECK(over < (every == 0 ? 0.3 : 0.1) * speed);
+        }
+    }
+    { // a slack rope whose other end stirs keeps nothing awake
+        PhysicsWorld physics(jobs);
+        BodyDesc ground;
+        ground.parts.push_back({BoxShape{{10.0f, 0.5f, 10.0f}}});
+        physics.add(ground);
+        const BodyId lies = physics.add(box({0.0, 0.8, 0.0}, {0.3f, 0.3f, 0.3f}, 50.0f));
+        Tether t = to({0.0, 2.0, 0.0}, lies, {}, 4.0f, 1);
+        for (int f = 0; f < 600; ++f) {
+            t.ends[0].at.y = 2.0 + 0.002 * std::sin(0.02 * f);
+            physics.set_tethers({&t, 1});
+            (void)physics.step(k_step);
+        }
+        GIANT_CHECK(!physics.state(lies)->active);
+    }
+    { // a load under a lid on two ropes from an end that creeps: had once the lid is gone, long after it was given up
+        PhysicsWorld physics(jobs);
+        BodyDesc top;
+        top.position = {0.0, 0.0, 0.0};
+        top.parts.push_back({BoxShape{{2.0f, 0.1f, 2.0f}}});
+        const BodyId lid = physics.add(top);
+        const BodyId load = physics.add(box({0.0, -0.5, 0.0}, {0.3f, 0.3f, 0.3f}, 50.0f));
+        std::array<Tether, 2> tethers = {to({0.0, 4.0, 0.0}, load, {0.2f, 0.3f, 0.0f}, 2.0f, 1), to({0.0, 4.0, 0.0}, load, {-0.2f, 0.3f, 0.0f}, 2.0f, 2)};
+        for (int f = 0; f < 2700; ++f) {
+            if (f == 1800) physics.remove(lid);
+            for (Tether& t : tethers) t.ends[0].at.y += 0.02 / 60.0;
+            physics.set_tethers(tethers);
+            (void)physics.step(k_step);
+        }
+        const double past = tethers[0].ends[0].at.y - physics.state(load)->position.y - 0.3 - 2.0;
+        std::printf("    a load let out from under a lid: %.2f m past fifteen seconds later\n", past);
+        GIANT_CHECK(past < 0.05);
+    }
+    { // what hangs from something carried along slowly for long goes along
+        PhysicsWorld physics(jobs);
+        const BodyId upper = physics.add(box({0.0, -2.0, 0.0}, {0.2f, 0.2f, 0.2f}, 50.0f));
+        const BodyId lower = physics.add(box({0.0, -4.0, 0.0}, {0.2f, 0.2f, 0.2f}, 50.0f));
+        std::array<Tether, 2> tethers = {to({}, upper, {}, 2.0f, 1), to({}, lower, {}, 2.0f, 2)};
+        tethers[1].ends[0].body = upper;
+        for (int f = 0; f < 3000; ++f) {
+            tethers[0].ends[0].at.x += 0.4 / 60.0;
+            physics.set_tethers(tethers);
+            (void)physics.step(k_step);
+        }
+        const double behind = tethers[0].ends[0].at.x - physics.state(lower)->position.x;
+        std::printf("    the lower of two carried at 0.4 m/s: %.2f m behind\n", behind);
+        GIANT_CHECK(behind < 0.2);
+    }
+    { // a lamp hung on what slides along does not brake it
+        double left[2] = {0.0, 0.0};
+        for (const bool lamp : {false, true}) {
+            PhysicsWorld physics(jobs);
+            BodyDesc floating = box({0.0, 0.0, 0.0}, {1.0f, 0.2f, 1.0f}, 400.0f);
+            floating.friction = 0.0f;
+            BodyDesc ice;
+            ice.position = {0.0, -5.7, 0.0};
+            ice.friction = 0.0f;
+            ice.parts.push_back({BoxShape{{50.0f, 0.5f, 50.0f}}});
+            floating.position.y = -5.0;
+            physics.add(ice);
+            const BodyId cart = physics.add(floating);
+            const BodyId held = physics.add(box({1.5, -5.0, 0.0}, {0.05f, 0.05f, 0.05f}, 2.0f));
+            Tether t = to({}, held, {}, 0.4f, 1);
+            t.ends[0].body = cart;
+            t.ends[0].local = {1.5f, 0.6f, 0.0f};
+            for (int f = 0; f < 900; ++f) {
+                if (f == 60) physics.set_velocity(cart, {0.0f, 0.0f, 1.0f}, {});
+                physics.set_tethers(lamp ? std::span<const Tether>(&t, 1) : std::span<const Tether>());
+                (void)physics.step(k_step);
+            }
+            left[lamp ? 1 : 0] = static_cast<double>(physics.state(cart)->linear_velocity.z);
+        }
+        std::printf("    a cart let slide: %.2f m/s after 14 s, %.2f with a lamp hung on it\n", left[0], left[1]);
+        GIANT_CHECK(left[0] > 0.3 && left[1] > 0.85 * left[0]);
+    }
     { // a light hook that held a ton, both ropes gone slack: it falls as a kilogram does
         PhysicsWorld physics(jobs);
         const BodyId hook = physics.add(box({0.0, -2.0, 0.0}, {0.05f, 0.05f, 0.05f}, 1.0f));

@@ -511,6 +511,8 @@ constexpr float k_tether_haul_pull = 20.0f; // and before, past its length
 constexpr float k_tether_leap = 150.0f; // m/s: an end in the world that went faster was put there
 // What a tether holds up is at most this many times as heavy as what it is tied to between (made heavier for it).
 constexpr float k_tether_jump = 3.0f;   // m/s: one that went that much faster than in the call before, too
+constexpr float k_tether_goes = 0.3f;  // seconds its speed is reckoned over, for that
+constexpr float k_tether_fitful = 0.5f;
 constexpr float k_tether_ratio = 50.0f;
 constexpr double k_far_off = 1.0e8;   // metres: no place farther out
 constexpr float k_far_local = 1.0e5f; // metres: none on a body
@@ -542,19 +544,49 @@ class TetherConstraint final : public JPH::TwoBodyConstraint {
     void call(float seconds) {
         for (u32 k = 0; k < 2; ++k) {
             if (!m_world[k]) continue;
-            m_speed[k] = JPH::Vec3(m_to[k] - m_at[k]) / seconds;
+            const JPH::Vec3 went = JPH::Vec3(m_to[k] - m_at[k]) / seconds;
+            m_speed[k] = went;
             // (Put there at once, by an edit or an undo: what hangs on it is not flung after it. What goes there goes
-            // on much as in the last call, of one step or two.)
-            const JPH::Vec3 went = m_speed[k];
-            const float jump = std::max(k_tether_jump, 1.25f * m_went[k].Length());
-            if (went.LengthSq() > k_tether_leap * k_tether_leap || (went - m_went[k]).LengthSq() > jump * jump) put(k, m_to[k]);
+            // on much as in the last call, of one step or two, or as it has on the whole: moved every few frames, or
+            // after a hitch, it is where it was put and goes on at that.)
+            const auto as = [&](const JPH::Vec3& before) {
+                const float jump = std::max(k_tether_jump, 1.25f * before.Length());
+                return (went - before).LengthSq() <= jump * jump;
+            };
+            if (went.LengthSq() > k_tether_leap * k_tether_leap) {
+                put(k, m_to[k]);
+                m_went[k] = m_goes[k] = JPH::Vec3::sZero();
+                continue;
+            }
+            const bool jumps = !as(m_went[k]) && !as(m_goes[k]);
+            if (m_fitful[k] <= 0.0f) {
+                m_moves[k] = 0;
+                m_went_on[k] = m_goes[k];
+            }
+            m_fitful[k] = jumps ? k_tether_fitful : m_fitful[k] - seconds;
+            m_moves[k] += went.LengthSq() > 1.0e-4f ? 1u : 0u;
+            if (m_fitful[k] > 0.0f) {
+                // (Moved but once, it is no faster for that.)
+                m_speed[k] = m_moves[k] > 1 ? m_goes[k] : m_went_on[k];
+                m_at[k] = m_to[k] - m_speed[k] * seconds;
+            }
             m_went[k] = went;
+            m_goes[k] += std::min(seconds / k_tether_goes, 1.0f) * (went - m_goes[k]);
         }
     }
     bool holds(const JPH::BodyID& body) const { return mBody1->GetID() == body || mBody2->GetID() == body; }
     // How it pulled in the last step (kg m/s), and how far from its body's middle it holds end k.
     float pull() const { return m_pull; }
     bool gives_way() const { return m_gives_way; }
+    // How fast an end goes that is on no dynamic body, if one is.
+    std::optional<JPH::Vec3> held_at() const {
+        for (u32 k = 0; k < 2; ++k) {
+            if (m_world[k] || !(k == 0 ? mBody1 : mBody2)->IsDynamic()) return own_speed(k);
+        }
+        return std::nullopt;
+    }
+    // Given way, and coming on as it is let: nothing in its way.
+    bool comes_on() const { return m_gives_way && m_comes; }
     // What holds up all that is tied together (kg m/s a step): some times that, it may always pull.
     void may_pull(float hold) { m_hold = hold; }
     float arm(u32 k) const { return m_world[k] ? 0.0f : m_local[k].Length(); }
@@ -578,7 +610,8 @@ class TetherConstraint final : public JPH::TwoBodyConstraint {
         m_strained = m_hard = m_over_then = 0.0f;
     }
     // `alone`: no other pulls at what it holds.
-    void before_step(float dt, const u32 (&ties)[2], bool alone) {
+    // `held`: what all that is tied together hangs from goes at this (null: it hangs from nothing).
+    void before_step(float dt, const u32 (&ties)[2], bool alone, const JPH::Vec3* held) {
         for (u32 k = 0; k < 2; ++k) {
             if (m_world[k]) m_at[k] += m_speed[k] * dt;
         }
@@ -614,7 +647,8 @@ class TetherConstraint final : public JPH::TwoBodyConstraint {
                     }
                     // (Coming on all along at the pace it is let, nothing holds it any more: it pulls in earnest again,
                     // after longer each time.)
-                    m_free = alone && m_over_last - over > 0.5f * m_give * m_strained ? m_free + 1 : 0;
+                    m_comes = m_over_last - over > 0.5f * m_give * m_strained;
+                    m_free = alone && m_comes ? m_free + 1 : 0;
                     m_give = std::max(0.8f * m_give, k_tether_give_least);
                     if (m_gives_way && m_tries >= k_tether_tries && m_free >= 3 + m_frees) {
                         m_gives_way = false;
@@ -644,28 +678,45 @@ class TetherConstraint final : public JPH::TwoBodyConstraint {
         }
         // (Brought in fast only what goes slowly: what is swung about is not to be swung faster.)
         m_hauls = JPH::Vec3(end_speed(1) - end_speed(0)).LengthSq() < k_tether_haul_slow * k_tether_haul_slow ? k_tether_haul_far : k_tether_haul;
+        // (And what goes fast is caught up with sooner, in proportion: after a hitch it is metres ahead.)
+        m_hauls += 0.5f * std::max(own_speed(0).Length(), own_speed(1).Length());
         m_gave = m_gives_way ? k_tether_gave : std::max(m_gave - dt, 0.0f);
         // (To try again; and hung from an end that creeps, not to stop and start.)
-        const bool creeps = std::max(m_speed[0].LengthSq(), m_speed[1].LengthSq()) > 1.0e-6f;
+        const bool creeps = m_pull > 0.0f && std::max(m_speed[0].LengthSq(), m_speed[1].LengthSq()) > 1.0e-4f;
         if ((m_gives_way && m_tries < k_tether_tries) || creeps) stay_awake();
         if (m_pull <= 0.0f) return;
+        const float loss = std::min((m_gave > 0.0f || m_quiet >= k_tether_quiet ? k_tether_gave_loss : k_tether_swing_loss) * dt, 1.0f);
+        // What is lost of `past`, how fast an end goes past the other: across the rope. (Two that hold a thing
+        // between them: along them too, or it would sway to and fro between the two.)
+        const auto lost = [&](JPH::Vec3 past, u32 on) {
+            if (m_gave <= 0.0f) past -= past.Dot(m_along) * m_along;
+            return loss / static_cast<float>(std::max(on, 1u)) * past;
+        };
+        const bool both = held == nullptr && mBody1->IsDynamic() && mBody2->IsDynamic();
+        const auto against = [&](u32 k) { return held != nullptr && (k == 0 ? mBody1 : mBody2)->IsDynamic() ? *held : own_speed(k); };
         bool swings = false, stirs = false;
         for (u32 k = 0; k < 2; ++k) {
             JPH::Body& b = k == 0 ? *mBody1 : *mBody2;
             if (!b.IsDynamic() || !b.IsActive()) continue;
-            // (Against an end that goes about: against that. Never against another body it pulls: that would
-            // feed the one from the other.)
-            JPH::Vec3 past = b.GetLinearVelocity() - own_speed(1 - k);
-            const JPH::Vec3 along = past.Dot(m_along) * m_along;
-            // (Two that hold it between them: along them too, or it would sway to and fro between the two.)
-            if (m_gave <= 0.0f) past -= along;
-            swings = swings || past.LengthSq() > k_tether_still * k_tether_still;
-            stirs = stirs || past.LengthSq() > k_tether_stir * k_tether_stir;
-            const float share = 1.0f / static_cast<float>(std::max(ties[k], 1u));
-            const float loss = m_gave > 0.0f || m_quiet >= k_tether_quiet ? k_tether_gave_loss : k_tether_swing_loss;
             JPH::MotionProperties& m = *b.GetMotionProperties();
-            m.SetLinearVelocity(b.GetLinearVelocity() - std::min(loss * dt, 1.0f) * share * past);
-            m.SetAngularVelocity(b.GetAngularVelocity() * (1.0f - std::min(k_tether_turn_loss * dt, 1.0f) * share));
+            JPH::Vec3 past = b.GetLinearVelocity() - against(1 - k);
+            if (m_gave <= 0.0f) past -= past.Dot(m_along) * m_along;
+            swings = swings || past.LengthSq() > k_tether_still * k_tether_still;
+            if (!both) {
+                stirs = stirs || past.LengthSq() > k_tether_stir * k_tether_stir;
+                m.SetLinearVelocity(b.GetLinearVelocity() - lost(past, ties[k]));
+            }
+            m.SetAngularVelocity(b.GetAngularVelocity() * (1.0f - std::min(k_tether_turn_loss * dt, 1.0f) / static_cast<float>(std::max(ties[k], 1u))));
+        }
+        if (both) { // (as much to the one as from the other: a lamp hung on a cart does not brake the cart)
+            const JPH::Vec3 past = mBody1->GetLinearVelocity() - mBody2->GetLinearVelocity();
+            stirs = past.LengthSq() > k_tether_stir * k_tether_stir;
+            const JPH::Vec3 off = lost(past, std::max(ties[0], ties[1]));
+            JPH::MotionProperties& one = *mBody1->GetMotionProperties();
+            JPH::MotionProperties& two = *mBody2->GetMotionProperties();
+            const float of_one = one.GetInverseMass() / (one.GetInverseMass() + two.GetInverseMass());
+            if (mBody1->IsActive()) one.SetLinearVelocity(mBody1->GetLinearVelocity() - of_one * off);
+            if (mBody2->IsActive()) two.SetLinearVelocity(mBody2->GetLinearVelocity() + (1.0f - of_one) * off);
         }
         // Slow at the end of a swing is not at rest: asleep there, it would hang askew.
         m_still = swings ? 0.0f : m_still + dt;
@@ -797,6 +848,7 @@ class TetherConstraint final : public JPH::TwoBodyConstraint {
     float m_most = 0.0f; // m/s they may part at
     float m_hardest = 0.0f; // m/s a step it can change what it holds by (0: any)
     bool m_gives_way = false;
+    bool m_comes = false;
     bool m_slept = false; // when last looked at
     float m_within = 0.0f; // seconds within its length
     u32 m_waited = 0; // looks since it gave way
@@ -817,6 +869,10 @@ class TetherConstraint final : public JPH::TwoBodyConstraint {
     JPH::RVec3 m_to[2] = {JPH::RVec3::sZero(), JPH::RVec3::sZero()};  // where an end in the world goes
     JPH::Vec3 m_speed[2] = {JPH::Vec3::sZero(), JPH::Vec3::sZero()}; // and how fast
     JPH::Vec3 m_went[2] = {JPH::Vec3::sZero(), JPH::Vec3::sZero()};  // how fast it was sent in the last call, put there or not
+    float m_fitful[2] = {0.0f, 0.0f}; // seconds yet that it is taken to go as it has on the whole
+    u32 m_moves[2] = {0, 0};          // how many calls moved it since that began
+    JPH::Vec3 m_went_on[2] = {JPH::Vec3::sZero(), JPH::Vec3::sZero()}; // m_goes before
+    JPH::Vec3 m_goes[2] = {JPH::Vec3::sZero(), JPH::Vec3::sZero()};  // and over the last few
     float m_length;
     bool m_world[2] = {false, false};
     bool m_holds = false;
@@ -915,6 +971,8 @@ struct PhysicsWorld::Impl {
         float more_inertia = 0.0f, wants_inertia = 0.0f;
         u32 group = 0;           // the place in the list of one for all that are tied together
         float group_mass = 0.0f; // of them all (that one's)
+        u32 holds = 0;           // how many tethers hold them from without (that one's)
+        JPH::Vec3 hold_speed = JPH::Vec3::sZero(); // and how fast those ends go, in all
         u32 pulled_by = 0, pulled_by_next = 0; // how many tethers pulled at it in the last step, and in this
     };
     std::vector<Steadied> steadied; // by body
@@ -969,6 +1027,21 @@ struct PhysicsWorld::Impl {
         if (tethers.empty()) return;
         if (steadied_new) group_steadied();
         const float weight = std::max(system.GetGravity().Length(), 1.0f);
+        for (Steadied& s : steadied) {
+            s.holds = 0;
+            s.hold_speed = JPH::Vec3::sZero();
+        }
+        for (const Tied& t : tethers) {
+            const std::optional<JPH::Vec3> speed = t.line != nullptr && t.line->pull() > 0.0f ? t.line->held_at() : std::nullopt;
+            if (!speed) continue;
+            for (const Tether::End& e : t.tether.ends) {
+                if (e.body == k_no_body) continue;
+                const auto s = steadied_at(from_id(e.body));
+                if (s == steadied.end() || s->body != from_id(e.body)) continue;
+                ++steadied[s->group].holds;
+                steadied[s->group].hold_speed += *speed;
+            }
+        }
         for (const Tied& t : tethers) {
             if (t.line == nullptr) continue;
             Steadied* held[2] = {nullptr, nullptr};
@@ -981,10 +1054,14 @@ struct PhysicsWorld::Impl {
                 held[k] = &*s;
                 ties[k] = s->ties;
             }
-            const bool alone = (held[0] == nullptr || held[0]->pulled_by <= 1) && (held[1] == nullptr || held[1]->pulled_by <= 1);
-            t.line->before_step(dt, ties, alone);
+            const u32 counted = t.line->comes_on() ? 0 : 1; // (itself)
+            const bool alone = (held[0] == nullptr || held[0]->pulled_by <= counted) && (held[1] == nullptr || held[1]->pulled_by <= counted);
+            const Steadied* const first = held[0] != nullptr ? held[0] : held[1];
+            const Steadied* const all_of = first != nullptr ? &steadied[first->group] : nullptr;
+            const JPH::Vec3 goes = all_of != nullptr && all_of->holds > 0 ? all_of->hold_speed / static_cast<float>(all_of->holds) : JPH::Vec3::sZero();
+            t.line->before_step(dt, ties, alone, all_of != nullptr && all_of->holds > 0 ? &goes : nullptr);
             for (Steadied* s : held) {
-                if (s != nullptr && t.line->pull() > 0.0f) ++s->pulled_by_next;
+                if (s != nullptr && t.line->pull() > 0.0f && !t.line->comes_on()) ++s->pulled_by_next;
             }
             // (One that gives way makes nothing heavier: that would have it pull harder yet. Nor does any for more
             // than would hold all that is tied together at ten times its weight: a jerk, or two that can't both

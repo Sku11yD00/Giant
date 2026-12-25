@@ -1828,6 +1828,16 @@ GIANT_TEST("rope ties: stopped, started and smashed again, what hangs from a wal
     GIANT_CHECK(f.place(crate).position.y < 1.0);
     GIANT_CHECK(f.run("simulate", {{"on", false}}).ok && f.run("set_entity", {{"id", holder}, {"body", "fixed"}}).ok && f.run("simulate", {{"on", true}}).ok && f.run("step_physics", {{"seconds", 3}}).ok);
     GIANT_CHECK(f.place(crate).position.y > 6.5);
+    // A tie moved along its beam and stepped in the same batch: held where it is tied now.
+    TieFixture g;
+    const world::EntityId beam = g.make({{"position", {0, 10, 0}}, {"scale", {10, 1, 1}}, {"body", "fixed"}});
+    const world::EntityId hung = g.make({{"position", {0, 7, 0}}, {"scale", {0.5, 0.5, 0.5}}, {"body", "dynamic"}});
+    const world::EntityId rope = g.make({{"shape", "rope"}, {"position", {0, 9.5, 0}}, {"rope", {{"end", {0, -2.25, 0}}, {"tie_start", {{"to", beam}, {"at", {0, -0.5, 0}}}}, {"tie_end", {{"to", hung}}}}}});
+    GIANT_CHECK(g.run("simulate", {{"on", true}}).ok);
+    g.run_for(2.0);
+    GIANT_CHECK(g.run("set_entity", {{"id", rope}, {"rope", {{"tie_start", {{"at", {0.4, -0.5, 0}}}}}}}).ok && g.run("step_physics", {{"seconds", 20}}).ok);
+    std::printf("    its tie moved 4 m along the beam: hangs at %.2f m\n", g.place(hung).position.x);
+    GIANT_CHECK(std::abs(g.place(hung).position.x - 4.0) < 0.3);
 }
 
 GIANT_TEST("rope ties: a rope is clicked and framed where it hangs, and steps a command runs hold as frames do") {

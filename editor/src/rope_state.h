@@ -155,6 +155,7 @@ private:
         world::EntityId to[2] = {0, 0}; // found (ties by part: once their entities are looked up)
         std::optional<DVec3> at[2];     // where follow_ties last had them
         world::EntityId at_of[2] = {0, 0}; // on what
+        Vec3 at_on[2];                  // and where on it
         world::Transform had[2];        // where the scene had those things then
         bool physical[2] = {false, false}; // the physics moved them then
         // Tied to a kit with pieces loose: the one it is on, and how many were then. (Found anew once that one is

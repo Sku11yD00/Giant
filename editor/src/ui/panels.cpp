@@ -2415,7 +2415,9 @@ void EditorPanels::draw_properties() {
                     ImGui::SameLine();
                     ImGui::TextDisabled("%s: not tied", which);
                 } else {
-                    const world::EntityId to = m_state.ropes != nullptr ? m_state.ropes->tied_to(e->id)[start ? 0 : 1] : world::tied_to(m_state.scene, *e, tie);
+                    // (Hidden, or not followed yet: looked for in the scene.)
+                    world::EntityId to = m_state.ropes != nullptr ? m_state.ropes->tied_to(e->id)[start ? 0 : 1] : 0;
+                    if (to == 0) to = world::tied_to(m_state.scene, *e, tie);
                     const world::Entity* thing = m_state.scene.find(to);
                     if (ImGui::Button("Untie")) set("rope", {{key, nullptr}});
                     ImGui::SameLine();
