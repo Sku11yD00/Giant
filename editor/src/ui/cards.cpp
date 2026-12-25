@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cfloat>
+#include <cstdio>
 #include <string>
 
 namespace giant::editor {
@@ -52,6 +53,15 @@ void Cards::find_box() {
 
 bool Cards::begin(std::string_view title, const char* icon, std::initializer_list<std::string_view> settings) {
     if (filtering() && !setting_matches(m_filter.data(), title, settings)) return false;
+    return begin_found(title, icon, {});
+}
+
+bool Cards::begin(std::string_view title, const char* icon, std::span<const std::string> settings, std::string_view about) {
+    if (filtering() && !setting_matches(m_filter.data(), title, settings)) return false;
+    return begin_found(title, icon, about);
+}
+
+bool Cards::begin_found(std::string_view title, const char* icon, std::string_view about) {
     ++m_shown;
     if (m_shown > 1) ImGui::Spacing();
     const ImGuiStyle& style = ImGui::GetStyle();
@@ -82,6 +92,7 @@ bool Cards::begin(std::string_view title, const char* icon, std::initializer_lis
     }
     if (l.bold_font != nullptr) ImGui::PopFont();
     ImGui::PopStyleColor(3);
+    if (!about.empty()) item_help(title, about); // (the header is still the last item)
     if (!open) {
         close_background(ImGui::GetItemRectMax().y);
         return false;
@@ -122,6 +133,99 @@ bool Cards::reset_dot(bool differs, std::string_view what) {
     // Back where the setting goes, on the same row.
     ImGui::SetCursorScreenPos(at);
     return pressed;
+}
+
+namespace {
+
+// "Auto" after an automatic setting's control, dimmed, on the same row.
+void auto_tag(bool automatic) {
+    if (!automatic) return;
+    ImGui::SameLine();
+    ImGui::TextDisabled("Auto");
+}
+
+std::string auto_about(std::string_view about, bool automatic, std::string_view now) {
+    std::string text(about);
+    if (!text.empty()) text += "\n\n";
+    if (automatic) {
+        text += "Automatic: now " + std::string(now) + ". Change it to choose your own for this one.";
+    } else {
+        text += "Chosen by hand (automatic would be " + std::string(now) + "). The dot on the left puts it back to automatic.";
+    }
+    return text;
+}
+
+} // namespace
+
+AutoEdit<float> Cards::auto_float(std::string_view label, float automatic, std::optional<float> chosen, float min, float max,
+                                  const char* format, std::string_view about) {
+    AutoEdit<float> out;
+    const std::string name(label);
+    if (reset_dot(chosen.has_value(), name)) {
+        out.changed = true; // (back to automatic: no value)
+        return out;
+    }
+    float v = chosen.value_or(automatic);
+    if (!chosen) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    const float speed = (max - min) / 400.0f;
+    const bool dragged = ImGui::DragFloat(name.c_str(), &v, speed > 0.0f ? speed : 0.01f, min, max, format, ImGuiSliderFlags_AlwaysClamp);
+    if (!chosen) ImGui::PopStyleColor();
+    char now[64];
+    std::snprintf(now, sizeof now, format, static_cast<double>(automatic));
+    item_help(name, auto_about(about, !chosen, now));
+    auto_tag(!chosen);
+    if (dragged) {
+        out.changed = true;
+        out.value = v;
+    }
+    return out;
+}
+
+AutoEdit<int> Cards::auto_choice(std::string_view label, int automatic, std::optional<int> chosen, std::span<const char* const> names,
+                                 std::string_view about) {
+    AutoEdit<int> out;
+    const std::string name(label);
+    const int count = static_cast<int>(names.size());
+    const auto name_of = [&](int i) { return i >= 0 && i < count ? names[static_cast<std::size_t>(i)] : "?"; };
+    if (reset_dot(chosen.has_value(), name)) {
+        out.changed = true;
+        return out;
+    }
+    const std::string auto_label = std::string("Auto (") + name_of(automatic) + ")";
+    const char* preview = chosen ? name_of(*chosen) : auto_label.c_str();
+    if (ImGui::BeginCombo(name.c_str(), preview)) {
+        if (ImGui::Selectable(auto_label.c_str(), !chosen) && chosen) out.changed = true;
+        ImGui::Separator();
+        for (int i = 0; i < count; ++i) {
+            if (ImGui::Selectable(name_of(i), chosen && *chosen == i) && (!chosen || *chosen != i)) {
+                out.changed = true;
+                out.value = i;
+            }
+        }
+        ImGui::EndCombo();
+    }
+    item_help(name, auto_about(about, !chosen, name_of(automatic)));
+    return out;
+}
+
+AutoEdit<bool> Cards::auto_check(std::string_view label, bool automatic, std::optional<bool> chosen, std::string_view about) {
+    AutoEdit<bool> out;
+    const std::string name(label);
+    if (reset_dot(chosen.has_value(), name)) {
+        out.changed = true;
+        return out;
+    }
+    bool v = chosen.value_or(automatic);
+    if (!chosen) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    const bool clicked = ImGui::Checkbox(name.c_str(), &v);
+    if (!chosen) ImGui::PopStyleColor();
+    item_help(name, auto_about(about, !chosen, automatic ? "on" : "off"));
+    auto_tag(!chosen);
+    if (clicked) {
+        out.changed = true;
+        out.value = v;
+    }
+    return out;
 }
 
 } // namespace giant::editor

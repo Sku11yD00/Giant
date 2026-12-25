@@ -11,13 +11,35 @@
 //       c.end();   // only when begin returned true
 //   }
 //   c.finish();    // "No setting matches" when the box found none
+//
+// Automatic, with an override: most settings work themselves out (a material's
+// surface detail, a road's wetness, a piece's strength) and can be chosen by
+// hand on one thing. auto_float and auto_choice show the automatic value
+// dimmed with "Auto" beside it until one is chosen; then the reset dot puts it
+// back to automatic. The command's field takes the value, or null for
+// automatic:
+//
+//   const AutoEdit<float> w = Cards::auto_float("Wetness", road.auto_wetness, road.wetness, 0, 1, "%.2f",
+//                                               "How wet the road looks.");
+//   if (w.changed) set("wetness", w.value ? Json(*w.value) : Json(nullptr));
 #pragma once
 
 #include <array>
 #include <initializer_list>
+#include <optional>
+#include <span>
+#include <string>
 #include <string_view>
 
 namespace giant::editor {
+
+// What an automatic-with-override setting's control did this frame: nothing, a value chosen, or (changed
+// with no value) put back to automatic.
+template <typename T>
+struct AutoEdit {
+    bool changed = false;
+    std::optional<T> value;
+};
 
 class Cards {
 public:
@@ -26,6 +48,9 @@ public:
     // A card: false (draw nothing, no end()) when the find box's words do not find it or it is folded.
     // `settings` are the names of what it holds, for the find box. Open the first time it is seen.
     bool begin(std::string_view title, const char* icon, std::initializer_list<std::string_view> settings);
+    // The same for a card registered at run time (its settings' names kept as strings); `about` is its
+    // header's hover tip.
+    bool begin(std::string_view title, const char* icon, std::span<const std::string> settings, std::string_view about = {});
     void end();
     // After the last card.
     void finish();
@@ -35,7 +60,20 @@ public:
     // when it is clicked (put `what`'s default back). Its card says so. Draws nothing otherwise.
     static bool reset_dot(bool differs, std::string_view what);
 
+    // A number worked out by itself (`automatic`) unless `chosen`; dragging it chooses one, the reset dot
+    // puts it back to automatic. `about` explains the setting in its hover tip (the tip adds the automatic
+    // value and how to undo a choice).
+    static AutoEdit<float> auto_float(std::string_view label, float automatic, std::optional<float> chosen, float min,
+                                      float max, const char* format, std::string_view about);
+    // One of `names` (an index into it) worked out by itself unless chosen; the list's first entry is
+    // "Auto (<automatic's name>)".
+    static AutoEdit<int> auto_choice(std::string_view label, int automatic, std::optional<int> chosen,
+                                     std::span<const char* const> names, std::string_view about);
+    // A switch worked out by itself unless chosen.
+    static AutoEdit<bool> auto_check(std::string_view label, bool automatic, std::optional<bool> chosen, std::string_view about);
+
 private:
+    bool begin_found(std::string_view title, const char* icon, std::string_view about);
     std::array<char, 64> m_filter{};
     int m_shown = 0; // cards shown this frame
     bool m_in_card = false;

@@ -2718,6 +2718,23 @@ void EditorPanels::draw_properties() {
             cards.end();
         }
     }
+    // Cards other parts of the editor added (details_cards.h), for the things they show on.
+    if (!m_state.details_cards.cards().empty()) {
+        DetailsEdit edit;
+        edit.set = [this, &id](std::string_view field, ai::Json value) {
+            run("set_entity", {{"id", id}, {std::string(field), std::move(value)}}, edit_group());
+        };
+        edit.run = [this](std::string_view command, ai::Json args) { run(std::string(command).c_str(), args); };
+        for (const DetailsCardSpec& card : m_state.details_cards.cards()) {
+            if (card.shows && !card.shows(*e)) continue;
+            ImGui::PushID(card.title.c_str());
+            if (cards.begin(card.title, card.icon, std::span<const std::string>(card.settings), card.about)) {
+                card.draw(*e, edit);
+                cards.end();
+            }
+            ImGui::PopID();
+        }
+    }
     cards.finish();
 }
 
