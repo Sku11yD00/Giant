@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace giant::geometry::testing {
@@ -730,5 +731,11 @@ inline std::vector<u8> creator_walk_in_place() {
                              R"(],"accessors":[)" + accessors + "]}";
     return make_glb(json, bin);
 }
+
+// A house cut as the Blender guide says: a root empty (giant_breakable), a _whole, two L1 pieces
+// (one with two L2 pieces and a _col), and three mistakes (a piece not named for a level, an L3
+// under the root, a 1 cm piece with a material no one knows). Unit cubes, the cut ones with an
+// "Inside_..." material.
+inline constexpr std::string_view k_breakable_house = R"GLTF({"asset":{"version":"2.0"},"buffers":[{"byteLength":168,"uri":"data:application/octet-stream;base64,AAAAvwAAAL8AAAC/AAAAvwAAAL8AAAA/AAAAvwAAAD8AAAC/AAAAvwAAAD8AAAA/AAAAPwAAAL8AAAC/AAAAPwAAAL8AAAA/AAAAPwAAAD8AAAC/AAAAPwAAAD8AAAA/AAABAAMAAAADAAIABAAGAAcABAAHAAUAAAAEAAUAAAAFAAEAAgADAAcAAgAHAAYAAAACAAYAAAAGAAQAAQAFAAcAAQAHAAMA"}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":96},{"buffer":0,"byteOffset":96,"byteLength":72}],"accessors":[{"bufferView":0,"componentType":5126,"count":8,"type":"VEC3","min":[-0.5,-0.5,-0.5],"max":[0.5,0.5,0.5]},{"bufferView":1,"componentType":5123,"count":36,"type":"SCALAR"}],"materials":[{"name":"Concrete"},{"name":"Inside_Concrete"}],"meshes":[{"name":"cube","primitives":[{"attributes":{"POSITION":0},"indices":1,"material":0}]},{"name":"cut","primitives":[{"attributes":{"POSITION":0},"indices":1,"material":1}]}],"nodes":[{"name":"House","translation":[10,0,0],"children":[1,2,3,6,7,8],"extras":{"giant_breakable":1,"giant_material":"brick"}},{"name":"House_whole","mesh":0,"scale":[2,1,1]},{"name":"L1_left","mesh":0,"translation":[-0.5,0.5,0],"extras":{"giant_material":"concrete","giant_support":1,"giant_strength":2500}},{"name":"L1_right","mesh":1,"translation":[0.5,0.5,0],"rotation":[0,0.7071068,0,0.7071068],"children":[4,5,9],"extras":{"giant_anchor":1}},{"name":"L2_right_a","mesh":1,"translation":[0,0.25,0],"scale":[1,0.5,1]},{"name":"L2_right_b","mesh":1,"translation":[0,-0.25,0],"scale":[1,0.5,1],"extras":{"giant_material":"glass"}},{"name":"Wall","mesh":0},{"name":"L3_lost","mesh":0},{"name":"L1_tiny","mesh":0,"translation":[0,3,0],"scale":[0.01,0.01,0.01],"extras":{"giant_material":"jelly"}},{"name":"L1_right_col","mesh":0,"scale":[0.9,0.9,0.9]}],"scenes":[{"nodes":[0]}],"scene":0})GLTF";
 
 } // namespace giant::geometry::testing

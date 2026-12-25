@@ -32,6 +32,9 @@ HitEffect hit_effect(world::Surface surface, float energy) {
     case world::Surface::metal: return {"sparks", nullptr, share, 0.0f};
     case world::Surface::concrete:
     case world::Surface::brick:
+    case world::Surface::stone:
+    case world::Surface::plaster:
+    case world::Surface::drywall:
     case world::Surface::standard: return {"debris_chips", "dust_kick", share, 0.5f * share};
     case world::Surface::glass: return {"debris_chips", nullptr, 0.5f * share, 0.0f};
     case world::Surface::wood: return {"splinters", nullptr, share, 0.0f};

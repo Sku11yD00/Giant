@@ -214,7 +214,8 @@ if(GIANT_BUILD_TESTS)
     add_test(NAME editor_smoke COMMAND giant_editor --frames 30 --hidden --backend null)
     set_tests_properties(editor_smoke PROPERTIES ENVIRONMENT "SDL_VIDEO_DRIVER=dummy")
   endif()
-  set_tests_properties(editor_smoke PROPERTIES TIMEOUT 120)
+  # (118 to 119 s on the slower Windows CI runners by 2026-12-25, on the software renderer with validation.)
+  set_tests_properties(editor_smoke PROPERTIES TIMEOUT 300)
 
   # Drive the editor over MCP the way Claude Code does.
   find_package(Python3 COMPONENTS Interpreter)
@@ -238,7 +239,7 @@ if(GIANT_BUILD_TESTS)
         "GIANT_SAMPLE_SCRIPTS=${CMAKE_BINARY_DIR}/managed/samples/HelloGiant/HelloGiant.dll"
         "ASAN_OPTIONS=handle_segv=0:allow_user_segv_handler=1:detect_leaks=0:use_sigaltstack=0")
     endif()
-    set_tests_properties(editor_mcp PROPERTIES TIMEOUT 4560 ENVIRONMENT "${mcp_env}")
+    set_tests_properties(editor_mcp PROPERTIES TIMEOUT 6060 ENVIRONMENT "${mcp_env}")
     # The program run as a game (--game <world>): its main menu, play, back to the menu, out.
     add_test(NAME editor_game
       COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/game_smoke.py

@@ -118,6 +118,7 @@ struct Extras {
     uint grime_offset;
     uint grime_count;
     uint grime_on;
+    float3 grime_place; // the camera's place wrapped at gpu::k_grime_wrap metres
 };
 
 Extras load_extras(uint descriptor, uint offset) {
@@ -282,6 +283,7 @@ Extras load_extras(uint descriptor, uint offset) {
     o.grime_offset = gm.y;
     o.grime_count = gm.z;
     o.grime_on = gm.w;
+    o.grime_place = asfloat(b.Load3(at + 616));
     return o;
 }
 
