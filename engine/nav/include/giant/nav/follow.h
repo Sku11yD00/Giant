@@ -43,6 +43,25 @@ inline constexpr float k_beside_arrive = 0.1f; // metres from such a place it st
 double room_of(float radius);
 double gather_radius(double room, float radius, float speed, double waited);
 
+// Whether the ground falls away on the straight way from one point to another: off a ledge (more than
+// the map's step down), into water that is swum, or where there is none. (Walls do not count, nor
+// ground whose tiles are not built yet.)
+class NavMap;
+bool drops_away(const NavMap& map, const DVec3& from, const DVec3& to);
+
+// What walkers stand on, for the follower to ask: whether it falls away on the straight way from `from`
+// (where one stands) to `to`, or within `round` metres of `to`.
+struct Ground {
+    virtual ~Ground() = default;
+    virtual bool falls_away(const DVec3& from, const DVec3& to, double round) const = 0;
+};
+// ... as a map has it (which may have ground a little past the edge of what is stood on: looked at that much wider).
+struct MapGround final : Ground {
+    explicit MapGround(const NavMap& m) : map(m) {}
+    bool falls_away(const DVec3& from, const DVec3& to, double round) const override;
+    const NavMap& map;
+};
+
 // Another walker near.
 struct Neighbour {
     DVec3 position{};
@@ -59,6 +78,7 @@ struct Steering {
     bool arrived = false;
     bool beside = false;   // its end is crowded: to a free place beside those standing round it
     bool rounding = false; // its end is crowded and no place is in sight: on round the crowd
+    bool on_lip = false;   // a drop right beside it (less than half its width off): no place to stop, it steps in
 };
 
 class PathFollower {
@@ -68,9 +88,13 @@ public:
     void clear() { m_path.clear(); m_corner = 0; m_side = 0; }
     // The velocity to walk at, from `at` (its feet), keeping clear of `near`
     // (at most the few nearest are looked at: rule 9).
-    Steering steer(const DVec3& at, std::span<const Neighbour> near, const FollowSettings& settings);
+    // `ground`: what it walks on, if it is to be looked at: no place beside others and no way round them
+    // is taken where it falls away (a ledge, a bank), and it is not pushed off it.
+    Steering steer(const DVec3& at, std::span<const Neighbour> near, const FollowSettings& settings, const Ground* ground = nullptr);
     // Kept from going round a crowd the way it is (a wall): the other way round from now on.
     void turn_round() { m_side = m_side > 0 ? i8{-1} : i8{1}; }
+    // Sent somewhere else: round the crowd there by the side it comes on.
+    void forget_side() { m_side = 0; }
     const std::vector<DVec3>& path() const { return m_path; }
     usize corner() const { return m_corner; } // the one walked to now
     bool empty() const { return m_path.empty(); }
@@ -78,6 +102,7 @@ public:
     double remaining(const DVec3& at) const;
 
     static constexpr usize k_max_neighbours = 8;
+    static constexpr usize k_max_near = 64; // of `near`, looked at for a place beside those standing
 
 private:
     std::vector<DVec3> m_path;

@@ -403,3 +403,119 @@ GIANT_TEST("walkers stress: crowds sent to one spot in the open, against a wall,
         GIANT_CHECK(closest > 0.85);
     }
 }
+
+// GIANT_CROWD_SEED: other crowds.
+GIANT_TEST("walkers stress: crowds by a ledge, two side by side, one a floor under another and giants too wide for a character all come to rest, none over the edge") {
+    const std::string seed_text = giant::environment_path("GIANT_CROWD_SEED").string();
+    std::mt19937 rng(seed_text.empty() ? 7u : static_cast<u32>(std::strtoul(seed_text.c_str(), nullptr, 10)));
+    const auto unit = [&] { return static_cast<double>(rng() % 100001) / 100000.0; };
+    std::unordered_map<world::EntityId, float> sizes;
+    const auto prepare = [&](Fixture& f) {
+        sizes.clear();
+        f.walkers.size_of = [&](world::EntityId id) {
+            const auto it = sizes.find(id);
+            return it != sizes.end() ? it->second : 1.0f;
+        };
+    };
+    // Steps until all have come to rest or given up: the seconds it took.
+    const auto settle = [&](Fixture& f, const std::vector<world::EntityId>& who, double most) {
+        double seconds = 0.0;
+        for (; seconds < most; seconds += 0.1) {
+            f.nav.follow(f.state.scene, f.state.scene.untaken_changes());
+            f.nav.update(f.state.scene);
+            GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok);
+            const bool all = std::all_of(who.begin(), who.end(), [&](world::EntityId id) {
+                const WalkerState::Phase p = f.walkers.walkers().at(id).phase;
+                return p == WalkerState::Phase::arrived || p == WalkerState::Phase::failed;
+            });
+            if (all) break;
+        }
+        return seconds;
+    };
+    const auto arrived = [&](Fixture& f, const std::vector<world::EntityId>& who) {
+        return static_cast<usize>(std::count_if(who.begin(), who.end(), [&](world::EntityId id) { return f.walkers.walkers().at(id).phase == WalkerState::Phase::arrived; }));
+    };
+    // A slab 4 m up, 20 or 40 sent to a spot 0.6 to 3 m from its edge.
+    for (const double edge : {0.6, 1.0, 2.0, 3.0}) {
+        Fixture f;
+        prepare(f);
+        f.create({{"shape", "plane"}, {"position", {32.0, 0.0, 32.0}}, {"scale", {60.0, 1.0, 60.0}}});
+        f.create({{"shape", "cube"}, {"position", {22.0, 3.9, 32.0}}, {"scale", {20.0, 0.2, 40.0}}}); // (its edge at x 32)
+        std::vector<world::EntityId> crowd;
+        const int count = edge > 1.5 ? 40 : 24;
+        for (int k = 0; k < count; ++k) {
+            crowd.push_back(f.create({{"shape", "cube"}, {"position", {14.0 + 1.4 * (k % 8) + 0.3 * unit(), 4.9, 18.0 + 1.4 * (k / 8) + 0.3 * unit()}}, {"scale", {0.5, 1.8, 0.5}}, {"body", "none"}}));
+        }
+        GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+        for (const world::EntityId id : crowd) {
+            GIANT_CHECK(f.run("walk_to", {{"id", id}, {"to", {32.0 - edge, 4.0, 36.0}}}).ok);
+        }
+        const double seconds = settle(f, crowd, 200.0);
+        usize fell = 0;
+        double out = 0.0;
+        for (const world::EntityId id : crowd) {
+            const WalkerState::Walker& w = f.walkers.walkers().at(id);
+            fell += w.feet.y < 3.0 ? usize{1} : usize{0};
+            if (w.feet.y >= 3.0) out = std::max(out, std::hypot(w.feet.x - (32.0 - edge), w.feet.z - 36.0));
+        }
+        std::printf("    %d sent to %.1f m from a ledge: %zu came to rest in %.0f s, the outermost %.1f m, %zu went over it\n", count, edge, arrived(f, crowd), seconds, out, fell);
+        GIANT_CHECK(arrived(f, crowd) == crowd.size() && fell == 0 && out < 7.0);
+    }
+    // Two crowds, their spots 1.2 to 2.1 m apart.
+    for (int k = 0; k < 3; ++k) {
+        Fixture f;
+        prepare(f);
+        f.create({{"shape", "plane"}, {"position", {32.0, 0.0, 32.0}}, {"scale", {60.0, 1.0, 60.0}}});
+        const double apart = 1.2 + 0.9 * unit();
+        std::vector<world::EntityId> crowd;
+        for (int n = 0; n < 60; ++n) crowd.push_back(f.person(10.0 + 1.5 * (n % 12) + 0.4 * unit() + (n % 2 == 0 ? 0.0 : 18.0), 10.0 + 1.5 * (n / 12) + 0.4 * unit()));
+        GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+        for (usize n = 0; n < crowd.size(); ++n) GIANT_CHECK(f.run("walk_to", {{"id", crowd[n]}, {"to", {30.0 + (n % 2 == 0 ? 0.0 : apart), 0.0, 40.0}}}).ok);
+        const double seconds = settle(f, crowd, 200.0);
+        double out = 0.0;
+        for (const world::EntityId id : crowd) out = std::max(out, std::hypot(f.walkers.walkers().at(id).feet.x - 30.0, f.walkers.walkers().at(id).feet.z - 40.0));
+        std::printf("    two crowds of 30, %.1f m apart: %zu of %zu came to rest in %.0f s, the outermost %.1f m\n", apart, arrived(f, crowd), crowd.size(), seconds, out);
+        GIANT_CHECK(arrived(f, crowd) == crowd.size() && out < 9.0);
+    }
+    // One sent under a crowd standing a floor up: to its spot.
+    {
+        Fixture f;
+        prepare(f);
+        f.create({{"shape", "plane"}, {"position", {32.0, 0.0, 32.0}}, {"scale", {60.0, 1.0, 60.0}}});
+        f.create({{"shape", "cube"}, {"position", {32.0, 3.9, 32.0}}, {"scale", {20.0, 0.2, 20.0}}});
+        std::vector<world::EntityId> crowd;
+        for (int k = 0; k < 40; ++k) crowd.push_back(f.create({{"shape", "cube"}, {"position", {26.0 + 1.4 * (k % 8), 4.9, 24.0 + 1.4 * (k / 8)}}, {"scale", {0.5, 1.8, 0.5}}, {"body", "none"}}));
+        GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+        for (const world::EntityId id : crowd) GIANT_CHECK(f.run("walk_to", {{"id", id}, {"to", {32.0, 4.0, 34.0}}}).ok);
+        settle(f, crowd, 120.0);
+        // (The map has one floor a place, the upper one: it is given its way.)
+        const world::EntityId under = f.person(12.0, 34.0);
+        GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok);
+        const std::vector<DVec3> way = {{12.0, 0.0, 34.0}, {32.0, 0.0, 34.0}};
+        GIANT_CHECK(f.walkers.walk_to(f.state.scene, under, {32.0, 0.0, 34.0}, 1.4f, &way).empty());
+        settle(f, {under}, 60.0);
+        const WalkerState::Walker& w = f.walkers.walkers().at(under);
+        const double off = std::hypot(w.feet.x - 32.0, w.feet.z - 34.0);
+        std::printf("    one sent under %zu standing a floor up: %s %.2f m from its spot, at %.1f m\n", crowd.size(), WalkerState::to_string(w.phase), off, w.feet.y);
+        GIANT_CHECK(w.phase == WalkerState::Phase::arrived && off < 0.5 && w.feet.y < 1.0);
+    }
+    // Giants that stride (seven times a person: 1.75 m from the middle).
+    {
+        Fixture f;
+        prepare(f);
+        f.create({{"shape", "plane"}, {"position", {32.0, 0.0, 32.0}}, {"scale", {200.0, 1.0, 200.0}}});
+        std::vector<world::EntityId> crowd;
+        for (int k = 0; k < 12; ++k) {
+            const double size = 7.0 + 2.0 * unit();
+            crowd.push_back(f.create({{"shape", "cube"}, {"position", {4.0 + 9.0 * (k % 6) + unit(), 0.9 * size, -30.0 + 9.0 * (k / 6) + unit()}}, {"scale", {0.5, 1.8, 0.5}}, {"body", "none"}}));
+            sizes[crowd.back()] = static_cast<float>(size);
+        }
+        GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+        for (const world::EntityId id : crowd) GIANT_CHECK(f.run("walk_to", {{"id", id}, {"to", {32.0, 0.0, 40.0}}}).ok);
+        const double seconds = settle(f, crowd, 200.0);
+        double out = 0.0;
+        for (const world::EntityId id : crowd) out = std::max(out, std::hypot(f.walkers.walkers().at(id).feet.x - 32.0, f.walkers.walkers().at(id).feet.z - 40.0));
+        std::printf("    twelve giants: %zu came to rest in %.0f s, the outermost %.1f m\n", arrived(f, crowd), seconds, out);
+        GIANT_CHECK(arrived(f, crowd) == crowd.size() && out < 16.0);
+    }
+}

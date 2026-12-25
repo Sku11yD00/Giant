@@ -16,6 +16,7 @@ constexpr double k_queue_patience = 8.0;
 constexpr double k_pack_apart = 1.0; // metres between two walkers' ends within which they are one crowd (one standing ends the other's walk)
 constexpr double k_link_wait_seconds = 3.0; // one waits this long for a link's far end to be free
 constexpr double k_crowded_seconds = 3.0; // looked at this often whether one at a crowded end gets on
+constexpr double k_squeezed_metres = 3.0; // from where it was held up it keeps its usual room again
 constexpr u32 k_max_jams = 30; // looks (k_stuck_seconds apart) at being stuck among others who are walking too
 constexpr double k_stuck_share = 0.33;  // moved less than this share of what it was steered to: stuck
 constexpr float k_refit = 0.02f;        // its size this far (a share) from its character's: made again
@@ -48,6 +49,40 @@ double lift_of(const world::Entity& e) {
     default: return 0.0;
     }
 }
+
+// What it stands on, as the physics has it (any floor), and as the map does where it is the same
+// one (water).
+struct Underfoot final : nav::Ground {
+    const sim::PhysicsWorld& world;
+    const nav::NavMap& map;
+    double step;
+    bool on_map;
+    Underfoot(const sim::PhysicsWorld& w_in, const nav::NavMap& m, double step_in, bool on) : world(w_in), map(m), step(step_in), on_map(on) {}
+    // Down to the ground under (x, z), one standing at `height`: none in a stretch's slope (45 degrees) and a step.
+    std::optional<double> under(double x, double z, double height) const {
+        sim::PhysicsWorld::RayFilter fixed;
+        fixed.fixed_only = true;
+        const std::optional<sim::RayHit> hit = world.raycast({x, height + step, z}, {0.0f, -1.0f, 0.0f}, 2.0 * step + k_stretch, fixed);
+        if (!hit) return std::nullopt;
+        return hit->distance > 1e-4 ? hit->point.y : height; // (inside something: a wall, no drop)
+    }
+    bool falls_away(const DVec3& from, const DVec3& to, double round) const override {
+        const double dx = to.x - from.x, dz = to.z - from.z, way = std::hypot(dx, dz);
+        const int parts = static_cast<int>(std::clamp(std::ceil(way / k_stretch), 1.0, 64.0));
+        double height = from.y;
+        for (int k = 1; k <= parts; ++k) {
+            const std::optional<double> g = under(from.x + dx * k / parts, from.z + dz * k / parts, height);
+            if (!g) return true;
+            height = *g;
+        }
+        for (int r = 0; r < 4 && round > 0.0; ++r) {
+            const double by = r % 2 == 0 ? round : -round;
+            if (!under(to.x + (r < 2 ? by : 0.0), to.z + (r < 2 ? 0.0 : by), height)) return true;
+        }
+        return on_map && nav::drops_away(map, from, to);
+    }
+    static constexpr double k_stretch = 0.5; // metres looked at a time
+};
 
 } // namespace
 
@@ -383,8 +418,6 @@ std::string WalkerState::start(const world::Scene& scene, world::EntityId id, co
     w.left_from = 0.0;
     w.near_end_for = 0.0;
     w.crowd_anew();
-    w.jams = 0;
-    w.sought = 0;
     w.stuck_from = w.feet;
     w.landed.reset(); // (a walk begun anew is judged as any)
     w.search = 0;
@@ -510,7 +543,7 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
     }
     m_there.clear();
     for (const auto& [id, w] : m_walkers) {
-        if (w.phase == Phase::arrived || w.phase == Phase::failed) m_there.push_back({w.target, std::max(w.size, 1.0f), nav::room_of(w.radius())});
+        if (w.phase == Phase::arrived || w.phase == Phase::failed) m_there.push_back({w.target, w.feet.y, std::max(w.size, 1.0f), nav::room_of(w.radius())});
     }
     // The links someone is over as the step begins (one at a time on those not `together`).
     m_over.clear();
@@ -644,17 +677,42 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                 as.slow = 0.0f;
                 as.arrive = std::max(as.arrive, as.corner);
             }
-            // (Held up before on this walk: it keeps less room to the others each time, and squeezes by.)
-            as.avoid /= static_cast<float>(1u + std::min(w.searches > 0 ? w.searches - 1 + w.jams : 0u, 5u));
+            // (Held up hereabouts: it keeps less room to the others each time, and squeezes by.)
+            as.avoid /= static_cast<float>(1u + std::min(w.squeeze, 5u));
+            if (w.squeeze > 0 && std::hypot(w.feet.x - w.squeezed_at.x, w.feet.z - w.squeezed_at.z) > k_squeezed_metres * static_cast<double>(std::max(w.size, 1.0f))) w.squeeze = 0;
+            // How far out the crowd at its end stands, by those who have come to rest there. With some there,
+            // those who came to rest at a spot as near as twice that are of it: two crowds side by side are one
+            // to walk round.
+            const double storey = static_cast<double>(w.height * std::max(w.size, 1.0f)); // (one farther up or down is on another floor)
+            double beside_it = 0.0;
+            if (!to_link) {
+                const double end_height = w.follow.empty() ? w.feet.y : w.follow.path().back().y;
+                const auto room_within = [&](double metres) {
+                    double room = 0.0;
+                    for (const There& t : m_there) {
+                        const double apart = std::max(k_pack_apart * static_cast<double>(std::max(w.size, t.size)), metres);
+                        const double dx = t.target.x - w.target.x, dz = t.target.z - w.target.z;
+                        if (dx * dx + dz * dz <= apart * apart && std::fabs(t.at_height - end_height) < storey) room += t.room;
+                    }
+                    return room;
+                };
+                double room = room_within(0.0);
+                if (room > 0.0) {
+                    beside_it = 2.0 * nav::gather_radius(room, as.radius, as.speed, 0.0);
+                    room = room_within(beside_it);
+                }
+                as.gather = static_cast<float>(nav::gather_radius(room, as.radius, as.speed, w.rounded_for));
+            }
             // One standing in the way ends a walk near its end only if it is of the same crowd: sent to the
             // same spot, or near it, and come to rest there. One in line at a link (walking still), or
             // standing where it was sent somewhere else, is walked round and on.
             // (One of them still walking is of the crowd too: no two make for one place beside those standing.)
-            const auto passed = [&w](const Walker& o) {
-                const double apart = k_pack_apart * static_cast<double>(std::max({w.size, o.size, 1.0f}));
+            const auto passed = [&w, beside_it](const Walker& o) {
+                const bool rests = o.phase == Phase::arrived || o.phase == Phase::failed;
+                const double apart = std::max(k_pack_apart * static_cast<double>(std::max({w.size, o.size, 1.0f})), rests ? beside_it : 0.0);
                 // (Nor one that only stands for now, its own way still looked for or blocked: it has not come
                 // as near as it can.)
-                const bool there = o.phase == Phase::arrived || o.phase == Phase::failed || (o.phase == Phase::walking && length(o.velocity) > 0.1f);
+                const bool there = rests || (o.phase == Phase::walking && length(o.velocity) > 0.1f);
                 return !there || std::hypot(o.target.x - w.target.x, o.target.z - w.target.z) > apart;
             };
             // Right behind one in the line for the link its own way takes next.
@@ -670,6 +728,7 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                 const double touching = static_cast<double>(o.radius() + w.radius()) + 1.0;
                 behind = behind || std::hypot(o.feet.x - w.feet.x, o.feet.z - w.feet.z) < touching;
             };
+            // (On another floor, over it or under it: nothing to it.)
             for (const Big& big : m_big) {
                 if (m_near.size() >= k_most) break;
                 if (big.id == id) continue;
@@ -678,6 +737,7 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                 const double reach = static_cast<double>(o.radius + as.radius + as.avoid) + k_grid;
                 const double dx = o.position.x - w.feet.x, dz = o.position.z - w.feet.z;
                 if (dx * dx + dz * dz >= reach * reach) continue;
+                if (std::fabs(o.position.y - w.feet.y) > std::max(storey, static_cast<double>(m_walkers.at(big.id).height * m_walkers.at(big.id).size))) continue;
                 o.in_line = passed(m_walkers.at(big.id));
                 lines(m_walkers.at(big.id));
                 m_near.push_back(o);
@@ -692,6 +752,7 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                     if (other == id) continue;
                     const Walker& o = m_walkers.at(other);
                     if (w.striding && o.radius() < k_step_over * w.radius()) continue; // stepped over
+                    if (std::fabs(o.feet.y - w.feet.y) > std::max(storey, static_cast<double>(o.height * o.size))) continue;
                     lines(o);
                     m_near.push_back({o.feet, o.velocity, o.radius(), passed(o)});
                 }
@@ -699,17 +760,10 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
             for (const nav::Neighbour& o : others) {
                 if (!w.striding || o.radius >= k_step_over * w.radius()) m_near.push_back(o);
             }
-            if (!to_link) {
-                // How far out the crowd at its end stands, by those who have come to rest there.
-                double room = 0.0;
-                for (const There& t : m_there) {
-                    const double apart = k_pack_apart * static_cast<double>(std::max(w.size, t.size));
-                    const double dx = t.target.x - w.target.x, dz = t.target.z - w.target.z;
-                    if (dx * dx + dz * dz <= apart * apart) room += t.room;
-                }
-                as.gather = static_cast<float>(nav::gather_radius(room, as.radius, as.speed, w.rounded_for));
-            }
-            const nav::Steering st = w.follow.steer(w.feet, m_near, as);
+            const nav::NavMap::Sample here = m_nav.map().at(w.feet.x, w.feet.z);
+            const Underfoot ground(world, m_nav.map(), static_cast<double>(m_nav.settings().step_height * std::max(w.size, 1.0f)),
+                                   here.built && std::fabs(static_cast<double>(here.height) - w.feet.y) < 1.0);
+            const nav::Steering st = w.follow.steer(w.feet, m_near, as, w.striding ? nullptr : &ground);
             // At the start of the link its way takes next: it crosses (from where it stands, within a
             // corner's reach of the link's start).
             if (to_link) {
@@ -815,11 +869,13 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
             if (st.rounding) w.rounded_for += simulated;
             bool held_off = false, again = false;
             const double to_end = std::hypot(w.feet.x - w.target.x, w.feet.z - w.target.z);
-            if (!crowded) {
-                w.crowded_for = 0.0;
-            } else if (w.crowded_for == 0.0) {
-                w.crowded_from = w.feet;
-                w.crowded_for = simulated;
+            // (Once begun it runs on whether it is crowded at every step or not: which others it sees changes
+            // as it crosses from one square of theirs to the next.)
+            if (w.crowded_for == 0.0) {
+                if (crowded) {
+                    w.crowded_from = w.feet;
+                    w.crowded_for = simulated;
+                }
             } else if ((w.crowded_for += simulated) >= k_crowded_seconds) {
                 // It does not get on (a wall in the way round, or where the place would be): the other way
                 // round, once; then its way is looked for again (shoved past a doorway, the wall is between
@@ -833,6 +889,8 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                         ++w.sought;
                         w.turned = false;
                         again = true;
+                    } else if (st.on_lip && w.sought < k_max_searches) {
+                        ++w.sought; // (not on the lip of a ledge: it has a while yet to step in)
                     } else {
                         held_off = true;
                     }
@@ -875,11 +933,12 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                     if (w.landed && std::hypot(w.feet.x - w.landed->x, w.feet.z - w.landed->z) > queue) w.landed.reset();
                     const double patience = (to_link && w.follow.remaining(w.feet) < queue) || w.landed ? 1.0 / k_queue_patience : 1.0;
                     w.stuck_for += simulated * patience;
-                    w.expected += static_cast<double>(std::hypot(velocity.x, velocity.z)) * simulated * patience;
+                    // (Pushed to a standstill between others is being stuck too.)
+                    w.expected += std::max(static_cast<double>(std::hypot(velocity.x, velocity.z)), 0.3 * static_cast<double>(as.speed)) * simulated * patience;
                 }
                 // (Near its end and kept from it by one standing there: the near-end rule ends the walk, not
                 // a way looked for again four times and given up.)
-                if ((near_end || crowded) && !to_link && !w.striding) {
+                if (((near_end && !w.striding) || crowded) && !to_link) {
                     w.stuck_for = 0.0;
                     w.expected = 0.0;
                     w.left_from = w.follow.remaining(w.feet);
@@ -893,16 +952,22 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                     w.left_from = left;
                     w.stuck_from = w.feet;
                     if (expected > 0.1 && moved < k_stuck_share * expected) {
+                        ++w.squeeze;
+                        w.squeezed_at = w.feet;
                         // (In a jam, a door many go in by: others against it are on their way too, and it
                         // clears. Its way is looked for again, not given up, for a minute or so.)
-                        if (jam && !w.striding && w.jams < k_max_jams) {
+                        if (jam && w.jams < k_max_jams) {
                             ++w.jams;
                             --w.searches;
                         }
-                        if (w.searches >= k_max_searches || w.striding) { // (striding: its way would be the same again)
+                        // (A giant striding takes the same way however often it is looked for: with others by it
+                        // they may clear off it, alone it is stuck.)
+                        if (w.searches >= k_max_searches || (w.striding && m_near.empty())) {
                             w.phase = Phase::failed;
                             w.reason = "stuck";
                             velocity = {};
+                        } else if (w.striding) {
+                            ++w.searches;
                         } else {
                             ++w.searches;
                             drop_way(w);

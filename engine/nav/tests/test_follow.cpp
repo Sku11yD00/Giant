@@ -1,6 +1,7 @@
 // Following a path: corners in turn, slowing to stop at the end; two
 // walkers meeting in a corridor pass each other, neither stopping.
 #include "giant/nav/follow.h"
+#include "giant/nav/nav.h"
 
 #include "giant_test.h"
 
@@ -11,6 +12,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <limits>
 #include <random>
 #include <string>
 #include <tuple>
@@ -328,4 +330,161 @@ GIANT_TEST("follow stress: crowds of 2 to 150 sent to one spot from every side g
     }
     std::printf("    %llu crowds, %llu walkers: widest %.2f of its bound, slowest to gather %.0f s; %.2f us a steer\n", static_cast<unsigned long long>(crowds),
                 static_cast<unsigned long long>(walkers), worst_out, worst_time, steering / static_cast<double>(steers));
+}
+
+GIANT_TEST("follow: a crowd's reach grows with those in it and, after a lap of looking, with the wait; odd numbers are taken as none") {
+    const double one = std::sqrt(room_of(0.35f));
+    GIANT_CHECK(std::fabs(one - (0.7 + static_cast<double>(k_beside))) < 1e-6);
+    double before = 0.0;
+    for (int others = 1; others < 200; others += 7) {
+        const double r = gather_radius(room_of(0.35f) * others, 0.35f, 1.4f, 0.0);
+        GIANT_CHECK(r > before && r >= one * std::sqrt(static_cast<double>(others)) * 0.525 && r < one * (std::sqrt(static_cast<double>(others) + 1.0) * 0.525 + 0.7));
+        before = r;
+    }
+    const double room = room_of(0.35f) * 50.0;
+    GIANT_CHECK(gather_radius(room, 0.35f, 1.4f, 5.0) == gather_radius(room, 0.35f, 1.4f, 0.0));
+    GIANT_CHECK(gather_radius(room, 0.35f, 1.4f, 90.0) > gather_radius(room, 0.35f, 1.4f, 40.0) + 1.0);
+    // A reach that is not a number is the usual one: with one on its end, it still finds the place beside it.
+    FollowSettings s;
+    s.gather = std::numeric_limits<float>::quiet_NaN();
+    PathFollower f;
+    f.set_path({{0, 0, 0}, {10, 0, 0}});
+    const Neighbour at_end{{10.0, 0.0, 0.0}, {}, s.radius};
+    GIANT_CHECK(f.steer({9.0, 0, 0}, {&at_end, 1}, s).beside);
+    // Never faster than it walks, however it is pushed.
+    std::mt19937 rng(5);
+    const auto unit = [&] { return static_cast<double>(rng() % 100001) / 100000.0; };
+    FollowSettings walk;
+    double fastest = 0.0;
+    for (int k = 0; k < 200000; ++k) {
+        Neighbour n[6];
+        const usize count = rng() % 7;
+        for (usize i = 0; i < count; ++i) {
+            n[i] = {{9.0 + (unit() - 0.5) * 3.0, 0.0, (unit() - 0.5) * 3.0}, {static_cast<float>(unit() - 0.5) * 3.0f, 0.0f, static_cast<float>(unit() - 0.5) * 3.0f}, 0.35f, rng() % 2 == 0};
+        }
+        fastest = std::max(fastest, static_cast<double>(length(f.steer({unit() * 10.0, 0.0, 0.0}, {n, count}, walk).velocity)));
+    }
+    GIANT_CHECK(fastest < static_cast<double>(walk.speed) * 1.0001);
+}
+
+GIANT_TEST("follow stress: two to ten of any size and pace, and giants, sent to one spot at once all come to rest") {
+    u32 seed = 11;
+    if (const std::string more = giant::environment_path("GIANT_FOLLOW_SEED").string(); !more.empty()) seed = static_cast<u32>(std::strtoul(more.c_str(), nullptr, 10));
+    std::mt19937 rng(seed);
+    const auto unit = [&] { return static_cast<double>(rng() % 100001) / 100000.0; };
+    int stuck = 0;
+    double slowest = 0.0;
+    for (int trial = 0; trial < 900; ++trial) {
+        const double size = trial % 9 == 0 ? std::pow(10.0, 1.0 + 1.7 * unit()) : 1.0; // (one in nine: giants of 10 to 500 times)
+        const usize count = 2 + rng() % 9;
+        struct One {
+            PathFollower follow;
+            FollowSettings s;
+            DVec3 at{};
+            Vec3 velocity{};
+            bool arrived = false;
+            double waited = 0.0;
+        };
+        std::vector<One> all(count);
+        for (One& w : all) {
+            const double angle = unit() * 6.2831853, away = (2.0 + 6.0 * unit()) * size;
+            const float z = static_cast<float>(size);
+            w.s.radius = (0.2f + 0.45f * static_cast<float>(unit())) * z;
+            w.s.speed = (0.8f + 4.0f * static_cast<float>(unit())) * std::sqrt(z);
+            w.s.corner *= z;
+            w.s.arrive *= z;
+            w.s.slow *= z;
+            w.s.avoid *= z;
+            w.at = {std::cos(angle) * away, 0.0, std::sin(angle) * away};
+            w.follow.set_path({w.at, {0, 0, 0}});
+        }
+        const double dt = trial % 3 == 0 ? 1.0 / 30.0 : 1.0 / 60.0;
+        usize arrived = 0;
+        double clock = 0.0, room = 0.0;
+        const double most = 60.0 * std::sqrt(size);
+        std::vector<Neighbour> others;
+        for (; clock < most && arrived < count; clock += dt) {
+            for (usize k = 0; k < count; ++k) {
+                One& w = all[k];
+                if (w.arrived) continue;
+                others.clear();
+                for (const One& o : all) {
+                    if (&o != &w) others.push_back({o.at, o.velocity, o.s.radius, !o.arrived && !(length(o.velocity) > 0.1f)});
+                }
+                w.s.gather = static_cast<float>(gather_radius(room, w.s.radius, w.s.speed, w.waited));
+                const Steering x = w.follow.steer(w.at, others, w.s);
+                if (x.rounding) w.waited += dt;
+                w.velocity = x.velocity;
+                if (x.arrived) {
+                    w.arrived = true;
+                    ++arrived;
+                    room += room_of(w.s.radius);
+                } else {
+                    w.at = w.at + DVec3{x.velocity.x, 0.0, x.velocity.z} * dt;
+                }
+            }
+            for (usize a = 0; a < count; ++a) {
+                for (usize b = a + 1; b < count; ++b) {
+                    const double dx = all[b].at.x - all[a].at.x, dz = all[b].at.z - all[a].at.z, dist = std::hypot(dx, dz);
+                    const double touching = static_cast<double>(all[a].s.radius + all[b].s.radius);
+                    if (dist >= touching || dist < 1e-9 || (all[a].arrived && all[b].arrived)) continue;
+                    const double share_a = all[a].arrived ? 0.0 : (all[b].arrived ? 1.0 : 0.5);
+                    all[a].at = all[a].at - DVec3{dx / dist, 0.0, dz / dist} * ((touching - dist) * share_a);
+                    all[b].at = all[b].at + DVec3{dx / dist, 0.0, dz / dist} * ((touching - dist) * (1.0 - share_a));
+                }
+            }
+        }
+        if (arrived < count) {
+            ++stuck;
+            if (stuck < 6) std::printf("    trial %d: %zu of %zu, size %.0f\n", trial, arrived, count, size);
+        }
+        slowest = std::max(slowest, clock / std::sqrt(size));
+    }
+    std::printf("    900 small crowds: %d with someone still walking, the slowest %.0f s\n", stuck, slowest);
+    GIANT_CHECK(stuck == 0);
+}
+
+GIANT_TEST("follow: ground that drops away is known from a kerb or a wall; places beside others are not taken off it") {
+    NavMap map;
+    // Ground 3 m up for x under 20, 0 from there on (a ledge); a kerb of 20 cm at x 10.
+    NavTile tile;
+    tile.cell = {0, 0};
+    tile.height.assign(k_nav_side * k_nav_side, 0.0f);
+    tile.walkable.assign(k_nav_side * k_nav_side, 1);
+    for (u32 j = 0; j < k_nav_side; ++j) {
+        for (u32 i = 0; i < 40; ++i) tile.height[j * k_nav_side + i] = i < 20 ? 3.2f : 3.0f;
+        tile.walkable[j * k_nav_side + 60] = 0; // (a thin wall at x 30, a lake from 50 on)
+        for (u32 i = 100; i < k_nav_side; ++i) tile.walkable[j * k_nav_side + i] = 2;
+    }
+    map.set_tile(std::move(tile));
+    GIANT_CHECK(!drops_away(map, {5, 3.2, 5}, {19, 3, 9}));   // over the kerb, down it
+    GIANT_CHECK(!drops_away(map, {19, 3, 9}, {5, 3.2, 5}));   // and up
+    GIANT_CHECK(drops_away(map, {15, 3, 5}, {21, 0, 5}));     // off the ledge
+    GIANT_CHECK(!drops_away(map, {21, 0, 5}, {15, 3, 5}));    // up against it
+    GIANT_CHECK(!drops_away(map, {25, 0, 5}, {35, 0, 5}));    // a wall is no drop
+    GIANT_CHECK(drops_away(map, {45, 0, 5}, {55, 0, 5}));     // into the lake
+    GIANT_CHECK(!drops_away(map, {55, 0, 5}, {45, 0, 5}));    // out of it
+    GIANT_CHECK(!drops_away(map, {-5, 0, 5}, {5, 3.2, 5}));   // from a tile not built
+    GIANT_CHECK(!drops_away(map, {5, 0, 5}, {5, 0, 5}));
+    GIANT_CHECK(drops_away(map, {5, 0, 5}, {std::numeric_limits<double>::quiet_NaN(), 0, 5}));
+    const MapGround ground(map);
+    // Sent to a spot 60 cm from the ledge, one standing on it, coming along the edge from each side: the
+    // place taken is never over it.
+    FollowSettings s;
+    const Neighbour on{{19.4, 3.0, 20.0}, {}, s.radius};
+    for (int k = 0; k < 24; ++k) {
+        PathFollower f;
+        const double a = 3.14159265 * (0.5 + static_cast<double>(k) / 23.0);
+        DVec3 at{19.4 + 5.0 * std::cos(a), 3.0, 20.0 + 5.0 * std::sin(a)};
+        f.set_path({at, {19.4, 3.0, 20.0}});
+        bool arrived = false;
+        double furthest = 0.0;
+        for (int step = 0; step < 3000 && !arrived; ++step) {
+            const Steering x = f.steer(at, {&on, 1}, s, &ground);
+            arrived = x.arrived;
+            at = at + DVec3{x.velocity.x, 0.0, x.velocity.z} * (1.0 / 60.0);
+            furthest = std::max(furthest, at.x);
+        }
+        GIANT_CHECK(arrived && furthest < 20.0);
+    }
 }

@@ -90,8 +90,15 @@ public:
         double crowded_for = 0.0; // ... and since it was last looked at whether it gets on there,
         DVec3 crowded_from{};     // from here
         bool turned = false;      // kept from going round one way: it goes the other
-        void crowd_anew() { rounded_for = crowded_for = 0.0; turned = false; } // (sent somewhere else)
+        void crowd_anew() { // (sent somewhere else)
+            rounded_for = crowded_for = 0.0;
+            turned = false;
+            sought = jams = squeeze = 0;
+            follow.forget_side();
+        }
         float height = 1.8f;      // its character's, at the scene's size (as settings.radius and speed are)
+        u32 squeeze = 0;  // times it was held up lately, near `squeezed_at`: it keeps less room to the others
+        DVec3 squeezed_at{};
         u32 sought = 0;   // times its way was looked for again at a crowded end it could not get to
         u32 jams = 0;     // times it was stuck among others walking (its way looked for again, not counted)
         u32 searches = 0; // the way looked for (1 + times stuck)
@@ -286,6 +293,7 @@ private:
     // Scratch: those come to rest where they were sent, and the room each takes up (nav::room_of).
     struct There {
         DVec3 target{};
+        double at_height = 0.0; // its feet's
         float size = 1.0f;
         double room = 0.0;
     };

@@ -1,5 +1,7 @@
 #include "giant/nav/follow.h"
 
+#include "giant/nav/nav.h"
+
 #include <algorithm>
 #include <cmath>
 
@@ -41,7 +43,53 @@ double gather_radius(double room, float radius, float speed, double waited) {
     return full + 0.6 * own + own * std::max(waited - lap, 0.0) / 3.0;
 }
 
-Steering PathFollower::steer(const DVec3& at, std::span<const Neighbour> near, const FollowSettings& settings) {
+bool drops_away(const NavMap& map, const DVec3& from, const DVec3& to) {
+    const double dx = to.x - from.x, dz = to.z - from.z, way = std::hypot(dx, dz);
+    // (Half a sample at a time; a way longer than that many is too far to judge.)
+    const double steps = std::ceil(way / (0.5 * k_nav_spacing));
+    if (!(steps <= 4096.0)) return true;
+    const double most = static_cast<double>(map.settings().step_height);
+    double height = from.y;
+    bool wet = false, stood = false;
+    i64 li = 0, lj = 0;
+    for (double k = 0.0; k <= steps; k += 1.0) {
+        const double t = steps > 0.0 ? k / steps : 0.0;
+        const i64 i = NavMap::sample_of(from.x + dx * t), j = NavMap::sample_of(from.z + dz * t);
+        if (k > 0.0 && i == li && j == lj) continue;
+        li = i;
+        lj = j;
+        const NavMap::Sample s = map.sample(i, j);
+        if (!s.built) {
+            stood = false; // (not known yet)
+            continue;
+        }
+        if (stood) {
+            if (!std::isfinite(s.height) || static_cast<double>(s.height) < height - most || (s.deep && !wet)) return true;
+        }
+        // (Something too high to step on is a wall there: the ground before it still counts.)
+        if (std::isfinite(s.height) && (!stood || static_cast<double>(s.height) <= height + most)) {
+            height = static_cast<double>(s.height);
+            wet = s.deep;
+            stood = true;
+        }
+    }
+    return false;
+}
+
+bool MapGround::falls_away(const DVec3& from, const DVec3& to, double round) const {
+    const double past = static_cast<double>(map.settings().agent_radius) + 0.5 * k_nav_spacing;
+    const double dx = to.x - from.x, dz = to.z - from.z, way = std::hypot(dx, dz);
+    const DVec3 on = way > 1e-6 ? to + DVec3{dx, 0.0, dz} * (past / way) : to;
+    if (drops_away(map, from, on)) return true;
+    if (!(round > 0.0)) return false;
+    for (int r = 0; r < 4; ++r) {
+        const double by = (r % 2 == 0 ? 1.0 : -1.0) * std::max(round, past);
+        if (drops_away(map, to, {to.x + (r < 2 ? by : 0.0), to.y, to.z + (r < 2 ? 0.0 : by)})) return true;
+    }
+    return false;
+}
+
+Steering PathFollower::steer(const DVec3& at, std::span<const Neighbour> near, const FollowSettings& settings, const Ground* ground) {
     const FollowSettings d;
     // (Up to a giant's: a thousand times a person's.)
     const float speed = clean(settings.speed, 0.0f, 100.0f, d.speed);
@@ -77,6 +125,28 @@ Steering PathFollower::steer(const DVec3& at, std::span<const Neighbour> near, c
         out.arrived = true;
         return out;
     }
+    // As it would go, `v`, but back from a drop closer than its own width to one side (a ledge it was pushed up
+    // to): never nearer, and a step in. (A drop on both sides, a narrow bridge: along it as it would.)
+    const auto kept_on = [&](Vec3 v) {
+        if (ground == nullptr) return v;
+        static constexpr float k_x[4] = {1.0f, -1.0f, 0.0f, 0.0f}, k_z[4] = {0.0f, 0.0f, 1.0f, -1.0f};
+        const double look = static_cast<double>(radius) + 0.15;
+        Vec3 out_to{};
+        for (int k = 0; k < 4; ++k) {
+            const DVec3 to = at + DVec3{static_cast<double>(k_x[k]) * look, 0.0, static_cast<double>(k_z[k]) * look};
+            if (!ground->falls_away(at, to, 0.0)) continue;
+            out_to = out_to + Vec3{k_x[k], 0.0f, k_z[k]};
+            const double half = 0.5 * static_cast<double>(radius);
+            out.on_lip = out.on_lip || ground->falls_away(at, at + DVec3{static_cast<double>(k_x[k]) * half, 0.0, static_cast<double>(k_z[k]) * half}, 0.0);
+        }
+        const float l = length(out_to);
+        if (!(l > 0.1f)) return v;
+        const Vec3 n = out_to * (1.0f / l);
+        const float in = std::min(0.3f * speed, 0.5f), across = dot(v, n);
+        if (across > -in) v = v - n * (across + in);
+        const float fast = length(v);
+        return fast > speed && fast > 0.0f ? v * (speed / fast) : v;
+    };
     // Others of its crowd (sent to the same spot, come to rest) stand on its end or in its way to it: it
     // goes to a free place beside one of them instead (six round each, a hand's width clear) and
     // stops there, so a crowd gathers round its spot row on row. The place nearest the end of those
@@ -88,72 +158,108 @@ Steering PathFollower::steer(const DVec3& at, std::span<const Neighbour> near, c
     DVec3 goal = m_path.back();
     bool beside = false, rounding = false;
     if (last && to_end <= static_cast<double>(pack)) {
-        const auto standing = [](const Neighbour& n) { return !(length(n.velocity) > 0.1f); };
-        const auto touching = [&](const Neighbour& n) { return static_cast<double>(radius + clean(n.radius, 0.0f, 1000.0f, d.radius)); };
-        const auto known = [](const Neighbour& n) { return std::isfinite(n.position.x) && std::isfinite(n.position.z); };
-        // One standing on the straight way to `c`, or on `c` itself. (Touching one already, it walks
-        // off along it or away from it.)
-        const auto blocks = [&](const Neighbour& n, const DVec3& c) {
-            const double wx = c.x - at.x, wz = c.z - at.z, nx = n.position.x - at.x, nz = n.position.z - at.z;
-            const double w2 = wx * wx + wz * wz;
-            const double clear = touching(n) - 0.02;
-            const double room = std::min(clear, std::hypot(nx, nz) - 0.01);
-            const double along = w2 > 1e-12 ? std::clamp((nx * wx + nz * wz) / w2, 0.0, 1.0) : 0.0;
-            const double px = nx - wx * along, pz = nz - wz * along;
-            return px * px + pz * pz < room * room || flat_distance(c, n.position) < clear;
+        // Those standing (in the way, whoever they are), and those of the crowd still walking.
+        struct Body {
+            double x, z, touching; // from it to one, middle to middle
+            bool crowd;            // come to rest where this one is going
         };
-        bool taken = false;
+        Body standing[k_max_near], walking[k_max_near];
+        usize stands = 0, walks = 0;
+        const DVec3 end = goal;
+        const auto square = [](double x, double z) { return x * x + z * z; };
         // (Against a wall, or in a corner, a crowd as many reaches up to twice as far out.)
-        const auto of_crowd = [&](const Neighbour& n) {
-            return !n.in_line && known(n) && standing(n) && flat_distance(n.position, m_path.back()) <= 2.5 * gather + touching(n);
+        const double reach = 2.5 * gather;
+        for (const Neighbour& n : near) {
+            if (!std::isfinite(n.position.x) || !std::isfinite(n.position.z)) continue;
+            const Body b{n.position.x, n.position.z, static_cast<double>(radius + clean(n.radius, 0.0f, 1000.0f, d.radius)), !n.in_line};
+            if (!(length(n.velocity) > 0.1f)) {
+                if (stands < k_max_near) standing[stands++] = b;
+            } else if (b.crowd && walks < k_max_near) {
+                walking[walks++] = b;
+            }
+        }
+        // One standing on the straight way to (cx, cz), or there itself. (Touching one already, it walks
+        // off along it or away from it.)
+        const auto blocks = [&](const Body& b, double cx, double cz) {
+            const double clear = b.touching - 0.02;
+            if (square(cx - b.x, cz - b.z) < clear * clear) return true;
+            const double wx = cx - at.x, wz = cz - at.z, nx = b.x - at.x, nz = b.z - at.z;
+            const double w2 = square(wx, wz), on = nx * wx + nz * wz;
+            if (on <= 0.0 || w2 < 1e-12) return false; // (behind it)
+            const double along = std::min(on / w2, 1.0);
+            const double off2 = square(nx - wx * along, nz - wz * along);
+            if (off2 >= clear * clear) return false;
+            const double room = std::min(clear, std::sqrt(square(nx, nz)) - 0.01);
+            return room > 0.0 && off2 < room * room;
         };
-        for (const Neighbour& n : near) taken = taken || (of_crowd(n) && blocks(n, goal));
+        const auto of_crowd = [&](const Body& b) { return b.crowd && square(b.x - end.x, b.z - end.z) <= (reach + b.touching) * (reach + b.touching); };
+        bool taken = false;
+        for (usize k = 0; k < stands && !taken; ++k) taken = of_crowd(standing[k]) && blocks(standing[k], end.x, end.z);
         if (taken) {
-            const DVec3 end = goal;
-            const auto clear_to = [&](const DVec3& c) {
-                for (const Neighbour& n : near) {
-                    if (known(n) && standing(n) && blocks(n, c)) return false;
-                }
-                return true;
-            };
-            // Another of the crowd, still walking, is nearer to it, or is all but on it and nearer the end
-            // (two face to face, each after a place in the other's way, do not hold each other off): that one's.
-            const auto anothers = [&](const DVec3& c) {
-                const double away = flat_distance(at, c);
-                for (const Neighbour& n : near) {
-                    if (!known(n) || standing(n) || n.in_line) continue;
-                    const double its = flat_distance(n.position, c);
-                    if (its < away || (its < touching(n) && flat_distance(n.position, end) < to_end)) return true;
-                }
-                return false;
-            };
             // (cos and sin of 0, 60 ... 300 degrees: places beside one another's make rows.)
             static constexpr double k_cos[6] = {1.0, 0.5, -0.5, -1.0, -0.5, 0.5};
             static constexpr double k_sin[6] = {0.0, 0.8660254037844386, 0.8660254037844386, 0.0, -0.8660254037844386, -0.8660254037844386};
-            double best = 1e300, edge = 0.0;
-            for (const Neighbour& n : near) {
-                if (!of_crowd(n)) continue;
-                const double apart = touching(n) + static_cast<double>(k_beside);
-                edge = std::max(edge, flat_distance(n.position, end) + apart);
-                for (int k = 0; k < 6; ++k) {
-                    const DVec3 c{n.position.x + apart * k_cos[k], end.y, n.position.z + apart * k_sin[k]};
-                    const double out_at = flat_distance(c, end);
+            struct Place {
+                double score, x, z;
+                bool operator<(const Place& o) const { return score > o.score; } // (a heap: the least first)
+            };
+            Place places[6 * k_max_near];
+            usize found = 0;
+            double edge = 0.0;
+            for (usize k = 0; k < stands; ++k) {
+                const Body& b = standing[k];
+                if (!of_crowd(b)) continue;
+                const double apart = b.touching + static_cast<double>(k_beside);
+                edge = std::max(edge, std::sqrt(square(b.x - end.x, b.z - end.z)) + apart);
+                for (int r = 0; r < 6; ++r) {
+                    const double x = b.x + apart * k_cos[r], z = b.z + apart * k_sin[r];
+                    const double out2 = square(x - end.x, z - end.z);
+                    if (out2 > gather * gather) continue;
                     // (The nearest the end; of two as near, the one nearer itself: not round the crowd for a hair.)
-                    const double score = out_at + 0.05 * flat_distance(c, at);
-                    if (score < best && out_at <= gather && clear_to(c) && !anothers(c)) {
-                        best = score;
-                        goal = c;
-                        beside = true;
-                    }
+                    places[found++] = {std::sqrt(out2) + 0.05 * std::sqrt(square(x - at.x, z - at.z)), x, z};
                 }
+            }
+            // Free, in sight past those standing, with no ledge or bank on the way, and nobody else's: no other
+            // of the crowd still walking is nearer to it, or is all but on it and nearer the end (two face to
+            // face, each after a place in the other's way, do not hold each other off).
+            const auto free = [&](const Place& c) {
+                for (usize k = 0; k < stands; ++k) {
+                    if (blocks(standing[k], c.x, c.z)) return false;
+                }
+                const double away2 = square(c.x - at.x, c.z - at.z);
+                for (usize k = 0; k < walks; ++k) {
+                    const Body& b = walking[k];
+                    const double its2 = square(c.x - b.x, c.z - b.z);
+                    if (its2 < away2 || (its2 < b.touching * b.touching && square(b.x - end.x, b.z - end.z) < to_end * to_end)) return false;
+                }
+                return ground == nullptr || !ground->falls_away(at, {c.x, at.y, c.z}, static_cast<double>(radius));
+            };
+            std::make_heap(places, places + found);
+            for (usize n = found; n > 0 && !beside; --n) {
+                std::pop_heap(places, places + n);
+                if (!free(places[n - 1])) continue;
+                goal = {places[n - 1].x, end.y, places[n - 1].z};
+                beside = true;
             }
             if (beside) {
                 out.beside = true;
-                if (flat_distance(at, goal) <= static_cast<double>(std::min(arrive, k_beside_arrive))) {
+                if (flat_distance(at, goal) <= static_cast<double>(std::min(arrive, std::max(k_beside_arrive, 0.28f * radius)))) {
                     out.arrived = true;
                     return out;
                 }
             } else {
+                // Shut in among them, up against three or more, no farther out than one may stand: that is a place.
+                usize against = 0;
+                for (usize k = 0; k < stands; ++k) {
+                    const double by = standing[k].touching + static_cast<double>(k_beside);
+                    if (of_crowd(standing[k]) && square(standing[k].x - at.x, standing[k].z - at.z) < by * by) ++against;
+                }
+                if (against >= 3 && to_end <= gather) {
+                    const Vec3 in = kept_on({});
+                    out.arrived = !out.on_lip;
+                    if (out.on_lip) out.velocity = in;
+                    return out;
+                }
                 // Round it, clear of those standing, the way it is already going (at first the side it comes on).
                 const double bearing = std::atan2(at.z - end.z, at.x - end.x);
                 if (m_side == 0) {
@@ -165,6 +271,12 @@ Steering PathFollower::steer(const DVec3& at, std::span<const Neighbour> near, c
                 goal = {end.x + edge * std::cos(on), end.y, end.z + edge * std::sin(on)};
                 rounding = true;
                 out.rounding = true;
+                // (Not off a ledge, nor into the water: it waits there to be turned round.)
+                const double way = flat_distance(at, goal), look = std::min(way, 2.0 * static_cast<double>(radius) + 0.25);
+                if (ground != nullptr && way > 1e-6 && ground->falls_away(at, at + DVec3{goal.x - at.x, 0.0, goal.z - at.z} * (look / way), 0.0)) {
+                    out.velocity = kept_on({});
+                    return out;
+                }
             }
         }
     }
@@ -175,6 +287,7 @@ Steering PathFollower::steer(const DVec3& at, std::span<const Neighbour> near, c
     Vec3 dir = tl > 1e-6 ? Vec3{static_cast<float>(tx / tl), 0.0f, static_cast<float>(tz / tl)} : Vec3{};
     float want = speed;
     if (slow > 0.0f && left < slow && !rounding) want = speed * std::max(0.25f, static_cast<float>(left / slow));
+    bool give_way = false;
     // Others near: the nearest few, by distance.
     struct Near {
         double d;
@@ -187,8 +300,13 @@ Steering PathFollower::steer(const DVec3& at, std::span<const Neighbour> near, c
         // (Its way to a place beside them is clear of those standing: it walks up to them.)
         if (beside && !(length(n.velocity) > 0.1f)) continue;
         // (Close to where it stops, those of its crowd farther from there give way, not it: else all hold each other off.)
-        if (last && !rounding && !n.in_line && left < static_cast<double>(slow) && flat_distance(n.position, target) > left) continue;
         const double dist = flat_distance(at, n.position);
+        if (last && !rounding && !n.in_line && left < static_cast<double>(slow)) {
+            const double its = flat_distance(n.position, target);
+            if (its > left) continue;
+            // (... and it, up against one nearer, eases off: not both shoved off the spot for good.)
+            if (length(n.velocity) > 0.1f && dist < static_cast<double>(radius + clean(n.radius, 0.0f, 1000.0f, d.radius)) + 0.05) give_way = true;
+        }
         const float reach = radius + clean(n.radius, 0.0f, 1000.0f, d.radius) + avoid;
         if (dist > reach || dist < 1e-9) continue;
         if (count < k_max_neighbours) {
@@ -198,12 +316,13 @@ Steering PathFollower::steer(const DVec3& at, std::span<const Neighbour> near, c
             if (dist < far->d) *far = {dist, &n};
         }
     }
+    if (give_way) want *= 0.2f;
     Vec3 push{};
     bool stood_ahead = false; // one standing is in the way: stepped round, whatever that takes
     for (usize k = 0; k < count; ++k) {
         const Neighbour& n = *nearest[k].n;
         const double dist = nearest[k].d;
-        const float touching = radius + clean(n.radius, 0.0f, 5.0f, d.radius);
+        const float touching = radius + clean(n.radius, 0.0f, 1000.0f, d.radius);
         const Vec3 away{static_cast<float>((at.x - n.position.x) / dist), 0.0f, static_cast<float>((at.z - n.position.z) / dist)};
         // Closer is stronger: 1 at touching (more inside it), 0 at the edge of `avoid`.
         const float w = avoid > 0.0f ? std::clamp(1.0f - (static_cast<float>(dist) - touching) / avoid, 0.0f, 2.0f) : 0.0f;
@@ -227,7 +346,21 @@ Steering PathFollower::steer(const DVec3& at, std::span<const Neighbour> near, c
     // However it is pushed about it gets on: several in a line along a wall, each stepping aside into
     // it and back from the one before, would all stand there for good. (Not at one standing.)
     const float on = dot(v, dir), least = k_least_on * want;
-    if (on < least && !stood_ahead) v = v + dir * (least - on);
+    if (on < least && !stood_ahead) {
+        const Vec3 side = v - dir * on;
+        const float across = length(side), most = std::sqrt(std::max(speed * speed - least * least, 0.0f));
+        v = dir * least + side * (across > most ? most / across : 1.0f);
+    }
+    // Nor is it pushed off the ground there is to walk on (a ledge, a bank).
+    if (ground != nullptr && count > 0) {
+        const double look = static_cast<double>(radius) + 0.25;
+        const auto off_ground = [&](const Vec3& way) {
+            const double l = static_cast<double>(length(way));
+            return l > 1e-6 && ground->falls_away(at, at + DVec3{static_cast<double>(way.x), 0.0, static_cast<double>(way.z)} * (look / l), 0.0);
+        };
+        if (off_ground(v)) v = off_ground(dir) ? Vec3{} : dir * std::min(want, speed);
+        v = kept_on(v);
+    }
     out.velocity = {v.x, 0.0f, v.z};
     return out;
 }
