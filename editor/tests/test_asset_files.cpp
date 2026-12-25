@@ -139,9 +139,17 @@ GIANT_TEST("asset import: files and folders are copied in, names taken get (2), 
     write(outside / "trees" / "bark.png", "bark");
     write(outside / "trees" / "maple.assembly", "assembly 1\npart trunk trunk.glb bark\npart leaf leaf.glb leaf\npart out ../secret.png x\n"
                                                 "place trunk 0 0 0 0 0 0 1 1 1 1\nplace leaf 0 0 0 0 0 0 1 1 1 1\n");
-    const ImportReport tree = import_files({outside / "trees" / "maple.assembly"}, small, "maple");
-    GIANT_CHECK(tree.copied.size() == 4 && tree.copied[0] == "maple/maple.assembly" && read(small / "maple" / "bark.png") == "bark");
-    GIANT_CHECK(fs::exists(small / "maple" / "trunk.glb") && fs::exists(small / "maple" / "leaf.glb") && !fs::exists(small / "secret.png"));
+    // (Picked with one of its parts: that is not copied again beside it.)
+    const ImportReport tree = import_files({outside / "trees" / "bark.png", outside / "trees" / "maple.assembly"}, small, "in");
+    GIANT_CHECK(tree.copied.size() == 4 && tree.copied[0] == "in/maple/maple.assembly" && read(small / "in" / "maple" / "bark.png") == "bark");
+    GIANT_CHECK(fs::exists(small / "in" / "maple" / "trunk.glb") && fs::exists(small / "in" / "maple" / "leaf.glb") && !fs::exists(small / "in" / "secret.png"));
+    // Exported anew: its new parts are with it, the old tree is as it was.
+    write(outside / "trees" / "bark.png", "newer bark");
+    (void)import_files({outside / "trees" / "maple.assembly"}, small, "in");
+    GIANT_CHECK(read(small / "in" / "maple (2)" / "bark.png") == "newer bark" && read(small / "in" / "maple" / "bark.png") == "bark");
+    // A model into a folder holding another image of the name it needs: said.
+    const ImportReport other = import_files({outside / "trees" / "trunk.glb"}, small, "in/maple");
+    GIANT_CHECK(other.copied.size() == 1 && other.failed.size() == 1 && other.failed[0].find("bark.png") != std::string::npos);
 
     // On the importer's worker: nothing is copied on the caller's thread; poll hands the report over once.
     AssetImporter importer;

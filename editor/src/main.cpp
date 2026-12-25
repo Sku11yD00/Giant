@@ -1173,10 +1173,7 @@ int run(const Options& options) {
         // stamp compared, nothing more, when nothing changed), then edits since the animation last
         // looked (commands, panels): followed first, so no cell is built with a copy its entity
         // should no longer draw.
-        if (!play.playing()) {
-            meshes.poll(); // (what is read in the background, handed over a little a frame: never in play)
-            editor::place_loaded(commands, state);
-        }
+        if (!play.playing()) meshes.poll(); // (what is read in the background, handed over a little a frame: never in play)
         meshes.follow_animations(state.scene);
         animation.follow_now(state.scene, meshes, state.scene.untaken_changes());
         cloth.follow(state.scene, state.scene.untaken_changes());
@@ -1805,6 +1802,7 @@ int run(const Options& options) {
         // Build the UI first: what it changes shows in this frame.
         (void)assets.poll(); // a finished look at the files, swapped in
         editor::take_imports(state); // files copied in from Explorer
+        if (!play.playing()) editor::place_loaded(commands, state); // what was dropped before its file was read
         thumbnails.new_frame();
         ui->set_theme(state.layout.theme());
         ui->set_ui_scale(state.layout.settled_ui_scale(static_cast<float>(window->point_height()), std::chrono::duration<double>(clock::now().time_since_epoch()).count()));

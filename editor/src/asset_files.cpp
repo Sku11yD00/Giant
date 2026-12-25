@@ -12,6 +12,7 @@
 #include <cstring>
 #include <fstream>
 #include <sstream>
+#include <unordered_set>
 #include <system_error>
 
 namespace giant::editor {
@@ -173,6 +174,7 @@ struct Copier {
     ImportReport report;
     usize files = 0;
     u64 bytes = 0;
+    std::unordered_set<std::string> brought; // the files copied, by where they came from
 
     bool stopped() {
         if (stop != nullptr && stop->load()) report.stopped = true;
@@ -208,6 +210,7 @@ struct Copier {
         }
         ++files;
         bytes += size;
+        brought.insert(path_to_utf8(from.lexically_normal()));
         if (progress != nullptr) progress->fetch_add(1);
         if (const auto rel = under(into, root)) report.copied.push_back(*rel);
         return true;
@@ -223,7 +226,15 @@ struct Copier {
         const fs::path dst = to.parent_path() / rel;
         std::error_code ec;
         if (!under(dst, to.parent_path()) || !under(src, from.parent_path())) return false;
-        return fs::is_regular_file(src, ec) && !fs::exists(dst, ec) && file(src, dst);
+        if (!fs::is_regular_file(src, ec)) return false;
+        if (fs::exists(dst, ec)) {
+            // (Said, not hidden: what is there is what will be drawn.)
+            if (!brought.contains(path_to_utf8(src.lexically_normal())) && fs::file_size(src, ec) != fs::file_size(dst, ec)) {
+                report.failed.push_back(path_to_utf8(src) + ": another file of that name is there already, and is used in its place");
+            }
+            return false;
+        }
+        return file(src, dst);
     }
 
     // What a file copied names and cannot do without: a glTF's buffers and images, an assembly's parts.
@@ -307,11 +318,16 @@ struct Copier {
 
 ImportReport import_files(const std::vector<fs::path>& files, const fs::path& root, const std::string& folder,
                           ImportLimits limits, const std::atomic<bool>* stop, std::atomic<usize>* progress) {
-    Copier copier{root, limits, stop, progress, {}, 0, 0};
+    Copier copier{root, limits, stop, progress, {}, 0, 0, {}};
     copier.report.folder = folder;
     const fs::path into = folder.empty() ? root : root / path_from_utf8(folder);
-    for (const fs::path& source : files) {
+    // Trees first: the parts one brings are then not copied again beside it when they were picked with it.
+    const auto is_tree = [](const fs::path& p) { return ascii_lower(path_to_utf8(p.extension())) == ".assembly"; };
+    std::vector<fs::path> order = files;
+    std::stable_partition(order.begin(), order.end(), is_tree);
+    for (const fs::path& source : order) {
         if (copier.stopped()) break;
+        if (copier.brought.contains(path_to_utf8(source.lexically_normal()))) continue;
         std::error_code ec;
         const fs::file_status st = fs::symlink_status(source, ec);
         if (ec || !fs::exists(st)) {
@@ -327,7 +343,9 @@ ImportReport import_files(const std::vector<fs::path>& files, const fs::path& ro
             copier.report.failed.push_back(path_to_utf8(source) + ": holds the working folder, so it cannot be copied into it");
             continue;
         }
-        const fs::path to = free_path(into / source.filename());
+        // (A tree's parts have the same names in each export of it: a folder of its own keeps them together.)
+        const fs::path to = is_tree(source) && fs::is_regular_file(st) ? free_path(into / source.stem()) / source.filename()
+                                                                      : free_path(into / source.filename());
         if (fs::is_directory(st)) {
             copier.folder(source, to);
         } else if (fs::is_regular_file(st)) {

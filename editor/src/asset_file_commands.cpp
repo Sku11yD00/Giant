@@ -252,8 +252,8 @@ void register_asset_file_commands(ai::CommandRegistry& registry, EditorState& st
         {"import_assets",
          "Copies files or folders from anywhere (absolute paths, as dropped from Explorer) into a folder of the working "
          "folder (default the one the Assets panel shows), on a worker: the editor goes on meanwhile and the panel "
-         "shows them when done (the first one picked). Names taken get \" (2)\". A glTF's own .bin and images, and a .assembly's parts, come "
-         "with it. Files already under the working folder are not copied. wait true returns what was copied. Not "
+         "shows them when done (the first one picked). Names taken get \" (2)\". A glTF's own .bin and images, and a .assembly's parts (in a folder of its "
+         "own), come with it. Files already under the working folder are not copied. wait true returns what was copied. Not "
          "undoable (the files are new; rename or delete them in Explorer).",
          Json{{"type", "object"},
               {"additionalProperties", false},

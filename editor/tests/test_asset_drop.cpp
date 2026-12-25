@@ -235,7 +235,7 @@ GIANT_TEST("asset drop: plan_asset_drop says what a drop would do, changing noth
     GIANT_CHECK(!f.run("plan_asset_drop", {{"path", "x.unknown"}, {"x", 1}, {"y", 1}}).ok);
     GIANT_CHECK(!f.run("plan_asset_drop", {{"path", "a.glb"}, {"x", 1}, {"y", 1}}).ok); // no window here
     GIANT_CHECK(f.state.scene.size() == before);
-    // A model planned onto the cube: create_entity standing on its top.
+    // A model planned onto the cube: place_asset standing on its top.
     r = f.run("plan_asset_drop", {{"path", "a.glb"}, {"origin", Json::array({32.0, 20.0, 32.0})}, {"direction", Json::array({0.0, -1.0, 0.0})}});
     GIANT_CHECK(r.ok && r.value["command"] == "place_asset" && r.value["args"]["stand"] == true && r.value["label"] == "Place on cube 1");
     f.state.assets = nullptr;

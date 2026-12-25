@@ -13161,9 +13161,13 @@ its lowest point (its file's box, turned and sized) rests where it lands. An
 .assembly (a tree exported from Unreal) is a kit of its materials, made by
 the first drop and used by the next ones. A file not read yet is read in the
 background (`MeshLibrary::load_later`; `EditorState::placing` keeps what
-waits) and `place_loaded` puts it there, and selects it, on the frame it is
-in the library: a drop never holds a frame up. A scene opened meanwhile gets
-nothing of it. A
+waits) and `place_loaded` puts it there on the frame it is in the library,
+between frames and at most 16 a frame. The undo step is the drop's own:
+undone before the file is there, it never comes, and what lands clears no
+redo. Kits are kept in undo steps by name (`KitChange`), so a step made
+while one was on its way does not take its kit with it. What lands is
+selected only when nothing else is: never out of the hand of a drag. A scene
+opened meanwhile gets nothing of it. A
 texture is `set_entity` on the thing it lands on, as the map its file name
 says (`texture_map_for`: the last word, sizes and variants like _4k, _1001,
 _gl skipped; _albedo/_diff colour, _nrm/_nor normal with DirectX ones
