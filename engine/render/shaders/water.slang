@@ -205,6 +205,9 @@ static const uint k_fall_bit = 0x40000000u;  // a waterfall's sheet (water.h's k
 // ragged, never one flat sheet with straight sides (real falls against PC water_sandbox4). The pattern is the
 // water's own: each strand keeps its place across the fall and its moment of leaving the lip, so it falls
 // with the water, drawn out as that speeds up, with nothing sliding over the face.
+static const float k_drop_speed = 512.0 / (28.0 * 6.0); // m/s a river's white runs down its steps (k_course_period in 28 of k_surf_period)
+static const float k_drop_white = 0.6;       // how readily it breaks to white there
+static const float k_drop_mean = 0.72;       // and how much of it is, on the whole
 static const float k_sheet_glassy = 0.12;    // seconds fallen before it starts to break up
 static const float k_sheet_break = 0.55;     // seconds more over which it breaks up wholly
 static const float k_sheet_thin = 0.3;       // of it left covering at the foot of a slow river's fall
@@ -1605,6 +1608,30 @@ SheetPattern sheet_pattern(float across, float left, float fallen, float side, b
     return o;
 }
 
+// How a river's water breaks up as it runs down a step or a steep stretch, `across` metres from its left bank and
+// `along` metres down its course (wrapped at k_course_period), a pixel `wide` metres: x how much of it is white,
+// y how much light that white gives back. Threads and strands drawn out down the drop and gathered in clumps, dark
+// clear tongues of water between them, all running down at k_drop_speed (a whole number of the clock's periods in
+// the course's, so no seam where either wraps).
+// (Of round lumps, two phases averaged, every step of a brook was one flat white slab: PC water_streams1.)
+float2 drop_drawn(float across, float along, float wide) {
+    const float left = push.surf_clock - along / k_drop_speed;
+    const float x = across + (sheet_streaks(across, left, 1.6, 8, wide, 101u) - 0.5) * 0.5 +
+                    (sheet_streaks(across, left, 0.5, 14, wide, 102u) - 0.5) * 0.16;
+    const float clump = sheet_streaks(across + 17.0, left, 1.3, 5, wide, 103u);
+    const float strand = sheet_streaks(x, left, 0.4, 9, wide, 104u);
+    const float lumps = sheet_streaks(x + 9.0, left, 0.5, 24, wide, 105u);
+    const float fine = 0.4 * sheet_streaks(x + 3.1, left, 0.16, 18, wide, 106u) + 0.35 * sheet_streaks(x + 7.7, left, 0.075, 30, wide, 107u) +
+                       0.25 * sheet_streaks(x + 1.3, left, 0.035, 45, wide, 108u);
+    const float mixed = 0.5 + (clump - 0.5) * 0.75 + (strand - 0.5) * 0.45 + (lumps - 0.5) * 0.35 + (fine - 0.5) * 0.8;
+    const float cut = 0.5 + (0.5 - k_drop_white) * 0.8;
+    const float white = max(smoothstep(cut - 0.17, cut + 0.17, mixed), 0.55 * smoothstep(0.3, 0.7, fine + 0.35 * (mixed - 0.5)));
+    // (Past where a pixel holds the clumps: their mean.)
+    const float seen = saturate(2.0 - wide / 0.65);
+    return float2(lerp(k_drop_mean, white, seen),
+                  lerp(0.8, clamp(0.82 + 0.4 * (lumps - 0.5) + 0.75 * (fine - 0.5) + 0.3 * (mixed - 0.5), 0.4, 1.1), seen));
+}
+
 // The waves' normal on running water: carried `flow` (m/s) downstream
 // from two starts half a period apart, each faded out as it starts again
 // (a flow map's two phases; the second shifted so the two differ), the
@@ -2200,6 +2227,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // (Carried at the river's own speed, not as it parts round a rock: over a metre that doubles, and carried by
     // it for seconds the pattern was sheared to stripes finer than a pixel.)
     const float course_speed = length(i.flow);
+    float3 drop = float3(0.0, 1.0, 0.0);    // a river's white down a step (drop_drawn), and how much the place is of one
     float course_face = 1.0;                // how much of a face the place is, where the course's foam was asked for
     if (sheet) {
         lumps = sheet_lumps;
@@ -2214,7 +2242,8 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         const float stretch =
             1.0 + max((k_streak - 1.0) * saturate((speed - 2.0) / 6.0), coursed ? 0.0 : (k_trail_streak - 1.0) * trail);
         const float face_lean = length(i.slope);
-        const float face = weather ? saturate((face_lean - 0.35) / 0.3) : 0.0;
+        // (A river's own steps from less of a slope: a tall one drops at 0.3.)
+        const float face = !weather ? 0.0 : coursed ? saturate((face_lean - 0.2) / 0.1) : saturate((face_lean - 0.35) / 0.3);
         if (face < 1.0) {
             // (On a river's own course, off its faces, the froth is the course's own, carried down it: course_foam.)
             if (coursed && weather) {
@@ -2227,7 +2256,12 @@ float4 ps_main(WaterVaryings i) : SV_Target {
                 lumps = streaked_lumps(crest, at, flow, stretch, footprint, weather);
             }
         }
-        if (face > 0.0) {
+        if (face > 0.0 && coursed) {
+            const float3 face_n = normalize(float3(-i.slope.x, 1.0, -i.slope.y));
+            const float face_footprint = distance * 2.0 / max(f.p11 * f.height, 1e-6) / max(abs(dot(v, face_n)), 0.05);
+            drop = float3(drop_drawn(i.course.x, i.course.y, face_footprint), face);
+            course_face = face;
+        } else if (face > 0.0) {
             const float2 down = -i.slope / face_lean;
             const float fall = clamp(max(dot(flow, down), 0.0) * (1.0 + face_lean), k_face_fall_least, k_face_fall_most);
             const float2 face_flow = down * fall;
@@ -2252,7 +2286,8 @@ float4 ps_main(WaterVaryings i) : SV_Target {
                                  : 0.0;
     // (The froth's share sets how much: a fall is mostly white, broken by streaks of clear water running down
     // it, never one solid sheet; at 1.5 the lumps' spread saturated it everywhere in rapids.)
-    const float white = rapids > 0.0 || speed > 2.0
+    const float white = drop.z > 0.0 ? drop.x * saturate(max(rapids * 1.4, (speed - 2.0) / 4.0)) * sheet_white :
+                        rapids > 0.0 || speed > 2.0
                             ? saturate(rapids * 1.4 + saturate((speed - 2.0) / 6.0) * 0.6 - 0.7 + (lumps - 0.5) * 2.2 + stand_crest * 0.6) *
                                   saturate(rapids * 20.0 + (speed - 2.0)) * sheet_white
                             : 0.0;
@@ -2424,7 +2459,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         parted_foam = saturate(obstacle_foam * 1.5 - 0.45 + (broken - 0.5) * 1.2) * saturate(obstacle_foam * 4.0);
     }
     // On a river's own course all of that is one foam, drawn through its froth's cells.
-    float foam_shade = 1.0;
+    float foam_shade = drop.z > 0.0 ? drop.y : 1.0;
     if (course.x >= 0.0 && (fields.on & 4u) != 0u && course_face < 1.0) {
         const float amount = max(froth_amount, max(shore_foam * edge, parted_foam));
         float2 drawn = float2(0.0, 1.0);
@@ -2439,7 +2474,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         white_all = lerp(drawn.x * sheet_white, white, course_face);
         shore_foam *= course_face;
         parted_foam *= course_face;
-        foam_shade = lerp(drawn.y, 1.0, course_face);
+        foam_shade = lerp(drawn.y, drop.y, course_face);
     }
     // Foam lines: on any river that runs, a few thin lines of foam carried down its course (none on slow
     // water, none where it is white already). Past where a pixel is as wide as a line they are told from the
@@ -2464,7 +2499,9 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // 0.2, wholly by 0.5: rapids are whole by a tenth's slope, and over a third of them milked every sloping
     // river; and never the swell's lean or the water parted round a rock, which milked a rough sea.)
     // (A fall's lip is glassy: the water goes over whole and clear, and whitens as it breaks up.)
-    const float aerated = saturate(max((rapids - 0.9) * 10.0, (length(i.slope) - 0.2) / 0.3)) * (1.0 - frozen) * sheet_white;
+    // (Down a river's step the clear tongues between the white stay dark.)
+    const float aerated = saturate(max((rapids - 0.9) * 10.0, (length(i.slope) - 0.2) / 0.3)) * (1.0 - frozen) * sheet_white *
+                          lerp(1.0, 0.7 * drop.x, drop.z);
     // The screen's ray and the voxel cone, unless foam hides the mirror
     // (water reflects at least a fiftieth even seen straight down: no cut-off by angle).
     // (But the traced part of it, what stands over the sky in the mirror, only where the mirror is a
