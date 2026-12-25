@@ -1,0 +1,15 @@
+night_gate: NVIDIA GeForce RTX 5090 (d3d12)
+night_gate: 2560x1440 pixels
+night_gate: saved 4096 cells with 1249 lamps; town at 17.5 m
+night_gate: the sun at -36.1 degrees, the light: moon, stars 1.75
+night_gate: loaded: 2368 cells, 75442 scatter instances, 10124 voxel bricks, 216 lamps in view
+night_gate: frame time over the flight (1510 frames sampled): average 8.57 ms, 99th percentile 11.32 ms, worst 12.61 ms, 0 hitches
+night_gate: flying low: average 8.34 ms, 99th percentile 9.69 ms, worst 10.03 ms, 0 hitches; at most 1225 lamps in view, 73 shadowed
+night_gate: flying street: average 9.86 ms, 99th percentile 11.70 ms, worst 11.82 ms, 0 hitches; at most 1217 lamps in view, 71 shadowed
+night_gate: flying climb: average 8.34 ms, 99th percentile 10.67 ms, worst 12.61 ms, 0 hitches; at most 1009 lamps in view, 75 shadowed
+night_gate: over the flight at most 1225 lamps in view (shaded as at most 297 lights, at most 106 of them far lamps merged), 75 shadowed, 1249 lighting the voxel world's bricks lit in a frame, 121 shadow faces waiting, at most 24 drawn in a frame with 24 cullings (one a lamp)
+night_gate: the lamps by the river: 0.04 ms (shadows 0.00, shading 0.05, voxel light -0.02, air 0.01)
+night_gate: the lamps by the street: 1.60 ms (shadows 0.34, shading 1.15, voxel light -0.09, air 0.20)
+night_gate: the lamps by the heights: 0.05 ms (shadows 0.00, shading 0.05, voxel light -0.00, air 0.01)
+night_gate: GPU time at the end 5.65 ms (streaming 0.00, skin 0.07, voxels 0.00, gi 1.34, culling 0.06, raster 0.07, HZB 0.08, shadows 0.43, multisampling 0.05, sky 0.08, clouds 0.15, ambient occlusion 0.07, contact shadows 0.05, bounce light 0.31, sun shadows 0.43, air light 0.12, edge surfaces 0.14, shading 1.86, screen reflections 0.14, post 0.11, anti-aliasing 0.04, UI 0.02 ms)
+night_gate: PASS

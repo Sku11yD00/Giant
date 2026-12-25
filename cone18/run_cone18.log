@@ -1,0 +1,7 @@
+begin 06:54:29
+old settle rc 0 5.6 min driver resets 0 07:00:06
+new settle rc 0 5.6 min driver resets 0 07:05:41
+new lantern_gale rc 0 0.8 min driver resets 0 07:06:29
+new night_few rc 0 0.6 min driver resets 0 07:07:03
+new night_all rc 1 0.6 min driver resets 0 07:07:38
+ALLDONE 07:07:38

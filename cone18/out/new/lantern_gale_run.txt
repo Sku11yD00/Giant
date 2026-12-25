@@ -1,0 +1,9 @@
+lantern_gale: lanterns 12
+lantern_gale: wind 0.0 shadows False frame, lamp shadows, shading ms [7.83, 0.0, 3.876] most lamp shadows 0.0 faces waiting at most 0 drawn at most 0 casting 0 0
+lantern_gale: wind 0.0 shadows True frame, lamp shadows, shading ms [8.094, 0.309, 3.899] most lamp shadows 0.774 faces waiting at most 44 drawn at most 24 casting 12 12
+lantern_gale: wind 0.0 shadows False frame, lamp shadows, shading ms [7.324, 0.0, 3.88] most lamp shadows 0.0 faces waiting at most 0 drawn at most 0 casting 0 0
+lantern_gale: wind 0.0 shadows True frame, lamp shadows, shading ms [7.789, 0.0, 3.887] most lamp shadows 0.0 faces waiting at most 0 drawn at most 0 casting 12 12
+lantern_gale: wind 25.0 shadows False frame, lamp shadows, shading ms [7.653, 0.0, 3.876] most lamp shadows 0.0 faces waiting at most 0 drawn at most 0 casting 0 0
+lantern_gale: wind 25.0 shadows True frame, lamp shadows, shading ms [8.508, 0.316, 3.941] most lamp shadows 0.814 faces waiting at most 48 drawn at most 24 casting 12 12
+lantern_gale: wind 25.0 shadows False frame, lamp shadows, shading ms [8.141, 0.0, 3.89] most lamp shadows 0.0 faces waiting at most 0 drawn at most 0 casting 0 0
+lantern_gale: wind 25.0 shadows True frame, lamp shadows, shading ms [8.519, 0.331, 3.936] most lamp shadows 0.782 faces waiting at most 48 drawn at most 24 casting 12 12

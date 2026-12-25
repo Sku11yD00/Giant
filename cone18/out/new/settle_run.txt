@@ -1,0 +1,17 @@
+indoor_outdoor: NVIDIA GeForce RTX 5090
+indoor_outdoor: S dusk_to_noon_outside: within 10% after 0.22 s, 5% 0.3 s, 2% 1.58 s; off by {0.25: 0.073, 0.5: 0.035, 1.0: 0.032, 2.0: 0.005, 4.0: 0.0}, its worst tenth {0.25: 0.168, 0.5: 0.081, 1.0: 0.073, 2.0: 0.016, 4.0: 0.0} (188 pictures)
+indoor_outdoor: S morning_to_evening_outside: within 10% after 0.27 s, 5% 0.4 s, 2% 0.48 s; off by {0.25: 0.403, 0.5: 0.028, 1.0: 0.002, 2.0: 0.002, 4.0: 0.0}, its worst tenth {0.25: 1.028, 0.5: 0.068, 1.0: 0.007, 2.0: 0.007, 4.0: 0.0} (188 pictures)
+indoor_outdoor: S clear_to_overcast_outside: within 10% after 0.06 s, 5% 0.36 s, 2% 1.12 s; off by {0.25: 0.076, 0.5: 0.034, 1.0: 0.021, 2.0: 0.008, 4.0: 0.006}, its worst tenth {0.25: 0.167, 0.5: 0.067, 1.0: 0.037, 2.0: 0.026, 4.0: 0.024} (187 pictures)
+indoor_outdoor: S dusk_to_noon_room: within 10% after 2.51 s, 5% 3.74 s, 2% 4.89 s; off by {0.25: 0.725, 0.5: 0.372, 1.0: 0.252, 2.0: 0.119, 4.0: 0.024}, its worst tenth {0.25: 1.359, 0.5: 0.759, 1.0: 0.57, 2.0: 0.253, 4.0: 0.045} (189 pictures)
+indoor_outdoor: S morning_to_evening_room: within 10% after 1.64 s, 5% 2.7 s, 2% 3.79 s; off by {0.25: 5.847, 0.5: 1.292, 1.0: 0.262, 2.0: 0.099, 4.0: 0.018}, its worst tenth {0.25: 11.623, 0.5: 2.252, 1.0: 0.488, 2.0: 0.196, 4.0: 0.041} (190 pictures)
+indoor_outdoor: S clear_to_overcast_room: within 10% after 0.31 s, 5% 0.44 s, 2% 0.77 s; off by {0.25: 0.109, 0.5: 0.05, 1.0: 0.01, 2.0: 0.008, 4.0: 0.001}, its worst tenth {0.25: 0.233, 0.5: 0.113, 1.0: 0.026, 2.0: 0.02, 4.0: 0.006} (188 pictures)
+indoor_outdoor: S wall_out_room: within 10% after 0.0 s, 5% 0.0 s, 2% 0.55 s; off by {0.25: 0.031, 0.5: 0.031, 1.0: 0.011, 2.0: 0.006, 4.0: 0.001}, its worst tenth {0.25: 0.066, 0.5: 0.066, 1.0: 0.028, 2.0: 0.016, 4.0: 0.005} (190 pictures)
+indoor_outdoor: SUMMARY
+   S dusk_to_noon_outside: within 10% after 0.22 s, 5% 0.3 s, 2% 1.58 s; off by {0.25: 0.073, 0.5: 0.035, 1.0: 0.032, 2.0: 0.005, 4.0: 0.0}, its worst tenth {0.25: 0.168, 0.5: 0.081, 1.0: 0.073, 2.0: 0.016, 4.0: 0.0} (188 pictures)
+   S morning_to_evening_outside: within 10% after 0.27 s, 5% 0.4 s, 2% 0.48 s; off by {0.25: 0.403, 0.5: 0.028, 1.0: 0.002, 2.0: 0.002, 4.0: 0.0}, its worst tenth {0.25: 1.028, 0.5: 0.068, 1.0: 0.007, 2.0: 0.007, 4.0: 0.0} (188 pictures)
+   S clear_to_overcast_outside: within 10% after 0.06 s, 5% 0.36 s, 2% 1.12 s; off by {0.25: 0.076, 0.5: 0.034, 1.0: 0.021, 2.0: 0.008, 4.0: 0.006}, its worst tenth {0.25: 0.167, 0.5: 0.067, 1.0: 0.037, 2.0: 0.026, 4.0: 0.024} (187 pictures)
+   S dusk_to_noon_room: within 10% after 2.51 s, 5% 3.74 s, 2% 4.89 s; off by {0.25: 0.725, 0.5: 0.372, 1.0: 0.252, 2.0: 0.119, 4.0: 0.024}, its worst tenth {0.25: 1.359, 0.5: 0.759, 1.0: 0.57, 2.0: 0.253, 4.0: 0.045} (189 pictures)
+   S morning_to_evening_room: within 10% after 1.64 s, 5% 2.7 s, 2% 3.79 s; off by {0.25: 5.847, 0.5: 1.292, 1.0: 0.262, 2.0: 0.099, 4.0: 0.018}, its worst tenth {0.25: 11.623, 0.5: 2.252, 1.0: 0.488, 2.0: 0.196, 4.0: 0.041} (190 pictures)
+   S clear_to_overcast_room: within 10% after 0.31 s, 5% 0.44 s, 2% 0.77 s; off by {0.25: 0.109, 0.5: 0.05, 1.0: 0.01, 2.0: 0.008, 4.0: 0.001}, its worst tenth {0.25: 0.233, 0.5: 0.113, 1.0: 0.026, 2.0: 0.02, 4.0: 0.006} (188 pictures)
+   S wall_out_room: within 10% after 0.0 s, 5% 0.0 s, 2% 0.55 s; off by {0.25: 0.031, 0.5: 0.031, 1.0: 0.011, 2.0: 0.006, 4.0: 0.001}, its worst tenth {0.25: 0.066, 0.5: 0.066, 1.0: 0.028, 2.0: 0.016, 4.0: 0.005} (190 pictures)
+indoor_outdoor: PROBLEMS 0
