@@ -1145,16 +1145,20 @@ bool break_style_from_string(std::string_view name, BreakStyle& out) {
     return false;
 }
 
-void default_cut_counts(BreakStyle style, u32& pieces, u32& under) {
-    switch (style) {
-    case BreakStyle::chunks: pieces = 24, under = 6; return;
-    case BreakStyle::courses: pieces = 24, under = 4; return;
-    case BreakStyle::grain: pieces = 32, under = 4; return;
-    case BreakStyle::shards: pieces = 24, under = 0; return;
-    case BreakStyle::crumbs: pieces = 40, under = 0; return;
-    case BreakStyle::few: pieces = 6, under = 0; return;
-    }
+void default_cut_counts(BreakStyle style, const Vec3& size, u32& pieces, u32& under) {
     pieces = 24, under = 6;
+    switch (style) {
+    case BreakStyle::chunks: break;
+    case BreakStyle::courses: pieces = 24, under = 4; break;
+    case BreakStyle::grain: pieces = 32, under = 4; break;
+    case BreakStyle::shards: pieces = 24, under = 0; break;
+    case BreakStyle::crumbs: pieces = 40, under = 0; break;
+    case BreakStyle::few: pieces = 6, under = 0; return; // (few, whatever its size)
+    }
+    // (By the outside of its box, slower than that grows: a wall of 4 by 3 m is about 30 m2.)
+    constexpr float k_wall = 30.0f;
+    const float outside = 2.0f * (std::fabs(size.x * size.y) + std::fabs(size.y * size.z) + std::fabs(size.z * size.x));
+    if (outside > k_wall) pieces = static_cast<u32>(std::min(static_cast<float>(pieces) * std::pow(outside / k_wall, 0.75f), static_cast<float>(k_most_cut_pieces)));
 }
 
 CutResult cut_mesh(const TriangleMesh& mesh, std::span<const u16> materials, u16 inside, BreakStyle style, u32 pieces, u32 under,

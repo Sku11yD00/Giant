@@ -97,5 +97,6 @@ and drywall to crumbs, metal in a few pieces, the rest in chunks, each
 piece cut again a level below. A file of over 300,000 triangles is not cut.
 Exported anew, it is cut again by itself when the scene loads. `surface`
 says what it is made of when the guess is wrong; `cut: false` keeps it whole; `break_style`,
-`cut_pieces`, `cut_under` and `cut_seed` choose otherwise. Pre-cut by hand
+What is larger than a wall is cut into more (a house of 8 m into some 120 pieces, a
+block of flats into 200, each in turn into its own). `cut_pieces`, `cut_under` and `cut_seed` choose otherwise. Pre-cut by hand
 only what must break a particular way (a hero wall, a door frame).

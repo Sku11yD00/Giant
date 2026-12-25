@@ -1756,7 +1756,7 @@ CommandResult make_breakable(const Json& args, EditorState& state, CommandContex
                 MeshLibrary::CutAsk ask;
                 ask.file = file;
                 ask.style = break_style_for(of ? *of : m.mesh->material ? m.mesh->material->surface : world::Surface::standard);
-                geometry::default_cut_counts(ask.style, ask.pieces, ask.under);
+                geometry::default_cut_counts(ask.style, m.mesh->box_max - m.mesh->box_min, ask.pieces, ask.under);
                 ask.seed = 1;
                 pieces = cut_kit_pieces(*state.meshes, ask, of, false, notes, kind.why);
                 if (!pieces && ask.under > 0) {
@@ -2094,7 +2094,7 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                  {{"type", "integer"},
                   {"minimum", 2},
                   {"maximum", geometry::k_most_cut_pieces},
-                  {"description", "With cut: first-level pieces (default by break_style; fewer for a small mesh)."}}},
+                  {"description", "With cut: first-level pieces (default by break_style and size: 24 for a brick wall, 200 for a block of flats; fewer for a small mesh)."}}},
                 {"cut_under",
                  {{"type", "integer"},
                   {"minimum", 0},
@@ -2263,7 +2263,7 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                      ask.style = as_before ? was->style : break_style_for(made_of);
                      const geometry::BreakStyle style_before = ask.style;
                      if (args.contains("break_style")) geometry::break_style_from_string(args["break_style"].get<std::string>(), ask.style);
-                     geometry::default_cut_counts(ask.style, ask.pieces, ask.under);
+                     geometry::default_cut_counts(ask.style, whole != nullptr ? whole->box_max - whole->box_min : Vec3{}, ask.pieces, ask.under);
                      if (as_before && ask.style == style_before) ask.pieces = was->pieces, ask.under = was->under;
                      ask.pieces = args.value("cut_pieces", ask.pieces);
                      ask.under = args.value("cut_under", ask.under);

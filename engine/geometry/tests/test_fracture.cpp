@@ -136,7 +136,7 @@ GIANT_TEST("fracture: a hollow room cuts into closed pieces, the cut faces throu
     GIANT_CHECK_NEAR(whole, 6.0f * 3.0f * 4.0f - 5.6f * 2.6f * 3.6f, 1e-3f);
     for (const BreakStyle s : {BreakStyle::chunks, BreakStyle::courses, BreakStyle::grain, BreakStyle::shards, BreakStyle::crumbs, BreakStyle::few}) {
         u32 pieces = 0, under = 0;
-        default_cut_counts(s, pieces, under);
+        default_cut_counts(s, {}, pieces, under);
         const CutResult r = cut_mesh(m, {}, k_inside, s, pieces, under, 5);
         check_pieces(r, whole);
     }
@@ -158,7 +158,7 @@ GIANT_TEST("fracture: a pole, a plank and a beam cut into strands whose ends lie
         const float length_of = std::max(shape.size.x, shape.size.y);
         for (const u32 seed : {1u, 2u, 3u}) {
             u32 pieces = 0, under = 0;
-            default_cut_counts(BreakStyle::grain, pieces, under);
+            default_cut_counts(BreakStyle::grain, {}, pieces, under);
             const CutResult r = cut_mesh(m, {}, k_inside, BreakStyle::grain, pieces, under, seed);
             check_pieces(r, volume(m));
             std::vector<std::array<float, 2>> strands; // each's reach along it

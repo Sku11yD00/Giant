@@ -506,6 +506,18 @@ GIANT_TEST("kits: placed walls and cubes are made breakable where they stand, th
     fs::remove_all(dir, ignored);
 }
 
+GIANT_TEST("kits: what is larger than a wall is cut into more, up to the most a cut makes") {
+    const auto counts = [](const Vec3& size, geometry::BreakStyle style = geometry::BreakStyle::courses) {
+        u32 pieces = 0, under = 0;
+        geometry::default_cut_counts(style, size, pieces, under);
+        GIANT_CHECK(pieces * (1 + under) < world::k_max_kit_pieces);
+        return pieces;
+    };
+    GIANT_CHECK(counts({4.0f, 3.0f, 0.3f}) == 24 && counts({0.5f, 0.5f, 0.5f}) == 24 && counts({}) == 24);
+    GIANT_CHECK(counts({8.0f, 6.0f, 6.0f}) > 100 && counts({8.0f, 6.0f, 6.0f}) < 150 && counts({12.0f, 16.0f, 9.0f}) == geometry::k_most_cut_pieces);
+    GIANT_CHECK(counts({1.0e20f, 1.0e20f, 1.0e20f}) == geometry::k_most_cut_pieces && counts({30.0f, 30.0f, 30.0f}, geometry::BreakStyle::few) == 6);
+}
+
 GIANT_TEST("kits: an ordinary mesh file made breakable is cut by what it is made of, unless told otherwise") {
     namespace fs = std::filesystem;
     const fs::path dir = fs::temp_directory_path() / ("giant_autocut_" + std::to_string(std::random_device{}()));

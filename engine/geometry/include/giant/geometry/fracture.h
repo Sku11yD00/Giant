@@ -62,8 +62,9 @@ struct CutResult {
     bool ok() const { return error.empty(); }
 };
 
-// How many pieces a style makes by default: first level, and under each.
-void default_cut_counts(BreakStyle style, u32& pieces, u32& under);
+// How many pieces a style makes by default: first level, and under each. A wall's worth for a wall, and more
+// for what is larger (`size`, metres each way): a block of flats does not come apart in a wall's two dozen.
+void default_cut_counts(BreakStyle style, const Vec3& size, u32& pieces, u32& under);
 
 // Cuts `mesh` (its triangles' materials `materials`, one each, may be empty) into pieces;
 // cut faces get material `inside`. `pieces` 2 to k_most_cut_pieces, `under` 0 or 2 to
