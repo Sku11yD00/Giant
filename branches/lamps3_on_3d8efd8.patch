@@ -1,0 +1,1653 @@
+diff --git a/docs/ai-control.md b/docs/ai-control.md
+index c42956c..e51f5b6 100644
+--- a/docs/ai-control.md
++++ b/docs/ai-control.md
+@@ -139,7 +139,7 @@ request, Claude's service retries it on the model it recommends instead
+ | `list_snapshots` | no | The snapshots kept, oldest first: id, label, frame, seconds since the editor started, rows, totals |
+ | `compare_snapshots` | no | What changed between snapshots (`ids`, taken oldest first whatever the order, or the newest `last`, default all kept): rows changed by `min_bytes` (default 65536) or `min_count` (default 1), with `counts` and `bytes` in each, `count_change`, `bytes_change`; with three or more, `grew_every_step` marks rows that grew at each step and never fell (the likely leaks, first), and with four or more `grew_most_steps` those that never fell and grew at all steps but one; `totals` and rows that grow by design (`by_design`: caches kept for the session, undo steps, the streamed cluster pool) are never marked. With two, a `note` says nothing can be marked. `managed_allocated_bytes_per_frame` (C# running): what .NET allocated a frame between the first and last. `rising_only`, `limit` (default 50), `more`. The way to find a leak: take a snapshot, repeat an action (open and close a world, stomp, reload scripts) taking one after each time, compare them all |
+ | `clear_snapshots` | yes (not undoable) | Forgets the snapshots kept (ids are not reused) |
+-| `create_entity`, `create_entities` | yes, undoable | Adds shapes (cube, sphere, plane), imported meshes (`mesh`: a glTF/GLB or FBX path), kit placements (`kit`: a kit's name) cloth (`shape: cloth` with `cloth` settings: `width`, `height` in metres, `pin` `top`, `corners` or `left`, `weight` kg/m², `stiffness` 0 to 1; it hangs from the entity's origin in its x-y plane, its scale unused), ropes and chains (`shape: rope` with `rope` settings: `end` [x, y, z] where its other end is from the entity's origin, in the entity's own space, 0.05 to 100 m away, `hold_end` (default true; false: that end hangs free), `slack` 1 to 3: how long it is against the distance between its ends (default 1.1), `thickness` 0.005 to 0.5 m, `look` `rope` or `chain`, `weight` 0.01 to 50 kg a metre; it sags, swings in the wind and lies on the terrain and on the fixed cubes and evenly scaled spheres it meets (they keep it out; kits, meshes and things that fall or swing do not yet), carries no load and pushes nothing; its scale unused) or decals (`shape: decal` with `decal` settings: stamp shape `disc`, `rectangle`, `ring`, `splat` or `cracks`, opacity, softness, seed, `depth`: metres of a hole seen in a disc, rectangle or splat by parallax, a pothole or a crater, its walls sloping over softness; the surface itself unchanged) with position, rotation, scale and material; `swing` (`on`, `length` to the pivot above, `hinge` `free` or `x`, `weight` kg, `limit` degrees) makes a cube, sphere, plane, mesh or kit swing in the wind like a lantern or a sign; `lamp` (`on`, `kind` `point`, `spot` shining down the entity's -y, or `rect`: a glowing panel `width` m along its own x by `height` m along its own z (scaled with it, at most 100 m; plain metres for cloth; its light reaches at least its own size across) facing its -y, a window, TV or softbox lit by its whole face with highlights its shape, `color`, `intensity` at 1 m in the sun's units (a rect's straight out of its face), `range` m, `offset` in its own space (scaled with it; metres for cloth), `inner_degrees`/`outer_degrees` for a spot, `source_radius` m for a point or spot, `shadows` to cast them (the nearest 128 lamps in view that cast do) with `shadow_near` m: nothing nearer the light casts) makes any entity give light, following it as it moves or swings (kit pieces take one too: every placement lights); `mirror` (`on`, `facing` `front`: reflecting on the entity's +z side, or `up`: on its +y side, `width` and `height` before its scale, `offset` in its own space to the mirror's middle, which must lie on the surface that reflects: [0, 0, 0.5] for a cube's front face, [0, 0.5, 0] for its top, [0, 0, 0] for a plane) makes a cube, plane or mesh carry a true mirror: the world is drawn again as it shows it, behind the camera and off screen too; give the entity `metallic` 1 and `roughness` 0.03 for mirror glass (the image fades out from roughness 0.1 to 0.2); one mirror is drawn a frame, the one in view covering most of the screen (it keeps the view until another covers a quarter more); `effect` (`on`, `effect` by name: the scene's or a built-in one, `rate` times its emitters' rates) runs an effect where it stands (chimney smoke, a torch's fire, within 1000 m of the camera); many in one step |
++| `create_entity`, `create_entities` | yes, undoable | Adds shapes (cube, sphere, plane), imported meshes (`mesh`: a glTF/GLB or FBX path), kit placements (`kit`: a kit's name) cloth (`shape: cloth` with `cloth` settings: `width`, `height` in metres, `pin` `top`, `corners` or `left`, `weight` kg/m², `stiffness` 0 to 1; it hangs from the entity's origin in its x-y plane, its scale unused), ropes and chains (`shape: rope` with `rope` settings: `end` [x, y, z] where its other end is from the entity's origin, in the entity's own space, 0.05 to 100 m away, `hold_end` (default true; false: that end hangs free), `slack` 1 to 3: how long it is against the distance between its ends (default 1.1), `thickness` 0.005 to 0.5 m, `look` `rope` or `chain`, `weight` 0.01 to 50 kg a metre; it sags, swings in the wind and lies on the terrain and on the fixed cubes and evenly scaled spheres it meets (they keep it out; kits, meshes and things that fall or swing do not yet), carries no load and pushes nothing; its scale unused) or decals (`shape: decal` with `decal` settings: stamp shape `disc`, `rectangle`, `ring`, `splat` or `cracks`, opacity, softness, seed, `depth`: metres of a hole seen in a disc, rectangle or splat by parallax, a pothole or a crater, its walls sloping over softness; the surface itself unchanged) with position, rotation, scale and material; `swing` (`on`, `length` to the pivot above, `hinge` `free` or `x`, `weight` kg, `limit` degrees) makes a cube, sphere, plane, mesh or kit swing in the wind like a lantern or a sign; `lamp` (`on`, `kind` `point`, `spot` shining down the entity's -y, or `rect`: a glowing panel `width` m along its own x by `height` m along its own z (scaled with it, at most 100 m; plain metres for cloth; its light reaches at least its own size across) facing its -y, a window, TV or softbox lit by its whole face with highlights its shape, `color`, `intensity` at 1 m in the sun's units (a rect's straight out of its face), `range` m, `offset` in its own space (scaled with it; metres for cloth), `inner_degrees`/`outer_degrees` for a spot, `source_radius` m for a point or spot, `shadows` to cast them, default on (the nearest lamps in view that cast do: 128, or about 100 where all are points; off, nothing in its room shades it) with `shadow_near` m: nothing nearer the light casts, nor the cube or sphere carrying it, nor a lantern up to about 1 m across it is inside of; a larger mesh round the bulb needs `shadow_near`) makes any entity give light, following it as it moves or swings (kit pieces take one too: every placement lights); `mirror` (`on`, `facing` `front`: reflecting on the entity's +z side, or `up`: on its +y side, `width` and `height` before its scale, `offset` in its own space to the mirror's middle, which must lie on the surface that reflects: [0, 0, 0.5] for a cube's front face, [0, 0.5, 0] for its top, [0, 0, 0] for a plane) makes a cube, plane or mesh carry a true mirror: the world is drawn again as it shows it, behind the camera and off screen too; give the entity `metallic` 1 and `roughness` 0.03 for mirror glass (the image fades out from roughness 0.1 to 0.2); one mirror is drawn a frame, the one in view covering most of the screen (it keeps the view until another covers a quarter more); `effect` (`on`, `effect` by name: the scene's or a built-in one, `rate` times its emitters' rates) runs an effect where it stands (chimney smoke, a torch's fire, within 1000 m of the camera); many in one step |
+ | `create_kit` | yes, undoable | Makes a kit, a reusable group of pieces, from `pieces`, `from_file` (a mesh file whole, imported now: a plant's `.assembly` file, as `tools/unreal/export_meshes.py` writes, gives a piece for each material its parts name, bark and leaves each with its file's look and named after its material; any other mesh file one piece; `sway` for every piece; returns `made_of`, `import_seconds`, and `big_meshes_built` and `big_meshes_read`: a mesh of 50,000 triangles or more is prepared once and kept in `giant_cache/clusters`, so a trunk of millions of triangles takes its seconds the first time only; with `replace` the file is read again; refused while playing, and when a material's name is over 128 bytes, not UTF-8 or has one of `\ / # |`) or `from_entities` (`replace_entities` swaps those for one placement; an entity's `parts` looks are not kept: a piece draws its file's parts with the file's looks); `replace` changes an existing kit and every placement; `breakable` (default false) and `strength` (N·s a hit needs to knock a piece loose, default 1500) |
+ | `set_kit_breakable` | yes, undoable | `name`, `breakable`, and optionally `strength` (N·s; 0 or left out: 1500): whether simulating lets the kit's placements break. A breakable kit's piece comes loose when hit harder than its strength (a contact, or `impact`), and every piece that stood only on it comes loose too; each falls as its own body. Stopping simulating, or editing the placement, mends it; the scene never changes. Saved with the kit |
+ | `delete_kit` | yes, undoable | Removes a kit nothing places |
+diff --git a/docs/architecture.md b/docs/architecture.md
+index fa77670..24758b4 100644
+--- a/docs/architecture.md
++++ b/docs/architecture.md
+@@ -965,7 +965,15 @@ an offline cooker can use it without a device.
+   there, GGX and Lambert as for the sun. Lit views only, not the far
+   field (which takes them from the voxel world instead, below);
+   `RenderSettings::local_lights` turns them off. Lights without a shadow
+-  id light through walls.
++  id light through walls (or, with a room id, their room alone, unshadowed:
++  below); an entity's or kit piece's lamp casts by default
++  (`world::Lamp::shadows`), so a lamp in a closed room does not light the
++  ground outside it. What houses a lamp casts none of its
++  shadows (`LocalLight::shadow_housing`, cull.slang's `houses_eye`): an
++  instance it is well inside of, up to a lantern's size, or the cube or
++  sphere carrying it whatever its size (`lamp_housing`,
++  `editor/src/scene_render.cpp`). Found by which box the lamp is in, not
++  by distance, so a wall 5 cm from a long ceiling panel still casts.
+   Lamps hidden behind walls (lights part L6, `src/light_occlusion.h`,
+   found by `tools/skyscraper_cull_probe.py`: from a 40-storey tower's
+   corridor 164 lamps were shaded where one storey has 15, and past the
+@@ -1130,16 +1138,19 @@ an offline cooker can use it without a device.
+   whole world to the horizon, 2.6 ms on an RTX 5090).
+   Tiles are kept by id frame to frame: a face is drawn again only when its
+   light changes (cone, near: unshadowed until drawn; range alone: what was
+-  drawn stands in), moves (the
+-  faces drawn from within 1% of its range, or 1 cm, keep shading
+-  meanwhile, so a swinging lantern over the budget keeps a shadow), or a
++  drawn stands in), moves (what was drawn from within 5% of its range, or
++  10 cm, keeps shading meanwhile, looked up from where it was drawn
++  (`gpu::LightShadow::offset`, `forward`), so a swinging lantern over the
++  budget keeps a steady shadow a few frames late; its faces are drawn
++  again all in one frame, so they meet at their edges), or a
+   caster near it comes, goes or moves (the sun pages' changed boxes and
+   posed skinned meshes', tested against every kept light, in view or not,
+   and only the faces that see the box: a sign swinging beside a lantern
+   redraws the one face looking at it; the old depths stand in). At most
+   `RenderSettings::local_shadow_faces_per_frame` faces (24) are drawn a
+   frame, for at most 128 lights: faces with nothing to shade with first,
+-  then those whose old depths stand in, each drawn longest ago first (a
++  then those whose light has moved over 1% of its range since, then others
++  whose old depths stand in, each drawn longest ago first (a
+   large tile's wait counted twice: when there are more than the budget, a
+   near light's faces come round twice as often as a far one's), so
+   lights changing every frame share the budget and all their faces come
+@@ -13948,6 +13959,13 @@ voxels, in the world), so the image is as sharp moving as standing still.
+   pool meanwhile are cleared (the voxel world numbers its placements);
+   the rest keep their light until the round reaches them. If a frame's
+   clears are lost (out of memory), the next frame clears them again.
++  Two changes go ahead of the round: bricks within 8 m of ones built again
++  in place (a hole blown in a wall, a door) for 90 frames, a quarter of the
++  budget after what characters' bodies take, and, when the light outside jumps from one frame to the next
++  (`light_jumped`: the clock set from dusk to noon, a cut to other
++  weather), those within 24 m of the eye for 120 frames, three quarters of
++  it: a room settles over a few rounds of its own, where the pool's takes
++  hundreds of frames each.
+ - Shading looks the light up per pixel (`voxel_bounce`): on the finest
+   level that holds the point, the 2 x 2 x 2 voxels around it (at the
+   point itself, so a surface on a voxel boundary gets the same weight
+diff --git a/editor/src/scene_commands.cpp b/editor/src/scene_commands.cpp
+index c49f695..0110426 100644
+--- a/editor/src/scene_commands.cpp
++++ b/editor/src/scene_commands.cpp
+@@ -413,14 +413,18 @@ Json entity_properties() {
+             {"height", number(0.01, 100, "Rect: metres along the entity's own z (scaled with it, at most 100 m; "
+                                          "plain metres for cloth). Default 1.")},
+             {"shadows", {{"type", "boolean"},
+-                         {"description", "It casts shadows (the nearest 128 lamps in view that cast do; a "
+-                                         "point or rect lamp costs six times a spot). Default off."}}},
++                         {"description", "It casts shadows (the nearest lamps in view that cast do: 128, or about "
++                                         "100 where all are points; a point or rect lamp costs six times a spot). "
++                                         "Default on; off, nothing in its room shades it."}}},
+             {"shadow_near", number(0.01, 10, "Metres from the light within which nothing casts (so its own "
+-                                             "lantern glass or shade does not darken everything). Default 0.1.")}}},
++                                             "lantern glass or shade does not darken everything). The cube or "
++                                             "sphere carrying it, and any lantern up to about 1 m across "
++                                             "it is inside of, never cast: a larger mesh round the bulb "
++                                             "needs this. Default 0.1.")}}},
+           {"description", "A light it carries (a lamp, a lantern, a street light, a window's glow), drawn in the "
+                           "lit view out to 4 km, following it as it moves or swings. Any shape; a hidden entity "
+-                          "gives none. Pair it with emissive for the bulb itself to glow. Without shadows it "
+-                          "lights through walls. Kept while off. A kit piece's lamp lights every placement (not scatter's); for cloth the offset is in metres (its scale is unused)."}}},
++                          "gives none. Pair it with emissive for the bulb itself to glow. "
++                          "Kept while off. A kit piece's lamp lights every placement (not scatter's); for cloth the offset is in metres (its scale is unused)."}}},
+         {"mirror",
+          {{"type", "object"},
+           {"additionalProperties", false},
+diff --git a/editor/src/scene_render.cpp b/editor/src/scene_render.cpp
+index b7a4c3c..91cb8ce 100644
+--- a/editor/src/scene_render.cpp
++++ b/editor/src/scene_render.cpp
+@@ -539,7 +539,6 @@ render::DecalShape decal_shape(world::DecalShape s) {
+ }
+ 
+ // A lamp an entity or kit piece carries, where it is drawn (`t`).
+-// (Cloth's scale is unused: `scaled` false keeps the offset in metres.)
+ // The id a lamp's shadows (or, casting none, its lit room) are kept by in
+ // the renderer, the same frame to frame: its entity and which of its lamps
+ // (0 the entity's own, 1 + i kit piece i's). put_lamp gives it as the
+@@ -557,9 +556,24 @@ u32 lamp_shadow_id(const world::Lamp& lamp, world::EntityId entity, u32 which) {
+     return id != 0 ? id : 1u;
+ }
+ 
++// What it may be shut in and still shine (render::LocalLight::shadow_housing): a bulb's glass or a
++// lantern up to about a metre across, whoever's it is (a kit's other piece, a mesh), and the cube or
++// sphere carrying it, however large, where it is well inside: solid, its light would never come out.
++float lamp_housing(const world::Lamp& lamp, world::Shape shape, const Vec3& s) {
++    constexpr float k_lantern = 0.5f;
++    const Vec3 at = {std::abs(lamp.offset.x), std::abs(lamp.offset.y), std::abs(lamp.offset.z)};
++    const bool inside = (shape == world::Shape::cube && std::max({at.x, at.y, at.z}) < 0.5f) ||
++                        (shape == world::Shape::sphere && length(at) < 0.5f);
++    if (!inside) return k_lantern;
++    const float radius = shape == world::Shape::cube ? 0.8661f : 0.5f; // (of its bounding sphere, at scale 1)
++    return std::max(k_lantern, radius * std::max({std::abs(s.x), std::abs(s.y), std::abs(s.z)}) * 1.01f);
++}
++
++// (`shape`: what carries it. Cloth's scale is unused: its offset is in metres.)
+ void put_lamp(render::LocalLight& out, const world::Lamp& lamp, const world::Transform& t, u32 shadow_id,
+-              bool scaled = true) {
++              world::Shape shape) {
+     constexpr float k_radians = 3.14159265358979f / 180.0f;
++    const bool scaled = !world::hangs(shape);
+     const Vec3 s = scaled ? t.scale : Vec3{1.0f, 1.0f, 1.0f};
+     const Vec3 offset = {lamp.offset.x * s.x, lamp.offset.y * s.y, lamp.offset.z * s.z};
+     const Vec3 turned = rotate(t.rotation, offset);
+@@ -581,13 +595,14 @@ void put_lamp(render::LocalLight& out, const world::Lamp& lamp, const world::Tra
+     out.shadow_id = lamp.shadows ? shadow_id : 0u;
+     out.room_id = lamp.shadows ? 0u : shadow_id;
+     out.shadow_near = lamp.shadow_near;
++    out.shadow_housing = lamp_housing(lamp, shape, t.scale);
+ }
+ 
+ void emit_lamp(const world::Lamp& lamp, const world::Transform& t, SceneFrame::Cell& cell, u32 shadow_id,
+-               bool scaled = true) {
++               world::Shape shape) {
+     if (!lamp.on) return;
+     render::LocalLight l;
+-    put_lamp(l, lamp, t, shadow_id, scaled);
++    put_lamp(l, lamp, t, shadow_id, shape);
+     cell.lights.push_back(l);
+ }
+ 
+@@ -1230,12 +1245,12 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const
+             }
+             emit(e->shape, e->mesh, at, e->material, e->decal, renderer, meshes, out, cell, own, moves, own_parts,
+                  e->parts.empty() ? nullptr : &e->parts, id, copy_seed(id), blotches);
+-            emit_lamp(e->lamp, at, cell, lamp_shadow_id(e->lamp, id, 0), !world::hangs(e->shape));
++            emit_lamp(e->lamp, at, cell, lamp_shadow_id(e->lamp, id, 0), e->shape);
+             if (mirror_shape(e->shape)) emit_mirror(e->mirror, at, cell);
+             slot();
+             continue;
+         }
+-        emit_lamp(e->lamp, at, cell, lamp_shadow_id(e->lamp, id, 0)); // the placement's own, then its pieces'
++        emit_lamp(e->lamp, at, cell, lamp_shadow_id(e->lamp, id, 0), e->shape); // the placement's own, then its pieces'
+         const world::Kit* kit = scene.find_kit(e->kit);
+         if (kit == nullptr) {
+             slot();
+@@ -1273,7 +1288,7 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const
+                     decal.size = t.scale;
+                     cell.decals.push_back(decal);
+                 }
+-                emit_lamp(p.lamp, t, cell, lamp_shadow_id(p.lamp, id, i + 1));
++                emit_lamp(p.lamp, t, cell, lamp_shadow_id(p.lamp, id, i + 1), p.shape);
+             }
+             slot();
+             continue;
+@@ -1291,7 +1306,7 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const
+             emit(p.shape, p.mesh, t, p.material, p.decal, renderer, meshes, out, cell, render::k_no_mesh,
+                  moves || (fell && (*loose)[next].moving()), nullptr, nullptr, 0, copy_seed(id, i + 1),
+                  fell ? render::Blotches::own : blotches);
+-            emit_lamp(p.lamp, t, cell, lamp_shadow_id(p.lamp, id, i + 1));
++            emit_lamp(p.lamp, t, cell, lamp_shadow_id(p.lamp, id, i + 1), p.shape);
+         }
+         slot();
+     }
+@@ -1474,7 +1489,7 @@ bool rebuild_moved(const world::Scene& scene, const MeshLibrary& meshes, SceneFr
+             if (kit == nullptr) {
+                 if (slot->count == 0 && slot->decals == 0 && slot->lights == own_lamp) {
+                     if (own_lamp == 1) {
+-                        put_lamp(cell.lights[slot->light_first], e->lamp, at, lamp_shadow_id(e->lamp, id, 0));
++                        put_lamp(cell.lights[slot->light_first], e->lamp, at, lamp_shadow_id(e->lamp, id, 0), e->shape);
+                         lights_moved = true;
+                     }
+                     continue;
+@@ -1529,7 +1544,7 @@ bool rebuild_moved(const world::Scene& scene, const MeshLibrary& meshes, SceneFr
+             u32 instance = slot->first;
+             u32 decal = slot->decal_first;
+             u32 light = slot->light_first;
+-            if (own_lamp == 1) put_lamp(cell.lights[light++], e->lamp, at, lamp_shadow_id(e->lamp, id, 0));
++            if (own_lamp == 1) put_lamp(cell.lights[light++], e->lamp, at, lamp_shadow_id(e->lamp, id, 0), e->shape);
+             for (u32 k = 0; k < kit->pieces.size(); ++k) {
+                 const world::KitPiece& p = kit->pieces[k];
+                 while (loose != nullptr && next < loose->size() && (*loose)[next].piece < k) ++next;
+@@ -1544,13 +1559,13 @@ bool rebuild_moved(const world::Scene& scene, const MeshLibrary& meshes, SceneFr
+                             fell ? render::Blotches::own : blotches);
+                     }
+                 }
+-                if (p.lamp.on) put_lamp(cell.lights[light++], p.lamp, t, lamp_shadow_id(p.lamp, id, k + 1));
++                if (p.lamp.on) put_lamp(cell.lights[light++], p.lamp, t, lamp_shadow_id(p.lamp, id, k + 1), p.shape);
+             }
+         } else {
+             if (slot->lights != (e->lamp.on ? 1u : 0u)) return false;
+             if (slot->lights == 1) {
+                 put_lamp(cell.lights[slot->light_first], e->lamp, at, lamp_shadow_id(e->lamp, id, 0),
+-                         !world::hangs(e->shape));
++                         e->shape);
+                 lights_moved = true;
+             }
+             if (slot->count + slot->decals == 0) continue; // draws nothing (a mesh not loaded, a cloth with no mesh yet)
+diff --git a/editor/tests/test_lamps.cpp b/editor/tests/test_lamps.cpp
+index 5ee9a55..32ac90b 100644
+--- a/editor/tests/test_lamps.cpp
++++ b/editor/tests/test_lamps.cpp
+@@ -272,7 +272,7 @@ GIANT_TEST("lamps: shadows on give each lamp its own id, the same frame to frame
+     const world::EntityId b = f.create({{"shape", "cube"},
+                                         {"position", {2.0, 2.0, 0.0}},
+                                         {"scale", {0.2, 0.2, 0.2}},
+-                                        {"lamp", {{"on", true}}}}); // no shadows
++                                        {"lamp", {{"on", true}, {"shadows", false}}}});
+     GIANT_CHECK(floor != 0 && a != 0 && b != 0);
+     const auto got = f.run("get_entity", {{"id", a}});
+     GIANT_CHECK(got.ok && got.value["lamp"]["shadows"] == true && got.value["lamp"]["shadow_near"] == 0.4f);
+@@ -313,3 +313,30 @@ GIANT_TEST("lamps: shadows on give each lamp its own id, the same frame to frame
+     GIANT_CHECK(off.lights == 4 && off.local_shadows == 2);
+     GIANT_CHECK(!f.run("set_entity", {{"id", a}, {"lamp", {{"shadow_near", 0.0}}}}).ok);
+ }
++
++GIANT_TEST("lamps: cast shadows unless told not to, and shine out of what houses them") {
++    Fixture f;
++    const auto housing_of = [&](const char* shape, const Json& scale, const Json& lamp) {
++        const world::EntityId id = f.create({{"shape", shape}, {"scale", scale}, {"lamp", lamp}});
++        GIANT_CHECK(id != 0);
++        f.frame_step();
++        GIANT_CHECK(f.frame.lights.size() == 1);
++        const bool casts = !f.frame.lights.empty() && f.frame.lights[0].shadow_id != 0;
++        const float got = casts ? f.frame.lights[0].shadow_housing : -1.0f;
++        // (Nothing about its shape changes how near walls cast.)
++        if (casts) GIANT_CHECK(f.frame.lights[0].shadow_near == 0.1f);
++        GIANT_CHECK(f.run("delete_entities", {{"ids", {id}}}).ok);
++        f.frame_step();
++        return got;
++    };
++    const auto near = [](float a, float b) { return std::fabs(a - b) < 0.02f; };
++    // A lantern's size, whoever's it is; past it, the box or ball it is well inside of.
++    GIANT_CHECK(near(housing_of("cube", {0.4, 0.4, 0.4}, {{"on", true}}), 0.5f));
++    GIANT_CHECK(near(housing_of("plane", {3.0, 1.0, 3.0}, {{"on", true}}), 0.5f));
++    GIANT_CHECK(near(housing_of("cube", {2.0, 0.05, 0.3}, {{"on", true}}), 1.75f));
++    GIANT_CHECK(near(housing_of("sphere", {12.0, 12.0, 12.0}, {{"on", true}}), 6.06f));
++    // On its face, or hung under it: only a lantern's.
++    GIANT_CHECK(near(housing_of("cube", {6.0, 0.2, 6.0}, {{"on", true}, {"offset", {0.0, -0.5, 0.0}}}), 0.5f));
++    GIANT_CHECK(near(housing_of("cube", {4.0, 4.0, 4.0}, {{"on", true}, {"offset", {0.0, -1.5, 0.0}}}), 0.5f));
++    GIANT_CHECK(housing_of("cube", {0.4, 0.4, 0.4}, {{"on", true}, {"shadows", false}}) == -1.0f);
++}
+diff --git a/engine/render/include/giant/render/renderer.h b/engine/render/include/giant/render/renderer.h
+index 554fea1..a87f9a0 100644
+--- a/engine/render/include/giant/render/renderer.h
++++ b/engine/render/include/giant/render/renderer.h
+@@ -1035,6 +1035,12 @@ struct LocalLight {
+     // within. The same frame to frame, unique among the frame's lights (and their shadow ids).
+     u32 room_id = 0;
+     float shadow_near = 0.1f;   // metres: nothing nearer the light than this casts (its own lamp's shade)
++    // Its housing: an instance the light is well inside of (its mesh's box and sphere), itself no
++    // larger than this (metres, its bounding sphere's radius), casts none of its shadows, whatever
++    // its shape: a bulb's glass, a lantern's box. Walls round it, which it is not inside of, do.
++    // Past half a metre only one about as large as this (within 3%): the thing carrying it, not a
++    // room of one mesh round both. 0: all cast. (Skinned meshes always do.)
++    float shadow_housing = 0.0f;
+ };
+ // Lights one frame shades at most (the nearest of FrameInput::lights in
+ // view), and at most per cluster of the screen (the nearest again).
+@@ -1341,7 +1347,8 @@ struct RenderSettings {
+     bool hair_shadows = true;
+     // Their shadows (lights with a shadow_id; needs `shadows` and GPU
+     // culling): faces of shadow tiles drawn a frame at most (nearest first;
+-    // a face not drawn yet lets its light through).
++    // a face not drawn yet lets its light through), or five more, as a moved light's six are
++    // drawn together.
+     bool local_shadows = true;
+     u32 local_shadow_faces_per_frame = 24;
+     // A lamp far enough that a texel of a small shadow tile (128 x 128, a
+@@ -3388,6 +3395,8 @@ private:
+     // Global illumination.
+     std::unique_ptr<VoxelLight> m_light_plan;
+     std::unique_ptr<VoxelLightBudget> m_gi_budget; // bricks a frame held to gi_ms_per_frame
++    Lighting m_gi_light_before{};   // the last frame's light outside, with m_gi_light_known (VoxelLight::jumped)
++    bool m_gi_light_known = false;
+     std::array<u32, 2> m_gi_lit_before{}; // bricks lit the last two frames (the GPU's timings are a frame or two late)
+     float m_gi_timed = -1.0f;             // the "gi" time last taken in (the same frame's is not taken twice)
+     u32 m_gi_allowed = 0;                 // bricks allowed this frame
+diff --git a/engine/render/shaders/cull.slang b/engine/render/shaders/cull.slang
+index 8ecf754..34636db 100644
+--- a/engine/render/shaders/cull.slang
++++ b/engine/render/shaders/cull.slang
+@@ -70,7 +70,7 @@ struct CullPush {
+     uint relief_reach_offset;
+     uint relief_reach_count; // materials before the default (0: no table, no relief in this view)
+     uint foliage_from;       // instances from this one on are the GPU's foliage (~0u: none counted so)
+-    float foliage_reach;     // and are left out past this many metres from the view's eye
++    float foliage_reach;     // and are left out past this many metres from the view's eye (with ~0u: houses_eye)
+ };
+ ConstantBuffer<CullPush> push : register(b0);
+ 
+@@ -175,6 +175,34 @@ void cs_prepare(uint3 id : SV_DispatchThreadID) {
+     args.Store4(push.arg_offset + 16, uint4(128 * 3, count, 0, 0)); // vertex fallback
+ }
+ 
++// A lamp's shadows (foliage_from ~0u, foliage_reach its housing, metres): the instance the lamp is
++// inside of, no larger than that (its bounding sphere's radius), is its own bulb or lantern and
++// casts none of them. Past a lantern's size only one about as large as that: the box carrying the
++// lamp, not a smaller room's one mesh round both. Well inside: a lamp on a ceiling panel's face is not in the panel. The sphere
++// is tested with the box, as a ball's box has corners outside it.
++static const float k_housed = 0.98;
++static const float k_lantern = 0.5; // metres: scene_render.cpp's lamp_housing
++bool houses_eye(Frame f, Instance inst, MeshEntry mesh) {
++    if (push.foliage_from != 0xFFFFFFFFu || !(push.foliage_reach > 0.0) || !(mesh.box_half.x > 0.0)) {
++        return false;
++    }
++    const float size = mesh.bounds.w * inst.max_scale;
++    if (size > push.foliage_reach || (size > k_lantern && size < 0.97 * push.foliage_reach)) {
++        return false;
++    }
++    const float3 d = eye_of(f) - float3(inst.model[0].w, inst.model[1].w, inst.model[2].w);
++    const float3 x = cross(inst.model[1].xyz, inst.model[2].xyz);
++    const float3 y = cross(inst.model[2].xyz, inst.model[0].xyz);
++    const float3 z = cross(inst.model[0].xyz, inst.model[1].xyz);
++    const float det = dot(inst.model[0].xyz, x);
++    if (det == 0.0) {
++        return false; // flat: nothing is inside it
++    }
++    const float3 p = (x * d.x + y * d.y + z * d.z) / det; // the lamp, in the mesh's own space
++    return all(abs(p - mesh.box_center) < mesh.box_half * k_housed) &&
++           length(p - mesh.bounds.xyz) < mesh.bounds.w * k_housed;
++}
++
+ // Pass 0: every instance. Pass 1: those pass 0 found hidden.
+ [shader("compute")]
+ [numthreads(64, 1, 1)]
+@@ -206,6 +234,9 @@ void cs_instances(uint3 id : SV_DispatchThreadID) {
+     if (push.pass == 0 && !sphere_in_frustum(f, c, r)) {
+         return;
+     }
++    if (houses_eye(f, inst, mesh)) {
++        return;
++    }
+     // (A view that stops short, a mirror's: nothing too small in its image, and nothing wholly
+     // past its distance but what is big there: a lake mirrors its far hills sharp, not as the
+     // voxel cone's blocks.)
+diff --git a/engine/render/shaders/lights.slang b/engine/render/shaders/lights.slang
+index 3da90ea..b519ab0 100644
+--- a/engine/render/shaders/lights.slang
++++ b/engine/render/shaders/lights.slang
+@@ -92,7 +92,7 @@ float light_cone(LocalLight light, float3 l) {
+ // face's axis, larger nearer; 0 nothing). A light's faces follow one
+ // another in the atlas from its first quarter tile (128 x 128 words).
+ static const uint k_light_shadow_quarter = 128 * 128;
+-static const uint k_light_shadow_bytes = 32; // gpu::LightShadow
++static const uint k_light_shadow_bytes = 64; // gpu::LightShadow
+ 
+ // One depth tap: 1 if `receiver` is as near as what the tile holds there.
+ // (`first`: the face's first word; `size`: texels across it.)
+@@ -116,6 +116,7 @@ struct LightTexel {
+     float near_dist;
+     float along; // the point's distance along the face's axis (before the push)
+     float texel; // a texel's size there, metres
++    float3 d;    // the point from where the faces were drawn (a moving light's are a frame or two old)
+ };
+ 
+ bool light_texel(LocalLights ls, ByteAddressBuffer b, LocalLight light, float3 d, float3 push_n, float push,
+@@ -126,17 +127,20 @@ bool light_texel(LocalLights ls, ByteAddressBuffer b, LocalLight light, float3 d
+     o.receiver = 0.0;
+     o.along = 0.0;
+     o.texel = 0.0;
++    o.d = d;
+     const uint at = ls.shadows + (light.shadow - 1u) * k_light_shadow_bytes;
+     const float4 a = asfloat(b.Load4(at));
+     const float3 spot_right = asfloat(b.Load3(at + 16));
+     const uint size = clamp(b.Load(at + 28), 1u, 256u);
++    d -= asfloat(b.Load3(at + 32));
++    o.d = d;
+     const float near_dist = a.x;
+     o.near_dist = near_dist;
+     const uint tile = asuint(a.y);
+     const uint drawn = asuint(a.z);
+     const float tan_half = a.w;
+     uint face = 0;
+-    float3 forward = light.direction;
++    float3 forward = asfloat(b.Load3(at + 48));
+     float3 right = spot_right;
+     if (light.spot_scale <= 0.0) {
+         // A point light: the cube face its major axis points through.
+@@ -217,8 +221,8 @@ float light_thickness(LocalLights ls, ByteAddressBuffer b, LocalLight light, flo
+     }
+     const float along = t.along;
+     // Along the face's axis to along the ray.
+-    const float to_ray = length(world - light.position) / along;
+-    const float c = saturate(dot(surface_n, normalize(world - light.position)));
++    const float to_ray = length(t.d) / along;
++    const float c = saturate(dot(surface_n, normalize(t.d)));
+     const float slant = min(1.5 * t.texel * (1.0 - c * c) / max(c, 0.2), 3.0 * t.texel);
+     const int2 i = int2(floor(t.p));
+     const float2 w = t.p - floor(t.p);
+diff --git a/engine/render/src/gpu_layout.h b/engine/render/src/gpu_layout.h
+index 7d70e25..77cc01d 100644
+--- a/engine/render/src/gpu_layout.h
++++ b/engine/render/src/gpu_layout.h
+@@ -227,8 +227,12 @@ struct LightShadow {
+     float tan_half;
+     float right[3];
+     u32 size; // texels across each face (256 or 128)
++    float offset[3]; // where its faces were drawn from, metres from where the light is now
++    float pad0;
++    float forward[3]; // a spot's direction as its face was drawn
++    float pad1;
+ };
+-static_assert(sizeof(LightShadow) == 32);
++static_assert(sizeof(LightShadow) == 64);
+ 
+ struct MeshEntry {
+     u32 residency;  // u32 per group: its geometry's byte offset in the pool, or k_not_resident
+@@ -393,7 +397,8 @@ struct CullPush {
+     u32 relief_reach_count;
+     // Instances from this one on are the GPU's foliage: past foliage_reach metres from the
+     // view's eye they are left out (a mirror's view: RenderSettings::planar_water_foliage).
+-    // ~0u: none counted so.
++    // ~0u: none counted so, and foliage_reach above 0 is then a lamp's shadow_housing: an
++    // instance no larger, which the view's eye (the lamp) is inside of, is left out.
+     u32 foliage_from;
+     float foliage_reach;
+ };
+diff --git a/engine/render/src/lights.cpp b/engine/render/src/lights.cpp
+index 41fea61..f3fa8a5 100644
+--- a/engine/render/src/lights.cpp
++++ b/engine/render/src/lights.cpp
+@@ -369,12 +369,14 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
+         DVec3 middle{};
+         double least = 1.0e30; // the smallest range among them
+         double clear = 0.0;    // the widest of their own shadows' near distances
++        float housing = 0.0f;  // and the largest of their housings
+         u32 caster = 0;        // the smallest shadow id among them (0: none casts)
+         for (const u32 i : g.lamps) {
+             const LocalLight& l = lights[i];
+             middle = middle + l.position;
+             least = std::min(least, double(light_range(l)));
+             clear = std::max(clear, double(std::isfinite(l.shadow_near) ? std::clamp(l.shadow_near, 0.0f, 1000.0f) : 0.1f));
++            if (std::isfinite(l.shadow_housing)) housing = std::max(housing, l.shadow_housing);
+             if (l.shadow_id != 0 && (caster == 0 || l.shadow_id < caster)) caster = l.shadow_id;
+         }
+         middle = middle * (1.0 / double(g.lamps.size()));
+@@ -414,7 +416,8 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
+             // Nothing among the lamps casts (their fittings): in steps, so lamps that swing do
+             // not change it every frame (a change leaves the group unshadowed until drawn).
+             const double step = least / 16.0;
+-            m.shadow_near = static_cast<float>(std::min(std::ceil(apart / step) * step + clear, double(m.range)));
++            m.shadow_near = static_cast<float>(std::min(std::ceil(apart / step) * step + clear + double(std::min(housing, 0.5f)), double(m.range))); // (and their fittings)
++            m.shadow_housing = housing;
+         }
+         Vec3 c;
+         float r;
+diff --git a/engine/render/src/local_shadows.cpp b/engine/render/src/local_shadows.cpp
+index 3a5df91..199b907 100644
+--- a/engine/render/src/local_shadows.cpp
++++ b/engine/render/src/local_shadows.cpp
+@@ -302,6 +302,7 @@ constexpr usize k_logged_boxes = 64;        // a plan's changes kept apart (more
+ // Plans a lamp measured alone waits before it is again (its reading on its way: the frames in
+ // flight and the ring of copies, with room to spare).
+ constexpr u64 k_measure_wait = 8;
++constexpr u64 k_longest_wait = 30; // frames a moved light's faces wait for room in the budget
+ constexpr u64 k_measure_most_wait = 256; // (one moving every time it is measured)
+ 
+ bool shadow_id_merged(u32 id) { return (id & 0x80000000u) != 0u; } // (lights.cpp: far lamp groups' ids)
+@@ -571,6 +572,7 @@ void LocalShadows::measure(std::span<const ShadowCandidate> lamps, u32 budget) {
+             face_axes(l.kind, direction, face, f.forward, f.right);
+             f.tan_half = tan_half(l.kind, outer, k_local_shadow_small);
+             f.near = box_near(l, range);
++            f.housing = std::isfinite(l.shadow_housing) ? std::max(l.shadow_housing, 0.0f) : 0.0f;
+             f.range = range;
+             f.first_tile = first; // (its faces share one culling)
+             f.id = key;
+@@ -733,6 +735,9 @@ void LocalShadows::plan(std::span<const ShadowCandidate> candidates, const DVec3
+                     e.was_first = e.first;
+                     e.was_size = e.size;
+                     e.was_drawn = e.drawn;
++                    e.was_position = e.drawn_position;
++                    e.was_direction = e.drawn_direction;
++                    e.was_right = e.drawn_right;
+                 } else {
+                     give_back(e.first, count * quarters(e.size));
+                 }
+@@ -769,6 +774,11 @@ void LocalShadows::plan(std::span<const ShadowCandidate> candidates, const DVec3
+         t.shadowed = true;
+         Entry& e = it->second;
+         e.used = m_frame;
++        const float housing = std::isfinite(l.shadow_housing) ? std::max(l.shadow_housing, 0.0f) : 0.0f;
++        if (e.housing != housing) {
++            e.housing = housing;
++            e.dirty = every; // (drawn again; what was drawn standing in meanwhile)
++        }
+         // Changed: drawn again, unshadowed until then (old depths would put
+         // shadows in the wrong places). Its range alone, or moved: drawn again, what was drawn
+         // (to the old range; from near enough) standing in meanwhile.
+@@ -790,32 +800,33 @@ void LocalShadows::plan(std::span<const ShadowCandidate> candidates, const DVec3
+         if (!(e.position == l.position) || !(e.direction == direction)) {
+             e.position = l.position;
+             e.direction = direction;
+-            e.dirty = (1u << count) - 1u;
+-            const double tolerance = std::max(0.01, 0.01 * double(range));
+-            Vec3 forward;
+-            Vec3 right;
+-            face_axes(e.kind, direction, 0, forward, right);
+-            for (u32 f = 0; f < count; ++f) {
+-                const DVec3 d = e.face_position[f] - l.position;
+-                // (A spot's right axis too: it can jump as the axis turns.)
+-                if (d.x * d.x + d.y * d.y + d.z * d.z > tolerance * tolerance ||
+-                    (l.kind == LightKind::spot &&
+-                     (dot(e.face_direction[f], direction) < 0.9999f || dot(e.face_right, right) < 0.9999f))) {
+-                    e.drawn &= ~(1u << f);
+-                    e.was_drawn &= ~(1u << f);
+-                }
+-            }
++            e.dirty = every;
++            // Its old shadow stands in while it fits: looked up from where it was drawn, so a
++            // lantern swinging in the wind casts a steady one, a frame or two late. Not from so
++            // far that the light and its shadow would come from two places; a spot's one tile
++            // covers little more than its cone, so less far.
++            const double tolerance =
++                l.kind == LightKind::spot ? std::max(0.01, 0.01 * double(range)) : std::max(0.1, 0.05 * double(range));
++            const auto too_far = [&](const DVec3& from, const Vec3& axis) {
++                const DVec3 d = from - l.position;
++                return d.x * d.x + d.y * d.y + d.z * d.z > tolerance * tolerance ||
++                       (l.kind == LightKind::spot && dot(axis, direction) < 0.9999f);
++            };
++            if (too_far(e.drawn_position, e.drawn_direction)) e.drawn = 0;
++            if (too_far(e.was_position, e.was_direction)) e.was_drawn = 0;
+         }
+     }
+     // Faces to draw: those with nothing to shade with first, then those
+-    // whose old depths stand in, each drawn longest ago first (never drawn
++    // whose light has moved well away from where they were drawn (a torch
++    // carried past swinging lanterns), then others whose old depths stand
++    // in, each drawn longest ago first (never drawn
+     // before all, nearest lights first), so lights changing every frame
+     // share the budget and every face of theirs comes round. (While faces
+     // with nothing drawn fill the budget, stale ones wait.)
+     struct Want {
+         u32 order; // in `taken`
+         u32 face;
+-        u32 stale;  // 0: nothing drawn there, 1: old depths stand in
++        u32 stale;  // 0: nothing drawn there, 1: old depths stand in, the light well away from there, 2: stand in
+         u64 frame;  // when last drawn
+         u64 age;    // frames since, a large tile's counted twice
+     };
+@@ -830,10 +841,13 @@ void LocalShadows::plan(std::span<const ShadowCandidate> candidates, const DVec3
+         // (Stale faces of near lights, on large tiles, come round twice as often as far ones'
+         // when there are more than the budget: a walker's shadow under the lamp beside the
+         // camera moves more smoothly than one down the street needs to.)
++        const DVec3 off = e.drawn_position - e.position;
++        const double well = std::max(0.01, 0.01 * double(e.range));
++        const u32 old = e.drawn != 0 && off.x * off.x + off.y * off.y + off.z * off.z > well * well ? 1u : 2u;
+         const u64 weight = e.size == k_local_shadow_small ? 1u : 2u;
+         for (u32 face = 0; face < e.count; ++face) {
+             if ((e.dirty & (1u << face)) == 0u) continue;
+-            wants.push_back({i, face, (stands >> face) & 1u, e.face_frame[face], (m_frame - e.face_frame[face]) * weight});
++            wants.push_back({i, face, ((stands >> face) & 1u) != 0u ? old : 0u, e.face_frame[face], (m_frame - e.face_frame[face]) * weight});
+         }
+     }
+     std::stable_sort(wants.begin(), wants.end(), [](const Want& a, const Want& b) {
+@@ -842,7 +856,32 @@ void LocalShadows::plan(std::span<const ShadowCandidate> candidates, const DVec3
+         if (a.stale != 0u && a.age != b.age) return a.age > b.age;
+         return a.order < b.order;
+     });
+-    if (wants.size() > budget) wants.resize(budget);
++    // (A light moved since its faces were drawn has them all drawn at once, or waits: each is
++    // looked up from the one place they were drawn from, and meets its neighbours there. One
++    // a frame may take more than the budget: the first of all, or where it has waited long, so
++    // that lights with nothing drawn, which go first, never leave it waiting for good.)
++    std::vector<Want> picked;
++    std::vector<u8> done(taken.size(), 0);
++    bool over = budget == 0;
++    for (const Want& w : wants) {
++        if (picked.size() >= budget && over) break;
++        if (done[w.order] != 0) continue;
++        const Entry& e = m_entries.at(taken[w.order].id);
++        const bool moved = e.drawn != 0 && (!(e.drawn_position == e.position) || !(e.drawn_direction == e.direction));
++        if (!moved) {
++            if (picked.size() < budget) picked.push_back(w);
++            continue;
++        }
++        done[w.order] = 1;
++        if (picked.size() + e.count > budget) {
++            if (over || (!picked.empty() && m_frame - w.frame < k_longest_wait)) continue;
++            over = true;
++        }
++        for (u32 face = 0; face < e.count; ++face) {
++            picked.push_back({w.order, face, w.stale, w.frame, w.age});
++        }
++    }
++    wants.swap(picked);
+     // Drawn a light at a time (its faces share one culling), in face order.
+     std::sort(wants.begin(), wants.end(),
+               [](const Want& a, const Want& b) { return a.order != b.order ? a.order < b.order : a.face < b.face; });
+@@ -855,6 +894,7 @@ void LocalShadows::plan(std::span<const ShadowCandidate> candidates, const DVec3
+         face_axes(e.kind, e.direction, w.face, f.forward, f.right);
+         f.tan_half = tan_half(e.kind, e.outer, e.size);
+         f.near = e.near;
++        f.housing = e.housing;
+         f.range = e.range;
+         f.first_tile = e.first;
+         f.id = taken[w.order].id;
+@@ -864,9 +904,12 @@ void LocalShadows::plan(std::span<const ShadowCandidate> candidates, const DVec3
+         f.direction = e.direction;
+         f.outer = e.outer;
+         m_draws.push_back(f);
+-        e.face_position[w.face] = e.position;
+-        e.face_direction[w.face] = e.direction;
+-        if (w.face == 0) e.face_right = f.right;
++        if (!(e.drawn_position == e.position) || !(e.drawn_direction == e.direction)) {
++            e.drawn = 0; // (those drawn from where it was)
++            e.drawn_position = e.position;
++            e.drawn_direction = e.direction;
++        }
++        if (w.face == 0) e.drawn_right = f.right;
+         e.face_frame[w.face] = m_frame;
+         e.dirty &= ~(1u << w.face);
+         e.drawn |= 1u << w.face;
+@@ -892,10 +935,19 @@ void LocalShadows::plan(std::span<const ShadowCandidate> candidates, const DVec3
+         s.record.drawn = drawn;
+         s.record.tan_half = tan_half(e.kind, e.outer, size);
+         s.record.size = size;
+-        // (The right axis its face was drawn with.)
+-        s.record.right[0] = e.face_right.x;
+-        s.record.right[1] = e.face_right.y;
+-        s.record.right[2] = e.face_right.z;
++        // (As its faces were drawn.)
++        const Vec3& right = was ? e.was_right : e.drawn_right;
++        const Vec3& forward = was ? e.was_direction : e.drawn_direction;
++        const DVec3 offset = (was ? e.was_position : e.drawn_position) - e.position;
++        s.record.right[0] = right.x;
++        s.record.right[1] = right.y;
++        s.record.right[2] = right.z;
++        s.record.offset[0] = static_cast<float>(offset.x);
++        s.record.offset[1] = static_cast<float>(offset.y);
++        s.record.offset[2] = static_cast<float>(offset.z);
++        s.record.forward[0] = forward.x;
++        s.record.forward[1] = forward.y;
++        s.record.forward[2] = forward.z;
+         m_shadowed.push_back(s);
+     }
+ }
+diff --git a/engine/render/src/local_shadows.h b/engine/render/src/local_shadows.h
+index 1e5d56e..36ea1bb 100644
+--- a/engine/render/src/local_shadows.h
++++ b/engine/render/src/local_shadows.h
+@@ -63,6 +63,7 @@ public:
+         Vec3 right{};      // R
+         float tan_half = 1.0f;
+         float near = 0.1f;
++        float housing = 0.0f; // LocalLight::shadow_housing
+         float range = 1.0f; // the light's, for detail
+         u32 first_tile = 0; // its light's first quarter tile (the faces of one light share it)
+         // Whose and which: the light's id, this face (0..count-1) of its count, and the
+@@ -83,7 +84,7 @@ public:
+     explicit LocalShadows(u32 tiles) : m_tiles(tiles), m_owner(usize{tiles} * 4, k_free) {}
+ 
+     // Plans this frame: which lights keep or get tiles, which faces to draw
+-    // (at most `budget`). `changed`: the casters' changed boxes; `all`: all
++    // (at most `budget`, or five more: a moved light's are drawn together). `changed`: the casters' changed boxes; `all`: all
+     // casters changed.
+     // `hidden`: shadow ids of lights in the view left out as hidden behind walls
+     // (light_occlusion.h): their tiles are kept (not forgotten, and given up only after those
+@@ -179,6 +180,9 @@ private:
+         u32 was_first = 0;
+         u32 was_size = 0;
+         u32 was_drawn = 0;
++        DVec3 was_position{};
++        Vec3 was_direction{};
++        Vec3 was_right{};
+         u64 retry = 0;      // no room for its new size: not tried again before this frame
+         // What its tiles are for (this frame's light).
+         DVec3 position{};
+@@ -187,11 +191,13 @@ private:
+         float range = 0.0f;
+         float outer = 0.0f;
+         float near = 0.0f;
+-        // Where each face was drawn from (a light moved a little keeps its
+-        // faces until drawn again; moved further, they are dropped).
+-        DVec3 face_position[6]{};
+-        Vec3 face_direction[6]{};
+-        Vec3 face_right{};     // face 0's right axis as drawn (a spot's)
++        float housing = 0.0f;
++        // Where its drawn faces were all drawn from: they are looked up from there (the shadow
++        // fits what casts it, a frame or two behind the light) and drawn again together. A light
++        // moved far from it drops them.
++        DVec3 drawn_position{};
++        Vec3 drawn_direction{};
++        Vec3 drawn_right{};    // face 0's right axis (a spot's)
+         u64 face_frame[6]{};   // when each was last drawn
+     };
+     // `count` quarter tiles in a row: the lowest free (large tiles) or, `top`, the highest
+diff --git a/engine/render/src/renderer.cpp b/engine/render/src/renderer.cpp
+index a4ce3d1..3c12723 100644
+--- a/engine/render/src/renderer.cpp
++++ b/engine/render/src/renderer.cpp
+@@ -4433,12 +4433,17 @@ void Renderer::draw_local_shadows(rhi::CommandList& cmd, FrameData& data, const
+             if (fi + 1 < faces.size() && same_light(faces[fi + 1], f)) {
+                 LocalShadows::light_planes(f, frame.view.position, k.planes);
+             }
++            const Vec3 eye = to_camera_relative(f.position, frame.view.position);
++            k.ray_x[3] = eye.x; // (common.slang's eye_of: the light, for its housing)
++            k.ray_y[3] = eye.y;
++            k.ray_z[3] = eye.z;
+             const rhi::TransientMemory cull_k = cmd.upload(bytes_of_one(k));
+             if (cull_k.data == nullptr) {
+                 m_local_shadows->undo_draws(fi); // cleared, not drawn: drawn again later
+                 break;
+             }
+-            const gpu::CullPush push = cull_push(c, data, cull_k, false);
++            gpu::CullPush push = cull_push(c, data, cull_k, false);
++            push.foliage_reach = f.housing; // (foliage_from is ~0u: cull.slang's houses_eye)
+             cull_first_pass(cmd, c, data, push);
+             ++m_local_culls;
+             cmd.barrier(c.args, rhi::ResourceState::indirect_argument);
+@@ -5893,6 +5898,9 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
+             m_gi_allowed = std::min(most_bricks, 2u * m_gi_allowed);
+         }
+         m_gi_allowed = m_gi_budget->vary(m_gi_allowed); // (now and then, for the budget's fit)
++        if (m_gi_light_known && light_jumped(m_gi_light_before, frame.lighting)) m_light_plan->jumped(frame.view.position);
++        m_gi_light_before = frame.lighting;
++        m_gi_light_known = true;
+         m_light_plan->plan(*m_voxels, m_gi_allowed, m_voxel_body_lists->changes());
+         m_gi_lit_before[1] = m_gi_lit_before[0];
+         m_gi_lit_before[0] = m_light_plan->stats().lit;
+diff --git a/engine/render/src/voxel_light.cpp b/engine/render/src/voxel_light.cpp
+index ddcc83d..bd2d012 100644
+--- a/engine/render/src/voxel_light.cpp
++++ b/engine/render/src/voxel_light.cpp
+@@ -83,6 +83,24 @@ void VoxelLightBudget::measured(float ms, u32 lit) {
+     }
+ }
+ 
++bool light_jumped(const Lighting& before, const Lighting& now) {
++    const auto sum = [](const Vec3& c) { return std::max(c.x, 0.0f) + std::max(c.y, 0.0f) + std::max(c.z, 0.0f); };
++    const auto apart = [](const Vec3& a, const Vec3& b) { return std::abs(a.x - b.x) + std::abs(a.y - b.y) + std::abs(a.z - b.z); };
++    const Vec3 sun_was = before.sun_light * std::max(before.sun_direction.y, 0.0f);
++    const Vec3 sun_is = now.sun_light * std::max(now.sun_direction.y, 0.0f);
++    // Of all the light there was or is, whichever is more: a tenth of it come, gone or changed colour.
++    const float most = std::max(sum(sun_was) + sum(before.sky_light), sum(sun_is) + sum(now.sky_light));
++    if (!(most > 1e-7f)) return false;
++    if (apart(sun_was, sun_is) + apart(before.sky_light, now.sky_light) > 0.1f * most) return true;
++    // Or the sky's alone, by a seventh (at noon clouds closing over: the sun's light is given without
++    // them), while it is a twentieth of it.
++    const float sky = std::max(sum(before.sky_light), sum(now.sky_light));
++    if (sky > 0.05f * most && apart(before.sky_light, now.sky_light) > 0.15f * sky) return true;
++    // Or the sun another way (3 degrees), while it is a tenth of it.
++    return std::min(sum(before.sun_light), sum(now.sun_light)) > 0.1f * most &&
++           dot(normalize_or_zero(before.sun_direction), normalize_or_zero(now.sun_direction)) < 0.99863f;
++}
++
+ VoxelLight::VoxelLight(u32 capacity)
+     : m_capacity(capacity), m_queued(capacity, 0), m_stamp(capacity, 0), m_cleared(capacity, 0) {}
+ 
+@@ -95,7 +113,82 @@ void VoxelLight::queue(u32 index) {
+     }
+ }
+ 
++void VoxelLight::touched(const VoxelScene& scene) {
++    std::erase_if(m_touched, [this](const VoxelBodyChange& c) { return c.until < m_frame; });
++    m_rebuilt_lately = m_rebuilt_lately * 0.95f + static_cast<float>(scene.rebuilt().size());
++    if (m_rebuilt_lately > static_cast<float>(k_voxel_light_touched_most)) {
++        return;
++    }
++    const voxel::Clipmap& clipmap = scene.clipmap();
++    u32 level = 0;
++    voxel::BrickCoord brick;
++    for (const u32 i : scene.rebuilt()) {
++        if (!scene.pool_brick(i, level, brick)) {
++            continue;
++        }
++        const double size = clipmap.brick_size(level);
++        if (size / 8.0 > k_voxel_light_touched_voxel) {
++            continue;
++        }
++        const DVec3 at = clipmap.brick_min(level, brick);
++        constexpr double reach = k_voxel_light_touched_reach;
++        VoxelBodyChange here;
++        here.lo = {at.x - reach, at.y - reach, at.z - reach};
++        here.hi = {at.x + size + reach, at.y + size + reach, at.z + size + reach};
++        here.voxel = k_voxel_light_touched_voxel;
++        here.first = k_voxel_light_touched_voxel * 0.5;
++        here.until = m_frame + k_voxel_light_touched_frames;
++        // Into a box it overlaps, while that stays a place's size.
++        bool held = false;
++        for (VoxelBodyChange& into : m_touched) {
++            const DVec3 lo{std::min(into.lo.x, here.lo.x), std::min(into.lo.y, here.lo.y), std::min(into.lo.z, here.lo.z)};
++            const DVec3 hi{std::max(into.hi.x, here.hi.x), std::max(into.hi.y, here.hi.y), std::max(into.hi.z, here.hi.z)};
++            const bool apart = here.lo.x > into.hi.x || here.hi.x < into.lo.x || here.lo.y > into.hi.y ||
++                               here.hi.y < into.lo.y || here.lo.z > into.hi.z || here.hi.z < into.lo.z;
++            if (!apart && std::max({hi.x - lo.x, hi.y - lo.y, hi.z - lo.z}) <= k_voxel_light_touched_box) {
++                into.lo = lo;
++                into.hi = hi;
++                into.until = here.until;
++                held = true;
++                break;
++            }
++        }
++        if (!held) {
++            if (m_touched.size() >= k_voxel_light_touched_boxes) {
++                m_touched.erase(std::min_element(m_touched.begin(), m_touched.end(),
++                                                 [](const VoxelBodyChange& a, const VoxelBodyChange& b) { return a.until < b.until; }));
++            }
++            m_touched.push_back(here);
++        }
++    }
++}
++
++void VoxelLight::drop(std::deque<u32>& soon, u8 as) {
++    for (const u32 i : soon) {
++        if (m_queued[i] == as) m_queued[i] = 0;
++    }
++    soon.clear();
++}
++
++void VoxelLight::jumped(const DVec3& eye) {
++    // (Cut to elsewhere while the light had jumped here: not here first.)
++    if (eye.x < m_jump.lo.x || eye.x > m_jump.hi.x || eye.y < m_jump.lo.y || eye.y > m_jump.hi.y || eye.z < m_jump.lo.z ||
++        eye.z > m_jump.hi.z) {
++        drop(m_world, 3);
++    }
++    constexpr double reach = k_voxel_light_jump_reach;
++    m_jump.lo = {eye.x - reach, eye.y - reach, eye.z - reach};
++    m_jump.hi = {eye.x + reach, eye.y + reach, eye.z + reach};
++    m_jump.voxel = k_voxel_light_touched_voxel;
++    m_jump.first = k_voxel_light_touched_voxel * 0.5;
++    m_jump.until = m_frame + k_voxel_light_jump_frames;
++}
++
+ void VoxelLight::off() {
++    m_touched.clear();
++    m_jump = {};
++    m_jumping = false;
++    drop(m_world, 3);
+     m_catch_up = true;
+     m_clears.clear();
+     m_jobs.clear();
+@@ -110,7 +203,7 @@ void VoxelLight::lost() {
+     }
+ }
+ 
+-void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const VoxelBodyChange> changes) {
++void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const VoxelBodyChange> body_changes) {
+     m_clears.clear();
+     m_jobs.clear();
+     m_stats = {};
+@@ -118,6 +211,8 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
+     if (m_frame == 0) { // wrapped: no stamp may match by accident
+         std::fill(m_stamp.begin(), m_stamp.end(), 0u);
+         std::fill(m_cleared.begin(), m_cleared.end(), 0u);
++        m_touched.clear();
++        m_jump = {};
+         m_frame = 1;
+     }
+     const u32 capacity = std::min(m_capacity, scene.capacity());
+@@ -151,6 +246,14 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
+     for (const u32 i : scene.rebuilt()) {
+         queue(i);
+     }
++    touched(scene);
++    // Where bodies changed, then where the world or the light did (from `world` on).
++    const bool jump = m_frame <= m_jump.until;
++    m_changes.assign(body_changes.begin(), body_changes.end());
++    const usize world = m_changes.size();
++    m_changes.insert(m_changes.end(), m_touched.begin(), m_touched.end());
++    if (jump) m_changes.push_back(m_jump);
++    const std::span<const VoxelBodyChange> changes = m_changes;
+     const auto add = [&](u32 i) {
+         if (m_stamp[i] == m_frame || !scene.pool_brick(i, level, brick)) {
+             return; // lit already this frame, or freed since
+@@ -177,10 +280,12 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
+     // least one; with a budget of one, every other frame).
+     const u32 reserve = limit > 1 ? std::max(1u, limit / 4) : (m_frame & 1u);
+     urgent(limit - reserve);
+-    // Where bodies changed: a slice of the pool looked through for bricks in
++    // Where bodies or the world changed: a slice of the pool looked through for bricks in
+     // their boxes (with voxels the bodies count on) not lit for a few frames.
+     const auto rested = [&](u32 i) { return m_stamp[i] == 0 || m_frame - m_stamp[i] > k_voxel_light_rest; };
+-    const u32 share = limit / 4; // theirs of the budget (under four: none, they are the round's)
++    // Theirs of the budget, the bodies' and the world's each (under four: none, they are the
++    // round's); while the light jumped the world's and what the bodies leave are three quarters.
++    const u32 share = limit / 4;
+     if (!changes.empty() && share > 0) {
+         const voxel::Clipmap& clipmap = scene.clipmap();
+         double most = 0.0;
+@@ -188,43 +293,55 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
+         for (u32 looked = 0; looked < std::min(capacity, k_voxel_light_scan); ++looked) {
+             const u32 i = m_scan;
+             m_scan = m_scan + 1 < capacity ? m_scan + 1 : 0;
+-            if (m_queued[i] != 0 || !rested(i) || !scene.pool_brick(i, level, brick)) continue;
++            // (One waiting as the world's is a body's once she comes.)
++            if ((m_queued[i] != 0 && !(m_queued[i] == 3 && world > 0)) || !rested(i) || !scene.pool_brick(i, level, brick)) continue;
+             const double size = clipmap.brick_size(level);
+             if (size / 8.0 > most) continue;
+             const DVec3 lo = clipmap.brick_min(level, brick);
+             // In a box, and coarse for any box it is in (a person's bricks are, whatever giant's box they are in too).
+             bool in_box = false, coarse = false;
+-            for (const VoxelBodyChange& c : changes) {
++            bool body = false; // (one of a body's: its queue comes first)
++            for (usize k = 0; k < changes.size(); ++k) {
++                const VoxelBodyChange& c = changes[k];
++                if (k >= world && body) break;
+                 if (size / 8.0 <= c.voxel && lo.x <= c.hi.x && lo.y <= c.hi.y && lo.z <= c.hi.z && lo.x + size >= c.lo.x &&
+                     lo.y + size >= c.lo.y && lo.z + size >= c.lo.z) {
+                     in_box = true;
++                    if (k >= world) break;
++                    body = true;
+                     if (size / 8.0 >= c.first) {
+                         coarse = true;
+                         break;
+                     }
+                 }
+             }
+-            if (in_box) {
++            if (body) {
+                 m_queued[i] = 2;
+                 (coarse ? m_soon_first : m_soon).push_back(i);
++            } else if (in_box && m_queued[i] == 0) {
++                m_queued[i] = 3;
++                m_world.push_back(i);
+             }
+         }
+-    } else if (!m_soon.empty() || !m_soon_first.empty()) {
+-        for (std::deque<u32>* soon : {&m_soon_first, &m_soon}) {
+-            for (const u32 i : *soon) {
+-                if (m_queued[i] == 2) m_queued[i] = 0;
+-            }
+-            soon->clear(); // nothing changing any more: the round's
+-        }
+     }
+-    // Those next: up to a quarter of the budget, the round left half of its own at least.
++    // Nothing changing there any more: the round's.
++    if (world == 0 || share == 0) {
++        drop(m_soon_first, 2);
++        drop(m_soon, 2);
++    }
++    // (A jump over: its many are not left before a hole's.)
++    if (world == changes.size() || share == 0 || (!jump && m_jumping)) drop(m_world, 3);
++    m_jumping = jump;
++    // Those next: up to a quarter of the budget (three while the light outside jumped), the round left half of its own at least.
+     {
+-        const usize upto = std::min<usize>(m_jobs.size() + share, limit - std::min(limit, std::max(1u, reserve / 2)));
+-        const auto take = [&](std::deque<u32>& soon, usize most) {
++        const usize start = m_jobs.size();
++        const usize ceiling = limit - std::min(limit, std::max(1u, reserve / 2));
++        usize upto = std::min<usize>(start + share, ceiling);
++        const auto take = [&](std::deque<u32>& soon, usize most, u8 as = 2) {
+             for (usize taken = 0; m_jobs.size() < upto && taken < most && !soon.empty();) {
+                 const u32 i = soon.front();
+                 soon.pop_front();
+-                if (m_queued[i] != 2) continue; // new or rebuilt since: lit as that
++                if (m_queued[i] != as) continue; // new or rebuilt since: lit as that
+                 m_queued[i] = 0;
+                 if (!rested(i)) continue; // the round came by
+                 const usize before = m_jobs.size();
+@@ -241,6 +358,9 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
+         take(m_soon_first, room >= 2 ? std::max<usize>(room / 4, 1) : (m_frame & 1u));
+         take(m_soon, room);
+         take(m_soon_first, room);
++        // Where the world or the light changed: after them, so a walker's shade never waits for a room's.
++        upto = std::min<usize>(jump ? start + share * 3 : m_jobs.size() + share, ceiling);
++        take(m_world, limit, 3);
+     }
+     // The round: one look at each pool index at most per frame, stopping
+     // once every brick in the pool has been looked at.
+diff --git a/engine/render/src/voxel_light.h b/engine/render/src/voxel_light.h
+index 8f9e39d..22a158f 100644
+--- a/engine/render/src/voxel_light.h
++++ b/engine/render/src/voxel_light.h
+@@ -26,6 +26,16 @@
+ //   and the finer ones the rest (either takes what the other leaves): a
+ //   giant's box holds more fine bricks than the share lights, and the
+ //   coarse ones are few and all she is shaded with from afar.
++// - where the world itself changed (a hole blown in a wall, a door
++//   opened: bricks built again in place), those round it are lit again
++//   the same way after them, with a quarter of their own, for a second and a half: the daylight through the hole
++//   and what it lights on the far side, which the round came to last. Not
++//   where whole windows are built again (k_voxel_light_touched_most).
++// - where the light outside jumped (the clock set from dusk to noon, a
++//   cut to other weather: light_jumped), every brick is out of date at
++//   once: those round the eye are lit again the same way, for a second or
++//   two, with three quarters of the budget, so what is seen close by
++//   settles over a few of their own rounds, not of the whole pool's.
+ // Nothing is lit when global illumination is off; turned on again, the
+ // bricks put in the pool meanwhile are cleared and lit first (the voxel
+ // world numbers its placements), the rest keep their light until the round
+@@ -54,6 +64,14 @@ struct VoxelLightStats {
+ inline constexpr u32 k_voxel_light_scan = 4096; // pool indices looked at a frame for bricks where bodies changed
+ inline constexpr u32 k_voxel_light_rest = 8;    // frames a brick lit for them is left before it is lit for them again
+ 
++inline constexpr double k_voxel_light_touched_voxel = 1.0; // metres: a change is followed on bricks of voxels up to this
++inline constexpr double k_voxel_light_touched_reach = 8.0; // metres round a changed brick lit again soon (a room across)
++inline constexpr double k_voxel_light_touched_box = 64.0;  // metres a box of changes is across at most
++inline constexpr u32 k_voxel_light_touched_boxes = 8;      // boxes of changes kept at most (the oldest gives way)
++inline constexpr u32 k_voxel_light_touched_frames = 90;    // frames a box lasts after its last change
++inline constexpr u32 k_voxel_light_touched_most = 256;     // bricks built again over some 20 frames past which it is no change of a place, but the round's
++inline constexpr double k_voxel_light_jump_reach = 24.0; // metres round the eye lit first when the light outside jumped
++inline constexpr u32 k_voxel_light_jump_frames = 120;    // frames they are
+ inline constexpr u32 k_voxel_light_least = 32; // bricks a frame the GPU time cap never goes under (nor over the settings' most)
+ 
+ // How many bricks to light a frame so the "gi" pass stays near a GPU time
+@@ -99,6 +117,10 @@ private:
+     u32 m_frame = 0; // for vary()
+ };
+ 
++// Whether the light outside is another from one frame to the next (the sun's or moon's way or
++// strength, the sky's), more than any clock or weather running changes it. Both dark: no.
++bool light_jumped(const Lighting& before, const Lighting& now);
++
+ class VoxelLight {
+ public:
+     explicit VoxelLight(u32 capacity);
+@@ -110,6 +132,8 @@ public:
+     // bricks lit (at least one when any are in the pool). `changes`:
+     // where bodies changed (VoxelBodies::changes()).
+     void plan(const VoxelScene& scene, u32 budget, std::span<const VoxelBodyChange> changes = {});
++    // The light outside jumped (light_jumped), before this frame's plan: round `eye` first.
++    void jumped(const DVec3& eye);
+     // A frame without global illumination: what the voxel world places
+     // meanwhile is caught up with next time.
+     void off();
+@@ -124,6 +148,8 @@ public:
+ 
+ private:
+     void queue(u32 index);
++    void drop(std::deque<u32>& soon, u8 as); // a queue emptied, those in it (m_queued `as`) the round's
++    void touched(const VoxelScene& scene); // the boxes round this frame's bricks built again
+ 
+     u32 m_capacity = 0;
+     bool m_catch_up = true; // first frame, or after off() / lost(): look for what was placed meanwhile
+@@ -134,7 +160,13 @@ private:
+     std::deque<u32> m_urgent;  // pool indices to light before the round
+     std::deque<u32> m_soon_first; // pool indices to light after those, before the round (bodies changed there): the bricks coarse for a box they are in
+     std::deque<u32> m_soon;       // ...and the finer ones of a box
+-    std::vector<u8> m_queued;  // per pool index: 1 in m_urgent, 2 in m_soon or m_soon_first
++    std::deque<u32> m_world;      // ...then those round where the world or the light outside changed
++    std::vector<u8> m_queued;  // per pool index: 1 in m_urgent, 2 in m_soon or m_soon_first, 3 in m_world
++    std::vector<VoxelBodyChange> m_touched; // where the world changed (`until`: the plan() it lasts to)
++    VoxelBodyChange m_jump;                 // where the light jumped round the eye (`until` before this plan(): not now)
++    bool m_jumping = false;                 // the light had jumped as of the last plan
++    float m_rebuilt_lately = 0.0f;          // bricks built again over the last frames (about 20)
++    std::vector<VoxelBodyChange> m_changes; // ...with where bodies did, and m_jump
+     u32 m_scan = 0;            // the next pool index looked at for m_soon
+     std::vector<u32> m_stamp;  // per pool index: the plan() that last lit it
+     std::vector<u32> m_cleared; // per pool index: the plan() that last cleared it
+diff --git a/engine/render/tests/test_local_shadows.cpp b/engine/render/tests/test_local_shadows.cpp
+index 2f1566a..04a93d9 100644
+--- a/engine/render/tests/test_local_shadows.cpp
++++ b/engine/render/tests/test_local_shadows.cpp
+@@ -110,21 +110,68 @@ GIANT_TEST("local shadows: a moved or changed light is unshadowed until drawn ag
+     plan(s, lights, 24);
+     GIANT_CHECK(s.draws().size() == 6);
+     GIANT_CHECK(shadowed(s, 0) != nullptr && std::fabs(shadowed(s, 0)->record.near - 0.3f) < 1e-6f);
+-    // Moved a little (a lantern swinging): drawn again, the old faces
+-    // shading meanwhile; moved on further than that from where they were
+-    // drawn, the faces not drawn again since are dropped.
++    // Moved a little (a lantern swinging): its old faces shade meanwhile, looked up from where
++    // they were drawn; drawn again all at once, whatever the budget, so that no two of them are
++    // from different places.
+     plan(s, lights, 24);
+     GIANT_CHECK(s.draws().empty());
+-    lights[0].position.x += 0.03; // under 5 cm (1% of its 5 m range)
++    lights[0].position.x += 0.2; // under 25 cm (5% of its 5 m range)
++    plan(s, lights, 0);
++    GIANT_CHECK(s.draws().empty() && s.waiting() == 6);
++    GIANT_CHECK(shadowed(s, 0) != nullptr && shadowed(s, 0)->record.drawn == 0x3fu &&
++                std::fabs(shadowed(s, 0)->record.offset[0] + 0.2f) < 1e-5f && shadowed(s, 0)->record.offset[1] == 0.0f);
+     plan(s, lights, 2);
+-    GIANT_CHECK(s.draws().size() == 2 && s.waiting() == 4);
+-    GIANT_CHECK(shadowed(s, 0) != nullptr && shadowed(s, 0)->record.drawn == 0x3fu);
+-    lights[0].position.x += 0.03; // 6 cm from where four faces were drawn, 3 cm from the two just drawn
+-    plan(s, lights, 1);
+-    // (Faces with nothing to shade with go first: face 2.)
+-    GIANT_CHECK(s.draws().size() == 1 && shadowed(s, 0)->record.drawn == 0x7u);
++    GIANT_CHECK(s.draws().size() == 6 && s.waiting() == 0);
++    GIANT_CHECK(shadowed(s, 0)->record.drawn == 0x3fu && shadowed(s, 0)->record.offset[0] == 0.0f);
++    // Two moved with room for one and a half: one is drawn whole, the other waits whole.
++    {
++        LocalShadows two(16);
++        std::vector<LocalLight> pair{lamp(1, {0.0, 0.0, 0.0}), lamp(2, {8.0, 0.0, 0.0})};
++        plan(two, pair);
++        for (LocalLight& l : pair) l.position.y += 0.1;
++        plan(two, pair, 9);
++        GIANT_CHECK(two.draws().size() == 6 && two.waiting() == 6);
++        plan(two, pair, 9);
++        GIANT_CHECK(two.draws().size() == 6 && two.waiting() == 0);
++    }
++    // Lights with nothing drawn, which go first, do not leave it waiting for good.
++    {
++        LocalShadows busy(16);
++        std::vector<LocalLight> all{lamp(1, {0.0, 0.0, 0.0}), lamp(2, {8.0, 0.0, 0.0}, LightKind::spot)};
++        all[1].direction = {1.0f, 0.0f, 0.0f};
++        plan(busy, all);
++        u32 whole = 0;
++        for (u32 k = 1; k <= 90; ++k) {
++            all[0].position.y = k % 2 == 0 ? 0.0 : 0.02;
++            all[1].direction = normalize_or_zero(Vec3{std::cos(0.05f * float(k)), 0.0f, std::sin(0.05f * float(k))});
++            plan(busy, all, 6);
++            GIANT_CHECK(busy.draws().size() <= 11);
++            whole += busy.draws().size() >= 6 ? 1u : 0u;
++            GIANT_CHECK(shadowed(busy, 1) != nullptr); // the turning one every frame
++        }
++        std::printf("    a swinging lamp beside a turning spot drawn %u times in 90 frames\n", whole);
++        GIANT_CHECK(whole >= 2);
++    }
++    // One carried fast goes before others that move a little: drawn every frame.
++    {
++        LocalShadows town(64);
++        std::vector<LocalLight> all;
++        for (u32 k = 0; k < 8; ++k) all.push_back(lamp(k + 1, {4.0 + k, 0.0, 0.0}));
++        all.push_back(lamp(20, {0.0, 0.0, 30.0}));
++        plan(town, all, 54);
++        for (u32 k = 1; k <= 12; ++k) {
++            for (u32 l = 0; l < 8; ++l) all[l].position.y = k % 2 == 0 ? 0.0 : 0.02;
++            all[8].position.x += 0.1;
++            plan(town, all, 12);
++            GIANT_CHECK(shadowed(town, 8) != nullptr && shadowed(town, 8)->record.offset[0] == 0.0f);
++        }
++    }
++    // Moved on further than that from where they were drawn: dropped.
++    lights[0].position.x += 0.3;
++    plan(s, lights, 0);
++    GIANT_CHECK(shadowed(s, 0) == nullptr);
+     plan(s, lights, 24);
+-    GIANT_CHECK(s.draws().size() == 5 && shadowed(s, 0)->record.drawn == 0x3fu);
++    GIANT_CHECK(s.draws().size() == 6 && shadowed(s, 0)->record.drawn == 0x3fu);
+     // A spot turned: dropped at once.
+     std::vector<LocalLight> spot{lamp(5, {0.0, 3.0, 0.0}, LightKind::spot)};
+     spot[0].direction = {0.0f, -1.0f, 0.0f};
+@@ -432,7 +479,7 @@ GIANT_TEST("local shadows: faces that could not be drawn are drawn again, unshad
+     GIANT_CHECK(s.draws().size() == 6 && shadowed(s, 0)->record.drawn == 0x3fu);
+ }
+ 
+-GIANT_TEST("local shadows: a spot keeps the right axis it was drawn with, dropped when the axis jumps") {
++GIANT_TEST("local shadows: a spot keeps the right axis and axis it was drawn with, also when the right axis jumps") {
+     LocalShadows s(16);
+     std::vector<LocalLight> spot{lamp(1, {0.0, 3.0, 0.0}, LightKind::spot)};
+     // Its axis just under 0.9 along x: the right axis is made from x.
+@@ -447,10 +494,18 @@ GIANT_TEST("local shadows: a spot keeps the right axis it was drawn with, droppe
+         const LightShadowRight r{shadowed(s, 0)->record.right};
+         GIANT_CHECK(r.v.x == drawn.x && r.v.y == drawn.y && r.v.z == drawn.z);
+     }
+-    // Over 0.9: made from z now, a quarter turn from before: dropped at once.
++    // Over 0.9: made from z now, a quarter turn from before: still looked up as it was drawn.
+     spot[0].direction = normalize_or_zero(Vec3{0.9001f, -std::sqrt(1.0f - 0.9001f * 0.9001f), 0.0f});
+     plan(s, spot, 0);
+-    GIANT_CHECK(shadowed(s, 0) == nullptr);
++    GIANT_CHECK(shadowed(s, 0) != nullptr);
++    if (shadowed(s, 0) != nullptr) {
++        const LightShadowRight r{shadowed(s, 0)->record.right};
++        GIANT_CHECK(r.v.x == drawn.x && r.v.y == drawn.y && r.v.z == drawn.z);
++        GIANT_CHECK(std::fabs(shadowed(s, 0)->record.forward[0] - 0.8999f) < 1e-4f);
++    }
++    plan(s, spot);
++    const LightShadowRight now{shadowed(s, 0)->record.right};
++    GIANT_CHECK(std::fabs(now.v.x * drawn.x + now.v.y * drawn.y + now.v.z * drawn.z) < 0.1f);
+ }
+ 
+ GIANT_TEST("local shadows: a light far from the camera takes small tiles, a quarter the room; near again, large") {
+diff --git a/engine/render/tests/test_render.cpp b/engine/render/tests/test_render.cpp
+index 8d52c5b..827a665 100644
+--- a/engine/render/tests/test_render.cpp
++++ b/engine/render/tests/test_render.cpp
+@@ -5990,6 +5990,167 @@ GIANT_TEST("render: lamps hidden behind walls: none on a device that draws nothi
+     device->destroy(target);
+ }
+ 
++GIANT_TEST("render: d3d12 a lamp shines out of its own bulb and lantern, and a wall close by still stops it") {
++    rhi::DeviceDesc desc;
++    desc.backend = rhi::Backend::d3d12;
++    desc.software_adapter = true;
++    desc.debug_layer = true;
++    auto device = rhi::create_device(desc);
++    if (device == nullptr) return; // not on Windows
++    auto renderer = Renderer::create(*device);
++    GIANT_CHECK(renderer != nullptr);
++    if (renderer == nullptr) return;
++    constexpr u32 k_w = 128, k_h = 64;
++    rhi::TextureDesc target_desc;
++    target_desc.width = k_w;
++    target_desc.height = k_h;
++    target_desc.format = rhi::Format::rgba8_srgb;
++    target_desc.usage = rhi::TextureUsage::render_target;
++    const rhi::TextureHandle target = device->create_texture(target_desc);
++    // Looking straight down at a floor: a wall across its middle (x 700), a lamp 0.4 m to its left in
++    // what may house it. The picture's left is lit when the light comes out, its right when it leaks.
++    std::vector<Instance> instances(2);
++    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
++    instances[0].position = DVec3{700.0, 0.0, -20.0};
++    instances[0].scale = {40.0f, 1.0f, 40.0f};
++    instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
++    instances[1].position = DVec3{700.0, 2.0, -20.0};
++    instances[1].scale = {0.1f, 4.0f, 40.0f};
++    std::vector<Material> materials(1);
++    materials[0].base_color = {0.8f, 0.8f, 0.8f};
++    materials[0].roughness = 0.9f;
++    std::vector<LocalLight> lights(1);
++    lights[0].position = {699.6, 1.0, -20.0};
++    lights[0].intensity = 30.0f;
++    lights[0].range = 8.0f;
++    lights[0].shadow_id = 9;
++    FrameInput frame;
++    frame.settings.auto_exposure = false;
++    frame.settings.bloom = false;
++    frame.settings.gi = false;
++    frame.settings.physical_sky = false;
++    frame.settings.reflections = false;
++    frame.settings.screen_space_reflections = false;
++    frame.settings.antialiasing = false;
++    frame.view.position = {700.0, 9.0, -20.0};
++    frame.view.orientation = {-0.70710678f, 0.0f, 0.0f, 0.70710678f}; // (x, y, z, w: a quarter turn down)
++    frame.materials = materials;
++    frame.lights = lights;
++    frame.lighting.background = {0.0f, 0.0f, 0.0f};
++    frame.lighting.sun_direction = {0.0f, 1.0f, 0.0f};
++    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
++    frame.lighting.sky_light = {0.0f, 0.0f, 0.0f};
++    frame.lighting.ground_light = {0.0f, 0.0f, 0.0f};
++    struct Sides {
++        double left = 0.0, right = 0.0;
++    };
++    // The floor's mean green 2.6 to 6.5 m either side of the wall (the lantern, by the wall, not in it).
++    int frames = 6, edge = 0; // (edge: where the floor turns from lit to dark most, columns from the wall)
++    const auto sides = [&](const char* what) {
++        for (int i = 0; i < frames; ++i) {
++            frame.lights = lights;
++            frame.instances = instances;
++            rhi::CommandList* cmd = device->begin_frame(nullptr);
++            GIANT_CHECK(cmd != nullptr);
++            if (cmd != nullptr) {
++                renderer->render(*cmd, target, frame);
++                device->end_frame();
++            }
++        }
++        device->wait_idle();
++        const std::vector<u8> p = device->read_texture(target);
++        Sides s;
++        u32 n = 0;
++        for (u32 y = k_h / 4; y < k_h * 3 / 4; ++y) {
++            for (u32 d = 16; d < 40; ++d, ++n) {
++                s.left += p[(usize{y} * k_w + k_w / 2 - d) * 4 + 1];
++                s.right += p[(usize{y} * k_w + k_w / 2 + d) * 4 + 1];
++            }
++        }
++        s.left /= n;
++        s.right /= n;
++        int most = 0;
++        for (u32 d = 20; d < 50; ++d) {
++            const auto at = [&](u32 c) { return int(p[(usize{k_h / 2} * k_w + k_w / 2 - c) * 4 + 1]); };
++            if (at(d + 1) - at(d) > most) {
++                most = at(d + 1) - at(d);
++                edge = int(d);
++            }
++        }
++        std::printf("    %s: this side of the wall %.1f, past it %.1f\n", what, s.left, s.right);
++        return s;
++    };
++    const Sides bare = sides("a bare lamp");
++    GIANT_CHECK(bare.left > 20.0 && bare.right < 1.0);
++    // In a box: dark, unless the box is its housing. Turned and stretched, the same.
++    instances.push_back(instances[1]);
++    instances[2].position = lights[0].position;
++    instances[2].scale = {0.3f, 0.4f, 0.3f};
++    const Sides shut = sides("shut in a box");
++    GIANT_CHECK(shut.left < 1.0 && shut.right < 1.0);
++    lights[0].shadow_housing = 0.5f;
++    instances[2].position.y += 0.01; // (moved: its shadows are drawn again)
++    const Sides lantern = sides("in its lantern");
++    GIANT_CHECK(lantern.left > bare.left * 0.9 && lantern.right < 1.0);
++    instances[2].rotation = {0.0f, 0.38268343f, 0.0f, 0.92387953f};
++    instances[2].scale = {0.2f, -0.5f, 0.35f};
++    const Sides turned = sides("in a turned one");
++    GIANT_CHECK(turned.left > bare.left * 0.9 && turned.right < 1.0);
++    // Moved, its shadow still the one drawn before (another lamp comes and takes the turn): looked
++    // up from where it was drawn. A low wall between ends its shadow at the same place on the
++    // floor, and past the tall one it stays dark.
++    instances.push_back(instances[1]);
++    instances[3].position = {698.6, 0.4, -20.0};
++    instances[3].scale = {0.05f, 0.8f, 40.0f};
++    sides("behind a low wall");
++    const int still = edge;
++    lights.push_back(lights[0]);
++    lights[1].position = {699.6, 1.0, -8.0};
++    lights[1].shadow_id = 10;
++    lights[0].position.x -= 0.38;
++    instances[2].position = lights[0].position;
++    frame.settings.local_shadow_faces_per_frame = 1;
++    frames = 1;
++    const Sides swinging = sides("the same, moved, its old shadow standing in");
++    std::printf("    the low wall's shadow ends %d columns from the tall one, then %d\n", still, edge);
++    GIANT_CHECK(swinging.right < 1.0 && std::abs(edge - still) <= 1);
++    frame.settings.local_shadow_faces_per_frame = 24;
++    frames = 6;
++    const Sides after = sides("the same, drawn again");
++    std::printf("    drawn again: %d\n", edge);
++    GIANT_CHECK(after.right < 1.0 && edge < still - 4);
++    lights.pop_back();
++    instances.pop_back();
++    // A long panel, its lamp inside, along the wall and 5 cm from it: the wall still casts.
++    instances[2].rotation = {};
++    instances[2].position = lights[0].position = {699.85, 1.0, -20.0};
++    instances[2].scale = {0.1f, 0.05f, 3.0f};
++    lights[0].shadow_near = 0.05f;
++    lights[0].shadow_housing = 2.63f; // (its radius 2.598)
++    const Sides panel = sides("in a long panel by the wall");
++    GIANT_CHECK(panel.left > 20.0 && panel.right < 1.0);
++    // One mesh round them both, a room somewhat smaller than the panel is long: it casts.
++    instances.push_back(instances[2]);
++    instances[3].position = {699.6, 1.0, -20.0};
++    instances[3].scale = {0.9f, 1.9f, 0.9f};
++    const Sides room = sides("in a long panel in a closed room");
++    GIANT_CHECK(room.left < 1.0 && room.right < 1.0);
++    instances.pop_back();
++    // The same panel, the lamp on its underside: it is not in it, and the panel casts upwards only.
++    lights[0].position.y -= 0.025;
++    lights[0].shadow_near = 0.02f;
++    const Sides under = sides("on a panel's underside");
++    GIANT_CHECK(under.left > 20.0 && under.right < 1.0);
++    // No larger than told: a larger box it is in casts.
++    instances[2].position = lights[0].position = {699.6, 1.0, -20.0};
++    instances[2].scale = {0.6f, 0.6f, 0.6f};
++    lights[0].shadow_near = 0.1f;
++    lights[0].shadow_housing = 0.5f;
++    const Sides larger = sides("in a box past its housing");
++    GIANT_CHECK(larger.left < 1.0 && larger.right < 1.0);
++    device->destroy(target);
++}
++
+ GIANT_TEST("render: d3d12 a lamp behind a wall is left out, the picture the same; out from behind it, back at once") {
+     rhi::DeviceDesc desc;
+     desc.backend = rhi::Backend::d3d12;
+diff --git a/engine/render/tests/test_voxel_light.cpp b/engine/render/tests/test_voxel_light.cpp
+index 5996edf..9ac5691 100644
+--- a/engine/render/tests/test_voxel_light.cpp
++++ b/engine/render/tests/test_voxel_light.cpp
+@@ -316,6 +316,176 @@ GIANT_TEST("gi light: bricks where bodies changed are lit again ahead of the rou
+     GIANT_CHECK(light.stats().again == 0);
+ }
+ 
++GIANT_TEST("gi light: bricks round a change of the world are lit again ahead of the round, for a while") {
++    Bench b;
++    GIANT_CHECK(b.voxels->init());
++    Instance ground;
++    ground.mesh = 0;
++    ground.position = {0.0, -0.05, 0.0};
++    ground.scale = {1000.0f, 0.1f, 1000.0f};
++    Instance wall;
++    wall.mesh = 0;
++    wall.position = {0.3, 1.1, 0.2};
++    b.instances = {ground, wall};
++    b.settle();
++    VoxelLight light(b.voxels->capacity());
++    constexpr u32 k_budget = 8;
++    for (int frame = 0; frame < 1000 && (frame == 0 || light.stats().waiting > 0); ++frame) {
++        light.plan(*b.voxels, k_budget);
++        b.step();
++    }
++    GIANT_CHECK(light.stats().waiting == 0 && light.stats().again == 0);
++    // The wall is gone: the ground's bricks under it are built again in place, and those beside them,
++    // not built again themselves, are lit again soon.
++    b.instances.pop_back();
++    std::set<u32> rebuilt;
++    u32 again = 0, beside = 0, away = 0; // (away: metres from the wall, not built again themselves)
++    for (u32 frame = 0; frame < k_voxel_light_touched_frames; ++frame) {
++        b.step();
++        rebuilt.insert(b.voxels->rebuilt().begin(), b.voxels->rebuilt().end());
++        light.plan(*b.voxels, k_budget);
++        GIANT_CHECK(light.stats().again <= k_budget / 4 && light.stats().lit == k_budget);
++        again += light.stats().again;
++        // With nothing built again lately those ahead of the round come first in the jobs: within a
++        // room's reach of the wall, all of them.
++        if (frame < 40) continue;
++        for (u32 k = 0; k < light.stats().again; ++k, ++beside) {
++            const gpu::LightJob& job = light.jobs()[k];
++            const DVec3 lo = b.voxels->clipmap().brick_min(job.level, {job.brick[0], job.brick[1], job.brick[2]});
++            const double size = b.voxels->clipmap().brick_size(job.level);
++            constexpr double k_most = k_voxel_light_touched_reach + 6.0; // (and the bricks built again: 4 m, the wall in two)
++            if (!rebuilt.contains(job.index) && std::max(std::abs(lo.x + size / 2), std::abs(lo.z + size / 2)) > 4.0) ++away;
++            GIANT_CHECK(lo.x <= k_most && lo.x + size >= -k_most && lo.z <= k_most && lo.z + size >= -k_most);
++        }
++    }
++    GIANT_CHECK(!rebuilt.empty() && again >= k_voxel_light_touched_frames / 2 && beside > 0 && away > 0);
++    // Nothing changing any more: only the round, once the box has run out.
++    for (u32 frame = 0; frame < k_voxel_light_touched_frames + 60; ++frame) {
++        b.step();
++        light.plan(*b.voxels, k_budget);
++    }
++    GIANT_CHECK(light.stats().again == 0);
++}
++
++GIANT_TEST("gi light: when the light outside jumps, the bricks round the eye come first for a while") {
++    // What jumps: the clock set on, the weather cut to; not a clock or a cloud running, nor the dark.
++    Lighting noon;
++    Lighting dusk = noon;
++    dusk.sun_light = {0.3f, 0.1f, 0.05f};
++    dusk.sun_direction = {0.99f, 0.14f, 0.0f};
++    dusk.sky_light = {0.02f, 0.03f, 0.06f};
++    GIANT_CHECK(light_jumped(dusk, noon) && light_jumped(noon, dusk) && !light_jumped(noon, noon));
++    Lighting later = noon;
++    later.sun_direction = {0.0087f, 0.99996f, 0.0f}; // half a degree
++    later.sun_light = noon.sun_light * 0.98f;
++    later.flash = 5.0f; // (lightning is never in the voxel world)
++    GIANT_CHECK(!light_jumped(noon, later));
++    Lighting west = noon, east = noon;
++    west.sun_direction = {-0.7071f, 0.7071f, 0.0f};
++    east.sun_direction = {0.7071f, 0.7071f, 0.0f};
++    GIANT_CHECK(light_jumped(west, east)); // as bright, the other way
++    // Clear to overcast at noon: the sun's light given is the same, the sky's another.
++    Lighting overcast = noon;
++    overcast.sky_light = {0.27f, 0.3f, 0.34f};
++    GIANT_CHECK(light_jumped(noon, overcast));
++    Lighting dark;
++    dark.sun_light = dark.sky_light = {};
++    GIANT_CHECK(!light_jumped(dark, dark) && light_jumped(dark, noon));
++
++    Bench b;
++    GIANT_CHECK(b.voxels->init());
++    Instance ground;
++    ground.mesh = 0;
++    ground.position = {0.0, -0.05, 0.0};
++    ground.scale = {1000.0f, 0.1f, 1000.0f};
++    b.instances = {ground};
++    b.settle();
++    VoxelLight light(b.voxels->capacity());
++    constexpr u32 k_budget = 8;
++    for (int frame = 0; frame < 1000 && (frame == 0 || light.stats().waiting > 0); ++frame) {
++        light.plan(*b.voxels, k_budget);
++        b.step();
++    }
++    GIANT_CHECK(light.stats().waiting == 0 && light.stats().again == 0);
++    light.jumped({30.0, 1.0, 0.0}); // (the eye to one side, so its box leaves some out)
++    u32 most = 0, again = 0;
++    u32 round = 0;
++    for (u32 frame = 0; frame < k_voxel_light_jump_frames; ++frame) {
++        b.step();
++        light.plan(*b.voxels, k_budget);
++        GIANT_CHECK(light.stats().lit == k_budget);
++        most = std::max(most, light.stats().again);
++        again += light.stats().again;
++        round += light.stats().lit - light.stats().again;
++        // Those ahead of the round come first in the jobs (nothing new waits): near the eye, all of them.
++        for (u32 k = 0; k < light.stats().again; ++k) {
++            const gpu::LightJob& job = light.jobs()[k];
++            const DVec3 lo = b.voxels->clipmap().brick_min(job.level, {job.brick[0], job.brick[1], job.brick[2]});
++            const double size = b.voxels->clipmap().brick_size(job.level);
++            GIANT_CHECK(lo.x + size >= 30.0 - k_voxel_light_jump_reach && lo.x <= 30.0 + k_voxel_light_jump_reach);
++        }
++        GIANT_CHECK(light.stats().again <= k_budget / 4 * 3);
++    }
++    GIANT_CHECK(most == k_budget / 4 * 3 && again > 0 && round >= k_voxel_light_jump_frames * k_budget / 4);
++    for (u32 frame = 0; frame < 4; ++frame) {
++        b.step();
++        light.plan(*b.voxels, k_budget);
++    }
++    GIANT_CHECK(light.stats().again == 0); // the round's again
++}
++
++GIANT_TEST("gi light: a body's bricks do not wait behind those of a jump, during it or after") {
++    Bench b;
++    GIANT_CHECK(b.voxels->init());
++    Instance ground;
++    ground.mesh = 0;
++    ground.position = {0.0, -0.05, 0.0};
++    ground.scale = {1000.0f, 0.1f, 1000.0f};
++    b.instances = {ground};
++    b.settle();
++    VoxelLight light(b.voxels->capacity());
++    constexpr u32 k_budget = 16;
++    for (int frame = 0; frame < 1000 && (frame == 0 || light.stats().waiting > 0); ++frame) {
++        light.plan(*b.voxels, k_budget);
++        b.step();
++    }
++    VoxelBodyChange walker;
++    walker.lo = {-1.5, -1.0, -1.5};
++    walker.hi = {1.5, 2.0, 1.5};
++    walker.voxel = 0.5;
++    walker.first = 0.0625;
++    std::vector<VoxelBodyChange> bodies{walker};
++    const auto lit_in = [&](u32 frames) { // hers, in so many frames
++        u32 n = 0;
++        for (u32 frame = 0; frame < frames; ++frame) {
++            b.step();
++            light.plan(*b.voxels, k_budget, bodies);
++            GIANT_CHECK(light.stats().lit <= k_budget);
++            for (u32 k = 0; k < light.stats().again; ++k) {
++                const gpu::LightJob& job = light.jobs()[k];
++                const DVec3 lo = b.voxels->clipmap().brick_min(job.level, {job.brick[0], job.brick[1], job.brick[2]});
++                const double size = b.voxels->clipmap().brick_size(job.level);
++                n += lo.x <= walker.hi.x && lo.z <= walker.hi.z && lo.x + size >= walker.lo.x && lo.z + size >= walker.lo.z ? 1u : 0u;
++            }
++        }
++        return n;
++    };
++    lit_in(40);
++    const u32 alone = lit_in(40);
++    light.jumped({0.0, 1.0, 0.0});
++    const u32 during = lit_in(40);
++    lit_in(k_voxel_light_jump_frames - 40);
++    const u32 after = lit_in(40);
++    GIANT_CHECK(alone > 0 && during * 10 >= alone * 9 && after * 10 >= alone * 9);
++    // She comes only once all round is waiting for the jump: hers no later for it.
++    bodies.clear();
++    lit_in(20);
++    light.jumped({0.0, 1.0, 0.0});
++    lit_in(3); // (the pool looked through: all of the box's bricks wait)
++    bodies.push_back(walker);
++    GIANT_CHECK(lit_in(10) * 4 * 10 >= alone * 7);
++}
++
+ GIANT_TEST("gi light: a box's coarse bricks have a part of the share, its finer ones the rest") {
+     Bench b;
+     GIANT_CHECK(b.voxels->init());
+diff --git a/engine/world/include/giant/world/scene.h b/engine/world/include/giant/world/scene.h
+index 51d7d04..bd33ea8 100644
+--- a/engine/world/include/giant/world/scene.h
++++ b/engine/world/include/giant/world/scene.h
+@@ -156,8 +156,9 @@ struct SwingSettings {
+ // light): a point light at its origin plus `offset` (in its own space,
+ // scaled and turned with it; for cloth, whose scale is unused, in metres), or a spot shining down its own -Y. Its light
+ // at 1 m is colour x intensity, in the sun's units (the default sun is 3),
+-// fading to nothing at `range`. With `shadows` it casts them (the nearest few
+-// lamps in view); without, it lights through walls. A rect is a glowing
++// fading to nothing at `range`. With `shadows` (on unless told not to) it casts
++// them (the nearest in view); without, it lights its
++// room's box, unshadowed. A rect is a glowing
+ // panel (a window, a TV, a softbox) `width` along its own X by `height`
+ // along its own Z (scaled with it), shining down its own -Y like a spot:
+ // lit by its whole face, its highlights its shape.
+@@ -178,7 +179,7 @@ struct Lamp {
+     float source_radius = 0.05f;  // metres, 0 to 10: the bulb's size (point and spot)
+     float width = 1.0f;           // rect: metres, 0.01 to 100, along its own X (before its scale)
+     float height = 1.0f;          // rect: metres, 0.01 to 100, along its own Z (before its scale)
+-    bool shadows = false;         // casts shadows (the nearest few in view)
++    bool shadows = true;          // casts shadows (the nearest 128 in view, points about 100); off: unshadowed in its room
+     float shadow_near = 0.1f;     // metres, 0.01 to 10: nothing nearer the light casts (its own shade)
+     bool operator==(const Lamp&) const = default;
+ };
+diff --git a/tools/indoor_outdoor_probe.py b/tools/indoor_outdoor_probe.py
+index 82f6cf1..79095cb 100644
+--- a/tools/indoor_outdoor_probe.py
++++ b/tools/indoor_outdoor_probe.py
+@@ -19,6 +19,9 @@ run alone: python indoor_outdoor_probe.py exe L W):
+      roof: any of the lamp's light there is a leak); then the house's open doorway, the light on the floor and
+      the ground every half metre from the room to 8 m out, at night, dusk and noon: does the lamp's light run
+      out over the threshold and mix with the evening's without a step, a line or a change of colour
++  S  settling: the clock set on (dusk to noon, morning to evening), the weather cut (clear to overcast) and a wall
++     knocked out, at a held exposure, seen from outside and from the room: how far the picture is from where it
++     ends up, picture after picture, and how long until it is within 10%, 5% and 2% of it
+ Pictures to screenshots/io_*.png; every row to indoor_outdoor_out/rows.jsonl; a summary at the end.
+ 
+     python indoor_outdoor_probe.py giant_editor.exe [sections] [--background]"""
+@@ -499,6 +502,68 @@ def main() -> int:
+                         shot(f"F_{hours:04.1f}_{vname}", settle=3.0)
+             safe("F", f)
+ 
++        # ---------------------------------------------------------------------------------------- S ---
++        if "S" in sections:
++            def linear(name, width=400):
++                r = tool("capture_screenshot", {"max_width": width, "file_name": "io_" + name})
++                with open(r["saved_to"], "rb") as f:
++                    w, h_, px = decode_png(f.read())
++                got = []  # (means of 8 x 8 pixels: a dark patch counts, a leaf moving little)
++                for y in range(int(CROP[1] * h_), int(CROP[3] * h_) - 7, 8):
++                    for x in range(int(CROP[0] * w), int(CROP[2] * w) - 7, 8):
++                        got.append(sum(LIN[px[((y + j) * w + x + i) * 4 + 1]] for j in (1, 4, 6) for i in (1, 4, 6)) / 9)
++                return got
++
++            def settle(name, view, exposure, before, change, seconds=8.0):
++                before()
++                cam(*view)
++                tool("set_lighting", {"exposure": exposure})
++                time.sleep(10.0)
++                shots = []
++                t0 = time.time()
++                change()
++                while time.time() - t0 < seconds:
++                    t = time.time() - t0
++                    shots.append((t, linear("S_now")))
++                time.sleep(12.0)
++                last = linear("S_end_" + name)
++                end = statistics.mean(last) or 1e-6
++                off = [(t, statistics.mean(abs(a - b) for a, b in zip(px, last)) / end) for t, px in shots]
++                # (Off by its worst tenth too: patches along the bricks' edges.)
++                worst = [sorted(abs(a - b) for a, b in zip(px, last))[-len(last) // 10] / end for _, px in shots]
++                until = {}
++                for share in (0.1, 0.05, 0.02):
++                    late = [t for t, d in off if d > share]
++                    until[share] = round(max(late), 2) if late else 0.0
++                row({"settle": name, "off": [[round(t, 3), round(d, 4)] for t, d in off], "worst": [round(w, 4) for w in worst],
++                     "until": until, "light": end})
++                at_ = {t: round(min(zip(off, worst), key=lambda o: abs(o[0][0] - t))[0][1], 3) for t in (0.25, 0.5, 1.0, 2.0, 4.0)}
++                worst_ = {t: round(min(zip(off, worst), key=lambda o: abs(o[0][0] - t))[1], 3) for t in (0.25, 0.5, 1.0, 2.0, 4.0)}
++                note(f"S {name}: within 10% after {until[0.1]} s, 5% {until[0.05]} s, 2% {until[0.02]} s; off by {at_}, "
++                     f"its worst tenth {worst_} ({len(shots)} pictures)")
++
++            def s():
++                outside = (at(9.0, -3.0), at(2.0, 0.0, 1.4))
++                room = views["room"]
++                tool("set_render_settings", {"auto_exposure": False})
++                wall = parts[[p["name"] for p in parts].index("wall north")]
++                try:
++                    for vname, view, light in (("outside", outside, 1.0), ("room", room, 8.0)):
++                        settle(f"dusk_to_noon_{vname}", view, light, lambda: time_at(20.3), lambda: time_at(12.0))
++                        settle(f"morning_to_evening_{vname}", view, light, lambda: time_at(7.0), lambda: time_at(18.0))
++                        settle(f"clear_to_overcast_{vname}", view, light,
++                               lambda: (time_at(12.0), tool("set_weather", {"preset": "clear"})),
++                               lambda: tool("set_weather", {"preset": "overcast"}))
++                        tool("set_weather", {"preset": "clear"})
++                    settle("wall_out_room", (at(2.0, -2.5), at(-0.9, 3.5, 1.2)), 3.0, lambda: time_at(12.0),
++                           lambda: tool("delete_entities", {"ids": [ids["wall north"]]}))
++                    ids["wall north"] = tool("create_entity", wall)["id"]
++                finally:
++                    tool("set_lighting", {"exposure": 1.0})
++                    tool("set_render_settings", {"auto_exposure": True})
++                    time_at(12.0)
++            safe("S", s)
++
+         # ---------------------------------------------------------------------------------------- O ---
+         if "O" in sections:
+             level = {"exposure": 1.0}
+diff --git a/tools/night_gate.py b/tools/night_gate.py
+index 3a616cf..e55dd6e 100644
+--- a/tools/night_gate.py
++++ b/tools/night_gate.py
+@@ -74,7 +74,8 @@ def window(name, z, sign):
+     return {"name": name, "shape": "cube", "position": [1.2 * sign, 1.6, z], "scale": [0.8, 0.8, 0.04],
+             "base_color": [0.1, 0.1, 0.1], "emissive": [1.6, 1.1, 0.6],
+             "lamp": {"on": True, "intensity": 1.0, "range": 6.0, "color": [1.0, 0.75, 0.45],
+-                     "offset": [0, 0, 5.0 * sign], "source_radius": 0.1}}
++                     "offset": [0, 0, 5.0 * sign], "source_radius": 0.1,
++                     "shadows": False}}  # (the gate's casting lamps: the street lights, every fourth lantern)
+ 
+ 
+ def light_the_valley(tool, town_h):
