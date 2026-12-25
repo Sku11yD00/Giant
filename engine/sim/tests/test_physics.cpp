@@ -2,11 +2,16 @@
 // fixed steps whatever the frame time.
 #include "giant/sim/physics.h"
 
+#include "giant/core/text_files.h"
+
 #include "giant_test.h"
 
 #include <cmath>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
+#include <random>
+#include <string>
 #include <vector>
 
 using namespace giant;
@@ -376,4 +381,65 @@ GIANT_TEST("physics stress: ground, a lift or the sea found lower down than all 
     GIANT_CHECK(most < 700); // (as many as fall at a time)
     for (int i = 0; i < 600; ++i) physics.step(1.0 / 60.0);
     GIANT_CHECK(physics.stats().active == 0 && physics.stats().fallen == poured.size());
+}
+
+GIANT_TEST("physics stress: bricks, planks, balls and odd things flung about a thin-walled room at up to 150 m/s stay in it") {
+    JobSystem jobs(2);
+    constexpr double k_room = 10.0;
+    const char* names[] = {"bricks", "planks", "crates", "balls", "two plates"};
+    u32 out = 0, flung = 0;
+    const std::string seed_text = environment_path("GIANT_ROOM_SEED").string();
+    const u32 first = seed_text.empty() ? 11u : static_cast<u32>(std::strtoul(seed_text.c_str(), nullptr, 10));
+    for (int kind = 0; kind < 5; ++kind) {
+        for (const float speed : {10.0f, 40.0f, 150.0f}) {
+            std::mt19937 rng(static_cast<u32>(kind) + first);
+            const auto unit = [&] { return static_cast<float>(rng() % 20001) * 0.0001f - 1.0f; };
+            PhysicsWorld physics(jobs);
+            // Walls, floor and ceiling 20 cm thick.
+            for (int axis = 0; axis < 3; ++axis) {
+                for (const double side : {-1.0, 1.0}) {
+                    BodyDesc wall;
+                    const float wide = static_cast<float>(k_room) + 0.4f;
+                    wall.parts.push_back({BoxShape{{axis == 0 ? 0.1f : wide, axis == 1 ? 0.1f : wide, axis == 2 ? 0.1f : wide}}, {}, {}});
+                    const double at = side * (k_room + 0.1);
+                    wall.position = {axis == 0 ? at : 0.0, axis == 1 ? at : 0.0, axis == 2 ? at : 0.0};
+                    GIANT_CHECK(physics.add(wall) != k_no_body);
+                }
+            }
+            std::vector<BodyDesc> descs;
+            for (int i = 0; i < 343; ++i) {
+                BodyDesc d;
+                d.motion = Motion::dynamic;
+                if (kind == 0) d.parts.push_back({BoxShape{{0.1f, 0.05f, 0.05f}}, {}, {}});
+                if (kind == 1) d.parts.push_back({BoxShape{{1.0f, 0.02f, 0.1f}}, {}, {}});
+                if (kind == 2) d.parts.push_back({BoxShape{{0.5f, 0.5f, 0.5f}}, {}, {}});
+                if (kind == 3) d.parts.push_back({SphereShape{0.06f}, {}, {}});
+                if (kind == 4) {
+                    d.parts.push_back({BoxShape{{0.1f, 0.05f, 0.05f}}, {}, {}});
+                    d.parts.push_back({BoxShape{{0.02f, 0.3f, 0.3f}}, {0.3f, 0.0f, 0.0f}, {}});
+                }
+                d.position = {2.4 * (i % 7 - 3), 2.4 * (i / 7 % 7 - 3), 2.4 * (i / 49 - 3)};
+                d.rotation = quat_from_axis_angle(normalize_or_zero(Vec3{unit(), unit(), unit() + 0.01f}), 3.0f * unit());
+                d.linear_velocity = normalize_or_zero(Vec3{unit(), unit(), unit() + 0.01f}) * speed;
+                d.angular_velocity = Vec3{unit(), unit(), unit()} * 10.0f;
+                descs.push_back(std::move(d));
+            }
+            const std::vector<BodyId> ids = physics.add_many(descs);
+            for (int i = 0; i < 300; ++i) physics.step(1.0 / 60.0);
+            u32 gone = 0;
+            for (const BodyId id : ids) {
+                // (The two plates' middle is off their origin, by their volumes.)
+                const BodyState b = *physics.state(id);
+                const Vec3 middle = rotate(b.rotation, Vec3{kind == 4 ? 0.2634f : 0.0f, 0.0f, 0.0f});
+                const DVec3 p = b.position + DVec3{middle.x, middle.y, middle.z};
+                gone += std::fabs(p.x) > k_room + 0.1 || std::fabs(p.y) > k_room + 0.1 || std::fabs(p.z) > k_room + 0.1 ? 1u : 0u;
+            }
+            if (gone > 0) std::printf("    %s at %.0f m/s: %u of %zu out\n", names[kind], static_cast<double>(speed), gone, ids.size());
+            out += gone;
+            flung += static_cast<u32>(ids.size());
+        }
+    }
+    std::printf("    %u of %u flung about a room went through its walls\n", out, flung);
+    // (KNOWN: 2 planks of 123,000 things in 24 rooms, at 150 m/s; a build may differ. Half got out before.)
+    GIANT_CHECK(out <= 2);
 }

@@ -589,6 +589,55 @@ struct PhysicsWorld::Impl {
             keep_before(id, step, b->GetPosition(), b->GetRotation());
         }
     }
+    // Where the middles of the awake dynamic bodies were before a step. The sweep of the fast ones
+    // (LinearCast, see create) looks for what they are not touching yet, and a body has a most it may spin
+    // at: one that struck a wall with a corner is against it, still fast, or turned into it, and may be on
+    // the far side of it a step later.
+    struct Middle {
+        JPH::BodyID id;
+        JPH::RVec3 at;
+    };
+    std::vector<Middle> middles; // (scratch)
+    JPH::BodyIDVector middles_of;
+    void keep_middles() {
+        middles.clear();
+        middles_of.clear();
+        system.GetActiveBodies(JPH::EBodyType::RigidBody, middles_of);
+        const JPH::BodyLockInterfaceNoLock& look = system.GetBodyLockInterfaceNoLock();
+        for (const JPH::BodyID id : middles_of) {
+            const JPH::Body* b = look.TryGetBody(id);
+            if (b != nullptr && b->IsDynamic()) middles.push_back({id, b->GetCenterOfMassPosition()});
+        }
+    }
+    // After the step: one whose middle went through something fixed is put back where it was, no longer
+    // moving into it. (One moved less than it is thin is not through anything. One that went on just as it
+    // was going is looked at too: spinning bricks were seen to leave through a wall so, unslowed.)
+    void stop_gone_through() {
+        const JPH::BodyLockInterfaceNoLock& look = system.GetBodyLockInterfaceNoLock();
+        const JPH::SpecifiedBroadPhaseLayerFilter broad{JPH::BroadPhaseLayer(layers::fixed)};
+        const JPH::SpecifiedObjectLayerFilter object{layers::fixed};
+        for (const Middle& w : middles) {
+            const JPH::Body* b = look.TryGetBody(w.id);
+            if (b == nullptr) continue;
+            const JPH::Vec3 moved(b->GetCenterOfMassPosition() - w.at);
+            const float moved_sq = moved.LengthSq();
+            if (moved_sq < 1e-4f) continue;
+            const float thin = 0.75f * b->GetShape()->GetInnerRadius();
+            if (moved_sq < thin * thin) continue;
+            JPH::RayCastResult hit;
+            // (Begun inside something it is on its way out.)
+            if (!system.GetNarrowPhaseQueryNoLock().CastRay(JPH::RRayCast(w.at, moved), hit, broad, object) || !(hit.mFraction > 0.0f)) continue;
+            const JPH::Body* wall = look.TryGetBody(hit.mBodyID);
+            if (wall == nullptr) continue;
+            JPH::Vec3 out = wall->GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, w.at + hit.mFraction * moved);
+            if (out.Dot(moved) > 0.0f) out = -out;
+            const JPH::Vec3 v = b->GetLinearVelocity();
+            const JPH::RVec3 back = b->GetPosition() - moved;
+            const JPH::Vec3 kept = v - std::min(v.Dot(out), 0.0f) * out;
+            system.GetBodyInterfaceNoLock().SetPosition(w.id, back, JPH::EActivation::DontActivate);
+            system.GetBodyInterfaceNoLock().SetLinearVelocity(w.id, kept);
+        }
+    }
     // After that step: those it woke (still as it began, so not kept) taken back along their
     // speed, where they would have been a step ago.
     void keep_woken(u64 step, const JPH::BodyIDVector& active) {
@@ -1240,6 +1289,9 @@ struct PhysicsWorld::Impl {
         s.mUseManifoldReduction = !d.report_parts; // merged manifolds keep one part's id
         if (group != nullptr) s.mCollisionGroup = *group;
         if (d.motion == Motion::dynamic) {
+            // One that moves further in a step than three quarters of its thinnest half is swept there: a brick
+            // at 10 m/s would go through a floor 20 cm thick (one slower costs nothing more).
+            s.mMotionQuality = JPH::EMotionQuality::LinearCast;
             if (d.mass > 0.0f) {
                 s.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
                 s.mMassPropertiesOverride.mMass = d.mass;
@@ -2656,9 +2708,11 @@ u32 PhysicsWorld::step(double seconds) {
                 c.jump_wait = std::max(0.0f, c.jump_wait - static_cast<float>(k_step_seconds));
             }
         }
+        m_impl->keep_middles();
         const JPH::EPhysicsUpdateError error =
             m_impl->system.Update(static_cast<float>(k_step_seconds), 1, &m_impl->temp, &m_impl->jobs);
         m_impl->jobs.drain();
+        m_impl->stop_gone_through();
         for (auto& [id, c] : m_impl->characters) {
             if (!c.carrier.IsInvalid()) {
                 m_impl->carry(c);
