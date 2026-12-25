@@ -804,6 +804,35 @@ void RoadMeshes::pieces(world::CellCoord cell, std::vector<Piece>& out) const {
     }
 }
 
+bool RoadMeshes::covers(double x, double z) const {
+    if (m_tiles.empty()) return false;
+    // (A piece belongs to the tile its middle is over: one beside this tile may reach over its edge.)
+    const world::CellCoord here = world::cell_of({x, 0.0, z});
+    for (i32 dz = -1; dz <= 1; ++dz) {
+        for (i32 dx = -1; dx <= 1; ++dx) {
+            const auto t = m_tiles.find(world::CellCoord{here.x + dx, here.z + dz});
+            if (t == m_tiles.end()) continue;
+            const Tile& tile = t->second;
+            if (x < tile.x0 || x > tile.x1 || z < tile.z0 || z > tile.z1) continue;
+            for (const Run& run : tile.runs) {
+                if (run.road >= m_roads.size()) continue;
+                const std::vector<world::RecipePathSample>& line = m_roads[run.road].spline;
+                for (usize i = run.first; i <= run.last && i + 1 < line.size(); ++i) {
+                    const world::RecipePathSample& a = line[i];
+                    const world::RecipePathSample& b = line[i + 1];
+                    const double ux = b.x - a.x, uz = b.z - a.z;
+                    const double length2 = ux * ux + uz * uz;
+                    const double k = length2 > 0.0 ? std::clamp(((x - a.x) * ux + (z - a.z) * uz) / length2, 0.0, 1.0) : 0.0;
+                    const double half = 0.5 * (double{a.width} + (double{b.width} - double{a.width}) * k);
+                    const double ox = a.x + ux * k - x, oz = a.z + uz * k - z;
+                    if (ox * ox + oz * oz <= half * half) return true;
+                }
+            }
+        }
+    }
+    return false;
+}
+
 std::vector<world::CellCoord> RoadMeshes::take_changed() {
     std::vector<world::CellCoord> out = std::move(m_changed);
     m_changed.clear();

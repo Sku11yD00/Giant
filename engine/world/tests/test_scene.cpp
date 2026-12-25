@@ -1626,6 +1626,7 @@ GIANT_TEST("world: grime's blotches are automatic by surface, kept in range, and
     wall.material.grime.noise_size = 8.0f;
     wall.material.grime.ground = 0.7f;
     wall.material.grime.ground_height = 1.5f;
+    wall.material.grime.seam = 0.2f;
     scene.add(wall);
     scene.add(named("Rock"));
     const std::string text = save_scene(scene);

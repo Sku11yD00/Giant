@@ -34,6 +34,8 @@ VIEWS = {
     "grass": ((0.0, GROUND + 1.6, 40.0), (0.0, GROUND + 0.3, 60.0)),
     "pavement": ((-120.0, GROUND + 1.8, -20.0), (0.0, GROUND + 0.5, -20.0)),
     "face_on": ((0.0, GROUND + 1.5, 3.0), (0.0, GROUND + 1.5, 0.0)),
+    "seam": ((-20.0, GROUND + 0.7, 2.2), (-22.0, GROUND + 0.2, 0.0)),
+    "seam_rocks": ((-31.0, GROUND + 1.0, 8.5), (-31.0, GROUND + 0.1, 3.0)),
     "all_high": ((0.0, GROUND + 40.0, 60.0), (0.0, GROUND, 0.0)),
 }
 
@@ -154,6 +156,19 @@ def main():
 
             def mid(v):
                 return sorted(v)[len(v) // 2]
+            # What each part of it costs: the walls with one part at 0, in turns with all of it.
+            walls = [e["id"] for e in tool("list_entities")["entities"] if e["name"].startswith("wall")]
+            parts = {"all": {}, "no ground dirt": {"ground": 0}, "no blotches": {"noise": 0}, "no ground creep": {"seam": 0},
+                     "none": {"ground": 0, "noise": 0, "seam": 0, "copy_tone": 0}}
+            cost = {name: [] for name in parts}
+            for _ in range(rounds):
+                for name, given in parts.items():
+                    grime = {k: given.get(k) for k in ("ground", "noise", "seam", "copy_tone")}
+                    for wall in walls:
+                        tool("set_entity", {"id": wall, "grime": grime})
+                    editor.hover(30)
+                    cost[name].append(gpu(editor)[0])
+            print("grime_probe: GPU total by part, ms: " + ", ".join(f"{k} {mid(v):.3f}" for k, v in cost.items()))
             print(f"grime_probe: GPU total on {mid(totals[True]):.3f} ms, off {mid(totals[False]):.3f} ms "
                   f"(difference {mid(totals[True]) - mid(totals[False]):+.3f}); shading on "
                   f"{mid(shading[True]):.3f}, off {mid(shading[False]):.3f} "
