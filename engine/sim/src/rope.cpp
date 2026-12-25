@@ -1721,6 +1721,7 @@ void Ropes::gather(Line& line, const world::Transform& place) {
     line.m_placed = false;
     line.m_moved = false;
     if (!line.m_solids_far || placed) line.m_let_out = k_let_out;
+    const bool moved_on = line.m_solids_far;
     line.m_solids_far = false;
     line.m_gathered_at = line.m_hold[0];
     // (What it had near it before, in its space as it was: a solid that moved with it is known by that.)
@@ -1754,7 +1755,8 @@ void Ropes::gather(Line& line, const world::Transform& place) {
             m_solids_local.push_back(local_of(solid, place));
         }
     };
-    if (!placed && line.tied()) (void)unthread(line, place);
+    // (Only once its end has moved on: let through and kept out by turns, a line at rest never slept.)
+    if (!placed && moved_on) (void)unthread(line, place);
     collect();
     const Vec3 up = rotate(back, Vec3{0.0f, 1.0f, 0.0f});
     u32 lay = 0;
