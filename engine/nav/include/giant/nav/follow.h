@@ -76,6 +76,11 @@ struct Neighbour {
     bool in_line = false;
 };
 
+// One at `at`, going at `v`, back from a drop closer than its own width to one side (a ledge it was pushed
+// up to): never nearer, and a step in, no faster than `speed`. A drop on both sides (a narrow bridge) leaves
+// `v` as it is. `on_lip`: whether one is within half its width: no place to stop.
+Vec3 back_from_drop(const DVec3& at, const Vec3& v, float radius, float speed, const Ground& ground, bool& on_lip);
+
 struct Steering {
     Vec3 velocity{}; // over the ground (y 0)
     bool arrived = false;

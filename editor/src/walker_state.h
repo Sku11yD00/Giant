@@ -103,6 +103,8 @@ public:
         DVec3 level_at{};
         u64 level_look = 0;
         bool level = false;
+        DVec3 rested_at{};    // at rest: where it last looked for a drop beside it
+        bool on_lip = false; // ... and found one: it steps back from it
         u32 sought = 0;   // times its way was looked for again at a crowded end it could not get to
         u32 jams = 0;     // times it was stuck among others walking (its way looked for again, not counted)
         u32 searches = 0; // the way looked for (1 + times stuck)
@@ -295,6 +297,8 @@ private:
     };
     std::vector<Over> m_over;
     // Scratch: those come to rest where they were sent, and the room each takes up (nav::room_of).
+    struct Underfoot; // what one stands on (a nav::Ground)
+    Underfoot underfoot(Walker& w) const;
     struct There {
         DVec3 target{};
         double at_height = 0.0; // its feet's

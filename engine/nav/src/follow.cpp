@@ -76,6 +76,11 @@ bool drops_away(const NavMap& map, const DVec3& from, const DVec3& to) {
     return false;
 }
 
+namespace {
+constexpr double k_on_corner = 0.15;  // metres from a corner within which it has been reached, whatever is beyond
+constexpr double k_corner_look = 2.0; // metres of the way on from it looked at for a drop
+} // namespace
+
 bool MapGround::falls_away(const DVec3& from, const DVec3& to, double round) const {
     const double past = static_cast<double>(map.settings().agent_radius) + 0.5 * k_nav_spacing;
     const double dx = to.x - from.x, dz = to.z - from.z, way = std::hypot(dx, dz);
@@ -87,6 +92,25 @@ bool MapGround::falls_away(const DVec3& from, const DVec3& to, double round) con
         if (drops_away(map, to, {to.x + (r < 2 ? by : 0.0), to.y, to.z + (r < 2 ? 0.0 : by)})) return true;
     }
     return false;
+}
+
+Vec3 back_from_drop(const DVec3& at, const Vec3& v, float radius, float speed, const Ground& ground, bool& on_lip) {
+    static constexpr float k_x[4] = {1.0f, -1.0f, 0.0f, 0.0f}, k_z[4] = {0.0f, 0.0f, 1.0f, -1.0f};
+    const double look = static_cast<double>(radius) + 0.15, half = 0.5 * static_cast<double>(radius);
+    Vec3 out_to{};
+    for (int k = 0; k < 4; ++k) {
+        const DVec3 way{static_cast<double>(k_x[k]), 0.0, static_cast<double>(k_z[k])};
+        if (!ground.falls_away(at, at + way * look, 0.0)) continue;
+        out_to = out_to + Vec3{k_x[k], 0.0f, k_z[k]};
+        on_lip = on_lip || ground.falls_away(at, at + way * half, 0.0);
+    }
+    const float l = length(out_to);
+    if (!(l > 0.1f)) return v;
+    const Vec3 n = out_to * (1.0f / l);
+    const float in = std::min(0.3f * speed, 0.5f), across = dot(v, n);
+    const Vec3 kept = across > -in ? v - n * (across + in) : v;
+    const float fast = length(kept);
+    return fast > speed && fast > 0.0f ? kept * (speed / fast) : kept;
 }
 
 Steering PathFollower::steer(const DVec3& at, std::span<const Neighbour> near, const FollowSettings& settings, const Ground* ground) {
@@ -113,11 +137,16 @@ Steering PathFollower::steer(const DVec3& at, std::span<const Neighbour> near, c
         const DVec3& c = m_path[m_corner];
         const DVec3& prev = m_corner > 0 ? m_path[m_corner - 1] : c;
         const double past = (at.x - c.x) * (c.x - prev.x) + (at.z - c.z) * (c.z - prev.z);
-        if (flat_distance(at, c) <= corner || past > 0.0) {
-            ++m_corner;
-        } else {
-            break;
+        const double off = flat_distance(at, c);
+        if (off > static_cast<double>(corner) && !(past > 0.0)) break;
+        // (Shoved past it to one side, or round it too soon, the way on may lead over a drop, as at the mouth
+        // of a bridge: up to the corner itself, then.)
+        if (ground != nullptr && off > k_on_corner) {
+            const DVec3& next = m_path[m_corner + 1];
+            const double way = flat_distance(at, next), look = std::min(way, k_corner_look);
+            if (way > 1e-6 && ground->falls_away(at, at + DVec3{next.x - at.x, 0.0, next.z - at.z} * (look / way), 0.0)) break;
         }
+        ++m_corner;
     }
     const DVec3& corner_target = m_path[m_corner];
     const double left_along = remaining(at);
@@ -127,28 +156,7 @@ Steering PathFollower::steer(const DVec3& at, std::span<const Neighbour> near, c
         out.arrived = true;
         return out;
     }
-    // As it would go, `v`, but back from a drop closer than its own width to one side (a ledge it was pushed up
-    // to): never nearer, and a step in. (A drop on both sides, a narrow bridge: along it as it would.)
-    const auto kept_on = [&](Vec3 v) {
-        if (ground == nullptr) return v;
-        static constexpr float k_x[4] = {1.0f, -1.0f, 0.0f, 0.0f}, k_z[4] = {0.0f, 0.0f, 1.0f, -1.0f};
-        const double look = static_cast<double>(radius) + 0.15;
-        Vec3 out_to{};
-        for (int k = 0; k < 4; ++k) {
-            const DVec3 to = at + DVec3{static_cast<double>(k_x[k]) * look, 0.0, static_cast<double>(k_z[k]) * look};
-            if (!ground->falls_away(at, to, 0.0)) continue;
-            out_to = out_to + Vec3{k_x[k], 0.0f, k_z[k]};
-            const double half = 0.5 * static_cast<double>(radius);
-            out.on_lip = out.on_lip || ground->falls_away(at, at + DVec3{static_cast<double>(k_x[k]) * half, 0.0, static_cast<double>(k_z[k]) * half}, 0.0);
-        }
-        const float l = length(out_to);
-        if (!(l > 0.1f)) return v;
-        const Vec3 n = out_to * (1.0f / l);
-        const float in = std::min(0.3f * speed, 0.5f), across = dot(v, n);
-        if (across > -in) v = v - n * (across + in);
-        const float fast = length(v);
-        return fast > speed && fast > 0.0f ? v * (speed / fast) : v;
-    };
+    const auto kept_on = [&](const Vec3& v) { return ground != nullptr ? back_from_drop(at, v, radius, speed, *ground, out.on_lip) : v; };
     // Others of its crowd (sent to the same spot, come to rest) stand on its end or in its way to it: it
     // goes to a free place beside one of them instead (six round each, a hand's width clear) and
     // stops there, so a crowd gathers round its spot row on row. The place nearest the end of those
@@ -355,14 +363,33 @@ Steering PathFollower::steer(const DVec3& at, std::span<const Neighbour> near, c
         v = dir * least + side * (across > most ? most / across : 1.0f);
     }
     // Nor is it pushed off the ground there is to walk on (a ledge, a bank).
-    if (ground != nullptr && count > 0) {
-        const double look = static_cast<double>(radius) + 0.25;
+    // (By itself too: pushed aside earlier, its straight way may cross a gap now.)
+    if (ground != nullptr && tl > 1e-6) {
+        const double look = std::min(static_cast<double>(radius) + 0.25, tl);
         const auto off_ground = [&](const Vec3& way) {
             const double l = static_cast<double>(length(way));
             return l > 1e-6 && ground->falls_away(at, at + DVec3{static_cast<double>(way.x), 0.0, static_cast<double>(way.z)} * (look / l), 0.0);
         };
-        if (off_ground(v)) v = off_ground(dir) ? Vec3{} : dir * std::min(want, speed);
-        v = kept_on(v);
+        const bool off = off_ground(v);
+        if (off) {
+            v = dir * std::min(want, speed);
+            if (off_ground(v)) {
+                // Its way cuts a corner of the drop (a map's ground reaches a little past the real edge): along
+                // the edge, the side its way leads to, until it is past.
+                Vec3 out_to{};
+                for (const Vec3 axis : {Vec3{1.0f, 0.0f, 0.0f}, Vec3{-1.0f, 0.0f, 0.0f}, Vec3{0.0f, 0.0f, 1.0f}, Vec3{0.0f, 0.0f, -1.0f}}) {
+                    const double by = static_cast<double>(radius) + 0.3;
+                    if (ground->falls_away(at, at + DVec3{static_cast<double>(axis.x) * by, 0.0, static_cast<double>(axis.z) * by}, 0.0)) out_to = out_to + axis;
+                }
+                const float ol = length(out_to);
+                const Vec3 n = ol > 0.1f ? out_to * (1.0f / ol) : dir;
+                const Vec3 along = dir - n * dot(dir, n);
+                const float al = length(along);
+                v = al > 1e-3f ? along * (0.6f * std::min(want, speed) / al) : Vec3{};
+                if (off_ground(v)) v = {};
+            }
+        }
+        if (off || count > 0) v = kept_on(v); // (alone it goes as near an edge as its way does)
     }
     out.velocity = {v.x, 0.0f, v.z};
     return out;

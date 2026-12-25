@@ -9302,7 +9302,10 @@ is near or walked beyond (along the way to it), so a hairpin is walked
 round. Its end taken by others, it gathers round them (below). Given what it
 walks on (`nav::Ground`) it is not pushed off a ledge or a bank: it keeps its
 own width from a drop to one side, steps in from one nearer, and stops on
-none's lip. Pure: the caller moves it.
+none's lip. Its way cutting a corner over a drop (the map's ground reaches a
+little past a real edge), it goes along the edge until past it, and a corner
+is not left behind while the way on from it leads over one. Pure: the caller
+moves it.
 
 The editor's `WalkerState` (editor/src/walker_state.h) makes an entity
 sent walking (`walk_to`, body `none`, while simulating) a physics
@@ -9340,18 +9343,21 @@ spot, those at another as near as twice their crowd's reach count as its
 crowd: two crowds side by side are walked round as one. Those a body's height
 or more above or below are on another floor and count for nothing. One held up against others on their way too (a jam at a
 door) is not given up for a minute, and keeps less room to the others each
-time, until it is 3 m on. One striding has the same four tries with others
+time, until it is 3 m on. One at rest shoved up to a drop steps
+back in. One striding has the same four tries with others
 by it; alone it is stuck at once (its way would be the same again). A walk pushed about by others walking keeps 0.3 of its pace along
 its way, or a line of them along a wall would shove one another into it
 for good. The ground is what physics has under its next stride (`Underfoot`:
-short rays, so any floor will do), looked for only near a drop: once each
+short rays, so any floor will do, one that moves or floats too), looked for only near a drop: once each
 0.75 m the nav map is asked whether there is ground without one 1.75 m each
 way. Cost, release: 500 walkers 1.2 to 2.5 ms a step (the most while half of
 them stand in one crowd and half circle it), 300 0.8 to 1.8 ms; one circling
 looks for a place every fourth step. Walker poses go to the drawing in a map of their
 own (`scene_frame`'s `walkers`). Known limits: a
 walker is drawn in the cell the scene puts it in (one walking far may be
-culled with that cell); no animation is chosen for its pace yet; a stuck
+culled with that cell); in a crush on a ledge one may be squeezed over it;
+one given its way over a deck with a floor under it loses that way when held
+up (the map has the lower floor); no animation is chosen for its pace yet; a stuck
 walker's new search waits for frames (not step_physics).
 
 ## People (living-world plan LW1a)
