@@ -18,7 +18,7 @@ float positive(float v) { return std::fabs(v) < 1e-6f ? 1e-6f : std::fabs(v); }
 
 } // namespace
 
-gpu::Decal to_gpu(const Decal& d, const DVec3& camera) {
+gpu::Decal to_gpu(const Decal& d, const DVec3& camera, const DecalTexture& texture, float pixels) {
     gpu::Decal out{};
     const Vec3 t = to_camera_relative(d.position, camera);
     const Vec3 axes[3] = {rotate(d.rotation, {1, 0, 0}), rotate(d.rotation, {0, 1, 0}),
@@ -29,16 +29,25 @@ gpu::Decal to_gpu(const Decal& d, const DVec3& camera) {
         const Vec3 r = axes[i] * (1.0f / size[i]);
         set4(out.rows + i * 4, r, -dot(r, t));
     }
-    set4(out.color_opacity, d.base_color, std::clamp(d.opacity, 0.0f, 1.0f));
+    set4(out.color_opacity, d.base_color, std::clamp(d.opacity, 0.0f, 1.0f) * decal_fade(d.reach, length(t)));
     set4(out.emissive_roughness, d.emissive, std::clamp(d.roughness, 0.0f, 1.0f));
     out.metallic = std::clamp(d.metallic, 0.0f, 1.0f);
     out.softness = std::clamp(d.softness, 0.0f, 1.0f);
     // (A shape past the last known: cracks, as before wet was added.)
     const u32 shape = static_cast<u32>(d.shape);
     out.shape = shape <= static_cast<u32>(DecalShape::web) ? shape : static_cast<u32>(DecalShape::cracks);
+    // An image's maps (and with no height map, no hole).
+    for (u32& m : out.maps) m = rhi::k_no_descriptor;
+    out.height_surface = std::clamp(d.height_surface, 0.01f, 1.0f);
+    if (d.shape == DecalShape::image && texture) {
+        const TextureId ids[4] = {d.color_map, d.normal_map, d.roughness_map, d.height_map};
+        for (u32 i = 0; i < 4; ++i) {
+            if (ids[i] != k_no_texture) out.maps[i] = texture(ids[i], i == 0, pixels);
+        }
+    }
     // A hole's depth, in whole centimetres (only the shapes that show one).
-    const bool holed = d.shape == DecalShape::disc || d.shape == DecalShape::rectangle || d.shape == DecalShape::splat ||
-                       d.shape == DecalShape::dent;
+    const bool holed = d.shape == DecalShape::disc || d.shape == DecalShape::rectangle || d.shape == DecalShape::splat || d.shape == DecalShape::dent ||
+                       (d.shape == DecalShape::image && out.maps[3] != rhi::k_no_descriptor);
     if (holed && d.depth > 0.0f) {
         const float cm = std::min(d.depth, k_max_decal_depth) * 100.0f;
         out.shape |= static_cast<u32>(std::lround(cm)) << 16;
@@ -49,7 +58,7 @@ gpu::Decal to_gpu(const Decal& d, const DVec3& camera) {
 
 void bin_decals(std::span<const Decal> decals, const DVec3& camera, const Mat4& view_proj,
                 const geometry::Frustum& frustum, u32 width, u32 height, DecalBins& out,
-                std::span<const Decal> over) {
+                const DecalTexture& texture, std::span<const Decal> over) {
     out.decals.clear();
     out.entries.clear();
     out.overflow = false;
@@ -70,7 +79,7 @@ void bin_decals(std::span<const Decal> decals, const DVec3& camera, const Mat4& 
         const Vec3 half = {std::fabs(d.size.x) * 0.5f, std::fabs(d.size.y) * 0.5f, std::fabs(d.size.z) * 0.5f};
         const float radius = length(half);
         if (!std::isfinite(radius) || !std::isfinite(t.x + t.y + t.z) ||
-            !geometry::sphere_in_frustum(frustum, t, radius)) {
+            (d.reach > 0.0f && dot(t, t) >= d.reach * d.reach) || !geometry::sphere_in_frustum(frustum, t, radius)) {
             return;
         }
         const Vec3 axes[3] = {rotate(d.rotation, {half.x, 0, 0}), rotate(d.rotation, {0, half.y, 0}),
@@ -113,7 +122,9 @@ void bin_decals(std::span<const Decal> decals, const DVec3& camera, const Mat4& 
         }
         entries += covered;
         rects.push_back(r);
-        out.decals.push_back(to_gpu(d, camera));
+        // (How wide it is on screen: all of it when it reaches behind the camera.)
+        const float pixels = behind ? static_cast<float>(std::max(width, height)) : std::max(x1 - x0, y1 - y0);
+        out.decals.push_back(to_gpu(d, camera, texture, pixels));
     };
     for (const Decal& d : decals) bin(d);
     for (const Decal& d : over) bin(d);

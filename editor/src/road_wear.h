@@ -52,6 +52,14 @@ public:
     const std::vector<render::Decal>* on(world::CellCoord cell) const;
     // Cells whose wear changed since the last call.
     std::vector<world::CellCoord> take_changed();
+    // Each surfaced step's colour image's average colour, in the recipe's order (white: none, or
+    // not read yet): a textured road's own colour only multiplies its image, so its wear's shades
+    // come from both. Kept until set again.
+    // `known`: beside each, whether its image has been read (none given: all).
+    void set_tints(std::span<const Vec3> tints, std::span<const u8> known = {}) {
+        m_tints.assign(tints.begin(), tints.end());
+        m_tints_known.assign(known.begin(), known.end());
+    }
     RoadWearStats stats() const;
     // This run's dents the wear was cleared by (the newest k_kept_dents; none when not simulating).
     std::span<const PhysicsState::DentMark> dents() const { return m_dents; }
@@ -59,6 +67,12 @@ public:
     void set_budgets(bool loading) { m_loading = loading; }
 
     static constexpr double k_reach = 320.0;   // metres from the camera (a 1 m pothole is a few pixels there at 4K)
+    // Each decal is drawn to a tile short of that, fading out over the last quarter (render::Decal::reach),
+    // so a tile made or dropped at the reach's rim never shows: no decal pops in or out.
+    static constexpr float k_decal_reach = static_cast<float>(k_reach - world::k_cell_size);
+    // A picture decal's picture (its color_map holds this id until the scene's frame makes it
+    // textures; null: not one of the table's).
+    const world::WearPicture* picture(u32 id) const { return id < m_pictures.size() ? &m_pictures[id] : nullptr; }
     static constexpr double k_budget_ms = 0.25; // a frame's making
     static constexpr usize k_cells_a_frame = 4;  // cells whose wear changed, drawn anew a frame
     // Per metre of path, at wear 1: a road's cracks, patches and potholes; a trail's ruts (a
@@ -69,7 +83,12 @@ public:
     // The wear a surfaced path step has on [from, to) metres along it, as bake_path freezes it:
     // what is drawn there with no dent pressed (its slots' decals, not its baked stretches'), each
     // to be stood on the ground when drawn. None for a plain path, a disabled one or no wear.
-    static std::vector<world::BakedDecal> bake(const world::RecipeStep& step, double from, double to);
+    static std::vector<world::BakedDecal> bake(const world::RecipeStep& step, double from, double to,
+                                               const Vec3& tint = {1.0f, 1.0f, 1.0f});
+    // The tint (set_tints) of step `step` of `recipe` (white: not a surfaced one, or none set).
+    Vec3 tint_of(const world::GroundRecipe& recipe, usize step) const;
+    // Whether that tint is the image's (false: not read yet, so a bake now would keep white shades).
+    bool tint_known(const world::GroundRecipe& recipe, usize step) const;
     // A baked decal as drawn (its box not yet fitted to the ground), and back.
     static render::Decal decal_of(const world::BakedDecal& d);
     static world::BakedDecal baked_of(const render::Decal& d);
@@ -81,10 +100,16 @@ public:
         Vec3 color{};
         float roughness = 0.75f;
         u64 seed = 0; // from where the path starts (and ends): the same path, the same wear
+        // Its wear pictures, and each one's place in the wear's table (RoadWear::picture; none
+        // for a bake's own style: a picture decal's seed is its index here either way).
+        std::vector<world::WearPicture> pictures;
+        std::vector<u32> picture_ids;
         std::vector<std::pair<double, double>> baked; // its baked stretches: no slots there
+        u64 pictures_key = 0; // (its pictures', worked out when they change)
         u64 key = 0;  // all of the above
     };
-    static void style_of(const world::RecipeStep& s, Style& st, u64 bake_key);
+    // (`tint`: the average colour of the road's colour image, which its colour multiplies.)
+    static void style_of(const world::RecipeStep& s, Style& st, u64 bake_key, const Vec3& tint = {1.0f, 1.0f, 1.0f});
 
 private:
     struct Tile {
@@ -119,6 +144,9 @@ private:
 
     std::vector<world::SurfacedPath> m_paths;
     std::vector<Style> m_styles; // in m_paths' order
+    std::vector<Vec3> m_tints;   // (set_tints)
+    std::vector<u8> m_tints_known;
+    std::vector<world::WearPicture> m_pictures; // every path's, each kind once
     world::PathTiles m_path_tiles;
     std::unordered_map<world::CellCoord, Tile, world::CellCoordHash> m_tiles;
     // The paths' baked stretches (in m_paths' order, as last seen), and their decals by the cell

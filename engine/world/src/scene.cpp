@@ -447,13 +447,14 @@ const char* to_string(DecalShape shape) {
     case DecalShape::ring: return "ring";
     case DecalShape::splat: return "splat";
     case DecalShape::cracks: return "cracks";
+    case DecalShape::image: return "image";
     }
     return "disc";
 }
 
 std::optional<DecalShape> decal_shape_from_string(std::string_view name) {
     for (const DecalShape s : {DecalShape::disc, DecalShape::rectangle, DecalShape::ring, DecalShape::splat,
-                               DecalShape::cracks}) {
+                               DecalShape::cracks, DecalShape::image}) {
         if (name == to_string(s)) {
             return s;
         }
@@ -1129,10 +1130,14 @@ void write_look(Json& out, Shape shape, const std::string& mesh, const std::stri
     // Kept when the shape changes (as mesh and kit are), so written whenever set.
     const DecalSettings none;
     if (shape == Shape::decal || d.shape != none.shape || d.opacity != none.opacity ||
-        d.softness != none.softness || d.seed != none.seed || d.depth != none.depth) {
+        d.softness != none.softness || d.seed != none.seed || d.depth != none.depth || d.height_map != none.height_map ||
+        d.height_surface != none.height_surface || d.reach != none.reach) {
         out["decal"] = {{"shape", to_string(d.shape)}, {"opacity", d.opacity}, {"softness", d.softness},
                         {"seed", d.seed}};
         if (d.depth != none.depth) out["decal"]["depth"] = d.depth;
+        if (!d.height_map.empty()) out["decal"]["height_map"] = d.height_map;
+        if (d.height_surface != none.height_surface) out["decal"]["height_surface"] = d.height_surface;
+        if (d.reach != none.reach) out["decal"]["reach"] = d.reach;
     }
 }
 
@@ -1709,6 +1714,25 @@ Json recipe_json(const GroundRecipe& recipe, bool with_baked = true) {
                 if (s.edge != none.edge) step["edge"] = s.edge;
                 if (s.dip != none.dip) step["dip"] = s.dip;
                 if (s.wear != none.wear) step["wear"] = s.wear;
+                if (!s.wear_pictures.empty()) {
+                    Json pictures = Json::array();
+                    const WearPicture plain;
+                    for (const WearPicture& w : s.wear_pictures) {
+                        Json p = {{"size", w.size}, {"every", w.every}};
+                        if (w.aspect != plain.aspect) p["aspect"] = w.aspect;
+                        if (w.spread != plain.spread) p["spread"] = w.spread;
+                        if (w.turn != plain.turn) p["turn"] = w.turn;
+                        if (w.depth != plain.depth) p["depth"] = w.depth;
+                        if (!w.height_map.empty()) p["height_map"] = w.height_map;
+                        if (w.height_surface != plain.height_surface) p["height_surface"] = w.height_surface;
+                        if (!(w.color == plain.color)) p["color"] = vec3_json(w.color);
+                        if (w.roughness != plain.roughness) p["roughness"] = w.roughness;
+                        if (w.opacity != plain.opacity) p["opacity"] = w.opacity;
+                        write_maps(p, w.maps);
+                        pictures.push_back(std::move(p));
+                    }
+                    step["wear_pictures"] = std::move(pictures);
+                }
                 // (A road's look, when not the default.)
                 if (!(s.road_color == none.road_color) || s.road_roughness != none.road_roughness ||
                     !(s.road_maps == none.road_maps) || s.road_tiling != none.road_tiling ||
@@ -1717,6 +1741,49 @@ Json recipe_json(const GroundRecipe& recipe, bool with_baked = true) {
                     if (s.road_soft_edge != none.road_soft_edge) road["soft_edge"] = s.road_soft_edge;
                     write_maps(road, s.road_maps);
                     step["road"] = std::move(road);
+                }
+            }
+            if (s.kind == RecipeStepKind::path && !s.props.empty()) {
+                // (Each rule's numbers that are not the default's.)
+                const RoadPropRule plain;
+                Json props = Json::array();
+                for (const RoadPropRule& p : s.props) {
+                    Json rule = {{"kit", p.kit}};
+                    if (p.placing != plain.placing) rule["placing"] = to_string(p.placing);
+                    if (p.side != plain.side) rule["side"] = to_string(p.side);
+                    const auto put = [&](const char* key, float value, float usual) {
+                        if (value != usual) rule[key] = value;
+                    };
+                    put("spacing", p.spacing, plain.spacing);
+                    put("offset", p.offset, plain.offset);
+                    put("turn", p.turn, plain.turn);
+                    put("start", p.start, plain.start);
+                    put("jitter", p.jitter, plain.jitter);
+                    if (p.seed != plain.seed) rule["seed"] = p.seed;
+                    put("speed", p.speed, plain.speed);
+                    put("lead", p.lead, plain.lead);
+                    put("drop", p.drop, plain.drop);
+                    put("drop_reach", p.drop_reach, plain.drop_reach);
+                    if (p.wires) rule["wires"] = true;
+                    put("wire_height", p.wire_height, plain.wire_height);
+                    put("wire_sag", p.wire_sag, plain.wire_sag);
+                    if (p.wire_count != plain.wire_count) rule["wire_count"] = p.wire_count;
+                    put("wire_spread", p.wire_spread, plain.wire_spread);
+                    props.push_back(std::move(rule));
+                }
+                step["props"] = std::move(props);
+                if (!s.prop_changes.empty()) {
+                    Json changes = Json::array();
+                    for (const RoadPropChange& c : s.prop_changes) {
+                        Json change = {{"rule", c.rule}, {"slot", c.slot}};
+                        if (c.removed) change["removed"] = true;
+                        if (c.dx != 0.0f) change["dx"] = c.dx;
+                        if (c.dz != 0.0f) change["dz"] = c.dz;
+                        if (c.turn != 0.0f) change["turn"] = c.turn;
+                        if (!c.kit.empty()) change["kit"] = c.kit;
+                        changes.push_back(std::move(change));
+                    }
+                    step["prop_changes"] = std::move(changes);
                 }
             }
             if (s.kind == RecipeStepKind::path && !s.baked.empty() && with_baked) {
@@ -3970,12 +4037,15 @@ void read_look(Reader& r, const std::string& path, Shape& shape, std::string& me
             if (const auto parsed = decal_shape_from_string(mask)) {
                 decal.shape = *parsed;
             } else {
-                dr.fail("shape", "must be disc, rectangle, ring, splat or cracks");
+                dr.fail("shape", "must be disc, rectangle, ring, splat, cracks or image");
             }
         }
         dr.number("opacity", decal.opacity, 0, 1);
         dr.number("softness", decal.softness, 0, 1);
         dr.number("depth", decal.depth, 0, k_max_decal_depth);
+        dr.string("height_map", decal.height_map, false, k_max_mesh_path_bytes);
+        dr.number("height_surface", decal.height_surface, 0.01, 1);
+        dr.number("reach", decal.reach, 0, k_max_decal_reach);
         u64 seed = u64{decal.seed} + 1; // id() wants 1 or more
         if (const Json* v = dr.get("seed", false); v != nullptr && dr.ok()) {
             if (!v->is_number_unsigned() || v->get<u64>() > 0xFFFF'FFFFull) {
@@ -5581,6 +5651,87 @@ bool read_ground_point(const Json& json, GroundPoint& out) {
 // A path step's "baked" stretches (save writes them): each {from, to, decals, layers, items}, a
 // decal a line "x z yaw along across shape r g b opacity roughness softness depth seed" and an
 // item a line "layer item x z scale yaw align sink"; check_recipe_step checks the ranges.
+// A path step's roadside props ("props", "prop_changes"); their limits are check_recipe_step's.
+void read_road_props(Reader& r, const std::string& path, RecipeStep& s, std::string& error) {
+    const Json* props = r.get("props", false);
+    if (props == nullptr || !r.ok()) {
+        if (r.ok() && r.get("prop_changes", false) != nullptr) r.fail("prop_changes", "needs props");
+        return;
+    }
+    if (!props->is_array() || props->size() > k_max_road_prop_rules) {
+        r.fail("props", "must be an array of at most " + std::to_string(k_max_road_prop_rules) + " rules");
+        return;
+    }
+    for (usize k = 0; k < props->size() && error.empty(); ++k) {
+        Reader pr((*props)[k], path + ".props[" + std::to_string(k) + "]", error);
+        RoadPropRule rule;
+        pr.string("kit", rule.kit, true, 128);
+        std::string placing = to_string(rule.placing), side = to_string(rule.side);
+        pr.string("placing", placing, false, 16);
+        pr.string("side", side, false, 16);
+        if (pr.ok()) {
+            if (const auto known = road_prop_placing_from_string(placing)) {
+                rule.placing = *known;
+            } else {
+                pr.fail("placing", "must be spaced, bends, drops or guards");
+            }
+        }
+        if (pr.ok()) {
+            if (const auto known = road_prop_side_from_string(side)) {
+                rule.side = *known;
+            } else {
+                pr.fail("side", "must be left, right, both, alternate or outside");
+            }
+        }
+        pr.number("spacing", rule.spacing, 0.5, 1000.0);
+        pr.number("offset", rule.offset, -32.0, 64.0);
+        pr.number("turn", rule.turn, -7.0, 7.0);
+        pr.number("start", rule.start, 0.0, 1000.0);
+        pr.number("jitter", rule.jitter, 0.0, 0.45);
+        i32 seed = static_cast<i32>(rule.seed);
+        pr.integer("seed", seed, 0, std::numeric_limits<i32>::max());
+        rule.seed = static_cast<u32>(seed);
+        pr.number("speed", rule.speed, 10.0, 300.0);
+        pr.number("lead", rule.lead, 0.0, 100.0);
+        pr.number("drop", rule.drop, 0.25, 100.0);
+        pr.number("drop_reach", rule.drop_reach, 1.0, 32.0);
+        pr.boolean("wires", rule.wires);
+        pr.number("wire_height", rule.wire_height, 0.5, 60.0);
+        pr.number("wire_sag", rule.wire_sag, 0.0, 0.2);
+        i32 wire_count = static_cast<i32>(rule.wire_count);
+        pr.integer("wire_count", wire_count, 1, 6);
+        rule.wire_count = static_cast<u32>(wire_count);
+        pr.number("wire_spread", rule.wire_spread, 0.0, 10.0);
+        pr.finish();
+        s.props.push_back(std::move(rule));
+    }
+    if (!error.empty()) return;
+    const Json* changes = r.get("prop_changes", false);
+    if (changes == nullptr || !r.ok()) return;
+    if (!changes->is_array() || changes->size() > k_max_road_prop_changes) {
+        r.fail("prop_changes", "must be an array of at most " + std::to_string(k_max_road_prop_changes) + " changes");
+        return;
+    }
+    for (usize k = 0; k < changes->size() && error.empty(); ++k) {
+        Reader cr((*changes)[k], path + ".prop_changes[" + std::to_string(k) + "]", error);
+        RoadPropChange change;
+        i32 rule = 0, slot = 0;
+        cr.get("rule", true);
+        cr.get("slot", true);
+        cr.integer("rule", rule, 0, static_cast<i32>(k_max_road_prop_rules) - 1);
+        cr.integer("slot", slot, 0, std::numeric_limits<i32>::max());
+        change.rule = static_cast<u32>(rule);
+        change.slot = static_cast<u32>(slot);
+        cr.boolean("removed", change.removed);
+        cr.number("dx", change.dx, -64.0, 64.0);
+        cr.number("dz", change.dz, -64.0, 64.0);
+        cr.number("turn", change.turn, -7.0, 7.0);
+        cr.string("kit", change.kit, false, 128);
+        cr.finish();
+        s.prop_changes.push_back(std::move(change));
+    }
+}
+
 void read_baked(Reader& r, const std::string& path, RecipeStep& s, std::string& error) {
     const Json* baked = r.get("baked", false);
     if (baked == nullptr || !r.ok()) return;
@@ -5788,6 +5939,32 @@ void read_recipe(Reader& root, GroundRecipe& out, std::string& error) {
                 r.number("edge", s.edge, 0.0, k_max_path_edge);
                 r.number("dip", s.dip, 0.0, k_max_path_dip);
                 r.number("wear", s.wear, 0.0, 1.0);
+                if (const Json* pictures = r.get("wear_pictures", false); pictures != nullptr && r.ok()) {
+                    if (!pictures->is_array() || pictures->size() > k_max_wear_pictures) {
+                        r.fail("wear_pictures", "must be an array of at most " + std::to_string(k_max_wear_pictures) + " pictures");
+                        return;
+                    }
+                    for (usize k = 0; k < pictures->size() && error.empty(); ++k) {
+                        const std::string at = path + ".wear_pictures[" + std::to_string(k) + "]";
+                        Reader wr((*pictures)[k], at, error);
+                        WearPicture w;
+                        wr.number("size", w.size, 0.1, 16.0);
+                        wr.number("aspect", w.aspect, 0.1, 10.0);
+                        wr.number("spread", w.spread, 0.0, 0.9);
+                        wr.number("every", w.every, 1.0, 1000.0);
+                        wr.number("turn", w.turn, 0.0, 1.0);
+                        wr.number("depth", w.depth, 0.0, 2.0);
+                        wr.string("height_map", w.height_map, false, k_max_mesh_path_bytes);
+                        wr.number("height_surface", w.height_surface, 0.01, 1.0);
+                        wr.vec3("color", w.color, 0, 1);
+                        wr.number("roughness", w.roughness, 0.0, 1.0);
+                        wr.number("opacity", w.opacity, 0.0, 1.0);
+                        read_maps(wr, at, w.maps, error);
+                        wr.finish();
+                        if (!error.empty()) return;
+                        s.wear_pictures.push_back(std::move(w));
+                    }
+                }
                 if (const Json* road = r.get("road", false); road != nullptr && r.ok()) {
                     Reader rr(*road, path + ".road", error);
                     rr.vec3("color", s.road_color, 0, 1);
@@ -5816,6 +5993,8 @@ void read_recipe(Reader& root, GroundRecipe& out, std::string& error) {
                 pr.finish();
                 s.path.push_back(along);
             }
+            if (!error.empty()) return;
+            if (s.kind == RecipeStepKind::path) read_road_props(r, path, s, error);
             if (!error.empty()) return;
             if (s.kind == RecipeStepKind::path) read_baked(r, path, s, error);
             if (!error.empty()) return;

@@ -118,6 +118,91 @@ GIANT_TEST("decals: a hole's depth rides in the shape's high bits, in centimetre
     GIANT_CHECK(to_gpu(d, {}).shape == 0);
 }
 
+GIANT_TEST("decals: an image keeps its shape and takes its maps' descriptors, the colour map as sRGB; it sinks only with a height map") {
+    Decal d;
+    d.shape = DecalShape::image;
+    d.depth = 0.2f;
+    d.color_map = 11;
+    d.normal_map = 12;
+    d.roughness_map = 13;
+    d.height_surface = 0.75f;
+    std::vector<std::pair<TextureId, bool>> asked;
+    const DecalTexture texture = [&](TextureId id, bool srgb, float pixels) {
+        asked.emplace_back(id, srgb);
+        GIANT_CHECK(pixels == 64.0f);
+        return id == 13 ? rhi::k_no_descriptor : id + 100; // (13: not loaded yet)
+    };
+    gpu::Decal g = to_gpu(d, {}, texture, 64.0f);
+    GIANT_CHECK(g.shape == static_cast<u32>(DecalShape::image)); // (no height map: flat, whatever its depth)
+    GIANT_CHECK(g.maps[0] == 111 && g.maps[1] == 112 && g.maps[2] == rhi::k_no_descriptor && g.maps[3] == rhi::k_no_descriptor);
+    GIANT_CHECK(asked.size() == 3 && asked[0].first == 11 && asked[0].second && !asked[1].second && !asked[2].second);
+    GIANT_CHECK(g.height_surface == 0.75f);
+    d.height_map = 14;
+    g = to_gpu(d, {}, texture, 64.0f);
+    GIANT_CHECK((g.shape & 0xffffu) == static_cast<u32>(DecalShape::image) && (g.shape >> 16) == 20 && g.maps[3] == 114);
+    // With no textures to ask (a test, a view without them): its colour alone, flat.
+    g = to_gpu(d, {});
+    GIANT_CHECK(g.shape == static_cast<u32>(DecalShape::image) && g.maps[0] == rhi::k_no_descriptor);
+    // Another shape's maps are not read.
+    d.shape = DecalShape::disc;
+    asked.clear();
+    g = to_gpu(d, {}, texture, 64.0f);
+    GIANT_CHECK(asked.empty() && g.maps[0] == rhi::k_no_descriptor);
+}
+
+GIANT_TEST("decals: a reach fades a decal out over its last quarter and leaves it out past it") {
+    GIANT_CHECK(decal_fade(0.0f, 1e6f) == 1.0f); // (none: any distance)
+    GIANT_CHECK(decal_fade(100.0f, 0.0f) == 1.0f && decal_fade(100.0f, 75.0f) == 1.0f);
+    GIANT_CHECK(decal_fade(100.0f, 100.0f) == 0.0f && decal_fade(100.0f, 500.0f) == 0.0f);
+    float before = 1.0f;
+    for (float at = 75.0f; at <= 100.0f; at += 1.0f) { // never up again, no step
+        const float now = decal_fade(100.0f, at);
+        GIANT_CHECK(now <= before && before - now < 0.07f);
+        before = now;
+    }
+    Decal d;
+    d.opacity = 0.8f;
+    d.reach = 40.0f;
+    d.position = {0.0, 0.0, -20.0};
+    GIANT_CHECK(to_gpu(d, {}).color_opacity[3] == 0.8f);
+    d.position = {0.0, 0.0, -35.0};
+    const float faded = to_gpu(d, {}).color_opacity[3];
+    GIANT_CHECK(faded > 0.3f && faded < 0.5f); // (half way through the fade)
+    // Binned: the one past its reach is not there (nor asked for its textures), the others are.
+    const Camera cam(320, 160);
+    std::vector<Decal> decals(3, d);
+    decals[0].position = {0.0, 0.0, -20.0};
+    decals[1].position = {0.0, 0.0, -41.0};
+    decals[2].position = {0.0, 0.0, -41.0};
+    decals[2].reach = 0.0f;
+    decals[1].shape = DecalShape::image;
+    decals[1].color_map = 5;
+    u32 asked = 0;
+    DecalBins bins;
+    bin_decals(decals, {}, cam.view_proj, cam.frustum, 320, 160, bins, [&](TextureId, bool, float) { return ++asked; });
+    GIANT_CHECK(bins.decals.size() == 2 && asked == 0);
+}
+
+GIANT_TEST("decals: an image in view asks for its textures at the size it is on screen") {
+    const Camera cam(320, 160);
+    std::vector<Decal> decals(2);
+    for (Decal& d : decals) {
+        d.shape = DecalShape::image;
+        d.color_map = 5;
+    }
+    decals[0].position = {0.0, 0.0, -4.0};
+    decals[1].position = {0.0, 0.0, -40.0};
+    std::vector<float> pixels;
+    DecalBins bins;
+    bin_decals(decals, {}, cam.view_proj, cam.frustum, 320, 160, bins, [&](TextureId, bool, float p) {
+        pixels.push_back(p);
+        return 7u;
+    });
+    GIANT_CHECK(bins.decals.size() == 2 && pixels.size() == 2);
+    GIANT_CHECK(pixels[0] > 4.0f * pixels[1] && pixels[1] >= 1.0f && pixels[0] <= 320.0f);
+    GIANT_CHECK(bins.decals[0].maps[0] == 7);
+}
+
 GIANT_TEST("decals: limits drop decals, not the frame") {
     const Camera cam(4096, 2048);
     std::vector<Decal> decals(k_max_decal_entries / (256 * 128) + 4);

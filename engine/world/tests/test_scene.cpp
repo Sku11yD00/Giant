@@ -815,7 +815,7 @@ GIANT_TEST("world: kits and decals save and load") {
     pole.transform.scale = {0.1f, 3.0f, 0.1f};
     KitPiece mark;
     mark.shape = Shape::decal;
-    mark.decal = {DecalShape::cracks, 0.5f, 0.25f, 77};
+    mark.decal = {DecalShape::cracks, 0.5f, 0.25f, 77, 0.0f, {}, 0.5f, 0.0f};
     kit.pieces = {pole, mark};
     scene.kits.push_back(kit);
     Entity placed = named("lamp 1", Shape::kit);
@@ -850,10 +850,69 @@ GIANT_TEST("world: kits and decals save and load") {
     GIANT_CHECK(nest_error.has_value() && contains(nest_error->message, "kits do not nest"));
 }
 
+GIANT_TEST("world: an image decal's height map, level and reach, and a path's wear pictures, save and load; bad ones are refused") {
+    Scene scene;
+    Entity stamp = named("pothole", Shape::decal);
+    stamp.decal.shape = DecalShape::image;
+    stamp.decal.depth = 0.12f;
+    stamp.decal.height_map = "decals/pothole_height.png";
+    stamp.decal.height_surface = 0.8f;
+    stamp.decal.reach = 150.0f;
+    stamp.material.maps.base_color = "decals/pothole_color.png";
+    scene.add(stamp);
+    RecipeStep road;
+    road.kind = RecipeStepKind::path;
+    road.surface = PathSurface::road;
+    road.path = {{0.0, 0.0, 6.0f}, {100.0, 0.0, 6.0f}};
+    road.wear = 0.5f;
+    WearPicture crack;
+    crack.maps.base_color = "decals/crack.png";
+    crack.maps.normal = "decals/crack_n.png";
+    crack.height_map = "decals/crack_h.png";
+    crack.depth = 0.04f;
+    crack.size = 2.5f;
+    crack.aspect = 0.5f;
+    crack.spread = 0.1f;
+    crack.every = 8.0f;
+    crack.turn = 0.25f;
+    crack.color = {0.5f, 0.4f, 0.3f};
+    crack.roughness = 0.9f;
+    crack.opacity = 0.7f;
+    crack.height_surface = 1.0f;
+    road.wear_pictures = {crack, WearPicture{}};
+    scene.recipe.steps.push_back(road);
+    const std::string text = save_scene(scene);
+    Scene loaded;
+    const auto error = load_scene(text, loaded);
+    GIANT_CHECK(!error.has_value());
+    GIANT_CHECK(save_scene(loaded) == text);
+    GIANT_CHECK(loaded.entities()[0].decal == stamp.decal);
+    GIANT_CHECK(loaded.recipe.steps.size() == 1 && loaded.recipe.steps[0].wear_pictures == road.wear_pictures);
+    // Another picture: another step (so the ground's follow-up sees the change).
+    RecipeStep other = road;
+    other.wear_pictures[0].every = 9.0f;
+    GIANT_CHECK(!(other == road));
+    const auto refused = [&](const std::string& was, const std::string& now, const char* why) {
+        std::string bad = text;
+        const usize at = bad.find(was);
+        GIANT_CHECK(at != std::string::npos);
+        if (at == std::string::npos) return;
+        bad.replace(at, was.size(), now);
+        Scene none;
+        const auto e = load_scene(bad, none);
+        GIANT_CHECK(e.has_value() && contains(e->message, why));
+    };
+    refused("\"every\": 8.0", "\"every\": 0.5", "every");
+    refused("\"turn\": 0.25", "\"turn\": 2", "turn");
+    refused("\"reach\": 150.0", "\"reach\": -1", "reach");
+    // (0.8 is written with more digits, so only its front is swapped.)
+    refused("\"height_surface\": 0.8", "\"height_surface\": -0.8", "height_surface");
+}
+
 GIANT_TEST("world: decal settings are kept when the shape changes, and empty kits are refused") {
     Scene scene;
     Entity e = named("was a decal");
-    e.decal = {DecalShape::ring, 1.0f, 0.1f, 7};
+    e.decal = {DecalShape::ring, 1.0f, 0.1f, 7, 0.0f, {}, 0.5f, 0.0f};
     scene.add(e);
     const std::string text = save_scene(scene);
     Scene loaded;
