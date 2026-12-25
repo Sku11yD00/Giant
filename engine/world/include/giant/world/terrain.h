@@ -166,6 +166,15 @@ struct TerrainChanges {
     bool all = false;              // everything may have changed
 };
 
+// Holes (a cave's or a dungeon's mouth, walked into from the open world with
+// no loading): a NaN height is a sample with no ground. Every triangle with
+// a corner there is left out alike by the meshes, the physics (Jolt's height
+// fields drop the same triangles: no collision value) and height_at (none),
+// so what is seen is what is solid; sample() gives none there. Holes are
+// heights, so they travel with a tile everywhere heights go (copies, files,
+// undo, streaming, game saves), and a hole cut or filled is a height change
+// that the meshes, physics and scatter follow. Cut and filled with the
+// brush (BrushOp::hole, BrushOp::fill).
 class Terrain {
 public:
     // One tile: samples() * samples() heights, row by row along +z, each
@@ -176,8 +185,8 @@ public:
     Terrain() = default;
     // Tiles `tile_size` metres a side instead of one world cell (the far
     // ground's coarse levels, giant/world/far_ground.h). Positive. With
-    // `holes`, a height may be NaN: no ground there.
-    explicit Terrain(double tile_size, bool holes = false);
+    // `holes` (the default), a height may be NaN: no ground there.
+    explicit Terrain(double tile_size, bool holes = true);
     // A copy or a moved-to terrain is a new one: all changed, new identity.
     Terrain(const Terrain& other);
     Terrain(Terrain&& other) noexcept;
@@ -293,7 +302,7 @@ private:
     };
 
     double m_tile_size = k_cell_size;
-    bool m_holes = false;
+    bool m_holes = true;
     u32 m_samples = k_default_terrain_samples;
     std::unordered_map<CellCoord, Heights, CellCoordHash> m_tiles;
     std::unordered_map<CellCoord, u64, CellCoordHash> m_versions; // the same cells
