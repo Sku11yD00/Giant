@@ -343,7 +343,10 @@ GIANT_TEST("physics stress: ground, a lift or the sea found lower down than all 
                 physics.move_kinematic(slab, {500.0, y, 200.0}, {});
                 physics.step(1.0 / 60.0);
             }
-            physics.set_transform(slab, {500.0, lands, 0.0}, {});
+            for (double z = 200.0; z >= 0.0; z -= 2.0) { // (and in under them as they fall)
+                physics.move_kinematic(slab, {500.0, lands, z}, {});
+                physics.step(1.0 / 60.0);
+            }
         } else {
             physics.set_water(std::span<const world::Water>(&sea, 1));
         }
