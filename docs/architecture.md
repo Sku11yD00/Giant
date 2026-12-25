@@ -4106,16 +4106,24 @@ that moved over 3 cm in the step, and at the bodies in the box it swept. One
 whose middle the mover's surface went past, by the way it made as the mover
 sees it, is brought out in front, asleep before or not, goes no slower than
 the surface there, and is reported as a hit; the look at walls and ground
-comes after, so nothing is pressed through one. A ragdoll goes whole: when a
-tenth of its mass or more was gone past, all of it is set where it lay
-before the step, moved on by the longest way any bone needs (a contact that
-threw some bones a step ahead of the rest is undone: its joints were 1.5 m
-apart), as far as walls let it; less than a tenth (a hand clipped) is brought
-out alone. (Stress: a foot at 20 m/s left 40 of 100 bricks behind, at 80 m/s
-90, now 0 and 8; of 20 ragdolls kicked, swatted or lifted at 40 m/s it went
-through all, now 0 to 2. 80 limbs swinging in 3,000 pieces cost no more than
-before.) A body a step wakes is known from where it lay by Jolt's activation
-listener.
+comes after, so nothing is pressed through one. It is brought straight out of
+the surface (what it slid along since stays) and not through another mover (a
+palm under the hand that comes down); movers are looked at in the order of
+their ids, so two that go past the same thing do so the same on every run. A
+ragdoll goes whole, always: all of it is set where it lay before the step,
+moved on by the longest way any bone needs (a contact that threw some bones a
+step ahead of the rest is undone: its joints were 1.5 m apart). Its bones are
+swept by Jolt against where the mover has come to already, which would stop
+one lying in a fast hand short of it at each step and make it stiff:
+`let_ride`, before the step, takes the sweep off bones that go with a mover,
+`end_ride` puts it back. `stop_dolls`, last, brings a ragdoll with a bone
+through something fixed (touching it already, a sweep does not see it) out
+whole. (Stress: a foot at 20 m/s left 40 of 100 bricks behind, at 80 m/s 90,
+now 0 and 8; of 20 ragdolls kicked, swatted or lifted at 40 m/s it went
+through all, now 0 to 3; one in a hand at a steady 20 m/s was thrown out, now
+moves in it as at rest; 120 limbs swinging through each other give the same
+outcome on 1 to 4 threads.) A body a step wakes is known from where it lay by
+Jolt's activation listener.
 
 `fall_floor()` is 200 m under the lowest there ever was to come down on:
 fixed and kinematic bodies, a lake's or the sea's level. Every 30 steps
