@@ -92,7 +92,6 @@ for v in list(VARIANTS):
     if bad: continue
     env = dict(os.environ, SDL_AUDIO_DRIVER="dummy", GIANT_SHADER_DIR=out); env.pop("IO_ONLY", None)
     o = os.path.join(HERE, "out", v); os.makedirs(o, exist_ok=True)
-    if v != "N": run(v, "crates", [sys.executable, os.path.join(ROOT, "crate1", "crate_probe.py"), PKG, os.path.join(HERE, "out", "crates"), v, "--muted"], env, 4)
     for f in glob.glob(os.path.join(PKG, "screenshots", "io_*.png")): os.remove(f)
     shutil.rmtree(os.path.join(PKG, "indoor_outdoor_out"), ignore_errors=True)
     env["IO_ONLY"] = "noon"
