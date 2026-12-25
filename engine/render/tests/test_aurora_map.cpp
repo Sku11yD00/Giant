@@ -3,6 +3,7 @@
 #include "giant_test.h"
 
 #include <algorithm>
+#include <cmath>
 #include <limits>
 #include <vector>
 
@@ -22,21 +23,41 @@ GIANT_TEST("render: the aurora's map is drawn whole at first and when its pole o
     GIANT_CHECK(aurora_rows(map, 0.5f, 0.1f, -0.9f, std::numeric_limits<double>::quiet_NaN()).count == 0); // (0 still)
 }
 
-GIANT_TEST("render: a turning aurora is a quarter of the map a frame, and sharp again the frame it stops") {
+GIANT_TEST("render: a turning aurora is the soft map, blended over as it starts and as it stops") {
     AuroraMap map;
     aurora_rows(map, 0.2f, 0.0f, -1.0f, 10.0);
     double time = 10.0;
-    float strength = 0.2f;
+    float strength = 0.2f, last = 0.0f;
+    int alone = 0;
+    // (What is seen is always of this frame's strength; its soft share never jumps.)
+    const auto check = [&](const AuroraRows& rows, bool turning) {
+        GIANT_CHECK(std::abs(map.soft - last) < 0.05f && rows.soft == (map.soft > 0.0f));
+        if (turning) GIANT_CHECK(rows.count == (map.soft < 1.0f ? k_aurora_map_size : 0u));
+        last = map.soft;
+    };
     for (int i = 0; i < 100; ++i) {
-        const AuroraRows rows = aurora_rows(map, strength += 0.005f, 0.0f, -1.0f, time += 1.0 / 60.0);
-        GIANT_CHECK(map.side == k_aurora_map_size / 2 && rows.first == 0 && rows.count == map.side);
+        check(aurora_rows(map, strength += 0.005f, 0.0f, -1.0f, time += 1.0 / 60.0), true);
+        alone += map.soft >= 1.0f ? 1 : 0;
     }
-    const AuroraRows sharp = aurora_rows(map, strength, 0.0f, -1.0f, time += 1.0 / 60.0);
-    GIANT_CHECK(map.side == k_aurora_map_size && sharp.first == 0 && sharp.count == k_aurora_map_size);
-    GIANT_CHECK(aurora_rows(map, strength, 0.0f, -1.0f, time += 1.0 / 60.0).count == k_aurora_map_size / k_aurora_map_strips);
-    // Stopped in a pause as well.
-    aurora_rows(map, 0.1f, 0.0f, -1.0f, time);
-    GIANT_CHECK(aurora_rows(map, 0.1f, 0.0f, -1.0f, time).count == k_aurora_map_size);
+    GIANT_CHECK(alone > 70);
+    AuroraRows rows = aurora_rows(map, strength, 0.0f, -1.0f, time += 1.0 / 60.0);
+    check(rows, false);
+    GIANT_CHECK(rows.first == 0 && rows.count == k_aurora_map_size); // (the sharp one was let go: all of it anew)
+    for (int i = 0; i < 40; ++i) {
+        rows = aurora_rows(map, strength, 0.0f, -1.0f, time += 1.0 / 60.0);
+        check(rows, false);
+        GIANT_CHECK(rows.count == k_aurora_map_size / k_aurora_map_strips);
+    }
+    GIANT_CHECK(map.soft == 0.0f && !rows.soft);
+    // In a pause it is the soft one while it turns and the sharp one at once when it stops.
+    rows = aurora_rows(map, 0.1f, 0.0f, -1.0f, time);
+    GIANT_CHECK(rows.soft && rows.count == 0 && map.soft == 1.0f);
+    rows = aurora_rows(map, 0.1f, 0.0f, -1.0f, time);
+    GIANT_CHECK(!rows.soft && rows.count == k_aurora_map_size);
+    // Another sky's pole mid-change: nothing of the old one is blended in.
+    aurora_rows(map, 0.3f, 0.0f, -1.0f, time += 0.1);
+    rows = aurora_rows(map, 0.3f, 0.5f, -1.0f, time += 0.1);
+    GIANT_CHECK(!rows.soft && rows.count == k_aurora_map_size && map.soft == 0.0f);
     // A plan that never reached the GPU (a copy thrown away) leaves the map as it was.
     AuroraMap fresh;
     AuroraMap lost = fresh;

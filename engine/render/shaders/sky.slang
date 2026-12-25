@@ -37,17 +37,50 @@ void cs_sky_view(uint3 id : SV_DispatchThreadID) {
     write_texture(push.target)[id.xy] = float4(min(c, float3(60000.0, 60000.0, 60000.0)), 1.0);
 }
 
-// The northern lights by direction, rows target_b on (src/aurora_map.h).
+// The northern lights by direction (src/aurora_map.h): the sharp map's rows from target_b on, or
+// from its size on the soft map under it. A curtain's edge is hard, and one look a texel drew it
+// in steps that showed as teeth on a 4K screen: a texel unlike one beside it is the mean of four
+// looks across it (the group's own texels and the ring round them are looked at first).
+groupshared float g_aurora[100]; // 10 x 10: how bright each is
+float3 aurora_texel(Sky s, float2 at, bool soft) {
+    const float size = soft ? k_aurora_soft_size : k_aurora_map_size;
+    return aurora_light(s, aurora_map_dir(saturate((at - float2(0.0, soft ? k_aurora_map_size : 0.0)) / size)));
+}
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void cs_aurora(uint3 id : SV_DispatchThreadID) {
-    const uint2 at = uint2(id.x, id.y + push.target_b);
+void cs_aurora(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 own : SV_GroupThreadID, uint index : SV_GroupIndex) {
     const Sky s = load_sky(push.params, push.params_offset);
-    if (float(max(at.x, at.y)) >= s.aurora_side) {
-        return;
+    const bool soft = push.target_b >= uint(k_aurora_map_size);
+    const float2 corner = float2(group.xy * 8u + uint2(0u, push.target_b)); // the group's first texel
+    float3 light = float3(0.0, 0.0, 0.0);
+    // This thread's own texel, then (36 of the 64) one of the ring.
+    [loop] for (uint turn = 0u; turn < 2u; ++turn) {
+        int2 cell = int2(own.xy) + 1;
+        if (turn == 1u) {
+            if (index >= 36u) {
+                break;
+            }
+            const int along = int(index % 9u);
+            const uint side = index / 9u;
+            cell = side == 0u ? int2(along, 0) : (side == 1u ? int2(9, along) : (side == 2u ? int2(9 - along, 9) : int2(0, 9 - along)));
+        }
+        const float3 c = aurora_texel(s, corner + float2(cell) - 0.5, soft);
+        g_aurora[cell.y * 10 + cell.x] = c.r + c.g + c.b;
+        light = turn == 0u ? c : light;
     }
-    const float3 dir = aurora_map_dir((float2(at) + 0.5) / s.aurora_side);
-    write_texture(push.target)[at] = float4(aurora_light(s, dir), 1.0);
+    GroupMemoryBarrierWithGroupSync();
+    const uint here = (own.y + 1u) * 10u + own.x + 1u;
+    const float mine = g_aurora[here];
+    const float least = min(min(g_aurora[here - 1u], g_aurora[here + 1u]), min(g_aurora[here - 10u], g_aurora[here + 10u]));
+    const float most = max(max(g_aurora[here - 1u], g_aurora[here + 1u]), max(g_aurora[here - 10u], g_aurora[here + 10u]));
+    if (max(most, mine) - min(least, mine) > 0.1 * max(most, mine) + 0.002) {
+        static const float2 k_across[4] = { float2(-0.125, -0.375), float2(0.375, -0.125), float2(0.125, 0.375), float2(-0.375, 0.125) };
+        light = float3(0.0, 0.0, 0.0);
+        [loop] for (uint look = 0u; look < 4u; ++look) {
+            light += aurora_texel(s, corner + float2(own.xy) + 0.5 + k_across[look], soft) * 0.25;
+        }
+    }
+    write_texture(push.target)[id.xy + uint2(0u, push.target_b)] = float4(light, 1.0);
 }
 
 // --- The physical sky's tables -----------------------------------------------------

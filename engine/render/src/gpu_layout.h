@@ -1107,7 +1107,7 @@ struct SkyParams {
     float bolt_points[172][4]; // render::k_bolt_points
     float bolt_balls[28][4];   // render::k_bolt_runs
     float bolt_bound[4];       // a ball round all of it (a ray past it tests nothing more)
-    float rainbow[4];          // x: how plain the rainbow is, 0 to 1 (sky_common.slang k_rainbow_at); y: the aurora's strength; z: its map's read descriptor, as a number; w: its side in use, texels
+    float rainbow[4];          // x: how plain the rainbow is, 0 to 1 (sky_common.slang k_rainbow_at); y: the aurora's strength; z: its map's read descriptor, as a number; w: its soft map's share, 0 to 1
     // Weather zones (sky_common.slang k_zones_at): how many, whether there is cloud in any
     // or outside them, and what every other place has (render::Sky::outside).
     u32 zone_count;

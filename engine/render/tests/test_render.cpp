@@ -5147,10 +5147,10 @@ GIANT_TEST("render: d3d12 the aurora: green curtains in the night sky, none at 0
     frame.lighting.exposure = 4.0f;
     frame.sky.on = true;
     frame.sky.stars = 10.0f; // (the night's brightness times ten, at a day's exposure)
-    const auto draw = [&](float pitch, float yaw) {
+    const auto draw = [&](float pitch, float yaw, int frames = 3) {
         frame.view.orientation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, degrees_to_radians(yaw)) *
                                  quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(pitch));
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < frames; ++i) {
             rhi::CommandList* cmd = device->begin_frame(nullptr);
             GIANT_CHECK(cmd != nullptr);
             if (cmd != nullptr) {
@@ -5263,6 +5263,18 @@ GIANT_TEST("render: d3d12 the aurora: green curtains in the night sky, none at 0
     for (usize i = 0; i < kept.size() && i < fresh.size(); i += 4) apart += std::abs(kept[i + 1] - fresh[i + 1]) > 12 ? 1 : 0;
     std::printf("aurora: %ld pixels of the map kept up apart from the map made whole\n", apart);
     GIANT_CHECK(kept.size() == fresh.size() && apart * 200 < static_cast<long>(k_w * k_h));
+    // While its strength turns the soft map is seen (one frame, a pause: it alone): the same lights in
+    // the same places.
+    frame.sky.aurora = 0.995f;
+    const std::vector<u8> soft = draw(50.0f, 0.0f, 1);
+    long off = 0, total = 0, total_soft = 0;
+    for (usize i = 0; i < soft.size() && i < fresh.size(); i += 4) {
+        off += std::abs(soft[i + 1] - fresh[i + 1]) > 32 ? 1 : 0;
+        total += fresh[i + 1];
+        total_soft += soft[i + 1];
+    }
+    std::printf("aurora: the soft map %ld pixels off the sharp one, its light %ld to %ld\n", off, total_soft, total);
+    GIANT_CHECK(soft.size() == fresh.size() && off * 25 < static_cast<long>(k_w * k_h) && std::abs(total_soft - total) * 20 < total);
     GIANT_CHECK(moved * 200 > static_cast<long>(k_w * k_h));
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);

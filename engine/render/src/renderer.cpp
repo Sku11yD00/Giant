@@ -9625,7 +9625,7 @@ bool Renderer::ensure_sky_targets() {
     if (!m_aurora_map.valid() && m_aurora_kept != nullptr) {
         *m_aurora_kept = {}; // (made new: nothing in it yet)
     }
-    make(m_aurora_map, k_aurora_map_size, k_aurora_map_size, rhi::Format::rgba16_float, "sky: aurora");
+    make(m_aurora_map, k_aurora_map_size, k_aurora_map_size + k_aurora_soft_size, rhi::Format::rgba16_float, "sky: aurora");
     make(m_sky_ambient, 9, 1, rhi::Format::rgba16_float, "sky: its light from all round");
     if (!m_sky_view.valid() || !m_cloud_map.valid() || !m_cloud_noise.valid() || !m_cloud_shadow.valid() || !m_cover.valid() || !m_cover_falling.valid() || !m_clouds_a.valid() ||
         !m_clouds_b.valid() || !m_clouds_raw.valid() || !m_clouds_raw_b.valid() || !m_sky_multi.valid() || !m_sky_aerial.valid() || !m_sky_aerial_through.valid() ||
@@ -9952,7 +9952,7 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
         aurora_draw = aurora_rows(aurora_next, unit(sky.aurora), p.celestial_z[0], p.celestial_z[2], sky.time);
         p.rainbow[1] = unit(sky.aurora);
         p.rainbow[2] = static_cast<float>(m_device.read_descriptor(m_aurora_map)); // (an index: exact in a float)
-        p.rainbow[3] = static_cast<float>(aurora_next.side);
+        p.rainbow[3] = aurora_next.soft;
     }
     // (Snow blown off the ground: 8 bits in atmosphere's 8 to 15.)
     p.atmosphere = (p.atmosphere & ~0xff00u) | (static_cast<u32>(unit(sky.blown) * 255.0f + 0.5f) << 8u);
@@ -10098,14 +10098,21 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     } else {
         m_sky_ambient_made = false; // (on again: the flat colours until it is filled again)
     }
-    if (aurora_draw.count > 0) {
+    if (aurora_draw.count > 0 || aurora_draw.soft) {
         cmd.barrier(m_aurora_map, rhi::ResourceState::shader_write);
         cmd.set_pipeline(m_aurora_pass);
         push.target = m_device.write_descriptor(m_aurora_map);
-        push.target_b = aurora_draw.first;
-        cmd.push(push);
+        if (aurora_draw.count > 0) {
+            push.target_b = aurora_draw.first;
+            cmd.push(push);
+            cmd.dispatch(groups(k_aurora_map_size), groups(aurora_draw.count));
+        }
+        if (aurora_draw.soft) { // (other rows of it: neither waits for the other)
+            push.target_b = k_aurora_map_size;
+            cmd.push(push);
+            cmd.dispatch(groups(k_aurora_soft_size), groups(k_aurora_soft_size));
+        }
         push.target_b = 0u;
-        cmd.dispatch(groups(aurora_next.side), groups(aurora_draw.count));
         cmd.barrier(m_aurora_map, rhi::ResourceState::shader_read);
     }
     if (m_aurora_kept == nullptr) m_aurora_kept = std::make_unique<AuroraMap>();

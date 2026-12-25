@@ -155,7 +155,7 @@ struct Sky {
     uint bolt_offset;     // and where in it
     float rainbow;        // 0 to 1: how plain the rainbow is where rain falls in the sun
     float aurora;         // 0 to 1: the northern lights' strength (0: none)
-    float aurora_side;    // texels a side of that map in use, from its corner (src/aurora_map.h)
+    float aurora_soft;    // 0 to 1: the share of its soft map in what is seen (src/aurora_map.h)
     uint aurora_map;      // read descriptor: them by direction (cs_aurora; only with aurora > 0)
     float flash;          // lightning's light on the land now (the fog's share: fog_color)
     float night;          // night vision's amount (common.slang night_seen), for the sky's own
@@ -318,7 +318,7 @@ Sky load_sky(uint descriptor, uint offset) {
     s.rainbow = load4(b, offset + k_rainbow_at).x;
     s.aurora = load4(b, offset + k_rainbow_at).y;
     s.aurora_map = uint(load4(b, offset + k_rainbow_at).z);
-    s.aurora_side = load4(b, offset + k_rainbow_at).w;
+    s.aurora_soft = load4(b, offset + k_rainbow_at).w;
     const uint4 zones = b.Load4(offset + k_zones_at);
     s.zone_count = min(zones.x, k_max_sky_zones);
     s.zones_on = (1u << s.zone_count) - 1u;
@@ -895,6 +895,7 @@ float3 aurora_light(Sky s, float3 dir) {
 }
 
 static const float k_aurora_map_size = 1536.0; // src/aurora_map.h
+static const float k_aurora_soft_size = 768.0; // the soft map, in the same texture under the sharp one
 
 // The map's fold: the half of the sky over the horizon on a square (an octahedron's upper half
 // turned 45 degrees: texels 0.04 to 0.16 degrees wide, the horizon round its rim).
@@ -913,9 +914,19 @@ float3 aurora_seen(Sky s, float3 dir) {
     if (s.aurora <= 0.0 || dir.y <= 0.02) {
         return float3(0.0, 0.0, 0.0);
     }
-    // (Within the part in use, half a texel off its edge: what lies past that is another map's.)
-    const float2 at = clamp(aurora_map_uv(dir) * s.aurora_side, 0.5, s.aurora_side - 0.5) / k_aurora_map_size;
-    return read_texture(s.aurora_map).SampleLevel(get_sampler(k_sampler_linear_clamp), at, 0.0).rgb * (k_aurora_light * s.stars);
+    // (Half a texel off each map's edge: what lies past that is the other's.)
+    const float2 uv = aurora_map_uv(dir);
+    const float2 whole = float2(k_aurora_map_size, k_aurora_map_size + k_aurora_soft_size);
+    float3 light = float3(0.0, 0.0, 0.0);
+    if (s.aurora_soft < 1.0) {
+        const float2 at = clamp(uv * k_aurora_map_size, 0.5, k_aurora_map_size - 0.5);
+        light = read_texture(s.aurora_map).SampleLevel(get_sampler(k_sampler_linear_clamp), at / whole, 0.0).rgb * (1.0 - s.aurora_soft);
+    }
+    if (s.aurora_soft > 0.0) {
+        const float2 at = clamp(uv * k_aurora_soft_size, 0.5, k_aurora_soft_size - 0.5) + float2(0.0, k_aurora_map_size);
+        light += read_texture(s.aurora_map).SampleLevel(get_sampler(k_sampler_linear_clamp), at / whole, 0.0).rgb * s.aurora_soft;
+    }
+    return light * (k_aurora_light * s.stars);
 }
 
 // What the sky shows along `dir`: the air, the sun's disc (or the moon's,
