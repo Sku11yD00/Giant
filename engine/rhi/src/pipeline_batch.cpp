@@ -4,9 +4,9 @@
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <exception>
 #include <mutex>
 #include <numeric>
-#include <system_error>
 #include <thread>
 
 namespace giant::rhi {
@@ -61,21 +61,24 @@ BatchResult run_pipeline_batch(std::span<const u64> bytes, u32 threads, const st
     u32 next = 0, done = 0, running = 0;
     bool stop = false;
 
+    // Makes the next one: called and returns with the lock held, open while it works.
+    const auto make_next = [&](std::unique_lock<std::mutex>& held) {
+        const u32 i = order[next++];
+        const auto from = Clock::now();
+        started[i] = from;
+        states[i] = State::making;
+        held.unlock();
+        make(i);
+        const double took = since(from);
+        held.lock();
+        states[i] = State::made;
+        out.seconds[i] = took;
+        ++done;
+    };
     const auto work = [&] {
         std::unique_lock held(lock);
         while (!stop && next < total) {
-            const u32 i = order[next++];
-            const auto from = Clock::now();
-            started[i] = from;
-            states[i] = State::making;
-            held.unlock();
-            make(i);
-            const double took = since(from);
-            held.lock();
-            states[i] = State::made;
-            out.seconds[i] = took;
-            ++done;
-            one_done.notify_one();
+            make_next(held);
         }
         --running;
         one_done.notify_one();
@@ -90,24 +93,21 @@ BatchResult run_pipeline_batch(std::span<const u64> bytes, u32 threads, const st
         }
         try {
             workers.emplace_back(work);
-        } catch (const std::system_error&) {
-            // (The system has no thread to give: those there are do it all, or this one.)
+        } catch (const std::exception&) {
+            // (The system has no thread to give, or no memory: those there are do it all, or this one.)
             const std::scoped_lock held(lock);
             --running;
             break;
         }
     }
     out.threads = std::max(static_cast<u32>(workers.size()), 1u);
-    if (workers.empty()) {
-        running = 1;
-        work();
-    }
+    const bool alone = workers.empty(); // this thread makes them itself, one between two calls of `progress`
 
     double all_bytes = 0.0;
     for (const u64 b : bytes) all_bytes += static_cast<double>(b);
     std::unique_lock held(lock);
     for (;;) {
-        const bool over = running == 0;
+        const bool over = alone ? stop || next == total : running == 0;
         if (progress) {
             PipelineProgress p;
             p.done = done;
@@ -129,7 +129,9 @@ BatchResult run_pipeline_batch(std::span<const u64> bytes, u32 threads, const st
             if (!go_on && done < total) stop = true;
         }
         if (over) break;
-        if (progress) {
+        if (alone) {
+            if (!stop) make_next(held);
+        } else if (progress) {
             one_done.wait_for(held, std::chrono::milliseconds(16), [&] { return running == 0; });
         } else {
             one_done.wait(held, [&] { return running == 0; });

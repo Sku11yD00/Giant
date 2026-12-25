@@ -408,7 +408,7 @@ if(GIANT_BUILD_TESTS)
                  src/look_zone_commands.cpp
                  src/profiler.cpp src/profiler_commands.cpp src/ui/theme.cpp src/ui/bars.cpp src/ui/setting_filter.cpp src/ui/cards.cpp src/ui/look.cpp src/ui/entity_kinds.cpp src/ui/imgui_layer.cpp src/ui/start_screen.cpp)
   target_link_libraries(giant_editor_tests PRIVATE giant_editor_fonts giant::core giant::platform giant::rhi giant::geometry giant::texture
-                        giant::render giant::world giant::sim giant::nav giant::audio giant::save giant::ui giant::ai giant::test_main third_party::imgui)
+                        giant::render giant::world giant::sim giant::nav giant::audio giant::save giant::ui giant::ai giant::test_main third_party::imgui SDL3::SDL3-static)
   target_include_directories(giant_editor_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine/geometry/tests) # gltf_test_files.h
   giant_apply_warnings(giant_editor_tests)
   giant_apply_sanitizers(giant_editor_tests)

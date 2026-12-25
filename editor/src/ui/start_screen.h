@@ -4,12 +4,15 @@
 // A start that is over in a moment, as every later one is, shows none of it.
 #pragma once
 
+#include "giant/platform/input.h"
 #include "giant/platform/window.h"
 #include "giant/rhi/rhi.h"
 
 #include <chrono>
 #include <memory>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace giant::editor {
 
@@ -32,6 +35,9 @@ public:
     // due. False once the window was asked to close.
     bool show(const rhi::PipelineProgress& progress);
     bool closed() const { return m_closed; }
+    // The window's focus come or gone and files dropped on it meanwhile, for the first frame after (keys
+    // and the mouse are not kept: they were for a window with nothing to press).
+    std::vector<platform::InputEvent> take_kept_input() { return std::exchange(m_kept, {}); }
     u32 frames_drawn() const { return m_frames; } // for tests
 
 private:
@@ -46,6 +52,7 @@ private:
     bool m_closed = false;
     bool m_failed = false;
     u32 m_frames = 0;
+    std::vector<platform::InputEvent> m_kept;
     std::unique_ptr<ImGuiLayer> m_ui; // made when it is first shown
     std::chrono::steady_clock::time_point m_last{};
 };

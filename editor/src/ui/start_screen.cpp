@@ -1,5 +1,6 @@
 #include "start_screen.h"
 
+#include "../editor_layout.h"
 #include "imgui_layer.h"
 #include "look.h"
 
@@ -50,15 +51,23 @@ bool StartScreen::show(const rhi::PipelineProgress& progress) {
             return !m_closed;
         }
     }
-    m_last = now;
     draw(progress, first ? 1.0f / 30.0f : since.count());
+    m_last = std::chrono::steady_clock::now(); // (after it: the first makes the fonts)
     return !m_closed;
 }
 
 void StartScreen::draw(const rhi::PipelineProgress& progress, float delta_seconds) {
     if (m_window.take_resized()) m_swap_chain.resize(m_window.pixel_width(), m_window.pixel_height());
 
-    m_ui->begin_frame(delta_seconds, m_window.take_input_events()); // (keys pressed meanwhile are not the game's)
+    const std::vector<platform::InputEvent> input = m_window.take_input_events();
+    for (const platform::InputEvent& e : input) {
+        using Type = platform::InputEvent::Type;
+        if (e.type == Type::focus || e.type == Type::file_dropped) m_kept.push_back(e);
+    }
+    // As large as the editor's panels are in a window this high.
+    const float scale = EditorLayout::auto_ui_scale(static_cast<float>(m_window.point_height()));
+    m_ui->set_ui_scale(scale);
+    m_ui->begin_frame(delta_seconds, input);
     const ImGuiViewport* view = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(view->Pos);
     ImGui::SetNextWindowSize(view->Size);
@@ -71,7 +80,7 @@ void StartScreen::draw(const rhi::PipelineProgress& progress, float delta_second
     ImGui::PopStyleVar(2);
     ImGui::PopStyleColor();
 
-    const float width = std::min(520.0f, view->Size.x * 0.8f);
+    const float width = std::min(520.0f * scale, view->Size.x * 0.8f);
     const float left = (view->Size.x - width) * 0.5f;
     const auto line = [&](const char* text, const ImVec4& color) {
         ImGui::SetCursorPosX(left);
@@ -81,7 +90,7 @@ void StartScreen::draw(const rhi::PipelineProgress& progress, float delta_second
         ImGui::PopStyleColor();
         ImGui::PopTextWrapPos();
     };
-    ImGui::SetCursorPosY(std::max(view->Size.y * 0.5f - 90.0f, 8.0f));
+    ImGui::SetCursorPosY(std::max(view->Size.y * 0.5f - 90.0f * scale, 8.0f * scale));
     ImGui::PushFont(look().bold_font, 26.0f);
     line(m_title.c_str(), look().text);
     ImGui::PopFont();
@@ -89,7 +98,7 @@ void StartScreen::draw(const rhi::PipelineProgress& progress, float delta_second
     line(progress.stopping || m_closed ? "Closing" : "Getting the graphics ready for this PC", look().text2);
     ImGui::Spacing();
     ImGui::SetCursorPosX(left);
-    ImGui::ProgressBar(std::clamp(progress.fraction, 0.0f, 1.0f), ImVec2(width, 8.0f), "");
+    ImGui::ProgressBar(std::clamp(progress.fraction, 0.0f, 1.0f), ImVec2(width, 8.0f * scale), "");
     ImGui::Spacing();
     line(start_screen_count(progress).c_str(), look().text3);
     line(start_screen_note(m_game, progress.stopping || m_closed), look().text3);
@@ -97,7 +106,11 @@ void StartScreen::draw(const rhi::PipelineProgress& progress, float delta_second
     m_ui->end_frame();
 
     rhi::CommandList* cmd = m_device.begin_frame(&m_swap_chain);
-    if (cmd == nullptr) return; // (skipped: the next is tried)
+    if (cmd == nullptr) {
+        // (Back buffers a resize could not make: asked for again, as the main loop does.)
+        if (!m_device.device_lost()) m_swap_chain.resize(m_window.pixel_width(), m_window.pixel_height());
+        return;
+    }
     const rhi::TextureHandle target = m_swap_chain.current_texture();
     rhi::RenderPassDesc clear;
     clear.colors[0] = {target, rhi::LoadOp::clear, rhi::Color{0.02f, 0.02f, 0.025f, 1.0f}};

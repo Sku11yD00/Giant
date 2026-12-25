@@ -5,6 +5,8 @@
 #include "giant/render/renderer.h"
 #include "giant_test.h"
 
+#include <SDL3/SDL.h> // (synthetic window events)
+
 #include <chrono>
 #include <string>
 #include <thread>
@@ -116,4 +118,27 @@ GIANT_TEST("editor: a renderer started behind the start screen works, one stoppe
         if (s.device->begin_frame(nullptr) != nullptr) s.device->end_frame();
     }
     GIANT_CHECK(s.device->live_pipelines() == before); // (what was made is given back)
+}
+
+GIANT_TEST("editor: files dropped and the focus lost behind the start screen still reach the editor") {
+    Screen s;
+    GIANT_CHECK(s.ok());
+    if (!s.ok()) return;
+    SDL_Event focus{};
+    focus.type = SDL_EVENT_WINDOW_FOCUS_LOST;
+    focus.window.windowID = s.window->sdl_window_id_for_tests();
+    StartScreen screen(*s.window, *s.device, *s.swap_chain, "Test", false, true);
+    SDL_PushEvent(&focus);
+    GIANT_CHECK(screen.show(at(1, 10, 1.0)));
+    const auto kept = screen.take_kept_input();
+    GIANT_CHECK(!kept.empty() && kept.back().type == platform::InputEvent::Type::focus && !kept.back().down);
+    GIANT_CHECK(screen.take_kept_input().empty());
+    // Closing it is seen, before it is shown too, and stays seen.
+    StartScreen early(*s.window, *s.device, *s.swap_chain, "Test", false, true);
+    SDL_Event close{};
+    close.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED;
+    close.window.windowID = s.window->sdl_window_id_for_tests();
+    SDL_PushEvent(&close);
+    GIANT_CHECK(!early.show(at(0, 10, 0.1)) && early.closed());
+    GIANT_CHECK(!early.show(at(1, 10, 1.0)) && early.frames_drawn() == 1);
 }

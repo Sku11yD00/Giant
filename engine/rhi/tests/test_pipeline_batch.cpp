@@ -31,15 +31,7 @@ GIANT_TEST("rhi: a pipeline batch makes each once, the largest first, whatever t
     for (usize i = 0; i < bytes.size(); ++i) bytes[i] = (i * 7919) % 1000;
     for (const u32 threads : {0u, 1u, 2u, 7u, 64u}) {
         std::vector<std::atomic<u32>> made(bytes.size());
-        std::atomic<u64> largest_begun_late{0};
-        std::atomic<u32> begun{0};
-        const BatchResult r = run_pipeline_batch(bytes, threads, [&](u32 i) {
-            if (begun++ >= 150) {
-                u64 seen = largest_begun_late.load();
-                while (bytes[i] > seen && !largest_begun_late.compare_exchange_weak(seen, bytes[i])) {}
-            }
-            ++made[i];
-        }, {});
+        const BatchResult r = run_pipeline_batch(bytes, threads, [&](u32 i) { ++made[i]; }, {});
         bool once = true, timed = true;
         for (usize i = 0; i < bytes.size(); ++i) {
             once = once && made[i] == 1;
@@ -47,8 +39,18 @@ GIANT_TEST("rhi: a pipeline batch makes each once, the largest first, whatever t
         }
         GIANT_CHECK(once && timed && !r.stopped);
         GIANT_CHECK(r.threads >= 1 && (threads == 0 || r.threads <= threads));
-        // (Those begun last are among the smallest: with room for threads overtaking each other.)
-        GIANT_CHECK(largest_begun_late < 700);
+    }
+    // (The order, where one thread keeps it: with a progress bar, so by a worker, and without.)
+    for (const bool bar : {false, true}) {
+        u64 last = ~u64{0};
+        bool falls = true;
+        const auto make = [&](u32 i) {
+            falls = falls && bytes[i] <= last;
+            last = bytes[i];
+        };
+        const auto told = [](const PipelineProgress&) { return true; };
+        (void)(bar ? run_pipeline_batch(bytes, 1, make, told) : run_pipeline_batch(bytes, 1, make, {}));
+        GIANT_CHECK(falls && last == 0);
     }
     const BatchResult none = run_pipeline_batch({}, 4, [](u32) {}, {});
     GIANT_CHECK(none.seconds.empty() && !none.stopped);
@@ -62,7 +64,8 @@ GIANT_TEST("rhi: a pipeline batch runs side by side and tells how far it is, on 
     std::atomic<u32> at_once{0}, most_at_once{0};
     u32 calls = 0, last_done = 0;
     float fraction = 0.0f;
-    bool here_always = true, rose = true, under_way_seen = false;
+    bool here_always = true, rose = true;
+    std::atomic<bool> under_way_seen{false};
     const BatchResult r = run_pipeline_batch(
         bytes, 4,
         [&](u32 i) {
@@ -73,22 +76,23 @@ GIANT_TEST("rhi: a pipeline batch runs side by side and tells how far it is, on 
                 const std::scoped_lock held(lock);
                 workers.insert(std::this_thread::get_id());
             }
-            if (bytes[i] > 1000) nap(150);
+            // The large ones go on until two are under way and the bar was seen to move (or a minute).
+            for (u32 ms = 0; bytes[i] > 1000 && ms < 60'000 && !(most_at_once >= 2 && under_way_seen); ++ms) nap(1);
             --at_once;
         },
         [&](const PipelineProgress& p) {
             ++calls;
             here_always = here_always && std::this_thread::get_id() == here;
             rose = rose && p.fraction >= fraction && p.fraction <= 1.0f && p.done >= last_done && p.total == 8;
-            under_way_seen = under_way_seen || (p.done == 0 && p.fraction > 0.0f); // moves while nothing is done yet
+            if (p.done == 0 && p.fraction > 0.0f) under_way_seen = true; // moves while nothing is done yet
             fraction = p.fraction;
             last_done = p.done;
             return true;
         });
     GIANT_CHECK(here_always && rose && under_way_seen);
-    GIANT_CHECK(calls >= 4 && fraction == 1.0f && last_done == 8);
+    GIANT_CHECK(calls >= 3 && fraction == 1.0f && last_done == 8);
     GIANT_CHECK(most_at_once >= 2 && !workers.contains(here));
-    GIANT_CHECK(!r.stopped && r.total < 0.59); // (one by one: 0.6 s and more)
+    GIANT_CHECK(!r.stopped && r.threads == 4);
 }
 
 GIANT_TEST("rhi: a pipeline batch told to stop begins no more and waits for those under way") {

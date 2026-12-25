@@ -33,7 +33,7 @@ struct BatchResult {
 // none is left alone at the end), on `threads` threads (0: by the processor). `progress` is called on
 // this thread, first at once, then some sixty times a second, and last when all are done; once it returns
 // false no more are begun and the ones under way are waited for (it goes on being called). With one
-// thread and no `progress` everything runs on this thread. `make` must not throw.
+// thread and no `progress` everything runs on this thread. Neither may throw.
 BatchResult run_pipeline_batch(std::span<const u64> bytes, u32 threads, const std::function<void(u32)>& make,
                                const std::function<bool(const PipelineProgress&)>& progress);
 

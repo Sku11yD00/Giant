@@ -650,6 +650,7 @@ int run(const Options& options) {
     renderer_desc.foliage_instances = options.foliage_instances;
     renderer_desc.pipeline_threads = options.pipeline_threads;
     std::unique_ptr<render::Renderer> renderer;
+    std::vector<platform::InputEvent> start_input; // what came in meanwhile and still counts
     {
         // (Its first start on a PC, the driver compiles the shaders: a bar meanwhile, and the window
         // answers. For the editor and an exported game alike.)
@@ -660,10 +661,12 @@ int run(const Options& options) {
             log_info("editor", "the window was closed as it started");
             return 0;
         }
+        start_input = start.take_kept_input();
     }
     if (renderer == nullptr) {
         return 1;
     }
+    const u64 start_frames = device->frames_completed(); // the start screen's: --frames counts from here
     log_info("editor", "renderer ready"); // (start-up's steps, so a run that dies in one says which)
 
     editor::MeshLibrary meshes(renderer.get(), "giant_cache/clusters"); // after the renderer: released first
@@ -1682,6 +1685,10 @@ int run(const Options& options) {
         }
         mark(editor::FramePhase::mcp);
         auto input = window->take_input_events();
+        if (!start_input.empty()) {
+            input.insert(input.begin(), start_input.begin(), start_input.end());
+            start_input.clear();
+        }
         // The gamepad's buttons among them, as keys (in a menu its left stick is the d-pad too, but
         // not while the Controls page waits for a key to bind).
         // The editor's own panels and tools are not the pad's: its buttons count in play and in a game.
@@ -2548,7 +2555,7 @@ int run(const Options& options) {
             report_start = now;
             report_frames = 0;
         }
-        if (options.max_frames != 0 && device->frames_completed() >= options.max_frames) {
+        if (options.max_frames != 0 && device->frames_completed() - start_frames >= options.max_frames) {
             break;
         }
         mark(editor::FramePhase::tail);
@@ -2557,7 +2564,7 @@ int run(const Options& options) {
     menus.store(); // (a game: its settings as they are now, the window's size with them)
     device->wait_idle();
     if (unseen_image.valid()) device->destroy(unseen_image);
-    log_info("editor", "rendered " + std::to_string(device->frames_completed()) + " frames");
+    log_info("editor", "rendered " + std::to_string(device->frames_completed() - start_frames) + " frames");
     const u32 validation_errors = device->validation_errors();
     swap_chain.reset(); // swap chains go before their device
     if (validation_errors > 0) {
