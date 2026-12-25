@@ -3,7 +3,7 @@
 in and out of a house in the sandbox town and tries to break the light on the way. Sections (each can be
 run alone: python indoor_outdoor_probe.py exe L W):
   L  sealed boxes (walls 0.1, 0.25, 0.5 and 1 m; eaves; a thin ceiling under a thick roof; no openings) at noon and with a low sun on one wall:
-     any light inside is a leak (scene_stops against the 1 m box; lit, light-only and bounce views)
+     any light inside is a leak (scene_stops against the open ground beside them; lit, light-only and bounce views)
   W  walks: from 12 m out, through the doorway, into the windowless back room and out again at 1.4 m/s
      (and a 6 m/s run at noon), the eye's exposure and the measured scene every frame, frame times;
      then still views (outside at the door, the threshold, the room, the room looking out, the back room,
@@ -14,6 +14,11 @@ run alone: python indoor_outdoor_probe.py exe L W):
   D  changes: the door shut and opened, a wall knocked out, while looking at the room (how long the
      bounce light takes, does it pop); teleports in and out (the eye's catch-up, pictures through it);
      standing in the doorway turning in and out every second (pumping)
+  O  the light inside, seen from outside (the owner, 12-25), at a held exposure, the lamp on less the lamp off:
+     closed boxes with a lamp in them, at night and at noon (the outside of a wall, the ground at its foot, the
+     roof: any of the lamp's light there is a leak); then the house's open doorway, the light on the floor and
+     the ground every half metre from the room to 8 m out, at night, dusk and noon: does the lamp's light run
+     out over the threshold and mix with the evening's without a step, a line or a change of colour
 Pictures to screenshots/io_*.png; every row to indoor_outdoor_out/rows.jsonl; a summary at the end.
 
     python indoor_outdoor_probe.py giant_editor.exe [sections] [--background]"""
@@ -25,7 +30,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gate_common import Editor, decode_png, frame_stats  # noqa: E402
+from gate_common import LIN, Editor, decode_png, frame_stats  # noqa: E402
 import sandbox  # noqa: E402
 
 HX, HZ = -35.0, -10.0      # the house's middle (west of the street, clear of the town's houses and grove)
@@ -62,14 +67,6 @@ CONDITIONS = [
     ("night_rain_lamp", 23.0, {"preset": "rain"}, True),
     ("night_snow", 2.0, {"preset": "snow"}, False),
 ]
-
-
-def srgb_to_linear(c):
-    c /= 255.0
-    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
-
-
-LIN = [srgb_to_linear(float(i)) for i in range(256)]
 
 
 def picture_stats(width, height, pixels, box=(0.0, 0.0, 1.0, 1.0)):
@@ -302,15 +299,24 @@ def main() -> int:
                             tool("set_render_settings", {"debug_view": view})
                             shot(f"L_{sun_name}_t{t}_{view}", settle=2.0)
                         tool("set_render_settings", {"debug_view": "lit"})
+                    # The open ground beside them, which every box should be far darker than (compared with
+                    # each other, a box that leaks less than the rest would pass for one that shuts out all).
+                    t, bx, bz, fb = boxes_made[0]
+                    cam([bx, fb + 1.5, bz + 6.0], [bx, fb - 1.0, bz + 7.5])
+                    out = shot(f"L_{sun_name}_outside", settle=2.5)
                     for t, *_ in boxes_made:
-                        ref = results[(sun_name, 1.0, "corner")]
                         r = results[(sun_name, t, "corner")]
-                        if r.get("stops") is not None and ref.get("stops") is not None:
-                            d = r["stops"] - ref["stops"]
+                        if r.get("stops") is None or out.get("stops") is None:
+                            problem(f"no scene brightness for the sealed box ({t}, {sun_name})")
+                        elif r.get("lum") is not None and r["lum"] < 1e-3:
+                            # (A black picture leaves the eye's last scene standing: outside's.)
+                            note(f"L {sun_name} sealed {t}: black")
+                        else:
+                            d = r["stops"] - out["stops"]
                             note(f"L {sun_name} sealed {t}: scene {r['stops']:.2f} stops "
-                                 f"({d:+.2f} vs the 1 m box), picture lum {r.get('lum')}")
-                            if d > 1.0:
-                                problem(f"light leaks into a sealed box ({t}, {sun_name}): {d:+.2f} stops")
+                                 f"({d:+.2f} vs the open ground), picture lum {r.get('lum')}")
+                            if d > -3.0:
+                                problem(f"light leaks into a sealed box ({t}, {sun_name}): only {-d:.2f} stops under outside")
                 time_at(12.0)
             safe("L", leak)
 
@@ -492,6 +498,142 @@ def main() -> int:
                         cam(pos, look)
                         shot(f"F_{hours:04.1f}_{vname}", settle=3.0)
             safe("F", f)
+
+        # ---------------------------------------------------------------------------------------- O ---
+        if "O" in sections:
+            level = {"exposure": 1.0}
+
+            def patch(pos, look, settle=0.12):
+                """Linear light (r, g, b) of the middle of the view, at exposure 1, whatever its brightness."""
+                cam(pos, look)
+                time.sleep(settle)
+                for _ in range(6):
+                    tool("set_lighting", {"exposure": level["exposure"]})
+                    editor.hover(3)
+                    path = tool("capture_screenshot", {"max_width": 320, "file_name": "io_O_patch"}).get("saved_to")
+                    with open(path, "rb") as f:
+                        w, h_, px = decode_png(f.read())
+                    rgb, n = [0.0, 0.0, 0.0], 0
+                    for y in range(int(h_ * 0.47), int(h_ * 0.53) + 1):
+                        for x in range(int(w * 0.48), int(w * 0.52) + 1):
+                            i = (y * w + x) * 4
+                            for c in range(3):
+                                rgb[c] += LIN[px[i + c]]
+                            n += 1
+                    rgb = [v / n for v in rgb]
+                    top, was = max(rgb), level["exposure"]
+                    if top > 0.7 and was > 0.02:
+                        level["exposure"] = max(was / 8.0, 0.02)
+                    elif top < 0.05 and was < 90.0:
+                        level["exposure"] = min(was * 8.0, 90.0)
+                    else:
+                        break
+                return [v / was for v in rgb]
+
+            def bright(rgb):
+                return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]
+
+            def inside_out():
+                tool("set_weather", {"preset": "clear", "weather_seconds": 1000, "wetness": 0})
+                tool("set_render_settings", {"auto_exposure": False, "bloom": False, "tone_mapper": "linear"})
+                lamp_on(False)
+                boxes_made = []
+                bz, ih = -58.0, 2.6
+                for i, (kind, t, over) in enumerate((("0.1", 0.1, 0.0), ("0.25", 0.25, 0.0), ("0.5", 0.5, 0.0),
+                                                     ("eaves", 0.25, 1.0))):
+                    bx, fb = -60.0 + i * 9.0, h + t
+                    span = 3 + 2 * t
+                    tool("create_entities", {"entities": [
+                        cube(f"lamplit {kind} floor", bx, h + t / 2, bz, span, t, span, plaster),
+                        cube(f"lamplit {kind} roof", bx, fb + ih + t / 2, bz, span + 2 * over, t, span + 2 * over, plaster),
+                        cube(f"lamplit {kind} w", bx - 1.5 - t / 2, fb + ih / 2, bz, t, ih, span, plaster),
+                        cube(f"lamplit {kind} e", bx + 1.5 + t / 2, fb + ih / 2, bz, t, ih, span, plaster),
+                        cube(f"lamplit {kind} n", bx, fb + ih / 2, bz - 1.5 - t / 2, 3, ih, t, plaster),
+                        cube(f"lamplit {kind} s", bx, fb + ih / 2, bz + 1.5 + t / 2, 3, ih, t, plaster)]})
+                    glow = {"intensity": 3.0, "range": 9.0, "color": [1.0, 0.75, 0.45], "source_radius": 0.1}
+                    inner = tool("create_entity", {**cube(f"lamplit {kind} lamp", bx, fb + ih - 0.5, bz, 0.2, 0.2, 0.2,
+                                                          [0.9, 0.85, 0.7]), "lamp": {"on": False, **glow}})["id"]
+                    boxes_made.append((kind, t, bx, fb, inner, glow))
+                for hours, when in ((23.0, "night"), (12.0, "noon")):
+                    time_at(hours)
+                    for kind, t, bx, fb, inner, glow in boxes_made:
+                        face = bz - 1.5 - t  # its north side: in the shade at noon
+                        places = {
+                            "wall": ([bx, fb + 1.6, face - 2.5], [bx, fb + 1.3, face]),
+                            "wall top": ([bx, fb + 1.6, face - 2.0], [bx + 0.6, fb + ih - 0.15, face]),
+                            "wall corner": ([bx + 1.5, fb + 1.6, face - 2.0], [bx + 1.45, fb + 1.3, face]),
+                            "foot": ([bx, fb + 1.6, face - 1.8], [bx, h, face - 0.15]),
+                            "roof": ([bx, fb + ih + 3.0, bz - 1.5], [bx, fb + ih + t, bz]),
+                        }
+                        got = {}
+                        for on in (False, True):
+                            tool("set_entity", {"id": inner, "lamp": {"on": on, **glow}})
+                            cam(*places["wall"])
+                            time.sleep(2.5)
+                            got[on] = {k: patch(*v) for k, v in places.items()}
+                        room = bright(patch([bx, fb + 1.5, bz + 0.8], [bx, fb + 1.3, bz - 1.5], settle=0.5))
+                        tool("set_entity", {"id": inner, "lamp": {"on": False, **glow}})
+                        leaks = {k: bright(got[True][k]) - bright(got[False][k]) for k in places}
+                        row({"inside_out": kind, "when": when, "room": room, "off": got[False], "on": got[True]})
+                        note(f"O {when} closed box {kind}, lamp on: inside wall {room:.4f}; outside it adds "
+                             + ", ".join(f"{k} {v:.5f} ({100 * v / max(room, 1e-6):.2f}% of inside, "
+                                         f"{bright(got[False][k]):.5f} before)" for k, v in leaks.items()))
+                        if room < 0.01:
+                            problem(f"O {when} box {kind}: the lamp hardly lights its own room ({room:.4f}): nothing tested")
+                        for k, v in leaks.items():
+                            # (By day a picture's steps are coarser than a hundredth of the lamp's light.)
+                            if v > max(0.01 * room, 0.03 * bright(got[False][k])):
+                                problem(f"O {when}: lamplight comes through a closed box ({kind}) onto its {k}: "
+                                        f"{100 * v / max(room, 1e-6):.1f}% of the wall inside")
+                # The doorway, open: light only, so that wood and grass read alike.
+                tool("set_entity", {"id": door, "position": door_open})
+                tool("set_render_settings", {"debug_view": "lighting"})
+                steps = [-0.5 + 0.5 * i for i in range(18)]
+                for hours, when in ((23.0, "night"), (20.2, "dusk"), (12.0, "noon")):
+                    time_at(hours)
+                    got = {}
+                    for on in (False, True):
+                        lamp_on(on)
+                        cam(at(2.0, 0.0), at(5.0, 0.0, 0.0))
+                        time.sleep(3.0)
+                        line = []
+                        for dx in steps:
+                            ground = 0.0 if dx <= X + T else -FLOOR
+                            line.append(patch(at(dx - 0.9, 0.0, 1.5), at(dx, 0.0, ground)))
+                        got[on] = line
+                    lamp_part = [[a - b for a, b in zip(p, q)] for p, q in zip(got[True], got[False])]
+                    row({"doorway": when, "x": steps, "off": got[False], "on": got[True]})
+                    for name, line in (("without the lamp", got[False]), ("with it", got[True]), ("the lamp's", lamp_part)):
+                        note(f"O {when} doorway, {name}, by metres from the room's middle (door at {X}): "
+                             + " ".join(f"{dx:g}:{bright(c):.4f}" for dx, c in zip(steps, line)))
+                    if when != "noon":  # (by day the lamp's part is lost in the steps of the picture)
+                        for (x0, a), (x1, b) in zip(zip(steps, lamp_part), zip(steps[1:], lamp_part[1:])):
+                            ya, yb = bright(a), bright(b)
+                            if x0 >= 1.5 and ya > 0.002 and not 0.45 < yb / ya < 1.25:
+                                problem(f"O {when}: the lamp's light steps x{yb / ya:.2f} from {x0:g} to {x1:g} m")
+                        tint = [c[2] / max(c[0], 1e-6) for c in lamp_part]
+                        inner, outer = tint[steps.index(2.0)], tint[steps.index(4.5)]
+                        note(f"O {when} doorway: the lamp's blue/red {inner:.3f} inside, {outer:.3f} outside")
+                # And to look at: the house from the door's and the window's side, the eye free.
+                tool("set_render_settings", {"debug_view": "lit", "auto_exposure": True})
+                tool("set_lighting", {"exposure": 1.0})
+                lamp_on(True)
+                for hours, when in ((23.0, "night"), (20.2, "dusk"), (12.0, "noon")):
+                    time_at(hours)
+                    for name, pos, look in (("door", at(9.0, 3.0), at(X, 0.0, 1.0)), ("window", at(3.0, 11.0), at(1.0, Z, 1.2)),
+                                            ("over_sill", at(1.0, Z + 1.5, 1.7), at(1.0, 0.0, 0.8)),
+                                            ("threshold", at(0.5, 0.0), at(6.0, 0.0, 0.0))):
+                        cam(pos, look)
+                        shot(f"O_{when}_{name}", settle=2.5)
+                lamp_on(False)
+
+            def back_to_normal():
+                tool("set_render_settings", {"debug_view": "lit", "auto_exposure": True, "bloom": True,
+                                             "tone_mapper": "pbr_neutral"})
+                tool("set_lighting", {"exposure": 1.0})
+                time_at(12.0)
+            safe("O", inside_out)
+            safe("O (after)", back_to_normal)
 
         # ---------------------------------------------------------------------------------------- D ---
         if "D" in sections:
