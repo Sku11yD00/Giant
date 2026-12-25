@@ -1377,7 +1377,7 @@ GIANT_TEST("render: d3d12 lights a scene on the software adapter") {
             frame.decals = decals;
             const auto flat = draw(gpu, false, false);
             decals[0].height_map = height_map;
-            decals[0].depth = 0.05f;
+            decals[0].depth = 0.2f; // (a pixel is near 4 cm here: a shallower hole's shade is under one, and left out)
             frame.decals = decals;
             const auto sunk = draw(gpu, false, false);
             GIANT_CHECK(flat.size() == k_w * k_h * 4 && sunk.size() == flat.size());
