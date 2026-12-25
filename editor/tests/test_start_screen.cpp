@@ -21,8 +21,6 @@ namespace {
 
 struct Screen {
     std::unique_ptr<platform::Window> window;
-    std::unique_ptr<rhi::Device> device;
-    std::unique_ptr<rhi::SwapChain> swap_chain;
 
     Screen() {
         platform::WindowDesc desc;
@@ -30,16 +28,8 @@ struct Screen {
         desc.width = 800;
         desc.height = 450;
         window = platform::Window::create(desc);
-        rhi::DeviceDesc device_desc;
-        device_desc.backend = rhi::Backend::null;
-        device = rhi::create_device(device_desc);
-        rhi::SwapChainDesc sc;
-        sc.width = 800;
-        sc.height = 450;
-        sc.native_window = window != nullptr ? window->native().hwnd : nullptr;
-        if (device != nullptr) swap_chain = device->create_swap_chain(sc);
     }
-    bool ok() const { return window != nullptr && device != nullptr && swap_chain != nullptr; }
+    bool ok() const { return window != nullptr; }
 };
 
 rhi::PipelineProgress at(u32 done, u32 total, double seconds) {
