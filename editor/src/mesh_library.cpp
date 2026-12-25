@@ -8,6 +8,7 @@
 #include "giant/anim/motion.h"
 #include "giant/core/log.h"
 #include "giant/geometry/assembly.h"
+#include "giant/geometry/breakable.h"
 #include "giant/geometry/chop.h"
 #include "giant/geometry/clusters.h"
 #include "giant/geometry/fbx.h"
@@ -60,6 +61,18 @@ std::string to_utf8(const std::filesystem::path& path) {
 // inside the file (the texture cooker reads it from there), else the file
 // beside it, relative to where the mesh's path is relative to. "" (with a
 // warning) if it is missing or too long a path.
+bool is_gltf_path(std::string_view path) {
+    const auto ends = [path](std::string_view tail) {
+        if (path.size() < tail.size()) return false;
+        for (usize i = 0; i < tail.size(); ++i) {
+            const char c = path[path.size() - tail.size() + i];
+            if ((c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c) != tail[i]) return false;
+        }
+        return true;
+    };
+    return ends(".glb") || ends(".gltf");
+}
+
 std::string image_path(const geometry::ImportedImage& image, const std::string& mesh_path,
                        std::vector<std::string>& warnings) {
     if (image.empty()) return {};
@@ -1151,6 +1164,18 @@ MeshLibrary::Loaded MeshLibrary::reload(std::string_view path) {
     return import(normalize(path), existing);
 }
 
+void MeshLibrary::read_file_objects(const std::string& file, std::span<const std::string> objects, bool reload) {
+    const std::string base = normalize(file);
+    std::vector<std::string> wanted;
+    for (const std::string& o : objects) {
+        const std::string path = base + "|" + o;
+        if ((reload || find(path) == nullptr) && !m_read_objects.contains(path)) wanted.push_back(o);
+    }
+    if (wanted.empty()) return;
+    std::vector<geometry::ImportResult> read = geometry::import_gltf_nodes(from_utf8(base), wanted);
+    for (usize i = 0; i < wanted.size(); ++i) m_read_objects[base + "|" + wanted[i]] = std::move(read[i]);
+}
+
 MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) {
     if (path.empty() || path == ".") {
         return {nullptr, "no file given"};
@@ -1168,6 +1193,15 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
     };
     const std::filesystem::path file = from_utf8(path);
     const std::optional<TreeName> tree = tree_name(path);
+    // "file.glb|object": an object of a glTF alone (a pre-cut breakable file's piece). Its look
+    // reads the file's own images (`look_path`).
+    std::string node_file;
+    std::string node_name;
+    if (const usize bar = path.find('|'); bar != std::string::npos && is_gltf_path(path.substr(0, bar))) {
+        node_file = path.substr(0, bar);
+        node_name = path.substr(bar + 1);
+    }
+    const std::string& look_path = node_file.empty() ? path : node_file;
     u32 leaf_triangles = 0;
     geometry::ImportResult imported;
     std::optional<AssemblySource> assembly;
@@ -1241,7 +1275,28 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
     } else if (path.starts_with(k_tree_prefix)) {
         return {nullptr, path + ": not a tree's name (\"@tree/<broadleaf or conifer>/<seed>/<wood or leaves>\")"};
     } else {
-        imported = geometry::is_fbx_path(file) ? geometry::import_fbx_file(file) : geometry::import_gltf_file(file);
+        if (!node_file.empty()) {
+            // One piece of a pre-cut file ("house.glb|L1_wall_03"): that object alone, in its own
+            // frame (read with the others by read_file_objects, else now).
+            if (!m_read_objects.contains(path) && geometry::is_breakable_gltf(from_utf8(node_file))) {
+                // (A scene's pre-cut kit loading: its other pieces are asked for next, so all of the
+                // file's are read now, once, rather than the file once a piece. Another file's left
+                // unasked are let go.)
+                std::erase_if(m_read_objects, [&](const auto& o) { return !o.first.starts_with(node_file + "|"); });
+                const geometry::BreakableFile pieces = geometry::read_breakable_gltf(from_utf8(node_file));
+                std::vector<std::string> names;
+                for (const geometry::BreakablePiece& b : pieces.pieces) names.push_back(b.name);
+                if (std::find(names.begin(), names.end(), node_name) != names.end()) read_file_objects(node_file, names, replace != nullptr);
+            }
+            if (const auto read = m_read_objects.find(path); read != m_read_objects.end()) {
+                imported = std::move(read->second);
+                m_read_objects.erase(read);
+            } else {
+                imported = geometry::import_gltf_node(from_utf8(node_file), node_name);
+            }
+        } else {
+            imported = geometry::is_fbx_path(file) ? geometry::import_fbx_file(file) : geometry::import_gltf_file(file);
+        }
     }
     if (!imported.ok()) {
         return {nullptr, path + ": " + imported.error};
@@ -1635,7 +1690,7 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
                 m.name = part.name;
                 const bool later = p > 0 && imported.has_uvs;
                 part.hidden = p > 0 && clear_shell(m) && !named_as_glass(m.name);
-                part.material = file_material(m, path, true, mesh->warnings, later, &part.cut_out, part.hidden);
+                part.material = file_material(m, look_path, true, mesh->warnings, later, &part.cut_out, part.hidden);
             }
         }
         if (cc) {
@@ -1704,7 +1759,7 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
             for (const geometry::ImportedMaterial& m : imported.materials) total += m.triangles;
             // (Mostly the same warnings as the part's look gave: only the new ones told.)
             std::vector<std::string> told;
-            mesh->whole_material = file_material(busiest, path, busiest.triangles * 4 >= total * 3, told);
+            mesh->whole_material = file_material(busiest, look_path, busiest.triangles * 4 >= total * 3, told);
             for (std::string& w : told) {
                 if (std::find(mesh->warnings.begin(), mesh->warnings.end(), w) == mesh->warnings.end()) {
                     mesh->warnings.push_back("drawn whole (scattered): " + std::move(w));
@@ -1719,7 +1774,7 @@ MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) 
             mesh->warnings.push_back("most of the file has no material; entities given it take the default look unless they give one");
         } else {
             const bool maps = busiest.triangles * 4 >= total * 3;
-            mesh->material = file_material(busiest, path, maps, mesh->warnings);
+            mesh->material = file_material(busiest, look_path, maps, mesh->warnings);
             // (Drawn whole: a Character Creator prop. Its look from the JSON beside it, never
             // hidden or cut out, as it is the entity's own.)
             if (const CcMaterial* material = maps ? cc_of(0) : nullptr) {

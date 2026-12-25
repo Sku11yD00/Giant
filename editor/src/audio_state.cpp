@@ -624,6 +624,9 @@ float hardness_of(world::Surface surface) {
     case world::Surface::standard: return 0.6f;
     case world::Surface::brick: return 0.8f;
     case world::Surface::concrete: return 0.9f;
+    case world::Surface::stone: return 0.92f;
+    case world::Surface::plaster: return 0.6f;
+    case world::Surface::drywall: return 0.4f;
     case world::Surface::glass: return 0.9f;
     case world::Surface::metal: return 0.95f;
     }
