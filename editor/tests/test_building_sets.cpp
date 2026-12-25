@@ -385,3 +385,101 @@ GIANT_TEST("building sets: a folder's files a scene cannot keep are skipped and 
     const ai::CommandResult placed = f.run("place_building_pieces", {{"set", "s"}, {"pieces", pieces}});
     GIANT_CHECK(placed.ok && placed.value["kits_made"].size() == usize{2});
 }
+
+GIANT_TEST("building walls: a line fills with whole walls, a half gap takes a half wall, any other gap a cut wall, posts on the points") {
+    world::BuildingSet set;
+    set.name = "s";
+    set.width = 4.0f;
+    set.pieces = {{BuildingRole::wall, "w.glb", "", 1.0f}, {BuildingRole::half_wall, "h.glb", "", 1.0f}, {BuildingRole::corner, "c.glb", "", 1.0f}};
+    const std::vector<DVec3> line{{0, 2, 0}, {10, 2, 0}, {10, 2, -3}};
+    usize cut = 0;
+    const std::vector<PiecePlace> p = plan_walls(set, line, false, true, &cut);
+    // 10 m: two walls and a half; 3 m: a wall cut to 3/4; three posts.
+    usize walls = 0, halves = 0, posts = 0;
+    for (const PiecePlace& w : p) {
+        walls += w.role == BuildingRole::wall;
+        halves += w.role == BuildingRole::half_wall;
+        posts += w.role == BuildingRole::corner;
+        GIANT_CHECK_NEAR(w.at.y, 2.0, 1e-12);
+    }
+    GIANT_CHECK(walls == 3 && halves == 1 && posts == 3 && cut == 1);
+    GIANT_CHECK_NEAR(p[1].at.x, 4.0, 1e-9);
+    GIANT_CHECK(p[2].role == BuildingRole::half_wall);
+    GIANT_CHECK_NEAR(p[2].at.x, 8.0, 1e-9);
+    // The second side runs along -z: yaw 90, cut to 0.75.
+    GIANT_CHECK_NEAR(p[3].yaw, 90.0f, 1e-4);
+    GIANT_CHECK_NEAR(p[3].stretch, 0.75f, 1e-6);
+    // A side a hair under whole modules (float points on a grid) cuts nothing.
+    const std::vector<DVec3> grid{{0, 0, 0}, {7.9999999, 0, 0}};
+    GIANT_CHECK(plan_walls(set, grid, false, false, &cut).size() == usize{2} && cut == 0);
+    // Closed: the last side back to the first point, a post on each point once.
+    const std::vector<DVec3> square{{0, 0, 0}, {8, 0, 0}, {8, 0, 8}, {0, 0, 8}};
+    const std::vector<PiecePlace> room = plan_walls(set, square, true, true, &cut);
+    GIANT_CHECK(room.size() == usize{8 + 4});
+}
+
+GIANT_TEST("building rooms: walls round, floor tiles inside along the first side, a ceiling a storey up, one undo") {
+    Fixture f;
+    GIANT_CHECK(f.run("make_grey_box_set").ok);
+    // An L-shaped room 12 x 8 with a 4 x 4 bite: 3 x 2 cells of 4 m but the one in the bite.
+    const Json outline = {at(0, 0, 0), at(12, 0, 0), at(12, 0, 8), at(4, 0, 8), at(4, 0, 4), at(0, 0, 4)};
+    const ai::CommandResult r = f.run("build_room", {{"set", "grey box"}, {"points", outline}, {"ceiling", true}});
+    GIANT_CHECK(r.ok);
+    usize walls = 0, floors = 0, posts = 0, ceilings = 0;
+    for (const Json& id : r.value["ids"]) {
+        const world::Entity& e = *f.state.scene.find(id.get<world::EntityId>());
+        if (e.name == "wall") ++walls;
+        if (e.name == "corner") ++posts;
+        if (e.name == "floor") {
+            if (e.transform.position.y > 1.0) ++ceilings;
+            else ++floors;
+        }
+    }
+    GIANT_CHECK(walls == usize{(12 + 8 + 8 + 4 + 4 + 4) / 4});
+    GIANT_CHECK(posts == usize{6});
+    GIANT_CHECK(floors == usize{5} && ceilings == usize{5});
+    GIANT_CHECK(r.value["walls_cut"].get<usize>() == usize{0});
+    // Every floor tile inside the outline, none in the bite.
+    KitBoxes boxes;
+    for (const Json& id : r.value["ids"]) {
+        const world::Entity& e = *f.state.scene.find(id.get<world::EntityId>());
+        if (e.name != "floor" || e.transform.position.y > 1.0) continue;
+        const std::optional<WorldBox> b = entity_box(f.state.scene, &f.meshes, e, &boxes);
+        GIANT_CHECK(b.has_value());
+        const double mx = (b->lo.x + b->hi.x) * 0.5;
+        const double mz = (b->lo.z + b->hi.z) * 0.5;
+        GIANT_CHECK(mx > 0 && mx < 12 && mz > 0 && mz < 8 && !(mx < 4 && mz > 4));
+        GIANT_CHECK_NEAR(b->hi.y, 0.0, 1e-4);
+    }
+    GIANT_CHECK(f.commands.undo());
+    GIANT_CHECK(f.state.scene.entities().empty());
+    // Refused: too many pieces at once, no such set, points all in one place.
+    GIANT_CHECK(!f.run("build_walls", {{"set", "grey box"}, {"points", {at(0, 0, 0), at(1e6, 0, 0)}}}).ok);
+    GIANT_CHECK(!f.run("build_walls", {{"set", "none"}, {"points", {at(0, 0, 0), at(4, 0, 0)}}}).ok);
+    GIANT_CHECK(!f.run("build_walls", {{"set", "grey box"}, {"points", {at(1, 0, 1), at(1, 0, 1)}}}).ok);
+    // A turned room: walls meet its corners, floors follow its sides.
+    const double c = std::cos(0.5), s = std::sin(0.5);
+    const auto turned = [&](double x, double z) { return at(x * c - z * s, 0, x * s + z * c); };
+    const ai::CommandResult t = f.run("build_room", {{"set", "grey box"}, {"points", {turned(0, 0), turned(8, 0), turned(8, 8), turned(0, 8)}}});
+    GIANT_CHECK(t.ok);
+    usize turned_floors = 0;
+    for (const Json& id : t.value["ids"]) turned_floors += f.state.scene.find(id.get<world::EntityId>())->name == "floor";
+    GIANT_CHECK(turned_floors == usize{4});
+}
+
+GIANT_TEST("building tool: points land on the module grid at the first point's height, a room closes near its first point") {
+    bool closing = true;
+    const DVec3 first = build_point({3.1, 1.25, -5.9}, 4.0, false, {}, false, &closing);
+    GIANT_CHECK(first == (DVec3{4.0, 1.25, -4.0}) && !closing);
+    GIANT_CHECK(build_point({3.1, 1.25, -5.9}, 4.0, true, {}, false, nullptr) == (DVec3{3.1, 1.25, -5.9})); // Ctrl: off the grid
+    const std::vector<DVec3> room{{0, 2, 0}, {8, 2, 0}, {8, 2, 8}};
+    GIANT_CHECK(build_point({0.4, 7.0, 9.6}, 4.0, false, room, true, &closing) == (DVec3{0.0, 2.0, 8.0}) && !closing);
+    GIANT_CHECK(build_point({1.0, 7.0, 0.9}, 4.0, true, room, true, &closing) == room[0] && closing);
+    GIANT_CHECK(build_point({1.0, 7.0, 0.9}, 4.0, true, room, false, &closing) == (DVec3{1.0, 2.0, 0.9}) && !closing); // walls: no closing
+    // The tool picks the first set when none is named.
+    Fixture f;
+    register_viewport_commands(f.commands, f.state);
+    GIANT_CHECK(f.run("make_grey_box_set").ok);
+    const ai::CommandResult t = f.run("set_viewport_tool", {{"tool", "build"}, {"build_room", true}});
+    GIANT_CHECK(t.ok && t.value["build_set"] == "grey box" && t.value["build_room"] == true && t.value["tool"] == "build");
+}

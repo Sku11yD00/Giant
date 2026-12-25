@@ -13669,8 +13669,21 @@ lies under its place; a post stands centred), solid by the hull round its
 shape except windows, doors and gables, whose hull would fill their hole
 (they are solid once cut). Variants of a role are picked by weight from a
 hash of the place, so placing again picks the same. Undo keeps only the
-ids; what it takes away is what redo puts back. Tools that draw walls,
-rooms, storeys and roofs are to build on this.
+ids; what it takes away is what redo puts back.
+
+*Drawing walls and rooms.* `build_walls` fills a line of points with a
+set's walls end to end from each side's first point (`plan_walls`): a
+leftover about half the module is a half_wall, any other a wall cut to it
+(the placement stretched along its run, counted as `walls_cut`), a corner
+post on every point. `build_room` does that round a closed outline and lays
+floor tiles (`plan_floor`) on the module's grid from the first point along
+the first side, each tile whose middle is inside (so L shapes and turned
+rooms fill), and a ceiling a storey up if asked. Both are one undo step,
+refused past 20,000 pieces before anything is planned. The viewport's Build
+tool (B; right-click its button for the set and walls or a room) puts
+clicked points on the module grid (`build_point`; Ctrl: off it), draws the
+line with a mark every module, and runs one of the two on Enter, a double
+click, or a click on a room's first point.
 
 *Frame budget.* `make_building_set` (measuring the walls) and the first
 placement of each mesh file import the file on the main thread, as placing

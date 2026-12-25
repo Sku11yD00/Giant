@@ -46,7 +46,7 @@ Json triple(double limit, const char* description) {
 DVec3 dvec3(const Json& j) { return {j[0].get<double>(), j[1].get<double>(), j[2].get<double>()}; }
 Json json(const DVec3& v) { return Json::array({v.x, v.y, v.z}); }
 
-constexpr std::array<const char*, 4> k_tool_names = {"pick", "position", "rotation", "scale"};
+constexpr std::array<const char*, 5> k_tool_names = {"pick", "position", "rotation", "scale", "build"};
 
 } // namespace
 
@@ -58,7 +58,7 @@ Json tool_json(const ViewportTool& t) {
     return {{"tool", tool_name(t.kind)}, {"local", t.local}, {"snap", t.snap},
             {"snap_position", t.snap_position}, {"snap_rotation", t.snap_rotation}, {"snap_scale", t.snap_scale},
             {"grid_anchor", to_string(t.grid_anchor)}, {"snap_pieces", t.snap_pieces}, {"snap_reach", t.snap_reach},
-            {"show_grid", t.show_grid}};
+            {"show_grid", t.show_grid}, {"build_set", t.build_set}, {"build_room", t.build_room}};
 }
 
 Json pause_json(const EditorState& state) {
@@ -387,10 +387,15 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
          "size). While snapping: `grid_anchor` (which point lands on the grid: automatic, the thing's origin where it "
          "lies on a face of its box, else the box's low face; pivot; corner, the box's low corner), `snap_pieces` (a "
          "moved thing clicks flush with the faces of things within `snap_reach` metres, so modular walls, floors and "
-         "roofs meet edge to edge), `show_grid` (the grid drawn under what is moved or dropped). Any part, all checked "
-         "first. View state: not undoable. Returns the tool as it is now.",
+         "roofs meet edge to edge), `show_grid` (the grid drawn under what is moved or dropped). The build tool (key "
+         "B): clicks on the ground put points on the module grid of the building set `build_set` (Ctrl held: off it), "
+         "Enter or a double click builds walls through them (build_walls), or with `build_room` true a room round "
+         "them (build_room; clicking the first point again closes it too); Backspace takes the last point back, Esc "
+         "all. Any part, all checked first. View state: not undoable. Returns the tool as it is now.",
          Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
-             "tool": {"type": "string", "enum": ["pick", "position", "rotation", "scale"]},
+             "tool": {"type": "string", "enum": ["pick", "position", "rotation", "scale", "build"]},
+             "build_set": {"type": "string", "maxLength": 128},
+             "build_room": {"type": "boolean"},
              "local": {"type": "boolean"},
              "snap": {"type": "boolean"},
              "snap_position": {"type": "number", "minimum": 0.001, "maximum": 100},
@@ -423,6 +428,12 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
              if (args.contains("snap_pieces")) t.snap_pieces = args["snap_pieces"].get<bool>();
              if (args.contains("snap_reach")) t.snap_reach = args["snap_reach"].get<float>();
              if (args.contains("show_grid")) t.show_grid = args["show_grid"].get<bool>();
+             if (args.contains("build_set")) t.build_set = args["build_set"].get<std::string>();
+             if (args.contains("build_room")) t.build_room = args["build_room"].get<bool>();
+             // (Building with no set named: the first there is.)
+             if (t.kind == ViewportTool::Kind::build && t.build_set.empty() && !state.scene.building_sets.empty()) {
+                 t.build_set = state.scene.building_sets.front().name;
+             }
              state.tool = t;
              return CommandResult::success(tool_json(t));
          }});

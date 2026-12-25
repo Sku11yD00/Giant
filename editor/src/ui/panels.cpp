@@ -1027,11 +1027,15 @@ struct ToolChoice {
     const char* about;
     const char* key;
 };
-constexpr std::array<ToolChoice, 4> k_tools = {{
+constexpr std::array<ToolChoice, 5> k_tools = {{
     {ViewportTool::Kind::pick, icons::mouse_pointer_2, "Pick", "Click a thing in the viewport to pick it. No handles.", "Q"},
     {ViewportTool::Kind::position, icons::move, "Position", "Arrows on what is picked: drag one to change its position along it.", "W"},
     {ViewportTool::Kind::rotation, icons::rotate_cw, "Rotation", "Rings on what is picked: drag one to change its rotation.", "E"},
     {ViewportTool::Kind::scale, icons::scale_3d, "Scale", "Boxes on what is picked: drag one to change its scale (bigger or smaller).", "R"},
+    {ViewportTool::Kind::build, icons::house, "Build",
+     "Click on the ground to draw walls from a building set, on its grid. Enter or double-click builds; Backspace "
+     "takes a point back, Esc all. Right-click for the set and walls or a room.",
+     "B"},
 }};
 
 } // namespace
@@ -1056,6 +1060,20 @@ void EditorPanels::draw_toolbar() {
             if (bar_button(t.icon, nullptr, t.name, tool.kind == t.kind, t.name, t.about, t.key)) {
                 run("set_viewport_tool", {{"tool", tool_name(t.kind)}});
             }
+        }
+        // (Right-click Build: which building set, and walls or a room.)
+        if (ImGui::BeginPopupContextItem("build settings")) {
+            if (m_state.scene.building_sets.empty()) {
+                ImGui::TextDisabled("No building sets yet.");
+                if (ImGui::Selectable("Make a grey-box set")) run("make_grey_box_set");
+            }
+            for (const world::BuildingSet& b : m_state.scene.building_sets) {
+                if (ImGui::RadioButton(b.name.c_str(), tool.build_set == b.name)) run("set_viewport_tool", {{"build_set", b.name}});
+            }
+            ImGui::Separator();
+            if (ImGui::RadioButton("Walls along the points", !tool.build_room)) run("set_viewport_tool", {{"build_room", false}});
+            if (ImGui::RadioButton("A room round them (walls and floor)", tool.build_room)) run("set_viewport_tool", {{"build_room", true}});
+            ImGui::EndPopup();
         }
         bar_divider();
         {

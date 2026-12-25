@@ -371,11 +371,11 @@ struct FreeInShares {
     }
 };
 
-// The viewport's tool (the toolbar's Pick, Position, Rotation and Scale; Q, W, E, R) and its steps
+// The viewport's tool (the toolbar's Pick, Position, Rotation, Scale and Build; Q, W, E, R, B) and its steps
 // (set_viewport_tool). View state, not undoable.
 struct ViewportTool {
-    enum class Kind : u8 { pick, position, rotation, scale };
-    Kind kind = Kind::position;  // pick: a click picks, no handles shown
+    enum class Kind : u8 { pick, position, rotation, scale, build };
+    Kind kind = Kind::position;  // pick: a click picks, no handles shown; build: clicks draw walls (below)
     bool local = false;      // the handles along the thing's own axes (else the world's)
     bool snap = false;       // moves in steps (Ctrl held while dragging does the other)
     float snap_position = 0.5f;  // metres: the world grid's spacing (moves and drops land on it, world axes)
@@ -388,6 +388,10 @@ struct ViewportTool {
     bool snap_pieces = true;
     float snap_reach = 0.25f;
     bool show_grid = true;
+    // The build tool: clicks on the ground put down points on the set's module grid, and finishing
+    // builds walls along them (build_walls) or, with `build_room`, a room round them (build_room).
+    std::string build_set;
+    bool build_room = false;
 };
 const char* tool_name(ViewportTool::Kind kind);
 

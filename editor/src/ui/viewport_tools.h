@@ -10,7 +10,9 @@
 // While snapping (the toolbar's Snap; Ctrl held does the other), moves along
 // the world's axes and drops land on the world grid, a moved thing clicks
 // flush with the pieces near it, turns land on whole steps, and the grid is
-// drawn under what is moved or dropped (grid_snap.h).
+// drawn under what is moved or dropped (grid_snap.h). The build tool (B) draws
+// walls and rooms from a building set: clicks put points on its module grid,
+// finishing runs build_walls or build_room (building_commands.h).
 #pragma once
 
 #include "../asset_index.h"
@@ -40,6 +42,7 @@ private:
     void draw_links();
     void keys();
     void draw_drop(float view_min_x, float view_min_y, float view_max_x, float view_max_y);
+    void draw_build(bool in_view);
     // The grid round `centre` on the level of its height (show_grid), faded with distance.
     void draw_grid(const DVec3& centre, double step) const;
 
@@ -91,6 +94,18 @@ private:
     std::vector<NavLinkLine> m_link_lines;
     std::vector<NavLinkLabel> m_link_labels;
     NavLinkScratch m_link_scratch;
+    // The build tool's points so far, and the ground under the pointer (found again only when the pointer or
+    // the camera moved).
+    std::vector<DVec3> m_build_points;
+    struct BuildLook {
+        float x = -1.0f, y = -1.0f;
+        DVec3 camera{};
+        float yaw = 0.0f, pitch = 0.0f;
+        u64 changes = 0;
+        DVec3 ground{};
+        bool valid = false;
+    };
+    BuildLook m_build_look;
 };
 
 } // namespace giant::editor
