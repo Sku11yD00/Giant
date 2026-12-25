@@ -1,0 +1,19 @@
+indoor_outdoor: NVIDIA GeForce RTX 5090
+indoor_outdoor: W noon: outside scene -2.500990152359009 stops, inside -8.191290855407715: 5.69 stops apart; eye +0.03 out / +3.60 in (+3.57); settles 10.44 s going in, 0.8 s coming out; under-shoot coming out -0.05; start/end outside differ -0.12; frames median 8.34 p99 9.53 worst 10.1 hitches 0
+indoor_outdoor: W noon_run: outside scene -2.500858783721924 stops, inside -8.197879791259766: 5.70 stops apart; eye +0.03 out / +3.60 in (+3.57); settles 4.33 s going in, 1.88 s coming out; under-shoot coming out -0.0; start/end outside differ -0.12; frames median 8.33 p99 9.64 worst 10.0 hitches 0
+indoor_outdoor: W_noon_out_door {'mult': 1.5831623077392578, 'stops': -3.136740207672119, 'lum': 0.0962, 'clipped': 0.0, 'crushed': 0.006, 'blue_red': 0.838}
+indoor_outdoor: W_noon_threshold {'mult': 12.125731468200684, 'stops': -7.7481689453125, 'lum': 0.0529, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.292}
+indoor_outdoor: W_noon_room {'mult': 12.125731468200684, 'stops': -7.719205379486084, 'lum': 0.0312, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.28}
+indoor_outdoor: W_noon_room_out {'mult': 12.125731468200684, 'stops': -7.300315856933594, 'lum': 0.1877, 'clipped': 0.132, 'crushed': 0.0, 'blue_red': 0.377}
+indoor_outdoor: W_noon_back_room {'mult': 12.125731468200684, 'stops': -8.152153015136719, 'lum': 0.0192, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.388}
+indoor_outdoor: W_noon_ceiling_joint {'mult': 12.125731468200684, 'stops': -7.457896709442139, 'lum': 0.0366, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.141}
+indoor_outdoor: W_noon_window_patch {'mult': 12.125731468200684, 'stops': -7.546106815338135, 'lum': 0.075, 'clipped': 0.031, 'crushed': 0.0, 'blue_red': 0.375}
+indoor_outdoor: W_noon_corner_floor {'mult': 12.125731468200684, 'stops': -7.793712139129639, 'lum': 0.0376, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.312}
+indoor_outdoor: W noon: room still for 60 frames, scene stops spread 0.000
+indoor_outdoor: W noon: room lum 0.0312 clipped 0.0 crushed 0.0 blue/red 0.28; looking out: doorway clipped 0.487, wall lum 0.0434; back room lum 0.0192
+indoor_outdoor: SUMMARY
+   W noon: outside scene -2.500990152359009 stops, inside -8.191290855407715: 5.69 stops apart; eye +0.03 out / +3.60 in (+3.57); settles 10.44 s going in, 0.8 s coming out; under-shoot coming out -0.05; start/end outside differ -0.12; frames median 8.34 p99 9.53 worst 10.1 hitches 0
+   W noon_run: outside scene -2.500858783721924 stops, inside -8.197879791259766: 5.70 stops apart; eye +0.03 out / +3.60 in (+3.57); settles 4.33 s going in, 1.88 s coming out; under-shoot coming out -0.0; start/end outside differ -0.12; frames median 8.33 p99 9.64 worst 10.0 hitches 0
+   W noon: room still for 60 frames, scene stops spread 0.000
+   W noon: room lum 0.0312 clipped 0.0 crushed 0.0 blue/red 0.28; looking out: doorway clipped 0.487, wall lum 0.0434; back room lum 0.0192
+indoor_outdoor: PROBLEMS 0
