@@ -22,15 +22,17 @@ def run(tag, name, cmd, pkg, minutes):
     n = resets()
     say(tag, name, "rc", rc, "%.1f min" % ((time.time() - t0) / 60), "driver resets", n, time.strftime("%H:%M:%S"))
     if n or rc == "HUNG": say("STOP"); sys.exit(1)
-    for f in glob.glob(os.path.join(pkg, "screenshots", "io_*.png")) + glob.glob(os.path.join(pkg, "screenshots", "sky_*.png")):
+    for f in glob.glob(os.path.join(pkg, "screenshots", "io_*.png")) + glob.glob(os.path.join(pkg, "screenshots", "sky_*.png")) + glob.glob(os.path.join(pkg, "screenshots", "*wood*.png")):
         if os.path.getmtime(f) >= t0: shutil.move(f, os.path.join(o, os.path.basename(f)))
     for d in ("indoor_outdoor_out", "skyscraper_out"):
         d = os.path.join(pkg, d, "rows.jsonl")
         if os.path.isfile(d) and os.path.getmtime(d) >= t0: shutil.copy(d, os.path.join(o, name + "_rows.jsonl"))
 say("begin", time.strftime("%H:%M:%S"))
-for f in ("indoor_outdoor_probe.py", "lantern_gale.py"): shutil.copy(os.path.join(HERE, f), NEW)
+for f in glob.glob(os.path.join(HERE, "tools", "*.py")): shutil.copy(f, NEW)  # the PR's own tools
+for f in ("indoor_outdoor_probe.py", "lantern_gale.py", "wood_cost.py"): shutil.copy(os.path.join(HERE, f), NEW)
 exe = os.path.join(NEW, "giant_editor.exe")
 run("new", "lantern_gale", [sys.executable, "lantern_gale.py", exe, "--muted"], NEW, 4)
+run("new", "wood", [sys.executable, "wood_cost.py", exe], NEW, 5)
 run("new", "weathers", [sys.executable, "indoor_outdoor_probe.py", exe, "W", "O", "--muted"], NEW, 16)
 run("new", "night_few", [sys.executable, "night_gate.py", exe, "--muted"], NEW, 6)
 run("new", "tower", [sys.executable, "skyscraper_cull_probe.py", exe, "B", "L", "E", "--muted"], NEW, 12)
