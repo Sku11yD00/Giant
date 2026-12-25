@@ -158,7 +158,7 @@ def main():
             ]
             # (The parts of the shading itself: RenderSettings::water_parts_off's bits, from PR 595's builds on.)
             parts = [("obstacles", 1), ("made_up_waves", 2), ("chop_slopes", 4), ("shadows", 8), ("caustics", 16), ("own_colour", 32),
-                     ("froth", 64), ("whitecaps", 128), ("sky_mirror", 256), ("lamps", 512), ("air", 1024), ("far_cone", 2048), ("all_parts", 2047), ("far_cone_again", 2048)]
+                     ("froth", 64), ("whitecaps", 128), ("sky_mirror", 256), ("lamps", 512), ("air", 1024), ("all_parts", 2047)]
             for name, eye, look in views:
                 if name not in ("beach", "side", "top", "sea", "opendown"):
                     continue
@@ -198,6 +198,25 @@ def main():
                         except Exception:
                             pass
                         wait(0.6)
+                # (The voxels' reflection in water that has the mirrored view, by turns: PR 615 leaves it out.)
+                pairs = []
+                for turn in range(4):
+                    try:
+                        tool("set_render_settings", {"planar_water_cone": True})
+                        wait(1.2)
+                        with_cone = gpu_ms()
+                        shot(f"wc_{name}_cone_in_{turn}")
+                        tool("set_render_settings", {"planar_water_cone": False})
+                        wait(1.2)
+                        without = gpu_ms()
+                        shot(f"wc_{name}_cone_out_{turn}")
+                        pairs.append((with_cone.water, without.water))
+                    except Exception as error:
+                        say(f"{name}: planar_water_cone refused ({error!r})")
+                        break
+                if pairs:
+                    say(f"{name}: cone by turns: with " + " ".join(f"{a:.2f}" for a, _ in pairs) + ", without " + " ".join(f"{b:.2f}" for _, b in pairs)
+                        + f"; saves {sum(a - b for a, b in pairs) / len(pairs):+.2f}")
                 again = gpu_ms()
                 say(f"{name}: all on again {again:.2f} ms")
         editor.close()
