@@ -7,6 +7,8 @@
 #include <cmath>
 #include <chrono>
 #include <cstdio>
+#include <limits>
+#include <vector>
 
 using namespace giant;
 using namespace giant::sim;
@@ -252,4 +254,65 @@ GIANT_TEST("physics stress: short surface-only casts over rolling ground among b
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     std::printf("[stress] %u surface-only casts, %u met: %.2f ms (%.2f us a cast)\n", k_casts, met, ms, 1000.0 * ms / k_casts);
     GIANT_CHECK(met > 0 && met < k_casts);
+}
+
+GIANT_TEST("physics stress: thousands of bodies over the edge of the world lie asleep under it, and none that has ground to come to is let lie") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    GIANT_CHECK(!physics.fall_floor()); // (nothing fixed: nothing to have fallen from)
+    GIANT_CHECK(physics.add(ground_box()) != k_no_body);
+    GIANT_CHECK(std::fabs(*physics.fall_floor() + 201.0) < 0.1); // 200 m under the box's foot
+    std::vector<BodyDesc> descs;
+    std::vector<bool> falls;
+    for (int i = 0; i < 2000; ++i) {
+        const bool over = i % 2 == 0;
+        const double row = static_cast<double>(i % 50), line = static_cast<double>(i / 50);
+        BodyDesc d = crate({over ? 60.0 + 1.5 * row : -45.0 + 1.8 * row, 2.0 + 2.0 * static_cast<double>(i % 7), -36.0 + 1.8 * line});
+        d.linear_velocity = {over ? 3.0f : 0.0f, over ? static_cast<float>(i % 40) : 0.0f, 0.0f};
+        descs.push_back(d);
+        falls.push_back(over);
+    }
+    // From a long way up, onto the ground.
+    descs.push_back(crate({0.0, 100.0, 46.0}));
+    falls.push_back(false);
+    // A shelf 100 m down the abyss, over the floor: what comes to it rests on it.
+    BodyDesc shelf = ground_box();
+    shelf.position = {0.0, -100.0, 300.0};
+    GIANT_CHECK(physics.add(shelf) != k_no_body);
+    GIANT_CHECK(std::fabs(*physics.fall_floor() + 301.0) < 0.1);
+    descs.push_back(crate({0.0, 5.0, 300.0}));
+    falls.push_back(false);
+    const std::vector<BodyId> ids = physics.add_many(descs);
+    double falling_ms = 0.0;
+    for (int i = 0; i < 60 * 50; ++i) {
+        physics.step(1.0 / 60.0);
+        if (i < 120) falling_ms = std::max(falling_ms, physics.stats().last_step_ms);
+    }
+    u32 wrong = 0, awake = 0, expected = 0;
+    for (usize i = 0; i < ids.size(); ++i) {
+        const BodyState s = *physics.state(ids[i]);
+        awake += s.active ? 1u : 0u;
+        expected += falls[i] ? 1u : 0u;
+        wrong += (s.position.y < -301.0) != falls[i] ? 1u : 0u;
+    }
+    std::printf("    %u of %zu went over the edge, %llu let lie; %u where they should not be, %u awake; the last step %.3f ms\n", expected, ids.size(),
+                static_cast<unsigned long long>(physics.stats().fallen), wrong, awake, physics.stats().last_step_ms);
+    GIANT_CHECK(wrong == 0 && awake == 0 && physics.stats().active == 0);
+    GIANT_CHECK(physics.stats().fallen == expected);
+    // Moved back over the ground it falls and rests as any; pushed where it lies it is let lie again.
+    physics.set_transform(ids[0], {0.0, 3.0, 0.0}, {});
+    physics.set_velocity(ids[2], {0.0f, 20.0f, 0.0f}, {});
+    physics.set_transform(ids[2], {500.0, -400.0, 0.0}, {});
+    for (int i = 0; i < 600; ++i) physics.step(1.0 / 60.0);
+    GIANT_CHECK(physics.state(ids[0])->position.y > 0.0 && !physics.state(ids[2])->active);
+    // A height set, higher: from there on. No number is none; one far down leaves the floor where it is.
+    physics.set_fall_limit(-20.0);
+    GIANT_CHECK(*physics.fall_floor() == -20.0);
+    physics.set_fall_limit(std::numeric_limits<double>::quiet_NaN());
+    GIANT_CHECK(std::fabs(*physics.fall_floor() + 301.0) < 0.1);
+    physics.set_fall_limit(-5000.0);
+    GIANT_CHECK(std::fabs(*physics.fall_floor() + 301.0) < 0.1);
+    // The world cleared: nothing fixed, the height still set.
+    physics.clear();
+    GIANT_CHECK(*physics.fall_floor() == -5000.0);
 }

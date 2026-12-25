@@ -862,12 +862,19 @@ PhysicsState::GroundAsSaved::~GroundAsSaved() {
     m_physics->put_back_water(m_scene);
 }
 
+namespace {
+std::optional<double> fall_limit_of(const world::Scene& scene) {
+    return scene.fall_limit ? std::optional<double>(scene.fall_limit->height) : std::nullopt;
+}
+} // namespace
+
 void PhysicsState::update(world::Scene& scene, const world::SceneChanges& changed, double seconds) {
     notice_scene(scene);
     restore_ground(scene);
     m_bodies.sync(scene, changed.ids, changed.all);
     m_forest.sync(m_camera);
     sync_water(scene); // (simulating or not: the water is heard while editing too)
+    m_physics.set_fall_limit(fall_limit_of(scene));
     if (!m_on) return;
     after_step(m_physics.step(seconds));
     m_crush.stand(static_cast<float>(seconds), m_crushed);
@@ -949,6 +956,7 @@ void PhysicsState::flush(world::Scene& scene) {
     m_bodies.flush(scene, untaken.ids, untaken.all);
     m_forest.flush(m_camera);
     sync_water(scene);
+    m_physics.set_fall_limit(fall_limit_of(scene));
 }
 
 void PhysicsState::catch_up(world::Scene& scene) {
@@ -961,6 +969,7 @@ void PhysicsState::catch_up(world::Scene& scene) {
     const world::SceneChanges& untaken = scene.untaken_changes();
     m_bodies.sync(scene, untaken.ids, untaken.all);
     sync_water(scene);
+    m_physics.set_fall_limit(fall_limit_of(scene));
 }
 
 void PhysicsState::sync_water(const world::Scene& scene) {

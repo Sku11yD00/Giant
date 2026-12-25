@@ -142,6 +142,11 @@ public:
         double turn_wait = 0.0; // ... and for its turn on the link (another over it; world::NavLink::together)
         u64 waited_at = 0;      // the look (m_looks) it last waited at a link in: a wait not gone on with is over
         u64 lined_at = 0;       // the look it was last in the line for a busy link (at its start, or behind one who is)
+        // Where it last stood on the ground, a step or so apart (the older first): one that falls out of the
+        // world is put back there (the newer may be the edge it went over).
+        std::optional<DVec3> stood[2];
+        u32 fell = 0; // times it was put back so
+        bool lost = false; // fallen, and no ground anywhere it stood: held down there till there is some again
         float radius() const { return settings.radius * size; }
     };
 
@@ -175,6 +180,10 @@ public:
     static constexpr double k_climb_pace = 0.5;
     // Links crossed by walkers, ever.
     u64 crossed() const { return m_crossed; }
+    // Walkers put back where they stood after falling out of the world, ever (sim::PhysicsWorld::fall_floor);
+    // one with no ground left there is looked at again every k_lost_look steps, held where it fell to.
+    static constexpr u64 k_lost_look = 30;
+    u64 fallen() const { return m_fallen; }
     // Walkers waiting now for their turn on a link another is over.
     u32 waiting_turns() const { return m_waiting_turns; }
     static constexpr usize k_max_walkers = 512;
@@ -287,6 +296,9 @@ private:
     // Where a way looked for now starts: its feet, or where it lands if it is over a link.
     static DVec3 from_where(const Walker& w);
     u64 m_crossed = 0;
+    u64 m_fallen = 0;
+    void again(Walker& w); // its way looked for anew from where it is now
+    void mind_fall(const world::Scene& scene, Walker& w); // keeps where it stood; puts it back there, fallen
     u32 m_waiting_turns = 0;
     // Scratch: the links walkers are over this step, by their ends, and the longest anyone has waited for a
     // turn on each (the turn is that one's).

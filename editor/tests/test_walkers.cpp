@@ -633,3 +633,86 @@ GIANT_TEST("walkers stress: narrow bridges, steps, a small platform and a floati
         GIANT_CHECK(w.phase == WalkerState::Phase::arrived && off < 0.35 * big);
     }
 }
+
+GIANT_TEST("walkers stress: thrown off the map again and again, walkers are put back where they stood and walk on to their places; crates and rubble thrown after them lie still far below") {
+    const std::string seed_text = environment_path("GIANT_CROWD_SEED").string();
+    std::mt19937 rng(seed_text.empty() ? 7u : static_cast<u32>(std::strtoul(seed_text.c_str(), nullptr, 10)));
+    const auto unit = [&] { return static_cast<double>(rng() % 100001) / 100000.0; };
+    // (Without a limit the floor is 200 m under the decks; with one, at its height.)
+    for (const bool limit : {false, true}) {
+        Fixture f;
+        f.create({{"shape", "cube"}, {"position", {32.0, 9.9, 32.0}}, {"scale", {24.0, 0.2, 24.0}}});
+        // A deck of its own beside it, taken away under those on it.
+        const world::EntityId deck = f.create({{"shape", "cube"}, {"position", {56.0, 9.9, 32.0}}, {"scale", {8.0, 0.2, 8.0}}});
+        std::vector<world::EntityId> crowd, crates;
+        const auto person = [&](double x, double z) {
+            crowd.push_back(f.create({{"shape", "cube"}, {"position", {x, 10.9, z}}, {"scale", {0.5, 1.8, 0.5}}, {"body", "none"}}));
+        };
+        for (int k = 0; k < 24; ++k) person(26.0 + 1.5 * (k % 8), 28.0 + 1.5 * (k / 8));
+        for (int k = 0; k < 6; ++k) person(54.0 + 1.5 * (k % 3), 31.0 + 1.5 * (k / 3));
+        for (int k = 0; k < 40; ++k) {
+            crates.push_back(f.create({{"shape", "cube"}, {"position", {80.0 + 1.5 * (k % 8), 12.0 + unit(), 28.0 + 1.5 * (k / 8)}}, {"scale", {1.0, 1.0, 1.0}}, {"body", "dynamic"}, {"mass", 50.0}}));
+        }
+        if (limit) f.state.scene.fall_limit = world::FallLimit{-30.0, 0.0f};
+        GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+        const auto step = [&](double seconds) {
+            f.nav.follow(f.state.scene, f.state.scene.untaken_changes());
+            f.nav.update(f.state.scene);
+            GIANT_CHECK(f.run("step_physics", {{"seconds", seconds}}).ok);
+        };
+        std::vector<DVec3> to(crowd.size());
+        const auto send = [&](usize k) {
+            to[k] = k < 24 ? DVec3{23.0 + 18.0 * unit(), 10.0, 23.0 + 18.0 * unit()} : DVec3{54.0 + 3.0 * unit(), 10.0, 31.0 + 3.0 * unit()};
+            const auto now = f.walkers.walkers().find(crowd[k]);
+            const bool falling = now != f.walkers.walkers().end() &&
+                                 (now->second.feet.y < 9.9 || std::fabs(now->second.feet.x - 32.0) > 12.0 || std::fabs(now->second.feet.z - 32.0) > 12.0);
+            const bool ok = f.run("walk_to", {{"id", crowd[k]}, {"to", {to[k].x, to[k].y, to[k].z}}}).ok;
+            GIANT_CHECK(ok || falling); // (no way from the air: looked for once it is put back)
+        };
+        for (usize k = 0; k < crowd.size(); ++k) send(k);
+        // Half a minute of throwing: some walking, some at rest, some falling already, some just put back.
+        u32 thrown = 0;
+        for (int tenth = 0; tenth < 300; ++tenth) {
+            if (tenth % 5 == 2) {
+                const usize k = rng() % 24;
+                const double way = 6.2832 * unit();
+                const WalkerState::Walker& w = f.walkers.walkers().at(crowd[k]);
+                // (Clear of the deck, wherever on it: one falling already is only moved.)
+                f.physics.world().set_character_position(w.character, w.feet + DVec3{36.0 * std::cos(way), 0.5, 36.0 * std::sin(way)});
+                ++thrown;
+            }
+            if (tenth % 40 == 0) send(rng() % 24);
+            if (tenth == 100) GIANT_CHECK(f.run("delete_entities", {{"ids", Json::array({deck})}}).ok);
+            step(0.1);
+        }
+        // (One thrown while at rest stays where it came down: all sent once more.)
+        for (int tenth = 0; tenth < 150; ++tenth) step(0.1);
+        const u64 mid_fall = f.walkers.fallen();
+        for (usize k = 0; k < 24; ++k) send(k);
+        for (int tenth = 0; tenth < 900; ++tenth) step(0.1);
+        const auto& walkers = f.walkers.walkers();
+        u32 there = 0, off = 0, lost = 0;
+        for (usize k = 0; k < 24; ++k) {
+            const WalkerState::Walker& w = walkers.at(crowd[k]);
+            there += w.phase == WalkerState::Phase::arrived && std::hypot(w.feet.x - w.target.x, w.feet.z - w.target.z) < 2.5 ? 1u : 0u;
+            off += w.feet.y < 9.0 ? 1u : 0u;
+        }
+        for (usize k = 24; k < crowd.size(); ++k) lost += walkers.at(crowd[k]).lost ? 1u : 0u;
+        const Json physics = f.run("get_physics", {}).value;
+        std::printf("    %s: %u throws, %llu put back; %u of 24 at their places, %u off the map; %u of 6 whose ground went are held till it is back; %llu crates let lie, %u bodies awake\n",
+                    limit ? "a limit set" : "no limit", thrown, static_cast<unsigned long long>(f.walkers.fallen()), there, off, lost, static_cast<unsigned long long>(physics["fallen"].get<u64>()), physics["active"].get<u32>());
+        GIANT_CHECK(f.walkers.fallen() > 25 && there == 24 && off == 0 && lost == 6);
+        GIANT_CHECK(physics["fallen"].get<u64>() == crates.size() && physics["active"].get<u32>() == 0);
+        GIANT_CHECK(std::fabs(physics["fall_floor"].get<double>() - (limit ? -30.0 : -190.2)) < 0.01);
+        GIANT_CHECK(f.walkers.fallen() < mid_fall + 24); // (none falls over and over)
+        // Their deck again: they are put back on it.
+        f.create({{"shape", "cube"}, {"position", {56.0, 9.9, 32.0}}, {"scale", {8.0, 0.2, 8.0}}});
+        for (int tenth = 0; tenth < 100; ++tenth) step(0.1);
+        for (usize k = 24; k < crowd.size(); ++k) {
+            const WalkerState::Walker& w = walkers.at(crowd[k]);
+            GIANT_CHECK(!w.lost && w.fell == 1 && std::fabs(w.feet.y - 10.0) < 0.1);
+        }
+        // Stopped: all where the scene has them.
+        GIANT_CHECK(f.run("simulate", {{"on", false}}).ok && f.physics.poses().empty());
+    }
+}
