@@ -1,0 +1,58 @@
+name: WARP probe
+on:
+  push:
+    branches: ['claude/warp-probe-*']
+jobs:
+  probe:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install the D3D12 validation layer (Graphics Tools)
+        shell: pwsh
+        run: Add-WindowsCapability -Online -Name "Tools.Graphics.DirectX~~~~0.0.1.0"
+      - uses: actions/cache@v4
+        with:
+          path: .downloads
+          key: downloads-${{ runner.os }}-${{ hashFiles('third_party/CMakeLists.txt') }}
+          restore-keys: downloads-${{ runner.os }}-
+      - run: cmake --preset msvc -DGIANT_REQUIRE_VALIDATION=ON -DGIANT_REQUIRE_DOTNET=ON
+      - run: cmake --build --preset msvc --target giant_render_tests
+      - uses: actions/upload-artifact@v4
+        with:
+          name: render-tests-exe
+          path: |
+            build/msvc/engine/render/*.exe
+            build/msvc/engine/render/*.dll
+            build/msvc/engine/render/D3D12/
+          retention-days: 2
+      - name: Variants
+        shell: pwsh
+        run: |
+          $exe = (Get-ChildItem -Recurse build/msvc -Filter giant_render_tests.exe)[0]
+          Set-Location $exe.DirectoryName
+          $tests = "lights a scene on the software", "auto exposure brings", "a dust puff hides", "snow and wet ground under"
+          function run($name) {
+            foreach ($t in $tests) {
+              Write-Output "=== $name : $t"
+              $p = Start-Process -FilePath $exe.FullName -ArgumentList "`"$t`"" -NoNewWindow -PassThru -RedirectStandardOutput out.txt -RedirectStandardError err.txt
+              if (-not $p.WaitForExit(240000)) { $p.Kill(); Write-Output "HUNG, stopped after 240 s" }
+              Get-Content out.txt, err.txt | Select-String "probe:|lost|\[ ok|\[FAIL|tests," | Select-Object -First 25 | ForEach-Object { $_.Line }
+            }
+          }
+          Get-CimInstance Win32_ComputerSystem | Select-Object NumberOfLogicalProcessors, TotalPhysicalMemory | Out-String
+          Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock" -ErrorAction SilentlyContinue | Out-String
+          run "as it is"
+          $env:GIANT_PROBE_NO_TIMEOUT = "1"
+          run "no timeout"
+          Remove-Item Env:GIANT_PROBE_NO_TIMEOUT
+          Invoke-WebRequest https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.warp/1.0.23/microsoft.direct3d.warp.1.0.23.nupkg -OutFile w.zip
+          Expand-Archive w.zip w
+          Copy-Item w/build/native/bin/x64/d3d10warp.dll . -Force
+          run "warp 1.0.23"
+          $env:GIANT_PROBE_NO_TIMEOUT = "1"
+          run "warp 1.0.23, no timeout"
+          exit 0

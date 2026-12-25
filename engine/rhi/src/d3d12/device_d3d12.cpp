@@ -27,6 +27,7 @@
 #include <d3d12.h>
 #include <dxgi1_6.h>
 #include <wrl/client.h>
+#include <psapi.h>
 
 #include <algorithm>
 #include <array>
@@ -827,6 +828,15 @@ bool D3D12Device::init(const DeviceDesc& desc) {
 
     D3D12_COMMAND_QUEUE_DESC queue_desc{};
     queue_desc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+    if (GetEnvironmentVariableA("GIANT_PROBE_NO_TIMEOUT", nullptr, 0) != 0) {
+        queue_desc.Flags |= D3D12_COMMAND_QUEUE_FLAG_DISABLE_GPU_TIMEOUT;
+        log_info("rhi", "probe: queue without a GPU timeout");
+    }
+    if (HMODULE warp = GetModuleHandleW(L"d3d10warp.dll")) {
+        wchar_t at[MAX_PATH] = {};
+        GetModuleFileNameW(warp, at, MAX_PATH);
+        log_info("rhi", "probe: warp " + narrow(at));
+    }
     if (!check(m_device->CreateCommandQueue(&queue_desc, IID_PPV_ARGS(&m_queue)),
                "CreateCommandQueue")) {
         return false;
@@ -1072,7 +1082,22 @@ D3D12Device::~D3D12Device() {
     }
 }
 
+void probe_memory(const char* what, double ms) {
+    PROCESS_MEMORY_COUNTERS_EX c{};
+    c.cb = sizeof(c);
+    K32GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&c), sizeof(c));
+    MEMORYSTATUSEX m{};
+    m.dwLength = sizeof(m);
+    GlobalMemoryStatusEx(&m);
+    char line[256];
+    std::snprintf(line, sizeof(line), "probe: %s %.0f ms, private %llu MB, peak %llu MB, free %llu MB, commit left %llu MB", what, ms,
+                  static_cast<unsigned long long>(c.PrivateUsage >> 20), static_cast<unsigned long long>(c.PeakPagefileUsage >> 20),
+                  static_cast<unsigned long long>(m.ullAvailPhys >> 20), static_cast<unsigned long long>(m.ullAvailPageFile >> 20));
+    log_info("rhi", line);
+}
+
 bool D3D12Device::check_gpu(HRESULT hr, const char* what) {
+    if (hr == DXGI_ERROR_DEVICE_REMOVED && !m_lost) probe_memory("lost", 0.0);
     if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
         if (!m_lost) {
             m_lost = true;
@@ -1137,7 +1162,11 @@ void D3D12Device::wait_for(u64 value) {
     }
     // A healthy GPU finishes a frame in milliseconds. A hung one is treated
     // as lost so the editor can close instead of freezing.
-    if (WaitForSingleObject(m_fence_event, m_gpu_wait_timeout_ms) != WAIT_OBJECT_0) {
+    const auto probe_from = std::chrono::steady_clock::now();
+    const DWORD probe_waited = WaitForSingleObject(m_fence_event, m_gpu_wait_timeout_ms);
+    const double probe_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - probe_from).count();
+    if (probe_ms > 1000.0) probe_memory(m_fence->GetCompletedValue() == UINT64_MAX ? "wait, REMOVED" : "wait", probe_ms);
+    if (probe_waited != WAIT_OBJECT_0) {
         log_error("rhi", "d3d12: the GPU did not finish its work in time; treating it as lost");
         m_lost = true;
     }
