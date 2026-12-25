@@ -6850,7 +6850,20 @@ frame across ridges of 15 to 50 degrees and back, slabs 10 to 40 cm
 thick, 30 to 39 rested with a piece over 1.5 of its length, up to 42
 times. After: two of 1,900 over 32 seeds, at 1.53 and 1.87, over the
 end of a slab near 40 cm thick on a steep roof; the rest 1.41 at most. Cost among 2,000
-boxes is unchanged within the measure's noise.) A point's own way is
+boxes is unchanged within the measure's noise.) A piece right through a
+box is pushed out whatever its length: over a wall about as thick as a
+piece is long, only the piece crosses the wall, and its ends slid down
+either side, the wall cutting the rope like a knife. And a loose line's
+point left the other side of a box from the one before it (its way round
+over the nearest edge more than 1.25 of a piece, or the piece drawn long
+over a corner) is drawn after that one the way it has to go, up its
+side, over and down, a piece and a half a step at most, its tail behind
+it, and until it is round the piece between the two does not pull
+(`m_round`): the straight pull is into the wall, and brought it level
+with the other each step. (3,000 loose ropes blasted at walls 10 to 60 cm
+thick: 903 rested with a piece over 1.25 of its length, 12.6 times at
+most; now none, and the last is at rest after 20 s, not 98. A line held
+at both ends has only the pushes above.) A point's own way is
 never let round a box's edge by any of this: a rule that did took a
 taut line pulled down onto a ridge into the attic, in by each slab's
 end and out by its underside, and the test of hollow houses is there

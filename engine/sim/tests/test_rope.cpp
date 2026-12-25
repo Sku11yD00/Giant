@@ -3671,3 +3671,77 @@ GIANT_TEST("rope solids stress: taut lines pulled down onto the ridges of hollow
                 made, inside, static_cast<double>(worst_inside), awake, resets, taut);
     GIANT_CHECK(inside == 0 && awake == 0 && resets == 0);
 }
+
+GIANT_TEST("rope solids stress: loose ropes blasted over walls of every thickness come back over them, not through: none rests with a piece through a wall, stretched, or awake") {
+    // A wall about as thick as a piece is long cut a rope thrown over it like a knife: its points slid off the
+    // top to either side, and the piece between them, the only one through the wall, went down with them. Of 3,000
+    // ropes 903 rested with a piece over 1.25 of its length, up to 12.6 times, and one thrashed for 80 seconds.
+    std::vector<u32> seeds = {4242u, 7u, 19u, 99u};
+    if (const std::string asked = environment_path("GIANT_ROPE_SEED").string(); !asked.empty()) seeds = {static_cast<u32>(std::atoll(asked.c_str()))};
+#ifdef NDEBUG
+    const u32 cases = 100;
+#else
+    const u32 cases = 8;
+#endif
+    u32 made = 0, thrown_over = 0, touching = 0, awake = 0, stretched = 0, through = 0, resets = 0;
+    float worst_piece = 0.0f, worst_deep = 0.0f;
+    int longest_wait = 0;
+    for (u32 seed : seeds) {
+        const auto rnd = [&](float lo, float hi) {
+            seed = seed * 1664525u + 1013904223u;
+            return lo + (hi - lo) * (static_cast<float>(seed >> 8) / 16777216.0f);
+        };
+        for (u32 k = 0; k < cases; ++k) {
+            RopeSettingsSim sim;
+            sim.distance = 1.0e6;
+            Ropes ropes(sim);
+            world::RopeSettings s;
+            const float metres = rnd(2.0f, 5.0f);
+            s.end = {0.0f, -metres, 0.0f};
+            s.hold_end = false;
+            s.slack = 1.0f;
+            s.thickness = rnd(0.03f, 0.08f);
+            world::Transform high;
+            high.position = {100.0, 5.0, 50.0};
+            ropes.set(1, s, high);
+            RopeSolid wall;
+            wall.half = {rnd(0.05f, 0.3f), 2.0f, 2.0f};
+            const float gap = rnd(0.35f, 0.75f);
+            wall.center = {100.0 - static_cast<double>(gap + wall.half.x), 3.5 - static_cast<double>(rnd(0.0f, 1.0f)), 50.0};
+            GIANT_CHECK(ropes.set_solid(9, wall));
+            run(ropes, {}, 10.0f);
+            const DVec3 from = {100.0 + static_cast<double>(rnd(-1.2f, 1.2f)), 5.0 - static_cast<double>(metres * rnd(0.4f, 0.9f)), 50.0 + static_cast<double>(rnd(-0.3f, 0.3f))};
+            ropes.blast(from, 4.0f, rnd(40.0f, 90.0f));
+            const Ropes::Line& line = *ropes.find(1);
+            const float back = -gap - 2.0f * wall.half.x;
+            bool went_over = false;
+            int wait = 0;
+            for (; wait < 120 * 60 && !line.asleep(); ++wait) {
+                ropes.step(1.0 / 60.0, {}, {});
+                if (line.threaded() == 0) worst_deep = std::max(worst_deep, deepest(ropes, 1, wall));
+                for (const Vec3& p : line.points()) went_over = went_over || p.x < back;
+            }
+            ++made;
+            thrown_over += went_over ? 1u : 0u;
+            touching += line.touching() > 0 ? 1u : 0u;
+            awake += line.asleep() ? 0u : 1u;
+            resets += static_cast<u32>(ropes.stats().resets);
+            longest_wait = std::max(longest_wait, wait);
+            const float piece = longest_piece(line);
+            worst_piece = std::max(worst_piece, piece);
+            stretched += piece > 1.25f ? 1u : 0u;
+            // Through it: a point at one side of the wall, the next at the other, both under its top and within its ends.
+            const float top = static_cast<float>(wall.center.y - high.position.y) + wall.half.y;
+            for (usize i = 1; i < line.points().size(); ++i) {
+                const Vec3 a = line.points()[i - 1], b = line.points()[i];
+                if ((a.x > -gap - 0.001f) != (b.x > -gap - 0.001f) && (a.x < back + 0.001f || b.x < back + 0.001f) && std::max(a.y, b.y) < top - 0.05f && std::max(std::fabs(a.z), std::fabs(b.z)) < wall.half.z) {
+                    ++through;
+                    break;
+                }
+            }
+        }
+    }
+    std::printf("    %u loose ropes blasted at a wall, %u thrown over it: at rest %u touch it, %u run through it, %u with a piece over 1.25 of its length (longest %.2f), %u awake after 120 s (the last rested after %.1f s); deepest in it at any step %.4f m; %u resets\n", made, thrown_over, touching, through, stretched,
+                static_cast<double>(worst_piece), awake, static_cast<double>(longest_wait) / 60.0, static_cast<double>(worst_deep), resets);
+    GIANT_CHECK(thrown_over * 5 >= made && through == 0 && stretched == 0 && awake == 0 && worst_deep < 0.002f && resets == 0);
+}

@@ -241,6 +241,7 @@ public:
         std::vector<Vec3> m_shift;    // a step's: what each point's length pass may not add to its speed
         std::vector<Vec3> m_safe;     // a step's start: where each point was last out of every solid
         std::vector<Vec3> m_passed;   // where a step's last pass over the solids left each point, clear of them
+        std::vector<u8> m_round;      // is a loose line's point being drawn round a box after the one before it
         std::vector<float> m_drawn_speed; // a step's: each point's speed before its length pass, while drawn
         bool m_kept = false; // scratch (Ropes::gather): moved, it stays where it lay
         bool m_fresh = false; // made (or made again by `reset`) and not judged among the solids yet
