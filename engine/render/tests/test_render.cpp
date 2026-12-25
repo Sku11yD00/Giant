@@ -2606,6 +2606,7 @@ GIANT_TEST("render: d3d12 a shut room is dark inside by day, an open one lit") {
     frame.settings.antialiasing = false;
     frame.settings.voxel_ms_per_frame = 1000.0f;
     frame.settings.gi_bricks_per_frame = 4096;
+    frame.settings.gi_ms_per_frame = 0.0f; // (every brick lit each frame: a software GPU is slow)
     frame.settings.gi = true;
     frame.settings.debug_view = DebugView::lighting; // (the light alone)
     frame.materials = materials;
@@ -2646,17 +2647,51 @@ GIANT_TEST("render: d3d12 a shut room is dark inside by day, an open one lit") {
     const DVec3 inside = origin + DVec3{0.6, t + 1.6, 0.9};
     const EulerDegrees at_wall{-20.0f, 15.0f, 0.0f};
     const double shut = middle(draw(inside, at_wall));
+    // The far wall just under the roof (4 to 14 cm), looked at level: a row or two of the picture, its
+    // middle half. The voxels there face between wall and roof and see the sky behind it: a bright line
+    // along a room's edges (the owner's machine, 2026-12-24).
+    const std::vector<u8> level_view = draw(inside, EulerDegrees{});
+    const auto rows = [&](double from, double to) { // (metres down from the roof)
+        const double away = inside.z - origin.z + half;
+        const auto row = [&](double down) {
+            const double up = (origin.y + t + tall - down - inside.y) / away / std::tan(k_pi / 6.0); // (60 degrees tall)
+            return static_cast<u32>(std::clamp(0.5 * (1.0 - up) * k_h, 0.0, k_h - 1.0));
+        };
+        double sum = 0.0;
+        int n = 0;
+        for (u32 y = row(from); level_view.size() == k_w * k_h * 4 && y <= row(to); ++y) {
+            for (u32 x = k_w / 4; x < 3 * k_w / 4; ++x) {
+                const double c = level_view[(static_cast<usize>(y) * k_w + x) * 4 + 1] / 255.0;
+                sum += c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+                ++n;
+            }
+        }
+        return n > 0 ? sum / n : -1.0;
+    };
+    const double edge = rows(0.04, 0.14);
+    const double below = rows(0.6, 1.0);
     // The same room seen from outside, on the ground before its sunlit (-Z) wall, the middle half of
     // the view on the wall: daylight.
     const double outside = middle(draw(origin + DVec3{0.0, 1.6, -4.5}, EulerDegrees{5.0f, 180.0f, 0.0f}));
+    // The wall behind the camera gone (a hole blown in it): its light reaches the far wall.
+    const Instance behind = instances[5];
+    instances.erase(instances.begin() + 5);
+    const double hole = middle(draw(inside, at_wall));
+    instances.insert(instances.begin() + 5, behind);
     instances.pop_back(); // no roof
     const double open = middle(draw(inside, at_wall));
-    std::printf("shut room inside %.4f, open to the sky %.4f, its sunlit wall outside %.4f (lighting view, green, linear)\n",
-                shut, open, outside);
-    GIANT_CHECK(shut >= 0.0 && open >= 0.0 && outside >= 0.0);
+    std::printf("shut room's far wall under the roof %.4f, lower down %.4f\n", edge, below);
+    std::printf("shut room inside %.4f, a wall gone %.4f, open to the sky %.4f, its sunlit wall outside %.4f "
+                "(lighting view, green, linear)\n",
+                shut, hole, open, outside);
+    GIANT_CHECK(shut >= 0.0 && hole >= 0.0 && open >= 0.0 && outside >= 0.0);
+    GIANT_CHECK(shut * 1.5 < hole);
+    GIANT_CHECK(hole > 0.003); // (not a step of the picture's 8 bits over black)
+    GIANT_CHECK(edge >= 0.0 && below >= 0.0);
+    GIANT_CHECK(edge < below * 2.0 + 0.01); // (the sky behind the roof is some 0.1 and more)
     GIANT_CHECK(outside > 0.12);
-    // Shut: little light (none can get in; what shows is the little that gets through the cones'
-    // walls, which hold back 85% a voxel): 3 stops or more under the sunlit wall (4 on the Windows
+    // Shut: little light (none can get in; what shows is the little that gets past the cones'
+    // walls): 3 stops or more under the sunlit wall (4 on the Windows
     // software GPU, 2026-12-24; before the facing rule about 2). Open to the sky, in shade: the sky
     // lights it, half again as much at least (1.9 times there).
     GIANT_CHECK(shut * 8.0 < outside);
@@ -2737,6 +2772,7 @@ GIANT_TEST("render: d3d12 bounce light on shaded ground changes smoothly, not in
     frame.settings.voxel_ms_per_frame = 1000.0f;
     frame.settings.gi = true;
     frame.settings.gi_bricks_per_frame = 4096;
+    frame.settings.gi_ms_per_frame = 0.0f; // (every brick lit each frame: a software GPU is slow)
     // The light across the shaded street (about 0.108 m a pixel on the
     // ground, the centre x = 0: from x = -2 to x = 1.7, clear of the walls'
     // feet and of the shadow's edge): the darkest and brightest pixel, and
@@ -2790,15 +2826,14 @@ GIANT_TEST("render: d3d12 bounce light on shaded ground changes smoothly, not in
                     found.least, found.most, found.kink);
         return found;
     };
-    // The nearest voxel alone (gi_smooth_cones off): steps (a change of
-    // slope of 13 on the Windows software GPU). Smooth: none (4 there).
+    // Smooth: no steps. The nearest voxel alone (gi_smooth_cones off) is only printed: its steps (a
+    // change of slope of 13 on the Windows software GPU, against 4) are averaged over the surface since.
     const Street nearest = street(false, 16);
     const Street smooth = street(true, 16);
     if (nearest.read && smooth.read) {
         GIANT_CHECK(nearest.least >= 24 && nearest.most <= 250); // lit, and not burnt out
         GIANT_CHECK(smooth.least >= 24 && smooth.most <= 250);
         GIANT_CHECK(smooth.kink <= 6);
-        GIANT_CHECK(nearest.kink >= smooth.kink + 4);
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
@@ -10913,11 +10948,14 @@ GIANT_TEST("render: d3d12 skin's transmission map lets the sun and a lamp throug
     const Vec3 sun_direction = normalize_or_zero(Vec3{0.1f, -1.0f, 0.05f});
     // `top`: the slab's top face's height; the camera 0.5 m over it (times `size`), the lamp
     // 0.3 m under its bottom.
+    std::vector<u8> image;
+    double camera_x = 300.0;
+    double camera_up = 0.5;
     const auto draw = [&](bool sun, bool lamp, double top, double size) {
         frame.instances = instances;
         frame.materials = materials;
         frame.skin_looks = looks;
-        frame.view.position = {300.0, top + 0.5 * size, 0.0};
+        frame.view.position = {camera_x, top + camera_up * size, 0.0};
         lights[0].position = {300.0, top - instances[0].scale.y - 0.3 * size, 0.0};
         lights[0].range = static_cast<float>(3.0 * size);
         lights[0].intensity = static_cast<float>(0.3 * size * size);
@@ -10938,14 +10976,45 @@ GIANT_TEST("render: d3d12 skin's transmission map lets the sun and a lamp throug
                         : 0;
         }
         device->wait_idle();
-        const std::vector<u8> image = device->read_texture(target);
+        image = device->read_texture(target);
         const usize i = (static_cast<usize>(k_h / 2) * k_w + k_w / 2) * 4;
         return i + 2 < image.size() ? std::array<int, 3>{image[i], image[i + 1], image[i + 2]}
                                     : std::array<int, 3>{-1, -1, -1};
     };
+    const auto red_at = [&](int dx) {
+        const usize i = (static_cast<usize>(k_h / 2) * k_w + static_cast<usize>(k_w / 2 + dx)) * 4;
+        return i < image.size() ? int{image[i]} : -1;
+    };
+    // The least red down a column of 49 pixels (one stretch of the slab's edge).
+    const auto least_red_at = [&](int dx) {
+        int least = 255;
+        for (int y = static_cast<int>(k_h / 2) - 24; y <= static_cast<int>(k_h / 2) + 24; ++y) {
+            const usize i = (static_cast<usize>(y) * k_w + static_cast<usize>(k_w / 2 + dx)) * 4;
+            least = i < image.size() ? std::min(least, int{image[i]}) : -1;
+        }
+        return least;
+    };
     const double thin_top = 0.0025;
     const auto sun_map = draw(true, false, thin_top, 1.0);
     const auto lamp_map = draw(false, true, thin_top, 1.0);
+    // Up to the edge of the ear as the lamp sees it: the camera 10 cm over the slab, 1 cm in
+    // from its edge (about 1.8 mm a pixel: the edge some 5 pixels right of the middle). The
+    // glow holds to the edge (the lamp's tile taps past it are left out, not the pixel), and
+    // fades by no more than its light does there.
+    camera_x = 300.5 - 0.01;
+    camera_up = 0.1;
+    frame.view.near_plane = 0.01f;
+    draw(false, true, thin_top, 1.0);
+    const int lamp_inside = red_at(-16); // about 4 cm in
+    const int lamp_by_edge = red_at(4);  // about 2 mm in
+    // The sun's pages the same, all along the edge: their texels lie across it at a slant, so
+    // the pixels down the column meet it at every part of a texel.
+    draw(true, false, thin_top, 1.0);
+    frame.view.near_plane = View{}.near_plane;
+    const int sun_inside = least_red_at(-16);
+    const int sun_by_edge = least_red_at(4);
+    camera_x = 300.0;
+    camera_up = 0.5;
     looks[0].transmission_map = k_no_texture; // the profile alone: next to nothing through 5 mm
     const auto sun_profile = draw(true, false, thin_top, 1.0);
     looks[0].transmission_map = black;
@@ -10974,6 +11043,10 @@ GIANT_TEST("render: d3d12 skin's transmission map lets the sun and a lamp throug
                 sun_map[0], sun_map[1], sun_map[2], lamp_map[0], lamp_map[1], lamp_map[2], sun_profile[0], sun_black[0],
                 sun_none[0], sun_thick[0], lamp_thick[0], sun_grown[0], sun_grown[1], sun_grown[2], lamp_grown[0],
                 sun_grown_thick[0]);
+    std::printf("    lamp's glow 4 cm in from the edge %d, by the edge %d\n", lamp_inside, lamp_by_edge);
+    GIANT_CHECK(lamp_inside > 30 && lamp_by_edge * 2 > lamp_inside);
+    std::printf("    the sun's: least 4 cm in %d, least by the edge %d\n", sun_inside, sun_by_edge);
+    GIANT_CHECK(sun_inside > 30 && sun_by_edge * 2 > sun_inside);
     GIANT_CHECK(sun_map[0] > 60 && sun_map[0] > sun_map[1] + 15 && sun_map[1] >= sun_map[2]);
     GIANT_CHECK(lamp_map[0] > 40 && lamp_map[0] > lamp_map[1] + 15 && lamp_map[1] >= lamp_map[2]);
     GIANT_CHECK(sun_profile[0] * 2 < sun_map[0]);
