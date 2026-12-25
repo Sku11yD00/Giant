@@ -1587,11 +1587,16 @@ cell's work, not the world's:
   Each frame's own passes over the instances go by cell too: the
   renderer keeps a look at each cell by its place in the frame
   (`Renderer::CellLook`: the box about its instances' spheres and about
-  their places, its meshes with their bounds and its materials, four of
-  each at most, and which have no mesh), made again only when the cell's
-  version or size changes or one of its meshes is made again with other
-  bounds. A cell whose look cannot be used (more than four meshes or
-  materials: never; a mesh not ready: until the mesh table changes) is
+  their places, its meshes with their bounds and its materials, 64 of
+  each at most, which material each instance has, and which have no
+  mesh), made again only when the cell's version or size changes or one
+  of its meshes is made again with other bounds. (At most four of each
+  until a block of towers, a dozen materials a cell, had its 300,000
+  pieces read one by one every frame.) A cell changed only in its always
+  meshes, by `CellRange::prev_version` (a ground tile made finer or
+  coarser as the camera moves), has its look made new from those alone
+  (`Renderer::renew_kept`, `RenderStats::cells_renewed`). A cell whose
+  look cannot be used (more than 64 meshes or materials: never; a mesh not ready: until the mesh table changes) is
   remembered as such and looked at one by one, not looked at again each
   frame. A cell wholly within the far field's
   distance whose meshes are all ready and none skinned is drawn whole,

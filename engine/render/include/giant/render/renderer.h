@@ -2059,6 +2059,7 @@ struct RenderStats {
     u32 cells_held = 0;     // of those, cells the voxel world held whole (asked once, not instance by instance)
     u32 cells_split = 0;    // cells across the far field's distance, looked at by square (CellLook::squares)
     u32 cells_looked = 0;   // cells whose instances were looked over afresh (new or changed cells, or their meshes made again: not those that only moved in the list)
+    u32 cells_renewed = 0;  // cells changed only in their kept instances (a ground tile made finer or coarser), made new from those alone
     // Sun shadows (this frame, on the CPU; requests are a few frames old).
     bool shadows = false;     // on this frame
     u32 shadow_pages = 0;     // pages with room in the pool
@@ -3512,7 +3513,9 @@ private:
     // version and size) as last looked at: what each frame's passes over the instances would otherwise read
     // from every one of them, again and again.
     struct CellLook {
-        static constexpr u32 k_kept = 4; // meshes and materials at most (more: not usable)
+        // Meshes and materials at most (more: not usable, its instances looked at one by one every frame).
+        // (It was four: a floor of a tower, a dozen materials, was read instance by instance every frame.)
+        static constexpr u32 k_kept = 64;
         u64 version = 0;         // of the cell looked at (0: none)
         u32 first = 0;           // ...its place in FrameInput::instances
         u32 count = 0;
@@ -3520,11 +3523,19 @@ private:
         u64 meshes_version = 0;  // the mesh table's when a mesh was not there (looked at again once it moves)
         DVec3 lo{}, hi{};        // around its instances' bounding spheres
         DVec3 at_lo{}, at_hi{};  // around their positions
-        std::array<MeshId, k_kept> meshes{};
-        std::array<geometry::Sphere, k_kept> bounds{}; // each mesh's when looked at (another: looked at again)
-        std::array<u32, k_kept> materials{};
-        u32 mesh_count = 0, material_count = 0;
-        u16 pairs = 0; // bit mesh * k_kept + material: drawn together by an instance not kept
+        std::vector<MeshId> meshes;
+        std::vector<geometry::Sphere> bounds; // each mesh's when looked at (another: looked at again)
+        std::vector<u32> materials;
+        u32 mesh_count = 0, material_count = 0; // (the lists' sizes)
+        // The first of them are those of its instances not kept; the kept ones' (a ground tile's) come after,
+        // so a cell whose kept ones alone changed (CellRange::prev_version) has them made again alone.
+        u32 loose_meshes = 0, loose_materials = 0;
+        // By mesh: bit material, drawn together by an instance not kept (none: 0).
+        std::vector<u64> pairs;
+        bool any_pairs = false;
+        // Each instance's material by its slot in `materials`, from its first (holes': unused): what is asked
+        // of a cell's materials (is it glass, does it cast) is answered without reading every instance.
+        std::vector<u8> material_of;
         double most_radius = 0.0; // the largest of its spheres (as the far field judges them)
         float most_scale = 0.0f;  // its instances' largest scale (not kept ones': wind, by its meshes' tallest top)
         bool kept_as_mesh = false; // one moves (or its sphere is no number): never left to the voxel world
@@ -3601,6 +3612,12 @@ private:
     std::vector<gpu::VoxelLevel> m_voxel_levels; // this frame's, reused
     u32 m_far_culled = 0;        // this frame: instances left to the voxel world
     u32 m_cells_whole = 0, m_cells_past = 0, m_cells_held = 0, m_cells_split = 0, m_cells_looked = 0; // this frame: RenderStats' own
+    u32 m_cells_renewed = 0;
+    // A look whose cell changed only in kept instances (CellRange::prev_version) made new from them alone:
+    // false (the look as it was, or part made: looked at afresh) when anything else may have changed.
+    bool renew_kept(const FrameInput& frame, const CellRange& cell, CellLook& look);
+    // The kept instances' meshes and materials after the others' (false: more than CellLook::k_kept).
+    bool add_kept(const FrameInput& frame, CellLook& look);
     std::vector<u32> m_selected; // CPU culling: clusters of one instance
     std::vector<u32> m_entries;  // CPU culling: (instance, cluster) pairs, flattened
     std::vector<u32> m_wanted;   // CPU culling: groups of one instance not loaded
