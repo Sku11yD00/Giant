@@ -737,6 +737,52 @@ GIANT_TEST("breakage: a pre-cut kit stands as its first level, a broken piece co
     GIANT_CHECK(again && std::fabs(again->point.y - 2.0) < 0.02);
 }
 
+GIANT_TEST("breakage: a piece of several hulls (a wall round its doorway) stands open in the middle and falls as one") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    ScenePhysics follow(physics);
+    Scene scene;
+    ground(scene);
+    world::Kit k;
+    k.name = "arch";
+    k.breakable = true;
+    world::KitPiece arch;
+    arch.shape = world::Shape::mesh;
+    arch.mesh = "arch.glb#cut/few/2/0/1/0";
+    arch.level = 1;
+    arch.material.surface = world::Surface::brick;
+    // Two jambs and a lintel, 3 m wide, 3 m tall, 0.3 deep: a doorway 1.4 by 2.2 in it.
+    const auto part = [&](const Vec3& at, const Vec3& size) {
+        for (const Vec3& v : block_hull()) arch.hull.push_back(at + Vec3{v.x * size.x, v.y * size.y, v.z * size.z});
+        arch.hull_parts.push_back(8);
+    };
+    part({-1.1f, 1.5f, 0.0f}, {0.8f, 3.0f, 0.3f});
+    part({1.1f, 1.5f, 0.0f}, {0.8f, 3.0f, 0.3f});
+    part({0.0f, 2.6f, 0.0f}, {1.4f, 0.8f, 0.3f});
+    k.pieces.push_back(arch);
+    // A lamp post beside it: a part after the arch's three.
+    k.pieces.push_back(cube({4.0, 0.5, 0.0}, {0.2f, 1.0f, 0.2f}));
+    scene.kits.push_back(k);
+    const EntityId t = place(scene, "arch", {0.0, 0.0, 0.0});
+    run(physics, follow, scene, 1);
+    const auto toward = [&](double x, double y) { return physics.raycast({x, y, 5.0}, {0.0f, 0.0f, -1.0f}, 10.0); };
+    GIANT_CHECK(!toward(0.0, 1.0) && !toward(0.6, 2.1) && !toward(-0.6, 0.1)); // through the doorway
+    for (const auto& [x, y, piece] : {std::tuple{-1.1, 1.0, 0u}, {1.1, 1.0, 0u}, {0.0, 2.6, 0u}, {4.0, 0.5, 1u}}) {
+        const auto hit = toward(x, y);
+        GIANT_CHECK(hit && follow.owner_of(hit->body, hit->part).piece == piece && follow.owner_of(hit->body, hit->part).entity == t);
+    }
+    // Struck at the lintel it comes loose whole, one body, as heavy as its parts (not their box).
+    GIANT_CHECK(follow.impact({0.0, 2.6, 0.3}, 0.2f, 20000.0f) == 1);
+    const PiecePose* a = loose(follow, t, 0);
+    GIANT_CHECK(a != nullptr && a->moving());
+    // The standing body is made again without its parts: the post is still named for what it is.
+    const auto post = toward(4.0, 0.5);
+    GIANT_CHECK(post && follow.owner_of(post->body, post->part).piece == 1u);
+    for (int i = 0; i < 900 && loose(follow, t, 0)->moving(); ++i) run(physics, follow, scene, 1);
+    a = loose(follow, t, 0);
+    GIANT_CHECK(!a->moving() && a->at.position.y > -0.2 && a->at.position.y < 1.0); // lies on the ground
+}
+
 GIANT_TEST("breakage: a piece's own strength wins over its kit's; an anchored piece holds without the ground") {
     JobSystem jobs(2);
     PhysicsWorld physics(jobs);

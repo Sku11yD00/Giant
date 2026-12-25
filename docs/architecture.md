@@ -4337,6 +4337,68 @@ reading and parsing the file once a piece.
 Known limits: a loose piece does not break again when it lands
 (destruction PR 4); its weight is from its bounds, not its hull's volume.
 
+### Cutting any mesh to break, and guessing what it is made of (destruction PR 1b)
+
+What a material is made of is guessed when a mesh is imported
+(`world::guess_surface`): the surest word in its name (split at what is
+not a letter and at capitals: "M_RedBrick_01" is brick, "environment"
+holds no iron; what a thing is built of beats what lies on it:
+"Mossy_Rock" is stone), else its images' file names (not their folders),
+else its look (glass; metal when the file itself gives an unmapped
+metallic factor of 0.5 or more). `take_file_look` gives an entity
+or piece the file's guess unless the command gives a `surface`; what a
+pre-cut file's `giant_material` says wins over the guess. Bullets,
+footsteps and breaking all read it.
+
+`geometry::cut_mesh` (`giant/geometry/fracture.h`) cuts a mesh into closed
+pieces the way its material breaks: Voronoi cells of seeds on its surface,
+in a space scaled per style (`courses` cells wider than tall for brick,
+`grain` long along the longest side for wood, `shards` seeded densest at
+the middle for glass, `crumbs` many for plaster and drywall, `few` for
+metal, `chunks` for the rest), and each first-level piece cut again into a
+second level. Every cut is closed with faces of an "inside" material, from
+the loops its plane leaves (holes bridged, then ear clipping), so a hollow
+room's wall cuts into rings. Every cut edge runs from where an outline
+leaves the kept side to where it comes back, so loops chain head to tail
+and close whatever overlaps; a loop running the other way is a hole.
+What a cell holds in separate bodies becomes separate pieces. To keep each cut seeing the whole surface
+round its cell (a left-out triangle leaves a loop open), a cell's planes and
+reach are found first on a box, and the mesh is cut down by boxes round
+halves of the cells before each cell's own planes (`Cutter`). Each cut also
+crosses the triangles of every earlier cut face, putting corners along
+the straight edge where two cuts meet; `tidy()` lays faces again without
+corners that every face holding them runs straight through and the
+surface does not have, or faces grow without end (2,000-corner loops
+before). Slivers finer than a millimetre may not meet to the last bit.
+At most 300,000 triangles.
+
+A piece's collision is up to 12 convex hulls (`geometry::convex_parts`,
+`KitPiece::hull` with `hull_parts`, the points of each): the piece is cut
+along its own hollows' faces until each part fills its hull, so a wall
+round a doorway leaves the doorway open.
+
+The mesh library makes a cut piece from its name alone,
+"<file>#cut/<style>/<pieces>/<under>/<seed>/<stamp>/<piece>"
+(`MeshLibrary::cut` keeps the last few cuts until `forget_cuts`, so a
+kit's pieces cut the file once): its triangles about its own middle, the
+cut faces a part of their own named "Inside <material>" (a copy of the look
+most of the piece's outside has). The stamp hashes the file's triangles
+and the cutter's version (`k_cut_version`: raise it when cuts come out
+otherwise), so pieces of two different cuts never mix; a scene or world
+loading a kit whose file has another stamp now cuts it again the same way
+(`recut_kits`). A kept damage record says which cut it was made of
+(`KeptKit::cut`, `kit_cut`): one of another cut no longer applies, and its
+building stands whole. Finished cuts, ready to draw, are kept on disk
+beside the built clusters (`pack_cut`, checksummed), so a building is cut
+once: a 15,000-triangle house's 130 pieces load in about 0.2 s. `create_kit` with `from_file` naming an
+ordinary mesh file and `breakable: true` cuts it so by its guessed surface
+(`break_style_for`), a `whole` piece (the file uncut) first; `surface`,
+`cut: false`, `break_style`, `cut_pieces`, `cut_under` and `cut_seed`
+override, and the result says `cut`. Cut only by default, a file that
+cannot be is made in one piece, with a line in `problems`. Pieces keep
+their middles as positions, so they stand, split and fall as a pre-cut
+file's do.
+
 ### Falling trees (N4 part 5)
 
 A scatter item can be a tree (`ScatterItem::tree`: trunk radius and height

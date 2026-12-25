@@ -88,3 +88,14 @@ add-on (`pip install bpy`, then run it).
 `"house.glb|L1_left"` and so on; the result has `pieces`, `whole`,
 `levels` (pieces per level 1 to 4) and `problems`. See
 `docs/architecture.md`, "Pre-cut breakable files".
+
+A file that is not pre-cut need not be: `create_kit` with `from_file` and
+`breakable: true` cuts any still mesh file by what its material's name (or
+its images', or its look) says it is made of: brick in courses, wood
+splintering along its length, glass in shards from the middle, plaster
+and drywall to crumbs, metal in a few pieces, the rest in chunks, each
+piece cut again a level below. A file of over 300,000 triangles is not cut.
+Exported anew, it is cut again by itself when the scene loads. `surface`
+says what it is made of when the guess is wrong; `cut: false` keeps it whole; `break_style`,
+`cut_pieces`, `cut_under` and `cut_seed` choose otherwise. Pre-cut by hand
+only what must break a particular way (a hero wall, a door frame).

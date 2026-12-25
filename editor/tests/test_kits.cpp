@@ -409,3 +409,245 @@ GIANT_TEST("kits: a pre-cut breakable file makes a breakable kit of its levels, 
     std::error_code ignored;
     fs::remove_all(dir, ignored);
 }
+
+GIANT_TEST("kits: an ordinary mesh file made breakable is cut by what it is made of, unless told otherwise") {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("giant_autocut_" + std::to_string(std::random_device{}()));
+    fs::create_directories(dir);
+    // A brick wall 4 m wide, 3 high, 30 cm thick: a box whose material's name says brick.
+    std::string wall(geometry::testing::k_breakable_house);
+    const usize nodes = wall.find("\"nodes\":[{");
+    wall = wall.substr(0, nodes) +
+           R"("nodes":[{"name":"Wall","mesh":0,"translation":[0,1.5,0],"scale":[4,3,0.3]}],"scenes":[{"nodes":[0]}],"scene":0})";
+    const usize materials = wall.find("\"materials\":[");
+    const usize materials_end = wall.find(']', materials);
+    wall = wall.substr(0, materials) + R"("materials":[{"name":"M_RedBrick_01"},{"name":"Unused"}])" + wall.substr(materials_end + 1);
+    std::ofstream(dir / "wall.gltf") << wall;
+    Fixture f;
+    const std::string file = MeshLibrary::normalize((dir / "wall.gltf").string());
+
+    const auto made = f.run("create_kit", {{"name", "wall"}, {"from_file", file}, {"breakable", true}});
+    GIANT_CHECK(made.ok);
+    if (made.ok) {
+        GIANT_CHECK(made.value["cut"]["break_style"] == "courses" && made.value["cut"]["made_of"] == "brick");
+        const u32 first = made.value["levels"][0].get<u32>(), second = made.value["levels"][1].get<u32>();
+        GIANT_CHECK(first >= 16 && first <= 24 && second >= first * 2);
+        GIANT_CHECK(made.value["whole"] == true && made.value["pieces"] == 1 + first + second);
+        GIANT_CHECK(made.value["problems"].empty());
+        const world::Kit* kit = f.state.scene.find_kit("wall");
+        GIANT_CHECK(kit != nullptr && kit->breakable);
+        if (kit != nullptr) {
+            GIANT_CHECK(kit->pieces[0].whole && kit->pieces[0].mesh == file);
+            for (u32 i = 1; i < kit->pieces.size(); ++i) {
+                const world::KitPiece& p = kit->pieces[i];
+                GIANT_CHECK(!p.whole && p.mesh.find("#cut/courses/") != std::string::npos && p.hull.size() >= 4);
+                GIANT_CHECK(p.material.surface == world::Surface::brick);
+                // Inside the wall, and cut from a first-level piece a level above.
+                GIANT_CHECK(std::abs(p.transform.position.x) <= 2.0 && p.transform.position.y >= 0.0 && p.transform.position.y <= 3.0);
+                if (p.level == 2) GIANT_CHECK(p.parent < kit->pieces.size() && kit->pieces[p.parent].level == 1);
+                if (p.level == 1) GIANT_CHECK(p.parent == world::k_no_parent);
+            }
+            // A piece's mesh is made again from its name alone (a scene loaded in another editor:
+            // nothing of the cut kept).
+            MeshLibrary::forget_cuts();
+            MeshLibrary fresh(nullptr);
+            const MeshLibrary::Loaded again = fresh.load(kit->pieces[5].mesh);
+            const MeshLibrary::Mesh* before = f.state.meshes->find(kit->pieces[5].mesh);
+            GIANT_CHECK(again.mesh != nullptr && before != nullptr && again.mesh->triangles == before->triangles);
+            // Its cut faces have a look of their own named so, a part beside the brick's.
+            GIANT_CHECK(before != nullptr && before->parts.size() == 2);
+            GIANT_CHECK(before != nullptr && std::any_of(before->parts.begin(), before->parts.end(), [](const MeshLibrary::Part& p) { return p.name == "Inside M_RedBrick_01"; }));
+        }
+        GIANT_CHECK(f.run("create_entities", {{"entities", {{{"kit", "wall"}}}}}).ok);
+    }
+    // Overridden: another way of breaking and fewer pieces; or not cut at all.
+    const auto shards = f.run("create_kit", {{"name", "pane"}, {"from_file", file}, {"breakable", true}, {"break_style", "shards"},
+                                             {"cut_pieces", 6}, {"cut_under", 0}, {"cut_seed", 9}});
+    GIANT_CHECK(shards.ok && shards.value["cut"]["break_style"] == "shards" && shards.value["levels"][1] == 0 &&
+                shards.value["levels"][0].get<u32>() <= 6);
+    const auto whole = f.run("create_kit", {{"name", "uncut"}, {"from_file", file}, {"breakable", true}, {"cut", false}});
+    GIANT_CHECK(whole.ok && whole.value["pieces"] == 1 && !whole.value.contains("cut"));
+    // Not breakable: not cut, as before.
+    const auto still = f.run("create_kit", {{"name", "still"}, {"from_file", file}});
+    GIANT_CHECK(still.ok && still.value["pieces"] == 1);
+    // Made again as they were: the shards as shards, the uncut one in one piece.
+    const auto shards_again = f.run("create_kit", {{"name", "pane"}, {"from_file", file}, {"replace", true}});
+    GIANT_CHECK(shards_again.ok && shards_again.value["cut"] == shards.value["cut"] && shards_again.value["levels"] == shards.value["levels"]);
+    const auto whole_again = f.run("create_kit", {{"name", "uncut"}, {"from_file", file}, {"replace", true}});
+    GIANT_CHECK(whole_again.ok && whole_again.value["pieces"] == 1 && f.state.scene.find_kit("uncut")->breakable);
+    // Said to be of something else: it breaks that way, and every piece is of it.
+    const auto wooden = f.run("create_kit", {{"name", "wooden"}, {"from_file", file}, {"breakable", true}, {"surface", "wood"}});
+    GIANT_CHECK(wooden.ok && wooden.value["cut"]["break_style"] == "grain" && wooden.value["cut"]["made_of"] == "wood");
+    for (const world::KitPiece& p : f.state.scene.find_kit("wooden")->pieces) GIANT_CHECK(p.material.surface == world::Surface::wood);
+    // What cannot be cut (a flat sheet) is made in one piece when cutting is only the default, with
+    // why; asked for, it is refused.
+    std::string flat = wall;
+    flat.replace(flat.find("\"scale\":[4,3,0.3]"), 17, "\"scale\":[4,3,0.0]");
+    std::ofstream(dir / "flat.gltf") << flat;
+    const std::string sheet = MeshLibrary::normalize((dir / "flat.gltf").string());
+    const auto uncuttable = f.run("create_kit", {{"name", "sheet"}, {"from_file", sheet}, {"breakable", true}});
+    GIANT_CHECK(uncuttable.ok && uncuttable.value["pieces"] == 1 && uncuttable.value["problems"].size() == 1);
+    GIANT_CHECK(!f.run("create_kit", {{"name", "sheet2"}, {"from_file", sheet}, {"breakable", true}, {"cut", true}}).ok);
+    // A folder with a # in its name.
+    fs::create_directories(dir / "Pack #2");
+    std::ofstream(dir / "Pack #2" / "wall.gltf") << wall;
+    const auto hashed = f.run("create_kit", {{"name", "hashed"}, {"from_file", (dir / "Pack #2" / "wall.gltf").string()}, {"breakable", true}});
+    GIANT_CHECK(hashed.ok && hashed.value.contains("cut"));
+    // Saved and loaded in another editor: every piece draws. Exported anew twice as wide between:
+    // the kit is cut again, its pieces where the new ones are.
+    const std::string saved = (dir / "town.scene.json").string();
+    GIANT_CHECK(f.run("save_scene", {{"path", saved}}).ok);
+    {
+        MeshLibrary::forget_cuts();
+        Fixture other;
+        const auto loaded = other.run("load_scene", {{"path", saved}});
+        GIANT_CHECK(loaded.ok && !loaded.value.contains("mesh_errors") && !loaded.value.contains("kits_cut_again"));
+        GIANT_CHECK(other.state.scene.find_kit("wall") != nullptr && *other.state.scene.find_kit("wall") == *f.state.scene.find_kit("wall"));
+    }
+    std::string wider = wall;
+    wider.replace(wider.find("\"scale\":[4,3,0.3]"), 17, "\"scale\":[8,3,0.3]");
+    std::ofstream(dir / "wall.gltf") << wider;
+    {
+        MeshLibrary::forget_cuts();
+        Fixture other;
+        const auto loaded = other.run("load_scene", {{"path", saved}});
+        GIANT_CHECK(loaded.ok && !loaded.value.contains("mesh_errors") && loaded.value.contains("kits_cut_again"));
+        const world::Kit* kit = other.state.scene.find_kit("wall");
+        double reach = 0.0;
+        for (const world::KitPiece& p : kit->pieces) reach = std::max(reach, std::abs(p.transform.position.x));
+        GIANT_CHECK(reach > 2.5 && kit->breakable);
+        for (const world::KitPiece& p : other.state.scene.find_kit("wooden")->pieces) GIANT_CHECK(p.material.surface == world::Surface::wood);
+        // A piece of the old cut is not made of the new file: said, never drawn in the old one's place.
+        MeshLibrary fresh(nullptr);
+        const MeshLibrary::Loaded old = fresh.load(f.state.scene.find_kit("wall")->pieces[5].mesh);
+        GIANT_CHECK(old.mesh == nullptr && old.error.find("has changed") != std::string::npos);
+    }
+    // In the same editor, the file exported anew: the uncut look is read again too, so the wall is
+    // as wide before it breaks as after; what fell off the old cut is not taken from the new one.
+    {
+        Fixture same;
+        std::ofstream(dir / "wall.gltf") << wall;
+        GIANT_CHECK(same.run("create_kit", {{"name", "wall"}, {"from_file", file}, {"breakable", true}}).ok);
+        const auto wide = [&](const char* kit) {
+            const MeshLibrary::Mesh* m = same.meshes.find(same.state.scene.find_kit(kit)->pieces[0].mesh);
+            return m != nullptr ? m->box_max.x - m->box_min.x : 0.0f;
+        };
+        GIANT_CHECK(std::abs(wide("wall") - 4.0f) < 0.01f);
+        const std::string path = (dir / "same.scene.json").string();
+        GIANT_CHECK(same.run("create_entity", {{"kit", "wall"}, {"position", {0, 0, 0}}}).ok);
+        const world::EntityId id = same.state.scene.entities().front().id;
+        world::CellDamage damage;
+        world::KeptKit fallen;
+        fallen.entity = id;
+        fallen.kit = "wall";
+        fallen.cut = world::kit_cut(*same.state.scene.find_kit("wall"));
+        fallen.pieces.push_back({5, {1.0, 0.0, 1.0}, {}, {1.0f, 1.0f, 1.0f}});
+        damage.kits.push_back(fallen);
+        same.state.scene.set_damage(world::cell_of({}), damage);
+        GIANT_CHECK(fallen.cut != 0 && same.state.scene.kept_kit(id) != nullptr);
+        GIANT_CHECK(same.run("save_scene", {{"path", path}}).ok);
+        GIANT_CHECK(same.run("load_scene", {{"path", path}}).ok && same.state.scene.kept_kit(id) != nullptr);
+        std::ofstream(dir / "wall.gltf") << wider;
+        const auto loaded = same.run("load_scene", {{"path", path}});
+        GIANT_CHECK(loaded.ok && loaded.value.contains("kits_cut_again") && std::abs(wide("wall") - 8.0f) < 0.01f);
+        GIANT_CHECK(same.state.scene.kept_kit(id) == nullptr);
+        // Its look alone changed: the pieces take it with the whole.
+        std::string blue = wider;
+        const usize name_at = blue.find("M_RedBrick_01");
+        blue.replace(name_at, 13, "M_OakPlanks_1");
+        std::ofstream(dir / "wall.gltf") << blue;
+        GIANT_CHECK(same.run("create_kit", {{"name", "wall"}, {"from_file", file}, {"replace", true}}).ok);
+        for (const world::KitPiece& p : same.state.scene.find_kit("wall")->pieces) GIANT_CHECK(p.material.surface == world::Surface::wood);
+        // What a person said it is made of stays.
+        GIANT_CHECK(same.run("create_kit", {{"name", "said"}, {"from_file", file}, {"breakable", true}, {"surface", "stone"}}).ok);
+        const auto said = same.run("create_kit", {{"name", "said"}, {"from_file", file}, {"replace", true}});
+        GIANT_CHECK(said.ok && said.value["cut"]["made_of"] == "stone");
+        for (const world::KitPiece& p : same.state.scene.find_kit("said")->pieces) GIANT_CHECK(p.material.surface == world::Surface::stone);
+        // Cut but not to break: made again, still so. A kit of shapes replaced by a file breaks as a new one would.
+        GIANT_CHECK(same.run("create_kit", {{"name", "still"}, {"from_file", file}, {"cut", true}, {"breakable", false}}).ok);
+        const auto still_cut = same.run("create_kit", {{"name", "still"}, {"from_file", file}, {"replace", true}});
+        GIANT_CHECK(still_cut.ok && still_cut.value.contains("cut") && !same.state.scene.find_kit("still")->breakable);
+        GIANT_CHECK(same.run("create_kit", {{"name", "cubes"}, {"pieces", Json::array({{{"shape", "cube"}}})}, {"breakable", true}}).ok);
+        const auto cubes = same.run("create_kit", {{"name", "cubes"}, {"from_file", file}, {"replace", true}, {"breakable", true}});
+        GIANT_CHECK(cubes.ok && cubes.value.contains("cut"));
+        // Refused, the file mended, asked again: cut as it is now.
+        std::ofstream(dir / "mend.gltf") << flat;
+        const Json mend = {{"name", "mend"}, {"from_file", (dir / "mend.gltf").string()}, {"cut", true}, {"breakable", true}};
+        GIANT_CHECK(!same.run("create_kit", mend).ok);
+        std::ofstream(dir / "mend.gltf") << wall;
+        GIANT_CHECK(same.run("create_kit", mend).ok);
+        // One kit cut again and one that cannot be: said of both.
+        GIANT_CHECK(same.run("save_scene", {{"path", path}}).ok);
+        std::ofstream(dir / "wall.gltf") << wall;
+        std::ofstream(dir / "mend.gltf") << flat;
+        const auto mixed = same.run("load_scene", {{"path", path}});
+        GIANT_CHECK(mixed.ok && mixed.value["kits_cut_again"].size() == 4 && mixed.value["kits_not_cut_again"].size() == 1);
+        std::ofstream(dir / "wall.gltf") << wider;
+    }
+    // Kept on disk: the next editor reads the cut back, the same to the last byte; a file spoiled
+    // or cut short is not trusted, and the cut is made again.
+    {
+        const fs::path keep = dir / "kept";
+        MeshLibrary::CutAsk ask;
+        ask.file = file;
+        ask.style = geometry::BreakStyle::courses;
+        ask.pieces = 8;
+        ask.under = 3;
+        std::string why;
+        const auto same = [](const MeshLibrary::CutMade& a, const MeshLibrary::CutMade& b) {
+            if (a.pieces.size() != b.pieces.size() || a.open_pieces != b.open_pieces) return false;
+            for (usize i = 0; i < a.pieces.size(); ++i) {
+                const MeshLibrary::CutMade::Piece& p = a.pieces[i];
+                const MeshLibrary::CutMade::Piece& q = b.pieces[i];
+                if (p.parent != q.parent || p.level != q.level || !(p.middle == q.middle) || p.hull != q.hull || p.hull_parts != q.hull_parts ||
+                    p.material != q.material || p.parts.size() != q.parts.size() || ClusterCache::pack(p.clusters) != ClusterCache::pack(q.clusters)) {
+                    return false;
+                }
+                for (usize k = 0; k < p.parts.size(); ++k) {
+                    if (p.parts[k].material != q.parts[k].material || p.parts[k].triangles != q.parts[k].triangles ||
+                        ClusterCache::pack(p.parts[k].clusters) != ClusterCache::pack(q.parts[k].clusters)) {
+                        return false;
+                    }
+                }
+            }
+            return true;
+        };
+        const auto cut_now = [&] {
+            MeshLibrary::forget_cuts();
+            MeshLibrary library(nullptr, keep);
+            return library.cut(ask, false, why);
+        };
+        const auto first = cut_now();
+        GIANT_CHECK(first != nullptr && first->pieces.size() > 8);
+        std::vector<fs::path> files;
+        for (const auto& entry : fs::directory_iterator(keep)) files.push_back(entry.path());
+        GIANT_CHECK(files.size() == 1);
+        std::string bytes;
+        {
+            std::ifstream in(files[0], std::ios::binary);
+            bytes.assign(std::istreambuf_iterator<char>(in), {});
+        }
+        const auto written = fs::file_size(files[0]);
+        GIANT_CHECK(written == bytes.size());
+        const auto again = cut_now();
+        GIANT_CHECK(again != nullptr && first != again && same(*first, *again));
+        for (usize k = 0; k < 40; ++k) {
+            std::string spoiled = bytes;
+            if (k % 2 == 0) {
+                spoiled.resize(bytes.size() * k / 40);
+            } else {
+                for (usize at = k * 7 % 64; at < spoiled.size(); at += 97 * k) spoiled[at] = static_cast<char>(spoiled[at] ^ 0x55);
+            }
+            std::ofstream(files[0], std::ios::binary | std::ios::trunc) << spoiled;
+            const auto cut_anew = cut_now();
+            GIANT_CHECK(cut_anew != nullptr && same(*first, *cut_anew));
+        }
+        MeshLibrary::forget_cuts();
+    }
+    // Refused.
+    GIANT_CHECK(!f.run("create_kit", {{"name", "x"}, {"pieces", {{{"shape", "cube"}}}}, {"cut", true}}).ok);
+    GIANT_CHECK(!f.run("create_kit", {{"name", "x"}, {"from_file", file}, {"cut", false}, {"cut_pieces", 4}}).ok);
+    GIANT_CHECK(!f.run("create_kit", {{"name", "x"}, {"from_file", file}, {"breakable", true}, {"cut_under", 1}}).ok);
+    std::error_code ignored;
+    fs::remove_all(dir, ignored);
+}

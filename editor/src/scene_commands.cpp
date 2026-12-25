@@ -12,6 +12,7 @@
 #include "world_streaming.h"
 
 #include "giant/geometry/breakable.h"
+#include "giant/geometry/fracture.h"
 #include "giant/core/assert.h"
 #include "giant/core/text.h"
 
@@ -22,8 +23,10 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <optional>
+#include <set>
 #include <sstream>
 
 namespace giant::editor {
@@ -271,6 +274,7 @@ Json mesh_json(const MeshLibrary::Mesh& m) {
                          {"metallic", f.metallic},
                          {"emissive", vec3_json(f.emissive)},
                          {"maps", maps_json(f.maps)}};
+        if (f.surface != world::Surface::standard) j["material"]["surface"] = world::to_string(f.surface); // as its names say
     }
     return j;
 }
@@ -894,7 +898,16 @@ std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
         }
         // A new file brings its look, under what the arguments give (giving
         // the same file again keeps the look the entity has).
-        if (e.mesh != mesh_before) take_file_look(*loaded.mesh, e.material, args);
+        if (e.mesh != mesh_before) {
+            // (What the old file said it was made of goes for what the new one says; one that says
+            // nothing leaves it, as it leaves what a person said: they may have said the same.)
+            const MeshLibrary::Mesh* old = mesh_before.empty() ? nullptr : state.meshes->find(mesh_before);
+            const bool says = loaded.mesh->material && loaded.mesh->material->surface != world::Surface::standard;
+            if (!args.contains("surface") && says && old != nullptr && old->material && old->material->surface == e.material.surface) {
+                e.material.surface = world::Surface::standard;
+            }
+            take_file_look(*loaded.mesh, e.material, args);
+        }
     }
     if (args.contains("parts")) {
         if (std::string bad = apply_parts(args["parts"], e, state); !bad.empty()) return bad;
@@ -1460,6 +1473,154 @@ std::optional<std::vector<world::KitPiece>> breakable_pieces(const std::string& 
     return out;
 }
 
+// How a thing made of `surface` breaks (a cut kit's default): wood along its length, brick in
+// courses, glass in shards, plaster and drywall to crumbs, metal in few pieces (it bends), the rest
+// in chunks.
+geometry::BreakStyle break_style_for(world::Surface surface) {
+    switch (surface) {
+    case world::Surface::wood:
+    case world::Surface::foliage: return geometry::BreakStyle::grain;
+    case world::Surface::brick: return geometry::BreakStyle::courses;
+    case world::Surface::glass: return geometry::BreakStyle::shards;
+    case world::Surface::plaster:
+    case world::Surface::drywall: return geometry::BreakStyle::crumbs;
+    case world::Surface::metal: return geometry::BreakStyle::few;
+    default: return geometry::BreakStyle::chunks;
+    }
+}
+
+// How a kit was cut from its file, if it was (its pieces' paths say).
+std::optional<MeshLibrary::CutAsk> cut_of(const world::Kit& kit) {
+    for (const world::KitPiece& p : kit.pieces)
+        if (p.shape == world::Shape::mesh && !p.whole) return MeshLibrary::cut_ask(p.mesh);
+    return std::nullopt;
+}
+
+// A mesh file cut as asked, as a kit's pieces: the file uncut first (drawn while nothing has come
+// loose), then each piece by its hulls and what it is made of (`surface` if given, else as its own
+// material's name says). None with why; what is off with it goes into `problems`.
+std::optional<std::vector<world::KitPiece>> cut_kit_pieces(MeshLibrary& meshes, const MeshLibrary::CutAsk& ask,
+                                                           std::optional<world::Surface> surface, bool fresh, Json& problems,
+                                                           std::string& why) {
+    const std::string most = "more than a kit's " + std::to_string(world::k_max_kit_pieces) + " pieces";
+    // (Asked for more than a kit holds: said before the cut, not after it.)
+    if (static_cast<u64>(ask.pieces) * (1 + ask.under) + 1 > world::k_max_kit_pieces) {
+        why = std::to_string(ask.pieces) + " pieces with " + std::to_string(ask.under) + " under each could be " + most;
+        return std::nullopt;
+    }
+    const std::shared_ptr<const MeshLibrary::CutMade> made = meshes.cut(ask, fresh, why);
+    if (made == nullptr) return std::nullopt;
+    if (made->pieces.size() + 1 > world::k_max_kit_pieces) {
+        why = "cut into " + std::to_string(made->pieces.size()) + " pieces, " + most;
+        return std::nullopt;
+    }
+    std::vector<world::KitPiece> out;
+    out.reserve(made->pieces.size() + 1);
+    MeshLibrary::Loaded whole = meshes.load(made->ask.file);
+    // (Read before the file was exported anew: it would change its shape as it breaks.)
+    if (whole.mesh != nullptr && whole.mesh->stamp != made->ask.stamp) whole = meshes.reload(made->ask.file);
+    if (whole.mesh == nullptr) {
+        why = whole.error;
+        return std::nullopt;
+    }
+    world::KitPiece uncut;
+    uncut.name = "whole";
+    uncut.shape = world::Shape::mesh;
+    uncut.mesh = made->ask.file;
+    uncut.whole = true;
+    take_file_look(*whole.mesh, uncut.material, Json::object());
+    if (surface) uncut.material.surface = *surface;
+    const world::Surface of_all = uncut.material.surface;
+    out.push_back(std::move(uncut));
+    std::array<u32, 3> counted{};
+    for (u32 i = 0; i < made->pieces.size(); ++i) {
+        const MeshLibrary::CutMade::Piece& c = made->pieces[i];
+        world::KitPiece p;
+        const u32 level = std::min<u32>(c.level, 2);
+        p.name = "L" + std::to_string(level) + "_" + std::to_string(counted[level]++);
+        p.shape = world::Shape::mesh;
+        p.mesh = MeshLibrary::cut_path(made->ask, i);
+        if (p.mesh.size() > world::k_max_mesh_path_bytes) {
+            why = "the file's path is too long for its pieces' names";
+            return std::nullopt;
+        }
+        p.transform.position = {static_cast<double>(c.middle.x), static_cast<double>(c.middle.y), static_cast<double>(c.middle.z)};
+        // (Pieces follow the uncut one: a parent's index moves up by one.)
+        p.parent = c.parent == geometry::k_cut_no_parent ? world::k_no_parent : c.parent + 1;
+        p.level = c.level;
+        p.hull = c.hull;
+        p.hull_parts = c.hull_parts;
+        const MeshLibrary::Loaded m = fresh ? meshes.reload(p.mesh) : meshes.load(p.mesh); // (its look may be another now)
+        if (m.mesh == nullptr) {
+            why = m.error;
+            return std::nullopt;
+        }
+        take_file_look(*m.mesh, p.material, Json::object());
+        // (Named for its outside, the inside's look says the same.)
+        p.material.surface = surface ? *surface : m.mesh->material && m.mesh->material->surface != world::Surface::standard ? m.mesh->material->surface : of_all;
+        if (p.hull.empty()) problems.push_back(p.name + ": too few corners for a collision hull (it will not be solid)");
+        out.push_back(std::move(p));
+    }
+    if (made->open_pieces > 0) {
+        problems.push_back(std::to_string(made->open_pieces) + " of " + std::to_string(made->pieces.size()) +
+                           " pieces could not be closed (the mesh has holes): they show into them");
+    }
+    return out;
+}
+
+// The kits of a scene about to load whose files were exported anew since they were cut, cut again
+// the same way (what they are made of kept where someone said it).
+struct Recut {
+    Json kits = Json::array();   // cut again, by name
+    Json failed = Json::array(); // could not be: their pieces are missing ("name: why")
+    std::set<std::string> gone;  // the old cuts' pieces, which no file gives any more
+    void add_to(Json& result) const {
+        if (!kits.empty()) result["kits_cut_again"] = kits;
+        if (!failed.empty()) result["kits_not_cut_again"] = failed;
+    }
+};
+Recut recut_kits(MeshLibrary& meshes, std::vector<world::Kit>& kits,
+                 const std::function<void(const world::Kit& was, const world::Kit& now)>& changed = {}) {
+    Recut out;
+    MeshLibrary::forget_cuts(); // (the files as they are now)
+    for (world::Kit& kit : kits) {
+        std::optional<MeshLibrary::CutAsk> ask = cut_of(kit);
+        if (!ask) continue;
+        const u64 now = meshes.cut_stamp(ask->file);
+        if (now == 0 || now == ask->stamp) continue; // (a file gone: said as its meshes are imported)
+        ask->stamp = 0;
+        Json problems = Json::array();
+        std::string why;
+        // (Every piece of one surface: it may be a person's choice. Mixed: each as its material says.)
+        const world::Surface first = kit.pieces.front().material.surface;
+        const bool one = std::all_of(kit.pieces.begin(), kit.pieces.end(), [&](const world::KitPiece& p) { return p.material.surface == first; });
+        std::optional<std::vector<world::KitPiece>> pieces = cut_kit_pieces(meshes, *ask, one ? std::optional(first) : std::nullopt, false, problems, why);
+        if (!pieces) {
+            log_warning("editor", "kit \"" + kit.name + "\": its file has changed and could not be cut again: " + why);
+            out.failed.push_back(kit.name + ": " + why);
+            continue;
+        }
+        const float sway = kit.pieces.front().material.sway;
+        for (world::KitPiece& p : *pieces) p.material.sway = sway;
+        const world::Kit was = kit;
+        kit.pieces = std::move(*pieces);
+        for (const world::KitPiece& p : was.pieces)
+            if (MeshLibrary::cut_ask(p.mesh)) out.gone.insert(p.mesh);
+        if (changed) changed(was, kit);
+        log_info("editor", "kit \"" + kit.name + "\": its file has changed since it was cut: cut again");
+        out.kits.push_back(kit.name);
+    }
+    return out;
+}
+
+// Lets the files and cuts kept for a kit's pieces go when a command is done, however it ends.
+struct ForgetCuts {
+    ForgetCuts() { MeshLibrary::forget_cuts(); }
+    ~ForgetCuts() { MeshLibrary::forget_cuts(); }
+    ForgetCuts(const ForgetCuts&) = delete;
+    ForgetCuts& operator=(const ForgetCuts&) = delete;
+};
+
 world::KitPiece piece_from(const Entity& e) {
     world::KitPiece p;
     p.name = e.name;
@@ -1629,6 +1790,38 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                   {"description", "With from_file: read the file in the background while the editor goes on (a tree of "
                                   "millions of triangles takes seconds). Until its meshes are there the answer is "
                                   "loading: true with how far they are, and no kit is made: ask again, the same way."}}},
+                {"cut",
+                 {{"type", "boolean"},
+                  {"description", "With from_file (an ordinary mesh file): cut it into pieces that break the way "
+                                  "what it is made of breaks (its material's surface, guessed from its names: wood "
+                                  "splinters along its length, brick in courses, glass in shards from the middle, "
+                                  "plaster and drywall crumble, metal in few pieces, the rest in chunks), each piece "
+                                  "cut again a level below, drawn uncut until something comes loose. Default: when "
+                                  "the kit is breakable. The result says `cut` (how) and `levels`."}}},
+                {"surface",
+                 {{"type", "string"},
+                  {"enum", {"standard", "flesh", "wood", "glass", "dirt", "foliage", "brick", "concrete", "metal", "stone", "plaster", "drywall"}},
+                  {"description", "With from_file: what it is made of (its weight, sound, how it breaks), over what "
+                                  "the file's names say (import_mesh's material.surface is the guess)."}}},
+                {"break_style",
+                 {{"type", "string"},
+                  {"enum", {"chunks", "courses", "grain", "shards", "crumbs", "few"}},
+                  {"description", "With cut: how it breaks, over what it is made of."}}},
+                {"cut_pieces",
+                 {{"type", "integer"},
+                  {"minimum", 2},
+                  {"maximum", geometry::k_most_cut_pieces},
+                  {"description", "With cut: first-level pieces (default by break_style; fewer for a small mesh)."}}},
+                {"cut_under",
+                 {{"type", "integer"},
+                  {"minimum", 0},
+                  {"maximum", geometry::k_most_cut_under},
+                  {"description", "With cut: pieces each first-level piece is cut into again (0: none; not 1)."}}},
+                {"cut_seed",
+                 {{"type", "integer"},
+                  {"minimum", 0},
+                  {"maximum", 4294967295.0},
+                  {"description", "With cut: another seed cuts it differently (default 1)."}}},
                 {"origin", triple(-1e8, 1e8, "With from_entities: the kit's origin in the world.")},
                 {"replace_entities",
                  {{"type", "boolean"},
@@ -1668,6 +1861,16 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                  return CommandResult::failure("origin and replace_entities go with from_entities");
              }
              Json file_pieces = Json::array();
+             Json cut_result;
+             const bool cut_settings = args.contains("break_style") || args.contains("cut_pieces") ||
+                                       args.contains("cut_under") || args.contains("cut_seed");
+             if ((args.contains("cut") || cut_settings) && !args.contains("from_file")) {
+                 return CommandResult::failure("cut and its settings go with from_file");
+             }
+             if (args.contains("surface") && !args.contains("from_file")) {
+                 return CommandResult::failure("surface goes with from_file (a piece has its own)");
+             }
+             if (cut_settings && !args.value("cut", true)) return CommandResult::failure("cut: false takes no cut settings");
              std::chrono::steady_clock::time_point file_started;
              ClusterCache::Stats file_kept;
              float file_seconds = 0.0f; // (read in the background: what it took there)
@@ -1683,6 +1886,9 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                  std::string why;
                  precut = breakable_pieces(file, *state.meshes, replace, precut_problems, why);
                  if (!precut) return CommandResult::failure(file + ": " + why);
+                 if (args.contains("surface")) {
+                     for (world::KitPiece& p : *precut) p.material.surface = world::surface_from_string(args["surface"].get<std::string>()).value_or(p.material.surface);
+                 }
                  file_started = std::chrono::steady_clock::now();
                  file_kept = state.meshes->cluster_cache().stats();
              }
@@ -1703,6 +1909,11 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                  }
                  file_started = std::chrono::steady_clock::now();
                  file_kept = state.meshes->cluster_cache().stats();
+                 const ForgetCuts forget;
+                 // What the file as it was says it is made of, before it is read again.
+                 const MeshLibrary::Mesh* read_before = state.meshes->find(paths[0]);
+                 const world::Surface guessed_before =
+                     read_before != nullptr && read_before->material ? read_before->material->surface : world::Surface::standard;
                  const bool background = args.value("background", false);
                  if (background) {
                      Json on_the_way = Json::array();
@@ -1730,7 +1941,73 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                      Json made{{"name", bar != std::string::npos ? path.substr(bar + 1) : taken ? std::string("unnamed") : std::string("whole")},
                                {"mesh", path}};
                      if (args.contains("sway")) made["sway"] = args["sway"];
+                     if (args.contains("surface")) made["surface"] = args["surface"];
                      file_pieces.push_back(std::move(made));
+                 }
+                 // A breakable kit of an ordinary mesh file is cut to break by what it is made of
+                 // (geometry/fracture.h), the cut asked for kept apart: cut: false keeps it whole. Made
+                 // again (replace), a kit stays cut as it was, or uncut, unless told otherwise.
+                 const world::Kit* existing = state.scene.find_kit(name);
+                 const std::optional<MeshLibrary::CutAsk> was = existing != nullptr ? cut_of(*existing) : std::nullopt;
+                 const bool asked = args.value("cut", cut_settings);
+                 // (This file whole, breaking in one piece: someone wanted it so.)
+                 const bool left_whole = existing != nullptr && existing->breakable && !was && existing->pieces.size() == 1 &&
+                                         MeshLibrary::normalize(existing->pieces[0].mesh) == MeshLibrary::normalize(paths[0]);
+                 const bool breaks = was ? args.value("breakable", true) || !existing->breakable
+                                         : !left_whole && args.value("breakable", existing != nullptr && existing->breakable);
+                 if (left_whole && !asked && args.value("breakable", false) && !args.contains("cut")) {
+                     precut_problems.push_back("kept in one piece, as the kit was (cut: true cuts it to break)");
+                 }
+                 if (args.value("cut", breaks || asked)) {
+                     const MeshLibrary::Mesh* whole = state.meshes->find(paths[0]);
+                     std::optional<world::Surface> surface;
+                     if (args.contains("surface")) surface = world::surface_from_string(args["surface"].get<std::string>());
+                     // (Made again: what a person said it is made of stays, over what its names say.
+                     // Every piece of one surface that the file as it was did not say.)
+                     if (was && !surface && was->file == MeshLibrary::normalize(paths[0])) {
+                         const world::Surface first = existing->pieces.front().material.surface;
+                         if (first != guessed_before && std::all_of(existing->pieces.begin(), existing->pieces.end(),
+                                                                    [&](const world::KitPiece& p) { return p.material.surface == first; })) {
+                             surface = first;
+                         }
+                     }
+                     const world::Surface made_of = surface ? *surface
+                                                    : whole != nullptr && whole->material ? whole->material->surface
+                                                                                          : world::Surface::standard;
+                     const bool as_before = was && was->file == MeshLibrary::normalize(paths[0]) && !args.contains("surface");
+                     MeshLibrary::CutAsk ask;
+                     ask.file = paths[0];
+                     ask.style = as_before ? was->style : break_style_for(made_of);
+                     const geometry::BreakStyle style_before = ask.style;
+                     if (args.contains("break_style")) geometry::break_style_from_string(args["break_style"].get<std::string>(), ask.style);
+                     geometry::default_cut_counts(ask.style, ask.pieces, ask.under);
+                     if (as_before && ask.style == style_before) ask.pieces = was->pieces, ask.under = was->under;
+                     ask.pieces = args.value("cut_pieces", ask.pieces);
+                     ask.under = args.value("cut_under", ask.under);
+                     ask.seed = args.value("cut_seed", as_before ? was->seed : 1u);
+                     std::string not_cut;
+                     if (paths.size() != 1) {
+                         not_cut = "a file of several materials' parts (an assembly) is not cut";
+                     } else {
+                         precut = cut_kit_pieces(*state.meshes, ask, surface, replace, precut_problems, not_cut);
+                         // (Many loose things in one file, each cut again: too many by default, so the
+                         // first level alone.)
+                         if (!precut && !asked && ask.under > 0) {
+                             ask.under = 0;
+                             std::string again;
+                             precut = cut_kit_pieces(*state.meshes, ask, surface, replace, precut_problems, again);
+                         }
+                     }
+                     if (precut) {
+                         cut_result = {{"break_style", geometry::to_string(ask.style)}, {"pieces", ask.pieces},
+                                       {"under", ask.under}, {"seed", ask.seed}, {"made_of", world::to_string(made_of)}};
+                         file_pieces = Json::array();
+                     } else if (asked) {
+                         return CommandResult::failure(MeshLibrary::normalize(file) + ": " + not_cut + " (cut: false makes the kit without cutting it)");
+                     } else {
+                         // (Only the default: the kit is made all the same, in one piece, and says so.)
+                         precut_problems.push_back("not cut, breaks whole: " + not_cut);
+                     }
                  }
              }
              const bool given = args.contains("pieces") || (args.contains("from_file") && !precut);
@@ -1742,7 +2019,8 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                  kit.breakable = existing->breakable;
                  kit.strength = existing->strength;
              }
-             if (precut) kit.breakable = true; // (a pre-cut file is made to break; breakable: false says otherwise)
+             const world::Kit* cut_before = state.scene.find_kit(name);
+             if (precut && (cut_before == nullptr || !cut_of(*cut_before))) kit.breakable = true; // (a pre-cut file is made to break; breakable: false says otherwise)
              kit.breakable = args.value("breakable", kit.breakable);
              kit.strength = args.value("strength", kit.strength);
              std::vector<EntityId> sources;
@@ -1856,7 +2134,9 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                      result["levels"] = Json::array({levels[1], levels[2], levels[3], levels[4]});
                      result["whole"] = world::has_whole(kit);
                      result["problems"] = precut_problems;
+                     if (!cut_result.is_null()) result["cut"] = cut_result;
                  }
+                 if (!file_pieces.empty() && !precut_problems.empty()) result["problems"] = precut_problems;
                  // How long its meshes took, and how many big ones were made now (kept on disk for
                  // the next time) or read back from an earlier time.
                  const ClusterCache::Stats now = state.meshes->cluster_cache().stats();
@@ -2340,10 +2620,13 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              // Meshes it uses are imported now, with their characters' animation files; one that
              // fails leaves its entities invisible until it is fixed, but the scene loads.
              if (state.meshes != nullptr) state.meshes->follow_animations(loaded);
+             const ForgetCuts forget;
+             const Recut recut = state.meshes != nullptr ? recut_kits(*state.meshes, loaded.kits) : Recut{};
              Json mesh_errors = import_meshes(state, meshes_used(loaded));
              const usize count = loaded.size();
              swap_scene(state, std::move(loaded), context);
              Json result = {{"entities", count}};
+             recut.add_to(result);
              if (!mesh_errors.empty()) result["mesh_errors"] = std::move(mesh_errors);
              return CommandResult::success(std::move(result));
          }});
@@ -2394,6 +2677,11 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              if (const auto error = w.open(folder, next, generation)) {
                  return CommandResult::failure(*error);
              }
+             // Kits whose files were exported anew are cut again before the scene is shown.
+             const ForgetCuts forget;
+             const Recut recut = state.meshes != nullptr
+                                     ? recut_kits(*state.meshes, next.kits, [&w](const world::Kit& was, const world::Kit& now) { w.mods_kit_cut_again(was, now); })
+                                     : Recut{};
              // swap_scene takes the next generation: the one open() was given.
              auto memo = w.memo(next);
              swap_scene(state, std::move(next), context, std::move(memo));
@@ -2408,6 +2696,12 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                  }
              }
              if (state.meshes != nullptr) state.meshes->follow_animations(state.scene);
+             // (The world's list still names the old cuts' pieces: the new ones instead.)
+             if (!recut.gone.empty()) {
+                 std::erase_if(meshes, [&](const std::string& path) { return recut.gone.contains(path); });
+                 for (const std::string& path : meshes_used(state.scene))
+                     if (MeshLibrary::cut_ask(path)) meshes.push_back(path);
+             }
              Json mesh_errors = import_meshes(state, meshes);
              // The mods' scripts that run with this opening (the main loop loads them after this frame).
              state.mods_scripts = mods_scripts(folder, state.world->mods_laid(),
@@ -2417,6 +2711,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              std::error_code error;
              Json result = {{"folder", path_to_utf8(std::filesystem::absolute(folder, error))},
                             {"cells", state.world->index().cells.size()}};
+             recut.add_to(result);
              if (!mesh_errors.empty()) result["mesh_errors"] = std::move(mesh_errors);
              return CommandResult::success(std::move(result));
          }});
@@ -2676,7 +2971,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              if (state.meshes != nullptr) {
                  for (const auto& m : state.meshes->meshes()) {
                      // (A choppable tree's own cut meshes are part of it: not listed.)
-                     if (m->path.find(MeshLibrary::k_chop_marker) == std::string::npos) list.push_back(mesh_json(*m));
+                     if (m->path.find(MeshLibrary::k_chop_marker) == std::string::npos && m->path.find(MeshLibrary::k_cut_marker) == std::string::npos) list.push_back(mesh_json(*m));
                  }
              }
              Json on_the_way = Json::array();

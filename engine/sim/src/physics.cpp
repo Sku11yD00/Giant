@@ -238,6 +238,18 @@ JPH::RefConst<JPH::Shape> make_shape(const Shape& shape, bool moving) {
         result = convex->rounding >= 0.0f && std::isfinite(convex->rounding)
                      ? JPH::ConvexHullShapeSettings(points, convex->rounding).Create()
                      : JPH::ConvexHullShapeSettings(points).Create();
+        if (result.HasError()) {
+            // Too thin or small for a hull (a sliver, a kit placed tiny): its box, no thinner than
+            // the smallest one. (Left out, the parts after it would be counted wrong.)
+            Vec3 low = convex->points.front(), high = low;
+            for (const Vec3& p : convex->points) {
+                low = {std::min(low.x, p.x), std::min(low.y, p.y), std::min(low.z, p.z)};
+                high = {std::max(high.x, p.x), std::max(high.y, p.y), std::max(high.z, p.z)};
+            }
+            const JPH::RefConst<JPH::Shape> bounds = make_shape(BoxShape{(high - low) * 0.5f}, moving);
+            if (bounds == nullptr) return nullptr;
+            result = JPH::RotatedTranslatedShapeSettings(to_jolt((low + high) * 0.5f), JPH::Quat::sIdentity(), bounds).Create();
+        }
     } else if (const auto* height = std::get_if<HeightShape>(&shape)) {
         // Fixed only: Jolt does not move height fields.
         if (moving || height->samples < 2 || !std::isfinite(height->spacing) || height->spacing < k_min_size ||

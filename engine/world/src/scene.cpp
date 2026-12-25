@@ -13,6 +13,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <charconv>
 #include <cmath>
 #include <atomic>
@@ -307,6 +308,117 @@ std::optional<Surface> surface_from_string(std::string_view name) {
         if (name == to_string(s)) return s;
     }
     return std::nullopt;
+}
+
+namespace {
+
+// Words that say what a thing is made of, and how surely: what it is (3: leaves, on whatever
+// tree), what it is built of (2), and what only hints at it (1: what lies on it, a kind of tree,
+// a window, whose frame is no glass). The surest word in a name wins, the first of those as sure:
+// "Mossy_Rock" is stone, "Window_Frame_Wood" wood, "Maple_Leaf" foliage.
+struct SurfaceWord {
+    std::string_view word;
+    Surface surface;
+    u8 sure = 2;
+};
+constexpr SurfaceWord k_surface_words[] = {
+    {"leaf", Surface::foliage, 3}, {"leaves", Surface::foliage, 3}, {"foliage", Surface::foliage, 3}, {"needles", Surface::foliage, 3},
+    {"fern", Surface::foliage, 3}, {"shrub", Surface::foliage, 3}, {"hedge", Surface::foliage, 3}, {"bush", Surface::foliage, 3},
+    {"drywall", Surface::drywall}, {"plasterboard", Surface::drywall}, {"gypsum", Surface::drywall}, {"sheetrock", Surface::drywall},
+    {"plaster", Surface::plaster}, {"stucco", Surface::plaster},
+    {"brick", Surface::brick}, {"brickwork", Surface::brick}, {"masonry", Surface::brick},
+    {"concrete", Surface::concrete}, {"cement", Surface::concrete}, {"asphalt", Surface::concrete}, {"tarmac", Surface::concrete},
+    {"cinder", Surface::concrete}, {"cinderblock", Surface::concrete}, {"pavement", Surface::concrete},
+    {"stone", Surface::stone}, {"rock", Surface::stone}, {"rocky", Surface::stone}, {"marble", Surface::stone}, {"granite", Surface::stone},
+    {"cobble", Surface::stone}, {"slate", Surface::stone}, {"basalt", Surface::stone}, {"boulder", Surface::stone}, {"cliff", Surface::stone},
+    {"travertine", Surface::stone}, {"terrazzo", Surface::stone},
+    {"glass", Surface::glass}, {"glazing", Surface::glass},
+    {"metal", Surface::metal}, {"metallic", Surface::metal}, {"steel", Surface::metal}, {"iron", Surface::metal}, {"chrome", Surface::metal},
+    {"aluminium", Surface::metal}, {"aluminum", Surface::metal}, {"copper", Surface::metal}, {"brass", Surface::metal}, {"bronze", Surface::metal},
+    {"rebar", Surface::metal}, {"girder", Surface::metal}, {"stainless", Surface::metal}, {"galvanized", Surface::metal}, {"galvanised", Surface::metal},
+    {"corrugated", Surface::metal},
+    {"wood", Surface::wood}, {"wooden", Surface::wood}, {"timber", Surface::wood}, {"plank", Surface::wood}, {"lumber", Surface::wood},
+    {"bark", Surface::wood}, {"parquet", Surface::wood},
+    {"skin", Surface::flesh}, {"flesh", Surface::flesh},
+    {"rust", Surface::metal, 1}, {"rusty", Surface::metal, 1}, {"rusted", Surface::metal, 1},
+    {"window", Surface::glass, 1}, {"windshield", Surface::glass, 1}, {"windscreen", Surface::glass, 1}, {"mirror", Surface::glass, 1},
+    {"oak", Surface::wood, 1}, {"pine", Surface::wood, 1}, {"birch", Surface::wood, 1}, {"maple", Surface::wood, 1}, {"walnut", Surface::wood, 1},
+    {"cedar", Surface::wood, 1}, {"spruce", Surface::wood, 1}, {"mahogany", Surface::wood, 1}, {"tree", Surface::wood, 1}, {"branch", Surface::wood, 1},
+    {"log", Surface::wood, 1},
+    {"grass", Surface::foliage, 1}, {"ivy", Surface::foliage, 1}, {"moss", Surface::foliage, 1},
+    {"dirt", Surface::dirt, 1}, {"mud", Surface::dirt, 1}, {"soil", Surface::dirt, 1}, {"sand", Surface::dirt, 1}, {"gravel", Surface::dirt, 1},
+};
+// Words a longer one may end in ("limestone", "driftwood", "redbrick"): not "glass" (fibreglass is none).
+constexpr std::string_view k_surface_ends[] = {"stone", "wood", "brick", "concrete", "steel", "leaf", "leaves"};
+// What a word may run on into ("stonewall", "woodfloor", "metalroof").
+constexpr std::string_view k_built[] = {"wall", "walls", "floor", "floors", "flooring", "roof", "roofing", "plank", "planks", "panel", "panels", "beam", "beams",
+                                        "door", "doors", "tile", "tiles", "block", "blocks", "fence", "grain", "trim", "ceiling", "path", "pillar",
+                                        "column", "frame", "sheet", "plate", "work", "siding", "pane", "board", "boards"};
+// Beside "window" these say it is what goes round the glass.
+constexpr std::string_view k_round_glass[] = {"frame", "trim", "sill", "ledge", "shutter", "shutters", "casing", "molding", "moulding"};
+
+// The words of a name, in small letters: runs of letters, parted where a capital starts a word
+// ("M_RedBrick_01": m, red, brick; "PBRStone": pbr, stone).
+std::vector<std::string> words_of(std::string_view text) {
+    const auto letter = [](char c) { return std::isalpha(static_cast<unsigned char>(c)) != 0; };
+    const auto big = [](char c) { return std::isupper(static_cast<unsigned char>(c)) != 0; };
+    std::vector<std::string> words;
+    std::string word;
+    const auto end = [&] {
+        if (!word.empty()) words.push_back(std::move(word));
+        word.clear();
+    };
+    for (usize i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (!letter(c)) {
+            end();
+            continue;
+        }
+        if (big(c) && !word.empty() && (!big(text[i - 1]) || (i + 1 < text.size() && letter(text[i + 1]) && !big(text[i + 1])))) end();
+        word.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    }
+    end();
+    return words;
+}
+
+std::optional<Surface> surface_in(std::string_view text) {
+    const std::vector<std::string> words = words_of(text);
+    const bool round_glass = std::any_of(words.begin(), words.end(), [](const std::string& w) {
+        return std::find(std::begin(k_round_glass), std::end(k_round_glass), w) != std::end(k_round_glass);
+    });
+    std::optional<Surface> best;
+    u8 sure = 0;
+    for (const std::string_view word : words) {
+        for (const SurfaceWord& w : k_surface_words) {
+            if (w.sure <= sure || !word.starts_with(w.word)) continue;
+            if (round_glass && w.surface == Surface::glass && w.sure == 1) continue;
+            const std::string_view rest = word.substr(w.word.size());
+            const bool whole = rest.empty() || rest == "s" || rest == "es";
+            const bool runs_on = w.sure == 2 && std::find(std::begin(k_built), std::end(k_built), rest) != std::end(k_built);
+            if (whole || runs_on) best = w.surface, sure = w.sure;
+        }
+        for (const std::string_view ending : k_surface_ends) {
+            const std::string_view one = word.ends_with('s') && !ending.ends_with('s') ? word.substr(0, word.size() - 1) : word;
+            if (!one.ends_with(ending) || one.size() == ending.size()) continue;
+            for (const SurfaceWord& w : k_surface_words)
+                if (w.word == ending && w.sure > sure) best = w.surface, sure = w.sure;
+        }
+    }
+    return best;
+}
+
+} // namespace
+
+Surface guess_surface(std::string_view material_name, std::span<const std::string_view> image_names, float metallic, bool glass) {
+    if (const auto s = surface_in(material_name)) return *s;
+    for (const std::string_view image : image_names) {
+        // (An image's own name, not its folders': "Textures/Wood/..." says less than the file's.)
+        const usize slash = image.find_last_of("/\\");
+        if (const auto s = surface_in(slash == std::string_view::npos ? image : image.substr(slash + 1))) return *s;
+    }
+    if (glass) return Surface::glass;
+    if (metallic >= 0.5f) return Surface::metal;
+    return Surface::standard;
 }
 
 std::optional<BodyKind> body_from_string(std::string_view name) {
@@ -778,6 +890,26 @@ void Scene::set_layer(Damage& layer, std::unordered_multimap<EntityId, CellCoord
     }
 }
 
+u32 kit_cut(const Kit& kit) {
+    // (The file uncut first, then the pieces, all of one cut.)
+    for (usize i = 0; i < kit.pieces.size() && i < 2; ++i) {
+        const std::string& mesh = kit.pieces[i].mesh;
+        const usize from = mesh.rfind(k_cut_mesh_marker);
+        const usize to = mesh.rfind('/');
+        if (from == std::string::npos || kit.pieces[i].shape != Shape::mesh || to <= from) continue;
+        u32 h = 2166136261u;
+        for (usize c = from; c < to; ++c) h = (h ^ static_cast<unsigned char>(mesh[c])) * 16777619u;
+        return h == 0 ? 1 : h;
+    }
+    return 0;
+}
+
+bool Scene::cut_as(const KeptKit& kept) const {
+    if (kept.cut == 0) return true;
+    const Kit* kit = find_kit(kept.kit);
+    return kit == nullptr || kit_cut(*kit) == kept.cut;
+}
+
 const KeptKit* Scene::kept_kit(EntityId id, const Transform* placed) const {
     // The game's records first; the kept ones only of cells the game holds nothing of.
     for (const bool game : {true, false}) {
@@ -792,6 +924,7 @@ const KeptKit* Scene::kept_kit(EntityId id, const Transform* placed) const {
             const auto it = std::lower_bound(records.begin(), records.end(), id,
                                              [](const KeptKit& k, EntityId v) { return k.entity < v; });
             if (it == records.end() || it->entity != id) continue;
+            if (!cut_as(*it)) continue;
             if (placed == nullptr) return &*it;
             if (it->position == placed->position && it->rotation == placed->rotation && it->scale == placed->scale)
                 return &*it;
@@ -1485,6 +1618,7 @@ Json kits_json(std::span<const Kit> kits) {
                 Json hull = Json::array();
                 for (const Vec3& v : p.hull) hull.push_back(vec3_json(v));
                 piece["hull"] = std::move(hull);
+                if (!p.hull_parts.empty()) piece["hull_parts"] = p.hull_parts;
             }
             if (p.strength != 0.0f) piece["strength"] = p.strength;
             if (p.support) piece["support"] = true;
@@ -2094,6 +2228,7 @@ Json damage_json(CellDamage damage) {
         Json kits = Json::array();
         for (const KeptKit& k : damage.kits) {
             Json kit = {{"entity", k.entity}, {"kit", k.kit}};
+            if (k.cut != 0) kit["cut"] = k.cut;
             transform_json(kit, k.position, k.rotation, k.scale);
             Json pieces = Json::array();
             for (const KeptPiece& p : k.pieces) {
@@ -4519,7 +4654,7 @@ void read_routes(Reader& root, Routes& routes, std::string& error) {
     if (const auto bad = check_routes(routes)) error = "routes: " + *bad;
 }
 
-// A pre-cut piece's own keys (KitPiece: parent, level, whole, hull, strength,
+// A pre-cut piece's own keys (KitPiece: parent, level, whole, hull, hull_parts, strength,
 // support, anchor). `index`: its place in the kit (a parent comes before it).
 void read_breakable_piece(Reader& r, const std::string& path, KitPiece& p, usize index, std::string& error) {
     if (!r.ok()) return;
@@ -4536,7 +4671,26 @@ void read_breakable_piece(Reader& r, const std::string& path, KitPiece& p, usize
     r.boolean("whole", p.whole);
     if (r.ok() && p.whole && p.parent != k_no_parent) r.fail("whole", "a whole piece is cut from nothing (no parent)");
     if (const Json* hull = r.get("hull", false); hull != nullptr && r.ok()) {
-        if (!hull->is_array() || hull->size() < 4 || hull->size() > k_max_hull_points) {
+        // Several hulls: how many of the points are each one's.
+        if (const Json* parts = r.get("hull_parts", false)) {
+            if (!parts->is_array() || parts->empty() || parts->size() > k_max_hull_parts) {
+                r.fail("hull_parts", "must be an array of 1 to " + std::to_string(k_max_hull_parts) + " counts of points");
+                return;
+            }
+            usize points = 0;
+            for (const Json& n : *parts) {
+                if (!n.is_number_unsigned() || n.get<u64>() < 4 || n.get<u64>() > k_max_hull_points) {
+                    r.fail("hull_parts", "each must be 4 to " + std::to_string(k_max_hull_points));
+                    return;
+                }
+                p.hull_parts.push_back(static_cast<u32>(n.get<u64>()));
+                points += p.hull_parts.back();
+            }
+            if (!hull->is_array() || hull->size() != points) {
+                r.fail("hull", "must be an array of as many points as hull_parts counts (" + std::to_string(points) + ")");
+                return;
+            }
+        } else if (!hull->is_array() || hull->size() < 4 || hull->size() > k_max_hull_points) {
             r.fail("hull", "must be an array of 4 to " + std::to_string(k_max_hull_points) + " points");
             return;
         }
@@ -4649,6 +4803,10 @@ void read_damage(Reader& r, const std::string& path, CellCoord cell, CellDamage&
             Reader kr((*kits)[i], kit_path, error);
             kr.id("entity", k.entity, true);
             kr.string("kit", k.kit, true, k_max_name_bytes);
+            if (u64 cut = 0; kr.get("cut", false) != nullptr) {
+                kr.id("cut", cut, false, std::numeric_limits<u32>::max());
+                k.cut = static_cast<u32>(cut);
+            }
             read_transform(kr, k.position, k.rotation, k.scale);
             if (kr.ok() && !seen.insert(k.entity).second) kr.fail("entity", "is listed twice");
             if (kr.ok() && !(cell_of(k.position) == cell)) kr.fail("position", where);

@@ -652,6 +652,13 @@ struct Prefab {
 // surface: a pre-cut file's "giant_material"); standard and the rest: water's, as any body.
 float surface_density(Surface s);
 
+// What a material is made of, guessed from its name and its images' names (the surest word: what
+// it is built of over what lies on it; the material's name before its images'; "M_RedBrick_01",
+// "Mossy_Rock", "oak_bark_diffuse.png"), else its
+// look: glass, metal (metallic 0.5 or more). Standard if nothing says. Importers fill only a
+// surface not said; what a file or a person says wins.
+Surface guess_surface(std::string_view material_name, std::span<const std::string_view> image_names, float metallic, bool glass);
+
 // A breakable kit's pieces may be cut from others (a pre-cut file's levels: a wall panel cut into
 // chunks, a chunk into shards): a piece with a `parent` stands for nothing while its parent holds
 // and is neither drawn nor solid; when its parent comes loose, the parent's children come loose in
@@ -660,6 +667,7 @@ float surface_density(Surface s);
 // uncut pieces are not, so no seams show on what stands whole.
 constexpr u32 k_no_parent = ~0u;
 constexpr usize k_max_hull_points = 64; // a mesh piece's collision hull, points kept
+constexpr usize k_max_hull_parts = 16;  // convex parts of one piece's collision
 constexpr u32 k_max_piece_level = 4;
 constexpr usize k_max_piece_children = 64; // pieces cut from one (a pre-cut file's limit)
 
@@ -679,6 +687,9 @@ struct KitPiece {
     // A mesh piece's collision: the corners of its convex hull in the piece's own frame (before
     // its transform's scale). Empty: a mesh piece is not solid (as before).
     std::vector<Vec3> hull;
+    // A piece that is not about convex (a corner of a house, a wall round its doorway) is solid as
+    // several hulls, the points of each after the last's: how many are each one's. Empty: one hull.
+    std::vector<u32> hull_parts;
     float strength = 0.0f; // N s it takes to come loose; 0: the kit's
     bool support = false;  // carries weight (a column, a beam, a load-bearing wall): for the stress solver
     bool anchor = false;   // fixed to the ground whatever its height
@@ -703,6 +714,14 @@ struct Kit {
     float strength = 0.0f;
     bool operator==(const Kit&) const = default;
 };
+
+// What the name of a piece cut from a mesh file has between the file and how it was cut (the
+// editor's MeshLibrary makes them).
+inline constexpr std::string_view k_cut_mesh_marker = "#cut/";
+// How a kit's pieces were cut from its file, as a number: another for any other cut (its file
+// exported anew, more pieces); 0 for a kit that was not cut so.
+u32 kit_cut(const Kit& kit);
+
 // Whether a kit has a whole piece (its uncut pieces are drawn only once a placement breaks).
 bool has_whole(const Kit& kit);
 // Whether a piece of a kit (`kit_has_whole`: has_whole of it) is drawn: `broken` the placement has
@@ -1650,7 +1669,10 @@ public:
     // kept one (of a cell the game holds nothing of); with `placed`, the
     // one made where it is placed now (two cells' files may name it: one
     // kept before it moved, stale).
+    // One made of another cut of its kit is stale too.
     const KeptKit* kept_kit(EntityId id, const Transform* placed = nullptr) const;
+    // Whether a record's pieces are the pieces its kit has now (a kit cut again has others).
+    bool cut_as(const KeptKit& kept) const;
     // Counts every set_damage and set_game_damage (a follower looks over the damage only when it moved).
     u64 damage_edits() const { return m_damage_edits; }
 

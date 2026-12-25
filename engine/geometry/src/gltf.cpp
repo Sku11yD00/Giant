@@ -1641,6 +1641,7 @@ ImportedMaterial read_material(const cgltf_data& data, const cgltf_material& m, 
         out.alpha = unit(pbr.base_color_factor[3], 1);
         out.roughness = unit(pbr.roughness_factor, 1);
         out.metallic = unit(pbr.metallic_factor, 1);
+        out.says_metallic = true;
         out.base_color_image = read_image(data, pbr.base_color_texture, warnings);
         out.roughness_metal_image = read_image(data, pbr.metallic_roughness_texture, warnings);
         out.names_roughness_metal = pbr.metallic_roughness_texture.texture != nullptr;

@@ -76,7 +76,8 @@ sim::Ballistics::Target PhysicsState::target_of(const sim::RayHit& hit) const {
             const ScatterPlacer::Layers& layers = *placed->layers;
             if (p.layer < layers.size() && p.item < layers[p.layer].items.size()) {
                 const world::Surface own = layers[p.layer].items[p.item].material.surface;
-                if (own != world::Surface::standard) out.surface = own;
+                // (Its look may be its leaves': what is struck is the trunk.)
+                if (own != world::Surface::standard && own != world::Surface::foliage) out.surface = own;
             }
         }
         return out;
@@ -741,7 +742,7 @@ world::Damage PhysicsState::game_damage_now(world::Scene& scene) {
     const auto placed_as = [&](const world::KeptKit& k) {
         const world::Entity* e = scene.find(k.entity);
         return e != nullptr && e->shape == world::Shape::kit && e->kit == k.kit && e->transform.position == k.position &&
-               e->transform.rotation == k.rotation && e->transform.scale == k.scale;
+               e->transform.rotation == k.rotation && e->transform.scale == k.scale && scene.cut_as(k);
     };
     // The broken placements as the bodies have them (only those in the scene as they are placed now).
     for (world::KeptKit& k : m_bodies.damage()) {
@@ -788,7 +789,7 @@ PhysicsState::KeptDamage PhysicsState::keep_damage(world::Scene& scene, std::spa
             const world::Entity* e = scene.find(k.entity);
             return e != nullptr && (e->shape != world::Shape::kit || e->kit != k.kit ||
                                     !(e->transform.position == k.position) || !(e->transform.rotation == k.rotation) ||
-                                    !(e->transform.scale == k.scale));
+                                    !(e->transform.scale == k.scale) || !scene.cut_as(k));
         });
         if (d.kits.size() != was) touched.insert(c);
     }
@@ -798,7 +799,7 @@ PhysicsState::KeptDamage PhysicsState::keep_damage(world::Scene& scene, std::spa
         // out, moved or deleted since the last sync is not this damage's).
         const world::Entity* e = scene.find(k.entity);
         if (e == nullptr || e->shape != world::Shape::kit || e->kit != k.kit || !(e->transform.position == k.position) ||
-            !(e->transform.rotation == k.rotation) || !(e->transform.scale == k.scale)) {
+            !(e->transform.rotation == k.rotation) || !(e->transform.scale == k.scale) || !scene.cut_as(k)) {
             continue;
         }
         if (std::any_of(not_kept.begin(), not_kept.end(), [&](const world::Kit& kit) { return kit.name == k.kit; })) {

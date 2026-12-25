@@ -395,6 +395,11 @@ bool WorldStreaming::follows(const world::Scene& scene) {
     return false;
 }
 
+void WorldStreaming::mods_kit_cut_again(const world::Kit& was, const world::Kit& now) {
+    for (world::Kit& kit : m_mods.kits)
+        if (kit == was) kit = now;
+}
+
 std::shared_ptr<const WorldStreaming::Memo> WorldStreaming::memo(const world::Scene& scene) const {
     m_ids_seen = std::max(m_ids_seen, scene.next_id());
     auto out = std::make_shared<Memo>();
