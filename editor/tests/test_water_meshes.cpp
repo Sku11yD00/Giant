@@ -582,7 +582,7 @@ GIANT_TEST("water meshes: a river foams in rapids where it falls steeply, calm w
     const std::vector<world::Water> water{r};
     m.update(water);
     const auto v = m.vertices();
-    // The level stretches cut where their white fades (a width, 8 m, from the chute), the chute whole:
+    // The level stretches cut where their white fades (a metre above the chute, a width, 8 m, below it), the chute whole:
     // 2 + 1 + 2 quads, their corners shared across each cut (3 + 2 + 3 cuts of two).
     GIANT_CHECK(v.size() == 16 && m.indices().size() == 30);
     if (v.size() != 16) return;
@@ -600,9 +600,9 @@ GIANT_TEST("water meshes: a river foams in rapids where it falls steeply, calm w
         }
         return least;
     };
-    // Calm far from the chute, all white on it, fading over 8 m either side, and no line where one
+    // Glassy until a metre above the chute (k_white_gathers), all white on it, fading over 8 m below it, and no line where one
     // quad meets the next: corners at one place agree.
-    GIANT_CHECK(rapids_at(0.0) == 0.0f && rapids_at(92.0) == 0.0f && least_at(92.0) == 0.0f);
+    GIANT_CHECK(rapids_at(0.0) == 0.0f && rapids_at(99.0) == 0.0f && least_at(99.0) == 0.0f);
     GIANT_CHECK(rapids_at(100.0) == 1.0f && least_at(100.0) == 1.0f && least_at(120.0) == 1.0f);
     GIANT_CHECK(rapids_at(128.0) == 0.0f && rapids_at(220.0) == 0.0f);
     for (const render::WaterVertex& a : v) {
