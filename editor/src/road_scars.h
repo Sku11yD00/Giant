@@ -37,7 +37,8 @@ bool fit_decal_box(const world::Terrain& terrain, render::Decal& decal, double f
 
 struct RoadChunk {
     DVec3 position{};
-    Quat rotation{};
+    Quat rotation{}; // as it lies: `own` on the slope of the ground under it
+    Quat own{};      // how it landed, as on level ground (its turn about up and a small tilt)
     Vec3 size{1.0f, 1.0f, 1.0f};
 };
 

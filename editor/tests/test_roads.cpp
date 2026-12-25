@@ -614,6 +614,37 @@ bool box_holds_ground(const world::Terrain& terrain, const render::Decal& d) {
 
 } // namespace
 
+GIANT_TEST("road scars: a crater's slabs lie along its rim's slope, small enough that none hangs an end in the air") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {255, 127}}, {"samples", 64}, {"height", 5}}).ok);
+    world::Terrain& terrain = f.state.scene.terrain;
+    world::GroundRecipe recipe;
+    world::RecipeStep road;
+    road.kind = world::RecipeStepKind::path;
+    road.surface = world::PathSurface::road;
+    road.path = {{0.0, 60.0, 10.0f}, {250.0, 60.0, 10.0f}};
+    recipe.steps = {road};
+    RoadScars scars;
+    scars.update(std::vector{press(terrain, 120.0, 60.0, 7.0, 2.5f)}, recipe, terrain, true);
+    GIANT_CHECK(scars.scars().size() == 1);
+    if (scars.scars().size() != 1) return;
+    GIANT_CHECK(scars.scars()[0].chunks.size() >= 6);
+    for (const RoadChunk& c : scars.scars()[0].chunks) {
+        GIANT_CHECK(on_ground(terrain, c));
+        GIANT_CHECK(c.size.x <= 1.6f && c.size.z <= 1.6f && c.size.y <= 0.3f);
+        // Its underside's corners: the one furthest off the ground under it is within a hand of it
+        // for each metre of slab (its own small tilt), not a rim's height up.
+        double most = 0.0;
+        for (int k = 0; k < 4; ++k) {
+            const Vec3 corner{(k & 1) != 0 ? 0.5f * c.size.x : -0.5f * c.size.x, -0.5f * c.size.y,
+                              (k & 2) != 0 ? 0.5f * c.size.z : -0.5f * c.size.z};
+            const Vec3 at = rotate(c.rotation, corner);
+            most = std::max(most, c.position.y + at.y - terrain.height_at(c.position.x + at.x, c.position.z + at.z).value());
+        }
+        GIANT_CHECK(most <= 0.12 + 0.3 * static_cast<double>(std::max(c.size.x, c.size.z)));
+    }
+}
+
 GIANT_TEST("road scars: a stomp cracks a road and throws chunks on the ground, churns a trail to mud; later stomps clear and lay them; stopping clears all") {
     Fixture f;
     GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {255, 127}}, {"samples", 64}, {"height", 5}}).ok);
