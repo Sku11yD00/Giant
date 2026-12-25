@@ -651,30 +651,45 @@ GIANT_TEST("recipe water: a river drops and pools down its slope, under its bank
             const std::vector<RecipeChannel::Sample>& c = p.channels[1].samples;
             GIANT_CHECK(c.size() > 150);
             if (c.size() <= 150) continue;
+            // What a run of water falling 35 % or more comes down in all: 1.5 m of it is a waterfall (WaterFalls), and
+            // a river on an even slope less than that has none, only steps.
+            const bool a_fall = slope >= 0.35f;
+            float steep_run = 0.0f, steepest = 0.0f, tallest = 0.0f;
+            const auto falls_by = [&](float drop, double run) {
+                steep_run = static_cast<double>(drop) >= 0.35 * run ? steep_run + drop : 0.0f;
+                tallest = std::max(tallest, steep_run);
+                return drop / static_cast<float>(run);
+            };
             usize still = 0, white = 0;
             for (usize i = 0; i < c.size(); ++i) {
                 GIANT_CHECK(std::isfinite(c[i].level) && c[i].bed < c[i].level);
                 GIANT_CHECK(c[i].level <= c[i].ground - 0.39f);        // never over the even water's banks
                 GIANT_CHECK(c[i].level >= c[i].ground - 0.41f - 1.4f); // nor more than a step under it
                 if (i == 0) continue;
-                const float fall = (c[i - 1].level - c[i].level) / static_cast<float>(c[i].along - c[i - 1].along);
-                GIANT_CHECK(fall >= 0.0f);
-                GIANT_CHECK(fall < std::max(0.3f, 1.1f * slope)); // white water, never a made-up fall's sheet
+                const float fall = falls_by(c[i - 1].level - c[i].level, c[i].along - c[i - 1].along);
+                GIANT_CHECK(fall >= 0.0f && fall < 0.75f);
+                steepest = std::max(steepest, fall);
                 still += fall < 0.4f * slope ? usize{1} : usize{0};
                 white += fall > 1.8f * slope ? usize{1} : usize{0};
             }
             GIANT_CHECK(near(c.front().level, c.front().ground - 0.4f, 1.0e-3f) && near(c.back().level, c.back().ground - 0.4f, 1.0e-3f));
             // (A plane bed runs even; so does what is too steep to stand between its steps. Drops under
             // 2 cm are left alone: a brook's riffles.)
-            if ((slope == 0.012f && width >= 2.0f) || (slope > 0.034f && slope < 0.071f)) {
+            if ((slope == 0.012f && width >= 2.0f) || (slope > 0.034f && slope < 0.26f)) {
                 GIANT_CHECK(still * 2 > c.size() && white > 10);
             }
+            // (Over a step's lip it drops, no ramp: a steep brook's was one smooth chute.)
+            if (slope > 0.09f && slope < 0.26f) GIANT_CHECK(steepest > 0.4f);
             // The river drawn down it follows the steps: straight from point to point, never far off its level.
             std::vector<std::string> left_out;
             float off = 0.0f;
             for (const Water& w : recipe_waters(r, p, ground, {}, &left_out)) {
                 if (w.kind != WaterKind::river) continue;
                 GIANT_CHECK(w.path.size() <= k_max_water_points);
+                steep_run = 0.0f;
+                for (usize i = 1; i < w.path.size(); ++i) {
+                    falls_by(w.path[i - 1].level - w.path[i].level, std::hypot(w.path[i].x - w.path[i - 1].x, w.path[i].z - w.path[i - 1].z));
+                }
                 usize k = 0;
                 for (const RecipeChannel::Sample& at : c) {
                     while (k + 1 < w.path.size() && static_cast<double>(w.path[k + 1].x) < at.x) ++k;
@@ -685,8 +700,56 @@ GIANT_TEST("recipe water: a river drops and pools down its slope, under its bank
                 }
             }
             GIANT_CHECK(off < 0.11f);
+            GIANT_CHECK(a_fall || tallest < 1.5f);
         }
     }
+}
+
+GIANT_TEST("ground recipe: a brook down a rough hillside steps without making falls the hill has not") {
+    const HeightMap map = ramp();
+    const HeightMap* maps[] = {&map, nullptr, nullptr};
+    usize stepped = 0;
+    for (u32 seed = 1; seed <= 40; ++seed) {
+        for (const float slope : {0.08f, 0.16f, 0.24f, 0.32f}) {
+            GroundRecipe r;
+            RecipeStep hill;
+            hill.kind = RecipeStepKind::import;
+            hill.file = "ramp.pgm";
+            hill.from = {0.0, -100.0};
+            hill.to = {400.0, 100.0};
+            hill.low = 400.0f * slope;
+            hill.high = 0.0f;
+            r.steps.push_back(hill);
+            RecipeStep rough;
+            rough.kind = RecipeStepKind::noise;
+            rough.amount = 1.0f + static_cast<float>(seed % 5);
+            rough.wavelength = 15.0f + 10.0f * static_cast<float>(seed % 7);
+            rough.octaves = 4;
+            rough.seed = seed;
+            r.steps.push_back(rough);
+            r.steps.push_back(river_step({{5.0, 0.0, 1.0f + static_cast<float>(seed % 12)}, {395.0, 0.0, 3.0f}}));
+            const RecipePrepared p = prepare_recipe(r, maps);
+            const std::vector<RecipeChannel::Sample>& c = p.channels[2].samples;
+            GIANT_CHECK(c.size() > 350);
+            float steep = 0.0f;
+            usize from = 0; // (where the run of steep water began)
+            for (usize i = 1; i < c.size(); ++i) {
+                const float run = static_cast<float>(c[i].along - c[i - 1].along), drop = c[i - 1].level - c[i].level;
+                GIANT_CHECK(drop >= 0.0f && c[i].bed < c[i].level);
+                if (drop < 0.35f * run) {
+                    steep = 0.0f;
+                    from = i;
+                    continue;
+                }
+                steep += drop;
+                // (A fall's worth of steep water, only where the ground itself comes down as far there.)
+                const bool own = c[from].ground - c[i].ground >= 0.8f * steep;
+                stepped += own ? usize{0} : usize{1};
+                GIANT_CHECK(own || steep < 1.5f);
+            }
+        }
+    }
+    GIANT_CHECK(stepped > 1000);
 }
 
 GIANT_TEST("ground recipe: a river's steps stay whole where its width changes, and shallow however wide it is") {

@@ -32,7 +32,11 @@ constexpr double k_path_step = 1.0;      // metres between a spline's samples
 constexpr double k_step_widths = 2.5;    // widths from one step of a step-pool stretch to the next
 constexpr double k_step_most = 1.2;      // metres a step drops at most (a wide or steep river: steps closer together)
 constexpr double k_step_least_run = 4.0; // metres from step to step at least
-constexpr double k_step_slope = 0.25;    // how steeply it drops (white water; under a fall's 0.35, WaterFalls::k_fall_slope)
+constexpr double k_step_slope = 0.7;     // how steeply it drops: over its rocks in a metre or two
+constexpr double k_step_slope_tall = 0.3; // a drop taller than k_step_tall: under a fall's 0.35 (WaterFalls::k_fall_slope), or it would be one
+constexpr double k_step_tall = 1.35;     // metres (under a fall's least, WaterFalls::k_fall_least 1.5)
+constexpr double k_step_steepest = 0.35; // metres a metre: water falling more evenly than this has no steps, it is a fall already
+constexpr double k_step_uneven = 0.3;    // how much longer or shorter than the rest a step may be, of its length
 constexpr double k_step_fall = 0.9;      // how much of the fall the drops take (the pools between, the rest)
 constexpr double k_riffle_widths = 6.0;  // widths from riffle to riffle
 constexpr double k_riffle_run = 0.3;     // how much of that the riffle is
@@ -569,16 +573,23 @@ double step_spacing(ChannelType type, double width, double slope) {
 struct RiverStep {
     usize from = 0, to = 0;
 };
-std::vector<RiverStep> river_steps(const std::vector<RecipeChannel::Sample>& s, const std::vector<RecipeChannel::Stretch>& stretches) {
+// (A step ends where it has dropped k_step_most too, however short: the ground's own slope is not even.)
+std::vector<RiverStep> river_steps(const std::vector<RecipeChannel::Sample>& s, const std::vector<RecipeChannel::Stretch>& stretches, u32 seed) {
     std::vector<RiverStep> out(s.size());
     for (usize i = 0; i < s.size(); ++i) out[i] = {i, i};
     for (const RecipeChannel::Stretch& st : stretches) {
         const usize last = st.to - 1;
         for (usize a = st.from; a < last;) {
-            const double spacing = step_spacing(st.type, static_cast<double>(s[a].width), st.slope);
+            double spacing = step_spacing(st.type, static_cast<double>(s[a].width), st.slope);
             if (!(spacing > 0.0)) break;
+            // (No two alike: rocks lie as they fell.)
+            const bool steps = st.type != ChannelType::pool_riffle;
+            if (steps) spacing = std::max(k_step_least_run, spacing * (1.0 + k_step_uneven * static_cast<double>(recipe_noise(s[a].x * 0.31, s[a].z * 0.31, seed))));
             usize b = a + 1;
-            while (b < last && s[b].along - s[a].along < spacing) ++b;
+            while (b < last && s[b].along - s[a].along < spacing) {
+                if (steps && s[b].along - s[a].along >= k_step_least_run && s[a].level - s[b].level >= k_step_most) break;
+                ++b;
+            }
             if (s[last].along - s[b].along < 0.5 * spacing) b = last; // (no scrap of a step at the end)
             for (usize i = a; i < b; ++i) out[i] = {a, b};
             if (b == last) out[last] = {a, b};
@@ -604,9 +615,18 @@ void stepped_levels(std::vector<RecipeChannel::Sample>& s, const std::vector<Riv
         // (How far the drop reaches: a riffle its share of the way, a step as long as its slope needs.)
         const bool riffle = s[a].type == ChannelType::pool_riffle;
         const double share = riffle ? k_riffle_fall : k_step_fall;
-        const double reach = riffle ? k_riffle_run * run : share * drop / k_step_slope;
-        // (Steep already, or level: as it is.)
-        if (run > 0.0 && drop > 0.02 && reach < 0.7 * share * run) {
+        // (With what the water has just fallen as steeply above it, on ground steep there by itself.)
+        double fallen_by = share * drop;
+        for (usize i = a; !riffle && i > 0 && fallen_by <= k_step_tall; --i) {
+            const double fell = static_cast<double>(s[i - 1].level) - static_cast<double>(s[i].level);
+            if (fell < k_step_steepest * (s[i].along - s[i - 1].along)) break;
+            fallen_by += fell;
+        }
+        const double reach = riffle ? k_riffle_run * run : share * drop / (fallen_by > k_step_tall ? k_step_slope_tall : k_step_slope);
+        // (Steep already, or level: as it is. So is the first step below a fall: its own drop there would only
+        // make the fall longer.)
+        const bool under_fall = a > 0 && s[a - 1].type == ChannelType::falls;
+        if (run > 0.0 && drop > 0.02 && reach < 0.7 * share * run && (riffle || (drop < k_step_steepest * run && !under_fall))) {
             for (usize i = a + 1; i < b; ++i) {
                 const double along = s[i].along - s[a].along;
                 const double fallen = along < reach ? share * along / reach : share + (1.0 - share) * (along - reach) / (run - reach);
@@ -692,7 +712,7 @@ void shape_channel(const RecipeStep& step, RecipeChannel& c) {
         const double run = s[st.to - 1].along - s[st.from].along;
         st.slope = run > 0.0 ? static_cast<double>(s[st.from].level - s[st.to - 1].level) / run : 0.0;
     }
-    const std::vector<RiverStep> steps = river_steps(s, c.stretches);
+    const std::vector<RiverStep> steps = river_steps(s, c.stretches, step.seed);
     stepped_levels(s, steps);
     // The bed, carved by class: pools deeper; pools and riffles, and steps with a pool below each; a rough bed of boulders; a plunge pool
     // below a fall.
