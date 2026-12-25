@@ -4088,8 +4088,7 @@ After each step `stop_gone_through` casts one ray for every awake dynamic
 body that moved a tenth of a millimetre or more, from its centre of mass before the
 step to after it, against fixed bodies. One whose middle went through
 something is put back to where it met it, at its speed, so the next step
-strikes, bounces and reports it as any contact. One the step woke is cast
-from where its speed says it was. One that was half in already is not put
+strikes, bounces and reports it as any contact. One that was half in already is not put
 back at speed (what it touches there did not hold it, and it would repeat
 that step for ever, faster and faster): it loses its speed into the surface
 and is brought out by at most 5 cm a step. (Stress: 5,145 bricks,
@@ -4099,8 +4098,24 @@ step when 2,000 fall at once.) Jolt's own sweep (`LinearCast`) was tried for
 all bodies and dropped: small things went through thin lifts and hands under
 them, and a big collapse cost 1.7 times as much. It is kept for ragdoll
 bones, which a put-back would tear off, and for bodies of up to 64 parts
-whose middle is in the air (a hoop, a table). Limit: a kinematic thing
-faster than about 15 m/s (a giant's hand) can still pass through small ones.
+whose middle is in the air (a hoop, a table).
+
+What moves as it is told (`move_kinematic`: a giant's hand or foot, a lift)
+is not stopped by what it meets: `take_along`, before that, looks at each
+that moved over 3 cm in the step, and at the bodies in the box it swept. One
+whose middle the mover's surface went past, by the way it made as the mover
+sees it, is brought out in front, asleep before or not, goes no slower than
+the surface there, and is reported as a hit; the look at walls and ground
+comes after, so nothing is pressed through one. A ragdoll goes whole: when a
+tenth of its mass or more was gone past, all of it is set where it lay
+before the step, moved on by the longest way any bone needs (a contact that
+threw some bones a step ahead of the rest is undone: its joints were 1.5 m
+apart), as far as walls let it; less than a tenth (a hand clipped) is brought
+out alone. (Stress: a foot at 20 m/s left 40 of 100 bricks behind, at 80 m/s
+90, now 0 and 8; of 20 ragdolls kicked, swatted or lifted at 40 m/s it went
+through all, now 0 to 2. 80 limbs swinging in 3,000 pieces cost no more than
+before.) A body a step wakes is known from where it lay by Jolt's activation
+listener.
 
 `fall_floor()` is 200 m under the lowest there ever was to come down on:
 fixed and kinematic bodies, a lake's or the sea's level. Every 30 steps

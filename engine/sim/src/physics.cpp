@@ -12,6 +12,7 @@
 #include <Jolt/Core/IssueReporting.h>
 #include <Jolt/Core/JobSystemWithBarrier.h>
 #include <Jolt/Core/TempAllocator.h>
+#include <Jolt/Physics/Body/BodyActivationListener.h>
 #include <Jolt/Physics/Body/BodyCreationSettings.h>
 #include <Jolt/Physics/Body/BodyFilter.h>
 #include <Jolt/Physics/Character/CharacterVirtual.h>
@@ -328,6 +329,10 @@ public:
         hit.impulse = impulse;
         hit.point = from_jolt_r(point);
         hit.normal = from_jolt(manifold.mWorldSpaceNormal);
+        add(hit);
+    }
+
+    void add(const ContactHit& hit) {
         const std::lock_guard lock(m_mutex);
         m_hits.push_back(hit);
     }
@@ -492,6 +497,7 @@ struct PhysicsWorld::Impl {
 #endif
           system() {
         system.Init(s.max_bodies, 0, s.max_body_pairs, s.max_contacts, broad_layers, object_vs_broad, pairs);
+        system.SetBodyActivationListener(&woken);
         middle_kept.resize(s.max_bodies, 0); // (characters' and ragdolls' bodies too)
         system.SetGravity(to_jolt(s.gravity));
         hits.min_impulse = s.min_hit_impulse;
@@ -598,49 +604,245 @@ struct PhysicsWorld::Impl {
     struct Middle {
         JPH::BodyID id;
         JPH::RVec3 at;
+        JPH::Quat turn;
+        JPH::Vec3 speed;
+        bool alone = true; // (a ragdoll's bone is not: held by the others, put back alone it would be torn off)
     };
     std::vector<Middle> middles; // (scratch)
     JPH::BodyIDVector middles_of;
-    std::vector<u8> middle_kept; // by body index: awake as the step began
+    std::vector<u32> middle_kept; // by body index: 0, or one more than its place in middles (k_no_middle: none there)
+    static constexpr u32 k_no_middle = std::numeric_limits<u32>::max();
     static constexpr float k_most_lift = 0.05f; // m a step
     void keep_middles() {
         for (const JPH::BodyID id : middles_of) middle_kept[id.GetIndex()] = 0; // (the step before's)
+        for (const Middle& m : middles) middle_kept[m.id.GetIndex()] = 0;
         middles.clear();
         middles_of.clear();
+        movers.clear();
         system.GetActiveBodies(JPH::EBodyType::RigidBody, middles_of);
         const JPH::BodyLockInterfaceNoLock& look = system.GetBodyLockInterfaceNoLock();
         for (const JPH::BodyID id : middles_of) {
-            middle_kept[id.GetIndex()] = 1;
+            middle_kept[id.GetIndex()] = k_no_middle;
             const JPH::Body* b = look.TryGetBody(id);
-            if (b != nullptr && put_back_alone(*b)) middles.push_back({id, b->GetCenterOfMassPosition()});
+            if (b == nullptr) continue;
+            if (b->IsDynamic()) keep_middle(*b, b->GetCenterOfMassPosition());
+            if (b->IsKinematic() && !is_character_body(id)) movers.push_back({id, b->GetCenterOfMassPosition(), b->GetRotation()});
         }
     }
-    // (A ragdoll's bone is held by the others: it is swept, see create. Put back alone it would be torn off.)
-    static bool put_back_alone(const JPH::Body& b) {
-        return b.IsDynamic() && b.GetCollisionGroup().GetGroupFilter() == nullptr;
+    void keep_middle(const JPH::Body& b, JPH::RVec3Arg at) {
+        middles.push_back({b.GetID(), at, b.GetRotation(), b.GetLinearVelocity(), b.GetCollisionGroup().GetGroupFilter() == nullptr});
+        middle_kept[b.GetID().GetIndex()] = static_cast<u32>(middles.size());
     }
-    // Those the step woke (struck where they lay) moved in it too: from where their speed says they were.
+    // Those the step woke (struck where they lay) moved in it too: from where they lay.
     void keep_middles_woken() {
-        woken_of.clear();
-        system.GetActiveBodies(JPH::EBodyType::RigidBody, woken_of);
+        std::sort(woken.found.begin(), woken.found.end(), [](const Middle& x, const Middle& y) { return x.id < y.id; });
         const JPH::BodyLockInterfaceNoLock& look = system.GetBodyLockInterfaceNoLock();
-        const float dt = static_cast<float>(PhysicsWorld::k_step_seconds);
-        for (const JPH::BodyID id : woken_of) {
-            if (middle_kept[id.GetIndex()] != 0) continue;
-            const JPH::Body* b = look.TryGetBody(id);
-            if (b != nullptr && put_back_alone(*b)) middles.push_back({id, b->GetCenterOfMassPosition() - JPH::RVec3(b->GetLinearVelocity() * dt)});
+        for (const Middle& w : woken.found) {
+            const JPH::Body* b = look.TryGetBody(w.id);
+            if (b == nullptr || !b->IsDynamic() || middle_kept[w.id.GetIndex()] != 0) continue;
+            middles.push_back(w);
+            middle_kept[w.id.GetIndex()] = static_cast<u32>(middles.size());
         }
     }
-    JPH::BodyIDVector woken_of; // (scratch)
+    // Hears of each body woken, on the physics workers, before the step moves it.
+    struct Woken final : JPH::BodyActivationListener {
+        explicit Woken(const JPH::PhysicsSystem& s) : system(s) {}
+        void OnBodyActivated(const JPH::BodyID& id, JPH::uint64) override {
+            if (!listening) return;
+            const JPH::Body* b = system.GetBodyLockInterfaceNoLock().TryGetBody(id);
+            if (b == nullptr) return;
+            const std::lock_guard lock(mutex);
+            found.push_back({id, b->GetCenterOfMassPosition(), b->GetRotation(), b->GetLinearVelocity(), b->GetCollisionGroup().GetGroupFilter() == nullptr});
+        }
+        void OnBodyDeactivated(const JPH::BodyID&, JPH::uint64) override {}
+        const JPH::PhysicsSystem& system;
+        std::mutex mutex;
+        std::vector<Middle> found; // (scratch: a step's)
+        bool listening = false;    // (while a step runs)
+    };
+    Woken woken{system};
+    // What moves as it is told (a giant's hand, a foot, a lift), where it was as the step began.
+    struct Mover {
+        JPH::BodyID id;
+        JPH::RVec3 at;
+        JPH::Quat turn;
+    };
+    std::vector<Mover> movers; // (scratch)
+    struct Around final : JPH::CollideShapeBodyCollector {
+        void AddHit(const JPH::BodyID& id) override { ids.push_back(id); }
+        std::vector<JPH::BodyID> ids;
+    };
+    Around around_mover; // (scratch)
+    static constexpr float k_fast_mover = 0.03f; // m a step: slower ones' contacts hold
+    // After the step: what a fast mover's surface went past (a foot at 40 m/s is 67 cm on each step) is
+    // brought out in front of it and goes as fast as it does there, asleep before or not.
+    void take_along() {
+        const JPH::BodyLockInterfaceNoLock& look = system.GetBodyLockInterfaceNoLock();
+        for (const Mover& m : movers) {
+            const JPH::Body* mover = look.TryGetBody(m.id);
+            if (mover == nullptr) continue;
+            const JPH::Shape& shape = *mover->GetShape();
+            const JPH::RMat44 was = JPH::RMat44::sRotationTranslation(m.turn, m.at);
+            const JPH::RMat44 is = mover->GetCenterOfMassTransform();
+            const JPH::Quat turned = mover->GetRotation() * m.turn.Conjugated();
+            const JPH::AABox local = shape.GetLocalBounds();
+            const float reach = JPH::Vec3::sMax(local.mMin.Abs(), local.mMax.Abs()).Length();
+            const float farthest = JPH::Vec3(is.GetTranslation() - m.at).Length() + 2.0f * turned.GetXYZ().Length() * reach;
+            if (!(farthest > k_fast_mover)) continue;
+            JPH::AABox swept = shape.GetWorldSpaceBounds(was, JPH::Vec3::sOne());
+            swept.Encapsulate(mover->GetWorldSpaceBounds());
+            around_mover.ids.clear();
+            around_mover.Reset();
+            system.GetBroadPhaseQuery().CollideAABox(swept, around_mover, JPH::SpecifiedBroadPhaseLayerFilter(JPH::BroadPhaseLayer(layers::moving)),
+                                                     JPH::SpecifiedObjectLayerFilter(layers::moving));
+            if (around_mover.ids.empty()) continue;
+            std::sort(around_mover.ids.begin(), around_mover.ids.end()); // (the same order every run)
+            const JPH::RMat44 from_was = was.InversedRotationTranslation();
+            const JPH::RMat44 from_is = is.InversedRotationTranslation();
+            struck_dolls.clear();
+            for (const JPH::BodyID id : around_mover.ids) {
+                const JPH::Body* b = look.TryGetBody(id);
+                if (b == nullptr || !b->IsDynamic()) continue;
+                const bool alone = b->GetCollisionGroup().GetGroupFilter() == nullptr;
+                const std::optional<Passed> passed = alone ? passed_by(*mover, is, from_was, from_is, *b, b->GetCenterOfMassPosition())
+                                                           : bone_passed(*mover, is, from_was, from_is, *b);
+                if (!passed) continue;
+                if (alone) {
+                    if (middle_kept[id.GetIndex()] == 0) keep_middle(*b, b->GetCenterOfMassPosition()); // (asleep: looked at for walls with the others)
+                    strike(*mover, *b, *passed);
+                    system.GetBodyInterfaceNoLock().SetPosition(id, b->GetPosition() + JPH::RVec3(passed->by), JPH::EActivation::Activate);
+                } else if (const auto bone = ragdoll_bones.find(to_id(id)); bone != ragdoll_bones.end()) {
+                    const RagdollId doll = bone->second.ragdoll;
+                    if (std::find(struck_dolls.begin(), struck_dolls.end(), doll) == struck_dolls.end()) struck_dolls.push_back(doll);
+                }
+            }
+            for (const RagdollId doll : struck_dolls) take_along(*mover, is, from_was, from_is, doll);
+        }
+    }
+    std::vector<RagdollId> struck_dolls; // (scratch)
+    // A body's middle a mover's surface went past in the step.
+    struct Passed {
+        JPH::Vec3 by;     // how far to bring it, to be in front of it again
+        JPH::Vec3 normal; // the surface's there
+        JPH::RVec3 at;
+        JPH::SubShapeID part;
+    };
+    std::optional<Passed> passed_by(const JPH::Body& mover, JPH::RMat44Arg is, JPH::RMat44Arg from_was, JPH::RMat44Arg from_is, const JPH::Body& b, JPH::RVec3Arg now) {
+        const Middle* kept = middle_of(b.GetID());
+        const JPH::RVec3 before = kept != nullptr ? kept->at : now;
+        // Its middle's way as the mover sees it.
+        const JPH::Vec3 a(from_was * before);
+        const JPH::Vec3 way = JPH::Vec3(from_is * now) - a;
+        JPH::RayCastResult hit;
+        if (!mover.GetShape()->CastRay(JPH::RayCast(a, way), JPH::SubShapeIDCreator(), hit) || !(hit.mFraction > 0.0f)) return std::nullopt;
+        const JPH::Vec3 met = a + hit.mFraction * way;
+        const JPH::Vec3 out = mover.GetShape()->GetSurfaceNormal(hit.mSubShapeID2, met);
+        const float into = -way.Dot(out);
+        if (!(into > 0.0f) || !middle_inside(*b.GetShape())) return std::nullopt;
+        const float thin = b.GetShape()->GetInnerRadius();
+        const float deep = hit.mFraction * into; // (as in stop_gone_through)
+        const JPH::Vec3 to = deep > thin + 2e-3f ? a + (hit.mFraction - thin / into) * way : met + std::min(thin, deep + k_most_lift) * out;
+        return Passed{JPH::Vec3(is * to - now), is.Multiply3x3(out), is * met, hit.mSubShapeID2};
+    }
+    // A ragdoll's bone: as it went, or as it was going (one its contact threw ahead of the rest was gone
+    // past too). How far from where it lay.
+    std::optional<Passed> bone_passed(const JPH::Body& mover, JPH::RMat44Arg is, JPH::RMat44Arg from_was, JPH::RMat44Arg from_is, const JPH::Body& b) {
+        const JPH::RVec3 lay = lay_at(b);
+        std::optional<Passed> most;
+        for (const JPH::RVec3 now : {bound_for(b), b.GetCenterOfMassPosition()}) {
+            std::optional<Passed> passed = passed_by(mover, is, from_was, from_is, b, now);
+            if (!passed) continue;
+            passed->by += JPH::Vec3(now - lay);
+            if (!most || passed->by.LengthSq() > most->by.LengthSq()) most = passed;
+        }
+        return most;
+    }
+    const Middle* middle_of(JPH::BodyID id) const {
+        const u32 kept = middle_kept[id.GetIndex()];
+        return kept != 0 && kept != k_no_middle ? &middles[kept - 1] : nullptr;
+    }
+    JPH::RVec3 lay_at(const JPH::Body& b) const {
+        const Middle* kept = middle_of(b.GetID());
+        return kept != nullptr ? kept->at : b.GetCenterOfMassPosition();
+    }
+    // Where it would have come to in the step, let be.
+    JPH::RVec3 bound_for(const JPH::Body& b) const {
+        const Middle* kept = middle_of(b.GetID());
+        return kept != nullptr ? kept->at + JPH::RVec3(kept->speed * static_cast<float>(PhysicsWorld::k_step_seconds)) : b.GetCenterOfMassPosition();
+    }
+    // Struck by it: no slower than its surface is there, and a hit as any contact's.
+    void strike(const JPH::Body& mover, const JPH::Body& b, const Passed& p) {
+        const float closing = (mover.GetPointVelocity(p.at) - b.GetLinearVelocity()).Dot(p.normal);
+        if (!(closing > 0.0f)) return;
+        system.GetBodyInterfaceNoLock().SetLinearVelocity(b.GetID(), b.GetLinearVelocity() + closing * p.normal);
+        const float impulse = closing / b.GetMotionProperties()->GetInverseMass();
+        if (!(impulse >= hits.min_impulse)) return;
+        ContactHit struck;
+        struck.a = to_id(mover.GetID());
+        struck.b = to_id(b.GetID());
+        struck.part_a = part_of(mover, p.part);
+        struck.impulse = impulse;
+        struck.point = from_jolt_r(p.at);
+        struck.normal = from_jolt(p.normal);
+        hits.add(struck);
+    }
+    // A ragdoll goes whole, as it lay before the step (one bone alone, or some a step ahead of the rest,
+    // would tear at its joints), when a quarter of it or more was gone past: a hand clipped slips by. Not
+    // through a wall.
+    void take_along(const JPH::Body& mover, JPH::RMat44Arg is, JPH::RMat44Arg from_was, JPH::RMat44Arg from_is, RagdollId id_of) {
+        const std::vector<JPH::BodyID>& bones = ragdolls.at(id_of).jolt_ids;
+        const JPH::BodyLockInterfaceNoLock& look = system.GetBodyLockInterfaceNoLock();
+        std::optional<Passed> most;
+        float mass = 0.0f, passed_mass = 0.0f;
+        for (const JPH::BodyID id : bones) {
+            const JPH::Body* b = look.TryGetBody(id);
+            if (b == nullptr || !b->IsDynamic()) return;
+            const float own = 1.0f / b->GetMotionProperties()->GetInverseMass();
+            mass += own;
+            const std::optional<Passed> passed = bone_passed(mover, is, from_was, from_is, *b);
+            if (!passed) continue;
+            passed_mass += own;
+            if (!most || passed->by.LengthSq() > most->by.LengthSq()) most = passed;
+        }
+        const float length = most ? most->by.Length() : 0.0f;
+        if (length < 1e-4f) return;
+        if (passed_mass < 0.1f * mass) {
+            for (const JPH::BodyID id : bones) {
+                const JPH::Body* b = look.TryGetBody(id);
+                const std::optional<Passed> passed = passed_by(mover, is, from_was, from_is, *b, b->GetCenterOfMassPosition());
+                if (!passed) continue;
+                strike(mover, *b, *passed);
+                system.GetBodyInterfaceNoLock().SetPosition(id, b->GetPosition() + JPH::RVec3(passed->by), JPH::EActivation::Activate);
+            }
+            return;
+        }
+        const JPH::SpecifiedBroadPhaseLayerFilter broad{JPH::BroadPhaseLayer(layers::fixed)};
+        const JPH::SpecifiedObjectLayerFilter object{layers::fixed};
+        float share = 1.0f;
+        for (const JPH::BodyID id : bones) {
+            const JPH::Body* b = look.TryGetBody(id);
+            JPH::RayCastResult hit;
+            if (system.GetNarrowPhaseQueryNoLock().CastRay(JPH::RRayCast(lay_at(*b), most->by), hit, broad, object) && hit.mFraction > 0.0f) {
+                share = std::min(share, std::max(0.0f, hit.mFraction - b->GetShape()->GetInnerRadius() / length));
+            }
+        }
+        for (const JPH::BodyID id : bones) {
+            const JPH::Body* b = look.TryGetBody(id);
+            strike(mover, *b, *most);
+            const Middle* kept = middle_of(id);
+            const JPH::Quat turn = kept != nullptr ? kept->turn : b->GetRotation();
+            const JPH::RVec3 middle = lay_at(*b) + JPH::RVec3(share * most->by);
+            system.GetBodyInterfaceNoLock().SetPositionAndRotation(id, middle - JPH::RVec3(turn * b->GetShape()->GetCenterOfMass()), turn, JPH::EActivation::Activate);
+        }
+    }
     // After the step: one whose middle went through something fixed is put back on its way to where it met
     // it, as fast as it was going: the next step finds it there and it strikes, bounces and breaks as any.
     void stop_gone_through() {
-        keep_middles_woken();
         const JPH::BodyLockInterfaceNoLock& look = system.GetBodyLockInterfaceNoLock();
         const JPH::SpecifiedBroadPhaseLayerFilter broad{JPH::BroadPhaseLayer(layers::fixed)};
         const JPH::SpecifiedObjectLayerFilter object{layers::fixed};
         for (const Middle& w : middles) {
-            const JPH::Body* b = look.TryGetBody(w.id);
+            const JPH::Body* b = w.alone ? look.TryGetBody(w.id) : nullptr; // (a ragdoll's bones are swept, see create)
             if (b == nullptr) continue;
             const JPH::Vec3 moved(b->GetCenterOfMassPosition() - w.at);
             const float moved_sq = moved.LengthSq();
@@ -2763,9 +2965,14 @@ u32 PhysicsWorld::step(double seconds) {
             }
         }
         m_impl->keep_middles();
+        m_impl->woken.found.clear();
+        m_impl->woken.listening = true;
         const JPH::EPhysicsUpdateError error =
             m_impl->system.Update(static_cast<float>(k_step_seconds), 1, &m_impl->temp, &m_impl->jobs);
         m_impl->jobs.drain();
+        m_impl->woken.listening = false;
+        m_impl->keep_middles_woken();
+        m_impl->take_along();
         m_impl->stop_gone_through();
         for (auto& [id, c] : m_impl->characters) {
             if (!c.carrier.IsInvalid()) {

@@ -552,6 +552,196 @@ GIANT_TEST("physics: bricks asleep by a thin wall, struck by heavy balls, do not
     }
 }
 
+GIANT_TEST("physics stress: a foot, a hand and a swung leg at up to 80 m/s take what they meet along, not through walls or the ground") {
+    JobSystem jobs(1);
+    // Swept over bricks and cubes lying asleep, in the open and up to a thin wall.
+    for (const bool wall : {false, true}) {
+        for (const float speed : {5.0f, 10.0f, 20.0f, 40.0f, 80.0f}) {
+            PhysicsWorld physics(jobs);
+            BodyDesc ground;
+            ground.parts.push_back({BoxShape{{200.0f, 0.5f, 50.0f}}, {0.0f, -0.5f, 0.0f}, {}});
+            GIANT_CHECK(physics.add(ground) != k_no_body);
+            if (wall) {
+                BodyDesc d;
+                d.parts.push_back({BoxShape{{0.1f, 2.0f, 20.0f}}, {}, {}});
+                d.position = {5.5, 2.0, 0.0};
+                GIANT_CHECK(physics.add(d) != k_no_body);
+            }
+            BodyDesc foot;
+            foot.motion = Motion::kinematic;
+            foot.parts.push_back({BoxShape{{0.2f, 1.5f, 4.0f}}, {}, {}});
+            foot.position = {-3.0, 1.51, 0.0};
+            const BodyId sole = physics.add(foot);
+            std::vector<BodyId> ids;
+            for (int i = 0; i < 100; ++i) {
+                BodyDesc d;
+                d.motion = Motion::dynamic;
+                const Vec3 half = i % 2 == 0 ? Vec3{0.1f, 0.05f, 0.05f} : Vec3{0.08f, 0.08f, 0.08f};
+                d.parts.push_back({BoxShape{half}, {}, {}});
+                d.position = {0.6 * (i % 5), static_cast<double>(half.y) + 0.001, 0.35 * (i / 5) - 3.3};
+                ids.push_back(physics.add(d));
+            }
+            for (int i = 0; i < 60; ++i) physics.step(1.0 / 60.0);
+            double x = -3.0;
+            while (x < 5.0) {
+                x = std::min(5.0, x + static_cast<double>(speed) / 60.0);
+                physics.move_kinematic(sole, {x, 1.51, 0.0}, {});
+                physics.step(1.0 / 60.0);
+            }
+            int behind = 0, under = 0, past = 0;
+            float fastest = 0.0f;
+            for (const BodyId id : ids) {
+                const BodyState b = *physics.state(id);
+                behind += b.position.x < x - 0.2 ? 1 : 0;
+                under += b.position.y < -0.05 ? 1 : 0;
+                past += wall && b.position.x > 5.6 ? 1 : 0;
+                fastest = std::max(fastest, length(b.linear_velocity));
+            }
+            for (int i = 0; i < 900; ++i) physics.step(1.0 / 60.0);
+            std::printf("    foot at %2.0f m/s%s: %d of %zu left behind, %d under the ground, %d through the wall, fastest %.0f, %u awake after\n",
+                        static_cast<double>(speed), wall ? " to a wall" : "", behind, ids.size(), under, past, static_cast<double>(fastest),
+                        physics.stats().active);
+            // (Pressed to the wall by a foot that comes on, they give way to it.)
+            GIANT_CHECK(under == 0 && past == 0 && fastest < 1.6f * speed && physics.stats().active == 0);
+            GIANT_CHECK(wall || behind <= 20);
+        }
+    }
+    // A leg swung from the hip into a pile: it flies, and the leg's strikes are heard of.
+    for (const float turn : {15.0f, 30.0f}) {
+        PhysicsWorld physics(jobs);
+        GIANT_CHECK(physics.add(ground_box()) != k_no_body);
+        BodyDesc d;
+        d.motion = Motion::kinematic;
+        d.parts.push_back({CapsuleShape{1.3f, 0.2f}, {0.0f, -1.5f, 0.0f}, {}});
+        d.position = {0.0, 3.1, 0.0};
+        float angle = -1.2f;
+        d.rotation = quat_from_axis_angle({0.0f, 0.0f, 1.0f}, angle);
+        const BodyId leg = physics.add(d);
+        std::vector<BodyId> pile;
+        for (int i = 0; i < 120; ++i) {
+            BodyDesc brick;
+            brick.motion = Motion::dynamic;
+            brick.parts.push_back({BoxShape{{0.1f, 0.05f, 0.05f}}, {}, {}});
+            brick.position = {0.6 + 0.22 * (i % 4), 0.05 + 0.101 * (i / 24), 0.12 * (i / 4 % 6) - 0.3};
+            brick.mass = 4.0f;
+            pile.push_back(physics.add(brick));
+        }
+        for (int i = 0; i < 60; ++i) physics.step(1.0 / 60.0);
+        usize heard = 0;
+        while (angle < 1.2f) {
+            angle += turn / 60.0f;
+            physics.move_kinematic(leg, {0.0, 3.1, 0.0}, quat_from_axis_angle({0.0f, 0.0f, 1.0f}, angle));
+            physics.step(1.0 / 60.0);
+            for (const ContactHit& h : physics.hits()) heard += h.a == leg || h.b == leg ? 1u : 0u;
+        }
+        double mean = 0.0;
+        for (const BodyId id : pile) mean += static_cast<double>(length(physics.state(id)->linear_velocity)) / 120.0;
+        std::printf("    leg swung at %.0f rad/s: the pile flies at %.1f m/s in the mean, %zu strikes heard\n", static_cast<double>(turn), mean, heard);
+        GIANT_CHECK(mean > 0.5 * static_cast<double>(turn) && heard > 0); // (0.24 of it before)
+    }
+}
+
+GIANT_TEST("physics stress: ragdolls kicked, swatted and lifted at up to 80 m/s go whole, in front, and keep their joints") {
+    JobSystem jobs(1);
+    struct Bone {
+        int parent;
+        DVec3 at;
+        Shape shape;
+        Vec3 offset;
+        float mass, swing;
+    };
+    const std::vector<Bone> bones{
+        {-1, {0.0, 1.0, 0.0}, BoxShape{{0.15f, 0.12f, 0.1f}}, {}, 15.0f, 0.0f},
+        {0, {0.0, 1.15, 0.0}, CapsuleShape{0.15f, 0.13f}, {0.0f, 0.25f, 0.0f}, 30.0f, 30.0f},
+        {1, {0.0, 1.62, 0.0}, SphereShape{0.11f}, {0.0f, 0.1f, 0.0f}, 5.0f, 40.0f},
+        {1, {-0.22, 1.5, 0.0}, CapsuleShape{0.1f, 0.045f}, {0.0f, -0.14f, 0.0f}, 2.5f, 80.0f},
+        {3, {-0.22, 1.2, 0.0}, CapsuleShape{0.1f, 0.035f}, {0.0f, -0.14f, 0.0f}, 1.5f, 70.0f},
+        {1, {0.22, 1.5, 0.0}, CapsuleShape{0.1f, 0.045f}, {0.0f, -0.14f, 0.0f}, 2.5f, 80.0f},
+        {5, {0.22, 1.2, 0.0}, CapsuleShape{0.1f, 0.035f}, {0.0f, -0.14f, 0.0f}, 1.5f, 70.0f},
+        {0, {-0.09, 0.88, 0.0}, CapsuleShape{0.14f, 0.07f}, {0.0f, -0.21f, 0.0f}, 8.0f, 60.0f},
+        {7, {-0.09, 0.45, 0.0}, CapsuleShape{0.14f, 0.05f}, {0.0f, -0.2f, 0.0f}, 4.0f, 60.0f},
+        {0, {0.09, 0.88, 0.0}, CapsuleShape{0.14f, 0.07f}, {0.0f, -0.21f, 0.0f}, 8.0f, 60.0f},
+        {9, {0.09, 0.45, 0.0}, CapsuleShape{0.14f, 0.05f}, {0.0f, -0.2f, 0.0f}, 4.0f, 60.0f}};
+    const auto doll = [&](const DVec3& at, float yaw) {
+        RagdollDesc d;
+        const Quat turn = quat_from_axis_angle(normalize_or_zero(Vec3{0.3f, 1.0f, 0.5f}), yaw);
+        for (const Bone& b : bones) {
+            RagdollBone made;
+            made.parent = b.parent;
+            made.part = {b.shape, b.offset, {}};
+            const Vec3 from = rotate(turn, Vec3{static_cast<float>(b.at.x), static_cast<float>(b.at.y) - 1.0f, static_cast<float>(b.at.z)});
+            made.position = at + DVec3{from.x, from.y, from.z};
+            made.rotation = turn;
+            made.mass = b.mass;
+            made.swing_degrees = b.swing;
+            d.bones.push_back(made);
+        }
+        d.no_collide = {{0, 2}, {3, 5}, {7, 9}, {1, 7}, {1, 9}};
+        return d;
+    };
+    const auto widest_joint = [&](const PhysicsWorld& physics, RagdollId id) {
+        const auto bodies = physics.ragdoll_bodies(id);
+        float widest = 0.0f;
+        for (usize i = 1; i < bones.size(); ++i) {
+            const usize parent = static_cast<usize>(bones[i].parent);
+            const BodyState a = *physics.state(bodies[parent]);
+            const DVec3 arm = bones[i].at - bones[parent].at;
+            const Vec3 r = rotate(a.rotation, Vec3{static_cast<float>(arm.x), static_cast<float>(arm.y), static_cast<float>(arm.z)});
+            const DVec3 off = physics.state(bodies[i])->position - (a.position + DVec3{r.x, r.y, r.z});
+            widest = std::max(widest, static_cast<float>(std::sqrt(dot(off, off))));
+        }
+        return widest;
+    };
+    for (int kind = 0; kind < 3; ++kind) { // lying, kicked; in the air, swatted; lying on a hand that goes up
+        for (const float speed : {10.0f, 20.0f, 40.0f, 80.0f}) {
+            PhysicsWorld physics(jobs);
+            BodyDesc ground;
+            ground.parts.push_back({BoxShape{{200.0f, 0.5f, 50.0f}}, {0.0f, -0.5f, 0.0f}, {}});
+            GIANT_CHECK(physics.add(ground) != k_no_body);
+            const bool up = kind == 2;
+            const double high = kind == 1 ? 10.0 : 0.0;
+            BodyDesc d;
+            d.motion = Motion::kinematic;
+            d.parts.push_back({BoxShape{up ? Vec3{3.0f, 0.2f, 25.0f} : Vec3{0.4f, 1.5f, 25.0f}}, {}, {}});
+            d.position = up ? DVec3{0.0, 20.0, 0.0} : DVec3{-4.0, high + 1.505, 0.0};
+            const BodyId hand = physics.add(d);
+            std::vector<RagdollId> dolls;
+            for (int i = 0; i < 20; ++i) {
+                dolls.push_back(physics.add_ragdoll(doll({0.0, up ? 20.6 : high + (kind == 0 ? 0.4 : 1.2), 2.0 * i - 20.0}, 0.7f * static_cast<float>(i))));
+            }
+            if (kind == 0) {
+                for (int i = 0; i < 400; ++i) physics.step(1.0 / 60.0);
+            }
+            double way = 0.0;
+            float widest = 0.0f;
+            while (way < 10.0) {
+                way += static_cast<double>(speed) / 60.0;
+                physics.move_kinematic(hand, d.position + (up ? DVec3{0.0, way, 0.0} : DVec3{way, 0.0, 0.0}), {});
+                physics.step(1.0 / 60.0);
+                for (const RagdollId id : dolls) widest = std::max(widest, widest_joint(physics, id));
+            }
+            int whole = 0;
+            for (const RagdollId id : dolls) {
+                bool in_front = true;
+                for (const BodyId b : physics.ragdoll_bodies(id)) {
+                    const DVec3 p = physics.state(b)->position;
+                    in_front = in_front && (up ? p.y > d.position.y + way - 0.2 : p.x > d.position.x + way - 0.4);
+                }
+                whole += in_front ? 1 : 0;
+            }
+            for (int i = 0; i < 900; ++i) physics.step(1.0 / 60.0);
+            float later = 0.0f;
+            for (const RagdollId id : dolls) later = std::max(later, widest_joint(physics, id));
+            std::printf("    %s at %2.0f m/s: %d of %zu whole in front of it, joints %.2f m apart at most, %.3f later\n",
+                        kind == 0 ? "kicked" : kind == 1 ? "swatted" : "lifted ", static_cast<double>(speed), whole, dolls.size(),
+                        static_cast<double>(widest), static_cast<double>(later));
+            // (Before: at 40 m/s and more it went through every one, joints up to 1.5 m apart.)
+            // (KNOWN, as before: a limb tangled in the fall stays 0.2 m off its joint.)
+            GIANT_CHECK(whole >= 15 && widest < (up && speed > 40.0f ? 1.6f : 0.8f) && later < 0.35f);
+        }
+    }
+}
+
 GIANT_TEST("physics: what is stopped at a wall strikes and bounces there; one with its middle in the air passes over a post, and what comes up from under the ground comes up") {
     JobSystem jobs(1);
     // A ball at a thin wall, each speed: it strikes it once, about as hard as it flew, and comes back.
