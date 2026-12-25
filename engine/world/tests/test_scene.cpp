@@ -1260,7 +1260,9 @@ GIANT_TEST("world: the game's damage shows over the kept, is never saved, and it
     GIANT_CHECK(load_cell_damage(rows(8, "0 0 0 0 0 0 0"), c, back, &heights).has_value());     // a short row
     GIANT_CHECK(load_cell_damage(rows(8, eight + " 0"), c, back, &heights).has_value());        // a long one
     GIANT_CHECK(load_cell_damage(rows(12, eight), c, back, &heights).has_value());              // not a power of two
-    GIANT_CHECK(load_cell_damage(rows(8, "0 0 0 0 0 0 0 nan"), c, back, &heights).has_value());
+    GIANT_CHECK(!load_cell_damage(rows(8, "0 0 0 0 0 0 0 nan"), c, back, &heights).has_value() && heights &&
+                std::isnan((*heights)[63])); // a hole (a cave's mouth) is kept by a game save's dented tile
+    GIANT_CHECK(load_cell_damage(rows(8, "0 0 0 0 0 0 0 inf"), c, back, &heights).has_value());
     GIANT_CHECK(load_cell_damage(rows(8, "0 0 0 0 0 0 0 20000"), c, back, &heights).has_value());
     GIANT_CHECK(load_cell_damage("nope", c, back).has_value());
     GIANT_CHECK(!load_cell_damage("{}", c, back).has_value() && back.empty());
@@ -2484,10 +2486,12 @@ GIANT_TEST("world: nav links save and load with a scene and a world, only when t
     c.kind = NavLinkKind::climb;
     c.both_ways = true;
     c.together = true;
+    c.clip = "hand over hand";
     scene.nav_links = {a, b, c};
     const std::string text = save_scene(scene);
     GIANT_CHECK(contains(text, "\"nav_links\"") && contains(text, "gap by the mill") && contains(text, "\"kind\": \"drop\"") &&
-                contains(text, "\"both_ways\": true") && contains(text, "\"together\": true") && contains(text, "\"enabled\": false"));
+                contains(text, "\"both_ways\": true") && contains(text, "\"together\": true") && contains(text, "\"enabled\": false") &&
+                contains(text, "\"clip\": \"hand over hand\"") && text.find("\"clip\"") == text.rfind("\"clip\"")); // (only where one is named)
     Scene loaded;
     GIANT_CHECK(!load_scene(text, loaded).has_value() && loaded.nav_links == scene.nav_links);
     Scene copy(scene);
@@ -2504,6 +2508,16 @@ GIANT_TEST("world: nav links save and load with a scene and a world, only when t
     WorldIndex back;
     GIANT_CHECK(!load_world_index(save_world_index(world), back).has_value() && back.nav_links == world.nav_links);
     GIANT_CHECK(nav_link_problem(a).empty() && nav_link_kind_from_string("climb") == NavLinkKind::climb && !nav_link_kind_from_string("swim"));
+    NavLink named = a;
+    named.clip = std::string(k_max_name_bytes, 'c');
+    GIANT_CHECK(nav_link_problem(named).empty());
+    named.clip += 'c';
+    GIANT_CHECK(contains(nav_link_problem(named), "clip must be at most"));
+    named.clip = "two\nlines";
+    GIANT_CHECK(contains(nav_link_problem(named), "one line"));
+    scene.nav_links = {named};
+    GIANT_CHECK(load_scene(save_scene(scene), loaded).has_value()); // (a file that names one is refused whole)
+    scene.nav_links = {a, b, c};
     NavLink wrong = a;
     wrong.to = a.from + DVec3(0.0, 5.0, 0.1);
     GIANT_CHECK(contains(nav_link_problem(wrong), "a metre apart"));

@@ -292,7 +292,9 @@ std::optional<float> Terrain::sample(i64 i, i64 j, const CellCoord* home) const 
             find({home->x, c.z}) == nullptr) {
             continue;
         }
-        return (*t)[static_cast<usize>((sj - i64{c.z} * n) * n + (si - i64{c.x} * n))];
+        const float h = (*t)[static_cast<usize>((sj - i64{c.z} * n) * n + (si - i64{c.x} * n))];
+        if (std::isnan(h)) return std::nullopt; // a hole: no ground here
+        return h;
     }
     return std::nullopt;
 }
@@ -326,15 +328,20 @@ std::optional<double> Terrain::height_at(double x, double z) const {
     const i64 j = i64{home.z} * m_samples + static_cast<i64>(fv);
     const double a = u - fu; // along x, 0 to 1
     const double b = v - fv; // along z
-    // Corners of a square of the home tile, as its mesh has them: always there.
-    const double h00 = *sample(i, j, &home);
-    const double h10 = *sample(i + 1, j, &home);
-    const double h01 = *sample(i, j + 1, &home);
-    const double h11 = *sample(i + 1, j + 1, &home);
+    // Corners of a square of the home tile, as its mesh has them (none at a
+    // hole: a triangle with a corner in one is not drawn, nor solid).
     // The square's two triangles meet on its (0, 0)-(1, 1) diagonal.
+    const std::optional<float> c00 = sample(i, j, &home);
+    const std::optional<float> c11 = sample(i + 1, j + 1, &home);
     if (b >= a) {
+        const std::optional<float> c01 = sample(i, j + 1, &home);
+        if (!c00 || !c11 || !c01) return std::nullopt;
+        const double h00 = *c00, h01 = *c01, h11 = *c11;
         return h00 + a * (h11 - h01) + b * (h01 - h00);
     }
+    const std::optional<float> c10 = sample(i + 1, j, &home);
+    if (!c00 || !c11 || !c10) return std::nullopt;
+    const double h00 = *c00, h10 = *c10, h11 = *c11;
     return h00 + a * (h10 - h00) + b * (h11 - h10);
 }
 

@@ -28,6 +28,7 @@ giant_module(render
     src/relief.cpp
     src/water_sim.cpp
     src/foliage.cpp
+    src/graphics_quality.cpp
   DEPENDS core rhi geometry voxel
 )
 giant_shaders(render
@@ -182,6 +183,7 @@ giant_module_tests(render
     tests/test_relief.cpp
     tests/test_terminator.cpp
     tests/test_water_sim.cpp
+    tests/test_graphics_quality.cpp
 )
 if(GIANT_BUILD_TESTS)
   # The streaming tests check the module's own streamer directly.

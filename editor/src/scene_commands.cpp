@@ -2475,7 +2475,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "The open world's streaming: cells with a file, loaded, being read, parsed and waiting, "
          "failed (see the log), cells with unsaved edits, entities in the scene, cells whose file "
          "holds terrain (ground) and tiles loaded and unloaded, cells that load from farther than the rest "
-         "because a giant character stands in them (seen_far), the far ground (coarse chunks of "
+         "because a giant character stands in them (seen_far), cells play keeps loaded however far the camera "
+         "goes because something live is in them (held: a walker, a knocked body, a ragdoll), the far ground (coarse chunks of "
          "the terrain past the loaded cells: files, loaded, with a mesh, drawing, by level), and the "
          "streaming settings.",
          Json{{"type", "object"}, {"additionalProperties", false}}, true,
@@ -2504,6 +2505,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                   {"tiles_loaded", s.tiles_loaded},
                   {"tiles_unloaded", s.tiles_unloaded},
                   {"seen_far", s.seen_far},
+                  {"held", s.held},
                   {"far_ground", state.far_ground != nullptr ? far_ground_json(*state.far_ground) : Json(nullptr)},
                   {"streaming", streaming_json(*state.world, state.far_ground, state.scatter)}});
          }});

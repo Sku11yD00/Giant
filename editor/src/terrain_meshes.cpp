@@ -183,6 +183,20 @@ TileSurface tile_surface(const TileHeights& in) {
         const bool z_edge = j == 0 || j == n;
         return (x_edge && j % stride == 0) || (z_edge && i % stride == 0) || (x_edge && j == n) || (z_edge && i == n);
     };
+    // A hole's outline (ground beside a sample with none: a cave's mouth) is locked too, so far
+    // levels never move it off the cave mesh that fills it.
+    const auto at_hole = [&](u32 fi, u32 fj) {
+        if (std::isnan(h(fi + 1, fj + 1))) return false;
+        for (u32 b = fj; b <= fj + 2; ++b) {
+            for (u32 a = fi; a <= fi + 2; ++a) {
+                // (Its own samples and the next tiles' first row and column, which are never NaN for want of
+                // a tile; the ring past them is NaN at the world's edge too, so a neighbour's hole there is
+                // left to the edge's own locks.)
+                if (std::isnan(h(a, b)) && a >= 1 && b >= 1 && a <= in.samples + 1 && b <= in.samples + 1) return true;
+            }
+        }
+        return false;
+    };
     for (u32 j = 0; j <= n; ++j) {
         for (u32 i = 0; i <= n; ++i) {
             const usize v = usize{j} * row + i;
@@ -192,7 +206,7 @@ TileSurface tile_surface(const TileHeights& in) {
             const float dz = slope(h(fi + 1, fj), y, h(fi + 1, fj + 2), fine);
             out.mesh.vertices[v].position = {static_cast<float>(i) * s, y, static_cast<float>(j) * s};
             out.mesh.vertices[v].normal = normalize_or_zero(Vec3{-dx, 1.0f, -dz}); // y is 1: never zero
-            out.edge[v] = locked(i, j) ? 1 : 0;
+            out.edge[v] = locked(i, j) || at_hole(fi, fj) ? 1 : 0;
         }
     }
     out.mesh.indices.reserve(usize{n} * n * 6);
