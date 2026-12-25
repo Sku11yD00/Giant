@@ -7,13 +7,19 @@
 // An asset dragged from the Assets panel over the viewport shows where it
 // would land (a ring on the ground or the thing under the pointer, and what
 // letting go does); letting go runs its kind's drop command (AssetType::drop).
+// While snapping (the toolbar's Snap; Ctrl held does the other), moves along
+// the world's axes and drops land on the world grid, a moved thing clicks
+// flush with the pieces near it, turns land on whole steps, and the grid is
+// drawn under what is moved or dropped (grid_snap.h).
 #pragma once
 
 #include "../asset_index.h"
 #include "../editor_commands.h"
+#include "../viewport_pick.h"
 
 #include "giant/ai/commands.h"
 
+#include <optional>
 #include <string>
 
 namespace giant::editor {
@@ -31,11 +37,32 @@ private:
     void draw_handles();
     void keys();
     void draw_drop(float view_min_x, float view_min_y, float view_max_x, float view_max_y);
+    // The grid round `centre` on the level of its height (show_grid), faded with distance.
+    void draw_grid(const DVec3& centre, double step) const;
 
     ai::CommandRegistry& m_commands;
     EditorState& m_state;
     bool m_dragging = false;
     u64 m_drag = 0;          // the undo group of the drag now
+    // While a move drag snaps to the grid: the handles' own (unsnapped) matrix, fed back to them each frame (so
+    // the snapping never moves what they measure from), for the drag m_raw_drag; where the thing was and its box
+    // when the drag began (which axes it moves; the box moves with it); what it may click flush with, gathered
+    // for the drag m_neighbours_drag.
+    Mat4 m_raw;
+    u64 m_raw_drag = 0;
+    DVec3 m_drag_from{};
+    std::optional<WorldBox> m_box_from;
+    SnapNeighbours m_neighbours;
+    u64 m_neighbours_drag = 0;
+    // The picked thing's box for the grid under it, found again only when it or the scene changed.
+    struct GridLook {
+        world::EntityId id = 0;
+        world::Transform transform;
+        u64 changes = 0, meshes = 0;
+        std::optional<WorldBox> box;
+        bool valid = false;
+    };
+    GridLook m_grid_look;
     float m_press_x = 0.0f, m_press_y = 0.0f;
     bool m_pressed_in_view = false;
     bool m_pressed_on_handles = false;
@@ -44,6 +71,7 @@ private:
         float x = -1.0f, y = -1.0f, width = 0.0f, height = 0.0f;
         DVec3 camera{};
         float yaw = 0.0f, pitch = 0.0f, fov = 0.0f;
+        double grid = 0.0; // the grid it lands on (0: none)
         u64 changes = 0, scene = 0, meshes = 0;
         std::string path;
         AssetDrop where;
@@ -51,7 +79,7 @@ private:
         bool valid = false;
         bool same_place(const DropLook& o) const {
             return x == o.x && y == o.y && width == o.width && height == o.height && camera == o.camera && yaw == o.yaw &&
-                   pitch == o.pitch && fov == o.fov && changes == o.changes && scene == o.scene && meshes == o.meshes &&
+                   pitch == o.pitch && fov == o.fov && grid == o.grid && changes == o.changes && scene == o.scene && meshes == o.meshes &&
                    path == o.path;
         }
     };

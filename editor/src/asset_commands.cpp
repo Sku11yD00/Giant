@@ -61,7 +61,8 @@ void register_asset_commands(ai::CommandRegistry& registry, EditorState& state) 
          "window's points from its top left, or along a ray: origin and direction; nothing met: in_air) and the "
          "command that does it with its arguments (run it to drop it: a model is create_entity standing there, a "
          "texture set_entity painting the thing as the map its file name says), or why it cannot (can false, label). "
-         "type defaults to the kind its file ending says.",
+         "type defaults to the kind its file ending says. While the viewport snaps (set_viewport_tool's snap), where "
+         "it lands is put on the world grid (x and z; snap_move apart).",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", {"path"}},
@@ -107,7 +108,8 @@ void register_asset_commands(ai::CommandRegistry& registry, EditorState& state) 
                  return CommandResult::failure("give x and y, or origin and direction");
              }
              AssetDrop where;
-             const AssetUse use = plan_asset_drop(state.scene, state.meshes, *type, path, ray, &where);
+             const double grid = state.tool.snap ? static_cast<double>(state.tool.snap_move) : 0.0;
+             const AssetUse use = plan_asset_drop(state.scene, state.meshes, *type, path, ray, &where, grid);
              Json out{{"can", !use.command.empty()}, {"label", use.label}, {"caution", use.caution},
                       {"type", type->name}, {"point", Json::array({where.point.x, where.point.y, where.point.z})},
                       {"entity", where.entity}, {"in_air", where.in_air}};

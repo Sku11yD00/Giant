@@ -10,7 +10,9 @@
 #include <cmath>
 #include <limits>
 #include <string_view>
+#include <utility>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace giant::editor {
 
@@ -295,8 +297,20 @@ AssetDrop drop_target(const world::Scene& scene, const MeshLibrary* meshes, cons
 }
 
 AssetUse plan_asset_drop(const world::Scene& scene, const MeshLibrary* meshes, const AssetType& type, const std::string& path,
-                         const Ray& ray, AssetDrop* where) {
-    const AssetDrop drop = drop_target(scene, meshes, drop_point(scene, meshes, ray));
+                         const Ray& ray, AssetDrop* where, double grid) {
+    DropHit hit = drop_point(scene, meshes, ray);
+    if (grid > 0.0 && type.lands_on_grid && !hit.in_air) {
+        // On the grid across, and on what is there at that spot (on a slope the height under the grid point,
+        // not where the pointer met it): found straight down from a step above, within two steps of it.
+        const DVec3 on{to_step(hit.point.x, grid), hit.point.y, to_step(hit.point.z, grid)};
+        const DropHit below = drop_point(scene, meshes, Ray{{on.x, on.y + grid, on.z}, {0.0f, -1.0f, 0.0f}}, 2.0 * grid);
+        if (!below.in_air && std::abs(below.point.y - on.y) <= grid) {
+            hit = {{on.x, below.point.y, on.z}, below.entity, false};
+        } else {
+            hit.point = on;
+        }
+    }
+    const AssetDrop drop = drop_target(scene, meshes, hit);
     AssetUse use = asset_drop(type, path, drop);
     if (where != nullptr) *where = drop;
     return use;
@@ -343,6 +357,122 @@ Reach entity_reach(const world::Scene& scene, const MeshLibrary* meshes, const w
     const Vec3 offset = rotate(t.rotation, Vec3{mid.x * scale.x, mid.y * scale.y, mid.z * scale.z});
     const Vec3 half = (hi - lo) * 0.5f;
     return {t.position + DVec3{offset.x, offset.y, offset.z}, static_cast<double>(length(half) * largest(scale))};
+}
+
+namespace {
+
+// A built-in shape's or imported mesh's own box (none: it does not line up).
+std::optional<std::pair<Vec3, Vec3>> own_box(world::Shape shape, const std::string& mesh, const MeshLibrary* meshes) {
+    switch (shape) {
+    case world::Shape::cube:
+    case world::Shape::sphere: return std::pair{-k_half, k_half};
+    case world::Shape::plane: return std::pair{Vec3{-0.5f, 0.0f, -0.5f}, Vec3{0.5f, 0.0f, 0.5f}};
+    case world::Shape::mesh: {
+        const MeshLibrary::Mesh* m = imported(mesh, meshes);
+        if (m == nullptr) return std::nullopt;
+        return std::pair{m->box_min, m->box_max};
+    }
+    case world::Shape::kit:
+    case world::Shape::decal:
+    case world::Shape::cloth:
+    case world::Shape::rope: return std::nullopt;
+    }
+    return std::nullopt;
+}
+
+} // namespace
+
+namespace {
+
+void grow(std::optional<WorldBox>& all, const WorldBox& b) {
+    if (!all) {
+        all = b;
+        return;
+    }
+    all->lo = {std::min(all->lo.x, b.lo.x), std::min(all->lo.y, b.lo.y), std::min(all->lo.z, b.lo.z)};
+    all->hi = {std::max(all->hi.x, b.hi.x), std::max(all->hi.y, b.hi.y), std::max(all->hi.z, b.hi.z)};
+}
+
+// A kit's box in its own space: the box round its pieces as they stand in it.
+std::optional<std::pair<Vec3, Vec3>> kit_box(const world::Kit& kit, const MeshLibrary* meshes) {
+    std::optional<WorldBox> all;
+    for (const world::KitPiece& piece : kit.pieces) {
+        const std::optional<std::pair<Vec3, Vec3>> own = own_box(piece.shape, piece.mesh, meshes);
+        if (!own) continue;
+        const world::Transform& p = piece.transform;
+        grow(all, world_box(p.position, p.rotation, p.scale, own->first, own->second));
+    }
+    if (!all) return std::nullopt;
+    const auto f = [](const DVec3& v) { return Vec3{static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z)}; };
+    return std::pair{f(all->lo), f(all->hi)};
+}
+
+} // namespace
+
+std::optional<WorldBox> entity_box(const world::Scene& scene, const MeshLibrary* meshes, const world::Entity& e, KitBoxes* kits) {
+    if (e.person != 0) return std::nullopt;
+    const world::Transform& t = e.transform;
+    std::optional<std::pair<Vec3, Vec3>> own;
+    if (e.shape != world::Shape::kit) {
+        own = own_box(e.shape, e.mesh, meshes);
+    } else if (kits != nullptr) {
+        auto found = kits->find(e.kit);
+        if (found == kits->end()) {
+            const world::Kit* kit = scene.find_kit(e.kit);
+            found = kits->emplace(e.kit, kit != nullptr ? kit_box(*kit, meshes) : std::nullopt).first;
+        }
+        own = found->second;
+    } else if (const world::Kit* kit = scene.find_kit(e.kit)) {
+        own = kit_box(*kit, meshes);
+    }
+    if (!own) return std::nullopt;
+    // (A kit's scale scales its pieces' places and sizes alike: its own box scales with them.)
+    return world_box(t.position, t.rotation, t.scale, own->first, own->second);
+}
+
+SnapNeighbours snap_neighbours(const world::Scene& scene, const MeshLibrary* meshes, const WorldBox& around, double radius,
+                               std::span<const world::EntityId> skip) {
+    SnapNeighbours out(std::max(8.0, radius * 0.5));
+    out.around = around;
+    out.radius = radius;
+    std::unordered_set<world::EntityId> skipped;
+    if (skip.size() > 8) skipped.insert(skip.begin(), skip.end());
+    const auto skips = [&](world::EntityId id) {
+        return skip.size() > 8 ? skipped.count(id) != 0 : std::find(skip.begin(), skip.end(), id) != skip.end();
+    };
+    const DVec3 r{radius, radius, radius};
+    const WorldBox wide{around.lo - r, around.hi + r};
+    KitBoxes kits;
+    for (const world::Entity& e : scene.entities()) {
+        if (!e.visible || e.person != 0 || e.shape == world::Shape::decal || world::hangs(e.shape) || skips(e.id)) continue;
+        const std::optional<WorldBox> b = entity_box(scene, meshes, e, &kits);
+        if (b && b->lo.x <= wide.hi.x && b->hi.x >= wide.lo.x && b->lo.y <= wide.hi.y && b->hi.y >= wide.lo.y &&
+            b->lo.z <= wide.hi.z && b->hi.z >= wide.lo.z) {
+            out.add(*b);
+        }
+    }
+    return out;
+}
+
+DVec3 snapped_position(const ViewportTool& tool, const std::optional<WorldBox>& box, const DVec3& from, const DVec3& to,
+                       std::array<bool, 3> axes, const SnapNeighbours* neighbours) {
+    const std::optional<WorldBox> there = box ? std::optional<WorldBox>(moved(*box, to - from)) : std::nullopt;
+    const DVec3 on_grid = to + grid_offset(to, there, grid_step(tool.snap_move), tool.grid_anchor, axes);
+    if (!there || !tool.snap_pieces || neighbours == nullptr || neighbours->size() == 0) return on_grid;
+    const double reach = grid_step(tool.snap_reach);
+    const WorldBox placed_box = moved(*there, on_grid - to);
+    thread_local std::vector<WorldBox> near;
+    neighbours->near(placed_box, reach, near);
+    const PieceSnap flush = snap_to_pieces(placed_box, near, reach, axes);
+    return on_grid + flush.offset;
+}
+
+Quat snapped_yaw(const Quat& rotation, float step_degrees) {
+    const EulerDegrees r = euler_from_quat(normalize(rotation));
+    constexpr float k_upright = 0.05f; // degrees of pitch or roll still upright (float turns leave ~1e-5)
+    if (std::abs(r.pitch) > k_upright || std::abs(r.roll) > k_upright) return rotation;
+    const float yaw = static_cast<float>(to_step(static_cast<double>(r.yaw), static_cast<double>(step_degrees)));
+    return normalize(quat_from_euler({0.0f, yaw, 0.0f}));
 }
 
 std::optional<float> ray_box(const Vec3& o, const Vec3& v, const Vec3& lo, const Vec3& hi) {

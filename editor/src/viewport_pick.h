@@ -12,13 +12,20 @@
 
 #include "asset_index.h"
 #include "editor_commands.h"
+#include "grid_snap.h"
 #include "mesh_library.h"
 #include "terrain_brush_tool.h"
 
 #include "giant/core/math.h"
 #include "giant/world/scene.h"
 
+#include <array>
 #include <optional>
+#include <span>
+#include <string>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace giant::editor {
 
@@ -59,8 +66,11 @@ DropHit drop_point(const world::Scene& scene, const MeshLibrary* meshes, const R
 AssetDrop drop_target(const world::Scene& scene, const MeshLibrary* meshes, const DropHit& hit);
 // Both, and what dropping that asset there does (the viewport's drop and
 // the plan_asset_drop command share it); `where` (if given) gets the target.
+// `grid` > 0 (Snap on) and an asset that places a thing (lands_on_grid):
+// the point where it lands is put on the grid of that many metres across
+// (x and z), at the height of what is under that grid point.
 AssetUse plan_asset_drop(const world::Scene& scene, const MeshLibrary* meshes, const AssetType& type, const std::string& path,
-                         const Ray& ray, AssetDrop* where = nullptr);
+                         const Ray& ray, AssetDrop* where = nullptr, double grid = 0.0);
 
 // A ball holding all of an entity as the scene puts it (focus_entity frames it).
 struct Reach {
@@ -68,6 +78,38 @@ struct Reach {
     double radius = 0.0;
 };
 Reach entity_reach(const world::Scene& scene, const MeshLibrary* meshes, const world::Entity& e);
+
+// The box along the world's axes round an entity as the scene puts it, for
+// lining pieces up (grid_snap.h): built-in shapes by their form (a plane
+// flat), imported meshes by their box, kits by all their pieces. None for
+// what does not line up: people, cloth, ropes, decals, a mesh not loaded,
+// a kit with no pieces. `kits` (if given) keeps each kit's box in its own
+// space, worked out once: pass one through a loop over many entities.
+using KitBoxes = std::unordered_map<std::string, std::optional<std::pair<Vec3, Vec3>>>;
+std::optional<WorldBox> entity_box(const world::Scene& scene, const MeshLibrary* meshes, const world::Entity& e,
+                                   KitBoxes* kits = nullptr);
+
+// The things a moved thing may click flush with: every visible entity that
+// lines up (entity_box) whose box comes within `radius` metres of `around`,
+// but those in `skip`. Gathered once when a drag starts, again only when
+// the moved thing leaves them behind (SnapNeighbours::covers).
+SnapNeighbours snap_neighbours(const world::Scene& scene, const MeshLibrary* meshes, const WorldBox& around, double radius,
+                               std::span<const world::EntityId> skip);
+inline constexpr double k_snap_gather_radius = 16.0; // metres
+
+// Where a thing (origin `from`, box there `box` or none) moved to `to`
+// lands with the tool's snapping (call it only while snapping): on the axes
+// `axes` allows (the ones the drag moves), its anchor on the world grid
+// (snap_move apart; grid_anchor), then, with snap_pieces, flush with the
+// faces of `neighbours` (may be null) within snap_reach. With no box only
+// its origin goes on the grid.
+DVec3 snapped_position(const ViewportTool& tool, const std::optional<WorldBox>& box, const DVec3& from, const DVec3& to,
+                       std::array<bool, 3> axes, const SnapNeighbours* neighbours);
+
+// A thing standing upright (no pitch or roll) turned to whole steps of
+// `step_degrees` about the up axis; any other turn as it is (a roof's pitch,
+// a leaning prop: rounding those would turn them in ways never asked for).
+Quat snapped_yaw(const Quat& rotation, float step_degrees);
 
 // The distance along a ray (in the shape's own space, any length) where it
 // meets a box (0 when it starts inside), or a triangle (either face).

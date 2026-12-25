@@ -16,6 +16,7 @@
 #include "details_cards.h"
 #include "editor_layout.h"
 #include "find_anything.h"
+#include "grid_snap.h"
 #include "mods.h"
 
 #include <algorithm>
@@ -372,9 +373,16 @@ struct ViewportTool {
     Kind kind = Kind::move;  // pick: a click picks, no handles shown
     bool local = false;      // the handles along the thing's own axes (else the world's)
     bool snap = false;       // moves in steps (Ctrl held while dragging does the other)
-    float snap_move = 0.5f;  // metres
+    float snap_move = 0.5f;  // metres: the world grid's spacing (moves and drops land on it, world axes)
     float snap_turn = 15.0f; // degrees
     float snap_size = 0.1f;  // of the size
+    // While snapping (grid_snap.h): which point of a thing lands on the grid, whether a
+    // moved thing clicks flush with the faces of things within `snap_reach` metres, and
+    // whether the grid is drawn under what is moved or dropped.
+    GridAnchor grid_anchor = GridAnchor::automatic;
+    bool snap_pieces = true;
+    float snap_reach = 0.25f;
+    bool show_grid = true;
 };
 const char* tool_name(ViewportTool::Kind kind);
 
