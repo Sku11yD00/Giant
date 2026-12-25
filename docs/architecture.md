@@ -13675,12 +13675,26 @@ as standing still.
   much there (7.9 ms against about 1.9 on an RTX 5090); the cap holds the
   pass on a mainstream card, and light follows the sun and changes more
   slowly there instead. `last_frame.gi` has `allowed`, `ms_per_brick` and `fixed_ms`. For each filled voxel: a march through the voxel world towards
-  the sun (from its own level up) sets the sun bit, and six cones over the
-  hemisphere around its normal (one straight out, five at 60 degrees,
-  cosine weighted, 30 degree half angle) gather the light. A cone steps
+  the sun (from its own level up) sets the sun bit, and seven cones over the
+  hemisphere around its normal (a sunflower's spiral, each for the same
+  share of the light by its cosine) gather the light. Each voxel's set is
+  turned about its normal and drawn in or out by a hash of its place, and
+  each face's gather is then averaged with those round it on the same
+  surface, two voxels each way (`surface_average`; the brick's own of this
+  round, the next bricks' of the last): together they see as with many
+  more cones, for the price of seven and a few loads. (With one set for
+  all, a room's window was hit by a cone from here and missed from there,
+  and its walls were lit in blocks.) A cone steps
   out through the clipmap, sampling the level whose voxels are about half
-  its width (the coarser levels serve as its wider samples), each filled
-  voxel taking 85% of what is left (times its weight in the sample). A sample on the lit voxel's own level
+  its width, or up to 2 m finer (never under a quarter: at the 2 m level a
+  whole room is solid, and light from its window or a hole in its wall did
+  not cross it), by no more than a voxel beside anything (a longer step
+  half missed a wall a voxel thick) and two through empty air. What is met
+  stops the cone by an optical depth a voxel, `k_depth_across` head on and
+  `k_depth_along` for a surface the cone runs beside (which else stopped it
+  sample after sample: the foot of every shaded wall was about 0.6 as light
+  as it should be). A cone 95% stopped ends and sees no sky (the few
+  hundredths left lit shut rooms). A sample on the lit voxel's own level
   is the voxel it falls in (its neighbours' samples sit in the grid as its
   own do, a voxel over); on a coarser level it is the 2 x 2 x 2 voxels
   around the point, weighted by distance (`voxels_around`; the nearest
@@ -13692,7 +13706,8 @@ as standing still.
   cone leaves (centre less than half a voxel above its plane, taken a
   voxel above the lit voxel's centre: a surface on a voxel boundary fills
   a voxel on each side) are left out, as coarse voxels are fuller than what they hold (the sun march
-  leaves them out the same way). What a voxel sends back is lit as
+  leaves them out the same way), but not one that faces the cone
+  (`own_surface`): that is a wall across from it, never its own. What a voxel sends back is lit as
   shading lights a Lambert surface: its colour times the sun over pi
   (when its bit says the sun reaches it) plus its own light word, so
   light bounces once more each time a brick is lit again. A solid voxel's

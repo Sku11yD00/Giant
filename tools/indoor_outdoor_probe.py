@@ -302,15 +302,19 @@ def main() -> int:
                             tool("set_render_settings", {"debug_view": view})
                             shot(f"L_{sun_name}_t{t}_{view}", settle=2.0)
                         tool("set_render_settings", {"debug_view": "lit"})
+                    # The open ground beside them, which every box should be far darker than (compared with
+                    # each other, a box that leaks less than the rest would pass for one that shuts out all).
+                    t, bx, bz, fb = boxes_made[0]
+                    cam([bx, fb + 1.5, bz + 6.0], [bx, fb, bz + 14.0])
+                    out = shot(f"L_{sun_name}_outside", settle=2.5)
                     for t, *_ in boxes_made:
-                        ref = results[(sun_name, 1.0, "corner")]
                         r = results[(sun_name, t, "corner")]
-                        if r.get("stops") is not None and ref.get("stops") is not None:
-                            d = r["stops"] - ref["stops"]
+                        if r.get("stops") is not None and out.get("stops") is not None:
+                            d = r["stops"] - out["stops"]
                             note(f"L {sun_name} sealed {t}: scene {r['stops']:.2f} stops "
-                                 f"({d:+.2f} vs the 1 m box), picture lum {r.get('lum')}")
-                            if d > 1.0:
-                                problem(f"light leaks into a sealed box ({t}, {sun_name}): {d:+.2f} stops")
+                                 f"({d:+.2f} vs the open ground), picture lum {r.get('lum')}")
+                            if d > -3.0:
+                                problem(f"light leaks into a sealed box ({t}, {sun_name}): only {-d:.2f} stops under outside")
                 time_at(12.0)
             safe("L", leak)
 
