@@ -13866,7 +13866,7 @@ voxels, in the world), so the image is as sharp moving as standing still.
   clears are lost (out of memory), the next frame clears them again.
   Two changes go ahead of the round: bricks within 8 m of ones built again
   in place (a hole blown in a wall, a door) for 90 frames, a quarter of the
-  budget, and, when the light outside jumps from one frame to the next
+  budget after what characters' bodies take, and, when the light outside jumps from one frame to the next
   (`light_jumped`: the clock set from dusk to noon, a cut to other
   weather), those within 24 m of the eye for 120 frames, three quarters of
   it: a room settles over a few rounds of its own, where the pool's takes

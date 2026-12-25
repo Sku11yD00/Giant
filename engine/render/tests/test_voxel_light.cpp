@@ -339,28 +339,25 @@ GIANT_TEST("gi light: bricks round a change of the world are lit again ahead of 
     // not built again themselves, are lit again soon.
     b.instances.pop_back();
     std::set<u32> rebuilt;
-    std::vector<u32> times(b.voxels->capacity(), 0);
-    u32 again = 0;
+    u32 again = 0, beside = 0;
     for (u32 frame = 0; frame < k_voxel_light_touched_frames; ++frame) {
         b.step();
         rebuilt.insert(b.voxels->rebuilt().begin(), b.voxels->rebuilt().end());
         light.plan(*b.voxels, k_budget);
         GIANT_CHECK(light.stats().again <= k_budget / 4 && light.stats().lit == k_budget);
         again += light.stats().again;
-        for (const u32 i : indices_of(light.jobs())) ++times[i];
+        // With nothing built again lately those ahead of the round come first in the jobs: within a
+        // room's reach of the wall, all of them.
+        if (frame < 40) continue;
+        for (u32 k = 0; k < light.stats().again; ++k, ++beside) {
+            const gpu::LightJob& job = light.jobs()[k];
+            const DVec3 lo = b.voxels->clipmap().brick_min(job.level, {job.brick[0], job.brick[1], job.brick[2]});
+            const double size = b.voxels->clipmap().brick_size(job.level);
+            constexpr double k_most = k_voxel_light_touched_reach + 6.0; // (and the bricks built again: 4 m, the wall in two)
+            GIANT_CHECK(lo.x <= k_most && lo.x + size >= -k_most && lo.z <= k_most && lo.z + size >= -k_most);
+        }
     }
-    GIANT_CHECK(!rebuilt.empty() && again > 0);
-    u32 beside = 0;
-    for (const u32 i : b.owned()) {
-        u32 level = 0;
-        voxel::BrickCoord brick;
-        if (!b.voxels->pool_brick(i, level, brick) || level != 0 || rebuilt.contains(i)) continue;
-        const DVec3 lo = b.voxels->clipmap().brick_min(0, brick);
-        if (std::abs(lo.x + 1.0) > 4.0 || std::abs(lo.z + 1.0) > 4.0) continue;
-        ++beside;
-        GIANT_CHECK(times[i] >= 2);
-    }
-    GIANT_CHECK(beside > 0);
+    GIANT_CHECK(!rebuilt.empty() && again >= k_voxel_light_touched_frames / 2 && beside > 0);
     // Nothing changing any more: only the round, once the box has run out.
     for (u32 frame = 0; frame < k_voxel_light_touched_frames + 60; ++frame) {
         b.step();
@@ -386,6 +383,10 @@ GIANT_TEST("gi light: when the light outside jumps, the bricks round the eye com
     west.sun_direction = {-0.7071f, 0.7071f, 0.0f};
     east.sun_direction = {0.7071f, 0.7071f, 0.0f};
     GIANT_CHECK(light_jumped(west, east)); // as bright, the other way
+    // Clear to overcast at noon: the sun's light given is the same, the sky's another.
+    Lighting overcast = noon;
+    overcast.sky_light = {0.27f, 0.3f, 0.34f};
+    GIANT_CHECK(light_jumped(noon, overcast));
     Lighting dark;
     dark.sun_light = dark.sky_light = {};
     GIANT_CHECK(!light_jumped(dark, dark) && light_jumped(dark, noon));
@@ -415,6 +416,13 @@ GIANT_TEST("gi light: when the light outside jumps, the bricks round the eye com
         most = std::max(most, light.stats().again);
         again += light.stats().again;
         round += light.stats().lit - light.stats().again;
+        // Those ahead of the round come first in the jobs (nothing new waits): near the eye, all of them.
+        for (u32 k = 0; k < light.stats().again; ++k) {
+            const gpu::LightJob& job = light.jobs()[k];
+            const DVec3 lo = b.voxels->clipmap().brick_min(job.level, {job.brick[0], job.brick[1], job.brick[2]});
+            const double size = b.voxels->clipmap().brick_size(job.level);
+            GIANT_CHECK(lo.x + size >= 30.0 - k_voxel_light_jump_reach && lo.x <= 30.0 + k_voxel_light_jump_reach);
+        }
         GIANT_CHECK(light.stats().again <= k_budget / 4 * 3);
     }
     GIANT_CHECK(most == k_budget / 4 * 3 && again > 0 && round >= k_voxel_light_jump_frames * k_budget / 4);
@@ -423,6 +431,51 @@ GIANT_TEST("gi light: when the light outside jumps, the bricks round the eye com
         light.plan(*b.voxels, k_budget);
     }
     GIANT_CHECK(light.stats().again == 0); // the round's again
+}
+
+GIANT_TEST("gi light: a body's bricks do not wait behind those of a jump, during it or after") {
+    Bench b;
+    GIANT_CHECK(b.voxels->init());
+    Instance ground;
+    ground.mesh = 0;
+    ground.position = {0.0, -0.05, 0.0};
+    ground.scale = {1000.0f, 0.1f, 1000.0f};
+    b.instances = {ground};
+    b.settle();
+    VoxelLight light(b.voxels->capacity());
+    constexpr u32 k_budget = 16;
+    for (int frame = 0; frame < 1000 && (frame == 0 || light.stats().waiting > 0); ++frame) {
+        light.plan(*b.voxels, k_budget);
+        b.step();
+    }
+    VoxelBodyChange walker;
+    walker.lo = {-1.5, -1.0, -1.5};
+    walker.hi = {1.5, 2.0, 1.5};
+    walker.voxel = 0.5;
+    walker.first = 0.0625;
+    const std::vector<VoxelBodyChange> bodies{walker};
+    const auto lit_in = [&](u32 frames) { // hers, in so many frames
+        u32 n = 0;
+        for (u32 frame = 0; frame < frames; ++frame) {
+            b.step();
+            light.plan(*b.voxels, k_budget, bodies);
+            GIANT_CHECK(light.stats().lit <= k_budget);
+            for (u32 k = 0; k < light.stats().again; ++k) {
+                const gpu::LightJob& job = light.jobs()[k];
+                const DVec3 lo = b.voxels->clipmap().brick_min(job.level, {job.brick[0], job.brick[1], job.brick[2]});
+                const double size = b.voxels->clipmap().brick_size(job.level);
+                n += lo.x <= walker.hi.x && lo.z <= walker.hi.z && lo.x + size >= walker.lo.x && lo.z + size >= walker.lo.z ? 1u : 0u;
+            }
+        }
+        return n;
+    };
+    lit_in(40);
+    const u32 alone = lit_in(40);
+    light.jumped({0.0, 1.0, 0.0});
+    const u32 during = lit_in(40);
+    lit_in(k_voxel_light_jump_frames - 40);
+    const u32 after = lit_in(40);
+    GIANT_CHECK(alone > 0 && during * 10 >= alone * 9 && after * 10 >= alone * 9);
 }
 
 GIANT_TEST("gi light: a box's coarse bricks have a part of the share, its finer ones the rest") {

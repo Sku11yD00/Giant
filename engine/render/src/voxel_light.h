@@ -28,7 +28,7 @@
 //   coarse ones are few and all she is shaded with from afar.
 // - where the world itself changed (a hole blown in a wall, a door
 //   opened: bricks built again in place), those round it are lit again
-//   the same way, for a second and a half: the daylight through the hole
+//   the same way after them, with a quarter of their own, for a second and a half: the daylight through the hole
 //   and what it lights on the far side, which the round came to last. Not
 //   where whole windows are built again (k_voxel_light_touched_most).
 // - where the light outside jumped (the clock set from dusk to noon, a
@@ -69,7 +69,7 @@ inline constexpr double k_voxel_light_touched_reach = 8.0; // metres round a cha
 inline constexpr double k_voxel_light_touched_box = 64.0;  // metres a box of changes is across at most
 inline constexpr u32 k_voxel_light_touched_boxes = 8;      // boxes of changes kept at most (the oldest gives way)
 inline constexpr u32 k_voxel_light_touched_frames = 90;    // frames a box lasts after its last change
-inline constexpr u32 k_voxel_light_touched_most = 256;     // bricks built again in a frame past which it is no change of a place, but the round's
+inline constexpr u32 k_voxel_light_touched_most = 256;     // bricks built again over some 20 frames past which it is no change of a place, but the round's
 inline constexpr double k_voxel_light_jump_reach = 24.0; // metres round the eye lit first when the light outside jumped
 inline constexpr u32 k_voxel_light_jump_frames = 120;    // frames they are
 inline constexpr u32 k_voxel_light_least = 32; // bricks a frame the GPU time cap never goes under (nor over the settings' most)
@@ -159,9 +159,12 @@ private:
     std::deque<u32> m_urgent;  // pool indices to light before the round
     std::deque<u32> m_soon_first; // pool indices to light after those, before the round (bodies changed there): the bricks coarse for a box they are in
     std::deque<u32> m_soon;       // ...and the finer ones of a box
-    std::vector<u8> m_queued;  // per pool index: 1 in m_urgent, 2 in m_soon or m_soon_first
+    std::deque<u32> m_world;      // ...then those round where the world or the light outside changed
+    std::vector<u8> m_queued;  // per pool index: 1 in m_urgent, 2 in m_soon or m_soon_first, 3 in m_world
     std::vector<VoxelBodyChange> m_touched; // where the world changed (`until`: the plan() it lasts to)
     VoxelBodyChange m_jump;                 // where the light jumped round the eye (`until` before this plan(): not now)
+    bool m_jumping = false;                 // the light had jumped as of the last plan
+    float m_rebuilt_lately = 0.0f;          // bricks built again over the last frames (about 20)
     std::vector<VoxelBodyChange> m_changes; // ...with where bodies did, and m_jump
     u32 m_scan = 0;            // the next pool index looked at for m_soon
     std::vector<u32> m_stamp;  // per pool index: the plan() that last lit it

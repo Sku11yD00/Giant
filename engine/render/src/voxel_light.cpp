@@ -92,6 +92,10 @@ bool light_jumped(const Lighting& before, const Lighting& now) {
     const float most = std::max(sum(sun_was) + sum(before.sky_light), sum(sun_is) + sum(now.sky_light));
     if (!(most > 1e-7f)) return false;
     if (apart(sun_was, sun_is) + apart(before.sky_light, now.sky_light) > 0.1f * most) return true;
+    // Or the sky's alone, by a seventh (at noon clouds closing over: the sun's light is given without
+    // them), while it is a twentieth of it.
+    const float sky = std::max(sum(before.sky_light), sum(now.sky_light));
+    if (sky > 0.05f * most && apart(before.sky_light, now.sky_light) > 0.15f * sky) return true;
     // Or the sun another way (3 degrees), while it is a tenth of it.
     return std::min(sum(before.sun_light), sum(now.sun_light)) > 0.1f * most &&
            dot(normalize_or_zero(before.sun_direction), normalize_or_zero(now.sun_direction)) < 0.99863f;
@@ -111,7 +115,8 @@ void VoxelLight::queue(u32 index) {
 
 void VoxelLight::touched(const VoxelScene& scene) {
     std::erase_if(m_touched, [this](const VoxelBodyChange& c) { return c.until < m_frame; });
-    if (scene.rebuilt().size() > k_voxel_light_touched_most) {
+    m_rebuilt_lately = m_rebuilt_lately * 0.95f + static_cast<float>(scene.rebuilt().size());
+    if (m_rebuilt_lately > static_cast<float>(k_voxel_light_touched_most)) {
         return;
     }
     const voxel::Clipmap& clipmap = scene.clipmap();
@@ -228,14 +233,13 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
         queue(i);
     }
     touched(scene);
-    std::span<const VoxelBodyChange> changes = body_changes;
+    // Where bodies changed, then where the world or the light did (from `world` on).
     const bool jump = m_frame <= m_jump.until;
-    if (!m_touched.empty() || jump) {
-        m_changes.assign(body_changes.begin(), body_changes.end());
-        m_changes.insert(m_changes.end(), m_touched.begin(), m_touched.end());
-        if (jump) m_changes.push_back(m_jump);
-        changes = m_changes;
-    }
+    m_changes.assign(body_changes.begin(), body_changes.end());
+    const usize world = m_changes.size();
+    m_changes.insert(m_changes.end(), m_touched.begin(), m_touched.end());
+    if (jump) m_changes.push_back(m_jump);
+    const std::span<const VoxelBodyChange> changes = m_changes;
     const auto add = [&](u32 i) {
         if (m_stamp[i] == m_frame || !scene.pool_brick(i, level, brick)) {
             return; // lit already this frame, or freed since
@@ -265,8 +269,9 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
     // Where bodies or the world changed: a slice of the pool looked through for bricks in
     // their boxes (with voxels the bodies count on) not lit for a few frames.
     const auto rested = [&](u32 i) { return m_stamp[i] == 0 || m_frame - m_stamp[i] > k_voxel_light_rest; };
-    // Theirs of the budget (under four: none, they are the round's).
-    const u32 share = jump ? limit / 4 * 3 : limit / 4;
+    // Theirs of the budget, the bodies' and the world's each (under four: none, they are the
+    // round's); while the light jumped the world's and what the bodies leave are three quarters.
+    const u32 share = limit / 4;
     if (!changes.empty() && share > 0) {
         const voxel::Clipmap& clipmap = scene.clipmap();
         double most = 0.0;
@@ -280,37 +285,53 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
             const DVec3 lo = clipmap.brick_min(level, brick);
             // In a box, and coarse for any box it is in (a person's bricks are, whatever giant's box they are in too).
             bool in_box = false, coarse = false;
-            for (const VoxelBodyChange& c : changes) {
+            bool body = false; // (one of a body's: its queue comes first)
+            for (usize k = 0; k < changes.size(); ++k) {
+                const VoxelBodyChange& c = changes[k];
+                if (k >= world && body) break;
                 if (size / 8.0 <= c.voxel && lo.x <= c.hi.x && lo.y <= c.hi.y && lo.z <= c.hi.z && lo.x + size >= c.lo.x &&
                     lo.y + size >= c.lo.y && lo.z + size >= c.lo.z) {
                     in_box = true;
+                    if (k >= world) break;
+                    body = true;
                     if (size / 8.0 >= c.first) {
                         coarse = true;
                         break;
                     }
                 }
             }
-            if (in_box) {
+            if (body) {
                 m_queued[i] = 2;
                 (coarse ? m_soon_first : m_soon).push_back(i);
+            } else if (in_box) {
+                m_queued[i] = 3;
+                m_world.push_back(i);
             }
-        }
-    } else if (!m_soon.empty() || !m_soon_first.empty()) {
-        for (std::deque<u32>* soon : {&m_soon_first, &m_soon}) {
-            for (const u32 i : *soon) {
-                if (m_queued[i] == 2) m_queued[i] = 0;
-            }
-            soon->clear(); // nothing changing any more: the round's
         }
     }
+    const auto drop = [&](std::deque<u32>& soon, u8 as) { // nothing changing there any more: the round's
+        for (const u32 i : soon) {
+            if (m_queued[i] == as) m_queued[i] = 0;
+        }
+        soon.clear();
+    };
+    if (world == 0 || share == 0) {
+        drop(m_soon_first, 2);
+        drop(m_soon, 2);
+    }
+    // (A jump over: its many are not left before a hole's.)
+    if (world == changes.size() || share == 0 || (!jump && m_jumping)) drop(m_world, 3);
+    m_jumping = jump;
     // Those next: up to a quarter of the budget (three while the light outside jumped), the round left half of its own at least.
     {
-        const usize upto = std::min<usize>(m_jobs.size() + share, limit - std::min(limit, std::max(1u, reserve / 2)));
-        const auto take = [&](std::deque<u32>& soon, usize most) {
+        const usize start = m_jobs.size();
+        const usize ceiling = limit - std::min(limit, std::max(1u, reserve / 2));
+        usize upto = std::min<usize>(start + share, ceiling);
+        const auto take = [&](std::deque<u32>& soon, usize most, u8 as = 2) {
             for (usize taken = 0; m_jobs.size() < upto && taken < most && !soon.empty();) {
                 const u32 i = soon.front();
                 soon.pop_front();
-                if (m_queued[i] != 2) continue; // new or rebuilt since: lit as that
+                if (m_queued[i] != as) continue; // new or rebuilt since: lit as that
                 m_queued[i] = 0;
                 if (!rested(i)) continue; // the round came by
                 const usize before = m_jobs.size();
@@ -327,6 +348,9 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
         take(m_soon_first, room >= 2 ? std::max<usize>(room / 4, 1) : (m_frame & 1u));
         take(m_soon, room);
         take(m_soon_first, room);
+        // Where the world or the light changed: after them, so a walker's shade never waits for a room's.
+        upto = std::min<usize>(jump ? start + share * 3 : m_jobs.size() + share, ceiling);
+        take(m_world, limit, 3);
     }
     // The round: one look at each pool index at most per frame, stopping
     // once every brick in the pool has been looked at.

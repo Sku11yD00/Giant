@@ -5745,7 +5745,6 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     } else {
         m_voxel_body_lists->forget();
         m_light_plan->off();
-        m_gi_light_known = false;
         m_gi_budget->forget();
         m_gi_lit_before = {};
         m_gi_timed = -1.0f;
