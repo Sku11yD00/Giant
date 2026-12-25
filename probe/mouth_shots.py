@@ -35,7 +35,8 @@ def main():
         full = False
         try:
             got = tool("set_game_settings", {"fullscreen": True})
-            full = True
+            editor.hover(5)
+            full = tool("get_engine_info")["window"]["pixel_width"] >= SIZE[0]
             say(f"fullscreen: {got.get('settings', {}).get('fullscreen_now')}")
         except Exception as error:
             say(f"fullscreen refused ({error!r})")
