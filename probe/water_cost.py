@@ -158,7 +158,7 @@ def main():
             ]
             # (The parts of the shading itself: RenderSettings::water_parts_off's bits, from PR 595's builds on.)
             parts = [("obstacles", 1), ("made_up_waves", 2), ("chop_slopes", 4), ("shadows", 8), ("caustics", 16), ("own_colour", 32),
-                     ("froth", 64), ("whitecaps", 128), ("sky_mirror", 256), ("lamps", 512), ("air", 1024), ("all_parts", 2047)]
+                     ("froth", 64), ("whitecaps", 128), ("sky_mirror", 256), ("lamps", 512), ("air", 1024), ("far_cone", 2048), ("all_parts", 2047), ("far_cone_again", 2048)]
             for name, eye, look in views:
                 if name not in ("beach", "side", "top", "sea", "opendown"):
                     continue
