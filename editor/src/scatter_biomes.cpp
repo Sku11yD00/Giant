@@ -129,10 +129,15 @@ const std::vector<BiomeSpec>& biomes() {
               {"id": "points", "op": "merge", "inputs": ["edge", "back"]},
               {"id": "clumps", "op": "subgraph", "subgraph": "biome/thin_by_noise", "inputs": ["points"]},
               {"id": "size", "op": "transform", "inputs": ["clumps"], "scale": [0.8, 1.3], "align": 0.2}])"),
+          // (And the boulders a steep brook drops over, a row across it at each of its steps.)
           graphed("rocks", R"([
-              {"id": "points", "op": "along", "feature": "water", "spacing": 7, "jitter": 1, "offset": 0.6},
-              {"id": "few", "op": "keep", "inputs": ["points"], "share": 0.25},
-              {"id": "size", "op": "transform", "inputs": ["few"], "scale": [0.4, 1.2], "align": 0.8, "sink": 0.1}])"),
+              {"id": "edge", "op": "along", "feature": "water", "spacing": 7, "jitter": 1, "offset": 0.6},
+              {"id": "few", "op": "keep", "inputs": ["edge"], "share": 0.25},
+              {"id": "small", "op": "transform", "inputs": ["few"], "scale": [0.4, 1.2], "align": 0.8, "sink": 0.1},
+              {"id": "steps", "op": "along", "feature": "rivers", "sides": "steps", "spacing": 1.3, "jitter": 0.8, "offset": 0.3, "seed": 5},
+              {"id": "wedged", "op": "keep", "inputs": ["steps"], "share": 0.8, "seed": 6},
+              {"id": "large", "op": "transform", "inputs": ["wedged"], "scale": [0.9, 1.8], "align": 0.2, "sink": 0.1},
+              {"id": "points", "op": "merge", "inputs": ["small", "large"]}])"),
           dense("grass", 0.35f, 0.85f, 20.0f, 0.3f, 35.0f, 40.0f), dense("flowers", 1.4f, 0.4f, 16.0f, 0.7f, 25.0f, 30.0f)}},
         // Along trails and roads (the recipe's paths, any surface): stones and roots at their edges,
         // fallen sticks and pebbles on the verge. All just outside the surface (offsets out from its

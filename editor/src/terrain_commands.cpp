@@ -459,9 +459,10 @@ Json height_range(const Terrain& t, const std::vector<CellCoord>& cells, JobSyst
         float high = std::numeric_limits<float>::lowest();
         for (usize k = begin; k < end; ++k) {
             if (const Terrain::Heights* h = t.find(cells[k])) {
-                const auto [a, b] = std::minmax_element(h->begin(), h->end());
-                low = std::min(low, *a);
-                high = std::max(high, *b);
+                for (const float v : *h) { // (a hole's NaN counts for neither)
+                    if (v < low) low = v;
+                    if (v > high) high = v;
+                }
             }
         }
         const std::lock_guard lock(mutex);
@@ -578,6 +579,8 @@ world::BrushOp brush_op(const std::string& name) {
     if (name == "lower") return world::BrushOp::lower;
     if (name == "smooth") return world::BrushOp::smooth;
     if (name == "flatten") return world::BrushOp::flatten;
+    if (name == "hole") return world::BrushOp::hole;
+    if (name == "fill") return world::BrushOp::fill;
     return world::BrushOp::raise;
 }
 
@@ -947,7 +950,12 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
         {"sculpt_terrain",
          "Sculpts the ground with a round brush along a stroke (one point is one dab): raise or "
          "lower (strength in metres at the centre), smooth (towards the average of each sample's "
-         "neighbours) or flatten (towards `height`; strength 0 to 1 is how far a dab goes). The "
+         "neighbours) or flatten (towards `height`; strength 0 to 1 is how far a dab goes); hole "
+         "takes the ground away where the brush is at least half (a cave's or a dungeon's mouth: "
+         "walked into from the open world with no loading, the cave a placed mesh below; drawing, "
+         "collision, shadows, light and plants all leave it out), and fill gives a hole ground "
+         "again, level with the mean of the ground round it (none near: `height`). Other ops leave "
+         "a hole as it is. The "
          "brush fades out over the outer `falloff` part of its radius, and dabs are made at least "
          "every quarter radius along the stroke. Only existing tiles change (create_terrain makes "
          "ground; ground of an open world not loaded yet is left as it is: cells_not_loaded). At "
@@ -957,14 +965,15 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
               {"additionalProperties", false},
               {"required", {"op", "points"}},
               {"properties",
-               {{"op", {{"type", "string"}, {"enum", {"raise", "lower", "smooth", "flatten"}}}},
+               {{"op", {{"type", "string"}, {"enum", {"raise", "lower", "smooth", "flatten", "hole", "fill"}}}},
                 {"points", {{"type", "array"}, {"items", point_schema("[x, z], metres.")}, {"minItems", 1},
                             {"maxItems", k_max_points}}},
                 {"radius", number(0.5, 2000, "Metres. Default 8.")},
                 {"strength", number(0, 1000, "raise/lower: metres a dab at the centre (default 1); smooth/flatten: "
                                              "0 to 1 (default 0.5).")},
                 {"falloff", number(0, 1, "The outer part of the radius over which it fades. Default 0.5.")},
-                {"height", number(-10000, 10000, "flatten: the height to flatten to. Default 0.")},
+                {"height", number(-10000, 10000, "flatten: the height to flatten to; fill: the height where the dab "
+                                                 "reaches no ground. Default 0.")},
                 {"continues", {{"type", "boolean"},
                                {"description", "The first point is the last call's last dab (a drag going on): "
                                                "not dabbed again. Default false."}}}}}},
@@ -1750,6 +1759,7 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                          const float under = through(recipe, new_maps, new_prepared, new_areas, new_here, 0, first, x, z, 0.0f);
                          const float to = through(recipe, new_maps, new_prepared, new_areas, new_here, first, recipe.steps.size(), x, z, under);
                          float& h = heights[j * n + i];
+                         if (std::isnan(h)) continue; // a hole stays one (Terrain, "Holes")
                          const float next = was == nullptr ? to
                                                            : h + (to - through(old, old_maps, old_prepared, old_areas, old_here, first,
                                                                                old.steps.size(), x, z, under));

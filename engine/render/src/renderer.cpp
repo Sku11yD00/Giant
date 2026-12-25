@@ -304,6 +304,11 @@ gpu::MaterialGrime grime_of(const Material& m, u32 flags) {
                          gpu::k_material_hair_cards | gpu::k_material_glass;
     if ((flags & own_look) != 0u) return g;
     g.copy_tone = std::isfinite(m.copy_tone) ? std::clamp(m.copy_tone, 0.0f, 1.0f) : 0.0f;
+    g.noise = std::isfinite(m.grime_noise) ? std::clamp(m.grime_noise, 0.0f, 1.0f) : 0.0f;
+    // A whole number of cells across the wrap, so the world's wrapped place shows no seam.
+    const float size = std::isfinite(m.grime_noise_size) ? std::clamp(m.grime_noise_size, 0.25f, 64.0f) : 3.0f;
+    g.noise_period = std::max(1u, static_cast<u32>(std::lround(gpu::k_grime_wrap / size)));
+    g.noise_frequency = static_cast<float>(g.noise_period / gpu::k_grime_wrap);
     return g;
 }
 
@@ -5888,6 +5893,9 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             m_gi_allowed = std::min(most_bricks, 2u * m_gi_allowed);
         }
         m_gi_allowed = m_gi_budget->vary(m_gi_allowed); // (now and then, for the budget's fit)
+        if (m_gi_light_known && light_jumped(m_gi_light_before, frame.lighting)) m_light_plan->jumped(frame.view.position);
+        m_gi_light_before = frame.lighting;
+        m_gi_light_known = true;
         m_light_plan->plan(*m_voxels, m_gi_allowed, m_voxel_body_lists->changes());
         m_gi_lit_before[1] = m_gi_lit_before[0];
         m_gi_lit_before[0] = m_light_plan->stats().lit;
@@ -6495,7 +6503,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     bool any_grime = false;
     for (usize i = 0; i < material_limit; ++i) {
         m_gpu_grime.push_back(grime_of(frame.materials[i], m_gpu_materials[i].flags));
-        any_grime = any_grime || m_gpu_grime.back().copy_tone > 0.0f;
+        any_grime = any_grime || m_gpu_grime.back().copy_tone > 0.0f || m_gpu_grime.back().noise > 0.0f;
     }
     m_gpu_grime.push_back(gpu::MaterialGrime{});
     data.grime = any_grime ? cmd.upload(bytes_of(m_gpu_grime)) : rhi::TransientMemory{};
@@ -7421,6 +7429,13 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         extras.grime_offset = static_cast<u32>(data.grime.offset);
         extras.grime_count = data.material_count;
         extras.grime_on = 1u;
+        const auto wrap = [](double v) {
+            const double m = std::fmod(v, gpu::k_grime_wrap);
+            return std::isfinite(m) ? static_cast<float>(m < 0.0 ? m + gpu::k_grime_wrap : m) : 0.0f;
+        };
+        extras.grime_place[0] = wrap(frame.view.position.x);
+        extras.grime_place[1] = wrap(frame.view.position.y);
+        extras.grime_place[2] = wrap(frame.view.position.z);
     }
     const bool shadows = m_shadows_on && data.shadow_table.data != nullptr && data.shadow_levels.data != nullptr;
     // Nothing the far field could show (no level has stand-ins): no march.
@@ -7464,7 +7479,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         }
     }
     extras.reflect_on = (voxel_reflections ? 1u : 0u) | (screen_reflections ? 2u : 0u) | (glossy_reflections ? 4u : 0u) |
-                        (settings.smooth_reflections ? 8u : 0u);
+                        (settings.smooth_reflections ? 8u : 0u) | (settings.planar_water_cone ? 16u : 0u); // (16: water.slang's alone)
     extras.sky_params = sky ? sky_params.descriptor : data.frame.descriptor;
     extras.sky_params_offset = sky ? sky_params.offset : 0u;
     extras.sky_on = sky ? 1u : 0u;
@@ -8192,15 +8207,28 @@ void Renderer::water_foam_pattern(const FrameInput& frame, gpu::WaterChop& out) 
             rhi::TextureDesc desc;
             desc.width = k_water_chop_size;
             desc.height = k_water_chop_size;
-            desc.format = rhi::Format::rgba32_float;
+            desc.format = rhi::Format::rgba8_unorm; // (0 to 1, and read several times a pixel of foam: the cheapest to filter)
             desc.usage = rhi::TextureUsage::sampled;
             desc.mips = rhi::full_mip_count(k_water_chop_size, k_water_chop_size);
             desc.name = "water: foam pattern";
             m_foam_pattern = m_device.create_texture(desc);
         }
         if (!m_foam_pattern.valid()) return;
-        const std::vector<float>& pattern = foam_pattern_made().get(); // (long since made: begun with the renderer)
-        if (!write_chop_levels(m_foam_pattern, pattern)) return; // (asked again next frame)
+        std::vector<float> level = foam_pattern_made().get(); // (long since made: begun with the renderer)
+        std::vector<u8> bytes(level.size());
+        for (u32 side = k_water_chop_size, mip = 0; side > 0; side /= 2, ++mip) {
+            const usize count = static_cast<usize>(side) * side * 4;
+            for (usize i = 0; i < count; ++i) bytes[i] = static_cast<u8>(std::clamp(level[i], 0.0f, 1.0f) * 255.0f + 0.5f);
+            if (!m_device.write_texture(m_foam_pattern, mip, 0, std::span<const u8>(bytes.data(), count))) return; // (asked again next frame)
+            // (The next level's in place: each of its samples is written after the four it is the mean of are read.)
+            for (u32 j = 0; j < side / 2; ++j) {
+                for (u32 i = 0; i < side / 2; ++i) {
+                    const usize a = (static_cast<usize>(2 * j) * side + 2 * i) * 4, b = a + static_cast<usize>(side) * 4;
+                    const usize o = (static_cast<usize>(j) * (side / 2) + i) * 4;
+                    for (usize k = 0; k < 4; ++k) level[o + k] = 0.25f * (level[a + k] + level[a + k + 4] + level[b + k] + level[b + k + 4]);
+                }
+            }
+        }
         m_foam_pattern_in = true;
     }
     out.foam = m_device.read_descriptor(m_foam_pattern);

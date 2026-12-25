@@ -30,9 +30,9 @@ constexpr usize k_eye_more_words = 21;
 constexpr usize k_eye_key_words = 12 + k_eye_more_words;
 // Skin's transmission map's ref (then the grime's words, k_grime_word).
 constexpr usize k_skin_through_word = k_eye_more_word + k_eye_more_words;
-// The material's grime (world::Grime: its copy tone), from here to the key's end.
+// The material's grime (world::Grime: its copy tone, noise and noise size), from here to the key's end.
 constexpr usize k_grime_word = k_skin_through_word + 1;
-constexpr usize k_grime_words = 1;
+constexpr usize k_grime_words = 3;
 static_assert(k_grime_word + k_grime_words == std::size(SceneFrame::MaterialKey{}.bits), "the material key's words");
 // A hair card look's key words: MaterialKey bits 42 to 51, then from k_hair_key_more on
 // (SceneFrame::k_hair_key_more_words of them: Character Creator's numbers and maps).
@@ -184,8 +184,10 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
     // (Every part of a mesh drawn in parts takes the entity's grime, as it takes its wind: `bends`
     // is the entity's material there. Parts shaded by looks of their own, skin, eyes, hair cards and
     // glass, take none: the renderer leaves them out by what they are drawn as.)
-    const float copy_tone = terrain ? 0.0f : world::grime_of(bends).copy_tone;
-    std::memcpy(&key.bits[k_grime_word], &copy_tone, 4);
+    const world::GrimeValues grime = terrain ? world::GrimeValues{0.0f, 0.0f} : world::grime_of(bends);
+    std::memcpy(&key.bits[k_grime_word], &grime.copy_tone, 4);
+    std::memcpy(&key.bits[k_grime_word + 1], &grime.noise, 4);
+    std::memcpy(&key.bits[k_grime_word + 2], &grime.noise_size, 4);
     u32 detail = TextureLibrary::k_no_ref;
     u32 displacement = TextureLibrary::k_no_ref;
     u32 through = TextureLibrary::k_no_ref;
@@ -288,7 +290,9 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         r.translucency = w.translucency;
         r.alpha_cutoff = w.alpha_cutoff;
         r.canopy = w.canopy;
-        r.copy_tone = copy_tone;
+        r.copy_tone = grime.copy_tone;
+        r.grime_noise = grime.noise;
+        r.grime_noise_size = grime.noise_size;
         // Skin: a look alike (values and detail map) is shared, so a crowd
         // of one look in many colours takes one.
         u32 look_index = render::k_no_skin_look;
@@ -630,7 +634,8 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
           const world::DecalSettings& d, const render::Renderer& renderer, const MeshLibrary& meshes,
           SceneFrame& out, SceneFrame::Cell& cell, render::MeshId own = render::k_no_mesh, bool moves = false,
           const std::vector<render::MeshId>* own_parts = nullptr,
-          const std::vector<world::PartLook>* looks = nullptr, world::EntityId entity = 0, u32 seed = 0) {
+          const std::vector<world::PartLook>* looks = nullptr, world::EntityId entity = 0, u32 seed = 0,
+          render::Blotches blotches = render::Blotches::world) {
     if (shape == world::Shape::decal) {
         render::Decal decal;
         decal.position = t.position;
@@ -685,6 +690,10 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
     i.rotation = t.rotation;
     i.moves = moves;
     i.seed = seed;
+    // (What bends out of shape, cloth, ropes and anything with bones, takes none: by what it is, so
+    // posed or not they never come and go.)
+    const bool bends = world::hangs(shape) || (file != nullptr && file->skinned != nullptr);
+    i.blotches = bends ? render::Blotches::none : blotches;
     if (file != nullptr && !file->parts.empty()) {
         // In parts, each with its look: the first the entity's own, the rest the file's. Animated, each
         // part's posed copy (all of them there, or the file's rest pose).
@@ -799,6 +808,7 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
     // (Set while a falling tree's or a rolling log's pieces are put: render::Instance::moves,
     // so each frame of the fall costs the voxel world nothing; at rest it goes in, once.)
     bool put_moving = false;
+    render::Blotches put_blotches = render::Blotches::world; // (felled: `own`, they ride with it)
     // (Set where a fallen or notched tree stood: its instances are kept as holes, which draw
     // nothing, so the cell's other instances stay where they were in the list. The shadows and
     // the voxel world compare a cell made again one instance with the one before it: a list
@@ -814,6 +824,7 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
         i.material = material;
         i.moves = put_moving;
         i.seed = put_seed;
+        i.blotches = put_blotches;
         ++out.users[material];
         cell.instances.push_back(i);
     };
@@ -980,20 +991,25 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
             if (f.point >= placed.points.size()) continue;
             const world::ScatterPoint& p = placed.points[f.point];
             put_moving = f.moving;
+            put_blotches = render::Blotches::own;
             if (f.cut > 0.0f) {
                 draw(p, f.at, {f.logged ? Cut::gone : Cut::top, 0, 0.0f});
                 put_moving = false;
+                put_blotches = render::Blotches::world;
                 draw(p, p.transform, {Cut::stump, 0, 0.0f});
             } else {
                 draw(p, f.at, {});
             }
             put_moving = false;
+            put_blotches = render::Blotches::world;
         }
         for (const sim::FallenLog& l : lying->logs) {
             if (cell.instances.size() + cell.decals.size() >= most) break;
             put_moving = l.moving;
+            put_blotches = render::Blotches::own;
             if (l.point < placed.points.size()) draw(placed.points[l.point], l.at, {Cut::log, 0, 0.0f});
             put_moving = false;
+            put_blotches = render::Blotches::world;
         }
     }
     if (chopped != nullptr) {
@@ -1014,6 +1030,8 @@ void emit_ground(const world::Scene& scene, const TerrainMeshes* terrain, const 
     world::Material m;
     m.base_color = scene.terrain.material.base_color;
     m.roughness = scene.terrain.material.roughness;
+    m.grime.copy_tone = 0.0f; // (none on the ground, layered or not)
+    m.grime.noise = 0.0f;
     const auto put = [&](render::MeshId mesh, double x, double z) {
         render::Instance i;
         i.position = {x, 0.0, z};
@@ -1114,6 +1132,13 @@ bool entity_moves(const SceneFrame& out, const world::Entity& e) {
            (out.cutscene != nullptr && out.cutscene->contains(e.id));
 }
 
+// Where its grime's blotches lie: what can move carries them, a body or a swing whether it moves now
+// or not (they do not jump as a crate wakes and settles), and what else moves (a cutscene's, one
+// growing) while it does.
+render::Blotches entity_blotches(const world::Entity& e, bool moves) {
+    return moves || e.body == world::BodyKind::dynamic || e.swing.on ? render::Blotches::own : render::Blotches::world;
+}
+
 // Where an entity is drawn (drawn_pose.h's order): grown, where GrowthState has it (one of those
 // below with its size on top, the cutscene's first); else where the cutscene playing moves it; else
 // the physics' pose, else its ragdoll's, else its walker's, else its swing's, else where the scene has it.
@@ -1202,6 +1227,7 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
         const world::Transform& at = drawn_at(out, *e);
         // Swinging, or walking.
         const bool moves = entity_moves(out, *e);
+        const render::Blotches blotches = entity_blotches(*e, moves);
         // What it draws, for moving it in place later (rebuild_moved).
         const u32 first = static_cast<u32>(cell.instances.size());
         const usize decals = cell.decals.size();
@@ -1231,7 +1257,7 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
                 if (c != out.ropes->end()) own = c->second;
             }
             emit(e->shape, e->mesh, at, e->material, e->decal, renderer, meshes, out, cell, own, moves, own_parts,
-                 e->parts.empty() ? nullptr : &e->parts, id, copy_seed(id));
+                 e->parts.empty() ? nullptr : &e->parts, id, copy_seed(id), blotches);
             emit_lamp(e->lamp, at, cell, lamp_shadow_id(e->lamp, id, 0), !world::hangs(e->shape));
             if (mirror_shape(e->shape)) emit_mirror(e->mirror, at, cell);
             slot();
@@ -1264,6 +1290,7 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
                     if (!world::hangs(p.shape)) inst.scale = t.scale;
                     inst.moves = moves;
                     inst.seed = copy_seed(id, i + 1); // (each placement's own tone, as emit gives a loose kit's)
+                    if (inst.blotches != render::Blotches::none) inst.blotches = blotches; // (this placement's: it may move)
                     ++out.users[inst.material];
                     cell.instances.push_back(inst);
                 }
@@ -1290,7 +1317,8 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
             if (!world::piece_drawn(p, whole_kit, broken, fell, fell && (*loose)[next].split)) continue;
             const world::Transform t = fell ? (*loose)[next].at : place(at, p.transform);
             emit(p.shape, p.mesh, t, p.material, p.decal, renderer, meshes, out, cell, render::k_no_mesh,
-                 moves || (fell && (*loose)[next].moving()), nullptr, nullptr, 0, copy_seed(id, i + 1));
+                 moves || (fell && (*loose)[next].moving()), nullptr, nullptr, 0, copy_seed(id, i + 1),
+                 fell ? render::Blotches::own : blotches);
             emit_lamp(p.lamp, t, cell, lamp_shadow_id(p.lamp, id, i + 1));
         }
         slot();
@@ -1404,7 +1432,8 @@ bool rebuild_fallen(const world::Scene& scene, const render::Renderer& renderer,
         const render::Instance& is = fresh.instances[k];
         if (was.material < out.users.size() && --out.users[was.material] == 0) compact = true;
         if (!(was.position == is.position && was.rotation == is.rotation && was.scale == is.scale && was.mesh == is.mesh &&
-              was.material == is.material && was.moves == is.moves && was.seed == is.seed)) {
+              was.material == is.material && was.moves == is.moves && was.seed == is.seed &&
+              was.blotches == is.blotches)) {
             lo = std::min(lo, k);
             hi = k + 1;
         }
@@ -1436,11 +1465,12 @@ bool rebuild_moved(const world::Scene& scene, const MeshLibrary& meshes, SceneFr
     u32 hi = 0;
     bool decals_moved = false;
     bool lights_moved = false;
-    const auto put = [](render::Instance& i, const world::Transform& t, bool scaled, bool moves) {
+    const auto put = [](render::Instance& i, const world::Transform& t, bool scaled, bool moves, render::Blotches blotches) {
         i.position = t.position;
         i.rotation = t.rotation;
         if (scaled) i.scale = t.scale;
         i.moves = moves; // (moving bodies come to rest: into the voxel world again)
+        if (i.blotches != render::Blotches::none) i.blotches = blotches; // (a piece knocked loose takes its own along)
     };
     const auto put_decal = [](render::Decal& d, const world::Transform& t) {
         d.position = t.position;
@@ -1465,6 +1495,7 @@ bool rebuild_moved(const world::Scene& scene, const MeshLibrary& meshes, SceneFr
         }
         const world::Transform& at = drawn_at(out, *e);
         const bool moves = entity_moves(out, *e);
+        const render::Blotches blotches = entity_blotches(*e, moves);
         if (e->shape == world::Shape::kit) {
             const world::Kit* kit = scene.find_kit(e->kit);
             const u32 own_lamp = e->lamp.on ? 1u : 0u;
@@ -1537,7 +1568,8 @@ bool rebuild_moved(const world::Scene& scene, const MeshLibrary& meshes, SceneFr
                     put_decal(cell.decals[decal++], t);
                 } else {
                     for (u32 n = counts[k]; n > 0; --n) {
-                        put(cell.instances[instance++], t, true, moves || (fell && (*loose)[next].moving()));
+                        put(cell.instances[instance++], t, true, moves || (fell && (*loose)[next].moving()),
+                            fell ? render::Blotches::own : blotches);
                     }
                 }
                 if (p.lamp.on) put_lamp(cell.lights[light++], p.lamp, t, lamp_shadow_id(p.lamp, id, k + 1));
@@ -1555,7 +1587,7 @@ bool rebuild_moved(const world::Scene& scene, const MeshLibrary& meshes, SceneFr
                 put_decal(cell.decals[slot->decal_first], at);
             } else if (slot->decals == 0) {
                 for (u32 k = 0; k < slot->count; ++k) {
-                    put(cell.instances[slot->first + k], at, !world::hangs(e->shape), moves);
+                    put(cell.instances[slot->first + k], at, !world::hangs(e->shape), moves, blotches);
                 }
             } else {
                 return false;
@@ -1884,9 +1916,10 @@ bool same_kit(const world::Kit& a, const world::Kit& b) {
             p.material.alpha_cutoff != q.material.alpha_cutoff || p.material.canopy != q.material.canopy ||
             !(p.material.maps == q.material.maps) || !(p.material.skin == q.material.skin) ||
             !(p.material.eye == q.material.eye) || p.material.casts_shadow != q.material.casts_shadow ||
-            !(p.material.hair_cards == q.material.hair_cards) ||
-            !(p.decal == q.decal) || !(p.lamp == q.lamp) ||
-            p.parent != q.parent || p.whole != q.whole) {
+            !(p.material.hair_cards == q.material.hair_cards) || p.material.surface != q.material.surface ||
+            !(p.material.grime == q.material.grime) ||
+            !(p.decal == q.decal) ||
+            !(p.lamp == q.lamp) || p.parent != q.parent || p.whole != q.whole) {
             return false;
         }
     }

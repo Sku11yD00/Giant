@@ -91,6 +91,22 @@ GIANT_TEST("water rocks: a bow wave at its nose, dips at its sides, a slow wake 
     GIANT_CHECK(std::fabs(a.height - b.height) < 1e-9);
 }
 
+GIANT_TEST("water rocks: the dip beside a rock in fast water rounds off, no flat floor with a rim") {
+    for (const float speed : {3.0f, 6.0f, 9.0f}) {
+        for (const float radius : {0.5f, 1.5f, 4.0f}) {
+            const world::WaterObstacle o = rock(radius, speed);
+            const double r = static_cast<double>(radius);
+            double last = world::obstacle_flow(o, o.x, o.z + 1.01 * r, 0.0).height;
+            GIANT_CHECK(last < 0.0 && last > -std::min(r, 1.5));
+            for (double out = 1.1; out < 2.5; out += 0.1) { // (straight out from its side: rising all the way)
+                const double h = world::obstacle_flow(o, o.x, o.z + out * r, 0.0).height;
+                GIANT_CHECK(h > last + 1.0e-4 * r);
+                last = h;
+            }
+        }
+    }
+}
+
 GIANT_TEST("water rocks: eddies leave either side in turn, at St U / D, and dip the surface where they turn") {
     const world::WaterObstacle o = rock(1.0f, 2.0f);
     // The phase: St U / D sheddings a second (0.2 here), each side.

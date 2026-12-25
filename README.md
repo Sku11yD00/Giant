@@ -135,8 +135,8 @@ Milestone **N2, voxel world and GI** (done in code; gate: a 20 km view that stay
   make them cheaper.
 - Water mirrors (done): lakes and seas mirror what stands near them the
   same way, so still water shows trees, buildings and characters within
-  200 m sharp, off screen too, and waves bend the image; further things
-  show as before. Drawn at half size, and only while water is on screen
+  500 m sharp, off screen too, and waves bend the image; past that only
+  hills and other big things show, and what is on screen within 200 m. Drawn at half size, and only while water is on screen
   ("Water mirrors the world", "Water mirror size", "Water mirror
   distance" and "Water mirror sees" in the Engine panel, or
   `set_render_settings` `planar_water`, `planar_water_scale`,
