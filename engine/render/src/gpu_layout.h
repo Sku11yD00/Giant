@@ -1138,9 +1138,25 @@ struct FogLightPush {
     u32 land_offset;
     float land_x;
     float land_z;
-    u32 land_on; // 1: the camera is under the ground (a: the share over the land)
+    u32 land_on; // 1: the camera is under the ground (only the fog over the land is lit)
+    u32 shelter; // read descriptor: air_shelter.slang's cells (shelter_on 0: none)
+    float shelter_x; // their lowest corner, camera-relative
+    float shelter_y;
+    float shelter_z;
+    u32 shelter_on;
 };
-static_assert(sizeof(FogLightPush) == 52);
+static_assert(sizeof(FogLightPush) == 72);
+
+// air_shelter.slang's push.
+struct ShelterPush {
+    u32 params;
+    u32 params_offset;
+    u32 target; // write descriptor
+    float x;    // the cells' lowest corner, camera-relative
+    float y;
+    float z;
+};
+static_assert(sizeof(ShelterPush) == 24);
 
 // sky.slang's SkyPush (all its passes).
 struct SkyPush {

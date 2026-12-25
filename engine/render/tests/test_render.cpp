@@ -2951,6 +2951,38 @@ GIANT_TEST("render: d3d12 a shut room is dark inside by day, an open one lit") {
     instances.erase(instances.begin() + 5);
     const double hole = middle(draw(inside, at_wall));
     instances.insert(instances.begin() + 5, behind);
+    // Thick fog outside: none of it in the shut room (its glow filled one, lit by the sky outside, on
+    // the owner's machine, 2026-12-25), and as it was in the open and under a roof on two posts of wall.
+    frame.settings.debug_view = DebugView::lit;
+    frame.settings.clouds = false;
+    frame.sky.on = true;
+    const auto fogged = [&](const DVec3& eye, const EulerDegrees& look, bool sheltered) {
+        frame.sky.fog_density = 0.1f;
+        frame.settings.weather_cover = sheltered;
+        return middle(draw(eye, look));
+    };
+    frame.sky.fog_density = 0.0f;
+    const double no_fog = middle(draw(inside, at_wall));
+    const double fog_in = fogged(inside, at_wall, true);
+    const double fog_in_was = fogged(inside, at_wall, false);
+    const DVec3 on_ground = origin + DVec3{8.0, 1.6, 8.0};
+    const double fog_out = fogged(on_ground, EulerDegrees{}, true);
+    const double fog_out_was = fogged(on_ground, EulerDegrees{}, false);
+    const std::vector<Instance> room = instances;
+    instances.erase(instances.begin() + 4, instances.begin() + 6); // (the walls across Z gone: a roofed passage)
+    const double fog_porch = fogged(inside, EulerDegrees{}, true);
+    const double fog_porch_was = fogged(inside, EulerDegrees{}, false);
+    instances = room;
+    std::printf("fog: the shut room %.4f (without fog %.4f, let in %.4f), the open ground %.4f (%.4f), a roofed passage %.4f (%.4f)\n",
+                fog_in, no_fog, fog_in_was, fog_out, fog_out_was, fog_porch, fog_porch_was);
+    GIANT_CHECK(fog_in >= 0.0 && no_fog >= 0.0 && fog_out > 0.02 && fog_porch > 0.02);
+    GIANT_CHECK(fog_in_was > no_fog + 0.01); // (or there is nothing to test)
+    GIANT_CHECK(std::abs(fog_in - no_fog) < 0.15 * (fog_in_was - no_fog));
+    GIANT_CHECK(std::abs(fog_out - fog_out_was) < 0.02 * fog_out_was);
+    GIANT_CHECK(fog_porch > 0.75 * fog_porch_was);
+    frame.sky = {};
+    frame.settings.weather_cover = true;
+    frame.settings.debug_view = DebugView::lighting;
     instances.pop_back(); // no roof
     const double open = middle(draw(inside, at_wall));
     std::printf("shut room's far wall under the roof %.4f, lower down %.4f\n", edge, below);
@@ -12956,10 +12988,17 @@ GIANT_TEST("render: the light in the air is worked out before shading, with fog 
     // Fog, and the sun's shadows to fall through it; without them the sun alone changes nothing.
     frame.sky.fog_density = 0.02f;
     st = s.draw(frame);
-    GIANT_CHECK(st.shadows && st.air_light);
+    GIANT_CHECK(st.shadows && st.air_light && st.air_shelter);
     frame.settings.shadows = false;
     st = s.draw(frame);
-    GIANT_CHECK(!st.air_light);
+    GIANT_CHECK(st.air_light && st.air_shelter); // (fog is dark in a closed room, whatever the sun)
+    frame.settings.voxel_world = false; // (nothing to tell a room by)
+    st = s.draw(frame);
+    GIANT_CHECK(!st.air_light && !st.air_shelter);
+    frame.settings.voxel_world = true;
+    frame.settings.weather_cover = false;
+    st = s.draw(frame);
+    GIANT_CHECK(!st.air_light && !st.air_shelter);
     frame.settings.shadows = true;
     st = s.draw(frame);
     GIANT_CHECK(st.air_light);

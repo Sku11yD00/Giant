@@ -276,6 +276,13 @@ float wind_value(float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, 4.0f) 
 float grow_of(const RenderSettings& s) { return std::isfinite(s.grow_pixels) ? std::clamp(s.grow_pixels, 0.0f, 2.0f) : 0.0f; }
 
 // RenderSettings::air_dust as used: 0 to 0.01, 0 if it is no number.
+// Whether the weather's haze is thick enough to see in a room (its glow a few metres deep against
+// walls some stops darker), and is kept out of closed ones (air_shelter.slang).
+bool haze_sheltered(const FrameInput& frame) {
+    return frame.sky.on && frame.settings.weather_cover && frame.settings.voxel_world && frame.settings.air_light &&
+           std::isfinite(frame.sky.fog_density) && frame.sky.fog_density > 1e-4f;
+}
+
 float air_dust_of(const RenderSettings& s) { return std::isfinite(s.air_dust) ? std::clamp(s.air_dust, 0.0f, 0.01f) : 0.0f; }
 
 // RenderSettings::supersampling as used: 1 to 2, 1 if it is no number.
@@ -348,6 +355,8 @@ constexpr u32 k_aerial_size = 32; // its k_aerial_size
 constexpr u32 k_fog_light_width = 160; // its k_fog_light_width, _height, _slices
 constexpr u32 k_fog_light_height = 90;
 constexpr u32 k_fog_light_slices = 64;
+constexpr u32 k_shelter_cells = 32;  // its k_shelter_cells, k_shelter_layers
+constexpr u32 k_shelter_layers = 12;
 constexpr u32 k_cloud_map_size = 512;
 // The high clouds' frame (sky_common.slang's k_high_cloud_*: the same numbers): the way
 // their wisps lie (20 degrees round from +x) and the pattern's repeat along and across it.
@@ -513,7 +522,7 @@ Renderer::~Renderer() {
           m_cull_traverse, m_cull_retest, m_hzb_first, m_hzb_down, m_smaa_edges, m_smaa_weights,
           m_smaa_blend, m_shrink, m_voxel_view, m_smaa_blend_hdr, m_shrink_hdr, m_voxel_view_hdr, m_post_hdr, m_reflect, m_resolve_direct, m_shadow_mesh, m_shadow_vertex,
           m_shadow_clear_pages, m_shadow_clear_words, m_lamp_bounds_faces, m_light_clear, m_light_voxels, m_sky_view_pass,
-          m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_sky_multi_pass, m_sky_aerial_pass,
+          m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_shelter_pass, m_sky_multi_pass, m_sky_aerial_pass,
           m_air_light_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_dof_pass, m_bloom_up, m_post,
           m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_water_sea, m_water_lip, m_particle_prepare, m_particle_draw, m_particle_composite,
           m_resolve_spread, m_resolve_direct_spread, m_resolve_lean, m_resolve_direct_lean, m_resolve_spread_lean, m_resolve_direct_spread_lean, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
@@ -567,7 +576,7 @@ Renderer::~Renderer() {
                                       m_histogram_readback[2]}) {
         m_device.destroy(b);
     }
-    for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_cloud_noise, m_cloud_stir[0], m_cloud_stir[1], m_cloud_shadow, m_clouds_a, m_clouds_raw, m_clouds_raw_b, m_clouds_b, m_cover, m_cover_falling, m_shore[0], m_shore[1], m_chop_move[0][0], m_chop_move[0][1], m_chop_move[0][2], m_chop_move[1][0], m_chop_move[1][1], m_chop_move[1][2], m_chop_move[2][0], m_chop_move[2][1], m_chop_move[2][2], m_chop_lean[0][0], m_chop_lean[0][1], m_chop_lean[0][2], m_chop_lean[1][0], m_chop_lean[1][1], m_chop_lean[1][2], m_chop_lean[2][0], m_chop_lean[2][1], m_chop_lean[2][2], m_ripples[0], m_ripples[1], m_foam_pattern, m_sky_multi,
+    for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_cloud_noise, m_cloud_stir[0], m_cloud_stir[1], m_cloud_shadow, m_clouds_a, m_clouds_raw, m_clouds_raw_b, m_clouds_b, m_shelter, m_cover, m_cover_falling, m_shore[0], m_shore[1], m_chop_move[0][0], m_chop_move[0][1], m_chop_move[0][2], m_chop_move[1][0], m_chop_move[1][1], m_chop_move[1][2], m_chop_move[2][0], m_chop_move[2][1], m_chop_move[2][2], m_chop_lean[0][0], m_chop_lean[0][1], m_chop_lean[0][2], m_chop_lean[1][0], m_chop_lean[1][1], m_chop_lean[1][2], m_chop_lean[2][0], m_chop_lean[2][1], m_chop_lean[2][2], m_ripples[0], m_ripples[1], m_foam_pattern, m_sky_multi,
                                        m_sky_aerial, m_sky_aerial_through, m_sky_ambient, m_air_light, m_aurora_map}) {
         m_device.destroy(t);
     }
@@ -758,6 +767,7 @@ bool Renderer::init() {
     m_clouds_pass = compute(shaders::clouds_cs(), "sky: clouds");
     m_cloud_filter_pass = compute(shaders::cloud_filter_cs(), "sky: clouds filtered");
     m_cover_pass = compute(shaders::weather_cover_cs(), "weather: cover from above");
+    m_shelter_pass = compute(shaders::air_shelter_cs(), "weather: how open the air is");
     m_sky_multi_pass = compute(shaders::sky_multi_cs(), "sky: light scattered many times");
     m_sky_aerial_pass = compute(shaders::sky_aerial_cs(), "sky: the air over the view");
     m_air_light_pass = compute(shaders::fog_light_cs(), "sky: the light in the air");
@@ -1138,7 +1148,7 @@ bool Renderer::init() {
           m_shadow_vertex_cut, m_resolve, m_smaa_edges, m_smaa_weights, m_smaa_blend, m_shrink, m_voxel_view,
           m_smaa_blend_hdr, m_shrink_hdr, m_voxel_view_hdr, m_post_hdr,
           m_reflect, m_resolve_direct, m_shadow_vertex, m_shadow_clear_pages, m_shadow_clear_words, m_lamp_bounds_faces, m_light_clear,
-          m_light_voxels, m_sky_view_pass, m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass,
+          m_light_voxels, m_sky_view_pass, m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_shelter_pass,
           m_sky_multi_pass, m_sky_aerial_pass, m_air_light_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram,
           m_bloom_down, m_dof_pass, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy,
           m_water, m_water_sea, m_water_lip, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
@@ -6992,7 +7002,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // The weather's cover map reads the voxel world too.
     const bool weather_cover = frame.sky.on && settings.weather_cover && settings.voxel_world &&
                                (frame.sky.rain > 0.0f || frame.sky.snow > 0.0f || frame.sky.wetness > 0.0f ||
-                                frame.sky.snow_cover > 0.0f);
+                                frame.sky.snow_cover > 0.0f || haze_sheltered(frame));
     if (far_field || m_gi_on || settings.debug_view == DebugView::voxels || weather_cover) {
         m_voxel_levels.resize(m_voxels->levels());
         m_voxels->write_levels(m_voxel_levels.data(), frame.view.position);
@@ -7815,6 +7825,14 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         air.sun_on = sun_light.x > 0.0f || sun_light.y > 0.0f || sun_light.z > 0.0f ? 1u : 0u;
         air.depth = m_device.read_descriptor(m_depth);
         air.land = data.frame.descriptor; // (not read with land_on 0)
+        air.shelter = data.frame.descriptor; // (not read with shelter_on 0)
+        if (m_shelter_on) {
+            air.shelter = m_device.read_descriptor(m_shelter);
+            air.shelter_x = m_shelter_corner[0];
+            air.shelter_y = m_shelter_corner[1];
+            air.shelter_z = m_shelter_corner[2];
+            air.shelter_on = 1;
+        }
         if (m_sky_params != nullptr && m_sky_params->under[0] > 0.0f) {
             const rhi::TransientMemory land = land_heights(cmd, frame);
             if (land.data != nullptr) {
@@ -9857,6 +9875,7 @@ bool Renderer::ensure_sky_targets() {
     make(m_cloud_shadow, k_cloud_shadow_size, k_cloud_shadow_size, rhi::Format::rgba16_float, "cloud shadows");
     make(m_cover, k_cover_size, k_cover_size, rhi::Format::r32_float, "weather: cover from above");
     make(m_cover_falling, k_cover_size, k_cover_size, rhi::Format::r32_float, "weather: cover from above, with big bodies");
+    make(m_shelter, k_shelter_cells * k_shelter_layers, k_shelter_cells, rhi::Format::rgba16_float, "weather: how open the air is");
     const u32 hw = std::max((m_width + 1) / 2, 1u);
     const u32 hh = std::max((m_height + 1) / 2, 1u);
     make(m_clouds_a, hw, hh, rhi::Format::rgba16_float, "clouds: light");
@@ -9880,7 +9899,7 @@ bool Renderer::ensure_sky_targets() {
     }
     make(m_aurora_map, k_aurora_map_size, k_aurora_map_size, rhi::Format::rgba16_float, "sky: aurora");
     make(m_sky_ambient, 9, 1, rhi::Format::rgba16_float, "sky: its light from all round");
-    if (!m_sky_view.valid() || !m_cloud_map.valid() || !m_cloud_noise.valid() || !m_cloud_shadow.valid() || !m_cover.valid() || !m_cover_falling.valid() || !m_clouds_a.valid() ||
+    if (!m_sky_view.valid() || !m_cloud_map.valid() || !m_cloud_noise.valid() || !m_cloud_shadow.valid() || !m_cover.valid() || !m_cover_falling.valid() || !m_shelter.valid() || !m_clouds_a.valid() ||
         !m_clouds_b.valid() || !m_clouds_raw.valid() || !m_clouds_raw_b.valid() || !m_sky_multi.valid() || !m_sky_aerial.valid() || !m_sky_aerial_through.valid() ||
         !m_sky_ambient.valid() || !m_air_light.valid() || !m_aurora_map.valid()) {
         m_sky_failed = true;
@@ -10253,8 +10272,11 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     const float under = under_ground(frame.ground, frame.view.position);
     const bool sun_shines = light.sun_light.x > 0.0f || light.sun_light.y > 0.0f || light.sun_light.z > 0.0f;
     // (A sun with nothing to show its shadows by, no dust and no shadows of its own, changes nothing.)
+    // (Nor has it any effect in the open: but fog in a closed room is dark, sun or none.)
+    m_shelter_on = voxels && haze_sheltered(frame) && p.fog_density > 0.0f;
     m_air_light_on = settings.air_light && (p.fog_density > 0.0f || dust > 0.0f) &&
-                     (data.light_count != 0 || (sun_shines && (dust > 0.0f || m_shadows_on)) || under > 0.0f);
+                     (data.light_count != 0 || (sun_shines && (dust > 0.0f || m_shadows_on)) || under > 0.0f ||
+                      m_shelter_on);
     p.fog_light_far =
         m_air_light_on ? std::clamp(finite(settings.air_light_distance, 300.0f), 50.0f, 2000.0f) : 0.0f;
     p.under[0] = m_air_light_on && m_land_map->on() ? under : -under;
@@ -10390,6 +10412,25 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
         cmd.barrier(m_cover, rhi::ResourceState::shader_read);
         if (p.cover_bodies != 0) cmd.barrier(m_cover_falling, rhi::ResourceState::shader_read);
     }
+    if (m_shelter_on) {
+        // (On whole metres of the world, a third of the cells below the camera: a cell stays the same cell.)
+        const auto corner = [](double at, double below) { return static_cast<float>(std::floor(at - below) - at); };
+        m_shelter_corner[0] = corner(cam.x, k_shelter_cells * 0.5);
+        m_shelter_corner[1] = corner(cam.y, k_shelter_layers / 3.0);
+        m_shelter_corner[2] = corner(cam.z, k_shelter_cells * 0.5);
+        gpu::ShelterPush shelter{};
+        shelter.params = params.descriptor;
+        shelter.params_offset = params.offset;
+        shelter.x = m_shelter_corner[0];
+        shelter.y = m_shelter_corner[1];
+        shelter.z = m_shelter_corner[2];
+        cmd.barrier(m_shelter, rhi::ResourceState::shader_write);
+        cmd.set_pipeline(m_shelter_pass);
+        shelter.target = m_device.write_descriptor(m_shelter);
+        cmd.push(shelter);
+        cmd.dispatch(groups(k_shelter_cells * k_shelter_layers), groups(k_shelter_cells));
+        cmd.barrier(m_shelter, rhi::ResourceState::shader_read);
+    }
     cmd.end_timing();
     if (clouds) {
         cmd.begin_timing("clouds");
@@ -10428,6 +10469,7 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     m_stats.falling = falling;
     m_stats.wet_surfaces = surfaces;
     m_stats.weather_cover = cover;
+    m_stats.air_shelter = m_shelter_on;
     m_stats.weather_cover_bodies = cover ? p.cover_bodies : 0u;
     return true;
 }

@@ -1532,7 +1532,8 @@ struct RenderSettings {
     // Rain and snow (with FrameInput::sky on): falling (`precipitation`),
     // on surfaces (`wet_surfaces`: the weather's only; wet decals, what
     // went in the water, are decals), and kept off what is sheltered
-    // (`weather_cover`: a map from above made from the voxel world).
+    // (`weather_cover`: a map from above made from the voxel world; and
+    // the weather's fog and snow haze kept out of closed rooms, `air_light` on).
     bool precipitation = true;
     bool wet_surfaces = true;
     bool weather_cover = true;
@@ -2200,6 +2201,7 @@ struct RenderStats {
     bool falling = false;       // rain or snow drawn falling
     bool wet_surfaces = false;  // wet or snowy surfaces
     bool weather_cover = false; // the cover map made (sheltered places stay dry)
+    bool air_shelter = false;   // how open the air is worked out (the weather's haze kept out of closed rooms)
     bool water_shore = false;   // the shore map read by shading this frame (the ground wet by the water)
     bool water_bed = false;     // the sea read the ground's heights this frame (its shoaling, its breakers)
     bool water_chop = false;    // the seas were drawn with the chop's fields this frame
@@ -3465,6 +3467,7 @@ private:
     rhi::PipelineHandle m_cloud_shadow_pass;
     rhi::PipelineHandle m_cloud_stir_pass;
     rhi::PipelineHandle m_cover_pass;
+    rhi::PipelineHandle m_shelter_pass;
     rhi::PipelineHandle m_clouds_pass;
     rhi::PipelineHandle m_cloud_filter_pass; // the march's light and distances over 3x3 texels of like depth (its dither's pattern gone)
     rhi::PipelineHandle m_sky_multi_pass;
@@ -3509,6 +3512,9 @@ private:
     bool m_stir_kept = false;
     double m_stir_until = -1.0;
     rhi::TextureHandle m_cloud_shadow; // rgba16_float, sunlight through the clouds over the ground
+    rhi::TextureHandle m_shelter;      // rgba16_float, how open the air round the camera is (air_shelter.slang)
+    float m_shelter_corner[3]{};       // its cells' lowest corner, camera-relative
+    bool m_shelter_on = false;         // made this frame
     rhi::TextureHandle m_cover;        // r32_float, camera-relative height of what is on top (rain and snow)
     rhi::TextureHandle m_cover_falling; // the same with big bodies in it (what falls stops at a giant overhead too)
     rhi::TextureHandle m_clouds_a;     // rgba16_float, half resolution: the clouds' light and transmittance

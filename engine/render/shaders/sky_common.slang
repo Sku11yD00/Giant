@@ -164,6 +164,10 @@ struct Sky {
 static const uint k_fog_light_width = 160;
 static const uint k_fog_light_height = 90;
 static const uint k_fog_light_slices = 64;
+// How open the air round the camera is to the sky (air_shelter.slang): metre cells, a side and up,
+// the layers side by side (renderer.cpp's of the same names).
+static const uint k_shelter_cells = 32;
+static const uint k_shelter_layers = 12;
 // The most of the fog's light the sun's shadow takes away (fog_sun_share).
 static const float k_fog_sun_most = 0.75;
 static const uint k_cover_bodies = 64;      // big bodies over the cover map at most (gpu: renderer.h k_cover_bodies)
