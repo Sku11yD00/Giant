@@ -62,6 +62,13 @@ AssetDrop drop_target(const world::Scene& scene, const MeshLibrary* meshes, cons
 AssetUse plan_asset_drop(const world::Scene& scene, const MeshLibrary* meshes, const AssetType& type, const std::string& path,
                          const Ray& ray, AssetDrop* where = nullptr);
 
+// The box round an entity in its own space, before `scale`, its turn and its place (a kit's: a cube round
+// its origin that holds all its pieces; a mesh not imported: a metre's cube).
+struct EntityBox {
+    Vec3 lo, hi;
+    Vec3 scale; // the entity's (cloth and ropes: 1)
+};
+EntityBox entity_box(const world::Scene& scene, const MeshLibrary* meshes, const world::Entity& e);
 // A ball holding all of an entity as the scene puts it (focus_entity frames it).
 struct Reach {
     DVec3 centre;

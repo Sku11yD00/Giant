@@ -110,13 +110,30 @@ struct ClothSettings {
 // metres across (a chain's links that wide), and drawn as a twisted rope
 // or as chain links (`look`). Heavier ones are blown about less. It
 // sags, swings in the wind, is thrown by blasts and lies on the ground
-// under it and on the fixed cubes and balls it meets; it carries no load
-// and pushes nothing.
+// under it and on the fixed cubes and balls it meets.
+//
+// An end may be tied to another entity (RopeTie): it goes where that goes
+// (a crate that falls, a lamp that swings, someone walking), and what
+// falls is held back by the rope (it hangs, swings, is towed).
 enum class RopeLook { rope, chain };
 const char* to_string(RopeLook look);
 std::optional<RopeLook> rope_look_from_string(std::string_view name);
 
 constexpr float k_max_rope_span = 100.0f; // metres between its ends
+
+// What an end of a rope is tied to, and where on it. A thing in the rope's
+// own prefab instance is named by its part (so every instance's rope is
+// tied to that instance's own), any other by its id: one of the two, or
+// neither (not tied: the end is where the rope has it). One that is not
+// there is as if not tied.
+struct RopeTie {
+    EntityId to = 0;
+    u64 part = 0;
+    Vec3 at{}; // in its own space, scaled and turned with it: [0, 0.5, 0] is a cube's top
+    bool tied() const { return to != 0 || part != 0; }
+    bool operator==(const RopeTie&) const = default;
+};
+constexpr float k_max_rope_tie_at = 1000.0f; // any of `at`
 
 struct RopeSettings {
     Vec3 end{2.0f, 0.0f, 0.0f}; // metres, in the entity's space: 0.05 to k_max_rope_span from the origin
@@ -125,6 +142,8 @@ struct RopeSettings {
     float thickness = 0.03f;    // metres, 0.005 to 0.5
     RopeLook look = RopeLook::rope;
     float weight = 0.3f;        // kilograms a metre, 0.01 (string) to 50 (ship's chain)
+    RopeTie tie_start;          // the end at the origin
+    RopeTie tie_end;            // the other (tied, it is held there whatever `hold_end` says)
     bool operator==(const RopeSettings&) const = default;
 };
 // What is wrong with it for a scene ("" nothing): its numbers and the ends' distance.

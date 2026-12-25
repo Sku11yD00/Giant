@@ -26,6 +26,7 @@
 #include "giant/sim/scene_physics.h"
 #include "giant/world/scene.h"
 
+#include <array>
 #include <map>
 #include <set>
 #include <span>
@@ -94,6 +95,15 @@ public:
     // sim::k_max_rope_movers (said once).
     using Poses = std::unordered_map<world::EntityId, world::Transform>;
     void set_movers(const world::Scene& scene, std::span<const Poses* const> poses, const DVec3& camera);
+    // Ropes tied to entities (world::RopeTie). `follow_ties`: each frame, before set_movers: their ends brought
+    // to where those are drawn now (the first map that has one, else where the scene has it). A thing that
+    // is not there: that end is where the rope has it.
+    void follow_ties(const world::Scene& scene, std::span<const Poses* const> poses);
+    // What such ropes hold back, for the physics' next steps (PhysicsWorld::set_tethers): one for each with a
+    // dynamic body at an end, as long as the rope; its other end where `follow_ties` last had it, or on its body.
+    std::span<const sim::Tether> tethers(const world::Scene& scene, const sim::ScenePhysics& bodies);
+    // The entity each end of a rope is tied to (0: none, or not there).
+    std::array<world::EntityId, 2> tied_to(world::EntityId rope) const;
     u32 meshes_per_frame = 4;
 
     // What draws each rope entity (the scene frame's rope meshes), and
@@ -138,6 +148,18 @@ private:
     bool m_short = false;         // solids were refused for want of room
     void warn_solids_full();
     std::set<world::EntityId> m_wanted;           // rope entities shown
+    struct Tied {
+        world::RopeTie tie[2];
+        world::EntityId to[2] = {0, 0}; // found (ties by part: once their entities are looked up)
+        std::optional<DVec3> at[2];     // where follow_ties last had them
+        DVec3 rest[2];                  // where its settings hold its ends
+        float length = 0.0f;
+        bool holds_end = false;
+    };
+    std::map<world::EntityId, Tied> m_tied; // of the wanted ones
+    bool m_find_parts = false;              // entities changed: ties by part are looked up again
+    void find_parts(const world::Scene& scene);
+    std::vector<sim::Tether> m_tethers; // scratch
     std::map<world::EntityId, Made> m_made;       // with a mesh (made, maybe not loaded yet)
     std::set<world::EntityId> m_refused;          // the renderer refused its mesh: not tried again until it changes
     std::vector<world::EntityId> m_swaps;         // replacements ready, swapped in at the next follow

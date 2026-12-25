@@ -6858,9 +6858,52 @@ far sheet holds still rather than waving.
 distance, 1 to 3; `thickness`; `look` rope or chain; `weight` kg a
 metre). Saved with the entity (`rope`, only when set), a prefab field of
 its own; kit pieces and scatter items cannot be ropes, and the entity's
-scale is unused. What it looks like, not what it holds: it carries no
-load and pushes nothing (`world::hangs` is true of cloth and
-ropes: neither is a body, a walker's floor, a follower or grown).
+scale is unused. `world::hangs` is true of cloth and ropes: neither is a
+body, a walker's floor, a follower or grown.
+
+An end may be tied to an entity (`tie_start`, `tie_end`: a `RopeTie`, the
+entity's id and where on it, `at`, in its own space scaled and turned with
+it). Inside a prefab instance the thing is named by its part's key, not
+its id, so every instance's rope is tied to its own instance's things and
+none of it is an override; `create_prefab`, `apply_prefab` (`add`),
+`unpack_prefab` and `delete_prefab` turn one into the other, and
+`duplicate_entities` ties a copied rope to the copies made with it.
+`tie_end: {}` ties to what the end is at (within 2 m; of two as near, the
+smaller), `null` lets go. A thing that is not there (deleted, in a cell
+not loaded) is as none. Each frame `RopeState::follow_ties` works out where
+the ends are drawn (growth, cutscenes, physics, ragdolls, walkers, swings,
+else the scene) and gives them to `Ropes::tie`: the line is the same one,
+its held ends walked there, hung anew where one leaps more than 5 m, and
+kept out no more by the thing it is tied to. Past `distance` it does not
+swing but is hung anew once it is off by a five hundredth of how far away
+it is.
+
+What falls is held back: `RopeState::tethers` gives the physics one
+`sim::Tether` for each such rope with a dynamic body at an end
+(`PhysicsWorld::set_tethers`, each frame; the same as before costs a
+look): two places, each on a body or in the world, no farther apart than
+the rope is long. It pulls and never pushes, goes straight (not round
+corners) and knows nothing of the line that is drawn. `TetherConstraint`
+(physics.cpp) is solved among Jolt's own constraints and contacts, 20
+rounds, from last step's pull. What makes it hold:
+
+- A light thing with something heavy on it swings to and fro and round
+  faster than a step can follow. `Impl::steady` gives a tethered body, for
+  the solver, mass and inertia by its tethers' pull in the last step (a
+  kilogram with a ton on it: some 15 kg; one hanging by itself: nothing),
+  keeping its momentum as that grows and its speed as it shrinks, and
+  takes them back when it is let go.
+- Two that can't both be had (one crate, two short ropes, far apart) each
+  give way once 0.1 m past their length: no pull is carried to the next
+  step from 0.5 m on. Solved hard, the place where both were had was far off
+  to the side, and things were flung there.
+- A swing dies away (a quarter of its speed a second across the rope, all
+  of its spin), and nothing sleeps until it has been slower than 5 cm/s
+  for a second and a half: asleep at the end of a swing, it hung askew.
+- The step's set-up reads no speeds: Jolt adds gravity to them at the same
+  time on another thread (what it read differed from run to run).
+
+People, walkers and the player are followed but not held back.
 
 `giant/sim/rope.h` moves it: points about 0.15 m apart (3 to 64; a longer
 rope has longer pieces, not more), simulated in the entity's space as

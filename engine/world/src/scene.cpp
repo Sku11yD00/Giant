@@ -171,6 +171,13 @@ std::string rope_problem(const RopeSettings& rope) {
     if (!in(rope.thickness, 0.005f, 0.5f)) return "rope: thickness must be 0.005 to 0.5";
     if (!in(rope.weight, 0.01f, 50.0f)) return "rope: weight must be 0.01 to 50";
     if (rope.look != RopeLook::rope && rope.look != RopeLook::chain) return "rope: look must be rope or chain";
+    for (const RopeTie* tie : {&rope.tie_start, &rope.tie_end}) {
+        if (tie->to != 0 && tie->part != 0) return "rope: an end is tied to an entity or to a part, not both";
+        if (!in(tie->at.x, -k_max_rope_tie_at, k_max_rope_tie_at) || !in(tie->at.y, -k_max_rope_tie_at, k_max_rope_tie_at) ||
+            !in(tie->at.z, -k_max_rope_tie_at, k_max_rope_tie_at)) {
+            return "rope: where an end is tied must be within 1000 of the thing's origin, in its own space";
+        }
+    }
     return {};
 }
 
@@ -2035,6 +2042,14 @@ Json entity_json(const Entity& e) {
         const RopeSettings& p = e.rope;
         entity["rope"] = {{"end", {p.end.x, p.end.y, p.end.z}}, {"hold_end", p.hold_end}, {"slack", p.slack},
                           {"thickness", p.thickness},           {"look", to_string(p.look)}, {"weight", p.weight}};
+        const auto tie = [&](const char* key, const RopeTie& t) { // (only when tied: older scenes read and write the same)
+            if (!t.tied()) return;
+            entity["rope"][key] = {{"at", {t.at.x, t.at.y, t.at.z}}};
+            if (t.to != 0) entity["rope"][key]["to"] = t.to;
+            else entity["rope"][key]["part"] = t.part;
+        };
+        tie("tie_start", p.tie_start);
+        tie("tie_end", p.tie_end);
     }
     if (!(e.swing == SwingSettings{})) {
         const SwingSettings& w = e.swing;
@@ -4021,6 +4036,21 @@ void read_entity(const Json& json, const std::string& path, Entity& e, std::stri
             }
         }
         pr.number("weight", e.rope.weight, 0.01, 50);
+        const auto tie = [&](const char* key, RopeTie& out) {
+            const Json* t = pr.get(key, false);
+            if (t == nullptr || !pr.ok()) return;
+            Reader tr(*t, path + ".rope." + key, error);
+            tr.vec3("at", out.at, -k_max_rope_tie_at, k_max_rope_tie_at);
+            if (t->is_object() && t->contains("part")) {
+                tr.id("part", out.part, true, k_max_prefab_part_key);
+            } else {
+                tr.id("to", out.to, true);
+                if (tr.ok() && out.to == e.id) tr.fail("to", "must not be the rope itself");
+            }
+            tr.finish();
+        };
+        tie("tie_start", e.rope.tie_start);
+        tie("tie_end", e.rope.tie_end);
         if (pr.ok() && !rope_problem(e.rope).empty()) pr.fail("end", "must be 0.05 to 100 metres from the origin");
         pr.finish();
     }

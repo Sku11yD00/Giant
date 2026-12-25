@@ -17,6 +17,7 @@
 #include "walker_state.h"
 #include "water_wake.h"
 #include "world_streaming.h"
+#include "rope_state.h"
 
 #include "giant/core/assert.h"
 
@@ -377,6 +378,12 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
              const double seconds = args["seconds"].get<double>();
              const u32 steps = std::max(1u, static_cast<u32>(std::lround(seconds / sim::PhysicsWorld::k_step_seconds)));
              state.physics->flush(state.scene);
+             if (state.ropes != nullptr) { // (ropes tied since the last frame hold too)
+                 state.ropes->catch_up(state.scene, state.scene.untaken_changes());
+                 const RopeState::Poses* const poses[] = {&state.physics->poses()};
+                 state.ropes->follow_ties(state.scene, poses);
+                 state.physics->world().set_tethers(state.ropes->tethers(state.scene, state.physics->bodies()));
+             }
              state.physics->run_steps(steps);
              Json out = physics_json(state);
              out["stepped"] = steps;

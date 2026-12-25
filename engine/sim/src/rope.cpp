@@ -2450,11 +2450,25 @@ void Ropes::step(double seconds, const WindState& wind, const DVec3& camera, con
     m_near.clear();
     for (const auto& [id, place] : m_places) {
         // (From the nearest of the line's sphere: a long rope's far end is still in reach.)
-        const Line& line = m_lines.at(id);
-        const Vec3 c = rotate(place.rotation, line.m_center);
-        const DVec3 d = place.position + DVec3{static_cast<double>(c.x), static_cast<double>(c.y), static_cast<double>(c.z)} - camera;
-        const double far = std::max(std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z) - static_cast<double>(line.m_radius), 0.0);
-        if (far <= reach) m_near.push_back({far, id});
+        Line& line = m_lines.at(id);
+        const auto far_off = [&] {
+            const Vec3 c = rotate(place.rotation, line.m_center);
+            const DVec3 d = place.position + DVec3{static_cast<double>(c.x), static_cast<double>(c.y), static_cast<double>(c.z)} - camera;
+            return std::max(std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z) - static_cast<double>(line.m_radius), 0.0);
+        };
+        double far_from = far_off();
+        // Too far to swing, but tied to what goes about: hung anew where that is, once it is off by what can be
+        // seen from here (a five hundredth of the way).
+        if (far_from > reach && line.tied()) {
+            float off = length(line.m_points.front() - line.m_hold[0]);
+            if (line.m_holds_end) off = std::max(off, length(line.m_points.back() - line.m_hold[1]));
+            if (static_cast<double>(off) > 0.002 * far_from) {
+                line.reset(rotate(conjugate(place.rotation), Vec3{0.0f, -1.0f, 0.0f}));
+                ++line.m_version;
+                far_from = far_off();
+            }
+        }
+        if (far_from <= reach) m_near.push_back({far_from, id});
     }
     std::sort(m_near.begin(), m_near.end());
     m_moving.clear();

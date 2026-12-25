@@ -313,36 +313,41 @@ std::optional<WindowPoint> project_to_window(const EditorCamera& camera, const D
     return WindowPoint{(nx + 1.0f) * 0.5f * width, (1.0f - ny) * 0.5f * height};
 }
 
-Reach entity_reach(const world::Scene& scene, const MeshLibrary* meshes, const world::Entity& e) {
-    const world::Transform& t = e.transform;
-    if (e.shape == world::Shape::kit) {
-        std::unordered_map<std::string_view, KitInfo> kits;
-        const KitInfo info = kit_info(scene, meshes, e.kit, kits);
-        return {t.position, static_cast<double>(std::max(info.reach, 0.5f) * largest(t.scale))};
-    }
-    Vec3 lo = -k_half, hi = k_half;
-    Vec3 scale = t.scale;
+EntityBox entity_box(const world::Scene& scene, const MeshLibrary* meshes, const world::Entity& e) {
+    EntityBox box{-k_half, k_half, e.transform.scale};
     if (e.shape == world::Shape::mesh) {
         if (const MeshLibrary::Mesh* m = imported(e.mesh, meshes)) {
-            lo = m->box_min;
-            hi = m->box_max;
+            box.lo = m->box_min;
+            box.hi = m->box_max;
         }
+    } else if (e.shape == world::Shape::kit) {
+        std::unordered_map<std::string_view, KitInfo> kits;
+        const float reach = std::max(kit_info(scene, meshes, e.kit, kits).reach, 0.5f);
+        box.hi = {reach, reach, reach};
+        box.lo = -box.hi;
     } else if (e.shape == world::Shape::cloth) {
-        cloth_box(e.cloth, lo, hi);
-        scale = {1.0f, 1.0f, 1.0f};
+        cloth_box(e.cloth, box.lo, box.hi);
+        box.scale = {1.0f, 1.0f, 1.0f};
     } else if (e.shape == world::Shape::rope) {
         const std::array<Vec3, k_rope_pick_points> curve = rope_curve(e);
-        lo = hi = curve[0];
+        box.lo = box.hi = curve[0];
         for (const Vec3& c : curve) {
-            lo = {std::min(lo.x, c.x), std::min(lo.y, c.y), std::min(lo.z, c.z)};
-            hi = {std::max(hi.x, c.x), std::max(hi.y, c.y), std::max(hi.z, c.z)};
+            box.lo = {std::min(box.lo.x, c.x), std::min(box.lo.y, c.y), std::min(box.lo.z, c.z)};
+            box.hi = {std::max(box.hi.x, c.x), std::max(box.hi.y, c.y), std::max(box.hi.z, c.z)};
         }
-        scale = {1.0f, 1.0f, 1.0f};
+        box.scale = {1.0f, 1.0f, 1.0f};
     }
-    const Vec3 mid = (lo + hi) * 0.5f;
-    const Vec3 offset = rotate(t.rotation, Vec3{mid.x * scale.x, mid.y * scale.y, mid.z * scale.z});
-    const Vec3 half = (hi - lo) * 0.5f;
-    return {t.position + DVec3{offset.x, offset.y, offset.z}, static_cast<double>(length(half) * largest(scale))};
+    return box;
+}
+
+Reach entity_reach(const world::Scene& scene, const MeshLibrary* meshes, const world::Entity& e) {
+    const world::Transform& t = e.transform;
+    const EntityBox box = entity_box(scene, meshes, e);
+    if (e.shape == world::Shape::kit) return {t.position, static_cast<double>(box.hi.x * largest(t.scale))};
+    const Vec3 mid = (box.lo + box.hi) * 0.5f;
+    const Vec3 offset = rotate(t.rotation, Vec3{mid.x * box.scale.x, mid.y * box.scale.y, mid.z * box.scale.z});
+    const Vec3 half = (box.hi - box.lo) * 0.5f;
+    return {t.position + DVec3{offset.x, offset.y, offset.z}, static_cast<double>(length(half) * largest(box.scale))};
 }
 
 std::optional<float> ray_box(const Vec3& o, const Vec3& v, const Vec3& lo, const Vec3& hi) {

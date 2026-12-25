@@ -208,6 +208,11 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
                  const bool again = !taken.insert({c.prefab.instance, c.prefab.part}).second;
                  const Count& n = counts[c.prefab.instance];
                  if (again || n.name != c.prefab.name || n.copied != n.whole) {
+                     for (world::RopeTie* tie : {&c.rope.tie_start, &c.rope.tie_end}) { // (its part, by its id from here)
+                         if (tie->part == 0) continue;
+                         const EntityId to = world::tied_to(state.scene, c, *tie);
+                         *tie = to != 0 ? world::RopeTie{to, 0, tie->at} : world::RopeTie{};
+                     }
                      c.prefab = {};
                  } else {
                      c.prefab.origin.position = c.prefab.origin.position + offset;
@@ -225,6 +230,22 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
                  }
                  created->push_back(*state.scene.find(id));
                  ids.push_back(id);
+             }
+             // A copied rope is tied to the copy of what it was tied to, if that was copied with it.
+             {
+                 std::unordered_map<EntityId, EntityId> copy_of;
+                 usize i = 0;
+                 for (const Json& j : args["ids"]) copy_of.try_emplace(j.get<EntityId>(), (*created)[i++].id);
+                 for (Entity& c : *created) {
+                     bool tied = false;
+                     for (world::RopeTie* tie : {&c.rope.tie_start, &c.rope.tie_end}) {
+                         const auto it = tie->to != 0 ? copy_of.find(tie->to) : copy_of.end();
+                         if (it == copy_of.end()) continue;
+                         tie->to = it->second;
+                         tied = true;
+                     }
+                     if (tied) state.scene.modify(c.id)->rope = c.rope;
+                 }
              }
              // (Each copied instance named afresh by its first copy's id.)
              std::unordered_map<world::EntityId, world::EntityId> renamed;

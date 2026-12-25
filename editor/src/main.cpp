@@ -2061,6 +2061,8 @@ int run(const Options& options) {
         }
         cutscenes.follow(state.scene); // (a key or menu swapped the scene this frame: old events dropped)
         physics.drive_posed(state.scene, cutscenes.poses(), game_delta);
+        // (What hangs from ropes tied to it, held back in this frame's steps: their other ends as last drawn.)
+        physics.world().set_tethers(ropes.tethers(state.scene, physics.bodies()));
         physics.update(state.scene, scene_frame.take_for_followers(), game_delta);
         walkers.after_step(); // drawn where they walked
         ragdolls.after_step(); // posed by their bones (handed to the animation below)
@@ -2261,6 +2263,8 @@ int run(const Options& options) {
             ropes.set_bodies(hit_targets.shapes(), state.camera.position, play.playing() ? &walker : nullptr);
         }
         {
+            const editor::RopeState::Poses* const drawn[] = {&growth.poses(), &cutscenes.poses(), &physics.poses(), &ragdolls.poses(), &walkers.poses(), &swing.poses()};
+            ropes.follow_ties(state.scene, drawn);
             const editor::RopeState::Poses* const moved[] = {&physics.poses(), &swing.poses()};
             ropes.set_movers(state.scene, moved, state.camera.position);
         }

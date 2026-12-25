@@ -438,6 +438,8 @@ GIANT_TEST("world: ropes save and load, only when set, within their ranges, and 
     chain.rope.thickness = 0.08f;
     chain.rope.look = RopeLook::chain;
     chain.rope.weight = 4.0f;
+    chain.rope.tie_start = {3, 0, {0.0f, -0.5f, 0.25f}};
+    chain.rope.tie_end = {0, 7, {}}; // (a part of its prefab instance)
     scene.add(chain);
     Entity plain = named("Line");
     plain.shape = Shape::rope; // the default rope: still written (it is one)
@@ -464,7 +466,12 @@ GIANT_TEST("world: ropes save and load, only when set, within their ranges, and 
     odd.weight = NAN;
     GIANT_CHECK(!rope_problem(odd).empty());
     for (const char* bad_scene :
-         {R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "shape": "rope", "rope": {"look": "wire"}}]})",
+         {R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "shape": "rope", "rope": {"tie_end": {"to": 1}}}]})",
+          R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "shape": "rope", "rope": {"tie_start": {}}}]})",
+          R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "shape": "rope", "rope": {"tie_start": {"to": 2, "part": 1}}}]})",
+          R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "shape": "rope", "rope": {"tie_start": {"to": 2, "at": [0, 2000, 0]}}}]})",
+          R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "shape": "rope", "rope": {"tie_start": 3}}]})",
+          R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "shape": "rope", "rope": {"look": "wire"}}]})",
           R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "shape": "rope", "rope": {"slack": 9}}]})",
           R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "shape": "rope", "rope": {"end": [0, 0, 0]}}]})",
           R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "shape": "rope", "rope": {"end": [90, 90, 0]}}]})",
