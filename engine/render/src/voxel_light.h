@@ -26,6 +26,11 @@
 //   and the finer ones the rest (either takes what the other leaves): a
 //   giant's box holds more fine bricks than the share lights, and the
 //   coarse ones are few and all she is shaded with from afar.
+// - where the world itself changed (a hole blown in a wall, a door
+//   opened: bricks built again in place), those round it are lit again
+//   the same way, for a second and a half: the daylight through the hole
+//   and what it lights on the far side, which the round came to last. Not
+//   where whole windows are built again (k_voxel_light_touched_most).
 // Nothing is lit when global illumination is off; turned on again, the
 // bricks put in the pool meanwhile are cleared and lit first (the voxel
 // world numbers its placements), the rest keep their light until the round
@@ -54,6 +59,12 @@ struct VoxelLightStats {
 inline constexpr u32 k_voxel_light_scan = 4096; // pool indices looked at a frame for bricks where bodies changed
 inline constexpr u32 k_voxel_light_rest = 8;    // frames a brick lit for them is left before it is lit for them again
 
+inline constexpr double k_voxel_light_touched_voxel = 1.0; // metres: a change is followed on bricks of voxels up to this
+inline constexpr double k_voxel_light_touched_reach = 8.0; // metres round a changed brick lit again soon (a room across)
+inline constexpr double k_voxel_light_touched_box = 64.0;  // metres a box of changes is across at most
+inline constexpr u32 k_voxel_light_touched_boxes = 8;      // boxes of changes kept at most (the oldest gives way)
+inline constexpr u32 k_voxel_light_touched_frames = 90;    // frames a box lasts after its last change
+inline constexpr u32 k_voxel_light_touched_most = 256;     // bricks built again in a frame past which it is no change of a place, but the round's
 inline constexpr u32 k_voxel_light_least = 32; // bricks a frame the GPU time cap never goes under (nor over the settings' most)
 
 // How many bricks to light a frame so the "gi" pass stays near a GPU time
@@ -124,6 +135,7 @@ public:
 
 private:
     void queue(u32 index);
+    void touched(const VoxelScene& scene); // the boxes round this frame's bricks built again
 
     u32 m_capacity = 0;
     bool m_catch_up = true; // first frame, or after off() / lost(): look for what was placed meanwhile
@@ -135,6 +147,8 @@ private:
     std::deque<u32> m_soon_first; // pool indices to light after those, before the round (bodies changed there): the bricks coarse for a box they are in
     std::deque<u32> m_soon;       // ...and the finer ones of a box
     std::vector<u8> m_queued;  // per pool index: 1 in m_urgent, 2 in m_soon or m_soon_first
+    std::vector<VoxelBodyChange> m_touched; // where the world changed (`until`: the plan() it lasts to)
+    std::vector<VoxelBodyChange> m_changes; // ...with where bodies did
     u32 m_scan = 0;            // the next pool index looked at for m_soon
     std::vector<u32> m_stamp;  // per pool index: the plan() that last lit it
     std::vector<u32> m_cleared; // per pool index: the plan() that last cleared it

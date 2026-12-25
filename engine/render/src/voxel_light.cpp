@@ -95,7 +95,57 @@ void VoxelLight::queue(u32 index) {
     }
 }
 
+void VoxelLight::touched(const VoxelScene& scene) {
+    std::erase_if(m_touched, [this](const VoxelBodyChange& c) { return c.until < m_frame; });
+    if (scene.rebuilt().size() > k_voxel_light_touched_most) {
+        return;
+    }
+    const voxel::Clipmap& clipmap = scene.clipmap();
+    u32 level = 0;
+    voxel::BrickCoord brick;
+    for (const u32 i : scene.rebuilt()) {
+        if (!scene.pool_brick(i, level, brick)) {
+            continue;
+        }
+        const double size = clipmap.brick_size(level);
+        if (size / 8.0 > k_voxel_light_touched_voxel) {
+            continue;
+        }
+        const DVec3 at = clipmap.brick_min(level, brick);
+        constexpr double reach = k_voxel_light_touched_reach;
+        VoxelBodyChange here;
+        here.lo = {at.x - reach, at.y - reach, at.z - reach};
+        here.hi = {at.x + size + reach, at.y + size + reach, at.z + size + reach};
+        here.voxel = k_voxel_light_touched_voxel;
+        here.first = k_voxel_light_touched_voxel * 0.5;
+        here.until = m_frame + k_voxel_light_touched_frames;
+        // Into a box it overlaps, while that stays a place's size.
+        bool held = false;
+        for (VoxelBodyChange& into : m_touched) {
+            const DVec3 lo{std::min(into.lo.x, here.lo.x), std::min(into.lo.y, here.lo.y), std::min(into.lo.z, here.lo.z)};
+            const DVec3 hi{std::max(into.hi.x, here.hi.x), std::max(into.hi.y, here.hi.y), std::max(into.hi.z, here.hi.z)};
+            const bool apart = here.lo.x > into.hi.x || here.hi.x < into.lo.x || here.lo.y > into.hi.y ||
+                               here.hi.y < into.lo.y || here.lo.z > into.hi.z || here.hi.z < into.lo.z;
+            if (!apart && std::max({hi.x - lo.x, hi.y - lo.y, hi.z - lo.z}) <= k_voxel_light_touched_box) {
+                into.lo = lo;
+                into.hi = hi;
+                into.until = here.until;
+                held = true;
+                break;
+            }
+        }
+        if (!held) {
+            if (m_touched.size() >= k_voxel_light_touched_boxes) {
+                m_touched.erase(std::min_element(m_touched.begin(), m_touched.end(),
+                                                 [](const VoxelBodyChange& a, const VoxelBodyChange& b) { return a.until < b.until; }));
+            }
+            m_touched.push_back(here);
+        }
+    }
+}
+
 void VoxelLight::off() {
+    m_touched.clear();
     m_catch_up = true;
     m_clears.clear();
     m_jobs.clear();
@@ -110,7 +160,7 @@ void VoxelLight::lost() {
     }
 }
 
-void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const VoxelBodyChange> changes) {
+void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const VoxelBodyChange> body_changes) {
     m_clears.clear();
     m_jobs.clear();
     m_stats = {};
@@ -118,6 +168,7 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
     if (m_frame == 0) { // wrapped: no stamp may match by accident
         std::fill(m_stamp.begin(), m_stamp.end(), 0u);
         std::fill(m_cleared.begin(), m_cleared.end(), 0u);
+        m_touched.clear();
         m_frame = 1;
     }
     const u32 capacity = std::min(m_capacity, scene.capacity());
@@ -151,6 +202,13 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
     for (const u32 i : scene.rebuilt()) {
         queue(i);
     }
+    touched(scene);
+    std::span<const VoxelBodyChange> changes = body_changes;
+    if (!m_touched.empty()) {
+        m_changes.assign(body_changes.begin(), body_changes.end());
+        m_changes.insert(m_changes.end(), m_touched.begin(), m_touched.end());
+        changes = m_changes;
+    }
     const auto add = [&](u32 i) {
         if (m_stamp[i] == m_frame || !scene.pool_brick(i, level, brick)) {
             return; // lit already this frame, or freed since
@@ -177,7 +235,7 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
     // least one; with a budget of one, every other frame).
     const u32 reserve = limit > 1 ? std::max(1u, limit / 4) : (m_frame & 1u);
     urgent(limit - reserve);
-    // Where bodies changed: a slice of the pool looked through for bricks in
+    // Where bodies or the world changed: a slice of the pool looked through for bricks in
     // their boxes (with voxels the bodies count on) not lit for a few frames.
     const auto rested = [&](u32 i) { return m_stamp[i] == 0 || m_frame - m_stamp[i] > k_voxel_light_rest; };
     const u32 share = limit / 4; // theirs of the budget (under four: none, they are the round's)

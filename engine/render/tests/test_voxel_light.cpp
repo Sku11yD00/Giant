@@ -316,6 +316,59 @@ GIANT_TEST("gi light: bricks where bodies changed are lit again ahead of the rou
     GIANT_CHECK(light.stats().again == 0);
 }
 
+GIANT_TEST("gi light: bricks round a change of the world are lit again ahead of the round, for a while") {
+    Bench b;
+    GIANT_CHECK(b.voxels->init());
+    Instance ground;
+    ground.mesh = 0;
+    ground.position = {0.0, -0.05, 0.0};
+    ground.scale = {1000.0f, 0.1f, 1000.0f};
+    Instance wall;
+    wall.mesh = 0;
+    wall.position = {0.3, 1.1, 0.2};
+    b.instances = {ground, wall};
+    b.settle();
+    VoxelLight light(b.voxels->capacity());
+    constexpr u32 k_budget = 8;
+    for (int frame = 0; frame < 1000 && (frame == 0 || light.stats().waiting > 0); ++frame) {
+        light.plan(*b.voxels, k_budget);
+        b.step();
+    }
+    GIANT_CHECK(light.stats().waiting == 0 && light.stats().again == 0);
+    // The wall is gone: the ground's bricks under it are built again in place, and those beside them,
+    // not built again themselves, are lit again soon.
+    b.instances.pop_back();
+    std::set<u32> rebuilt;
+    std::vector<u32> times(b.voxels->capacity(), 0);
+    u32 again = 0;
+    for (u32 frame = 0; frame < k_voxel_light_touched_frames; ++frame) {
+        b.step();
+        rebuilt.insert(b.voxels->rebuilt().begin(), b.voxels->rebuilt().end());
+        light.plan(*b.voxels, k_budget);
+        GIANT_CHECK(light.stats().again <= k_budget / 4 && light.stats().lit == k_budget);
+        again += light.stats().again;
+        for (const u32 i : indices_of(light.jobs())) ++times[i];
+    }
+    GIANT_CHECK(!rebuilt.empty() && again > 0);
+    u32 beside = 0;
+    for (const u32 i : b.owned()) {
+        u32 level = 0;
+        voxel::BrickCoord brick;
+        if (!b.voxels->pool_brick(i, level, brick) || level != 0 || rebuilt.contains(i)) continue;
+        const DVec3 lo = b.voxels->clipmap().brick_min(0, brick);
+        if (std::abs(lo.x + 1.0) > 4.0 || std::abs(lo.z + 1.0) > 4.0) continue;
+        ++beside;
+        GIANT_CHECK(times[i] >= 2);
+    }
+    GIANT_CHECK(beside > 0);
+    // Nothing changing any more: only the round, once the box has run out.
+    for (u32 frame = 0; frame < k_voxel_light_touched_frames + 60; ++frame) {
+        b.step();
+        light.plan(*b.voxels, k_budget);
+    }
+    GIANT_CHECK(light.stats().again == 0);
+}
+
 GIANT_TEST("gi light: a box's coarse bricks have a part of the share, its finer ones the rest") {
     Bench b;
     GIANT_CHECK(b.voxels->init());
