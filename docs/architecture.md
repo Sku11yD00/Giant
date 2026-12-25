@@ -6927,7 +6927,20 @@ as run through a box too when a piece of it lies across one no point is
 in: into a house through a roof thinner than a piece is long. Where the
 turned stretch never lies free, it is laid flatter onto the straight
 way, down to along it. Slack made under the ground is first lifted onto
-it.) Else a
+it.) A rope with a free end, as it is made hanging in the air with
+about half a metre or more of it clear over a solid (dropped onto a
+roof), is not through that either: from its last point clear above, the
+rest is folded back up along itself, each piece its length, or, where
+something is in the way of that (a ceiling), coiled a piece wide about
+that point, and falls onto what is under it. (It used to hang straight
+through for good: the 18 ropes left under their roofs in the second PC
+run of the nine sheds. Of 2,800 dropped from 0.7 to 3 m over pitched
+roofs, tables and balls, 2 to 30 cm thick, none runs through, has a
+point in a solid at any step or ends under a roof, and all rest within
+four minutes, most within one.) That is only for one being made: one
+judged anew where it lies (moved far, what it ran through renumbered)
+is not folded. One made in a solid or less than about 0.4 m over it (a
+lamp's chain out of a ceiling) hangs through as before. Else a
 stretch of it found inside a box with free rope
 on both sides that shares no face to be beyond runs through that box (a
 rope through a wall, a chain through a crate): it stays threaded and
