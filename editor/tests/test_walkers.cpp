@@ -325,12 +325,75 @@ GIANT_TEST("walkers: one standing where it was sent does not end the walk of ano
 }
 
 // GIANT_CROWD_SEED: other crowds.
+GIANT_TEST("walkers stress: rows of people standing 0.8 to 1.2 m apart across a lane let those held up by them through, and go back to their places") {
+    for (const double apart : {0.8, 0.9, 1.0, 1.1, 1.2}) {
+        for (const int rows : {1, 3}) {
+#ifndef NDEBUG
+            if (apart > 0.85 || rows > 1) continue; // (with every access checked it takes 20 times as long)
+#endif
+            Fixture f;
+            f.create({{"shape", "plane"}, {"position", {32.0, 0.0, 32.0}}, {"scale", {60.0, 1.0, 60.0}}});
+            // (No way round: walls on both sides, 8 m apart.)
+            for (const double z : {27.5, 36.5}) f.create({{"shape", "cube"}, {"position", {30.0, 1.5, z}}, {"scale", {30.0, 3.0, 1.0}}});
+            std::vector<world::EntityId> standing, sent;
+            std::vector<DVec3> places;
+            for (int r = 0; r < rows; ++r) {
+                for (double z = 28.5; z <= 35.5; z += apart) {
+                    standing.push_back(f.person(29.0 + 1.5 * r, z));
+                    places.push_back({30.0 + 1.5 * r, 0.0, z});
+                }
+            }
+            for (int k = 0; k < 10; ++k) sent.push_back(f.person(17.0 + 1.5 * (k / 5), 29.0 + 1.5 * (k % 5)));
+            GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+            const auto step = [&f](int tenths) {
+                for (int k = 0; k < tenths; ++k) {
+                    f.nav.update(f.state.scene);
+                    GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok);
+                }
+            };
+            step(1);
+            for (usize k = 0; k < standing.size(); ++k) GIANT_CHECK(f.run("walk_to", {{"id", standing[k]}, {"to", {places[k].x, 0.0, places[k].z}}}).ok);
+            step(40);
+            for (usize k = 0; k < standing.size(); ++k) places[k] = f.walkers.walkers().at(standing[k]).feet;
+            for (usize k = 0; k < sent.size(); ++k) {
+                const double z = 29.0 + 1.5 * static_cast<double>(k * 3 % 5); // (their ways cross)
+                GIANT_CHECK(f.run("walk_to", {{"id", sent[k]}, {"to", {40.0 + 1.5 * static_cast<double>(k / 5), 0.0, z}}}).ok);
+            }
+            usize arrived = 0, failed = 0;
+            int tenths = 0;
+            for (; tenths < 1200 && arrived + failed < sent.size(); tenths += 5) {
+                step(5);
+                arrived = failed = 0;
+                for (const world::EntityId id : sent) {
+                    const WalkerState::Phase phase = f.walkers.walkers().at(id).phase;
+                    arrived += phase == WalkerState::Phase::arrived ? usize{1} : usize{0};
+                    failed += phase == WalkerState::Phase::failed ? usize{1} : usize{0};
+                }
+            }
+            step(60);
+            double off = 0.0;
+            for (usize k = 0; k < standing.size(); ++k) {
+                const DVec3 at = f.walkers.walkers().at(standing[k]).feet;
+                off = std::max(off, std::hypot(at.x - places[k].x, at.z - places[k].z));
+            }
+            std::printf("    %d rows, %.1f m apart: %zu of %zu through in %.0f s, %zu gave up; who stood is at most %.2f m from its place\n", rows, apart, arrived,
+                        sent.size(), tenths / 10.0, failed, off);
+            GIANT_CHECK(arrived == sent.size() && off < 0.35);
+        }
+    }
+}
+
 GIANT_TEST("walkers stress: crowds sent to one spot in the open, against a wall, in a corner, in a room through its door and with giants among them all come to rest close round it") {
     const std::string seed_text = giant::environment_path("GIANT_CROWD_SEED").string();
     std::mt19937 rng(seed_text.empty() ? 4242u : static_cast<u32>(std::strtoul(seed_text.c_str(), nullptr, 10)));
     const auto unit = [&] { return static_cast<double>(rng() % 100001) / 100000.0; };
     const char* const names[] = {"open", "wall", "corner", "room", "giants"};
-    for (int place = 0; place < 5; ++place) {
+#ifdef NDEBUG
+    constexpr int k_first = 0;
+#else
+    constexpr int k_first = 2; // (with every access checked it takes 20 times as long: the harder ones)
+#endif
+    for (int place = k_first; place < 5; ++place) {
         Fixture f;
         std::unordered_map<world::EntityId, float> sizes;
         f.walkers.size_of = [&](world::EntityId id) {

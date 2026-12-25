@@ -410,8 +410,19 @@ if(GIANT_BUILD_TESTS)
   target_include_directories(giant_editor_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine/geometry/tests) # gltf_test_files.h
   giant_apply_warnings(giant_editor_tests)
   giant_apply_sanitizers(giant_editor_tests)
-  add_test(NAME editor_commands COMMAND giant_editor_tests)
-  # ~300 s under ThreadSanitizer on CI runners, ~850 s in MSVC's debug build; 2026-12-09 a slow
-  # runner was cut off at 1800 s with 462 of 537 tests done, all passing. A hang limit.
-  set_tests_properties(editor_commands PROPERTIES TIMEOUT 4200)
+  # (Crowds step thousands of walkers for minutes: optimized under the sanitizers, whose checks stay.)
+  if((GIANT_SANITIZE OR GIANT_SANITIZE_THREAD) AND NOT MSVC)
+    set_source_files_properties(src/walker_state.cpp src/nav_state.cpp src/link_clips.cpp PROPERTIES COMPILE_OPTIONS "-O2")
+  endif()
+  # In four parts, each with a time limit of its own (as one, a checked build was cut off at
+  # 4200 s with 779 of 1120 tests done) and a folder of its own for the files the tests write,
+  # so the parts can run side by side.
+  foreach(shard RANGE 1 4)
+    set(scratch ${CMAKE_CURRENT_BINARY_DIR}/test_files_${shard})
+    file(MAKE_DIRECTORY ${scratch})
+    add_test(NAME editor_commands_${shard} COMMAND giant_editor_tests --shard=${shard}/4)
+    set_tests_properties(editor_commands_${shard} PROPERTIES
+      TIMEOUT 2400 # (a hang limit)
+      ENVIRONMENT "TMPDIR=${scratch};TMP=${scratch};TEMP=${scratch}")
+  endforeach()
 endif()

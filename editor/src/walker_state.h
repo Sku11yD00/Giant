@@ -105,6 +105,9 @@ public:
         bool level = false;
         DVec3 rested_at{};    // at rest: where it last looked for a drop beside it
         bool on_lip = false; // ... and found one: it steps back from it
+        // At rest, it stepped aside for one held up behind it: from here, where it goes back to.
+        std::optional<DVec3> aside_from;
+        double back_in = 0.0; // simulated seconds it has been going back
         u32 sought = 0;   // times its way was looked for again at a crowded end it could not get to
         u32 jams = 0;     // times it was stuck among others walking (its way looked for again, not counted)
         u32 searches = 0; // the way looked for (1 + times stuck)
@@ -353,6 +356,15 @@ private:
     // `id` drawn at `t` from now (as moving from its first pose).
     void pose(world::EntityId id, const world::Transform& t);
     std::vector<nav::Neighbour> m_near; // scratch
+    // Walking and held up by others (squeeze): who stands in its way steps aside.
+    struct Held {
+        DVec3 feet{};
+        Vec3 dir{};  // the way it goes on
+        float radius = 0.0f, height = 0.0f;
+        DVec3 target{};
+    };
+    std::vector<Held> m_held_up; // scratch
+    Vec3 step_aside(Walker& w, double simulated) const;
     std::unordered_map<world::CellCoord, std::vector<world::EntityId>, world::CellCoordHash> m_grid; // scratch: by 2 m square
 };
 

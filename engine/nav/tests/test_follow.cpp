@@ -220,7 +220,11 @@ GIANT_TEST("follow: one of its crowd standing on its end sends it to the free pl
 
 // GIANT_FOLLOW_SEED: other crowds (the three below are always run).
 GIANT_TEST("follow stress: crowds of 2 to 150 sent to one spot from every side gather round it row on row: all arrive, none on another, none far out") {
+#ifdef NDEBUG
     std::vector<u32> seeds = {4242, 7, 19};
+#else
+    std::vector<u32> seeds = {4242}; // (with every access checked it takes 20 times as long)
+#endif
     if (const std::string more = giant::environment_path("GIANT_FOLLOW_SEED").string(); !more.empty()) {
         seeds = {static_cast<u32>(std::strtoul(more.c_str(), nullptr, 10))};
     }

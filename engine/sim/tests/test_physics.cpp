@@ -20,6 +20,14 @@ using namespace giant::sim;
 
 namespace {
 
+// Unoptimized or with every access checked a step takes 10 to 50 times as long: the longest stress tests run
+// smaller there. Every release build runs them whole.
+#ifdef NDEBUG
+constexpr bool k_whole = true;
+#else
+constexpr bool k_whole = false;
+#endif
+
 BodyDesc ground_box() {
     BodyDesc d;
     d.parts.push_back({BoxShape{{50.0f, 0.5f, 50.0f}}, {0.0f, -0.5f, 0.0f}});
@@ -425,14 +433,15 @@ GIANT_TEST("physics stress: ground, a lift or the sea found lower down than all 
     std::vector<BodyId> poured;
     double first = 0.0, last = 0.0;
     u32 most = 0;
-    for (int i = 0; i < 3600; ++i) {
+    constexpr int k_poured = k_whole ? 3600 : 1500;
+    for (int i = 0; i < k_poured; ++i) {
         poured.push_back(physics.add(crate({100.0 + 0.3 * (i % 7), -100.0, 0.3 * (i % 5)})));
         physics.step(1.0 / 60.0);
         if (i >= 600 && i < 1200) first += physics.stats().last_step_ms / 600.0;
-        if (i >= 3000) last += physics.stats().last_step_ms / 600.0;
+        if (i >= k_poured - 600) last += physics.stats().last_step_ms / 600.0;
         if (i >= 600) most = std::max(most, physics.stats().active);
     }
-    std::printf("    a crate a step over one edge: %.2f ms a step in the second ten seconds, %.2f in the sixth, %u awake at most\n", first, last, most);
+    std::printf("    a crate a step over one edge: %.2f ms a step in the second ten seconds, %.2f in the last, %u awake at most\n", first, last, most);
     GIANT_CHECK(most < 700); // (as many as fall at a time)
     for (int i = 0; i < 600; ++i) physics.step(1.0 / 60.0);
     GIANT_CHECK(physics.stats().active == 0 && physics.stats().fallen == poured.size());
@@ -447,6 +456,7 @@ GIANT_TEST("physics stress: bricks, planks, balls and odd things flung about a t
     const u32 first = seed_text.empty() ? 11u : static_cast<u32>(std::strtoul(seed_text.c_str(), nullptr, 10));
     for (int kind = 0; kind < 5; ++kind) {
         for (const float speed : {10.0f, 40.0f, 150.0f}) {
+            if (!k_whole && (speed < 30.0f || (speed > 50.0f && kind > 1))) continue;
             std::mt19937 rng(static_cast<u32>(kind) + first);
             const auto unit = [&] { return static_cast<float>(rng() % 20001) * 0.0001f - 1.0f; };
             PhysicsWorld physics(jobs);
@@ -531,7 +541,7 @@ GIANT_TEST("physics stress: rubble thrown over uneven ground and kerbs neither g
             }
             const Vec3 halves[] = {{0.1f, 0.05f, 0.05f}, {0.15f, 0.01f, 0.15f}, {0.6f, 0.02f, 0.1f}, {0.25f, 0.25f, 0.25f}};
             std::vector<BodyDesc> descs;
-            for (int i = 0; i < 1000; ++i) {
+            for (int i = 0; i < (k_whole ? 1000 : 300); ++i) {
                 BodyDesc d;
                 d.motion = Motion::dynamic;
                 d.parts.push_back({BoxShape{halves[i % 4]}, {}, {}});
@@ -712,7 +722,7 @@ GIANT_TEST("physics stress: ragdolls kicked, swatted and lifted at up to 80 m/s 
             d.position = up ? DVec3{0.0, 20.0, 0.0} : DVec3{-4.0, high + 1.505, 0.0};
             const BodyId hand = physics.add(d);
             std::vector<RagdollId> dolls;
-            for (int i = 0; i < 20; ++i) {
+            for (int i = 0; i < (k_whole ? 20 : 8); ++i) {
                 dolls.push_back(physics.add_ragdoll(doll({0.0, up ? 20.6 : high + (kind == 0 ? 0.4 : 1.2), 2.0 * i - 20.0}, 0.7f * static_cast<float>(i))));
             }
             if (kind == 0) {
@@ -743,7 +753,7 @@ GIANT_TEST("physics stress: ragdolls kicked, swatted and lifted at up to 80 m/s 
                         static_cast<double>(widest), static_cast<double>(later));
             // (Before: at 40 m/s and more it went through every one, joints up to 1.5 m apart.)
             // (KNOWN, as before: a limb tangled in the fall stays 0.2 m off its joint.)
-            GIANT_CHECK(whole >= 15 && widest < (up && speed > 40.0f ? 1.6f : 0.8f) && later < 0.35f);
+            GIANT_CHECK(4 * whole >= 3 * static_cast<int>(dolls.size()) && widest < (up && speed > 40.0f ? 1.6f : 0.8f) && later < 0.35f);
         }
     }
 }
@@ -779,7 +789,7 @@ GIANT_TEST("physics stress: 120 fast movers through each other, 1,500 things and
         }
         for (int i = 0; i < 100; ++i) physics.step(1.0 / 60.0);
         usize heard = 0;
-        for (int step = 0; step < 150; ++step) {
+        for (int step = 0; step < (k_whole ? 150 : 50); ++step) {
             for (int k = 0; k < 120; ++k) {
                 const int i = k % 60;
                 if ((step / 20 + k) % 3 == 0) continue; // (stood still, let go of and moved again: sent in another order)
@@ -818,7 +828,7 @@ GIANT_TEST("physics stress: 120 fast movers through each other, 1,500 things and
             first = hash;
             first_heard = heard;
         }
-        GIANT_CHECK(finite && hash == first && heard == first_heard && heard > 1000);
+        GIANT_CHECK(finite && hash == first && heard == first_heard && heard > (k_whole ? 1000u : 200u));
     }
 }
 
@@ -866,7 +876,7 @@ GIANT_TEST("physics stress: ragdolls kicked at a thin wall and clipped by a fing
     for (const float speed : {10.0f, 20.0f, 40.0f}) {
         float widest = 0.0f;
         int wide = 0;
-        for (int k = 0; k < 100; ++k) {
+        for (int k = 0; k < (k_whole ? 100 : 25); ++k) {
             PhysicsWorld physics(jobs);
             BodyDesc d;
             d.motion = Motion::kinematic;
@@ -884,7 +894,7 @@ GIANT_TEST("physics stress: ragdolls kicked at a thin wall and clipped by a fing
             widest = std::max(widest, most);
             wide += most > 0.5f ? 1 : 0;
         }
-        std::printf("    clipped by a finger at %2.0f m/s: joints %.2f m apart at most, %d of 100 over half a metre\n", static_cast<double>(speed),
+        std::printf("    clipped by a finger at %2.0f m/s: joints %.2f m apart at most, %d over half a metre\n", static_cast<double>(speed),
                     static_cast<double>(widest), wide);
         GIANT_CHECK(widest < 1.1f && wide <= 10);
     }
@@ -1078,7 +1088,7 @@ GIANT_TEST("physics stress: ragdolls squeezed between a sliding hand and a wall,
     for (const double gap : {0.2, 0.4}) {
         for (const float speed : {5.0f, 15.0f, 40.0f}) {
             Hung hung;
-            for (int seed = 0; seed < 4; ++seed) {
+            for (int seed = 0; seed < (k_whole ? 4 : 1); ++seed) {
                 PhysicsWorld physics(jobs);
                 GIANT_CHECK(physics.add(ground_box()) != k_no_body);
                 BodyDesc wall;
@@ -1112,6 +1122,7 @@ GIANT_TEST("physics stress: ragdolls squeezed between a sliding hand and a wall,
     }
     for (const double slope : {2.5, 6.0}) { // 68 and 80 degrees
         for (const float speed : {10.0f, 30.0f, 60.0f}) {
+            if (!k_whole && speed > 50.0f) continue;
             PhysicsWorld physics(jobs);
             BodyDesc land;
             HeightShape gullies;

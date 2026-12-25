@@ -9825,7 +9825,11 @@ crowd: two crowds side by side are walked round as one. Those a body's height
 or more above or below are on another floor and count for nothing. One held up against others on their way too (a jam at a
 door) is not given up for a minute, and keeps less room to the others each
 time, until it is 3 m on. One at rest shoved up to a drop steps
-back in. One striding has the same four tries with others
+back in. One at rest that stands in the way of another held up steps to the
+nearer side of that one's way (`WalkerState::step_aside`; a row standing a
+metre apart let nobody by), and goes back to its place once nobody held up is
+near, or where it is after 4 s of trying. One whose own spot is the walker's
+too stays. One striding has the same four tries with others
 by it; alone it is stuck at once (its way would be the same again). A walk pushed about by others walking keeps 0.3 of its pace along
 its way, or a line of them along a wall would shove one another into it
 for good. The ground is what physics has under its next stride (`Underfoot`:

@@ -715,6 +715,14 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
             }
         }
     }
+    m_held_up.clear();
+    for (const auto& [id, w] : m_walkers) {
+        if (w.phase != Phase::walking || w.squeeze == 0 || w.striding || w.crossing || w.lost || w.follow.corner() >= w.follow.path().size()) continue;
+        const DVec3& to = w.follow.path()[w.follow.corner()];
+        const Vec3 way{static_cast<float>(to.x - w.feet.x), 0.0f, static_cast<float>(to.z - w.feet.z)};
+        const float l = length(way);
+        if (l > 1e-3f) m_held_up.push_back({w.feet, way * (1.0f / l), w.radius(), w.height * std::max(w.size, 1.0f), w.target});
+    }
     for (auto& [id, w] : m_walkers) {
         if (w.lost) continue; // (fallen out of the world: held there, see mind_fall)
         Vec3 velocity{};
@@ -1155,6 +1163,17 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
             velocity = nav::back_from_drop(w.feet, {}, w.radius(), sized(w).speed, ground, w.on_lip);
             w.on_lip = w.on_lip || length(velocity) > 0.0f; // (until it is its width from it)
         }
+        if (rests && !w.striding && !w.on_lip) {
+            const Vec3 aside = step_aside(w, simulated);
+            if (length(aside) > 0.0f) {
+                const Underfoot ground = underfoot(w);
+                bool lip = false;
+                velocity = nav::back_from_drop(w.feet, aside, w.radius(), sized(w).speed, ground, lip);
+                w.rested_at = w.feet;
+            }
+        } else if (!rests) {
+            w.aside_from.reset();
+        }
         w.velocity = velocity;
         const float speed = std::hypot(velocity.x, velocity.z);
         if (speed > 0.05f && !rests) w.yaw = std::atan2(velocity.x, velocity.z);
@@ -1163,6 +1182,39 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
         input.velocity = velocity;
         world.set_character_input(w.character, input);
     }
+}
+
+// People stood in a row a metre apart leave no gap one can walk through: held up by them, one would look for
+// its way again a few times and give up. Who stands at rest in the way of one held up steps to the side of its
+// way, and goes back when it is past. (Not for one who is to stop right there: see nav::gather_radius.)
+Vec3 WalkerState::step_aside(Walker& w, double simulated) const {
+    const float pace = w.settings.speed * w.size;
+    bool one_near = false;
+    for (const Held& h : m_held_up) {
+        const Vec3 off{static_cast<float>(w.feet.x - h.feet.x), 0.0f, static_cast<float>(w.feet.z - h.feet.z)};
+        const float room = w.radius() + h.radius;
+        const float dist = length(off);
+        if (dist > 3.0f * room || std::fabs(w.feet.y - h.feet.y) > static_cast<double>(h.height)) continue;
+        if (std::hypot(h.target.x - w.feet.x, h.target.z - w.feet.z) < 2.0 * static_cast<double>(room)) continue;
+        one_near = true;
+        const float ahead = dot(off, h.dir);
+        if (ahead < -0.5f * room || ahead > 1.5f * room) continue;
+        const Vec3 right{-h.dir.z, 0.0f, h.dir.x};
+        const float side = dot(off, right), clear = 1.15f * room;
+        if (std::fabs(side) >= clear) continue;
+        if (!w.aside_from) w.aside_from = w.feet;
+        w.back_in = 0.0;
+        return right * (side < 0.0f ? -pace : pace);
+    }
+    if (!w.aside_from || one_near) return {};
+    const Vec3 back{static_cast<float>(w.aside_from->x - w.feet.x), 0.0f, static_cast<float>(w.aside_from->z - w.feet.z)};
+    const float left = length(back);
+    w.back_in += simulated;
+    if (left < 0.05f || w.back_in > 4.0) { // (someone else stands there now)
+        w.aside_from.reset();
+        return {};
+    }
+    return back * (std::min(pace, 4.0f * left) / left);
 }
 
 WalkerState::Over* WalkerState::over(const DVec3& from, const DVec3& to, bool add) {
