@@ -1,0 +1,30 @@
+tunnel: outside {'stops': -2.57, 'mult': 1.07, 'lit': 182, 'waiting': 0}
+tunnel: arrived from the ground above 0.1 {'stops': -9.62, 'mult': 1.26, 'lit': 256, 'waiting': 2392}
+tunnel: arrived from the ground above 0.25 {'stops': -11.12, 'mult': 1.72, 'lit': 251, 'waiting': 0}
+tunnel: arrived from the ground above 0.5 {'stops': -11.23, 'mult': 2.9, 'lit': 256, 'waiting': 0}
+tunnel: arrived from the ground above 1 {'stops': -11.46, 'mult': 8.2, 'lit': 186, 'waiting': 0}
+tunnel: arrived from the ground above 2 {'stops': -11.5, 'mult': 65.61, 'lit': 112, 'waiting': 0}
+tunnel: arrived from the ground above 4 {'stops': -11.5, 'mult': 92.39, 'lit': 58, 'waiting': 0}
+tunnel: arrived from the ground above 8 {'stops': -11.5, 'mult': 92.39, 'lit': 256, 'waiting': 0}
+tunnel: arrived from the ground above 12 {'stops': -11.5, 'mult': 92.39, 'lit': 216, 'waiting': 0}
+tunnel: still, picture taken {'stops': -11.5, 'mult': 92.39, 'lit': 216, 'waiting': 0}
+tunnel: walking 17 {'stops': -11.77, 'mult': 111.38, 'lit': 256, 'waiting': 0}
+tunnel: walking 33 {'stops': -11.76, 'mult': 110.11, 'lit': 256, 'waiting': 0}
+tunnel: walking 49 {'stops': -11.53, 'mult': 94.02, 'lit': 256, 'waiting': 0}
+tunnel: walking 66 {'stops': -11.39, 'mult': 85.5, 'lit': 256, 'waiting': 0}
+tunnel: walking 82 {'stops': -11.47, 'mult': 90.07, 'lit': 256, 'waiting': 0}
+tunnel: walking 98 {'stops': -11.72, 'mult': 107.56, 'lit': 85, 'waiting': 0}
+tunnel: walking 114 {'stops': -11.81, 'mult': 114.29, 'lit': 143, 'waiting': 0}
+tunnel: walking 131 {'stops': -11.73, 'mult': 108.29, 'lit': 235, 'waiting': 0}
+tunnel: walking 147 {'stops': -11.42, 'mult': 87.36, 'lit': 228, 'waiting': 0}
+tunnel: walked {'stops': -11.5, 'mult': 92.55, 'lit': 256, 'waiting': 0}
+tunnel: stopped 0.5 {'stops': -11.5, 'mult': 91.95, 'lit': 88, 'waiting': 0}
+tunnel: stopped 1 {'stops': -11.5, 'mult': 91.95, 'lit': 55, 'waiting': 0}
+tunnel: stopped 2 {'stops': -11.5, 'mult': 91.95, 'lit': 256, 'waiting': 0}
+tunnel: stopped 4 {'stops': -11.5, 'mult': 91.95, 'lit': 128, 'waiting': 0}
+tunnel: stopped 8 {'stops': -11.5, 'mult': 91.95, 'lit': 145, 'waiting': 0}
+tunnel: no gi {'stops': -4.28, 'mult': 3.49, 'lit': 0, 'waiting': 0}
+tunnel: no reflections {'stops': -11.5, 'mult': 91.95, 'lit': 198, 'waiting': 0}
+tunnel: no air {'stops': -11.5, 'mult': 91.95, 'lit': 164, 'waiting': 0}
+tunnel: back {'stops': -11.5, 'mult': 91.95, 'lit': 256, 'waiting': 0}
+tunnel: storm {'stops': -8.89, 'mult': 12.13, 'lit': 127, 'waiting': 0}
