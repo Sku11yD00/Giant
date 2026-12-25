@@ -1217,6 +1217,20 @@ void EditorPanels::draw_status_bar() {
                     ImGui::TextDisabled("Saved");
                 }
             }
+            // A file being read in the background (MeshLibrary::load_later): which, and how far.
+            if (m_state.meshes != nullptr) {
+                if (const auto on_its_way = m_state.meshes->loading(); !on_its_way.empty()) {
+                    const auto& [path, far] = on_its_way.front();
+                    const usize slash = path.rfind('/');
+                    std::string text = "Importing " + (slash == std::string::npos ? path : path.substr(slash + 1));
+                    if (far.meshes > 0) text += ": " + std::to_string(far.meshes_made) + " of " + std::to_string(far.meshes) + " meshes";
+                    text += ", " + std::to_string(static_cast<int>(far.seconds)) + " s";
+                    if (on_its_way.size() > 1) text += " (and " + std::to_string(on_its_way.size() - 1) + " more)";
+                    ImGui::Separator();
+                    ImGui::TextUnformatted(text.c_str());
+                    item_help("Importing", "Files being read and made ready in the background. The editor can be used meanwhile.");
+                }
+            }
             const double now = ImGui::GetTime();
             if (m_frame_numbers_at < 0.0 || now - m_frame_numbers_at >= 0.5) {
                 m_frame_numbers_at = now;

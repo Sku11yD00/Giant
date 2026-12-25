@@ -1342,6 +1342,13 @@ std::vector<std::string> meshes_used(const world::Scene& scene, bool looks_and_k
     return out;
 }
 
+// A mesh on its way in the background (MeshLibrary::load_later).
+Json loading_json(const std::string& path, const MeshLibrary::Loading& l) {
+    Json out{{"path", path}, {"seconds", l.seconds}, {"meshes_made", l.meshes_made}};
+    if (l.meshes > 0) out["meshes"] = l.meshes;
+    return out;
+}
+
 // Imports each file not imported yet; returns the ones that failed (at most 100).
 Json import_meshes(EditorState& state, const std::vector<std::string>& paths) {
     Json errors = Json::array();
@@ -1617,6 +1624,11 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                   {"minimum", 0},
                   {"maximum", 1},
                   {"description", "With from_file: every piece's sway in the wind (default 0)."}}},
+                {"background",
+                 {{"type", "boolean"},
+                  {"description", "With from_file: read the file in the background while the editor goes on (a tree of "
+                                  "millions of triangles takes seconds). Until its meshes are there the answer is "
+                                  "loading: true with how far they are, and no kit is made: ask again, the same way."}}},
                 {"origin", triple(-1e8, 1e8, "With from_entities: the kit's origin in the world.")},
                 {"replace_entities",
                  {{"type", "boolean"},
@@ -1646,6 +1658,9 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
              if (args.contains("sway") && !args.contains("from_file")) {
                  return CommandResult::failure("sway goes with from_file (a piece has its own)");
              }
+             if (args.contains("background") && !args.contains("from_file")) {
+                 return CommandResult::failure("background goes with from_file");
+             }
              // A file whole: its pieces as if given, each imported now (so what is wrong with the
              // file is said here, not by a kit that draws nothing).
              if (!args.contains("from_entities") &&
@@ -1655,6 +1670,7 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
              Json file_pieces = Json::array();
              std::chrono::steady_clock::time_point file_started;
              ClusterCache::Stats file_kept;
+             float file_seconds = 0.0f; // (read in the background: what it took there)
              // A pre-cut breakable file (breakable.h): its pieces, levels and hulls as the file says.
              std::optional<std::vector<world::KitPiece>> precut;
              Json precut_problems = Json::array();
@@ -1687,9 +1703,27 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                  }
                  file_started = std::chrono::steady_clock::now();
                  file_kept = state.meshes->cluster_cache().stats();
+                 const bool background = args.value("background", false);
+                 if (background) {
+                     Json on_the_way = Json::array();
+                     std::string failed;
+                     for (const std::string& path : paths) {
+                         const MeshLibrary::Loading l = state.meshes->load_later(path, replace);
+                         if (!l.done) on_the_way.push_back(loading_json(MeshLibrary::normalize(path), l));
+                         if (l.done && l.loaded.mesh == nullptr && failed.empty()) failed = l.loaded.error;
+                     }
+                     if (failed.empty() && !on_the_way.empty()) {
+                         return CommandResult::success({{"name", name}, {"loading", true}, {"meshes", std::move(on_the_way)}});
+                     }
+                     for (const std::string& path : paths) {
+                         file_seconds = std::max(file_seconds, state.meshes->load_later(path, false).seconds);
+                         state.meshes->forget_loading(path);
+                     }
+                     if (!failed.empty()) return CommandResult::failure(failed);
+                 }
                  for (const std::string& path : paths) {
                      // (Replacing a kit reads its file again: an export made anew is what it shows.)
-                     const MeshLibrary::Loaded m = replace ? state.meshes->reload(path) : state.meshes->load(path);
+                     const MeshLibrary::Loaded m = replace && !background ? state.meshes->reload(path) : state.meshes->load(path);
                      if (m.mesh == nullptr) return CommandResult::failure(m.error);
                      const usize bar = path.find('|');
                      const bool taken = std::any_of(paths.begin(), paths.end(), [](const std::string& other) { return other.ends_with("|whole"); });
@@ -1826,7 +1860,7 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                  // How long its meshes took, and how many big ones were made now (kept on disk for
                  // the next time) or read back from an earlier time.
                  const ClusterCache::Stats now = state.meshes->cluster_cache().stats();
-                 result["import_seconds"] = std::chrono::duration<double>(std::chrono::steady_clock::now() - file_started).count();
+                 result["import_seconds"] = static_cast<double>(file_seconds) + std::chrono::duration<double>(std::chrono::steady_clock::now() - file_started).count();
                  result["big_meshes_built"] = now.built - file_kept.built;
                  result["big_meshes_read"] = now.read - file_kept.read;
              }
@@ -2590,7 +2624,11 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
               {"required", {"path"}},
               {"properties",
                {{"path", {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_mesh_path_bytes}}},
-                {"reload", {{"type", "boolean"}}}}}},
+                {"reload", {{"type", "boolean"}}},
+                {"background",
+                 {{"type", "boolean"},
+                  {"description", "Read it in the background while the editor goes on: the answer is loading: true with "
+                                  "how far it is until it is there. Ask again, the same way."}}}}}},
          false,
          [&state](const Json& args, CommandContext&) {
              if (state.meshes == nullptr) {
@@ -2607,6 +2645,20 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                      return CommandResult::success({{"path", MeshLibrary::normalize(path)}, {"animation_file", true},
                                                     {"characters", characters}});
                  }
+             }
+             if (args.value("background", false)) {
+                 if (state.play != nullptr && state.play->playing()) {
+                     return CommandResult::failure("playing: a file is imported in the background while editing (play off first)");
+                 }
+                 const MeshLibrary::Loading l = state.meshes->load_later(path, args.value("reload", false));
+                 if (!l.done) {
+                     Json far = loading_json(MeshLibrary::normalize(path), l);
+                     far["loading"] = true;
+                     return CommandResult::success(std::move(far));
+                 }
+                 state.meshes->forget_loading(path);
+                 if (l.loaded.mesh == nullptr) return CommandResult::failure(l.loaded.error);
+                 return CommandResult::success(mesh_json(*l.loaded.mesh));
              }
              const MeshLibrary::Loaded m = args.value("reload", false) ? state.meshes->reload(path)
                                                                         : state.meshes->load(path);
@@ -2627,7 +2679,11 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                      if (m->path.find(MeshLibrary::k_chop_marker) == std::string::npos) list.push_back(mesh_json(*m));
                  }
              }
-             return CommandResult::success({{"meshes", std::move(list)}});
+             Json on_the_way = Json::array();
+             if (state.meshes != nullptr) {
+                 for (const auto& [path, l] : state.meshes->loading()) on_the_way.push_back(loading_json(path, l));
+             }
+             return CommandResult::success({{"meshes", std::move(list)}, {"loading", std::move(on_the_way)}});
          }});
 
     add(registry,
