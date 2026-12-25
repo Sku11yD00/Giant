@@ -1260,7 +1260,7 @@ GIANT_TEST("voxel scene: the renderer draws the voxel view in one pass") {
         device->end_frame();
     }
     const RenderStats s = renderer->last_stats();
-    GIANT_CHECK(s.voxel_bricks > 0 && s.voxel_pending == 0 && s.voxel_capacity == rd.voxel_bricks);
+    GIANT_CHECK(s.voxel_bricks > 0 && s.voxel_pending == 0 && s.voxel_capacity == voxel_bricks_for(device->adapter().dedicated_video_memory));
     GIANT_CHECK(s.draws == 2); // the raster pass, then the voxel view in place of shading
     GIANT_CHECK(s.post_draws == 0);
     // Off, the voxel world stays as it was.

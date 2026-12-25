@@ -67,7 +67,7 @@ Json item_schema() {
               {"metallic", number(0, 1, "Default 0.")},
               {"emissive", triple(0, 1000, "Default none.")},
               {"surface",
-               {{"enum", {"standard", "flesh", "wood", "glass", "dirt", "foliage", "brick", "concrete", "metal"}},
+               {{"enum", {"standard", "flesh", "wood", "glass", "dirt", "foliage", "brick", "concrete", "metal", "stone", "plaster", "drywall"}},
                 {"description", "What bullets meet (set_entity's surface). Default standard; trees are wood."}}},
               {"sway", number(0, 4, "How it bends in the wind (set_entity's sway): 1 a tree, 2 to 3 grass. "
                                     "Default 0.")},

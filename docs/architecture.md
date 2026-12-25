@@ -1034,6 +1034,20 @@ an offline cooker can use it without a device.
   holding tiles are drawn again, a few a frame, for readings to come).
   Fog's lamp glow and hair are not clipped (fog takes the lamp's nearest
   point on the ray, hair its middle).
+  Lamps without a tile are measured too (`LocalShadows::measure`): a
+  lamp casting no shadows (the editor gives it its id as a room id,
+  `LocalLight::room_id`, so its light keeps to its room; unshadowed
+  within) and a casting one with none to be had (past the 128, no room).
+  After the plan, those binned whose box is unknown, or grown by changes
+  (only the faces that see them), have those faces drawn on small tiles
+  of their own past the shadow tiles (24 a frame, whole lamps, nearest
+  first; 1.5 MiB more atlas; a lamp casting none from 30 cm out, its
+  own shade left out), measured and read as the rest, and shade
+  nothing. A lamp is not measured again before its reading is due (8
+  plans), and one that moved meanwhile waits twice as long each time (to
+  256: a swinging lantern's box never fits). The tower's dark room beside
+  lit ones: lamps without shadows lit it as much as ten times its own
+  floor at night (0.0077 against 0.0009, the eye held).
   A lit box is hidden texel by texel (the tower's PC run: the boxes were
   known, 100 to 140 binned by them, yet 0 to 4 hidden; a room's box over
   the ceiling is nearer than the ceiling's far end, so one nearest point
@@ -1141,7 +1155,7 @@ an offline cooker can use it without a device.
   picking the faces that see it).
   In the voxel world (lights part L4, `src/voxel_lamps.h`): each voxel
   has a lamp word beside its light word (a second buffer the size of the
-  light pool, 128 MiB by default, made with it). When a
+  light pool, 128 MiB for 32768 bricks, made with it). When a
   brick is lit (`voxel_light.slang`), the CPU lists the lamps whose sphere
   touches it (a 32 m grid; at most 8, the brightest there first; a brick
   of 2 m voxels or more with more lamps takes those in each eighth of it
@@ -1573,11 +1587,19 @@ cell's work, not the world's:
   Each frame's own passes over the instances go by cell too: the
   renderer keeps a look at each cell by its place in the frame
   (`Renderer::CellLook`: the box about its instances' spheres and about
-  their places, its meshes with their bounds and its materials, four of
-  each at most, and which have no mesh), made again only when the cell's
-  version or size changes or one of its meshes is made again with other
-  bounds. A cell whose look cannot be used (more than four meshes or
-  materials: never; a mesh not ready: until the mesh table changes) is
+  their places, its meshes with their bounds and its materials, 64 of
+  each at most, which material each instance has, and which have no
+  mesh), made again only when the cell's version or size changes or one
+  of its meshes is made again with other bounds. (At most four of each
+  until a block of towers, a dozen materials a cell, had its 300,000
+  pieces read one by one every frame.) A cell changed only in part, by
+  `CellRange::prev_version` (a ground tile made finer or coarser as the
+  camera moves, a piece that moves), has its look made new from what
+  changed alone (`Renderer::renew_look`, `RenderStats::cells_renewed`),
+  while each stays of the kind it was and within the box of the cell's
+  places; else the whole cell is looked over. A cell with glass in it
+  past or across the far field's distance goes one by one. A cell whose
+  look cannot be used (more than 64 meshes or materials: never; a mesh not ready: until the mesh table changes) is
   remembered as such and looked at one by one, not looked at again each
   frame. A cell wholly within the far field's
   distance whose meshes are all ready and none skinned is drawn whole,
@@ -4208,9 +4230,68 @@ kit change) mends it too, while a colour change keeps the break.
 
 Known limits: `impact` walks every entity (fine for a town; a cell index
 later); loose pieces stay in their kit's render cell however far they roll;
-mesh and decal pieces never come loose (only cubes, spheres and planes
-collide, and no sphere flattened under a centimetre); the part index assumes every piece built a shape; damage is not
-saved (N4 part 8); pieces break whole, never into smaller bits.
+decal pieces never come loose, nor a mesh piece without a hull (only
+cubes, spheres, planes and hulls collide, and no sphere flattened under a
+centimetre); the part index assumes every piece built a shape; damage is not
+saved (N4 part 8); a hand-made kit's pieces break whole (a pre-cut file's
+come apart by level, below).
+
+### Pre-cut breakable files (destruction PR 1)
+
+A glTF file cut in Blender as `docs/breakable-files.md` says (a root empty
+with the extra `giant_breakable`, an optional `<name>_whole`, pieces named
+`L1_` to `L4_` nested by parenting, optional `<piece>_col` convex children,
+and the extras `giant_material`, `giant_strength`, `giant_support`,
+`giant_anchor`) is read by `geometry::read_breakable_gltf`
+(`giant/geometry/breakable.h`): each piece's transform relative to the root,
+its level, its parent, its material (its own, else inherited), and a hull
+of at most 64 points (`hull_points`: the `_col` child's points if it has
+one, else its mesh's; farthest points along spread directions (passes of 64 to 512) when
+there are more). What is wrong with an object (no level in its name, a
+level that does not follow its parent's, under 5 cm, over 2000 triangles,
+over 64 children, a material no one knows, a duplicate name) is a problem
+listed per object; the piece is kept where it can be. A file without the
+root extra is an ordinary mesh file.
+
+`create_kit` with `from_file` naming such a file makes a breakable kit of
+its pieces: each a mesh piece "file|object" (the mesh library imports one
+node of a file, `geometry::import_gltf_node`, drawn in its own frame), with
+the new `KitPiece` fields `parent`, `level`, `whole`, `hull`,
+`strength`, `support` and `anchor` (saved in the scene), each with its
+file's look, and what it is made of in its material's `surface` (the file's
+`giant_material`; `stone`, `plaster` and `drywall` were added to the
+surfaces for it). Its result counts the pieces by level
+and lists the problems.
+
+In `ScenePhysics` only first-level pieces (no parent, not the whole) stand:
+a mesh piece by its hull as a `ConvexShape`. The whole is never solid; it
+is drawn while the placement stands and the first-level pieces only once it
+breaks (`world::piece_drawn`). A piece with children that comes loose is
+*split*: its children come loose in its place with its push, each its own
+body of its hull, weighing its bounds' volume times half (a Voronoi cell's
+share) times its surface's density (`surface_density`); the split piece is a `PiecePose` with
+`split` set, drawn no more. A piece's own `strength` wins over its kit's,
+for contacts, shots and blows; an `anchor` piece stands as if on the ground
+(a sign hung off a wall). `support` is read and kept for the stress solver
+(destruction PR 3).
+
+A blow splits one level: a child with children of its own comes loose
+whole, as a body of its hull. A hull's shape is costly to make (64 of them
+took 14 ms on the main thread), so each breakable kit's loose hull shapes
+are made ahead on the physics builder thread when it is first placed at a
+size (`hull_shapes`, at most 8 sizes a kit, as `whole`), each shrunk about
+its own middle; a piece that comes loose before they are ready is made
+then. Bounds of a hull are its own points' reach each way, however far the
+piece's origin is from them (Blender leaves pieces split off one object
+with that object's origin).
+
+The mesh library reads a pre-cut file's pieces at once
+(`MeshLibrary::read_file_objects`, `geometry::import_gltf_nodes`): at
+`create_kit`, and when a scene's kit asks for the first of them, rather than
+reading and parsing the file once a piece.
+
+Known limits: a loose piece does not break again when it lands
+(destruction PR 4); its weight is from its bounds, not its hull's volume.
 
 ### Falling trees (N4 part 5)
 
@@ -5781,7 +5862,7 @@ cells that grow with her limbs) hold more fine bricks than their share of
 the budget lights, so near her the shade past 4 radii, the bounce off her
 and the ground her shadow darkens follow at the round's pace (a full pool
 of 32,768 bricks at 256 a frame: two to three seconds at 60 frames a
-second) while the coarse bricks a far view shades with (from 32 to 64 of
+second; twice that with the 65,536 a 20 GiB card gets) while the coarse bricks a far view shades with (from 32 to 64 of
 her limb's radii off) are lit again ahead of it, 16 a frame of the
 default budget. A character
 changing scale grows nothing again: the hair is resized as it hangs.
@@ -13297,7 +13378,10 @@ Done in N2 part 2:
   triangles' summed (a canopy's shortened, not bent out per triangle).
   Until a brick is rebuilt the old one stays; a slab that just came into
   view reads "unbuilt" and the next coarser level stands in. Bricks live in
-  a fixed GPU pool (`RendererDesc::voxel_bricks`, 32768 = 68 MiB) with one
+  a fixed GPU pool (`RendererDesc::voxel_bricks`; 0, the default, by the
+  GPU's memory, `voxel_bricks_for`: 32768 = 68 MiB under 10 GiB, 49152
+  under 20 GiB, 65536 from there: inside a block of nine 40-storey towers
+  full of rooms about 48,000 are wanted round the camera) with one
   u32 slot table per level (only the changed range is copied, with no CPU
   wait); bricks that do not fit wait for room (`missing`). `probe_voxels`
   reads a CPU copy of the occupancy. The gate scene (town and 10,000
@@ -13764,14 +13848,14 @@ the view, so every mesh casts at the detail its shadow texels need.
 
 Light bouncing off the scene, and the sky's light shut out by it, from the
 lit voxel world (N2 part 5; `src/voxel_light.h`, `shaders/voxel_light.slang`,
-`shaders/voxel_gi.slang`). No ray tracing hardware, no noise to denoise and
-nothing carried over from earlier frames, so the image is as sharp moving
-as standing still.
+`shaders/voxel_gi.slang`). No ray tracing hardware, no noise on the screen and no
+history of the picture (what is averaged and what builds up is in the
+voxels, in the world), so the image is as sharp moving as standing still.
 
 - Every filled voxel has a light word in the light pool, a buffer beside
   the brick pool in the same pool indices (two u32 slots per voxel, 4 KiB a
-  brick, 128 MiB for the default 32768 bricks, made on the first frame with
-  GI; the second slot only a thin voxel's, its back face's light): the
+  brick, 128 MiB for 32768 bricks and twice that for 65536, made on the first
+  frame with GI; the second slot only a thin voxel's, its back face's light): the
   bounce and sky light reaching it (RGB, 9-bit mantissas over a
   shared exponent, `voxel::pack_light`) and a bit for whether the sun
   reaches it. A word of 0 means "not lit yet".
@@ -13798,12 +13882,31 @@ as standing still.
   much there (7.9 ms against about 1.9 on an RTX 5090); the cap holds the
   pass on a mainstream card, and light follows the sun and changes more
   slowly there instead. `last_frame.gi` has `allowed`, `ms_per_brick` and `fixed_ms`. For each filled voxel: a march through the voxel world towards
-  the sun (from its own level up) sets the sun bit, and six cones over the
-  hemisphere around its normal (one straight out, five at 60 degrees,
-  cosine weighted, 30 degree half angle) gather the light. A cone steps
+  the sun (from its own level up) sets the sun bit, and five cones (half angle's tan 0.3) over the
+  hemisphere around its normal (a sunflower's spiral, each for the same
+  share of the light by its cosine) gather the light. Each voxel's set is
+  turned about its normal and drawn in or out by a hash of its place, and
+  each face's gather is then averaged with those round it on the same
+  surface, two voxels each way (`surface_average`; the brick's own of this
+  round, the next bricks' of the last; one with something standing on it,
+  the floor under a wall, is left out and takes its neighbours' instead,
+  the darker more): together they see as with many
+  more cones, for the price of five and a few loads. (With one set for
+  all, a room's window was hit by a cone from here and missed from there,
+  and its walls were lit in blocks.) A cone steps
   out through the clipmap, sampling the level whose voxels are about half
-  its width (the coarser levels serve as its wider samples), each filled
-  voxel taking 85% of what is left (times its weight in the sample). A sample on the lit voxel's own level
+  its width, or up to 2 m finer (never under a quarter: at the 2 m level a
+  whole room is solid, and light from its window or a hole in its wall did
+  not cross it), by no more than a voxel beside anything (a longer step
+  half missed a wall a voxel thick) and one and a half through empty air on a coarser level than the voxel's own (at two, walls between two samples let the sky into shut rooms). What is met
+  stops the cone by an optical depth a voxel, `k_depth_across` head on and
+  `k_depth_along` for a surface the cone runs beside (which else stopped it
+  sample after sample: the foot of every shaded wall was about 0.6 as light
+  as it should be), and no sample takes the cone past the part of it that is
+  filled plus how far what it meets faces it (`most_stopped`: the street
+  under a cone that climbs slowly takes its share once, not again at every
+  step; adding them up shut out most of the low sky). A cone 95% stopped ends and sees no sky (the few
+  hundredths left lit shut rooms). A sample on the lit voxel's own level
   is the voxel it falls in (its neighbours' samples sit in the grid as its
   own do, a voxel over); on a coarser level it is the 2 x 2 x 2 voxels
   around the point, weighted by distance (`voxels_around`; the nearest
@@ -13815,7 +13918,8 @@ as standing still.
   cone leaves (centre less than half a voxel above its plane, taken a
   voxel above the lit voxel's centre: a surface on a voxel boundary fills
   a voxel on each side) are left out, as coarse voxels are fuller than what they hold (the sun march
-  leaves them out the same way). What a voxel sends back is lit as
+  leaves them out the same way), but not one that faces the cone
+  (`own_surface`): that is a wall across from it, never its own. What a voxel sends back is lit as
   shading lights a Lambert surface: its colour times the sun over pi
   (when its bit says the sun reaches it) plus its own light word, so
   light bounces once more each time a brick is lit again. A solid voxel's
@@ -13872,8 +13976,15 @@ as standing still.
   level that holds the point, the 2 x 2 x 2 voxels around it (at the
   point itself, so a surface on a voxel boundary gets the same weight
   whichever way it faces), weighted by distance and by how far each faces
-  the same way as the surface (a wall's other side, the floor under it, do
-  not count). Where none there is lit, the next levels up; over the last
+  the same way as the surface (a wall's other side and the
+  floor under it do not count; nor, on a solid surface, a voxel turned past
+  18 degrees with a filled one before it: where a wall meets a roof the
+  voxels face between the two and see what is behind the other). Where
+  those are not enough, a solid surface takes the same surface's voxels up
+  to two away on each blend's first level, none with something standing
+  between (`bounce_along`: a wall just under its
+  ceiling; the coarser levels there hold the outside too, and drew a bright
+  line along a room's edges), then the next levels up; over the last
   brick before a window's edge it blends with the next level up, so the
   windows moving show no seams. The light replaces the flat sky and ground
   colours for diffuse, and dims the sky in reflections as much as the sky

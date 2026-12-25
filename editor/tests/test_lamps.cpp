@@ -286,6 +286,16 @@ GIANT_TEST("lamps: shadows on give each lamp its own id, the same frame to frame
         if (l.shadow_id != 0 && near(l.position, {-2.0, 2.0, 0.0})) GIANT_CHECK(std::fabs(l.shadow_near - 0.4f) < 1e-6f);
     }
     GIANT_CHECK(ids.size() == 3);
+    // The one without shadows keeps to its room (a room id, as unique), measured for it alone.
+    u32 rooms = 0;
+    for (const render::LocalLight& l : f.frame.lights) {
+        if (l.room_id == 0) continue;
+        ++rooms;
+        GIANT_CHECK(l.shadow_id == 0 && (l.room_id & 0x80000000u) == 0);
+        GIANT_CHECK(std::find(ids.begin(), ids.end(), l.room_id) == ids.end());
+    }
+    GIANT_CHECK(rooms == 1);
+    GIANT_CHECK(st.lamp_faces_measured == 6);
     std::sort(ids.begin(), ids.end());
     GIANT_CHECK(std::unique(ids.begin(), ids.end()) == ids.end());
     // Moved: the same ids, drawn again; a frame later nothing to draw.

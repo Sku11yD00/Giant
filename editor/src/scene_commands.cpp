@@ -11,9 +11,11 @@
 #include "game_saves.h"
 #include "world_streaming.h"
 
+#include "giant/geometry/breakable.h"
 #include "giant/core/assert.h"
 #include "giant/core/text.h"
 
+#include <array>
 #include <algorithm>
 #include <chrono>
 #include <memory>
@@ -560,7 +562,7 @@ Json entity_properties() {
         {"metallic", number(0, 1, "0 for non-metals, 1 for metals. Default 0.")},
         {"emissive", triple(0, 1000, "Linear RGB light it gives off. Default none.")},
         {"surface",
-         {{"enum", {"standard", "flesh", "wood", "glass", "dirt", "foliage", "brick", "concrete", "metal"}},
+         {{"enum", {"standard", "flesh", "wood", "glass", "dirt", "foliage", "brick", "concrete", "metal", "stone", "plaster", "drywall"}},
           {"description", "What bullets meet (how far they go through, whether they glance off: "
                           "get_ballistics); not drawn. Default standard, a middling solid. A kit's pieces "
                           "keep the surfaces of the entities it was made from."}}},
@@ -1120,7 +1122,8 @@ Json render_settings_json(const EditorState& state) {
               {"lights_merged", s.lights_merged}, {"lights_hidden", s.lights_hidden},
               {"lamp_boxes",
                {{"binned", s.lights_boxed}, {"hidden", s.lights_box_hidden}, {"untried", s.lights_box_untried}, {"known", s.lamp_boxes_known},
-                {"faces_read", s.lamp_faces_read}, {"refused", s.lamp_readings_refused}, {"forgets", s.lamp_box_forgets}}},
+                {"faces_read", s.lamp_faces_read}, {"refused", s.lamp_readings_refused}, {"forgets", s.lamp_box_forgets},
+                {"measured", s.lamp_faces_measured}}},
               {"planar_reflection", s.planar_reflection},
               {"planar_reflector", s.planar_reflector},
               {"planar_water", s.planar_water},
@@ -1138,7 +1141,8 @@ Json render_settings_json(const EditorState& state) {
                 {"no_room", s.local_shadow_no_room}}},
               {"cells",
                {{"count", s.cells}, {"changed", s.cells_changed}, {"whole", s.cells_whole}, {"past", s.cells_past},
-                {"held", s.cells_held}, {"split", s.cells_split}, {"looked", s.cells_looked}}},
+                {"held", s.cells_held}, {"split", s.cells_split}, {"looked", s.cells_looked},
+                {"renewed", s.cells_renewed}}},
               {"streaming",
                {{"pool_bytes", s.pool_bytes}, {"pool_used_bytes", s.pool_used_bytes},
                 {"resident_groups", s.resident_groups}, {"total_groups", s.total_groups},
@@ -1388,6 +1392,67 @@ Json far_ground_json(const FarGround& far) {
 std::filesystem::path utf8_path(const std::string& path) { return path_from_utf8(path); }
 
 
+// A pre-cut breakable file's pieces as a kit's (each mesh "file|object" imported now, so what is
+// wrong is said here); none with why. Problems (pieces left out or off) go into `problems`.
+std::optional<std::vector<world::KitPiece>> breakable_pieces(const std::string& file, MeshLibrary& meshes, bool reload,
+                                                             Json& problems, std::string& why) {
+    const geometry::BreakableFile read = geometry::read_breakable_gltf(utf8_path(file));
+    if (!read.ok()) {
+        why = read.error;
+        return std::nullopt;
+    }
+    for (const std::string& p : read.problems) problems.push_back(p);
+    if (read.pieces.size() > world::k_max_kit_pieces) {
+        why = std::to_string(read.pieces.size()) + " pieces, more than a kit's " + std::to_string(world::k_max_kit_pieces);
+        return std::nullopt;
+    }
+    std::vector<world::KitPiece> out;
+    out.reserve(read.pieces.size());
+    // (Every piece's mesh read from the file at once: 2000 pieces would be 2000 reads of it.)
+    std::vector<std::string> names;
+    names.reserve(read.pieces.size());
+    for (const geometry::BreakablePiece& b : read.pieces) names.push_back(b.name);
+    meshes.read_file_objects(file, names, reload);
+    struct Forget {
+        MeshLibrary& meshes;
+        ~Forget() { meshes.forget_read(); }
+    } forget{meshes};
+    for (const geometry::BreakablePiece& b : read.pieces) {
+        world::KitPiece p;
+        // (Cut whole characters only: a cut through one is no UTF-8, which a scene cannot save.)
+        usize keep = std::min(b.name.size(), world::k_max_name_bytes);
+        while (keep > 0 && keep < b.name.size() && (static_cast<unsigned char>(b.name[keep]) & 0xC0) == 0x80) --keep;
+        p.name = b.name.substr(0, keep);
+        p.shape = world::Shape::mesh;
+        p.mesh = file + "|" + b.name;
+        if (p.mesh.size() > world::k_max_mesh_path_bytes) {
+            why = b.name + ": the file's path and the object's name together are too long";
+            return std::nullopt;
+        }
+        p.transform.position = {b.position.x, b.position.y, b.position.z};
+        p.transform.rotation = b.rotation;
+        p.transform.scale = b.scale;
+        p.parent = b.parent == geometry::k_breakable_no_parent ? world::k_no_parent : b.parent;
+        p.level = b.level;
+        p.whole = b.whole;
+        if (!b.whole && b.hull.size() >= 4) p.hull = b.hull;
+        p.strength = b.strength;
+        p.support = b.support;
+        p.anchor = b.anchor;
+        const MeshLibrary::Loaded m = reload ? meshes.reload(p.mesh) : meshes.load(p.mesh);
+        if (m.mesh == nullptr) {
+            why = m.error;
+            return std::nullopt;
+        }
+        // Its file's look, and what it is made of as the file says (else as its look says: kept).
+        take_file_look(*m.mesh, p.material, Json::object());
+        if (const auto s = world::surface_from_string(b.material)) p.material.surface = *s;
+        if (!b.whole && p.hull.empty()) problems.push_back(b.name + ": too few points for a collision hull (it will not be solid)");
+        out.push_back(std::move(p));
+    }
+    return out;
+}
+
 world::KitPiece piece_from(const Entity& e) {
     world::KitPiece p;
     p.name = e.name;
@@ -1543,7 +1608,10 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                   {"maxLength", world::k_max_mesh_path_bytes},
                   {"description", "A mesh file to make the kit of, whole: a plant's .assembly file (as the Unreal "
                                   "export writes) gives a piece for each material its parts name, bark and leaves "
-                                  "each with its file's look; any other mesh file one piece. Imports them."}}},
+                                  "each with its file's look; a pre-cut breakable glTF (docs/breakable-files.md: a root "
+                                  "with giant_breakable, L1_ to L4_ pieces nested by parenting) a breakable kit of its "
+                                  "pieces and levels, the result counting `levels` and listing `problems`; any other "
+                                  "mesh file one piece. Imports them."}}},
                 {"sway",
                  {{"type", "number"},
                   {"minimum", 0},
@@ -1587,7 +1655,22 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
              Json file_pieces = Json::array();
              std::chrono::steady_clock::time_point file_started;
              ClusterCache::Stats file_kept;
-             if (args.contains("from_file")) {
+             // A pre-cut breakable file (breakable.h): its pieces, levels and hulls as the file says.
+             std::optional<std::vector<world::KitPiece>> precut;
+             Json precut_problems = Json::array();
+             if (args.contains("from_file") && state.meshes != nullptr &&
+                 geometry::is_breakable_gltf(utf8_path(MeshLibrary::normalize(args["from_file"].get<std::string>())))) {
+                 if (state.play != nullptr && state.play->playing()) {
+                     return CommandResult::failure("playing: a file is imported while editing (play off first)");
+                 }
+                 const std::string file = MeshLibrary::normalize(args["from_file"].get<std::string>());
+                 std::string why;
+                 precut = breakable_pieces(file, *state.meshes, replace, precut_problems, why);
+                 if (!precut) return CommandResult::failure(file + ": " + why);
+                 file_started = std::chrono::steady_clock::now();
+                 file_kept = state.meshes->cluster_cache().stats();
+             }
+             if (args.contains("from_file") && !precut) {
                  // (Its meshes are imported on this thread, a far crown a second or more each.)
                  if (state.play != nullptr && state.play->playing()) {
                      return CommandResult::failure("playing: a file is imported while editing (play off first)");
@@ -1616,7 +1699,7 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                      file_pieces.push_back(std::move(made));
                  }
              }
-             const bool given = args.contains("pieces") || args.contains("from_file");
+             const bool given = args.contains("pieces") || (args.contains("from_file") && !precut);
              const Json& pieces_given = args.contains("pieces") ? args["pieces"] : file_pieces;
              world::Kit kit;
              kit.name = name;
@@ -1625,11 +1708,17 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                  kit.breakable = existing->breakable;
                  kit.strength = existing->strength;
              }
+             if (precut) kit.breakable = true; // (a pre-cut file is made to break; breakable: false says otherwise)
              kit.breakable = args.value("breakable", kit.breakable);
              kit.strength = args.value("strength", kit.strength);
              std::vector<EntityId> sources;
              DVec3 origin{};
-             if (given) {
+             if (precut) {
+                 kit.pieces = std::move(*precut);
+                 if (args.contains("sway")) {
+                     for (world::KitPiece& p : kit.pieces) p.material.sway = args["sway"].get<float>();
+                 }
+             } else if (given) {
                  usize index = 0;
                  for (const Json& item : pieces_given) {
                      Entity e;
@@ -1724,6 +1813,16 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
              if (placed->id != 0) result["placed"] = placed->id;
              if (args.contains("from_file")) {
                  result["made_of"] = file_pieces;
+                 if (kit.pieces.size() > 0 && file_pieces.empty()) {
+                     // (A pre-cut file: its pieces by level, and what was left out or is off.)
+                     std::array<u32, world::k_max_piece_level + 1> levels{};
+                     for (const world::KitPiece& p : kit.pieces) {
+                         if (!p.whole) ++levels[std::min(p.level, world::k_max_piece_level)];
+                     }
+                     result["levels"] = Json::array({levels[1], levels[2], levels[3], levels[4]});
+                     result["whole"] = world::has_whole(kit);
+                     result["problems"] = precut_problems;
+                 }
                  // How long its meshes took, and how many big ones were made now (kept on disk for
                  // the next time) or read back from an earlier time.
                  const ClusterCache::Stats now = state.meshes->cluster_cache().stats();
@@ -2903,7 +3002,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"exposure_speed_down", number(0, 100, "Stops a second darkening. Default 1.5.")},
                 {"bloom", {{"type", "boolean"}}},
                 {"bloom_strength", number(0, 1, "Share of each pixel's light spread round. Default 0.04.")},
-                {"grime", {{"type", "boolean"}, {"description", "Copies of one material differ in brightness as their materials' grime asks. Default true; false to compare or measure."}}},
+                {"grime", {{"type", "boolean"}, {"description", "Materials' grime (copies' brightness, blotches) as each asks. Default true; false to compare or measure."}}},
                 {"night_vision", number(0, 1, "How much light too dim for colour (moon, stars) goes a cool grey, as eyes see in the dark. Default 1; 0 off.")},
                 {"tone_mapper", {{"enum", std::vector<std::string>(std::begin(render::k_tone_mapper_names),
                                                                   std::end(render::k_tone_mapper_names))}}},

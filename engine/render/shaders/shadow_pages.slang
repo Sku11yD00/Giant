@@ -1107,9 +1107,9 @@ float sun_visibility(Shadows s, float3 world, float3 n, float3 l, float pixel_si
 // past it), its depth taken at the point itself, and the sideways part of
 // that push put back (on a slant the push moves the lookup to where the
 // nearer surface is further along: without it, slanted thin skin would
-// read as no thickness at all). -2: the page is not drawn; -1: not known
-// (nothing held, or what is held lies well beyond the point: lit straight
-// on).
+// read as no thickness at all). Taps that hold nothing, or what lies well
+// beyond the point, are left out of the four. -2: the page is not drawn;
+// -1: not known (all four left out: lit straight on).
 float sun_thickness_on(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer table, ByteAddressBuffer atlas,
                        uint index, float3 x, float3 y, float3 z, float depth_offset, float3 world, float3 n) {
     const ShadowLevel lv = load_shadow_level(levels, s.levels_offset, index);
@@ -1129,10 +1129,11 @@ float sun_thickness_on(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer ta
     // (At most two pushes: near a thin part's rim a bigger one would take
     // a surface well behind the point for the part's own.)
     const float slant = min(push * (1.0 - c * c) / max(c, 0.2), 2.0 * push);
-    float through[4];
-    bool known = true;
+    float sum = 0.0;
+    float weight = 0.0;
     [unroll] for (uint k = 0; k < 4; ++k) {
-        const int2 texel = base + int2(k & 1u, k >> 1u);
+        const int2 d = int2(k & 1u, k >> 1u);
+        const int2 texel = base + d;
         const uint entry = table.Load(level_at + shadow_slot(lv, texel) * 4);
         if (entry == k_shadow_no_page || (entry & k_shadow_drawn_bit) == 0u) {
             return -2.0;
@@ -1140,15 +1141,19 @@ float sun_thickness_on(Shadows s, ByteAddressBuffer levels, ByteAddressBuffer ta
         const uint2 local = uint2(texel) % k_shadow_texels;
         const uint at = (entry & 0xFFFFu) * (k_shadow_texels * k_shadow_texels) + local.y * k_shadow_texels + local.x;
         const float stored = asfloat(atlas.Load(at * 4));
-        // Nothing held (0): nothing in the way, not even the surface.
+        // Nothing held (0): nothing in the way, not even the surface. Such
+        // a tap (past the edge of what stands in front) is left out and the
+        // others weighed up, as light_thickness does: one of four made a
+        // thin part's pixel "not known" along every edge the page's texels
+        // drew.
         const float raw = (stored - depth) / s.depth_scale + slant;
-        known = known && stored > 0.0 && raw >= -2.0 * lv.texel_size;
-        through[k] = max(raw, 0.0);
+        const float wk = (d.x != 0 ? f.x : 1.0 - f.x) * (d.y != 0 ? f.y : 1.0 - f.y);
+        if (stored > 0.0 && raw >= -2.0 * lv.texel_size) {
+            sum += max(raw, 0.0) * wk;
+            weight += wk;
+        }
     }
-    if (!known) {
-        return -1.0;
-    }
-    return lerp(lerp(through[0], through[1], f.x), lerp(through[2], through[3], f.x), f.y);
+    return weight > 1e-3 ? sum / weight : -1.0;
 }
 
 // How far the sun's light goes through whatever is between the sun and a

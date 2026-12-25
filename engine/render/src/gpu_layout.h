@@ -76,7 +76,7 @@ struct Instance {
     float model[12]; // rows of the 3x4 model matrix, translation from the cell anchor
     u32 mesh;
     u32 material; // into the frame's material table (checked on the CPU; k_material_index_mask), its copy tone
-                  // over it (k_copy_tone_shift), then k_always_mesh_bit and k_laid_bit
+                  // over it (k_copy_tone_shift), then the two k_blotches_*_bit, k_laid_bit and k_always_mesh_bit
     float max_scale;
     u32 anchor; // byte offset in the same buffer of the anchor's camera-relative xyz
 };
@@ -84,11 +84,14 @@ static_assert(sizeof(Instance) == 64);
 // In Instance::material: render::Instance::always_mesh.
 inline constexpr u32 k_always_mesh_bit = 0x8000'0000u;
 inline constexpr u32 k_laid_bit = 0x4000'0000u; // Instance::material: Instance::laid
-// Instance::material: the material's index is its low 20 bits; over them, 10 bits of the copy's tone
-// (render::Instance::seed hashed, 0 to k_copy_tones - 1: Material::copy_tone), then the two flags.
+inline constexpr u32 k_blotches_own_bit = 0x2000'0000u;  // Instance::material: render::Blotches::own
+inline constexpr u32 k_blotches_none_bit = 0x1000'0000u; // and Blotches::none
+// Instance::material: the material's index is its low 20 bits; over them, 8 bits of the copy's tone
+// (render::Instance::seed hashed, 0 to k_copy_tones - 1: Material::copy_tone), then the four flags.
 inline constexpr u32 k_material_index_mask = 0x000F'FFFFu;
 inline constexpr u32 k_copy_tone_shift = 20;
-inline constexpr u32 k_copy_tones = 1024;
+inline constexpr u32 k_copy_tones = 256;
+static_assert(((k_copy_tones - 1u) << k_copy_tone_shift) < k_blotches_none_bit && (k_material_index_mask >> k_copy_tone_shift) == 0u);
 
 struct Material {
     float base_roughness[4];
@@ -155,11 +158,16 @@ struct TerrainLayer {
 static_assert(sizeof(TerrainLayer) == 144);
 
 // A material's grime (ResolveExtras::grime), one per material, the default last: what is laid
-// over its colour where it is drawn (render::Material's copy_tone; the rest room for more).
+// over its colour where it is drawn (render::Material's copy_tone and grime_noise).
 struct MaterialGrime {
     float copy_tone; // 0 to 1
-    float pad[3];
+    float noise;     // 0 to 1
+    // The blotches' cells a metre (1 / grime_noise_size, rounded so a whole number of cells spans
+    // k_grime_wrap metres: the world's wrapped place, ResolveExtras::grime_place, shows no seam).
+    float noise_frequency;
+    u32 noise_period; // cells across k_grime_wrap (the larger layer's; the finer one has twice)
 };
+inline constexpr double k_grime_wrap = 4096.0; // metres: ResolveExtras::grime_place wraps at it
 static_assert(sizeof(MaterialGrime) == 16);
 
 // A material's wind (FrameConstants::wind_table), one per material.
@@ -796,8 +804,12 @@ struct ResolveExtras {
     u32 grime_offset;
     u32 grime_count;
     u32 grime_on;
+    // The camera's place wrapped at k_grime_wrap metres (each axis 0 to k_grime_wrap): grime's
+    // blotches laid in the world (camera-relative + this) stay put as the camera moves.
+    float grime_place[3];
+    float grime_pad;
 };
-static_assert(sizeof(ResolveExtras) == 616);
+static_assert(sizeof(ResolveExtras) == 632);
 static_assert(offsetof(ResolveExtras, shore_on) == 568);
 // The edge pass's buffer (ResolveExtras::edges): a header (the count asked for, the count listed),
 // then a word a pixel, then the list (a word a surface: pixel x, y and which other), then each
