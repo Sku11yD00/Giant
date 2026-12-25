@@ -239,8 +239,13 @@ def main() -> int:
         check(first["game"] is True, f"it runs as a game: {first}")
         check(first["settings"]["vsync_now"] is True and first["settings"]["fullscreen_now"] is False,
               f"its frames wait for the display, in a window: {first['settings']}")
-        check(first["settings"]["kept_in"] == settings and first["settings"]["fov"] == 70.0 and not os.path.exists(settings),
-              f"its settings are the defaults, kept in the file named, which is not there yet: {first['settings']}")
+        check(first["settings"]["kept_in"] == settings and first["settings"]["fov"] == 70.0 and first["settings"]["graphics"] == "auto",
+              f"its settings are the defaults, kept in the file named: {first['settings']}")
+        # Its graphics picked for this PC as it started, and kept in that file (written on a job: waited for).
+        graphics = run.tool("get_graphics")
+        check(graphics["auto"] is True and graphics["level"] == graphics["recommended"] and graphics["picked_for"] and graphics["why"],
+              f"its graphics are picked for this PC: {graphics}")
+        run.until("the pick kept", lambda: os.path.exists(settings) and '"picked_for"' in open(settings, encoding="utf-8").read())
         run.until("the main menu", lambda: menu()["menu"] == "main")
         check(playing() is False, "nothing is played before a game is begun")
         # Continue: the game saved in the editor, outside play, is played.

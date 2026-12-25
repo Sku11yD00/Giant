@@ -42,6 +42,7 @@
 #include "giant/core/math.h"
 #include "giant/core/types.h"
 #include "giant/platform/input.h"
+#include "giant/render/graphics_quality.h"
 #include "giant/render/renderer.h"
 #include "giant/world/scene.h"
 
@@ -65,7 +66,7 @@ struct EditorState;
 
 class GameMenus {
 public:
-    enum class Menu : u8 { none, pause, saves, settings, main, loading, controls, access };
+    enum class Menu : u8 { none, pause, saves, settings, main, loading, controls, access, graphics };
     static const char* to_string(Menu menu);
 
     // Its screens loaded on `state.game_ui` (none: nothing shown).
@@ -100,6 +101,12 @@ public:
         std::string language;
         // The player's keys: their moves', and the world's binds they moved (player_keys.h; the Controls page sets them).
         PlayerKeys keys = PlayerKeys::defaults();
+        // The Graphics page's (giant/render/graphics_quality.h). Auto (the default): the level picked for the
+        // PC the game runs on, picked again when it runs on another (graphics_picked_for is the hardware's key it
+        // was picked for; empty: not yet). Else the level the player picked, kept whatever the PC.
+        bool graphics_auto = true;
+        render::GraphicsQuality graphics = render::GraphicsQuality::high;
+        std::string graphics_picked_for;
         bool operator==(const Settings&) const = default;
     };
     const Settings& settings() const { return m_settings; }
@@ -107,6 +114,20 @@ public:
     static Settings clamped(const Settings& settings);
     // The player's colour-blind filter laid over a frame's render settings (none: they stay as they are).
     static void lay_colour_filter(render::RenderSettings& onto, const Settings& settings);
+    // The player's graphics level laid over a frame's render settings (graphics_quality.h): a game's
+    // always; in the editor's play only a level picked by hand (Auto there leaves the world's own, the
+    // editor's view as it is authored).
+    static void lay_graphics(render::RenderSettings& onto, const Settings& settings, bool game);
+    // As each frame lays it (and what poses for it): over a game's frames or the editor's play, never an
+    // exported cutscene's (pictures as the world is authored).
+    void lay_graphics_now(render::RenderSettings& onto, bool playing, bool exporting) const;
+    // The PC as found as the program started (main: the device's card, the screen, memory, threads),
+    // and the level picked for it. On Auto, a level not yet picked for this hardware is picked now
+    // (and kept); `again` picks anew whatever was (the Graphics page's Detect again: Auto on).
+    void detect_graphics(const render::Hardware& hardware, bool again = false);
+    static constexpr usize k_most_hardware_key = 512; // (longer, from a file: picked again)
+    const render::Hardware& hardware() const { return m_hardware; }
+    const render::GraphicsPick& graphics_pick() const { return m_pick; }
     // Clamped; applied at once (but vsync: see above).
     void set_settings(const Settings& settings);
     // Where the settings are kept from now on (a text file; empty: nowhere), those set now taken as
@@ -280,6 +301,9 @@ private:
     void arrive();        // each frame while it is on
     std::string gpu_left() const; // what the GPU still had to do, for the log
     bool start_play();    // play itself, from where the camera is
+    render::Hardware m_hardware;
+    render::GraphicsPick m_pick;
+    std::string graphics_shown() const; // "Auto (High)", "Medium", in the game's language
     Settings m_written; // as the file has them (or will, once the job under way is done)
     std::string m_file;
     // The writes of the settings: one at a time, each the newest text asked for (a job run by a

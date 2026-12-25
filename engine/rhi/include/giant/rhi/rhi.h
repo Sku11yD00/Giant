@@ -48,6 +48,7 @@ struct AdapterInfo {
     std::string name;
     bool software = false;
     u64 dedicated_video_memory = 0; // bytes
+    u32 vendor_id = 0;              // PCI vendor (0x10DE NVIDIA, 0x1002 AMD, 0x8086 Intel); 0: not known
     bool mesh_shaders = false;
     bool shader_model_6_6 = false;
     // D3D12: the runtime came from the D3D12 folder next to the exe (the
