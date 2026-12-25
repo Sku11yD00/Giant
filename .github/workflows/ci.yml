@@ -51,7 +51,8 @@ jobs:
       # between runs: their hosts fail or refuse for long stretches. The one
       # job that fetches Slang keeps a cache of its own, since a saved key is
       # never written again and another job, done first, would save it bare.
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: downloads
         with:
           path: .downloads
           key: downloads-${{ runner.os }}${{ matrix.compiler == 'gcc' && matrix.preset == 'dev' && '-slang' || '-plain' }}-${{ hashFiles('third_party/CMakeLists.txt') }}
@@ -61,6 +62,11 @@ jobs:
       - run: >
           cmake --preset ${{ matrix.preset }} -DGIANT_REQUIRE_DOTNET=ON
           ${{ matrix.compiler == 'gcc' && matrix.preset == 'dev' && '-DGIANT_COMPILE_SHADERS=ON' || '' }}
+      - uses: actions/cache/save@v4 # (at once: a run cancelled or failed later still keeps them)
+        if: steps.downloads.outputs.cache-hit != 'true'
+        with:
+          path: .downloads
+          key: downloads-${{ runner.os }}${{ matrix.compiler == 'gcc' && matrix.preset == 'dev' && '-slang' || '-plain' }}-${{ hashFiles('third_party/CMakeLists.txt') }}
       - run: cmake --build --preset ${{ matrix.preset }}
       - run: ctest --preset ${{ matrix.preset }}
 
@@ -77,7 +83,8 @@ jobs:
         run: Add-WindowsCapability -Online -Name "Tools.Graphics.DirectX~~~~0.0.1.0"
       # Release downloads (the Slang compiler) kept between runs: GitHub's
       # release asset downloads fail with 504s for long stretches.
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: downloads
         with:
           path: .downloads
           key: downloads-${{ runner.os }}-${{ hashFiles('third_party/CMakeLists.txt') }}
@@ -88,6 +95,11 @@ jobs:
       # and the release build's tests run in jobs of their own beside this one (windows-render,
       # windows-release-tests): in one job they ran past the six hours a job may take.
       - run: cmake --preset msvc-release -DGIANT_REQUIRE_VALIDATION=ON -DGIANT_REQUIRE_DOTNET=ON
+      - uses: actions/cache/save@v4 # (at once: a run cancelled or failed later still keeps them)
+        if: steps.downloads.outputs.cache-hit != 'true'
+        with:
+          path: .downloads
+          key: downloads-${{ runner.os }}-${{ hashFiles('third_party/CMakeLists.txt') }}
       - run: cmake --build --preset msvc-release
       - name: Package the editor
         shell: pwsh
@@ -104,7 +116,7 @@ jobs:
           # The licences of the editor's fonts and icons (Roboto, Cousine: Apache 2.0; Lucide: ISC).
           Copy-Item -Recurse build/msvc-release/editor/licenses giant-editor-windows/licenses
           # The performance gates: python n1_gate.py giant_editor.exe (and n2_gate.py, n3_gate.py, night_gate.py, water_gate.py, effects_gate.py, characters_gate.py, living_gate.py, crowd_gate.py, forest_gate.py, stomp_gate.py, valley_gate.py, game_gate.py), and the sample sandboxes: python sandbox.py giant_editor.exe, python water_sandbox.py giant_editor.exe, python weather_sandbox.py giant_editor.exe
-          Copy-Item tools/gate_common.py, tools/n1_gate.py, tools/n2_gate.py, tools/n3_gate.py, tools/night_gate.py, tools/water_gate.py, tools/effects_gate.py, tools/characters_gate.py, tools/living_gate.py, tools/crowd_gate.py, tools/forest_gate.py, tools/stomp_gate.py, tools/valley_gate.py, tools/game_gate.py, tools/gate_person.py, tools/sandbox.py, tools/water_sandbox.py, tools/weather_sandbox.py, tools/sky_stress_probe.py, tools/foliage_probe.py, tools/grass_stress_probe.py, tools/scatter_panel_probe.py, tools/landscape_stress_probe.py, tools/assembly_probe.py, tools/chop_probe.py, tools/grime_probe.py giant-editor-windows/
+          Copy-Item tools/gate_common.py, tools/n1_gate.py, tools/n2_gate.py, tools/n3_gate.py, tools/night_gate.py, tools/water_gate.py, tools/effects_gate.py, tools/characters_gate.py, tools/living_gate.py, tools/crowd_gate.py, tools/forest_gate.py, tools/stomp_gate.py, tools/valley_gate.py, tools/game_gate.py, tools/gate_person.py, tools/sandbox.py, tools/water_sandbox.py, tools/weather_sandbox.py, tools/sky_stress_probe.py, tools/foliage_probe.py, tools/grass_stress_probe.py, tools/scatter_panel_probe.py, tools/landscape_stress_probe.py, tools/assembly_probe.py, tools/chop_probe.py, tools/grime_probe.py, tools/graphics_pick_probe.py giant-editor-windows/
       - uses: actions/upload-artifact@v4
         with:
           name: giant-editor-windows
@@ -132,12 +144,18 @@ jobs:
       - name: Install the D3D12 validation layer (Graphics Tools)
         shell: pwsh
         run: Add-WindowsCapability -Online -Name "Tools.Graphics.DirectX~~~~0.0.1.0"
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: downloads
         with:
           path: .downloads
           key: downloads-${{ runner.os }}-${{ hashFiles('third_party/CMakeLists.txt') }}
           restore-keys: downloads-${{ runner.os }}-
       - run: cmake --preset msvc -DGIANT_REQUIRE_VALIDATION=ON -DGIANT_REQUIRE_DOTNET=ON
+      - uses: actions/cache/save@v4 # (at once: a run cancelled or failed later still keeps them)
+        if: steps.downloads.outputs.cache-hit != 'true'
+        with:
+          path: .downloads
+          key: downloads-${{ runner.os }}-${{ hashFiles('third_party/CMakeLists.txt') }}
       - run: cmake --build --preset msvc
       - run: ctest --preset msvc -R "^render_"
 
@@ -155,11 +173,17 @@ jobs:
       - name: Install the D3D12 validation layer (Graphics Tools)
         shell: pwsh
         run: Add-WindowsCapability -Online -Name "Tools.Graphics.DirectX~~~~0.0.1.0"
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: downloads
         with:
           path: .downloads
           key: downloads-${{ runner.os }}-${{ hashFiles('third_party/CMakeLists.txt') }}
           restore-keys: downloads-${{ runner.os }}-
       - run: cmake --preset msvc-release -DGIANT_REQUIRE_VALIDATION=ON -DGIANT_REQUIRE_DOTNET=ON
+      - uses: actions/cache/save@v4 # (at once: a run cancelled or failed later still keeps them)
+        if: steps.downloads.outputs.cache-hit != 'true'
+        with:
+          path: .downloads
+          key: downloads-${{ runner.os }}-${{ hashFiles('third_party/CMakeLists.txt') }}
       - run: cmake --build --preset msvc-release
       - run: ctest --preset msvc-release
