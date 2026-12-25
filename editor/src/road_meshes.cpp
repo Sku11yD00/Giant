@@ -54,6 +54,7 @@ geometry::TriangleMesh road_mesh(const std::vector<RoadStrip>& strips, float til
         // edge points again, with the wall's own normal).
         const u32 top = static_cast<u32>(mesh.vertices.size());
         const bool soft = s.soft.size() == usize{rows} * 2;
+        const bool feet = s.feet.size() == usize{rows} * 2;
         for (u32 r = 0; r < rows; ++r) {
             for (u32 c = 0; c < n; ++c) {
                 geometry::Vertex v;
@@ -122,7 +123,15 @@ geometry::TriangleMesh road_mesh(const std::vector<RoadStrip>& strips, float til
                 hi.uv = e.uv;
                 geometry::Vertex lo = hi;
                 lo.position.y -= skirt;
-                lo.uv.u += out * skirt * per;
+                if (feet) lo.position = s.feet[usize{r} * 2 + (edge == 0 ? 0 : 1)];
+                lo.uv.u += out * length(lo.position - hi.position) * per;
+                // (A bank's faces lean back: between out and up.)
+                const float run = dot(lo.position - hi.position, hi.normal), fall = hi.position.y - lo.position.y;
+                if (run > 0.0f && fall > 0.0f) {
+                    const Vec3 lean = hi.normal * fall + Vec3{0.0f, run, 0.0f};
+                    hi.normal = lean * (1.0f / length(lean));
+                    lo.normal = hi.normal;
+                }
                 mesh.vertices.push_back(hi);
                 mesh.vertices.push_back(lo);
                 const u8 end = r == 0 || r + 1 == rows ? 1 : 0;
@@ -168,7 +177,7 @@ geometry::TriangleMesh road_mesh(const std::vector<RoadStrip>& strips, float til
 
 std::vector<u32> road_words(const std::vector<RoadStrip>& strips, const std::vector<geometry::Vertex>& vertices) {
     // (By place: the clusters keep the strips' points as they are, whatever their order, and a
-    // wall's lower points have their height alone changed.)
+    // wall's lower points are its feet, or have their height alone changed.)
     const auto place = [](const Vec3& p) {
         u32 x = 0, z = 0;
         std::memcpy(&x, &p.x, 4);
@@ -185,6 +194,7 @@ std::vector<u32> road_words(const std::vector<RoadStrip>& strips, const std::vec
             const bool joined = dips && (s.under[r * n] != 0 || s.under[r * n + n - 1] != 0);
             const u32 word = geometry::pack_laid(s.half[r], joined);
             for (usize c = 0; c < n; ++c) words[place(s.points[r * n + c])] = word;
+            if (s.feet.size() == s.along.size() * 2) words[place(s.feet[r * 2])] = words[place(s.feet[r * 2 + 1])] = word;
         }
     }
     std::vector<u32> out(vertices.size(), 0);
@@ -286,7 +296,7 @@ void RoadMeshes::follow(const world::GroundRecipe& recipe) {
                     key = mix(mix(mix(mix(key, bits_of(q.x)), bits_of(q.z)), bits_of(q.width)), bits_of(q.along));
                 }
                 for (u32 i = first; i <= last + 1; ++i) {
-                    const double half = 0.5 * static_cast<double>(sp[i].width);
+                    const double half = 0.5 * static_cast<double>(sp[i].width) + (r.soft > 0.0f ? k_bank : 0.0);
                     st.x0 = std::min(st.x0, sp[i].x - half);
                     st.z0 = std::min(st.z0, sp[i].z - half);
                     st.x1 = std::max(st.x1, sp[i].x + half);
@@ -488,6 +498,7 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
         strip.half.erase(strip.half.begin() + static_cast<std::ptrdiff_t>(r));
         strip.side.erase(strip.side.begin() + static_cast<std::ptrdiff_t>(r));
         strip.soft.erase(strip.soft.begin() + static_cast<std::ptrdiff_t>(r * 2), strip.soft.begin() + static_cast<std::ptrdiff_t>(r * 2 + 2));
+        strip.feet.erase(strip.feet.begin() + static_cast<std::ptrdiff_t>(r * 2), strip.feet.begin() + static_cast<std::ptrdiff_t>(r * 2 + 2));
         at.erase(at.begin() + static_cast<std::ptrdiff_t>(r * across), at.begin() + static_cast<std::ptrdiff_t>((r + 1) * across));
         strip.under.erase(strip.under.begin() + static_cast<std::ptrdiff_t>(r * across),
                           strip.under.begin() + static_cast<std::ptrdiff_t>((r + 1) * across));
@@ -504,6 +515,11 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
         // a line across the lower (and still most of the lift over the ground).
         for (usize k = 0; k < strip.points.size(); ++k) {
             strip.points[k].y += strip.under[k] != 0 ? -k_under : static_cast<float>(stacked);
+        }
+        // (The feet: at least the skirt under the edge as it came to lie.)
+        for (usize k = 0; k < strip.feet.size(); ++k) {
+            const Vec3& e = strip.points[k / 2 * across + (k % 2 == 0 ? 0 : across - 1)];
+            strip.feet[k].y = std::min(strip.feet[k].y, e.y - k_skirt);
         }
         if (!which.empty() && which.back() > run.last + 1) drop_row(which.size() - 1);
         if (!which.empty() && which.front() < run.first) drop_row(0);
@@ -606,7 +622,21 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
         for (u32 c = 0; c < across; ++c) {
             const bool edge_point = c == 0 || c + 1 == across;
             const bool joined = (edge_point || road_end) && on_another(row_at[c][0], row_at[c][1], sp[i].along, static_cast<double>(sp[i].width));
-            if (edge_point) strip.soft.push_back(!joined ? soft_level : u8{0});
+            if (edge_point) {
+                strip.soft.push_back(!joined ? soft_level : u8{0});
+                // A soft edge's foot stands out from it, under the ground there; straight down
+                // where it would come to lie on a road, or past the ground's end.
+                Vec3 foot = row[c];
+                if (!joined && soft_level > 0) {
+                    const double bank = c == 0 ? -k_bank : k_bank;
+                    const double x = row_at[c][0] + sx * bank, z = row_at[c][1] + sz * bank;
+                    const std::optional<double> h = terrain.height_at(x, z);
+                    if (h && !on_another(x, z, sp[i].along, static_cast<double>(sp[i].width))) {
+                        foot = {static_cast<float>(x - ox), static_cast<float>(*h - k_bank_under), static_cast<float>(z - oz)};
+                    }
+                }
+                strip.feet.push_back(foot);
+            }
             strip.under.push_back(joined ? 1 : 0);
         }
         strip.half.push_back(static_cast<float>(half));
