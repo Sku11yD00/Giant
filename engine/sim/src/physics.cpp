@@ -492,6 +492,7 @@ struct PhysicsWorld::Impl {
 #endif
           system() {
         system.Init(s.max_bodies, 0, s.max_body_pairs, s.max_contacts, broad_layers, object_vs_broad, pairs);
+        middle_kept.resize(s.max_bodies, 0); // (characters' and ragdolls' bodies too)
         system.SetGravity(to_jolt(s.gravity));
         hits.min_impulse = s.min_hit_impulse;
         system.SetContactListener(&hits);
@@ -600,21 +601,41 @@ struct PhysicsWorld::Impl {
     };
     std::vector<Middle> middles; // (scratch)
     JPH::BodyIDVector middles_of;
+    std::vector<u8> middle_kept; // by body index: awake as the step began
+    static constexpr float k_most_lift = 0.05f; // m a step
     void keep_middles() {
+        for (const JPH::BodyID id : middles_of) middle_kept[id.GetIndex()] = 0; // (the step before's)
         middles.clear();
         middles_of.clear();
         system.GetActiveBodies(JPH::EBodyType::RigidBody, middles_of);
         const JPH::BodyLockInterfaceNoLock& look = system.GetBodyLockInterfaceNoLock();
         for (const JPH::BodyID id : middles_of) {
+            middle_kept[id.GetIndex()] = 1;
             const JPH::Body* b = look.TryGetBody(id);
-            // (A ragdoll's bone is held by the others: it is swept, see create. Put back alone it would be torn off.)
-            if (b == nullptr || !b->IsDynamic() || b->GetCollisionGroup().GetGroupFilter() != nullptr) continue;
-            middles.push_back({id, b->GetCenterOfMassPosition()});
+            if (b != nullptr && put_back_alone(*b)) middles.push_back({id, b->GetCenterOfMassPosition()});
         }
     }
+    // (A ragdoll's bone is held by the others: it is swept, see create. Put back alone it would be torn off.)
+    static bool put_back_alone(const JPH::Body& b) {
+        return b.IsDynamic() && b.GetCollisionGroup().GetGroupFilter() == nullptr;
+    }
+    // Those the step woke (struck where they lay) moved in it too: from where their speed says they were.
+    void keep_middles_woken() {
+        woken_of.clear();
+        system.GetActiveBodies(JPH::EBodyType::RigidBody, woken_of);
+        const JPH::BodyLockInterfaceNoLock& look = system.GetBodyLockInterfaceNoLock();
+        const float dt = static_cast<float>(PhysicsWorld::k_step_seconds);
+        for (const JPH::BodyID id : woken_of) {
+            if (middle_kept[id.GetIndex()] != 0) continue;
+            const JPH::Body* b = look.TryGetBody(id);
+            if (b != nullptr && put_back_alone(*b)) middles.push_back({id, b->GetCenterOfMassPosition() - JPH::RVec3(b->GetLinearVelocity() * dt)});
+        }
+    }
+    JPH::BodyIDVector woken_of; // (scratch)
     // After the step: one whose middle went through something fixed is put back on its way to where it met
     // it, as fast as it was going: the next step finds it there and it strikes, bounces and breaks as any.
     void stop_gone_through() {
+        keep_middles_woken();
         const JPH::BodyLockInterfaceNoLock& look = system.GetBodyLockInterfaceNoLock();
         const JPH::SpecifiedBroadPhaseLayerFilter broad{JPH::BroadPhaseLayer(layers::fixed)};
         const JPH::SpecifiedObjectLayerFilter object{layers::fixed};
@@ -623,20 +644,40 @@ struct PhysicsWorld::Impl {
             if (b == nullptr) continue;
             const JPH::Vec3 moved(b->GetCenterOfMassPosition() - w.at);
             const float moved_sq = moved.LengthSq();
-            if (moved_sq < 1e-6f) continue; // (a millimetre)
+            if (moved_sq < 1e-8f) continue; // (a tenth of a millimetre: more, and one creeps in unseen)
             const float thin = b->GetShape()->GetInnerRadius();
             JPH::RayCastResult hit;
             // (Begun inside something it is on its way out.)
             if (!system.GetNarrowPhaseQueryNoLock().CastRay(JPH::RRayCast(w.at, moved), hit, broad, object) || !(hit.mFraction > 0.0f)) continue;
             const JPH::Body* wall = look.TryGetBody(hit.mBodyID);
             if (wall == nullptr) continue;
-            const float into = -moved.Dot(wall->GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, w.at + hit.mFraction * moved));
+            const JPH::RVec3 met = w.at + hit.mFraction * moved;
+            const JPH::Vec3 out = wall->GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, met);
+            const float into = -moved.Dot(out);
             if (!(into > 0.0f)) continue; // (up out of the ground it was under)
             // One whose middle is in the air (a hoop, a table) may have it pass what it does not touch: it is
             // swept, see create.
             if (!middle_inside(*b->GetShape())) continue;
-            const float share = std::max(hit.mFraction - thin / into, 0.0f); // (its middle a little clear of it)
-            system.GetBodyInterfaceNoLock().SetPosition(w.id, b->GetPosition() - (1.0f - share) * moved, JPH::EActivation::DontActivate);
+            JPH::BodyInterface& put = system.GetBodyInterfaceNoLock();
+            const float deep = hit.mFraction * into; // (how far out its middle was)
+            // (One put back here just before is right at the edge of this: it is not to be put there again.)
+            if (deep > thin + 2e-3f) {
+                const float share = hit.mFraction - thin / into; // (its middle a little clear of it)
+                put.SetPosition(w.id, b->GetPosition() - (1.0f - share) * moved, JPH::EActivation::DontActivate);
+                continue;
+            }
+            // It was half in already, and what it touches there did not hold it (sunk in the ground, its
+            // contacts may push sideways only; over a kerb, up only). Put back as fast as it was it would
+            // do the same step for ever: it goes no farther in, and is brought out a little each step.
+            const JPH::Vec3 speed = b->GetLinearVelocity();
+            const float inward = -speed.Dot(out);
+            if (inward > 0.0f) put.SetLinearVelocity(w.id, speed + inward * out);
+            JPH::RVec3 to = met + JPH::RVec3(std::min(thin, deep + k_most_lift) * out);
+            // (Not out into another wall: then where it was.)
+            JPH::RayCastResult other;
+            const JPH::RVec3 off = met + JPH::RVec3(1e-3f * out);
+            if (system.GetNarrowPhaseQueryNoLock().CastRay(JPH::RRayCast(off, JPH::Vec3(to - off)), other, broad, object)) to = w.at;
+            put.SetPosition(w.id, b->GetPosition() + (to - b->GetCenterOfMassPosition()), JPH::EActivation::DontActivate);
         }
     }
     static bool middle_inside(const JPH::Shape& shape) {

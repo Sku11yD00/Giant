@@ -4085,12 +4085,16 @@ the camera and simulating back as they were.
 A fixed step finds what a body touches where it is, not what it passes on
 the way: a brick at 10 m/s went through a 20 cm floor in 30 of 200 tries.
 After each step `stop_gone_through` casts one ray for every awake dynamic
-body that moved a millimetre or more, from its centre of mass before the
+body that moved a tenth of a millimetre or more, from its centre of mass before the
 step to after it, against fixed bodies. One whose middle went through
 something is put back to where it met it, at its speed, so the next step
-strikes, bounces and reports it as any contact. (Stress: 5,145 bricks,
+strikes, bounces and reports it as any contact. One the step woke is cast
+from where its speed says it was. One that was half in already is not put
+back at speed (what it touches there did not hold it, and it would repeat
+that step for ever, faster and faster): it loses its speed into the surface
+and is brought out by at most 5 cm a step. (Stress: 5,145 bricks,
 planks, crates, balls and paired plates flung about a room with 20 cm walls
-at up to 150 m/s: about half got out before, 0 to 3 now; about 5% of the
+at up to 150 m/s: about half got out before, 0 to 4 now; 5 to 7% of the
 step when 2,000 fall at once.) Jolt's own sweep (`LinearCast`) was tried for
 all bodies and dropped: small things went through thin lifts and hands under
 them, and a big collapse cost 1.7 times as much. It is kept for ragdoll

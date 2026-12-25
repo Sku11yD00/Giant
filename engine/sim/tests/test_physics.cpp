@@ -444,6 +444,114 @@ GIANT_TEST("physics stress: bricks, planks, balls and odd things flung about a t
     GIANT_CHECK(out <= 8);
 }
 
+GIANT_TEST("physics stress: rubble thrown over uneven ground and kerbs neither goes under nor hangs still in it at speed, and comes to rest") {
+    JobSystem jobs(2);
+    const auto hill = [](double x, double z) {
+        return static_cast<float>(0.5 * std::sin(x * 0.35) * std::cos(z * 0.3) + 0.08 * std::sin(x * 1.7 + z));
+    };
+    const std::string seed_text = environment_path("GIANT_ROOM_SEED").string();
+    const u32 first = seed_text.empty() ? 11u : static_cast<u32>(std::strtoul(seed_text.c_str(), nullptr, 10));
+    for (const bool kerbs : {false, true}) {
+        for (const float speed : {0.0f, 12.0f, 40.0f}) {
+            std::mt19937 rng(first);
+            const auto unit = [&] { return static_cast<float>(rng() % 20001) * 0.0001f - 1.0f; };
+            PhysicsWorld physics(jobs);
+            BodyDesc ground;
+            if (kerbs) { // slabs, every other one 3 cm higher
+                for (int i = 0; i < 128; ++i) {
+                    BodyDesc slab;
+                    slab.parts.push_back({BoxShape{{1.0f, 0.5f, 128.0f}}, {}, {}});
+                    slab.position = {2.0 * i - 127.0, i % 2 == 0 ? -0.5 : -0.47, 0.0};
+                    GIANT_CHECK(physics.add(slab) != k_no_body);
+                }
+            } else {
+                HeightShape field{257, 1.0f, {}};
+                field.heights.resize(257u * 257u);
+                for (u32 z = 0; z < 257; ++z) {
+                    for (u32 x = 0; x < 257; ++x) field.heights[z * 257 + x] = hill(x - 128.0, z - 128.0);
+                }
+                ground.parts.push_back({field, {}, {}});
+                ground.position = {-128.0, 0.0, -128.0};
+                GIANT_CHECK(physics.add(ground) != k_no_body);
+            }
+            const Vec3 halves[] = {{0.1f, 0.05f, 0.05f}, {0.15f, 0.01f, 0.15f}, {0.6f, 0.02f, 0.1f}, {0.25f, 0.25f, 0.25f}};
+            std::vector<BodyDesc> descs;
+            for (int i = 0; i < 1000; ++i) {
+                BodyDesc d;
+                d.motion = Motion::dynamic;
+                d.parts.push_back({BoxShape{halves[i % 4]}, {}, {}});
+                d.position = {1.6 * (i % 40) - 32.0, 2.0 + 0.3 * static_cast<double>(unit()), 1.6 * (i / 40) - 20.0};
+                d.linear_velocity = normalize_or_zero(Vec3{unit(), 0.0f, unit() + 0.001f}) * speed;
+                d.angular_velocity = Vec3{unit(), unit(), 0.0f} * 3.0f;
+                descs.push_back(std::move(d));
+            }
+            const std::vector<BodyId> ids = physics.add_many(descs);
+            std::vector<DVec3> was(ids.size());
+            std::vector<int> still(ids.size(), 0);
+            std::vector<char> gone(ids.size(), 0);
+            int longest = 0;
+            for (int step = 0; step < 900; ++step) {
+                physics.step(1.0 / 60.0);
+                for (usize i = 0; i < ids.size(); ++i) {
+                    const BodyState b = *physics.state(ids[i]);
+                    const DVec3 by = b.position - was[i];
+                    const bool hangs = length(b.linear_velocity) > 0.7f && by.x * by.x + by.y * by.y + by.z * by.z < 1e-8;
+                    still[i] = hangs ? still[i] + 1 : 0;
+                    longest = std::max(longest, still[i]);
+                    was[i] = b.position;
+                    // (Gone under it, not off its edge.)
+                    const DVec3& p = b.position;
+                    if (std::fabs(p.x) < 126.0 && std::fabs(p.z) < 126.0 &&
+                        p.y < (kerbs ? -0.2 : static_cast<double>(hill(p.x, p.z)) - 0.5)) {
+                        gone[i] = 1;
+                    }
+                }
+            }
+            const u32 under = static_cast<u32>(std::count(gone.begin(), gone.end(), char{1}));
+            std::printf("    %s, %2.0f m/s: %u of %zu under it, at most %d steps still at speed, %u awake after 15 s\n", kerbs ? "kerbs" : "hills",
+                        static_cast<double>(speed), under, ids.size(), longest, physics.stats().active);
+            GIANT_CHECK(under <= 20 && longest < 15 && physics.stats().active <= 5);
+        }
+    }
+}
+
+GIANT_TEST("physics: bricks asleep by a thin wall, struck by heavy balls, do not go through it in the step that wakes them") {
+    JobSystem jobs(1);
+    for (const float speed : {10.0f, 20.0f, 40.0f}) {
+        PhysicsWorld physics(jobs);
+        GIANT_CHECK(physics.add(ground_box()) != k_no_body);
+        const double top = 0.0;
+        BodyDesc wall;
+        wall.parts.push_back({BoxShape{{0.1f, 2.0f, 50.0f}}, {}, {}});
+        wall.position = {0.22, top + 2.0, 0.0};
+        GIANT_CHECK(physics.add(wall) != k_no_body);
+        std::vector<BodyId> bricks;
+        for (int i = 0; i < 100; ++i) {
+            BodyDesc d;
+            d.motion = Motion::dynamic;
+            d.parts.push_back({BoxShape{{0.1f, 0.05f, 0.05f}}, {}, {}});
+            d.position = {0.0, top + 0.05, 0.9 * i - 45.0};
+            bricks.push_back(physics.add(d));
+        }
+        for (int i = 0; i < 120; ++i) physics.step(1.0 / 60.0);
+        GIANT_CHECK(physics.stats().active == 0);
+        for (int i = 0; i < 100; ++i) {
+            BodyDesc d;
+            d.motion = Motion::dynamic;
+            d.parts.push_back({SphereShape{0.25f}, {}, {}});
+            d.mass = 80.0f;
+            d.position = {-0.4 - static_cast<double>(speed) / 60.0 * (1.0 + 0.1 * (i % 10)), top + 0.3, 0.9 * i - 45.0};
+            d.linear_velocity = {speed, -1.0f, 0.0f};
+            GIANT_CHECK(physics.add(d) != k_no_body);
+        }
+        for (int i = 0; i < 120; ++i) physics.step(1.0 / 60.0);
+        int through = 0;
+        for (const BodyId id : bricks) through += physics.state(id)->position.x > 0.32 ? 1 : 0;
+        std::printf("    struck at %.0f m/s: %d of %zu bricks through the wall\n", static_cast<double>(speed), through, bricks.size());
+        GIANT_CHECK(through <= 2);
+    }
+}
+
 GIANT_TEST("physics: what is stopped at a wall strikes and bounces there; one with its middle in the air passes over a post, and what comes up from under the ground comes up") {
     JobSystem jobs(1);
     // A ball at a thin wall, each speed: it strikes it once, about as hard as it flew, and comes back.
