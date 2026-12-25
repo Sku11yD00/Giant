@@ -1451,10 +1451,10 @@ GIANT_TEST("world: canopy normals save and load, only when set, and are checked"
 GIANT_TEST("world: grime is automatic by surface, saves only what is given, and is checked") {
     // Automatic with nothing set: by surface, none on skin, eyes or glass.
     Material plain;
-    GIANT_CHECK(grime_of(plain).copy_tone == 0.12f);
+    GIANT_CHECK(grime_of(plain).copy_tone == 0.1f);
     Material brick;
     brick.surface = Surface::brick;
-    GIANT_CHECK(grime_of(brick).copy_tone == 0.18f);
+    GIANT_CHECK(grime_of(brick).copy_tone == 0.08f);
     Material metal;
     metal.surface = Surface::metal;
     GIANT_CHECK(grime_of(metal).copy_tone == 0.08f);
@@ -1510,7 +1510,7 @@ GIANT_TEST("world: grime's blotches are automatic by surface, kept in range, and
     GIANT_CHECK(grime_of(plain).noise == 0.2f && grime_of(plain).noise_size == 3.0f);
     Material concrete;
     concrete.surface = Surface::concrete;
-    GIANT_CHECK(grime_of(concrete).noise == 0.3f && grime_of(concrete).noise_size == 4.0f);
+    GIANT_CHECK(grime_of(concrete).noise == 0.35f && grime_of(concrete).noise_size == 4.0f);
     Material wood;
     wood.surface = Surface::wood;
     GIANT_CHECK(grime_of(wood).noise == 0.15f && grime_of(wood).noise_size == 1.5f);

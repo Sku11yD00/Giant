@@ -694,8 +694,8 @@ inline ai::Json grime_schema() {
                 {"description", "How much copies of it differ in brightness: each placed copy (entity, kit "
                                 "piece, scattered item) keeps a tone of its own, its colour times 1 - v/2 to "
                                 "1 + v/2, so repeated walls, curbs, crates and rocks do not look cloned. "
-                                "Automatic by surface (brick and wood 0.18, concrete 0.14, metal 0.08, dirt "
-                                "0.22, foliage 0.16, standard 0.12, flesh 0; skin, eyes, hair cards and glass "
+                                "Automatic by surface (brick and metal 0.08, concrete 0.07, wood 0.14, dirt "
+                                "0.22, foliage 0.16, standard 0.1, flesh 0; skin, eyes, hair cards and glass "
                                 "none); 0 turns it off; null: automatic again. On a mesh in parts, every part "
                                 "takes the entity's."}}},
               {"noise",
@@ -707,7 +707,7 @@ inline ai::Json grime_schema() {
                                 "little rougher where dirtier, colour times 1 - 0.6v to 1 + 0.6v at the "
                                 "extremes. Things that can move (not a fixed body, or swinging) carry theirs "
                                 "with them; characters, cloth, ropes and very smooth things (roughness under 0.1) "
-                                "take none. Automatic by surface (concrete and dirt 0.3, brick 0.25, metal and "
+                                "take none. Automatic by surface (concrete and brick 0.35, dirt 0.3, metal and "
                                 "standard 0.2, wood 0.15, foliage 0.1, flesh 0); 0 turns it off; null: automatic again."}}},
               {"noise_size",
                {{"type", {"number", "null"}},
