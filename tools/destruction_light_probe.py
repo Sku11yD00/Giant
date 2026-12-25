@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Destruction light probe: how the voxel GI keeps up when the world breaks. Fixed exposure, linear tone
-mapper, sun 35 deg from the east, flat grey ground; breakable rooms built as kits (set_kit_breakable).
+mapper, sun 35 deg from the east, flat grey ground, the bounce light alone
+in the pictures (debug view bounce_light: no sun, no shadow edge crossing the box); breakable rooms built as kits (set_kit_breakable).
 Sections (each alone: python destruction_light_probe.py giant_editor.exe H C):
   H  a hole: a sealed 8 x 8 m room; from inside, the north wall (no sun on it) is watched while a blow
      knocks a 2 m hole in the east wall behind the camera. A picture every ~0.15 s for 8 s: how long the
@@ -28,7 +29,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gate_common import Editor, decode_png  # noqa: E402
 
 ROOM, HEIGHT, WALL = 8.0, 3.0, 0.3  # inside width/depth, inside height, wall thickness (m)
-PANEL_W, PANEL_H = 2.0, 1.5  # wall panels: what a blow knocks out
+PANELS, PANEL_H = 4, 1.5  # panels along a wall, and their height (m): what a blow knocks out
 WATCH = 15.0  # seconds a hole or a collapse is watched
 SETTLE_OFF = 0.10  # settled once it stays within 10 % of its final value
 
@@ -55,26 +56,24 @@ def box_lum(width, height, pixels, box):
 
 
 def room_pieces():
-    """A sealed room: floor, roof, four walls of 2 x 1.5 m panels (0.3 m thick)."""
+    """A sealed room: floor, roof, four walls of about 2 x 1.5 m panels (0.3 m thick)."""
     c = [0.7, 0.68, 0.62]
     half, t = ROOM / 2, WALL
     pieces = [{"name": "floor", "shape": "cube", "position": [0, 0.1, 0], "scale": [ROOM + 2 * t, 0.2, ROOM + 2 * t],
                "base_color": [0.45, 0.4, 0.35]},
               {"name": "roof", "shape": "cube", "position": [0, 0.2 + HEIGHT + 0.15, 0],
                "scale": [ROOM + 2 * t + 0.4, 0.3, ROOM + 2 * t + 0.4], "base_color": [0.4, 0.2, 0.15]}]
-    across = int(round((ROOM + 2 * t) / PANEL_W))
     for side, (nx, nz) in enumerate(((1, 0), (-1, 0), (0, 1), (0, -1))):
-        for k in range(across):
-            along = -(ROOM + 2 * t) / 2 + PANEL_W * (k + 0.5)
+        length = ROOM + 2 * t if nx else ROOM  # the corners belong to the east and west walls
+        wide = length / PANELS
+        for k in range(PANELS):
+            along = -length / 2 + wide * (k + 0.5)
             for r in range(int(HEIGHT / PANEL_H)):
                 y = 0.2 + PANEL_H * (r + 0.5)
                 if nx:
-                    pos, scale = [nx * (half + t / 2), y, along], [t, PANEL_H, PANEL_W]
+                    pos, scale = [nx * (half + t / 2), y, along], [t, PANEL_H, wide]
                 else:
-                    pos, scale = [along, y, nz * (half + t / 2)], [PANEL_W, PANEL_H, t]
-                if nx == 0 and abs(along) > half:  # the corners belong to the east and west walls
-                    scale[0] = PANEL_W - t
-                    pos[0] = along - (t / 2 if along > 0 else -t / 2)
+                    pos, scale = [along, y, nz * (half + t / 2)], [wide, PANEL_H, t]
                 pieces.append({"name": f"w{side}_{k}_{r}", "shape": "cube", "position": pos, "scale": scale,
                                "base_color": c, "surface": "concrete"})
     return pieces
@@ -180,6 +179,10 @@ def main() -> int:
         summary[label] = res
         return res
 
+    def open_ways(origin, dirs, far):
+        """How many of the rays from `origin` go `far` metres without meeting anything."""
+        return sum(0 if tool("raycast", {"origin": origin, "direction": d, "max_distance": far}).get("hit") else 1 for d in dirs)
+
     def wait_bodies():
         for _ in range(300):
             p = tool("get_physics")
@@ -200,7 +203,8 @@ def main() -> int:
             pass
         tool("set_weather", {"ground_level": ground, "weather_seconds": 5000.0, "preset": "fair", "cloud_cover": 0.0})
         tool("set_lighting", {"sun_elevation_degrees": 35.0, "sun_azimuth_degrees": 90.0, "exposure": 1.0})
-        tool("set_render_settings", {"auto_exposure": False, "bloom": False, "tone_mapper": "linear"})
+        tool("set_render_settings", {"auto_exposure": False, "bloom": False, "tone_mapper": "linear",
+                                     "debug_view": "bounce_light"})
         tool("create_kit", {"name": "room", "pieces": room_pieces(), "breakable": True})
         half = ROOM / 2
         eye = 1.6 + 0.2
@@ -210,13 +214,25 @@ def main() -> int:
             tool("create_entity", {"kit": "room", "position": [0.0, ground, 0.0]})
             tool("simulate", {"on": True})
             wait_bodies()
+            middle = [0.0, ground + 1.7, 0.0]
+            level = [[math.cos(a * math.pi / 60), 0.0, math.sin(a * math.pi / 60)] for a in range(120)]
+            dirs = level + [[d[0], u, d[2]] for d in level for u in (-0.6, 0.6)]
+            if open_ways(middle, dirs, 8.0):
+                problems.append("H: the sealed room is not sealed")
             look([0.0, ground + eye, 1.0], [0.0, ground + eye, -half])
             time.sleep(4.0)
             sealed = watch("H_sealed", north_box, seconds=4.0)
             # 2 m hole in the east wall (+x) at the middle, both panel rows
             hit = tool("impact", {"point": [half + WALL + 0.6, ground + 0.2 + PANEL_H, 0.0], "radius": 1.6, "impulse": 4.0e4})
             say("hole loosened", hit.get("loosened"))
-            res = watch("H_hole", north_box, keep={1, 5, 10, 20, 40})
+            res = watch("H_hole", north_box, keep={1, 5, 20, 40, 100})
+            res["open_ways"] = open_ways(middle, dirs, 8.0)  # (rays out of the room: 0, no hole)
+            tool("set_render_settings", {"debug_view": "lit"})
+            look([-3.0, ground + eye, 2.5], [half, ground + 1.2, -0.5])
+            time.sleep(1.0)
+            tool("capture_screenshot", {"max_width": 800, "file_name": "dl_H_the_hole"})
+            tool("set_render_settings", {"debug_view": "bounce_light"})
+            look([0.0, ground + eye, 1.0], [0.0, ground + eye, -half])
             res["loosened"] = hit.get("loosened")
             res["stops_over_sealed"] = None
             if sealed["final"] > 0 and res["final"] > 0:
