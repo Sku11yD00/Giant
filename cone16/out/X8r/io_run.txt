@@ -1,0 +1,214 @@
+indoor_outdoor: NVIDIA GeForce RTX 5090
+indoor_outdoor: L_noon_t0.1_south {'mult': 7.333611488342285, 'stops': -5.34845495223999, 'lum': 0.1349, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.833}
+indoor_outdoor: L_noon_t0.1_corner {'mult': 12.125731468200684, 'stops': -6.417331218719482, 'lum': 0.0904, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.461}
+indoor_outdoor: L_noon_t0.1_east {'mult': 12.125731468200684, 'stops': -6.471844673156738, 'lum': 0.1074, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.614}
+indoor_outdoor: L_noon_t0.25_south {'mult': 12.125731468200684, 'stops': -6.959177017211914, 'lum': 0.0547, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.332}
+indoor_outdoor: L_noon_t0.25_corner {'mult': 12.125731468200684, 'stops': -7.817501544952393, 'lum': 0.0266, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.294}
+indoor_outdoor: L_noon_t0.25_east {'mult': 12.125731468200684, 'stops': -7.831954002380371, 'lum': 0.0306, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.253}
+indoor_outdoor: L_noon_t0.5_south {'mult': 12.125731468200684, 'stops': -8.481891632080078, 'lum': 0.0161, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.187}
+indoor_outdoor: L_noon_t0.5_corner {'mult': 18.321674346923828, 'stops': -9.169410705566406, 'lum': 0.0139, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.153}
+indoor_outdoor: L_noon_t0.5_east {'mult': 12.125731468200684, 'stops': -8.531021118164062, 'lum': 0.0135, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.197}
+indoor_outdoor: L_noon_t1.0_south {'mult': 23.31952667236328, 'stops': -9.5173978805542, 'lum': 0.015, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.191}
+indoor_outdoor: L_noon_t1.0_corner {'mult': 33.29471969604492, 'stops': -10.031152725219727, 'lum': 0.0127, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.207}
+indoor_outdoor: L_noon_t1.0_east {'mult': 19.147266387939453, 'stops': -9.23299789428711, 'lum': 0.0118, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': None}
+indoor_outdoor: L_noon_teaves_south {'mult': 12.125731468200684, 'stops': -8.037487983703613, 'lum': 0.0239, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.259}
+indoor_outdoor: L_noon_teaves_corner {'mult': 13.958306312561035, 'stops': -8.776983261108398, 'lum': 0.0186, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.372}
+indoor_outdoor: L_noon_teaves_east {'mult': 12.125731468200684, 'stops': -8.084147453308105, 'lum': 0.0183, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.312}
+indoor_outdoor: L_noon_tattic_south {'mult': 12.125731468200684, 'stops': -8.086710929870605, 'lum': 0.0224, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.275}
+indoor_outdoor: L_noon_tattic_corner {'mult': 12.125731468200684, 'stops': -8.244745254516602, 'lum': 0.0173, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.181}
+indoor_outdoor: L_noon_tattic_east {'mult': 12.125731468200684, 'stops': -8.256400108337402, 'lum': 0.0158, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.222}
+indoor_outdoor: L_noon_t0.1_lighting {'mult': 4.704220294952393, 'stops': -4.707886695861816, 'lum': 0.1479, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 1.462}
+indoor_outdoor: L_noon_t0.1_bounce_light {'mult': 8.50207805633545, 'stops': -5.561746597290039, 'lum': 0.1521, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.993}
+indoor_outdoor: L_noon_t0.25_lighting {'mult': 12.125731468200684, 'stops': -7.15689754486084, 'lum': 0.0468, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.394}
+indoor_outdoor: L_noon_t0.25_bounce_light {'mult': 12.125731468200684, 'stops': -7.357172012329102, 'lum': 0.0397, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.329}
+indoor_outdoor: L_noon_t0.5_lighting {'mult': 13.306351661682129, 'stops': -8.707974433898926, 'lum': 0.0129, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.298}
+indoor_outdoor: L_noon_t0.5_bounce_light {'mult': 13.053576469421387, 'stops': -8.680304527282715, 'lum': 0.0138, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.274}
+indoor_outdoor: L_noon_t1.0_lighting {'mult': 22.41468048095703, 'stops': -9.46030330657959, 'lum': 0.0131, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.297}
+indoor_outdoor: L_noon_t1.0_bounce_light {'mult': 22.076833724975586, 'stops': -9.438392639160156, 'lum': 0.014, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.275}
+indoor_outdoor: L_noon_teaves_lighting {'mult': 12.125731468200684, 'stops': -8.173487663269043, 'lum': 0.0217, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.41}
+indoor_outdoor: L_noon_teaves_bounce_light {'mult': 12.125731468200684, 'stops': -8.150430679321289, 'lum': 0.0233, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.372}
+indoor_outdoor: L_noon_tattic_lighting {'mult': 12.125731468200684, 'stops': -7.810748100280762, 'lum': 0.0236, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.203}
+indoor_outdoor: L_noon_tattic_bounce_light {'mult': 12.125731468200684, 'stops': -8.022948265075684, 'lum': 0.0216, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.185}
+indoor_outdoor: L_noon_outside {'mult': 0.9090718030929565, 'stops': -1.7142858505249023, 'lum': 0.2213, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.606}
+indoor_outdoor: L noon sealed 0.1: scene -6.42 stops (-4.70 vs the open ground), picture lum 0.0904
+indoor_outdoor: L noon sealed 0.25: scene -7.82 stops (-6.10 vs the open ground), picture lum 0.0266
+indoor_outdoor: L noon sealed 0.5: scene -9.17 stops (-7.46 vs the open ground), picture lum 0.0139
+indoor_outdoor: L noon sealed 1.0: scene -10.03 stops (-8.32 vs the open ground), picture lum 0.0127
+indoor_outdoor: L noon sealed eaves: scene -8.78 stops (-7.06 vs the open ground), picture lum 0.0186
+indoor_outdoor: L noon sealed attic: scene -8.24 stops (-6.53 vs the open ground), picture lum 0.0173
+indoor_outdoor: L_low_east_t0.1_south {'mult': 12.125731468200684, 'stops': -7.5971221923828125, 'lum': 0.0396, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.248}
+indoor_outdoor: L_low_east_t0.1_corner {'mult': 12.125731468200684, 'stops': -8.154086112976074, 'lum': 0.0222, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.121}
+indoor_outdoor: L_low_east_t0.1_east {'mult': 12.125731468200684, 'stops': -7.742429256439209, 'lum': 0.0454, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.197}
+indoor_outdoor: L_low_east_t0.25_south {'mult': 16.53423309326172, 'stops': -9.021315574645996, 'lum': 0.0162, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.109}
+indoor_outdoor: L_low_east_t0.25_corner {'mult': 22.748327255249023, 'stops': -9.481619834899902, 'lum': 0.0227, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.176}
+indoor_outdoor: L_low_east_t0.25_east {'mult': 24.358489990234375, 'stops': -9.580284118652344, 'lum': 0.0173, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.121}
+indoor_outdoor: L_low_east_t0.5_south {'mult': 76.66458892822266, 'stops': -11.234419822692871, 'lum': 0.0149, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.15}
+indoor_outdoor: L_low_east_t0.5_corner {'mult': 102.86847686767578, 'stops': -11.658588409423828, 'lum': 0.0113, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.136}
+indoor_outdoor: L_low_east_t0.5_east {'mult': 58.57284164428711, 'stops': -10.846091270446777, 'lum': 0.0149, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.169}
+indoor_outdoor: L_low_east_t1.0_south {'mult': 360.8523864746094, 'stops': -13.469196319580078, 'lum': 0.0075, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.973}
+indoor_outdoor: L_low_east_t1.0_corner {'mult': 475.19189453125, 'stops': -13.866297721862793, 'lum': 0.0068, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 1.427}
+indoor_outdoor: L_low_east_t1.0_east {'mult': 383.2854309082031, 'stops': -13.556206703186035, 'lum': 0.0082, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.719}
+indoor_outdoor: L_low_east_teaves_south {'mult': 41.112754821777344, 'stops': -10.335445404052734, 'lum': 0.0138, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.176}
+indoor_outdoor: L_low_east_teaves_corner {'mult': 65.74945831298828, 'stops': -11.012838363647461, 'lum': 0.0118, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.31}
+indoor_outdoor: L_low_east_teaves_east {'mult': 39.641639709472656, 'stops': -10.282876014709473, 'lum': 0.0142, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.206}
+indoor_outdoor: L_low_east_tattic_south {'mult': 24.764921188354492, 'stops': -9.604157447814941, 'lum': 0.0182, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.065}
+indoor_outdoor: L_low_east_tattic_corner {'mult': 25.30666732788086, 'stops': -9.635376930236816, 'lum': 0.0195, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.077}
+indoor_outdoor: L_low_east_tattic_east {'mult': 24.18116569519043, 'stops': -9.569743156433105, 'lum': 0.0169, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.082}
+indoor_outdoor: L_low_east_t0.1_lighting {'mult': 8.694721221923828, 'stops': -5.594070911407471, 'lum': 0.1488, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 1.71}
+indoor_outdoor: L_low_east_t0.1_bounce_light {'mult': 12.125731468200684, 'stops': -6.3351969718933105, 'lum': 0.1216, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 1.021}
+indoor_outdoor: L_low_east_t0.25_lighting {'mult': 12.125731468200684, 'stops': -7.647555351257324, 'lum': 0.0321, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.456}
+indoor_outdoor: L_low_east_t0.25_bounce_light {'mult': 12.125731468200684, 'stops': -8.06788444519043, 'lum': 0.0251, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.247}
+indoor_outdoor: L_low_east_t0.5_lighting {'mult': 75.6930160522461, 'stops': -11.216019630432129, 'lum': 0.0124, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.231}
+indoor_outdoor: L_low_east_t0.5_bounce_light {'mult': 74.70545196533203, 'stops': -11.197072982788086, 'lum': 0.0133, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.202}
+indoor_outdoor: L_low_east_t1.0_lighting {'mult': 399.5602111816406, 'stops': -13.61620044708252, 'lum': 0.008, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': None}
+indoor_outdoor: L_low_east_t1.0_bounce_light {'mult': 395.77984619140625, 'stops': -13.602485656738281, 'lum': 0.008, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 1.219}
+indoor_outdoor: L_low_east_teaves_lighting {'mult': 50.34330368041992, 'stops': -10.18883991241455, 'lum': 0.0169, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.196}
+indoor_outdoor: L_low_east_teaves_bounce_light {'mult': 39.47563934326172, 'stops': -10.276822090148926, 'lum': 0.0122, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.223}
+indoor_outdoor: L_low_east_tattic_lighting {'mult': 13.952945709228516, 'stops': -8.776429176330566, 'lum': 0.016, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.129}
+indoor_outdoor: L_low_east_tattic_bounce_light {'mult': 18.023582458496094, 'stops': -9.145745277404785, 'lum': 0.0186, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.085}
+indoor_outdoor: L_low_east_outside {'mult': 2.211639165878296, 'stops': -3.619047164916992, 'lum': 0.132, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.377}
+indoor_outdoor: L low_east sealed 0.1: scene -8.15 stops (-4.54 vs the open ground), picture lum 0.0222
+indoor_outdoor: L low_east sealed 0.25: scene -9.48 stops (-5.86 vs the open ground), picture lum 0.0227
+indoor_outdoor: L low_east sealed 0.5: scene -11.66 stops (-8.04 vs the open ground), picture lum 0.0113
+indoor_outdoor: L low_east sealed 1.0: scene -13.87 stops (-10.25 vs the open ground), picture lum 0.0068
+indoor_outdoor: L low_east sealed eaves: scene -11.01 stops (-7.39 vs the open ground), picture lum 0.0118
+indoor_outdoor: L low_east sealed attic: scene -9.64 stops (-6.02 vs the open ground), picture lum 0.0195
+indoor_outdoor: L_low_south_west_t0.1_south {'mult': 12.125731468200684, 'stops': -7.645762920379639, 'lum': 0.0456, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.308}
+indoor_outdoor: L_low_south_west_t0.1_corner {'mult': 12.125731468200684, 'stops': -7.874961853027344, 'lum': 0.0265, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.238}
+indoor_outdoor: L_low_south_west_t0.1_east {'mult': 12.125731468200684, 'stops': -7.423617839813232, 'lum': 0.0418, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.324}
+indoor_outdoor: L_low_south_west_t0.25_south {'mult': 12.125731468200684, 'stops': -7.4014763832092285, 'lum': 0.03, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.166}
+indoor_outdoor: L_low_south_west_t0.25_corner {'mult': 12.125731468200684, 'stops': -7.9208245277404785, 'lum': 0.0305, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.231}
+indoor_outdoor: L_low_south_west_t0.25_east {'mult': 12.125731468200684, 'stops': -7.507862567901611, 'lum': 0.0432, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.244}
+indoor_outdoor: L_low_south_west_t0.5_south {'mult': 12.125731468200684, 'stops': -7.608044624328613, 'lum': 0.0264, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.116}
+indoor_outdoor: L_low_south_west_t0.5_corner {'mult': 12.125731468200684, 'stops': -8.213114738464355, 'lum': 0.0221, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.134}
+indoor_outdoor: L_low_south_west_t0.5_east {'mult': 12.125731468200684, 'stops': -7.5136637687683105, 'lum': 0.0392, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.197}
+indoor_outdoor: L_low_south_west_t1.0_south {'mult': 12.125731468200684, 'stops': -8.110445976257324, 'lum': 0.0181, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.1}
+indoor_outdoor: L_low_south_west_t1.0_corner {'mult': 12.33533000946045, 'stops': -8.598655700683594, 'lum': 0.016, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.156}
+indoor_outdoor: L_low_south_west_t1.0_east {'mult': 12.125731468200684, 'stops': -8.202731132507324, 'lum': 0.0222, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.139}
+indoor_outdoor: L_low_south_west_teaves_south {'mult': 12.125731468200684, 'stops': -8.15277099609375, 'lum': 0.0178, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.18}
+indoor_outdoor: L_low_south_west_teaves_corner {'mult': 12.125731468200684, 'stops': -8.548213005065918, 'lum': 0.0163, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.192}
+indoor_outdoor: L_low_south_west_teaves_east {'mult': 12.125731468200684, 'stops': -8.010245323181152, 'lum': 0.0218, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.167}
+indoor_outdoor: L_low_south_west_tattic_south {'mult': 12.125731468200684, 'stops': -7.460364818572998, 'lum': 0.0347, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.132}
+indoor_outdoor: L_low_south_west_tattic_corner {'mult': 12.125731468200684, 'stops': -7.4334588050842285, 'lum': 0.0438, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.186}
+indoor_outdoor: L_low_south_west_tattic_east {'mult': 12.125731468200684, 'stops': -7.449071884155273, 'lum': 0.0382, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.168}
+indoor_outdoor: L_low_south_west_t0.1_lighting {'mult': 10.58623218536377, 'stops': -5.878048419952393, 'lum': 0.14, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 1.083}
+indoor_outdoor: L_low_south_west_t0.1_bounce_light {'mult': 12.125731468200684, 'stops': -6.752758979797363, 'lum': 0.0769, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.532}
+indoor_outdoor: L_low_south_west_t0.25_lighting {'mult': 12.125731468200684, 'stops': -6.847456455230713, 'lum': 0.0753, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.459}
+indoor_outdoor: L_low_south_west_t0.25_bounce_light {'mult': 12.125731468200684, 'stops': -7.037065505981445, 'lum': 0.0685, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.367}
+indoor_outdoor: L_low_south_west_t0.5_lighting {'mult': 12.125731468200684, 'stops': -7.602421283721924, 'lum': 0.0406, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.262}
+indoor_outdoor: L_low_south_west_t0.5_bounce_light {'mult': 12.125731468200684, 'stops': -7.574377059936523, 'lum': 0.0433, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.241}
+indoor_outdoor: L_low_south_west_t1.0_lighting {'mult': 12.125731468200684, 'stops': -8.060961723327637, 'lum': 0.0275, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.248}
+indoor_outdoor: L_low_south_west_t1.0_bounce_light {'mult': 12.125731468200684, 'stops': -8.041178703308105, 'lum': 0.0294, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.229}
+indoor_outdoor: L_low_south_west_teaves_lighting {'mult': 12.125731468200684, 'stops': -7.862064838409424, 'lum': 0.0293, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.27}
+indoor_outdoor: L_low_south_west_teaves_bounce_light {'mult': 12.125731468200684, 'stops': -7.8792853355407715, 'lum': 0.0307, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.254}
+indoor_outdoor: L_low_south_west_tattic_lighting {'mult': 12.125731468200684, 'stops': -7.148157596588135, 'lum': 0.0526, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.278}
+indoor_outdoor: L_low_south_west_tattic_bounce_light {'mult': 12.125731468200684, 'stops': -7.239151477813721, 'lum': 0.0522, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.242}
+indoor_outdoor: L_low_south_west_outside {'mult': 1.0015673637390137, 'stops': -2.4761905670166016, 'lum': 0.1192, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.468}
+indoor_outdoor: L low_south_west sealed 0.1: scene -7.87 stops (-5.40 vs the open ground), picture lum 0.0265
+indoor_outdoor: L low_south_west sealed 0.25: scene -7.92 stops (-5.44 vs the open ground), picture lum 0.0305
+indoor_outdoor: L low_south_west sealed 0.5: scene -8.21 stops (-5.74 vs the open ground), picture lum 0.0221
+indoor_outdoor: L low_south_west sealed 1.0: scene -8.60 stops (-6.12 vs the open ground), picture lum 0.016
+indoor_outdoor: L low_south_west sealed eaves: scene -8.55 stops (-6.07 vs the open ground), picture lum 0.0163
+indoor_outdoor: L low_south_west sealed attic: scene -7.43 stops (-4.96 vs the open ground), picture lum 0.0438
+indoor_outdoor: W noon: outside scene -2.500366687774658 stops, inside -8.102385520935059: 5.60 stops apart; eye +0.03 out / +3.60 in (+3.57); settles 10.44 s going in, 0.8 s coming out; under-shoot coming out -0.05; start/end outside differ -0.12; frames median 8.33 p99 9.59 worst 10.4 hitches 0
+indoor_outdoor: W noon_run: outside scene -2.500490427017212 stops, inside -8.11843490600586: 5.62 stops apart; eye +0.03 out / +3.60 in (+3.57); settles 4.33 s going in, 1.88 s coming out; under-shoot coming out -0.0; start/end outside differ -0.12; frames median 8.35 p99 9.48 worst 10.3 hitches 0
+indoor_outdoor: W_noon_out_door {'mult': 1.5754491090774536, 'stops': -3.1296942234039307, 'lum': 0.0989, 'clipped': 0.0, 'crushed': 0.005, 'blue_red': 0.837}
+indoor_outdoor: W_noon_threshold {'mult': 12.125731468200684, 'stops': -7.736935615539551, 'lum': 0.0575, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.296}
+indoor_outdoor: W_noon_room {'mult': 12.125731468200684, 'stops': -7.691431045532227, 'lum': 0.0348, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.289}
+indoor_outdoor: W_noon_room_out {'mult': 12.125731468200684, 'stops': -7.317005634307861, 'lum': 0.188, 'clipped': 0.133, 'crushed': 0.0, 'blue_red': 0.371}
+indoor_outdoor: W_noon_back_room {'mult': 12.125731468200684, 'stops': -8.111348152160645, 'lum': 0.0208, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.371}
+indoor_outdoor: W_noon_ceiling_joint {'mult': 12.125731468200684, 'stops': -7.5059661865234375, 'lum': 0.0353, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.133}
+indoor_outdoor: W_noon_window_patch {'mult': 12.125731468200684, 'stops': -7.482583522796631, 'lum': 0.0766, 'clipped': 0.031, 'crushed': 0.0, 'blue_red': 0.361}
+indoor_outdoor: W_noon_corner_floor {'mult': 12.125731468200684, 'stops': -7.7580246925354, 'lum': 0.0428, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.311}
+indoor_outdoor: W noon: room still for 60 frames, scene stops spread 0.000
+indoor_outdoor: W noon: room lum 0.0348 clipped 0.0 crushed 0.0 blue/red 0.289; looking out: doorway clipped 0.492, wall lum 0.0428; back room lum 0.0208
+indoor_outdoor: O night closed box 0.1, lamp on: inside wall 0.2808; outside it adds wall -0.00033 (-0.12% of inside, 0.00091 before), wall top -0.00005 (-0.02% of inside, 0.00071 before), wall corner -0.00013 (-0.05% of inside, 0.00080 before), foot 0.02245 (7.99% of inside, 0.00055 before), roof -0.00002 (-0.01% of inside, 0.00143 before)
+indoor_outdoor: PROBLEM O night: lamplight comes through a closed box (0.1) onto its foot: 8.0% of the wall inside
+indoor_outdoor: O night closed box 0.25, lamp on: inside wall 0.4203; outside it adds wall 0.00001 (0.00% of inside, 0.00053 before), wall top 0.00001 (0.00% of inside, 0.00063 before), wall corner 0.00002 (0.01% of inside, 0.00049 before), foot 0.01935 (4.60% of inside, 0.00028 before), roof 0.00003 (0.01% of inside, 0.00140 before)
+indoor_outdoor: PROBLEM O night: lamplight comes through a closed box (0.25) onto its foot: 4.6% of the wall inside
+indoor_outdoor: O night closed box 0.5, lamp on: inside wall 0.2949; outside it adds wall -0.00000 (-0.00% of inside, 0.00047 before), wall top -0.00000 (-0.00% of inside, 0.00062 before), wall corner -0.00000 (-0.00% of inside, 0.00041 before), foot 0.01515 (5.14% of inside, 0.00028 before), roof 0.00002 (0.01% of inside, 0.00138 before)
+indoor_outdoor: PROBLEM O night: lamplight comes through a closed box (0.5) onto its foot: 5.1% of the wall inside
+indoor_outdoor: O night closed box eaves, lamp on: inside wall 0.4172; outside it adds wall 0.00105 (0.25% of inside, 0.00031 before), wall top 0.00363 (0.87% of inside, 0.00021 before), wall corner 0.00070 (0.17% of inside, 0.00035 before), foot 0.02003 (4.80% of inside, 0.00019 before), roof 0.00003 (0.01% of inside, 0.00126 before)
+indoor_outdoor: PROBLEM O night: lamplight comes through a closed box (eaves) onto its foot: 4.8% of the wall inside
+indoor_outdoor: O noon closed box 0.1, lamp on: inside wall 0.2289; outside it adds wall 0.00061 (0.27% of inside, 0.11870 before), wall top 0.00037 (0.16% of inside, 0.12183 before), wall corner 0.00034 (0.15% of inside, 0.12727 before), foot 0.02457 (10.73% of inside, 0.02112 before), roof 0.00000 (0.00% of inside, 0.68123 before)
+indoor_outdoor: PROBLEM O noon: lamplight comes through a closed box (0.1) onto its foot: 10.7% of the wall inside
+indoor_outdoor: O noon closed box 0.25, lamp on: inside wall 0.3771; outside it adds wall 0.00001 (0.00% of inside, 0.10966 before), wall top 0.00001 (0.00% of inside, 0.10413 before), wall corner 0.00003 (0.01% of inside, 0.11492 before), foot 0.01941 (5.15% of inside, 0.02148 before), roof 0.00021 (0.06% of inside, 0.68033 before)
+indoor_outdoor: PROBLEM O noon: lamplight comes through a closed box (0.25) onto its foot: 5.1% of the wall inside
+indoor_outdoor: O noon closed box 0.5, lamp on: inside wall 0.1943; outside it adds wall -0.00003 (-0.02% of inside, 0.10483 before), wall top 0.00001 (0.00% of inside, 0.10513 before), wall corner 0.00000 (0.00% of inside, 0.09660 before), foot 0.01508 (7.76% of inside, 0.02024 before), roof 0.00023 (0.12% of inside, 0.66883 before)
+indoor_outdoor: PROBLEM O noon: lamplight comes through a closed box (0.5) onto its foot: 7.8% of the wall inside
+indoor_outdoor: O noon closed box eaves, lamp on: inside wall 0.3656; outside it adds wall 0.00068 (0.19% of inside, 0.08787 before), wall top 0.00337 (0.92% of inside, 0.09112 before), wall corner 0.00071 (0.19% of inside, 0.08969 before), foot 0.02006 (5.49% of inside, 0.01861 before), roof 0.00000 (0.00% of inside, 0.66760 before)
+indoor_outdoor: PROBLEM O noon: lamplight comes through a closed box (eaves) onto its foot: 5.5% of the wall inside
+indoor_outdoor: O night doorway, without the lamp, by metres from the room's middle (door at 3.0): -0.5:0.0006 0:0.0006 0.5:0.0006 1:0.0007 1.5:0.0006 2:0.0004 2.5:0.0005 3:0.0006 3.5:0.0008 4:0.0009 4.5:0.0011 5:0.0012 5.5:0.0012 6:0.0012 6.5:0.0013 7:0.0013 7.5:0.0013 8:0.0014
+indoor_outdoor: O night doorway, with it, by metres from the room's middle (door at 3.0): -0.5:0.0752 0:0.0898 0.5:0.0961 1:0.0968 1.5:0.0904 2:0.0804 2.5:0.0713 3:0.0619 3.5:0.0327 4:0.0276 4.5:0.0178 5:0.0129 5.5:0.0119 6:0.0113 6.5:0.0062 7:0.0040 7.5:0.0030 8:0.0024
+indoor_outdoor: O night doorway, the lamp's, by metres from the room's middle (door at 3.0): -0.5:0.0746 0:0.0892 0.5:0.0955 1:0.0961 1.5:0.0899 2:0.0799 2.5:0.0708 3:0.0613 3.5:0.0318 4:0.0267 4.5:0.0168 5:0.0117 5.5:0.0107 6:0.0100 6.5:0.0050 7:0.0027 7.5:0.0016 8:0.0011
+indoor_outdoor: O night doorway: the lamp's blue/red 0.399 inside, 0.538 outside
+indoor_outdoor: O dusk doorway, without the lamp, by metres from the room's middle (door at 3.0): -0.5:0.0050 0:0.0048 0.5:0.0053 1:0.0066 1.5:0.0046 2:0.0043 2.5:0.0051 3:0.0041 3.5:0.0005 4:0.0005 4.5:0.0005 5:0.0006 5.5:0.0006 6:0.0006 6.5:0.0005 7:0.0005 7.5:0.0005 8:0.0005
+indoor_outdoor: O dusk doorway, with it, by metres from the room's middle (door at 3.0): -0.5:0.0761 0:0.0906 0.5:0.0970 1:0.0984 1.5:0.0913 2:0.0811 2.5:0.0723 3:0.0634 3.5:0.0323 4:0.0272 4.5:0.0173 5:0.0123 5.5:0.0113 6:0.0106 6.5:0.0055 7:0.0032 7.5:0.0022 8:0.0016
+indoor_outdoor: O dusk doorway, the lamp's, by metres from the room's middle (door at 3.0): -0.5:0.0711 0:0.0858 0.5:0.0917 1:0.0918 1.5:0.0867 2:0.0768 2.5:0.0672 3:0.0593 3.5:0.0318 4:0.0267 4.5:0.0168 5:0.0117 5.5:0.0107 6:0.0100 6.5:0.0050 7:0.0027 7.5:0.0016 8:0.0011
+indoor_outdoor: O dusk doorway: the lamp's blue/red 0.375 inside, 0.429 outside
+indoor_outdoor: O noon doorway, without the lamp, by metres from the room's middle (door at 3.0): -0.5:0.0169 0:0.0129 0.5:0.0093 1:0.0133 1.5:0.0139 2:0.0139 2.5:0.0177 3:0.0231 3.5:0.1705 4:0.6700 4.5:0.6795 5:0.6809 5.5:0.6830 6:0.6832 6.5:0.6832 7:0.6832 7.5:0.6865 8:0.6948
+indoor_outdoor: O noon doorway, with it, by metres from the room's middle (door at 3.0): -0.5:0.0810 0:0.0972 0.5:0.1030 1:0.1077 1.5:0.1034 2:0.0942 2.5:0.0895 3:0.0851 3.5:0.2115 4:0.7137 4.5:0.7002 5:0.6994 5.5:0.6973 6:0.6974 6.5:0.6970 7:0.6980 7.5:0.6975 8:0.6948
+indoor_outdoor: O noon doorway, the lamp's, by metres from the room's middle (door at 3.0): -0.5:0.0640 0:0.0843 0.5:0.0936 1:0.0944 1.5:0.0895 2:0.0803 2.5:0.0719 3:0.0620 3.5:0.0410 4:0.0437 4.5:0.0207 5:0.0186 5.5:0.0142 6:0.0142 6.5:0.0138 7:0.0148 7.5:0.0110 8:0.0000
+indoor_outdoor: O_night_door {'mult': 26.56456184387207, 'stops': -9.705362319946289, 'lum': 0.0897, 'clipped': 0.057, 'crushed': 0.001, 'blue_red': 0.792}
+indoor_outdoor: O_night_window {'mult': 42.963687896728516, 'stops': -10.398977279663086, 'lum': 0.0651, 'clipped': 0.022, 'crushed': 0.005, 'blue_red': 1.187}
+indoor_outdoor: O_night_over_sill {'mult': 18.83721351623535, 'stops': -9.209444999694824, 'lum': 0.3928, 'clipped': 0.329, 'crushed': 0.001, 'blue_red': 0.256}
+indoor_outdoor: O_night_threshold {'mult': 4.920305252075195, 'stops': -4.772678852081299, 'lum': 0.2257, 'clipped': 0.0, 'crushed': 0.016, 'blue_red': 0.331}
+indoor_outdoor: O_dusk_door {'mult': 34.0341911315918, 'stops': -10.062844276428223, 'lum': 0.096, 'clipped': 0.061, 'crushed': 0.004, 'blue_red': 0.515}
+indoor_outdoor: O_dusk_window {'mult': 54.175697326660156, 'stops': -10.733505249023438, 'lum': 0.0786, 'clipped': 0.023, 'crushed': 0.012, 'blue_red': 0.696}
+indoor_outdoor: O_dusk_over_sill {'mult': 34.851871490478516, 'stops': -10.097095489501953, 'lum': 0.5455, 'clipped': 0.565, 'crushed': 0.001, 'blue_red': 0.22}
+indoor_outdoor: O_dusk_threshold {'mult': 4.937785625457764, 'stops': -4.777795314788818, 'lum': 0.226, 'clipped': 0.0, 'crushed': 0.102, 'blue_red': 0.31}
+indoor_outdoor: O_noon_door {'mult': 1.3385998010635376, 'stops': -2.882397174835205, 'lum': 0.1191, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 1.097}
+indoor_outdoor: O_noon_window {'mult': 0.946241557598114, 'stops': -2.394211530685425, 'lum': 0.1909, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 1.003}
+indoor_outdoor: O_noon_over_sill {'mult': 0.7014681696891785, 'stops': -1.9623806476593018, 'lum': 0.1068, 'clipped': 0.002, 'crushed': 0.0, 'blue_red': 0.645}
+indoor_outdoor: O_noon_threshold {'mult': 3.018960952758789, 'stops': -4.067983150482178, 'lum': 0.4024, 'clipped': 0.221, 'crushed': 0.0, 'blue_red': 0.542}
+indoor_outdoor: SUMMARY
+   L noon sealed 0.1: scene -6.42 stops (-4.70 vs the open ground), picture lum 0.0904
+   L noon sealed 0.25: scene -7.82 stops (-6.10 vs the open ground), picture lum 0.0266
+   L noon sealed 0.5: scene -9.17 stops (-7.46 vs the open ground), picture lum 0.0139
+   L noon sealed 1.0: scene -10.03 stops (-8.32 vs the open ground), picture lum 0.0127
+   L noon sealed eaves: scene -8.78 stops (-7.06 vs the open ground), picture lum 0.0186
+   L noon sealed attic: scene -8.24 stops (-6.53 vs the open ground), picture lum 0.0173
+   L low_east sealed 0.1: scene -8.15 stops (-4.54 vs the open ground), picture lum 0.0222
+   L low_east sealed 0.25: scene -9.48 stops (-5.86 vs the open ground), picture lum 0.0227
+   L low_east sealed 0.5: scene -11.66 stops (-8.04 vs the open ground), picture lum 0.0113
+   L low_east sealed 1.0: scene -13.87 stops (-10.25 vs the open ground), picture lum 0.0068
+   L low_east sealed eaves: scene -11.01 stops (-7.39 vs the open ground), picture lum 0.0118
+   L low_east sealed attic: scene -9.64 stops (-6.02 vs the open ground), picture lum 0.0195
+   L low_south_west sealed 0.1: scene -7.87 stops (-5.40 vs the open ground), picture lum 0.0265
+   L low_south_west sealed 0.25: scene -7.92 stops (-5.44 vs the open ground), picture lum 0.0305
+   L low_south_west sealed 0.5: scene -8.21 stops (-5.74 vs the open ground), picture lum 0.0221
+   L low_south_west sealed 1.0: scene -8.60 stops (-6.12 vs the open ground), picture lum 0.016
+   L low_south_west sealed eaves: scene -8.55 stops (-6.07 vs the open ground), picture lum 0.0163
+   L low_south_west sealed attic: scene -7.43 stops (-4.96 vs the open ground), picture lum 0.0438
+   W noon: outside scene -2.500366687774658 stops, inside -8.102385520935059: 5.60 stops apart; eye +0.03 out / +3.60 in (+3.57); settles 10.44 s going in, 0.8 s coming out; under-shoot coming out -0.05; start/end outside differ -0.12; frames median 8.33 p99 9.59 worst 10.4 hitches 0
+   W noon_run: outside scene -2.500490427017212 stops, inside -8.11843490600586: 5.62 stops apart; eye +0.03 out / +3.60 in (+3.57); settles 4.33 s going in, 1.88 s coming out; under-shoot coming out -0.0; start/end outside differ -0.12; frames median 8.35 p99 9.48 worst 10.3 hitches 0
+   W noon: room still for 60 frames, scene stops spread 0.000
+   W noon: room lum 0.0348 clipped 0.0 crushed 0.0 blue/red 0.289; looking out: doorway clipped 0.492, wall lum 0.0428; back room lum 0.0208
+   O night closed box 0.1, lamp on: inside wall 0.2808; outside it adds wall -0.00033 (-0.12% of inside, 0.00091 before), wall top -0.00005 (-0.02% of inside, 0.00071 before), wall corner -0.00013 (-0.05% of inside, 0.00080 before), foot 0.02245 (7.99% of inside, 0.00055 before), roof -0.00002 (-0.01% of inside, 0.00143 before)
+   O night closed box 0.25, lamp on: inside wall 0.4203; outside it adds wall 0.00001 (0.00% of inside, 0.00053 before), wall top 0.00001 (0.00% of inside, 0.00063 before), wall corner 0.00002 (0.01% of inside, 0.00049 before), foot 0.01935 (4.60% of inside, 0.00028 before), roof 0.00003 (0.01% of inside, 0.00140 before)
+   O night closed box 0.5, lamp on: inside wall 0.2949; outside it adds wall -0.00000 (-0.00% of inside, 0.00047 before), wall top -0.00000 (-0.00% of inside, 0.00062 before), wall corner -0.00000 (-0.00% of inside, 0.00041 before), foot 0.01515 (5.14% of inside, 0.00028 before), roof 0.00002 (0.01% of inside, 0.00138 before)
+   O night closed box eaves, lamp on: inside wall 0.4172; outside it adds wall 0.00105 (0.25% of inside, 0.00031 before), wall top 0.00363 (0.87% of inside, 0.00021 before), wall corner 0.00070 (0.17% of inside, 0.00035 before), foot 0.02003 (4.80% of inside, 0.00019 before), roof 0.00003 (0.01% of inside, 0.00126 before)
+   O noon closed box 0.1, lamp on: inside wall 0.2289; outside it adds wall 0.00061 (0.27% of inside, 0.11870 before), wall top 0.00037 (0.16% of inside, 0.12183 before), wall corner 0.00034 (0.15% of inside, 0.12727 before), foot 0.02457 (10.73% of inside, 0.02112 before), roof 0.00000 (0.00% of inside, 0.68123 before)
+   O noon closed box 0.25, lamp on: inside wall 0.3771; outside it adds wall 0.00001 (0.00% of inside, 0.10966 before), wall top 0.00001 (0.00% of inside, 0.10413 before), wall corner 0.00003 (0.01% of inside, 0.11492 before), foot 0.01941 (5.15% of inside, 0.02148 before), roof 0.00021 (0.06% of inside, 0.68033 before)
+   O noon closed box 0.5, lamp on: inside wall 0.1943; outside it adds wall -0.00003 (-0.02% of inside, 0.10483 before), wall top 0.00001 (0.00% of inside, 0.10513 before), wall corner 0.00000 (0.00% of inside, 0.09660 before), foot 0.01508 (7.76% of inside, 0.02024 before), roof 0.00023 (0.12% of inside, 0.66883 before)
+   O noon closed box eaves, lamp on: inside wall 0.3656; outside it adds wall 0.00068 (0.19% of inside, 0.08787 before), wall top 0.00337 (0.92% of inside, 0.09112 before), wall corner 0.00071 (0.19% of inside, 0.08969 before), foot 0.02006 (5.49% of inside, 0.01861 before), roof 0.00000 (0.00% of inside, 0.66760 before)
+   O night doorway, without the lamp, by metres from the room's middle (door at 3.0): -0.5:0.0006 0:0.0006 0.5:0.0006 1:0.0007 1.5:0.0006 2:0.0004 2.5:0.0005 3:0.0006 3.5:0.0008 4:0.0009 4.5:0.0011 5:0.0012 5.5:0.0012 6:0.0012 6.5:0.0013 7:0.0013 7.5:0.0013 8:0.0014
+   O night doorway, with it, by metres from the room's middle (door at 3.0): -0.5:0.0752 0:0.0898 0.5:0.0961 1:0.0968 1.5:0.0904 2:0.0804 2.5:0.0713 3:0.0619 3.5:0.0327 4:0.0276 4.5:0.0178 5:0.0129 5.5:0.0119 6:0.0113 6.5:0.0062 7:0.0040 7.5:0.0030 8:0.0024
+   O night doorway, the lamp's, by metres from the room's middle (door at 3.0): -0.5:0.0746 0:0.0892 0.5:0.0955 1:0.0961 1.5:0.0899 2:0.0799 2.5:0.0708 3:0.0613 3.5:0.0318 4:0.0267 4.5:0.0168 5:0.0117 5.5:0.0107 6:0.0100 6.5:0.0050 7:0.0027 7.5:0.0016 8:0.0011
+   O night doorway: the lamp's blue/red 0.399 inside, 0.538 outside
+   O dusk doorway, without the lamp, by metres from the room's middle (door at 3.0): -0.5:0.0050 0:0.0048 0.5:0.0053 1:0.0066 1.5:0.0046 2:0.0043 2.5:0.0051 3:0.0041 3.5:0.0005 4:0.0005 4.5:0.0005 5:0.0006 5.5:0.0006 6:0.0006 6.5:0.0005 7:0.0005 7.5:0.0005 8:0.0005
+   O dusk doorway, with it, by metres from the room's middle (door at 3.0): -0.5:0.0761 0:0.0906 0.5:0.0970 1:0.0984 1.5:0.0913 2:0.0811 2.5:0.0723 3:0.0634 3.5:0.0323 4:0.0272 4.5:0.0173 5:0.0123 5.5:0.0113 6:0.0106 6.5:0.0055 7:0.0032 7.5:0.0022 8:0.0016
+   O dusk doorway, the lamp's, by metres from the room's middle (door at 3.0): -0.5:0.0711 0:0.0858 0.5:0.0917 1:0.0918 1.5:0.0867 2:0.0768 2.5:0.0672 3:0.0593 3.5:0.0318 4:0.0267 4.5:0.0168 5:0.0117 5.5:0.0107 6:0.0100 6.5:0.0050 7:0.0027 7.5:0.0016 8:0.0011
+   O dusk doorway: the lamp's blue/red 0.375 inside, 0.429 outside
+   O noon doorway, without the lamp, by metres from the room's middle (door at 3.0): -0.5:0.0169 0:0.0129 0.5:0.0093 1:0.0133 1.5:0.0139 2:0.0139 2.5:0.0177 3:0.0231 3.5:0.1705 4:0.6700 4.5:0.6795 5:0.6809 5.5:0.6830 6:0.6832 6.5:0.6832 7:0.6832 7.5:0.6865 8:0.6948
+   O noon doorway, with it, by metres from the room's middle (door at 3.0): -0.5:0.0810 0:0.0972 0.5:0.1030 1:0.1077 1.5:0.1034 2:0.0942 2.5:0.0895 3:0.0851 3.5:0.2115 4:0.7137 4.5:0.7002 5:0.6994 5.5:0.6973 6:0.6974 6.5:0.6970 7:0.6980 7.5:0.6975 8:0.6948
+   O noon doorway, the lamp's, by metres from the room's middle (door at 3.0): -0.5:0.0640 0:0.0843 0.5:0.0936 1:0.0944 1.5:0.0895 2:0.0803 2.5:0.0719 3:0.0620 3.5:0.0410 4:0.0437 4.5:0.0207 5:0.0186 5.5:0.0142 6:0.0142 6.5:0.0138 7:0.0148 7.5:0.0110 8:0.0000
+indoor_outdoor: PROBLEMS 8
+   O night: lamplight comes through a closed box (0.1) onto its foot: 8.0% of the wall inside
+   O night: lamplight comes through a closed box (0.25) onto its foot: 4.6% of the wall inside
+   O night: lamplight comes through a closed box (0.5) onto its foot: 5.1% of the wall inside
+   O night: lamplight comes through a closed box (eaves) onto its foot: 4.8% of the wall inside
+   O noon: lamplight comes through a closed box (0.1) onto its foot: 10.7% of the wall inside
+   O noon: lamplight comes through a closed box (0.25) onto its foot: 5.1% of the wall inside
+   O noon: lamplight comes through a closed box (0.5) onto its foot: 7.8% of the wall inside
+   O noon: lamplight comes through a closed box (eaves) onto its foot: 5.5% of the wall inside

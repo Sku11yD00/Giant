@@ -1,0 +1,9 @@
+specs 115 commit 2eb0760f0547ba7bb449c2575b7cf5dc5bfc68c7 01:00:54
+X8 compiled 115 / 115 01:02:06
+X8 crates rc 0 2.1 min clean driver resets 0 01:04:10
+X8 io rc 1 7.4 min clean driver resets 0 01:11:35
+X8 tower rc 0 0.4 min clean driver resets 0 01:11:57
+X8 cost rc 0 0.7 min clean driver resets 0 01:12:37
+destruction dl rc 1 1.1 min clean driver resets 0 01:13:43
+N compiled 115 / 115 01:14:51
+N io rc 1 2.3 min clean driver resets 0 01:17:11

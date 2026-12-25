@@ -1,0 +1,3 @@
+X8 uncapped street {'gi_ms': 1.6158, 'gi_ms_max': 2.0312321186065674, 'ms_per_brick': 0.0021, 'lit': 256, 'gpu_frame_ms': 4.1945, 'samples': 31}
+X8 uncapped houses {'gi_ms': 1.6098, 'gi_ms_max': 2.0779199600219727, 'ms_per_brick': 0.0032, 'lit': 256, 'gpu_frame_ms': 3.9812, 'samples': 31}
+X8 uncapped over {'gi_ms': 1.6588, 'gi_ms_max': 2.218751907348633, 'ms_per_brick': 0.0029, 'lit': 256, 'gpu_frame_ms': 4.6829, 'samples': 31}

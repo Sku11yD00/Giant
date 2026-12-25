@@ -1,0 +1,29 @@
+O night closed box 0.1, lamp on: inside wall 0.2937; outside it adds wall 0.00120 (0.41% of inside, 0.00053 before), wall top 0.00098 (0.33% of inside, 0.00058 before), wall corner 0.00080 (0.27% of inside, 0.00055 before), foot 0.02347 (7.99% of inside, 0.00012 before), roof 0.00004 (0.01% of inside, 0.00093 before)
+O night closed box 0.25, lamp on: inside wall 0.3217; outside it adds wall 0.00098 (0.31% of inside, 0.00053 before), wall top 0.00052 (0.16% of inside, 0.00060 before), wall corner 0.00081 (0.25% of inside, 0.00053 before), foot 0.02094 (6.51% of inside, 0.00013 before), roof 0.00003 (0.01% of inside, 0.00110 before)
+O night closed box 0.5, lamp on: inside wall 0.3957; outside it adds wall 0.00042 (0.11% of inside, 0.00051 before), wall top 0.00028 (0.07% of inside, 0.00058 before), wall corner 0.00040 (0.10% of inside, 0.00052 before), foot 0.01559 (3.94% of inside, 0.00016 before), roof 0.00002 (0.00% of inside, 0.00118 before)
+O night closed box eaves, lamp on: inside wall 0.3218; outside it adds wall 0.00141 (0.44% of inside, 0.00038 before), wall top 0.00273 (0.85% of inside, 0.00047 before), wall corner 0.00107 (0.33% of inside, 0.00041 before), foot 0.02076 (6.45% of inside, 0.00013 before), roof 0.00002 (0.01% of inside, 0.00113 before)
+O noon closed box 0.1, lamp on: inside wall 0.3664; outside it adds wall 0.00108 (0.30% of inside, 0.12113 before), wall top 0.00084 (0.23% of inside, 0.12762 before), wall corner 0.00086 (0.23% of inside, 0.13016 before), foot 0.02346 (6.40% of inside, 0.02444 before), roof 0.00000 (0.00% of inside, 0.66563 before)
+O noon closed box 0.25, lamp on: inside wall 0.3804; outside it adds wall 0.00106 (0.28% of inside, 0.12573 before), wall top 0.00047 (0.12% of inside, 0.11203 before), wall corner 0.00061 (0.16% of inside, 0.13194 before), foot 0.02078 (5.46% of inside, 0.02395 before), roof 0.00000 (0.00% of inside, 0.66661 before)
+O noon closed box 0.5, lamp on: inside wall 0.4412; outside it adds wall 0.00031 (0.07% of inside, 0.13443 before), wall top 0.00030 (0.07% of inside, 0.10433 before), wall corner 0.00060 (0.13% of inside, 0.12947 before), foot 0.01555 (3.52% of inside, 0.01979 before), roof 0.00000 (0.00% of inside, 0.66661 before)
+O noon closed box eaves, lamp on: inside wall 0.3732; outside it adds wall 0.00124 (0.33% of inside, 0.09257 before), wall top 0.00261 (0.70% of inside, 0.08739 before), wall corner 0.00105 (0.28% of inside, 0.10690 before), foot 0.02065 (5.53% of inside, 0.02181 before), roof 0.00000 (0.00% of inside, 0.66661 before)
+O night doorway, without the lamp, by metres from the room's middle (door at 3.0): -0.5:0.0003 0:0.0004 0.5:0.0005 1:0.0005 1.5:0.0005 2:0.0006 2.5:0.0006 3:0.0006 3.5:0.0008 4:0.0009 4.5:0.0011 5:0.0012 5.5:0.0012 6:0.0012 6.5:0.0013 7:0.0013 7.5:0.0013 8:0.0013
+O night doorway, with it, by metres from the room's middle (door at 3.0): -0.5:0.0826 0:0.0950 0.5:0.1050 1:0.1006 1.5:0.0891 2:0.0735 2.5:0.0612 3:0.0547 3.5:0.0339 4:0.0299 4.5:0.0213 5:0.0146 5.5:0.0102 6:0.0082 6.5:0.0062 7:0.0041 7.5:0.0030 8:0.0023
+O night doorway, the lamp's, by metres from the room's middle (door at 3.0): -0.5:0.0823 0:0.0946 0.5:0.1045 1:0.1001 1.5:0.0886 2:0.0729 2.5:0.0605 3:0.0541 3.5:0.0332 4:0.0290 4.5:0.0201 5:0.0134 5.5:0.0090 6:0.0069 6.5:0.0049 7:0.0028 7.5:0.0017 8:0.0010
+O night doorway: the lamp's blue/red 0.432 inside, 0.532 outside
+O dusk doorway, without the lamp, by metres from the room's middle (door at 3.0): -0.5:0.0001 0:0.0002 0.5:0.0002 1:0.0002 1.5:0.0002 2:0.0002 2.5:0.0003 3:0.0003 3.5:0.0003 4:0.0004 4.5:0.0004 5:0.0005 5.5:0.0005 6:0.0005 6.5:0.0005 7:0.0005 7.5:0.0005 8:0.0005
+O dusk doorway, with it, by metres from the room's middle (door at 3.0): -0.5:0.0823 0:0.0946 0.5:0.1047 1:0.1001 1.5:0.0889 2:0.0731 2.5:0.0608 3:0.0543 3.5:0.0335 4:0.0293 4.5:0.0206 5:0.0139 5.5:0.0095 6:0.0074 6.5:0.0054 7:0.0033 7.5:0.0022 8:0.0015
+O dusk doorway, the lamp's, by metres from the room's middle (door at 3.0): -0.5:0.0822 0:0.0944 0.5:0.1046 1:0.0999 1.5:0.0886 2:0.0729 2.5:0.0605 3:0.0540 3.5:0.0331 4:0.0290 4.5:0.0201 5:0.0134 5.5:0.0090 6:0.0069 6.5:0.0049 7:0.0028 7.5:0.0017 8:0.0010
+O dusk doorway: the lamp's blue/red 0.404 inside, 0.442 outside
+O noon doorway, without the lamp, by metres from the room's middle (door at 3.0): -0.5:0.0367 0:0.0371 0.5:0.0356 1:0.0408 1.5:0.0535 2:0.0536 2.5:0.0641 3:0.0733 3.5:0.2078 4:0.7109 4.5:0.7120 5:0.7120 5.5:0.7188 6:0.7282 6.5:0.7282 7:0.7310 7.5:0.7282 8:0.7130
+O noon doorway, with it, by metres from the room's middle (door at 3.0): -0.5:0.1194 0:0.1321 0.5:0.1406 1:0.1416 1.5:0.1424 2:0.1267 2.5:0.1247 3:0.1278 3.5:0.2371 4:0.7336 4.5:0.7304 5:0.7271 5.5:0.7273 6:0.7315 6.5:0.7315 7:0.7315 7.5:0.7282 8:0.7130
+O noon doorway, the lamp's, by metres from the room's middle (door at 3.0): -0.5:0.0826 0:0.0950 0.5:0.1050 1:0.1008 1.5:0.0889 2:0.0731 2.5:0.0605 3:0.0545 3.5:0.0293 4:0.0227 4.5:0.0185 5:0.0152 5.5:0.0085 6:0.0033 6.5:0.0033 7:0.0006 7.5:0.0000 8:0.0000
+
+PROBLEMS:
+O night: lamplight comes through a closed box (0.1) onto its foot: 8.0% of the wall inside
+O night: lamplight comes through a closed box (0.25) onto its foot: 6.5% of the wall inside
+O night: lamplight comes through a closed box (0.5) onto its foot: 3.9% of the wall inside
+O night: lamplight comes through a closed box (eaves) onto its foot: 6.4% of the wall inside
+O noon: lamplight comes through a closed box (0.1) onto its foot: 6.4% of the wall inside
+O noon: lamplight comes through a closed box (0.25) onto its foot: 5.5% of the wall inside
+O noon: lamplight comes through a closed box (0.5) onto its foot: 3.5% of the wall inside
+O noon: lamplight comes through a closed box (eaves) onto its foot: 5.5% of the wall inside

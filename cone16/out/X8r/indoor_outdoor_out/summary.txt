@@ -1,0 +1,51 @@
+L noon sealed 0.1: scene -6.42 stops (-4.70 vs the open ground), picture lum 0.0904
+L noon sealed 0.25: scene -7.82 stops (-6.10 vs the open ground), picture lum 0.0266
+L noon sealed 0.5: scene -9.17 stops (-7.46 vs the open ground), picture lum 0.0139
+L noon sealed 1.0: scene -10.03 stops (-8.32 vs the open ground), picture lum 0.0127
+L noon sealed eaves: scene -8.78 stops (-7.06 vs the open ground), picture lum 0.0186
+L noon sealed attic: scene -8.24 stops (-6.53 vs the open ground), picture lum 0.0173
+L low_east sealed 0.1: scene -8.15 stops (-4.54 vs the open ground), picture lum 0.0222
+L low_east sealed 0.25: scene -9.48 stops (-5.86 vs the open ground), picture lum 0.0227
+L low_east sealed 0.5: scene -11.66 stops (-8.04 vs the open ground), picture lum 0.0113
+L low_east sealed 1.0: scene -13.87 stops (-10.25 vs the open ground), picture lum 0.0068
+L low_east sealed eaves: scene -11.01 stops (-7.39 vs the open ground), picture lum 0.0118
+L low_east sealed attic: scene -9.64 stops (-6.02 vs the open ground), picture lum 0.0195
+L low_south_west sealed 0.1: scene -7.87 stops (-5.40 vs the open ground), picture lum 0.0265
+L low_south_west sealed 0.25: scene -7.92 stops (-5.44 vs the open ground), picture lum 0.0305
+L low_south_west sealed 0.5: scene -8.21 stops (-5.74 vs the open ground), picture lum 0.0221
+L low_south_west sealed 1.0: scene -8.60 stops (-6.12 vs the open ground), picture lum 0.016
+L low_south_west sealed eaves: scene -8.55 stops (-6.07 vs the open ground), picture lum 0.0163
+L low_south_west sealed attic: scene -7.43 stops (-4.96 vs the open ground), picture lum 0.0438
+W noon: outside scene -2.500366687774658 stops, inside -8.102385520935059: 5.60 stops apart; eye +0.03 out / +3.60 in (+3.57); settles 10.44 s going in, 0.8 s coming out; under-shoot coming out -0.05; start/end outside differ -0.12; frames median 8.33 p99 9.59 worst 10.4 hitches 0
+W noon_run: outside scene -2.500490427017212 stops, inside -8.11843490600586: 5.62 stops apart; eye +0.03 out / +3.60 in (+3.57); settles 4.33 s going in, 1.88 s coming out; under-shoot coming out -0.0; start/end outside differ -0.12; frames median 8.35 p99 9.48 worst 10.3 hitches 0
+W noon: room still for 60 frames, scene stops spread 0.000
+W noon: room lum 0.0348 clipped 0.0 crushed 0.0 blue/red 0.289; looking out: doorway clipped 0.492, wall lum 0.0428; back room lum 0.0208
+O night closed box 0.1, lamp on: inside wall 0.2808; outside it adds wall -0.00033 (-0.12% of inside, 0.00091 before), wall top -0.00005 (-0.02% of inside, 0.00071 before), wall corner -0.00013 (-0.05% of inside, 0.00080 before), foot 0.02245 (7.99% of inside, 0.00055 before), roof -0.00002 (-0.01% of inside, 0.00143 before)
+O night closed box 0.25, lamp on: inside wall 0.4203; outside it adds wall 0.00001 (0.00% of inside, 0.00053 before), wall top 0.00001 (0.00% of inside, 0.00063 before), wall corner 0.00002 (0.01% of inside, 0.00049 before), foot 0.01935 (4.60% of inside, 0.00028 before), roof 0.00003 (0.01% of inside, 0.00140 before)
+O night closed box 0.5, lamp on: inside wall 0.2949; outside it adds wall -0.00000 (-0.00% of inside, 0.00047 before), wall top -0.00000 (-0.00% of inside, 0.00062 before), wall corner -0.00000 (-0.00% of inside, 0.00041 before), foot 0.01515 (5.14% of inside, 0.00028 before), roof 0.00002 (0.01% of inside, 0.00138 before)
+O night closed box eaves, lamp on: inside wall 0.4172; outside it adds wall 0.00105 (0.25% of inside, 0.00031 before), wall top 0.00363 (0.87% of inside, 0.00021 before), wall corner 0.00070 (0.17% of inside, 0.00035 before), foot 0.02003 (4.80% of inside, 0.00019 before), roof 0.00003 (0.01% of inside, 0.00126 before)
+O noon closed box 0.1, lamp on: inside wall 0.2289; outside it adds wall 0.00061 (0.27% of inside, 0.11870 before), wall top 0.00037 (0.16% of inside, 0.12183 before), wall corner 0.00034 (0.15% of inside, 0.12727 before), foot 0.02457 (10.73% of inside, 0.02112 before), roof 0.00000 (0.00% of inside, 0.68123 before)
+O noon closed box 0.25, lamp on: inside wall 0.3771; outside it adds wall 0.00001 (0.00% of inside, 0.10966 before), wall top 0.00001 (0.00% of inside, 0.10413 before), wall corner 0.00003 (0.01% of inside, 0.11492 before), foot 0.01941 (5.15% of inside, 0.02148 before), roof 0.00021 (0.06% of inside, 0.68033 before)
+O noon closed box 0.5, lamp on: inside wall 0.1943; outside it adds wall -0.00003 (-0.02% of inside, 0.10483 before), wall top 0.00001 (0.00% of inside, 0.10513 before), wall corner 0.00000 (0.00% of inside, 0.09660 before), foot 0.01508 (7.76% of inside, 0.02024 before), roof 0.00023 (0.12% of inside, 0.66883 before)
+O noon closed box eaves, lamp on: inside wall 0.3656; outside it adds wall 0.00068 (0.19% of inside, 0.08787 before), wall top 0.00337 (0.92% of inside, 0.09112 before), wall corner 0.00071 (0.19% of inside, 0.08969 before), foot 0.02006 (5.49% of inside, 0.01861 before), roof 0.00000 (0.00% of inside, 0.66760 before)
+O night doorway, without the lamp, by metres from the room's middle (door at 3.0): -0.5:0.0006 0:0.0006 0.5:0.0006 1:0.0007 1.5:0.0006 2:0.0004 2.5:0.0005 3:0.0006 3.5:0.0008 4:0.0009 4.5:0.0011 5:0.0012 5.5:0.0012 6:0.0012 6.5:0.0013 7:0.0013 7.5:0.0013 8:0.0014
+O night doorway, with it, by metres from the room's middle (door at 3.0): -0.5:0.0752 0:0.0898 0.5:0.0961 1:0.0968 1.5:0.0904 2:0.0804 2.5:0.0713 3:0.0619 3.5:0.0327 4:0.0276 4.5:0.0178 5:0.0129 5.5:0.0119 6:0.0113 6.5:0.0062 7:0.0040 7.5:0.0030 8:0.0024
+O night doorway, the lamp's, by metres from the room's middle (door at 3.0): -0.5:0.0746 0:0.0892 0.5:0.0955 1:0.0961 1.5:0.0899 2:0.0799 2.5:0.0708 3:0.0613 3.5:0.0318 4:0.0267 4.5:0.0168 5:0.0117 5.5:0.0107 6:0.0100 6.5:0.0050 7:0.0027 7.5:0.0016 8:0.0011
+O night doorway: the lamp's blue/red 0.399 inside, 0.538 outside
+O dusk doorway, without the lamp, by metres from the room's middle (door at 3.0): -0.5:0.0050 0:0.0048 0.5:0.0053 1:0.0066 1.5:0.0046 2:0.0043 2.5:0.0051 3:0.0041 3.5:0.0005 4:0.0005 4.5:0.0005 5:0.0006 5.5:0.0006 6:0.0006 6.5:0.0005 7:0.0005 7.5:0.0005 8:0.0005
+O dusk doorway, with it, by metres from the room's middle (door at 3.0): -0.5:0.0761 0:0.0906 0.5:0.0970 1:0.0984 1.5:0.0913 2:0.0811 2.5:0.0723 3:0.0634 3.5:0.0323 4:0.0272 4.5:0.0173 5:0.0123 5.5:0.0113 6:0.0106 6.5:0.0055 7:0.0032 7.5:0.0022 8:0.0016
+O dusk doorway, the lamp's, by metres from the room's middle (door at 3.0): -0.5:0.0711 0:0.0858 0.5:0.0917 1:0.0918 1.5:0.0867 2:0.0768 2.5:0.0672 3:0.0593 3.5:0.0318 4:0.0267 4.5:0.0168 5:0.0117 5.5:0.0107 6:0.0100 6.5:0.0050 7:0.0027 7.5:0.0016 8:0.0011
+O dusk doorway: the lamp's blue/red 0.375 inside, 0.429 outside
+O noon doorway, without the lamp, by metres from the room's middle (door at 3.0): -0.5:0.0169 0:0.0129 0.5:0.0093 1:0.0133 1.5:0.0139 2:0.0139 2.5:0.0177 3:0.0231 3.5:0.1705 4:0.6700 4.5:0.6795 5:0.6809 5.5:0.6830 6:0.6832 6.5:0.6832 7:0.6832 7.5:0.6865 8:0.6948
+O noon doorway, with it, by metres from the room's middle (door at 3.0): -0.5:0.0810 0:0.0972 0.5:0.1030 1:0.1077 1.5:0.1034 2:0.0942 2.5:0.0895 3:0.0851 3.5:0.2115 4:0.7137 4.5:0.7002 5:0.6994 5.5:0.6973 6:0.6974 6.5:0.6970 7:0.6980 7.5:0.6975 8:0.6948
+O noon doorway, the lamp's, by metres from the room's middle (door at 3.0): -0.5:0.0640 0:0.0843 0.5:0.0936 1:0.0944 1.5:0.0895 2:0.0803 2.5:0.0719 3:0.0620 3.5:0.0410 4:0.0437 4.5:0.0207 5:0.0186 5.5:0.0142 6:0.0142 6.5:0.0138 7:0.0148 7.5:0.0110 8:0.0000
+
+PROBLEMS:
+O night: lamplight comes through a closed box (0.1) onto its foot: 8.0% of the wall inside
+O night: lamplight comes through a closed box (0.25) onto its foot: 4.6% of the wall inside
+O night: lamplight comes through a closed box (0.5) onto its foot: 5.1% of the wall inside
+O night: lamplight comes through a closed box (eaves) onto its foot: 4.8% of the wall inside
+O noon: lamplight comes through a closed box (0.1) onto its foot: 10.7% of the wall inside
+O noon: lamplight comes through a closed box (0.25) onto its foot: 5.1% of the wall inside
+O noon: lamplight comes through a closed box (0.5) onto its foot: 7.8% of the wall inside
+O noon: lamplight comes through a closed box (eaves) onto its foot: 5.5% of the wall inside

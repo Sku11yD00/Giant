@@ -1,0 +1,21 @@
+skyscraper: NVIDIA GeForce RTX 5090 real gpu
+skyscraper: floor kit: 824 pieces, 16 lamps, made in 32 ms
+skyscraper: tower: 40 floors, 32960 pieces, 640 lamps; placed in 8 ms; next 120 frames worst 9.991900444030762 ms, median 8.275800704956055 ms
+skyscraper: leak_nocast cpu_ms 2.58 phases {'end_frame': 5.94, 'render': 1.76, 'render/instances': 0.58, 'render/tables': 0.3, 'render/light': 0.26, 'ui': 0.26, 'scene': 0.14, 'render/shadow_plan': 0.08}
+skyscraper: leak_nocast {'instances': 230, 'clusters': 237, 'triangles': 3978, 'occ_inst': 1152, 'occ_clusters': 0, 'lights': 15, 'casting': 0, 'shadow_no_room': 0, 'gpu_ms': 3.472127914428711, 'frame_median_ms': 8.334100723266602}
+skyscraper: leak_cast cpu_ms 2.86 phases {'end_frame': 5.67, 'render': 1.91, 'render/light': 0.65, 'render/instances': 0.58, 'render/tables': 0.29, 'ui': 0.26, 'scene': 0.14, 'render/shadow_plan': 0.08}
+skyscraper: leak_cast {'instances': 230, 'clusters': 237, 'triangles': 3978, 'occ_inst': 1152, 'occ_clusters': 0, 'lights': 5, 'casting': 5, 'shadow_no_room': 0, 'gpu_ms': 3.469599962234497, 'frame_median_ms': 8.294899940490723}
+skyscraper: leak_cast_no_bounce cpu_ms 2.15 phases {'end_frame': 6.41, 'render': 1.21, 'render/instances': 0.58, 'render/tables': 0.29, 'ui': 0.25, 'scene': 0.11, 'audio': 0.09, 'render/shadow_plan': 0.08}
+skyscraper: leak_cast_no_bounce {'instances': 230, 'clusters': 237, 'triangles': 3978, 'occ_inst': 1152, 'occ_clusters': 0, 'lights': 5, 'casting': 5, 'shadow_no_room': 0, 'gpu_ms': 1.7276480197906494, 'frame_median_ms': 8.318900108337402}
+skyscraper: leak_all_off_no_bounce cpu_ms 2.12 phases {'end_frame': 6.47, 'render': 1.12, 'render/instances': 0.58, 'ui': 0.23, 'render/tables': 0.19, 'scene': 0.14, 'render/shadow_plan': 0.08, 'physics': 0.07}
+skyscraper: leak_all_off_no_bounce {'instances': 230, 'clusters': 237, 'triangles': 3978, 'occ_inst': 1152, 'occ_clusters': 0, 'lights': 0, 'casting': 0, 'shadow_no_room': 0, 'gpu_ms': 1.649664044380188, 'frame_median_ms': 8.347800254821777}
+skyscraper: leak_all_off cpu_ms 2.11 phases {'end_frame': 6.45, 'render': 1.14, 'render/instances': 0.61, 'ui': 0.21, 'render/tables': 0.18, 'scene': 0.12, 'render/shadow_plan': 0.08, 'render/store': 0.07}
+skyscraper: leak_all_off {'instances': 230, 'clusters': 237, 'triangles': 3978, 'occ_inst': 1152, 'occ_clusters': 0, 'lights': 0, 'casting': 0, 'shadow_no_room': 0, 'gpu_ms': 3.3076159954071045, 'frame_median_ms': 8.36769962310791}
+skyscraper: light in a dark room, every other lamp on (eye held): lamps without shadows 0.007602860598364555, with shadows 0.0030074173237319987 (casting 5, no room 0, lit boxes {'binned': 15, 'faces_read': 456, 'forgets': 0, 'hidden': 0, 'known': 68, 'refused': 0, 'untried': 0}), all lamps off 0.0010680062315878266; without bounce light: casting 0.0011381723575467028 vs all off 0.0011381723575467028 (casting 5, lamps 5, lit boxes {'binned': 15, 'faces_read': 456, 'forgets': 0, 'hidden': 0, 'known': 68, 'refused': 0, 'untried': 0})
+skyscraper: PROBLEM light leaks into a dark room through walls/floors with lamps without shadows: 0.0076 vs 0.0011 all off
+skyscraper: ==== SUMMARY ====
+   floor kit: 824 pieces, 16 lamps, made in 32 ms
+   tower: 40 floors, 32960 pieces, 640 lamps; placed in 8 ms; next 120 frames worst 9.991900444030762 ms, median 8.275800704956055 ms
+   light in a dark room, every other lamp on (eye held): lamps without shadows 0.007602860598364555, with shadows 0.0030074173237319987 (casting 5, no room 0, lit boxes {'binned': 15, 'faces_read': 456, 'forgets': 0, 'hidden': 0, 'known': 68, 'refused': 0, 'untried': 0}), all lamps off 0.0010680062315878266; without bounce light: casting 0.0011381723575467028 vs all off 0.0011381723575467028 (casting 5, lamps 5, lit boxes {'binned': 15, 'faces_read': 456, 'forgets': 0, 'hidden': 0, 'known': 68, 'refused': 0, 'untried': 0})
+  PROBLEM light leaks into a dark room through walls/floors with lamps without shadows: 0.0076 vs 0.0011 all off
+skyscraper: RESULT PROBLEMS 1
