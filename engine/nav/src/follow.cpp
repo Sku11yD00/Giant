@@ -68,7 +68,7 @@ Steering PathFollower::steer(const DVec3& at, std::span<const Neighbour> near, c
     // ended by one standing in it.
     if (last && to_end <= static_cast<double>(pack)) {
         for (const Neighbour& n : near) {
-            if (!std::isfinite(n.position.x) || !std::isfinite(n.position.z) || length(n.velocity) > 0.1f) continue;
+            if (n.in_line || !std::isfinite(n.position.x) || !std::isfinite(n.position.z) || length(n.velocity) > 0.1f) continue;
             const float touching = radius + clean(n.radius, 0.0f, 5.0f, d.radius);
             const double gap = flat_distance(n.position, m_path.back());
             if (gap < to_end && flat_distance(at, n.position) <= touching + 0.6) {

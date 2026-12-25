@@ -137,6 +137,10 @@ GIANT_TEST("follow: one standing in the way ends a walk only within `pack` of th
     const Neighbour standing{{1.2, 0.0, 0.3}, {}, s.radius};
     // As it was (anywhere on the last stretch): there.
     GIANT_CHECK(f.steer({0, 0, 0}, {&standing, 1}, s).arrived);
+    // One not of its crowd (in line somewhere, or standing at an end of its own): no end to this walk.
+    Neighbour other = standing;
+    other.in_line = true;
+    GIANT_CHECK(!f.steer({0, 0, 0}, {&other, 1}, s).arrived);
     // A stretch of a longer way: never; it steps round and walks on to the end.
     s.pack = 0.0f;
     DVec3 at{0, 0, 0};

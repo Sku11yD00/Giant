@@ -16,6 +16,7 @@ giant_module(sim
 target_link_libraries(giant_sim PRIVATE third_party::jolt)
 
 giant_module_tests(sim
+  SHARDS 3
   SOURCES
     tests/test_breakage.cpp
     tests/test_cloth.cpp
@@ -38,5 +39,10 @@ if(GIANT_BUILD_TESTS)
   # a CI Windows runner and three times that on a slow one (it passed 600 s
   # twice with every case passing, each time on a runner where every other
   # test took two to three times as long too).
-  set_tests_properties(sim PROPERTIES TIMEOUT 1800)
+  # 2026-12-25: twice cut off at 1800 s on a slow Linux runner (GCC, sanitizers on) in the last of its
+  # rope tests, every test passing (a usual runner takes 300 to 1200 s): three shares, each well
+  # clear of the limit, which stays one for a hang.
+  foreach(shard RANGE 1 3)
+    set_tests_properties(sim_${shard} PROPERTIES TIMEOUT 1800)
+  endforeach()
 endif()

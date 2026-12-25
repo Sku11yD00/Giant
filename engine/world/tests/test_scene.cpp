@@ -2431,10 +2431,11 @@ GIANT_TEST("world: nav links save and load with a scene and a world, only when t
     c.name = "ladder";
     c.kind = NavLinkKind::climb;
     c.both_ways = true;
+    c.together = true;
     scene.nav_links = {a, b, c};
     const std::string text = save_scene(scene);
     GIANT_CHECK(contains(text, "\"nav_links\"") && contains(text, "gap by the mill") && contains(text, "\"kind\": \"drop\"") &&
-                contains(text, "\"both_ways\": true") && contains(text, "\"enabled\": false"));
+                contains(text, "\"both_ways\": true") && contains(text, "\"together\": true") && contains(text, "\"enabled\": false"));
     Scene loaded;
     GIANT_CHECK(!load_scene(text, loaded).has_value() && loaded.nav_links == scene.nav_links);
     Scene copy(scene);
