@@ -3,7 +3,7 @@
 in and out of a house in the sandbox town and tries to break the light on the way. Sections (each can be
 run alone: python indoor_outdoor_probe.py exe L W):
   L  sealed boxes (walls 0.1, 0.25, 0.5 and 1 m; eaves; a thin ceiling under a thick roof; no openings) at noon and with a low sun on one wall:
-     any light inside is a leak (scene_stops against the 1 m box; lit, light-only and bounce views)
+     any light inside is a leak (scene_stops against the open ground beside them; lit, light-only and bounce views)
   W  walks: from 12 m out, through the doorway, into the windowless back room and out again at 1.4 m/s
      (and a 6 m/s run at noon), the eye's exposure and the measured scene every frame, frame times;
      then still views (outside at the door, the threshold, the room, the room looking out, the back room,
@@ -25,7 +25,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gate_common import Editor, decode_png, frame_stats  # noqa: E402
+from gate_common import LIN, Editor, decode_png, frame_stats  # noqa: E402
 import sandbox  # noqa: E402
 
 HX, HZ = -35.0, -10.0      # the house's middle (west of the street, clear of the town's houses and grove)
@@ -62,14 +62,6 @@ CONDITIONS = [
     ("night_rain_lamp", 23.0, {"preset": "rain"}, True),
     ("night_snow", 2.0, {"preset": "snow"}, False),
 ]
-
-
-def srgb_to_linear(c):
-    c /= 255.0
-    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
-
-
-LIN = [srgb_to_linear(float(i)) for i in range(256)]
 
 
 def picture_stats(width, height, pixels, box=(0.0, 0.0, 1.0, 1.0)):
@@ -305,11 +297,16 @@ def main() -> int:
                     # The open ground beside them, which every box should be far darker than (compared with
                     # each other, a box that leaks less than the rest would pass for one that shuts out all).
                     t, bx, bz, fb = boxes_made[0]
-                    cam([bx, fb + 1.5, bz + 6.0], [bx, fb, bz + 14.0])
+                    cam([bx, fb + 1.5, bz + 6.0], [bx, fb - 1.0, bz + 7.5])
                     out = shot(f"L_{sun_name}_outside", settle=2.5)
                     for t, *_ in boxes_made:
                         r = results[(sun_name, t, "corner")]
-                        if r.get("stops") is not None and out.get("stops") is not None:
+                        if r.get("stops") is None or out.get("stops") is None:
+                            problem(f"no scene brightness for the sealed box ({t}, {sun_name})")
+                        elif r.get("lum") is not None and r["lum"] < 1e-3:
+                            # (A black picture leaves the eye's last scene standing: outside's.)
+                            note(f"L {sun_name} sealed {t}: black")
+                        else:
                             d = r["stops"] - out["stops"]
                             note(f"L {sun_name} sealed {t}: scene {r['stops']:.2f} stops "
                                  f"({d:+.2f} vs the open ground), picture lum {r.get('lum')}")

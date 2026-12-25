@@ -399,14 +399,15 @@ float3 trace_cone(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 origi
                                 depth);
         }
         // No step longer than a voxel beside something (a longer one could go over a wall a voxel thick
-        // and half miss it), up to two in the open. What is met stops the cone by the way that led to it.
+        // and half miss it), up to two in the open (seen by the blend, which reaches a voxel on: the
+        // nearest voxel alone says nothing of the next). What is met stops the cone by the way that led to it.
         float along = clamp(width * 0.5, size * 0.5, size);
         if (met.a > 1e-5) {
             const float stopped = (1.0 - a) * (1.0 - exp(-depth * (before > 0.0 ? before : along) / size));
             color += stopped * (met.rgb / met.a);
             a += stopped;
         } else {
-            along = max(along, min(width * 0.5, k_cone_open_step * size));
+            along = max(along, min(width * 0.5, (g_smooth_cones && used > min_level ? k_cone_open_step : 1.0) * size));
         }
         before = along;
         t += along;

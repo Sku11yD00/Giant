@@ -34,6 +34,7 @@ if not os.path.isdir(os.path.join(SRC, "engine")):
 for f in glob.glob(os.path.join(SRC, "tools", "*.py")): shutil.copy(f, PKG)
 shutil.copy(os.path.join(HERE, "destruction_light_probe.py"), PKG)
 shutil.copy(os.path.join(HERE, "indoor_outdoor_probe.py"), PKG)
+shutil.copy(os.path.join(HERE, "gate_common.py"), PKG)
 specs = re.findall(r"shaders/([\w./]+):(\w+):(\w+):(\w+)", open(os.path.join(SRC, "engine", "render", "CMakeLists.txt"), encoding="utf-8").read())
 REPS = {"W1": [], "W2": [("static const uint k_cones = 7;", "static const uint k_cones = 12;"), ("static const float k_cone_tan = 0.45;", "static const float k_cone_tan = 0.4;")]}
 
