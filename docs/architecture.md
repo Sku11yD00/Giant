@@ -9320,7 +9320,24 @@ it (it is hit as its capsule: no hit zones yet). Others it keeps clear of
 are the walkers in the 2 m squares round it (its own first) and the
 player. Stopping the simulation (even started again before the next
 frame) or another scene lets every walker go; `step_physics` steers them
-before each fixed step. Walker poses go to the drawing in a map of their
+before each fixed step.
+
+Many sent to one spot gather round it (`nav::PathFollower::steer`). Once
+others of its crowd (sent within 1 m of the same spot and come to rest)
+stand on its end or in its way there, a walker makes for a place beside
+one of them instead: six round each, 10 cm clear, the nearest the spot of
+those it can walk straight to and that nobody still walking has the better
+claim to (nearer it, or all but on it and nearer the spot). A place counts
+only as far out as a full disc of as many would reach
+(`nav::gather_radius`, from the room each takes up); with none in sight it
+goes on round the crowd to its open side, and is let stand farther out bit
+by bit after a lap (a wall takes up a side). Held off for 3 s it goes the
+other way round, then looks for its way again (shoved past a doorway),
+then stops there. One held up against others on their way too (a jam at a
+door) is not given up for a minute, and keeps less room to the others each
+time. A walk pushed about by others walking keeps 0.3 of its pace along
+its way, or a line of them along a wall would shove one another into it
+for good. Cost: about 2 us a walker a step with 48 others near. Walker poses go to the drawing in a map of their
 own (`scene_frame`'s `walkers`). Known limits: a
 walker is drawn in the cell the scene puts it in (one walking far may be
 culled with that cell); no animation is chosen for its pace yet; a stuck

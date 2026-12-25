@@ -85,7 +85,15 @@ public:
         double left_from = 0.0;   // metres of its path it had left then
         double expected = 0.0;    // metres it was steered to walk meanwhile
         double near_end_for = 0.0; // simulated seconds within 3 m of the end
+        // Its end crowded (nav::Steering): going round the crowd, or to a place beside those standing.
+        double rounded_for = 0.0; // simulated seconds it has gone round (nav::gather_radius)
+        double crowded_for = 0.0; // ... and since it was last looked at whether it gets on there,
+        DVec3 crowded_from{};     // from here
+        bool turned = false;      // kept from going round one way: it goes the other
+        void crowd_anew() { rounded_for = crowded_for = 0.0; turned = false; } // (sent somewhere else)
         float height = 1.8f;      // its character's, at the scene's size (as settings.radius and speed are)
+        u32 sought = 0;   // times its way was looked for again at a crowded end it could not get to
+        u32 jams = 0;     // times it was stuck among others walking (its way looked for again, not counted)
         u32 searches = 0; // the way looked for (1 + times stuck)
         float size = 1.0f;      // times the scene's scale it walks at (size_of)
         float made_size = 1.0f; // its character's
@@ -275,6 +283,13 @@ private:
         double waited = 0.0;   // the longest wait for it
     };
     std::vector<Over> m_over;
+    // Scratch: those come to rest where they were sent, and the room each takes up (nav::room_of).
+    struct There {
+        DVec3 target{};
+        float size = 1.0f;
+        double room = 0.0;
+    };
+    std::vector<There> m_there;
     Over* over(const DVec3& from, const DVec3& to, bool add);
     bool in_line_for(const world::Scene& scene, const Walker& w);
     u64 m_looks = 0; // steps looked at (before_step's)

@@ -8,12 +8,16 @@
 
 #include "giant_test.h"
 
+#include "giant/core/text_files.h"
 #include "giant/world/scene.h"
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <random>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -294,10 +298,8 @@ GIANT_TEST("walkers: one standing where it was sent does not end the walk of ano
     std::printf("    nine sent past a standing row: the furthest from its own spot %.2f m; two dozen at one spot: the outermost %.2f m from it\n", furthest, crowd_out);
     GIANT_CHECK(done == after.size() + crowd.size());
     GIANT_CHECK(furthest < 0.8); // (before: stopped at the row, 12 m short)
-    // (KNOWN: they stop in a trail behind the first to come, each touching one who is there, not in a ring
-    // round the spot: 6.6 m out for two dozen. Before, some never set off: those beside them had not yet,
-    // and one standing nearer the end ended the walk, 14 m out.)
-    GIANT_CHECK(crowd_out < 8.0);
+    // (Round the spot, not in a trail behind the first to come: that was 6.6 m out.)
+    GIANT_CHECK(crowd_out < 2.5);
     // ... and not piled onto one point: each has its own room.
     double nearest = 100.0;
     for (usize a = 0; a < crowd.size(); ++a) {
@@ -320,4 +322,84 @@ GIANT_TEST("walkers: one standing where it was sent does not end the walk of ano
     }
     const WalkerState::Walker& came = f.walkers.walkers().at(late);
     GIANT_CHECK(came.phase == WalkerState::Phase::arrived && std::hypot(came.feet.x - stander.feet.x, came.feet.z - stander.feet.z) < 1.5);
+}
+
+// GIANT_CROWD_SEED: other crowds.
+GIANT_TEST("walkers stress: crowds sent to one spot in the open, against a wall, in a corner, in a room through its door and with giants among them all come to rest close round it") {
+    const std::string seed_text = giant::environment_path("GIANT_CROWD_SEED").string();
+    std::mt19937 rng(seed_text.empty() ? 4242u : static_cast<u32>(std::strtoul(seed_text.c_str(), nullptr, 10)));
+    const auto unit = [&] { return static_cast<double>(rng() % 100001) / 100000.0; };
+    const char* const names[] = {"open", "wall", "corner", "room", "giants"};
+    for (int place = 0; place < 5; ++place) {
+        Fixture f;
+        std::unordered_map<world::EntityId, float> sizes;
+        f.walkers.size_of = [&](world::EntityId id) {
+            const auto it = sizes.find(id);
+            return it != sizes.end() ? it->second : 1.0f;
+        };
+        f.create({{"shape", "plane"}, {"position", {32.0, 0.0, 32.0}}, {"scale", {60.0, 1.0, 60.0}}});
+        const auto wall = [&](double x, double z, double wx, double wz) {
+            f.create({{"shape", "cube"}, {"position", {x, 1.5, z}}, {"scale", {wx, 3.0, wz}}});
+        };
+        // (A fence round the floor: none is shoved off its edge.)
+        wall(2.0, 32.0, 0.5, 60.0);
+        wall(62.0, 32.0, 0.5, 60.0);
+        wall(32.0, 2.0, 60.0, 0.5);
+        wall(32.0, 62.0, 60.0, 0.5);
+        const double sx = 32.0, sz = 40.0;
+        if (place == 1) wall(sx, sz + 0.8, 24.0, 0.4);
+        if (place == 2) {
+            wall(sx, sz + 0.8, 20.0, 0.4);
+            wall(sx + 0.8, sz - 5.0, 0.4, 12.0);
+        }
+        if (place == 3) {
+            // A room 10 m by 10 m, a door 2 m wide on the side they come from.
+            wall(sx, sz + 5.0, 10.4, 0.4);
+            wall(sx - 5.0, sz, 0.4, 10.0);
+            wall(sx + 5.0, sz, 0.4, 10.0);
+            wall(sx - 3.0, sz - 5.0, 4.0, 0.4);
+            wall(sx + 3.0, sz - 5.0, 4.0, 0.4);
+        }
+        const usize count = place == 3 ? 40 : 30 + rng() % 40;
+        std::vector<world::EntityId> crowd;
+        double room = 0.0;
+        for (usize k = 0; k < count; ++k) {
+            const world::EntityId id = f.person(8.0 + 1.6 * static_cast<double>(k % 28) + 0.3 * unit(), 8.0 + 2.0 * static_cast<double>(k / 28) + 0.3 * unit());
+            if (place == 4 && k % 9 == 4) sizes[id] = 2.0f + static_cast<float>(unit());
+            crowd.push_back(id);
+        }
+        GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+        for (const world::EntityId id : crowd) GIANT_CHECK(f.run("walk_to", {{"id", id}, {"to", {sx, 0.0, sz}}}).ok);
+        usize there = 0;
+        double seconds = 0.0;
+        for (; seconds < 240.0 && there < count; seconds += 0.1) {
+            f.nav.follow(f.state.scene, f.state.scene.untaken_changes());
+            f.nav.update(f.state.scene);
+            GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok);
+            there = 0;
+            for (const world::EntityId id : crowd) there += f.walkers.walkers().at(id).phase == WalkerState::Phase::arrived ? usize{1} : usize{0};
+        }
+        double out = 0.0, sum = 0.0, closest = 1e9;
+        usize failed = 0;
+        for (usize a = 0; a < count; ++a) {
+            const WalkerState::Walker& w = f.walkers.walkers().at(crowd[a]);
+            const double off = std::hypot(w.feet.x - sx, w.feet.z - sz);
+            out = std::max(out, off);
+            sum += off;
+            room += nav::room_of(w.radius());
+            failed += w.phase == WalkerState::Phase::failed ? usize{1} : usize{0};
+            for (usize b = a + 1; b < count; ++b) {
+                const WalkerState::Walker& o = f.walkers.walkers().at(crowd[b]);
+                closest = std::min(closest, std::hypot(w.feet.x - o.feet.x, w.feet.z - o.feet.z) / static_cast<double>(w.radius() + o.radius()));
+            }
+        }
+        // The disc they fill in the open; half of one against a wall, a quarter in a corner.
+        const double share = place == 1 ? 0.5 : (place == 2 ? 0.25 : 1.0);
+        const double disc = 0.525 * std::sqrt(room / share);
+        std::printf("    %s: %zu of %zu come to rest in %.0f s (%zu failed), the outermost %.1f m, the mean %.1f m from the spot (a full disc %.1f m), closest %.2f of touching\n",
+                    names[place], there, count, seconds, failed, out, sum / static_cast<double>(count), disc, closest);
+        GIANT_CHECK(there == count);
+        GIANT_CHECK(out < 1.6 * disc + 1.0);
+        GIANT_CHECK(closest > 0.85);
+    }
 }
