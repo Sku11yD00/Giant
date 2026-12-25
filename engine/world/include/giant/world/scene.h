@@ -459,25 +459,25 @@ struct HairCardLook {
 struct Grime {
     // Copies of one thing differ in brightness (0 to 1): each placed copy (an entity, a kit's
     // piece, a scattered item) gets a tone of its own that stays with it, and its colour is times
-    // 1 - copy_tone / 2 to 1 + copy_tone / 2 by it. Automatic by surface (grime_of): brick and metal
-    // 0.08, concrete 0.07, wood 0.14, dirt 0.22, foliage 0.16, standard 0.1, flesh 0. On a mesh in
-    // parts, every part takes the entity's.
+    // 1 - copy_tone / 2 to 1 + copy_tone / 2 by it. Automatic by surface (grime_of): metal 0.08,
+    // stone 0.1, wood 0.14, dirt 0.22, foliage 0.16, standard 0.1, flesh 0; what is laid edge to edge
+    // little, or its joints show: brick and concrete 0.03, plaster and drywall 0.02. On a mesh in parts, every part takes the entity's.
     std::optional<float> copy_tone;
     // Large soft blotches of dirt and wear (0 to 1), laid in the world (so a row of walls or a
     // pavement runs on across its pieces with no seam and no repeat), darker and a little rougher
     // where dirtier: colour times 1 - noise * 0.6 to 1 + noise * 0.6 at the extremes. Things that
     // can move (a body that is not fixed, a swing) carry theirs with them instead; what bends out of shape (characters, cloth, ropes) and what is
     // very smooth (roughness under 0.1) takes none. Automatic by
-    // surface (grime_of): concrete and brick 0.35, dirt 0.3, metal and standard 0.2, wood 0.15,
-    // foliage 0.1, flesh 0.
+    // surface (grime_of): stone and dirt 0.3, concrete and brick 0.25, metal, plaster and
+    // standard 0.2, wood 0.15, foliage 0.1, drywall 0.08, flesh 0.
     std::optional<float> noise;
     // The blotches' size: metres across the largest (0.25 to 64; a finer layer half as large lies
     // over them). Automatic by surface: concrete and dirt 4, brick and standard 3, metal 2, foliage
     // 2, wood 1.5.
     std::optional<float> noise_size;
     // Dirt splashed up from the ground (0 to 1): the foot of what stands on the terrain is browner,
-    // darker and rougher, all at the ground to none ground_height metres up, its edge ragged by the
-    // blotches. On its sides, not its tops or undersides; not on roads, what can move,
+    // darker and rougher, all at the ground to none ground_height metres up, its edge ragged by
+    // splashes of its own and the blotches. On its sides, not its tops or undersides; not on roads, what can move,
     // nor what takes no blotches; within 128 m of the camera. Automatic by surface: brick and concrete 0.5, wood 0.4, standard 0.3,
     // metal 0.25, dirt, foliage and flesh 0.
     std::optional<float> ground;

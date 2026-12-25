@@ -69,14 +69,14 @@ def build(tool, folder):
     for k in range(60):
         things.append(cube(f"slab{k}", (-118.0 + 4.0 * k, GROUND + 0.05, -20.0), (4.0, 0.1, 6.0),
                            [0.5, 0.5, 0.48], "concrete"))
-    # Rocks: squashed spheres (stone has no surface of its own yet: concrete).
+    # Rocks: squashed spheres.
     for k in range(40):
         x = -38.0 + (k % 8) * 2.2 + ((k * 37) % 10) * 0.08
         z = -4.0 + (k // 8) * 2.4 + ((k * 53) % 10) * 0.1
         s = 0.6 + ((k * 29) % 10) * 0.12
         things.append({"name": f"rock{k}", "shape": "sphere", "position": [x, GROUND + s * 0.25, z],
                        "scale": [s * 1.2, s * 0.6, s], "base_color": [0.4, 0.39, 0.36], "roughness": 0.9,
-                       "surface": "concrete"})
+                       "surface": "stone"})
     tool("create_entities", {"entities": things})
     # Scattered: grass clumps over the far field, rocks among them (their tones come from where they stand).
     clump = os.path.join(folder, "clump.glb").replace("\\", "/")
@@ -90,7 +90,7 @@ def build(tool, folder):
     tool("add_scatter_layer", {"name": "grime_rocks", "spacing": 3.0, "density": 0.5, "jitter": 1.0, "seed": 9,
                                "area": {"from": [-60, 30], "to": [60, 120]},
                                "items": [{"shape": "sphere", "scale": [0.4, 1.2], "base_color": [0.4, 0.39, 0.36],
-                                          "roughness": 0.9, "surface": "concrete"}]})
+                                          "roughness": 0.9, "surface": "stone"}]})
 
 
 def gpu(editor, frames=40):

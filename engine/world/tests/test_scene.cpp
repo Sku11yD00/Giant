@@ -1457,7 +1457,7 @@ GIANT_TEST("world: grime is automatic by surface, saves only what is given, and 
     GIANT_CHECK(grime_of(plain).copy_tone == 0.1f);
     Material brick;
     brick.surface = Surface::brick;
-    GIANT_CHECK(grime_of(brick).copy_tone == 0.08f);
+    GIANT_CHECK(grime_of(brick).copy_tone == 0.03f);
     Material metal;
     metal.surface = Surface::metal;
     GIANT_CHECK(grime_of(metal).copy_tone == 0.08f);
@@ -1513,13 +1513,13 @@ GIANT_TEST("world: grime's blotches are automatic by surface, kept in range, and
     GIANT_CHECK(grime_of(plain).noise == 0.2f && grime_of(plain).noise_size == 3.0f);
     Material concrete;
     concrete.surface = Surface::concrete;
-    GIANT_CHECK(grime_of(concrete).noise == 0.35f && grime_of(concrete).noise_size == 4.0f);
+    GIANT_CHECK(grime_of(concrete).noise == 0.25f && grime_of(concrete).noise_size == 4.0f);
     Material wood;
     wood.surface = Surface::wood;
     GIANT_CHECK(grime_of(wood).noise == 0.15f && grime_of(wood).noise_size == 1.5f);
     Material drywall;
     drywall.surface = Surface::drywall;
-    GIANT_CHECK(grime_of(drywall).noise == 0.08f && grime_of(drywall).copy_tone == 0.05f);
+    GIANT_CHECK(grime_of(drywall).noise == 0.08f && grime_of(drywall).copy_tone == 0.02f);
     Material flesh;
     flesh.surface = Surface::flesh;
     GIANT_CHECK(grime_of(flesh).noise == 0.0f);
@@ -1533,7 +1533,7 @@ GIANT_TEST("world: grime's blotches are automatic by surface, kept in range, and
     GIANT_CHECK(grime_of(given).noise == 0.0f && grime_of(given).noise_size == k_grime_noise_size_max);
     given.grime.noise = std::numeric_limits<float>::quiet_NaN();
     given.grime.noise_size = 0.01f;
-    GIANT_CHECK(grime_of(given).noise == 0.35f && grime_of(given).noise_size == k_grime_noise_size_min);
+    GIANT_CHECK(grime_of(given).noise == 0.25f && grime_of(given).noise_size == k_grime_noise_size_min);
 
     // Dirt from the ground: most on brick, none on dirt itself or leaves; given, within range.
     Material brick;

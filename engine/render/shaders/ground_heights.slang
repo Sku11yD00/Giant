@@ -27,13 +27,15 @@ WaterBed load_ground_heights(ByteAddressBuffer b, uint at) {
     w.table_offset = a.y;
     w.mask = a.z;
     w.pool = a.w;
-    w.samples = b.Load(at + 16u);
-    w.spacing = asfloat(b.Load(at + 20u));
-    w.tile_x = int(b.Load(at + 24u));
-    w.tile_z = int(b.Load(at + 28u));
-    w.corner = asfloat(b.Load2(at + 32u));
-    w.eye_y = asfloat(b.Load(at + 40u));
-    w.on = b.Load(at + 44u);
+    const uint4 c = b.Load4(at + 16u);
+    w.samples = c.x;
+    w.spacing = asfloat(c.y);
+    w.tile_x = int(c.z);
+    w.tile_z = int(c.w);
+    const uint4 d = b.Load4(at + 32u);
+    w.corner = asfloat(d.xy);
+    w.eye_y = asfloat(d.z);
+    w.on = d.w;
     return w;
 }
 int bed_floor_div(int v, int n) { return v >= 0 ? v / n : -((-v + n - 1) / n); }

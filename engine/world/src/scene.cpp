@@ -255,7 +255,7 @@ GrimeValues grime_of(const Material& m) {
     GrimeValues g;
     if (m.skin || m.eye || m.hair_cards || m.glass) return g; // (shaded by their own looks)
     // Each surface's: loose things (wood, dirt) vary most from copy to copy; what is laid edge to edge
-    // (brick walls, concrete slabs) little, or each joint shows as a step, their dirt in the blotches instead.
+    // (brick walls, concrete slabs, plaster) hardly, or each joint shows as a step, their dirt in the blotches instead.
     // Concrete and dirt take the most blotches, foliage the fewest.
     float tone = 0.1f;
     float noise = 0.2f;
@@ -269,12 +269,12 @@ GrimeValues grime_of(const Material& m) {
     case Surface::glass: tone = 0.0f; noise = 0.0f; break;
     case Surface::dirt: tone = 0.22f; noise = 0.3f; size = 4.0f; break;
     case Surface::foliage: tone = 0.16f; noise = 0.1f; size = 2.0f; break;
-    case Surface::brick: tone = 0.08f; noise = 0.35f; size = 3.0f; ground = 0.5f; up = 0.8f; break;
-    case Surface::concrete: tone = 0.07f; noise = 0.35f; size = 4.0f; ground = 0.5f; up = 0.8f; break;
+    case Surface::brick: tone = 0.03f; noise = 0.25f; size = 3.0f; ground = 0.5f; up = 0.8f; break;
+    case Surface::concrete: tone = 0.03f; noise = 0.25f; size = 4.0f; ground = 0.5f; up = 0.8f; break;
     case Surface::metal: tone = 0.08f; noise = 0.2f; size = 2.0f; ground = 0.25f; up = 0.4f; break;
-    case Surface::stone: tone = 0.1f; noise = 0.35f; size = 4.0f; ground = 0.5f; up = 0.8f; break;
-    case Surface::plaster: tone = 0.06f; noise = 0.2f; size = 4.0f; ground = 0.4f; up = 0.8f; break;
-    case Surface::drywall: tone = 0.05f; noise = 0.08f; size = 3.0f; break;
+    case Surface::stone: tone = 0.1f; noise = 0.3f; size = 4.0f; ground = 0.5f; up = 0.8f; break;
+    case Surface::plaster: tone = 0.02f; noise = 0.2f; size = 4.0f; ground = 0.4f; up = 0.8f; break;
+    case Surface::drywall: tone = 0.02f; noise = 0.08f; size = 3.0f; break;
     }
     const auto given = [](const std::optional<float>& v, float automatic, float lo, float hi) {
         return v && std::isfinite(*v) ? std::clamp(*v, lo, hi) : automatic;
