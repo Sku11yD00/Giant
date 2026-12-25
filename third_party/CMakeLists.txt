@@ -86,30 +86,42 @@ set(GIANT_DEFAULT_FONT ${imgui_SOURCE_DIR}/misc/fonts/Roboto-Medium.ttf CACHE IN
 # took from Feather; from the lucide-static npm archive, of which only the
 # font and its licence are unpacked). Each SHA-256 pinned; built into the
 # editor (editor/CMakeLists.txt).
-# A pinned file: kept when one that matches is there already (so it works offline), else fetched, tried
-# up to four times (a CI runner's download can be refused for a moment: HTTP 429 or 5xx), and its SHA-256
-# checked.
+# A pinned file: kept when one that matches is there already (so it works offline), else copied from
+# .downloads/ (named by its SHA-256, shared by every build folder; CI caches that folder, so its many
+# jobs do not each ask the host for the same files and get refused), else fetched, tried up to five
+# times over a minute (a CI runner's download can be refused for a moment: HTTP 429 or 5xx), and its
+# SHA-256 checked.
 function(giant_download_pinned url destination sha256)
-  if(EXISTS ${destination})
-    file(SHA256 ${destination} have)
-    if(have STREQUAL sha256)
-      return()
+  set(kept ${PROJECT_SOURCE_DIR}/.downloads/pinned/${sha256})
+  foreach(file IN ITEMS ${destination} ${kept})
+    if(EXISTS ${file})
+      file(SHA256 ${file} have)
+      if(have STREQUAL sha256)
+        if(NOT file STREQUAL destination)
+          configure_file(${kept} ${destination} COPYONLY)
+        elseif(NOT EXISTS ${kept})
+          configure_file(${destination} ${kept} COPYONLY)
+        endif()
+        return()
+      endif()
     endif()
-  endif()
-  foreach(attempt RANGE 1 4)
+  endforeach()
+  foreach(pause IN ITEMS 5 10 15 30 0)
     file(DOWNLOAD ${url} ${destination} TLS_VERIFY ON STATUS status)
     list(GET status 0 code)
     if(code EQUAL 0)
       file(SHA256 ${destination} have)
       if(have STREQUAL sha256)
+        configure_file(${destination} ${kept} COPYONLY)
         return()
       endif()
       message(FATAL_ERROR "${url}: SHA-256 ${have}, expected ${sha256}")
     endif()
     list(GET status 1 why)
-    message(STATUS "Download of ${url} failed (${why}), attempt ${attempt} of 4")
-    if(attempt LESS 4)
-      execute_process(COMMAND ${CMAKE_COMMAND} -E sleep 5)
+    message(STATUS "Download of ${url} failed (${why})")
+    if(pause GREATER 0)
+      message(STATUS "Trying again in ${pause} seconds")
+      execute_process(COMMAND ${CMAKE_COMMAND} -E sleep ${pause})
     endif()
   endforeach()
   file(REMOVE ${destination})
