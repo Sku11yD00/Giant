@@ -1,0 +1,26 @@
+L noon sealed 0.1: scene -6.60 stops (-4.89 vs the open ground), picture lum 0.0661
+L noon sealed 0.25: scene -7.56 stops (-5.85 vs the open ground), picture lum 0.0476
+L noon sealed 0.5: scene -9.70 stops (-7.99 vs the open ground), picture lum 0.0151
+L noon sealed 1.0: scene -10.37 stops (-8.65 vs the open ground), picture lum 0.0127
+L noon sealed eaves: scene -8.79 stops (-7.07 vs the open ground), picture lum 0.033
+L noon sealed attic: scene -8.48 stops (-6.76 vs the open ground), picture lum 0.0153
+L low_east sealed 0.1: scene -5.81 stops (-2.19 vs the open ground), picture lum 0.1125
+L low_east sealed 0.25: scene -6.15 stops (-2.53 vs the open ground), picture lum 0.1052
+L low_east sealed 0.5: scene -11.09 stops (-7.47 vs the open ground), picture lum 0.0155
+L low_east sealed 1.0: scene -12.09 stops (-8.47 vs the open ground), picture lum 0.012
+L low_east sealed eaves: scene -8.09 stops (-4.47 vs the open ground), picture lum 0.0212
+L low_east sealed attic: scene -6.69 stops (-3.07 vs the open ground), picture lum 0.0712
+L low_south_west sealed 0.1: scene -7.16 stops (-4.69 vs the open ground), picture lum 0.0411
+L low_south_west sealed 0.25: scene -7.32 stops (-4.84 vs the open ground), picture lum 0.0478
+L low_south_west sealed 0.5: scene -9.03 stops (-6.55 vs the open ground), picture lum 0.017
+L low_south_west sealed 1.0: scene -8.65 stops (-6.18 vs the open ground), picture lum 0.0158
+L low_south_west sealed eaves: scene -8.21 stops (-5.74 vs the open ground), picture lum 0.0297
+L low_south_west sealed attic: scene -7.42 stops (-4.95 vs the open ground), picture lum 0.0445
+W noon: outside scene -2.5000476837158203 stops, inside -8.150390625: 5.65 stops apart; eye +0.03 out / +3.60 in (+3.57); settles 10.44 s going in, 0.92 s coming out; under-shoot coming out -0.05; start/end outside differ -0.18; frames median 8.33 p99 9.70 worst 10.2 hitches 0
+W noon_run: outside scene -2.5000369548797607 stops, inside -8.195404052734375: 5.70 stops apart; eye +0.03 out / +3.60 in (+3.57); settles 4.32 s going in, 1.91 s coming out; under-shoot coming out -0.0; start/end outside differ -0.11; frames median 8.34 p99 9.77 worst 10.6 hitches 0
+W noon: room still for 60 frames, scene stops spread 0.000
+W noon: room lum 0.0353 clipped 0.0 crushed 0.0 blue/red 0.307; looking out: doorway clipped 0.493, wall lum 0.0425; back room lum 0.0262
+
+PROBLEMS:
+light leaks into a sealed box (0.1, low_east): only 2.19 stops under outside
+light leaks into a sealed box (0.25, low_east): only 2.53 stops under outside
