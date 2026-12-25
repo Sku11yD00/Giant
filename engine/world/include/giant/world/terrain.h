@@ -78,11 +78,13 @@ struct TerrainLayer {
     bool operator==(const TerrainLayer&) const = default;
 };
 
-// A layer's ground as a foot finds it: `ground` when set; else from the names of its images
-// (a scan's "Snow_Fresh", "Muddy_Ground", "Beach_Sand": snow, ice and frost; mud, swamp, clay;
-// sand, beach, dune; gravel, pebbles, scree; rock, stone, cliff, concrete, paving, cobbles;
-// grass, moss, forest floor, leaves; dirt, soil, earth), the first word found in that order;
-// else from its colour (pale and grey: snow); else dirt.
+// A layer's ground as a foot finds it: `ground` when set; else from the words of
+// its images' file names (a word beginning snow, ice, frost: snow; concrete, paving,
+// brick, cobble: rock; mud, swamp, clay: mud; gravel, pebble, scree: gravel; sand,
+// beach, dune: sand; rock, stone, cliff: rock; grass, moss, forest, leaves: grass;
+// dirt, soil, earth, ground: dirt; the first found in that order, and a word with
+// stone or rock in it, "sandstone", is rock); else, a layer with no images whose
+// colour is pale and grey: snow; else dirt.
 GroundKind ground_kind_of(const TerrainLayer& layer);
 // How a ground takes a footprint (each a share of what dirt does, which is how the ground took
 // every print before grounds were told apart).

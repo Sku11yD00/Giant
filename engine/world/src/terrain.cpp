@@ -5,7 +5,10 @@
 #include <algorithm>
 #include <atomic>
 #include <cmath>
+#include <initializer_list>
 #include <limits>
+#include <string>
+#include <vector>
 
 namespace giant::world {
 
@@ -484,40 +487,60 @@ std::optional<GroundKind> ground_kind_from_string(std::string_view name) {
 
 GroundKind ground_kind_of(const TerrainLayer& layer) {
     if (layer.ground != GroundKind::automatic) return layer.ground;
-    // The images' names (a file's, not its folders': a folder "Rocks" holds snow too).
-    std::string names;
-    for (const std::string* path : {&layer.maps.base_color, &layer.maps.normal, &layer.maps.roughness_metal, &layer.relief_map}) {
+    // The words of the images' file names (not their folders': a folder "Rocks" holds snow too),
+    // lower case, split at anything not a letter: "Snow_Fresh_4K" is snow, fresh, k.
+    std::vector<std::string> words;
+    bool named = false;
+    for (const std::string* path : {&layer.maps.base_color, &layer.maps.normal, &layer.maps.roughness_metal, &layer.maps.roughness,
+                                    &layer.maps.occlusion, &layer.relief_map}) {
         const usize slash = path->find_last_of("/\\");
-        for (const char c : slash == std::string::npos ? std::string_view(*path) : std::string_view(*path).substr(slash + 1)) {
-            names.push_back(static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c));
+        const std::string_view name = slash == std::string::npos ? std::string_view(*path) : std::string_view(*path).substr(slash + 1);
+        named = named || !name.empty();
+        std::string word;
+        for (const char c : name) {
+            if (c >= 'A' && c <= 'Z') {
+                word.push_back(static_cast<char>(c - 'A' + 'a'));
+            } else if (c >= 'a' && c <= 'z') {
+                word.push_back(c);
+            } else if (!word.empty()) {
+                words.push_back(std::move(word));
+                word.clear();
+            }
         }
-        names.push_back(' ');
+        if (!word.empty()) words.push_back(std::move(word));
     }
-    struct Word {
-        std::string_view word;
+    // A word that begins with one of these ("muddy", "pebbles"); the first kind found in this order
+    // (snow over everything; paving and brick over the clay or sand they are made of; stone in a
+    // word, "sandstone", "mudstone", is rock).
+    struct Kind {
         GroundKind kind;
+        std::initializer_list<std::string_view> starts;
     };
-    static constexpr Word k_words[] = {
-        {"snow", GroundKind::snow},     {"frost", GroundKind::snow},    {"ice", GroundKind::snow},
-        {"mud", GroundKind::mud},       {"swamp", GroundKind::mud},     {"bog", GroundKind::mud},
-        {"clay", GroundKind::mud},      {"sand", GroundKind::sand},     {"beach", GroundKind::sand},
-        {"dune", GroundKind::sand},     {"desert", GroundKind::sand},   {"gravel", GroundKind::gravel},
-        {"pebble", GroundKind::gravel}, {"scree", GroundKind::gravel},  {"shingle", GroundKind::gravel},
-        {"rock", GroundKind::rock},     {"stone", GroundKind::rock},    {"cliff", GroundKind::rock},
-        {"granite", GroundKind::rock},  {"basalt", GroundKind::rock},   {"concrete", GroundKind::rock},
-        {"asphalt", GroundKind::rock},  {"paving", GroundKind::rock},   {"cobble", GroundKind::rock},
-        {"brick", GroundKind::rock},    {"slate", GroundKind::rock},    {"grass", GroundKind::grass},
-        {"moss", GroundKind::grass},    {"meadow", GroundKind::grass},  {"lawn", GroundKind::grass},
-        {"turf", GroundKind::grass},    {"leaves", GroundKind::grass},  {"forest", GroundKind::grass},
-        {"dirt", GroundKind::dirt},     {"soil", GroundKind::dirt},     {"earth", GroundKind::dirt},
+    static const Kind k_kinds[] = {
+        {GroundKind::snow, {"snow", "frost", "ice", "icy", "glacier"}},
+        {GroundKind::rock, {"concrete", "asphalt", "paving", "pavement", "cobble", "brick", "tile", "sidewalk", "tarmac"}},
+        {GroundKind::mud, {"mud", "swamp", "bog", "clay", "marsh"}},
+        {GroundKind::gravel, {"gravel", "pebble", "scree", "shingle", "rubble"}},
+        {GroundKind::sand, {"sand", "beach", "dune", "desert"}},
+        {GroundKind::rock, {"rock", "stone", "cliff", "granite", "basalt", "slate", "boulder", "limestone", "marble"}},
+        {GroundKind::grass, {"grass", "moss", "meadow", "lawn", "turf", "leaves", "leaf", "forest", "foliage"}},
+        {GroundKind::dirt, {"dirt", "soil", "earth", "ground", "path", "trail"}},
     };
-    for (const Word& w : k_words) {
-        if (names.find(w.word) != std::string::npos) return w.kind;
+    for (const Kind& k : k_kinds) {
+        for (const std::string& w : words) {
+            for (const std::string_view start : k.starts) {
+                if (!w.starts_with(start)) continue;
+                // (A word with stone or rock in it is rock: sandstone, mudstone, icerock.)
+                const bool stony = w.find("stone") != std::string::npos || w.find("rock") != std::string::npos;
+                return stony && k.kind != GroundKind::snow ? GroundKind::rock : k.kind;
+            }
+        }
     }
-    // Pale and grey (linear): snow.
+    // With no images, the colour is the ground's own: pale and grey is snow. (With images it is a tint
+    // on them, often white.)
     const Vec3 c = layer.base_color;
     const float lo = std::min({c.x, c.y, c.z}), hi = std::max({c.x, c.y, c.z});
-    if (lo > 0.5f && hi - lo < 0.15f * hi) return GroundKind::snow;
+    if (!named && lo > 0.5f && hi - lo < 0.15f * hi) return GroundKind::snow;
     return GroundKind::dirt;
 }
 

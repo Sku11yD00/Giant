@@ -78,7 +78,9 @@ void drop_empty_paint(Terrain& terrain, std::span<const CellCoord> cells);
 // (u0, v0) metres from the dent's centre, row i of `along` samples at
 // offsets[j * along + i]. Between samples it is taken linearly; past the
 // grid the ground is not moved. Shared: made once, read by everything that
-// follows dents (the ground, crushed foliage, water stirred).
+// follows dents (the ground, crushed foliage, water stirred) at points, so
+// whoever makes one smooths it to what the ground can hold first (a
+// footprint: editor/src/footprint.h), and all read the same shape.
 struct DentStamp {
     u32 along = 0;
     u32 across = 0;
@@ -88,9 +90,8 @@ struct DentStamp {
     std::vector<float> offsets;
     // The farthest a sample lies from the dent's centre (0: no stamp worth the name).
     double reach() const;
-    // At (du, dv) from the centre, the mean over a square `span` metres a side (a ground sample's
-    // reach: detail finer than the ground can hold is averaged, not picked at random).
-    float at(double du, double dv, double span = 0.0) const;
+    // At (du, dv) from the centre (callers have checked reach() > 0).
+    float at(double du, double dv) const;
     bool operator==(const DentStamp&) const = default;
 };
 inline constexpr u32 k_max_dent_stamp_side = 256;
@@ -114,8 +115,8 @@ inline constexpr double k_max_dent_reach = 4096.0;
 // The ground's reach of a dent: metres from its centre (rim included; 0: not a dent).
 double dent_reach(const Dent& dent);
 // How much a dent lowers (positive: raises) the ground `du` metres along
-// its length and `dv` across it (a stamp's: averaged over `span` metres).
-float dent_offset(const Dent& dent, double du, double dv, double span = 0.0);
+// its length and `dv` across it.
+float dent_offset(const Dent& dent, double du, double dv);
 // Presses a dent in at (x, z) into the tiles there are, adding the cells
 // changed to `changed` (each once; `before`, when given, is told each one
 // just before it changes). Heights stay within k_max_terrain_height. The

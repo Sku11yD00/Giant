@@ -727,7 +727,7 @@ GIANT_TEST("terrain dent: turned, its length runs from +x toward +z; past the fa
     GIANT_CHECK(changed.empty());
 }
 
-GIANT_TEST("terrain dent: a stamp's own shape, turned with its yaw, averaged over a ground sample, nothing past its grid") {
+GIANT_TEST("terrain dent: a stamp's own shape, turned with its yaw, nothing past its grid") {
     // An L: a bar 8 m along u (from 0) and 2 m across, and a foot 2 m along at its end reaching 4 m across.
     auto stamp = std::make_shared<DentStamp>();
     stamp->along = 9;
@@ -744,8 +744,6 @@ GIANT_TEST("terrain dent: a stamp's own shape, turned with its yaw, averaged ove
     GIANT_CHECK(dent_offset(dent, 0.0, 0.0) == -1.0f && dent_offset(dent, 0.0, 2.0) == 0.0f && dent_offset(dent, 4.0, 2.0) == -1.0f);
     GIANT_CHECK(std::fabs(dent_offset(dent, 0.0, 0.5) + 0.5f) < 1e-6f); // linear between samples
     GIANT_CHECK(dent_offset(dent, 6.0, 0.0) == 0.0f && dent_offset(dent, 0.0, -3.5) == 0.0f); // past it
-    // Averaged over a 2 m sample: the bar's middle shallower than its line.
-    GIANT_CHECK(dent_offset(dent, 0.0, 0.0, 2.0) > -0.8f && dent_offset(dent, 0.0, 0.0, 2.0) < -0.2f);
     // Turned a quarter (its length along +z): the foot's reach across at z 36.
     Terrain t;
     t.set_samples(64);
@@ -781,6 +779,21 @@ GIANT_TEST("ground kinds: set, else from the images' names, else pale grey is sn
     GIANT_CHECK(ground_kind_of(l) == GroundKind::rock);
     l.maps.base_color = "forest_floor.png";
     GIANT_CHECK(ground_kind_of(l) == GroundKind::grass);
+    l.maps.base_color = "Red_Sandstone_01.png";
+    GIANT_CHECK(ground_kind_of(l) == GroundKind::rock);
+    l.maps.base_color = "clay_brick_wall.png";
+    GIANT_CHECK(ground_kind_of(l) == GroundKind::rock);
+    l.maps.base_color = "pebble_beach.png";
+    GIANT_CHECK(ground_kind_of(l) == GroundKind::gravel);
+    l.maps.base_color = "lattice_slice.png"; // (no word begins with ice)
+    GIANT_CHECK(ground_kind_of(l) == GroundKind::dirt);
+    // A scan named by its id, tinted white as scans are: dirt, not snow (a tint is not the ground's colour).
+    l.maps.base_color = "uk4mbcafw_4K_Albedo.jpg";
+    l.base_color = {1.0f, 1.0f, 1.0f};
+    GIANT_CHECK(ground_kind_of(l) == GroundKind::dirt);
+    l.maps.base_color.clear();
+    l.maps.roughness = "Frozen_Lake_Ice_Roughness.png"; // (any of its images)
+    GIANT_CHECK(ground_kind_of(l) == GroundKind::snow);
     l.ground = GroundKind::gravel;
     GIANT_CHECK(ground_kind_of(l) == GroundKind::gravel);
     TerrainLayer pale;
@@ -817,6 +830,7 @@ GIANT_TEST("ground give: the layers as they show at a point (bands, paint), dirt
     snow.ground = GroundKind::snow;
     snow.min_height = 100.0f; // above 100 m only
     snow.height_blend = 1.0f;
+    snow.min_slope = -10.0f; // (on level ground too: a band's edge at 0 lets half through)
     m.layers = {grass, snow};
     GIANT_CHECK(ground_give_at(t, m, 10.0, 10.0) == ground_give(GroundKind::grass));
     GIANT_CHECK(ground_give_at(t, m, 500.0, 10.0) == GroundGive{}); // (no ground)

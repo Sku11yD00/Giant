@@ -22,31 +22,43 @@ Vec3 turn(const Mat4& m, const Vec3& d) {
             m.at(2, 0) * d.x + m.at(2, 1) * d.y + m.at(2, 2) * d.z};
 }
 
-// A box blur `r` cells each way over a grid (`w` by `h`), along rows then columns.
+// A box blur `r` cells each way over a grid (`w` by `h`), along rows then columns, by running
+// sums (as cheap for a wide one as a narrow one); past the edges counts as none.
 void blur(std::vector<float>& g, u32 w, u32 h, i32 r) {
     if (r <= 0) return;
-    std::vector<float> t(g.size());
     const float n = static_cast<float>(2 * r + 1);
-    for (u32 y = 0; y < h; ++y) {
-        for (u32 x = 0; x < w; ++x) {
-            float s = 0.0f;
-            for (i32 k = -r; k <= r; ++k) {
-                const i64 xx = static_cast<i64>(x) + k;
-                if (xx >= 0 && xx < static_cast<i64>(w)) s += g[usize{y} * w + static_cast<usize>(xx)];
-            }
-            t[usize{y} * w + x] = s / n;
+    const auto line = [&](usize first, usize step, u32 count, std::vector<float>& out) {
+        // out[k]: the sum of the line's [k - r, k + r] / n.
+        double sum = 0.0;
+        for (i64 k = 0; k <= static_cast<i64>(r) && k < static_cast<i64>(count); ++k) sum += g[first + static_cast<usize>(k) * step];
+        for (u32 k = 0; k < count; ++k) {
+            out[k] = static_cast<float>(sum) / n;
+            const i64 add = static_cast<i64>(k) + r + 1, drop = static_cast<i64>(k) - r;
+            if (add < static_cast<i64>(count)) sum += g[first + static_cast<usize>(add) * step];
+            if (drop >= 0) sum -= g[first + static_cast<usize>(drop) * step];
         }
-    }
+    };
+    std::vector<float> out(std::max(w, h));
     for (u32 y = 0; y < h; ++y) {
-        for (u32 x = 0; x < w; ++x) {
-            float s = 0.0f;
-            for (i32 k = -r; k <= r; ++k) {
-                const i64 yy = static_cast<i64>(y) + k;
-                if (yy >= 0 && yy < static_cast<i64>(h)) s += t[static_cast<usize>(yy) * w + x];
-            }
-            g[usize{y} * w + x] = s / n;
-        }
+        line(usize{y} * w, 1, w, out);
+        std::copy(out.begin(), out.begin() + w, g.begin() + static_cast<std::ptrdiff_t>(usize{y} * w));
     }
+    for (u32 x = 0; x < w; ++x) {
+        line(x, w, h, out);
+        for (u32 y = 0; y < h; ++y) g[usize{y} * w + x] = out[y];
+    }
+}
+
+// The sole's level frame: its points along (u) and across (v) the way its toes point, from
+// `origin`'s level place; false when it points straight up or down.
+bool level_frame(const Vec3& forward, double& fx, double& fz) {
+    fx = forward.x;
+    fz = forward.z;
+    const double level = std::hypot(fx, fz);
+    if (!(level > 1e-3 * static_cast<double>(length(forward))) || !(level > 0.0)) return false;
+    fx /= level;
+    fz /= level;
+    return true;
 }
 
 } // namespace
@@ -64,37 +76,46 @@ std::optional<PosedSole> pose_sole(const anim::FootSole& sole, std::span<const M
         out.points.push_back(w);
     }
     out.forward = place(turn(model[sole.joint], sole.forward));
-    // Its cell at the size it is drawn (the joints' own scale, then the entity's: the largest way).
-    const Vec3 c = turn(model[sole.joint], Vec3{sole.cell, 0.0f, 0.0f});
+    // Its cell at the size it is drawn: bind-space metres are the model's, times the entity's scale
+    // (the largest way).
     const float scale = std::max({std::fabs(at.scale.x), std::fabs(at.scale.y), std::fabs(at.scale.z)});
-    out.cell = length(c) * scale;
+    out.cell = sole.cell * scale;
     if (!finite3(out.forward) || !(out.cell > 0.0f) || !std::isfinite(out.cell)) return std::nullopt;
     return out;
 }
 
 DVec3 sole_middle(const PosedSole& sole) {
     if (sole.points.empty()) return sole.origin;
-    float lo_x = sole.points[0].x, hi_x = lo_x, lo_z = sole.points[0].z, hi_z = lo_z, low = sole.points[0].y;
+    // The middle of its outline in its own frame (along and across the way its toes point), as the
+    // print is laid out; else of its box on the ground.
+    double fx = 1.0, fz = 0.0;
+    if (!level_frame(sole.forward, fx, fz)) {
+        fx = 1.0;
+        fz = 0.0;
+    }
+    double lo_u = 1e300, hi_u = -1e300, lo_v = 1e300, hi_v = -1e300;
+    float low = sole.points[0].y;
     for (const Vec3& p : sole.points) {
-        lo_x = std::min(lo_x, p.x);
-        hi_x = std::max(hi_x, p.x);
-        lo_z = std::min(lo_z, p.z);
-        hi_z = std::max(hi_z, p.z);
+        const double u = p.x * fx + p.z * fz, v = p.z * fx - p.x * fz;
+        lo_u = std::min(lo_u, u);
+        hi_u = std::max(hi_u, u);
+        lo_v = std::min(lo_v, v);
+        hi_v = std::max(hi_v, v);
         low = std::min(low, p.y);
     }
-    return sole.origin + DVec3{0.5 * (static_cast<double>(lo_x) + hi_x), static_cast<double>(low), 0.5 * (static_cast<double>(lo_z) + hi_z)};
+    const double u = 0.5 * (lo_u + hi_u), v = 0.5 * (lo_v + hi_v);
+    return sole.origin + DVec3{u * fx - v * fz, static_cast<double>(low), u * fz + v * fx};
 }
 
-std::optional<world::Dent> press_sole(const PosedSole& sole, float depth, const world::GroundGive& ground) {
+std::optional<world::Dent> press_sole(const PosedSole& sole, float depth, const world::GroundGive& ground, double spacing) {
     const float give = std::isfinite(ground.give) ? std::max(ground.give, 0.0f) : 1.0f;
-    const float sink = depth * give;
-    if (sole.points.size() < 4 || !(sink > 0.0f) || !std::isfinite(sink) || !(sole.cell > 0.0f)) return std::nullopt;
+    const float sink = std::min(depth * give, k_max_print_depth);
+    if (sole.points.size() < 4 || !(sink > 0.0f) || !std::isfinite(sink) || !(sole.cell > 0.0f) || !std::isfinite(sole.cell)) {
+        return std::nullopt;
+    }
     // Its frame: u along the way its toes point (level), v across.
-    double fx = sole.forward.x, fz = sole.forward.z;
-    const double fl = std::hypot(fx, fz);
-    if (!(fl > 1e-9)) return std::nullopt;
-    fx /= fl;
-    fz /= fl;
+    double fx = 1.0, fz = 0.0;
+    if (!level_frame(sole.forward, fx, fz)) return std::nullopt;
     const DVec3 middle = sole_middle(sole);
     const double mx = middle.x - sole.origin.x, mz = middle.z - sole.origin.z;
     struct Flat {
@@ -116,18 +137,24 @@ std::optional<world::Dent> press_sole(const PosedSole& sole, float depth, const 
         flat.push_back(f);
     }
     const double length_m = hi_u - lo_u, width = hi_v - lo_v;
-    if (!(length_m > 0.0) || !(width > 0.0)) return std::nullopt;
+    if (!(length_m > 0.0) || !(width > 0.0) || 0.5 * std::hypot(length_m, width) > k_max_print_reach) return std::nullopt;
     const float soften = std::isfinite(ground.soften) ? std::clamp(ground.soften, 0.0f, 1.0f) : 0.0f;
     const float rim = std::isfinite(ground.rim) ? std::clamp(ground.rim, 0.0f, 1.0f) : 0.0f;
-    // Round it: the rim's band (a fifth of its width) and its slump, past the outline.
+    // Round it: the rim's band (a fifth of its width), its slump, and the ground's own spacing (the
+    // print is smoothed over a sample, so every reader takes the shape the ground holds).
     const double rim_band = rim > 0.0f ? 0.2 * width : 0.0;
     const double slump = static_cast<double>(soften) * width / 3.0;
-    const double margin = std::max(rim_band, slump) + 1.0 * static_cast<double>(sole.cell);
+    const double smooth = std::isfinite(spacing) && spacing > 0.0 ? 0.5 * spacing : 0.0;
     double cell = static_cast<double>(sole.cell);
-    const double span = std::max(length_m, width) + 2.0 * margin;
-    cell = std::max(cell, span / static_cast<double>(k_max_print_side - 1));
-    const u32 along = std::clamp<u32>(static_cast<u32>(std::ceil((length_m + 2.0 * margin) / cell)) + 1, 2, k_max_print_side);
-    const u32 across = std::clamp<u32>(static_cast<u32>(std::ceil((width + 2.0 * margin) / cell)) + 1, 2, k_max_print_side);
+    const double reach_past = slump + smooth + rim_band; // (how far the blurs below spread it)
+    cell = std::max(cell, (std::max(length_m, width) + 2.0 * reach_past) / static_cast<double>(k_max_print_side - 8));
+    const i32 slump_cells = static_cast<i32>(std::lround(slump / cell));
+    const i32 smooth_cells = static_cast<i32>(std::lround(smooth / cell));
+    const i32 rim_cells = rim > 0.0f ? std::max<i32>(1, static_cast<i32>(std::lround(0.5 * rim_band / cell))) : 0;
+    // A whole number of cells round it, so the points fall on the samples.
+    const double margin = static_cast<double>(slump_cells + smooth_cells + 2 * rim_cells + 1) * cell;
+    const u32 along = std::clamp<u32>(static_cast<u32>(std::ceil((length_m + 2.0 * margin) / cell - 1e-9)) + 1, 2, k_max_print_side);
+    const u32 across = std::clamp<u32>(static_cast<u32>(std::ceil((width + 2.0 * margin) / cell - 1e-9)) + 1, 2, k_max_print_side);
     const double u0 = lo_u - margin, v0 = lo_v - margin;
     // The lowest point in each cell (the nearest cell to each), then cells with none filled from
     // their neighbours where the sole is round them (a coarse mesh, or one made coarser here).
@@ -171,13 +198,13 @@ std::optional<world::Dent> press_sole(const PosedSole& sole, float depth, const 
         any = any || press[k] > 0.0f;
     }
     if (!any) return std::nullopt;
-    blur(press, along, across, static_cast<i32>(std::lround(slump / cell)));
+    blur(press, along, across, slump_cells + smooth_cells);
     // The rim: the ground pushed up beside where it sank, fading over its band.
     std::vector<float> offsets(press.size(), 0.0f);
     std::vector<float> near(press.size(), 0.0f);
     if (rim > 0.0f) {
         for (usize k = 0; k < press.size(); ++k) near[k] = std::min(press[k] / sink, 1.0f);
-        blur(near, along, across, std::max<i32>(1, static_cast<i32>(std::lround(0.5 * rim_band / cell))));
+        blur(near, along, across, rim_cells);
     }
     float deepest = 0.0f;
     for (usize k = 0; k < press.size(); ++k) {

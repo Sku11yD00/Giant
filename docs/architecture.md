@@ -6054,30 +6054,38 @@ foot comes down its sole is posed as it is then (`pose_sole`: through its
 joints, toes bent, then the entity's size and turn) and the footfall lies
 at its outline's middle, its yaw the way its toes point. Worked, it is
 pressed (`press_sole`) as a `world::Dent` carrying its own shape
-(`world::DentStamp`, at most 96 samples a side, the sole's own spacing):
-its lowest point sinks the size's depth times how far the ground gives,
-every other point as much less as it stands higher (a heel that lands
-first digs deeper at the heel; an arch higher than the print is deep
+(`world::DentStamp`, at most 96 samples a side, the sole's own spacing,
+centred on the middle of its outline along and across the foot): its
+lowest point sinks the size's depth times how far the ground gives (100 m
+at most), every other point as much less as it stands higher (a heel that
+lands first digs deeper at the heel; an arch higher than the print is deep
 leaves none), its edge slumped and a rim pushed up round it by the
-ground. The ground's give is the layers' as they show there
+ground, and the whole smoothed over half the terrain's spacing each way,
+so what the ground can hold is what every reader of the dent finds at a
+point (the terrain, crushed foliage, stirred water, scatter and road
+scars read the same stamp; foliage is bent and road decals cleared over
+its bounding oval). The ground's give is the layers' as they show there
 (`world::ground_give_at`: bands and paint, the stack the renderer draws),
 each layer's `ground` (`world::GroundKind`: rock 0.05 of dirt's depth,
 gravel 0.4, grass 0.7, dirt 1, sand 1.3 with the softest edge, mud 1.6
-with the highest rim, snow 2.5 and crisp), automatic by default (from
-its images' file names, else pale grey is snow, else dirt; set it on
-the layer to override), with the weather's ground on it (wet ground goes
-toward mud, lying snow toward snow). The terrain takes a stamp averaged
-over each of its samples (`DentStamp::at` with the spacing), so detail
-finer than the ground holds is averaged, not picked at random; what
-follows dents (crushed foliage, stirred water, road scars) reads the same
-dent (foliage by its bounding oval). A plain shape, or a file with no
-sole (too few foot vertices), presses a person's oval times its size as
-before, given by the ground the same way. A print still needs a sole two
-of the terrain's spacings wide, so at the default 1 m spacing prints
-show from a foot 2 m wide (about seven times a person's); finer prints,
-for people and small giants, are another part. Cost: a sole is up to a
-few hundred points, posed once a footfall (two matrix products each) and
-pressed into a grid of at most 96 by 96 with two small box blurs.
+with the highest rim, snow 2.5 and crisp), automatic by default (from the
+words of its images' file names, "Snow_Fresh", "Muddy_Ground", a word
+with stone or rock in it, "sandstone", rock; else a layer with no images
+that is pale grey is snow; else dirt; set it on the layer, the Terrain
+panel's Ground, to override), with the weather's ground on it (wet ground
+goes toward mud, lying snow toward snow). A plain shape, a file with no
+sole (fewer than 8 foot vertices), a foot pointing straight down, or a
+sole reaching past 300 m (a person's oval at a thousand times reaches
+that far) presses a person's oval times its size as before, given by the
+ground the same way. A print still needs a sole two of the terrain's
+spacings wide, so at the default 1 m spacing prints show from a foot 2 m
+wide (about seven times a person's); finer prints, for people and small
+giants, are another part. Cost: a sole is at most 40 by 40 points (1,600;
+some 25 KB a foot at import), posed once a footfall put down (two matrix
+products a point), and pressed only when a print is due (after the cheap
+checks: depth, how soon, tiles dented) into a grid of at most 96 by 96
+with box blurs by running sums; a thousand such prints of a dense shoe at
+thirty times take 3.7 s with sanitizers on (debug).
 Left open: a footfall does not hurt or push the player or loose bodies
 under it (it is heard and shakes the view: part 13, below), presses nothing into a floor that is no terrain;
 no per-character override of the print yet (its file's sole is used);

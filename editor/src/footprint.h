@@ -37,16 +37,22 @@ struct PosedSole {
 // points or a joint is past `model`.
 std::optional<PosedSole> pose_sole(const anim::FootSole& sole, std::span<const Mat4> model, const world::Transform& at);
 
-// Where a posed sole lies on the ground (x, z: its outline's middle; y: its lowest point).
+// Where a posed sole lies on the ground (x, z: the middle of its outline along and across the way
+// its toes point, as press_sole lays the print out; y: its lowest point).
 DVec3 sole_middle(const PosedSole& sole);
 
-// The print it presses: a dent (world::Dent with its stamp) centred on its outline's middle, as
-// sole_middle has it. Its lowest point sinks `depth` metres times the ground's give into the ground,
-// every other point as much less as it stands higher (the arch, a heel's waist, a toe lifted: none
-// once higher than that); the ground round it is pushed up by the ground's rim and its edge
-// slumped by its softening. The grid is the sole's own (at most k_max_print_side samples a side;
-// a sole with fewer is made coarser). None when it presses nothing.
+// The print it presses: a dent (world::Dent with its stamp) centred on sole_middle. Its lowest point
+// sinks `depth` metres times the ground's give into the ground (k_max_print_depth at most), every
+// other point as much less as it stands higher (the arch, a heel's waist, a toe lifted: none once
+// higher than that); the ground round it is pushed up by the ground's rim and its edge slumped by
+// its softening; and the whole is smoothed over the ground's `spacing` (what the terrain can hold:
+// so everything that reads the dent at a point, foliage and water too, finds the ground it made).
+// The grid is the sole's own spacing (at most k_max_print_side samples a side: a bigger sole is
+// made coarser). None when it presses nothing, points straight up or down, or reaches past
+// k_max_print_reach (as far as a person's print at a thousand times: the caller presses that).
 inline constexpr u32 k_max_print_side = 96;
-std::optional<world::Dent> press_sole(const PosedSole& sole, float depth, const world::GroundGive& ground);
+inline constexpr float k_max_print_depth = 100.0f;
+inline constexpr double k_max_print_reach = 300.0;
+std::optional<world::Dent> press_sole(const PosedSole& sole, float depth, const world::GroundGive& ground, double spacing = 0.0);
 
 } // namespace giant::editor

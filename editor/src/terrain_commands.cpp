@@ -455,9 +455,14 @@ Json layer_schema() {
                 {"description", "What the ground is to a foot pressed into it: how deep footprints sink (snow deepest, "
                                 "then mud, sand, dirt, grass, gravel; rock takes none), the rim pushed up round them "
                                 "(mud's highest) and how soft their edges are (sand's softest). Default automatic: "
-                                "from the images' file names (snow, mud, sand, gravel, rock, grass, dirt and their "
-                                "kin), else pale grey ground is snow, else dirt (shown as ground_found). The weather "
-                                "adds its own on top (wet ground turns to mud, lying snow to snow)."}}}}}};
+                                "from the words of the images' file names (snow, ice; concrete, brick; mud, clay; "
+                                "gravel, pebbles; sand, beach; rock, stone; grass, moss; dirt, soil), else a layer "
+                                "with no images that is pale grey is snow, else dirt (shown as ground_found). The weather "
+                                "adds its own on top (wet ground turns to mud, lying snow to snow)."}}},
+              {"ground_found",
+               {{"type", "string"},
+                {"description", "Read only (get_terrain shows it; ignored here, so layers read can be sent back as they "
+                                "are): the ground automatic found, or the one set."}}}}}};
 }
 
 // Lowest and highest height of the tiles in `cells` that exist.
