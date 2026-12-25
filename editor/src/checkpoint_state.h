@@ -67,12 +67,24 @@ public:
     std::optional<Place> place(const EditorState& state) const;
     u32 respawns() const { return m_respawns; } // this play
     void count_respawn() { ++m_respawns; }
+    // Falling out of the world (world::FallLimit, set_fall_limit): whether the player's feet are under the
+    // limit now and it is to be put back for it. Once put back it is not again until its feet have been over
+    // the limit (a checkpoint that itself lies under the limit: it falls on from there, and is not put back
+    // every frame).
+    bool fell(const EditorState& state);
+    u32 falls() const { return m_falls; } // this play (not kept by saves)
+    void count_fall() {
+        ++m_falls;
+        m_under = true;
+    }
 
 private:
     std::optional<Checkpoint> m_reached;
     std::optional<Checkpoint> m_began;  // where this play's player first stood
     std::optional<Checkpoint> m_stood;  // and where it last stood on ground
     u32 m_respawns = 0;
+    u32 m_falls = 0;
+    bool m_under = false; // put back for a fall, and not over the limit since
     u64 m_play = 0;         // the play last seen (PlayState::plays; 0: none)
     u64 m_restored_for = 0; // the play a load's checkpoint is for
 };
@@ -81,5 +93,11 @@ private:
 // Returns why not ("": done): not playing, no checkpoints, or the player could not be put there. Not under a
 // menu (the caller closes it first).
 std::string respawn_player(EditorState& state, float fade_seconds);
+
+// Each frame, after CheckpointState::update: a player fallen under the world's fall limit is put back
+// (respawn_player, with the limit's fade). Not while a menu, the loading screen or photo mode is up (then once
+// play goes on); with nowhere to go back to yet (a game loaded in mid fall with no checkpoint and no start),
+// tried again each frame. True when it was.
+bool respawn_fallen(EditorState& state);
 
 } // namespace giant::editor

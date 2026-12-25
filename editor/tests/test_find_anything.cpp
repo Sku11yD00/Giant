@@ -156,7 +156,7 @@ GIANT_TEST("find anything commands: things, assets, panels, the Add menu and com
     {
         Editor e;
         // The panels and the Add menu as the editor's window gives them.
-        for (const char* name : {"Log", "Assets", "Commands"}) GIANT_CHECK(e.state.layout.add_panel({name, "Tools", "", DockSlot::right, true, 0, nullptr, nullptr}));
+        for (const char* name : {"Log", "Assets", "Commands"}) GIANT_CHECK(e.state.layout.add_panel({name, "Tools", "", DockSlot::right, true, 0, nullptr, nullptr, ""}));
         for (Placeable& p : default_placeables()) GIANT_CHECK(e.state.layout.add_placeable(std::move(p)));
         AssetScanner scanner(default_asset_types());
         e.state.assets = &scanner;
