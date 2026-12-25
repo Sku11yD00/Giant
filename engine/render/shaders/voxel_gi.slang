@@ -179,11 +179,21 @@ float4 voxel_met(Frame f, uint packed, float3 n, uint light, float3 lamp, float3
 // sample, and each would stop some again (the ground under a cone level with it made the foot of every
 // shaded wall 0.6 times as light as it should be). Held against ray-traced rooms, boxes and walls
 // (12-24: tools/cone_model.cpp).
-static const float k_depth_across = 4.0;
-static const float k_depth_along = 0.25;
+static const float k_depth_across = 6.0;
+static const float k_depth_along = 0.1;
 float voxel_depth(uint packed, float3 n, float3 dir) {
     return water_voxel(packed) || cut_voxel(packed) ? k_depth_across
                                                     : lerp(k_depth_along, k_depth_across, abs(dot(n, dir)));
+}
+
+// Whether a filled voxel (its face's normal `n` on the cone's side) is the surface the cone leaves
+// (`ground`: unit normal, offset) and not something it meets: its centre less than half a voxel above
+// the plane, a coarse voxel being fuller than what it holds. Not one that faces the cone, which is
+// never its own surface: a wall across from a cone that hugs the floor, the ceiling over a wall's
+// top (left out, coarse walls let the daylight into a shut room at its edges).
+static const float k_own_facing = -0.25;
+bool own_surface(float4 ground, float3 centre, float size, float3 n, float3 dir) {
+    return dot(ground.xyz, centre) - ground.w < 0.5 * size && dot(n, dir) >= k_own_facing;
 }
 
 // The sea (Frame::sea_level). Met by a cone going down across it from
@@ -296,15 +306,15 @@ float4 voxels_around(VoxelWorld w, RWByteAddressBuffer light, Frame f, ByteAddre
                 }
                 const float3 centre = l.origin + (float3(v) + 0.5) * size;
                 if (take) {
-                    take = dot(ground.xyz, centre) - ground.w >= 0.5 * size;
-                }
-                if (take) {
                     const uint packed = pool.Load(index * k_brick_bytes + 64 + at * 4);
+                    const float3 vn = face_normal(packed, origin - centre);
+                    if (own_surface(ground, centre, size, vn, dir)) {
+                        continue;
+                    }
                     // (A thin voxel: its face on the cone's side.)
                     const uint slot = face_slot(index, at, packed, origin - centre);
                     const uint lw = light.Load(slot * 4);
                     const float3 lamp = voxel_lamp(w, slot);
-                    const float3 vn = face_normal(packed, origin - centre);
                     const float4 here = wt * voxel_met(f, packed, vn, lw, lamp, dir, p, centre, size);
                     met += here;
                     depth += here.a * voxel_depth(packed, vn, dir);
@@ -315,13 +325,15 @@ float4 voxels_around(VoxelWorld w, RWByteAddressBuffer light, Frame f, ByteAddre
     return met;
 }
 
-// Cones: how many a hemisphere, the tan of their half angle, how much stopped counts as all, and
-// how many metres finer than half their width their samples are (see trace_cone).
-static const uint k_cones = 12;
-static const float k_cone_tan = 0.4;
+// Cones: how many a hemisphere, the tan of their half angle, how much stopped counts as all, how
+// many metres finer than half their width their samples are (see trace_cone), and how many voxels
+// a step through empty air may be.
+static const uint k_cones = 7;
+static const float k_cone_tan = 0.45;
 static const float k_cone_stopped = 0.95;
-static const float k_cone_near = 1.0;
-static const uint k_cone_steps = 48;
+static const float k_cone_near = 2.0;
+static const uint k_cone_steps = 64;
+static const float k_cone_open_step = 2.0;
 // RenderSettings::gi_smooth_cones (set by the pass that lights voxels).
 static bool g_smooth_cones = true;
 
@@ -341,6 +353,7 @@ float3 trace_cone(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 origi
     const float voxel0 = load_level(levels, w.levels_offset, 0).brick_size / 8.0;
     float3 color = float3(0.0, 0.0, 0.0);
     float a = 0.0;
+    float before = 0.0; // the step that led to this sample
     for (uint s = 0; s < k_cone_steps && a < k_cone_stopped; ++s) {
         const float width = 2.0 * t * k_cone_tan;
         // About half the cone's width; nearer, up to a quarter (a room's far side in voxels a room does
@@ -361,17 +374,19 @@ float3 trace_cone(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 origi
             break; // past the coarsest window
         }
         const float size = load_level(levels, w.levels_offset, used).brick_size / 8.0;
-        if (filled) {
-            filled = dot(ground.xyz, centre) - ground.w >= 0.5 * size;
-        }
         float4 met = float4(0.0, 0.0, 0.0, 0.0);
         float depth = 0.0;
+        uint packed = 0u;
+        float3 vn = dir;
         if (filled) {
-            const uint packed = pool.Load(index * k_brick_bytes + 64 + voxel * 4);
+            packed = pool.Load(index * k_brick_bytes + 64 + voxel * 4);
+            vn = face_normal(packed, origin - centre);
+            filled = !own_surface(ground, centre, size, vn, dir);
+        }
+        if (filled) {
             const uint slot = face_slot(index, voxel, packed, origin - centre); // (a thin voxel: its face on the cone's side)
             const uint lw = light.Load(slot * 4);
             const float3 lamp = voxel_lamp(w, slot);
-            const float3 vn = face_normal(packed, origin - centre);
             met = voxel_met(f, packed, vn, lw, lamp, dir, origin + dir * t, centre, size);
             depth = met.a * voxel_depth(packed, vn, dir);
         }
@@ -383,13 +398,17 @@ float3 trace_cone(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 origi
             met = voxels_around(w, light, f, levels, pool, table, origin, origin + dir * t, dir, ground, used, met, index,
                                 depth);
         }
-        // No step longer than a voxel: a longer one could go over a wall a voxel thick and half miss it.
-        const float along = clamp(width * 0.5, size * 0.5, size);
+        // No step longer than a voxel beside something (a longer one could go over a wall a voxel thick
+        // and half miss it), up to two in the open. What is met stops the cone by the way that led to it.
+        float along = clamp(width * 0.5, size * 0.5, size);
         if (met.a > 1e-5) {
-            const float stopped = (1.0 - a) * (1.0 - exp(-depth * along / size));
+            const float stopped = (1.0 - a) * (1.0 - exp(-depth * (before > 0.0 ? before : along) / size));
             color += stopped * (met.rgb / met.a);
             a += stopped;
+        } else {
+            along = max(along, min(width * 0.5, k_cone_open_step * size));
         }
+        before = along;
         t += along;
     }
     // (A cone stopped but for the last k_cone_stopped sees no sky: what the loop leaves off at is no
@@ -399,17 +418,20 @@ float3 trace_cone(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 origi
 
 // k_cones cones over the hemisphere around `n` from a voxel whose surface's
 // plane goes through `centre` (starting at `origin`), spread so that each stands for the same share
-// of the light by its cosine (a sunflower's spiral on the disc under the hemisphere).
+// of the light by its cosine (a sunflower's spiral on the disc under the hemisphere). `turn` (0 to 1,
+// each): how far this voxel's set is turned about the normal and drawn in or out. Neighbours' sets
+// differ and are averaged after (voxel_light.slang), so together they look every way: with one set
+// for all, a window seven cones hit from here and miss from there lit a wall in blocks.
 float3 gather_cones(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 origin, float3 n, float3 centre,
-                    uint min_level, float t) {
+                    uint min_level, float t, float2 turn) {
     const float4 ground = float4(n, dot(n, centre));
     const float3 helper = abs(n.y) < 0.99 ? float3(0.0, 1.0, 0.0) : float3(1.0, 0.0, 0.0);
     const float3 tx = normalize(cross(helper, n));
     const float3 ty = cross(n, tx);
     float3 sum = float3(0.0, 0.0, 0.0);
     for (uint k = 0; k < k_cones; ++k) {
-        const float out2 = (float(k) + 0.5) / float(k_cones);
-        const float phi = float(k) * 2.39996323;
+        const float out2 = (float(k) + 0.15 + 0.7 * turn.y) / float(k_cones);
+        const float phi = float(k) * 2.39996323 + turn.x * 2.0 * k_gi_pi;
         const float3 dir = n * sqrt(1.0 - out2) + (tx * cos(phi) + ty * sin(phi)) * sqrt(out2);
         sum += trace_cone(w, light, f, origin, dir, ground, min_level, t);
     }

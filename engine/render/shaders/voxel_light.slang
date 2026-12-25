@@ -1,7 +1,7 @@
 // Lights voxel bricks (src/voxel_light.h): for each filled voxel of the
 // bricks listed, whether the sun reaches it (a march through the voxel
-// world towards the sun) and the bounce and sky light reaching it (six
-// cones, voxel_gi.slang), into its light word. Bricks just put in the pool
+// world towards the sun) and the bounce and sky light reaching it (seven
+// cones, voxel_gi.slang, averaged with its neighbours' on the same surface), into its light word. Bricks just put in the pool
 // are first cleared to "not lit" (cs_clear), so nothing reads what the pool
 // index held before.
 //
@@ -170,7 +170,100 @@ float lit_ball(float c) {
 
 groupshared uint g_filled[k_light_slots]; // a face to light: voxel, + 512 for a thin voxel's back face
 groupshared uint g_count;
+groupshared uint g_gathered[k_light_slots]; // each face's own gather (a light word), before the averaging
 groupshared float g_body_sun[k_max_voxel_bodies]; // per listed body: whether the sun reaches it
+
+// How a voxel's cones are turned: anything that differs from each neighbour's and stays the same from
+// round to round (the light would shimmer).
+float2 cone_turn(int3 voxel) {
+    uint h = (uint(voxel.x) * 73856093u) ^ (uint(voxel.y) * 19349663u) ^ (uint(voxel.z) * 83492791u);
+    h ^= h >> 13;
+    h *= 0x5bd1e995u;
+    h ^= h >> 15;
+    return float2(float(h & 1023u), float((h >> 10) & 1023u)) / 1024.0;
+}
+
+// The light word of the voxel at `v` in the brick being lit (past it, 0 to 7: a neighbour brick's),
+// its face looking the way of `n`, and how much it is of the same surface (0: empty, not lit yet or
+// facing elsewhere). In the brick this round's gather; next door what the last round left.
+float surface_mate(RWByteAddressBuffer light, ByteAddressBuffer pool, ByteAddressBuffer table, uint index, uint level,
+                   int3 brick_in_window, int3 first_brick, int3 v, float3 n, out uint word) {
+    word = 0u;
+    const int3 over = v >> 3;
+    const bool here = all(over == int3(0, 0, 0));
+    uint held = index;
+    if (!here) {
+        const int bricks = int(push.bricks_per_axis);
+        const int3 b = brick_in_window + over;
+        if (any(b < int3(0, 0, 0)) || any(b >= int3(bricks, bricks, bricks))) {
+            return 0.0;
+        }
+        held = table.Load((level * uint(bricks * bricks * bricks) + slot_of(first_brick + b, bricks)) * 4);
+        if (held >= k_unbuilt) {
+            return 0.0;
+        }
+    }
+    const int3 local = v & 7;
+    const uint at = uint(local.x + 8 * (local.y + 8 * local.z));
+    if (((pool.Load(held * k_brick_bytes + (at >> 5) * 4) >> (at & 31u)) & 1u) == 0u) {
+        return 0.0;
+    }
+    const uint packed = pool.Load(held * k_brick_bytes + 64 + at * 4);
+    const float same = saturate(dot(face_normal(packed, n), n) * 5.0 - 4.0);
+    if (same <= 0.0) {
+        return 0.0;
+    }
+    const uint slot = face_slot(held, at, packed, n);
+    word = here ? g_gathered[slot - held * k_light_slots] : light.Load(slot * 4);
+    return light_lit(word) ? same : 0.0;
+}
+
+// A face's gather averaged with those round it on the same surface, two voxels each way (a tent):
+// each looks along its own seven cones, so 25 together see as with many more, for the price of
+// seven. The surface is followed where it slopes; one past an edge or a wall between is left out.
+static const int k_mates = 2;
+float3 surface_average(RWByteAddressBuffer light, ByteAddressBuffer pool, ByteAddressBuffer table, uint index, uint level,
+                       int3 brick_in_window, int3 first_brick, int3 v, float3 n, uint own) {
+    const float3 size = abs(n);
+    const uint axis = size.x > size.y ? (size.x > size.z ? 0u : 2u) : (size.y > size.z ? 1u : 2u);
+    const uint ua = (axis + 1u) % 3u;
+    const uint va = (axis + 2u) % 3u;
+    const float rise_u = -n[ua] / n[axis];
+    const float rise_v = -n[va] / n[axis];
+    float3 sum = unpack_light(own) * float((k_mates + 1) * (k_mates + 1));
+    float weight = float((k_mates + 1) * (k_mates + 1));
+    uint near = 0u; // the eight beside it: which are of the surface
+    // The eight beside it first, then those past them, each only over one that is.
+    for (uint ring = 0; ring < 2; ++ring) {
+        const int reach = ring == 0 ? 1 : k_mates;
+        for (int j = -reach; j <= reach; ++j) {
+            for (int i = -reach; i <= reach; ++i) {
+                const bool inner = max(abs(i), abs(j)) <= 1;
+                if (inner != (ring == 0) || (i == 0 && j == 0)) {
+                    continue;
+                }
+                const uint bit = uint(clamp(i, -1, 1) * (abs(i) == 2 || inner ? 1 : 0) + 1 +
+                                      3 * (clamp(j, -1, 1) * (abs(j) == 2 || inner ? 1 : 0) + 1));
+                if (!inner && ((near >> bit) & 1u) == 0u) {
+                    continue;
+                }
+                int3 at = v;
+                at[ua] += i;
+                at[va] += j;
+                at[axis] += int(round(rise_u * float(i) + rise_v * float(j)));
+                uint word;
+                const float same = surface_mate(light, pool, table, index, level, brick_in_window, first_brick, at, n, word);
+                if (same > 0.0) {
+                    near |= inner ? 1u << bit : 0u;
+                    const float share = same * float((k_mates + 1 - abs(i)) * (k_mates + 1 - abs(j)));
+                    sum += share * unpack_light(word);
+                    weight += share;
+                }
+            }
+        }
+    }
+    return sum / weight;
+}
 
 // One group per brick, 256 threads: its filled voxels' faces are listed first (in
 // order within each wave: neighbours' marches run alike; a thin voxel's two
@@ -335,7 +428,8 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
             sun = !march_voxels_from(w, origin, sun_dir, level, size * 0.5, 3.0e38, float4(0.0, 0.0, 0.0, -1.0),
                                      float4(n, dot(n, centre) + size), hit_t, hit, hit_at);
         }
-        float3 bounce = gather_cones(w, light, f, origin, n, centre + n * size, level, size);
+        float3 bounce = gather_cones(w, light, f, origin, n, centre + n * size, level, size,
+                                     cone_turn(brick * 8 + int3(int(i & 7u), int((i >> 3) & 7u), int(i >> 6))));
         if (body_most > 1e-4) {
             // Only where the voxel world lets the one hiding most be seen (a wall between: as if none).
             bool seen = true;
@@ -353,7 +447,7 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                          body_sunlit * f.sun_light.rgb * (once / k_gi_pi);
             }
         }
-        light.Store(slot * 4, pack_light(bounce, sun));
+        g_gathered[g_filled[j]] = pack_light(bounce, sun);
         if (push.lamps_on != 0u) {
             float3 lamp = float3(0.0, 0.0, 0.0);
             ByteAddressBuffer lamps = read_buffer(push.lamp_lights);
@@ -364,5 +458,18 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
             }
             write_buffer(push.lamps).Store(slot * 4, pack_light(lamp, false));
         }
+    }
+    // Each face's own gather, averaged with its neighbours' (one round's: the brick's own are all here).
+    GroupMemoryBarrierWithGroupSync();
+    ByteAddressBuffer table = read_buffer(push.table);
+    for (uint m = lane; m < count; m += k_light_threads) {
+        const uint i = g_filled[m] & (k_brick_voxels - 1u);
+        const bool back = g_filled[m] >= k_brick_voxels;
+        const uint packed = pool.Load(base + 64 + i * 4);
+        const float3 n = back ? -unpack_normal(packed) : unpack_normal(packed);
+        const uint own = g_gathered[g_filled[m]];
+        const float3 bounce = surface_average(light, pool, table, index, level, brick - l.brick, l.brick,
+                                              int3(int(i & 7u), int((i >> 3) & 7u), int(i >> 6)), n, own);
+        light.Store(light_slot(index, i, back) * 4, pack_light(bounce, (own & 0x80000000u) != 0u));
     }
 }
