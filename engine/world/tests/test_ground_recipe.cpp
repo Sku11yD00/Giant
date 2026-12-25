@@ -627,6 +627,68 @@ std::vector<RecipeChannel::Sample> pool_along_x(double x0, double x1, double z, 
 
 } // namespace
 
+GIANT_TEST("recipe water: a river drops and pools down its slope, under its banks, at any width and fall") {
+    const HeightMap map = ramp();
+    const HeightMap* maps[] = {&map, nullptr};
+    Terrain ground; // (only asked whether there is ground there)
+    const Terrain::Heights flat(static_cast<usize>(ground.samples()) * ground.samples(), 0.0f);
+    for (i32 x = -1; x <= 4; ++x) {
+        for (i32 z = -2; z <= 1; ++z) ground.set({x, z}, flat);
+    }
+    for (const float slope : {0.002f, 0.005f, 0.012f, 0.02f, 0.035f, 0.05f, 0.07f, 0.1f, 0.15f, 0.25f, 0.45f}) {
+        for (const float width : {1.0f, 2.0f, 4.0f, 9.0f, 25.0f, 60.0f}) {
+            GroundRecipe r;
+            RecipeStep hill;
+            hill.kind = RecipeStepKind::import;
+            hill.file = "ramp.pgm";
+            hill.from = {0.0, -100.0};
+            hill.to = {200.0, 100.0};
+            hill.low = 200.0f * slope;
+            hill.high = 0.0f;
+            r.steps.push_back(hill);
+            r.steps.push_back(river_step({{5.0, 0.0, width}, {195.0, 0.0, width}}));
+            const RecipePrepared p = prepare_recipe(r, maps);
+            const std::vector<RecipeChannel::Sample>& c = p.channels[1].samples;
+            GIANT_CHECK(c.size() > 150);
+            if (c.size() <= 150) continue;
+            usize still = 0, white = 0;
+            for (usize i = 0; i < c.size(); ++i) {
+                GIANT_CHECK(std::isfinite(c[i].level) && c[i].bed < c[i].level);
+                GIANT_CHECK(c[i].level <= c[i].ground - 0.39f);        // never over the even water's banks
+                GIANT_CHECK(c[i].level >= c[i].ground - 0.41f - 1.4f); // nor more than a step under it
+                if (i == 0) continue;
+                const float fall = (c[i - 1].level - c[i].level) / static_cast<float>(c[i].along - c[i - 1].along);
+                GIANT_CHECK(fall >= 0.0f);
+                GIANT_CHECK(fall < std::max(0.3f, 1.1f * slope)); // white water, never a made-up fall's sheet
+                still += fall < 0.4f * slope ? usize{1} : usize{0};
+                white += fall > 1.8f * slope ? usize{1} : usize{0};
+            }
+            GIANT_CHECK(near(c.front().level, c.front().ground - 0.4f, 1.0e-3f) && near(c.back().level, c.back().ground - 0.4f, 1.0e-3f));
+            // (A plane bed runs even; so does what is too steep to stand between its steps. Drops under
+            // 2 cm are left alone: a brook's riffles.)
+            if ((slope == 0.012f && width >= 2.0f) || (slope > 0.034f && slope < 0.071f)) {
+                GIANT_CHECK(still * 2 > c.size() && white > 10);
+            }
+            // The river drawn down it follows the steps: straight from point to point, never far off its level.
+            std::vector<std::string> left_out;
+            float off = 0.0f;
+            for (const Water& w : recipe_waters(r, p, ground, {}, &left_out)) {
+                if (w.kind != WaterKind::river) continue;
+                GIANT_CHECK(w.path.size() <= k_max_water_points);
+                usize k = 0;
+                for (const RecipeChannel::Sample& at : c) {
+                    while (k + 1 < w.path.size() && static_cast<double>(w.path[k + 1].x) < at.x) ++k;
+                    if (k + 1 >= w.path.size() || static_cast<double>(w.path[k].x) > at.x) continue;
+                    const double run = static_cast<double>(w.path[k + 1].x) - static_cast<double>(w.path[k].x);
+                    const float t = run > 0.0 ? static_cast<float>((at.x - static_cast<double>(w.path[k].x)) / run) : 0.0f;
+                    off = std::max(off, std::abs(w.path[k].level + (w.path[k + 1].level - w.path[k].level) * t - at.level));
+                }
+            }
+            GIANT_CHECK(off < 0.11f);
+        }
+    }
+}
+
 GIANT_TEST("recipe water: a pool's lake stands at its lowest level, not over its banks") {
     // A bowl over one 64 m tile: flat at 0 within 15 m of (32, 32), rising a metre a metre past that.
     Terrain t;

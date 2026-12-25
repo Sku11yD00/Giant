@@ -20,6 +20,7 @@ constexpr float k_least_pool_depth = 0.25f;
 // How far along the channel from a pool's end its walls are looked at for where a river must run
 // to (a channel's half width reaches no further, short of one over 400 m wide).
 constexpr double k_wall_look = 200.0;
+constexpr double k_level_bend = 0.05; // how much its fall changes at a point kept for that alone (metres a metre)
 constexpr float k_level_step = 0.1f; // metres of fall between a river's points at most (river_bodies)
 // Whether channel sample `m` walls off the lake over the pool of samples [from, to): every sample
 // but the pool's own and those standing level with its lake (`level`, from level_with_lake: the lake
@@ -50,9 +51,10 @@ bool rough(ChannelType t) { return t == ChannelType::step_pool || t == ChannelTy
 void river_bodies(const std::vector<RecipeChannel::Sample>& s, usize from, usize to, usize run_from, usize run_to,
                   float lake_after, usize wide_to, usize wide_from, const Terrain& terrain, std::vector<Water>& out) {
     const double length = s[to].along - s[from].along;
-    // Half the points at most kept by distance and half by fall, so a body keeps within
-    // k_max_water_points (with the samples where the class changes).
-    const double half_points = 0.5 * static_cast<double>(k_max_water_points - 64);
+    // Three eighths of the points at most kept by distance, as many by fall and a quarter where its fall
+    // bends, so a body keeps within k_max_water_points (with the samples where the class changes).
+    const double half_points = 0.375 * static_cast<double>(k_max_water_points - 64);
+    constexpr usize k_most_bends = (k_max_water_points - 64) / 4;
     const double spacing = std::max({4.0, static_cast<double>(s[from].width), length / half_points});
     const double fall_step =
         std::max(static_cast<double>(k_level_step), std::fabs(static_cast<double>(s[from].level - s[to].level)) / half_points);
@@ -75,6 +77,12 @@ void river_bodies(const std::vector<RecipeChannel::Sample>& s, usize from, usize
         depths = 0;
     };
     double next = s[from].along;
+    usize bends = 0;  // points kept only where the water's fall bends
+    // How much the water falls a metre along from sample `m` to the next.
+    const auto fall_at = [&s](usize m) {
+        const double apart = s[m + 1].along - s[m].along;
+        return apart > 0.0 ? static_cast<double>(s[m].level - s[m + 1].level) / apart : 0.0;
+    };
     bool gap = false; // the sample before had no ground under it
     for (usize m = from; m <= to; ++m) {
         const bool running = m >= run_from && m <= run_to;
@@ -97,7 +105,13 @@ void river_bodies(const std::vector<RecipeChannel::Sample>& s, usize from, usize
         // straight between points, so over a fall that bends it would stand off the banks).
         const bool falls = !w.path.empty() && std::fabs(static_cast<double>(s[m].level - w.path.back().level)) >= fall_step;
         const bool edge = m + 1 == wide_to || m == wide_to || m + 1 == wide_from || m == wide_from;
-        if (!(gap || m == from || m == to || change || falls || edge || s[m].along >= next)) continue;
+        const bool asked = gap || m == from || m == to || change || falls || edge || s[m].along >= next;
+        // Where the water breaks over a step or comes to its foot (the surface drawn straight past them cut
+        // across the pool).
+        if (!asked) {
+            if (m == 0 || bends >= k_most_bends || std::abs(fall_at(m) - fall_at(m - 1)) < k_level_bend) continue;
+            ++bends;
+        }
         gap = false;
         // Into the pools either side (and where it runs level with their lakes, wide_to and
         // wide_from), the river covers the walls' reach across (the lake is walled off a disk of

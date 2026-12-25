@@ -28,6 +28,15 @@ bool takes_path(RecipeStepKind kind) { return kind == RecipeStepKind::river || k
 bool reads_ground(RecipeStepKind kind) { return takes_path(kind) || kind == RecipeStepKind::erode; }
 
 constexpr double k_path_step = 1.0;      // metres between a spline's samples
+// A river's water steps down its slope as its bed does (stepped_levels): a drop, then a pool all but level.
+constexpr double k_step_widths = 2.5;    // widths from one step of a step-pool stretch to the next
+constexpr double k_step_most = 1.2;      // metres a step drops at most (a wide or steep river: steps closer together)
+constexpr double k_step_least_run = 4.0; // metres from step to step at least
+constexpr double k_step_slope = 0.25;    // how steeply it drops (white water; under a fall's 0.35, WaterFalls::k_fall_slope)
+constexpr double k_step_fall = 0.9;      // how much of the fall the drops take (the pools between, the rest)
+constexpr double k_riffle_widths = 6.0;  // widths from riffle to riffle
+constexpr double k_riffle_run = 0.3;     // how much of that the riffle is
+constexpr double k_riffle_fall = 0.75;   // how much of the fall it takes
 constexpr float k_river_freeboard = 0.4f; // metres a river's water lies under the ground its level follows
 constexpr float k_river_bank = 0.3f;      // metres over its water its channel's edge stands
 
@@ -542,6 +551,54 @@ ChannelType channel_type_of(double slope) {
 
 namespace {
 
+// How far apart a step-pool stretch's steps are where the river is `width` wide and the stretch falls `slope`.
+double step_spacing(double width, double slope) {
+    return std::max(k_step_least_run, std::min(k_step_widths * width, k_step_most / std::max(slope, 1.0e-6)));
+}
+
+// The water of a river's stretches [from, to) stepped down their slope, as real water runs: over a step's or a
+// riffle's lip it drops, then it stands all but level to the next. It meets the even slope it had at the end of
+// every pool and is under it in between, so it never rises over a bank the even water kept within.
+// (An even slope of water over a stepped bed was one tilted sheet, everywhere as fast and as white.)
+void stepped_levels(std::vector<RecipeChannel::Sample>& s, const std::vector<RecipeChannel::Stretch>& stretches) {
+    for (const RecipeChannel::Stretch& st : stretches) {
+        const bool riffles = st.type == ChannelType::pool_riffle;
+        if (!riffles && st.type != ChannelType::step_pool && st.type != ChannelType::cascade) continue;
+        const double start = s[st.from].along, end = s[st.to - 1].along;
+        for (usize a = st.from; a + 1 < st.to;) {
+            const double w = static_cast<double>(s[a].width);
+            // (Riffles by the width where they are, as steps: their bed's phase is the bed's own, below.)
+            double spacing = 0.0, from = 0.0;
+            if (riffles) {
+                spacing = k_riffle_widths * w;
+                // (The bed is shallowest where along / spacing is whole: the riffle lies about there.)
+                from = (std::floor(s[a].along / spacing + 0.5 * k_riffle_run) - 0.5 * k_riffle_run) * spacing;
+            } else {
+                spacing = st.type == ChannelType::cascade ? std::max(k_step_least_run, std::min(w, 0.5 * k_step_most / std::max(st.slope, 1.0e-6)))
+                                                          : step_spacing(w, st.slope);
+                from = start + std::floor((s[a].along - start) / spacing) * spacing;
+            }
+            const double to = std::min(from + spacing, end);
+            usize b = a + 1;
+            while (b + 1 < st.to && s[b].along < to) ++b;
+            const double run = s[b].along - s[a].along;
+            const double top = static_cast<double>(s[a].level), drop = top - static_cast<double>(s[b].level);
+            // (How far the drop reaches: a riffle its share of the way, a step as long as its slope needs.)
+            const double share = riffles ? k_riffle_fall : k_step_fall;
+            const double reach = riffles ? k_riffle_run * run : share * drop / k_step_slope;
+            // (Steep already, or level: as it is.)
+            if (run > 0.0 && drop > 0.02 && reach < 0.7 * share * run) {
+                for (usize i = a + 1; i < b; ++i) {
+                    const double along = s[i].along - s[a].along;
+                    const double fallen = along < reach ? share * along / reach : share + (1.0 - share) * (along - reach) / (run - reach);
+                    s[i].level = std::min(s[i].level, static_cast<float>(top - fallen * drop));
+                }
+            }
+            a = b;
+        }
+    }
+}
+
 // A river's levels and bed, or a path's surface, from the ground under its spline.
 void shape_channel(const RecipeStep& step, RecipeChannel& c) {
     std::vector<RecipeChannel::Sample>& s = c.samples;
@@ -617,8 +674,9 @@ void shape_channel(const RecipeStep& step, RecipeChannel& c) {
         const double run = s[st.to - 1].along - s[st.from].along;
         st.slope = run > 0.0 ? static_cast<double>(s[st.from].level - s[st.to - 1].level) / run : 0.0;
     }
+    stepped_levels(s, c.stretches);
     // The bed, carved by class: pools deeper; pools and riffles every six widths; steps every
-    // two and a half widths with a pool below each; a rough bed of boulders; a plunge pool
+    // two and a half widths (step_spacing) with a pool below each; a rough bed of boulders; a plunge pool
     // below a fall.
     const double depth = static_cast<double>(step.amount);
     for (const RecipeChannel::Stretch& st : c.stretches) {
@@ -632,7 +690,7 @@ void shape_channel(const RecipeStep& step, RecipeChannel& c) {
                 break;
             case ChannelType::pool_riffle: {
                 // (A smoothed triangle wave, 1 at a pool and -1 at a riffle: cos would differ between machines.)
-                const double phase = p.along / (6.0 * w);
+                const double phase = p.along / (k_riffle_widths * w);
                 const double tri = 1.0 - std::abs(2.0 * (phase - std::floor(phase)) - 1.0);
                 bed = level - depth * (1.0 + 0.35 * (1.0 - 2.0 * smooth01(tri)));
                 break;
@@ -643,7 +701,7 @@ void shape_channel(const RecipeStep& step, RecipeChannel& c) {
             case ChannelType::step_pool: {
                 // The step's lip: the end of its run downstream; the bed level with it, and
                 // scoured deeper just below the step before.
-                const double spacing = 2.5 * w;
+                const double spacing = step_spacing(w, st.slope);
                 const double from = s[st.from].along;
                 const double step_no = std::floor((p.along - from) / spacing);
                 const double lip_along = std::min(from + (step_no + 1.0) * spacing, s[st.to - 1].along);
