@@ -38,7 +38,7 @@ bool height_or_round(const GroundHeights& ground, double x, double z, double& he
 
 void VoxelGround::make(Column& c, double min_x, double min_z, double size, const GroundHeights& ground) {
     // A grid over the brick's footprint, finer over coarse bricks (more land between their corners).
-    const u32 n = c.level <= 1 ? 3u : c.level <= 4 ? 5u : 9u;
+    const u32 n = c.level == 0 ? 3u : c.level == 1 ? 5u : 9u;
     double h[81];
     for (u32 j = 0; j < n; ++j) {
         for (u32 i = 0; i < n; ++i) {
@@ -70,16 +70,19 @@ void VoxelGround::fill(std::span<gpu::LightJob> jobs, const voxel::Clipmap& clip
         return;
     }
     const u64 version = ground->version();
-    if (m_columns.empty() || ground != m_of || version != m_version) {
+    if (m_columns.empty() || ground != m_of) {
         m_columns.assign(k_columns, Column{});
         m_of = ground;
-        m_version = version;
     }
+    u32 again = 0;
     for (gpu::LightJob& job : jobs) {
         const u32 hash = static_cast<u32>(job.brick[0]) * 73856093u ^ static_cast<u32>(job.brick[2]) * 19349663u ^ job.level * 83492791u;
         Column& c = m_columns[(hash ^ (hash >> 15)) & (k_columns - 1)];
         const DVec3 lo = clipmap.brick_min(job.level, {job.brick[0], job.brick[1], job.brick[2]});
-        if (c.level != job.level || c.x != job.brick[0] || c.z != job.brick[2]) {
+        const bool other = c.level != job.level || c.x != job.brick[0] || c.z != job.brick[2];
+        if (other || (c.version != version && again < k_again)) {
+            if (!other) ++again;
+            c.version = version;
             c.x = job.brick[0];
             c.z = job.brick[2];
             c.level = job.level;
@@ -89,6 +92,75 @@ void VoxelGround::fill(std::span<gpu::LightJob> jobs, const voxel::Clipmap& clip
             job.ground[k] = std::isfinite(c.at[k]) ? static_cast<float>(c.at[k] - lo.y) : k_none;
         }
     }
+}
+
+usize LandMap::slot(i64 x, i64 z) {
+    static_assert((k_side & (k_side - 1)) == 0);
+    return static_cast<usize>(z & (k_side - 1)) * k_side + static_cast<usize>(x & (k_side - 1));
+}
+
+void LandMap::update(const GroundHeights* ground, const DVec3& eye) {
+    const double far = std::max(std::abs(eye.x), std::abs(eye.z));
+    if (ground == nullptr || !(far < 1.0e12)) {
+        m_given = false;
+        return;
+    }
+    m_given = true;
+    const u64 version = ground->version();
+    const i64 x = static_cast<i64>(std::floor(eye.x / k_cell)) - i64{k_side / 2};
+    const i64 z = static_cast<i64>(std::floor(eye.z / k_cell)) - i64{k_side / 2};
+    if (ground != m_of || m_cells.empty()) {
+        m_cells.assign(usize{k_side} * k_side, Cell{});
+        m_of = ground;
+        m_done = false;
+        m_known = false;
+    }
+    if (x != m_x || z != m_z || version != m_version) m_done = false;
+    m_x = x;
+    m_z = z;
+    m_version = version;
+    if (m_done) return;
+    u32 left = k_a_frame;
+    // Cells of another place first, then those of an older land, from where the last frame stopped.
+    for (const bool older : {false, true}) {
+        for (usize k = 0; k < m_cells.size(); ++k) {
+            const usize at = older ? (m_cursor + k) % m_cells.size() : k;
+            Cell& c = m_cells[at];
+            const i64 cx = x + ((static_cast<i64>(at % k_side) - x) & (k_side - 1));
+            const i64 cz = z + ((static_cast<i64>(at / k_side) - z) & (k_side - 1));
+            const bool stale = older ? c.version != version : c.x != cx || c.z != cz;
+            if (!stale) continue;
+            if (left == 0) {
+                if (older) m_cursor = at;
+                return;
+            }
+            --left;
+            c.x = cx;
+            c.z = cz;
+            c.version = version;
+            if (!height_or_round(*ground, static_cast<double>(cx) * k_cell, static_cast<double>(cz) * k_cell, c.height, m_asked)) {
+                c.height = std::numeric_limits<double>::infinity();
+            } else {
+                m_known = true;
+            }
+        }
+    }
+    m_done = true;
+}
+
+void LandMap::write(const DVec3& eye, std::span<float> out) const {
+    for (u32 j = 0; j < k_side; ++j) {
+        for (u32 i = 0; i < k_side && usize{j} * k_side + i < out.size(); ++i) {
+            const Cell& c = m_cells[slot(m_x + i, m_z + j)];
+            const bool known = c.x == m_x + i && c.z == m_z + j && std::isfinite(c.height);
+            out[usize{j} * k_side + i] = known ? static_cast<float>(c.height - eye.y) : k_unknown;
+        }
+    }
+}
+
+void LandMap::corner(const DVec3& eye, float& x, float& z) const {
+    x = static_cast<float>(static_cast<double>(m_x) * k_cell - eye.x);
+    z = static_cast<float>(static_cast<double>(m_z) * k_cell - eye.z);
 }
 
 bool ground_low(const GroundHeights& ground, double x, double z, double radius, double& height) {

@@ -445,10 +445,15 @@ float3 clouds_and_fog(Sky s, float3 color, float3 dir, float distance, uint2 pix
     // darker by the share of it the sun does not reach (light shafts), and
     // the lamps' and the dust's light is added over it all.
     const float4 shaft = fog_light_at(s, pixel, distance);
-    const float air_lit = 1.0 - air_unlit(s, shaft.a);
-    color = color * air.through + air.light * air_lit;
+    color = color * air.through +
+            air.light * (1.0 - air_unlit(s, shaft.a, saturate(s.fog_light_far / max(distance, 1.0)), distance));
     const float air_through = (air.through.r + air.through.g + air.through.b) * (1.0 / 3.0);
     const float t = fog_transmittance(s, dir, min(distance, 30000.0));
+    float air_lit = 1.0; // (under the ground: how much of the haze's light there is)
+    if (s.under != 0.0) {
+        const float by_reach = 1.0 - fog_transmittance(s, dir, min(distance, max(s.fog_light_far, 1.0)));
+        air_lit = 1.0 - air_unlit(s, shaft.a, saturate(by_reach / max(1.0 - t, 1e-5)), distance);
+    }
     const float3 fog = fog_color(s, dir) * air_lit;
     const bool shaded = shaft.a < 0.9999;
     const float shade = shaded ? fog_sun_share(s) * (1.0 - shaft.a) : 0.0;

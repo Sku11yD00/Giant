@@ -73,6 +73,7 @@ class ShadowPages;      // src/shadow_pages.h
 class VoxelLight;       // src/voxel_light.h
 class VoxelLightBudget; // src/voxel_light.h
 class VoxelGround; // src/voxel_ground.h
+class LandMap;
 struct ShadowWindows;
 struct DecalBins;       // src/decals.h
 struct LightBins;       // src/lights.h
@@ -2930,6 +2931,8 @@ private:
     bool ensure_voxel_light();
     // Global illumination's voxel lighting. False: the light pool may hold
     // stale words this frame (out of memory), so nothing may read it.
+    // The land's heights round the camera for a pass this frame (copied up once); no data: none.
+    rhi::TransientMemory land_heights(rhi::CommandList& cmd, const FrameInput& frame);
     bool light_voxels(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame);
     // (Until a frame first has lamps the words are all zero, as made: not
     // written or read.)
@@ -3434,6 +3437,8 @@ private:
     // Global illumination.
     std::unique_ptr<VoxelLight> m_light_plan;
     std::unique_ptr<VoxelGround> m_voxel_ground; // the land's height over the bricks lit
+    std::unique_ptr<LandMap> m_land_map;         // and round the camera
+    rhi::TransientMemory m_land_memory;          // this frame's copy of it (land_heights)
     std::unique_ptr<VoxelLightBudget> m_gi_budget; // bricks a frame held to gi_ms_per_frame
     Lighting m_gi_light_before{};   // the last frame's light outside, with m_gi_light_known (VoxelLight::jumped)
     bool m_gi_light_known = false;

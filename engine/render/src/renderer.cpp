@@ -792,6 +792,7 @@ bool Renderer::init() {
     m_light_plan = std::make_unique<VoxelLight>(m_voxels->capacity());
     m_gi_budget = std::make_unique<VoxelLightBudget>();
     m_voxel_ground = std::make_unique<VoxelGround>();
+    m_land_map = std::make_unique<LandMap>();
     m_voxel_lamp_lists = std::make_unique<VoxelLamps>();
     m_voxel_body_lists = std::make_unique<VoxelBodies>();
     ShadowDesc shadow_desc;
@@ -5701,6 +5702,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         since = now;
     };
     m_stats = {};
+    m_land_memory = {};
+    m_land_map->update(frame.ground, frame.view.position);
     m_stats.foliage_room = m_desc.foliage_instances;
     m_bed_on = false; // (the ground's heights for the sea's bed: this frame's, or none)
     m_bed_asked = false;
@@ -7811,6 +7814,16 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         const Vec3 sun_light = frame.lighting.sun_light;
         air.sun_on = sun_light.x > 0.0f || sun_light.y > 0.0f || sun_light.z > 0.0f ? 1u : 0u;
         air.depth = m_device.read_descriptor(m_depth);
+        air.land = data.frame.descriptor; // (not read with land_on 0)
+        if (m_sky_params != nullptr && m_sky_params->under[0] > 0.0f) {
+            const rhi::TransientMemory land = land_heights(cmd, frame);
+            if (land.data != nullptr) {
+                air.land = land.descriptor;
+                air.land_offset = land.offset;
+                m_land_map->corner(frame.view.position, air.land_x, air.land_z);
+                air.land_on = 1;
+            }
+        }
         cmd.barrier(m_depth, rhi::ResourceState::shader_read);
         cmd.barrier(m_air_light, rhi::ResourceState::shader_write);
         cmd.set_pipeline(m_air_light_pass);
@@ -9089,7 +9102,10 @@ float Renderer::update_exposure(const FrameInput& frame, bool lit_view) {
             exposure_target(m_scene_stops, std::clamp(settings.exposure_compensation, -10.0f, 10.0f) - std::max(gloom, 0.0f),
                             std::clamp(settings.exposure_min, -20.0f, 20.0f),
                             std::clamp(settings.exposure_max, -20.0f, 20.0f), settings.exposure_dark,
-                            outside_stops(frame.lighting.sun_direction, frame.lighting.sun_light, frame.lighting.sky_light)),
+                            // (Under water the deep is dark, not the eye's fault: lifted without end, as ever.)
+                            frame.underwater.on
+                                ? -std::numeric_limits<float>::infinity()
+                                : outside_stops(frame.lighting.sun_direction, frame.lighting.sun_light, frame.lighting.sky_light)),
             -gloom, std::clamp(settings.exposure_max, -20.0f, 20.0f));
         if (!m_exposure_known) {
             m_exposure_known = true; // the first measurement: at once
@@ -9662,6 +9678,17 @@ void Renderer::spread_skin(rhi::CommandList& cmd, const FrameData& data, const r
     cmd.end_timing();
 }
 
+rhi::TransientMemory Renderer::land_heights(rhi::CommandList& cmd, const FrameInput& frame) {
+    if (m_land_memory.data == nullptr && m_land_map->on()) {
+        constexpr usize k_cells = usize{LandMap::k_side} * LandMap::k_side;
+        m_land_memory = cmd.allocate(static_cast<u32>(k_cells * sizeof(float)));
+        if (m_land_memory.data != nullptr) {
+            m_land_map->write(frame.view.position, {reinterpret_cast<float*>(m_land_memory.data), k_cells});
+        }
+    }
+    return m_land_memory;
+}
+
 bool Renderer::light_voxels(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame) {
     m_gi_lamps = 0;
     m_gi_bodies = 0;
@@ -9707,6 +9734,16 @@ bool Renderer::light_voxels(rhi::CommandList& cmd, const FrameData& data, const 
         push.lamps = push.light;
         push.lamp_lights = data.frame.descriptor;
         push.bodies = data.frame.descriptor; // (never loaded: no job lists any)
+        push.land = data.frame.descriptor;   // (nor this with land_on 0)
+        if (!jobs.empty()) {
+            const rhi::TransientMemory land = land_heights(cmd, frame);
+            if (land.data != nullptr) {
+                push.land = land.descriptor;
+                push.land_offset = land.offset;
+                m_land_map->corner(frame.view.position, push.land_x, push.land_z);
+                push.land_on = 1;
+            }
+        }
         if (bodies && !m_voxel_body_lists->entries().empty()) {
             // This frame's bodies, then the jobs' entries.
             const std::vector<gpu::VoxelBody>& bs = m_voxel_body_lists->bodies();
@@ -10212,15 +10249,15 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     // fog or dust to show it, and a sun or lamps to light it.
     p.fog_light = m_device.read_descriptor(m_air_light);
     const float dust = air_dust_of(settings);
+    // (Under the ground the air is lit over the land only: that pass tells where.)
+    const float under = under_ground(frame.ground, frame.view.position);
     const bool sun_shines = light.sun_light.x > 0.0f || light.sun_light.y > 0.0f || light.sun_light.z > 0.0f;
     // (A sun with nothing to show its shadows by, no dust and no shadows of its own, changes nothing.)
     m_air_light_on = settings.air_light && (p.fog_density > 0.0f || dust > 0.0f) &&
-                     (data.light_count != 0 || (sun_shines && (dust > 0.0f || m_shadows_on)));
+                     (data.light_count != 0 || (sun_shines && (dust > 0.0f || m_shadows_on)) || under > 0.0f);
     p.fog_light_far =
         m_air_light_on ? std::clamp(finite(settings.air_light_distance, 300.0f), 50.0f, 2000.0f) : 0.0f;
-    // (Under the ground the air is lit where the sun reaches it; with no shadows of a sun to tell, nowhere.)
-    const float under = under_ground(frame.ground, frame.view.position);
-    p.under[0] = m_air_light_on && sun_shines && m_shadows_on ? under : -under;
+    p.under[0] = m_air_light_on && m_land_map->on() ? under : -under;
     params = cmd.upload(bytes_of_one(p));
     if (params.data == nullptr) {
         m_air_light_on = false;

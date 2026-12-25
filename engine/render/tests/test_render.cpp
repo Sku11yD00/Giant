@@ -2975,11 +2975,12 @@ GIANT_TEST("render: d3d12 a shut room is dark inside by day, an open one lit") {
     // no sky's light is there; without, the open sky's was (the owner's machine, 2026-12-25).
     struct Level final : GroundHeights {
         double y = 0.0;
-        At height(double, double, double& h) const override {
-            h = y;
+        double drop_from = -1.0e30; // z before which the land lies 20 m lower
+        At height(double, double z, double& h) const override {
+            h = z < drop_from ? y - 20.0 : y;
             return At::land;
         }
-        u64 version() const override { return 1; }
+        u64 version() const override { return drop_from > -1.0e29 ? 2 : 1; }
     } level;
     level.y = origin.y;
     instances.resize(1);
@@ -3000,6 +3001,13 @@ GIANT_TEST("render: d3d12 a shut room is dark inside by day, an open one lit") {
     const double dark = middle(draw(below_ground, EulerDegrees{})) / 16.0;
     frame.lighting.exposure = 1.0f;
     const double land = middle(draw(origin + DVec3{0.0, 1.6, 60.0}, EulerDegrees{-60.0f, 0.0f, 0.0f}));
+    // Its far end open in a hillside, the land beyond 20 m lower: daylight comes in level through the mouth.
+    instances.erase(instances.end() - 2);
+    level.drop_from = origin.z - half_long - 2.0;
+    frame.lighting.exposure = 16.0f;
+    const double mouth = middle(draw(origin + DVec3{0.0, floor_at + 1.7, -half_long + 6.0}, EulerDegrees{-60.0f, 180.0f, 0.0f})) / 16.0;
+    std::printf("the floor in its mouth in a hillside %.5f\n", mouth);
+    GIANT_CHECK(mouth > dark * 4.0 + 0.002);
     std::printf("tunnel 15 m under the ground %.5f, the land not given %.5f, the ground over it %.4f\n", dark, void_sky, land);
     GIANT_CHECK(dark >= 0.0 && land > 0.12); // (the open land as light as ever)
     GIANT_CHECK(dark * 100.0 < land);

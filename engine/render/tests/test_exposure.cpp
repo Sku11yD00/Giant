@@ -115,6 +115,8 @@ GIANT_TEST("exposure: the brightness outside follows the sun and the sky") {
     // A sun under the horizon gives nothing, however strong; half the light is a stop.
     GIANT_CHECK(outside_stops({0.0f, -0.5f, 0.8f}, {9.0f, 9.0f, 9.0f}, {}) == -std::numeric_limits<float>::infinity());
     GIANT_CHECK(std::abs(outside_stops({0.0f, 0.77f, 0.64f}, {1.5f, 1.5f, 1.5f}, {0.1f, 0.15f, 0.25f}) - (noon - 1.0f)) < 1e-4f);
+    // A sun on the horizon: the ground is lit far less than sky_light says.
+    GIANT_CHECK(outside_stops({1.0f, 0.0f, 0.0f}, {}, {0.2f, 0.3f, 0.5f}) < outside_stops({0.0f, 1.0f, 0.0f}, {}, {0.2f, 0.3f, 0.5f}) - 2.5f);
     GIANT_CHECK(!std::isfinite(outside_stops({}, {std::nanf(""), 0.0f, 0.0f}, {})));
 }
 

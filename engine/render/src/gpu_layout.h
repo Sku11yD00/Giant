@@ -1108,7 +1108,7 @@ struct SkyParams {
     float bolt_balls[28][4];   // render::k_bolt_runs
     float bolt_bound[4];       // a ball round all of it (a ray past it tests nothing more)
     float rainbow[4];          // x: how plain the rainbow is, 0 to 1 (sky_common.slang k_rainbow_at); y: the aurora's strength; z: its map's read descriptor, as a number; w: its side in use, texels
-    float under[4];            // x: how far under the ground the camera is, 0 to 1 (its haze is lit where the sun reaches it only; negative: nowhere)
+    float under[4];            // x: how far under the ground the camera is, 0 to 1 (its haze is lit over the land only; negative: no fog_light.slang to tell where)
 };
 static_assert(sizeof(SkyParams) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16 + 16 + 16);
 static_assert(offsetof(SkyParams, rainbow) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16); // sky_common.slang k_rainbow_at
@@ -1134,8 +1134,13 @@ struct FogLightPush {
     float dust; // what the dust in the air scatters, per metre
     u32 sun_on;
     u32 depth;  // read descriptor: the frame's depth
+    u32 land;   // read descriptor: the land's heights round the camera (land_on 0: none)
+    u32 land_offset;
+    float land_x;
+    float land_z;
+    u32 land_on; // 1: the camera is under the ground (a: the share over the land)
 };
-static_assert(sizeof(FogLightPush) == 32);
+static_assert(sizeof(FogLightPush) == 52);
 
 // sky.slang's SkyPush (all its passes).
 struct SkyPush {
@@ -1388,8 +1393,13 @@ struct LightPush {
     u32 bodies_offset;
     u32 body_entries_offset;
     u32 smooth_cones; // RenderSettings::gi_smooth_cones
+    u32 land;         // read descriptor: the land's heights round the camera (land_map.slang; land_on 0: none)
+    u32 land_offset;
+    float land_x;     // its corner, camera-relative
+    float land_z;
+    u32 land_on;
 };
-static_assert(sizeof(LightPush) == 84);
+static_assert(sizeof(LightPush) == 104);
 inline constexpr u32 k_no_brick = ~0u;  // a slot with nothing in it
 inline constexpr u32 k_unbuilt = ~1u;   // a slot not built yet: use the next coarser level
 

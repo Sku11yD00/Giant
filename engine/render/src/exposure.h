@@ -57,6 +57,7 @@ float exposure_target(float scene_stops, float compensation, float min_stops, fl
 // thick cloud (k_outside_cloud: the limit gives way too early rather than
 // leave a storm's land black). -infinity: no light at all.
 inline constexpr float k_outside_cloud = 0.1f;
+inline constexpr float k_outside_low = 0.13f; // of it at a sun on the horizon
 float outside_stops(const Vec3& sun_direction, const Vec3& sun_light, const Vec3& sky_light);
 
 // A target held `lift` stops lighter (a snowfield, metered down to mid grey), never past

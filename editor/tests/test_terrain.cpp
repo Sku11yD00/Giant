@@ -1,6 +1,7 @@
 // Terrain in the editor: tile meshes, drawing by cell, and the commands.
 #include "../src/editor_commands.h"
 #include "../src/mesh_library.h"
+#include "../src/scene_ground.h"
 #include "../src/scene_render.h"
 #include "../src/terrain_brush_tool.h"
 #include "../src/ground_relief.h"
@@ -19,6 +20,7 @@
 #include <functional>
 #include <fstream>
 #include <chrono>
+#include <limits>
 #include <map>
 #include <set>
 #include <random>
@@ -2252,4 +2254,28 @@ GIANT_TEST("terrain meshes: with a renderer, a tile built finer or coarser takes
     t.modify({0, 0})->at(100) = 9.0f;
     m.finish(t);
     GIANT_CHECK(m.stats().tiles == 36 && renderer->live_counts().meshes == before + 36);
+}
+
+GIANT_TEST("terrain: the renderer asks the scene's land for heights, holes and its edge, and sees every change") {
+    using At = render::GroundHeights::At;
+    SceneGround ground;
+    double h = 0.0;
+    GIANT_CHECK(ground.height(1.0, 1.0, h) == At::none); // (no land yet)
+    Terrain land;
+    ground.follow(land);
+    GIANT_CHECK(ground.height(1.0, 1.0, h) == At::none);
+    const u64 empty = ground.version();
+    Terrain::Heights flat(static_cast<usize>(land.samples()) * land.samples(), 12.5f);
+    land.set({0, 0}, flat);
+    const u64 made = ground.version();
+    GIANT_CHECK(made != empty);
+    GIANT_CHECK(ground.height(10.25, 20.75, h) == At::land && std::abs(h - 12.5) < 1e-6);
+    GIANT_CHECK(ground.height(-10.0, 20.0, h) == At::none);
+    (*land.modify({0, 0}))[static_cast<usize>(land.samples()) * 20 + 10] = std::numeric_limits<float>::quiet_NaN();
+    GIANT_CHECK(ground.version() != made);
+    GIANT_CHECK(ground.height(10.0 * land.spacing(), 20.0 * land.spacing(), h) == At::hole);
+    const Terrain other = land; // (another scene's land, as many edits made)
+    SceneGround second;
+    second.follow(other);
+    GIANT_CHECK(second.version() != ground.version());
 }

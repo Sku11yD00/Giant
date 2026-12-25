@@ -3097,8 +3097,10 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   anything back through; the slices past there hold what it had, so
   nothing is looked up under the ground or behind a wall. With the
   camera under the ground (`under_ground`: 1 m down to 4 m) the haze and
-  the clear air are lit only where the sun reaches them too (`air_unlit`),
-  so a storm's haze does not glow in a tunnel. Where nothing shades the fog the share is 1, so open ground in fog
+  the clear air are lit only where they are over the land (`air_unlit`;
+  the share the pass keeps is that one then, from the same heights), so a
+  storm's haze does not glow in a tunnel and the land outside its mouth
+  keeps its own. Where nothing shades the fog the share is 1, so open ground in fog
   is exactly as without the pass. Every frame from that frame alone
   (AGENTS.md rule 2): no history and no dither, so nothing smears or
   crawls; the price is soft shafts (a froxel is 12 pixels wide at 1080
@@ -14074,7 +14076,9 @@ voxels, in the world), so the image is as sharp moving as standing still.
   step; adding them up shut out most of the low sky). A cone 95% stopped ends and sees no sky (the few
   hundredths left lit shut rooms). Under the ground (`FrameInput::ground`,
   the land's heights, over each brick lit: `src/voxel_ground.h`) a cone
-  sees the sky only going up, and the land's sheet from below stops it
+  sees the sky only going up, or where its way comes out over the land
+  within 256 m (`LandMap`, heights each 4 m round the camera: a tunnel's
+  mouth in a hillside), and the land's sheet from below stops it
   whole: the voxel world is a void under that sheet, and a tunnel's walls
   far off, as thin as their voxels, took the open sky's light from it. A
   sample on the lit voxel's own level

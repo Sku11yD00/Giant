@@ -35,6 +35,11 @@ struct LightPush {
     uint bodies_offset;
     uint body_entries_offset;
     uint smooth_cones;
+    uint land;        // the land's heights round the camera (LandMap; land_on 0: none)
+    uint land_offset;
+    float land_x;
+    float land_z;
+    uint land_on;
 };
 ConstantBuffer<LightPush> push : register(b0);
 
@@ -353,6 +358,10 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         return;
     }
     g_smooth_cones = push.smooth_cones != 0u;
+    g_land.buffer = push.land;
+    g_land.offset = push.land_offset;
+    g_land.corner = float2(push.land_x, push.land_z);
+    g_land.on = push.land_on != 0u;
     ByteAddressBuffer jobs = read_buffer(push.jobs);
     const uint at = push.jobs_offset + group.x * 48;
     const uint4 head = jobs.Load4(at);
@@ -451,11 +460,12 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         const uint slot = light_slot(index, i, back);
         // Out of its own voxel first, along the normal.
         const float3 origin = centre + n * size;
-        // How far under the land it starts, a voxel's depth to be all under (LightJob::ground: the land's
+        // How far under the land it starts: from a voxel's depth on (a wall's foot at the ground's level is
+        // not), at two all of it (LightJob::ground: the land's
         // height over the brick's corners).
         const float2 across = saturate((origin.xz - brick_min.xz) / l.brick_size);
         const float land = lerp(lerp(over.x, over.y, across.x), lerp(over.z, over.w, across.x), across.y);
-        g_under = saturate((land - (origin.y - brick_min.y)) / size);
+        g_under = saturate((land - (origin.y - brick_min.y)) / size - 1.0);
         bool sun = false;
         // Its bodies (see above).
         bool body_shade = false;

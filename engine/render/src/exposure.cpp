@@ -103,7 +103,7 @@ float exposure_target(float scene_stops, float compensation, float min_stops, fl
         if (std::isfinite(outside_stops)) {
             // (At most what lifts open ground to dark_stops under middle grey, and as much on as the limit gives.)
             const float outside = std::log2(k_middle_grey) - outside_stops + c;
-            most = std::min(most, std::max(hi, outside - dark_stops + hi));
+            most = std::min(most, std::max(hi, outside - dark_stops + std::max(hi, 0.0f)));
         }
         return std::clamp(asked - dark_stops, limited, std::max(most, limited));
     }
@@ -113,7 +113,10 @@ float exposure_target(float scene_stops, float compensation, float min_stops, fl
 float outside_stops(const Vec3& sun_direction, const Vec3& sun_light, const Vec3& sky_light) {
     const auto luma = [](const Vec3& c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; };
     const float sun = luma(sun_light) * std::max(sun_direction.y, 0.0f) * (k_outside_cloud / 3.14159265f);
-    const float light = 0.2f * (std::max(sun, 0.0f) + std::max(luma(sky_light), 0.0f));
+    // (A low sun's sky lights the ground far less than sky_light says, down to an eighth at the horizon.)
+    const float up = std::clamp((sun_direction.y - 0.1f) / 0.25f, 0.0f, 1.0f);
+    const float high = k_outside_low + (1.0f - k_outside_low) * up * up * (3.0f - 2.0f * up);
+    const float light = 0.2f * high * (std::max(sun, 0.0f) + std::max(luma(sky_light), 0.0f));
     return std::isfinite(light) && light > 0.0f ? std::log2(light) : -std::numeric_limits<float>::infinity();
 }
 

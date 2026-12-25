@@ -7,7 +7,8 @@
 // view's are. Each slice holds, from the camera to its end:
 //   rgb: the light added on the way: the lamps' in the fog and the dust,
 //        and the sun's in the dust, each dimmed by the fog before it;
-//   a:   the share of the fog on the way that the sun reaches (1: all).
+//   a:   the share of the fog on the way that the sun reaches (1: all);
+//        with the camera under the ground, the share over the land.
 // Shading (sky_common.slang's fog_light_at, shading_extras.slang's
 // clouds_and_fog) darkens the fog by the share in shade and adds the light.
 // Open ground in fog is as it was (the share is 1 there). A ray stops at
@@ -21,6 +22,7 @@
 //
 // Layouts: FogLightPush in src/gpu_layout.h.
 #include "shading_extras.slang"
+#include "land_map.slang"
 
 struct FogLightPush {
     uint frame;
@@ -31,6 +33,11 @@ struct FogLightPush {
     float dust;  // what the dust in the air scatters, per metre
     uint sun_on; // 1: the sun (or moon) gives light
     uint depth;  // read descriptor: the frame's depth
+    uint land;   // the land's heights round the camera (LandMap; land_on 0: none)
+    uint land_offset;
+    float land_x;
+    float land_z;
+    uint land_on; // 1: the camera is under the ground: `a` is the share of the fog over the land instead
 };
 ConstantBuffer<FogLightPush> push : register(b0);
 
@@ -114,6 +121,12 @@ void cs_fog_light(uint3 id : SV_DispatchThreadID) {
     float lit = 0.0;    // the fog on the way the sun reaches,
     float weight = 0.0; // of all of it (as much as comes through to the camera)
     float share = 1.0;
+    LandMap land;
+    land.buffer = push.land;
+    land.offset = push.land_offset;
+    land.corner = float2(push.land_x, push.land_z);
+    land.on = push.land_on != 0u;
+    float out_over = 0.0; // (under the ground: whether the last slice was over the land)
     float from = 0.0;
     [loop] for (uint k = 0; k < k_fog_light_slices; ++k) {
         const float end = (float(k) + 1.0) / n;
@@ -130,6 +143,12 @@ void cs_fog_light(uint3 id : SV_DispatchThreadID) {
             const float dust = push.dust * exp(-clamp((s.cam_alt - s.fog_floor + p.y - 3000.0) / k_mie_height, 0.0, 80.0));
             const float through = exp(-(depth + fog * (0.5 * ds)));
             float sun = 1.0;
+            if (land.on) {
+                float over;
+                if (over_land(land, p, over)) {
+                    out_over = saturate(0.5 + over);
+                }
+            }
             if (sun_on) {
                 // (As wide as the slice is long too: a shadow finer than the slice would flicker as it slides.)
                 sun = sun_in_air(e.shadows, p, max(t * spread, 0.5 * ds));
@@ -137,7 +156,7 @@ void cs_fog_light(uint3 id : SV_DispatchThreadID) {
             // (With no fog the share is the plain average along the ray.)
             const float w = (through * fog + 1e-7) * ds;
             weight += w;
-            lit += w * sun;
+            lit += w * (land.on ? out_over : sun);
             share = lit / weight;
             float3 in_light = float3(0.0, 0.0, 0.0);
             if (lamps_on) {

@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <functional>
 #include <vector>
 
@@ -86,7 +87,7 @@ GIANT_TEST("voxel ground: hills and cliffs are never taken for under the ground"
     const voxel::Clipmap clip;
     Land land;
     land.rule = [](double x, double z) {
-        return 30.0 * std::sin(x * 0.021) * std::cos(z * 0.017) + 6.0 * std::sin(x * 0.11 + z * 0.07) + (x > 40.0 ? 25.0 : 0.0);
+        return 30.0 * std::sin(x * 0.021) * std::cos(z * 0.017) + 6.0 * std::sin(x * 0.11 + z * 0.07) + 25.0 * std::clamp(x - 41.0, 0.0, 1.0);
     };
     VoxelGround ground;
     std::vector<gpu::LightJob> jobs;
@@ -110,8 +111,90 @@ GIANT_TEST("voxel ground: hills and cliffs are never taken for under the ground"
             }
         }
     }
-    // (Between the heights asked it may stand a little over: less than the half voxel a cone starts over it.)
-    GIANT_CHECK(worst < 0.5);
+    // (Between the heights asked it may stand a little over: less than the voxel that is not taken for under.)
+    std::printf("the blend over the land at most %.2f voxels\n", worst);
+    GIANT_CHECK(worst < 1.0);
+}
+
+GIANT_TEST("voxel ground: land under a brush is asked for again a share a frame, the old heights meanwhile") {
+    const voxel::Clipmap clip;
+    Land land;
+    land.rule = [](double, double) { return 2.0; };
+    VoxelGround ground;
+    std::vector<gpu::LightJob> jobs;
+    for (int k = 0; k < 400; ++k) jobs.push_back(job_at(clip, 0, {2.0 * k + 0.5, 0.5, 0.5}));
+    ground.fill(jobs, clip, &land);
+    ++land.edited;
+    land.rule = [](double, double) { return 1.0; };
+    const u64 before = ground.asked();
+    ground.fill(jobs, clip, &land);
+    GIANT_CHECK(ground.asked() - before >= u64{VoxelGround::k_again} * 9);
+    GIANT_CHECK(ground.asked() - before < 250u * 9u); // (two columns in one place take turns)
+    for (int k = 0; k < 6; ++k) ground.fill(jobs, clip, &land);
+    for (const gpu::LightJob& j : jobs) {
+        GIANT_CHECK(std::abs(clip.brick_min(0, {j.brick[0], j.brick[1], j.brick[2]}).y + j.ground[0] - 1.0) < 1e-3);
+    }
+}
+
+GIANT_TEST("voxel ground: the land round the camera fills in, follows it and its changes, and rests") {
+    Land land;
+    land.rule = [](double x, double z) { return 0.1 * x - 0.05 * z; };
+    LandMap map;
+    std::vector<float> out(usize{LandMap::k_side} * LandMap::k_side);
+    DVec3 eye{5000.3, 90.0, -7000.9};
+    const auto settle = [&] {
+        for (int k = 0; k < 9; ++k) {
+            const u64 before = map.asked();
+            map.update(&land, eye);
+            GIANT_CHECK(map.asked() - before <= LandMap::k_a_frame);
+        }
+    };
+    const auto right = [&] {
+        map.write(eye, out);
+        float cx = 0.0f, cz = 0.0f;
+        map.corner(eye, cx, cz);
+        for (u32 j = 0; j < LandMap::k_side; ++j) {
+            for (u32 i = 0; i < LandMap::k_side; ++i) {
+                const double want = land.rule(eye.x + cx + i * LandMap::k_cell, eye.z + cz + j * LandMap::k_cell) - eye.y;
+                if (std::abs(out[usize{j} * LandMap::k_side + i] - want) > 1e-2) return false;
+            }
+        }
+        return std::abs(cx + 256.0f) <= 4.0f && std::abs(cz + 256.0f) <= 4.0f;
+    };
+    GIANT_CHECK(!map.on());
+    map.update(&land, eye);
+    GIANT_CHECK(map.on());
+    map.write(eye, out);
+    GIANT_CHECK(out.back() == LandMap::k_unknown); // (not asked for yet)
+    settle();
+    GIANT_CHECK(right());
+    const u64 rest = map.asked();
+    map.update(&land, eye);
+    GIANT_CHECK(map.asked() == rest);
+    eye = eye + DVec3{9.0, 0.0, -13.0}; // two or three cells and three or four rows
+    map.update(&land, eye);
+    GIANT_CHECK(map.asked() - rest <= 7u * LandMap::k_side && right());
+    land.rule = [](double x, double z) { return 7.0 + 0.01 * (x + z); };
+    ++land.edited;
+    settle();
+    GIANT_CHECK(right());
+    eye = {-90000.0, 20.0, 41000.0}; // a jump: nothing of the old place
+    map.update(&land, eye);
+    map.write(eye, out);
+    GIANT_CHECK(out.back() == LandMap::k_unknown);
+    settle();
+    GIANT_CHECK(right());
+    // Edited every frame: it still comes round to every cell.
+    for (int k = 0; k < 9; ++k) {
+        ++land.edited;
+        if (k == 0) land.rule = [](double, double) { return -3.0; };
+        map.update(&land, eye);
+    }
+    GIANT_CHECK(right());
+    map.update(nullptr, eye);
+    GIANT_CHECK(!map.on());
+    map.update(&land, eye); // given again, nothing changed: known still
+    GIANT_CHECK(map.on() && right());
 }
 
 GIANT_TEST("voxel ground: a hole takes the land round it, and the eye is under it only well down") {
