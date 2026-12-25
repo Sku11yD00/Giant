@@ -104,6 +104,10 @@ bool WorldStreaming::same_tile(const world::Terrain& terrain, CellCoord coord, c
     return version != 0 && version == cell.saved_version;
 }
 
+bool WorldStreaming::played_ground(const world::Terrain& terrain, CellCoord coord, const Cell& cell) const {
+    return cell.saved_tile && ground_can_go && ground_go && ground_can_go(terrain, coord, cell.saved_version);
+}
+
 bool WorldStreaming::same_paint(const world::Terrain& terrain, CellCoord coord, const Cell& cell) {
     return terrain.paint_version(coord) == cell.saved_paint_version;
 }
@@ -563,11 +567,19 @@ void WorldStreaming::insert(world::Scene& scene) {
                 added += tile_weight(scene.terrain.samples());
                 cell.saved_version = scene.terrain.version(r.cell);
                 cell.saved_paint_version = scene.terrain.paint_version(r.cell);
+                // (Dented in play when it went: the dents again, over the file's.)
+                if (ground_back) ground_back(scene.terrain, r.cell);
             } else {
                 // (NaN-aware: a hole's samples are equal to each other.)
                 const bool same_heights = std::equal(there->begin(), there->end(), r.heights->begin(), r.heights->end(),
                                                      [](float a, float b) { return a == b || (std::isnan(a) && std::isnan(b)); });
                 if (same_heights) cell.saved_version = scene.terrain.version(r.cell);
+                // (Dented in play when it went: over the same heights the dents again; over others, forgotten.)
+                if (same_heights && ground_back) {
+                    ground_back(scene.terrain, r.cell);
+                } else if (!same_heights && ground_forget) {
+                    ground_forget(r.cell);
+                }
                 // Its paint likewise: clean only if the same (else the
                 // scene's is newer, and is written over the file's).
                 const world::Terrain::Paint* paint = scene.terrain.paint(r.cell);
@@ -630,7 +642,8 @@ bool WorldStreaming::unload(world::Scene& scene, const DVec3& camera, const Scen
     if (!far.empty()) {
         for (const auto& [coord, heights] : scene.terrain.tiles()) {
             const auto it = m_cells.find(coord);
-            if (it == m_cells.end() || (it->second.state == State::loaded && !same_tile(scene.terrain, coord, it->second))) {
+            if (it == m_cells.end() || (it->second.state == State::loaded && !same_tile(scene.terrain, coord, it->second) &&
+                                         !played_ground(scene.terrain, coord, it->second))) {
                 edited.insert(world::far_chunk_of_cell(coord, 1));
             }
         }
@@ -649,9 +662,17 @@ bool WorldStreaming::unload(world::Scene& scene, const DVec3& camera, const Scen
         Cell& cell = m_cells[coord];
         if (cell.saved_tile && edited.contains(world::far_chunk_of_cell(coord, 1))) continue;
         std::vector<const Entity*> now = cell_entities(scene, frame, coord);
-        if (!same_tile(scene.terrain, coord, cell) || !same_paint(scene.terrain, coord, cell) ||
-            !same_damage(scene, coord, cell) || !matches(now, cell.saved)) {
+        if (!same_paint(scene.terrain, coord, cell) || !same_damage(scene, coord, cell) || !matches(now, cell.saved)) {
             continue; // unsaved edits: stays
+        }
+        if (!same_tile(scene.terrain, coord, cell)) {
+            if (!played_ground(scene.terrain, coord, cell)) continue; // (likewise)
+            // Dented in play alone: the dents kept aside, the tile as its file has it, and it goes.
+            ground_go(scene.terrain, coord);
+            if (!same_tile(scene.terrain, coord, cell)) { // (not as told: stays, dented again)
+                if (ground_back) ground_back(scene.terrain, coord);
+                continue;
+            }
         }
         for (const Entity* e : now) {
             gone.push_back(e->id); // its origin stays: met again, it is the same entity

@@ -51,12 +51,11 @@ SLOT_HALF = 3.5                # half its width
 DEPTH = 15.0                   # the tunnel's floor under the ground at the mouth
 TUNNEL = 360.0                 # its length past the ramp
 SEG = 20.0                     # a tunnel piece's length
-# The giant's footfalls and the knocked crates dent the ground, and a dent keeps its whole far-ground
-# chunk (512 m) loaded until the world is saved (the chunk's file is older than the edit). Both stay in
-# the south-east chunk, so the west half the walk leaves behind can stream out.
-GIANT = (490.0, -490.0)        # where the giant starts; she walks to GIANT_TO
-GIANT_TO = (30.0, -30.0)
-STACK = (140.0, -60.0)         # the crates knocked over before going down
+# The giant's footfalls dent the ground all along her walk, across all four far-ground chunks (512 m):
+# dented ground streams out with its cell and comes back dented (it keeps no chunk in), checked deep.
+GIANT = (-300.0, -300.0)       # where the giant starts; she walks to GIANT_TO
+GIANT_TO = (-300.0, 300.0)
+STACK = (-60.0, -40.0)          # the crates knocked over before going down
 STREAM_RADIUS = 192.0          # cells load this far round the camera (unloading 64 m past it)
 
 
@@ -364,7 +363,7 @@ def main() -> int:
             # radius now, so streaming would let them go; the giant (a walker, grown) and the knocked
             # crates keep theirs loaded (get_world's held) and walk and lie on. Looked at as it goes:
             # a cell let go drops her walk (no walker) and brings her back at her start.
-            deep_watch = {"held": [], "lost_walk": 0, "from_start_m": []}
+            deep_watch = {"held": [], "ground_away": [], "dents": 0, "lost_walk": 0, "from_start_m": []}
 
             def from_start():
                 # (Gone from the scene, or not walking: none.)
@@ -375,6 +374,9 @@ def main() -> int:
             for _ in range(6 if not real else 12):
                 editor.hover(100)
                 deep_watch["held"].append(tool("get_world").get("held", 0))
+                gr = (tool("get_physics").get("ground") or {})
+                deep_watch["ground_away"].append(gr.get("away", 0))
+                deep_watch["dents"] = gr.get("dents", 0)
                 d = from_start()
                 if d is None:
                     # (Arrived and stopped is no loss: she stands at her goal.)
@@ -386,6 +388,11 @@ def main() -> int:
             walk["deep_watch"] = deep_watch
             if deep_watch["lost_walk"]:
                 failures.append(f"alive: the giant stopped walking {deep_watch['lost_walk']} times while the player was underground")
+            # Her footprints behind her stream out with their cells (and keep no far-ground chunk in).
+            if not deep_watch["dents"]:
+                failures.append("streaming: the giant made no dents: dented ground streaming out was not tested")
+            elif not any(deep_watch["ground_away"]):
+                failures.append(f"streaming: the giant's {deep_watch['dents']} dents never streamed out with their cells")
             if not any(deep_watch["held"]):
                 failures.append("alive: no cell was held for the live things outside while underground")
             # She walks straight away from her start: put back (her cell let go and read again), she

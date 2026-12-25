@@ -1708,7 +1708,20 @@ cell's work, not the world's:
   it too (the ground ahead). Worked out only on the frames unloading
   runs (`unloads_next`, every `unload_every`). Stopping play drops the
   poses and the hold. Known limit: no cap, so a whole town knocked over
-  and walked away from stays loaded until play stops. An
+  and walked away from stays loaded until play stops. Ground dented in
+  play (footprints, craters, a loaded game's ground: `GroundDamage`)
+  streams out with its cell too: a far cell whose tile differs from its
+  file by those alone (`PhysicsState::ground_can_go`, the version chain
+  dents -> game's ground -> file) has the tile put back as its file has
+  it, the dented heights kept aside (`send_away`; `get_physics`
+  `ground.away`), and pressed in again when the cell loads
+  (`bring_back`; an undo's other tile there forgets them). Such a tile
+  no longer keeps its far-ground chunk's other cells in either. Game
+  saves keep the dents that are out; stopping drops them (the files never
+  had them); `keep_damage` cannot keep those out (`tiles_out_not_kept`).
+  Known limits: out there the far ground, drawn from the chunk's file,
+  shows the ground undented (a crater pops at the load radius); the
+  dented heights of a tile out are kept whole (16-64 KB a tile). An
   entity moved (or put back by an undo) into a cell still on disk makes
   that cell load at once, and an entity id already in the scene is
   skipped when its cell loads (the scene's copy is newer). Saving writes
