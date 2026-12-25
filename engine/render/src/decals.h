@@ -11,6 +11,7 @@
 #include "giant/render/renderer.h"
 #include "gpu_layout.h"
 
+#include <functional>
 #include <span>
 #include <vector>
 
@@ -29,11 +30,19 @@ struct DecalBins {
     bool overflow = false; // a limit was reached: some decals were left out
 };
 
-// The GPU record of one decal (camera-relative).
-gpu::Decal to_gpu(const Decal& decal, const DVec3& camera);
+// A decal's texture as the shaders read it: its read descriptor (rhi::k_no_descriptor: not
+// live, or not of that kind), and `pixels`, how wide the decal is on screen, for the level its
+// textures need.
+using DecalTexture = std::function<u32(TextureId id, bool srgb, float pixels)>;
 
-// `view_proj` takes camera-relative positions to clip space.
+// The GPU record of one decal (camera-relative), faded by its reach. `texture`: an image
+// decal's maps (none: it draws its colour alone).
+gpu::Decal to_gpu(const Decal& decal, const DVec3& camera, const DecalTexture& texture = {}, float pixels = 0.0f);
+
+// `view_proj` takes camera-relative positions to clip space. Decals past their reach are left
+// out.
 void bin_decals(std::span<const Decal> decals, const DVec3& camera, const Mat4& view_proj,
-                const geometry::Frustum& frustum, u32 width, u32 height, DecalBins& out);
+                const geometry::Frustum& frustum, u32 width, u32 height, DecalBins& out,
+                const DecalTexture& texture = {});
 
 } // namespace giant::render
