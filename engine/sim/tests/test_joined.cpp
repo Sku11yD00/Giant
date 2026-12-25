@@ -1,0 +1,759 @@
+// Buildings snapped together from several kit placements break as one (world::Kit::joins).
+#include "giant/sim/scene_physics.h"
+
+#include "giant_test.h"
+
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <numeric>
+#include <random>
+#include <vector>
+
+using namespace giant;
+using namespace giant::sim;
+using world::Entity;
+using world::EntityId;
+using world::Scene;
+
+namespace {
+
+world::KitPiece cube(DVec3 at, Vec3 scale, world::Surface surface = world::Surface::concrete) {
+    world::KitPiece p;
+    p.shape = world::Shape::cube;
+    p.transform.position = at;
+    p.transform.scale = scale;
+    p.material.surface = surface;
+    return p;
+}
+
+world::Kit kit(std::string name, std::vector<world::KitPiece> pieces) {
+    world::Kit k;
+    k.name = std::move(name);
+    k.breakable = true;
+    k.pieces = std::move(pieces);
+    return k;
+}
+
+// A wall 4 m long and 3 m tall, of eight panels, along x; a floor 4 m square, of four slabs.
+world::Kit wall() {
+    std::vector<world::KitPiece> p;
+    for (int y = 0; y < 2; ++y) {
+        for (int x = 0; x < 4; ++x) p.push_back(cube({x - 1.5, 0.75 + 1.5 * y, 0.0}, {1.0f, 1.5f, 0.2f}));
+    }
+    return kit("wall", std::move(p));
+}
+world::Kit slab() {
+    std::vector<world::KitPiece> p;
+    for (const double x : {-1.0, 1.0}) {
+        for (const double z : {-1.0, 1.0}) p.push_back(cube({x, 0.1, z}, {2.0f, 0.2f, 2.0f}));
+    }
+    return kit("floor", std::move(p));
+}
+
+// The same slab pre-cut: each of its four in two again.
+world::Kit cut_slab() {
+    world::Kit k = slab();
+    for (u32 i = 0; i < 4; ++i) {
+        k.pieces[i].level = 1;
+        for (const double x : {-0.5, 0.5}) {
+            world::KitPiece half = k.pieces[i];
+            half.transform.position.x += x;
+            half.transform.scale.x = 1.0f;
+            half.parent = i;
+            half.level = 2;
+            k.pieces.push_back(half);
+        }
+    }
+    return k;
+}
+
+struct Town {
+    JobSystem jobs{2};
+    PhysicsWorld physics{jobs};
+    ScenePhysics follow;
+    Scene scene;
+    explicit Town(const ScenePhysicsSettings& how = {}, bool joins = true) : follow(physics, how) {
+        Entity e;
+        e.shape = world::Shape::plane;
+        e.transform.scale = {400.0f, 1.0f, 400.0f};
+        scene.add(e);
+        for (world::Kit k : {wall(), slab()}) {
+            k.joins = joins;
+            scene.kits.push_back(std::move(k));
+        }
+    }
+    EntityId place(const std::string& name, const DVec3& at, float turned = 0.0f, float scale = 1.0f) {
+        Entity e;
+        e.shape = world::Shape::kit;
+        e.kit = name;
+        e.transform.position = at;
+        e.transform.rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, turned);
+        e.transform.scale = {scale, scale, scale};
+        return scene.add(e);
+    }
+    // A tower 8 m square: eight walls and four floors a storey, 3.2 m each. The placements, storey by storey.
+    std::vector<EntityId> tower(int storeys, const DVec3& at = {}, float turned = 0.0f) {
+        std::vector<EntityId> out;
+        const Quat way = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, turned);
+        const auto put = [&](const char* name, const Vec3& to, float more) {
+            const Vec3 there = rotate(way, to);
+            out.push_back(place(name, at + DVec3{there.x, there.y, there.z}, turned + more));
+        };
+        for (int s = 0; s < storeys; ++s) {
+            const float y = 3.2f * static_cast<float>(s);
+            for (const float u : {-2.0f, 2.0f}) {
+                put("wall", {u, y, 3.9f}, 0.0f);
+                put("wall", {u, y, -3.9f}, 0.0f);
+                put("wall", {3.9f, y, u}, 0.5f * k_pi);
+                put("wall", {-3.9f, y, u}, 0.5f * k_pi);
+                for (const float v : {-2.0f, 2.0f}) put("floor", {u, y + 3.0f, v}, 0.0f);
+            }
+        }
+        return out;
+    }
+    void run(int steps) {
+        for (int i = 0; i < steps; ++i) {
+            const world::SceneChanges c = scene.take_changes();
+            follow.sync(scene, c.ids, c.all);
+            physics.step(1.0 / 60.0);
+            follow.update_poses();
+        }
+    }
+    void settle(int steps = 1500) {
+        for (int i = 0; i < steps && (i < 10 || follow.stats().straining > 0); ++i) run(1);
+    }
+    usize down(EntityId id) const {
+        const auto it = follow.piece_poses().find(id);
+        return it == follow.piece_poses().end() ? 0 : it->second.size();
+    }
+    usize down(const std::vector<EntityId>& ids) const {
+        return std::accumulate(ids.begin(), ids.end(), usize{0}, [this](usize n, EntityId id) { return n + down(id); });
+    }
+    void out(const std::vector<EntityId>& ids, u32 pieces = 8) {
+        std::vector<ScenePhysics::Strike> strikes;
+        for (const EntityId id : ids) {
+            for (u32 p = 0; p < pieces; ++p) strikes.push_back({id, p, 1.0e6f, {0.0f, 0.0f, 1.0f}, 2.0f});
+        }
+        follow.strike(strikes);
+    }
+    double top(const DVec3& at) const {
+        const auto hit = physics.raycast({at.x, at.y + 100.0, at.z}, {0.0f, -1.0f, 0.0f}, 200.0);
+        return hit ? hit->point.y - at.y : 0.0;
+    }
+};
+
+} // namespace
+
+GIANT_TEST("joined: a tower of wall and floor kits stands with a wall out, and comes down with most of its ground floor") {
+    for (const float turned : {0.0f, 0.6f}) { // (along the axes, and askew)
+        Town one;
+        const std::vector<EntityId> a = one.tower(5, {30.0, 0.0, 20.0}, turned);
+        one.run(5);
+        GIANT_CHECK(one.follow.stats().joined == 0); // (nothing struck: each by itself)
+        one.out({a[0]});
+        one.settle();
+        std::printf("  a wall out: %zu down, %u gave, %u joined\n", one.down(a), one.follow.stats().bonds_gave, one.follow.stats().joined);
+        GIANT_CHECK(one.follow.stats().joined == a.size() && one.down(a) >= 8 && one.down(a) <= 12);
+        GIANT_CHECK(one.follow.stats().broken_kits >= 1 && one.follow.stats().broken_kits < 4);
+        Town six;
+        const std::vector<EntityId> b = six.tower(5, {30.0, 0.0, 20.0}, turned);
+        six.run(5);
+        six.out({b[0], b[1], b[2], b[3], b[8], b[9]}); // (of the first storey: 0 to 3 and 6 to 9 are walls)
+        six.settle();
+        six.run(300);
+        std::printf("  six of eight walls out: %zu of %zu down, %.1f m stands\n", six.down(b), usize{5 * (8 * 8 + 4 * 4)}, six.top({30.0, 0.0, 20.0}));
+        GIANT_CHECK(six.down(b) > 300 && six.top({30.0, 0.0, 20.0}) < 9.0);
+    }
+}
+
+GIANT_TEST("joined: what a storey carries falls with it, unless its kits are not to join") {
+    for (const bool joins : {true, false}) {
+        Town t({}, joins);
+        const std::vector<EntityId> a = t.tower(3);
+        t.run(5);
+        std::vector<EntityId> ground;
+        for (usize i = 0; i < 12; ++i) {
+            if (i % 6 < 4) ground.push_back(a[i]);
+        }
+        t.out(ground);
+        t.run(400);
+        const std::vector<EntityId> above(a.begin() + 12, a.end());
+        std::printf("  %s: %zu above down, %.1f m stands\n", joins ? "joined" : "apart", t.down(above), t.top({0.0, 0.0, 0.0}));
+        GIANT_CHECK(joins ? t.down(above) == 160 && t.top({}) < 5.0 : t.down(above) == 0 && t.top({}) > 9.0);
+        GIANT_CHECK((t.follow.stats().joined > 0) == joins);
+    }
+}
+
+GIANT_TEST("joined: from outside each placement's pieces are its own, and stopping makes it whole") {
+    Town t;
+    const std::vector<EntityId> a = t.tower(2);
+    t.run(5);
+    const usize bodies = t.physics.size();
+    t.out({a[0]});
+    t.run(1);
+    for (const auto& [id, poses] : t.follow.piece_poses()) {
+        const Entity* e = t.scene.find(id);
+        if (e == nullptr) continue; // (the building's own)
+        const world::Kit* k = t.scene.find_kit(e->kit);
+        for (const PiecePose& p : poses) GIANT_CHECK(p.piece < k->pieces.size());
+    }
+    // A ray on another wall names it and its piece; its redraw does not name what the scene has not.
+    const auto hit = t.physics.raycast({2.5, 0.7, -10.0}, {0.0f, 0.0f, 1.0f}, 20.0);
+    GIANT_CHECK(hit.has_value());
+    const ScenePhysics::Owner on = t.follow.owner_of(hit->body, hit->part);
+    const Entity* e = t.scene.find(on.entity);
+    GIANT_CHECK(e != nullptr && e->kit == "wall" && e->transform.position.z < 0.0 && on.piece && *on.piece < 4);
+    for (const EntityId id : t.follow.take_redraw()) GIANT_CHECK(t.scene.find(id) != nullptr);
+    GIANT_CHECK(t.follow.body_of(a[1]) == hit->body && t.follow.breaks(hit->body));
+    // Struck through that, the piece named is the one that comes loose.
+    const ScenePhysics::Strike s{on.entity, *on.piece, 1.0e6f, {0.0f, 0.0f, 1.0f}, 0.0f};
+    GIANT_CHECK(t.follow.strike(std::span<const ScenePhysics::Strike>(&s, 1))[0] >= 1);
+    const auto& poses = t.follow.piece_poses().at(on.entity);
+    GIANT_CHECK(std::any_of(poses.begin(), poses.end(), [&](const PiecePose& p) { return p.piece == *on.piece; }));
+    for (const world::KeptKit& k : t.follow.damage()) GIANT_CHECK(t.scene.find(k.entity) != nullptr && k.pieces.size() == t.down(k.entity));
+    t.follow.reset_poses();
+    GIANT_CHECK(t.down(a) == 0 && t.follow.stats().joined == 0 && t.follow.stats().broken_kits == 0 && t.physics.size() == bodies);
+    for (const EntityId id : a) GIANT_CHECK(t.follow.body_of(id) != k_no_body);
+    // And again the same.
+    t.out({a[0]});
+    t.run(1);
+    GIANT_CHECK(t.follow.stats().joined == a.size());
+}
+
+GIANT_TEST("joined: kept, saved and wrecked further") {
+    Town t;
+    const std::vector<EntityId> a = t.tower(3);
+    t.run(5);
+    t.out({a[0], a[2]});
+    t.run(400);
+    const usize was = t.down(a);
+    GIANT_CHECK(was >= 16);
+    world::Damage kept;
+    for (const world::KeptKit& k : t.follow.damage()) kept[world::cell_of(k.position)].kits.push_back(k);
+    for (auto& [c, d] : kept) {
+        world::sort_damage(d);
+        t.scene.set_damage(c, d);
+    }
+    t.run(5);
+    std::printf("  %zu down, kept %zu, %u joined\n", was, t.down(a), t.follow.stats().joined);
+    GIANT_CHECK(t.down(a) == was && t.follow.stats().joined == 0 && t.top({0.0, 0.0, 0.0}) > 9.0);
+    for (const EntityId id : a) GIANT_CHECK(t.down(id) == 0 || t.follow.as_kept(id));
+    // The rest of the ground floor out: what stands above, carried by nothing now, comes down.
+    std::vector<EntityId> ground;
+    for (usize i = 0; i < 12; ++i) {
+        if (i % 6 < 4) ground.push_back(a[i]);
+    }
+    t.out(ground);
+    t.run(500);
+    std::printf("  the rest: %zu down, %u joined, %.1f m stands\n", t.down(a), t.follow.stats().joined, t.top({0.0, 0.0, 0.0}));
+    // (The two walls down already hold nothing: they stay out of it.)
+    GIANT_CHECK(t.follow.stats().joined == a.size() - 2 && t.down(a) > 200 && t.top({0.0, 0.0, 0.0}) < 5.0);
+    // Stopped: as it was kept.
+    t.follow.reset_poses();
+    GIANT_CHECK(t.down(a) == was);
+}
+
+GIANT_TEST("joined: a placement taken out, or moved, brings nothing down; put back it is one of them again") {
+    Town t;
+    const std::vector<EntityId> a = t.tower(3);
+    t.run(5);
+    t.out({a[0]}, 1);
+    t.run(60);
+    const usize was = t.down(a);
+    const Entity gone = *t.scene.find(a[1]);
+    t.scene.remove(a[1]);
+    t.run(60);
+    GIANT_CHECK(t.down(a) == was && t.follow.stats().joined == a.size() - 1);
+    GIANT_CHECK(!t.physics.raycast({-2.5, 0.7, -10.0}, {0.0f, 0.0f, 1.0f}, 9.0)); // (its own place is open)
+    t.scene.modify(a[4])->transform.position.x += 40.0;
+    t.run(60);
+    GIANT_CHECK(t.down(a) == was && t.follow.stats().joined == a.size() - 2 && t.follow.body_of(a[4]) != t.follow.body_of(a[5]));
+    t.scene.add(gone);
+    t.run(5);
+    GIANT_CHECK(t.follow.stats().joined == a.size() - 1);
+    GIANT_CHECK(t.physics.raycast({-2.5, 0.7, -10.0}, {0.0f, 0.0f, 1.0f}, 9.0).has_value());
+    // One with pieces in the air taken out.
+    t.out({a[6], a[7]});
+    t.run(3);
+    t.scene.remove(a[6]);
+    t.run(300);
+    GIANT_CHECK(t.down(a[6]) == 0);
+    // All of them: nothing is left of it.
+    for (const EntityId id : a) {
+        if (t.scene.find(id) != nullptr) t.scene.remove(id);
+    }
+    t.run(5);
+    const ScenePhysicsStats s = t.follow.stats();
+    GIANT_CHECK(s.joined == 0 && s.broken_kits == 0 && s.rubble == 0 && s.flying == 0 && s.loose_pieces == 0 && t.physics.size() == 1);
+}
+
+GIANT_TEST("joined: a row of houses each on its own ground, some higher than the last, falls one at a time") {
+    Town t;
+    // Steps of ground 1.5 m each, a house 8 m wide on each, wall to wall.
+    std::vector<std::vector<EntityId>> houses;
+    for (int k = 0; k < 4; ++k) {
+        const double x = 8.0 * k, y = 1.5 * k;
+        if (k > 0) {
+            Entity e;
+            e.shape = world::Shape::cube;
+            e.transform.position = {x + 20.0, y - 0.75, 0.0};
+            e.transform.scale = {48.0f, 1.5f, 40.0f};
+            t.scene.add(e);
+        }
+        houses.push_back(t.tower(2, {x, y, 0.0}));
+    }
+    t.run(5);
+    std::vector<EntityId> ground;
+    for (usize i = 0; i < 12; ++i) {
+        if (i % 6 < 4) ground.push_back(houses[0][i]);
+    }
+    t.out(ground);
+    t.settle();
+    t.run(300);
+    for (const auto& h : houses) std::printf("  %zu down\n", t.down(h));
+    GIANT_CHECK(t.down(houses[0]) > 100 && t.down(houses[1]) < 40 && t.top({8.0, 1.5, 0.0}) > 6.0 && t.down(houses[2]) == 0 && t.down(houses[3]) == 0);
+    GIANT_CHECK(t.top({24.0, 4.5, 0.0}) > 6.0);
+}
+
+GIANT_TEST("joined: no more than so many pieces are one building, whole columns of it") {
+    ScenePhysicsSettings few;
+    few.joined_pieces = 300;
+    Town t(few);
+    std::vector<EntityId> all;
+    for (int k = 0; k < 6; ++k) {
+        for (const EntityId id : t.tower(3, {8.0 * k, 0.0, 0.0})) all.push_back(id);
+    }
+    t.run(5);
+    std::vector<EntityId> ground;
+    for (usize i = 0; i < 12; ++i) {
+        if (i % 6 < 4) ground.push_back(all[i]);
+    }
+    t.out(ground);
+    // (80 pieces a storey of 12 placements: 45 placements are 300. A wall struck past the first 300 begins another.)
+    GIANT_CHECK(t.follow.stats().joined >= 36 && t.follow.stats().joined <= 2 * 45);
+    t.run(400);
+    std::printf("  %u joined, %zu down, %.1f m stands\n", t.follow.stats().joined, t.down(all), t.top({0.0, 0.0, 0.0}));
+    GIANT_CHECK(t.follow.stats().joined > 30 && t.follow.stats().joined < all.size() && t.down(all) > 150);
+}
+
+GIANT_TEST("joined: a giant leaning on a wall wears it through as it does one standing by itself, its touch no new blow once joined") {
+    std::array<int, 2> through{-1, -1};
+    std::array<usize, 2> loose{};
+    for (const bool joins : {false, true}) {
+        Town t({}, joins);
+        const std::vector<EntityId> a = t.tower(2);
+        t.run(5);
+        BodyDesc d;
+        d.motion = Motion::kinematic;
+        DVec3 at{4.45, 1.6, 0.0};
+        d.position = at;
+        d.parts.push_back({CapsuleShape{0.7f, 0.4f}});
+        const BodyId shin = t.physics.add(d);
+        t.physics.set_striker(shin, 600.0f);
+        const auto push = [&](int steps) {
+            for (int i = 0; i < steps; ++i) {
+                at.x -= 0.5 / 60.0;
+                t.physics.move_kinematic(shin, at, Quat{});
+                t.run(1);
+            }
+        };
+        int& first = through[joins ? 1 : 0];
+        for (int i = 0; i < 240 && first < 0; ++i) {
+            push(1);
+            if (t.down(a) > 0) first = i;
+        }
+        push(10);
+        loose[joins ? 1 : 0] = t.down(a);
+        GIANT_CHECK((t.follow.stats().joined == a.size()) == joins);
+    }
+    std::printf("  through at step %d by itself, %d joined; %zu and %zu loose 10 steps on\n", through[0], through[1], loose[0], loose[1]);
+    GIANT_CHECK(through[0] > 20 && std::abs(through[1] - through[0]) <= 15 && loose[1] <= loose[0] + 4);
+}
+
+GIANT_TEST("joined: a blow over a street takes each building once, and the same every time") {
+    std::vector<usize> downs;
+    std::vector<double> tops;
+    for (int again = 0; again < 2; ++again) {
+        Town t;
+        std::vector<EntityId> all;
+        for (int k = 0; k < 4; ++k) {
+            for (const EntityId id : t.tower(3, {8.0 * k, 0.0, 0.0})) all.push_back(id);
+        }
+        t.run(5);
+        (void)t.follow.impact({0.0, 1.0, -4.0}, 6.0f, 30000.0f);
+        t.settle();
+        t.run(200);
+        downs.push_back(t.down(all));
+        tops.push_back(t.top({0.0, 0.0, 0.0}));
+    }
+    std::printf("  %zu and %zu down, %.2f and %.2f m\n", downs[0], downs[1], tops[0], tops[1]);
+    GIANT_CHECK(downs[0] == downs[1] && tops[0] == tops[1] && downs[0] > 20);
+}
+
+GIANT_TEST("joined: turned another way than the rest a wing holds and weighs what it does, and a house close by is not one with it") {
+    // A house, a wing at 45 degrees touching its corner slabs, and another house at an angle, half a metre off.
+    Town t;
+    const std::vector<EntityId> a = t.tower(3);
+    const std::vector<EntityId> wing = t.tower(3, {8.2, 0.0, 8.2}, 0.25f * k_pi);
+    const std::vector<EntityId> close = t.tower(3, {0.0, 0.0, -10.6}, 0.3f);
+    t.run(5);
+    t.out({a[0]});
+    t.settle();
+    std::printf("  %u joined, %zu %zu %zu down\n", t.follow.stats().joined, t.down(a), t.down(wing), t.down(close));
+    GIANT_CHECK(t.down(close) == 0 && t.follow.stats().joined < 108 && t.down(a) <= 12 && t.down(wing) == 0);
+    std::vector<EntityId> ground;
+    for (usize i = 0; i < 12; ++i) {
+        if (i % 6 < 4) ground.push_back(wing[i]);
+    }
+    t.out(ground);
+    t.settle();
+    t.run(300);
+    std::printf("  the wing's ground storey out: %zu %zu %zu down\n", t.down(a), t.down(wing), t.down(close));
+    GIANT_CHECK(t.down(wing) > 200 && t.top({8.2, 0.0, 8.2}) < 6.0);
+}
+
+GIANT_TEST("joined: a roof set a little over its walls comes down with them, and one far over them is no part of it") {
+    for (const double over : {0.2, 1.0}) {
+        Town t;
+        const std::vector<EntityId> a = t.tower(2);
+        const EntityId roof = t.place("floor", {2.0, 6.4 + over, 2.0});
+        t.run(5);
+        std::vector<EntityId> ground;
+        for (usize i = 0; i < 12; ++i) {
+            if (i % 6 < 4) ground.push_back(a[i]);
+        }
+        t.out(ground);
+        t.run(300);
+        GIANT_CHECK(t.down(a) == 160 && t.down(roof) == (over < 0.5 ? 4u : 0u));
+    }
+}
+
+GIANT_TEST("joined: what a terrace of nearly 4,000 pieces costs to join, and each blow on it after") {
+    Town t;
+    std::vector<EntityId> all;
+    for (int k = 0; k < 8; ++k) {
+        for (const EntityId id : t.tower(6, {8.0 * k, 0.0, 0.0})) all.push_back(id);
+    }
+    t.run(5);
+    const auto took = [&](EntityId id, u32 piece) {
+        const auto start = std::chrono::steady_clock::now();
+        const ScenePhysics::Strike s{id, piece, 1.0e6f, {0.0f, 0.0f, 1.0f}, 2.0f};
+        (void)t.follow.strike(std::span<const ScenePhysics::Strike>(&s, 1));
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    };
+    const double first = took(all[0], 3);
+    GIANT_CHECK(t.follow.stats().joined == all.size());
+    std::vector<double> after, frames;
+    for (usize k = 0; k < 40; ++k) {
+        after.push_back(took(all[(k * 37) % all.size()], static_cast<u32>(k % 4)));
+        const auto start = std::chrono::steady_clock::now();
+        t.run(1);
+        frames.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+    }
+    std::sort(after.begin(), after.end());
+    std::sort(frames.begin(), frames.end());
+    std::printf("  joined in %.1f ms; a blow %.1f ms (worst %.1f); a frame %.1f ms (worst %.1f)\n", first, after[20], after.back(), frames[20], frames.back());
+    GIANT_CHECK(first < 400.0 && after[20] < 100.0);
+}
+
+GIANT_TEST("joined: a storm of blows and edits leaves every placement with a body or its pieces, and nothing behind") {
+    for (u32 seed = 1; seed <= 6; ++seed) {
+        std::mt19937 rng(seed);
+        const auto pick = [&rng](u32 n) { return static_cast<u32>(rng() % n); };
+        Town t;
+        if (seed % 2 == 0) t.scene.kits[1] = cut_slab();
+        std::vector<EntityId> all;
+        for (int k = 0; k < 4; ++k) {
+            for (const EntityId id : t.tower(3, {8.0 * (k % 2) + 20.0 * (k / 2), 0.0, 0.0}, k == 3 ? 0.4f : 0.0f)) all.push_back(id);
+        }
+        t.run(5);
+        std::vector<Entity> gone;
+        std::vector<u32> did;
+        for (int round = 0; round < 120; ++round) {
+            const EntityId id = all[pick(static_cast<u32>(all.size()))];
+            const u32 what = pick(9);
+            did.push_back(what);
+            Entity* e = what >= 2 && what <= 5 ? t.scene.modify(id) : nullptr;
+            const float at = static_cast<float>(pick(1000)) * 0.03f;
+            if (what == 0) (void)t.follow.impact({at, static_cast<double>(pick(9)), 0.0}, 1.0f + static_cast<float>(pick(3)), 30000.0f);
+            if (what == 1) t.out({id}, 1 + pick(8));
+            if (what == 2 && e != nullptr) e->transform.position.x += pick(2) == 0 ? 0.005 : 1.0;
+            if (what == 3 && e != nullptr) e->material.base_color.x = 0.001f * static_cast<float>(pick(1000));
+            if (what == 4 && e != nullptr) e->transform.scale.y = pick(2) == 0 ? 1.0f : 1.1f;
+            if (what == 5 && e != nullptr) e->visible = !e->visible;
+            if (what == 6) {
+                if (const Entity* there = t.scene.find(id)) {
+                    gone.push_back(*there);
+                    t.scene.remove(id);
+                }
+            }
+            if (what == 7 && !gone.empty()) {
+                t.scene.add(gone.back());
+                gone.pop_back();
+            }
+            if (what == 8 && pick(3) == 0) {
+                world::Kit& k = t.scene.kits[pick(2)];
+                const u32 how = pick(3);
+                if (how == 0) k.joins = !k.joins;
+                if (how == 1) k.breakable = !k.breakable;
+                if (how == 2) k.strength = k.strength > 0.0f ? 0.0f : 2000.0f;
+            }
+            t.run(1 + static_cast<int>(pick(12)));
+            const ScenePhysicsStats s = t.follow.stats();
+            if (s.refused != 0 && s.waiting == 0) {
+                std::printf("  seed %u round %d: %u refused after", seed, round, s.refused);
+                for (const u32 d : did) std::printf(" %u", d);
+                std::printf("\n");
+                GIANT_CHECK(false);
+                return;
+            }
+        }
+        t.follow.reset_poses();
+        t.run(5);
+        ScenePhysicsStats s = t.follow.stats();
+        GIANT_CHECK(s.joined == 0 && s.broken_kits == 0 && s.loose_pieces == 0 && s.rubble == 0 && s.flying == 0 && s.refused == 0 && s.bends == 0);
+        // And what is left of it all breaks as ever.
+        for (world::Kit& k : t.scene.kits) k.joins = k.breakable = true;
+        t.run(3);
+        for (const double x : {0.0, 8.0, 20.0, 28.0}) (void)t.follow.impact({x, 1.5, 0.0}, 12.0f, 1.0e7f);
+        t.run(400);
+        GIANT_CHECK(t.follow.stats().joined > 1 && t.follow.stats().refused == 0);
+        for (const double x : {0.0, 8.0, 20.0, 28.0}) GIANT_CHECK(t.top({x, 0.0, 0.0}) < 6.0);
+        t.follow.reset_poses();
+        t.run(5);
+        GIANT_CHECK(t.physics.size() == t.scene.size());
+        for (const Entity& one : t.scene.entities()) GIANT_CHECK(t.follow.body_of(one.id) != k_no_body);
+    }
+}
+
+GIANT_TEST("joined: kits told to join after their placements were made do, and after stopping so does what came back") {
+    Town t({}, false);
+    const std::vector<EntityId> a = t.tower(3);
+    t.run(5);
+    std::vector<EntityId> ground;
+    for (usize i = 0; i < 12; ++i) {
+        if (i % 6 < 4) ground.push_back(a[i]);
+    }
+    for (world::Kit& k : t.scene.kits) k.joins = true;
+    t.run(3);
+    // One streamed out and back while it is broken; stopped; then again.
+    t.out({a[5]}, 1);
+    t.run(3);
+    const Entity one = *t.scene.find(a[1]);
+    t.scene.remove(a[1]);
+    t.run(3);
+    t.scene.add(one);
+    t.run(3);
+    GIANT_CHECK(t.follow.stats().joined == a.size());
+    for (int again = 0; again < 2; ++again) {
+        t.follow.reset_poses();
+        GIANT_CHECK(t.follow.stats().joined == 0);
+        t.out(ground);
+        GIANT_CHECK(t.follow.stats().joined == a.size());
+        t.run(300);
+        GIANT_CHECK(t.down(a) == 240 && t.top({0.0, 0.0, 0.0}) < 5.0);
+    }
+}
+
+GIANT_TEST("joined: a wall upstairs askew by a cupboard, or a cupboard under the ceiling, holds nothing up") {
+    Town t;
+    std::vector<world::KitPiece> bar{cube({-1.0, 1.4, 0.0}, {2.0f, 2.8f, 0.2f}), cube({1.0, 1.4, 0.0}, {2.0f, 2.8f, 0.2f})};
+    t.scene.kits.push_back(kit("bar", bar));
+    std::vector<EntityId> a = t.tower(2);
+    a.push_back(t.place("bar", {0.0, 3.2, 0.0}, 0.25f * k_pi));
+    for (const DVec3& at : {DVec3{0.9, 3.2 + 0.5, 0.9}, DVec3{-0.9, 3.2 + 1.45, -0.9}, DVec3{2.5, 0.0 + 1.45, 2.5}}) {
+        Entity e;
+        e.shape = world::Shape::cube;
+        e.transform.position = at;
+        e.transform.scale = {0.8f, at.y > 4.0 || at.y < 2.0 ? 2.9f : 1.0f, 0.8f};
+        t.scene.add(e);
+    }
+    t.run(5);
+    std::vector<EntityId> ground;
+    for (usize i = 0; i < 12; ++i) {
+        if (i % 6 < 4) ground.push_back(a[i]);
+    }
+    t.out(ground);
+    t.settle();
+    t.run(300);
+    std::printf("  %zu of 162 down\n", t.down(a));
+    GIANT_CHECK(t.down(a) >= 155);
+}
+
+GIANT_TEST("joined: what is made after the first blow is of the building too, and falls with it") {
+    Town t;
+    std::vector<EntityId> a = t.tower(2);
+    t.run(5);
+    t.out({a[0]}, 1);
+    t.run(5);
+    const usize had = t.follow.stats().joined;
+    // The third storey arrives, a wall and a floor at a time.
+    std::vector<EntityId> late;
+    for (const float u : {-2.0f, 2.0f}) {
+        late.push_back(t.place("wall", {u, 6.4, 3.9}));
+        t.run(1);
+        late.push_back(t.place("wall", {u, 6.4, -3.9}));
+        late.push_back(t.place("floor", {u, 9.4, 2.0}));
+        t.run(1);
+        late.push_back(t.place("floor", {u, 9.4, -2.0}));
+    }
+    t.run(5);
+    std::printf("  %zu and then %u joined\n", had, t.follow.stats().joined);
+    GIANT_CHECK(had == a.size() && t.follow.stats().joined == a.size() + late.size() && t.down(late) == 0);
+    std::vector<EntityId> ground;
+    for (usize i = 0; i < 12; ++i) {
+        if (i % 6 < 4) ground.push_back(a[i]);
+    }
+    t.out(ground);
+    t.run(300);
+    GIANT_CHECK(t.down(late) == 4 * 8 + 4 * 4 && t.down(a) == 160 && t.top({}) < 5.0);
+    for (const EntityId id : late) {
+        for (const PiecePose& p : t.follow.piece_poses().at(id)) GIANT_CHECK(p.piece < 8);
+    }
+    t.follow.reset_poses();
+    GIANT_CHECK(t.down(a) == 0 && t.down(late) == 0 && t.follow.stats().joined == 0);
+}
+
+GIANT_TEST("joined: a kit made stronger, or changed while one of it is away, is as it is now") {
+    Town t;
+    const std::vector<EntityId> a = t.tower(2);
+    t.run(5);
+    t.out({a[0]}, 1);
+    t.run(3);
+    t.scene.kits[0].strength = 1.0e7f;
+    t.run(2);
+    const ScenePhysics::Strike s{a[2], 0, 1.0e6f, {0.0f, 0.0f, 1.0f}, 2.0f};
+    GIANT_CHECK(t.follow.strike(std::span<const ScenePhysics::Strike>(&s, 1))[0] == 0 && t.down(a[2]) == 0);
+    const Entity gone = *t.scene.find(a[4]); // (a floor)
+    t.scene.remove(a[4]);
+    t.run(3);
+    t.scene.kits[1].pieces.pop_back();
+    t.run(3);
+    t.scene.add(gone);
+    t.run(5);
+    t.out({a[4]}, 4);
+    for (const PiecePose& p : t.follow.piece_poses().at(a[4])) GIANT_CHECK(p.piece < 3);
+}
+
+GIANT_TEST("joined: two big blows going on at once each take a building once") {
+    ScenePhysicsSettings how;
+    how.blow_pieces = 40; // (the rest of each over the next steps)
+    std::vector<usize> downs;
+    for (int again = 0; again < 2; ++again) {
+        Town t(how);
+        const std::vector<EntityId> a = t.tower(3), b = t.tower(3, {30.0, 0.0, 0.0});
+        for (world::Kit& k : t.scene.kits) k.strength = 9000.0f; // (one blow does not break what is far from it)
+        t.run(5);
+        const auto wear = [&] { return t.down(a) + t.down(b); };
+        (void)t.follow.impact({15.0, 1.0, 0.0}, 25.0f, 30000.0f);
+        if (again == 1) (void)t.follow.impact({15.0, 1.0, 0.0}, 0.5f, 1.0f); // (nothing, but it is another blow)
+        t.run(200);
+        downs.push_back(wear());
+    }
+    std::printf("  %zu and %zu down\n", downs[0], downs[1]);
+    GIANT_CHECK(downs[0] == downs[1]);
+}
+
+GIANT_TEST("joined: a wall dragged about for minutes beside a broken building costs a frame no more than at first, and is one of it once put down") {
+    Town t;
+    const std::vector<EntityId> a = t.tower(3);
+    t.run(5);
+    t.out({a[0]}, 1);
+    t.run(60);
+    const usize was = t.down(a);
+    const DVec3 home = t.scene.find(a[1])->transform.position;
+    std::array<double, 2> worst{};
+    for (int i = 0; i < 400; ++i) {
+        // (Dragged, with a rest now and then: it is of the building at each.)
+        t.scene.modify(a[1])->transform.position.x = home.x + 0.002 * (i % 7);
+        const auto from = std::chrono::steady_clock::now();
+        t.run(i % 10 == 9 ? 20 : 1);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
+        if (i < 100 || i >= 300) worst[i < 100 ? 0 : 1] += ms;
+        if (i % 10 == 9) GIANT_CHECK(t.follow.stats().joined == a.size());
+    }
+    std::printf("  %.1f ms the first hundred moves, %.1f the last\n", worst[0], worst[1]);
+    GIANT_CHECK(worst[1] < 2.0 * worst[0] + 20.0);
+    GIANT_CHECK(t.down(a) == was && t.follow.stats().refused == 0);
+    // All of its ground storey out: nothing is held up by where the wall was.
+    std::vector<EntityId> ground;
+    for (usize i = 0; i < 12; ++i) {
+        if (i % 6 < 4) ground.push_back(a[i]);
+    }
+    t.out(ground);
+    t.run(400);
+    GIANT_CHECK(t.down(a) == 240 && t.top({0.0, 0.0, 0.0}) < 5.0);
+}
+
+GIANT_TEST("joined: a wall nudged beside a broken one does not rest on itself where it was") {
+    for (const bool nudged : {false, true}) {
+        Town t;
+        const EntityId a = t.place("wall", {0.0, 0.0, 0.0}), b = t.place("wall", {4.0, 0.0, 0.0});
+        t.run(5);
+        t.out({a}, 1);
+        t.run(5);
+        if (nudged) t.scene.modify(b)->transform.position.x += 0.005;
+        t.run(30);
+        GIANT_CHECK(t.follow.stats().joined == 2);
+        t.out({a});
+        t.out({b}, 4);
+        t.run(300);
+        GIANT_CHECK(t.down(a) == 8 && t.down(b) == 8);
+    }
+}
+
+GIANT_TEST("joined: a giant leaning wears a wall through no sooner while other parts of the building are taken out and put back") {
+    std::array<int, 2> through{-1, -1};
+    for (const bool stirred : {false, true}) {
+        Town t;
+        const std::vector<EntityId> a = t.tower(3);
+        t.run(5);
+        t.out({a[13]}, 1); // (upstairs: one building from the first)
+        t.run(30);
+        const usize was = t.down(a);
+        BodyDesc d;
+        d.motion = Motion::kinematic;
+        DVec3 at{4.45, 1.6, 0.0};
+        d.position = at;
+        d.parts.push_back({CapsuleShape{0.7f, 0.4f}});
+        const BodyId shin = t.physics.add(d);
+        t.physics.set_striker(shin, 600.0f);
+        const Entity floor = *t.scene.find(a.back());
+        for (int i = 0; i < 240 && through[stirred ? 1 : 0] < 0; ++i) {
+            if (stirred && i % 6 == 0) t.scene.remove(floor.id);
+            if (stirred && i % 6 == 3) t.scene.add(floor);
+            at.x -= 0.5 / 60.0;
+            t.physics.move_kinematic(shin, at, Quat{});
+            t.run(1);
+            if (t.down(a) > was) through[stirred ? 1 : 0] = i;
+        }
+    }
+    std::printf("  through at step %d, %d with a floor taken out and put back all the while\n", through[0], through[1]);
+    GIANT_CHECK(through[0] > 20 && std::abs(through[1] - through[0]) <= 15);
+}
+
+GIANT_TEST("joined: what comes to touch only a wall that was away and is back, or is moved onto the walls, is of the building") {
+    for (const bool moved : {false, true}) {
+        Town t;
+        const EntityId a = t.place("wall", {0.0, 0.0, 0.0}), b = t.place("wall", {4.0, 0.0, 0.0});
+        EntityId floor = moved ? t.place("floor", {30.0, 3.0, 0.0}) : 0;
+        t.run(5);
+        t.out({a}, 1);
+        t.run(5);
+        const Entity gone = *t.scene.find(b);
+        t.scene.remove(b);
+        t.run(3);
+        t.scene.add(gone);
+        t.run(3);
+        if (moved) t.scene.modify(floor)->transform.position.x = 4.5;
+        else floor = t.place("floor", {4.5, 3.0, 0.0});
+        t.run(30);
+        GIANT_CHECK(t.follow.stats().joined == 3);
+        t.out({a, b});
+        t.run(300);
+        GIANT_CHECK(t.down(floor) == 4 && t.top({4.5, 0.0, 0.0}) < 1.5);
+    }
+}

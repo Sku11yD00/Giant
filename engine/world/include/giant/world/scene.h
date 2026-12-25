@@ -732,6 +732,13 @@ struct Kit {
     // How readily it takes light where its material does (wood, foliage): times what it does by itself
     // (0: never, treated or soaked).
     float burns = 1.0f;
+    // Placed against others that break and join too (a house snapped together from wall, floor and roof
+    // kits), it is one building with them: they carry one another and come down together. Off: each
+    // placement stands on its own lowest pieces, whatever is under it.
+    bool joins = true;
+    // Its uncut piece's look is its own, not its file's (a tint given to the wall it was made of): kept when
+    // the file is exported anew and cut again.
+    bool own_look = false;
     bool operator==(const Kit&) const = default;
 };
 // The blow a kit's piece takes before it comes loose (N s): its own (KitPiece::strength), else the

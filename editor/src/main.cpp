@@ -849,7 +849,17 @@ int run(const Options& options) {
         filter.accept = [p, own](sim::BodyId id, u64) {
             return !p->world().is_character_body(id) && (*own == 0 || p->entity_of(id) != *own);
         };
-        return physics.world().raycast(from, way, reach, filter).has_value();
+        // (Of a broken building of several placements, by the piece met: the cupboard's own hide it as little
+        // as when it stood by itself, the wall it is behind does.)
+        double gone = 0.0;
+        for (int through = 0; through < 8 && gone < reach; ++through) {
+            const DVec3 at{from.x + d.x / length * gone, from.y + d.y / length * gone, from.z + d.z / length * gone};
+            const auto hit = physics.world().raycast(at, way, reach - gone, filter);
+            if (!hit) return false;
+            if (entity == 0 || physics.bodies().owner_of(hit->body, hit->part).entity != entity) return true;
+            gone += static_cast<double>(hit->distance) + 0.05;
+        }
+        return false;
     };
     animation.grown = &growth.poses();
     // One grown walks at its size, and moves as slowly as its size asks.

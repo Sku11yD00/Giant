@@ -21,6 +21,7 @@ target_link_libraries(giant_sim PRIVATE third_party::jolt)
 giant_module_tests(sim
   SOURCES
     tests/test_breakage.cpp
+    tests/test_joined.cpp
     tests/test_cloth.cpp
     tests/test_character.cpp
     tests/test_dust.cpp

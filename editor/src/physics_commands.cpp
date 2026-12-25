@@ -143,6 +143,7 @@ Json physics_json(const EditorState& state) {
             {"ground_leaving", s.tiles_leaving},
             {"moved", s.posed},
             {"broken_kits", s.broken_kits},
+            {"joined", s.joined},
             {"loose_pieces", s.loose_pieces},
             {"held", s.firm},
             {"rubble", s.rubble},
@@ -324,7 +325,16 @@ Json player_json(const EditorState& state) {
              {"figure", play.figure()}};
     const std::optional<sim::CharacterState> s = play.player();
     if (!s) return out;
-    const world::EntityId ground = state.physics->entity_of(s->ground);
+    // (A building of many placements is one body: which of them, by a look at it.)
+    const auto met = [&](sim::BodyId body, const Vec3& way) {
+        const world::EntityId id = state.physics->entity_of(body);
+        if (id != 0 || body == sim::k_no_body) return id;
+        sim::PhysicsWorld::RayFilter only;
+        only.body = body;
+        const auto hit = state.physics->world().raycast(s->position + DVec3{0.0, 0.5, 0.0}, way, 2.0, only);
+        return hit ? state.physics->bodies().owner_of(body, hit->part).entity : world::EntityId{0};
+    };
+    const world::EntityId ground = met(s->ground, {0.0f, -1.0f, 0.0f});
     out["position"] = vec(s->position);
     out["eye"] = vec(play.eyes());
     out["camera"] = vec(state.camera.position);
@@ -339,7 +349,7 @@ Json player_json(const EditorState& state) {
     out["climbing"] = s->climbing;
     out["mantling"] = s->mantling;
     // The wall climbed: an entity's id, 0 for something else (the ground, a tree), null for none.
-    out["wall"] = s->climbing && s->wall != sim::k_no_body ? Json(state.physics->entity_of(s->wall))
+    out["wall"] = s->climbing && s->wall != sim::k_no_body ? Json(met(s->wall, s->wall_normal * -1.0f))
                                                             : Json(nullptr);
     // Level, out of it toward the player: forward climbs against it, right goes along it.
     out["wall_normal"] = s->climbing ? Json::array({s->wall_normal.x, s->wall_normal.y, s->wall_normal.z}) : Json(nullptr);
@@ -479,7 +489,8 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
          "simulation began, `footfall` (impact) and `limb` blows (a kick, a limb pushing into a wall); `marks`: "
          "the `cracks`, `dent`, `web` (glass) and `gouge` (wood) marks blows have left (set_damage_marks); "
          "`straining`: broken kits being weighed, which may give further; `joints_gave`: joints between their "
-         "pieces that gave under what they carried; `chunks`: loose bodies of several pieces still joined.",
+         "pieces that gave under what they carried; `chunks`: loose bodies of several pieces still joined; "
+         "`joined`: placements that touch and break as one building (set_kit_breakable's `joins`).",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}},
          true,
          [&state](const Json&, CommandContext&) {
@@ -518,8 +529,9 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
              state.physics->flush(state.scene);
              const auto hit = state.physics->world().raycast(origin, direction, args.value("max_distance", 10000.0));
              if (!hit) return CommandResult::success(Json{{"hit", false}});
+             const world::EntityId owner = state.physics->bodies().owner_of(hit->body, hit->part).entity;
              Json out{{"hit", true},
-                      {"entity", state.physics->entity_of(hit->body)}, // (a walker's or a ragdoll's too; the player: 0)
+                      {"entity", owner != 0 ? owner : state.physics->entity_of(hit->body)}, // (a walker's or a ragdoll's too; the player: 0)
                       {"point", vec(hit->point)},
                       {"normal", vec(hit->normal)},
                       {"distance", hit->distance},

@@ -117,6 +117,8 @@ void nav_obstacles(const world::Scene& scene, const world::Entity& e, const rend
     for (u32 i = 0; i < kit->pieces.size(); ++i) {
         if (!loose.empty() && loose[i] != 0) continue; // knocked loose: lying elsewhere, as rubble
         const world::KitPiece& p = kit->pieces[i];
+        // (Not the uncut look, there or not; nor what another is cut into, which that stands for.)
+        if (p.whole || p.parent != world::k_no_parent) continue;
         // Where the renderer puts it.
         const Vec3 scaled{static_cast<float>(p.transform.position.x) * t.scale.x,
                           static_cast<float>(p.transform.position.y) * t.scale.y,

@@ -3364,6 +3364,25 @@ void PhysicsWorld::set_striker(BodyId body, float mass, BodyId before) {
     }
 }
 
+bool PhysicsWorld::struck_by_strikers(BodyId body) const {
+    return std::any_of(m_impl->strikers.begin(), m_impl->strikers.end(), [body](const auto& s) {
+        return std::any_of(s.second.touching.begin(), s.second.touching.end(), [body](const auto& t) { return t.body == body; });
+    });
+}
+
+void PhysicsWorld::retouch(BodyId was, BodyId now, std::span<const u32> parts) {
+    for (auto& [id, s] : m_impl->strikers) {
+        bool changed = false;
+        for (auto& t : s.touching) {
+            if (t.body != was || t.part >= parts.size() || parts[t.part] == ~0u) continue;
+            t.body = now;
+            t.part = parts[t.part];
+            changed = true;
+        }
+        if (changed) std::sort(s.touching.begin(), s.touching.end(), [](const auto& x, const auto& y) { return std::tie(x.body, x.part) < std::tie(y.body, y.part); });
+    }
+}
+
 void PhysicsWorld::set_part_of(BodyId body, u64 user) {
     if (user == 0 || !contains(body)) {
         m_impl->part_of_user.erase(body);

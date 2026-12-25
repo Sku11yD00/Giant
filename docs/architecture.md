@@ -4285,6 +4285,49 @@ centimetre); the part index assumes every piece built a shape; damage is not
 saved (N4 part 8); a hand-made kit's pieces break whole (a pre-cut file's
 come apart by level, below).
 
+### Buildings snapped together from several placements (joined)
+
+Most buildings are many placements: walls, floors, roofs. The first blow that
+breaks one (or a giant leaning on one) joins it with every breakable
+placement its pieces touch or nearly (`k_loose_fit`, 30 cm), and what those touch, nearest first and
+`joined_pieces` (4,096) standing pieces at most, four times that with what they are cut into (`ScenePhysics::join`). They become one kit,
+made for it and not in the scene, placed as one `Tracked` under an id of its
+own (from `k_joined_id` on), so everything above works across it: what holds
+what, the weighing, chunks that topple whole, cracks, bends. Nothing is joined
+before a blow, so a town at rest costs what it did.
+
+- Outside, a piece is still its placement's: `inside` and `outside` map
+  (placement, piece) to the building's piece and back, `show` puts each
+  placement's own `piece_poses` together, and `damage` keeps each placement's
+  own `KeptKit`, so saves know nothing of joining.
+- A placement whose body is made after that first blow (streamed in, placed, a
+  kit told to join) goes into the broken building it touches (`adopt`; the
+  first by id, when it touches two: two that broke apart from each other stay
+  two): the pieces that had keep their numbers (`append`), so what is falling,
+  bent or burning is not begun again. One that is moved stands by itself while
+  it is, and joins once let be for `k_let_be` steps or struck, in the place it
+  had before: dragged about for minutes it is one placement still.
+- What stands on the ground (`find_footing`): a placement's lowest pieces do
+  where the ground under that placement is (`foot_of`: houses up a hill each
+  stand on their own), where the piece is marked an anchor, or where a ray under
+  them meets something fixed that is not the building (a terrace, a rock) and
+  does not itself stand on it (a cupboard upstairs holds nothing up). What touches nothing held (within 2 cm, by the pieces'
+  boxes as turned) rests on what is held within 30 cm, a roof set a little over
+  its walls by eye; with nothing there either (built hanging in the air) it
+  stands on its own lowest pieces as it did alone.
+- Moved, edited, deleted or streamed out, a placement leaves
+  (`leave`; `Piece::away`): what it carried goes on standing, as when a
+  one-piece building is edited, also once it is part of it again elsewhere. Streamed back as it was, it is put back
+  (`come_back`).
+- Whoever leaned on one of its placements leans on the new body
+  (`PhysicsWorld::retouch`): that is no first touch, so no whole blow.
+- `world::Kit::joins` false: a kit's placements stand by themselves.
+- What else asks which entity a body is must ask by the part met
+  (`owner_of(body, part)`): `entity_of` of a joined body is 0.
+- Plain meshes and cubes break this way once `make_breakable` (editor) has made
+  them placements of kits cut from them. A tint of their own goes on the pieces
+  of the file's main look (`Kit::own_look`: kept as the file is cut again).
+
 ### Limbs that strike, and the marks blows leave (destruction PR 2)
 
 A kinematic body can be a striker (`PhysicsWorld::set_striker`: a giant's

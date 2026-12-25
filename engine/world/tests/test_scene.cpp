@@ -832,6 +832,12 @@ GIANT_TEST("world: kits and decals save and load") {
     GIANT_CHECK(loaded.find_kit("lamp") != nullptr && loaded.find_kit("lamp")->pieces[1].decal.seed == 77);
     GIANT_CHECK(loaded.entities()[1].decal.shape == DecalShape::splat);
     GIANT_CHECK(loaded.entities()[1].decal.seed == 4294967295u);
+    // One building with what it touches unless said otherwise, its look its file's: only then written.
+    GIANT_CHECK(loaded.find_kit("lamp")->joins && !loaded.find_kit("lamp")->own_look && !contains(text, "joins") && !contains(text, "own_look"));
+    Scene alone = loaded, again;
+    alone.kits[0].joins = false;
+    alone.kits[0].own_look = true;
+    GIANT_CHECK(!load_scene(save_scene(alone), again).has_value() && !again.find_kit("lamp")->joins && again.find_kit("lamp")->own_look && again.kits == alone.kits);
 
     // A placement of a kit the file does not have, and nested kits, are refused.
     std::string missing = text;

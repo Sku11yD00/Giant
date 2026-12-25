@@ -19,6 +19,10 @@
 // or impact()), and so do the pieces no longer standing on the ground
 // through pieces they touch; loose pieces fall as bodies of their own,
 // drawn where they are (piece_poses), until reset_poses puts them back.
+// Placements that touch (a house snapped together from walls, floors and
+// roofs: world::Kit::joins) break as the one building they are: the first
+// blow that breaks one joins it with all it touches, and what those touch
+// (join()), so what a wall carries falls with it whichever kit it is of.
 // Near the camera they fall as bodies; far off (or past a cap) they come
 // down at once as rubble, laid on what is under them, with no body (the
 // mid ring: a city wrecked a kilometre away costs the steps nothing). Near,
@@ -90,6 +94,9 @@ struct ScenePhysicsSettings {
     // What falls still joined falls as one body (the top of a tower, a slab of wall) and comes apart
     // where it lands; off: every piece by itself from the start.
     bool chunks = true;
+    // Placements that touch break as one building (world::Kit::joins), of so many pieces at most: past
+    // them the nearest are one, whole columns of it, and the rest stand by themselves. 0: each by itself.
+    u32 joined_pieces = 4096;
     // Pieces a blow (impact) brings down at once, about: nearest first, and past them the rest as it
     // reaches them, a quarter of this an update (a blow over a whole town in one frame stalled it
     // half a second).
@@ -122,6 +129,7 @@ struct ScenePhysicsStats {
     u32 straining = 0;      // broken placements being weighed: they may give further
     u32 bends = 0;          // loose pieces hanging bent from what they broke off
     u32 bends_torn = 0;     // of those, torn off since the simulation began
+    u32 joined = 0;         // placements broken (or leant on) as one with those they touch
     u32 bonds_gave = 0;     // joints between pieces given way under what they carried
 };
 
@@ -193,6 +201,8 @@ public:
 
     // Breakable kits' loose pieces, by placement, in piece order; the rest
     // of a kit's pieces are where the scene puts them.
+    // (Those of placements joined into one building are there under each placement's own id, and under an
+    // id no scene has: the building's, all together. Skip what the scene does not find.)
     const std::unordered_map<world::EntityId, std::vector<PiecePose>>& piece_poses() const { return m_piece_poses; }
     // A blow at `point`: the breakable kits' pieces within `radius` metres
     // take `impulse` (N s; less toward the edge) pushing them away, and
@@ -330,6 +340,10 @@ private:
         std::vector<world::KeptPiece> kept; // the scene's kept damage it was made with (none: none)
         std::vector<std::pair<u32, float>> wear; // blows taken by standing pieces (strike), by piece
         mutable std::vector<u32> part_pieces;    // unbroken kit body: which piece each part is (owner_of's, made on first use)
+        world::EntityId in = 0;  // the building it is joined into (m_joined), its pieces from `from` on there
+        u32 from = 0;
+        std::optional<u64> alone; // m_near_version when it was found to touch nothing it could join
+        std::vector<world::CellCoord> cells; // where m_near has it
     };
     struct Build; // a tile's shape being made
     struct Tile {
@@ -382,6 +396,7 @@ private:
         Vec3 half{};
     };
     usize wake_kept(world::EntityId id, Tracked& t, std::span<const Box> touched);
+    static Box turned(const Vec3& middle, const Vec3& half, const world::Transform& at); // round a box of its own frame (unscaled)
     static bool meet(const Box& x, const Box& y); // nearer than touching pieces lie
     // These of its poses, which lie: loose bodies, and down as rubble. Returns how many are bodies.
     usize free_lying(world::EntityId id, Tracked& t, const world::Kit& kit, std::span<const u32> bodied, std::span<const u32> dropped);
@@ -397,6 +412,73 @@ private:
     BodyDesc standing_body(world::EntityId id, Tracked& t, const world::Kit& kit) const;
     // A broken kit's bodies gone (into `gone`), its pieces drawn whole again.
     void mend(world::EntityId id, Tracked& t, std::vector<BodyId>& gone);
+    // Breakable placements that touch, broken as one building: a kit of all their pieces, placed as one
+    // Tracked under an id of its own (k_joined_id on), which everything that breaks things knows as any
+    // other. Outside, a placement's pieces are its own still (inside, outside; show).
+    struct Joined {
+        struct Member {
+            world::EntityId id = 0; // 0: gone for good, another of its placement's pieces in its place
+            u32 from = 0;
+            u32 count = 0;
+            world::Transform at; // where the scene had it
+            std::string kit;
+            bool away = false; // taken out of the scene, or moved: no body, though the rest stand as if it were there
+            std::shared_ptr<const Broken> alone; // its pieces by itself,
+            world::Transform in;                 // and where it is in the building's frame
+            float foot = 0.0f;                   // the ground under it, there
+            float hold = 1.0f, bend = 1.0f;      // its kit's (take_strengths)
+            std::vector<world::CellCoord> cells; // its squares of ground (Tracked::cells)
+        };
+        world::Kit kit;
+        std::vector<Member> members; // by `from`
+    };
+    static constexpr world::EntityId k_joined_id = world::EntityId{1} << 63;
+    static bool is_joined(world::EntityId id) { return id >= k_joined_id; }
+    std::unordered_map<world::EntityId, Joined> m_joined;
+    std::unordered_map<std::string, world::EntityId> m_joined_kits; // by the kit's name
+    world::EntityId m_joined_next = k_joined_id;
+    // The breakable placements by the squares of ground they are over (k_near_cell metres).
+    std::unordered_map<world::CellCoord, std::vector<world::EntityId>, world::CellCoordHash> m_near;
+    u64 m_near_version = 1;
+    void put_near(world::EntityId id, Tracked& t);
+    void take_near(world::EntityId id, Tracked& t);
+    // The building `id` breaks as: joined with what it touches now, if it is not yet; `id` itself when
+    // that is nothing.
+    world::EntityId join(world::EntityId id);
+    bool may_join(world::EntityId id) const;
+    // Blows on pieces of placements as blows on those of the buildings they are of, each once.
+    using Pushes = std::vector<std::pair<u32, Vec3>>;
+    void join(std::vector<std::pair<world::EntityId, Pushes>>& blows);
+    // What stands on the ground of a building just joined: Broken's footings.
+    void find_footing(Tracked& t, const Joined& of, std::span<const u8> fresh, Frame& frame); // fresh: the members it is asked of
+    struct Joining;
+    Joining joining(world::EntityId id, const world::Transform& base);
+    std::vector<Joining> gather(std::vector<Joining> first, const world::Transform& base, usize solid, usize count);
+    void append(world::EntityId in, std::vector<Joining>& parts);
+    void adopt(std::span<const world::EntityId> made);
+    void hand_over(std::vector<std::pair<BodyId, std::vector<u32>>>& stood, const Tracked& t);
+    void take_strengths(world::EntityId id, Joined& j); // its pieces' strength, hold and bend as their kits say now
+    static const Joined::Member& member_of(const Joined& j, u32 piece);
+    // How high the ground is under a broken placement's piece, in its frame (a row of houses up a hill:
+    // each its own).
+    float foot_of(world::EntityId id, const Tracked& t, u32 piece) const;
+    // A placement's piece as its building's, and the other way round (not joined: the same).
+    std::pair<world::EntityId, u32> inside(world::EntityId id, u32 piece) const;
+    std::pair<world::EntityId, u32> outside(world::EntityId id, u32 piece) const;
+    // One placement out of its building, which stands on without it (moved by an edit, or streamed out);
+    // and in again, where it was. False: it cannot be (broken since).
+    void leave(world::EntityId id, Tracked& t);
+    bool come_back(const world::Entity& e);
+    std::unordered_map<world::EntityId, world::EntityId> m_away; // which building a placement left
+    std::unordered_map<world::EntityId, u64> m_moved;           // breakable placements moved a moment ago, and at which step
+    std::vector<world::EntityId> m_joined_changed;               // buildings whose standing body is to be made again
+    void remake_joined();
+    // A building taken apart: its placements stand (or lie) each as `kept` damage has it, to be made anew.
+    std::vector<world::EntityId> part(world::EntityId id, std::vector<BodyId>& gone);
+    // Joined buildings' poses to be drawn (in m_redraw) told as their placements'.
+    void show();
+    // owner_of, by the building where it is joined into one.
+    Owner owner_in(BodyId body, u32 part) const;
     // Pieces of a breakable kit come loose (with what they held up), each
     // pushed by its `pushes` entry (m/s). Returns how many came loose. `given`: bonds of it gave
     // way (Broken::cut): what they held falls though nothing is pushed.
@@ -407,7 +489,10 @@ private:
         DVec3 point{};
         float radius = 0.0f;
         float impulse = 0.0f;
+        u64 serial = 0; // (a building joined out of several takes one blow once)
     };
+    u64 m_blow_serial = 0;
+    std::unordered_map<world::EntityId, std::vector<u64>> m_blown_by; // joined buildings' blows taken (Blow::serial), while any is going on
     usize blow_on(world::EntityId id, const Blow& blow);
     std::deque<std::pair<world::EntityId, Blow>> m_blows; // still to reach theirs
     u64 m_blown = 0;                                      // the step they last went on
@@ -424,7 +509,7 @@ private:
     // with `standing` what still stands; not those within one body.
     void tell_torn(world::EntityId id, const Broken& b, std::span<const u32> pieces, bool standing, const world::Transform& at);
     // A loose piece (or several still joined) come down on something.
-    void tell_landed(world::EntityId id, const world::KitPiece& piece, const DVec3& at, const Vec3& out, float size, float impulse);
+    void tell_landed(world::EntityId id, u32 index, const world::KitPiece& piece, const DVec3& at, const Vec3& out, float size, float impulse);
     // Pieces falling still joined: its body lies about the placement's origin.
     struct Chunk {
         std::vector<u32> pieces;      // in order
@@ -691,6 +776,7 @@ private:
     std::vector<world::CellCoord> m_building;
     std::deque<BodyId> m_tiles_leaving; // of tiles taken away: let go a share a sync
     mutable WaitGroup m_builds;
+    mutable WaitGroup m_hull_builds; // hull_shapes'
     WaitGroup m_weighings; // settle_strains' jobs
     mutable JobSystem m_builder{1}; // last: its jobs end before the rest goes
 };

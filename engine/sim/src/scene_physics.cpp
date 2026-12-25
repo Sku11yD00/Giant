@@ -11,6 +11,9 @@
 #include <limits>
 #include <numeric>
 #include <mutex>
+#include <map>
+#include <set>
+#include <tuple>
 
 namespace giant::sim {
 
@@ -251,8 +254,22 @@ bool same_kept(const std::vector<world::KeptPiece>& had, const world::KeptKit* n
 
 // Pieces this close (metres) count as touching: holding each other up.
 constexpr float k_touching = 0.02f;
+// Placements this near are one building (snapped together by eye), and what touches nothing in it rests on
+// what is this near.
+constexpr float k_loose_fit = 0.3f;
+constexpr u64 k_let_be = 15; // steps after a placement was last moved till it is of the broken building it touches
 // Pieces whose bottom is this close to the kit's lowest stand on the ground.
 constexpr float k_footing = 0.05f;
+// What a joined building's own kit is called by first (no scene's is).
+constexpr char k_joined_name = '\x1f';
+// Metres a side of the squares placements are looked up by; one over more of them than this each way is
+// in none, and joins nothing.
+constexpr double k_near_cell = 4.0;
+constexpr i32 k_most_cells = 128;
+// How far under its bottom the ground a joined piece stands on may be (m).
+constexpr double k_on_ground = 0.15;
+// Pieces falling shred nothing of their own joined building nearer than this to where they were (m).
+constexpr float k_own_fall = 6.0f;
 // Sizes of each kit whose whole pieces are kept (ScenePhysics::whole).
 constexpr usize k_whole_sizes = 8;
 // Of a cut piece's bounds, the share its hull fills (Voronoi cells: about half).
@@ -370,6 +387,35 @@ float shatter_reach(world::Surface surface) {
 }
 
 
+// A box turned any way.
+struct TurnedBox {
+    Vec3 middle{}, half{};
+    Quat turn{};
+};
+
+// Whether two boxes come within `slack` of each other (no axis parts them by more).
+bool boxes_meet(const TurnedBox& a, const TurnedBox& b, float slack) {
+    const Vec3 to = b.middle - a.middle;
+    const std::array<Vec3, 3> x{rotate(a.turn, {1.0f, 0.0f, 0.0f}), rotate(a.turn, {0.0f, 1.0f, 0.0f}), rotate(a.turn, {0.0f, 0.0f, 1.0f})};
+    const std::array<Vec3, 3> y{rotate(b.turn, {1.0f, 0.0f, 0.0f}), rotate(b.turn, {0.0f, 1.0f, 0.0f}), rotate(b.turn, {0.0f, 0.0f, 1.0f})};
+    const auto parts = [&](const Vec3& axis) {
+        const float ra = a.half.x * std::abs(dot(axis, x[0])) + a.half.y * std::abs(dot(axis, x[1])) + a.half.z * std::abs(dot(axis, x[2]));
+        const float rb = b.half.x * std::abs(dot(axis, y[0])) + b.half.y * std::abs(dot(axis, y[1])) + b.half.z * std::abs(dot(axis, y[2]));
+        return std::abs(dot(axis, to)) > ra + rb + slack;
+    };
+    for (usize i = 0; i < 3; ++i) {
+        if (parts(x[i]) || parts(y[i])) return false;
+    }
+    for (const Vec3& i : x) {
+        for (const Vec3& j : y) {
+            const Vec3 axis = cross(i, j);
+            const float l = length(axis);
+            if (l > 1.0e-3f && parts(axis * (1.0f / l))) return false; // (else along each other: tried above)
+        }
+    }
+    return true;
+}
+
 } // namespace
 
 // A breakable kit's pieces as the stress solver sees them (engine/sim/stress.h), at one placement
@@ -377,15 +423,22 @@ float shatter_reach(world::Surface surface) {
 struct ScenePhysics::Frame {
     std::vector<StressBlock> blocks; // by piece
     std::vector<StressBond> bonds;
+    std::vector<float> holds; // by bond, times what it takes (a building joined out of several kits: each its own; empty: 1)
     // What each bond takes, from what it carries in the whole thing standing upright: worked out
     // by the first to need it (on a worker).
     const std::vector<float>& capacity(float hold) const {
         std::call_once(m_once, [&] {
             StressSolver whole(blocks, bonds);
             const StressSolver::Result r = whole.solve();
-            if (r.settled()) m_capacity = bond_capacity(bonds, r.bonds, hold);
+            if (r.settled()) m_capacity = taking(r.bonds, hold);
         });
         return m_capacity;
+    }
+    // Likewise, from what they carry (0: never gives).
+    std::vector<float> taking(std::span<const BondStress> intact, float hold) const {
+        std::vector<float> out = bond_capacity(bonds, intact, hold);
+        for (usize k = 0; k < holds.size() && k < out.size(); ++k) out[k] *= holds[k];
+        return out;
     }
 
 private:
@@ -431,9 +484,12 @@ struct ScenePhysics::Broken {
         bool rests = false;      // of rubble: given up its body where it lay (retire_still), so a part of `lies`
         bool split = false;      // loose as its children (cut from it): drawn no more, no body
         std::vector<u32> children; // the pieces cut from it (world::KitPiece::parent)
+        bool away = false;       // of a placement gone from its joined building: no body, nor will it fall
         bool lying() const { return (kept || rests) && !split; }
     };
     std::vector<Piece> pieces;
+    std::vector<float> bends; // by piece, its own kit's Kit::bend (a joined building; empty: the kit's)
+    float bend_of(const world::Kit& kit, u32 piece) const { return piece < bends.size() ? bends[piece] : kit.bend; }
     std::shared_ptr<const Frame> frame;
     std::vector<u8> cut; // bonds given way, by bond (empty: none)
     std::vector<u32> standing_parts; // the standing body's parts: which piece each is
@@ -449,8 +505,27 @@ struct ScenePhysics::Broken {
     float reach_bound = 0.0f;
 
     // The pieces of `kit` placed at `at`: their bounds, which touch, which stand on the ground.
-    Broken(const world::Kit& kit, const world::Transform& at) {
+    // `of`: the placements it is joined out of, in piece order, when it is. Two pieces of one touch as they
+    // do in it alone, and weigh the same, however it is turned here; those of two, by their boxes as turned.
+    struct Own {
+        u32 from = 0;
+        std::shared_ptr<const Broken> alone; // (or with some of it loose)
+        world::Transform at;
+        TurnedBox box(u32 piece) const {
+            const Piece& p = alone->pieces[piece];
+            const Vec3 to = rotate(at.rotation, (p.lo + p.hi) * 0.5f);
+            return {{static_cast<float>(at.position.x) + to.x, static_cast<float>(at.position.y) + to.y, static_cast<float>(at.position.z) + to.z},
+                    (p.hi - p.lo) * 0.5f,
+                    at.rotation};
+        }
+    };
+    Broken() = default;
+    Broken(const world::Kit& kit, const world::Transform& at, std::span<const Own> of = {}) {
         pieces.resize(kit.pieces.size());
+        std::vector<u32> owner(of.empty() ? 0 : pieces.size());
+        for (u32 n = 0; n < of.size(); ++n) {
+            std::fill_n(owner.begin() + of[n].from, of[n].alone->pieces.size(), n);
+        }
         float bottom = std::numeric_limits<float>::max();
         std::vector<Part> scratch;
         for (usize i = 0; i < kit.pieces.size(); ++i) {
@@ -460,8 +535,21 @@ struct ScenePhysics::Broken {
                               static_cast<float>(p.transform.position.y) * at.scale.y,
                               static_cast<float>(p.transform.position.z) * at.scale.z};
             if (p.parent != world::k_no_parent && p.parent < kit.pieces.size()) pieces[p.parent].children.push_back(static_cast<u32>(i));
-            if (add_piece_parts(p, mul3(p.transform.scale, at.scale), offset, p.transform.rotation, scratch) == 0) continue;
             Piece& piece = pieces[i];
+            if (!of.empty()) { // (measured already: thousands of hulls are not made again to join them)
+                const Own& one = of[owner[i]];
+                const Piece& was = one.alone->pieces[i - one.from];
+                if (!(was.volume > 0.0f)) continue; // (none that collides)
+                const TurnedBox box = one.box(static_cast<u32>(i) - one.from);
+                const Vec3 half = abs3(rotate(box.turn, {box.half.x, 0.0f, 0.0f})) + abs3(rotate(box.turn, {0.0f, box.half.y, 0.0f})) + abs3(rotate(box.turn, {0.0f, 0.0f, box.half.z}));
+                piece.lo = box.middle - half;
+                piece.hi = box.middle + half;
+                piece.volume = was.volume;
+                piece.collides = was.collides;
+                if (piece.collides) bottom = std::min(bottom, piece.lo.y);
+                continue;
+            }
+            if (add_piece_parts(p, mul3(p.transform.scale, at.scale), offset, p.transform.rotation, scratch) == 0) continue;
             for (usize k = 0; k < scratch.size(); ++k) {
                 Vec3 lo, hi;
                 part_bounds(scratch[k], lo, hi);
@@ -520,6 +608,16 @@ struct ScenePhysics::Broken {
                     b.lo.z > a.hi.z + k_touching) {
                     continue;
                 }
+                if (!of.empty()) {
+                    const Own &x = of[owner[order[oi]]], &y = of[owner[order[oj]]];
+                    if (&x == &y) {
+                        const auto& its = x.alone->pieces[order[oi] - x.from].touching;
+                        const auto to = std::lower_bound(its.begin(), its.end(), std::pair<u32, u32>{order[oj] - x.from, 0u});
+                        if (to == its.end() || to->first != order[oj] - x.from) continue;
+                    } else if (!boxes_meet(x.box(order[oi] - x.from), y.box(order[oj] - y.from), k_touching)) {
+                        continue;
+                    }
+                }
                 const u32 k = static_cast<u32>(made->bonds.size());
                 made->bonds.push_back(bond_between(order[oi], order[oj], a, b, kit));
                 pieces[order[oi]].touching.push_back({order[oj], k});
@@ -562,6 +660,7 @@ ScenePhysics::ScenePhysics(PhysicsWorld& physics, const ScenePhysicsSettings& se
 
 ScenePhysics::~ScenePhysics() {
     m_builder.wait(m_builds);
+    m_builder.wait(m_hull_builds);
     m_builder.wait(m_weighings);
     m_closing = true;
     clear();
@@ -622,6 +721,15 @@ bool ScenePhysics::clear(usize others) {
     m_broken.clear();
     m_worn.clear();
     m_strains.clear();
+    m_joined.clear();
+    m_joined_kits.clear();
+    m_joined_changed.clear();
+    m_away.clear();
+    m_moved.clear();
+    m_joined_next = k_joined_id;
+    m_blown_by.clear();
+    m_near.clear();
+    ++m_near_version;
     drop_bends();
     m_gave = 0;
     m_rubble = 0;
@@ -655,6 +763,10 @@ void ScenePhysics::drop_pose(world::EntityId id) {
 }
 
 const world::Kit* ScenePhysics::find_kit(const std::string& name) const {
+    if (!name.empty() && name.front() == k_joined_name) {
+        const auto of = m_joined_kits.find(name);
+        return of != m_joined_kits.end() ? &m_joined.at(of->second).kit : nullptr;
+    }
     for (const world::Kit& k : m_kits) {
         if (k.name == name) return &k;
     }
@@ -726,10 +838,27 @@ void ScenePhysics::enqueue_tile(world::CellCoord cell) {
 
 u32 ScenePhysics::sync_entity(const world::Scene& scene, world::EntityId id, std::vector<Made>& made,
                               std::vector<BodyId>& gone) {
+    if (is_joined(id)) return 0;
     m_edited.erase(id);
     const world::Entity* e = scene.find(id);
-    const auto it = m_entities.find(id);
     const world::KeptKit* kept = e != nullptr ? kept_of(scene, *e) : nullptr;
+    u32 others = 0; // (its building's, made again with it)
+    if (const auto joined = m_entities.find(id); joined != m_entities.end() && joined->second.in != 0) {
+        const Tracked& t = joined->second;
+        const bool there = e != nullptr && same_body(t.look, *e) && t.look.transform.position == e->transform.position &&
+                           t.look.transform.rotation == e->transform.rotation;
+        const bool same = same_kept(t.kept, kept);
+        if (there && !t.remake && same) return 1;
+        if (t.remake || (there && !same)) { // (its kit changed, or what is kept of it: all of the building anew)
+            for (const world::EntityId other : part(t.in, gone)) {
+                if (other != id) others += sync_entity(scene, other, made, gone);
+            }
+        } else {
+            leave(id, joined->second);
+        }
+    }
+    if (e != nullptr && kept == nullptr && come_back(*e)) return others + 1;
+    const auto it = m_entities.find(id);
     const bool kept_same = it == m_entities.end() ? kept == nullptr : same_kept(it->second.kept, kept);
     if (it != m_entities.end() && it->second.broken != nullptr) {
         const Tracked& t = it->second;
@@ -748,8 +877,10 @@ u32 ScenePhysics::sync_entity(const world::Scene& scene, world::EntityId id, std
                 gone.push_back(it->second.body);
                 m_by_body.erase(it->second.body);
             }
+            take_near(id, it->second);
             m_entities.erase(it);
         }
+        m_moved.erase(id);
         m_worn.erase(id);
         m_released.erase(id);
         m_poses.erase(id); // gone from the scene: nothing to draw
@@ -768,6 +899,8 @@ u32 ScenePhysics::sync_entity(const world::Scene& scene, world::EntityId id, std
             if (t.dynamic) m_physics.set_velocity(t.body, {}, {});
         }
         t.look.transform = e->transform;
+        put_near(id, t);
+        if (!t.cells.empty() && !m_joined.empty()) m_moved[id] = m_physics.stats().steps;
         t.wear.clear();
         m_strains.erase(id); // (weighed whole, a giant pushing it where it was)
         m_worn.erase(id);
@@ -780,6 +913,7 @@ u32 ScenePhysics::sync_entity(const world::Scene& scene, world::EntityId id, std
     }
     drop_pose(id);
     Tracked& t = m_entities[id];
+    take_near(id, t);
     t = Tracked{};
     m_worn.erase(id);
     m_strains.erase(id); // (an answer on its way is of what it was: its bonds are not these)
@@ -817,7 +951,7 @@ u32 ScenePhysics::sync_entity(const world::Scene& scene, world::EntityId id, std
         m_released.erase(released);
     }
     // A kit's pieces count each, standing and lying.
-    const u32 cost = std::max<u32>(1, static_cast<u32>(desc.parts.size() + (t.broken != nullptr ? t.broken->lying_parts.size() : 0)));
+    const u32 cost = others + std::max<u32>(1, static_cast<u32>(desc.parts.size() + (t.broken != nullptr ? t.broken->lying_parts.size() : 0)));
     if (!desc.parts.empty()) {
         const bool dynamic = desc.motion == Motion::dynamic;
         made.push_back({id, std::move(desc), dynamic, kinematic});
@@ -914,6 +1048,7 @@ void ScenePhysics::sync_entities(const world::Scene& scene, u32 budget) {
             t.dynamic = made[k].dynamic && ids[k] != k_no_body;
             t.kinematic = made[k].kinematic && ids[k] != k_no_body;
             if (ids[k] != k_no_body) m_by_body[ids[k]] = made[k].id;
+            put_near(made[k].id, t);
             // A driven one made where it was last sent: at that scale too, and moved on from there.
             if (t.kinematic) {
                 if (const auto d = m_driven.find(made[k].id); d != m_driven.end() && d->second.sent) {
@@ -926,6 +1061,21 @@ void ScenePhysics::sync_entities(const world::Scene& scene, u32 budget) {
     }
     // Old bodies go after the new ones are in (what rested on them wakes).
     m_physics.remove_many(gone);
+    remake_joined();
+    std::vector<world::EntityId> new_ids;
+    for (const Made& m : made) {
+        if (!m_moved.contains(m.id)) new_ids.push_back(m.id);
+    }
+    if (!m_moved.empty()) {
+        const u64 now = m_physics.stats().steps;
+        std::erase_if(m_moved, [&](const auto& m) {
+            if (now < m.second + k_let_be) return false;
+            new_ids.push_back(m.first);
+            return true;
+        });
+    }
+    std::sort(new_ids.begin(), new_ids.end());
+    adopt(new_ids);
 }
 
 void ScenePhysics::sync_tiles(world::Terrain& terrain, u32 budget, u32 removals) {
@@ -1050,8 +1200,16 @@ void ScenePhysics::sync(world::Scene& scene, std::span<const world::EntityId> ch
         const std::vector<std::string> kits = changed_kits(m_kits, scene.kits);
         m_kits = scene.kits;
         ++m_kits_version;
-        m_whole.clear();
-        m_hulls.clear();
+        std::erase_if(m_whole, [](const auto& w) { return w.first.empty() || w.first.front() != k_joined_name; });
+        std::erase_if(m_hulls, [](const auto& w) { return w.first.empty() || w.first.front() != k_joined_name; });
+        ++m_near_version; // (what may join)
+        // One gone from its building whose kit is another now does not come back into it.
+        std::erase_if(m_away, [&](const auto& a) {
+            const std::vector<Joined::Member>& of = m_joined.at(a.second).members;
+            const auto own = std::find_if(of.begin(), of.end(), [&a](const Joined::Member& m) { return m.id == a.first; });
+            return own == of.end() || std::find(kits.begin(), kits.end(), own->kit) != kits.end();
+        });
+        for (auto& [id, j] : m_joined) take_strengths(id, j); // (read at each break, as one's by itself)
         for (auto& [id, t] : m_entities) {
             if (t.look.shape == world::Shape::kit && std::find(kits.begin(), kits.end(), t.look.kit) != kits.end()) {
                 t.remake = true;
@@ -1067,7 +1225,7 @@ void ScenePhysics::sync(world::Scene& scene, std::span<const world::EntityId> ch
         for (const world::Entity& e : scene.entities()) m_scan.push_back(e.id);
         m_scan_at = 0;
         for (const auto& [id, t] : m_entities) {
-            if (scene.find(id) == nullptr) enqueue(scene, id);
+            if (!is_joined(id) && scene.find(id) == nullptr) enqueue(scene, id);
         }
         // Drawn where they were put until their bodies catch up.
         std::vector<world::EntityId> moved;
@@ -1079,6 +1237,7 @@ void ScenePhysics::sync(world::Scene& scene, std::span<const world::EntityId> ch
     finish_tiles(false);
     sync_tiles(scene.terrain, m_settings.tiles_per_sync, m_settings.tile_removals_per_sync);
     sync_entities(scene, m_settings.entities_per_sync);
+    show();
 }
 
 void ScenePhysics::flush(world::Scene& scene, std::span<const world::EntityId> changed, bool all) {
@@ -1086,6 +1245,7 @@ void ScenePhysics::flush(world::Scene& scene, std::span<const world::EntityId> c
     sync_tiles(scene.terrain, ~u32{0}, ~u32{0});
     finish_tiles(true);
     sync_entities(scene, ~u32{0});
+    show();
 }
 
 usize ScenePhysics::update_poses() {
@@ -1135,7 +1295,9 @@ usize ScenePhysics::update_poses() {
         ++moved;
         if (!still) m_blending.push_back(body); // (on its way: posed again next update, step or not)
     }
-    return moved + fly();
+    moved += fly();
+    show();
+    return moved;
 }
 
 usize ScenePhysics::fly() {
@@ -1162,7 +1324,7 @@ usize ScenePhysics::fly() {
                 before < down && down <= now && kit != nullptr && of->second.broken != nullptr && !of->second.remake && f.piece < of->second.broken->pieces.size()) {
                 const float volume = of->second.broken->pieces[f.piece].volume;
                 const world::KitPiece& p = kit->pieces[f.piece];
-                tell_landed(it->first, p, f.hop, {0.0f, 1.0f, 0.0f}, std::cbrt(volume),
+                tell_landed(it->first, f.piece, p, f.hop, {0.0f, 1.0f, 0.0f}, std::cbrt(volume),
                             std::max(volume, 1e-6f) * world::surface_density(p.material.surface) * k_gravity * f.falls);
             }
             pose = std::lower_bound(pose, poses->second.end(), f.piece, [](const PiecePose& p, u32 k) { return p.piece < k; });
@@ -1339,7 +1501,7 @@ void ScenePhysics::rest_heaps() {
         const auto tracked = m_entities.find(of->second.entity);
         if (tracked == m_entities.end() || tracked->second.broken == nullptr) continue;
         if (tracked->second.remake) continue; // (its kit changed: made again in a moment)
-        const double foot = tracked->second.look.transform.position.y + static_cast<double>(tracked->second.broken->lowest);
+        const double foot = tracked->second.look.transform.position.y + static_cast<double>(foot_of(tracked->first, tracked->second, of->second.piece));
         if (const DVec3& middle = (*at)[0]; middle.y < foot - 1.0 && s->linear_velocity.y < -1.0f) {
             PhysicsWorld::RayFilter filter;
             filter.fixed_only = true;
@@ -1462,7 +1624,7 @@ ScenePhysics::Stands ScenePhysics::tip(BodyId body, PieceOf& of, const BodyState
     PhysicsWorld::RayFilter other;
     other.accept = [body](BodyId b, u64) { return b != body; };
     bool heaped = m_physics.raycast(centre, {0.0f, 1.0f, 0.0f}, half + 0.3, other).has_value();
-    const double foot = t.look.transform.position.y + static_cast<double>(t.broken->lowest);
+    const double foot = t.look.transform.position.y + static_cast<double>(foot_of(of.entity, t, of.piece));
     if (!heaped && centre.y - half > foot + 0.5) {
         const std::optional<RayHit> under = m_physics.raycast(centre, {0.0f, -1.0f, 0.0f}, half + 0.3, other);
         heaped = under && m_piece_bodies.contains(under->body);
@@ -1508,7 +1670,7 @@ void ScenePhysics::let_fall(std::span<const BodyId> bodies, Falls how) {
             ++m_rubble;
             const auto pose = std::lower_bound(poses.begin(), poses.end(), i, [](const PiecePose& q, u32 k) { return q.piece < k; });
             if (kit == nullptr || pose == poses.end() || pose->piece != i) continue;
-            const double foot = t.look.transform.position.y + static_cast<double>(t.broken->lowest);
+            const double foot = t.look.transform.position.y + static_cast<double>(foot_of(of.entity, t, i));
             pose->still = 0; // (drawn into the voxel world once still)
             pose->creeping = 0;
             if (how == Falls::gone) continue;
@@ -1625,10 +1787,27 @@ void ScenePhysics::reset_poses() {
     m_gave = 0;
     // Broken kits whole again: their loose pieces back, as one body.
     std::vector<BodyId> gone;
-    std::vector<world::EntityId> mended(m_broken.begin(), m_broken.end());
-    std::sort(mended.begin(), mended.end());
     std::vector<world::EntityId> made_ids;
     std::vector<BodyDesc> descs;
+    // (What was joined first: each placement by itself again.)
+    std::vector<world::EntityId> buildings;
+    for (const auto& [id, j] : m_joined) buildings.push_back(id);
+    std::sort(buildings.begin(), buildings.end());
+    for (const world::EntityId building : buildings) {
+        for (const world::EntityId id : part(building, gone)) {
+            Tracked& t = m_entities.at(id);
+            const world::Kit* kit = find_kit(t.look.kit);
+            if (kit == nullptr || m_edited.contains(id)) continue; // (made again by the next sync)
+            t.remake = false;
+            const std::vector<world::KeptPiece> kept = t.kept;
+            BodyDesc d = !kept.empty() ? make_kept(id, t, *kit, kept) : entity_body(kit, t.look);
+            if (d.parts.empty()) continue;
+            made_ids.push_back(id);
+            descs.push_back(std::move(d));
+        }
+    }
+    std::vector<world::EntityId> mended(m_broken.begin(), m_broken.end());
+    std::sort(mended.begin(), mended.end());
     for (const world::EntityId id : mended) {
         const auto it = m_entities.find(id);
         if (it == m_entities.end()) continue;
@@ -1650,10 +1829,16 @@ void ScenePhysics::reset_poses() {
     if (!descs.empty()) {
         const std::vector<BodyId> ids = m_physics.add_many(descs);
         for (usize k = 0; k < ids.size(); ++k) {
-            m_entities[made_ids[k]].body = ids[k];
+            Tracked& t = m_entities[made_ids[k]];
+            t.body = ids[k];
             if (ids[k] != k_no_body) m_by_body[ids[k]] = made_ids[k];
+            put_near(made_ids[k], t);
         }
     }
+    ++m_near_version; // (all of it whole: what found nothing to join may now)
+    m_moved.clear();
+    m_joined_next = k_joined_id; // (none left: the same blows again fall the same way)
+    m_blown_by.clear();
     m_physics.remove_many(gone);
     for (const auto& [id, pose] : m_poses) {
         const auto it = m_entities.find(id);
@@ -1668,9 +1853,11 @@ void ScenePhysics::reset_poses() {
     m_moving.clear();
     m_still.clear();
     m_blending.clear();
+    show();
 }
 
 std::vector<world::EntityId> ScenePhysics::take_redraw() {
+    show();
     std::sort(m_redraw.begin(), m_redraw.end());
     m_redraw.erase(std::unique(m_redraw.begin(), m_redraw.end()), m_redraw.end());
     std::vector<world::EntityId> out = std::move(m_redraw);
@@ -1693,7 +1880,7 @@ std::optional<world::Transform> ScenePhysics::body_at(world::EntityId entity) co
 
 world::EntityId ScenePhysics::entity_of(BodyId body) const {
     const auto it = m_by_body.find(body);
-    return it == m_by_body.end() ? 0 : it->second;
+    return it == m_by_body.end() || is_joined(it->second) ? 0 : it->second; // (owner_of says whose part)
 }
 
 usize ScenePhysics::throw_loose(const DVec3& point, float radius, float impulse) {
@@ -1720,7 +1907,7 @@ usize ScenePhysics::throw_loose(const DVec3& point, float radius, float impulse)
 }
 
 usize ScenePhysics::knock(BodyId body, u32 part, float blow, const Vec3& direction) {
-    if (const Owner on = owner_of(body, part); on.piece && !m_piece_bodies.contains(body)) {
+    if (const Owner on = owner_in(body, part); on.piece && !m_piece_bodies.contains(body)) {
         const auto it = m_entities.find(on.entity);
         const world::Kit* kit = it != m_entities.end() ? find_kit(it->second.look.kit) : nullptr;
         if (kit == nullptr || it->second.remake || it->second.broken == nullptr || it->second.broken->lies != body) return 0;
@@ -1754,10 +1941,20 @@ usize ScenePhysics::knock(BodyId body, u32 part, float blow, const Vec3& directi
     loosen_firm(std::span<const BodyId>(&body, 1), true);
     const Landing hit{body, piece, std::max(worn / strength, 1.0f), normalize_or_zero(direction) * k_bullet_push};
     m_knocked.erase(body);
-    return break_loose(std::span<const Landing>(&hit, 1));
+    const usize apart = break_loose(std::span<const Landing>(&hit, 1));
+    show();
+    return apart;
 }
 
 ScenePhysics::Owner ScenePhysics::owner_of(BodyId body, u32 part) const {
+    const Owner in = owner_in(body, part);
+    if (!is_joined(in.entity)) return in;
+    if (!in.piece) return {};
+    const auto [id, piece] = outside(in.entity, *in.piece);
+    return {id, piece};
+}
+
+ScenePhysics::Owner ScenePhysics::owner_in(BodyId body, u32 part) const {
     if (body == k_no_body) return {};
     if (const auto loose = m_piece_bodies.find(body); loose != m_piece_bodies.end()) {
         const PieceOf& p = loose->second;
@@ -1804,7 +2001,8 @@ std::vector<usize> ScenePhysics::strike(std::span<const Strike> strikes) {
     };
     std::vector<Through> through;
     for (usize k = 0; k < strikes.size(); ++k) {
-        const Strike& s = strikes[k];
+        Strike s = strikes[k];
+        std::tie(s.entity, s.piece) = inside(s.entity, s.piece);
         if (!std::isfinite(s.blow) || s.blow <= 0.0f || !std::isfinite(s.direction.x) ||
             !std::isfinite(s.direction.y) || !std::isfinite(s.direction.z)) {
             continue;
@@ -1847,14 +2045,30 @@ std::vector<usize> ScenePhysics::strike(std::span<const Strike> strikes) {
         mine->pushes.push_back({piece, normalize_or_zero(s.direction) * speed});
     }
     m_rays_left = m_settings.rubble_rays;
-    for (const Through& th : through) {
-        const auto it = m_entities.find(th.entity);
-        if (it != m_entities.end()) out[th.by] = loosen(th.entity, it->second, th.pushes);
+    // (Several of one building joined just now: one blow, counted on the first.)
+    for (usize k = 0; k < through.size(); ++k) {
+        if (join(through[k].entity) == through[k].entity) continue;
+        for (auto& [piece, push] : through[k].pushes) piece = inside(through[k].entity, piece).second;
+        through[k].entity = join(through[k].entity);
     }
+    for (usize k = 0; k < through.size(); ++k) {
+        for (usize n = k + 1; n < through.size();) {
+            if (through[n].entity != through[k].entity) {
+                ++n;
+                continue;
+            }
+            through[k].pushes.insert(through[k].pushes.end(), through[n].pushes.begin(), through[n].pushes.end());
+            through.erase(through.begin() + static_cast<std::ptrdiff_t>(n));
+        }
+        const auto it = m_entities.find(through[k].entity);
+        if (it != m_entities.end()) out[through[k].by] = loosen(through[k].entity, it->second, through[k].pushes);
+    }
+    show();
     return out;
 }
 
 bool ScenePhysics::crumbled(world::EntityId entity, u32 piece) const {
+    std::tie(entity, piece) = inside(entity, piece);
     const auto it = m_entities.find(entity);
     if (it == m_entities.end() || it->second.broken == nullptr || piece >= it->second.broken->pieces.size()) return false;
     const auto& p = it->second.broken->pieces[piece];
@@ -1863,6 +2077,21 @@ bool ScenePhysics::crumbled(world::EntityId entity, u32 piece) const {
 
 bool ScenePhysics::as_kept(world::EntityId entity) const {
     const auto it = m_entities.find(entity);
+    if (it != m_entities.end() && it->second.in != 0) { // (its share of the building)
+        const Tracked& all = m_entities.at(it->second.in);
+        const Broken& b = *all.broken;
+        const Joined& j = m_joined.at(it->second.in);
+        const u32 from = it->second.from;
+        const auto own = std::find_if(j.members.begin(), j.members.end(), [&](const Joined::Member& m) { return m.from == from; });
+        const u32 to = from + own->count;
+        if (std::any_of(all.wear.begin(), all.wear.end(), [&](const auto& w) { return w.first >= from && w.first < to; })) return false;
+        for (u32 i = from; i < to; ++i) {
+            const Broken::Piece& p = b.pieces[i];
+            if (p.loose && !p.kept && !p.split) return false;
+            if (!b.cut.empty() && std::any_of(p.touching.begin(), p.touching.end(), [&b](const auto& k) { return b.gave(k.second); })) return false;
+        }
+        return true;
+    }
     if (it == m_entities.end() || it->second.broken == nullptr) return false;
     const Tracked& t = it->second;
     if (t.remake || !t.wear.empty() || !t.broken->cut.empty()) return false; // (cracked since, if standing)
@@ -1871,7 +2100,11 @@ bool ScenePhysics::as_kept(world::EntityId entity) const {
 }
 
 usize ScenePhysics::give_way(std::span<const std::pair<world::EntityId, u32>> pieces) {
-    std::vector<std::pair<world::EntityId, u32>> left(pieces.begin(), pieces.end());
+    std::vector<std::pair<world::EntityId, u32>> left;
+    for (const auto& [id, piece] : pieces) {
+        join(id);
+        left.push_back(inside(id, piece));
+    }
     std::sort(left.begin(), left.end());
     left.erase(std::unique(left.begin(), left.end()), left.end());
     usize went = 0;
@@ -1937,7 +2170,7 @@ usize ScenePhysics::give_way(std::span<const std::pair<world::EntityId, u32>> pi
             ++m_rubble;
             ++went;
             const bool flies = m_flying < m_settings.max_flying;
-            Flight f = come_down(id, kit->pieces[piece], pose->at, going, piece, t.look.transform.position.y + b.lowest, flies);
+            Flight f = come_down(id, kit->pieces[piece], pose->at, going, piece, t.look.transform.position.y + foot_of(id, t, piece), flies);
             pose->creeping = 0;
             if (flies) {
                 pose->still = 0;
@@ -1952,6 +2185,7 @@ usize ScenePhysics::give_way(std::span<const std::pair<world::EntityId, u32>> pi
             m_redraw.push_back(id);
         }
     }
+    show();
     return went;
 }
 
@@ -2025,14 +2259,16 @@ bool ScenePhysics::drive(world::EntityId id, const world::Transform& to, bool ju
 }
 
 BodyId ScenePhysics::body_of(world::EntityId entity) const {
-    const auto it = m_entities.find(entity);
+    auto it = m_entities.find(entity);
+    if (it != m_entities.end() && it->second.in != 0) it = m_entities.find(it->second.in);
     return it == m_entities.end() ? k_no_body : it->second.body;
 }
 
 ScenePhysicsStats ScenePhysics::stats() const {
     ScenePhysicsStats s;
     for (const auto& [id, t] : m_entities) {
-        if (t.body != k_no_body || t.broken != nullptr) { // (a kit all in loose pieces has no body of its own)
+        if (is_joined(id)) continue; // (its placements, each)
+        if (t.body != k_no_body || t.broken != nullptr || t.in != 0) { // (a kit all in loose pieces has no body of its own)
             ++s.entity_bodies;
             s.dynamic_bodies += t.dynamic ? 1u : 0u;
         } else if (t.look.body == world::BodyKind::none || t.look.shape == world::Shape::mesh ||
@@ -2048,6 +2284,14 @@ ScenePhysicsStats ScenePhysics::stats() const {
     s.tiles_leaving = static_cast<u32>(m_tiles_leaving.size());
     s.posed = static_cast<u32>(m_poses.size());
     s.broken_kits = static_cast<u32>(m_broken.size());
+    for (const auto& [id, j] : m_joined) {
+        if (m_broken.contains(id)) --s.broken_kits;
+        for (const Joined::Member& m : j.members) {
+            if (m.away) continue;
+            ++s.joined;
+            s.broken_kits += m_piece_poses.contains(m.id) ? 1u : 0u;
+        }
+    }
     for (const auto& [body, of] : m_piece_bodies) {
         s.loose_pieces += of.chunk != nullptr ? static_cast<u32>(of.chunk->pieces.size()) : 1u;
         s.chunks += of.chunk != nullptr ? 1u : 0u;
@@ -2115,6 +2359,16 @@ usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std
     // Its kit changed and it waits to be made again: its pieces (and parts)
     // are the old kit's, not `kit`'s.
     if (t.remake) return 0;
+    // Of a building made of several placements: it breaks as that.
+    if (!is_joined(id) && (given || !pushes.empty())) {
+        if (const world::EntityId in = join(id); in != id) {
+            std::vector<std::pair<u32, Vec3>> there;
+            for (const auto& [piece, velocity] : pushes) {
+                if (piece < kit->pieces.size()) there.push_back({t.from + piece, velocity});
+            }
+            return loosen(in, m_entities.at(in), there, given, crumbles);
+        }
+    }
     if (t.broken == nullptr) {
         if (t.body == k_no_body) return 0; // never made (refused): nothing to break
         t.broken = std::make_shared<Broken>(*whole(*kit, t.look.transform.scale));
@@ -2197,6 +2451,11 @@ usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std
             newly.push_back(i);
         }
     }
+    // (What is not there any more is not seen to fall.)
+    std::erase_if(newly, [&b](u32 i) {
+        if (b.pieces[i].away) b.pieces[i].split = true;
+        return b.pieces[i].away;
+    });
     if (newly.empty()) return 0; // (bonds gave, and what they held hangs on by others)
     if (b.lies != k_no_body) { // (what lies or hangs by those is loose with them)
         std::vector<Box> by;
@@ -2256,7 +2515,7 @@ usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std
         const auto stays = [&](u32 i) {
             if (ragged >= k_most_ragged || ((i * 2654435761u) >> 16) % 100u >= k_ragged_share) return false;
             for (const auto& [j, bond] : b.pieces[i].touching) {
-                if (held[j] == 0 || !hangs_out(*kit, b, bond, i, down)) continue;
+                if (held[j] == 0 || !(b.bend_of(*kit, i) > 0.0f) || !hangs_out(*kit, b, bond, i, down)) continue;
                 ++ragged;
                 return true;
             }
@@ -2294,7 +2553,7 @@ usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std
         if (in_chunk[i] != 0) continue;
         if (b.pieces[i].children.empty()) continue;
         // (Nobody struck it and it hangs on by its end: whole, till something breaks it.)
-        if (named[i] == 0 && kit->bend > 0.0f && m_physics.hinges() < m_settings.max_bends &&
+        if (named[i] == 0 && b.bend_of(*kit, i) > 0.0f && m_physics.hinges() < m_settings.max_bends &&
             std::any_of(b.pieces[i].touching.begin(), b.pieces[i].touching.end(), [&](const auto& to) { return held[to.first] != 0 && hangs_out(*kit, b, to.second, i, level); })) {
             continue;
         }
@@ -2438,16 +2697,17 @@ usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std
         if (body != k_no_body) {
             std::shared_ptr<Chunk> chunk = chunk_of(*kit, t.look.transform.scale, *g);
             // Over loose pieces (struck just now, or before; another chunk): how high over the foot.
+            const float foot = foot_of(id, t, g->front());
             float under = 0.0f;
             for (const u32 i : *g) {
                 for (const auto& [to, bond] : b.pieces[i].touching) {
                     if (!b.pieces[to].loose || b.pieces[to].hi.y > b.pieces[i].lo.y + 2.0f * k_touching || std::binary_search(g->begin(), g->end(), to)) continue;
-                    under = std::max(under, b.pieces[i].lo.y - b.lowest);
+                    under = std::max(under, b.pieces[i].lo.y - foot);
                 }
             }
             // (Over something lower than half its own pieces it only settles.)
             float size = 0.0f;
-            float high = b.lowest;
+            float high = foot;
             for (const u32 i : *g) {
                 const Vec3 extent = b.pieces[i].hi - b.pieces[i].lo;
                 // (Their middle side: a wall panel's height, whichever way it is long.)
@@ -2456,7 +2716,7 @@ usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std
                 high = std::max(high, b.pieces[i].hi.y);
             }
             if (chunk != nullptr && under >= 0.5f * size) {
-                chunk->tall = 0.5 * static_cast<double>(high - b.lowest);
+                chunk->tall = 0.5 * static_cast<double>(high - foot);
                 chunk->drop = std::min(k_pinned_drop, 0.5 * static_cast<double>(under));
                 chunk->pinned = t.look.transform.position;
                 chunk->crumbles = m_physics.stats().steps + k_pinned_steps;
@@ -2486,7 +2746,7 @@ usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std
         ++m_rubble;
         const world::Transform at = piece_place(t.look.transform, kit->pieces[i].transform);
         const bool flies = near_camera(at) && m_flying < m_settings.max_flying;
-        Flight f = come_down(id, kit->pieces[i], at, push[i], i, t.look.transform.position.y + b.lowest, flies);
+        Flight f = come_down(id, kit->pieces[i], at, push[i], i, t.look.transform.position.y + foot_of(id, t, i), flies);
         poses.push_back({i, flies ? at : f.end, flies ? 0 : PiecePose::k_still, 0, false});
         if (flies) {
             m_flights[id].push_back(std::move(f));
@@ -2512,7 +2772,7 @@ usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std
             const float by = length(b.pieces[i].hi - b.pieces[i].lo) + length(b.pieces[from].hi - b.pieces[from].lo);
             if (length(pose->at.position - was_at) > 0.6 * static_cast<double>(by)) continue;
             const bool flies = near_camera(pose->at) && m_flying < m_settings.max_flying;
-            Flight f = come_down(id, kit->pieces[i], pose->at, {}, i, t.look.transform.position.y + b.lowest, flies);
+            Flight f = come_down(id, kit->pieces[i], pose->at, {}, i, t.look.transform.position.y + foot_of(id, t, i), flies);
             if (pose->at.position.y - f.end.position.y < k_lies) continue; // (on something already)
             b.pieces[i].kept = false;
             b.pieces[i].rubble = true;
@@ -2555,7 +2815,7 @@ usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std
                 flights.erase(flown);
                 --m_flying;
             }
-            Flight f = come_down(id, kit->pieces[p.piece], pose->at, {}, p.piece, t.look.transform.position.y + b.lowest, true);
+            Flight f = come_down(id, kit->pieces[p.piece], pose->at, {}, p.piece, t.look.transform.position.y + foot_of(id, t, p.piece), true);
             pose->still = 0;
             m_flights[id].push_back(std::move(f));
             ++m_flying;
@@ -2603,12 +2863,932 @@ usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std
     return newly.size();
 }
 
+// Placements that touch, broken as one building.
+
+void ScenePhysics::take_near(world::EntityId id, Tracked& t) {
+    if (t.cells.empty()) return;
+    for (const world::CellCoord c : t.cells) {
+        const auto at = m_near.find(c);
+        if (at == m_near.end()) continue;
+        std::erase(at->second, id);
+        if (at->second.empty()) m_near.erase(at);
+    }
+    t.cells.clear();
+    ++m_near_version;
+}
+
+void ScenePhysics::put_near(world::EntityId id, Tracked& t) {
+    take_near(id, t);
+    if (t.look.shape != world::Shape::kit || t.body == k_no_body) return;
+    const world::Kit* kit = find_kit(t.look.kit);
+    if (kit == nullptr || !kit->breakable) return; // (whether it joins is asked as it does: may_join)
+    const std::optional<LocalBounds> own = m_physics.local_bounds(t.body);
+    if (!own) return;
+    const Box at = turned((own->min + own->max) * 0.5f, (own->max - own->min) * 0.5f, t.look.transform);
+    const auto cell = [](double v) { return static_cast<i32>(std::floor(std::clamp(v / k_near_cell, -1.0e9, 1.0e9))); };
+    const double r = static_cast<double>(k_loose_fit);
+    const i32 x0 = cell(at.middle.x - static_cast<double>(at.half.x) - r), x1 = cell(at.middle.x + static_cast<double>(at.half.x) + r);
+    const i32 z0 = cell(at.middle.z - static_cast<double>(at.half.z) - r), z1 = cell(at.middle.z + static_cast<double>(at.half.z) + r);
+    if (x1 - x0 >= k_most_cells || z1 - z0 >= k_most_cells) return;
+    for (i32 z = z0; z <= z1; ++z) {
+        for (i32 x = x0; x <= x1; ++x) {
+            t.cells.push_back({x, z});
+            m_near[{x, z}].push_back(id);
+        }
+    }
+    ++m_near_version;
+}
+
+ScenePhysics::Box ScenePhysics::turned(const Vec3& middle, const Vec3& half, const world::Transform& at) {
+    const Vec3 to = rotate(at.rotation, middle);
+    const Vec3 x = abs3(rotate(at.rotation, Vec3{half.x, 0.0f, 0.0f})), y = abs3(rotate(at.rotation, Vec3{0.0f, half.y, 0.0f})),
+               z = abs3(rotate(at.rotation, Vec3{0.0f, 0.0f, half.z}));
+    return {at.position + DVec3{to.x, to.y, to.z}, x + y + z};
+}
+
+bool ScenePhysics::may_join(world::EntityId id) const {
+    if (is_joined(id) || m_edited.contains(id)) return false;
+    const auto it = m_entities.find(id);
+    if (it == m_entities.end()) return false;
+    const Tracked& t = it->second;
+    if (t.in != 0 || t.remake || t.body == k_no_body || t.look.shape != world::Shape::kit) return false;
+    const world::Kit* kit = find_kit(t.look.kit);
+    if (kit == nullptr || !kit->breakable || !kit->joins) return false;
+    // (Broken by itself already, before the rest was there: it goes on by itself. What lies as a save has it may.)
+    return t.broken == nullptr || (!m_flights.contains(id) && std::all_of(t.broken->pieces.begin(), t.broken->pieces.end(),
+                                                                          [](const Broken::Piece& p) { return p.body == k_no_body; }));
+}
+
+std::pair<world::EntityId, u32> ScenePhysics::inside(world::EntityId id, u32 piece) const {
+    const auto it = m_entities.find(id);
+    if (it == m_entities.end() || it->second.in == 0) return {id, piece};
+    const Joined& j = m_joined.at(it->second.in);
+    const auto own = std::lower_bound(j.members.begin(), j.members.end(), it->second.from, [](const Joined::Member& m, u32 from) { return m.from < from; });
+    if (piece >= own->count) return {it->second.in, std::numeric_limits<u32>::max()}; // (none of its)
+    return {it->second.in, it->second.from + piece};
+}
+
+std::pair<world::EntityId, u32> ScenePhysics::outside(world::EntityId id, u32 piece) const {
+    const auto j = is_joined(id) ? m_joined.find(id) : m_joined.end();
+    if (j == m_joined.end()) return {id, piece};
+    const std::vector<Joined::Member>& all = j->second.members;
+    const auto after = std::upper_bound(all.begin(), all.end(), piece, [](u32 i, const Joined::Member& m) { return i < m.from; });
+    const Joined::Member& own = after == all.begin() ? all.front() : *std::prev(after);
+    return {own.id, piece - own.from};
+}
+
+// A placement about to be one of a building: its pieces as they stand, in the building's frame.
+struct ScenePhysics::Joining {
+    struct Side {
+        Vec3 lo{}, hi{};
+        TurnedBox box;
+    };
+    world::EntityId id = 0;
+    Tracked* t = nullptr;
+    const world::Kit* kit = nullptr;
+    std::shared_ptr<const Broken> alone;
+    world::Transform at;
+    std::vector<Side> sides; // of its standing pieces
+    Vec3 lo{}, hi{};         // round all of them
+    void add(const TurnedBox& box) {
+        const Vec3 half = abs3(rotate(box.turn, {box.half.x, 0.0f, 0.0f})) + abs3(rotate(box.turn, {0.0f, box.half.y, 0.0f})) + abs3(rotate(box.turn, {0.0f, 0.0f, box.half.z}));
+        const Side s{box.middle - half, box.middle + half, box};
+        lo = sides.empty() ? s.lo : Vec3{std::min(lo.x, s.lo.x), std::min(lo.y, s.lo.y), std::min(lo.z, s.lo.z)};
+        hi = sides.empty() ? s.hi : Vec3{std::max(hi.x, s.hi.x), std::max(hi.y, s.hi.y), std::max(hi.z, s.hi.z)};
+        sides.push_back(s);
+    }
+    static bool near(const Vec3& alo, const Vec3& ahi, const Vec3& blo, const Vec3& bhi) {
+        return alo.x <= bhi.x + k_loose_fit && blo.x <= ahi.x + k_loose_fit && alo.y <= bhi.y + k_loose_fit && blo.y <= ahi.y + k_loose_fit &&
+               alo.z <= bhi.z + k_loose_fit && blo.z <= ahi.z + k_loose_fit;
+    }
+    bool touches(const Joining& other) const {
+        if (sides.empty() || other.sides.empty() || !near(lo, hi, other.lo, other.hi)) return false;
+        std::vector<const Side*> close;
+        for (const Side& s : other.sides) {
+            if (near(s.lo, s.hi, lo, hi)) close.push_back(&s);
+        }
+        return !close.empty() && std::any_of(sides.begin(), sides.end(), [&](const Side& s) {
+            return near(s.lo, s.hi, other.lo, other.hi) &&
+                   std::any_of(close.begin(), close.end(), [&s](const Side* c) { return near(s.lo, s.hi, c->lo, c->hi) && boxes_meet(s.box, c->box, k_loose_fit); });
+        });
+    }
+};
+
+ScenePhysics::Joining ScenePhysics::joining(world::EntityId id, const world::Transform& base) {
+    Joining p;
+    p.id = id;
+    p.t = &m_entities.at(id);
+    p.kit = find_kit(p.t->look.kit);
+    const world::Transform& placed = p.t->look.transform;
+    p.alone = p.t->broken != nullptr ? p.t->broken : whole(*p.kit, placed.scale);
+    const Quat back = conjugate(base.rotation);
+    const DVec3 off = placed.position - base.position;
+    const Vec3 to = rotate(back, Vec3{static_cast<float>(off.x), static_cast<float>(off.y), static_cast<float>(off.z)});
+    p.at = {{to.x, to.y, to.z}, normalize(back * placed.rotation), placed.scale};
+    const Broken::Own own{0, p.alone, p.at};
+    for (u32 i = 0; i < p.alone->pieces.size(); ++i) {
+        if (p.alone->pieces[i].collides && !p.alone->pieces[i].loose) p.add(own.box(i));
+    }
+    return p;
+}
+
+// What those of `seen` (placements to be joined, by id; the ones in `next`, by how far off) touch, and
+// what that touches, the nearest over the ground first: whole columns of it, up to as many pieces as are
+// one building, `solid` and `count` of which it has.
+std::vector<ScenePhysics::Joining> ScenePhysics::gather(std::vector<Joining> first, const world::Transform& base, usize solid, usize count) {
+    const auto apart = [&](const Joining& p) {
+        const Vec3 middle = rotate(base.rotation, (p.lo + p.hi) * 0.5f);
+        return middle.x * middle.x + middle.z * middle.z;
+    };
+    std::unordered_map<world::EntityId, Joining> seen;
+    std::unordered_set<world::EntityId> asked; // (to be joined, or never)
+    std::set<std::pair<float, world::EntityId>> next;
+    for (Joining& p : first) {
+        next.insert({&p == first.data() ? 0.0f : apart(p), p.id});
+        asked.insert(p.id);
+        const world::EntityId id = p.id;
+        seen.emplace(id, std::move(p));
+    }
+    std::vector<Joining> parts;
+    std::vector<world::EntityId> near;
+    const usize most = m_settings.joined_pieces;
+    while (!next.empty()) {
+        const world::EntityId id = next.begin()->second;
+        next.erase(next.begin());
+        Joining p = std::move(seen.at(id));
+        seen.erase(id);
+        // (What stands counts, and up to four times as many with what is cut from it.)
+        if (solid > 0 && (solid + p.sides.size() > most || count + p.kit->pieces.size() > 4 * most)) break;
+        solid += p.sides.size();
+        count += p.kit->pieces.size();
+        near.clear();
+        for (const world::CellCoord c : p.t->cells) {
+            const auto at = m_near.find(c);
+            if (at == m_near.end()) continue;
+            for (const world::EntityId other : at->second) {
+                if (!asked.contains(other)) near.push_back(other);
+            }
+        }
+        std::sort(near.begin(), near.end());
+        near.erase(std::unique(near.begin(), near.end()), near.end());
+        for (const world::EntityId other : near) {
+            auto there = seen.find(other);
+            if (there == seen.end()) {
+                if (!may_join(other)) {
+                    asked.insert(other);
+                    continue;
+                }
+                there = seen.emplace(other, joining(other, base)).first;
+            }
+            if (!p.touches(there->second)) continue;
+            asked.insert(other);
+            next.insert({apart(there->second), other});
+        }
+        parts.push_back(std::move(p));
+    }
+    return parts;
+}
+
+world::EntityId ScenePhysics::join(world::EntityId id) {
+    const auto first = m_entities.find(id);
+    if (first == m_entities.end() || is_joined(id)) return id;
+    if (first->second.in != 0) return first->second.in;
+    if (m_moved.erase(id) != 0) { // (put down against a broken building, and struck)
+        adopt(std::span(&id, 1));
+        if (first->second.in != 0) return first->second.in;
+    }
+    if (m_settings.joined_pieces == 0 || first->second.alone == m_near_version || !may_join(id)) return id;
+    // Its pieces and its neighbours' in its own frame.
+    const world::Transform base{first->second.look.transform.position, normalize(first->second.look.transform.rotation), {1.0f, 1.0f, 1.0f}};
+    std::vector<Joining> seed;
+    seed.push_back(joining(id, base));
+    std::vector<Joining> parts = gather(std::move(seed), base, 0, 0);
+    if (parts.size() < 2) {
+        first->second.alone = m_near_version;
+        return id;
+    }
+    const world::EntityId in = ++m_joined_next;
+    Joined& j = m_joined[in];
+    j.kit.name = k_joined_name + std::to_string(in - k_joined_id);
+    j.kit.breakable = true;
+    m_joined_kits[j.kit.name] = in;
+    Tracked& t = m_entities[in];
+    t.look = parts.front().t->look;
+    t.look.id = in;
+    t.look.kit = j.kit.name;
+    t.look.transform = base;
+    append(in, parts);
+    return in;
+}
+
+// Placements whose bodies were made just now (streamed in, or put there) are of the broken buildings
+// they touch.
+void ScenePhysics::adopt(std::span<const world::EntityId> made) {
+    if (m_joined.empty() || m_settings.joined_pieces == 0) return;
+    std::map<world::EntityId, std::vector<world::EntityId>> into;
+    for (const world::EntityId id : made) {
+        if (!may_join(id)) continue;
+        std::vector<world::EntityId> near;
+        for (const world::CellCoord c : m_entities.at(id).cells) {
+            const auto at = m_near.find(c);
+            if (at == m_near.end()) continue;
+            for (const world::EntityId other : at->second) {
+                if (m_entities.at(other).in != 0) near.push_back(other);
+            }
+        }
+        std::sort(near.begin(), near.end());
+        near.erase(std::unique(near.begin(), near.end()), near.end());
+        for (const world::EntityId other : near) {
+            const Tracked& of = m_entities.at(other);
+            const Tracked& all = m_entities.at(of.in);
+            const Joined& j = m_joined.at(of.in);
+            const Joined::Member& m = member_of(j, of.from);
+            Joining there;
+            const Broken::Own own{m.from, m.alone, m.in};
+            for (u32 i = 0; i < m.count; ++i) {
+                const Broken::Piece& p = all.broken->pieces[m.from + i];
+                if (p.collides && !p.loose && !p.away) there.add(own.box(i));
+            }
+            if (!joining(id, all.look.transform).touches(there)) continue;
+            into[of.in].push_back(id);
+            break;
+        }
+    }
+    for (const auto& [in, ids] : into) {
+        const world::Transform base = m_entities.at(in).look.transform;
+        std::vector<Joining> seeds;
+        for (const world::EntityId id : ids) {
+            if (may_join(id)) seeds.push_back(joining(id, base)); // (else gathered by another building just now)
+        }
+        if (seeds.empty()) continue;
+        const Broken& b = *m_entities.at(in).broken;
+        const usize solid = static_cast<usize>(std::count_if(b.pieces.begin(), b.pieces.end(), [](const Broken::Piece& p) { return p.collides && !p.away; }));
+        std::vector<Joining> parts = gather(std::move(seeds), base, std::max<usize>(solid, 1), b.pieces.size());
+        if (!parts.empty()) append(in, parts);
+    }
+}
+
+const ScenePhysics::Joined::Member& ScenePhysics::member_of(const Joined& j, u32 piece) {
+    const auto after = std::upper_bound(j.members.begin(), j.members.end(), piece, [](u32 i, const Joined::Member& m) { return i < m.from; });
+    return after == j.members.begin() ? j.members.front() : *std::prev(after);
+}
+
+float ScenePhysics::foot_of(world::EntityId id, const Tracked& t, u32 piece) const {
+    const auto j = is_joined(id) ? m_joined.find(id) : m_joined.end();
+    return j == m_joined.end() ? t.broken->lowest : member_of(j->second, piece).foot;
+}
+
+void ScenePhysics::take_strengths(world::EntityId id, Joined& j) {
+    Broken& b = *m_entities.at(id).broken;
+    std::vector<float> holds(b.pieces.size());
+    b.bends.resize(b.pieces.size());
+    j.kit.bend = 0.0f;
+    for (Joined::Member& m : j.members) {
+        const world::Kit* kit = find_kit(m.kit);
+        if (kit != nullptr && kit->pieces.size() == m.count) { // (else made again in a moment, or gone: as it was)
+            m.hold = kit->hold;
+            m.bend = kit->bend;
+            for (u32 i = 0; i < m.count; ++i) j.kit.pieces[m.from + i].strength = world::piece_strength(*kit, i);
+        }
+        j.kit.bend = std::max(j.kit.bend, m.bend);
+        std::fill_n(holds.begin() + m.from, m.count, m.hold);
+        std::fill_n(b.bends.begin() + m.from, m.count, m.bend);
+    }
+    std::vector<float> by_bond;
+    by_bond.reserve(b.frame->bonds.size());
+    for (const StressBond& k : b.frame->bonds) by_bond.push_back(std::min(holds[k.a], holds[k.b]));
+    if (b.frame->holds == by_bond) return;
+    const auto frame = std::make_shared<Frame>(); // (a weighing on its way has the old one)
+    frame->blocks = b.frame->blocks;
+    frame->bonds = b.frame->bonds;
+    frame->holds = std::move(by_bond);
+    b.frame = frame;
+}
+
+// `parts` as the building `in`'s last pieces (its first, when it has none yet): the pieces and bonds it had
+// keep their numbers.
+void ScenePhysics::append(world::EntityId in, std::vector<Joining>& parts) {
+    Joined& j = m_joined.at(in);
+    Tracked& t = m_entities.at(in);
+    const u32 had = static_cast<u32>(j.kit.pieces.size());
+    // Each part's place in it: one that left and is back somewhere else takes the place it had (moved about
+    // for minutes it is one placement still); with other pieces than it had, its old ones are gone for good.
+    const usize members_had = j.members.size();
+    std::vector<usize> slots;
+    std::vector<u8> is_new(had, 0);
+    usize count = had;
+    for (const Joining& p : parts) {
+        const u32 its = static_cast<u32>(p.kit->pieces.size());
+        const auto had_to = j.members.begin() + static_cast<std::ptrdiff_t>(members_had);
+        const auto old = std::find_if(j.members.begin(), had_to, [&p](const Joined::Member& m) { return m.id == p.id; });
+        if (old != had_to) {
+            m_away.erase(p.id);
+            if (old->count == its) {
+                std::fill_n(is_new.begin() + old->from, its, u8{1});
+                slots.push_back(static_cast<usize>(old - j.members.begin()));
+                continue;
+            }
+            for (u32 i = old->from; i < old->from + old->count; ++i) t.broken->pieces[i].loose = t.broken->pieces[i].split = true;
+            old->id = 0;
+        }
+        slots.push_back(j.members.size());
+        Joined::Member& m = j.members.emplace_back();
+        m.from = static_cast<u32>(count);
+        count += its;
+        is_new.resize(count, 1);
+    }
+    std::vector<u8> new_member(j.members.size(), 0);
+    for (const usize n : slots) new_member[n] = 1;
+    j.kit.pieces.resize(count);
+    auto hulls = std::make_shared<HullShapes>();
+    bool any_hulls = false;
+    const auto add_hulls = [&](const HullShapes& of, usize from) {
+        any_hulls = true;
+        std::copy(of.shapes.begin(), of.shapes.end(), hulls->shapes.begin() + static_cast<std::ptrdiff_t>(from));
+        std::copy(of.stands.begin(), of.stands.end(), hulls->stands.begin() + static_cast<std::ptrdiff_t>(from));
+        std::copy(of.loose.begin(), of.loose.end(), hulls->loose.begin() + static_cast<std::ptrdiff_t>(from));
+    };
+    hulls->shapes.resize(count);
+    hulls->stands.resize(count);
+    hulls->loose.resize(count);
+    if (const auto before = m_hulls.find(j.kit.name); before != m_hulls.end() && before->second.front().made != nullptr) add_hulls(*before->second.front().made, 0);
+    for (usize n = 0; n < parts.size(); ++n) {
+        Joining& p = parts[n];
+        Joined::Member& m = j.members[slots[n]];
+        const u32 from = m.from;
+        m.id = p.id;
+        m.away = false;
+        m.cells = p.t->cells;
+        m.count = static_cast<u32>(p.kit->pieces.size());
+        m.at = p.t->look.transform;
+        m.kit = p.t->look.kit;
+        m.alone = p.alone;
+        m.in = p.at;
+        for (usize i = 0; i < p.kit->pieces.size(); ++i) {
+            const world::KitPiece& was = p.kit->pieces[i];
+            world::KitPiece& k = j.kit.pieces[from + i];
+            k = {};
+            k.shape = was.shape;
+            // (Of its look only what it is made of: thousands of pieces' maps would be most of the work.)
+            k.material.surface = was.material.surface;
+            k.material.glass = was.material.glass;
+            k.transform = piece_place(p.at, was.transform);
+            k.parent = was.parent == world::k_no_parent ? was.parent : was.parent + from;
+            k.level = was.level;
+            k.whole = was.whole;
+            k.hull = was.hull;
+            k.hull_parts = was.hull_parts;
+            k.support = was.support;
+            k.anchor = was.anchor;
+        }
+        // (Their hulls' shapes as they were made for each: the same here.)
+        const std::shared_ptr<HullShapes> made = hull_shapes(*p.kit, p.t->look.transform.scale);
+        if (made == nullptr) {
+            for (u32 i = from; i < from + m.count; ++i) {
+                hulls->shapes[i] = {};
+                hulls->stands[i] = {};
+                hulls->loose[i] = {};
+            }
+            continue;
+        }
+        if (!made->done.load(std::memory_order_acquire)) m_builder.wait(m_hull_builds);
+        add_hulls(*made, from);
+    }
+    hulls->done.store(true, std::memory_order_release);
+    m_hulls[j.kit.name] = {Hulls{{1.0f, 1.0f, 1.0f}, any_hulls ? hulls : nullptr}};
+    m_whole.erase(j.kit.name);
+    std::vector<Broken::Own> owns;
+    owns.reserve(j.members.size());
+    for (const Joined::Member& m : j.members) owns.push_back({m.from, m.alone, m.in});
+    auto fresh = std::make_shared<Broken>(j.kit, world::Transform{}, owns);
+    const auto frame = std::make_shared<Frame>();
+    frame->blocks = fresh->frame->blocks;
+    if (had == 0) {
+        frame->bonds = fresh->frame->bonds;
+        t.broken = fresh;
+    } else {
+        // (What it had as it is now, the bends hung from it and all.)
+        Broken& b = *t.broken;
+        frame->bonds = b.frame->bonds;
+        b.pieces.resize(fresh->pieces.size());
+        for (u32 i = 0; i < b.pieces.size(); ++i) {
+            if (is_new[i] == 0) continue;
+            // (What held it where it was holds it no more.)
+            for (const auto& [other, bond] : b.pieces[i].touching) {
+                if (b.cut.empty()) b.cut.assign(frame->bonds.size(), 0);
+                b.cut[bond] = 1;
+                if (is_new[other] == 0) std::erase_if(b.pieces[other].touching, [bond](const auto& k) { return k.second == bond; });
+            }
+            b.pieces[i] = std::move(fresh->pieces[i]);
+            b.pieces[i].touching.clear();
+            if (i < b.lying_hulls.size()) b.lying_hulls[i] = {};
+        }
+        for (const StressBond& k : fresh->frame->bonds) {
+            if (is_new[k.a] == 0 && is_new[k.b] == 0) continue;
+            const u32 bond = static_cast<u32>(frame->bonds.size());
+            frame->bonds.push_back(k);
+            b.pieces[k.a].touching.push_back({k.b, bond});
+            b.pieces[k.b].touching.push_back({k.a, bond});
+        }
+        for (Broken::Piece& p : b.pieces) std::sort(p.touching.begin(), p.touching.end());
+        b.lowest = std::min(b.lowest, fresh->lowest);
+        b.reach = std::max(b.reach, fresh->reach);
+        b.reach_bound = std::max(b.reach_bound, fresh->reach_bound);
+        if (!b.lying_hulls.empty()) b.lying_hulls.resize(b.pieces.size());
+    }
+    Broken& b = *t.broken;
+    b.frame = frame;
+    find_footing(t, j, new_member, *frame);
+    for (usize i = 0; i < b.pieces.size(); ++i) frame->blocks[i].fixed = b.pieces[i].footing;
+    // The ground under each: of what stands on it, the lowest under or over that placement.
+    struct Plan {
+        float x0 = std::numeric_limits<float>::max(), x1 = -std::numeric_limits<float>::max(), z0 = x0, z1 = x1, low = x0;
+        bool stands = false;
+    };
+    std::vector<Plan> plans(j.members.size());
+    for (usize n = 0; n < plans.size(); ++n) {
+        for (u32 i = j.members[n].from; i < j.members[n].from + j.members[n].count; ++i) {
+            const Broken::Piece& p = b.pieces[i];
+            if (!p.collides || (p.loose && p.split)) continue;
+            Plan& of = plans[n];
+            of = {std::min(of.x0, p.lo.x), std::max(of.x1, p.hi.x), std::min(of.z0, p.lo.z), std::max(of.z1, p.hi.z), std::min(of.low, p.lo.y), of.stands || p.footing};
+        }
+    }
+    std::vector<Plan> standing;
+    std::copy_if(plans.begin(), plans.end(), std::back_inserter(standing), [](const Plan& p) { return p.stands; });
+    for (usize n = 0; n < plans.size(); ++n) {
+        constexpr float k_over = 0.3f; // (more than a wall both houses share)
+        float foot = std::numeric_limits<float>::max();
+        for (const Plan& on : standing) {
+            if (std::min(on.x1, plans[n].x1) - std::max(on.x0, plans[n].x0) > std::min(k_over, 0.5f * (plans[n].x1 - plans[n].x0)) &&
+                std::min(on.z1, plans[n].z1) - std::max(on.z0, plans[n].z0) > std::min(k_over, 0.5f * (plans[n].z1 - plans[n].z0))) {
+                foot = std::min(foot, on.low);
+            }
+        }
+        j.members[n].foot = foot == std::numeric_limits<float>::max() ? b.lowest : foot;
+    }
+    // What of them is down already, as a save has it or long at rest, and how they were worn; and which
+    // part of which body was which piece, for what leans on them (PhysicsWorld::retouch).
+    std::vector<BodyId> gone;
+    std::vector<std::pair<BodyId, std::vector<u32>>> stood;
+    const auto stands_no_more = [&](Tracked& of, std::vector<u32> pieces, u32 from) {
+        if (of.body == k_no_body) return;
+        if (m_physics.struck_by_strikers(of.body)) {
+            for (u32& i : pieces) i += from;
+            stood.push_back({of.body, std::move(pieces)});
+        }
+        gone.push_back(of.body);
+        m_by_body.erase(of.body);
+        of.body = k_no_body;
+    };
+    stands_no_more(t, had == 0 ? std::vector<u32>{} : b.standing_parts, 0);
+    bool lies = false;
+    if (!b.cut.empty()) b.cut.resize(frame->bonds.size(), 0);
+    for (usize n = 0; n < parts.size(); ++n) {
+        Joining& p = parts[n];
+        Tracked& own = *p.t;
+        const u32 from = j.members[slots[n]].from;
+        stands_no_more(own, own.broken != nullptr ? own.broken->standing_parts : own.body != k_no_body && m_physics.struck_by_strikers(own.body) ? kit_parts(*p.kit, own.look.transform.scale) : std::vector<u32>{}, from);
+        if (own.broken != nullptr) {
+            const Broken& was = *own.broken;
+            for (usize i = 0; i < was.pieces.size(); ++i) {
+                Broken::Piece& to = b.pieces[from + i];
+                const Broken::Piece& of = was.pieces[i];
+                to.loose = of.loose;
+                to.rubble = of.rubble;
+                to.kept = of.kept;
+                to.rests = of.rests;
+                to.split = of.split;
+                for (const auto& [other, bond] : of.touching) {
+                    if (!was.gave(bond)) continue;
+                    if (b.cut.empty()) b.cut.assign(frame->bonds.size(), 0);
+                    for (const auto& [there, k] : to.touching) {
+                        if (there == from + other) b.cut[k] = 1;
+                    }
+                }
+            }
+            if (was.lies != k_no_body) {
+                gone.push_back(was.lies);
+                m_by_body.erase(was.lies);
+                --m_laid;
+                lies = true;
+            }
+            if (const auto poses = m_piece_poses.find(p.id); poses != m_piece_poses.end()) {
+                std::vector<PiecePose>& all = m_piece_poses[in];
+                for (PiecePose pose : m_piece_poses.at(p.id)) {
+                    pose.piece += from;
+                    all.push_back(pose);
+                }
+                std::sort(all.begin(), all.end(), [](const PiecePose& x, const PiecePose& y) { return x.piece < y.piece; });
+                m_settling.insert(in);
+            }
+            if (auto heaped = m_heaped.extract(p.id); !heaped.empty()) {
+                std::vector<std::pair<Heap, float>>& to = m_heaped[in];
+                to.insert(to.end(), heaped.mapped().begin(), heaped.mapped().end());
+            }
+            if (auto perched = m_perched.extract(p.id); !perched.empty()) {
+                for (Perched& on : perched.mapped()) {
+                    on.piece += from;
+                    m_perched[in].push_back(on);
+                }
+            }
+            own.broken.reset();
+            m_broken.erase(p.id);
+        }
+        for (const auto& [piece, worn] : own.wear) t.wear.push_back({piece + from, worn});
+        own.wear.clear();
+        m_worn.erase(p.id);
+        m_strains.erase(p.id);
+        own.part_pieces.clear();
+        own.in = in;
+        own.from = from;
+    }
+    take_strengths(in, j);
+    if (!t.wear.empty()) m_worn.insert(in);
+    m_broken.insert(in);
+    if (lies) lay_kept(in, t, j.kit, b.lies != k_no_body);
+    const BodyDesc standing_now = standing_body(in, t, j.kit);
+    if (!standing_now.parts.empty()) {
+        t.body = m_physics.add(standing_now);
+        if (t.body != k_no_body) m_by_body[t.body] = in;
+    }
+    hand_over(stood, t);
+    if (had != 0) {
+        mind_bends(in);
+        strain(in);
+    }
+    m_physics.remove_many(gone, false); // (all of it is there still: nothing on it is without)
+}
+
+// What leaned on bodies that `t`'s is made in place of leans on it (`stood`: each, and which piece each of
+// its parts was).
+void ScenePhysics::hand_over(std::vector<std::pair<BodyId, std::vector<u32>>>& stood, const Tracked& t) {
+    if (stood.empty() || t.body == k_no_body) return;
+    const Broken& b = *t.broken;
+    std::vector<u32> part_of(b.pieces.size(), ~0u); // (each piece's first)
+    for (u32 k = static_cast<u32>(b.standing_parts.size()); k-- > 0;) part_of[b.standing_parts[k]] = k;
+    for (auto& [body, pieces] : stood) {
+        u32 last = ~0u, nth = 0; // (a piece of several parts: which of them)
+        for (u32& k : pieces) {
+            nth = k == last ? nth + 1 : 0;
+            last = k;
+            const u32 now = part_of[k] == ~0u ? ~0u : part_of[k] + nth;
+            k = now < b.standing_parts.size() && b.standing_parts[now] == last ? now : ~0u;
+        }
+        m_physics.retouch(body, t.body, pieces);
+    }
+}
+
+void ScenePhysics::join(std::vector<std::pair<world::EntityId, Pushes>>& blows) {
+    for (auto& [id, list] : blows) {
+        const world::EntityId in = join(id);
+        if (in == id) continue;
+        for (auto& [piece, push] : list) piece = inside(id, piece).second;
+        id = in;
+    }
+    for (usize k = 0; k < blows.size(); ++k) {
+        for (usize n = k + 1; n < blows.size();) {
+            if (blows[n].first != blows[k].first) {
+                ++n;
+                continue;
+            }
+            blows[k].second.insert(blows[k].second.end(), blows[n].second.begin(), blows[n].second.end());
+            blows.erase(blows.begin() + static_cast<std::ptrdiff_t>(n));
+        }
+    }
+}
+
+// What of the building stands on the ground, of its placements from the `from`th on (the others know).
+void ScenePhysics::find_footing(Tracked& t, const Joined& of, std::span<const u8> fresh, Frame& frame) {
+    Broken& b = *t.broken;
+    std::unordered_set<BodyId> own{t.body, b.lies};
+    for (const Joined::Member& m : of.members) {
+        const auto one = m_entities.find(m.id);
+        if (one == m_entities.end()) continue; // (away)
+        own.insert(one->second.body);
+        if (one->second.broken != nullptr) own.insert(one->second.broken->lies);
+    }
+    PhysicsWorld::RayFilter not_own;
+    not_own.fixed_only = true;
+    not_own.accept = [&own](BodyId body, u64) { return !own.contains(body); };
+    const Quat& turned_by = t.look.transform.rotation;
+    // Under the piece whose own box this is: ground, or something fixed that stands on something else
+    // than the building (a terrace, a rock; not the cupboard under the ceiling).
+    const auto on_ground = [&](const TurnedBox& box) {
+        const Vec3 mid = rotate(turned_by, box.middle);
+        const Quat turn = turned_by * box.turn;
+        const float half = std::fabs(rotate(turn, {box.half.x, 0.0f, 0.0f}).y) + std::fabs(rotate(turn, {0.0f, box.half.y, 0.0f}).y) + std::fabs(rotate(turn, {0.0f, 0.0f, box.half.z}).y);
+        const DVec3 middle = t.look.transform.position + DVec3{mid.x, mid.y, mid.z};
+        // (From its top: it may be sunk in the ground.)
+        const double top = middle.y + static_cast<double>(half), bottom = middle.y - static_cast<double>(half);
+        for (const Vec3& to : {Vec3{0.0f, 0.0f, 0.0f}, Vec3{0.7f, 0.0f, 0.7f}, Vec3{-0.7f, 0.0f, 0.7f}, Vec3{0.7f, 0.0f, -0.7f}, Vec3{-0.7f, 0.0f, -0.7f}}) {
+            const Vec3 off = rotate(turn, mul3(to, box.half));
+            const DVec3 at{middle.x + static_cast<double>(off.x), top, middle.z + static_cast<double>(off.z)};
+            const std::optional<RayHit> hit = m_physics.raycast(at, {0.0f, -1.0f, 0.0f}, top - bottom + k_on_ground, not_own);
+            if (!hit) continue;
+            if (!m_by_body.contains(hit->body)) return true; // (the ground itself)
+            PhysicsWorld::RayFilter under;
+            under.fixed_only = true;
+            under.accept = [body = hit->body](BodyId other, u64) { return other != body; };
+            const std::optional<RayHit> below = m_physics.raycast({at.x, std::min(hit->point.y, bottom) - 0.01, at.z}, {0.0f, -1.0f, 0.0f}, 100.0, under);
+            if (!below || !own.contains(below->body)) return true;
+        }
+        return false;
+    };
+    // The lowest pieces of each stood on the ground when it was by itself: those that are on something
+    // still do; the others stand on the rest of the building.
+    std::vector<u8> reached(b.pieces.size(), 0);
+    std::vector<u32> walk;
+    const auto spread = [&] {
+        while (!walk.empty()) {
+            const u32 i = walk.back();
+            walk.pop_back();
+            for (const auto& [j, bond] : b.pieces[i].touching) {
+                if (reached[j] != 0 || b.pieces[j].loose || b.gave(bond)) continue;
+                reached[j] = 1;
+                walk.push_back(j);
+            }
+        }
+    };
+    const float bottom = b.lowest + k_footing;
+    const bool all_new = std::find(fresh.begin(), fresh.end(), u8{0}) == fresh.end();
+    for (usize n = 0; n < of.members.size(); ++n) {
+        const Joined::Member& m = of.members[n];
+        const Broken::Own its{m.from, m.alone, m.in};
+        for (u32 i = 0; i < m.count; ++i) {
+            Broken::Piece& p = b.pieces[m.from + i];
+            if (!p.collides || p.loose) continue;
+            if (fresh[n] != 0) p.footing = of.kit.pieces[m.from + i].anchor || (m.alone->pieces[i].footing && ((all_new && p.lo.y <= bottom) || on_ground(its.box(i))));
+            if (!p.footing) continue;
+            reached[m.from + i] = 1;
+            walk.push_back(m.from + i);
+        }
+    }
+    spread();
+    // Whatever was built stands. What touches nothing held rests on what is held close by (a roof set a
+    // little over its walls), each group of it in turn, lowest first; with nothing near, on its own lowest
+    // pieces, as it did alone. (So does what stood on one that was moved from under it.)
+    struct Group {
+        std::vector<u32> pieces;
+        Vec3 lo{}, hi{};
+        bool look = true; // something near it was reached since it was looked at
+    };
+    std::vector<Group> loose;
+    std::vector<u32> solid, left;
+    std::vector<u8> grouped = reached;
+    for (u32 i = 0; i < b.pieces.size(); ++i) {
+        if (!b.pieces[i].collides || b.pieces[i].loose) continue;
+        solid.push_back(i);
+        if (reached[i] == 0) left.push_back(i);
+    }
+    std::sort(left.begin(), left.end(), [&b](u32 x, u32 y) { return std::pair(b.pieces[x].lo.y, x) < std::pair(b.pieces[y].lo.y, y); });
+    for (const u32 lowest : left) {
+        if (grouped[lowest] != 0) continue;
+        Group& g = loose.emplace_back(Group{{lowest}, b.pieces[lowest].lo, b.pieces[lowest].hi, true});
+        grouped[lowest] = 1;
+        for (usize n = 0; n < g.pieces.size(); ++n) {
+            const Broken::Piece& p = b.pieces[g.pieces[n]];
+            g.lo = {std::min(g.lo.x, p.lo.x), std::min(g.lo.y, p.lo.y), std::min(g.lo.z, p.lo.z)};
+            g.hi = {std::max(g.hi.x, p.hi.x), std::max(g.hi.y, p.hi.y), std::max(g.hi.z, p.hi.z)};
+            for (const auto& [j, bond] : p.touching) {
+                if (grouped[j] != 0 || b.pieces[j].loose || b.gave(bond)) continue;
+                grouped[j] = 1;
+                g.pieces.push_back(j);
+            }
+        }
+    }
+    const auto gap = [](const Vec3& alo, const Vec3& ahi, const Vec3& blo, const Vec3& bhi) {
+        return std::max({alo.x - bhi.x, blo.x - ahi.x, alo.y - bhi.y, blo.y - ahi.y, alo.z - bhi.z, blo.z - ahi.z, 0.0f});
+    };
+    const auto rest = [&](const Group& g) {
+        std::vector<u32> near;
+        for (const u32 i : solid) {
+            if (reached[i] != 0 && gap(g.lo, g.hi, b.pieces[i].lo, b.pieces[i].hi) <= k_loose_fit) near.push_back(i);
+        }
+        struct Near {
+            float gap;
+            u32 piece, on;
+        };
+        std::vector<Near> found;
+        float least = k_loose_fit;
+        for (const u32 i : g.pieces) {
+            for (const u32 on : near) {
+                const float d = gap(b.pieces[i].lo, b.pieces[i].hi, b.pieces[on].lo, b.pieces[on].hi);
+                if (d > least + k_footing) continue;
+                least = std::min(least, d);
+                found.push_back({d, i, on});
+            }
+        }
+        std::erase_if(found, [least](const Near& n) { return n.gap > least + k_footing; });
+        for (const Near& n : found) {
+            const u32 bond = static_cast<u32>(frame.bonds.size());
+            frame.bonds.push_back(Broken::bond_between(n.piece, n.on, b.pieces[n.piece], b.pieces[n.on], of.kit));
+            for (const auto& [x, y] : {std::pair(n.piece, n.on), std::pair(n.on, n.piece)}) {
+                auto& all = b.pieces[x].touching;
+                all.insert(std::upper_bound(all.begin(), all.end(), std::pair(y, bond)), {y, bond});
+            }
+        }
+        return !found.empty();
+    };
+    const auto held = [&](usize n) {
+        const Group g = std::move(loose[n]);
+        loose.erase(loose.begin() + static_cast<std::ptrdiff_t>(n));
+        for (const u32 i : g.pieces) reached[i] = 1;
+        for (Group& other : loose) other.look = other.look || gap(g.lo, g.hi, other.lo, other.hi) <= k_loose_fit;
+    };
+    while (!loose.empty()) {
+        usize n = 0;
+        while (n < loose.size()) {
+            if (loose[n].look && rest(loose[n])) {
+                held(n);
+                n = 0;
+            } else {
+                loose[n].look = false;
+                ++n;
+            }
+        }
+        if (loose.empty()) break;
+        for (const u32 i : loose.front().pieces) b.pieces[i].footing = b.pieces[i].lo.y <= loose.front().lo.y + k_footing;
+        held(0);
+    }
+}
+
+void ScenePhysics::leave(world::EntityId id, Tracked& t) {
+    const world::EntityId in = t.in;
+    Joined& j = m_joined.at(in);
+    const auto own = std::find_if(j.members.begin(), j.members.end(), [id](const Joined::Member& m) { return m.id == id && !m.away; });
+    Tracked& all = m_entities.at(in);
+    Broken& b = *all.broken;
+    const u32 from = own->from, to = from + own->count;
+    const auto its = [from, to](u32 piece) { return piece >= from && piece < to; };
+    // What of it is in the air comes down no more, but what it is still joined to does.
+    std::set<BodyId> bodies;
+    for (u32 i = from; i < to; ++i) {
+        if (b.pieces[i].body != k_no_body) bodies.insert(b.pieces[i].body);
+    }
+    const std::vector<BodyId> falling(bodies.begin(), bodies.end());
+    let_fall(falling, Falls::flying);
+    bool lay = false;
+    for (u32 i = from; i < to; ++i) {
+        Broken::Piece& p = b.pieces[i];
+        p.away = true;
+        if (!p.loose || p.split) continue;
+        lay = lay || p.lying();
+        if (p.kept) --m_kept;
+        else if (p.rubble) --m_rubble;
+        p.kept = p.rubble = p.rests = false;
+        p.split = true;
+    }
+    if (const auto flights = m_flights.find(in); flights != m_flights.end()) {
+        m_flying -= std::erase_if(flights->second, [&](const Flight& f) { return its(f.piece); });
+        if (flights->second.empty()) m_flights.erase(flights);
+    }
+    if (const auto perched = m_perched.find(in); perched != m_perched.end()) std::erase_if(perched->second, [&](const Perched& p) { return its(p.piece); });
+    if (const auto poses = m_piece_poses.find(in); poses != m_piece_poses.end()) std::erase_if(poses->second, [&](const PiecePose& p) { return its(p.piece); });
+    std::erase_if(all.wear, [&](const auto& w) { return its(w.first); });
+    if (lay && b.lies != k_no_body) lay_kept(in, all, j.kit, true);
+    own->away = true;
+    t.in = 0;
+    t.from = 0;
+    t.remake = true; // (it has no body of its own yet)
+    m_away[id] = in;
+    m_moved[id] = m_physics.stats().steps; // (moved again and again, as it is dragged: joined once it is let be)
+    m_piece_poses.erase(id);
+    m_redraw.push_back(id);
+    m_joined_changed.push_back(in);
+}
+
+bool ScenePhysics::come_back(const world::Entity& e) {
+    const auto away = m_away.find(e.id);
+    if (away == m_away.end()) return false;
+    const world::EntityId in = away->second;
+    Joined& j = m_joined.at(in);
+    const auto own = std::find_if(j.members.begin(), j.members.end(), [&e](const Joined::Member& m) { return m.id == e.id; });
+    Broken& b = *m_entities.at(in).broken;
+    if (e.shape != world::Shape::kit || e.kit != own->kit || e.body == world::BodyKind::none || !(e.transform.position == own->at.position) ||
+        !(e.transform.rotation == own->at.rotation) || !(e.transform.scale == own->at.scale)) {
+        return false; // (somewhere else: by itself)
+    }
+    const auto from = b.pieces.begin() + own->from, to = from + own->count;
+    if (std::any_of(from, to, [](const Broken::Piece& p) { return p.loose; })) return false;
+    const auto had = m_entities.find(e.id);
+    if (had != m_entities.end()) return false; // (by itself since; it is whole, and stands there)
+    Tracked& t = m_entities[e.id];
+    t.look = e;
+    t.in = in;
+    t.from = own->from;
+    t.cells = own->cells;
+    for (const world::CellCoord c : t.cells) m_near[c].push_back(e.id);
+    ++m_near_version;
+    m_moved.erase(e.id);
+    own->away = false;
+    for (auto p = from; p != to; ++p) p->away = false;
+    m_away.erase(away);
+    m_joined_changed.push_back(in);
+    m_redraw.push_back(e.id);
+    return true;
+}
+
+void ScenePhysics::remake_joined() {
+    if (m_joined_changed.empty()) return;
+    std::sort(m_joined_changed.begin(), m_joined_changed.end());
+    m_joined_changed.erase(std::unique(m_joined_changed.begin(), m_joined_changed.end()), m_joined_changed.end());
+    std::vector<BodyId> gone;
+    std::vector<std::pair<BodyId, std::vector<u32>>> stood;
+    for (const world::EntityId in : m_joined_changed) {
+        const auto j = m_joined.find(in);
+        if (j == m_joined.end()) continue;
+        if (std::all_of(j->second.members.begin(), j->second.members.end(), [](const Joined::Member& m) { return m.away; })) {
+            (void)part(in, gone);
+            continue;
+        }
+        Tracked& t = m_entities.at(in);
+        stood.clear();
+        if (t.body != k_no_body) {
+            if (m_physics.struck_by_strikers(t.body)) stood.push_back({t.body, t.broken->standing_parts});
+            gone.push_back(t.body);
+            m_by_body.erase(t.body);
+            t.body = k_no_body;
+        }
+        const BodyDesc standing = standing_body(in, t, j->second.kit);
+        if (standing.parts.empty()) continue;
+        t.body = m_physics.add(standing);
+        if (t.body != k_no_body) m_by_body[t.body] = in;
+        hand_over(stood, t);
+        mind_bends(in);
+    }
+    m_joined_changed.clear();
+    m_physics.remove_many(gone);
+}
+
+std::vector<world::EntityId> ScenePhysics::part(world::EntityId id, std::vector<BodyId>& gone) {
+    const auto found = m_joined.find(id);
+    if (found == m_joined.end()) return {};
+    mend(id, m_entities.at(id), gone);
+    std::vector<world::EntityId> out;
+    for (const Joined::Member& m : found->second.members) {
+        if (m.away) {
+            if (const auto away = m_away.find(m.id); away != m_away.end() && away->second == id) m_away.erase(away); // (else of another since)
+            continue;
+        }
+        Tracked& t = m_entities.at(m.id);
+        t.in = 0;
+        t.from = 0;
+        t.remake = true;
+        m_piece_poses.erase(m.id);
+        m_redraw.push_back(m.id);
+        out.push_back(m.id);
+    }
+    m_entities.erase(id);
+    m_blown_by.erase(id);
+    m_whole.erase(found->second.kit.name);
+    m_hulls.erase(found->second.kit.name);
+    m_joined_kits.erase(found->second.kit.name);
+    m_joined.erase(found);
+    return out;
+}
+
+void ScenePhysics::show() {
+    if (m_joined.empty() && std::none_of(m_redraw.begin(), m_redraw.end(), is_joined)) return;
+    std::vector<world::EntityId> buildings;
+    std::erase_if(m_redraw, [&](world::EntityId id) {
+        if (is_joined(id)) buildings.push_back(id);
+        return is_joined(id);
+    });
+    std::sort(buildings.begin(), buildings.end());
+    buildings.erase(std::unique(buildings.begin(), buildings.end()), buildings.end());
+    for (const world::EntityId id : buildings) {
+        const auto j = m_joined.find(id);
+        const auto all = m_piece_poses.find(id);
+        if (j == m_joined.end() || all == m_piece_poses.end()) continue;
+        const std::vector<PiecePose>& poses = all->second;
+        auto at = poses.begin();
+        for (const Joined::Member& m : j->second.members) {
+            const auto to = std::lower_bound(at, poses.end(), m.from + m.count, [](const PiecePose& p, u32 i) { return p.piece < i; });
+            if (at == to) {
+                if (!m.away && m_piece_poses.erase(m.id) != 0) m_redraw.push_back(m.id);
+                continue;
+            }
+            std::vector<PiecePose>& own = m_piece_poses[m.id];
+            bool changed = own.size() != static_cast<usize>(to - at);
+            own.resize(static_cast<usize>(to - at));
+            for (PiecePose& p : own) {
+                PiecePose now = *at++;
+                now.piece -= m.from;
+                changed = changed || now.piece != p.piece || now.split != p.split || now.moving() != p.moving() || !(now.at == p.at);
+                p = now;
+            }
+            if (changed) m_redraw.push_back(m.id); // (one house of a street, not all of it)
+        }
+    }
+}
+
 void ScenePhysics::tell_seam(BreakKind kind, world::EntityId id, const Broken& b, u32 bond, const world::Transform& at) {
     const StressBond& k = b.frame->bonds[bond];
     BreakEvent e;
     e.kind = kind;
     e.surface = k.surface;
-    e.entity = id;
+    e.entity = outside(id, k.a).first;
     const Vec3 middle = rotate(at.rotation, k.at);
     e.at = at.position + DVec3{middle.x, middle.y, middle.z};
     e.out = rotate(at.rotation, Vec3{k.axis == 0 ? 1.0f : 0.0f, k.axis == 1 ? 1.0f : 0.0f, k.axis == 2 ? 1.0f : 0.0f});
@@ -2630,11 +3810,11 @@ void ScenePhysics::tell_torn(world::EntityId id, const Broken& b, std::span<cons
     }
 }
 
-void ScenePhysics::tell_landed(world::EntityId id, const world::KitPiece& piece, const DVec3& at, const Vec3& out, float size, float impulse) {
+void ScenePhysics::tell_landed(world::EntityId id, u32 index, const world::KitPiece& piece, const DVec3& at, const Vec3& out, float size, float impulse) {
     BreakEvent e;
     e.kind = BreakKind::landed;
     e.surface = stuff_of(piece.material);
-    e.entity = id;
+    e.entity = outside(id, index).first;
     e.at = at;
     e.out = out;
     e.spread = 0.5f * size;
@@ -2725,7 +3905,7 @@ usize ScenePhysics::settle_strains() {
                 const bool upright = down.y < -9.8f;
                 if (!upright) {
                     const StressSolver::Result whole = solver.solve();
-                    if (whole.settled()) own = bond_capacity(frame->bonds, whole.bonds, hold);
+                    if (whole.settled()) own = frame->taking(whole.bonds, hold);
                 }
                 const std::vector<float>& takes = upright ? frame->capacity(hold) : own;
                 for (usize k = 0; k < pushes.size(); ++k) { // (two hands on one piece bear on it together)
@@ -2811,7 +3991,7 @@ std::shared_ptr<ScenePhysics::HullShapes> ScenePhysics::hull_shapes(const world:
         hulls->stands.resize(kit.pieces.size());
         hulls->loose.resize(kit.pieces.size());
         // (The pieces copied: the kit may change while it works; a change starts afresh.)
-        m_builder.submit(m_builds, [hulls, pieces = kit.pieces, scale, &physics = m_physics] {
+        m_builder.submit(m_hull_builds, [hulls, pieces = kit.pieces, scale, &physics = m_physics] {
             for (usize i = 0; i < pieces.size(); ++i) {
                 const world::KitPiece& p = pieces[i];
                 if (p.whole || p.shape != world::Shape::mesh) continue;
@@ -3052,7 +4232,7 @@ void ScenePhysics::drop_lying(world::EntityId id, Tracked& t, const world::Kit& 
     piece.kept = piece.rests = false;
     piece.rubble = true;
     const bool flies = m_flying < m_settings.max_flying;
-    Flight f = come_down(id, kit.pieces[pose.piece], pose.at, {}, pose.piece, t.look.transform.position.y + t.broken->lowest, flies);
+    Flight f = come_down(id, kit.pieces[pose.piece], pose.at, {}, pose.piece, t.look.transform.position.y + foot_of(id, t, pose.piece), flies);
     pose.creeping = 0;
     if (flies) {
         pose.still = 0;
@@ -3305,7 +4485,7 @@ BodyDesc ScenePhysics::standing_body(world::EntityId id, Tracked& t, const world
     const std::shared_ptr<HullShapes> hulls = hull_shapes(kit, ps);
     const bool ready = hulls != nullptr && hulls->done.load(std::memory_order_acquire);
     for (u32 i = 0; i < b.pieces.size(); ++i) {
-        if (!b.pieces[i].collides || b.pieces[i].loose) continue;
+        if (!b.pieces[i].collides || b.pieces[i].loose || b.pieces[i].away) continue;
         const world::KitPiece& p = kit.pieces[i];
         const Vec3 offset{static_cast<float>(p.transform.position.x) * ps.x,
                           static_cast<float>(p.transform.position.y) * ps.y,
@@ -3321,10 +4501,14 @@ std::vector<world::KeptKit> ScenePhysics::damage() const {
     std::vector<world::EntityId> ids(m_broken.begin(), m_broken.end());
     std::sort(ids.begin(), ids.end());
     std::vector<world::KeptKit> out;
-    for (const world::EntityId id : ids) {
+    // Placement `id`'s pieces, those of `all` from `from` on, `count` of them.
+    const auto keep = [&](world::EntityId id, world::EntityId all, u32 from, u32 count) {
         const auto it = m_entities.find(id);
-        const auto poses = m_piece_poses.find(id);
-        if (it == m_entities.end() || poses == m_piece_poses.end() || poses->second.empty()) continue;
+        const auto found = m_piece_poses.find(all);
+        if (it == m_entities.end() || found == m_piece_poses.end()) return;
+        const std::vector<PiecePose>& poses = found->second;
+        auto p = std::lower_bound(poses.begin(), poses.end(), from, [](const PiecePose& q, u32 i) { return q.piece < i; });
+        if (p == poses.end() || p->piece - from >= count) return;
         world::KeptKit& k = out.emplace_back();
         k.entity = id;
         k.kit = it->second.look.kit;
@@ -3333,17 +4517,28 @@ std::vector<world::KeptKit> ScenePhysics::damage() const {
         k.rotation = it->second.look.transform.rotation;
         k.scale = it->second.look.transform.scale;
         // (What is still in the air without a body: kept where it will lie.)
-        const auto flights = m_flights.find(id);
-        for (const PiecePose& p : poses->second) {
-            const world::Transform* at = &p.at;
+        const auto flights = m_flights.find(all);
+        for (; p != poses.end() && p->piece - from < count; ++p) {
+            const world::Transform* at = &p->at;
             if (flights != m_flights.end()) {
-                const auto f = std::lower_bound(flights->second.begin(), flights->second.end(), p.piece,
+                const auto f = std::lower_bound(flights->second.begin(), flights->second.end(), p->piece,
                                                 [](const Flight& x, u32 i) { return x.piece < i; });
-                if (f != flights->second.end() && f->piece == p.piece) at = &f->end;
+                if (f != flights->second.end() && f->piece == p->piece) at = &f->end;
             }
-            k.pieces.push_back({p.piece, at->position, at->rotation, at->scale});
+            k.pieces.push_back({p->piece - from, at->position, at->rotation, at->scale});
+        }
+    };
+    for (const world::EntityId id : ids) {
+        const auto joined = m_joined.find(id);
+        if (joined == m_joined.end()) {
+            keep(id, id, 0, std::numeric_limits<u32>::max());
+            continue;
+        }
+        for (const Joined::Member& m : joined->second.members) {
+            if (!m.away) keep(m.id, id, m.from, m.count);
         }
     }
+    std::sort(out.begin(), out.end(), [](const world::KeptKit& x, const world::KeptKit& y) { return x.entity < y.entity; });
     return out;
 }
 
@@ -3557,7 +4752,11 @@ void ScenePhysics::break_from_hits() {
         // Its own falling pieces bring down only what they held up (the
         // support graph's work), never shred the rest.
         if (const auto piece = m_piece_bodies.find(by); piece != m_piece_bodies.end() && piece->second.entity == on.id) {
-            return;
+            if (!is_joined(on.id) || outside(on.id, on.piece).first == outside(on.id, piece->second.piece).first) return;
+            // (A street of houses joined: one coming down on another does break it.)
+            const Broken::Piece &falling = on.t->broken->pieces[piece->second.piece], &under = on.t->broken->pieces[on.piece];
+            const Vec3 off = (falling.lo + falling.hi - under.lo - under.hi) * 0.5f;
+            if (off.x * off.x + off.z * off.z < k_own_fall * k_own_fall) return;
         }
         const u32 piece = on.piece;
         const float strength = world::piece_strength(*on.kit, piece);
@@ -3596,7 +4795,7 @@ void ScenePhysics::break_from_hits() {
         const auto it = m_entities.find(p.entity);
         const world::Kit* kit = it != m_entities.end() ? find_kit(it->second.look.kit) : nullptr;
         if (kit == nullptr || it->second.broken == nullptr || it->second.remake || piece >= it->second.broken->pieces.size()) return;
-        tell_landed(p.entity, kit->pieces[piece], at, away, std::cbrt(it->second.broken->pieces[piece].volume), impulse);
+        tell_landed(p.entity, piece, kit->pieces[piece], at, away, std::cbrt(it->second.broken->pieces[piece].volume), impulse);
         if (p.chunk == nullptr && it->second.broken->pieces[piece].children.empty()) return;
         const float strength = world::piece_strength(*kit, piece);
         if (impulse < strength) return;
@@ -3704,10 +4903,12 @@ void ScenePhysics::break_from_hits() {
         }
         if (taken > 0.0f) m_physics.set_velocity(by, ahead.velocity * (1.0f - taken / push), m_physics.state(by)->angular_velocity);
     }
+    join(blows);
     for (const auto& [id, list] : blows) {
         const auto it = m_entities.find(id);
         if (it != m_entities.end()) loosen(id, it->second, list);
     }
+    for (Meet& m : meets) std::tie(m.id, m.piece) = inside(m.id, m.piece);
     // One of each piece it met (a corner's lighter touch is not another), then the hardest first.
     std::stable_sort(meets.begin(), meets.end(), [](const Meet& x, const Meet& y) {
         return std::tie(x.by, x.id, x.piece, y.impulse) < std::tie(y.by, y.id, y.piece, x.impulse);
@@ -3794,6 +4995,12 @@ void ScenePhysics::break_from_hits() {
     }
     break_all(landings);
     crumble();
+    // What a giant leans on is one with what it touches from here on, so it is weighed as that. (After the
+    // step's hits are used: they name the bodies there were.)
+    for (const ContactHit& h : m_physics.hits()) {
+        if (!h.striker || !h.pressed) continue;
+        if (const auto on = m_by_body.find(h.b); on != m_by_body.end()) join(on->second);
+    }
 }
 
 void ScenePhysics::break_all(std::vector<Landing>& landings) {
@@ -3871,7 +5078,7 @@ void ScenePhysics::crumble() {
                 for (const u32 i : of->second.chunk->pieces) {
                     high = std::max(high, dot((b.pieces[i].lo + b.pieces[i].hi) * 0.5f, up));
                 }
-                const double foot = it->second.look.transform.position.y + static_cast<double>(b.lowest);
+                const double foot = it->second.look.transform.position.y + static_cast<double>(foot_of(it->first, it->second, of->second.chunk->pieces.front()));
                 if (at->position.y + static_cast<double>(high) - foot < of->second.chunk->tall) continue;
                 auto again = std::make_shared<Chunk>(*of->second.chunk);
                 again->pinned = at->position;
@@ -4065,6 +5272,8 @@ void ScenePhysics::bend(world::EntityId id, Tracked& t, const world::Kit& kit, s
         if (stands(made.hangs) || (!stands(made.holds) && weigh(body_of_piece(made.hangs), made.hangs).mass > weigh(body_of_piece(made.holds), made.holds).mass)) {
             std::swap(made.holds, made.hangs);
         }
+        const float bends = std::min(b.bend_of(kit, made.holds), b.bend_of(kit, made.hangs));
+        if (!(bends > 0.0f)) continue;
         const Weight w = weigh(body_of_piece(made.hangs), made.hangs);
         const Vec3 size = w.hi - w.lo;
         if (std::cbrt(size.x * size.y * size.z) < k_least) continue;
@@ -4074,9 +5283,9 @@ void ScenePhysics::bend(world::EntityId id, Tracked& t, const world::Kit& kit, s
         const float weight = w.mass * k_gravity;
         // (No two alike: each a little stiffer or slacker, by which seam it is.)
         const float own = static_cast<float>((made.bond * 2654435761u) >> 20) / 4096.0f; // 0 to 1
-        made.desc.stiff = std::min(how.stiff * kit.bend * (0.92f + 0.14f * own), std::max(0.98f, kit.bend)) * weight * reach;
+        made.desc.stiff = std::min(how.stiff * bends * (0.92f + 0.14f * own), std::max(0.98f, bends)) * weight * reach;
         if (fell) made.desc.stiff *= k_crumpled;
-        made.desc.holds = how.holds * kit.bend * area;
+        made.desc.holds = how.holds * bends * area;
         made.desc.most = how.most;
         made.desc.wears = how.wears;
         if (weight * k_spare > made.desc.holds || !(reach > 0.01f)) continue;
@@ -4465,7 +5674,7 @@ usize ScenePhysics::break_loose(std::span<const Landing> hits, bool crumbling) {
         const Vec3 size = b.pieces[was.piece].hi - b.pieces[was.piece].lo;
         BreakEvent e;
         e.surface = stuff_of(kit->pieces[was.piece].material);
-        e.entity = was.entity;
+        e.entity = outside(was.entity, was.piece).first;
         e.at = at.position + DVec3{off.x, off.y, off.z};
         e.spread = 0.5f * length(size);
         e.size = std::cbrt(b.pieces[was.piece].volume / static_cast<float>(groups.size()));
@@ -4488,7 +5697,7 @@ usize ScenePhysics::break_loose(std::span<const Landing> hits, bool crumbling) {
             if (flights == nullptr) flights = &m_flights[was.entity];
             flights->push_back(come_down(was.entity, kit->pieces[i], piece_place(at, kit->pieces[i].transform),
                                          groups[g].size() == 1 ? speeds[g] : now->linear_velocity, i,
-                                         t.look.transform.position.y + b.lowest, true));
+                                         t.look.transform.position.y + foot_of(was.entity, t, i), true));
             ++m_flying;
         }
     }
@@ -4533,7 +5742,7 @@ usize ScenePhysics::impact(const DVec3& point, float radius, float impulse) {
         const Vec3& sc = t.look.transform.scale;
         const float most = std::max({std::fabs(sc.x), std::fabs(sc.y), std::fabs(sc.z)});
         if (!std::isfinite(most)) continue;
-        const float bound = whole(*kit, {1.0f, 1.0f, 1.0f})->reach_bound * most + 1.0f;
+        const float bound = (is_joined(id) ? t.broken->reach_bound : whole(*kit, {1.0f, 1.0f, 1.0f})->reach_bound) * most + 1.0f;
         if (apart > static_cast<double>(radius) + bound) continue;
         const float reach = t.broken != nullptr ? t.broken->reach : whole(*kit, sc)->reach;
         if (apart > static_cast<double>(radius) + reach + 0.01) continue;
@@ -4549,7 +5758,8 @@ usize ScenePhysics::impact(const DVec3& point, float radius, float impulse) {
         }
     }
     loosen_firm(struck_held, true);
-    const Blow blow{point, radius, impulse};
+    if (m_blows.empty()) m_blown_by.clear(); // (none going on)
+    const Blow blow{point, radius, impulse, ++m_blow_serial};
     usize loosened = 0;
     for (const auto& [apart, id] : ids) {
         if (loosened >= m_settings.blow_pieces) {
@@ -4580,14 +5790,21 @@ usize ScenePhysics::impact(const DVec3& point, float radius, float impulse) {
         }
     }
     break_all(landings);
+    show();
     return loosened;
 }
 
 usize ScenePhysics::blow_on(world::EntityId id, const Blow& blow) {
-    const auto& [point, radius, impulse] = blow;
+    const auto& [point, radius, impulse, serial] = blow;
     const auto found = m_entities.find(id);
     if (found == m_entities.end()) return 0; // (gone since)
     Tracked& t = found->second;
+    if (t.in != 0) return blow_on(t.in, blow); // (joined since)
+    if (is_joined(id)) {
+        std::vector<u64>& had = m_blown_by[id]; // (more than one may be going on)
+        if (std::find(had.begin(), had.end(), serial) != had.end()) return 0;
+        had.push_back(serial);
+    }
     const world::Kit* kit = find_kit(t.look.kit);
     if (t.look.shape != world::Shape::kit || t.body == k_no_body || t.remake || kit == nullptr || !kit->breakable) return 0;
     // (Whole: the kit's shared pieces, looked at, not copied; loosen copies them if it breaks.)
@@ -4614,6 +5831,9 @@ usize ScenePhysics::blow_on(world::EntityId id, const Blow& blow) {
         const float length = std::sqrt(away.x * away.x + away.y * away.y + away.z * away.z);
         away = length > 1e-4f ? away * (1.0f / length) : Vec3{0.0f, 1.0f, 0.0f};
         pushes.push_back({i, rotate(t.look.transform.rotation, away) * std::min(k_max_push, 2.0f * taken / strength)});
+    }
+    if (!pushes.empty() && !is_joined(id)) {
+        if (const world::EntityId in = join(id); in != id) return blow_on(in, blow);
     }
     return loosen(id, t, pushes);
 }

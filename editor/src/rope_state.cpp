@@ -376,6 +376,7 @@ void rope_solids(const world::Scene& scene, const world::Entity& e, const std::v
     usize next_loose = 0;
     for (u32 i = 0; i < static_cast<u32>(kit->pieces.size()); ++i) {
         const world::KitPiece& p = kit->pieces[i];
+        if (p.whole || p.parent != world::k_no_parent) continue; // (the uncut look; what a piece is cut into)
         bool down = false;
         if (rising) {
             while (next_loose < loose->size() && (*loose)[next_loose].piece < i) ++next_loose;

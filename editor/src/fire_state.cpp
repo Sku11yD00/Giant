@@ -450,12 +450,21 @@ void FireState::burn(EditorState& state, usize index, float seconds, const Vec3&
         const Vec3 q{2.0f * unit(mix(seed + 2u)) - 1.0f, 2.0f * unit(mix(seed + 3u)) - 1.0f, 2.0f * unit(mix(seed + 4u)) - 1.0f};
         const DVec3 from = s.at + wide(rotate(s.turn, {q.x * s.half.x, q.y * s.half.y, q.z * s.half.z}));
         const sim::ScenePhysics& bodies = state.physics->bodies();
-        sim::PhysicsWorld::RayFilter others;
-        others.accept = [&](sim::BodyId body, u64) { return bodies.owner_of(body, 0).entity != s.entity; };
-        const float far_most = length(s.half) + k_across;
-        if (const auto hit = world.raycast(from, way, static_cast<double>(far_most), others)) {
+        // (By the piece met, not the body: a house of many placements is one. Through its own pieces.)
+        sim::PhysicsWorld::RayFilter surfaces;
+        surfaces.surfaces_only = true;
+        double gone = 0.0;
+        const double far_most = static_cast<double>(length(s.half) + k_across);
+        for (u32 tries = 0; tries < 4 && gone < far_most; ++tries) {
+            const auto hit = world.raycast(from + wide(way) * gone, way, far_most - gone, surfaces);
+            if (!hit) break;
             const sim::ScenePhysics::Owner on = bodies.owner_of(hit->body, hit->part);
+            if (on.entity == s.entity) {
+                gone += static_cast<double>(hit->distance) + 0.01;
+                continue;
+            }
             if (on.entity != 0) (void)warm(state, on.entity, on.piece.value_or(k_no_piece), k_warms_near * gives * by_way(way));
+            break;
         }
     }
 }

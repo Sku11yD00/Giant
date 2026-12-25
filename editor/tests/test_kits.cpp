@@ -410,6 +410,102 @@ GIANT_TEST("kits: a pre-cut breakable file makes a breakable kit of its levels, 
     fs::remove_all(dir, ignored);
 }
 
+GIANT_TEST("kits: placed walls and cubes are made breakable where they stand, things alike sharing a kit") {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("giant_make_breakable_" + std::to_string(std::random_device{}()));
+    fs::create_directories(dir);
+    std::string wall(geometry::testing::k_breakable_house);
+    wall = wall.substr(0, wall.find("\"nodes\":[{")) +
+           R"("nodes":[{"name":"Wall","mesh":0,"translation":[0,1.5,0],"scale":[4,3,0.3]}],"scenes":[{"nodes":[0]}],"scene":0})";
+    const usize materials = wall.find("\"materials\":["), materials_end = wall.find(']', materials);
+    wall = wall.substr(0, materials) + R"("materials":[{"name":"M_RedBrick_01"},{"name":"Unused"}])" + wall.substr(materials_end + 1);
+    std::ofstream(dir / "SM_Wall.gltf") << wall;
+    const std::string file = MeshLibrary::normalize((dir / "SM_Wall.gltf").string());
+    Fixture f;
+    const auto placed = f.run("create_entities", {{"entities", {{{"name", "north"}, {"mesh", file}},
+                                                                {{"mesh", file}, {"position", {4, 0, 0}}, {"rotation", {{"yaw", 90}}}},
+                                                                {{"mesh", file}, {"position", {8, 0, 0}}, {"base_color", {0.1, 0.2, 0.9}}, {"scale", {1, 2, 1}}},
+                                                                {{"mesh", file}, {"position", {12, 0, 0}}, {"body", "dynamic"}},
+                                                                {{"shape", "cube"}, {"position", {0, 3.1, 0}}, {"scale", {4, 0.2, 4}}, {"surface", "concrete"}},
+                                                                {{"shape", "cube"}, {"position", {4, 3.1, 0}}, {"scale", {4, 0.2, 4}}, {"surface", "concrete"}},
+                                                                {{"shape", "cube"}, {"position", {0, -1, 0}}, {"scale", {500, 1, 500}}},
+                                                                {{"mesh", (dir / "none.gltf").string()}},
+                                                                {{"shape", "sphere"}}}}});
+    GIANT_CHECK(!placed.ok); // (a file that is not there is refused as it is placed)
+    const auto ids = f.run("create_entities", {{"entities", {{{"name", "north"}, {"mesh", file}},
+                                                             {{"mesh", file}, {"position", {4, 0, 0}}, {"rotation", {{"yaw", 90}}}},
+                                                             {{"mesh", file}, {"position", {8, 0, 0}}, {"base_color", {0.1, 0.2, 0.9}}, {"scale", {1, 2, 1}}},
+                                                             {{"mesh", file}, {"position", {12, 0, 0}}, {"body", "dynamic"}},
+                                                             {{"shape", "cube"}, {"position", {0, 3.1, 0}}, {"scale", {4, 0.2, 4}}, {"surface", "concrete"}},
+                                                             {{"shape", "cube"}, {"position", {4, 3.1, 0}}, {"scale", {4, 0.2, 4}}, {"surface", "concrete"}},
+                                                             {{"shape", "cube"}, {"position", {0, -1, 0}}, {"scale", {500, 1, 500}}},
+                                                             {{"shape", "sphere"}}}}});
+    GIANT_CHECK(ids.ok);
+    if (!ids.ok) return;
+    const auto id = [&](usize i) { return ids.value["ids"][i].get<world::EntityId>(); };
+    const std::vector<world::Entity> before = f.state.scene.entities();
+    GIANT_CHECK(!f.run("make_breakable").ok && !f.run("make_breakable", {{"ids", {id(0)}}, {"all", true}}).ok && !f.run("make_breakable", {{"ids", {99999}}}).ok);
+    const auto made = f.run("make_breakable", {{"all", true}});
+    GIANT_CHECK(made.ok);
+    GIANT_CHECK(made.value["made"] == 5 && made.value["kits"].size() == 3 && made.value["left"] == 0 && made.value["problems"].empty());
+    GIANT_CHECK(made.value["skipped"]["moves"] == 1 && made.value["skipped"]["over 60 m"] == 1 && made.value["skipped"]["not a mesh or a cube"] == 1);
+    const world::Entity &north = *f.state.scene.find(id(0)), &blue = *f.state.scene.find(id(2)), &slab = *f.state.scene.find(id(4));
+    GIANT_CHECK(north.shape == world::Shape::kit && north.kit == "SM_Wall" && north.name == "north" && north.transform == before[0].transform);
+    GIANT_CHECK(f.state.scene.find(id(1))->kit == "SM_Wall" && blue.kit == "SM_Wall 2" && blue.transform == before[2].transform);
+    GIANT_CHECK(slab.kit == "Blocks" && f.state.scene.find(id(5))->kit == "Blocks" && f.state.scene.find(id(3))->shape == world::Shape::mesh);
+    const world::Kit &brick = *f.state.scene.find_kit("SM_Wall"), &tinted = *f.state.scene.find_kit("SM_Wall 2"), &blocks = *f.state.scene.find_kit("Blocks");
+    GIANT_CHECK(brick.breakable && world::has_whole(brick) && brick.pieces.size() > 40 && brick.pieces[1].material.surface == world::Surface::brick);
+    GIANT_CHECK(tinted.pieces.size() == brick.pieces.size() && tinted.pieces[0].material.base_color.z == 0.9f && tinted.pieces[1].material.surface == world::Surface::brick);
+    GIANT_CHECK(blocks.pieces.size() == 17 && blocks.pieces[0].whole && blocks.pieces[1].material.surface == world::Surface::concrete && blocks.pieces[1].transform.scale.y == 1.0f && tinted.own_look && !brick.own_look);
+    // Again: nothing left to do. Undone: as they were.
+    const auto again = f.run("make_breakable", {{"all", true}});
+    GIANT_CHECK(again.ok && again.value["made"] == 0 && again.value["skipped"]["breaks already"] == 5);
+    GIANT_CHECK(f.commands.undo() && f.state.scene.kits.empty() && f.state.scene.entities() == before);
+    GIANT_CHECK(f.commands.redo() && f.state.scene.find(id(1))->kit == "SM_Wall");
+    GIANT_CHECK(f.commands.undo());
+    // One new kit a call; said to be wood.
+    const auto one = f.run("make_breakable", {{"ids", {id(0), id(1), id(4)}}, {"most_kits", 1}, {"surface", "wood"}});
+    GIANT_CHECK(one.ok && one.value["made"] == 2 && one.value["left"] == 1 && f.state.scene.find_kit("SM_Wall")->pieces[2].material.surface == world::Surface::wood);
+    // A window in its wall stays glass, whatever the entity says it is of itself; a tint is the wall's.
+    // Exported anew, the tint stays. A mirror and a door a cutscene opens are left alone.
+    std::string window(geometry::testing::k_breakable_house);
+    window = window.substr(0, window.find("\"nodes\":[{")) +
+             R"("nodes":[{"name":"Wall","mesh":0,"translation":[0,1.5,0],"scale":[4,3,0.3]},{"name":"Pane","mesh":1,"translation":[3,1.5,0],"scale":[2,3,0.02]}],"scenes":[{"nodes":[0,1]}],"scene":0})";
+    const usize looks = window.find("\"materials\":["), looks_end = window.find(']', looks);
+    const std::string geometry_part = window.substr(0, looks), nodes_part = window.substr(looks_end + 1);
+    window = geometry_part + R"("materials":[{"name":"M_RedBrick_01"},{"name":"M_Glass","pbrMetallicRoughness":{"baseColorFactor":[0.5,0.6,0.7,1]}}])" + nodes_part;
+    std::ofstream(dir / "SM_Window.gltf") << window;
+    const std::string pane = MeshLibrary::normalize((dir / "SM_Window.gltf").string());
+    Fixture g;
+    const auto two = g.run("create_entities", {{"entities", {{{"mesh", pane}}, {{"mesh", pane}, {"position", {9, 0, 0}}, {"base_color", {0.1, 0.2, 0.9}}},
+                                                             {{"mesh", pane}, {"position", {18, 0, 0}}, {"mirror", {{"on", true}}}}, {{"mesh", pane}, {"position", {27, 0, 0}}}}}});
+    GIANT_CHECK(two.ok);
+    if (two.ok) {
+        world::Cutscene opens;
+        opens.name = "opens";
+        opens.tracks.push_back({two.value["ids"][3].get<u64>(), false, false, {}});
+        g.state.scene.cutscenes.push_back(opens);
+        const auto cut = g.run("make_breakable", {{"all", true}});
+        GIANT_CHECK(cut.ok && cut.value["made"] == 2 && cut.value["skipped"]["a mirror"] == 1 && cut.value["skipped"]["moves"] == 1);
+        for (const char* name : {"SM_Window", "SM_Window 2"}) {
+            const world::Kit* kit = g.state.scene.find_kit(name);
+            GIANT_CHECK(kit != nullptr);
+            if (kit == nullptr) continue;
+            usize glass = 0, brick_ = 0, blue_ = 0;
+            for (const world::KitPiece& p : kit->pieces) {
+                if (p.whole) continue;
+                glass += p.material.surface == world::Surface::glass ? 1u : 0u;
+                brick_ += p.material.surface == world::Surface::brick ? 1u : 0u;
+                blue_ += p.material.base_color.z == 0.9f ? 1u : 0u;
+                GIANT_CHECK(!(p.material.surface == world::Surface::glass && p.material.base_color.z == 0.9f));
+            }
+            GIANT_CHECK(glass > 0 && brick_ > 0 && kit->joins && kit->own_look == (kit->name == "SM_Window 2") && blue_ == (kit->own_look ? brick_ : 0));
+        }
+    }
+    std::error_code ignored;
+    fs::remove_all(dir, ignored);
+}
+
 GIANT_TEST("kits: an ordinary mesh file made breakable is cut by what it is made of, unless told otherwise") {
     namespace fs = std::filesystem;
     const fs::path dir = fs::temp_directory_path() / ("giant_autocut_" + std::to_string(std::random_device{}()));

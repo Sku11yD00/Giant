@@ -599,6 +599,11 @@ public:
     // `before`: the body this one takes the place of (a limb made again at another size): what that
     // one was pushing on, this one pushes on.
     void set_striker(BodyId body, float mass, BodyId before = k_no_body);
+    // Whether a striker touched the fixed body `body` in the last step; and what touched `was` touches
+    // `now`, made in its place, by which of its parts each part of `was` is (~0u: none): it pushes on,
+    // and does not strike afresh.
+    bool struck_by_strikers(BodyId body) const;
+    void retouch(BodyId was, BodyId now, std::span<const u32> parts);
     // A body that is a part of what carries `user` (a giant's limb; `user` its entity): a character
     // made with that CharacterDesc::user walks as if it were not there, every other one is met by
     // it as ever. 0: nobody's. Forgotten with the body.

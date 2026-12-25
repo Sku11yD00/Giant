@@ -189,6 +189,26 @@ GIANT_TEST("fire: only what burns takes light; a kit's burns and set_fire's spre
     GIANT_CHECK(!f.run("extinguish", {{"radius", 2}}).ok && !f.run("set_fire", {{"spread", -1}}).ok);
 }
 
+GIANT_TEST("fire: it crosses to the house next to it, also once the two are one broken building") {
+    for (const bool joined : {false, true}) {
+        Fixture f;
+        const world::EntityId a = f.house(world::Surface::wood), b = f.house(world::Surface::wood, 2, {6.25, 0.0, 0.0});
+        (void)f.ok("simulate", {{"on", true}});
+        f.frames(2);
+        (void)f.ok("set_fire", {{"spread", 4}});
+        if (joined) (void)f.ok("impact", {{"point", {-3.05, 4.5, 2.25}}, {"radius", 0.5}, {"impulse", 4000}});
+        f.frames(2);
+        GIANT_CHECK((f.ok("get_physics")["joined"].get<int>() == 2) == joined);
+        (void)f.ok("ignite", {{"entity", a}, {"piece", 8}}); // (a panel of the wall by the other)
+        const auto caught = [&](world::EntityId id) {
+            return std::any_of(f.fire.spots().begin(), f.fire.spots().end(), [id](const auto& s) { return s.entity == id && s.lit; });
+        };
+        GIANT_CHECK(caught(a) && !caught(b));
+        for (int s = 0; s < 60 && !caught(b); ++s) f.frames(60);
+        GIANT_CHECK(caught(b));
+    }
+}
+
 GIANT_TEST("fire: a hard rain puts out what the sky is over, not what is under a roof; it goes down the wind; a blast sets it") {
     Fixture f;
     const auto plank = [&f](const DVec3& at) {
