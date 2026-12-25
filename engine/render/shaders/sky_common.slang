@@ -2408,9 +2408,13 @@ void falling_kind(Sky s, inout Falling f, float3 behind, float3 dir, float dista
                 const float flatten = lerp(0.6, 1.0, frac(u_look * 7.31));
                 // (In the sheared cells the path is straight down: a gale's streak is stretched along y.)
                 const float stretch = min(1.0 + 3.0 * gale, 0.45 * cell_v / drawn);
-                // (A gale's streak eased in over its flattened tumbling shape.)
-                const float2 q = lerp(float2(d.x, d.y / flatten), float2(d0.x, d0.y / stretch), gale);
-                const float x2 = dot(q, q);
+                // (A gale's streak eased in over its flattened tumbling shape: the two shapes' squared
+                // distances blended, never their coordinates. Those point opposite ways for a flake turned
+                // half round and cancel out: in a middling wind such flakes were slabs seven times their
+                // size, cut off square at their cells' edges.)
+                const float2 tumbling = float2(d.x, d.y / flatten);
+                const float2 smeared = float2(d0.x, d0.y / stretch);
+                const float x2 = lerp(dot(tumbling, tumbling), dot(smeared, smeared), gale);
                 const float body = saturate(1.0 - x2 / (drawn * drawn));
                 const float a = (0.9 - 0.3 * gale) * faint * body * body;
                 if (a > alpha) {

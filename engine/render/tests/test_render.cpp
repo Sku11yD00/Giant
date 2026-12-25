@@ -4611,6 +4611,94 @@ GIANT_TEST("render: d3d12 snow in a gale looking straight up or down is not in r
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 snowflakes keep their size in a middling wind: no slabs between a calm fall and a gale's streaks") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 128, k_h = 128;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // Night, a lamp at the eye: what falls shines against the dark.
+    std::vector<LocalLight> lights(1);
+    lights[0].position = {0.0, 2.0, 0.0};
+    lights[0].range = 20.0f;
+    lights[0].intensity = 40.0f;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    frame.settings.physical_sky = false;
+    frame.settings.air_light = false;
+    frame.settings.air_dust = 0.0f;
+    frame.view.position = {0.0, 2.0, 0.0};
+    frame.view.vertical_fov_degrees = 40.0f;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, -0.8f, 0.2f});
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sky_light = {0.004f, 0.005f, 0.008f};
+    frame.lighting.ground_light = {0.002f, 0.002f, 0.002f};
+    frame.lighting.exposure = 4.0f;
+    frame.lights = lights;
+    frame.sky.on = true;
+    const auto draw = [&] {
+        for (int i = 0; i < 6; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    // The share of a level view that falling snow lights, over several moments.
+    const auto lit = [&](float wind) {
+        frame.sky.wind = {wind, 0.0f, 0.0f};
+        frame.sky.snow = 0.0f;
+        const std::vector<u8> bare = draw();
+        if (bare.size() != usize{k_w} * k_h * 4) return -1.0;
+        usize count = 0;
+        constexpr int k_moments = 4;
+        for (int moment = 0; moment < k_moments; ++moment) {
+            frame.sky.time = 10.0 + 1.37 * moment;
+            frame.sky.snow = 1.0f;
+            const std::vector<u8> with = draw();
+            GIANT_CHECK(renderer->last_stats().falling);
+            GIANT_CHECK(with.size() == bare.size());
+            if (with.size() != bare.size()) return -1.0;
+            for (usize i = 0; i < with.size(); i += 4) {
+                const int more = with[i] + with[i + 1] + with[i + 2] - bare[i] - bare[i + 1] - bare[i + 2];
+                if (more > 9) ++count;
+            }
+        }
+        return static_cast<double>(count) / (static_cast<double>(k_w) * k_h * k_moments);
+    };
+    const double calm = lit(0.0f), breeze = lit(12.0f), strong = lit(15.0f), gale = lit(22.0f);
+    std::printf("  snow lights %.3f of the view calm, %.3f at 12 m/s, %.3f at 15, %.3f in a gale\n", calm, breeze, strong, gale);
+    GIANT_CHECK(calm > 0.01);
+    GIANT_CHECK(gale > calm); // (streaks four times a flake's length)
+    // A flake on its way to being a streak covers no more than the streak does (blended by their
+    // coordinates, the two shapes cancelled out: slabs seven times a flake's size at 12 m/s).
+    GIANT_CHECK(breeze <= gale * 1.1);
+    GIANT_CHECK(strong <= gale * 1.1);
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 rain and snow by day can be told from the sky behind them looking up") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
