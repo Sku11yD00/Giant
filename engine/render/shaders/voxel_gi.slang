@@ -453,20 +453,23 @@ float3 gather_cones(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 ori
 
 // --- Shading's lookup -----------------------------------------------------
 
-// Whether the voxel at `v` (from the level's window's corner, `n_axis` bricks an axis) is filled. Not
-// one outside the window or not built yet.
-bool voxel_filled(Level l, uint level, int n_axis, ByteAddressBuffer pool, ByteAddressBuffer table, int3 v) {
+// The voxel at `v`'s packed normal (from the level's window's corner, `n_axis` bricks an axis); 0: nothing
+// there, or outside the window or not built yet.
+uint voxel_faces(Level l, uint level, int n_axis, ByteAddressBuffer pool, ByteAddressBuffer table, int3 v) {
     if (any(v < int3(0, 0, 0)) || any(v >= int3(1, 1, 1) * (n_axis * 8))) {
-        return false;
+        return 0u;
     }
     const uint slots = uint(n_axis * n_axis * n_axis);
     const uint index = table.Load((level * slots + slot_of(l.brick + (v >> 3), n_axis)) * 4);
     if (index >= k_unbuilt) {
-        return false;
+        return 0u;
     }
     const int3 local = v & 7;
     const uint at = uint(local.x + 8 * (local.y + 8 * local.z));
-    return ((pool.Load(index * k_brick_bytes + (at >> 5) * 4) >> (at & 31u)) & 1u) != 0u;
+    if (((pool.Load(index * k_brick_bytes + (at >> 5) * 4) >> (at & 31u)) & 1u) == 0u) {
+        return 0u;
+    }
+    return pool.Load(index * k_brick_bytes + 64 + at * 4);
 }
 
 // The light around a surface point (camera-relative, normal `n`) on one
@@ -527,7 +530,7 @@ float4 bounce_on_level(VoxelWorld w, RWByteAddressBuffer light, ByteAddressBuffe
         // one before it, the way the surface faces, does not count. One at a crate's edge, open before
         // it, does.)
         float turned = saturate(facing * 1.25 - 0.25);
-        if (beside && turned > 0.0 && facing < 0.8 && voxel_filled(l, level, n_axis, pool, table, v + int3(round(n)))) {
+        if (beside && turned > 0.0 && facing < 0.8 && voxel_faces(l, level, n_axis, pool, table, v + int3(round(n))) != 0u) {
             turned = 0.0;
         }
         const float wt = near * turned;
@@ -541,8 +544,8 @@ float4 bounce_on_level(VoxelWorld w, RWByteAddressBuffer light, ByteAddressBuffe
 
 // The light of the same surface a little farther off (up to two voxels, a tent), for a point whose
 // nearest voxels face other ways: a wall just under the ceiling, where the voxels hold both. Only voxels
-// facing as the point does and within a voxel of its plane count, and none with something standing
-// between (the street past a room's wall is as flat as its floor). As bounce_on_level: rgb the weighted
+// facing as the point does and within a voxel of its plane count, and none with a face between that the way
+// there goes into (the street past a room's wall is as flat as its floor; away from the wall is not). As bounce_on_level: rgb the weighted
 // sum, a the weights'. Looked up on a blend's first level before the coarser ones, whose voxels at a
 // room's edge hold the outside too.
 float4 bounce_along(VoxelWorld w, RWByteAddressBuffer light, ByteAddressBuffer levels, ByteAddressBuffer pool,
@@ -554,13 +557,24 @@ float4 bounce_along(VoxelWorld w, RWByteAddressBuffer light, ByteAddressBuffer l
     const float3 g = (p - l.origin) / size - 0.5;
     const int3 base = int3(floor(g));
     const int edge = n_axis * 8;
+    // What stands on the surface is looked for a voxel out from it (`out_of`; in the voxel's own row where
+    // the surface runs along the voxels, `across` 0 there: one on a boundary may be in either). From a
+    // little towards the eye (at the origin): a point where two faces meet may lie a hair inside the other,
+    // on a boundary in the wrong voxel, and drew a dashed line along a room's edges (the owner's machine,
+    // 2026-12-25).
+    const int3 out_of = int3(round(n));
+    const int3 across = int3(abs(n) <= 0.9);
+    const float3 eye = n * dot(p, n) - p;
+    const float eye_far = max(max(abs(eye.x), abs(eye.y)), abs(eye.z));
+    const float3 start = g + eye * (0.12 / max(eye_far, 0.12 * size));
     float4 sum = float4(0.0, 0.0, 0.0, 0.0);
     for (uint c = 0; c < 64; ++c) {
         const int3 v = base + int3(int(c & 3u), int((c >> 2) & 3u), int(c >> 4)) - 1;
         const float3 off = g - float3(v); // voxels, from its centre to the point
         const float3 tent = max(2.0 - abs(off), 0.0);
-        // (An eighth: about 2 in all over a flat surface; and fading out half a voxel to a voxel off its plane.)
-        const float near = tent.x * tent.y * tent.z * 0.125 * saturate(2.0 - 2.0 * abs(dot(off, n)));
+        // (A half: trusted whole where one or two voxels at a room's corner are left; and fading out half a
+        // voxel to a voxel off its plane.)
+        const float near = tent.x * tent.y * tent.z * 0.5 * saturate(2.0 - 2.0 * abs(dot(off, n)));
         if (near <= 0.0 || any(v < int3(0, 0, 0)) || any(v >= int3(edge, edge, edge))) {
             continue;
         }
@@ -579,10 +593,21 @@ float4 bounce_along(VoxelWorld w, RWByteAddressBuffer light, ByteAddressBuffer l
         if (same <= 0.0) {
             continue;
         }
-        // Halfway to it, where that is a voxel between the two: one out from the surface.
-        const int3 half_way = int3(floor((g + float3(v)) * 0.5 + 0.5));
-        if (any(half_way != v) && any(half_way != int3(floor(g + 0.5))) &&
-            voxel_filled(l, level, n_axis, pool, table, half_way + int3(round(n)))) {
+        const float3 go = n * dot(off, n) - off; // along the surface, to it
+        bool stopped = false;
+        for (uint h = 0u; h < 2u && !stopped; ++h) { // where the point stands, and halfway
+            const float3 stand = h == 0u ? start : (start + float3(v)) * 0.5;
+            const int3 before = int3(floor(stand + 0.5)) * across + v * (1 - across) + out_of;
+            const uint faces = voxel_faces(l, level, n_axis, pool, table, before);
+            if (faces == 0u) {
+                continue;
+            }
+            const float3 there = float3(before) - start;
+            const float3 beside_it = abs(there - n * dot(there, n));
+            const bool own = max(max(beside_it.x, beside_it.y), beside_it.z) <= 0.5;
+            stopped = dot(go, face_normal(faces, own ? eye : -there)) < -0.1;
+        }
+        if (stopped) {
             continue;
         }
         const uint lw = light.Load(face_slot(index, at, packed, toward) * 4);
