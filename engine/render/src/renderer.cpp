@@ -1432,6 +1432,7 @@ MeshId Renderer::add_mesh(std::shared_ptr<PreparedMesh> prepared) {
         m_voxels->id_reused(id); // (one replace_mesh removed, its copies not yet seen with the other)
         m_meshes[id] = std::move(mesh);
     }
+    free_later(std::move(prepared)); // (its tables, megabytes of a big mesh's)
     ++m_meshes_version;
     return id;
 }
@@ -7497,7 +7498,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         }
     }
     extras.reflect_on = (voxel_reflections ? 1u : 0u) | (screen_reflections ? 2u : 0u) | (glossy_reflections ? 4u : 0u) |
-                        (settings.smooth_reflections ? 8u : 0u);
+                        (settings.smooth_reflections ? 8u : 0u) | (settings.planar_water_cone ? 16u : 0u); // (16: water.slang's alone)
     extras.sky_params = sky ? sky_params.descriptor : data.frame.descriptor;
     extras.sky_params_offset = sky ? sky_params.offset : 0u;
     extras.sky_on = sky ? 1u : 0u;
@@ -8225,15 +8226,28 @@ void Renderer::water_foam_pattern(const FrameInput& frame, gpu::WaterChop& out) 
             rhi::TextureDesc desc;
             desc.width = k_water_chop_size;
             desc.height = k_water_chop_size;
-            desc.format = rhi::Format::rgba32_float;
+            desc.format = rhi::Format::rgba8_unorm; // (0 to 1, and read several times a pixel of foam: the cheapest to filter)
             desc.usage = rhi::TextureUsage::sampled;
             desc.mips = rhi::full_mip_count(k_water_chop_size, k_water_chop_size);
             desc.name = "water: foam pattern";
             m_foam_pattern = m_device.create_texture(desc);
         }
         if (!m_foam_pattern.valid()) return;
-        const std::vector<float>& pattern = foam_pattern_made().get(); // (long since made: begun with the renderer)
-        if (!write_chop_levels(m_foam_pattern, pattern)) return; // (asked again next frame)
+        std::vector<float> level = foam_pattern_made().get(); // (long since made: begun with the renderer)
+        std::vector<u8> bytes(level.size());
+        for (u32 side = k_water_chop_size, mip = 0; side > 0; side /= 2, ++mip) {
+            const usize count = static_cast<usize>(side) * side * 4;
+            for (usize i = 0; i < count; ++i) bytes[i] = static_cast<u8>(std::clamp(level[i], 0.0f, 1.0f) * 255.0f + 0.5f);
+            if (!m_device.write_texture(m_foam_pattern, mip, 0, std::span<const u8>(bytes.data(), count))) return; // (asked again next frame)
+            // (The next level's in place: each of its samples is written after the four it is the mean of are read.)
+            for (u32 j = 0; j < side / 2; ++j) {
+                for (u32 i = 0; i < side / 2; ++i) {
+                    const usize a = (static_cast<usize>(2 * j) * side + 2 * i) * 4, b = a + static_cast<usize>(side) * 4;
+                    const usize o = (static_cast<usize>(j) * (side / 2) + i) * 4;
+                    for (usize k = 0; k < 4; ++k) level[o + k] = 0.25f * (level[a + k] + level[a + k + 4] + level[b + k] + level[b + k + 4]);
+                }
+            }
+        }
         m_foam_pattern_in = true;
     }
     out.foam = m_device.read_descriptor(m_foam_pattern);

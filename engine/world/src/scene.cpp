@@ -5256,7 +5256,7 @@ void read_scatter_graph(const Json& json, const std::string& path, ScatterGraph&
             if (const Json* v = nr.get("sides", false); v != nullptr && nr.ok()) {
                 const auto parsed = v->is_string() ? scatter_sides_from_string(v->get<std::string>()) : std::nullopt;
                 if (!parsed) {
-                    nr.fail("sides", "must be both, left, right or middle");
+                    nr.fail("sides", "must be both, left, right, middle or steps");
                 } else {
                     n.sides = *parsed;
                 }

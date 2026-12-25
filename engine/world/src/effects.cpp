@@ -181,7 +181,7 @@ std::vector<ParticleLook> make_looks() {
         l.size_end = 1.4f;
         l.color_start = {0.97f, 0.98f, 1.0f};
         l.color_end = {0.93f, 0.96f, 1.0f};
-        l.opacity_start = 0.55f;
+        l.opacity_start = 0.8f; // (torn to threads, it covers little)
         l.opacity_end = 0.0f;
         l.gravity = 0.55f;
         l.drag = 2.2f;

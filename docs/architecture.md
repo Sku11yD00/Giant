@@ -1509,10 +1509,16 @@ triangles but draws ~245,000; a conifer ~500,000.
   8 GB, the longest unread going first. Change what `build_clusters`
   gives for the same triangles and that version moves on. A part's
   far form (`simplify_part`, through `assembly_far_mesh`'s `simplify`)
-  is kept the same way. A choppable tree's two cut trunks are prepared
-  on threads of their own (`ClusterCache::prepare`) while the whole
-  trunk is on the main one, so a first import takes about one trunk's
-  time, not three; a slow import's log line says its seconds step by
+  is kept the same way. An import has two halves: `prepare` reads and makes
+  everything on any thread and changes nothing, `upload_next` and
+  `commit` hand it to the renderer and the library on the main one. A
+  choppable tree's cut meshes (two whole trees and some hundreds of small
+  pieces) are prepared on four threads beside the tree itself, so a first
+  import takes about one trunk's time, not three. `load_later` does the
+  first half in the background, one file at a time on threads below the
+  frame's; `poll` uploads up to 40 meshes or 2 ms a frame, never in play,
+  then puts all of them into the library in one frame (the scene is made
+  anew once); a slow import's log line says its seconds step by
   step (file, cut, far mesh, clusters, assembly parts, upload).
 - **Files' parts** must sit beside the `.assembly` file or in a folder
   under it (no absolute paths, nothing up out of it).
@@ -2289,7 +2295,11 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   slope, noise thinning, distance to water), added when missing so a user
   edits the rule once. Its `area` and `outline` go in as nodes after each
   graph's first points (`points`); dense layers take them as their own
-  `area` and `outline` and keep out of water (grass masks, below). Reeds and shore stones are made `along` the
+  `area` and `outline` and keep out of water (grass masks, below). Its
+  rocks lie along the banks and, large, in a row across a river at each of
+  its steps (`along`'s `sides` steps, `ScatterLine::steps`: from the river's
+  own levels, so they are placed again when a step comes or goes, not when the water only
+  rises or sinks; rivers wider than 8 m get as many as 8 m holds). Reeds and shore stones are made `along` the
   water's lines rather than sampled everywhere and filtered. The trailside
   preset (roads piece 6: rocks, roots, sticks, pebbles) is made `along` the
   recipe's paths alone, all out from a path's edge (none on a road's
@@ -3493,8 +3503,18 @@ moved, turned off or given other numbers, and the ground follows.
   width), stretches shorter than a width taken into the one before, and
   its bed carved to match: pools 1.5 depths deep, pools and riffles every
   six widths, steps every two and a half widths each level to its lip with
-  a pool scoured below, a cascade's boulder bed (its `seed`'s noise), a
+  a pool scoured below (closer where one would drop more than 1.2 m, never
+  under 4 m apart: `step_spacing`), a cascade's boulder bed (its `seed`'s noise), a
   plunge pool below a fall as deep as half the drop (at most three depths).
+  The water steps with the bed (`stepped_levels`): it drops over each
+  riffle's or step's lip and stands all but level to the next, always at or
+  under its even slope, so it keeps within its banks. A step drops at 70 %
+  and by less than a waterfall's 1.5 m, counting what the ground above it has
+  just dropped, no two steps alike in length; a river up to 8 m wide steps
+  whole, a wider one less and less (`step_share`), from 20 m only 0.3 of it: a
+  swell over its boulders, no stairs from bank to bank; over a ledge of the ground's own
+  the water is left as it falls. A river too long for all its steps
+  (`k_max_water_points`) is drawn from lip to lip where they are left out.
   Beds are blended over a width either side where one class meets another
   (not at a fall). Across, the bed rises as a parabola to an edge 0.3 m over
   the water; past the edge the ground is brought to the edge, fading out
@@ -7327,7 +7347,10 @@ on (by its name, when the meshes are put together) and on a sea ride the
 swell as the sea under them does (`WaterVertex::swell`; cut 2 m fine
 along and across there, at most 64 rows a stretch and 16 columns, to
 follow the waves as the sea's mesh does), so the plume is
-lit as that water and shows no edge where its current has died away; its
+lit as that water and shows no edge where its current has died away
+(and on a sea it thins out, `WaterVertex::thinned`: at its sides from half
+a width out, down its middle over 3 widths, blended over the sea already
+drawn under it, so the sea's own surf, chop and foam come through); its
 sides are still and unwhitened 0.75 widths out (a fall's pool alone
 boils right across); a river with a plume is cut again
 when the still water its ends lie in changes, not for other water; a river wholly in a lake lies still), a sea is handed over as its level and look (the renderer
@@ -7511,11 +7534,14 @@ out in lines along the current (3 to 1, on level water: sloping rapids keep
 their round lumps), over every stretch it reaches (a cut where each fade
 turns; the whitest four pools at a point, so a small fall below a great one
 never ends its trail), and out over the lake or sea a fall comes down into
-(white right across the mouth's plume, gone by its end), and each point its
-stretches' own slopes averaged, so the lighting leans smoothly where the
-geometry folds (a waterfall's corners its own, the steepest: 10). Two
-corners a cut, four cuts a stretch and three more for each pool on it (sixteen at most): the vertex cap (2^18) holds
-8,192 stretches at worst (65,536 where none fades). The waves on running water are carried downstream as a
+(white right across the mouth's plume, gone by its end), and each stretch lit by its
+own slope, turning to the next one's within half a metre of where they meet
+(`k_slope_turns`; averaged there, so the lighting leans smoothly where the
+geometry folds, and a pool between two steps lies level), a waterfall's
+corners its own, the steepest: 10. Below a small step the white thins out
+over three times its drop (`k_white_carried`). Two
+corners a cut, six cuts a stretch and three more for each pool on it (eighteen at most): the vertex cap (2^18) holds
+7,281 stretches at worst (65,536 where none fades or turns). The waves on running water are carried downstream as a
 flow map's two phases would carry a texture: the wave sum taken where
 the water was up to a second ago and a second ahead, from two starts
 half of `k_water_flow_period` (2 s) apart, each faded out as it starts
@@ -7539,7 +7565,11 @@ height fallen downhill, two phases 32 m apart faded across each one's
 wrap, the ground's pattern faded into it by how steep, its noise faded by
 the face's own pixel width, the froth falling at 4 to 12 m/s, streaked: by the ground place alone a
 face's whole height lay over a metre or two of it, its lumps grey smudges
-as tall as the fall; between the froth whole rapids and steep faces are
+as tall as the fall; down a river's own steps and steep stretches, from a
+0.2 lean, its white is threads, strands and clumps running down the
+course at 3 m/s with clear dark tongues between, `drop_drawn`: of round
+lumps each step of a brook was one flat white slab; its banks ragged,
+the white and the water run out in lobes over the last 13 cm of depth; between the froth whole rapids and steep faces are
 aerated, pale and lit through, the bed hidden) (value noise
 over the ground place, 1.6 and 0.8 m, from two starts half a period apart
 as the waves are, scaled back to one's spread where they cross-fade;
@@ -14493,8 +14523,17 @@ foliage too, as grown for the frame's own frustum), the sun and
   view drew something in (its depth says): where all four hold
   something, in still unfaded water, that is the water's mirror and
   neither the screen's ray nor the voxel cone is traced for the pixel;
-  where none does (its sky, or past its reach) the water's own sky, the
-  screen's ray and the cone stand as before, so far hills still show;
+  where none does (its sky, or past its reach) the water's own sky and the
+  screen's ray stand as before, and the cone with them where
+  `RenderSettings::planar_water_cone` asks for it (off by default: water
+  with the view leaves the voxels' reflection out, the costliest part of
+  its shading, 0.5 to 1.9 ms of a 1920 x 1080 screen of sea on an RTX
+  5090, whose coarse light lay on a choppy sea near a wooded shore as
+  murky green patches; what is big still draws past the view's reach, so
+  far hills still show; water without the view, a river, and what lies
+  past its reach trace the cone as before, faded in over the image's
+  last tenth and the reach's, and a sea within 8 m of its plane, a
+  gale's crests and troughs, counts as in the view);
   between, the image lies over them by its share. The cone need not
   look where the view saw nothing: along the still surface's mirror
   direction (a ray running on from the mirrored eye through the point)
