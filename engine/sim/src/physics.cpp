@@ -283,6 +283,16 @@ u32 part_of(const JPH::Body& body, const JPH::SubShapeID& id) {
 class HitListener final : public JPH::ContactListener {
 public:
     float min_impulse = 50.0f;
+    // Under this height dynamic bodies pass through each other (PhysicsWorld::fall_floor; set between steps).
+    float fallen_under = -std::numeric_limits<float>::infinity();
+
+    JPH::ValidateResult OnContactValidate(const JPH::Body& a, const JPH::Body& b, JPH::RVec3Arg,
+                                          const JPH::CollideShapeResult&) override {
+        const bool fallen = a.IsDynamic() && b.IsDynamic() && static_cast<float>(a.GetPosition().GetY()) < fallen_under &&
+                            static_cast<float>(b.GetPosition().GetY()) < fallen_under;
+        return fallen ? JPH::ValidateResult::RejectAllContactsForThisBodyPair
+                      : JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
+    }
 
     void OnContactAdded(const JPH::Body& a, const JPH::Body& b, const JPH::ContactManifold& manifold,
                         JPH::ContactSettings&) override {
@@ -548,7 +558,9 @@ struct PhysicsWorld::Impl {
     // Room for a body made (grown as bodies are made, by doubling: never in a step).
     void room_for(JPH::BodyID b) {
         const usize i = b.GetIndex();
-        if (i >= drawn_from.size()) drawn_from.resize(std::max<usize>(i + 1, std::min<usize>(2 * drawn_from.size(), settings.max_bodies)));
+        if (i < drawn_from.size()) return;
+        drawn_from.resize(std::max<usize>(i + 1, std::min<usize>(2 * drawn_from.size(), settings.max_bodies)));
+        lying.resize(drawn_from.size());
     }
     void keep_before(JPH::BodyID b, u64 step, JPH::RVec3Arg position, JPH::QuatArg rotation) {
         const usize i = b.GetIndex();
@@ -864,6 +876,7 @@ struct PhysicsWorld::Impl {
         for (u32 i = 0; i < water.size(); ++i) {
             const world::Water& b = water[i];
             if (!b.visible) continue; // (not there)
+            if (b.kind != world::WaterKind::river) note_lowest(static_cast<double>(b.level));
             if (b.kind == world::WaterKind::sea) sea_lift = std::max(sea_lift, world::swell_scale(b));
             if (b.kind == world::WaterKind::river) {
                 for (u32 k = 0; k + 1 < b.path.size(); ++k) {
@@ -1249,35 +1262,60 @@ struct PhysicsWorld::Impl {
         }
         JPH::Body* made = bodies_interface().CreateBody(s);
         if (made != nullptr) room_for(made->GetID());
-        if (made != nullptr && d.motion == Motion::fixed) note_lowest(*made);
+        if (made != nullptr && d.motion != Motion::dynamic) note_lowest(*made);
         return made;
     }
 
-    // The lowest a fixed body ever had: what lies far under it has fallen out of the world.
-    double lowest_fixed = std::numeric_limits<double>::infinity();
-    std::optional<double> fall_limit; // set (PhysicsWorld::set_fall_limit)
-    u32 fall_look = 0; // steps since the falling were looked at
+    // The lowest there ever was to come down on: what is far under it has fallen out of the world.
+    double lowest_ground = std::numeric_limits<double>::infinity();
+    std::vector<JPH::BodyID> lying; // those let lie, by their index
+    bool lower = false;             // it went down since they were looked at
+    u32 fall_look = 0;              // steps since the falling were looked at
     u64 fallen = 0;
+    void note_lowest(double y) {
+        if (!std::isfinite(y) || y >= lowest_ground) return;
+        lowest_ground = y;
+        lower = true;
+        hits.fallen_under = static_cast<float>(y - k_fall_under);
+    }
     void note_lowest(const JPH::Body& body) {
-        const double y = static_cast<double>(body.GetWorldSpaceBounds().mMin.GetY());
-        if (std::isfinite(y)) lowest_fixed = std::min(lowest_fixed, y);
+        note_lowest(static_cast<double>(body.GetWorldSpaceBounds().mMin.GetY()));
+    }
+    void note_ground(JPH::BodyID b) { // (one moved)
+        const JPH::BodyLockRead lock(system.GetBodyLockInterfaceNoLock(), b);
+        if (lock.Succeeded() && !lock.GetBody().IsDynamic()) note_lowest(lock.GetBody());
     }
     std::optional<double> fall_floor() const {
-        if (lowest_fixed == std::numeric_limits<double>::infinity()) return fall_limit;
-        const double under = lowest_fixed - k_fall_under;
-        return fall_limit ? std::max(*fall_limit, under) : under;
+        if (lowest_ground == std::numeric_limits<double>::infinity()) return std::nullopt;
+        return lowest_ground - k_fall_under;
     }
     // Those awake that fell out of the world: asleep where they are.
     void let_lie(const JPH::BodyIDVector& active) {
         const std::optional<double> floor = fall_floor();
         if (!floor) return;
         JPH::BodyInterface& bi = bodies_interface();
+        if (lower) {
+            // (There is more under them than there was: those over the floor now fall on.)
+            lower = false;
+            for (JPH::BodyID& b : lying) {
+                if (b.IsInvalid()) continue;
+                const bool there = bi.IsAdded(b);
+                if (there && static_cast<double>(bi.GetPosition(b).GetY()) < *floor) continue;
+                if (there) {
+                    bi.ActivateBody(b);
+                    --fallen;
+                }
+                b = JPH::BodyID();
+            }
+        }
         for (const JPH::BodyID b : active) {
             if (is_character_body(b) || bi.GetMotionType(b) != JPH::EMotionType::Dynamic) continue;
             if (static_cast<double>(bi.GetPosition(b).GetY()) >= *floor || bi.GetLinearVelocity(b).GetY() > 0.0f) continue;
             if (!bi.IsActive(b)) continue; // (fell asleep with one before it)
             bi.SetLinearAndAngularVelocity(b, JPH::Vec3::sZero(), JPH::Vec3::sZero());
             bi.DeactivateBody(b);
+            if (lying[b.GetIndex()] == b) continue; // (moved where it lay, and let lie again)
+            lying[b.GetIndex()] = b;
             ++fallen;
         }
     }
@@ -2255,7 +2293,6 @@ void PhysicsWorld::clear() {
     fresh->next_character = m_impl->next_character;
     fresh->next_ragdoll = m_impl->next_ragdoll; // (ragdolls themselves go with the old world)
     fresh->carried = m_impl->carried;
-    fresh->fall_limit = m_impl->fall_limit;
     fresh->fallen = m_impl->fallen;
     fresh->set_water(m_impl->water);
     fresh->swell = m_impl->swell;
@@ -2416,6 +2453,7 @@ void PhysicsWorld::set_transform(BodyId id, const DVec3& position, const Quat& r
                                                       JPH::EActivation::Activate);
     m_impl->wake_around(from_id(id)); // and what it now touches
     m_impl->snap(from_id(id)); // (drawn there at once: a teleport is not slid to)
+    m_impl->note_ground(from_id(id));
 }
 
 void PhysicsWorld::set_velocity(BodyId id, const Vec3& linear, const Vec3& angular) {
@@ -2544,6 +2582,7 @@ u32 PhysicsWorld::step(double seconds) {
         m_impl->kinematic_arrived.clear();
         for (const Impl::KinematicMove& m : m_impl->kinematic_moves) {
             if (m.body.IsInvalid() || !kinematic(m.body)) continue;
+            m_impl->note_lowest(m.position.y);
             bodies.MoveKinematic(m.body, to_jolt(m.position), to_jolt(m.rotation), static_cast<float>(steps * k_step_seconds));
             m_impl->kinematic_arrived.push_back(m.body);
             if (const usize i = m.body.GetIndex(); i < m_impl->drawn_from.size()) { // (where it was sent: drawn there)
@@ -3168,11 +3207,6 @@ PhysicsStats PhysicsWorld::stats() const {
     s.last_step_ms = m_impl->last_step_ms;
     s.fallen = m_impl->fallen;
     return s;
-}
-
-void PhysicsWorld::set_fall_limit(std::optional<double> height) {
-    if (height && !std::isfinite(*height)) height.reset();
-    m_impl->fall_limit = height;
 }
 
 std::optional<double> PhysicsWorld::fall_floor() const { return m_impl->fall_floor(); }

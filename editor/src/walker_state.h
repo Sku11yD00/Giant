@@ -145,7 +145,11 @@ public:
         // Where it last stood on the ground, a step or so apart (the older first): one that falls out of the
         // world is put back there (the newer may be the edge it went over).
         std::optional<DVec3> stood[2];
-        u32 fell = 0; // times it was put back so
+        std::optional<DVec3> tried; // where that was last looked at (on a raft it is no place to be put back)
+        u32 fell = 0;   // times it was put back so
+        u32 falls = 0;  // ... since it was sent where it is going
+        double back_for = 0.0; // simulated seconds since it was put back (counted to k_back_seconds)
+        double seek_in = 0.0;  // ... till its way is looked for again: the map may not have the ground there yet
         bool lost = false; // fallen, and no ground anywhere it stood: held down there till there is some again
         float radius() const { return settings.radius * size; }
     };
@@ -182,7 +186,10 @@ public:
     u64 crossed() const { return m_crossed; }
     // Walkers put back where they stood after falling out of the world, ever (sim::PhysicsWorld::fall_floor);
     // one with no ground left there is looked at again every k_lost_look steps, held where it fell to.
+    // One put back over k_most_falls times on one way gives it up (it walks off an edge each time).
     static constexpr u64 k_lost_look = 30;
+    static constexpr u32 k_most_falls = 6;
+    static constexpr double k_back_seconds = 15.0; // no way found so soon after: looked for again each second
     u64 fallen() const { return m_fallen; }
     // Walkers waiting now for their turn on a link another is over.
     u32 waiting_turns() const { return m_waiting_turns; }

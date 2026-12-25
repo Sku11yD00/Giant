@@ -390,7 +390,7 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
          "still `waiting` to be made (the bodies follow the scene a share each frame; ground tiles' shapes "
          "are made in the background), how many entities simulating has `moved`, steps run and the last "
          "step's CPU milliseconds; `fallen`: bodies that fell out of the world, under `fall_floor` (200 m under "
-         "the lowest ground there was, or set_fall_limit's height where that is higher), and lie there asleep; `wet`: what went in the water and is wet a while after (drawn darker and "
+         "the lowest ground or water there was), and were let lie there asleep; `wet`: what went in the water and is wet a while after (drawn darker and "
          "glossier up to how far it went in: `line` 0 to 1 of its height, `amount` 1 in the water drying to "
          "0 over 90 s of play; `count`, `in_water`, and `things` the wettest first, 64 at most, each its "
          "`entity` (0: none, as for a loose piece of a kit or a tree's trunk, or the player), `body` (0: a "

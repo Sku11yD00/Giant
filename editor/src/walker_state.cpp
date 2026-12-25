@@ -194,55 +194,90 @@ void WalkerState::again(Walker& w) {
 }
 
 void WalkerState::mind_fall(const world::Scene& scene, Walker& w) {
+    if (w.crossing) return;
     sim::PhysicsWorld& world = m_physics.world();
     const std::optional<double> floor = world.fall_floor();
+    const auto let_go = [&](bool lost) {
+        w.lost = lost;
+        w.velocity = {};
+        w.fall = 0.0f;
+        if (w.striding) return;
+        world.set_character_input(w.character, {});
+        world.hold_character(w.character, lost);
+    };
+    sim::PhysicsWorld::RayFilter fixed;
+    fixed.fixed_only = true;
+    const double tall = static_cast<double>(w.height * w.size);
+    const double knee = std::max(0.5 * tall, 0.5);
+    // Fixed ground at a place, and room to stand on it (built over meanwhile, a ray begun inside meets it at once).
+    const auto ground_at = [&](const DVec3& place) -> std::optional<DVec3> {
+        const DVec3 from = place + DVec3{0.0, knee, 0.0};
+        const std::optional<sim::RayHit> hit = world.raycast(from, {0.0f, -1.0f, 0.0f}, 3.0 * knee, fixed);
+        if (!hit || !(hit->distance > 1e-4)) return std::nullopt;
+        if (world.raycast(from, {0.0f, 1.0f, 0.0f}, std::max(hit->point.y + tall - from.y, 0.01), fixed)) return std::nullopt;
+        return hit->point;
+    };
     // (A place that is no number is under any floor.)
     if (!floor || w.feet.y >= *floor) {
-        if (w.crossing) return;
+        if (w.lost) let_go(false); // (there is ground further down now: it falls on)
         const std::optional<sim::CharacterState> c = w.striding ? std::nullopt : world.character_state(w.character);
         if (w.striding ? !w.grounded : !(c && c->on_ground)) return;
         // (A step or so between the two, so the older is clear of an edge the newer is at.)
         const double apart = 2.0 * std::max(static_cast<double>(w.radius()), 0.2);
-        if (w.stood[1]) {
-            const DVec3 d = w.feet - *w.stood[1];
-            if (d.x * d.x + d.y * d.y + d.z * d.z < apart * apart) return;
-            w.stood[0] = w.stood[1];
-        }
+        const auto near_to = [&](const std::optional<DVec3>& place) {
+            if (!place) return false;
+            const DVec3 d = w.feet - *place;
+            return d.x * d.x + d.y * d.y + d.z * d.z < apart * apart;
+        };
+        if (near_to(w.stood[1]) || near_to(w.tried)) return;
+        w.tried = w.feet;
+        // (On a raft or a lift, it may be gone: the fixed ground is further down, if any.)
+        const std::optional<DVec3> on = ground_at(w.feet);
+        if (!on || std::fabs(on->y - w.feet.y) > 0.1 * tall) return;
+        w.stood[0] = w.stood[1];
         w.stood[1] = w.feet;
         return;
     }
     if (w.lost && m_looks % k_lost_look != 0) return;
     // Back where it stood, if there is still ground there; else where the scene has it, if there is.
-    const world::Entity* e = scene.find(w.entity);
     std::optional<DVec3> to, at[3] = {w.stood[0], w.stood[1], std::nullopt};
-    if (e != nullptr) at[2] = e->transform.position - DVec3{0.0, w.lift * static_cast<double>(w.size), 0.0};
-    const double knee = std::max(static_cast<double>(w.height * w.size) * 0.5, 0.5);
-    sim::PhysicsWorld::RayFilter filter;
-    filter.fixed_only = true;
+    // (As the scene has it: at its own size, whatever it has grown to.)
+    if (const world::Entity* e = scene.find(w.entity)) at[2] = e->transform.position - DVec3{0.0, w.lift, 0.0};
     for (const std::optional<DVec3>& place : at) {
-        if (to || !place || !(place->y >= *floor)) continue;
-        if (world.raycast(*place + DVec3{0.0, knee, 0.0}, {0.0f, -1.0f, 0.0f}, 3.0 * knee, filter)) to = *place;
+        if (!to && place && place->y >= *floor) to = ground_at(*place);
     }
-    w.lost = !to;
-    if (!w.striding) world.hold_character(w.character, w.lost);
-    if (!to) return;
+    if (!to) {
+        if (!w.lost) let_go(true);
+        return;
+    }
+    let_go(false);
     w.stood[0].reset(); // (fallen from there again: the next place is tried)
     w.stood[1].reset();
+    w.tried.reset();
     w.feet = *to;
     w.previous = *to;
-    w.fall = 0.0f;
-    w.velocity = {};
-    w.crossing.reset();
     w.landed.reset();
-    if (!w.striding) {
-        world.set_character_position(w.character, *to); // (at rest)
-        world.set_character_input(w.character, {});
-    }
-    // (Sent somewhere as it fell, there was no way from there: there may be from here.)
-    if (w.phase == Phase::failed) w.phase = Phase::searching;
-    again(w);
+    if (!w.striding) world.set_character_position(w.character, *to); // (at rest)
+    w.back_for = 0.0;
     ++w.fell;
     ++m_fallen;
+    if (w.phase == Phase::arrived) return;
+    if (++w.falls > k_most_falls) {
+        if (w.search != 0) m_nav.cancel(w.search);
+        if (w.next_search != 0) m_nav.cancel(w.next_search);
+        w.search = 0;
+        w.next_search = 0;
+        drop_way(w);
+        w.follow.clear();
+        w.phase = Phase::failed;
+        w.reason = "it falls out of the world on its way";
+        return;
+    }
+    // (Sent somewhere as it fell, or stuck in the air, there was no way: there may be from here.)
+    if (w.phase == Phase::failed) w.phase = Phase::searching;
+    w.reason.clear();
+    w.searches = 1;
+    again(w);
 }
 
 bool WalkerState::fit(Walker& w) {
@@ -284,6 +319,7 @@ bool WalkerState::fit(Walker& w) {
 }
 
 void WalkerState::seek(Walker& w) {
+    w.seek_in = 0.0;
     if (w.striding) {
         // (The map is a person's: one this wide goes straight there, over what it can step on.)
         drop_way(w);
@@ -497,6 +533,8 @@ std::string WalkerState::start(const world::Scene& scene, world::EntityId id, co
     w.phase = Phase::searching;
     w.reason.clear();
     w.searches = 1;
+    w.falls = 0;
+    w.seek_in = 0.0;
     w.stuck_for = 0.0;
     w.expected = 0.0;
     w.left_from = 0.0;
@@ -715,7 +753,11 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
             }
             continue;
         }
-        if (w.phase == Phase::searching && (w.search == 0 || m_nav.settled(w.search) || m_nav.search(w.search) == nullptr)) {
+        if (w.fell > 0) w.back_for = std::min(w.back_for + seconds, k_back_seconds);
+        if (w.phase == Phase::searching && w.seek_in > 0.0) {
+            w.seek_in -= seconds;
+            if (w.seek_in <= 0.0) seek(w);
+        } else if (w.phase == Phase::searching && (w.search == 0 || m_nav.settled(w.search) || m_nav.search(w.search) == nullptr)) {
             const nav::PathSearch* s = m_nav.search(w.search);
             if (s == nullptr) {
                 w.phase = Phase::failed;
@@ -731,8 +773,12 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                 m_nav.cancel(w.search);
                 w.search = 0;
             } else if (s->state() == nav::SearchState::failed) {
-                w.phase = Phase::failed;
-                w.reason = s->reason();
+                if (w.falls > 0 && w.back_for < k_back_seconds) {
+                    w.seek_in = 1.0;
+                } else {
+                    w.phase = Phase::failed;
+                    w.reason = s->reason();
+                }
                 m_nav.cancel(w.search);
                 w.search = 0;
             }
@@ -1288,7 +1334,7 @@ void WalkerState::after_step() {
     for (auto& [id, w] : m_walkers) {
         DVec3 at{};
         if (w.striding) {
-            if (taken > 0) stride(w, taken);
+            if (taken > 0 && !w.lost) stride(w, taken);
             at = w.previous + (w.feet - w.previous) * f;
         } else {
             // (On what it rides as that is drawn: a lift, a giant's hand.)

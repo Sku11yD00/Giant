@@ -182,9 +182,9 @@ void register_checkpoint_commands(ai::CommandRegistry& registry, EditorState& st
          "one number covers the whole world, where a zone under the map covers only where it lies. A checkpoint "
          "that itself lies under the limit: the player put there falls on, and is put back again only once it "
          "has been over the limit. While a menu, the loading screen or photo mode is up it waits. `fade` alone keeps "
-         "the height set, `height` alone the fade. A walker that falls under it is put back where it last stood; "
-         "a dynamic body, a loose piece or a ragdoll lies there asleep, costing nothing (none set: 200 m under "
-         "the lowest ground there was, get_physics' `fall_floor`). `clear` true (alone) takes the limit away (the default: none). Saved with the "
+         "the height set, `height` alone the fade. Only the player: walkers "
+         "and bodies that fall out of the world are seen to by themselves, 200 m under the lowest ground there "
+         "was (get_physics' `fall_floor`, get_walker's `fell`). `clear` true (alone) takes the limit away (the default: none). Saved with the "
          "scene or world. Undoable. Returns get_fall_limit's report.",
          Json{{"type", "object"},
               {"additionalProperties", false},

@@ -7,7 +7,6 @@
 #include <cmath>
 #include <chrono>
 #include <cstdio>
-#include <limits>
 #include <vector>
 
 using namespace giant;
@@ -305,14 +304,73 @@ GIANT_TEST("physics stress: thousands of bodies over the edge of the world lie a
     physics.set_transform(ids[2], {500.0, -400.0, 0.0}, {});
     for (int i = 0; i < 600; ++i) physics.step(1.0 / 60.0);
     GIANT_CHECK(physics.state(ids[0])->position.y > 0.0 && !physics.state(ids[2])->active);
-    // A height set, higher: from there on. No number is none; one far down leaves the floor where it is.
-    physics.set_fall_limit(-20.0);
-    GIANT_CHECK(*physics.fall_floor() == -20.0);
-    physics.set_fall_limit(std::numeric_limits<double>::quiet_NaN());
-    GIANT_CHECK(std::fabs(*physics.fall_floor() + 301.0) < 0.1);
-    physics.set_fall_limit(-5000.0);
-    GIANT_CHECK(std::fabs(*physics.fall_floor() + 301.0) < 0.1);
-    // The world cleared: nothing fixed, the height still set.
+    // Moved where it lay it is counted once.
+    GIANT_CHECK(physics.stats().fallen == expected);
     physics.clear();
-    GIANT_CHECK(*physics.fall_floor() == -5000.0);
+    GIANT_CHECK(!physics.fall_floor()); // (nothing fixed)
+}
+
+GIANT_TEST("physics stress: ground, a lift or the sea found lower down than all before takes those let lie back, and crates poured over one edge for a minute cost no more the longer it goes on") {
+    JobSystem jobs(2);
+    // High ground alone: what goes over its edge lies 200 m under it, until there is ground lower down.
+    for (int kind = 0; kind < 4; ++kind) {
+        PhysicsWorld physics(jobs);
+        BodyDesc high = ground_box();
+        high.position = {0.0, 300.0, 0.0};
+        GIANT_CHECK(physics.add(high) != k_no_body);
+        BodyDesc other = ground_box();
+        other.position = {500.0, 250.0, 0.0};
+        if (kind == 2) other.motion = Motion::kinematic;
+        const BodyId slab = physics.add(other);
+        std::vector<BodyDesc> descs;
+        for (int i = 0; i < 200; ++i) descs.push_back(crate({492.0 + 0.8 * (i % 20), 240.0 - 5.0 * (i / 20), 0.0}));
+        for (BodyDesc& d : descs) d.mass = 400.0f; // (they float)
+        const std::vector<BodyId> ids = physics.add_many(descs);
+        for (int i = 0; i < 900; ++i) physics.step(1.0 / 60.0);
+        GIANT_CHECK(physics.stats().fallen == ids.size() && physics.stats().active == 0);
+        for (const BodyId id : ids) GIANT_CHECK(physics.state(id)->position.y < 49.1);
+        const double lands = -150.0;
+        world::Water sea;
+        sea.kind = world::WaterKind::sea;
+        sea.level = static_cast<float>(lands);
+        if (kind == 0) { // new ground
+            other.position.y = lands;
+            GIANT_CHECK(physics.add(other) != k_no_body);
+        } else if (kind == 1) { // ground moved
+            physics.set_transform(slab, {500.0, lands, 0.0}, {});
+        } else if (kind == 2) { // a lift, 2 m a step
+            for (double y = 250.0; y >= lands; y -= 2.0) {
+                physics.move_kinematic(slab, {500.0, y, 200.0}, {});
+                physics.step(1.0 / 60.0);
+            }
+            physics.set_transform(slab, {500.0, lands, 0.0}, {});
+        } else {
+            physics.set_water(std::span<const world::Water>(&sea, 1));
+        }
+        for (int i = 0; i < 1800; ++i) physics.step(1.0 / 60.0);
+        u32 there = 0;
+        for (const BodyId id : ids) there += physics.state(id)->position.y > lands - 3.0 ? 1u : 0u;
+        const u32 on_ground = static_cast<u32>(physics.stats().fallen);
+        std::printf("    lower down now: %s: %u of %zu came to it, %u let lie\n",
+                    kind == 0 ? "ground" : kind == 1 ? "ground moved" : kind == 2 ? "a lift" : "the sea", there, ids.size(), on_ground);
+        // (A few roll off the slab's edge, on again.)
+        GIANT_CHECK(there + on_ground == ids.size() && there >= 190);
+    }
+    // Crates over one edge, one a step: those that lie there are in no one's way.
+    PhysicsWorld physics(jobs);
+    GIANT_CHECK(physics.add(ground_box()) != k_no_body);
+    std::vector<BodyId> poured;
+    double first = 0.0, last = 0.0;
+    u32 most = 0;
+    for (int i = 0; i < 3600; ++i) {
+        poured.push_back(physics.add(crate({100.0 + 0.3 * (i % 7), -100.0, 0.3 * (i % 5)})));
+        physics.step(1.0 / 60.0);
+        if (i >= 600 && i < 1200) first += physics.stats().last_step_ms / 600.0;
+        if (i >= 3000) last += physics.stats().last_step_ms / 600.0;
+        if (i >= 600) most = std::max(most, physics.stats().active);
+    }
+    std::printf("    a crate a step over one edge: %.2f ms a step in the second ten seconds, %.2f in the sixth, %u awake at most\n", first, last, most);
+    GIANT_CHECK(most < 700); // (as many as fall at a time)
+    for (int i = 0; i < 600; ++i) physics.step(1.0 / 60.0);
+    GIANT_CHECK(physics.stats().active == 0 && physics.stats().fallen == poured.size());
 }

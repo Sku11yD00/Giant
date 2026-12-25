@@ -638,7 +638,7 @@ GIANT_TEST("walkers stress: thrown off the map again and again, walkers are put 
     const std::string seed_text = environment_path("GIANT_CROWD_SEED").string();
     std::mt19937 rng(seed_text.empty() ? 7u : static_cast<u32>(std::strtoul(seed_text.c_str(), nullptr, 10)));
     const auto unit = [&] { return static_cast<double>(rng() % 100001) / 100000.0; };
-    // (Without a limit the floor is 200 m under the decks; with one, at its height.)
+    // (The floor is 200 m under the decks. The player's fall limit, here over their heads, is nothing to them.)
     for (const bool limit : {false, true}) {
         Fixture f;
         f.create({{"shape", "cube"}, {"position", {32.0, 9.9, 32.0}}, {"scale", {24.0, 0.2, 24.0}}});
@@ -653,7 +653,7 @@ GIANT_TEST("walkers stress: thrown off the map again and again, walkers are put 
         for (int k = 0; k < 40; ++k) {
             crates.push_back(f.create({{"shape", "cube"}, {"position", {80.0 + 1.5 * (k % 8), 12.0 + unit(), 28.0 + 1.5 * (k / 8)}}, {"scale", {1.0, 1.0, 1.0}}, {"body", "dynamic"}, {"mass", 50.0}}));
         }
-        if (limit) f.state.scene.fall_limit = world::FallLimit{-30.0, 0.0f};
+        if (limit) f.state.scene.fall_limit = world::FallLimit{15.0, 0.0f};
         GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
         const auto step = [&](double seconds) {
             f.nav.follow(f.state.scene, f.state.scene.untaken_changes());
@@ -701,18 +701,154 @@ GIANT_TEST("walkers stress: thrown off the map again and again, walkers are put 
         const Json physics = f.run("get_physics", {}).value;
         std::printf("    %s: %u throws, %llu put back; %u of 24 at their places, %u off the map; %u of 6 whose ground went are held till it is back; %llu crates let lie, %u bodies awake\n",
                     limit ? "a limit set" : "no limit", thrown, static_cast<unsigned long long>(f.walkers.fallen()), there, off, lost, static_cast<unsigned long long>(physics["fallen"].get<u64>()), physics["active"].get<u32>());
-        GIANT_CHECK(f.walkers.fallen() > 25 && there == 24 && off == 0 && lost == 6);
+        GIANT_CHECK(f.walkers.fallen() > 20 && there == 24 && off == 0 && lost == 6);
         GIANT_CHECK(physics["fallen"].get<u64>() == crates.size() && physics["active"].get<u32>() == 0);
-        GIANT_CHECK(std::fabs(physics["fall_floor"].get<double>() - (limit ? -30.0 : -190.2)) < 0.01);
+        GIANT_CHECK(std::fabs(physics["fall_floor"].get<double>() - -190.2) < 0.01);
         GIANT_CHECK(f.walkers.fallen() < mid_fall + 24); // (none falls over and over)
         // Their deck again: they are put back on it.
         f.create({{"shape", "cube"}, {"position", {56.0, 9.9, 32.0}}, {"scale", {8.0, 0.2, 8.0}}});
         for (int tenth = 0; tenth < 100; ++tenth) step(0.1);
         for (usize k = 24; k < crowd.size(); ++k) {
             const WalkerState::Walker& w = walkers.at(crowd[k]);
-            GIANT_CHECK(!w.lost && w.fell == 1 && std::fabs(w.feet.y - 10.0) < 0.1);
+            // (All six at once: one may be squeezed over the edge, and put back once more.)
+            GIANT_CHECK(!w.lost && w.fell >= 1 && w.fell <= 2 && std::fabs(w.feet.y - 10.0) < 0.1);
+            send(k);
+        }
+        for (int tenth = 0; tenth < 150; ++tenth) step(0.1);
+        for (usize k = 24; k < crowd.size(); ++k) {
+            const WalkerState::Walker& w = walkers.at(crowd[k]);
+            GIANT_CHECK(w.phase == WalkerState::Phase::arrived && std::hypot(w.feet.x - to[k].x, w.feet.z - to[k].z) < 2.0);
         }
         // Stopped: all where the scene has them.
         GIANT_CHECK(f.run("simulate", {{"on", false}}).ok && f.physics.poses().empty());
+    }
+}
+
+GIANT_TEST("walkers: one fallen out of the world comes back to ground it can stand on, and one that falls each time gives its way up") {
+    using Phase = WalkerState::Phase;
+    const auto box = [](Fixture& f, const DVec3& at, const DVec3& size) {
+        return f.create({{"shape", "cube"}, {"position", {at.x, at.y, at.z}}, {"scale", {size.x, size.y, size.z}}});
+    };
+    const auto person = [](Fixture& f, double x, double feet, double z) {
+        return f.create({{"shape", "cube"}, {"position", {x, feet + 0.9, z}}, {"scale", {0.5, 1.8, 0.5}}, {"body", "none"}});
+    };
+    const auto run = [](Fixture& f, double seconds) {
+        for (double t = 0.0; t < seconds - 1e-9; t += 0.1) {
+            f.nav.follow(f.state.scene, f.state.scene.untaken_changes());
+            f.nav.update(f.state.scene);
+            GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok);
+        }
+    };
+    const auto go = [](Fixture& f, world::EntityId id, const DVec3& to) { return f.run("walk_to", {{"id", id}, {"to", {to.x, to.y, to.z}}}).ok; };
+    const auto throw_to = [](Fixture& f, world::EntityId id, const DVec3& to) {
+        f.physics.world().set_character_position(f.walkers.walkers().at(id).character, to);
+    };
+    const auto off = [](const WalkerState::Walker& w, const DVec3& p) { return std::hypot(w.feet.x - p.x, w.feet.y - p.y, w.feet.z - p.z); };
+    // Its ground gone, it hangs where it fell to, at rest; more ground far under, it falls on; its own back, it is put there.
+    // (A giant striding waits in the air where there is nothing under it.)
+    for (const float size : {1.0f, 10.0f}) {
+        Fixture f;
+        f.walkers.size_of = [size](world::EntityId) { return size; };
+        const bool giant = size > 1.0f;
+        box(f, {40.0, 9.9, 40.0}, {20.0, 0.2, 20.0});
+        const world::EntityId deck = box(f, {120.0, 9.9, 40.0}, {40.0, 0.2, 40.0});
+        const world::EntityId man = person(f, 110.0, 10.0 + 0.9 * static_cast<double>(size - 1.0f), 40.0);
+        GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+        GIANT_CHECK(go(f, man, {130.0, 10.0, 40.0}));
+        run(f, 2.0);
+        const WalkerState::Walker& w = f.walkers.walkers().at(man);
+        GIANT_CHECK(w.striding == giant && w.phase == Phase::walking && std::fabs(w.feet.y - 10.0) < 0.1);
+        GIANT_CHECK(f.run("delete_entities", {{"ids", Json::array({deck})}}).ok);
+        run(f, 10.0);
+        const DVec3 held = w.feet;
+        GIANT_CHECK(giant ? !w.lost && std::fabs(held.y - 10.0) < 0.1 : w.lost && held.y < -190.2 && held.y > -196.0 && w.velocity.x == 0.0f && w.velocity.z == 0.0f);
+        run(f, 5.0);
+        GIANT_CHECK(giant || off(w, held) < 1e-6);
+        box(f, {40.0, -99.9, 40.0}, {20.0, 0.2, 20.0});
+        run(f, 8.0);
+        GIANT_CHECK(giant || (w.lost && w.feet.y < -300.0 && w.feet.y > -306.0));
+        box(f, {120.0, 9.9, 40.0}, {40.0, 0.2, 40.0});
+        if (giant) GIANT_CHECK(go(f, man, {130.0, 10.0, 40.0})); // (it gave its way up, stuck there)
+        run(f, 40.0);
+        std::printf("    size %.0f: held at %.1f, on down with ground lower down; its deck back: %s (%s), %.2f m off its target\n", static_cast<double>(size), held.y,
+                    WalkerState::to_string(w.phase), w.reason.c_str(), std::hypot(w.feet.x - 130.0, w.feet.z - 40.0));
+        GIANT_CHECK(!w.lost && w.fell == (giant ? 0u : 1u) && w.phase == Phase::arrived && std::fabs(w.feet.y - 10.0) < 0.1 && std::hypot(w.feet.x - 130.0, w.feet.z - 40.0) < (giant ? 3.0 : 2.0));
+    }
+    // Built over where it stood: not put back in the wall, but where the scene has it.
+    {
+        Fixture f;
+        box(f, {40.0, 9.9, 40.0}, {40.0, 0.2, 40.0});
+        const world::EntityId man = person(f, 25.0, 10.0, 40.0);
+        GIANT_CHECK(f.run("simulate", {{"on", true}}).ok && go(f, man, {50.0, 10.0, 40.0}));
+        run(f, 25.0);
+        const WalkerState::Walker& w = f.walkers.walkers().at(man);
+        GIANT_CHECK(w.phase == Phase::arrived);
+        throw_to(f, man, {200.0, 10.0, 40.0});
+        run(f, 1.0);
+        box(f, {50.0, 13.0, 40.0}, {8.0, 6.0, 8.0});
+        run(f, 7.0);
+        GIANT_CHECK(w.fell == 1 && off(w, {25.0, 10.0, 40.0}) < 0.2);
+        GIANT_CHECK(go(f, man, {30.0, 10.0, 30.0}));
+        run(f, 15.0);
+        GIANT_CHECK(w.phase == Phase::arrived && off(w, {30.0, 10.0, 30.0}) < 1.0);
+    }
+    // The raft it stood on falls with it: back to the deck it came from, not to where there was a raft.
+    {
+        Fixture f;
+        box(f, {40.0, 9.9, 40.0}, {10.0, 0.2, 10.0});
+        const world::EntityId start = box(f, {30.0, 9.9, 40.0}, {10.0, 0.2, 10.0});
+        const world::EntityId pillar = box(f, {60.0, 5.0, 40.0}, {8.0, 9.6, 8.0});
+        f.create({{"shape", "cube"}, {"position", {60.0, 9.9, 40.0}}, {"scale", {8.0, 0.2, 8.0}}, {"body", "dynamic"}, {"mass", 5000.0}});
+        const world::EntityId man = person(f, 28.0, 10.0, 40.0);
+        GIANT_CHECK(f.run("simulate", {{"on", true}}).ok && go(f, man, {42.0, 10.0, 40.0}));
+        run(f, 15.0);
+        const WalkerState::Walker& w = f.walkers.walkers().at(man);
+        const DVec3 stood = w.feet;
+        for (const double x : {57.0, 60.0, 62.0}) {
+            throw_to(f, man, {x, 10.05, 40.0});
+            run(f, 1.0);
+        }
+        GIANT_CHECK(std::fabs(w.feet.y - 10.0) < 0.2 && w.fell == 0);
+        GIANT_CHECK(f.run("delete_entities", {{"ids", Json::array({start, pillar})}}).ok);
+        run(f, 12.0);
+        std::printf("    off a raft that fell: %.2f m from where it last stood on firm ground\n", off(w, stood));
+        GIANT_CHECK(!w.lost && w.fell == 1 && off(w, stood) < 2.0);
+    }
+    // Grown since the scene put it there: on top of that ground, not in it.
+    for (const float big : {2.0f, 3.0f, 4.0f}) {
+        Fixture f;
+        float size = 1.0f;
+        f.walkers.size_of = [&size](world::EntityId) { return size; };
+        box(f, {100.0, 9.9, 100.0}, {60.0, 0.2, 60.0});
+        const world::EntityId far_deck = box(f, {160.0, 9.9, 100.0}, {60.0, 0.2, 60.0});
+        const world::EntityId man = person(f, 120.0, 10.0, 100.0);
+        GIANT_CHECK(f.run("simulate", {{"on", true}}).ok && go(f, man, {150.0, 10.0, 100.0}));
+        run(f, 30.0);
+        const WalkerState::Walker& w = f.walkers.walkers().at(man);
+        size = big;
+        run(f, 2.0);
+        GIANT_CHECK(f.run("delete_entities", {{"ids", Json::array({far_deck})}}).ok);
+        run(f, 20.0);
+        std::printf("    grown to %.0f: %s, put back %u times, %.2f %.2f %.2f %s %s\n", static_cast<double>(big), WalkerState::to_string(w.phase), w.fell, w.feet.x, w.feet.y, w.feet.z, w.lost ? "lost" : "", w.reason.c_str());
+        GIANT_CHECK(!w.lost && w.fell == 1 && off(w, {120.0, 10.0, 100.0}) < 0.5 * static_cast<double>(big));
+    }
+    // Thrown off seven times on one way: it stands where it was put back. Sent again, it goes.
+    {
+        Fixture f;
+        box(f, {40.0, 9.9, 40.0}, {60.0, 0.2, 20.0});
+        const world::EntityId man = person(f, 20.0, 10.0, 40.0);
+        GIANT_CHECK(f.run("simulate", {{"on", true}}).ok && go(f, man, {65.0, 10.0, 40.0}));
+        const WalkerState::Walker& w = f.walkers.walkers().at(man);
+        for (u32 k = 1; k <= WalkerState::k_most_falls + 1; ++k) {
+            run(f, 2.0);
+            GIANT_CHECK(w.phase == Phase::walking && w.fell == k - 1 && w.searches <= 2);
+            throw_to(f, man, {200.0, 10.0, 40.0});
+            run(f, 7.5);
+        }
+        std::printf("    thrown off on its way: put back %u times, then %s: %s\n", w.fell, WalkerState::to_string(w.phase), w.reason.c_str());
+        GIANT_CHECK(w.phase == Phase::failed && w.fell == WalkerState::k_most_falls + 1 && std::fabs(w.feet.y - 10.0) < 0.1);
+        GIANT_CHECK(go(f, man, {15.0, 10.0, 40.0}));
+        run(f, 25.0);
+        GIANT_CHECK(w.phase == Phase::arrived && w.falls == 0);
     }
 }
