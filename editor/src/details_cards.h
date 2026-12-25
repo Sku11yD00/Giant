@@ -1,21 +1,29 @@
 // Cards that other parts of the editor add to the Details panel (ui/cards.h), so a
-// new system shows its settings on a picked thing without editing the panel:
+// new system shows its settings on a picked thing without editing the panel.
+// Add it once where the system registers its commands, capturing EditorState&
+// to reach what the card shows (a kit's pieces, a material, the road it lies
+// on):
 //
 //   state.details_cards.add({.title = "Surface detail", .icon = icons::layers,
 //                            .about = "Brightness per copy, large noise, darkening near the ground.",
 //                            .settings = {"Brightness spread", "Noise", "Ground darkening"},
-//                            .shows = [](const world::Entity& e) { return e.mesh != nullptr; },
-//                            .draw = [](const world::Entity& e, DetailsEdit& edit) { ... }});
+//                            .shows = [](const world::Entity& e) { return e.shape == world::Shape::mesh; },
+//                            .draw = [&state](const world::Entity& e, DetailsEdit& edit) { ... }});
 //
 // Each card is drawn after the built-in ones (Transform, Shape, Look, Light,
 // Physics, Effect, Hair), in `order` then the order added, only for the things
 // `shows` accepts, and found by the Find a setting box by its title and
-// `settings`. Its controls change the thing through commands (rule 7):
-// DetailsEdit::set runs set_entity on it (dragging a control is one undo step),
-// DetailsEdit::run any other command. For a setting worked out by itself but
-// changeable on one thing, use Cards::auto_float / auto_choice / auto_check
-// (null in the command's field means automatic). list_details_cards lists
-// them.
+// `settings` (keep them the controls' labels). Its controls change things
+// only through commands (rule 7): DetailsEdit::set runs set_entity on the
+// picked thing, DetailsEdit::run any other command (set_road, set_material,
+// set_kit_breakable...); either way a control dragged over many frames is
+// one undo step. A card's draw should not add or remove things (the panel
+// stops drawing cards for this frame if the picked one goes). For settings
+// worked out by themselves but changeable on one thing, use
+// Cards::auto_float / auto_choice / auto_check (null in the command's field
+// means automatic). Settings of the whole world (weather, a quality level)
+// belong on a panel of their own (EditorLayout::add_panel), which may use
+// Cards too. list_details_cards lists the cards.
 #pragma once
 
 #include "giant/ai/json.h"
@@ -34,7 +42,7 @@ namespace giant::editor {
 struct DetailsEdit {
     // set_entity on the picked thing: {field: value}, joined into one undo step while a control is dragged.
     std::function<void(std::string_view field, ai::Json value)> set;
-    // Any command (its own undo step, as the command makes it).
+    // Any command; a control dragged over many frames is one undo step (the commands that join steps).
     std::function<void(std::string_view command, ai::Json args)> run;
 };
 
@@ -52,6 +60,8 @@ class DetailsCards {
 public:
     // False (adding nothing) for an empty or taken title, a built-in card's title, or no draw.
     bool add(DetailsCardSpec card);
+    // False when there is none by that title (a mod unloaded, a system shut down).
+    bool remove(std::string_view title);
     // By order, then the order added.
     std::span<const DetailsCardSpec> cards() const { return m_cards; }
     const DetailsCardSpec* find(std::string_view title) const;

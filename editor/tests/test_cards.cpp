@@ -7,6 +7,7 @@
 
 #include <imgui.h>
 
+#include <algorithm>
 #include <array>
 #include <optional>
 #include <span>
@@ -113,29 +114,87 @@ GIANT_TEST("editor cards: an automatic setting shows its own value until chosen;
     AutoEdit<float> f;
     AutoEdit<int> c;
     AutoEdit<bool> b;
-    ImVec2 dot{};
-    std::optional<float> chosen;
+    // Where each control's dot and the switch are, taken from the layout itself.
+    ImVec2 float_row{}, choice_row{}, check_row{}, check_box{};
+    std::optional<float> f_chosen;
+    std::optional<int> c_chosen;
+    std::optional<bool> b_chosen;
     const std::array<const char*, 3> names = {"Standard", "High", "Ultra"};
     const auto draw = [&] {
         cards.find_box();
         if (cards.begin("Breaking", "", {"Strength", "Quality", "Breaks"})) {
-            dot = ImVec2(ImGui::GetCursorScreenPos().x - ImGui::GetFontSize() * 0.6f, ImGui::GetCursorScreenPos().y + ImGui::GetFrameHeight() * 0.5f);
-            f = Cards::auto_float("Strength", 0.5f, chosen, 0.0f, 1.0f, "%.2f", "How much it takes to break.");
-            c = Cards::auto_choice("Quality", 1, std::nullopt, names, "How finely it breaks.");
-            b = Cards::auto_check("Breaks", true, std::optional<bool>(false), "Whether it can break.");
+            const auto row = [&] { return ImVec2(ImGui::GetCursorScreenPos().x, ImGui::GetCursorScreenPos().y + ImGui::GetFrameHeight() * 0.5f); };
+            float_row = row();
+            f = Cards::auto_float("Strength", 0.5f, f_chosen, 0.0f, 1.0f, "%.2f", "How much it takes to break.");
+            choice_row = row();
+            c = Cards::auto_choice("Quality", 1, c_chosen, names, "How finely it breaks.");
+            check_row = row();
+            b = Cards::auto_check("Breaks", true, b_chosen, "Whether it can break.");
+            check_box = ImVec2(ImGui::GetItemRectMin().x + ImGui::GetFrameHeight() * 0.5f, check_row.y);
             cards.end();
         }
         cards.finish();
     };
-    // Automatic: nothing changes by itself.
+    const auto click = [&](const ImVec2& at) {
+        imgui_frame(at, false, draw);
+        imgui_frame(at, true, draw);
+        imgui_frame(at, false, draw);
+    };
+    // The dot sits in the card's margin, left of the control.
+    const auto dot = [](ImVec2 row) { return ImVec2(row.x - ImGui::GetFontSize() * 0.55f, row.y); };
+
     for (int i = 0; i < 3; ++i) imgui_frame(ImVec2(-100, -100), false, draw);
     GIANT_CHECK(!f.changed && !c.changed && !b.changed);
-    // Chosen by hand: a click on its dot puts it back to automatic (changed, no value).
-    chosen = 0.9f;
+    // Automatic: no dot to click (a click in the margin does nothing).
+    click(dot(float_row));
+    GIANT_CHECK(!f.changed);
+    // The switch clicked while automatic (on): chosen, off.
+    imgui_frame(check_box, false, draw);
+    imgui_frame(check_box, true, draw);
+    GIANT_CHECK(!b.changed); // (a checkbox acts on release)
+    imgui_frame(check_box, false, draw);
+    GIANT_CHECK(b.changed && b.value == std::optional<bool>(false));
+    // Chosen by hand: each one's dot puts it back to automatic (changed, no value).
+    f_chosen = 0.9f;
+    c_chosen = 2;
+    b_chosen = false;
     imgui_frame(ImVec2(-100, -100), false, draw);
-    imgui_frame(dot, false, draw);
-    imgui_frame(dot, true, draw);
-    imgui_frame(dot, false, draw);
+    click(dot(float_row));
     GIANT_CHECK(f.changed && !f.value.has_value());
+    imgui_frame(ImVec2(-100, -100), false, draw);
+    click(dot(choice_row));
+    GIANT_CHECK(c.changed && !c.value.has_value());
+    imgui_frame(ImVec2(-100, -100), false, draw);
+    click(dot(check_row));
+    GIANT_CHECK(b.changed && !b.value.has_value());
+    ImGui::DestroyContext(ctx);
+}
+
+GIANT_TEST("editor cards: a drag that starts from automatic keeps one item id, so it is one undo step") {
+    ImGuiContext* ctx = ImGui::CreateContext();
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    ImGui::GetIO().IniFilename = nullptr;
+    Cards cards;
+    std::optional<float> chosen;
+    ImVec2 at{};
+    std::vector<ImGuiID> ids; // the last item's id after the control, each frame something changed
+    const auto draw = [&] {
+        if (cards.begin("Road", "", {"Wetness"})) {
+            const AutoEdit<float> w = Cards::auto_float("Wetness", 0.3f, chosen, 0.0f, 1.0f, "%.2f", "");
+            at = ImVec2(ImGui::GetItemRectMin().x + 20.0f, (ImGui::GetItemRectMin().y + ImGui::GetItemRectMax().y) * 0.5f);
+            if (w.changed) {
+                ids.push_back(ImGui::GetItemID()); // what EditorPanels::edit_group keys the undo step on
+                chosen = w.value;
+            }
+            cards.end();
+        }
+    };
+    for (int i = 0; i < 3; ++i) imgui_frame(ImVec2(-100, -100), false, draw);
+    imgui_frame(at, true, draw);
+    for (int i = 1; i <= 6; ++i) imgui_frame(ImVec2(at.x + 15.0f * static_cast<float>(i), at.y), true, draw);
+    imgui_frame(ImVec2(at.x + 90.0f, at.y), false, draw);
+    GIANT_CHECK(chosen.has_value() && ids.size() >= 2);
+    GIANT_CHECK(!ids.empty() && ids.front() != 0);
+    GIANT_CHECK(std::all_of(ids.begin(), ids.end(), [&](ImGuiID id) { return id == ids.front(); }));
     ImGui::DestroyContext(ctx);
 }

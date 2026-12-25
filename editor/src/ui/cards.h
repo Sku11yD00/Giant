@@ -14,14 +14,18 @@
 //
 // Automatic, with an override: most settings work themselves out (a material's
 // surface detail, a road's wetness, a piece's strength) and can be chosen by
-// hand on one thing. auto_float and auto_choice show the automatic value
-// dimmed with "Auto" beside it until one is chosen; then the reset dot puts it
-// back to automatic. The command's field takes the value, or null for
-// automatic:
+// hand on one thing. auto_float and auto_check show the automatic value dimmed
+// with "Auto" beside it, auto_choice reads "Auto (High)", until one is chosen;
+// then the reset dot puts it back to automatic. Use them inside a card (the
+// dot lives in its margin). Each label must be unique in its card ("##x"
+// suffixes are not shown). auto_float's format is a float format ("%.2f").
+// The command's field takes the value, or null for automatic (so the field's
+// schema allows null, ["number", "null"], and the command treats null as
+// automatic):
 //
 //   const AutoEdit<float> w = Cards::auto_float("Wetness", road.auto_wetness, road.wetness, 0, 1, "%.2f",
 //                                               "How wet the road looks.");
-//   if (w.changed) set("wetness", w.value ? Json(*w.value) : Json(nullptr));
+//   if (w.changed) edit.run("set_road", {{"road", road.name}, {"wetness", w.value ? Json(*w.value) : Json(nullptr)}});
 #pragma once
 
 #include <array>
@@ -58,7 +62,8 @@ public:
 
     // Before a setting's widget, inside a card: when `differs`, a dot in the card's margin on this row; true
     // when it is clicked (put `what`'s default back). Its card says so. Draws nothing otherwise.
-    static bool reset_dot(bool differs, std::string_view what);
+    // `tip`: its hover tip in place of "differs from its default".
+    static bool reset_dot(bool differs, std::string_view what, std::string_view tip = {});
 
     // A number worked out by itself (`automatic`) unless `chosen`; dragging it chooses one, the reset dot
     // puts it back to automatic. `about` explains the setting in its hover tip (the tip adds the automatic
