@@ -38,6 +38,9 @@ constexpr double k_step_tall = 1.35;     // metres (under a fall's least, WaterF
 constexpr double k_step_steepest = 0.35; // metres a metre: water falling more evenly than this has no steps, it is a fall already
 constexpr double k_step_uneven = 0.3;    // how much longer or shorter than the rest a step may be, of its length
 constexpr double k_step_fall = 0.96;     // how much of the fall the drops take (the pools between, the rest)
+constexpr double k_step_whole_width = 8.0; // metres: a river no wider steps from bank to bank, its boulders wedged across it
+constexpr double k_step_wide_width = 20.0; // and one this wide or wider only swells over them, k_step_wide_share of a step
+constexpr double k_step_wide_share = 0.3;
 constexpr double k_riffle_widths = 6.0;  // widths from riffle to riffle
 constexpr double k_riffle_run = 0.3;     // how much of that the riffle is
 constexpr double k_riffle_fall = 0.75;   // how much of the fall it takes
@@ -599,6 +602,12 @@ std::vector<RiverStep> river_steps(const std::vector<RecipeChannel::Sample>& s, 
     return out;
 }
 
+// How much of a step a river `width` metres wide takes: boulders wedge from bank to bank across a brook, not across
+// a wide river. (Whole at any width, a river 18 m wide ran to the sea down straight white stairs.)
+double step_share(double width) {
+    return 1.0 + (k_step_wide_share - 1.0) * smooth01((width - k_step_whole_width) / (k_step_wide_width - k_step_whole_width));
+}
+
 // The water of a river stepped down its slope, as real water runs: over a step's or a riffle's lip it drops, then
 // it stands all but level to the next. It meets the even slope it had at the end of every pool and is under it in
 // between (by a step's drop at most), so it never rises over a bank the even water kept within.
@@ -638,11 +647,15 @@ void stepped_levels(std::vector<RecipeChannel::Sample>& s, const std::vector<Riv
         const double reach = riffle ? k_riffle_run * run : share * drop / (fallen_by > k_step_tall ? k_step_slope_tall : k_step_slope);
         // (Steep already, or level: as it is.)
         const bool ledge = ledges[b] > ledges[a];
-        if (run > 0.0 && drop > 0.02 && reach < 0.7 * share * run && (riffle || (drop < k_step_steepest * run && !ledge))) {
+        if (run > 0.0 && drop > 0.02 && reach < 0.7 * share * run && !ledge &&
+            (riffle ? share * drop < k_step_steepest * reach : drop < k_step_steepest * run)) {
+            // (One share for the whole step: changing along it with the width, the water rose.)
+            const double taken = riffle ? 1.0 : step_share(static_cast<double>(s[a].width));
             for (usize i = a + 1; i < b; ++i) {
                 const double along = s[i].along - s[a].along;
                 const double fallen = along < reach ? share * along / reach : share + (1.0 - share) * (along - reach) / (run - reach);
-                s[i].level = std::min(s[i].level, static_cast<float>(top - fallen * drop));
+                const double even = static_cast<double>(s[i].level);
+                s[i].level = static_cast<float>(even + taken * std::min(top - fallen * drop - even, 0.0));
             }
         }
         a = b;
@@ -756,7 +769,9 @@ void shape_channel(const RecipeStep& step, RecipeChannel& c) {
                 const usize lip = steps[i].to;
                 const double run = s[lip].along - s[steps[i].from].along;
                 const double frac = run > 0.0 ? (p.along - s[steps[i].from].along) / run : 1.0;
-                bed = static_cast<double>(s[lip].level) - depth - 0.5 * depth * (1.0 - smooth01(frac * 2.0));
+                // (As much of it as the water steps: a wide river's lies more evenly under it.)
+                const double carved = static_cast<double>(s[lip].level) - depth - 0.5 * depth * (1.0 - smooth01(frac * 2.0));
+                bed = level - depth + step_share(static_cast<double>(s[steps[i].from].width)) * (carved - (level - depth));
                 break;
             }
             case ChannelType::cascade:

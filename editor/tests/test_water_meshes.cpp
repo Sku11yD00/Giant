@@ -961,7 +961,7 @@ GIANT_TEST("water meshes: a river running on into a lake or the sea carries its 
     // the current has died away) and none rides a swell; the river's own keep the river's.
     for (const render::WaterVertex& c : m.vertices()) {
         if (std::fabs(c.position.z - 20.0) > 20.0 || c.course_along < 0.0f) continue;
-        GIANT_CHECK(!c.swell);
+        GIANT_CHECK(!c.swell && c.thinned == 0.0f);
         if (c.position.x > 50.0 + 1e-3) GIANT_CHECK(c.look == 0);  // the lake's (first in the scene)
         if (c.position.x < 50.0 - 1e-3) GIANT_CHECK(c.look == 1);
     }
@@ -1055,6 +1055,39 @@ GIANT_TEST("water meshes: a river running on into a lake or the sea carries its 
                 if (outer == nullptr || std::fabs(c.position.z - 20.0) > std::fabs(outer->position.z - 20.0)) outer = &c;
             }
             GIANT_CHECK(outer != nullptr && outer->flow_x == 0.0f && outer->flow_z == 0.0f && outer->rapids == 0.0f);
+        }
+        // And it ends at no line on the sea: thinned out to nothing at its sides from half a width out, down its
+        // middle by k_plume_thins widths; whole at the mouth (its banks there) and all of the river above it.
+        std::vector<std::pair<double, float>> down;
+        for (const render::WaterVertex& c : m4.vertices()) {
+            const double into = c.position.x - 60.0, off = std::fabs(c.position.z - 20.0);
+            if (into < 1e-3) {
+                GIANT_CHECK(c.thinned < 1e-3f);
+                continue;
+            }
+            double half = 0.0;
+            for (const render::WaterVertex& o : m4.vertices()) {
+                if (std::fabs(o.position.x - c.position.x) < 1e-6) half = std::max(half, std::fabs(o.position.z - 20.0));
+            }
+            if (into > 3.0 + 1e-3 && off > half - 1e-6) GIANT_CHECK(c.thinned == 1.0f);
+            if (off < 1e-6) down.emplace_back(into, c.thinned);
+        }
+        std::sort(down.begin(), down.end());
+        GIANT_CHECK(down.size() > 10 && down.front().second < 0.2f && down.back().second == 1.0f);
+        for (usize k = 1; k < down.size(); ++k) {
+            GIANT_CHECK(down[k].second >= down[k - 1].second - 1e-6f);
+            GIANT_CHECK((down[k].second == 1.0f) == (down[k].first >= 6.0 * WaterMeshes::k_plume_thins - 1e-3));
+        }
+        // A river 200 m wide: its plume reaches k_plume_most, less than k_plume_thins widths, and is gone by there.
+        world::Water broad = higher;
+        for (world::RiverPoint& p : broad.path) p.width = 200.0f;
+        WaterMeshes wide;
+        wide.update(std::vector<world::Water>{sea, broad});
+        double furthest = 0.0;
+        for (const render::WaterVertex& c : wide.vertices()) furthest = std::max(furthest, c.position.x);
+        GIANT_CHECK(furthest > 200.0);
+        for (const render::WaterVertex& c : wide.vertices()) {
+            if (c.position.x > furthest - 1e-3) GIANT_CHECK(c.thinned > 0.999f);
         }
     }
     // A river that ends 10 m into the lake (as the recipe's do): its plume runs on past its end

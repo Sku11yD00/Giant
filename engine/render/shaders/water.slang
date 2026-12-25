@@ -798,6 +798,7 @@ struct WaterVaryings {
     float3 fall : FALL;     // a fall's sheet: metres across from its left edge, seconds fallen, its width (else all 0)
     float3 course : COURSE; // a river's own place: metres across from its left bank, metres down it (wrapped), 1 (else all 0)
     nointerpolation uint look : LOOK;
+    float shown : SHOWN;    // how much of it is left over the sea it spreads on (a river's plume; else 1)
     float shoal : SHOAL;    // the swell's share left here (1 over deep water; none on dry ground)
     float4 breaker : BREAKER; // a sea's breakers: the wave's rise a metre along x, z; waves by depth and clock; depth in breaking depths
     float4 lip : LIP;       // how much of the breakers holds; a lip's drawing: along it (0 crest to 1 edge), thrown (0 to 1), 1 where left out
@@ -863,7 +864,8 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
         const WaterBed bed = load_bed();
         float ground = 0.0;
         float2 rise = float2(0.0, 0.0);
-        if (push.sea_on != 0u && r < k_bed_reach) {
+        // (A plume's too: the swell dies away under it over the shallows as the sea's does.)
+        if (r < k_bed_reach) {
             bedded = bed.on != 0u && bed.samples != 0u && bed_ground(bed, p.xz, ground, rise);
         }
         if (bedded && (bed.on & 1u) != 0u) {
@@ -884,7 +886,7 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
         if (push.sea_on == 2u && !bedded) {
             gone = true;
         }
-        if (bedded) {
+        if (bedded && push.sea_on != 0u) {
             // (The breakers at the corner's own place: where the chop moved it is not where its wave is.)
             const Breaking k = breaking(bed, chop.xy, still, waves, asfloat(b.Load(look_at + 32u)), ground, rise);
             breaker = float4(k.slope, k.cycles, k.deep);
@@ -926,7 +928,10 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
         o.course = float3(float(((look >> 22u) & 0xffu) - 1u) / 4.0, float((look >> 9u) & 0x1fffu) * (k_course_period / 8191.0), 1.0);
     }
     o.rapids = rapids;
-    o.slope = float2(float(int(slope << 16) >> 16), float(int(slope) >> 16)) * (k_slope_most / 32767.0);
+    // (What rides the swell lies as the sea: how far it has thinned out over it in the slope's place.)
+    const bool rides = (look & k_swell_bit) != 0u;
+    o.slope = rides ? float2(0.0, 0.0) : float2(float(int(slope << 16) >> 16), float(int(slope) >> 16)) * (k_slope_most / 32767.0);
+    o.shown = rides ? 1.0 - float(slope & 0xffffu) / 65535.0 : 1.0;
     o.look = look;
     o.shoal = shoal;
     o.breaker = breaker;
@@ -1842,7 +1847,12 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // lower down, its edges drawn in raggedly), its froth's pattern, and how white (the lip glassy).
     // (Worked out before anything else is: a pixel none of it covers is left as it was drawn, at no more cost.)
     const bool sheet = i.fall.z > 0.0;
-    float veil = 1.0;
+    // (A river's plume thins out to nothing over the sea.)
+    float veil = i.shown;
+    if (veil <= 0.004) {
+        discard;
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
     float sheet_lumps = 0.5;
     float sheet_white = 1.0;
     float sheet_broken = 0.0;
@@ -2069,6 +2079,11 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         return float4(shade_below(f, screen_on, sky_on, sky, look, n, p, distance, v, footprint, depth, light) *
                           (1.0 - 0.8 * frozen),
                       veil);
+    }
+    // (The far side of the dip beside a rock, leaning away from the eye: bent back to just face it. A bright
+    // crescent of nothing but mirrored sky else.)
+    if (any(parted_lean != float2(0.0, 0.0))) {
+        n = normalize(n - v * max(dot(n, v) + 0.1, 0.0));
     }
     const float n_dot_v = saturate(dot(n, -v));
     // Fresnel (Schlick), n 1.33.
@@ -2803,8 +2818,9 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         color += (light.Load(int3(hit_px, 0)).rgb - traced) * (mirror_share * (1.0 - foam) * through * trust);
     }
     color = min(max(color, float3(0.0, 0.0, 0.0)), float3(60000.0, 60000.0, 60000.0));
-    // (Between a fall's strands what was drawn behind it shows, the rock and the pool it lands on: blended
-    // over them by how much of the pixel it covers; all other water covers its pixel whole.)
+    // (Between a fall's strands what was drawn behind it shows, the rock and the pool it lands on, and the sea
+    // through a thinned out plume: blended over them by how much of the pixel it covers; all other water covers
+    // its pixel whole.)
     if (lip_drawn) {
         // (A lip's edge is torn, and it comes out of the crest and breaks up as it lands.)
         const float torn = weather_noise(at, 0.5, 99u);

@@ -1360,7 +1360,7 @@ struct WaterVertex {
     u32 look;          // its look (low nine bits); the top bit: rides the swell (k_water_swell_bit); a fall's sheet: water.h's k_water_fall_*
     float flow[2];
     float rapids; // 0 to 1 (a fall's sheet: its width in metres)
-    u32 slope;    // the surface's slope x, z: snorm16 each (low, high) of k_water_slope_most
+    u32 slope;    // the surface's slope x, z: snorm16 each (low, high) of k_water_slope_most; riding the swell: how far it has thinned out (65535: gone)
 };
 static_assert(sizeof(WaterVertex) == 32);
 struct WaterLook {

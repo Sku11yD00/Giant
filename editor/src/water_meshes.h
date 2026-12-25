@@ -117,6 +117,7 @@ public:
     static constexpr double k_plume_most = 300.0;
     static constexpr double k_plume_fan = 2.5;
     static constexpr double k_plume_side = 0.75;
+    static constexpr double k_plume_thins = 3.0; // widths out over a sea by which it has thinned out to nothing
     static constexpr float k_churn_per_speed = 0.15f;
     static constexpr float k_churn_most = 0.35f;
     static constexpr double k_churn_widths = 2.0;

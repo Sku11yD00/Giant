@@ -462,13 +462,18 @@ void WaterMeshes::river_plume(const Plume& plume, const PlumeEnd& a, const Plume
                                               plume.churn * static_cast<float>(white)});
         const float flow_mid = static_cast<float>(plume.speed * carry);
         const float flow_side = static_cast<float>(plume.speed * side_carry);
-        const auto put = [&](double ox, double oz, float flow, float rapids, double across) {
+        // (Over a sea it thins out to nothing at its sides, from the mouth's banks on, and down its length: the
+        // sea's own surf, foam and chop come through. Whole, it lay on them as a slab with straight sides.)
+        const double left = std::max(1.0 - smooth01(into / std::min(k_plume_thins * plume.width, reach)), static_cast<double>(pool_white));
+        const double at_sides = 1.0 - smooth01(into / (0.5 * plume.width));
+        const auto put = [&](double ox, double oz, float flow, float rapids, double across, double middle) {
             render::WaterVertex v = vertex(x + ox, level, z + oz, static_cast<float>(tx) * flow, static_cast<float>(tz) * flow);
             v.rapids = rapids;
             v.slope_x = plume.slope_x;
             v.slope_z = plume.slope_z;
             v.look = plume.still; // (the still water's, put on when put together)
             v.swell = plume.swell;
+            if (plume.swell) v.thinned = static_cast<float>(1.0 - left * std::max(at_sides, smooth01(2.0 * middle)));
             if (coursed) {
                 v.course_along = static_cast<float>(std::clamp(plume.course + plume.course_way * into - turn, 0.0, period));
                 v.course_across = static_cast<float>(across);
@@ -481,7 +486,7 @@ void WaterMeshes::river_plume(const Plume& plume, const PlumeEnd& a, const Plume
             const double off = half * (1.0 - 2.0 * s);
             const float m = static_cast<float>(1.0 - std::fabs(1.0 - 2.0 * s));
             put(-tz * off, tx * off, flow_side + (flow_mid - flow_side) * m, side_rapids + (middle_rapids - side_rapids) * m,
-                2.0 * lane * s);
+                2.0 * lane * s, static_cast<double>(m));
         }
     }
     const u32 stride = columns + 1;
@@ -1247,6 +1252,7 @@ render::WaterVertex mix(const render::WaterVertex& a, const render::WaterVertex&
     v.rapids = a.rapids + (b.rapids - a.rapids) * f;
     v.slope_x = a.slope_x + (b.slope_x - a.slope_x) * f;
     v.slope_z = a.slope_z + (b.slope_z - a.slope_z) * f;
+    v.thinned = a.thinned + (b.thinned - a.thinned) * f;
     if (a.course_along >= 0.0f && b.course_along >= 0.0f) {
         v.course_along = a.course_along + (b.course_along - a.course_along) * f;
         v.course_across = a.course_across + (b.course_across - a.course_across) * f;

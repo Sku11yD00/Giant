@@ -675,11 +675,27 @@ GIANT_TEST("recipe water: a river drops and pools down its slope, under its bank
             GIANT_CHECK(near(c.front().level, c.front().ground - 0.4f, 1.0e-3f) && near(c.back().level, c.back().ground - 0.4f, 1.0e-3f));
             // (A plane bed runs even; so does what is too steep to stand between its steps. Drops under
             // 2 cm are left alone: a brook's riffles.)
-            if ((slope == 0.012f && width >= 2.0f) || (slope > 0.034f && slope < 0.26f)) {
+            // (A wide river past a brook's riffles only swells over its steps: no white stairs from bank to bank.)
+            const bool wide = width > 20.0f && slope > 0.034f;
+            if ((slope == 0.012f && width >= 2.0f) || (slope > 0.034f && slope < 0.26f && !wide)) {
                 GIANT_CHECK(still * 2 > c.size() && white > 10);
             }
             // (Over a step's lip it drops, no ramp: a steep brook's was one smooth chute.)
-            if (slope > 0.09f && slope < 0.26f) GIANT_CHECK(steepest > 0.4f);
+            if (slope > 0.09f && slope < 0.26f && !wide) GIANT_CHECK(steepest > 0.4f);
+            if (slope == 0.05f && width > 8.0f) {
+                // (The bed under a wide one lies as much more evenly: how far under the water it goes up and down.)
+                float shallow = 1.0e9f, deep = 0.0f;
+                for (usize i = c.size() / 4; i < c.size() * 3 / 4; ++i) {
+                    const float even = c[i].ground - 0.4f - c[i].bed;
+                    shallow = std::min(shallow, even);
+                    deep = std::max(deep, even);
+                }
+                GIANT_CHECK(width > 20.0f ? deep - shallow < 0.9f : deep - shallow > 1.2f);
+            }
+            if (wide && slope < 0.26f) {
+                GIANT_CHECK(steepest > 1.3f * slope);
+                GIANT_CHECK(steepest < 0.7f * slope + 0.3f * 0.75f);
+            }
             // The river drawn down it follows the steps: straight from point to point, never far off its level.
             std::vector<std::string> left_out;
             float off = 0.0f;
@@ -857,7 +873,8 @@ GIANT_TEST("ground recipe: a river's steps stay whole where its width changes, a
         double length;
     };
     for (const Case& t : {Case{0.012f, 5.0f, 10.0f, 1500.0}, Case{0.05f, 2.5f, 6.0f, 400.0}, Case{0.05f, 9.0f, 3.0f, 900.0},
-                          Case{0.012f, 60.0f, 60.0f, 2000.0}, Case{0.0145f, 400.0f, 400.0f, 2000.0}, Case{0.1f, 3.0f, 30.0f, 500.0}}) {
+                          Case{0.012f, 60.0f, 60.0f, 2000.0}, Case{0.0145f, 400.0f, 400.0f, 2000.0}, Case{0.1f, 3.0f, 30.0f, 500.0},
+                          Case{0.05f, 6.0f, 24.0f, 100.0}}) {
         GroundRecipe r;
         RecipeStep hill;
         hill.kind = RecipeStepKind::import;
@@ -871,7 +888,10 @@ GIANT_TEST("ground recipe: a river's steps stay whole where its width changes, a
         const RecipePrepared p = prepare_recipe(r, maps);
         const std::vector<RecipeChannel::Sample>& c = p.channels[1].samples;
         // In every quarter of it half the water stands (all but level), and it drops where its bed does.
+        // (But where steps, not riffles, run out over a wide river: they die down there.)
+        const bool steps = channel_type_of(static_cast<double>(t.slope)) != ChannelType::pool_riffle;
         for (usize quarter = 0; quarter < 4; ++quarter) {
+            if (steps && c[(quarter + 1) * c.size() / 4 - 1].width > 10.0f) continue;
             usize still = 0, all = 0;
             for (usize i = std::max<usize>(1, quarter * c.size() / 4); i < (quarter + 1) * c.size() / 4; ++i) {
                 still += c[i - 1].level - c[i].level < 0.4f * t.slope * static_cast<float>(c[i].along - c[i - 1].along) ? usize{1} : usize{0};
@@ -903,6 +923,8 @@ GIANT_TEST("ground recipe: a river's steps stay whole where its width changes, a
             ++drops;
             with_bed += c[i - 2].bed - c[i + 2].bed > 0.15f ? usize{1} : usize{0};
         }
+        // (The short one: only that its water never rises as it widens.)
+        if (t.length < 300.0) continue;
         GIANT_CHECK(drops > 10 && with_bed * 10 > drops * 9);
     }
 }

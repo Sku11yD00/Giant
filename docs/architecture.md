@@ -3401,7 +3401,9 @@ moved, turned off or given other numbers, and the ground follows.
   riffle's or step's lip and stands all but level to the next, always at or
   under its even slope, so it keeps within its banks. A step drops at 70 %
   and by less than a waterfall's 1.5 m, counting what the ground above it has
-  just dropped, no two steps alike in length; over a ledge of the ground's own
+  just dropped, no two steps alike in length; a river up to 8 m wide steps
+  whole, a wider one less and less (`step_share`), from 20 m only 0.3 of it: a
+  swell over its boulders, no stairs from bank to bank; over a ledge of the ground's own
   the water is left as it falls. A river too long for all its steps
   (`k_max_water_points`) is drawn from lip to lip where they are left out.
   Beds are blended over a width either side where one class meets another
@@ -7164,7 +7166,10 @@ on (by its name, when the meshes are put together) and on a sea ride the
 swell as the sea under them does (`WaterVertex::swell`; cut 2 m fine
 along and across there, at most 64 rows a stretch and 16 columns, to
 follow the waves as the sea's mesh does), so the plume is
-lit as that water and shows no edge where its current has died away; its
+lit as that water and shows no edge where its current has died away
+(and on a sea it thins out, `WaterVertex::thinned`: at its sides from half
+a width out, down its middle over 3 widths, blended over the sea already
+drawn under it, so the sea's own surf, chop and foam come through); its
 sides are still and unwhitened 0.75 widths out (a fall's pool alone
 boils right across); a river with a plume is cut again
 when the still water its ends lie in changes, not for other water; a river wholly in a lake lies still), a sea is handed over as its level and look (the renderer
