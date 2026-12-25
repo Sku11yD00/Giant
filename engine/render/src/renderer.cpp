@@ -9328,12 +9328,13 @@ void Renderer::copy_streaming_stats() {
 bool Renderer::ensure_voxel_light() {
     if (!m_voxel_light.valid() && !m_voxel_light_failed) {
         rhi::BufferDesc desc;
-        desc.size = u64{m_voxels->capacity()} * voxel::k_brick_voxels * 4;
+        // Two slots a voxel (voxel_gi.slang's light_slot): a thin voxel's light for each face.
+        desc.size = u64{m_voxels->capacity()} * voxel::k_brick_voxels * 2 * 4;
         desc.usage = rhi::BufferUsage::shader_read | rhi::BufferUsage::shader_write;
         desc.name = "voxel light";
         m_voxel_light = m_device.create_buffer(desc);
         if (!m_voxel_light.valid()) {
-            // Not tried again every frame (a failing 64 MiB allocation each
+            // Not tried again every frame (a failing 128 MiB allocation each
             // frame would hitch); turning gi off and on tries again.
             m_voxel_light_failed = true;
             log_error("render", "could not create the voxel light pool (out of GPU memory?); no global illumination");
@@ -9344,7 +9345,7 @@ bool Renderer::ensure_voxel_light() {
     // made then would hitch).
     if (m_voxel_light.valid() && !m_voxel_lamps.valid() && !m_voxel_lamps_failed) {
         rhi::BufferDesc desc;
-        desc.size = u64{m_voxels->capacity()} * voxel::k_brick_voxels * 4;
+        desc.size = u64{m_voxels->capacity()} * voxel::k_brick_voxels * 2 * 4; // (laid out as the light)
         desc.usage = rhi::BufferUsage::shader_read | rhi::BufferUsage::shader_write;
         desc.name = "voxel lamps";
         m_voxel_lamps = m_device.create_buffer(desc);

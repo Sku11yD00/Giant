@@ -76,7 +76,29 @@ u32 pack_voxel(const Vec3& color, const Vec3& normal) {
     if (nu == 0 && nv == 0) {
         return rgb | 255u << 16 | 255u << 24;
     }
+    // (127, 253 to 255) are thin voxels' (pack_thin_voxel): as (128, ...), all but the same.
+    if (nu == 127 && nv >= 253) {
+        return rgb | 128u << 16 | nv << 24;
+    }
     return rgb | std::max(nu, 1u) << 16 | nv << 24;
+}
+
+u32 pack_thin_voxel(const Vec3& color, u32 axis) {
+    const u32 code = axis == 0 ? 253u : axis == 1 ? 255u : 254u;
+    return (pack_voxel(color, {0.0f, 1.0f, 0.0f}) & 0xFFFFu) | 127u << 16 | code << 24;
+}
+
+u32 pack_faced_voxel(const Vec3& color, const Vec3& normal, float weight, const Vec3& spread) {
+    // (Faces mostly cancelling, a wall or floor thinner than the voxel: a thin voxel, across the
+    // axis its faces' normals mostly lie along; ties go to y, then x. Not where they had little
+    // facing to cancel: a tree's crowns added as points face nowhere, and lighting them for two
+    // faces would double a forest's lighting for nothing.)
+    const float most = std::max(spread.x, std::max(spread.y, spread.z));
+    if (weight > 0.0f && length(normal) < k_thin_normal * weight && most >= k_thin_facing * weight) {
+        const u32 axis = spread.y >= spread.x && spread.y >= spread.z ? 1u : spread.x >= spread.z ? 0u : 2u;
+        return pack_thin_voxel(color, axis);
+    }
+    return pack_voxel(color, normal);
 }
 
 u32 pack_water_voxel(const Vec3& color) { return pack_voxel(color, {0.0f, 1.0f, 0.0f}) & 0xFFFFu; }
@@ -153,6 +175,10 @@ Vec3 unpack_light(u32 light) {
 Vec3 unpack_normal(u32 voxel) {
     if (water_voxel(voxel) || cut_voxel(voxel)) {
         return {0.0f, 1.0f, 0.0f};
+    }
+    if (thin_voxel(voxel)) {
+        const u32 axis = thin_axis(voxel);
+        return {axis == 0 ? 1.0f : 0.0f, axis == 1 ? 1.0f : 0.0f, axis == 2 ? 1.0f : 0.0f};
     }
     const float u = static_cast<float>(voxel >> 16 & 255u) / 255.0f * 2.0f - 1.0f;
     const float v = static_cast<float>(voxel >> 24 & 255u) / 255.0f * 2.0f - 1.0f;
@@ -255,6 +281,7 @@ void BrickBuilder::add(u32 index, const Vec3& color, const Vec3& normal, float c
     sum.shapes = sum.shapes || (stand_in && !m_water);
     part.color += color * coverage;
     part.normal += normal * coverage;
+    part.spread += Vec3{std::fabs(normal.x), std::fabs(normal.y), std::fabs(normal.z)} * coverage;
     part.weight += coverage;
     if (stand_in && m_canopy && !m_water) {
         sum.canopy += coverage;
@@ -423,6 +450,7 @@ u32 BrickBuilder::add_point(const Vec3& at, u32 triangles, float area, const Vec
     part.color += color * (coverage * n);
     const bool facing = std::isfinite(normals.x) && std::isfinite(normals.y) && std::isfinite(normals.z);
     part.normal += (facing ? normals : Vec3{}) * coverage;
+    part.spread += (facing ? Vec3{std::fabs(normals.x), std::fabs(normals.y), std::fabs(normals.z)} : Vec3{}) * coverage;
     part.weight += coverage * n;
     if (stand_in && m_canopy) {
         // (Its top, not its middle: a crown added as a point reaches half its height over it. Past
@@ -495,6 +523,7 @@ u32 BrickBuilder::add_block(const Vec3& lo, const Vec3& hi, const Vec3& color, f
                 }
                 sum.stand.color += color * share;
                 sum.stand.normal += Vec3{0.0f, 1.0f, 0.0f} * share;
+                sum.stand.spread += Vec3{0.0f, 1.0f, 0.0f} * share;
                 sum.stand.weight += share;
                 sum.block += share;
                 sum.block_bottom = std::min(sum.block_bottom, bottom);
@@ -556,6 +585,7 @@ Brick BrickBuilder::build() const {
         if (!(own.lying >= 0.5f) && sum.ground.weight > 0.0f) {
             own.color += sum.ground.color;
             own.normal += sum.ground.normal;
+            own.spread += sum.ground.spread;
             own.weight += sum.ground.weight;
             own.cover += sum.ground.cover;
             own.solid = own.solid || sum.ground.solid;
@@ -623,19 +653,19 @@ Brick BrickBuilder::build() const {
                                        : 1.0f;
                 brick.set(i, pack_cut_voxel(crown * k_leaf_voxel_shade, 0.0f, high < 31.0f / 32.0f ? high : 1.0f), true);
             } else {
-                // (Opposite faces in one voxel, a thin wall, cancel: +Y.) A stand-in's voxel is its
-                // own alone, the ground in it left out: where its underside is buried, what it
-                // rests on faces up in the underside's place (a house's wall and a crate are
+                // (Opposite faces in one voxel, a thin wall, cancel: a thin voxel, lit for each
+                // face.) A stand-in's voxel is its own alone, the ground in it left out: where its
+                // underside is buried, what it rests on faces up in the underside's place (a house's wall and a crate are
                 // stand-ins: their foot's voxels face up and out, the ground's beside them too).
                 // (A crown's finer voxel, plain: still its leaves' colour alone where it has leaves
                 // made as triangles, so the light it gives back is not bark's.)
                 const Vec3 plain = leafy && sum.leaves > 0.0f ? sum.leaf_color / sum.leaves : color;
-                brick.set(i, pack_voxel(plain, buried ? sum.stand.normal - sum.under_stand * 2.0f : sum.stand.normal), true);
+                brick.set(i, pack_faced_voxel(plain, buried ? sum.stand.normal - sum.under_stand * 2.0f : sum.stand.normal, sum.stand.weight, sum.stand.spread), true);
             }
         } else if (sum.water.weight > 0.0f && (sum.water.cover >= k_water_share || (sum.water.cover > 1e-3f && !fills(own, i)))) {
             brick.set(i, pack_water_voxel(sum.water.color / sum.water.weight));
         } else if (fills(own, i)) {
-            brick.set(i, pack_voxel(own.color / own.weight, own.normal));
+            brick.set(i, pack_faced_voxel(own.color / own.weight, own.normal, own.weight, own.spread));
         }
     }
     return brick;

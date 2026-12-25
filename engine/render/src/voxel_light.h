@@ -1,8 +1,9 @@
 // Which voxel bricks get their light worked out each frame (global
 // illumination, docs/architecture.md "Global illumination").
 //
-// The light pool sits beside the voxel world's brick pool: one u32 per
-// voxel (voxel::pack_light), brick after brick, in the same pool indices.
+// The light pool sits beside the voxel world's brick pool: two u32 slots per
+// voxel (voxel::pack_light; the second a thin voxel's back face's), brick after
+// brick, in the same pool indices.
 // The GPU lights a budgeted number of bricks a frame (voxel_light.slang);
 // this picks them:
 // - a brick just put in a pool index is first cleared to "not lit" (what

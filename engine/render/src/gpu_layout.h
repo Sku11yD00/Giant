@@ -618,7 +618,7 @@ struct ResolveExtras {
     // What uses the voxel fields at the top (either sets them).
     u32 far_on;   // bit 0: the far field marches; bits 8 to 15: how dark its stand-ins' shadows are, of 255 (0: none)
     u32 gi_on;    // 1: bounce light from the lit voxels (voxel_gi.slang)
-    u32 gi_light; // write descriptor of the voxel light pool (u32 per voxel, brick after brick)
+    u32 gi_light; // write descriptor of the voxel light pool (two u32 slots per voxel, brick after brick: voxel_gi.slang light_slot)
     // Reflections. Bit 0: voxel cones (needs gi_on); bit 1: glossy pixels
     // are marked for the screen reflections pass.
     u32 reflect_on;
