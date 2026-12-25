@@ -1701,80 +1701,130 @@ GIANT_TEST("rhi: d3d12 draws a pass without targets that writes a buffer") {
     GIANT_CHECK(device->validation_errors() == 0);
 }
 
-// The software adapter gets a frame's new pipelines a few at a time, the frame sent in parts: every
-// buffer must come out as if it had gone at once.
-GIANT_TEST("rhi: d3d12 a frame sent in parts for its new pipelines keeps buffers' states and contents") {
+// The software adapter gets a frame's new pipelines a few at a time, the frame cut where the next comes
+// in: states, contents, passes and the UI must come out as if it had gone at once.
+GIANT_TEST("rhi: d3d12 a frame cut for its new pipelines draws and copies as one sent whole") {
     auto device = warp_device();
     if (device == nullptr) {
         return;
     }
-    ComputePipelineDesc desc;
-    desc.compute = shaders::test_fill_cs();
-    std::array<PipelineHandle, 3> fills{};
-    for (PipelineHandle& fill : fills) {
-        fill = device->create_pipeline(desc);
-        GIANT_CHECK(fill.valid());
+    ComputePipelineDesc fill_desc;
+    fill_desc.compute = shaders::test_fill_cs();
+    const std::array<PipelineHandle, 2> fills{device->create_pipeline(fill_desc), device->create_pipeline(fill_desc)};
+    GraphicsPipelineDesc draw_desc;
+    draw_desc.vertex = shaders::test_draw_vs();
+    draw_desc.pixel = shaders::test_draw_ps();
+    draw_desc.color_formats[0] = Format::rgba8_srgb;
+    draw_desc.cull = CullMode::none;
+    const std::array<PipelineHandle, 2> draws{device->create_pipeline(draw_desc), device->create_pipeline(draw_desc)};
+    for (const PipelineHandle p : {fills[0], fills[1], draws[0], draws[1]}) {
+        GIANT_CHECK(p.valid());
     }
     constexpr u32 k_count = 64;
+    constexpr u64 k_bytes = k_count * 4;
     BufferDesc gpu_desc;
-    gpu_desc.size = k_count * 4;
+    gpu_desc.size = k_bytes;
     gpu_desc.usage = BufferUsage::shader_read | BufferUsage::shader_write;
     const BufferHandle first = device->create_buffer(gpu_desc);
     const BufferHandle second = device->create_buffer(gpu_desc);
     BufferDesc readback_desc;
-    readback_desc.size = k_count * 4 * 3;
+    readback_desc.size = k_bytes * 4;
     readback_desc.memory = Memory::readback;
     const BufferHandle readback = device->create_buffer(readback_desc);
-    std::array<u32, k_count> given{};
-    given.fill(77);
-    BufferHandle late{};
-    // (Twice: the second frame's pipelines are not new, so it goes as one.)
+    constexpr u32 k_size = 16;
+    TextureDesc color_desc;
+    color_desc.width = k_size;
+    color_desc.height = k_size;
+    color_desc.format = Format::rgba8_srgb;
+    color_desc.usage = TextureUsage::render_target;
+    const TextureHandle color = device->create_texture(color_desc);
+    const TextureHandle white = white_ui_texture(*device);
+    const UiQuad quad(6, 0, 10, 16, rgba(255, 0, 0, 255), ui_texture_id(white));
+    // Clip positions: a triangle at the left edge, one at the right.
+    const std::array<float, 12> corners{-1, -1, 0, -1, -1, 3, 1, -1, 0, -1, 1, 3};
+    struct DrawPush {
+        float color[4];
+        u32 positions;
+        u32 position_base;
+        float depth;
+        u32 pad;
+    };
+    // (Twice: the second frame has no new pipeline and goes whole.)
     for (u32 frame = 0; frame < 2; ++frame) {
+        const u64 cuts = device->counts().frame_cuts;
         CommandList* cmd = device->begin_frame(nullptr);
         GIANT_CHECK(cmd != nullptr);
         if (cmd == nullptr) {
             break;
         }
+        const auto filled = [&](u32 value) {
+            std::array<u32, k_count> values{};
+            values.fill(value);
+            return device->create_buffer(gpu_desc, {reinterpret_cast<const u8*>(values.data()), sizeof(values)});
+        };
         const auto fill = [&](u32 with, BufferHandle buffer, u32 start) {
             cmd->barrier(buffer, ResourceState::shader_write);
             cmd->set_pipeline(fills[with]);
             cmd->push(std::array<u32, 4>{device->write_descriptor(buffer), k_count, start + frame, 0});
             cmd->dispatch(1);
         };
-        cmd->begin_timing("in parts");
+        const auto keep = [&](u32 slot, BufferHandle buffer) {
+            cmd->barrier(buffer, ResourceState::copy_source);
+            cmd->copy_buffer(readback, slot * k_bytes, buffer, 0, k_bytes);
+        };
+        const TransientMemory positions = cmd->upload_array(std::span<const float>(corners));
+        const BufferHandle early = filled(55);
         fill(0, first, 1000);
-        // Out of COMMON twice before the frame is cut at the next pipeline.
+        // Out of COMMON twice before the cut.
         cmd->barrier(first, ResourceState::common);
-        cmd->barrier(first, ResourceState::copy_source);
-        fill(1, second, 2000);
-        cmd->copy_buffer(readback, 0, first, 0, k_count * 4); // in the state it had before the cut
-        // Data given after a cut, read after another.
-        if (frame == 0) {
-            late = device->create_buffer(gpu_desc, {reinterpret_cast<const u8*>(given.data()), sizeof(given)});
-        }
-        cmd->barrier(late, ResourceState::copy_source);
-        cmd->barrier(second, ResourceState::copy_source);
-        cmd->copy_buffer(readback, k_count * 4, second, 0, k_count * 4);
-        fill(2, first, 3000);
-        cmd->copy_buffer(readback, k_count * 8, late, 0, k_count * 4);
-        cmd->end_timing();
+        cmd->barrier(first, ResourceState::shader_read);
+        fill(1, second, 2000); // cut 1
+        // Data given after a cut, read in that same part; then `first`, not yet used in this part,
+        // moved on from the state it had before the cut.
+        const BufferHandle late = filled(77);
+        keep(2, early);
+        keep(3, late);
+        keep(0, first);
+        keep(1, second);
+        cmd->set_pipeline(draws[0]); // cut 2; and set before the pass it is used in, which is cut 3
+        RenderPassDesc pass;
+        pass.colors[0] = {color, LoadOp::clear, {0.0f, 0.0f, 0.0f, 1.0f}};
+        cmd->begin_render_pass(pass);
+        cmd->push(DrawPush{{0, 1, 0, 1}, positions.descriptor, positions.offset, 0.5f, 0});
+        cmd->draw(3);
+        cmd->set_pipeline(draws[1]);
+        cmd->push(DrawPush{{0, 0, 1, 1}, positions.descriptor, positions.offset + 6 * u32{sizeof(float)}, 0.5f, 0});
+        cmd->draw(3);
+        cmd->end_render_pass();
+        cmd->draw_ui(color, quad.frame()); // cut 4
         device->end_frame();
+        GIANT_CHECK(device->counts().frame_cuts - cuts == (frame == 0 ? u64{4} : u64{0}));
         const auto values = as_u32(device->read_buffer(readback));
-        GIANT_CHECK(values.size() == k_count * 3);
-        if (values.size() == k_count * 3) {
+        GIANT_CHECK(values.size() == k_count * 4);
+        if (values.size() == k_count * 4) {
             GIANT_CHECK(values[0] == 1000 + frame && values[63] == 1126 + frame);
             GIANT_CHECK(values[64] == 2000 + frame && values[127] == 2126 + frame);
-            GIANT_CHECK(values[128] == 77 && values[191] == 77);
+            GIANT_CHECK(values[128] == 55 && values[191] == 55);
+            GIANT_CHECK(values[192] == 77 && values[255] == 77);
         }
-        const auto last = as_u32(device->read_buffer(first));
-        GIANT_CHECK(last.size() == k_count && last[0] == 3000 + frame);
+        const auto pixels = device->read_texture(color);
+        GIANT_CHECK(pixels.size() == k_size * k_size * 4);
+        if (pixels.size() == k_size * k_size * 4) {
+            GIANT_CHECK(near(pixel(pixels, k_size, 2, 8), {0, 255, 0, 255}));
+            GIANT_CHECK(near(pixel(pixels, k_size, 13, 8), {0, 0, 255, 255}));
+            GIANT_CHECK(near(pixel(pixels, k_size, 8, 8), {255, 0, 0, 255}));
+        }
+        device->destroy(early);
+        device->destroy(late);
     }
-    for (const PipelineHandle fill : fills) {
-        device->destroy(fill);
+    for (const PipelineHandle p : {fills[0], fills[1], draws[0], draws[1]}) {
+        device->destroy(p);
     }
-    for (const BufferHandle buffer : {first, second, late, readback}) {
+    for (const BufferHandle buffer : {first, second, readback}) {
         device->destroy(buffer);
     }
+    device->destroy(color);
+    device->destroy(white);
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
 }

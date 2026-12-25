@@ -417,7 +417,8 @@ private:
     // The software adapter (WARP) compiles a pipeline's shaders when a submission first draws with
     // it, and a frame that brought in a dozen, the shading shader among them, took the device away
     // (0x887A0005) once they were too much together, though each was fine alone. So there a frame's
-    // new pipelines go out a render pass or compute shader at a time. Never on a real GPU.
+    // new pipelines go out a render pass (all it uses) or compute shader at a time. Never on a real
+    // GPU. A timing scope open across a cut counts the wait for the first part too.
     void send_new_pipelines();
     void check_graphics(bool mesh) const;
     ID3D12Resource* args_resource(BufferHandle args, u64 offset, u64 bytes);
@@ -578,7 +579,7 @@ private:
     void collect_timings();
     bool init_timing();
     void decay_buffer_states();
-    void wait_for_previous_frame();
+    bool wait_for_previous_frame(); // false: there was none, or the device is lost
     void submit_uploads(Frame& frame); // the frame's upload list, if one is open
     void submit_list();                // m_list: closed and sent
     bool pick_adapter(bool software, ComPtr<IDXGIAdapter1>& out);
@@ -2533,16 +2534,15 @@ CommandList* D3D12Device::begin_frame(SwapChain* swap_chain) {
     return &m_commands;
 }
 
-void D3D12Device::wait_for_previous_frame() {
+bool D3D12Device::wait_for_previous_frame() {
     const u64 previous = m_frame_slots[(m_frame_index + k_frames - 1) % k_frames].fence;
     if (previous != 0 && !m_lost) {
         const auto wait_start = std::chrono::steady_clock::now();
         wait_for(previous);
         m_wait_ms += std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - wait_start).count();
-        if (!m_lost) {
-            ++m_counts.frame_waits;
-        }
+        return !m_lost;
     }
+    return false;
 }
 
 void D3D12Device::submit_uploads(Frame& frame) {
@@ -2592,7 +2592,10 @@ void D3D12Device::send_part() {
     frame.upload_timed = false;
     submit_uploads(frame);
     submit_list();
+    const auto wait_start = std::chrono::steady_clock::now();
     wait_for(signal());
+    m_wait_ms += std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - wait_start).count();
+    ++m_counts.frame_cuts;
     if (!check_gpu(m_list->Reset(frame.allocator.Get(), nullptr), "Reset(rest of the frame)")) {
         return;
     }
@@ -2646,7 +2649,9 @@ void D3D12Device::end_frame() {
     // frame before being done when a frame is sent. GPU-bound, it costs the
     // gap between frames (~1% at 51 fps, 4K); CPU-bound, the frame before is
     // long done and it costs nothing.
-    wait_for_previous_frame();
+    if (wait_for_previous_frame()) {
+        ++m_counts.frame_waits;
+    }
     ++m_frame_index;
     submit_uploads(frame);
     submit_list();
@@ -3334,13 +3339,14 @@ void D3D12CommandList::draw_ui(TextureHandle target, const UiFrame& ui) {
         }
     }
     barrier(target, ResourceState::render_target);
+    // (Before the target is bound: on the software adapter this may cut the list, send_new_pipelines.)
+    set_pipeline(hdr ? m_device.ui_hdr_pipeline() : m_device.ui_pipeline());
     const D3D12_CPU_DESCRIPTOR_HANDLE rtv = m_device.rtv(t->ui_rtv);
     m_list->OMSetRenderTargets(1, &rtv, FALSE, nullptr);
     const float w = static_cast<float>(t->desc.width);
     const float h = static_cast<float>(t->desc.height);
     const D3D12_VIEWPORT viewport{0.0f, 0.0f, w, h, 0.0f, 1.0f};
     m_list->RSSetViewports(1, &viewport);
-    set_pipeline(hdr ? m_device.ui_hdr_pipeline() : m_device.ui_pipeline());
 
     struct UiPush {
         float scale[2];

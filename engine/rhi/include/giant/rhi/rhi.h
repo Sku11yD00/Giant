@@ -428,6 +428,7 @@ struct DeviceCounts {
     u64 released = 0;
     u64 heaps = 0; // d3d12: shared heaps for small buffers made (0: none, all committed)
     u64 frame_waits = 0; // d3d12: frames sent to the GPU only once the frame before was done there (all but the first)
+    u64 frame_cuts = 0;  // d3d12's software adapter: times a frame was cut in two, to bring its new pipelines in a few at a time
 };
 
 // Live buffers or textures of one name (Device::live_resources). `bytes`:
