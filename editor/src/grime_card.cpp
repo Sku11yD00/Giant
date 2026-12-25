@@ -1,6 +1,7 @@
 #include "grime_card.h"
 
 #include "editor_commands.h"
+#include "mesh_library.h"
 #include "ui/cards.h"
 #include "ui/icons.h"
 
@@ -19,6 +20,15 @@ void value(DetailsEdit& edit, std::string_view label, const char* field, float a
     edit.set("grime", {{field, v.value ? ai::Json(*v.value) : ai::Json(nullptr)}});
 }
 
+// What of it a thing takes, as scene_render draws it (emit, entity_blotches): what bends out of shape
+// only its copy's brightness, what can move no dirt from ground it may leave.
+bool bends(const EditorState& state, const world::Entity& e) {
+    if (world::hangs(e.shape)) return true;
+    const MeshLibrary::Mesh* file = e.shape == world::Shape::mesh && state.meshes != nullptr ? state.meshes->find(e.mesh) : nullptr;
+    return file != nullptr && file->skinned != nullptr;
+}
+bool stays(const world::Entity& e) { return e.body != world::BodyKind::dynamic && !e.swing.on; }
+
 } // namespace
 
 void add_grime_card(EditorState& state) {
@@ -27,25 +37,31 @@ void add_grime_card(EditorState& state) {
     card.icon = icons::layers;
     card.about = "Dirt and wear laid over its look, worked out from its surface (brick, wood, metal...).";
     card.settings = {"Brightness spread", "Blotches", "Blotch size", "Ground dirt", "Ground dirt height", "Ground creep"};
-    // (A kit's pieces and a decal have materials of their own.)
-    card.shows = [](const world::Entity& e) { return e.shape != world::Shape::kit && e.shape != world::Shape::decal; };
-    card.draw = [](const world::Entity& e, DetailsEdit& edit) {
+    // (A kit's pieces and a decal have materials of their own; glass, skin, eyes and hair take no grime: grime_of.)
+    card.shows = [](const world::Entity& e) {
+        const world::Material& m = e.material;
+        return e.shape != world::Shape::kit && e.shape != world::Shape::decal && !m.glass && !m.skin && !m.eye && !m.hair_cards;
+    };
+    card.draw = [&state](const world::Entity& e, DetailsEdit& edit) {
         const world::Grime& given = e.material.grime;
         world::Material plain = e.material;
         plain.grime = {};
         const world::GrimeValues automatic = world::grime_of(plain);
         value(edit, "Brightness spread", "copy_tone", automatic.copy_tone, given.copy_tone, 0.0f, 1.0f, "%.2f",
               "How much copies of the same thing differ in brightness.");
+        if (bends(state, e)) return;
         value(edit, "Blotches", "noise", automatic.noise, given.noise, 0.0f, 1.0f, "%.2f",
-              "Large soft patches of dirt, running on from one piece to the next.");
+              "Large soft patches of dirt, running on from one piece to the next (what can move carries its own).");
         value(edit, "Blotch size", "noise_size", automatic.noise_size, given.noise_size, world::k_grime_noise_size_min,
               world::k_grime_noise_size_max, "%.2f m", "How large the patches are.");
+        if (!stays(e)) return;
         value(edit, "Ground dirt", "ground", automatic.ground, given.ground, 0.0f, 1.0f, "%.2f",
-              "Dirt splashed up its sides from the ground. 0 on inside walls keeps them clean.");
+              "Dirt splashed up its sides from the terrain. 0 on inside walls keeps them clean.");
         value(edit, "Ground dirt height", "ground_height", automatic.ground_height, given.ground_height,
               world::k_grime_ground_height_min, world::k_grime_ground_height_max, "%.2f m", "How far up the dirt reaches.");
         value(edit, "Ground creep", "seam", automatic.seam, given.seam, 0.0f, world::k_grime_seam_max, "%.2f m",
-              "How far the terrain's own grass, sand or snow creeps up its foot, so it meets the ground in no hard line.");
+              "How far the terrain's own grass, sand or snow creeps up its foot, so it meets the ground in no hard line. "
+              "Less on small things, none on what stands on a road. 0 on inside walls keeps them clean.");
     };
     state.details_cards.add(std::move(card));
 }
