@@ -35,6 +35,7 @@
 #include "unseen_frames.h"
 #include "editor_commands.h"
 #include "lakes_filling.h"
+#include "live_cells.h"
 #include "live_snapshot.h"
 #include "mcp_pump.h"
 #include "mesh_library.h"
@@ -867,6 +868,8 @@ int run(const Options& options) {
     editor::connect_walkers(state);
     editor::RagdollState ragdolls(physics, animation, &walkers); // after them: its ragdolls leave the physics first
     state.ragdolls = &ragdolls;
+    // The cells something live is in now (live_cells.h; kept to reuse its storage).
+    std::unordered_set<world::CellCoord, world::CellCoordHash> live_cells_now;
     people.ragdolls = &ragdolls;
     editor::connect_ragdolls(state);
     editor::connect_growth(state);
@@ -2483,6 +2486,12 @@ int run(const Options& options) {
                 world_streaming.settings.entities_per_frame = std::max(a_frame, editor::k_loading_entities_per_frame);
                 world_streaming.settings.reads_in_flight = std::max(at_once, editor::k_loading_reads_in_flight);
                 world_streaming.settings.more_readers = std::max(readers, editor::MoreWorkers::for_loading());
+            }
+            // (What play moved stays, wherever the camera goes: the outside goes on while you are deep in a dungeon.)
+            if (world_streaming.unloads_next()) {
+                const editor::LiveSource live[] = {{&physics.poses(), false}, {&walkers.poses(), true}, {&ragdolls.poses(), true}};
+                editor::live_cells(state.scene, live, &physics.piece_poses(), live_cells_now);
+                world_streaming.set_held(live_cells_now);
             }
             // (What has grown is seen from as far as its size now takes it.)
             world_streaming.set_seen_more(

@@ -323,7 +323,7 @@ GIANT_TEST("terrain: loading is strict") {
     GIANT_CHECK(contains(load_error(with_rows(rows_of("0 1 2 3 4 5 6 x"))), "terrain.tiles[0].heights[0]"));
     GIANT_CHECK(contains(load_error(with_rows(rows_of("0 1 2 3 4 5 6 7,"))), "one space apart"));
     GIANT_CHECK(contains(load_error(with_rows(rows_of("0 1 2 3 4 5 6 10001"))), "-10000 to 10000"));
-    GIANT_CHECK(contains(load_error(with_rows(rows_of("0 1 2 3 4 5 6 nan"))), "-10000 to 10000"));
+    GIANT_CHECK(load_error(with_rows(rows_of("0 1 2 3 4 5 6 nan"))).empty()); // a hole (Terrain, "Holes")
     GIANT_CHECK(contains(load_error(with_rows(rows_of("0 1 2 3 4 5 6 inf"))), "-10000 to 10000"));
     GIANT_CHECK(contains(load_error(with_rows("[1, 2, 3, 4, 5, 6, 7, 8]")), "string of numbers"));
     GIANT_CHECK(contains(load_error(with_rows(good, R"( "colour": 1,)")), "terrain.colour is not a known key"));
@@ -1221,4 +1221,148 @@ GIANT_TEST("terrain patches: a way's place in the images: turned a quarter, move
     GIANT_CHECK(terrain_layer_patches(layer));
     layer.patches = false; // (a pattern with a direction: wind ripples, paving)
     GIANT_CHECK(!terrain_layer_patches(layer));
+}
+
+// --- Holes (a cave's or a dungeon's mouth) ----------------------------------------
+
+namespace {
+// Samples of `t` that are holes, counted.
+usize holes_in(const Terrain& t) {
+    usize n = 0;
+    for (const auto& [cell, h] : t.tiles()) n += static_cast<usize>(std::count_if(h.begin(), h.end(), [](float v) { return std::isnan(v); }));
+    return n;
+}
+} // namespace
+
+GIANT_TEST("terrain holes: none in a triangle with a corner in one, ground right beside it") {
+    Terrain t;
+    t.set_samples(8); // 8 m apart
+    Terrain::Heights h(64, 10.0f);
+    h[3 * 8 + 3] = std::numeric_limits<float>::quiet_NaN(); // sample (3, 3): at (24, 24)
+    t.set({0, 0}, h);
+    GIANT_CHECK(!t.sample(3, 3).has_value() && t.sample(4, 3).value() == 10.0f);
+    // The six triangles round (24, 24) are gone; the rest of their squares' neighbours stand.
+    GIANT_CHECK(!t.height_at(24.0, 24.0).has_value());
+    GIANT_CHECK(!t.height_at(20.0, 22.0).has_value()); // square (2, 2), upper triangle: corner (3, 3)
+    GIANT_CHECK(!t.height_at(26.0, 30.0).has_value()); // square (3, 3), b >= a: corners (3,3) (3,4) (4,4)
+    // Square (3, 2)'s triangle off the diagonal ((3,2) (4,2) (4,3)) has no corner in it: ground.
+    GIANT_CHECK(t.height_at(30.0, 18.0).value() == 10.0);
+    // Square (2, 3)'s upper triangle ((2,3) (2,4) (3,4)): ground.
+    GIANT_CHECK(t.height_at(17.0, 31.0).value() == 10.0);
+    GIANT_CHECK(t.height_at(4.0, 4.0).value() == 10.0);
+}
+
+GIANT_TEST("terrain holes: the hole brush cuts a mouth, other brushes and dents leave it, fill closes it") {
+    Terrain t;
+    t.set_samples(16); // 4 m apart
+    t.set({0, 0}, slope(t, {0, 0}, 20.0f, 0.0f, 0.0f));
+    t.set({1, 0}, slope(t, {1, 0}, 20.0f, 0.0f, 0.0f));
+    std::vector<CellCoord> changed;
+    Brush b;
+    b.op = BrushOp::hole;
+    b.radius = 10.0;
+    b.falloff = 0.5f;
+    const u64 before = t.version({0, 0});
+    apply_brush(t, b, 64.0, 32.0, changed); // across the two tiles' border
+    GIANT_CHECK(changed.size() == 2 && t.version({0, 0}) != before);
+    // Where the brush is at least half: the inner 7.5 m.
+    GIANT_CHECK(!t.height_at(64.0, 32.0).has_value() && !t.sample(16, 8).has_value());
+    GIANT_CHECK(t.height_at(64.0, 50.0).value() == 20.0);
+    const usize cut = holes_in(t);
+    GIANT_CHECK(cut > 4 && cut < 25);
+
+    // Raise, lower, smooth, flatten and a crater leave the hole a hole (and change no tile only for it).
+    for (const BrushOp op : {BrushOp::raise, BrushOp::lower, BrushOp::smooth, BrushOp::flatten}) {
+        Brush o;
+        o.op = op;
+        o.radius = 6.0;
+        o.height = 5.0f;
+        changed.clear();
+        apply_brush(t, o, 64.0, 32.0, changed);
+        GIANT_CHECK(holes_in(t) == cut);
+        GIANT_CHECK(changed.empty()); // (the dab reaches only the hole)
+    }
+    changed.clear();
+    apply_dent(t, Dent{4.0, 2.0f}, 64.0, 32.0, changed);
+    GIANT_CHECK(holes_in(t) == cut);
+    // Smoothing beside it reads no hole (no NaN creeps out).
+    Brush smooth;
+    smooth.op = BrushOp::smooth;
+    smooth.radius = 16.0;
+    apply_brush(t, smooth, 64.0, 32.0, changed);
+    GIANT_CHECK(holes_in(t) == cut);
+    for (const auto& [cell, h] : t.tiles()) {
+        for (const float v : h) GIANT_CHECK(std::isnan(v) || std::fabs(v - 20.0f) < 2.5f);
+    }
+    // A second cut over the same place changes nothing.
+    changed.clear();
+    apply_brush(t, b, 64.0, 32.0, changed);
+    GIANT_CHECK(changed.empty() && holes_in(t) == cut);
+
+    // Fill: level with the ground round it (the crater's rim and the smoothing moved it a little).
+    Brush fill;
+    fill.op = BrushOp::fill;
+    fill.radius = 12.0;
+    fill.height = -500.0f; // (unused: the dab reaches ground)
+    changed.clear();
+    apply_brush(t, fill, 64.0, 32.0, changed);
+    GIANT_CHECK(holes_in(t) == 0 && changed.size() == 2);
+    GIANT_CHECK(std::fabs(t.height_at(64.0, 32.0).value() - 20.0) < 2.5);
+    // A fill over ground changes nothing.
+    changed.clear();
+    apply_brush(t, fill, 64.0, 32.0, changed);
+    GIANT_CHECK(changed.empty());
+    // A fill reaching no ground at all takes `height`.
+    Terrain all;
+    all.set_samples(8);
+    all.set({0, 0}, Terrain::Heights(64, std::numeric_limits<float>::quiet_NaN()));
+    fill.radius = 4.0;
+    apply_brush(all, fill, 32.0, 32.0, changed);
+    GIANT_CHECK(all.sample(4, 4).value() == -500.0f);
+}
+
+GIANT_TEST("terrain holes: kept in scene and cell files and copies, as nan") {
+    Scene s;
+    s.terrain.set_samples(8);
+    Terrain::Heights h(64, 2.5f);
+    h[9] = std::numeric_limits<float>::quiet_NaN();
+    h[10] = -std::numeric_limits<float>::quiet_NaN(); // ("-nan": written as nan all the same)
+    s.terrain.set({3, -1}, h);
+    const std::string text = save_scene(s);
+    GIANT_CHECK(contains(text, " nan nan ") && !contains(text, "-nan"));
+    Scene back;
+    GIANT_CHECK(!load_scene(text, back).has_value());
+    const Terrain::Heights& got = *back.terrain.find({3, -1});
+    GIANT_CHECK(std::isnan(got[9]) && std::isnan(got[10]) && got[11] == 2.5f && holes_in(back.terrain) == 2);
+    GIANT_CHECK(save_scene(back) == text);
+
+    const std::string cell = save_cell({3, -1}, {}, &h);
+    std::vector<Entity> entities;
+    std::optional<Terrain::Heights> heights;
+    GIANT_CHECK(!load_cell(cell, {3, -1}, 8, entities, heights).has_value());
+    GIANT_CHECK(heights && std::isnan((*heights)[9]) && (*heights)[0] == 2.5f);
+    // Still strict: an infinity is no hole.
+    std::string inf = text;
+    inf.replace(inf.find(" nan nan "), 9, " inf nan ");
+    Scene refused;
+    GIANT_CHECK(load_scene(inf, refused).has_value());
+
+    const Terrain copy = s.terrain;
+    GIANT_CHECK(holes_in(copy) == 2);
+}
+
+GIANT_TEST("terrain holes: the far ground stands a mouth's block for ground, a block all hole stays one") {
+    const usize n = k_far_samples;
+    // A 64-sample tile (1 m) into a level-1 chunk: every 16th sample (4 a side).
+    Terrain::Heights tile(64 * 64, 4.0f);
+    tile[0] = std::numeric_limits<float>::quiet_NaN();   // the block's own sample: a hole
+    tile[1] = 6.0f;                                     // (in that block)
+    for (u32 j = 16; j < 32; ++j) {
+        for (u32 i = 16; i < 32; ++i) tile[j * 64 + i] = std::numeric_limits<float>::quiet_NaN(); // a block all hole
+    }
+    Terrain::Heights chunk(n * n, 0.0f);
+    far_fill(1, {0, 0}, {0, 0}, &tile, 64, chunk);
+    GIANT_CHECK(chunk[0] > 4.0f && chunk[0] < 4.1f); // the block's ground, not a gap
+    GIANT_CHECK(std::isnan(chunk[1 * n + 1]));
+    GIANT_CHECK(chunk[2] == 4.0f);
 }
