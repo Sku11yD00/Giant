@@ -1427,6 +1427,7 @@ MeshId Renderer::add_mesh(std::shared_ptr<PreparedMesh> prepared) {
         m_voxels->id_reused(id); // (one replace_mesh removed, its copies not yet seen with the other)
         m_meshes[id] = std::move(mesh);
     }
+    free_later(std::move(prepared)); // (its tables, megabytes of a big mesh's)
     ++m_meshes_version;
     return id;
 }

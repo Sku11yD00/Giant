@@ -213,11 +213,11 @@ GIANT_TEST("cluster cache: meshes made on several threads at once are each kept 
         for (const geometry::TriangleMesh& mesh : meshes) {
             threads.emplace_back([&make, &mesh] { make(mesh); });
         }
-        // (The same mesh by two threads at once: both write, one name, a whole file either way.)
+        // (The same mesh by two threads at once: one makes it, the other reads it.)
         threads.emplace_back([&make, &meshes] { make(meshes[0]); });
         for (std::thread& t : threads) t.join();
     }
-    GIANT_CHECK(cache.stats().refused == 0);
+    GIANT_CHECK(cache.stats().refused == 0 && cache.stats().built == 6 && cache.stats().read == 2); // (the one asked for twice: made once)
     GIANT_CHECK(files(folder).size() == 6); // a far form and a hierarchy each, no part file left
     // Asked for now, each is read back, the same as made here.
     const ClusterCache::Stats before = cache.stats();

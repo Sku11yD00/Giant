@@ -1509,10 +1509,16 @@ triangles but draws ~245,000; a conifer ~500,000.
   8 GB, the longest unread going first. Change what `build_clusters`
   gives for the same triangles and that version moves on. A part's
   far form (`simplify_part`, through `assembly_far_mesh`'s `simplify`)
-  is kept the same way. A choppable tree's two cut trunks are prepared
-  on threads of their own (`ClusterCache::prepare`) while the whole
-  trunk is on the main one, so a first import takes about one trunk's
-  time, not three; a slow import's log line says its seconds step by
+  is kept the same way. An import has two halves: `prepare` reads and makes
+  everything on any thread and changes nothing, `upload_next` and
+  `commit` hand it to the renderer and the library on the main one. A
+  choppable tree's cut meshes (two whole trees and some hundreds of small
+  pieces) are prepared on four threads beside the tree itself, so a first
+  import takes about one trunk's time, not three. `load_later` does the
+  first half in the background, one file at a time on threads below the
+  frame's; `poll` uploads up to 40 meshes or 2 ms a frame, never in play,
+  then puts all of them into the library in one frame (the scene is made
+  anew once); a slow import's log line says its seconds step by
   step (file, cut, far mesh, clusters, assembly parts, upload).
 - **Files' parts** must sit beside the `.assembly` file or in a folder
   under it (no absolute paths, nothing up out of it).

@@ -9,7 +9,10 @@
 // and the builder's version (geometry::k_cluster_build_version), so an export made anew builds anew.
 
 #include <atomic>
+#include <condition_variable>
 #include <filesystem>
+#include <mutex>
+#include <set>
 #include <span>
 #include <string>
 #include <vector>
@@ -48,7 +51,7 @@ public:
     };
     Stats stats() const { return {m_read.load(), m_built.load(), m_refused.load()}; }
     // Whether anything is kept (a folder was given). build and simplify may be called from
-    // several threads at once: each works on files of its own name, and the counts are atomic.
+    // several threads at once: a file is made by the first to ask, read by the rest.
     bool keeps() const { return !m_folder.empty(); }
 
     // The file as bytes and back (its own check: a cut-off or altered file reads as nothing).
@@ -66,7 +69,23 @@ private:
     // Written whole or not at all; then the folder kept within its room.
     bool write_file(const std::filesystem::path& file, const std::vector<u8>& bytes);
 
+    // A file's name held by one thread at a time, from looking for it to having written it.
+    class Turn {
+    public:
+        Turn(ClusterCache& cache, std::string name);
+        ~Turn();
+        Turn(const Turn&) = delete;
+        Turn& operator=(const Turn&) = delete;
+
+    private:
+        ClusterCache& m_cache;
+        std::string m_name;
+    };
+
     std::filesystem::path m_folder;
+    std::mutex m_turns;
+    std::condition_variable m_turn_over;
+    std::set<std::string> m_held;
     std::atomic<u64> m_read{0}, m_built{0}, m_refused{0};
     std::atomic<u64> m_parts{0}; // (part files written: no two share a name)
 };

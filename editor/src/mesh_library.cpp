@@ -7,6 +7,7 @@
 
 #include "giant/anim/motion.h"
 #include "giant/core/log.h"
+#include "giant/core/thread_time.h"
 #include "giant/geometry/assembly.h"
 #include "giant/geometry/breakable.h"
 #include "giant/geometry/chop.h"
@@ -30,6 +31,7 @@
 #include <optional>
 #include <set>
 #include <mutex>
+#include <new>
 #include <span>
 #include <sstream>
 #include <string>
@@ -960,12 +962,20 @@ bool apply_chop(const ChopName& name, const AssemblySource& from, const ChopSour
     if (name.what == "open" || name.what == "top") {
         // (Only these two draw the assembly: the stump, faces and notches are meshes of their
         // own, and never copy a trunk of millions of triangles to throw it away.)
-        assembly = from;
-        geometry::Assembly& a = assembly->assembly;
         const bool top = name.what == "top";
-        a.parts[source->part] = top ? c.top : c.open;
+        assembly.emplace();
+        assembly->look = from.look;
+        assembly->leaf_triangles = from.leaf_triangles;
+        assembly->warnings = from.warnings;
+        geometry::Assembly& a = assembly->assembly;
+        a.leaf_triangles = from.assembly.leaf_triangles;
+        a.far_error = from.assembly.far_error;
+        // (Its whole trunk, the most of it by far, is not copied to be thrown away.)
+        for (usize p = 0; p < from.assembly.parts.size(); ++p) {
+            a.parts.push_back(p == source->part ? (top ? c.top : c.open) : from.assembly.parts[p]);
+        }
         std::vector<geometry::AssemblyPlacement> kept;
-        for (geometry::AssemblyPlacement at : a.placements) {
+        for (geometry::AssemblyPlacement at : from.assembly.placements) {
             if (at.part == source->part) {
                 at = geometry::AssemblyPlacement{source->part}; // (the trunk was cut where it stands)
             } else if (top && at.position.y < c.cut.center.y) {
@@ -1152,6 +1162,13 @@ struct MeshLibrary::Prepared {
     std::vector<std::pair<std::string, std::unique_ptr<Prepared>>> chops;
     std::string steps; // how long each step took
     float seconds = 0.0f;
+    // Handed to the renderer so far (upload_next); `up`: all of it.
+    usize chops_up = 0;
+    usize parts_up = 0;
+    usize skins_up = 0;
+    bool placed = false;
+    bool up = false;
+    float handing = 0.0f; // seconds of the main thread's
 };
 
 struct MeshLibrary::Job {
@@ -1176,13 +1193,14 @@ MeshLibrary::Loaded MeshLibrary::load(std::string_view path) {
     const std::string file = normalize(path);
     // (On its way already: what is made of it is not made twice.)
     if (Job* const on_its_way = job(file); on_its_way != nullptr && !on_its_way->done) return finish(*on_its_way);
+    forget_loading(file); // (it failed before: tried again now)
     return import(file, nullptr);
 }
 
 MeshLibrary::Loaded MeshLibrary::reload(std::string_view path) {
     const std::string file = normalize(path);
     // (One on its way may have read the file before it changed: let go, and read anew.)
-    std::erase_if(m_jobs, [&](const std::unique_ptr<Job>& j) { return j->path == file && !j->done; });
+    let_go(file);
     return import(file, const_cast<Mesh*>(find_normalized(file)));
 }
 
@@ -1275,9 +1293,10 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
                 // Its two cut trees, each as long to make as the whole one, on a thread each; the
                 // many small ones (a notch's bands) shared between two more.
                 std::array<std::vector<std::string>, 4> hands;
-                for (usize w = 0; w < whats.size(); ++w) hands[w < 2 ? w : 2 + w % 2].push_back(whats[w]);
+                for (usize w = 0; w < whats.size(); ++w) hands[w < 2 ? w : 2 + (w / 2) % 2].push_back(whats[w]);
                 for (std::vector<std::string>& hand : hands) {
                     const auto make = [this, own, base = path, hand = std::move(hand), job] {
+                        if (job != nullptr) defer_this_thread(); // (the frame's threads first)
                         std::vector<std::unique_ptr<Prepared>> made;
                         for (const std::string& what : hand) made.push_back(prepare(base + std::string(k_chop_marker) + what, &own, job));
                         return made;
@@ -1285,7 +1304,7 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
                     try {
                         chopping.push_back(std::async(std::launch::async, make));
                     } catch (const std::system_error&) {
-                        chopping.push_back(std::async(std::launch::deferred, make)); // (no thread to be had: here, when waited for)
+                        chopping.push_back(std::async(std::launch::deferred, make)); // (no thread to be had: on this one, when waited for)
                     }
                 }
             }
@@ -1854,16 +1873,91 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
 }
 
 MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) {
-    // (Its meshes wait to be handed over whole here: a caller of load or reload gets it at once.)
     const std::unique_ptr<Prepared> prepared = prepare(path, nullptr, nullptr);
-    if (!prepared->error.empty()) return {nullptr, prepared->error};
-    commit_chops(*prepared, replace != nullptr, prepared->chops.size());
+    while (upload_next(*prepared)) {}
     return commit(*prepared, replace);
 }
 
-MeshLibrary::Loaded MeshLibrary::commit(Prepared& prepared, Mesh* replace) {
-    if (!prepared.error.empty()) return {nullptr, prepared.error};
+void MeshLibrary::release(const Mesh& mesh) {
+    if (m_renderer == nullptr) return;
+    if (mesh.id != render::k_no_mesh) m_renderer->remove_mesh(mesh.id);
+    for (const Part& part : mesh.parts) {
+        if (part.id != render::k_no_mesh) m_renderer->remove_mesh(part.id);
+    }
+    for (const render::MeshId part : mesh.assembly_parts) m_renderer->remove_mesh(part);
+    // (Copies made from them stay: they share the geometry, not the mesh.)
+    for (const render::MeshId source : mesh.skin_sources) m_renderer->remove_mesh(source);
+}
+
+void MeshLibrary::release(Prepared& prepared) {
+    if (prepared.mesh != nullptr) release(*prepared.mesh);
+    prepared.mesh.reset();
+    for (auto& [what, one] : prepared.chops) {
+        if (one != nullptr) release(*one);
+    }
+    prepared.chops.clear();
+}
+
+bool MeshLibrary::upload_next(Prepared& prepared) {
+    // A choppable tree's cut meshes first.
+    for (; prepared.chops_up < prepared.chops.size(); ++prepared.chops_up) {
+        Prepared* const one = prepared.chops[prepared.chops_up].second.get();
+        if (one != nullptr && one->error.empty() && upload_next(*one)) return true;
+    }
+    if (m_renderer == nullptr || !prepared.error.empty() || prepared.mesh == nullptr || prepared.up) return false;
     const auto start = std::chrono::steady_clock::now();
+    Mesh& mesh = *prepared.mesh;
+    const auto fail = [&](const char* what) {
+        release(prepared);
+        prepared.error = prepared.path + ": could not upload " + what + " to the GPU";
+        return false;
+    };
+    const Skinned* const skin = prepared.skinned.get();
+    const usize skins = skin == nullptr ? 0 : std::max<usize>(skin->parts().size(), 1);
+    if (mesh.id == render::k_no_mesh) {
+        mesh.id = m_renderer->add_mesh(std::move(prepared.whole));
+        if (mesh.id == render::k_no_mesh) return fail("the mesh");
+    } else if (prepared.parts_up < mesh.parts.size()) {
+        const usize p = prepared.parts_up++;
+        mesh.parts[p].id = m_renderer->add_mesh(std::move(prepared.parts[p]));
+        if (mesh.parts[p].id == render::k_no_mesh) return fail("the mesh's parts");
+    } else if (mesh.assembly_parts.size() < prepared.assembly_parts.size()) {
+        const render::MeshId id = m_renderer->add_mesh(std::move(prepared.assembly_parts[mesh.assembly_parts.size()]));
+        if (id == render::k_no_mesh) return fail("the assembly's parts");
+        mesh.assembly_parts.push_back(id);
+    } else if (prepared.assembly && !prepared.placed) {
+        // The far mesh set as the assembly of its parts.
+        prepared.placed = true;
+        std::vector<render::AssemblyPart> placed;
+        placed.reserve(prepared.placements.size());
+        for (const geometry::AssemblyPlacement& at : prepared.placements) {
+            placed.push_back({mesh.assembly_parts[at.part], at.position, at.rotation, at.scale});
+        }
+        if (!m_renderer->set_assembly(mesh.id, placed, prepared.far_error)) {
+            mesh.warnings.push_back("the renderer refused its parts: drawn as its far mesh at every distance");
+        }
+    } else if (prepared.skins_up < skins) {
+        // What its animated copies are made from: all of it, or none (the animation's own way then).
+        const usize p = prepared.skins_up++;
+        const render::MeshId source = m_renderer->add_skinned_mesh(skin->parts().empty() ? skin->clusters() : skin->parts()[p],
+                                                                   static_cast<u32>(skin->skeleton.size()));
+        if (source != render::k_no_mesh) {
+            mesh.skin_sources.push_back(source);
+        } else {
+            for (const render::MeshId made : mesh.skin_sources) m_renderer->remove_mesh(made);
+            mesh.skin_sources.clear();
+            prepared.skins_up = skins;
+        }
+    } else {
+        prepared.up = true;
+        return false;
+    }
+    prepared.handing += std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
+    return true;
+}
+
+MeshLibrary::Loaded MeshLibrary::commit(Prepared& prepared, Mesh* replace, bool within) {
+    if (!prepared.error.empty()) return {nullptr, prepared.error};
     const std::string& path = prepared.path;
     std::unique_ptr<Mesh> mesh = std::move(prepared.mesh);
     if (prepared.skinned != nullptr) {
@@ -1889,88 +1983,34 @@ MeshLibrary::Loaded MeshLibrary::commit(Prepared& prepared, Mesh* replace) {
         }
         mesh->skinned = std::move(prepared.skinned);
     }
-    if (m_renderer != nullptr) {
-        mesh->id = m_renderer->add_mesh(std::move(prepared.whole));
-        if (mesh->id == render::k_no_mesh) {
-            return {nullptr, path + ": could not upload the mesh to the GPU"};
-        }
-        for (usize p = 0; p < mesh->parts.size(); ++p) {
-            mesh->parts[p].id = m_renderer->add_mesh(std::move(prepared.parts[p]));
-            if (mesh->parts[p].id == render::k_no_mesh) {
-                m_renderer->remove_mesh(mesh->id);
-                for (usize made = 0; made < p; ++made) m_renderer->remove_mesh(mesh->parts[made].id);
-                return {nullptr, path + ": could not upload the mesh's parts to the GPU"};
-            }
-        }
-        if (prepared.assembly) {
-            // Its parts, each a mesh, then the far mesh set as the assembly of them.
-            for (std::shared_ptr<render::PreparedMesh>& part : prepared.assembly_parts) {
-                const render::MeshId id = m_renderer->add_mesh(std::move(part));
-                if (id == render::k_no_mesh) {
-                    m_renderer->remove_mesh(mesh->id);
-                    for (const render::MeshId made : mesh->assembly_parts) m_renderer->remove_mesh(made);
-                    return {nullptr, path + ": could not upload the assembly's parts to the GPU"};
-                }
-                mesh->assembly_parts.push_back(id);
-            }
-            std::vector<render::AssemblyPart> placed;
-            placed.reserve(prepared.placements.size());
-            for (const geometry::AssemblyPlacement& at : prepared.placements) {
-                placed.push_back({mesh->assembly_parts[at.part], at.position, at.rotation, at.scale});
-            }
-            if (!m_renderer->set_assembly(mesh->id, placed, prepared.far_error)) {
-                mesh->warnings.push_back("the renderer refused its parts: drawn as its far mesh at every distance");
-            }
-        }
-        if (mesh->skinned != nullptr) {
-            // What its animated copies are made from: all of it, or none (the animation's own way then).
-            const MeshLibrary::Skinned& skin = *mesh->skinned;
-            const u32 joints = static_cast<u32>(skin.skeleton.size());
-            const usize count = skin.parts().empty() ? 1 : skin.parts().size();
-            for (usize p = 0; p < count; ++p) {
-                const render::MeshId source =
-                    m_renderer->add_skinned_mesh(skin.parts().empty() ? skin.clusters() : skin.parts()[p], joints);
-                if (source == render::k_no_mesh) {
-                    for (const render::MeshId made : mesh->skin_sources) m_renderer->remove_mesh(made);
-                    mesh->skin_sources.clear();
-                    break;
-                }
-                mesh->skin_sources.push_back(source);
-            }
-        }
-    }
-    const float handing = std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
+    const float handing = prepared.handing;
     mesh->import_seconds = prepared.seconds + handing;
     char upload[32];
     std::snprintf(upload, sizeof(upload), ", upload %.2f", static_cast<double>(handing));
     const std::string steps = prepared.steps + upload;
     const bool choppable = prepared.choppable;
-    char seconds[32];
-    std::snprintf(seconds, sizeof(seconds), "%.2f", static_cast<double>(mesh->import_seconds));
-    log_info("editor", "imported " + path + ": " + std::to_string(mesh->triangles) + " triangles, " +
-                           std::to_string(mesh->clusters) + " clusters in " +
-                           std::to_string(mesh->levels) + " levels (" + seconds + " s)" +
-                           (mesh->parts.empty() ? std::string() : ", " + std::to_string(mesh->parts.size()) + " parts") +
-                           (mesh->skinned ? ", skinned: " + std::to_string(mesh->skinned->skeleton.size()) +
-                                                " joints, " + std::to_string(mesh->skinned->clips.size()) + " clips"
-                                          : std::string()) +
-                           (mesh->import_seconds >= 1.0f ? "; seconds: " + steps : std::string()));
+    // (A tree's cut meshes, hundreds of them in one frame: only one that was slow.)
+    if (!within || mesh->import_seconds >= 1.0f) {
+        char seconds[32];
+        std::snprintf(seconds, sizeof(seconds), "%.2f", static_cast<double>(mesh->import_seconds));
+        log_info("editor", "imported " + path + ": " + std::to_string(mesh->triangles) + " triangles, " +
+                               std::to_string(mesh->clusters) + " clusters in " +
+                               std::to_string(mesh->levels) + " levels (" + seconds + " s)" +
+                               (mesh->parts.empty() ? std::string() : ", " + std::to_string(mesh->parts.size()) + " parts") +
+                               (mesh->skinned ? ", skinned: " + std::to_string(mesh->skinned->skeleton.size()) +
+                                                    " joints, " + std::to_string(mesh->skinned->clips.size()) + " clips"
+                                              : std::string()) +
+                               (prepared.chops.empty() ? std::string() : ", " + std::to_string(prepared.chops.size()) + " cut meshes") +
+                               (mesh->import_seconds >= 1.0f ? "; seconds: " + steps : std::string()));
+    }
     for (const std::string& w : mesh->warnings) {
         log_warning("editor", path + ": " + w);
     }
     if (replace != nullptr) {
-        if (m_renderer != nullptr) {
-            m_renderer->remove_mesh(replace->id);
-            for (const Part& part : replace->parts) m_renderer->remove_mesh(part.id);
-            for (const render::MeshId part : replace->assembly_parts) m_renderer->remove_mesh(part);
-            // (Copies made from them stay: they share the geometry, not the mesh.)
-            for (const render::MeshId source : replace->skin_sources) m_renderer->remove_mesh(source);
-        }
-        std::shared_ptr<const Mesh::Chop> chopped = std::move(replace->chop);
+        release(*replace);
         *replace = std::move(*mesh);
-        replace->chop = choppable ? std::move(chopped) : nullptr; // (its meshes stay, made again before it: commit_chops)
-        ++m_version;
-        if (choppable) name_chops(*replace, prepared);
+        if (choppable) commit_chops(*replace, prepared);
+        if (!within) ++m_version;
         // Other characters that use its animation files (read again just now) get their clips anew.
         if (const auto it = m_animations.find(path); it != m_animations.end() && replace->skinned != nullptr) {
             const std::vector<std::string> files = it->second;
@@ -1988,25 +2028,9 @@ MeshLibrary::Loaded MeshLibrary::commit(Prepared& prepared, Mesh* replace) {
     m_meshes.push_back(std::move(mesh));
     Mesh* const made = m_meshes.back().get();
     m_by_path[made->path] = made;
-    ++m_version;
-    if (choppable) name_chops(*made, prepared);
+    if (choppable) commit_chops(*made, prepared);
+    if (!within) ++m_version;
     return {made, {}};
-}
-
-usize MeshLibrary::commit_chops(Prepared& prepared, bool again, usize most) {
-    usize handed = 0;
-    for (auto& [what, one] : prepared.chops) {
-        if (one == nullptr) continue;
-        if (handed++ == most) return 1;
-        const auto found = m_by_path.find(one->path);
-        // (One loaded already stays, unless its tree is read again.)
-        if (found == m_by_path.end() || again) {
-            const Loaded loaded = commit(*one, found != m_by_path.end() ? found->second : nullptr);
-            if (loaded.mesh == nullptr) log_warning("editor", loaded.error);
-        }
-        one.reset();
-    }
-    return 0;
 }
 
 MeshLibrary::Job* MeshLibrary::job(const std::string& path) const {
@@ -2028,15 +2052,22 @@ MeshLibrary::Loading MeshLibrary::how_far(const Job& job) {
 
 MeshLibrary::Loading MeshLibrary::load_later(std::string_view path, bool again) {
     const std::string file = normalize(path);
+    const Mesh* const there = find_normalized(file);
     if (Job* const known = job(file)) {
-        if (known->done) known->ended = std::chrono::steady_clock::now(); // (still asked about)
-        return how_far(*known);
+        // The answer to this very asking; not one that read the file before it was to be read
+        // again, nor one that failed where the file has been loaded since.
+        const bool answers = (known->again || !again) && !(known->done && known->loaded.mesh == nullptr && there != nullptr);
+        if (answers) {
+            if (known->done) known->ended = std::chrono::steady_clock::now(); // (still asked about)
+            return how_far(*known);
+        }
+        let_go(file);
     }
-    if (const Mesh* const mesh = find_normalized(file); mesh != nullptr && !again) {
-        Loading there;
-        there.done = true;
-        there.loaded = {mesh, {}};
-        return there;
+    if (there != nullptr && !again) {
+        Loading loaded;
+        loaded.done = true;
+        loaded.loaded = {there, {}};
+        return loaded;
     }
     auto made = std::make_unique<Job>();
     made->path = file;
@@ -2058,11 +2089,22 @@ std::vector<std::pair<std::string, MeshLibrary::Loading>> MeshLibrary::loading()
     return out;
 }
 
+void MeshLibrary::let_go(const std::string& path) {
+    for (std::unique_ptr<Job>& j : m_jobs) {
+        if (j->path != path) continue;
+        j->stop.store(true);
+        if (j->prepared != nullptr) release(*j->prepared); // (what of it the renderer has)
+        // (Its thread ends when it next looks, seconds away in a big trunk: not waited for here.)
+        if (j->making.valid()) m_ending.push_back(std::move(j));
+    }
+    std::erase_if(m_jobs, [&](const std::unique_ptr<Job>& j) { return j == nullptr || j->path == path; });
+}
+
 MeshLibrary::Loaded MeshLibrary::finish(Job& job) {
     if (job.prepared == nullptr) {
         job.prepared = job.making.valid() ? job.making.get() : prepare(job.path, nullptr, nullptr);
     }
-    if (job.prepared->error.empty()) commit_chops(*job.prepared, job.again, job.prepared->chops.size());
+    while (upload_next(*job.prepared)) {}
     // (Loaded by hand meanwhile: over it.)
     job.loaded = commit(*job.prepared, const_cast<Mesh*>(find_normalized(job.path)));
     job.prepared.reset();
@@ -2073,46 +2115,69 @@ MeshLibrary::Loaded MeshLibrary::finish(Job& job) {
 }
 
 void MeshLibrary::poll(double ms) {
+    std::erase_if(m_ending, [](const std::unique_ptr<Job>& j) { return j->making.wait_for(std::chrono::seconds(0)) == std::future_status::ready; });
     if (m_jobs.empty()) return;
     const auto start = std::chrono::steady_clock::now();
     const auto spent = [&] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count(); };
     std::erase_if(m_jobs, [&](const std::unique_ptr<Job>& j) {
         return j->done && std::chrono::duration<float>(start - j->ended).count() > k_forget_seconds;
     });
-    usize running = 0;
-    u32 handed = 0;
-    for (const std::unique_ptr<Job>& j : m_jobs) {
-        if (j->done) continue;
-        if (j->prepared == nullptr && !j->making.valid()) {
-            if (running >= k_most_loading) continue;
+    const auto next = std::find_if(m_jobs.begin(), m_jobs.end(), [](const std::unique_ptr<Job>& j) { return !j->done; });
+    // (One at a time, one let go of counted: a big tree takes gigabytes and five threads.)
+    if (next == m_jobs.end()) return;
+    Job& now = **next;
+    if (now.prepared == nullptr) {
+        if (!now.making.valid()) {
+            if (!m_ending.empty()) return;
             try {
-                j->making = std::async(std::launch::async, [this, at = j.get()] { return prepare(at->path, nullptr, at); });
+                now.making = std::async(std::launch::async, [this, &now] {
+                    defer_this_thread();
+                    // (What goes wrong in it, memory running out say, is its error, not the editor's end.)
+                    std::string why = "it could not be read";
+                    try {
+                        return prepare(now.path, nullptr, &now);
+                    } catch (const std::bad_alloc&) {
+                        why = "not enough memory";
+                    } catch (const std::exception& e) {
+                        why = e.what();
+                    }
+                    auto failed = std::make_unique<Prepared>();
+                    failed->path = now.path;
+                    failed->error = now.path + ": " + why;
+                    return failed;
+                });
             } catch (const std::system_error&) {
-                continue; // (no thread to be had: the next frame asks again)
+                return; // (no thread to be had: the next frame asks again)
             }
         }
-        ++running;
-        if (j->prepared == nullptr) {
-            if (j->making.wait_for(std::chrono::seconds(0)) != std::future_status::ready) continue;
-            j->prepared = j->making.get();
-        }
-        // The cut meshes first, then the tree, so it is never there without them.
-        bool all = !j->prepared->error.empty();
-        while (!all && handed < k_poll_meshes && spent() < ms) {
-            all = commit_chops(*j->prepared, j->again, 1) == 0;
-            ++handed;
-        }
-        if (all && handed < k_poll_meshes && spent() < ms) finish(*j);
+        if (now.making.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        now.prepared = now.making.get();
+    }
+    // Into the renderer a little a frame; then all of it into the library in one, so the scene
+    // is made anew once, and a tree is never there without its cut meshes.
+    for (u32 handed = 0; handed < k_poll_meshes && spent() < ms; ++handed) {
+        if (upload_next(*now.prepared)) continue;
+        finish(now);
+        return;
     }
 }
 
-void MeshLibrary::name_chops(Mesh& mesh, const Prepared& prepared) {
+void MeshLibrary::commit_chops(Mesh& mesh, Prepared& prepared) {
     auto set = std::make_shared<Mesh::Chop>();
     bool whole = true;
+    std::unordered_map<std::string, const Mesh*> made;
+    for (auto& [what, one] : prepared.chops) {
+        // (Over one there already: this tree's of before, or one asked for by hand.)
+        const auto found = m_by_path.find(one->path);
+        const Loaded loaded = commit(*one, found != m_by_path.end() ? found->second : nullptr, true);
+        if (loaded.mesh == nullptr) log_warning("editor", loaded.error);
+        made[what] = loaded.mesh;
+    }
     const auto get = [&](const std::string& what) -> const Mesh* {
-        const Mesh* const found = find_normalized(mesh.path + std::string(k_chop_marker) + what);
-        whole = whole && found != nullptr;
-        return found;
+        const auto found = made.find(what);
+        const Mesh* const one = found != made.end() ? found->second : nullptr;
+        whole = whole && one != nullptr;
+        return one;
     };
     set->open = get("open");
     set->top = get("top");
@@ -2147,7 +2212,11 @@ MeshLibrary::MeshLibrary(render::Renderer* renderer, std::filesystem::path clust
 
 MeshLibrary::~MeshLibrary() {
     for (const std::unique_ptr<Job>& j : m_jobs) j->stop.store(true);
+    for (const std::unique_ptr<Job>& j : m_jobs) {
+        if (j->prepared != nullptr) release(*j->prepared);
+    }
     m_jobs.clear(); // (their threads end: they use what goes next)
+    m_ending.clear();
     if (m_renderer != nullptr) {
         for (const auto& mesh : m_meshes) {
             m_renderer->remove_mesh(mesh->id);

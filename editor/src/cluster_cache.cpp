@@ -211,6 +211,7 @@ geometry::ClusterMesh ClusterCache::build(const geometry::TriangleMesh& mesh, st
     if (m_folder.empty() || mesh.indices.size() / 3 < k_least_triangles) return make();
     const std::string name = clusters_name(mesh, locked, leaf_triangles);
     const std::filesystem::path file = m_folder / name;
+    const Turn turn(*this, name); // (the same asked for by two threads: made by one, read by the other)
     std::vector<u8> bytes = read_file(file);
     if (!bytes.empty()) {
         geometry::ClusterMesh read;
@@ -226,6 +227,20 @@ geometry::ClusterMesh ClusterCache::build(const geometry::TriangleMesh& mesh, st
     if (made.empty()) return made;
     if (write_file(file, pack(made))) ++m_built;
     return made;
+}
+
+ClusterCache::Turn::Turn(ClusterCache& cache, std::string name) : m_cache(cache), m_name(std::move(name)) {
+    std::unique_lock<std::mutex> lock(m_cache.m_turns);
+    m_cache.m_turn_over.wait(lock, [this] { return !m_cache.m_held.contains(m_name); });
+    m_cache.m_held.insert(m_name);
+}
+
+ClusterCache::Turn::~Turn() {
+    {
+        const std::lock_guard<std::mutex> lock(m_cache.m_turns);
+        m_cache.m_held.erase(m_name);
+    }
+    m_cache.m_turn_over.notify_all();
 }
 
 std::string ClusterCache::simple_name(const geometry::TriangleMesh& part, float error, u32 leaf_triangles, std::span<const u8> locked) {
@@ -251,6 +266,7 @@ geometry::TriangleMesh ClusterCache::simplify(const geometry::TriangleMesh& part
     }
     const std::string name = simple_name(part, error, leaf_triangles, locked);
     const std::filesystem::path file = m_folder / name;
+    const Turn turn(*this, name); // (the same asked for by two threads: made by one, read by the other)
     std::vector<u8> bytes = read_file(file);
     if (!bytes.empty()) {
         geometry::TriangleMesh read;

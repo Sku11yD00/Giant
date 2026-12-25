@@ -284,6 +284,7 @@ GIANT_TEST("assembly meshes: a tree read in the background is the tree load give
     GIANT_CHECK(!meshes.load_later(path).done && meshes.loading().size() == 1);
     GIANT_CHECK(!meshes.load_later(path).done && meshes.loading().size() == 1); // (asked twice: one load)
     bool whole = true;
+    const u64 empty = meshes.version();
     for (int frame = 0; frame < 60000 && !meshes.load_later(path).done; ++frame) {
         meshes.poll();
         const MeshLibrary::Mesh* there = meshes.find(path);
@@ -292,7 +293,7 @@ GIANT_TEST("assembly meshes: a tree read in the background is the tree load give
     }
     const MeshLibrary::Loading got = meshes.load_later(path);
     GIANT_CHECK(whole && got.done && got.loaded.mesh != nullptr && got.loaded.mesh == meshes.find(path));
-    GIANT_CHECK(got.meshes > 0 && got.meshes_made == got.meshes && meshes.loading().empty());
+    GIANT_CHECK(got.meshes > 0 && got.meshes_made == got.meshes && meshes.loading().empty() && meshes.version() == empty + 1);
     if (got.loaded.mesh == nullptr || got.loaded.mesh->chop == nullptr) return;
     GIANT_CHECK(got.loaded.mesh->id != render::k_no_mesh && !got.loaded.mesh->assembly_parts.empty());
     GIANT_CHECK(meshes.meshes().size() == at_once.meshes().size());
@@ -309,7 +310,7 @@ GIANT_TEST("assembly meshes: a tree read in the background is the tree load give
     const MeshLibrary::Mesh* const top = got.loaded.mesh->chop->top;
     const u64 version = meshes.version();
     const double longest = poll_until(meshes, path, true);
-    GIANT_CHECK(meshes.load_later(path, true).loaded.mesh == got.loaded.mesh && meshes.meshes().size() == count && meshes.version() > version);
+    GIANT_CHECK(meshes.load_later(path, true).loaded.mesh == got.loaded.mesh && meshes.meshes().size() == count && meshes.version() == version + 1); // (the scene is made anew once)
     GIANT_CHECK(got.loaded.mesh->chop != nullptr && got.loaded.mesh->chop->top == top);
     std::printf("  %zu meshes handed over; the longest poll %.2f ms\n", count, longest);
 }
@@ -343,6 +344,27 @@ GIANT_TEST("assembly meshes: loads in the background asked for by hand, let go, 
     (void)poll_until(meshes, "no/such.assembly");
     const MeshLibrary::Loading failed = meshes.load_later("no/such.assembly");
     GIANT_CHECK(failed.done && failed.loaded.mesh == nullptr && failed.loaded.error.find("could not open") != std::string::npos);
+    // Loaded in the background and never asked after; its file made anew since and asked for again:
+    // the answer is not the old one. One that failed is not held against a file loaded since.
+    const fs::path dir = fs::temp_directory_path() / ("giant_assembly_later_" + std::to_string(std::random_device{}()));
+    fs::create_directories(dir);
+    const std::vector<u8> glb = geometry::testing::two_material_quad("normal.png");
+    const std::string quad = MeshLibrary::normalize((dir / "quad.glb").string());
+    (void)poll_until(meshes, quad);
+    GIANT_CHECK(meshes.load_later(quad).done && meshes.load_later(quad).loaded.mesh == nullptr);
+    std::ofstream(dir / "quad.glb", std::ios::binary).write(reinterpret_cast<const char*>(glb.data()), static_cast<std::streamsize>(glb.size()));
+    GIANT_CHECK(meshes.load(quad).mesh != nullptr && meshes.load_later(quad).done && meshes.load_later(quad).loaded.mesh != nullptr);
+    meshes.forget_loading(quad);
+    GIANT_CHECK(!meshes.load_later(quad, true).done);
+    (void)poll_until(meshes, quad, true);
+    GIANT_CHECK(meshes.load_later(quad, true).done && meshes.load_later(quad, true).loaded.mesh == meshes.find(quad));
+    (void)meshes.load_later(wood);
+    (void)poll_until(meshes, wood);
+    GIANT_CHECK(meshes.load_later(wood).done && !meshes.load_later(wood, true).done);
+    (void)poll_until(meshes, wood, true);
+    GIANT_CHECK(meshes.find(wood) != nullptr && meshes.find(wood)->chop != nullptr);
+    std::error_code ignored;
+    fs::remove_all(dir, ignored);
     meshes.forget_loading("no/such.assembly");
     GIANT_CHECK(!meshes.load_later("no/such.assembly").done); // (a failure is not kept: tried again)
     std::vector<std::string> many;

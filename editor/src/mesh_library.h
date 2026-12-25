@@ -308,17 +308,17 @@ public:
     Loading load_later(std::string_view path, bool again = false);
     void forget_loading(std::string_view path);
     // Once a frame, on the main thread: hands over what is made, for about `ms` at most, and
-    // starts what waits (k_most_loading at a time, each on a few threads).
+    // starts the next that waits (one file at a time, on up to five threads below the frame's).
     void poll(double ms = k_poll_ms);
     // What is on its way, in the order asked for: path and how far.
     std::vector<std::pair<std::string, Loading>> loading() const;
     static constexpr double k_poll_ms = 2.0;
-    // No more than so many meshes handed over a frame: each is three small copies on the GPU, and
+    // No more than so many meshes handed over a frame: each is four small copies on the GPU, and
     // the device keeps 256 between two frames before it waits for one.
-    static constexpr u32 k_poll_meshes = 32;
-    static constexpr usize k_most_loading = 2;
-    // Done and not asked about for so long: let go (the mesh stays).
-    static constexpr float k_forget_seconds = 600.0f;
+    static constexpr u32 k_poll_meshes = 40;
+    // Done and not asked about for so long: let go (the mesh stays), so the same asked again much
+    // later (a file exported anew) is read again.
+    static constexpr float k_forget_seconds = 120.0f;
     const Mesh* find(std::string_view path) const;
     // Its counts, for take_snapshot (live_snapshot.h).
     void report_live(LiveReport& report) const;
@@ -373,16 +373,23 @@ private:
     struct ChopWork;
     struct Job; // a load in the background (load_later)
     std::unique_ptr<Prepared> prepare(const std::string& path, const ChopWork* work, Job* job);
-    Loaded commit(Prepared& prepared, Mesh* replace);
-    // A choppable tree's chop meshes handed over, `most` at a time, before the tree itself (so it
-    // is never there without them); 0 when none is left. `again`: over those loaded already.
-    usize commit_chops(Prepared& prepared, bool again, usize most);
-    // They are named in the tree's Mesh::chop.
-    void name_chops(Mesh& mesh, const Prepared& prepared);
+    // The next of its meshes given to the renderer (a choppable tree's cut meshes, then its own);
+    // false when none is left, or one was refused (`error`: what it had of it is let go).
+    bool upload_next(Prepared& prepared);
+    // All of it uploaded: into the library, in place of `replace` if given. `within`: a tree's cut
+    // mesh, told of with its tree (version() moves on once).
+    Loaded commit(Prepared& prepared, Mesh* replace, bool within = false);
+    // A choppable tree's cut meshes, into the library and named in its Mesh::chop.
+    void commit_chops(Mesh& mesh, Prepared& prepared);
+    // Its meshes out of the renderer.
+    void release(const Mesh& mesh);
+    void release(Prepared& prepared);
     Job* job(const std::string& path) const;
     static Loading how_far(const Job& job);
     // The job's meshes made (waited for) and handed over now, whole; its result.
     Loaded finish(Job& job);
+    // The jobs of a path given up.
+    void let_go(const std::string& path);
     // The file as read for its clips: kept, or tried, or read now (and kept aside as tried); null with why.
     const AnimationFile* animation_file(const std::string& file, std::string& error);
     // `skinned`'s own clips, then each of `files`' (read: animation_file), in order. `keep`: files
@@ -394,7 +401,8 @@ private:
 
     render::Renderer* m_renderer;
     ClusterCache m_clusters;
-    std::vector<std::unique_ptr<Job>> m_jobs; // after m_clusters: their threads end before it does
+    std::vector<std::unique_ptr<Job>> m_jobs;   // after m_clusters: their threads end before it does
+    std::vector<std::unique_ptr<Job>> m_ending; // given up, their threads not ended yet
     std::vector<std::unique_ptr<Mesh>> m_meshes; // stable addresses
     std::unordered_map<std::string, Mesh*> m_by_path;
     std::unordered_map<std::string, geometry::ImportResult> m_read_objects; // read_file_objects': "file|object"
