@@ -44,7 +44,7 @@ def cube(name, at, size, color, surface, roughness=0.85, yaw=0.0):
 
 def build(tool, folder):
     tool("new_scene")
-    tool("create_terrain", {"from": [-128, -128], "to": [127, 127], "samples": 257, "height": GROUND})
+    tool("create_terrain", {"from": [-128, -128], "to": [127, 127], "samples": 64, "height": GROUND})
     tool("set_terrain_material", {"base_color": [0.3, 0.27, 0.2], "roughness": 0.95})
     tool("set_time", {"on": False})
     things = []
