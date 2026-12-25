@@ -101,6 +101,7 @@ struct ScatterFeatureInputs {
     std::vector<Water> water;
     std::vector<RecipeStep> lines; // the recipe's rivers and paths that are turned on
     std::vector<Place> places;
+    bool steps = false; // a graph looks at where the rivers' water steps down (along's `sides` steps)
     bool operator==(const ScatterFeatureInputs&) const = default;
     bool empty() const { return water.empty() && lines.empty() && places.empty(); }
 };
@@ -110,7 +111,7 @@ ScatterFeatureInputs scatter_feature_inputs(const std::vector<Water>& water, con
 
 // Whether the scene's world differs from `seen` (gathered by scatter_feature_inputs for these
 // layers) where the nodes read it: the shapes, names and tags of what they look at, not a lake's
-// level or the water's colour. Allocates nothing: cheap to ask each frame.
+// level, a river's but for where it steps down (`steps`), or the water's colour. Allocates nothing: cheap to ask each frame.
 bool scatter_world_changed(const ScatterFeatureInputs& seen, const Scene& scene, std::span<const ScatterLayer> layers);
 // With `seen` alike to the scene's world (scatter_world_changed false): its paths' baked lists
 // made the scene's own where they are alike copies, so the next frames compare a pointer.
@@ -142,6 +143,7 @@ struct ScatterLine {
     // Where a river's water steps down, in order (along's `sides` steps): each step's lip.
     struct Step {
         double along = 0.0;
+        double x = 0.0, z = 0.0;
         float drop = 0.0f; // metres
     };
     std::vector<Step> steps;
@@ -163,6 +165,8 @@ inline constexpr double k_feature_bin = 32.0; // metres a side of the squares li
 inline constexpr double k_lake_row = 8.0;
 inline constexpr double k_step_steep = 0.2;  // metres a metre: a river's water falling so is stepping down
 inline constexpr double k_step_least = 0.2;  // metres it falls in all to be a step
+inline constexpr double k_step_run = 0.1;    // over at least this much of the river (less: a cut in its path)
+inline constexpr double k_step_whole = 8.0;  // metres wide: its row whole; wider, thinned to as many as this holds
 inline constexpr double k_step_most = 1.5;   // and from here on it is a waterfall (its lip kept clear)
 struct ScatterFeatures {
     std::vector<ScatterLine> lines;

@@ -1079,8 +1079,27 @@ GIANT_TEST("scatter graph: along's steps lay a row across a river at each drop, 
     scene.water = {brook};
     const ScatterFeatureInputs seen = scatter_feature_inputs(scene, layers);
     GIANT_CHECK(!scatter_world_changed(seen, scene, layers));
-    scene.water[0].path[3].level -= 0.1f;
+    scene.water[0].path[3].level -= 0.1f; // (a step a little less: still there)
+    GIANT_CHECK(!scatter_world_changed(seen, scene, layers));
+    for (RiverPoint& q : scene.water[0].path) q.level -= 0.7f; // (as sinking while a hole holds its flow back)
+    GIANT_CHECK(!scatter_world_changed(seen, scene, layers));
+    GIANT_CHECK(scatter_world_changes(seen, scatter_feature_inputs(scene, layers)).empty());
+    // Its first step gone: placed again, the others' boulders where they were.
+    scene.water[0].path[1].level = scene.water[0].path[2].level + 0.1f;
     GIANT_CHECK(scatter_world_changed(seen, scene, layers));
+    GIANT_CHECK(scatter_world_changes(seen, scatter_feature_inputs(scene, layers)).size() == 2); // (the old box and the new)
+    const std::vector<ScatterPoint> fewer = cells_with(layers, t, -1, -1, 1, 1, features_for(layers, scene.water, {}));
+    GIANT_CHECK(fewer.size() == loose.size() - 4);
+    for (const ScatterPoint& q : fewer) {
+        GIANT_CHECK(std::any_of(loose.begin(), loose.end(), [&](const ScatterPoint& o) {
+            return std::hypot(o.transform.position.x - q.transform.position.x, o.transform.position.z - q.transform.position.z) < 1e-6;
+        }));
+    }
+    // A layer that looks at no steps: a river's levels are nothing to it.
+    layers[0].graph->nodes[0].sides = ScatterSides::both;
+    const ScatterFeatureInputs banks = scatter_feature_inputs(scene, layers);
+    scene.water[0].path[5].level -= 0.5f;
+    GIANT_CHECK(!scatter_world_changed(banks, scene, layers));
 }
 
 GIANT_TEST("scatter graph: along's steps on random winding rivers: every row whole and once, however cells cut it") {
@@ -1117,29 +1136,34 @@ GIANT_TEST("scatter graph: along's steps on random winding rivers: every row who
         const std::vector<ScatterPoint> p = cells_with(layers, t, -3, -3, 3, 3, f);
         // Each step counted from the path itself, and its row's place.
         usize rows = 0, wanted = 0;
+        bool whole = true; // (wider than 8 m its rows are thinned)
         std::vector<double> along(river.path.size(), 0.0);
         for (usize i = 1; i < along.size(); ++i) {
             along[i] = along[i - 1] + std::hypot(river.path[i].x - river.path[i - 1].x, river.path[i].z - river.path[i - 1].z);
         }
         for (usize i = 0; i + 1 < river.path.size();) {
             usize to = i;
-            while (to + 1 < river.path.size() && static_cast<double>(river.path[to].level) - static_cast<double>(river.path[to + 1].level) >=
+            while (to + 1 < river.path.size() && along[to + 1] > along[to] && static_cast<double>(river.path[to].level) - static_cast<double>(river.path[to + 1].level) >=
                                                      0.2 * (along[to + 1] - along[to])) ++to;
             const double drop = static_cast<double>(river.path[i].level) - static_cast<double>(river.path[to].level);
             if (drop >= 0.2 && drop < 1.5) {
                 ++rows;
-                const double at = std::clamp(along[i] + static_cast<double>(a.offset), 0.0, along.back());
+                const double at = along[i] + static_cast<double>(a.offset);
+                i = std::max(to, i + 1);
+                if (at < 0.0 || at > along.back()) continue; // (past its ends: none)
                 usize m = 0;
                 while (m + 2 < along.size() && along[m + 1] <= at) ++m;
                 const double share = (at - along[m]) / (along[m + 1] - along[m]);
                 const double wide = static_cast<double>(river.path[m].width) * (1.0 - share) + static_cast<double>(river.path[m + 1].width) * share;
+                whole = whole && wide <= 8.0;
                 wanted += static_cast<usize>(std::max(1l, std::lround(wide / static_cast<double>(a.spacing))));
+                continue;
             }
             i = std::max(to, i + 1);
         }
         steps += rows;
-        GIANT_CHECK(p.size() == wanted);
-        if (p.size() != wanted) std::printf("river %d: %zu points, %zu wanted (%zu rows)\n", k, p.size(), wanted, rows);
+        GIANT_CHECK(whole ? p.size() == wanted : p.size() <= wanted);
+        if (whole && p.size() != wanted) std::printf("river %d: %zu points, %zu wanted (%zu rows)\n", k, p.size(), wanted, rows);
     }
     GIANT_CHECK(steps > 300);
 }

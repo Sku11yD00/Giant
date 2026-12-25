@@ -2232,7 +2232,8 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   `area` and `outline` and keep out of water (grass masks, below). Its
   rocks lie along the banks and, large, in a row across a river at each of
   its steps (`along`'s `sides` steps, `ScatterLine::steps`: from the river's
-  own levels, so they are placed again when those change). Reeds and shore stones are made `along` the
+  own levels, so they are placed again when a step comes or goes, not when the water only
+  rises or sinks; rivers wider than 8 m get as many as 8 m holds). Reeds and shore stones are made `along` the
   water's lines rather than sampled everywhere and filtered. The trailside
   preset (roads piece 6: rocks, roots, sticks, pebbles) is made `along` the
   recipe's paths alone, all out from a path's edge (none on a road's

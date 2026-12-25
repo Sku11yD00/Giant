@@ -207,7 +207,7 @@ static const uint k_fall_bit = 0x40000000u;  // a waterfall's sheet (water.h's k
 // with the water, drawn out as that speeds up, with nothing sliding over the face.
 static const float k_drop_speed = 512.0 / (28.0 * 6.0); // m/s a river's white runs down its steps (k_course_period in 28 of k_surf_period)
 static const float k_drop_white = 0.6;       // how readily it breaks to white there
-static const float k_drop_mean = 0.72;       // and how much of it is, on the whole
+static const float k_drop_mean = 0.65;       // and how much of it is, on the whole
 static const float k_sheet_glassy = 0.12;    // seconds fallen before it starts to break up
 static const float k_sheet_break = 0.55;     // seconds more over which it breaks up wholly
 static const float k_sheet_thin = 0.3;       // of it left covering at the foot of a slow river's fall
@@ -2261,6 +2261,8 @@ float4 ps_main(WaterVaryings i) : SV_Target {
             const float face_footprint = distance * 2.0 / max(f.p11 * f.height, 1e-6) / max(abs(dot(v, face_n)), 0.05);
             drop = float3(drop_drawn(i.course.x, i.course.y, face_footprint), face);
             course_face = face;
+            // (What foam the bank and the rocks add there keeps to the same threads.)
+            lumps = lerp(lumps, drop.x, face);
         } else if (face > 0.0) {
             const float2 down = -i.slope / face_lean;
             const float fall = clamp(max(dot(flow, down), 0.0) * (1.0 + face_lean), k_face_fall_least, k_face_fall_most);
@@ -2450,7 +2452,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // Round what stands in it: broken up by lumps of froth carried off with the flow.
     float parted_foam = 0.0;
     if (obstacle_foam > 0.02 && frozen < 1.0) {
-        if (coursed && weather && (parts_off & k_off_froth) == 0u && course.x < 0.0 && length(i.slope) < 0.35) {
+        if (coursed && weather && (parts_off & k_off_froth) == 0u && course.x < 0.0 && drop.z <= 0.0) {
             course = course_foam(i.course.yx, course_speed, footprint, more);
             course_face = 0.0;
         }
