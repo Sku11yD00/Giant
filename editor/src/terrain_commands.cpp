@@ -375,6 +375,7 @@ Json layer_json(const world::TerrainLayer& l) {
             {"tiling", l.tiling},
             {"far_tiling", l.far_tiling},
             {"patches", l.patches},
+            {"mud", l.mud >= 0.0f ? Json(l.mud) : Json(nullptr)},
             {"min_slope", l.min_slope},
             {"max_slope", l.max_slope},
             {"slope_blend", l.slope_blend},
@@ -428,6 +429,11 @@ Json layer_schema() {
                                     "would show over a hillside, they are mapped this many times larger and turned (and that many "
                                     "times again farther still), one size fading into the next. 2 at least; 1 (or under 1.5): "
                                     "never. Default 5.")},
+              {"mud", {{"type", {"number", "null"}},
+                       {"minimum", 0},
+                       {"maximum", 1},
+                       {"description", "How muddy it gets as rain soaks it: 0 never (rock, paving) to 1 dark and slick (bare soil). "
+                                       "Null (the default): automatic, 1 for a layer a trail is painted with, else 0."}}},
               {"patches", {{"type", "boolean"},
                            {"description",
                             "Near by, the images lie in irregular patches about a repeat across: turned and moved, one of "
@@ -1976,6 +1982,7 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                  l.tiling = j.value("tiling", l.tiling);
                  l.far_tiling = j.value("far_tiling", l.far_tiling);
                  l.patches = j.value("patches", l.patches);
+                 if (j.contains("mud") && j["mud"].is_number()) l.mud = std::clamp(j["mud"].get<float>(), 0.0f, 1.0f);
                  l.min_slope = j.value("min_slope", l.min_slope);
                  l.max_slope = j.value("max_slope", l.max_slope);
                  l.slope_blend = j.value("slope_blend", l.slope_blend);

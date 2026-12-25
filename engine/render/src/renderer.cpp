@@ -6695,6 +6695,15 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         for (usize i = 0; i < count; ++i) {
             const TerrainLayer& l = frame.terrain_layers[i];
             layers[i] = to_gpu(l, frame.view.position, texture_descriptor);
+            // Mud: soaked soil is darker and slicker than what is only wetted (the weather wets it on
+            // top of this, as all ground). By the ground's wetness where the camera is; firm when frozen.
+            if (l.mud > 0.0f && frame.sky.on && frame.settings.wet_surfaces) {
+                const float soaked = std::clamp((finite_in(frame.sky.wetness, 0.0f, 1.0f, 0.0f) - 0.1f) / 0.5f, 0.0f, 1.0f) *
+                                     (1.0f - finite_in(frame.sky.ice, 0.0f, 1.0f, 0.0f));
+                const float mud = finite_in(l.mud, 0.0f, 1.0f, 0.0f) * soaked;
+                for (int c = 0; c < 3; ++c) layers[i].color_rough[c] *= 1.0f - 0.45f * mud;
+                layers[i].color_rough[3] *= 1.0f - 0.4f * mud;
+            }
             for (const TextureId id : {l.base_color_texture, l.normal_texture, l.roughness_metal_texture}) {
                 if (id != k_no_texture) note_wanted(id, k_sharpest);
             }

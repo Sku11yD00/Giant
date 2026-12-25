@@ -534,6 +534,7 @@ struct TerrainLayer {
     // No larger size nearer than this many metres (0: wherever the rule says): for a layer whose
     // relief stands near the camera at the layer's own tiling, so its stones keep their own picture.
     float far_from = 0.0f;
+    float mud = 0.0f;       // 0 to 1: how dark and slick it turns as the ground soaks (Sky::wetness)
     float min_slope = 0.0f; // degrees from level (0 to 90)
     float max_slope = 90.0f;
     float slope_blend = 5.0f;   // degrees

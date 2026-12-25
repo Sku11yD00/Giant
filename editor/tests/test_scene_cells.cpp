@@ -15,6 +15,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -837,15 +838,15 @@ GIANT_TEST("scene cells: a lamp lit only at night comes on at dusk with the glow
     // How many lamps the frame has at a darkness, their light in all, and the glows of the two materials.
     const auto at = [&](float darkness) {
         c.build();
-        lit_at_night(c.frame, darkness);
+        const std::span<const render::LocalLight> lights = lit_at_night(c.frame, darkness);
         float light = 0.0f, least = 1e9f, most = 0.0f;
-        for (const render::LocalLight& l : c.frame.lights) light += l.intensity;
+        for (const render::LocalLight& l : lights) light += l.intensity;
         for (const render::Instance& i : c.live()) {
             const float glow = c.frame.materials[i.material].emissive.x;
             least = std::min(least, glow);
             most = std::max(most, glow);
         }
-        return std::array<float, 4>{static_cast<float>(c.frame.lights.size()), light, least, most};
+        return std::array<float, 4>{static_cast<float>(lights.size()), light, least, most};
     };
     const std::array<float, 4> day = at(-30.0f), dusk = at(0.3f), night = at(20.0f), again = at(-30.0f);
     GIANT_CHECK(day[0] == 1.0f && day[1] == 8.0f && day[2] == 0.0f && day[3] == 2.0f);
@@ -864,6 +865,29 @@ GIANT_TEST("scene cells: a lamp lit only at night comes on at dusk with the glow
     int kept = 0;
     for (const world::Entity& e : back.entities()) kept += e.lamp.at_night ? 1 : 0;
     GIANT_CHECK(kept == k_lamps);
+}
+
+GIANT_TEST("scene cells: a ground layer a trail is painted with turns to mud in rain by itself, or as it is told") {
+    Cells c;
+    if (c.renderer == nullptr) return;
+    c.scene.terrain.material.layers.resize(3);
+    const auto mud = [&](usize layer) {
+        c.build();
+        return layer < c.frame.terrain_layers.size() ? c.frame.terrain_layers[layer].mud : -1.0f;
+    };
+    GIANT_CHECK(mud(0) == 0.0f && mud(1) == 0.0f && mud(2) == 0.0f);
+    world::RecipeStep trail;
+    trail.kind = world::RecipeStepKind::path;
+    trail.surface = world::PathSurface::trail;
+    trail.layer = 2;
+    c.scene.recipe.steps = {trail};
+    GIANT_CHECK(mud(0) == 0.0f && mud(1) == 0.0f && mud(2) == 1.0f);
+    c.scene.terrain.material.layers[2].mud = 0.0f; // (a gravel path)
+    c.scene.terrain.material.layers[1].mud = 0.6f;
+    GIANT_CHECK(mud(1) == 0.6f && mud(2) == 0.0f);
+    c.scene.recipe.steps[0].enabled = false;
+    c.scene.terrain.material.layers[2].mud = -1.0f;
+    GIANT_CHECK(mud(2) == 0.0f);
 }
 
 GIANT_TEST("mesh parts: triangles with no material are a part of their own; more than thirty-two materials draw whole") {

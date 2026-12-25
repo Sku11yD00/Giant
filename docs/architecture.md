@@ -3602,7 +3602,9 @@ moved, turned off or given other numbers, and the ground follows.
   ruts and mud holes (sunk decals, on roads and trails alike) hand
   `weather_surface` how deep they are, so they fill before level ground
   does and are the last to dry. Puddles freeze to a pale sheet with no
-  rain rings. All of it follows the weather's own wetness, snow and ice,
+  rain rings. A trail's ground layer turns to mud (`TerrainLayer::mud`, automatic for a
+  layer a trail is painted with): darker and slicker by the wetness where
+  the camera is, on the CPU, no shader. All of it follows the weather's own wetness, snow and ice,
   a weather zone's too; `road.puddles` and `road.snow_tracks` override it.
   A road's side frays into the ground (`road.soft_edge`, 0 to 1): the
   mesh's edge vertices, and its wall's, carry a mark in their u, a whole

@@ -1579,6 +1579,7 @@ void EditorPanels::draw_terrain_layers() {
                            {"tiling", l.tiling},
                            {"far_tiling", l.far_tiling},
                            {"patches", l.patches},
+                           {"mud", l.mud >= 0.0f ? ai::Json(l.mud) : ai::Json(nullptr)},
                            {"min_slope", l.min_slope},
                            {"max_slope", l.max_slope},
                            {"slope_blend", l.slope_blend},
@@ -1629,6 +1630,13 @@ void EditorPanels::draw_terrain_layers() {
                 ImGui::SetTooltip("Far off the images are shown this many times larger (2 or more), turned, so their\n"
                                   "repeats do not show as a grid. 1: off (for paving, cobbles and other ground whose\n"
                                   "pieces have a size the eye knows).");
+            }
+            bool auto_mud = l.mud < 0.0f;
+            if (ImGui::Checkbox("Mud when wet: automatic", &auto_mud)) field("mud", auto_mud ? ai::Json(nullptr) : ai::Json(0.0f));
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Automatic: a layer a trail is painted with turns to mud in rain, others do not.");
+            if (!auto_mud) {
+                float mud = std::max(l.mud, 0.0f);
+                if (ImGui::SliderFloat("Mud", &mud, 0.0f, 1.0f)) field("mud", std::clamp(mud, 0.0f, 1.0f));
             }
             bool patches = l.patches;
             if (ImGui::Checkbox("Patches near by", &patches)) field("patches", patches);

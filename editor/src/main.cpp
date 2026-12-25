@@ -1251,10 +1251,13 @@ int run(const Options& options) {
         input.view.orientation = photo.tilted(input.view.orientation); // (photo mode's tilt: the picture's alone)
         // The sun (or at night the moon) where the clock puts it.
         const editor::ClockLight lit = editor::clock_light(state.scene.lighting, time_of_day.shown());
-        const float sun_degrees = time_of_day.shown().on
-                                      ? static_cast<float>(std::asin(std::clamp(static_cast<double>(world::sky_bodies(time_of_day.shown()).sun.y), -1.0, 1.0)) * 57.29577951308232)
-                                      : state.scene.lighting.sun_elevation_degrees;
-        editor::lit_at_night(scene_frame, editor::darkness_out(sun_degrees, weather.shown().cloud_cover));
+        // Lamps lit only at night, by the clock's sun (or the scene's, where no clock runs) and the cloud over it.
+        const world::Clock& hour = time_of_day.shown();
+        const float sun_degrees =
+            hour.on ? static_cast<float>(std::asin(std::clamp(static_cast<double>(world::sky_bodies(hour).sun.y), -1.0, 1.0)) * 57.29577951308232)
+                     : state.scene.lighting.sun_elevation_degrees;
+        const float cover = weather.shown() ? weather.shown()->cloud_cover : 0.0f;
+        const std::span<const render::LocalLight> scene_lights = editor::lit_at_night(scene_frame, editor::darkness_out(sun_degrees, cover));
         input.lighting = editor::weather_lighting(lit.lighting, weather.shown(), lit.daylight,
             editor::snow_in_view(weather.ground().snow_cover, weather_cover, state.render_settings.wet_surfaces));
         input.sky = editor::weather_sky(lit.lighting, weather.shown(), weather.cloud_offset(), weather.ground(),
@@ -1369,10 +1372,10 @@ int run(const Options& options) {
             frame_decals.insert(frame_decals.end(), wet_decals.begin(), wet_decals.end());
             input.decals = frame_decals;
         }
-        input.lights = scene_frame.lights;
+        input.lights = scene_lights;
         input.reflectors = scene_frame.reflectors;
         if (!effects.lights().empty() || !pulses.pulsing().empty()) { // (a fire's glow: last update's, as its particles)
-            frame_lights.assign(scene_frame.lights.begin(), scene_frame.lights.end());
+            frame_lights.assign(scene_lights.begin(), scene_lights.end());
             frame_lights.insert(frame_lights.end(), effects.lights().begin(), effects.lights().end());
             input.lights = frame_lights;
         }

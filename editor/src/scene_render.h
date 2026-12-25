@@ -255,6 +255,7 @@ struct SceneFrame {
         Vec3 emissive{};
     };
     std::vector<NightGlow> night_glows;
+    std::vector<render::LocalLight> lit_lights; // (lit_at_night's, when there are any such lamps)
     bool carries_night_lamp = false; // (while what carries one is emitted)
 
     struct MaterialKey {
@@ -471,10 +472,10 @@ render::Lighting scene_lighting(const world::Lighting& lighting, std::optional<f
 // How dark it is out, in degrees the sun lies under where lamps come on (negative: day). They come on
 // with the sun a little over the horizon, sooner under a sky full of cloud (0 to 1).
 float darkness_out(float sun_elevation_degrees, float cloud_cover);
-// The frame's lamps lit only at night (world::Lamp::at_night) by that: those off left out of its
-// lights, each on at a moment of its own near dusk, and the glow of what carries them with them.
-// Called once a frame, after scene_frame.
-void lit_at_night(SceneFrame& frame, float darkness);
+// The frame's lights with the lamps lit only at night (world::Lamp::at_night) by that: those off left
+// out, each on at a moment of its own near dusk, and the glow of what carries them with them. Called
+// once a frame, after scene_frame; good until the next call of either.
+std::span<const render::LocalLight> lit_at_night(SceneFrame& frame, float darkness);
 
 // Keeps the renderer's painted terrain tiles (Renderer::set_terrain_paint)
 // the terrain's, with the ground recipe's trails and roads painted over

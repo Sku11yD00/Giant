@@ -261,6 +261,7 @@ GIANT_TEST("terrain: layers save and load with their images, bands and tiling; b
     rock.min_slope = 35.0f;
     rock.slope_blend = 8.0f;
     rock.maps.roughness_metal = "ground/rock_rm.png";
+    rock.mud = 0.4f; // (the others: automatic, not written)
     TerrainLayer snow;
     snow.min_height = 1500.0f;
     snow.max_height = 20000.0f;
@@ -269,6 +270,7 @@ GIANT_TEST("terrain: layers save and load with their images, bands and tiling; b
     s.terrain.material.layers = {grass, rock, snow};
     const std::string text = save_scene(s);
     GIANT_CHECK(contains(text, "\"layers\"") && contains(text, "ground/grass.png"));
+    GIANT_CHECK(text.find("\"mud\"") != std::string::npos && text.find("\"mud\"") == text.rfind("\"mud\""));
     Scene back;
     GIANT_CHECK(!load_scene(text, back).has_value());
     GIANT_CHECK(back.terrain.material == s.terrain.material);
@@ -288,6 +290,7 @@ GIANT_TEST("terrain: layers save and load with their images, bands and tiling; b
     };
     GIANT_CHECK(refused(R"([{"max_slope": 95}])", "max_slope"));
     GIANT_CHECK(refused(R"([{"tiling": 0}])", "tiling"));
+    GIANT_CHECK(refused(R"([{"mud": 1.5}])", "mud"));
     GIANT_CHECK(refused(R"([{"far_tiling": 0.5}])", "far_tiling"));
     GIANT_CHECK(refused(R"([{"far_tiling": 17}])", "far_tiling"));
     GIANT_CHECK(back.terrain.material.layers[0].far_tiling == 3.0f && back.terrain.material.layers[1].far_tiling == 5.0f);

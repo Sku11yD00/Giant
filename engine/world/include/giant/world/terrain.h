@@ -51,6 +51,9 @@ struct TerrainLayer {
     // ways, from one to the next, so the same stone does not stand in rows. Off for a pattern with a
     // direction (wind ripples, paving), which a quarter turn would break. Only with far tiling on.
     bool patches = true;
+    // How muddy it gets as rain soaks it, 0 (rock, paving) to 1 (bare soil: dark and slick).
+    // Negative: automatic, 1 for a layer a trail of the ground's recipe is painted with, else 0.
+    float mud = -1.0f;
     float min_slope = 0.0f;
     float max_slope = 90.0f;
     float slope_blend = 5.0f;

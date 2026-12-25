@@ -485,6 +485,13 @@ bool ground_layered(const world::Scene& scene) {
                        [](const world::ScatterLayer& l) { return l.dense && l.visible && !l.items.empty(); });
 }
 
+// Whether a trail is painted with layer `i` (its ground is bare soil: mud in rain).
+bool trail_layer(const world::GroundRecipe& recipe, u32 i) {
+    return i != 0 && std::any_of(recipe.steps.begin(), recipe.steps.end(), [i](const world::RecipeStep& s) {
+        return s.enabled && s.kind == world::RecipeStepKind::path && s.surface == world::PathSurface::trail && s.layer == i;
+    });
+}
+
 bool terrain_layers(const world::Scene& scene, SceneFrame& out) {
     const std::vector<std::array<u32, 4>> before = std::move(out.terrain_layer_textures);
     out.terrain_layers.clear();
@@ -505,6 +512,7 @@ bool terrain_layers(const world::Scene& scene, SceneFrame& out) {
         r.tiling = l.tiling;
         r.far_tiling = l.far_tiling;
         r.patches = world::terrain_layer_patches(l);
+        r.mud = l.mud >= 0.0f ? l.mud : trail_layer(scene.recipe, static_cast<u32>(i)) ? 1.0f : 0.0f;
         // Relief (stones pushed out of the ground at the layer's own tiling) is drawn on the tiles
         // by the camera: the larger sizes start a tile out (64 m, all in by 80 m), where its stones
         // are a pixel or two. (Held to 256 m at first: on real scans the images' grid then showed
@@ -1207,7 +1215,9 @@ const KitMade& kit_made(const world::Kit& kit, std::unordered_map<const world::K
         m.first_decal = static_cast<u32>(scratch.decals.size());
         m.drawn = world::piece_drawn(p, whole_kit, false, false, false);
         if (!m.drawn) continue;
+        out.carries_night_lamp = p.lamp.on && p.lamp.at_night;
         emit(p.shape, p.mesh, p.transform, p.material, p.decal, renderer, meshes, out, scratch);
+        out.carries_night_lamp = false;
         m.instances = static_cast<u32>(scratch.instances.size()) - m.first_instance;
         m.decals = static_cast<u32>(scratch.decals.size()) - m.first_decal;
     }
@@ -2704,29 +2714,32 @@ float darkness_out(float sun_elevation_degrees, float cloud_cover) {
     return 3.0f + 9.0f * cover * cover * cover - sun; // (an overcast sky at dusk: lamps come on well before sunset)
 }
 
-void lit_at_night(SceneFrame& frame, float darkness) {
+std::span<const render::LocalLight> lit_at_night(SceneFrame& frame, float darkness) {
     constexpr float k_warm = 0.6f; // degrees over which one comes up to its whole light
     constexpr float k_apart = 1.5f; // and by how many the first and the last of them are apart, each way
     const auto lit = [&](float own) { return std::clamp((darkness + own) / k_warm, 0.0f, 1.0f); };
-    usize kept = 0;
-    for (usize i = 0; i < frame.lights.size(); ++i) {
-        render::LocalLight& l = frame.lights[i];
-        if (l.mark == SceneFrame::k_night_lamp) {
+    // (The scene's own lights stay as they are: they are gathered again only when something changes.)
+    const auto night = [](const render::LocalLight& l) { return l.mark == SceneFrame::k_night_lamp; };
+    const bool any = std::any_of(frame.lights.begin(), frame.lights.end(), night);
+    frame.lit_lights.clear();
+    for (const render::LocalLight& from : frame.lights) {
+        if (!any) break;
+        render::LocalLight l = from;
+        if (night(l)) {
             // (Its own moment, from the id it keeps from frame to frame.)
             const u32 id = (l.shadow_id != 0 ? l.shadow_id : l.room_id) * 2654435761u;
             const float share = lit((static_cast<float>(id >> 16) / 65535.0f * 2.0f - 1.0f) * k_apart);
             if (share <= 0.0f) continue;
             l.intensity *= share;
         }
-        if (kept != i) frame.lights[kept] = l;
-        ++kept;
+        frame.lit_lights.push_back(l);
     }
-    frame.lights.resize(kept);
     // (In steps: the voxel world's light follows a change of a glow, and a dusk is slow.)
     const float glow = std::round(lit(0.0f) * 8.0f) / 8.0f;
     for (const SceneFrame::NightGlow& g : frame.night_glows) {
         if (g.material < frame.materials.size()) frame.materials[g.material].emissive = g.emissive * glow;
     }
+    return any ? std::span<const render::LocalLight>(frame.lit_lights) : std::span<const render::LocalLight>(frame.lights);
 }
 
 render::Lighting scene_lighting(const world::Lighting& l, std::optional<float> daylight) {
