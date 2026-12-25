@@ -1288,7 +1288,8 @@ ObstacleField obstacle_one(float4 o0, float4 o1, float2 xz, bool foamed) {
     }
     const float tall = min(r, 1.5);
     out.flow = e * u + n * v;
-    out.height = clamp(h, -tall, tall);
+    // (Rounded off toward it: cut off flat, the dip was a level disc with a rim.)
+    out.height = h / sqrt(1.0 + (h / tall) * (h / tall));
     out.foam = saturate(foam);
     return out;
 }
@@ -1912,11 +1913,13 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // worked out over a pixel or so: finer than the pixel, aliasing.)
     float2 flow = i.flow;
     float obstacle_foam = 0.0;
+    float2 parted_lean = float2(0.0, 0.0);
     if ((parts_off & k_off_obstacles) == 0u) {
         const ObstaclesHere parted = obstacles_here(p, max(footprint, 0.01));
         if (parted.any) {
             flow += parted.flow;
-            lean += clamp(parted.slope, -2.0, 2.0);
+            parted_lean = parted.slope / sqrt(1.0 + dot(parted.slope, parted.slope)); // (as steep as 1 in 1 at most)
+            lean += parted_lean;
             obstacle_foam = parted.foam;
         }
     }
@@ -1925,8 +1928,10 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     const float rapids = saturate(i.rapids);
     // The surface as it lies, without the standing waves below: what is under or over it, how deep the bed, where
     // its edge is. (With them a wave's far face passed for the surface seen from below, 7 m off and on; the
-    // bed's shift lost them; and each face drew the shore's edge up the banks in stripes.)
-    const float2 lie = lean;
+    // bed's shift lost them; and each face drew the shore's edge up the banks in stripes. Nor with the dip beside a
+    // rock: its far side, steeper than the look, passed for the surface seen from below, a clear oval with a hard
+    // rim each side of every rock in a fast river, PC water_rivers6.)
+    const float2 lie = lean - parted_lean;
     // Standing waves: where a river runs fast or breaks into rapids, trains of waves that stay where they are
     // while the water runs through them, in patches, their crests bowed; laid out along the river's course.
     // Their length is the speed's (2 pi v^2 / g), made of the two lengths about it that go a whole number of
