@@ -133,7 +133,7 @@ world::Transform fit_building_piece(BuildingRole role, const Vec3& lo, const Vec
     const DVec3 mid = (b.lo + b.hi) * 0.5;
     DVec3 to{};
     if (runs(role)) to = {-b.lo.x, -b.lo.y, -mid.z};
-    else if (role == BuildingRole::floor || role == BuildingRole::ceiling) to = {-b.lo.x, -b.hi.y, -b.lo.z};
+    else if (role == BuildingRole::floor || role == BuildingRole::ceiling || role == BuildingRole::roof) to = {-b.lo.x, -b.hi.y, -b.lo.z};
     else if (stands(role)) to = {-mid.x, -b.lo.y, -mid.z};
     else to = {-b.lo.x, -b.lo.y, -b.lo.z};
     t.position = to;
@@ -446,11 +446,14 @@ bool rectangle(std::span<const DVec3> points) {
 } // namespace
 
 BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points, usize storeys, bool floors, RoofKind roof, float pitch,
-                           usize most) {
+                           usize most, double gable_height) {
     BuildingPlan plan;
     const double h = static_cast<double>(set.height);
     const double w = static_cast<double>(set.width);
     const auto room_left = [&] { return most - std::min(most, plan.places.size()); };
+    // Cut sizes in sixteenths of the module (so buildings of any size share a few cut kits, not one each):
+    // rounded up where the piece may reach past (a roof's eave and gable end overhang a little).
+    const auto sixteenths_up = [](double f) { return static_cast<float>(std::max(1.0, std::ceil(f * 16.0 - 1e-6)) / 16.0); };
     const auto too_many = [&] {
         plan.problem = "more than " + std::to_string(most) + " pieces: build it in parts";
         return plan;
@@ -459,18 +462,23 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
         plan.problem = "the set has no floor piece (floors: false)";
         return plan;
     }
+    // One storey planned, then laid again a storey up each time.
     std::vector<DVec3> level(points.begin(), points.end());
+    usize cut = 0;
+    std::vector<PiecePlace> storey = plan_walls(set, level, true, true, &cut);
+    if (floors) {
+        bool over = false;
+        for (const PiecePlace& p : plan_floor(set, level, BuildingRole::floor, 0.0, most, &over)) storey.push_back(p);
+        if (over) return too_many();
+    }
+    if (storey.size() * storeys > most) return too_many();
+    plan.places.reserve(storey.size() * storeys);
     for (usize k = 0; k < storeys; ++k) {
-        for (DVec3& p : level) p.y = points[0].y + h * static_cast<double>(k);
-        usize cut = 0;
-        for (const PiecePlace& p : plan_walls(set, level, true, true, &cut)) plan.places.push_back(p);
-        plan.cut += cut;
-        if (floors) {
-            bool over = false;
-            for (const PiecePlace& p : plan_floor(set, level, BuildingRole::floor, 0.0, room_left(), &over)) plan.places.push_back(p);
-            if (over) return too_many();
+        for (PiecePlace p : storey) {
+            p.at.y += h * static_cast<double>(k);
+            plan.places.push_back(p);
         }
-        if (plan.places.size() > most) return too_many();
+        plan.cut += cut;
     }
     const double top = points[0].y + h * static_cast<double>(storeys);
     if (roof == RoofKind::automatic) roof = rectangle(points) ? RoofKind::gable : RoofKind::flat;
@@ -515,7 +523,8 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
     const double run = half / std::cos(slope);
     const DVec3 r0{q0.x + v.x * half, top + rise, q0.z + v.z * half};
     const DVec3 r1 = r0 + u * length;
-    const auto count = [&](double d) { return std::max<usize>(1, static_cast<usize>(std::ceil(d / w - 1e-4))); };
+    // (A leftover under a sixteenth of the module is no piece: the one before reaches over it.)
+    const auto count = [&](double d) { return std::max<usize>(1, static_cast<usize>(std::ceil(d / w - 1.0 / 16.0))); };
     const usize along = count(length);
     const usize down = count(run);
     if (along * down * 2 + plan.places.size() > most) return too_many();
@@ -531,8 +540,8 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
                 p.at = start + e * (w * static_cast<double>(i)) + down_slope * (w * static_cast<double>(k));
                 p.yaw = yaw_along(e.x, e.z);
                 p.pitch = static_cast<float>(slope * 180.0 / 3.14159265358979323846);
-                if (i + 1 == along) p.stretch = static_cast<float>((length - w * static_cast<double>(along - 1)) / w);
-                if (k + 1 == down) p.stretch_z = static_cast<float>((run - w * static_cast<double>(down - 1)) / w);
+                if (i + 1 == along) p.stretch = sixteenths_up((length - w * static_cast<double>(along - 1)) / w);
+                if (k + 1 == down) p.stretch_z = sixteenths_up((run - w * static_cast<double>(down - 1)) / w);
                 plan.places.push_back(p);
             }
         }
@@ -540,28 +549,36 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
     if (has_role(set, BuildingRole::roof_ridge)) {
         for (usize i = 0; i < along; ++i) {
             PiecePlace p{BuildingRole::roof_ridge, r0 + u * (w * static_cast<double>(i)), yaw_along(u.x, u.z), 1.0f, {}};
-            if (i + 1 == along) p.stretch = static_cast<float>((length - w * static_cast<double>(along - 1)) / w);
+            if (i + 1 == along) p.stretch = sixteenths_up((length - w * static_cast<double>(along - 1)) / w);
             plan.places.push_back(p);
         }
     }
     // The two ends: from one long side across to the other, at the top of the walls.
-    const DVec3 ends[2][2] = {{q0, q0 + v * span}, {q0 + u * length + v * span, q0 + u * length}};
+    // (Each the way the walls under it run, so a piece's outer face stays outside.)
+    const DVec3 ends[2][2] = {{q0 + v * span, q0}, {q0 + u * length, q0 + u * length + v * span}};
     for (const auto& end : ends) {
         const DVec3 from{end[0].x, top, end[0].z};
         const DVec3 dir = flat(end[1] - end[0]) * (1.0 / span);
         const float yaw = yaw_along(dir.x, dir.z);
         if (has_role(set, BuildingRole::gable)) {
-            plan.places.push_back({BuildingRole::gable, from, yaw, static_cast<float>(span / w), {}});
+            // Across the span, and as high as the roof rises when its height is known.
+            PiecePlace p{BuildingRole::gable, from, yaw, static_cast<float>(span / w), {}};
+            if (gable_height > 1e-3) p.stretch_y = static_cast<float>(rise / gable_height);
+            plan.places.push_back(p);
             continue;
         }
-        // Rows of wall half a metre or so high, each as wide as the triangle at its top.
-        const usize rows = std::max<usize>(2, static_cast<usize>(std::lround(rise / 0.5)));
-        const double row = rise / static_cast<double>(rows);
-        for (usize r = 0; r + 1 < rows; ++r) {
-            const double wide = span * (1.0 - static_cast<double>(r + 1) / static_cast<double>(rows));
+        // Rows of wall an eighth of a storey high, each as wide as the triangle at its top in whole
+        // sixteenths of the module (under the slope, and the same few cut kits for every building).
+        const double row = h / 8.0;
+        const auto rows = static_cast<usize>(std::floor(rise / row + 1e-6));
+        for (usize r = 0; r < rows; ++r) {
+            const double exact = span * (1.0 - (static_cast<double>(r + 1) * row) / rise);
+            const double sixteenths = std::floor(exact / w * 16.0 + 1e-6);
+            if (sixteenths < 1.0) break;
+            const double wide = sixteenths / 16.0 * w;
             PiecePlace p{BuildingRole::wall, from + dir * ((span - wide) * 0.5) + DVec3{0.0, row * static_cast<double>(r), 0.0}, yaw,
-                         static_cast<float>(wide / w), {}};
-            p.stretch_y = static_cast<float>(row / h);
+                         static_cast<float>(sixteenths / 16.0), {}};
+            p.stretch_y = 0.125f;
             plan.places.push_back(p);
         }
     }
@@ -758,11 +775,16 @@ CommandResult place_pieces(EditorState& state, CommandContext& context, const st
          // turned wall is shortened, not thinned (a placement's scale would be taken in each piece's own
          // frame). Made once a size.
          const auto stretched_kit_for = [&](const std::string& name, Vec3 by, std::string& why) -> std::optional<std::string> {
-             const auto rounded = [](float v) { return std::round(v * 1000.0f) / 1000.0f; };
+             // (To a ten-thousandth: sixteenths stay exact, a 4 m wall's cut within half a millimetre.)
+             const auto rounded = [](float v) { return std::round(v * 10000.0f) / 10000.0f; };
              by = {rounded(by.x), rounded(by.y), rounded(by.z)};
+             if (by.x <= 0.0f || by.y <= 0.0f || by.z <= 0.0f) {
+                 why = "a piece cut to nothing";
+                 return std::nullopt;
+             }
              char tail[64];
-             if (by.y == 1.0f && by.z == 1.0f) std::snprintf(tail, sizeof tail, " cut %.3f", static_cast<double>(by.x));
-             else std::snprintf(tail, sizeof tail, " cut %.3f %.3f %.3f", static_cast<double>(by.x), static_cast<double>(by.y), static_cast<double>(by.z));
+             if (by.y == 1.0f && by.z == 1.0f) std::snprintf(tail, sizeof tail, " cut %.4f", static_cast<double>(by.x));
+             else std::snprintf(tail, sizeof tail, " cut %.4f %.4f %.4f", static_cast<double>(by.x), static_cast<double>(by.y), static_cast<double>(by.z));
              const std::string cut_name = clipped(name, world::k_max_name_bytes - std::strlen(tail)) + tail;
              const auto mine = [&](const world::Kit& k) { return k.name == cut_name; };
              if (std::any_of(made.begin(), made.end(), mine)) return cut_name;
@@ -1360,8 +1382,9 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
          "a gable roof on a four-sided outline with right angles, else flat), gable (two slopes at `pitch` degrees, "
          "5 to 75, default 35, rising from the long sides to a ridge along the middle, a ridge piece along it if "
          "the set has one, the short ends closed by its gable pieces or by rows of wall cut to a stepped "
-         "triangle), flat (the set's roof pieces, else its floors, on top) or none. Pieces cut to fit (walls, the "
-         "roof's last row and column) are counted in walls_cut. Returns what place_building_pieces does, with "
+         "triangle), flat (the set's roof pieces, else its floors, on top) or none. A roof's last row and column are "
+         "cut up to whole sixteenths of the module (a little eave and gable overhang), so buildings share their cut "
+         "pieces; walls cut to fit are counted in walls_cut. Returns what place_building_pieces does, with "
          "walls_cut and the roof it got.",
          Json{{"type", "object"},
               {"additionalProperties", false},
@@ -1379,15 +1402,24 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
              if (set == nullptr) return CommandResult::failure("no building set named \"" + args["set"].get<std::string>() + "\"");
              const std::vector<DVec3> points = points_of(args["points"]);
              const usize storeys = args.value("storeys", usize{1});
-             // (Walls a storey times the storeys: said before planning.)
-             if (too_many(*set, points, true) || storeys * 4 * points.size() > k_max_placed) {
+             if (too_many(*set, points, true)) {
                  return CommandResult::failure("more than 20,000 pieces: build it in parts");
              }
              const std::string roof_name = args.value("roof", std::string("auto"));
              const RoofKind roof = roof_name == "none" ? RoofKind::none : roof_name == "flat" ? RoofKind::flat
                                    : roof_name == "gable"                       ? RoofKind::gable
                                                                                 : RoofKind::automatic;
-             const BuildingPlan plan = plan_building(*set, points, storeys, args.value("floors", true), roof, args.value("pitch", 35.0f), k_max_placed);
+             // A gable piece's own height (the first one's, when it is a mesh file), to raise it to the roof.
+             double gable_height = 0.0;
+             for (const BuildingPiece& p : set->pieces) {
+                 if (p.role != BuildingRole::gable || p.mesh.empty() || state.meshes == nullptr) continue;
+                 if (const MeshLibrary::Loaded m = state.meshes->load(p.mesh); m.mesh != nullptr && m.mesh->box_max.y > m.mesh->box_min.y) {
+                     gable_height = static_cast<double>(m.mesh->box_max.y - m.mesh->box_min.y);
+                 }
+                 break;
+             }
+             const BuildingPlan plan = plan_building(*set, points, storeys, args.value("floors", true), roof,
+                                                     args.value("pitch", k_default_roof_pitch), k_max_placed, gable_height);
              if (!plan.problem.empty()) return CommandResult::failure(plan.problem);
              if (plan.places.empty()) return CommandResult::failure("the outline makes nothing (too small, or all in one place)");
              CommandResult r = result(place_pieces(state, context, set->name, plan.places), plan.cut);

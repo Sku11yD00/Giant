@@ -13691,13 +13691,21 @@ gives a gable roof on a four-sided outline with right angles, else a flat
 one (the set's roof pieces, else its floors). A gable rises from the long
 sides at `pitch` to a ridge along the middle: slope pieces are placed
 turned (yaw) and tilted (pitch) row by row from the ridge, the last column
-and row cut to fit; a ridge piece runs along it if the set has one; the
-short ends take the set's gable pieces, or rows of wall cut to a stepped
-triangle. Cutting a kit to a size (`stretched_kit_for`, inside
+and row cut up to whole sixteenths of the module (a little eave and gable
+overhang); a ridge piece runs along it if the set has one; the short ends
+take the set's gable pieces (stretched across the span and up to the rise),
+or rows of wall an eighth of a storey high cut down to sixteenths in a
+stepped triangle. Cutting in sixteenths bounds the cut kits a whole town
+makes (a few hundred at most a set, whatever its buildings) where exact
+cuts made one or more a building; only walls off the module's grid are cut
+exactly, to close. Cutting a kit to a size (`stretched_kit_for`, inside
 `place_pieces`) scales each piece's place and its own axis lying along each
 kit axis, so turned pieces keep their thickness; each size is one kit,
-shared. The Build tool's building mode runs it with its storeys and roof
-settings, and the words beside the pointer give the exact piece count.
+shared. The Build tool's building mode runs it with its storeys, roof and
+pitch settings, and the words beside the pointer give the piece count, or
+why it would not build. Kits a deleted building leaves behind stay until
+deleted (delete_kit); finding kits by name is a list search, fine for the
+few a building set makes.
 
 *Frame budget.* `make_building_set` (measuring the walls) and the first
 placement of each mesh file import the file on the main thread, as placing

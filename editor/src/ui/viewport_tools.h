@@ -12,7 +12,7 @@
 // flush with the pieces near it, turns land on whole steps, and the grid is
 // drawn under what is moved or dropped (grid_snap.h). The build tool (B) draws
 // walls and rooms from a building set: clicks put points on its module grid,
-// finishing runs build_walls or build_room (building_commands.h).
+// finishing runs build_walls or build_building (building_commands.h).
 #pragma once
 
 #include "../asset_index.h"
@@ -97,7 +97,7 @@ private:
     NavLinkScratch m_link_scratch;
     // The build tool's points so far, and the ground under the pointer (found again only when the pointer or
     // the camera moved).
-    static constexpr usize k_max_build_points = 1024; // (build_walls' and build_room's most)
+    static constexpr usize k_max_build_points = 1024; // (build_walls' and build_building's most)
     std::vector<DVec3> m_build_points;
     bool m_build_double = false; // the press was a double click
     struct BuildLook {
@@ -126,6 +126,8 @@ private:
         double length = 0.0;
         u32 storeys = 1;
         bool roof = true;
+        float pitch = 0.0f;
+        std::string problem; // why it would not build
     };
     BuildPlan m_build_plan;
 };

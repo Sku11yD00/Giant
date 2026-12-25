@@ -17,7 +17,7 @@ namespace giant::editor {
 // How a mesh piece of `role` whose own box is `lo`..`hi` sits in its kit: a wall's kind (wall,
 // window, door, half_wall, gable, trim, roof_edge, roof_ridge) turned to run along x if it was made
 // along z, then from the origin along x, its bottom on it, its thickness centred; a floor or
-// ceiling from the origin along x and z, its top at it; a corner, inner_corner or pillar centred
+// ceiling or roof from the origin along x and z, its top at it; a corner, inner_corner or pillar centred
 // on it, standing on it; anything else standing on it from its low corner.
 world::Transform fit_building_piece(world::BuildingRole role, const Vec3& lo, const Vec3& hi);
 
@@ -72,8 +72,10 @@ struct BuildingPlan {
     RoofKind roof = RoofKind::none; // what it got
     std::string problem;
 };
+// `gable_height`: the set's gable piece's own height (0: unknown, not raised).
+inline constexpr float k_default_roof_pitch = 35.0f;
 BuildingPlan plan_building(const world::BuildingSet& set, std::span<const DVec3> points, usize storeys, bool floors, RoofKind roof,
-                           float pitch, usize most);
+                           float pitch, usize most, double gable_height = 0.0);
 
 // The build tool's next point for the pointer over `ground`: on the module grid `step` (x and z;
 // `free`: where it is), or with `angled` from the last point at a whole eighth of a turn and whole

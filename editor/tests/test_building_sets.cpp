@@ -483,8 +483,11 @@ GIANT_TEST("building tool: points land on the module grid at the first point's h
     Fixture f;
     register_viewport_commands(f.commands, f.state);
     GIANT_CHECK(f.run("make_grey_box_set").ok);
-    const ai::CommandResult t = f.run("set_viewport_tool", {{"tool", "build"}, {"build_room", true}});
-    GIANT_CHECK(t.ok && t.value["build_set"] == "grey box" && t.value["build_room"] == true && t.value["tool"] == "build");
+    const ai::CommandResult t =
+        f.run("set_viewport_tool", {{"tool", "build"}, {"build_mode", "building"}, {"build_storeys", 3}, {"build_roof", false}, {"build_pitch", 40}});
+    GIANT_CHECK(t.ok && t.value["build_set"] == "grey box" && t.value["build_mode"] == "building" && t.value["tool"] == "build");
+    GIANT_CHECK(t.value["build_storeys"] == 3 && t.value["build_roof"] == false && t.value["build_pitch"] == 40.0);
+    GIANT_CHECK(!f.run("set_viewport_tool", {{"build_pitch", 80}}).ok);
 }
 
 GIANT_TEST("building walls: a cut wall made along z is shortened, not thinned, and ends where its side ends") {
@@ -692,4 +695,68 @@ GIANT_TEST("building storeys and roofs: walls a storey apart, a floor on each, a
     GIANT_CHECK(f.commands.undo());
     GIANT_CHECK(f.commands.undo());
     GIANT_CHECK(f.state.scene.entities().empty());
+}
+
+GIANT_TEST("building roofs: varied buildings share a few cut kits, gable and ridge pieces are used and raised, any winding") {
+    Fixture f;
+    GIANT_CHECK(f.run("make_grey_box_set").ok);
+    // Buildings of sizes in 10 cm steps and pitches from 25 to 55 degrees: the roofs' and gables' cuts are in
+    // sixteenths of the module, so a second batch of new sizes makes next to no new cut kits. (Walls off
+    // the module's grid are cut exactly to close: one cut a length.)
+    const auto batch = [&](int from) {
+        for (int i = from; i < from + 40; ++i) {
+            const double x = i * 30.0;
+            const double a = 8.0 + 0.1 * (i % 40) + 0.03 * (i / 40);
+            const double b = 6.0 + 0.1 * (i % 7) + 0.03 * (i / 40);
+            GIANT_CHECK(f.run("build_building", {{"set", "grey box"},
+                                                 {"points", {at(x, 0, 0), at(x + a, 0, 0), at(x + a, 0, b), at(x, 0, b)}},
+                                                 {"pitch", 25 + (i * 7) % 30},
+                                                 {"storeys", 1 + i % 3}})
+                            .ok);
+        }
+        usize roof_cuts = 0;
+        for (const world::Kit& k : f.state.scene.kits) {
+            if (k.name.find(" cut ") == std::string::npos) continue;
+            const bool wall_run = k.name.find("grey box: wall cut ") == 0 && std::count(k.name.begin(), k.name.end(), ' ') == 4;
+            roof_cuts += wall_run ? 0 : 1;
+        }
+        return roof_cuts;
+    };
+    const usize first = batch(0);
+    const usize second = batch(40);
+    std::printf("    roof and gable cut kits: %zu after 40 buildings, %zu after 80\n", first, second);
+    // (Bounded by the sixteenths whatever the town: a slope's last column and row each one of 17 sizes,
+    // so at most 17 x 17 corner cuts and 2 x 17 edge cuts, and a gable row one of 16 a module of span.)
+    GIANT_CHECK(second < usize{17 * 17 + 2 * 17 + 64});
+    GIANT_CHECK(second - first < first);
+    // A set with gable and ridge pieces (meshes): one gable each end, raised to the rise; a ridge along the top.
+    write_box(f.folder / "Wall.glb", {0, 0, -0.1f}, {4, 3, 0.1f});
+    write_box(f.folder / "Floor.glb", {0, -0.2f, 0}, {4, 0, 4});
+    write_box(f.folder / "Gable.glb", {0, 0, -0.1f}, {4, 2, 0.1f});
+    write_box(f.folder / "Roof_Ridge.glb", {0, 0, -0.2f}, {4, 0.3f, 0.2f});
+    GIANT_CHECK(f.run("make_building_set", {{"name", "m"}, {"folder", path_to_utf8(f.folder)}}).ok);
+    for (const bool clockwise : {false, true}) {
+        Json rect = clockwise ? Json{at(0, 0, 100), at(0, 0, 108), at(12, 0, 108), at(12, 0, 100)}
+                              : Json{at(0, 0, 100), at(12, 0, 100), at(12, 0, 108), at(0, 0, 108)};
+        const ai::CommandResult r = f.run("build_building", {{"set", "m"}, {"points", rect}, {"pitch", 45}});
+        GIANT_CHECK(r.ok && r.value["roof"] == "gable");
+        usize gables = 0, ridges = 0;
+        KitBoxes boxes;
+        for (const Json& id : r.value["ids"]) {
+            const world::Entity& e = *f.state.scene.find(id.get<world::EntityId>());
+            if (e.name == "gable") {
+                ++gables;
+                const std::optional<WorldBox> b = entity_box(f.state.scene, &f.meshes, e, &boxes);
+                GIANT_CHECK(b.has_value());
+                GIANT_CHECK_NEAR(b->hi.y - b->lo.y, 4.0, 1e-3); // (rise: half of 8 m at 45 degrees)
+                GIANT_CHECK_NEAR(b->lo.y, 3.0, 1e-3);
+            }
+            if (e.name == "roof_ridge") {
+                ++ridges;
+                GIANT_CHECK_NEAR(e.transform.position.y, 7.0, 1e-6);
+                GIANT_CHECK_NEAR(e.transform.position.z, 104.0, 1e-6);
+            }
+        }
+        GIANT_CHECK(gables == usize{2} && ridges == usize{3});
+    }
 }

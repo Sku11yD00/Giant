@@ -1071,14 +1071,18 @@ void EditorPanels::draw_toolbar() {
                 if (ImGui::RadioButton(b.name.c_str(), tool.build_set == b.name)) run("set_viewport_tool", {{"build_set", b.name}});
             }
             ImGui::Separator();
-            if (ImGui::RadioButton("Walls along the points", !tool.build_room)) run("set_viewport_tool", {{"build_room", false}});
-            if (ImGui::RadioButton("A building round them", tool.build_room)) run("set_viewport_tool", {{"build_room", true}});
-            ImGui::BeginDisabled(!tool.build_room);
+            const bool whole = tool.build_mode == ViewportTool::BuildMode::building;
+            if (ImGui::RadioButton("Walls along the points", !whole)) run("set_viewport_tool", {{"build_mode", "walls"}});
+            if (ImGui::RadioButton("A building round them", whole)) run("set_viewport_tool", {{"build_mode", "building"}});
+            ImGui::BeginDisabled(!whole);
             int storeys = static_cast<int>(tool.build_storeys);
             ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
             if (ImGui::SliderInt("Storeys", &storeys, 1, 50)) run("set_viewport_tool", {{"build_storeys", storeys}});
             bool roofed = tool.build_roof;
             if (ImGui::Checkbox("Roof (a gable on rectangles, else flat)", &roofed)) run("set_viewport_tool", {{"build_roof", roofed}});
+            float pitch = tool.build_pitch;
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
+            if (ImGui::SliderFloat("Roof pitch", &pitch, 5.0f, 75.0f, "%.0f deg")) run("set_viewport_tool", {{"build_pitch", pitch}});
             ImGui::EndDisabled();
             ImGui::EndPopup();
         }

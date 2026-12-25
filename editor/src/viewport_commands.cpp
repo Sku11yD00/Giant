@@ -58,8 +58,8 @@ Json tool_json(const ViewportTool& t) {
     return {{"tool", tool_name(t.kind)}, {"local", t.local}, {"snap", t.snap},
             {"snap_position", t.snap_position}, {"snap_rotation", t.snap_rotation}, {"snap_scale", t.snap_scale},
             {"grid_anchor", to_string(t.grid_anchor)}, {"snap_pieces", t.snap_pieces}, {"snap_reach", t.snap_reach},
-            {"show_grid", t.show_grid}, {"build_set", t.build_set}, {"build_room", t.build_room},
-            {"build_storeys", t.build_storeys}, {"build_roof", t.build_roof}};
+            {"show_grid", t.show_grid}, {"build_set", t.build_set}, {"build_mode", t.build_mode == ViewportTool::BuildMode::building ? "building" : "walls"},
+            {"build_storeys", t.build_storeys}, {"build_roof", t.build_roof}, {"build_pitch", t.build_pitch}};
 }
 
 Json pause_json(const EditorState& state) {
@@ -390,13 +390,15 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
          "moved thing clicks flush with the faces of things within `snap_reach` metres, so modular walls, floors and "
          "roofs meet edge to edge), `show_grid` (the grid drawn under what is moved or dropped). The build tool (key "
          "B): clicks on the ground put points on the module grid of the building set `build_set` (Ctrl held: off it), "
-         "Enter or a double click builds walls through them (build_walls), or with `build_room` true a building round "
-         "them (build_building: `build_storeys` storeys, 1 to 50, floors, and a roof unless `build_roof` is false); clicking the first point again builds the room or closes the walls; Shift: sides at "
+         "Enter or a double click builds walls through them (build_walls), or with `build_mode` building a building "
+         "round them (build_building: `build_storeys` storeys, 1 to 50, floors, and a roof at `build_pitch` degrees "
+         "unless `build_roof` is false); clicking the first point again builds the room or closes the walls; Shift: sides at "
          "eighths of a turn, whole modules long; Backspace takes the last point back, Esc all. Any part, all checked first. View state: not undoable. Returns the tool as it is now.",
          Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
              "tool": {"type": "string", "enum": ["pick", "position", "rotation", "scale", "build"]},
              "build_set": {"type": "string", "minLength": 1, "maxLength": 128},
-             "build_room": {"type": "boolean"},
+             "build_mode": {"type": "string", "enum": ["walls", "building"]},
+             "build_pitch": {"type": "number", "minimum": 5, "maximum": 75},
              "build_storeys": {"type": "integer", "minimum": 1, "maximum": 50},
              "build_roof": {"type": "boolean"},
              "local": {"type": "boolean"},
@@ -438,7 +440,10 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
                  if (!known) return CommandResult::failure("no building set named \"" + name + "\" (get_building_sets lists them)");
                  t.build_set = name;
              }
-             if (args.contains("build_room")) t.build_room = args["build_room"].get<bool>();
+             if (args.contains("build_mode")) {
+                 t.build_mode = args["build_mode"] == "building" ? ViewportTool::BuildMode::building : ViewportTool::BuildMode::walls;
+             }
+             if (args.contains("build_pitch")) t.build_pitch = args["build_pitch"].get<float>();
              if (args.contains("build_storeys")) t.build_storeys = args["build_storeys"].get<u32>();
              if (args.contains("build_roof")) t.build_roof = args["build_roof"].get<bool>();
              // (Building with no set named: the first there is.)
