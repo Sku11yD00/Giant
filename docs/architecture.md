@@ -6965,14 +6965,8 @@ one; and a point whose way is refused goes back to where the step's
 last pass left it clear, not to where the step began. (Before: of 180 ropes dragged a centimetre a
 frame across ridges of 15 to 50 degrees and back, slabs 10 to 40 cm
 thick, 30 to 39 rested with a piece over 1.5 of its length, up to 42
-times. After: two of 1,900 over 32 seeds, at 1.53 and 1.87, over the
-end of a slab near 40 cm thick on a steep roof; the rest 1.41 at most. Cost among 2,000
-boxes is unchanged within the measure's noise.) A piece of a line held at
-both ends that is right through a box is pushed out whatever its length:
-over a wall about as thick as a piece is long, only the piece crosses
-the wall, and its ends slid down either side, the wall cutting the rope
-like a knife. (Better, not done: of 480 lines laid slack over walls 2 to
-50 cm thick 361 were cut into, now 127.) A loose line's point left the
+times. After, with the way round measured as below: none of 2,400 over
+40 seeds, 1.24 at most.) A loose line's point left the
 other side of a box from the one before it (its way round over the
 nearest edge more than 1.25 of a piece, or the piece drawn long over a
 corner) is drawn after that one the way it has to go, up its side, over
@@ -6991,7 +6985,29 @@ rested with a piece over 1.25 of its length, 12.6 times at most. Now, of
 9,800 at walls, tilted ones, panels, corners, posts, rooms and stacks,
 three, 1.49 at most, and no piece is over 1.5 for more than a second.
 About 7% more a step for a loose rope by a wall. A rope whose hold
-stands in a solid still rests stretched at the hold.) A point's own way is
+stands in a solid still rests stretched at the hold.) A piece
+of a line held at both ends that runs through a box, across a corner or
+right through, has its length measured the way it has to go instead of
+straight: from the one point to the box's edge, over, and down to the
+other (`Line::Round`, found as a step ends, for the next one's length
+passes). The two are drawn together that way, as over a pulley, and the
+line's weight on either side holds the other up. (Of 480 lines laid
+slack over walls 2 to 50 cm thick, 361 were cut into, up to 1.9 m deep;
+now none, and none rests with a piece over 1.25 of its length.) An edge
+another solid stands against, or one the line is too short to go round
+by, is no way. A piece with a long way to go (a wall set down across a
+line at rest) is brought in by half a piece a step, `Round::goal`, and
+so is one that has come round with metres of the line still in it; what
+it is over its length is let to the passes that bound the line by its
+ends. (All at once, the line was thrown at up to 118 m/s.) A line moved
+while it stays where it lies takes its edges with it. Left with a piece
+over 1.5 of its length for a second all the same, a line too short to
+go round is left to the pushes alone until no piece of it is long.
+(Over 6,750 random lines held over 15 kinds of walls, crates, roofs
+and rooms, left alone, dragged, blown about or with the solids set
+down on them, against before: 1,070 rested with a piece over 1.25 of
+its length, now 180; 25 never slept, now 7; 220 had a point over
+40 m/s, now 181, most of them spun with their holds.) A point's own way is
 never let round a box's edge by any of this: a rule that did took a
 taut line pulled down onto a ridge into the attic, in by each slab's
 end and out by its underside, and the test of hollow houses is there
