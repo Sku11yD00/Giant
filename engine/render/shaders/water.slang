@@ -180,6 +180,8 @@ static const float k_line_width = 0.25;      // metres: about the widest a foam 
 static const float k_froth_share = 0.9;      // of a fast level river's patches under froth, by k_froth_full
 static const float2 k_course_cells = float2(1.6, 3.7);  // metres across the river its foam's pattern repeats at (its two sizes)
 static const float k_course_cells_bend = 0.3; // of the froth's bend (k_course_warp) that its cells are bent by
+static const float k_froth_lace = 0.48;       // the lace's mean, near
+static const float k_froth_far = 0.83;        // times its share to the 1.5: a river's mean white, far off
 static const float k_froth_milk = 0.3;        // the white of the water between the strands of foam
 static const float k_foam_bank_depth = 0.45;  // k_foam_still_depth beside a river that runs k_foam_bank_run faster than 1 m/s
 static const float k_foam_bank_run = 3.0;
@@ -1454,16 +1456,15 @@ float course_faded(float n0, float n1, float second, float gain) {
 // (Value noise laid straight down the course, long thin cells and their halves, drew a hatched grid of blades
 // and blotches, and what slides along its own length is not seen to move: PC water_rivers1 to 3. Lumps a few
 // times longer than wide, bent, are seen drifting.)
-// `cells` is the foam's own pattern there, carried with it (gpu::WaterChop's, where `c.on` has bit 4; else x is
-// under 0): its lace (x) and body's shade (y), then the froth's middling (z) and finest (w) octaves, for
-// froth_drawn. It is read in the place bent by k_course_cells_bend of the bend alone (sheared by all of it the
-// cells smear), at two sizes, drawn out along the current and turned a little so the two never line up; along
-// the river both repeat a whole number of times in k_course_period, so neither has a seam where it wraps.
-float3 course_foam(WaterChop c, float2 place, float speed, float footprint, out float4 cells) {
-    const bool drawn = (c.on & 4u) != 0u;
-    const float2 level = clamp(log2(max(footprint, 1e-4) * k_chop_samples / k_course_cells), 0.0, 7.0);
-    float2 lace_body[2];
+// `more` is what drawing it through its cells needs besides (froth_cells, froth_drawn).
+struct FrothMore {
+    float2 octaves;  // the froth's middling octave, and its finest two
+    float4 lies;     // where in the foam's pattern it lies, in both of the places it is carried from
+    float second;    // the second's share
+};
+float3 course_foam(float2 place, float speed, float footprint, out FrothMore more) {
     float2 octaves[2];
+    float2 lies[2];
     float second;
     const float4 at = course_carried(place, speed, second);
     const float4 seen = saturate(2.0 - footprint / (float4(1.0, 0.5, 0.25, 0.125) * k_froth_cell.y));
@@ -1481,37 +1482,52 @@ float3 course_foam(WaterChop c, float2 place, float speed, float footprint, out 
         const float o1 = seen.y > 0.0 ? lerp(0.5, course_noise(q + float2(0.0, 3.1), 0.5 * k_froth_cell, 95u), seen.y) : 0.5;
         const float o2 = seen.z > 0.0 ? lerp(0.5, course_noise(q + float2(0.0, 6.2), 0.25 * k_froth_cell, 97u), seen.z) : 0.5;
         const float o3 = seen.w > 0.0 ? lerp(0.5, course_noise(q + float2(0.0, 9.3), 0.125 * k_froth_cell, 99u), seen.w) : 0.5;
-        lace_body[k] = float2(-1.0, 1.0);
         octaves[k] = float2(o1, 0.5 * (o2 + o3));
-        if (drawn) {
-            Texture2D<float4> pattern = read_texture(c.foam);
-            SamplerState wrap = get_sampler(k_sampler_linear_wrap);
-            const float2 lies = p + k_course_cells_bend * (q - p);
-            const float3 fine_cells = pattern.SampleLevel(wrap, float2(lies.x * (224.0 / k_course_period), lies.y / k_course_cells.x), level.x).xyz;
-            const float3 wide_cells = pattern.SampleLevel(wrap, float2(lies.x * (103.0 / k_course_period) + 0.05 * lies.y,
-                                                                       lies.x * (23.0 / k_course_period) + lies.y / k_course_cells.y), level.y).xyz;
-            lace_body[k] = float2(max(0.85 * fine_cells.x, max(wide_cells.x, 0.9 * wide_cells.z)), 0.5 * (fine_cells.y + wide_cells.y));
-        }
+        lies[k] = p + k_course_cells_bend * (q - p);
         froth[k] = o0 * 0.4 + o1 * 0.27 + o2 * 0.19 + o3 * 0.14;
         patch[k] = lerp(0.5, course_noise(q, k_froth_patch, 91u), patch_seen);
         lace[k] = 1.0 - abs(2.0 * (0.6 * o0 + 0.4 * o1) - 1.0);
     }
-    cells = float4(lerp(lace_body[0], lace_body[1], second), course_faded(octaves[0].x, octaves[1].x, second, 1.0),
-                   course_faded(octaves[0].y, octaves[1].y, second, 1.0));
+    more.octaves = float2(course_faded(octaves[0].x, octaves[1].x, second, 1.0), course_faded(octaves[0].y, octaves[1].y, second, 1.0));
+    more.lies = float4(lies[0], lies[1]);
+    more.second = second;
     return float3(course_faded(froth[0], froth[1], second, 1.3), course_faded(patch[0], patch[1], second, 1.2),
                   lerp(0.5, lerp(lace[0], lace[1], second), seen.x * seen.y));
 }
 
-// `amount` of a river's foam (0 to 1) drawn through its froth's cells (course_foam's): x how white the water is,
+// The foam's own pattern (foam_cells') where a river's froth lies, carried with it: its lace (x) and body's shade
+// (y). It is read in the place bent by k_course_cells_bend of the froth's bend alone (sheared by all of it the
+// cells smear), at two sizes, drawn out along the current and turned a little so the two never line up; along
+// the river both repeat a whole number of times in k_course_period, so neither has a seam where it wraps.
+float2 froth_cells(WaterChop c, FrothMore more, float footprint) {
+    Texture2D<float4> pattern = read_texture(c.foam);
+    SamplerState wrap = get_sampler(k_sampler_linear_wrap);
+    const float2 level = clamp(log2(max(footprint, 1e-4) * k_chop_samples / k_course_cells), 0.0, 7.0);
+    float2 cells[2];
+    [unroll]
+    for (uint k = 0u; k < 2u; ++k) {
+        const float2 lies = k == 0u ? more.lies.xy : more.lies.zw;
+        const float3 fine = pattern.SampleLevel(wrap, float2(lies.x * (224.0 / k_course_period), lies.y / k_course_cells.x), level.x).xyz;
+        const float3 wide = pattern.SampleLevel(wrap, float2(lies.x * (103.0 / k_course_period) + 0.05 * lies.y,
+                                                             lies.x * (23.0 / k_course_period) + lies.y / k_course_cells.y), level.y).xyz;
+        // (The most of three reads averages about k_froth_lace, but their coarse levels' means are half that:
+        // brought to it as the levels lose the strands, or thin foam would halve with distance.)
+        const float lace = lerp(max(0.85 * fine.x, max(wide.x, 0.9 * wide.z)), k_froth_lace, saturate((level.y - 1.0) / 3.0));
+        cells[k] = float2(lace, 0.5 * (fine.y + wide.y));
+    }
+    return lerp(cells[0], cells[1], more.second);
+}
+
+// `amount` of a river's foam (0 to 1) drawn through its `cells` (froth_cells) and `octaves` (FrothMore's): x how white the water is,
 // y how much of the light that white gives back. As the amount grows, first the lace along the cells' walls with
 // milky water between (the bubbles still under the surface), then the cells fill in; whole foam is lumpy and
 // shaded by its lumps and bubbles, with nothing of the lace left in it.
 // (Drawn from noise alone, river foam was smooth smears close up: PC water_ocean11.)
-float2 froth_drawn(float amount, float4 cells) {
+float2 froth_drawn(float amount, float2 cells, float2 octaves) {
     const float web = cells.x * smoothstep(0.03, 0.35, amount) * (0.55 + 0.45 * amount);
-    const float fill = amount > 0.0 ? smoothstep(0.25, 0.75, amount + (cells.x - 0.35) * 0.3 + (cells.w - 0.5) * 0.5) : 0.0;
+    const float fill = amount > 0.0 ? smoothstep(0.25, 0.75, amount + (cells.x - 0.35) * 0.3 + (octaves.y - 0.5) * 0.5) : 0.0;
     const float milk = k_froth_milk * smoothstep(0.1, 0.7, amount);
-    const float shade = 0.72 + 0.65 * (cells.z - 0.5) + 0.6 * (cells.w - 0.5) + (cells.y - 0.75) + 0.2 * (1.0 - fill);
+    const float shade = 0.72 + 0.65 * (octaves.x - 0.5) + 0.6 * (octaves.y - 0.5) + (cells.y - 0.75) + 0.2 * (1.0 - fill);
     return float2(max(max(web, 0.92 * fill), milk), clamp(shade, 0.35, 1.05));
 }
 
@@ -2118,7 +2134,13 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // the level ground's, seen level, blurred the pattern away past 50 m.)
     float lumps = crest;
     float3 course = float3(-1.0, 0.5, 0.5); // the river's foam here, once asked for (course_foam; x under 0: not yet)
-    float4 course_cells = float4(-1.0, 1.0, 0.5, 0.5); // and its cells (x under 0: none)
+    FrothMore more;                         // and what drawing it takes
+    more.octaves = float2(0.5, 0.5);
+    more.lies = float4(0.0, 0.0, 0.0, 0.0);
+    more.second = 0.0;
+    // (Carried at the river's own speed, not as it parts round a rock: over a metre that doubles, and carried by
+    // it for seconds the pattern was sheared to stripes finer than a pixel.)
+    const float course_speed = length(i.flow);
     float course_face = 1.0;                // how much of a face the place is, where the course's foam was asked for
     if (sheet) {
         lumps = sheet_lumps;
@@ -2137,7 +2159,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         if (face < 1.0) {
             // (On a river's own course, off its faces, the froth is the course's own, carried down it: course_foam.)
             if (coursed && weather) {
-                course = course_foam(fields, i.course.yx, speed, footprint, course_cells);
+                course = course_foam(i.course.yx, course_speed, footprint, more);
                 course_face = face;
                 lumps = course.x;
                 // (A pool's trail: the froth drawn out into the lace's lines.)
@@ -2180,6 +2202,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // (A standing wave's crest by itself drew a ladder of white bars across a fast level river, PC
     // water_rivers3: it only draws the mats to it.)
     float white_all = white;
+    float froth_share = 0.0;
     float froth_amount = 0.0; // the mats' share of the course's foam, to be drawn through its cells (below)
     if (course.x >= 0.0 && course_face < 1.0) {
         // (Never all of it: the whitest rapids keep dark water showing between their mats, as real ones do.)
@@ -2188,7 +2211,8 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         const float mats = mat * saturate(0.45 + (course.x - 0.5) * 2.2 + (course.z - 0.7)) * saturate(rapids * 20.0 + (speed - 2.0)) * sheet_white;
         white_all = lerp(mats, white, course_face);
         // (Through the cells: a soft amount, the mats' edges thinning over a metre to lace.)
-        const float lump = 0.45 * course.x + 0.3 * course_cells.z + 0.25 * course_cells.w;
+        const float lump = 0.45 * course.x + 0.3 * more.octaves.x + 0.25 * more.octaves.y;
+        froth_share = share * saturate(rapids * 20.0 + (speed - 2.0));
         froth_amount = share > 0.0 ? saturate((course.y + (lump - 0.5) * 1.3 - (1.0 - share)) / 0.4 + 0.05) * saturate(rapids * 20.0 + (speed - 2.0)) : 0.0;
     }
     // Surf: where it shoals, waves run in to the shore in bands (their
@@ -2331,19 +2355,26 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     }
     // Round what stands in it: broken up by lumps of froth carried off with the flow.
     float parted_foam = 0.0;
-    if (obstacle_foam > 0.02) {
-        if (coursed && weather && course.x < 0.0 && length(i.slope) < 0.35) {
-            course = course_foam(fields, i.course.yx, speed, footprint, course_cells);
+    if (obstacle_foam > 0.02 && frozen < 1.0) {
+        if (coursed && weather && (parts_off & k_off_froth) == 0u && course.x < 0.0 && length(i.slope) < 0.35) {
+            course = course_foam(i.course.yx, course_speed, footprint, more);
             course_face = 0.0;
         }
         // (The white water's lumps where it has them: the same.)
-        const float broken = lumpy ? lumps : white_lumps(crest, at, flow, footprint, weather);
+        const float broken = lumpy ? lumps : course.x >= 0.0 ? course.x : white_lumps(crest, at, flow, footprint, weather);
         parted_foam = saturate(obstacle_foam * 1.5 - 0.45 + (broken - 0.5) * 1.2) * saturate(obstacle_foam * 4.0);
     }
     // On a river's own course all of that is one foam, drawn through its froth's cells.
     float foam_shade = 1.0;
-    if (course_cells.x >= 0.0 && course_face < 1.0) {
-        const float2 drawn = froth_drawn(max(froth_amount, max(shore_foam * edge, parted_foam)), course_cells);
+    if (course.x >= 0.0 && (fields.on & 4u) != 0u && course_face < 1.0) {
+        const float amount = max(froth_amount, max(shore_foam * edge, parted_foam));
+        float2 drawn = float2(0.0, 1.0);
+        if (amount > 0.03) {
+            drawn = froth_drawn(amount, froth_cells(fields, more, footprint), more.octaves);
+        }
+        // (Past where a pixel shows the patches their mean white, which the even amount there is not: thin
+        // foam vanished and thick foam went solid.)
+        drawn = lerp(drawn, float2(k_froth_far * froth_share * sqrt(froth_share), 0.9), saturate(footprint / k_froth_patch.y - 1.0));
         white_all = lerp(drawn.x * sheet_white, white, course_face);
         shore_foam *= course_face;
         parted_foam *= course_face;
@@ -2359,7 +2390,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         float drawn = 0.0;
         if (seen > 0.0) {
             if (course.x < 0.0) {
-                course = course_foam(fields, i.course.yx, speed, footprint, course_cells);
+                course = course_foam(i.course.yx, course_speed, footprint, more);
             }
             // (The lace's top is a line, in the patches only; its edge never thinner than a pixel, soft-edged
             // and never quite opaque: at 0.06 they were crisp white blades, PC water_rivers2.)
@@ -2661,6 +2692,8 @@ float4 ps_main(WaterVaryings i) : SV_Target {
                         (k_peak_glow * sun * toward * facing * peak * (1.0 - saturate(foam)));
     }
     const float3 body = lerp(deep + through_peaks, foam_light * k_aerated_light, aerated * k_aerated);
+    // (The course's foam alone is shaded, and no darker than the aerated water between it.)
+    foam_shade = lerp(1.0, max(foam_shade, 0.7 * aerated), saturate(white_all / max(foam, 1e-3)));
     float3 own = lerp(body * (1.0 - fresnel_e) + (mirrored * fresnel + glint + lamps) * edge, foam_light * foam_shade, foam);
     // Ice over it: lit as a rough surface (clear ice darker: the light goes
     // on into the water), a mirror where no snow lies, the sun's glint a

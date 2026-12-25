@@ -3394,8 +3394,12 @@ moved, turned off or given other numbers, and the ground follows.
   width), stretches shorter than a width taken into the one before, and
   its bed carved to match: pools 1.5 depths deep, pools and riffles every
   six widths, steps every two and a half widths each level to its lip with
-  a pool scoured below, a cascade's boulder bed (its `seed`'s noise), a
+  a pool scoured below (closer where one would drop more than 1.2 m, never
+  under 4 m apart: `step_spacing`), a cascade's boulder bed (its `seed`'s noise), a
   plunge pool below a fall as deep as half the drop (at most three depths).
+  The water steps with the bed (`stepped_levels`): it drops over each
+  riffle's or step's lip and stands all but level to the next, always at or
+  under its even slope, so it keeps within its banks.
   Beds are blended over a width either side where one class meets another
   (not at a fall). Across, the bed rises as a parabola to an edge 0.3 m over
   the water; past the edge the ground is brought to the edge, fading out

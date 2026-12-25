@@ -109,7 +109,9 @@ void river_bodies(const std::vector<RecipeChannel::Sample>& s, usize from, usize
         // Where the water breaks over a step or comes to its foot (the surface drawn straight past them cut
         // across the pool).
         if (!asked) {
-            if (m == 0 || bends >= k_most_bends || std::abs(fall_at(m) - fall_at(m - 1)) < k_level_bend) continue;
+            // (As many of them so far as of the way: a long steep river's all went to its first kilometres.)
+            const double way = length > 0.0 ? (s[m].along - s[from].along) / length : 1.0;
+            if (m == 0 || static_cast<double>(bends) >= std::min(1.0, way + 0.05) * static_cast<double>(k_most_bends) || std::abs(fall_at(m) - fall_at(m - 1)) < k_level_bend) continue;
             ++bends;
         }
         gap = false;

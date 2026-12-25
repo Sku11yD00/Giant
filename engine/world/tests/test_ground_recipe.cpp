@@ -689,6 +689,52 @@ GIANT_TEST("recipe water: a river drops and pools down its slope, under its bank
     }
 }
 
+GIANT_TEST("ground recipe: a river's steps stay whole where its width changes, and shallow however wide it is") {
+    const HeightMap map = ramp();
+    const HeightMap* maps[] = {&map, nullptr};
+    struct Case {
+        float slope, first, last;
+        double length;
+    };
+    for (const Case& t : {Case{0.012f, 5.0f, 10.0f, 1500.0}, Case{0.05f, 2.5f, 6.0f, 400.0}, Case{0.05f, 9.0f, 3.0f, 900.0},
+                          Case{0.012f, 60.0f, 60.0f, 2000.0}, Case{0.0145f, 400.0f, 400.0f, 2000.0}, Case{0.1f, 3.0f, 30.0f, 500.0}}) {
+        GroundRecipe r;
+        RecipeStep hill;
+        hill.kind = RecipeStepKind::import;
+        hill.file = "ramp.pgm";
+        hill.from = {0.0, -500.0};
+        hill.to = {t.length, 500.0};
+        hill.low = static_cast<float>(t.length) * t.slope;
+        hill.high = 0.0f;
+        r.steps.push_back(hill);
+        r.steps.push_back(river_step({{5.0, 0.0, t.first}, {t.length - 5.0, 0.0, t.last}}));
+        const RecipePrepared p = prepare_recipe(r, maps);
+        const std::vector<RecipeChannel::Sample>& c = p.channels[1].samples;
+        // In every quarter of it half the water stands (all but level), and it drops where its bed does.
+        for (usize quarter = 0; quarter < 4; ++quarter) {
+            usize still = 0, all = 0;
+            for (usize i = std::max<usize>(1, quarter * c.size() / 4); i < (quarter + 1) * c.size() / 4; ++i) {
+                still += c[i - 1].level - c[i].level < 0.4f * t.slope * static_cast<float>(c[i].along - c[i - 1].along) ? usize{1} : usize{0};
+                ++all;
+            }
+            GIANT_CHECK(still * 2 > all);
+        }
+        for (usize i = 1; i < c.size(); ++i) {
+            GIANT_CHECK(c[i].level <= c[i - 1].level && c[i].bed < c[i].level);
+            GIANT_CHECK(c[i].level >= c[i].ground - 0.41f - 1.3f);
+        }
+        if (channel_type_of(static_cast<double>(t.slope)) != ChannelType::step_pool) continue;
+        usize drops = 0, with_bed = 0;
+        for (usize i = 4; i + 4 < c.size(); ++i) {
+            // (A drop's first sample: level before it, falling after. The bed falls there too.)
+            if (!(c[i - 1].level - c[i].level < 0.02f && c[i].level - c[i + 1].level > 0.1f)) continue;
+            ++drops;
+            with_bed += c[i - 2].bed - c[i + 2].bed > 0.15f ? usize{1} : usize{0};
+        }
+        GIANT_CHECK(drops > 10 && with_bed * 10 > drops * 9);
+    }
+}
+
 GIANT_TEST("recipe water: a pool's lake stands at its lowest level, not over its banks") {
     // A bowl over one 64 m tile: flat at 0 within 15 m of (32, 32), rising a metre a metre past that.
     Terrain t;
