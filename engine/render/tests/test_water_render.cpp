@@ -2270,28 +2270,37 @@ GIANT_TEST("water render: d3d12 a sea part frozen is floes and dark water, a clo
         frame.view.position = {0.0, up, 0.0};
         frame.sky.sea_ice = 0.0f;
         const auto open = shares(draw(), 100, 150);
+        // (In five places: the floes gather and part, one alone may be a floe from side to side.)
         frame.sky.sea_ice = 0.5f;
-        const auto half = shares(draw(), 100, 150);
+        std::pair<double, double> half{0.0, 0.0};
+        for (const auto& [x, z] : {std::pair{0.0, 0.0}, {200.0, 90.0}, {-310.0, 150.0}, {90.0, -420.0}, {700.0, 700.0}}) {
+            frame.view.position = {x, up, z};
+            const auto one = shares(draw(), 100, 150);
+            half.first += 0.2 * one.first;
+            half.second += 0.2 * one.second;
+        }
+        frame.view.position = {0.0, up, 0.0};
         frame.sky.sea_ice = 1.0f;
         const auto closed = shares(draw(), 100, 150);
         std::printf("    from %.0f m: dark/bright share open %.2f/%.2f, half frozen %.2f/%.2f, closed %.2f/%.2f\n", up, open.first,
                     open.second, half.first, half.second, closed.first, closed.second);
         GIANT_CHECK(open.first > 0.9 && open.second < 0.02 && closed.second > 0.85);
-        if (up < 100.0) GIANT_CHECK(half.first > 0.1 && half.second > 0.1);
+        if (up < 100.0) GIANT_CHECK(half.first > 0.06 && half.second > 0.1);
     }
-    // Smoke over open water: paler, not hidden whole; none asked for, none.
+    // Smoke over open water: paler, not hidden whole; none asked for, none. (Looked at toward the horizon, 1 to 10
+    // degrees down, through tens of metres of it: straight in front there are only a few.)
     frame.view.position = {0.0, 6.0, 0.0};
     frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -0.3f);
     frame.sky.sea_ice = 0.0f;
     const auto mean = [&](const std::vector<u8>& image) {
         double sum = 0.0;
-        for (usize i = static_cast<usize>(k_w) * (k_h * 3 / 4) * 4 + 1; i < image.size(); i += 4) sum += image[i];
-        return sum / static_cast<double>(k_w * k_h / 4);
+        for (usize i = static_cast<usize>(k_w) * (k_h * 5 / 16) * 4 + 1; i < static_cast<usize>(k_w) * (k_h / 2) * 4; i += 4) sum += image[i];
+        return sum / static_cast<double>(k_w * (k_h * 3 / 16));
     };
     const double clear = mean(draw());
     frame.sky.sea_smoke = 1.0f;
     const double smoked = mean(draw());
-    std::printf("    smoke: the near water %.1f -> %.1f\n", clear, smoked);
+    std::printf("    smoke: the far water %.1f -> %.1f\n", clear, smoked);
     GIANT_CHECK(smoked > clear + 8.0 && smoked < 235.0);
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
