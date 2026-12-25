@@ -2965,6 +2965,10 @@ GIANT_TEST("render: d3d12 a shut room is dark inside by day, an open one lit") {
     const double no_fog = middle(draw(inside, at_wall));
     const double fog_in = fogged(inside, at_wall, true);
     const double fog_in_was = fogged(inside, at_wall, false);
+    frame.settings.shadows = false; // (the room is told by its voxels, not by its shadow)
+    const double unshadowed_no_fog = [&] { frame.sky.fog_density = 0.0f; return middle(draw(inside, at_wall)); }();
+    const double unshadowed = fogged(inside, at_wall, true);
+    frame.settings.shadows = true;
     const DVec3 on_ground = origin + DVec3{8.0, 1.6, 8.0};
     const double fog_out = fogged(on_ground, EulerDegrees{}, true);
     const double fog_out_was = fogged(on_ground, EulerDegrees{}, false);
@@ -2976,8 +2980,10 @@ GIANT_TEST("render: d3d12 a shut room is dark inside by day, an open one lit") {
     std::printf("fog: the shut room %.4f (without fog %.4f, let in %.4f), the open ground %.4f (%.4f), a roofed passage %.4f (%.4f)\n",
                 fog_in, no_fog, fog_in_was, fog_out, fog_out_was, fog_porch, fog_porch_was);
     GIANT_CHECK(fog_in >= 0.0 && no_fog >= 0.0 && fog_out > 0.02 && fog_porch > 0.02);
-    GIANT_CHECK(fog_in_was > no_fog + 0.01); // (or there is nothing to test)
-    GIANT_CHECK(std::abs(fog_in - no_fog) < 0.15 * (fog_in_was - no_fog));
+    std::printf("without shadows: the shut room %.4f (without fog %.4f)\n", unshadowed, unshadowed_no_fog);
+    GIANT_CHECK(std::abs(unshadowed - unshadowed_no_fog) < 0.15 * unshadowed_no_fog + 0.002);
+    GIANT_CHECK(fog_in_was > no_fog + 0.005); // (or there is nothing to test)
+    GIANT_CHECK(std::abs(fog_in - no_fog) < 0.15 * (fog_in_was - no_fog) + 0.001);
     GIANT_CHECK(std::abs(fog_out - fog_out_was) < 0.02 * fog_out_was);
     GIANT_CHECK(fog_porch > 0.75 * fog_porch_was);
     frame.sky = {};

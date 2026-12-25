@@ -3063,7 +3063,7 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   light" in the GPU's timings), in froxels over the view: 160 x 90 rays
   through the screen, each marched over 64 slices (slice k ends
   `air_light_distance` * ((k + 1) / 64)^2 away, default 300 m), the
-  slices side by side in one rgba16 float texture (10240 x 90) as the air
+  slices side by side in one rgba16 float texture (10240 x 180, the lower half for what is in closed rooms, below) as the air
   over the view's are. Each froxel looks up:
   - the sun's shadow (`sun_in_air`, shadow_pages.slang: four taps on the
     finest drawn level no finer than the froxel is wide or half as long,
@@ -3085,8 +3085,7 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   (the lamps' in fog and dust, the sun's in the dust under the clouds'
   shadows, each dimmed by the fog before it) and the share of the fog on
   the way that the sun reaches, weighted by how much of that fog comes
-  through to the camera (as the share of the fog's light that gets there:
-  the sun's part by its shadow, the sky's by how open the air is, below). `clouds_and_fog` (shading_extras.slang, so
+  through to the camera. `clouds_and_fog` (shading_extras.slang, so
   surfaces, water, particles and hair alike) reads it with a linear
   filter across and between slices (`fog_light_at`): the fog within
   reach is darker by the share in shade times the sun's own part of the
@@ -3106,13 +3105,16 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   on, the voxel world on, and fog over 0.0001 a metre): each frame 32 x 32
   x 12 cells a metre wide round the camera, fixed to the world, are asked
   how open they are to the sky. A cell with nothing over it is open; one
-  under a roof is as open as the ways out of it (up to 8 rays 7 degrees up,
-  free for 32 m: one free is still a closed room, three and a half open
-  air), so porches, eaves and woods keep their haze and a room with a window
-  does not. A cell in the ground or a wall says nothing. `clouds_and_fog`
-  leaves out the fog darker than the sun's shadow alone can make it, so the
-  room is seen clear, not through black smoke. Known limit: a roofed hall
-  over 64 m wide and over 4 m tall is open in its middle.
+  under a roof is as open as the ways out of it (up to 12 rays, 8 of them
+  7 degrees up and 4 at 45, free for 40 m: one free is still a closed
+  room, three and a half open air), so porches, eaves and awnings keep
+  their haze and a room with a window does not. Leaves are no roof (a
+  voxel's `k_leaf_bit`), so woods keep theirs. A cell in the ground or a
+  wall says nothing. The pass keeps the share of the fog on the way that
+  is in closed rooms in its texture's lower half, and `clouds_and_fog`
+  leaves that much out (`sheltered_fog`); a mirror's view goes by the
+  camera's own cell for its first 12 m. Known limit: a roofed hall over
+  80 m long, 16 m wide and 5 m tall is open in its middle.
   Where nothing shades the fog the share is 1, so open ground in fog
   is exactly as without the pass. Every frame from that frame alone
   (AGENTS.md rule 2): no history and no dither, so nothing smears or

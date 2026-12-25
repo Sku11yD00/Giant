@@ -276,14 +276,14 @@ float wind_value(float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, 4.0f) 
 float grow_of(const RenderSettings& s) { return std::isfinite(s.grow_pixels) ? std::clamp(s.grow_pixels, 0.0f, 2.0f) : 0.0f; }
 
 // RenderSettings::air_dust as used: 0 to 0.01, 0 if it is no number.
+float air_dust_of(const RenderSettings& s) { return std::isfinite(s.air_dust) ? std::clamp(s.air_dust, 0.0f, 0.01f) : 0.0f; }
+
 // Whether the weather's haze is thick enough to see in a room (its glow a few metres deep against
 // walls some stops darker), and is kept out of closed ones (air_shelter.slang).
 bool haze_sheltered(const FrameInput& frame) {
     return frame.sky.on && frame.settings.weather_cover && frame.settings.voxel_world && frame.settings.air_light &&
            std::isfinite(frame.sky.fog_density) && frame.sky.fog_density > 1e-4f;
 }
-
-float air_dust_of(const RenderSettings& s) { return std::isfinite(s.air_dust) ? std::clamp(s.air_dust, 0.0f, 0.01f) : 0.0f; }
 
 // RenderSettings::supersampling as used: 1 to 2, 1 if it is no number.
 float supersampling_of(const RenderSettings& s) {
@@ -7825,14 +7825,6 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         air.sun_on = sun_light.x > 0.0f || sun_light.y > 0.0f || sun_light.z > 0.0f ? 1u : 0u;
         air.depth = m_device.read_descriptor(m_depth);
         air.land = data.frame.descriptor; // (not read with land_on 0)
-        air.shelter = data.frame.descriptor; // (not read with shelter_on 0)
-        if (m_shelter_on) {
-            air.shelter = m_device.read_descriptor(m_shelter);
-            air.shelter_x = m_shelter_corner[0];
-            air.shelter_y = m_shelter_corner[1];
-            air.shelter_z = m_shelter_corner[2];
-            air.shelter_on = 1;
-        }
         if (m_sky_params != nullptr && m_sky_params->under[0] > 0.0f) {
             const rhi::TransientMemory land = land_heights(cmd, frame);
             if (land.data != nullptr) {
@@ -9886,7 +9878,7 @@ bool Renderer::ensure_sky_targets() {
     make(m_sky_aerial, k_aerial_size * k_aerial_size, k_aerial_size, rhi::Format::rgba16_float, "sky: the air over the view");
     make(m_sky_aerial_through, k_aerial_size * k_aerial_size, k_aerial_size, rhi::Format::rgba16_float,
          "sky: what comes through the air over the view");
-    make(m_air_light, k_fog_light_width * k_fog_light_slices, k_fog_light_height, rhi::Format::rgba16_float,
+    make(m_air_light, k_fog_light_width * k_fog_light_slices, k_fog_light_height * 2, rhi::Format::rgba16_float,
          "sky: the light in the air");
     if (!m_sky_ambient.valid()) {
         m_sky_ambient_made = false;
@@ -10272,7 +10264,7 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     const float under = under_ground(frame.ground, frame.view.position);
     const bool sun_shines = light.sun_light.x > 0.0f || light.sun_light.y > 0.0f || light.sun_light.z > 0.0f;
     // (A sun with nothing to show its shadows by, no dust and no shadows of its own, changes nothing.)
-    // (Nor has it any effect in the open: but fog in a closed room is dark, sun or none.)
+    // (With the weather's haze: that pass also tells how much of it is in closed rooms.)
     m_shelter_on = voxels && haze_sheltered(frame) && p.fog_density > 0.0f;
     m_air_light_on = settings.air_light && (p.fog_density > 0.0f || dust > 0.0f) &&
                      (data.light_count != 0 || (sun_shines && (dust > 0.0f || m_shadows_on)) || under > 0.0f ||
@@ -10280,6 +10272,12 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     p.fog_light_far =
         m_air_light_on ? std::clamp(finite(settings.air_light_distance, 300.0f), 50.0f, 2000.0f) : 0.0f;
     p.under[0] = m_air_light_on && m_land_map->on() ? under : -under;
+    // (On whole metres of the world, a third of the cells below the camera: a cell stays the same cell.)
+    const auto into = [](double at, double below) { return static_cast<float>(at - std::floor(at - below)); };
+    p.shelter[0] = into(cam.x, k_shelter_cells * 0.5);
+    p.shelter[1] = into(cam.y, k_shelter_layers / 3.0);
+    p.shelter[2] = into(cam.z, k_shelter_cells * 0.5);
+    p.shelter[3] = m_shelter_on ? static_cast<float>(m_device.read_descriptor(m_shelter)) : -1.0f;
     params = cmd.upload(bytes_of_one(p));
     if (params.data == nullptr) {
         m_air_light_on = false;
@@ -10413,17 +10411,12 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
         if (p.cover_bodies != 0) cmd.barrier(m_cover_falling, rhi::ResourceState::shader_read);
     }
     if (m_shelter_on) {
-        // (On whole metres of the world, a third of the cells below the camera: a cell stays the same cell.)
-        const auto corner = [](double at, double below) { return static_cast<float>(std::floor(at - below) - at); };
-        m_shelter_corner[0] = corner(cam.x, k_shelter_cells * 0.5);
-        m_shelter_corner[1] = corner(cam.y, k_shelter_layers / 3.0);
-        m_shelter_corner[2] = corner(cam.z, k_shelter_cells * 0.5);
         gpu::ShelterPush shelter{};
         shelter.params = params.descriptor;
         shelter.params_offset = params.offset;
-        shelter.x = m_shelter_corner[0];
-        shelter.y = m_shelter_corner[1];
-        shelter.z = m_shelter_corner[2];
+        shelter.x = -p.shelter[0];
+        shelter.y = -p.shelter[1];
+        shelter.z = -p.shelter[2];
         cmd.barrier(m_shelter, rhi::ResourceState::shader_write);
         cmd.set_pipeline(m_shelter_pass);
         shelter.target = m_device.write_descriptor(m_shelter);

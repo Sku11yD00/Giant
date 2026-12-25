@@ -21,6 +21,7 @@ static const uint k_max_levels = 16;
 
 // Where the voxel world is, for one shader.
 static const uint k_no_water = 2u; // VoxelWorld::stand_ins: water voxels let through
+static const uint k_no_leaves = 4u; // leaves, cut-outs and far woods let through (the march)
 
 struct VoxelWorld {
     uint pool;            // read descriptor of the bricks
@@ -30,7 +31,8 @@ struct VoxelWorld {
     uint level_count;
     uint bricks_per_axis;
     uint stand_ins;       // bit 0: only voxels with the stand-in bit (the far field), else every voxel;
-                          // bit 1 (k_no_water): reflections skip water voxels (the water's own)
+                          // bit 1 (k_no_water): reflections skip water voxels (the water's own);
+                          // bit 2 (k_no_leaves): the march passes through leaves
     uint lamps;           // write descriptor of the lamp words beside the light pool (voxel_gi.slang)
     uint lamps_on;        // 0: no lamp light in the voxel world
 };
@@ -83,13 +85,13 @@ float exit_distance(float3 p, float3 inv_dir, float3 lo, float3 size) {
     return max(min(tx, min(ty, tz)), 0.0);
 }
 
-// A voxel's colour (RGB565, sRGB-ish: squared to linear) and normal
+// A voxel's colour (5 bits each, green's in the upper 5 of RGB565's 6, sRGB-ish: squared to linear) and normal
 // (octahedral, 8 bits a component), as voxel::Brick packs them.
 // (A cut voxel's red and blue: 4 bits each over its kept crowns' bits, voxel::pack_cut_voxel.)
 float3 unpack_color(uint v) {
     const bool cut = ((v >> 16) & 255u) == 0u && (v >> 24) != 0u;
     const float3 c = cut ? float3(float((v >> 12) & 15u) / 15.0, float((v >> 5) & 63u) / 63.0, float((v >> 1) & 15u) / 15.0)
-                         : float3(float((v >> 11) & 31u) / 31.0, float((v >> 5) & 63u) / 63.0, float(v & 31u) / 31.0);
+                         : float3(float((v >> 11) & 31u) / 31.0, float((v >> 6) & 31u) / 31.0, float(v & 31u) / 31.0);
     return c * c;
 }
 
@@ -100,6 +102,8 @@ bool water_voxel(uint v) { return (v >> 16) == 0u; }
 // A cut voxel (voxel::pack_cut_voxel): a far tile's woods filling a slab of
 // it, from cut_bottom to cut_top of its height, facing up.
 bool cut_voxel(uint v) { return ((v >> 16) & 255u) == 0u && (v >> 24) != 0u; }
+// Leaves, cut-outs alone, or a far wood (voxel::k_leaf_bit): air passes through.
+bool leaf_voxel(uint v) { return cut_voxel(v) || (v & 32u) != 0u; }
 // A thin voxel (voxel::pack_thin_voxel): a wall, floor or roof thinner than it, across an axis
 // (its normal: the axis's positive way); its light is found for each face (voxel_gi.slang's
 // light_slot).
@@ -518,7 +522,7 @@ bool march_voxels_carved(VoxelWorld w, float3 origin, float3 dir, uint first_lev
             const bool under_thin = cut_voxel(found) && crowns && voxel < k_thin_voxel && cut_keep(found) < 1.0 &&
                                     dir.y <= 0.0 && (v.y < 7 || cut_top(found) < 1.0) &&
                                     p.y < cell_min.y + cut_top(found) * voxel - min(k_crown_dip, voxel);
-            if (under_thin) {
+            if (under_thin || ((w.stand_ins & k_no_leaves) != 0u && leaf_voxel(found))) {
                 into = -1.0;
             } else if (cut_voxel(found)) {
                 // The woods' top: in this voxel (its slab ends under its top), at its top (nothing

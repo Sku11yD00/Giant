@@ -3,9 +3,10 @@
 // the same from frame to frame as the camera moves. The haze of a fog or a blizzard is the sky's
 // light scattered: in a closed room there is none of it, and it stood there as bright as outside.
 //
-// A cell with nothing over it is open. One under a roof is as open as the ways out of it: rays a
-// little over level, each way round, free for k_shelter_reach metres. So a porch, an eave or a wood
-// (crowns overhead, room between its trunks) keeps its haze, and a room with a window does not.
+// A cell with nothing over it is open. One under a roof is as open as the ways out of it: 8 rays a
+// little over level, each way round, free for k_shelter_reach metres, and 4 half way up. So a porch
+// or an eave keeps its haze, and a room with a window does not. Leaves are no roof (k_no_leaves):
+// a wood keeps its haze, its crowns shade it as they did.
 //
 // Out (two channels, weighted for the linear filter): r: open * known, g: known (0: a cell in the
 // ground, a wall or a slab, which says nothing of the air beside it).
@@ -24,11 +25,12 @@ struct ShelterPush {
 };
 ConstantBuffer<ShelterPush> push : register(b0);
 
-static const float k_shelter_reach = 32.0; // metres a way out must be free
+static const float k_shelter_reach = 40.0; // metres a way out must be free
 static const float k_shelter_roof = 400.0; // how high a roof is looked for
+static const float k_shelter_floor = 60.0; // and how deep what a room stands on
 // Ground and roof over a cell nearer together than this: it is in something solid, not in a room.
 static const float k_shelter_gap = 1.6;
-static const uint k_shelter_ways = 8;
+static const uint k_shelter_ways = 12;    // 8 low, then 4 half way up
 static const float k_shelter_shut = 1.0;  // ways out a closed room may still have (a window, a door)
 static const float k_shelter_wide = 2.5;  // and this many more: open air
 
@@ -58,31 +60,33 @@ void cs_air_shelter(uint3 id : SV_DispatchThreadID) {
     w.levels_offset = s.voxel_levels_offset;
     w.level_count = min(s.voxel_level_count, k_max_levels);
     w.bricks_per_axis = s.voxel_bricks_per_axis;
-    w.stand_ins = 0u; // everything shelters
+    w.stand_ins = k_no_leaves; // everything else shelters
     w.lamps = 0u;
     w.lamps_on = 0u;
     const uint3 cell = uint3(id.x % k_shelter_cells, id.x / k_shelter_cells, id.y);
-    const float3 p = float3(push.x, push.y, push.z) + float3(cell) + 0.5;
+    const float3 p = float3(push.x, push.y, push.z) + float3(cell) + k_shelter_at;
     float open = 1.0;
     float known = 1.0;
     float up;
     if (!free_way(w, p, float3(0.0, 1.0, 0.0), k_shelter_roof, up)) {
         open = 0.0;
-        if (up < k_shelter_gap) {
-            // Something close over it: a ceiling, with a floor well below, or the ground it is in
-            // (the land is a sheet with nothing under it, a slab or a wall has its other side near).
-            float down;
-            const bool nothing = free_way(w, p, float3(0.0, -1.0, 0.0), 8.0, down);
-            known = nothing || up + down < k_shelter_gap ? 0.0 : 1.0;
-        }
+        // Nothing under it (in the ground: the land is a sheet with nothing below), or its floor and
+        // its roof near together (in a wall or a slab): it says nothing.
+        float down;
+        const bool nothing = free_way(w, p, float3(0.0, -1.0, 0.0), k_shelter_floor, down);
+        known = nothing || up + down < k_shelter_gap ? 0.0 : 1.0;
         if (known > 0.0) {
             float ways = 0.0;
             [loop] for (uint i = 0; i < k_shelter_ways && ways < k_shelter_shut + k_shelter_wide; ++i) {
-                // (Opposite ways one after the other, 7 degrees up: a ceiling closes a long hall or a
-                // straight tunnel.)
-                const float turn = (float((i >> 1u) + (i & 1u) * (k_shelter_ways / 2u)) + 0.25) * (6.2831853 / float(k_shelter_ways));
+                // (Opposite ways one after the other. The low ones 7 degrees up: a ceiling closes a long
+                // hall or a straight tunnel. The others over a street's far side from under its awnings.)
+                const bool low = i < 8u;
+                const float around = low ? float((i >> 1u) + (i & 1u) * 4u) + 0.25 : float((i & 1u) * 4u + (i & 2u)) + 0.75;
+                const float turn = around * (6.2831853 / 8.0);
+                const float3 dir = low ? float3(cos(turn) * 0.9925, 0.1219, sin(turn) * 0.9925)
+                                       : float3(cos(turn) * 0.7071, 0.7071, sin(turn) * 0.7071);
                 float met;
-                ways += free_way(w, p, float3(cos(turn) * 0.9925, 0.1219, sin(turn) * 0.9925), k_shelter_reach, met) ? 1.0 : 0.0;
+                ways += free_way(w, p, dir, k_shelter_reach, met) ? 1.0 : 0.0;
             }
             open = saturate((ways - k_shelter_shut) / k_shelter_wide);
         }

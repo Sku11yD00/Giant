@@ -55,7 +55,7 @@ u32 pack_voxel(const Vec3& color, const Vec3& normal) {
     // std::max returns its first argument when a comparison fails, so a
     // NaN colour comes out as 0.
     const auto root = [](float c) { return std::sqrt(std::max(0.0f, c)); };
-    const u32 rgb = to_bits(root(color.x), 31.0f) << 11 | to_bits(root(color.y), 63.0f) << 5 |
+    const u32 rgb = to_bits(root(color.x), 31.0f) << 11 | to_bits(root(color.y), 31.0f) << 6 |
                     to_bits(root(color.z), 31.0f);
     Vec3 n = normalize_or_zero(normal);
     if (!(n.x == n.x && n.y == n.y && n.z == n.z) || n == Vec3{}) {
@@ -119,7 +119,7 @@ u32 pack_cut_voxel(const Vec3& color, float bottom, float top, float keep) {
     const auto root = [](float c) { return std::sqrt(std::max(0.0f, c)); }; // (NaN: 0)
     const auto bits4 = [&](float c) { return static_cast<u32>(std::lround(std::min(root(c), 1.0f) * 15.0f)); };
     const u32 quarters = keep >= 0.125f && keep < 0.875f ? static_cast<u32>(std::lround(keep * 4.0f)) : 0u;
-    const u32 rgb = (bits4(color.x) << 1 | quarters >> 1) << 11 | (pack_voxel(color, {0.0f, 1.0f, 0.0f}) & 0x07E0u) |
+    const u32 rgb = (bits4(color.x) << 1 | quarters >> 1) << 11 | to_bits(root(color.y), 63.0f) << 5 |
                     (bits4(color.z) << 1 | (quarters & 1u));
     return rgb | (b << 4 | t) << 24;
 }
@@ -137,7 +137,7 @@ Vec3 unpack_color(u32 voxel) {
     // (A cut voxel's red and blue: 4 bits each over the kept crowns' bits, pack_cut_voxel.)
     const bool cut = cut_voxel(voxel);
     const float r = cut ? static_cast<float>(voxel >> 12 & 15u) / 15.0f : static_cast<float>(voxel >> 11 & 31u) / 31.0f;
-    const float g = static_cast<float>(voxel >> 5 & 63u) / 63.0f;
+    const float g = cut ? static_cast<float>(voxel >> 5 & 63u) / 63.0f : static_cast<float>(voxel >> 6 & 31u) / 31.0f;
     const float b = cut ? static_cast<float>(voxel >> 1 & 15u) / 15.0f : static_cast<float>(voxel & 31u) / 31.0f;
     return {r * r, g * g, b * b};
 }
@@ -660,12 +660,14 @@ Brick BrickBuilder::build() const {
                 // (A crown's finer voxel, plain: still its leaves' colour alone where it has leaves
                 // made as triangles, so the light it gives back is not bark's.)
                 const Vec3 plain = leafy && sum.leaves > 0.0f ? sum.leaf_color / sum.leaves : color;
-                brick.set(i, pack_faced_voxel(plain, buried ? sum.stand.normal - sum.under_stand * 2.0f : sum.stand.normal, sum.stand.weight, sum.stand.spread), true);
+                brick.set(i, pack_faced_voxel(plain, buried ? sum.stand.normal - sum.under_stand * 2.0f : sum.stand.normal, sum.stand.weight, sum.stand.spread) |
+                                 (!sum.stand.solid || (leafy && !(sum.bare >= 0.99f * sum.canopy)) ? k_leaf_bit : 0u),
+                          true);
             }
         } else if (sum.water.weight > 0.0f && (sum.water.cover >= k_water_share || (sum.water.cover > 1e-3f && !fills(own, i)))) {
             brick.set(i, pack_water_voxel(sum.water.color / sum.water.weight));
         } else if (fills(own, i)) {
-            brick.set(i, pack_faced_voxel(own.color / own.weight, own.normal, own.weight, own.spread));
+            brick.set(i, pack_faced_voxel(own.color / own.weight, own.normal, own.weight, own.spread) | (own.solid ? 0u : k_leaf_bit));
         }
     }
     return brick;

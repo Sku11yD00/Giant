@@ -7,10 +7,12 @@
 // view's are. Each slice holds, from the camera to its end:
 //   rgb: the light added on the way: the lamps' in the fog and the dust,
 //        and the sun's in the dust, each dimmed by the fog before it;
-//   a:   the share of the fog's light on the way that gets there (1: all):
-//        the sun's own part of it (fog_sun_share) where the sun reaches, the
-//        sky's where the air is open to it (air_shelter.slang: not in a closed
-//        room); with the camera under the ground, over the land alone.
+//   a:   the share of the fog on the way that the sun reaches (1: all);
+//        with the camera under the ground, the share over the land.
+// and, in the target's lower half, with the weather's haze kept out of closed
+// rooms (air_shelter.slang: a room's air is left out of all the above but the
+// dust's part):
+//   r:   the share of the fog on the way that would be in them.
 // Shading (sky_common.slang's fog_light_at, shading_extras.slang's
 // clouds_and_fog) darkens the fog by the share in shade and adds the light.
 // Open ground in fog is as it was (the share is 1 there). A ray stops at
@@ -39,43 +41,11 @@ struct FogLightPush {
     uint land_offset;
     float land_x;
     float land_z;
-    uint land_on;    // 1: the camera is under the ground: only the fog over the land is lit
-    uint shelter;    // read descriptor: air_shelter.slang's cells (shelter_on 0: none, all open)
-    float shelter_x; // their lowest corner, camera-relative
-    float shelter_y;
-    float shelter_z;
-    uint shelter_on;
+    uint land_on;    // 1: the camera is under the ground: `a` is the share of the fog over the land instead
 };
 ConstantBuffer<FogLightPush> push : register(b0);
 
 static const float k_dust_g = 0.6; // dust and mist scatter forwards
-
-// How open to the sky the air at a camera-relative point is, 0 to 1. Past the cells: as at their edge
-// (a long hall goes on), and open from as far again (a porch 16 m off does not dim the fog behind it).
-float air_open(float3 p) {
-    if (push.shelter_on == 0u) {
-        return 1.0;
-    }
-    const float side = float(k_shelter_cells);
-    const float layers = float(k_shelter_layers);
-    const float3 at = p - float3(push.shelter_x, push.shelter_y, push.shelter_z);
-    const float3 in_cells = clamp(at, float3(0.5, 0.5, 0.5), float3(side, layers, side) - 0.5);
-    const float3 over = abs(at - in_cells);
-    const float past = saturate(max(over.x, max(over.y, over.z)) / (side * 0.5));
-    if (past >= 1.0) {
-        return 1.0;
-    }
-    const float y = in_cells.y - 0.5;
-    const float low = min(floor(y), layers - 2.0);
-    Texture2D<float4> cells = read_texture(push.shelter);
-    const SamplerState filter = get_sampler(k_sampler_linear_clamp);
-    const float2 a = cells.SampleLevel(filter, float2((low * side + in_cells.x) / (side * layers), in_cells.z / side), 0.0).rg;
-    const float2 b = cells.SampleLevel(filter, float2(((low + 1.0) * side + in_cells.x) / (side * layers), in_cells.z / side), 0.0).rg;
-    const float2 both = lerp(a, b, y - low);
-    // (Only cells in walls or the ground about it: nothing to go by, open.)
-    const float open = both.g > 0.02 ? saturate(both.r / both.g) : 1.0;
-    return lerp(open, 1.0, past);
-}
 
 // The lamps' light along a stretch of a ray through the air (from `from`
 // to `to` metres along `dir` from `eye`), scattered evenly: each lamp's
@@ -148,13 +118,15 @@ void cs_fog_light(uint3 id : SV_DispatchThreadID) {
     const bool sun_on = push.sun_on != 0u;
     const bool lamps_on = e.local.count != 0u;
     const float sun_phase = hg_phase(dot(dir, s.sun_direction), k_dust_g);
-    const float sun_part = fog_sun_share(s);
+    const bool shelter = s.shelter.w >= 0.0;
+    const float camera_open = shelter ? air_open(s, s.shelter.xyz, 1.0) : 1.0;
+    float inside = 0.0; // (the share of the fog so far in closed rooms)
     const float n = float(k_fog_light_slices);
     const float far_end = max(s.fog_light_far, 1.0);
     float3 light = float3(0.0, 0.0, 0.0);
     float depth = 0.0;  // the fog's optical depth so far
-    float clear_depth = 0.0; // (of it, what is in the open: the lamps' light comes through that)
-    float lit = 0.0;    // the light the fog on the way gets,
+    float clear_depth = 0.0; // (of it, what is not in closed rooms)
+    float lit = 0.0;    // the fog on the way the sun reaches,
     float weight = 0.0; // of all of it (as much as comes through to the camera)
     float share = 1.0;
     LandMap land;
@@ -168,7 +140,7 @@ void cs_fog_light(uint3 id : SV_DispatchThreadID) {
         const float end = (float(k) + 1.0) / n;
         const float to = far_end * end * end;
         // (Past what the froxel shows, or through fog nothing comes back through: as it was there.)
-        if (from <= end_at && depth < 12.0) {
+        if (from <= end_at && clear_depth < 12.0) {
             const float ds = to - from;
             const float t = from + 0.5 * ds;
             const float3 p = eye + dir * t;
@@ -177,11 +149,6 @@ void cs_fog_light(uint3 id : SV_DispatchThreadID) {
             // on high ground keeps its dust): from tens of km up the same dust as on the ground lit
             // the black of space a tan haze.
             const float dust = push.dust * exp(-clamp((s.cam_alt - s.fog_floor + p.y - 3000.0) / k_mie_height, 0.0, 80.0));
-            const float through = exp(-(depth + fog * (0.5 * ds)));
-            // (The weather's fog is not in a closed room: clouds_and_fog leaves it out, so the lamps there light none.)
-            const float open = air_open(p);
-            const float fog_here = fog * open;
-            const float lamp_through = exp(-(clear_depth + fog_here * (0.5 * ds)));
             float sun = 1.0;
             if (land.on) {
                 float over;
@@ -189,14 +156,17 @@ void cs_fog_light(uint3 id : SV_DispatchThreadID) {
                     out_over = saturate(0.5 + over);
                 }
             }
+            // (Not in a closed room, nor under the ground.)
+            const float fog_here = fog * (shelter ? air_open(s, s.shelter.xyz + p, camera_open) * (land.on ? out_over : 1.0) : 1.0);
+            const float through = exp(-(clear_depth + fog_here * (0.5 * ds)));
             if (sun_on) {
                 // (As wide as the slice is long too: a shadow finer than the slice would flicker as it slides.)
                 sun = sun_in_air(e.shadows, p, max(t * spread, 0.5 * ds));
             }
             // (With no fog the share is the plain average along the ray.)
-            const float w = (through * fog + 1e-7) * ds;
+            const float w = (through * fog_here + 1e-7) * ds;
             weight += w;
-            lit += w * (land.on ? out_over : 1.0) * lerp(open, sun, sun_part);
+            lit += w * (land.on ? out_over : sun);
             share = lit / weight;
             float3 in_light = float3(0.0, 0.0, 0.0);
             if (lamps_on) {
@@ -205,12 +175,16 @@ void cs_fog_light(uint3 id : SV_DispatchThreadID) {
             if (sun_on && dust > 0.0) {
                 in_light += s.sun_light * (sun * cloud_shadow(s, p) * sun_phase * dust * ds);
             }
-            light += in_light * lamp_through;
+            light += in_light * through;
             depth += fog * ds;
             clear_depth += fog_here * ds;
+            inside = saturate(1.0 - clear_depth / max(depth, 1e-9));
         }
         from = to;
         const uint2 at = uint2(k * k_fog_light_width + id.x, id.y);
         write_texture(push.target)[at] = float4(min(light, float3(60000.0, 60000.0, 60000.0)), share);
+        if (shelter) {
+            write_texture(push.target)[at + uint2(0u, k_fog_light_height)] = float4(inside, 0.0, 0.0, 0.0);
+        }
     }
 }

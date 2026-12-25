@@ -3513,7 +3513,6 @@ private:
     double m_stir_until = -1.0;
     rhi::TextureHandle m_cloud_shadow; // rgba16_float, sunlight through the clouds over the ground
     rhi::TextureHandle m_shelter;      // rgba16_float, how open the air round the camera is (air_shelter.slang)
-    float m_shelter_corner[3]{};       // its cells' lowest corner, camera-relative
     bool m_shelter_on = false;         // made this frame
     rhi::TextureHandle m_cover;        // r32_float, camera-relative height of what is on top (rain and snow)
     rhi::TextureHandle m_cover_falling; // the same with big bodies in it (what falls stops at a giant overhead too)

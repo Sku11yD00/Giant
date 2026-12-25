@@ -448,35 +448,30 @@ float3 clouds_and_fog(Sky s, float3 color, float3 dir, float distance, uint2 pix
     color = color * air.through +
             air.light * (1.0 - air_unlit(s, shaft.a, saturate(s.fog_light_far / max(distance, 1.0)), distance));
     const float air_through = (air.through.r + air.through.g + air.through.b) * (1.0 / 3.0);
-    const float t = fog_transmittance(s, dir, min(distance, 30000.0));
+    // (Without the fog that would be in closed rooms: they are clear.)
+    const float cleared = sheltered_fog(s, pixel, distance, s.shelter.w >= 0.0 ? fog_transmittance(s, dir, min(distance, shelter_reach(s))) : 1.0);
+    const float t = min(fog_transmittance(s, dir, min(distance, 30000.0)) * cleared, 1.0);
     float air_lit = 1.0; // (under the ground: how much of the haze's light there is)
     if (s.under != 0.0) {
-        const float by_reach = 1.0 - fog_transmittance(s, dir, min(distance, max(s.fog_light_far, 1.0)));
+        const float by_reach = 1.0 - min(fog_transmittance(s, dir, min(distance, max(s.fog_light_far, 1.0))) * cleared, 1.0);
         air_lit = 1.0 - air_unlit(s, shaft.a, saturate(by_reach / max(1.0 - t, 1e-5)), distance);
     }
     const float3 fog = fog_color(s, dir) * air_lit;
     const bool shaded = shaft.a < 0.9999;
-    // (Under the ground air_lit has it already.)
-    const float shade = shaded ? (1.0 - saturate(s.under)) * (1.0 - shaft.a) : 0.0;
-    const float reach_t = shaded ? fog_transmittance(s, dir, min(distance, s.fog_light_far)) : 1.0;
-    // Darker than the sun's shadow alone can make it: that much of the fog is in a closed room (or
-    // underground), where the weather's fog does not come. It is left out, not turned to black
-    // smoke: what it hid shows again, with all the rest as bright over it.
-    const float indoors = shaded ? saturate(1.0 - shaft.a / (1.0 - fog_sun_share(s))) * (1.0 - reach_t) : 0.0;
-    const float clear = 1.0 / max(1.0 - indoors, 1e-3);
+    const float shade = shaded ? fog_sun_share(s) * (1.0 - shaft.a) : 0.0;
+    const float reach_t = shaded ? min(fog_transmittance(s, dir, min(distance, s.fog_light_far)) * cleared, 1.0) : 1.0;
     float fog_lit; // (the share of the fog's light that is not in a storm's shade)
     const float4 cloud = clouds_at(s, pixel, distance, first, cloud_end, fog_lit);
-    color = (color * t + fog * ((1.0 - t - shade * (1.0 - reach_t)) * fog_lit)) * clear;
+    color = color * t + fog * ((1.0 - t - shade * (1.0 - reach_t)) * fog_lit);
     if (fog_lit < 0.9999 && t < 0.9999) {
-        color += fog_shade_color(s, dir) * (air_lit * max(1.0 - t - (1.0 - saturate(s.under)) * indoors, 0.0) * (1.0 - fog_lit) * clear);
+        color += fog_shade_color(s, dir) * (air_lit * (1.0 - t) * (1.0 - fog_lit));
     }
-    const float t_left = min(t * clear, 1.0);
-    through = air_through * t_left;
+    through = air_through * t;
     cloud_through = cloud.a;
     if (cloud.a >= 0.9999) {
         return color + shaft.rgb;
     }
-    through = air_through * t_left * cloud.a;
+    through = air_through * t * cloud.a;
     // The clouds as the march saw them through the air and the fog before them (cs_clouds,
     // each sample at its own distance: the scene's own air and fog already hold their part's
     // light, but only as much as the clouds let through).
@@ -485,8 +480,8 @@ float3 clouds_and_fog(Sky s, float3 color, float3 dir, float distance, uint2 pix
     if (shaded) {
         // (The fog before the clouds darker by the share of it the sun does not reach, as the
         // fog over the scene beside them is: the light shafts.)
-        const float near_reach_t = fog_transmittance(s, dir, min(first, s.fog_light_far));
-        color = max(color - fog * (shade * (1.0 - near_reach_t) * (1.0 - cloud.a) * fog_lit * clear), float3(0.0, 0.0, 0.0));
+        const float near_reach_t = min(fog_transmittance(s, dir, min(first, s.fog_light_far)) * cleared, 1.0);
+        color = max(color - fog * (shade * (1.0 - near_reach_t) * (1.0 - cloud.a) * fog_lit), float3(0.0, 0.0, 0.0));
     }
     return color + shaft.rgb;
 }

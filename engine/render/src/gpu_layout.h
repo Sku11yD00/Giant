@@ -1109,8 +1109,9 @@ struct SkyParams {
     float bolt_bound[4];       // a ball round all of it (a ray past it tests nothing more)
     float rainbow[4];          // x: how plain the rainbow is, 0 to 1 (sky_common.slang k_rainbow_at); y: the aurora's strength; z: its map's read descriptor, as a number; w: its side in use, texels
     float under[4];            // x: how far under the ground the camera is, 0 to 1 (its haze is lit over the land only; negative: no fog_light.slang to tell where)
+    float shelter[4];          // xyz: the frame's camera in air_shelter.slang's cells (metres from their lowest corner); w: their read descriptor, as a number (-1: none)
 };
-static_assert(sizeof(SkyParams) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16 + 16 + 16);
+static_assert(sizeof(SkyParams) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16 + 16 + 16 + 16);
 static_assert(offsetof(SkyParams, rainbow) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16); // sky_common.slang k_rainbow_at
 static_assert(offsetof(SkyParams, bolt_light) == 432 + 12 * sizeof(GpuStormCell)); // sky_common.slang k_bolt_at
 static_assert(offsetof(SkyParams, storms) == 432); // sky_common.slang k_storms_at
@@ -1139,13 +1140,8 @@ struct FogLightPush {
     float land_x;
     float land_z;
     u32 land_on; // 1: the camera is under the ground (only the fog over the land is lit)
-    u32 shelter; // read descriptor: air_shelter.slang's cells (shelter_on 0: none)
-    float shelter_x; // their lowest corner, camera-relative
-    float shelter_y;
-    float shelter_z;
-    u32 shelter_on;
 };
-static_assert(sizeof(FogLightPush) == 72);
+static_assert(sizeof(FogLightPush) == 52);
 
 // air_shelter.slang's push.
 struct ShelterPush {
