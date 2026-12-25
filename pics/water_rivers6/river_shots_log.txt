@@ -1,0 +1,118 @@
+﻿python : [info] editor: the main thread runs a step ahead of the worker threads
+At C:\Users\gagem\AppData\Local\Temp\claude\s\339627940299\scratchpad\runprobe.ps1:11 char:1
++ python "$d\$name.py" "$d\giant_editor.exe" --muted *> "$d\${name}_log ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([info] editor: ... worker threads:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[info] platform: window created (1600x900 pixels, video driver windows)
+[info] rhi: device: d3d12 on NVIDIA GeForce RTX 5090, mesh shaders yes, shader model 6.6 yes
+[info] rhi: d3d12: HDR10 output on
+[info] editor: renderer ready
+[info] audio: playing on dummy
+[info] editor: commands ready
+[info] editor: MCP server listening on stdin/stdout
+[info] platform: gamepad: Xbox One Controller
+[info] editor: first frame drawn
+rv_shots: 2 falls at x [-441, -299] drops [16.0, 11.5]
+rv_shots: river beck: 276 points x -1000..-210, fields ['absorption', 'color', 'flow', 'from_recipe', 'kind', 'level', 'name', 'turbidity', 'visible', 'waves'], flow 3.914525270462036; point fields ['level', 'width', 'x', 'z']
+rv_shots: river beck 2: 174 points x 273..840, fields ['absorption', 'color', 'flow', 'from_recipe', 'kind', 'level', 'name', 'turbidity', 'visible', 'waves'], flow 4.285238265991211; point fields ['level', 'width', 'x', 'z']
+rv_shots: level stretch: beck point 7 at (-961.2, 27.3) level 89.09 width 9.3, drop 0.15 m over the next 40 m, current 3.91 m/s
+rv_shots: fastest water off the falls: beck 2 point 105 at (604.9, 82.6) level 10.32 width 14.7, current 4.29 m/s
+rv_shots: fastest anywhere (m/s at x): 4.3 at 605, 4.3 at 454, 4.3 at 654, 4.3 at 431, 4.3 at 416, 4.3 at 450, 4.3 at 611, 4.3 at 638
+[info] editor: frame time 13.863932 ms
+[info] editor: frame time 10.423355 ms
+rv_shots:   eye [-961.2, 91.6, 27.3] look at [-953.5, 86.6, 23.3]
+rv_shots: rv_close.png camera [-961.2, 91.6, 27.3] GPU 5.52 ms, water passes 2.06 ms (gi 0.71, culling 0.10, raster 0.06, HZB 0.07, shadows 0.15, sky 0.06, ambient occlusion 0.09, bounce light 0.21, sun shadows 0.23, air light 0.12, shading 1.27, screen reflections 0.05, water 2.06, particles 0.05, post 0.08)
+rv_shots: rv_close_t1.png camera [-961.2, 91.6, 27.3] GPU 5.43 ms, water passes 2.04 ms (gi 0.58, culling 0.10, raster 0.06, HZB 0.07, shadows 0.20, sky 0.06, ambient occlusion 0.09, bounce light 0.21, sun shadows 0.23, air light 0.12, shading 1.28, screen reflections 0.05, water 2.04, particles 0.06, post 0.08)
+rv_shots:   taken 0.71 s after the one it follows
+rv_shots: rv_close_t2.png camera [-961.2, 91.6, 27.3] GPU 5.41 ms, water passes 1.97 ms (gi 0.64, culling 0.10, raster 0.06, HZB 0.07, shadows 0.20, sky 0.06, ambient occlusion 0.09, bounce light 0.21, sun shadows 0.23, air light 0.12, shading 1.27, screen reflections 0.05, water 1.97, particles 0.05, post 0.08)
+rv_shots:   taken 1.41 s after the one it follows
+[info] editor: frame time 8.800930 ms
+rv_shots:   eye [-961.2, 91.6, 27.3] look at [-953.5, 86.6, 23.3]
+rv_shots: rv_close_b0.png camera [-961.2, 91.6, 27.3] GPU 5.46 ms, water passes 2.09 ms (gi 0.61, culling 0.10, raster 0.06, HZB 0.07, shadows 0.15, sky 0.06, ambient occlusion 0.09, bounce light 0.21, sun shadows 0.23, air light 0.12, shading 1.28, screen reflections 0.05, water 2.09, particles 0.06, post 0.08)
+rv_shots: rv_close_b1.png camera [-961.2, 91.6, 27.3] GPU 5.49 ms, water passes 2.03 ms (gi 0.64, culling 0.10, raster 0.06, HZB 0.07, shadows 0.20, sky 0.06, ambient occlusion 0.09, bounce light 0.21, sun shadows 0.23, air light 0.12, shading 1.29, screen reflections 0.05, water 2.03, particles 0.06, post 0.08)
+rv_shots:   taken 0.25 s after the one it follows
+rv_shots: rv_close_b2.png camera [-961.2, 91.6, 27.3] GPU 5.61 ms, water passes 2.09 ms (gi 0.78, culling 0.10, raster 0.06, HZB 0.07, shadows 0.15, sky 0.06, ambient occlusion 0.09, bounce light 0.21, sun shadows 0.23, air light 0.12, shading 1.26, screen reflections 0.05, water 2.09, particles 0.06, post 0.08)
+rv_shots:   taken 0.50 s after the one it follows
+rv_shots: rv_close_b3.png camera [-961.2, 91.6, 27.3] GPU 5.32 ms, water passes 2.06 ms (gi 0.54, culling 0.09, raster 0.06, HZB 0.07, shadows 0.10, sky 0.06, ambient occlusion 0.09, bounce light 0.21, sun shadows 0.23, air light 0.12, shading 1.29, screen reflections 0.05, water 2.06, particles 0.06, post 0.08)
+rv_shots:   taken 0.75 s after the one it follows
+rv_shots: rv_close_b4.png camera [-961.2, 91.6, 27.3] GPU 5.36 ms, water passes 2.04 ms (gi 0.60, culling 0.10, raster 0.06, HZB 0.07, shadows 0.10, sky 0.06, ambient occlusion 0.09, bounce light 0.21, sun shadows 0.23, air light 0.12, shading 1.28, screen reflections 0.05, water 2.04, particles 0.06, post 0.08)
+rv_shots:   taken 1.01 s after the one it follows
+rv_shots: rv_close_b5.png camera [-961.2, 91.6, 27.3] GPU 5.44 ms, water passes 2.05 ms (gi 0.64, culling 0.10, raster 0.06, HZB 0.06, shadows 0.15, sky 0.06, ambient occlusion 0.09, bounce light 0.21, sun shadows 0.23, air light 0.12, shading 1.27, screen reflections 0.05, water 2.05, particles 0.06, post 0.08)
+rv_shots:   taken 1.26 s after the one it follows
+[info] editor: frame time 9.360801 ms
+rv_shots:   eye [-961.2, 91.6, 27.3] look at [-952.5, 89.8, 22.7]
+rv_shots: rv_along.png camera [-961.2, 91.6, 27.3] GPU 5.35 ms, water passes 1.55 ms (gi 0.96, culling 0.12, raster 0.11, HZB 0.07, shadows 0.21, sky 0.06, clouds 0.08, ambient occlusion 0.06, bounce light 0.23, sun shadows 0.19, air light 0.12, edge surfaces 0.09, shading 1.19, screen reflections 0.05, water 1.55, particles 0.06, post 0.08)
+[info] editor: frame time 8.475682 ms
+rv_shots:   eye [-957.6, 91.9, 34.1] look at [-962.3, 89.1, 25.3]
+rv_shots: rv_bank.png camera [-957.6, 91.9, 34.1] GPU 5.41 ms, water passes 1.68 ms (gi 0.54, culling 0.09, raster 0.07, HZB 0.07, mirror 0.36, shadows 0.18, sky 0.06, clouds 0.07, ambient occlusion 0.07, bounce light 0.25, sun shadows 0.22, air light 0.12, edge surfaces 0.09, shading 1.22, screen reflections 0.05, water 1.68, post 0.08)
+[info] editor: frame time 9.107850 ms
+rv_shots:   eye [602.2, 13.3, 85.6] look at [604.9, 10.3, 82.6]
+rv_shots: rv_rapids_4m.png camera [602.2, 13.3, 85.6] GPU 5.88 ms, water passes 2.61 ms (gi 0.72, culling 0.10, HZB 0.07, shadows 0.12, sky 0.06, ambient occlusion 0.09, bounce light 0.17, sun shadows 0.21, air light 0.06, shading 1.26, screen reflections 0.05, water 2.61, post 0.08)
+rv_shots:   eye [594.7, 17.3, 93.6] look at [604.9, 10.3, 82.6]
+rv_shots: rv_rapids_15m.png camera [594.7, 17.3, 93.6] GPU 6.04 ms, water passes 1.86 ms (gi 0.76, culling 0.09, raster 0.07, HZB 0.07, mirror 0.64, shadows 0.13, sky 0.06, clouds 0.06, ambient occlusion 0.06, bounce light 0.25, sun shadows 0.22, air light 0.13, edge surfaces 0.07, shading 1.27, screen reflections 0.05, water 1.86, post 0.08)
+[info] editor: frame time 8.663757 ms
+rv_shots:   eye [604.9, 16.3, 82.6] look at [605.0, 10.3, 82.6]
+rv_shots: rv_seam_top.png camera [604.9, 16.3, 82.7] GPU 5.05 ms, water passes 2.02 ms (gi 0.61, culling 0.08, HZB 0.07, shadows 0.10, sky 0.06, ambient occlusion 0.09, bounce light 0.16, sun shadows 0.21, shading 1.24, screen reflections 0.05, water 2.02, post 0.08)
+[info] editor: frame time 8.910129 ms
+rv_shots:   eye [-961.2, 97.1, 27.3] look at [-961.1, 89.1, 27.3]
+rv_shots: rv_drift_0.png camera [-961.2, 97.1, 27.3] GPU 4.20 ms, water passes 0.99 ms (gi 0.74, culling 0.07, HZB 0.07, shadows 0.11, sky 0.06, ambient occlusion 0.09, bounce light 0.17, sun shadows 0.21, shading 1.27, screen reflections 0.05, water 0.99, post 0.08)
+rv_shots: rv_drift_1.png camera [-961.2, 97.1, 27.3] GPU 4.03 ms, water passes 1.01 ms (gi 0.56, culling 0.07, HZB 0.07, shadows 0.11, sky 0.06, ambient occlusion 0.09, bounce light 0.16, sun shadows 0.21, shading 1.26, screen reflections 0.05, water 1.01, post 0.08)
+rv_shots:   taken 0.16 s after the one it follows
+rv_shots: rv_drift_2.png camera [-961.2, 97.1, 27.3] GPU 4.19 ms, water passes 1.02 ms (gi 0.71, culling 0.07, HZB 0.07, shadows 0.11, sky 0.06, ambient occlusion 0.09, bounce light 0.16, sun shadows 0.21, shading 1.26, screen reflections 0.05, water 1.02, post 0.08)
+rv_shots:   taken 0.30 s after the one it follows
+rv_shots: rv_drift_3.png camera [-961.2, 97.1, 27.3] GPU 4.28 ms, water passes 1.00 ms (gi 0.77, culling 0.07, HZB 0.07, shadows 0.15, sky 0.06, ambient occlusion 0.09, bounce light 0.16, sun shadows 0.21, shading 1.26, screen reflections 0.05, water 1.00, post 0.08)
+rv_shots:   taken 0.45 s after the one it follows
+rv_shots: rv_drift_4.png camera [-961.2, 97.1, 27.3] GPU 4.31 ms, water passes 1.01 ms (gi 0.84, culling 0.07, HZB 0.07, shadows 0.11, sky 0.06, ambient occlusion 0.09, bounce light 0.16, sun shadows 0.21, shading 1.26, screen reflections 0.05, water 1.01, post 0.08)
+rv_shots:   taken 0.61 s after the one it follows
+rv_shots: rv_drift_5.png camera [-961.2, 97.1, 27.3] GPU 4.17 ms, water passes 1.01 ms (gi 0.65, culling 0.07, HZB 0.07, shadows 0.15, sky 0.06, ambient occlusion 0.09, bounce light 0.16, sun shadows 0.21, shading 1.27, screen reflections 0.05, water 1.01, post 0.08)
+rv_shots:   taken 0.76 s after the one it follows
+rv_shots:   drift: current 3.91 m/s, downstream (0.885, -0.466), camera {'fly_speed': 8.0, 'following': None, 'pitch': -89.0, 'position': [-961.19, 97.09, 27.32], 'vertical_fov_degrees': 60.0, 'yaw': -53.13010025024414}
+rv_shots: get_render_settings: {'aerial_distance': 32000.0, 'air_dust': 9.999999747378752e-05, 'air_light': True, 'air_light_distance': 300.0, 'ambient_occlusion': True, 'ambient_occlusion_radius': 1.0, 'antialiasing': True, 'assemblies': True, 'assembly_reach': 400.0, 'auto_exposure': True, 'bloom': True, 'bloom_strength': 0.03999999910593033, 'character_occlusion': True, 'cloud_shadows': True, 'cloud_steps': 48, 'clouds': True, 'colour_filter': 'none', 'colour_filter_strength': 1.0, 'contact_shadow_length': 0.30000001192092896, 'contact_shadows': True, 'debug_view': 'lit', 'depth_of_field': False, 'dof_blur': 0.5, 'dof_falloff': 10.0, 'dof_focus': 10.0, 'dof_range': 1.0, 'edge_pass': True, 'exposure_compensation': 0.0, 'exposure_dark': 2.5, 'exposure_max': 3.5999999046325684, 'exposure_min': -16.0, 'exposure_speed_down': 1.5, 'exposure_speed_up': 3.0, 'far_field_distance': 3000.0, 'far_field_max_radius': 50.0, 'far_field_shadows': 0.699999988079071, 'far_grass': 1.0, 'film_grain': 0.0, 'foliage': True, 'foliage_distance': 1.0, 'gi': True, 'gi_bricks_per_frame': 256, 'gi_characters': True, 'gi_ms_per_frame': 1.5, 'gi_smooth_cones': True, 'giant_shadow_pages_per_frame': 96, 'glass': True, 'glossy_reflections': True, 'gpu_culling': True, 'grade_gain': [1.0, 1.0, 1.0], 'grade_gamma': [1.0, 1.0, 1.0], 'grade_lift': [0.0, 0.0, 0.0], 'grade_temperature': 0.0, 'grade_tint': 0.0, 'grass_shade': 1.0, 'grow_pixels': 0.5, 'half_size_bounce': True, 'hdr_output': True, 'hdr_paper_white_nits': 200.0, 'hdr_peak_nits': 0.0, 'last_frame': {'air_light': True, 'ambient_occlusion': True, 'assemblies': {'parts': 0, 'plants': 0, 'wanted': 0}, 'cells': {'changed': 0, 'count': 1593, 'held': 0, 'looked': 0, 'past': 0, 'split': 33, 'whole': 1504}, 'clusters': 21, 'contact_shadows': True, 'decal_overflow': False, 'decals': 0, 'draws': 4, 'edge_pass': True, 'edge_room': 1036800, 'exposure': {'auto': True, 'bloom': True, 'measured': True, 'multiplier': 1.0869946479797363, 'scene_stops': -2.593982696533203}, 'far_field': {'culled': 4427, 'on': True}, 'foliage': {'ground_waiting': 0, 'grown': 0, 'kinds': 0, 'room': 0, 'thin': 1.0, 'wanted': 0}, 'from_gpu': True, 'gi': {'allowed': 256, 'bodies': 0, 'cleared': 0, 'fixed_ms': 0.5261980891227722, 'lamps': 0, 'lit': 256, 'ms_per_brick': 0.0015337886288762093, 'on': True, 'waiting': 0}, 'glass': False, 'half_size_bounce': True, 'hdr': {'on': True, 'paper_white_nits': 200.0, 'peak_nits': 1000.0, 'screen_full_frame_nits': 400.0, 'screen_hdr': True, 'screen_peak_nits': 1000.0}, 'instances': 3, 'lamp_boxes': {'binned': 0, 'faces_read': 0, 'forgets': 0, 'hidden': 0, 'known': 0, 'refused': 0, 'untried': 0}, 'lamp_shadows': {'culls': 0, 'drawn': 0, 'lights': 0, 'no_room': 0, 'small': 0, 'tiles': 0, 'waiting': 0}, 'lamps_in_view': 0, 'light_overflow': False, 'lights': 0, 'lights_hidden': 0, 'lights_merged': 0, 'materials': 6, 'multisampled': True, 'occluded_clusters': 0, 'occluded_instances': 0, 'occluders': 0, 'overflow': False, 'particles': {'alive': 27, 'born': 0, 'casts': 0, 'cut': 0, 'drawn': True, 'dropped': 0, 'hits': 0, 'traced': 0, 'untraced': 0}, 'planar_reflection': False, 'planar_reflector': 0, 'planar_water': False, 'post_draws': 11, 'reflections': {'glossy': True, 'screen': True, 'voxel': True}, 'samples': 4, 'shadows': {'behind': 0, 'capacity': 2048, 'current_weight': 1.0, 'drawn': 32, 'draws': 3, 'giant': 0, 'giant_joints_moved': 0, 'giants': 0, 'missing': 0, 'on': True, 'pages': 460, 'previous': False, 'soft_reach': 0.5, 'swayed': 32, 'waiting': 0}, 'skin_relief': {'clusters': 0, 'plain': 0, 'step': 8, 'triangles': 0}, 'sky': {'cloud_shadows': True, 'clouds': True, 'cover_bodies': 0, 'falling': False, 'lightning': False, 'on': True, 'physical': True, 'water_bed': True, 'water_chop': True, 'water_lips': True, 'water_ripples': True, 'weather_cover': False, 'wet_shores': True, 'wet_surfaces': False}, 'streaming': {'evicted': 0, 'pool_bytes': 268435456, 'pool_used_bytes': 11487936, 'resident_groups': 1713, 'streamed_in': 0, 'total_groups': 4319, 'waiting': 0}, 'subsurface_scattering': False, 'sun_pass': True, 'textures': {'bytes': 0, 'changing': 0, 'count': 0, 'feedback': False, 'streamed_bytes': 0}, 'triangles': 2452, 'voxels': {'begun_here': 0, 'begun_rescued': 0, 'bricks': 8982, 'bricks_ms': 0.000800000037997961, 'building': 0, 'built': 0, 'capacity': 32768, 'changes': 0, 'changes_ms': 0.005499999970197678, 'cpu_ms': 0.0071000000461936, 'find_ms': 9.999999747378752e-05, 'handoff_ms': 0.0, 'looks': 0, 'marked': 0, 'missing': 0, 'overflow': False, 'owed': 0, 'partial': 0, 'pending': 0, 'rebuilds': 9, 'shift_ms': 0.0006000000284984708, 'stalled_ms': 0.0, 'waiting': 0}, 'water': {'broken_lakes': 0, 'dropped': 0, 'overflow': False, 'sim': {'behind': False, 'cells': 0, 'steps': 0}, 'swell': 0.35821637511253357, 'triangles': 138902, 'underwater': False}}, 'light_occlusion': True, 'lightning': True, 'local_lights': True, 'local_shadow_faces_per_frame': 24, 'local_shadow_small_texels': 1.0, 'local_shadows': True, 'lod_error_pixels': 1.0, 'mesh_shaders': True, 'multisampling': True, 'multisampling_hair_layers': True, 'multisampling_samples': 4, 'multisampling_surfaces': 3, 'night_vision': 1.0, 'occlusion_culling': True, 'particles': True, 'physical_sky': True, 'planar_reflection_distance': 60.0, 'planar_reflection_far': 250.0, 'planar_reflection_scale': 1.0, 'planar_reflections': True, 'planar_water': True, 'planar_water_cone': False, 'planar_water_distance': 150.0, 'planar_water_far': 500.0, 'planar_water_foliage': 60.0, 'planar_water_scale': 0.5, 'precipitation': True, 'reflections': True, 'screen_space_reflections': True, 'shadow_pages_per_frame': 64, 'shadow_softness': 0.5, 'shadows': True, 'skin_relief': True, 'smooth_reflections': True, 'specular_antialiasing': True, 'subsurface_scattering': True, 'sun_pass': True, 'supersampling': 1.0, 'tone_contrast': 1.0, 'tone_mapper': 'pbr_neutral', 'tone_saturation': 1.0, 'tone_white': 6.0, 'vignette': 0.0, 'vignette_start': 0.4000000059604645, 'voxel_far_field': True, 'voxel_ms_per_frame': 8.0, 'voxel_world': True, 'water': True, 'water_breakers': True, 'water_chop': True, 'water_parts_off': 0, 'water_ripples': True, 'water_shoaling': True, 'weather_cover': True, 'wet_shores': True, 'wet_surfaces': True, 'wind_distance': 150.0, 'wind_shadow_pages_per_frame': 32}
+rv_shots: set_render_settings debug_view schema: {'enum': ['lit', 'clusters', 'lod_levels', 'triangles', 'voxels', 'lighting', 'far_woods', 'diffuse_light', 'specular_light', 'bounce_light', 'shadow_search', 'shadow_filter']}
+rv_shots: debug views offered: ['lit', 'clusters', 'lod_levels', 'triangles', 'voxels', 'lighting', 'far_woods', 'diffuse_light', 'specular_light', 'bounce_light', 'shadow_search', 'shadow_filter']
+rv_shots: debug_view -> triangles
+[info] editor: frame time 9.832588 ms
+rv_shots:   eye [604.9, 16.3, 82.6] look at [605.0, 10.3, 82.6]
+rv_shots: rv_seam_debug.png camera [604.9, 16.3, 82.7] GPU 1.78 ms, water passes 0.00 ms (culling 0.44, raster 0.30, HZB 0.21, shading 0.66)
+rv_shots: debug_view -> lit
+rv_shots: set beck flow 3.914525270462036 -> 1.5: get_water says 1.5
+rv_shots:   current at the spot now 1.50 m/s
+[info] editor: frame time 8.870970 ms
+rv_shots:   eye [-961.2, 97.1, 27.3] look at [-961.1, 89.1, 27.3]
+rv_shots: rv_slowdrift_0.png camera [-961.2, 97.1, 27.3] GPU 4.03 ms, water passes 0.93 ms (gi 0.60, culling 0.07, HZB 0.07, shadows 0.15, sky 0.06, ambient occlusion 0.09, bounce light 0.16, sun shadows 0.21, shading 1.26, screen reflections 0.05, water 0.93, post 0.08)
+rv_shots: rv_slowdrift_1.png camera [-961.2, 97.1, 27.3] GPU 3.98 ms, water passes 0.93 ms (gi 0.60, culling 0.07, HZB 0.07, shadows 0.11, sky 0.06, ambient occlusion 0.10, bounce light 0.16, sun shadows 0.21, shading 1.25, screen reflections 0.05, water 0.93, post 0.08)
+rv_shots:   taken 0.15 s after the one it follows
+rv_shots: rv_slowdrift_2.png camera [-961.2, 97.1, 27.3] GPU 4.02 ms, water passes 0.93 ms (gi 0.62, culling 0.07, HZB 0.07, shadows 0.11, sky 0.06, ambient occlusion 0.09, bounce light 0.16, sun shadows 0.21, shading 1.27, screen reflections 0.05, water 0.93, post 0.08)
+rv_shots:   taken 0.30 s after the one it follows
+rv_shots: rv_slowdrift_3.png camera [-961.2, 97.1, 27.3] GPU 4.08 ms, water passes 0.93 ms (gi 0.66, culling 0.07, HZB 0.07, shadows 0.15, sky 0.06, ambient occlusion 0.09, bounce light 0.16, sun shadows 0.21, shading 1.26, screen reflections 0.05, water 0.93, post 0.08)
+rv_shots:   taken 0.45 s after the one it follows
+rv_shots: rv_slowdrift_4.png camera [-961.2, 97.1, 27.3] GPU 4.11 ms, water passes 0.93 ms (gi 0.67, culling 0.07, HZB 0.07, shadows 0.15, sky 0.06, ambient occlusion 0.09, bounce light 0.17, sun shadows 0.21, shading 1.27, screen reflections 0.05, water 0.93, post 0.08)
+rv_shots:   taken 0.60 s after the one it follows
+rv_shots: rv_slowdrift_5.png camera [-961.2, 97.1, 27.3] GPU 4.04 ms, water passes 0.93 ms (gi 0.62, culling 0.07, HZB 0.07, shadows 0.15, sky 0.06, ambient occlusion 0.09, bounce light 0.16, sun shadows 0.21, shading 1.27, screen reflections 0.05, water 0.93, post 0.08)
+rv_shots:   taken 0.75 s after the one it follows
+rv_shots:   slowdrift: current 1.50 m/s, downstream (0.885, -0.466), camera {'fly_speed': 8.0, 'following': None, 'pitch': -89.0, 'position': [-961.19, 97.09, 27.32], 'vertical_fov_degrees': 60.0, 'yaw': -53.13010025024414}
+rv_shots:   eye [-961.2, 91.6, 27.3] look at [-953.5, 86.6, 23.3]
+[info] editor: frame time 9.247754 ms
+rv_shots: rv_slow_close.png camera [-961.2, 91.6, 27.3] GPU 5.37 ms, water passes 1.97 ms (gi 0.61, culling 0.09, raster 0.06, HZB 0.07, shadows 0.19, sky 0.06, ambient occlusion 0.09, bounce light 0.21, sun shadows 0.23, air light 0.12, shading 1.27, screen reflections 0.05, water 1.97, particles 0.07, post 0.08)
+rv_shots: rv_slow_close_t1.png camera [-961.2, 91.6, 27.3] GPU 5.53 ms, water passes 1.88 ms (gi 0.90, culling 0.09, raster 0.06, HZB 0.07, shadows 0.15, sky 0.06, ambient occlusion 0.09, bounce light 0.21, sun shadows 0.23, air light 0.12, shading 1.27, screen reflections 0.05, water 1.88, particles 0.06, post 0.08)
+rv_shots:   taken 0.70 s after the one it follows
+rv_shots: rv_slow_close_t2.png camera [-961.2, 91.6, 27.3] GPU 5.33 ms, water passes 1.91 ms (gi 0.63, culling 0.09, raster 0.06, HZB 0.06, shadows 0.20, sky 0.06, ambient occlusion 0.09, bounce light 0.21, sun shadows 0.23, air light 0.12, shading 1.26, screen reflections 0.05, water 1.91, particles 0.07, post 0.08)
+rv_shots:   taken 1.40 s after the one it follows
+rv_shots:   eye [-961.2, 91.6, 27.3] look at [-952.5, 89.8, 22.7]
+rv_shots: rv_slow_along.png camera [-961.2, 91.6, 27.3] GPU 4.87 ms, water passes 1.40 ms (gi 0.67, culling 0.12, raster 0.11, HZB 0.07, shadows 0.15, sky 0.06, clouds 0.08, ambient occlusion 0.06, bounce light 0.22, sun shadows 0.19, air light 0.12, edge surfaces 0.09, shading 1.18, screen reflections 0.05, water 1.40, particles 0.07, post 0.08)
+[info] editor: frame time 8.692285 ms
+rv_shots:   eye [-957.6, 91.9, 34.1] look at [-962.3, 89.1, 25.3]
+rv_shots: rv_slow_bank.png camera [-957.6, 91.9, 34.1] GPU 5.37 ms, water passes 1.56 ms (gi 0.61, culling 0.09, raster 0.07, HZB 0.07, mirror 0.37, shadows 0.20, sky 0.06, clouds 0.07, ambient occlusion 0.07, bounce light 0.25, sun shadows 0.22, air light 0.12, edge surfaces 0.09, shading 1.23, screen reflections 0.05, water 1.56, post 0.08)
+rv_shots: flow set back to 3.914525270462036
+rv_shots: set beck flow 3.914525270462036 -> 4.0: get_water says 4.0
+rv_shots:   current at the spot now 4.00 m/s
+[info] editor: frame time 8.591089 ms
+rv_shots:   eye [-961.2, 91.6, 27.3] look at [-953.5, 86.6, 23.3]
+rv_shots: rv_fast_close.png camera [-961.2, 91.6, 27.3] GPU 5.43 ms, water passes 2.02 ms (gi 0.59, culling 0.10, raster 0.06, HZB 0.07, shadows 0.20, sky 0.06, ambient occlusion 0.09, bounce light 0.21, sun shadows 0.23, air light 0.12, shading 1.29, screen reflections 0.05, water 2.02, particles 0.06, post 0.08)
+[info] editor: frame time 8.473287 ms
+rv_shots:   eye [-961.2, 91.6, 27.3] look at [-952.5, 89.8, 22.7]
+rv_shots: rv_fast_along.png camera [-961.2, 91.6, 27.3] GPU 4.97 ms, water passes 1.51 ms (gi 0.63, culling 0.12, raster 0.11, HZB 0.06, shadows 0.21, sky 0.06, clouds 0.08, ambient occlusion 0.06, bounce light 0.22, sun shadows 0.19, air light 0.12, edge surfaces 0.09, shading 1.17, screen reflections 0.05, water 1.51, particles 0.07, post 0.08)
+rv_shots: flow set back to 3.914525270462036
+[info] editor: rendered 7690 frames
