@@ -12954,8 +12954,8 @@ case), a kind filter, sub-folders on or off. What it shows is
 "show the rocks folder"). Kinds of asset are one list (`AssetTypes`,
 asset_index.h): a name, file endings, a colour, a badge, a marker file that
 makes a folder one asset (a world: world.json), and the command
-double-clicking one runs with its arguments (a model: `create_entity` ahead
-of the camera; a world: `open_world`). A new kind is one `add` (data, no
+double-clicking one runs with its arguments (a model, or a tree in parts
+(.assembly): `place_asset` ahead of the camera; a world: `open_world`). A new kind is one `add` (data, no
 switch to extend); `AssetScanner::add_type` takes more until the first look.
 Build trees, caches, saves, dot folders, links and junctions are not looked
 into; at most 200,000 assets and 50,000 folders.
@@ -13156,8 +13156,14 @@ always on the frame it is let go.
 
 Letting go runs the kind's drop command (`AssetType::drop`, data like its
 double-click command: one more kind is one function), one undo step, and
-selects what it made. A model is `create_entity` with `stand`: lifted so
-its lowest point (its file's box, turned and sized) rests where it lands. A
+selects what it made. A model is `place_asset` with `stand`: lifted so
+its lowest point (its file's box, turned and sized) rests where it lands. An
+.assembly (a tree exported from Unreal) is a kit of its materials, made by
+the first drop and used by the next ones. A file not read yet is read in the
+background (`MeshLibrary::load_later`; `EditorState::placing` keeps what
+waits) and `place_loaded` puts it there, and selects it, on the frame it is
+in the library: a drop never holds a frame up. A scene opened meanwhile gets
+nothing of it. A
 texture is `set_entity` on the thing it lands on, as the map its file name
 says (`texture_map_for`: the last word, sizes and variants like _4k, _1001,
 _gl skipped; _albedo/_diff colour, _nrm/_nor normal with DirectX ones
@@ -13171,8 +13177,8 @@ not painted; a mesh drawn in parts gets it on its main part (said so).
 `plan_asset_drop` gives an AI agent the same: what a drop at a point of the
 view (or along a ray) would do and the command to run, changing nothing.
 Known limit: picking walks every entity (a ball test each), so on very
-large scenes a moving pointer costs a little each frame; the first drop of
-a model not yet imported reads it on the main thread, as a double-click does.
+large scenes a moving pointer costs a little each frame; nothing shows where a
+thing will stand while its file is read (the status bar says it is on its way).
 
 `show_panel` and `show_assets` bring the panel's tab to the front of its
 place (`EditorLayout::show`), over a fresh layout's own choice there. The

@@ -106,15 +106,15 @@ AssetTypes default_asset_types() {
     AssetTypes types;
     // (Colours: ImGui's ABGR, 0xAABBGGRR.)
     AssetType model{"model", "Model", "3D", {".glb", ".gltf", ".fbx"}, 0xffd08a3c,
-                    "A 3D model (glTF or FBX): double-click to place it ahead of the camera.", "", "create_entity",
+                    "A 3D model (glTF or FBX): double-click to place it ahead of the camera.", "", "place_asset",
                     "Place ahead of the camera", nullptr, nullptr};
     model.args = [](const std::string& path, const DVec3& ahead) {
-        return ai::Json{{"shape", "mesh"}, {"mesh", path}, {"position", ai::Json::array({ahead.x, ahead.y, ahead.z})}};
+        return ai::Json{{"path", path}, {"position", ai::Json::array({ahead.x, ahead.y, ahead.z})}};
     };
     // Dropped: standing where the pointer meets the ground or a thing (its lowest point there).
     model.drop = [](const std::string& path, const AssetDrop& drop) {
-        AssetUse use{"create_entity",
-                     ai::Json{{"shape", "mesh"}, {"mesh", path}, {"position", ai::Json::array({drop.point.x, drop.point.y, drop.point.z})},
+        AssetUse use{"place_asset",
+                     ai::Json{{"path", path}, {"position", ai::Json::array({drop.point.x, drop.point.y, drop.point.z})},
                               {"stand", true}},
                      drop.entity != 0 ? "Place on " + drop.entity_name : "Place here"};
         if (drop.in_air) {
@@ -124,7 +124,16 @@ AssetTypes default_asset_types() {
         }
         return use;
     };
+    // A tree or plant in parts (an Unreal Nanite assembly exported): placed whole, as models are.
+    AssetType assembly = model;
+    assembly.name = "assembly";
+    assembly.label = "Tree or plant";
+    assembly.badge = "TREE";
+    assembly.extensions = {".assembly"};
+    assembly.color = 0xff4a9a3c;
+    assembly.about = "A tree or plant made of parts (exported from Unreal): double-click to place it ahead of the camera.";
     types.add(std::move(model));
+    types.add(std::move(assembly));
     AssetType texture{"texture", "Texture", "IMG", {".png", ".jpg", ".jpeg", ".tga", ".bmp"}, 0xff4fae5b,
                       "An image a material can use as a map: drag it onto a thing to paint it.", "", "", "", nullptr, nullptr};
     // Dropped on a thing: its map of the kind the file's name says (a colour map shows as painted).

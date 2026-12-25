@@ -126,6 +126,23 @@ GIANT_TEST("asset import: files and folders are copied in, names taken get (2), 
     const ImportReport limited = import_files({outside / "pack"}, small, "", {1, 1u << 20});
     GIANT_CHECK(limited.stopped && limited.copied.size() == 1);
 
+    // A tree's .assembly alone brings its parts, and a .glb the images it names; a .glb that lies about its size
+    // brings nothing more, and nothing outside its folder comes along.
+    const std::string json = R"({"images":[{"uri":"bark.png"},{"uri":"../secret.png"}]})";
+    const auto glb = [](const std::string& text, usize says) {
+        std::string out("glTF\2\0\0\0\0\0\0\0", 12);
+        for (const int shift : {0, 8, 16, 24}) out.push_back(static_cast<char>(says >> shift & 0xff));
+        return out + "JSON" + text;
+    };
+    write(outside / "trees" / "trunk.glb", glb(json, json.size()));
+    write(outside / "trees" / "leaf.glb", glb(json, 0xfffffff0u));
+    write(outside / "trees" / "bark.png", "bark");
+    write(outside / "trees" / "maple.assembly", "assembly 1\npart trunk trunk.glb bark\npart leaf leaf.glb leaf\npart out ../secret.png x\n"
+                                                "place trunk 0 0 0 0 0 0 1 1 1 1\nplace leaf 0 0 0 0 0 0 1 1 1 1\n");
+    const ImportReport tree = import_files({outside / "trees" / "maple.assembly"}, small, "maple");
+    GIANT_CHECK(tree.copied.size() == 4 && tree.copied[0] == "maple/maple.assembly" && read(small / "maple" / "bark.png") == "bark");
+    GIANT_CHECK(fs::exists(small / "maple" / "trunk.glb") && fs::exists(small / "maple" / "leaf.glb") && !fs::exists(small / "secret.png"));
+
     // On the importer's worker: nothing is copied on the caller's thread; poll hands the report over once.
     AssetImporter importer;
     importer.import({outside / "rock.png"}, small, "");

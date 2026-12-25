@@ -115,7 +115,9 @@ void finish_import(EditorState& state, const ImportReport& r) {
         AssetQuery shown;
         shown.folder = r.folder;
         state.asset_view.query = shown;
-        state.asset_view.selected = r.copied.front();
+        // (An exported tree's folder: the tree, not one of its parts.)
+        const auto tree = std::find_if(r.copied.begin(), r.copied.end(), [](const std::string& p) { return p.ends_with(".assembly"); });
+        state.asset_view.selected = tree != r.copied.end() ? *tree : r.copied.front();
     } else if (!r.already.empty()) {
         state.asset_view.query = AssetQuery{};
         state.asset_view.selected = r.already.front(); // already here: shown, not copied
@@ -250,7 +252,7 @@ void register_asset_file_commands(ai::CommandRegistry& registry, EditorState& st
         {"import_assets",
          "Copies files or folders from anywhere (absolute paths, as dropped from Explorer) into a folder of the working "
          "folder (default the one the Assets panel shows), on a worker: the editor goes on meanwhile and the panel "
-         "shows them when done (the first one picked). Names taken get \" (2)\". A glTF's own .bin and images come "
+         "shows them when done (the first one picked). Names taken get \" (2)\". A glTF's own .bin and images, and a .assembly's parts, come "
          "with it. Files already under the working folder are not copied. wait true returns what was copied. Not "
          "undoable (the files are new; rename or delete them in Explorer).",
          Json{{"type", "object"},

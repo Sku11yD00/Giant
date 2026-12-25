@@ -431,6 +431,14 @@ struct EditorState {
     // Imported meshes; set by main (and tests). Entities with shape mesh
     // name a file in it.
     MeshLibrary* meshes = nullptr;
+    // What place_asset puts in the world once its file is read (place_loaded, each frame).
+    struct Placing {
+        ai::Json args;                  // the command's
+        std::vector<std::string> paths; // the meshes it waits for
+        u64 scene = 0;                  // the scene it was meant for (scene_generation)
+        std::optional<std::string> failed;
+    };
+    std::vector<Placing> placing;
     // The asset browser's list of files under the working folder (asset_index.h);
     // set by main (and tests). Null: list_assets is refused.
     AssetScanner* assets = nullptr;
@@ -876,6 +884,9 @@ float zone_exposure(const world::ZoneLook& look);
 // sharp at pose.focus metres, the sharp band and its falloff in proportion to it (near focus, a thin
 // band), blurred as much as pose.focus_blur (less, focused past world::k_cutscene_focus_far). A pose without focus leaves the settings as they are.
 void lay_shot_focus(render::RenderSettings& settings, const world::CameraPose& pose);
+// Once a frame (main, after the meshes' poll; not in play): what place_asset was asked for whose files are there now,
+// placed and selected; one whose file cannot be read is said in the log.
+void place_loaded(ai::CommandRegistry& registry, EditorState& state);
 // Once a frame (main): finished copies said in the log, looked at again and picked in the Assets panel.
 void take_imports(EditorState& state);
 // The person's answer to EditorState::mods_scripts_request, given in the editor's window (the panels'

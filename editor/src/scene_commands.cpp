@@ -37,6 +37,8 @@ using world::Entity;
 using world::EntityId;
 
 constexpr usize k_max_batch = 10'000;
+constexpr usize k_max_placing = 256;       // place_asset: things waiting for their files at once
+constexpr float k_placed_tree_sway = 0.1f; // a tree placed by place_asset, in the wind
 
 // set_entity's newest undo step: its merge group and the entity it redoes to.
 struct SetEntityStep {
@@ -1343,6 +1345,42 @@ std::vector<std::string> meshes_used(const world::Scene& scene, bool looks_and_k
 }
 
 // A mesh on its way in the background (MeshLibrary::load_later).
+// A file whole as a kit's pieces: one for each of its materials (MeshLibrary::whole_file_paths).
+Json pieces_of_file(const std::vector<std::string>& paths, float sway) {
+    const bool taken = std::any_of(paths.begin(), paths.end(), [](const std::string& path) { return path.ends_with("|whole"); });
+    Json pieces = Json::array();
+    for (const std::string& path : paths) {
+        const usize bar = path.find('|');
+        Json made{{"name", bar != std::string::npos ? path.substr(bar + 1) : taken ? std::string("unnamed") : std::string("whole")},
+                  {"mesh", path}};
+        if (sway > 0.0f) made["sway"] = sway;
+        pieces.push_back(std::move(made));
+    }
+    return pieces;
+}
+
+// The kit that is this file whole, whoever made it and whatever its pieces look like now: "" when none is.
+std::string kit_of_file(const world::Scene& scene, const std::vector<std::string>& paths) {
+    for (const world::Kit& k : scene.kits) {
+        const auto same = [](const world::KitPiece& p, const std::string& path) {
+            return p.shape == world::Shape::mesh && p.mesh == path && p.transform == world::Transform{};
+        };
+        if (std::equal(k.pieces.begin(), k.pieces.end(), paths.begin(), paths.end(), same)) return k.name;
+    }
+    return {};
+}
+
+// "maple" of "trees/maple.assembly", no longer than a name may be with a number after it.
+std::string file_stem(const std::string& path) {
+    const usize slash = path.rfind('/');
+    std::string stem = slash == std::string::npos ? path : path.substr(slash + 1);
+    if (const usize dot = stem.rfind('.'); dot != std::string::npos && dot > 0) stem.resize(dot);
+    usize most = std::min<usize>(stem.size(), world::k_max_name_bytes - 24);
+    while (most > 0 && most < stem.size() && (static_cast<unsigned char>(stem[most]) & 0xC0) == 0x80) --most; // (whole letters)
+    stem.resize(most);
+    return stem.empty() ? std::string("asset") : stem;
+}
+
 Json loading_json(const std::string& path, const MeshLibrary::Loading& l) {
     Json out{{"path", path}, {"seconds", l.seconds}, {"meshes_made", l.meshes_made}};
     if (l.meshes > 0) out["meshes"] = l.meshes;
@@ -1725,13 +1763,8 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                      // (Replacing a kit reads its file again: an export made anew is what it shows.)
                      const MeshLibrary::Loaded m = replace && !background ? state.meshes->reload(path) : state.meshes->load(path);
                      if (m.mesh == nullptr) return CommandResult::failure(m.error);
-                     const usize bar = path.find('|');
-                     const bool taken = std::any_of(paths.begin(), paths.end(), [](const std::string& other) { return other.ends_with("|whole"); });
-                     Json made{{"name", bar != std::string::npos ? path.substr(bar + 1) : taken ? std::string("unnamed") : std::string("whole")},
-                               {"mesh", path}};
-                     if (args.contains("sway")) made["sway"] = args["sway"];
-                     file_pieces.push_back(std::move(made));
                  }
+                 file_pieces = pieces_of_file(paths, args.value("sway", 0.0f));
              }
              const bool given = args.contains("pieces") || (args.contains("from_file") && !precut);
              const Json& pieces_given = args.contains("pieces") ? args["pieces"] : file_pieces;
@@ -1976,6 +2009,47 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
 
 } // namespace
 
+void place_loaded(ai::CommandRegistry& registry, EditorState& state) {
+    if (state.placing.empty() || state.meshes == nullptr) return;
+    std::vector<EditorState::Placing> ready, waiting;
+    std::vector<std::string> done;
+    for (EditorState::Placing& p : state.placing) {
+        bool all = true;
+        for (const std::string& path : p.paths) {
+            const MeshLibrary::Loading l = state.meshes->load_later(path);
+            all &= l.done;
+            if (l.done) done.push_back(path);
+            if (l.done && l.loaded.mesh == nullptr && !p.failed) p.failed = l.loaded.error;
+        }
+        // (Another scene since: it was meant for the last one.)
+        if (p.scene != state.scene_generation) {
+            log_info("editor", "not placed: " + p.paths.front() + " (another scene was opened while it was read)");
+        } else if (p.failed) {
+            log_warning("editor", "place_asset: " + *p.failed);
+        } else if (all) {
+            ready.push_back(std::move(p));
+        } else {
+            waiting.push_back(std::move(p));
+        }
+    }
+    state.placing = std::move(waiting);
+    // (Asked for all of them first: two that wait for one file both have its answer.)
+    for (const std::string& path : done) {
+        const bool wanted = std::any_of(state.placing.begin(), state.placing.end(), [&path](const EditorState::Placing& p) {
+            return std::find(p.paths.begin(), p.paths.end(), path) != p.paths.end();
+        });
+        if (!wanted) state.meshes->forget_loading(path);
+    }
+    for (const EditorState::Placing& p : ready) {
+        const CommandResult r = registry.execute("place_asset", p.args, {});
+        if (!r.ok) {
+            log_warning("editor", "place_asset: " + r.error);
+        } else if (r.value.contains("id")) {
+            state.selected = r.value["id"].get<EntityId>();
+        }
+    }
+}
+
 ai::Change scene_change(EditorState& state, std::function<void()> undo,
                         std::function<void()> redo) {
     const u64 generation = state.scene_generation;
@@ -2019,6 +2093,98 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              if (id == 0) {
                  return CommandResult::failure(k_ids_exhausted);
              }
+             Entity stored = *state.scene.find(id);
+             context.record(scene_change(
+                 state,
+                 [&state, id] {
+                     state.scene.remove(id);
+                     if (state.selected == id) state.selected = 0;
+                 },
+                 [&state, stored] {
+                     if (state.scene.find(stored.id) == nullptr) state.scene.add(stored);
+                 }));
+             return CommandResult::success(entity_json(stored));
+         }});
+
+    add(registry,
+        {"place_asset",
+         "Puts a file in the world as it is meant to be used: a model (.glb, .gltf, .fbx) as an entity, a tree or plant "
+         "made of parts (.assembly, as tools/unreal exports them) as a kit of its materials, made the first time and "
+         "used again after. A file not read yet is read in the background while the editor goes on: the answer is "
+         "`loading`: true, and it is placed (and selected) by itself once it is there, unless another scene is opened "
+         "first. wait true reads it now and returns the entity. stand true rests a model's lowest point at position's "
+         "height (an .assembly stands on its own foot, where its file has it). Undoable, one step.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", {"path"}},
+              {"properties",
+               {{"path", {{"type", "string"}, {"minLength", 1}, {"maxLength", 1023}}},
+                {"position", create_properties["position"]},
+                {"stand", {{"type", "boolean"}}},
+                {"wait", {{"type", "boolean"}}}}}},
+         false,
+         [&state](const Json& args, CommandContext& context) {
+             if (state.meshes == nullptr) return CommandResult::failure("meshes cannot be imported in this editor");
+             const std::string file = MeshLibrary::normalize(args["path"].get<std::string>());
+             std::string why;
+             const std::vector<std::string> paths = MeshLibrary::whole_file_paths(file, why);
+             if (paths.empty()) return CommandResult::failure(file + ": " + why);
+             if (paths.size() > world::k_max_kit_pieces) {
+                 return CommandResult::failure(file + ": names " + std::to_string(paths.size()) + " materials, more than a kit's " +
+                                               std::to_string(world::k_max_kit_pieces) + " pieces");
+             }
+             const bool there = std::all_of(paths.begin(), paths.end(), [&state](const std::string& p) { return state.meshes->find(p) != nullptr; });
+             if (!there) {
+                 if (state.play != nullptr && state.play->playing()) {
+                     return CommandResult::failure("playing: a file is imported while editing (play off first)");
+                 }
+                 if (args.value("wait", false)) {
+                     for (const std::string& p : paths) {
+                         if (const MeshLibrary::Loaded m = state.meshes->load(p); m.mesh == nullptr) return CommandResult::failure(m.error);
+                     }
+                 } else {
+                     if (state.placing.size() >= k_max_placing) {
+                         return CommandResult::failure("already " + std::to_string(k_max_placing) + " things wait for their files");
+                     }
+                     for (const std::string& p : paths) (void)state.meshes->load_later(p);
+                     state.placing.push_back({args, paths, state.scene_generation, std::nullopt});
+                     return CommandResult::success({{"loading", true}, {"path", file}});
+                 }
+             }
+             Json fields{{"name", file_stem(file) + " " + std::to_string(state.scene.next_id())}};
+             if (args.contains("position")) fields["position"] = args["position"];
+             if (file.ends_with(".assembly")) {
+                 // (A tree moves in the wind by itself: its cut meshes say it is one.)
+                 const bool tree = std::any_of(paths.begin(), paths.end(), [&state](const std::string& p) { return state.meshes->find(p)->chop != nullptr; });
+                 std::string name = kit_of_file(state.scene, paths);
+                 if (name.empty()) {
+                     world::Kit kit;
+                     kit.name = file_stem(file);
+                     for (u32 n = 2; state.scene.find_kit(kit.name) != nullptr; ++n) kit.name = file_stem(file) + " " + std::to_string(n);
+                     name = kit.name;
+                     for (const Json& item : pieces_of_file(paths, tree ? k_placed_tree_sway : 0.0f)) {
+                         Entity e;
+                         e.name = "";
+                         if (std::string error = apply_fields(item, e, state); !error.empty()) return CommandResult::failure(error);
+                         kit.pieces.push_back(piece_from(e));
+                     }
+                     auto before = std::make_shared<std::vector<world::Kit>>(state.scene.kits);
+                     state.scene.kits.push_back(std::move(kit));
+                     auto after = std::make_shared<std::vector<world::Kit>>(state.scene.kits);
+                     context.record(scene_change(
+                         state, [&state, before] { state.scene.kits = *before; }, [&state, after] { state.scene.kits = *after; }));
+                 }
+                 fields["shape"] = "kit";
+                 fields["kit"] = name;
+             } else {
+                 fields["shape"] = "mesh";
+                 fields["mesh"] = file;
+             }
+             Entity e;
+             if (std::string error = new_entity(fields, state, e); !error.empty()) return CommandResult::failure(error);
+             if (args.value("stand", false)) e.transform.position.y += standing_lift(e, state);
+             const EntityId id = state.scene.add(e);
+             if (id == 0) return CommandResult::failure(k_ids_exhausted);
              Entity stored = *state.scene.find(id);
              context.record(scene_change(
                  state,

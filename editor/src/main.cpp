@@ -1173,7 +1173,10 @@ int run(const Options& options) {
         // stamp compared, nothing more, when nothing changed), then edits since the animation last
         // looked (commands, panels): followed first, so no cell is built with a copy its entity
         // should no longer draw.
-        if (!play.playing()) meshes.poll(); // (what is read in the background, handed over a little a frame: never in play)
+        if (!play.playing()) {
+            meshes.poll(); // (what is read in the background, handed over a little a frame: never in play)
+            editor::place_loaded(commands, state);
+        }
         meshes.follow_animations(state.scene);
         animation.follow_now(state.scene, meshes, state.scene.untaken_changes());
         cloth.follow(state.scene, state.scene.untaken_changes());
