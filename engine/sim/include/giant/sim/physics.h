@@ -226,6 +226,7 @@ struct PhysicsStats {
     u64 steps = 0;   // fixed steps run since made
     u32 dropped = 0; // steps a step() call left out (over max_steps_per_call or step_budget_ms), in all
     double last_step_ms = 0.0; // CPU time of the last step() call
+    u64 fallen = 0;  // dynamic bodies that fell out of the world and were let lie (fall_floor), in all
 };
 
 // A walking character (the player, later people in the town): a capsule
@@ -692,6 +693,16 @@ public:
                                   const RayFilter& filter) const;
 
     PhysicsStats stats() const;
+
+    // Falling out of the world: a dynamic body that has come under the fall floor, still going down, is
+    // let lie where it is, asleep (it would fall for good, costing every step; what moves it wakes it, and
+    // it is let lie again). The floor is `k_fall_under` metres under the lowest there ever was to come down
+    // on: fixed bodies, those moved about (a lift), water's surface; none yet: nothing is let lie. It only
+    // ever goes down, and those it leaves over it fall on. Under it dynamic bodies pass through each other
+    // (they would heap up, one waking all). Looked at every k_fall_look steps.
+    static constexpr double k_fall_under = 200.0;
+    static constexpr u32 k_fall_look = 30;
+    std::optional<double> fall_floor() const;
 
 private:
     struct Impl;

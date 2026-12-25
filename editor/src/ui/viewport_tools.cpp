@@ -54,9 +54,12 @@ void ViewportTools::draw(float view_min_x, float view_min_y, float view_max_x, f
     if (playing(m_state) || m_state.game_mode) {
         m_dragging = false;
         m_drop.valid = false;
+        m_state.nav_view.drawn = 0;
+        m_state.nav_view.lines = 0;
         return;
     }
     keys();
+    draw_links();
     draw_handles();
 
     // A click in the viewport (pressed and let go there, not moved, not on the handles) picks what is under it.
@@ -194,6 +197,22 @@ void ViewportTools::keys() {
         run("delete_entities", {{"ids", {id}}});
     } else if (viewport_key(ImGuiMod_Ctrl | ImGuiKey_D)) {
         run("duplicate_entities", {{"ids", {id}}, {"offset", {1.0, 0.0, 0.0}}});
+    }
+}
+
+void ViewportTools::draw_links() {
+    const ImGuiIO& io = ImGui::GetIO();
+    // Over the scene, under the panels; the whole window, as the scene is drawn.
+    nav_link_lines(m_state.scene, m_state.camera, io.DisplaySize.x, io.DisplaySize.y, m_state.nav_view, m_link_lines,
+                   m_link_labels, m_link_scratch);
+    if (m_link_lines.empty()) return;
+    ImDrawList* list = ImGui::GetBackgroundDrawList();
+    for (const NavLinkLine& l : m_link_lines) list->AddLine({l.x0, l.y0}, {l.x1, l.y1}, l.colour, 2.0f);
+    for (const NavLinkLabel& l : m_link_labels) {
+        if (l.link >= m_state.scene.nav_links.size()) continue;
+        const std::string& name = m_state.scene.nav_links[l.link].name;
+        list->AddText({l.x + 7.0f, l.y - 7.0f}, 0xC0000000u, name.c_str(), name.c_str() + name.size()); // (a shadow: read over sky and grass)
+        list->AddText({l.x + 6.0f, l.y - 8.0f}, l.colour | 0xFF000000u, name.c_str(), name.c_str() + name.size());
     }
 }
 

@@ -9582,6 +9582,36 @@ crossing plays cannot be told from it and ends with the crossing; not
 tried: a ledge climbed back up, people with activities at links, a save
 loaded in mid-air.)
 
+While editing, the viewport draws the links (`nav_link_view.h`,
+`set_nav_view`, `get_nav_view`; `ViewportTools::draw` returns before them
+while playing): each the way a walker crosses it from `from` (a jump's arc
+and a drop's fall as `WalkerState::crossing_point` has them, a climb's
+straight line), an arrow head where it lands (both ends of one taken both
+ways), a tick at each end and, within 40 m, its name; yellow jumps, orange
+drops, blue climbs, grey when switched off, fading over the last third of
+`distance` (150 m, to a link's nearest end or its middle; 512 links at most
+by default). `nav_link_lines` turns the scene's list into lines in window
+points (as `project_to_window` puts points), cut 5 cm ahead of the camera
+and clipped to the window and 16 points round it along the line itself
+(Liang and Barsky), so a link running past the camera is drawn where it
+is; a head is drawn only at an end that is itself in view.
+`ViewportTools::draw_links` hands the lines to ImGui's background list. It
+draws nothing itself, so it is tested without a window; the lists are the
+viewport's own, kept between frames. View state: not saved. (Stress: 4,096
+links of every kind seen 1,200 times, from inside links, from 1,000 km up,
+50,000 km from the origin, with fields of view of 1 to 170 degrees and
+windows a point wide: every line finite and within the window's margin,
+and every link wholly in view has each piece of its way where
+`project_to_window` puts it. Seven changes that break a rule each, made by
+hand, each failed a test. 0.16 ms a frame by default in the middle of
+4,096 links, 236 of them drawn. The smoke run checks the editor itself
+draws one and stops when turned off.) Limits: a link is drawn at the
+heights it was given, not at the ground's own there (which walkers use);
+the lines are not hidden behind what stands in front of them; with more
+links in reach than `max_links`, the first of the list are drawn, not the
+nearest; a drop taken both ways is drawn as it falls, not as it is climbed
+back.
+
 A long way (`SearchLimits::long_trip`, 128 m, or more between its ends) is
 searched in two layers. Every tile carries a coarse map of itself
 (`build_coarse`, made by `build_tile` on the worker, about 0.1 ms): its
@@ -9691,8 +9721,13 @@ Others near (the nearest 8 within 1.5 m past touching) push it away, the
 closer the harder, and one ahead coming at it makes it step to its right,
 so two meeting pass left side to left side. A corner is passed once it
 is near or walked beyond (along the way to it), so a hairpin is walked
-round. At the end, one standing there (or crowding it too) lets it stop as
-near as it can come. Pure: the caller moves it.
+round. Its end taken by others, it gathers round them (below). Given what it
+walks on (`nav::Ground`) it is not pushed off a ledge or a bank: it keeps its
+own width from a drop to one side, steps in from one nearer, and stops on
+none's lip. Its way cutting a corner over a drop (the map's ground reaches a
+little past a real edge), it goes along the edge until past it, and a corner
+is not left behind while the way on from it leads over one. Pure: the caller
+moves it.
 
 The editor's `WalkerState` (editor/src/walker_state.h) makes an entity
 sent walking (`walk_to`, body `none`, while simulating) a physics
@@ -9712,10 +9747,39 @@ it (it is hit as its capsule: no hit zones yet). Others it keeps clear of
 are the walkers in the 2 m squares round it (its own first) and the
 player. Stopping the simulation (even started again before the next
 frame) or another scene lets every walker go; `step_physics` steers them
-before each fixed step. Walker poses go to the drawing in a map of their
+before each fixed step.
+
+Many sent to one spot gather round it (`nav::PathFollower::steer`). Once
+others of its crowd (sent within 1 m of the same spot and come to rest)
+stand on its end or in its way there, a walker makes for a place beside
+one of them instead: six round each, 10 cm clear, the nearest the spot of
+those it can walk straight to and that nobody still walking has the better
+claim to (nearer it, or all but on it and nearer the spot). A place counts
+only as far out as a full disc of as many would reach
+(`nav::gather_radius`, from the room each takes up); with none in sight it
+goes on round the crowd to its open side, and is let stand farther out bit
+by bit after a lap (a wall takes up a side). Held off for 3 s it goes the
+other way round, then looks for its way again (shoved past a doorway),
+then stops there (never on the lip of a ledge). With some come to rest at its
+spot, those at another as near as twice their crowd's reach count as its
+crowd: two crowds side by side are walked round as one. Those a body's height
+or more above or below are on another floor and count for nothing. One held up against others on their way too (a jam at a
+door) is not given up for a minute, and keeps less room to the others each
+time, until it is 3 m on. One at rest shoved up to a drop steps
+back in. One striding has the same four tries with others
+by it; alone it is stuck at once (its way would be the same again). A walk pushed about by others walking keeps 0.3 of its pace along
+its way, or a line of them along a wall would shove one another into it
+for good. The ground is what physics has under its next stride (`Underfoot`:
+short rays, so any floor will do, one that moves or floats too), looked for only near a drop: once each
+0.75 m the nav map is asked whether there is ground without one 1.75 m each
+way. Cost, release: 500 walkers 1.2 to 2.5 ms a step (the most while half of
+them stand in one crowd and half circle it), 300 0.8 to 1.8 ms; one circling
+looks for a place every fourth step. Walker poses go to the drawing in a map of their
 own (`scene_frame`'s `walkers`). Known limits: a
 walker is drawn in the cell the scene puts it in (one walking far may be
-culled with that cell); no animation is chosen for its pace yet; a stuck
+culled with that cell); in a crush on a ledge one may be squeezed over it;
+one given its way over a deck with a floor under it loses that way when held
+up (the map has the lower floor); no animation is chosen for its pace yet; a stuck
 walker's new search waits for frames (not step_physics).
 
 ## People (living-world plan LW1a)

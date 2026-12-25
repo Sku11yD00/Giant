@@ -987,7 +987,8 @@ struct PlayerStart {
 // Godot level): while the world is played, a player whose feet come under
 // `height` is put back at the last checkpoint, the view fading in from
 // black over `fade_seconds`. None set: it falls on (a game then puts a
-// trigger zone with `respawn` under its map itself).
+// trigger zone with `respawn` under its map itself). Bodies and walkers
+// need none (sim::PhysicsWorld::fall_floor).
 struct FallLimit {
     double height = 0.0;       // metres, the world's y
     float fade_seconds = 0.6f; // 0 to 10

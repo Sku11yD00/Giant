@@ -2,11 +2,17 @@
 // fixed steps whatever the frame time.
 #include "giant/sim/physics.h"
 
+#include "giant/core/text_files.h"
+
 #include "giant_test.h"
 
 #include <cmath>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
+#include <random>
+#include <string>
+#include <vector>
 
 using namespace giant;
 using namespace giant::sim;
@@ -252,4 +258,260 @@ GIANT_TEST("physics stress: short surface-only casts over rolling ground among b
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
     std::printf("[stress] %u surface-only casts, %u met: %.2f ms (%.2f us a cast)\n", k_casts, met, ms, 1000.0 * ms / k_casts);
     GIANT_CHECK(met > 0 && met < k_casts);
+}
+
+GIANT_TEST("physics stress: thousands of bodies over the edge of the world lie asleep under it, and none that has ground to come to is let lie") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    GIANT_CHECK(!physics.fall_floor()); // (nothing fixed: nothing to have fallen from)
+    GIANT_CHECK(physics.add(ground_box()) != k_no_body);
+    GIANT_CHECK(std::fabs(*physics.fall_floor() + 201.0) < 0.1); // 200 m under the box's foot
+    std::vector<BodyDesc> descs;
+    std::vector<bool> falls;
+    for (int i = 0; i < 2000; ++i) {
+        const bool over = i % 2 == 0;
+        const double row = static_cast<double>(i % 50), line = static_cast<double>(i / 50);
+        BodyDesc d = crate({over ? 60.0 + 1.5 * row : -45.0 + 1.8 * row, 2.0 + 2.0 * static_cast<double>(i % 7), -36.0 + 1.8 * line});
+        d.linear_velocity = {over ? 3.0f : 0.0f, over ? static_cast<float>(i % 40) : 0.0f, 0.0f};
+        descs.push_back(d);
+        falls.push_back(over);
+    }
+    // From a long way up, onto the ground.
+    descs.push_back(crate({0.0, 100.0, 46.0}));
+    falls.push_back(false);
+    // A shelf 100 m down the abyss, over the floor: what comes to it rests on it.
+    BodyDesc shelf = ground_box();
+    shelf.position = {0.0, -100.0, 300.0};
+    GIANT_CHECK(physics.add(shelf) != k_no_body);
+    GIANT_CHECK(std::fabs(*physics.fall_floor() + 301.0) < 0.1);
+    descs.push_back(crate({0.0, 5.0, 300.0}));
+    falls.push_back(false);
+    const std::vector<BodyId> ids = physics.add_many(descs);
+    double falling_ms = 0.0;
+    for (int i = 0; i < 60 * 50; ++i) {
+        physics.step(1.0 / 60.0);
+        if (i < 120) falling_ms = std::max(falling_ms, physics.stats().last_step_ms);
+    }
+    u32 wrong = 0, awake = 0, expected = 0;
+    for (usize i = 0; i < ids.size(); ++i) {
+        const BodyState s = *physics.state(ids[i]);
+        awake += s.active ? 1u : 0u;
+        expected += falls[i] ? 1u : 0u;
+        wrong += (s.position.y < -301.0) != falls[i] ? 1u : 0u;
+    }
+    std::printf("    %u of %zu went over the edge, %llu let lie; %u where they should not be, %u awake; the last step %.3f ms\n", expected, ids.size(),
+                static_cast<unsigned long long>(physics.stats().fallen), wrong, awake, physics.stats().last_step_ms);
+    GIANT_CHECK(wrong == 0 && awake == 0 && physics.stats().active == 0);
+    GIANT_CHECK(physics.stats().fallen == expected);
+    // Moved back over the ground it falls and rests as any; pushed where it lies it is let lie again.
+    physics.set_transform(ids[0], {0.0, 3.0, 0.0}, {});
+    physics.set_velocity(ids[2], {0.0f, 20.0f, 0.0f}, {});
+    physics.set_transform(ids[2], {500.0, -400.0, 0.0}, {});
+    for (int i = 0; i < 600; ++i) physics.step(1.0 / 60.0);
+    GIANT_CHECK(physics.state(ids[0])->position.y > 0.0 && !physics.state(ids[2])->active);
+    // Moved where it lay it is counted once.
+    GIANT_CHECK(physics.stats().fallen == expected);
+    physics.clear();
+    GIANT_CHECK(!physics.fall_floor()); // (nothing fixed)
+}
+
+GIANT_TEST("physics stress: ground, a lift or the sea found lower down than all before takes those let lie back, and crates poured over one edge for a minute cost no more the longer it goes on") {
+    JobSystem jobs(2);
+    // High ground alone: what goes over its edge lies 200 m under it, until there is ground lower down.
+    for (int kind = 0; kind < 4; ++kind) {
+        PhysicsWorld physics(jobs);
+        BodyDesc high = ground_box();
+        high.position = {0.0, 300.0, 0.0};
+        GIANT_CHECK(physics.add(high) != k_no_body);
+        BodyDesc other = ground_box();
+        other.position = {500.0, 250.0, 0.0};
+        if (kind == 2) other.motion = Motion::kinematic;
+        const BodyId slab = physics.add(other);
+        std::vector<BodyDesc> descs;
+        for (int i = 0; i < 200; ++i) descs.push_back(crate({492.0 + 0.8 * (i % 20), 240.0 - 5.0 * (i / 20), 0.0}));
+        for (BodyDesc& d : descs) d.mass = 400.0f; // (they float)
+        const std::vector<BodyId> ids = physics.add_many(descs);
+        for (int i = 0; i < 900; ++i) physics.step(1.0 / 60.0);
+        GIANT_CHECK(physics.stats().fallen == ids.size() && physics.stats().active == 0);
+        for (const BodyId id : ids) GIANT_CHECK(physics.state(id)->position.y < 49.1);
+        const double lands = -150.0;
+        world::Water sea;
+        sea.kind = world::WaterKind::sea;
+        sea.level = static_cast<float>(lands);
+        if (kind == 0) { // new ground
+            other.position.y = lands;
+            GIANT_CHECK(physics.add(other) != k_no_body);
+        } else if (kind == 1) { // ground moved
+            physics.set_transform(slab, {500.0, lands, 0.0}, {});
+        } else if (kind == 2) { // a lift, 2 m a step
+            for (double y = 250.0; y >= lands; y -= 2.0) {
+                physics.move_kinematic(slab, {500.0, y, 200.0}, {});
+                physics.step(1.0 / 60.0);
+            }
+            for (double z = 200.0; z >= 0.0; z -= 2.0) { // (and in under them as they fall)
+                physics.move_kinematic(slab, {500.0, lands, z}, {});
+                physics.step(1.0 / 60.0);
+            }
+        } else {
+            physics.set_water(std::span<const world::Water>(&sea, 1));
+        }
+        for (int i = 0; i < 1800; ++i) physics.step(1.0 / 60.0);
+        u32 there = 0;
+        for (const BodyId id : ids) there += physics.state(id)->position.y > lands - 3.0 ? 1u : 0u;
+        const u32 on_ground = static_cast<u32>(physics.stats().fallen);
+        std::printf("    lower down now: %s: %u of %zu came to it, %u let lie\n",
+                    kind == 0 ? "ground" : kind == 1 ? "ground moved" : kind == 2 ? "a lift" : "the sea", there, ids.size(), on_ground);
+        // (A few roll off the slab's edge, on again.)
+        GIANT_CHECK(there + on_ground == ids.size() && there >= 190);
+    }
+    // Crates over one edge, one a step: those that lie there are in no one's way.
+    PhysicsWorld physics(jobs);
+    GIANT_CHECK(physics.add(ground_box()) != k_no_body);
+    std::vector<BodyId> poured;
+    double first = 0.0, last = 0.0;
+    u32 most = 0;
+    for (int i = 0; i < 3600; ++i) {
+        poured.push_back(physics.add(crate({100.0 + 0.3 * (i % 7), -100.0, 0.3 * (i % 5)})));
+        physics.step(1.0 / 60.0);
+        if (i >= 600 && i < 1200) first += physics.stats().last_step_ms / 600.0;
+        if (i >= 3000) last += physics.stats().last_step_ms / 600.0;
+        if (i >= 600) most = std::max(most, physics.stats().active);
+    }
+    std::printf("    a crate a step over one edge: %.2f ms a step in the second ten seconds, %.2f in the sixth, %u awake at most\n", first, last, most);
+    GIANT_CHECK(most < 700); // (as many as fall at a time)
+    for (int i = 0; i < 600; ++i) physics.step(1.0 / 60.0);
+    GIANT_CHECK(physics.stats().active == 0 && physics.stats().fallen == poured.size());
+}
+
+GIANT_TEST("physics stress: bricks, planks, balls and odd things flung about a thin-walled room at up to 150 m/s stay in it") {
+    JobSystem jobs(2);
+    constexpr double k_room = 10.0;
+    const char* names[] = {"bricks", "planks", "crates", "balls", "two plates"};
+    u32 out = 0, flung = 0;
+    const std::string seed_text = environment_path("GIANT_ROOM_SEED").string();
+    const u32 first = seed_text.empty() ? 11u : static_cast<u32>(std::strtoul(seed_text.c_str(), nullptr, 10));
+    for (int kind = 0; kind < 5; ++kind) {
+        for (const float speed : {10.0f, 40.0f, 150.0f}) {
+            std::mt19937 rng(static_cast<u32>(kind) + first);
+            const auto unit = [&] { return static_cast<float>(rng() % 20001) * 0.0001f - 1.0f; };
+            PhysicsWorld physics(jobs);
+            // Walls, floor and ceiling 20 cm thick.
+            for (int axis = 0; axis < 3; ++axis) {
+                for (const double side : {-1.0, 1.0}) {
+                    BodyDesc wall;
+                    const float wide = static_cast<float>(k_room) + 0.4f;
+                    wall.parts.push_back({BoxShape{{axis == 0 ? 0.1f : wide, axis == 1 ? 0.1f : wide, axis == 2 ? 0.1f : wide}}, {}, {}});
+                    const double at = side * (k_room + 0.1);
+                    wall.position = {axis == 0 ? at : 0.0, axis == 1 ? at : 0.0, axis == 2 ? at : 0.0};
+                    GIANT_CHECK(physics.add(wall) != k_no_body);
+                }
+            }
+            std::vector<BodyDesc> descs;
+            for (int i = 0; i < 343; ++i) {
+                BodyDesc d;
+                d.motion = Motion::dynamic;
+                if (kind == 0) d.parts.push_back({BoxShape{{0.1f, 0.05f, 0.05f}}, {}, {}});
+                if (kind == 1) d.parts.push_back({BoxShape{{1.0f, 0.02f, 0.1f}}, {}, {}});
+                if (kind == 2) d.parts.push_back({BoxShape{{0.5f, 0.5f, 0.5f}}, {}, {}});
+                if (kind == 3) d.parts.push_back({SphereShape{0.06f}, {}, {}});
+                if (kind == 4) {
+                    d.parts.push_back({BoxShape{{0.1f, 0.05f, 0.05f}}, {}, {}});
+                    d.parts.push_back({BoxShape{{0.02f, 0.3f, 0.3f}}, {0.3f, 0.0f, 0.0f}, {}});
+                }
+                d.position = {2.4 * (i % 7 - 3), 2.4 * (i / 7 % 7 - 3), 2.4 * (i / 49 - 3)};
+                d.rotation = quat_from_axis_angle(normalize_or_zero(Vec3{unit(), unit(), unit() + 0.01f}), 3.0f * unit());
+                d.linear_velocity = normalize_or_zero(Vec3{unit(), unit(), unit() + 0.01f}) * speed;
+                d.angular_velocity = Vec3{unit(), unit(), unit()} * 10.0f;
+                descs.push_back(std::move(d));
+            }
+            const std::vector<BodyId> ids = physics.add_many(descs);
+            for (int i = 0; i < 300; ++i) physics.step(1.0 / 60.0);
+            u32 gone = 0;
+            for (const BodyId id : ids) {
+                // (The two plates' middle is off their origin, by their volumes.)
+                const BodyState b = *physics.state(id);
+                const Vec3 middle = rotate(b.rotation, Vec3{kind == 4 ? 0.2634f : 0.0f, 0.0f, 0.0f});
+                const DVec3 p = b.position + DVec3{middle.x, middle.y, middle.z};
+                gone += std::fabs(p.x) > k_room + 0.1 || std::fabs(p.y) > k_room + 0.1 || std::fabs(p.z) > k_room + 0.1 ? 1u : 0u;
+            }
+            if (gone > 0) std::printf("    %s at %.0f m/s: %u of %zu out\n", names[kind], static_cast<double>(speed), gone, ids.size());
+            out += gone;
+            flung += static_cast<u32>(ids.size());
+        }
+    }
+    std::printf("    %u of %u flung about a room went through its walls\n", out, flung);
+    // (A few at 150 m/s, two plates by their middles at that: a build may differ. Half got out before.)
+    GIANT_CHECK(out <= 8);
+}
+
+GIANT_TEST("physics: what is stopped at a wall strikes and bounces there; one with its middle in the air passes over a post, and what comes up from under the ground comes up") {
+    JobSystem jobs(1);
+    // A ball at a thin wall, each speed: it strikes it once, about as hard as it flew, and comes back.
+    for (const float speed : {8.0f, 30.0f, 90.0f}) {
+        PhysicsWorld physics(jobs);
+        BodyDesc wall;
+        wall.parts.push_back({BoxShape{{0.05f, 20.0f, 20.0f}}, {}, {}});
+        wall.restitution = 0.8f;
+        const BodyId standing = physics.add(wall);
+        BodyDesc ball;
+        ball.motion = Motion::dynamic;
+        ball.parts.push_back({SphereShape{0.1f}, {}, {}});
+        ball.mass = 10.0f;
+        ball.restitution = 0.8f;
+        ball.position = {-3.7, 0.0, 0.0};
+        ball.linear_velocity = {speed, 0.0f, 0.0f};
+        const BodyId flown = physics.add(ball);
+        u32 struck = 0;
+        float hardest = 0.0f;
+        for (int i = 0; i < 40; ++i) {
+            physics.step(1.0 / 60.0);
+            for (const ContactHit& h : physics.hits()) {
+                if (h.a != standing && h.b != standing) continue;
+                ++struck;
+                hardest = std::max(hardest, h.impulse);
+            }
+        }
+        const BodyState s = *physics.state(flown);
+        std::printf("    %.0f m/s: struck %u times, %.0f N s, back at %.1f m/s\n", static_cast<double>(speed), struck, static_cast<double>(hardest), static_cast<double>(s.linear_velocity.x));
+        GIANT_CHECK(s.position.x < 0.0 && s.linear_velocity.x < -0.6f * speed);
+        GIANT_CHECK(struck == 1 && std::fabs(hardest - 10.0f * speed) < 0.1f * 10.0f * speed);
+    }
+    // A gate (two posts and a bar) flies on over a post that goes between its legs.
+    {
+        PhysicsWorld physics(jobs);
+        BodyDesc post;
+        post.parts.push_back({BoxShape{{0.1f, 1.5f, 0.1f}}, {}, {}});
+        post.position = {0.0, 1.5, 0.0};
+        GIANT_CHECK(physics.add(post) != k_no_body);
+        BodyDesc gate;
+        gate.motion = Motion::dynamic;
+        gate.parts.push_back({BoxShape{{1.0f, 0.06f, 0.06f}}, {0.0f, 0.75f, 0.0f}, {}});
+        gate.parts.push_back({BoxShape{{0.06f, 0.75f, 0.06f}}, {-0.94f, 0.0f, 0.0f}, {}});
+        gate.parts.push_back({BoxShape{{0.06f, 0.75f, 0.06f}}, {0.94f, 0.0f, 0.0f}, {}});
+        gate.position = {0.0, 2.6, -2.0};
+        gate.linear_velocity = {0.0f, 1.5f, 12.0f};
+        const BodyId id = physics.add(gate);
+        for (int i = 0; i < 20; ++i) physics.step(1.0 / 60.0);
+        GIANT_CHECK(physics.state(id)->position.z > 1.8 && physics.state(id)->linear_velocity.z > 11.0f);
+    }
+    // Bricks stamped a little way into the ground come up out of it.
+    {
+        PhysicsWorld physics(jobs);
+        BodyDesc ground;
+        HeightShape field;
+        field.samples = 33;
+        field.heights.assign(33 * 33, 0.0f);
+        ground.parts.push_back({field, {}, {}});
+        GIANT_CHECK(physics.add(ground) != k_no_body);
+        for (int i = 0; i < 20; ++i) {
+            BodyDesc brick;
+            brick.motion = Motion::dynamic;
+            brick.parts.push_back({BoxShape{{0.1f, 0.05f, 0.05f}}, {}, {}});
+            brick.position = {4.3 + i, -0.04, 10.3};
+            brick.linear_velocity = {0.0f, i % 2 == 0 ? 4.0f : 15.0f, 0.0f};
+            const BodyId id = physics.add(brick);
+            for (int k = 0; k < 20; ++k) physics.step(1.0 / 60.0);
+            GIANT_CHECK(physics.state(id)->position.y > 0.0);
+        }
+    }
 }

@@ -85,7 +85,28 @@ public:
         double left_from = 0.0;   // metres of its path it had left then
         double expected = 0.0;    // metres it was steered to walk meanwhile
         double near_end_for = 0.0; // simulated seconds within 3 m of the end
+        // Its end crowded (nav::Steering): going round the crowd, or to a place beside those standing.
+        double rounded_for = 0.0; // simulated seconds it has gone round (nav::gather_radius)
+        double crowded_for = 0.0; // ... and since it was last looked at whether it gets on there,
+        DVec3 crowded_from{};     // from here
+        bool turned = false;      // kept from going round one way: it goes the other
+        void crowd_anew() { // (sent somewhere else)
+            rounded_for = crowded_for = 0.0;
+            turned = false;
+            sought = jams = squeeze = 0;
+            follow.forget_side();
+        }
         float height = 1.8f;      // its character's, at the scene's size (as settings.radius and speed are)
+        u32 squeeze = 0;  // times it was held up lately, near `squeezed_at`: it keeps less room to the others
+        DVec3 squeezed_at{};
+        // Whether the map has ground all round `level_at` with no drop in it, as it did at look `level_look`.
+        DVec3 level_at{};
+        u64 level_look = 0;
+        bool level = false;
+        DVec3 rested_at{};    // at rest: where it last looked for a drop beside it
+        bool on_lip = false; // ... and found one: it steps back from it
+        u32 sought = 0;   // times its way was looked for again at a crowded end it could not get to
+        u32 jams = 0;     // times it was stuck among others walking (its way looked for again, not counted)
         u32 searches = 0; // the way looked for (1 + times stuck)
         float size = 1.0f;      // times the scene's scale it walks at (size_of)
         float made_size = 1.0f; // its character's
@@ -121,6 +142,15 @@ public:
         double turn_wait = 0.0; // ... and for its turn on the link (another over it; world::NavLink::together)
         u64 waited_at = 0;      // the look (m_looks) it last waited at a link in: a wait not gone on with is over
         u64 lined_at = 0;       // the look it was last in the line for a busy link (at its start, or behind one who is)
+        // Where it last stood on the ground, a step or so apart (the older first): one that falls out of the
+        // world is put back there (the newer may be the edge it went over).
+        std::optional<DVec3> stood[2];
+        std::optional<DVec3> tried; // where that was last looked at (on a raft it is no place to be put back)
+        u32 fell = 0;   // times it was put back so
+        u32 falls = 0;  // ... since it was sent where it is going
+        double back_for = 0.0; // simulated seconds since it was put back (counted to k_back_seconds)
+        double seek_in = 0.0;  // ... till its way is looked for again: the map may not have the ground there yet
+        bool lost = false; // fallen, and no ground anywhere it stood: held down there till there is some again
         float radius() const { return settings.radius * size; }
     };
 
@@ -154,6 +184,13 @@ public:
     static constexpr double k_climb_pace = 0.5;
     // Links crossed by walkers, ever.
     u64 crossed() const { return m_crossed; }
+    // Walkers put back where they stood after falling out of the world, ever (sim::PhysicsWorld::fall_floor);
+    // one with no ground left there is looked at again every k_lost_look steps, held where it fell to.
+    // One put back over k_most_falls times on one way gives it up (it walks off an edge each time).
+    static constexpr u64 k_lost_look = 30;
+    static constexpr u32 k_most_falls = 6;
+    static constexpr double k_back_seconds = 15.0; // no way found so soon after: looked for again each second
+    u64 fallen() const { return m_fallen; }
     // Walkers waiting now for their turn on a link another is over.
     u32 waiting_turns() const { return m_waiting_turns; }
     static constexpr usize k_max_walkers = 512;
@@ -266,6 +303,9 @@ private:
     // Where a way looked for now starts: its feet, or where it lands if it is over a link.
     static DVec3 from_where(const Walker& w);
     u64 m_crossed = 0;
+    u64 m_fallen = 0;
+    void again(Walker& w); // its way looked for anew from where it is now
+    void mind_fall(const world::Scene& scene, Walker& w); // keeps where it stood; puts it back there, fallen
     u32 m_waiting_turns = 0;
     // Scratch: the links walkers are over this step, by their ends, and the longest anyone has waited for a
     // turn on each (the turn is that one's).
@@ -275,6 +315,16 @@ private:
         double waited = 0.0;   // the longest wait for it
     };
     std::vector<Over> m_over;
+    // Scratch: those come to rest where they were sent, and the room each takes up (nav::room_of).
+    struct Underfoot; // what one stands on (a nav::Ground)
+    Underfoot underfoot(Walker& w) const;
+    struct There {
+        DVec3 target{};
+        double at_height = 0.0; // its feet's
+        float size = 1.0f;
+        double room = 0.0;
+    };
+    std::vector<There> m_there;
     Over* over(const DVec3& from, const DVec3& to, bool add);
     bool in_line_for(const world::Scene& scene, const Walker& w);
     u64 m_looks = 0; // steps looked at (before_step's)
