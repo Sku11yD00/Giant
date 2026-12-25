@@ -1,0 +1,1 @@
+for n in b3 r4 o od;do bash mk.sh $n;done; ./od|sed -n '/SKYONLY/,/^$/p'; ./o|sed -n '/SUMMARY/,$p'; ./r4|grep -v " N "; ./b3 | awk '{k=$4$5;if($5=="mid"){k=$4;m[k]+=$6;j[k]+=$8}else{m[k]+=$7;j[k]+=$9};n[k]++}END{for(k in m)print k,m[k]/n[k],j[k]/n[k]}'|sort

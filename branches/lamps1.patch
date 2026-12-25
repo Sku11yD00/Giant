@@ -1,0 +1,899 @@
+From 82342c194e78fa1ca000cf61e5eeac3aaa476218 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 08:02:37 +0000
+Subject: [PATCH 1/3] Lamps stop at walls by default: an entity's lamp casts
+ shadows unless told not to
+
+A lamp in a closed room lit the ground and eaves outside it. The cube or sphere a lamp is
+inside never casts its shadow, so a bulb's own box does not put it out.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011NZ1ZENhCS3dV8akHUrBu4
+---
+ docs/ai-control.md                       |  2 +-
+ docs/architecture.md                     |  5 ++-
+ editor/src/scene_commands.cpp            | 10 +++---
+ editor/src/scene_render.cpp              | 39 ++++++++++++++++--------
+ editor/tests/test_lamps.cpp              | 27 +++++++++++++++-
+ engine/world/include/giant/world/scene.h |  2 +-
+ 6 files changed, 65 insertions(+), 20 deletions(-)
+
+diff --git a/docs/ai-control.md b/docs/ai-control.md
+index 41a4e38..87fb424 100644
+--- a/docs/ai-control.md
++++ b/docs/ai-control.md
+@@ -139,7 +139,7 @@ request, Claude's service retries it on the model it recommends instead
+ | `list_snapshots` | no | The snapshots kept, oldest first: id, label, frame, seconds since the editor started, rows, totals |
+ | `compare_snapshots` | no | What changed between snapshots (`ids`, taken oldest first whatever the order, or the newest `last`, default all kept): rows changed by `min_bytes` (default 65536) or `min_count` (default 1), with `counts` and `bytes` in each, `count_change`, `bytes_change`; with three or more, `grew_every_step` marks rows that grew at each step and never fell (the likely leaks, first), and with four or more `grew_most_steps` those that never fell and grew at all steps but one; `totals` and rows that grow by design (`by_design`: caches kept for the session, undo steps, the streamed cluster pool) are never marked. With two, a `note` says nothing can be marked. `managed_allocated_bytes_per_frame` (C# running): what .NET allocated a frame between the first and last. `rising_only`, `limit` (default 50), `more`. The way to find a leak: take a snapshot, repeat an action (open and close a world, stomp, reload scripts) taking one after each time, compare them all |
+ | `clear_snapshots` | yes (not undoable) | Forgets the snapshots kept (ids are not reused) |
+-| `create_entity`, `create_entities` | yes, undoable | Adds shapes (cube, sphere, plane), imported meshes (`mesh`: a glTF/GLB or FBX path), kit placements (`kit`: a kit's name) cloth (`shape: cloth` with `cloth` settings: `width`, `height` in metres, `pin` `top`, `corners` or `left`, `weight` kg/m², `stiffness` 0 to 1; it hangs from the entity's origin in its x-y plane, its scale unused), ropes and chains (`shape: rope` with `rope` settings: `end` [x, y, z] where its other end is from the entity's origin, in the entity's own space, 0.05 to 100 m away, `hold_end` (default true; false: that end hangs free), `slack` 1 to 3: how long it is against the distance between its ends (default 1.1), `thickness` 0.005 to 0.5 m, `look` `rope` or `chain`, `weight` 0.01 to 50 kg a metre; it sags, swings in the wind and lies on the terrain and on the fixed cubes and evenly scaled spheres it meets (they keep it out; kits, meshes and things that fall or swing do not yet), carries no load and pushes nothing; its scale unused) or decals (`shape: decal` with `decal` settings: stamp shape `disc`, `rectangle`, `ring`, `splat` or `cracks`, opacity, softness, seed, `depth`: metres of a hole seen in a disc, rectangle or splat by parallax, a pothole or a crater, its walls sloping over softness; the surface itself unchanged) with position, rotation, scale and material; `swing` (`on`, `length` to the pivot above, `hinge` `free` or `x`, `weight` kg, `limit` degrees) makes a cube, sphere, plane, mesh or kit swing in the wind like a lantern or a sign; `lamp` (`on`, `kind` `point`, `spot` shining down the entity's -y, or `rect`: a glowing panel `width` m along its own x by `height` m along its own z (scaled with it, at most 100 m; plain metres for cloth; its light reaches at least its own size across) facing its -y, a window, TV or softbox lit by its whole face with highlights its shape, `color`, `intensity` at 1 m in the sun's units (a rect's straight out of its face), `range` m, `offset` in its own space (scaled with it; metres for cloth), `inner_degrees`/`outer_degrees` for a spot, `source_radius` m for a point or spot, `shadows` to cast them (the nearest 128 lamps in view that cast do) with `shadow_near` m: nothing nearer the light casts) makes any entity give light, following it as it moves or swings (kit pieces take one too: every placement lights); `mirror` (`on`, `facing` `front`: reflecting on the entity's +z side, or `up`: on its +y side, `width` and `height` before its scale, `offset` in its own space to the mirror's middle, which must lie on the surface that reflects: [0, 0, 0.5] for a cube's front face, [0, 0.5, 0] for its top, [0, 0, 0] for a plane) makes a cube, plane or mesh carry a true mirror: the world is drawn again as it shows it, behind the camera and off screen too; give the entity `metallic` 1 and `roughness` 0.03 for mirror glass (the image fades out from roughness 0.1 to 0.2); one mirror is drawn a frame, the one in view covering most of the screen (it keeps the view until another covers a quarter more); `effect` (`on`, `effect` by name: the scene's or a built-in one, `rate` times its emitters' rates) runs an effect where it stands (chimney smoke, a torch's fire, within 1000 m of the camera); many in one step |
++| `create_entity`, `create_entities` | yes, undoable | Adds shapes (cube, sphere, plane), imported meshes (`mesh`: a glTF/GLB or FBX path), kit placements (`kit`: a kit's name) cloth (`shape: cloth` with `cloth` settings: `width`, `height` in metres, `pin` `top`, `corners` or `left`, `weight` kg/m², `stiffness` 0 to 1; it hangs from the entity's origin in its x-y plane, its scale unused), ropes and chains (`shape: rope` with `rope` settings: `end` [x, y, z] where its other end is from the entity's origin, in the entity's own space, 0.05 to 100 m away, `hold_end` (default true; false: that end hangs free), `slack` 1 to 3: how long it is against the distance between its ends (default 1.1), `thickness` 0.005 to 0.5 m, `look` `rope` or `chain`, `weight` 0.01 to 50 kg a metre; it sags, swings in the wind and lies on the terrain and on the fixed cubes and evenly scaled spheres it meets (they keep it out; kits, meshes and things that fall or swing do not yet), carries no load and pushes nothing; its scale unused) or decals (`shape: decal` with `decal` settings: stamp shape `disc`, `rectangle`, `ring`, `splat` or `cracks`, opacity, softness, seed, `depth`: metres of a hole seen in a disc, rectangle or splat by parallax, a pothole or a crater, its walls sloping over softness; the surface itself unchanged) with position, rotation, scale and material; `swing` (`on`, `length` to the pivot above, `hinge` `free` or `x`, `weight` kg, `limit` degrees) makes a cube, sphere, plane, mesh or kit swing in the wind like a lantern or a sign; `lamp` (`on`, `kind` `point`, `spot` shining down the entity's -y, or `rect`: a glowing panel `width` m along its own x by `height` m along its own z (scaled with it, at most 100 m; plain metres for cloth; its light reaches at least its own size across) facing its -y, a window, TV or softbox lit by its whole face with highlights its shape, `color`, `intensity` at 1 m in the sun's units (a rect's straight out of its face), `range` m, `offset` in its own space (scaled with it; metres for cloth), `inner_degrees`/`outer_degrees` for a spot, `source_radius` m for a point or spot, `shadows` to cast them, default on (the nearest 128 lamps in view that cast do; off, it lights through walls) with `shadow_near` m: nothing nearer the light casts, nor the cube or sphere it is inside) makes any entity give light, following it as it moves or swings (kit pieces take one too: every placement lights); `mirror` (`on`, `facing` `front`: reflecting on the entity's +z side, or `up`: on its +y side, `width` and `height` before its scale, `offset` in its own space to the mirror's middle, which must lie on the surface that reflects: [0, 0, 0.5] for a cube's front face, [0, 0.5, 0] for its top, [0, 0, 0] for a plane) makes a cube, plane or mesh carry a true mirror: the world is drawn again as it shows it, behind the camera and off screen too; give the entity `metallic` 1 and `roughness` 0.03 for mirror glass (the image fades out from roughness 0.1 to 0.2); one mirror is drawn a frame, the one in view covering most of the screen (it keeps the view until another covers a quarter more); `effect` (`on`, `effect` by name: the scene's or a built-in one, `rate` times its emitters' rates) runs an effect where it stands (chimney smoke, a torch's fire, within 1000 m of the camera); many in one step |
+ | `create_kit` | yes, undoable | Makes a kit, a reusable group of pieces, from `pieces`, `from_file` (a mesh file whole, imported now: a plant's `.assembly` file, as `tools/unreal/export_meshes.py` writes, gives a piece for each material its parts name, bark and leaves each with its file's look and named after its material; any other mesh file one piece; `sway` for every piece; returns `made_of`, `import_seconds`, and `big_meshes_built` and `big_meshes_read`: a mesh of 50,000 triangles or more is prepared once and kept in `giant_cache/clusters`, so a trunk of millions of triangles takes its seconds the first time only; with `replace` the file is read again; refused while playing, and when a material's name is over 128 bytes, not UTF-8 or has one of `\ / # |`) or `from_entities` (`replace_entities` swaps those for one placement; an entity's `parts` looks are not kept: a piece draws its file's parts with the file's looks); `replace` changes an existing kit and every placement; `breakable` (default false) and `strength` (N·s a hit needs to knock a piece loose, default 1500) |
+ | `set_kit_breakable` | yes, undoable | `name`, `breakable`, and optionally `strength` (N·s; 0 or left out: 1500): whether simulating lets the kit's placements break. A breakable kit's piece comes loose when hit harder than its strength (a contact, or `impact`), and every piece that stood only on it comes loose too; each falls as its own body. Stopping simulating, or editing the placement, mends it; the scene never changes. Saved with the kit |
+ | `delete_kit` | yes, undoable | Removes a kit nothing places |
+diff --git a/docs/architecture.md b/docs/architecture.md
+index 93c3c75..7efcb71 100644
+--- a/docs/architecture.md
++++ b/docs/architecture.md
+@@ -965,7 +965,10 @@ an offline cooker can use it without a device.
+   there, GGX and Lambert as for the sun. Lit views only, not the far
+   field (which takes them from the voxel world instead, below);
+   `RenderSettings::local_lights` turns them off. Lights without a shadow
+-  id light through walls.
++  id light through walls; an entity's or kit piece's lamp has one by
++  default (`world::Lamp::shadows`), so a lamp in a closed room does not
++  light the ground outside it, and no cube or sphere it is inside casts
++  its shadow (`lamp_shadow_near`, `editor/src/scene_render.cpp`).
+   Lamps hidden behind walls (lights part L6, `src/light_occlusion.h`,
+   found by `tools/skyscraper_cull_probe.py`: from a 40-storey tower's
+   corridor 164 lamps were shaded where one storey has 15, and past the
+diff --git a/editor/src/scene_commands.cpp b/editor/src/scene_commands.cpp
+index edfc590..db4a3b7 100644
+--- a/editor/src/scene_commands.cpp
++++ b/editor/src/scene_commands.cpp
+@@ -412,13 +412,15 @@ Json entity_properties() {
+                                          "plain metres for cloth). Default 1.")},
+             {"shadows", {{"type", "boolean"},
+                          {"description", "It casts shadows (the nearest 128 lamps in view that cast do; a "
+-                                         "point or rect lamp costs six times a spot). Default off."}}},
++                                         "point or rect lamp costs six times a spot). Default on; off, it "
++                                         "lights through walls."}}},
+             {"shadow_near", number(0.01, 10, "Metres from the light within which nothing casts (so its own "
+-                                             "lantern glass or shade does not darken everything). Default 0.1.")}}},
++                                             "lantern glass or shade does not darken everything); a cube or "
++                                             "sphere it is inside never does. Default 0.1.")}}},
+           {"description", "A light it carries (a lamp, a lantern, a street light, a window's glow), drawn in the "
+                           "lit view out to 4 km, following it as it moves or swings. Any shape; a hidden entity "
+-                          "gives none. Pair it with emissive for the bulb itself to glow. Without shadows it "
+-                          "lights through walls. Kept while off. A kit piece's lamp lights every placement (not scatter's); for cloth the offset is in metres (its scale is unused)."}}},
++                          "gives none. Pair it with emissive for the bulb itself to glow. "
++                          "Kept while off. A kit piece's lamp lights every placement (not scatter's); for cloth the offset is in metres (its scale is unused)."}}},
+         {"mirror",
+          {{"type", "object"},
+           {"additionalProperties", false},
+diff --git a/editor/src/scene_render.cpp b/editor/src/scene_render.cpp
+index 882eb62..14e0a0c 100644
+--- a/editor/src/scene_render.cpp
++++ b/editor/src/scene_render.cpp
+@@ -535,7 +535,6 @@ render::DecalShape decal_shape(world::DecalShape s) {
+ }
+ 
+ // A lamp an entity or kit piece carries, where it is drawn (`t`).
+-// (Cloth's scale is unused: `scaled` false keeps the offset in metres.)
+ // The id a lamp's shadows are kept by in the renderer, the same frame to
+ // frame: its entity and which of its lamps (0 the entity's own, 1 + i kit
+ // piece i's); 0 (no shadows) unless it casts them.
+@@ -551,9 +550,25 @@ u32 lamp_shadow_id(const world::Lamp& lamp, world::EntityId entity, u32 which) {
+     return id != 0 ? id : 1u;
+ }
+ 
++// How far from it nothing casts its shadows: `shadow_near`, and past the cube or sphere carrying it where
++// it is inside one (a lamp's own bulb or box, closed all round: its light would never come out).
++float lamp_shadow_near(const world::Lamp& lamp, world::Shape shape, const Vec3& s) {
++    const Vec3 at = {std::abs(lamp.offset.x), std::abs(lamp.offset.y), std::abs(lamp.offset.z)};
++    const Vec3 size = {std::abs(s.x), std::abs(s.y), std::abs(s.z)};
++    float own = 0.0f;
++    if (shape == world::Shape::cube && std::max({at.x, at.y, at.z}) <= 0.5f) {
++        own = length(Vec3{(at.x + 0.5f) * size.x, (at.y + 0.5f) * size.y, (at.z + 0.5f) * size.z});
++    } else if (shape == world::Shape::sphere && length(at) <= 0.5f) {
++        own = length(Vec3{at.x * size.x, at.y * size.y, at.z * size.z}) + 0.5f * std::max({size.x, size.y, size.z});
++    }
++    return std::max(lamp.shadow_near, std::min(own * 1.01f, 10.0f)); // (10: the most shadow_near may be)
++}
++
++// (`shape`: what carries it. Cloth's scale is unused: its offset is in metres.)
+ void put_lamp(render::LocalLight& out, const world::Lamp& lamp, const world::Transform& t, u32 shadow_id,
+-              bool scaled = true) {
++              world::Shape shape) {
+     constexpr float k_radians = 3.14159265358979f / 180.0f;
++    const bool scaled = !world::hangs(shape);
+     const Vec3 s = scaled ? t.scale : Vec3{1.0f, 1.0f, 1.0f};
+     const Vec3 offset = {lamp.offset.x * s.x, lamp.offset.y * s.y, lamp.offset.z * s.z};
+     const Vec3 turned = rotate(t.rotation, offset);
+@@ -573,14 +588,14 @@ void put_lamp(render::LocalLight& out, const world::Lamp& lamp, const world::Tra
+     out.width = lamp.width * std::abs(s.x);
+     out.height = lamp.height * std::abs(s.z);
+     out.shadow_id = shadow_id;
+-    out.shadow_near = lamp.shadow_near;
++    out.shadow_near = lamp_shadow_near(lamp, shape, t.scale);
+ }
+ 
+ void emit_lamp(const world::Lamp& lamp, const world::Transform& t, SceneFrame::Cell& cell, u32 shadow_id,
+-               bool scaled = true) {
++               world::Shape shape) {
+     if (!lamp.on) return;
+     render::LocalLight l;
+-    put_lamp(l, lamp, t, shadow_id, scaled);
++    put_lamp(l, lamp, t, shadow_id, shape);
+     cell.lights.push_back(l);
+ }
+ 
+@@ -1156,12 +1171,12 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const
+             }
+             emit(e->shape, e->mesh, at, e->material, e->decal, renderer, meshes, out, cell, own, moves, own_parts,
+                  e->parts.empty() ? nullptr : &e->parts, id, copy_seed(id));
+-            emit_lamp(e->lamp, at, cell, lamp_shadow_id(e->lamp, id, 0), !world::hangs(e->shape));
++            emit_lamp(e->lamp, at, cell, lamp_shadow_id(e->lamp, id, 0), e->shape);
+             if (mirror_shape(e->shape)) emit_mirror(e->mirror, at, cell);
+             slot();
+             continue;
+         }
+-        emit_lamp(e->lamp, at, cell, lamp_shadow_id(e->lamp, id, 0)); // the placement's own, then its pieces'
++        emit_lamp(e->lamp, at, cell, lamp_shadow_id(e->lamp, id, 0), e->shape); // the placement's own, then its pieces'
+         const world::Kit* kit = scene.find_kit(e->kit);
+         if (kit == nullptr) {
+             slot();
+@@ -1181,7 +1196,7 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const
+             const world::Transform t = fell ? (*loose)[next].at : place(at, p.transform);
+             emit(p.shape, p.mesh, t, p.material, p.decal, renderer, meshes, out, cell, render::k_no_mesh,
+                  moves || (fell && (*loose)[next].moving()), nullptr, nullptr, 0, copy_seed(id, i + 1));
+-            emit_lamp(p.lamp, t, cell, lamp_shadow_id(p.lamp, id, i + 1));
++            emit_lamp(p.lamp, t, cell, lamp_shadow_id(p.lamp, id, i + 1), p.shape);
+         }
+         slot();
+     }
+@@ -1361,7 +1376,7 @@ bool rebuild_moved(const world::Scene& scene, const MeshLibrary& meshes, SceneFr
+             if (kit == nullptr) {
+                 if (slot->count == 0 && slot->decals == 0 && slot->lights == own_lamp) {
+                     if (own_lamp == 1) {
+-                        put_lamp(cell.lights[slot->light_first], e->lamp, at, lamp_shadow_id(e->lamp, id, 0));
++                        put_lamp(cell.lights[slot->light_first], e->lamp, at, lamp_shadow_id(e->lamp, id, 0), e->shape);
+                         lights_moved = true;
+                     }
+                     continue;
+@@ -1401,7 +1416,7 @@ bool rebuild_moved(const world::Scene& scene, const MeshLibrary& meshes, SceneFr
+             u32 instance = slot->first;
+             u32 decal = slot->decal_first;
+             u32 light = slot->light_first;
+-            if (own_lamp == 1) put_lamp(cell.lights[light++], e->lamp, at, lamp_shadow_id(e->lamp, id, 0));
++            if (own_lamp == 1) put_lamp(cell.lights[light++], e->lamp, at, lamp_shadow_id(e->lamp, id, 0), e->shape);
+             for (u32 k = 0; k < kit->pieces.size(); ++k) {
+                 const world::KitPiece& p = kit->pieces[k];
+                 while (loose != nullptr && next < loose->size() && (*loose)[next].piece < k) ++next;
+@@ -1414,13 +1429,13 @@ bool rebuild_moved(const world::Scene& scene, const MeshLibrary& meshes, SceneFr
+                         put(cell.instances[instance++], t, true, moves || (fell && (*loose)[next].moving()));
+                     }
+                 }
+-                if (p.lamp.on) put_lamp(cell.lights[light++], p.lamp, t, lamp_shadow_id(p.lamp, id, k + 1));
++                if (p.lamp.on) put_lamp(cell.lights[light++], p.lamp, t, lamp_shadow_id(p.lamp, id, k + 1), p.shape);
+             }
+         } else {
+             if (slot->lights != (e->lamp.on ? 1u : 0u)) return false;
+             if (slot->lights == 1) {
+                 put_lamp(cell.lights[slot->light_first], e->lamp, at, lamp_shadow_id(e->lamp, id, 0),
+-                         !world::hangs(e->shape));
++                         e->shape);
+                 lights_moved = true;
+             }
+             if (slot->count + slot->decals == 0) continue; // draws nothing (a mesh not loaded, a cloth with no mesh yet)
+diff --git a/editor/tests/test_lamps.cpp b/editor/tests/test_lamps.cpp
+index b650177..0403649 100644
+--- a/editor/tests/test_lamps.cpp
++++ b/editor/tests/test_lamps.cpp
+@@ -272,7 +272,7 @@ GIANT_TEST("lamps: shadows on give each lamp its own id, the same frame to frame
+     const world::EntityId b = f.create({{"shape", "cube"},
+                                         {"position", {2.0, 2.0, 0.0}},
+                                         {"scale", {0.2, 0.2, 0.2}},
+-                                        {"lamp", {{"on", true}}}}); // no shadows
++                                        {"lamp", {{"on", true}, {"shadows", false}}}});
+     GIANT_CHECK(floor != 0 && a != 0 && b != 0);
+     const auto got = f.run("get_entity", {{"id", a}});
+     GIANT_CHECK(got.ok && got.value["lamp"]["shadows"] == true && got.value["lamp"]["shadow_near"] == 0.4f);
+@@ -303,3 +303,28 @@ GIANT_TEST("lamps: shadows on give each lamp its own id, the same frame to frame
+     GIANT_CHECK(off.lights == 4 && off.local_shadows == 2);
+     GIANT_CHECK(!f.run("set_entity", {{"id", a}, {"lamp", {{"shadow_near", 0.0}}}}).ok);
+ }
++
++GIANT_TEST("lamps: cast shadows unless told not to, and never the cube or sphere they are inside") {
++    Fixture f;
++    const auto near_of = [&](const Json& entity) {
++        const world::EntityId id = f.create(entity);
++        GIANT_CHECK(id != 0);
++        f.frame_step();
++        GIANT_CHECK(f.frame.lights.size() == 1);
++        const bool casts = !f.frame.lights.empty() && f.frame.lights[0].shadow_id != 0;
++        const float got = casts ? f.frame.lights[0].shadow_near : -1.0f;
++        GIANT_CHECK(f.run("delete_entities", {{"ids", {id}}}).ok);
++        f.frame_step();
++        return got;
++    };
++    const auto lit = [](const char* shape, float size, const Json& lamp) {
++        return Json{{"shape", shape}, {"scale", {size, size, size}}, {"lamp", lamp}};
++    };
++    // A 0.4 m box: past its corners, 0.35 m from its middle. A ball: past its skin.
++    GIANT_CHECK(std::fabs(near_of(lit("cube", 0.4f, {{"on", true}})) - 0.35f) < 0.01f);
++    GIANT_CHECK(std::fabs(near_of(lit("sphere", 0.6f, {{"on", true}})) - 0.303f) < 0.01f);
++    // Hung under its box (a ceiling panel's), or on a thing with no inside: as set.
++    GIANT_CHECK(near_of(lit("cube", 0.4f, {{"on", true}, {"offset", {0.0, -1.5, 0.0}}})) == 0.1f);
++    GIANT_CHECK(near_of(lit("plane", 1.0f, {{"on", true}, {"shadow_near", 0.2}})) == 0.2f);
++    GIANT_CHECK(near_of(lit("cube", 0.4f, {{"on", true}, {"shadows", false}})) == -1.0f);
++}
+diff --git a/engine/world/include/giant/world/scene.h b/engine/world/include/giant/world/scene.h
+index fd4682c..3d14650 100644
+--- a/engine/world/include/giant/world/scene.h
++++ b/engine/world/include/giant/world/scene.h
+@@ -178,7 +178,7 @@ struct Lamp {
+     float source_radius = 0.05f;  // metres, 0 to 10: the bulb's size (point and spot)
+     float width = 1.0f;           // rect: metres, 0.01 to 100, along its own X (before its scale)
+     float height = 1.0f;          // rect: metres, 0.01 to 100, along its own Z (before its scale)
+-    bool shadows = false;         // casts shadows (the nearest few in view)
++    bool shadows = true;          // casts shadows (the nearest 128 in view); off: lights through walls
+     float shadow_near = 0.1f;     // metres, 0.01 to 10: nothing nearer the light casts (its own shade)
+     bool operator==(const Lamp&) const = default;
+ };
+-- 
+2.43.0
+
+
+From eb8b2bb514f8ca372400eb545d85a22c9ea0185b Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 08:34:57 +0000
+Subject: [PATCH 2/3] What houses a lamp casts none of its shadows, found by
+ which box the lamp is in, not by distance
+
+A near distance let a long ceiling panel's or a tall post's lamp light through the walls beside it,
+and left a lantern's box or a kit's housing shut round its bulb.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011NZ1ZENhCS3dV8akHUrBu4
+---
+ docs/ai-control.md                            |   2 +-
+ docs/architecture.md                          |   8 +-
+ editor/src/scene_commands.cpp                 |   8 +-
+ editor/src/scene_render.cpp                   |  24 ++--
+ editor/tests/test_lamps.cpp                   |  30 ++---
+ engine/render/include/giant/render/renderer.h |   5 +
+ engine/render/shaders/cull.slang              |  28 ++++-
+ engine/render/src/gpu_layout.h                |   3 +-
+ engine/render/src/lights.cpp                  |   3 +
+ engine/render/src/local_shadows.cpp           |   2 +
+ engine/render/src/local_shadows.h             |   2 +
+ engine/render/src/renderer.cpp                |   7 +-
+ engine/render/tests/test_render.cpp           | 118 ++++++++++++++++++
+ engine/world/include/giant/world/scene.h      |   6 +-
+ tools/night_gate.py                           |   3 +-
+ 15 files changed, 210 insertions(+), 39 deletions(-)
+
+diff --git a/docs/ai-control.md b/docs/ai-control.md
+index 87fb424..5210e19 100644
+--- a/docs/ai-control.md
++++ b/docs/ai-control.md
+@@ -139,7 +139,7 @@ request, Claude's service retries it on the model it recommends instead
+ | `list_snapshots` | no | The snapshots kept, oldest first: id, label, frame, seconds since the editor started, rows, totals |
+ | `compare_snapshots` | no | What changed between snapshots (`ids`, taken oldest first whatever the order, or the newest `last`, default all kept): rows changed by `min_bytes` (default 65536) or `min_count` (default 1), with `counts` and `bytes` in each, `count_change`, `bytes_change`; with three or more, `grew_every_step` marks rows that grew at each step and never fell (the likely leaks, first), and with four or more `grew_most_steps` those that never fell and grew at all steps but one; `totals` and rows that grow by design (`by_design`: caches kept for the session, undo steps, the streamed cluster pool) are never marked. With two, a `note` says nothing can be marked. `managed_allocated_bytes_per_frame` (C# running): what .NET allocated a frame between the first and last. `rising_only`, `limit` (default 50), `more`. The way to find a leak: take a snapshot, repeat an action (open and close a world, stomp, reload scripts) taking one after each time, compare them all |
+ | `clear_snapshots` | yes (not undoable) | Forgets the snapshots kept (ids are not reused) |
+-| `create_entity`, `create_entities` | yes, undoable | Adds shapes (cube, sphere, plane), imported meshes (`mesh`: a glTF/GLB or FBX path), kit placements (`kit`: a kit's name) cloth (`shape: cloth` with `cloth` settings: `width`, `height` in metres, `pin` `top`, `corners` or `left`, `weight` kg/m², `stiffness` 0 to 1; it hangs from the entity's origin in its x-y plane, its scale unused), ropes and chains (`shape: rope` with `rope` settings: `end` [x, y, z] where its other end is from the entity's origin, in the entity's own space, 0.05 to 100 m away, `hold_end` (default true; false: that end hangs free), `slack` 1 to 3: how long it is against the distance between its ends (default 1.1), `thickness` 0.005 to 0.5 m, `look` `rope` or `chain`, `weight` 0.01 to 50 kg a metre; it sags, swings in the wind and lies on the terrain and on the fixed cubes and evenly scaled spheres it meets (they keep it out; kits, meshes and things that fall or swing do not yet), carries no load and pushes nothing; its scale unused) or decals (`shape: decal` with `decal` settings: stamp shape `disc`, `rectangle`, `ring`, `splat` or `cracks`, opacity, softness, seed, `depth`: metres of a hole seen in a disc, rectangle or splat by parallax, a pothole or a crater, its walls sloping over softness; the surface itself unchanged) with position, rotation, scale and material; `swing` (`on`, `length` to the pivot above, `hinge` `free` or `x`, `weight` kg, `limit` degrees) makes a cube, sphere, plane, mesh or kit swing in the wind like a lantern or a sign; `lamp` (`on`, `kind` `point`, `spot` shining down the entity's -y, or `rect`: a glowing panel `width` m along its own x by `height` m along its own z (scaled with it, at most 100 m; plain metres for cloth; its light reaches at least its own size across) facing its -y, a window, TV or softbox lit by its whole face with highlights its shape, `color`, `intensity` at 1 m in the sun's units (a rect's straight out of its face), `range` m, `offset` in its own space (scaled with it; metres for cloth), `inner_degrees`/`outer_degrees` for a spot, `source_radius` m for a point or spot, `shadows` to cast them, default on (the nearest 128 lamps in view that cast do; off, it lights through walls) with `shadow_near` m: nothing nearer the light casts, nor the cube or sphere it is inside) makes any entity give light, following it as it moves or swings (kit pieces take one too: every placement lights); `mirror` (`on`, `facing` `front`: reflecting on the entity's +z side, or `up`: on its +y side, `width` and `height` before its scale, `offset` in its own space to the mirror's middle, which must lie on the surface that reflects: [0, 0, 0.5] for a cube's front face, [0, 0.5, 0] for its top, [0, 0, 0] for a plane) makes a cube, plane or mesh carry a true mirror: the world is drawn again as it shows it, behind the camera and off screen too; give the entity `metallic` 1 and `roughness` 0.03 for mirror glass (the image fades out from roughness 0.1 to 0.2); one mirror is drawn a frame, the one in view covering most of the screen (it keeps the view until another covers a quarter more); `effect` (`on`, `effect` by name: the scene's or a built-in one, `rate` times its emitters' rates) runs an effect where it stands (chimney smoke, a torch's fire, within 1000 m of the camera); many in one step |
++| `create_entity`, `create_entities` | yes, undoable | Adds shapes (cube, sphere, plane), imported meshes (`mesh`: a glTF/GLB or FBX path), kit placements (`kit`: a kit's name) cloth (`shape: cloth` with `cloth` settings: `width`, `height` in metres, `pin` `top`, `corners` or `left`, `weight` kg/m², `stiffness` 0 to 1; it hangs from the entity's origin in its x-y plane, its scale unused), ropes and chains (`shape: rope` with `rope` settings: `end` [x, y, z] where its other end is from the entity's origin, in the entity's own space, 0.05 to 100 m away, `hold_end` (default true; false: that end hangs free), `slack` 1 to 3: how long it is against the distance between its ends (default 1.1), `thickness` 0.005 to 0.5 m, `look` `rope` or `chain`, `weight` 0.01 to 50 kg a metre; it sags, swings in the wind and lies on the terrain and on the fixed cubes and evenly scaled spheres it meets (they keep it out; kits, meshes and things that fall or swing do not yet), carries no load and pushes nothing; its scale unused) or decals (`shape: decal` with `decal` settings: stamp shape `disc`, `rectangle`, `ring`, `splat` or `cracks`, opacity, softness, seed, `depth`: metres of a hole seen in a disc, rectangle or splat by parallax, a pothole or a crater, its walls sloping over softness; the surface itself unchanged) with position, rotation, scale and material; `swing` (`on`, `length` to the pivot above, `hinge` `free` or `x`, `weight` kg, `limit` degrees) makes a cube, sphere, plane, mesh or kit swing in the wind like a lantern or a sign; `lamp` (`on`, `kind` `point`, `spot` shining down the entity's -y, or `rect`: a glowing panel `width` m along its own x by `height` m along its own z (scaled with it, at most 100 m; plain metres for cloth; its light reaches at least its own size across) facing its -y, a window, TV or softbox lit by its whole face with highlights its shape, `color`, `intensity` at 1 m in the sun's units (a rect's straight out of its face), `range` m, `offset` in its own space (scaled with it; metres for cloth), `inner_degrees`/`outer_degrees` for a spot, `source_radius` m for a point or spot, `shadows` to cast them, default on (the nearest lamps in view that cast do: 128, or about 100 where all are points; off, it lights through walls) with `shadow_near` m: nothing nearer the light casts, nor the cube or sphere carrying it, nor a lantern up to about 1 m across it is inside of; a larger mesh round the bulb needs `shadow_near`) makes any entity give light, following it as it moves or swings (kit pieces take one too: every placement lights); `mirror` (`on`, `facing` `front`: reflecting on the entity's +z side, or `up`: on its +y side, `width` and `height` before its scale, `offset` in its own space to the mirror's middle, which must lie on the surface that reflects: [0, 0, 0.5] for a cube's front face, [0, 0.5, 0] for its top, [0, 0, 0] for a plane) makes a cube, plane or mesh carry a true mirror: the world is drawn again as it shows it, behind the camera and off screen too; give the entity `metallic` 1 and `roughness` 0.03 for mirror glass (the image fades out from roughness 0.1 to 0.2); one mirror is drawn a frame, the one in view covering most of the screen (it keeps the view until another covers a quarter more); `effect` (`on`, `effect` by name: the scene's or a built-in one, `rate` times its emitters' rates) runs an effect where it stands (chimney smoke, a torch's fire, within 1000 m of the camera); many in one step |
+ | `create_kit` | yes, undoable | Makes a kit, a reusable group of pieces, from `pieces`, `from_file` (a mesh file whole, imported now: a plant's `.assembly` file, as `tools/unreal/export_meshes.py` writes, gives a piece for each material its parts name, bark and leaves each with its file's look and named after its material; any other mesh file one piece; `sway` for every piece; returns `made_of`, `import_seconds`, and `big_meshes_built` and `big_meshes_read`: a mesh of 50,000 triangles or more is prepared once and kept in `giant_cache/clusters`, so a trunk of millions of triangles takes its seconds the first time only; with `replace` the file is read again; refused while playing, and when a material's name is over 128 bytes, not UTF-8 or has one of `\ / # |`) or `from_entities` (`replace_entities` swaps those for one placement; an entity's `parts` looks are not kept: a piece draws its file's parts with the file's looks); `replace` changes an existing kit and every placement; `breakable` (default false) and `strength` (N·s a hit needs to knock a piece loose, default 1500) |
+ | `set_kit_breakable` | yes, undoable | `name`, `breakable`, and optionally `strength` (N·s; 0 or left out: 1500): whether simulating lets the kit's placements break. A breakable kit's piece comes loose when hit harder than its strength (a contact, or `impact`), and every piece that stood only on it comes loose too; each falls as its own body. Stopping simulating, or editing the placement, mends it; the scene never changes. Saved with the kit |
+ | `delete_kit` | yes, undoable | Removes a kit nothing places |
+diff --git a/docs/architecture.md b/docs/architecture.md
+index 7efcb71..d41a6c9 100644
+--- a/docs/architecture.md
++++ b/docs/architecture.md
+@@ -967,8 +967,12 @@ an offline cooker can use it without a device.
+   `RenderSettings::local_lights` turns them off. Lights without a shadow
+   id light through walls; an entity's or kit piece's lamp has one by
+   default (`world::Lamp::shadows`), so a lamp in a closed room does not
+-  light the ground outside it, and no cube or sphere it is inside casts
+-  its shadow (`lamp_shadow_near`, `editor/src/scene_render.cpp`).
++  light the ground outside it. What houses a lamp casts none of its
++  shadows (`LocalLight::shadow_housing`, cull.slang's `houses_eye`): an
++  instance it is well inside of, up to a lantern's size, or the cube or
++  sphere carrying it whatever its size (`lamp_housing`,
++  `editor/src/scene_render.cpp`). Found by which box the lamp is in, not
++  by distance, so a wall 5 cm from a long ceiling panel still casts.
+   Lamps hidden behind walls (lights part L6, `src/light_occlusion.h`,
+   found by `tools/skyscraper_cull_probe.py`: from a 40-storey tower's
+   corridor 164 lamps were shaded where one storey has 15, and past the
+diff --git a/editor/src/scene_commands.cpp b/editor/src/scene_commands.cpp
+index db4a3b7..cf96e9e 100644
+--- a/editor/src/scene_commands.cpp
++++ b/editor/src/scene_commands.cpp
+@@ -411,12 +411,14 @@ Json entity_properties() {
+             {"height", number(0.01, 100, "Rect: metres along the entity's own z (scaled with it, at most 100 m; "
+                                          "plain metres for cloth). Default 1.")},
+             {"shadows", {{"type", "boolean"},
+-                         {"description", "It casts shadows (the nearest 128 lamps in view that cast do; a "
++                         {"description", "It casts shadows (the nearest lamps in view that cast do: 128, or about 100 where all are points; a "
+                                          "point or rect lamp costs six times a spot). Default on; off, it "
+                                          "lights through walls."}}},
+             {"shadow_near", number(0.01, 10, "Metres from the light within which nothing casts (so its own "
+-                                             "lantern glass or shade does not darken everything); a cube or "
+-                                             "sphere it is inside never does. Default 0.1.")}}},
++                                             "lantern glass or shade does not darken everything). The cube or "
++                                             "sphere carrying it, and any lantern up to about 1 m across "
++                                             "it is inside of, never cast: a larger mesh round the bulb "
++                                             "needs this. Default 0.1.")}}},
+           {"description", "A light it carries (a lamp, a lantern, a street light, a window's glow), drawn in the "
+                           "lit view out to 4 km, following it as it moves or swings. Any shape; a hidden entity "
+                           "gives none. Pair it with emissive for the bulb itself to glow. "
+diff --git a/editor/src/scene_render.cpp b/editor/src/scene_render.cpp
+index 14e0a0c..0f4574a 100644
+--- a/editor/src/scene_render.cpp
++++ b/editor/src/scene_render.cpp
+@@ -550,18 +550,17 @@ u32 lamp_shadow_id(const world::Lamp& lamp, world::EntityId entity, u32 which) {
+     return id != 0 ? id : 1u;
+ }
+ 
+-// How far from it nothing casts its shadows: `shadow_near`, and past the cube or sphere carrying it where
+-// it is inside one (a lamp's own bulb or box, closed all round: its light would never come out).
+-float lamp_shadow_near(const world::Lamp& lamp, world::Shape shape, const Vec3& s) {
++// What it may be shut in and still shine (render::LocalLight::shadow_housing): a bulb's glass or a
++// lantern up to about a metre across, whoever's it is (a kit's other piece, a mesh), and the cube or
++// sphere carrying it, however large, where it is well inside: solid, its light would never come out.
++float lamp_housing(const world::Lamp& lamp, world::Shape shape, const Vec3& s) {
++    constexpr float k_lantern = 0.5f;
+     const Vec3 at = {std::abs(lamp.offset.x), std::abs(lamp.offset.y), std::abs(lamp.offset.z)};
+-    const Vec3 size = {std::abs(s.x), std::abs(s.y), std::abs(s.z)};
+-    float own = 0.0f;
+-    if (shape == world::Shape::cube && std::max({at.x, at.y, at.z}) <= 0.5f) {
+-        own = length(Vec3{(at.x + 0.5f) * size.x, (at.y + 0.5f) * size.y, (at.z + 0.5f) * size.z});
+-    } else if (shape == world::Shape::sphere && length(at) <= 0.5f) {
+-        own = length(Vec3{at.x * size.x, at.y * size.y, at.z * size.z}) + 0.5f * std::max({size.x, size.y, size.z});
+-    }
+-    return std::max(lamp.shadow_near, std::min(own * 1.01f, 10.0f)); // (10: the most shadow_near may be)
++    const bool inside = (shape == world::Shape::cube && std::max({at.x, at.y, at.z}) < 0.5f) ||
++                        (shape == world::Shape::sphere && length(at) < 0.5f);
++    if (!inside) return k_lantern;
++    const float radius = shape == world::Shape::cube ? 0.8661f : 0.5f; // (of its bounding sphere, at scale 1)
++    return std::max(k_lantern, radius * std::max({std::abs(s.x), std::abs(s.y), std::abs(s.z)}) * 1.01f);
+ }
+ 
+ // (`shape`: what carries it. Cloth's scale is unused: its offset is in metres.)
+@@ -588,7 +587,8 @@ void put_lamp(render::LocalLight& out, const world::Lamp& lamp, const world::Tra
+     out.width = lamp.width * std::abs(s.x);
+     out.height = lamp.height * std::abs(s.z);
+     out.shadow_id = shadow_id;
+-    out.shadow_near = lamp_shadow_near(lamp, shape, t.scale);
++    out.shadow_near = lamp.shadow_near;
++    out.shadow_housing = lamp_housing(lamp, shape, t.scale);
+ }
+ 
+ void emit_lamp(const world::Lamp& lamp, const world::Transform& t, SceneFrame::Cell& cell, u32 shadow_id,
+diff --git a/editor/tests/test_lamps.cpp b/editor/tests/test_lamps.cpp
+index 0403649..038e015 100644
+--- a/editor/tests/test_lamps.cpp
++++ b/editor/tests/test_lamps.cpp
+@@ -304,27 +304,29 @@ GIANT_TEST("lamps: shadows on give each lamp its own id, the same frame to frame
+     GIANT_CHECK(!f.run("set_entity", {{"id", a}, {"lamp", {{"shadow_near", 0.0}}}}).ok);
+ }
+ 
+-GIANT_TEST("lamps: cast shadows unless told not to, and never the cube or sphere they are inside") {
++GIANT_TEST("lamps: cast shadows unless told not to, and shine out of what houses them") {
+     Fixture f;
+-    const auto near_of = [&](const Json& entity) {
+-        const world::EntityId id = f.create(entity);
++    const auto housing_of = [&](const char* shape, const Json& scale, const Json& lamp) {
++        const world::EntityId id = f.create({{"shape", shape}, {"scale", scale}, {"lamp", lamp}});
+         GIANT_CHECK(id != 0);
+         f.frame_step();
+         GIANT_CHECK(f.frame.lights.size() == 1);
+         const bool casts = !f.frame.lights.empty() && f.frame.lights[0].shadow_id != 0;
+-        const float got = casts ? f.frame.lights[0].shadow_near : -1.0f;
++        const float got = casts ? f.frame.lights[0].shadow_housing : -1.0f;
++        // (Nothing about its shape changes how near walls cast.)
++        if (casts) GIANT_CHECK(f.frame.lights[0].shadow_near == 0.1f);
+         GIANT_CHECK(f.run("delete_entities", {{"ids", {id}}}).ok);
+         f.frame_step();
+         return got;
+     };
+-    const auto lit = [](const char* shape, float size, const Json& lamp) {
+-        return Json{{"shape", shape}, {"scale", {size, size, size}}, {"lamp", lamp}};
+-    };
+-    // A 0.4 m box: past its corners, 0.35 m from its middle. A ball: past its skin.
+-    GIANT_CHECK(std::fabs(near_of(lit("cube", 0.4f, {{"on", true}})) - 0.35f) < 0.01f);
+-    GIANT_CHECK(std::fabs(near_of(lit("sphere", 0.6f, {{"on", true}})) - 0.303f) < 0.01f);
+-    // Hung under its box (a ceiling panel's), or on a thing with no inside: as set.
+-    GIANT_CHECK(near_of(lit("cube", 0.4f, {{"on", true}, {"offset", {0.0, -1.5, 0.0}}})) == 0.1f);
+-    GIANT_CHECK(near_of(lit("plane", 1.0f, {{"on", true}, {"shadow_near", 0.2}})) == 0.2f);
+-    GIANT_CHECK(near_of(lit("cube", 0.4f, {{"on", true}, {"shadows", false}})) == -1.0f);
++    const auto near = [](float a, float b) { return std::fabs(a - b) < 0.02f; };
++    // A lantern's size, whoever's it is; past it, the box or ball it is well inside of.
++    GIANT_CHECK(near(housing_of("cube", {0.4, 0.4, 0.4}, {{"on", true}}), 0.5f));
++    GIANT_CHECK(near(housing_of("plane", {3.0, 1.0, 3.0}, {{"on", true}}), 0.5f));
++    GIANT_CHECK(near(housing_of("cube", {2.0, 0.05, 0.3}, {{"on", true}}), 1.75f));
++    GIANT_CHECK(near(housing_of("sphere", {12.0, 12.0, 12.0}, {{"on", true}}), 6.06f));
++    // On its face, or hung under it: only a lantern's.
++    GIANT_CHECK(near(housing_of("cube", {6.0, 0.2, 6.0}, {{"on", true}, {"offset", {0.0, -0.5, 0.0}}}), 0.5f));
++    GIANT_CHECK(near(housing_of("cube", {4.0, 4.0, 4.0}, {{"on", true}, {"offset", {0.0, -1.5, 0.0}}}), 0.5f));
++    GIANT_CHECK(housing_of("cube", {0.4, 0.4, 0.4}, {{"on", true}, {"shadows", false}}) == -1.0f);
+ }
+diff --git a/engine/render/include/giant/render/renderer.h b/engine/render/include/giant/render/renderer.h
+index 1c59d40..725eb8b 100644
+--- a/engine/render/include/giant/render/renderer.h
++++ b/engine/render/include/giant/render/renderer.h
+@@ -1017,6 +1017,11 @@ struct LocalLight {
+     Vec3 right{1.0f, 0.0f, 0.0f};
+     u32 shadow_id = 0;          // nonzero: casts shadows (unique among the frame's lights)
+     float shadow_near = 0.1f;   // metres: nothing nearer the light than this casts (its own lamp's shade)
++    // Its housing: an instance the light is well inside of (its mesh's box and sphere), itself no
++    // larger than this (metres, its bounding sphere's radius), casts none of its shadows, whatever
++    // its shape: a bulb's glass, a lantern's box. Walls round it, which it is not inside of, do.
++    // 0: all cast. (Skinned meshes always do.)
++    float shadow_housing = 0.0f;
+ };
+ // Lights one frame shades at most (the nearest of FrameInput::lights in
+ // view), and at most per cluster of the screen (the nearest again).
+diff --git a/engine/render/shaders/cull.slang b/engine/render/shaders/cull.slang
+index 8ecf754..8164a33 100644
+--- a/engine/render/shaders/cull.slang
++++ b/engine/render/shaders/cull.slang
+@@ -70,7 +70,7 @@ struct CullPush {
+     uint relief_reach_offset;
+     uint relief_reach_count; // materials before the default (0: no table, no relief in this view)
+     uint foliage_from;       // instances from this one on are the GPU's foliage (~0u: none counted so)
+-    float foliage_reach;     // and are left out past this many metres from the view's eye
++    float foliage_reach;     // and are left out past this many metres from the view's eye (with ~0u: houses_eye)
+ };
+ ConstantBuffer<CullPush> push : register(b0);
+ 
+@@ -175,6 +175,29 @@ void cs_prepare(uint3 id : SV_DispatchThreadID) {
+     args.Store4(push.arg_offset + 16, uint4(128 * 3, count, 0, 0)); // vertex fallback
+ }
+ 
++// A lamp's shadows (foliage_from ~0u, foliage_reach its housing, metres): the instance the lamp is
++// inside of, no larger than that (its bounding sphere's radius), is its own bulb or lantern and
++// casts none of them. Well inside: a lamp on a ceiling panel's face is not in the panel. The sphere
++// is tested with the box, as a ball's box has corners outside it.
++static const float k_housed = 0.98;
++bool houses_eye(Frame f, Instance inst, MeshEntry mesh) {
++    if (push.foliage_from != 0xFFFFFFFFu || !(push.foliage_reach > 0.0) || !(mesh.box_half.x > 0.0) ||
++        mesh.bounds.w * inst.max_scale > push.foliage_reach) {
++        return false;
++    }
++    const float3 d = eye_of(f) - float3(inst.model[0].w, inst.model[1].w, inst.model[2].w);
++    const float3 x = cross(inst.model[1].xyz, inst.model[2].xyz);
++    const float3 y = cross(inst.model[2].xyz, inst.model[0].xyz);
++    const float3 z = cross(inst.model[0].xyz, inst.model[1].xyz);
++    const float det = dot(inst.model[0].xyz, x);
++    if (det == 0.0) {
++        return false; // flat: nothing is inside it
++    }
++    const float3 p = (x * d.x + y * d.y + z * d.z) / det; // the lamp, in the mesh's own space
++    return all(abs(p - mesh.box_center) < mesh.box_half * k_housed) &&
++           length(p - mesh.bounds.xyz) < mesh.bounds.w * k_housed;
++}
++
+ // Pass 0: every instance. Pass 1: those pass 0 found hidden.
+ [shader("compute")]
+ [numthreads(64, 1, 1)]
+@@ -206,6 +229,9 @@ void cs_instances(uint3 id : SV_DispatchThreadID) {
+     if (push.pass == 0 && !sphere_in_frustum(f, c, r)) {
+         return;
+     }
++    if (houses_eye(f, inst, mesh)) {
++        return;
++    }
+     // (A view that stops short, a mirror's: nothing too small in its image, and nothing wholly
+     // past its distance but what is big there: a lake mirrors its far hills sharp, not as the
+     // voxel cone's blocks.)
+diff --git a/engine/render/src/gpu_layout.h b/engine/render/src/gpu_layout.h
+index 2f9bdd2..1350364 100644
+--- a/engine/render/src/gpu_layout.h
++++ b/engine/render/src/gpu_layout.h
+@@ -385,7 +385,8 @@ struct CullPush {
+     u32 relief_reach_count;
+     // Instances from this one on are the GPU's foliage: past foliage_reach metres from the
+     // view's eye they are left out (a mirror's view: RenderSettings::planar_water_foliage).
+-    // ~0u: none counted so.
++    // ~0u: none counted so, and foliage_reach above 0 is then a lamp's shadow_housing: an
++    // instance no larger, which the view's eye (the lamp) is inside of, is left out.
+     u32 foliage_from;
+     float foliage_reach;
+ };
+diff --git a/engine/render/src/lights.cpp b/engine/render/src/lights.cpp
+index f514707..247f69e 100644
+--- a/engine/render/src/lights.cpp
++++ b/engine/render/src/lights.cpp
+@@ -368,12 +368,14 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
+         DVec3 middle{};
+         double least = 1.0e30; // the smallest range among them
+         double clear = 0.0;    // the widest of their own shadows' near distances
++        float housing = 0.0f;  // and the largest of their housings
+         u32 caster = 0;        // the smallest shadow id among them (0: none casts)
+         for (const u32 i : g.lamps) {
+             const LocalLight& l = lights[i];
+             middle = middle + l.position;
+             least = std::min(least, double(light_range(l)));
+             clear = std::max(clear, double(std::isfinite(l.shadow_near) ? std::clamp(l.shadow_near, 0.0f, 1000.0f) : 0.1f));
++            if (std::isfinite(l.shadow_housing)) housing = std::max(housing, l.shadow_housing);
+             if (l.shadow_id != 0 && (caster == 0 || l.shadow_id < caster)) caster = l.shadow_id;
+         }
+         middle = middle * (1.0 / double(g.lamps.size()));
+@@ -414,6 +416,7 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
+             // not change it every frame (a change leaves the group unshadowed until drawn).
+             const double step = least / 16.0;
+             m.shadow_near = static_cast<float>(std::min(std::ceil(apart / step) * step + clear, double(m.range)));
++            m.shadow_housing = housing;
+         }
+         Vec3 c;
+         float r;
+diff --git a/engine/render/src/local_shadows.cpp b/engine/render/src/local_shadows.cpp
+index 00d6761..031fe37 100644
+--- a/engine/render/src/local_shadows.cpp
++++ b/engine/render/src/local_shadows.cpp
+@@ -679,6 +679,7 @@ void LocalShadows::plan(std::span<const ShadowCandidate> candidates, const DVec3
+         t.shadowed = true;
+         Entry& e = it->second;
+         e.used = m_frame;
++        e.housing = std::isfinite(l.shadow_housing) ? std::max(l.shadow_housing, 0.0f) : 0.0f;
+         // Changed: drawn again, unshadowed until then (old depths would put
+         // shadows in the wrong places). Its range alone, or moved: drawn again, what was drawn
+         // (to the old range; from near enough) standing in meanwhile.
+@@ -765,6 +766,7 @@ void LocalShadows::plan(std::span<const ShadowCandidate> candidates, const DVec3
+         face_axes(e.kind, e.direction, w.face, f.forward, f.right);
+         f.tan_half = tan_half(e.kind, e.outer, e.size);
+         f.near = e.near;
++        f.housing = e.housing;
+         f.range = e.range;
+         f.first_tile = e.first;
+         f.id = taken[w.order].id;
+diff --git a/engine/render/src/local_shadows.h b/engine/render/src/local_shadows.h
+index 40531c3..d38f2a1 100644
+--- a/engine/render/src/local_shadows.h
++++ b/engine/render/src/local_shadows.h
+@@ -58,6 +58,7 @@ public:
+         Vec3 right{};      // R
+         float tan_half = 1.0f;
+         float near = 0.1f;
++        float housing = 0.0f; // LocalLight::shadow_housing
+         float range = 1.0f; // the light's, for detail
+         u32 first_tile = 0; // its light's first quarter tile (the faces of one light share it)
+         // Whose and which: the light's id, this face (0..count-1) of its count, and the
+@@ -172,6 +173,7 @@ private:
+         float range = 0.0f;
+         float outer = 0.0f;
+         float near = 0.0f;
++        float housing = 0.0f; // (what it leaves out changes only as that or the light moves: drawn again then)
+         // Where each face was drawn from (a light moved a little keeps its
+         // faces until drawn again; moved further, they are dropped).
+         DVec3 face_position[6]{};
+diff --git a/engine/render/src/renderer.cpp b/engine/render/src/renderer.cpp
+index 0b56d3b..b900774 100644
+--- a/engine/render/src/renderer.cpp
++++ b/engine/render/src/renderer.cpp
+@@ -4414,12 +4414,17 @@ void Renderer::draw_local_shadows(rhi::CommandList& cmd, FrameData& data, const
+             if (fi + 1 < faces.size() && same_light(faces[fi + 1], f)) {
+                 LocalShadows::light_planes(f, frame.view.position, k.planes);
+             }
++            const Vec3 eye = to_camera_relative(f.position, frame.view.position);
++            k.ray_x[3] = eye.x; // (common.slang's eye_of: the light, for its housing)
++            k.ray_y[3] = eye.y;
++            k.ray_z[3] = eye.z;
+             const rhi::TransientMemory cull_k = cmd.upload(bytes_of_one(k));
+             if (cull_k.data == nullptr) {
+                 m_local_shadows->undo_draws(fi); // cleared, not drawn: drawn again later
+                 break;
+             }
+-            const gpu::CullPush push = cull_push(c, data, cull_k, false);
++            gpu::CullPush push = cull_push(c, data, cull_k, false);
++            push.foliage_reach = f.housing; // (foliage_from is ~0u: cull.slang's houses_eye)
+             cull_first_pass(cmd, c, data, push);
+             ++m_local_culls;
+             cmd.barrier(c.args, rhi::ResourceState::indirect_argument);
+diff --git a/engine/render/tests/test_render.cpp b/engine/render/tests/test_render.cpp
+index d422884..f5cc2d1 100644
+--- a/engine/render/tests/test_render.cpp
++++ b/engine/render/tests/test_render.cpp
+@@ -5717,6 +5717,124 @@ GIANT_TEST("render: lamps hidden behind walls: none on a device that draws nothi
+     device->destroy(target);
+ }
+ 
++GIANT_TEST("render: d3d12 a lamp shines out of its own bulb and lantern, and a wall close by still stops it") {
++    rhi::DeviceDesc desc;
++    desc.backend = rhi::Backend::d3d12;
++    desc.software_adapter = true;
++    desc.debug_layer = true;
++    auto device = rhi::create_device(desc);
++    if (device == nullptr) return; // not on Windows
++    auto renderer = Renderer::create(*device);
++    GIANT_CHECK(renderer != nullptr);
++    if (renderer == nullptr) return;
++    constexpr u32 k_w = 128, k_h = 64;
++    rhi::TextureDesc target_desc;
++    target_desc.width = k_w;
++    target_desc.height = k_h;
++    target_desc.format = rhi::Format::rgba8_srgb;
++    target_desc.usage = rhi::TextureUsage::render_target;
++    const rhi::TextureHandle target = device->create_texture(target_desc);
++    // Looking straight down at a floor: a wall across its middle (x 700), a lamp 0.4 m to its left in
++    // what may house it. The picture's left is lit when the light comes out, its right when it leaks.
++    std::vector<Instance> instances(2);
++    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
++    instances[0].position = DVec3{700.0, 0.0, -20.0};
++    instances[0].scale = {40.0f, 1.0f, 40.0f};
++    instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
++    instances[1].position = DVec3{700.0, 2.0, -20.0};
++    instances[1].scale = {0.1f, 4.0f, 40.0f};
++    std::vector<Material> materials(1);
++    materials[0].base_color = {0.8f, 0.8f, 0.8f};
++    materials[0].roughness = 0.9f;
++    std::vector<LocalLight> lights(1);
++    lights[0].position = {699.6, 1.0, -20.0};
++    lights[0].intensity = 30.0f;
++    lights[0].range = 8.0f;
++    lights[0].shadow_id = 9;
++    FrameInput frame;
++    frame.settings.auto_exposure = false;
++    frame.settings.bloom = false;
++    frame.settings.gi = false;
++    frame.settings.physical_sky = false;
++    frame.settings.reflections = false;
++    frame.settings.screen_space_reflections = false;
++    frame.settings.antialiasing = false;
++    frame.view.position = {700.0, 9.0, -20.0};
++    frame.view.orientation = {-0.70710678f, 0.0f, 0.0f, 0.70710678f}; // (x, y, z, w: a quarter turn down)
++    frame.materials = materials;
++    frame.lights = lights;
++    frame.lighting.background = {0.0f, 0.0f, 0.0f};
++    frame.lighting.sun_direction = {0.0f, 1.0f, 0.0f};
++    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
++    frame.lighting.sky_light = {0.0f, 0.0f, 0.0f};
++    frame.lighting.ground_light = {0.0f, 0.0f, 0.0f};
++    struct Sides {
++        double left = 0.0, right = 0.0;
++    };
++    // The floor's mean green 2 to 6 m either side of the wall (the lantern, by the wall, not in it).
++    const auto sides = [&](const char* what) {
++        frame.instances = instances;
++        for (int i = 0; i < 6; ++i) {
++            rhi::CommandList* cmd = device->begin_frame(nullptr);
++            GIANT_CHECK(cmd != nullptr);
++            if (cmd != nullptr) {
++                renderer->render(*cmd, target, frame);
++                device->end_frame();
++            }
++        }
++        device->wait_idle();
++        const std::vector<u8> p = device->read_texture(target);
++        Sides s;
++        u32 n = 0;
++        for (u32 y = k_h / 4; y < k_h * 3 / 4; ++y) {
++            for (u32 d = 16; d < 40; ++d, ++n) {
++                s.left += p[(usize{y} * k_w + k_w / 2 - d) * 4 + 1];
++                s.right += p[(usize{y} * k_w + k_w / 2 + d) * 4 + 1];
++            }
++        }
++        s.left /= n;
++        s.right /= n;
++        std::printf("    %s: this side of the wall %.1f, past it %.1f\n", what, s.left, s.right);
++        return s;
++    };
++    const Sides bare = sides("a bare lamp");
++    GIANT_CHECK(bare.left > 20.0 && bare.right < 1.0);
++    // In a box: dark, unless the box is its housing. Turned and stretched, the same.
++    instances.push_back(instances[1]);
++    instances[2].position = lights[0].position;
++    instances[2].scale = {0.3f, 0.4f, 0.3f};
++    const Sides shut = sides("shut in a box");
++    GIANT_CHECK(shut.left < 1.0 && shut.right < 1.0);
++    lights[0].shadow_housing = 0.5f;
++    instances[2].position.y += 0.01; // (moved: its shadows are drawn again)
++    const Sides lantern = sides("in its lantern");
++    GIANT_CHECK(lantern.left > bare.left * 0.9 && lantern.right < 1.0);
++    instances[2].rotation = {0.0f, 0.38268343f, 0.0f, 0.92387953f};
++    instances[2].scale = {0.2f, -0.5f, 0.35f};
++    const Sides turned = sides("in a turned one");
++    GIANT_CHECK(turned.left > bare.left * 0.9 && turned.right < 1.0);
++    // A long panel, its lamp inside, along the wall and 5 cm from it: the wall still casts.
++    instances[2].rotation = {};
++    instances[2].position = lights[0].position = {699.85, 1.0, -20.0};
++    instances[2].scale = {0.1f, 0.05f, 3.0f};
++    lights[0].shadow_housing = 2.7f;
++    const Sides panel = sides("in a long panel by the wall");
++    GIANT_CHECK(panel.left > 20.0 && panel.right < 1.0);
++    // The same panel, the lamp on its underside: it is not in it, and the panel casts upwards only.
++    lights[0].position.y -= 0.025;
++    lights[0].shadow_near = 0.02f;
++    const Sides under = sides("on a panel's underside");
++    GIANT_CHECK(under.left > 20.0 && under.right < 1.0);
++    // No larger than told: a larger box it is in casts.
++    instances[2].position = lights[0].position = {699.6, 1.0, -20.0};
++    instances[2].scale = {0.6f, 0.6f, 0.6f};
++    lights[0].shadow_near = 0.1f;
++    lights[0].shadow_housing = 0.5f;
++    const Sides larger = sides("in a box past its housing");
++    GIANT_CHECK(larger.left < 1.0 && larger.right < 1.0);
++    device->destroy(target);
++}
++
+ GIANT_TEST("render: d3d12 a lamp behind a wall is left out, the picture the same; out from behind it, back at once") {
+     rhi::DeviceDesc desc;
+     desc.backend = rhi::Backend::d3d12;
+diff --git a/engine/world/include/giant/world/scene.h b/engine/world/include/giant/world/scene.h
+index 3d14650..40b04f9 100644
+--- a/engine/world/include/giant/world/scene.h
++++ b/engine/world/include/giant/world/scene.h
+@@ -156,8 +156,8 @@ struct SwingSettings {
+ // light): a point light at its origin plus `offset` (in its own space,
+ // scaled and turned with it; for cloth, whose scale is unused, in metres), or a spot shining down its own -Y. Its light
+ // at 1 m is colour x intensity, in the sun's units (the default sun is 3),
+-// fading to nothing at `range`. With `shadows` it casts them (the nearest few
+-// lamps in view); without, it lights through walls. A rect is a glowing
++// fading to nothing at `range`. With `shadows` (on unless told not to) it casts
++// them (the nearest in view); without, it lights through walls. A rect is a glowing
+ // panel (a window, a TV, a softbox) `width` along its own X by `height`
+ // along its own Z (scaled with it), shining down its own -Y like a spot:
+ // lit by its whole face, its highlights its shape.
+@@ -178,7 +178,7 @@ struct Lamp {
+     float source_radius = 0.05f;  // metres, 0 to 10: the bulb's size (point and spot)
+     float width = 1.0f;           // rect: metres, 0.01 to 100, along its own X (before its scale)
+     float height = 1.0f;          // rect: metres, 0.01 to 100, along its own Z (before its scale)
+-    bool shadows = true;          // casts shadows (the nearest 128 in view); off: lights through walls
++    bool shadows = true;          // casts shadows (the nearest 128 in view, points about 100); off: lights through walls
+     float shadow_near = 0.1f;     // metres, 0.01 to 10: nothing nearer the light casts (its own shade)
+     bool operator==(const Lamp&) const = default;
+ };
+diff --git a/tools/night_gate.py b/tools/night_gate.py
+index 3a616cf..e55dd6e 100644
+--- a/tools/night_gate.py
++++ b/tools/night_gate.py
+@@ -74,7 +74,8 @@ def window(name, z, sign):
+     return {"name": name, "shape": "cube", "position": [1.2 * sign, 1.6, z], "scale": [0.8, 0.8, 0.04],
+             "base_color": [0.1, 0.1, 0.1], "emissive": [1.6, 1.1, 0.6],
+             "lamp": {"on": True, "intensity": 1.0, "range": 6.0, "color": [1.0, 0.75, 0.45],
+-                     "offset": [0, 0, 5.0 * sign], "source_radius": 0.1}}
++                     "offset": [0, 0, 5.0 * sign], "source_radius": 0.1,
++                     "shadows": False}}  # (the gate's casting lamps: the street lights, every fourth lantern)
+ 
+ 
+ def light_the_valley(tool, town_h):
+-- 
+2.43.0
+
+
+From 950dffd3d281b7c10fadd4af06389ea8c39862f3 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 08:43:23 +0000
+Subject: [PATCH 3/3] Only the box carrying a lamp is left out past a lantern's
+ size; a changed housing is drawn again
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011NZ1ZENhCS3dV8akHUrBu4
+---
+ engine/render/include/giant/render/renderer.h |  3 ++-
+ engine/render/shaders/cull.slang              | 11 ++++++++---
+ engine/render/src/lights.cpp                  |  2 +-
+ engine/render/src/local_shadows.cpp           |  6 +++++-
+ engine/render/src/local_shadows.h             |  2 +-
+ engine/render/tests/test_render.cpp           | 12 ++++++++++--
+ 6 files changed, 27 insertions(+), 9 deletions(-)
+
+diff --git a/engine/render/include/giant/render/renderer.h b/engine/render/include/giant/render/renderer.h
+index 725eb8b..8302437 100644
+--- a/engine/render/include/giant/render/renderer.h
++++ b/engine/render/include/giant/render/renderer.h
+@@ -1020,7 +1020,8 @@ struct LocalLight {
+     // Its housing: an instance the light is well inside of (its mesh's box and sphere), itself no
+     // larger than this (metres, its bounding sphere's radius), casts none of its shadows, whatever
+     // its shape: a bulb's glass, a lantern's box. Walls round it, which it is not inside of, do.
+-    // 0: all cast. (Skinned meshes always do.)
++    // Past half a metre only one about as large as this (within 3%): the thing carrying it, not a
++    // room of one mesh round both. 0: all cast. (Skinned meshes always do.)
+     float shadow_housing = 0.0f;
+ };
+ // Lights one frame shades at most (the nearest of FrameInput::lights in
+diff --git a/engine/render/shaders/cull.slang b/engine/render/shaders/cull.slang
+index 8164a33..34636db 100644
+--- a/engine/render/shaders/cull.slang
++++ b/engine/render/shaders/cull.slang
+@@ -177,12 +177,17 @@ void cs_prepare(uint3 id : SV_DispatchThreadID) {
+ 
+ // A lamp's shadows (foliage_from ~0u, foliage_reach its housing, metres): the instance the lamp is
+ // inside of, no larger than that (its bounding sphere's radius), is its own bulb or lantern and
+-// casts none of them. Well inside: a lamp on a ceiling panel's face is not in the panel. The sphere
++// casts none of them. Past a lantern's size only one about as large as that: the box carrying the
++// lamp, not a smaller room's one mesh round both. Well inside: a lamp on a ceiling panel's face is not in the panel. The sphere
+ // is tested with the box, as a ball's box has corners outside it.
+ static const float k_housed = 0.98;
++static const float k_lantern = 0.5; // metres: scene_render.cpp's lamp_housing
+ bool houses_eye(Frame f, Instance inst, MeshEntry mesh) {
+-    if (push.foliage_from != 0xFFFFFFFFu || !(push.foliage_reach > 0.0) || !(mesh.box_half.x > 0.0) ||
+-        mesh.bounds.w * inst.max_scale > push.foliage_reach) {
++    if (push.foliage_from != 0xFFFFFFFFu || !(push.foliage_reach > 0.0) || !(mesh.box_half.x > 0.0)) {
++        return false;
++    }
++    const float size = mesh.bounds.w * inst.max_scale;
++    if (size > push.foliage_reach || (size > k_lantern && size < 0.97 * push.foliage_reach)) {
+         return false;
+     }
+     const float3 d = eye_of(f) - float3(inst.model[0].w, inst.model[1].w, inst.model[2].w);
+diff --git a/engine/render/src/lights.cpp b/engine/render/src/lights.cpp
+index 247f69e..f2e4e77 100644
+--- a/engine/render/src/lights.cpp
++++ b/engine/render/src/lights.cpp
+@@ -415,7 +415,7 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
+             // Nothing among the lamps casts (their fittings): in steps, so lamps that swing do
+             // not change it every frame (a change leaves the group unshadowed until drawn).
+             const double step = least / 16.0;
+-            m.shadow_near = static_cast<float>(std::min(std::ceil(apart / step) * step + clear, double(m.range)));
++            m.shadow_near = static_cast<float>(std::min(std::ceil(apart / step) * step + clear + double(std::min(housing, 0.5f)), double(m.range))); // (and their fittings)
+             m.shadow_housing = housing;
+         }
+         Vec3 c;
+diff --git a/engine/render/src/local_shadows.cpp b/engine/render/src/local_shadows.cpp
+index 031fe37..e0d308e 100644
+--- a/engine/render/src/local_shadows.cpp
++++ b/engine/render/src/local_shadows.cpp
+@@ -679,7 +679,11 @@ void LocalShadows::plan(std::span<const ShadowCandidate> candidates, const DVec3
+         t.shadowed = true;
+         Entry& e = it->second;
+         e.used = m_frame;
+-        e.housing = std::isfinite(l.shadow_housing) ? std::max(l.shadow_housing, 0.0f) : 0.0f;
++        const float housing = std::isfinite(l.shadow_housing) ? std::max(l.shadow_housing, 0.0f) : 0.0f;
++        if (e.housing != housing) {
++            e.housing = housing;
++            e.dirty = every; // (drawn again; what was drawn standing in meanwhile)
++        }
+         // Changed: drawn again, unshadowed until then (old depths would put
+         // shadows in the wrong places). Its range alone, or moved: drawn again, what was drawn
+         // (to the old range; from near enough) standing in meanwhile.
+diff --git a/engine/render/src/local_shadows.h b/engine/render/src/local_shadows.h
+index d38f2a1..05268aa 100644
+--- a/engine/render/src/local_shadows.h
++++ b/engine/render/src/local_shadows.h
+@@ -173,7 +173,7 @@ private:
+         float range = 0.0f;
+         float outer = 0.0f;
+         float near = 0.0f;
+-        float housing = 0.0f; // (what it leaves out changes only as that or the light moves: drawn again then)
++        float housing = 0.0f;
+         // Where each face was drawn from (a light moved a little keeps its
+         // faces until drawn again; moved further, they are dropped).
+         DVec3 face_position[6]{};
+diff --git a/engine/render/tests/test_render.cpp b/engine/render/tests/test_render.cpp
+index f5cc2d1..bb80a1b 100644
+--- a/engine/render/tests/test_render.cpp
++++ b/engine/render/tests/test_render.cpp
+@@ -5771,7 +5771,7 @@ GIANT_TEST("render: d3d12 a lamp shines out of its own bulb and lantern, and a w
+     struct Sides {
+         double left = 0.0, right = 0.0;
+     };
+-    // The floor's mean green 2 to 6 m either side of the wall (the lantern, by the wall, not in it).
++    // The floor's mean green 2.6 to 6.5 m either side of the wall (the lantern, by the wall, not in it).
+     const auto sides = [&](const char* what) {
+         frame.instances = instances;
+         for (int i = 0; i < 6; ++i) {
+@@ -5817,9 +5817,17 @@ GIANT_TEST("render: d3d12 a lamp shines out of its own bulb and lantern, and a w
+     instances[2].rotation = {};
+     instances[2].position = lights[0].position = {699.85, 1.0, -20.0};
+     instances[2].scale = {0.1f, 0.05f, 3.0f};
+-    lights[0].shadow_housing = 2.7f;
++    lights[0].shadow_near = 0.05f;
++    lights[0].shadow_housing = 2.63f; // (its radius 2.598)
+     const Sides panel = sides("in a long panel by the wall");
+     GIANT_CHECK(panel.left > 20.0 && panel.right < 1.0);
++    // One mesh round them both, a room somewhat smaller than the panel is long: it casts.
++    instances.push_back(instances[2]);
++    instances[3].position = {699.6, 1.0, -20.0};
++    instances[3].scale = {0.9f, 1.9f, 0.9f};
++    const Sides room = sides("in a long panel in a closed room");
++    GIANT_CHECK(room.left < 1.0 && room.right < 1.0);
++    instances.pop_back();
+     // The same panel, the lamp on its underside: it is not in it, and the panel casts upwards only.
+     lights[0].position.y -= 0.025;
+     lights[0].shadow_near = 0.02f;
+-- 
+2.43.0
+

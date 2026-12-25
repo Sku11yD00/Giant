@@ -1,0 +1,54 @@
+// One-bounce model of voxel_gi.slang's cones against ray-traced truth, boxes only.
+#include <cmath>
+#include <cstdio>
+#include <cstdlib>
+#include <unordered_map>
+#include <vector>
+#include <random>
+#include <functional>
+#include <string>
+using F=double; struct V{F x,y,z; V operator+(V o)const{return{x+o.x,y+o.y,z+o.z};}V operator-(V o)const{return{x-o.x,y-o.y,z-o.z};}V operator*(F s)const{return{x*s,y*s,z*s};}F operator[](int i)const{return i==0?x:i==1?y:z;}};
+F dot(V a,V b){return a.x*b.x+a.y*b.y+a.z*b.z;} V cross(V a,V b){return{a.y*b.z-a.z*b.y,a.z*b.x-a.x*b.z,a.x*b.y-a.y*b.x};} F len(V a){return sqrt(dot(a,a));} V nrm(V a){return a*(1/len(a));}
+F sat(F x){return x<0?0:x>1?1:x;}
+struct Box{V lo,hi;F alb;}; std::vector<Box> B; V sun; F Es; F Sky;
+bool ray(V o,V d,F&t,V&n,F&alb){ // boxes and ground is a box
+  t=1e30; bool h=false; for(auto&b:B){F a=-1e30,c=1e30;int ax=-1;F sg=0;bool ok=true;for(int i=0;i<3;i++){F oi=o[i],di=d[i];if(fabs(di)<1e-12){if(oi<=b.lo[i]||oi>=b.hi[i]){ok=false;break;}continue;}F t0=(b.lo[i]-oi)/di,t1=(b.hi[i]-oi)/di;F s=-1;if(t0>t1){std::swap(t0,t1);s=1;}if(t0>a){a=t0;ax=i;sg=s;}if(t1<c)c=t1;}
+    if(ok&&a<c&&a>1e-6&&a<t){t=a;h=true;n={ax==0?sg:0,ax==1?sg:0,ax==2?sg:0};alb=b.alb;}}return h;}
+F sunlit(V p,V n){F c=dot(n,sun);if(c<=0)return 0;F t;V m;F a;return ray(p+n*1e-4,sun,t,m,a)?0:c;}
+F truth(V p,V n,int N=20000){std::mt19937 g(1);std::uniform_real_distribution<F>u(0,1);V h=fabs(n.y)<.99?V{0,1,0}:V{1,0,0};V tx=nrm(cross(h,n)),ty=cross(n,tx);F s=0;for(int i=0;i<N;i++){F r=sqrt(u(g)),f=6.2831853*u(g);V d=tx*(r*cos(f))+ty*(r*sin(f))+n*sqrt(1-r*r);F t;V m;F a;if(!ray(p+n*1e-4,d,t,m,a))s+=Sky;else s+=a*sunlit(p+d*t,m)*Es/M_PI;}return s/N;}
+// voxels
+struct Vox{bool fill=false,thin=false;V n{0,0,0};int ax=0;F alb=0;F L[2]={-1,-1};}; 
+struct K{int l,x,y,z;bool operator==(const K&o)const{return l==o.l&&x==o.x&&y==o.y&&z==o.z;}};struct H{size_t operator()(const K&k)const{return ((size_t)k.x*73856093)^((size_t)k.y*19349663)^((size_t)k.z*83492791)^((size_t)k.l*1000003);}};
+std::unordered_map<K,Vox,H> M; const F v0=.25;
+Vox&vox(int l,int x,int y,int z){auto[it,nw]=M.try_emplace(K{l,x,y,z});Vox&v=it->second;if(!nw)return v;F s=v0*(1<<l);F lo[3]={x*s,y*s,z*s};F W=0;V sum{0,0,0};F spread[3]={0,0,0};F al=0;
+  const F e=1e-6; for(auto&b:B)for(int i=0;i<3;i++)for(int sd=0;sd<2;sd++){F q=sd?b.hi[i]:b.lo[i];if(q<lo[i]-e||q>lo[i]+s+e)continue;F area=1;for(int j=0;j<3;j++)if(j!=i){F a=std::max(lo[j],b.lo[j]),c=std::min(lo[j]+s,b.hi[j]);area*=std::max(0.0,c-a)/s;}if(area<=1e-9)continue;
+    // hidden faces (inside another box) skipped
+    V c{0,0,0};F cc[3];for(int j=0;j<3;j++)cc[j]=j==i?q+(sd?1:-1)*1e-3:.5*(std::max(lo[j],b.lo[j])+std::min(lo[j]+s,b.hi[j]));bool in=false;for(auto&o:B)if(cc[0]>o.lo.x&&cc[0]<o.hi.x&&cc[1]>o.lo.y&&cc[1]<o.hi.y&&cc[2]>o.lo.z&&cc[2]<o.hi.z)in=true;if(in)continue;
+    W+=area;F sg=sd?1:-1;if(i==0)sum.x+=sg*area;if(i==1)sum.y+=sg*area;if(i==2)sum.z+=sg*area;spread[i]+=area;al+=area*b.alb;}
+  if(W<=0)return v;v.fill=true;v.alb=al/W;int ax=1;if(spread[0]>spread[ax])ax=0;if(spread[2]>spread[ax])ax=2;if(len(sum)<.3*W&&spread[ax]>=.5*W){v.thin=true;v.ax=ax;v.n={ax==0?1.:0,ax==1?1.:0,ax==2?1.:0};}else v.n=len(sum)>1e-9?nrm(sum):V{0,1,0};return v;}
+struct P{F clear=0;bool resid=true;F head=-1,side=-1;F near_=0;F foot=0;int steps=24;F stop=.95;F aim=.5;int sel=0;};
+F cone(const P&q,V o,V d,V gn,F gw,int minl,F t);
+F lightOf(int l,int x,int y,int z,Vox&v,bool back){F&L=v.L[back];if(L>=0)return L;F s=v0*(1<<l);V c{(x+.5)*s,(y+.5)*s,(z+.5)*s};V n=back?v.n*-1:v.n;return L=v.alb*sunlit(c+n*s,n)*Es/M_PI;}
+long NS=0;
+F cone(const P&q,V o,V d,V gn,F gw,int minl,F t){F col=0,a=0;for(int st=0;st<q.steps&&a<q.stop;st++){NS++;F w=2*t*.577;F aim=q.near_>0?std::max(w*.25,w*.5-q.near_):w*q.aim;int l=std::max(minl,(int)floor(log2(std::max(aim/v0,1.0))));if(l>10)l=10;F s=v0*(1<<l);V p=o+d*t;if(t>1500)break;
+   F mc=0,ma=0,md=0; F g[3];int b[3];F f[3];bool smooth=l>minl;for(int i=0;i<3;i++){g[i]=p[i]/s-(smooth?.5:0);b[i]=(int)floor(g[i]);f[i]=smooth?g[i]-b[i]:0;}
+   for(int c=0;c<(smooth?8:1);c++){int k[3]={c&1,(c>>1)&1,c>>2};F wt=1;for(int i=0;i<3;i++)wt*=k[i]?f[i]:1-f[i];if(wt<=0)continue;int X=b[0]+k[0],Y=b[1]+k[1],Z=b[2]+k[2];Vox&v=vox(l,X,Y,Z);if(!v.fill)continue;V ce{(X+.5)*s,(Y+.5)*s,(Z+.5)*s};if(dot(gn,ce)-gw<.5*s)continue;
+     bool back=v.thin&&dot(v.n,o-ce)<0;V n=back?v.n*-1:v.n;F facing=sat(10*(.1-dot(n,d)));F met=1-(1-facing)*sat(4*dot(n,p-ce)/s+q.foot);F L=lightOf(l,X,Y,Z,v,back)*facing;
+     F cs=fabs(dot(n,d)); F dep=q.head>0?q.side+(q.head-q.side)*(q.sel?cs*cs:cs):0; mc+=wt*met*L;ma+=wt*met;md+=wt*met*dep;}
+   F stp;if(q.head>0){stp=std::min(std::max(w*.5,s*.5),s);if(ma>1e-6){F z=1-exp(-md*stp/s);col+=(1-a)*z*mc/ma;a+=(1-a)*z;}}else{stp=std::max(w*.5,s*.5);col+=(1-a)*.85*mc;a+=(1-a)*.85*ma;}t+=stp;}
+  return col+(q.resid?1-a:sat((1-a-(1-q.stop))/q.stop))*Sky;}
+F gather(const P&q,V p,V n){F s=v0;V c{(floor(p.x/s-n.x*1e-6)+.5)*s,(floor(p.y/s-n.y*1e-6)+.5)*s,(floor(p.z/s-n.z*1e-6)+.5)*s};V o=c+n*s;F gw=dot(n,o);V h=fabs(n.y)<.99?V{0,1,0}:V{1,0,0};V tx=nrm(cross(h,n)),ty=cross(n,tx);F r=.25*cone(q,o,n,n,gw,0,s);for(int k=0;k<5;k++){F f=k*6.2831853/5;r+=.15*cone(q,o,n*.5+(tx*cos(f)+ty*sin(f))*.8660254,n,gw,0,s);}return r;}
+struct Pt{const char*name;V p,n;};
+int main(){std::vector<std::pair<std::string,P>> Q; auto add=[&](const char*n,P p){Q.push_back({n,p});};
+ P N;add("N",N);P f=N;f.foot=1;add("F1",f);P s2;s2.resid=false;s2.head=s2.side=3.5;s2.steps=32;add("S2",s2);
+ P d=s2;d.stop=.98;d.steps=48;d.head=3;d.side=.5;add("cos3/.5",d);d.side=.25;add("cos3/.25",d);d.side=0.05;add("cos3/.05",d);d.side=.5;d.head=5;add("cos5/.5",d);d.head=4;d.side=.25;d.near_=2;add("4/.25 near2",d);d.foot=1;add(" +foot",d);d.foot=.5;add(" +foot.5",d);d.foot=0;d.near_=4;add("4/.25 near4",d);d.near_=0;d.aim=.25;add("4/.25 aim.25",d);d.side=.6;add("4/.6 aim.25",d);d.sel=1;d.side=.25;d.head=5;add("sq5/.25 aim.25",d);
+ auto scene=[&](const char*nm,std::vector<Box> b,F el,F az,std::vector<Pt> pts){B=b;B.push_back({{-1000,-50,-1000},{1000,0,1000},.3});F e=el*M_PI/180,z=az*M_PI/180;sun={cos(e)*sin(z),sin(e),-cos(e)*cos(z)};printf("\n%s\n%-16s",nm,"");for(auto&p:pts)printf("%8s",p.name);printf("  steps\n%-16s","truth");std::vector<F>T;for(auto&p:pts){F t=truth(p.p,p.n);T.push_back(t);printf("%8.4f",t);}printf("\n");for(auto&[n,q]:Q){M.clear();NS=0;printf("%-16s",n.c_str());for(auto&p:pts)printf("%8.4f",gather(q,p.p,p.n));printf("  %.1f\n",NS/6./pts.size());}};
+ Es=2.6*1.0; Sky=.2; F y=.0;
+ std::vector<Pt> w;const char*nn[]={"0.1","0.6","1","2","4","7","10","15","20","n0.6","n7"};F hs[]={.1,.6,1.1,2.1,4.1,7.1,10.1,15.1,20.1};for(int i=0;i<9;i++)w.push_back({nn[i],{0,hs[i],.1},{1,0,0}});w.push_back({nn[9],{-30.1,.6,-30},{0,0,-1}});w.push_back({nn[10],{-30.1,7.1,-30},{0,0,-1}});
+ scene("big wall sun60 W",{{{-60,0,-30},{0,60,30},.5}},60,270,w); scene("big wall sun30 W",{{{-60,0,-30},{0,60,30},.5}},30,270,w);
+ auto room=[&](F t,F rt,bool hole,F W,F Hh,F alb){std::vector<Box> b;F h=W/2,fl=.2;b.push_back({{-h-t,0,-h-t},{h+t,fl,h+t},.42});b.push_back({{-h-t,fl+Hh,-h-t},{h+t,fl+Hh+rt,h+t},.25});b.push_back({{-h-t,fl,-h-t},{-h,fl+Hh,h+t},alb});b.push_back({{-h,fl,h},{h,fl+Hh,h+t},alb});b.push_back({{-h,fl,-h-t},{h,fl+Hh,-h},alb});if(hole){b.push_back({{h,fl,-h-t},{h+t,fl+Hh,-2},alb});b.push_back({{h,fl,2},{h+t,fl+Hh,h+t},alb});}else b.push_back({{h,fl,-h-t},{h+t,fl+Hh,h+t},alb});return b;};
+ std::vector<Pt> r={{"N mid",{.1,1.6,-4},{0,0,1}},{"N east",{2.6,1.6,-4},{0,0,1}},{"N west",{-2.6,1.6,-4},{0,0,1}},{"W mid",{-4,1.6,.1},{1,0,0}},{"ceil",{.1,3.2,.1},{0,-1,0}},{"ceil E",{3,3.2,.1},{0,-1,0}},{"floorW",{-2.6,.2,.1},{0,1,0}},{"N low",{.1,.4,-4},{0,0,1}}};
+ scene("room hole sun35 E",room(.3,.3,true,8,3,.68),35,90,r);scene("room sealed sun35 E",room(.3,.3,false,8,3,.68),35,90,r);scene("room sealed noon68",room(.3,.3,false,8,3,.68),68,180,r);
+ std::vector<Pt> x={{"N",{.1,1.4,-1.5},{0,0,1}},{"E",{1.5,1.4,.1},{-1,0,0}},{"ceil",{.1,2.7,.1},{0,-1,0}},{"floor",{.1,.2,.1},{0,1,0}}};
+ for(F t:{.1,.25,1.0}){char s[99];snprintf(s,99,"box %.2f sun68",t);scene(s,room(t,t,false,3,2.5,.75),68,180,x);snprintf(s,99,"box %.2f sun12 E",t);scene(s,room(t,t,false,3,2.5,.75),12,90,x);}
+}

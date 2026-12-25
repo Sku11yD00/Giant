@@ -1,0 +1,847 @@
+From 075fccdd1fe926ecbd34b5cde669d491a99caf16 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 04:09:15 +0000
+Subject: [PATCH 1/3] Light what is round a change of the world again ahead of
+ the round
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011NZ1ZENhCS3dV8akHUrBu4
+---
+ engine/render/src/voxel_light.cpp        | 62 +++++++++++++++++++++++-
+ engine/render/src/voxel_light.h          | 14 ++++++
+ engine/render/tests/test_voxel_light.cpp | 53 ++++++++++++++++++++
+ 3 files changed, 127 insertions(+), 2 deletions(-)
+
+diff --git a/engine/render/src/voxel_light.cpp b/engine/render/src/voxel_light.cpp
+index ddcc83d..678d50b 100644
+--- a/engine/render/src/voxel_light.cpp
++++ b/engine/render/src/voxel_light.cpp
+@@ -95,7 +95,57 @@ void VoxelLight::queue(u32 index) {
+     }
+ }
+ 
++void VoxelLight::touched(const VoxelScene& scene) {
++    std::erase_if(m_touched, [this](const VoxelBodyChange& c) { return c.until < m_frame; });
++    if (scene.rebuilt().size() > k_voxel_light_touched_most) {
++        return;
++    }
++    const voxel::Clipmap& clipmap = scene.clipmap();
++    u32 level = 0;
++    voxel::BrickCoord brick;
++    for (const u32 i : scene.rebuilt()) {
++        if (!scene.pool_brick(i, level, brick)) {
++            continue;
++        }
++        const double size = clipmap.brick_size(level);
++        if (size / 8.0 > k_voxel_light_touched_voxel) {
++            continue;
++        }
++        const DVec3 at = clipmap.brick_min(level, brick);
++        constexpr double reach = k_voxel_light_touched_reach;
++        VoxelBodyChange here;
++        here.lo = {at.x - reach, at.y - reach, at.z - reach};
++        here.hi = {at.x + size + reach, at.y + size + reach, at.z + size + reach};
++        here.voxel = k_voxel_light_touched_voxel;
++        here.first = k_voxel_light_touched_voxel * 0.5;
++        here.until = m_frame + k_voxel_light_touched_frames;
++        // Into a box it overlaps, while that stays a place's size.
++        bool held = false;
++        for (VoxelBodyChange& into : m_touched) {
++            const DVec3 lo{std::min(into.lo.x, here.lo.x), std::min(into.lo.y, here.lo.y), std::min(into.lo.z, here.lo.z)};
++            const DVec3 hi{std::max(into.hi.x, here.hi.x), std::max(into.hi.y, here.hi.y), std::max(into.hi.z, here.hi.z)};
++            const bool apart = here.lo.x > into.hi.x || here.hi.x < into.lo.x || here.lo.y > into.hi.y ||
++                               here.hi.y < into.lo.y || here.lo.z > into.hi.z || here.hi.z < into.lo.z;
++            if (!apart && std::max({hi.x - lo.x, hi.y - lo.y, hi.z - lo.z}) <= k_voxel_light_touched_box) {
++                into.lo = lo;
++                into.hi = hi;
++                into.until = here.until;
++                held = true;
++                break;
++            }
++        }
++        if (!held) {
++            if (m_touched.size() >= k_voxel_light_touched_boxes) {
++                m_touched.erase(std::min_element(m_touched.begin(), m_touched.end(),
++                                                 [](const VoxelBodyChange& a, const VoxelBodyChange& b) { return a.until < b.until; }));
++            }
++            m_touched.push_back(here);
++        }
++    }
++}
++
+ void VoxelLight::off() {
++    m_touched.clear();
+     m_catch_up = true;
+     m_clears.clear();
+     m_jobs.clear();
+@@ -110,7 +160,7 @@ void VoxelLight::lost() {
+     }
+ }
+ 
+-void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const VoxelBodyChange> changes) {
++void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const VoxelBodyChange> body_changes) {
+     m_clears.clear();
+     m_jobs.clear();
+     m_stats = {};
+@@ -118,6 +168,7 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
+     if (m_frame == 0) { // wrapped: no stamp may match by accident
+         std::fill(m_stamp.begin(), m_stamp.end(), 0u);
+         std::fill(m_cleared.begin(), m_cleared.end(), 0u);
++        m_touched.clear();
+         m_frame = 1;
+     }
+     const u32 capacity = std::min(m_capacity, scene.capacity());
+@@ -151,6 +202,13 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
+     for (const u32 i : scene.rebuilt()) {
+         queue(i);
+     }
++    touched(scene);
++    std::span<const VoxelBodyChange> changes = body_changes;
++    if (!m_touched.empty()) {
++        m_changes.assign(body_changes.begin(), body_changes.end());
++        m_changes.insert(m_changes.end(), m_touched.begin(), m_touched.end());
++        changes = m_changes;
++    }
+     const auto add = [&](u32 i) {
+         if (m_stamp[i] == m_frame || !scene.pool_brick(i, level, brick)) {
+             return; // lit already this frame, or freed since
+@@ -177,7 +235,7 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
+     // least one; with a budget of one, every other frame).
+     const u32 reserve = limit > 1 ? std::max(1u, limit / 4) : (m_frame & 1u);
+     urgent(limit - reserve);
+-    // Where bodies changed: a slice of the pool looked through for bricks in
++    // Where bodies or the world changed: a slice of the pool looked through for bricks in
+     // their boxes (with voxels the bodies count on) not lit for a few frames.
+     const auto rested = [&](u32 i) { return m_stamp[i] == 0 || m_frame - m_stamp[i] > k_voxel_light_rest; };
+     const u32 share = limit / 4; // theirs of the budget (under four: none, they are the round's)
+diff --git a/engine/render/src/voxel_light.h b/engine/render/src/voxel_light.h
+index 8f9e39d..8014433 100644
+--- a/engine/render/src/voxel_light.h
++++ b/engine/render/src/voxel_light.h
+@@ -26,6 +26,11 @@
+ //   and the finer ones the rest (either takes what the other leaves): a
+ //   giant's box holds more fine bricks than the share lights, and the
+ //   coarse ones are few and all she is shaded with from afar.
++// - where the world itself changed (a hole blown in a wall, a door
++//   opened: bricks built again in place), those round it are lit again
++//   the same way, for a second and a half: the daylight through the hole
++//   and what it lights on the far side, which the round came to last. Not
++//   where whole windows are built again (k_voxel_light_touched_most).
+ // Nothing is lit when global illumination is off; turned on again, the
+ // bricks put in the pool meanwhile are cleared and lit first (the voxel
+ // world numbers its placements), the rest keep their light until the round
+@@ -54,6 +59,12 @@ struct VoxelLightStats {
+ inline constexpr u32 k_voxel_light_scan = 4096; // pool indices looked at a frame for bricks where bodies changed
+ inline constexpr u32 k_voxel_light_rest = 8;    // frames a brick lit for them is left before it is lit for them again
+ 
++inline constexpr double k_voxel_light_touched_voxel = 1.0; // metres: a change is followed on bricks of voxels up to this
++inline constexpr double k_voxel_light_touched_reach = 8.0; // metres round a changed brick lit again soon (a room across)
++inline constexpr double k_voxel_light_touched_box = 64.0;  // metres a box of changes is across at most
++inline constexpr u32 k_voxel_light_touched_boxes = 8;      // boxes of changes kept at most (the oldest gives way)
++inline constexpr u32 k_voxel_light_touched_frames = 90;    // frames a box lasts after its last change
++inline constexpr u32 k_voxel_light_touched_most = 256;     // bricks built again in a frame past which it is no change of a place, but the round's
+ inline constexpr u32 k_voxel_light_least = 32; // bricks a frame the GPU time cap never goes under (nor over the settings' most)
+ 
+ // How many bricks to light a frame so the "gi" pass stays near a GPU time
+@@ -124,6 +135,7 @@ public:
+ 
+ private:
+     void queue(u32 index);
++    void touched(const VoxelScene& scene); // the boxes round this frame's bricks built again
+ 
+     u32 m_capacity = 0;
+     bool m_catch_up = true; // first frame, or after off() / lost(): look for what was placed meanwhile
+@@ -135,6 +147,8 @@ private:
+     std::deque<u32> m_soon_first; // pool indices to light after those, before the round (bodies changed there): the bricks coarse for a box they are in
+     std::deque<u32> m_soon;       // ...and the finer ones of a box
+     std::vector<u8> m_queued;  // per pool index: 1 in m_urgent, 2 in m_soon or m_soon_first
++    std::vector<VoxelBodyChange> m_touched; // where the world changed (`until`: the plan() it lasts to)
++    std::vector<VoxelBodyChange> m_changes; // ...with where bodies did
+     u32 m_scan = 0;            // the next pool index looked at for m_soon
+     std::vector<u32> m_stamp;  // per pool index: the plan() that last lit it
+     std::vector<u32> m_cleared; // per pool index: the plan() that last cleared it
+diff --git a/engine/render/tests/test_voxel_light.cpp b/engine/render/tests/test_voxel_light.cpp
+index 5996edf..a77a3a3 100644
+--- a/engine/render/tests/test_voxel_light.cpp
++++ b/engine/render/tests/test_voxel_light.cpp
+@@ -316,6 +316,59 @@ GIANT_TEST("gi light: bricks where bodies changed are lit again ahead of the rou
+     GIANT_CHECK(light.stats().again == 0);
+ }
+ 
++GIANT_TEST("gi light: bricks round a change of the world are lit again ahead of the round, for a while") {
++    Bench b;
++    GIANT_CHECK(b.voxels->init());
++    Instance ground;
++    ground.mesh = 0;
++    ground.position = {0.0, -0.05, 0.0};
++    ground.scale = {1000.0f, 0.1f, 1000.0f};
++    Instance wall;
++    wall.mesh = 0;
++    wall.position = {0.3, 1.1, 0.2};
++    b.instances = {ground, wall};
++    b.settle();
++    VoxelLight light(b.voxels->capacity());
++    constexpr u32 k_budget = 8;
++    for (int frame = 0; frame < 1000 && (frame == 0 || light.stats().waiting > 0); ++frame) {
++        light.plan(*b.voxels, k_budget);
++        b.step();
++    }
++    GIANT_CHECK(light.stats().waiting == 0 && light.stats().again == 0);
++    // The wall is gone: the ground's bricks under it are built again in place, and those beside them,
++    // not built again themselves, are lit again soon.
++    b.instances.pop_back();
++    std::set<u32> rebuilt;
++    std::vector<u32> times(b.voxels->capacity(), 0);
++    u32 again = 0;
++    for (u32 frame = 0; frame < k_voxel_light_touched_frames; ++frame) {
++        b.step();
++        rebuilt.insert(b.voxels->rebuilt().begin(), b.voxels->rebuilt().end());
++        light.plan(*b.voxels, k_budget);
++        GIANT_CHECK(light.stats().again <= k_budget / 4 && light.stats().lit == k_budget);
++        again += light.stats().again;
++        for (const u32 i : indices_of(light.jobs())) ++times[i];
++    }
++    GIANT_CHECK(!rebuilt.empty() && again > 0);
++    u32 beside = 0;
++    for (const u32 i : b.owned()) {
++        u32 level = 0;
++        voxel::BrickCoord brick;
++        if (!b.voxels->pool_brick(i, level, brick) || level != 0 || rebuilt.contains(i)) continue;
++        const DVec3 lo = b.voxels->clipmap().brick_min(0, brick);
++        if (std::abs(lo.x + 1.0) > 4.0 || std::abs(lo.z + 1.0) > 4.0) continue;
++        ++beside;
++        GIANT_CHECK(times[i] >= 2);
++    }
++    GIANT_CHECK(beside > 0);
++    // Nothing changing any more: only the round, once the box has run out.
++    for (u32 frame = 0; frame < k_voxel_light_touched_frames + 60; ++frame) {
++        b.step();
++        light.plan(*b.voxels, k_budget);
++    }
++    GIANT_CHECK(light.stats().again == 0);
++}
++
+ GIANT_TEST("gi light: a box's coarse bricks have a part of the share, its finer ones the rest") {
+     Bench b;
+     GIANT_CHECK(b.voxels->init());
+-- 
+2.43.0
+
+
+From 43455309e6e54a6c043535188fe765a5d43bfcbf Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 08:36:56 +0000
+Subject: [PATCH 2/3] When the light outside jumps, light what is round the eye
+ again first
+
+Setting the clock from dusk to noon left dark patches along brick edges for seconds, as the round
+came to every brick in the pool alike.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011NZ1ZENhCS3dV8akHUrBu4
+---
+ docs/architecture.md                          |  7 +++
+ engine/render/include/giant/render/renderer.h |  2 +
+ engine/render/src/renderer.cpp                |  4 ++
+ engine/render/src/voxel_light.cpp             | 34 ++++++++++-
+ engine/render/src/voxel_light.h               | 16 +++++-
+ engine/render/tests/test_voxel_light.cpp      | 56 +++++++++++++++++++
+ 6 files changed, 115 insertions(+), 4 deletions(-)
+
+diff --git a/docs/architecture.md b/docs/architecture.md
+index 93c3c75..4dc8325 100644
+--- a/docs/architecture.md
++++ b/docs/architecture.md
+@@ -13851,6 +13851,13 @@ voxels, in the world), so the image is as sharp moving as standing still.
+   pool meanwhile are cleared (the voxel world numbers its placements);
+   the rest keep their light until the round reaches them. If a frame's
+   clears are lost (out of memory), the next frame clears them again.
++  Two changes go ahead of the round: bricks within 8 m of ones built again
++  in place (a hole blown in a wall, a door) for 90 frames, a quarter of the
++  budget, and, when the light outside jumps from one frame to the next
++  (`light_jumped`: the clock set from dusk to noon, a cut to other
++  weather), those within 24 m of the eye for 120 frames, three quarters of
++  it: a room settles over a few rounds of its own, where the pool's takes
++  hundreds of frames each.
+ - Shading looks the light up per pixel (`voxel_bounce`): on the finest
+   level that holds the point, the 2 x 2 x 2 voxels around it (at the
+   point itself, so a surface on a voxel boundary gets the same weight
+diff --git a/engine/render/include/giant/render/renderer.h b/engine/render/include/giant/render/renderer.h
+index 1c59d40..19ca77e 100644
+--- a/engine/render/include/giant/render/renderer.h
++++ b/engine/render/include/giant/render/renderer.h
+@@ -3363,6 +3363,8 @@ private:
+     // Global illumination.
+     std::unique_ptr<VoxelLight> m_light_plan;
+     std::unique_ptr<VoxelLightBudget> m_gi_budget; // bricks a frame held to gi_ms_per_frame
++    Lighting m_gi_light_before{};   // the last frame's light outside, with m_gi_light_known (VoxelLight::jumped)
++    bool m_gi_light_known = false;
+     std::array<u32, 2> m_gi_lit_before{}; // bricks lit the last two frames (the GPU's timings are a frame or two late)
+     float m_gi_timed = -1.0f;             // the "gi" time last taken in (the same frame's is not taken twice)
+     u32 m_gi_allowed = 0;                 // bricks allowed this frame
+diff --git a/engine/render/src/renderer.cpp b/engine/render/src/renderer.cpp
+index 0b56d3b..0197f76 100644
+--- a/engine/render/src/renderer.cpp
++++ b/engine/render/src/renderer.cpp
+@@ -5736,12 +5736,16 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
+             m_gi_allowed = std::min(most_bricks, 2u * m_gi_allowed);
+         }
+         m_gi_allowed = m_gi_budget->vary(m_gi_allowed); // (now and then, for the budget's fit)
++        if (m_gi_light_known && light_jumped(m_gi_light_before, frame.lighting)) m_light_plan->jumped(frame.view.position);
++        m_gi_light_before = frame.lighting;
++        m_gi_light_known = true;
+         m_light_plan->plan(*m_voxels, m_gi_allowed, m_voxel_body_lists->changes());
+         m_gi_lit_before[1] = m_gi_lit_before[0];
+         m_gi_lit_before[0] = m_light_plan->stats().lit;
+     } else {
+         m_voxel_body_lists->forget();
+         m_light_plan->off();
++        m_gi_light_known = false;
+         m_gi_budget->forget();
+         m_gi_lit_before = {};
+         m_gi_timed = -1.0f;
+diff --git a/engine/render/src/voxel_light.cpp b/engine/render/src/voxel_light.cpp
+index 678d50b..97dab35 100644
+--- a/engine/render/src/voxel_light.cpp
++++ b/engine/render/src/voxel_light.cpp
+@@ -83,6 +83,20 @@ void VoxelLightBudget::measured(float ms, u32 lit) {
+     }
+ }
+ 
++bool light_jumped(const Lighting& before, const Lighting& now) {
++    const auto sum = [](const Vec3& c) { return std::max(c.x, 0.0f) + std::max(c.y, 0.0f) + std::max(c.z, 0.0f); };
++    const auto apart = [](const Vec3& a, const Vec3& b) { return std::abs(a.x - b.x) + std::abs(a.y - b.y) + std::abs(a.z - b.z); };
++    const Vec3 sun_was = before.sun_light * std::max(before.sun_direction.y, 0.0f);
++    const Vec3 sun_is = now.sun_light * std::max(now.sun_direction.y, 0.0f);
++    // Of all the light there was or is, whichever is more: a tenth of it come, gone or changed colour.
++    const float most = std::max(sum(sun_was) + sum(before.sky_light), sum(sun_is) + sum(now.sky_light));
++    if (!(most > 1e-7f)) return false;
++    if (apart(sun_was, sun_is) + apart(before.sky_light, now.sky_light) > 0.1f * most) return true;
++    // Or the sun another way (3 degrees), while it is a tenth of it.
++    return std::min(sum(before.sun_light), sum(now.sun_light)) > 0.1f * most &&
++           dot(normalize_or_zero(before.sun_direction), normalize_or_zero(now.sun_direction)) < 0.99863f;
++}
++
+ VoxelLight::VoxelLight(u32 capacity)
+     : m_capacity(capacity), m_queued(capacity, 0), m_stamp(capacity, 0), m_cleared(capacity, 0) {}
+ 
+@@ -144,8 +158,18 @@ void VoxelLight::touched(const VoxelScene& scene) {
+     }
+ }
+ 
++void VoxelLight::jumped(const DVec3& eye) {
++    constexpr double reach = k_voxel_light_jump_reach;
++    m_jump.lo = {eye.x - reach, eye.y - reach, eye.z - reach};
++    m_jump.hi = {eye.x + reach, eye.y + reach, eye.z + reach};
++    m_jump.voxel = k_voxel_light_touched_voxel;
++    m_jump.first = k_voxel_light_touched_voxel * 0.5;
++    m_jump.until = m_frame + k_voxel_light_jump_frames;
++}
++
+ void VoxelLight::off() {
+     m_touched.clear();
++    m_jump = {};
+     m_catch_up = true;
+     m_clears.clear();
+     m_jobs.clear();
+@@ -169,6 +193,7 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
+         std::fill(m_stamp.begin(), m_stamp.end(), 0u);
+         std::fill(m_cleared.begin(), m_cleared.end(), 0u);
+         m_touched.clear();
++        m_jump = {};
+         m_frame = 1;
+     }
+     const u32 capacity = std::min(m_capacity, scene.capacity());
+@@ -204,9 +229,11 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
+     }
+     touched(scene);
+     std::span<const VoxelBodyChange> changes = body_changes;
+-    if (!m_touched.empty()) {
++    const bool jump = m_frame <= m_jump.until;
++    if (!m_touched.empty() || jump) {
+         m_changes.assign(body_changes.begin(), body_changes.end());
+         m_changes.insert(m_changes.end(), m_touched.begin(), m_touched.end());
++        if (jump) m_changes.push_back(m_jump);
+         changes = m_changes;
+     }
+     const auto add = [&](u32 i) {
+@@ -238,7 +265,8 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
+     // Where bodies or the world changed: a slice of the pool looked through for bricks in
+     // their boxes (with voxels the bodies count on) not lit for a few frames.
+     const auto rested = [&](u32 i) { return m_stamp[i] == 0 || m_frame - m_stamp[i] > k_voxel_light_rest; };
+-    const u32 share = limit / 4; // theirs of the budget (under four: none, they are the round's)
++    // Theirs of the budget (under four: none, they are the round's).
++    const u32 share = jump ? limit / 4 * 3 : limit / 4;
+     if (!changes.empty() && share > 0) {
+         const voxel::Clipmap& clipmap = scene.clipmap();
+         double most = 0.0;
+@@ -275,7 +303,7 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
+             soon->clear(); // nothing changing any more: the round's
+         }
+     }
+-    // Those next: up to a quarter of the budget, the round left half of its own at least.
++    // Those next: up to a quarter of the budget (three while the light outside jumped), the round left half of its own at least.
+     {
+         const usize upto = std::min<usize>(m_jobs.size() + share, limit - std::min(limit, std::max(1u, reserve / 2)));
+         const auto take = [&](std::deque<u32>& soon, usize most) {
+diff --git a/engine/render/src/voxel_light.h b/engine/render/src/voxel_light.h
+index 8014433..0901f65 100644
+--- a/engine/render/src/voxel_light.h
++++ b/engine/render/src/voxel_light.h
+@@ -31,6 +31,11 @@
+ //   the same way, for a second and a half: the daylight through the hole
+ //   and what it lights on the far side, which the round came to last. Not
+ //   where whole windows are built again (k_voxel_light_touched_most).
++// - where the light outside jumped (the clock set from dusk to noon, a
++//   cut to other weather: light_jumped), every brick is out of date at
++//   once: those round the eye are lit again the same way, for a second or
++//   two, with three quarters of the budget, so what is seen close by
++//   settles over a few of their own rounds, not of the whole pool's.
+ // Nothing is lit when global illumination is off; turned on again, the
+ // bricks put in the pool meanwhile are cleared and lit first (the voxel
+ // world numbers its placements), the rest keep their light until the round
+@@ -65,6 +70,8 @@ inline constexpr double k_voxel_light_touched_box = 64.0;  // metres a box of ch
+ inline constexpr u32 k_voxel_light_touched_boxes = 8;      // boxes of changes kept at most (the oldest gives way)
+ inline constexpr u32 k_voxel_light_touched_frames = 90;    // frames a box lasts after its last change
+ inline constexpr u32 k_voxel_light_touched_most = 256;     // bricks built again in a frame past which it is no change of a place, but the round's
++inline constexpr double k_voxel_light_jump_reach = 24.0; // metres round the eye lit first when the light outside jumped
++inline constexpr u32 k_voxel_light_jump_frames = 120;    // frames they are
+ inline constexpr u32 k_voxel_light_least = 32; // bricks a frame the GPU time cap never goes under (nor over the settings' most)
+ 
+ // How many bricks to light a frame so the "gi" pass stays near a GPU time
+@@ -110,6 +117,10 @@ private:
+     u32 m_frame = 0; // for vary()
+ };
+ 
++// Whether the light outside is another from one frame to the next (the sun's or moon's way or
++// strength, the sky's), more than any clock or weather running changes it. Both dark: no.
++bool light_jumped(const Lighting& before, const Lighting& now);
++
+ class VoxelLight {
+ public:
+     explicit VoxelLight(u32 capacity);
+@@ -121,6 +132,8 @@ public:
+     // bricks lit (at least one when any are in the pool). `changes`:
+     // where bodies changed (VoxelBodies::changes()).
+     void plan(const VoxelScene& scene, u32 budget, std::span<const VoxelBodyChange> changes = {});
++    // The light outside jumped (light_jumped), before this frame's plan: round `eye` first.
++    void jumped(const DVec3& eye);
+     // A frame without global illumination: what the voxel world places
+     // meanwhile is caught up with next time.
+     void off();
+@@ -148,7 +161,8 @@ private:
+     std::deque<u32> m_soon;       // ...and the finer ones of a box
+     std::vector<u8> m_queued;  // per pool index: 1 in m_urgent, 2 in m_soon or m_soon_first
+     std::vector<VoxelBodyChange> m_touched; // where the world changed (`until`: the plan() it lasts to)
+-    std::vector<VoxelBodyChange> m_changes; // ...with where bodies did
++    VoxelBodyChange m_jump;                 // where the light jumped round the eye (`until` before this plan(): not now)
++    std::vector<VoxelBodyChange> m_changes; // ...with where bodies did, and m_jump
+     u32 m_scan = 0;            // the next pool index looked at for m_soon
+     std::vector<u32> m_stamp;  // per pool index: the plan() that last lit it
+     std::vector<u32> m_cleared; // per pool index: the plan() that last cleared it
+diff --git a/engine/render/tests/test_voxel_light.cpp b/engine/render/tests/test_voxel_light.cpp
+index a77a3a3..ffa4732 100644
+--- a/engine/render/tests/test_voxel_light.cpp
++++ b/engine/render/tests/test_voxel_light.cpp
+@@ -369,6 +369,62 @@ GIANT_TEST("gi light: bricks round a change of the world are lit again ahead of
+     GIANT_CHECK(light.stats().again == 0);
+ }
+ 
++GIANT_TEST("gi light: when the light outside jumps, the bricks round the eye come first for a while") {
++    // What jumps: the clock set on, the weather cut to; not a clock or a cloud running, nor the dark.
++    Lighting noon;
++    Lighting dusk = noon;
++    dusk.sun_light = {0.3f, 0.1f, 0.05f};
++    dusk.sun_direction = {0.99f, 0.14f, 0.0f};
++    dusk.sky_light = {0.02f, 0.03f, 0.06f};
++    GIANT_CHECK(light_jumped(dusk, noon) && light_jumped(noon, dusk) && !light_jumped(noon, noon));
++    Lighting later = noon;
++    later.sun_direction = {0.0087f, 0.99996f, 0.0f}; // half a degree
++    later.sun_light = noon.sun_light * 0.98f;
++    later.flash = 5.0f; // (lightning is never in the voxel world)
++    GIANT_CHECK(!light_jumped(noon, later));
++    Lighting west = noon, east = noon;
++    west.sun_direction = {-0.7071f, 0.7071f, 0.0f};
++    east.sun_direction = {0.7071f, 0.7071f, 0.0f};
++    GIANT_CHECK(light_jumped(west, east)); // as bright, the other way
++    Lighting dark;
++    dark.sun_light = dark.sky_light = {};
++    GIANT_CHECK(!light_jumped(dark, dark) && light_jumped(dark, noon));
++
++    Bench b;
++    GIANT_CHECK(b.voxels->init());
++    Instance ground;
++    ground.mesh = 0;
++    ground.position = {0.0, -0.05, 0.0};
++    ground.scale = {1000.0f, 0.1f, 1000.0f};
++    b.instances = {ground};
++    b.settle();
++    VoxelLight light(b.voxels->capacity());
++    constexpr u32 k_budget = 8;
++    for (int frame = 0; frame < 1000 && (frame == 0 || light.stats().waiting > 0); ++frame) {
++        light.plan(*b.voxels, k_budget);
++        b.step();
++    }
++    GIANT_CHECK(light.stats().waiting == 0 && light.stats().again == 0);
++    light.jumped({30.0, 1.0, 0.0}); // (the eye to one side, so its box leaves some out)
++    u32 most = 0, again = 0;
++    u32 round = 0;
++    for (u32 frame = 0; frame < k_voxel_light_jump_frames; ++frame) {
++        b.step();
++        light.plan(*b.voxels, k_budget);
++        GIANT_CHECK(light.stats().lit == k_budget);
++        most = std::max(most, light.stats().again);
++        again += light.stats().again;
++        round += light.stats().lit - light.stats().again;
++        GIANT_CHECK(light.stats().again <= k_budget / 4 * 3);
++    }
++    GIANT_CHECK(most == k_budget / 4 * 3 && again > 0 && round >= k_voxel_light_jump_frames * k_budget / 4);
++    for (u32 frame = 0; frame < 4; ++frame) {
++        b.step();
++        light.plan(*b.voxels, k_budget);
++    }
++    GIANT_CHECK(light.stats().again == 0); // the round's again
++}
++
+ GIANT_TEST("gi light: a box's coarse bricks have a part of the share, its finer ones the rest") {
+     Bench b;
+     GIANT_CHECK(b.voxels->init());
+-- 
+2.43.0
+
+
+From cabe8573795cc31c39dfb8b1c6e1596a7a5dc2d0 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Fri, 25 Dec 2026 08:43:23 +0000
+Subject: [PATCH 3/3] Bodies' bricks keep their own share; the sky alone
+ changing counts as a jump
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_011NZ1ZENhCS3dV8akHUrBu4
+---
+ docs/architecture.md                     |  2 +-
+ engine/render/src/renderer.cpp           |  1 -
+ engine/render/src/voxel_light.cpp        | 66 +++++++++++++------
+ engine/render/src/voxel_light.h          |  9 ++-
+ engine/render/tests/test_voxel_light.cpp | 83 +++++++++++++++++++-----
+ 5 files changed, 120 insertions(+), 41 deletions(-)
+
+diff --git a/docs/architecture.md b/docs/architecture.md
+index 4dc8325..3e6020c 100644
+--- a/docs/architecture.md
++++ b/docs/architecture.md
+@@ -13853,7 +13853,7 @@ voxels, in the world), so the image is as sharp moving as standing still.
+   clears are lost (out of memory), the next frame clears them again.
+   Two changes go ahead of the round: bricks within 8 m of ones built again
+   in place (a hole blown in a wall, a door) for 90 frames, a quarter of the
+-  budget, and, when the light outside jumps from one frame to the next
++  budget after what characters' bodies take, and, when the light outside jumps from one frame to the next
+   (`light_jumped`: the clock set from dusk to noon, a cut to other
+   weather), those within 24 m of the eye for 120 frames, three quarters of
+   it: a room settles over a few rounds of its own, where the pool's takes
+diff --git a/engine/render/src/renderer.cpp b/engine/render/src/renderer.cpp
+index 0197f76..507938a 100644
+--- a/engine/render/src/renderer.cpp
++++ b/engine/render/src/renderer.cpp
+@@ -5745,7 +5745,6 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
+     } else {
+         m_voxel_body_lists->forget();
+         m_light_plan->off();
+-        m_gi_light_known = false;
+         m_gi_budget->forget();
+         m_gi_lit_before = {};
+         m_gi_timed = -1.0f;
+diff --git a/engine/render/src/voxel_light.cpp b/engine/render/src/voxel_light.cpp
+index 97dab35..b93be2f 100644
+--- a/engine/render/src/voxel_light.cpp
++++ b/engine/render/src/voxel_light.cpp
+@@ -92,6 +92,10 @@ bool light_jumped(const Lighting& before, const Lighting& now) {
+     const float most = std::max(sum(sun_was) + sum(before.sky_light), sum(sun_is) + sum(now.sky_light));
+     if (!(most > 1e-7f)) return false;
+     if (apart(sun_was, sun_is) + apart(before.sky_light, now.sky_light) > 0.1f * most) return true;
++    // Or the sky's alone, by a seventh (at noon clouds closing over: the sun's light is given without
++    // them), while it is a twentieth of it.
++    const float sky = std::max(sum(before.sky_light), sum(now.sky_light));
++    if (sky > 0.05f * most && apart(before.sky_light, now.sky_light) > 0.15f * sky) return true;
+     // Or the sun another way (3 degrees), while it is a tenth of it.
+     return std::min(sum(before.sun_light), sum(now.sun_light)) > 0.1f * most &&
+            dot(normalize_or_zero(before.sun_direction), normalize_or_zero(now.sun_direction)) < 0.99863f;
+@@ -111,7 +115,8 @@ void VoxelLight::queue(u32 index) {
+ 
+ void VoxelLight::touched(const VoxelScene& scene) {
+     std::erase_if(m_touched, [this](const VoxelBodyChange& c) { return c.until < m_frame; });
+-    if (scene.rebuilt().size() > k_voxel_light_touched_most) {
++    m_rebuilt_lately = m_rebuilt_lately * 0.95f + static_cast<float>(scene.rebuilt().size());
++    if (m_rebuilt_lately > static_cast<float>(k_voxel_light_touched_most)) {
+         return;
+     }
+     const voxel::Clipmap& clipmap = scene.clipmap();
+@@ -228,14 +233,13 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
+         queue(i);
+     }
+     touched(scene);
+-    std::span<const VoxelBodyChange> changes = body_changes;
++    // Where bodies changed, then where the world or the light did (from `world` on).
+     const bool jump = m_frame <= m_jump.until;
+-    if (!m_touched.empty() || jump) {
+-        m_changes.assign(body_changes.begin(), body_changes.end());
+-        m_changes.insert(m_changes.end(), m_touched.begin(), m_touched.end());
+-        if (jump) m_changes.push_back(m_jump);
+-        changes = m_changes;
+-    }
++    m_changes.assign(body_changes.begin(), body_changes.end());
++    const usize world = m_changes.size();
++    m_changes.insert(m_changes.end(), m_touched.begin(), m_touched.end());
++    if (jump) m_changes.push_back(m_jump);
++    const std::span<const VoxelBodyChange> changes = m_changes;
+     const auto add = [&](u32 i) {
+         if (m_stamp[i] == m_frame || !scene.pool_brick(i, level, brick)) {
+             return; // lit already this frame, or freed since
+@@ -265,8 +269,9 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
+     // Where bodies or the world changed: a slice of the pool looked through for bricks in
+     // their boxes (with voxels the bodies count on) not lit for a few frames.
+     const auto rested = [&](u32 i) { return m_stamp[i] == 0 || m_frame - m_stamp[i] > k_voxel_light_rest; };
+-    // Theirs of the budget (under four: none, they are the round's).
+-    const u32 share = jump ? limit / 4 * 3 : limit / 4;
++    // Theirs of the budget, the bodies' and the world's each (under four: none, they are the
++    // round's); while the light jumped the world's and what the bodies leave are three quarters.
++    const u32 share = limit / 4;
+     if (!changes.empty() && share > 0) {
+         const voxel::Clipmap& clipmap = scene.clipmap();
+         double most = 0.0;
+@@ -280,37 +285,53 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
+             const DVec3 lo = clipmap.brick_min(level, brick);
+             // In a box, and coarse for any box it is in (a person's bricks are, whatever giant's box they are in too).
+             bool in_box = false, coarse = false;
+-            for (const VoxelBodyChange& c : changes) {
++            bool body = false; // (one of a body's: its queue comes first)
++            for (usize k = 0; k < changes.size(); ++k) {
++                const VoxelBodyChange& c = changes[k];
++                if (k >= world && body) break;
+                 if (size / 8.0 <= c.voxel && lo.x <= c.hi.x && lo.y <= c.hi.y && lo.z <= c.hi.z && lo.x + size >= c.lo.x &&
+                     lo.y + size >= c.lo.y && lo.z + size >= c.lo.z) {
+                     in_box = true;
++                    if (k >= world) break;
++                    body = true;
+                     if (size / 8.0 >= c.first) {
+                         coarse = true;
+                         break;
+                     }
+                 }
+             }
+-            if (in_box) {
++            if (body) {
+                 m_queued[i] = 2;
+                 (coarse ? m_soon_first : m_soon).push_back(i);
++            } else if (in_box) {
++                m_queued[i] = 3;
++                m_world.push_back(i);
+             }
+         }
+-    } else if (!m_soon.empty() || !m_soon_first.empty()) {
+-        for (std::deque<u32>* soon : {&m_soon_first, &m_soon}) {
+-            for (const u32 i : *soon) {
+-                if (m_queued[i] == 2) m_queued[i] = 0;
+-            }
+-            soon->clear(); // nothing changing any more: the round's
++    }
++    const auto drop = [&](std::deque<u32>& soon, u8 as) { // nothing changing there any more: the round's
++        for (const u32 i : soon) {
++            if (m_queued[i] == as) m_queued[i] = 0;
+         }
++        soon.clear();
++    };
++    if (world == 0 || share == 0) {
++        drop(m_soon_first, 2);
++        drop(m_soon, 2);
+     }
++    // (A jump over: its many are not left before a hole's.)
++    if (world == changes.size() || share == 0 || (!jump && m_jumping)) drop(m_world, 3);
++    m_jumping = jump;
+     // Those next: up to a quarter of the budget (three while the light outside jumped), the round left half of its own at least.
+     {
+-        const usize upto = std::min<usize>(m_jobs.size() + share, limit - std::min(limit, std::max(1u, reserve / 2)));
+-        const auto take = [&](std::deque<u32>& soon, usize most) {
++        const usize start = m_jobs.size();
++        const usize ceiling = limit - std::min(limit, std::max(1u, reserve / 2));
++        usize upto = std::min<usize>(start + share, ceiling);
++        const auto take = [&](std::deque<u32>& soon, usize most, u8 as = 2) {
+             for (usize taken = 0; m_jobs.size() < upto && taken < most && !soon.empty();) {
+                 const u32 i = soon.front();
+                 soon.pop_front();
+-                if (m_queued[i] != 2) continue; // new or rebuilt since: lit as that
++                if (m_queued[i] != as) continue; // new or rebuilt since: lit as that
+                 m_queued[i] = 0;
+                 if (!rested(i)) continue; // the round came by
+                 const usize before = m_jobs.size();
+@@ -327,6 +348,9 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
+         take(m_soon_first, room >= 2 ? std::max<usize>(room / 4, 1) : (m_frame & 1u));
+         take(m_soon, room);
+         take(m_soon_first, room);
++        // Where the world or the light changed: after them, so a walker's shade never waits for a room's.
++        upto = std::min<usize>(jump ? start + share * 3 : m_jobs.size() + share, ceiling);
++        take(m_world, limit, 3);
+     }
+     // The round: one look at each pool index at most per frame, stopping
+     // once every brick in the pool has been looked at.
+diff --git a/engine/render/src/voxel_light.h b/engine/render/src/voxel_light.h
+index 0901f65..a485e2d 100644
+--- a/engine/render/src/voxel_light.h
++++ b/engine/render/src/voxel_light.h
+@@ -28,7 +28,7 @@
+ //   coarse ones are few and all she is shaded with from afar.
+ // - where the world itself changed (a hole blown in a wall, a door
+ //   opened: bricks built again in place), those round it are lit again
+-//   the same way, for a second and a half: the daylight through the hole
++//   the same way after them, with a quarter of their own, for a second and a half: the daylight through the hole
+ //   and what it lights on the far side, which the round came to last. Not
+ //   where whole windows are built again (k_voxel_light_touched_most).
+ // - where the light outside jumped (the clock set from dusk to noon, a
+@@ -69,7 +69,7 @@ inline constexpr double k_voxel_light_touched_reach = 8.0; // metres round a cha
+ inline constexpr double k_voxel_light_touched_box = 64.0;  // metres a box of changes is across at most
+ inline constexpr u32 k_voxel_light_touched_boxes = 8;      // boxes of changes kept at most (the oldest gives way)
+ inline constexpr u32 k_voxel_light_touched_frames = 90;    // frames a box lasts after its last change
+-inline constexpr u32 k_voxel_light_touched_most = 256;     // bricks built again in a frame past which it is no change of a place, but the round's
++inline constexpr u32 k_voxel_light_touched_most = 256;     // bricks built again over some 20 frames past which it is no change of a place, but the round's
+ inline constexpr double k_voxel_light_jump_reach = 24.0; // metres round the eye lit first when the light outside jumped
+ inline constexpr u32 k_voxel_light_jump_frames = 120;    // frames they are
+ inline constexpr u32 k_voxel_light_least = 32; // bricks a frame the GPU time cap never goes under (nor over the settings' most)
+@@ -159,9 +159,12 @@ private:
+     std::deque<u32> m_urgent;  // pool indices to light before the round
+     std::deque<u32> m_soon_first; // pool indices to light after those, before the round (bodies changed there): the bricks coarse for a box they are in
+     std::deque<u32> m_soon;       // ...and the finer ones of a box
+-    std::vector<u8> m_queued;  // per pool index: 1 in m_urgent, 2 in m_soon or m_soon_first
++    std::deque<u32> m_world;      // ...then those round where the world or the light outside changed
++    std::vector<u8> m_queued;  // per pool index: 1 in m_urgent, 2 in m_soon or m_soon_first, 3 in m_world
+     std::vector<VoxelBodyChange> m_touched; // where the world changed (`until`: the plan() it lasts to)
+     VoxelBodyChange m_jump;                 // where the light jumped round the eye (`until` before this plan(): not now)
++    bool m_jumping = false;                 // the light had jumped as of the last plan
++    float m_rebuilt_lately = 0.0f;          // bricks built again over the last frames (about 20)
+     std::vector<VoxelBodyChange> m_changes; // ...with where bodies did, and m_jump
+     u32 m_scan = 0;            // the next pool index looked at for m_soon
+     std::vector<u32> m_stamp;  // per pool index: the plan() that last lit it
+diff --git a/engine/render/tests/test_voxel_light.cpp b/engine/render/tests/test_voxel_light.cpp
+index ffa4732..b40a96a 100644
+--- a/engine/render/tests/test_voxel_light.cpp
++++ b/engine/render/tests/test_voxel_light.cpp
+@@ -339,28 +339,25 @@ GIANT_TEST("gi light: bricks round a change of the world are lit again ahead of
+     // not built again themselves, are lit again soon.
+     b.instances.pop_back();
+     std::set<u32> rebuilt;
+-    std::vector<u32> times(b.voxels->capacity(), 0);
+-    u32 again = 0;
++    u32 again = 0, beside = 0;
+     for (u32 frame = 0; frame < k_voxel_light_touched_frames; ++frame) {
+         b.step();
+         rebuilt.insert(b.voxels->rebuilt().begin(), b.voxels->rebuilt().end());
+         light.plan(*b.voxels, k_budget);
+         GIANT_CHECK(light.stats().again <= k_budget / 4 && light.stats().lit == k_budget);
+         again += light.stats().again;
+-        for (const u32 i : indices_of(light.jobs())) ++times[i];
+-    }
+-    GIANT_CHECK(!rebuilt.empty() && again > 0);
+-    u32 beside = 0;
+-    for (const u32 i : b.owned()) {
+-        u32 level = 0;
+-        voxel::BrickCoord brick;
+-        if (!b.voxels->pool_brick(i, level, brick) || level != 0 || rebuilt.contains(i)) continue;
+-        const DVec3 lo = b.voxels->clipmap().brick_min(0, brick);
+-        if (std::abs(lo.x + 1.0) > 4.0 || std::abs(lo.z + 1.0) > 4.0) continue;
+-        ++beside;
+-        GIANT_CHECK(times[i] >= 2);
++        // With nothing built again lately those ahead of the round come first in the jobs: within a
++        // room's reach of the wall, all of them.
++        if (frame < 40) continue;
++        for (u32 k = 0; k < light.stats().again; ++k, ++beside) {
++            const gpu::LightJob& job = light.jobs()[k];
++            const DVec3 lo = b.voxels->clipmap().brick_min(job.level, {job.brick[0], job.brick[1], job.brick[2]});
++            const double size = b.voxels->clipmap().brick_size(job.level);
++            constexpr double k_most = k_voxel_light_touched_reach + 6.0; // (and the bricks built again: 4 m, the wall in two)
++            GIANT_CHECK(lo.x <= k_most && lo.x + size >= -k_most && lo.z <= k_most && lo.z + size >= -k_most);
++        }
+     }
+-    GIANT_CHECK(beside > 0);
++    GIANT_CHECK(!rebuilt.empty() && again >= k_voxel_light_touched_frames / 2 && beside > 0);
+     // Nothing changing any more: only the round, once the box has run out.
+     for (u32 frame = 0; frame < k_voxel_light_touched_frames + 60; ++frame) {
+         b.step();
+@@ -386,6 +383,10 @@ GIANT_TEST("gi light: when the light outside jumps, the bricks round the eye com
+     west.sun_direction = {-0.7071f, 0.7071f, 0.0f};
+     east.sun_direction = {0.7071f, 0.7071f, 0.0f};
+     GIANT_CHECK(light_jumped(west, east)); // as bright, the other way
++    // Clear to overcast at noon: the sun's light given is the same, the sky's another.
++    Lighting overcast = noon;
++    overcast.sky_light = {0.27f, 0.3f, 0.34f};
++    GIANT_CHECK(light_jumped(noon, overcast));
+     Lighting dark;
+     dark.sun_light = dark.sky_light = {};
+     GIANT_CHECK(!light_jumped(dark, dark) && light_jumped(dark, noon));
+@@ -415,6 +416,13 @@ GIANT_TEST("gi light: when the light outside jumps, the bricks round the eye com
+         most = std::max(most, light.stats().again);
+         again += light.stats().again;
+         round += light.stats().lit - light.stats().again;
++        // Those ahead of the round come first in the jobs (nothing new waits): near the eye, all of them.
++        for (u32 k = 0; k < light.stats().again; ++k) {
++            const gpu::LightJob& job = light.jobs()[k];
++            const DVec3 lo = b.voxels->clipmap().brick_min(job.level, {job.brick[0], job.brick[1], job.brick[2]});
++            const double size = b.voxels->clipmap().brick_size(job.level);
++            GIANT_CHECK(lo.x + size >= 30.0 - k_voxel_light_jump_reach && lo.x <= 30.0 + k_voxel_light_jump_reach);
++        }
+         GIANT_CHECK(light.stats().again <= k_budget / 4 * 3);
+     }
+     GIANT_CHECK(most == k_budget / 4 * 3 && again > 0 && round >= k_voxel_light_jump_frames * k_budget / 4);
+@@ -425,6 +433,51 @@ GIANT_TEST("gi light: when the light outside jumps, the bricks round the eye com
+     GIANT_CHECK(light.stats().again == 0); // the round's again
+ }
+ 
++GIANT_TEST("gi light: a body's bricks do not wait behind those of a jump, during it or after") {
++    Bench b;
++    GIANT_CHECK(b.voxels->init());
++    Instance ground;
++    ground.mesh = 0;
++    ground.position = {0.0, -0.05, 0.0};
++    ground.scale = {1000.0f, 0.1f, 1000.0f};
++    b.instances = {ground};
++    b.settle();
++    VoxelLight light(b.voxels->capacity());
++    constexpr u32 k_budget = 16;
++    for (int frame = 0; frame < 1000 && (frame == 0 || light.stats().waiting > 0); ++frame) {
++        light.plan(*b.voxels, k_budget);
++        b.step();
++    }
++    VoxelBodyChange walker;
++    walker.lo = {-1.5, -1.0, -1.5};
++    walker.hi = {1.5, 2.0, 1.5};
++    walker.voxel = 0.5;
++    walker.first = 0.0625;
++    const std::vector<VoxelBodyChange> bodies{walker};
++    const auto lit_in = [&](u32 frames) { // hers, in so many frames
++        u32 n = 0;
++        for (u32 frame = 0; frame < frames; ++frame) {
++            b.step();
++            light.plan(*b.voxels, k_budget, bodies);
++            GIANT_CHECK(light.stats().lit <= k_budget);
++            for (u32 k = 0; k < light.stats().again; ++k) {
++                const gpu::LightJob& job = light.jobs()[k];
++                const DVec3 lo = b.voxels->clipmap().brick_min(job.level, {job.brick[0], job.brick[1], job.brick[2]});
++                const double size = b.voxels->clipmap().brick_size(job.level);
++                n += lo.x <= walker.hi.x && lo.z <= walker.hi.z && lo.x + size >= walker.lo.x && lo.z + size >= walker.lo.z ? 1u : 0u;
++            }
++        }
++        return n;
++    };
++    lit_in(40);
++    const u32 alone = lit_in(40);
++    light.jumped({0.0, 1.0, 0.0});
++    const u32 during = lit_in(40);
++    lit_in(k_voxel_light_jump_frames - 40);
++    const u32 after = lit_in(40);
++    GIANT_CHECK(alone > 0 && during * 10 >= alone * 9 && after * 10 >= alone * 9);
++}
++
+ GIANT_TEST("gi light: a box's coarse bricks have a part of the share, its finer ones the rest") {
+     Bench b;
+     GIANT_CHECK(b.voxels->init());
+-- 
+2.43.0
+

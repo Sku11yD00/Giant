@@ -1,0 +1,1 @@
+G=/home/user/giant; g++ -O2 -std=c++20 -I$G/engine/voxel/include -I$G/engine/core/include $1.cpp $G/build/release/engine/voxel/libgiant_voxel.a $(find $G/build/release/engine -name "libgiant_core.a") -o $1 2>&1 | grep error | head
