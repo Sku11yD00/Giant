@@ -37,6 +37,19 @@ void cs_sky_view(uint3 id : SV_DispatchThreadID) {
     write_texture(push.target)[id.xy] = float4(min(c, float3(60000.0, 60000.0, 60000.0)), 1.0);
 }
 
+// The northern lights by direction, rows target_b on (src/aurora_map.h).
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_aurora(uint3 id : SV_DispatchThreadID) {
+    const uint2 at = uint2(id.x, id.y + push.target_b);
+    const Sky s = load_sky(push.params, push.params_offset);
+    if (float(max(at.x, at.y)) >= s.aurora_side) {
+        return;
+    }
+    const float3 dir = aurora_map_dir((float2(at) + 0.5) / s.aurora_side);
+    write_texture(push.target)[at] = float4(aurora_light(s, dir), 1.0);
+}
+
 // --- The physical sky's tables -----------------------------------------------------
 
 // Light scattered more than once (Hillaire 2020, "A Scalable and

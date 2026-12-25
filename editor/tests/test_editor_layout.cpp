@@ -219,3 +219,24 @@ GIANT_TEST("editor layout: everything the Add menu places is an entity the scene
     }
     GIANT_CHECK(f.state.scene.entities().size() == default_placeables().size());
 }
+
+GIANT_TEST("editor layout: list_details_cards lists the built-in cards and those added, or those a thing shows") {
+    Fixture f;
+    DetailsCardSpec wet;
+    wet.title = "Wetness";
+    wet.settings = {"Wetness"};
+    wet.shows = [](const world::Entity& e) { return e.shape == world::Shape::plane; };
+    wet.draw = [](const world::Entity&, DetailsEdit&) {};
+    GIANT_CHECK(f.state.details_cards.add(wet));
+    ai::CommandResult r = f.run("list_details_cards");
+    GIANT_CHECK(r.ok && r.value["cards"].size() == 1 && r.value["cards"][0]["title"] == "Wetness");
+    GIANT_CHECK(r.value["built_in"].size() == 7);
+    r = f.run("create_entity", {{"shape", "cube"}});
+    GIANT_CHECK(r.ok);
+    const Json cube = r.value["id"];
+    r = f.run("list_details_cards", {{"id", cube}});
+    GIANT_CHECK(r.ok && r.value["cards"].empty()); // a cube is not a plane
+    GIANT_CHECK(!f.run("list_details_cards", {{"id", 999999}}).ok);
+    GIANT_CHECK(f.state.details_cards.remove("Wetness") && !f.state.details_cards.remove("Wetness"));
+    GIANT_CHECK(f.run("list_details_cards").value["cards"].empty());
+}
