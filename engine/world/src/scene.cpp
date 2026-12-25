@@ -1829,9 +1829,13 @@ std::string heights_row(std::span<const float> row) {
     out.reserve(row.size() * 8);
     char text[32];
     for (usize i = 0; i < row.size(); ++i) {
+        if (i > 0) out += ' ';
+        if (std::isnan(row[i])) {
+            out += "nan"; // a hole (Terrain, "Holes"); never "-nan"
+            continue;
+        }
         const auto [end, ec] = std::to_chars(text, text + sizeof(text), row[i]);
         GIANT_ASSERT(ec == std::errc{}, "a height did not fit its text");
-        if (i > 0) out += ' ';
         out.append(text, end);
     }
     return out;
@@ -4852,11 +4856,13 @@ void read_heights(Reader& tr, const char* key, usize n, Terrain::Heights& height
             if (at == end) break;
             float h = 0.0f;
             const auto [next, ec] = std::from_chars(at, end, h);
-            if (ec != std::errc{} || (next < end && *next != ' ') || !std::isfinite(h) ||
+            // (nan: a hole, no ground there.)
+            if (ec != std::errc{} || (next < end && *next != ' ') || std::isinf(h) ||
                 std::fabs(h) > k_max_terrain_height) {
-                tr.fail(where, "must hold numbers from -10000 to 10000, one space apart");
+                tr.fail(where, "must hold numbers from -10000 to 10000 (or nan: a hole), one space apart");
                 break;
             }
+            if (std::isnan(h)) h = std::numeric_limits<float>::quiet_NaN(); // ("-nan" too: one hole)
             heights.push_back(h);
             ++count;
             at = next;

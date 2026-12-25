@@ -175,6 +175,51 @@ void apply_brush(Terrain& terrain, const Brush& brush, double x, double z, std::
     if (i1 < i0 || j1 < j0) return;
     const DabWeights weights(brush, x, z, s);
     const std::vector<CellCoord> cells = brush_cells(terrain, i0, i1, j0, j1);
+    // Fill: a hole's samples are given the mean of the ground round them as it was: what the dab
+    // reaches, or (a dab inside a mouth wider than it) the ground a little past it, out to 64
+    // samples past its rim; none there either: brush.height. A filled mouth lies level with the
+    // ground round it.
+    float fill_to = brush.height;
+    // (Only a dab that reaches a hole looks for the ground round it: a fill over ground is no work.)
+    const auto reaches_hole = [&] {
+        for (const CellCoord cell : cells) {
+            const Terrain::Heights& tile = *terrain.find(cell);
+            for (i64 j = std::max(j0, i64{cell.z} * n); j <= std::min(j1, i64{cell.z} * n + n - 1); ++j) {
+                i64 first = 0, last = 0;
+                weights.span(j, first, last);
+                for (i64 i = std::max({i0, i64{cell.x} * n, first}); i <= std::min({i1, i64{cell.x} * n + n - 1, last}); ++i) {
+                    if (std::isnan(tile[static_cast<usize>((j - i64{cell.z} * n) * n + (i - i64{cell.x} * n))])) return true;
+                }
+            }
+        }
+        return false;
+    };
+    if (brush.op == BrushOp::fill && !reaches_hole()) return;
+    if (brush.op == BrushOp::fill) {
+        for (const double past : {0.0, 4.0, 16.0, 64.0}) {
+            const double reach = brush.radius + past * s;
+            const i64 a0 = static_cast<i64>(std::ceil((x - reach) / s)), a1 = static_cast<i64>(std::floor((x + reach) / s));
+            const i64 b0 = static_cast<i64>(std::ceil((z - reach) / s)), b1 = static_cast<i64>(std::floor((z + reach) / s));
+            double sum = 0.0;
+            usize count = 0;
+            for (const CellCoord cell : brush_cells(terrain, a0, a1, b0, b1)) {
+                const Terrain::Heights& tile = *terrain.find(cell);
+                for (i64 j = std::max(b0, i64{cell.z} * n); j <= std::min(b1, i64{cell.z} * n + n - 1); ++j) {
+                    for (i64 i = std::max(a0, i64{cell.x} * n); i <= std::min(a1, i64{cell.x} * n + n - 1); ++i) {
+                        const float h = tile[static_cast<usize>((j - i64{cell.z} * n) * n + (i - i64{cell.x} * n))];
+                        const double dx = static_cast<double>(i) * s - x, dz = static_cast<double>(j) * s - z;
+                        if (std::isnan(h) || dx * dx + dz * dz >= reach * reach) continue;
+                        sum += h;
+                        ++count;
+                    }
+                }
+            }
+            if (count > 0) {
+                fill_to = static_cast<float>(sum / static_cast<double>(count));
+                break;
+            }
+        }
+    }
     std::vector<Terrain::Heights> made(cells.size()); // (empty: nothing of the tile's changes)
     const Terrain& as_it_was = terrain;
     for_cells(jobs, cells.size(), [&](usize begin, usize end) {
@@ -211,8 +256,19 @@ void apply_brush(Terrain& terrain, const Brush& brush, double x, double z, std::
                     if (k <= 0.0f) continue;
                     const usize at = static_cast<usize>((j - cz * n) * n + (i - cx * n));
                     const float h = source[at];
+                    if (brush.op == BrushOp::hole) {
+                        if (!std::isnan(h) && k >= 0.5f) {
+                            if (heights.empty()) heights = source;
+                            heights[at] = std::numeric_limits<float>::quiet_NaN();
+                        }
+                        continue;
+                    }
+                    // A hole stays one under every other brush but fill, which fills only holes.
+                    if (std::isnan(h) != (brush.op == BrushOp::fill)) continue;
                     float next = h;
                     switch (brush.op) {
+                    case BrushOp::hole: break; // (above)
+                    case BrushOp::fill: next = fill_to; break;
                     case BrushOp::raise: next = h + brush.strength * k; break;
                     case BrushOp::lower: next = h - brush.strength * k; break;
                     case BrushOp::flatten:
@@ -308,6 +364,7 @@ void apply_dent(Terrain& terrain, const Dent& dent, double x, double z, std::vec
                     if (off == 0.0f) continue;
                     const usize at = static_cast<usize>((j - cz * n) * n + (i - cx * n));
                     const float h = heights != nullptr ? (*heights)[at] : (*source)[at];
+                    if (std::isnan(h)) continue; // a hole: no ground to press
                     const float next = std::clamp(h + off, -k_max_terrain_height, k_max_terrain_height);
                     if (next == h) continue;
                     if (heights == nullptr) {

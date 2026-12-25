@@ -1690,7 +1690,19 @@ cell's work, not the world's:
   load radius, as before); only her own cell comes, so past the far
   ground (`far_radius_2`) she stands on one tile; and she appears at that
   distance without a fade. A giant a game moves or grows needs no
-  entry: her cell differs from its file, so it stays loaded. An
+  entry: her cell differs from its file, so it stays loaded. Play's live
+  things hold their cells too (`live_cells.h`, `WorldStreaming::set_held`,
+  `get_world` `held`): walking, falling and knocking over keep where
+  things are as poses over the scene (walkers, physics bodies, ragdolls,
+  broken kits' loose pieces), so a cell let go would bring them back as
+  its file has them. A cell holding one that moved off its entity (over
+  0.25 m or about 5 degrees) stays, and loads if on disk, however far the
+  camera goes (deep in a dungeon: the outside goes on), where it is now
+  and where its entity is kept; for walkers and ragdolls the cells round
+  it too (the ground ahead). Worked out only on the frames unloading
+  runs (`unloads_next`, every `unload_every`). Stopping play drops the
+  poses and the hold. Known limit: no cap, so a whole town knocked over
+  and walked away from stays loaded until play stops. An
   entity moved (or put back by an undo) into a cell still on disk makes
   that cell load at once, and an entity id already in the scene is
   skipped when its cell loads (the scene's copy is newer). Saving writes
@@ -1760,6 +1772,32 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   keeps its own corner (no spike, and no edge to crack along). `height_at(x, z)` is the surface exactly as the finest
   mesh draws it (two triangles a square, split on the (0, 0)-(1, 1)
   diagonal).
+- **Holes (a cave's or a dungeon's mouth).** The ground stays a height
+  field; caves and dungeons are placed meshes under it, walked into from
+  the open world with no loading screen. A NaN height is a sample with no
+  ground: every triangle with a corner there is left out alike by the
+  meshes (`tile_surface`), the physics (Jolt drops the same triangles of a
+  height field whose sample is `cNoCollisionValue`, split on the same
+  diagonal) and `height_at` (none), so what is seen is exactly what is
+  solid; `sample` gives none there. Holes are heights, so they travel
+  wherever heights go (copies, scene and cell files as `nan`, undo,
+  streaming, game saves) and a hole cut or filled is a height change
+  every follower takes (meshes, physics, scatter and grass: none in a
+  hole, since they ask `height_at`; GPU grass reads NaN and plants
+  nothing). `sculpt_terrain` cuts one (`op` `hole`: no ground where the
+  brush is at least half) and fills one (`fill`: level with the mean of
+  the ground round it as it was: what the dab reaches, or inside a mouth
+  wider than the dab the ground a little past it; none near: `height`); every
+  other brush, dent and crater leaves a hole as it is (a NaN sample is
+  skipped, so nothing creeps out of it). A tile with a hole is drawn at
+  every sample (its coarser strides' errors are unknown) and its mouth's
+  outline (ground beside a hole) is locked like a tile's edge, so far
+  levels of detail never pull it off the cave mesh that fills it. The far
+  ground's first level stands a mouth's block for ground (the mean of the
+  ground in it), so a mouth is no coarse gap far off; a block all hole
+  stays one. Known limit: navigation is one height a sample, so people
+  cannot yet find their way into a dungeon under solid ground (they do
+  into an open pit, where the dungeon's floor is the lowest top).
 - **Changes.** The terrain logs the tiles set, changed (`modify`) and
   removed, as the scene logs entities (`take_changes`; a new, copied or
   assigned terrain is "all").
@@ -14103,6 +14141,13 @@ voxels, in the world), so the image is as sharp moving as standing still.
   pool meanwhile are cleared (the voxel world numbers its placements);
   the rest keep their light until the round reaches them. If a frame's
   clears are lost (out of memory), the next frame clears them again.
+  Two changes go ahead of the round: bricks within 8 m of ones built again
+  in place (a hole blown in a wall, a door) for 90 frames, a quarter of the
+  budget after what characters' bodies take, and, when the light outside jumps from one frame to the next
+  (`light_jumped`: the clock set from dusk to noon, a cut to other
+  weather), those within 24 m of the eye for 120 frames, three quarters of
+  it: a room settles over a few rounds of its own, where the pool's takes
+  hundreds of frames each.
 - Shading looks the light up per pixel (`voxel_bounce`): on the finest
   level that holds the point, the 2 x 2 x 2 voxels around it (at the
   point itself, so a surface on a voxel boundary gets the same weight

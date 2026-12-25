@@ -5919,6 +5919,9 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             m_gi_allowed = std::min(most_bricks, 2u * m_gi_allowed);
         }
         m_gi_allowed = m_gi_budget->vary(m_gi_allowed); // (now and then, for the budget's fit)
+        if (m_gi_light_known && light_jumped(m_gi_light_before, frame.lighting)) m_light_plan->jumped(frame.view.position);
+        m_gi_light_before = frame.lighting;
+        m_gi_light_known = true;
         m_light_plan->plan(*m_voxels, m_gi_allowed, m_voxel_body_lists->changes());
         m_gi_lit_before[1] = m_gi_lit_before[0];
         m_gi_lit_before[0] = m_light_plan->stats().lit;

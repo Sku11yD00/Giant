@@ -19,6 +19,9 @@ run alone: python indoor_outdoor_probe.py exe L W):
      roof: any of the lamp's light there is a leak); then the house's open doorway, the light on the floor and
      the ground every half metre from the room to 8 m out, at night, dusk and noon: does the lamp's light run
      out over the threshold and mix with the evening's without a step, a line or a change of colour
+  S  settling: the clock set on (dusk to noon, morning to evening), the weather cut (clear to overcast) and a wall
+     knocked out, at a held exposure, seen from outside and from the room: how far the picture is from where it
+     ends up, picture after picture, and how long until it is within 10%, 5% and 2% of it
 Pictures to screenshots/io_*.png; every row to indoor_outdoor_out/rows.jsonl; a summary at the end.
 
     python indoor_outdoor_probe.py giant_editor.exe [sections] [--background]"""
@@ -498,6 +501,68 @@ def main() -> int:
                         cam(pos, look)
                         shot(f"F_{hours:04.1f}_{vname}", settle=3.0)
             safe("F", f)
+
+        # ---------------------------------------------------------------------------------------- S ---
+        if "S" in sections:
+            def linear(name, width=400):
+                r = tool("capture_screenshot", {"max_width": width, "file_name": "io_" + name})
+                with open(r["saved_to"], "rb") as f:
+                    w, h_, px = decode_png(f.read())
+                got = []  # (means of 8 x 8 pixels: a dark patch counts, a leaf moving little)
+                for y in range(int(CROP[1] * h_), int(CROP[3] * h_) - 7, 8):
+                    for x in range(int(CROP[0] * w), int(CROP[2] * w) - 7, 8):
+                        got.append(sum(LIN[px[((y + j) * w + x + i) * 4 + 1]] for j in (1, 4, 6) for i in (1, 4, 6)) / 9)
+                return got
+
+            def settle(name, view, exposure, before, change, seconds=8.0):
+                before()
+                cam(*view)
+                tool("set_lighting", {"exposure": exposure})
+                time.sleep(10.0)
+                shots = []
+                t0 = time.time()
+                change()
+                while time.time() - t0 < seconds:
+                    t = time.time() - t0
+                    shots.append((t, linear("S_now")))
+                time.sleep(12.0)
+                last = linear("S_end_" + name)
+                end = statistics.mean(last) or 1e-6
+                off = [(t, statistics.mean(abs(a - b) for a, b in zip(px, last)) / end) for t, px in shots]
+                # (Off by its worst tenth too: patches along the bricks' edges.)
+                worst = [sorted(abs(a - b) for a, b in zip(px, last))[-len(last) // 10] / end for _, px in shots]
+                until = {}
+                for share in (0.1, 0.05, 0.02):
+                    late = [t for t, d in off if d > share]
+                    until[share] = round(max(late), 2) if late else 0.0
+                row({"settle": name, "off": [[round(t, 3), round(d, 4)] for t, d in off], "worst": [round(w, 4) for w in worst],
+                     "until": until, "light": end})
+                at_ = {t: round(min(zip(off, worst), key=lambda o: abs(o[0][0] - t))[0][1], 3) for t in (0.25, 0.5, 1.0, 2.0, 4.0)}
+                worst_ = {t: round(min(zip(off, worst), key=lambda o: abs(o[0][0] - t))[1], 3) for t in (0.25, 0.5, 1.0, 2.0, 4.0)}
+                note(f"S {name}: within 10% after {until[0.1]} s, 5% {until[0.05]} s, 2% {until[0.02]} s; off by {at_}, "
+                     f"its worst tenth {worst_} ({len(shots)} pictures)")
+
+            def s():
+                outside = (at(9.0, -3.0), at(2.0, 0.0, 1.4))
+                room = views["room"]
+                tool("set_render_settings", {"auto_exposure": False})
+                wall = parts[[p["name"] for p in parts].index("wall north")]
+                try:
+                    for vname, view, light in (("outside", outside, 1.0), ("room", room, 8.0)):
+                        settle(f"dusk_to_noon_{vname}", view, light, lambda: time_at(20.3), lambda: time_at(12.0))
+                        settle(f"morning_to_evening_{vname}", view, light, lambda: time_at(7.0), lambda: time_at(18.0))
+                        settle(f"clear_to_overcast_{vname}", view, light,
+                               lambda: (time_at(12.0), tool("set_weather", {"preset": "clear"})),
+                               lambda: tool("set_weather", {"preset": "overcast"}))
+                        tool("set_weather", {"preset": "clear"})
+                    settle("wall_out_room", (at(2.0, -2.5), at(-0.9, 3.5, 1.2)), 3.0, lambda: time_at(12.0),
+                           lambda: tool("delete_entities", {"ids": [ids["wall north"]]}))
+                    ids["wall north"] = tool("create_entity", wall)["id"]
+                finally:
+                    tool("set_lighting", {"exposure": 1.0})
+                    tool("set_render_settings", {"auto_exposure": True})
+                    time_at(12.0)
+            safe("S", s)
 
         # ---------------------------------------------------------------------------------------- O ---
         if "O" in sections:
