@@ -751,6 +751,13 @@ bool D3D12Device::init(const DeviceDesc& desc) {
         ComPtr<ID3D12Debug> debug;
         if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug)))) {
             debug->EnableDebugLayer();
+            ComPtr<ID3D12DeviceRemovedExtendedDataSettings1> dred;
+            if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&dred)))) {
+                dred->SetAutoBreadcrumbsEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+                dred->SetPageFaultEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+                dred->SetBreadcrumbContextEnablement(D3D12_DRED_ENABLEMENT_FORCED_ON);
+                log_info("rhi", "probe: dred on");
+            }
             factory_flags |= DXGI_CREATE_FACTORY_DEBUG;
         } else {
             log_warning("rhi", "d3d12: GPU validation layer NOT enabled (d3d12SDKLayers.dll "
@@ -1097,7 +1104,48 @@ void probe_memory(const char* what, double ms) {
 }
 
 bool D3D12Device::check_gpu(HRESULT hr, const char* what) {
-    if (hr == DXGI_ERROR_DEVICE_REMOVED && !m_lost) probe_memory("lost", 0.0);
+    if (hr == DXGI_ERROR_DEVICE_REMOVED && !m_lost) {
+        probe_memory("lost", 0.0);
+        ComPtr<ID3D12DeviceRemovedExtendedData1> dred;
+        if (SUCCEEDED(m_device.As(&dred))) {
+            D3D12_DRED_AUTO_BREADCRUMBS_OUTPUT1 out{};
+            const HRESULT got = dred->GetAutoBreadcrumbsOutput1(&out);
+            log_info("rhi", "probe: breadcrumbs " + std::to_string(static_cast<long>(got)));
+            int nodes = 0;
+            for (const D3D12_AUTO_BREADCRUMB_NODE1* n = out.pHeadAutoBreadcrumbNode; n != nullptr && nodes < 40; n = n->pNext) {
+                const UINT32 done = n->pLastBreadcrumbValue != nullptr ? *n->pLastBreadcrumbValue : 0;
+                if (done >= n->BreadcrumbCount) continue;
+                ++nodes;
+                log_info("rhi", "probe: list " + (n->pCommandListDebugNameW != nullptr ? narrow(n->pCommandListDebugNameW) : std::string("?")) +
+                                    " done " + std::to_string(done) + " of " + std::to_string(n->BreadcrumbCount));
+                for (UINT32 k = 0; k < n->BreadcrumbContextsCount; ++k) {
+                    const D3D12_DRED_BREADCRUMB_CONTEXT& c = n->pBreadcrumbContexts[k];
+                    if (c.BreadcrumbIndex + 14 >= done && c.BreadcrumbIndex <= done + 6) {
+                        log_info("rhi", "probe:   at " + std::to_string(c.BreadcrumbIndex) + " " + narrow(c.pContextString));
+                    }
+                }
+                for (UINT32 k = done > 5 ? done - 5 : 0; k < done + 4 && k < n->BreadcrumbCount; ++k) {
+                    log_info("rhi", "probe:   op " + std::to_string(k) + " kind " + std::to_string(static_cast<int>(n->pCommandHistory[k])));
+                }
+            }
+            D3D12_DRED_PAGE_FAULT_OUTPUT1 fault{};
+            if (SUCCEEDED(dred->GetPageFaultAllocationOutput1(&fault))) {
+                log_info("rhi", "probe: page fault at " + std::to_string(fault.PageFaultVA));
+            }
+        }
+        if (m_info_queue != nullptr) {
+            const UINT64 count = m_info_queue->GetNumStoredMessages();
+            for (UINT64 i = count > 20 ? count - 20 : 0; i < count; ++i) {
+                SIZE_T size = 0;
+                m_info_queue->GetMessage(i, nullptr, &size);
+                std::vector<u64> storage((size + sizeof(u64) - 1) / sizeof(u64));
+                auto* message = reinterpret_cast<D3D12_MESSAGE*>(storage.data());
+                if (SUCCEEDED(m_info_queue->GetMessage(i, message, &size))) {
+                    log_info("rhi", std::string("probe: message ") + message->pDescription);
+                }
+            }
+        }
+    }
     if (hr == DXGI_ERROR_DEVICE_REMOVED || hr == DXGI_ERROR_DEVICE_RESET) {
         if (!m_lost) {
             m_lost = true;
@@ -2995,6 +3043,12 @@ void D3D12CommandList::set_pipeline(PipelineHandle handle) {
         return;
     }
     m_list->SetPipelineState(p->state.Get());
+    {
+        wchar_t probe_name[128] = L"?";
+        UINT probe_size = sizeof(probe_name) - sizeof(wchar_t);
+        p->state->GetPrivateData(WKPDID_D3DDebugObjectNameW, &probe_size, probe_name);
+        m_list->SetMarker(0, probe_name, static_cast<UINT>((wcslen(probe_name) + 1) * sizeof(wchar_t)));
+    }
     m_pipeline = handle;
     m_pipeline_compute = p->compute;
     m_pipeline_mesh = p->mesh;

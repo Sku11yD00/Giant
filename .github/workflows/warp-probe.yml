@@ -34,25 +34,19 @@ jobs:
         run: |
           $exe = (Get-ChildItem -Recurse build/msvc -Filter giant_render_tests.exe)[0]
           Set-Location $exe.DirectoryName
-          $tests = "lights a scene on the software", "auto exposure brings", "a dust puff hides", "snow and wet ground under"
+          $tests = "lights a scene on the software", "auto exposure brings"
           function run($name) {
             foreach ($t in $tests) {
               Write-Output "=== $name : $t"
               $p = Start-Process -FilePath $exe.FullName -ArgumentList "`"$t`"" -NoNewWindow -PassThru -RedirectStandardOutput out.txt -RedirectStandardError err.txt
               if (-not $p.WaitForExit(240000)) { $p.Kill(); Write-Output "HUNG, stopped after 240 s" }
-              Get-Content out.txt, err.txt | Select-String "probe:|lost|\[ ok|\[FAIL|tests," | Select-Object -First 25 | ForEach-Object { $_.Line }
+              Get-Content out.txt, err.txt | Select-String "probe:|lost|validation|\[ ok|\[FAIL|tests," | Select-Object -First 90 | ForEach-Object { $_.Line }
             }
           }
           Get-CimInstance Win32_ComputerSystem | Select-Object NumberOfLogicalProcessors, TotalPhysicalMemory | Out-String
           Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\AppModelUnlock" -ErrorAction SilentlyContinue | Out-String
           run "as it is"
-          $env:GIANT_PROBE_NO_TIMEOUT = "1"
-          run "no timeout"
-          Remove-Item Env:GIANT_PROBE_NO_TIMEOUT
-          Invoke-WebRequest https://api.nuget.org/v3-flatcontainer/microsoft.direct3d.warp/1.0.23/microsoft.direct3d.warp.1.0.23.nupkg -OutFile w.zip
-          Expand-Archive w.zip w
-          Copy-Item w/build/native/bin/x64/d3d10warp.dll . -Force
-          run "warp 1.0.23"
-          $env:GIANT_PROBE_NO_TIMEOUT = "1"
-          run "warp 1.0.23, no timeout"
+          $env:OS_WARP = "1"
+          Rename-Item d3d10warp.dll d3d10warp.off
+          run "the system's own WARP"
           exit 0
