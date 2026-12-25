@@ -2404,17 +2404,19 @@ void falling_kind(Sky s, inout Falling f, float3 behind, float3 dir, float dista
                 // number of times a cycle (the time wraps without a jump).
                 const float spin = (u_look * 6.28) + cycle * (2.0 * k_pi_sky / k_fall_cycle) * (floor(u_look * 13.0) - 6.0);
                 const float2 cs = float2(cos(spin), sin(spin));
-                const float2 d = float2(d0.x * cs.x + d0.y * cs.y, -d0.x * cs.y + d0.y * cs.x);
                 const float flatten = lerp(0.6, 1.0, frac(u_look * 7.31));
                 // (In the sheared cells the path is straight down: a gale's streak is stretched along y.)
                 const float stretch = min(1.0 + 3.0 * gale, 0.45 * cell_v / drawn);
-                // (A gale's streak eased in over its flattened tumbling shape: the two shapes' squared
-                // distances blended, never their coordinates. Those point opposite ways for a flake turned
-                // half round and cancel out: in a middling wind such flakes were slabs seven times their
-                // size, cut off square at their cells' edges.)
-                const float2 tumbling = float2(d.x, d.y / flatten);
-                const float2 smeared = float2(d0.x, d0.y / stretch);
-                const float x2 = lerp(dot(tumbling, tumbling), dot(smeared, smeared), gale);
+                // (A gale's streak eased in over its flattened tumbling shape: the two ellipses' matrices
+                // blended (reach squared, each way), never the pixel's place in the two shapes. Those
+                // places point opposite ways for a flake turned half round and cancel out: in a middling
+                // wind such flakes were slabs seven times their size, cut off square at their cells' edges.)
+                const float2 thin = float2(1.0, flatten * flatten);
+                const float reach_x = lerp(dot(cs * cs, thin), 1.0, gale);
+                const float reach_y = lerp(dot(cs * cs, thin.yx), stretch * stretch, gale);
+                const float reach_xy = lerp(cs.x * cs.y * (1.0 - thin.y), 0.0, gale);
+                const float x2 = (reach_y * d0.x * d0.x - 2.0 * reach_xy * d0.x * d0.y + reach_x * d0.y * d0.y) /
+                                 (reach_x * reach_y - reach_xy * reach_xy);
                 const float body = saturate(1.0 - x2 / (drawn * drawn));
                 const float a = (0.9 - 0.3 * gale) * faint * body * body;
                 if (a > alpha) {
