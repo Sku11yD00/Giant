@@ -241,13 +241,14 @@ public:
         std::vector<Vec3> m_shift;    // a step's: what each point's length pass may not add to its speed
         std::vector<Vec3> m_safe;     // a step's start: where each point was last out of every solid
         std::vector<Vec3> m_passed;   // where a step's last pass over the solids left each point, clear of them
-        std::vector<u8> m_round;      // is a loose line's point being drawn round a box after the one before it
+        std::vector<u8> m_round;      // is the piece up to this point taken round a box: a loose line's point drawn after the one before it, a held line's piece measured so
         struct Round { // the way a piece of a line held at both ends goes round a box it is through
             Vec3 edge_a, edge_b;  // where it crosses the box's edges, from the first end and from the other
-            float across = 0.0f; // from the one to the other
+            float across = 0.0f;  // from the one to the other
+            float goal = 0.0f;    // how long the whole way may be at most after the next step
         };
         std::vector<Round> m_ways; // for the pieces `m_round` marks
-        u32 m_cut = 0;                // steps in a row a loose line has been left through a box
+        u32 m_cut = 0;                // steps in a row a line has been left through a box, or (held at both ends) a piece of it long
         std::vector<float> m_drawn_speed; // a step's: each point's speed before its length pass, while drawn
         bool m_kept = false; // scratch (Ropes::gather): moved, it stays where it lay
         bool m_fresh = false; // made (or made again by `reset`) and not judged among the solids yet

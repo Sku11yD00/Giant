@@ -6876,10 +6876,21 @@ other (`Line::Round`, found as a step ends, for the next one's length
 passes). The two are drawn together that way, as over a pulley, and the
 line's weight on either side holds the other up. (Of 480 lines laid
 slack over walls 2 to 50 cm thick, 361 were cut into, up to 1.9 m deep;
-now none, and none rests with a piece over 1.25 of its length.) Left
-with a piece over 1.5 of its length for a second all the same, a line
-too short to go round is left to the pushes alone until no piece of it
-is long. A point's own way is
+now none, and none rests with a piece over 1.25 of its length.) An edge
+another solid stands against, or one the line is too short to go round
+by, is no way. A piece with a long way to go (a wall set down across a
+line at rest) is brought in by half a piece a step, `Round::goal`, and
+so is one that has come round with metres of the line still in it; what
+it is over its length is let to the passes that bound the line by its
+ends. (All at once, the line was thrown at up to 118 m/s.) A line moved
+while it stays where it lies takes its edges with it. Left with a piece
+over 1.5 of its length for a second all the same, a line too short to
+go round is left to the pushes alone until no piece of it is long.
+(Over 6,750 random lines held over 15 kinds of walls, crates, roofs
+and rooms, left alone, dragged, blown about or with the solids set
+down on them, against before: 1,070 rested with a piece over 1.25 of
+its length, now 180; 25 never slept, now 7; 220 had a point over
+40 m/s, now 181, most of them spun with their holds.) A point's own way is
 never let round a box's edge by any of this: a rule that did took a
 taut line pulled down onto a ridge into the attic, in by each slab's
 end and out by its underside, and the test of hollow houses is there
