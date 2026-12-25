@@ -128,6 +128,28 @@ public:
         sim::Forest::ChopResult chop;
     };
     ChopHit chop(const DVec3& origin, const Vec3& direction, float reach, float damage);
+    // While simulating, a tool swung along a ray (a sledgehammer): the first thing within `reach`
+    // metres takes `impulse` (N s). A breakable kit's piece wears by it as by shots, and is thrown
+    // the way of the swing when it gives; one already down comes apart; a loose thing is pushed.
+    // Marked, told as a blow (blows(), breaks_told()). `ignore`: a body it passes (the swinger's).
+    // The first thing along a ray (characters passed, and `ignore`): what it is of.
+    struct Aim {
+        bool hit = false;
+        DVec3 point{};
+        Vec3 normal{};
+        world::Surface surface = world::Surface::standard;
+        world::EntityId entity = 0;
+        std::optional<u32> piece; // a kit's
+        sim::BodyId body = sim::k_no_body;
+        u32 part = 0;
+    };
+    Aim aim(const DVec3& origin, const Vec3& direction, float reach, sim::BodyId ignore = sim::k_no_body) const;
+    struct Swing : Aim {
+        usize loosened = 0; // pieces that came loose, or it came apart into
+    };
+    // What is loose thrown off a blast (sim::ScenePhysics::throw_loose; impact is the blow that breaks).
+    usize throw_loose(const DVec3& point, float radius, float impulse) { return m_on ? m_bodies.throw_loose(point, radius, impulse) : 0; }
+    Swing swing(const DVec3& origin, const Vec3& direction, float reach, float impulse, sim::BodyId ignore = sim::k_no_body);
     world::EntityId blow_from() const { return m_blow_from; }
     // The blows struck while simulating, as they come: each impact() (a footfall's: `from` its
     // giant) and each hit of a giant's limb on something fixed (a kick, a shoulder pushing into a
@@ -163,6 +185,9 @@ public:
     const sim::Dust& dust() const { return m_dust; }
     // Dust thrown up off the ground at `at`, `across` metres wide (a footfall); only while simulating.
     void puff(const DVec3& at, float across);
+    // What broke, gave and landed since clear_breaks() (BreakEffects takes them each frame).
+    const sim::BreakEvents& breaks_told() const { return m_bodies.breaks_told(); }
+    void clear_breaks() { m_bodies.clear_breaks(); }
     // Its emits since the last call forgotten (after the effects have followed them).
     void clear_dust_events() { m_dust.clear_events(); }
     Vec3 wind{};

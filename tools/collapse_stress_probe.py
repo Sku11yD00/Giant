@@ -204,8 +204,9 @@ def main() -> int:
             gave = tool("get_physics")["joints_gave"] # (counted since the start)
             undercut(0, 0, PANELS[:6])
             r = watch("D_again", 6)
-            # (Not its chunks: they break where they land, a step sooner or later by the frames.)
-            seen.append((r["loose"], r["rubble"], r["joints_gave"] - gave))
+            # (Not its chunks, nor which of its pieces kept a body: they break where they land, a step
+            # sooner or later by the frames. Step by step it is the same: the "same collapse" test.)
+            seen.append((r["loose"] + r["rubble"], r["joints_gave"] - gave))
             tool("delete_entities", {"ids": [id_]})
             fresh()
         check(seen[0] == seen[1], f"D: not the same twice: {seen}")

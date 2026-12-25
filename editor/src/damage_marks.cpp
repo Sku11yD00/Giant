@@ -14,12 +14,8 @@ namespace {
 Vec3 narrow(const DVec3& v) { return {static_cast<float>(v.x), static_cast<float>(v.y), static_cast<float>(v.z)}; }
 bool finite(const Vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
 
-struct Frame {
-    DVec3 position{};
-    Quat rotation{};
-};
-
 // Where an entity's or a kit piece's own frame is now. None: gone, hidden, or split.
+using Frame = DamageMarks::Frame;
 std::optional<Frame> frame_of(const world::Scene& scene, const sim::ScenePhysics& bodies, const world::Entity& e, u32 piece) {
     world::Transform at = e.transform;
     if (const auto moved = bodies.poses().find(e.id); moved != bodies.poses().end()) at = moved->second;
@@ -177,6 +173,37 @@ float DamageMarks::size_of(Kind kind, float blow, bool bullet) {
     const float share = kind == Kind::cracks ? 1.0f : kind == Kind::web ? 1.3f : kind == Kind::dent ? 0.6f : 0.4f;
     if (bullet) return std::clamp(across * share * 0.5f, 0.05f, 0.35f);
     return std::clamp(across * share, 0.08f, k_max_size);
+}
+
+std::optional<DamageMarks::Frame> DamageMarks::frame(const world::Scene& scene, const sim::ScenePhysics& bodies, world::EntityId entity,
+                                                     std::optional<u32> piece) {
+    const world::Entity* e = scene.find(entity);
+    return e != nullptr ? frame_of(scene, bodies, *e, e->shape == world::Shape::kit && piece ? *piece : k_no_piece) : std::nullopt;
+}
+
+std::optional<u32> DamageMarks::nearest_piece(const world::Scene& scene, const sim::ScenePhysics& bodies, world::EntityId entity,
+                                              const DVec3& point, float* far_off) {
+    const world::Entity* e = scene.find(entity);
+    const world::Kit* kit = e != nullptr && e->shape == world::Shape::kit ? scene.find_kit(e->kit) : nullptr;
+    if (kit == nullptr) return std::nullopt;
+    std::optional<u32> best;
+    float nearest = 0.0f;
+    for (u32 i = 0; i < kit->pieces.size(); ++i) {
+        const world::KitPiece& piece = kit->pieces[i];
+        // (Cut from another still whole: that one stands for it.)
+        if (piece.whole || (piece.parent != world::k_no_parent && !is_split(bodies, entity, piece.parent))) continue;
+        const std::optional<Frame> at = frame_of(scene, bodies, *e, i);
+        if (!at) continue;
+        const Vec3 p = rotate(conjugate(at->rotation), narrow(point - at->position));
+        const Box b = box_of(kit->pieces[i], e->transform.scale);
+        const float off = length(p - Vec3{std::clamp(p.x, b.lo.x, b.hi.x), std::clamp(p.y, b.lo.y, b.hi.y), std::clamp(p.z, b.lo.z, b.hi.z)});
+        if (!best || off < nearest) {
+            best = i;
+            nearest = off;
+        }
+    }
+    if (far_off != nullptr) *far_off = nearest;
+    return best;
 }
 
 bool DamageMarks::add(const world::Scene& scene, const sim::ScenePhysics& bodies, const Blow& blow) {

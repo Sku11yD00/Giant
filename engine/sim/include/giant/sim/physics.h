@@ -181,6 +181,72 @@ struct ContactHit {
     // steadily into a wall wears it as a blow every k_press_seconds would, at any step rate.
     bool striker = false;
     bool pressed = false;
+    // How each went before they met (0: not moving, or a striker's): what goes through what it
+    // breaks goes on so, less what the breaking took.
+    Vec3 velocity_a{};
+    Vec3 velocity_b{};
+    Vec3 turning_a{};
+    Vec3 turning_b{};
+};
+
+// Two bodies still held together where they came apart: steel in concrete, a beam's flange, the
+// fibres of green wood. They turn about one axis there, stiffly (a bend stays bent), and it tears.
+struct HingeDesc {
+    BodyId a = 0;
+    BodyId b = 0;
+    // The hinge in each body's own frame (its position and rotation, not its weight's middle): the
+    // point, its axis, and a way square to it that both share while it is not bent.
+    Vec3 at_a{};
+    Vec3 axis_a{0.0f, 0.0f, 1.0f};
+    Vec3 normal_a{0.0f, 1.0f, 0.0f};
+    Vec3 at_b{};
+    Vec3 axis_b{0.0f, 0.0f, 1.0f};
+    Vec3 normal_b{0.0f, 1.0f, 0.0f};
+    float stiff = 0.0f;                    // N m it resists being bent with
+    float holds = 1.0e6f;                  // N: pulled harder, it tears
+    float most = 1.57f;                    // radians: bent further, either way, it tears
+    float worn = 0.0f;                     // radians it has been bent in all (back and forth), so far
+    float wears = 3.0f;                    // and stands
+};
+using HingeId = u64; // never used again; 0: none
+struct HingeState {
+    enum class Is : u8 {
+        holds,
+        torn,   // it gave
+        parted, // one of its bodies is gone
+    };
+    Is is = Is::holds;
+    float bent = 0.0f; // radians
+    float worn = 0.0f;
+    float force = 0.0f; // N, in the last step it moved in
+};
+
+// What a loose body would press against as it goes on, through other loose ones ahead of it (a truck
+// pushing rubble into a wall): PhysicsWorld::pressed_ahead.
+struct Ahead {
+    struct Met {
+        BodyId body = 0; // fixed
+        u32 part = 0;
+        bool operator==(const Met&) const = default;
+    };
+    float mass = 0.0f;    // its own, kg
+    float carried = 0.0f; // of what it pushes
+    Vec3 velocity{};
+    std::vector<Met> met; // in a fixed order
+};
+
+// Two strikers (a finger and a thumb, two hands) closing on a fixed or a loose body from its two sides: the
+// parts each of them is in, once a step while either moves on in, from when they are a tenth of
+// what lies between them in it (Impl::k_squeezed_in): less is a brush.
+struct Squeeze {
+    BodyId a = 0;
+    BodyId b = 0;
+    BodyId body = 0;
+    u32 part_a = 0;       // of `body`, that `a` is in
+    u32 part_b = 0;
+    float force = 0.0f;   // N each presses with (k_grip times the lighter one's weight)
+    float across = 0.0f;  // metres of it between them
+    Vec3 normal{};        // the way `a` presses
 };
 
 // A body or a character going into water (water plan W5e: a splash):
@@ -444,6 +510,21 @@ public:
     // body awake may touch stays awake, unless that one's heap sleeps with it: what lies on a lift
     // or in a hand goes with it, however slowly it moves.
     void rest(std::span<const std::vector<BodyId>> heaps);
+    // Dynamic bodies held where they are, as fixed ones (what lands on them does not move them), or
+    // let go again: asleep, until something touches them, or `awake`.
+    void hold(std::span<const BodyId> bodies, bool held, bool awake = false);
+    // Held `bodies` looked over, by their bounds, within 5 cm: `adrift`, with nothing under them any
+    // more (neither ground, nor what is not held, nor a held one that has; a `wedged` one needs
+    // none), or carried by something moving that is none of `ours` (a lift); `calm`, those of a
+    // heap touching nothing awake.
+    struct HeldLook {
+        std::vector<BodyId> adrift;
+        std::vector<BodyId> calm;
+    };
+    HeldLook look_at_held(std::span<const BodyId> bodies, const std::function<bool(BodyId)>& ours,
+                          const std::function<bool(BodyId)>& wedged) const;
+    // Of `bodies` those that touch (within 5 cm, by their bounds) none of `on` lying lower.
+    std::vector<BodyId> clear_of(std::span<const BodyId> bodies, std::span<const BodyId> on) const;
     // Three points of a body by which its rest is told: its centre of mass, and the ends of its two
     // longest sides through it (nullopt: no such body).
     std::optional<std::array<DVec3, 3>> rest_points(BodyId id) const;
@@ -474,6 +555,37 @@ public:
     // Contacts begun in the last step() call at least min_hit_impulse
     // hard, in a fixed order.
     const std::vector<ContactHit>& hits() const { return m_hits; }
+    // What `body` (dynamic) meets within `steps` steps at its speed, through the loose bodies it pushes
+    // (not what it touches itself: that is a hit). At most k_most_pushed of those are looked past.
+    // `looks`: how many of them it may still look from (one each), taken off as it goes.
+    Ahead pressed_ahead(BodyId body, float steps, usize& looks) const;
+    // Of a dynamic body, kg; else 0.
+    float mass(BodyId body) const;
+    // Whether anything fixed that `wanted` takes lies within `reach` of it (their bounds).
+    bool fixed_near(BodyId body, float reach, const std::function<bool(BodyId)>& wanted) const;
+    // The dynamic bodies `wanted` takes with their middles within `radius`, the nearest first (then by
+    // id), at most `most`: how far, and the area they show the point.
+    struct Near {
+        BodyId body = 0;
+        float distance = 0.0f;
+        float area = 0.0f; // m2
+        Vec3 away{};       // unit, off the point
+        DVec3 middle{};
+    };
+    std::vector<Near> dynamic_near(const DVec3& point, float radius, usize most, const std::function<bool(BodyId)>& wanted) const;
+    static constexpr usize k_most_pushed = 64;
+    // Joins two bodies, one at least dynamic, with a hinge (0: refused: bad numbers, no such bodies).
+    // It tears by itself; the bodies it held are woken when it goes, however it goes. What is known
+    // of it stays until remove_hinge (or clear, which forgets them all).
+    HingeId add_hinge(const HingeDesc& desc);
+    void remove_hinge(HingeId id);
+    std::optional<HingeState> hinge(HingeId id) const;
+    // Whether a hinge holds the body to another.
+    bool hinged(BodyId body) const;
+    usize hinges() const; // that hold
+    // What strikers squeezed between them in the last step() call.
+    const std::vector<Squeeze>& squeezes() const { return m_squeezes; }
+    static constexpr float k_grip = 3.0f; // times its weight a striker presses with
     // A kinematic body that strikes the fixed bodies it moves into (a giant's limb: a shin
     // kicking a wall, a shoulder walking into one), as if it were `mass` kg (the limb's own and
     // what drives it): each step it is met against the fixed bodies it overlaps (not the
@@ -740,6 +852,7 @@ private:
     std::unique_ptr<Impl> m_impl;
     std::vector<BodyId> m_moved;
     std::vector<ContactHit> m_hits;
+    std::vector<Squeeze> m_squeezes;
     u64 m_clears = 0;
     // Cleared worlds being let go, each on a thread of its own (joined once
     // done, or when this world goes).

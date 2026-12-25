@@ -812,6 +812,7 @@ void register_effects_commands(ai::CommandRegistry& registry, EditorState& state
                                                 {"spray", f.spray}, {"splash", f.splash}, {"cut", f.cut}, {"born", st.water},
                                                 {"budget_cut", st.water_cut}};
                  }
+                 emitting["breaking"] = {{"born", st.breaks}, {"cut", st.breaks_cut}};
                  emitting["events"] = {{"hits", ev.hits},   {"splashes", ev.splashes}, {"dust", ev.dust},
                                        {"steps", ev.steps}, {"refused", ev.refused}};
              }

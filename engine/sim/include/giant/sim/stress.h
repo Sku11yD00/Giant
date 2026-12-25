@@ -23,6 +23,17 @@
 
 namespace giant::sim {
 
+// What a material does where it has come apart but not off: how it bends, and when it tears.
+struct Bending {
+    // A share of what the weight hanging on it bends it with, held out level: near 1 it creeps down a
+    // little, at 0.84 it swings down a radian before it stops, at 0.64 to hang (0: it does not bend).
+    float stiff = 0.0f;
+    float holds = 0.0f; // Pa of the seam: pulled harder, it tears
+    float most = 0.0f;  // radians
+    float wears = 0.0f; // radians in all, back and forth
+};
+Bending bending_of(world::Surface surface);
+
 struct StressBlock {
     Vec3 center{};     // metres, in the thing's own frame
     float mass = 0.0f; // kg

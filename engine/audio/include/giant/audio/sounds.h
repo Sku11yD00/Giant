@@ -38,6 +38,23 @@ Sound synth_growth_pulse(u32 seed = 41);
 // small click and one rising bubble) for something small.
 Sound synth_splash(u32 seed = 13);
 Sound synth_plop(u32 seed = 17);
+// Things breaking (each peak 1; played slower for something bigger, Play::rate):
+// masonry coming apart (1.1 s: the crack, a low jolt, then bits knocking
+// down, fewer and fewer), wood snapping (0.6 s: a sharp crack and fibres
+// tearing after it), glass shattering (1.2 s: a bright burst, then shards
+// ringing as they land), metal struck and torn (1.4 s: partials of no one
+// pitch, with a buzz at first), something heavy landing (0.9 s: a low boom
+// and what it shakes loose), and a joint groaning under its load (1 s:
+// rough stick and slip, rising).
+Sound synth_crumble(u32 seed = 51);
+Sound synth_snap(u32 seed = 53);
+Sound synth_shatter(u32 seed = 57);
+Sound synth_clang(u32 seed = 59);
+Sound synth_thud(u32 seed = 61);
+Sound synth_creak(u32 seed = 67);
+// An explosion near (2.4 s; peak 1): the front's edge, the blast's low roar falling away, and what
+// it threw up coming down. Far off the air has taken all but the roar (the mixer's lowpass).
+Sound synth_explosion(u32 seed = 71);
 // Made into a loop (how the water's loops are): `made` holds `n` samples
 // and `fade` more, which are cross-faded (equal power) into its start, so
 // played round and round there is no seam; then set to `rms` (no peak past

@@ -715,6 +715,14 @@ AudioState::AudioState(std::filesystem::path lip_cache)
     // Things going into it (splash).
     m_names["splash"] = m_mixer.add_sound(audio::synth_splash());
     m_names["plop"] = m_mixer.add_sound(audio::synth_plop());
+    // What breaks (breaking).
+    m_names["crumble"] = m_mixer.add_sound(audio::synth_crumble());
+    m_names["snap"] = m_mixer.add_sound(audio::synth_snap());
+    m_names["shatter"] = m_mixer.add_sound(audio::synth_shatter());
+    m_names["clang"] = m_mixer.add_sound(audio::synth_clang());
+    m_names["thud"] = m_mixer.add_sound(audio::synth_thud());
+    m_names["creak"] = m_mixer.add_sound(audio::synth_creak());
+    m_names["explosion"] = m_mixer.add_sound(audio::synth_explosion());
     m_scratch.resize(static_cast<usize>(audio::k_sample_rate / 4) * 2);
 }
 
@@ -863,6 +871,9 @@ void AudioState::update(const EditorCamera& camera, double seconds) {
     m_up = {0.0f, 1.0f, 0.0f};
     m_mixer.set_listener(m_right, m_up);
     if (seconds > 0.0) m_impacts_this_frame = m_shots_this_frame = m_splashes_this_frame = m_footfalls_this_frame = 0; // a frame on (commands pass 0)
+    if (seconds > 0.0) {
+        std::erase_if(m_breaking, [seconds](Breaking& b) { return !((b.left -= seconds) > 0.0); });
+    }
     if (m_output != nullptr) return;
     // No speakers: the mix moves on with the frames (and is dropped).
     const double s = std::isfinite(seconds) ? std::clamp(seconds, 0.0, 0.25) : 0.0;
@@ -988,6 +999,42 @@ bool AudioState::footfall(const world::Scene& scene, const PhysicsState* physics
     m_last_footfall_rate = p.rate;
     m_last_footfall_heard = std::min(loudest, most);
     send(std::move(p));
+    return true;
+}
+
+bool AudioState::breaking(const world::Scene& scene, const PhysicsState* physics, audio::SoundId sound, const DVec3& at, float loudness,
+                          float rate, float most) {
+    if (!std::isfinite(loudness) || !(loudness > 0.0f) || !std::isfinite(rate) || !(most > 0.0f)) return false;
+    const DVec3 to = at - m_listener;
+    const double far_off = std::sqrt(dot(to, to));
+    if (!std::isfinite(far_off) || static_cast<double>(loudness) < static_cast<double>(k_unheard) * std::max(far_off, 1.0)) return false;
+    // A town coming down leaves voices for speech, steps and music: k_most_breaking at once, and a few
+    // more only of what drowns the quietest of them.
+    const audio::Sound* made = m_mixer.sound(sound);
+    if (made == nullptr) return false;
+    const float here = loudness / static_cast<float>(std::max(far_off, 1.0));
+    if (m_breaking.size() >= k_most_breaking) {
+        const auto quietest = std::min_element(m_breaking.begin(), m_breaking.end(), [](const Breaking& x, const Breaking& y) { return x.heard < y.heard; });
+        if (m_breaking.size() >= k_most_breaking + k_loud_breaking || here < 2.0f * quietest->heard) return false;
+    }
+    audio::EchoSettings s;
+    s.rays = 16; // as a knock: few echoes, near, no bending
+    s.max_distance = 300.0;
+    s.diffract = false;
+    audio::Play p = audio::to_play(sound, trace_only(scene, physics, at, s), loudness);
+    float loudest = 0.0f;
+    for (const audio::Tap& t : p.taps) loudest = std::max(loudest, t.gain);
+    if (loudest > most) {
+        const float scale = most / loudest;
+        for (audio::Tap& t : p.taps) t.gain *= scale;
+        p.reverb_send *= scale;
+    }
+    p.rate = std::clamp(rate, audio::k_min_rate, audio::k_max_rate);
+    double last = 0.0;
+    for (const audio::Tap& t : p.taps) last = std::max(last, t.delay);
+    m_breaking.push_back({last + made->seconds() / static_cast<double>(p.rate), here});
+    send(std::move(p));
+    ++m_breaks;
     return true;
 }
 

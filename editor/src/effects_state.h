@@ -59,6 +59,8 @@ public:
         u32 weather_cut = 0;  // the weather's left out: past its budgets, the burst cap, or a look found nowhere
         u32 water = 0;        // particles the waterfalls gave (add_burst, Share::water)
         u32 water_cut = 0;    // theirs left out, likewise
+        u32 breaks = 0;       // particles breaking things gave (add_burst, Share::breaks)
+        u32 breaks_cut = 0;   // theirs left out, likewise
         u32 lights = 0;       // effect lights given (lights())
         u32 lights_cut = 0;   // left out: past k_max_effect_lights
     };
@@ -85,6 +87,10 @@ public:
     u32 water_births_per_frame = render::k_max_particles_born / 16;
     u32 water_grounded_per_frame = render::k_max_particles_grounded / 16;
 
+    // What breaks (add_burst, Share::breaks: break_effects.h), apart from all of them.
+    u32 break_births_per_frame = render::k_max_particles_born / 8;
+    u32 break_grounded_per_frame = render::k_max_particles_grounded / 8;
+
     EffectsState();
 
     // The scene's changes followed (entities whose effect is on, visible,
@@ -106,7 +112,7 @@ public:
     // mist and spray): `burst`'s style is set here, its ground counts it as
     // landing. Within its share's budgets (all or nothing) and the burst cap;
     // false: left out (counted). Call after update, before the bursts are taken.
-    enum class Share : u8 { weather, water };
+    enum class Share : u8 { weather, water, breaks };
     bool add_burst(std::string_view look, render::ParticleBurst burst, Share share = Share::weather);
     // Everything spawned forgotten, carries reset; the next follow looks over
     // every entity again.
@@ -203,6 +209,8 @@ private:
     u32 m_weather_grounded = 0;
     u32 m_water_born = 0;
     u32 m_water_grounded = 0;
+    u32 m_break_born = 0;
+    u32 m_break_grounded = 0;
     bool m_taken = true;
     Stats m_stats;
 };

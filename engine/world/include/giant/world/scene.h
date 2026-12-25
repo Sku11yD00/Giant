@@ -700,6 +700,8 @@ struct KitPiece {
 // rocks): placed any number of times by kit entities, which all share its
 // meshes and materials. Changing a kit changes every placement.
 constexpr float k_max_kit_hold = 1000.0f; // Kit::hold
+constexpr float k_max_kit_break_effects = 4.0f; // Kit::break_effects
+constexpr float k_max_kit_bend = 10.0f; // Kit::bend
 constexpr float k_default_kit_strength = 1500.0f; // a 100 kg rock at 15 m/s
 constexpr float k_max_kit_strength = 1e9f;
 // A breakable kit's glass pieces (Material::glass, or Surface::glass: windows) give way at this
@@ -720,6 +722,12 @@ struct Kit {
     // material's makers allow for (a wall out is borne, most of a storey is not). Under 1 shoddy,
     // 0: never weighed, it stands while its pieces touch.
     float hold = 1.0f;
+    // How much dust and chips it throws up as it breaks, and how loud: times what its materials
+    // make by themselves (0: none).
+    float break_effects = 1.0f;
+    // How well what breaks off hangs on, bent, where its material does (steel, the steel in concrete, the
+    // fibres of wood): times what it does by itself (0: it falls clean off).
+    float bend = 1.0f;
     bool operator==(const Kit&) const = default;
 };
 // The blow a kit's piece takes before it comes loose (N s): its own (KitPiece::strength), else the

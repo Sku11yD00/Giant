@@ -813,9 +813,8 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                     // Its test runs k_queue_patience times as long, for that much less ground.)
                     const double queue = k_queue_metres * static_cast<double>(std::max(w.size, 1.0f));
                     if (w.landed && std::hypot(w.feet.x - w.landed->x, w.feet.z - w.landed->z) > queue) w.landed.reset();
-                    const double patience = (to_link && w.follow.remaining(w.feet) < queue) || w.landed ? 1.0 / k_queue_patience
-                                            : w.shoving                                                       ? 1.0 / k_shove_patience
-                                                                                                              : 1.0;
+                    const bool queueing = (to_link && w.follow.remaining(w.feet) < queue) || w.landed;
+                    const double patience = queueing ? 1.0 / k_queue_patience : w.shoving ? 1.0 / k_shove_patience : 1.0;
                     w.stuck_for += simulated * patience;
                     w.expected += static_cast<double>(std::hypot(velocity.x, velocity.z)) * simulated * patience;
                 }

@@ -50,6 +50,18 @@ public:
         float blow = 0.0f; // N s
         bool bullet = false; // small and deep, however light
     };
+    // Where an entity's, or a kit piece's, own frame is now (a mark's `at` is in it). None: gone,
+    // hidden, or split into smaller pieces.
+    struct Frame {
+        DVec3 position{};
+        Quat rotation{};
+    };
+    static std::optional<Frame> frame(const world::Scene& scene, const sim::ScenePhysics& bodies, world::EntityId entity,
+                                      std::optional<u32> piece);
+    // The piece of a kit's placement nearest `point`, of those there now (one come apart: those cut from
+    // it); `far_off`: how far its box is, m. Null: not a kit.
+    static std::optional<u32> nearest_piece(const world::Scene& scene, const sim::ScenePhysics& bodies, world::EntityId entity,
+                                            const DVec3& point, float* far_off = nullptr);
     struct Mark {
         Kind kind = Kind::cracks;
         u32 piece = k_no_piece;

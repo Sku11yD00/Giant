@@ -223,6 +223,19 @@ MaterialStrength strength_of(world::Surface surface) {
     }
 }
 
+Bending bending_of(world::Surface surface) {
+    // (The seam is the whole side of a piece, and little of it is what holds: a beam's flanges, a
+    // slab's half per cent of steel, the outer fibres of a trunk, the paper on a plasterboard.)
+    switch (surface) {
+    case world::Surface::metal: return {0.94f, 2.0e7f, 2.6f, 6.0f};
+    case world::Surface::standard: // (not said: weighed as concrete too)
+    case world::Surface::concrete: return {0.87f, 2.0e6f, 1.9f, 3.5f};
+    case world::Surface::wood: return {0.80f, 3.0e6f, 1.35f, 2.0f};
+    case world::Surface::drywall: return {0.66f, 5.0e4f, 1.7f, 2.5f};
+    default: return {};
+    }
+}
+
 world::Surface weaker(world::Surface a, world::Surface b) { return strength_of(a).pulled <= strength_of(b).pulled ? a : b; }
 
 StressSolver::StressSolver(std::span<const StressBlock> blocks, std::span<const StressBond> bonds, const StressSettings& settings)

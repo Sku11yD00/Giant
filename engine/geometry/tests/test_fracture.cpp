@@ -145,6 +145,45 @@ GIANT_TEST("fracture: a hollow room cuts into closed pieces, the cut faces throu
     check_pieces(r, whole);
 }
 
+GIANT_TEST("fracture: a pole, a plank and a beam cut into strands whose ends lie at different heights") {
+    struct Shape {
+        const char* name;
+        Vec3 size;
+    };
+    for (const Shape& shape : {Shape{"pole", {0.25f, 8.0f, 0.25f}}, Shape{"plank", {0.2f, 3.0f, 0.03f}}, Shape{"beam", {6.0f, 0.3f, 0.2f}},
+                               Shape{"trunk", {1.0f, 20.0f, 1.0f}}, Shape{"post", {0.1f, 1.0f, 0.1f}}}) {
+        const Vec3 half = shape.size * 0.5f;
+        const TriangleMesh m = box(half * -1.0f, half);
+        const bool level = shape.size.x > shape.size.y;
+        const float length_of = std::max(shape.size.x, shape.size.y);
+        for (const u32 seed : {1u, 2u, 3u}) {
+            u32 pieces = 0, under = 0;
+            default_cut_counts(BreakStyle::grain, pieces, under);
+            const CutResult r = cut_mesh(m, {}, k_inside, BreakStyle::grain, pieces, under, seed);
+            check_pieces(r, volume(m));
+            std::vector<std::array<float, 2>> strands; // each's reach along it
+            for (const CutPiece& p : r.pieces) {
+                if (p.level != 1) continue;
+                float lo = 1e9f, hi = -1e9f;
+                for (const Vertex& v : p.mesh.vertices) {
+                    const float at = level ? v.position.x : v.position.y;
+                    lo = std::min(lo, at);
+                    hi = std::max(hi, at);
+                }
+                strands.push_back({lo, hi});
+            }
+            GIANT_CHECK(strands.size() >= 4 && strands.size() <= 48);
+            // Broken across anywhere, some strands run on through the break.
+            u32 clean = 0, looks = 0;
+            for (float at = -0.4f * length_of; at < 0.4f * length_of; at += 0.01f * length_of) {
+                ++looks;
+                clean += std::none_of(strands.begin(), strands.end(), [&](const auto& s) { return s[0] < at - 0.02f * length_of && s[1] > at + 0.02f * length_of; });
+            }
+            GIANT_CHECK(looks > 70 && clean <= looks / 20);
+        }
+    }
+}
+
 GIANT_TEST("fracture: wood splits long along its longest side, brick in courses wider than tall") {
     const TriangleMesh pole = box({-0.15f, 0.0f, -0.15f}, {0.15f, 6.0f, 0.15f});
     const CutResult wood = cut_mesh(pole, {}, k_inside, BreakStyle::grain, 10, 0, 1);

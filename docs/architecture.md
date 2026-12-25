@@ -4386,9 +4386,55 @@ and the rest is weighed again, so a collapse runs through a building. A
 giant's limb pushing on a piece is a load on it. An answer that did
 not settle gives nothing.
 
+Two strikers over against each other on one body (`PhysicsWorld::squeezes`:
+finger and thumb, two hands) crush the pieces they press on once the weaker
+one's grip (`k_grip` times its weight) is over `k_crush` for each N s of the
+piece's strength and metre between them: a hand holds a pole, a giantess's
+snaps it. The same for something loose (a broken-off length in her hand):
+it comes apart where she presses, one piece a step from each side; one with
+no smaller pieces in it is only held.
+
+What shatters (`shatter_reach`: glass most, plaster and drywall a little)
+does not keep to the piece struck: the cracks run on through joined pieces of
+the same material, farther for a harder blow, so a shot leaves a hole and a
+kick takes the pane.
+
 A joint never takes less than a share of what its material stands
 (`MaterialStrength::bears`): brickwork bears a thousandth, and must not run apart for
 one brick out.
+
+What breaks tells of itself (`sim::BreakEvents`, `ScenePhysics::breaks_told`):
+seams torn open, joints given way, things landed, each with its place, the way
+through it, its area, material and size; near ones of a kind (a 2 m cell) are one,
+256 a frame at most. `BreakEffects` (editor) takes them each frame: dust and
+chips out of the seam both ways by the material (`break_look`; their own share
+of the births, `EffectsState::Share::breaks`), 48 a frame, the most seen first;
+3 sounds a frame, the loudest at the listener first and none of a kind within
+about 0.08 s unless twice as loud, slower for something bigger; a shake for a
+player near a heavy landing. `Kit::break_effects` scales one building's,
+`set_break_effects` all of them. 24 breaking sounds play at once (8 more for the loudest),
+of the mixer's 64 voices.
+
+Something loose and heavy (a car, a thrown truck) that breaks what it meets
+goes on through it: when every standing piece it met came loose, it has its
+speed from before the contact back, less what breaking or carrying them along
+took (`break_from_hits`; `ContactHit::velocity_a`, `turning_a` and `_b`). One
+piece that holds stops it. The rubble it pushes ahead strikes the next wall with
+its weight, not each brick's (`PhysicsWorld::pressed_ahead`: 64 loose bodies looked
+through). There is no driven vehicle yet: any body that
+moves by itself does it.
+
+What a player breaks things with (editor): `PhysicsState::swing` is a
+hand tool's blow, on the one piece in reach (`ScenePhysics::knock`: blows wear
+it through, three of a sledgehammer's for a square metre of brick).
+`Explosives` are charges on a piece or a thing, which they go with, or lying;
+a blast's radius goes with the cube root of its kilograms (3 m for one) and
+its impulse with the square of that root (12,000 N s for one), it goes through
+`PhysicsState::impact` as every blow does, sets off charges near it, digs a
+crater, and 4 go off a frame at most. What lies loose near is thrown
+(`ScenePhysics::throw_loose`: by the area it shows, 1,024 bodies, 25 m/s at most).
+A charge whose piece came apart stays on the bit under it, or falls to what is below. A wall in the way does not stop a blast
+yet, and it does not hurt or push the player.
 
 What falls still joined is one body of at most `k_most_chunk` pieces; a
 hard landing breaks off the pieces nearest the blow (a quarter at most at
@@ -4401,6 +4447,46 @@ points of each body as Jolt does), unless something else awake touches it.
 Every hull's shape is made ahead on the builder (`HullShapes`): bodies made
 as a building comes down are put together from them. Settings `stress` and `chunks` of
 `ScenePhysicsSettings` turn either off.
+
+### What bends before it breaks off
+
+What comes loose may still hang on where the material does (`sim::bending_of`:
+steel, the steel in concrete, the fibres of wood, the paper on plasterboard;
+brick, stone, plaster and glass come clean off). `ScenePhysics::bend` looks at the
+seams between the bodies that came apart just now and joins the two with a
+hinge (`PhysicsWorld::add_hinge`, a Jolt hinge with friction and no spring: a
+bend stays bent):
+
+- One hinge for each two bodies, along the edge of the seam it folds toward, about the way
+  its weight and the blow bend it hardest for how thick it is. Never a ring of
+  them: a slab held at both ends tears at the weaker.
+- Its stiffness is a share of what the weight on it bends it with, so the same
+  numbers do for a gutter and a bridge: a slab swings down a radian and stays
+  there, a post kicked over stays leaning. No two are quite alike (by the seam's number).
+- It tears when pulled harder than the seam's share of steel stands, bent too
+  far, or worn by bending back and forth. What would be too heavy, or is thrown
+  too hard for it, is not joined at all.
+- Of a big piece tearing off a building, two in three of the slabs and girders held at their ends by what
+  stands stay there, bent (`hangs_out`; 24 at most): a hole is left ragged.
+- What would hang straight down where it was falls, and nothing hangs as a door does: a panel struck out leaves a hole.
+- Nothing hangs up above its hinge but what is slender (a post), and what a blow
+  knocked out from between others is joined only to what stands: no building
+  is left standing on bent bits of its columns.
+- A steel post struck in three places at most and not thrown away comes loose with what it carries
+  (up to 12 times its weight), as one length, no faster than the blow could send all of it: a kicked lamp post bends at its foot. A length of steel that lands
+  hard crumples: what breaks off it hangs on.
+
+A hinge goes with its bodies, and every blow makes the standing body again, so
+a `Bend` keeps its place and wear by piece and is hung again on the bodies its pieces are of now
+(`mind_bends`, each update after all that breaks). A hanging piece is never held firm
+or let go for room; it sleeps where it hangs, and wakes when what holds it goes.
+A seam bends as well as the worse of its two sides (glass set in concrete does not).
+A save keeps where a piece hangs, not its hinge: loaded, it stays there until something it touched goes, then falls.
+At most `max_bends` (512) at once and 32 a blow. `Kit::bend` scales how stiff and how strong its seams are for one building (not how far they bend or
+how soon they wear), 0 turns it off.
+
+What is struck goes the way that is open: the part of the push toward a neighbour that stands is
+left out and the rest is as fast, else a panel rubs against the wall round it and sticks in its hole.
 
 ### Cutting any mesh to break, and guessing what it is made of (destruction PR 1b)
 
@@ -4418,7 +4504,9 @@ footsteps and breaking all read it.
 `geometry::cut_mesh` (`giant/geometry/fracture.h`) cuts a mesh into closed
 pieces the way its material breaks: Voronoi cells of seeds on its surface,
 in a space scaled per style (`courses` cells wider than tall for brick,
-`grain` long along the longest side for wood, `shards` seeded densest at
+`grain` long along the longest side for wood, a pole, beam or plank in
+strands whose ends lie at different heights (`strands_for`), so that it
+splinters wherever it breaks, `shards` seeded densest at
 the middle for glass, `crumbs` many for plaster and drywall, `few` for
 metal, `chunks` for the rest), and each first-level piece cut again into a
 second level. Every cut is closed with faces of an "inside" material, from
@@ -4527,15 +4615,49 @@ What breaks costs by distance from the camera, in rings:
 - Near (within `ScenePhysicsSettings::simulate_radius`, 600 m, and at most
   `max_loose`, 4096, loose pieces as bodies at once): a loose piece falls
   as its own body (part 4), a felled tree as a dynamic trunk (part 5).
-- Mid (past that, or past the cap): a loose piece comes down at once as
-  rubble with no body (`ScenePhysics::rubble_at`): thrown along its push as
-  far as half a second carries it (10 m at most), laid with its thinnest
-  side down, turned about the up axis by a hash of its placement and index,
-  on the first fixed body a ray down finds that is not its own building
-  (what is falling, or may yet fall, would leave it in the air); at most
-  `rubble_rays` (4096) rays a blow, past them, or when nothing is found,
-  at its building's foot. A piece the physics world refuses a body comes
-  down as rubble too. A tree whose
+- Near, past the cap, or small in a crowd: a loose piece flies with no
+  body (`ScenePhysics::Flight`). Where it will lie is worked out as it
+  comes loose (`come_down`); until then it is drawn along its throw,
+  turning, with one small hop at the end, and the steps know nothing of
+  it. Big pieces take the bodies first; a piece flies once a share of
+  `max_awake` (1536) bodies are awake by its size (the cube root of its
+  volume): an eighth for a chip, all of it at 0.5 m, twice it from 1 m
+  up. 200 wooden poles
+  blown over at once (32,000 strands) were 4,096 bodies and steps of 25 ms
+  on average, 97 ms at worst; now 630 bodies, 4 ms and 11 ms.
+- Rubble (what has flown, and at once what comes loose past
+  `simulate_radius`): thrown along its push (10 m at most, stopped by a
+  fixed body in its way when it flies), its thinnest side down, turned by
+  a hash of its placement and index, on the first fixed body a ray down
+  finds that is not its own building (what is falling, or may yet fall,
+  would leave it in the air; one flying does stop on its building's floors
+  and flies on when they go, `m_perched`); at most `rubble_rays` (4096) rays a blow,
+  past them, or when nothing is found, at its building's foot. It heaps:
+  how high rubble lies is kept by square metre (`m_heaps`), a piece lies on
+  what is there, tipped, and rolls to a lower square while the side is
+  steeper than 0.7 m a metre. At most `max_flying` (32,768) fly at once,
+  more lie there at once. Kept damage keeps a flying piece where it
+  will lie.
+- A heap sets (`ScenePhysics::rest_heaps`, every 30 steps, and
+  `look_at_held` half way between). A loose piece on end with something on
+  it, or on other loose ones, is tipped over once and then gives way as
+  flying rubble (`tip`), so storeys of loose walls do not stand on; a
+  loose pillar alone on the ground may. Pieces that have gone nowhere are
+  held as fixed bodies (`PhysicsWorld::hold`), but for those lying on
+  something still going (a lift, a hand, what falls), so the bottom sets
+  while the rest lands. What is held and has nothing under it any more
+  falls again; a heap touching nothing awake is let go, asleep; a blow
+  within reach or a giant's limb lets go what it strikes. (Until then a
+  bullet or a car meets a held piece as a fixed one.) A piece that shakes
+  in one place for 8 s is held too. A piece the weight pushed through the
+  ground is laid back on it; one gone 500 m under its building's foot, over
+  no ground, is let go for good. A 10 by 10 bay, 6 storey building with its
+  ground floor knocked out: down in 3.5 s (over 20 before), all at rest in
+  9 s built of boxes, 20 s of cut pieces (never before).
+- A blow that brings down more than `blow_pieces` (8192) goes on over the
+  next steps, nearest first, a quarter of that a step
+  (`get_physics` `struck_waiting`).
+- Trees: a tree whose
   trunk has no body (beyond about 450 m, or still waiting for it) struck
   by `impact` is laid down at once (`Forest::lay`): tipped about its foot
   away from the blow until its top meets the first fixed body a ray down
@@ -8274,7 +8396,8 @@ cone round a direction, at a speed, stopping on the ground or not. A spawned
 effect runs its rates for its `duration` after its bursts; an entity's
 `EntityEffect` (on, effect name, rate scale) runs it while on, turned with
 the entity. A built-in library (smoke, fire, sparks, dust_kick, spray, surf_spray, mist, splash,
-embers, debris_chips, splinters, leaves, rain_splash, grit: a look and an effect of each name, made once per
+embers, debris_chips, splinters, brick_chips, plaster_chips, glass_shards, break_dust, brick_dust,
+plaster_dust, explosion, blast_smoke, leaves, rain_splash, grit: a look and an effect of each name, made once per
 process) is always there; the scene's own of a name stands in for the
 built-in one (`find_particle_look`, `find_effect`), so a world can retune
 smoke without naming a new look. Looks are bounded as styles are (and at
@@ -8322,8 +8445,8 @@ goes into water throws spray by its size and speed (a person jumping in as
 built, up to four times); every new dust puff (`sim::Dust` keeps up to 256
 as `DustEvent`s between takings, with what threw it up, rubble, ground or a
 tree, and where from: the ground under the puff; emits swelling a young
-puff, as a trunk bouncing, are none) throws chips off a collapse, leaves off
-a felled tree, dust and chips off a crater or an uprooting, by its radius;
+puff, as a trunk bouncing, are none) throws leaves off
+a felled tree (a collapse's chips fly out of its seams: `BreakEffects`), dust and chips off a crater or an uprooting, by its radius;
 and the player running (3 m/s or more) on dry bare ground (dirt: the
 terrain, or what is made of it; not wet past 0.3, snow past 0.2, nor in
 water, nor carried) kicks a little dust every 1.6 m. Spawning allocates

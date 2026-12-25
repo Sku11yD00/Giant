@@ -937,6 +937,56 @@ PhysicsState::ChopHit PhysicsState::chop(const DVec3& origin, const Vec3& direct
     return out;
 }
 
+PhysicsState::Aim PhysicsState::aim(const DVec3& origin, const Vec3& direction, float reach, sim::BodyId ignore) const {
+    Aim out;
+    const Vec3 way = normalize_or_zero(direction);
+    if (!std::isfinite(reach) || !(reach > 0.0f) || length(way) < 0.5f) return out;
+    sim::PhysicsWorld::RayFilter filter;
+    filter.accept = [this, ignore](sim::BodyId body, u64) { return body != ignore && !m_physics.is_character_body(body); };
+    const auto hit = m_physics.raycast(origin, way, static_cast<double>(reach), filter);
+    if (!hit) return out;
+    out.hit = true;
+    out.point = hit->point;
+    out.normal = hit->normal;
+    out.surface = surface_of(*hit);
+    const sim::ScenePhysics::Owner owner = m_bodies.owner_of(hit->body, hit->part);
+    out.entity = owner.entity;
+    out.piece = owner.piece;
+    out.body = hit->body;
+    out.part = hit->part;
+    return out;
+}
+
+PhysicsState::Swing PhysicsState::swing(const DVec3& origin, const Vec3& direction, float reach, float impulse, sim::BodyId ignore) {
+    Swing out;
+    if (!m_on || !std::isfinite(impulse) || !(impulse > 0.0f)) return out;
+    static_cast<Aim&>(out) = aim(origin, direction, reach, ignore);
+    if (!out.hit) return out;
+    const Vec3 way = normalize_or_zero(direction);
+    if (out.entity != 0 && m_scene_at != nullptr) {
+        m_marks.add(*m_scene_at, m_bodies, {out.entity, out.piece, out.point, out.normal, impulse, false});
+    }
+    sim::BreakEvent told;
+    told.kind = sim::BreakKind::landed;
+    told.surface = out.surface;
+    told.entity = out.entity;
+    told.at = out.point;
+    told.out = out.normal;
+    told.spread = 0.08f;
+    told.size = 0.25f;
+    told.impulse = impulse;
+    m_bodies.tell(told);
+    add_blow({BlowKind::limb, 0, out.point, 0.0f, impulse, way, false});
+    if (m_bodies.breaks(out.body) && out.piece) {
+        const sim::ScenePhysics::Strike strike{out.entity, *out.piece, impulse, way, 4.0f};
+        out.loosened = m_bodies.strike(std::span<const sim::ScenePhysics::Strike>(&strike, 1)).front();
+        return out;
+    }
+    m_physics.add_impulse(out.body, way * impulse, out.point);
+    out.loosened = m_bodies.knock(out.body, out.part, impulse, way);
+    return out;
+}
+
 // A blast's marks: on what a few rays out from it meet, as hard as it is there.
 void PhysicsState::mark_blast(const DVec3& point, float radius, float impulse) {
     if (!m_on || m_scene_at == nullptr || !m_marks.settings.on || !std::isfinite(radius) || !(radius > 0.0f) ||

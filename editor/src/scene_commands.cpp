@@ -2019,6 +2019,8 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                  kit.breakable = existing->breakable;
                  kit.strength = existing->strength;
                  kit.hold = existing->hold;
+                 kit.break_effects = existing->break_effects;
+                 kit.bend = existing->bend;
              }
              const world::Kit* cut_before = state.scene.find_kit(name);
              if (precut && (cut_before == nullptr || !cut_of(*cut_before))) kit.breakable = true; // (a pre-cut file is made to break; breakable: false says otherwise)
@@ -2222,7 +2224,9 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                                             {"placements", placements(state.scene, k->name)},
                                             {"breakable", k->breakable},
                                             {"strength", k->strength > 0.0f ? k->strength : world::k_default_kit_strength},
-                                            {"hold", k->hold}});
+                                            {"hold", k->hold},
+                                            {"break_effects", k->break_effects},
+                                            {"bend", k->bend}});
          }});
 
     add(registry,
@@ -2234,7 +2238,11 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
          "it: a pane goes at a touch). With pieces gone, what is left is weighed: joints left carrying far more than they do in the whole building give one after "
          "another and what they held comes down, so a wall out is borne and most of a storey gone is not. "
          "`hold`: how much more they take, by 1 as a rule (by its material: brick least, steel most), under 1 "
-         "shoddy, over 1 a fort, 0 never weighed (it stands while its pieces touch). Stopping the "
+         "shoddy, over 1 a fort, 0 never weighed (it stands while its pieces touch). `break_effects`: how much dust and chips it throws "
+         "up as it breaks and how loud it is, times what its materials make by themselves (default 1, 0 none, 4 at most). `bend`: how well what breaks off hangs on "
+         "where its material does by itself (steel bends and stays bent, concrete hangs from the steel in it, wood sags on its fibres and "
+         "snaps, plasterboard on its paper; brick, stone, plaster and glass come clean off), times that (default 1, 0 it all comes clean off, "
+         "10 at most). Stopping the "
          "simulation puts every piece back. Undoable.",
          Json{{"type", "object"},
               {"additionalProperties", false},
@@ -2243,7 +2251,9 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                {{"name", {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_name_bytes}}},
                 {"breakable", {{"type", "boolean"}}},
                 {"strength", {{"type", "number"}, {"minimum", 0}, {"maximum", world::k_max_kit_strength}}},
-                {"hold", {{"type", "number"}, {"minimum", 0}, {"maximum", world::k_max_kit_hold}}}}}},
+                {"hold", {{"type", "number"}, {"minimum", 0}, {"maximum", world::k_max_kit_hold}}},
+                {"break_effects", {{"type", "number"}, {"minimum", 0}, {"maximum", world::k_max_kit_break_effects}}},
+                {"bend", {{"type", "number"}, {"minimum", 0}, {"maximum", world::k_max_kit_bend}}}}}},
          false,
          [&state](const Json& args, CommandContext& context) {
              const std::string name = args["name"].get<std::string>();
@@ -2253,13 +2263,17 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
              kit->breakable = args["breakable"].get<bool>();
              kit->strength = args.value("strength", kit->strength);
              kit->hold = args.value("hold", kit->hold);
+             kit->break_effects = args.value("break_effects", kit->break_effects);
+             kit->bend = args.value("bend", kit->bend);
              auto after = std::make_shared<std::vector<world::Kit>>(state.scene.kits);
              context.record(scene_change(
                  state, [&state, before] { state.scene.kits = *before; },
                  [&state, after] { state.scene.kits = *after; }));
              return CommandResult::success({{"name", name}, {"breakable", kit->breakable},
                                             {"strength", kit->strength > 0.0f ? kit->strength : world::k_default_kit_strength},
-                                            {"hold", kit->hold}});
+                                            {"hold", kit->hold},
+                                            {"break_effects", kit->break_effects},
+                                            {"bend", kit->bend}});
          }});
 }
 

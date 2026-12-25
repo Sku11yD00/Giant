@@ -33,6 +33,8 @@
 // work): the toolbar's speaker button, Ctrl+M or mute_sounds lets them be heard again. Not kept.
 #include "chat_bridge.h"
 #include "unseen_frames.h"
+#include "break_effects.h"
+#include "explosives.h"
 #include "editor_commands.h"
 #include "lakes_filling.h"
 #include "live_cells.h"
@@ -747,6 +749,10 @@ int run(const Options& options) {
     state.export_frames = &export_image;
     editor::WeatherEffects weather_effects; // rain splashing, a storm's leaves and grit, near the camera
     state.weather_effects = &weather_effects;
+    editor::BreakEffects break_effects; // dust, chips and sound of what breaks
+    state.break_effects = &break_effects;
+    editor::Explosives explosives; // charges planted
+    state.explosives = &explosives;
     editor::WaterFalls water_falls; // mist and spray at the foot of every waterfall
     editor::WaterShore water_shore; // the water's level near each place: the banks and beaches wet by it
     double swash_kept = 0.0;        // the sea's swash as the shore map was last asked for it
@@ -2061,6 +2067,7 @@ int run(const Options& options) {
         cutscenes.follow(state.scene); // (a key or menu swapped the scene this frame: old events dropped)
         physics.drive_posed(state.scene, cutscenes.poses(), game_delta);
         physics.update(state.scene, scene_frame.take_for_followers(), game_delta);
+        explosives.update(state, game_delta); // fuses, and what goes off
         walkers.after_step(); // drawn where they walked
         ragdolls.after_step(); // posed by their bones (handed to the animation below)
         if (playing) play.after_step(state.camera, game_delta); // the camera at its eyes
@@ -2281,6 +2288,7 @@ int run(const Options& options) {
                 },
                 [&pw](const DVec3& p) { return editor::WeatherEffects::sheltered_in(pw, p); });
         }
+        break_effects.update(state, game_delta); // dust, chips and sound out of the seams that opened
         // Waterfalls' mist and spray (their own share of the births).
         water_falls.update(effects, state.scene.water, water_meshes.version(), state.camera.position, game_delta,
                            {river_below.running() ? std::string_view(river_below.river()) : std::string_view(),

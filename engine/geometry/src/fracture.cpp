@@ -609,6 +609,100 @@ Vec3 style_scale(BreakStyle style, const Vec3& size) {
     }
 }
 
+// How a pole, a beam or a plank is cut (longer than k_slender times it is wide): in strands side by
+// side along it, each in lengths that end at other heights than its neighbours'. Broken across
+// anywhere, some strands reach past the break and some fall short of it: a splintered end.
+struct Strands {
+    std::vector<Vec3> seeds; // (empty: not such a thing)
+    Vec3 scale{1.0f, 1.0f, 1.0f};
+};
+
+// The bounds, on the two axes across `along`, of what a plane at `at` on it meets of the mesh; false: nothing.
+bool section_of(const TriangleMesh& mesh, int along, float at, Bounds& out) {
+    const auto on = [along](const Vec3& v) { return along == 0 ? v.x : along == 1 ? v.y : v.z; };
+    bool any = false;
+    for (usize t = 0; t + 2 < mesh.indices.size(); t += 3) {
+        for (usize e = 0; e < 3; ++e) {
+            const Vec3& p = mesh.vertices[mesh.indices[t + e]].position;
+            const Vec3& q = mesh.vertices[mesh.indices[t + (e + 1) % 3]].position;
+            const float lo = on(p), hi = on(q);
+            if ((lo < at) == (hi < at)) continue;
+            const Vec3 c = p + (q - p) * ((at - lo) / (hi - lo));
+            if (!any) out.low = out.high = c;
+            any = true;
+            out.low = {std::min(out.low.x, c.x), std::min(out.low.y, c.y), std::min(out.low.z, c.z)};
+            out.high = {std::max(out.high.x, c.x), std::max(out.high.y, c.y), std::max(out.high.z, c.z)};
+        }
+    }
+    return any;
+}
+
+Strands strands_for(const TriangleMesh& mesh, u32 count, Random& random) {
+    const Bounds box = bounds_of(mesh);
+    constexpr float k_slender = 4.0f;
+    constexpr float k_least_long = 4.0f; // a length, in strands' widths, at the least
+    const Vec3 size = box.size();
+    const auto part = [](Vec3& v, int axis) -> float& { return axis == 0 ? v.x : axis == 1 ? v.y : v.z; };
+    Vec3 sides = size;
+    int along = size.y >= size.x && size.y >= size.z ? 1 : size.x >= size.z ? 0 : 2;
+    int a = (along + 1) % 3, b = (along + 2) % 3;
+    if (part(sides, b) > part(sides, a)) std::swap(a, b);
+    const float length_of = part(sides, along);
+    Vec3 low = box.low;
+    Strands out;
+    if (count < 2 || !(part(sides, b) > 0.0f) || length_of < k_slender * part(sides, a)) return out;
+    // How wide it is along it, and where: it may lean, bow or taper (the box says nothing of that).
+    constexpr usize k_sections = 24;
+    std::vector<Bounds> sections(k_sections);
+    std::vector<float> widths, depths;
+    for (usize k = 0; k < k_sections; ++k) {
+        const float at = part(low, along) + (static_cast<float>(k) + 0.5f) / static_cast<float>(k_sections) * length_of;
+        if (!section_of(mesh, along, at, sections[k])) return out;
+        Vec3 across_it = sections[k].size();
+        widths.push_back(part(across_it, a));
+        depths.push_back(part(across_it, b));
+    }
+    const auto median = [](std::vector<float> v) {
+        std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(v.size() / 2), v.end());
+        return v[v.size() / 2];
+    };
+    const float wide = median(widths), thick = median(depths);
+    if (!(thick > 0.0f) || !(wide > 0.0f)) return out;
+    // (Branches, arms: not one pole.)
+    if (static_cast<usize>(std::count_if(widths.begin(), widths.end(), [&](float w) { return w > 1.6f * wide; })) > k_sections / 6) return out;
+    if (static_cast<usize>(std::count_if(depths.begin(), depths.end(), [&](float w) { return w > 1.6f * thick; })) > k_sections / 6) return out;
+    // (No more strands than pieces wanted: a match has two.)
+    const u32 across = std::min(count, std::clamp(static_cast<u32>(std::lround(wide / std::max(thick * 0.75f, wide / 4.0f))), 2u, 4u));
+    const float strand = wide / static_cast<float>(across);
+    const u32 deep = thick > 1.5f * strand && 2 * across <= count ? 2u : 1u;
+    const u32 strands = across * deep;
+    const u32 longest = std::max(1u, static_cast<u32>(length_of / (k_least_long * strand)));
+    const u32 lengths = std::min(longest, std::max(1u, (count + strands / 2) / strands));
+    const float each = length_of / static_cast<float>(lengths);
+    part(out.scale, along) = std::clamp(strand / each, 0.02f, 1.0f);
+    // (Neighbours half a length apart, the next a quarter.)
+    constexpr std::array<float, 4> k_staggered{0.0f, 0.5f, 0.25f, 0.75f};
+    for (u32 s = 0; s < strands; ++s) {
+        const u32 x = s % across, z = s / across;
+        const float start = k_staggered[(x + 2 * z + (z & 1u)) % 4];
+        for (u32 k = 0; k <= lengths; ++k) {
+            // Off the strand's middle, another way each length: its ends come out slanting, sharp.
+            const float at = (static_cast<float>(k) + start - 0.25f + 0.3f * (random.unit() - 0.5f)) * each;
+            const float off_x = 0.6f * (random.unit() - 0.5f), off_z = 0.6f * (random.unit() - 0.5f);
+            if (at <= -0.25f * each || at >= length_of + 0.1f * each) continue;
+            Bounds here = sections[std::min(k_sections - 1, static_cast<usize>(std::max(at, 0.0f) / length_of * static_cast<float>(k_sections)))];
+            const float w = part(here.high, a) - part(here.low, a), d = part(here.high, b) - part(here.low, b);
+            Vec3 seed{};
+            part(seed, along) = part(low, along) + at;
+            part(seed, a) = part(here.low, a) + (static_cast<float>(x) + 0.5f + off_x) * w / static_cast<float>(across);
+            part(seed, b) = part(here.low, b) + (static_cast<float>(z) + 0.5f + off_z) * d / static_cast<float>(deep);
+            out.seeds.push_back(seed);
+        }
+    }
+    if (out.seeds.size() < 2) out.seeds.clear();
+    return out;
+}
+
 // Points to grow cells from: on the surface (by area), a little inside it. Shards gather near
 // the middle of the mesh, as glass breaks round where it was hit.
 std::vector<Vec3> seeds_for(const TriangleMesh& mesh, BreakStyle style, u32 count, Random& random) {
@@ -1055,7 +1149,7 @@ void default_cut_counts(BreakStyle style, u32& pieces, u32& under) {
     switch (style) {
     case BreakStyle::chunks: pieces = 24, under = 6; return;
     case BreakStyle::courses: pieces = 24, under = 4; return;
-    case BreakStyle::grain: pieces = 10, under = 5; return;
+    case BreakStyle::grain: pieces = 32, under = 4; return;
     case BreakStyle::shards: pieces = 24, under = 0; return;
     case BreakStyle::crumbs: pieces = 40, under = 0; return;
     case BreakStyle::few: pieces = 6, under = 0; return;
@@ -1116,7 +1210,10 @@ CutResult cut_mesh(const TriangleMesh& mesh, std::span<const u16> materials, u16
     }
 
     Random random(seed);
-    const std::vector<Vec3> seeds = seeds_for(source, style, fit_count(pieces, size), random);
+    Strands strands;
+    if (style == BreakStyle::grain) strands = strands_for(source, fit_count(pieces, size), random);
+    const bool stranded = !strands.seeds.empty();
+    const std::vector<Vec3> seeds = stranded ? std::move(strands.seeds) : seeds_for(source, style, fit_count(pieces, size), random);
     if (seeds.size() < 2) {
         result.error = "the mesh has no surface to cut";
         return result;
@@ -1125,7 +1222,7 @@ CutResult cut_mesh(const TriangleMesh& mesh, std::span<const u16> materials, u16
     bench.most = k_most_gone_through;
     const std::string too_much = "cutting it so fine would take too long (ask for fewer pieces, or cut it beforehand: docs/breakable-files.md)";
     std::vector<Cell> first;
-    if (!cells_of(source, materials, inside, seeds, style_scale(style, size), std::min(pieces * 3, k_most_cut_pieces), bench, first)) {
+    if (!cells_of(source, materials, inside, seeds, stranded ? strands.scale : style_scale(style, size), std::min(pieces * 3, k_most_cut_pieces), bench, first)) {
         result.error = too_much;
         return result;
     }
@@ -1139,12 +1236,15 @@ CutResult cut_mesh(const TriangleMesh& mesh, std::span<const u16> materials, u16
                 const u32 count = fit_count(under, piece_size);
                 if (count < 2) continue;
                 Random own((static_cast<u64>(seed) << 32) ^ (i + 1));
-                const std::vector<Vec3> inner = seeds_for(first[i].mesh, style, count, own);
+                Strands splinters;
+                if (style == BreakStyle::grain) splinters = strands_for(first[i].mesh, count, own);
+                const bool split = !splinters.seeds.empty();
+                const std::vector<Vec3> inner = split ? std::move(splinters.seeds) : seeds_for(first[i].mesh, style, count, own);
                 if (inner.size() < 2) continue;
                 Bench at;
                 at.most = k_most_gone_through / first.size(); // (each its share: which are refused does not hang on which is first)
                 std::vector<Cell> made;
-                const bool done = cells_of(first[i].mesh, first[i].materials, inside, inner, style_scale(style, piece_size), k_most_cut_under, at, made);
+                const bool done = cells_of(first[i].mesh, first[i].materials, inside, inner, split ? splinters.scale : style_scale(style, piece_size), k_most_cut_under, at, made);
                 gone_through += done ? at.gone_through : k_most_gone_through;
                 if (made.size() >= 2) second[i] = std::move(made);
             }

@@ -153,6 +153,8 @@ class EffectsState;
 class CutsceneState;
 class CutsceneExport;
 class ExportFrames;
+class BreakEffects;
+class Explosives;
 class WeatherEffects;
 class WaterFalls;
 class WaterSurf;
@@ -520,6 +522,9 @@ struct EditorState {
     // The weather's particles (rain splashes, storm leaves and grit); set by
     // main (and tests). Null: none.
     WeatherEffects* weather_effects = nullptr;
+    // Dust, chips and sound of what breaks (destruction plan, step 6); set by main.
+    BreakEffects* break_effects = nullptr;
+    Explosives* explosives = nullptr; // charges planted; set by main
     // Waterfalls' mist and spray (water_falls.h); set by main (and tests). Null: none.
     WaterFalls* water_falls = nullptr;
     // A sea's breakers' spray (water_surf.h); set by main. Null: none.

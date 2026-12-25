@@ -1,6 +1,8 @@
 // Physics commands: simulating the scene's bodies (a play button: view
 // state, not undoable), walking it as the player (play mode) and asking the
 // physics world what is where.
+#include "explosives.h"
+#include "break_effects.h"
 #include "editor_commands.h"
 #include "road_bake.h"
 #include "scatter_placer.h"
@@ -140,10 +142,15 @@ Json physics_json(const EditorState& state) {
             {"moved", s.posed},
             {"broken_kits", s.broken_kits},
             {"loose_pieces", s.loose_pieces},
+            {"held", s.firm},
             {"rubble", s.rubble},
+            {"rubble_flying", s.flying},
+            {"struck_waiting", s.struck},
             {"straining", s.straining},
             {"joints_gave", s.bonds_gave},
             {"chunks", s.chunks},
+            {"bends", s.bends},
+            {"bends_torn", s.bends_torn},
             {"strikers", p.world().strikers()},
             {"blows", {{"footfall", p.blow_count(PhysicsState::BlowKind::footfall)},
                        {"limb", p.blow_count(PhysicsState::BlowKind::limb)}}},
@@ -169,10 +176,52 @@ Json physics_json(const EditorState& state) {
             {"marks", marks_json(p)}};
 }
 
+// Where a command aims from and which way: as given, else the camera's. False: a zero direction.
+bool aimed(const EditorState& state, const Json& args, DVec3& origin, Vec3& direction) {
+    origin = state.camera.position;
+    direction = rotate(quat_from_euler({state.camera.pitch_degrees, state.camera.yaw_degrees, 0.0f}), Vec3{0.0f, 0.0f, -1.0f});
+    if (args.contains("origin")) {
+        const Json& o = args["origin"];
+        origin = {o[0].get<double>(), o[1].get<double>(), o[2].get<double>()};
+    }
+    if (args.contains("direction")) {
+        const Json& d = args["direction"];
+        const double dx = d[0].get<double>(), dy = d[1].get<double>(), dz = d[2].get<double>();
+        const double length = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (!(length > 1e-9)) return false;
+        direction = {static_cast<float>(dx / length), static_cast<float>(dy / length), static_cast<float>(dz / length)};
+    }
+    return true;
+}
+
 CommandResult no_physics() { return CommandResult::failure("physics is not available"); }
 
 Json vec(const DVec3& v) { return Json::array({v.x, v.y, v.z}); }
 Json vec(const Vec3& v) { return Json::array({v.x, v.y, v.z}); }
+
+Explosives::Power power_of(const Json& args) {
+    Explosives::Power p;
+    p.kilograms = args.value("kilograms", 1.0f);
+    if (args.contains("radius")) p.radius = args["radius"].get<float>();
+    if (args.contains("impulse")) p.impulse = args["impulse"].get<float>();
+    return p;
+}
+
+Json charge_json(const Explosives::Charge& c) {
+    return {{"id", c.id},
+            {"position", vec(c.at)},
+            {"kilograms", c.power.kilograms},
+            {"radius", Explosives::radius_of(c.power)},
+            {"impulse", Explosives::impulse_of(c.power)},
+            {"fuse", std::isfinite(c.fuse) ? Json(c.fuse) : Json(nullptr)},
+            {"on", c.on != 0 ? Json(c.on) : Json(nullptr)},
+            {"piece", c.piece ? Json(*c.piece) : Json(nullptr)}};
+}
+Json charges_json(const Explosives& e) {
+    Json out = Json::array();
+    for (const Explosives::Charge& c : e.charges()) out.push_back(charge_json(c));
+    return out;
+}
 
 Json shot_hit_json(const PhysicsState::ShotHit& s) {
     const sim::BulletHit& h = s.hit;
@@ -390,7 +439,18 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
              const double seconds = args["seconds"].get<double>();
              const u32 steps = std::max(1u, static_cast<u32>(std::lround(seconds / sim::PhysicsWorld::k_step_seconds)));
              state.physics->flush(state.scene);
-             state.physics->run_steps(steps);
+             if (state.explosives == nullptr || state.explosives->charges().empty()) {
+                 state.physics->run_steps(steps);
+             } else {
+                 // (Fuses burn the while, and what goes off goes off then.)
+                 constexpr u32 k_together = 6;
+                 for (u32 left = steps; left > 0;) {
+                     const u32 now = std::min(left, k_together);
+                     state.physics->run_steps(now);
+                     state.explosives->update(state, now * sim::PhysicsWorld::k_step_seconds);
+                     left -= now;
+                 }
+             }
              Json out = physics_json(state);
              out["stepped"] = steps;
              return CommandResult::success(out);
@@ -521,13 +581,162 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
          }});
 
     add(registry,
+        {"swing",
+         "While simulating, a sledgehammer (or any tool, by its `impulse`) swung from `origin` along `direction`: the first "
+         "thing within `reach` metres takes `impulse` (N s, default 500: a panel of the usual strength in three). A breakable "
+         "kit's piece wears by it and is thrown the way of the swing when it gives, with what it held up falling; one "
+         "already down comes apart; a loose thing is pushed. It is marked, chips fly and it is heard by its material. A tree "
+         "trunk only takes the knock (chop_tree fells it). While playing, the player is passed. Returns `hit` and for a hit `at`, "
+         "`normal`, `surface`, `entity`, `piece` and `loosened` (pieces).",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"properties",
+               {{"origin", triple(1e8, "World metres. Default: the camera.")},
+                {"direction", triple(1e6, "Need not be unit length; not zero. Default: the way the camera looks.")},
+                {"reach", {{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", 1000}, {"description", "Metres. Default 2.5."}}},
+                {"impulse", {{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", 1e9}, {"description", "N s. Default 500."}}}}}},
+         false,
+         [&state](const Json& args, CommandContext&) {
+             if (state.physics == nullptr) return no_physics();
+             if (!state.physics->simulating()) return CommandResult::failure("not simulating (simulate on first)");
+             DVec3 origin;
+             Vec3 direction;
+             if (!aimed(state, args, origin, direction)) return CommandResult::failure("direction is zero");
+             state.physics->flush(state.scene);
+             const sim::BodyId own = state.play != nullptr && state.play->playing() ? state.play->player_body() : sim::k_no_body;
+             const PhysicsState::Swing hit = state.physics->swing(origin, direction, args.value("reach", 2.5f), args.value("impulse", 500.0f), own);
+             Json out{{"hit", hit.hit}};
+             if (hit.hit) {
+                 out["at"] = vec(hit.point);
+                 out["normal"] = vec(hit.normal);
+                 out["surface"] = world::to_string(hit.surface);
+                 out["entity"] = hit.entity;
+                 out["piece"] = hit.piece ? Json(*hit.piece) : Json(nullptr);
+                 out["loosened"] = hit.loosened;
+             }
+             return CommandResult::success(out);
+         }});
+
+    const Json kilograms{{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", Explosives::k_most_kilograms}, {"description", "Of TNT. Default 1."}};
+    const Json blast_radius{{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", 1000}, {"description", "Metres. Default 3 times the cube root of the kilograms."}};
+    const Json blast_impulse{{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", 1e9}, {"description", "N s in its middle. Default 12000 times the square of that root."}};
+    add(registry,
+        {"explode",
+         "While simulating, an explosion at `position` of `kilograms` of TNT: breaks breakable kits within its `radius` by its "
+         "`impulse` (less toward the edge), throws what is loose, fells trees, digs a crater in open ground it lies on, sets "
+         "off charges near it, flashes, smokes, is heard and shakes a player near. A pillar blown out can bring a building "
+         "down. Returns `radius`, `impulse`, `loosened` (pieces), `felled` (trees) and `set_off` (charges).",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", {"position"}},
+              {"properties", {{"position", triple(1e8, "World metres.")}, {"kilograms", kilograms}, {"radius", blast_radius}, {"impulse", blast_impulse}}}},
+         false,
+         [&state](const Json& args, CommandContext&) {
+             if (state.physics == nullptr || state.explosives == nullptr) return no_physics();
+             if (!state.physics->simulating()) return CommandResult::failure("not simulating (simulate on first)");
+             const Json& p = args["position"];
+             state.physics->flush(state.scene);
+             if (state.audio != nullptr) state.audio->update(state.camera, 0.0); // (heard from here)
+             const std::optional<Explosives::Blast> b =
+                 state.explosives->explode(state, power_of(args), {p[0].get<double>(), p[1].get<double>(), p[2].get<double>()});
+             if (!b) return CommandResult::failure("nothing to go off with these numbers");
+             return CommandResult::success({{"radius", b->radius}, {"impulse", b->impulse}, {"loosened", b->loosened}, {"felled", b->felled}, {"set_off", b->set_off}});
+         }});
+
+    add(registry,
+        {"plant_explosive",
+         "While simulating, puts down a charge (`kilograms`, `radius`, `impulse`: as explode): at `position`, or on the first "
+         "thing within `reach` metres of `origin` along `direction` (default: the camera's), or on an entity (`on`: where it is, "
+         "or at `position`, then on a kit's nearest piece; on a thrown dynamic entity: a grenade). It goes with what it is on, "
+         "a kit's piece falling included; when that goes to pieces it falls to what is under it. "
+         "`fuse`: seconds until it goes off; none: when told (detonate). 256 at once; stopping the simulation takes them away. "
+         "Returns the charge.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"properties",
+               {{"position", triple(1e8, "World metres.")},
+                {"origin", triple(1e8, "World metres. Default: the camera.")},
+                {"direction", triple(1e6, "Need not be unit length; not zero. Default: the way the camera looks.")},
+                {"reach", {{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", 1000}, {"description", "Metres. Default 3."}}},
+                {"on", {{"type", "integer"}, {"minimum", 1}, {"description", "An entity's id."}}},
+                {"fuse", {{"type", "number"}, {"minimum", 0}, {"maximum", 86400}, {"description", "Seconds."}}},
+                {"kilograms", kilograms},
+                {"radius", blast_radius},
+                {"impulse", blast_impulse}}}},
+         false,
+         [&state](const Json& args, CommandContext&) {
+             if (state.physics == nullptr || state.explosives == nullptr) return no_physics();
+             if (!state.physics->simulating()) return CommandResult::failure("not simulating (simulate on first)");
+             state.physics->flush(state.scene);
+             DVec3 at{};
+             world::EntityId on = 0;
+             std::optional<u32> piece;
+             if (args.contains("position")) {
+                 const Json& p = args["position"];
+                 at = {p[0].get<double>(), p[1].get<double>(), p[2].get<double>()};
+             }
+             if (args.contains("on")) {
+                 on = args["on"].get<world::EntityId>();
+                 const auto frame = DamageMarks::frame(state.scene, state.physics->bodies(), on, std::nullopt);
+                 if (!frame) return CommandResult::failure("no entity " + std::to_string(on));
+                 if (!args.contains("position")) at = frame->position;
+                 piece = DamageMarks::nearest_piece(state.scene, state.physics->bodies(), on, at);
+             } else if (!args.contains("position")) {
+                 DVec3 origin;
+                 Vec3 direction;
+                 if (!aimed(state, args, origin, direction)) return CommandResult::failure("direction is zero");
+                 const PhysicsState::Aim met = state.physics->aim(origin, direction, args.value("reach", 3.0f),
+                                                                  state.play != nullptr && state.play->playing() ? state.play->player_body() : sim::k_no_body);
+                 if (!met.hit) return CommandResult::failure("nothing within reach to put it on");
+                 at = met.point + DVec3{met.normal.x, met.normal.y, met.normal.z} * 0.05;
+                 on = met.entity;
+                 piece = met.piece;
+             }
+             const std::optional<u32> id = state.explosives->plant(state, power_of(args), at, on, piece, args.value("fuse", Explosives::k_no_fuse));
+             if (!id) return CommandResult::failure("too many charges (256 at once), or bad numbers");
+             return CommandResult::success(charge_json(state.explosives->charges().back()));
+         }});
+
+    add(registry,
+        {"detonate",
+         "Sets off the charges `ids` (default: all; plant_explosive), four a frame, the first placed first; `disarm` true: takes them "
+         "away instead. Returns `count` and the `charges` there are.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"properties",
+               {{"ids", {{"type", "array"}, {"maxItems", Explosives::k_most_charges}, {"items", {{"type", "integer"}, {"minimum", 1}, {"maximum", 4294967295.0}}}}},
+                {"disarm", {{"type", "boolean"}}}}}},
+         false,
+         [&state](const Json& args, CommandContext&) {
+             if (state.explosives == nullptr) return no_physics();
+             std::vector<u32> ids;
+             state.explosives->notice(state);
+             if (args.contains("ids")) {
+                 ids = args["ids"].get<std::vector<u32>>();
+                 if (ids.empty()) return CommandResult::success({{"count", 0}, {"charges", charges_json(*state.explosives)}}); // (none named, not all)
+             }
+             const usize count = args.value("disarm", false) ? state.explosives->disarm(ids) : state.explosives->detonate(ids);
+             return CommandResult::success({{"count", count}, {"charges", charges_json(*state.explosives)}});
+         }});
+
+    add(registry,
+        {"get_explosives", "The `charges` planted (`id`, `position`, `kilograms`, `fuse`: seconds left or null, `on`: the entity or null, `piece`), and `blasts` so far.",
+         Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}}, true,
+         [&state](const Json&, CommandContext&) {
+             if (state.explosives == nullptr) return no_physics();
+             state.explosives->notice(state);
+             return CommandResult::success({{"charges", charges_json(*state.explosives)}, {"blasts", state.explosives->blasts()}});
+         }});
+
+    add(registry,
         {"impact",
          "While simulating, a blow at `point`: the pieces of breakable kits (set_kit_breakable) within "
          "`radius` metres take `impulse` (N s, about mass times speed; less toward the edge), and those it "
          "is enough for come loose, pushed away, with whatever they held up. A footstep, an explosion, a "
          "wrecking ball. Scatter trees (items with `tree`) whose trunk is within reach and takes at least its "
          "strength snap and topple away from the point. Within 600 m of the camera loose pieces fall as "
-         "bodies (4096 at most, pieces still joined one); farther, or past that, they come down at once as rubble lying flat, and "
+         "bodies (4096 at most, pieces still joined one); past that, and small ones once many are awake, they fly to where they "
+         "lie and heap up with no body; farther off they lie there at once, and "
          "trees with no trunk body (beyond about 400 m) are laid down where they fall. What comes down throws "
          "up dust, and what stands round it is marked (set_damage_marks). Stopping the simulation puts every piece back, stands every tree up and clears the dust. Returns `loosened` (pieces), `felled` (trees) and get_physics.",
          Json{{"type", "object"},
@@ -683,6 +892,63 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
              if (args.value("clear", false)) marks.clear();
              marks.set_settings(s);
              return CommandResult::success(marks_json(*state.physics));
+         }});
+
+    add(registry,
+        {"set_break_effects",
+         "How breaking things look and sound, by themselves and by what they are made of: dust and chips out of the "
+         "seams that open (grey off concrete, red off brick, white off plaster, splinters, glass shards, sparks), a "
+         "sound for each (crumble, snap, shatter, clang; creak as a joint gives, thud as a piece lands, lower the "
+         "bigger) and a shake for a player near a heavy one. `dust`, `chips`, `sound`, `shake`: times that (default 1, 0 "
+         "none, 4 at most). `sounds`: other sounds by surface (\"brick\") or by surface and what happens "
+         "(\"brick/torn\", \"brick/gave\", \"brick/landed\"), each a sound's name (load_sound); \"\" puts the made one "
+         "back. One building's own amount: set_kit_breakable's `break_effects`. The looks are particle looks "
+         "(break_dust, brick_dust, plaster_dust, debris_chips, brick_chips, plaster_chips, splinters, glass_shards): "
+         "set_particle_look of that name changes them. With no arguments: as it is. View state, not saved or undoable. "
+         "Returns the settings and `told`, `drawn`, `heard` and `shakes` (events so far).",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"properties",
+               {{"dust", {{"type", "number"}, {"minimum", 0}, {"maximum", BreakEffects::k_most}}},
+                {"chips", {{"type", "number"}, {"minimum", 0}, {"maximum", BreakEffects::k_most}}},
+                {"sound", {{"type", "number"}, {"minimum", 0}, {"maximum", BreakEffects::k_most}}},
+                {"shake", {{"type", "number"}, {"minimum", 0}, {"maximum", BreakEffects::k_most}}},
+                {"sounds", {{"type", "object"}, {"additionalProperties", {{"type", "string"}, {"maxLength", world::k_max_name_bytes}}}}}}}},
+         false,
+         [&state](const Json& args, CommandContext&) {
+             if (state.break_effects == nullptr) return CommandResult::failure("breaking has no effects here");
+             BreakEffects::Settings s = state.break_effects->settings;
+             s.dust = args.value("dust", s.dust);
+             s.chips = args.value("chips", s.chips);
+             s.sound = args.value("sound", s.sound);
+             s.shake = args.value("shake", s.shake);
+             if (const auto it = args.find("sounds"); it != args.end()) {
+                 for (const auto& [of, name] : it->items()) {
+                     const usize slash = of.find('/');
+                     const std::string what = slash == std::string::npos ? "" : of.substr(slash + 1);
+                     if (!world::surface_from_string(of.substr(0, slash)) ||
+                         (slash != std::string::npos && what != "torn" && what != "gave" && what != "landed")) {
+                         return CommandResult::failure("sounds." + of + ": must be a surface, or a surface and /torn, /gave or /landed");
+                     }
+                     const std::string sound = name.get<std::string>();
+                     if (sound.empty()) {
+                         s.sounds.erase(of);
+                         continue;
+                     }
+                     if (state.audio != nullptr && !state.audio->find(sound)) {
+                         return CommandResult::failure("sounds." + of + ": no sound named \"" + sound + "\"; get_audio lists them");
+                     }
+                     s.sounds[of] = sound;
+                 }
+                 if (s.sounds.size() > BreakEffects::k_most_sounds) return CommandResult::failure("sounds: at most 64");
+             }
+             state.break_effects->settings = s;
+             const BreakEffects::Counts& c = state.break_effects->counts();
+             Json sounds = Json::object();
+             for (const auto& [of, name] : s.sounds) sounds[of] = name;
+             return CommandResult::success({{"dust", s.dust}, {"chips", s.chips}, {"sound", s.sound}, {"shake", s.shake},
+                                            {"sounds", std::move(sounds)}, {"told", c.told}, {"drawn", c.drawn}, {"heard", c.heard},
+                                            {"shakes", c.shakes}});
          }});
 
     add(registry,
