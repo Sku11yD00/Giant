@@ -451,6 +451,24 @@ struct HairCardLook {
     bool operator==(const HairCardLook&) const = default;
 };
 
+// Grime and wear laid over a material where it is drawn (the layering GTA VI's art leans on):
+// cheap per-pixel touches that keep many copies of one thing, and one thing's large faces, from
+// looking cloned or factory clean. Automatic: a value not given is the material's surface's
+// (grime_of), so every material has it with nothing set; a value given (0 turns it off) is kept
+// for that material and everything drawn with it.
+struct Grime {
+    // Copies of one thing differ in brightness (0 to 1): each placed copy (an entity, a kit's
+    // piece, a scattered item) gets a tone of its own that stays with it, and its colour is times
+    // 1 - copy_tone / 2 to 1 + copy_tone / 2 by it. Automatic by surface (grime_of): brick and wood
+    // 0.18, concrete 0.14, metal 0.08, dirt 0.22, foliage 0.16, standard 0.12, flesh 0. On a mesh in
+    // parts, every part takes the entity's.
+    std::optional<float> copy_tone;
+    bool operator==(const Grime&) const = default;
+};
+// A material's grime as drawn: each value the material gives, else its surface's.
+struct GrimeValues {
+    float copy_tone = 0.0f;
+};
 // A physically based material (metal/roughness, as artists know it).
 struct Material {
     Vec3 base_color{0.8f, 0.8f, 0.8f}; // linear, 0 to 1
@@ -486,12 +504,17 @@ struct Material {
     // the middle of the thing, so a crown of leaves is lit as one soft,
     // rounded mass instead of a scatter of flat cards. 0: as modelled.
     float canopy = 0.0f;
+    Grime grime; // laid over it where drawn (automatic by `surface`: grime_of)
     MaterialMaps maps; // entities, kit pieces and scatter items (kept, not drawn, on decals and cloth)
     std::optional<SkinLook> skin; // skin (none: not skin); not on the ground
     std::optional<EyeLook> eye;   // an eye (none: not one; never with skin); not on the ground
     std::optional<HairCardLook> hair_cards; // hair on cards (none: not; never with skin or an eye); not on the ground
     bool operator==(const Material&) const = default;
 };
+
+// What `m` lays over its colour (Grime): its own values where given, else its surface's (skin,
+// eyes, hair cards and glass: none). The ground is not given any (render: its layers have theirs).
+GrimeValues grime_of(const Material& m);
 
 // How an entity takes part in physics (giant/sim): fixed collides and
 // never moves (the ground's rocks, a standing house: the default), dynamic
@@ -910,6 +933,17 @@ struct PlayerStart {
     DVec3 position{};
     float yaw_degrees = 0.0f; // -180 to 180
     bool operator==(const PlayerStart&) const = default;
+};
+
+// Falling out of the world (Unreal's Kill Z, a kill plane under a Unity or
+// Godot level): while the world is played, a player whose feet come under
+// `height` is put back at the last checkpoint, the view fading in from
+// black over `fade_seconds`. None set: it falls on (a game then puts a
+// trigger zone with `respawn` under its map itself).
+struct FallLimit {
+    double height = 0.0;       // metres, the world's y
+    float fade_seconds = 0.6f; // 0 to 10
+    bool operator==(const FallLimit&) const = default;
 };
 
 // A camera rig (Cinemachine's virtual cameras, s&box's camera components):
@@ -1490,6 +1524,8 @@ public:
     Clock clock;
     // Where a new game begins (none: wherever the view is; not tracked: compare).
     std::optional<PlayerStart> player_start;
+    // How far down the player may fall while playing (none: no end; not tracked: compare).
+    std::optional<FallLimit> fall_limit;
     // Camera rigs, by name in the order made (not tracked: compare).
     std::vector<CameraRig> camera_rigs;
     // Keys that run commands while playing, by key (sorted), one a key, at
@@ -1666,6 +1702,7 @@ struct WorldIndex {
     std::optional<Weather> weather;
     Clock clock;
     std::optional<PlayerStart> player_start;
+    std::optional<FallLimit> fall_limit;
     std::vector<CameraRig> camera_rigs;
     std::vector<KeyBind> key_binds;
     std::vector<Language> languages;

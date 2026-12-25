@@ -23,6 +23,9 @@
 
 namespace giant::render {
 
+// The tone (0 to gpu::k_copy_tones - 1) an instance of this seed is given (Instance::seed).
+u32 copy_tone_of(u32 seed);
+
 class InstanceStore {
 public:
     explicit InstanceStore(rhi::Device& device);

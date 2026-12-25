@@ -2079,6 +2079,7 @@ int run(const Options& options) {
             (void)triggers.update(state.scene, watch, commands, game_delta, keys_may_run);
         }
         checkpoints.update(state); // (a play begun or stopped forgets the last one's)
+        (void)editor::respawn_fallen(state); // (fallen out of the world: back at the checkpoint)
         // Use points: the one the player could use now found, and its prompt shown (a menu, photo mode
         // or a cutscene that has the player: none).
         if (!play.playing()) {

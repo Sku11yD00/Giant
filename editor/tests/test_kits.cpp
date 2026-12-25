@@ -7,6 +7,7 @@
 
 #include "giant/rhi/rhi.h"
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
 
@@ -59,6 +60,11 @@ GIANT_TEST("kits: made from entities, placed, changed, and undone") {
     GIANT_CHECK(f.run("create_kit", {{"name", "house"}, {"replace", true},
                                      {"pieces", {{{"shape", "sphere"}}, {{"shape", "cube"}}, {{"shape", "plane"}}}}}).ok);
     GIANT_CHECK(f.run("get_kit", {{"name", "house"}}).value["pieces"].size() == 3);
+    // (What a kit reads back makes it again, its automatic grime still automatic.)
+    const Json again = f.run("get_kit", {{"name", "house"}}).value["pieces"];
+    GIANT_CHECK(f.run("create_kit", {{"name", "house again"}, {"pieces", again}}).ok);
+    GIANT_CHECK(f.run("get_kit", {{"name", "house again"}}).value["pieces"] == again && again[0]["grime"]["copy_tone"].is_null());
+    GIANT_CHECK(f.run("undo").ok);
     GIANT_CHECK(f.commands.undo()); // back to two pieces
     GIANT_CHECK(f.state.scene.find_kit("house")->pieces.size() == 2);
     GIANT_CHECK(f.commands.undo()); // the two placements
@@ -228,6 +234,12 @@ GIANT_TEST("kits: placed many times in a cell, each piece's look counted once pe
         if (frame.materials[m].base_color.x > 0.5f) red = m;
     GIANT_CHECK(red != ~0u && frame.users[red] == 3);
     GIANT_CHECK(frame.users[red == 0 ? 1 : 0] == 1 + 6);
+    // Each copy of a piece has a tone of its own (render::Instance::seed): no two placements alike.
+    std::vector<u32> seeds;
+    for (const render::Instance& inst : frame.instances)
+        if (inst.mesh != render::k_no_mesh) seeds.push_back(inst.seed);
+    std::sort(seeds.begin(), seeds.end());
+    GIANT_CHECK(seeds.size() == 10 && seeds.front() != 0 && std::adjacent_find(seeds.begin(), seeds.end()) == seeds.end());
     // Each placement's pieces where the kit puts them (its leg turned with it).
     for (int i = 0; i < 3; ++i) {
         const world::Entity* e = scene.find(desks[static_cast<usize>(i)]);
