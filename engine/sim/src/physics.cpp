@@ -21,6 +21,7 @@
 #include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/RayCast.h>
+#include <Jolt/Physics/Collision/CollidePointResult.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CompoundShape.h>
@@ -589,10 +590,10 @@ struct PhysicsWorld::Impl {
             keep_before(id, step, b->GetPosition(), b->GetRotation());
         }
     }
-    // Where the middles of the awake dynamic bodies were before a step. The sweep of the fast ones
-    // (LinearCast, see create) looks for what they are not touching yet, and a body has a most it may spin
-    // at: one that struck a wall with a corner is against it, still fast, or turned into it, and may be on
-    // the far side of it a step later.
+    // Where the middles of the awake dynamic bodies were before a step. A step finds what a body touches
+    // where it is, not on its way: a brick at 10 m/s would go through a floor 20 cm thick. (Jolt's own sweep,
+    // LinearCast, is not for all of them: it costs a big collapse most of its step again, lets lifts and
+    // hands go through what is on them, and is no help to one that is touching a wall already.)
     struct Middle {
         JPH::BodyID id;
         JPH::RVec3 at;
@@ -606,12 +607,13 @@ struct PhysicsWorld::Impl {
         const JPH::BodyLockInterfaceNoLock& look = system.GetBodyLockInterfaceNoLock();
         for (const JPH::BodyID id : middles_of) {
             const JPH::Body* b = look.TryGetBody(id);
-            if (b != nullptr && b->IsDynamic()) middles.push_back({id, b->GetCenterOfMassPosition()});
+            // (A ragdoll's bone is held by the others: it is swept, see create. Put back alone it would be torn off.)
+            if (b == nullptr || !b->IsDynamic() || b->GetCollisionGroup().GetGroupFilter() != nullptr) continue;
+            middles.push_back({id, b->GetCenterOfMassPosition()});
         }
     }
-    // After the step: one whose middle went through something fixed is put back where it was, no longer
-    // moving into it. (One moved less than it is thin is not through anything. One that went on just as it
-    // was going is looked at too: spinning bricks were seen to leave through a wall so, unslowed.)
+    // After the step: one whose middle went through something fixed is put back on its way to where it met
+    // it, as fast as it was going: the next step finds it there and it strikes, bounces and breaks as any.
     void stop_gone_through() {
         const JPH::BodyLockInterfaceNoLock& look = system.GetBodyLockInterfaceNoLock();
         const JPH::SpecifiedBroadPhaseLayerFilter broad{JPH::BroadPhaseLayer(layers::fixed)};
@@ -621,22 +623,27 @@ struct PhysicsWorld::Impl {
             if (b == nullptr) continue;
             const JPH::Vec3 moved(b->GetCenterOfMassPosition() - w.at);
             const float moved_sq = moved.LengthSq();
-            if (moved_sq < 1e-4f) continue;
-            const float thin = 0.75f * b->GetShape()->GetInnerRadius();
-            if (moved_sq < thin * thin) continue;
+            if (moved_sq < 1e-6f) continue; // (a millimetre)
+            const float thin = b->GetShape()->GetInnerRadius();
             JPH::RayCastResult hit;
             // (Begun inside something it is on its way out.)
             if (!system.GetNarrowPhaseQueryNoLock().CastRay(JPH::RRayCast(w.at, moved), hit, broad, object) || !(hit.mFraction > 0.0f)) continue;
             const JPH::Body* wall = look.TryGetBody(hit.mBodyID);
             if (wall == nullptr) continue;
-            JPH::Vec3 out = wall->GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, w.at + hit.mFraction * moved);
-            if (out.Dot(moved) > 0.0f) out = -out;
-            const JPH::Vec3 v = b->GetLinearVelocity();
-            const JPH::RVec3 back = b->GetPosition() - moved;
-            const JPH::Vec3 kept = v - std::min(v.Dot(out), 0.0f) * out;
-            system.GetBodyInterfaceNoLock().SetPosition(w.id, back, JPH::EActivation::DontActivate);
-            system.GetBodyInterfaceNoLock().SetLinearVelocity(w.id, kept);
+            const float into = -moved.Dot(wall->GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, w.at + hit.mFraction * moved));
+            if (!(into > 0.0f)) continue; // (up out of the ground it was under)
+            // One whose middle is in the air (a hoop, a table) may have it pass what it does not touch: it is
+            // swept, see create.
+            if (!middle_inside(*b->GetShape())) continue;
+            const float share = std::max(hit.mFraction - thin / into, 0.0f); // (its middle a little clear of it)
+            system.GetBodyInterfaceNoLock().SetPosition(w.id, b->GetPosition() - (1.0f - share) * moved, JPH::EActivation::DontActivate);
         }
+    }
+    static bool middle_inside(const JPH::Shape& shape) {
+        if (shape.GetType() == JPH::EShapeType::Convex) return true;
+        JPH::AnyHitCollisionCollector<JPH::CollidePointCollector> any;
+        shape.CollidePoint(JPH::Vec3::sZero(), JPH::SubShapeIDCreator(), any);
+        return any.HadHit();
     }
     // After that step: those it woke (still as it began, so not kept) taken back along their
     // speed, where they would have been a step ago.
@@ -1287,11 +1294,17 @@ struct PhysicsWorld::Impl {
         s.mAngularVelocity = to_jolt(d.angular_velocity);
         s.mUserData = d.user;
         s.mUseManifoldReduction = !d.report_parts; // merged manifolds keep one part's id
-        if (group != nullptr) s.mCollisionGroup = *group;
-        if (d.motion == Motion::dynamic) {
-            // One that moves further in a step than three quarters of its thinnest half is swept there: a brick
-            // at 10 m/s would go through a floor 20 cm thick (one slower costs nothing more).
+        if (group != nullptr) {
+            s.mCollisionGroup = *group;
+        }
+        // Swept when fast: a ragdoll's bone (no doll is left threaded through a wall), and one whose middle
+        // is in the air, up to so many parts (more against as many take tens of milliseconds). For all
+        // others see stop_gone_through.
+        constexpr usize k_most_swept = 64;
+        if (d.motion == Motion::dynamic && (group != nullptr || (d.parts.size() <= k_most_swept && !middle_inside(*shape)))) {
             s.mMotionQuality = JPH::EMotionQuality::LinearCast;
+        }
+        if (d.motion == Motion::dynamic) {
             if (d.mass > 0.0f) {
                 s.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
                 s.mMassPropertiesOverride.mMass = d.mass;
