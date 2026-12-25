@@ -223,7 +223,12 @@ def main() -> int:
         _, err = try_tool("walk_to", {"id": her, "to": [GIANT_TO[0], ground(*GIANT_TO), GIANT_TO[1]], "speed": 1.0})
         if err:
             failures.append(f"walk_to: {err}")
-        try_tool("impact", {"point": [STACK[0], g + 2.0, STACK[1] - 1.0], "radius": 3, "impulse": 4000})
+        # (Knocked over: `impact` loosens breakable kits only, so a heavy slug into the top crates.)
+        for i in (3, 4):
+            _, err = try_tool("fire", {"origin": [STACK[0], g + 0.5 + i * 1.02, STACK[1] - 6.0], "direction": [0, 0, 1],
+                                       "speed": 120.0, "mass": 100.0, "penetration": 0.01})
+            if err:
+                failures.append(f"fire at the crates: {err}")
         editor.hover(120)
         # (open_world's view jump, made before play: its loading shares end before the walk is timed.)
         for _ in range(60):
@@ -231,12 +236,18 @@ def main() -> int:
                 break
             editor.hover(20)
         state = {"recorded": tool("get_engine_info")["frame_times"]["recorded"]}
-        walk = {"times": [], "arriving": {}, "falls": [], "stuck": []}
+        walk = {"times": [], "worst_by_leg": {}, "slow": [], "arriving": {}, "falls": [], "stuck": []}
         leg_now = ["start"]
 
         def frames_since():
-            info = tool("get_engine_info")
+            info = tool("get_engine_info", {"phases_since": state["recorded"], "phases_over_ms": 40.0})
             ft = info["frame_times"]
+            # (A slow frame's phases, where it was on the walk: what to fix.)
+            for f in (ft.get("phases") or {}).get("slow", []):
+                if len(walk["slow"]) < 20:
+                    walk["slow"].append({"leg": leg_now[0], "ms": f["ms"], "cpu_ms": f["cpu_ms"],
+                                         "phases": dict(sorted(f["phases"].items(), key=lambda kv: -kv[1])[:5]),
+                                         "device": f.get("device")})
             new = ft["recorded"] - state["recorded"]
             state["recorded"] = ft["recorded"]
             recent = ft["recent_ms"]
@@ -248,13 +259,18 @@ def main() -> int:
             """Walks the player to `to` (x, z), steering each few frames; True once within 1.2 m."""
             start = time.perf_counter()
             leg_now[0] = name
+            # (Only the walk's own frames: those of a save, a picture or a wait before it are not.)
+            frames_since()
+            leg_times = []
             last = tool("get_player")
             while time.perf_counter() - start < limit_s:
                 p = last["position"]
                 dx, dz = to[0] - p[0], to[1] - p[2]
                 if math.hypot(dx, dz) < 1.2:
                     tool("set_player_input", {"forward": 0.0})
-                    walk["times"] += frames_since()
+                    leg_times += frames_since()
+                    walk["times"] += leg_times
+                    walk["worst_by_leg"][name] = round(max(leg_times, default=0.0), 1)
                     return True
                 tool("set_player_input", {"forward": 1.0, "sprint": sprint, "yaw": yaw_to(dx, dz), "pitch": 0})
                 editor.hover(4)
@@ -266,16 +282,24 @@ def main() -> int:
                     walk["falls"].append({"leg": name, "at": [round(v, 1) for v in now["position"]], "vy": round(vy, 1)})
                 last = now
                 if len(walk["times"]) < 100000:
-                    walk["times"] += frames_since()
+                    leg_times += frames_since()
             tool("set_player_input", {"forward": 0.0})
+            walk["times"] += leg_times
+            walk["worst_by_leg"][name] = round(max(leg_times, default=0.0), 1)
             walk["stuck"].append({"leg": name, "at": [round(v, 2) for v in last["position"]]})
             return False
 
         def drawn():
             info = tool("get_engine_info")
             lf = info["last_frame"]
+            passes = sorted(info["gpu"].get("passes") or [], key=lambda q: -q["ms"])[:8]
             return {"instances": lf["scene_instances"], "clusters": lf["scene_clusters"],
-                    "triangles": lf["scene_triangles"], "gpu_ms": round(info["gpu"]["frame_ms"], 2)}
+                    "triangles": lf["scene_triangles"], "gpu_ms": round(info["gpu"]["frame_ms"], 2),
+                    "gpu_passes": {q["name"]: round(q["ms"], 3) for q in passes}}
+
+        def face_slot():
+            # (The same view at the mouth going down and coming back: looking down the slot, +x.)
+            tool("set_player_input", {"forward": 0.0, "yaw": yaw_to(1.0, 0.0), "pitch": 0})
 
         legs = [("to the doorway", (hx, hz - 8)), ("into the building", (hx, hz)), ("out again", (hx, hz - 8)),
                 ("to the mouth", (MOUTH[0] - 3.0, MOUTH[1])), ("down the ramp", (x0 + 2.0, MOUTH[1])),
@@ -285,6 +309,7 @@ def main() -> int:
         for name, to in legs:
             ok = walk_to(name, to)
             if name == "to the mouth":
+                face_slot()
                 editor.hover(30)
                 # Streamed in as the walk came near (it was past the load radius at the start).
                 reopened = ground(*mid)
@@ -374,6 +399,13 @@ def main() -> int:
                 if not walk_to(name, to):
                     failures.append(f"walk: stuck on the way {name} at {walk['stuck'][-1]['at']}")
                     break
+            # The hills again, from the mouth as before, under the storm the deep view was measured in
+            # (going down it was fair weather): the hills-against-deep GPU cost compares like with like.
+            if walk_to("back to the mouth", (MOUTH[0] - 3.0, MOUTH[1])):
+                face_slot()
+                editor.hover(30)
+                seen["hills_storm"] = drawn()
+                shot("dungeon_mouth_storm")
             # What went on outside meanwhile.
             giant_after = her_feet()
             moved = math.dist(giant_after, inside["giant_before"])
@@ -421,6 +453,8 @@ def main() -> int:
         if walk["falls"]:
             failures.append(f"walk: the player fell {len(walk['falls'])} times: {walk['falls'][:4]}")
         walk["drawn"] = seen
+        if seen.get("deep") and seen.get("hills_storm") and seen["hills_storm"]["gpu_ms"] > 0:
+            walk["deep_gpu_over_hills_storm"] = round(seen["deep"]["gpu_ms"] / seen["hills_storm"]["gpu_ms"], 2)
         if seen.get("deep") and seen.get("hills") and seen["hills"]["clusters"]:
             share = seen["deep"]["clusters"] / max(1, seen["hills"]["clusters"])
             walk["deep_draws_share_of_hills"] = round(share, 3)
