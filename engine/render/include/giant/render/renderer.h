@@ -650,6 +650,14 @@ enum class DecalShape : u32 {
     // left out); `softness` fades its top edge (the waterline), as a
     // fraction of the box's height. `opacity`: how wet (1 soaked).
     wet,
+    // A picture (a scanned crack, a pothole, an oil stain, a tyre mark): the stamp's face shows
+    // `color_map` (times base_color; u along the box's x, v along its z), cut out by its alpha
+    // and faded over `softness` at the box's edges; `normal_map` bends the surface's normal, `roughness_map` (its red, as a
+    // material's cooked roughness-metal image holds it) sets the roughness. With
+    // `depth` and a `height_map` it is sunk by parallax as a hole is, by the map: `depth` metres
+    // down where the map is black, level with the surface where it is `height_surface` or
+    // brighter. Any map may be missing (no colour map: base_color alone).
+    image,
 };
 
 // A box that stamps a material onto whatever surfaces lie inside it, seen
@@ -676,8 +684,23 @@ struct Decal {
     // keep it just tall enough to cover the surface (a taller one stamps the hole onto anything
     // facing up inside it).
     float depth = 0.0f;
+    // DecalShape::image's pictures (k_no_texture: none; the colour map sRGB, the rest linear).
+    TextureId color_map = k_no_texture;
+    TextureId normal_map = k_no_texture;
+    TextureId roughness_map = k_no_texture;
+    TextureId height_map = k_no_texture;
+    float height_surface = 0.5f; // the height map's value level with the surface (0 to 1)
+    // Metres from the camera it is drawn to (0: any distance): it fades out over the last
+    // quarter before that, so it never pops in or out, and past it costs nothing.
+    float reach = 0.0f;
 };
 inline constexpr float k_max_decal_depth = 100.0f;
+// How much of a decal shows at `distance` metres from the camera with that `reach` (1 to 0).
+inline float decal_fade(float reach, float distance) {
+    if (!(reach > 0.0f)) return 1.0f;
+    const float t = (reach - distance) / (0.25f * reach);
+    return t <= 0.0f ? 0.0f : (t >= 1.0f ? 1.0f : t * t * (3.0f - 2.0f * t));
+}
 
 struct Lighting {
     Vec3 sun_direction{0.0f, 1.0f, 0.0f}; // unit, towards the sun
@@ -1178,6 +1201,16 @@ struct RenderSettings {
     // voxel cone's blocks. Within it a mirror with a far limit leaves out what
     // its image shows under 3 pixels across.
     float planar_water_far = 500.0f;
+    // Whether water that has the mirrored view traces the voxels' reflection
+    // as well, for what that view leaves out (small things past its reach,
+    // what its image does not hold where waves turn the mirror direction
+    // far). Off by default: the cone's blocky light lay over a choppy sea
+    // near a wooded shore as murky green patches, and it was the costliest
+    // part of the water's shading (0.5 to 1.9 ms of a 1920 x 1080 screen of
+    // sea on an RTX 5090, PC water_cost6). Water without the view (rivers,
+    // water past planar_water_distance) and what of it lies past
+    // planar_water_far trace it as before.
+    bool planar_water_cone = false;
     // How far from the mirrored eye water's image shows the GPU foliage
     // grown for the frame (grass, bushes; metres, 0 to 1000; 0: none): its
     // blades are many small triangles, and nothing hides them in the image.
@@ -1674,6 +1707,12 @@ struct WaterVertex {
     // far side all lies at the most, its pattern drawn out across).
     float course_along = -1.0f;
     float course_across = 0.0f;
+    // How wide the river is there, metres (what lies near its banks is told by it; 0: not said, a plume's).
+    float course_width = 0.0f;
+    // What rides the swell without being the sea (a river's plume spreading over it): how much of the sea
+    // under it shows through, 0 (none: it covers it) to 1. Where it has thinned out nothing of it is left,
+    // so it ends at no line. Only with `swell` (its `slope_x`, `slope_z` are then not used: it lies as the sea).
+    float thinned = 0.0f;
 };
 // Water that moves (FrameInput::water_sim; living ground, piece 3b): one
 // window of simulated water on the GPU (core's ShallowWater, step for step)
@@ -1898,6 +1937,8 @@ inline constexpr u32 k_max_far_tiles = 1u << 18;
 // What one frame draws at most (the rest are left out: RenderStats::water_overflow).
 inline constexpr u32 k_max_water_vertices = 1u << 18;
 inline constexpr float k_water_course_period = 512.0f;             // metres down a river its own place wraps at (WaterVertex::course_along)
+inline constexpr u32 k_water_course_rapids = 255;                  // a coursed vertex's rapids word: its rapids in this many steps, its width in
+                                                                   // quarter metres over them, and in the fraction what is left of its quarter metre across
 inline constexpr float k_water_course_across_most = 254.0f / 4.0f; // metres across it, at most
 inline constexpr u32 k_max_water_triangles = 1u << 18;
 inline constexpr u32 k_max_water_looks = 256;
@@ -2128,6 +2169,7 @@ struct RenderStats {
     bool ambient_occlusion = false;  // GTAO on
     bool half_size_bounce = false;   // bounce light worked out at half size (RenderSettings::half_size_bounce)
     bool sun_pass = false;           // sun shadows looked up in their own pass (RenderSettings::sun_pass)
+    bool lean_shading = false;       // shaded without soft sun lookups (sun_pass, or no shadows)
     bool edge_pass = false;          // edge pixels' other surfaces shaded in their own pass (RenderSettings::edge_pass)
     u32 edge_room = 0;               // the surfaces it has room to list (more are shaded by shading itself)
     bool contact_shadows = false;    // the sun's contact shadows marched
@@ -3114,7 +3156,7 @@ private:
     // freed after a while without skin) and the kernel.
     rhi::PipelineHandle m_resolve_spread;
     rhi::PipelineHandle m_resolve_direct_spread;
-    // The same four with the sun's shadows from cs_sun (resolve.slang's g_lean: no soft lookup).
+    // The same four with the sun's shadows from cs_sun, or none (resolve.slang's g_lean: no soft lookup).
     rhi::PipelineHandle m_resolve_lean;
     rhi::PipelineHandle m_resolve_direct_lean;
     rhi::PipelineHandle m_resolve_spread_lean;
@@ -3388,6 +3430,8 @@ private:
     // Global illumination.
     std::unique_ptr<VoxelLight> m_light_plan;
     std::unique_ptr<VoxelLightBudget> m_gi_budget; // bricks a frame held to gi_ms_per_frame
+    Lighting m_gi_light_before{};   // the last frame's light outside, with m_gi_light_known (VoxelLight::jumped)
+    bool m_gi_light_known = false;
     std::array<u32, 2> m_gi_lit_before{}; // bricks lit the last two frames (the GPU's timings are a frame or two late)
     float m_gi_timed = -1.0f;             // the "gi" time last taken in (the same frame's is not taken twice)
     u32 m_gi_allowed = 0;                 // bricks allowed this frame

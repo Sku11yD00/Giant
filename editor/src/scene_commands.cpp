@@ -66,8 +66,11 @@ std::string utf8_stem(const std::string& path) {
 }
 
 Json decal_json(const world::DecalSettings& d) {
-    return {{"shape", world::to_string(d.shape)}, {"opacity", d.opacity}, {"softness", d.softness},
-            {"seed", d.seed}, {"depth", d.depth}};
+    Json j{{"shape", world::to_string(d.shape)}, {"opacity", d.opacity}, {"softness", d.softness},
+           {"seed", d.seed}, {"depth", d.depth}, {"reach", d.reach}};
+    if (!d.height_map.empty()) j["height_map"] = d.height_map;
+    if (d.shape == world::DecalShape::image) j["height_surface"] = d.height_surface;
+    return j;
 }
 
 // The look an entity gives a part of its mesh (world::PartLook), as `parts` takes it.
@@ -148,7 +151,8 @@ Json entity_json(const Entity& e) {
     if (e.person != 0) j["person"] = e.person; // it stands for this person (get_people): made by the editor, never saved
     const world::DecalSettings none;
     if (e.shape == world::Shape::decal || e.decal.shape != none.shape || e.decal.opacity != none.opacity ||
-        e.decal.softness != none.softness || e.decal.seed != none.seed || e.decal.depth != none.depth) {
+        e.decal.softness != none.softness || e.decal.seed != none.seed || e.decal.depth != none.depth ||
+        e.decal.height_map != none.height_map || e.decal.height_surface != none.height_surface || e.decal.reach != none.reach) {
         j["decal"] = decal_json(e.decal); // kept when the shape changes, as mesh and kit are
     }
     if (e.shape == world::Shape::cloth || !(e.cloth == world::ClothSettings{})) {
@@ -318,9 +322,12 @@ Json entity_properties() {
           {"additionalProperties", false},
           {"properties",
            {{"shape",
-             {{"enum", {"disc", "rectangle", "ring", "splat", "cracks"}},
+             {{"enum", {"disc", "rectangle", "ring", "splat", "cracks", "image"}},
               {"description", "The stamp's mask. splat (mud, blood, scorch) and cracks "
-                              "(impacts, footfalls) vary with seed. Default disc."}}},
+                              "(impacts, footfalls) vary with seed. image: a picture (a scanned crack, a "
+                              "pothole, an oil stain): the entity's `maps` over the stamp, base_color "
+                              "(times its colour) cut out by its alpha or the opacity map, normal and "
+                              "roughness; softness fades the box's edges. Default disc."}}},
             {"opacity", number(0, 1, "How much it covers the surface. Default 1.")},
             {"softness", number(0, 1, "Edge fade, as a fraction of the stamp. Default 0.1.")},
             {"seed", {{"type", "integer"}, {"minimum", 0}, {"maximum", 4294967295.0},
@@ -328,7 +335,17 @@ Json entity_properties() {
             {"depth", number(0, world::k_max_decal_depth,
                              "Metres: a hole this deep seen in a disc, rectangle or splat stamp (a pothole, a "
                              "crater), by parallax: its walls slope over softness (small: steep). The surface "
-                             "itself does not change. Default 0 (flat).")}}},
+                             "itself does not change. An image sinks by its height_map instead. Default 0 "
+                             "(flat).")},
+            {"height_map", {{"type", "string"},
+                            {"description", "An image decal's height image (its red; \"\" none): with depth, "
+                                            "the picture sinks by it, depth metres where it is black, level "
+                                            "with the surface where it is height_surface or brighter."}}},
+            {"height_surface", number(0.01, 1, "The height image's value level with the surface. Default 0.5 "
+                                               "(a scan's displacement); 1 for white-is-level images.")},
+            {"reach", number(0, world::k_max_decal_reach,
+                             "Metres from the camera it is drawn to, fading out over the last quarter so it "
+                             "never pops; past it it costs nothing. Default 0: any distance.")}}},
           {"description", "Decal settings (shape decal). The box's scale is its size: x and z "
                           "the stamp, y how deep it reaches. Rotate it to stamp walls. Uses "
                           "base_color, roughness, metallic and emissive."}}},
@@ -731,6 +748,22 @@ std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
         e.decal.softness = d.value("softness", e.decal.softness);
         e.decal.seed = d.value("seed", e.decal.seed);
         e.decal.depth = d.value("depth", e.decal.depth);
+        e.decal.height_surface = d.value("height_surface", e.decal.height_surface);
+        e.decal.reach = d.value("reach", e.decal.reach);
+        if (d.contains("height_map")) {
+            const std::string given = d["height_map"].get<std::string>();
+            if (given.empty()) {
+                e.decal.height_map.clear();
+            } else {
+                const std::string file = MeshLibrary::normalize(given);
+                std::error_code ec;
+                const std::u8string utf8(file.begin(), file.end());
+                if (!std::filesystem::is_regular_file(std::filesystem::path(utf8), ec)) {
+                    return "decal.height_map: no file " + file;
+                }
+                e.decal.height_map = file;
+            }
+        }
     }
     if (args.contains("cloth")) {
         const Json& c = args["cloth"];
@@ -1013,6 +1046,7 @@ Json render_settings_json(const EditorState& state) {
             {"planar_water_scale", state.render_settings.planar_water_scale},
             {"planar_water_distance", state.render_settings.planar_water_distance},
             {"planar_water_far", state.render_settings.planar_water_far},
+            {"planar_water_cone", state.render_settings.planar_water_cone},
             {"planar_water_foliage", state.render_settings.planar_water_foliage},
             {"shadows", state.render_settings.shadows},
             {"shadow_pages_per_frame", state.render_settings.shadow_pages_per_frame},
@@ -1341,6 +1375,13 @@ std::vector<std::string> meshes_used(const world::Scene& scene, bool looks_and_k
     return out;
 }
 
+// A mesh on its way in the background (MeshLibrary::load_later).
+Json loading_json(const std::string& path, const MeshLibrary::Loading& l) {
+    Json out{{"path", path}, {"seconds", l.seconds}, {"meshes_made", l.meshes_made}};
+    if (l.meshes > 0) out["meshes"] = l.meshes;
+    return out;
+}
+
 // Imports each file not imported yet; returns the ones that failed (at most 100).
 Json import_meshes(EditorState& state, const std::vector<std::string>& paths) {
     Json errors = Json::array();
@@ -1616,6 +1657,11 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                   {"minimum", 0},
                   {"maximum", 1},
                   {"description", "With from_file: every piece's sway in the wind (default 0)."}}},
+                {"background",
+                 {{"type", "boolean"},
+                  {"description", "With from_file: read the file in the background while the editor goes on (a tree of "
+                                  "millions of triangles takes seconds). Until its meshes are there the answer is "
+                                  "loading: true with how far they are, and no kit is made: ask again, the same way."}}},
                 {"origin", triple(-1e8, 1e8, "With from_entities: the kit's origin in the world.")},
                 {"replace_entities",
                  {{"type", "boolean"},
@@ -1645,6 +1691,9 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
              if (args.contains("sway") && !args.contains("from_file")) {
                  return CommandResult::failure("sway goes with from_file (a piece has its own)");
              }
+             if (args.contains("background") && !args.contains("from_file")) {
+                 return CommandResult::failure("background goes with from_file");
+             }
              // A file whole: its pieces as if given, each imported now (so what is wrong with the
              // file is said here, not by a kit that draws nothing).
              if (!args.contains("from_entities") &&
@@ -1654,6 +1703,7 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
              Json file_pieces = Json::array();
              std::chrono::steady_clock::time_point file_started;
              ClusterCache::Stats file_kept;
+             float file_seconds = 0.0f; // (read in the background: what it took there)
              // A pre-cut breakable file (breakable.h): its pieces, levels and hulls as the file says.
              std::optional<std::vector<world::KitPiece>> precut;
              Json precut_problems = Json::array();
@@ -1686,9 +1736,27 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                  }
                  file_started = std::chrono::steady_clock::now();
                  file_kept = state.meshes->cluster_cache().stats();
+                 const bool background = args.value("background", false);
+                 if (background) {
+                     Json on_the_way = Json::array();
+                     std::string failed;
+                     for (const std::string& path : paths) {
+                         const MeshLibrary::Loading l = state.meshes->load_later(path, replace);
+                         if (!l.done) on_the_way.push_back(loading_json(MeshLibrary::normalize(path), l));
+                         if (l.done && l.loaded.mesh == nullptr && failed.empty()) failed = l.loaded.error;
+                     }
+                     if (failed.empty() && !on_the_way.empty()) {
+                         return CommandResult::success({{"name", name}, {"loading", true}, {"meshes", std::move(on_the_way)}});
+                     }
+                     for (const std::string& path : paths) {
+                         file_seconds = std::max(file_seconds, state.meshes->load_later(path, false).seconds);
+                         state.meshes->forget_loading(path);
+                     }
+                     if (!failed.empty()) return CommandResult::failure(failed);
+                 }
                  for (const std::string& path : paths) {
                      // (Replacing a kit reads its file again: an export made anew is what it shows.)
-                     const MeshLibrary::Loaded m = replace ? state.meshes->reload(path) : state.meshes->load(path);
+                     const MeshLibrary::Loaded m = replace && !background ? state.meshes->reload(path) : state.meshes->load(path);
                      if (m.mesh == nullptr) return CommandResult::failure(m.error);
                      const usize bar = path.find('|');
                      const bool taken = std::any_of(paths.begin(), paths.end(), [](const std::string& other) { return other.ends_with("|whole"); });
@@ -1825,7 +1893,7 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                  // How long its meshes took, and how many big ones were made now (kept on disk for
                  // the next time) or read back from an earlier time.
                  const ClusterCache::Stats now = state.meshes->cluster_cache().stats();
-                 result["import_seconds"] = std::chrono::duration<double>(std::chrono::steady_clock::now() - file_started).count();
+                 result["import_seconds"] = static_cast<double>(file_seconds) + std::chrono::duration<double>(std::chrono::steady_clock::now() - file_started).count();
                  result["big_meshes_built"] = now.built - file_kept.built;
                  result["big_meshes_read"] = now.read - file_kept.read;
              }
@@ -1834,7 +1902,7 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
 
     add(registry,
         {"delete_kit",
-         "Removes a kit. Refused while entities or scatter layers place it (delete or change those first). Undoable.",
+         "Removes a kit. Refused while entities, scatter layers or roadside props place it (delete or change those first). Undoable.",
          Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["name"],
              "properties": {"name": {"type": "string", "minLength": 1, "maxLength": 128}}})"),
          false,
@@ -1861,6 +1929,14 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                          return CommandResult::failure("prefab \"" + p.name + "\" places \"" + name +
                                                        "\"; change or remove it first");
                      }
+                 }
+             }
+             for (usize k = 0; k < state.scene.recipe.steps.size(); ++k) {
+                 const world::RecipeStep& s = state.scene.recipe.steps[k];
+                 if (std::any_of(s.props.begin(), s.props.end(), [&](const world::RoadPropRule& r) { return r.kit == name; }) ||
+                     std::any_of(s.prop_changes.begin(), s.prop_changes.end(), [&](const world::RoadPropChange& p) { return p.kit == name; })) {
+                     return CommandResult::failure("the ground recipe's step " + std::to_string(k) + " stands \"" + name +
+                                                   "\" along its path; change its props first (dress_road, set_ground_recipe)");
                  }
              }
              if (state.world != nullptr && state.world->active(state.scene_generation) &&
@@ -2397,9 +2473,13 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "brought are not written (the world's files stay its own, and its own thing of a name a mod replaced is kept "
          "as it was); a change made to one of those is not saved (nor one made anew under such a name), and they are named in "
          "`mods_things_not_saved` (names only, at most 32; `mods_things_not_saved_count` is how many there are). "
-         "Refused when the world's people would need what only a mod brings, or its entities or scatter place a kit only a mod brings.",
+         "Refused when the world's people would need what only a mod brings, or its entities or scatter place a kit only a mod brings. "
+         "With `snapshot` (default true) the view as it is now (no editor panels) is kept as the world's picture in the Assets "
+         "panel (snapshot.png in its folder; not when it has a picture of its own, set_asset_picture, while playing or "
+         "simulating, or when nothing changed and it has one); `snapshot` in the result says whether one was taken.",
          Json::parse(R"({"type": "object", "additionalProperties": false,
-             "properties": {"folder": {"type": "string", "minLength": 1, "maxLength": 1024}}})"),
+             "properties": {"folder": {"type": "string", "minLength": 1, "maxLength": 1024},
+                            "snapshot": {"type": "boolean"}}})"),
          false,
          [&state](const Json& args, CommandContext&) {
              if (state.world == nullptr) {
@@ -2438,7 +2518,14 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                  return CommandResult::failure(saved.error);
              }
              std::error_code error;
+             // Not while a game is played or simulated (a script's save there must not stop the frame for a
+             // picture), nor when nothing changed and it has one already.
+             const bool in_game = (state.play != nullptr && state.play->playing()) || (state.physics != nullptr && state.physics->simulating());
+             const bool unchanged = saved.cells_written == 0 && saved.cells_removed == 0 &&
+                                    std::filesystem::exists(w.folder() / path_from_utf8(std::string(k_folder_snapshot)), error);
+             const bool snapshot = args.value("snapshot", true) && !in_game && !unchanged && write_world_snapshot(state, w.folder()).empty();
              Json result = {{"folder", path_to_utf8(std::filesystem::absolute(w.folder(), error))},
+                            {"snapshot", snapshot},
                             {"cells_written", saved.cells_written},
                             {"cells_removed", saved.cells_removed},
                             {"cells", saved.cells},
@@ -2474,7 +2561,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "The open world's streaming: cells with a file, loaded, being read, parsed and waiting, "
          "failed (see the log), cells with unsaved edits, entities in the scene, cells whose file "
          "holds terrain (ground) and tiles loaded and unloaded, cells that load from farther than the rest "
-         "because a giant character stands in them (seen_far), the far ground (coarse chunks of "
+         "because a giant character stands in them (seen_far), cells play keeps loaded however far the camera "
+         "goes because something live is in them (held: a walker, a knocked body, a ragdoll), the far ground (coarse chunks of "
          "the terrain past the loaded cells: files, loaded, with a mesh, drawing, by level), and the "
          "streaming settings.",
          Json{{"type", "object"}, {"additionalProperties", false}}, true,
@@ -2503,6 +2591,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                   {"tiles_loaded", s.tiles_loaded},
                   {"tiles_unloaded", s.tiles_unloaded},
                   {"seen_far", s.seen_far},
+                  {"held", s.held},
                   {"far_ground", state.far_ground != nullptr ? far_ground_json(*state.far_ground) : Json(nullptr)},
                   {"streaming", streaming_json(*state.world, state.far_ground, state.scatter)}});
          }});
@@ -2587,7 +2676,11 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
               {"required", {"path"}},
               {"properties",
                {{"path", {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_mesh_path_bytes}}},
-                {"reload", {{"type", "boolean"}}}}}},
+                {"reload", {{"type", "boolean"}}},
+                {"background",
+                 {{"type", "boolean"},
+                  {"description", "Read it in the background while the editor goes on: the answer is loading: true with "
+                                  "how far it is until it is there. Ask again, the same way."}}}}}},
          false,
          [&state](const Json& args, CommandContext&) {
              if (state.meshes == nullptr) {
@@ -2604,6 +2697,20 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                      return CommandResult::success({{"path", MeshLibrary::normalize(path)}, {"animation_file", true},
                                                     {"characters", characters}});
                  }
+             }
+             if (args.value("background", false)) {
+                 if (state.play != nullptr && state.play->playing()) {
+                     return CommandResult::failure("playing: a file is imported in the background while editing (play off first)");
+                 }
+                 const MeshLibrary::Loading l = state.meshes->load_later(path, args.value("reload", false));
+                 if (!l.done) {
+                     Json far = loading_json(MeshLibrary::normalize(path), l);
+                     far["loading"] = true;
+                     return CommandResult::success(std::move(far));
+                 }
+                 state.meshes->forget_loading(path);
+                 if (l.loaded.mesh == nullptr) return CommandResult::failure(l.loaded.error);
+                 return CommandResult::success(mesh_json(*l.loaded.mesh));
              }
              const MeshLibrary::Loaded m = args.value("reload", false) ? state.meshes->reload(path)
                                                                         : state.meshes->load(path);
@@ -2624,7 +2731,11 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                      if (m->path.find(MeshLibrary::k_chop_marker) == std::string::npos) list.push_back(mesh_json(*m));
                  }
              }
-             return CommandResult::success({{"meshes", std::move(list)}});
+             Json on_the_way = Json::array();
+             if (state.meshes != nullptr) {
+                 for (const auto& [path, l] : state.meshes->loading()) on_the_way.push_back(loading_json(path, l));
+             }
+             return CommandResult::success({{"meshes", std::move(list)}, {"loading", std::move(on_the_way)}});
          }});
 
     add(registry,
@@ -2757,7 +2868,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "the camera's height over it). planar_water_far: metres from the mirrored camera past which nothing is "
          "drawn into water's image but what is big, as for a mirror (default 500; 0: no limit; planar_reflection_far "
          "is a mirror's): further "
-         "things show by the screen's and the voxels' reflections as before. Water gets a view only while the "
+         "things show by the screen's reflections (within 200 m), and by the voxels' where planar_water_cone is on (default off: "
+         "water with the image leaves the voxels' reflection out, its costliest part, which lay on a choppy sea as "
+         "murky patches; water without the image, a river, and water past planar_water_far always trace it). Water gets a view only while the "
          "frame draws some of it, and the image has no ground textures (terrain shows its flat colour). "
          "planar_water_foliage: metres from the mirrored camera within which water's image shows the GPU grass and "
          "bushes grown for the frame (default 60; 0: none; a mirror's image never does). "
@@ -2941,6 +3054,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"planar_reflection_far",
                  number(0, 100000, "Metres past which nothing is drawn into a mirror's image. Default 250; 0: no limit.")},
                 {"planar_water", {{"type", "boolean"}}},
+                {"planar_water_cone", {{"type", "boolean"}}},
                 {"planar_water_scale", number(0.25, 1, "Water's mirror image, of the frame's size. Default 0.5.")},
                 {"planar_water_distance", number(0, 10000, "Metres within which water gets its mirror image. Default 150.")},
                 {"planar_water_far", number(0, 100000, "Metres past which nothing but big things is drawn into water's image. Default 500; 0: no limit.")},
@@ -3126,6 +3240,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.planar_water_scale = args.value("planar_water_scale", r.planar_water_scale);
              r.planar_water_distance = args.value("planar_water_distance", r.planar_water_distance);
              r.planar_water_far = args.value("planar_water_far", r.planar_water_far);
+             r.planar_water_cone = args.value("planar_water_cone", r.planar_water_cone);
              r.planar_water_foliage = args.value("planar_water_foliage", r.planar_water_foliage);
              r.shadows = args.value("shadows", r.shadows);
              r.shadow_pages_per_frame = args.value("shadow_pages_per_frame", r.shadow_pages_per_frame);

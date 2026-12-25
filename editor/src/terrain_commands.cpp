@@ -9,6 +9,7 @@
 #include "ground_scan.h"
 #include "road_meshes.h"
 #include "road_scars.h"
+#include "road_props.h"
 #include "road_wear.h"
 #include "world_streaming.h"
 
@@ -459,9 +460,10 @@ Json height_range(const Terrain& t, const std::vector<CellCoord>& cells, JobSyst
         float high = std::numeric_limits<float>::lowest();
         for (usize k = begin; k < end; ++k) {
             if (const Terrain::Heights* h = t.find(cells[k])) {
-                const auto [a, b] = std::minmax_element(h->begin(), h->end());
-                low = std::min(low, *a);
-                high = std::max(high, *b);
+                for (const float v : *h) { // (a hole's NaN counts for neither)
+                    if (v < low) low = v;
+                    if (v > high) high = v;
+                }
             }
         }
         const std::lock_guard lock(mutex);
@@ -578,6 +580,8 @@ world::BrushOp brush_op(const std::string& name) {
     if (name == "lower") return world::BrushOp::lower;
     if (name == "smooth") return world::BrushOp::smooth;
     if (name == "flatten") return world::BrushOp::flatten;
+    if (name == "hole") return world::BrushOp::hole;
+    if (name == "fill") return world::BrushOp::fill;
     return world::BrushOp::raise;
 }
 
@@ -947,7 +951,12 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
         {"sculpt_terrain",
          "Sculpts the ground with a round brush along a stroke (one point is one dab): raise or "
          "lower (strength in metres at the centre), smooth (towards the average of each sample's "
-         "neighbours) or flatten (towards `height`; strength 0 to 1 is how far a dab goes). The "
+         "neighbours) or flatten (towards `height`; strength 0 to 1 is how far a dab goes); hole "
+         "takes the ground away where the brush is at least half (a cave's or a dungeon's mouth: "
+         "walked into from the open world with no loading, the cave a placed mesh below; drawing, "
+         "collision, shadows, light and plants all leave it out), and fill gives a hole ground "
+         "again, level with the mean of the ground round it (none near: `height`). Other ops leave "
+         "a hole as it is. The "
          "brush fades out over the outer `falloff` part of its radius, and dabs are made at least "
          "every quarter radius along the stroke. Only existing tiles change (create_terrain makes "
          "ground; ground of an open world not loaded yet is left as it is: cells_not_loaded). At "
@@ -957,14 +966,15 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
               {"additionalProperties", false},
               {"required", {"op", "points"}},
               {"properties",
-               {{"op", {{"type", "string"}, {"enum", {"raise", "lower", "smooth", "flatten"}}}},
+               {{"op", {{"type", "string"}, {"enum", {"raise", "lower", "smooth", "flatten", "hole", "fill"}}}},
                 {"points", {{"type", "array"}, {"items", point_schema("[x, z], metres.")}, {"minItems", 1},
                             {"maxItems", k_max_points}}},
                 {"radius", number(0.5, 2000, "Metres. Default 8.")},
                 {"strength", number(0, 1000, "raise/lower: metres a dab at the centre (default 1); smooth/flatten: "
                                              "0 to 1 (default 0.5).")},
                 {"falloff", number(0, 1, "The outer part of the radius over which it fades. Default 0.5.")},
-                {"height", number(-10000, 10000, "flatten: the height to flatten to. Default 0.")},
+                {"height", number(-10000, 10000, "flatten: the height to flatten to; fill: the height where the dab "
+                                                 "reaches no ground. Default 0.")},
                 {"continues", {{"type", "boolean"},
                                {"description", "The first point is the last call's last dab (a drag going on): "
                                                "not dabbed again. Default false."}}}}}},
@@ -1233,9 +1243,21 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
          "terrain layer painted over a trail or road, fading over `edge` metres past its sides, 0 to 16, default 0.75; "
          "drawn, not stored in the terrain's paint) and `dip` (a trail: metres worn down in its middle, 0 to 2, "
          "default 0.12) and `wear` (0 new, default, to 1: a road's cracks, patches and potholes, a trail's ruts and "
-         "mud holes, scattered along it as decals, the same each time; stomps clear those in their bowl) and `baked` (bake_path's "
+         "mud holes, scattered along it as decals, the same each time; stomps clear those in their bowl) and `wear_pictures` (at most 16 "
+         "picture decals scattered with the wear, each {maps (as a material's: its colour image's alpha is its outline), "
+         "height_map (an image whose dark parts sink into the surface) with height_surface (the image's level that is the "
+         "surface, 0.01 to 1, default 0.5) and depth (metres its darkest sinks, 0 to 2), size (metres, 0.1 to 8, default 1.5), "
+         "aspect (width over length, 0.1 to 10), spread (how much smaller some are, 0 to 0.9), every (metres of path a "
+         "picture at wear 1, 1 to 1000, default 20), turn (0 along the path to 1 any way round), color, roughness, opacity}; "
+         "all wear fades out by 256 m from the camera) and `baked` (bake_path's "
          "frozen stretches: give them back as get_ground_recipe reads them, or `baked_from`, the index of the step "
-         "now whose stretches it keeps); a road also lays a mesh along it (4 cm over the ground, walls down its sides), its look "
+         "now whose stretches it keeps) and `props` (roadside props that place themselves; dress_road puts a ready-made set "
+         "on): up to 16 rules {kit (a kit's name), placing: spaced (one every `spacing` metres), bends (along the outside of "
+         "each bend too tight for `speed` km/h, `lead` metres before and after), drops (where the ground falls `drop` metres "
+         "within `drop_reach` past the edge) or guards (both), side: left, right, both, alternate or outside, `offset` "
+         "metres past the edge, `turn` radians from facing the way its side's traffic runs, `start`, `jitter` 0 to 0.45, "
+         "`seed`, `wires` true with `wire_height`, `wire_sag`, `wire_count` 1 to 6 across `wire_spread` metres}, and "
+         "`prop_changes` (props changed by hand, change_road_prop's: give them back as read); a road also lays a mesh along it (4 cm over the ground, walls down its sides), its look "
          "in `road`: {color (linear 0 to 1, default dark asphalt), roughness (default 0.75), tiling (metres a "
          "texture repeat, default 4), maps (as a material's), soft_edge (0 a hard edge to 1, default 1: its outermost strip "
          "frays into the ground's own layers; not where its edge lies on another road, so roads join)}; dense scatter layers keep off trails and roads (keep_off_paths); "
@@ -1744,6 +1766,7 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                          const float under = through(recipe, new_maps, new_prepared, new_areas, new_here, 0, first, x, z, 0.0f);
                          const float to = through(recipe, new_maps, new_prepared, new_areas, new_here, first, recipe.steps.size(), x, z, under);
                          float& h = heights[j * n + i];
+                         if (std::isnan(h)) continue; // a hole stays one (Terrain, "Holes")
                          const float next = was == nullptr ? to
                                                            : h + (to - through(old, old_maps, old_prepared, old_areas, old_here, first,
                                                                                old.steps.size(), x, z, under));
@@ -2263,6 +2286,11 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                  if (state.road_wear != nullptr) {
                      const RoadWearStats w = state.road_wear->stats();
                      out["roads"]["wear"] = {{"tiles", w.tiles}, {"decals", w.decals}, {"cleared", w.cleared}};
+                 }
+                 if (state.road_props != nullptr) {
+                     const RoadPropsStats p = state.road_props->stats();
+                     out["roads"]["props"] = {{"count", p.props}, {"wires", p.wires}, {"cells", p.cells},
+                                              {"changed", p.changed}, {"makes", p.makes}, {"make_ms", p.make_ms}};
                  }
              }
              if (state.ground_relief != nullptr) {

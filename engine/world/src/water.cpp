@@ -654,7 +654,7 @@ ObstacleFlow obstacle_flow_at_phase(const WaterObstacle& o, double x, double z, 
         v *= most / change;
     }
     const double tall = std::min(r, 1.5);
-    h = std::clamp(h, -tall, tall);
+    h /= std::sqrt(1.0 + (h / tall) * (h / tall)); // (rounded off toward it, as the shader's)
     out.flow_x = u * f.ex + v * nx;
     out.flow_z = u * f.ez + v * nz;
     out.height = h;
