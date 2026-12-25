@@ -1492,6 +1492,21 @@ def main() -> int:
             got = tool("get_weather")
             row(f"T weather {tag}", ground=got.get("ground"), falling=got.get("falling"))
             looks(tag)
+        if os.environ.get("TRAILS_T") == "looks":
+            # (Only the pictures that name a look's cause: less snow, and dull light with a part off at a time.)
+            tool("set_weather", {**dry, "snow_cover": 0.3, "temperature": -5, "cloud_cover": 1.0})
+            time.sleep(4.0)
+            looks("thin_snow")
+            tool("set_weather", {**dry, "precipitation": 1.0, "wetness": 1.0, "cloud_cover": 1.0})
+            time.sleep(4.0)
+            for part in ("ambient_occlusion", "gi", "screen_space_reflections", "shadows"):
+                was = tool("get_render_settings").get(part, True)
+                tool("set_render_settings", {part: False})
+                time.sleep(1.0)
+                shot(f"no_{part}_cross_close", [-6, 3, -62], [5, 0, -49])
+                shot(f"no_{part}_road_above", [b["x"], 9, b["z"]], [b["x"] + 0.5, 0, b["z"] + 0.2])
+                tool("set_render_settings", {part: was})
+            return
         # Drying after the rain: the same two views as the wetness falls (the deep holes last, nothing at once).
         for wet in (0.8, 0.5, 0.35, 0.3, 0.2, 0.1, 0.05, 0.02):
             tool("set_weather", {**dry, "wetness": wet})

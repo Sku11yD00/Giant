@@ -435,6 +435,16 @@ GIANT_TEST("road meshes: a road clears the ground anywhere under it, in a footpr
                 const std::optional<double> h = terrain.height_at(tile * 64.0 + static_cast<double>(s.points[k].x), static_cast<double>(s.points[k].z));
                 if (h) most_lift = std::max(most_lift, static_cast<double>(s.points[k].y) - *h);
             }
+            // A soft edge's foot: out from the road and under the ground there, and under its edge.
+            GIANT_CHECK(s.feet.size() == rows * 2);
+            for (usize k = 0; k < s.feet.size(); ++k) {
+                const Vec3 foot = s.feet[k], edge = s.points[k / 2 * n + (k % 2 == 0 ? 0 : n - 1)];
+                const float out = dot(foot - edge, s.side[k / 2]) * (k % 2 == 0 ? -1.0f : 1.0f);
+                const std::optional<double> h = terrain.height_at(tile * 64.0 + static_cast<double>(foot.x), static_cast<double>(foot.z));
+                GIANT_CHECK(std::fabs(out - static_cast<float>(RoadMeshes::k_bank)) < 1e-3f);
+                GIANT_CHECK(h && static_cast<double>(foot.y) <= *h - RoadMeshes::k_bank_under + 1e-3);
+                GIANT_CHECK(foot.y <= edge.y - RoadMeshes::k_skirt + 1e-3f);
+            }
             const usize row = tile == 0 ? rows - 1 : 0;
             for (usize c = 0; c < n; ++c) {
                 const Vec3 p = s.points[row * n + c];

@@ -2183,12 +2183,20 @@ void weather_surface(Sky s, float3 p, float wet_already, GroundShape shape, inou
     // Snow: on what faces up, thin first in lumps, then all over.
     const float lumps = weather_noise(at, 1.6, 23u); // cells that divide k_weather_wrap
     const float facing = smoothstep(0.3, 0.7, up + (lumps - 0.5) * 0.2);
-    // (Where wheels run it is packed: thinner, so the road shows through a light fall, and greyer
-    // and smoother where it lies.)
-    const float packed = saturate(shape.track);
-    const float snow = saturate((lying.y * 1.4 - lumps * 0.4) - packed * (0.75 - 0.35 * lying.y)) * facing * open;
+    // (Where wheels run it is packed: thinner, so the road shows here and there through a light
+    // fall, and greyer and smoother where it lies; broken up along the track, for no two wheels
+    // ran in quite one line. An even, bare track read as a black stripe painted on the snow.)
+    float packed = saturate(shape.track);
+    float worn = 0.0; // of the snow gone where it is packed
+    if (packed > 0.0) {
+        const float breaks = lerp(0.5, weather_noise(at, 1.0, 71u), saturate(2.0 - pixel / 0.25)) * 0.6 +
+                             lerp(0.5, weather_noise(at, 0.25, 73u), saturate(2.0 - pixel / 0.0625)) * 0.4;
+        packed = saturate(packed * lerp(0.55, 1.45, breaks));
+        worn = packed * (0.55 - 0.45 * lying.y) * smoothstep(0.25, 0.75, breaks) * 1.6;
+    }
+    const float snow = saturate(lying.y * 1.4 - lumps * 0.4 - worn) * facing * open;
     // (A little bluer than grey: under a low warm sun it read cream.)
-    base = lerp(base, lerp(float3(0.88, 0.91, 0.97), float3(0.5, 0.52, 0.56), packed), snow);
+    base = lerp(base, lerp(float3(0.88, 0.91, 0.97), float3(0.54, 0.565, 0.61), packed), snow);
     rough = lerp(rough, lerp(0.7, 0.45, packed), snow);
     covered = max(puddle, snow);
     // Snow blown off the ground in a gale: pale streaks a few metres long
