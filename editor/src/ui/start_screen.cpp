@@ -1,0 +1,115 @@
+#include "start_screen.h"
+
+#include "imgui_layer.h"
+#include "look.h"
+
+#include "giant/core/log.h"
+
+#include <imgui.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <utility>
+
+namespace giant::editor {
+
+StartScreen::StartScreen(platform::Window& window, rhi::Device& device, rhi::SwapChain& swap_chain, std::string title,
+                         bool game, bool drawn)
+    : m_window(window), m_device(device), m_swap_chain(swap_chain), m_title(std::move(title)), m_game(game),
+      m_drawn(drawn) {}
+
+StartScreen::~StartScreen() = default;
+
+std::string start_screen_count(const rhi::PipelineProgress& progress) {
+    char text[64];
+    std::snprintf(text, sizeof(text), "%u of %u, %.0f s", progress.done, progress.total, progress.seconds);
+    return text;
+}
+
+const char* start_screen_note(bool game, bool stopping) {
+    if (stopping) return "Closing once the shaders under way are done...";
+    return game ? "This takes a minute the first time, and after an update of the game or the graphics driver.\n"
+                  "Later starts skip it."
+                : "This takes a minute the first time, and after a new build or graphics driver.\n"
+                  "Later starts skip it.";
+}
+
+bool StartScreen::show(const rhi::PipelineProgress& progress) {
+    if (!m_window.poll_events()) m_closed = true;
+    if (!m_drawn || m_failed || progress.seconds < k_shown_after_seconds) return !m_closed;
+    // Thirty times a second is plenty for a bar, and leaves the processor to the compiling.
+    const auto now = std::chrono::steady_clock::now();
+    const bool first = m_ui == nullptr;
+    const std::chrono::duration<float> since = now - m_last;
+    if (!first && since.count() < 1.0f / 30.0f && progress.done < progress.total) return !m_closed;
+    if (m_window.minimized() || m_device.device_lost()) return !m_closed;
+    if (first) {
+        m_ui = ImGuiLayer::create(m_window, m_device, nullptr);
+        if (m_ui == nullptr) {
+            m_failed = true; // (the start goes on without)
+            return !m_closed;
+        }
+    }
+    m_last = now;
+    draw(progress, first ? 1.0f / 30.0f : since.count());
+    return !m_closed;
+}
+
+void StartScreen::draw(const rhi::PipelineProgress& progress, float delta_seconds) {
+    if (m_window.take_resized()) m_swap_chain.resize(m_window.pixel_width(), m_window.pixel_height());
+
+    m_ui->begin_frame(delta_seconds, m_window.take_input_events()); // (keys pressed meanwhile are not the game's)
+    const ImGuiViewport* view = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(view->Pos);
+    ImGui::SetNextWindowSize(view->Size);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::GetStyleColorVec4(ImGuiCol_TitleBg));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
+    ImGui::Begin("##start", nullptr,
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoDocking |
+                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoInputs);
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor();
+
+    const float width = std::min(520.0f, view->Size.x * 0.8f);
+    const float left = (view->Size.x - width) * 0.5f;
+    const auto line = [&](const char* text, const ImVec4& color) {
+        ImGui::SetCursorPosX(left);
+        ImGui::PushTextWrapPos(left + width);
+        ImGui::PushStyleColor(ImGuiCol_Text, color);
+        ImGui::TextUnformatted(text);
+        ImGui::PopStyleColor();
+        ImGui::PopTextWrapPos();
+    };
+    ImGui::SetCursorPosY(std::max(view->Size.y * 0.5f - 90.0f, 8.0f));
+    ImGui::PushFont(look().bold_font, 26.0f);
+    line(m_title.c_str(), look().text);
+    ImGui::PopFont();
+    ImGui::Spacing();
+    line(progress.stopping || m_closed ? "Closing" : "Getting the graphics ready for this PC", look().text2);
+    ImGui::Spacing();
+    ImGui::SetCursorPosX(left);
+    ImGui::ProgressBar(std::clamp(progress.fraction, 0.0f, 1.0f), ImVec2(width, 8.0f), "");
+    ImGui::Spacing();
+    line(start_screen_count(progress).c_str(), look().text3);
+    line(start_screen_note(m_game, progress.stopping || m_closed), look().text3);
+    ImGui::End();
+    m_ui->end_frame();
+
+    rhi::CommandList* cmd = m_device.begin_frame(&m_swap_chain);
+    if (cmd == nullptr) return; // (skipped: the next is tried)
+    const rhi::TextureHandle target = m_swap_chain.current_texture();
+    rhi::RenderPassDesc clear;
+    clear.colors[0] = {target, rhi::LoadOp::clear, rhi::Color{0.02f, 0.02f, 0.025f, 1.0f}};
+    cmd->begin_render_pass(clear);
+    cmd->end_render_pass();
+    m_ui->upload_textures();
+    cmd->draw_ui(target, m_ui->frame());
+    m_ui->after_draw(*cmd);
+    m_device.end_frame();
+    if (m_frames++ == 0) {
+        log_info("editor", "the start screen is up while the graphics driver compiles the shaders");
+    }
+}
+
+} // namespace giant::editor

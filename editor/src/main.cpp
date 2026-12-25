@@ -7,6 +7,7 @@
 //                [--scripts path/to/Scripts.dll] [--allow-mods-scripts-by-command]
 //                [--allow-scripts-by-command] [--chat-asks] [--muted]
 //                [--game path/to/world [--player-settings file]] [--foliage-instances N]
+//                [--pipeline-threads N]
 //
 // With game.json beside it (a folder made by package_game) the program is
 // that game without being told: see take_packaged_game.
@@ -29,6 +30,8 @@
 // --foliage-instances N: room for N instances of GPU foliage a frame (RendererDesc::
 // foliage_instances; 4096 to 4194304, 64 bytes each; default 524288): dense grass grown past
 // it is thinned alike. Set at start-up, never mid-game (stress tests of denser fields).
+// --pipeline-threads N: the graphics pipelines are made on N threads as it starts (1 to 64; default
+// all of the processor's but one, 16 at the most): how a first start goes on a smaller processor.
 // --muted starts the run with every sound muted (the gates and probes, beside someone's own
 // work): the toolbar's speaker button, Ctrl+M or mute_sounds lets them be heard again. Not kept.
 #include "chat_bridge.h"
@@ -54,6 +57,7 @@
 #include "water_rocks.h"
 #include "weather_effects.h"
 #include "ui/imgui_layer.h"
+#include "ui/start_screen.h"
 #include "viewport_camera.h"
 #include "far_ground.h"
 #include "far_scatter.h"
@@ -186,6 +190,7 @@ struct Options {
     std::string player_settings; // a game: the file its settings are kept in (empty: in the person's settings folder)
     std::string game; // a world folder to run as a game (its menus lead, no editor panels); empty: the editor
     u32 foliage_instances = render::RendererDesc{}.foliage_instances; // --foliage-instances
+    u32 pipeline_threads = 0; // --pipeline-threads (0: by the processor)
 };
 
 // The command line as UTF-8. On Windows, main's argv is in the ANSI code
@@ -263,6 +268,13 @@ bool parse_options(const std::vector<std::string>& argv, Options& out) {
                 return false;
             }
             out.foliage_instances = static_cast<u32>(n);
+        } else if (arg == "--pipeline-threads" && i + 1 < argc) {
+            const u64 n = std::strtoull(argv[++i].c_str(), nullptr, 10);
+            if (n < 1 || n > 64) {
+                log_error("editor", "--pipeline-threads needs 1 to 64");
+                return false;
+            }
+            out.pipeline_threads = static_cast<u32>(n);
         } else if (arg == "--scripts" && i + 1 < argc) {
             out.scripts = argv[++i];
         } else if (arg == "--player-settings" && i + 1 < argc) {
@@ -636,7 +648,19 @@ int run(const Options& options) {
 
     render::RendererDesc renderer_desc;
     renderer_desc.foliage_instances = options.foliage_instances;
-    auto renderer = render::Renderer::create(*device, renderer_desc);
+    renderer_desc.pipeline_threads = options.pipeline_threads;
+    std::unique_ptr<render::Renderer> renderer;
+    {
+        // (Its first start on a PC, the driver compiles the shaders: a bar meanwhile, and the window
+        // answers. For the editor and an exported game alike.)
+        editor::StartScreen start(*window, *device, *swap_chain, window_desc.title, !options.game.empty(), !options.hidden);
+        renderer_desc.progress = [&start](const rhi::PipelineProgress& p) { return start.show(p); };
+        renderer = render::Renderer::create(*device, renderer_desc);
+        if (start.closed()) {
+            log_info("editor", "the window was closed as it started");
+            return 0;
+        }
+    }
     if (renderer == nullptr) {
         return 1;
     }

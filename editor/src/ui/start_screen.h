@@ -1,0 +1,57 @@
+// What the window shows while the renderer's pipelines are made. On a PC's first start (and the
+// first after a new graphics driver or a new build) the driver compiles every shader, which can take
+// a minute: this draws a bar and keeps the window answering, in the editor and in an exported game.
+// A start that is over in a moment, as every later one is, shows none of it.
+#pragma once
+
+#include "giant/platform/window.h"
+#include "giant/rhi/rhi.h"
+
+#include <chrono>
+#include <memory>
+#include <string>
+
+namespace giant::editor {
+
+class ImGuiLayer;
+
+class StartScreen {
+public:
+    // Shown once the making has taken this long.
+    static constexpr double k_shown_after_seconds = 0.4;
+
+    // `title`: the game's name, or the editor's. `drawn` false (a hidden run): the window's events are
+    // looked after, nothing is drawn. All of them must outlive it.
+    StartScreen(platform::Window& window, rhi::Device& device, rhi::SwapChain& swap_chain, std::string title,
+                bool game, bool drawn);
+    ~StartScreen();
+    StartScreen(const StartScreen&) = delete;
+    StartScreen& operator=(const StartScreen&) = delete;
+
+    // RendererDesc::progress: call it often. Takes the window's events and draws a frame if one is
+    // due. False once the window was asked to close.
+    bool show(const rhi::PipelineProgress& progress);
+    bool closed() const { return m_closed; }
+    u32 frames_drawn() const { return m_frames; } // for tests
+
+private:
+    void draw(const rhi::PipelineProgress& progress, float delta_seconds);
+
+    platform::Window& m_window;
+    rhi::Device& m_device;
+    rhi::SwapChain& m_swap_chain;
+    std::string m_title;
+    bool m_game;
+    bool m_drawn;
+    bool m_closed = false;
+    bool m_failed = false;
+    u32 m_frames = 0;
+    std::unique_ptr<ImGuiLayer> m_ui; // made when it is first shown
+    std::chrono::steady_clock::time_point m_last{};
+};
+
+// The lines under the bar: what it is doing, and how long ("41 of 118, 23 s").
+std::string start_screen_count(const rhi::PipelineProgress& progress);
+const char* start_screen_note(bool game, bool stopping);
+
+} // namespace giant::editor

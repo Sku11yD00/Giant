@@ -214,6 +214,28 @@ follow without touching the renderer.
   are made at start-up (cmake/embed_file.cmake; a line on stderr for each says so; the build
   option `GIANT_SHADER_OVERRIDE`, on by default, off for a shipping build,
   leaves the code out).
+- **The first start.** DXIL is still the graphics driver's to compile for
+  its GPU, once: it keeps the result, and compiles again after a driver
+  update or for a shader that changed. One after another the renderer's
+  pipelines took 135 s that way on the owner's RTX 5090 (2026-12-25; 1 s on
+  the next start), nearly all of it the ten resolve shaders at 10 to 20 s
+  each, on one of 32 threads. So `Renderer::init` puts them on a
+  `PipelineList` and has them made together:
+  `Device::create_pipelines` compiles on threads of its own
+  (`src/pipeline_batch.h`: all of the processor's but one, 16 at the most,
+  the largest shaders first) and returns the handles in the order asked;
+  the device's pool, its messages and a lost GPU are looked at only on the
+  calling thread. That thread meanwhile calls `progress`
+  (`RendererDesc::progress`), which may draw frames of its own: the
+  editor's `StartScreen` (`editor/src/ui/start_screen.h`) shows a bar once
+  the making has taken 0.4 s, in the editor and in an exported game, and
+  keeps the window answering. Closing the window begins no more of them
+  and ends once those under way are done. The log says how long it took,
+  on how many threads, and the three longest. `--pipeline-threads N` sets
+  the threads, to see a smaller processor's first start on a large one. A
+  new pipeline goes on the list in `init`; its handle is none until the
+  list is made, so what depends on whether one was made comes after that.
+  Not yet: the start screen's words in the game's other languages.
 
 The renderer (`render`) sits on top: plain per-frame data in (camera,
 lighting, instances), an image out. Since N1 part 3 it draws clusters
@@ -14696,7 +14718,8 @@ window is such a one, as Windows may give it less time than one in front). Where
   mainstream card; fewer slices or froxels is the lever if it is over
   0.5 ms there.
 - Done: no shader compiles at run time (shaders are built ahead) and every
-  pipeline is created at load (`Renderer::init`, the device's UI pipeline).
+  pipeline is created at load (`Renderer::init`, the device's UI pipeline),
+  side by side on several threads ("The first start", Graphics layer).
   The C# GC runs in background, sustained low latency mode, and the script
   host does not allocate per frame.
 - Done in N2 part 1: resources created with initial data inside a frame
