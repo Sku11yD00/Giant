@@ -650,6 +650,14 @@ enum class DecalShape : u32 {
     // left out); `softness` fades its top edge (the waterline), as a
     // fraction of the box's height. `opacity`: how wet (1 soaked).
     wet,
+    // A picture (a scanned crack, a pothole, an oil stain, a tyre mark): the stamp's face shows
+    // `color_map` (times base_color; u along the box's x, v along its z), cut out by its alpha
+    // and faded over `softness` at the box's edges; `normal_map` bends the surface's normal, `roughness_map` (its red, as a
+    // material's cooked roughness-metal image holds it) sets the roughness. With
+    // `depth` and a `height_map` it is sunk by parallax as a hole is, by the map: `depth` metres
+    // down where the map is black, level with the surface where it is `height_surface` or
+    // brighter. Any map may be missing (no colour map: base_color alone).
+    image,
 };
 
 // A box that stamps a material onto whatever surfaces lie inside it, seen
@@ -676,8 +684,23 @@ struct Decal {
     // keep it just tall enough to cover the surface (a taller one stamps the hole onto anything
     // facing up inside it).
     float depth = 0.0f;
+    // DecalShape::image's pictures (k_no_texture: none; the colour map sRGB, the rest linear).
+    TextureId color_map = k_no_texture;
+    TextureId normal_map = k_no_texture;
+    TextureId roughness_map = k_no_texture;
+    TextureId height_map = k_no_texture;
+    float height_surface = 0.5f; // the height map's value level with the surface (0 to 1)
+    // Metres from the camera it is drawn to (0: any distance): it fades out over the last
+    // quarter before that, so it never pops in or out, and past it costs nothing.
+    float reach = 0.0f;
 };
 inline constexpr float k_max_decal_depth = 100.0f;
+// How much of a decal shows at `distance` metres from the camera with that `reach` (1 to 0).
+inline float decal_fade(float reach, float distance) {
+    if (!(reach > 0.0f)) return 1.0f;
+    const float t = (reach - distance) / (0.25f * reach);
+    return t <= 0.0f ? 0.0f : (t >= 1.0f ? 1.0f : t * t * (3.0f - 2.0f * t));
+}
 
 struct Lighting {
     Vec3 sun_direction{0.0f, 1.0f, 0.0f}; // unit, towards the sun

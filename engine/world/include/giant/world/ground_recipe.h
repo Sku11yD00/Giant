@@ -33,6 +33,7 @@
 #include "giant/core/types.h"
 #include "giant/world/height_map.h"
 #include "giant/world/material_maps.h"
+#include "giant/world/road_prop_rules.h"
 #include "giant/world/terrain_brush.h"
 
 #include <memory>
@@ -91,7 +92,31 @@ inline constexpr usize k_max_baked_layers = 64;       // layer names a stretch's
 
 // A wear decal frozen (RoadWear's): its middle on the ground, turned `yaw` (radians, about up) from
 // +x, `along` by `across` metres; its stamp (render::DecalShape: 0 disc, 1 rectangle, 2 ring,
-// 3 splat, 4 cracks), colour (linear, 0 to 4: a pale patch is brighter than its road), opacity, roughness, softness, hole depth (metres) and seed.
+// 3 splat, 4 cracks, 6 a picture: the step's wear picture whose place in its list is `seed`), colour (linear, 0 to 4: a pale patch is brighter than its road), opacity, roughness, softness, hole depth (metres) and seed.
+// A picture the wear lays along a trail or road (RecipeStep::wear_pictures): a scanned crack, a
+// pothole, an oil stain, a tyre mark. Its maps as an image decal's (base colour cut out by its
+// alpha or the opacity map, normal, roughness), `height_map` sinking it `depth` metres where it
+// is black (level where it is `height_surface` or brighter). Each is `size` metres along (less
+// by up to `spread` of it, by chance) and `aspect` times that across, one every `every` metres
+// of path at wear 1 (fewer with less wear), turned any way up to `turn` (0: along the path, as a
+// tyre mark; 1: any way).
+inline constexpr usize k_max_wear_pictures = 16;
+struct WearPicture {
+    MaterialMaps maps;
+    std::string height_map;
+    float height_surface = 0.5f; // 0.01 to 1
+    float depth = 0.0f;          // 0 to 2 metres
+    float size = 1.5f;           // 0.1 to 16 metres
+    float aspect = 1.0f;         // 0.1 to 10
+    float spread = 0.3f;         // 0 to 0.9
+    float every = 20.0f;         // 1 to 1000 metres
+    float turn = 1.0f;           // 0 to 1
+    Vec3 color{1.0f, 1.0f, 1.0f};
+    float roughness = 0.8f;
+    float opacity = 1.0f;
+    bool operator==(const WearPicture&) const = default;
+};
+
 struct BakedDecal {
     double x = 0.0, z = 0.0;
     float yaw = 0.0f;
@@ -229,9 +254,16 @@ struct RecipeStep {
     // How worn a trail or road looks, 0 (new) to 1 (RoadWear: a road's cracks, patches and
     // potholes, a trail's ruts and mud holes, scattered along it, the same each time).
     float wear = 0.0f;
+    // Pictures the wear lays along it too (none: its drawn cracks, patches and holes alone).
+    std::vector<WearPicture> wear_pictures;
     // A trail's or road's baked stretches (above), in order along it, none overlapping: a look, not
     // the ground (recipe_steps_alike leaves them out).
     BakedStretches baked;
+    // A trail's or road's roadside props (road_props.h): the rules standing kits along it (poles
+    // with wires, signs, guard rails on bends and drops), and the props changed by hand. A look,
+    // not the ground.
+    std::vector<RoadPropRule> props;
+    std::vector<RoadPropChange> prop_changes;
 
     // The same name, the same ground (recipe_steps_alike) and, with a map, the same mark.
     bool operator==(const RecipeStep& other) const;

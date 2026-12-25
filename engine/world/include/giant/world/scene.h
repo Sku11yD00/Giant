@@ -65,11 +65,14 @@ const char* to_string(Shape shape);
 std::optional<Shape> shape_from_string(std::string_view name);
 
 // What a decal stamps (render::DecalShape, by name in scenes).
-enum class DecalShape { disc, rectangle, ring, splat, cracks };
+// image: the material's maps over the stamp (base colour with its alpha or opacity map as the
+// cut-out, normal, roughness), sunk by `height_map` where `depth` is set.
+enum class DecalShape { disc, rectangle, ring, splat, cracks, image };
 const char* to_string(DecalShape shape);
 std::optional<DecalShape> decal_shape_from_string(std::string_view name);
 
 inline constexpr float k_max_decal_depth = 100.0f; // metres
+inline constexpr float k_max_decal_reach = 100000.0f; // metres
 
 struct DecalSettings {
     DecalShape shape = DecalShape::disc;
@@ -79,6 +82,12 @@ struct DecalSettings {
     // A hole this many metres deep seen in a disc, rectangle or splat stamp (a pothole, a
     // crater; 0: flat): shown by parallax, the surface itself unchanged. 0 to k_max_decal_depth.
     float depth = 0.0f;
+    // An image's height image (its red; "" none): with `depth`, the stamp sinks by it, `depth`
+    // metres where it is black, level where it is `height_surface` (0.01 to 1) or brighter.
+    std::string height_map;
+    float height_surface = 0.5f;
+    // Metres from the camera it is drawn to, fading out over the last quarter (0: any distance).
+    float reach = 0.0f;
     bool operator==(const DecalSettings&) const = default;
 };
 

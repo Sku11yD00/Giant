@@ -65,6 +65,7 @@ struct PathDrawSettings {
     world::PathSurface surface = world::PathSurface::trail;
     float width = 2.5f; // metres
     u32 layer = 0;      // the ground layer painted over it (0: none)
+    std::string roadside = "country"; // a road is dressed so when laid (dress_road's style; "none": bare)
     std::vector<world::GroundPoint> points;
     std::optional<DVec3> hover; // where the pointer meets the ground (none: off it)
     std::string error;          // why the last finish was refused
@@ -136,6 +137,7 @@ class GroundRelief;
 class RoadMeshes;
 class RoadScars;
 class RoadWear;
+class RoadProps;
 class FarGround;
 class ScatterPlacer;
 class FarScatter;
@@ -475,6 +477,7 @@ struct EditorState {
     RoadMeshes* road_meshes = nullptr;
     RoadScars* road_scars = nullptr;
     RoadWear* road_wear = nullptr;
+    RoadProps* road_props = nullptr;
     // The streamed world's far ground (get_terrain reports it; save_world
     // hands it the chunks written); set by main.
     FarGround* far_ground = nullptr;

@@ -907,6 +907,15 @@ std::optional<std::string> places_mods_kit(const world::Scene& scene, const std:
             }
         }
     }
+    for (usize k = 0; k < scene.recipe.steps.size(); ++k) {
+        const world::RecipeStep& step = scene.recipe.steps[k];
+        for (const world::RoadPropRule& rule : step.props) {
+            if (names.contains(rule.kit)) return "the ground recipe's step " + std::to_string(k) + " stands the kit \"" + rule.kit + "\"";
+        }
+        for (const world::RoadPropChange& change : step.prop_changes) {
+            if (names.contains(change.kit)) return "the ground recipe's step " + std::to_string(k) + " stands the kit \"" + change.kit + "\"";
+        }
+    }
     return std::nullopt;
 }
 
