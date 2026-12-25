@@ -1412,6 +1412,128 @@ GIANT_TEST("tethers stress: chains of crates hung from each other, of any mass, 
     GIANT_CHECK(over < 0.3 && fastest < 40.0 && awake * 25 < hung_in_all);
 }
 
+GIANT_TEST("tethers: a hundred tons under a light hook holds, a place in the world tows as fast as it goes, a rope is let out without a drop, what can't be had comes to rest") {
+    constexpr double k_step = 1.0 / 60.0;
+    const auto crate = [](DVec3 at, float half, float mass, Motion motion = Motion::dynamic) {
+        BodyDesc d;
+        d.parts.push_back({BoxShape{{half, half, half}}});
+        d.motion = motion;
+        d.position = at;
+        d.mass = mass;
+        return d;
+    };
+    const auto end_at = [](const PhysicsWorld& physics, const Tether::End& e) {
+        if (e.body == k_no_body) return e.at;
+        const BodyState s = *physics.state(e.body);
+        const Vec3 r = rotate(s.rotation, e.local);
+        return s.position + DVec3{static_cast<double>(r.x), static_cast<double>(r.y), static_cast<double>(r.z)};
+    };
+    const auto past = [&](const PhysicsWorld& physics, const Tether& t) {
+        const DVec3 d = end_at(physics, t.ends[1]) - end_at(physics, t.ends[0]);
+        return std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z) - static_cast<double>(t.length);
+    };
+    JobSystem jobs(1);
+    { // hung from a light hook, on long ropes and short; and wound out, a new list each frame, the other way round
+        struct Load {
+            float hook, load, rope;
+        };
+        for (const Load l : {Load{100.0f, 100000.0f, 50.0f}, Load{1.0f, 1000.0f, 40.0f}, Load{1.0f, 5000.0f, 10.0f}, Load{20.0f, 10000.0f, 2.0f}}) {
+            PhysicsWorld physics(jobs);
+            const double rope = static_cast<double>(l.rope);
+            const BodyId hook = physics.add(crate({0.0, -rope - 0.25, 0.0}, 0.25f, l.hook));
+            const BodyId load = physics.add(crate({0.0, -2.0 * rope - 1.5, 0.0}, 1.0f, l.load));
+            std::array<Tether, 2> tethers;
+            tethers[0].ends[1] = {hook, {0.0f, 0.25f, 0.0f}, {}};
+            tethers[1].ends[0] = {hook, {0.0f, -0.25f, 0.0f}, {}};
+            tethers[1].ends[1] = {load, {0.0f, 1.0f, 0.0f}, {}};
+            tethers[0].length = tethers[1].length = l.rope;
+            double over = 0.0, fastest = 0.0;
+            for (int f = 0; f < 900; ++f) {
+                if (f > 300) {
+                    for (Tether& t : tethers) t.length += 0.001f;
+                    std::swap(tethers[0], tethers[1]);
+                }
+                physics.set_tethers(tethers);
+                (void)physics.step(k_step);
+                for (const Tether& t : tethers) over = std::max(over, past(physics, t));
+                if (f > 300) fastest = std::max(fastest, static_cast<double>(length(physics.state(load)->linear_velocity)));
+            }
+            std::printf("    %.0f kg under %.0f kg on %.0f m: at most %.3f m past, %.2f m/s let out at 0.12\n", static_cast<double>(l.load), static_cast<double>(l.hook), rope, over, fastest);
+            GIANT_CHECK(over < 0.06 && fastest < 0.3);
+        }
+    }
+    for (const double fast : {5.0, 15.0, 30.0}) { // towed along by a place in the world, a few steps a call or none
+        PhysicsWorld physics(jobs);
+        const BodyId towed = physics.add(crate({-5.0, 0.0, 0.0}, 0.5f, 50.0f));
+        Tether t;
+        t.ends[1].body = towed;
+        t.length = 5.0f;
+        double over = 0.0;
+        for (int f = 0; f < 400; ++f) {
+            t.ends[0].at.x = fast * f / 40.0;
+            physics.set_tethers({&t, 1});
+            (void)physics.step(1.0 / 40.0);
+            if (f > 100) over = std::max(over, past(physics, t));
+        }
+        std::printf("    towed at %.0f m/s: at most %.2f m past\n", fast, over);
+        // (Drawn half a step behind at most: 40 frames a second, 60 steps.)
+        GIANT_CHECK(over < 0.1 + fast / 60.0);
+    }
+    { // two short ropes that can't both be had, any way
+        std::mt19937 rng(5);
+        const auto unit = [&] { return static_cast<double>(rng() % 10001) / 10000.0; };
+        double fastest = 0.0;
+        usize awake = 0;
+        constexpr u32 k_tries = 40;
+        for (u32 n = 0; n < k_tries; ++n) {
+            PhysicsWorld physics(jobs);
+            const BodyId held = physics.add(crate({10.0 * unit(), 10.0 * unit(), 10.0 * unit()}, 0.3f, 50.0f));
+            std::array<Tether, 3> tethers;
+            for (Tether& t : tethers) {
+                t.ends[0].at = {10.0 * unit(), 10.0 * unit(), 10.0 * unit()};
+                t.ends[1].body = held;
+                t.ends[1].local = {static_cast<float>(0.6 * unit() - 0.3), static_cast<float>(0.6 * unit() - 0.3), static_cast<float>(0.6 * unit() - 0.3)};
+                t.length = static_cast<float>(0.05 + 4.0 * unit());
+            }
+            for (int f = 0; f < 3600; ++f) {
+                physics.set_tethers(tethers);
+                (void)physics.step(k_step);
+                if (f > 3000) fastest = std::max(fastest, static_cast<double>(length(physics.state(held)->linear_velocity)));
+            }
+            awake += physics.state(held)->active ? 1u : 0u;
+        }
+        std::printf("    ropes that can't all be had: %.2f m/s after 50 s, %zu of %u awake after a minute\n", fastest, awake, k_tries);
+        GIANT_CHECK(fastest < 0.5);
+    }
+    { // what it hangs from put elsewhere wakes it; places and lengths beyond any world are no tethers
+        PhysicsWorld physics(jobs);
+        const BodyId post = physics.add(crate({0.0, 20.0, 0.0}, 0.5f, 0.0f, Motion::fixed));
+        const BodyId hung = physics.add(crate({0.0, 14.5, 0.0}, 0.5f, 10.0f));
+        std::array<Tether, 3> tethers;
+        tethers[0].ends[0].body = post;
+        tethers[0].ends[1].body = hung;
+        tethers[0].length = 5.0f;
+        tethers[1].ends[0].at = {1.0e19, 0.0, 0.0};
+        tethers[1].ends[1].body = hung;
+        tethers[1].length = 5.0f;
+        tethers[2].ends[0].body = post;
+        tethers[2].ends[1] = {hung, {1.0e19f, 0.0f, 0.0f}, {}};
+        tethers[2].length = 5.0f;
+        const auto run = [&](int frames) {
+            for (int f = 0; f < frames; ++f) {
+                physics.set_tethers(tethers);
+                (void)physics.step(k_step);
+            }
+        };
+        run(1200);
+        GIANT_CHECK(physics.tether_count() == 1 && !physics.state(hung)->active);
+        physics.set_transform(post, {0.0, 24.0, 0.0}, Quat{});
+        run(600);
+        std::printf("    its post put 4 m higher: %.3f m past\n", past(physics, tethers[0]));
+        GIANT_CHECK(past(physics, tethers[0]) < 0.05);
+    }
+}
+
 GIANT_TEST("tethers stress: tied, cut, taken away with their things and set anew at random: nothing flung, what is let go is as it was, the same each time") {
     std::vector<DVec3> first;
     for (int again = 0; again < 2; ++again) {

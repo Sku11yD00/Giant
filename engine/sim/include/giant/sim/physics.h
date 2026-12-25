@@ -300,7 +300,7 @@ struct CharacterState {
 // Two places no farther apart than `length` (a rope between them, drawn by
 // others: sim::Ropes): each on a body, or in the world (moved by giving it
 // anew). It pulls, never pushes; only dynamic bodies are held back. A body
-// farther off than that as it is tied is brought in at k_tether_haul at most.
+// farther off than that as it is tied is brought in at 2 m/s at most.
 struct Tether {
     struct End {
         BodyId body = k_no_body; // k_no_body: `at` in the world
@@ -313,7 +313,6 @@ struct Tether {
     bool operator==(const Tether&) const = default;
 };
 inline constexpr usize k_max_tethers = 1024;
-inline constexpr float k_tether_haul = 8.0f; // m/s
 
 // --- Ragdolls -----------------------------------------------------------------
 //
