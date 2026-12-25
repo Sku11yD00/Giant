@@ -109,6 +109,14 @@ private:
 // open_world), data (.json).
 AssetTypes default_asset_types();
 
+// An asset's own picture, shown on its tile in place of the one drawn from it: a PNG beside a file
+// asset named as it with ".picture.png" after ("oak.glb.picture.png", never listed as an asset itself);
+// in a folder asset (a world), its "picture.png", else the "snapshot.png" saving it last wrote.
+enum class AssetPicture : u8 { none, beside, own, snapshot };
+inline constexpr std::string_view k_picture_suffix = ".picture.png";
+inline constexpr std::string_view k_folder_picture = "picture.png";
+inline constexpr std::string_view k_folder_snapshot = "snapshot.png";
+
 struct AssetEntry {
     std::string path;   // "assets/trees/oak.glb" (a world: its folder)
     u32 name_at = 0;    // where its name starts in path
@@ -116,9 +124,16 @@ struct AssetEntry {
     u32 type = 0;       // index into AssetIndex::types
     u64 bytes = 0;
     i64 modified = 0;   // seconds (the file clock's)
+    AssetPicture picture = AssetPicture::none;
+    i64 picture_modified = 0; // its picture's time, in the file clock's ticks (a new picture: a new thumbnail)
 
     std::string_view name() const { return std::string_view(path).substr(name_at); }
 };
+
+// The asset's own picture's file (empty: none), from the folder its path is from.
+std::filesystem::path asset_picture_file(const std::filesystem::path& root, const AssetEntry& entry);
+// Where an asset's own picture goes when one is given: beside a file, in a folder asset.
+std::filesystem::path asset_picture_target(const std::filesystem::path& root, const std::string& path, bool folder_asset);
 
 struct AssetFolder {
     std::string path;           // "" for the working folder itself, else "assets/trees"
@@ -143,6 +158,10 @@ struct AssetQuery {
 struct AssetView {
     AssetQuery query;
     std::string selected;       // an asset's path
+    bool tiles = true;          // tiles with pictures, or a list
+    float tile_size = 5.5f;     // the tiles' side, in font heights (k_tile_smallest to k_tile_largest)
+    static constexpr float k_tile_smallest = 3.5f;
+    static constexpr float k_tile_largest = 12.0f;
 };
 
 struct AssetIndex {

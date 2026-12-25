@@ -2692,9 +2692,13 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "brought are not written (the world's files stay its own, and its own thing of a name a mod replaced is kept "
          "as it was); a change made to one of those is not saved (nor one made anew under such a name), and they are named in "
          "`mods_things_not_saved` (names only, at most 32; `mods_things_not_saved_count` is how many there are). "
-         "Refused when the world's people would need what only a mod brings, or its entities or scatter place a kit only a mod brings.",
+         "Refused when the world's people would need what only a mod brings, or its entities or scatter place a kit only a mod brings. "
+         "With `snapshot` (default true) the view as it is now (no editor panels) is kept as the world's picture in the Assets "
+         "panel (snapshot.png in its folder; not when it has a picture of its own, set_asset_picture, while playing or "
+         "simulating, or when nothing changed and it has one); `snapshot` in the result says whether one was taken.",
          Json::parse(R"({"type": "object", "additionalProperties": false,
-             "properties": {"folder": {"type": "string", "minLength": 1, "maxLength": 1024}}})"),
+             "properties": {"folder": {"type": "string", "minLength": 1, "maxLength": 1024},
+                            "snapshot": {"type": "boolean"}}})"),
          false,
          [&state](const Json& args, CommandContext&) {
              if (state.world == nullptr) {
@@ -2733,7 +2737,14 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                  return CommandResult::failure(saved.error);
              }
              std::error_code error;
+             // Not while a game is played or simulated (a script's save there must not stop the frame for a
+             // picture), nor when nothing changed and it has one already.
+             const bool in_game = (state.play != nullptr && state.play->playing()) || (state.physics != nullptr && state.physics->simulating());
+             const bool unchanged = saved.cells_written == 0 && saved.cells_removed == 0 &&
+                                    std::filesystem::exists(w.folder() / path_from_utf8(std::string(k_folder_snapshot)), error);
+             const bool snapshot = args.value("snapshot", true) && !in_game && !unchanged && write_world_snapshot(state, w.folder()).empty();
              Json result = {{"folder", path_to_utf8(std::filesystem::absolute(w.folder(), error))},
+                            {"snapshot", snapshot},
                             {"cells_written", saved.cells_written},
                             {"cells_removed", saved.cells_removed},
                             {"cells", saved.cells},

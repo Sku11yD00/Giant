@@ -13108,6 +13108,44 @@ none on a person, whom `set_person` changes) hides or shows it
 is one table entry with a test of what it fits; a feature adds its own
 with `add_entity_kind`, tried before the plain shapes.
 
+## The Assets panel's pictures (editor redesign, piece 5)
+
+Every kind of asset now shows a picture on its tile, not a letter badge:
+
+- **Sounds** (`.wav`) are drawn as their wave (`draw_waveform`): each
+  column's lowest to highest sample, its loudness (RMS) brighter in the
+  middle, scaled so the loudest peak reaches nine tenths of the height (a
+  quiet sound still shows its shape; silence is a flat line).
+- **HDR images** (`.hdr`, `.exr`: a kind of their own, "HDR image") are
+  read as linear float (`texture::decode_hdr_image`: Radiance through
+  stb_image, OpenEXR through tinyexr; ZIP, PIZ, RLE and the rest of what
+  tinyexr reads, scanline or tiled, half or float) and tone mapped to look
+  at (`texture::tone_map_preview`: metered to middle grey, Reinhard on
+  brightness, hue kept). An untrusted EXR is refused before it is decoded
+  when what tinyexr would hold (every channel, tiles, rip maps) is past the
+  budget; only R, G, B and A are read as float. A material is never given
+  one (`decode_image` refuses them).
+- **DDS** files are textures (`texture::decode_dds`, inside
+  `decode_image`, so a DDS also paints a thing): BC1 to BC5 and BC7, and
+  plain 8 to 32-bit texels by their masks; not BC6H.
+- **Any asset can have a picture of its own**: a PNG beside it named as it
+  with `.picture.png` after (`oak.glb.picture.png`), or in a world's folder
+  `picture.png`. Such a file is never an asset itself (unless no asset of
+  its name is there). `set_asset_picture` sets one from a picture file or
+  from the view, or clears it (undoable; fitted into 256 x 256), and the
+  panel's right-click Picture menu runs it (the system's file dialog,
+  `platform::choose_file`). It moves with its asset in `rename_asset`, and
+  game packages leave these pictures out.
+- **Worlds**: `save_world` keeps the view as it is (no editor panels) as
+  the world's `snapshot.png`, shrunk and written on the picture writer's
+  thread; not while playing or simulating, not when nothing changed, and
+  never over a picture of the world's own.
+
+The tile's picture is keyed by the asset's file and its picture's time, so a
+new picture is a new thumbnail. Kinds with no picture yet show a Lucide icon
+for their kind; Ctrl and the mouse wheel over the tiles size them; the list
+view shows each one's small picture before its name.
+
 ## Asset thumbnails (editor UI plan, piece 4)
 
 Tiles show a 128-texel picture of the asset where its kind has a maker
