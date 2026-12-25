@@ -710,7 +710,7 @@ struct ResolveExtras {
     u32 hair_card_looks;
     u32 hair_card_looks_offset;
     u32 hair_card_look_count;
-    u32 planar_coarse; // water's mirror: where its view drew anything, k_mirror_coarse squared floats (hzb.slang cs_drawn; 0: none)
+    u32 pad_cards;
     // A mirror (planar reflections, mirror.h): the mirrored view's light,
     // which the reflector's own pixels show (planar_on 0: none; 1: a
     // mirror, shading's; 2: water's surface, the water pass's).
@@ -1408,8 +1408,6 @@ static_assert(sizeof(WaterObstacle) == 32);
 // Radii from its centre one of them reaches at most (water.slang's obstacles_here: its wake behind it,
 // r + k_obstacle_carry * 2 r / k_obstacle_strouhal * k_obstacle_eddies + 3 r = 36 r; to its sides k_obstacle_reach, 6 r:
 // that box's corner 36.5 r off).
-// The cells a side of the coarse map of where water's mirrored view drew anything (water.slang's k_coarse).
-inline constexpr u32 k_mirror_coarse = 32;
 inline constexpr float k_water_obstacle_reach = 37.0f;
 // The sea's bed (water.slang's WaterBed): where the ground's heights are (the foliage's tiles: a hashed
 // table of tiles and their pool, GroundTileStore), right before the swell in the water's upload. All 0: none.

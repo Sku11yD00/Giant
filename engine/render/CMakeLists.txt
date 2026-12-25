@@ -45,7 +45,6 @@ giant_shaders(render
     shaders/hzb.slang:cs_first:compute:hzb_first_cs
     shaders/hzb.slang:cs_first_samples:compute:hzb_first_samples_cs
     shaders/hzb.slang:cs_down:compute:hzb_down_cs
-    shaders/hzb.slang:cs_drawn:compute:hzb_drawn_cs
     shaders/raster.slang:ms_main:mesh:raster_ms
     shaders/raster.slang:vs_main:vertex:raster_vs
     shaders/raster.slang:vs_relief:vertex:raster_relief_vs

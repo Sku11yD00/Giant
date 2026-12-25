@@ -83,7 +83,6 @@ struct Extras {
     float3 planar_up;     // and up it
     float4 planar_box;    // what of the image was drawn, in its uv: left, top, right, bottom
     uint planar_depth;    // the mirrored view's depth (0: nothing drawn there)
-    uint planar_coarse;   // water's: where that view drew anything, 32 x 32 floats over its image (hzb.slang cs_drawn; 0: none)
     uint water_seen;      // two counts the water pass adds to: sea pixels, other water's
     uint water_seen_on;
     float planar_reach;   // water: metres from the plane within which it shows the image
@@ -224,7 +223,6 @@ Extras load_extras(uint descriptor, uint offset) {
     o.hair_card_looks = cards.x;
     o.hair_card_looks_offset = cards.y;
     o.hair_card_look_count = cards.z;
-    o.planar_coarse = cards.w;
     const uint4 bl = b.Load4(at + 496);
     o.bounce = bl.x;
     o.bounce_on = bl.z;

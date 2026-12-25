@@ -148,8 +148,6 @@ static const uint k_off_whitecaps = 128u; // the foam the chop laid
 static const uint k_off_sky = 256u;       // the sky in the mirror (the flat hemisphere's light in its place)
 static const uint k_off_lamps = 512u;     // the lamps' highlights
 static const uint k_off_air = 1024u;      // the air and dust in front of it
-static const uint k_off_far_cone = 2048u; // the voxel cone started past what the mirrored view saw empty, on choppy water
-static const float k_coarse = 32.0;       // cells a side of the map of where the mirrored view drew (gpu::k_mirror_coarse)
 static const float k_mirror_margin = 0.005;    // mirror.h's: the mirrored view's plane that far under the water's
 static const float k_planar_ray_least = 1.0;  // metres: the nearest the mirrored view's image is looked up along the ray
 static const float k_planar_ray_sky = 400.0;  // and the farthest (the sky, or what is that far)
@@ -2410,7 +2408,6 @@ float4 ps_main(WaterVaryings i) : SV_Target {
                     ray = clamp(1.0 / max(nearness, 1e-9) - to_here, k_planar_ray_least, k_planar_ray_sky);
                 }
             }
-            bool looks_empty = false; // (none of the looks below saw anything drawn)
             // The mirrored view along the waves' mirror direction, smeared by the ripples too small to draw:
             // seven looks, five spread up and down the way the surface's tilt throws the image (twice the
             // tilt: a reflection on rough water is a streak toward the eye) and two to the sides, by how much
@@ -2468,7 +2465,6 @@ float4 ps_main(WaterVaryings i) : SV_Target {
                         drawn += covered;
                     }
                 }
-                looks_empty = weighed > 0.0 && drawn <= 0.0;
                 if (drawn > 1e-4) {
                     // (Faded out over the image's last tenth: its box's edge was a hard line where the voxel
                     // cone's blocky light took over. Looks that saw nothing drawn leave their share to the sky.)
@@ -2515,52 +2511,6 @@ float4 ps_main(WaterVaryings i) : SV_Target {
                         empty_to = 0.9 * max(e.planar_far - length(p - mirrored_eye), 0.0) * bend * on_plane * empty * empty;
                     }
                 }
-            }
-            // Where the waves turn the mirror direction further than that (a choppy sea, all over): the
-            // ray from here is no ray of the mirrored view's, but each point along it is in that view
-            // somewhere, on a line across its image from this point's own texel towards the direction's.
-            // Twelve of them, evenly spaced as the mirrored eye sees them, out to as far as it drew,
-            // looked up in the coarse map of where it drew anything (hzb.slang's cs_drawn: 32 cells a
-            // side, each taking in half a cell round it, the four round a point weighed, so what is
-            // within the cone's width of the line counts and the answer fades in from cell to cell):
-            // where none shows anything, the cone starts past them all. A point the view could not
-            // have drawn (off its image, or seen past the reflector's edge, where the view culls)
-            // counts as drawn. (An open sea mirrors the sky nearly all over, and the cone found that
-            // out by all its steps: 1.65 ms of a screen of it, PC water_cost5.)
-            const float to_eye = length(p - mirrored_eye);
-            const float reach = e.planar_far - to_eye;
-            if (empty_to <= 0.0 && looks_empty && traced_shows && r_up.y > 0.0 && reach > 0.0 && (e.water_seen_on & 2u) != 0u &&
-                (parts_off & k_off_far_cone) == 0u) {
-                ByteAddressBuffer coarse = read_buffer(e.planar_coarse);
-                const float most = reach / (to_eye + reach);
-                const float eye_under = -(dot(e.planar_plane.xyz, mirrored_eye) + e.planar_plane.w); // (metres the mirrored eye is behind the plane)
-                float met = 0.0;
-                [loop] for (int at = 0; at < 12 && met < 1.0; ++at) {
-                    const float u = most * float(at) / 11.0;
-                    const float3 along = p + r_up * (to_eye * u / max(1.0 - u, 1e-3));
-                    const float over = dot(e.planar_plane.xyz, along) + e.planar_plane.w;
-                    const float3 under = along - e.planar_plane.xyz * (2.0 * over);
-                    const float4 clip = to_clip(f, under);
-                    const float2 uv = float2(0.5 - 0.5 * clip.x / max(clip.w, 1e-4), 0.5 - 0.5 * clip.y / max(clip.w, 1e-4));
-                    // (Where the mirrored eye's ray to the point crosses the plane: on the reflector?)
-                    const float3 crossing = mirrored_eye + (along - mirrored_eye) * (eye_under / max(eye_under + over, 1e-4)) - e.planar_center;
-                    if (!(clip.w > 1e-4) || eye_under + over < 1e-3 || any(uv < e.planar_box.xy) || any(uv > e.planar_box.zw) ||
-                        max(abs(dot(crossing, e.planar_across)), abs(dot(crossing, e.planar_up))) > 1.0) {
-                        met = 1.0;
-                        break;
-                    }
-                    const float2 cell = uv * k_coarse - 0.5;
-                    const int2 corner = int2(floor(cell));
-                    const float2 part = cell - float2(corner);
-                    for (int tap = 0; tap < 4; ++tap) {
-                        const int2 step = int2(tap & 1, tap >> 1);
-                        const int2 c = clamp(corner + step, int2(0, 0), int2(int(k_coarse) - 1, int(k_coarse) - 1));
-                        const float weight = (step.x != 0 ? part.x : 1.0 - part.x) * (step.y != 0 ? part.y : 1.0 - part.y);
-                        met += weight * asfloat(coarse.Load(uint(c.y * int(k_coarse) + c.x) * 4u));
-                    }
-                }
-                const float clear = saturate(1.0 - met);
-                empty_to = 0.9 * reach * on_plane * clear * clear;
             }
         }
     }

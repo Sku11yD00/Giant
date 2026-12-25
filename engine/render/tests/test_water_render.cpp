@@ -1969,27 +1969,6 @@ GIANT_TEST("water render: d3d12 still water mirrors a glowing post by the mirror
     std::printf("    past its reach, by the voxel cone: %u red water pixels with water's mirror, %u without\n",
                 reds(cone_mirror, 32, 64), reds(cone_only, 32, 64));
     GIANT_CHECK(reds(cone_mirror, 34, 47) + 4 >= reds(cone_only, 34, 47));
-    // The same under waves, which turn the mirror direction: the cone starts past what the mirrored
-    // view saw empty only where the coarse map of what it drew shows nothing round the cone's way,
-    // so the post past its reach shows as much as with that left out (water_parts_off); and one
-    // within its reach, which the view draws, as much too.
-    looks[0].waves = 1.0f;
-    frame.water_looks = looks;
-    frame.wind.velocity = {5.0f, 0.0f, 2.0f};
-    const std::vector<u8> waved = draw();
-    frame.settings.water_parts_off = k_water_part_far_cone;
-    const std::vector<u8> waved_plain = draw();
-    frame.settings.planar_water_far = 200.0f;
-    const std::vector<u8> waved_near_plain = draw();
-    frame.settings.water_parts_off = 0;
-    const std::vector<u8> waved_near = draw();
-    std::printf("    under waves, by the cone started far: %u red water pixels past the reach, %u with it left out; within it %u, %u\n",
-                reds(waved, 32, 64), reds(waved_plain, 32, 64), reds(waved_near, 32, 64), reds(waved_near_plain, 32, 64));
-    GIANT_CHECK(reds(waved, 32, 64) * 10 >= reds(waved_plain, 32, 64) * 9); // (how many the waves leave is printed, not asked)
-    GIANT_CHECK(reds(waved_near, 32, 64) * 10 >= reds(waved_near_plain, 32, 64) * 9);
-    looks[0].waves = 0.0f;
-    frame.water_looks = looks;
-    frame.wind.velocity = {0.0f, 0.0f, 0.0f};
     // Past its reach what is big still draws (a hill, the ground's tiles: 32 m in radius or
     // more, 12 pixels across in the image): a green block 60 m wide, 150 m off to the left,
     // mirrors in the water with a reach of 20 m; one the size of the post there does not.

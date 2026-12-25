@@ -84,33 +84,3 @@ void cs_down(uint3 id : SV_DispatchThreadID) {
     }
     hzb.Store((to + id.y * size.x + id.x) * 4, asuint(farthest));
 }
-
-// Where a mirrored view drew anything, coarsely (water.slang: the voxel cone over a choppy sea
-// starts past as far as that view drew where it drew nothing round the cone's way): hzb_width by
-// hzb_height cells over the whole image, each 1 where any texel of it or within half a cell of it
-// holds something drawn (its depth above 0) or lies outside what was drawn this frame (`mip`:
-// that box's left and top, `samples`: its right and bottom past the last, texels, 16 bits each),
-// else 0. A float a cell.
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void cs_drawn(uint3 id : SV_DispatchThreadID) {
-    if (id.x >= push.hzb_width || id.y >= push.hzb_height) {
-        return;
-    }
-    const int2 cell = int2(int((push.width + push.hzb_width - 1) / push.hzb_width), int((push.height + push.hzb_height - 1) / push.hzb_height));
-    const int2 first = int2(int(id.x * push.width / push.hzb_width), int(id.y * push.height / push.hzb_height)) - cell / 2;
-    const int2 last = first + cell * 2; // (past the last)
-    const int2 box_first = int2(int(push.mip & 0xffffu), int(push.mip >> 16));
-    const int2 box_last = int2(int(push.samples & 0xffffu), int(push.samples >> 16));
-    float met = any(first < box_first) || any(last > box_last) ? 1.0 : 0.0;
-    Texture2D<float> depth = read_texture_float(push.depth);
-    for (int y = max(first.y, box_first.y); y < min(last.y, box_last.y) && met == 0.0; ++y) {
-        for (int x = max(first.x, box_first.x); x < min(last.x, box_last.x); ++x) {
-            if (depth.Load(int3(x, y, 0)) > 0.0) {
-                met = 1.0;
-                break;
-            }
-        }
-    }
-    write_buffer(push.hzb).Store((id.y * push.hzb_width + id.x) * 4, asuint(met));
-}

@@ -1712,8 +1712,7 @@ inline constexpr u32 k_water_part_whitecaps = 1u << 7;
 inline constexpr u32 k_water_part_sky = 1u << 8;
 inline constexpr u32 k_water_part_lamps = 1u << 9;
 inline constexpr u32 k_water_part_air = 1u << 10;
-inline constexpr u32 k_water_part_far_cone = 1u << 11; // the voxel cone started past what the mirrored view saw empty on choppy water
-inline constexpr u32 k_water_parts = (1u << 12) - 1u;
+inline constexpr u32 k_water_parts = (1u << 11) - 1u;
 inline constexpr u32 k_water_chop_cascades = 3;
 inline constexpr u32 k_water_chop_size = 128;
 inline constexpr u64 k_water_chop_bytes_a_frame =
@@ -2996,7 +2995,6 @@ private:
     rhi::PipelineHandle m_cull_retest;
     rhi::PipelineHandle m_hzb_first;
     rhi::PipelineHandle m_hzb_down;
-    rhi::PipelineHandle m_hzb_drawn; // where water's mirrored view drew anything, coarsely (hzb.slang cs_drawn)
     rhi::PipelineHandle m_smaa_edges;
     rhi::PipelineHandle m_smaa_weights;
     rhi::PipelineHandle m_smaa_blend;
@@ -3304,7 +3302,6 @@ private:
     u64 m_shore_written_frame = ~u64{0}; // the frame the last was written in (none yet)
     double m_shore_x = 0.0, m_shore_z = 0.0, m_shore_base = 0.0;
     float m_shore_cell = 1.0f;
-    rhi::BufferHandle m_mirror_coarse;    // that map: gpu::k_mirror_coarse squared floats
     rhi::BufferHandle m_water_seen;       // two u32: water pixels the water pass drew (one in 64), seas' and the rest's
     rhi::BufferHandle m_water_seen_readback[3];
     u64 m_water_seen_frame[3] = {~u64{0}, ~u64{0}, ~u64{0}};
