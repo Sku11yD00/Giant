@@ -1982,7 +1982,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
             float4 woods;
             if (march_voxels_woods(w, dir, extras.far_start, mesh_t, skip, t, packed, hit_at, woods)) {
                 const float3 world = dir * t;
-                const float3 vn = unpack_normal(packed);
+                const float3 vn = seen_normal(packed, dir);
                 const float far_pixel = t * 2.0 / max(f.p11 * f.height, 1e-6);
                 // (The lean shading's 4 taps: a far wood's shadows are coarse texels already.)
                 float sun = sun_visibility(extras.shadows, world, vn, f.sun_direction.xyz, far_pixel * shown_pixels(f), !g_lean, !g_lean);
@@ -2016,9 +2016,10 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 // The voxel's own light word.
                 float4 bounce = float4(0.0, 0.0, 0.0, 0.0);
                 if (extras.gi_on != 0 && !wood) {
-                    const uint lw = write_buffer(extras.gi_light).Load(hit_at * 4);
+                    const uint slot = hit_slot(hit_at, packed, -dir); // (a thin voxel: the face seen)
+                    const uint lw = write_buffer(extras.gi_light).Load(slot * 4);
                     // (With the lamps' light on it: no lamp lights the far field itself.)
-                    bounce = light_lit(lw) ? float4(unpack_light(lw) + voxel_lamp(w, hit_at), 1.0) : bounce;
+                    bounce = light_lit(lw) ? float4(unpack_light(lw) + voxel_lamp(w, slot), 1.0) : bounce;
                 }
                 float3 albedo = lighting_view ? k_lighting_albedo : unpack_color(packed);
                 if (on_crown && !lighting_view) {

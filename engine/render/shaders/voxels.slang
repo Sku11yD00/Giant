@@ -50,11 +50,12 @@ float4 ps_main(float4 position : SV_Position) : SV_Target {
     uint packed;
     uint hit_at;
     if (march_voxels(w, dir, f.near_plane, 3.0e38, float4(0.0, 0.0, 0.0, -1.0), t, packed, hit_at)) {
-        const float3 normal = unpack_normal(packed);
+        const float3 normal = seen_normal(packed, dir);
         const float3 albedo = unpack_color(packed);
         float3 lit;
         if (push.light_on != 0u) {
-            lit = voxel_radiance(f, packed, write_buffer(push.light).Load(hit_at * 4), voxel_lamp(w, hit_at)) *
+            const uint slot = hit_slot(hit_at, packed, -dir);
+            lit = voxel_radiance(f, packed, normal, write_buffer(push.light).Load(slot * 4), voxel_lamp(w, slot)) *
                   f.exposure;
         } else {
             const float3 sun = f.sun_light.xyz * max(dot(normal, f.sun_direction.xyz), 0.0);

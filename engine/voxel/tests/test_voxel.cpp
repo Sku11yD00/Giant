@@ -113,6 +113,75 @@ GIANT_TEST("voxel: a floor triangle fills one layer of the brick, facing up") {
     GIANT_CHECK(brick.count() == 64);
 }
 
+GIANT_TEST("voxel: a slab thinner than a voxel makes thin voxels; a thick one keeps its faces") {
+    // A floor 0.1 m thick inside voxel row 2 ([1.0, 1.5)): its top and underside cancel there.
+    // Thin voxels unpack as their axis (up here) and are no water or cut voxel; pack_voxel never
+    // makes their code.
+    const auto slab = [](float y0, float y1) {
+        BrickBuilder b;
+        b.reset(0.5f);
+        b.add_triangle({-1, y1, -1}, {-1, y1, 9}, {9, y1, -1}, {0.5f, 0.5f, 0.5f});
+        b.add_triangle({-1, y0, -1}, {9, y0, -1}, {-1, y0, 9}, {0.5f, 0.5f, 0.5f});
+        return b.build();
+    };
+    const Brick thin = slab(1.2f, 1.3f);
+    u32 thins = 0;
+    for (u32 i = 0; i < k_brick_voxels; ++i) {
+        if (!thin.occupied(i)) continue;
+        GIANT_CHECK(thin_voxel(thin.voxels[i]) && !water_voxel(thin.voxels[i]) && !cut_voxel(thin.voxels[i]));
+        GIANT_CHECK(dot(unpack_normal(thin.voxels[i]), {0, 1, 0}) > 0.99f);
+        ++thins;
+    }
+    GIANT_CHECK(thins > 0);
+    // A wall 0.1 m thick across x (its faces facing -x and +x) and one across z: thin across x and z.
+    const auto wall = [](bool across_x) {
+        BrickBuilder b;
+        b.reset(0.5f);
+        const auto at = [&](float a, float y, float c) { return across_x ? Vec3{a, y, c} : Vec3{c, y, a}; };
+        b.add_triangle(at(1.2f, -1, -1), at(1.2f, -1, 9), at(1.2f, 9, -1), {0.5f, 0.5f, 0.5f});
+        b.add_triangle(at(1.3f, -1, -1), at(1.3f, 9, -1), at(1.3f, -1, 9), {0.5f, 0.5f, 0.5f});
+        return b.build();
+    };
+    for (const bool across_x : {true, false}) {
+        const Brick w = wall(across_x);
+        u32 walls = 0;
+        for (u32 i = 0; i < k_brick_voxels; ++i) {
+            if (!w.occupied(i)) continue;
+            GIANT_CHECK(thin_voxel(w.voxels[i]) && thin_axis(w.voxels[i]) == (across_x ? 0u : 2u));
+            GIANT_CHECK(dot(unpack_normal(w.voxels[i]), across_x ? Vec3{1, 0, 0} : Vec3{0, 0, 1}) > 0.99f);
+            ++walls;
+        }
+        GIANT_CHECK(walls > 0);
+    }
+    for (u32 axis = 0; axis < 3; ++axis) {
+        const u32 v = pack_thin_voxel({0.5f, 0.5f, 0.5f}, axis);
+        GIANT_CHECK(thin_voxel(v) && thin_axis(v) == axis && !water_voxel(v) && !cut_voxel(v));
+    }
+    // 0.6 m thick: its top in row 3, its underside in row 1, each voxel one face's.
+    const Brick thick = slab(0.8f, 1.7f);
+    u32 faced = 0;
+    for (u32 i = 0; i < k_brick_voxels; ++i) {
+        if (!thick.occupied(i)) continue;
+        GIANT_CHECK(!thin_voxel(thick.voxels[i]));
+        ++faced;
+    }
+    GIANT_CHECK(faced > 0);
+    // pack_voxel never makes a thin code, whatever the direction (all around the octahedron's top).
+    for (int a = -40; a <= 40; ++a) {
+        for (int b = -40; b <= 40; ++b) {
+            const Vec3 n{static_cast<float>(a) * 0.001f, 1.0f, static_cast<float>(b) * 0.001f};
+            GIANT_CHECK(!thin_voxel(pack_voxel({0.5f, 0.5f, 0.5f}, n)));
+        }
+    }
+    GIANT_CHECK(!thin_voxel(pack_voxel({0.5f, 0.5f, 0.5f}, {})));
+    const Vec3 up{0.0f, 1.0f, 0.0f};
+    GIANT_CHECK(thin_voxel(pack_faced_voxel({0.5f, 0.5f, 0.5f}, {0.0f, 0.2f, 0.0f}, 1.0f, up)) &&
+                !thin_voxel(pack_faced_voxel({0.5f, 0.5f, 0.5f}, {0.7f, 0.7f, 0.0f}, 1.0f, up)));
+    GIANT_CHECK(thin_axis(pack_faced_voxel({0.5f, 0.5f, 0.5f}, {0.1f, 0.0f, 0.0f}, 1.0f, {0.9f, 0.1f, 0.2f})) == 0u);
+    // Facing nowhere (a crown added as a point): no thin voxel, however little its normal.
+    GIANT_CHECK(!thin_voxel(pack_faced_voxel({0.5f, 0.5f, 0.5f}, {0.0f, 0.01f, 0.0f}, 1.0f, {0.0f, 0.01f, 0.0f})));
+}
+
 GIANT_TEST("voxel: a wall's underside on the ground gives its foot's voxels no facing") {
     // A wall 0.3 m thick standing on the ground (its faces at x = 0.6 and 0.9, its underside at
     // the ground's height), and the same wall hung a voxel and more over the ground.

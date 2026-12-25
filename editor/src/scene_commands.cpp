@@ -1722,7 +1722,7 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                  result["made_of"] = file_pieces;
                  // How long its meshes took, and how many big ones were made now (kept on disk for
                  // the next time) or read back from an earlier time.
-                 const ClusterCache::Stats& now = state.meshes->cluster_cache().stats();
+                 const ClusterCache::Stats now = state.meshes->cluster_cache().stats();
                  result["import_seconds"] = std::chrono::duration<double>(std::chrono::steady_clock::now() - file_started).count();
                  result["big_meshes_built"] = now.built - file_kept.built;
                  result["big_meshes_read"] = now.read - file_kept.read;

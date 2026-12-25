@@ -1,8 +1,9 @@
 // Global illumination from the lit voxel world (src/voxel_light.h).
 //
-// Every filled voxel has a light word in the light pool (one u32 per voxel,
-// brick after brick, beside the brick pool): the bounce and sky light
-// reaching it, and whether the sun does. voxel_light.slang fills them a
+// Every filled voxel has a light word in the light pool (two u32 slots per
+// voxel, brick after brick, beside the brick pool: light_slot): the bounce
+// and sky light reaching it, and whether the sun does; a thin voxel one for
+// each of its two faces. voxel_light.slang fills them a
 // budgeted number of bricks a frame, by tracing cones from each voxel
 // through the clipmap (its coarser levels serve as the cones' wider
 // samples); what the cones meet is lit from those same words, so light
@@ -18,6 +19,22 @@
 #include "voxel_march.slang"
 
 static const uint k_brick_voxels = 512;
+// Light words a brick (and lamp words: the lamp pool is laid out alike): its voxels' first, then its
+// thin voxels' back faces' (the face the other way from its axis), at the same voxel + 512.
+static const uint k_light_slots = 2 * k_brick_voxels;
+uint light_slot(uint index, uint voxel, bool back) { return index * k_light_slots + voxel + (back ? k_brick_voxels : 0u); }
+// The slot of the face of voxel `voxel` (packed `packed`) of brick `index` turned towards `toward`
+// (any voxel but a thin one: its only word).
+uint face_slot(uint index, uint voxel, uint packed, float3 toward) {
+    return light_slot(index, voxel, thin_voxel(packed) && dot(thin_axis(packed), toward) < 0.0);
+}
+// That face's normal (any voxel but a thin one: its normal).
+float3 face_normal(uint packed, float3 toward) {
+    const float3 n = unpack_normal(packed);
+    return thin_voxel(packed) && dot(n, toward) < 0.0 ? -n : n;
+}
+// The same for a march's hit (`hit_at`: pool index * 512 + voxel).
+uint hit_slot(uint hit_at, uint packed, float3 toward) { return face_slot(hit_at >> 9, hit_at & 511u, packed, toward); }
 
 bool light_lit(uint w) { return ((w >> 27) & 15u) != 0u; }
 bool light_sun(uint w) { return (w >> 31) != 0u; }
@@ -56,23 +73,23 @@ float3 sky_radiance(Frame f, float3 dir) {
 static const float k_gi_pi = 3.14159265;
 
 // The light lamps give a voxel (src/voxel_lamps.h; its lamp word, beside
-// its light word: `at` is pool index * 512 + voxel), over pi as the light
+// its light word: `slot` its light_slot), over pi as the light
 // word holds it. Kept apart from the light word: what the voxel sends on,
 // not what pixels near it take again (the lamps light those themselves).
-float3 voxel_lamp(VoxelWorld w, uint at) {
+float3 voxel_lamp(VoxelWorld w, uint slot) {
     if (w.lamps_on == 0u) {
         return float3(0.0, 0.0, 0.0); // (the descriptor is no lamp words then: never loaded)
     }
-    return unpack_light(write_buffer(w.lamps).Load(at * 4));
+    return unpack_light(write_buffer(w.lamps).Load(slot * 4));
 }
 
 // What a filled voxel sends back (diffuse, the same every way), as shading
 // lights a Lambert surface: its colour times the sun over pi (if it
 // reaches it) plus the light reaching it (ambient-like, as the flat sky
 // colours are) and the lamps'. Not lit yet: the sky colours stand in.
-float3 voxel_radiance(Frame f, uint packed, uint light, float3 lamp) {
+// `n`: the face's normal (a thin voxel's: the face its light word is of).
+float3 voxel_radiance(Frame f, uint packed, float3 n, uint light, float3 lamp) {
     const float3 albedo = unpack_color(packed);
-    const float3 n = unpack_normal(packed);
     if (!light_lit(light)) {
         return albedo * sky_radiance(f, n);
     }
@@ -89,15 +106,71 @@ float water_fresnel(float3 dir) {
 float3 water_sky(Frame f, float3 dir) { return sky_radiance(f, float3(dir.x, abs(dir.y), dir.z)); }
 
 // What a filled voxel sends back towards a cone looking along `dir`: its
-// diffuse light; water seen from above mirrors the sky as well (what it
-// mirrors taken from what comes up through it).
-float3 voxel_seen(Frame f, uint packed, uint light, float3 lamp, float3 dir) {
-    float3 c = voxel_radiance(f, packed, light, lamp);
+// diffuse light (`n` the face's normal, `light` and `lamp` that face's
+// words: a thin voxel's face_normal and face_slot); water seen from above
+// mirrors the sky as well (what it mirrors taken from what comes up through it).
+float3 voxel_seen_face(Frame f, uint packed, float3 n, uint light, float3 lamp, float3 dir) {
+    float3 c = voxel_radiance(f, packed, n, light, lamp);
     if (water_voxel(packed) && dir.y < 0.0) {
         const float fresnel = water_fresnel(dir);
         c = c * (1.0 - fresnel) + fresnel * water_sky(f, dir);
     }
     return c;
+}
+// ...a thin voxel met on the face towards the cone (face_slot towards -dir: reflections).
+float3 voxel_seen(Frame f, uint packed, uint light, float3 lamp, float3 dir) {
+    return voxel_seen_face(f, packed, seen_normal(packed, dir), light, lamp, dir);
+}
+
+// The same for the bounce light's cones (voxel_light.slang's gather), from
+// the side the cone meets: a solid voxel's light is its lit face's, as its sun bit and light word
+// were found on the side its normal faces, so a cone meeting it from behind (a room's inside
+// meeting its sunlit roof or wall) sees none of it. Before, the inside of a shut box was lit about
+// two stops under open daylight whatever its walls' thickness (indoor/outdoor probe, the owner's
+// machine, 2026-12-24). Met from its front or side on, all of it: a diffuse face is as bright seen
+// at a grazing angle as head on (the cone's share of it is its occupancy's), and a wide cone meets
+// flat ground side on far off. (Cut at side on, a sunlit street went black to every wall's
+// horizontal cones and open walls lit 2.7 times too dark: the cube probe, 2026-12-24.) From a
+// little past side on (k_facing_back) none, an occluder only. A thin voxel (opposite faces
+// cancelled, voxel::pack_thin_voxel) is met on the face on the side the cone came from (towards its
+// origin: face_normal, face_slot), with that face's light, and then as a solid voxel facing that
+// way: a room's thin wall gives its inside the inside's light, the street the sunlit outside's,
+// and a cone side on to it or leaving it never takes the other side's. (Its one
+// light word, found facing up, and taken only by cones coming down on it, made the sunlit face of
+// a wall a voxel thick at a coarse level an occluder to the street beside it: the shaded street's
+// bounce light stepped where the levels changed, the WARP street test, 2026-12-24.) (Reflections
+// keep voxel_seen: what they mirror is seen across a wide cone or at grazing angles.)
+static const float k_facing_back = 0.1;  // dot(normal, dir) from where none is seen (behind it)
+static const float k_facing_slope = 10.0; // all of it at side on, none at k_facing_back
+float3 voxel_seen_lit_face(Frame f, uint packed, float3 n, uint light, float3 lamp, float3 dir) {
+    float3 c = voxel_seen_face(f, packed, n, light, lamp, dir);
+    if (!water_voxel(packed) && !cut_voxel(packed)) {
+        c *= saturate(k_facing_slope * (k_facing_back - dot(n, dir)));
+    }
+    return c;
+}
+
+// What a filled voxel does to a cone's sample at `p` (its centre `centre`, its size `size`; `n`, `light`
+// and `lamp` its face's on the side of the cone's origin: face_normal, face_slot): rgb what it sends back
+// along `dir`, a how much of the sample it fills (both times its opacity). A solid
+// voxel facing away from the cone with the sample on its front side is one the cone has passed by,
+// not one it meets from behind: a coarse sample is wider than the gap above the surface it leaves,
+// and caught the ground under a cone going up from a wall's foot, or the wall behind a cone going
+// out from the ground at it. Before, those were black occluders there (the foot of a big shaded
+// wall lit about half as much as with no facing at all: the cube probe, 2026-12-24); now nothing
+// (the foot back to 0.8 of that, rooms at noon still 2.4 stops under outside, sealed boxes, with
+// eaves or a thick roof on a thin ceiling too, as dark as before; 1 or 2 here gave back less, and
+// asking that the cone also started in front of the centre gave back none). From behind the face (a
+// room's cone at its wall's outer face) it still only shades.
+static const float k_passed_by = 4.0; // how fast it goes once the sample is in front of the centre (per voxel: all of it a quarter voxel on)
+float4 voxel_met(Frame f, uint packed, float3 n, uint light, float3 lamp, float3 dir, float3 p, float3 centre,
+                 float size) {
+    float4 met = voxel_opacity(packed) * float4(voxel_seen_lit_face(f, packed, n, light, lamp, dir), 1.0);
+    if (!water_voxel(packed) && !cut_voxel(packed)) {
+        const float away = 1.0 - saturate(k_facing_slope * (k_facing_back - dot(n, dir)));
+        met *= 1.0 - away * saturate(k_passed_by * dot(n, p - centre) / size);
+    }
+    return met;
 }
 
 // The sea (Frame::sea_level). Met by a cone going down across it from
@@ -178,8 +251,8 @@ bool voxel_at(VoxelWorld w, ByteAddressBuffer levels, ByteAddressBuffer pool, By
 // is within half a voxel of the window's edge, where the eight are not all
 // inside.
 float4 voxels_around(VoxelWorld w, RWByteAddressBuffer light, Frame f, ByteAddressBuffer levels, ByteAddressBuffer pool,
-                     ByteAddressBuffer table, float3 p, float3 dir, float4 ground, uint level, float4 nearest,
-                     uint brick) {
+                     ByteAddressBuffer table, float3 origin, float3 p, float3 dir, float4 ground, uint level,
+                     float4 nearest, uint brick) {
     const Level l = load_level(levels, w.levels_offset, level);
     const int n = int(w.bricks_per_axis);
     const uint slots = uint(n * n * n);
@@ -207,15 +280,18 @@ float4 voxels_around(VoxelWorld w, RWByteAddressBuffer light, Frame f, ByteAddre
                     const uint word = pool.Load(index * k_brick_bytes + (at >> 5) * 4);
                     take = ((word >> (at & 31u)) & 1u) != 0u;
                 }
+                const float3 centre = l.origin + (float3(v) + 0.5) * size;
                 if (take) {
-                    const float3 centre = l.origin + (float3(v) + 0.5) * size;
                     take = dot(ground.xyz, centre) - ground.w >= 0.5 * size;
                 }
                 if (take) {
                     const uint packed = pool.Load(index * k_brick_bytes + 64 + at * 4);
-                    const uint lw = light.Load((index * k_brick_voxels + at) * 4);
-                    const float3 lamp = voxel_lamp(w, index * k_brick_voxels + at);
-                    met += wt * voxel_opacity(packed) * float4(voxel_seen(f, packed, lw, lamp, dir), 1.0);
+                    // (A thin voxel: its face on the cone's side.)
+                    const uint slot = face_slot(index, at, packed, origin - centre);
+                    const uint lw = light.Load(slot * 4);
+                    const float3 lamp = voxel_lamp(w, slot);
+                    met += wt * voxel_met(f, packed, face_normal(packed, origin - centre), lw, lamp, dir, p, centre,
+                                          size);
                 }
             }
         }
@@ -270,16 +346,18 @@ float3 trace_cone(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 origi
         float4 met = float4(0.0, 0.0, 0.0, 0.0);
         if (filled) {
             const uint packed = pool.Load(index * k_brick_bytes + 64 + voxel * 4);
-            const uint lw = light.Load((index * k_brick_voxels + voxel) * 4);
-            const float3 lamp = voxel_lamp(w, index * k_brick_voxels + voxel);
-            met = voxel_opacity(packed) * float4(voxel_seen(f, packed, lw, lamp, dir), 1.0);
+            const uint slot = face_slot(index, voxel, packed, origin - centre); // (a thin voxel: its face on the cone's side)
+            const uint lw = light.Load(slot * 4);
+            const float3 lamp = voxel_lamp(w, slot);
+            met = voxel_met(f, packed, face_normal(packed, origin - centre), lw, lamp, dir, origin + dir * t, centre,
+                            size);
         }
         if (g_smooth_cones && used > min_level) {
             // Coarser than the voxel being lit: its neighbours' samples fall
             // in the same coarse voxels, so the nearest one alone would step.
             // (On its own level each voxel's samples sit in the grid as its
             // neighbours' do, a voxel over.)
-            met = voxels_around(w, light, f, levels, pool, table, origin + dir * t, dir, ground, used, met, index);
+            met = voxels_around(w, light, f, levels, pool, table, origin, origin + dir * t, dir, ground, used, met, index);
         }
         color += (1.0 - a) * k_cone_alpha * met.rgb;
         a += (1.0 - a) * k_cone_alpha * met.a;
@@ -349,11 +427,15 @@ float4 bounce_on_level(VoxelWorld w, RWByteAddressBuffer light, ByteAddressBuffe
         if (((word >> (at & 31u)) & 1u) == 0u) {
             continue;
         }
-        const uint lw = light.Load((index * k_brick_voxels + at) * 4);
+        // (A thin voxel's face on the point's side, a little out along its normal: a room's thin
+        // wall's or ceiling's inner face, not its outer, whichever way the point's surface faces.)
+        const uint packed = pool.Load(index * k_brick_bytes + 64 + at * 4);
+        const float3 toward = p + n * (0.5 * size) - (l.origin + (float3(v) + 0.5) * size);
+        const uint lw = light.Load(face_slot(index, at, packed, toward) * 4);
         if (!light_lit(lw)) {
             continue;
         }
-        const float3 vn = unpack_normal(pool.Load(index * k_brick_bytes + 64 + at * 4));
+        const float3 vn = face_normal(packed, toward);
         const float3 t3 = lerp(1.0 - within, within, float3(o));
         const float near = t3.x * t3.y * t3.z;
         const float facing = dot(n, vn);
@@ -392,7 +474,7 @@ void bounce_add(float4 got, inout float3 sum, inout float have) {
 // What trust a blend still lacks, from its first level's lit voxels side on
 // to the surface (bounce_on_level's `around`), no brighter than the sky's
 // light it takes the place of (`open`): it only ever darkens. (A thin
-// wall's voxel holds the light of its sunlit outer face: left as it was, a
+// wall's voxel held the light of its sunlit outer face: left as it was, a
 // ceiling's edge beside it shone; the owner's machine, 2026-12-23.)
 void bounce_beside(float4 around, float3 open, inout float3 sum, inout float have) {
     if (have < 1.0 && around.a >= 1e-4) {
@@ -584,8 +666,9 @@ bool voxels_around_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, 
             }
         }
         const uint packed = pool.Load(index * k_brick_bytes + 64 + at * 4);
-        const uint lw = light.Load((index * k_brick_voxels + at) * 4);
-        const float3 lamp = voxel_lamp(w, index * k_brick_voxels + at);
+        const uint slot = face_slot(index, at, packed, -dir);
+        const uint lw = light.Load(slot * 4);
+        const float3 lamp = voxel_lamp(w, slot);
         met += wt * voxel_opacity(packed) * float4(voxel_seen(f, packed, lw, lamp, dir), 1.0);
     }
     return true;
@@ -715,8 +798,9 @@ float4 trace_reflection(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3
             if (filled) {
                 const uint packed = pool.Load(index * k_brick_bytes + 64 + voxel * 4);
                 if ((w.stand_ins & k_no_water) == 0u || !water_voxel(packed)) {
-                    const uint lw = light.Load((index * k_brick_voxels + voxel) * 4);
-                    const float3 lamp = voxel_lamp(w, index * k_brick_voxels + voxel);
+                    const uint slot = face_slot(index, voxel, packed, -dir);
+                    const uint lw = light.Load(slot * 4);
+                    const float3 lamp = voxel_lamp(w, slot);
                     const float alpha = k_cone_alpha * voxel_opacity(packed) * fade;
                     color += (1.0 - a) * alpha * voxel_seen(f, packed, lw, lamp, dir);
                     a += (1.0 - a) * alpha;
