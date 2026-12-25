@@ -242,6 +242,11 @@ public:
         std::vector<Vec3> m_safe;     // a step's start: where each point was last out of every solid
         std::vector<Vec3> m_passed;   // where a step's last pass over the solids left each point, clear of them
         std::vector<u8> m_round;      // is a loose line's point being drawn round a box after the one before it
+        struct Round { // the way a piece of a line held at both ends goes round a box it is through
+            Vec3 edge_a, edge_b;  // where it crosses the box's edges, from the first end and from the other
+            float across = 0.0f; // from the one to the other
+        };
+        std::vector<Round> m_ways; // for the pieces `m_round` marks
         u32 m_cut = 0;                // steps in a row a loose line has been left through a box
         std::vector<float> m_drawn_speed; // a step's: each point's speed before its length pass, while drawn
         bool m_kept = false; // scratch (Ropes::gather): moved, it stays where it lay

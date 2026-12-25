@@ -3544,10 +3544,8 @@ GIANT_TEST("rope solids stress: ropes drawn back and forth across ridges of ever
     std::printf("    %u ropes dragged across a ridge and back: %u lie on the roof after, %u with a piece over 1.5 of its length (longest %.2f), %u in the roof (deepest %.4f m; %.4f m while dragged), %u under it (%.3f m at most), %u run through it, %u still awake, %llu resets\n",
                 made, lying, stretched, static_cast<double>(worst_piece), in_roof, static_cast<double>(worst_deep), static_cast<double>(worst_dragged), under, static_cast<double>(worst_under), through, awake,
                 static_cast<unsigned long long>(resets));
-    // (KNOWN: over the end of a thick slab on a steep roof a piece can still rest between 1.5 and 2 of its
-    // length: 1.53 and 1.87 seen, two ropes of 1,900 over 32 seeds. None rests at twice: before, 30 to 39 of
-    // every 180 were over 1.5, up to 42 times.)
-    GIANT_CHECK(stretched <= made / 100 + 1 && worst_piece < 2.0f && in_roof == 0 && worst_dragged < 0.002f && under == 0 && through == 0 && awake == 0 && resets == 0 && lying * 2 >= made);
+    // (1.24 at most over 40 seeds, 2,400 ropes. At first 30 to 39 of every 180 were over 1.5, up to 42 times.)
+    GIANT_CHECK(stretched == 0 && worst_piece < 1.5f && in_roof == 0 && worst_dragged < 0.002f && under == 0 && through == 0 && awake == 0 && resets == 0 && lying * 2 >= made);
 }
 
 GIANT_TEST("rope solids stress: taut lines pulled down onto the ridges of hollow houses, and ropes dragged over them, never come inside") {
@@ -3768,4 +3766,48 @@ GIANT_TEST("rope solids stress: loose ropes blasted over walls of every thicknes
                 static_cast<double>(worst_piece), awake, static_cast<double>(longest_wait) / 60.0, longest_torn, static_cast<double>(worst_deep), resets);
     // (KNOWN: a rope can still rest with a piece up to 1.5 of its length, over a corner: 3 of 9,800 seen.)
     GIANT_CHECK(thrown_over * 5 >= made && through == 0 && stretched <= made / 200 + 1 && worst_piece < 1.5f && awake == 0 && longest_torn <= 75 && worst_deep < 0.002f && resets == 0);
+}
+
+GIANT_TEST("rope solids: a line held at both ends over a thin wall lies on its top, whatever its thickness beside a piece's length: the wall does not cut down through it") {
+    // (Both its points beside a wall no thicker than a piece is long slid down either side of it, the piece
+    // between them no longer than it should be: only a piece already long was pushed out.)
+    u32 made = 0, cut = 0, awake = 0;
+    float worst_deep = -1.0f, worst_piece = 0.0f;
+    for (const float half : {0.01f, 0.03f, 0.05f, 0.06f, 0.08f, 0.1f, 0.15f, 0.25f}) {
+        for (const float slack : {1.1f, 1.3f, 1.6f}) {
+            for (const float beside : {0.0f, 0.03f, 0.07f, 0.11f}) {
+                RopeSettingsSim sim;
+                sim.distance = 1.0e6;
+                Ropes ropes(sim);
+                RopeSolid wall;
+                wall.half = {half, 2.0f, 2.0f};
+                wall.center = {static_cast<double>(beside), 2.0, 0.0};
+                GIANT_CHECK(ropes.set_solid(9, wall));
+                world::RopeSettings s;
+                s.end = {4.0f, 0.0f, 0.0f};
+                s.slack = slack;
+                s.thickness = 0.04f;
+                world::Transform place;
+                place.position = {-2.0, 4.1, 0.0};
+                ropes.set(1, s, place);
+                const Ropes::Line& line = *ropes.find(1);
+                GIANT_CHECK(line.threaded() == 0);
+                run(ropes, {}, 60.0f);
+                ++made;
+                awake += line.asleep() ? 0u : 1u;
+                worst_piece = std::max(worst_piece, longest_piece(line));
+                // How far under the wall's top the line crosses its middle.
+                for (usize i = 1; i < line.points().size(); ++i) {
+                    const Vec3 a = line.points()[i - 1], b = line.points()[i];
+                    const float mid = 2.0f + beside;
+                    if ((a.x < mid) == (b.x < mid)) continue;
+                    const float under = -0.1f - (a.y + (b.y - a.y) * (mid - a.x) / (b.x - a.x));
+                    worst_deep = std::max(worst_deep, under);
+                    cut += under > 0.05f ? 1u : 0u;
+                }
+            }
+        }
+    }
+    std::printf("    %u lines held over a wall 2 to 50 cm thick: %u cut into by it (its middle at most %.3f m under the top), longest piece %.3f, %u awake\n", made, cut, static_cast<double>(worst_deep), static_cast<double>(worst_piece), awake);
+    GIANT_CHECK(cut == 0 && awake == 0 && worst_piece < 1.3f);
 }
