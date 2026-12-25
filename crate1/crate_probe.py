@@ -50,7 +50,7 @@ try:
                               "foot": ((bx - 0.6, fb + 1.5, bz - 0.6), (bx + 1.5, fb + 0.3, bz))}.items():
         tool("set_camera", {"position": list(eye), "look_at": list(look)})
         ed.hover(150)
-        modes = MODES if tag in ("N", "X1") and view in ("crates", "close") else {"bounce": MODES["bounce"]}
+        modes = MODES if tag in ("N", "X1", "X5") and view in ("crates", "close") else {"bounce": MODES["bounce"]}
         for name, change in modes.items():
             tool("set_render_settings", {**OFF, **change})
             ed.hover(60)
