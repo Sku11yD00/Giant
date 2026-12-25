@@ -59,6 +59,11 @@ GIANT_TEST("kits: made from entities, placed, changed, and undone") {
     GIANT_CHECK(f.run("create_kit", {{"name", "house"}, {"replace", true},
                                      {"pieces", {{{"shape", "sphere"}}, {{"shape", "cube"}}, {{"shape", "plane"}}}}}).ok);
     GIANT_CHECK(f.run("get_kit", {{"name", "house"}}).value["pieces"].size() == 3);
+    // (What a kit reads back makes it again, its automatic grime still automatic.)
+    const Json again = f.run("get_kit", {{"name", "house"}}).value["pieces"];
+    GIANT_CHECK(f.run("create_kit", {{"name", "house again"}, {"pieces", again}}).ok);
+    GIANT_CHECK(f.run("get_kit", {{"name", "house again"}}).value["pieces"] == again && again[0]["grime"]["copy_tone"].is_null());
+    GIANT_CHECK(f.run("undo").ok);
     GIANT_CHECK(f.commands.undo()); // back to two pieces
     GIANT_CHECK(f.state.scene.find_kit("house")->pieces.size() == 2);
     GIANT_CHECK(f.commands.undo()); // the two placements

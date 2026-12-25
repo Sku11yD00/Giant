@@ -667,10 +667,14 @@ GIANT_TEST("rope: a kit's pieces and a plane keep a rope out; kit edits, placeme
     GIANT_CHECK(f.ropes->ropes().solid_count() == k_house_solids + 1);
     frames = rest(4000);
     GIANT_CHECK(frames < 4000 && rope_in_kit(f, over, whole, home.transform) < 0.002f);
-    // (It fell in while the roof was off, and is in the room still: the roof came back over it. Strung anew
-    // over the roof, it lies on it again.)
+    // (It fell in while the roof was off, and is in the room still: the roof came back over it. Moved a
+    // little it stays as it lies, in the room: a move does not lay a line anew. Strung anew over the roof
+    // (its slack changed: a line made), it lies on it again.)
     GIANT_CHECK(rope_in_room(f, over, home.transform) > 0);
     scene.modify(over)->transform.position.y += 0.25;
+    frames = rest(4000);
+    GIANT_CHECK(frames < 4000 && rope_in_room(f, over, home.transform) > 0 && rope_in_kit(f, over, whole, home.transform) < 0.002f);
+    scene.modify(over)->rope.slack = 1.26f;
     frames = rest(4000);
     const auto middle = [&] {
         const std::vector<Vec3>& points = f.ropes->ropes().find(over)->points();

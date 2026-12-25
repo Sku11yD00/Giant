@@ -8,6 +8,7 @@
 #include "cells.h"
 #include "instance_store.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 #include <memory>
@@ -58,6 +59,61 @@ Instance at(double x, double z) {
     return i;
 }
 } // namespace
+
+GIANT_TEST("instance store: a copy's tone rides over its material's index, spread evenly by its seed") {
+    // Ids counting up (entities) and arbitrary seeds alike fill the tones about evenly: no tone
+    // more than twice or under half its share over 100,000 seeds.
+    std::vector<u32> count(gpu::k_copy_tones, 0);
+    GIANT_CHECK(copy_tone_of(0) == gpu::k_copy_tones / 2); // none given: the middle, drawn as without grime
+    for (u32 seed = 1; seed <= 100000; ++seed) ++count[copy_tone_of(seed)];
+    u32 least = ~0u, most = 0;
+    for (const u32 n : count) {
+        least = std::min(least, n);
+        most = std::max(most, n);
+    }
+    const double share = 100000.0 / gpu::k_copy_tones;
+    GIANT_CHECK(least > share * 0.5 && most < share * 2.0);
+    // Neighbouring ids are not neighbouring tones (two walls side by side differ).
+    u32 close = 0;
+    for (u32 seed = 0; seed < 1000; ++seed) {
+        const int d = static_cast<int>(copy_tone_of(seed)) - static_cast<int>(copy_tone_of(seed + 1));
+        close += (d > -16 && d < 16) ? 1u : 0u;
+    }
+    GIANT_CHECK(close < 100);
+    // On the GPU: the material's index under the tone, the flags over it, each read back whole,
+    // the largest index (the default, past 2^20 - 2 materials) too.
+    Store s;
+    if (s.device == nullptr) return;
+    Instance a = at(1.0, 1.0);
+    a.material = 3;
+    a.seed = 12345;
+    a.laid = true;
+    a.always_mesh = true;
+    Instance b = at(2.0, 1.0);
+    b.material = 1;
+    b.seed = 0xFFFFFFFFu;
+    const std::vector<Instance> in = {a, b};
+    GIANT_CHECK(s.update(in, {}, DVec3{}, {0, 1}, gpu::k_material_index_mask));
+    const std::vector<u8> bytes = s.device->read_buffer(s.store->buffer());
+    gpu::Instance ga, gb;
+    std::memcpy(&ga, bytes.data(), sizeof(ga));
+    std::memcpy(&gb, bytes.data() + sizeof(ga), sizeof(gb));
+    GIANT_CHECK((ga.material & gpu::k_material_index_mask) == 3u && (gb.material & gpu::k_material_index_mask) == 1u);
+    GIANT_CHECK(((ga.material >> gpu::k_copy_tone_shift) & (gpu::k_copy_tones - 1u)) == copy_tone_of(12345));
+    GIANT_CHECK(((gb.material >> gpu::k_copy_tone_shift) & (gpu::k_copy_tones - 1u)) == copy_tone_of(0xFFFFFFFFu));
+    GIANT_CHECK((ga.material & gpu::k_laid_bit) != 0u && (ga.material & gpu::k_always_mesh_bit) != 0u);
+    GIANT_CHECK((gb.material & (gpu::k_laid_bit | gpu::k_always_mesh_bit)) == 0u);
+    // Out of range: the default, the mask's whole value, with the tone untouched over it.
+    Instance c = at(3.0, 1.0);
+    c.material = gpu::k_material_index_mask + 5;
+    c.seed = 7;
+    GIANT_CHECK(s.update({c}, {}, DVec3{}, {0}, gpu::k_material_index_mask));
+    const std::vector<u8> again = s.device->read_buffer(s.store->buffer());
+    gpu::Instance gc;
+    std::memcpy(&gc, again.data(), sizeof(gc));
+    GIANT_CHECK((gc.material & gpu::k_material_index_mask) == gpu::k_material_index_mask);
+    GIANT_CHECK(((gc.material >> gpu::k_copy_tone_shift) & (gpu::k_copy_tones - 1u)) == copy_tone_of(7));
+}
 
 GIANT_TEST("instance store: only cells that changed are uploaded; anchors follow the camera") {
     Store s;

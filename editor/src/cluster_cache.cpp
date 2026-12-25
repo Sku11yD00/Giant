@@ -20,6 +20,7 @@ namespace {
 constexpr u64 k_fnv_basis = 1469598103934665603ull;
 constexpr u64 k_fnv_prime = 1099511628211ull;
 constexpr u32 k_magic = 0x534C4347; // "GCLS"
+constexpr u32 k_mesh_magic = 0x48534D47; // "GMSH"
 
 // Eight bytes a step (a hundred megabytes of vertices in a tenth of a second).
 u64 hash_bytes(u64 h, const void* data, usize bytes) {
@@ -182,11 +183,7 @@ bool ClusterCache::unpack(std::span<const u8> bytes, geometry::ClusterMesh& out)
 
 ClusterCache::ClusterCache(std::filesystem::path folder) : m_folder(std::move(folder)) {}
 
-geometry::ClusterMesh ClusterCache::build(const geometry::TriangleMesh& mesh, std::span<const u8> locked, u32 leaf_triangles) {
-    const auto make = [&] {
-        return leaf_triangles > 0 ? geometry::build_piece_clusters(mesh, leaf_triangles) : geometry::build_clusters(mesh, locked);
-    };
-    if (m_folder.empty() || mesh.indices.size() / 3 < k_least_triangles) return make();
+std::string ClusterCache::clusters_name(const geometry::TriangleMesh& mesh, std::span<const u8> locked, u32 leaf_triangles) {
     u64 h = hash_bytes(k_fnv_basis, &k_version, sizeof(k_version));
     h = hash_bytes(h, &geometry::k_cluster_build_version, sizeof(u32));
     h = hash_span(h, std::span<const geometry::Vertex>(mesh.vertices));
@@ -204,37 +201,142 @@ geometry::ClusterMesh ClusterCache::build(const geometry::TriangleMesh& mesh, st
     h2 = hash_span(h2, locked);
     h2 = hash_bytes(h2, &leaf_triangles, sizeof(leaf_triangles));
     h2 = hash_bytes(h2, &h, sizeof(h));
-    const std::filesystem::path file = m_folder / (hex(h) + hex(h2) + ".gclusters");
-    std::error_code ec;
-    if (std::filesystem::exists(file, ec)) {
-        std::vector<u8> bytes;
-        if (std::ifstream in(file, std::ios::binary | std::ios::ate); in) {
-            const std::streamoff size = in.tellg();
-            if (size > 0) {
-                bytes.resize(static_cast<usize>(size));
-                in.seekg(0);
-                in.read(reinterpret_cast<char*>(bytes.data()), size);
-                if (!in) bytes.clear();
-            }
-        }
+    return hex(h) + hex(h2) + ".gclusters";
+}
+
+geometry::ClusterMesh ClusterCache::build(const geometry::TriangleMesh& mesh, std::span<const u8> locked, u32 leaf_triangles) {
+    const auto make = [&] {
+        return leaf_triangles > 0 ? geometry::build_piece_clusters(mesh, leaf_triangles) : geometry::build_clusters(mesh, locked);
+    };
+    if (m_folder.empty() || mesh.indices.size() / 3 < k_least_triangles) return make();
+    const std::string name = clusters_name(mesh, locked, leaf_triangles);
+    const std::filesystem::path file = m_folder / name;
+    std::vector<u8> bytes = read_file(file);
+    if (!bytes.empty()) {
         geometry::ClusterMesh read;
         if (unpack(bytes, read)) {
-            ++m_stats.read;
-            // (Read now: the last to go when the folder is full.)
-            std::filesystem::last_write_time(file, std::filesystem::file_time_type::clock::now(), ec);
+            ++m_read;
             return read;
         }
-        ++m_stats.refused;
-        log_warning("editor", "the kept clusters in " + hex(h) + hex(h2) + ".gclusters could not be read: built again");
+        ++m_refused;
+        log_warning("editor", "the kept clusters in " + name + " could not be read: built again");
     }
+    bytes = {};
     geometry::ClusterMesh made = make();
     if (made.empty()) return made;
-    const std::vector<u8> bytes = pack(made);
+    if (write_file(file, pack(made))) ++m_built;
+    return made;
+}
+
+std::string ClusterCache::simple_name(const geometry::TriangleMesh& part, float error, u32 leaf_triangles, std::span<const u8> locked) {
+    u64 h = hash_bytes(k_fnv_basis, &k_version, sizeof(k_version));
+    h = hash_bytes(h, &geometry::k_cluster_build_version, sizeof(u32));
+    h = hash_span(h, std::span<const geometry::Vertex>(part.vertices));
+    h = hash_span(h, std::span<const u32>(part.indices));
+    h = hash_span(h, locked);
+    h = hash_bytes(h, &leaf_triangles, sizeof(leaf_triangles));
+    h = hash_bytes(h, &error, sizeof(error));
+    const float tuned[] = {geometry::k_far_piece_error_per_radius, geometry::k_far_piece_error_per_move, geometry::k_piece_area_kept};
+    h = hash_bytes(h, tuned, sizeof(tuned));
+    u64 h2 = hash_span(k_fnv_basis ^ 0xC2B2AE3D27D4EB4Full, std::span<const u32>(part.indices));
+    h2 = hash_span(h2, std::span<const geometry::Vertex>(part.vertices));
+    h2 = hash_bytes(h2, &h, sizeof(h));
+    return hex(h) + hex(h2) + ".gsimple";
+}
+
+geometry::TriangleMesh ClusterCache::simplify(const geometry::TriangleMesh& part, float error, u32 leaf_triangles,
+                                              std::span<const u8> locked) {
+    if (m_folder.empty() || part.indices.size() / 3 < k_least_triangles) {
+        return geometry::simplify_part(part, error, leaf_triangles, locked);
+    }
+    const std::string name = simple_name(part, error, leaf_triangles, locked);
+    const std::filesystem::path file = m_folder / name;
+    std::vector<u8> bytes = read_file(file);
+    if (!bytes.empty()) {
+        geometry::TriangleMesh read;
+        if (unpack_mesh(bytes, read)) {
+            ++m_read;
+            return read;
+        }
+        ++m_refused;
+        log_warning("editor", "the kept far part in " + name + " could not be read: made again");
+    }
+    bytes = {};
+    geometry::TriangleMesh made = geometry::simplify_part(part, error, leaf_triangles, locked);
+    if (made.indices.empty()) return made;
+    // (A part that could not be made simpler comes back as it was: not worth a file its size.)
+    if (made.indices.size() < part.indices.size() && write_file(file, pack_mesh(made))) ++m_built;
+    return made;
+}
+
+void ClusterCache::prepare(const geometry::TriangleMesh& mesh, std::span<const u8> locked, float far_error) {
+    if (m_folder.empty() || mesh.indices.size() / 3 < k_least_triangles) return;
+    std::error_code ec;
+    if (!std::filesystem::exists(m_folder / simple_name(mesh, far_error, 0, locked), ec)) (void)simplify(mesh, far_error, 0, locked);
+    if (!std::filesystem::exists(m_folder / clusters_name(mesh, locked, 0), ec)) (void)build(mesh, locked, 0);
+}
+
+std::vector<u8> ClusterCache::pack_mesh(const geometry::TriangleMesh& mesh) {
+    std::vector<u8> out;
+    out.reserve(32 + mesh.vertices.size() * sizeof(geometry::Vertex) + mesh.indices.size() * 4);
+    out.resize(16);
+    put(out, mesh.vertices);
+    put(out, mesh.indices);
+    const u64 sum = hash_bytes(k_fnv_basis, out.data() + 16, out.size() - 16);
+    const u32 version = k_version;
+    std::memcpy(out.data(), &k_mesh_magic, 4);
+    std::memcpy(out.data() + 4, &version, 4);
+    std::memcpy(out.data() + 8, &sum, 8);
+    return out;
+}
+
+bool ClusterCache::unpack_mesh(std::span<const u8> bytes, geometry::TriangleMesh& out) {
+    if (bytes.size() < 32) return false;
+    u32 magic = 0, version = 0;
+    u64 sum = 0;
+    std::memcpy(&magic, bytes.data(), 4);
+    std::memcpy(&version, bytes.data() + 4, 4);
+    std::memcpy(&sum, bytes.data() + 8, 8);
+    if (magic != k_mesh_magic || version != k_version) return false;
+    std::span<const u8> in = bytes.subspan(16);
+    if (hash_bytes(k_fnv_basis, in.data(), in.size()) != sum) return false;
+    geometry::TriangleMesh m;
+    if (!take(in, m.vertices) || !take(in, m.indices) || !in.empty()) return false;
+    if (m.vertices.empty() || m.indices.empty() || m.indices.size() % 3 != 0) return false;
+    for (const u32 i : m.indices) {
+        if (i >= m.vertices.size()) return false;
+    }
+    out = std::move(m);
+    return true;
+}
+
+std::vector<u8> ClusterCache::read_file(const std::filesystem::path& file) {
+    std::vector<u8> bytes;
+    std::error_code ec;
+    if (!std::filesystem::exists(file, ec)) return bytes;
+    if (std::ifstream in(file, std::ios::binary | std::ios::ate); in) {
+        const std::streamoff size = in.tellg();
+        if (size > 0) {
+            bytes.resize(static_cast<usize>(size));
+            in.seekg(0);
+            in.read(reinterpret_cast<char*>(bytes.data()), size);
+            if (!in) bytes.clear();
+        }
+    }
+    // (Read now: the last to go when the folder is full.)
+    if (!bytes.empty()) std::filesystem::last_write_time(file, std::filesystem::file_time_type::clock::now(), ec);
+    // (A file there that cannot be read at all: one byte, so the caller counts it refused.)
+    if (bytes.empty()) bytes.push_back(0);
+    return bytes;
+}
+
+bool ClusterCache::write_file(const std::filesystem::path& file, const std::vector<u8>& bytes) {
+    std::error_code ec;
     std::filesystem::create_directories(m_folder, ec);
     // Written beside and renamed: a file cut off (the editor closed) is never one read back.
     // (Named by this build too: two editors building the same mesh write no file together.)
     std::filesystem::path partial = file;
-    partial += "." + hex(static_cast<u64>(std::chrono::steady_clock::now().time_since_epoch().count()) ^ reinterpret_cast<std::uintptr_t>(this)) + ".part";
+    partial += "." + hex((static_cast<u64>(std::chrono::steady_clock::now().time_since_epoch().count()) ^ reinterpret_cast<std::uintptr_t>(this)) + m_parts.fetch_add(1)) + ".part";
     bool written = false;
     if (std::ofstream out(partial, std::ios::binary | std::ios::trunc); out) {
         out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
@@ -247,10 +349,9 @@ geometry::ClusterMesh ClusterCache::build(const geometry::TriangleMesh& mesh, st
     }
     if (!written) {
         std::filesystem::remove(partial, ec);
-        log_warning("editor", "could not keep a mesh's built clusters on disk (they are built again next time)");
-        return made;
+        log_warning("editor", "could not keep a mesh's prepared form on disk (it is made again next time)");
+        return false;
     }
-    ++m_stats.built;
     // Over its room: the files longest unread go.
     struct Kept {
         std::filesystem::path path;
@@ -269,7 +370,7 @@ geometry::ClusterMesh ClusterCache::build(const geometry::TriangleMesh& mesh, st
             }
             continue;
         }
-        if (it->path().extension() != ".gclusters") continue;
+        if (it->path().extension() != ".gclusters" && it->path().extension() != ".gsimple") continue;
         Kept k{it->path(), it->last_write_time(e2), 0};
         if (e2) continue;
         k.bytes = it->file_size(e2);
@@ -286,7 +387,7 @@ geometry::ClusterMesh ClusterCache::build(const geometry::TriangleMesh& mesh, st
             if (std::filesystem::remove(k.path, e2)) total -= k.bytes;
         }
     }
-    return made;
+    return true;
 }
 
 } // namespace giant::editor

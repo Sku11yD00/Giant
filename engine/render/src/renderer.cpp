@@ -109,7 +109,8 @@ constexpr u32 k_occluded_capacity = 1u << 18; // clusters retested in the second
 // The instances live in the InstanceStore, uploaded in chunks
 // (k_max_instances: renderer.h).
 constexpr u32 k_vertices_per_cluster = geometry::k_cluster_max_triangles * 3;
-constexpr u32 k_max_materials = 1u << 20; // per frame (48 MiB)
+// Per frame (64 MiB): the default's index, k_max_materials, still fits gpu::k_material_index_mask.
+constexpr u32 k_max_materials = gpu::k_material_index_mask;
 constexpr u32 k_max_mesh_groups = 65535; // per dimension of a mesh dispatch
 // Mesh groups in one dispatch: whole rows of 65535 under the 2^22 total.
 constexpr u32 k_max_cpu_clusters = 64u * k_max_mesh_groups;
@@ -293,6 +294,18 @@ float lod_error_of(const RenderSettings& s) {
 
 gpu::MaterialWind wind_of(const Material& m) { return {wind_value(m.sway), wind_value(m.flutter)}; }
 
+// What a material lays over its colour (gpu::MaterialGrime): none on what shades by its own look
+// (the ground, skin, an eye, hair cards, glass), nor anything not a number.
+// (`flags`: its gpu::Material's, which say what it is drawn as this frame.)
+gpu::MaterialGrime grime_of(const Material& m, u32 flags) {
+    gpu::MaterialGrime g{};
+    const u32 own_look = gpu::k_material_terrain | gpu::k_material_skin | gpu::k_material_eye |
+                         gpu::k_material_hair_cards | gpu::k_material_glass;
+    if ((flags & own_look) != 0u) return g;
+    g.copy_tone = std::isfinite(m.copy_tone) ? std::clamp(m.copy_tone, 0.0f, 1.0f) : 0.0f;
+    return g;
+}
+
 // How far an instance can sway past its bounds this frame (common.slang's
 // wind_reach with swayer_of): 0 for still ones and past wind_distance.
 float wind_reach(const FrameInput& frame, const Instance& in, float top) {
@@ -372,6 +385,7 @@ struct Renderer::FrameData {
     bool skin = false;              // a skin material this frame (with its looks)
     bool spread = false;            // one whose look spreads its light (strength over 0)
     bool relief = false;            // skin relief's lists made and drawn this frame (main view, GPU culling)
+    rhi::TransientMemory grime; // a gpu::MaterialGrime per material, the default last (none: no grime anywhere)
     rhi::TransientMemory relief_reach; // with relief: a float per material, the default last (gpu::CullPush::relief_reach)
     rhi::TransientMemory skin_looks; // gpu::SkinLook each
     u32 skin_look_count = 0;
@@ -6308,6 +6322,15 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         }
     }
     m_gpu_materials.push_back(to_gpu(Material{}, texture_descriptor, 0, 0, 0));
+    // Grime: only uploaded when some material has any (its table is read by no shader otherwise).
+    m_gpu_grime.clear();
+    bool any_grime = false;
+    for (usize i = 0; i < material_limit; ++i) {
+        m_gpu_grime.push_back(grime_of(frame.materials[i], m_gpu_materials[i].flags));
+        any_grime = any_grime || m_gpu_grime.back().copy_tone > 0.0f;
+    }
+    m_gpu_grime.push_back(gpu::MaterialGrime{});
+    data.grime = any_grime ? cmd.upload(bytes_of(m_gpu_grime)) : rhi::TransientMemory{};
     data.kinds = 0;
     data.no_shadow = false;
     data.skin = false;
@@ -7207,6 +7230,12 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     push.tile_rows = data.tile_rows;
     push.specular_aa = settings.specular_antialiasing ? 1u : 0u;
     gpu::ResolveExtras extras{};
+    if (settings.grime && data.grime.data != nullptr) {
+        extras.grime = data.grime.descriptor;
+        extras.grime_offset = static_cast<u32>(data.grime.offset);
+        extras.grime_count = data.material_count;
+        extras.grime_on = 1u;
+    }
     const bool shadows = m_shadows_on && data.shadow_table.data != nullptr && data.shadow_levels.data != nullptr;
     // Nothing the far field could show (no level has stand-ins): no march.
     const bool far_march = far_field && data.voxel_levels.data != nullptr &&

@@ -221,6 +221,26 @@ const char* to_string(BodyKind body) {
     return "fixed";
 }
 
+GrimeValues grime_of(const Material& m) {
+    GrimeValues g;
+    if (m.skin || m.eye || m.hair_cards || m.glass) return g; // (shaded by their own looks)
+    // Each surface's: brick and wood vary most from copy to copy, metal least.
+    float tone = 0.12f;
+    switch (m.surface) {
+    case Surface::standard: tone = 0.12f; break;
+    case Surface::flesh: tone = 0.0f; break;
+    case Surface::wood: tone = 0.18f; break;
+    case Surface::glass: tone = 0.0f; break;
+    case Surface::dirt: tone = 0.22f; break;
+    case Surface::foliage: tone = 0.16f; break;
+    case Surface::brick: tone = 0.18f; break;
+    case Surface::concrete: tone = 0.14f; break;
+    case Surface::metal: tone = 0.08f; break;
+    }
+    g.copy_tone = m.grime.copy_tone ? std::clamp(*m.grime.copy_tone, 0.0f, 1.0f) : tone;
+    return g;
+}
+
 const char* to_string(Surface surface) {
     switch (surface) {
     case Surface::standard: return "standard";
@@ -338,7 +358,7 @@ Scene::Identity& Scene::Identity::operator=(const Identity&) {
 Scene::Scene(const Scene& other)
     : lighting(other.lighting), kits(other.kits), prefabs(other.prefabs), terrain(other.terrain), scatter(other.scatter), scatter_graphs(other.scatter_graphs),
       recipe(other.recipe),
-      weather(other.weather), clock(other.clock), player_start(other.player_start), camera_rigs(other.camera_rigs), key_binds(other.key_binds),
+      weather(other.weather), clock(other.clock), player_start(other.player_start), fall_limit(other.fall_limit), camera_rigs(other.camera_rigs), key_binds(other.key_binds),
       languages(other.languages), languages_revision(other.languages_revision), triggers(other.triggers), uses(other.uses), nav_links(other.nav_links),
       water(other.water), places(other.places),
       person_looks(other.person_looks), people(other.people), next_person_id(other.next_person_id),
@@ -353,7 +373,7 @@ Scene::Scene(const Scene& other)
 
 Scene::Scene(Scene&& other) noexcept
     : lighting(other.lighting), kits(std::move(other.kits)), prefabs(std::move(other.prefabs)), terrain(std::move(other.terrain)),
-      scatter(std::move(other.scatter)), scatter_graphs(std::move(other.scatter_graphs)), recipe(std::move(other.recipe)), weather(other.weather), clock(other.clock), player_start(other.player_start),
+      scatter(std::move(other.scatter)), scatter_graphs(std::move(other.scatter_graphs)), recipe(std::move(other.recipe)), weather(other.weather), clock(other.clock), player_start(other.player_start), fall_limit(other.fall_limit),
       camera_rigs(std::move(other.camera_rigs)), key_binds(std::move(other.key_binds)), languages(std::move(other.languages)), languages_revision(other.languages_revision), triggers(std::move(other.triggers)), uses(std::move(other.uses)), nav_links(std::move(other.nav_links)),
       water(std::move(other.water)), places(std::move(other.places)), person_looks(std::move(other.person_looks)),
       people(std::move(other.people)), next_person_id(other.next_person_id),
@@ -400,6 +420,7 @@ Scene& Scene::operator=(Scene&& other) noexcept {
         weather = other.weather;
         clock = other.clock;
         player_start = other.player_start;
+        fall_limit = other.fall_limit;
         camera_rigs = std::move(other.camera_rigs);
         key_binds = std::move(other.key_binds);
         languages = std::move(other.languages);
@@ -773,6 +794,11 @@ void write_wind(Json& material, const Material& m) {
     if (m.refraction != 0.05f) material["refraction"] = m.refraction;
     if (m.alpha_cutoff != 0.0f) material["alpha_cutoff"] = m.alpha_cutoff;
     if (m.canopy != 0.0f) material["canopy"] = m.canopy;
+    if (m.grime != Grime{}) { // (only values given: the rest stay automatic)
+        Json grime = Json::object();
+        if (m.grime.copy_tone) grime["copy_tone"] = *m.grime.copy_tone;
+        material["grime"] = std::move(grime);
+    }
     write_maps(material, m.maps);
     // An eye is never skin too (a file with both is refused), so the eye alone is kept.
     if (m.skin && !m.eye) {
@@ -1240,6 +1266,10 @@ Json look_zones_json(std::span<const LookZone> zones) {
 
 Json player_start_json(const PlayerStart& s) {
     return {{"position", dvec3_json(s.position)}, {"yaw", s.yaw_degrees}};
+}
+
+Json fall_limit_json(const FallLimit& f) {
+    return {{"height", f.height}, {"fade", f.fade_seconds}};
 }
 
 Json camera_rigs_json(const std::vector<CameraRig>& rigs) {
@@ -2301,6 +2331,7 @@ std::string save_scene(const Scene& scene) {
     if (scene.player_start) {
         out["player_start"] = player_start_json(*scene.player_start);
     }
+    if (scene.fall_limit) out["fall_limit"] = fall_limit_json(*scene.fall_limit);
     if (!scene.languages.empty()) out["languages"] = languages_json(scene.languages);
     if (!scene.camera_rigs.empty()) out["camera_rigs"] = camera_rigs_json(scene.camera_rigs);
     if (!scene.triggers.empty()) out["triggers"] = triggers_json(scene.triggers);
@@ -2605,6 +2636,16 @@ void read_player_start(const Json& json, std::optional<PlayerStart>& out, std::s
     r.number("yaw", s.yaw_degrees, -180, 180);
     r.finish();
     if (r.ok()) out = s;
+}
+
+void read_fall_limit(const Json& json, std::optional<FallLimit>& out, std::string& error) {
+    Reader r(json, "fall_limit", error);
+    FallLimit f;
+    r.get("height", true);
+    r.number("height", f.height, -1e8, 1e8);
+    r.number("fade", f.fade_seconds, 0, 10);
+    r.finish();
+    if (r.ok()) out = f;
 }
 
 void read_languages(Reader& root, std::vector<Language>& out, std::string& error) {
@@ -3487,6 +3528,19 @@ void read_maps(Reader& r, const std::string& path, MaterialMaps& out, std::strin
 
 bool read_pair(const Json& v, double limit, double& a, double& b); // ([a, b], each finite within limit)
 
+// A material's grime (keys left out keep `out`'s values).
+void read_grime(Reader& r, const std::string& path, Grime& out, std::string& error) {
+    if (const Json* m = r.get("grime", false); m != nullptr && r.ok()) {
+        Reader gr(*m, path + ".grime", error);
+        if (gr.get("copy_tone", false) != nullptr) {
+            float v = out.copy_tone.value_or(0.0f);
+            gr.number("copy_tone", v, 0, 1);
+            out.copy_tone = v;
+        }
+        gr.finish();
+    }
+}
+
 // A material's skin, when it has one.
 void read_skin(Reader& r, const std::string& path, std::optional<SkinLook>& out, std::string& error) {
     if (const Json* m = r.get("skin", false); m != nullptr && r.ok()) {
@@ -3637,6 +3691,7 @@ void read_material(const Json& json, const std::string& path, Material& material
     mr.number("refraction", material.refraction, 0, 1);
     mr.number("alpha_cutoff", material.alpha_cutoff, 0, 1);
     mr.number("canopy", material.canopy, 0, 1);
+    read_grime(mr, path, material.grime, error);
     read_maps(mr, path, material.maps, error);
     read_skin(mr, path, material.skin, error);
     read_eye(mr, path, material, error);
@@ -5161,6 +5216,7 @@ void read_scatter_layer(const Json& json, const std::string& path, ScatterLayer&
                 mr.number("refraction", item.material.refraction, 0, 1);
                 mr.number("alpha_cutoff", item.material.alpha_cutoff, 0, 1);
                 mr.number("canopy", item.material.canopy, 0, 1);
+                read_grime(mr, at + ".material", item.material.grime, error);
                 read_maps(mr, at + ".material", item.material.maps, error);
                 read_skin(mr, at + ".material", item.material.skin, error);
                 read_eye(mr, at + ".material", item.material, error);
@@ -5604,6 +5660,9 @@ std::optional<LoadError> load_scene(std::string_view text, Scene& out) {
     if (const Json* start = root.get("player_start", false); start != nullptr && root.ok()) {
         read_player_start(*start, scene.player_start, error);
     }
+    if (const Json* fall = root.get("fall_limit", false); fall != nullptr && root.ok()) {
+        read_fall_limit(*fall, scene.fall_limit, error);
+    }
     read_key_binds(root, scene.key_binds, error);
     read_languages(root, scene.languages, error);
     read_camera_rigs(root, scene.camera_rigs, error);
@@ -5763,6 +5822,7 @@ std::string save_world_index(const WorldIndex& world) {
     if (world.player_start) {
         out["player_start"] = player_start_json(*world.player_start);
     }
+    if (world.fall_limit) out["fall_limit"] = fall_limit_json(*world.fall_limit);
     if (!world.languages.empty()) out["languages"] = languages_json(world.languages);
     if (!world.camera_rigs.empty()) out["camera_rigs"] = camera_rigs_json(world.camera_rigs);
     if (!world.triggers.empty()) out["triggers"] = triggers_json(world.triggers);
@@ -5856,6 +5916,9 @@ std::optional<LoadError> load_world_index(std::string_view text, WorldIndex& out
     }
     if (const Json* start = root.get("player_start", false); start != nullptr && root.ok()) {
         read_player_start(*start, world.player_start, error);
+    }
+    if (const Json* fall = root.get("fall_limit", false); fall != nullptr && root.ok()) {
+        read_fall_limit(*fall, world.fall_limit, error);
     }
     read_key_binds(root, world.key_binds, error);
     read_languages(root, world.languages, error);

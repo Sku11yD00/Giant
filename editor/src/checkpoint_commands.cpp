@@ -34,11 +34,22 @@ Json report(const EditorState& state) {
     Json out{{"playing", playing},
              {"checkpoint", c.reached() ? place_json(*c.reached()) : Json(nullptr)},
              {"respawns", c.respawns()},
+             {"falls", c.falls()},
              {"respawn_at", nullptr},
              {"from", nullptr}};
     if (const std::optional<CheckpointState::Place> to = c.place(state)) {
         out["respawn_at"] = place_json(to->at);
         out["from"] = to->from;
+    }
+    return out;
+}
+
+Json fall_limit_report(const EditorState& state) {
+    const std::optional<world::FallLimit>& f = state.scene.fall_limit;
+    Json out{{"set", f.has_value()}, {"falls", state.checkpoints != nullptr ? state.checkpoints->falls() : 0u}};
+    if (f) {
+        out["height"] = f->height;
+        out["fade"] = f->fade_seconds;
     }
     return out;
 }
@@ -126,7 +137,8 @@ void register_checkpoint_commands(ai::CommandRegistry& registry, EditorState& st
     add(registry,
         {"get_checkpoint",
          "The checkpoint reached this play (`checkpoint`: `name`, `position`, `yaw`; null: none yet), how many "
-         "times the player was put back (`respawns`), and where a respawn would put it now (`respawn_at`, `from`: "
+         "times the player was put back (`respawns`; `falls`: how many of them for falling under the world's "
+         "fall limit, set_fall_limit, since this play began or was loaded), and where a respawn would put it now (`respawn_at`, `from`: "
          "`checkpoint`, the world's `start` (set_player_start), or where this play `began`; null while not "
          "playing or still being put down).",
          Json{{"type", "object"}, {"additionalProperties", false}},
@@ -143,8 +155,8 @@ void register_checkpoint_commands(ai::CommandRegistry& registry, EditorState& st
          "ride, looking level the way the checkpoint says, as travel_player puts it. The view fades in from black "
          "over `fade` seconds (default 0.6, 0: none; not over a fade the game has standing from ui_fade). In a game, "
          "from more than 64 m off the loading screen stands instead while the world there comes in. "
-         "For a zone under the map (`set_trigger` with `on_enter` respawn: falling out of the world), a use "
-         "point, a key or a game's own rules; the pause menu has it as a button. Refused while a menu or the "
+         "For a use point, a key, a zone (`set_trigger` with `on_enter` respawn) or a game's own rules; the pause "
+         "menu has it as a button. Falling out of the world needs no zone: set_fall_limit. Refused while a menu or the "
          "loading screen is up. The world is not put back (use load_game for that). Returns get_checkpoint.",
          Json{{"type", "object"},
               {"additionalProperties", false},
@@ -160,6 +172,62 @@ void register_checkpoint_commands(ai::CommandRegistry& registry, EditorState& st
              }
              return CommandResult::success(report(state));
          }});
+
+    add(registry,
+        {"set_fall_limit",
+         "Falling out of the world: while the world is played, a player whose feet come under `height` (metres, "
+         "the world's y; left out: 100 m under the view now, while playing under the player's feet) is put back as "
+         "`respawn` does (the last checkpoint, else the world's start, else where the play began), the view fading "
+         "in from black over `fade` seconds (default 0.6, 0: none). Off a map's edge, through a hole, thrown out: "
+         "one number covers the whole world, where a zone under the map covers only where it lies. A checkpoint "
+         "that itself lies under the limit: the player put there falls on, and is put back again only once it "
+         "has been over the limit. While a menu, the loading screen or photo mode is up it waits. `fade` alone keeps "
+         "the height set, `height` alone the fade. Only the player: bodies "
+         "that fall keep falling. `clear` true (alone) takes the limit away (the default: none). Saved with the "
+         "scene or world. Undoable. Returns get_fall_limit's report.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"properties",
+               {{"height", {{"type", "number"}}},
+                {"fade", {{"type", "number"}, {"minimum", 0}, {"maximum", CheckpointState::k_most_fade}}},
+                {"clear", {{"type", "boolean"}}}}}},
+         false,
+         [&state](const Json& args, CommandContext& context) {
+             std::optional<world::FallLimit> to;
+             if (!args.value("clear", false)) {
+                 world::FallLimit f;
+                 if (state.scene.fall_limit) f = *state.scene.fall_limit; // (a fade alone keeps the height)
+                 if (args.contains("height")) {
+                     f.height = args["height"].get<double>();
+                 } else if (!state.scene.fall_limit) {
+                     const bool playing = state.play != nullptr && state.play->playing();
+                     const std::optional<sim::CharacterState> c = playing ? state.play->player() : std::nullopt;
+                     f.height = (c ? c->position.y : state.camera.position.y) - 100.0;
+                 }
+                 if (!std::isfinite(f.height) || std::abs(f.height) > k_world_reach) {
+                     return CommandResult::failure("height is no place (a number within 100,000 km)");
+                 }
+                 if (args.contains("fade")) f.fade_seconds = args["fade"].get<float>();
+                 if (!std::isfinite(f.fade_seconds)) return CommandResult::failure("fade is no number");
+                 to = f;
+             } else if (args.contains("height") || args.contains("fade")) {
+                 return CommandResult::failure("clear takes the limit away: give it alone");
+             }
+             const std::optional<world::FallLimit> before = state.scene.fall_limit;
+             if (to == before) return CommandResult::success(fall_limit_report(state)); // (nothing to undo)
+             const auto put = [&state](const std::optional<world::FallLimit>& limit) { state.scene.fall_limit = limit; };
+             put(to);
+             context.record(scene_change(state, [put, before] { put(before); }, [put, to] { put(to); }));
+             return CommandResult::success(fall_limit_report(state));
+         }});
+
+    add(registry,
+        {"get_fall_limit",
+         "How far down the player may fall while the world is played (set_fall_limit): `set`, and when set "
+         "`height` and `fade`; `falls`: how often this play's player was put back for it.",
+         Json{{"type", "object"}, {"additionalProperties", false}},
+         true,
+         [&state](const Json&, CommandContext&) { return CommandResult::success(fall_limit_report(state)); }});
 }
 
 } // namespace giant::editor

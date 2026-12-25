@@ -1493,7 +1493,13 @@ triangles but draws ~245,000; a conifer ~500,000.
   file is written beside and renamed, checked by a sum and by its own
   numbers when read (a spoiled one is built again), and the folder holds
   8 GB, the longest unread going first. Change what `build_clusters`
-  gives for the same triangles and that version moves on.
+  gives for the same triangles and that version moves on. A part's
+  far form (`simplify_part`, through `assembly_far_mesh`'s `simplify`)
+  is kept the same way. A choppable tree's two cut trunks are prepared
+  on threads of their own (`ClusterCache::prepare`) while the whole
+  trunk is on the main one, so a first import takes about one trunk's
+  time, not three; a slow import's log line says its seconds step by
+  step (file, cut, far mesh, clusters, assembly parts, upload).
 - **Files' parts** must sit beside the `.assembly` file or in a folder
   under it (no absolute paths, nothing up out of it).
 - **Frame budget.** Importing an assembly builds its far mesh on the
@@ -6810,7 +6816,38 @@ on both sides that shares no face to be beyond runs through that box (a
 rope through a wall, a chain through a crate): it stays threaded and
 that box keeps it out no more, until it is moved again; a stretch that
 only dips in (or an end dangling in) is put out by the face both sides
-are beyond. A solid put over a rope later moves all of the rope inside
+are beyond. That is for a rope made, or one whose holds are moved more
+than 60 cm at once. One only moved a little (its entity nudged or
+dragged) is not judged anew: where the move would put a point of it
+into a solid, carry one through a solid (a roof thinner than the
+nudge) or lay a piece across one, the whole line stays where it lay in
+the world; its holds are walked to where they are held, half a piece a
+step, and its length draws the rest after them, adding no speed to any
+point until no piece is long (it does not sleep meanwhile). A solid
+that moved with it (the deck it lies on) is not in its way: it rides
+on that as it lay. It keeps running through what it ran through, until
+it is carried out of it. (Judged anew, a line lying on a roof and
+nudged three centimetres into it had its slack turned about and stood
+three metres in the air; its holds moved at once, its length took the
+line after them in one step through the roof, was refused, and left it
+stretched for good; left to the speed of the correction, its first
+pieces were thrown half a metre over the hold.) A rope fallen into a
+room is so not strung over the roof again by a small move: by a change
+to it (its slack, its end) or a move of more than 60 cm, which make it
+anew. Over 43 seeds of 150 nudges of up to 30 cm with turns and a drag
+down into the roof, at 60 and 144 frames a second and over a round
+roof: no point in the roof or under it, none above the higher hold; a
+dragged line of 53 points costs 0.05 ms a frame. Also held: a rope on
+a deck moved with it at 2.3 m/s for ten seconds (1.6 cm from where it
+lay), a hold nudged into a wall, a loose rope dragged up over an eave
+and nudged a hundred times, one hung through a box with its tail on a
+table, one dragged off a table (it hangs a metre under its holds two
+seconds on, at 60 and at 15 steps a second). Known and not this
+rule's: a line drawn across a ridge where two slabs' ends stand over
+each other, or into the nook between a ball and a box, can catch there
+and rest with one piece long (over 1.5 of its rest length in 4 runs of
+129, 3.6 at most; after a move of a metre or more, laid anew, up to
+3.5). A solid put over a rope later moves all of the rope inside
 it out by one face. No step hands a point through a solid: one that
 ends a step inside a solid it began outside, or whose straight way from
 where the step began passes through one (pushed out of a slab into the
@@ -12218,6 +12255,23 @@ and load, settings), which also route the real mouse and keys to screens.
   `checkpoint` section every time (none when not playing, so a slot
   saved over keeps no old one). Nothing is made per frame: `update` reads
   the player's state and writes three small values.
+- **Falling out of the world.** A scene and a world's index may hold a
+  `fall_limit` (`world::FallLimit`: a height and a fade; none by
+  default, and then a player off the map falls on as before). Each
+  frame after `CheckpointState::update`, `respawn_fallen` asks
+  `CheckpointState::fell`: playing, not being put down, and the player's
+  feet under the height. Then it is put back by `respawn_player` with
+  the limit's fade, and `falls` counts it. One flag (`m_under`) keeps a
+  bad setup from looping: once put back for a fall, the player is not
+  put back again until its feet have been over the limit, so a
+  checkpoint that lies under the limit, or a limit set over the whole
+  map, costs one respawn and no more. While a menu, the loading
+  screen or photo mode is up nothing is done; the fall is taken up when
+  play goes on. Where a play began is not taken while the player is under
+  the limit (a game loaded in mid fall), so with no checkpoint and no
+  start there is nowhere to go back to and it falls on. A place that is
+  no number counts as under any limit. Only the player: bodies that fall
+  keep falling. The check reads one height a frame and makes nothing.
 - **What a play has used, in game saves.** A save's `used` section keeps
   the use points and trigger zones of the scene that have anything to
   keep (`UseState::kept`, `TriggerState::kept`): that it fired (one that
@@ -12728,6 +12782,28 @@ things, saved or not, and at its right the panels' time on the main
 thread, the GPU's frame, video memory used of the budget, the frame
 averaged and frames a second (`frame_numbers_text`; refreshed twice a
 second so it can be read; what the device does not know is left out).
+
+## The side rail and the Details cards (editor redesign, piece 3)
+
+A thin rail down the window's left edge has a button for every panel
+registered (`EditorLayout::panels`), in the Window menu's groups with a
+short line between: the panel's icon (`PanelSpec::icon`; its first letter
+when it has none), lit while open, with an accent bar while its tab is
+the one shown, and the panel's card (its name and what it is for). A
+click opens a closed panel or brings it to the front, and closes one
+already in front (`show_panel`). A panel added later is on the rail by
+itself; more than fit scroll with the wheel.
+
+The Details panel is a column of cards (`ui/cards.h`): Transform, Shape,
+Look, Light, Physics, Effect and Hair (for what can wear it), each a
+raised, rounded group with its icon and title in bold, folding when the
+title is clicked. A "Find a setting" box over them keeps only the cards
+whose title or settings hold every word typed, any case
+(`setting_matches`, tested), shown open; Esc empties it. A setting that
+differs from its default (rotation, scale, colour, roughness, metallic,
+emissive, glass, visible, body) has a dot in its card's margin: a click
+puts the default back, one undo step through `set_entity`. Any panel can
+use the same cards.
 
 ## Asset thumbnails (editor UI plan, piece 4)
 

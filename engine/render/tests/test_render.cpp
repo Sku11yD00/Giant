@@ -2,6 +2,8 @@
 #include "giant/render/renderer.h"
 
 #include "giant_test.h"
+#include "gpu_layout.h"
+#include "instance_store.h"
 #include "shadow_pages.h"
 #include "streaming.h"
 
@@ -1543,6 +1545,94 @@ GIANT_TEST("render: d3d12 casts sun shadows from shadow pages") {
     if (after.size() == k_w * k_h * 4 && plain.size() == after.size()) {
         const auto at = [](const std::vector<u8>& p, u32 x, u32 y) { return int{p[(static_cast<usize>(y) * k_w + x) * 4]}; };
         GIANT_CHECK(at(after, k_w / 2 - 13, k_h / 2) < at(plain, k_w / 2 - 13, k_h / 2) / 2);
+    }
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
+GIANT_TEST("render: d3d12 copies of one material differ in brightness by their seeds; none at copy_tone 0 or with no seed") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 96, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // Seeds whose tones are near the darkest and the brightest.
+    u32 dark = 1, bright = 1;
+    for (u32 seed = 1; seed < 20000; ++seed) {
+        if (copy_tone_of(seed) < copy_tone_of(dark)) dark = seed;
+        if (copy_tone_of(seed) > copy_tone_of(bright)) bright = seed;
+    }
+    GIANT_CHECK(copy_tone_of(dark) < 16 && copy_tone_of(bright) > gpu::k_copy_tones - 16);
+    // Three plates seen from above, left to right, one material: the dark seed, no seed, the bright seed.
+    const DVec3 origin{-40'000.0, 120.0, 70'000.0};
+    std::vector<Instance> instances(3);
+    const u32 seeds[3] = {dark, 0, bright};
+    for (u32 k = 0; k < 3; ++k) {
+        instances[k].mesh = renderer->builtin(BuiltinMesh::plane);
+        instances[k].position = origin + DVec3{(static_cast<double>(k) - 1.0) * 2.2, 0.0, 0.0};
+        instances[k].scale = {2.0f, 1.0f, 4.0f};
+        instances[k].seed = seeds[k];
+    }
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.4f, 0.4f, 0.4f};
+    materials[0].roughness = 0.9f;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.antialiasing = false;
+    frame.settings.gi = false;
+    frame.settings.shadows = false;
+    frame.settings.contact_shadows = false;
+    frame.view.position = origin + DVec3{0.0, 5.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
+    frame.instances = instances;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.0f, 1.0f, 0.0f});
+    frame.lighting.sun_light = {2.0f, 2.0f, 2.0f};
+    frame.lighting.sky_light = {0.1f, 0.1f, 0.1f};
+    frame.lighting.ground_light = {0.1f, 0.1f, 0.1f};
+    const auto draw = [&](float copy_tone) {
+        materials[0].copy_tone = copy_tone;
+        frame.materials = materials;
+        for (int i = 0; i < 8; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    const auto off = draw(0.0f);
+    const auto on = draw(1.0f);
+    GIANT_CHECK(off.size() == k_w * k_h * 4 && on.size() == off.size());
+    if (off.size() == k_w * k_h * 4 && on.size() == off.size()) {
+        const auto at = [](const std::vector<u8>& p, u32 x) { return int{p[(static_cast<usize>(k_h / 2) * k_w + x) * 4]}; };
+        // (The plates' middles across the view: 2.2 m apart, 5 m below the eye.)
+        const u32 left = k_w / 2 - 20, middle = k_w / 2, right = k_w / 2 + 20;
+        std::printf("copy tones: off %d %d %d, on %d %d %d\n", at(off, left), at(off, middle), at(off, right), at(on, left),
+                    at(on, middle), at(on, right));
+        // Off: all alike. On: the dark seed darker, the bright one brighter, no seed as off.
+        GIANT_CHECK(std::abs(at(off, left) - at(off, middle)) <= 2 && std::abs(at(off, right) - at(off, middle)) <= 2);
+        GIANT_CHECK(at(on, left) < at(off, left) - 20 && at(on, right) > at(off, right) + 15);
+        GIANT_CHECK(std::abs(at(on, middle) - at(off, middle)) <= 2);
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);

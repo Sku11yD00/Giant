@@ -37,6 +37,8 @@ struct PanelSpec {
     // Optional: called instead while its window is open but not shown (a
     // tab behind another, or collapsed).
     std::function<void()> hidden;
+    // Its button on the side rail: one icon (ui/icons.h, UTF-8). Empty: the rail shows its first letter.
+    std::string icon;
 };
 
 // Something the Add menu places in front of the camera: create_entity's
