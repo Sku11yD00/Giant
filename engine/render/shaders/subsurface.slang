@@ -21,7 +21,7 @@ struct SubsurfacePush {
     uint frame_offset;
     uint source;   // read: rgb the light to spread, a the scatter in metres (0: not skin)
     uint depth;    // read: reverse-Z
-    uint radiance; // read (direction 1): the rest of the light
+    uint radiance; // read (direction 1): the rest of the light (a: 0.5 plus half skin's part of the pixel)
     uint target;   // write
     uint kernel;   // float4 per tap: rgb weight, a offset (the middle tap first)
     uint kernel_offset;
@@ -94,7 +94,10 @@ void cs_spread(uint3 id : SV_DispatchThreadID) {
         sum += c * tap.rgb;
     }
     if (down) {
-        target[id.xy] = float4(rest.rgb + sum, rest.a);
+        // (On an edge the skin is a part of the pixel: resolve.slang's shade_pixel keeps the
+        // part in the alpha, 0.5 to 1. The light set aside there is the whole skin's. 0: a colour
+        // to be shown as it is, a shadow debug view's, with none of it.)
+        target[id.xy] = float4(rest.rgb + sum * saturate(2.0 * rest.a - 1.0), rest.a > 0.0 ? 1.0 : 0.0);
     } else {
         target[id.xy] = float4(sum, middle.a);
     }

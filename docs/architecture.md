@@ -1285,8 +1285,9 @@ an offline cooker can use it without a device.
   share); ground behind a ground edge (a crest against a farther slope)
   is shaded with the crest's layers, since there is one terrain texel a
   pixel (more often with three or four surfaces shaded: two grounds
-  behind one crown's edge); skin on an edge pixel keeps its light where it lands (not
-  spread); a mirror-like surface behind an edge shows the sky's and the
+  behind one crown's edge); skin behind another surface's edge keeps its light where it lands
+  (the edge pixel's own surface spreads its light, by its share: kept in the
+  radiance's alpha, 0.5 to 1, for `subsurface.slang`); a mirror-like surface behind an edge shows the sky's and the
   ground's colours in that share, not its reflection (no voxel cone, no
   screen reflection there), a pixel's rim round things standing on a
   polished floor; sky seen through gaps in a crown takes the clouds as the

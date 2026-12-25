@@ -2800,8 +2800,10 @@ Shaded shade_pixel(float4 position, bool spread) {
     // One surface a turn, the own one first. A loop, so that the shading is
     // in the shader once: written out for each it multiplied the pixel
     // shaders, and with them the time a driver takes to make their pipelines.
-    // (Skin on an edge keeps its light where it lands: a share of a pixel
-    // cannot be set aside and spread.)
+    // (The own surface's skin light is set aside to spread on an edge too, whole, its share
+    // of the pixel in the radiance's alpha for subsurface.slang; the others' stays where it
+    // lands. Left where it landed, the pixels along the rim of a backlit ear, unlit
+    // themselves, drew a dotted black line through the light spread round them.)
     Shaded o = plain_output(float3(0.0, 0.0, 0.0));
     Mixed m;
     m.lit = float3(0.0, 0.0, 0.0);
@@ -2841,9 +2843,11 @@ Shaded shade_pixel(float4 position, bool spread) {
             share = float(group_samples(groups, turn - 1u)) / float(listed);
         }
         const bool own = turn == 0u;
-        const Shaded shaded = shade_surface(f, extras, through, v, h, change, own && spread && groups == 0u, own, beside, lent, lendable, sun_lent);
+        const Shaded shaded = shade_surface(f, extras, through, v, h, change, own && spread, own, beside, lent, lendable, sun_lent);
         if (groups != 0u) {
-            const float weight = mix_in(m, f, shaded.radiance, share);
+            // (With what it set aside: it counts by all its light.)
+            const float4 whole = float4(shaded.radiance.rgb + shaded.subsurface.rgb, shaded.radiance.a);
+            const float weight = mix_in(m, f, whole, share);
             if (own) {
                 own_weight = weight;
                 own_share = share;
@@ -2872,7 +2876,10 @@ Shaded shade_pixel(float4 position, bool spread) {
         // The own surface's part of the whole: its screen reflection, which
         // reflect.slang adds, counts for as much.
         const float part = lerp(own_weight / max(m.lit_weight, 1.0e-6), own_share, plainly);
-        o.radiance = float4(light, 1.0);
+        // (Its light set aside comes back spread, times its part: over a half in the alpha, lit
+        // still. 1 where nothing was set aside.)
+        o.radiance = float4(max(light - o.subsurface.rgb * part, float3(0.0, 0.0, 0.0)),
+                            o.subsurface.a > 0.0 ? 0.5 + 0.5 * saturate(part) : 1.0);
         const uint3 q = uint3(round(float3(o.gloss.x & 1023u, (o.gloss.x >> 10u) & 1023u, (o.gloss.x >> 20u) & 1023u) * part));
         o.gloss.x = q.x | (q.y << 10u) | (q.z << 20u);
         return o;

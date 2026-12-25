@@ -11065,6 +11065,49 @@ GIANT_TEST("render: d3d12 skin spreads a lamp's light past its cone's edge, red 
                 red(0.21), red(0.22), red(0.23), red(0.275), step);
     GIANT_CHECK(red(0.22) > 45 && red(0.21) > red(0.22) && red(0.22) > red(0.23) && red(0.23) > 20);
     GIANT_CHECK(step <= 20);
+    // An edge between two pieces of skin in the light that spreads there (a second floor 3 mm
+    // over the first past 2 cm out, turned a little so its edge crosses the pixels every way):
+    // its pixels take the spread light too (by the front surface's share, half of a pixel at
+    // least), with no dark dots along it.
+    instances.push_back(instances[0]);
+    instances[1].scale = {1.0f, 1.0f, 1.0f};
+    instances[1].rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, 0.12f);
+    instances[1].position = DVec3{300.0 + 0.22 + 0.5 / std::cos(0.12), 0.003, 0.0};
+    frame.instances = instances;
+    for (int i = 0; i < 8; ++i) {
+        rhi::CommandList* cmd = device->begin_frame(nullptr);
+        GIANT_CHECK(cmd != nullptr);
+        if (cmd != nullptr) {
+            renderer->render(*cmd, close_target, frame);
+            device->end_frame();
+        }
+    }
+    device->wait_idle();
+    close = device->read_texture(close_target);
+    int darkest = 255, beside_it = 0, dots = 0;
+    for (int y = 432; y < 592; ++y) {
+        // The least red within 24 pixels of where the edge crosses this row, against the pixels
+        // 3 to either side of it.
+        const double out = 0.22 - std::tan(0.12) * (y - 512) * (0.5 * std::tan(0.5235988) / 512.0);
+        const double other = 0.22 + std::tan(0.12) * (y - 512) * (0.5 * std::tan(0.5235988) / 512.0);
+        for (const double edge : {out, other}) { // (whichever way it turns)
+            const int x = static_cast<int>(512.0 + edge / (0.5 * std::tan(0.5235988)) * 512.0);
+            const auto level = [&](int at_x) {
+                const usize i = (static_cast<usize>(y) * k_close + static_cast<usize>(at_x)) * 4;
+                return i < close.size() ? static_cast<int>(close[i]) : -1;
+            };
+            for (int at_x = x - 24; at_x <= x + 24; ++at_x) {
+                const int round_it = std::min(level(at_x - 3), level(at_x + 3));
+                if (level(at_x) * 2 < round_it) ++dots;
+                if (level(at_x) - round_it < darkest - beside_it) {
+                    darkest = level(at_x);
+                    beside_it = round_it;
+                }
+            }
+        }
+    }
+    std::printf("    an edge in the spread light: darkest %d beside %d, dark dots %d\n", darkest, beside_it, dots);
+    GIANT_CHECK(beside_it > 0 && dots == 0);
     device->destroy(close_target);
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
