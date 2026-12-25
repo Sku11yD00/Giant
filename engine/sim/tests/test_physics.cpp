@@ -1231,3 +1231,253 @@ GIANT_TEST("physics: what is stopped at a wall strikes and bounces there; one wi
         }
     }
 }
+
+GIANT_TEST("tethers: a crate on one hangs at its length and sleeps, falls when let go, is towed by a moving end and never pushed") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    BodyDesc floor;
+    floor.parts.push_back({BoxShape{{50.0f, 0.5f, 50.0f}}});
+    floor.position = {0.0, -0.5, 0.0};
+    (void)physics.add(floor);
+    BodyDesc crate;
+    crate.parts.push_back({BoxShape{{0.5f, 0.5f, 0.5f}}});
+    crate.motion = Motion::dynamic;
+    crate.position = {1.5, 8.0, 0.0};
+    const BodyId hung = physics.add(crate);
+    Tether t;
+    t.ends[0].at = {0.0, 10.0, 0.0};
+    t.ends[1].body = hung;
+    t.ends[1].local = {0.0f, 0.5f, 0.0f};
+    t.length = 3.0f;
+    const auto off = [&](BodyId id, const Tether& by) {
+        const BodyState s = *physics.state(id);
+        const Vec3 r = rotate(s.rotation, by.ends[1].local);
+        const DVec3 d = s.position + DVec3{static_cast<double>(r.x), static_cast<double>(r.y), static_cast<double>(r.z)} - by.ends[0].at;
+        return std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+    };
+    double farthest = 0.0;
+    for (int k = 0; k < 600; ++k) {
+        physics.set_tethers({&t, 1});
+        (void)physics.step(1.0 / 60.0);
+        farthest = std::max(farthest, off(hung, t));
+    }
+    GIANT_CHECK(farthest < 3.02 && physics.state(hung)->position.y > 6.0);
+    for (int k = 0; k < 7200 && physics.state(hung)->active; ++k) {
+        physics.set_tethers({&t, 1});
+        (void)physics.step(1.0 / 60.0);
+    }
+    const BodyState rest = *physics.state(hung);
+    std::printf("    hung: farthest %.3f m of 3; asleep %d at %.3f %.3f %.3f\n", farthest, rest.active ? 0 : 1, rest.position.x, rest.position.y, rest.position.z);
+    GIANT_CHECK(!rest.active && std::fabs(off(hung, t) - 3.0) < 0.01 && std::fabs(rest.position.x) < 0.1);
+    physics.set_tethers({});
+    for (int k = 0; k < 240; ++k) (void)physics.step(1.0 / 60.0);
+    GIANT_CHECK(physics.state(hung)->position.y < 0.6);
+    // Towed along the ground by an end that walks off, and left where it is as that comes back.
+    t.ends[0].at = {physics.state(hung)->position.x, 1.0, 0.0};
+    for (int k = 0; k < 600; ++k) {
+        t.ends[0].at.x += 2.0 / 60.0;
+        physics.set_tethers({&t, 1});
+        (void)physics.step(1.0 / 60.0);
+        GIANT_CHECK(off(hung, t) < 3.2);
+    }
+    for (int k = 0; k < 60; ++k) (void)physics.step(1.0 / 60.0);
+    const double towed = physics.state(hung)->position.x;
+    for (int k = 0; k < 120; ++k) {
+        t.ends[0].at.x -= 1.0 / 60.0;
+        physics.set_tethers({&t, 1});
+        (void)physics.step(1.0 / 60.0);
+    }
+    GIANT_CHECK(towed > 15.0 && std::fabs(physics.state(hung)->position.x - towed) < 0.01);
+    // A kilogram with half a ton hung from it is steadied while it holds, and a kilogram again when let go.
+    BodyDesc light = crate, heavy = crate;
+    light.position = {30.0, 9.0, 30.0};
+    heavy.position = {30.0, 6.0, 30.0};
+    light.mass = 1.0f;
+    heavy.mass = 500.0f;
+    const BodyId little = physics.add(light), big = physics.add(heavy);
+    Tether pair[2];
+    pair[0].ends[0].at = {30.0, 11.0, 30.0};
+    pair[0].ends[1] = {little, {0.0f, 0.5f, 0.0f}, {}};
+    pair[0].length = 1.5f;
+    pair[1].ends[0] = {little, {0.0f, -0.5f, 0.0f}, {}};
+    pair[1].ends[1] = {big, {0.0f, 0.5f, 0.0f}, {}};
+    pair[1].length = 2.0f;
+    for (int k = 0; k < 300; ++k) {
+        physics.set_tethers(pair);
+        (void)physics.step(1.0 / 60.0);
+    }
+    GIANT_CHECK(physics.state(big)->position.y > 5.9 && length(physics.state(big)->linear_velocity) < 0.5f);
+    physics.set_tethers({});
+    physics.set_velocity(little, {}, {});
+    physics.add_impulse(little, {2.0f, 0.0f, 0.0f}, physics.state(little)->position);
+    GIANT_CHECK(std::fabs(physics.state(little)->linear_velocity.x - 2.0f) < 0.01f);
+    // Its body gone: it holds nothing. No numbers: not kept.
+    physics.remove(hung);
+    (void)physics.step(1.0 / 60.0);
+    t.length = std::numeric_limits<float>::quiet_NaN();
+    physics.set_tethers({&t, 1});
+    GIANT_CHECK(physics.tether_count() == 0);
+}
+
+GIANT_TEST("tethers stress: chains of crates hung from each other, of any mass, swung about, among walls, at any frame length: none far past its tether, none flung, all come to rest") {
+    double over = 0.0, fastest = 0.0;
+    usize awake = 0, hung_in_all = 0;
+#ifdef NDEBUG
+    constexpr u32 k_seeds = 8;
+#else
+    constexpr u32 k_seeds = 2;
+#endif
+    double ms = 0.0;
+    u64 steps = 0;
+    for (u32 seed = 1; seed <= k_seeds; ++seed) {
+        std::mt19937 rng(seed);
+        const auto unit = [&] { return static_cast<double>(rng() % 100001) / 100000.0; };
+        JobSystem jobs(2);
+        PhysicsWorld physics(jobs);
+        BodyDesc floor;
+        floor.parts.push_back({BoxShape{{60.0f, 0.5f, 60.0f}}});
+        floor.position = {0.0, -0.5, 0.0};
+        (void)physics.add(floor);
+        BodyDesc wall;
+        wall.parts.push_back({BoxShape{{0.1f, 5.0f, 5.0f}}});
+        for (int k = 0; k < 6; ++k) {
+            wall.position = {-25.0 + 10.0 * k, 5.0, 0.0};
+            (void)physics.add(wall);
+        }
+        std::vector<Tether> tethers;
+        std::vector<BodyId> crates;
+        std::vector<DVec3> anchors;
+        for (int c = 0; c < 24; ++c) {
+            const DVec3 anchor{-22.0 + 2.0 * c, 14.0, 8.0 * unit() - 4.0};
+            BodyId above = k_no_body;
+            double y = anchor.y;
+            const u32 links = 1u + static_cast<u32>(rng() % 3);
+            for (u32 l = 0; l < links; ++l) {
+                BodyDesc crate;
+                const float half = static_cast<float>(0.15 + 0.35 * unit());
+                crate.parts.push_back({BoxShape{{half, half, half}}});
+                crate.motion = Motion::dynamic;
+                crate.mass = static_cast<float>(std::pow(10.0, 3.0 * unit()));
+                Tether t;
+                t.length = static_cast<float>(0.8 + 1.5 * unit());
+                y -= 0.7 * static_cast<double>(t.length) + 0.5;
+                crate.position = {anchor.x + unit() - 0.5, y, anchor.z + unit() - 0.5};
+                const BodyId id = physics.add(crate);
+                t.ends[0].body = above;
+                t.ends[0].at = anchor;
+                t.ends[0].local = above == k_no_body ? Vec3{} : Vec3{0.0f, -0.1f, 0.0f};
+                t.ends[1].body = id;
+                t.ends[1].local = {0.0f, half, 0.0f};
+                tethers.push_back(t);
+                anchors.push_back(anchor);
+                crates.push_back(id);
+                above = id;
+            }
+        }
+        const auto end_at = [&](const Tether::End& e) {
+            if (e.body == k_no_body) return e.at;
+            const BodyState s = *physics.state(e.body);
+            const Vec3 r = rotate(s.rotation, e.local);
+            return s.position + DVec3{static_cast<double>(r.x), static_cast<double>(r.y), static_cast<double>(r.z)};
+        };
+        const double frame = seed % 3 == 0 ? 1.0 / 30.0 : seed % 3 == 1 ? 1.0 / 60.0 : 1.0 / 144.0;
+        for (double time = 0.0; time < 20.0; time += frame) {
+            if (time < 12.0) { // the places they hang from swing to and fro
+                for (usize i = 0; i < tethers.size(); ++i) {
+                    if (tethers[i].ends[0].body == k_no_body) tethers[i].ends[0].at.x = anchors[i].x + 1.5 * std::sin(2.0 * time);
+                }
+            }
+            physics.set_tethers(tethers);
+            const auto t0 = std::chrono::steady_clock::now();
+            (void)physics.step(frame);
+            ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            ++steps;
+            if (time < 1.0) continue;
+            for (const Tether& t : tethers) {
+                const DVec3 d = end_at(t.ends[1]) - end_at(t.ends[0]);
+                over = std::max(over, std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z) - static_cast<double>(t.length));
+            }
+            for (const BodyId id : crates) {
+                const Vec3 v = physics.state(id)->linear_velocity;
+                fastest = std::max(fastest, static_cast<double>(length(v)));
+            }
+        }
+        for (double time = 0.0; time < 90.0; time += 1.0 / 60.0) (void)physics.step(1.0 / 60.0);
+        for (const BodyId id : crates) {
+            ++hung_in_all;
+            awake += physics.state(id)->active ? 1u : 0u;
+        }
+    }
+    std::printf("    %zu crates: at most %.2f m past a tether, %.1f m/s, %zu awake after a minute and a half; %.3f ms a step\n", hung_in_all, over, fastest, awake, ms / static_cast<double>(steps));
+    GIANT_CHECK(over < 0.3 && fastest < 40.0 && awake * 25 < hung_in_all);
+}
+
+GIANT_TEST("tethers stress: tied, cut, taken away with their things and set anew at random: nothing flung, what is let go is as it was, the same each time") {
+    std::vector<DVec3> first;
+    for (int again = 0; again < 2; ++again) {
+        std::mt19937 rng(77);
+        const auto unit = [&] { return static_cast<double>(rng() % 100001) / 100000.0; };
+        JobSystem jobs(2);
+        PhysicsWorld physics(jobs);
+        (void)physics.add(ground_box());
+        std::vector<BodyId> bodies;
+        std::vector<Tether> tethers;
+        const auto more = [&] {
+            BodyDesc d = crate({30.0 * unit() - 15.0, 2.0 + 10.0 * unit(), 30.0 * unit() - 15.0});
+            d.mass = static_cast<float>(std::pow(10.0, 3.0 * unit()));
+            bodies.push_back(physics.add(d));
+        };
+        for (int i = 0; i < 60; ++i) more();
+        double fastest = 0.0;
+        const int frames = k_whole ? 3000 : 600;
+        for (int f = 0; f < frames; ++f) {
+            const auto pick = [&] { return bodies[rng() % bodies.size()]; };
+            if (rng() % 4 == 0) {
+                Tether t;
+                t.length = static_cast<float>(0.5 + 6.0 * unit());
+                t.ends[1].body = pick(); // (one it may be tied to itself, or tied twice)
+                t.ends[1].local = {0.5f, 0.5f, 0.5f};
+                if (rng() % 2 == 0) t.ends[0].body = pick();
+                t.ends[0].at = {20.0 * unit() - 10.0, 12.0 * unit(), 20.0 * unit() - 10.0};
+                tethers.push_back(t);
+            }
+            if (tethers.size() > 40 || (rng() % 8 == 0 && !tethers.empty())) {
+                tethers.erase(tethers.begin() + static_cast<std::ptrdiff_t>(rng() % tethers.size()));
+            }
+            if (rng() % 20 == 0) { // (its tethers still given)
+                const usize k = rng() % bodies.size();
+                physics.remove(bodies[k]);
+                bodies[k] = bodies.back();
+                bodies.pop_back();
+                more();
+            }
+            if (f == frames / 2) {
+                physics.clear();
+                (void)physics.add(ground_box());
+                bodies.clear();
+                tethers.clear();
+                for (int i = 0; i < 60; ++i) more();
+            }
+            physics.set_tethers(tethers);
+            (void)physics.step(1.0 / 60.0);
+            for (const BodyId id : bodies) {
+                const Vec3 v = physics.state(id)->linear_velocity;
+                fastest = std::max(fastest, std::isfinite(length(v)) ? static_cast<double>(length(v)) : 1.0e9);
+            }
+        }
+        // All let go: each as heavy as it was made (the same push, the same speed), and all come to rest.
+        physics.set_tethers({});
+        GIANT_CHECK(physics.tether_count() == 0);
+        for (int f = 0; f < 1800; ++f) (void)physics.step(1.0 / 60.0);
+        usize awake = 0;
+        std::vector<DVec3> now;
+        for (const BodyId id : bodies) {
+            awake += physics.state(id)->active ? 1u : 0u;
+            now.push_back(physics.state(id)->position);
+        }
+        std::printf("    tied and cut at random: at most %.1f m/s, %zu awake in the end\n", fastest, awake);
+        GIANT_CHECK(fastest < 60.0 && awake == 0);
+        if (again == 0) first = now;
+        GIANT_CHECK(first == now);
+    }
+}

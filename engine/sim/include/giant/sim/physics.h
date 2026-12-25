@@ -295,6 +295,26 @@ struct CharacterState {
     float water_depth = 0.0f; // of the water over its feet (0: none)
 };
 
+// --- Tethers ------------------------------------------------------------------
+//
+// Two places no farther apart than `length` (a rope between them, drawn by
+// others: sim::Ropes): each on a body, or in the world (moved by giving it
+// anew). It pulls, never pushes; only dynamic bodies are held back. A body
+// farther off than that as it is tied is brought in at k_tether_haul at most.
+struct Tether {
+    struct End {
+        BodyId body = k_no_body; // k_no_body: `at` in the world
+        Vec3 local{};            // on the body, metres from its position, turned with it
+        DVec3 at{};
+        bool operator==(const End&) const = default;
+    };
+    End ends[2];
+    float length = 1.0f; // metres, over 0
+    bool operator==(const Tether&) const = default;
+};
+inline constexpr usize k_max_tethers = 1024;
+inline constexpr float k_tether_haul = 8.0f; // m/s
+
 // --- Ragdolls -----------------------------------------------------------------
 //
 // A ragdoll is a tree of dynamic bodies (bones) held together at joints:
@@ -419,6 +439,12 @@ public:
     // before is stale, and may name a new body later: forget them all.
     // Characters stay (made again where they were; their bodies' ids change).
     void clear();
+    // The tethers from the next step on, in place of those given last (each
+    // frame; the same as before costs a look). The first k_max_tethers with
+    // numbers in them; an end on a body no longer there holds nothing.
+    // Bodies whose tethers changed or went are woken.
+    void set_tethers(std::span<const Tether> tethers);
+    usize tether_count() const;
     bool contains(BodyId id) const;
     usize size() const;
 
