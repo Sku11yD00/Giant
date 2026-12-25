@@ -18,6 +18,7 @@ struct Look {
     ThemeSettings settings;
     const ThemeColors* colors = nullptr; // never null once the layer has begun
     ImVec4 text, text2, text3, accent, accent_fill, on_accent, field, raised, line;
+    ImVec4 control; // the accent as a mark (a dot, a bar, a check): 3:1 or more on field, panel and raised
     ImFont* text_font = nullptr; // Roboto Regular with the icons merged in
     ImFont* bold_font = nullptr; // Roboto Medium with the icons
 };

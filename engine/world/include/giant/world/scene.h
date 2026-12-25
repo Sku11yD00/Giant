@@ -276,7 +276,14 @@ std::optional<Surface> surface_from_string(std::string_view name);
 // roughness times lobe_roughness[0] and [1] (0.1 to 4), the second
 // `lobe_mix` (0 to 1) of it; `transmission` (0 to 1) of the light from the
 // sun or a shadow-casting lamp passes through its thin parts (ears,
-// fingers); `detail_normal` (an image file, as MaterialMaps' paths; empty:
+// fingers); `transmission_map` (an image file, as MaterialMaps' paths;
+// empty: none) says where it is thin (Character Creator's Transmission
+// Map: white the ears, nostrils and fingers, black where nothing passes):
+// with one, that light is the map's share of it, reddened, whatever the
+// character's size, wherever nothing thicker than such a part (at her size)
+// stands between it and the light; without, the light's way through her by
+// its shadow depths says how much (none through a grown giant).
+// `detail_normal` (an image file, as MaterialMaps' paths; empty:
 // none) is a fine normal map (pores, wrinkles) over the uvs times
 // `detail_tiling` (1 to 256), on top of the material's own, its bumps
 // `detail_strength` (0 to 1) as deep as the map's. Seen so close that the
@@ -302,6 +309,7 @@ struct SkinLook {
     float lobe_roughness[2] = {0.75f, 1.3f};
     float lobe_mix = 0.15f;
     float transmission = 1.0f;
+    std::string transmission_map;
     std::string detail_normal;
     float detail_tiling = 16.0f;
     float detail_strength = 1.0f;
@@ -904,6 +912,17 @@ struct PlayerStart {
     bool operator==(const PlayerStart&) const = default;
 };
 
+// Falling out of the world (Unreal's Kill Z, a kill plane under a Unity or
+// Godot level): while the world is played, a player whose feet come under
+// `height` is put back at the last checkpoint, the view fading in from
+// black over `fade_seconds`. None set: it falls on (a game then puts a
+// trigger zone with `respawn` under its map itself).
+struct FallLimit {
+    double height = 0.0;       // metres, the world's y
+    float fade_seconds = 0.6f; // 0 to 10
+    bool operator==(const FallLimit&) const = default;
+};
+
 // A camera rig (Cinemachine's virtual cameras, s&box's camera components):
 // how the view is set while the world is played, once use_camera_rig turns
 // to it (a game's logic: a key, a trigger zone, a cutscene's event), in
@@ -1482,6 +1501,8 @@ public:
     Clock clock;
     // Where a new game begins (none: wherever the view is; not tracked: compare).
     std::optional<PlayerStart> player_start;
+    // How far down the player may fall while playing (none: no end; not tracked: compare).
+    std::optional<FallLimit> fall_limit;
     // Camera rigs, by name in the order made (not tracked: compare).
     std::vector<CameraRig> camera_rigs;
     // Keys that run commands while playing, by key (sorted), one a key, at
@@ -1658,6 +1679,7 @@ struct WorldIndex {
     std::optional<Weather> weather;
     Clock clock;
     std::optional<PlayerStart> player_start;
+    std::optional<FallLimit> fall_limit;
     std::vector<CameraRig> camera_rigs;
     std::vector<KeyBind> key_binds;
     std::vector<Language> languages;

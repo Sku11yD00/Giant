@@ -106,6 +106,18 @@ GIANT_TEST("subsurface: a skin look for the GPU keeps its values in range, its d
     GIANT_CHECK(low.transmission == 0.0f && low.detail_tiling == 256.0f);
 }
 
+GIANT_TEST("subsurface: a skin look's transmission map for the GPU: its descriptor, none when nothing passes") {
+    SkinLook look;
+    GIANT_CHECK(to_gpu(look, 7u).transmission_map == rhi::k_no_descriptor);
+    GIANT_CHECK(to_gpu(look, 7u, 8u, 9u).transmission_map == 9u);
+    look.transmission = 0.0f;
+    GIANT_CHECK(to_gpu(look, 7u, 8u, 9u).transmission_map == rhi::k_no_descriptor);
+    look.transmission = std::numeric_limits<float>::quiet_NaN(); // (taken as 1, the default)
+    GIANT_CHECK(to_gpu(look, 7u, 8u, 9u).transmission_map == 9u);
+    look.transmission = -1.0f;
+    GIANT_CHECK(to_gpu(look, 7u, 8u, 9u).transmission_map == rhi::k_no_descriptor);
+}
+
 GIANT_TEST("subsurface: a skin look's relief for the GPU: its map's descriptor, depth and levels in range") {
     SkinLook look;
     const gpu::SkinLook plain = to_gpu(look, 7u);

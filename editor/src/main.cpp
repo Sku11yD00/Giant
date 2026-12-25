@@ -2082,6 +2082,7 @@ int run(const Options& options) {
             (void)triggers.update(state.scene, watch, commands, game_delta, keys_may_run);
         }
         checkpoints.update(state); // (a play begun or stopped forgets the last one's)
+        (void)editor::respawn_fallen(state); // (fallen out of the world: back at the checkpoint)
         // Use points: the one the player could use now found, and its prompt shown (a menu, photo mode
         // or a cutscene that has the player: none).
         if (!play.playing()) {
@@ -2227,6 +2228,10 @@ int run(const Options& options) {
                 walker.radius = body.radius;
             }
             ropes.set_bodies(hit_targets.shapes(), state.camera.position, play.playing() ? &walker : nullptr);
+        }
+        {
+            const editor::RopeState::Poses* const moved[] = {&physics.poses(), &swing.poses()};
+            ropes.set_movers(state.scene, moved, state.camera.position);
         }
         ropes.update(weather.wind(), state.camera.position, game_delta, state.scene.terrain.empty() ? nullptr : &rope_ground);
         mark(editor::FramePhase::cloth);

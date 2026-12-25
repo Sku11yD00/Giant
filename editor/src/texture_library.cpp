@@ -572,6 +572,13 @@ TextureLibrary::Ref TextureLibrary::request_displacement(const world::SkinLook& 
     return request(key);
 }
 
+TextureLibrary::Ref TextureLibrary::request_transmission(const world::SkinLook& skin) {
+    Key key;
+    key.path = skin.transmission_map;
+    key.slot = Slot::occlusion; // (one linear channel, red: grey maps, as Character Creator's are)
+    return request(key);
+}
+
 std::array<TextureLibrary::Ref, 3> TextureLibrary::request(const world::HairCardLook& hair, const world::MaterialMaps& maps) {
     // (A direction, not a colour: never sRGB, and never made unit, so its coarser levels
     // shorten where strands cross; averaged only where there are strands, as what lies between

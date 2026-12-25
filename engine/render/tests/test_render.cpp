@@ -2450,6 +2450,132 @@ GIANT_TEST("render: d3d12 global illumination bounces colour and shuts out the s
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 a shut room is dark inside by day, an open one lit") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    RendererDesc rd;
+    rd.voxel_clipmap.levels = 6;
+    rd.voxel_clipmap.bricks_per_axis = 16;
+    rd.voxel_bricks = 4096;
+    auto renderer = Renderer::create(*device, rd);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 96, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+
+    // A room 3 x 3 m inside and 2.6 m tall, walls, floor and roof 0.25 m thick (a voxel near the
+    // camera: the thin walls whose sunlit outer faces lit the inside of a shut box almost as daylight,
+    // the indoor/outdoor probe on the owner's machine, 2026-12-24), on white ground, the sun high
+    // from -Z. The camera inside, looking at the far (-Z) wall's foot. Shut, then with no roof: that
+    // wall's inner face and the floor before it then in the wall's shadow, lit by the sky alone.
+    const DVec3 origin{25'000.0, 40.0, -18'000.0};
+    const float t = 0.25f, half = 1.5f, tall = 2.6f;
+    std::vector<Instance> instances;
+    const auto cube = [&](double x, double y, double z, float sx, float sy, float sz) {
+        Instance i;
+        i.mesh = renderer->builtin(BuiltinMesh::cube);
+        i.position = origin + DVec3{x, y, z};
+        i.scale = {sx, sy, sz};
+        i.material = 1;
+        instances.push_back(i);
+    };
+    Instance ground;
+    ground.mesh = renderer->builtin(BuiltinMesh::plane);
+    ground.position = origin;
+    ground.scale = {30.0f, 1.0f, 30.0f};
+    ground.material = 0;
+    instances.push_back(ground);
+    const float outer = 2.0f * (half + t);
+    cube(0.0, t / 2.0, 0.0, outer, t, outer);                                   // floor
+    cube(-(half + t / 2.0), t + tall / 2.0, 0.0, t, tall, outer);                // walls
+    cube(half + t / 2.0, t + tall / 2.0, 0.0, t, tall, outer);
+    cube(0.0, t + tall / 2.0, -(half + t / 2.0), 2.0f * half, tall, t);
+    cube(0.0, t + tall / 2.0, half + t / 2.0, 2.0f * half, tall, t);
+    cube(0.0, t + tall + t / 2.0, 0.0, outer, t, outer);                         // roof
+    std::vector<Material> materials(2);
+    materials[0].base_color = {0.8f, 0.8f, 0.8f};
+    materials[0].roughness = 0.9f;
+    materials[1].base_color = {0.7f, 0.7f, 0.7f};
+    materials[1].roughness = 0.9f;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.antialiasing = false;
+    frame.settings.voxel_ms_per_frame = 1000.0f;
+    frame.settings.gi_bricks_per_frame = 4096;
+    frame.settings.gi = true;
+    frame.settings.debug_view = DebugView::lighting; // (the light alone)
+    frame.materials = materials;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, 0.85f, -0.4f});
+    frame.lighting.sun_light = {3.0f, 3.0f, 3.0f};
+    frame.lighting.sky_light = {0.4f, 0.45f, 0.55f};
+    frame.lighting.ground_light = {0.3f, 0.3f, 0.3f};
+    const auto draw = [&](const DVec3& eye, const EulerDegrees& look) {
+        frame.instances = instances;
+        frame.view.position = eye;
+        frame.view.orientation = quat_from_euler(look);
+        for (int i = 0; i < 16; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    // The middle half of the picture's green, as a mean of its linear light (the walls' and
+    // floor's light there: ratios of it are ratios of light, as stops are).
+    const auto middle = [](const std::vector<u8>& p) {
+        if (p.size() != k_w * k_h * 4) return -1.0;
+        double sum = 0.0;
+        int n = 0;
+        for (u32 y = k_h / 4; y < 3 * k_h / 4; ++y) {
+            for (u32 x = k_w / 4; x < 3 * k_w / 4; ++x) {
+                const double c = p[(static_cast<usize>(y) * k_w + x) * 4 + 1] / 255.0;
+                sum += c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+                ++n;
+            }
+        }
+        return sum / n;
+    };
+    const DVec3 inside = origin + DVec3{0.6, t + 1.6, 0.9};
+    const EulerDegrees at_wall{-20.0f, 15.0f, 0.0f};
+    const double shut = middle(draw(inside, at_wall));
+    // The same room seen from outside, on the ground before its sunlit (-Z) wall, the middle half of
+    // the view on the wall: daylight.
+    const double outside = middle(draw(origin + DVec3{0.0, 1.6, -4.5}, EulerDegrees{5.0f, 180.0f, 0.0f}));
+    instances.pop_back(); // no roof
+    const double open = middle(draw(inside, at_wall));
+    std::printf("shut room inside %.4f, open to the sky %.4f, its sunlit wall outside %.4f (lighting view, green, linear)\n",
+                shut, open, outside);
+    GIANT_CHECK(shut >= 0.0 && open >= 0.0 && outside >= 0.0);
+    GIANT_CHECK(outside > 0.12);
+    // Shut: little light (none can get in; what shows is the little that gets through the cones'
+    // walls, which hold back 85% a voxel): 3 stops or more under the sunlit wall (4 on the Windows
+    // software GPU, 2026-12-24; before the facing rule about 2). Open to the sky, in shade: the sky
+    // lights it, half again as much at least (1.9 times there).
+    GIANT_CHECK(shut * 8.0 < outside);
+    GIANT_CHECK(shut * 1.5 < open);
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 bounce light on shaded ground changes smoothly, not in voxel-wide steps") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
@@ -10471,6 +10597,133 @@ GIANT_TEST("render: d3d12 skin lets the sun and a shadowed lamp through a thin s
     GIANT_CHECK(lamp_thin[0] > 40 && lamp_thin[0] > lamp_thin[1] + 15 && lamp_thin[1] >= lamp_thin[2]);
     GIANT_CHECK(lamp_unshadowed[0] <= 3);
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
+    device->destroy(target);
+}
+
+GIANT_TEST("render: d3d12 skin's transmission map lets the sun and a lamp through where it is white, the same at any "
+           "size; black, thick or nothing let through stays dark") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 64, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // An ear's 5 mm of skin, a person's look (its profile alone lets almost nothing
+    // through 5 mm: 3.4 mm of it), seen from 0.5 m above and lit only from below.
+    const TextureId white = renderer->add_texture(material_desc(4, 4, rhi::Format::rgba8_unorm), std::vector<u8>(64, 255));
+    const TextureId black = renderer->add_texture(material_desc(4, 4, rhi::Format::rgba8_unorm), std::vector<u8>(64, 0));
+    GIANT_CHECK(white != k_no_texture && black != k_no_texture);
+    std::vector<Instance> instances(1);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[0].position = DVec3{300.0, 0.0, 0.0};
+    instances[0].scale = {1.0f, 0.005f, 1.0f};
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.8f, 0.8f, 0.8f};
+    materials[0].roughness = 0.6f;
+    materials[0].skin_look = 0;
+    std::vector<SkinLook> looks(1);
+    looks[0].transmission_map = white;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.gi = false;
+    frame.settings.physical_sky = false;
+    frame.settings.reflections = false;
+    frame.settings.screen_space_reflections = false;
+    frame.settings.antialiasing = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.contact_shadows = false;
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -1.5707963f);
+    frame.lighting.background = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sky_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.ground_light = {0.0f, 0.0f, 0.0f};
+    std::vector<LocalLight> lights(1);
+    lights[0].range = 3.0f;
+    lights[0].intensity = 0.3f;
+    lights[0].shadow_id = 1;
+    const Vec3 sun_direction = normalize_or_zero(Vec3{0.1f, -1.0f, 0.05f});
+    // `top`: the slab's top face's height; the camera 0.5 m over it (times `size`), the lamp
+    // 0.3 m under its bottom.
+    const auto draw = [&](bool sun, bool lamp, double top, double size) {
+        frame.instances = instances;
+        frame.materials = materials;
+        frame.skin_looks = looks;
+        frame.view.position = {300.0, top + 0.5 * size, 0.0};
+        lights[0].position = {300.0, top - instances[0].scale.y - 0.3 * size, 0.0};
+        lights[0].range = static_cast<float>(3.0 * size);
+        lights[0].intensity = static_cast<float>(0.3 * size * size);
+        frame.lighting.sun_direction = sun ? sun_direction : Vec3{0.0f, 1.0f, 0.0f};
+        frame.lighting.sun_light = sun ? Vec3{3.0f, 3.0f, 3.0f} : Vec3{0.0f, 0.0f, 0.0f};
+        frame.lights = lamp ? std::span<const LocalLight>(lights) : std::span<const LocalLight>();
+        int quiet = 0;
+        for (int i = 0; i < 64 && (i < 16 || quiet < 4); ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+            const RenderStats& st = renderer->last_stats();
+            quiet = st.streamed_in == 0 && st.waiting == 0 && st.shadow_waiting == 0 && st.local_shadow_waiting == 0
+                        ? quiet + 1
+                        : 0;
+        }
+        device->wait_idle();
+        const std::vector<u8> image = device->read_texture(target);
+        const usize i = (static_cast<usize>(k_h / 2) * k_w + k_w / 2) * 4;
+        return i + 2 < image.size() ? std::array<int, 3>{image[i], image[i + 1], image[i + 2]}
+                                    : std::array<int, 3>{-1, -1, -1};
+    };
+    const double thin_top = 0.0025;
+    const auto sun_map = draw(true, false, thin_top, 1.0);
+    const auto lamp_map = draw(false, true, thin_top, 1.0);
+    looks[0].transmission_map = k_no_texture; // the profile alone: next to nothing through 5 mm
+    const auto sun_profile = draw(true, false, thin_top, 1.0);
+    looks[0].transmission_map = black;
+    const auto sun_black = draw(true, false, thin_top, 1.0);
+    looks[0].transmission_map = white;
+    looks[0].transmission = 0.0f;
+    const auto sun_none = draw(true, false, thin_top, 1.0);
+    looks[0].transmission = 1.0f;
+    // As thick as a body (her head behind a backlit ear): nothing gets through, sun or lamp.
+    instances[0].scale.y = 0.3f;
+    instances[0].position.y = thin_top - 0.15;
+    const auto sun_thick = draw(true, false, thin_top, 1.0);
+    const auto lamp_thick = draw(false, true, thin_top, 1.0);
+    // A character grown 10x (sized): her ear 50 mm thick glows as a person's 5 mm one does;
+    // her 3 m thick body still lets nothing through.
+    materials[0].skin_sized = true;
+    instances[0].scale = {10.0f, 0.05f, 10.0f};
+    instances[0].position.y = 0.025 - 0.025;
+    const auto sun_grown = draw(true, false, 0.025, 10.0);
+    const auto lamp_grown = draw(false, true, 0.025, 10.0);
+    instances[0].scale.y = 3.0f;
+    instances[0].position.y = 0.025 - 1.5;
+    const auto sun_grown_thick = draw(true, false, 0.025, 10.0);
+    std::printf("    transmission map: sun %d %d %d, lamp %d %d %d, profile %d, black %d, none %d, thick %d (lamp %d); "
+                "grown sun %d %d %d, lamp %d, thick %d\n",
+                sun_map[0], sun_map[1], sun_map[2], lamp_map[0], lamp_map[1], lamp_map[2], sun_profile[0], sun_black[0],
+                sun_none[0], sun_thick[0], lamp_thick[0], sun_grown[0], sun_grown[1], sun_grown[2], lamp_grown[0],
+                sun_grown_thick[0]);
+    GIANT_CHECK(sun_map[0] > 60 && sun_map[0] > sun_map[1] + 15 && sun_map[1] >= sun_map[2]);
+    GIANT_CHECK(lamp_map[0] > 40 && lamp_map[0] > lamp_map[1] + 15 && lamp_map[1] >= lamp_map[2]);
+    GIANT_CHECK(sun_profile[0] * 2 < sun_map[0]);
+    GIANT_CHECK(sun_black[0] <= 3 && sun_none[0] <= 3 && sun_thick[0] <= 3 && lamp_thick[0] <= 3);
+    GIANT_CHECK(std::abs(sun_grown[0] - sun_map[0]) <= 12 && sun_grown[0] > sun_grown[1] + 15);
+    GIANT_CHECK(lamp_grown[0] > 40 && sun_grown_thick[0] <= 3);
+    GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
+    renderer->remove_texture(white);
+    renderer->remove_texture(black);
     device->destroy(target);
 }
 

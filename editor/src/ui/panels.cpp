@@ -29,6 +29,7 @@
 #include "giant/world/weather.h"
 
 #include "bars.h"
+#include "cards.h"
 #include "icons.h"
 #include "look.h"
 
@@ -64,6 +65,26 @@ constexpr const char* k_assets = "Assets";
 constexpr const char* k_log = "Log";
 constexpr const char* k_commands = "Commands";
 constexpr const char* k_engine = "Engine";
+
+// Each built-in panel's icon on the side rail (a panel from elsewhere sets PanelSpec::icon itself).
+const char* panel_icon(std::string_view name) {
+    struct Named {
+        std::string_view name;
+        const char* icon;
+    };
+    static constexpr Named k_icons[] = {
+        {"Outliner", icons::list},          {"Details", icons::sliders_horizontal}, {"Lighting", icons::sun},
+        {"Terrain", icons::mountain},       {"Scatter", icons::trees},              {"Scatter graph", icons::waypoints},
+        {"Timeline", icons::clapperboard},  {"Water", icons::waves},                {"Effects", icons::sparkles},
+        {"People", icons::users},           {"Chat", icons::message_square},        {"Commands", icons::terminal},
+        {"Assets", icons::folder},          {"Log", icons::file},                   {"Engine", icons::gauge},
+        {"Profiler", icons::activity},
+    };
+    for (const Named& n : k_icons) {
+        if (n.name == name) return n.icon;
+    }
+    return "";
+}
 constexpr float k_question_width = 520.0f; // a question window's (draw_questions)
 
 const char* const k_levels[] = {"trace", "info", "warning", "error"};
@@ -104,6 +125,7 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
                                bool open = true) {
         PanelSpec spec;
         spec.name = name;
+        spec.icon = panel_icon(name);
         spec.menu = menu;
         spec.slot = slot;
         spec.about = about;
@@ -211,6 +233,7 @@ void EditorPanels::draw(const FrameInfo& frame) {
     draw_menu_bar();
     draw_toolbar();
     draw_status_bar();
+    draw_rail();
     const ImGuiID dockspace =
         ImGui::DockSpaceOverViewport(0, nullptr, ImGuiDockNodeFlags_PassthruCentralNode);
     if (const std::optional<std::string> preset = layout.take_dock_request()) {
@@ -711,6 +734,78 @@ void EditorPanels::draw_menu_bar() {
     ImGui::EndMainMenuBar();
 }
 
+namespace {
+
+// Whether a panel's window was shown last frame in front: its tab the one picked in its dock place, or a
+// floating window not folded and the one with the focus.
+bool panel_in_front(const std::string& name) {
+    ImGuiWindow* w = ImGui::FindWindowByName(name.c_str());
+    if (w == nullptr || !w->WasActive) return false;
+    if (w->DockNode != nullptr) {
+        const ImGuiTabBar* bar = w->DockNode->TabBar;
+        return bar == nullptr || bar->SelectedTabId == w->TabId; // (no tab bar: alone in its place)
+    }
+    const ImGuiContext& g = *ImGui::GetCurrentContext();
+    return !w->Collapsed && g.NavWindow != nullptr && g.NavWindow->RootWindow == w;
+}
+
+} // namespace
+
+// The side rail: every panel registered (EditorLayout::panels) as an icon button, in the Window menu's
+// groups, lit while open; its card says what the panel is for. A click opens a closed panel or brings it
+// to the front; on a panel already in front it closes it (show_panel). Panels added later appear here by
+// themselves; more than fit scroll with the wheel.
+void EditorPanels::draw_rail() {
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float button = ImGui::GetFrameHeight() * 1.25f;
+    const float width = button + style.WindowPadding.x * 2.0f * 0.5f;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(style.WindowPadding.x * 0.5f, style.WindowPadding.y));
+    const bool shown = ImGui::BeginViewportSideBar("##rail", ImGui::GetMainViewport(), ImGuiDir_Left, width,
+                                                   ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoSavedSettings);
+    ImGui::PopStyleVar();
+    if (shown) {
+        const Look& l = look();
+        EditorLayout& layout = m_state.layout;
+        bool first_group = true;
+        for (const std::string& menu : layout.menus()) {
+            if (!first_group) {
+                // A short line between groups.
+                const ImVec2 at = ImGui::GetCursorScreenPos();
+                const float y = at.y + style.ItemSpacing.y * 0.5f;
+                ImGui::GetWindowDrawList()->AddLine(ImVec2(at.x + button * 0.25f, y), ImVec2(at.x + button * 0.75f, y),
+                                                    ImGui::ColorConvertFloat4ToU32(l.line), 1.0f);
+                ImGui::Dummy(ImVec2(button, style.ItemSpacing.y));
+            }
+            first_group = false;
+            for (const PanelSpec& p : layout.panels()) {
+                if (p.menu != menu) continue;
+                const bool in_front = p.open && panel_in_front(p.name);
+                ImGui::PushID(p.name.c_str());
+                // Open: a tint of the accent behind it; closed: flat, its icon dimmer.
+                ImGui::PushStyleColor(ImGuiCol_Button, p.open ? ImVec4(l.accent.x, l.accent.y, l.accent.z, 0.16f) : ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+                ImGui::PushStyleColor(ImGuiCol_Text, p.open ? l.text : l.text2);
+                const std::string label = p.icon.empty() ? std::string(icons::layout_panel_left) : p.icon;
+                const ImVec2 at = ImGui::GetCursorScreenPos();
+                const bool pressed = ImGui::Button(label.c_str(), ImVec2(button, button));
+                ImGui::PopStyleColor(2);
+                if (in_front) {
+                    // A bar of the accent down the button's left edge: shown now.
+                    const float inset = button * 0.22f;
+                    const float bar = std::max(2.0f, std::round(ImGui::GetFontSize() * 0.13f));
+                    ImGui::GetWindowDrawList()->AddRectFilled(ImVec2(at.x, at.y + inset), ImVec2(at.x + bar, at.y + button - inset),
+                                                              ImGui::ColorConvertFloat4ToU32(l.control), bar * 0.5f);
+                }
+                item_help(p.name, std::string(p.about) +
+                                      (!p.open ? " Click to open it." : in_front ? " Click to close it." : " Click to bring it to the front."));
+                if (pressed) run("show_panel", {{"name", p.name}, {"open", !(p.open && in_front)}});
+                ImGui::PopID();
+            }
+        }
+        // (More panels than fit: the wheel scrolls the rail, as any window.)
+    }
+    ImGui::End();
+}
+
 // The menu bar's middle: a box that looks like a search field and opens find anything (show_find_anything).
 // Between the menus and `room_end` (a window x): narrower as the window narrows, then the icon alone.
 void EditorPanels::draw_find_box(float room_end) {
@@ -1150,6 +1245,9 @@ void EditorPanels::draw_status_bar() {
 namespace {
 ai::Json triple_json(const float v[3]) { return ai::Json::array({v[0], v[1], v[2]}); }
 ai::Json triple_json(const Vec3& v) { return ai::Json::array({v.x, v.y, v.z}); }
+// Alike to what a slider or a text round trip can leave (a reset dot is not shown for 0.5000001).
+bool near(float a, float b) { return std::abs(a - b) <= 1e-4f; }
+bool same3(const Vec3& a, const Vec3& b) { return near(a.x, b.x) && near(a.y, b.y) && near(a.z, b.z); }
 } // namespace
 
 void EditorPanels::draw_scatter() {
@@ -2131,470 +2229,512 @@ void EditorPanels::draw_properties() {
     if (ImGui::InputText("Name", name.data(), name.size(), ImGuiInputTextFlags_EnterReturnsTrue)) {
         set("name", std::string(name.data()));
     }
-    // "kit" needs a kit to place: offered only when the scene has one.
-    const bool kits = !m_state.scene.kits.empty() || e->shape == world::Shape::kit;
-    std::vector<const char*> shapes = {"cube", "sphere", "plane", "mesh"};
-    if (kits) shapes.push_back("kit");
-    shapes.push_back("decal");
-    shapes.push_back("cloth");
-    shapes.push_back("rope");
-    const char* current = world::to_string(e->shape);
-    int shape = 0;
-    for (usize i = 0; i < shapes.size(); ++i) {
-        if (std::string_view(shapes[i]) == current) shape = static_cast<int>(i);
-    }
-    if (ImGui::Combo("Shape", &shape, shapes.data(), static_cast<int>(shapes.size()))) {
-        const std::string_view chosen = shapes[static_cast<usize>(shape)];
-        if (chosen == "kit" && m_state.scene.find_kit(e->kit) == nullptr) {
-            if (!m_state.scene.kits.empty()) {
-                run("set_entity", {{"id", id}, {"kit", m_state.scene.kits.front().name}}, edit_group());
+    Cards& cards = m_details_cards;
+    cards.find_box();
+    if (cards.begin("Transform", icons::move, {"Position", "Rotation", "Scale"})) {
+        double position[3] = {e->transform.position.x, e->transform.position.y,
+                              e->transform.position.z};
+        if (ImGui::DragScalarN("Position", ImGuiDataType_Double, position, 3, 0.05f, nullptr, nullptr,
+                               "%.3f")) {
+            set("position", {position[0], position[1], position[2]});
+        }
+        const EulerDegrees r = euler_from_quat(e->transform.rotation);
+        float rotation[3] = {r.pitch, r.yaw, r.roll};
+        if (Cards::reset_dot(std::abs(r.pitch) + std::abs(r.yaw) + std::abs(r.roll) > 1e-3f, "Rotation")) {
+            set("rotation", {{"pitch", 0.0}, {"yaw", 0.0}, {"roll", 0.0}});
+        }
+        if (ImGui::DragFloat3("Rotation", rotation, 0.5f, -360.0f, 360.0f, "%.1f")) {
+            set("rotation", {{"pitch", rotation[0]}, {"yaw", rotation[1]}, {"roll", rotation[2]}});
+        }
+        float scale[3] = {e->transform.scale.x, e->transform.scale.y, e->transform.scale.z};
+        if (Cards::reset_dot(!same3(e->transform.scale, Vec3{1.0f, 1.0f, 1.0f}), "Scale")) set("scale", {1.0, 1.0, 1.0});
+        if (ImGui::DragFloat3("Scale", scale, 0.02f, 0.0001f, 1e6f, "%.3f")) {
+            for (float& v : scale) {
+                v = std::max(v, 0.0001f);
             }
-        } else {
-            set("shape", std::string(chosen));
+            set("scale", triple_json(scale));
         }
+        cards.end();
     }
-    {
-        // How it collides: fixed, falls (while simulating), or not at all.
-        const char* bodies[] = {"fixed", "dynamic", "none"};
-        int body = static_cast<int>(e->body);
-        if (ImGui::Combo("Body", &body, bodies, IM_ARRAYSIZE(bodies))) {
-            set("body", std::string(bodies[body]));
+    if (cards.begin("Shape", icons::box, {"Shape", "Kit", "Stamp", "Opacity", "Softness", "Seed", "Hole depth", "Width", "Height",
+                                           "Held by", "Weight", "Stiffness", "Other end", "Slack", "Thickness", "Drawn as", "Mesh",
+                                           "Reload", "Triangles"})) {
+        // "kit" needs a kit to place: offered only when the scene has one.
+        const bool kits = !m_state.scene.kits.empty() || e->shape == world::Shape::kit;
+        std::vector<const char*> shapes = {"cube", "sphere", "plane", "mesh"};
+        if (kits) shapes.push_back("kit");
+        shapes.push_back("decal");
+        shapes.push_back("cloth");
+        shapes.push_back("rope");
+        const char* current = world::to_string(e->shape);
+        int shape = 0;
+        for (usize i = 0; i < shapes.size(); ++i) {
+            if (std::string_view(shapes[i]) == current) shape = static_cast<int>(i);
         }
-    }
-    {
-        // An effect it runs where it stands (chimney smoke, a torch's fire).
-        bool on = e->effect.on;
-        const std::string current_effect = e->effect.effect.empty() ? std::string("smoke") : e->effect.effect;
-        if (ImGui::Checkbox("Effect", &on)) set("effect", {{"on", on}, {"effect", current_effect}});
-        ImGui::SameLine();
-        if (ImGui::BeginCombo("##effect", current_effect.c_str())) {
-            const auto offer = [&](const std::string& n) {
-                if (ImGui::Selectable(n.c_str(), n == e->effect.effect)) set("effect", {{"effect", n}});
-            };
-            for (const world::Effect& f : m_state.scene.effects) offer(f.name);
-            for (const world::Effect& f : world::built_in_effects()) {
-                if (world::find_effect(m_state.scene.effects, f.name) == &f) offer(f.name); // (not stood in for)
-            }
-            ImGui::EndCombo();
-        }
-    }
-    if (e->shape == world::Shape::kit) {
-        if (ImGui::BeginCombo("Kit", e->kit.c_str())) {
-            for (const world::Kit& kit : m_state.scene.kits) {
-                if (ImGui::Selectable(kit.name.c_str(), kit.name == e->kit)) {
-                    set("kit", kit.name);
+        if (ImGui::Combo("Shape", &shape, shapes.data(), static_cast<int>(shapes.size()))) {
+            const std::string_view chosen = shapes[static_cast<usize>(shape)];
+            if (chosen == "kit" && m_state.scene.find_kit(e->kit) == nullptr) {
+                if (!m_state.scene.kits.empty()) {
+                    run("set_entity", {{"id", id}, {"kit", m_state.scene.kits.front().name}}, edit_group());
                 }
-            }
-            ImGui::EndCombo();
-        }
-        if (const world::Kit* kit = m_state.scene.find_kit(e->kit)) {
-            ImGui::TextDisabled("%zu pieces (their own materials)", kit->pieces.size());
-        }
-    }
-    if (e->shape == world::Shape::decal) {
-        int mask = static_cast<int>(e->decal.shape);
-        const char* const masks[] = {"disc", "rectangle", "ring", "splat", "cracks"};
-        if (ImGui::Combo("Stamp", &mask, masks, IM_ARRAYSIZE(masks))) {
-            set("decal", {{"shape", masks[mask]}});
-        }
-        float opacity = e->decal.opacity;
-        if (ImGui::SliderFloat("Opacity", &opacity, 0.0f, 1.0f)) {
-            set("decal", {{"opacity", std::clamp(opacity, 0.0f, 1.0f)}});
-        }
-        float softness = e->decal.softness;
-        if (ImGui::SliderFloat("Softness", &softness, 0.0f, 1.0f)) {
-            set("decal", {{"softness", std::clamp(softness, 0.0f, 1.0f)}});
-        }
-        u32 seed = e->decal.seed;
-        const u32 step = 1;
-        if (ImGui::InputScalar("Seed", ImGuiDataType_U32, &seed, &step)) {
-            set("decal", {{"seed", seed}});
-        }
-        float hole = e->decal.depth;
-        if (ImGui::DragFloat("Hole depth (m)", &hole, 0.01f, 0.0f, world::k_max_decal_depth, "%.2f",
-                             ImGuiSliderFlags_AlwaysClamp)) {
-            set("decal", {{"depth", std::clamp(hole, 0.0f, world::k_max_decal_depth)}});
-        }
-        item_help("A pothole or crater seen in the stamp (disc, rectangle, splat); 0: flat");
-    }
-    if (e->shape == world::Shape::cloth) {
-        float width = e->cloth.width;
-        if (ImGui::DragFloat("Width", &width, 0.01f, 0.05f, 20.0f, "%.2f m")) {
-            set("cloth", {{"width", std::clamp(width, 0.05f, 20.0f)}});
-        }
-        float height = e->cloth.height;
-        if (ImGui::DragFloat("Height", &height, 0.01f, 0.05f, 20.0f, "%.2f m")) {
-            set("cloth", {{"height", std::clamp(height, 0.05f, 20.0f)}});
-        }
-        int pin = static_cast<int>(e->cloth.pin);
-        const char* const pins[] = {"top", "corners", "left"};
-        if (ImGui::Combo("Held by", &pin, pins, IM_ARRAYSIZE(pins))) {
-            set("cloth", {{"pin", pins[pin]}});
-        }
-        float weight = e->cloth.weight;
-        if (ImGui::SliderFloat("Weight", &weight, 0.02f, 5.0f, "%.2f kg/m2", ImGuiSliderFlags_Logarithmic)) {
-            set("cloth", {{"weight", std::clamp(weight, 0.02f, 5.0f)}});
-        }
-        float stiffness = e->cloth.stiffness;
-        if (ImGui::SliderFloat("Stiffness", &stiffness, 0.0f, 1.0f)) {
-            set("cloth", {{"stiffness", std::clamp(stiffness, 0.0f, 1.0f)}});
-        }
-    }
-    if (e->shape == world::Shape::rope) {
-        float end[3] = {e->rope.end.x, e->rope.end.y, e->rope.end.z};
-        if (ImGui::DragFloat3("Other end", end, 0.02f, -100.0f, 100.0f, "%.2f m")) {
-            world::RopeSettings tried = e->rope;
-            tried.end = {end[0], end[1], end[2]};
-            if (world::rope_problem(tried).empty()) set("rope", {{"end", {end[0], end[1], end[2]}}}); // (0.05 to 100 m away)
-        }
-        bool held = e->rope.hold_end;
-        if (ImGui::Checkbox("Other end held", &held)) {
-            set("rope", {{"hold_end", held}});
-        }
-        float slack = e->rope.slack;
-        if (ImGui::SliderFloat("Slack", &slack, 1.0f, 3.0f, "%.2f x")) {
-            set("rope", {{"slack", std::clamp(slack, 1.0f, 3.0f)}});
-        }
-        float thickness = e->rope.thickness;
-        if (ImGui::SliderFloat("Thickness", &thickness, 0.005f, 0.5f, "%.3f m", ImGuiSliderFlags_Logarithmic)) {
-            set("rope", {{"thickness", std::clamp(thickness, 0.005f, 0.5f)}});
-        }
-        int look = static_cast<int>(e->rope.look);
-        const char* const looks[] = {"rope", "chain"};
-        if (ImGui::Combo("Drawn as", &look, looks, IM_ARRAYSIZE(looks))) {
-            set("rope", {{"look", looks[look]}});
-        }
-        float rope_weight = e->rope.weight;
-        if (ImGui::SliderFloat("Weight", &rope_weight, 0.01f, 50.0f, "%.2f kg/m", ImGuiSliderFlags_Logarithmic)) {
-            set("rope", {{"weight", std::clamp(rope_weight, 0.01f, 50.0f)}});
-        }
-    }
-    if (sim::can_swing(e->shape)) {
-        bool swings = e->swing.on;
-        if (ImGui::Checkbox("Swings", &swings)) {
-            set("swing", {{"on", swings}});
-        }
-        if (e->swing.on) {
-            float length = e->swing.length;
-            if (ImGui::DragFloat("Hangs below", &length, 0.01f, 0.02f, 20.0f, "%.2f m")) {
-                set("swing", {{"length", std::clamp(length, 0.02f, 20.0f)}});
-            }
-            int hinge = static_cast<int>(e->swing.hinge);
-            const char* const hinges[] = {"free", "x"};
-            if (ImGui::Combo("Hinge", &hinge, hinges, IM_ARRAYSIZE(hinges))) {
-                set("swing", {{"hinge", hinges[hinge]}});
-            }
-            float weight = e->swing.weight;
-            if (ImGui::SliderFloat("Swing weight", &weight, 0.05f, 1000.0f, "%.2f kg", ImGuiSliderFlags_Logarithmic)) {
-                set("swing", {{"weight", std::clamp(weight, 0.05f, 1000.0f)}});
-            }
-            float limit = e->swing.limit;
-            if (ImGui::SliderFloat("Swing limit", &limit, 5.0f, 175.0f, "%.0f deg")) {
-                set("swing", {{"limit", std::clamp(limit, 5.0f, 175.0f)}});
+            } else {
+                set("shape", std::string(chosen));
             }
         }
-    }
-    if (e->shape == world::Shape::cube || e->shape == world::Shape::sphere || e->shape == world::Shape::mesh) {
-        const world::Hair& h = e->hair;
-        bool wears = h.on;
-        if (ImGui::Checkbox("Wears hair", &wears)) {
-            set("hair", {{"on", wears}});
+        if (e->shape == world::Shape::kit) {
+            if (ImGui::BeginCombo("Kit", e->kit.c_str())) {
+                for (const world::Kit& kit : m_state.scene.kits) {
+                    if (ImGui::Selectable(kit.name.c_str(), kit.name == e->kit)) {
+                        set("kit", kit.name);
+                    }
+                }
+                ImGui::EndCombo();
+            }
+            if (const world::Kit* kit = m_state.scene.find_kit(e->kit)) {
+                ImGui::TextDisabled("%zu pieces (their own materials)", kit->pieces.size());
+            }
         }
-        if (h.on) {
-            // What it is doing (grown on a worker; a character's joint may be missing).
-            HairState::View view;
-            if (m_state.hair != nullptr && m_state.hair->view(e->id, view)) {
-                if (!view.problem.empty()) {
-                    ImGui::TextWrapped("No hair: %s", view.problem.c_str());
-                } else if (view.left_out) {
-                    ImGui::TextDisabled("Left out: too much hair in this world");
-                } else if (view.waiting) {
-                    ImGui::TextDisabled("Waiting: as many groom files as may be held are worn");
-                } else if (view.reading) {
-                    ImGui::TextDisabled("Reading its groom file...");
+        if (e->shape == world::Shape::decal) {
+            int mask = static_cast<int>(e->decal.shape);
+            const char* const masks[] = {"disc", "rectangle", "ring", "splat", "cracks"};
+            if (ImGui::Combo("Stamp", &mask, masks, IM_ARRAYSIZE(masks))) {
+                set("decal", {{"shape", masks[mask]}});
+            }
+            float opacity = e->decal.opacity;
+            if (ImGui::SliderFloat("Opacity", &opacity, 0.0f, 1.0f)) {
+                set("decal", {{"opacity", std::clamp(opacity, 0.0f, 1.0f)}});
+            }
+            float softness = e->decal.softness;
+            if (ImGui::SliderFloat("Softness", &softness, 0.0f, 1.0f)) {
+                set("decal", {{"softness", std::clamp(softness, 0.0f, 1.0f)}});
+            }
+            u32 seed = e->decal.seed;
+            const u32 step = 1;
+            if (ImGui::InputScalar("Seed", ImGuiDataType_U32, &seed, &step)) {
+                set("decal", {{"seed", seed}});
+            }
+            float hole = e->decal.depth;
+            if (ImGui::DragFloat("Hole depth (m)", &hole, 0.01f, 0.0f, world::k_max_decal_depth, "%.2f",
+                                 ImGuiSliderFlags_AlwaysClamp)) {
+                set("decal", {{"depth", std::clamp(hole, 0.0f, world::k_max_decal_depth)}});
+            }
+            item_help("A pothole or crater seen in the stamp (disc, rectangle, splat); 0: flat");
+        }
+        if (e->shape == world::Shape::cloth) {
+            float width = e->cloth.width;
+            if (ImGui::DragFloat("Width", &width, 0.01f, 0.05f, 20.0f, "%.2f m")) {
+                set("cloth", {{"width", std::clamp(width, 0.05f, 20.0f)}});
+            }
+            float height = e->cloth.height;
+            if (ImGui::DragFloat("Height", &height, 0.01f, 0.05f, 20.0f, "%.2f m")) {
+                set("cloth", {{"height", std::clamp(height, 0.05f, 20.0f)}});
+            }
+            int pin = static_cast<int>(e->cloth.pin);
+            const char* const pins[] = {"top", "corners", "left"};
+            if (ImGui::Combo("Held by", &pin, pins, IM_ARRAYSIZE(pins))) {
+                set("cloth", {{"pin", pins[pin]}});
+            }
+            float weight = e->cloth.weight;
+            if (ImGui::SliderFloat("Weight", &weight, 0.02f, 5.0f, "%.2f kg/m2", ImGuiSliderFlags_Logarithmic)) {
+                set("cloth", {{"weight", std::clamp(weight, 0.02f, 5.0f)}});
+            }
+            float stiffness = e->cloth.stiffness;
+            if (ImGui::SliderFloat("Stiffness", &stiffness, 0.0f, 1.0f)) {
+                set("cloth", {{"stiffness", std::clamp(stiffness, 0.0f, 1.0f)}});
+            }
+        }
+        if (e->shape == world::Shape::rope) {
+            float end[3] = {e->rope.end.x, e->rope.end.y, e->rope.end.z};
+            if (ImGui::DragFloat3("Other end", end, 0.02f, -100.0f, 100.0f, "%.2f m")) {
+                world::RopeSettings tried = e->rope;
+                tried.end = {end[0], end[1], end[2]};
+                if (world::rope_problem(tried).empty()) set("rope", {{"end", {end[0], end[1], end[2]}}}); // (0.05 to 100 m away)
+            }
+            bool held = e->rope.hold_end;
+            if (ImGui::Checkbox("Other end held", &held)) {
+                set("rope", {{"hold_end", held}});
+            }
+            float slack = e->rope.slack;
+            if (ImGui::SliderFloat("Slack", &slack, 1.0f, 3.0f, "%.2f x")) {
+                set("rope", {{"slack", std::clamp(slack, 1.0f, 3.0f)}});
+            }
+            float thickness = e->rope.thickness;
+            if (ImGui::SliderFloat("Thickness", &thickness, 0.005f, 0.5f, "%.3f m", ImGuiSliderFlags_Logarithmic)) {
+                set("rope", {{"thickness", std::clamp(thickness, 0.005f, 0.5f)}});
+            }
+            int look = static_cast<int>(e->rope.look);
+            const char* const looks[] = {"rope", "chain"};
+            if (ImGui::Combo("Drawn as", &look, looks, IM_ARRAYSIZE(looks))) {
+                set("rope", {{"look", looks[look]}});
+            }
+            float rope_weight = e->rope.weight;
+            if (ImGui::SliderFloat("Weight", &rope_weight, 0.01f, 50.0f, "%.2f kg/m", ImGuiSliderFlags_Logarithmic)) {
+                set("rope", {{"weight", std::clamp(rope_weight, 0.01f, 50.0f)}});
+            }
+        }
+        if (e->shape == world::Shape::mesh || !e->mesh.empty()) {
+            ImGui::TextWrapped("Mesh: %s", e->mesh.empty() ? "(none)" : e->mesh.c_str());
+            if (m_state.meshes != nullptr && !e->mesh.empty()) {
+                if (const MeshLibrary::Mesh* m = m_state.meshes->find(e->mesh)) {
+                    ImGui::TextDisabled("%u triangles, %u clusters, %u levels", m->triangles, m->clusters,
+                                        m->levels);
                 } else {
-                    ImGui::TextDisabled("%u strands, %u guides%s%s", view.strands, view.guides, view.growing ? ", growing" : "",
-                                        view.simulated ? ", moving" : "");
+                    ImGui::TextDisabled("not loaded (see the log)");
+                }
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Reload")) {
+                    run("import_mesh", {{"path", e->mesh}, {"reload", true}});
                 }
             }
-            // A groom file (Alembic) worn instead of grown hair, and how its points are meant.
-            std::array<char, world::k_max_mesh_path_bytes + 1> groom{};
-            std::snprintf(groom.data(), groom.size(), "%s", h.file.c_str());
-            if (ImGui::InputTextWithHint("Groom file", "assets/hair.abc", groom.data(), groom.size(),
-                                         ImGuiInputTextFlags_EnterReturnsTrue)) {
-                set("hair", {{"file", std::string(groom.data())}});
+        }
+        cards.end();
+    }
+    if (cards.begin("Look", icons::palette, {"Base colour", "Colour", "Roughness", "Metallic", "Emissive", "Glass", "Glass bends", "Visible",
+                                              "Mirror", "Mirror faces", "Mirror size", "Mirror offset"})) {
+        const world::Material plain{};
+        float color[3] = {e->material.base_color.x, e->material.base_color.y, e->material.base_color.z};
+        if (Cards::reset_dot(!same3(e->material.base_color, plain.base_color), "Base colour")) set("base_color", triple_json(plain.base_color));
+        if (ImGui::ColorEdit3("Base colour", color, ImGuiColorEditFlags_Float)) {
+            for (float& v : color) {
+                v = std::clamp(v, 0.0f, 1.0f);
             }
-            if (!h.file.empty()) {
-                float file_scale = h.file_scale;
-                if (ImGui::InputFloat("File units (m)", &file_scale, 0.0f, 0.0f, "%g", ImGuiInputTextFlags_EnterReturnsTrue)) {
-                    set("hair", {{"file_scale", std::clamp(static_cast<double>(file_scale), 0.0001, 10000.0)}});
-                }
-                const std::array<const char*, 3> axes_names{"y_up", "z_up", "z_up_left"};
-                const std::array<const char*, 3> axes_labels{"Y up", "Z up", "Z up, left-handed (Unreal)"};
-                int axes = static_cast<int>(h.file_axes);
-                if (ImGui::Combo("File axes", &axes, axes_labels.data(), static_cast<int>(axes_labels.size()))) {
-                    set("hair", {{"file_axes", axes_names[static_cast<usize>(std::clamp(axes, 0, 2))]}});
+            set("base_color", triple_json(color));
+        }
+        float roughness = e->material.roughness;
+        if (Cards::reset_dot(!near(roughness, plain.roughness), "Roughness")) set("roughness", plain.roughness);
+        if (ImGui::SliderFloat("Roughness", &roughness, 0.0f, 1.0f)) {
+            set("roughness", std::clamp(roughness, 0.0f, 1.0f));
+        }
+        float metallic = e->material.metallic;
+        if (Cards::reset_dot(!near(metallic, plain.metallic), "Metallic")) set("metallic", plain.metallic);
+        if (ImGui::SliderFloat("Metallic", &metallic, 0.0f, 1.0f)) {
+            set("metallic", std::clamp(metallic, 0.0f, 1.0f));
+        }
+        float emissive[3] = {e->material.emissive.x, e->material.emissive.y, e->material.emissive.z};
+        if (Cards::reset_dot(!same3(e->material.emissive, plain.emissive), "Emissive")) set("emissive", triple_json(plain.emissive));
+        if (ImGui::ColorEdit3("Emissive", emissive, ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR)) {
+            for (float& v : emissive) {
+                v = std::clamp(v, 0.0f, 1000.0f);
+            }
+            set("emissive", triple_json(emissive));
+        }
+        bool glass = e->material.glass;
+        if (Cards::reset_dot(glass, "Glass")) set("glass", false);
+        if (ImGui::Checkbox("Glass", &glass)) {
+            set("glass", glass);
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Seen through: tinted by its colour (white is clear),\n"
+                              "frosted by its roughness. Casts no shadow.");
+        }
+        if (glass) {
+            float refraction = e->material.refraction;
+            if (ImGui::SliderFloat("Glass bends", &refraction, 0.0f, 1.0f)) {
+                set("refraction", std::clamp(refraction, 0.0f, 1.0f));
+            }
+        }
+        bool visible = e->visible;
+        if (Cards::reset_dot(!visible, "Visible")) set("visible", true);
+        if (ImGui::Checkbox("Visible", &visible)) {
+            set("visible", visible);
+        }
+        if (e->shape == world::Shape::cube || e->shape == world::Shape::plane || e->shape == world::Shape::mesh) {
+            const world::Mirror& mirror = e->mirror;
+            bool on = mirror.on;
+            if (ImGui::Checkbox("Mirror", &on)) {
+                if (on && mirror == world::Mirror{}) {
+                    // First turned on: where this shape's surface is (a plane's as it lies, a cube's front face).
+                    if (e->shape == world::Shape::plane) {
+                        set("mirror", {{"on", true}, {"facing", "up"}});
+                    } else {
+                        set("mirror", {{"on", true}, {"offset", {0.0, 0.0, e->shape == world::Shape::cube ? 0.5 : 0.0}}});
+                    }
+                } else {
+                    set("mirror", {{"on", on}});
                 }
             }
-            if (e->shape == world::Shape::mesh) {
-                const MeshLibrary::Mesh* mesh = m_state.meshes != nullptr ? m_state.meshes->find_normalized(e->mesh) : nullptr;
-                if ((mesh != nullptr && mesh->curves != nullptr) || h.from_file) { // (shown while on, to turn it off)
-                    bool brought = h.from_file;
-                    if (ImGui::Checkbox("Hair from its file", &brought)) set("hair", {{"from_file", brought}});
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("A true mirror on its flat face: it shows what is behind you too.\n"
+                                  "Give it Metallic 1 and Roughness under 0.1 to show the image.");
+            }
+            if (mirror.on) {
+                int facing = static_cast<int>(mirror.facing);
+                const char* const facings[] = {"front", "up"};
+                if (ImGui::Combo("Mirror faces", &facing, facings, IM_ARRAYSIZE(facings))) {
+                    set("mirror", {{"facing", facings[facing]}});
                 }
-                if (mesh != nullptr && mesh->skinned != nullptr) {
-                    if (ImGui::BeginCombo("Hair joint", h.joint.empty() ? "(the head)" : h.joint.c_str())) {
-                        if (ImGui::Selectable("(the head)", h.joint.empty())) set("hair", {{"joint", ""}});
-                        int joint_index = 0;
-                        for (const std::string& joint_name : mesh->skinned->skeleton.names) {
-                            ++joint_index;
-                            if (joint_name.empty() || joint_name.size() > world::k_max_hair_joint_bytes) continue;
-                            ImGui::PushID(joint_index); // (files may name two joints alike)
-                            if (ImGui::Selectable(joint_name.c_str(), joint_name == h.joint)) set("hair", {{"joint", joint_name}});
-                            ImGui::PopID();
-                        }
-                        ImGui::EndCombo();
+                float size[2] = {mirror.width, mirror.height};
+                if (ImGui::DragFloat2("Mirror size", size, 0.01f, 0.01f, 1000.0f, "%.2f")) {
+                    set("mirror", {{"width", std::max(static_cast<double>(std::clamp(size[0], 0.01f, 1000.0f)), 0.01)},
+                                   {"height", std::max(static_cast<double>(std::clamp(size[1], 0.01f, 1000.0f)), 0.01)}});
+                }
+                float offset[3] = {mirror.offset.x, mirror.offset.y, mirror.offset.z};
+                if (ImGui::DragFloat3("Mirror offset", offset, 0.01f, -100.0f, 100.0f, "%.2f")) {
+                    set("mirror", {{"offset", {std::clamp(offset[0], -100.0f, 100.0f), std::clamp(offset[1], -100.0f, 100.0f),
+                                               std::clamp(offset[2], -100.0f, 100.0f)}}});
+                }
+                if (e->material.roughness > 0.2f) {
+                    ImGui::TextDisabled("Too rough to show its image: set Roughness under 0.1.");
+                }
+            }
+        }
+        cards.end();
+    }
+    if (cards.begin("Light", icons::lamp, {"Gives light", "Light colour", "Intensity", "Range", "Light offset", "Inner cone", "Outer cone",
+                                            "Panel size", "Bulb size", "Casts shadows", "Shadow start"})) {
+        {
+            bool lit = e->lamp.on;
+            if (ImGui::Checkbox("Gives light", &lit)) {
+                set("lamp", {{"on", lit}});
+            }
+            if (e->lamp.on) {
+                int kind = static_cast<int>(e->lamp.kind);
+                const char* const kinds[] = {"point", "spot", "rect"};
+                if (ImGui::Combo("Light", &kind, kinds, IM_ARRAYSIZE(kinds))) {
+                    set("lamp", {{"kind", kinds[kind]}});
+                }
+                float color[3] = {e->lamp.color.x, e->lamp.color.y, e->lamp.color.z};
+                if (ImGui::ColorEdit3("Light colour", color)) {
+                    set("lamp", {{"color", {std::clamp(color[0], 0.0f, 1.0f), std::clamp(color[1], 0.0f, 1.0f),
+                                            std::clamp(color[2], 0.0f, 1.0f)}}});
+                }
+                float intensity = e->lamp.intensity;
+                if (ImGui::SliderFloat("Intensity", &intensity, 0.0f, 1000.0f, "%.2f", ImGuiSliderFlags_Logarithmic)) {
+                    set("lamp", {{"intensity", std::clamp(intensity, 0.0f, world::k_max_lamp_intensity)}});
+                }
+                float range = e->lamp.range;
+                if (ImGui::SliderFloat("Range", &range, 0.1f, 1000.0f, "%.1f m", ImGuiSliderFlags_Logarithmic)) {
+                    set("lamp", {{"range", std::clamp(range, 0.1f, 1000.0f)}});
+                }
+                float offset[3] = {e->lamp.offset.x, e->lamp.offset.y, e->lamp.offset.z};
+                if (ImGui::DragFloat3("Light offset", offset, 0.01f, -100.0f, 100.0f, "%.2f")) {
+                    set("lamp", {{"offset", {std::clamp(offset[0], -100.0f, 100.0f), std::clamp(offset[1], -100.0f, 100.0f),
+                                             std::clamp(offset[2], -100.0f, 100.0f)}}});
+                }
+                if (e->lamp.kind == world::LampKind::spot) {
+                    float inner = e->lamp.inner_degrees;
+                    if (ImGui::SliderFloat("Inner cone", &inner, 0.0f, 89.0f, "%.0f deg")) {
+                        set("lamp", {{"inner_degrees", std::clamp(inner, 0.0f, 89.0f)}});
+                    }
+                    float outer = e->lamp.outer_degrees;
+                    if (ImGui::SliderFloat("Outer cone", &outer, 0.1f, 89.0f, "%.0f deg")) {
+                        set("lamp", {{"outer_degrees", std::clamp(outer, 0.1f, 89.0f)}});
+                    }
+                }
+                if (e->lamp.kind == world::LampKind::rect) {
+                    float size[2] = {e->lamp.width, e->lamp.height};
+                    if (ImGui::DragFloat2("Panel size", size, 0.01f, 0.01f, 100.0f, "%.2f m")) {
+                        set("lamp", {{"width", std::max(static_cast<double>(std::clamp(size[0], 0.01f, 100.0f)), 0.01)},
+                                     {"height", std::max(static_cast<double>(std::clamp(size[1], 0.01f, 100.0f)), 0.01)}});
+                    }
+                    if (ImGui::IsItemHovered()) {
+                        ImGui::SetTooltip("Width along the entity's own X, height along its own Z (scaled with it; plain metres on cloth).\n"
+                                          "It shines down its own -Y: rotate the entity to aim it.");
+                    }
+                } else {
+                    float radius = e->lamp.source_radius;
+                    if (ImGui::SliderFloat("Bulb size", &radius, 0.0f, 10.0f, "%.2f m", ImGuiSliderFlags_Logarithmic)) {
+                        set("lamp", {{"source_radius", std::clamp(radius, 0.0f, 10.0f)}});
+                    }
+                }
+                bool shadows = e->lamp.shadows;
+                if (ImGui::Checkbox("Casts shadows", &shadows)) {
+                    set("lamp", {{"shadows", shadows}});
+                }
+                if (e->lamp.shadows) {
+                    float near = e->lamp.shadow_near;
+                    if (ImGui::SliderFloat("Shadow start", &near, 0.01f, 10.0f, "%.2f m", ImGuiSliderFlags_Logarithmic)) {
+                        // (0.01f as a double is under the command's least of 0.01.)
+                        set("lamp", {{"shadow_near", std::max(static_cast<double>(std::clamp(near, 0.01f, 10.0f)), 0.01)}});
                     }
                 }
             }
-            int strands = h.strands;
-            if (ImGui::SliderInt("Strands", &strands, 100, world::k_max_hair_strands, "%d", ImGuiSliderFlags_Logarithmic)) {
-                set("hair", {{"strands", std::clamp(strands, 1, world::k_max_hair_strands)}});
-            }
-            float top = h.top;
-            if (ImGui::SliderFloat("Grows from the top", &top, 0.02f, 1.0f, "%.2f")) {
-                // (0.01f as a double is under the command's least of 0.01.)
-                set("hair", {{"top", std::clamp(top, 0.02f, 1.0f)}});
-            }
-            float length = h.length;
-            if (ImGui::SliderFloat("Hair length", &length, 0.005f, 2.0f, "%.3f m", ImGuiSliderFlags_Logarithmic)) {
-                set("hair", {{"length", std::clamp(length, 0.001f, 10.0f)}});
-            }
-            float droop = h.droop;
-            if (ImGui::SliderFloat("Droop", &droop, 0.0f, 1.0f, "%.2f")) set("hair", {{"droop", std::clamp(droop, 0.0f, 1.0f)}});
-            float curl = h.curl_radius;
-            if (ImGui::SliderFloat("Curl radius", &curl, 0.0f, 0.05f, "%.3f m")) {
-                set("hair", {{"curl_radius", std::clamp(curl, 0.0f, 1.0f)}});
-            }
-            float turns = h.curl_turns;
-            if (ImGui::SliderFloat("Curl turns", &turns, 0.0f, 30.0f, "%.1f")) {
-                set("hair", {{"curl_turns", std::clamp(turns, 0.0f, 100.0f)}});
-            }
-            float frizz = h.frizz;
-            if (ImGui::SliderFloat("Frizz", &frizz, 0.0f, 0.05f, "%.3f m")) set("hair", {{"frizz", std::clamp(frizz, 0.0f, 1.0f)}});
-            float clump = h.clump;
-            if (ImGui::SliderFloat("Clump", &clump, 0.0f, 1.0f, "%.2f")) set("hair", {{"clump", std::clamp(clump, 0.0f, 1.0f)}});
-            float melanin = h.melanin;
-            if (ImGui::SliderFloat("Darkness", &melanin, 0.0f, 1.0f, "%.2f")) {
-                set("hair", {{"melanin", std::clamp(melanin, 0.0f, 1.0f)}});
-            }
-            float redness = h.redness;
-            if (ImGui::SliderFloat("Redness", &redness, 0.0f, 1.0f, "%.2f")) {
-                set("hair", {{"redness", std::clamp(redness, 0.0f, 1.0f)}});
-            }
-            float tint[3] = {h.tint.x, h.tint.y, h.tint.z};
-            if (ImGui::ColorEdit3("Dye", tint)) {
-                set("hair", {{"tint", {std::clamp(tint[0], 0.0f, 1.0f), std::clamp(tint[1], 0.0f, 1.0f), std::clamp(tint[2], 0.0f, 1.0f)}}});
-            }
-            float shine = h.roughness;
-            if (ImGui::SliderFloat("Hair roughness", &shine, 0.05f, 1.0f, "%.2f")) {
-                set("hair", {{"roughness", std::clamp(shine, 0.05f, 1.0f)}});
-            }
-            bool moves = h.moves;
-            if (ImGui::Checkbox("Hair moves", &moves)) set("hair", {{"moves", moves}});
-            if (h.moves) {
-                float stiffness = h.stiffness;
-                if (ImGui::SliderFloat("Hair stiffness", &stiffness, 0.0f, 60.0f, "%.1f Hz")) {
-                    set("hair", {{"stiffness", std::clamp(stiffness, 0.0f, 60.0f)}});
-                }
-                float damping = h.damping;
-                if (ImGui::SliderFloat("Hair damping", &damping, 0.0f, 60.0f, "%.1f /s")) {
-                    set("hair", {{"damping", std::clamp(damping, 0.0f, 60.0f)}});
-                }
-            }
         }
+        cards.end();
     }
-    {
-        bool lit = e->lamp.on;
-        if (ImGui::Checkbox("Gives light", &lit)) {
-            set("lamp", {{"on", lit}});
+    if (cards.begin("Physics", icons::atom, {"Body", "Swings", "Hangs below", "Hinge", "Swing weight", "Swing limit"})) {
+        {
+            // How it collides: fixed, falls (while simulating), or not at all.
+            const char* bodies[] = {"fixed", "dynamic", "none"};
+            int body = static_cast<int>(e->body);
+            if (Cards::reset_dot(e->body != world::BodyKind::fixed, "Body")) set("body", "fixed");
+            if (ImGui::Combo("Body", &body, bodies, IM_ARRAYSIZE(bodies))) {
+                set("body", std::string(bodies[body]));
+            }
         }
-        if (e->lamp.on) {
-            int kind = static_cast<int>(e->lamp.kind);
-            const char* const kinds[] = {"point", "spot", "rect"};
-            if (ImGui::Combo("Light", &kind, kinds, IM_ARRAYSIZE(kinds))) {
-                set("lamp", {{"kind", kinds[kind]}});
+        if (sim::can_swing(e->shape)) {
+            bool swings = e->swing.on;
+            if (ImGui::Checkbox("Swings", &swings)) {
+                set("swing", {{"on", swings}});
             }
-            float color[3] = {e->lamp.color.x, e->lamp.color.y, e->lamp.color.z};
-            if (ImGui::ColorEdit3("Light colour", color)) {
-                set("lamp", {{"color", {std::clamp(color[0], 0.0f, 1.0f), std::clamp(color[1], 0.0f, 1.0f),
-                                        std::clamp(color[2], 0.0f, 1.0f)}}});
-            }
-            float intensity = e->lamp.intensity;
-            if (ImGui::SliderFloat("Intensity", &intensity, 0.0f, 1000.0f, "%.2f", ImGuiSliderFlags_Logarithmic)) {
-                set("lamp", {{"intensity", std::clamp(intensity, 0.0f, world::k_max_lamp_intensity)}});
-            }
-            float range = e->lamp.range;
-            if (ImGui::SliderFloat("Range", &range, 0.1f, 1000.0f, "%.1f m", ImGuiSliderFlags_Logarithmic)) {
-                set("lamp", {{"range", std::clamp(range, 0.1f, 1000.0f)}});
-            }
-            float offset[3] = {e->lamp.offset.x, e->lamp.offset.y, e->lamp.offset.z};
-            if (ImGui::DragFloat3("Light offset", offset, 0.01f, -100.0f, 100.0f, "%.2f")) {
-                set("lamp", {{"offset", {std::clamp(offset[0], -100.0f, 100.0f), std::clamp(offset[1], -100.0f, 100.0f),
-                                         std::clamp(offset[2], -100.0f, 100.0f)}}});
-            }
-            if (e->lamp.kind == world::LampKind::spot) {
-                float inner = e->lamp.inner_degrees;
-                if (ImGui::SliderFloat("Inner cone", &inner, 0.0f, 89.0f, "%.0f deg")) {
-                    set("lamp", {{"inner_degrees", std::clamp(inner, 0.0f, 89.0f)}});
+            if (e->swing.on) {
+                float length = e->swing.length;
+                if (ImGui::DragFloat("Hangs below", &length, 0.01f, 0.02f, 20.0f, "%.2f m")) {
+                    set("swing", {{"length", std::clamp(length, 0.02f, 20.0f)}});
                 }
-                float outer = e->lamp.outer_degrees;
-                if (ImGui::SliderFloat("Outer cone", &outer, 0.1f, 89.0f, "%.0f deg")) {
-                    set("lamp", {{"outer_degrees", std::clamp(outer, 0.1f, 89.0f)}});
+                int hinge = static_cast<int>(e->swing.hinge);
+                const char* const hinges[] = {"free", "x"};
+                if (ImGui::Combo("Hinge", &hinge, hinges, IM_ARRAYSIZE(hinges))) {
+                    set("swing", {{"hinge", hinges[hinge]}});
                 }
-            }
-            if (e->lamp.kind == world::LampKind::rect) {
-                float size[2] = {e->lamp.width, e->lamp.height};
-                if (ImGui::DragFloat2("Panel size", size, 0.01f, 0.01f, 100.0f, "%.2f m")) {
-                    set("lamp", {{"width", std::max(static_cast<double>(std::clamp(size[0], 0.01f, 100.0f)), 0.01)},
-                                 {"height", std::max(static_cast<double>(std::clamp(size[1], 0.01f, 100.0f)), 0.01)}});
+                float weight = e->swing.weight;
+                if (ImGui::SliderFloat("Swing weight", &weight, 0.05f, 1000.0f, "%.2f kg", ImGuiSliderFlags_Logarithmic)) {
+                    set("swing", {{"weight", std::clamp(weight, 0.05f, 1000.0f)}});
                 }
-                if (ImGui::IsItemHovered()) {
-                    ImGui::SetTooltip("Width along the entity's own X, height along its own Z (scaled with it; plain metres on cloth).\n"
-                                      "It shines down its own -Y: rotate the entity to aim it.");
-                }
-            } else {
-                float radius = e->lamp.source_radius;
-                if (ImGui::SliderFloat("Bulb size", &radius, 0.0f, 10.0f, "%.2f m", ImGuiSliderFlags_Logarithmic)) {
-                    set("lamp", {{"source_radius", std::clamp(radius, 0.0f, 10.0f)}});
-                }
-            }
-            bool shadows = e->lamp.shadows;
-            if (ImGui::Checkbox("Casts shadows", &shadows)) {
-                set("lamp", {{"shadows", shadows}});
-            }
-            if (e->lamp.shadows) {
-                float near = e->lamp.shadow_near;
-                if (ImGui::SliderFloat("Shadow start", &near, 0.01f, 10.0f, "%.2f m", ImGuiSliderFlags_Logarithmic)) {
-                    // (0.01f as a double is under the command's least of 0.01.)
-                    set("lamp", {{"shadow_near", std::max(static_cast<double>(std::clamp(near, 0.01f, 10.0f)), 0.01)}});
+                float limit = e->swing.limit;
+                if (ImGui::SliderFloat("Swing limit", &limit, 5.0f, 175.0f, "%.0f deg")) {
+                    set("swing", {{"limit", std::clamp(limit, 5.0f, 175.0f)}});
                 }
             }
         }
+        cards.end();
     }
-    if (e->shape == world::Shape::cube || e->shape == world::Shape::plane || e->shape == world::Shape::mesh) {
-        const world::Mirror& mirror = e->mirror;
-        bool on = mirror.on;
-        if (ImGui::Checkbox("Mirror", &on)) {
-            if (on && mirror == world::Mirror{}) {
-                // First turned on: where this shape's surface is (a plane's as it lies, a cube's front face).
-                if (e->shape == world::Shape::plane) {
-                    set("mirror", {{"on", true}, {"facing", "up"}});
-                } else {
-                    set("mirror", {{"on", true}, {"offset", {0.0, 0.0, e->shape == world::Shape::cube ? 0.5 : 0.0}}});
-                }
-            } else {
-                set("mirror", {{"on", on}});
-            }
-        }
-        if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("A true mirror on its flat face: it shows what is behind you too.\n"
-                              "Give it Metallic 1 and Roughness under 0.1 to show the image.");
-        }
-        if (mirror.on) {
-            int facing = static_cast<int>(mirror.facing);
-            const char* const facings[] = {"front", "up"};
-            if (ImGui::Combo("Mirror faces", &facing, facings, IM_ARRAYSIZE(facings))) {
-                set("mirror", {{"facing", facings[facing]}});
-            }
-            float size[2] = {mirror.width, mirror.height};
-            if (ImGui::DragFloat2("Mirror size", size, 0.01f, 0.01f, 1000.0f, "%.2f")) {
-                set("mirror", {{"width", std::max(static_cast<double>(std::clamp(size[0], 0.01f, 1000.0f)), 0.01)},
-                               {"height", std::max(static_cast<double>(std::clamp(size[1], 0.01f, 1000.0f)), 0.01)}});
-            }
-            float offset[3] = {mirror.offset.x, mirror.offset.y, mirror.offset.z};
-            if (ImGui::DragFloat3("Mirror offset", offset, 0.01f, -100.0f, 100.0f, "%.2f")) {
-                set("mirror", {{"offset", {std::clamp(offset[0], -100.0f, 100.0f), std::clamp(offset[1], -100.0f, 100.0f),
-                                           std::clamp(offset[2], -100.0f, 100.0f)}}});
-            }
-            if (e->material.roughness > 0.2f) {
-                ImGui::TextDisabled("Too rough to show its image: set Roughness under 0.1.");
-            }
-        }
-    }
-    if (e->shape == world::Shape::mesh || !e->mesh.empty()) {
-        ImGui::TextWrapped("Mesh: %s", e->mesh.empty() ? "(none)" : e->mesh.c_str());
-        if (m_state.meshes != nullptr && !e->mesh.empty()) {
-            if (const MeshLibrary::Mesh* m = m_state.meshes->find(e->mesh)) {
-                ImGui::TextDisabled("%u triangles, %u clusters, %u levels", m->triangles, m->clusters,
-                                    m->levels);
-            } else {
-                ImGui::TextDisabled("not loaded (see the log)");
-            }
+    if (cards.begin("Effect", icons::flame, {"Effect", "Smoke", "Fire"})) {
+        {
+            // An effect it runs where it stands (chimney smoke, a torch's fire).
+            bool on = e->effect.on;
+            const std::string current_effect = e->effect.effect.empty() ? std::string("smoke") : e->effect.effect;
+            if (ImGui::Checkbox("Effect", &on)) set("effect", {{"on", on}, {"effect", current_effect}});
             ImGui::SameLine();
-            if (ImGui::SmallButton("Reload")) {
-                run("import_mesh", {{"path", e->mesh}, {"reload", true}});
+            if (ImGui::BeginCombo("##effect", current_effect.c_str())) {
+                const auto offer = [&](const std::string& n) {
+                    if (ImGui::Selectable(n.c_str(), n == e->effect.effect)) set("effect", {{"effect", n}});
+                };
+                for (const world::Effect& f : m_state.scene.effects) offer(f.name);
+                for (const world::Effect& f : world::built_in_effects()) {
+                    if (world::find_effect(m_state.scene.effects, f.name) == &f) offer(f.name); // (not stood in for)
+                }
+                ImGui::EndCombo();
             }
         }
+        cards.end();
     }
-    double position[3] = {e->transform.position.x, e->transform.position.y,
-                          e->transform.position.z};
-    if (ImGui::DragScalarN("Position", ImGuiDataType_Double, position, 3, 0.05f, nullptr, nullptr,
-                           "%.3f")) {
-        set("position", {position[0], position[1], position[2]});
-    }
-    const EulerDegrees r = euler_from_quat(e->transform.rotation);
-    float rotation[3] = {r.pitch, r.yaw, r.roll};
-    if (ImGui::DragFloat3("Rotation", rotation, 0.5f, -360.0f, 360.0f, "%.1f")) {
-        set("rotation", {{"pitch", rotation[0]}, {"yaw", rotation[1]}, {"roll", rotation[2]}});
-    }
-    float scale[3] = {e->transform.scale.x, e->transform.scale.y, e->transform.scale.z};
-    if (ImGui::DragFloat3("Scale", scale, 0.02f, 0.0001f, 1e6f, "%.3f")) {
-        for (float& v : scale) {
-            v = std::max(v, 0.0001f);
+    if (e->shape == world::Shape::cube || e->shape == world::Shape::sphere || e->shape == world::Shape::mesh) {
+        if (cards.begin("Hair", icons::user, {"Wears hair", "Strands", "Groom file", "File axes", "File units", "Hair from its file", "Hair joint", "Grows from the top", "Hair length", "Droop",
+                                               "Curl radius", "Curl turns", "Frizz", "Clump", "Darkness", "Redness", "Dye", "Hair roughness",
+                                               "Hair moves", "Hair stiffness", "Hair damping"})) {
+            const world::Hair& h = e->hair;
+            bool wears = h.on;
+            if (ImGui::Checkbox("Wears hair", &wears)) {
+                set("hair", {{"on", wears}});
+            }
+            if (h.on) {
+                // What it is doing (grown on a worker; a character's joint may be missing).
+                HairState::View view;
+                if (m_state.hair != nullptr && m_state.hair->view(e->id, view)) {
+                    if (!view.problem.empty()) {
+                        ImGui::TextWrapped("No hair: %s", view.problem.c_str());
+                    } else if (view.left_out) {
+                        ImGui::TextDisabled("Left out: too much hair in this world");
+                    } else if (view.waiting) {
+                        ImGui::TextDisabled("Waiting: as many groom files as may be held are worn");
+                    } else if (view.reading) {
+                        ImGui::TextDisabled("Reading its groom file...");
+                    } else {
+                        ImGui::TextDisabled("%u strands, %u guides%s%s", view.strands, view.guides, view.growing ? ", growing" : "",
+                                            view.simulated ? ", moving" : "");
+                    }
+                }
+                // A groom file (Alembic) worn instead of grown hair, and how its points are meant.
+                std::array<char, world::k_max_mesh_path_bytes + 1> groom{};
+                std::snprintf(groom.data(), groom.size(), "%s", h.file.c_str());
+                if (ImGui::InputTextWithHint("Groom file", "assets/hair.abc", groom.data(), groom.size(),
+                                             ImGuiInputTextFlags_EnterReturnsTrue)) {
+                    set("hair", {{"file", std::string(groom.data())}});
+                }
+                if (!h.file.empty()) {
+                    float file_scale = h.file_scale;
+                    if (ImGui::InputFloat("File units (m)", &file_scale, 0.0f, 0.0f, "%g", ImGuiInputTextFlags_EnterReturnsTrue)) {
+                        set("hair", {{"file_scale", std::clamp(static_cast<double>(file_scale), 0.0001, 10000.0)}});
+                    }
+                    const std::array<const char*, 3> axes_names{"y_up", "z_up", "z_up_left"};
+                    const std::array<const char*, 3> axes_labels{"Y up", "Z up", "Z up, left-handed (Unreal)"};
+                    int axes = static_cast<int>(h.file_axes);
+                    if (ImGui::Combo("File axes", &axes, axes_labels.data(), static_cast<int>(axes_labels.size()))) {
+                        set("hair", {{"file_axes", axes_names[static_cast<usize>(std::clamp(axes, 0, 2))]}});
+                    }
+                }
+                if (e->shape == world::Shape::mesh) {
+                    const MeshLibrary::Mesh* mesh = m_state.meshes != nullptr ? m_state.meshes->find_normalized(e->mesh) : nullptr;
+                    if ((mesh != nullptr && mesh->curves != nullptr) || h.from_file) { // (shown while on, to turn it off)
+                        bool brought = h.from_file;
+                        if (ImGui::Checkbox("Hair from its file", &brought)) set("hair", {{"from_file", brought}});
+                    }
+                    if (mesh != nullptr && mesh->skinned != nullptr) {
+                        if (ImGui::BeginCombo("Hair joint", h.joint.empty() ? "(the head)" : h.joint.c_str())) {
+                            if (ImGui::Selectable("(the head)", h.joint.empty())) set("hair", {{"joint", ""}});
+                            int joint_index = 0;
+                            for (const std::string& joint_name : mesh->skinned->skeleton.names) {
+                                ++joint_index;
+                                if (joint_name.empty() || joint_name.size() > world::k_max_hair_joint_bytes) continue;
+                                ImGui::PushID(joint_index); // (files may name two joints alike)
+                                if (ImGui::Selectable(joint_name.c_str(), joint_name == h.joint)) set("hair", {{"joint", joint_name}});
+                                ImGui::PopID();
+                            }
+                            ImGui::EndCombo();
+                        }
+                    }
+                }
+                int strands = h.strands;
+                if (ImGui::SliderInt("Strands", &strands, 100, world::k_max_hair_strands, "%d", ImGuiSliderFlags_Logarithmic)) {
+                    set("hair", {{"strands", std::clamp(strands, 1, world::k_max_hair_strands)}});
+                }
+                float top = h.top;
+                if (ImGui::SliderFloat("Grows from the top", &top, 0.02f, 1.0f, "%.2f")) {
+                    // (0.01f as a double is under the command's least of 0.01.)
+                    set("hair", {{"top", std::clamp(top, 0.02f, 1.0f)}});
+                }
+                float length = h.length;
+                if (ImGui::SliderFloat("Hair length", &length, 0.005f, 2.0f, "%.3f m", ImGuiSliderFlags_Logarithmic)) {
+                    set("hair", {{"length", std::clamp(length, 0.001f, 10.0f)}});
+                }
+                float droop = h.droop;
+                if (ImGui::SliderFloat("Droop", &droop, 0.0f, 1.0f, "%.2f")) set("hair", {{"droop", std::clamp(droop, 0.0f, 1.0f)}});
+                float curl = h.curl_radius;
+                if (ImGui::SliderFloat("Curl radius", &curl, 0.0f, 0.05f, "%.3f m")) {
+                    set("hair", {{"curl_radius", std::clamp(curl, 0.0f, 1.0f)}});
+                }
+                float turns = h.curl_turns;
+                if (ImGui::SliderFloat("Curl turns", &turns, 0.0f, 30.0f, "%.1f")) {
+                    set("hair", {{"curl_turns", std::clamp(turns, 0.0f, 100.0f)}});
+                }
+                float frizz = h.frizz;
+                if (ImGui::SliderFloat("Frizz", &frizz, 0.0f, 0.05f, "%.3f m")) set("hair", {{"frizz", std::clamp(frizz, 0.0f, 1.0f)}});
+                float clump = h.clump;
+                if (ImGui::SliderFloat("Clump", &clump, 0.0f, 1.0f, "%.2f")) set("hair", {{"clump", std::clamp(clump, 0.0f, 1.0f)}});
+                float melanin = h.melanin;
+                if (ImGui::SliderFloat("Darkness", &melanin, 0.0f, 1.0f, "%.2f")) {
+                    set("hair", {{"melanin", std::clamp(melanin, 0.0f, 1.0f)}});
+                }
+                float redness = h.redness;
+                if (ImGui::SliderFloat("Redness", &redness, 0.0f, 1.0f, "%.2f")) {
+                    set("hair", {{"redness", std::clamp(redness, 0.0f, 1.0f)}});
+                }
+                float tint[3] = {h.tint.x, h.tint.y, h.tint.z};
+                if (ImGui::ColorEdit3("Dye", tint)) {
+                    set("hair", {{"tint", {std::clamp(tint[0], 0.0f, 1.0f), std::clamp(tint[1], 0.0f, 1.0f), std::clamp(tint[2], 0.0f, 1.0f)}}});
+                }
+                float shine = h.roughness;
+                if (ImGui::SliderFloat("Hair roughness", &shine, 0.05f, 1.0f, "%.2f")) {
+                    set("hair", {{"roughness", std::clamp(shine, 0.05f, 1.0f)}});
+                }
+                bool moves = h.moves;
+                if (ImGui::Checkbox("Hair moves", &moves)) set("hair", {{"moves", moves}});
+                if (h.moves) {
+                    float stiffness = h.stiffness;
+                    if (ImGui::SliderFloat("Hair stiffness", &stiffness, 0.0f, 60.0f, "%.1f Hz")) {
+                        set("hair", {{"stiffness", std::clamp(stiffness, 0.0f, 60.0f)}});
+                    }
+                    float damping = h.damping;
+                    if (ImGui::SliderFloat("Hair damping", &damping, 0.0f, 60.0f, "%.1f /s")) {
+                        set("hair", {{"damping", std::clamp(damping, 0.0f, 60.0f)}});
+                    }
+                }
+            }
+            cards.end();
         }
-        set("scale", triple_json(scale));
     }
-    float color[3] = {e->material.base_color.x, e->material.base_color.y, e->material.base_color.z};
-    if (ImGui::ColorEdit3("Base colour", color, ImGuiColorEditFlags_Float)) {
-        for (float& v : color) {
-            v = std::clamp(v, 0.0f, 1.0f);
-        }
-        set("base_color", triple_json(color));
-    }
-    float roughness = e->material.roughness;
-    if (ImGui::SliderFloat("Roughness", &roughness, 0.0f, 1.0f)) {
-        set("roughness", std::clamp(roughness, 0.0f, 1.0f));
-    }
-    float metallic = e->material.metallic;
-    if (ImGui::SliderFloat("Metallic", &metallic, 0.0f, 1.0f)) {
-        set("metallic", std::clamp(metallic, 0.0f, 1.0f));
-    }
-    float emissive[3] = {e->material.emissive.x, e->material.emissive.y, e->material.emissive.z};
-    if (ImGui::ColorEdit3("Emissive", emissive, ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR)) {
-        for (float& v : emissive) {
-            v = std::clamp(v, 0.0f, 1000.0f);
-        }
-        set("emissive", triple_json(emissive));
-    }
-    bool glass = e->material.glass;
-    if (ImGui::Checkbox("Glass", &glass)) {
-        set("glass", glass);
-    }
-    if (ImGui::IsItemHovered()) {
-        ImGui::SetTooltip("Seen through: tinted by its colour (white is clear),\n"
-                          "frosted by its roughness. Casts no shadow.");
-    }
-    if (glass) {
-        float refraction = e->material.refraction;
-        if (ImGui::SliderFloat("Glass bends", &refraction, 0.0f, 1.0f)) {
-            set("refraction", std::clamp(refraction, 0.0f, 1.0f));
-        }
-    }
-    bool visible = e->visible;
-    if (ImGui::Checkbox("Visible", &visible)) {
-        set("visible", visible);
-    }
+    cards.finish();
 }
 
 void EditorPanels::draw_lighting() {

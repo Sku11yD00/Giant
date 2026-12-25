@@ -46,9 +46,13 @@ void cs_clear(uint3 id : SV_DispatchThreadID) {
         return;
     }
     const uint index = read_buffer(push.jobs).Load(push.jobs_offset + id.y * 4);
-    write_buffer(push.light).Store4((index * k_brick_voxels + id.x * 4) * 4, uint4(0, 0, 0, 0));
-    if (push.lamps_on != 0u) {
-        write_buffer(push.lamps).Store4((index * k_brick_voxels + id.x * 4) * 4, uint4(0, 0, 0, 0));
+    // (Both slots: the voxels' and the thin ones' back faces'.)
+    for (uint back = 0; back < 2; ++back) {
+        const uint slot = light_slot(index, id.x * 4, back != 0u);
+        write_buffer(push.light).Store4(slot * 4, uint4(0, 0, 0, 0));
+        if (push.lamps_on != 0u) {
+            write_buffer(push.lamps).Store4(slot * 4, uint4(0, 0, 0, 0));
+        }
     }
 }
 
@@ -164,13 +168,14 @@ float lit_ball(float c) {
     return (2.0 / (3.0 * k_gi_pi)) * (sin(alpha) + (k_gi_pi - alpha) * cos(alpha));
 }
 
-groupshared uint g_filled[k_brick_voxels];
+groupshared uint g_filled[k_light_slots]; // a face to light: voxel, + 512 for a thin voxel's back face
 groupshared uint g_count;
 groupshared float g_body_sun[k_max_voxel_bodies]; // per listed body: whether the sun reaches it
 
-// One group per brick, 256 threads: its filled voxels are listed first (in
-// order within each wave: neighbours' marches run alike), then lit one a
-// thread, two at most. A brick's time is a voxel's or two's, not up to 8
+// One group per brick, 256 threads: its filled voxels' faces are listed first (in
+// order within each wave: neighbours' marches run alike; a thin voxel's two
+// faces as two), then lit one a thread, two at most (four for a brick full of
+// thin voxels). A brick's time is a voxel's or two's, not up to 8
 // voxels' in turn as with 64 threads: a forest's bricks are full and their
 // marches long, and the frame waited on the slowest brick however few were
 // lit. (512 threads would need the shader in 128 registers a thread.)
@@ -201,17 +206,21 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         const uint v = lane + k * k_light_threads;
         const uint word = pool.Load(base + (v >> 5) * 4);
         const bool full = ((word >> (v & 31u)) & 1u) != 0u;
-        // A slot a filled voxel: one add a wave, the wave's in order.
-        const uint wave_full = WaveActiveCountBits(full);
+        // Its faces (a thin voxel's two): one add a wave, the wave's in order.
+        const uint faces = full ? (thin_voxel(pool.Load(base + 64 + v * 4)) ? 2u : 1u) : 0u;
+        const uint wave_faces = WaveActiveSum(faces);
         uint first = 0;
-        if (WaveIsFirstLane() && wave_full > 0u) {
-            InterlockedAdd(g_count, wave_full, first);
+        if (WaveIsFirstLane() && wave_faces > 0u) {
+            InterlockedAdd(g_count, wave_faces, first);
         }
-        first = WaveReadLaneFirst(first);
+        first = WaveReadLaneFirst(first) + WavePrefixSum(faces);
         if (full) {
-            g_filled[first + WavePrefixCountBits(full)] = v;
+            g_filled[first] = v;
+            if (faces == 2u) {
+                g_filled[first + 1u] = v + k_brick_voxels;
+            }
         } else {
-            light.Store((index * k_brick_voxels + v) * 4, 0u); // empty: never read
+            light.Store(light_slot(index, v, false) * 4, 0u); // empty: never read
         }
     }
     GroupMemoryBarrierWithGroupSync();
@@ -268,10 +277,12 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     GroupMemoryBarrierWithGroupSync();
     const uint count = g_count;
     for (uint j = lane; j < count; j += k_light_threads) {
-        const uint i = g_filled[j];
+        const uint i = g_filled[j] & (k_brick_voxels - 1u);
+        const bool back = g_filled[j] >= k_brick_voxels; // (a thin voxel's back face)
         const uint packed = pool.Load(base + 64 + i * 4);
-        const float3 n = unpack_normal(packed);
         const float3 centre = brick_min + (float3(float(i & 7u), float((i >> 3) & 7u), float(i >> 6)) + 0.5) * size;
+        const float3 n = back ? -unpack_normal(packed) : unpack_normal(packed);
+        const uint slot = light_slot(index, i, back);
         // Out of its own voxel first, along the normal.
         const float3 origin = centre + n * size;
         bool sun = false;
@@ -342,7 +353,7 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                          body_sunlit * f.sun_light.rgb * (once / k_gi_pi);
             }
         }
-        light.Store((index * k_brick_voxels + i) * 4, pack_light(bounce, sun));
+        light.Store(slot * 4, pack_light(bounce, sun));
         if (push.lamps_on != 0u) {
             float3 lamp = float3(0.0, 0.0, 0.0);
             ByteAddressBuffer lamps = read_buffer(push.lamp_lights);
@@ -351,7 +362,7 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
                 lamp += lamp_on_voxel(w, load_light(lamps, push.lamp_lights_offset + li * k_light_bytes), centre, n,
                                       size, origin, level);
             }
-            write_buffer(push.lamps).Store((index * k_brick_voxels + i) * 4, pack_light(lamp, false));
+            write_buffer(push.lamps).Store(slot * 4, pack_light(lamp, false));
         }
     }
 }
