@@ -1,0 +1,5 @@
+begin 16:52:02
+new lantern_gale rc 0 2.9 min driver resets 0 16:54:56
+new wood rc 1 0.0 min driver resets 0 16:54:58
+new weathers rc HUNG 16.0 min driver resets 0 17:10:59
+STOP
