@@ -1,5 +1,6 @@
 // set_photo_mode, get_photo_mode, take_photo: photo mode while the world is
 // played (photo_mode.h).
+#include "asset_thumbnails.h"
 #include "cutscene_state.h"
 #include "editor_commands.h"
 #include "game_ui.h"
@@ -92,6 +93,7 @@ struct PhotoWriter::Inner {
     JobSystem jobs{1};
     WaitGroup group;
     std::atomic<u32> waiting{0};
+    std::atomic<u32> fitted{0};
 };
 
 PhotoWriter::PhotoWriter() : m(std::make_unique<Inner>()) {}
@@ -105,6 +107,33 @@ void PhotoWriter::write(std::filesystem::path path, u32 width, u32 height, std::
         inner->waiting.fetch_sub(1);
     });
 }
+
+void PhotoWriter::write_fitted(std::filesystem::path path, u32 width, u32 height, std::vector<u8> pixels, u32 side) {
+    m->waiting.fetch_add(1);
+    m->jobs.submit(m->group, [inner = m.get(), path = std::move(path), width, height, pixels = std::move(pixels), side] {
+        const Thumbnail fitted = shrink_image(width, height, pixels, side);
+        const std::string png = fitted.rgba.empty() ? std::string() : encode_png_rgba(fitted.side, fitted.side, fitted.rgba);
+        std::filesystem::path part = path;
+        part += ".part";
+        bool ok = !png.empty();
+        if (ok) {
+            std::ofstream out(part, std::ios::binary);
+            out.write(png.data(), static_cast<std::streamsize>(png.size()));
+            ok = static_cast<bool>(out);
+        }
+        std::error_code error;
+        if (ok) std::filesystem::rename(part, path, error);
+        if (!ok || error) {
+            std::filesystem::remove(part, error);
+            log_warning("editor", "could not write " + path_to_utf8(path));
+        } else {
+            inner->fitted.fetch_add(1);
+        }
+        inner->waiting.fetch_sub(1);
+    });
+}
+
+bool PhotoWriter::take_fitted_written() { return m->fitted.exchange(0) > 0; }
 
 std::string begin_photo_mode(EditorState& state, float reach) {
     if (state.photo == nullptr) return "photo mode is not available here";
@@ -242,11 +271,11 @@ void register_photo_commands(ai::CommandRegistry& registry, EditorState& state) 
                  if (!free_name) return CommandResult::failure("too many pictures this second");
              }
              const bool in_photo_mode = state.photo != nullptr && state.photo->on();
-             state.picture_only = true;
-             state.picture_ui = args.value("ui", !in_photo_mode);
+             const bool was_only = std::exchange(state.picture_only, true);
+             const bool was_ui = std::exchange(state.picture_ui, args.value("ui", !in_photo_mode));
              std::vector<u8> pixels = state.render_screenshot();
-             state.picture_only = false;
-             state.picture_ui = true;
+             state.picture_only = was_only;
+             state.picture_ui = was_ui;
              if (pixels.size() != static_cast<usize>(width) * height * 4) return CommandResult::failure("the picture could not be drawn");
              CommandResult result = CommandResult::success(
                  {{"saved_to", path_to_utf8(std::filesystem::absolute(path, error))}, {"width", width}, {"height", height}});
