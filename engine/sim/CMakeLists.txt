@@ -32,11 +32,20 @@ giant_module_tests(sim
     tests/test_scene_physics.cpp
     tests/test_swing.cpp
     tests/test_water_physics.cpp
+  SHARDS 4
 )
+# Ropes, cloth and the tests are optimized where every access is checked (the sanitizer builds): the checks
+# stay, and the long stress tests take two minutes there instead of fifteen.
+if((GIANT_SANITIZE OR GIANT_SANITIZE_THREAD) AND NOT MSVC)
+  set_source_files_properties(src/cloth.cpp src/rope.cpp PROPERTIES COMPILE_OPTIONS "-O2")
+  if(GIANT_BUILD_TESTS)
+    target_compile_options(giant_sim_tests PRIVATE -O2)
+  endif()
+endif()
 if(GIANT_BUILD_TESTS)
-  # Jolt in an unoptimized MSVC build is slow: the whole test takes ~200 s on
-  # a CI Windows runner and three times that on a slow one (it passed 600 s
-  # twice with every case passing, each time on a runner where every other
-  # test took two to three times as long too).
-  set_tests_properties(sim PROPERTIES TIMEOUT 1800)
+  # Jolt in an unoptimized MSVC build is slow, and a slow CI runner takes two to three times as long
+  # as most: a share is given what the whole suite once was.
+  foreach(shard RANGE 1 4)
+    set_tests_properties(sim_${shard} PROPERTIES TIMEOUT 1800)
+  endforeach()
 endif()

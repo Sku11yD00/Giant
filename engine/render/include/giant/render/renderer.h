@@ -747,6 +747,7 @@ struct Sky {
     float cloud_density = 0.5f;  // 0 to 1
     float high_clouds = 0.0f;    // 0 to 1: thin ice cloud at 9 km, long wisps (one flat layer behind the rest)
     float rainbow = 0.0f;        // 0 to 1: how plain the rainbow is where rain falls in the sun's light
+    float aurora = 0.0f;         // 0 to 1: the northern lights' strength (seen by night, where the stars are)
     float cloud_base = 1500.0f;
     float cloud_top = 3000.0f;
     float cloud_tile = 32000.0f; // metres the clouds' pattern repeats (their size: about a tenth)
@@ -3425,6 +3426,9 @@ private:
     rhi::PipelineHandle m_sky_multi_pass;
     rhi::PipelineHandle m_sky_aerial_pass;
     rhi::PipelineHandle m_sky_ambient_pass;
+    rhi::PipelineHandle m_aurora_pass;
+    rhi::TextureHandle m_aurora_map;   // rgba16_float, the northern lights by direction (src/aurora_map.h)
+    std::unique_ptr<struct AuroraMap> m_aurora_kept; // what is in it
     rhi::TextureHandle m_sky_view;     // rgba16_float, the sky's light by direction
     rhi::TextureHandle m_sky_multi;    // rgba16_float, light scattered many times (32 square)
     rhi::TextureHandle m_sky_aerial;   // rgba16_float, the air over the view's light (32 slices of 32 square, side by side)

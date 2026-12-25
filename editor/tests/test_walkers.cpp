@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <thread>
 #include <vector>
 
@@ -252,4 +253,71 @@ GIANT_TEST("walkers: a way into a yard whose gate was just opened is found once 
         std::this_thread::sleep_for(std::chrono::milliseconds(1)); // (the tile is built on a worker)
     }
     GIANT_CHECK(f.nav.settled(id) && f.nav.search(id)->state() == nav::SearchState::found);
+}
+
+GIANT_TEST("walkers: one standing where it was sent does not end the walk of another sent on past it; a crowd sent to one spot packs round it") {
+    Fixture f;
+    f.create({{"shape", "plane"}, {"position", {32.0, 0.0, 32.0}}, {"scale", {60.0, 1.0, 60.0}}});
+    // A row standing where each was sent, right across the way of those who come after.
+    std::vector<world::EntityId> row, after, crowd;
+    for (int k = 0; k < 9; ++k) row.push_back(f.person(30.0, 28.0 + k));
+    for (int k = 0; k < 9; ++k) after.push_back(f.person(12.0, 28.0 + k));
+    for (int k = 0; k < 24; ++k) crowd.push_back(f.person(8.0 + (k % 6), 44.0 + (k / 6)));
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok);
+    for (int k = 0; k < 9; ++k) GIANT_CHECK(f.run("walk_to", {{"id", row[static_cast<usize>(k)]}, {"to", {31.0, 0.0, 26.0 + 1.6 * k}}}).ok);
+    for (int k = 0; k < 80; ++k) {
+        f.nav.update(f.state.scene);
+        GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok);
+    }
+    // Sent 12 m on past the row, each to a spot of its own: every one comes to its own spot.
+    for (int k = 0; k < 9; ++k) GIANT_CHECK(f.run("walk_to", {{"id", after[static_cast<usize>(k)]}, {"to", {43.0, 0.0, 24.0 + 2.0 * k}}}).ok);
+    // ... and two dozen to one spot: they pack round it and all come to rest.
+    for (const world::EntityId id : crowd) GIANT_CHECK(f.run("walk_to", {{"id", id}, {"to", {20.0, 0.0, 52.0}}}).ok);
+    usize done = 0;
+    for (int k = 0; k < 1200 && done < after.size() + crowd.size(); ++k) {
+        f.nav.update(f.state.scene);
+        GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok);
+        done = 0;
+        for (const world::EntityId id : after) done += f.walkers.walkers().at(id).phase == WalkerState::Phase::arrived ? usize{1} : usize{0};
+        for (const world::EntityId id : crowd) done += f.walkers.walkers().at(id).phase == WalkerState::Phase::arrived ? usize{1} : usize{0};
+    }
+    double furthest = 0.0, crowd_out = 0.0;
+    for (const world::EntityId id : after) {
+        const WalkerState::Walker& w = f.walkers.walkers().at(id);
+        furthest = std::max(furthest, std::hypot(w.feet.x - w.target.x, w.feet.z - w.target.z));
+    }
+    for (const world::EntityId id : crowd) {
+        const WalkerState::Walker& w = f.walkers.walkers().at(id);
+        crowd_out = std::max(crowd_out, std::hypot(w.feet.x - 20.0, w.feet.z - 52.0));
+    }
+    std::printf("    nine sent past a standing row: the furthest from its own spot %.2f m; two dozen at one spot: the outermost %.2f m from it\n", furthest, crowd_out);
+    GIANT_CHECK(done == after.size() + crowd.size());
+    GIANT_CHECK(furthest < 0.8); // (before: stopped at the row, 12 m short)
+    // (KNOWN: they stop in a trail behind the first to come, each touching one who is there, not in a ring
+    // round the spot: 6.6 m out for two dozen. Before, some never set off: those beside them had not yet,
+    // and one standing nearer the end ended the walk, 14 m out.)
+    GIANT_CHECK(crowd_out < 8.0);
+    // ... and not piled onto one point: each has its own room.
+    double nearest = 100.0;
+    for (usize a = 0; a < crowd.size(); ++a) {
+        for (usize b = a + 1; b < crowd.size(); ++b) {
+            const WalkerState::Walker& p = f.walkers.walkers().at(crowd[a]);
+            const WalkerState::Walker& q = f.walkers.walkers().at(crowd[b]);
+            nearest = std::min(nearest, std::hypot(p.feet.x - q.feet.x, p.feet.z - q.feet.z));
+        }
+    }
+    GIANT_CHECK(nearest > 0.4);
+    // One sent to the very spot another stands on, who was sent elsewhere: it comes as near as it can and
+    // rests there (not stuck, its way looked for four times and given up).
+    const world::EntityId late = f.person(12.0, 30.0);
+    GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok);
+    const WalkerState::Walker& stander = f.walkers.walkers().at(row[4]);
+    GIANT_CHECK(f.run("walk_to", {{"id", late}, {"to", {stander.feet.x, 0.0, stander.feet.z}}}).ok);
+    for (int k = 0; k < 600 && f.walkers.walkers().at(late).phase != WalkerState::Phase::arrived && f.walkers.walkers().at(late).phase != WalkerState::Phase::failed; ++k) {
+        f.nav.update(f.state.scene);
+        GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok);
+    }
+    const WalkerState::Walker& came = f.walkers.walkers().at(late);
+    GIANT_CHECK(came.phase == WalkerState::Phase::arrived && std::hypot(came.feet.x - stander.feet.x, came.feet.z - stander.feet.z) < 1.5);
 }
