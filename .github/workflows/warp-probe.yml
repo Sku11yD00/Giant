@@ -20,26 +20,41 @@ jobs:
           key: downloads-${{ runner.os }}-${{ hashFiles('third_party/CMakeLists.txt') }}
           restore-keys: downloads-${{ runner.os }}-
       - run: cmake --preset msvc -DGIANT_REQUIRE_VALIDATION=ON -DGIANT_REQUIRE_DOTNET=ON
-      - run: cmake --build --preset msvc --target giant_render_tests giant_rhi_tests
-      - name: Tests that lost the device
+      - run: cmake --build --preset msvc --target giant_render_tests
+      - name: Variants
         shell: pwsh
         run: |
+          $root = (Get-Location).Path
           $exe = (Get-ChildItem -Recurse build/msvc -Filter giant_render_tests.exe)[0]
-          $rhi = (Get-ChildItem -Recurse build/msvc -Filter giant_rhi_tests.exe)[0]
-          Push-Location $rhi.DirectoryName
-          & $rhi.FullName 2>&1 | Select-String "error|FAIL|tests," | Select-Object -First 40
-          Pop-Location
+          $slang = (Get-ChildItem -Recurse build/msvc, .downloads -Filter slangc.exe -ErrorAction SilentlyContinue)[0].FullName
+          $lean = (Get-ChildItem -Recurse build/msvc -Filter resolve_lean_ps.bin)[0]
+          Write-Output "slangc $slang ; $($lean.DirectoryName)"
+          Get-ChildItem $lean.DirectoryName -Filter resolve_*.bin | ForEach-Object { Write-Output "$($_.Name) $($_.Length)" }
+          function build($name, $opts) {
+            $dir = "$root\v_$name"; New-Item -ItemType Directory -Force $dir | Out-Null
+            $t = Get-Date
+            & $slang engine/render/shaders/resolve.slang -target dxil -profile sm_6_6 -entry ps_main -stage pixel @opts -I engine/rhi/shaders -o "$dir\resolve_ps.bin" 2>&1 | Select-Object -First 5
+            Write-Output "$name : $((Get-Item "$dir\resolve_ps.bin" -ErrorAction SilentlyContinue).Length) bytes, $([int]((Get-Date) - $t).TotalSeconds) s to compile"
+          }
+          build "stub" @("-O3", "-DPROBE_STUB")
+          build "no_decals" @("-O3", "-DPROBE_NO_DECALS")
+          build "o1" @("-O1")
+          New-Item -ItemType Directory -Force "$root\v_lean" | Out-Null
+          Copy-Item $lean.FullName "$root\v_lean\resolve_ps.bin"
           Set-Location $exe.DirectoryName
-          $tests = "lights a scene on the software", "auto exposure brings", "a dust puff hides", "snow and wet ground under", "a cloud deck seen", "a laid ", "a lamp lights the snow", "draws a blue sky", "a soft shadow crosses", "after rain the flat", "casts sun shadows from shadow pages", "thunderstorm", "a material that casts", "copies of one material", "a rainbow", "a lightning bolt"
-          for ($i = 0; $i -lt $tests.Count; $i += 4) {
-            $batch = @()
-            foreach ($t in $tests[$i..($i + 3)]) {
-              $f = "o$([guid]::NewGuid().ToString('N'))"
-              $batch += @{ f = $f; p = (Start-Process -FilePath $exe.FullName -ArgumentList "`"$t`"" -NoNewWindow -PassThru -RedirectStandardOutput "$f.out" -RedirectStandardError "$f.err") }
-            }
-            foreach ($b in $batch) {
-              if (-not $b.p.WaitForExit(900000)) { $b.p.Kill(); Write-Output "HUNG" }
-              Get-Content "$($b.f).out", "$($b.f).err" | Select-String "\[error|\[ ok|\[FAIL|FAILED" | Select-Object -First 12 | ForEach-Object { $_.Line }
+          function test($label, $shaders, $debug) {
+            foreach ($t in "lights a scene on the software", "snow and wet ground under") {
+              Write-Output "=== $label : $t"
+              $env:GIANT_SHADER_DIR = $shaders; $env:GIANT_PROBE_TOOL_DEBUG = $debug
+              $p = Start-Process -FilePath $exe.FullName -ArgumentList "`"$t`"" -NoNewWindow -PassThru -RedirectStandardOutput out.txt -RedirectStandardError err.txt
+              if (-not $p.WaitForExit(400000)) { $p.Kill(); Write-Output "HUNG" }
+              Get-Content out.txt, err.txt | Select-String "probe:|shader |\[error|\[ ok|\[FAIL|FAILED|tests," | Select-Object -First 45 | ForEach-Object { $_.Line }
             }
           }
+          test "as it is" "" ""
+          test "tool debug flag" "" "1"
+          test "stub" "$root\v_stub" ""
+          test "no decals" "$root\v_no_decals" ""
+          test "lean" "$root\v_lean" ""
+          test "O1" "$root\v_o1" ""
           exit 0

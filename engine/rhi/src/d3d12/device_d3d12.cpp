@@ -285,6 +285,10 @@ struct DxTexture {
     u32 dsv = k_no_descriptor;
 };
 
+inline std::string g_probe_names;
+inline const D3D12_PIPELINE_STATE_FLAGS g_probe_flags =
+    GetEnvironmentVariableA("GIANT_PROBE_TOOL_DEBUG", nullptr, 0) != 0 ? D3D12_PIPELINE_STATE_FLAG_TOOL_DEBUG : D3D12_PIPELINE_STATE_FLAG_NONE;
+
 struct DxPipeline {
     ComPtr<ID3D12PipelineState> state;
     bool compute = false;
@@ -2230,7 +2234,7 @@ PipelineHandle D3D12Device::create_pipeline(const GraphicsPipelineDesc& desc) {
         if (!check_gpu(device2->CreatePipelineState(&stream_desc, IID_PPV_ARGS(&p.state)), desc.name)) {
             return {};
         }
-    } else if (!check_gpu(m_device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&p.state)),
+    } else if (pso.Flags |= g_probe_flags; !check_gpu(m_device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&p.state)),
                           desc.name)) {
         return {};
     }
@@ -2253,6 +2257,7 @@ PipelineHandle D3D12Device::create_pipeline(const ComputePipelineDesc& desc) {
     pso.CS = {desc.compute.data(), desc.compute.size()};
     DxPipeline p;
     p.compute = true;
+    pso.Flags |= g_probe_flags;
     if (!check_gpu(m_device->CreateComputePipelineState(&pso, IID_PPV_ARGS(&p.state)), desc.name)) {
         return {};
     }
@@ -2591,7 +2596,12 @@ void D3D12Device::send_part() {
     frame.upload_timed = false;
     submit_uploads(frame);
     submit_list();
+    const auto probe_start = std::chrono::steady_clock::now();
     wait_for(signal());
+    std::fprintf(stderr, "probe: part %s: %.0f ms%s\n", g_probe_names.c_str(),
+                 std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - probe_start).count(),
+                 m_device->GetDeviceRemovedReason() != S_OK ? " LOST" : "");
+    g_probe_names.clear();
     if (!check_gpu(m_list->Reset(frame.allocator.Get(), nullptr), "Reset(rest of the frame)")) {
         return;
     }
@@ -3047,6 +3057,10 @@ void D3D12CommandList::set_pipeline(PipelineHandle handle) {
         }
         p->used = true;
         m_new_pipeline = true;
+        wchar_t probe_name[128] = L"?";
+        UINT probe_size = sizeof(probe_name) - sizeof(wchar_t);
+        p->state->GetPrivateData(WKPDID_D3DDebugObjectNameW, &probe_size, probe_name);
+        g_probe_names += "|" + narrow(probe_name);
     }
     m_list->SetPipelineState(p->state.Get());
     m_pipeline = handle;

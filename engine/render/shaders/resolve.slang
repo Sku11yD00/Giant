@@ -2273,9 +2273,11 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     const float pixel_size = eye_distance * 2.0 / max(f.p11 * f.height, 1e-6);
     float decal_wet;
     float decal_sun; // the sun a hole decal's own walls let in
+#ifndef PROBE_NO_DECALS
     apply_decals(push.decals, push.decal_offset, push.tile_offset, push.entry_offset, push.tile_columns,
                  push.tile_rows, pixel, world, from_eye, n, pixel_size, base, rough, metal, emissive,
                  f.sun_direction.xyz, decal_wet, decal_sun);
+#endif
     // The water beside it: the ground under it and in a band over its edge wet (shore_wet; by what the
     // ground is, as any wet: porous earth and sand darken, rock and what is smooth gloss).
     // (Under the water it is soaked, not filmed: darker by its pores, its gloss left to the water over it.)
@@ -2805,12 +2807,20 @@ struct Output {
 // With screen reflections: the three targets for reflect.slang to finish.
 [shader("pixel")]
 Output ps_main(float4 position : SV_Position) {
+#ifdef PROBE_STUB
+    Output stub;
+    stub.radiance = float4(0.2, 0.2, 0.2, 1.0);
+    stub.gloss = 0;
+    stub.reflected = 0.0;
+    return stub;
+#else
     const Shaded s = shade_pixel(position, false);
     Output o;
     o.radiance = s.radiance;
     o.gloss = s.gloss;
     o.reflected = s.reflected;
     return o;
+#endif
 }
 
 // Without: the light alone, for post.slang.
