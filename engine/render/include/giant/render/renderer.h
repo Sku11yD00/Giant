@@ -54,6 +54,7 @@ struct AssemblyPlacement;
 struct Material;
 struct MaterialWind;
 struct MaterialGrime;
+struct MaterialRoad;
 struct GpuOccluder;
 struct GpuCoverBody;
 struct VoxelLevel;
@@ -438,6 +439,14 @@ struct Material {
     // builds the voxels of its instances again.
     Vec3 base_color_average{1.0f, 1.0f, 1.0f};
     float coverage = 1.0f;
+    // A road's (Instance::laid, its uv's u in repeats from its middle): how the weather lies on it.
+    // Metres from its middle to its edge (0: not a road) and a repeat of its uv; how much water
+    // gathers in its wheel tracks and along its sides (0 to 2); how packed the snow is where wheels
+    // run (0: as beside the road, 1).
+    float road_side = 0.0f;
+    float road_repeat = 1.0f;
+    float road_puddles = 1.0f;
+    float road_tracks = 1.0f;
     // Skin: an index into FrameInput::skin_looks (k_no_skin_look, or past
     // them: not skin). Light under skin spreads out before it leaves
     // (subsurface scattering) and its highlight has two lobes.
@@ -3747,6 +3756,7 @@ private:
     std::vector<gpu::Material> m_gpu_materials;
     std::vector<gpu::MaterialWind> m_gpu_wind; // per material, the default last
     std::vector<gpu::MaterialGrime> m_gpu_grime; // per material, the default last
+    std::vector<gpu::MaterialRoad> m_gpu_roads;  // per material
     std::vector<float> m_gpu_relief_reach;     // skin relief's per material, the default last (FrameData::relief_reach)
     std::vector<u8> m_material_sways;          // per material (the default last): 1 if it sways
     struct SwayBox {

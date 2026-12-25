@@ -1616,9 +1616,12 @@ Json recipe_json(const GroundRecipe& recipe, bool with_baked = true) {
                 // (A road's look, when not the default.)
                 if (!(s.road_color == none.road_color) || s.road_roughness != none.road_roughness ||
                     !(s.road_maps == none.road_maps) || s.road_tiling != none.road_tiling ||
-                    s.road_soft_edge != none.road_soft_edge) {
+                    s.road_soft_edge != none.road_soft_edge || s.road_puddles != none.road_puddles ||
+                    s.road_snow_tracks != none.road_snow_tracks) {
                     Json road = {{"color", vec3_json(s.road_color)}, {"roughness", s.road_roughness}, {"tiling", s.road_tiling}};
                     if (s.road_soft_edge != none.road_soft_edge) road["soft_edge"] = s.road_soft_edge;
+                    if (s.road_puddles != none.road_puddles) road["puddles"] = s.road_puddles;
+                    if (s.road_snow_tracks != none.road_snow_tracks) road["snow_tracks"] = s.road_snow_tracks;
                     write_maps(road, s.road_maps);
                     step["road"] = std::move(road);
                 }
@@ -5856,6 +5859,8 @@ void read_recipe(Reader& root, GroundRecipe& out, std::string& error) {
                     rr.number("roughness", s.road_roughness, 0.0, 1.0);
                     rr.number("tiling", s.road_tiling, k_min_road_tiling, k_max_road_tiling);
                     rr.number("soft_edge", s.road_soft_edge, 0.0, 1.0);
+                    rr.number("puddles", s.road_puddles, 0.0, k_max_road_puddles);
+                    rr.number("snow_tracks", s.road_snow_tracks, 0.0, 1.0);
                     read_maps(rr, path + ".road", s.road_maps, error);
                     rr.finish();
                     if (!error.empty()) return;

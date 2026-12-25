@@ -2067,6 +2067,15 @@ void wet_surface(float wet, inout float3 base, inout float rough, float metal) {
 // glosses a road; the rest of the way water gathers into puddles).
 float wet_film(float wetness) { return saturate(wetness * 4.0); }
 
+// What the ground's shape does with the weather at a point (all 0: plain ground): roads have
+// it from their own section (resolve.slang's road_shape), sunk decals from their depth.
+struct GroundShape {
+    float low;   // metres under what lies round it: water gathers there first (negative: it drains)
+    float track; // 0 to 1: how much wheels run there (snow packed thin and grey)
+};
+static const float k_low_level = 12.0; // the puddles' level (0 to 1) a metre lower is worth
+static const float k_low_dry = 0.9;    // how far the level falls as the ground dries (only what lies low holds water)
+
 // The weather on a surface at camera-relative `p`: wet (darker where it is
 // porous, glossier, puddles in the hollows of flat ground) and snow on
 // what faces up, where the sky is open above it. `wet_already`: how wet it
@@ -2076,7 +2085,8 @@ float wet_film(float wetness) { return saturate(wetness * 4.0); }
 // water (0 to 1; its highlights' spread from the bumps under it gone too).
 // `pixel`: metres a pixel spans there (the puddles' edges a pixel soft).
 // `covered`: how much of it lies under standing water or snow (what was in its hollows is not seen).
-void weather_surface(Sky s, float3 p, float wet_already, inout float3 base, inout float rough, inout float metal,
+// `shape`: the ground's own there (GroundShape): what lies low holds water first and longest.
+void weather_surface(Sky s, float3 p, float wet_already, GroundShape shape, inout float3 base, inout float rough, inout float metal,
                      inout float3 n, float3 surface_n, float pixel, out float puddle, out float covered) {
     puddle = 0.0;
     covered = 0.0;
@@ -2104,18 +2114,21 @@ void weather_surface(Sky s, float3 p, float wet_already, inout float3 base, inou
     // (filtered by the pixel's size, as the rain's rings are): the shores
     // widen to the pixel and the puddles there blend to their share of the
     // ground, never a speckle that crawls as the camera moves (no frames blended).
-    if (lying.x > 0.35 && surface_n.y > 0.985) {
+    // (Low places fill long before level ground does, and dry last, from their rims in.)
+    if ((lying.x > 0.35 || (shape.low > 0.0 && lying.x > 0.02)) && surface_n.y > 0.985) {
         // (The level from 0.3 to 0.47 put two fifths of a road under water: one sheet of
         // mirror. Now a hundredth of the ground as they start, a sixth soaked: separate
         // pools in the deepest hollows, as rain leaves them.)
-        const float level = lerp(k_puddle_low, k_puddle_high, saturate((lying.x - 0.35) / 0.65));
+        const float sunk = shape.low * k_low_level;
+        const float level = lerp(k_puddle_low, k_puddle_high, saturate((lying.x - 0.35) / 0.65)) -
+                            k_low_dry * saturate(1.0 - lying.x / 0.35);
         const float keep4 = saturate(2.0 - pixel / 1.0); // (each octave kept while its cell is over 2 pixels or so)
         const float keep1 = saturate(2.0 - pixel / 0.25);
         const float keep05 = saturate(2.0 - pixel / 0.125);
         // (The coarse hollows first: past them, wholly dry or wholly under water, the rest not looked at.)
         const float2 warp = keep4 > 0.0 ? float2(weather_noise(at, 4.0, 51u), weather_noise(at, 4.0, 53u)) - 0.5 : float2(0.0, 0.0);
         const float2 q = at + warp * 1.6 * keep4;
-        const float h4 = lerp(0.5, weather_noise(q, 4.0, 7u), keep4) * 0.55;
+        const float h4 = lerp(0.5, weather_noise(q, 4.0, 7u), keep4) * 0.55 - sunk;
         const float edge = max(pixel * 0.8, 0.004) * (0.3 + 0.7 * keep4) + (1.0 - keep4) * 0.2;
         float h = h4 + 0.225;
         if (h4 + 0.45 > level - edge && h4 < level + edge) {
@@ -2127,7 +2140,7 @@ void weather_surface(Sky s, float3 p, float wet_already, inout float3 base, inou
         // (Far off the widened shore tended to half whatever the level: beyond a couple of
         // hundred metres all flat ground was a third puddle, one sheet again. There it is
         // the share of the ground the level really floods, a hundredth to a sixth.)
-        const float share = saturate((level - 0.13) / 0.56);
+        const float share = saturate((level + sunk - 0.13) / 0.56);
         puddle = lerp(share * share, smoothstep(-edge, edge, depth), keep4) * smoothstep(0.985, 0.998, surface_n.y) * open;
         const float rim = smoothstep(-0.04, 0.0, depth) * (1.0 - puddle); // (the soaked ring round it)
         base *= lerp(1.0, 0.75, rim);
@@ -2138,13 +2151,22 @@ void weather_surface(Sky s, float3 p, float wet_already, inout float3 base, inou
         // of its colour: from straight above, where the mirror gives back a
         // fiftieth of the sky, a puddle was a black hole in the road. Clear
         // water a few centimetres deep hides nothing of its bed.)
-        base = lerp(base, base * k_puddle_bed, puddle);
+        // (Deeper in a hole or a rut, and stirred: murkier.)
+        base = lerp(base, base * lerp(k_puddle_bed, 0.45, saturate(sunk)), puddle);
         rough = lerp(rough, lerp(0.05, 0.02, saturate(depth / 0.04)), puddle);
+        // Frozen: a pale sheet, clouded in patches, its mirror dulled.
+        const float frozen = smoothstep(0.15, 0.6, lying.z) * puddle;
+        if (frozen > 0.0) {
+            const float cloudy = weather_noise(at, 0.5, 61u);
+            base = lerp(base, float3(0.52, 0.6, 0.66), frozen * lerp(0.25, 0.6, cloudy));
+            rough = lerp(rough, lerp(0.12, 0.3, cloudy), frozen);
+        }
         metal = lerp(metal, 0.0, puddle);
         n = normalize(lerp(n, float3(0.0, 1.0, 0.0), saturate(puddle * 1.2)));
         // Rain on them: the water's rings (where a pixel resolves them; else
         // the rain roughens the mirror a little, as on the water).
-        const float rain_here = s.rain * open_sky_for(s, p, float3(0.0, 1.0, 0.0), true);
+        const float rain_here = s.rain * (1.0 - smoothstep(0.15, 0.6, lying.z)) *
+                                open_sky_for(s, p, float3(0.0, 1.0, 0.0), true); // (none on ice)
         if (rain_here > 0.0 && puddle > 0.0) {
             float fine;
             const float2 slope = rain_rings(at, rain_here, fmod(s.time, k_rain_cycle), pixel, fine);
@@ -2155,10 +2177,13 @@ void weather_surface(Sky s, float3 p, float wet_already, inout float3 base, inou
     // Snow: on what faces up, thin first in lumps, then all over.
     const float lumps = weather_noise(at, 1.6, 23u); // cells that divide k_weather_wrap
     const float facing = smoothstep(0.3, 0.7, up + (lumps - 0.5) * 0.2);
-    const float snow = saturate(lying.y * 1.4 - lumps * 0.4) * facing * open;
+    // (Where wheels run it is packed: thinner, so the road shows through a light fall, and greyer
+    // and smoother where it lies.)
+    const float packed = saturate(shape.track);
+    const float snow = saturate((lying.y * 1.4 - lumps * 0.4) - packed * (0.75 - 0.35 * lying.y)) * facing * open;
     // (A little bluer than grey: under a low warm sun it read cream.)
-    base = lerp(base, float3(0.88, 0.91, 0.97), snow);
-    rough = lerp(rough, 0.7, snow);
+    base = lerp(base, lerp(float3(0.88, 0.91, 0.97), float3(0.5, 0.52, 0.56), packed), snow);
+    rough = lerp(rough, lerp(0.7, 0.45, packed), snow);
     covered = max(puddle, snow);
     // Snow blown off the ground in a gale: pale streaks a few metres long
     // snaking over it along the wind (two layers sliding downwind, each
@@ -2180,7 +2205,7 @@ void weather_surface(Sky s, float3 p, float wet_already, inout float3 base, inou
                                 weather_noise(float2(moved.x * 0.5, moved.y * 6.0), 1.0, 41u + uint(layer)) * 0.3;
                 drift += weight * smoothstep(0.5, 0.8, n);
             }
-            const float amount = saturate(drift) * s.blown * snow;
+            const float amount = saturate(drift) * s.blown * snow * (1.0 - 0.5 * packed);
             base = lerp(base, float3(0.97, 0.98, 1.0), amount * 0.7);
             rough = lerp(rough, 0.95, amount);
         }

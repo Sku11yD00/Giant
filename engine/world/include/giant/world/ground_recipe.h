@@ -69,6 +69,7 @@ constexpr double k_max_recipe_erode_side = 512.0; // metres: the most an erode s
 constexpr float k_max_path_edge = 16.0f;  // metres a trail's or road's paint fades over past its side
 constexpr float k_max_path_dip = 2.0f;    // metres a trail sinks in its middle
 constexpr float k_min_road_tiling = 0.1f, k_max_road_tiling = 1000.0f; // metres
+constexpr float k_max_road_puddles = 2.0f;
 constexpr float k_max_surfaced_path_width = 64.0f; // metres: a trail's or road's widest (a plain path: k_max_recipe_path_width)
 
 // A point of a river's or path's spline, and its width there (metres, across).
@@ -251,6 +252,11 @@ struct RecipeStep {
     // with a ragged outline; RoadMeshes marks the edge, the renderer blends). Not where its edge
     // lies on another road: roads join without a verge between them.
     float road_soft_edge = 1.0f;
+    // How the weather lies on a road (a look: RoadMeshes and the renderer): how much water gathers
+    // in its wheel tracks and along its sides (0: no more than on any ground, to k_max_road_puddles)
+    // and how packed the snow is where wheels run (0: untouched, 1).
+    float road_puddles = 1.0f;
+    float road_snow_tracks = 1.0f;
     // How worn a trail or road looks, 0 (new) to 1 (RoadWear: a road's cracks, patches and
     // potholes, a trail's ruts and mud holes, scattered along it, the same each time).
     float wear = 0.0f;

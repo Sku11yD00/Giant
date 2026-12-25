@@ -547,6 +547,32 @@ float2 grime_over(Extras e, Hit s, float footprint, float rough) {
     return over;
 }
 
+// --- Roads (gpu::MaterialRoad) ----------------------------------------------
+
+// The shape of a road's own section at a pixel, for the weather: water runs off its crown to the
+// gutters along its sides and stands in the wheel tracks, worn a little deeper; snow is packed in
+// them. A road of two lanes has a pair of tracks in each, a narrow one a pair down its middle.
+// `footprint`: metres the pixel spans across the ground (what is narrower fades to nothing).
+GroundShape road_shape(Extras e, Hit s, float footprint) {
+    GroundShape o = { 0.0, 0.0 };
+    if (!s.laid || s.material >= e.road_count) {
+        return o;
+    }
+    const float4 r = asfloat(read_buffer(e.roads).Load4(e.roads_offset + s.material * 16u));
+    const float side = r.x; // metres from its middle to its edge
+    const float x = abs(s.uv.x) * r.y;
+    if (side <= 0.0 || x > side) {
+        return o;
+    }
+    const float lane = side >= 2.4 ? side * 0.5 : 0.0;
+    const float d = abs(abs(x - lane) - min(0.8, side * 0.5)) / 0.3;
+    const float track = exp2(-d * d) * saturate(2.0 - footprint / 0.4);
+    const float gutter = smoothstep(side - min(0.9, side * 0.4), side - 0.2, x) * saturate(2.0 - footprint / 0.8);
+    o.low = r.z * (0.008 * track + 0.014 * gutter - 0.006 * saturate(1.0 - x / side));
+    o.track = r.w * track;
+    return o;
+}
+
 // --- Material textures ------------------------------------------------------
 
 
@@ -2137,7 +2163,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 if (sky_on && !lighting_view) {
                     float far_puddle;
                     float far_covered;
-                    weather_surface(sky, world, 0.0, albedo, far_rough, far_metal, far_n, vn, far_pixel, far_puddle, far_covered);
+                    weather_surface(sky, world, 0.0, { 0.0, 0.0 }, albedo, far_rough, far_metal, far_n, vn, far_pixel, far_puddle, far_covered);
                     // (No normal map's spread out here to widen a wet film's highlight: on the
                     // voxels' stepped tops it would be a hard glint that crawls.)
                     far_rough = max(far_rough, 0.3);
@@ -2361,9 +2387,10 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     const float pixel_size = eye_distance * 2.0 / max(f.p11 * f.height, 1e-6);
     float decal_wet;
     float decal_sun; // the sun a hole decal's own walls let in
+    float decal_low; // metres down in one
     apply_decals(push.decals, push.decal_offset, push.tile_offset, push.entry_offset, push.tile_columns,
                  push.tile_rows, pixel, world, from_eye, n, pixel_size, base, rough, metal, emissive,
-                 f.sun_direction.xyz, decal_wet, decal_sun);
+                 f.sun_direction.xyz, decal_wet, decal_sun, decal_low);
     // The water beside it: the ground under it and in a band over its edge wet (shore_wet; by what the
     // ground is, as any wet: porous earth and sand darken, rock and what is smooth gloss).
     // (Under the water it is soaked, not filmed: darker by its pores, its gloss left to the water over it.)
@@ -2385,7 +2412,9 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         const float across_ground = pixel_size / max(abs(dot(surface_n, from_eye)) / max(eye_distance, 1e-6), 0.1);
         float puddle;
         float covered;
-        weather_surface(sky, world, decal_wet, base, rough, metal, n, surface_n, across_ground, puddle, covered);
+        GroundShape ground_shape = road_shape(extras, s, across_ground);
+        ground_shape.low += decal_low;
+        weather_surface(sky, world, decal_wet, ground_shape, base, rough, metal, n, surface_n, across_ground, puddle, covered);
         // (Snow and standing water fill the hollows the ground layers' occlusion images shade.)
         layer_occlusion = lerp(layer_occlusion, 1.0, covered);
         // (Standing water is flat however bumpy what is under it: its highlights as sharp as its mirror.)

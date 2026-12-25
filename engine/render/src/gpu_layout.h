@@ -167,6 +167,15 @@ struct MaterialGrime {
     float noise_frequency;
     u32 noise_period; // cells across k_grime_wrap (the larger layer's; the finer one has twice)
 };
+// A road's section by material (render::Material::road_side and the rest): resolve.slang's
+// road_shape. All 0: not a road.
+struct MaterialRoad {
+    float side;    // metres from its middle to its edge
+    float repeat;  // metres a repeat of its uv
+    float puddles; // how much water gathers on it, times
+    float tracks;  // 0 to 1: how packed the snow is where wheels run
+};
+static_assert(sizeof(MaterialRoad) == 16);
 inline constexpr double k_grime_wrap = 4096.0; // metres: ResolveExtras::grime_place wraps at it
 static_assert(sizeof(MaterialGrime) == 16);
 
@@ -812,9 +821,12 @@ struct ResolveExtras {
     // The camera's place wrapped at k_grime_wrap metres (each axis 0 to k_grime_wrap): grime's
     // blotches laid in the world (camera-relative + this) stay put as the camera moves.
     float grime_place[3];
-    float grime_pad;
+    // Roads by material (MaterialRoad each, road_count of them; 0: none this frame, and none is read).
+    u32 roads;
+    u32 roads_offset;
+    u32 road_count;
 };
-static_assert(sizeof(ResolveExtras) == 632);
+static_assert(sizeof(ResolveExtras) == 640);
 static_assert(offsetof(ResolveExtras, shore_on) == 568);
 // The edge pass's buffer (ResolveExtras::edges): a header (the count asked for, the count listed),
 // then a word a pixel, then the list (a word a surface: pixel x, y and which other), then each

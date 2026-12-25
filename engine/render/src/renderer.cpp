@@ -296,6 +296,18 @@ float lod_error_of(const RenderSettings& s) {
 
 gpu::MaterialWind wind_of(const Material& m) { return {wind_value(m.sway), wind_value(m.flutter)}; }
 
+// A road's section (gpu::MaterialRoad), cleaned; all 0 for what is none.
+gpu::MaterialRoad road_of(const Material& m) {
+    const auto within = [](float v, float lo, float hi, float bad) { return std::isfinite(v) ? std::clamp(v, lo, hi) : bad; };
+    gpu::MaterialRoad r{};
+    r.side = within(m.road_side, 0.0f, 100.0f, 0.0f);
+    if (r.side <= 0.0f) return gpu::MaterialRoad{};
+    r.repeat = within(m.road_repeat, 0.01f, 1000.0f, 1.0f);
+    r.puddles = within(m.road_puddles, 0.0f, 2.0f, 1.0f);
+    r.tracks = within(m.road_tracks, 0.0f, 1.0f, 1.0f);
+    return r;
+}
+
 // What a material lays over its colour (gpu::MaterialGrime): none on what shades by its own look
 // (the ground, skin, an eye, hair cards, glass), nor anything not a number.
 // (`flags`: its gpu::Material's, which say what it is drawn as this frame.)
@@ -395,6 +407,7 @@ struct Renderer::FrameData {
     bool skin = false;              // a skin material this frame (with its looks)
     bool spread = false;            // one whose look spreads its light (strength over 0)
     bool relief = false;            // skin relief's lists made and drawn this frame (main view, GPU culling)
+    rhi::TransientMemory roads; // a gpu::MaterialRoad per material (none: no road)
     rhi::TransientMemory grime; // a gpu::MaterialGrime per material, the default last (none: no grime anywhere)
     rhi::TransientMemory relief_reach; // with relief: a float per material, the default last (gpu::CullPush::relief_reach)
     rhi::TransientMemory skin_looks; // gpu::SkinLook each
@@ -6534,6 +6547,14 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     m_gpu_grime.push_back(gpu::MaterialGrime{});
     data.grime = any_grime ? cmd.upload(bytes_of(m_gpu_grime)) : rhi::TransientMemory{};
+    // Roads likewise: only uploaded when some material is one.
+    m_gpu_roads.clear();
+    bool any_road = false;
+    for (usize i = 0; i < material_limit; ++i) {
+        m_gpu_roads.push_back(road_of(frame.materials[i]));
+        any_road = any_road || m_gpu_roads.back().side > 0.0f;
+    }
+    data.roads = any_road ? cmd.upload(bytes_of(m_gpu_roads)) : rhi::TransientMemory{};
     data.kinds = 0;
     data.no_shadow = false;
     data.skin = false;
@@ -7453,6 +7474,11 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     push.tile_rows = data.tile_rows;
     push.specular_aa = settings.specular_antialiasing ? 1u : 0u;
     gpu::ResolveExtras extras{};
+    if (data.roads.data != nullptr) {
+        extras.roads = data.roads.descriptor;
+        extras.roads_offset = static_cast<u32>(data.roads.offset);
+        extras.road_count = data.material_count;
+    }
     if (settings.grime && data.grime.data != nullptr) {
         extras.grime = data.grime.descriptor;
         extras.grime_offset = static_cast<u32>(data.grime.offset);

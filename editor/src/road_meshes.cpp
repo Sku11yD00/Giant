@@ -18,7 +18,17 @@ bool is_road(const world::RecipeStep& s) {
            s.path.size() >= 2;
 }
 
-RoadLook look_of(const world::RecipeStep& s) { return {s.road_color, s.road_roughness, s.road_maps}; }
+// (`side`: road_side's of its points, which the caller holds when they are the same.)
+RoadLook look_of(const world::RecipeStep& s, float side) {
+    return {s.road_color, s.road_roughness, s.road_maps, side, std::max(s.road_tiling, world::k_min_road_tiling),
+            s.road_puddles, s.road_snow_tracks};
+}
+
+float road_side(const std::vector<world::RecipePathPoint>& points) {
+    float sum = 0.0f;
+    for (const world::RecipePathPoint& p : points) sum += p.width;
+    return points.empty() ? 0.0f : 0.5f * sum / static_cast<float>(points.size());
+}
 
 u64 mix(u64 h, u64 v) {
     h ^= v + 0x9e3779b97f4a7c15ull + (h << 6) + (h >> 2);
@@ -216,14 +226,14 @@ void RoadMeshes::follow(const world::GroundRecipe& recipe) {
         if (found < m_roads.size()) {
             taken[found] = 1;
             roads.push_back(std::move(m_roads[found]));
-            roads.back().look = look_of(s);
+            roads.back().look = look_of(s, roads.back().look.side);
             continue;
         }
         Road r;
         r.points = s.path;
         r.tiling = s.road_tiling;
         r.soft = s.road_soft_edge;
-        r.look = look_of(s);
+        r.look = look_of(s, road_side(s.path));
         r.spline = world::recipe_path_spline(s.path);
         if (r.spline.size() < 2) continue; // (as surfaced_paths: nothing to lay)
         // Each piece goes to the tile its middle is over; consecutive pieces over one tile make a run.
@@ -736,7 +746,7 @@ void RoadMeshes::update(const world::Terrain& terrain, const world::GroundRecipe
             break;
         }
         const Road& r = m_roads[k++];
-        if (r.points != s.path || r.tiling != s.road_tiling || r.soft != s.road_soft_edge || !(r.look == look_of(s))) {
+        if (r.points != s.path || r.tiling != s.road_tiling || r.soft != s.road_soft_edge || !(r.look == look_of(s, r.look.side))) {
             same = false;
             break;
         }

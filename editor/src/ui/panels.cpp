@@ -1973,6 +1973,8 @@ void EditorPanels::draw_ground_recipe() {
                         number("Road roughness", "road.roughness", s.road_roughness, 0.01f, 0.0f, 1.0f, "%.2f");
                         number("Texture size (m)", "road.tiling", s.road_tiling, 0.05f, world::k_min_road_tiling, world::k_max_road_tiling, "%.2f");
                         number("Soft edge", "road.soft_edge", s.road_soft_edge, 0.01f, 0.0f, 1.0f, "%.2f");
+                        number("Puddles", "road.puddles", s.road_puddles, 0.01f, 0.0f, world::k_max_road_puddles, "%.2f");
+                        number("Tracks in snow", "road.snow_tracks", s.road_snow_tracks, 0.01f, 0.0f, 1.0f, "%.2f");
                     }
                 }
                 // Baking: its wear and the things its along-path scatter places, frozen (bake_path).

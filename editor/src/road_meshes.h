@@ -40,6 +40,12 @@ struct RoadLook {
     Vec3 color{};
     float roughness = 0.75f;
     world::MaterialMaps maps;
+    // How the weather lies on it (render::Material's road_*): metres from its middle to its edge
+    // (its points' mean) and a repeat of its texture, its puddles and its tracks in snow.
+    float side = 0.0f;
+    float tiling = 4.0f;
+    float puddles = 1.0f;
+    float tracks = 1.0f;
     bool operator==(const RoadLook&) const = default;
 };
 

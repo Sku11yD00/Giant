@@ -3594,6 +3594,16 @@ moved, turned off or given other numbers, and the ground follows.
   of older and newer surface seen from far, on its colour
   and roughness, each fading to its mean as its cells near a pixel's
   width, so nothing finer than a pixel shimmers. No texture, no memory.
+  The weather lies on a road by its own section (`gpu::MaterialRoad`, a
+  row a material, uploaded only while some material is a road;
+  resolve.slang's `road_shape`, read off the mesh's uv): rain gathers in
+  its wheel tracks (a pair a lane) and along its sides and leaves its
+  crown first, and snow is packed thin and grey in the tracks. Potholes,
+  ruts and mud holes (sunk decals, on roads and trails alike) hand
+  `weather_surface` how deep they are, so they fill before level ground
+  does and are the last to dry. Puddles freeze to a pale sheet with no
+  rain rings. All of it follows the weather's own wetness, snow and ice,
+  a weather zone's too; `road.puddles` and `road.snow_tracks` override it.
   A road's side frays into the ground (`road.soft_edge`, 0 to 1): the
   mesh's edge vertices, and its wall's, carry a mark in their u, a whole
   4096 texture repeats out for each of up to 7 levels (`k_road_soft_shift`;

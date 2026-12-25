@@ -213,12 +213,14 @@ float3 sunk_normal(Decal d, float3 n, float hole, float2 grad) {
 // Blends every decal over `pixel` into the surface's material; `wet`
 // (0 to 1) takes the most of the wet decals there. A hole decal (Decal::depth) also bends
 // `n` to its walls and floor where it is seen, and `sun_open` (0 to 1) is how much of the sun
-// (its direction `sun`) its own walls let in there.
+// (its direction `sun`) its own walls let in there; `low`, how many metres under the surface its
+// walls or floor lie there (water stands in it).
 void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_offset, uint columns,
                   uint rows, uint2 pixel, float3 world, float3 from_eye, inout float3 n, float pixel_size, inout float3 base,
                   inout float roughness, inout float metallic, inout float3 emissive, float3 sun, out float wet,
-                  out float sun_open) {
+                  out float sun_open, out float low) {
     wet = 0.0;
+    low = 0.0;
     sun_open = 1.0;
     if (columns == 0) {
         return;
@@ -340,6 +342,7 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
                 n = safe_normalize(lerp(n, sunk_normal(d, n, hole, sunk), a), n);
             }
             sun_open = lerp(sun_open, open, a);
+            low = lerp(low, hole * deep, a);
             const float shade = lerp(1.0, 0.5, deep); // (a hole's floor sees less sky)
             base = lerp(base, d.color_opacity.rgb * colour.rgb * shade, a);
             float rough = d.emissive_roughness.a;
@@ -402,6 +405,7 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
                     const float a = d.color_opacity.a * mask * facing * depth;
                     n = safe_normalize(lerp(n, hn, a), n);
                     sun_open = lerp(sun_open, hole_sun(false, d, shape, phase, walls, hole, at, lookup, sun, up, aa, 0.0), a);
+                    low = lerp(low, hole * deep, a);
                     const float shade = lerp(1.0, 0.35, deep); // (a hole's floor sees little sky)
                     base = lerp(base, d.color_opacity.rgb * shade, a);
                     roughness = lerp(roughness, d.emissive_roughness.a, a);

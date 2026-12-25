@@ -33,7 +33,10 @@ constexpr usize k_skin_through_word = k_eye_more_word + k_eye_more_words;
 // The material's grime (world::Grime: its copy tone, noise and noise size), from here to the key's end.
 constexpr usize k_grime_word = k_skin_through_word + 1;
 constexpr usize k_grime_words = 3;
-static_assert(k_grime_word + k_grime_words == std::size(SceneFrame::MaterialKey{}.bits), "the material key's words");
+// Then a road's section (RoadLook's side, tiling, puddles and tracks; 0 for what is none).
+constexpr usize k_road_word = k_grime_word + k_grime_words;
+constexpr usize k_road_words = 4;
+static_assert(k_road_word + k_road_words == std::size(SceneFrame::MaterialKey{}.bits), "the material key's words");
 // A hair card look's key words: MaterialKey bits 42 to 51, then from k_hair_key_more on
 // (SceneFrame::k_hair_key_more_words of them: Character Creator's numbers and maps).
 constexpr usize k_hair_key_more = 56;
@@ -166,7 +169,7 @@ float skin_scatter(const world::SkinLook& s) { return std::clamp(s.scatter, 0.00
 // keep the look's own.)
 u32 material_index(const world::Material& m, SceneFrame& out, bool textured = false, bool terrain = false,
                    const world::Material* wind = nullptr, const world::Material* surface = nullptr,
-                   u32 face = k_no_face, bool skin_sized = false, u32 glow = k_no_face) {
+                   u32 face = k_no_face, bool skin_sized = false, u32 glow = k_no_face, const RoadLook* road = nullptr) {
     const world::Material& bends = wind != nullptr ? *wind : m;
     const world::Material& w = surface != nullptr ? *surface : m;
     SceneFrame::MaterialKey key{};
@@ -188,6 +191,10 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
     std::memcpy(&key.bits[k_grime_word], &grime.copy_tone, 4);
     std::memcpy(&key.bits[k_grime_word + 1], &grime.noise, 4);
     std::memcpy(&key.bits[k_grime_word + 2], &grime.noise_size, 4);
+    if (road != nullptr) {
+        const float section[k_road_words] = {road->side, road->tiling, road->puddles, road->tracks};
+        std::memcpy(&key.bits[k_road_word], section, sizeof(section));
+    }
     u32 detail = TextureLibrary::k_no_ref;
     u32 displacement = TextureLibrary::k_no_ref;
     u32 through = TextureLibrary::k_no_ref;
@@ -293,6 +300,12 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         r.copy_tone = grime.copy_tone;
         r.grime_noise = grime.noise;
         r.grime_noise_size = grime.noise_size;
+        if (road != nullptr) {
+            r.road_side = road->side;
+            r.road_repeat = road->tiling;
+            r.road_puddles = road->puddles;
+            r.road_tracks = road->tracks;
+        }
         // Skin: a look alike (values and detail map) is shared, so a crowd
         // of one look in many colours takes one.
         u32 look_index = render::k_no_skin_look;
@@ -1059,7 +1072,7 @@ void emit_ground(const world::Scene& scene, const TerrainMeshes* terrain, const 
             render::Instance i;
             i.position = {coord.x * world::k_cell_size, 0.0, coord.z * world::k_cell_size};
             i.mesh = p.mesh;
-            i.material = material_index(look, out, true);
+            i.material = material_index(look, out, true, false, nullptr, nullptr, k_no_face, false, k_no_face, p.look);
             i.always_mesh = true; // (as the ground under it; not the ground: its colour wins a voxel they share)
             i.laid = true;
             cell.instances.push_back(i);
