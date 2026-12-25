@@ -260,6 +260,10 @@ GIANT_TEST("graphics: High is the world as authored; Medium and Low only lower c
     GIANT_CHECK(!low.gi_smooth_cones && !low.smooth_reflections && !low.screen_space_reflections && low.shadow_softness == 0.0f);
     // Edges are still smoothed, and still nothing drawn smaller than the screen.
     GIANT_CHECK(medium.antialiasing && low.antialiasing && low.supersampling == world.supersampling);
+    GIANT_CHECK(!medium.glossy_reflections && medium.smooth_reflections && medium.contact_shadows);
+    GIANT_CHECK(!low.glossy_reflections && !low.contact_shadows && std::abs(low.foliage_distance - 0.4f) < 1e-5f);
+    const std::vector<double> lm = cheaper_when_more(low), mm = cheaper_when_more(medium);
+    for (usize i = 0; i < lm.size(); ++i) GIANT_CHECK(lm[i] >= mm[i]);
 }
 
 GIANT_TEST("graphics: a world's own cheaper or dearer choices stay") {
@@ -283,6 +287,32 @@ GIANT_TEST("graphics: a world's own cheaper or dearer choices stay") {
     RenderSettings twice = low;
     lay_graphics_quality(twice, GraphicsQuality::low);
     GIANT_CHECK(twice.foliage_distance >= 0.25f);
+}
+
+GIANT_TEST("graphics: Medium and Low never leave a world without smoothed edges or without any reflections") {
+    // (Found by review.) Edges by multisampling alone: by the finished image instead; none at all: none.
+    RenderSettings only_samples, raw;
+    only_samples.antialiasing = false;
+    raw.antialiasing = raw.multisampling = false;
+    for (const GraphicsQuality q : {GraphicsQuality::low, GraphicsQuality::medium}) {
+        RenderSettings a = only_samples, b = raw;
+        lay_graphics_quality(a, q);
+        lay_graphics_quality(b, q);
+        GIANT_CHECK(a.antialiasing && !a.multisampling);
+        GIANT_CHECK(!b.antialiasing && !b.multisampling);
+    }
+    // The voxels' reflections need bounce light and the voxel world: without them the screen's stay on Low.
+    RenderSettings no_gi, no_voxels;
+    no_gi.gi = false;
+    no_voxels.voxel_world = false;
+    lay_graphics_quality(no_gi, GraphicsQuality::low);
+    lay_graphics_quality(no_voxels, GraphicsQuality::low);
+    GIANT_CHECK(no_gi.screen_space_reflections && no_voxels.screen_space_reflections);
+    // A world with a bigger LOD error than the level's keeps it.
+    RenderSettings coarse;
+    coarse.lod_error_pixels = 4.0f;
+    lay_graphics_quality(coarse, GraphicsQuality::medium);
+    GIANT_CHECK(coarse.lod_error_pixels == 4.0f);
 }
 
 GIANT_TEST("graphics: old cards with much memory are rated as what they are, not by their memory") {
@@ -358,5 +388,6 @@ GIANT_TEST("graphics: Ultra leaves a 0 that is a choice; Medium and Low cap a li
     GIANT_CHECK(ultra.wind_distance == 0.0f && ultra.assembly_reach == 0.0f && ultra.gi_ms_per_frame == 0.0f);
     GIANT_CHECK(ultra.planar_reflection_far == 0.0f);
     GIANT_CHECK(medium.planar_reflection_far == 200.0f && low.planar_reflection_far == 120.0f);
+    GIANT_CHECK(medium.gi_ms_per_frame == 1.0f && low.gi_ms_per_frame == 0.75f);
     GIANT_CHECK(medium.wind_distance == 0.0f && low.assembly_reach == 0.0f);
 }

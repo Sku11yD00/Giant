@@ -12875,16 +12875,17 @@ and load, settings), which also route the real mouse and keys to screens.
   error) and leave out what costs most for what it shows, priced one by
   one with `tools/graphics_cost_probe.py`: Medium multisampling (edges are
   smoothed from the finished image alone) and blurred screen reflections;
-  Low also reflections of the screen (the voxels' and mirrors' stay), the
+  Low also reflections of the screen (the voxels' and mirrors' stay; a
+  world without the voxels' keeps them), the
   smooth sampling of bounce light and voxel reflections, contact shadows,
   the sun shadows' soft edges, water's mirror, and skin relief with what
   poses only for it. (Before, they saved next to nothing: Low 1 to 14 % of
   High's frame on the RTX 5090, in a town, a field and a wood's edge, as
   most of a frame is shading, which budgets do not touch.) A value the world has lower staying and a limit of
   0 (none) capped; Ultra only raises them, a 0 that is a choice (nothing
-  sways, no GI time cap, always the far mesh) staying. Bounce light,
-  colour, exposure, tone, ambient occlusion and the light in the air are
-  never turned off or changed; no level draws smaller than the screen and scales up, or
+  sways, no GI time cap, always the far mesh) staying. Colour,
+  exposure, tone, ambient occlusion and the light in the air are never
+  touched, and bounce light is never turned off; no level draws smaller than the screen and scales up, or
   blends frames; supersampling is never picked. The editor's play lays a
   level only when one is picked by hand (Auto there: the world as
   authored); exported cutscenes never. game_gate sets High, so its

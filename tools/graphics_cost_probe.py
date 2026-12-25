@@ -54,20 +54,22 @@ KNOBS = {
     "no grime": {"grime": False},
     "far field 1500 m": {"far_field_distance": 1500.0},
 }
-# (As lay_graphics_quality lays them over a world's own settings as they come: kept in step by hand.)
+# (As lay_graphics_quality lays them over a world's own settings as they come: kept in step by hand;
+# hair's detail apart, which the tool does not set.)
 LEVELS = {
     "Medium": {"cloud_steps": 32, "planar_reflection_scale": 0.75, "planar_reflection_far": 200.0, "planar_water_scale": 0.4,
                "planar_water_distance": 100.0, "planar_water_foliage": 30.0, "gi_ms_per_frame": 1.0,
                "gi_bricks_per_frame": 192, "foliage_distance": 0.8, "assembly_reach": 300.0, "multisampling": False,
                "glossy_reflections": False, "local_shadow_faces_per_frame": 16, "local_shadow_small_texels": 1.5,
-               "far_field_distance": 2400.0, "lod_error_pixels": 1.5},
+               "wind_distance": 120.0, "far_field_distance": 2400.0, "lod_error_pixels": 1.5},
     "Low": {"cloud_steps": 24, "planar_reflection_scale": 0.5, "planar_reflection_distance": 30.0,
             "planar_reflection_far": 120.0, "planar_water": False, "skin_relief": False, "gi_ms_per_frame": 0.75,
             "gi_bricks_per_frame": 128, "shadow_pages_per_frame": 48, "foliage_distance": 0.4, "assembly_reach": 200.0,
             "multisampling": False, "gi_smooth_cones": False, "smooth_reflections": False,
             "screen_space_reflections": False, "glossy_reflections": False, "contact_shadows": False,
             "shadow_softness": 0.0, "local_shadow_faces_per_frame": 8, "local_shadow_small_texels": 2.0,
-            "far_field_distance": 1800.0, "lod_error_pixels": 3.0},
+            "wind_distance": 80.0, "wind_shadow_pages_per_frame": 16,
+            "far_field_distance": 1800.0, "lod_error_pixels": 2.0},
 }
 
 
@@ -98,6 +100,7 @@ def main():
     try:
         with tempfile.TemporaryDirectory() as folder:
             sandbox.build_town(tool)
+            tool("set_render_settings", {"lod_error_pixels": 1.0})  # (the default: the town asks for 2)
             foliage_layers(tool, folder)
             editor.hover(300 if real else 5)
             usual = {k: v for k, v in tool("get_render_settings").items() if not isinstance(v, (dict, list))}
