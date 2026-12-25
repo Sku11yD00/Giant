@@ -201,10 +201,19 @@ def main() -> int:
             sealed = watch("H_sealed", north_box, seconds=4.0)
             # The four panels round the middle of the east wall (+x), pushed out of the room: thrown in, they
             # would cross the view. (Short of the floor and the roof: without them the whole room falls.)
-            hit = tool("impact", {"point": [half - 0.6, ground + 0.2 + PANEL_H, 0.0], "radius": 1.3, "impulse": 4.0e4})
-            say("hole loosened", hit.get("loosened"))
-            res = watch("H_hole", north_box, keep={1, 5, 20, 40, 100})
-            res["open_ways"] = open_ways(middle, dirs, 8.0)  # (rays out of the room: 0, no hole)
+            # (Panels knocked loose may rock back into their places, on a real GPU's clock: then again, harder.)
+            impulse, loosened = 4.0e4, 0
+            for blow in range(3):
+                hit = tool("impact", {"point": [half - 0.6, ground + 0.2 + PANEL_H, 0.0], "radius": 1.3, "impulse": impulse})
+                loosened = max(loosened, hit.get("loosened") or 0)
+                say("hole loosened", hit.get("loosened"), "impulse", impulse)
+                res = watch("H_hole", north_box, keep={1, 5, 20, 40, 100})
+                res["open_ways"] = open_ways(middle, dirs, 8.0)  # (rays out of the room: 0, no hole)
+                res["blows"] = blow + 1
+                if res["open_ways"]:
+                    break
+                impulse *= 3.0
+            hit["loosened"] = loosened
             tool("set_render_settings", {"debug_view": "lit"})
             look([-3.0, ground + eye, 2.5], [half, ground + 1.2, -0.5])
             time.sleep(1.0)

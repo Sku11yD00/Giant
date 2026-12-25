@@ -13675,7 +13675,7 @@ voxels, in the world), so the image is as sharp moving as standing still.
   much there (7.9 ms against about 1.9 on an RTX 5090); the cap holds the
   pass on a mainstream card, and light follows the sun and changes more
   slowly there instead. `last_frame.gi` has `allowed`, `ms_per_brick` and `fixed_ms`. For each filled voxel: a march through the voxel world towards
-  the sun (from its own level up) sets the sun bit, and seven cones over the
+  the sun (from its own level up) sets the sun bit, and five cones over the
   hemisphere around its normal (a sunflower's spiral, each for the same
   share of the light by its cosine) gather the light. Each voxel's set is
   turned about its normal and drawn in or out by a hash of its place, and
@@ -13684,18 +13684,21 @@ voxels, in the world), so the image is as sharp moving as standing still.
   round, the next bricks' of the last; one with something standing on it,
   the floor under a wall, is left out and takes its neighbours' instead,
   the darker more): together they see as with many
-  more cones, for the price of seven and a few loads. (With one set for
+  more cones, for the price of five and a few loads. (With one set for
   all, a room's window was hit by a cone from here and missed from there,
   and its walls were lit in blocks.) A cone steps
   out through the clipmap, sampling the level whose voxels are about half
   its width, or up to 2 m finer (never under a quarter: at the 2 m level a
   whole room is solid, and light from its window or a hole in its wall did
   not cross it), by no more than a voxel beside anything (a longer step
-  half missed a wall a voxel thick) and two through empty air on a coarser level than the voxel's own. What is met
+  half missed a wall a voxel thick) and one and a half through empty air on a coarser level than the voxel's own (at two, walls between two samples let the sky into shut rooms). What is met
   stops the cone by an optical depth a voxel, `k_depth_across` head on and
   `k_depth_along` for a surface the cone runs beside (which else stopped it
   sample after sample: the foot of every shaded wall was about 0.6 as light
-  as it should be). A cone 95% stopped ends and sees no sky (the few
+  as it should be), and no sample takes the cone past the part of it that is
+  filled plus how far what it meets faces it (`most_stopped`: the street
+  under a cone that climbs slowly takes its share once, not again at every
+  step; adding them up shut out most of the low sky). A cone 95% stopped ends and sees no sky (the few
   hundredths left lit shut rooms). A sample on the lit voxel's own level
   is the voxel it falls in (its neighbours' samples sit in the grid as its
   own do, a voxel over); on a coarser level it is the 2 x 2 x 2 voxels
@@ -13766,8 +13769,13 @@ voxels, in the world), so the image is as sharp moving as standing still.
   level that holds the point, the 2 x 2 x 2 voxels around it (at the
   point itself, so a surface on a voxel boundary gets the same weight
   whichever way it faces), weighted by distance and by how far each faces
-  the same way as the surface (a wall's other side, the floor under it, do
-  not count). Where none there is lit, the next levels up; over the last
+  the same way as the surface (none past 53 degrees: a wall's other side, the
+  floor under it and the voxels where a wall meets a roof, which face
+  between the two and see what is behind the other, do not count). Where
+  those are not enough, a solid surface takes the same surface's voxels up
+  to two away on its first level (`bounce_along`: a wall just under its
+  ceiling; the coarser levels there hold the outside too, and drew a bright
+  line along a room's edges), then the next levels up; over the last
   brick before a window's edge it blends with the next level up, so the
   windows moving show no seams. The light replaces the flat sky and ground
   colours for diffuse, and dims the sky in reflections as much as the sky

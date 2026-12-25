@@ -1,6 +1,6 @@
 // Lights voxel bricks (src/voxel_light.h): for each filled voxel of the
 // bricks listed, whether the sun reaches it (a march through the voxel
-// world towards the sun) and the bounce and sky light reaching it (seven
+// world towards the sun) and the bounce and sky light reaching it (five
 // cones, voxel_gi.slang, averaged with its neighbours' on the same surface), into its light word. Bricks just put in the pool
 // are first cleared to "not lit" (cs_clear), so nothing reads what the pool
 // index held before.
@@ -254,8 +254,8 @@ float surface_mate(RWByteAddressBuffer light, ByteAddressBuffer pool, ByteAddres
 }
 
 // A face's gather averaged with those round it on the same surface, two voxels each way (a tent):
-// each looks along its own seven cones, so 25 together see as with many more, for the price of
-// seven. The surface is followed where it slopes; past an edge or under a wall it ends. A covered
+// each looks along its own five cones, so 25 together see as with many more, for the price of
+// five. The surface is followed where it slopes; past an edge or under a wall it ends. A covered
 // face (surface_covered) takes only its neighbours', the darker ones more: between a room's floor and
 // the street's under the wall, the light must not come in.
 static const int k_mates = 2;
