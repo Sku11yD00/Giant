@@ -331,18 +331,19 @@ GrimeValues grime_of(const Material& m) {
     float size = 3.0f;
     float ground = 0.0f;
     float up = 0.6f;
+    float seam = 0.0f;
     switch (m.surface) {
-    case Surface::standard: tone = 0.1f; noise = 0.2f; size = 3.0f; ground = 0.3f; up = 0.6f; break;
+    case Surface::standard: tone = 0.1f; noise = 0.2f; size = 3.0f; ground = 0.3f; up = 0.6f; seam = 0.08f; break;
     case Surface::flesh: tone = 0.0f; noise = 0.0f; break;
-    case Surface::wood: tone = 0.14f; noise = 0.15f; size = 1.5f; ground = 0.4f; up = 0.6f; break;
+    case Surface::wood: tone = 0.14f; noise = 0.15f; size = 1.5f; ground = 0.4f; up = 0.6f; seam = 0.08f; break;
     case Surface::glass: tone = 0.0f; noise = 0.0f; break;
-    case Surface::dirt: tone = 0.22f; noise = 0.3f; size = 4.0f; break;
+    case Surface::dirt: tone = 0.22f; noise = 0.3f; size = 4.0f; seam = 0.15f; break;
     case Surface::foliage: tone = 0.16f; noise = 0.1f; size = 2.0f; break;
-    case Surface::brick: tone = 0.03f; noise = 0.25f; size = 3.0f; ground = 0.5f; up = 0.8f; break;
-    case Surface::concrete: tone = 0.03f; noise = 0.25f; size = 4.0f; ground = 0.5f; up = 0.8f; break;
-    case Surface::metal: tone = 0.08f; noise = 0.2f; size = 2.0f; ground = 0.25f; up = 0.4f; break;
-    case Surface::stone: tone = 0.1f; noise = 0.3f; size = 4.0f; ground = 0.5f; up = 0.8f; break;
-    case Surface::plaster: tone = 0.02f; noise = 0.2f; size = 4.0f; ground = 0.4f; up = 0.8f; break;
+    case Surface::brick: tone = 0.03f; noise = 0.25f; size = 3.0f; ground = 0.5f; up = 0.8f; seam = 0.1f; break;
+    case Surface::concrete: tone = 0.03f; noise = 0.25f; size = 4.0f; ground = 0.5f; up = 0.8f; seam = 0.1f; break;
+    case Surface::metal: tone = 0.08f; noise = 0.2f; size = 2.0f; ground = 0.25f; up = 0.4f; seam = 0.05f; break;
+    case Surface::stone: tone = 0.1f; noise = 0.3f; size = 4.0f; ground = 0.5f; up = 0.8f; seam = 0.1f; break;
+    case Surface::plaster: tone = 0.02f; noise = 0.2f; size = 4.0f; ground = 0.4f; up = 0.8f; seam = 0.1f; break;
     case Surface::drywall: tone = 0.02f; noise = 0.08f; size = 3.0f; break;
     }
     const auto given = [](const std::optional<float>& v, float automatic, float lo, float hi) {
@@ -352,6 +353,7 @@ GrimeValues grime_of(const Material& m) {
     g.noise = given(m.grime.noise, noise, 0.0f, 1.0f);
     g.ground = given(m.grime.ground, ground, 0.0f, 1.0f);
     g.ground_height = given(m.grime.ground_height, up, k_grime_ground_height_min, k_grime_ground_height_max);
+    g.seam = given(m.grime.seam, seam, 0.0f, k_grime_seam_max);
     g.noise_size = given(m.grime.noise_size, size, k_grime_noise_size_min, k_grime_noise_size_max);
     return g;
 }
@@ -1071,6 +1073,7 @@ void write_wind(Json& material, const Material& m) {
         if (m.grime.noise_size) grime["noise_size"] = *m.grime.noise_size;
         if (m.grime.ground) grime["ground"] = *m.grime.ground;
         if (m.grime.ground_height) grime["ground_height"] = *m.grime.ground_height;
+        if (m.grime.seam) grime["seam"] = *m.grime.seam;
         material["grime"] = std::move(grime);
     }
     write_maps(material, m.maps);
@@ -4064,6 +4067,7 @@ void read_grime(Reader& r, const std::string& path, Grime& out, std::string& err
         optional("noise", out.noise, 0, 1);
         optional("noise_size", out.noise_size, k_grime_noise_size_min, k_grime_noise_size_max);
         optional("ground", out.ground, 0, 1);
+        optional("seam", out.seam, 0, k_grime_seam_max);
         optional("ground_height", out.ground_height, k_grime_ground_height_min, k_grime_ground_height_max);
         gr.finish();
     }

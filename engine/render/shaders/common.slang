@@ -232,6 +232,7 @@ struct Instance {
     bool laid;        // on the ground (a road): its depth raised in the eye's views (raster.slang)
     bool blotches_own;  // its grime's blotches laid in its own space (render::Blotches::own), not the world
     bool blotches_none; // it takes none (render::Blotches::none)
+    bool paved;         // it stands on a road (render::Blotches::paved): the ground does not creep up it
 };
 static const uint k_instance_bytes = 64;
 // gpu_layout.h's: an instance's material word holds the index, then the copy's tone over it.
@@ -240,6 +241,9 @@ static const uint k_copy_tone_shift = 20u;
 static const uint k_copy_tones = 256u;
 static const uint k_blotches_own_bit = 0x20000000u;
 static const uint k_blotches_none_bit = 0x10000000u;
+// How far up what stands on the ground it creeps, metres, from a material's flags (gpu::k_material_seam_shift).
+static const uint k_material_seam_bits = 0x03FC0000u;
+float seam_lip(uint flags) { return float((flags & k_material_seam_bits) >> 18u) * (0.5 / 255.0); }
 
 Instance load_instance(ByteAddressBuffer b, uint at) {
     Instance i;
@@ -250,8 +254,10 @@ Instance load_instance(ByteAddressBuffer b, uint at) {
     i.copy_tone = (tail.y >> k_copy_tone_shift) & (k_copy_tones - 1u);
     i.always_mesh = (tail.y & 0x80000000u) != 0u;
     i.laid = (tail.y & 0x40000000u) != 0u;
-    i.blotches_own = (tail.y & k_blotches_own_bit) != 0u;
-    i.blotches_none = (tail.y & k_blotches_none_bit) != 0u;
+    const uint blotches = tail.y & (k_blotches_own_bit | k_blotches_none_bit);
+    i.blotches_own = blotches == k_blotches_own_bit;
+    i.blotches_none = blotches == k_blotches_none_bit;
+    i.paved = blotches == (k_blotches_own_bit | k_blotches_none_bit);
     i.max_scale = asfloat(tail.z);
     const float3 anchor = asfloat(b.Load3(tail.w));
     i.model[0].w += anchor.x;
