@@ -1,7 +1,7 @@
 #pragma once
 
 // Nav links drawn in the editor's viewport (set_nav_view): each link the way a walker crosses it
-// (a jump's arc as walkers hop it, a drop's step off and fall, a climb's straight line), an
+// (a jump's arc as walkers hop it, a drop's walk off the edge and fall, a climb's straight line), an
 // arrow head where it lands (both ends of one taken both ways), a tick at each end and, near
 // the camera, its name. Coloured by kind; grey when switched off. Worked out as lines in window
 // points, which the viewport hands to ImGui: nothing here draws, so it is tested without a window.
@@ -36,8 +36,8 @@ inline constexpr float k_nav_link_head = 9.0f;          // an arrow head's lengt
 
 // A link's colour as drawn (full strength): by kind, or grey when it is switched off.
 u32 nav_link_colour(const world::NavLink& link);
-// The way a walker takes over the link, as world points (`out` cleared first): two ends for a
-// climb, three for a drop downwards, k_nav_link_arc_pieces + 1 along a jump's arc.
+// The way a walker takes over the link from `from`, as world points (`out` cleared first): two
+// ends for a climb or a drop that rises, k_nav_link_arc_pieces + 1 along a jump's arc or a drop's fall.
 void nav_link_way(const world::NavLink& link, std::vector<DVec3>& out);
 
 // The lines and names for the scene's links as the camera sees them in a window `width` x

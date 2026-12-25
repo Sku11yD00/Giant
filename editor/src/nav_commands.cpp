@@ -307,10 +307,10 @@ void register_nav_commands(ai::CommandRegistry& registry, EditorState& state) {
     add(registry,
         {"set_nav_view",
          "How nav links are drawn in the editor's viewport: `links` (default true) draws each link the way a walker "
-         "crosses it (a jump's arc, a drop's step off and fall, a climb's straight line) with an arrow head where "
+         "crosses it from `from` (a jump's arc, a drop's walk off the edge and fall, a climb's straight line) with an arrow head where "
          "it lands (both ends when taken both ways), a tick at each end and, within 40 m, its name; yellow jumps, "
          "orange drops, blue climbs, grey when switched off. `distance` (1 to 5000 m, default 150): how far from "
-         "the camera links are drawn, fading over the last third. `max_links` (0 to 4096, default 512): drawn at "
+         "the camera (to a link's nearest end or its middle) links are drawn, fading over the last third. `max_links` (0 to 4096, default 512): drawn at "
          "most. Never drawn while playing. View state: not saved, not undoable. Fields left out stay. Returns "
          "what get_nav_view does.",
          Json{{"type", "object"},

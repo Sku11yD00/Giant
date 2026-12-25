@@ -9161,21 +9161,34 @@ tried: a ledge climbed back up, people with activities at links, a save
 loaded in mid-air.)
 
 While editing, the viewport draws the links (`nav_link_view.h`,
-`set_nav_view`, `get_nav_view`; never while playing): each the way a walker
-crosses it (a jump's arc as `WalkerState` hops it, a drop's step off and
-fall, a climb's straight line), an arrow head where it lands (both ends of
-one taken both ways), a tick at each end and, within 40 m, its name; yellow
-jumps, orange drops, blue climbs, grey when switched off, fading over the
-last third of `distance` (150 m; 512 links at most by default).
-`nav_link_lines` turns the scene's list into lines in window points (as
-`project_to_window` puts points), cut 5 cm ahead of the camera and dropped
-when wholly off the window; `ViewportTools::draw_links` hands them to
-ImGui's background list. It draws nothing itself, so it is tested without
-a window; the lists are the viewport's own, kept between frames. View
-state: not saved. Limits: a link is drawn at the heights it was given, not
-at the ground's own there (which walkers use); the lines are not hidden
-behind what stands in front of them; with more links in reach than
-`max_links`, the first of the list are drawn, not the nearest.
+`set_nav_view`, `get_nav_view`; `ViewportTools::draw` returns before them
+while playing): each the way a walker crosses it from `from` (a jump's arc
+and a drop's fall as `WalkerState::crossing_point` has them, a climb's
+straight line), an arrow head where it lands (both ends of one taken both
+ways), a tick at each end and, within 40 m, its name; yellow jumps, orange
+drops, blue climbs, grey when switched off, fading over the last third of
+`distance` (150 m, to a link's nearest end or its middle; 512 links at most
+by default). `nav_link_lines` turns the scene's list into lines in window
+points (as `project_to_window` puts points), cut 5 cm ahead of the camera
+and clipped to the window and 16 points round it along the line itself
+(Liang and Barsky), so a link running past the camera is drawn where it
+is; a head is drawn only at an end that is itself in view.
+`ViewportTools::draw_links` hands the lines to ImGui's background list. It
+draws nothing itself, so it is tested without a window; the lists are the
+viewport's own, kept between frames. View state: not saved. (Stress: 4,096
+links of every kind seen 1,200 times, from inside links, from 1,000 km up,
+50,000 km from the origin, with fields of view of 1 to 170 degrees and
+windows a point wide: every line finite and within the window's margin,
+and every link wholly in view has each piece of its way where
+`project_to_window` puts it. Seven changes that break a rule each, made by
+hand, each failed a test. 0.16 ms a frame by default in the middle of
+4,096 links, 236 of them drawn. The smoke run checks the editor itself
+draws one and stops when turned off.) Limits: a link is drawn at the
+heights it was given, not at the ground's own there (which walkers use);
+the lines are not hidden behind what stands in front of them; with more
+links in reach than `max_links`, the first of the list are drawn, not the
+nearest; a drop taken both ways is drawn as it falls, not as it is climbed
+back.
 
 A long way (`SearchLimits::long_trip`, 128 m, or more between its ends) is
 searched in two layers. Every tile carries a coarse map of itself
