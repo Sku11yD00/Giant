@@ -595,9 +595,10 @@ struct PhysicsWorld::Impl {
     // where it is, not on its way: a brick at 10 m/s would go through a floor 20 cm thick. (Jolt's own sweep,
     // LinearCast, is not for all of them: it costs a big collapse most of its step again, lets lifts and
     // hands go through what is on them, and is no help to one that is touching a wall already.)
+    // (The engine's own vector, as in KinematicMove.)
     struct Middle {
         JPH::BodyID id;
-        JPH::RVec3 at;
+        DVec3 at;
     };
     std::vector<Middle> middles; // (scratch)
     JPH::BodyIDVector middles_of;
@@ -612,7 +613,7 @@ struct PhysicsWorld::Impl {
         for (const JPH::BodyID id : middles_of) {
             middle_kept[id.GetIndex()] = 1;
             const JPH::Body* b = look.TryGetBody(id);
-            if (b != nullptr && put_back_alone(*b)) middles.push_back({id, b->GetCenterOfMassPosition()});
+            if (b != nullptr && put_back_alone(*b)) middles.push_back({id, from_jolt_r(b->GetCenterOfMassPosition())});
         }
     }
     // (A ragdoll's bone is held by the others: it is swept, see create. Put back alone it would be torn off.)
@@ -628,7 +629,7 @@ struct PhysicsWorld::Impl {
         for (const JPH::BodyID id : woken_of) {
             if (middle_kept[id.GetIndex()] != 0) continue;
             const JPH::Body* b = look.TryGetBody(id);
-            if (b != nullptr && put_back_alone(*b)) middles.push_back({id, b->GetCenterOfMassPosition() - JPH::RVec3(b->GetLinearVelocity() * dt)});
+            if (b != nullptr && put_back_alone(*b)) middles.push_back({id, from_jolt_r(b->GetCenterOfMassPosition() - JPH::RVec3(b->GetLinearVelocity() * dt))});
         }
     }
     JPH::BodyIDVector woken_of; // (scratch)
@@ -642,16 +643,17 @@ struct PhysicsWorld::Impl {
         for (const Middle& w : middles) {
             const JPH::Body* b = look.TryGetBody(w.id);
             if (b == nullptr) continue;
-            const JPH::Vec3 moved(b->GetCenterOfMassPosition() - w.at);
+            const JPH::RVec3 was = to_jolt(w.at);
+            const JPH::Vec3 moved(b->GetCenterOfMassPosition() - was);
             const float moved_sq = moved.LengthSq();
             if (moved_sq < 1e-8f) continue; // (a tenth of a millimetre: more, and one creeps in unseen)
             const float thin = b->GetShape()->GetInnerRadius();
             JPH::RayCastResult hit;
             // (Begun inside something it is on its way out.)
-            if (!system.GetNarrowPhaseQueryNoLock().CastRay(JPH::RRayCast(w.at, moved), hit, broad, object) || !(hit.mFraction > 0.0f)) continue;
+            if (!system.GetNarrowPhaseQueryNoLock().CastRay(JPH::RRayCast(was, moved), hit, broad, object) || !(hit.mFraction > 0.0f)) continue;
             const JPH::Body* wall = look.TryGetBody(hit.mBodyID);
             if (wall == nullptr) continue;
-            const JPH::RVec3 met = w.at + hit.mFraction * moved;
+            const JPH::RVec3 met = was + hit.mFraction * moved;
             const JPH::Vec3 out = wall->GetWorldSpaceSurfaceNormal(hit.mSubShapeID2, met);
             const float into = -moved.Dot(out);
             if (!(into > 0.0f)) continue; // (up out of the ground it was under)
@@ -676,7 +678,7 @@ struct PhysicsWorld::Impl {
             // (Not out into another wall: then where it was.)
             JPH::RayCastResult other;
             const JPH::RVec3 off = met + JPH::RVec3(1e-3f * out);
-            if (system.GetNarrowPhaseQueryNoLock().CastRay(JPH::RRayCast(off, JPH::Vec3(to - off)), other, broad, object)) to = w.at;
+            if (system.GetNarrowPhaseQueryNoLock().CastRay(JPH::RRayCast(off, JPH::Vec3(to - off)), other, broad, object)) to = was;
             put.SetPosition(w.id, b->GetPosition() + (to - b->GetCenterOfMassPosition()), JPH::EActivation::DontActivate);
         }
     }
