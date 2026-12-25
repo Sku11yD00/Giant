@@ -13947,12 +13947,13 @@ voxels, in the world), so the image is as sharp moving as standing still.
   frame or two late against the bricks lit then and fits it as a fixed part
   and a part a brick (least squares, newer frames weighing more:
   `VoxelLightBudget`; 4 frames in every 64 light half the bricks, so the fit
-  sees more than one count, and a time over 1.25 times the fit's is put
-  down to the bricks at once, the fit starting again), and lights what fits
-  the time, all of them where the fixed part alone is over it and they add
-  little (on a big GPU the bricks are lit side by side, so the pass takes
+  sees more than one count, and a time over 1.25 times the fit's three
+  frames running is put down to the bricks, the fit starting again), and
+  lights what fits the time, a quarter of it always the bricks' however
+  long the fixed part takes (on a big GPU the bricks are lit side by side, so the pass takes
   about its slowest brick's time however few: a time split evenly over the
-  bricks held a forest at 32 bricks and 5.3 ms on an RTX 5090), never under 32 bricks (twice that while over four times as many new
+  bricks held a forest at 32 bricks and 5.3 ms on an RTX 5090; so did a fit
+  over 30 frames of jittering times, a round of the pool taking up to 15 s), never under 32 bricks (twice that while over four times as many new
   bricks wait to be lit, flying into new ground; the new bricks'
   clears, a plain fill, are left out of the "gi" timing, and a timing is taken only where
   the last two frames lit about as many bricks, within 5%, as it is a
@@ -13967,7 +13968,9 @@ voxels, in the world), so the image is as sharp moving as standing still.
   turned about its normal and drawn in or out by a hash of its place, and
   each face's gather is then averaged with those round it on the same
   surface, two voxels each way (`surface_average`; the brick's own of this
-  round, the next bricks' of the last; one with something standing on it,
+  round, the next bricks' of the last, held within three times what the brick's own
+  range over there: else old light lingered along the bricks' edges round
+  after round, a grid of lines on a wood's dark ground; one with something standing on it,
   the floor under a wall, is left out and takes its neighbours' instead,
   the darker more): together they see as with many
   more cones, for the price of five and a few loads. (With one set for
@@ -14068,7 +14071,10 @@ voxels, in the world), so the image is as sharp moving as standing still.
   voxels face between the two and see what is behind the other). Where
   those are not enough, a solid surface takes the same surface's voxels up
   to two away on each blend's first level, none with something standing
-  between (`bounce_along`: a wall just under its
+  between (`bounce_along`, on the finest level alone, 32 m about the eye, as
+  the check for turned voxels: farther off a room's edges may show a faint
+  line, but in a wood the ground looked so for every point, 8.2 ms at 4K on an
+  RTX 5090 instead of 3.6; a wall just under its
   ceiling; the coarser levels there hold the outside too, and drew a bright
   line along a room's edges), then the next levels up; over the last
   brick before a window's edge it blends with the next level up, so the
