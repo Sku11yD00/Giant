@@ -56,7 +56,7 @@ float decal_distance_at(uint shape, float2 q, uint seed, float phase) {
     if (shape == 2) { // ring
         return 0.18 - abs(r - 0.72);
     }
-    if (shape == 3) { // splat: a disc with a seeded, wobbly rim
+    if (shape == 3 || shape == 6) { // splat; a dent, its rim as uneven: a disc with a seeded, wobbly rim
         const float a = atan2(q.y, q.x);
         const float rim = 0.68 + 0.12 * sin(3.0 * a + phase) + 0.07 * sin(5.0 * a + 2.0 * phase) +
                           0.04 * sin(11.0 * a + 3.0 * phase);
@@ -84,13 +84,42 @@ float decal_distance_at(uint shape, float2 q, uint seed, float phase) {
         const float width = 0.09 * saturate(1.0 - r);
         return min((width - edge) / 3.0, 1.0 - r);
     }
+    if (shape == 7) { // web: cracks out from the blow, rings of them broken from spoke to spoke
+        const float spokes = 17.0;
+        const float turn = atan2(q.y, q.x) / 6.2831853 + 0.5; // 0 to 1
+        const int at = int(floor(turn * spokes));
+        float nearest = 1e9;
+        int sector = at; // between which two spokes
+        for (int k = at - 1; k <= at + 1; ++k) {
+            const uint wrapped = uint((k + 17) % 17);
+            const uint h = hash_uint(wrapped * 73856093u ^ seed);
+            const float angle = ((float(k) + 0.5 + 0.7 * (hash01(h) - 0.5)) / spokes - 0.5) * 6.2831853;
+            // (Kinked a little as it runs.)
+            const float bend = 0.05 * sin(r * 11.0 + 6.2831853 * hash01(h ^ 0x51ed27u));
+            const float2 way = float2(cos(angle + bend * r), sin(angle + bend * r));
+            const float along = dot(q, way);
+            const float reach = 0.55 + 0.45 * hash01(h ^ 0x9e3779b9u); // some stop short
+            const float off = abs(q.x * way.y - q.y * way.x);
+            if (along > 0.0 && r < reach) nearest = min(nearest, off + 0.009 * saturate(r / reach));
+            if (k <= at && q.x * way.y - q.y * way.x < 0.0) sector = k;
+        }
+        for (uint ring = 0; ring < 3; ++ring) {
+            const uint h = hash_uint(uint((sector + 17) % 17) * 19349663u ^ ring * 83492791u ^ seed);
+            if (hash01(h) < 0.15 + 0.2 * float(ring)) continue; // broken here
+            const float at_r = (0.15 + 0.17 * float(ring)) * (0.88 + 0.24 * hash01(h ^ 0x7f4a7c15u));
+            // (Straight from spoke to spoke, as glass breaks.)
+            nearest = min(nearest, abs(r * cos(6.2831853 * (turn - (float(sector) + 1.0) / spokes)) - at_r) + 0.004);
+        }
+        const float crushed = 0.05 - r; // where it was struck: powder
+        return max(min(0.011 - nearest, 1.0 - r), crushed);
+    }
     return 1.0 - r; // disc
 }
 
 float splat_phase(uint seed) { return hash01(seed) * 6.2831853; }
 
 float decal_distance(uint shape, float2 q, uint seed) {
-    return decal_distance_at(shape, q, seed, shape == 3 ? splat_phase(seed) : 0.0);
+    return decal_distance_at(shape, q, seed, (shape == 3 || shape == 6) ? splat_phase(seed) : 0.0);
 }
 
 // How far (0 to 1 of its depth) a hole decal sinks at q: its shape's distance inside, over the
@@ -174,10 +203,10 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
         const float aa = max(pixel_size * 2.0 * max(length(d.rows[0].xyz), length(d.rows[2].xyz)), 1e-5);
         // Cracks are thin (their distance peaks near 0.03): soften them in
         // proportion, so the default softness still stamps them fully.
-        const float softness = shape == 4 ? d.softness * 0.1 : d.softness;
+        const float softness = shape == 4 || shape == 7 ? d.softness * 0.1 : d.softness;
         const float w = max(softness, aa);
         const float2 q0 = p.xz * 2.0;
-        const float phase = shape == 3 ? splat_phase(d.seed) : 0.0;
+        const float phase = shape == 3 || shape == 6 ? splat_phase(d.seed) : 0.0;
         const float distance0 = decal_distance_at(shape, q0, d.seed, phase);
         const float mask = saturate(distance0 / w + 0.5 * aa / w);
         if (hole > 0.0 && facing > 0.0 && mask > 0.0) {
@@ -231,6 +260,10 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
                     const float3 hn = safe_normalize(n + tx * sx + tz * sz, n);
                     const float a = d.color_opacity.a * mask * facing * depth;
                     n = safe_normalize(lerp(n, hn, a), n);
+                    if (shape == 6) {
+                        base *= lerp(1.0, 0.7, deep * a); // (pushed in: a little less sky, the paint its own)
+                        continue;
+                    }
                     const float shade = lerp(1.0, 0.35, deep); // (a hole's floor sees little sky)
                     base = lerp(base, d.color_opacity.rgb * shade, a);
                     roughness = lerp(roughness, d.emissive_roughness.a, a);
@@ -240,6 +273,7 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
                 }
             }
         }
+        if (shape == 6) continue; // (a dent seen from its own plane, or past its lip)
         const float a = d.color_opacity.a * mask * facing * depth;
         base = lerp(base, d.color_opacity.rgb, a);
         roughness = lerp(roughness, d.emissive_roughness.a, a);

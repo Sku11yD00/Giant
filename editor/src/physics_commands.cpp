@@ -107,6 +107,14 @@ Json wet_json(const PhysicsState& p) {
     return {{"count", p.wet().size()}, {"in_water", p.wet().in_water()}, {"things", things}};
 }
 
+Json marks_json(const PhysicsState& p) {
+    const DamageMarks& m = p.marks();
+    const std::array<u32, DamageMarks::k_kinds> n = m.count();
+    Json out{{"on", m.settings.on}, {"most", m.settings.most}, {"count", m.size()}};
+    for (usize k = 0; k < n.size(); ++k) out[to_string(static_cast<DamageMarks::Kind>(k))] = n[k];
+    return out;
+}
+
 Json physics_json(const EditorState& state) {
     const PhysicsState& p = *state.physics;
     const sim::PhysicsStats w = p.world().stats();
@@ -133,6 +141,9 @@ Json physics_json(const EditorState& state) {
             {"broken_kits", s.broken_kits},
             {"loose_pieces", s.loose_pieces},
             {"rubble", s.rubble},
+            {"strikers", p.world().strikers()},
+            {"blows", {{"footfall", p.blow_count(PhysicsState::BlowKind::footfall)},
+                       {"limb", p.blow_count(PhysicsState::BlowKind::limb)}}},
             {"trees", {{"trunks", f.trunks},
                        {"waiting", f.waiting},
                        {"falling", f.falling},
@@ -151,7 +162,8 @@ Json physics_json(const EditorState& state) {
             {"dust", {{"puffs", d.puffs}, {"emitted", d.emitted}, {"merged", d.merged}, {"dropped", d.dropped},
                       {"events_dropped", d.events_dropped}}},
             {"moving_water", moving_water_json(state)},
-            {"wet", wet_json(p)}};
+            {"wet", wet_json(p)},
+            {"marks", marks_json(p)}};
 }
 
 CommandResult no_physics() { return CommandResult::failure("physics is not available"); }
@@ -391,7 +403,10 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
          "glossier up to how far it went in: `line` 0 to 1 of its height, `amount` 1 in the water drying to "
          "0 over 90 s of play; `count`, `in_water`, and `things` the wettest first, 64 at most, each its "
          "`entity` (0: none, as for a loose piece of a kit or a tree's trunk, or the player), `body` (0: a "
-         "character), whether a `character` and the `player` (not drawn wet: it has no body to see)).",
+         "character), whether a `character` and the `player` (not drawn wet: it has no body to see)); `strikers`: "
+         "bodies that strike what is fixed as they move into it (a giant's limbs); `blows`: since the "
+         "simulation began, `footfall` (impact) and `limb` blows (a kick, a limb pushing into a wall); `marks`: "
+         "the `cracks`, `dent`, `web` (glass) and `gouge` (wood) marks blows have left (set_damage_marks).",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}},
          true,
          [&state](const Json&, CommandContext&) {
@@ -509,7 +524,7 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
          "strength snap and topple away from the point. Within 600 m of the camera loose pieces fall as "
          "bodies (4096 at most); farther, or past that, they come down at once as rubble lying flat, and "
          "trees with no trunk body (beyond about 400 m) are laid down where they fall. What comes down throws "
-         "up dust. Stopping the simulation puts every piece back, stands every tree up and clears the dust. Returns `loosened` (pieces), `felled` (trees) and get_physics.",
+         "up dust, and what stands round it is marked (set_damage_marks). Stopping the simulation puts every piece back, stands every tree up and clears the dust. Returns `loosened` (pieces), `felled` (trees) and get_physics.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", {"point", "radius", "impulse"}},
@@ -638,6 +653,31 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
          [&state](const Json& args, CommandContext&) {
              if (state.physics == nullptr) return no_physics();
              return CommandResult::success(ballistics_json(state, args.value("hits", 16u)));
+         }});
+
+    add(registry,
+        {"set_damage_marks",
+         "The marks blows leave on what they do not break, by themselves and by what is hit (its material's "
+         "`surface`): cracks round a chipped hollow in concrete, stone, brick and plaster, a dent in metal, a web of "
+         "cracks in glass, a gouge along the grain in wood; none on flesh, dirt or foliage. `on` (default true; false "
+         "takes them all away), `most` kept at once (default 2048, the oldest make way), `clear` true: takes those "
+         "there are away. They go when simulating stops. View state, not saved or undoable. Returns get_physics's `marks`.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"properties",
+               {{"on", {{"type", "boolean"}}},
+                {"most", {{"type", "integer"}, {"minimum", 0}, {"maximum", DamageMarks::k_most_marks}}},
+                {"clear", {{"type", "boolean"}}}}}},
+         false,
+         [&state](const Json& args, CommandContext&) {
+             if (state.physics == nullptr) return no_physics();
+             DamageMarks& marks = state.physics->marks();
+             DamageMarks::Settings s = marks.settings;
+             s.on = args.value("on", s.on);
+             s.most = args.value("most", s.most);
+             if (args.value("clear", false)) marks.clear();
+             marks.set_settings(s);
+             return CommandResult::success(marks_json(*state.physics));
          }});
 
     add(registry,

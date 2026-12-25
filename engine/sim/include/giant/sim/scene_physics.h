@@ -173,6 +173,8 @@ public:
         std::optional<u32> piece; // a kit placement's piece, as its index in the kit
     };
     Owner owner_of(BodyId body, u32 part) const;
+    // Whether the body is what stands of a breakable kit: it gives way to a blow hard enough.
+    bool breaks(BodyId body) const;
     // Bullets' blows (N s) on breakable kit placements' standing pieces:
     // a piece's blows add up (wear), and once they come to the kit's
     // strength it comes loose, pushed along `direction`, with what it held
@@ -186,6 +188,9 @@ public:
         u32 piece = 0;
         float blow = 0.0f;
         Vec3 direction{};
+        // How fast (m/s) a piece it brings down is thrown along `direction` (0: a bullet's
+        // nudge). A giant's kick throws what it breaks.
+        float speed = 0.0f;
     };
     std::vector<usize> strike(std::span<const Strike> strikes);
     // Where the camera is (the near ring: loose pieces within
@@ -226,6 +231,11 @@ public:
     // (still queued: it is made where `to` puts it, at that scale).
     bool drive(world::EntityId id, const world::Transform& to, bool jump);
     bool driven(world::EntityId id) const { return m_driven.count(id) != 0; }
+    // Where a driven entity was last sent (none: not driven, or not sent anywhere yet).
+    std::optional<world::Transform> driven_at(world::EntityId id) const {
+        const auto it = m_driven.find(id);
+        return it != m_driven.end() ? it->second.sent : std::nullopt;
+    }
     usize driven_count() const { return m_driven.size(); }
     ScenePhysicsStats stats() const;
     // True while ground near `at` (its tile and those round it) is still on

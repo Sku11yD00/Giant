@@ -6660,8 +6660,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
 
     // Decals in view, binned into screen tiles (lit view only).
-    if (!frame.decals.empty() && settings.debug_view == DebugView::lit) {
-        bin_decals(frame.decals, frame.view.position, view_proj, frustum, width, height, *m_decal_bins);
+    if ((!frame.decals.empty() || !frame.decals_over.empty()) && settings.debug_view == DebugView::lit) {
+        bin_decals(frame.decals, frame.view.position, view_proj, frustum, width, height, *m_decal_bins, frame.decals_over);
     } else {
         m_decal_bins->decals.clear();
         m_decal_bins->overflow = false;

@@ -2228,7 +2228,8 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
          "Makes a kit a building that breaks, or not: while simulating, a piece struck hard enough (a "
          "falling or thrown dynamic entity, or `impact`) comes loose and falls, and so does whatever no "
          "longer stands on the ground through touching pieces (those at the kit's bottom stand on it). "
-         "`strength`: the blow (N s, about mass times speed) a piece takes, 0 for 1500. Stopping the "
+         "`strength`: the blow (N s, about mass times speed) a piece takes, 0 for 1500 (a glass piece "
+         "2% of it: a pane goes at a touch). Stopping the "
          "simulation puts every piece back. Undoable.",
          Json{{"type", "object"},
               {"additionalProperties", false},

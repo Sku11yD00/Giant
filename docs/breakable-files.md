@@ -41,7 +41,7 @@ House                (an empty; extras: giant_breakable = 1, giant_material = "b
 | --- | --- | --- |
 | `giant_breakable` | 1 on the root | (required) |
 | `giant_material` | concrete, brick, stone, wood, plaster, drywall, glass or metal: the piece's material `surface` in Giant (its weight, and its bullet, sound and dust behaviour) | its parent's, then the root's, else what its look says |
-| `giant_strength` | the blow in N·s it takes to come loose | the kit's (1500) |
+| `giant_strength` | the blow in N·s it takes to come loose | the kit's (1500), a glass piece 2% of it |
 | `giant_support` | 1: it carries weight (a column, a beam, a load-bearing wall) | 0 |
 | `giant_anchor` | 1: it stands as if on the ground whatever its height | 0 |
 

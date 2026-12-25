@@ -902,7 +902,10 @@ an offline cooker can use it without a device.
   the steps can miss a splat rim lobe thinner than a step. Its cost is up
   to 20 shape lookups a pixel (the stamp's own edge, 12 steps, 4
   halvings, the landing and 2 for the slope), only on pixels inside a hole stamp seen from
-  above; a splat's rim phase is taken once per decal.
+  above; a splat's rim phase is taken once per decal. A `dent` is such a
+  hole that keeps the surface's own colour and finish (metal pushed in); a
+  `web` is glass cracked round where it was struck: 17 kinked spokes and
+  straight pieces of three broken rings, all from its seed.
 - **Local lights (lights part L2a, `src/lights.h`, `shaders/lights.slang`).**
   `FrameInput::lights` takes lamps: points, and spots shining down a cone
   (inner and outer half angles, a smooth edge between). Light at distance
@@ -4279,6 +4282,34 @@ cubes, spheres, planes and hulls collide, and no sphere flattened under a
 centimetre); the part index assumes every piece built a shape; damage is not
 saved (N4 part 8); a hand-made kit's pieces break whole (a pre-cut file's
 come apart by level, below).
+
+### Limbs that strike, and the marks blows leave (destruction PR 2)
+
+A kinematic body can be a striker (`PhysicsWorld::set_striker`: a giant's
+limbs, made by `LimbState`). After each fixed step every striker moving at
+`k_least_strike_speed` or more is met against the fixed bodies it overlaps
+(not height fields), and each part it moves into is a `ContactHit` with
+`striker`: the first touch a whole blow (its mass times the closing speed),
+pushing on that much each `k_press_seconds`. The cost is held: at most
+`k_most_met` contacts a striker and `k_most_met_step` a step are looked at,
+`k_most_strikes` reported, shared evenly (each striker's hardest first), and
+the next step begins with the first striker this one did not reach.
+`ScenePhysics::break_from_hits` wears breakable kits down with them.
+`set_part_of` keeps a giant's own limbs from holding the character she walks as.
+
+A walker too wide for a character strides (`WalkerState::stride`). It keeps
+its radius from what is fixed, but walks up to a breakable kit with only its
+body's depth (`k_core_share`), so its limbs reach it; held there it pushes
+with its weight, by how fast it goes into the wall (`PhysicsState::shove`).
+
+What a blow leaves on what it did not break is a mark (`DamageMarks`,
+editor): cracks, a dent, a web in glass or a gouge along wood's grain, by the
+surface, sized by the cube root of the blow. A mark is kept in the frame of
+its entity or kit piece, so it moves with a loose piece or a driven thing,
+and when a piece splits it goes to the child that had its place. Marks are
+decals (`FrameInput::decals_over`, after the scene's own, which are not
+copied for them), 2,048 kept by default (`set_damage_marks`), 64 made a step
+at most, the oldest let go. They go when the simulation stops.
 
 ### Pre-cut breakable files (destruction PR 1)
 

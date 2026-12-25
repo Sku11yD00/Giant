@@ -15,6 +15,8 @@ constexpr double k_queue_metres = 8.0;  // within this of a link's start one is 
 constexpr double k_queue_patience = 8.0;
 constexpr double k_pack_apart = 1.0; // metres between two walkers' ends within which they are one crowd (one standing ends the other's walk)
 constexpr double k_link_wait_seconds = 3.0; // one waits this long for a link's far end to be free
+constexpr float k_least_shove = 0.02f;   // m/s times its size: slower into a wall is brushing along it
+constexpr double k_shove_patience = 5.0; // times as long pushing at what may give
 constexpr double k_stuck_share = 0.33;  // moved less than this share of what it was steered to: stuck
 constexpr float k_refit = 0.02f;        // its size this far (a share) from its character's: made again
 constexpr float k_step_over = 0.3f;     // others under this share of its width are stepped over
@@ -150,6 +152,7 @@ bool WalkerState::fit(Walker& w) {
     }
     if (w.striding) {
         w.striding = false;
+        w.shoving = false;
         if (!make_character(w)) return false;
         world.set_character_velocity(w.character, {w.velocity.x, -w.fall, w.velocity.z});
         w.fall = 0.0f;
@@ -780,8 +783,8 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                     continue;
                 }
             }
-            // Circling a crowded end (nothing holds it, nothing lets it in): there, after a while.
-            const bool near_end = w.follow.remaining(w.feet) < 3.0 * static_cast<double>(std::max(w.size, 1.0f));
+            // Circling a crowded end (nothing holds it, nothing lets it in): there, after a while. (Not one pushing at a wall.)
+            const bool near_end = !w.shoving && w.follow.remaining(w.feet) < 3.0 * static_cast<double>(std::max(w.size, 1.0f));
             w.near_end_for = near_end ? w.near_end_for + simulated : 0.0;
             if (st.arrived || w.near_end_for > k_near_end_seconds) {
                 w.phase = Phase::arrived;
@@ -810,7 +813,9 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                     // Its test runs k_queue_patience times as long, for that much less ground.)
                     const double queue = k_queue_metres * static_cast<double>(std::max(w.size, 1.0f));
                     if (w.landed && std::hypot(w.feet.x - w.landed->x, w.feet.z - w.landed->z) > queue) w.landed.reset();
-                    const double patience = (to_link && w.follow.remaining(w.feet) < queue) || w.landed ? 1.0 / k_queue_patience : 1.0;
+                    const double patience = (to_link && w.follow.remaining(w.feet) < queue) || w.landed ? 1.0 / k_queue_patience
+                                            : w.shoving                                                       ? 1.0 / k_shove_patience
+                                                                                                              : 1.0;
                     w.stuck_for += simulated * patience;
                     w.expected += static_cast<double>(std::hypot(velocity.x, velocity.z)) * simulated * patience;
                 }
@@ -924,8 +929,21 @@ void WalkerState::stride(Walker& w, u32 steps) {
     fixed.fixed_only = true;
     const float dt = static_cast<float>(sim::PhysicsWorld::k_step_seconds);
     const float r = w.radius();
+    // What gives way to her does not keep her at arm's length: she walks up to it with her body
+    // (her limbs strike it from there), held by what still stands.
+    const float core = k_core_share * r;
+    sim::PhysicsWorld::RayFilter gives = fixed, holds = fixed;
+    gives.accept = [this](sim::BodyId body, u64) { return m_physics.bodies().breaks(body); };
+    holds.accept = [this](sim::BodyId body, u64) { return !m_physics.bodies().breaks(body); };
     const float step = std::min(m_nav.settings().step_height * w.size, 0.5f * w.height * w.size);
     const double knee = static_cast<double>(step);
+    // What held it that may give, how it went at it, and for how many of the steps.
+    std::optional<sim::RayHit> held;
+    Vec3 held_way{};
+    float held_speed = 0.0f;
+    u32 held_steps = 0;
+    u32 stopped = 0; // of those, the ones it was held in, not only slowed
+    w.shoving = false;
     const u64 now = world.stats().steps;
     for (u32 i = 0; i < steps; ++i) {
         w.previous = w.feet;
@@ -943,16 +961,35 @@ void WalkerState::stride(Walker& w, u32 steps) {
             const Vec3 along{v.x / fast, 0.0f, v.z / fast};
             const Vec3 side{along.z, 0.0f, -along.x};
             std::optional<sim::RayHit> first;
-            for (const float across : {0.0f, -0.7f, 0.7f}) {
-                const DVec3 from = w.feet + DVec3{static_cast<double>(side.x * across * r), knee,
-                                                  static_cast<double>(side.z * across * r)};
-                const std::optional<sim::RayHit> hit = world.raycast(from, along, static_cast<double>(fast * dt + r), fixed);
-                if (hit && hit->distance > 1e-4 && (!first || hit->distance < first->distance)) first = hit;
+            bool pushed = false; // it is something that may give
+            // (Across the same width; how near it comes is what differs.)
+            const auto look = [&](float reach, const sim::PhysicsWorld::RayFilter& filter) {
+                for (const float across : {0.0f, -0.7f, 0.7f}) {
+                    const DVec3 from = w.feet + DVec3{static_cast<double>(side.x * across * r), knee,
+                                                      static_cast<double>(side.z * across * r)};
+                    const std::optional<sim::RayHit> hit = world.raycast(from, along, static_cast<double>(fast * dt + reach), filter);
+                    if (hit && hit->distance > 1e-4 && (!first || hit->distance < first->distance)) first = hit;
+                }
+            };
+            look(r, holds);
+            if (!first) {
+                look(core, gives);
+                pushed = first.has_value() && tries == 0;
             }
             if (!first) break;
-            const Vec3 n{first->normal.x, 0.0f, first->normal.z};
+            Vec3 n{first->normal.x, 0.0f, first->normal.z};
+            // (Met on the very edge of a block, the seam between two: its side's normal, not the wall's.)
+            if (pushed && dot(n, along) > -0.01f) n = along * -1.0f;
             const float flat = std::hypot(n.x, n.z);
             const float into = flat > 1e-3f ? (v.x * n.x + v.z * n.z) / flat : -1.0f;
+            // Pushed as hard as it goes into it, straight in (brushed along, hardly).
+            if (pushed && flat > 1e-3f && into < -k_least_shove * w.size) {
+                held = first;
+                held_way = {-n.x / flat, 0.0f, -n.z / flat};
+                held_speed = -into;
+                ++held_steps;
+                stopped += static_cast<double>(fast + into) < k_stuck_share * static_cast<double>(fast) ? 1u : 0u;
+            }
             if (tries == 1 || !(flat > 1e-3f) || into >= 0.0f) {
                 v = {};
                 break;
@@ -1003,6 +1040,15 @@ void WalkerState::stride(Walker& w, u32 steps) {
             }
         }
         w.feet = to;
+    }
+    if (held) {
+        // Its weight behind it (a person of 1.8 m: 80 kg; by the cube of its height), a blow at its
+        // walk's speed each k_press_seconds it pushes on.
+        const float tall = w.height * w.size / 1.8f;
+        const float share = static_cast<float>(static_cast<double>(held_steps) * sim::PhysicsWorld::k_step_seconds /
+                                               sim::PhysicsWorld::k_press_seconds);
+        w.shoving = stopped > 0;
+        m_physics.shove(w.entity, *held, held_way, 80.0f * tall * tall * tall * held_speed * share, held_speed);
     }
 }
 

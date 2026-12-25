@@ -650,6 +650,10 @@ enum class DecalShape : u32 {
     // left out); `softness` fades its top edge (the waterline), as a
     // fraction of the box's height. `opacity`: how wet (1 soaked).
     wet,
+    // Dented (metal): the surface looks pushed in, `depth` deep at the middle, its own colour and
+    // finish kept (the decal's are left out).
+    dent,
+    web, // glass cracked round where it was struck (seeded): spokes and broken rings
 };
 
 // A box that stamps a material onto whatever surfaces lie inside it, seen
@@ -668,7 +672,7 @@ struct Decal {
     float softness = 0.1f; // edge fade, as a fraction of the stamp
     u32 seed = 0;          // varies splat and cracks
     // A hole this many metres deep seen in it (0: flat): disc, rectangle and splat stamps look
-    // sunk into the surface (a pothole, a crater) by parallax, their walls and floor shaded
+    // sunk into the surface (a pothole, a crater; a dent, always) by parallax, their walls and floor shaded
     // with the bent normal and darker deeper; the surface itself stays where it is (its
     // outline, shadows and what stands on it do not change). The walls slope over `softness`
     // of the stamp (small: a pothole's steep sides; large: a crater's bowl). Up to
@@ -1962,6 +1966,7 @@ struct FrameInput {
     // k_max_terrain_layers).
     std::span<const TerrainLayer> terrain_layers;
     std::span<const Decal> decals;
+    std::span<const Decal> decals_over; // more, drawn over those (what comes and goes: the scene's need no copy)
     // Dust in the air, nearest first (lit views; past k_max_dust_puffs left out).
     std::span<const DustPuff> dust;
     // Characters' bodies in the light (lit views; see Occluder).

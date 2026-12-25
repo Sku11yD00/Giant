@@ -33,7 +33,8 @@ struct DecalBins {
 gpu::Decal to_gpu(const Decal& decal, const DVec3& camera);
 
 // `view_proj` takes camera-relative positions to clip space.
+// (`over`: more of them, drawn over those.)
 void bin_decals(std::span<const Decal> decals, const DVec3& camera, const Mat4& view_proj,
-                const geometry::Frustum& frustum, u32 width, u32 height, DecalBins& out);
+                const geometry::Frustum& frustum, u32 width, u32 height, DecalBins& out, std::span<const Decal> over = {});
 
 } // namespace giant::render

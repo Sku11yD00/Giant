@@ -4,8 +4,10 @@
 
 #include "giant_test.h"
 
+#include <set>
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 using namespace giant;
 using namespace giant::sim;
@@ -868,4 +870,190 @@ GIANT_TEST("breakage: a hull piece's bounds are its own however far its origin, 
     for (int i = 0; i < 600 && (loose(follow, t, 2)->moving() || loose(follow, t, 3)->moving()); ++i) run(physics, follow, scene, 1);
     const auto after = physics.raycast({0.0, 10.0, 0.0}, {0.0f, -1.0f, 0.0f}, 20.0);
     GIANT_CHECK(after && after->point.y < 1.6);
+}
+
+namespace {
+// A kinematic "shin" (a capsule 0.4 m in radius, 2.2 m long: under a roof at 3 m, standing) at `at`, striking as `mass` kg.
+BodyId shin(PhysicsWorld& physics, DVec3 at, float mass) {
+    BodyDesc d;
+    d.motion = Motion::kinematic;
+    d.position = at;
+    d.parts.push_back({CapsuleShape{0.7f, 0.4f}});
+    const BodyId id = physics.add(d);
+    physics.set_striker(id, mass);
+    return id;
+}
+
+// Sends the shin along x at `speed` m/s for `steps` fixed steps (as a giant's limb is sent each frame).
+void swing(PhysicsWorld& physics, ScenePhysics& follow, Scene& scene, BodyId id, DVec3& at, double speed, int steps) {
+    for (int i = 0; i < steps; ++i) {
+        at.x += speed / 60.0;
+        physics.move_kinematic(id, at, Quat{});
+        const world::SceneChanges c = scene.take_changes();
+        follow.sync(scene, c.ids, c.all);
+        physics.step(1.0 / 60.0);
+        follow.update_poses();
+    }
+}
+} // namespace
+
+GIANT_TEST("breakage: a giant's shin kicked through a house's wall knocks it out; one standing in it strikes nothing") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    ScenePhysics follow(physics);
+    Scene scene;
+    ground(scene);
+    scene.kits.push_back(house());
+    const EntityId h = place(scene, "house", {0.0, 0.0, 0.0});
+    run(physics, follow, scene, 1);
+    // Standing still against the east wall: no blow, however heavy.
+    DVec3 at{2.3, 1.6, 0.0};
+    const BodyId s = shin(physics, at, 50000.0f);
+    GIANT_CHECK(physics.strikers() == 1);
+    run(physics, follow, scene, 30);
+    GIANT_CHECK(follow.stats().broken_kits == 0);
+    // Kicked in at 8 m/s, 2,000 kg (16,000 N s): the wall comes loose at once, thrown in; the roof stays.
+    at = {3.5, 1.6, 0.0};
+    physics.set_transform(s, at, Quat{});
+    physics.set_striker(s, 2000.0f);
+    bool struck = false;
+    for (int i = 0; i < 20 && !struck; ++i) {
+        swing(physics, follow, scene, s, at, -8.0, 1);
+        for (const ContactHit& hit : physics.hits()) struck = struck || (hit.striker && !hit.pressed && hit.a == s);
+    }
+    GIANT_CHECK(struck);
+    run(physics, follow, scene, 2);
+    GIANT_CHECK(loose(follow, h, 3) != nullptr);
+    GIANT_CHECK(loose(follow, h, 4) == nullptr && loose(follow, h, 0) == nullptr);
+    // No longer a striker (mass 0), and one removed is forgotten.
+    physics.set_striker(s, 0.0f);
+    GIANT_CHECK(physics.strikers() == 0);
+    physics.set_striker(s, 10.0f);
+    physics.remove(s);
+    run(physics, follow, scene, 1);
+    GIANT_CHECK(physics.strikers() == 0);
+}
+
+GIANT_TEST("breakage: a slow shoulder pushed into a wall wears it through over time; glass gives at once") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    ScenePhysics follow(physics);
+    Scene scene;
+    ground(scene);
+    world::Kit k = house();
+    // The north wall is a window.
+    k.pieces[0].material.glass = true;
+    scene.kits.push_back(k);
+    const EntityId h = place(scene, "house", {0.0, 0.0, 0.0});
+    run(physics, follow, scene, 1);
+    GIANT_CHECK(world::piece_strength(k, 0) == world::k_default_kit_strength * world::k_glass_strength_share);
+    GIANT_CHECK(world::piece_strength(k, 3) == world::k_default_kit_strength);
+    GIANT_CHECK(world::piece_strength(k, 99) == world::k_default_kit_strength);
+    // 600 kg at 0.5 m/s: 300 N s first touch (a fifth of the wall's strength), then pushing on at
+    // 300 N s each quarter second: through within about a second, not at the first touch.
+    DVec3 at{2.45, 1.6, 0.0};
+    const BodyId s = shin(physics, at, 600.0f);
+    int touched = -1, through = -1;
+    for (int i = 0; i < 180 && through < 0; ++i) {
+        swing(physics, follow, scene, s, at, -0.5, 1);
+        for (const ContactHit& hit : physics.hits()) {
+            if (hit.striker && touched < 0) touched = i;
+        }
+        if (loose(follow, h, 3) != nullptr) through = i;
+    }
+    std::printf("  touched at step %d, through at %d\n", touched, through);
+    GIANT_CHECK(touched >= 0 && through > touched + 20 && through < touched + 90);
+    // A bump of 40 kg at 1 m/s (40 N s) shatters the window, not a wall.
+    DVec3 w{0.0, 1.6, -3.0};
+    const BodyId b = shin(physics, w, 40.0f);
+    for (int i = 0; i < 60 && loose(follow, h, 0) == nullptr; ++i) {
+        w.z += 1.0 / 60.0;
+        physics.move_kinematic(b, w, Quat{});
+        run(physics, follow, scene, 1);
+    }
+    GIANT_CHECK(loose(follow, h, 0) != nullptr);
+    GIANT_CHECK(loose(follow, h, 1) == nullptr && loose(follow, h, 2) == nullptr);
+}
+
+GIANT_TEST("breakage: strikers meet no ground height fields, report at most k_most_strikes a step and each get their turn") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    // A height field under everything.
+    BodyDesc g;
+    g.position = {-50.0, 0.0, -50.0};
+    HeightShape hs;
+    hs.samples = 11;
+    hs.spacing = 10.0f;
+    hs.heights.assign(121, 0.0f);
+    g.parts.push_back({hs});
+    physics.add(g);
+    // 600 small fixed boxes, each met by its own striker sweeping down into it.
+    std::vector<BodyId> strikers;
+    for (int i = 0; i < 600; ++i) {
+        const double x = -45.0 + (i % 30) * 3.0, z = -45.0 + (i / 30) * 3.0;
+        BodyDesc box;
+        box.position = {x, 0.5, z};
+        box.parts.push_back({BoxShape{{0.5f, 0.5f, 0.5f}}});
+        physics.add(box);
+        BodyDesc d;
+        d.motion = Motion::kinematic;
+        d.position = {x, 1.3, z};
+        d.parts.push_back({SphereShape{0.4f}});
+        const BodyId id = physics.add(d);
+        physics.set_striker(id, 100.0f);
+        strikers.push_back(id);
+    }
+    for (int i = 0; i < 600; ++i) physics.move_kinematic(strikers[static_cast<usize>(i)], {-45.0 + (i % 30) * 3.0, 1.0, -45.0 + (i / 30) * 3.0}, Quat{});
+    physics.step(1.0 / 60.0);
+    usize n = 0;
+    for (const ContactHit& h : physics.hits()) n += h.striker ? 1 : 0;
+    GIANT_CHECK(n == PhysicsWorld::k_most_strikes); // (600 would)
+    // Pushing on: those left out had their first blow (whole) in the next step.
+    std::set<BodyId> struck;
+    for (int i = 0; i < 3; ++i) {
+        for (const ContactHit& h : physics.hits()) {
+            if (h.striker) GIANT_CHECK(struck.insert(h.a).second != h.pressed);
+        }
+        for (int k = 0; k < 600; ++k) {
+            physics.move_kinematic(strikers[static_cast<usize>(k)], {-45.0 + (k % 30) * 3.0, 0.98 - 0.02 * i, -45.0 + (k / 30) * 3.0}, Quat{});
+        }
+        physics.step(1.0 / 60.0);
+    }
+    GIANT_CHECK(struck.size() == 600);
+    // One made again in another's place pushes on where that one did; a new one's blow is whole.
+    for (const bool goes_on : {true, false}) {
+        const BodyId old = strikers[goes_on ? 0 : 1];
+        const double x = goes_on ? -45.0 : -42.0;
+        BodyDesc d;
+        d.motion = Motion::kinematic;
+        d.position = {x, 0.9, -45.0};
+        d.parts.push_back({SphereShape{0.42f}});
+        const BodyId again = physics.add(d);
+        physics.remove(old);
+        physics.set_striker(again, 100.0f, goes_on ? old : k_no_body);
+        physics.move_kinematic(again, {x, 0.88, -45.0}, Quat{});
+        bool told = false;
+        for (int i = 0; i < 3 && !told; ++i) {
+            physics.step(1.0 / 60.0);
+            for (const ContactHit& h : physics.hits()) {
+                if (!h.striker || h.a != again) continue;
+                GIANT_CHECK(h.pressed == goes_on);
+                told = true;
+            }
+            physics.move_kinematic(again, {x, 0.86 - 0.02 * i, -45.0}, Quat{});
+        }
+        GIANT_CHECK(told);
+    }
+    // A striker pushed down into the ground alone strikes nothing.
+    BodyDesc lone;
+    lone.motion = Motion::kinematic;
+    lone.position = {-45.0, 0.2, 40.0};
+    lone.parts.push_back({SphereShape{0.4f}});
+    const BodyId l = physics.add(lone);
+    physics.set_striker(l, 1000.0f);
+    for (int i = 0; i < 10; ++i) {
+        physics.move_kinematic(l, {-45.0 + i, 0.4 - 0.05 * i, 40.0}, Quat{});
+        physics.step(1.0 / 60.0);
+        for (const ContactHit& h : physics.hits()) GIANT_CHECK(!(h.striker && h.a == l));
+    }
 }

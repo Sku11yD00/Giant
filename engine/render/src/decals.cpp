@@ -35,9 +35,10 @@ gpu::Decal to_gpu(const Decal& d, const DVec3& camera) {
     out.softness = std::clamp(d.softness, 0.0f, 1.0f);
     // (A shape past the last known: cracks, as before wet was added.)
     const u32 shape = static_cast<u32>(d.shape);
-    out.shape = shape <= static_cast<u32>(DecalShape::wet) ? shape : static_cast<u32>(DecalShape::cracks);
+    out.shape = shape <= static_cast<u32>(DecalShape::web) ? shape : static_cast<u32>(DecalShape::cracks);
     // A hole's depth, in whole centimetres (only the shapes that show one).
-    const bool holed = d.shape == DecalShape::disc || d.shape == DecalShape::rectangle || d.shape == DecalShape::splat;
+    const bool holed = d.shape == DecalShape::disc || d.shape == DecalShape::rectangle || d.shape == DecalShape::splat ||
+                       d.shape == DecalShape::dent;
     if (holed && d.depth > 0.0f) {
         const float cm = std::min(d.depth, k_max_decal_depth) * 100.0f;
         out.shape |= static_cast<u32>(std::lround(cm)) << 16;
@@ -47,14 +48,15 @@ gpu::Decal to_gpu(const Decal& d, const DVec3& camera) {
 }
 
 void bin_decals(std::span<const Decal> decals, const DVec3& camera, const Mat4& view_proj,
-                const geometry::Frustum& frustum, u32 width, u32 height, DecalBins& out) {
+                const geometry::Frustum& frustum, u32 width, u32 height, DecalBins& out,
+                std::span<const Decal> over) {
     out.decals.clear();
     out.entries.clear();
     out.overflow = false;
     out.columns = (width + k_decal_tile - 1) / k_decal_tile;
     out.rows = (height + k_decal_tile - 1) / k_decal_tile;
     out.tiles.assign(usize{out.columns} * out.rows * 2, 0);
-    if (decals.empty() || out.columns == 0 || out.rows == 0) {
+    if ((decals.empty() && over.empty()) || out.columns == 0 || out.rows == 0) {
         return;
     }
     // Tile rectangles of the decals in view: x0, y0, x1, y1 (exclusive).
@@ -63,13 +65,13 @@ void bin_decals(std::span<const Decal> decals, const DVec3& camera, const Mat4& 
     };
     std::vector<Rect> rects;
     u64 entries = 0;
-    for (const Decal& d : decals) {
+    const auto bin = [&](const Decal& d) {
         const Vec3 t = to_camera_relative(d.position, camera);
         const Vec3 half = {std::fabs(d.size.x) * 0.5f, std::fabs(d.size.y) * 0.5f, std::fabs(d.size.z) * 0.5f};
         const float radius = length(half);
         if (!std::isfinite(radius) || !std::isfinite(t.x + t.y + t.z) ||
             !geometry::sphere_in_frustum(frustum, t, radius)) {
-            continue;
+            return;
         }
         const Vec3 axes[3] = {rotate(d.rotation, {half.x, 0, 0}), rotate(d.rotation, {0, half.y, 0}),
                               rotate(d.rotation, {0, 0, half.z})};
@@ -101,18 +103,20 @@ void bin_decals(std::span<const Decal> decals, const DVec3& camera, const Mat4& 
             r.x1 = tile(std::floor(x1) / k_decal_tile + 1.0f, out.columns);
             r.y1 = tile(std::floor(y1) / k_decal_tile + 1.0f, out.rows);
             if (r.x0 >= r.x1 || r.y0 >= r.y1) {
-                continue; // off screen
+                return; // off screen
             }
         }
         const u64 covered = u64{r.x1 - r.x0} * (r.y1 - r.y0);
         if (out.decals.size() >= k_max_decals || entries + covered > k_max_decal_entries) {
             out.overflow = true;
-            continue; // a smaller one further on may still fit
+            return; // a smaller one further on may still fit
         }
         entries += covered;
         rects.push_back(r);
         out.decals.push_back(to_gpu(d, camera));
-    }
+    };
+    for (const Decal& d : decals) bin(d);
+    for (const Decal& d : over) bin(d);
     // Count per tile, then place each decal's index in its tiles, in order.
     for (const Rect& r : rects) {
         for (u32 y = r.y0; y < r.y1; ++y) {

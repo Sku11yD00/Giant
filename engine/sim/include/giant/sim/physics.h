@@ -157,6 +157,13 @@ struct ContactHit {
     float impulse = 0.0f;
     DVec3 point{};
     Vec3 normal{};
+    // A striker's (PhysicsWorld::set_striker: a giant's limb, `a`) on a fixed body (`b`), found by
+    // the world itself, as Jolt makes no contacts between a kinematic body and a fixed one. A
+    // contact begun this step strikes with the striker's mass times its closing speed; one
+    // going on (`pressed`) with that times the step over k_press_seconds, so a limb pushing
+    // steadily into a wall wears it as a blow every k_press_seconds would, at any step rate.
+    bool striker = false;
+    bool pressed = false;
 };
 
 // A body or a character going into water (water plan W5e: a splash):
@@ -455,6 +462,29 @@ public:
     // Contacts begun in the last step() call at least min_hit_impulse
     // hard, in a fixed order.
     const std::vector<ContactHit>& hits() const { return m_hits; }
+    // A kinematic body that strikes the fixed bodies it moves into (a giant's limb: a shin
+    // kicking a wall, a shoulder walking into one), as if it were `mass` kg (the limb's own and
+    // what drives it): each step it is met against the fixed bodies it overlaps (not the
+    // ground's height fields) and each part it moves into, closing at k_least_strike_speed or
+    // more, is reported in hits() (ContactHit::striker), whatever min_hit_impulse says. One
+    // standing still strikes nothing. 0 or bad: no longer a striker. Not kinematic: ignored.
+    // The strikers share them: each a part of k_most_strikes, its hardest first, and those that got
+    // none begin the next step. Each looks at k_most_met parts at most.
+    // At most k_most_strikes a step (the rest that step are not reported: a giant wading
+    // through a city of small pieces cannot make a step long). Forgotten with the body.
+    // `before`: the body this one takes the place of (a limb made again at another size): what that
+    // one was pushing on, this one pushes on.
+    void set_striker(BodyId body, float mass, BodyId before = k_no_body);
+    // A body that is a part of what carries `user` (a giant's limb; `user` its entity): a character
+    // made with that CharacterDesc::user walks as if it were not there, every other one is met by
+    // it as ever. 0: nobody's. Forgotten with the body.
+    void set_part_of(BodyId body, u64 user);
+    static constexpr double k_press_seconds = 0.25;
+    static constexpr float k_least_strike_speed = 0.05f; // m/s
+    static constexpr usize k_most_strikes = 512;
+    static constexpr usize k_most_met = 256;       // contacts of one striker looked at in a step
+    static constexpr usize k_most_met_step = 4096; // and of all
+    usize strikers() const;
     // Bodies and characters gone into water in the last step() call (each
     // as it goes in: out again and back in, again, a body not within half a
     // second), in step order, each step's bodies then characters, each in id order.

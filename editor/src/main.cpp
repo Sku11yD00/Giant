@@ -1041,8 +1041,7 @@ int run(const Options& options) {
     std::vector<sim::DustPuff> dust_near;
     std::vector<render::DustPuff> dust_frame;
     std::vector<render::Occluder> occluder_frame;
-    std::vector<render::Decal> wet_decals;   // what went in the water, wet a while
-    std::vector<render::Decal> frame_decals; // the scene's and those
+    std::vector<render::Decal> wet_decals; // the marks blows left, and what went in the water, wet a while
     std::vector<render::LocalLight> frame_lights; // the scene's lamps and the effects' lights
     std::vector<render::Reflector> frame_reflectors; // the scene's mirrors and the lakes' surfaces
     std::vector<render::WaterObstacle> frame_obstacles; // what stands in the water, near the camera
@@ -1344,12 +1343,12 @@ int run(const Options& options) {
         }
         input.decals = scene_frame.decals;
         wet_decals.clear();
-        physics.wet().decals(physics.world(), wet_decals);
-        if (!wet_decals.empty()) { // (after the scene's: wet over a stain)
-            frame_decals.assign(scene_frame.decals.begin(), scene_frame.decals.end());
-            frame_decals.insert(frame_decals.end(), wet_decals.begin(), wet_decals.end());
-            input.decals = frame_decals;
+        if (physics.marks().size() > 0) {
+            const float pixel = 2.0f * std::tan(0.5f * degrees_to_radians(state.camera.vertical_fov_degrees)) / static_cast<float>(std::max(view_height, 1u));
+            physics.marks().decals(state.scene, physics.bodies(), state.camera.position, pixel, wet_decals);
         }
+        physics.wet().decals(physics.world(), wet_decals);
+        input.decals_over = wet_decals; // (after the scene's: wet over a stain)
         input.lights = scene_frame.lights;
         input.reflectors = scene_frame.reflectors;
         if (!effects.lights().empty() || !pulses.pulsing().empty()) { // (a fire's glow: last update's, as its particles)
@@ -2179,7 +2178,7 @@ int run(const Options& options) {
         {
             const auto played = play.player();
             limbs.update({state.scene, physics, animation, meshes, &growth, &walkers, &hands,
-                          played ? played->position : state.camera.position});
+                          played ? played->position : state.camera.position, game_delta});
         }
         // Those riding what hands, rides and limbs just sent (this pose's): drawn on it now, not a
         // frame behind (the player's camera too, unless a cutscene has it).
