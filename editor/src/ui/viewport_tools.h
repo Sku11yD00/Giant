@@ -22,6 +22,7 @@
 
 #include "giant/ai/commands.h"
 
+#include <cmath>
 #include <optional>
 #include <string>
 #include <vector>
@@ -96,16 +97,35 @@ private:
     NavLinkScratch m_link_scratch;
     // The build tool's points so far, and the ground under the pointer (found again only when the pointer or
     // the camera moved).
+    static constexpr usize k_max_build_points = 1024; // (build_walls' and build_room's most)
     std::vector<DVec3> m_build_points;
+    bool m_build_double = false; // the press was a double click
     struct BuildLook {
-        float x = -1.0f, y = -1.0f;
+        float x = -1.0f, y = -1.0f, width = 0.0f, height = 0.0f;
         DVec3 camera{};
         float yaw = 0.0f, pitch = 0.0f;
         u64 changes = 0;
+        double level = 0.0; // the first point's height (NaN: no point yet)
         DVec3 ground{};
         bool valid = false;
+        bool same(const BuildLook& o) const {
+            const bool levels = std::isnan(level) ? std::isnan(o.level) : level == o.level;
+            return x == o.x && y == o.y && width == o.width && height == o.height && camera == o.camera && yaw == o.yaw &&
+                   pitch == o.pitch && changes == o.changes && levels;
+        }
     };
     BuildLook m_build_look;
+    // What finishing would build, for the words beside the pointer.
+    struct BuildPlan {
+        DVec3 at{1e300, 0.0, 0.0};
+        usize points = 0;
+        bool room = false;
+        std::string set;
+        float width = 0.0f;
+        usize pieces = 0, cut = 0;
+        double length = 0.0;
+    };
+    BuildPlan m_build_plan;
 };
 
 } // namespace giant::editor

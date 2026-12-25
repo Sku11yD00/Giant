@@ -483,3 +483,106 @@ GIANT_TEST("building tool: points land on the module grid at the first point's h
     const ai::CommandResult t = f.run("set_viewport_tool", {{"tool", "build"}, {"build_room", true}});
     GIANT_CHECK(t.ok && t.value["build_set"] == "grey box" && t.value["build_room"] == true && t.value["tool"] == "build");
 }
+
+GIANT_TEST("building walls: a cut wall made along z is shortened, not thinned, and ends where its side ends") {
+    Fixture f;
+    write_box(f.folder / "Wall.glb", {-0.1f, 0, -2}, {0.1f, 3, 2}); // made along z, origin in its middle
+    write_box(f.folder / "Pillar.glb", {-0.15f, 0, -0.15f}, {0.15f, 3, 0.15f});
+    GIANT_CHECK(f.run("make_building_set", {{"name", "t"}, {"folder", path_to_utf8(f.folder)}}).ok);
+    // 4 m, then 2 m along x through a straight point (no post there), 3 m along -z.
+    const ai::CommandResult r =
+        f.run("build_walls", {{"set", "t"}, {"points", {at(0, 0, 0), at(4, 0, 0), at(6, 0, 0), at(6, 0, -3)}}});
+    GIANT_CHECK(r.ok);
+    GIANT_CHECK(r.value["walls_cut"].get<usize>() == usize{2});
+    usize posts = 0;
+    KitBoxes boxes;
+    bool found_half = false, found_three = false;
+    for (const Json& id : r.value["ids"]) {
+        const world::Entity& e = *f.state.scene.find(id.get<world::EntityId>());
+        if (e.name == "pillar") {
+            ++posts;
+            GIANT_CHECK(!(std::abs(e.transform.position.x - 4.0) < 1e-9)); // (the straight point has none)
+            continue;
+        }
+        const std::optional<WorldBox> b = entity_box(f.state.scene, &f.meshes, e, &boxes);
+        GIANT_CHECK(b.has_value());
+        if (std::abs(b->lo.x - 4.0) < 1e-4) {
+            found_half = true;
+            GIANT_CHECK_NEAR(b->hi.x, 6.0, 1e-4);  // ends where the side ends
+            GIANT_CHECK_NEAR(b->hi.z - b->lo.z, 0.2, 1e-4); // as thick as ever
+        }
+        if (std::abs(b->hi.x - 6.1) < 1e-4 && std::abs(b->lo.z + 3.0) < 1e-4) {
+            found_three = true;
+            GIANT_CHECK_NEAR(b->hi.z, 0.0, 1e-4);
+        }
+    }
+    GIANT_CHECK(found_half && found_three);
+    GIANT_CHECK(posts == usize{3});
+    // Cut kits are made once a length and shared.
+    const usize kits = f.state.scene.kits.size();
+    GIANT_CHECK(f.run("build_walls", {{"set", "t"}, {"points", {at(0, 0, 10), at(6, 0, 10)}}}).ok);
+    GIANT_CHECK(f.state.scene.kits.size() == kits);
+}
+
+GIANT_TEST("building rooms: options, stand-ins, redo, a first side of no length, and outlines that would stall") {
+    Fixture f;
+    GIANT_CHECK(f.run("make_grey_box_set").ok);
+    const Json square = {at(0, 0, 0), at(8, 0, 0), at(8, 0, 8), at(0, 0, 8)};
+    // Only a floor and a ceiling (the grey box has no ceiling piece: its floors, a storey up).
+    const ai::CommandResult r = f.run("build_room", {{"set", "grey box"}, {"points", square}, {"walls", false}, {"ceiling", true}});
+    GIANT_CHECK(r.ok && r.value["ids"].size() == usize{8});
+    usize up = 0;
+    for (const Json& id : r.value["ids"]) up += f.state.scene.find(id.get<world::EntityId>())->transform.position.y > 2.9;
+    GIANT_CHECK(up == usize{4});
+    GIANT_CHECK(f.commands.undo());
+    GIANT_CHECK(f.state.scene.entities().empty());
+    GIANT_CHECK(f.commands.redo());
+    GIANT_CHECK(f.state.scene.entities().size() == usize{8});
+    // A first side of no length: the floor follows the first side with one.
+    const ai::CommandResult z = f.run("build_room", {{"set", "grey box"}, {"points", {at(20, 0, 0), at(20, 0, 0), at(28, 0, 0), at(28, 0, 8), at(20, 0, 8)}}});
+    usize floors = 0;
+    for (const Json& id : z.value["ids"]) floors += f.state.scene.find(id.get<world::EntityId>())->name == "floor";
+    GIANT_CHECK(z.ok && floors == usize{4});
+    // No corner piece: a pillar stands in; no floor piece: said.
+    GIANT_CHECK(f.run("set_building_set", {{"name", "grey box"},
+                                           {"pieces", {{{"role", "wall"}, {"kit", "grey box: wall"}}, {{"role", "pillar"}, {"kit", "grey box: pillar"}}}}})
+                    .ok);
+    const ai::CommandResult p = f.run("build_walls", {{"set", "grey box"}, {"points", {at(0, 0, 40), at(8, 0, 40), at(8, 0, 48)}}});
+    usize pillars = 0;
+    for (const Json& id : p.value["ids"]) pillars += f.state.scene.find(id.get<world::EntityId>())->name == "pillar";
+    GIANT_CHECK(p.ok && pillars == usize{3});
+    GIANT_CHECK(!f.run("build_room", {{"set", "grey box"}, {"points", square}}).ok);
+    // A long thin outline whose first side is a short diagonal: no stall (row by row), refused or built quickly.
+    GIANT_CHECK(f.run("make_grey_box_set", {{"name", "g2"}}).ok);
+    Json sliver = Json::array({at(0, 0, 0), at(0.5, 0, 0.5)});
+    for (int i = 1; i <= 1020; ++i) sliver.push_back(at(0.5 + 11400.0 * i / 1020, 0, 0.5));
+    sliver.push_back(at(11400.5, 0, 0.0));
+    const auto t0 = std::chrono::steady_clock::now();
+    const ai::CommandResult s = f.run("build_room", {{"set", "g2"}, {"points", sliver}, {"walls", false}, {"ceiling", true}});
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    std::printf("    an 11 km sliver: %.0f ms (%s)\n", ms, s.ok ? "built" : s.error.c_str());
+    GIANT_CHECK(ms < 3000.0);
+    // An open line is not counted as closed: 18,000 walls of 50 m go (closed, that line would be refused).
+    GIANT_CHECK(f.run("make_grey_box_set", {{"name", "big"}, {"width", 50}, {"height", 3}}).ok);
+    GIANT_CHECK(f.run("build_walls", {{"set", "big"}, {"points", {at(0, 0, -100), at(9e5, 0, -100)}}, {"corners", false}}).ok);
+    GIANT_CHECK(!f.run("build_walls", {{"set", "big"}, {"points", {at(0, 0, -200), at(9e5, 0, -200), at(9e5, 0, -300)}}, {"closed", true}}).ok);
+}
+
+GIANT_TEST("building tool: Shift sides step by eighths of a turn and whole modules; the tool's set must exist") {
+    const std::vector<DVec3> one{{0, 1, 0}};
+    bool closing = false;
+    const DVec3 along = build_point({9.3, 5.0, 0.7}, 4.0, false, one, false, &closing, true);
+    GIANT_CHECK(along == (DVec3{8.0, 1.0, 0.0}));
+    const DVec3 diagonal = build_point({6.1, 5.0, 5.4}, 4.0, false, one, false, &closing, true);
+    GIANT_CHECK_NEAR(diagonal.x, diagonal.z, 1e-9);
+    GIANT_CHECK_NEAR(std::sqrt(diagonal.x * diagonal.x + diagonal.z * diagonal.z), 8.0, 1e-9);
+    Fixture f;
+    register_viewport_commands(f.commands, f.state);
+    GIANT_CHECK(!f.run("set_viewport_tool", {{"build_set", "nope"}}).ok);
+    GIANT_CHECK(f.run("make_grey_box_set").ok);
+    GIANT_CHECK(f.run("make_grey_box_set", {{"name", "b"}}).ok);
+    GIANT_CHECK(f.run("set_viewport_tool", {{"tool", "build"}, {"build_set", "b"}}).ok);
+    GIANT_CHECK(f.run("remove_building_set", {{"name", "b"}}).ok);
+    // (Its set gone: the tool takes the first there is.)
+    GIANT_CHECK(f.run("set_viewport_tool", {{"tool", "build"}}).value["build_set"] == "grey box");
+}

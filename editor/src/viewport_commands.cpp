@@ -390,11 +390,11 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
          "roofs meet edge to edge), `show_grid` (the grid drawn under what is moved or dropped). The build tool (key "
          "B): clicks on the ground put points on the module grid of the building set `build_set` (Ctrl held: off it), "
          "Enter or a double click builds walls through them (build_walls), or with `build_room` true a room round "
-         "them (build_room; clicking the first point again closes it too); Backspace takes the last point back, Esc "
-         "all. Any part, all checked first. View state: not undoable. Returns the tool as it is now.",
+         "them (build_room); clicking the first point again builds the room or closes the walls; Shift: sides at "
+         "eighths of a turn, whole modules long; Backspace takes the last point back, Esc all. Any part, all checked first. View state: not undoable. Returns the tool as it is now.",
          Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
              "tool": {"type": "string", "enum": ["pick", "position", "rotation", "scale", "build"]},
-             "build_set": {"type": "string", "maxLength": 128},
+             "build_set": {"type": "string", "minLength": 1, "maxLength": 128},
              "build_room": {"type": "boolean"},
              "local": {"type": "boolean"},
              "snap": {"type": "boolean"},
@@ -428,10 +428,18 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
              if (args.contains("snap_pieces")) t.snap_pieces = args["snap_pieces"].get<bool>();
              if (args.contains("snap_reach")) t.snap_reach = args["snap_reach"].get<float>();
              if (args.contains("show_grid")) t.show_grid = args["show_grid"].get<bool>();
-             if (args.contains("build_set")) t.build_set = args["build_set"].get<std::string>();
+             if (args.contains("build_set")) {
+                 const std::string name = args["build_set"].get<std::string>();
+                 const bool known = std::any_of(state.scene.building_sets.begin(), state.scene.building_sets.end(),
+                                                [&](const world::BuildingSet& b) { return b.name == name; });
+                 if (!known) return CommandResult::failure("no building set named \"" + name + "\" (get_building_sets lists them)");
+                 t.build_set = name;
+             }
              if (args.contains("build_room")) t.build_room = args["build_room"].get<bool>();
              // (Building with no set named: the first there is.)
-             if (t.kind == ViewportTool::Kind::build && t.build_set.empty() && !state.scene.building_sets.empty()) {
+             const bool gone = std::none_of(state.scene.building_sets.begin(), state.scene.building_sets.end(),
+                                            [&](const world::BuildingSet& b) { return b.name == t.build_set; });
+             if (t.kind == ViewportTool::Kind::build && gone && !state.scene.building_sets.empty()) {
                  t.build_set = state.scene.building_sets.front().name;
              }
              state.tool = t;

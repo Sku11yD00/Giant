@@ -38,20 +38,26 @@ struct PiecePlace {
 // Walls along `points` (a line through them; `closed`: back to the first), each stretch from one
 // point to the next filled with the set's wall pieces end to end from its start, a leftover a
 // half_wall when it is about half the module, else a wall cut to it (stretched along its run);
-// `corners`: a corner piece (else a pillar, if the set has one) on every point. Each stretch's walls
+// `corners`: a corner piece (else a pillar, if the set has one) on every point the line turns at or
+// ends on. Each stretch's walls
 // stand at its first point's height. `cut` (if given) counts the walls cut to fit.
 std::vector<PiecePlace> plan_walls(const world::BuildingSet& set, std::span<const DVec3> points, bool closed, bool corners,
                                    usize* cut = nullptr);
 
 // Floor pieces (or `role`: ceiling) filling the outline `points` (closed, at the first point's
-// height plus `rise`), laid on a grid of the module from the first point along the first side: each
-// tile whose middle is inside.
+// height plus `rise`), laid on a grid of the module from the first point along the first side with a
+// length: each tile whose middle is inside.
+// Row by row, so the work is the rows times the sides plus the tiles; at most `most` tiles (`over` set
+// when there would be more).
 std::vector<PiecePlace> plan_floor(const world::BuildingSet& set, std::span<const DVec3> points,
-                                   world::BuildingRole role = world::BuildingRole::floor, double rise = 0.0);
+                                   world::BuildingRole role = world::BuildingRole::floor, double rise = 0.0,
+                                   usize most = 20000, bool* over = nullptr);
 
 // The build tool's next point for the pointer over `ground`: on the module grid `step` (x and z;
-// `free`: where it is), at the first point's height once there is one; for a room (`room`) with three
-// points or more, the first point itself when within half a module of it (`closing` set).
-DVec3 build_point(const DVec3& ground, double step, bool free, std::span<const DVec3> points, bool room, bool* closing);
+// `free`: where it is), or with `angled` from the last point at a whole eighth of a turn and whole
+// modules long; at the first point's height once there is one; with three points or more and
+// `closable`, the first point itself when within half a module of it (`closing` set).
+DVec3 build_point(const DVec3& ground, double step, bool free, std::span<const DVec3> points, bool closable, bool* closing,
+                  bool angled = false);
 
 } // namespace giant::editor

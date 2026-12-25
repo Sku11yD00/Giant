@@ -199,8 +199,6 @@ void ViewportTools::draw_build(bool in_view) {
     const ImGuiIO& io = ImGui::GetIO();
     const ImVec2 mouse = io.MousePos;
     const ViewportTool& tool = m_state.tool;
-    const auto set = std::find_if(m_state.scene.building_sets.begin(), m_state.scene.building_sets.end(),
-                                  [&](const world::BuildingSet& b) { return b.name == tool.build_set; });
     const float ui = ImGui::GetFontSize() / 13.0f;
     ImDrawList* draw = ImGui::GetBackgroundDrawList();
     const auto say = [&](const std::string& text, ImU32 colour) {
@@ -211,96 +209,149 @@ void ViewportTools::draw_build(bool in_view) {
                             IM_COL32(20, 20, 24, 220), ImGui::GetStyle().FrameRounding);
         draw->AddText(at, colour, text.c_str());
     };
-    if (set == m_state.scene.building_sets.end()) {
+    const std::vector<world::BuildingSet>& sets = m_state.scene.building_sets;
+    auto set = std::find_if(sets.begin(), sets.end(), [&](const world::BuildingSet& b) { return b.name == tool.build_set; });
+    if (set == sets.end() && !sets.empty()) {
+        // (Its set gone or none chosen yet: the first there is.)
+        run("set_viewport_tool", {{"build_set", sets.front().name}});
+        set = sets.begin();
+    }
+    if (set == sets.end()) {
         m_build_points.clear();
-        if (in_view) say("No building set: make one (make_grey_box_set, make_building_set), then right-click Build", IM_COL32(240, 190, 80, 235));
+        if (in_view) say("No building set: right-click Build to make a grey-box set", IM_COL32(240, 190, 80, 235));
         return;
     }
-    if (io.WantTextInput) return;
-    if (ImGui::IsKeyPressed(ImGuiKey_Escape)) m_build_points.clear();
-    if (ImGui::IsKeyPressed(ImGuiKey_Backspace) && !m_build_points.empty()) m_build_points.pop_back();
+    // Another tool has the mouse (a brush, the path pen): Build waits.
+    if (m_state.mouse_tool_active()) return;
+    // Keys only with the pointer over the viewport and nothing typed or open (Esc closing a popup is not Esc here).
+    const bool keys = in_view && !io.WantTextInput && !ImGui::IsAnyItemActive();
+    if (keys && ImGui::IsKeyPressed(ImGuiKey_Escape)) m_build_points.clear();
+    if (keys && ImGui::IsKeyPressed(ImGuiKey_Backspace) && !m_build_points.empty()) m_build_points.pop_back();
     const double step = static_cast<double>(set->width);
     const float width = io.DisplaySize.x;
     const float height = io.DisplaySize.y;
     const EditorCamera& camera = m_state.camera;
 
-    // The ground under the pointer, on the module's grid (Ctrl held: where it is), at the first point's height.
+    // The ground under the pointer, once points are down the level of the first (so a point stays under the
+    // pointer on a slope), found again only when the pointer, the view or the scene moved.
     BuildLook key;
     key.x = mouse.x;
     key.y = mouse.y;
+    key.width = width;
+    key.height = height;
     key.camera = camera.position;
     key.yaw = camera.yaw_degrees;
     key.pitch = camera.pitch_degrees;
     key.changes = m_commands.changes();
-    if (!m_build_look.valid || key.x != m_build_look.x || key.y != m_build_look.y || !(key.camera == m_build_look.camera) ||
-        key.yaw != m_build_look.yaw || key.pitch != m_build_look.pitch || key.changes != m_build_look.changes) {
-        const Ray ray{camera.position, camera_ray(camera, mouse.x, mouse.y, width, height)};
+    key.level = m_build_points.empty() ? std::nan("") : m_build_points.front().y;
+    if (!m_build_look.valid || !m_build_look.same(key)) {
+        const Vec3 dir = camera_ray(camera, mouse.x, mouse.y, width, height);
+        const Ray ray{camera.position, dir};
         key.ground = drop_point(m_state.scene, m_state.meshes, ray).point;
+        if (!m_build_points.empty() && std::abs(dir.y) > 1e-6f) {
+            const double t = (key.level - camera.position.y) / static_cast<double>(dir.y);
+            if (t > 0.0) key.ground = camera.position + DVec3{dir.x, dir.y, dir.z} * t;
+        }
         key.valid = true;
         m_build_look = key;
     }
     bool closing = false;
-    const DVec3 at = build_point(m_build_look.ground, step, io.KeyCtrl, m_build_points, tool.build_room, &closing);
+    const DVec3 at = build_point(m_build_look.ground, step, io.KeyCtrl, m_build_points, true, &closing, io.KeyShift);
     if (in_view && tool.show_grid) draw_grid(at, step);
 
-    // What is drawn so far and the next side to the pointer, the module's marks along each.
+    // What it would build (planned again only when a point or the pointer's point changed): the count and
+    // the walls cut to fit, said beside the pointer.
+    if (!(m_build_plan.at == at) || m_build_plan.points != m_build_points.size() || m_build_plan.room != tool.build_room ||
+        m_build_plan.set != set->name || m_build_plan.width != set->width) {
+        m_build_plan = {at, m_build_points.size(), tool.build_room, set->name, set->width, 0, 0, 0.0};
+        std::vector<DVec3> next = m_build_points;
+        if (!closing) next.push_back(at);
+        const bool closed = tool.build_room || closing;
+        for (usize i = 0; i + 1 < next.size() + (closed && next.size() > 2 ? 1 : 0); ++i) {
+            const DVec3 d = next[(i + 1) % next.size()] - next[i];
+            m_build_plan.length += std::sqrt(d.x * d.x + d.z * d.z);
+        }
+        if (m_build_plan.length / step < 20000.0) {
+            usize cut = 0;
+            m_build_plan.pieces = plan_walls(*set, next, closed, true, &cut).size();
+            m_build_plan.cut = cut;
+            if (tool.build_room && next.size() >= 3) m_build_plan.pieces += plan_floor(*set, next, world::BuildingRole::floor, 0.0, 20000).size();
+        }
+    }
+
+    // What is drawn so far and the next side to the pointer, a mark every module (none where they would
+    // crowd closer than 6 pixels; at most 2,048 a frame).
     const ImU32 line = IM_COL32(110, 220, 140, 235);
-    std::vector<DVec3> shown = m_build_points;
-    if (in_view) shown.push_back(at);
-    for (usize i = 0; i + 1 < shown.size(); ++i) {
-        const auto a = project_to_window(camera, shown[i], width, height);
-        const auto b = project_to_window(camera, shown[i + 1], width, height);
+    const ImU32 warn = IM_COL32(240, 190, 80, 235);
+    usize marks = 0;
+    const auto side = [&](const DVec3& from, const DVec3& to) {
+        const auto a = project_to_window(camera, from, width, height);
+        const auto b = project_to_window(camera, to, width, height);
         if (a && b) draw->AddLine(ImVec2(a->x, a->y), ImVec2(b->x, b->y), line, 3.0f * ui);
-        const DVec3 d = shown[i + 1] - shown[i];
+        const DVec3 d = to - from;
         const double length = std::sqrt(d.x * d.x + d.z * d.z);
-        for (double m = step; m < length - 1e-6 && m < step * 256; m += step) {
-            if (const auto p = project_to_window(camera, shown[i] + d * (m / length), width, height)) {
+        if (!(a && b) || length < step) return;
+        const double pixels = std::hypot(static_cast<double>(b->x - a->x), static_cast<double>(b->y - a->y)) * step / length;
+        if (pixels < 6.0 * static_cast<double>(ui)) return;
+        for (double m = step; m < length - 1e-6 && marks < 2048; m += step, ++marks) {
+            if (const auto p = project_to_window(camera, from + d * (m / length), width, height)) {
                 draw->AddCircleFilled(ImVec2(p->x, p->y), 2.5f * ui, line);
             }
         }
-    }
-    for (const DVec3& p : shown) {
+    };
+    for (usize i = 0; i + 1 < m_build_points.size(); ++i) side(m_build_points[i], m_build_points[i + 1]);
+    if (in_view && !m_build_points.empty()) side(m_build_points.back(), at);
+    if (in_view && tool.build_room && m_build_points.size() >= 2 && !closing) side(at, m_build_points.front());
+    for (const DVec3& p : m_build_points) {
         if (const auto w = project_to_window(camera, p, width, height)) draw->AddCircleFilled(ImVec2(w->x, w->y), 4.5f * ui, line);
     }
     if (in_view) {
-        double length = 0.0;
-        for (usize i = 0; i + 1 < shown.size(); ++i) {
-            const DVec3 d = shown[i + 1] - shown[i];
-            length += std::sqrt(d.x * d.x + d.z * d.z);
-        }
-        char text[160];
-        std::snprintf(text, sizeof text, "%s: %.1f m, about %.0f pieces%s", set->name.c_str(), length, std::floor(length / step + 1e-4),
-                      closing ? " (click to close the room)" : m_build_points.empty() ? "" : " (Enter builds)");
-        say(text, line);
+        if (const auto w = project_to_window(camera, at, width, height)) draw->AddCircle(ImVec2(w->x, w->y), 6.0f * ui, line, 0, 2.0f * ui);
+        char text[200];
+        const bool full = m_build_points.size() >= k_max_build_points;
+        std::snprintf(text, sizeof text, "%s: %.1f m, %zu pieces%s%s", set->name.c_str(), m_build_plan.length, m_build_plan.pieces,
+                      m_build_plan.cut > 0 ? (", " + std::to_string(m_build_plan.cut) + " cut to fit").c_str() : "",
+                      full ? " (1,024 points: Enter builds)"
+                      : closing ? (tool.build_room ? " (click: build the room)" : " (click: close the walls)")
+                      : m_build_points.empty() ? " (Shift: 45 degree steps, Ctrl: off the grid)" : " (Enter builds)");
+        say(text, m_build_plan.cut > 0 || full ? warn : line);
     }
 
-    // A click (not a drag) adds a point; the first point clicked again closes a room; Enter or a double click builds.
+    // A click (not a drag) adds a point; the first point clicked again closes the walls or builds the room;
+    // Enter or a double click builds. (ImGui says a double click on the press only.)
     if (ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         m_pressed_in_view = in_view;
         m_press_x = mouse.x;
         m_press_y = mouse.y;
+        m_build_double = in_view && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left);
     }
-    bool finish = ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter);
+    bool finish = keys && (ImGui::IsKeyPressed(ImGuiKey_Enter) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter));
+    bool closed = false;
     if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) && m_pressed_in_view) {
         m_pressed_in_view = false;
         const float moved = std::abs(mouse.x - m_press_x) + std::abs(mouse.y - m_press_y);
         if (in_view && moved < 4.0f) {
             if (closing) {
                 finish = true;
-            } else if (m_build_points.empty() || !(m_build_points.back() == at)) {
+                closed = true;
+            } else if ((m_build_points.empty() || !(m_build_points.back() == at)) && m_build_points.size() < k_max_build_points) {
                 m_build_points.push_back(at);
             }
-            if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) finish = true;
+            if (m_build_double) finish = true;
         }
+        m_build_double = false;
     }
     const usize needed = tool.build_room ? 3 : 2;
     if (!finish || m_build_points.size() < needed) return;
     ai::Json points = ai::Json::array();
     for (const DVec3& p : m_build_points) points.push_back({p.x, p.y, p.z});
     const char* command = tool.build_room ? "build_room" : "build_walls";
-    const ai::CommandResult result = m_commands.execute(command, {{"set", set->name}, {"points", std::move(points)}}, {});
+    ai::Json args{{"set", set->name}, {"points", std::move(points)}};
+    if (!tool.build_room) args["closed"] = closed;
+    const ai::CommandResult result = m_commands.execute(command, args, {});
+    // (Refused: the points stay, to fix and try again.)
     if (!result.ok) log_warning("editor", std::string(command) + ": " + result.error);
-    m_build_points.clear();
+    else m_build_points.clear();
 }
 
 void ViewportTools::keys() {

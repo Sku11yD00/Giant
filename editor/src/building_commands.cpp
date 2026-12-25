@@ -20,6 +20,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -365,16 +367,6 @@ bool has_role(const BuildingSet& set, BuildingRole role) {
 // The yaw (degrees) that turns a piece's x to run along (dx, dz): yaw 90 runs along -z.
 float yaw_along(double dx, double dz) { return static_cast<float>(std::atan2(-dz, dx) * 180.0 / 3.14159265358979323846); }
 
-// Whether (u, v) is inside the polygon `poly` (even-odd).
-bool inside(std::span<const std::pair<double, double>> poly, double u, double v) {
-    bool in = false;
-    for (usize i = 0, j = poly.size() - 1; i < poly.size(); j = i++) {
-        const auto [ui, vi] = poly[i];
-        const auto [uj, vj] = poly[j];
-        if ((vi > v) != (vj > v) && u < (uj - ui) * (v - vi) / (vj - vi) + ui) in = !in;
-    }
-    return in;
-}
 
 } // namespace
 
@@ -410,30 +402,58 @@ std::vector<PiecePlace> plan_walls(const BuildingSet& set, std::span<const DVec3
     }
     if (corners) {
         const BuildingRole post = has_role(set, BuildingRole::corner) ? BuildingRole::corner : BuildingRole::pillar;
+        const bool loop = closed && points.size() > 2;
+        const usize n = points.size();
         if (has_role(set, post)) {
-            const usize count = closed && points.size() > 2 ? points.size() : points.size();
-            for (usize i = 0; i < count; ++i) {
-                // (Turned as the side leaving it, or arriving at the last point of an open line.)
-                const DVec3 from = points[i];
-                const DVec3 to = i + 1 < points.size() ? points[i + 1] : closed ? points[0] : points[i];
-                const DVec3 back = i + 1 < points.size() || closed ? from : points[i - 1];
-                const float yaw = i + 1 < points.size() || closed ? yaw_along(to.x - from.x, to.z - from.z) : yaw_along(from.x - back.x, from.z - back.z);
-                out.push_back({post, from, yaw, 1.0f, {}});
+            for (usize i = 0; i < n; ++i) {
+                // The sides in and out of it (an open line's ends have one); a point the line runs straight
+                // through needs no post, nor one the same as the point before.
+                const bool has_in = loop || i > 0;
+                const bool has_out = loop || i + 1 < n;
+                const DVec3 p = points[i];
+                const DVec3 in = has_in ? p - points[(i + n - 1) % n] : DVec3{};
+                const DVec3 next = has_out ? points[(i + 1) % n] - p : DVec3{};
+                if (has_in && in.x * in.x + in.z * in.z < 1e-6) continue;
+                if (has_in && has_out) {
+                    const double cross = in.x * next.z - in.z * next.x;
+                    const double dot = in.x * next.x + in.z * next.z;
+                    const double scale = std::sqrt((in.x * in.x + in.z * in.z) * (next.x * next.x + next.z * next.z));
+                    if (scale > 0.0 && std::abs(cross) < scale * 1e-6 && dot > 0.0) continue;
+                }
+                const DVec3 along = has_out && next.x * next.x + next.z * next.z > 1e-6 ? next : in;
+                out.push_back({post, p, yaw_along(along.x, along.z), 1.0f, {}});
             }
         }
     }
     return out;
 }
 
-DVec3 build_point(const DVec3& ground, double step, bool free, std::span<const DVec3> points, bool room, bool* closing) {
+DVec3 build_point(const DVec3& ground, double step, bool free, std::span<const DVec3> points, bool closable, bool* closing,
+                  bool angled) {
     DVec3 at = ground;
-    if (!free) {
+    if (angled && !points.empty()) {
+        // From the last point at a whole eighth of a turn, whole modules long (free: any length).
+        const DVec3 last = points.back();
+        const double dx = at.x - last.x;
+        const double dz = at.z - last.z;
+        const double eighth = 3.14159265358979323846 / 4.0;
+        const double angle = std::round(std::atan2(dz, dx) / eighth) * eighth;
+        const double ux = std::cos(angle);
+        const double uz = std::sin(angle);
+        double length = dx * ux + dz * uz;
+        if (!free) length = to_step(length, step);
+        at.x = last.x + ux * length;
+        at.z = last.z + uz * length;
+        // (Along the axes, on the grid exactly: cos 90 degrees is not 0 in doubles.)
+        if (std::abs(ux) < 1e-9) at.x = last.x;
+        if (std::abs(uz) < 1e-9) at.z = last.z;
+    } else if (!free) {
         at.x = to_step(at.x, step);
         at.z = to_step(at.z, step);
     }
     if (!points.empty()) at.y = points.front().y;
     bool close = false;
-    if (room && points.size() >= 3) {
+    if (closable && points.size() >= 3) {
         const DVec3 d = at - points.front();
         close = d.x * d.x + d.z * d.z < step * step * 0.25;
     }
@@ -441,42 +461,65 @@ DVec3 build_point(const DVec3& ground, double step, bool free, std::span<const D
     return close ? points.front() : at;
 }
 
-std::vector<PiecePlace> plan_floor(const BuildingSet& set, std::span<const DVec3> points, BuildingRole role, double rise) {
+std::vector<PiecePlace> plan_floor(const BuildingSet& set, std::span<const DVec3> points, BuildingRole role, double rise, usize most,
+                                   bool* over) {
     std::vector<PiecePlace> out;
+    if (over != nullptr) *over = false;
     if (points.size() < 3) return out;
     const DVec3 o = points[0];
-    double dx = points[1].x - o.x;
-    double dz = points[1].z - o.z;
+    // The frame of the first side with a length: x along it, z the way a yaw's z points (yaw 0: +z).
+    double dx = 0.0, dz = 0.0;
+    for (usize i = 1; i < points.size(); ++i) {
+        dx = points[i].x - points[i - 1].x;
+        dz = points[i].z - points[i - 1].z;
+        if (dx * dx + dz * dz > 1e-12) break;
+    }
     const double length = std::sqrt(dx * dx + dz * dz);
     if (length < 1e-6) return out;
     dx /= length;
     dz /= length;
-    // The first side's frame: x along it, z the way a yaw's z points (yaw 0: +z).
     const float yaw = yaw_along(dx, dz);
     const DVec3 xs{dx, 0.0, dz};
     const DVec3 zs{-dz, 0.0, dx};
     std::vector<std::pair<double, double>> poly;
-    double lo_u = 1e300, lo_v = 1e300, hi_u = -1e300, hi_v = -1e300;
+    poly.reserve(points.size());
+    double lo_v = 1e300, hi_v = -1e300;
     for (const DVec3& p : points) {
         const DVec3 d = p - o;
-        const double u = d.x * xs.x + d.z * xs.z;
         const double v = d.x * zs.x + d.z * zs.z;
-        poly.emplace_back(u, v);
-        lo_u = std::min(lo_u, u);
+        poly.emplace_back(d.x * xs.x + d.z * xs.z, v);
         lo_v = std::min(lo_v, v);
-        hi_u = std::max(hi_u, u);
         hi_v = std::max(hi_v, v);
     }
+    // Row by row (a row of tiles' middles): where the outline crosses it, sorted, tiles between pairs.
+    // The work is the rows times the sides plus the tiles, however thin or turned the outline.
     const double w = static_cast<double>(set.width);
-    const auto first = [&](double lo) { return static_cast<long long>(std::floor(lo / w + 1e-6)); };
-    const auto last = [&](double hi) { return static_cast<long long>(std::ceil(hi / w - 1e-6)); };
-    for (long long j = first(lo_v); j < last(hi_v); ++j) {
-        for (long long i = first(lo_u); i < last(hi_u); ++i) {
-            const double u = (static_cast<double>(i) + 0.5) * w;
-            const double v = (static_cast<double>(j) + 0.5) * w;
-            if (!inside(poly, u, v)) continue;
-            const DVec3 at = o + xs * (static_cast<double>(i) * w) + zs * (static_cast<double>(j) * w) + DVec3{0.0, rise, 0.0};
-            out.push_back({role, at, yaw, 1.0f, {}});
+    std::vector<double> crossings;
+    const auto first_row = static_cast<long long>(std::floor(lo_v / w + 1e-6));
+    const auto end_row = static_cast<long long>(std::ceil(hi_v / w - 1e-6));
+    for (long long j = first_row; j < end_row; ++j) {
+        const double v = (static_cast<double>(j) + 0.5) * w;
+        crossings.clear();
+        for (usize i = 0, k = poly.size() - 1; i < poly.size(); k = i++) {
+            const auto [ui, vi] = poly[i];
+            const auto [uk, vk] = poly[k];
+            if ((vi > v) != (vk > v)) crossings.push_back((uk - ui) * (v - vi) / (vk - vi) + ui);
+        }
+        std::sort(crossings.begin(), crossings.end());
+        for (usize c = 0; c + 1 < crossings.size(); c += 2) {
+            // Tiles whose middle u lies between the two crossings.
+            const auto from = static_cast<long long>(std::ceil(crossings[c] / w - 0.5));
+            const auto to = static_cast<long long>(std::floor(crossings[c + 1] / w - 0.5));
+            for (long long i = from; i <= to; ++i) {
+                const double u = (static_cast<double>(i) + 0.5) * w;
+                if (u <= crossings[c] || u >= crossings[c + 1]) continue;
+                if (out.size() >= most) {
+                    if (over != nullptr) *over = true;
+                    return out;
+                }
+                const DVec3 at = o + xs * (static_cast<double>(i) * w) + zs * (static_cast<double>(j) * w) + DVec3{0.0, rise, 0.0};
+                out.push_back({role, at, yaw, 1.0f, {}});
+            }
         }
     }
     return out;
@@ -569,6 +612,46 @@ CommandResult place_pieces(EditorState& state, CommandContext& context, const st
              made.push_back(std::move(kit));
              return kit_of[&piece] = name;
          };
+         // A kit cut along its run (x) to `stretch` of it (a wall filling a gap): each piece's place along x
+         // and its size along whichever of its own axes lies along x, so a turned wall is shortened, not
+         // thinned (a placement's scale would be taken in each piece's own frame). Made once a length.
+         const auto stretched_kit_for = [&](const std::string& name, float stretch, std::string& why) -> std::optional<std::string> {
+             const float s = std::round(stretch * 1000.0f) / 1000.0f;
+             char tail[32];
+             std::snprintf(tail, sizeof tail, " cut %.3f", static_cast<double>(s));
+             const std::string cut_name = clipped(name, world::k_max_name_bytes - std::strlen(tail)) + tail;
+             const auto mine = [&](const world::Kit& k) { return k.name == cut_name; };
+             if (std::any_of(made.begin(), made.end(), mine)) return cut_name;
+             const world::Kit* source = state.scene.find_kit(name);
+             if (source == nullptr) {
+                 const auto m = std::find_if(made.begin(), made.end(), [&](const world::Kit& k) { return k.name == name; });
+                 if (m != made.end()) source = &*m;
+             }
+             if (source == nullptr) {
+                 why = "no kit \"" + name + "\"";
+                 return std::nullopt;
+             }
+             world::Kit cut = *source;
+             cut.name = cut_name;
+             for (world::KitPiece& p : cut.pieces) {
+                 p.transform.position.x *= static_cast<double>(s);
+                 const Vec3 x = rotate(p.transform.rotation, Vec3{1.0f, 0.0f, 0.0f});
+                 const Vec3 z = rotate(p.transform.rotation, Vec3{0.0f, 0.0f, 1.0f});
+                 const Vec3 y = rotate(p.transform.rotation, Vec3{0.0f, 1.0f, 0.0f});
+                 // (Its own axis most along the kit's x: exact for pieces turned by quarter turns.)
+                 const float ax = std::abs(x.x), ay = std::abs(y.x), az = std::abs(z.x);
+                 if (ax >= ay && ax >= az) p.transform.scale.x *= s;
+                 else if (az >= ay) p.transform.scale.z *= s;
+                 else p.transform.scale.y *= s;
+             }
+             if (const world::Kit* had = state.scene.find_kit(cut_name)) {
+                 if (*had == cut) return cut_name;
+                 why = "a kit named \"" + cut_name + "\" is something else: rename it";
+                 return std::nullopt;
+             }
+             made.push_back(std::move(cut));
+             return cut_name;
+         };
          std::vector<world::Entity> placed;
          placed.reserve(places.size());
          for (usize index = 0; index < places.size(); ++index) {
@@ -601,7 +684,11 @@ CommandResult place_pieces(EditorState& state, CommandContext& context, const st
              e.kit = *kit;
              e.transform.position = at;
              e.transform.rotation = normalize(quat_from_euler({0.0f, place.yaw, 0.0f}));
-             e.transform.scale.x = place.stretch;
+             if (std::abs(place.stretch - 1.0f) > 1e-4f) {
+                 const std::optional<std::string> cut = stretched_kit_for(*kit, place.stretch, why);
+                 if (!cut) return CommandResult::failure(at_index() + why);
+                 e.kit = *cut;
+             }
              placed.push_back(std::move(e));
          }
          Json kits_made = Json::array();
@@ -1017,19 +1104,16 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
         for (const Json& p : list) points.push_back({p[0].get<double>(), p[1].get<double>(), p[2].get<double>()});
         return points;
     };
-    // (Too many pieces said before planning them: a 100 km line would be 25 million walls.)
-    const auto too_many = [](const BuildingSet& set, const std::vector<DVec3>& points, bool area) {
-        double length = 0.0, lo_x = 1e300, lo_z = 1e300, hi_x = -1e300, hi_z = -1e300;
-        for (usize i = 0; i < points.size(); ++i) {
+    // (Too many walls said before planning them: a 100 km line would be 25 million. Floors are held by
+    // plan_floor's own count, row by row, so a long thin outline costs its rows, not its box.)
+    const auto too_many = [](const BuildingSet& set, const std::vector<DVec3>& points, bool closed) {
+        double length = 0.0;
+        const usize sides = closed ? points.size() : points.size() - 1;
+        for (usize i = 0; i < sides; ++i) {
             const DVec3 d = points[(i + 1) % points.size()] - points[i];
             length += std::sqrt(d.x * d.x + d.z * d.z);
-            lo_x = std::min(lo_x, points[i].x), lo_z = std::min(lo_z, points[i].z);
-            hi_x = std::max(hi_x, points[i].x), hi_z = std::max(hi_z, points[i].z);
         }
-        const double w = static_cast<double>(set.width);
-        const double count = length / w + static_cast<double>(points.size()) * 2.0 +
-                             (area ? ((hi_x - lo_x) / w + 2.0) * ((hi_z - lo_z) / w + 2.0) * 2.0 : 0.0);
-        return count > static_cast<double>(k_max_placed);
+        return length / static_cast<double>(set.width) + static_cast<double>(points.size()) * 2.0 > static_cast<double>(k_max_placed);
     };
     const auto result = [](CommandResult r, usize cut) {
         if (r.ok) r.value["walls_cut"] = cut;
@@ -1055,10 +1139,11 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
              const BuildingSet* set = find_set(state.scene.building_sets, args["set"].get<std::string>());
              if (set == nullptr) return CommandResult::failure("no building set named \"" + args["set"].get<std::string>() + "\"");
              const std::vector<DVec3> points = points_of(args["points"]);
-             if (too_many(*set, points, false)) return CommandResult::failure("more than 20,000 pieces: build it in parts");
+             const bool closed = args.value("closed", false);
+             if (too_many(*set, points, closed)) return CommandResult::failure("more than 20,000 pieces: build it in parts");
              usize cut = 0;
              const std::vector<PiecePlace> places =
-                 plan_walls(*set, points, args.value("closed", false), args.value("corners", true), &cut);
+                 plan_walls(*set, points, closed, args.value("corners", true), &cut);
              if (std::none_of(places.begin(), places.end(), [](const PiecePlace& p) { return p.role != BuildingRole::corner && p.role != BuildingRole::pillar; })) {
                  return CommandResult::failure("the points make no wall (they are all in one place)");
              }
@@ -1090,7 +1175,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
              const BuildingSet* set = find_set(state.scene.building_sets, args["set"].get<std::string>());
              if (set == nullptr) return CommandResult::failure("no building set named \"" + args["set"].get<std::string>() + "\"");
              const std::vector<DVec3> points = points_of(args["points"]);
-             if (too_many(*set, points, args.value("floor", true) || args.value("ceiling", false))) {
+             if (too_many(*set, points, true)) {
                  return CommandResult::failure("more than 20,000 pieces: build it in parts");
              }
              usize cut = 0;
@@ -1098,12 +1183,20 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
              if (args.value("walls", true)) places = plan_walls(*set, points, true, true, &cut);
              if (args.value("floor", true)) {
                  if (!has_role(*set, BuildingRole::floor)) return CommandResult::failure("the set has no floor piece (floor: false)");
-                 for (const PiecePlace& p : plan_floor(*set, points)) places.push_back(p);
+                 bool over = false;
+                 for (const PiecePlace& p : plan_floor(*set, points, BuildingRole::floor, 0.0, k_max_placed - std::min(places.size(), k_max_placed), &over)) {
+                     places.push_back(p);
+                 }
+                 if (over) return CommandResult::failure("more than 20,000 pieces: build it in parts");
              }
              if (args.value("ceiling", false)) {
                  const BuildingRole role = has_role(*set, BuildingRole::ceiling) ? BuildingRole::ceiling : BuildingRole::floor;
                  if (!has_role(*set, role)) return CommandResult::failure("the set has no ceiling or floor piece");
-                 for (const PiecePlace& p : plan_floor(*set, points, role, static_cast<double>(set->height))) places.push_back(p);
+                 bool over = false;
+                 for (const PiecePlace& p : plan_floor(*set, points, role, static_cast<double>(set->height), k_max_placed - std::min(places.size(), k_max_placed), &over)) {
+                     places.push_back(p);
+                 }
+                 if (over) return CommandResult::failure("more than 20,000 pieces: build it in parts");
              }
              if (places.empty()) return CommandResult::failure("the outline makes nothing (too small, or all in one place)");
              if (places.size() > k_max_placed) return CommandResult::failure("more than 20,000 pieces: build it in parts");
