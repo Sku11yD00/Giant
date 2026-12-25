@@ -80,6 +80,7 @@ Json item_schema() {
               {"alpha_cutoff", number(0, 1, "Cut away where the base colour map's alpha is under it "
                                             "(set_entity's alpha_cutoff). Default 0.")},
               {"canopy", number(0, 1, "Crown light bent outward (set_entity's canopy). Default 0.")},
+              {"grime", grime_schema()},
               {"maps", maps_schema()},
               {"skin", skin_schema()},
               {"eye", eye_schema()},
@@ -306,6 +307,7 @@ std::string apply_layer(const Json& args, ScatterLayer& l, EditorState& state) {
             i.material.refraction = j.value("refraction", i.material.refraction);
             i.material.alpha_cutoff = j.value("alpha_cutoff", i.material.alpha_cutoff);
             i.material.canopy = j.value("canopy", i.material.canopy);
+            if (j.contains("grime")) apply_grime(j["grime"], i.material.grime);
             if (j.contains("maps")) {
                 if (std::string bad = apply_maps(j["maps"], i.material.maps); !bad.empty()) return bad;
             }
@@ -409,6 +411,7 @@ Json layer_json(const ScatterLayer& l) {
         if (i.material.refraction != 0.05f) j["refraction"] = i.material.refraction;
         if (i.material.alpha_cutoff != 0.0f) j["alpha_cutoff"] = i.material.alpha_cutoff;
         if (i.material.canopy != 0.0f) j["canopy"] = i.material.canopy;
+        if (i.material.grime != world::Grime{}) j["grime"] = grime_json(i.material.grime);
         if (!i.material.maps.empty() || i.material.maps.normal_green_down) j["maps"] = maps_json(i.material.maps);
         if (i.material.skin) j["skin"] = skin_json(*i.material.skin);
         if (i.material.eye) j["eye"] = eye_json(*i.material.eye);
