@@ -1128,7 +1128,8 @@ float2 fall_at(Sky s, float3 p, float up, float top, float2 lean, out float insi
         if (reach > 0.0) {
             const float share = reach * sky_zone(s, i, 48u).y;
             fall = lerp(fall, sky_zone(s, i, 48u).zw * thin, share);
-            inside = lerp(inside, saturate((shape.z - off) / max(shape.z * 0.6, 1.0)), share);
+            // (And in the folds between its broad curtains: lit all alike, a thick fall was a flat wall.)
+            inside = lerp(inside, clamp((shape.z - off) / max(shape.z * 0.6, 1.0), 0.0, 1.0) + (0.55 - n.g) * 1.2, share);
         }
     }
     const float curtains = clamp((n.r * 1.5 + n.g * 1.1) * 1.4 - 0.2, 0.25, 1.9); // (about 1 over all)
@@ -1286,8 +1287,8 @@ float4 march_fall(Sky s, float3 dir, float scene, float jitter, float3 above, fl
     const float3 grey = float3(0.2126, 0.7152, 0.0722);
     const float3 open = lerp(above, dot(above, grey).xxx, 0.8);
     const float3 land = lerp(below, dot(below, grey).xxx, 0.8);
-    const float under = lerp(1.0, 0.75, deep) * lerp(1.0, 0.8, high);
-    const float3 snow = open * 0.8 + land * 0.35 + sun * (sunlit * (0.05 + 0.09 * (0.5 - 0.5 * mu) + 0.06 * min(hg_phase(mu, 0.7) * 2.0, 1.5)));
+    const float under = lerp(1.0, 0.72, clamp(deep, -0.4, 1.3)) * lerp(1.0, 0.8, high);
+    const float3 snow = open * 0.95 + land * 0.35 + sun * (sunlit * (0.08 + 0.09 * (0.5 - 0.5 * mu) + 0.06 * min(hg_phase(mu, 0.7) * 2.0, 1.5)));
     const float3 rain = open * 0.3 + land * 0.2 + sun * (sunlit * (0.01 + 0.05 * min(hg_phase(mu, 0.8), 1.0)));
     const float3 lit = lerp(rain, snow, snowy) * under + float3(0.8, 0.86, 1.0) * (s.flash * 0.3);
     return float4(through_air(s, air, lit, mean) * (1.0 - transmittance), transmittance);
