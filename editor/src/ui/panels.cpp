@@ -3017,6 +3017,7 @@ void EditorPanels::draw_weather() {
     slider("Cloud density", "cloud_density", w->cloud_density, 0.0f, 1.0f);
     slider("High clouds", "high_clouds", w->high_clouds, 0.0f, 1.0f);
     slider("Rainbow", "rainbow", w->rainbow, 0.0f, 1.0f);
+    slider("Aurora", "aurora", w->aurora, 0.0f, 1.0f);
     slider("Cloud base", "cloud_base", w->cloud_base, 100.0f, 10000.0f, "%.0f m");
     slider("Cloud thickness", "cloud_thickness", w->cloud_thickness, 100.0f, 10000.0f, "%.0f m");
     slider("Cloud size", "cloud_scale", w->cloud_scale, 0.25f, 4.0f);
