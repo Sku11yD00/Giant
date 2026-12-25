@@ -61,7 +61,11 @@
 //               the shore of nothing: kept by min -256 only when no lake or river is nearer).
 //   along       points every `spacing` metres (`jitter` along) down `to`'s lines (rivers, paths, and
 //               for water, lakes' shores too), `offset` metres out from the edge on `sides` (both,
-//               left, right; middle: `offset` from the middle line), turned to face along it; `seed`
+//               left, right; middle: `offset` from the middle line), turned to face along it; `seed`.
+//               `sides` steps: instead, a row of points `spacing` metres apart from bank to bank
+//               across each place a river of the scene's water steps down (its surface falls 1 in 5
+//               or steeper, by k_step_least to a waterfall's least), `offset` metres down from the
+//               step's lip: the boulders its water drops over
 //   around      `count` points `min` to `max` metres round each place tagged `match`; `seed`
 // along and around stop at 2^16 points a node (a cell that dense with lines or places is cut
 // short, and is then the same whichever cell asks no more).
@@ -97,6 +101,7 @@ struct ScatterFeatureInputs {
     std::vector<Water> water;
     std::vector<RecipeStep> lines; // the recipe's rivers and paths that are turned on
     std::vector<Place> places;
+    bool steps = false; // a graph looks at where the rivers' water steps down (along's `sides` steps)
     bool operator==(const ScatterFeatureInputs&) const = default;
     bool empty() const { return water.empty() && lines.empty() && places.empty(); }
 };
@@ -106,7 +111,7 @@ ScatterFeatureInputs scatter_feature_inputs(const std::vector<Water>& water, con
 
 // Whether the scene's world differs from `seen` (gathered by scatter_feature_inputs for these
 // layers) where the nodes read it: the shapes, names and tags of what they look at, not a lake's
-// level or the water's colour. Allocates nothing: cheap to ask each frame.
+// level, a river's but for where it steps down (`steps`), or the water's colour. Allocates nothing: cheap to ask each frame.
 bool scatter_world_changed(const ScatterFeatureInputs& seen, const Scene& scene, std::span<const ScatterLayer> layers);
 // With `seen` alike to the scene's world (scatter_world_changed false): its paths' baked lists
 // made the scene's own where they are alike copies, so the next frames compare a pointer.
@@ -135,6 +140,13 @@ struct ScatterLine {
     std::vector<Sample> samples;
     double x0 = 0.0, z0 = 0.0, x1 = 0.0, z1 = 0.0; // its box, widths included
     float widest = 0.0f;                         // its largest half width
+    // Where a river's water steps down, in order (along's `sides` steps): each step's lip.
+    struct Step {
+        double along = 0.0;
+        double x = 0.0, z = 0.0;
+        float drop = 0.0f; // metres
+    };
+    std::vector<Step> steps;
     // A lake's shore's edges by rows of k_lake_row metres (z), for "is this place in it".
     std::vector<std::vector<u32>> rows;
     // A path's baked stretches ([from, to) metres along it, in order): its along nodes place
@@ -151,6 +163,11 @@ struct ScatterBaked {
 };
 inline constexpr double k_feature_bin = 32.0; // metres a side of the squares lines and places are found by
 inline constexpr double k_lake_row = 8.0;
+inline constexpr double k_step_steep = 0.2;  // metres a metre: a river's water falling so is stepping down
+inline constexpr double k_step_least = 0.2;  // metres it falls in all to be a step
+inline constexpr double k_step_run = 0.1;    // over at least this much of the river (less: a cut in its path)
+inline constexpr double k_step_whole = 8.0;  // metres wide: its row whole; wider, thinned to as many as this holds
+inline constexpr double k_step_most = 1.5;   // and from here on it is a waterfall (its lip kept clear)
 struct ScatterFeatures {
     std::vector<ScatterLine> lines;
     std::vector<Place> places;

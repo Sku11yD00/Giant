@@ -1509,10 +1509,16 @@ triangles but draws ~245,000; a conifer ~500,000.
   8 GB, the longest unread going first. Change what `build_clusters`
   gives for the same triangles and that version moves on. A part's
   far form (`simplify_part`, through `assembly_far_mesh`'s `simplify`)
-  is kept the same way. A choppable tree's two cut trunks are prepared
-  on threads of their own (`ClusterCache::prepare`) while the whole
-  trunk is on the main one, so a first import takes about one trunk's
-  time, not three; a slow import's log line says its seconds step by
+  is kept the same way. An import has two halves: `prepare` reads and makes
+  everything on any thread and changes nothing, `upload_next` and
+  `commit` hand it to the renderer and the library on the main one. A
+  choppable tree's cut meshes (two whole trees and some hundreds of small
+  pieces) are prepared on four threads beside the tree itself, so a first
+  import takes about one trunk's time, not three. `load_later` does the
+  first half in the background, one file at a time on threads below the
+  frame's; `poll` uploads up to 40 meshes or 2 ms a frame, never in play,
+  then puts all of them into the library in one frame (the scene is made
+  anew once); a slow import's log line says its seconds step by
   step (file, cut, far mesh, clusters, assembly parts, upload).
 - **Files' parts** must sit beside the `.assembly` file or in a folder
   under it (no absolute paths, nothing up out of it).
@@ -1690,7 +1696,19 @@ cell's work, not the world's:
   load radius, as before); only her own cell comes, so past the far
   ground (`far_radius_2`) she stands on one tile; and she appears at that
   distance without a fade. A giant a game moves or grows needs no
-  entry: her cell differs from its file, so it stays loaded. An
+  entry: her cell differs from its file, so it stays loaded. Play's live
+  things hold their cells too (`live_cells.h`, `WorldStreaming::set_held`,
+  `get_world` `held`): walking, falling and knocking over keep where
+  things are as poses over the scene (walkers, physics bodies, ragdolls,
+  broken kits' loose pieces), so a cell let go would bring them back as
+  its file has them. A cell holding one that moved off its entity (over
+  0.25 m or about 5 degrees) stays, and loads if on disk, however far the
+  camera goes (deep in a dungeon: the outside goes on), where it is now
+  and where its entity is kept; for walkers and ragdolls the cells round
+  it too (the ground ahead). Worked out only on the frames unloading
+  runs (`unloads_next`, every `unload_every`). Stopping play drops the
+  poses and the hold. Known limit: no cap, so a whole town knocked over
+  and walked away from stays loaded until play stops. An
   entity moved (or put back by an undo) into a cell still on disk makes
   that cell load at once, and an entity id already in the scene is
   skipped when its cell loads (the scene's copy is newer). Saving writes
@@ -1760,6 +1778,32 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   keeps its own corner (no spike, and no edge to crack along). `height_at(x, z)` is the surface exactly as the finest
   mesh draws it (two triangles a square, split on the (0, 0)-(1, 1)
   diagonal).
+- **Holes (a cave's or a dungeon's mouth).** The ground stays a height
+  field; caves and dungeons are placed meshes under it, walked into from
+  the open world with no loading screen. A NaN height is a sample with no
+  ground: every triangle with a corner there is left out alike by the
+  meshes (`tile_surface`), the physics (Jolt drops the same triangles of a
+  height field whose sample is `cNoCollisionValue`, split on the same
+  diagonal) and `height_at` (none), so what is seen is exactly what is
+  solid; `sample` gives none there. Holes are heights, so they travel
+  wherever heights go (copies, scene and cell files as `nan`, undo,
+  streaming, game saves) and a hole cut or filled is a height change
+  every follower takes (meshes, physics, scatter and grass: none in a
+  hole, since they ask `height_at`; GPU grass reads NaN and plants
+  nothing). `sculpt_terrain` cuts one (`op` `hole`: no ground where the
+  brush is at least half) and fills one (`fill`: level with the mean of
+  the ground round it as it was: what the dab reaches, or inside a mouth
+  wider than the dab the ground a little past it; none near: `height`); every
+  other brush, dent and crater leaves a hole as it is (a NaN sample is
+  skipped, so nothing creeps out of it). A tile with a hole is drawn at
+  every sample (its coarser strides' errors are unknown) and its mouth's
+  outline (ground beside a hole) is locked like a tile's edge, so far
+  levels of detail never pull it off the cave mesh that fills it. The far
+  ground's first level stands a mouth's block for ground (the mean of the
+  ground in it), so a mouth is no coarse gap far off; a block all hole
+  stays one. Known limit: navigation is one height a sample, so people
+  cannot yet find their way into a dungeon under solid ground (they do
+  into an open pit, where the dungeon's floor is the lowest top).
 - **Changes.** The terrain logs the tiles set, changed (`modify`) and
   removed, as the scene logs entities (`take_changes`; a new, copied or
   assigned terrain is "all").
@@ -2251,7 +2295,11 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   slope, noise thinning, distance to water), added when missing so a user
   edits the rule once. Its `area` and `outline` go in as nodes after each
   graph's first points (`points`); dense layers take them as their own
-  `area` and `outline` and keep out of water (grass masks, below). Reeds and shore stones are made `along` the
+  `area` and `outline` and keep out of water (grass masks, below). Its
+  rocks lie along the banks and, large, in a row across a river at each of
+  its steps (`along`'s `sides` steps, `ScatterLine::steps`: from the river's
+  own levels, so they are placed again when a step comes or goes, not when the water only
+  rises or sinks; rivers wider than 8 m get as many as 8 m holds). Reeds and shore stones are made `along` the
   water's lines rather than sampled everywhere and filtered. The trailside
   preset (roads piece 6: rocks, roots, sticks, pebbles) is made `along` the
   recipe's paths alone, all out from a path's edge (none on a road's
@@ -3452,8 +3500,18 @@ moved, turned off or given other numbers, and the ground follows.
   width), stretches shorter than a width taken into the one before, and
   its bed carved to match: pools 1.5 depths deep, pools and riffles every
   six widths, steps every two and a half widths each level to its lip with
-  a pool scoured below, a cascade's boulder bed (its `seed`'s noise), a
+  a pool scoured below (closer where one would drop more than 1.2 m, never
+  under 4 m apart: `step_spacing`), a cascade's boulder bed (its `seed`'s noise), a
   plunge pool below a fall as deep as half the drop (at most three depths).
+  The water steps with the bed (`stepped_levels`): it drops over each
+  riffle's or step's lip and stands all but level to the next, always at or
+  under its even slope, so it keeps within its banks. A step drops at 70 %
+  and by less than a waterfall's 1.5 m, counting what the ground above it has
+  just dropped, no two steps alike in length; a river up to 8 m wide steps
+  whole, a wider one less and less (`step_share`), from 20 m only 0.3 of it: a
+  swell over its boulders, no stairs from bank to bank; over a ledge of the ground's own
+  the water is left as it falls. A river too long for all its steps
+  (`k_max_water_points`) is drawn from lip to lip where they are left out.
   Beds are blended over a width either side where one class meets another
   (not at a fall). Across, the bed rises as a parabola to an edge 0.3 m over
   the water; past the edge the ground is brought to the edge, fading out
@@ -7286,7 +7344,10 @@ on (by its name, when the meshes are put together) and on a sea ride the
 swell as the sea under them does (`WaterVertex::swell`; cut 2 m fine
 along and across there, at most 64 rows a stretch and 16 columns, to
 follow the waves as the sea's mesh does), so the plume is
-lit as that water and shows no edge where its current has died away; its
+lit as that water and shows no edge where its current has died away
+(and on a sea it thins out, `WaterVertex::thinned`: at its sides from half
+a width out, down its middle over 3 widths, blended over the sea already
+drawn under it, so the sea's own surf, chop and foam come through); its
 sides are still and unwhitened 0.75 widths out (a fall's pool alone
 boils right across); a river with a plume is cut again
 when the still water its ends lie in changes, not for other water; a river wholly in a lake lies still), a sea is handed over as its level and look (the renderer
@@ -7470,11 +7531,14 @@ out in lines along the current (3 to 1, on level water: sloping rapids keep
 their round lumps), over every stretch it reaches (a cut where each fade
 turns; the whitest four pools at a point, so a small fall below a great one
 never ends its trail), and out over the lake or sea a fall comes down into
-(white right across the mouth's plume, gone by its end), and each point its
-stretches' own slopes averaged, so the lighting leans smoothly where the
-geometry folds (a waterfall's corners its own, the steepest: 10). Two
-corners a cut, four cuts a stretch and three more for each pool on it (sixteen at most): the vertex cap (2^18) holds
-8,192 stretches at worst (65,536 where none fades). The waves on running water are carried downstream as a
+(white right across the mouth's plume, gone by its end), and each stretch lit by its
+own slope, turning to the next one's within half a metre of where they meet
+(`k_slope_turns`; averaged there, so the lighting leans smoothly where the
+geometry folds, and a pool between two steps lies level), a waterfall's
+corners its own, the steepest: 10. Below a small step the white thins out
+over three times its drop (`k_white_carried`). Two
+corners a cut, six cuts a stretch and three more for each pool on it (eighteen at most): the vertex cap (2^18) holds
+7,281 stretches at worst (65,536 where none fades or turns). The waves on running water are carried downstream as a
 flow map's two phases would carry a texture: the wave sum taken where
 the water was up to a second ago and a second ahead, from two starts
 half of `k_water_flow_period` (2 s) apart, each faded out as it starts
@@ -7498,7 +7562,11 @@ height fallen downhill, two phases 32 m apart faded across each one's
 wrap, the ground's pattern faded into it by how steep, its noise faded by
 the face's own pixel width, the froth falling at 4 to 12 m/s, streaked: by the ground place alone a
 face's whole height lay over a metre or two of it, its lumps grey smudges
-as tall as the fall; between the froth whole rapids and steep faces are
+as tall as the fall; down a river's own steps and steep stretches, from a
+0.2 lean, its white is threads, strands and clumps running down the
+course at 3 m/s with clear dark tongues between, `drop_drawn`: of round
+lumps each step of a brook was one flat white slab; its banks ragged,
+the white and the water run out in lobes over the last 13 cm of depth; between the froth whole rapids and steep faces are
 aerated, pale and lit through, the bed hidden) (value noise
 over the ground place, 1.6 and 0.8 m, from two starts half a period apart
 as the waves are, scaled back to one's spread where they cross-fade;
@@ -12696,6 +12764,54 @@ and load, settings), which also route the real mouse and keys to screens.
   `set_player_input` asked for goes on. It is refused under a menu or a
   loading screen. A loading screen standing ends a jump's own burst (it
   gives the same shares).
+- **Graphics picked for the PC (render/graphics_quality.h).** A game
+  looks, as it starts, at the PC it runs on: the graphics card (its name,
+  maker, own memory and whether it has mesh shaders, from the device), the
+  system's memory, the CPU's threads and the desktop size of the screen
+  its window is on (`Window::screen_mode`; the desktop's, not the window's:
+  players go fullscreen). The card is rated against an RTX 3060's 100 by
+  its name (a table of NVIDIA RTX 20 to 50, GTX 10 and 16, Titans and the
+  pro cards, AMD RX 500 to 9000, Intel Arc and the built-in graphics of
+  both; a Ti, Super, XT or GRE the table has not is its plain card; a
+  laptop's card is four fifths of its desktop namesake for the small ones
+  down to a half for the biggest, whose chips are smaller; a card not in
+  the table by its memory, but never above a 3060: an old card can have
+  much of it; an AMD or Intel one that is no RX, Pro or Arc card is built-in
+  graphics, whatever the BIOS sets aside for it). The level picked is the
+  highest the card holds at 60 frames a second at the screen's size: Ultra
+  needs 150, High 95, Medium 55 at 1080p, times (pixels / 1080p's)^0.75.
+  Then held down by memory (on the card: Ultra 9.5 GiB, High 7, Medium
+  3.5; in the system, built-in graphics' share counted with it: under 11
+  GiB Medium, under 5.5 Low), threads (under 6 Medium, under 4 Low) and a
+  card without mesh shaders (Medium: it draws geometry the slower way). So
+  the most common Steam PC (an RTX 3060, 16 GB, 1080p) is High, the 3060
+  at 1440p Medium, an RTX 5090 at 4K Ultra, built-in graphics and the Steam
+  Deck Low. The pick is kept in the game's settings with the hardware it
+  was made for (`graphics.picked_for`, which begins with the picker's
+  version, `k_picker_version`): on Auto it is made once for each PC and
+  again when the card, the memory, the threads or the screen change, or
+  the engine's table or lines do. The settings' Graphics page steps a
+  level by hand (- and +, one level from the one in use: each change draws
+  the shadow pages again and remakes the mirrors' images, once; never
+  through the levels between) and Detect again (Auto); it says when a
+  level by hand is not what the PC is recommended. `get_graphics` (also
+  for any PC given, as a dry run), `set_graphics`.
+  The levels change what frames cost, not how the world is made to look
+  (`lay_graphics_quality`, laid over the world's own render settings each
+  frame): High is the world as authored (for the RTX 3060 at 1080p);
+  Medium and Low only lower budgets, reaches and steps (cloud steps,
+  mirror sizes and reach, GI and shadow updates a frame, plants' and
+  hair's detail and reach, swaying's reach, the far field's start, the LOD
+  error; Low also leaves out water's mirror and skin relief, and what
+  poses only for it), a value the world has lower staying and a limit of
+  0 (none) capped; Ultra only raises them, a 0 that is a choice (nothing
+  sways, no GI time cap, always the far mesh) staying. Light, colour,
+  exposure, tone, ambient occlusion and the light in the air are never
+  touched; no level draws smaller than the screen and scales up, or
+  blends frames; supersampling is never picked. The editor's play lays a
+  level only when one is picked by hand (Auto there: the world as
+  authored); exported cutscenes never. game_gate sets High, so its
+  numbers stay the world's as authored.
 - **A game as a folder (N7 part 3).** `package_game` writes the open
   world, as saved, as a game into a new folder (`editor/src/game_package.h`;
   never over anything: the folder must not be there, or be empty): the
@@ -14005,6 +14121,13 @@ voxels, in the world), so the image is as sharp moving as standing still.
   pool meanwhile are cleared (the voxel world numbers its placements);
   the rest keep their light until the round reaches them. If a frame's
   clears are lost (out of memory), the next frame clears them again.
+  Two changes go ahead of the round: bricks within 8 m of ones built again
+  in place (a hole blown in a wall, a door) for 90 frames, a quarter of the
+  budget after what characters' bodies take, and, when the light outside jumps from one frame to the next
+  (`light_jumped`: the clock set from dusk to noon, a cut to other
+  weather), those within 24 m of the eye for 120 frames, three quarters of
+  it: a room settles over a few rounds of its own, where the pool's takes
+  hundreds of frames each.
 - Shading looks the light up per pixel (`voxel_bounce`): on the finest
   level that holds the point, the 2 x 2 x 2 voxels around it (at the
   point itself, so a surface on a voxel boundary gets the same weight
@@ -14350,8 +14473,17 @@ foliage too, as grown for the frame's own frustum), the sun and
   view drew something in (its depth says): where all four hold
   something, in still unfaded water, that is the water's mirror and
   neither the screen's ray nor the voxel cone is traced for the pixel;
-  where none does (its sky, or past its reach) the water's own sky, the
-  screen's ray and the cone stand as before, so far hills still show;
+  where none does (its sky, or past its reach) the water's own sky and the
+  screen's ray stand as before, and the cone with them where
+  `RenderSettings::planar_water_cone` asks for it (off by default: water
+  with the view leaves the voxels' reflection out, the costliest part of
+  its shading, 0.5 to 1.9 ms of a 1920 x 1080 screen of sea on an RTX
+  5090, whose coarse light lay on a choppy sea near a wooded shore as
+  murky green patches; what is big still draws past the view's reach, so
+  far hills still show; water without the view, a river, and what lies
+  past its reach trace the cone as before, faded in over the image's
+  last tenth and the reach's, and a sea within 8 m of its plane, a
+  gale's crests and troughs, counts as in the view);
   between, the image lies over them by its share. The cone need not
   look where the view saw nothing: along the still surface's mirror
   direction (a ray running on from the mirrored eye through the point)

@@ -839,7 +839,7 @@ enum class ScatterPruneBy : u8 { random, larger, denser };
 enum class ScatterFeature : u8 { water, rivers, paths, places };
 // Which side of a line along puts its points: both, left or right (looking downstream, or from a
 // path's first point), or on its middle.
-enum class ScatterSides : u8 { both, left, right, middle };
+enum class ScatterSides : u8 { both, left, right, middle, steps }; // (steps: across a river where it steps down)
 struct ScatterNode {
     std::string id; // unique in the graph
     ScatterOp op = ScatterOp::sample;

@@ -664,7 +664,9 @@ struct ResolveExtras {
     u32 gi_on;    // 1: bounce light from the lit voxels (voxel_gi.slang)
     u32 gi_light; // write descriptor of the voxel light pool (two u32 slots per voxel, brick after brick: voxel_gi.slang light_slot)
     // Reflections. Bit 0: voxel cones (needs gi_on); bit 1: glossy pixels
-    // are marked for the screen reflections pass.
+    // are marked for the screen reflections pass; bit 2: those blurred by
+    // roughness; bit 3: the cones blend the voxels round a sample; bit 4:
+    // water with the mirrored view traces the cones too (planar_water_cone).
     u32 reflect_on;
     // The sky (sky_common.slang): its SkyParams, or sky_on 0 (the flat background).
     u32 sky_params;
@@ -1414,7 +1416,7 @@ struct WaterVertex {
     u32 look;          // its look (low nine bits); the top bit: rides the swell (k_water_swell_bit); a fall's sheet: water.h's k_water_fall_*
     float flow[2];
     float rapids; // 0 to 1 (a fall's sheet: its width in metres)
-    u32 slope;    // the surface's slope x, z: snorm16 each (low, high) of k_water_slope_most
+    u32 slope;    // the surface's slope x, z: snorm16 each (low, high) of k_water_slope_most; riding the swell: how far it has thinned out (65535: gone)
 };
 static_assert(sizeof(WaterVertex) == 32);
 struct WaterLook {

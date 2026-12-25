@@ -315,7 +315,9 @@ std::vector<float> sample_grid(const Terrain& t, CellCoord tile) {
     const i64 i0 = i64{tile.x} * n, j0 = i64{tile.z} * n;
     for (u32 j = 0; j <= n; ++j) {
         for (u32 i = 0; i <= n; ++i) {
-            g[usize{j} * side + i] = i < n && j < n ? (*own)[usize{j} * n + i] : *t.sample(i0 + i, j0 + j, &tile);
+            // (A hole in the next tile's first row or column: none, NaN here as in the tile's own.)
+            g[usize{j} * side + i] = i < n && j < n ? (*own)[usize{j} * n + i]
+                                                    : t.sample(i0 + i, j0 + j, &tile).value_or(std::numeric_limits<float>::quiet_NaN());
         }
     }
     return g;

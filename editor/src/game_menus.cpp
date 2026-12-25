@@ -131,6 +131,7 @@ const char* screen_of(GameMenus::Menu menu) {
     case GameMenus::Menu::loading: return "menu.loading";
     case GameMenus::Menu::controls: return "menu.controls";
     case GameMenus::Menu::access: return "menu.access";
+    case GameMenus::Menu::graphics: return "menu.graphics";
     case GameMenus::Menu::none: break;
     }
     return "";
@@ -167,7 +168,7 @@ Json saves_screen() {
     return menu_screen("menu.saves", std::move(column));
 }
 
-Json setting_row(const std::string& id, const std::string& label, const std::string& value, float label_width = 260.0f) {
+Json setting_row(const std::string& id, const std::string& label, const std::string& value, float label_width = 260.0f, float value_width = 140.0f) {
     return {{"type", "panel"},
             {"layout", "row"},
             {"gap", 12},
@@ -175,7 +176,7 @@ Json setting_row(const std::string& id, const std::string& label, const std::str
             {"children",
              {{{"type", "text"}, {"text", label}, {"size", {label_width, 54}}, {"font_size", 26}},
               button(id + ".down", "-", 64.0f),
-              {{"type", "text"}, {"text", value}, {"size", {140, 54}}, {"font_size", 26}, {"align", "center"}},
+              {{"type", "text"}, {"text", value}, {"size", {value_width, 54}}, {"font_size", 26}, {"align", "center"}},
               button(id + ".up", "+", 64.0f)}}};
 }
 
@@ -204,7 +205,25 @@ Json settings_screen() {
                                          toggle_row("vibration", "{#settings.vibration_label}", "{settings.vibration}"),
                                          toggle_row("language", "{#settings.language_label}", "{settings.language}"),
                                          {{"type", "panel"}, {"size", {0, 8}}},
+                                         button("graphics", "{#menu.graphics}"),
                                          button("access", "{#menu.access}"),
+                                         button("back", "{#menu.back}")});
+}
+
+// The graphics level: Auto (picked for this PC) or one picked by hand, what the PC was found to
+// have and what it is recommended, and Detect again. Opened from the settings, and back to them.
+Json graphics_screen() {
+    const auto line = [](const std::string& value, const char* colour) {
+        return Json{{"type", "text"},  {"text", "{" + value + "}"}, {"visible", value}, {"anchor", {0.5, 0}}, {"color", colour},
+                    {"font_size", 22}, {"wrap", true},              {"size", {720, 0}}, {"align", "center"}};
+    };
+    return menu_screen("menu.graphics", {title("{#menu.graphics}"),
+                                         {{"type", "panel"}, {"size", {0, 12}}},
+                                         setting_row("quality", "{#graphics.quality_label}", "{graphics.quality}", 260.0f, 240.0f),
+                                         line("graphics.pc", "#b8c0c8"),
+                                         line("graphics.note", "#ffd27a"),
+                                         {{"type", "panel"}, {"size", {0, 8}}},
+                                         button("detect", "{#graphics.detect}"),
                                          button("back", "{#menu.back}")});
 }
 
@@ -375,6 +394,7 @@ const char* GameMenus::to_string(Menu menu) {
     case Menu::loading: return "loading";
     case Menu::controls: return "controls";
     case Menu::access: return "access";
+    case Menu::graphics: return "graphics";
     }
     return "none";
 }
@@ -471,7 +491,7 @@ void GameMenus::load_screens() {
     for (const auto& [name, screen] : {std::pair{"menu.pause", pause_screen()}, std::pair{"menu.saves", saves_screen()},
                                        std::pair{"menu.settings", settings_screen()}, std::pair{"menu.main", main_screen()},
                                        std::pair{"menu.loading", loading_screen()}, std::pair{"menu.controls", controls_screen()},
-                                       std::pair{"menu.access", access_screen()}}) {
+                                       std::pair{"menu.access", access_screen()}, std::pair{"menu.graphics", graphics_screen()}}) {
         std::string error;
         // (The loading screen over every screen a game may load: nothing of the half-made world shows.)
         const int layer = std::string_view(name) == "menu.loading" ? GameUi::k_top_layer : k_layer;
@@ -496,6 +516,8 @@ GameMenus::Settings GameMenus::clamped(const Settings& s) {
     out.subtitle_background = pick(s.subtitle_background, 0.0f, 1.0f, 0.6f);
     if (!out.language.empty() && !world::language_code_problem(out.language).empty()) out.language.clear();
     out.keys = s.keys.cleaned();
+    if (static_cast<u32>(s.graphics) >= render::k_graphics_quality_count) out.graphics = render::GraphicsQuality::high;
+    if (out.graphics_picked_for.size() > k_most_hardware_key) out.graphics_picked_for.clear(); // (picked again)
     if (s.window_width == 0 || s.window_height == 0) { // (none kept: as the program makes it)
         out.window_width = 0;
         out.window_height = 0;
@@ -646,7 +668,14 @@ std::string settings_text(const GameMenus::Settings& s) {
            (s.language.empty() ? std::string() : ",\n  \"language\": " + Json(s.language).dump()) +
            // (The keys only when the player changed them: a file of a game whose keys are as it made them says nothing of them.)
            (s.keys.actions == PlayerKeys::defaults().actions ? std::string() : ",\n  \"keys\": " + keys_json(s.keys).dump()) +
-           (s.keys.moved.empty() ? std::string() : ",\n  \"moved_keys\": " + moved_json(s.keys).dump()) + "\n}\n";
+           (s.keys.moved.empty() ? std::string() : ",\n  \"moved_keys\": " + moved_json(s.keys).dump()) +
+           // (Auto, and the level picked for the hardware it names; or the player's own level. Nothing before
+           // a level was picked: Auto, picked when the game starts.)
+           (s.graphics_auto && s.graphics_picked_for.empty()
+                ? std::string()
+                : ",\n  \"graphics\": " +
+                      Json{{"auto", s.graphics_auto}, {"level", render::to_string(s.graphics)}, {"picked_for", s.graphics_picked_for}}.dump()) +
+           "\n}\n";
 }
 
 GameMenus::Settings settings_from_text(std::string_view text, std::vector<std::string>& problems) {
@@ -698,6 +727,22 @@ GameMenus::Settings settings_from_text(std::string_view text, std::vector<std::s
     number("subtitle_background", s.subtitle_background);
     boolean("subtitle_names", s.subtitle_names);
     boolean("run_toggle", s.run_toggle);
+    // (None: a file from before the Graphics page, or a first start: Auto, picked when the game starts.)
+    if (const auto graphics = json.find("graphics"); graphics != json.end()) {
+        const auto level = graphics->is_object() ? graphics->find("level") : graphics->end();
+        const std::optional<render::GraphicsQuality> named = graphics->is_object() && level != graphics->end() && level->is_string()
+                                                                 ? render::graphics_quality_from_string(level->get<std::string>())
+                                                                 : std::nullopt;
+        const auto is_auto = graphics->is_object() ? graphics->find("auto") : graphics->end();
+        const auto picked_for = graphics->is_object() ? graphics->find("picked_for") : graphics->end();
+        if (!named || is_auto == graphics->end() || !is_auto->is_boolean() || (picked_for != graphics->end() && !picked_for->is_string())) {
+            problems.emplace_back("graphics is not {\"auto\": true or false, \"level\": low, medium, high or ultra}: Auto, picked again");
+        } else {
+            s.graphics_auto = is_auto->get<bool>();
+            s.graphics = *named;
+            if (picked_for != graphics->end()) s.graphics_picked_for = picked_for->get<std::string>().substr(0, GameMenus::k_most_hardware_key + 1);
+        }
+    }
     if (const auto language = json.find("language"); language != json.end()) {
         if (language->is_string() && (language->get<std::string>().empty() || world::language_code_problem(language->get<std::string>()).empty()))
             s.language = language->get<std::string>();
@@ -924,6 +969,7 @@ void GameMenus::show_values() {
     v.set("menu.loading", m_menu == Menu::loading);
     v.set("menu.controls", m_menu == Menu::controls);
     v.set("menu.access", m_menu == Menu::access);
+    v.set("menu.graphics", m_menu == Menu::graphics);
     // The Controls page: the world's labelled keys as they are when it opens (and as values are set again).
     {
         const std::vector<Control> bound = m_menu == Menu::controls ? bound_controls() : std::vector<Control>{};
@@ -991,6 +1037,46 @@ void GameMenus::show_values() {
     v.set("access.subtitle_back", std::round(static_cast<double>(m_settings.subtitle_background) * 100.0));
     v.set("access.names", said(&v, m_settings.subtitle_names ? "menu.on" : "menu.off"));
     v.set("access.run", said(&v, m_settings.run_toggle ? "menu.on" : "menu.off"));
+    v.set("graphics.quality", graphics_shown());
+    v.set("graphics.pc", m_hardware.gpu.empty() ? std::string() : with_parts(said(&v, "graphics.this_pc"), {{"pc", render::hardware_text(m_hardware)}}));
+    // (Picked by hand, and not what this PC is recommended: said.)
+    v.set("graphics.note", m_settings.graphics_auto || m_hardware.gpu.empty() || m_settings.graphics == m_pick.quality
+                               ? std::string()
+                               : with_parts(said(&v, "graphics.recommended"), {{"level", said(&v, std::string("graphics.") + render::to_string(m_pick.quality))}}));
+}
+
+std::string GameMenus::graphics_shown() const {
+    const ui::Values* v = ui_values();
+    const std::string level = said(v, std::string("graphics.") + render::to_string(m_settings.graphics));
+    return m_settings.graphics_auto ? with_parts(said(v, "graphics.auto"), {{"level", level}}) : level;
+}
+
+void GameMenus::lay_graphics(render::RenderSettings& onto, const Settings& settings, bool game) {
+    if (game || !settings.graphics_auto) render::lay_graphics_quality(onto, settings.graphics);
+}
+
+void GameMenus::lay_graphics_now(render::RenderSettings& onto, bool playing, bool exporting) const {
+    if ((m_state.game_mode || playing) && !exporting) lay_graphics(onto, m_settings, m_state.game_mode);
+}
+
+void GameMenus::detect_graphics(const render::Hardware& hardware, bool again) {
+    m_hardware = hardware;
+    m_pick = render::pick_graphics(hardware);
+    const std::string key = render::hardware_key(hardware);
+    Settings s = m_settings;
+    if (again) s.graphics_auto = true;
+    if (s.graphics_auto && (again || s.graphics_picked_for != key)) {
+        s.graphics = m_pick.quality;
+        s.graphics_picked_for = key;
+        std::string why;
+        for (const std::string& w : m_pick.why) why += (why.empty() ? "" : "; ") + w;
+        log_info("graphics", "this PC: " + render::hardware_text(hardware) + ". Picked " + render::to_string(m_pick.quality) + " (" + why + ")");
+    } else if (!s.graphics_auto) {
+        log_info("graphics", "this PC: " + render::hardware_text(hardware) + ". The player's own " + render::to_string(s.graphics) +
+                                 " (recommended: " + render::to_string(m_pick.quality) + ")");
+    }
+    set_settings(s);
+    show_values();
 }
 
 GameMenus::Menu GameMenus::before() const {
@@ -1415,6 +1501,10 @@ void GameMenus::press(const std::string& screen, const std::string& id) {
             open(Menu::access);
             return;
         }
+        if (id == "graphics") {
+            open(Menu::graphics);
+            return;
+        }
         if (id == "ui_scale.down") s.ui_scale -= 0.1f;
         if (id == "ui_scale.up") s.ui_scale += 0.1f;
         if (id == "fov.down") s.fov_degrees -= 5.0f;
@@ -1430,6 +1520,25 @@ void GameMenus::press(const std::string& screen, const std::string& id) {
         if (id == "language.toggle") s.language = next_language();
         s.ui_scale = std::round(s.ui_scale * 20.0f) / 20.0f;
         set_settings(s);
+    } else if (screen == "menu.graphics") {
+        if (id == "back") {
+            open(Menu::settings);
+            return;
+        }
+        if (id == "detect") {
+            detect_graphics(m_hardware, true);
+            return;
+        }
+        // A level by hand, one step from the one in use (never through the others: each change of level
+        // draws the shadows again and remakes the mirrors' images); Detect again is Auto.
+        if (id == "quality.down" || id == "quality.up") {
+            Settings s = m_settings;
+            const u32 at = static_cast<u32>(s.graphics);
+            const u32 to = id == "quality.up" ? std::min(at + 1, render::k_graphics_quality_count - 1) : (at == 0 ? 0 : at - 1);
+            s.graphics_auto = false;
+            s.graphics = static_cast<render::GraphicsQuality>(to);
+            set_settings(s);
+        }
     } else if (screen == "menu.access") {
         Settings s = m_settings;
         if (id == "back") {
@@ -1559,7 +1668,7 @@ bool GameMenus::update(const std::vector<platform::InputEvent>& events, float pi
                 case platform::Key::escape:
                     if (m_menu == Menu::pause) close();
                     // (The main menu is left by its buttons only; the loading screen when the world is in.)
-                    else if (m_menu == Menu::access) open(Menu::settings); // (the page it was opened from)
+                    else if (m_menu == Menu::access || m_menu == Menu::graphics) open(Menu::settings); // (the page it was opened from)
                     else if (m_menu != Menu::main && m_menu != Menu::loading) open(before());
                     break;
                 default: break;

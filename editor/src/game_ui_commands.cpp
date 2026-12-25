@@ -5,6 +5,7 @@
 // undoable.
 #include "editor_commands.h"
 #include "game_menus.h"
+#include "play_state.h"
 #include "game_ui.h"
 #include "key_binds.h"
 
@@ -552,12 +553,50 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
                       {"vsync_now", state.vsync_now},
                       {"window", {s.window_width, s.window_height}},
                       {"language", s.language},
+                      {"graphics", s.graphics_auto ? std::string("auto") : std::string(render::to_string(s.graphics))},
+                      {"graphics_level", render::to_string(s.graphics)},
                       {"kept_in", m.kept_in()}}}};
+    };
+
+    // get_graphics: the level, the PC as found and why the pick is what it is.
+    const auto hardware_json = [](const render::Hardware& h) {
+        return Json{{"gpu", h.gpu},
+                    {"gpu_vendor", h.gpu_vendor},
+                    {"video_memory_gb", static_cast<double>(h.video_memory) / static_cast<double>(1ull << 30)},
+                    {"software", h.software},
+                    {"system_memory_gb", static_cast<double>(h.system_memory) / static_cast<double>(1ull << 30)},
+                    {"cpu_threads", h.cpu_threads},
+                    {"screen", {h.screen_width, h.screen_height}},
+                    {"refresh_hz", h.refresh_hz},
+                    {"mesh_shaders", h.mesh_shaders},
+                    {"text", render::hardware_text(h)}};
+    };
+    const auto pick_json = [](const render::GraphicsPick& p) {
+        return Json{{"recommended", render::to_string(p.quality)},
+                    {"by_gpu", render::to_string(p.by_gpu)},
+                    {"gpu_score", p.gpu.score},
+                    {"gpu_known", p.gpu.known},
+                    {"gpu_matched", p.gpu.matched},
+                    {"integrated", p.gpu.integrated},
+                    {"laptop", p.gpu.laptop},
+                    {"why", p.why}};
+    };
+    const auto graphics_json = [&state, hardware_json, pick_json]() {
+        const GameMenus& m = *state.menus;
+        const GameMenus::Settings& s = m.settings();
+        Json out = pick_json(m.graphics_pick());
+        out["level"] = render::to_string(s.graphics);
+        out["auto"] = s.graphics_auto;
+        out["picked_for"] = s.graphics_picked_for;
+        out["applied"] = state.game_mode || (!s.graphics_auto && state.play != nullptr && state.play->playing());
+        out["hardware"] = hardware_json(m.hardware());
+        out["hardware_key"] = render::hardware_key(m.hardware());
+        return out;
     };
 
     add(registry,
         {"get_menu",
-         "The game's menus over play: `menu` open (none, pause, saves, settings, main, loading, controls, access; Esc in play opens pause), "
+         "The game's menus over play: `menu` open (none, pause, saves, settings, main, loading, controls, access, graphics; Esc in play opens pause), "
          "`controls` (what the Controls page lists: the player's own keys, then the world's binds with a label, each `keys` and "
          "`what`, `move` the move's name for the player's moves, `bound` true and `bind` its key as authored for a bind's), "
          "`keys` (each move's keys, \"\" none: forward, back, left, right, run, jump, down), `moved_keys` (the binds the player moved: "
@@ -578,11 +617,13 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
          "saves menu's `slots` (newest first: `name`, `info` date and play time, `of_this_world`) and "
          "`message`, and `settings` (`ui_scale`, `fov`, `look_sensitivity`, `fullscreen`, `vsync`, the `window`'s "
          "[width, height] in points as last seen while a plain window, `language` the picked one (get_languages), the Accessibility page's "
-         "`colour_filter`, `colour_filter_strength`, `subtitles`, `subtitle_size`, `subtitle_background`, `subtitle_names` and `run_toggle`, `kept_in` the file a game keeps them in, "
+         "`colour_filter`, `colour_filter_strength`, `subtitles`, `subtitle_size`, `subtitle_background`, `subtitle_names` and `run_toggle`, the Graphics page's "
+         "`graphics` (auto or the level picked by hand) and `graphics_level` (the level in use: get_graphics), `kept_in` the file a game keeps them in, "
          "empty in the editor, and what the program has now: `fullscreen_now` its window's, `vsync_now` as it "
          "started). Its buttons are on the screens "
          "menu.pause (resume, save, load, respawn: back to the last checkpoint, photo, controls, settings, quit), menu.controls (key.<move>.0 and .1, bind.0 to bind.23, reset, back), menu.saves (slot.0 to slot.7, new, back) and "
-         "menu.settings (ui_scale.down/up, fov.down/up, look.down/up, fullscreen.toggle, vsync.toggle, language.toggle, access, back) and "
+         "menu.settings (ui_scale.down/up, fov.down/up, look.down/up, fullscreen.toggle, vsync.toggle, language.toggle, graphics, access, back), "
+         "menu.graphics (quality.down/up: a level by hand, one step from the one in use; detect: Auto, picked anew; back; get_graphics) and "
          "menu.access (filter.toggle, strength.down/up, subtitles.toggle, subtitle_size.down/up, subtitle_back.down/up, names.toggle, run.toggle, back): press them with ui_click.",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}},
          true,
@@ -595,13 +636,14 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
         {"open_menu",
          "Opens one of the game's menus (as Esc and its buttons would): `menu` none (closes: play goes on), "
          "pause, saves (`saving` true to save, default false to load: the slots are read now), settings, controls (the player's keys and the world's labelled binds) "
-         "or access (the settings' Accessibility page: colour-blind filter, subtitles, run pressed once; back goes to settings). "
+         "or access (the settings' Accessibility page: colour-blind filter, subtitles, run pressed once; back goes to settings) "
+         "or graphics (the settings' Graphics page: the quality level; back goes to settings). "
          "Over play it pauses the game. Returns get_menu.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", Json::array({"menu"})},
               {"properties",
-               {{"menu", {{"type", "string"}, {"enum", Json::array({"none", "pause", "saves", "settings", "controls", "access"})}}},
+               {{"menu", {{"type", "string"}, {"enum", Json::array({"none", "pause", "saves", "settings", "controls", "access", "graphics"})}}},
                 {"saving", {{"type", "boolean"}}}}}},
          false,
          [&state, menu_json](const Json& args, CommandContext&) {
@@ -612,6 +654,7 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
                                : m == "settings" ? GameMenus::Menu::settings
                                : m == "controls" ? GameMenus::Menu::controls
                                : m == "access"   ? GameMenus::Menu::access
+                               : m == "graphics" ? GameMenus::Menu::graphics
                                                  : GameMenus::Menu::none,
                                args.value("saving", false));
              return CommandResult::success(menu_json());
@@ -683,6 +726,85 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
              s.run_toggle = args.value("run_toggle", s.run_toggle);
              state.menus->set_settings(s);
              return CommandResult::success(menu_json());
+         }});
+
+    add(registry,
+        {"get_graphics",
+         "The game's graphics level (render/graphics_quality.h): `level` (low, medium, high, ultra) in use, `auto` (true: "
+         "picked for this PC as the program started, again whenever it starts on another; false: the player's own, kept), "
+         "`applied` (laid over the frames now: a game always; the editor's play only a level picked by hand), `hardware` as found (`gpu`, `gpu_vendor`, "
+         "`video_memory_gb`, `system_memory_gb`, `cpu_threads`, `screen` in pixels, `refresh_hz`, `mesh_shaders`), `recommended` for it, "
+         "`by_gpu` (what the card alone holds at the screen's size), `gpu_score` (against an RTX 3060's 100, by the card's name: "
+         "`gpu_known`, `gpu_matched`; else guessed from its memory), `integrated`, `laptop` and `why` (each reason, in words). "
+         "High is the world's own render settings as authored (for an RTX 3060 at 1080p, 60 fps); Medium and Low only lower "
+         "what frames cost, Ultra only raises it; every level draws at the screen's own size (no upscaling) and blends no "
+         "frames. Give `hardware` (as returned: gpu, video_memory_gb, system_memory_gb, cpu_threads, screen, gpu_vendor, "
+         "software) to see what would be picked for another PC: nothing changes.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"properties",
+               {{"hardware",
+                 {{"type", "object"},
+                  {"additionalProperties", false},
+                  {"properties",
+                   {{"gpu", {{"type", "string"}, {"maxLength", 256}}},
+                    {"gpu_vendor", {{"type", "integer"}, {"minimum", 0}, {"maximum", 65535}}},
+                    {"video_memory_gb", {{"type", "number"}, {"minimum", 0}, {"maximum", 1024}}},
+                    {"system_memory_gb", {{"type", "number"}, {"minimum", 0}, {"maximum", 65536}}},
+                    {"cpu_threads", {{"type", "integer"}, {"minimum", 0}, {"maximum", 4096}}},
+                    {"screen", {{"type", "array"}, {"items", {{"type", "integer"}, {"minimum", 0}, {"maximum", 32768}}}, {"minItems", 2}, {"maxItems", 2}}},
+                    {"refresh_hz", {{"type", "integer"}, {"minimum", 0}, {"maximum", 1000}}},
+                    {"software", {{"type", "boolean"}}},
+                    {"mesh_shaders", {{"type", "boolean"}}}}}}}}}},
+         true,
+         [&state, graphics_json, hardware_json, pick_json](const Json& args, CommandContext&) {
+             if (state.menus == nullptr) return CommandResult::failure("the game's menus are not available");
+             if (const auto h = args.find("hardware"); h != args.end()) {
+                 render::Hardware hw;
+                 constexpr double k_gib = static_cast<double>(1ull << 30);
+                 hw.gpu = h->value("gpu", std::string());
+                 hw.gpu_vendor = h->value("gpu_vendor", 0u);
+                 hw.video_memory = static_cast<u64>(h->value("video_memory_gb", 0.0) * k_gib);
+                 hw.system_memory = static_cast<u64>(h->value("system_memory_gb", 0.0) * k_gib);
+                 hw.cpu_threads = h->value("cpu_threads", 0u);
+                 if (const auto screen = h->find("screen"); screen != h->end()) {
+                     hw.screen_width = (*screen)[0].get<u32>();
+                     hw.screen_height = (*screen)[1].get<u32>();
+                 }
+                 hw.refresh_hz = h->value("refresh_hz", 0u);
+                 hw.software = h->value("software", false);
+                 hw.mesh_shaders = h->value("mesh_shaders", true);
+                 Json out = pick_json(render::pick_graphics(hw));
+                 out["hardware"] = hardware_json(hw);
+                 out["hardware_key"] = render::hardware_key(hw);
+                 return CommandResult::success(out);
+             }
+             return CommandResult::success(graphics_json());
+         }});
+
+    add(registry,
+        {"set_graphics",
+         "The game's graphics level, as the settings' Graphics page sets it (kept with the game's settings): `level` auto "
+         "(picked for this PC now, and again whenever the game starts on another), or low, medium, high or ultra (the "
+         "player's own, kept whatever the PC). At once. Returns get_graphics.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", Json::array({"level"})},
+              {"properties", {{"level", {{"type", "string"}, {"enum", Json::array({"auto", "low", "medium", "high", "ultra"})}}}}}},
+         false,
+         [&state, graphics_json](const Json& args, CommandContext&) {
+             if (state.menus == nullptr) return CommandResult::failure("the game's menus are not available");
+             const std::string level = args["level"].get<std::string>();
+             if (level == "auto") {
+                 state.menus->detect_graphics(state.menus->hardware(), true);
+             } else {
+                 GameMenus::Settings s = state.menus->settings();
+                 s.graphics_auto = false;
+                 s.graphics = render::graphics_quality_from_string(level).value_or(render::GraphicsQuality::high);
+                 state.menus->set_settings(s);
+                 state.menus->show_values();
+             }
+             return CommandResult::success(graphics_json());
          }});
 
     add(registry,
