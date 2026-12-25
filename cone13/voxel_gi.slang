@@ -177,8 +177,8 @@ float4 voxel_met(Frame f, uint packed, float3 n, uint light, float3 lamp, float3
 // (an optical depth: 1 - exp(-this) is stopped). A voxel stands for a sheet of surface facing `n`: met
 // head on it is a wall and nearly all is stopped; along the sheet the cone runs beside it, sample after
 // sample, and each would stop some again (the ground under a cone level with it made the foot of every
-// shaded wall 0.6 times as light as it should be). Held against ray-traced rooms, boxes and walls
-// (12-24: tools/cone_model.cpp).
+// shaded wall 0.6 times as light as it should be). Picked by holding a model of these cones on the
+// CPU against ray-traced rooms, shut boxes and walls (2026-12-24).
 static const float k_depth_across = 6.0;
 static const float k_depth_along = 0.1;
 float voxel_depth(uint packed, float3 n, float3 dir) {
