@@ -47,13 +47,15 @@ jobs:
             echo "CC=gcc" >> "$GITHUB_ENV"
             echo "CXX=g++" >> "$GITHUB_ENV"
           fi
-      # Release downloads (the Slang compiler) kept between runs: GitHub's
-      # release asset downloads fail with 504s for long stretches.
+      # Downloads (the Slang compiler, the pinned third-party files) kept
+      # between runs: their hosts fail or refuse for long stretches. The one
+      # job that fetches Slang keeps a cache of its own, since a saved key is
+      # never written again and another job, done first, would save it bare.
       - uses: actions/cache@v4
         with:
           path: .downloads
-          key: downloads-${{ runner.os }}-${{ hashFiles('third_party/CMakeLists.txt') }}
-          restore-keys: downloads-${{ runner.os }}-
+          key: downloads-${{ runner.os }}${{ matrix.compiler == 'gcc' && matrix.preset == 'dev' && '-slang' || '-plain' }}-${{ hashFiles('third_party/CMakeLists.txt') }}
+          restore-keys: downloads-${{ runner.os }}${{ matrix.compiler == 'gcc' && matrix.preset == 'dev' && '-slang' || '-plain' }}-
       # One job also compiles every shader with Slang (to HLSL, as a check),
       # so shader errors show on Linux too.
       - run: >
