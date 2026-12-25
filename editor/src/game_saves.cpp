@@ -1534,6 +1534,7 @@ void GameSaves::finish_load(EditorState& state) {
         m_scene_everywhere = state.scene.weather_everywhere;
         if (state.weather != nullptr) {
             if (s.weather_seconds) state.weather->set_time(*s.weather_seconds);
+            state.weather->transition_zones_on(0.0); // (a change under way ends)
             state.weather->update(m_weather, 0.0, state.camera.position, state.scene_generation, state.scene.weather_zones,
                                   weather_zones_on(state.scene));
             state.weather->set_ground(s.ground);
@@ -1887,7 +1888,6 @@ void GameSaves::update(EditorState& state, double seconds) {
     // The scene's weather changed: it shows again.
     if (m_weather_on && !(state.scene.weather == m_scene_weather)) drop_weather();
     if (m_zones_on && state.scene.weather_everywhere != m_scene_everywhere) drop_zones_on();
- drop_zones_on();
     usize tiles = std::max<usize>(ground_tiles_per_frame, 1);
     // A share of the cells (each cell's ground first: what lies on it settles on it), the ground's tiles fewer.
     const usize cells = std::max<usize>(cells_per_frame, 1);

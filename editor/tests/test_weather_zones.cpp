@@ -266,6 +266,15 @@ GIANT_TEST("weather zones: switched to the same weather everywhere and back, at 
     GIANT_CHECK(f.run("use_weather_zones", {{"on", true}, {"over_seconds", 2}}).ok);
     watch(25);
     GIANT_CHECK(last == 1.0f && most < 0.05f && f.weather.zones_on_remaining() == 0.0 && f.weather.shown()->precipitation == 1.0f);
+    // Without a weather a change under way is over; so it is told.
+    GIANT_CHECK(f.run("use_weather_zones", {{"on", false}, {"over_seconds", 100}}).ok);
+    f.step(1.0);
+    GIANT_CHECK(f.weather.zones_on_remaining() > 0.0 && f.run("clear_weather").ok);
+    f.step(0.1);
+    GIANT_CHECK(f.weather.zones_on_remaining() == 0.0 && f.run("get_weather_zones").value["zones"][0]["view_in"] == 0.0);
+    GIANT_CHECK(f.run("use_weather_zones", {{"on", true}}).ok && f.run("set_weather", {{"preset", "fair"}}).ok);
+    f.step(0.1);
+    GIANT_CHECK(f.weather.zones_share() == 1.0f);
     // A scene that opens with it off starts so, whatever was on its way.
     GIANT_CHECK(f.run("use_weather_zones", {{"on", false}, {"over_seconds", 100}}).ok);
     ++f.state.scene_generation;

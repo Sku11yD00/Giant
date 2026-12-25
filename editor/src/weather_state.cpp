@@ -273,6 +273,7 @@ void WeatherState::update(const std::optional<world::Weather>& target, double se
         m_zone_ground.clear();
         m_zones_gone.clear();
         m_zones_on_asked.reset();
+        m_zones_on_left = 0.0;
         m_ground_on = false;
         m_scene = scene;
         return;

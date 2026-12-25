@@ -2684,6 +2684,18 @@ GIANT_TEST("game saves: each weather zone's ground is kept; one a save does not 
         GIANT_CHECK(run("load_game", {{"slot", "everywhere"}, {"wait", true}}).ok);
         settle(5);
         GIANT_CHECK(weather.zones_share() == 0.0f && !state.scene.weather_everywhere && run("get_weather_zones").value["on"] == false);
+        // The scene's own switch changed (an undo of the last command, then a redo): it shows again.
+        GIANT_CHECK(run("undo").ok && state.scene.weather_everywhere);
+        settle(1);
+        GIANT_CHECK(weather.zones_share() == 0.0f && run("redo").ok);
+        settle(1);
+        GIANT_CHECK(weather.zones_share() == 1.0f);
+        // Loaded while the zones are on their way out: as the save has it at once.
+        GIANT_CHECK(run("use_weather_zones", {{"on", false}, {"over_seconds", 600}}).ok);
+        settle(2);
+        GIANT_CHECK(weather.zones_share() > 0.9f && run("load_game", {{"slot", "everywhere"}, {"wait", true}}).ok);
+        settle(2);
+        GIANT_CHECK(weather.zones_share() == 0.0f);
         GIANT_CHECK(run("use_weather_zones", {{"on", true}}).ok);
         settle(1);
         GIANT_CHECK(weather.zones_share() == 1.0f);
