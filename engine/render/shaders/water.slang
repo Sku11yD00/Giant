@@ -1548,17 +1548,36 @@ float3 lying_foam(float2 place, float footprint) {
     return float3(froth, lerp(0.5, 1.0 - abs(2.0 * (0.6 * o0 + 0.4 * o1) - 1.0), seen.x * seen.y), seen.x);
 }
 
+// Noise over a fall's sheet at `x` metres across where the water left the lip at `left` seconds: streaks `across`
+// metres wide that run on for `runs` seconds of falling water; its mean where a pixel `wide` has outgrown them.
+float sheet_streaks(float x, float left, float across, float runs, float wide, uint seed) {
+    const float seen = saturate(2.0 - wide / (0.5 * across));
+    return seen > 0.0 ? lerp(0.5, weather_noise(float2(x, left * (across / runs)), across, seed), seen) : 0.5;
+}
+
 // A fall's sheet's pattern where the water `across` metres from its left edge left the lip at `left` seconds
-// (of the surf's clock), `side` of it (0 left, 1 right), a pixel `wide` metres there: its strands, the clumps
-// they gather in, and how far its edge has drawn in (each 0 to 1 about a half; smoothed to it as the pixel
-// outgrows them).
-float3 sheet_pattern(float across, float left, float side, float wide) {
-    const float strand_seen = saturate(2.0 - wide / (0.5 * k_strand_across));
-    const float clump_seen = saturate(2.0 - wide / (0.5 * k_clump_across));
-    const float strand = weather_noise(float2(across, left * (k_strand_across / k_strand_long)), k_strand_across, 83u);
-    const float clump = weather_noise(float2(across + 17.0, left * (k_clump_across / k_clump_long)), k_clump_across, 85u);
-    const float edge = weather_noise(float2(side * 9.0 + 3.0, left * 1.3), 1.0, 87u);
-    return float3(lerp(0.5, strand, strand_seen), lerp(0.5, clump, clump_seen), edge);
+// (of the surf's clock) and has fallen for `fallen`, `side` of it (0 left, 1 right), a pixel `wide` metres there.
+// Each 0 to 1 about a half.
+struct SheetPattern {
+    float strand; // the strands it parts into
+    float clump;  // the clumps they gather in
+    float lumps;  // the lumps of white water those are made of, tumbling down
+    float fine;   // the threads inside them, down to a few centimetres
+    float edge;   // how far its edge has drawn in
+};
+SheetPattern sheet_pattern(float across, float left, float fallen, float side, float wide) {
+    SheetPattern o;
+    // (Strands swing a little sideways as they fall: straight down, they read as a comb's teeth.)
+    const float loose = saturate(fallen * 1.2);
+    const float x = across + (sheet_streaks(across, left, 1.6, 0.5, wide, 81u) - 0.5) * (0.5 * loose) +
+                    (sheet_streaks(across, left, 0.5, 0.22, wide, 82u) - 0.5) * (0.14 * loose);
+    o.strand = sheet_streaks(x, left, k_strand_across, k_strand_long, wide, 83u);
+    o.clump = sheet_streaks(across + 17.0, left, k_clump_across, k_clump_long, wide, 85u);
+    o.lumps = sheet_streaks(x + 9.0, left, 0.45, 0.13, wide, 86u);
+    o.fine = 0.4 * sheet_streaks(x + 3.1, left, 0.16, 0.34, wide, 88u) + 0.35 * sheet_streaks(x + 7.7, left, 0.075, 0.24, wide, 89u) +
+             0.25 * sheet_streaks(x + 1.3, left, 0.035, 0.16, wide, 90u);
+    o.edge = weather_noise(float2(side * 9.0 + 3.0, left * 1.3), 1.0, 87u);
+    return o;
 }
 
 // The waves' normal on running water: carried `flow` (m/s) downstream
@@ -1807,6 +1826,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     float sheet_lumps = 0.5;
     float sheet_white = 1.0;
     float sheet_broken = 0.0;
+    float sheet_shade = 1.0;
     if (sheet) {
         const float fallen = i.fall.y;
         const float broken = saturate((fallen - k_sheet_glassy) / k_sheet_break);
@@ -1820,31 +1840,42 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         // averaged are calmer, and would thin or fill the fall for that second: scaled back to one's spread.)
         const float left = push.surf_clock - fallen;
         const float turn = smoothstep(k_surf_period - 1.0, k_surf_period, push.surf_clock);
-        float3 pattern = sheet_pattern(i.fall.x, left, side, wide);
+        SheetPattern pattern = sheet_pattern(i.fall.x, left, fallen, side, wide);
         if (turn > 0.0) {
-            const float3 next = sheet_pattern(i.fall.x, left - k_surf_period, side, wide);
-            pattern = 0.5 + (lerp(pattern, next, turn) - 0.5) * rsqrt(max((1.0 - turn) * (1.0 - turn) + turn * turn, 0.5));
+            const SheetPattern next = sheet_pattern(i.fall.x, left - k_surf_period, fallen, side, wide);
+            const float back = rsqrt(max((1.0 - turn) * (1.0 - turn) + turn * turn, 0.5));
+            pattern.strand = 0.5 + (lerp(pattern.strand, next.strand, turn) - 0.5) * back;
+            pattern.clump = 0.5 + (lerp(pattern.clump, next.clump, turn) - 0.5) * back;
+            pattern.lumps = 0.5 + (lerp(pattern.lumps, next.lumps, turn) - 0.5) * back;
+            pattern.fine = 0.5 + (lerp(pattern.fine, next.fine, turn) - 0.5) * back;
+            pattern.edge = 0.5 + (lerp(pattern.edge, next.edge, turn) - 0.5) * back;
         }
         const float strand_seen = saturate(2.0 - wide / (0.5 * k_strand_across));
         const float clump_seen = saturate(2.0 - wide / (0.5 * k_clump_across));
-        const float mixed = 0.5 + (pattern.x - 0.5) * 0.7 + (pattern.y - 0.5) * 0.8;
+        // (Of the strands and clumps alone it was a smooth curtain with a few broad stripes: PC water_light1.)
+        const float mixed = 0.5 + (pattern.clump - 0.5) * 0.6 + (pattern.strand - 0.5) * 0.45 +
+                            (pattern.lumps - 0.5) * (0.45 * broken) + (pattern.fine - 0.5) * 0.8;
         // In the air it breaks up (a faster river's fall stays fuller to its foot); running down rock it
         // stays nearly whole (told by how steep it is there: sheer in the air, k_sheet_rock or less on rock).
         const float air = saturate((steep - k_sheet_rock) / k_sheet_rock);
         const float least = lerp(k_sheet_on_rock, lerp(k_sheet_thin, k_sheet_full, saturate(length(i.flow) / k_sheet_fast)), air);
         const float cover = lerp(1.0, least, broken);
         // (Over the lip the cut lies below all the pattern reaches: no holes in it there.)
-        const float cut = lerp(-0.4, 0.5 + (0.5 - cover) * 0.7, saturate(broken * 3.0));
+        const float cut = lerp(-0.85, 0.5 + (0.5 - cover) * 0.8, saturate(broken * 3.0));
         // (The cut's edge at least a pixel wide on the pattern: finer, it shimmers.)
-        const float soft = max(0.07, wide * (1.05 * strand_seen / k_strand_across + 1.2 * clump_seen / k_clump_across));
+        const float soft = max(0.17, wide * (1.05 * strand_seen / k_strand_across + 1.2 * clump_seen / k_clump_across));
         // (Past where a pixel holds many strands: their share of it, even.)
-        veil = lerp(cover, smoothstep(cut - soft, cut + soft, mixed), clump_seen);
+        // (Behind and between the clumps hangs thinner water, threads and drops.)
+        const float threads = 0.6 * broken * smoothstep(0.25, 0.7, pattern.fine + 0.35 * (mixed - 0.5));
+        veil = lerp(cover, max(smoothstep(cut - soft, cut + soft, mixed), threads), clump_seen);
         const float ragged = min(k_sheet_ragged * i.fall.z, k_sheet_ragged_most) * broken * lerp(0.6, 1.0, air);
-        const float inset = ragged * saturate(pattern.z * 1.2 + (pattern.x - 0.5) * 0.8);
+        const float inset = ragged * saturate(pattern.edge * 1.2 + (pattern.strand - 0.5) * 0.8);
         const float from_edge = min(i.fall.x, i.fall.z - i.fall.x);
         // (At its own side the sheet ends as its triangles do; drawn in, it fades over a pixel or so.)
         veil *= inset > 1e-4 ? saturate((from_edge - inset) / max(max(wide, 0.03), 0.4 * inset) + 0.5) : 1.0;
         sheet_lumps = saturate(0.5 + (mixed - 0.5) * 1.6);
+        // Its lumps and threads shade each other: the light its white gives back.
+        sheet_shade = clamp(0.8 + 0.4 * (pattern.lumps - 0.5) * broken + 0.75 * (pattern.fine - 0.5) + 0.3 * (mixed - 0.5), 0.4, 1.1);
         sheet_white = max(smoothstep(0.0, k_sheet_glassy + 0.5 * k_sheet_break, fallen), 0.1);
         if (veil <= 0.004) {
             discard;
@@ -2674,6 +2705,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         if (have) {
             foam_light += k_foam_albedo * lamp_diffuse(e, f, i.position.xy, p, own_view_z, n);
         }
+        foam_light *= sheet_shade;
     }
     // The water's own light (all but what comes from under it).
     // (At the edge the surface fades into the bed seen through it: mirror, glint and lamps with it.)
