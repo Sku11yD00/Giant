@@ -182,6 +182,7 @@ add_executable(giant_editor
   src/ui/bars.cpp
   src/ui/setting_filter.cpp
   src/ui/cards.cpp
+  src/ui/entity_kinds.cpp
 )
 target_link_libraries(giant_editor PRIVATE giant_editor_fonts giant::core giant::platform giant::rhi giant::geometry giant::texture giant::render giant::world giant::sim giant::nav giant::audio giant::save giant::script
                       giant::ui giant::ai third_party::imgui third_party::imguizmo)
@@ -387,6 +388,7 @@ if(GIANT_BUILD_TESTS)
     tests/test_theme.cpp
     tests/test_bars.cpp
     tests/test_cards.cpp
+    tests/test_entity_kinds.cpp
     tests/test_soundscape.cpp tests/test_look_zones.cpp
                  src/scene_commands.cpp src/terrain_commands.cpp src/terrain_meshes.cpp src/ground_relief.cpp src/ground_scan.cpp src/far_ground.cpp src/terrain_brush_tool.cpp src/viewport_camera.cpp
                  src/scatter_brush_tool.cpp src/path_draw_tool.cpp src/road_meshes.cpp src/road_scars.cpp
@@ -400,7 +402,7 @@ if(GIANT_BUILD_TESTS)
                  src/live_snapshot.cpp src/snapshot_commands.cpp
                  src/sound_commands.cpp
                  src/look_zone_commands.cpp
-                 src/profiler.cpp src/profiler_commands.cpp src/ui/theme.cpp src/ui/bars.cpp src/ui/setting_filter.cpp src/ui/cards.cpp src/ui/look.cpp)
+                 src/profiler.cpp src/profiler_commands.cpp src/ui/theme.cpp src/ui/bars.cpp src/ui/setting_filter.cpp src/ui/cards.cpp src/ui/look.cpp src/ui/entity_kinds.cpp)
   target_link_libraries(giant_editor_tests PRIVATE giant_editor_fonts giant::core giant::platform giant::rhi giant::geometry giant::texture
                         giant::render giant::world giant::sim giant::nav giant::audio giant::save giant::ui giant::ai giant::test_main third_party::imgui)
   target_include_directories(giant_editor_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine/geometry/tests) # gltf_test_files.h
