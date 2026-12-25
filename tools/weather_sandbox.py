@@ -50,7 +50,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gate_common import Editor  # noqa: E402
 import sandbox  # noqa: E402
 
-PRESETS = ("clear", "fair", "cloudy", "overcast", "rain", "storm", "thunderheads", "snow", "blizzard", "fog")
+PRESETS = ("clear", "fair", "cloudy", "overcast", "rain", "storm", "thunderheads", "snow", "blizzard", "arctic", "fog")
 BLEND_SECONDS = 6.0
 TIMES = (("f1", 3.67, "dawn twilight"), ("f2", 4.33, "sunrise"), ("f3", 8.0, "morning"), ("f4", 12.0, "noon"),
          ("f5", 17.0, "afternoon"), ("f6", 19.75, "sunset"), ("f7", 20.5, "dusk"), ("f8", 23.5, "night"))

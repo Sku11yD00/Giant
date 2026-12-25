@@ -3253,11 +3253,29 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   grows at a steady rate below 0 degrees (an hour to all at -10, ten at -1)
   and thaws above (two hours at 10); water.slang freezes still water out
   from the shallows as it grows (`k_ice_reach` metres deep at half, all
-  of it at 1; never the sea nor water running over 0.8 m/s): flat, lit as
+  of it at 1; never water running over 0.8 m/s, and the sea has its own,
+  below): flat, lit as
   a rough surface (dark clear ice where no snow lies, a faint mirror; the
   ground's snow in drifts over it), hiding most of what lies under it.
   Ice is a look only: nothing walks on it and the water sim does not
-  know it. The renderer's `Sky` takes what falls, the wind,
+  know it. The sea's ice (`Ground::sea_ice`) freezes from -1.8 degrees, a
+  third as fast, up to what the wind lets close (`world::sea_ice_most`:
+  0.6 in a gale), and is drawn as floes: wide ones, middling ones between
+  them, pancakes with raised rims in the water left, grease ice between,
+  pressure ridges where it closes, thicker fast to the shore. All of it is
+  read out of two 512^2 pictures that tile (`render/src/sea_ice.h`: each
+  cell's own number, the share of ice from which its floe is there, and
+  the distance to its edge; made on a thread as the first sea is drawn),
+  so the floes come one by one and their leads close as it freezes; past a
+  few metres a pixel their even share. It rides the swell and puts the
+  waves down: `world::open_sea` of the wind raises the chop, the surf and
+  the whitecaps, and `SwellTrack` takes the ice too (physics floats on the
+  same). Under `Weather::extreme_cold` (a switch, 0 to 1 so that it
+  blends) `world::air_temperature` is -35 at most, water freezes twenty
+  times as fast, and `world::sea_smoke` stands off open water: wisps drawn
+  in the water pass over the water's own pixels (what stands in them is
+  not hidden). Banks and beaches the water wets glaze over as far as the
+  water has frozen (resolve.slang, by `shore_wet`'s third value). The renderer's `Sky` takes what falls, the wind,
   the ground and a time. In the sky passes a cover map (256^2, a metre a
   texel round the camera, r32) marches the voxel world straight down per
   column (from 800 m above, or the coarsest window's top, to the finest

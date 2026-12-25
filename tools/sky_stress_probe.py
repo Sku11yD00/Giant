@@ -33,7 +33,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gate_common import Editor  # noqa: E402
 import sandbox  # noqa: E402
 
-PRESETS = ["clear", "fair", "cloudy", "overcast", "rain", "storm", "thunderheads", "snow", "blizzard", "fog"]
+PRESETS = ["clear", "fair", "cloudy", "overcast", "rain", "storm", "thunderheads", "snow", "blizzard", "arctic", "fog"]
 
 
 def main() -> int:

@@ -180,6 +180,10 @@ float water_clock(double seconds, float period) {
 
 float water_flow_clock(double seconds) { return water_clock(seconds, k_water_flow_period); }
 
+Vec3 water_open_wind(const Vec3& velocity, float sea_ice) {
+    return velocity * std::sqrt(1.0f - (std::isfinite(sea_ice) ? std::clamp(sea_ice, 0.0f, 1.0f) : 0.0f));
+}
+
 float water_surf(const Vec3& velocity) {
     const float x = std::isfinite(velocity.x) ? velocity.x : 0.0f;
     const float z = std::isfinite(velocity.z) ? velocity.z : 0.0f;

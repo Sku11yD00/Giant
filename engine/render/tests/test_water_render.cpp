@@ -8,14 +8,17 @@
 #include "giant/render/renderer.h"
 
 #include "giant_test.h"
+#include "sea_ice.h"
 #include "water.h"
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <cstdio>
 #include <limits>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -2076,6 +2079,211 @@ GIANT_TEST("water render: d3d12 still water mirrors a glowing post by the mirror
     std::printf("    past its reach: %u green water pixels left of the middle for the big block, %u for a small one\n",
                 greens(big, 0, 32), greens(small, 0, 32));
     GIANT_CHECK(greens(big, 0, 32) >= 12 && greens(small, 0, 64) == 0);
+    GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
+    device->destroy(target);
+}
+
+GIANT_TEST("water render: the sea ice's pattern: floes of many sizes, tiling, there one after another as the sea freezes") {
+    const std::vector<u8> floes = sea_ice_floes();
+    const std::vector<u8> cakes = sea_ice_cakes();
+    constexpr int n = static_cast<int>(k_sea_ice_size);
+    GIANT_CHECK(floes.size() == static_cast<usize>(n) * n * 4 && cakes.size() == floes.size());
+    GIANT_CHECK(floes == sea_ice_floes()); // (the same every time)
+    const auto at = [&](const std::vector<u8>& p, int x, int y, usize c) {
+        return static_cast<int>(p[(static_cast<usize>((y + n) % n) * static_cast<usize>(n) + static_cast<usize>((x + n) % n)) * 4 + c]);
+    };
+    // Its smaller levels: each the mean of the last, down to one sample.
+    const std::vector<u8> levels = sea_ice_levels(floes);
+    GIANT_CHECK(levels.size() == (floes.size() * 4 - 4) / 3 && std::equal(floes.begin(), floes.end(), levels.begin()));
+    double mean = 0.0;
+    for (usize i = 0; i < floes.size(); i += 4) mean += floes[i];
+    GIANT_CHECK(std::fabs(mean / static_cast<double>(floes.size() / 4) - levels[levels.size() - 4]) < 3.0);
+    // It tiles: over its seams the distance to an edge steps no more than anywhere inside.
+    const auto steepest = [&](const std::vector<u8>& p, usize c, int column) {
+        int most = 0;
+        for (int i = 0; i < n; ++i) {
+            most = std::max({most, std::abs(at(p, column, i, c) - at(p, column - 1, i, c)), std::abs(at(p, i, column, c) - at(p, i, column - 1, c))});
+        }
+        return most;
+    };
+    for (const usize c : {usize{1}, usize{3}}) {
+        int inside = 0;
+        for (int column = 1; column < n; ++column) inside = std::max(inside, steepest(floes, c, column));
+        GIANT_CHECK(steepest(floes, c, 0) <= inside);
+    }
+    for (const usize c : {usize{1}, usize{2}, usize{3}}) {
+        int inside = 0;
+        for (int column = 1; column < n; ++column) inside = std::max(inside, steepest(cakes, c, column));
+        GIANT_CHECK(steepest(cakes, c, 0) <= inside);
+    }
+    // The cells' own numbers are spread evenly enough that floes come one after another, not all at once;
+    // and every cell has an inside and an edge.
+    for (const std::vector<u8>* p : {&floes, &cakes}) {
+        std::array<usize, 8> spread{};
+        int deepest = 0, shallowest = 255;
+        for (usize i = 0; i < p->size(); i += 4) {
+            ++spread[(*p)[i] / 32u];
+            deepest = std::max(deepest, static_cast<int>((*p)[i + 1]));
+            shallowest = std::min(shallowest, static_cast<int>((*p)[i + 1]));
+        }
+        for (const usize s : spread) GIANT_CHECK(s > p->size() / 4 / 40 && s < p->size() / 4 / 3);
+        GIANT_CHECK(shallowest < 4 && deepest > 150);
+    }
+}
+
+GIANT_TEST("water render: ice on the seas once its pattern is in, none without frost; the wind raises less over it (null device)") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    rhi::TextureDesc target_desc;
+    target_desc.width = 32;
+    target_desc.height = 16;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    const std::vector<SeaSurface> seas{{0.0, 0}, {-3.0, 0}, {-4.0, 99}}; // (two of one look, one of none)
+    std::vector<WaterLook> looks(1);
+    FrameInput frame;
+    frame.view.position = {0.0, 5.0, 0.0};
+    frame.seas = seas;
+    frame.water_looks = looks;
+    frame.sky.on = true;
+    frame.sky.sea_ice = 0.7f;
+    frame.sky.sea_smoke = 1.0f;
+    const auto draw = [&] {
+        rhi::CommandList* cmd = device->begin_frame(nullptr);
+        GIANT_CHECK(cmd != nullptr);
+        if (cmd != nullptr) {
+            renderer->render(*cmd, target, frame);
+            device->end_frame();
+        }
+        return renderer->last_stats();
+    };
+    bool iced = false;
+    for (int i = 0; i < 3000 && !iced; ++i) {
+        iced = draw().water_sea_ice;
+        if (!iced) std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    GIANT_CHECK(iced);
+    for (const float bad : {0.0f, -3.0f, std::numeric_limits<float>::quiet_NaN()}) {
+        frame.sky.sea_ice = bad;
+        GIANT_CHECK(!draw().water_sea_ice);
+    }
+    frame.sky.sea_ice = 40.0f; // (as closed)
+    GIANT_CHECK(draw().water_sea_ice);
+    frame.sky.on = false;
+    GIANT_CHECK(!draw().water_sea_ice);
+    const Vec3 wind{10.0f, 0.0f, -4.0f};
+    GIANT_CHECK(water_open_wind(wind, 0.0f) == wind && water_open_wind(wind, 1.0f) == Vec3{} && water_open_wind(wind, 2.0f) == Vec3{});
+    GIANT_CHECK(water_open_wind(wind, std::numeric_limits<float>::quiet_NaN()) == wind);
+    GIANT_CHECK(water_surf(water_open_wind(wind, 0.8f)) < water_surf(wind) && water_whitecaps(water_open_wind(wind, 0.8f)) < water_whitecaps(wind));
+    GIANT_CHECK(!device->device_lost());
+    device->destroy(target);
+}
+
+GIANT_TEST("water render: d3d12 a sea part frozen is floes and dark water, a closed one white near and far; sea smoke pales open water") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 64, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    std::vector<WaterLook> looks(1);
+    looks[0].color = {0.01f, 0.02f, 0.03f};
+    const std::vector<SeaSurface> seas{{0.0, 0}};
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.shadows = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.physical_sky = false;
+    frame.settings.reflections = false;
+    frame.settings.screen_space_reflections = false;
+    frame.settings.planar_water = false;
+    frame.settings.antialiasing = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.contact_shadows = false;
+    frame.seas = seas;
+    frame.water_looks = looks;
+    frame.sky.on = true;
+    frame.sky.fog_density = 0.0f;
+    frame.sky.snow_cover = 1.0f;
+    frame.lighting.background = {0.1f, 0.1f, 0.1f};
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.6f, 0.8f, 0.0f});
+    frame.lighting.sun_light = {2.0f, 2.0f, 2.0f};
+    frame.lighting.sky_light = {0.3f, 0.3f, 0.3f};
+    frame.lighting.ground_light = {0.02f, 0.02f, 0.02f};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -1.5707963f); // straight down
+    const auto draw = [&] {
+        for (int i = 0; i < 4; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    // The share of the picture brighter than `over`, and darker than `under`.
+    const auto shares = [&](const std::vector<u8>& image, int under, int over) {
+        std::pair<double, double> s{0.0, 0.0};
+        for (usize i = 1; i < image.size(); i += 4) {
+            s.first += image[i] < under ? 1.0 : 0.0;
+            s.second += image[i] > over ? 1.0 : 0.0;
+        }
+        s.first /= static_cast<double>(k_w * k_h);
+        s.second /= static_cast<double>(k_w * k_h);
+        return s;
+    };
+    frame.sky.sea_ice = 0.5f;
+    for (int i = 0; i < 600 && !renderer->last_stats().water_sea_ice; ++i) {
+        draw();
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    }
+    GIANT_CHECK(renderer->last_stats().water_sea_ice);
+    for (const double up : {40.0, 2000.0}) { // (floes made out, and their even share)
+        frame.view.position = {0.0, up, 0.0};
+        frame.sky.sea_ice = 0.0f;
+        const auto open = shares(draw(), 100, 150);
+        frame.sky.sea_ice = 0.5f;
+        const auto half = shares(draw(), 100, 150);
+        frame.sky.sea_ice = 1.0f;
+        const auto closed = shares(draw(), 100, 150);
+        std::printf("    from %.0f m: dark/bright share open %.2f/%.2f, half frozen %.2f/%.2f, closed %.2f/%.2f\n", up, open.first,
+                    open.second, half.first, half.second, closed.first, closed.second);
+        GIANT_CHECK(open.first > 0.9 && open.second < 0.02 && closed.second > 0.85);
+        if (up < 100.0) GIANT_CHECK(half.first > 0.1 && half.second > 0.1);
+    }
+    // Smoke over open water: paler, not hidden whole; none asked for, none.
+    frame.view.position = {0.0, 6.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -0.3f);
+    frame.sky.sea_ice = 0.0f;
+    const auto mean = [&](const std::vector<u8>& image) {
+        double sum = 0.0;
+        for (usize i = static_cast<usize>(k_w) * (k_h * 3 / 4) * 4 + 1; i < image.size(); i += 4) sum += image[i];
+        return sum / static_cast<double>(k_w * k_h / 4);
+    };
+    const double clear = mean(draw());
+    frame.sky.sea_smoke = 1.0f;
+    const double smoked = mean(draw());
+    std::printf("    smoke: the near water %.1f -> %.1f\n", clear, smoked);
+    GIANT_CHECK(smoked > clear + 8.0 && smoked < 235.0);
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }

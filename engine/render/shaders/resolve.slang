@@ -2355,19 +2355,37 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     // The water beside it: the ground under it and in a band over its edge wet (shore_wet; by what the
     // ground is, as any wet: porous earth and sand darken, rock and what is smooth gloss).
     // (Under the water it is soaked, not filmed: darker by its pores, its gloss left to the water over it.)
+    float unglazed = rough;
     if (!lighting_view) {
         const bool ground = (material_flags & (k_material_skin | k_material_eye | k_material_hair_cards | k_material_blades)) == 0u &&
                             !lobes.hair;
-        const float2 shore = shore_wet(extras, world, ground);
+        const float3 shore = shore_wet(extras, world, ground);
         // (Darker by all of it, film and soak together: wet_surface darkens by the film again, taken out here.)
         const float porous = saturate(rough * 1.3) * (1.0 - saturate(metal));
         base *= lerp(1.0, 0.45, (shore.x + shore.y) * porous) / lerp(1.0, 0.45, shore.x * porous);
-        decal_wet = max(decal_wet, shore.x);
+        float film = shore.x;
+        unglazed = rough;
+        // In a frost (as far as the water itself has frozen) what the water left on its banks is ice: a pale,
+        // slick glaze over the ground, broken up by patches the spray never reached.
+        const float frost = sky_on ? saturate(3.0 * max(sky.ice, sky.sea_ice)) : 0.0;
+        [branch] if (frost > 0.0 && shore.z > 0.0) {
+            const float2 place = sky.place + world.xz;
+            // (Finer than the pixel lies on the ground: the noise's mean.)
+            const float lies = pixel_size / max(abs(dot(surface_n, from_eye)) / max(eye_distance, 1e-6), 0.02);
+            const float patchy = 0.5 + (weather_noise(place, 0.5, 71u) - 0.5) * 0.6 * saturate(2.0 - lies / 0.25) +
+                                 (weather_noise(place, 0.125, 72u) - 0.5) * 0.4 * saturate(2.0 - lies / 0.0625);
+            const float glaze = frost * smoothstep(0.35, 0.6, 1.5 * sqrt(shore.z) - patchy) * saturate(surface_n.y * 2.0);
+            base = lerp(base, float3(0.55, 0.64, 0.70) * (0.75 + 0.5 * patchy), 0.75 * glaze);
+            rough = lerp(rough, 0.16 + 0.25 * patchy, glaze);
+            metal *= 1.0 - glaze;
+            film *= 1.0 - glaze;
+        }
+        decal_wet = max(decal_wet, film);
     }
     // Voxel cones follow the dry surface: rain makes all open ground glossy,
     // and a cone on every wet pixel would cost the frame what a storm must
     // not (the wet gloss shows in the screen's reflections and the sky's).
-    const float dry_rough = rough;
+    const float dry_rough = unglazed; // (nor on a frozen shore's glaze)
     if (sky_on && !lighting_view) {
         // wet (the rain's or a wet decal's), puddles, snow
         const float across_ground = pixel_size / max(abs(dot(surface_n, from_eye)) / max(eye_distance, 1e-6), 0.1);

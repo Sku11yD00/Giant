@@ -1103,8 +1103,10 @@ struct SkyParams {
     float bolt_balls[28][4];   // render::k_bolt_runs
     float bolt_bound[4];       // a ball round all of it (a ray past it tests nothing more)
     float rainbow[4];          // x: how plain the rainbow is, 0 to 1 (sky_common.slang k_rainbow_at); y: the aurora's strength; z: its map's read descriptor, as a number; w: its side in use, texels
+    float cold[4];             // x: how much of the seas is ice, 0 to 1; y: the sea smoke, 0 to 1 (sky_common.slang k_cold_at)
 };
-static_assert(sizeof(SkyParams) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16 + 16);
+static_assert(sizeof(SkyParams) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16 + 16 + 16);
+static_assert(offsetof(SkyParams, cold) == offsetof(SkyParams, rainbow) + 16);
 static_assert(offsetof(SkyParams, rainbow) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16); // sky_common.slang k_rainbow_at
 static_assert(offsetof(SkyParams, bolt_light) == 432 + 12 * sizeof(GpuStormCell)); // sky_common.slang k_bolt_at
 static_assert(offsetof(SkyParams, storms) == 432); // sky_common.slang k_storms_at
@@ -1469,14 +1471,14 @@ struct WaterChop {
     float tile[3]; // metres each repeats over
     float at_x[3]; // the camera's place in each, metres (0 to its tile)
     float at_z[3];
-    u32 on;             // bit 1: the chop's fields, bit 2: the ripples', bit 4: the foam's pattern
+    u32 on;             // bit 1: the chop's fields, bit 2: the ripples', bit 4: the foam's pattern, bit 8: the sea ice's
     u32 ripple[2];      // descriptors (rgba32_float): the ripples' slopes
     float ripple_tile[2];
     float ripple_at_x[2]; // the camera's place in each
     float ripple_at_z[2];
     u32 foam;        // descriptor (rgba32_float): the foam's pattern (renderer.cpp's foam_pattern), `on` bit 4
     float foam_tile; // metres it repeats over
-    u32 unused[2];   // (to 16 bytes: the blocks after it stay aligned)
+    u32 sea_ice[2];  // descriptors (rgba8_unorm): the sea ice's floes, its pancakes and drifts (src/sea_ice.h), `on` bit 8
 };
 static_assert(sizeof(WaterChop) == 112);
 inline constexpr u32 k_water_chop_bytes = 112;

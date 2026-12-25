@@ -123,6 +123,7 @@ static const float k_lap_period = 6.0;      // seconds a lap in and out
 static const float k_lap = 0.7;             // how far it laps: the edge's depth from (1 - k_lap) to (1 + k_lap) times
 static const float k_run_out = 0.13;        // metres of water a river's white water leaves dry here and there along its banks
 static const float k_run_out_soft = 0.04;   // and over how many it comes in
+static const float k_run_out_side = 0.5;    // and how many a metre in from its banks counts as, however deep it is there
 // Ice (the sky's Sky::ice): still water freezes over out from the shallows.
 static const float k_ice_reach = 1.5;          // metres deep the ice has reached at half frozen (Sky::ice 0.5)
 static const float k_ice_still = 0.8;          // metres a second: running water this fast stays open
@@ -131,6 +132,21 @@ static const float3 k_ice_albedo = float3(0.07, 0.09, 0.11); // clear ice over d
 static const float3 k_ice_snow = float3(0.88, 0.91, 0.97);   // snow lying on it (as on the ground)
 static const float k_ice_sky = 0.85;        // share of the open sky's light it sees in its hollow
 static const float k_ice_banks = 0.15;      // share of the sun's light on snowed banks they give back to it
+// Sea ice (Sky::sea_ice): floes read out of a pattern (src/sea_ice.h: these are its sizes).
+static const float k_floe_tile = 256.0;      // metres the floes repeat over
+static const float k_floe_edge = 16.0;       // metres from a wide floe's edge the pattern tells apart
+static const float k_block_edge = 6.0;       // from a middling one's
+static const float k_cake_tile = 32.0;       // metres the pancakes and the drifts repeat over
+static const float k_floe_shore = 4.0;       // metres deep the ice fast to the shore thins out over (e-folding)
+static const float3 k_floe_albedo = float3(0.26, 0.36, 0.41); // bare sea ice (thick enough to hide the water)
+static const float3 k_slush_albedo = float3(0.34, 0.41, 0.46); // the wet grease ice between the floes
+static const float3 k_floe_foot = float3(0.12, 0.30, 0.33);    // a floe's foot seen through the water beside it
+// Sea smoke (Sky::sea_smoke): wisps off open water in a hard frost.
+static const float k_smoke_top = 3.0;        // metres it stands over the water
+static const float k_smoke_thick = 0.05;     // what it hides a metre, where thickest
+static const float k_smoke_most = 0.75;      // the most it hides of the water
+static const float k_smoke_period = 16.0;    // seconds a wisp lives, carried on the wind (a whole number of times into the sky's clock)
+static const uint k_smoke_lives = 224u;      // that many: 3584 s of them
 static const float k_caustic_fade = 10.0;    // metres of depth over which caustics blur away (e-folding)
 static const float k_caustic_ripples = 3.0;  // the waves' curvature taken this many times: they stand for many finer ripples, which focus more
 static const float k_empty_bend_full = 0.99756; // cos 4 degrees: the cone starts where the mirrored view saw nothing (ps_main)
@@ -324,13 +340,14 @@ struct WaterChop {
     float3 tile;
     float3 at_x;
     float3 at_z;
-    uint on;            // bit 1: the chop's fields, bit 2: the ripples', bit 4: the foam's pattern
+    uint on;            // bit 1: the chop's fields, bit 2: the ripples', bit 4: the foam's pattern, bit 8: the sea ice's
     uint2 ripple;       // the ripples' slopes (world/chop.h's chop_ripples)
     float2 ripple_tile;
     float2 ripple_at_x;
     float2 ripple_at_z;
     uint foam;          // the foam's pattern (renderer.cpp's foam_pattern): lace, body, coarse lace; `on` bit 4
     float foam_tile;
+    uint2 sea_ice;      // the sea ice's floes, its pancakes and drifts (src/sea_ice.h); `on` bit 8
 };
 WaterChop load_chop() {
     ByteAddressBuffer b = read_buffer(push.data);
@@ -348,6 +365,7 @@ WaterChop load_chop() {
     c.ripple_at_z = asfloat(b.Load2(at + 88u));
     c.foam = b.Load(at + 96u);
     c.foam_tile = asfloat(b.Load(at + 100u));
+    c.sea_ice = b.Load2(at + 104u);
     return c;
 }
 float2 chop_uv(WaterChop c, uint k, float2 xz) {
@@ -815,6 +833,7 @@ struct WaterVaryings {
     float4 breaker : BREAKER; // a sea's breakers: the wave's rise a metre along x, z; waves by depth and clock; depth in breaking depths
     float4 lip : LIP;       // how much of the breakers holds; a lip's drawing: along it (0 crest to 1 edge), thrown (0 to 1), 1 where left out
     float3 chop : CHOP;     // a sea's place before the chop moved it (camera-relative x, z), and the chop's share there (0: none)
+    float fast : FAST;      // how much more a sea freezes here for the shore it lies fast to (0 to 0.5)
     float kept : SV_ClipDistance0; // under 0 at a corner left out of the lips' drawing: its triangles are cut away there
 };
 
@@ -865,6 +884,7 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
     float4 lip = float4(0.0, 0.0, 0.0, 0.0);
     float3 chop = float3(0.0, 0.0, 0.0);
     bool gone = false;
+    float fast = 0.0;
     if ((look & k_swell_bit) != 0u) {
         // Risen or fallen with the swell, by its look's waves.
         const uint look_at = push.looks_offset + min(look & k_look_mask, push.look_count - 1u) * k_look_bytes;
@@ -879,6 +899,11 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
         // (A plume's too: the swell dies away under it over the shallows as the sea's does.)
         if (r < k_bed_reach) {
             bedded = bed.on != 0u && bed.samples != 0u && bed_ground(bed, p.xz, ground, rise);
+        }
+        if (bedded) {
+            // (By the ground under the place, not what the view meets behind it: the floes stay as they are
+            // whoever looks, and whatever stands in the water.)
+            fast = 0.5 * exp(-max(still - ground, 0.0) / k_floe_shore) * saturate((k_bed_reach - r) / 48.0);
         }
         if (bedded && (bed.on & 1u) != 0u) {
             shoal = shoaling(r, still, waves, ground);
@@ -953,6 +978,7 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
     o.breaker = breaker;
     o.lip = lip;
     o.chop = chop;
+    o.fast = fast;
     // (A triangle with a corner left out is cut back to nearly nothing at its kept corners: stretched to
     // that corner off the screen it lay over the sea as a sheet, PC water_ocean1.)
     o.kept = gone ? -1.0 : 1.0e-4;
@@ -1853,6 +1879,121 @@ float3 shade_below(Frame f, bool screen_on, bool sky_on, Sky sky, Look look, flo
     return min(max(shown, float3(0.0, 0.0, 0.0)), float3(60000.0, 60000.0, 60000.0));
 }
 
+// The sea's ice at a place. `share`: how much of the sea about it is ice, 0 to 1 (sea_ice_share).
+struct SeaIce {
+    float cover;  // how much of the pixel is ice (floes, pancakes)
+    float height; // metres over the water
+    float snow;   // how white that ice is with snow and frost, 0 to 1
+    float slush;  // how thick the grease ice is on the water between, 0 to 1
+    float off;    // metres from here to the nearest wide or middling floe (0 on it; a lot: none near)
+};
+
+// How much of the sea about `at` (metres, the world's, wrapped as the sky's) is ice: bands and open water
+// where it is part frozen, more where it lies fast to the shore (`fast`: vs_main's). `along`: metres a pixel
+// spans along the view (noise finer than that: its mean).
+float sea_ice_share(float ice, float2 at, float fast, float along) {
+    const float uneven = (weather_noise(at, 128.0, 61u) - 0.5) * 0.5 * saturate(2.0 - along / 32.0) +
+                         (weather_noise(at, 32.0, 62u) - 0.5) * 0.15 * saturate(2.0 - along / 8.0);
+    return saturate(ice + uneven * min(1.0, 4.0 * ice * (1.0 - ice)) + fast * saturate(ice * 4.0));
+}
+
+// The even share of the water it covers (fitted to the pattern).
+float sea_ice_mean(float share) { return 0.95 * smoothstep(0.05, 0.85, share); }
+
+// How a pixel lies over the ice: `across` and `along` the ways it spans the view's width and depth (metres,
+// each a vector over the ground).
+struct IcePixel {
+    float2 across;
+    float2 along;
+    float soft;   // metres an edge is drawn over
+    float3 far;   // how far wide floes, middling ones and pancakes are too small for it (1: their even share)
+};
+
+IcePixel ice_pixel(float3 v, float distance, float width) {
+    IcePixel o;
+    const float flat = length(v.xz);
+    const float2 way = flat > 1e-4 ? v.xz / flat : float2(1.0, 0.0);
+    // (Each its own true width, not the one footprint evened: floes seen at a low angle were read far finer
+    // than the pixel is deep, and crawled as the eye moved.)
+    const float deep = min(width / max(abs(v.y), 1e-3), 256.0);
+    o.across = float2(-way.y, way.x) * width;
+    o.along = way * deep;
+    o.soft = max(max(sqrt(width * deep), 0.35 * deep), 0.06);
+    o.far = saturate(float3(deep / 12.0, deep / 4.0, deep / 1.0) - 1.0);
+    return o;
+}
+
+// The ice itself: wide floes, middling ones between them, pancakes in the open water left, each there from
+// its own share up, their leads narrowing as the sea closes. `clump` and `rough`: two noises of the place,
+// the same over a pixel's three reads for its slope.
+SeaIce sea_ice_at(WaterChop c, float2 at, float share, IcePixel px, float clump, float rough) {
+    SamplerState wrap = get_sampler(k_sampler_anisotropic_wrap);
+    const float4 floes = read_texture(c.sea_ice.x).SampleGrad(wrap, at / k_floe_tile, px.across / k_floe_tile, px.along / k_floe_tile);
+    const float4 cakes = read_texture(c.sea_ice.y).SampleGrad(wrap, at / k_cake_tile, px.across / k_cake_tile, px.along / k_cake_tile);
+    const float open = 1.0 - share;
+    const float ragged = cakes.w - 0.5;
+    // Each floe there or not (its own number against the share), and metres in from its edge. (On its way it
+    // is worn back from its edges, not seen through: it grows in as the sea freezes.)
+    const float wide = saturate((0.85 * smoothstep(0.2, 1.0, share) - floes.x) * 20.0);
+    const float middle = saturate((0.95 * smoothstep(0.05, 0.95, share) - floes.z) * 20.0);
+    const float near_share = share + (clump - 0.5) * 0.7 * min(1.0, 4.0 * open);
+    const float cake = saturate((1.1 * smoothstep(-0.05, 1.0, near_share) * smoothstep(0.0, 0.12, share) - cakes.x) * 12.0);
+    const float in_wide = floes.y * k_floe_edge + 0.5 * ragged - 0.45 - 4.5 * open - k_floe_edge * (1.0 - wide);
+    const float in_middle = floes.w * k_block_edge + 0.35 * ragged - 0.35 - 2.4 * open - k_block_edge * (1.0 - middle);
+    const float in_cake = cakes.y + 0.1 * ragged - 0.06 - 0.3 * open - (1.0 - cake);
+    // (Those too small for the pixel: their even share of the water left between the larger, fitted to the pattern.)
+    const float off = min(-in_wide, -in_middle);
+    const float cover_wide = lerp(saturate(in_wide / px.soft + 0.5), 0.85 * smoothstep(0.3, 1.08, share), px.far.x);
+    const float cover_middle = (1.0 - cover_wide) * lerp(saturate(in_middle / px.soft + 0.5) * saturate(-in_wide / 0.6),
+                                                         0.64 * smoothstep(0.15, 0.95, share), px.far.y);
+    const float floe = cover_wide + cover_middle;
+    const float cover_cake = (1.0 - floe) * lerp(saturate(in_cake / px.soft + 0.5) * saturate(off / 0.35),
+                                                 0.6 * smoothstep(0.0, 0.95, share) * (1.0 - 0.5 * smoothstep(0.85, 1.0, share)), px.far.z);
+    // Its top: rising from its edges, snow drifted over it, pancakes with their raised rims, and where wide
+    // floes were pressed together a ridge of broken blocks.
+    const float drift = cakes.z - 0.35;
+    const float ridge_at = in_wide - 1.1;
+    const float ridge = exp(-ridge_at * ridge_at) * smoothstep(0.6, 0.95, share) * smoothstep(0.35, 0.65, rough);
+    const float rim = max(in_cake, 0.0);
+    SeaIce o;
+    o.height = (1.0 - px.far.x) * cover_wide * (0.32 * (1.0 - exp(-4.0 * max(in_wide, 0.0))) + 0.35 * drift + ridge * (0.2 + 1.1 * cakes.w * cakes.w)) +
+               (1.0 - px.far.y) * cover_middle * (0.22 * (1.0 - exp(-5.0 * max(in_middle, 0.0))) + 0.25 * drift) +
+               (1.0 - px.far.z) * cover_cake * (0.09 * (1.0 - exp(-12.0 * rim)) + 0.05 * exp(-70.0 * rim * rim) + 0.05 * ragged);
+    o.cover = floe + cover_cake;
+    const float white = floe * saturate(0.81 + 1.2 * drift) + cover_cake * lerp(0.35 + 0.35 * exp(-45.0 * rim * rim), 0.42, px.far.z);
+    o.snow = white / max(o.cover, 1e-3);
+    o.slush = max(smoothstep(0.05, 0.6, share) * (0.35 + 0.65 * cakes.w) * 0.8, smoothstep(0.9, 1.0, share));
+    o.off = lerp(max(off, 0.0), 9.0, px.far.y);
+    return o;
+}
+
+// Sea smoke along the view `v` to the water at `p` (`at`: that place in the world), `distance` metres off, a
+// pixel `along` metres deep there: how much of the water it hides. Wisps carried on the wind, each living
+// k_smoke_period seconds (two sets, half a life apart, one fading in as the other goes, so nothing jumps).
+float sea_smoke(Sky s, float2 at, float3 v, float distance, float along) {
+    const float in_it = min(distance, k_smoke_top / max(-v.y, 1e-3));
+    // (Read where the view is half way down through it.)
+    const float2 mid = at - v.xz * (0.5 * min(in_it, 40.0));
+    // (Far off, where a pixel holds many: their mean.)
+    const float2 seen = saturate(2.0 - along / float2(8.0, 2.0));
+    float wisps = 0.0;
+    if (seen.x > 0.0) {
+        for (uint k = 0u; k < 2u; ++k) {
+            const float lives = s.time / k_smoke_period + 0.5 * float(k);
+            const float life = frac(lives);
+            // (Another place of the noise each life, or the same wisps came round again every one; the count of
+            // lives starts again with the sky's clock, where this set or that is faded out.)
+            const uint born = uint(floor(lives)) % k_smoke_lives;
+            const float2 q = mid - s.wind * (0.35 * (life - 0.5) * k_smoke_period) + float2(float(born * 37u % 128u), float(born * 59u % 128u)) * 32.0;
+            const float set = 0.5 + (weather_noise(q, 16.0, 63u + k) - 0.5) * 0.55 +
+                              (seen.y > 0.0 ? (weather_noise(q, 4.0, 65u + k) - 0.5) * 0.45 * seen.y : 0.0);
+            wisps += set * (1.0 - abs(2.0 * life - 1.0));
+        }
+    }
+    const float thick = lerp(0.35, smoothstep(0.35, 0.8, wisps), seen.x);
+    return k_smoke_most * (1.0 - exp(-s.sea_smoke * k_smoke_thick * thick * in_it));
+}
+
 [shader("pixel")]
 float4 ps_main(WaterVaryings i) : SV_Target {
     const Frame f = load_frame(push.frame, push.frame_offset);
@@ -1957,7 +2098,8 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // (For measuring what each part costs: RenderSettings::water_parts_off, a bit a part left out.)
     const uint parts_off = have ? e.water_seen_on >> 8 : 0u;
     // A pixel's width on the surface there (metres).
-    const float footprint = distance * 2.0 / max(f.p11 * f.height, 1e-6) / max(abs(v.y), 0.05);
+    const float pixel_width = distance * 2.0 / max(f.p11 * f.height, 1e-6); // (across the view)
+    const float footprint = pixel_width / max(abs(v.y), 0.05);
     // What stands in the water parts its current, raises and dips its
     // surface, and froths round it (obstacles_here). (Its height's slope
     // worked out over a pixel or so: finer than the pixel, aliasing.)
@@ -2086,7 +2228,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         n = -n;
     }
     // Ice: still water frozen over, out from the shallows (where the bed
-    // is near) as Sky::ice grows, all of it at 1; never the sea, nor water
+    // is near) as Sky::ice grows, all of it at 1; never the sea (its own ice below), nor water
     // running faster than k_ice_still. Over it the surface lies flat (no
     // waves, no rain rings), snow lies in drifts on it as on the ground.
     float frozen = 0.0;
@@ -2110,6 +2252,41 @@ float4 ps_main(WaterVaryings i) : SV_Target {
                 snowed = saturate(sky.snow_cover * 1.4 - drifts * 0.4) * frozen * open_sky(sky, p, float3(0.0, 1.0, 0.0));
             }
         }
+    }
+    // The sea's: floes, pancakes and grease ice between them (Sky::sea_ice), riding the swell. (Not on the
+    // lips of its breakers, nor its spray.)
+    float slush = 0.0;       // grease ice on the water, of the pixel
+    float foot = 0.0;        // a floe's foot under the water beside it
+    const bool sea_iced = sky_on && sky.sea_ice > 0.0 && push.sea_on == 1u && (fields.on & 8u) != 0u;
+    if (sea_iced) {
+        const float view_z = max(-dot(f.view_rows[2].xyz, p), 1e-6);
+        const float bed_z = scene_scale(f, depth, pixel);
+        const float bed_down = bed_z >= 1.0e37 ? 1.0e6 : max(bed_z - view_z, 0.0) * (distance / view_z) * max(-v.y, 0.0);
+        const IcePixel ice_px = ice_pixel(v, distance, pixel_width);
+        const float share = sea_ice_share(sky.sea_ice, at, i.fast, length(ice_px.along));
+        // (One of the two turned an eighth and stretched, which still repeats with the place's wrap: on the
+        // grid alone the clumps stood in rows.)
+        const float clump = 0.5 * weather_noise(at, 16.0, 67u) + 0.5 * weather_noise(float2(at.x + at.y, at.y - at.x), 32.0, 69u);
+        const float rough_ice = weather_noise(at, 16.0, 68u);
+        const SeaIce ice = sea_ice_at(fields, at, share, ice_px, clump, rough_ice);
+        // (Thin as the water at its edge; from below or level, what is behind says nothing of the depth.)
+        const float edge_in = v.y < 0.0 ? saturate(bed_down / k_edge_depth) : 1.0;
+        frozen = ice.cover * edge_in;
+        slush = ice.slush * (1.0 - ice.cover) * edge_in;
+        foot = 0.55 * exp(-ice.off / 0.35) * (1.0 - ice.cover) * edge_in;
+        // (Snow lying about whitens it; without, the frost on it alone.)
+        const float white = ice.snow * lerp(0.6, 1.0, (sky.weather_flags & 2u) != 0u ? saturate(sky.snow_cover) : 0.0);
+        snowed = frozen * white;
+        const float e_ice = max(ice_px.soft, 0.12);
+        float2 ice_slope = float2(0.0, 0.0);
+        if (ice.cover > 0.0 && ice_px.far.x < 1.0) {
+            ice_slope = float2(sea_ice_at(fields, at + float2(e_ice, 0.0), share, ice_px, clump, rough_ice).height,
+                               sea_ice_at(fields, at + float2(0.0, e_ice), share, ice_px, clump, rough_ice).height);
+            ice_slope = clamp((ice_slope - ice.height) / e_ice, -2.0, 2.0);
+        }
+        const float3 top = normalize(float3(-lie.x - ice_slope.x, 1.0, -lie.y - ice_slope.y));
+        const float3 calm = normalize(float3(-lie.x, 1.0, -lie.y));
+        n = normalize(lerp(lerp(n, calm, 0.8 * slush), top, frozen)); // (grease ice puts the ripples out)
     }
     // Seen from below: the eye under the surface as it lies here (a crest
     // seen from a trough is seen from above).
@@ -2222,12 +2399,17 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     const float wide = i.course.z - 1.0;
     const float by_bank = coursed && wide > 0.0 ? 1.0 - smoothstep(0.25, 0.5, min(i.course.x, wide - i.course.x) / (0.5 * wide)) : 0.0;
     const float ragged_by = steep * by_bank * saturate(1.0 - obstacle_foam * 4.0);
-    const float run_out_soft = max(k_run_out_soft, 1.5 * bed_change);
-    if (ragged_by > 0.0 && bed_depth < k_run_out + run_out_soft) {
+    // (And over its last quarter metre, a brook's last eighth, however deep it is there: the ground is not always as high
+    // as the water where its mesh ends, and it ended in a straight line of its own, PC water_streams3.)
+    const float side_deep = max(k_run_out_side, 1.4 / max(wide, 1.0));
+    const float side_depth = max(min(i.course.x, wide - i.course.x), 0.0) * side_deep;
+    const float ends_depth = min(bed_depth, side_depth);
+    const float run_out_soft = max(k_run_out_soft, 1.5 * (side_depth < bed_depth ? footprint * side_deep : bed_change));
+    if (ragged_by > 0.0 && ends_depth < k_run_out + run_out_soft) {
         // (Each octave to its mean before a pixel is half as wide as its cells: it shimmered.)
         const float2 kept = saturate(2.0 - footprint / float2(0.4, 0.125));
         const float lobes = 0.6 * lerp(0.5, weather_noise(at, 0.8, 73u), kept.x) + 0.4 * lerp(0.5, weather_noise(at, 0.25, 74u), kept.y);
-        run_out = lerp(1.0, smoothstep(0.0, run_out_soft, bed_depth - k_run_out * saturate((lobes - 0.15) / 0.7)), ragged_by);
+        run_out = lerp(1.0, smoothstep(0.0, run_out_soft, ends_depth - k_run_out * saturate((lobes - 0.15) / 0.7)), ragged_by);
     }
     const float edge = max(smoothstep(0.0, 1.0, bed_depth / max(edge_depth, 1e-3)), steep) * run_out;
     // White water: in rapids, and where it runs fast, on the crests carried down,
@@ -2525,7 +2707,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         }
         line_foam = lerp(k_line_share, drawn, seen) * running * saturate(1.0 - rapids / 0.05);
     }
-    const float foam = max(max(max(max(max(shore_foam, surf_foam), caps) * edge, white_all * run_out), parted_foam), line_foam) * (1.0 - frozen);
+    const float foam = max(max(max(max(max(shore_foam, surf_foam), caps) * edge, white_all * run_out), parted_foam), line_foam) * (1.0 - frozen) * (1.0 - slush);
     // (Falls and their plunge pools only, where the rapids are whole, and a face whose own surface leans past
     // 0.2, wholly by 0.5: rapids are whole by a tenth's slope, and over a third of them milked every sloping
     // river; and never the swell's lean or the water parted round a rock, which milked a rough sea.)
@@ -2540,7 +2722,14 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // the water's thin edge, a hill's reflection in place of the sky's is a few hundredths of the pixel,
     // and its cone a third of the water pass, PC water_cost1. Ice mirrors by its own share.)
     // (The mirrored view's image is no part of it: that is there to its full share at any angle.)
-    const float traced_share = lerp(smoothstep(k_traced_from, 2.0 * k_traced_from, fresnel * edge * (1.0 - foam)), 1.0, frozen);
+    // (Not what lies snowed over: that mirrors nothing. A sea's ice by its own mirror's share, and the water
+    // between its floes by the water's, whichever is the more: they share the one reflection.)
+    const float iced_bare = frozen > 0.0 ? 1.0 - snowed / frozen : 1.0;
+    const float iced_mirror = sea_iced ? smoothstep(k_traced_from, 2.0 * k_traced_from, iced_bare * frozen * (k_ice_f0 + (1.0 - k_ice_f0) * pow(1.0 - n_dot_v, 5.0)))
+                                       : saturate(8.0 * iced_bare);
+    const float water_mirror = fresnel * edge * (1.0 - foam);
+    const float traced_share = sea_iced ? max(smoothstep(k_traced_from, 2.0 * k_traced_from, water_mirror * (1.0 - frozen) * (1.0 - 0.8 * slush)), iced_mirror)
+                                        : lerp(smoothstep(k_traced_from, 2.0 * k_traced_from, water_mirror), iced_mirror, frozen);
     const bool mirror_shows = foam < 0.95;
     const bool traced_shows = mirror_shows && traced_share > 0.0;
     // The mirror: the sky along it (its air alone; the sun's disc is the
@@ -2766,7 +2955,8 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     const float cone_for = (e.reflect_on & 16u) != 0u ? 1.0 : saturate((1.0 - mirror_here) / max(1.0 - planar, 1e-3));
     const float cone_left = fresnel * edge * (1.0 - foam) * (1.0 - planar) * (1.0 - trust);
     const float cone_share = planar < 0.999 && trust < 0.99
-                                 ? min(traced_share, lerp(smoothstep(k_traced_from, 2.0 * k_traced_from, cone_left), 1.0, frozen) * cone_for)
+                                 ? min(traced_share, (sea_iced ? max(smoothstep(k_traced_from, 2.0 * k_traced_from, cone_left * (1.0 - frozen)), iced_mirror)
+                                                             : lerp(smoothstep(k_traced_from, 2.0 * k_traced_from, cone_left), iced_mirror, frozen)) * cone_for)
                                  : 0.0;
     [branch] if (cone_share > 0.0 && traced_shows && have && (e.reflect_on & 1u) != 0u && e.gi_on != 0u) {
         VoxelWorld w;
@@ -2825,13 +3015,24 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // (The course's foam alone is shaded, and no darker than the aerated water between it.)
     foam_shade = lerp(1.0, max(foam_shade, 0.7 * aerated), saturate(white_all / max(foam, 1e-3)));
     float3 own = lerp(body * (1.0 - fresnel_e) + (mirrored * fresnel + glint + lamps) * edge, foam_light * foam_shade, foam);
+    // Between a sea's floes: their feet under the water, green with what light comes through them, and grease
+    // ice, dull and grey.
+    float hidden = 0.0;
+    if (sea_iced && (slush > 0.0 || foot > 0.0)) {
+        float3 lit = sky_up + f.sun_light.rgb * (saturate(l.y) * sun * 0.31830989);
+        if (have) {
+            lit += lamp_diffuse(e, f, i.position.xy, p, own_view_z, n);
+        }
+        own += (k_floe_foot * lit - body) * (foot * (1.0 - fresnel_e) * (1.0 - foam));
+        own = lerp(own, k_slush_albedo * lit, 0.8 * slush);
+        hidden = max(0.8 * slush, foot);
+    }
     // Ice over it: lit as a rough surface (clear ice darker: the light goes
     // on into the water), a mirror where no snow lies, the sun's glint a
     // little spread; `hidden`: how much it hides what lies under it.
-    float hidden = 0.0;
-    float mirror_share = fresnel_e; // how much of the mirror shows (the water's, the ice's where frozen)
+    float mirror_share = fresnel_e * (1.0 - 0.8 * slush); // how much of the mirror shows (the water's, the ice's where frozen)
     if (frozen > 0.0) {
-        const float3 albedo = lerp(k_ice_albedo, k_ice_snow, snowed / max(frozen, 1e-4));
+        const float3 albedo = lerp(sea_iced ? k_floe_albedo : k_ice_albedo, k_ice_snow, snowed / max(frozen, 1e-4));
         // (The sky's light a little shut out by the hollow it lies in, and the light its
         // snowed banks give back of the sun in its place: in shadow the ground beside it
         // has that from the voxels' bounce, which the water pass does not trace (that cost
@@ -2850,8 +3051,17 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         const float3 ice_glint = f.sun_light.rgb * (water_highlight(n, -v, l, n_dot_v, 0.08) * ice_fresnel * sun);
         ice_light = ice_light * (1.0 - ice_fresnel) + mirrored * ice_fresnel + ice_glint;
         own = lerp(own, ice_light, frozen);
-        mirror_share = lerp(fresnel_e, ice_fresnel, frozen);
-        hidden = frozen * lerp(0.55, 1.0, snowed / max(frozen, 1e-4));
+        mirror_share = lerp(mirror_share, ice_fresnel, frozen);
+        hidden = lerp(hidden, sea_iced ? 1.0 : lerp(0.55, 1.0, snowed / max(frozen, 1e-4)), frozen);
+    }
+    // Sea smoke over what is open of it. (Hidden by it, the mirror and what lies under too.)
+    const float smoke_over = sky_on && sky.sea_smoke > 0.0 && !sheet && !lip_drawn
+                                 ? (sea_iced ? 1.0 - 0.8 * sea_ice_mean(sky.sea_ice) : 1.0 - frozen) : 0.0;
+    if (smoke_over > 0.0) {
+        const float smoke = sea_smoke(sky, at, v, distance, min(pixel_width / max(abs(v.y), 1e-3), 256.0)) * smoke_over;
+        own = lerp(own, 0.9 * (sky_up + f.sun_light.rgb * (0.5 * sun * 0.31830989)), smoke);
+        mirror_share *= 1.0 - smoke;
+        hidden = lerp(hidden, 1.0, smoke);
     }
     // The air in front of it, as shading puts it over the scene; `through`:
     // how much of the water's own light comes through it.

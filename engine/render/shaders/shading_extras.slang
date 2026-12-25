@@ -297,20 +297,21 @@ Extras load_extras(uint descriptor, uint offset) {
 // it and by a metre under: the map's reach ends on no line, and the dry side of a dam, a cellar by a lake, are
 // not the water's bed. `ground`: what the band over the water is for (the terrain, the static world); a
 // person's clothes, hair and grass on the bank are wet only where they are in the water.
+// z: how much of that is over the water's level (what freezes to a glaze in a frost, not what lies under it).
 static const float k_shore_cells = 256.0;  // texels a side (renderer.h k_water_shore_cells)
 static const float k_shore_none = -1.0e29; // under this: no water near (renderer.h k_water_shore_none)
 static const float k_shore_wet = 0.06;     // metres over the water wholly wet
 static const float k_shore_damp = 0.4;     // metres over the water damp no more
 static const float k_shore_far = 104.0;    // metres from the camera it has faded out by (the map reaches 112 at the least)
-float2 shore_wet(Extras e, float3 world, bool ground) {
+float3 shore_wet(Extras e, float3 world, bool ground) {
     if (e.shore_on == 0u) {
-        return float2(0.0, 0.0);
+        return float3(0.0, 0.0, 0.0);
     }
     // (By the distance, not the map's rim: the map moving to another square changes nothing seen.)
     const float inside = saturate((k_shore_far - length(world.xz)) / 16.0);
     const float2 at = (world.xz - e.shore_origin) / e.shore_cell - 0.5;
     if (!(inside > 0.0 && all(at >= 0.0) && all(at < k_shore_cells - 1.0))) {
-        return float2(0.0, 0.0);
+        return float3(0.0, 0.0, 0.0);
     }
     const int2 t = int2(at);
     const float2 u = at - float2(t);
@@ -322,7 +323,7 @@ float2 shore_wet(Extras e, float3 world, bool ground) {
     const float4 w = float4((1.0 - u.x) * (1.0 - u.y), u.x * (1.0 - u.y), (1.0 - u.x) * u.y, u.x * u.y) * known;
     const float sum = w.x + w.y + w.z + w.w;
     if (sum <= 1e-4) {
-        return float2(0.0, 0.0);
+        return float3(0.0, 0.0, 0.0);
     }
     // (Each known level as far over the surface as it is: unknown ones, huge and negative, never multiplied.
     // A level's two lowest bits are its ring: millionths of it.)
@@ -346,6 +347,7 @@ float2 shore_wet(Extras e, float3 world, bool ground) {
     // it, and higher the ground is damp, dark and matt. Filmed all the way up the band it mirrored the sky,
     // which from a standing eye made up for its darkening: no band was seen beside a lake or a river.)
     float film = saturate(1.0 - abs(above) / k_shore_wet);
+    float over_water = above;
     // A sea's beach, from its still level up to where its swash runs (the map's sea stands that much over
     // the still level): the sheet comes over it every wave, and between two the sand is filmed and mirrors
     // the sky, less toward the top, which the sheet seldom reaches.
@@ -353,10 +355,11 @@ float2 shore_wet(Extras e, float3 world, bool ground) {
         const float over_sea = world.y + e.shore_lift - e.shore_sea;
         if (abs(over_sea - e.shore_swash - above) < 0.02) {
             // (Not the film at the map's level, which here is the top of the run: a glossy stripe there.)
+            over_water = over_sea;
             film = (1.0 - smoothstep(0.4, 1.0, over_sea / e.shore_swash)) * saturate(over_sea / k_shore_wet + 1.0);
         }
     }
-    return float2(wet * film, wet * (1.0 - film));
+    return float3(wet * film, wet * (1.0 - film), wet * smoothstep(0.0, 0.03, over_water));
 }
 
 // How much of the sun (x) and of the sky (y) the grass lets through to `world` (camera-relative;
