@@ -5139,12 +5139,16 @@ so light through a slowly thickening part can band), and to a texel's
 slope across the nearer surface (8 mm texels on the finest level).
 A look with a `transmission_map` (linear, one channel: Character
 Creator's Transmission Map, white where she is thin) lets the map's share
-through instead, as Character Creator and its importers do (transmission =
-map x a tint x base colour; the tint, `k_skin_through_tint`, is 0.18 of a
-lit side's light and redder than the skin's Subsurface Falloff, as measured
-beside Character Creator 5 with one lamp behind her ear), on the side facing away from the light alone (max(0, -n.l),
-as theirs: wrapped past the terminator it lit a backlit hand's whole back
-to the knuckles) times `transmission`: the profile through
+through instead: the map's share x a tint x base colour, on the side facing
+away from the light alone (lit past the terminator it lit a backlit hand's
+whole back to the knuckles) but evenly over it, fading out toward it
+(-n.l from 0.35 to 0.1). The tint
+(`k_skin_through_tint`, 0.38 of a lit side's red, far redder than the
+skin's Subsurface Falloff) and the share (`through_share`: the square of
+the map's rise from 0.75 to 0.9, so an ear's white rim and the nostrils
+show, its bowl hardly, and her fingers, 0.6 to 0.72, not at all, as
+there) are fitted to Character Creator 5's
+picture of a backlit ear; times `transmission`: the profile through
 the shadow depths was right for a 15 mm slab of broad skin, but an ear's
 5 mm of a face's look passed under 2% red, and the depths' texel of slack
 left only a hard orange line on the helix (the owner's PC, 2026-12-24, 1x
