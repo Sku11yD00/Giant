@@ -369,6 +369,62 @@ GIANT_TEST("gi light: bricks round a change of the world are lit again ahead of 
     GIANT_CHECK(light.stats().again == 0);
 }
 
+GIANT_TEST("gi light: when the light outside jumps, the bricks round the eye come first for a while") {
+    // What jumps: the clock set on, the weather cut to; not a clock or a cloud running, nor the dark.
+    Lighting noon;
+    Lighting dusk = noon;
+    dusk.sun_light = {0.3f, 0.1f, 0.05f};
+    dusk.sun_direction = {0.99f, 0.14f, 0.0f};
+    dusk.sky_light = {0.02f, 0.03f, 0.06f};
+    GIANT_CHECK(light_jumped(dusk, noon) && light_jumped(noon, dusk) && !light_jumped(noon, noon));
+    Lighting later = noon;
+    later.sun_direction = {0.0087f, 0.99996f, 0.0f}; // half a degree
+    later.sun_light = noon.sun_light * 0.98f;
+    later.flash = 5.0f; // (lightning is never in the voxel world)
+    GIANT_CHECK(!light_jumped(noon, later));
+    Lighting west = noon, east = noon;
+    west.sun_direction = {-0.7071f, 0.7071f, 0.0f};
+    east.sun_direction = {0.7071f, 0.7071f, 0.0f};
+    GIANT_CHECK(light_jumped(west, east)); // as bright, the other way
+    Lighting dark;
+    dark.sun_light = dark.sky_light = {};
+    GIANT_CHECK(!light_jumped(dark, dark) && light_jumped(dark, noon));
+
+    Bench b;
+    GIANT_CHECK(b.voxels->init());
+    Instance ground;
+    ground.mesh = 0;
+    ground.position = {0.0, -0.05, 0.0};
+    ground.scale = {1000.0f, 0.1f, 1000.0f};
+    b.instances = {ground};
+    b.settle();
+    VoxelLight light(b.voxels->capacity());
+    constexpr u32 k_budget = 8;
+    for (int frame = 0; frame < 1000 && (frame == 0 || light.stats().waiting > 0); ++frame) {
+        light.plan(*b.voxels, k_budget);
+        b.step();
+    }
+    GIANT_CHECK(light.stats().waiting == 0 && light.stats().again == 0);
+    light.jumped({30.0, 1.0, 0.0}); // (the eye to one side, so its box leaves some out)
+    u32 most = 0, again = 0;
+    u32 round = 0;
+    for (u32 frame = 0; frame < k_voxel_light_jump_frames; ++frame) {
+        b.step();
+        light.plan(*b.voxels, k_budget);
+        GIANT_CHECK(light.stats().lit == k_budget);
+        most = std::max(most, light.stats().again);
+        again += light.stats().again;
+        round += light.stats().lit - light.stats().again;
+        GIANT_CHECK(light.stats().again <= k_budget / 4 * 3);
+    }
+    GIANT_CHECK(most == k_budget / 4 * 3 && again > 0 && round >= k_voxel_light_jump_frames * k_budget / 4);
+    for (u32 frame = 0; frame < 4; ++frame) {
+        b.step();
+        light.plan(*b.voxels, k_budget);
+    }
+    GIANT_CHECK(light.stats().again == 0); // the round's again
+}
+
 GIANT_TEST("gi light: a box's coarse bricks have a part of the share, its finer ones the rest") {
     Bench b;
     GIANT_CHECK(b.voxels->init());

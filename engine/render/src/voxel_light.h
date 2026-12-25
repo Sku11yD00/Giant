@@ -31,6 +31,11 @@
 //   the same way, for a second and a half: the daylight through the hole
 //   and what it lights on the far side, which the round came to last. Not
 //   where whole windows are built again (k_voxel_light_touched_most).
+// - where the light outside jumped (the clock set from dusk to noon, a
+//   cut to other weather: light_jumped), every brick is out of date at
+//   once: those round the eye are lit again the same way, for a second or
+//   two, with three quarters of the budget, so what is seen close by
+//   settles over a few of their own rounds, not of the whole pool's.
 // Nothing is lit when global illumination is off; turned on again, the
 // bricks put in the pool meanwhile are cleared and lit first (the voxel
 // world numbers its placements), the rest keep their light until the round
@@ -65,6 +70,8 @@ inline constexpr double k_voxel_light_touched_box = 64.0;  // metres a box of ch
 inline constexpr u32 k_voxel_light_touched_boxes = 8;      // boxes of changes kept at most (the oldest gives way)
 inline constexpr u32 k_voxel_light_touched_frames = 90;    // frames a box lasts after its last change
 inline constexpr u32 k_voxel_light_touched_most = 256;     // bricks built again in a frame past which it is no change of a place, but the round's
+inline constexpr double k_voxel_light_jump_reach = 24.0; // metres round the eye lit first when the light outside jumped
+inline constexpr u32 k_voxel_light_jump_frames = 120;    // frames they are
 inline constexpr u32 k_voxel_light_least = 32; // bricks a frame the GPU time cap never goes under (nor over the settings' most)
 
 // How many bricks to light a frame so the "gi" pass stays near a GPU time
@@ -110,6 +117,10 @@ private:
     u32 m_frame = 0; // for vary()
 };
 
+// Whether the light outside is another from one frame to the next (the sun's or moon's way or
+// strength, the sky's), more than any clock or weather running changes it. Both dark: no.
+bool light_jumped(const Lighting& before, const Lighting& now);
+
 class VoxelLight {
 public:
     explicit VoxelLight(u32 capacity);
@@ -121,6 +132,8 @@ public:
     // bricks lit (at least one when any are in the pool). `changes`:
     // where bodies changed (VoxelBodies::changes()).
     void plan(const VoxelScene& scene, u32 budget, std::span<const VoxelBodyChange> changes = {});
+    // The light outside jumped (light_jumped), before this frame's plan: round `eye` first.
+    void jumped(const DVec3& eye);
     // A frame without global illumination: what the voxel world places
     // meanwhile is caught up with next time.
     void off();
@@ -148,7 +161,8 @@ private:
     std::deque<u32> m_soon;       // ...and the finer ones of a box
     std::vector<u8> m_queued;  // per pool index: 1 in m_urgent, 2 in m_soon or m_soon_first
     std::vector<VoxelBodyChange> m_touched; // where the world changed (`until`: the plan() it lasts to)
-    std::vector<VoxelBodyChange> m_changes; // ...with where bodies did
+    VoxelBodyChange m_jump;                 // where the light jumped round the eye (`until` before this plan(): not now)
+    std::vector<VoxelBodyChange> m_changes; // ...with where bodies did, and m_jump
     u32 m_scan = 0;            // the next pool index looked at for m_soon
     std::vector<u32> m_stamp;  // per pool index: the plan() that last lit it
     std::vector<u32> m_cleared; // per pool index: the plan() that last cleared it

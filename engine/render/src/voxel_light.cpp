@@ -83,6 +83,20 @@ void VoxelLightBudget::measured(float ms, u32 lit) {
     }
 }
 
+bool light_jumped(const Lighting& before, const Lighting& now) {
+    const auto sum = [](const Vec3& c) { return std::max(c.x, 0.0f) + std::max(c.y, 0.0f) + std::max(c.z, 0.0f); };
+    const auto apart = [](const Vec3& a, const Vec3& b) { return std::abs(a.x - b.x) + std::abs(a.y - b.y) + std::abs(a.z - b.z); };
+    const Vec3 sun_was = before.sun_light * std::max(before.sun_direction.y, 0.0f);
+    const Vec3 sun_is = now.sun_light * std::max(now.sun_direction.y, 0.0f);
+    // Of all the light there was or is, whichever is more: a tenth of it come, gone or changed colour.
+    const float most = std::max(sum(sun_was) + sum(before.sky_light), sum(sun_is) + sum(now.sky_light));
+    if (!(most > 1e-7f)) return false;
+    if (apart(sun_was, sun_is) + apart(before.sky_light, now.sky_light) > 0.1f * most) return true;
+    // Or the sun another way (3 degrees), while it is a tenth of it.
+    return std::min(sum(before.sun_light), sum(now.sun_light)) > 0.1f * most &&
+           dot(normalize_or_zero(before.sun_direction), normalize_or_zero(now.sun_direction)) < 0.99863f;
+}
+
 VoxelLight::VoxelLight(u32 capacity)
     : m_capacity(capacity), m_queued(capacity, 0), m_stamp(capacity, 0), m_cleared(capacity, 0) {}
 
@@ -144,8 +158,18 @@ void VoxelLight::touched(const VoxelScene& scene) {
     }
 }
 
+void VoxelLight::jumped(const DVec3& eye) {
+    constexpr double reach = k_voxel_light_jump_reach;
+    m_jump.lo = {eye.x - reach, eye.y - reach, eye.z - reach};
+    m_jump.hi = {eye.x + reach, eye.y + reach, eye.z + reach};
+    m_jump.voxel = k_voxel_light_touched_voxel;
+    m_jump.first = k_voxel_light_touched_voxel * 0.5;
+    m_jump.until = m_frame + k_voxel_light_jump_frames;
+}
+
 void VoxelLight::off() {
     m_touched.clear();
+    m_jump = {};
     m_catch_up = true;
     m_clears.clear();
     m_jobs.clear();
@@ -169,6 +193,7 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
         std::fill(m_stamp.begin(), m_stamp.end(), 0u);
         std::fill(m_cleared.begin(), m_cleared.end(), 0u);
         m_touched.clear();
+        m_jump = {};
         m_frame = 1;
     }
     const u32 capacity = std::min(m_capacity, scene.capacity());
@@ -204,9 +229,11 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
     }
     touched(scene);
     std::span<const VoxelBodyChange> changes = body_changes;
-    if (!m_touched.empty()) {
+    const bool jump = m_frame <= m_jump.until;
+    if (!m_touched.empty() || jump) {
         m_changes.assign(body_changes.begin(), body_changes.end());
         m_changes.insert(m_changes.end(), m_touched.begin(), m_touched.end());
+        if (jump) m_changes.push_back(m_jump);
         changes = m_changes;
     }
     const auto add = [&](u32 i) {
@@ -238,7 +265,8 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
     // Where bodies or the world changed: a slice of the pool looked through for bricks in
     // their boxes (with voxels the bodies count on) not lit for a few frames.
     const auto rested = [&](u32 i) { return m_stamp[i] == 0 || m_frame - m_stamp[i] > k_voxel_light_rest; };
-    const u32 share = limit / 4; // theirs of the budget (under four: none, they are the round's)
+    // Theirs of the budget (under four: none, they are the round's).
+    const u32 share = jump ? limit / 4 * 3 : limit / 4;
     if (!changes.empty() && share > 0) {
         const voxel::Clipmap& clipmap = scene.clipmap();
         double most = 0.0;
@@ -275,7 +303,7 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
             soon->clear(); // nothing changing any more: the round's
         }
     }
-    // Those next: up to a quarter of the budget, the round left half of its own at least.
+    // Those next: up to a quarter of the budget (three while the light outside jumped), the round left half of its own at least.
     {
         const usize upto = std::min<usize>(m_jobs.size() + share, limit - std::min(limit, std::max(1u, reserve / 2)));
         const auto take = [&](std::deque<u32>& soon, usize most) {
