@@ -2021,7 +2021,10 @@ static bool g_lean = false;
 // What cs_sun found for a pixel's own surface: the sun's share on the side towards it, and through
 // from behind. No pass, for want of shadows: all of it.
 float2 sun_from_pass(Extras extras, uint2 pixel) {
-    return extras.sun_on != 0u ? asfloat(read_texture_uint2(extras.sun).Load(int3(int2(pixel), 0))) : float2(1.0, 1.0);
+    if (extras.sun_on == 0u) {
+        return float2(1.0, 1.0); // (`sun` is no texture then: never read)
+    }
+    return asfloat(read_texture_uint2(extras.sun).Load(int3(int2(pixel), 0)));
 }
 
 // `spread`: skin's diffuse light goes to Shaded::subsurface (for
@@ -2948,7 +2951,7 @@ static const float k_glass_bend = 0.25;  // metres to the side at refraction 1, 
 static const float k_glass_blur = 40.0;  // pixels (at 1080 lines) a wholly rough glass spreads what is behind it
 static const uint k_glass_taps = 9u;
 
-// The same with the sun from cs_sun (g_lean).
+// The same with the sun from cs_sun, or no shadows (g_lean).
 
 [shader("pixel")]
 Output ps_main_lean(float4 position : SV_Position) {

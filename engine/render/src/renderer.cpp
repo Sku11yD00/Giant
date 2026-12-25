@@ -940,8 +940,8 @@ bool Renderer::init() {
     resolve.cull = rhi::CullMode::none;
     resolve.name = "shade visibility";
     m_resolve = m_device.create_pipeline(resolve);
-    resolve.pixel = shaders::resolve_lean_ps(); // the same, the sun from cs_sun (RenderSettings::sun_pass)
-    resolve.name = "shade visibility (sun from its pass)";
+    resolve.pixel = shaders::resolve_lean_ps(); // the same, the sun from cs_sun (RenderSettings::sun_pass), or no shadows
+    resolve.name = "shade visibility (lean: no sun lookup)";
     m_resolve_lean = m_device.create_pipeline(resolve);
     resolve.pixel = shaders::resolve_direct_ps(); // without screen reflections: the radiance alone
     resolve.color_formats = {};
@@ -950,7 +950,7 @@ bool Renderer::init() {
     resolve.name = "shade visibility (no screen reflections)";
     m_resolve_direct = m_device.create_pipeline(resolve);
     resolve.pixel = shaders::resolve_direct_lean_ps();
-    resolve.name = "shade visibility (no screen reflections; sun from its pass)";
+    resolve.name = "shade visibility (no screen reflections; lean: no sun lookup)";
     m_resolve_direct_lean = m_device.create_pipeline(resolve);
     // Glass over the light (ps_glass): the same vertex shader and push constants.
     resolve.pixel = shaders::resolve_glass_ps();
@@ -963,7 +963,7 @@ bool Renderer::init() {
     resolve.name = "shade visibility, skin set aside (no screen reflections)";
     m_resolve_direct_spread = m_device.create_pipeline(resolve);
     resolve.pixel = shaders::resolve_direct_spread_lean_ps();
-    resolve.name = "shade visibility, skin set aside (no screen reflections; sun from its pass)";
+    resolve.name = "shade visibility, skin set aside (no screen reflections; lean: no sun lookup)";
     m_resolve_direct_spread_lean = m_device.create_pipeline(resolve);
     resolve.pixel = shaders::resolve_spread_ps();
     resolve.color_formats[0] = rhi::Format::rgba16_float;
@@ -974,7 +974,7 @@ bool Renderer::init() {
     resolve.name = "shade visibility, skin set aside";
     m_resolve_spread = m_device.create_pipeline(resolve);
     resolve.pixel = shaders::resolve_spread_lean_ps();
-    resolve.name = "shade visibility, skin set aside (sun from its pass)";
+    resolve.name = "shade visibility, skin set aside (lean: no sun lookup)";
     m_resolve_spread_lean = m_device.create_pipeline(resolve);
     rhi::GraphicsPipelineDesc reflect;
     reflect.vertex = shaders::reflect_vs();
