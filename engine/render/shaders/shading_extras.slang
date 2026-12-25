@@ -465,16 +465,12 @@ float3 clouds_and_fog(Sky s, float3 color, float3 dir, float distance, uint2 pix
         t = fog_plain(s, dir, min(distance, 30000.0));
         fog_light = fog * (1.0 - t);
     } else {
-        // (One walk through the fog, the nearest asked first; in a loop, since the walk is long and
-        // each place it is written is a copy of it in every shader that draws fog.)
-        FogWalk walk = fog_walk(s, dir, min(distance, 30000.0), s.fall_near);
-        [loop] for (uint k = before ? 0u : (shaded ? 1u : 2u); k < 3u; ++k) {
-            const float seen = fog_walk_to(s, dir, walk, k == 0u ? near_reach : (k == 1u ? reach : min(distance, 30000.0)));
-            near_reach_t = k == 0u ? seen : near_reach_t;
-            reach_t = k == 1u ? seen : reach_t;
-            t = seen;
-        }
-        fog_light = fog_walk_light(s, dir, walk, t, fog);
+        const float2 uv = (float2(pixel) + 0.5) / max(s.full_size, float2(1.0, 1.0));
+        near_reach_t = before ? zone_fog_at(s, uv, dir, near_reach).x : 1.0;
+        reach_t = shaded ? zone_fog_at(s, uv, dir, reach).x : 1.0;
+        const float3 seen = zone_fog_at(s, uv, dir, distance);
+        t = seen.x;
+        fog_light = fog_light_to(s, dir, seen, fog);
     }
     color = color * t + max(fog_light - fog * (shade * (1.0 - reach_t)), float3(0.0, 0.0, 0.0)) * fog_lit;
     if (fog_lit < 0.9999 && t < 0.9999) {

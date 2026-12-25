@@ -130,6 +130,7 @@ giant_shaders(render
     shaders/sky.slang:cs_cloud_filter:compute:cloud_filter_cs
     shaders/sky.slang:cs_sky_multi:compute:sky_multi_cs
     shaders/sky.slang:cs_sky_aerial:compute:sky_aerial_cs
+    shaders/sky.slang:cs_zone_fog:compute:zone_fog_cs
     shaders/sky.slang:cs_aurora:compute:aurora_cs
     shaders/fog_light.slang:cs_fog_light:compute:fog_light_cs
     shaders/sky.slang:cs_sky_ambient:compute:sky_ambient_cs

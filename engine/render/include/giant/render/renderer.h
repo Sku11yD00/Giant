@@ -3465,6 +3465,8 @@ private:
     rhi::TextureHandle m_sky_aerial;   // rgba16_float, the air over the view's light (32 slices of 32 square, side by side)
     rhi::TextureHandle m_sky_aerial_through; // rgba16_float, and what comes through it, by colour
     rhi::PipelineHandle m_air_light_pass;
+    rhi::PipelineHandle m_zone_fog_pass;
+    rhi::TextureHandle m_zone_fog[2]; // rgba16_float, the weather zones' fog over the view and over a mirror's (sky.slang cs_zone_fog)
     rhi::TextureHandle m_air_light; // rgba16_float, the light in the air (fog_light.slang: 64 slices of 160 x 90, side by side)
     bool m_air_light_on = false;    // this frame's sky reads it: filled before shading
     rhi::TextureHandle m_sky_ambient;  // rgba16_float, 9 by 1: the sky's light from all round (spherical harmonics)

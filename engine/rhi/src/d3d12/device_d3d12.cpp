@@ -828,9 +828,6 @@ bool D3D12Device::init(const DeviceDesc& desc) {
 
     D3D12_COMMAND_QUEUE_DESC queue_desc{};
     queue_desc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
-    // (The same reason as k_software_wait_timeout_ms: a first frame that long was taken for a hang,
-    // and the device removed, on CI runners.)
-    if (desc.software_adapter) queue_desc.Flags |= D3D12_COMMAND_QUEUE_FLAG_DISABLE_GPU_TIMEOUT;
     if (!check(m_device->CreateCommandQueue(&queue_desc, IID_PPV_ARGS(&m_queue)),
                "CreateCommandQueue")) {
         return false;

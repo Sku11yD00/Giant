@@ -14260,6 +14260,20 @@ GIANT_TEST("render: d3d12 a weather zone is where it stands: its snow, fog and c
     const Apart same = apart(look(eye, 30.0f, 5.0f), everywhere);
     std::printf("weather zone: within one, %d pixels apart from its weather everywhere (most %d)\n", same.many, same.most);
     GIANT_CHECK(same.many == 0);
+    // And from high over a fog that lies low: its table's marks run on under the ground, where it is
+    // thicker without end, and none of that may come up into the picture (rings on the ground).
+    frame.sky.zone_count = 0;
+    frame.sky.cloud_cover = 0.0f;
+    frame.sky.fog_density = 0.018f;
+    frame.sky.fog_falloff = 1.0f / 60.0f;
+    const std::vector<u8> low_everywhere = look({0.0, 800.0, 0.0}, 0.0f, -45.0f);
+    frame.sky.zone_count = 1;
+    frame.sky.zones[0].here.cloud_cover = 0.0f;
+    frame.sky.zones[0].here.fog_density = 0.018f;
+    frame.sky.zones[0].here.fog_falloff = 1.0f / 60.0f;
+    const Apart from_high = apart(look({0.0, 800.0, 0.0}, 0.0f, -45.0f), low_everywhere);
+    std::printf("weather zone: low fog from high over it, %d pixels apart from the same everywhere (most %d)\n", from_high.many, from_high.most);
+    GIANT_CHECK(from_high.many == 0);
     GIANT_CHECK(w.device->validation_errors() == 0);
 }
 

@@ -11523,9 +11523,13 @@ kilometres up), `ground_here` (wet, snowy and icy surfaces, water) and the
 fog, whose depth along a ray is taken in the pieces the zones' rims cut it
 into, each in closed form, the edge cut by three rims one in another and
 each piece as much in the zone as its middle is; a ray well inside one zone
-takes that zone's fog in one piece. A ray's samples share one walk through those pieces (`FogWalk`: each goes on
-from the last). The cloud
-march leaves out the zones its ray does not come by (`zones_along`).
+takes that zone's fog in one piece. That walk (`FogWalk`) is long, so it is done once a frame, in a pass of
+its own that only runs with zones that have fog (`cs_zone_fog`): 256 x 144 rays over the view, 48 marks along
+each at distances growing by a fixed ratio to 30 km, holding the fog's depth, the share of its light that is a
+bank's and how fast the fog thins with height there. Shading and the clouds look it up (`zone_fog_at`), one
+fog between two marks being exact; a mirror's view has a table of its own. (Written out in the shading
+shaders it cost 1 to 3 ms at 4K on an RTX 5090 with no zone in the scene, and made them so big that the
+software renderer's first frame lost the device on CI.) The cloud march leaves out the zones its ray does not come by (`zones_along`).
 Falling rain and snow are in that fog (`world::snow_haze`) for the first
 150 m from a camera in the zone (`fall_near`: none from outside, growing
 over the edge as it comes in); further off the cloud march draws them
