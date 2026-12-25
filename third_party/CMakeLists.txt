@@ -87,8 +87,8 @@ set(GIANT_DEFAULT_FONT ${imgui_SOURCE_DIR}/misc/fonts/Roboto-Medium.ttf CACHE IN
 # font and its licence are unpacked). Each SHA-256 pinned; built into the
 # editor (editor/CMakeLists.txt).
 # A pinned file: kept when one that matches is there already (so it works offline), else fetched, tried
-# up to four times (a CI runner's download can be refused for a moment: HTTP 429 or 5xx), and its SHA-256
-# checked.
+# up to four times, waiting longer each time (a CI runner's download can be refused for a while: HTTP 429
+# or 5xx), and its SHA-256 checked.
 function(giant_download_pinned url destination sha256)
   if(EXISTS ${destination})
     file(SHA256 ${destination} have)
@@ -109,7 +109,8 @@ function(giant_download_pinned url destination sha256)
     list(GET status 1 why)
     message(STATUS "Download of ${url} failed (${why}), attempt ${attempt} of 4")
     if(attempt LESS 4)
-      execute_process(COMMAND ${CMAKE_COMMAND} -E sleep 5)
+      math(EXPR wait "${attempt} * ${attempt} * 5") # 5, 20 and 45 seconds
+      execute_process(COMMAND ${CMAKE_COMMAND} -E sleep ${wait})
     endif()
   endforeach()
   file(REMOVE ${destination})
@@ -386,8 +387,8 @@ foreach(pair "AreaTex.h=1933bf43ce86ba71f7ed5f0fa94b148610c634dc3395b9bc67a817d5
   list(GET pair 1 smaa_hash)
   # Always checked against the hash: a file that already matches is kept
   # (no download, works offline); a bad or partial one is fetched again.
-  file(DOWNLOAD https://raw.githubusercontent.com/iryoku/smaa/${smaa_commit}/Textures/${smaa_file}
-       ${smaa_dir}/${smaa_file} EXPECTED_HASH SHA256=${smaa_hash} TLS_VERIFY ON)
+  giant_download_pinned(https://raw.githubusercontent.com/iryoku/smaa/${smaa_commit}/Textures/${smaa_file}
+                        ${smaa_dir}/${smaa_file} ${smaa_hash})
 endforeach()
 add_library(smaa_textures INTERFACE)
 target_include_directories(smaa_textures SYSTEM INTERFACE ${smaa_dir})
@@ -400,9 +401,9 @@ add_library(third_party::smaa ALIAS smaa_textures)
 # C++ header here (the shading is our own: engine/render/shaders/lights.slang).
 set(ltc_commit 7e89746a687bb88271253698fa108b1dd59825d0) # three.js r187
 set(ltc_dir ${CMAKE_BINARY_DIR}/_deps/ltc-${ltc_commit})
-file(DOWNLOAD https://raw.githubusercontent.com/mrdoob/three.js/${ltc_commit}/examples/jsm/lights/RectAreaLightTexturesLib.js
-     ${ltc_dir}/RectAreaLightTexturesLib.js
-     EXPECTED_HASH SHA256=6dd4043bb052594357a5eeff13dc0519f0a80b100b97ec80c12808f887897bc1 TLS_VERIFY ON)
+giant_download_pinned(https://raw.githubusercontent.com/mrdoob/three.js/${ltc_commit}/examples/jsm/lights/RectAreaLightTexturesLib.js
+                      ${ltc_dir}/RectAreaLightTexturesLib.js
+                      6dd4043bb052594357a5eeff13dc0519f0a80b100b97ec80c12808f887897bc1)
 # (The header's folder names the recipe: a changed recipe writes a new one.)
 set(ltc_gen ${ltc_dir}/gen-1)
 if(NOT EXISTS ${ltc_gen}/ltc_tables.h)
@@ -428,9 +429,9 @@ add_library(third_party::ltc ALIAS ltc_tables)
 # the formats the cooker reads.
 set(stb_commit f58f558c120e9b32c217290b80bad1a0729fbb2c)
 set(stb_dir ${CMAKE_BINARY_DIR}/_deps/stb-${stb_commit})
-file(DOWNLOAD https://raw.githubusercontent.com/nothings/stb/${stb_commit}/stb_image.h
-     ${stb_dir}/stb_image.h
-     EXPECTED_HASH SHA256=594c2fe35d49488b4382dbfaec8f98366defca819d916ac95becf3e75f4200b3 TLS_VERIFY ON)
+giant_download_pinned(https://raw.githubusercontent.com/nothings/stb/${stb_commit}/stb_image.h
+                      ${stb_dir}/stb_image.h
+                      594c2fe35d49488b4382dbfaec8f98366defca819d916ac95becf3e75f4200b3)
 set(stb_impl ${CMAKE_CURRENT_BINARY_DIR}/stb_image_impl.c)
 file(WRITE ${stb_impl}.in
   "#define _CRT_SECURE_NO_WARNINGS\n#define STB_IMAGE_IMPLEMENTATION\n#define STBI_NO_STDIO\n#define STBI_NO_LINEAR\n#define STBI_NO_HDR\n"
@@ -459,8 +460,8 @@ foreach(pair "rgbcx.h=111bd4c0211eca172bec9d757e2e597a47c4e4731bb122c9e8761dca85
   string(REPLACE "=" ";" pair "${pair}")
   list(GET pair 0 bc7enc_file)
   list(GET pair 1 bc7enc_hash)
-  file(DOWNLOAD https://raw.githubusercontent.com/richgel999/bc7enc_rdo/${bc7enc_commit}/${bc7enc_file}
-       ${bc7enc_dir}/${bc7enc_file} EXPECTED_HASH SHA256=${bc7enc_hash} TLS_VERIFY ON)
+  giant_download_pinned(https://raw.githubusercontent.com/richgel999/bc7enc_rdo/${bc7enc_commit}/${bc7enc_file}
+                        ${bc7enc_dir}/${bc7enc_file} ${bc7enc_hash})
 endforeach()
 add_library(bc7enc_lib STATIC ${bc7enc_dir}/rgbcx.cpp ${bc7enc_dir}/bc7enc.cpp ${bc7enc_dir}/bc7decomp.cpp)
 target_include_directories(bc7enc_lib SYSTEM PUBLIC ${bc7enc_dir})
