@@ -80,6 +80,17 @@ GIANT_TEST("sky zones: what falls in one is the cloud pass's, or its fog's where
     GIANT_CHECK(p.zones[0].falling_snow == 0.0f && p.zones[0].rest_density == 0.03f && p.zones[0].rest_falloff == p.zones[0].fog_falloff);
 }
 
+GIANT_TEST("sky zones: over one of a few metres the fog ends a few times its width up; a wide one's stays") {
+    Sky sky;
+    gpu::SkyParams p{};
+    sky.zones[0] = zone(0.0, 0.0, 10.0f, 5.0f, 0.03f);
+    sky.zones[1] = zone(0.0, 0.0, 300.0f, 5.0f, 0.03f);
+    sky.zones[0].here.fog_falloff = sky.zones[1].here.fog_falloff = 0.0005f;
+    sky.zone_count = 2;
+    fill_sky_zones(p, sky, {});
+    GIANT_CHECK(p.zones[0].fog_falloff * 30.0f > 0.9f && p.zones[0].rest_falloff == p.zones[0].fog_falloff && p.zones[1].fog_falloff == 0.0005f);
+}
+
 GIANT_TEST("sky zones: whatever they hold, what the shaders get is numbers in range (a fuzz)") {
     std::mt19937 rng(11);
     const float bad[] = {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(),

@@ -62,6 +62,30 @@ GIANT_TEST("weather zones: none outside, all inside, smooth between; the sky's o
     GIANT_CHECK(weather_at(fair, zones, 1000.0, -500.0).precipitation == 0.0f && weather_at(fair, zones, 1100.0, -500.0).precipitation == 1.0f);
 }
 
+GIANT_TEST("weather zones: what falls over an edge is the zone's kind, no sleet between a warm day and a blizzard, and no jump") {
+    const auto walk = [](const char* scene, const char* in, bool snow) {
+        const Weather from = *weather_preset(scene);
+        const std::vector<WeatherZone> zones{zone("z", in, 0.0, 0.0, 600.0f, 200.0f)};
+        Weather last = weather_at(from, zones, 601.0, 0.0);
+        float other = 0.0f, one = 0.0f;
+        for (double x = 601.0; x > 390.0; x -= 0.25) {
+            const Weather here = weather_at(from, zones, x, 0.0);
+            GIANT_CHECK(std::abs(here.temperature - last.temperature) < 0.75f && std::abs(here.precipitation - last.precipitation) < 0.01f);
+            const Falling f = falling(here);
+            one = std::max(one, snow ? f.snow : f.rain);
+            other = std::max(other, snow ? f.rain : f.snow);
+            last = here;
+        }
+        std::printf("%s to %s: the wrong kind falls %.3f at most\n", scene, in, static_cast<double>(other));
+        GIANT_CHECK(one > 0.2f && other < 0.06f);
+        GIANT_CHECK(last.temperature == weather_preset(in)->temperature);
+    };
+    walk("fair", "blizzard", true);
+    walk("clear", "snow", true);
+    walk("blizzard", "clear", true); // (a warm clearing in the snow)
+    walk("storm", "fair", false);
+}
+
 GIANT_TEST("weather zones: saved with scenes and worlds, strictly; bad ones refused") {
     Scene s;
     s.weather_zones = {zone("pass", "blizzard", 1000.5, -500.25, 600.0f, 200.0f), zone("wood", "fog", -3.0, 4.0, 90.0f, 90.0f)};

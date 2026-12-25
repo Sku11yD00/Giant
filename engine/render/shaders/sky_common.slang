@@ -1040,10 +1040,14 @@ float4 high_clouds(Sky s, float3 dir, float mu) {
         ((s.flags & 1u) != 0u && s.zone_count == 0u && s.cloud_cover > 0.85)) {
         return float4(0.0, 0.0, 0.0, 0.0);
     }
-    // (With weather zones, a deck where the ray meets it.)
-    if (s.zone_count > 0u && (s.flags & 1u) != 0u && s.cam_alt < s.cloud_base &&
-        cloud_here(s, dir.xz * sphere_hits(s.cam_alt, s.cloud_base, dir.y).y).x > 0.85) {
-        return float4(0.0, 0.0, 0.0, 0.0);
+    // (With weather zones, a deck where the ray meets it; going as the cover closes: cut off at one
+    // cover, a zone's cloud had a hard outline in them.)
+    float under_deck = 1.0;
+    if (s.zone_count > 0u && (s.flags & 1u) != 0u && s.cam_alt < s.cloud_base) {
+        under_deck = 1.0 - smoothstep(0.55, 0.9, cloud_here(s, dir.xz * sphere_hits(s.cam_alt, s.cloud_base, dir.y).y).x);
+        if (under_deck <= 0.0) {
+            return float4(0.0, 0.0, 0.0, 0.0);
+        }
     }
     const float t = sphere_hits(s.cam_alt, k_high_cloud_height, dir.y).y;
     if (t <= 0.0) {
@@ -1081,7 +1085,7 @@ float4 high_clouds(Sky s, float3 dir, float mu) {
     // (The moon's `sun_top` is its colour alone: its light at the ground is the measure.)
     const float3 sun = s.moon > 0.5 ? s.sun_light : s.sun_top * sun_transmittance(k_high_cloud_height, s.sun_direction, s.haze);
     const float3 lit = sun * (0.2 + 0.35 * min(hg_phase(mu, 0.75), 2.0)) + sky_light_of(s) * 0.15;
-    return float4(lit, cover * seen * k_high_cloud_most);
+    return float4(lit, cover * seen * under_deck * k_high_cloud_most);
 }
 
 // The billows' noise at a point given in repeats of it (each of x, y, z
@@ -1333,7 +1337,7 @@ float fog_depth(Sky s, float3 dir, float density, float b, float t0, float t1) {
 // from the last piece's start and not from the camera; a nearer one starts it again.
 static const float k_fog_end = 1.0e9;
 // Metres the billows of a zone's fog bank repeat over.
-static const float k_bank_billow = 520.0;
+static const float k_bank_billow = 1600.0; // (its broadest are a quarter of that)
 struct FogWalk {
     float2 rims[k_max_sky_zones * 3u]; // where the ray is inside each zone's rims, the outermost first (none: 0 to 0)
     uint all;    // the zones it meets, a bit each
@@ -1408,8 +1412,8 @@ FogWalk fog_walk(Sky s, float3 dir, float limit, float near) {
                 const float amount = bank * smoothstep(100.0, 600.0, at);
                 if (amount > 0.0) {
                     const float4 n = cloud_noise(s, billow_at(s, dir * min(at, 60000.0), k_bank_billow));
-                    w.billow[i] = lerp(1.0, clamp(n.g * 1.6 + n.r * 1.4 - 0.05, 0.15, 2.0), amount);
-                    w.rim[i] = shape.w * (n.b - 0.55) * amount;
+                    w.billow[i] = lerp(1.0, clamp(1.0 + (n.g - 0.55) * 1.8 + (n.a - 0.55) * 0.5, 0.3, 1.8), amount);
+                    w.rim[i] = shape.w * (n.g - 0.55) * amount; // (broad: finer ones tore it into balls)
                     shape.z = max(shape.z + w.rim[i], 1.0);
                 }
                 w.bank[i] = bank;

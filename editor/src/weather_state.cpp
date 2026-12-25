@@ -312,7 +312,7 @@ void WeatherState::update(const std::optional<world::Weather>& target, double se
     world::Weather outside = *m_shown;
     for (Zone& z : m_zones) {
         z.here = world::weather_zone_weight(z.zone, camera.x, camera.z);
-        if (z.here > 0.0f) m_shown = world::blend(*m_shown, world::with_local(*m_shown, z.zone.weather), z.here);
+        if (z.here > 0.0f) m_shown = world::weather_into(*m_shown, z.zone.weather, z.here);
     }
     m_shown->precipitation = std::max(m_shown->precipitation, m_storm_rain);
     outside.precipitation = std::max(outside.precipitation, m_storm_rain);

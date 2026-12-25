@@ -67,6 +67,10 @@ inline void fill_sky_zones(gpu::SkyParams& p, const Sky& sky, const DVec3& camer
         g.falling_rain = falls ? here.falling_rain : 0.0f;
         g.rest_density = falls ? here.rest_density : here.fog_density;
         g.rest_falloff = falls ? here.rest_falloff : here.fog_falloff;
+        // (Over a zone of a few metres its fog ends a few times its width up: no shaft into the sky.)
+        const float low = std::clamp(1.0f - g.radius / 300.0f, 0.0f, 1.0f) / (3.0f * g.radius);
+        g.fog_falloff += low;
+        g.rest_falloff += low;
         clouds = clouds || cloudy(here);
         if (falls) { // (as the shaders' sky_zone_reach)
             const float t = std::clamp((g.radius - std::hypot(g.x, g.z)) / g.edge, 0.0f, 1.0f);

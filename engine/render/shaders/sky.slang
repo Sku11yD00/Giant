@@ -1280,14 +1280,14 @@ float4 march_fall(Sky s, float3 dir, float scene, float jitter, float3 above, fl
     // ground's from below; the sun's where the clouds let it by. Snow pale, rain a dark grey.
     // (Their mean shade there, not the shadow map's: one look at one distance a texel drew the
     // clouds' shadow over the curtain in wavy bands, and cut it off from its cloud.)
-    const float sunlit = 0.6 * cloud_mean_shade_of(s, cloud_here(s, dir.xz * mean));
+    const float sunlit = cloud_mean_shade_of(s, cloud_here(s, dir.xz * mean));
     const float3 sun = sun_through_cloud(s);
     const float mu = dot(dir, s.sun_direction);
     const float3 grey = float3(0.2126, 0.7152, 0.0722);
     const float3 open = lerp(above, dot(above, grey).xxx, 0.8);
     const float3 land = lerp(below, dot(below, grey).xxx, 0.8);
-    const float under = lerp(1.0, 0.55, deep) * lerp(1.0, 0.7, high);
-    const float3 snow = open * 0.62 + land * 0.3 + sun * (sunlit * (0.05 + 0.09 * (0.5 - 0.5 * mu) + 0.06 * min(hg_phase(mu, 0.7) * 2.0, 1.5)));
+    const float under = lerp(1.0, 0.75, deep) * lerp(1.0, 0.8, high);
+    const float3 snow = open * 0.8 + land * 0.35 + sun * (sunlit * (0.05 + 0.09 * (0.5 - 0.5 * mu) + 0.06 * min(hg_phase(mu, 0.7) * 2.0, 1.5)));
     const float3 rain = open * 0.3 + land * 0.2 + sun * (sunlit * (0.01 + 0.05 * min(hg_phase(mu, 0.8), 1.0)));
     const float3 lit = lerp(rain, snow, snowy) * under + float3(0.8, 0.86, 1.0) * (s.flash * 0.3);
     return float4(through_air(s, air, lit, mean) * (1.0 - transmittance), transmittance);

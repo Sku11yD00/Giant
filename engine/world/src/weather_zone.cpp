@@ -68,10 +68,27 @@ float weather_zone_weight(const WeatherZone& zone, double x, double z) {
     return weather_zone_reach(zone, x, z) * std::min(zone.strength, 1.0f);
 }
 
+Weather weather_into(const Weather& w, const LocalWeather& zone, float share) {
+    const Weather there = with_local(w, zone);
+    Weather out = blend(w, there, share);
+    if (share <= 0.0f || share >= 1.0f) return out;
+    // Halfway between a warm fair day and a blizzard is no sleet: what falls over the edge is the
+    // zone's, so the temperature is that of the air it falls from (easing in and out at the
+    // edge's two ends, where next to nothing of the one falls).
+    const float falls = w.precipitation * (1.0f - share) + there.precipitation * share;
+    if (falls > 0.0f) {
+        const float whose = there.precipitation * share / falls;
+        const float t = std::clamp(std::min(share, 1.0f - share) / 0.15f, 0.0f, 1.0f);
+        const float toward = share + (whose - share) * (t * t * (3.0f - 2.0f * t));
+        out.temperature = w.temperature + (there.temperature - w.temperature) * toward;
+    }
+    return out;
+}
+
 Weather weather_at(const Weather& scene, std::span<const WeatherZone> zones, double x, double z) {
     Weather w = scene;
     for (const WeatherZone& zone : zones) {
-        if (const float share = weather_zone_weight(zone, x, z); share > 0.0f) w = blend(w, with_local(w, zone.weather), share);
+        if (const float share = weather_zone_weight(zone, x, z); share > 0.0f) w = weather_into(w, zone.weather, share);
     }
     return w;
 }

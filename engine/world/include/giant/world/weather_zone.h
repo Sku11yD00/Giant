@@ -62,6 +62,9 @@ std::string weather_zone_problem(const WeatherZone& zone);
 float weather_zone_reach(const WeatherZone& zone, double x, double z);
 // The same with its strength; 0 when it is off.
 float weather_zone_weight(const WeatherZone& zone, double x, double z);
+// `w` with a share (0 to 1) of a zone's weather laid over it: the two blended, and what falls keeps its
+// kind over a zone's edge (snow's stays snow, though half way in the air is a mean of the two's).
+Weather weather_into(const Weather& w, const LocalWeather& zone, float share);
 // The weather at a place: `scene`'s with the zones there laid over it in their order (the
 // later over the earlier where they meet).
 Weather weather_at(const Weather& scene, std::span<const WeatherZone> zones, double x, double z);
