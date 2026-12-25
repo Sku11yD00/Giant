@@ -118,6 +118,10 @@ void put_links(EditorState& state, CommandContext& context, std::vector<world::N
         }));
 }
 
+Json nav_view_json(const NavLinkView& v) {
+    return {{"links", v.links}, {"distance", v.distance}, {"max_links", v.max_links}, {"drawn", v.drawn}, {"lines", v.lines}};
+}
+
 Json link_name_schema() { return {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_name_bytes}}; }
 
 } // namespace
@@ -300,6 +304,36 @@ void register_nav_commands(ai::CommandRegistry& registry, EditorState& state) {
              }
              return CommandResult::success(std::move(out));
          }});
+    add(registry,
+        {"set_nav_view",
+         "How nav links are drawn in the editor's viewport: `links` (default true) draws each link the way a walker "
+         "crosses it (a jump's arc, a drop's step off and fall, a climb's straight line) with an arrow head where "
+         "it lands (both ends when taken both ways), a tick at each end and, within 40 m, its name; yellow jumps, "
+         "orange drops, blue climbs, grey when switched off. `distance` (1 to 5000 m, default 150): how far from "
+         "the camera links are drawn, fading over the last third. `max_links` (0 to 4096, default 512): drawn at "
+         "most. Never drawn while playing. View state: not saved, not undoable. Fields left out stay. Returns "
+         "what get_nav_view does.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"properties",
+               {{"links", {{"type", "boolean"}}},
+                {"distance", {{"type", "number"}, {"minimum", 1}, {"maximum", NavLinkView::k_max_distance}}},
+                {"max_links", {{"type", "integer"}, {"minimum", 0}, {"maximum", NavLinkView::k_max_links}}}}}},
+         false,
+         [&state](const Json& args, CommandContext&) {
+             NavLinkView& v = state.nav_view;
+             if (args.contains("links")) v.links = args["links"].get<bool>();
+             if (args.contains("distance")) v.distance = args["distance"].get<float>();
+             if (args.contains("max_links")) v.max_links = args["max_links"].get<u32>();
+             return CommandResult::success(nav_view_json(v));
+         }});
+    add(registry,
+        {"get_nav_view",
+         "How nav links are drawn in the editor's viewport (set_nav_view): `links`, `distance`, `max_links`, and "
+         "what the last frame drew: `drawn` links in `lines` lines (0 while playing, or with no window).",
+         Json{{"type", "object"}, {"additionalProperties", false}},
+         true,
+         [&state](const Json&, CommandContext&) { return CommandResult::success(nav_view_json(state.nav_view)); }});
     add(registry,
         {"get_nav",
          "The walkable map: tiles built (64 m cells, 128 x 128 samples 0.5 m apart), being built, stale "

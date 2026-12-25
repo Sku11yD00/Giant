@@ -377,6 +377,17 @@ struct ViewportTool {
 };
 const char* tool_name(ViewportTool::Kind kind);
 
+// Nav links drawn in the editor's viewport (set_nav_view; nav_link_view.h). View state.
+struct NavLinkView {
+    bool links = true;        // drawn while editing (never while playing)
+    float distance = 150.0f;  // metres from the camera a link is drawn within (1 to k_max_distance)
+    u32 max_links = 512;      // drawn at most (to k_max_links)
+    u32 drawn = 0;            // links drawn last frame
+    u32 lines = 0;            // and the lines that took
+    static constexpr float k_max_distance = 5000.0f;
+    static constexpr u32 k_max_links = 4096;
+};
+
 // The toolbar's Pause and Step (pause_game; F7 and F8): play and simulating stand still while paused,
 // and a step lets `steps` frames of 1/60 s through. Forgotten once neither plays nor simulates. View state.
 struct GamePause {
@@ -449,6 +460,8 @@ struct EditorState {
     bool asset_drawer = false;
     // The viewport's tool and its steps (set_viewport_tool). View state.
     ViewportTool tool;
+    // Nav links drawn in the viewport (set_nav_view). View state.
+    NavLinkView nav_view;
     // Play and simulating paused (pause_game). View state.
     GamePause pause;
     // Material textures cooked from image files (get_textures); set by main

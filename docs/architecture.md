@@ -9160,6 +9160,23 @@ crossing plays cannot be told from it and ends with the crossing; not
 tried: a ledge climbed back up, people with activities at links, a save
 loaded in mid-air.)
 
+While editing, the viewport draws the links (`nav_link_view.h`,
+`set_nav_view`, `get_nav_view`; never while playing): each the way a walker
+crosses it (a jump's arc as `WalkerState` hops it, a drop's step off and
+fall, a climb's straight line), an arrow head where it lands (both ends of
+one taken both ways), a tick at each end and, within 40 m, its name; yellow
+jumps, orange drops, blue climbs, grey when switched off, fading over the
+last third of `distance` (150 m; 512 links at most by default).
+`nav_link_lines` turns the scene's list into lines in window points (as
+`project_to_window` puts points), cut 5 cm ahead of the camera and dropped
+when wholly off the window; `ViewportTools::draw_links` hands them to
+ImGui's background list. It draws nothing itself, so it is tested without
+a window; the lists are the viewport's own, kept between frames. View
+state: not saved. Limits: a link is drawn at the heights it was given, not
+at the ground's own there (which walkers use); the lines are not hidden
+behind what stands in front of them; with more links in reach than
+`max_links`, the first of the list are drawn, not the nearest.
+
 A long way (`SearchLimits::long_trip`, 128 m, or more between its ends) is
 searched in two layers. Every tile carries a coarse map of itself
 (`build_coarse`, made by `build_tile` on the worker, about 0.1 ms): its

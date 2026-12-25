@@ -11,10 +11,12 @@
 
 #include "../asset_index.h"
 #include "../editor_commands.h"
+#include "../nav_link_view.h"
 
 #include "giant/ai/commands.h"
 
 #include <string>
+#include <vector>
 
 namespace giant::editor {
 
@@ -29,6 +31,7 @@ public:
 private:
     void run(const char* command, const ai::Json& args = ai::Json::object(), u64 merge_group = 0);
     void draw_handles();
+    void draw_links();
     void keys();
     void draw_drop(float view_min_x, float view_min_y, float view_max_x, float view_max_y);
 
@@ -56,6 +59,10 @@ private:
         }
     };
     DropLook m_drop;
+    // Nav links' lines this frame (kept between frames: nothing made anew).
+    std::vector<NavLinkLine> m_link_lines;
+    std::vector<NavLinkLabel> m_link_labels;
+    NavLinkScratch m_link_scratch;
 };
 
 } // namespace giant::editor
