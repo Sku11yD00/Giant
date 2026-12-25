@@ -13841,9 +13841,9 @@ the view, so every mesh casts at the detail its shadow texels need.
 
 Light bouncing off the scene, and the sky's light shut out by it, from the
 lit voxel world (N2 part 5; `src/voxel_light.h`, `shaders/voxel_light.slang`,
-`shaders/voxel_gi.slang`). No ray tracing hardware, no noise to denoise and
-nothing carried over from earlier frames, so the image is as sharp moving
-as standing still.
+`shaders/voxel_gi.slang`). No ray tracing hardware, no noise on the screen and no
+history of the picture (what is averaged and what builds up is in the
+voxels, in the world), so the image is as sharp moving as standing still.
 
 - Every filled voxel has a light word in the light pool, a buffer beside
   the brick pool in the same pool indices (two u32 slots per voxel, 4 KiB a
@@ -13875,12 +13875,31 @@ as standing still.
   much there (7.9 ms against about 1.9 on an RTX 5090); the cap holds the
   pass on a mainstream card, and light follows the sun and changes more
   slowly there instead. `last_frame.gi` has `allowed`, `ms_per_brick` and `fixed_ms`. For each filled voxel: a march through the voxel world towards
-  the sun (from its own level up) sets the sun bit, and six cones over the
-  hemisphere around its normal (one straight out, five at 60 degrees,
-  cosine weighted, 30 degree half angle) gather the light. A cone steps
+  the sun (from its own level up) sets the sun bit, and five cones (half angle's tan 0.3) over the
+  hemisphere around its normal (a sunflower's spiral, each for the same
+  share of the light by its cosine) gather the light. Each voxel's set is
+  turned about its normal and drawn in or out by a hash of its place, and
+  each face's gather is then averaged with those round it on the same
+  surface, two voxels each way (`surface_average`; the brick's own of this
+  round, the next bricks' of the last; one with something standing on it,
+  the floor under a wall, is left out and takes its neighbours' instead,
+  the darker more): together they see as with many
+  more cones, for the price of five and a few loads. (With one set for
+  all, a room's window was hit by a cone from here and missed from there,
+  and its walls were lit in blocks.) A cone steps
   out through the clipmap, sampling the level whose voxels are about half
-  its width (the coarser levels serve as its wider samples), each filled
-  voxel taking 85% of what is left (times its weight in the sample). A sample on the lit voxel's own level
+  its width, or up to 2 m finer (never under a quarter: at the 2 m level a
+  whole room is solid, and light from its window or a hole in its wall did
+  not cross it), by no more than a voxel beside anything (a longer step
+  half missed a wall a voxel thick) and one and a half through empty air on a coarser level than the voxel's own (at two, walls between two samples let the sky into shut rooms). What is met
+  stops the cone by an optical depth a voxel, `k_depth_across` head on and
+  `k_depth_along` for a surface the cone runs beside (which else stopped it
+  sample after sample: the foot of every shaded wall was about 0.6 as light
+  as it should be), and no sample takes the cone past the part of it that is
+  filled plus how far what it meets faces it (`most_stopped`: the street
+  under a cone that climbs slowly takes its share once, not again at every
+  step; adding them up shut out most of the low sky). A cone 95% stopped ends and sees no sky (the few
+  hundredths left lit shut rooms). A sample on the lit voxel's own level
   is the voxel it falls in (its neighbours' samples sit in the grid as its
   own do, a voxel over); on a coarser level it is the 2 x 2 x 2 voxels
   around the point, weighted by distance (`voxels_around`; the nearest
@@ -13892,7 +13911,8 @@ as standing still.
   cone leaves (centre less than half a voxel above its plane, taken a
   voxel above the lit voxel's centre: a surface on a voxel boundary fills
   a voxel on each side) are left out, as coarse voxels are fuller than what they hold (the sun march
-  leaves them out the same way). What a voxel sends back is lit as
+  leaves them out the same way), but not one that faces the cone
+  (`own_surface`): that is a wall across from it, never its own. What a voxel sends back is lit as
   shading lights a Lambert surface: its colour times the sun over pi
   (when its bit says the sun reaches it) plus its own light word, so
   light bounces once more each time a brick is lit again. A solid voxel's
@@ -13949,8 +13969,15 @@ as standing still.
   level that holds the point, the 2 x 2 x 2 voxels around it (at the
   point itself, so a surface on a voxel boundary gets the same weight
   whichever way it faces), weighted by distance and by how far each faces
-  the same way as the surface (a wall's other side, the floor under it, do
-  not count). Where none there is lit, the next levels up; over the last
+  the same way as the surface (a wall's other side and the
+  floor under it do not count; nor, on a solid surface, a voxel turned past
+  18 degrees with a filled one before it: where a wall meets a roof the
+  voxels face between the two and see what is behind the other). Where
+  those are not enough, a solid surface takes the same surface's voxels up
+  to two away on each blend's first level, none with something standing
+  between (`bounce_along`: a wall just under its
+  ceiling; the coarser levels there hold the outside too, and drew a bright
+  line along a room's edges), then the next levels up; over the last
   brick before a window's edge it blends with the next level up, so the
   windows moving show no seams. The light replaces the flat sky and ground
   colours for diffuse, and dims the sky in reflections as much as the sky

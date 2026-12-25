@@ -70,6 +70,15 @@ def decode_png(data):
     return width, height, bytes(pixels)
 
 
+def srgb_to_linear(c):
+    """An 8-bit picture value's linear light, 0 to 1."""
+    c /= 255.0
+    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+
+
+LIN = [srgb_to_linear(float(i)) for i in range(256)]
+
+
 def frame_stats(times):
     """Average, median, 99th percentile, worst and hitches of frame times (ms)."""
     if not times:
