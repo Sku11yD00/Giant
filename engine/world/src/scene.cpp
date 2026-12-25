@@ -1366,6 +1366,7 @@ Json nav_links_json(const std::vector<NavLink>& links) {
                  {"to", Json::array({l.to.x, l.to.y, l.to.z})}};
         if (l.both_ways) one["both_ways"] = true;
         if (l.together) one["together"] = true;
+        if (!l.clip.empty()) one["clip"] = l.clip;
         if (l.kind != NavLinkKind::jump) one["kind"] = to_string(l.kind);
         if (l.cost != 0.0f) one["cost"] = l.cost;
         if (!l.enabled) one["enabled"] = false;
@@ -2286,6 +2287,10 @@ std::string nav_link_problem(const NavLink& link) {
         return "from and to must be no more than " + std::to_string(static_cast<int>(k_max_nav_link_length)) + " m apart over the ground";
     }
     if (!(link.cost >= 0.0f && link.cost <= k_max_nav_link_cost)) return "cost must be 0 to " + std::to_string(static_cast<int>(k_max_nav_link_cost));
+    if (link.clip.size() > k_max_name_bytes) return "clip must be at most " + std::to_string(k_max_name_bytes) + " bytes";
+    if (std::any_of(link.clip.begin(), link.clip.end(), [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7f; })) {
+        return "clip must be on one line";
+    }
     return "";
 }
 
@@ -2953,6 +2958,7 @@ void read_nav_links(Reader& root, std::vector<NavLink>& out, std::string& error)
         r.vec3("to", l.to, -1e8, 1e8);
         r.boolean("both_ways", l.both_ways);
         r.boolean("together", l.together);
+        r.string("clip", l.clip, false, k_max_name_bytes);
         std::string kind = to_string(l.kind);
         r.string("kind", kind);
         if (r.ok()) {
