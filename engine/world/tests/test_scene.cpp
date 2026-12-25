@@ -1507,6 +1507,63 @@ GIANT_TEST("world: canopy normals save and load, only when set, and are checked"
     GIANT_CHECK(error.has_value() && contains(error->message, "canopy"));
 }
 
+GIANT_TEST("world: grime is automatic by surface, saves only what is given, and is checked") {
+    // Automatic with nothing set: by surface, none on skin, eyes or glass.
+    Material plain;
+    GIANT_CHECK(grime_of(plain).copy_tone == 0.12f);
+    Material brick;
+    brick.surface = Surface::brick;
+    GIANT_CHECK(grime_of(brick).copy_tone == 0.18f);
+    Material metal;
+    metal.surface = Surface::metal;
+    GIANT_CHECK(grime_of(metal).copy_tone == 0.08f);
+    Material glass;
+    glass.glass = true;
+    GIANT_CHECK(grime_of(glass).copy_tone == 0.0f);
+    Material skin;
+    skin.skin = SkinLook{};
+    GIANT_CHECK(grime_of(skin).copy_tone == 0.0f);
+    // Given: kept (0 turns it off), and never past 1.
+    Material off = brick;
+    off.grime.copy_tone = 0.0f;
+    GIANT_CHECK(grime_of(off).copy_tone == 0.0f);
+    off.grime.copy_tone = 7.0f;
+    GIANT_CHECK(grime_of(off).copy_tone == 1.0f);
+
+    Scene scene;
+    Entity wall = named("Wall");
+    wall.material.grime.copy_tone = 0.3f;
+    scene.add(wall);
+    Entity plain_wall = named("Off");
+    plain_wall.material.grime.copy_tone = 0.0f;
+    scene.add(plain_wall);
+    scene.add(named("Rock")); // automatic: nothing saved
+    ScatterLayer layer;
+    layer.name = "rocks";
+    ScatterItem rock;
+    rock.material.grime.copy_tone = 0.25f;
+    layer.items.push_back(rock);
+    scene.scatter.push_back(layer);
+    const std::string text = save_scene(scene);
+    usize saved = 0;
+    for (usize at = text.find("\"grime\""); at != std::string::npos; at = text.find("\"grime\"", at + 1)) ++saved;
+    GIANT_CHECK(saved == 3); // the wall's, the one off and the rocks', not the automatic rock's
+    Scene loaded;
+    GIANT_CHECK(!load_scene(text, loaded).has_value());
+    GIANT_CHECK(loaded.find(1) && loaded.find(1)->material.grime.copy_tone == 0.3f);
+    GIANT_CHECK(loaded.find(2) && loaded.find(2)->material.grime.copy_tone == 0.0f);
+    GIANT_CHECK(loaded.find(3) && !loaded.find(3)->material.grime.copy_tone.has_value());
+    GIANT_CHECK(loaded.scatter[0].items[0].material.grime.copy_tone == 0.25f);
+    GIANT_CHECK(save_scene(loaded) == text);
+    Scene bad;
+    auto error = load_scene(
+        R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "material": {"grime": {"copy_tone": 2}}}]})", bad);
+    GIANT_CHECK(error.has_value() && contains(error->message, "copy_tone"));
+    error = load_scene(
+        R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "material": {"grime": {"tone": 0.1}}}]})", bad);
+    GIANT_CHECK(error.has_value() && contains(error->message, "tone"));
+}
+
 GIANT_TEST("world: skin saves and loads, only when set, and is checked") {
     Scene scene;
     Entity face = named("Face");
