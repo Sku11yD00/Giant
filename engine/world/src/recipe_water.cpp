@@ -20,6 +20,7 @@ constexpr float k_least_pool_depth = 0.25f;
 // How far along the channel from a pool's end its walls are looked at for where a river must run
 // to (a channel's half width reaches no further, short of one over 400 m wide).
 constexpr double k_wall_look = 200.0;
+constexpr double k_lip_wait = 30.0;    // metres past where a point was due that it may wait for a step's lip
 constexpr double k_level_bend = 0.05; // how much its fall changes at a point kept for that alone (metres a metre)
 constexpr float k_level_step = 0.1f; // metres of fall between a river's points at most (river_bodies)
 // Whether channel sample `m` walls off the lake over the pool of samples [from, to): every sample
@@ -83,6 +84,7 @@ void river_bodies(const std::vector<RecipeChannel::Sample>& s, usize from, usize
         const double apart = s[m + 1].along - s[m].along;
         return apart > 0.0 ? static_cast<double>(s[m].level - s[m + 1].level) / apart : 0.0;
     };
+    bool unbent = false; // a bend since the last point was left out, those allowed spent
     bool gap = false; // the sample before had no ground under it
     for (usize m = from; m <= to; ++m) {
         const bool running = m >= run_from && m <= run_to;
@@ -105,15 +107,24 @@ void river_bodies(const std::vector<RecipeChannel::Sample>& s, usize from, usize
         // straight between points, so over a fall that bends it would stand off the banks).
         const bool falls = !w.path.empty() && std::fabs(static_cast<double>(s[m].level - w.path.back().level)) >= fall_step;
         const bool edge = m + 1 == wide_to || m == wide_to || m + 1 == wide_from || m == wide_from;
-        const bool asked = gap || m == from || m == to || change || falls || edge || s[m].along >= next;
+        // (Where the steps are too many to be drawn, from lip to lip, their even slope: from one's lip to another's
+        // foot is steeper than the river, a waterfall that is not there.)
+        const bool lip = m > 0 && m < to && fall_at(m) - fall_at(m - 1) >= k_level_bend;
+        const bool wait = unbent && !lip && m > from && m < to && !w.path.empty() && s[m].along - next < k_lip_wait;
+        const bool asked = gap || m == from || m == to || change || edge || ((falls || s[m].along >= next) && !wait);
         // Where the water breaks over a step or comes to its foot (the surface drawn straight past them cut
         // across the pool).
         if (!asked) {
             // (As many of them so far as of the way: a long steep river's all went to its first kilometres.)
             const double way = length > 0.0 ? (s[m].along - s[from].along) / length : 1.0;
-            if (m == 0 || static_cast<double>(bends) >= std::min(1.0, way + 0.05) * static_cast<double>(k_most_bends) || std::abs(fall_at(m) - fall_at(m - 1)) < k_level_bend) continue;
+            // (Once one is left out, the next kept is a lip again.)
+            if (m == 0 || (unbent && !lip) || static_cast<double>(bends) >= std::min(1.0, way + 0.05) * static_cast<double>(k_most_bends) || std::abs(fall_at(m) - fall_at(m - 1)) < k_level_bend) {
+                unbent = unbent || (m > 0 && std::abs(fall_at(m) - fall_at(m - 1)) >= k_level_bend);
+                continue;
+            }
             ++bends;
         }
+        unbent = false;
         gap = false;
         // Into the pools either side (and where it runs level with their lakes, wide_to and
         // wide_from), the river covers the walls' reach across (the lake is walled off a disk of

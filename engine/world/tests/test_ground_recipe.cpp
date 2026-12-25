@@ -752,6 +752,103 @@ GIANT_TEST("ground recipe: a brook down a rough hillside steps without making fa
     GIANT_CHECK(stepped > 1000);
 }
 
+GIANT_TEST("recipe water: a steep river too long for all its steps to be drawn gets no waterfalls instead") {
+    const HeightMap map = ramp();
+    const HeightMap* maps[] = {&map, nullptr};
+    Terrain ground; // (only asked whether there is ground there)
+    const Terrain::Heights flat(static_cast<usize>(ground.samples()) * ground.samples(), 0.0f);
+    const double tile = static_cast<double>(ground.samples() - 1) * ground.spacing();
+    for (i32 x = -1; static_cast<double>(x) * tile < 8100.0; ++x) {
+        for (i32 z = -1; z <= 0; ++z) ground.set({x, z}, flat);
+    }
+    for (const double length : {1000.0, 3000.0, 8000.0}) {
+        for (const float slope : {0.1f, 0.2f, 0.25f, 0.3f, 0.33f}) {
+            for (const float width : {1.0f, 3.0f, 8.0f}) {
+                GroundRecipe r;
+                RecipeStep hill;
+                hill.kind = RecipeStepKind::import;
+                hill.file = "ramp.pgm";
+                hill.from = {0.0, -100.0};
+                hill.to = {length, 100.0};
+                hill.low = static_cast<float>(length) * slope;
+                hill.high = 0.0f;
+                r.steps.push_back(hill);
+                r.steps.push_back(river_step({{5.0, 0.0, width}, {length - 5.0, 0.0, width}}));
+                const RecipePrepared p = prepare_recipe(r, maps);
+                std::vector<std::string> left_out;
+                usize points = 0;
+                double most = 0.0;
+                for (const Water& w : recipe_waters(r, p, ground, {}, &left_out)) {
+                    points += w.path.size();
+                    GIANT_CHECK(w.path.size() <= k_max_water_points);
+                    double steep = 0.0;
+                    for (usize i = 1; i < w.path.size(); ++i) {
+                        const double drop = static_cast<double>(w.path[i - 1].level) - static_cast<double>(w.path[i].level);
+                        const double run = std::hypot(w.path[i].x - w.path[i - 1].x, w.path[i].z - w.path[i - 1].z);
+                        GIANT_CHECK(drop >= 0.0);
+                        steep = drop >= 0.35 * run ? steep + drop : 0.0;
+                        most = std::max(most, steep);
+                    }
+                }
+                GIANT_CHECK(points > 100 && most < 1.5);
+            }
+        }
+    }
+}
+
+GIANT_TEST("ground recipe: a hill's own small falls stay whole among a brook's steps, no two of them alike") {
+    // Terraces down a gentle slope, a ledge of 2.1 m every 47 m, wherever the steps would have come.
+    HeightMap map;
+    map.width = 401;
+    map.height = 2;
+    for (u32 z = 0; z < 2; ++z) {
+        double level = 60.0;
+        for (u32 x = 0; x < 401; ++x) {
+            map.values.push_back(static_cast<float>(std::clamp(level / 60.0, 0.0, 1.0)));
+            level -= x % 47 >= 40 && x % 47 < 43 ? 0.7 : 0.05;
+        }
+    }
+    const HeightMap* maps[] = {&map, nullptr};
+    std::vector<double> lengths;
+    for (const float width : {1.0f, 2.0f, 4.0f, 7.0f}) {
+        for (const double from : {2.0, 3.0, 5.5, 8.0, 11.0}) {
+            GroundRecipe r;
+            RecipeStep hill;
+            hill.kind = RecipeStepKind::import;
+            hill.file = "terraces.pgm";
+            hill.from = {0.0, -100.0};
+            hill.to = {400.0, 100.0};
+            hill.low = 0.0f;
+            hill.high = 60.0f;
+            r.steps.push_back(hill);
+            r.steps.push_back(river_step({{from, 0.0, width}, {398.0, 0.0, width}}));
+            r.steps.back().amount = 0.2f; // (shallow: its bed stays under its water at every drop)
+            const RecipePrepared p = prepare_recipe(r, maps);
+            const std::vector<RecipeChannel::Sample>& c = p.channels[1].samples;
+            usize falls = 0;
+            double steep = 0.0, lip = -1.0;
+            for (usize i = 1; i < c.size(); ++i) {
+                GIANT_CHECK(c[i].bed < c[i].level - 0.05f);
+                const double drop = static_cast<double>(c[i - 1].level) - static_cast<double>(c[i].level), run = c[i].along - c[i - 1].along;
+                if (drop >= 0.35 * run) {
+                    if (!(steep > 0.0)) {
+                        if (lip >= 0.0) lengths.push_back(c[i - 1].along - lip);
+                        lip = c[i - 1].along;
+                    }
+                    steep += drop;
+                    continue;
+                }
+                if (steep >= 1.5) ++falls;
+                steep = 0.0;
+            }
+            GIANT_CHECK(falls == 8);
+        }
+    }
+    std::sort(lengths.begin(), lengths.end());
+    GIANT_CHECK(lengths.size() > 200);
+    if (lengths.size() > 200) GIANT_CHECK(lengths[lengths.size() * 9 / 10] > 1.4 * lengths[lengths.size() / 10]);
+}
+
 GIANT_TEST("ground recipe: a river's steps stay whole where its width changes, and shallow however wide it is") {
     const HeightMap map = ramp();
     const HeightMap* maps[] = {&map, nullptr};

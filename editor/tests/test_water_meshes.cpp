@@ -583,9 +583,10 @@ GIANT_TEST("water meshes: a river foams in rapids where it falls steeply, calm w
     m.update(water);
     const auto v = m.vertices();
     // The level stretches cut where their white fades (a metre above the chute, a width, 8 m, below it), the chute whole:
-    // 2 + 1 + 2 quads, their corners shared across each cut (3 + 2 + 3 cuts of two).
-    GIANT_CHECK(v.size() == 16 && m.indices().size() == 30);
-    if (v.size() != 16) return;
+    // and each half a metre in from where they meet, where its slope has turned to its own: 3 + 3 + 3 quads, their
+    // corners shared across each cut (4 + 4 + 4 cuts of two).
+    GIANT_CHECK(v.size() == 24 && m.indices().size() == 54);
+    if (v.size() != 24) return;
     const auto rapids_at = [&](double x) {
         float most = -1.0f;
         for (const render::WaterVertex& c : v) {
@@ -615,6 +616,54 @@ GIANT_TEST("water meshes: a river foams in rapids where it falls steeply, calm w
     for (const render::WaterVertex& c : v) {
         if (std::fabs(c.position.x - 100.0) < 1e-3 || std::fabs(c.position.x - 120.0) < 1e-3) GIANT_CHECK(std::fabs(c.slope_x - -0.075f) < 1e-6f);
         if (std::fabs(c.position.x) < 1e-3) GIANT_CHECK(c.slope_x == 0.0f);
+    }
+    // (Turning from one slope to the other within k_slope_turns of where they meet: the chute's middle its own.)
+    usize turned = 0;
+    for (const render::WaterVertex& c : v) {
+        if (std::fabs(c.position.x - 100.5) < 1e-3 || std::fabs(c.position.x - 119.5) < 1e-3) {
+            GIANT_CHECK(std::fabs(c.slope_x - -0.15f) < 1e-6f);
+            ++turned;
+        }
+        if (std::fabs(c.position.x - 99.5) < 1e-3 || std::fabs(c.position.x - 120.5) < 1e-3) {
+            GIANT_CHECK(std::fabs(c.slope_x) < 1e-6f);
+            ++turned;
+        }
+    }
+    GIANT_CHECK(turned == 8);
+    // A brook's steps, 0.7 m down in a metre and a pool of 3 m: each pool lit level and clear in its middle.
+    {
+        world::Water brook = r;
+        brook.path.clear();
+        for (int k = 0; k < 12; ++k) {
+            const double x = 4.0 * k;
+            const float level = 20.0f - 0.7f * static_cast<float>(k);
+            brook.path.push_back({x, 0.0, 4.0f, level});
+            brook.path.push_back({x + 3.0, 0.0, 4.0f, level - 0.01f});
+        }
+        const std::vector<world::Water> brooks{brook};
+        WaterMeshes steps;
+        steps.update(brooks);
+        const auto s = steps.vertices();
+        const auto idx = steps.indices();
+        const auto drawn = [&](double x, auto of) { // (on the river's middle line, as its triangles draw it)
+            for (usize k = 0; k + 2 < idx.size(); k += 3) {
+                const render::WaterVertex &a = s[idx[k]], &b = s[idx[k + 1]], &c = s[idx[k + 2]];
+                const double d = (b.position.z - c.position.z) * (a.position.x - c.position.x) + (c.position.x - b.position.x) * (a.position.z - c.position.z);
+                if (std::fabs(d) < 1e-9) continue;
+                const double u = ((b.position.z - c.position.z) * (x - c.position.x) + (c.position.x - b.position.x) * (0.0 - c.position.z)) / d;
+                const double w = ((c.position.z - a.position.z) * (x - c.position.x) + (a.position.x - c.position.x) * (0.0 - c.position.z)) / d;
+                if (u < -1e-9 || w < -1e-9 || u + w > 1.0 + 1e-9) continue;
+                return u * static_cast<double>(of(a)) + w * static_cast<double>(of(b)) + (1.0 - u - w) * static_cast<double>(of(c));
+            }
+            return 99.0;
+        };
+        for (int k = 1; k < 11; ++k) {
+            const double x = 4.0 * k;
+            for (const double in : {0.6, 1.5, 2.4}) GIANT_CHECK(std::fabs(drawn(x + in, [](const render::WaterVertex& c) { return c.slope_x; })) < 0.02);
+            GIANT_CHECK(drawn(x + 3.5, [](const render::WaterVertex& c) { return c.slope_x; }) < -0.6);
+            GIANT_CHECK(drawn(x + 2.0, [](const render::WaterVertex& c) { return c.rapids; }) < 0.1);
+            GIANT_CHECK(drawn(x + 3.5, [](const render::WaterVertex& c) { return c.rapids; }) > 0.99);
+        }
     }
     // A waterfall (two points at one place, 3 m apart in level): a sheet thrown off its lip in an arc
     // (its rows evenly apart in the time fallen, from the lip to where it lands on the water below,

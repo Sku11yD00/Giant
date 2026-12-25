@@ -37,7 +37,7 @@ constexpr double k_step_slope_tall = 0.3; // a drop taller than k_step_tall: und
 constexpr double k_step_tall = 1.35;     // metres (under a fall's least, WaterFalls::k_fall_least 1.5)
 constexpr double k_step_steepest = 0.35; // metres a metre: water falling more evenly than this has no steps, it is a fall already
 constexpr double k_step_uneven = 0.3;    // how much longer or shorter than the rest a step may be, of its length
-constexpr double k_step_fall = 0.9;      // how much of the fall the drops take (the pools between, the rest)
+constexpr double k_step_fall = 0.96;     // how much of the fall the drops take (the pools between, the rest)
 constexpr double k_riffle_widths = 6.0;  // widths from riffle to riffle
 constexpr double k_riffle_run = 0.3;     // how much of that the riffle is
 constexpr double k_riffle_fall = 0.75;   // how much of the fall it takes
@@ -604,6 +604,19 @@ std::vector<RiverStep> river_steps(const std::vector<RecipeChannel::Sample>& s, 
 // between (by a step's drop at most), so it never rises over a bank the even water kept within.
 // (An even slope of water over a stepped bed was one tilted sheet, everywhere as fast and as white.)
 void stepped_levels(std::vector<RecipeChannel::Sample>& s, const std::vector<RiverStep>& steps) {
+    // The ground's own small falls: water already coming down k_step_tall or more steeply enough to be one. A step
+    // over any of one is left as it is (it cut the fall in two, neither half tall enough to be drawn as a fall).
+    std::vector<usize> ledges(s.size() + 1, 0); // (samples of one, before each)
+    for (usize i = 0; i + 1 < s.size();) {
+        usize j = i;
+        while (j + 1 < s.size() && static_cast<double>(s[j].level) - static_cast<double>(s[j + 1].level) >= k_step_steepest * (s[j + 1].along - s[j].along) &&
+               s[j + 1].along > s[j].along) ++j;
+        if (j > i && static_cast<double>(s[i].level) - static_cast<double>(s[j].level) >= k_step_tall) {
+            for (usize k = i + 1; k <= j; ++k) ledges[k] = 1;
+        }
+        i = std::max(j, i + 1);
+    }
+    for (usize i = 1; i < ledges.size(); ++i) ledges[i] += ledges[i - 1];
     for (usize a = 0; a < s.size();) {
         const usize b = steps[a].to;
         if (b <= a) {
@@ -623,10 +636,9 @@ void stepped_levels(std::vector<RecipeChannel::Sample>& s, const std::vector<Riv
             fallen_by += fell;
         }
         const double reach = riffle ? k_riffle_run * run : share * drop / (fallen_by > k_step_tall ? k_step_slope_tall : k_step_slope);
-        // (Steep already, or level: as it is. So is the first step below a fall: its own drop there would only
-        // make the fall longer.)
-        const bool under_fall = a > 0 && s[a - 1].type == ChannelType::falls;
-        if (run > 0.0 && drop > 0.02 && reach < 0.7 * share * run && (riffle || (drop < k_step_steepest * run && !under_fall))) {
+        // (Steep already, or level: as it is.)
+        const bool ledge = ledges[b] > ledges[a];
+        if (run > 0.0 && drop > 0.02 && reach < 0.7 * share * run && (riffle || (drop < k_step_steepest * run && !ledge))) {
             for (usize i = a + 1; i < b; ++i) {
                 const double along = s[i].along - s[a].along;
                 const double fallen = along < reach ? share * along / reach : share + (1.0 - share) * (along - reach) / (run - reach);
@@ -779,6 +791,8 @@ void shape_channel(const RecipeStep& step, RecipeChannel& c) {
             }
         }
     }
+    // (Blended across a drop, a shallow river's bed stood out of its water.)
+    for (RecipeChannel::Sample& p : s) p.bed = std::min(p.bed, static_cast<float>(static_cast<double>(p.level) - 0.3 * depth));
     // How much each sample is a pool (water standing over its banks): blended over a width, so a
     // pool's edges fade into the channel's.
     {
