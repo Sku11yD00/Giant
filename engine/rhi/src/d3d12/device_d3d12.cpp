@@ -22,6 +22,10 @@
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
+#include <atomic>
+#include <cstdio>
+#include <cstring>
+#include <set>
 #include <windows.h>
 
 #include <d3d12.h>
@@ -283,6 +287,8 @@ struct DxTexture {
     u32 ui_rtv = k_no_descriptor; // UNORM view of rgba8 targets, for gamma-space UI
     u32 dsv = k_no_descriptor;
 };
+
+inline bool g_probe_skip = false;
 
 struct DxPipeline {
     ComPtr<ID3D12PipelineState> state;
@@ -746,6 +752,8 @@ bool D3D12Device::pick_adapter(bool software, ComPtr<IDXGIAdapter1>& out) {
 }
 
 bool D3D12Device::init(const DeviceDesc& desc) {
+    static const void* const handler = AddVectoredExceptionHandler(1, probe_exception);
+    (void)handler;
     UINT factory_flags = 0;
     if (desc.debug_layer) {
         ComPtr<ID3D12Debug> debug;
@@ -1087,6 +1095,45 @@ D3D12Device::~D3D12Device() {
     if (m_fence_event != nullptr) {
         CloseHandle(m_fence_event);
     }
+}
+
+LONG CALLBACK probe_exception(EXCEPTION_POINTERS* e) {
+    static std::atomic<int> count{0};
+    const EXCEPTION_RECORD* x = e->ExceptionRecord;
+    if (x->ExceptionCode == 0x406D1388 || x->ExceptionCode == 0x40010006 || count++ >= 12) {
+        return EXCEPTION_CONTINUE_SEARCH;
+    }
+    void* frames[40];
+    const USHORT got = CaptureStackBackTrace(0, 40, frames, nullptr);
+    char line[512];
+    int n = std::snprintf(line, sizeof(line), "probe: exception %08lx thread %lu parameters", x->ExceptionCode, GetCurrentThreadId());
+    for (DWORD k = 0; k < x->NumberParameters && k < 4; ++k) {
+        n += std::snprintf(line + n, sizeof(line) - n, " %llx", static_cast<unsigned long long>(x->ExceptionInformation[k]));
+    }
+    std::fprintf(stderr, "%s\n", line);
+    if (x->ExceptionCode == 0xE06D7363 && x->NumberParameters >= 4) {
+        // The thrown type's name and its first words.
+        const auto base = static_cast<uintptr_t>(x->ExceptionInformation[3]);
+        const auto* info = reinterpret_cast<const int*>(x->ExceptionInformation[2]);
+        const auto* types = reinterpret_cast<const int*>(base + info[3]);
+        const auto* type = reinterpret_cast<const int*>(base + types[1]);
+        const char* name = reinterpret_cast<const char*>(base + type[1] + 16);
+        const auto* object = reinterpret_cast<const unsigned*>(x->ExceptionInformation[1]);
+        std::fprintf(stderr, "probe:   thrown %.120s first words %08x %08x\n", name, object[0], object[1]);
+    }
+    for (USHORT k = 0; k < got; ++k) {
+        HMODULE module = nullptr;
+        char path[MAX_PATH] = "?";
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               static_cast<const char*>(frames[k]), &module)) {
+            GetModuleFileNameA(module, path, sizeof(path));
+        }
+        const char* tail = std::strrchr(path, 92);
+        std::fprintf(stderr, "probe:   %s+%llx\n", tail != nullptr ? tail + 1 : path,
+                     static_cast<unsigned long long>(static_cast<const char*>(frames[k]) - reinterpret_cast<const char*>(module)));
+    }
+    std::fflush(stderr);
+    return EXCEPTION_CONTINUE_SEARCH;
 }
 
 void probe_memory(const char* what, double ms) {
@@ -3047,7 +3094,19 @@ void D3D12CommandList::set_pipeline(PipelineHandle handle) {
         wchar_t probe_name[128] = L"?";
         UINT probe_size = sizeof(probe_name) - sizeof(wchar_t);
         p->state->GetPrivateData(WKPDID_D3DDebugObjectNameW, &probe_size, probe_name);
-        m_list->SetMarker(0, probe_name, static_cast<UINT>((wcslen(probe_name) + 1) * sizeof(wchar_t)));
+        const std::string probe = narrow(probe_name);
+        static const std::string skips = [] {
+            char text[2048] = "";
+            GetEnvironmentVariableA("GIANT_PROBE_SKIP", text, sizeof(text));
+            return std::string(text);
+        }();
+        // "|a|b|": those left out; "!|a|b|": only those drawn.
+        const bool named = skips.find("|" + probe + "|") != std::string::npos;
+        g_probe_skip = !skips.empty() && (skips[0] == '!' ? !named : named);
+        static std::set<std::string> seen;
+        if (seen.insert(probe).second) {
+            log_info("rhi", "probe: pipeline |" + probe + "|" + (g_probe_skip ? " left out" : ""));
+        }
     }
     m_pipeline = handle;
     m_pipeline_compute = p->compute;
@@ -3109,7 +3168,7 @@ void D3D12CommandList::dispatch_mesh(u32 x, u32 y, u32 z) {
         return;
     }
     flush_push(false);
-    m_list6->DispatchMesh(x, y, z);
+    if (!g_probe_skip) m_list6->DispatchMesh(x, y, z);
     ++m_device.stats().draws;
 }
 
@@ -3117,7 +3176,7 @@ void D3D12CommandList::draw_indirect(BufferHandle args, u64 offset) {
     check_graphics(false);
     if (ID3D12Resource* r = args_resource(args, offset, sizeof(D3D12_DRAW_ARGUMENTS))) {
         flush_push(false);
-        m_list->ExecuteIndirect(m_device.draw_signature(), 1, r, offset, nullptr, 0);
+        if (!g_probe_skip) m_list->ExecuteIndirect(m_device.draw_signature(), 1, r, offset, nullptr, 0);
         ++m_device.stats().draws;
     }
 }
@@ -3127,7 +3186,7 @@ void D3D12CommandList::dispatch_indirect(BufferHandle args, u64 offset) {
                  "dispatch needs a compute pipeline, outside render passes");
     if (ID3D12Resource* r = args_resource(args, offset, sizeof(D3D12_DISPATCH_ARGUMENTS))) {
         flush_push(true);
-        m_list->ExecuteIndirect(m_device.dispatch_signature(), 1, r, offset, nullptr, 0);
+        if (!g_probe_skip) m_list->ExecuteIndirect(m_device.dispatch_signature(), 1, r, offset, nullptr, 0);
         ++m_device.stats().dispatches;
     }
 }
@@ -3136,7 +3195,7 @@ void D3D12CommandList::dispatch_mesh_indirect(BufferHandle args, u64 offset) {
     check_graphics(true);
     if (ID3D12Resource* r = args_resource(args, offset, sizeof(D3D12_DISPATCH_MESH_ARGUMENTS))) {
         flush_push(false);
-        m_list->ExecuteIndirect(m_device.mesh_signature(), 1, r, offset, nullptr, 0);
+        if (!g_probe_skip) m_list->ExecuteIndirect(m_device.mesh_signature(), 1, r, offset, nullptr, 0);
         ++m_device.stats().draws;
     }
 }
@@ -3144,7 +3203,7 @@ void D3D12CommandList::dispatch_mesh_indirect(BufferHandle args, u64 offset) {
 void D3D12CommandList::draw(u32 vertex_count, u32 instance_count, u32 first_vertex) {
     check_graphics(false);
     flush_push(false);
-    m_list->DrawInstanced(vertex_count, instance_count, first_vertex, 0);
+    if (!g_probe_skip) m_list->DrawInstanced(vertex_count, instance_count, first_vertex, 0);
     ++m_device.stats().draws;
 }
 
@@ -3166,7 +3225,7 @@ void D3D12CommandList::draw_indexed(u32 index_count, u32 instance_count, u32 fir
                                     i32 vertex_offset) {
     check_graphics(false);
     flush_push(false);
-    m_list->DrawIndexedInstanced(index_count, instance_count, first_index, vertex_offset, 0);
+    if (!g_probe_skip) m_list->DrawIndexedInstanced(index_count, instance_count, first_index, vertex_offset, 0);
     ++m_device.stats().draws;
 }
 
@@ -3174,7 +3233,7 @@ void D3D12CommandList::dispatch(u32 x, u32 y, u32 z) {
     GIANT_ASSERT(!m_in_pass && m_pipeline.valid() && m_pipeline_compute,
                  "dispatch needs a compute pipeline, outside render passes");
     flush_push(true);
-    m_list->Dispatch(x, y, z);
+    if (!g_probe_skip) m_list->Dispatch(x, y, z);
     ++m_device.stats().dispatches;
 }
 
@@ -3403,7 +3462,7 @@ void D3D12CommandList::draw_ui(TextureHandle target, const UiFrame& ui) {
             push.filter = (filter & 3u) != 0 && (filter >> 8) != 0 ? filter : 0u;
             set_push_constants(&push, sizeof(push));
             flush_push(false);
-            m_list->DrawInstanced(cmd.index_count, 1, 0, 0);
+            if (!g_probe_skip) m_list->DrawInstanced(cmd.index_count, 1, 0, 0);
             ++draws;
         }
         list_vertex_base += list.vertices.size();
