@@ -28,28 +28,51 @@ if not os.path.isdir(os.path.join(SRC, "engine")):
     with zipfile.ZipFile(io.BytesIO(data)) as z:
         for name in z.namelist():
             rel = name.split("/", 1)[1] if "/" in name else ""
-            if rel.startswith(("engine/render/", "engine/rhi/shaders/")) and not name.endswith("/"):
+            if rel.startswith(("engine/render/", "engine/rhi/shaders/", "tools/")) and not name.endswith("/"):
                 dst = os.path.join(SRC, *rel.split("/")); os.makedirs(os.path.dirname(dst), exist_ok=True)
                 open(dst, "wb").write(z.read(name))
+for f in glob.glob(os.path.join(SRC, "tools", "*.py")): shutil.copy(f, PKG)
+shutil.copy(os.path.join(HERE, "destruction_light_probe.py"), PKG)
 specs = re.findall(r"shaders/([\w./]+):(\w+):(\w+):(\w+)", open(os.path.join(SRC, "engine", "render", "CMakeLists.txt"), encoding="utf-8").read())
 REPS = {
     "N_ci": [],
     "A1": [("static const float k_cone_alpha = 0.85;", "static const float k_cone_alpha = 1.0;")],
     "A2": [("    if (!water_voxel(packed) && !cut_voxel(packed)) {\n        const float away",
             "    if (thin_voxel(packed)) {\n        met *= 1.0 / k_cone_alpha;\n    }\n    if (!water_voxel(packed) && !cut_voxel(packed)) {\n        const float away")],
-    "A3": [("const float wanted = floor(log2(max(width * 0.5 / voxel0, 1.0)));", "const float wanted = floor(log2(max(width * 0.25 / voxel0, 1.0)));")],
     "F1": [("saturate(k_passed_by * dot(n, p - centre) / size)", "saturate(k_passed_by * dot(n, p - centre) / size + 1.0)")],
+    "A3": [("const float wanted = floor(log2(max(width * 0.5 / voxel0, 1.0)));", "const float wanted = floor(log2(max(width * 0.25 / voxel0, 1.0)));")],
 }
 VARIANTS = {k: k for k in REPS}
 log = open(os.path.join(HERE, "run_face5.log"), "a")
 def say(*a):
     s = " ".join(str(x) for x in a); print(s, flush=True); log.write(s + "\n"); log.flush()
-say("specs", len(specs), time.strftime("%H:%M:%S"))
-ci_ok = False
+BEGAN = time.time(); LIMIT = float(os.environ.get("FACE5_MINUTES", "40")) * 60
+LOST = ("device was lost", "device lost", "did not finish its work", "0x887A", "closed the connection")
+def resets():
+    """GPU driver resets Windows logged since this script began."""
+    since = time.strftime("%Y-%m-%dT%H:%M:%S", time.localtime(BEGAN))
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", f"@(Get-WinEvent -FilterHashtable @{{LogName='System';ProviderName='nvlddmkm';StartTime='{since}'}} -EA SilentlyContinue).Count"], capture_output=True, text=True)
+    return int((r.stdout.strip() or "0").splitlines()[-1])
+def run(tag, name, cmd, env, minutes, cwd=None):
+    """One probe, alone; ends the whole script at the first lost GPU or driver reset."""
+    o = os.path.join(HERE, "out", tag); os.makedirs(o, exist_ok=True); t0 = time.time()
+    a, b = os.path.join(o, name + "_run.txt"), os.path.join(o, name + "_err.txt")
+    with open(a, "w") as fo, open(b, "w") as fe:
+        pr = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=fo, stderr=fe)
+        try: rc = pr.wait(timeout=minutes * 60)
+        except subprocess.TimeoutExpired:
+            rc = "HUNG"; pr.kill()
+            subprocess.run(["powershell", "-NoProfile", "-Command", f"Get-Process giant_editor -EA SilentlyContinue | ? {{ $_.Path -eq '{os.path.join(PKG, 'giant_editor.exe')}' }} | Stop-Process -Force"])
+    text = open(a, errors="replace").read() + open(b, errors="replace").read()
+    lost = [w for w in LOST if w in text]; n = resets()
+    say(tag, name, "rc", rc, round((time.time() - t0) / 60, 1), "min", "LOST " + str(lost) if lost else "clean", "driver resets", n, time.strftime("%H:%M:%S"))
+    if lost or n:
+        say("STOPPED at", tag, name); sys.exit(1)
+say("specs", len(specs), "commit", SHA, time.strftime("%H:%M:%S"))
 for v in (sys.argv[1:] or list(VARIANTS)):
-    if not v.startswith("N_") and not ci_ok:
-        say("stop: the CI-toolchain untouched set did not run clean; no variants"); break
-    SLANGC = LOOK1 if False else ci_toolchain()
+    if time.time() - BEGAN > LIMIT - 7 * 60:
+        say("out of time before", v); break
+    SLANGC = ci_toolchain()
     root = os.path.join(HERE, "var_" + v)
     if os.path.isdir(root): shutil.rmtree(root)
     for sub in ("render", "rhi"):
@@ -71,28 +94,18 @@ for v in (sys.argv[1:] or list(VARIANTS)):
     if bad: continue
     env = dict(os.environ, SDL_AUDIO_DRIVER="dummy", GIANT_SHADER_DIR=out); env.pop("IO_ONLY", None)
     o = os.path.join(HERE, "out", v); os.makedirs(o, exist_ok=True)
-    t0 = time.time()
-    with open(os.path.join(o, "cube_run.txt"), "w") as fo, open(os.path.join(o, "cube_err.txt"), "w") as fe:
-        pr = subprocess.Popen([sys.executable, "-I", PROBE, PKG, o, v], env=env, stdout=fo, stderr=fe)
-        try: rc = pr.wait(timeout=15 * 60)
-        except subprocess.TimeoutExpired: rc = "HUNG"; pr.kill()
-    text = open(os.path.join(o, "cube_run.txt"), errors="replace").read() + open(os.path.join(o, "cube_err.txt"), errors="replace").read()
-    lost = "lost" in text.lower() or "ERROR" in text
-    say(v, "cube rc", rc, round((time.time() - t0) / 60, 1), "min", "DEVICE LOST/ERROR" if lost else "clean")
-    if v.startswith("N_"):
-        if v == "N_ci": ci_ok = rc == 0 and not lost
-        continue
+    run(v, "cube", [sys.executable, "-I", PROBE, PKG, o, v], env, 6)
     for f in glob.glob(os.path.join(PKG, "screenshots", "io_*.png")): os.remove(f)
     shutil.rmtree(os.path.join(PKG, "indoor_outdoor_out"), ignore_errors=True)
-    env["IO_ONLY"] = "noon"; t0 = time.time()
-    with open(os.path.join(o, "io_run.txt"), "w") as fo, open(os.path.join(o, "io_err.txt"), "w") as fe:
-        pr = subprocess.Popen([sys.executable, "indoor_outdoor_probe.py", "giant_editor.exe", "L", "W", "--muted"], cwd=PKG, env=env, stdout=fo, stderr=fe)
-        try: rc = pr.wait(timeout=30 * 60)
-        except subprocess.TimeoutExpired:
-            rc = "HUNG"; pr.kill()
-            subprocess.run(["powershell", "-NoProfile", "-Command", f"Get-Process giant_editor -EA SilentlyContinue | ? {{ $_.Path -eq '{os.path.join(PKG, 'giant_editor.exe')}' }} | Stop-Process -Force"])
+    env["IO_ONLY"] = "noon"
+    run(v, "io", [sys.executable, "indoor_outdoor_probe.py", "giant_editor.exe", "L", "W", "--muted"], env, 10, PKG)
     for f in glob.glob(os.path.join(PKG, "screenshots", "io_W_noon_*.png")) + glob.glob(os.path.join(PKG, "screenshots", "io_L_noon*.png")): shutil.move(f, o)
     src = os.path.join(PKG, "indoor_outdoor_out")
     if os.path.isdir(src): shutil.move(src, os.path.join(o, "indoor_outdoor_out"))
-    say(v, "house rc", rc, round((time.time() - t0) / 60, 1), "min", time.strftime("%H:%M:%S"))
+    run(v, "tower", [sys.executable, "skyscraper_cull_probe.py", "giant_editor.exe", "L", "--muted"], env, 6, PKG)
+    if v == "N_ci":  # the destruction light probe, with the shaders the package came with
+        plain = dict(os.environ, SDL_AUDIO_DRIVER="dummy"); plain.pop("GIANT_SHADER_DIR", None)
+        run("destruction", "dl", [sys.executable, "destruction_light_probe.py", "giant_editor.exe", "--muted"], plain, 8, PKG)
+        shutil.copytree(os.path.join(PKG, "destruction_light_out"), os.path.join(HERE, "out", "destruction", "data"), dirs_exist_ok=True)
+        for f in glob.glob(os.path.join(PKG, "screenshots", "dl_*.png")): shutil.move(f, os.path.join(HERE, "out", "destruction", os.path.basename(f)))
 say("ALLDONE", time.strftime("%H:%M:%S"))
