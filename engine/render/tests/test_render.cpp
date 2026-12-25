@@ -2242,6 +2242,8 @@ GIANT_TEST("render: d3d12 a shadow's edge is soft far from what casts it and sha
     frame.settings.gi = false;
     frame.settings.ambient_occlusion = false; // (the sun's shadow alone)
     frame.settings.contact_shadows = false;
+    // (Rough ground has none, and with them shading's own lookup is the one shader near the most the software adapter takes.)
+    frame.settings.screen_space_reflections = false;
     frame.view.position = origin + DVec3{0.0, 1.0, 0.0};
     frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
     frame.instances = instances;
