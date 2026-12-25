@@ -7,11 +7,14 @@
 // level that card holds at the screen's size at 60 frames a second
 // (pick_graphics); the player can pick another in the game's settings.
 //
-// The levels only ever change what a frame COSTS, never what the world is
-// made to look like: the world's own render settings are High, as authored
-// (tuned for the most common Steam PC, an RTX 3060 at 1080p); Medium and Low
-// draw less far, less finely and with fewer updates a frame, and Ultra more
-// (lay_graphics_quality). The picture is always drawn at the screen's own
+// The levels change what a frame costs, not how the world is made to look:
+// the world's own render settings are High, as authored (tuned for the most
+// common Steam PC, an RTX 3060 at 1080p); Medium and Low draw plants, hair,
+// mirrors and clouds less far and less finely and update light and shadows
+// less a frame, and Ultra more (lay_graphics_quality). Its light, colour,
+// exposure and tone are never touched. A level changed in play is a moment's
+// work: the shadow pages are drawn again (the LOD error differs) and the
+// mirrors' images made at their new size, once, in the menu. The picture is always drawn at the screen's own
 // size: no level renders smaller and scales up, and none blends frames
 // (no TAA). Supersampling is never picked: it stays the player's own.
 #pragma once
@@ -44,6 +47,9 @@ struct Hardware {
     u32 screen_width = 0;     // pixels, of the screen the game's window is on
     u32 screen_height = 0;
     u32 refresh_hz = 0;
+    // The card draws geometry with mesh shaders (DirectX 12 Ultimate: RTX 20 and later, RX 6000 and
+    // later, Arc). Without them it takes the slower vertex path: Medium at most.
+    bool mesh_shaders = true;
     bool operator==(const Hardware&) const = default;
 };
 inline constexpr u32 k_vendor_nvidia = 0x10DE, k_vendor_amd = 0x1002, k_vendor_intel = 0x8086;
@@ -75,9 +81,13 @@ struct GraphicsPick {
 };
 // The level for `hardware`: the highest the card holds at the screen's size (1920 x 1080 when
 // not known), then held down by too little memory on the card (Ultra needs 9.5 GiB, High 7,
-// Medium 3.5), in the system (under 11 GiB: Medium at most, under 5.5: Low) or too few CPU
-// threads (under 6: Medium at most, under 4: Low).
+// Medium 3.5), in the system (under 11 GiB: Medium at most, under 5.5: Low; built-in graphics'
+// own counted with it), too few CPU threads (under 6: Medium at most, under 4: Low) or no mesh
+// shaders (Medium at most).
 GraphicsPick pick_graphics(const Hardware& hardware);
+
+// Raised whenever the table or the lines change: a game on Auto then picks again.
+inline constexpr u32 k_picker_version = 1;
 
 // A line that is the same while the hardware is (the card, its memory and the system's in whole
 // GiB, the threads, the screen's size): a game picks again on Auto when it is not what it picked for.
@@ -86,13 +96,11 @@ std::string hardware_key(const Hardware& hardware);
 std::string hardware_text(const Hardware& hardware);
 
 // `quality` laid over `settings` (the world's own, as authored): High leaves them as they are;
-// Medium and Low only lower costs (a value already lower stays), Ultra only raises budgets and
-// reaches (a value already higher stays). Nothing that sets the look (exposure, tone, colour,
-// shadows' softness) and nothing turned on or off but the costliest extras on Low.
+// Medium and Low only lower costs (a value already lower stays; a limit of 0, none, is capped),
+// Ultra only raises budgets and reaches (a value already higher stays, and 0 where 0 is a choice:
+// nothing sways, no GI time cap, always the far mesh). Nothing that sets the look (exposure, tone,
+// colour, light, shadows' softness, ambient occlusion); turned off: on Low water's mirror (its
+// screen and voxel reflections stay) and skin relief.
 void lay_graphics_quality(RenderSettings& settings, GraphicsQuality quality);
-
-// For the engine's other systems that scale with the level (debris, scatter, voxel memory): 0.5
-// Low, 0.75 Medium, 1 High, 1.25 Ultra.
-float graphics_budget_scale(GraphicsQuality quality);
 
 } // namespace giant::render

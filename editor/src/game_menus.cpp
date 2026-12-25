@@ -168,7 +168,7 @@ Json saves_screen() {
     return menu_screen("menu.saves", std::move(column));
 }
 
-Json setting_row(const std::string& id, const std::string& label, const std::string& value, float label_width = 260.0f) {
+Json setting_row(const std::string& id, const std::string& label, const std::string& value, float label_width = 260.0f, float value_width = 140.0f) {
     return {{"type", "panel"},
             {"layout", "row"},
             {"gap", 12},
@@ -176,7 +176,7 @@ Json setting_row(const std::string& id, const std::string& label, const std::str
             {"children",
              {{{"type", "text"}, {"text", label}, {"size", {label_width, 54}}, {"font_size", 26}},
               button(id + ".down", "-", 64.0f),
-              {{"type", "text"}, {"text", value}, {"size", {140, 54}}, {"font_size", 26}, {"align", "center"}},
+              {{"type", "text"}, {"text", value}, {"size", {value_width, 54}}, {"font_size", 26}, {"align", "center"}},
               button(id + ".up", "+", 64.0f)}}};
 }
 
@@ -219,7 +219,7 @@ Json graphics_screen() {
     };
     return menu_screen("menu.graphics", {title("{#menu.graphics}"),
                                          {{"type", "panel"}, {"size", {0, 12}}},
-                                         toggle_row("quality", "{#graphics.quality_label}", "{graphics.quality}", 260.0f, 260.0f),
+                                         setting_row("quality", "{#graphics.quality_label}", "{graphics.quality}", 260.0f, 240.0f),
                                          line("graphics.pc", "#b8c0c8"),
                                          line("graphics.note", "#ffd27a"),
                                          {{"type", "panel"}, {"size", {0, 8}}},
@@ -1055,6 +1055,10 @@ void GameMenus::lay_graphics(render::RenderSettings& onto, const Settings& setti
     if (game || !settings.graphics_auto) render::lay_graphics_quality(onto, settings.graphics);
 }
 
+void GameMenus::lay_graphics_now(render::RenderSettings& onto, bool playing, bool exporting) const {
+    if ((m_state.game_mode || playing) && !exporting) lay_graphics(onto, m_settings, m_state.game_mode);
+}
+
 void GameMenus::detect_graphics(const render::Hardware& hardware, bool again) {
     m_hardware = hardware;
     m_pick = render::pick_graphics(hardware);
@@ -1525,18 +1529,14 @@ void GameMenus::press(const std::string& screen, const std::string& id) {
             detect_graphics(m_hardware, true);
             return;
         }
-        if (id == "quality.toggle") {
-            // Auto, Low, Medium, High, Ultra, Auto again (picked anew for this PC).
+        // A level by hand, one step from the one in use (never through the others: each change of level
+        // draws the shadows again and remakes the mirrors' images); Detect again is Auto.
+        if (id == "quality.down" || id == "quality.up") {
             Settings s = m_settings;
-            if (s.graphics_auto) {
-                s.graphics_auto = false;
-                s.graphics = render::GraphicsQuality::low;
-            } else if (s.graphics != render::GraphicsQuality::ultra) {
-                s.graphics = static_cast<render::GraphicsQuality>(static_cast<u32>(s.graphics) + 1);
-            } else {
-                detect_graphics(m_hardware, true);
-                return;
-            }
+            const u32 at = static_cast<u32>(s.graphics);
+            const u32 to = id == "quality.up" ? std::min(at + 1, render::k_graphics_quality_count - 1) : (at == 0 ? 0 : at - 1);
+            s.graphics_auto = false;
+            s.graphics = static_cast<render::GraphicsQuality>(to);
             set_settings(s);
         }
     } else if (screen == "menu.access") {

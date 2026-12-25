@@ -5,6 +5,7 @@
 // undoable.
 #include "editor_commands.h"
 #include "game_menus.h"
+#include "play_state.h"
 #include "game_ui.h"
 #include "key_binds.h"
 
@@ -567,6 +568,7 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
                     {"cpu_threads", h.cpu_threads},
                     {"screen", {h.screen_width, h.screen_height}},
                     {"refresh_hz", h.refresh_hz},
+                    {"mesh_shaders", h.mesh_shaders},
                     {"text", render::hardware_text(h)}};
     };
     const auto pick_json = [](const render::GraphicsPick& p) {
@@ -586,7 +588,7 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
         out["level"] = render::to_string(s.graphics);
         out["auto"] = s.graphics_auto;
         out["picked_for"] = s.graphics_picked_for;
-        out["applied"] = state.game_mode || !s.graphics_auto;
+        out["applied"] = state.game_mode || (!s.graphics_auto && state.play != nullptr && state.play->playing());
         out["hardware"] = hardware_json(m.hardware());
         out["hardware_key"] = render::hardware_key(m.hardware());
         return out;
@@ -594,7 +596,7 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
 
     add(registry,
         {"get_menu",
-         "The game's menus over play: `menu` open (none, pause, saves, settings, main, loading, controls, access; Esc in play opens pause), "
+         "The game's menus over play: `menu` open (none, pause, saves, settings, main, loading, controls, access, graphics; Esc in play opens pause), "
          "`controls` (what the Controls page lists: the player's own keys, then the world's binds with a label, each `keys` and "
          "`what`, `move` the move's name for the player's moves, `bound` true and `bind` its key as authored for a bind's), "
          "`keys` (each move's keys, \"\" none: forward, back, left, right, run, jump, down), `moved_keys` (the binds the player moved: "
@@ -621,7 +623,7 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
          "started). Its buttons are on the screens "
          "menu.pause (resume, save, load, respawn: back to the last checkpoint, photo, controls, settings, quit), menu.controls (key.<move>.0 and .1, bind.0 to bind.23, reset, back), menu.saves (slot.0 to slot.7, new, back) and "
          "menu.settings (ui_scale.down/up, fov.down/up, look.down/up, fullscreen.toggle, vsync.toggle, language.toggle, graphics, access, back), "
-         "menu.graphics (quality.toggle: Auto, Low, Medium, High, Ultra, Auto again; detect; back; get_graphics) and "
+         "menu.graphics (quality.down/up: a level by hand, one step from the one in use; detect: Auto, picked anew; back; get_graphics) and "
          "menu.access (filter.toggle, strength.down/up, subtitles.toggle, subtitle_size.down/up, subtitle_back.down/up, names.toggle, run.toggle, back): press them with ui_click.",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}},
          true,
@@ -730,8 +732,8 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
         {"get_graphics",
          "The game's graphics level (render/graphics_quality.h): `level` (low, medium, high, ultra) in use, `auto` (true: "
          "picked for this PC as the program started, again whenever it starts on another; false: the player's own, kept), "
-         "`applied` (a game always; the editor's play only a level picked by hand), `hardware` as found (`gpu`, `gpu_vendor`, "
-         "`video_memory_gb`, `system_memory_gb`, `cpu_threads`, `screen` in pixels, `refresh_hz`), `recommended` for it, "
+         "`applied` (laid over the frames now: a game always; the editor's play only a level picked by hand), `hardware` as found (`gpu`, `gpu_vendor`, "
+         "`video_memory_gb`, `system_memory_gb`, `cpu_threads`, `screen` in pixels, `refresh_hz`, `mesh_shaders`), `recommended` for it, "
          "`by_gpu` (what the card alone holds at the screen's size), `gpu_score` (against an RTX 3060's 100, by the card's name: "
          "`gpu_known`, `gpu_matched`; else guessed from its memory), `integrated`, `laptop` and `why` (each reason, in words). "
          "High is the world's own render settings as authored (for an RTX 3060 at 1080p, 60 fps); Medium and Low only lower "
@@ -752,7 +754,8 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
                     {"cpu_threads", {{"type", "integer"}, {"minimum", 0}, {"maximum", 4096}}},
                     {"screen", {{"type", "array"}, {"items", {{"type", "integer"}, {"minimum", 0}, {"maximum", 32768}}}, {"minItems", 2}, {"maxItems", 2}}},
                     {"refresh_hz", {{"type", "integer"}, {"minimum", 0}, {"maximum", 1000}}},
-                    {"software", {{"type", "boolean"}}}}}}}}}},
+                    {"software", {{"type", "boolean"}}},
+                    {"mesh_shaders", {{"type", "boolean"}}}}}}}}}},
          true,
          [&state, graphics_json, hardware_json, pick_json](const Json& args, CommandContext&) {
              if (state.menus == nullptr) return CommandResult::failure("the game's menus are not available");
@@ -770,6 +773,7 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
                  }
                  hw.refresh_hz = h->value("refresh_hz", 0u);
                  hw.software = h->value("software", false);
+                 hw.mesh_shaders = h->value("mesh_shaders", true);
                  Json out = pick_json(render::pick_graphics(hw));
                  out["hardware"] = hardware_json(hw);
                  out["hardware_key"] = render::hardware_key(hw);

@@ -54,7 +54,7 @@ GIANT_TEST("graphics: a laptop's card is slower than its desktop namesake") {
     const GpuRating desk = rate_gpu("NVIDIA GeForce RTX 4070", k_vendor_nvidia, 12 * k_gib);
     const GpuRating lap = rate_gpu("NVIDIA GeForce RTX 4070 Laptop GPU", k_vendor_nvidia, 8 * k_gib);
     GIANT_CHECK(lap.known && lap.laptop && !desk.laptop);
-    GIANT_CHECK(lap.score < desk.score * 0.7f);
+    GIANT_CHECK(lap.score < desk.score * 0.75f);
     // AMD's laptop cards glue an M or S on.
     const GpuRating m = rate_gpu("AMD Radeon RX 6600M", k_vendor_amd, 8 * k_gib);
     GIANT_CHECK(m.known && m.laptop && m.matched == "rx 6600");
@@ -172,8 +172,8 @@ GIANT_TEST("graphics stress: names that are nothing like a card's are guessed, n
     }
     // (The tab and new line split words as spaces do.)
     GIANT_CHECK(rate_gpu("NVIDIA\tGeForce\nRTX\r3060", k_vendor_nvidia, 12 * k_gib).matched == "rtx 3060");
-    // "rtx 3060 ti super" is no card of the table (nor a plain 3060): guessed from its memory.
-    GIANT_CHECK(!rate_gpu("rtx 3060 ti super", k_vendor_nvidia, 8 * k_gib).known);
+    // "rtx 3060 ti super" is no card of the table: taken as the 3060 Ti it names first.
+    GIANT_CHECK(rate_gpu("rtx 3060 ti super", k_vendor_nvidia, 8 * k_gib).matched == "rtx 3060 ti");
 }
 
 GIANT_TEST("graphics: the hardware's key changes with the card, memory, threads or screen, not with the refresh") {
@@ -201,8 +201,6 @@ GIANT_TEST("graphics: names of the levels") {
         GIANT_CHECK(graphics_quality_from_string(to_string(static_cast<GraphicsQuality>(i))) == static_cast<GraphicsQuality>(i));
     GIANT_CHECK(!graphics_quality_from_string("auto"));
     GIANT_CHECK(!graphics_quality_from_string("High"));
-    GIANT_CHECK(graphics_budget_scale(GraphicsQuality::high) == 1.0f);
-    GIANT_CHECK(graphics_budget_scale(GraphicsQuality::low) < graphics_budget_scale(GraphicsQuality::medium));
 }
 
 namespace {
@@ -217,9 +215,8 @@ std::vector<double> costs(const RenderSettings& s) {
     return numbers(s.shadow_pages_per_frame, s.gi_bricks_per_frame, s.gi_ms_per_frame,  s.cloud_steps,       s.hair_detail,
             s.foliage_distance,       s.assembly_reach,      s.planar_water_scale, s.local_shadow_faces_per_frame,
             s.multisampling_surfaces, s.wind_distance,       s.planar_reflection_scale, s.planar_reflection_far,
-            s.planar_reflection_distance, s.planar_water_distance, s.planar_water_foliage, s.air_light_distance,
-            s.far_field_distance,     s.wind_shadow_pages_per_frame, s.ambient_occlusion_radius,
-            s.planar_water, s.glossy_reflections, s.skin_relief);
+            s.planar_reflection_distance, s.planar_water_distance, s.planar_water_foliage,
+            s.far_field_distance,     s.wind_shadow_pages_per_frame, s.planar_water, s.skin_relief);
 }
 // Where more is cheaper (bigger error allowed, smaller shadow tiles sooner).
 std::vector<double> cheaper_when_more(const RenderSettings& s) { return numbers(s.lod_error_pixels, s.local_shadow_small_texels); }
@@ -229,7 +226,8 @@ std::vector<double> look(const RenderSettings& s) {
     return numbers(s.shadow_softness, s.exposure_compensation, s.exposure_max, s.bloom_strength, s.tone_white, s.tone_contrast,
             s.tone_saturation, s.grade_temperature, s.vignette, s.film_grain, s.night_vision, s.supersampling,
             static_cast<u32>(s.tone_mapper), s.multisampling, s.multisampling_samples, s.shadows, s.gi, s.clouds, s.antialiasing,
-            s.air_dust, s.aerial_distance, s.grow_pixels);
+            s.air_dust, s.aerial_distance, s.grow_pixels, s.air_light_distance, s.ambient_occlusion_radius, s.glossy_reflections,
+            s.contact_shadows, s.contact_shadow_length, s.ambient_occlusion, s.subsurface_scattering);
 }
 
 } // namespace
@@ -274,4 +272,80 @@ GIANT_TEST("graphics: a world's own cheaper or dearer choices stay") {
     RenderSettings twice = low;
     lay_graphics_quality(twice, GraphicsQuality::low);
     GIANT_CHECK(twice.foliage_distance >= 0.25f);
+}
+
+GIANT_TEST("graphics: old cards with much memory are rated as what they are, not by their memory") {
+    // (Found by review: an RX 570 or a GTX 1070 Ti with 8 GB was once guessed an RTX 3060, and High.)
+    GIANT_CHECK(rate_gpu("Radeon RX 570 Series", k_vendor_amd, 8 * k_gib).matched == "rx 570");
+    GIANT_CHECK(rate_gpu("AMD Radeon RX 590 GME", k_vendor_amd, 8 * k_gib).matched == "rx 590");
+    GIANT_CHECK(rate_gpu("NVIDIA GeForce GTX 1070 Ti", k_vendor_nvidia, 8 * k_gib).matched == "gtx 1070 ti");
+    GIANT_CHECK(rate_gpu("AMD Radeon VII", k_vendor_amd, 16 * k_gib).matched == "radeon vii");
+    GIANT_CHECK(rate_gpu("NVIDIA TITAN RTX", k_vendor_nvidia, 24 * k_gib).matched == "titan rtx");
+    GIANT_CHECK(rate_gpu("NVIDIA RTX 4000 Ada Generation", k_vendor_nvidia, 20 * k_gib).matched == "rtx 4000 ada");
+    GIANT_CHECK(rate_gpu("AMD Radeon RX 9070 GRE", k_vendor_amd, 12 * k_gib).matched == "rx 9070 gre");
+    for (const char* old : {"Radeon RX 570 Series", "AMD Radeon RX 590 GME", "Radeon RX Vega 56"}) {
+        Hardware h = pc(old, 8, 16, 12, 1920, 1080, k_vendor_amd);
+        h.mesh_shaders = false;
+        GIANT_CHECK(picked(h) != GraphicsQuality::high && picked(h) != GraphicsQuality::ultra);
+    }
+    // A Ti, Super, XT or GRE the table has not: as its plain card.
+    const GpuRating variant = rate_gpu("NVIDIA GeForce RTX 5060 SUPER", k_vendor_nvidia, 12 * k_gib);
+    GIANT_CHECK(variant.known && variant.matched == "rtx 5060");
+    // A card not in the table, however much memory: High at 1080p at most, never Ultra.
+    GIANT_CHECK(rate_gpu("NVIDIA GeForce RTX 6090", k_vendor_nvidia, 48 * k_gib).score <= 100.0f);
+    GIANT_CHECK(picked(pc("NVIDIA GeForce RTX 6090", 48, 64, 32, 1920, 1080)) == GraphicsQuality::high);
+}
+
+GIANT_TEST("graphics: AMD's built-in graphics with gigabytes set aside are built-in, not a card") {
+    for (const char* apu : {"AMD Radeon(TM) Vega 8 Graphics", "AMD Radeon(TM) 740M Graphics", "AMD Radeon(TM) 610M", "AMD Radeon(TM) Graphics"}) {
+        const GpuRating r = rate_gpu(apu, k_vendor_amd, 8 * k_gib);
+        GIANT_CHECK(r.integrated && r.score <= 20.0f);
+        GIANT_CHECK(picked(pc(apu, 8, 16, 12, 1920, 1080, k_vendor_amd)) == GraphicsQuality::low);
+    }
+    // A Pro card is a card.
+    GIANT_CHECK(!rate_gpu("AMD Radeon Pro W7800", k_vendor_amd, 32 * k_gib).integrated);
+    // Strix Halo with 24 of its 32 GB given to its graphics: the system's memory counted with it.
+    Hardware halo = pc("AMD Radeon(TM) 8060S Graphics", 24, 8, 32, 1920, 1080, k_vendor_amd);
+    GIANT_CHECK(pick_graphics(halo).quality == GraphicsQuality::high);
+}
+
+GIANT_TEST("graphics: laptop cards by their class: small ones keep most of their speed, the biggest half") {
+    const float l4060 = rate_gpu("NVIDIA GeForce RTX 4060 Laptop GPU", k_vendor_nvidia, 8 * k_gib).score;
+    const float l3050 = rate_gpu("NVIDIA GeForce RTX 3050 Laptop GPU", k_vendor_nvidia, 4 * k_gib).score;
+    const float l5090 = rate_gpu("NVIDIA GeForce RTX 5090 Laptop GPU", k_vendor_nvidia, 24 * k_gib).score;
+    GIANT_CHECK(l4060 >= 90.0f && l4060 <= 100.0f);
+    GIANT_CHECK(l3050 >= 55.0f && l3050 <= 65.0f);
+    GIANT_CHECK(l5090 >= 210.0f && l5090 <= 240.0f);
+    // A 5090 laptop on its 2560 x 1600 screen: High, not Ultra.
+    GIANT_CHECK(picked(pc("NVIDIA GeForce RTX 5090 Laptop GPU", 24, 32, 24, 2560, 1600)) == GraphicsQuality::high);
+    // NVIDIA's thin laptops' cards say Max-Q.
+    GIANT_CHECK(rate_gpu("NVIDIA GeForce RTX 2060 with Max-Q Design", k_vendor_nvidia, 6 * k_gib).laptop);
+}
+
+GIANT_TEST("graphics: a card without mesh shaders is Medium at most") {
+    Hardware h = pc("NVIDIA GeForce GTX 1080 Ti", 11, 32, 16, 1280, 720);
+    GIANT_CHECK(pick_graphics(h).by_gpu == GraphicsQuality::ultra && picked(h) == GraphicsQuality::ultra);
+    h.mesh_shaders = false;
+    GIANT_CHECK(picked(h) == GraphicsQuality::medium);
+    GIANT_CHECK(hardware_key(h) != hardware_key(pc("NVIDIA GeForce GTX 1080 Ti", 11, 32, 16, 1280, 720)));
+}
+
+GIANT_TEST("graphics: the picker's version is in the hardware's key, so a game on Auto picks again when it changes") {
+    GIANT_CHECK(hardware_key(pc("NVIDIA GeForce RTX 3060", 12, 16, 12, 1920, 1080)).starts_with("v" + std::to_string(k_picker_version) + "|"));
+}
+
+GIANT_TEST("graphics: Ultra leaves a 0 that is a choice; Medium and Low cap a limit of 0, none") {
+    RenderSettings world;
+    world.wind_distance = 0.0f;    // nothing sways
+    world.assembly_reach = 0.0f;   // always the far mesh
+    world.gi_ms_per_frame = 0.0f;  // no time cap
+    world.planar_reflection_far = 0.0f; // mirrors without a limit
+    RenderSettings ultra = world, medium = world, low = world;
+    lay_graphics_quality(ultra, GraphicsQuality::ultra);
+    lay_graphics_quality(medium, GraphicsQuality::medium);
+    lay_graphics_quality(low, GraphicsQuality::low);
+    GIANT_CHECK(ultra.wind_distance == 0.0f && ultra.assembly_reach == 0.0f && ultra.gi_ms_per_frame == 0.0f);
+    GIANT_CHECK(ultra.planar_reflection_far == 0.0f);
+    GIANT_CHECK(medium.planar_reflection_far == 200.0f && low.planar_reflection_far == 120.0f);
+    GIANT_CHECK(medium.wind_distance == 0.0f && low.assembly_reach == 0.0f);
 }

@@ -1542,7 +1542,8 @@ GIANT_TEST("game menus: the Graphics page: Auto picks for the PC and again on an
         const render::Hardware big = a_pc("NVIDIA GeForce RTX 5090", 32, 3840, 2160);
         menus.detect_graphics(big);
         GIANT_CHECK(menus.settings().graphics == render::GraphicsQuality::ultra);
-        // The page, from the settings over play: Auto, Low, Medium, High, Ultra, Auto again.
+        // The page, from the settings over play: - and + step a level by hand from the one in use (never
+        // through the others); Detect again is Auto.
         GIANT_CHECK(st.run("play", {{"on", true}}).ok);
         st.frame();
         GIANT_CHECK(st.run("open_menu", {{"menu", "settings"}}).ok);
@@ -1550,22 +1551,26 @@ GIANT_TEST("game menus: the Graphics page: Auto picks for the PC and again on an
         GIANT_CHECK(st.run("ui_click", {{"screen", "menu.settings"}, {"id", "graphics"}}).ok);
         st.frame();
         GIANT_CHECK(menus.menu() == GameMenus::Menu::graphics && menus.paused() && st.run("get_menu").value["menu"] == "graphics");
+        GIANT_CHECK(ui.values.text("graphics.quality") == "Auto (Ultra)" && ui.values.text("graphics.note").empty());
         const auto click = [&](const char* id) {
             GIANT_CHECK(st.run("ui_click", {{"screen", "menu.graphics"}, {"id", id}}).ok);
             st.frame();
         };
-        const char* steps[] = {"Low", "Medium", "High", "Ultra"};
-        for (u32 i = 0; i < 4; ++i) {
-            click("quality.toggle");
-            GIANT_CHECK(!menus.settings().graphics_auto && menus.settings().graphics == static_cast<render::GraphicsQuality>(i));
-            GIANT_CHECK(ui.values.text("graphics.quality") == steps[i]);
+        const char* names[] = {"Low", "Medium", "High", "Ultra"};
+        for (int i = 2; i >= -1; --i) { // (Ultra to High, Medium, Low, and Low stays)
+            click("quality.down");
+            const int at = i < 0 ? 0 : i;
+            GIANT_CHECK(!menus.settings().graphics_auto && menus.settings().graphics == static_cast<render::GraphicsQuality>(at));
+            GIANT_CHECK(ui.values.text("graphics.quality") == names[at]);
             // (By hand and not what this PC is recommended: said.)
-            GIANT_CHECK(ui.values.text("graphics.note").empty() == (i == 3));
+            GIANT_CHECK(ui.values.text("graphics.note") == "Recommended for this PC: Ultra");
         }
-        click("quality.toggle");
+        for (int i = 0; i < 5; ++i) click("quality.up");
+        GIANT_CHECK(!menus.settings().graphics_auto && menus.settings().graphics == render::GraphicsQuality::ultra && ui.values.text("graphics.note").empty());
+        click("detect");
         GIANT_CHECK(menus.settings().graphics_auto && menus.settings().graphics == render::GraphicsQuality::ultra && ui.values.text("graphics.quality") == "Auto (Ultra)");
         // A level by hand is kept whatever PC the game starts on next; Detect again goes back to Auto.
-        click("quality.toggle");
+        for (int i = 0; i < 3; ++i) click("quality.down");
         GIANT_CHECK(!menus.settings().graphics_auto && menus.settings().graphics == render::GraphicsQuality::low);
         menus.detect_graphics(common);
         GIANT_CHECK(!menus.settings().graphics_auto && menus.settings().graphics == render::GraphicsQuality::low);
@@ -1605,7 +1610,7 @@ GIANT_TEST("game menus: the Graphics page: Auto picks for the PC and again on an
         // MCP: get_graphics, another PC's pick (nothing changes), set_graphics.
         Json got = st.run("get_graphics").value;
         GIANT_CHECK(got["level"] == "high" && got["auto"] == true && got["recommended"] == "high" && got["gpu_matched"] == "rtx 3060" &&
-                    got["hardware"]["screen"] == Json::array({1920, 1080}) && got["applied"] == false);
+                    got["hardware"]["screen"] == Json::array({1920, 1080}) && got["applied"] == false); // (Auto in the editor's play: the world as authored)
         const Json other = st.run("get_graphics", {{"hardware", {{"gpu", "NVIDIA GeForce RTX 4090"}, {"video_memory_gb", 24}, {"system_memory_gb", 32},
                                                                   {"cpu_threads", 24}, {"screen", {3840, 2160}}}}}).value;
         GIANT_CHECK(other["recommended"] == "high" && other["by_gpu"] == "high");

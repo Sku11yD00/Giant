@@ -24,34 +24,43 @@ struct Card {
     bool integrated = false;
 };
 constexpr Card k_cards[] = {
-    // NVIDIA
-    {"rtx 2060", 80},          {"rtx 2060 super", 92},     {"rtx 2070", 98},          {"rtx 2070 super", 110},
-    {"rtx 2080", 120},         {"rtx 2080 super", 127},    {"rtx 2080 ti", 150},      {"rtx 3050", 62},
-    {"rtx 3060", 100},         {"rtx 3060 ti", 120},       {"rtx 3070", 135},         {"rtx 3070 ti", 143},
-    {"rtx 3080", 170},         {"rtx 3080 ti", 190},       {"rtx 3090", 195},         {"rtx 3090 ti", 210},
-    {"rtx 4050", 85},          {"rtx 4060", 118},          {"rtx 4060 ti", 140},      {"rtx 4070", 175},
-    {"rtx 4070 super", 200},   {"rtx 4070 ti", 215},       {"rtx 4070 ti super", 230}, {"rtx 4080", 265},
-    {"rtx 4080 super", 270},   {"rtx 4090", 360},          {"rtx 5050", 110},         {"rtx 5060", 140},
-    {"rtx 5060 ti", 165},      {"rtx 5070", 210},          {"rtx 5070 ti", 260},      {"rtx 5080", 290},
-    {"rtx 5090", 460},         {"gtx 1650", 40},           {"gtx 1660", 55},          {"gtx 1660 super", 62},
-    {"gtx 1660 ti", 62},       {"gtx 1060", 45},           {"gtx 1070", 60},          {"gtx 1080", 75},
-    {"gtx 1080 ti", 95},       {"rtx a2000", 70},          {"rtx a4000", 125},        {"rtx a5000", 165},
-    {"rtx a6000", 200},
+    // NVIDIA (the RTX 4050 is a laptop's only: its number is the desktop one it would be)
+    {"rtx 2050", 35},          {"rtx 2060", 80},           {"rtx 2060 super", 92},    {"rtx 2070", 98},
+    {"rtx 2070 super", 110},   {"rtx 2080", 120},          {"rtx 2080 super", 127},   {"rtx 2080 ti", 150},
+    {"rtx 3050", 75},          {"rtx 3050 ti", 70},        {"rtx 3060", 100},         {"rtx 3060 ti", 120},
+    {"rtx 3070", 135},         {"rtx 3070 ti", 143},       {"rtx 3080", 195},         {"rtx 3080 ti", 215},
+    {"rtx 3090", 220},         {"rtx 3090 ti", 240},       {"rtx 4050", 94},          {"rtx 4060", 118},
+    {"rtx 4060 ti", 140},      {"rtx 4070", 175},          {"rtx 4070 super", 200},   {"rtx 4070 ti", 215},
+    {"rtx 4070 ti super", 230}, {"rtx 4080", 285},         {"rtx 4080 super", 290},   {"rtx 4090", 360},
+    {"rtx 5050", 110},         {"rtx 5060", 140},          {"rtx 5060 ti", 165},      {"rtx 5070", 210},
+    {"rtx 5070 ti", 260},      {"rtx 5080", 300},          {"rtx 5090", 460},         {"titan rtx", 160},
+    {"titan v", 140},          {"titan xp", 85},           {"titan x", 75},
+    {"gtx 1050", 25},          {"gtx 1050 ti", 30},        {"gtx 1060", 50},          {"gtx 1070", 65},
+    {"gtx 1070 ti", 75},       {"gtx 1080", 82},           {"gtx 1080 ti", 105},      {"gtx 1630", 22},
+    {"gtx 1650", 45},          {"gtx 1650 super", 55},     {"gtx 1650 ti", 45},       {"gtx 1660", 60},
+    {"gtx 1660 super", 68},    {"gtx 1660 ti", 68},        {"mx450", 18},             {"mx550", 18},
+    {"mx570", 22},             {"rtx a2000", 70},          {"rtx a4000", 125},        {"rtx a5000", 165},
+    {"rtx a6000", 200},        {"rtx 2000 ada", 90},       {"rtx 4000 ada", 145},     {"rtx 4500 ada", 175},
+    {"rtx 5000 ada", 230},     {"rtx 6000 ada", 330},
     // AMD
-    {"rx 6400", 38},           {"rx 6500 xt", 42},         {"rx 6600", 100},          {"rx 6600 xt", 115},
-    {"rx 6650 xt", 120},       {"rx 6700", 130},           {"rx 6700 xt", 140},       {"rx 6750 xt", 148},
+    {"rx 570", 38},            {"rx 580", 48},             {"rx 590", 52},            {"rx vega 56", 62},
+    {"rx vega 64", 70},        {"radeon vii", 105},        {"rx 5500 xt", 50},        {"rx 5600 xt", 75},
+    {"rx 5700", 85},           {"rx 5700 xt", 95},         {"rx 6400", 38},           {"rx 6500", 40},
+    {"rx 6500 xt", 42},        {"rx 6600", 100},           {"rx 6600 xt", 115},       {"rx 6650 xt", 120},
+    {"rx 6700", 130},          {"rx 6700 xt", 140},        {"rx 6750 gre", 140},      {"rx 6750 xt", 148},
     {"rx 6800", 175},          {"rx 6800 xt", 200},        {"rx 6900 xt", 215},       {"rx 6950 xt", 230},
-    {"rx 7600", 120},          {"rx 7600 xt", 125},        {"rx 7700", 150},          {"rx 7700 xt", 165},
-    {"rx 7800 xt", 200},       {"rx 7900 gre", 225},       {"rx 7900 xt", 260},       {"rx 7900 xtx", 300},
-    {"rx 9060 xt", 165},       {"rx 9070", 255},           {"rx 9070 xt", 280},       {"rx 5500 xt", 50},
-    {"rx 5600 xt", 75},        {"rx 5700", 85},            {"rx 5700 xt", 95},        {"rx 580", 40},
+    {"rx 7600", 120},          {"rx 7600 xt", 125},        {"rx 7650 gre", 125},      {"rx 7700", 150},
+    {"rx 7700 xt", 165},       {"rx 7800 xt", 200},        {"rx 7900 gre", 225},      {"rx 7900 xt", 260},
+    {"rx 7900 xtx", 300},      {"rx 9060 xt", 165},        {"rx 9070 gre", 210},      {"rx 9070", 255},
+    {"rx 9070 xt", 280},
     {"radeon 890m", 35, true}, {"radeon 880m", 32, true},  {"radeon 780m", 30, true}, {"radeon 760m", 25, true},
-    {"radeon 680m", 25, true}, {"radeon 660m", 18, true},  {"radeon graphics", 15, true},
-    {"radeon 8060s", 105, true}, {"radeon 8050s", 85, true}, // (Strix Halo: big integrated graphics)
+    {"radeon 740m", 18, true}, {"radeon 680m", 25, true},  {"radeon 660m", 18, true}, {"radeon graphics", 15, true},
+    {"vega 8", 10, true},      {"vega 7", 9, true},        {"vega 6", 8, true},       {"vega 3", 5, true},
+    {"radeon 8060s", 105, true}, {"radeon 8050s", 85, true}, // (Strix Halo: big built-in graphics)
     {"amd custom gpu 0405", 15, true}, // (the Steam Deck's)
     // Intel
     {"arc a310", 32},          {"arc a380", 40},           {"arc a580", 90},          {"arc a750", 105},
-    {"arc a770", 115},         {"arc b570", 115},          {"arc b580", 130},
+    {"arc a770", 115},         {"arc b570", 102},          {"arc b580", 115},
     {"arc 140v", 30, true},    {"arc 130v", 25, true},     {"arc graphics", 25, true}, {"iris xe", 15, true},
     {"uhd graphics", 8, true}, {"iris plus", 10, true},
 };
@@ -78,30 +87,38 @@ bool qualifier(std::string_view word) {
     return word == "ti" || word == "super" || word == "xt" || word == "xtx" || word == "gre";
 }
 
-// Where `card` is found in `words`, as a run of whole words not followed by a qualifier.
-bool found_in(std::span<const std::string> words, std::span<const std::string> card) {
+// Where `card` is found in `words`, as a run of whole words not followed by a qualifier (`loose`:
+// followed by one too: a Ti, Super, XT or GRE the table has not is taken as its plain card).
+bool found_in(std::span<const std::string> words, std::span<const std::string> card, bool loose) {
     if (card.empty() || card.size() > words.size()) return false;
     for (usize at = 0; at + card.size() <= words.size(); ++at) {
         if (!std::equal(card.begin(), card.end(), words.begin() + static_cast<std::ptrdiff_t>(at))) continue;
         const usize next = at + card.size();
-        if (next < words.size() && qualifier(words[next])) continue;
+        if (!loose && next < words.size() && qualifier(words[next])) continue;
         return true;
     }
     return false;
 }
 
-const Card* card_in(std::span<const std::string> words) {
+const Card* card_in(std::span<const std::string> words, bool loose = false) {
     const Card* best = nullptr;
     usize best_words = 0;
     for (const Card& card : k_cards) {
         const std::vector<std::string> card_words = words_of(card.name);
-        if (card_words.size() > best_words && found_in(words, card_words)) {
+        if (card_words.size() > best_words && found_in(words, card_words, loose)) {
             best = &card;
             best_words = card_words.size();
         }
     }
     return best;
 }
+
+// A laptop's card runs on less power than its desktop namesake: the small ones are much the same
+// chip (four fifths), the big ones a smaller chip altogether (an RTX 4090 or 5090 laptop's is a
+// desktop 4080's or 5080's, cut down: a half).
+float laptop_share(float desktop) { return desktop <= 140.0f ? 0.8f : desktop <= 220.0f ? 0.7f : desktop <= 300.0f ? 0.6f : 0.5f; }
+
+bool has(const std::vector<std::string>& words, std::string_view w) { return std::find(words.begin(), words.end(), w) != words.end(); }
 
 std::string gib_text(u64 bytes) {
     // Whole GiB as a card or a PC is sold with (a 12 GB card tells 11.9: rounded).
@@ -129,55 +146,51 @@ GpuRating rate_gpu(std::string_view name, u32 vendor, u64 video_memory, bool sof
         return out;
     }
     std::vector<std::string> words = words_of(name);
-    out.laptop = std::find(words.begin(), words.end(), "laptop") != words.end() ||
-                 std::find(words.begin(), words.end(), "mobile") != words.end();
+    // ("with Max-Q Design": NVIDIA's thin laptops' cards.)
+    out.laptop = has(words, "laptop") || has(words, "mobile") || (has(words, "max") && has(words, "q"));
     const Card* card = card_in(words);
     if (card == nullptr) {
         // A laptop's AMD card is named as the desktop's with an M or S glued on ("rx 6600m",
         // "rx 6800s"): found as that one, slower.
-        bool unglued = false;
-        for (std::string& w : words) {
+        std::vector<std::string> unglued = words;
+        bool any = false;
+        for (std::string& w : unglued) {
             if (w.size() >= 4 && (w.back() == 'm' || w.back() == 's') &&
                 std::all_of(w.begin(), w.end() - 1, [](char c) { return std::isdigit(static_cast<unsigned char>(c)) != 0; })) {
                 w.pop_back();
-                unglued = true;
+                any = true;
             }
         }
-        if (unglued) {
-            card = card_in(words);
+        if (any) {
+            card = card_in(unglued);
             if (card != nullptr && !card->integrated) out.laptop = true;
             else card = nullptr;
         }
     }
+    // A Ti, Super, XT or GRE the table has not: as its plain card (they are a little faster: not counted).
+    if (card == nullptr) card = card_in(words, true);
     if (card != nullptr) {
         out.known = true;
         out.matched = card->name;
         out.integrated = card->integrated;
         out.score = card->score;
-        // A laptop's card runs on less power than its desktop namesake (and its RTX 4080/4090
-        // are smaller chips altogether): about two thirds.
-        if (out.laptop && !out.integrated) out.score *= 0.65f;
+        if (out.laptop && !out.integrated) out.score *= laptop_share(out.score);
         return out;
     }
-    // Not in the table (newer than it, or rare): by its own memory, which grows with a card's class.
-    // Under 2 GiB of its own is built-in graphics sharing the system's.
+    // Not in the table: newer than it, older, or rare. Built-in graphics: an Intel one that is no Arc,
+    // an AMD one that is no RX or Pro card (its "own" memory is what the BIOS sets aside, often
+    // gigabytes), or one with under 2 GiB of its own.
     const double gib = static_cast<double>(video_memory) / static_cast<double>(k_gib);
-    out.integrated = gib < 1.9;
-    out.score = out.integrated ? 15.0f
-                : gib >= 20.0  ? 260.0f
-                : gib >= 15.0  ? 200.0f
-                : gib >= 11.0  ? 140.0f
-                : gib >= 9.5   ? 130.0f
-                : gib >= 7.5   ? 100.0f
-                : gib >= 5.5   ? 75.0f
-                : gib >= 3.5   ? 50.0f
-                               : 35.0f;
-    // (An Intel card that is not an Arc, by any name, is its built-in graphics.)
-    if (vendor == k_vendor_intel && std::find(words.begin(), words.end(), "arc") == words.end()) {
-        out.integrated = true;
-        out.score = std::min(out.score, 15.0f);
+    out.integrated = gib < 1.9 || (vendor == k_vendor_intel && !has(words, "arc")) ||
+                     (vendor == k_vendor_amd && !has(words, "rx") && !has(words, "pro") && !has(words, "firepro"));
+    if (out.integrated) {
+        out.score = 15.0f;
+        return out;
     }
-    if (out.laptop && !out.integrated) out.score *= 0.65f;
+    // A card by its memory, which grows with a card's class, but never above an RTX 3060 (High at
+    // 1080p at most): an old card with much memory (an RX 570 with 8 GB) is far slower than a new one.
+    out.score = gib >= 7.5 ? 100.0f : gib >= 5.5 ? 75.0f : gib >= 3.5 ? 50.0f : 35.0f;
+    if (out.laptop) out.score *= laptop_share(out.score);
     return out;
 }
 
@@ -223,10 +236,14 @@ GraphicsPick pick_graphics(const Hardware& hw) {
         else if (vram < 7.0) hold(GraphicsQuality::medium, gib_text(hw.video_memory) + " GB on the card");
         else if (vram < 9.5) hold(GraphicsQuality::high, gib_text(hw.video_memory) + " GB on the card");
     }
+    if (!hw.mesh_shaders && !hw.software)
+        hold(GraphicsQuality::medium, "no mesh shaders (an older card: geometry is drawn the slower way)");
     if (hw.system_memory != 0) {
-        const double ram = static_cast<double>(hw.system_memory) / static_cast<double>(k_gib);
-        if (ram < 5.5) hold(GraphicsQuality::low, gib_text(hw.system_memory) + " GB of RAM");
-        else if (ram < 11.0) hold(GraphicsQuality::medium, gib_text(hw.system_memory) + " GB of RAM");
+        // (Built-in graphics' memory is the system's, set aside: counted with it.)
+        const u64 all = hw.system_memory + (out.gpu.integrated ? hw.video_memory : 0);
+        const double ram = static_cast<double>(all) / static_cast<double>(k_gib);
+        if (ram < 5.5) hold(GraphicsQuality::low, gib_text(all) + " GB of RAM");
+        else if (ram < 11.0) hold(GraphicsQuality::medium, gib_text(all) + " GB of RAM");
     }
     if (hw.cpu_threads != 0) {
         if (hw.cpu_threads < 4) hold(GraphicsQuality::low, std::to_string(hw.cpu_threads) + " CPU threads");
@@ -236,8 +253,10 @@ GraphicsPick pick_graphics(const Hardware& hw) {
 }
 
 std::string hardware_key(const Hardware& hw) {
-    return hw.gpu + "|" + gib_text(hw.video_memory) + "|" + gib_text(hw.system_memory) + "|" + std::to_string(hw.cpu_threads) + "|" +
-           std::to_string(hw.screen_width) + "x" + std::to_string(hw.screen_height) + (hw.software ? "|software" : "");
+    // (The picker's own version first: a game whose table or lines change picks again on Auto.)
+    return "v" + std::to_string(k_picker_version) + "|" + hw.gpu + "|" + gib_text(hw.video_memory) + "|" + gib_text(hw.system_memory) + "|" + std::to_string(hw.cpu_threads) + "|" +
+           std::to_string(hw.screen_width) + "x" + std::to_string(hw.screen_height) + (hw.software ? "|software" : "") +
+           (hw.mesh_shaders ? "" : "|no mesh shaders");
 }
 
 std::string hardware_text(const Hardware& hw) {
@@ -257,6 +276,12 @@ void lay_graphics_quality(RenderSettings& s, GraphicsQuality quality) {
     // Lower only (Medium, Low): a value the world already has lower stays.
     const auto at_most = [](auto& value, auto most) { value = std::min(value, static_cast<std::remove_reference_t<decltype(value)>>(most)); };
     const auto at_least = [](auto& value, auto least) { value = std::max(value, static_cast<std::remove_reference_t<decltype(value)>>(least)); };
+    // A value whose 0 is a choice of its own (nothing sways, always the far mesh, no time cap): 0 stays.
+    const auto at_least_unless_off = [&](float& value, float least) {
+        if (value != 0.0f) at_least(value, least);
+    };
+    // A limit whose 0 is none (the dearest): capped.
+    const auto limit = [](float& value, float most) { value = value == 0.0f ? most : std::min(value, most); };
     switch (quality) {
     case GraphicsQuality::high: return; // the world's own, as authored
     case GraphicsQuality::ultra:
@@ -264,22 +289,22 @@ void lay_graphics_quality(RenderSettings& s, GraphicsQuality quality) {
         // a world that asks for more keeps it.
         at_least(s.shadow_pages_per_frame, 96u);
         at_least(s.gi_bricks_per_frame, 384u);
-        at_least(s.gi_ms_per_frame, 2.0f);
+        at_least_unless_off(s.gi_ms_per_frame, 2.0f);
         at_least(s.cloud_steps, 64u);
         at_least(s.hair_detail, 4.0f);
         s.foliage_distance = std::min(2.0f, s.foliage_distance * 1.25f);
-        at_least(s.assembly_reach, 500.0f);
+        at_least_unless_off(s.assembly_reach, 500.0f);
         at_least(s.planar_water_scale, 0.75f);
         at_least(s.local_shadow_faces_per_frame, 32u);
         at_most(s.local_shadow_small_texels, 0.75f);
         at_least(s.multisampling_surfaces, 4u);
         at_most(s.lod_error_pixels, 0.75f);
-        at_least(s.wind_distance, 200.0f);
+        at_least_unless_off(s.wind_distance, 200.0f);
         return;
     case GraphicsQuality::medium:
         at_most(s.cloud_steps, 32u);
         at_most(s.planar_reflection_scale, 0.75f);
-        at_most(s.planar_reflection_far, 200.0f);
+        limit(s.planar_reflection_far, 200.0f);
         at_most(s.planar_water_scale, 0.4f);
         at_most(s.planar_water_distance, 100.0f);
         at_most(s.planar_water_foliage, 30.0f);
@@ -291,7 +316,6 @@ void lay_graphics_quality(RenderSettings& s, GraphicsQuality quality) {
         at_most(s.multisampling_surfaces, 2u);
         at_most(s.local_shadow_faces_per_frame, 16u);
         at_least(s.local_shadow_small_texels, 1.5f);
-        at_most(s.air_light_distance, 200.0f);
         at_most(s.wind_distance, 120.0f);
         s.far_field_distance *= 0.8f;
         at_least(s.lod_error_pixels, 1.5f);
@@ -300,12 +324,11 @@ void lay_graphics_quality(RenderSettings& s, GraphicsQuality quality) {
         at_most(s.cloud_steps, 24u);
         at_most(s.planar_reflection_scale, 0.5f);
         at_most(s.planar_reflection_distance, 30.0f);
-        at_most(s.planar_reflection_far, 120.0f);
+        limit(s.planar_reflection_far, 120.0f);
         s.planar_water = false; // (the water's screen and voxel reflections stay)
         at_most(s.planar_water_scale, 0.4f);
         at_most(s.planar_water_distance, 100.0f);
         at_most(s.planar_water_foliage, 30.0f);
-        s.glossy_reflections = false;
         s.skin_relief = false;
         at_most(s.gi_ms_per_frame, 0.75f);
         at_most(s.gi_bricks_per_frame, 128u);
@@ -317,23 +340,11 @@ void lay_graphics_quality(RenderSettings& s, GraphicsQuality quality) {
         at_most(s.multisampling_surfaces, 2u);
         at_most(s.local_shadow_faces_per_frame, 8u);
         at_least(s.local_shadow_small_texels, 2.0f);
-        at_most(s.air_light_distance, 120.0f);
         at_most(s.wind_distance, 80.0f);
         s.far_field_distance *= 0.6f;
-        at_most(s.ambient_occlusion_radius, 0.75f);
         at_least(s.lod_error_pixels, 2.0f);
         return;
     }
-}
-
-float graphics_budget_scale(GraphicsQuality quality) {
-    switch (quality) {
-    case GraphicsQuality::low: return 0.5f;
-    case GraphicsQuality::medium: return 0.75f;
-    case GraphicsQuality::high: return 1.0f;
-    case GraphicsQuality::ultra: return 1.25f;
-    }
-    return 1.0f;
 }
 
 } // namespace giant::render

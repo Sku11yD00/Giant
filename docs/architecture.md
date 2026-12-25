@@ -12442,39 +12442,52 @@ and load, settings), which also route the real mouse and keys to screens.
   gives the same shares).
 - **Graphics picked for the PC (render/graphics_quality.h).** A game
   looks, as it starts, at the PC it runs on: the graphics card (its name,
-  maker and own memory, from the device), the system's memory, the CPU's
-  threads and the desktop size of the screen its window is on
-  (`Window::screen_mode`). The card is rated against an RTX 3060's 100 by
-  its name (a table of NVIDIA RTX 20 to 50 and GTX 10 and 16, AMD RX 5000
-  to 9000, Intel Arc and the built-in graphics of both; a laptop's card is
-  two thirds of its desktop namesake; one not in the table by its memory),
-  and the level picked is the highest it holds at 60 frames a second at
-  the screen's size: Ultra needs 150, High 95, Medium 55 at 1080p, times
-  (pixels / 1080p's)^0.75. Then held down by memory (on the card: Ultra
-  9.5 GiB, High 7, Medium 3.5; in the system: under 11 GiB Medium, under
-  5.5 Low) and threads (under 6 Medium, under 4 Low). So the most common
-  Steam PC (an RTX 3060, 16 GB, 1080p) is High, the 3060 at 1440p Medium,
-  an RTX 5090 at 4K Ultra, built-in graphics and the Steam Deck Low. The
-  pick is kept in the game's settings with the hardware it was made for
-  (`graphics.picked_for`): on Auto it is made once for each PC and again
-  when the card, the memory, the threads or the screen change. The
-  settings' Graphics page goes Auto, Low, Medium, High, Ultra (the
-  player's own, kept whatever the PC; the page says when it is not what
-  the PC is recommended) and Detect again; `get_graphics`, `set_graphics`.
-  The levels only change what frames cost (`lay_graphics_quality`, laid
-  over the world's own render settings each frame): High is the world as
-  authored (for the RTX 3060 at 1080p); Medium and Low only lower budgets,
-  reaches and steps (cloud steps, mirror sizes and reach, GI and shadow
-  updates a frame, plants' and hair's detail and reach, the far field's
-  start, the LOD error; Low also leaves out water's mirror, blurry
-  screen reflections and skin relief), a value the world has lower
-  staying; Ultra only raises them. Nothing of the look (exposure, tone,
-  colour, shadows' softness, multisampling's samples) and no level draws
-  smaller than the screen and scales up, or blends frames. Supersampling
-  is never picked. The editor's play lays a level only when one is picked
-  by hand (Auto there: the world as authored); exported cutscenes never.
-  Other systems that scale with the level read `graphics_budget_scale`.
-  game_gate sets High, so its numbers stay the world's as authored.
+  maker, own memory and whether it has mesh shaders, from the device), the
+  system's memory, the CPU's threads and the desktop size of the screen
+  its window is on (`Window::screen_mode`; the desktop's, not the window's:
+  players go fullscreen). The card is rated against an RTX 3060's 100 by
+  its name (a table of NVIDIA RTX 20 to 50, GTX 10 and 16, Titans and the
+  pro cards, AMD RX 500 to 9000, Intel Arc and the built-in graphics of
+  both; a Ti, Super, XT or GRE the table has not is its plain card; a
+  laptop's card is four fifths of its desktop namesake for the small ones
+  down to a half for the biggest, whose chips are smaller; a card not in
+  the table by its memory, but never above a 3060: an old card can have
+  much of it; an AMD or Intel one that is no RX, Pro or Arc card is built-in
+  graphics, whatever the BIOS sets aside for it). The level picked is the
+  highest the card holds at 60 frames a second at the screen's size: Ultra
+  needs 150, High 95, Medium 55 at 1080p, times (pixels / 1080p's)^0.75.
+  Then held down by memory (on the card: Ultra 9.5 GiB, High 7, Medium
+  3.5; in the system, built-in graphics' share counted with it: under 11
+  GiB Medium, under 5.5 Low), threads (under 6 Medium, under 4 Low) and a
+  card without mesh shaders (Medium: it draws geometry the slower way). So
+  the most common Steam PC (an RTX 3060, 16 GB, 1080p) is High, the 3060
+  at 1440p Medium, an RTX 5090 at 4K Ultra, built-in graphics and the Steam
+  Deck Low. The pick is kept in the game's settings with the hardware it
+  was made for (`graphics.picked_for`, which begins with the picker's
+  version, `k_picker_version`): on Auto it is made once for each PC and
+  again when the card, the memory, the threads or the screen change, or
+  the engine's table or lines do. The settings' Graphics page steps a
+  level by hand (- and +, one level from the one in use: each change draws
+  the shadow pages again and remakes the mirrors' images, once; never
+  through the levels between) and Detect again (Auto); it says when a
+  level by hand is not what the PC is recommended. `get_graphics` (also
+  for any PC given, as a dry run), `set_graphics`.
+  The levels change what frames cost, not how the world is made to look
+  (`lay_graphics_quality`, laid over the world's own render settings each
+  frame): High is the world as authored (for the RTX 3060 at 1080p);
+  Medium and Low only lower budgets, reaches and steps (cloud steps,
+  mirror sizes and reach, GI and shadow updates a frame, plants' and
+  hair's detail and reach, swaying's reach, the far field's start, the LOD
+  error; Low also leaves out water's mirror and skin relief, and what
+  poses only for it), a value the world has lower staying and a limit of
+  0 (none) capped; Ultra only raises them, a 0 that is a choice (nothing
+  sways, no GI time cap, always the far mesh) staying. Light, colour,
+  exposure, tone, ambient occlusion and the light in the air are never
+  touched; no level draws smaller than the screen and scales up, or
+  blends frames; supersampling is never picked. The editor's play lays a
+  level only when one is picked by hand (Auto there: the world as
+  authored); exported cutscenes never. game_gate sets High, so its
+  numbers stay the world's as authored.
 - **A game as a folder (N7 part 3).** `package_game` writes the open
   world, as saved, as a game into a new folder (`editor/src/game_package.h`;
   never over anything: the folder must not be there, or be empty): the

@@ -956,6 +956,7 @@ int run(const Options& options) {
         hardware.gpu_vendor = adapter.vendor_id;
         hardware.video_memory = adapter.dedicated_video_memory;
         hardware.software = adapter.software;
+        hardware.mesh_shaders = adapter.mesh_shaders;
         hardware.system_memory = state.machine_memory;
         hardware.cpu_threads = std::thread::hardware_concurrency();
         const platform::Window::ScreenMode screen = window->screen_mode();
@@ -1280,8 +1281,7 @@ int run(const Options& options) {
             editor::GameMenus::lay_colour_filter(input.settings, menus.settings());
         // The player's graphics level (Auto: picked for this PC as the program started): a game's frames
         // and its photos; in the editor's play only a level picked by hand; never an exported cutscene's.
-        if ((state.game_mode || play.playing()) && !cutscene_export.taking_frames())
-            editor::GameMenus::lay_graphics(input.settings, menus.settings(), state.game_mode);
+        menus.lay_graphics_now(input.settings, play.playing(), cutscene_export.taking_frames());
         input.display_peak_nits = state.display.peak_nits;
         // (The far field begins where the far scatter's tiles do, if nearer: they have no mesh to show before it.)
         input.settings.far_field_distance =
@@ -2146,7 +2146,12 @@ int run(const Options& options) {
         // Animation LOD by screen size: the export's image's while it takes frames.
         animation.set_view(editor::to_view(state.camera), export_frames ? cutscene_export.job().height : window->pixel_height());
         // (Those posed for skin relief alone only while it runs: it needs GPU culling.)
-        animation.skin_relief = state.render_settings.skin_relief && state.render_settings.gpu_culling;
+        // (The player's graphics level as the frame lays it: Low draws no skin relief, so poses none for it.)
+        {
+            render::RenderSettings laid = state.render_settings;
+            menus.lay_graphics_now(laid, play.playing(), cutscene_export.taking_frames());
+            animation.skin_relief = laid.skin_relief && laid.gpu_culling;
+        }
         // Matched characters walk as their walkers are steered (the rest stand).
         for (const auto& [id, walker] : walkers.walkers()) {
             if (walker.phase == editor::WalkerState::Phase::walking) {
