@@ -55,6 +55,32 @@ its parent's, an unknown material, too small, too many triangles, flat
 with no depth, a name used twice in the file or with `| / \ #` in it) and
 keeps what it can. A piece left out takes the pieces cut from it with it.
 
+## The Blender add-on
+
+`tools/blender/giant_breakable` does all of the above with two buttons. In
+the Windows download it is `giant_breakable.zip`; from the repository, zip
+the folder.
+
+1. Blender 4.2 or newer: Edit > Preferences > Get Extensions, the arrow at
+   the top right > Install from Disk, pick the zip.
+2. Select a closed mesh. In the 3D view press N, open the **Giant** tab and
+   press **Make Breakable**. It guesses what the mesh is made of from its
+   materials (the panel says what), cuts it as that breaks (long splinters
+   for wood, courses for brick, shards for glass), cuts each piece again a level
+   down where that suits it, and names and tags everything. The panel at the
+   bottom left (F9) changes it: **Made of**; **Pieces** (0: by its material);
+   **Pieces under each** (-1: by its material, 0: no second level); **Seed**
+   (another way to break); **Keep the uncut look**.
+3. Press **Export Breakable .glb** (what was just made is selected; later, select
+   any piece of it first), and give the file to `create_kit`.
+
+It is cut as it looks and as big as it is: modifiers, scale and constraints are
+counted in. Hollow buildings and ones of several closed parts are fine. The original
+is hidden, not changed. An open or flat mesh is not cut, and it says what to do about
+it. It makes no more pieces than Giant takes (2000 a file), and none that would be
+smaller than about 5 cm, and says so when that is fewer than asked for. `tools/blender/test_giant_breakable.py` checks the
+add-on (`pip install bpy`, then run it).
+
 ## In the engine
 
 `create_kit {"name": ..., "from_file": "house.glb"}` makes a breakable kit

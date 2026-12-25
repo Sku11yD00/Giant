@@ -69,8 +69,8 @@ struct Extras {
     // the frame's size; bounce_on 0: none (each pixel works its own out).
     uint bounce;
     uint bounce_on;
-    uint sun;    // the sun's shadows from their own pass (r32_float; -1: look it up here)
-    uint sun_on;
+    uint sun;    // the sun's shadows from their own pass (two floats' bits)
+    uint sun_on; // 0: no such pass: looked up here, or full sun with no shadows (resolve.slang's g_lean)
     // A mirror (planar reflections, src/mirror.h): the mirrored view's light,
     // which the reflector's own pixels show (planar_on 0: none; 1: a
     // mirror, shading's; 2: water's surface, the water pass's).

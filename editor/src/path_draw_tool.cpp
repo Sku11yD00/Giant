@@ -49,6 +49,12 @@ bool finish_path_draw(EditorState& state, ai::CommandRegistry& commands) {
     }
     d.error.clear();
     d.points.clear();
+    if (d.surface == world::PathSurface::road && d.roadside != "none") {
+        // (Its own undo step: one undo takes the props off, the next the road.)
+        const ai::CommandResult dressed =
+            commands.execute("dress_road", {{"step", state.scene.recipe.steps.size() - 1}, {"style", d.roadside}});
+        if (!dressed.ok) d.error = "the road is laid, its roadside is not: " + dressed.error;
+    }
     return true;
 }
 
