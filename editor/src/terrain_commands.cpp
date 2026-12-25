@@ -9,6 +9,7 @@
 #include "ground_scan.h"
 #include "road_meshes.h"
 #include "road_scars.h"
+#include "road_props.h"
 #include "road_wear.h"
 #include "world_streaming.h"
 
@@ -1242,9 +1243,21 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
          "terrain layer painted over a trail or road, fading over `edge` metres past its sides, 0 to 16, default 0.75; "
          "drawn, not stored in the terrain's paint) and `dip` (a trail: metres worn down in its middle, 0 to 2, "
          "default 0.12) and `wear` (0 new, default, to 1: a road's cracks, patches and potholes, a trail's ruts and "
-         "mud holes, scattered along it as decals, the same each time; stomps clear those in their bowl) and `baked` (bake_path's "
+         "mud holes, scattered along it as decals, the same each time; stomps clear those in their bowl) and `wear_pictures` (at most 16 "
+         "picture decals scattered with the wear, each {maps (as a material's: its colour image's alpha is its outline), "
+         "height_map (an image whose dark parts sink into the surface) with height_surface (the image's level that is the "
+         "surface, 0.01 to 1, default 0.5) and depth (metres its darkest sinks, 0 to 2), size (metres, 0.1 to 8, default 1.5), "
+         "aspect (width over length, 0.1 to 10), spread (how much smaller some are, 0 to 0.9), every (metres of path a "
+         "picture at wear 1, 1 to 1000, default 20), turn (0 along the path to 1 any way round), color, roughness, opacity}; "
+         "all wear fades out by 256 m from the camera) and `baked` (bake_path's "
          "frozen stretches: give them back as get_ground_recipe reads them, or `baked_from`, the index of the step "
-         "now whose stretches it keeps); a road also lays a mesh along it (4 cm over the ground, walls down its sides), its look "
+         "now whose stretches it keeps) and `props` (roadside props that place themselves; dress_road puts a ready-made set "
+         "on): up to 16 rules {kit (a kit's name), placing: spaced (one every `spacing` metres), bends (along the outside of "
+         "each bend too tight for `speed` km/h, `lead` metres before and after), drops (where the ground falls `drop` metres "
+         "within `drop_reach` past the edge) or guards (both), side: left, right, both, alternate or outside, `offset` "
+         "metres past the edge, `turn` radians from facing the way its side's traffic runs, `start`, `jitter` 0 to 0.45, "
+         "`seed`, `wires` true with `wire_height`, `wire_sag`, `wire_count` 1 to 6 across `wire_spread` metres}, and "
+         "`prop_changes` (props changed by hand, change_road_prop's: give them back as read); a road also lays a mesh along it (4 cm over the ground, walls down its sides), its look "
          "in `road`: {color (linear 0 to 1, default dark asphalt), roughness (default 0.75), tiling (metres a "
          "texture repeat, default 4), maps (as a material's), soft_edge (0 a hard edge to 1, default 1: its outermost strip "
          "frays into the ground's own layers; not where its edge lies on another road, so roads join)}; dense scatter layers keep off trails and roads (keep_off_paths); "
@@ -2273,6 +2286,11 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                  if (state.road_wear != nullptr) {
                      const RoadWearStats w = state.road_wear->stats();
                      out["roads"]["wear"] = {{"tiles", w.tiles}, {"decals", w.decals}, {"cleared", w.cleared}};
+                 }
+                 if (state.road_props != nullptr) {
+                     const RoadPropsStats p = state.road_props->stats();
+                     out["roads"]["props"] = {{"count", p.props}, {"wires", p.wires}, {"cells", p.cells},
+                                              {"changed", p.changed}, {"makes", p.makes}, {"make_ms", p.make_ms}};
                  }
              }
              if (state.ground_relief != nullptr) {
