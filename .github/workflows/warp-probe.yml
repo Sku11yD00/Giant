@@ -1,0 +1,45 @@
+name: WARP probe
+on:
+  push:
+    branches: ['claude/warp-probe-*']
+jobs:
+  probe:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Install the D3D12 validation layer (Graphics Tools)
+        shell: pwsh
+        run: Add-WindowsCapability -Online -Name "Tools.Graphics.DirectX~~~~0.0.1.0"
+      - uses: actions/cache@v4
+        with:
+          path: .downloads
+          key: downloads-${{ runner.os }}-${{ hashFiles('third_party/CMakeLists.txt') }}
+          restore-keys: downloads-${{ runner.os }}-
+      - run: cmake --preset msvc -DGIANT_REQUIRE_VALIDATION=ON -DGIANT_REQUIRE_DOTNET=ON
+      - run: cmake --build --preset msvc --target giant_render_tests giant_rhi_tests
+      - name: Tests that lost the device
+        shell: pwsh
+        run: |
+          $exe = (Get-ChildItem -Recurse build/msvc -Filter giant_render_tests.exe)[0]
+          $rhi = (Get-ChildItem -Recurse build/msvc -Filter giant_rhi_tests.exe)[0]
+          Push-Location $rhi.DirectoryName
+          & $rhi.FullName 2>&1 | Select-String "error|FAIL|tests," | Select-Object -First 40
+          Pop-Location
+          Set-Location $exe.DirectoryName
+          $tests = "lights a scene on the software", "auto exposure brings", "a dust puff hides", "snow and wet ground under", "a cloud deck seen", "a laid ", "a lamp lights the snow", "draws a blue sky", "a soft shadow crosses", "after rain the flat", "casts sun shadows from shadow pages", "thunderstorm", "a material that casts", "copies of one material", "a rainbow", "a lightning bolt"
+          for ($i = 0; $i -lt $tests.Count; $i += 4) {
+            $batch = @()
+            foreach ($t in $tests[$i..($i + 3)]) {
+              $f = "o$([guid]::NewGuid().ToString('N'))"
+              $batch += @{ f = $f; p = (Start-Process -FilePath $exe.FullName -ArgumentList "`"$t`"" -NoNewWindow -PassThru -RedirectStandardOutput "$f.out" -RedirectStandardError "$f.err") }
+            }
+            foreach ($b in $batch) {
+              if (-not $b.p.WaitForExit(900000)) { $b.p.Kill(); Write-Output "HUNG" }
+              Get-Content "$($b.f).out", "$($b.f).err" | Select-String "\[error|\[ ok|\[FAIL|FAILED" | Select-Object -First 12 | ForEach-Object { $_.Line }
+            }
+          }
+          exit 0
