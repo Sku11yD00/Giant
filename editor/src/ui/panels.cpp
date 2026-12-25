@@ -1503,14 +1503,15 @@ void EditorPanels::draw_terrain_brush() {
         m_state.scatter_brush.enabled = false; // (one brush has the mouse)
         m_state.path_draw.enabled = false;
     }
-    static constexpr const char* k_ops[] = {"raise", "lower", "smooth", "flatten", "paint", "erase"};
-    constexpr int ops = 6;
+    // (hole: a cave's or a dungeon's mouth; fill: ground in a hole again.)
+    static constexpr const char* k_ops[] = {"raise", "lower", "smooth", "flatten", "hole", "fill", "paint", "erase"};
+    constexpr int ops = 8;
     int op = 0;
     for (int k = 0; k < ops; ++k) {
         if (b.op == k_ops[k]) op = k;
     }
     for (int k = 0; k < ops; ++k) {
-        if (k > 0 && k != 4) ImGui::SameLine();
+        if (k > 0 && k != 4 && k != 6) ImGui::SameLine();
         if (ImGui::RadioButton(k_ops[k], op == k)) b.op = k_ops[k];
     }
     if (b.op == "paint" || b.op == "erase") {

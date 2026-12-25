@@ -1257,7 +1257,9 @@ GIANT_TEST("world: the game's damage shows over the kept, is never saved, and it
     GIANT_CHECK(load_cell_damage(rows(8, "0 0 0 0 0 0 0"), c, back, &heights).has_value());     // a short row
     GIANT_CHECK(load_cell_damage(rows(8, eight + " 0"), c, back, &heights).has_value());        // a long one
     GIANT_CHECK(load_cell_damage(rows(12, eight), c, back, &heights).has_value());              // not a power of two
-    GIANT_CHECK(load_cell_damage(rows(8, "0 0 0 0 0 0 0 nan"), c, back, &heights).has_value());
+    GIANT_CHECK(!load_cell_damage(rows(8, "0 0 0 0 0 0 0 nan"), c, back, &heights).has_value() && heights &&
+                std::isnan((*heights)[63])); // a hole (a cave's mouth) is kept by a game save's dented tile
+    GIANT_CHECK(load_cell_damage(rows(8, "0 0 0 0 0 0 0 inf"), c, back, &heights).has_value());
     GIANT_CHECK(load_cell_damage(rows(8, "0 0 0 0 0 0 0 20000"), c, back, &heights).has_value());
     GIANT_CHECK(load_cell_damage("nope", c, back).has_value());
     GIANT_CHECK(!load_cell_damage("{}", c, back).has_value() && back.empty());
