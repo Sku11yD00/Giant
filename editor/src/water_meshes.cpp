@@ -883,7 +883,7 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                 // At a point, the whiter of the stretches either side: a stretch
                 // calmer than its neighbour fades from that white to its own over
                 // its point's width (4 m at least, half its run at most), so the
-                // white thins out below rapids and gathers above them instead of
+                // white thins out below rapids and gathers just above them instead of
                 // starting at a line across the river. A rapid stays all white.
                 const auto point_rapids = [&](usize q) {
                     float most = 0.0f;
@@ -1042,14 +1042,16 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                         bool wrap = false; // the river's course wraps here: corners either side of it
                     };
                     std::vector<Across> cuts{{0.0, sheer ? mine : point_rapids(p)}};
-                    const auto fade_t = [&](usize q) {
-                        const double fade = std::max(4.0, static_cast<double>(w.path[q].width));
+                    // (Gathering above a drop within k_white_gathers: water comes to a lip smooth and glassy,
+                    // and is white from there on down.)
+                    const auto fade_t = [&](usize q, bool gathers) {
+                        const double fade = gathers ? k_white_gathers : std::max(4.0, static_cast<double>(w.path[q].width));
                         return run > 1e-6 ? std::min(fade, 0.5 * run) / run : 0.0;
                     };
-                    if (!sheer && cuts[0].rapids != mine) cuts.push_back({fade_t(p), mine});
+                    if (!sheer && cuts[0].rapids != mine) cuts.push_back({fade_t(p, false), mine});
                     const float last = sheer ? mine : point_rapids(p + 1);
                     if (!sheer && last != mine) {
-                        const double t = 1.0 - fade_t(p + 1);
+                        const double t = 1.0 - fade_t(p + 1, true);
                         if (t > cuts.back().t) {
                             cuts.push_back({t, mine});
                         } else {

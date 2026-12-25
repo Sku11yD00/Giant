@@ -59,6 +59,7 @@ public:
     static constexpr double k_plunge_slope = 0.35; // a fall's stretches (WaterFalls::k_fall_slope)
     static constexpr double k_plunge_least = 1.5;  // metres a fall drops in all, at least (WaterFalls::k_fall_least)
     static constexpr double k_rapids_full = 0.1;
+    static constexpr double k_white_gathers = 1.0; // metres above where it steepens that its white begins
     // A river's surface slope given to the renderer (render::WaterVertex::slope_*,
     // a waterfall's too) is at most this (metres a metre).
     static constexpr double k_slope_most = 10.0;
