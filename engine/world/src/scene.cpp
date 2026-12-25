@@ -1477,6 +1477,47 @@ Json recipe_json(const GroundRecipe& recipe, bool with_baked = true) {
                     step["road"] = std::move(road);
                 }
             }
+            if (s.kind == RecipeStepKind::path && !s.props.empty()) {
+                // (Each rule's numbers that are not the default's.)
+                const RoadPropRule plain;
+                Json props = Json::array();
+                for (const RoadPropRule& p : s.props) {
+                    Json rule = {{"kit", p.kit}};
+                    if (p.placing != plain.placing) rule["placing"] = to_string(p.placing);
+                    if (p.side != plain.side) rule["side"] = to_string(p.side);
+                    const auto put = [&](const char* key, float value, float usual) {
+                        if (value != usual) rule[key] = value;
+                    };
+                    put("spacing", p.spacing, plain.spacing);
+                    put("offset", p.offset, plain.offset);
+                    put("turn", p.turn, plain.turn);
+                    put("start", p.start, plain.start);
+                    put("jitter", p.jitter, plain.jitter);
+                    if (p.seed != plain.seed) rule["seed"] = p.seed;
+                    put("speed", p.speed, plain.speed);
+                    put("lead", p.lead, plain.lead);
+                    put("drop", p.drop, plain.drop);
+                    put("drop_reach", p.drop_reach, plain.drop_reach);
+                    if (p.wires) rule["wires"] = true;
+                    put("wire_height", p.wire_height, plain.wire_height);
+                    put("wire_sag", p.wire_sag, plain.wire_sag);
+                    props.push_back(std::move(rule));
+                }
+                step["props"] = std::move(props);
+                if (!s.prop_changes.empty()) {
+                    Json changes = Json::array();
+                    for (const RoadPropChange& c : s.prop_changes) {
+                        Json change = {{"rule", c.rule}, {"slot", c.slot}};
+                        if (c.removed) change["removed"] = true;
+                        if (c.dx != 0.0f) change["dx"] = c.dx;
+                        if (c.dz != 0.0f) change["dz"] = c.dz;
+                        if (c.turn != 0.0f) change["turn"] = c.turn;
+                        if (!c.kit.empty()) change["kit"] = c.kit;
+                        changes.push_back(std::move(change));
+                    }
+                    step["prop_changes"] = std::move(changes);
+                }
+            }
             if (s.kind == RecipeStepKind::path && !s.baked.empty() && with_baked) {
                 // (Compact: a decal or item a short array, a whole path baked is thousands.)
                 Json baked = Json::array();
@@ -5205,6 +5246,83 @@ bool read_ground_point(const Json& json, GroundPoint& out) {
 // A path step's "baked" stretches (save writes them): each {from, to, decals, layers, items}, a
 // decal a line "x z yaw along across shape r g b opacity roughness softness depth seed" and an
 // item a line "layer item x z scale yaw align sink"; check_recipe_step checks the ranges.
+// A path step's roadside props ("props", "prop_changes"); their limits are check_recipe_step's.
+void read_road_props(Reader& r, const std::string& path, RecipeStep& s, std::string& error) {
+    const Json* props = r.get("props", false);
+    if (props == nullptr || !r.ok()) {
+        if (r.ok() && r.get("prop_changes", false) != nullptr) r.fail("prop_changes", "needs props");
+        return;
+    }
+    if (!props->is_array() || props->size() > k_max_road_prop_rules) {
+        r.fail("props", "must be an array of at most " + std::to_string(k_max_road_prop_rules) + " rules");
+        return;
+    }
+    for (usize k = 0; k < props->size() && error.empty(); ++k) {
+        Reader pr((*props)[k], path + ".props[" + std::to_string(k) + "]", error);
+        RoadPropRule rule;
+        pr.string("kit", rule.kit, true, 128);
+        std::string placing = to_string(rule.placing), side = to_string(rule.side);
+        pr.string("placing", placing, false, 16);
+        pr.string("side", side, false, 16);
+        if (pr.ok()) {
+            if (const auto known = road_prop_placing_from_string(placing)) {
+                rule.placing = *known;
+            } else {
+                pr.fail("placing", "must be spaced, bends or drops");
+            }
+        }
+        if (pr.ok()) {
+            if (const auto known = road_prop_side_from_string(side)) {
+                rule.side = *known;
+            } else {
+                pr.fail("side", "must be left, right, both, alternate or outside");
+            }
+        }
+        pr.number("spacing", rule.spacing, 0.5, 1000.0);
+        pr.number("offset", rule.offset, -32.0, 64.0);
+        pr.number("turn", rule.turn, -7.0, 7.0);
+        pr.number("start", rule.start, 0.0, 1000.0);
+        pr.number("jitter", rule.jitter, 0.0, 0.45);
+        i32 seed = static_cast<i32>(rule.seed);
+        pr.integer("seed", seed, 0, std::numeric_limits<i32>::max());
+        rule.seed = static_cast<u32>(seed);
+        pr.number("speed", rule.speed, 10.0, 300.0);
+        pr.number("lead", rule.lead, 0.0, 100.0);
+        pr.number("drop", rule.drop, 0.25, 100.0);
+        pr.number("drop_reach", rule.drop_reach, 1.0, 32.0);
+        pr.boolean("wires", rule.wires);
+        pr.number("wire_height", rule.wire_height, 0.5, 60.0);
+        pr.number("wire_sag", rule.wire_sag, 0.0, 0.2);
+        pr.finish();
+        s.props.push_back(std::move(rule));
+    }
+    if (!error.empty()) return;
+    const Json* changes = r.get("prop_changes", false);
+    if (changes == nullptr || !r.ok()) return;
+    if (!changes->is_array() || changes->size() > k_max_road_prop_changes) {
+        r.fail("prop_changes", "must be an array of at most " + std::to_string(k_max_road_prop_changes) + " changes");
+        return;
+    }
+    for (usize k = 0; k < changes->size() && error.empty(); ++k) {
+        Reader cr((*changes)[k], path + ".prop_changes[" + std::to_string(k) + "]", error);
+        RoadPropChange change;
+        i32 rule = 0, slot = 0;
+        cr.get("rule", true);
+        cr.get("slot", true);
+        cr.integer("rule", rule, 0, static_cast<i32>(k_max_road_prop_rules) - 1);
+        cr.integer("slot", slot, 0, std::numeric_limits<i32>::max());
+        change.rule = static_cast<u32>(rule);
+        change.slot = static_cast<u32>(slot);
+        cr.boolean("removed", change.removed);
+        cr.number("dx", change.dx, -64.0, 64.0);
+        cr.number("dz", change.dz, -64.0, 64.0);
+        cr.number("turn", change.turn, -7.0, 7.0);
+        cr.string("kit", change.kit, false, 128);
+        cr.finish();
+        s.prop_changes.push_back(std::move(change));
+    }
+}
+
 void read_baked(Reader& r, const std::string& path, RecipeStep& s, std::string& error) {
     const Json* baked = r.get("baked", false);
     if (baked == nullptr || !r.ok()) return;
@@ -5440,6 +5558,8 @@ void read_recipe(Reader& root, GroundRecipe& out, std::string& error) {
                 pr.finish();
                 s.path.push_back(along);
             }
+            if (!error.empty()) return;
+            if (s.kind == RecipeStepKind::path) read_road_props(r, path, s, error);
             if (!error.empty()) return;
             if (s.kind == RecipeStepKind::path) read_baked(r, path, s, error);
             if (!error.empty()) return;

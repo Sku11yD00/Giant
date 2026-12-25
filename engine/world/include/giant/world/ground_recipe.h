@@ -33,6 +33,7 @@
 #include "giant/core/types.h"
 #include "giant/world/height_map.h"
 #include "giant/world/material_maps.h"
+#include "giant/world/road_prop_rules.h"
 #include "giant/world/terrain_brush.h"
 
 #include <memory>
@@ -232,6 +233,11 @@ struct RecipeStep {
     // A trail's or road's baked stretches (above), in order along it, none overlapping: a look, not
     // the ground (recipe_steps_alike leaves them out).
     BakedStretches baked;
+    // A trail's or road's roadside props (road_props.h): the rules standing kits along it (poles
+    // with wires, signs, guard rails on bends and drops), and the props changed by hand. A look,
+    // not the ground.
+    std::vector<RoadPropRule> props;
+    std::vector<RoadPropChange> prop_changes;
 
     // The same name, the same ground (recipe_steps_alike) and, with a map, the same mark.
     bool operator==(const RecipeStep& other) const;

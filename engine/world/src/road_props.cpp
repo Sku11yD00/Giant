@@ -59,6 +59,31 @@ std::string road_prop_rule_problem(const RoadPropRule& r) {
     return {};
 }
 
+std::string road_props_problem(const std::vector<RoadPropRule>& rules, const std::vector<RoadPropChange>& changes) {
+    if (rules.size() > k_max_road_prop_rules) {
+        return "a path takes at most " + std::to_string(k_max_road_prop_rules) + " road prop rules";
+    }
+    if (changes.size() > k_max_road_prop_changes) {
+        return "a path takes at most " + std::to_string(k_max_road_prop_changes) + " changed road props";
+    }
+    for (const RoadPropRule& r : rules) {
+        if (std::string problem = road_prop_rule_problem(r); !problem.empty()) return problem;
+        if (r.kit.size() > 128) return "a road prop rule's kit name is too long";
+    }
+    std::vector<u64> named;
+    named.reserve(changes.size());
+    for (const RoadPropChange& c : changes) {
+        if (c.rule >= rules.size()) return "a changed road prop names a rule the path does not have";
+        if (!(std::abs(c.dx) <= 64.0f && std::abs(c.dz) <= 64.0f)) return "a changed road prop moves at most 64 metres";
+        if (!std::isfinite(c.turn) || std::abs(c.turn) > 7.0f) return "a changed road prop's turn must be within a full turn (radians)";
+        if (c.kit.size() > 128) return "a changed road prop's kit name is too long";
+        named.push_back((u64{c.rule} << 32) | c.slot);
+    }
+    std::sort(named.begin(), named.end());
+    if (std::adjacent_find(named.begin(), named.end()) != named.end()) return "a road prop is changed twice";
+    return {};
+}
+
 namespace {
 
 u64 mix(u64 h) {
