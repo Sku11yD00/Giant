@@ -39,6 +39,7 @@
 #include "giant/world/scene.h"
 
 #include <filesystem>
+#include <future>
 #include <map>
 #include <memory>
 #include <optional>
@@ -346,6 +347,10 @@ private:
 
     render::Renderer* m_renderer;
     ClusterCache m_clusters;
+    // A choppable tree's two cut trunks being prepared on other threads while its whole trunk
+    // is on this one (import waits for them before it imports a chop mesh). After m_clusters:
+    // they end before it does.
+    std::vector<std::future<void>> m_warming;
     std::vector<std::unique_ptr<Mesh>> m_meshes; // stable addresses
     std::unordered_map<std::string, Mesh*> m_by_path;
     u64 m_version = 0;

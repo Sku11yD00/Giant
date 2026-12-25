@@ -79,12 +79,14 @@ struct SceneFrame {
     std::vector<render::Material> materials;
     // Skin materials' looks (render::Material::skin_look; at most
     // render::k_max_skin_looks, later skin materials draw as plain until the
-    // table is made again), and each look's detail normal map's and
-    // displacement map's textures (TextureLibrary refs, k_no_ref for none).
+    // table is made again), and each look's detail normal map's,
+    // displacement map's and transmission map's textures (TextureLibrary
+    // refs, k_no_ref for none).
     std::vector<render::SkinLook> skin_looks;
     std::vector<u32> skin_detail;
     std::vector<u32> skin_displacement;
-    std::vector<u32> skin_key; // each look's key words (k_skin_key_words: MaterialKey bits 19 to 27, 52 to 55, then its gloss)
+    std::vector<u32> skin_transmission;
+    std::vector<u32> skin_key; // each look's key words (k_skin_key_words: MaterialKey bits 19 to 27, 52 to 55, its gloss, its transmission map)
     // Faces with expression wrinkles (FaceWrinkles): an animated entity whose mesh has them
     // takes a slot (at most render::k_max_skin_wrinkles; later ones show none), its head's
     // skin look names it, and pose_faces fills its grid from the entity's pose each frame.
@@ -227,8 +229,8 @@ struct SceneFrame {
     u64 textures_version = ~u64{0};
     // Each material's maps' refs, by address, within one scene_frame call.
     std::unordered_map<const world::MaterialMaps*, std::array<u32, 4>> maps_seen;
-    // Each skin's detail map's and displacement map's refs, by address, the same way.
-    std::unordered_map<const world::SkinLook*, std::array<u32, 2>> skin_seen;
+    // Each skin's detail, displacement and transmission maps' refs, by address, the same way.
+    std::unordered_map<const world::SkinLook*, std::array<u32, 3>> skin_seen;
     // Each hair card look's maps' refs (flow, root, ID), by address, the same way.
     std::unordered_map<const world::HairCardLook*, std::array<u32, 3>> hair_seen;
     // A skin material found the looks full (the table is made again when
@@ -247,8 +249,9 @@ struct SceneFrame {
         // then hair cards' Character Creator numbers and their maps' refs;
         // then skin's gloss (k_skin_gloss_word); then an eye's shade colour and
         // white's and iris's brightness, the shade's reach and the upper lid's shade
-        // and the limbal ring's reach and a painted iris's soft edge (k_eye_more_word).
-        u32 bits[78 + k_hair_key_more_words];
+        // and the limbal ring's reach and a painted iris's soft edge (k_eye_more_word);
+        // then skin's transmission map's ref (k_skin_through_word).
+        u32 bits[79 + k_hair_key_more_words];
         bool operator==(const MaterialKey&) const = default;
     };
     struct MaterialHash {

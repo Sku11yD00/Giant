@@ -19,15 +19,18 @@ namespace giant::editor {
 
 namespace {
 
-// SceneFrame::skin_key's words a look: MaterialKey bits 19 to 27, 52 to 55, then its gloss's.
-constexpr usize k_skin_key_words = 14;
+// SceneFrame::skin_key's words a look: MaterialKey bits 19 to 27, 52 to 55, then its gloss's,
+// then its transmission map's ref's.
+constexpr usize k_skin_key_words = 15;
 constexpr usize k_skin_gloss_word = 56 + SceneFrame::k_hair_key_more_words;
 // SceneFrame::eye_key's words a look: MaterialKey bits 29 to 40, then the k_eye_more_words from
 // k_eye_more_word (MaterialKey's last).
 constexpr usize k_eye_more_word = k_skin_gloss_word + 1;
 constexpr usize k_eye_more_words = 21;
 constexpr usize k_eye_key_words = 12 + k_eye_more_words;
-static_assert(k_eye_more_word + k_eye_more_words <= std::size(SceneFrame::MaterialKey{}.bits), "the eye's words past the material key");
+// Skin's transmission map's ref (MaterialKey's last).
+constexpr usize k_skin_through_word = k_eye_more_word + k_eye_more_words;
+static_assert(k_skin_through_word + 1 == std::size(SceneFrame::MaterialKey{}.bits), "the material key's words");
 // A hair card look's key words: MaterialKey bits 42 to 51, then from k_hair_key_more on
 // (SceneFrame::k_hair_key_more_words of them: Character Creator's numbers and maps).
 constexpr usize k_hair_key_more = 56;
@@ -176,21 +179,27 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
     std::memcpy(&key.bits[18], &w.canopy, 4);
     u32 detail = TextureLibrary::k_no_ref;
     u32 displacement = TextureLibrary::k_no_ref;
+    u32 through = TextureLibrary::k_no_ref;
     if (m.skin && !m.eye && !terrain) {
         const world::SkinLook& s = *m.skin;
-        // Its detail and displacement maps, as the material's own maps are
-        // asked for (only drawn on something with uvs; displacement only
-        // with relief to push).
-        if (out.textures != nullptr && textured && (!s.detail_normal.empty() || !s.displacement.empty())) {
+        // Its detail, displacement and transmission maps, as the material's own maps are
+        // asked for (only drawn on something with uvs; displacement only with relief to
+        // push, transmission only with light to let through).
+        if (out.textures != nullptr && textured &&
+            (!s.detail_normal.empty() || !s.displacement.empty() || !s.transmission_map.empty())) {
             const auto [seen, added] = out.skin_seen.try_emplace(&s);
             if (added) {
                 seen->second[0] = s.detail_normal.empty() ? TextureLibrary::k_no_ref : out.textures->request(s);
                 seen->second[1] = s.displacement.empty() || s.relief_levels == 0 || s.displacement_depth <= 0.0f
                                       ? TextureLibrary::k_no_ref
                                       : out.textures->request_displacement(s);
+                seen->second[2] = s.transmission_map.empty() || !(s.transmission > 0.0f)
+                                      ? TextureLibrary::k_no_ref
+                                      : out.textures->request_transmission(s);
             }
             detail = seen->second[0];
             displacement = seen->second[1];
+            through = seen->second[2];
         }
         key.bits[19] = 1u | (textured && face != k_no_face ? (face + 1u) << 8 : 0u) | // (a face's skin is its own look,
                        (glow != k_no_face ? (glow + 1u) << 16 : 0u);                 // and a glowing one's)
@@ -204,6 +213,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         key.bits[55] = s.relief_levels;
         const float gloss = std::isfinite(s.gloss) ? std::clamp(s.gloss, 0.0f, 1.0f) + 0.0f : 1.0f; // (as the renderer takes it)
         std::memcpy(&key.bits[k_skin_gloss_word], &gloss, 4);
+        key.bits[k_skin_through_word] = through;
         key.bits[14] |= skin_sized ? 4u : 0u;
     }
     if (m.eye && !terrain) {
@@ -276,7 +286,8 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
             for (usize l = 0; l < out.skin_looks.size(); ++l) {
                 if (std::memcmp(&out.skin_key[l * k_skin_key_words], &key.bits[19], 9 * sizeof(u32)) == 0 &&
                     std::memcmp(&out.skin_key[l * k_skin_key_words + 9], &key.bits[52], 4 * sizeof(u32)) == 0 &&
-                    out.skin_key[l * k_skin_key_words + 13] == key.bits[k_skin_gloss_word]) {
+                    out.skin_key[l * k_skin_key_words + 13] == key.bits[k_skin_gloss_word] &&
+                    out.skin_key[l * k_skin_key_words + 14] == key.bits[k_skin_through_word]) {
                     look_index = static_cast<u32>(l);
                     break;
                 }
@@ -292,6 +303,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
             out.skin_key.insert(out.skin_key.end(), &key.bits[19], &key.bits[28]);
             out.skin_key.insert(out.skin_key.end(), &key.bits[52], &key.bits[56]);
             out.skin_key.push_back(key.bits[k_skin_gloss_word]);
+            out.skin_key.push_back(key.bits[k_skin_through_word]);
             render::SkinLook look;
             look.scatter = skin_scatter(s);
             look.strength = s.strength;
@@ -304,6 +316,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
             look.gloss = s.gloss;
             look.detail_normal = out.textures != nullptr ? out.textures->id(detail) : render::k_no_texture;
             look.displacement = out.textures != nullptr ? out.textures->id(displacement) : render::k_no_texture;
+            look.transmission_map = out.textures != nullptr ? out.textures->id(through) : render::k_no_texture;
             // (Mesh units, taken as metres: FBX and glTF imports convert to them, so a CC
             // export's millimetres of pores stay millimetres. A mesh made in other units would
             // be displaced by that many of its own.)
@@ -317,6 +330,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
             out.skin_looks.push_back(look);
             out.skin_detail.push_back(detail);
             out.skin_displacement.push_back(displacement);
+            out.skin_transmission.push_back(through);
         }
         // An eye: looks alike shared the same way.
         if (key.bits[28] != 0u) {
@@ -1501,6 +1515,7 @@ void start_over(const world::Scene& scene, const TerrainMeshes* terrain, const F
     out.skin_looks.clear();
     out.skin_detail.clear();
     out.skin_displacement.clear();
+    out.skin_transmission.clear();
     out.skin_key.clear();
     out.skin_refused = false;
     out.faces.clear();
@@ -2273,6 +2288,9 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
             if (look < out.skin_displacement.size() && out.skin_displacement[look] != TextureLibrary::k_no_ref) {
                 used.push_back(out.skin_displacement[look]);
             }
+            if (look < out.skin_transmission.size() && out.skin_transmission[look] != TextureLibrary::k_no_ref) {
+                used.push_back(out.skin_transmission[look]);
+            }
             const u32 hair = out.material_kind[i].hair_card_look;
             if (hair < out.hair_card_maps.size()) {
                 for (const u32 ref : out.hair_card_maps[hair]) {
@@ -2321,6 +2339,7 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
         for (usize i = 0; i < out.skin_looks.size(); ++i) {
             out.skin_looks[i].detail_normal = out.textures->id(out.skin_detail[i]);
             out.skin_looks[i].displacement = out.textures->id(out.skin_displacement[i]);
+            out.skin_looks[i].transmission_map = out.textures->id(out.skin_transmission[i]);
         }
         for (usize i = 0; i < out.hair_card_looks.size(); ++i) {
             out.hair_card_looks[i].flow_map = out.textures->id(out.hair_card_maps[i][0]);

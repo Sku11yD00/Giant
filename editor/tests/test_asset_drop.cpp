@@ -169,7 +169,7 @@ GIANT_TEST("asset drop: a dropped texture paints the thing, one undo step") {
 
 GIANT_TEST("asset drop: a shown panel opens and is asked to the front once (show_panel, show_assets)") {
     EditorLayout layout;
-    GIANT_CHECK(layout.add_panel({"Assets", "Scene", "Files", DockSlot::bottom, false, 0, nullptr, nullptr}));
+    GIANT_CHECK(layout.add_panel({"Assets", "Scene", "Files", DockSlot::bottom, false, 0, nullptr, nullptr, ""}));
     GIANT_CHECK(layout.show("Assets") && layout.find("Assets")->open);
     GIANT_CHECK(layout.show("Assets")); // asked twice: brought forward once
     const std::vector<std::string> front = layout.take_to_front();

@@ -276,7 +276,14 @@ std::optional<Surface> surface_from_string(std::string_view name);
 // roughness times lobe_roughness[0] and [1] (0.1 to 4), the second
 // `lobe_mix` (0 to 1) of it; `transmission` (0 to 1) of the light from the
 // sun or a shadow-casting lamp passes through its thin parts (ears,
-// fingers); `detail_normal` (an image file, as MaterialMaps' paths; empty:
+// fingers); `transmission_map` (an image file, as MaterialMaps' paths;
+// empty: none) says where it is thin (Character Creator's Transmission
+// Map: white the ears, nostrils and fingers, black where nothing passes):
+// with one, that light is the map's share of it, reddened, whatever the
+// character's size, wherever nothing thicker than such a part (at her size)
+// stands between it and the light; without, the light's way through her by
+// its shadow depths says how much (none through a grown giant).
+// `detail_normal` (an image file, as MaterialMaps' paths; empty:
 // none) is a fine normal map (pores, wrinkles) over the uvs times
 // `detail_tiling` (1 to 256), on top of the material's own, its bumps
 // `detail_strength` (0 to 1) as deep as the map's. Seen so close that the
@@ -302,6 +309,7 @@ struct SkinLook {
     float lobe_roughness[2] = {0.75f, 1.3f};
     float lobe_mix = 0.15f;
     float transmission = 1.0f;
+    std::string transmission_map;
     std::string detail_normal;
     float detail_tiling = 16.0f;
     float detail_strength = 1.0f;

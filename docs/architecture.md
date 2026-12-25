@@ -1155,7 +1155,7 @@ an offline cooker can use it without a device.
   picking the faces that see it).
   In the voxel world (lights part L4, `src/voxel_lamps.h`): each voxel
   has a lamp word beside its light word (a second buffer the size of the
-  light pool, 64 MiB by default, made with it). When a
+  light pool, 128 MiB for 32768 bricks, made with it). When a
   brick is lit (`voxel_light.slang`), the CPU lists the lamps whose sphere
   touches it (a 32 m grid; at most 8, the brightest there first; a brick
   of 2 m voxels or more with more lamps takes those in each eighth of it
@@ -1507,7 +1507,13 @@ triangles but draws ~245,000; a conifer ~500,000.
   file is written beside and renamed, checked by a sum and by its own
   numbers when read (a spoiled one is built again), and the folder holds
   8 GB, the longest unread going first. Change what `build_clusters`
-  gives for the same triangles and that version moves on.
+  gives for the same triangles and that version moves on. A part's
+  far form (`simplify_part`, through `assembly_far_mesh`'s `simplify`)
+  is kept the same way. A choppable tree's two cut trunks are prepared
+  on threads of their own (`ClusterCache::prepare`) while the whole
+  trunk is on the main one, so a first import takes about one trunk's
+  time, not three; a slow import's log line says its seconds step by
+  step (file, cut, far mesh, clusters, assembly parts, upload).
 - **Files' parts** must sit beside the `.assembly` file or in a folder
   under it (no absolute paths, nothing up out of it).
 - **Frame budget.** Importing an assembly builds its far mesh on the
@@ -4968,7 +4974,25 @@ lamps without shadows pass none. Approximations: the sun's depths are
 32-bit over 40 km, so thickness is known to a millimetre or two (lamps'
 much finer; at the default scatter a step is some 1.6 mm of the profile,
 so light through a slowly thickening part can band), and to a texel's
-slope across the nearer surface (8 mm texels on the finest level). A look's `detail_normal` (linear, e.g. BC5)
+slope across the nearer surface (8 mm texels on the finest level).
+A look with a `transmission_map` (linear, one channel: Character
+Creator's Transmission Map, white where she is thin) lets the map's share
+through instead, as Character Creator and its importers do (transmission =
+map x the skin's Subsurface Falloff, 255, 94, 77, `k_skin_through_tint` x
+base colour), on the side facing away from the light alone (max(0, -n.l),
+as theirs: wrapped past the terminator it lit a backlit hand's whole back
+to the knuckles) times `transmission`: the profile through
+the shadow depths was right for a 15 mm slab of broad skin, but an ear's
+5 mm of a face's look passed under 2% red, and the depths' texel of slack
+left only a hard orange line on the helix (the owner's PC, 2026-12-24, 1x
+to 300x). The thickness still gates it: none passes past twice
+`k_skin_through_thin` (3 cm, an ear or a finger with a texel's slack) times
+the character's size, so the head behind a backlit ear or her other hand
+blocks it, and a giant's ears glow as a person's do (a sized look's
+`Instance::max_scale`, below 1 too: a doll's head is not thin). Where the
+map is black no thickness is looked up (most of a body). The map is
+wanted at most 1024 texels a side (`k_skin_through_sharpness`: the glow is
+an ear's breadth) and is not in streaming's feedback. A look's `detail_normal` (linear, e.g. BC5)
 is sampled at the uvs times `detail_tiling` and bends the shading normal
 in the tangent frame turned to it, over the material's own normal map
 (skin pixels rebuild uvs and tangents even without material textures);
@@ -5383,7 +5407,9 @@ of the two skins' scatter, so a person before her does not bleed onto
 her). Light through her thin parts goes by the look's own scatter, not
 the grown one: a grown hand is as thick as it looks and lets nothing
 through (at the grown scatter a 10x hand glowed red, and its shade side
-speckled red where the shadow map's depth was a texel off). Shapes, and
+speckled red where the shadow map's depth was a texel off); with a
+transmission map the map says where it is thin at any size, and only what
+is thicker than her thin parts at her size blocks it. Shapes, and
 scattered things whatever their size, keep the look's own; people's
 figures go by their look's height as their entities do.
 
@@ -6720,12 +6746,67 @@ frame (only while there are ropes) and gives every placement's solids
 again (the same ones wake nothing; lines made running through one of
 its pieces are judged anew where they lie, `Ropes::forget_threaded`:
 piece 3 may be another wall now); a breakable kit's pieces that have
-come loose keep no rope out (`RopeState::set_loose`), so a rope strung
-over a house falls with its roof. A solid put somewhere at once (a kit
+come loose are no longer among them (`RopeState::set_loose`: they are
+movers, below), so a rope strung over a house comes down with its
+roof. A solid put somewhere at once (a kit
 given a taller roof, a hut put back whole when the play stops) does
 not sweep a rope along: one it came to stand over is left under it.
 Imported meshes keep no rope out: they have no collision of any kind
-yet. Stress: three towns of 49 kit houses turned and sized every way
+yet. Solids that move keep it out as well (`RopeMover`,
+`Ropes::set_movers`, at most 1,024, a line minding the nearest 32 of
+those near it; `movers` in `get_ropes`): the editor gives, each frame
+(`RopeState::set_movers`), the cubes and evenly scaled spheres whose
+body falls or swings, where physics and the swings have them, and the
+breakable kits' loose pieces where they lie, those in a cell of the
+ground plan (8 m) that a rope near the camera reaches (one wider than
+a cell wherever it is). A mover is followed by its id from where it
+was as the last step was taken, and a point is met along the way both
+have come since, in the mover's own frame: a crate pushed into a rope
+carries it before it however fast (up to 1.5 m a frame, told by its
+middle; further is a leap, and it is taken as set down anew: what lay
+on it where it was wakes), a rope lying on a crate rides on it (its
+grip is on the crate, unless that would stretch the line), a ball
+rolled at it does not pass through. One set down over a rope at once
+puts it out by the nearest face with no speed. A sleeping line wakes
+when a mover that has moved is at one of its points, or one it could
+lie on is gone. Its length has the last word: a mover faster than the
+line can get out of its way, or one that draws a line held at an end
+tight across itself, would leave it stretched, so after up to 40
+rounds of length and solids by turns (only for a line a mover put a
+point of out that step) a piece left over a quarter too long is put
+right and the line is in the mover by centimetres until it comes
+free. Put by a mover through a solid that stands (a crate come down
+on it over a floor) a point goes as far as the one that stands and
+lies there, the crate on it: nothing pushes back on a mover. With
+frames shorter than the ropes' step a fast mover is ahead of the rope
+by up to a step's way until the step comes, and a line that waits its
+turn over the budget is not swept by what passed it meanwhile.
+Measured: a crate and a ball driven at 1 to 40 m/s through the middle
+of a line between posts (slack 1.3 and 1.02) are never in it; a bar
+spinning through a hanging rope at up to 60 rad/s is in it by less
+than its own thickness. Stress (`GIANT_ROPE_SEED`; six yards by
+default): 60 crates and balls of every size and turn thrown at up to
+15 m/s through 12 hanging ropes and 12 strung lines for 23 s at 60,
+144 and 20 frames a second: none broken, none over 2.4% longer than it
+is at any frame and no piece over a quarter, all at rest out of every
+mover when they stop and again when they are gone. Of 12,400 looks
+that found a line within a centimetre of a mover (not counting the
+rope by a held end that a mover is on, or was half a second before,
+4,000 looks; nor a point of a line drawn all but straight through it
+with no rope left to go round, 115 looks, the deepest 16 cm), 143 had
+a point over 1 cm in it, 47 over 5 cm, none over 20 cm (the deepest
+15), for a third of a second at the longest (most of them a strung line dragged by one
+end's side while its slack is on the other); a frame of the 24 lines
+among the 60 movers costs 0.4 ms. The pass that puts a line's length
+right from its held end makes a long line as a whole no faster than
+it was, its points free to hand their speed on to one another (it
+moved the whole tail below a kink each step, and that was
+speed to it: a rope over 5 m long hung against a ball thrashed at up
+to 30 m/s for good; now it calms, and rests in a minute or two). The
+rule comes in from 24 points and is whole from 32: a rope of up to
+3.45 m leans in a storm and is thrown by a blast or a push as it was
+before (its own test, with what was measured before as its bars;
+longer ones are thrown and lean too, a little less). Stress: three towns of 49 kit houses turned and sized every way
 with 62 lines over them, as roofs come loose, a kit changes and houses
 move and go: in 21,000 looks (every half second, each line) no point
 in a standing piece and no line over a whole roof in the room under
@@ -7141,7 +7222,7 @@ water's window cut out of it is no change) only what lies near a body that
 changed. Ranked again when anything changed or the camera has come 4 m, by
 distance over radius (a big rock far off counts as near as a pebble close
 by); the first 32 go to the renderer
-(FrameInput::water_obstacles, uploaded after the waves: a count then each,
+(FrameInput::water_obstacles, uploaded after the waves: a count, a circle round all they reach (a pixel outside it reads none), then each,
 camera-relative) and the first 128 to physics
 (PhysicsWorld::set_water_obstacles).
 
@@ -12620,6 +12701,28 @@ thread, the GPU's frame, video memory used of the budget, the frame
 averaged and frames a second (`frame_numbers_text`; refreshed twice a
 second so it can be read; what the device does not know is left out).
 
+## The side rail and the Details cards (editor redesign, piece 3)
+
+A thin rail down the window's left edge has a button for every panel
+registered (`EditorLayout::panels`), in the Window menu's groups with a
+short line between: the panel's icon (`PanelSpec::icon`; its first letter
+when it has none), lit while open, with an accent bar while its tab is
+the one shown, and the panel's card (its name and what it is for). A
+click opens a closed panel or brings it to the front, and closes one
+already in front (`show_panel`). A panel added later is on the rail by
+itself; more than fit scroll with the wheel.
+
+The Details panel is a column of cards (`ui/cards.h`): Transform, Shape,
+Look, Light, Physics, Effect and Hair (for what can wear it), each a
+raised, rounded group with its icon and title in bold, folding when the
+title is clicked. A "Find a setting" box over them keeps only the cards
+whose title or settings hold every word typed, any case
+(`setting_matches`, tested), shown open; Esc empties it. A setting that
+differs from its default (rotation, scale, colour, roughness, metallic,
+emissive, glass, visible, body) has a dot in its card's margin: a click
+puts the default back, one undo step through `set_entity`. Any panel can
+use the same cards.
+
 ## Asset thumbnails (editor UI plan, piece 4)
 
 Tiles show a 128-texel picture of the asset where its kind has a maker
@@ -13512,14 +13615,15 @@ nothing carried over from earlier frames, so the image is as sharp moving
 as standing still.
 
 - Every filled voxel has a light word in the light pool, a buffer beside
-  the brick pool in the same pool indices (one u32 per voxel, 2 KiB a
-  brick, 64 MiB for 32768 bricks, made on the first frame with
-  GI): the bounce and sky light reaching it (RGB, 9-bit mantissas over a
+  the brick pool in the same pool indices (two u32 slots per voxel, 4 KiB a
+  brick, 128 MiB for 32768 bricks and twice that for 65536, made on the first
+  frame with GI; the second slot only a thin voxel's, its back face's light): the
+  bounce and sky light reaching it (RGB, 9-bit mantissas over a
   shared exponent, `voxel::pack_light`) and a bit for whether the sun
   reaches it. A word of 0 means "not lit yet".
 - The GPU lights up to `gi_bricks_per_frame` bricks a frame (256 by
   default, at least one; a 256-thread group per brick, its filled voxels
-  listed first (in order within a wave) and lit one a thread, two at most, so
+  listed first (in order within a wave; a thin voxel's two faces as two) and lit one a thread, two at most (four for a brick of thin voxels), so
   a brick takes a voxel's or two's time rather than up to eight in turn: a forest's full bricks with long
   marches made the frame wait on the slowest brick however few were lit), fewer where they cost more than `gi_ms_per_frame` (1.5 ms by
   default; 0: no cap) allows: the renderer takes the "gi" GPU timing a
@@ -13560,7 +13664,41 @@ as standing still.
   leaves them out the same way). What a voxel sends back is lit as
   shading lights a Lambert surface: its colour times the sun over pi
   (when its bit says the sun reaches it) plus its own light word, so
-  light bounces once more each time a brick is lit again. What
+  light bounces once more each time a brick is lit again. A solid voxel's
+  light is its lit face's (its sun bit and light word were found on the
+  side its normal faces): the bounce light's cones (the voxels' gather)
+  take all of it meeting it from its front or
+  side on (a diffuse face is as bright seen grazing as head on, and a wide
+  cone meets flat ground side on far off), none from a little past side on
+  (dot with its normal over 0.1), an occluder only (`voxel_seen_lit_face`).
+  A thin voxel (a wall, floor or roof thinner than the voxel: its faces'
+  normals cancel to under 0.3 of their weight, `voxel::pack_thin_voxel`, a
+  normal code of its own per axis, the one its faces' normals mostly lie
+  along, unpacked as that axis) is lit for each face, its back face's light
+  in its second slot (each face is listed as one to light: a thin voxel
+  costs two gathers). The bounce light's cones take the face on the side
+  of the cone's origin and then treat it as a solid voxel facing that way;
+  shading's lookup the face on the side of the point (out along its
+  normal); reflections, the far field and the voxel view the face towards
+  the eye (`face_slot`, `face_normal`, `seen_normal`): a room's thin wall
+  gives the room its inner face's light, the street its sunlit outer
+  face's. (With one word, found facing up and given only to cones coming
+  down on it, a wall a coarse voxel thick was an occluder to the street
+  beside it, and the shaded street's bounce light stepped where the levels
+  changed.) Voxels whose faces faced nowhere (crowns added as points) are
+  not thin. (A cut at side on for every voxel darkened open outdoor
+  walls 2.7 times: their horizontal cones met the sunlit street black.) A
+  solid voxel facing away with the cone's sample on its front side is one the
+  cone has passed by, not met from behind: a coarse sample is wider than
+  the gap above the surface the cone leaves (the ground under a cone going
+  up from a wall's foot), so it fades to nothing a quarter voxel in front
+  of its centre (`voxel_met`); as an occluder there it lit the foot of a
+  big shaded wall about half as much as with no facing at all.
+  Reflections take it whichever way they meet it
+  (`voxel_seen`). Before this the
+  inside of a shut box was lit by its sunlit roof and walls about two stops
+  under open daylight, whatever their
+  thickness (`tools/indoor_outdoor_probe.py`, 2026-12-24). What
   gets through comes from the sky (`ambient_light`: the physical sky's
   table, or the sky and ground colours by direction).
 - `VoxelLight` picks the bricks on the CPU: a brick just put in a pool
