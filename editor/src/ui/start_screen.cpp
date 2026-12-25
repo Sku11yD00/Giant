@@ -3,6 +3,7 @@
 #include "../editor_layout.h"
 #include "imgui_layer.h"
 #include "look.h"
+#include "soft_ui.h"
 
 #include "giant/core/log.h"
 
@@ -15,17 +16,15 @@
 
 namespace giant::editor {
 
-StartScreen::StartScreen(platform::Window& window, rhi::Device& device, rhi::SwapChain& swap_chain, std::string title,
-                         bool game, bool drawn)
-    : m_window(window), m_device(device), m_swap_chain(swap_chain), m_title(std::move(title)), m_game(game),
-      m_drawn(drawn) {}
+StartScreen::StartScreen(platform::Window& window, std::string title, bool game, bool drawn)
+    : m_window(window), m_title(std::move(title)), m_game(game), m_drawn(drawn) {}
 
 StartScreen::~StartScreen() {
-    if (m_frames == 0) return;
-    char text[160];
-    std::snprintf(text, sizeof(text), "the start screen drew %u frames; the longest took %.2f s (%.2f s of it to record, %.2f s to show)",
-                  m_frames, m_longest_record + m_longest_present, m_longest_record, m_longest_present);
-    log_info("editor", text); // (a driver busy compiling can hold the window's own frames up)
+    if (m_ui == nullptr) return;
+    m_window.end_pixels();
+    char text[96];
+    std::snprintf(text, sizeof(text), "the start screen drew %u frames; the longest wait for one was %.2f s", m_frames, m_longest_wait);
+    log_info("editor", text);
 }
 
 std::string start_screen_count(const rhi::PipelineProgress& progress) {
@@ -44,29 +43,35 @@ const char* start_screen_note(bool game) {
 }
 
 bool StartScreen::show(const rhi::PipelineProgress& progress) {
+    const auto now = std::chrono::steady_clock::now();
+    if (m_called.time_since_epoch().count() != 0) {
+        m_longest_wait = std::max(m_longest_wait, std::chrono::duration<double>(now - m_called).count());
+    }
+    m_called = now;
     if (!m_window.poll_events()) m_closed = true;
     if (!m_drawn || m_failed || progress.seconds < k_shown_after_seconds) return !m_closed;
-    // Thirty times a second is plenty for a bar, and leaves the processor to the compiling.
-    const auto now = std::chrono::steady_clock::now();
+    // Twenty times a second is plenty for a bar, and leaves the processor to the compiling.
     const bool first = m_ui == nullptr;
     const std::chrono::duration<float> since = now - m_last;
-    if (!first && since.count() < 1.0f / 30.0f && progress.done < progress.total) return !m_closed;
-    if (m_window.minimized() || m_device.device_lost()) return !m_closed;
+    if (!first && since.count() < 1.0f / 20.0f && progress.done < progress.total) return !m_closed;
+    if (m_window.minimized()) return !m_closed;
     if (first) {
-        m_ui = ImGuiLayer::create(m_window, m_device, nullptr);
+        log_info("editor", "the start screen is up while the graphics driver compiles the shaders (its null device only holds its fonts)");
+        rhi::DeviceDesc desc;
+        desc.backend = rhi::Backend::null;
+        m_device = rhi::create_device(desc);
+        if (m_device != nullptr) m_ui = ImGuiLayer::create(m_window, *m_device, nullptr);
         if (m_ui == nullptr) {
             m_failed = true; // (the start goes on without)
             return !m_closed;
         }
     }
-    draw(progress, first ? 1.0f / 30.0f : since.count());
+    draw(progress, first ? 1.0f / 20.0f : since.count());
     m_last = std::chrono::steady_clock::now(); // (after it: the first makes the fonts)
     return !m_closed;
 }
 
 void StartScreen::draw(const rhi::PipelineProgress& progress, float delta_seconds) {
-    if (m_window.take_resized()) m_swap_chain.resize(m_window.pixel_width(), m_window.pixel_height());
-
     const std::vector<platform::InputEvent> input = m_window.take_input_events();
     for (const platform::InputEvent& e : input) {
         using Type = platform::InputEvent::Type;
@@ -79,15 +84,9 @@ void StartScreen::draw(const rhi::PipelineProgress& progress, float delta_second
     const ImGuiViewport* view = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(view->Pos);
     ImGui::SetNextWindowSize(view->Size);
-    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::GetStyleColorVec4(ImGuiCol_TitleBg));
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 0.0f);
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.0f);
     ImGui::Begin("##start", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoDocking |
-                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoInputs);
-    ImGui::PopStyleVar(2);
-    ImGui::PopStyleColor();
-
+                     ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoBackground);
     const float width = std::min(520.0f * scale, view->Size.x * 0.8f);
     const float left = (view->Size.x - width) * 0.5f;
     const auto line = [&](const char* text, const ImVec4& color) {
@@ -113,32 +112,29 @@ void StartScreen::draw(const rhi::PipelineProgress& progress, float delta_second
     ImGui::End();
     m_ui->end_frame();
 
-    const auto began = std::chrono::steady_clock::now();
-    rhi::CommandList* cmd = m_device.begin_frame(&m_swap_chain);
-    if (cmd == nullptr) {
-        // (Back buffers a resize could not make: asked for again, as the main loop does.)
-        if (!m_device.device_lost()) m_swap_chain.resize(m_window.pixel_width(), m_window.pixel_height());
-        return;
+    // The new glyphs into the fonts' texture, then all of it by the processor.
+    if (rhi::CommandList* cmd = m_device->begin_frame(nullptr); cmd != nullptr) {
+        m_ui->upload_textures();
+        m_device->end_frame();
     }
-    const rhi::TextureHandle target = m_swap_chain.current_texture();
-    rhi::RenderPassDesc clear;
-    clear.colors[0] = {target, rhi::LoadOp::clear, rhi::Color{0.02f, 0.02f, 0.025f, 1.0f}};
-    cmd->begin_render_pass(clear);
-    cmd->end_render_pass();
-    m_ui->upload_textures();
-    cmd->draw_ui(target, m_ui->frame());
-    m_ui->after_draw(*cmd);
-    const auto recorded = std::chrono::steady_clock::now();
-    m_device.end_frame();
-    const double record = std::chrono::duration<double>(recorded - began).count();
-    const double present = std::chrono::duration<double>(std::chrono::steady_clock::now() - recorded).count();
-    if (record + present > m_longest_record + m_longest_present) {
-        m_longest_record = record;
-        m_longest_present = present;
-    }
-    if (m_frames++ == 0) {
-        log_info("editor", "the start screen is up while the graphics driver compiles the shaders");
-    }
+    const u32 width_px = m_window.pixel_width(), height_px = m_window.pixel_height();
+    const Rgb back = theme_colors(m_ui->theme().theme).app;
+    m_pixels.assign(usize{width_px} * height_px, (u32{back.r} << 16) | (u32{back.g} << 8) | u32{back.b});
+    rhi::TextureId held = 0;
+    SoftTexture read;
+    std::vector<u8> texels;
+    draw_ui_soft(m_ui->frame(), [&](rhi::TextureId id) {
+        if (id != held) {
+            held = id;
+            read = {};
+            const rhi::TextureHandle handle = rhi::texture_from_ui_id(id);
+            const rhi::TextureDesc* desc = m_device->describe(handle);
+            if (desc != nullptr && m_device->read_texture_into(handle, texels)) read = {desc->width, desc->height, texels};
+        }
+        return read;
+    }, m_pixels, width_px, height_px);
+    if (!m_window.show_pixels(m_pixels, width_px, height_px)) return; // (resized just now: the next is tried)
+    ++m_frames;
 }
 
 } // namespace giant::editor

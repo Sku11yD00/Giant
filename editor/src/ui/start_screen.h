@@ -2,6 +2,10 @@
 // first after a new graphics driver or a new build) the driver compiles every shader, which can take
 // a minute: this draws a bar and keeps the window answering, in the editor and in an exported game.
 // A start that is over in a moment, as every later one is, shows none of it.
+//
+// It is drawn by the processor (soft_ui.h) and put in the window by the system: a frame drawn through
+// the graphics device waits for the driver, which held the window up for 2 s and more at a time while
+// it compiled on several threads (PC measurement of 2026-12-25).
 #pragma once
 
 #include "giant/platform/input.h"
@@ -10,6 +14,7 @@
 
 #include <chrono>
 #include <memory>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -24,9 +29,8 @@ public:
     static constexpr double k_shown_after_seconds = 0.4;
 
     // `title`: the game's name, or the editor's. `drawn` false (a hidden run): the window's events are
-    // looked after, nothing is drawn. All of them must outlive it.
-    StartScreen(platform::Window& window, rhi::Device& device, rhi::SwapChain& swap_chain, std::string title,
-                bool game, bool drawn);
+    // looked after, nothing is drawn. The window must outlive it, and have shown no frame of a swap chain yet.
+    StartScreen(platform::Window& window, std::string title, bool game, bool drawn);
     ~StartScreen();
     StartScreen(const StartScreen&) = delete;
     StartScreen& operator=(const StartScreen&) = delete;
@@ -38,23 +42,26 @@ public:
     // The window's focus come or gone and files dropped on it meanwhile, for the first frame after (keys
     // and the mouse are not kept: they were for a window with nothing to press).
     std::vector<platform::InputEvent> take_kept_input() { return std::exchange(m_kept, {}); }
-    u32 frames_drawn() const { return m_frames; } // for tests
+    u32 frames_drawn() const { return m_frames; }            // for tests
+    std::span<const u32> pixels() const { return m_pixels; } // the last one drawn; for tests
 
 private:
     void draw(const rhi::PipelineProgress& progress, float delta_seconds);
 
     platform::Window& m_window;
-    rhi::Device& m_device;
-    rhi::SwapChain& m_swap_chain;
     std::string m_title;
     bool m_game;
     bool m_drawn;
     bool m_closed = false;
     bool m_failed = false;
     u32 m_frames = 0;
-    double m_longest_record = 0.0, m_longest_present = 0.0; // the longest frame, in seconds
+    double m_longest_wait = 0.0; // between two calls of show, in seconds
     std::vector<platform::InputEvent> m_kept;
-    std::unique_ptr<ImGuiLayer> m_ui; // made when it is first shown
+    // Made when it is first shown: its fonts' texture is kept by a null device of its own.
+    std::unique_ptr<rhi::Device> m_device;
+    std::unique_ptr<ImGuiLayer> m_ui;
+    std::vector<u32> m_pixels;
+    std::chrono::steady_clock::time_point m_called{};
     std::chrono::steady_clock::time_point m_last{};
 };
 

@@ -1,5 +1,6 @@
 // The start screen (ui/start_screen.h): the bar while the renderer's pipelines are made on a PC's
 // first start. Hidden window and null device: what it draws is looked at on the PC.
+#include "../src/ui/soft_ui.h"
 #include "../src/ui/start_screen.h"
 
 #include "giant/render/renderer.h"
@@ -7,7 +8,9 @@
 
 #include <SDL3/SDL.h> // (synthetic window events)
 
+#include <algorithm>
 #include <chrono>
+#include <span>
 #include <string>
 #include <thread>
 
@@ -50,38 +53,50 @@ rhi::PipelineProgress at(u32 done, u32 total, double seconds) {
 
 } // namespace
 
-GIANT_TEST("editor: a quick start shows no start screen, a slow one draws its bar and leaves nothing behind") {
+GIANT_TEST("editor: a quick start shows no start screen, a slow one draws its bar") {
     Screen s;
     GIANT_CHECK(s.ok());
     if (!s.ok()) return;
-    const usize textures = s.device->live_resources().size();
     {
-        StartScreen quick(*s.window, *s.device, *s.swap_chain, "Test Game", true, true);
+        StartScreen quick(*s.window, "Test Game", true, true);
         GIANT_CHECK(quick.show(at(0, 10, 0.0)));
         GIANT_CHECK(quick.show(at(10, 10, 0.3)));
         GIANT_CHECK(quick.frames_drawn() == 0);
 
-        StartScreen slow(*s.window, *s.device, *s.swap_chain, "Test Game", true, true);
+        StartScreen slow(*s.window, "Test Game", true, true);
         GIANT_CHECK(slow.show(at(1, 10, 1.0)));
         GIANT_CHECK(slow.frames_drawn() == 1);
         GIANT_CHECK(slow.show(at(1, 10, 1.001))); // (called far oftener than it draws)
         GIANT_CHECK(slow.frames_drawn() == 1);
-        std::this_thread::sleep_for(std::chrono::milliseconds(40));
+        std::this_thread::sleep_for(std::chrono::milliseconds(60));
         GIANT_CHECK(slow.show(at(4, 10, 2.0)));
         GIANT_CHECK(slow.frames_drawn() == 2);
         GIANT_CHECK(slow.show(at(10, 10, 2.01))); // the last is always drawn: the bar ends full
         GIANT_CHECK(slow.frames_drawn() == 3);
         GIANT_CHECK(!slow.closed());
+        // Drawn: mostly the background, with letters and a bar on it, full to its end.
+        const std::span<const u32> p = slow.pixels();
+        GIANT_CHECK(p.size() == usize{800} * 450);
+        if (p.size() == usize{800} * 450) {
+            const u32 back = p[0];
+            usize other = 0, widest = 0;
+            for (usize y = 0; y < 450; ++y) {
+                usize run = 0;
+                for (usize x = 0; x < 800; ++x) {
+                    const u32 c = p[y * 800 + x];
+                    other += c != back ? 1u : 0u;
+                    run = c != back && x > 0 && c == p[y * 800 + x - 1] ? run + 1 : 0;
+                    widest = std::max(widest, run);
+                }
+            }
+            GIANT_CHECK(other > 3000 && other < 40000); // (its text and bar)
+            GIANT_CHECK(widest > 480 && widest < 540);  // (the bar)
+        }
 
-        StartScreen unseen(*s.window, *s.device, *s.swap_chain, "Test Game", false, false);
+        StartScreen unseen(*s.window, "Test Game", false, false);
         GIANT_CHECK(unseen.show(at(1, 10, 5.0)));
         GIANT_CHECK(unseen.frames_drawn() == 0);
     }
-    // Its font's texture is given back.
-    for (u32 i = 0; i < 4; ++i) {
-        if (s.device->begin_frame(nullptr) != nullptr) s.device->end_frame();
-    }
-    GIANT_CHECK(s.device->live_resources().size() == textures);
 }
 
 GIANT_TEST("editor: the start screen's words") {
@@ -127,18 +142,53 @@ GIANT_TEST("editor: files dropped and the focus lost behind the start screen sti
     SDL_Event focus{};
     focus.type = SDL_EVENT_WINDOW_FOCUS_LOST;
     focus.window.windowID = s.window->sdl_window_id_for_tests();
-    StartScreen screen(*s.window, *s.device, *s.swap_chain, "Test", false, true);
+    StartScreen screen(*s.window, "Test", false, true);
     SDL_PushEvent(&focus);
     GIANT_CHECK(screen.show(at(1, 10, 1.0)));
     const auto kept = screen.take_kept_input();
     GIANT_CHECK(!kept.empty() && kept.back().type == platform::InputEvent::Type::focus && !kept.back().down);
     GIANT_CHECK(screen.take_kept_input().empty());
     // Closing it is seen, before it is shown too, and stays seen.
-    StartScreen early(*s.window, *s.device, *s.swap_chain, "Test", false, true);
+    StartScreen early(*s.window, "Test", false, true);
     SDL_Event close{};
     close.type = SDL_EVENT_WINDOW_CLOSE_REQUESTED;
     close.window.windowID = s.window->sdl_window_id_for_tests();
     SDL_PushEvent(&close);
     GIANT_CHECK(!early.show(at(0, 10, 0.1)) && early.closed());
     GIANT_CHECK(!early.show(at(1, 10, 1.0)) && early.frames_drawn() == 1);
+}
+
+GIANT_TEST("editor: a UI drawn by the processor: each pixel once, blended, clipped, textures read between their texels") {
+    // Two triangles, one square of 8 x 8 half-clear red over blue: no line where they meet.
+    const auto red = [](float x, float y, float u, float v) { return rhi::UiVertex{x, y, u, v, 0x800000FFu}; };
+    const std::vector<rhi::UiVertex> v{red(2, 2, 0, 0), red(10, 2, 1, 0), red(10, 10, 1, 1), red(2, 10, 0, 1)};
+    const std::vector<u32> square{0, 1, 2, 0, 2, 3}, beyond{0, 1, 9};
+    rhi::UiDrawCommand cmd;
+    cmd.index_count = 6;
+    cmd.clip_max_x = 16.0f;
+    cmd.clip_max_y = 6.0f; // (its lower half cut off)
+    cmd.texture = 1;
+    std::vector<rhi::UiDrawList> lists{{v, square, {&cmd, 1}}};
+    const std::vector<u8> white{255, 255, 255, 255}, ramp{0, 0, 0, 255, 255, 255, 255, 255};
+    std::vector<u32> p(256, 0x000000FFu);
+    draw_ui_soft({lists}, [&](rhi::TextureId) { return SoftTexture{1, 1, white}; }, p, 16, 16);
+    usize wrong = 0;
+    for (usize y = 0; y < 16; ++y) {
+        for (usize x = 0; x < 16; ++x) {
+            const bool in = x >= 2 && x < 10 && y >= 2 && y < 6;
+            wrong += p[y * 16 + x] != (in ? 0x0080007Fu : 0x000000FFu) ? 1u : 0u;
+        }
+    }
+    GIANT_CHECK(wrong == 0);
+    // A texture of a black and a white texel: a ramp between their middles.
+    std::fill(p.begin(), p.end(), 0u);
+    draw_ui_soft({lists}, [&](rhi::TextureId) { return SoftTexture{2, 1, ramp}; }, p, 16, 16);
+    const auto r = [&](usize x) { return p[3 * 16 + x] >> 16; };
+    GIANT_CHECK(r(2) == 0 && r(9) == 0x80 && r(5) < r(6) && r(4) > 0 && r(4) < r(5));
+    // Things that are not there draw nothing.
+    const std::vector<u32> before = p;
+    draw_ui_soft({lists}, [](rhi::TextureId) { return SoftTexture{}; }, p, 16, 16);
+    lists[0].indices = beyond;
+    draw_ui_soft({lists}, [&](rhi::TextureId) { return SoftTexture{1, 1, white}; }, p, 16, 16);
+    GIANT_CHECK(p == before);
 }

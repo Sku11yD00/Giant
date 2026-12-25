@@ -312,7 +312,7 @@ struct PipelineProgress {
 };
 
 struct PipelineBatchOptions {
-    // Threads to make them on; 0: by the processor (all but one, 16 at the most).
+    // Threads to make them on; 0: by the processor (all but one, 8 at the most).
     u32 threads = 0;
     // Called on the thread that asked: at once, then some sixty times a second, and when all are
     // done. It may draw frames with this device (a progress bar; nothing

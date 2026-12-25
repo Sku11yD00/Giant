@@ -31,7 +31,7 @@
 // foliage_instances; 4096 to 4194304, 64 bytes each; default 524288): dense grass grown past
 // it is thinned alike. Set at start-up, never mid-game (stress tests of denser fields).
 // --pipeline-threads N: the graphics pipelines are made on N threads as it starts (1 to 64; default
-// all of the processor's but one, 16 at the most): how a first start goes on a smaller processor.
+// all of the processor's but one, 8 at the most): how a first start goes on a smaller processor.
 // --muted starts the run with every sound muted (the gates and probes, beside someone's own
 // work): the toolbar's speaker button, Ctrl+M or mute_sounds lets them be heard again. Not kept.
 #include "chat_bridge.h"
@@ -655,7 +655,7 @@ int run(const Options& options) {
     {
         // (Its first start on a PC, the driver compiles the shaders: a bar meanwhile, and the window
         // answers. For the editor and an exported game alike.)
-        editor::StartScreen start(*window, *device, *swap_chain, window_desc.title, !options.game.empty(), !options.hidden);
+        editor::StartScreen start(*window, window_desc.title, !options.game.empty(), !options.hidden);
         renderer_desc.progress = [&start](const rhi::PipelineProgress& p) {
             if (!start.show(p) && p.done < p.total) {
                 // Closed meanwhile. What the driver has under way cannot be stopped and takes it up to
@@ -676,7 +676,6 @@ int run(const Options& options) {
     if (renderer == nullptr) {
         return 1;
     }
-    const u64 start_frames = device->frames_completed(); // the start screen's: --frames counts from here
     log_info("editor", "renderer ready"); // (start-up's steps, so a run that dies in one says which)
 
     editor::MeshLibrary meshes(renderer.get(), "giant_cache/clusters"); // after the renderer: released first
@@ -2565,7 +2564,7 @@ int run(const Options& options) {
             report_start = now;
             report_frames = 0;
         }
-        if (options.max_frames != 0 && device->frames_completed() - start_frames >= options.max_frames) {
+        if (options.max_frames != 0 && device->frames_completed() >= options.max_frames) {
             break;
         }
         mark(editor::FramePhase::tail);
@@ -2574,7 +2573,7 @@ int run(const Options& options) {
     menus.store(); // (a game: its settings as they are now, the window's size with them)
     device->wait_idle();
     if (unseen_image.valid()) device->destroy(unseen_image);
-    log_info("editor", "rendered " + std::to_string(device->frames_completed() - start_frames) + " frames");
+    log_info("editor", "rendered " + std::to_string(device->frames_completed()) + " frames");
     const u32 validation_errors = device->validation_errors();
     swap_chain.reset(); // swap chains go before their device
     if (validation_errors > 0) {

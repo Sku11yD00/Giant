@@ -18,9 +18,9 @@ u32 pipeline_threads(u32 hardware) {
 
 float pipeline_part_made(u64 bytes, double seconds) {
     if (!(seconds > 0.0)) return 0.0f;
-    // A resolve shader of 600 KB takes a graphics driver 10 to 20 s (NVIDIA, PC measurement of
+    // A resolve shader of 600 KB takes a graphics driver some 20 s, more beside others (NVIDIA, PC measurement of
     // 2026-12-25): two thirds of the bar after about as long as it takes, creeping on past that.
-    constexpr double k_seconds_a_byte = 2.0e-5;
+    constexpr double k_seconds_a_byte = 3.0e-5;
     const double expected = std::max(static_cast<double>(bytes) * k_seconds_a_byte, 0.02);
     return static_cast<float>(std::min(1.0 - std::exp(-seconds / expected), 0.98));
 }

@@ -222,14 +222,17 @@ follow without touching the renderer.
   each, on one of 32 threads. So `Renderer::init` puts them on a
   `PipelineList` and has them made together:
   `Device::create_pipelines` compiles on threads of its own
-  (`src/pipeline_batch.h`: all of the processor's but one, 16 at the most,
+  (`src/pipeline_batch.h`: all of the processor's but one, 8 at the most: 31 s; more do
+  not help, the largest few take that long each,
   the largest shaders first) and returns the handles in the order asked;
   the device's pool, its messages and a lost GPU are looked at only on the
   calling thread. That thread meanwhile calls `progress`
-  (`RendererDesc::progress`), which may draw frames of its own: the
+  (`RendererDesc::progress`): the
   editor's `StartScreen` (`editor/src/ui/start_screen.h`) shows a bar once
   the making has taken 0.4 s, in the editor and in an exported game, and
-  keeps the window answering. Closing the window meanwhile ends the program
+  keeps the window answering. The processor draws it (`soft_ui.h`) and the
+  system puts it in the window (`Window::show_pixels`): frames drawn through
+  the device waited for the busy driver, 2 s and more at a time. Closing the window meanwhile ends the program
   at once (`platform::end_process_now`): the driver cannot be stopped, and
   finishing what it had under way took 50 s. The log says how long it took,
   on how many threads, and the three longest. `--pipeline-threads N` sets

@@ -13,8 +13,10 @@
 namespace giant::rhi {
 
 // How many threads a batch takes on a processor of `hardware` threads (0: not known): one is left
-// for the window, and past k_most_pipeline_threads more only take memory.
-inline constexpr u32 k_most_pipeline_threads = 16;
+// for the window, and more than k_most_pipeline_threads only take memory: the renderer's largest few take
+// a driver 25 to 30 s each, side by side or not (a first start on a Ryzen 9950X3D and an RTX 5090, 2026-12-25:
+// 1 thread 133 s, 4 threads 51 s, 5 37 s, 6 36 s, 7 31 s, 10 32 s, 16 33 s).
+inline constexpr u32 k_most_pipeline_threads = 8;
 u32 pipeline_threads(u32 hardware);
 
 // How much of a thing of `bytes` of shader code is made after `seconds`, as a guess for a progress
