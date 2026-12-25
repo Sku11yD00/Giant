@@ -14,6 +14,9 @@ size in metres (default 12 and 0.25).
          pictures of the notch at stages 4 and 8, the stump and top, then the top cut into logs
   many   a line of blows fells every tree across the wood at once, then blows from above cut the
          fallen tops into logs: frame times while they fall and roll, what the forest counts
+  import the file's tree read in the background, first as the scene is made and then again in the
+         standing wood: every frame's time while it loads, then the same with the editor waiting
+         for it (needs CHOP_ASSEMBLY, and no CHOP_MATERIALS)
   keep   the damage kept with the scene and the simulation stopped: stumps and tops must stay
 
 CHOP_STEPS: the steps to run (default one,many,keep). CHOP_EDITOR_OPTIONS: more options for the editor ("--backend null --hidden" to run with no GPU).
@@ -32,7 +35,35 @@ RESOLUTION = (3840, 2160)
 TREES = [("broadleaf", 1), ("broadleaf", 2), ("conifer", 1)]
 
 
-def plant(tool, spacing, half):
+def import_behind(editor, own, replace, label):
+    """The file's kit made in the background, with every frame's time until it is there."""
+    began = time.perf_counter()
+    recorded = editor.begin_frames()
+    times, asks, slow_ask = [], 0, 0.0
+    while True:
+        asked = time.perf_counter()
+        made = editor.tool("create_kit", {"name": "chop_own", "from_file": own, "sway": 0.1, "replace": replace, "background": True})
+        slow_ask = max(slow_ask, (time.perf_counter() - asked) * 1000.0)
+        asks += 1
+        if not made.get("loading"):
+            break
+        if time.perf_counter() - began > 300.0:
+            raise RuntimeError(f"still loading after 300 s: {made}")
+        editor.hover(10)
+        times, recorded = editor.read_frames(times, recorded)
+    took = time.perf_counter() - began
+    editor.hover(20)  # (the frames that make the scene anew)
+    times, recorded = editor.read_frames(times, recorded)
+    editor.end_frames(times)
+    print(f"chop_probe: import {label}: {took:.1f} s in the background ({asks} asks, the slowest answered in {slow_ask:.1f} ms): "
+          f"{describe(frame_stats(times))}")
+    for frame in sorted(editor.slow, key=lambda f: -f["ms"])[:5]:
+        longest = sorted(frame["phases"].items(), key=lambda x: -x[1])[:4]
+        print(f"chop_probe: import {label}: a {frame['ms']:.1f} ms frame: " + ", ".join(f"{k} {v:.1f}" for k, v in longest))
+    return made
+
+
+def plant(editor, tool, spacing, half):
     items = []
     for kind, seed in TREES:
         name = f"chop_{kind}{seed}"
@@ -52,7 +83,10 @@ def plant(tool, spacing, half):
         began = time.perf_counter()
         if not materials:
             # The file whole, as an export arrives: a piece for each material its parts name.
-            made = tool("create_kit", {"name": "chop_own", "from_file": own, "sway": 0.1})
+            if "import" in os.environ.get("CHOP_STEPS", "").split(","):
+                made = import_behind(editor, own, False, "first")
+            else:
+                made = tool("create_kit", {"name": "chop_own", "from_file": own, "sway": 0.1})
             for piece in made.get("made_of", []):
                 print(f"chop_probe: piece {piece.get('name')}: {piece.get('mesh')}")
         for k, material in enumerate(materials):
@@ -181,7 +215,7 @@ def main() -> int:
         tool("create_terrain", {"from": [-ground, -ground], "to": [ground - 1, ground - 1], "samples": 32,
                                 "hills": {"base": 10, "amplitude": 0.0, "size": 500, "octaves": 1, "seed": 5}})
         tool("set_terrain_material", {"base_color": [0.22, 0.26, 0.14], "roughness": 0.9})
-        plant(tool, spacing, half)
+        plant(editor, tool, spacing, half)
         tool("set_render_settings", ALL_ON)
         y = tool("get_terrain", {"points": [[0.0, 0.0]]})["heights"][0]
         tool("set_camera", {"position": [0.0, y + 1.7, 0.0], "look_at": [10.0, y + 1.7, 0.0]})
@@ -189,6 +223,13 @@ def main() -> int:
         scatter = tool("get_scatter")
         print(f"chop_probe: the scatter placed {scatter['points']} trees ({scatter['instances']} instances)")
         print(f"chop_probe: standing: {describe(frames(editor))}")
+        own = os.environ.get("CHOP_ASSEMBLY")
+        if own and not os.environ.get("CHOP_MATERIALS") and "import" in os.environ.get("CHOP_STEPS", "").split(","):
+            import_behind(editor, own, True, "again in the wood")
+            _, ms = timed(tool, "create_kit", {"name": "chop_own", "from_file": own, "sway": 0.1, "replace": True})
+            print(f"chop_probe: import again in the wood, the editor waiting for it: {ms / 1000.0:.1f} s")
+            settle(editor, 6000)
+            print(f"chop_probe: standing after the imports: {describe(frames(editor))}")
         tool("simulate", {"on": True})
         settle(editor, 600)
 
