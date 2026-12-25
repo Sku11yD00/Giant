@@ -1346,6 +1346,7 @@ FogWalk fog_walk(Sky s, float3 dir, float limit, float near = k_fall_near) {
             const uint i = firstbitlow(left);
             float4 shape = sky_zone(s, i, 0u);
             const float along = dot(shape.xy, dir.xz);
+            const float middle = dot(shape.xy, shape.xy);
             // Seen from outside, a bank: its rim uneven and its fog billowed, by the noise where the
             // ray passes nearest its middle or meets the ground (none of it close by, and none for
             // the camera in it: it is in the weather itself).
@@ -1353,6 +1354,13 @@ FogWalk fog_walk(Sky s, float3 dir, float limit, float near = k_fall_near) {
             w.bank[i] = 0.0;
             w.sunlit[i] = 0.0;
             const float bank = sky_zone(s, i, 64u).x * (1.0 - sky_zone_reach(shape, float2(0.0, 0.0)));
+            const float widest = shape.z + shape.w * 0.45;
+            if (flat2 > 1e-8 && (along < 0.0 ? middle : middle - along * along / flat2) > widest * widest) {
+                [unroll] for (uint k = 0u; k < 3u; ++k) {
+                    w.rims[i * 3u + k] = float2(0.0, 0.0);
+                }
+                continue; // (the ray does not come by it)
+            }
             if (bank > 0.0) {
                 const float down = dir.y < -1e-5 ? max(s.cam_alt - s.fog_floor, 0.0) / -dir.y : k_fog_end;
                 const float at = min(max(along / max(flat2, 1e-6), 0.0), down);
@@ -1365,7 +1373,6 @@ FogWalk fog_walk(Sky s, float3 dir, float limit, float near = k_fall_near) {
                 w.bank[i] = bank;
                 w.sunlit[i] = bank * cloud_mean_shade_of(s, sky_zone(s, i, 16u).xy);
             }
-            const float middle = dot(shape.xy, shape.xy);
             [unroll] for (uint k = 0u; k < 3u; ++k) {
                 const float rim = shape.z - shape.w * ((float(k) + 0.5) / 3.0);
                 // (Straight up or down: all of the ray in it or none.)
@@ -2667,9 +2674,10 @@ float3 bolt_glow(Sky s, float3 dir, float distance, float cloud_first, float clo
     const float cloud_last = min(cloud_end, distance);
     const float before = saturate((at - cloud_first) / max(cloud_last - cloud_first, 100.0));
     const float hidden = pow(max(cloud_through, 1e-4), before);
+    FogWalk walk = fog_walk(s, dir, min(at, 30000.0)); // (what falls in the zones is in `cloud_through`)
     return float3(0.8, 0.86, 1.0) *
            (min(most, 1.0) * hidden * s.bolt_light * k_bolt_radiance * exp(-at / k_bolt_air) *
-            fog_transmittance(s, dir, min(at, 30000.0)));
+            fog_walk_to(s, dir, walk, min(at, 30000.0)));
 }
 
 // The same with the sun unshadowed and no lamps (where neither can be found).

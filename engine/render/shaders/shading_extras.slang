@@ -494,7 +494,9 @@ float3 under_sky(Sky s, float3 color, float3 dir, float distance, uint2 pixel, o
     float cloud_through;
     color = clouds_and_fog(s, color, dir, distance, pixel, through, first, cloud_end, cloud_through);
     if (bolt) {
-        color = rainbow(s, color, dir, min(distance, first));
+        // (What falls in a weather zone may begin at the camera, and the bow stands on it: with
+        // zones, as far as the clouds' end.)
+        color = rainbow(s, color, dir, min(distance, s.zone_count > 0u ? cloud_end : first));
         color += bolt_glow(s, dir, distance, first, cloud_end, cloud_through);
     }
     return apply_falling(s, color, dir, distance);
@@ -541,7 +543,9 @@ float3 under_sky_lit(Sky s, Extras e, Frame f, float3 color, float3 dir, float d
     float cloud_through;
     color = clouds_and_fog(s, color, dir, distance, pixel, through, first, cloud_end, cloud_through);
     if (bolt) {
-        color = rainbow(s, color, dir, min(distance, first));
+        // (What falls in a weather zone may begin at the camera, and the bow stands on it: with
+        // zones, as far as the clouds' end.)
+        color = rainbow(s, color, dir, min(distance, s.zone_count > 0u ? cloud_end : first));
         color += bolt_glow(s, dir, distance, first, cloud_end, cloud_through);
     }
     const Falling drops = falling_drops(s, color, dir, distance);
