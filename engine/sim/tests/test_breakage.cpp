@@ -635,3 +635,191 @@ GIANT_TEST("breakage: a ray names the kit piece it met; shots wear a piece until
     run(physics, follow, scene, 1);
     GIANT_CHECK(shoot(follow, t, 1, 1e6f) == 0);
 }
+
+namespace {
+
+// A cube's corners as a hull (half a metre out each way: a 1 m block at scale 1).
+std::vector<Vec3> block_hull() {
+    std::vector<Vec3> h;
+    for (const float x : {-0.5f, 0.5f}) {
+        for (const float y : {-0.5f, 0.5f}) {
+            for (const float z : {-0.5f, 0.5f}) h.push_back({x, y, z});
+        }
+    }
+    return h;
+}
+
+// A pre-cut file's kit: an uncut look (0), a bottom block (1), and a top block (2, a mesh
+// piece by its hull) cut into two halves (3 and 4, level 2).
+world::Kit precut() {
+    world::Kit k;
+    k.name = "precut";
+    k.breakable = true;
+    world::KitPiece whole;
+    whole.shape = world::Shape::mesh;
+    whole.mesh = "pillar.glb|Pillar_whole";
+    whole.whole = true;
+    whole.transform.position = {0.0, 1.0, 0.0};
+    whole.transform.scale = {1.0f, 2.0f, 1.0f};
+    k.pieces.push_back(whole);
+    world::KitPiece bottom = cube({0.0, 0.5, 0.0}, {1.0f, 1.0f, 1.0f});
+    bottom.level = 1;
+    bottom.material.surface = world::Surface::concrete;
+    k.pieces.push_back(bottom);
+    world::KitPiece top;
+    top.shape = world::Shape::mesh;
+    top.mesh = "pillar.glb|L1_top";
+    top.level = 1;
+    top.hull = block_hull();
+    top.transform.position = {0.0, 1.5, 0.0};
+    top.material.surface = world::Surface::concrete;
+    k.pieces.push_back(top);
+    for (const double y : {1.25, 1.75}) {
+        world::KitPiece half;
+        half.shape = world::Shape::mesh;
+        half.mesh = y < 1.5 ? "pillar.glb|L2_top_a" : "pillar.glb|L2_top_b";
+        half.parent = 2;
+        half.level = 2;
+        half.hull = block_hull();
+        half.transform.position = {0.0, y, 0.0};
+        half.transform.scale = {1.0f, 0.5f, 1.0f};
+        half.material.surface = world::Surface::concrete;
+        k.pieces.push_back(half);
+    }
+    return k;
+}
+
+} // namespace
+
+GIANT_TEST("breakage: a pre-cut kit stands as its first level, a broken piece comes apart into the pieces cut from it") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    ScenePhysics follow(physics);
+    Scene scene;
+    ground(scene);
+    scene.kits.push_back(precut());
+    const EntityId t = place(scene, "precut", {0.0, 0.0, 0.0});
+    run(physics, follow, scene, 1);
+    // Standing: the two first-level blocks (the top by its hull), 2 m tall; the uncut look and
+    // the halves are not in the way.
+    const auto top_hit = physics.raycast({0.0, 10.0, 0.0}, {0.0f, -1.0f, 0.0f}, 20.0);
+    GIANT_CHECK(top_hit && std::fabs(top_hit->point.y - 2.0) < 0.02 && follow.entity_of(top_hit->body) == t);
+    const auto side = physics.raycast({5.0, 1.5, 0.0}, {-1.0f, 0.0f, 0.0f}, 10.0);
+    GIANT_CHECK(side && std::fabs(side->point.x - 0.5) < 0.02);
+    GIANT_CHECK(follow.owner_of(side->body, side->part).piece == 2u); // the hull's part names the top block
+    // A blow on the top block: it splits, its two halves come loose (and only they).
+    GIANT_CHECK(follow.impact({0.6, 1.5, 0.0}, 0.3f, 6000.0f) == 2);
+    GIANT_CHECK(follow.stats().loose_pieces == 2);
+    const PiecePose* split = loose(follow, t, 2);
+    GIANT_CHECK(split != nullptr && split->split && !split->moving());
+    GIANT_CHECK(loose(follow, t, 0) == nullptr && loose(follow, t, 1) == nullptr);
+    const PiecePose* a = loose(follow, t, 3);
+    const PiecePose* b = loose(follow, t, 4);
+    GIANT_CHECK(a != nullptr && b != nullptr && !a->split && !b->split && a->moving() && b->moving());
+    // Thrown from where they were cut (the top block's place), away from the blow.
+    GIANT_CHECK(a != nullptr && std::fabs(a->at.position.y - 1.25) < 0.05);
+    GIANT_CHECK(b != nullptr && std::fabs(b->at.position.y - 1.75) < 0.05);
+    for (int i = 0; i < 600 && (loose(follow, t, 3)->moving() || loose(follow, t, 4)->moving()); ++i) {
+        run(physics, follow, scene, 1);
+    }
+    a = loose(follow, t, 3);
+    b = loose(follow, t, 4);
+    GIANT_CHECK(!a->moving() && !b->moving());
+    GIANT_CHECK(a->at.position.x < -0.3 && b->at.position.x < -0.3); // knocked off the bottom block (-x)
+    GIANT_CHECK(a->at.position.y < 1.5 && b->at.position.y < 1.5);
+    // The bottom block stands: 1 m tall now.
+    const auto after = physics.raycast({0.0, 10.0, 0.0}, {0.0f, -1.0f, 0.0f}, 20.0);
+    GIANT_CHECK(after && std::fabs(after->point.y - 1.0) < 0.02 && follow.entity_of(after->body) == t);
+    // Reset: whole again.
+    follow.reset_poses();
+    GIANT_CHECK(follow.stats().broken_kits == 0 && follow.piece_poses().empty());
+    const auto again = physics.raycast({0.0, 10.0, 0.0}, {0.0f, -1.0f, 0.0f}, 20.0);
+    GIANT_CHECK(again && std::fabs(again->point.y - 2.0) < 0.02);
+}
+
+GIANT_TEST("breakage: a piece's own strength wins over its kit's; an anchored piece holds without the ground") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    ScenePhysics follow(physics);
+    Scene scene;
+    ground(scene);
+    world::Kit k = tower(true);
+    k.pieces[1].strength = 50000.0f; // the middle block is far stronger than the rest
+    scene.kits.push_back(k);
+    // A sign: a post (0), a board hung off a wall far above (1, anchored), and a lamp by the
+    // board, held only by it (2).
+    world::Kit sign;
+    sign.name = "sign";
+    sign.breakable = true;
+    sign.pieces.push_back(cube({0.0, 0.5, 0.0}, {0.2f, 1.0f, 0.2f}));
+    sign.pieces.push_back(cube({3.0, 5.0, 0.0}, {1.0f, 1.0f, 0.2f}));
+    sign.pieces[1].anchor = true;
+    sign.pieces.push_back(cube({4.0, 5.0, 0.0}, {1.0f, 1.0f, 0.2f}));
+    scene.kits.push_back(sign);
+    const EntityId t = place(scene, "tower", {0.0, 0.0, 0.0});
+    const EntityId s = place(scene, "sign", {20.0, 0.0, 0.0});
+    run(physics, follow, scene, 1);
+    // A blow the kit's strength gives way to but the middle block's does not.
+    GIANT_CHECK(follow.impact({0.6, 1.5, 0.0}, 0.3f, 6000.0f) == 0 && follow.stats().broken_kits == 0);
+    GIANT_CHECK(follow.impact({0.6, 1.5, 0.0}, 0.3f, 90000.0f) == 2);
+    GIANT_CHECK(loose(follow, t, 1) != nullptr && loose(follow, t, 2) != nullptr);
+    // The post knocked out: the anchored board and the lamp it holds stay up.
+    GIANT_CHECK(follow.impact({20.2, 0.5, 0.0}, 0.3f, 6000.0f) == 1);
+    GIANT_CHECK(loose(follow, s, 0) != nullptr && loose(follow, s, 1) == nullptr && loose(follow, s, 2) == nullptr);
+    // The board knocked out: the lamp falls with it.
+    GIANT_CHECK(follow.impact({23.0, 5.0, 0.2}, 0.3f, 6000.0f) == 2);
+    GIANT_CHECK(loose(follow, s, 1) != nullptr && loose(follow, s, 2) != nullptr);
+}
+
+GIANT_TEST("breakage: a hull piece's bounds are its own however far its origin, and a blow splits one level at a time") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    ScenePhysics follow(physics);
+    Scene scene;
+    ground(scene);
+    world::Kit k;
+    k.name = "offset";
+    k.breakable = true;
+    // A bottom block, and a top block whose hull sits 1 to 2 m up from an origin at the kit's (as
+    // Blender leaves pieces split off one object).
+    k.pieces.push_back(cube({0.0, 0.5, 0.0}, {1.0f, 1.0f, 1.0f}));
+    world::KitPiece top;
+    top.shape = world::Shape::mesh;
+    top.level = 1;
+    for (const Vec3& v : block_hull()) top.hull.push_back(v + Vec3{0.0f, 1.5f, 0.0f});
+    k.pieces.push_back(top);
+    // Cut from the top: two halves, the upper cut again into two quarters.
+    for (const float y : {1.25f, 1.75f}) {
+        world::KitPiece half;
+        half.shape = world::Shape::mesh;
+        half.parent = 1;
+        half.level = 2;
+        for (const Vec3& v : block_hull()) half.hull.push_back(Vec3{v.x, v.y * 0.5f, v.z} + Vec3{0.0f, y, 0.0f});
+        k.pieces.push_back(half);
+    }
+    for (const float x : {-0.25f, 0.25f}) {
+        world::KitPiece quarter;
+        quarter.shape = world::Shape::mesh;
+        quarter.parent = 3;
+        quarter.level = 3;
+        for (const Vec3& v : block_hull()) quarter.hull.push_back(Vec3{v.x * 0.5f, v.y * 0.5f, v.z} + Vec3{x, 1.75f, 0.0f});
+        k.pieces.push_back(quarter);
+    }
+    scene.kits.push_back(k);
+    const EntityId t = place(scene, "offset", {0.0, 0.0, 0.0});
+    run(physics, follow, scene, 1);
+    const auto top_hit = physics.raycast({0.0, 10.0, 0.0}, {0.0f, -1.0f, 0.0f}, 20.0);
+    GIANT_CHECK(top_hit && std::fabs(top_hit->point.y - 2.0) < 0.02);
+    // The top alone comes loose (its bounds 1 to 2 m, not -2 to 2: the bottom keeps its footing),
+    // as its two halves; the upper half falls whole, its quarters for another blow.
+    GIANT_CHECK(follow.impact({0.6, 1.5, 0.0}, 0.3f, 6000.0f) == 2);
+    GIANT_CHECK(loose(follow, t, 0) == nullptr);
+    GIANT_CHECK(loose(follow, t, 1) != nullptr && loose(follow, t, 1)->split);
+    GIANT_CHECK(loose(follow, t, 2) != nullptr && loose(follow, t, 2)->moving());
+    GIANT_CHECK(loose(follow, t, 3) != nullptr && !loose(follow, t, 3)->split && loose(follow, t, 3)->moving());
+    GIANT_CHECK(loose(follow, t, 4) == nullptr && loose(follow, t, 5) == nullptr);
+    // Each falls where its mesh is drawn: the halves start at their own heights, not about the origin.
+    for (int i = 0; i < 600 && (loose(follow, t, 2)->moving() || loose(follow, t, 3)->moving()); ++i) run(physics, follow, scene, 1);
+    const auto after = physics.raycast({0.0, 10.0, 0.0}, {0.0f, -1.0f, 0.0f}, 20.0);
+    GIANT_CHECK(after && after->point.y < 1.6);
+}

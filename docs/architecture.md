@@ -4180,9 +4180,68 @@ kit change) mends it too, while a colour change keeps the break.
 
 Known limits: `impact` walks every entity (fine for a town; a cell index
 later); loose pieces stay in their kit's render cell however far they roll;
-mesh and decal pieces never come loose (only cubes, spheres and planes
-collide, and no sphere flattened under a centimetre); the part index assumes every piece built a shape; damage is not
-saved (N4 part 8); pieces break whole, never into smaller bits.
+decal pieces never come loose, nor a mesh piece without a hull (only
+cubes, spheres, planes and hulls collide, and no sphere flattened under a
+centimetre); the part index assumes every piece built a shape; damage is not
+saved (N4 part 8); a hand-made kit's pieces break whole (a pre-cut file's
+come apart by level, below).
+
+### Pre-cut breakable files (destruction PR 1)
+
+A glTF file cut in Blender as `docs/breakable-files.md` says (a root empty
+with the extra `giant_breakable`, an optional `<name>_whole`, pieces named
+`L1_` to `L4_` nested by parenting, optional `<piece>_col` convex children,
+and the extras `giant_material`, `giant_strength`, `giant_support`,
+`giant_anchor`) is read by `geometry::read_breakable_gltf`
+(`giant/geometry/breakable.h`): each piece's transform relative to the root,
+its level, its parent, its material (its own, else inherited), and a hull
+of at most 64 points (`hull_points`: the `_col` child's points if it has
+one, else its mesh's; farthest points along spread directions (passes of 64 to 512) when
+there are more). What is wrong with an object (no level in its name, a
+level that does not follow its parent's, under 5 cm, over 2000 triangles,
+over 64 children, a material no one knows, a duplicate name) is a problem
+listed per object; the piece is kept where it can be. A file without the
+root extra is an ordinary mesh file.
+
+`create_kit` with `from_file` naming such a file makes a breakable kit of
+its pieces: each a mesh piece "file|object" (the mesh library imports one
+node of a file, `geometry::import_gltf_node`, drawn in its own frame), with
+the new `KitPiece` fields `parent`, `level`, `whole`, `hull`,
+`strength`, `support` and `anchor` (saved in the scene), each with its
+file's look, and what it is made of in its material's `surface` (the file's
+`giant_material`; `stone`, `plaster` and `drywall` were added to the
+surfaces for it). Its result counts the pieces by level
+and lists the problems.
+
+In `ScenePhysics` only first-level pieces (no parent, not the whole) stand:
+a mesh piece by its hull as a `ConvexShape`. The whole is never solid; it
+is drawn while the placement stands and the first-level pieces only once it
+breaks (`world::piece_drawn`). A piece with children that comes loose is
+*split*: its children come loose in its place with its push, each its own
+body of its hull, weighing its bounds' volume times half (a Voronoi cell's
+share) times its surface's density (`surface_density`); the split piece is a `PiecePose` with
+`split` set, drawn no more. A piece's own `strength` wins over its kit's,
+for contacts, shots and blows; an `anchor` piece stands as if on the ground
+(a sign hung off a wall). `support` is read and kept for the stress solver
+(destruction PR 3).
+
+A blow splits one level: a child with children of its own comes loose
+whole, as a body of its hull. A hull's shape is costly to make (64 of them
+took 14 ms on the main thread), so each breakable kit's loose hull shapes
+are made ahead on the physics builder thread when it is first placed at a
+size (`hull_shapes`, at most 8 sizes a kit, as `whole`), each shrunk about
+its own middle; a piece that comes loose before they are ready is made
+then. Bounds of a hull are its own points' reach each way, however far the
+piece's origin is from them (Blender leaves pieces split off one object
+with that object's origin).
+
+The mesh library reads a pre-cut file's pieces at once
+(`MeshLibrary::read_file_objects`, `geometry::import_gltf_nodes`): at
+`create_kit`, and when a scene's kit asks for the first of them, rather than
+reading and parsing the file once a piece.
+
+Known limits: a loose piece does not break again when it lands
+(destruction PR 4); its weight is from its bounds, not its hull's volume.
 
 ### Falling trees (N4 part 5)
 

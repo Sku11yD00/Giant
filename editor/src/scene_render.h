@@ -273,6 +273,7 @@ struct SceneFrame {
     const world::DenseMaskBits* mask_bits = nullptr;
     std::vector<u32> scratch;
     std::vector<u32> piece_counts; // scratch: instances each piece of a moved kit draws
+    std::vector<u8> piece_drawn;   // scratch: whether each piece of a moved kit is drawn (world::piece_drawn)
 
     struct Cell {
         std::vector<world::EntityId> ids; // the entities in it
