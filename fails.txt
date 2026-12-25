@@ -1,0 +1,37 @@
+render: d3d12 a cloud deck seen from over it through the air does not take on the colour of the land under it
+render: d3d12 a dust puff hides what is behind it, lit; one behind the ground shows nothing
+render: d3d12 a giant's leg through an overcast deck clears a hole in it that stays a while, then closes
+render: d3d12 a laid instance a few centimetres under the ground's triangles shows over them; not laid, or far under, hidden
+render: d3d12 a laid mesh with no images has a grain up close, and nearly one colour from far (nothing finer than a pixel)
+render: d3d12 a laid mesh's soft edge shows the ground's layers through it, frayed; its hard edge and its middle stay its own
+render: d3d12 a lamp lights the snow falling round it at night, and only the snow
+render: d3d12 a lightning bolt is a bright jagged line from the cloud to the ground, hidden behind a wall, off with its setting
+render: d3d12 a material that casts no shadow (eyelashes) leaves none; made to cast, it does
+render: d3d12 a rainbow stands round the point opposite the sun where rain falls in its light: red outside, none without rain, at 0, or by the moon
+render: d3d12 a soft shadow crosses the seam of two ground pieces without a line
+render: d3d12 a thunderstorm far off stands grey against a clear sky, and its lightning lights it at night
+render: d3d12 after rain the flat ground holds mirror puddles that grow as it gets wetter
+render: d3d12 an overcast deck hides the sun's disc (no crisp ball through it)
+render: d3d12 auto exposure brings a dim and a bright scene to the same brightness, eased
+render: d3d12 casts sun shadows from shadow pages
+render: d3d12 copies of one material differ in brightness by their seeds; none at copy_tone 0 or with no seed
+render: d3d12 draws a blue sky, grey under overcast clouds that shade the ground, and fog
+render: d3d12 fair-weather clouds have shaded sides and gaps of blue, and do not jump where their pattern wraps
+render: d3d12 ground above a cloud deck is not in its shadow; fog stands on its floor
+render: d3d12 high clouds are pale wisps over a clear sky, drawn out one way, the same whatever the wind, off with the clouds and from above them
+render: d3d12 lights a scene on the software adapter
+render: d3d12 night sky: stars that turn with the sky, a moon lit by its phase
+render: d3d12 physical sky: a brighter sky, far ground fading blue through the air, ambient from the sky
+render: d3d12 rain and snow by day can be told from the sky behind them looking up
+render: d3d12 rain at the feet is no dry circle: as much falls straight under the eye as 25 degrees out, at a PC's pixel size
+render: d3d12 snow and rain fall in the middle of the view looking straight up and straight down, as they do round it
+render: d3d12 snow and wet ground under the weather, kept off where a roof shelters it, not round a box
+render: d3d12 snow at the feet does not pulse: as much is seen over the ground at every moment of the sheets' pass
+render: d3d12 snow in a gale looking straight up or down is not in rows: the smeared flakes lie as freely as calm ones
+render: d3d12 sways what the wind moves, as the CPU works it out, near the camera only
+render: d3d12 the aurora: green curtains in the night sky, none at 0, by day's sky or under the horizon, moving with the time
+render: d3d12 the ground under the water's level and just over it is wet by the shore map, dry higher up and with wet_shores off
+render: d3d12 thin cloud stepped coarsely has no grid of dots (clear texels among cloudy ones are smoothed with them)
+skin: d3d12 relief rounds a coarse skinned ball up close, with no holes
+water render: d3d12 shallow water shows its bed, deep water its own colour, and seen flat it mirrors the sky
+water render: d3d12 still water mirrors a glowing post by the mirrored view, on the side it stands
