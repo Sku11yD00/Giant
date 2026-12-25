@@ -567,7 +567,12 @@ struct PhysicsWorld::Impl {
         bool pushed = false;                    // moved on in, in the last step
     };
     // Kinematic bodies that strike the fixed bodies they move into (PhysicsWorld::set_striker),
-    // by body id, each with the parts it touched after the last step.
+    // by body id, each with the parts it touched after the last step. (Padded: Jolt's vectors are
+    // aligned to their registers, C4324.)
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4324)
+#endif
     struct Striker {
         float mass = 0.0f;
         float thick = 0.0f; // half its least side, metres
@@ -575,6 +580,9 @@ struct PhysicsWorld::Impl {
         JPH::RVec3 met_at = JPH::RVec3::sZero(); // where it was when last met
         u32 unmet = 0;                           // steps since, still
     };
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
     std::map<BodyId, Striker> strikers; // (in id order: hits found the same way every run)
     std::vector<Touch> striker_now; // scratch
     std::unordered_map<u32, u64> part_of_user; // set_part_of, by body
