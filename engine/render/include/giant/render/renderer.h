@@ -715,6 +715,14 @@ struct SkyPlace {
     float wetness = 0.0f;
     float snow_cover = 0.0f;
     float ice = 0.0f;
+    // A zone's alone: the part of its fog that is falling snow and rain (optical depth a metre), and
+    // the rest (fog, haze, snow off the ground) as a fog of its own. What falls, further off than
+    // the first 150 m, is then drawn as curtains under its clouds, and only the rest as fog. Both 0:
+    // all of it is fog.
+    float falling_snow = 0.0f;
+    float falling_rain = 0.0f;
+    float rest_density = 0.0f;
+    float rest_falloff = 0.01f;
 };
 // A place with a weather of its own (world::WeatherZone): a circle on the ground,
 // whatever the height, coming in over `edge` metres in from its rim.
@@ -725,6 +733,9 @@ struct SkyZone {
     float edge = 200.0f;
     float strength = 1.0f; // 0 to 1
     SkyPlace here;
+    // 0 to 1: how much its fog, seen from outside, is a bank: billowed, its rim uneven, and lit by
+    // the sun and the sky as the cloud it is (0: level, a true circle, in the colour of the scene's fog).
+    float bank = 0.0f;
 };
 // The sky over the scene: an atmosphere the sun shines through, a layer of
 // clouds that shades the ground, and height fog (src/sky shaders). Off:

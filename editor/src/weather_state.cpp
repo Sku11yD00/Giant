@@ -371,6 +371,11 @@ struct Fog {
     float density = 0.0f;
     float falloff = 0.0f;
     float blown = 0.0f;
+    // What falls (optical depth a metre), and the rest as a fog of its own.
+    float falling_snow = 0.0f;
+    float falling_rain = 0.0f;
+    float rest_density = 0.0f;
+    float rest_falloff = 0.0f;
 };
 Fog fog_of(const world::Weather& w, float snow_cover) {
     // fog_density 1: a dense fog, things 15 m away mostly hidden (three optical depths, 0.2/m); the
@@ -389,6 +394,12 @@ Fog fog_of(const world::Weather& w, float snow_cover) {
     Fog out;
     out.density = fog + snow.density;
     out.blown = snow.blown;
+    out.falling_snow = snow.snow;
+    out.falling_rain = snow.rain;
+    out.rest_density = fog + snow.drift;
+    out.rest_falloff = out.rest_density > 0.0f
+                           ? out.rest_density / (fog / fog_falloff + (snow.drift > 0.0f ? snow.drift / snow.drift_falloff : 0.0f))
+                           : fog_falloff;
     out.falloff = out.density > 0.0f
                       ? out.density / (fog / fog_falloff + (snow.density > 0.0f ? snow.density / snow.falloff : 0.0f))
                       : fog_falloff;
@@ -403,7 +414,11 @@ render::SkyPlace sky_place(const world::Weather& w, const world::Ground& ground)
             .fog_falloff = fog.falloff,
             .wetness = ground.wetness,
             .snow_cover = ground.snow_cover,
-            .ice = ground.ice};
+            .ice = ground.ice,
+            .falling_snow = fog.falling_snow,
+            .falling_rain = fog.falling_rain,
+            .rest_density = fog.rest_density,
+            .rest_falloff = fog.rest_falloff};
 }
 
 } // namespace
@@ -437,6 +452,7 @@ void weather_sky_zones(render::Sky& sky, const WeatherState& weather, const DVec
         to.radius = from.zone.radius;
         to.edge = from.zone.edge;
         to.strength = from.zone.strength;
+        to.bank = 1.0f;
         to.here = sky_place(world::with_local(*weather.outside(), from.zone.weather), from.ground);
     }
     sky.zone_count = static_cast<u32>(count);

@@ -988,14 +988,18 @@ struct GpuSkyZone {
     float cloud_density;
     float wetness;
     float snow_cover;
-    float fog_density;
+    float fog_density; // all of it
     float fog_falloff;
-    float pad0[2];
+    float rest_density; // and without what falls
+    float rest_falloff;
     float ice;
     float strength;
-    float pad[2];
+    float falling_snow; // optical depth a metre
+    float falling_rain;
+    float bank;
+    float pad[3];
 };
-static_assert(sizeof(GpuSkyZone) == 64);
+static_assert(sizeof(GpuSkyZone) == 80);
 
 struct SkyParams {
     float sun_direction[3];

@@ -455,7 +455,8 @@ float3 clouds_and_fog(Sky s, float3 color, float3 dir, float distance, uint2 pix
     const float near_reach_t = shaded && cloud.a < 0.9999 ? fog_walk_to(s, dir, walk, min(min(first, distance), s.fog_light_far)) : 1.0;
     const float reach_t = shaded ? fog_walk_to(s, dir, walk, min(distance, s.fog_light_far)) : 1.0;
     const float t = fog_walk_to(s, dir, walk, min(distance, 30000.0));
-    color = color * t + fog * ((1.0 - t - shade * (1.0 - reach_t)) * fog_lit);
+    const float3 fog_light = fog_walk_light(s, dir, walk, t, fog);
+    color = color * t + max(fog_light - fog * (shade * (1.0 - reach_t)), float3(0.0, 0.0, 0.0)) * fog_lit;
     if (fog_lit < 0.9999 && t < 0.9999) {
         color += fog_shade_color(s, dir) * ((1.0 - t) * (1.0 - fog_lit));
     }

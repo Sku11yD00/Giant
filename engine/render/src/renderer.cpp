@@ -9804,7 +9804,8 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     if (!layer) p.cloud_cover = 0.0f; // (the sky's light and the night's glow go by the layer's cover alone)
     // Weather zones: what differs by place, over what the rest has.
     bool zone_ground = false;
-    fill_sky_zones(p, sky, cam);
+    fill_sky_zones(p, sky, cam, settings.clouds);
+    bool curtains = false; // (rain or snow falling in one, drawn with the clouds)
     if (p.zone_count > 0u) {
         layer = p.zone_clouds != 0u;
         zone_ground = p.outside_wetness > 0.0f || p.outside_snow_cover > 0.0f;
@@ -9812,11 +9813,12 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
         for (u32 i = 0; i < p.zone_count; ++i) {
             zone_ground = zone_ground || p.zones[i].wetness > 0.0f || p.zones[i].snow_cover > 0.0f;
             fog = fog || p.zones[i].fog_density > 0.0f;
+            curtains = curtains || p.zones[i].falling_snow + p.zones[i].falling_rain > 0.0f;
         }
         // (Fog somewhere: the shaders' fog is on, by place, though the camera's has none.)
         if (fog) p.fog_density = std::max(p.fog_density, 1e-12f);
     }
-    const bool clouds = settings.clouds && (layer || p.storm_count > 0u);
+    const bool clouds = settings.clouds && (layer || p.storm_count > 0u || curtains);
     const bool shadows = clouds && layer && settings.cloud_shadows && sun.y > 0.0f;
     // The shadow map: a square on the camera, its corner snapped to the
     // map's texels in the world (so it does not crawl as the camera moves).

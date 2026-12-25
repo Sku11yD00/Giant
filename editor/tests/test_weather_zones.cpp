@@ -209,6 +209,13 @@ GIANT_TEST("weather zones: asked again mid-change, remade in one frame, brought 
     f.step(0.1);
     weather_sky_zones(sky, f.weather, {});
     GIANT_CHECK(sky.zone_count == 0);
+    // What falls in one is told apart from its fog, whose height is its own again.
+    GIANT_CHECK(f.run("set_weather_zone", {{"name", "squall"}, {"x", 3000}, {"preset", "blizzard"}}).ok);
+    f.step(0.1);
+    weather_sky_zones(sky, f.weather, {});
+    const render::SkyPlace& squall = sky.zones[0].here;
+    GIANT_CHECK(sky.zone_count == 1 && sky.zones[0].bank == 1.0f && squall.falling_snow > 0.01f && squall.falling_rain == 0.0f);
+    GIANT_CHECK(std::abs(squall.falling_snow + squall.rest_density - squall.fog_density) < 1e-5f && squall.rest_falloff > squall.fog_falloff);
 }
 
 GIANT_TEST("weather zones: thousands of random orders, jumps and steps leave a weather that could be set, for next to nothing") {

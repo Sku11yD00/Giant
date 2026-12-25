@@ -54,6 +54,26 @@ GIANT_TEST("sky zones: packed from the camera, in their order; none is none") {
     GIANT_CHECK(p.zone_clouds == 1 && p.zones[2].cloud_cover == 0.9f);
 }
 
+GIANT_TEST("sky zones: what falls in one is the cloud pass's, or its fog's where no cloud pass runs") {
+    Sky sky;
+    gpu::SkyParams p{};
+    sky.zones[0] = zone(0.0, 0.0, 500.0f, 100.0f, 0.03f);
+    sky.zones[0].bank = 7.0f;
+    sky.zones[1] = sky.zones[0];
+    SkyPlace& here = sky.zones[0].here;
+    here.falling_snow = 0.02f;
+    here.rest_density = 0.01f;
+    here.rest_falloff = 0.05f;
+    sky.zone_count = 2;
+    fill_sky_zones(p, sky, {}, true);
+    GIANT_CHECK(p.zones[0].falling_snow == 0.02f && p.zones[0].rest_density == 0.01f && p.zones[0].rest_falloff == 0.05f && p.zones[0].bank == 1.0f);
+    GIANT_CHECK(p.zones[0].fog_density == 0.03f); // (all of it, for the first metres)
+    // Nothing falling: the rest is the whole fog, whatever it says.
+    GIANT_CHECK(p.zones[1].falling_snow == 0.0f && p.zones[1].rest_density == 0.03f && p.zones[1].rest_falloff == p.zones[1].fog_falloff);
+    fill_sky_zones(p, sky, {}, false);
+    GIANT_CHECK(p.zones[0].falling_snow == 0.0f && p.zones[0].rest_density == 0.03f && p.zones[0].rest_falloff == p.zones[0].fog_falloff);
+}
+
 GIANT_TEST("sky zones: whatever they hold, what the shaders get is numbers in range (a fuzz)") {
     std::mt19937 rng(11);
     const float bad[] = {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(),
@@ -63,10 +83,10 @@ GIANT_TEST("sky zones: whatever they hold, what the shaders get is numbers in ra
     u32 kept = 0;
     for (int i = 0; i < 20000; ++i) {
         Sky sky;
-        const auto place = [&]() -> SkyPlace { return {any(), any(), any(), any(), any(), any(), any()}; };
+        const auto place = [&]() -> SkyPlace { return {any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()}; };
         sky.outside = place();
         sky.zone_count = static_cast<u32>(rng() % 12); // (more than there are: held)
-        for (SkyZone& z : sky.zones) z = {static_cast<double>(any()), static_cast<double>(any()), any(), any(), any(), place()};
+        for (SkyZone& z : sky.zones) z = {static_cast<double>(any()), static_cast<double>(any()), any(), any(), any(), place(), any()};
         gpu::SkyParams p{};
         fill_sky_zones(p, sky, {static_cast<double>(any()), 0.0, 0.0});
         GIANT_CHECK(p.zone_count <= k_max_sky_zones);
@@ -77,6 +97,7 @@ GIANT_TEST("sky zones: whatever they hold, what the shaders get is numbers in ra
             GIANT_CHECK(std::isfinite(g.x) && std::isfinite(g.z) && g.radius >= 1.0f && g.edge >= 1.0f && g.edge <= g.radius && unit(g.strength));
             GIANT_CHECK(unit(g.cloud_cover) && unit(g.cloud_density) && unit(g.fog_density) && unit(g.wetness) &&
                         unit(g.snow_cover) && unit(g.ice) && g.fog_falloff > 0.0f);
+            GIANT_CHECK(unit(g.falling_snow) && unit(g.falling_rain) && unit(g.rest_density) && g.rest_falloff > 0.0f && unit(g.bank));
         }
     }
     GIANT_CHECK(kept > 1000);

@@ -11391,8 +11391,17 @@ into, each in closed form, the edge as three rims one in another. A
 ray's samples share one walk through those pieces (`FogWalk`: each goes on
 from the last). The cloud
 march leaves out the zones its ray does not come by (`zones_along`).
-Falling rain and snow are in that fog (`world::snow_haze`), so a snowfall
-is a pale curtain from outside. With
+Falling rain and snow are in that fog (`world::snow_haze`) for the first
+150 m from the camera; further off the cloud march draws them
+(`march_fall`): curtains from the clouds' base to the ground, torn by the
+billows' noise and leaning with the wind, lit by the sky under the clouds'
+edge and the sun they let by, so a snowfall is seen from afar and stops at
+its clouds (as fog it was a smooth tube in the sky's own colour). Only the
+rest is fog there (`SkyPlace::rest_density`), and seen from outside that is
+a bank (`SkyZone::bank`): billowed, its rim uneven, lit as the cloud it is
+(`bank_light`), which goes over to the fog's colour from within as the
+camera comes in. The clouds' and the ground's rims bend off the circle
+(`zone_bends`). With clouds off all of it is fog. With
 no zones each of these is the one test and the values as before. Not yet:
 rainbows in a zone's rain, thunderstorms in one zone alone, and the light on
 what lies in a zone the camera is not in is the camera's (only its cloud

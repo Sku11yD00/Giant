@@ -11,7 +11,8 @@
 
 namespace giant::render {
 
-inline void fill_sky_zones(gpu::SkyParams& p, const Sky& sky, const DVec3& camera) {
+// `curtains`: the cloud pass runs and draws what falls in a zone; else that stays in the zone's fog.
+inline void fill_sky_zones(gpu::SkyParams& p, const Sky& sky, const DVec3& camera, bool curtains = true) {
     const auto held = [](float v, float lo, float hi, float otherwise) { return std::isfinite(v) ? std::clamp(v, lo, hi) : otherwise; };
     const auto place = [&held](SkyPlace s) {
         s.cloud_density = held(s.cloud_density, 0.0f, 1.0f, 0.0f);
@@ -21,6 +22,10 @@ inline void fill_sky_zones(gpu::SkyParams& p, const Sky& sky, const DVec3& camer
         s.wetness = held(s.wetness, 0.0f, 1.0f, 0.0f);
         s.snow_cover = held(s.snow_cover, 0.0f, 1.0f, 0.0f);
         s.ice = held(s.ice, 0.0f, 1.0f, 0.0f);
+        s.falling_snow = held(s.falling_snow, 0.0f, 1.0f, 0.0f);
+        s.falling_rain = held(s.falling_rain, 0.0f, 1.0f, 0.0f);
+        s.rest_density = held(s.rest_density, 0.0f, 1.0f, 0.0f);
+        s.rest_falloff = held(s.rest_falloff, 1e-5f, 10.0f, 0.005f);
         return s;
     };
     p.zone_count = 0;
@@ -52,6 +57,12 @@ inline void fill_sky_zones(gpu::SkyParams& p, const Sky& sky, const DVec3& camer
         g.fog_falloff = here.fog_falloff;
         g.ice = here.ice;
         g.strength = std::min(z.strength, 1.0f);
+        g.bank = held(z.bank, 0.0f, 1.0f, 0.0f);
+        const bool falls = curtains && here.falling_snow + here.falling_rain > 0.0f;
+        g.falling_snow = falls ? here.falling_snow : 0.0f;
+        g.falling_rain = falls ? here.falling_rain : 0.0f;
+        g.rest_density = falls ? here.rest_density : here.fog_density;
+        g.rest_falloff = falls ? here.rest_falloff : here.fog_falloff;
         clouds = clouds || cloudy(here);
         ++p.zone_count;
     }

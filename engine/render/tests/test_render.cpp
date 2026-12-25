@@ -13834,6 +13834,27 @@ GIANT_TEST("render: d3d12 a weather zone is where it stands: its snow, fog and c
     const Apart within = apart(look(eye, 0.0f, 0.0f), thin);
     std::printf("weather zones: three of the same fog in a bank, %d pixels off it alone (most %d)\n", within.many, within.most);
     GIANT_CHECK(within.many == 0);
+    // Snow falling 6 km to the north, and none of it fog: curtains from the clouds' base to the ground
+    // that way, nothing over the base, nothing the other way. Without the cloud pass it is fog again.
+    frame.sky.zone_count = 1;
+    frame.sky.zones[0] = {0.0, -6000.0, 800.0f, 250.0f, 1.0f, {}, 1.0f};
+    const std::vector<u8> none_north = look(eye, 0.0f, 5.0f), none_up = look(eye, 0.0f, 50.0f), none_south = look(eye, 180.0f, 5.0f);
+    SkyPlace& snowing = frame.sky.zones[0].here;
+    snowing.fog_density = 0.01f;
+    snowing.fog_falloff = 0.001f;
+    snowing.falling_snow = 0.01f;
+    const Apart falls = apart(look(eye, 0.0f, 5.0f), none_north), over_it = apart(look(eye, 0.0f, 50.0f), none_up),
+                past_it = apart(look(eye, 180.0f, 5.0f), none_south);
+    std::printf("weather zone: snow falling far off changes %d pixels that way (most %d), %d over the clouds' base, %d the other way\n", falls.many,
+                falls.most, over_it.many, past_it.many);
+    GIANT_CHECK(falls.many > 60 && over_it.many == 0 && past_it.many == 0);
+    frame.settings.clouds = false;
+    const std::vector<u8> as_fog = look(eye, 0.0f, 5.0f);
+    snowing = {};
+    const Apart fog_alone = apart(as_fog, look(eye, 0.0f, 5.0f));
+    std::printf("weather zone: with clouds off its snow is fog, %d pixels\n", fog_alone.many);
+    GIANT_CHECK(fog_alone.many > 60);
+    frame.settings.clouds = true;
     // Cloud over a place to the north alone, looking up that way; blue the other way.
     frame.sky.zones[0] = {0.0, -4000.0, 2000.0f, 200.0f, 1.0f, {}};
     const std::vector<u8> clear_north = look(eye, 0.0f, 25.0f), clear_south = look(eye, 180.0f, 25.0f);
