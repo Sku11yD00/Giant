@@ -18,6 +18,7 @@ try:
         p = {k: v for k, v in ed.gpu_passes(60).items() if isinstance(v, (int, float))}
         gi = (ed.last_frame().get("gi") or {})
         print(name, "GPU %.2f" % sum(p.values()), "bounce %.2f" % p.get("bounce", -1), "gi %.2f" % p.get("gi", -1), "shading %.2f" % p.get("shading", -1),
+              ", ".join(f"{k} {v:.2f}" for k, v in sorted(p.items(), key=lambda x: -x[1])[:9]),
               {k: gi.get(k) for k in ("lit", "allowed", "ms_per_brick", "fixed_ms")}, flush=True)
         t("capture_screenshot", {"max_width": 1920, "file_name": f"io_wood_{name}"})
 finally:

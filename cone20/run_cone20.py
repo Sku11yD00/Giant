@@ -36,7 +36,7 @@ shutil.copy(os.path.join(HERE, "wood_cost.py"), PKG)
 shutil.copy(os.path.join(HERE, "indoor_outdoor_probe.py"), PKG)
 specs = re.findall(r"shaders/([\w./]+):(\w+):(\w+):(\w+)", open(os.path.join(SRC, "engine", "render", "CMakeLists.txt"), encoding="utf-8").read())
 L = "k_edge_levels = 0u;"
-REPS = {"N": [], "E0": [], "E1": [(L, "k_edge_levels = 1u;")], "E9": [(L, "k_edge_levels = 9u;")]}
+REPS = {"N": [], "E0": [], "E9": [(L, "k_edge_levels = 9u;")], "E1": [(L, "k_edge_levels = 1u;")]}
 
 VARIANTS = {k: k for k in REPS}
 log = open(os.path.join(HERE, "run_cone20.log"), "a")
