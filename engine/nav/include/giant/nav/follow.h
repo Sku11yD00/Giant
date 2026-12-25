@@ -34,6 +34,10 @@ struct Neighbour {
     DVec3 position{};
     Vec3 velocity{};
     float radius = 0.35f;
+    // Not of this one's crowd (in line for its turn somewhere, or standing where it was sent, somewhere
+    // else): steered round as any other, but its standing does not end the walk of one who comes up against
+    // it near its own end (`pack`).
+    bool in_line = false;
 };
 
 struct Steering {

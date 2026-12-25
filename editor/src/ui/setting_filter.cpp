@@ -18,9 +18,8 @@ bool contains(std::string_view text, std::string_view word) {
     return false;
 }
 
-} // namespace
-
-bool setting_matches(std::string_view filter, std::string_view title, std::initializer_list<std::string_view> settings) {
+template <typename List>
+bool matches(std::string_view filter, std::string_view title, const List& settings) {
     std::size_t at = 0;
     while (at < filter.size()) {
         while (at < filter.size() && filter[at] == ' ') ++at;
@@ -30,13 +29,23 @@ bool setting_matches(std::string_view filter, std::string_view title, std::initi
         at = end;
         if (word.empty()) continue;
         bool found = contains(title, word);
-        for (const std::string_view s : settings) {
+        for (const auto& s : settings) {
             if (found) break;
             found = contains(s, word);
         }
         if (!found) return false;
     }
     return true;
+}
+
+} // namespace
+
+bool setting_matches(std::string_view filter, std::string_view title, std::initializer_list<std::string_view> settings) {
+    return matches(filter, title, settings);
+}
+
+bool setting_matches(std::string_view filter, std::string_view title, std::span<const std::string> settings) {
+    return matches(filter, title, settings);
 }
 
 } // namespace giant::editor

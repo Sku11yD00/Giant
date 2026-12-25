@@ -2738,6 +2738,29 @@ void EditorPanels::draw_properties() {
             cards.end();
         }
     }
+    // Cards other parts of the editor added (details_cards.h), for the things they show on.
+    if (!m_state.details_cards.cards().empty()) {
+        DetailsEdit edit;
+        edit.set = [this, &id](std::string_view field, ai::Json value) {
+            run("set_entity", {{"id", id}, {std::string(field), std::move(value)}}, edit_group());
+        };
+        edit.run = [this](std::string_view command, ai::Json args) { run(std::string(command).c_str(), args, edit_group()); };
+        const world::EntityId picked = e->id;
+        // (By index, the picked thing found again after each card: a card's command may add or remove things,
+        // or a card, which moves them.)
+        for (usize i = 0; i < m_state.details_cards.cards().size(); ++i) {
+            e = m_state.scene.find(picked);
+            if (e == nullptr) break;
+            const DetailsCardSpec& card = m_state.details_cards.cards()[i];
+            if (card.shows && !card.shows(*e)) continue;
+            ImGui::PushID(card.title.c_str());
+            if (cards.begin(card.title, card.icon, std::span<const std::string>(card.settings), card.about)) {
+                card.draw(*e, edit);
+                cards.end();
+            }
+            ImGui::PopID();
+        }
+    }
     cards.finish();
 }
 
@@ -3014,6 +3037,7 @@ void EditorPanels::draw_weather() {
     slider("Cloud density", "cloud_density", w->cloud_density, 0.0f, 1.0f);
     slider("High clouds", "high_clouds", w->high_clouds, 0.0f, 1.0f);
     slider("Rainbow", "rainbow", w->rainbow, 0.0f, 1.0f);
+    slider("Aurora", "aurora", w->aurora, 0.0f, 1.0f);
     slider("Cloud base", "cloud_base", w->cloud_base, 100.0f, 10000.0f, "%.0f m");
     slider("Cloud thickness", "cloud_thickness", w->cloud_thickness, 100.0f, 10000.0f, "%.0f m");
     slider("Cloud size", "cloud_scale", w->cloud_scale, 0.25f, 4.0f);
