@@ -695,8 +695,9 @@ inline ai::Json grime_schema() {
                                 "piece, scattered item) keeps a tone of its own, its colour times 1 - v/2 to "
                                 "1 + v/2, so repeated walls, curbs, crates and rocks do not look cloned. "
                                 "Automatic by surface (brick and wood 0.18, concrete 0.14, metal 0.08, dirt "
-                                "0.22, others 0.12; skin, eyes, hair cards and glass none); 0 turns it off; "
-                                "null: automatic again."}}}}},
+                                "0.22, foliage 0.16, standard 0.12, flesh 0; skin, eyes, hair cards and glass "
+                                "none); 0 turns it off; null: automatic again. On a mesh in parts, every part "
+                                "takes the entity's."}}}}},
             {"description", "Grime laid over the material where it is drawn, automatic by its surface "
                             "until a value is given. Under decals; not on the ground (its layers have "
                             "their own drift), skin, eyes, hair cards or glass."}};
@@ -710,11 +711,13 @@ inline void apply_grime(const ai::Json& json, world::Grime& grime) {
     }
 }
 
-// How it reads back: what is drawn (`copy_tone`), and which values were given (`given`).
-inline ai::Json grime_json(const world::Material& m) {
+// How it reads back: the values drawn (`grime`, grime_schema's shape), and beside it which were
+// given rather than automatic (`grime_given`), into `out`.
+inline void put_grime_json(const world::Material& m, ai::Json& out) {
     ai::Json given = ai::Json::array();
     if (m.grime.copy_tone) given.push_back("copy_tone");
-    return {{"copy_tone", world::grime_of(m).copy_tone}, {"given", std::move(given)}};
+    out["grime"] = {{"copy_tone", world::grime_of(m).copy_tone}};
+    out["grime_given"] = std::move(given);
 }
 
 } // namespace giant::editor

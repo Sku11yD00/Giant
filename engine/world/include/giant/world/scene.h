@@ -459,7 +459,9 @@ struct HairCardLook {
 struct Grime {
     // Copies of one thing differ in brightness (0 to 1): each placed copy (an entity, a kit's
     // piece, a scattered item) gets a tone of its own that stays with it, and its colour is times
-    // 1 - copy_tone / 2 to 1 + copy_tone / 2 by it. Automatic: 0.1 to 0.25 by surface.
+    // 1 - copy_tone / 2 to 1 + copy_tone / 2 by it. Automatic by surface (grime_of): brick and wood
+    // 0.18, concrete 0.14, metal 0.08, dirt 0.22, foliage 0.16, standard 0.12, flesh 0. On a mesh in
+    // parts, every part takes the entity's.
     std::optional<float> copy_tone;
     bool operator==(const Grime&) const = default;
 };

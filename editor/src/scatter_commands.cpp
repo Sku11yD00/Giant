@@ -411,7 +411,7 @@ Json layer_json(const ScatterLayer& l) {
         if (i.material.refraction != 0.05f) j["refraction"] = i.material.refraction;
         if (i.material.alpha_cutoff != 0.0f) j["alpha_cutoff"] = i.material.alpha_cutoff;
         if (i.material.canopy != 0.0f) j["canopy"] = i.material.canopy;
-        j["grime"] = grime_json(i.material);
+        put_grime_json(i.material, j);
         if (!i.material.maps.empty() || i.material.maps.normal_green_down) j["maps"] = maps_json(i.material.maps);
         if (i.material.skin) j["skin"] = skin_json(*i.material.skin);
         if (i.material.eye) j["eye"] = eye_json(*i.material.eye);

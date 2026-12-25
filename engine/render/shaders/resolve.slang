@@ -468,8 +468,8 @@ float grime_tone(Extras e, Hit s) {
     }
     const uint at = e.grime_offset + min(s.material, e.grime_count) * 16u;
     const float amount = asfloat(read_buffer(e.grime).Load(at));
-    // (The tones' middles, evenly from -1/2 to 1/2.)
-    const float tone = (float(s.copy_tone) + 0.5) / float(k_copy_tones) - 0.5;
+    // (Evenly from -1/2 to just under 1/2; the middle tone, a copy with no seed, exactly 0.)
+    const float tone = (float(s.copy_tone) - float(k_copy_tones / 2u)) / float(k_copy_tones);
     return 1.0 + amount * tone;
 }
 

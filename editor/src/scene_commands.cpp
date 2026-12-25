@@ -110,9 +110,9 @@ Json entity_json(const Entity& e) {
             {"refraction", e.material.refraction},
             {"alpha_cutoff", e.material.alpha_cutoff},
             {"canopy", e.material.canopy},
-            {"grime", grime_json(e.material)},
             {"visible", e.visible},
             {"body", world::to_string(e.body)}};
+    put_grime_json(e.material, j);
     if (e.mass != 0.0f) {
         j["mass"] = e.mass; // kept for a dynamic body (a fixed one keeps it for when it is made dynamic)
     }

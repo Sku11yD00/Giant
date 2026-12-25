@@ -24,11 +24,11 @@ namespace {
 constexpr usize k_skin_key_words = 15;
 constexpr usize k_skin_gloss_word = 56 + SceneFrame::k_hair_key_more_words;
 // SceneFrame::eye_key's words a look: MaterialKey bits 29 to 40, then the k_eye_more_words from
-// k_eye_more_word (MaterialKey's last).
+// k_eye_more_word.
 constexpr usize k_eye_more_word = k_skin_gloss_word + 1;
 constexpr usize k_eye_more_words = 21;
 constexpr usize k_eye_key_words = 12 + k_eye_more_words;
-// Skin's transmission map's ref (MaterialKey's last).
+// Skin's transmission map's ref (then the grime's words, k_grime_word).
 constexpr usize k_skin_through_word = k_eye_more_word + k_eye_more_words;
 // The material's grime (world::Grime: its copy tone), from here to the key's end.
 constexpr usize k_grime_word = k_skin_through_word + 1;
@@ -181,7 +181,10 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
     std::memcpy(&key.bits[17], &w.alpha_cutoff, 4);
     std::memcpy(&key.bits[18], &w.canopy, 4);
     // (The ground has its own: its layers' brightness drifting over the land, terrain.slang.)
-    const float copy_tone = terrain ? 0.0f : world::grime_of(w).copy_tone; // (a mesh's parts: the entity's, as its sides are)
+    // (Every part of a mesh drawn in parts takes the entity's grime, as it takes its wind: `bends`
+    // is the entity's material there. Parts shaded by looks of their own, skin, eyes, hair cards and
+    // glass, take none: the renderer leaves them out by what they are drawn as.)
+    const float copy_tone = terrain ? 0.0f : world::grime_of(bends).copy_tone;
     std::memcpy(&key.bits[k_grime_word], &copy_tone, 4);
     u32 detail = TextureLibrary::k_no_ref;
     u32 displacement = TextureLibrary::k_no_ref;
@@ -611,10 +614,12 @@ u32 copy_seed(u64 a, u64 b = 0) {
     x ^= x >> 32;
     return static_cast<u32>(x);
 }
+// (Across only, x and z: a scattered item's height follows the ground, which stomps and the terrain
+// brush change under it.)
 u32 copy_seed(const DVec3& standing) {
     // (Centimetres: a place given twice, saved and loaded, is the same number.)
     const auto cm = [](double v) { return static_cast<u64>(static_cast<i64>(std::llround(std::clamp(v, -9.0e15, 9.0e15) * 100.0))); };
-    return copy_seed(cm(standing.x) * 0x100000001B3ull ^ cm(standing.y), cm(standing.z));
+    return copy_seed(cm(standing.x), cm(standing.z));
 }
 
 void emit(world::Shape shape, const std::string& mesh_path, const world::Transform& t, const world::Material& m,
@@ -863,7 +868,7 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
                        2 * (lying != nullptr ? lying->logs.size() : 0);
     // Every point but the fallen and the notched, then those.
     const auto draw = [&](const world::ScatterPoint& p, const world::Transform& at, const Drawn& how) {
-        put_seed = copy_seed(p.transform.position); // (where it stood: a fallen tree keeps its tone)
+        put_seed = copy_seed(p.transform.position); // (where it stood, across: a fallen tree, the ground dented under it, keep its tone)
         const world::ScatterItem& item = layers[p.layer].items[p.item];
         Look& look = looks[first[p.layer] + p.item];
         if (!look.known) {
@@ -2679,5 +2684,7 @@ void FoliageGroundSync::update(const world::Terrain& terrain, const world::Crush
         if (m_heights.contains(c)) send_crush(c); // (the rest: sent when they come into the window)
     }
 }
+
+u32 scattered_copy_seed(const DVec3& standing) { return copy_seed(standing); }
 
 } // namespace giant::editor

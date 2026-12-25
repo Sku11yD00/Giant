@@ -406,6 +406,10 @@ inline float face_wrinkle_scale(float pixels) {
 void pose_faces(SceneFrame& out, const world::Scene& scene,
                 const std::function<FacePose(world::EntityId, const FaceWrinkles&)>& pose_of);
 
+// A scattered item's seed for its tone (render::Instance::seed) from where it stood: by its place
+// across alone, so the ground changing under it (a stomp, the terrain brush) keeps its tone.
+u32 scattered_copy_seed(const DVec3& standing);
+
 void scene_frame(world::Scene& scene, const render::Renderer& renderer, const MeshLibrary& meshes,
                  SceneFrame& out, TerrainMeshes* terrain = nullptr, FarGround* far = nullptr,
                  ScatterPlacer* scatter = nullptr,
