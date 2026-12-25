@@ -12709,6 +12709,26 @@ emissive, glass, visible, body) has a dot in its card's margin: a click
 puts the default back, one undo step through `set_entity`. Any panel can
 use the same cards.
 
+## Details cards any system adds, and automatic settings (editor redesign)
+
+A system with settings on a picked thing (destruction, surface detail,
+roads, effects) adds its own card to the Details panel instead of editing
+it: `EditorState::details_cards.add(DetailsCardSpec)` (details_cards.h)
+with a unique title, a Lucide icon, what it is for (the header's hover tip),
+its settings' names (so Find a setting finds the card), an order, which
+things it shows on, and a draw function. Added cards come after the
+built-in ones. Their controls change the thing only through commands:
+`DetailsEdit::set` runs set_entity on the picked thing (a drag is one undo
+step) and `DetailsEdit::run` any other command. list_details_cards lists
+them, all or those a thing shows.
+
+Most settings work themselves out and can be changed on one thing.
+`Cards::auto_float`, `auto_choice` and `auto_check` draw such a setting
+dimmed with "Auto" beside it (a choice reads "Auto (High)") until it is
+changed; a changed one gets the reset dot, which puts it back to automatic.
+The hover tip says the automatic value either way. The command's field
+takes the value, or null for automatic.
+
 ## Asset thumbnails (editor UI plan, piece 4)
 
 Tiles show a 128-texel picture of the asset where its kind has a maker
