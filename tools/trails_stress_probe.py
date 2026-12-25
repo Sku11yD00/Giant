@@ -1419,6 +1419,10 @@ def main() -> int:
         row("S one changed", frame_ms=[round(t, 1) for t in slow])
         if real:
             for speed in (30, 90):
+                # (The way's start first: a jump there is not part of the flight.)
+                start = heights([[-980, -750]])[0] or 0
+                tool("set_camera", {"position": [-980, start + 6, -745], "look_at": [-920, start + 2, -745]})
+                editor.hover(240)
                 recorded = editor.begin_frames()
                 times = []
                 x = -980.0

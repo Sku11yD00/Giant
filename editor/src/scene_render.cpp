@@ -1060,6 +1060,16 @@ const world::Transform& drawn_at(const SceneFrame& out, const world::Entity& e) 
     return p != nullptr ? *p : e.transform;
 }
 
+// A piece too slight for the voxel world (a post, a rail, a sign's plate): there it fills whole
+// voxels, and what lies on the ground by the metre (snow, rain's wet) stopped in black squares
+// under every wire and lamp arm. It is drawn as a mesh at any distance instead.
+bool slight(const world::KitPiece& piece) {
+    if (piece.shape != world::Shape::cube && piece.shape != world::Shape::sphere) return false;
+    const Vec3 s = piece.transform.scale;
+    const float thin = std::min({s.x, s.y, s.z}), middle = std::max(std::min(s.x, s.y), std::min(std::max(s.x, s.y), s.z));
+    return thin < 0.08f || middle < 0.5f;
+}
+
 // Rebuilds a cell's instances and decals from its entities (and its
 // terrain tile). False if a material lost its last user (the table should
 // be compacted).
@@ -1113,7 +1123,8 @@ void emit_road_props(const world::Scene& scene, const render::Renderer& renderer
                 if (middle < thin) continue;
             }
             const world::Transform t = place(at, piece.transform);
-            emit(piece.shape, piece.mesh, t, piece.material, piece.decal, renderer, meshes, out, cell);
+            emit(piece.shape, piece.mesh, t, piece.material, piece.decal, renderer, meshes, out, cell, render::k_no_mesh,
+                 slight(piece));
             emit_lamp(piece.lamp, t, cell, lamp_shadow_id(piece.lamp, lamp_owner, i + 1));
         }
     }
@@ -1143,6 +1154,7 @@ void emit_road_props(const world::Scene& scene, const render::Renderer& renderer
             i.scale = {length, RoadProps::k_wire_width, RoadProps::k_wire_width};
             i.mesh = out.wire_mesh;
             i.material = material;
+            i.moves = true; // (out of the voxel world: slight)
             cell.instances.push_back(i);
             if (material < out.users.size()) ++out.users[material];
         }

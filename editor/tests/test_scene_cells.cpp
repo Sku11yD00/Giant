@@ -205,6 +205,10 @@ GIANT_TEST("scene cells: roadside props draw their kits and wires on the ground,
             sunk = sunk || i.position.y < 3.99;
         }
     }
+    // Wires are too slight for the voxel world (snow and rain fall past them); a metre's block is not.
+    usize kept_out = 0;
+    for (const render::Instance& i : c.live()) kept_out += i.moves;
+    GIANT_CHECK(kept_out == wire_pieces);
     GIANT_CHECK(wire_pieces > 0 && wire_pieces < (RoadProps::k_wire_points - 1) * s.wires && !low && !sunk);
     // Still: nothing made, nothing built; its cost a compare of the rules.
     const auto t2 = std::chrono::steady_clock::now();
