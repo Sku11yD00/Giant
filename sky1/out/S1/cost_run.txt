@@ -1,0 +1,3 @@
+S1 uncapped street {'gi_ms': 1.0551, 'gi_ms_max': 1.6963520050048828, 'ms_per_brick': 0.0046, 'lit': 256, 'gpu_frame_ms': 3.6244, 'samples': 31}
+S1 uncapped houses {'gi_ms': 1.1516, 'gi_ms_max': 1.3359359502792358, 'ms_per_brick': 0.0013, 'lit': 256, 'gpu_frame_ms': 3.3027, 'samples': 31}
+S1 uncapped over {'gi_ms': 1.1425, 'gi_ms_max': 1.3475199937820435, 'ms_per_brick': 0.0013, 'lit': 256, 'gpu_frame_ms': 4.0078, 'samples': 31}

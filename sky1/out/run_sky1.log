@@ -1,0 +1,23 @@
+specs 115 commit 2eb0760f0547ba7bb449c2575b7cf5dc5bfc68c7 20:35:55
+S2 compiled 115 / 115 20:37:11
+S2 cube rc 0 1.5 min clean driver resets 0 20:38:42
+S2 io rc 1 5.0 min clean driver resets 0 20:43:44
+S2 tower rc 0 0.4 min clean driver resets 0 20:44:06
+S2 cost rc 0 0.7 min clean driver resets 0 20:44:46
+destruction dl rc 0 1.9 min clean driver resets 0 20:46:38
+S1 compiled 115 / 115 20:47:52
+S1 cube rc 0 1.5 min clean driver resets 0 20:49:24
+S1 io rc 1 5.0 min clean driver resets 0 20:54:25
+S1 tower rc 0 0.4 min clean driver resets 0 20:54:47
+S1 cost rc 0 0.7 min clean driver resets 0 20:55:27
+S3 compiled 115 / 115 20:56:41
+S3 cube rc 0 1.5 min clean driver resets 0 20:58:13
+S3 io rc 1 5.0 min clean driver resets 0 21:03:14
+S3 tower rc 0 0.4 min clean driver resets 0 21:03:36
+S3 cost rc 0 0.7 min clean driver resets 0 21:04:16
+out of time before N
+ALLDONE 21:04:16
+specs 115 commit 2eb0760f0547ba7bb449c2575b7cf5dc5bfc68c7 21:04:29
+N compiled 115 / 115 21:05:43
+N cost rc 0 0.7 min clean driver resets 0 21:06:23
+ALLDONE 21:06:23
