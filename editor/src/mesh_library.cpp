@@ -1216,7 +1216,29 @@ void MeshLibrary::read_file_objects(const std::string& file, std::span<const std
     for (usize i = 0; i < wanted.size(); ++i) m_read_objects[base + "|" + wanted[i]] = std::move(read[i]);
 }
 
-std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& path, const ChopWork* work, Job* job) {
+std::optional<geometry::ImportResult> MeshLibrary::take_read(const std::string& path, bool again) {
+    const usize bar = path.find('|');
+    if (bar == std::string::npos || !is_gltf_path(path.substr(0, bar))) return std::nullopt;
+    const std::string file = path.substr(0, bar);
+    if (!m_read_objects.contains(path) && geometry::is_breakable_gltf(from_utf8(file))) {
+        // (A scene's pre-cut kit loading: its other pieces are asked for next, so all of the
+        // file's are read now, once, rather than the file once a piece. Another file's left
+        // unasked are let go.)
+        std::erase_if(m_read_objects, [&](const auto& o) { return !o.first.starts_with(file + "|"); });
+        const geometry::BreakableFile pieces = geometry::read_breakable_gltf(from_utf8(file));
+        std::vector<std::string> names;
+        for (const geometry::BreakablePiece& b : pieces.pieces) names.push_back(b.name);
+        if (std::find(names.begin(), names.end(), path.substr(bar + 1)) != names.end()) read_file_objects(file, names, again);
+    }
+    const auto read = m_read_objects.find(path);
+    if (read == m_read_objects.end()) return std::nullopt;
+    std::optional<geometry::ImportResult> out(std::move(read->second));
+    m_read_objects.erase(read);
+    return out;
+}
+
+std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& path, const ChopWork* work, Job* job,
+                                                                std::optional<geometry::ImportResult> object) {
     auto out = std::make_unique<Prepared>();
     out->path = path;
     const auto fail = [&](std::string why) {
@@ -1333,8 +1355,8 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
     } else {
         if (!node_file.empty()) {
             // One piece of a pre-cut file ("house.glb|L1_wall_03"): that object alone, in its own
-            // frame (read with the others by take_read, else now).
-            imported = read ? std::move(*read) : geometry::import_gltf_node(from_utf8(node_file), node_name);
+            // frame (`object`: read with the others of its file, by take_read, else now).
+            imported = object ? std::move(*object) : geometry::import_gltf_node(from_utf8(node_file), node_name);
         } else {
             imported = geometry::is_fbx_path(file) ? geometry::import_fbx_file(file) : geometry::import_gltf_file(file);
         }
@@ -1873,7 +1895,7 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
 }
 
 MeshLibrary::Loaded MeshLibrary::import(const std::string& path, Mesh* replace) {
-    const std::unique_ptr<Prepared> prepared = prepare(path, nullptr, nullptr);
+    const std::unique_ptr<Prepared> prepared = prepare(path, nullptr, nullptr, take_read(path, replace != nullptr));
     while (upload_next(*prepared)) {}
     return commit(*prepared, replace);
 }
@@ -2102,7 +2124,7 @@ void MeshLibrary::let_go(const std::string& path) {
 
 MeshLibrary::Loaded MeshLibrary::finish(Job& job) {
     if (job.prepared == nullptr) {
-        job.prepared = job.making.valid() ? job.making.get() : prepare(job.path, nullptr, nullptr);
+        job.prepared = job.making.valid() ? job.making.get() : prepare(job.path, nullptr, nullptr, take_read(job.path, job.again));
     }
     while (upload_next(*job.prepared)) {}
     // (Loaded by hand meanwhile: over it.)

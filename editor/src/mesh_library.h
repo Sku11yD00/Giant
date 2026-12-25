@@ -372,7 +372,12 @@ private:
     struct Prepared;
     struct ChopWork;
     struct Job; // a load in the background (load_later)
-    std::unique_ptr<Prepared> prepare(const std::string& path, const ChopWork* work, Job* job);
+    // `object`: "file|object" of a glTF read already (take_read).
+    std::unique_ptr<Prepared> prepare(const std::string& path, const ChopWork* work, Job* job,
+                                      std::optional<geometry::ImportResult> object = std::nullopt);
+    // What read_file_objects read of "file|object" (on the main thread; a pre-cut file's pieces are
+    // read all at once when the first is asked for), or none.
+    std::optional<geometry::ImportResult> take_read(const std::string& path, bool again);
     // The next of its meshes given to the renderer (a choppable tree's cut meshes, then its own);
     // false when none is left, or one was refused (`error`: what it had of it is let go).
     bool upload_next(Prepared& prepared);
