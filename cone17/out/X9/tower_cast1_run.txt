@@ -1,0 +1,21 @@
+skyscraper: NVIDIA GeForce RTX 5090 real gpu
+skyscraper: floor kit: 824 pieces, 16 lamps, made in 34 ms
+skyscraper: tower: 40 floors, 32960 pieces, 640 lamps; placed in 8 ms; next 120 frames worst 9.564899444580078 ms, median 8.28600025177002 ms
+skyscraper: complex: 9 towers (360 floor placements) placed in 10 ms; next frames worst 111.93090057373047 ms
+skyscraper: complex_office_wall cpu_ms 9.9 phases {'render': 9.3, 'render/instances': 4.79, 'render/light': 1.67, 'render/tables': 1.62, 'render/shadow_plan': 0.48, 'render/store': 0.27, 'end_frame': 0.2, 'ui': 0.17}
+skyscraper: complex_office_wall {'instances': 632, 'clusters': 642, 'triangles': 10020, 'occ_inst': 61527, 'occ_clusters': 0, 'lights': 361, 'casting': 21, 'shadow_no_room': 28, 'gpu_ms': 5.241663932800293, 'frame_median_ms': 9.947500228881836}
+skyscraper: complex_office_window cpu_ms 8.36 phases {'render': 7.71, 'render/instances': 4.66, 'render/tables': 1.4, 'render/light': 0.67, 'render/shadow_plan': 0.48, 'render/store': 0.26, 'end_frame': 0.18, 'ui': 0.16}
+skyscraper: complex_office_window {'instances': 402, 'clusters': 421, 'triangles': 8114, 'occ_inst': 30741, 'occ_clusters': 0, 'lights': 169, 'casting': 17, 'shadow_no_room': 28, 'gpu_ms': 3.426016092300415, 'frame_median_ms': 8.375900268554688}
+skyscraper: complex_corridor cpu_ms 8.41 phases {'render': 7.75, 'render/instances': 4.67, 'render/tables': 1.54, 'render/light': 0.52, 'render/shadow_plan': 0.48, 'render/store': 0.26, 'end_frame': 0.18, 'ui': 0.16}
+skyscraper: complex_corridor {'instances': 778, 'clusters': 789, 'triangles': 11674, 'occ_inst': 61618, 'occ_clusters': 0, 'lights': 36, 'casting': 36, 'shadow_no_room': 0, 'gpu_ms': 3.9896318912506104, 'frame_median_ms': 8.422699928283691}
+skyscraper: complex_stair_up cpu_ms 9.04 phases {'render': 8.38, 'render/instances': 4.67, 'render/tables': 1.46, 'render/light': 0.96, 'render/shadow_plan': 0.47, 'render/store': 0.26, 'end_frame': 0.18, 'ui': 0.16}
+skyscraper: complex_stair_up {'instances': 1718, 'clusters': 1717, 'triangles': 20604, 'occ_inst': 19019, 'occ_clusters': 2, 'lights': 575, 'casting': 104, 'shadow_no_room': 24, 'gpu_ms': 3.830687999725342, 'frame_median_ms': 9.058499336242676}
+skyscraper: complex_street cpu_ms 8.59 phases {'render': 7.98, 'render/instances': 4.62, 'render/tables': 1.81, 'render/light': 0.49, 'render/shadow_plan': 0.49, 'render/store': 0.26, 'end_frame': 0.19, 'ui': 0.16}
+skyscraper: complex_street {'instances': 5629, 'clusters': 5644, 'triangles': 106621, 'occ_inst': 69976, 'occ_clusters': 17, 'lights': 620, 'casting': 104, 'shadow_no_room': 24, 'gpu_ms': 4.451776027679443, 'frame_median_ms': 8.599899291992188}
+skyscraper: complex_far cpu_ms 9.15 phases {'render': 8.56, 'render/instances': 4.63, 'render/tables': 2.31, 'render/light': 0.64, 'render/shadow_plan': 0.48, 'render/store': 0.26, 'end_frame': 0.18, 'ui': 0.15}
+skyscraper: complex_far {'instances': 50969, 'clusters': 50874, 'triangles': 1613588, 'occ_inst': 248145, 'occ_clusters': 95, 'lights': 162, 'casting': 0, 'shadow_no_room': 0, 'gpu_ms': 2.909440040588379, 'frame_median_ms': 9.170100212097168}
+skyscraper: ==== SUMMARY ====
+   floor kit: 824 pieces, 16 lamps, made in 34 ms
+   tower: 40 floors, 32960 pieces, 640 lamps; placed in 8 ms; next 120 frames worst 9.564899444580078 ms, median 8.28600025177002 ms
+   complex: 9 towers (360 floor placements) placed in 10 ms; next frames worst 111.93090057373047 ms
+skyscraper: RESULT ok

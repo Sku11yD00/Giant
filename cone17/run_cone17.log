@@ -1,0 +1,9 @@
+specs 115 commit 2eb0760f0547ba7bb449c2575b7cf5dc5bfc68c7 02:08:04
+X9 compiled 115 / 115 02:09:13
+X9 io rc 1 5.6 min clean driver resets 0 02:14:47
+X9 night_all rc 1 0.0 min clean driver resets 0 02:14:48
+X9 night_few rc 1 0.0 min clean driver resets 0 02:14:48
+X9 tower_cast1 rc 0 0.4 min clean driver resets 0 02:15:10
+X9 tower_cast0 rc 0 0.4 min clean driver resets 0 02:15:32
+X9 lamps rc 0 1.0 min clean driver resets 0 02:16:31
+ALLDONE 02:16:31

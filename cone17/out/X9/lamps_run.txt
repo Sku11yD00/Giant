@@ -1,0 +1,10 @@
+lamp_cost: lane shadows False frame, lamp shadows, shading ms [6.612, 0.0, 2.138] lights 98 shadowed {"culls": 0, "drawn": 0, "lights": 0, "no_room": 0, "small": 0, "tiles": 191, "waiting": 0}
+lamp_cost: lane shadows True frame, lamp shadows, shading ms [6.32, 0.0, 2.136] lights 54 shadowed {"culls": 0, "drawn": 0, "lights": 54, "no_room": 0, "small": 30, "tiles": 192, "waiting": 0}
+lamp_cost: lane shadows False frame, lamp shadows, shading ms [6.309, 0.0, 2.14] lights 98 shadowed {"culls": 0, "drawn": 0, "lights": 0, "no_room": 0, "small": 0, "tiles": 192, "waiting": 0}
+lamp_cost: lane shadows True frame, lamp shadows, shading ms [6.793, 0.0, 2.14] lights 54 shadowed {"culls": 0, "drawn": 0, "lights": 54, "no_room": 0, "small": 30, "tiles": 189, "waiting": 0}
+lamp_cost: above shadows False frame, lamp shadows, shading ms [9.256, 0.0, 4.002] lights 100 shadowed {"culls": 0, "drawn": 0, "lights": 0, "no_room": 0, "small": 0, "tiles": 191, "waiting": 0}
+lamp_cost: above shadows True frame, lamp shadows, shading ms [9.526, 0.0, 4.045] lights 100 shadowed {"culls": 0, "drawn": 0, "lights": 100, "no_room": 0, "small": 91, "tiles": 191, "waiting": 0}
+lamp_cost: above shadows False frame, lamp shadows, shading ms [9.312, 0.0, 4.013] lights 100 shadowed {"culls": 0, "drawn": 0, "lights": 0, "no_room": 0, "small": 0, "tiles": 191, "waiting": 0}
+lamp_cost: above shadows True frame, lamp shadows, shading ms [9.418, 0.0, 4.062] lights 100 shadowed {"culls": 0, "drawn": 0, "lights": 100, "no_room": 0, "small": 91, "tiles": 191, "waiting": 0}
+lamp_cost: walk, shadows False {'frames': 1209, 'average_ms': 8.36, 'median_ms': 8.34, 'p99_ms': 9.74, 'worst_ms': 10.46, 'hitches': 0}
+lamp_cost: walk, shadows True {'frames': 1209, 'average_ms': 8.35, 'median_ms': 8.35, 'p99_ms': 9.66, 'worst_ms': 10.13, 'hitches': 0}
