@@ -105,9 +105,16 @@ public:
         bool level = false;
         DVec3 rested_at{};    // at rest: where it last looked for a drop beside it
         bool on_lip = false; // ... and found one: it steps back from it
-        // At rest, it stepped aside for one held up behind it: from here, where it goes back to.
-        std::optional<DVec3> aside_from;
-        double back_in = 0.0; // simulated seconds it has been going back
+        // At rest, it stepped aside for one held up behind it (step_aside).
+        struct Aside {
+            DVec3 from{};         // where it goes back to
+            Vec3 dir{};           // the way it steps, until nobody is held up by it
+            float nearest = 0.0f; // metres from there it has come within, going back this time
+            double kept = 0.0;    // simulated seconds since it last came nearer
+            double wait = 0.0;    // ... before it tries again
+            u32 tries = 0;        // given up so far
+        };
+        std::optional<Aside> aside;
         u32 sought = 0;   // times its way was looked for again at a crowded end it could not get to
         u32 jams = 0;     // times it was stuck among others walking (its way looked for again, not counted)
         u32 searches = 0; // the way looked for (1 + times stuck)
@@ -364,7 +371,7 @@ private:
         DVec3 target{};
     };
     std::vector<Held> m_held_up; // scratch
-    Vec3 step_aside(Walker& w, double simulated) const;
+    Vec3 step_aside(Walker& w, double simulated) const; // its velocity (0: it stands)
     std::unordered_map<world::CellCoord, std::vector<world::EntityId>, world::CellCoordHash> m_grid; // scratch: by 2 m square
 };
 

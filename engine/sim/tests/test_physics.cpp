@@ -456,7 +456,9 @@ GIANT_TEST("physics stress: bricks, planks, balls and odd things flung about a t
     const u32 first = seed_text.empty() ? 11u : static_cast<u32>(std::strtoul(seed_text.c_str(), nullptr, 10));
     for (int kind = 0; kind < 5; ++kind) {
         for (const float speed : {10.0f, 40.0f, 150.0f}) {
-            if (!k_whole && (speed < 30.0f || (speed > 50.0f && kind > 1))) continue;
+#ifndef NDEBUG
+            if (speed < 30.0f || (speed > 50.0f && kind > 1)) continue;
+#endif
             std::mt19937 rng(static_cast<u32>(kind) + first);
             const auto unit = [&] { return static_cast<float>(rng() % 20001) * 0.0001f - 1.0f; };
             PhysicsWorld physics(jobs);
@@ -575,7 +577,7 @@ GIANT_TEST("physics stress: rubble thrown over uneven ground and kerbs neither g
             const u32 under = static_cast<u32>(std::count(gone.begin(), gone.end(), char{1}));
             std::printf("    %s, %2.0f m/s: %u of %zu under it, at most %d steps still at speed, %u awake after 15 s\n", kerbs ? "kerbs" : "hills",
                         static_cast<double>(speed), under, ids.size(), longest, physics.stats().active);
-            GIANT_CHECK(under <= 20 && longest < 15 && physics.stats().active <= 5);
+            GIANT_CHECK(under <= (k_whole ? 20 : 6) && longest < 15 && physics.stats().active <= 5);
         }
     }
 }
@@ -896,7 +898,7 @@ GIANT_TEST("physics stress: ragdolls kicked at a thin wall and clipped by a fing
         }
         std::printf("    clipped by a finger at %2.0f m/s: joints %.2f m apart at most, %d over half a metre\n", static_cast<double>(speed),
                     static_cast<double>(widest), wide);
-        GIANT_CHECK(widest < 1.1f && wide <= 10);
+        GIANT_CHECK(widest < 1.1f && 10 * wide <= (k_whole ? 100 : 25));
     }
 }
 
@@ -1122,7 +1124,9 @@ GIANT_TEST("physics stress: ragdolls squeezed between a sliding hand and a wall,
     }
     for (const double slope : {2.5, 6.0}) { // 68 and 80 degrees
         for (const float speed : {10.0f, 30.0f, 60.0f}) {
-            if (!k_whole && speed > 50.0f) continue;
+#ifndef NDEBUG
+            if (speed > 50.0f) continue;
+#endif
             PhysicsWorld physics(jobs);
             BodyDesc land;
             HeightShape gullies;

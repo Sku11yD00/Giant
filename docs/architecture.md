@@ -9894,10 +9894,15 @@ or more above or below are on another floor and count for nothing. One held up a
 door) is not given up for a minute, and keeps less room to the others each
 time, until it is 3 m on. One at rest shoved up to a drop steps
 back in. One at rest that stands in the way of another held up steps to the
-nearer side of that one's way (`WalkerState::step_aside`; a row standing a
-metre apart let nobody by), and goes back to its place once nobody held up is
-near, or where it is after 4 s of trying. One whose own spot is the walker's
-too stays. One striding has the same four tries with others
+nearer side of that one's way at its own pace (`WalkerState::step_aside`; a
+row standing a metre apart let nobody by), keeps to that side until clear,
+never more than two bodies' widths from its place, and goes back once nobody
+held up is near: held off for 4 s it waits and tries again, five times, then
+stays (on a raft or a lift it stays at once: its place has gone on). One whose
+own spot is the walker's too does not step aside. Known limit: one pressed
+against a wall by several, another standing behind it, has nowhere to go
+(crossing both ways through rows a metre apart, 9 of 140 still give up; 53 of
+60 did). One striding has the same four tries with others
 by it; alone it is stuck at once (its way would be the same again). A walk pushed about by others walking keeps 0.3 of its pace along
 its way, or a line of them along a wall would shove one another into it
 for good. The ground is what physics has under its next stride (`Underfoot`:

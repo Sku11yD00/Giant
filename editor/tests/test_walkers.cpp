@@ -324,7 +324,6 @@ GIANT_TEST("walkers: one standing where it was sent does not end the walk of ano
     GIANT_CHECK(came.phase == WalkerState::Phase::arrived && std::hypot(came.feet.x - stander.feet.x, came.feet.z - stander.feet.z) < 1.5);
 }
 
-// GIANT_CROWD_SEED: other crowds.
 GIANT_TEST("walkers stress: rows of people standing 0.8 to 1.2 m apart across a lane let those held up by them through, and go back to their places") {
     for (const double apart : {0.8, 0.9, 1.0, 1.1, 1.2}) {
         for (const int rows : {1, 3}) {
@@ -378,9 +377,130 @@ GIANT_TEST("walkers stress: rows of people standing 0.8 to 1.2 m apart across a 
             }
             std::printf("    %d rows, %.1f m apart: %zu of %zu through in %.0f s, %zu gave up; who stood is at most %.2f m from its place\n", rows, apart, arrived,
                         sent.size(), tenths / 10.0, failed, off);
-            GIANT_CHECK(arrived == sent.size() && off < 0.35);
+            GIANT_CHECK(arrived == sent.size() && off < 0.25);
         }
     }
+}
+
+// GIANT_CROWD_SEED: another crowd.
+GIANT_TEST("walkers stress: people crossing both ways through rows of people standing: those standing step aside without going to and fro, and all are back in their places") {
+    const std::string seed_text = giant::environment_path("GIANT_CROWD_SEED").string();
+#ifdef NDEBUG
+    std::vector<u32> seeds = {1, 2, 3, 4, 5, 6};
+#else
+    std::vector<u32> seeds = {1}; // (with every access checked it takes 20 times as long)
+#endif
+    if (!seed_text.empty()) seeds = {static_cast<u32>(std::strtoul(seed_text.c_str(), nullptr, 10))};
+    usize through = 0, sent_in_all = 0, turns = 0, stood = 0, left_off = 0;
+    double off = 0.0;
+    for (const u32 seed : seeds) {
+        std::mt19937 rng(seed);
+        const auto unit = [&] { return static_cast<double>(rng() % 100001) / 100000.0; };
+        const double apart = seed % 2 == 0 ? 0.9 : 1.0;
+        Fixture f;
+        f.create({{"shape", "plane"}, {"position", {32.0, 0.0, 32.0}}, {"scale", {60.0, 1.0, 60.0}}});
+        for (const double z : {27.5, 36.5}) f.create({{"shape", "cube"}, {"position", {30.0, 1.5, z}}, {"scale", {30.0, 3.0, 1.0}}});
+        std::vector<world::EntityId> standing, sent;
+        std::vector<DVec3> places;
+        for (int r = 0; r < 2; ++r) {
+            for (double z = 28.5; z <= 35.5; z += apart) {
+                standing.push_back(f.person(29.0 + 1.5 * r, z));
+                places.push_back({30.0 + 1.5 * r, 0.0, z});
+            }
+        }
+        for (int k = 0; k < 10; ++k) sent.push_back(f.person((k < 5 ? 16.0 : 42.0) + unit(), 29.0 + 1.5 * (k % 5) + 0.3 * unit()));
+        GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+        std::vector<double> last(standing.size(), 0.0);
+        const auto step = [&] {
+            f.nav.update(f.state.scene);
+            GIANT_CHECK(f.run("step_physics", {{"seconds", 0.05}}).ok);
+            for (usize k = 0; k < standing.size(); ++k) {
+                const double v = static_cast<double>(f.walkers.walkers().at(standing[k]).velocity.z);
+                if (std::fabs(v) < 0.7) continue;
+                turns += v * last[k] < 0.0 ? usize{1} : usize{0};
+                last[k] = v;
+            }
+        };
+        f.nav.update(f.state.scene);
+        GIANT_CHECK(f.run("step_physics", {{"seconds", 0.05}}).ok);
+        for (usize k = 0; k < standing.size(); ++k) GIANT_CHECK(f.run("walk_to", {{"id", standing[k]}, {"to", {places[k].x, 0.0, places[k].z}}}).ok);
+        for (int k = 0; k < 80; ++k) step();
+        for (usize k = 0; k < standing.size(); ++k) places[k] = f.walkers.walkers().at(standing[k]).feet;
+        for (usize k = 0; k < sent.size(); ++k) {
+            GIANT_CHECK(f.run("walk_to", {{"id", sent[k]}, {"to", {k < 5 ? 43.0 : 17.0, 0.0, 29.0 + 1.5 * static_cast<double>(rng() % 5)}}}).ok);
+        }
+        const auto still_on = [&] {
+            for (const world::EntityId id : sent) {
+                const WalkerState::Phase phase = f.walkers.walkers().at(id).phase;
+                if (phase != WalkerState::Phase::arrived && phase != WalkerState::Phase::failed) return true;
+            }
+            return false;
+        };
+        for (int k = 0; k < 2400 && still_on(); ++k) step();
+        for (int k = 0; k < 600; ++k) step();
+        for (const world::EntityId id : sent) through += f.walkers.walkers().at(id).phase == WalkerState::Phase::arrived ? usize{1} : usize{0};
+        sent_in_all += sent.size();
+        stood += standing.size();
+        for (usize k = 0; k < standing.size(); ++k) {
+            const DVec3 at = f.walkers.walkers().at(standing[k]).feet;
+            const double from_place = std::hypot(at.x - places[k].x, at.z - places[k].z);
+            off = std::max(off, from_place);
+            left_off += from_place > 0.25 ? usize{1} : usize{0};
+        }
+    }
+    std::printf("    %zu of %zu through both ways; %zu of %zu standing are off their place, at most %.2f m; they turned about %zu times\n", through, sent_in_all,
+                left_off, stood, off, turns);
+    // (One pressed against a wall by several, another standing behind it, has nowhere to go: a few in a hundred.)
+    GIANT_CHECK(10 * through >= 8 * sent_in_all && 20 * left_off <= stood + 20 && turns <= 15 * seeds.size() + 15);
+}
+
+GIANT_TEST("walkers: one stepping aside goes at its own pace whatever its size, and told to stop stays where it is") {
+    Fixture f;
+    std::unordered_map<world::EntityId, float> sizes;
+    f.walkers.size_of = [&](world::EntityId id) {
+        const auto it = sizes.find(id);
+        return it != sizes.end() ? it->second : 1.0f;
+    };
+    f.create({{"shape", "plane"}, {"position", {32.0, 0.0, 32.0}}, {"scale", {60.0, 1.0, 60.0}}});
+    for (const double z : {27.5, 36.5}) f.create({{"shape", "cube"}, {"position", {30.0, 3.0, z}}, {"scale", {30.0, 6.0, 1.0}}});
+    std::vector<world::EntityId> standing, sent;
+    for (double z = 28.5; z <= 35.5; z += 1.0) standing.push_back(f.person(30.0, z));
+    const world::EntityId big = f.person(33.0, 32.0);
+    sizes[big] = 2.5f;
+    for (const double z : {28.6, 30.9, 35.2}) (void)f.person(33.0, z); // (beside it no gap either)
+    for (int k = 0; k < 8; ++k) sent.push_back(f.person(20.0 + 1.5 * (k / 4), 30.0 + 1.2 * (k % 4)));
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    const auto step = [&f] {
+        f.nav.update(f.state.scene);
+        GIANT_CHECK(f.run("step_physics", {{"seconds", 0.05}}).ok);
+    };
+    step();
+    for (usize k = 0; k < standing.size(); ++k) GIANT_CHECK(f.run("walk_to", {{"id", standing[k]}, {"to", {30.0, 0.0, 28.5 + static_cast<double>(k)}}}).ok);
+    GIANT_CHECK(f.run("walk_to", {{"id", big}, {"to", {33.0, 0.0, 32.0}}}).ok);
+    for (int k = 0; k < 60; ++k) step();
+    for (usize k = 0; k < sent.size(); ++k) GIANT_CHECK(f.run("walk_to", {{"id", sent[k]}, {"to", {42.0, 0.0, 30.0 + 1.2 * static_cast<double>(k % 4)}}}).ok);
+    world::EntityId halted = 0;
+    bool big_moved = false;
+    for (int k = 0; k < 1200; ++k) {
+        step();
+        for (const auto& [id, w] : f.walkers.walkers()) {
+            if (w.phase != WalkerState::Phase::arrived) continue;
+            GIANT_CHECK(std::hypot(w.velocity.x, w.velocity.z) <= WalkerState::sized(w).speed * 1.001f);
+            big_moved = big_moved || (id == big && w.aside);
+            if (big_moved && halted == 0 && w.aside && std::hypot(w.feet.x - w.aside->from.x, w.feet.z - w.aside->from.z) > 0.2) halted = id;
+        }
+        if (halted != 0) {
+            GIANT_CHECK(f.walkers.halt(halted) && !f.walkers.walkers().at(halted).aside);
+            break;
+        }
+    }
+    GIANT_CHECK(big_moved && halted != 0);
+    // The others called off, nobody is held up: it does not go back.
+    for (const world::EntityId id : sent) GIANT_CHECK(f.walkers.halt(id));
+    const DVec3 at = f.walkers.walkers().at(halted).feet;
+    for (int k = 0; k < 100; ++k) step();
+    const DVec3 now = f.walkers.walkers().at(halted).feet;
+    GIANT_CHECK(std::hypot(now.x - at.x, now.z - at.z) < 0.1);
 }
 
 GIANT_TEST("walkers stress: crowds sent to one spot in the open, against a wall, in a corner, in a room through its door and with giants among them all come to rest close round it") {

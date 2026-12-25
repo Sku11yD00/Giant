@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace giant::editor {
 
@@ -24,6 +25,7 @@ constexpr u64 k_level_looks = 60;       // steps gone by, until one looks again 
 constexpr double k_squeezed_metres = 3.0; // from where it was held up it keeps its usual room again
 constexpr u32 k_max_jams = 30; // looks (k_stuck_seconds apart) at being stuck among others who are walking too
 constexpr double k_stuck_share = 0.33;  // moved less than this share of what it was steered to: stuck
+constexpr float k_aside_clear = 1.15f;  // one held up can pass this many times both their widths beside its way (step_aside)
 constexpr float k_refit = 0.02f;        // its size this far (a share) from its character's: made again
 constexpr float k_step_over = 0.3f;     // others under this share of its width are stepped over
 constexpr float k_rise = 4.0f;          // striding: its step's height climbed (or let down) this many times a second
@@ -257,6 +259,7 @@ void WalkerState::mind_fall(const world::Scene& scene, Walker& w) {
     w.feet = *to;
     w.previous = *to;
     w.landed.reset();
+    w.aside.reset();
     if (!w.striding) world.set_character_position(w.character, *to); // (at rest)
     w.back_for = 0.0;
     ++w.fell;
@@ -441,6 +444,7 @@ bool WalkerState::halt(world::EntityId id) {
     w.reason.clear();
     w.velocity = {};
     w.landed.reset();
+    w.aside.reset(); // (it stays right here)
     return true;
 }
 
@@ -540,6 +544,7 @@ std::string WalkerState::start(const world::Scene& scene, world::EntityId id, co
     w.left_from = 0.0;
     w.near_end_for = 0.0;
     w.crowd_anew();
+    w.aside.reset();
     w.stuck_from = w.feet;
     w.landed.reset(); // (a walk begun anew is judged as any)
     w.search = 0;
@@ -1172,7 +1177,7 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                 w.rested_at = w.feet;
             }
         } else if (!rests) {
-            w.aside_from.reset();
+            w.aside.reset();
         }
         w.velocity = velocity;
         const float speed = std::hypot(velocity.x, velocity.z);
@@ -1186,9 +1191,12 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
 
 // People stood in a row a metre apart leave no gap one can walk through: held up by them, one would look for
 // its way again a few times and give up. Who stands at rest in the way of one held up steps to the side of its
-// way, and goes back when it is past. (Not for one who is to stop right there: see nav::gather_radius.)
+// way, and goes back once nobody held up is near. (Not for one who is to stop right there: see nav::gather_radius.)
 Vec3 WalkerState::step_aside(Walker& w, double simulated) const {
-    const float pace = w.settings.speed * w.size;
+    const float pace = sized(w).speed;
+    // The nearest of those it stands in the way of (which one does not hang on the order they are kept in).
+    const Held* by = nullptr;
+    float by_dist = 0.0f, by_side = 0.0f, by_room = 0.0f;
     bool one_near = false;
     for (const Held& h : m_held_up) {
         const Vec3 off{static_cast<float>(w.feet.x - h.feet.x), 0.0f, static_cast<float>(w.feet.z - h.feet.z)};
@@ -1199,22 +1207,72 @@ Vec3 WalkerState::step_aside(Walker& w, double simulated) const {
         one_near = true;
         const float ahead = dot(off, h.dir);
         if (ahead < -0.5f * room || ahead > 1.5f * room) continue;
-        const Vec3 right{-h.dir.z, 0.0f, h.dir.x};
-        const float side = dot(off, right), clear = 1.15f * room;
-        if (std::fabs(side) >= clear) continue;
-        if (!w.aside_from) w.aside_from = w.feet;
-        w.back_in = 0.0;
-        return right * (side < 0.0f ? -pace : pace);
+        const float side = off.z * h.dir.x - off.x * h.dir.z; // to the right of its way
+        if (std::fabs(side) >= k_aside_clear * room || (by != nullptr && dist >= by_dist)) continue;
+        by = &h;
+        by_dist = dist;
+        by_side = side;
+        by_room = room;
     }
-    if (!w.aside_from || one_near) return {};
-    const Vec3 back{static_cast<float>(w.aside_from->x - w.feet.x), 0.0f, static_cast<float>(w.aside_from->z - w.feet.z)};
-    const float left = length(back);
-    w.back_in += simulated;
-    if (left < 0.05f || w.back_in > 4.0) { // (someone else stands there now)
-        w.aside_from.reset();
+    if (by != nullptr) {
+        const Vec3 right{-by->dir.z, 0.0f, by->dir.x};
+        if (!w.aside) {
+            Walker::Aside begun;
+            begun.from = w.feet;
+            w.aside = begun;
+        }
+        Walker::Aside& a = *w.aside;
+        a.nearest = std::numeric_limits<float>::max(); // (going back begins anew)
+        a.kept = a.wait = 0.0;
+        a.tries = 0;
+        // The nearer side; the one it has chosen while it is at it, or two held up either way send it to and fro;
+        // but not ever farther from its place.
+        float to = by_side < 0.0f ? -1.0f : 1.0f;
+        if (const float chosen = dot(a.dir, right); std::fabs(chosen) > 0.3f) to = chosen < 0.0f ? -1.0f : 1.0f;
+        const float gone = static_cast<float>((w.feet.x - a.from.x) * static_cast<double>(right.x) + (w.feet.z - a.from.z) * static_cast<double>(right.z));
+        if (std::fabs(gone) > 2.0f * by_room) to = gone < 0.0f ? 1.0f : -1.0f;
+        a.dir = right * to;
+        const float left = k_aside_clear * by_room - to * by_side; // metres until it is clear
+        return a.dir * std::min(pace, std::max(4.0f * left, 0.2f * pace));
+    }
+    if (!w.aside) return {};
+    Walker::Aside& a = *w.aside;
+    if (one_near) return {};
+    a.dir = {};
+    // (On a raft or a lift the place has gone on without it: it stays where it is.)
+    if (const auto s = m_physics.world().character_state(w.character); s && s->ground_moving) {
+        w.aside.reset();
         return {};
     }
-    return back * (std::min(pace, 4.0f * left) / left);
+    if (a.wait > 0.0) {
+        a.wait -= simulated;
+        return {};
+    }
+    const Vec3 back{static_cast<float>(a.from.x - w.feet.x), 0.0f, static_cast<float>(a.from.z - w.feet.z)};
+    const float left = length(back);
+    if (left < 0.05f) {
+        w.aside.reset();
+        return {};
+    }
+    if (left < a.nearest - 0.05f) {
+        a.nearest = left;
+        a.kept = 0.0;
+    }
+    a.kept += simulated;
+    if (a.kept > 4.0) { // (someone else stands there now: again in a while, a few times)
+        if (++a.tries >= 5) {
+            w.aside.reset();
+            return {};
+        }
+        a.nearest = std::numeric_limits<float>::max();
+        a.kept = 0.0;
+        a.wait = 2.0 * static_cast<double>(1u << a.tries);
+        return {};
+    }
+    const Vec3 way = back * (1.0f / left);
+    // Held off (by one on its way back too, it may be): to its right as well, so two face to face pass.
+    const Vec3 steer = a.kept > 0.7 ? Vec3{way.x - way.z, 0.0f, way.z + way.x} * std::sqrt(0.5f) : way;
+    return steer * std::min(pace, 4.0f * left);
 }
 
 WalkerState::Over* WalkerState::over(const DVec3& from, const DVec3& to, bool add) {
