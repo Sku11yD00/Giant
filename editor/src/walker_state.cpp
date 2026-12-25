@@ -16,6 +16,10 @@ constexpr double k_queue_patience = 8.0;
 constexpr double k_pack_apart = 1.0; // metres between two walkers' ends within which they are one crowd (one standing ends the other's walk)
 constexpr double k_link_wait_seconds = 3.0; // one waits this long for a link's far end to be free
 constexpr double k_crowded_seconds = 3.0; // looked at this often whether one at a crowded end gets on
+constexpr usize k_same_spot = 8;         // spots others were last seen sent to, looked through for the same one
+constexpr u64 k_place_looks = 4;        // one going round a crowd looks for a place in it every so many steps
+constexpr double k_level_metres = 0.75;  // walked, and
+constexpr u64 k_level_looks = 60;       // steps gone by, until one looks again for a drop near it
 constexpr double k_squeezed_metres = 3.0; // from where it was held up it keeps its usual room again
 constexpr u32 k_max_jams = 30; // looks (k_stuck_seconds apart) at being stuck among others who are walking too
 constexpr double k_stuck_share = 0.33;  // moved less than this share of what it was steered to: stuck
@@ -57,7 +61,29 @@ struct Underfoot final : nav::Ground {
     const nav::NavMap& map;
     double step;
     bool on_map;
-    Underfoot(const sim::PhysicsWorld& w_in, const nav::NavMap& m, double step_in, bool on) : world(w_in), map(m), step(step_in), on_map(on) {}
+    const DVec3* level; // the middle of k_level metres each way with no drop in them, as the map has it (none: not known)
+    Underfoot(const sim::PhysicsWorld& w_in, const nav::NavMap& m, double step_in, bool on, const DVec3* level_in)
+        : world(w_in), map(m), step(step_in), on_map(on), level(level_in) {}
+    // Whether the map has ground for k_level metres each way of `at` (and as far again as its ground may reach
+    // past a real edge), none of it more than a step from the next.
+    static bool level_round(const nav::NavMap& map, const DVec3& at) {
+        const double past = k_level + static_cast<double>(map.settings().agent_radius) + 0.5 * nav::k_nav_spacing;
+        const int n = static_cast<int>(std::ceil(past / nav::k_nav_spacing));
+        const float most = map.settings().step_height;
+        std::array<float, 2 * k_level_most + 1> row{}; // the row before's
+        if (n > k_level_most) return false;
+        for (int j = -n; j <= n; ++j) {
+            float before = 0.0f;
+            for (int i = -n; i <= n; ++i) {
+                const nav::NavMap::Sample s = map.at(at.x + i * nav::k_nav_spacing, at.z + j * nav::k_nav_spacing);
+                if (!s.built || !s.walkable || s.deep) return false;
+                float& up = row[static_cast<usize>(i + n)];
+                if ((i > -n && std::fabs(s.height - before) > most) || (j > -n && std::fabs(s.height - up) > most)) return false;
+                before = up = s.height;
+            }
+        }
+        return true;
+    }
     // Down to the ground under (x, z), one standing at `height`: none in a stretch's slope (45 degrees) and a step.
     std::optional<double> under(double x, double z, double height) const {
         sim::PhysicsWorld::RayFilter fixed;
@@ -67,6 +93,7 @@ struct Underfoot final : nav::Ground {
         return hit->distance > 1e-4 ? hit->point.y : height; // (inside something: a wall, no drop)
     }
     bool falls_away(const DVec3& from, const DVec3& to, double round) const override {
+        if (level != nullptr && std::fabs(to.x - level->x) + round <= k_level && std::fabs(to.z - level->z) + round <= k_level) return false;
         const double dx = to.x - from.x, dz = to.z - from.z, way = std::hypot(dx, dz);
         const int parts = static_cast<int>(std::clamp(std::ceil(way / k_stretch), 1.0, 64.0));
         double height = from.y;
@@ -82,6 +109,8 @@ struct Underfoot final : nav::Ground {
         return on_map && nav::drops_away(map, from, to);
     }
     static constexpr double k_stretch = 0.5; // metres looked at a time
+    static constexpr double k_level = 1.75;
+    static constexpr int k_level_most = 8;   // samples each way
 };
 
 } // namespace
@@ -541,9 +570,22 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
             m_grid[square_of(w.feet)].push_back(id);
         }
     }
+    // Those come to rest, by where they were sent; those sent to one spot (as most of a crowd) counted once.
     m_there.clear();
+    double resting = 0.0;
     for (const auto& [id, w] : m_walkers) {
-        if (w.phase == Phase::arrived || w.phase == Phase::failed) m_there.push_back({w.target, w.feet.y, std::max(w.size, 1.0f), nav::room_of(w.radius())});
+        if (w.phase != Phase::arrived && w.phase != Phase::failed) continue;
+        const There t{w.target, w.feet.y, std::max(w.size, 1.0f), nav::room_of(w.radius())};
+        resting += t.room;
+        const auto first = m_there.end() - static_cast<std::ptrdiff_t>(std::min(m_there.size(), k_same_spot));
+        const auto same = std::find_if(first, m_there.end(), [&t](const There& o) {
+            return o.target.x == t.target.x && o.target.z == t.target.z && o.size == t.size && std::fabs(o.at_height - t.at_height) < 0.25;
+        });
+        if (same != m_there.end()) {
+            same->room += t.room;
+        } else {
+            m_there.push_back(t);
+        }
     }
     // The links someone is over as the step begins (one at a time on those not `together`).
     m_over.clear();
@@ -685,14 +727,21 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
             // to walk round.
             const double storey = static_cast<double>(w.height * std::max(w.size, 1.0f)); // (one farther up or down is on another floor)
             double beside_it = 0.0;
-            if (!to_link) {
+            // (Farther from its end than all who have come to rest anywhere would take up there: none of its concern yet.)
+            const double crowd_reach = 3.0 * nav::gather_radius(resting, as.radius, as.speed, w.rounded_for) + 4.0 * static_cast<double>(as.radius + as.avoid) + 2.0 * k_grid;
+            if (!to_link) as.gather = static_cast<float>(nav::gather_radius(0.0, as.radius, as.speed, w.rounded_for));
+            if (!to_link && !m_there.empty() && std::hypot(w.feet.x - w.target.x, w.feet.z - w.target.z) < crowd_reach) {
                 const double end_height = w.follow.empty() ? w.feet.y : w.follow.path().back().y;
+                // (The map has one floor a place, which may be another than the one it walks on.)
+                const auto on_its_floor = [&](double y) {
+                    return std::fabs(y - end_height) < storey || std::fabs(y - w.target.y) < storey || std::fabs(y - w.feet.y) < storey;
+                };
                 const auto room_within = [&](double metres) {
                     double room = 0.0;
                     for (const There& t : m_there) {
                         const double apart = std::max(k_pack_apart * static_cast<double>(std::max(w.size, t.size)), metres);
                         const double dx = t.target.x - w.target.x, dz = t.target.z - w.target.z;
-                        if (dx * dx + dz * dz <= apart * apart && std::fabs(t.at_height - end_height) < storey) room += t.room;
+                        if (dx * dx + dz * dz <= apart * apart && on_its_floor(t.at_height)) room += t.room;
                     }
                     return room;
                 };
@@ -703,6 +752,7 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                 }
                 as.gather = static_cast<float>(nav::gather_radius(room, as.radius, as.speed, w.rounded_for));
             }
+            as.look = (m_looks + id) % k_place_looks == 0;
             // One standing in the way ends a walk near its end only if it is of the same crowd: sent to the
             // same spot, or near it, and come to rest there. One in line at a link (walking still), or
             // standing where it was sent somewhere else, is walked round and on.
@@ -761,8 +811,15 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                 if (!w.striding || o.radius >= k_step_over * w.radius()) m_near.push_back(o);
             }
             const nav::NavMap::Sample here = m_nav.map().at(w.feet.x, w.feet.z);
-            const Underfoot ground(world, m_nav.map(), static_cast<double>(m_nav.settings().step_height * std::max(w.size, 1.0f)),
-                                   here.built && std::fabs(static_cast<double>(here.height) - w.feet.y) < 1.0);
+            const bool on_map = here.built && std::fabs(static_cast<double>(here.height) - w.feet.y) < 1.0;
+            // (On open ground, as most are, it is known once each stride or so that there is no drop near.)
+            if (!w.striding && (w.level_look == 0 || m_looks - w.level_look > k_level_looks || std::hypot(w.feet.x - w.level_at.x, w.feet.z - w.level_at.z) > k_level_metres)) {
+                w.level_at = w.feet;
+                w.level_look = m_looks;
+                w.level = on_map && Underfoot::level_round(m_nav.map(), w.feet);
+            }
+            const Underfoot ground(world, m_nav.map(), static_cast<double>(m_nav.settings().step_height * std::max(w.size, 1.0f)), on_map,
+                                   on_map && w.level ? &w.level_at : nullptr);
             const nav::Steering st = w.follow.steer(w.feet, m_near, as, w.striding ? nullptr : &ground);
             // At the start of the link its way takes next: it crosses (from where it stands, within a
             // corner's reach of the link's start).

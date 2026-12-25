@@ -9299,8 +9299,10 @@ Others near (the nearest 8 within 1.5 m past touching) push it away, the
 closer the harder, and one ahead coming at it makes it step to its right,
 so two meeting pass left side to left side. A corner is passed once it
 is near or walked beyond (along the way to it), so a hairpin is walked
-round. At the end, one standing there (or crowding it too) lets it stop as
-near as it can come. Pure: the caller moves it.
+round. Its end taken by others, it gathers round them (below). Given what it
+walks on (`nav::Ground`) it is not pushed off a ledge or a bank: it keeps its
+own width from a drop to one side, steps in from one nearer, and stops on
+none's lip. Pure: the caller moves it.
 
 The editor's `WalkerState` (editor/src/walker_state.h) makes an entity
 sent walking (`walk_to`, body `none`, while simulating) a physics
@@ -9333,11 +9335,20 @@ only as far out as a full disc of as many would reach
 goes on round the crowd to its open side, and is let stand farther out bit
 by bit after a lap (a wall takes up a side). Held off for 3 s it goes the
 other way round, then looks for its way again (shoved past a doorway),
-then stops there. One held up against others on their way too (a jam at a
+then stops there (never on the lip of a ledge). With some come to rest at its
+spot, those at another as near as twice their crowd's reach count as its
+crowd: two crowds side by side are walked round as one. Those a body's height
+or more above or below are on another floor and count for nothing. One held up against others on their way too (a jam at a
 door) is not given up for a minute, and keeps less room to the others each
-time. A walk pushed about by others walking keeps 0.3 of its pace along
+time, until it is 3 m on. One striding has the same four tries with others
+by it; alone it is stuck at once (its way would be the same again). A walk pushed about by others walking keeps 0.3 of its pace along
 its way, or a line of them along a wall would shove one another into it
-for good. Cost: about 2 us a walker a step with 48 others near. Walker poses go to the drawing in a map of their
+for good. The ground is what physics has under its next stride (`Underfoot`:
+short rays, so any floor will do), looked for only near a drop: once each
+0.75 m the nav map is asked whether there is ground without one 1.75 m each
+way. Cost, release: 500 walkers 1.2 to 2.5 ms a step (the most while half of
+them stand in one crowd and half circle it), 300 0.8 to 1.8 ms; one circling
+looks for a place every fourth step. Walker poses go to the drawing in a map of their
 own (`scene_frame`'s `walkers`). Known limits: a
 walker is drawn in the cell the scene puts it in (one walking far may be
 culled with that cell); no animation is chosen for its pace yet; a stuck

@@ -99,6 +99,10 @@ public:
         float height = 1.8f;      // its character's, at the scene's size (as settings.radius and speed are)
         u32 squeeze = 0;  // times it was held up lately, near `squeezed_at`: it keeps less room to the others
         DVec3 squeezed_at{};
+        // Whether the map has ground all round `level_at` with no drop in it, as it did at look `level_look`.
+        DVec3 level_at{};
+        u64 level_look = 0;
+        bool level = false;
         u32 sought = 0;   // times its way was looked for again at a crowded end it could not get to
         u32 jams = 0;     // times it was stuck among others walking (its way looked for again, not counted)
         u32 searches = 0; // the way looked for (1 + times stuck)

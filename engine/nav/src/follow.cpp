@@ -101,6 +101,8 @@ Steering PathFollower::steer(const DVec3& at, std::span<const Neighbour> near, c
     const float pack = std::isfinite(settings.pack) ? std::max(settings.pack, 0.0f) : d.pack;
     const double gather = std::isfinite(settings.gather) ? static_cast<double>(std::max(settings.gather, 0.0f)) : static_cast<double>(d.gather);
     Steering out;
+    const bool looks = settings.look || !m_round;
+    m_round = false;
     if (m_path.empty() || !std::isfinite(at.x) || !std::isfinite(at.z)) {
         out.arrived = m_path.empty();
         return out;
@@ -211,6 +213,7 @@ Steering PathFollower::steer(const DVec3& at, std::span<const Neighbour> near, c
                 if (!of_crowd(b)) continue;
                 const double apart = b.touching + static_cast<double>(k_beside);
                 edge = std::max(edge, std::sqrt(square(b.x - end.x, b.z - end.z)) + apart);
+                if (!looks) continue;
                 for (int r = 0; r < 6; ++r) {
                     const double x = b.x + apart * k_cos[r], z = b.z + apart * k_sin[r];
                     const double out2 = square(x - end.x, z - end.z);
@@ -269,7 +272,7 @@ Steering PathFollower::steer(const DVec3& at, std::span<const Neighbour> near, c
                 }
                 const double on = bearing + static_cast<double>(m_side) * 0.6;
                 goal = {end.x + edge * std::cos(on), end.y, end.z + edge * std::sin(on)};
-                rounding = true;
+                rounding = m_round = true;
                 out.rounding = true;
                 // (Not off a ledge, nor into the water: it waits there to be turned round.)
                 const double way = flat_distance(at, goal), look = std::min(way, 2.0 * static_cast<double>(radius) + 0.25);
