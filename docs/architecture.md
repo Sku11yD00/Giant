@@ -12224,6 +12224,23 @@ and load, settings), which also route the real mouse and keys to screens.
   `checkpoint` section every time (none when not playing, so a slot
   saved over keeps no old one). Nothing is made per frame: `update` reads
   the player's state and writes three small values.
+- **Falling out of the world.** A scene and a world's index may hold a
+  `fall_limit` (`world::FallLimit`: a height and a fade; none by
+  default, and then a player off the map falls on as before). Each
+  frame after `CheckpointState::update`, `respawn_fallen` asks
+  `CheckpointState::fell`: playing, not being put down, and the player's
+  feet under the height. Then it is put back by `respawn_player` with
+  the limit's fade, and `falls` counts it. One flag (`m_under`) keeps a
+  bad setup from looping: once put back for a fall, the player is not
+  put back again until its feet have been over the limit, so a
+  checkpoint that lies under the limit, or a limit set over the whole
+  map, costs one respawn and no more. While a menu, the loading
+  screen or photo mode is up nothing is done; the fall is taken up when
+  play goes on. Where a play began is not taken while the player is under
+  the limit (a game loaded in mid fall), so with no checkpoint and no
+  start there is nowhere to go back to and it falls on. A place that is
+  no number counts as under any limit. Only the player: bodies that fall
+  keep falling. The check reads one height a frame and makes nothing.
 - **What a play has used, in game saves.** A save's `used` section keeps
   the use points and trigger zones of the scene that have anything to
   keep (`UseState::kept`, `TriggerState::kept`): that it fired (one that
