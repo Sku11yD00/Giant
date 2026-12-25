@@ -4080,6 +4080,34 @@ dynamic platform it rides moves with the view.
 Like simulating it is view state: stopping removes the character and puts
 the camera and simulating back as they were.
 
+### Bodies that go too fast, or fall out of the world
+
+A fixed step finds what a body touches where it is, not what it passes on
+the way: a brick at 10 m/s went through a 20 cm floor in 30 of 200 tries.
+After each step `stop_gone_through` casts one ray for every awake dynamic
+body that moved a millimetre or more, from its centre of mass before the
+step to after it, against fixed bodies. One whose middle went through
+something is put back to where it met it, at its speed, so the next step
+strikes, bounces and reports it as any contact. (Stress: 5,145 bricks,
+planks, crates, balls and paired plates flung about a room with 20 cm walls
+at up to 150 m/s: about half got out before, 0 to 3 now; about 5% of the
+step when 2,000 fall at once.) Jolt's own sweep (`LinearCast`) was tried for
+all bodies and dropped: small things went through thin lifts and hands under
+them, and a big collapse cost 1.7 times as much. It is kept for ragdoll
+bones, which a put-back would tear off, and for bodies of up to 64 parts
+whose middle is in the air (a hoop, a table). Limit: a kinematic thing
+faster than about 15 m/s (a giant's hand) can still pass through small ones.
+
+`fall_floor()` is 200 m under the lowest there ever was to come down on:
+fixed and kinematic bodies, a lake's or the sea's level. Every 30 steps
+dynamic bodies under it, going down, are put to sleep where they are
+(`PhysicsStats::fallen`); under it they pass through each other, so they do
+not heap up and wake one another. If something lower turns up they fall on.
+A walker under it is put back where it last stood on fixed ground with room
+to stand, else where the scene has it, else held there until there is ground
+(`WalkerState::mind_fall`; `fell`, `lost`); one that falls seven times on one
+way gives that way up. The player has `fall_limit` instead (below).
+
 ### Drawing bodies between steps
 
 Every loose thing is drawn the way the camera and characters are: between
@@ -13112,6 +13140,21 @@ dimmed with "Auto" beside it (a choice reads "Auto (High)") until it is
 changed; a changed one gets the reset dot, which puts it back to automatic.
 The hover tip says the automatic value either way. The command's field
 takes the value, or null for automatic.
+
+## The Outliner's kinds (editor redesign, piece 4)
+
+Each row of the Outliner starts with an icon for what the thing is, in a
+colour (`ui/entity_kinds.h`): a person, a light, an effect, a prefab's
+part, then by shape (a model, a kit, a decal, cloth, a rope; planes,
+spheres and cubes in grey); the first kind that fits is shown. Colours
+are hues fitted to the theme and accent so they stand off its panel,
+fields, cards and a picked row at 3:1 or more (tested), worked out once
+per theme. A hidden thing's icon and name are dimmed, and an eye at the
+row's right (shown while the row is hovered, or always while hidden;
+none on a person, whom `set_person` changes) hides or shows it
+(`set_entity` visible). The row's card names its kind and prefab. A kind
+is one table entry with a test of what it fits; a feature adds its own
+with `add_entity_kind`, tried before the plain shapes.
 
 ## Asset thumbnails (editor UI plan, piece 4)
 

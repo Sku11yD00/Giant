@@ -106,13 +106,16 @@ inline constexpr const char bone[] = "\xee\x8d\x98"; // bone, U+E358
 inline constexpr const char shirt[] = "\xee\x87\x8a"; // shirt, U+E1CA
 inline constexpr const char lamp[] = "\xee\x8b\x98"; // lamp, U+E2D8
 inline constexpr const char route[] = "\xee\x94\xbe"; // route, U+E53E
+inline constexpr const char circle[] = "\xee\x81\xb6"; // circle, U+E076
+inline constexpr const char component[] = "\xee\x8a\xad"; // component, U+E2AD
+inline constexpr const char spline[] = "\xee\x8e\x8b"; // spline, U+E38B
 
 // Every icon above with its code point (for the test, and for listing).
 struct Entry {
     std::string_view name;
     u32 code;
 };
-inline constexpr std::array<Entry, 93> all{{
+inline constexpr std::array<Entry, 96> all{{
     {"mouse-pointer-2", 0xE1C3},
     {"move", 0xE121},
     {"rotate-cw", 0xE149},
@@ -206,6 +209,9 @@ inline constexpr std::array<Entry, 93> all{{
     {"shirt", 0xE1CA},
     {"lamp", 0xE2D8},
     {"route", 0xE53E},
+    {"circle", 0xE076},
+    {"component", 0xE2AD},
+    {"spline", 0xE38B},
 }};
 // The lowest and highest code points the font is asked for (its glyphs are loaded as drawn).
 inline constexpr u32 first_code = 0xE038;
