@@ -1156,7 +1156,8 @@ struct RenderSettings {
     // near a wooded shore as murky green patches, and it was the costliest
     // part of the water's shading (0.5 to 1.9 ms of a 1920 x 1080 screen of
     // sea on an RTX 5090, PC water_cost6). Water without the view (rivers,
-    // water past planar_water_distance) traces it as before.
+    // water past planar_water_distance) and what of it lies past
+    // planar_water_far trace it as before.
     bool planar_water_cone = false;
     // How far from the mirrored eye water's image shows the GPU foliage
     // grown for the frame (grass, bushes; metres, 0 to 1000; 0: none): its

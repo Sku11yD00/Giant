@@ -13972,15 +13972,17 @@ foliage too, as grown for the frame's own frustum), the sun and
   view drew something in (its depth says): where all four hold
   something, in still unfaded water, that is the water's mirror and
   neither the screen's ray nor the voxel cone is traced for the pixel;
-  where none does (its sky, or past its reach) the water's own sky, the
+  where none does (its sky, or past its reach) the water's own sky and the
   screen's ray stand as before, and the cone with them where
   `RenderSettings::planar_water_cone` asks for it (off by default: water
   with the view leaves the voxels' reflection out, the costliest part of
   its shading, 0.5 to 1.9 ms of a 1920 x 1080 screen of sea on an RTX
   5090, whose coarse light lay on a choppy sea near a wooded shore as
   murky green patches; what is big still draws past the view's reach, so
-  far hills still show; water without the view, a river, traces the cone
-  as before);
+  far hills still show; water without the view, a river, and what lies
+  past its reach trace the cone as before, faded in over the image's
+  last tenth and the reach's, and a sea within 8 m of its plane, a
+  gale's crests and troughs, counts as in the view);
   between, the image lies over them by its share. The cone need not
   look where the view saw nothing: along the still surface's mirror
   direction (a ray running on from the mirrored eye through the point)

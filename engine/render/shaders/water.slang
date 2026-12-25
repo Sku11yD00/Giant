@@ -134,6 +134,7 @@ static const float k_caustic_ripples = 3.0;  // the waves' curvature taken this 
 static const float k_empty_bend_full = 0.99756; // cos 4 degrees: the cone starts where the mirrored view saw nothing (ps_main)
 static const float k_empty_bend_none = 0.99027; // cos 8 degrees: from here on it starts at the surface again
 static const float k_water_cone = 0.05;      // the voxel cone's width (tangent) for the mirror (trace_reflection widens it to a sixth of its distance)
+static const float k_mirror_swell = 8.0; // metres off its plane a sea still leaves the voxel cone out, where it has the mirrored view (none from twice that)
 static const float k_traced_from = 0.025;   // the mirror's share of a pixel under which the screen's ray and the voxel cone are not traced (whole by twice it)
 static const uint k_seen_step = 8;           // one water pixel in this many each way is counted (Renderer::water_seen)
 // RenderSettings::water_parts_off's bits (render::k_water_part_*): the parts of a water pixel's shading left out, to measure them.
@@ -2361,10 +2362,14 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         const float3 mirrored_eye = e.planar_plane.xyz * (-2.0 * e.planar_plane.w);
         const bool in_reach = e.planar_far <= 0.0 || length(p - mirrored_eye) < e.planar_far;
         const float box = max(abs(dot(q, e.planar_across)), abs(dot(q, e.planar_up)));
-        if (on_plane > 0.0 && in_reach && box <= 1.0) {
-            // (Fading out over the image's last tenth and the reach's, as the image itself does.)
-            mirror_here = e.planar_fade * on_plane * saturate((1.0 - box) * 10.0) *
+        if (in_reach && box <= 1.0) {
+            // (Fading out over the image's last tenth, as the image itself does, and over the reach's. A sea's
+            // to 16 m off its plane, not the image's 2: a gale's crests and troughs are as much that sea.)
+            const float of_plane = push.sea_on != 0u ? saturate(2.0 - abs(off) / k_mirror_swell) : on_plane;
+            mirror_here = e.planar_fade * of_plane * saturate((1.0 - box) * 10.0) *
                           (e.planar_far > 0.0 ? saturate(10.0 * (1.0 - length(p - mirrored_eye) / e.planar_far)) : 1.0);
+        }
+        if (on_plane > 0.0 && in_reach && box <= 1.0) {
             // How far the still mirror's ray runs from here to what the view drew there (its depth at this
             // point, which every point along that ray lies over): a wave's lean moves the image by that
             // distance times its angle. At a fixed 20 m a bank a few metres off swung about in blobs as
@@ -2460,14 +2465,18 @@ float4 ps_main(WaterVaryings i) : SV_Target {
                             const int2 texel = clamp(corner + step, first, last);
                             const float weight = (step.x != 0 ? part.x : 1.0 - part.x) * (step.y != 0 ? part.y : 1.0 - part.y);
                             const float covered = image_depth.Load(int3(texel, 0)) > 0.0 ? weight * share : 0.0;
-                            sum += image.Load(int3(texel, 0)).rgb * covered;
-                            drawn += covered;
+                            [branch] if (covered > 0.0) {
+                                sum += image.Load(int3(texel, 0)).rgb * covered;
+                                drawn += covered;
+                            }
                         }
                     } else {
                         const int2 texel = clamp(int2(floor(at_texel + 0.5)), first, last);
                         const float covered = image_depth.Load(int3(texel, 0)) > 0.0 ? share : 0.0;
-                        sum += image.Load(int3(texel, 0)).rgb * covered;
-                        drawn += covered;
+                        [branch] if (covered > 0.0) {
+                            sum += image.Load(int3(texel, 0)).rgb * covered;
+                            drawn += covered;
+                        }
                     }
                 }
                 if (drawn > 1e-4) {
@@ -2484,10 +2493,11 @@ float4 ps_main(WaterVaryings i) : SV_Target {
             // cone, along the waves' mirror direction, starts that far out only where the two
             // directions are within four degrees (the cone's own samples are about ten across),
             // fading to none by eight, and by how much the point is on the plane: no seam where
-            // either changes.
+            // either changes. (Only where a cone is to be traced at all.)
+            const bool cone_wanted = (e.reflect_on & 1u) != 0u && e.gi_on != 0u && ((e.reflect_on & 16u) != 0u || mirror_here < 1.0);
             const float3 r_flat = reflect(v, e.planar_plane.xyz);
             const float bend = saturate((dot(r_up, r_flat) - k_empty_bend_none) / (k_empty_bend_full - k_empty_bend_none));
-            if (r_flat.y > 0.0 && bend > 0.0 && e.planar_far > 0.0) {
+            [branch] if (cone_wanted && r_flat.y > 0.0 && bend > 0.0 && e.planar_far > 0.0) {
                 const float3 flat_along = p + r_flat * k_planar_ray;
                 const float3 flat_under =
                     flat_along - e.planar_plane.xyz * (2.0 * (dot(e.planar_plane.xyz, flat_along) + e.planar_plane.w));
@@ -2531,13 +2541,14 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // (Ice mirrors by its own share: all of it there.)
     // (Not where the water has the mirrored view, unless asked for, RenderSettings::planar_water_cone:
     // what that view leaves out shows the sky. Its coarse light lay on a choppy sea as murky patches,
-    // and was the costliest part of the pass.)
-    const float cone_for = (e.reflect_on & 16u) != 0u ? 1.0 : 1.0 - mirror_here;
-    const float cone_left = fresnel * edge * (1.0 - foam) * (1.0 - planar) * (1.0 - trust) * cone_for;
+    // and was the costliest part of the pass. By that view's share of the pixel, out of what its image left:
+    // where the image fades out over something drawn the cone takes all it leaves, not the sky.)
+    const float cone_for = (e.reflect_on & 16u) != 0u ? 1.0 : saturate((1.0 - mirror_here) / max(1.0 - planar, 1e-3));
+    const float cone_left = fresnel * edge * (1.0 - foam) * (1.0 - planar) * (1.0 - trust);
     const float cone_share = planar < 0.999 && trust < 0.99
-                                 ? min(traced_share, lerp(smoothstep(k_traced_from, 2.0 * k_traced_from, cone_left), cone_for, frozen))
+                                 ? min(traced_share, lerp(smoothstep(k_traced_from, 2.0 * k_traced_from, cone_left), 1.0, frozen) * cone_for)
                                  : 0.0;
-    if (cone_share > 0.0 && traced_shows && have && (e.reflect_on & 1u) != 0u && e.gi_on != 0u) {
+    [branch] if (cone_share > 0.0 && traced_shows && have && (e.reflect_on & 1u) != 0u && e.gi_on != 0u) {
         VoxelWorld w;
         w.pool = e.voxel_pool;
         w.table = e.voxel_table;
@@ -2627,16 +2638,21 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     float3 color = own;
     float3 air = float3(0.0, 0.0, 0.0);
     // (Twice over, 0.4 ms of a screen of sea, PC water_cost2; but not from one: the air tints what is behind
-    // it by colour, and falling drops hide it, which `through` alone does not say.)
+    // it by colour, and falling drops hide it, which `through` alone does not say. Only the once where nothing
+    // under the water shows, `air` being what is taken off that.)
     if (sky_on && (parts_off & k_off_air) == 0u) {
         float unused;
         color = under_sky_lit(sky, e, f, color, v, distance, uint2(pixel), through);
-        air = under_sky_lit(sky, e, f, air, v, distance, uint2(pixel), unused);
+        [branch] if (shows_through) {
+            air = under_sky_lit(sky, e, f, air, v, distance, uint2(pixel), unused);
+        }
     }
     if (have && (parts_off & k_off_air) == 0u) {
         float unused = 1.0;
         color = apply_dust(e, f, color, v, distance, through);
-        air = apply_dust(e, f, air, v, distance, unused);
+        [branch] if (shows_through) {
+            air = apply_dust(e, f, air, v, distance, unused);
+        }
     }
     // What lies under it already holds the air in front of it (and the
     // little more to the bed): that air's light taken off, the rest dimmed

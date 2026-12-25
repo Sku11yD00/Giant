@@ -1970,7 +1970,8 @@ GIANT_TEST("water render: d3d12 still water mirrors a glowing post by the mirror
     frame.settings.planar_water_cone = false;
     const std::vector<u8> cone_left_out = draw();
     std::printf("    and with the cone left to water without the view: %u\n", reds(cone_left_out, 32, 64));
-    GIANT_CHECK(reds(cone_left_out, 32, 64) <= reds(cone_mirror, 32, 64));
+    // (Fewer, not none: past the view's reach the cone is traced as before.)
+    GIANT_CHECK(reds(cone_left_out, 32, 64) + 40 <= reds(cone_mirror, 32, 64));
     std::printf("    past its reach, by the voxel cone: %u red water pixels with water's mirror, %u without\n",
                 reds(cone_mirror, 32, 64), reds(cone_only, 32, 64));
     GIANT_CHECK(reds(cone_mirror, 34, 47) + 4 >= reds(cone_only, 34, 47));
