@@ -13200,7 +13200,11 @@ software rasteriser on the thumbnails' own worker (imported as the editor
 would; each triangle its material's base colour times its colour map's
 average, glass and other see-through shells left out; a three-quarter view
 from the front, right and above with its outline fitted to the picture; a
-key light and the sky; drawn at twice the size and averaged down), images
+key light and the sky; drawn at twice the size and averaged down), trees in
+parts (.assembly) the same way, each part's own triangles at every place it
+stands (each mesh file read once, placed one at a time; past 8 million
+triangles its commonest parts are thinned, past 256 MB of files none; its
+picture on disk is another once a part's file is), images
 are shrunk keeping their shape. The worker runs a step behind the engine's
 other threads (`defer_this_thread`). A picture is made only when its tile is
 in sight, the newest asked first (at most 256 waiting; the oldest asked are
