@@ -890,9 +890,10 @@ inline constexpr u32 k_cover_bodies = 64;
 // is always the same place, so nothing flickers without history), drawn
 // as soft quads. A style is how one looks and moves over its life.
 enum class ParticleShape : u32 {
-    puff,   // a soft round blot (smoke, dust, spray, fire)
+    puff,   // a soft round blot (smoke, dust, spray)
     streak, // stretched along its motion (sparks, rain splashes, chips)
     wisp,   // a puff torn to shreds, each its own way (a veil of spray)
+    flame,  // a licking tongue, tall along its motion, never shown so bright that it turns white
 };
 
 // What a particle does where it meets the world (FrameInput::particle_world): goes through

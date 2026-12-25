@@ -95,6 +95,8 @@ its images', or its look) says it is made of: brick in courses, wood
 splintering along its length, glass in shards from the middle, plaster
 and drywall to crumbs, metal in a few pieces, the rest in chunks, each
 piece cut again a level below. A file of over 300,000 triangles is not cut.
+Concrete, stone, brick, plaster and drywall break with ragged edges by
+themselves; a hand-cut file keeps its own.
 Exported anew, it is cut again by itself when the scene loads. `surface`
 says what it is made of when the guess is wrong; `cut: false` keeps it whole; `break_style`,
 What is larger than a wall is cut into more (a house of 8 m into some 120 pieces, a

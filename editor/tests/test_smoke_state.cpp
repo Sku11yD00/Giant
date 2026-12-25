@@ -164,5 +164,7 @@ GIANT_TEST("smoke: a hundred blasts at once in the open keep to the puffs a fram
         (void)f.effects.take();
     }
     std::printf("  %.2f ms a frame, %.2f at worst\n", sum / 240.0, worst);
+#ifdef NDEBUG
     GIANT_CHECK(sum / 240.0 < 6.0);
+#endif // (a debug build with sanitizers on a shared runner: ten times slower and more, by its mood)
 }

@@ -616,12 +616,13 @@ void FireState::show(EditorState& state, double seconds) {
                 const double far_off = std::sqrt(dot(way, way));
                 if (far_off > k_reach) return 0.0f;
                 const float area = std::clamp(side_of(s.half), 0.05f, 50.0f);
-                across = std::max(std::clamp(0.8f * std::sqrt(area), 0.4f, 3.0f), 0.02f * static_cast<float>(far_off));
-                return std::max(6.0f * area / (across * across), 2.0f) * std::min(s.heat, 1.0f) * static_cast<float>(std::min(seconds, 0.25)) / k_flame_life;
+                across = std::max(std::clamp(0.6f * std::sqrt(area), 0.3f, 1.8f), 0.02f * static_cast<float>(far_off));
+                return std::max(14.0f * area / (across * across), 3.0f) * std::min(s.heat, 1.0f) * static_cast<float>(std::min(seconds, 0.25)) / k_flame_life;
             };
             float all = 0.0f, across = 1.0f;
             for (const Spot& s : m_spots) all += s.lit ? flames(s, across) : 0.0f;
             const float thin = std::min(1.0f, 0.9f * room / std::max(all, 1.0f));
+            const float wider = std::min(1.0f / std::sqrt(thin), 2.5f); // (fewer, larger: it is covered as well)
             for (u32 i = 0; i < m_spots.size(); ++i) {
                 const Spot& s = m_spots[i];
                 if (!s.lit) continue;
@@ -632,11 +633,19 @@ void FireState::show(EditorState& state, double seconds) {
                     std::array<float, 3> r{};
                     for (float& v : r) v = 2.0f * unit(seed = mix(seed + 0x9E3779B9u)) - 1.0f;
                     render::ParticleBurst b;
-                    b.position = s.at + wide(rotate(s.turn, {r[0] * s.half.x, r[1] * s.half.y, r[2] * s.half.z}));
+                    // Off its faces, each by its area (inside it nothing of them would show).
+                    const float faces[3] = {s.half.y * s.half.z, s.half.x * s.half.z, s.half.x * s.half.y};
+                    float pick = unit(seed = mix(seed + 0x9E3779B9u)) * (faces[0] + faces[1] + faces[2]);
+                    usize axis = 0;
+                    while (axis < 2 && pick >= faces[axis]) pick -= faces[axis++];
+                    r[axis] = r[axis] < 0.0f ? -1.0f : 1.0f;
+                    Vec3 out{};
+                    (axis == 0 ? out.x : axis == 1 ? out.y : out.z) = r[axis] * 0.25f * across;
+                    b.position = s.at + wide(rotate(s.turn, Vec3{r[0] * s.half.x, r[1] * s.half.y, r[2] * s.half.z} + out));
                     b.cone_degrees = 25.0f;
-                    b.speed_min = 0.3f;
-                    b.speed_max = 0.9f;
-                    b.size_scale = 2.0f * across; // (the look's is half a metre)
+                    b.speed_min = 0.5f * std::sqrt(across);
+                    b.speed_max = 1.5f * std::sqrt(across);
+                    b.size_scale = 1.8f * across * wider; // (the look's is half a metre)
                     b.seed = seed;
                     (void)state.effects->add_burst("fire", b, EffectsState::Share::smoke);
                     if (k == 0 && (seed & 15u) == 0) {

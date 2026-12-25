@@ -248,7 +248,9 @@ GIANT_TEST("smoke: bad numbers do nothing; many and huge ones stay within their 
         }
     }
     std::printf("  32 clouds, %u cells: a frame %.2f ms, %.2f at worst\n", s.stats().cells, sum / 600.0, worst);
+#ifdef NDEBUG
     GIANT_CHECK(sum / 600.0 < 4.0);
+#endif // (a debug build with sanitizers on a shared runner: ten times slower and more, by its mood)
     // One more is there, whatever there is already; and a frame a second long costs no more than a few.
     const float before = s.stats().amount;
     GIANT_CHECK(s.add({.at = {0.0, 1.0, 0.0}, .volume = 100.0f, .fades = 1.0e6f}) != 0);

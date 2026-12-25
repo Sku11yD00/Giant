@@ -222,7 +222,8 @@ bool particle_style_ok(const ParticleStyle& s) {
         s.collide != ParticleCollide::die) {
         return false;
     }
-    return s.shape == ParticleShape::puff || s.shape == ParticleShape::streak || s.shape == ParticleShape::wisp;
+    return s.shape == ParticleShape::puff || s.shape == ParticleShape::streak || s.shape == ParticleShape::wisp ||
+           s.shape == ParticleShape::flame;
 }
 
 bool particle_burst_ok(const ParticleBurst& b) {
@@ -252,7 +253,8 @@ gpu::ParticleStyle to_gpu(const ParticleStyle& s, bool usable) {
     g.soft = s.soft;
     g.wobble = s.wobble;
     g.flags = gpu::k_particle_style_usable | (s.shape == ParticleShape::streak ? gpu::k_particle_style_streak : 0u) |
-              (s.shape == ParticleShape::wisp ? gpu::k_particle_style_wisp : 0u) | (s.lit ? gpu::k_particle_style_lit : 0u);
+              (s.shape == ParticleShape::wisp ? gpu::k_particle_style_wisp : 0u) |
+              (s.shape == ParticleShape::flame ? gpu::k_particle_style_flame : 0u) | (s.lit ? gpu::k_particle_style_lit : 0u);
     return g;
 }
 

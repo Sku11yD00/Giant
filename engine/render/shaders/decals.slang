@@ -151,8 +151,8 @@ float decal_distance_at(uint shape, float2 q, uint seed, float phase) {
             // (Straight from spoke to spoke, as glass breaks.)
             nearest = min(nearest, abs(r * cos(6.2831853 * (turn - (float(sector) + 1.0) / spokes)) - at_r) + 0.004);
         }
-        const float crushed = 0.05 - r; // where it was struck: powder
-        return max(min(0.011 - nearest, 1.0 - r), crushed);
+        const float crushed = 0.07 - r; // where it was struck: powder
+        return max(min(0.015 - nearest, 1.0 - r), crushed);
     }
     return 1.0 - r; // disc
 }

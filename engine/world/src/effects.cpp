@@ -62,24 +62,25 @@ std::vector<ParticleLook> make_looks() {
         out.push_back(l);
     }
     {
-        ParticleLook l = look("fire"); // flames: bright, short-lived, shrinking as they rise
-        l.life_min = 0.5f;
+        ParticleLook l = look("fire"); // flames: licking tongues, short-lived, shrinking as they rise
+        l.form = ParticleForm::flame;
+        l.life_min = 0.45f;
         l.life_max = 1.0f;
         l.size_start = 0.5f;
-        l.size_end = 0.15f;
+        l.size_end = 0.22f;
         l.color_start = {0.1f, 0.06f, 0.03f};
         l.color_end = {0.05f, 0.05f, 0.05f};
-        l.opacity_start = 0.9f;
+        l.opacity_start = 1.0f;
         l.opacity_end = 0.0f;
-        l.emissive = {8.0f, 3.0f, 0.6f};
-        l.emissive_end = 0.1f;
+        l.emissive = {3.0f, 1.4f, 0.12f};
+        l.emissive_end = 0.75f;
         l.gravity = 0.0f;
-        l.buoyancy = 3.0f;
+        l.buoyancy = 5.0f;
         l.drag = 2.0f;
         l.wind = 0.5f;
         l.wobble = 0.1f;
         l.lit = false;
-        l.soft = 0.3f;
+        l.soft = 0.12f;
         out.push_back(l);
     }
     {
@@ -649,13 +650,14 @@ const T* find_named(std::span<const T> scene, std::span<const T> built_in, std::
 } // namespace
 
 const char* to_string(ParticleForm form) {
-    return form == ParticleForm::streak ? "streak" : form == ParticleForm::wisp ? "wisp" : "puff";
+    return form == ParticleForm::streak ? "streak" : form == ParticleForm::wisp ? "wisp" : form == ParticleForm::flame ? "flame" : "puff";
 }
 
 std::optional<ParticleForm> particle_form_from_string(std::string_view name) {
     if (name == "puff") return ParticleForm::puff;
     if (name == "streak") return ParticleForm::streak;
     if (name == "wisp") return ParticleForm::wisp;
+    if (name == "flame") return ParticleForm::flame;
     return std::nullopt;
 }
 
@@ -726,9 +728,9 @@ std::optional<std::string> check_particle_look(const ParticleLook& l) {
                    l.collide == ParticleCollision::stick || l.collide == ParticleCollision::die)
                       ? std::string{}
                       : std::string("collide must be none, bounce, stick or die"),
-                  (l.form == ParticleForm::puff || l.form == ParticleForm::streak || l.form == ParticleForm::wisp)
+                  (l.form == ParticleForm::puff || l.form == ParticleForm::streak || l.form == ParticleForm::wisp || l.form == ParticleForm::flame)
                       ? std::string{}
-                      : std::string("form must be puff, streak or wisp")});
+                      : std::string("form must be puff, streak, wisp or flame")});
 }
 
 std::optional<std::string> check_emitter(const Emitter& e) {

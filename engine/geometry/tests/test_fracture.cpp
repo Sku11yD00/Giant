@@ -1,4 +1,5 @@
 #include "giant/geometry/fracture.h"
+#include "giant/geometry/roughen.h"
 
 #include "giant/core/jobs.h"
 
@@ -460,4 +461,102 @@ GIANT_TEST("fracture stress: a detailed building at most pieces stays closed and
 #ifdef NDEBUG
     GIANT_CHECK(ms < 4000.0);
 #endif
+}
+
+GIANT_TEST("fracture: cut edges get teeth, the same on both pieces that meet, within the outside") {
+    struct Case {
+        TriangleMesh mesh;
+        BreakStyle style;
+    };
+    const Vec3 far{4000.0f, 0.0f, -2500.0f}; // (a building modelled away from the origin)
+    // (Turned, no place is a round number: slivers' corners fall together as it is measured.)
+    const auto turned = [](TriangleMesh m) {
+        const Quat q = normalize(quat_from_axis_angle(normalize_or_zero(Vec3{0.3f, 1.0f, 0.2f}), 0.7f));
+        for (Vertex& v : m.vertices) v.position = rotate(q, v.position), v.normal = rotate(q, v.normal), v.tangent = rotate(q, v.tangent);
+        return m;
+    };
+    const std::vector<Case> cases{{box({-2.0f, 0.0f, -0.12f}, {2.0f, 3.0f, 0.12f}), BreakStyle::courses},
+                                  {turned(box({-2.0f, 0.0f, -0.12f}, {2.0f, 3.0f, 0.12f})), BreakStyle::courses},
+                                  {turned(box({-2.0f, 0.0f, -0.01f}, {2.0f, 3.0f, 0.01f})), BreakStyle::crumbs},
+                                  {turned(room()), BreakStyle::chunks},
+                                  {room(), BreakStyle::chunks},
+                                  {box(Vec3{-3.0f, 0.0f, -0.1f} + far, Vec3{3.0f, 3.0f, 0.1f} + far), BreakStyle::crumbs}};
+    for (const Case& c : cases) {
+        const Roughen rough(c.mesh, c.style);
+        CutResult r = cut_mesh(c.mesh, {}, k_inside, c.style, 24, 6, 5);
+        GIANT_CHECK(r.ok());
+        Vec3 low = c.mesh.vertices[0].position, high = low;
+        for (const Vertex& v : c.mesh.vertices) {
+            low = {std::min(low.x, v.position.x), std::min(low.y, v.position.y), std::min(low.z, v.position.z)};
+            high = {std::max(high.x, v.position.x), std::max(high.y, v.position.y), std::max(high.z, v.position.z)};
+        }
+        const float coarse = length(low) > 100.0f ? 2e-3f : 1e-4f; // (what a place is good to there)
+        std::vector<std::vector<std::array<Vec3, 2>>> rims(r.pieces.size()); // where the outside ends, first level
+        usize before = 0, after = 0;
+        float whole = 0.0f;
+        double outside = 0.0, folded = 0.0;
+        for (usize i = 0; i < r.pieces.size(); ++i) {
+            CutPiece& p = r.pieces[i];
+            before += p.mesh.indices.size() / 3;
+            rough.apply(p.mesh, p.triangle_materials, k_inside);
+            after += p.mesh.indices.size() / 3;
+            GIANT_CHECK(p.triangle_materials.size() * 3 == p.mesh.indices.size());
+            GIANT_CHECK(closed(p.mesh, 1e-2));
+            for (const Vertex& v : p.mesh.vertices) {
+                const Vec3& q = v.position;
+                GIANT_CHECK(q.x >= low.x - coarse && q.y >= low.y - coarse && q.z >= low.z - coarse && q.x <= high.x + coarse && q.y <= high.y + coarse &&
+                            q.z <= high.z + coarse);
+                GIANT_CHECK(std::isfinite(v.uv.u + v.uv.v) && std::abs(length(v.normal) - 1.0f) < 1e-2f);
+            }
+            if (p.level != 1) continue;
+            whole += volume(p.mesh);
+            std::map<std::pair<Place, Place>, int> edges;
+            for (usize t = 0; t < p.triangle_materials.size(); ++t) {
+                if (p.triangle_materials[t] == k_inside) continue;
+                std::array<Vec3, 3> q;
+                for (usize k = 0; k < 3; ++k) q[k] = p.mesh.vertices[p.mesh.indices[t * 3 + k]].position;
+                for (usize k = 0; k < 3; ++k) ++edges[{place(q[k]), place(q[(k + 1) % 3])}];
+                // (The outside is flat here: its corners' normals are the way it looks.)
+                const Vec3 n = cross(q[1] - q[0], q[2] - q[0]);
+                const double area = 0.5 * static_cast<double>(length(n));
+                outside += area;
+                if (dot(n, p.mesh.vertices[p.mesh.indices[t * 3]].normal) < 0.0f) folded += area;
+            }
+            for (const auto& [e, n] : edges) {
+                const auto back = edges.find({e.second, e.first});
+                if (e.first == e.second || (back != edges.end() && back->second == n)) continue;
+                const auto [ax, ay, az] = e.first;
+                const auto [bx, by, bz] = e.second;
+                rims[i].push_back({Vec3{ax, ay, az}, Vec3{bx, by, bz}});
+            }
+        }
+        GIANT_CHECK_NEAR(whole, volume(c.mesh), 2e-3f * volume(c.mesh));
+        // Every rim lies on another piece's all along: nothing opens between them.
+        double all = 0.0, alone = 0.0;
+        for (usize i = 0; i < rims.size(); ++i)
+            for (const auto& [from, to] : rims[i])
+                for (const float at : {0.17f, 0.5f, 0.83f}) {
+                    const Vec3 q = from + (to - from) * at;
+                    const double part = static_cast<double>(length(to - from)) / 3.0;
+                    all += part;
+                    bool met = false;
+                    for (usize j = 0; j < rims.size() && !met; ++j)
+                        for (usize k = 0; j != i && k < rims[j].size() && !met; ++k) {
+                            const auto& [a, b] = rims[j][k];
+                            const float t = std::clamp(dot(q - a, b - a) / std::max(dot(b - a, b - a), 1e-12f), 0.0f, 1.0f);
+                            met = length(a + (b - a) * t - q) < std::max(3.0f * coarse, 2e-3f);
+                        }
+                    if (!met) alone += part;
+                }
+        std::printf("  %s: %zu triangles were %zu; %.1f m of rim, %.2f m with none across; %.2f m2 outside, %.4f folded\n", to_string(c.style), after,
+                    before, all, alone, outside, folded);
+        GIANT_CHECK(after > before + before / 20 && all > 20.0 && alone < (length(low) > 100.0f ? 0.03 : 0.005) * all);
+        // (A strip narrower than a tooth has no way to lie right: next to nothing of the outside.)
+        GIANT_CHECK(folded < 3e-3 * outside);
+    }
+    // Glass, wood and metal keep their clean cuts.
+    CutResult pane = cut_mesh(cases[0].mesh, {}, k_inside, BreakStyle::shards, 12, 0, 1);
+    const usize was = pane.pieces[0].mesh.indices.size();
+    Roughen(cases[0].mesh, BreakStyle::shards).apply(pane.pieces[0].mesh, pane.pieces[0].triangle_materials, k_inside);
+    GIANT_CHECK(pane.pieces[0].mesh.indices.size() == was);
 }

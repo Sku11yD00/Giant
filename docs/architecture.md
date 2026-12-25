@@ -4647,6 +4647,19 @@ surface does not have, or faces grow without end (2,000-corner loops
 before). Slivers finer than a millimetre may not meet to the last bit.
 At most 300,000 triangles.
 
+Concrete, stone, brick, plaster and drywall do not part along straight lines
+(`breaks_ragged`): `geometry::Roughen` gives the rims of a cut piece, where
+its cut faces meet its outside, teeth 10 to 35 cm apart and up to 11 cm deep
+by how long the line is. Two pieces that meet work out the same teeth each by
+itself: a straight run of rim, corner to corner, is moved by a noise read
+where it is, within the outside's plane and never past the source's sharp
+edges, so a standing wall shows no line. Triangles a tooth turns over are
+parted along their other diagonal. It is done in `make_cut` after the
+hulls are made, so neighbours' hulls do not reach into each other (a large
+loose chunk's teeth may sink a little into what it lies on). A second-level
+piece's teeth are its own, not its parent's. About three times the triangles
+at 200 pieces, 0.03 s. Hand-cut files keep the edges they were cut with.
+
 A piece's collision is up to 12 convex hulls (`geometry::convex_parts`,
 `KitPiece::hull` with `hull_parts`, the points of each): the piece is cut
 along its own hollows' faces until each part fills its hull, so a wall
@@ -8401,7 +8414,11 @@ what falls, dust) as over a surface there. A soft ball is lit on the side
 the camera sees and a quarter on its far side. Dead, out of the frustum or
 of a bad style, it is not drawn. Then a quad for each (a puff facing the
 camera with a lumpy edge its seed picks; a streak stretched along its
-motion as seen, a sixtieth of a second long) is drawn at half resolution
+motion as seen, a sixtieth of a second long; a flame a tongue twice as tall
+as wide standing on where it is, eaten into by noise it leaves behind as it
+rises, yellow where thick and deep orange at its rim, its own light, not the
+air's before it, held to 2.4 as exposed so that a fire at night does not turn
+white, the hottest of what overlaps counting the most) is drawn at half resolution
 into weighted blended transparency's two sums (McGuire and Bavoil 2013;
 no sorting, so nothing pops as the order changes), each pixel testing the
 scene's depth itself (no depth target), fading over its style's `soft`

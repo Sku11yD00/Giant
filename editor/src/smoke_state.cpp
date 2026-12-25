@@ -175,7 +175,7 @@ void SmokeState::draw(EditorState& state, double seconds, const Vec3& wind) {
     const float share = state.physics->destruction().amounts().effects;
     const float each = static_cast<float>(std::min(seconds, 0.25)) / k_puff_life;
     // (A first look for how many there would be: too many, and every place gives fewer, not the last ones none.)
-    const u32 room = static_cast<u32>(static_cast<float>(state.effects->smoke_births_per_frame) * std::min(share, 1.0f));
+    const u32 room = std::min(static_cast<u32>(static_cast<float>(state.effects->smoke_births_per_frame) * std::min(share, 1.0f)), state.effects->smoke_births_left()); // (a fire's flames came first)
     const auto puffs = [&](const sim::Smoke::Cell& c, float& across) {
         const DVec3 way = c.at - state.camera.position;
         const double far_off = std::sqrt(dot(way, way));

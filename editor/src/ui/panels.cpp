@@ -2348,7 +2348,7 @@ void EditorPanels::draw_properties() {
         }
         if (e->shape == world::Shape::decal) {
             int mask = static_cast<int>(e->decal.shape);
-            const char* const masks[] = {"disc", "rectangle", "ring", "splat", "cracks"};
+            const char* const masks[] = {"disc", "rectangle", "ring", "splat", "cracks", "image"};
             if (ImGui::Combo("Stamp", &mask, masks, IM_ARRAYSIZE(masks))) {
                 set("decal", {{"shape", masks[mask]}});
             }

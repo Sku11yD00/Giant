@@ -694,7 +694,9 @@ GIANT_TEST("particles: bad numbers, styles and far bursts are left out, not draw
     ParticleStyle wisp = smoke();
     wisp.shape = ParticleShape::wisp;
     GIANT_CHECK(particle_style_ok(wisp) && (to_gpu(wisp, true).flags & 8u) != 0 && (to_gpu(wisp, true).flags & 1u) == 0);
-    wisp.shape = static_cast<ParticleShape>(3);
+    wisp.shape = ParticleShape::flame;
+    GIANT_CHECK(particle_style_ok(wisp) && (to_gpu(wisp, true).flags & 16u) != 0 && (to_gpu(wisp, true).flags & 9u) == 0);
+    wisp.shape = static_cast<ParticleShape>(4);
     GIANT_CHECK(!particle_style_ok(wisp));
     GIANT_CHECK((to_gpu(styles[0], true).flags & gpu::k_particle_style_usable) != 0);
     std::vector<ParticleBurst> bursts(8, burst_at({}, 10));

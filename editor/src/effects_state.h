@@ -19,6 +19,7 @@
 #include "giant/world/effects.h"
 #include "giant/world/scene.h"
 
+#include <algorithm>
 #include <array>
 #include <functional>
 #include <optional>
@@ -94,6 +95,7 @@ public:
     u32 break_grounded_per_frame = render::k_max_particles_grounded / 8;
     // The smoke and dust in rooms (Share::smoke: smoke_state.h); none of it lands.
     u32 smoke_births_per_frame = render::k_max_particles_born / 16; // (and a fire's flames: fire_state.h)
+    u32 smoke_births_left() const { return smoke_births_per_frame - std::min(m_smoke_born, smoke_births_per_frame); }
 
     EffectsState();
 

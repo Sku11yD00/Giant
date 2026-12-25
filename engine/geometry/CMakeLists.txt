@@ -5,6 +5,7 @@ giant_module(geometry
     src/chop.cpp
     src/clusters.cpp
     src/fracture.cpp
+    src/roughen.cpp
     src/fbx.cpp
     src/gltf.cpp
     src/groom.cpp
@@ -20,10 +21,11 @@ target_link_libraries(giant_geometry PRIVATE third_party::meshoptimizer third_pa
 
 # The same cut on every machine: no multiply and add rounded as one where a processor has it.
 if(NOT MSVC)
-  set_source_files_properties(src/fracture.cpp src/chop.cpp PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
+  set_source_files_properties(src/fracture.cpp src/chop.cpp src/roughen.cpp PROPERTIES COMPILE_OPTIONS -ffp-contract=off)
 endif()
 
 giant_module_tests(geometry
+  SHARDS 3
   SOURCES
     tests/test_alembic.cpp
     tests/test_assembly.cpp
@@ -36,3 +38,9 @@ giant_module_tests(geometry
     tests/test_pose_bake.cpp
     tests/test_tree.cpp
 )
+if(GIANT_BUILD_TESTS)
+  # The cutter's stress tests under sanitizers on a slow CI runner (the whole suite once took over 120 s).
+  foreach(shard RANGE 1 3)
+    set_tests_properties(geometry_${shard} PROPERTIES TIMEOUT 900)
+  endforeach()
+endif()

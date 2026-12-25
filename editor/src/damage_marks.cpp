@@ -130,7 +130,8 @@ Quat facing(const Vec3& up, const Vec3& along) {
 
 // The colour of what is under the surface, where a blow chips it.
 Vec3 under(const world::Material& m, DamageMarks::Kind kind) {
-    if (kind == DamageMarks::Kind::web) return {0.82f, 0.86f, 0.88f};
+    // (A crack in glass one sees through catches the light; in a pane painted solid it shows dark.)
+    if (kind == DamageMarks::Kind::web) return m.glass ? Vec3{0.90f, 0.94f, 0.95f} : Vec3{0.05f, 0.07f, 0.07f};
     switch (m.surface) {
     case world::Surface::concrete: return {0.40f, 0.39f, 0.37f};
     case world::Surface::brick: return {0.36f, 0.14f, 0.09f};
@@ -172,7 +173,8 @@ float DamageMarks::size_of(Kind kind, float blow, bool bullet) {
     // 100 kg rock at 15 m/s: cracks 1.2 m across; a giant's foot of 1,000,000: 11 m).
     const float across = 1.2f * std::cbrt(blow / 1500.0f);
     const float share = kind == Kind::cracks ? 1.0f : kind == Kind::web ? 1.3f : kind == Kind::dent ? 0.6f : 0.4f;
-    if (bullet) return std::clamp(across * share * 0.5f, 0.05f, 0.35f);
+    // (Round a bullet's hole in glass the cracks run a hand or two out, whatever it weighed.)
+    if (bullet) return kind == Kind::web ? std::clamp(across * share, 0.35f, 0.7f) : std::clamp(across * share * 0.5f, 0.05f, 0.35f);
     return std::clamp(across * share, 0.08f, k_max_size);
 }
 
@@ -443,8 +445,8 @@ void DamageMarks::decals(const world::Scene& scene, const sim::ScenePhysics& bod
                 d.softness = 0.05f;
                 d.size = {m.size, thick, m.size};
                 d.base_color = m.color;
-                d.opacity = 0.85f;
-                d.roughness = 0.6f;
+                d.opacity = 0.95f;
+                d.roughness = 0.35f;
                 break;
             case Kind::gouge:
                 d.shape = render::DecalShape::splat;

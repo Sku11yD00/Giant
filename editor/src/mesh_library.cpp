@@ -1,4 +1,5 @@
 #include "mesh_library.h"
+#include "giant/geometry/roughen.h"
 
 #include "texture_library.h"
 
@@ -1359,6 +1360,7 @@ bool make_cut(const geometry::ImportResult& read, u16 inside, MeshLibrary::CutMa
         error = cut.error;
         return false;
     }
+    const geometry::Roughen rough(read.mesh, ask.style);
     made.open_pieces = cut.open_pieces;
     made.pieces.resize(cut.pieces.size());
     jobs.parallel_for(made.pieces.size(), 1, [&](usize begin, usize end) {
@@ -1375,13 +1377,18 @@ bool make_cut(const geometry::ImportResult& read, u16 inside, MeshLibrary::CutMa
                 high = {std::max(high.x, q.x), std::max(high.y, q.y), std::max(high.z, q.z)};
             }
             p.middle = (low + high) * 0.5f;
-            for (geometry::Vertex& v : c.mesh.vertices) v.position = v.position - p.middle;
-            for (const std::vector<Vec3>& part : geometry::convex_parts(c.mesh, k_cut_hulls)) {
+            // (Its hulls without its teeth: those of two pieces that meet would reach into each other.)
+            geometry::TriangleMesh smooth = c.mesh;
+            for (geometry::Vertex& v : smooth.vertices) v.position = v.position - p.middle;
+            for (const std::vector<Vec3>& part : geometry::convex_parts(smooth, k_cut_hulls)) {
                 if (part.size() < 4) continue;
                 p.hull_parts.push_back(static_cast<u32>(part.size()));
                 p.hull.insert(p.hull.end(), part.begin(), part.end());
             }
             if (p.hull_parts.size() == 1) p.hull_parts.clear();
+            // (Before its middle is taken off: two that meet read the same places to the last bit.)
+            rough.apply(c.mesh, c.triangle_materials, inside);
+            for (geometry::Vertex& v : c.mesh.vertices) v.position = v.position - p.middle;
             // What most of its outside is of.
             std::vector<double> area(static_cast<usize>(inside) + 1, 0.0);
             for (usize t = 0; t < c.triangle_materials.size(); ++t) {

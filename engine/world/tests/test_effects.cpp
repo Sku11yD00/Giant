@@ -131,6 +131,10 @@ GIANT_TEST("effects: bad looks, emitters, effects and entity effects are refused
     GIANT_CHECK(!bad_look([](ParticleLook& l) { l.form = ParticleForm::wisp; }));
     GIANT_CHECK(std::string_view(to_string(ParticleForm::wisp)) == "wisp");
     GIANT_CHECK(particle_form_from_string("wisp") == ParticleForm::wisp);
+    // So is a flame; a fire's are.
+    GIANT_CHECK(!bad_look([](ParticleLook& l) { l.form = ParticleForm::flame; }));
+    GIANT_CHECK(std::string_view(to_string(ParticleForm::flame)) == "flame" && particle_form_from_string("flame") == ParticleForm::flame);
+    GIANT_CHECK(find_particle_look({}, "fire")->form == ParticleForm::flame);
     GIANT_CHECK(!bad_look([](ParticleLook& l) { l.gravity = -2.0f; })); // falling up is allowed
 
     GIANT_CHECK(!check_effect(vent()));
