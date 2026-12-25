@@ -1750,6 +1750,8 @@ int run(const Options& options) {
                                   window_handled);
             profiler.record(frame_info.frame_ms, phase_ms, static_cast<float>(cpu_now - cpu_mark), frame_device,
                             window_handled, device->gpu_frame_ms(), device->gpu_timings());
+            // (A game on Auto: whether this PC holds its graphics level. Not while its window is behind another's.)
+            menus.check_frame(frame_info.frame_ms, device->gpu_frame_ms(), window->focused() && !window_handled && !cutscene_export.taking_frames());
             device_mark = counts;
             frame_wait_ms = 0.0f;
             frame_release_ms = 0.0f;

@@ -118,6 +118,8 @@ public:
     bool maximized() const;
     // Whether it can take the keyboard's focus (not a WindowDesc::background window).
     bool focusable() const;
+    // It has the keyboard's focus now.
+    bool focused() const;
     void request_minimize();
     void request_restore();
 

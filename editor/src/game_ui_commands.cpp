@@ -588,6 +588,8 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
         out["level"] = render::to_string(s.graphics);
         out["auto"] = s.graphics_auto;
         out["picked_for"] = s.graphics_picked_for;
+        out["checked"] = s.graphics_checked;
+        out["lowered"] = s.graphics_auto && s.graphics < m.graphics_pick().quality;
         out["applied"] = state.game_mode || (!s.graphics_auto && state.play != nullptr && state.play->playing());
         out["hardware"] = hardware_json(m.hardware());
         out["hardware_key"] = render::hardware_key(m.hardware());
@@ -734,6 +736,8 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
          "picked for this PC as the program started, again whenever it starts on another; false: the player's own, kept), "
          "`applied` (laid over the frames now: a game always; the editor's play only a level picked by hand), `hardware` as found (`gpu`, `gpu_vendor`, "
          "`video_memory_gb`, `system_memory_gb`, `cpu_threads`, `screen` in pixels, `refresh_hz`, `mesh_shaders`), `recommended` for it, "
+         "`checked` (on Auto: the game was played 10 minutes at the level and the card kept up; until then it is watched, and goes "
+         "a level down where the card is over a frame's time for 20 s on end: `lowered`), "
          "`by_gpu` (what the card alone holds at the screen's size), `gpu_score` (against an RTX 3060's 100, by the card's name: "
          "`gpu_known`, `gpu_matched`; else guessed from its memory), `integrated`, `laptop` and `why` (each reason, in words). "
          "High is the world's own render settings as authored (for an RTX 3060 at 1080p, 60 fps); Medium and Low only lower "

@@ -36,6 +36,7 @@
 // does.
 #pragma once
 
+#include "frame_check.h"
 #include "player_keys.h"
 
 #include "giant/core/jobs.h"
@@ -107,6 +108,8 @@ public:
         bool graphics_auto = true;
         render::GraphicsQuality graphics = render::GraphicsQuality::high;
         std::string graphics_picked_for;
+        // On Auto: this PC held the level through k_held_seconds of play (FrameCheck), and is watched no more.
+        bool graphics_checked = false;
         bool operator==(const Settings&) const = default;
     };
     const Settings& settings() const { return m_settings; }
@@ -125,6 +128,11 @@ public:
     // and the level picked for it. On Auto, a level not yet picked for this hardware is picked now
     // (and kept); `again` picks anew whatever was (the Graphics page's Detect again: Auto on).
     void detect_graphics(const render::Hardware& hardware, bool again = false);
+    // A frame of the program, timed: a game on Auto whose graphics card cannot hold the level's frame
+    // rate goes one level down (FrameCheck; kept, as the pick is, until another PC or Detect again),
+    // one that holds it is watched no more. `watched`: the frame was play and nothing else (the
+    // window in front, no export); menus and loading screens are left out here.
+    void check_frame(float frame_ms, float gpu_ms, bool watched);
     static constexpr usize k_most_hardware_key = 512; // (longer, from a file: picked again)
     const render::Hardware& hardware() const { return m_hardware; }
     const render::GraphicsPick& graphics_pick() const { return m_pick; }
@@ -303,6 +311,7 @@ private:
     bool start_play();    // play itself, from where the camera is
     render::Hardware m_hardware;
     render::GraphicsPick m_pick;
+    FrameCheck m_frame_check;
     std::string graphics_shown() const; // "Auto (High)", "Medium", in the game's language
     Settings m_written; // as the file has them (or will, once the job under way is done)
     std::string m_file;

@@ -142,6 +142,8 @@ bool Window::maximized() const { return (SDL_GetWindowFlags(m_impl->window) & SD
 
 bool Window::focusable() const { return (SDL_GetWindowFlags(m_impl->window) & SDL_WINDOW_NOT_FOCUSABLE) == 0; }
 
+bool Window::focused() const { return (SDL_GetWindowFlags(m_impl->window) & SDL_WINDOW_INPUT_FOCUS) != 0; }
+
 void Window::request_size(u32 width, u32 height) {
     SDL_SetWindowSize(m_impl->window, static_cast<int>(width), static_cast<int>(height));
     SDL_SyncWindow(m_impl->window);

@@ -12726,6 +12726,16 @@ and load, settings), which also route the real mouse and keys to screens.
   through the levels between) and Detect again (Auto); it says when a
   level by hand is not what the PC is recommended. `get_graphics` (also
   for any PC given, as a dry run), `set_graphics`.
+  A pick is a guess, so a game on Auto is watched as it is played
+  (`FrameCheck`, `GameMenus::check_frame`): where the graphics card takes
+  longer than a frame's time (60 a second, or the screen's rate if lower)
+  in most frames of four stretches of 5 s in a row, the game goes a level
+  down, and is watched again; after 10 minutes of play held at a level it
+  is watched no more (`graphics.checked`). Only the card's own time counts
+  (the levels lower that; a game slow by its CPU gains nothing), only play
+  (10 s after a menu, a loading or a new level are left out, and a window
+  behind another's), and it never goes up by itself: another PC or Detect
+  again picks anew. The page says it was lowered.
   The levels change what frames cost, not how the world is made to look
   (`lay_graphics_quality`, laid over the world's own render settings each
   frame): High is the world as authored (for the RTX 3060 at 1080p);
