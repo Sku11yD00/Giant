@@ -3543,7 +3543,13 @@ moved, turned off or given other numbers, and the ground follows.
   over it. Dense scatter layers keep off trails and roads (`keep_off_paths`,
   default on) through the grass mask, where the cover is over a half; the
   mask holds the paths as it holds water, and a moved path makes only its
-  old and new boxes' tiles again. The editor's path pen (Terrain panel,
+  old and new boxes' tiles again. Placed layers (trees, bushes, rocks) keep off
+  them as they are placed: the scatter's world features hold, for each trail
+  or road, its own strip with a margin and one along each side its prop rules
+  stand things on (wider under wires), and a point in one is not placed, in
+  the near placements, the far canopy and for layers avoiding that one alike.
+  A layer whose graph looks at paths itself is left to it. A cell with no such
+  path near pays one look-up. The editor's path pen (Terrain panel,
   "Draw trail" / "Draw road"; `editor/src/path_draw_tool.h`) lays points
   with clicks on the ground and adds the step with set_ground_recipe.
 - **Road meshes (roads piece 2).** A road step also lays a mesh along its

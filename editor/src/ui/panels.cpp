@@ -1338,14 +1338,14 @@ void EditorPanels::draw_scatter() {
                                "%.2f", ImGuiSliderFlags_Logarithmic)) {
             set("spacing", std::clamp(spacing, fewest, world::k_max_scatter_spacing));
         }
+        bool bare = l.keep_off_paths;
+        if (ImGui::Checkbox("Keep off trails and roads", &bare)) set("keep_off_paths", bare);
+        item_help("Off the ground recipe's trails and roads, and off the poles and wires along them (a graph that looks at paths itself is left alone)");
         if (l.dense) {
             ImGui::TextDisabled("Dense: grown by the GPU round the camera");
             bool dry = l.keep_out_of_water;
             if (ImGui::Checkbox("Keep out of water", &dry)) set("keep_out_of_water", dry);
             item_help("Off ground under lakes, rivers and the sea (no cost without water)");
-            bool bare = l.keep_off_paths;
-            if (ImGui::Checkbox("Keep off trails and roads", &bare)) set("keep_off_paths", bare);
-            item_help("Off the ground recipe's trails and roads (no cost without any)");
             const bool outlined = l.outline.size() >= 3;
             if (l.area || outlined || !l.erase.empty()) {
                 ImGui::TextDisabled("%s%s%zu erased dabs", l.area ? "Inside an area; " : "", outlined ? "inside an outline; " : "",

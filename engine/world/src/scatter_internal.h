@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <cmath>
 #include <span>
+#include <memory>
 #include <vector>
 
 namespace giant::world::scatter_detail {
@@ -154,6 +155,21 @@ struct Placement {
 // Where a place on the ground is: x and z.
 struct GroundXZ {
     double x = 0.0, z = 0.0;
+};
+
+// The ground near a box that trails and roads keep clear, as a layer that keeps off them sees it
+// (nothing for any other, or with no path near). In scatter_graph.cpp.
+class PathClearing {
+public:
+    PathClearing(const ScatterLayer& layer, const ScatterFeatures* features, const Box& box);
+    ~PathClearing();
+    PathClearing(const PathClearing&) = delete;
+    PathClearing& operator=(const PathClearing&) = delete;
+    bool holds(double x, double z) const;
+
+private:
+    struct Lines;
+    std::unique_ptr<Lines> m_lines;
 };
 
 // Appends where every point of `layers[index]` standing in `box` is (its own

@@ -173,15 +173,21 @@ struct Avoided {
 void scatter_detail::layer_points_in(std::span<const ScatterLayer> layers, usize index, const Terrain& terrain,
                                      const Box& box, std::vector<GroundXZ>& out, const ScatterFeatures* features) {
     const ScatterLayer& layer = layers[index];
+    const PathClearing clear(layer, features, box);
     if (layer.graph) {
         std::vector<Placement> placed;
         graph_placements(layers, index, terrain, box, placed, features);
-        for (const Placement& p : placed) out.push_back({p.x, p.z});
+        for (const Placement& p : placed) {
+            if (!clear.holds(p.x, p.z)) out.push_back({p.x, p.z});
+        }
         return;
     }
     for_points(
         layer, terrain, box.x0, box.z0, box.x1, box.z1,
-        [&](double x, double z, double, const Vec3&, u32, u64, u64) { out.push_back({x, z}); }, true);
+        [&](double x, double z, double, const Vec3&, u32, u64, u64) {
+            if (!clear.holds(x, z)) out.push_back({x, z});
+        },
+        true);
 }
 
 namespace {
@@ -238,11 +244,12 @@ void for_placements(std::span<const ScatterLayer> layers, usize index, const Ter
     const ScatterLayer& layer = layers[index];
     if (!layer.visible || layer.dense || layer.items.empty()) return;
     const Box box{cell.x * k_cell_size, cell.z * k_cell_size, (cell.x + 1) * k_cell_size, (cell.z + 1) * k_cell_size};
+    const PathClearing clear(layer, features, box);
     if (layer.graph) {
         std::vector<Placement> placed;
         graph_placements(layers, index, terrain, box, placed, features);
         for (const Placement& p : placed) {
-            if (cell_of({p.x, 0.0, p.z}) == cell) each(p); // not another cell's
+            if (cell_of({p.x, 0.0, p.z}) == cell && !clear.holds(p.x, p.z)) each(p); // (not another cell's)
         }
         return;
     }
@@ -250,7 +257,7 @@ void for_placements(std::span<const ScatterLayer> layers, usize index, const Ter
     for_points(layer, terrain, box.x0, box.z0, box.x1, box.z1,
                [&](double x, double z, double ground, const Vec3& normal, u32 item, u64 h4, u64 h5) {
                    if (!(cell_of({x, 0.0, z}) == cell)) return; // another cell's
-                   if (avoided.near(x, z)) return;
+                   if (avoided.near(x, z) || clear.holds(x, z)) return;
                    const ScatterItem& it = layer.items[item];
                    each(Placement{x, z, ground, normal, item, scale_of(it, h4),
                                   static_cast<float>(unit(h5) * 2.0 * k_pi), it.align, it.sink});
