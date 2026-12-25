@@ -181,6 +181,9 @@ float3 hole_march(uint shape, float phase, float walls, float depth, float2 q0, 
 // (`image`, a constant at each call: by its height map, else by its shape's profile.)
 float hole_sun(bool image, Decal d, uint shape, float phase, float walls, float hole, float2 q, float deep,
                float3 sun, float3 up, float aa, float mip) {
+#ifdef PROBE_NO_SUN
+    return 1.0;
+#endif
     const float rise = dot(sun, up);
     const float2 dq = 2.0 * float2(dot(d.rows[0].xyz, sun), dot(d.rows[2].xyz, sun));
     const float start = hole * deep;
@@ -249,6 +252,9 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
         const float depth = saturate((0.5 - abs(p.y)) * 8.0);
         // One pixel, in q units (q = 2 * p.xz).
         const float aa = max(pixel_size * 2.0 * max(length(d.rows[0].xyz), length(d.rows[2].xyz)), 1e-5);
+#ifdef PROBE_NO_IMAGES
+        if (shape == k_decal_image) continue;
+#else
         if (shape == k_decal_image) {
             // A picture: its maps over the stamp's face. The pixel's footprint in the picture:
             // a pixel across the view, longer along it by how shallowly the surface is seen.
@@ -268,7 +274,11 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
             if (fade <= 0.0) {
                 continue;
             }
+#ifdef PROBE_NO_SINK
+            if (false) {
+#else
             if (hole > 0.0 && d.maps[3] != k_decal_no_map && sink > 0.0) {
+#endif
                 // Sunk by its height map: where the view ray first meets the map's surface
                 // (as a hole's march, the profile read from the picture).
                 const float walls = max(d.softness, max(aa, 0.02));
@@ -317,11 +327,17 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
             const float2 uv = at * 0.5 + 0.5;
             // Its colour, normal and roughness images: one lookup in a loop, as the height map's above.
             float4 images[3] = { float4(1.0, 1.0, 1.0, 1.0), float4(0.5, 0.5, 1.0, 1.0), float4(1.0, 1.0, 1.0, 1.0) };
+#ifdef PROBE_FLAT
+            if (d.maps[0] != k_decal_no_map) { images[0] = decal_sample(d.maps[0], uv, dx, dy); }
+            if (d.maps[1] != k_decal_no_map) { images[1] = decal_sample(d.maps[1], uv, dx, dy); }
+            if (d.maps[2] != k_decal_no_map) { images[2] = decal_sample(d.maps[2], uv, dx, dy); }
+#else
             [loop] for (uint m = 0; m < 3 && images[0].a > 0.0; ++m) {
                 if (d.maps[m] != k_decal_no_map) {
                     images[m] = decal_sample(d.maps[m], uv, dx, dy);
                 }
             }
+#endif
             const float4 colour = images[0];
             const float a = fade * colour.a * saturate(edge / w + 0.5 * aa / w);
             if (a <= 0.0) {
@@ -351,6 +367,7 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
             emissive = lerp(emissive, d.emissive_roughness.rgb, a);
             continue;
         }
+#endif
         // Cracks are thin (their distance peaks near 0.03): soften them in
         // proportion, so the default softness still stamps them fully.
         const float softness = shape == 4 ? d.softness * 0.1 : d.softness;

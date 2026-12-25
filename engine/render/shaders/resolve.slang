@@ -2351,7 +2351,10 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     const float pixel_size = eye_distance * 2.0 / max(f.p11 * f.height, 1e-6);
     float decal_wet;
     float decal_sun; // the sun a hole decal's own walls let in
-#ifndef PROBE_NO_DECALS
+#ifdef PROBE_NO_DECALS
+    decal_wet = 0.0;
+    decal_sun = 1.0;
+#else
     apply_decals(push.decals, push.decal_offset, push.tile_offset, push.entry_offset, push.tile_columns,
                  push.tile_rows, pixel, world, from_eye, n, pixel_size, base, rough, metal, emissive,
                  f.sun_direction.xyz, decal_wet, decal_sun);

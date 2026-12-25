@@ -38,23 +38,29 @@ jobs:
           }
           build "stub" @("-O3", "-DPROBE_STUB")
           build "no_decals" @("-O3", "-DPROBE_NO_DECALS")
-          build "o1" @("-O1")
+          build "no_images" @("-O3", "-DPROBE_NO_IMAGES")
+          build "no_sink" @("-O3", "-DPROBE_NO_SINK")
+          build "no_sun" @("-O3", "-DPROBE_NO_SUN")
+          build "flat" @("-O3", "-DPROBE_FLAT")
           New-Item -ItemType Directory -Force "$root\v_lean" | Out-Null
           Copy-Item $lean.FullName "$root\v_lean\resolve_ps.bin"
           Set-Location $exe.DirectoryName
           function test($label, $shaders, $debug) {
-            foreach ($t in "lights a scene on the software", "snow and wet ground under") {
+            foreach ($t in "lights a scene on the software") {
               Write-Output "=== $label : $t"
-              $env:GIANT_SHADER_DIR = $shaders; $env:GIANT_PROBE_TOOL_DEBUG = $debug
+              if ($shaders) { $env:GIANT_SHADER_DIR = $shaders } else { Remove-Item Env:GIANT_SHADER_DIR -ErrorAction SilentlyContinue }
               $p = Start-Process -FilePath $exe.FullName -ArgumentList "`"$t`"" -NoNewWindow -PassThru -RedirectStandardOutput out.txt -RedirectStandardError err.txt
               if (-not $p.WaitForExit(400000)) { $p.Kill(); Write-Output "HUNG" }
               Get-Content out.txt, err.txt | Select-String "probe:|shader |\[error|\[ ok|\[FAIL|FAILED|tests," | Select-Object -First 45 | ForEach-Object { $_.Line }
             }
           }
           test "as it is" "" ""
-          test "tool debug flag" "" "1"
           test "stub" "$root\v_stub" ""
-          test "no decals" "$root\v_no_decals" ""
+          test "no_decals" "$root\v_no_decals" ""
+          test "no_images" "$root\v_no_images" ""
+          test "no_sink" "$root\v_no_sink" ""
+          test "no_sun" "$root\v_no_sun" ""
+          test "flat" "$root\v_flat" ""
           test "lean" "$root\v_lean" ""
-          test "O1" "$root\v_o1" ""
+          test "as it is, again" "" ""
           exit 0

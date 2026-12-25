@@ -286,8 +286,6 @@ struct DxTexture {
 };
 
 inline std::string g_probe_names;
-inline const D3D12_PIPELINE_STATE_FLAGS g_probe_flags =
-    GetEnvironmentVariableA("GIANT_PROBE_TOOL_DEBUG", nullptr, 0) != 0 ? D3D12_PIPELINE_STATE_FLAG_TOOL_DEBUG : D3D12_PIPELINE_STATE_FLAG_NONE;
 
 struct DxPipeline {
     ComPtr<ID3D12PipelineState> state;
@@ -2235,7 +2233,7 @@ PipelineHandle D3D12Device::create_pipeline(const GraphicsPipelineDesc& desc) {
         if (!check_gpu(device2->CreatePipelineState(&stream_desc, IID_PPV_ARGS(&p.state)), desc.name)) {
             return {};
         }
-    } else if (pso.Flags |= g_probe_flags; !check_gpu(m_device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&p.state)),
+    } else if (!check_gpu(m_device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&p.state)),
                           desc.name)) {
         return {};
     }
@@ -2258,7 +2256,6 @@ PipelineHandle D3D12Device::create_pipeline(const ComputePipelineDesc& desc) {
     pso.CS = {desc.compute.data(), desc.compute.size()};
     DxPipeline p;
     p.compute = true;
-    pso.Flags |= g_probe_flags;
     if (!check_gpu(m_device->CreateComputePipelineState(&pso, IID_PPV_ARGS(&p.state)), desc.name)) {
         return {};
     }
