@@ -1,1 +1,7 @@
 size (3840, 2160)
+chop_probe: chop_broadleaf1 made in 0.1 s (with its chop meshes)
+chop_probe: chop_broadleaf2 made in 0.1 s (with its chop meshes)
+chop_probe: chop_conifer1 made in 0.1 s (with its chop meshes)
+ground GPU 13.28 bounce -1.00 gi 1.62 shading 4.00 shading 4.00, bounce light 2.12, gi 1.62, sun shadows 1.59, raster 1.33, shadows 0.58, edge surfaces 0.37, ambient occlusion 0.34, culling 0.27 {'lit': 155, 'allowed': 155, 'ms_per_brick': 0.0024058842100203037, 'fixed_ms': 1.307201862335205}
+above GPU 16.89 bounce -1.00 gi 1.50 shading 4.07 shading 4.07, bounce light 3.61, raster 2.64, gi 1.50, edge surfaces 1.46, sun shadows 1.13, shadows 0.85, culling 0.31, post 0.25 {'lit': 203, 'allowed': 203, 'ms_per_brick': 0.0018437502440065145, 'fixed_ms': 1.4167145490646362}
+overhead GPU 17.79 bounce -1.00 gi 1.75 shading 4.57 bounce light 5.01, shading 4.57, raster 1.95, gi 1.75, sun shadows 1.34, edge surfaces 0.98, shadows 0.42, ambient occlusion 0.37, post 0.28 {'lit': 256, 'allowed': 256, 'ms_per_brick': 0.0007311538211070001, 'fixed_ms': 1.6112701892852783}

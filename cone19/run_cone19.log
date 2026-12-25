@@ -3,3 +3,8 @@ new lantern_gale rc 0 2.9 min driver resets 0 16:54:56
 new wood rc 1 0.0 min driver resets 0 16:54:58
 new weathers rc HUNG 16.0 min driver resets 0 17:10:59
 STOP
+begin 17:12:45
+new tower rc OUT OF TIME 4.0 min driver resets 0 17:16:45
+new night_few rc 0 0.6 min driver resets 0 17:17:20
+new weathers2 rc 0 4.1 min driver resets 0 17:21:25
+new wood rc 0 0.3 min driver resets 0 17:21:45

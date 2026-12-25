@@ -9,9 +9,14 @@
 [info] graphics: this PC: NVIDIA GeForce RTX 5090, 31 GB; 62 GB RAM; 32 threads; 3840 x 2160 at 120 Hz. Picked ultra (the card (NVIDIA GeForce RTX 5090, rated 460 against an RTX 3060's 100) holds ultra at 3840 x 2160)
 [info] platform: gamepad: Xbox One Controller
 [info] editor: first frame drawn
-[info] editor: rendered 12 frames
-Traceback (most recent call last):
-  File "C:\Users\gagem\Downloads\giant-editor-windows\cone19_pkg\wood_cost.py", line 12, in <module>
-    c.plant(t, 5.0, half); t("set_render_settings", c.ALL_ON)
-    ~~~~~~~^^^^^^^^^^^^^^
-TypeError: plant() missing 1 required positional argument: 'half'
+[info] editor: imported @assembly/broadleaf/1/wood: 556 triangles, 15 clusters in 4 levels (0.02 s), 183 cut meshes
+[info] editor: imported @assembly/broadleaf/1/leaves: 58652 triangles, 3720 clusters in 14 levels (0.08 s)
+[info] editor: imported @assembly/broadleaf/2/wood: 810 triangles, 19 clusters in 5 levels (0.02 s), 183 cut meshes
+[info] editor: imported @assembly/broadleaf/2/leaves: 74284 triangles, 4769 clusters in 14 levels (0.10 s)
+[info] editor: imported @assembly/conifer/1/wood: 538 triangles, 17 clusters in 4 levels (0.01 s), 183 cut meshes
+[info] editor: imported @assembly/conifer/1/leaves: 48384 triangles, 3059 clusters in 15 levels (0.07 s)
+[info] editor: cooked texture @image/end_grain (base_color): 512x512, 10 mips (0.08 s)
+[info] editor: frame time 14.918651 ms
+[info] editor: frame time 15.045387 ms
+[info] editor: frame time 18.084661 ms
+[info] editor: rendered 1156 frames
