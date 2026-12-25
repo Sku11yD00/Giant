@@ -895,7 +895,11 @@ an offline cooker can use it without a device.
   walls or floor the decal's colour shows, darker deeper (down to 35%, as
   a hole's floor sees little sky), and the surface's own normal (its
   slope and normal map kept) is bent by the profile's slope there, so the
-  sun lights its far wall and leaves its near one dark. A mirror's view
+  sun lights its far wall and leaves its near one dark. The hole also shades
+  itself: six steps up the sun's ray from there, in shade where its own
+  wall or lip stands over the ray. A picture's height map
+  (`DecalShape::image`) is lit and shaded the same way, its slope taken
+  from the map where it brings no normal map of its own. A mirror's view
   marches along the mirror's ray. Only the pixel's shading changes: the
   surface's outline, its shadows, what stands on it and the voxel world
   do not (nothing falls in), the floor is not shadowed by its walls, and
@@ -3533,7 +3537,20 @@ moved, turned off or given other numbers, and the ground follows.
   the metre, so the same path wears the same each time,
   however and in whatever order its tiles are made; an edit upstream
   moves what lies past it (the tiles' keys hold where along the path
-  their pieces lie). At wear 1, a road has a crack
+  their pieces lie). A step's `wear_pictures` (at most 16) are
+  scattered with it: image decals (`DecalShape::image`: colour with its
+  alpha as the outline, normal, roughness and a height image whose parts
+  under `height_surface` sink by parallax, up to `depth`), each kind at
+  its own rate, kept in the wear's table (`RoadWear::picture`) until the
+  scene's frame turns their library refs into textures. Every wear decal
+  carries `reach` 256 m (a tile short of the wear's 320 m), fading out
+  over its last quarter (`render::decal_fade`) and culled past it on the
+  CPU, so a tile made or dropped at the rim never shows. A textured
+  road's colour only multiplies its image, so the drawn wear, a stomp's
+  scars and the thrown slabs take their shades from the image's average
+  colour times it (`set_tints`, from the texture library's colour
+  summary; white until read), and the slabs wear the road's images.
+  At wear 1, a road has a crack
   every 12 m (a cracks decal 1.5 to 4 m), a patch every 25 m (a
   rectangle of newer, darker asphalt or an older, paler fill, turned
   along it) and a pothole every 30 m (a splat hole decal 0.5 to 1.6 m,

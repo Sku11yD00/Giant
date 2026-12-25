@@ -59,7 +59,7 @@ std::vector<std::pair<double, double>> gaps_of(const world::BakedStretches& bake
 } // namespace
 
 std::optional<std::string> bake_stretch(const world::Scene& scene, usize step_index, double from, double to, bool streamed,
-                                        world::RecipeStep& out, BakeCounts& counts) {
+                                        world::RecipeStep& out, BakeCounts& counts, const Vec3& tint) {
     const world::GroundRecipe& recipe = scene.recipe;
     if (step_index >= recipe.steps.size()) return "no such step";
     const world::RecipeStep& step = recipe.steps[step_index];
@@ -92,7 +92,7 @@ std::optional<std::string> bake_stretch(const world::Scene& scene, usize step_in
         world::BakedStretch b;
         b.from = g0;
         b.to = g1;
-        for (const world::BakedDecal& d : RoadWear::bake(step, g0, g1)) b.decals.push_back(d);
+        for (const world::BakedDecal& d : RoadWear::bake(step, g0, g1, tint)) b.decals.push_back(d);
         if (reach > 0.0) {
             // The features with this gap baked: its along points gone, so the difference is theirs.
             world::GroundRecipe marked = recipe;
@@ -414,9 +414,16 @@ void register_road_commands(ai::CommandRegistry& registry, EditorState& state) {
                  if (!(to > from)) return CommandResult::failure("the path is baked to its end");
              }
              const bool streamed = state.world != nullptr && state.world->active(state.scene_generation);
+             // (A textured road's wear takes its shades from its image: baked before that is
+             // read, they would be kept wrong.)
+             if (state.road_wear != nullptr && !state.road_wear->tint_known(state.scene.recipe, *k)) {
+                 return CommandResult::failure("the road's colour image is not read yet: bake again in a moment");
+             }
              world::RecipeStep out;
              BakeCounts counts;
-             if (const auto bad = bake_stretch(state.scene, *k, from, to, streamed, out, counts)) {
+             if (const auto bad = bake_stretch(state.scene, *k, from, to, streamed, out, counts,
+                                               state.road_wear != nullptr ? state.road_wear->tint_of(state.scene.recipe, *k)
+                                                                          : Vec3{1.0f, 1.0f, 1.0f})) {
                  return CommandResult::failure(*bad);
              }
              set_step(state, context, *k, std::move(out));

@@ -520,6 +520,7 @@ render::DecalShape decal_shape(world::DecalShape s) {
     case world::DecalShape::ring: return render::DecalShape::ring;
     case world::DecalShape::splat: return render::DecalShape::splat;
     case world::DecalShape::cracks: return render::DecalShape::cracks;
+    case world::DecalShape::image: return render::DecalShape::image;
     }
     return render::DecalShape::disc;
 }
@@ -613,6 +614,17 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
         decal.shape = decal_shape(d.shape);
         decal.seed = d.seed;
         decal.depth = d.depth;
+        decal.reach = d.reach;
+        if (d.shape == world::DecalShape::image) {
+            // Its pictures, as the library's refs here (a cell's decals are kept from frame to
+            // frame, the textures' ids are not): scene_frame makes them ids as it gathers them.
+            const std::array<u32, 4> refs = texture_refs(m, true, out);
+            decal.color_map = refs[0];
+            decal.normal_map = refs[1];
+            decal.roughness_map = refs[2];
+            decal.height_map = out.textures != nullptr ? out.textures->request_height(d.height_map) : TextureLibrary::k_no_ref;
+            decal.height_surface = d.height_surface;
+        }
         cell.decals.push_back(decal);
         return;
     }
@@ -1003,7 +1015,22 @@ void emit_ground(const world::Scene& scene, const TerrainMeshes* terrain, const 
     if (out.road_wear != nullptr && cell.ground) {
         // Cracks, patches, potholes, ruts and mud holes along its roads and trails.
         if (const std::vector<render::Decal>* wear = out.road_wear->on(coord)) {
+            const usize first_wear = cell.decals.size();
             cell.decals.insert(cell.decals.end(), wear->begin(), wear->end());
+            // Picture decals: their picture's maps asked of the library (refs here, ids when
+            // the frame gathers them, as a decal entity's).
+            for (usize k = first_wear; k < cell.decals.size(); ++k) {
+                render::Decal& d = cell.decals[k];
+                if (d.shape != render::DecalShape::image) continue;
+                const world::WearPicture* w = out.road_wear->picture(d.color_map);
+                d.color_map = d.normal_map = d.roughness_map = d.height_map = TextureLibrary::k_no_ref;
+                if (w == nullptr || out.textures == nullptr) continue;
+                const std::array<u32, 4> refs = out.textures->request(w->maps);
+                d.color_map = refs[0];
+                d.normal_map = refs[1];
+                d.roughness_map = refs[2];
+                d.height_map = out.textures->request_height(w->height_map);
+            }
         }
     }
     if (out.road_scars != nullptr && cell.ground) {
@@ -1015,9 +1042,10 @@ void emit_ground(const world::Scene& scene, const TerrainMeshes* terrain, const 
             cell.decals.insert(cell.decals.end(), s->decals.begin(), s->decals.end());
             if (out.road_scars->chunk_mesh == render::k_no_mesh || s->chunks.empty()) continue;
             world::Material look;
-            look.base_color = s->look;
+            look.base_color = s->chunk_color;
             look.roughness = s->roughness;
-            const u32 material = material_index(look, out);
+            look.maps = s->maps; // (a slab of a textured road wears its images)
+            const u32 material = material_index(look, out, true);
             for (const RoadChunk& c : s->chunks) {
                 render::Instance i;
                 i.position = c.position;
@@ -1833,9 +1861,7 @@ bool same_kit(const world::Kit& a, const world::Kit& b) {
             !(p.material.maps == q.material.maps) || !(p.material.skin == q.material.skin) ||
             !(p.material.eye == q.material.eye) || p.material.casts_shadow != q.material.casts_shadow ||
             !(p.material.hair_cards == q.material.hair_cards) ||
-            p.decal.shape != q.decal.shape || p.decal.opacity != q.decal.opacity ||
-            p.decal.softness != q.decal.softness || p.decal.seed != q.decal.seed || p.decal.depth != q.decal.depth ||
-            !(p.lamp == q.lamp)) {
+            !(p.decal == q.decal) || !(p.lamp == q.lamp)) {
             return false;
         }
     }
@@ -2342,6 +2368,14 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
                 if (ref != TextureLibrary::k_no_ref) used.push_back(ref);
             }
         }
+        for (const auto& [coord, cell] : out.grid) { // image decals' (theirs are refs in the cells)
+            for (const render::Decal& d : cell.decals) {
+                if (d.shape != render::DecalShape::image) continue;
+                for (const u32 ref : {d.color_map, d.normal_map, d.roughness_map, d.height_map}) {
+                    if (ref != TextureLibrary::k_no_ref) used.push_back(ref);
+                }
+            }
+        }
         out.textures->set_used(used);
     }
     // Only materials in use are two-sided or cut out for the renderer (one
@@ -2445,7 +2479,15 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
     out.reflectors.clear();
     for (const world::CellCoord coord : out.order) {
         const SceneFrame::Cell& cell = out.grid.at(coord);
+        const usize first_decal = out.decals.size();
         out.decals.insert(out.decals.end(), cell.decals.begin(), cell.decals.end());
+        for (usize k = first_decal; k < out.decals.size(); ++k) { // an image's refs to this frame's ids
+            render::Decal& d = out.decals[k];
+            if (d.shape != render::DecalShape::image) continue;
+            for (render::TextureId* map : {&d.color_map, &d.normal_map, &d.roughness_map, &d.height_map}) {
+                *map = out.textures != nullptr ? out.textures->id(*map) : render::k_no_texture;
+            }
+        }
         out.lights.insert(out.lights.end(), cell.lights.begin(), cell.lights.end());
         out.reflectors.insert(out.reflectors.end(), cell.reflectors.begin(), cell.reflectors.end());
     }
