@@ -133,6 +133,7 @@ Weather blend(const Weather& a, const Weather& b, float t) {
     w.cloud_density = lerp(a.cloud_density, b.cloud_density, t);
     w.high_clouds = lerp(a.high_clouds, b.high_clouds, t);
     w.rainbow = lerp(a.rainbow, b.rainbow, t);
+    w.aurora = lerp(a.aurora, b.aurora, t);
     w.cloud_base = lerp(a.cloud_base, b.cloud_base, t);
     w.cloud_thickness = lerp(a.cloud_thickness, b.cloud_thickness, t);
     w.cloud_scale = lerp(a.cloud_scale, b.cloud_scale, t);
@@ -163,6 +164,7 @@ std::optional<std::string> check_weather(const Weather& w) {
     if (!in(w.cloud_cover, 0, 1) || !in(w.cloud_density, 0, 1)) return "cloud_cover and cloud_density are 0 to 1";
     if (!in(w.high_clouds, 0, 1)) return "high_clouds is 0 to 1";
     if (!in(w.rainbow, 0, 1)) return "rainbow is 0 to 1";
+    if (!in(w.aurora, 0, 1)) return "aurora is 0 to 1";
     if (!in(w.cloud_base, 100, 10000) || !in(w.cloud_thickness, 100, 10000)) {
         return "cloud_base and cloud_thickness are 100 to 10000 metres";
     }

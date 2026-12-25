@@ -57,6 +57,12 @@ GIANT_TEST("weather commands: set from a preset and fields, get, clear, all undo
     GIANT_CHECK(f.run("get_weather").value["weather"]["rainbow"].get<float>() == 0.5f);
     GIANT_CHECK(!f.run("set_weather", {{"rainbow", -0.5}}).ok && f.state.scene.weather->rainbow == 0.5f);
     GIANT_CHECK(f.run("undo").ok && f.state.scene.weather->rainbow == 1.0f);
+    // The aurora: the same, and handed to the sky.
+    GIANT_CHECK(f.run("set_weather", {{"aurora", 0.5}}).ok && f.state.scene.weather->aurora == 0.5f);
+    GIANT_CHECK(f.run("get_weather").value["weather"]["aurora"].get<float>() == 0.5f);
+    GIANT_CHECK(weather_sky(world::Lighting{}, f.state.scene.weather, {}).aurora == 0.5f);
+    GIANT_CHECK(!f.run("set_weather", {{"aurora", 1.5}}).ok && f.state.scene.weather->aurora == 0.5f);
+    GIANT_CHECK(f.run("undo").ok && f.state.scene.weather->aurora == 0.0f);
     // The high clouds: a field as the rest, read back, refused out of range, undone.
     GIANT_CHECK(f.run("set_weather", {{"high_clouds", 0.75}}).ok && f.state.scene.weather->high_clouds == 0.75f);
     GIANT_CHECK(f.run("get_weather").value["weather"]["high_clouds"].get<float>() == 0.75f);
@@ -312,6 +318,22 @@ GIANT_TEST("weather: the wind near the ground follows it, gusting harder in a st
     GIANT_CHECK(f.run("get_entity", {{"id", id}}).value["canopy"].get<float>() == 0.7f);
     GIANT_CHECK(!f.run("set_entity", {{"id", id}, {"canopy", -0.1}}).ok);
     GIANT_CHECK(f.run("undo").ok && f.state.scene.find(id)->material.canopy == 0.0f);
+    // Grime: automatic by surface, given by command (undoable), null automatic again; checked.
+    auto read = f.run("get_entity", {{"id", id}}).value;
+    GIANT_CHECK(read["grime_drawn"]["copy_tone"].get<float>() == 0.12f && read["grime"]["copy_tone"].is_null());
+    GIANT_CHECK(f.run("set_entity", {{"id", id}, {"surface", "brick"}}).ok);
+    GIANT_CHECK(f.run("get_entity", {{"id", id}}).value["grime_drawn"]["copy_tone"].get<float>() == 0.18f);
+    GIANT_CHECK(f.run("set_entity", {{"id", id}, {"grime", {{"copy_tone", 0.4}}}}).ok);
+    GIANT_CHECK(f.state.scene.find(id)->material.grime.copy_tone == 0.4f);
+    read = f.run("get_entity", {{"id", id}}).value;
+    GIANT_CHECK(read["grime"]["copy_tone"].get<float>() == 0.4f && read["grime_drawn"]["copy_tone"].get<float>() == 0.4f);
+    // (What is read back can be given back.)
+    GIANT_CHECK(f.run("set_entity", {{"id", id}, {"grime", read["grime"]}}).ok);
+    GIANT_CHECK(f.run("set_entity", {{"id", id}, {"grime", {{"copy_tone", nullptr}}}}).ok);
+    GIANT_CHECK(!f.state.scene.find(id)->material.grime.copy_tone.has_value());
+    GIANT_CHECK(f.run("undo").ok && f.state.scene.find(id)->material.grime.copy_tone == 0.4f);
+    GIANT_CHECK(!f.run("set_entity", {{"id", id}, {"grime", {{"copy_tone", 1.5}}}}).ok);
+    GIANT_CHECK(!f.run("set_entity", {{"id", id}, {"grime", {{"tone", 0.1}}}}).ok);
     // How far out things sway, and the shadow pages kept up for them.
     GIANT_CHECK(f.run("set_render_settings", {{"wind_distance", 80}, {"wind_shadow_pages_per_frame", 0}}).ok);
     GIANT_CHECK(f.state.render_settings.wind_distance == 80.0f && f.state.render_settings.wind_shadow_pages_per_frame == 0);
