@@ -9,7 +9,7 @@ try:
     print("size", c.set_resolution(ed, 3840, 2160)); t("new_scene")
     t("create_terrain", {"from": [-320, -320], "to": [319, 319], "samples": 32, "hills": {"base": 10, "amplitude": 0.0, "size": 500, "octaves": 1, "seed": 5}})
     t("set_terrain_material", {"base_color": [0.22, 0.26, 0.14], "roughness": 0.9})
-    c.plant(t, 5.0, half); t("set_render_settings", c.ALL_ON)
+    c.plant(ed, t, 5.0, half); t("set_render_settings", c.ALL_ON)
     y = t("get_terrain", {"points": [[0.0, 0.0]]})["heights"][0]
     t("set_camera", {"position": [0.0, y + 1.7, 0.0], "look_at": [10.0, y + 1.7, 0.0]}); c.settle(ed, 6000)
     for name, pos, at in (("ground", [0.0, y + 1.7, 0.0], [10.0, y + 1.0, 4.0]), ("above", [-half * 0.5, y + 40.0, -half * 0.5], [0.0, y, 0.0]),
