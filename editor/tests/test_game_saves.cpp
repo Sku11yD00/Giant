@@ -994,6 +994,97 @@ GIANT_TEST("game saves: a use point and a trigger zone that work once stay used 
     std::filesystem::remove_all(folder, error);
 }
 
+GIANT_TEST("game saves: a save taken in mid fall, or fallen on under the fall limit, loads into one respawn and no more") {
+    const std::filesystem::path folder = fresh_folder();
+    {
+        PhysicsState physics;
+        PlayState play{physics};
+        WorldStreaming streaming;
+        GameSaves saves;
+        CheckpointState checkpoints;
+        EditorState state;
+        state.physics = &physics;
+        state.play = &play;
+        state.world = &streaming;
+        state.saves = &saves;
+        state.checkpoints = &checkpoints;
+        ai::CommandRegistry commands;
+        register_scene_commands(commands, state);
+        register_physics_commands(commands, state);
+        register_save_commands(commands, state);
+        register_checkpoint_commands(commands, state);
+        const auto run = [&](const char* name, const Json& args = Json::object()) { return commands.execute(name, args, {}); };
+        world::Scene& scene = state.scene;
+        world::Entity floor;
+        floor.shape = world::Shape::plane;
+        floor.transform.position = {32.0, 0.0, 32.0};
+        floor.transform.scale = {60.0f, 1.0f, 60.0f};
+        scene.add(floor);
+        scene.fall_limit = world::FallLimit{-40.0, 0.0f};
+        GIANT_CHECK(streaming.create(folder, scene, state.scene_generation, {}).error.empty());
+        int back = 0;
+        const auto frame = [&] {
+            play.before_step(scene, state.camera, state.scene_generation, 1.0 / 60.0);
+            physics.update(scene, scene.take_changes(), 1.0 / 60.0);
+            play.after_step(state.camera, 1.0 / 60.0);
+            checkpoints.update(state);
+            if (respawn_fallen(state)) ++back;
+            saves.update(state, 1.0 / 60.0);
+        };
+        const auto frames = [&](int n) {
+            for (int i = 0; i < n; ++i) frame();
+        };
+        frame();
+        state.camera.position = {20.0, 5.0, 32.0};
+        GIANT_CHECK(run("play", {{"on", true}}).ok);
+        frames(40);
+        GIANT_CHECK(run("set_checkpoint", {{"name", "well"}, {"position", {40.0, 3.0, 40.0}}, {"yaw", 75}}).ok);
+        // Off the floor, and saved in mid fall, over the limit still.
+        GIANT_CHECK(run("travel_player", {{"position", {150.0, 3.0, 32.0}}}).ok);
+        for (int i = 0; i < 600 && play.player()->position.y > -15.0; ++i) frame();
+        GIANT_CHECK(back == 0 && play.player()->position.y < -15.0 && play.player()->position.y > -40.0);
+        GIANT_CHECK(run("save_game", {{"slot", "falling"}, {"wait", true}}).ok);
+        frames(300);
+        GIANT_CHECK(back == 1 && checkpoints.falls() == 1 && std::fabs(play.player()->position.x - 40.0) < 0.05 && play.player()->on_ground);
+        // Loaded: falling again, put back once, at the save's checkpoint; the falls counted are this load's.
+        back = 0;
+        GIANT_CHECK(run("load_game", {{"slot", "falling"}, {"wait", true}}).ok && play.playing());
+        frame();
+        GIANT_CHECK(checkpoints.falls() == 0);
+        frames(400);
+        GIANT_CHECK(back == 1 && checkpoints.falls() == 1 && std::fabs(play.player()->position.x - 40.0) < 0.05 && play.player()->on_ground);
+        // A checkpoint in a pit under the limit: put there once and falling on; saved so and loaded, once
+        // again and no more.
+        GIANT_CHECK(run("set_checkpoint", {{"name", "pit"}, {"position", {150.0, -60.0, 32.0}}}).ok);
+        GIANT_CHECK(run("travel_player", {{"position", {150.0, 3.0, 32.0}}}).ok);
+        back = 0;
+        frames(400);
+        GIANT_CHECK(back == 1 && play.player()->position.y < -60.0);
+        GIANT_CHECK(run("save_game", {{"slot", "pit"}, {"wait", true}}).ok);
+        frames(120);
+        GIANT_CHECK(back == 1);
+        back = 0;
+        GIANT_CHECK(run("load_game", {{"slot", "pit"}, {"wait", true}}).ok && play.playing());
+        frames(400);
+        GIANT_CHECK(back == 1 && checkpoints.falls() == 1 && play.player()->position.y < -60.0);
+        // In mid fall under the limit with no checkpoint and no start: nowhere to go back to (where it began
+        // is not taken down there), so nothing is counted and it is not held in a loop.
+        GIANT_CHECK(run("set_checkpoint", {{"clear", true}}).ok);
+        GIANT_CHECK(run("save_game", {{"slot", "lost"}, {"wait", true}}).ok);
+        back = 0;
+        GIANT_CHECK(run("load_game", {{"slot", "lost"}, {"wait", true}}).ok && play.playing());
+        const double from = play.player()->position.y;
+        frames(200);
+        GIANT_CHECK(back == 0 && checkpoints.falls() == 0 && play.player()->position.y < from - 20.0);
+        // ... and a start given then takes it.
+        scene.player_start = world::PlayerStart{{20.0, 3.0, 32.0}, 0.0f};
+        frames(120);
+        GIANT_CHECK(back == 1 && std::fabs(play.player()->position.x - 20.0) < 0.05 && play.player()->on_ground);
+    }
+    std::error_code gone;
+    std::filesystem::remove_all(folder, gone);
+}
+
 GIANT_TEST("game saves: the checkpoint reached and the respawns counted come back; a save from before any has none") {
     const std::filesystem::path folder = fresh_folder();
     {

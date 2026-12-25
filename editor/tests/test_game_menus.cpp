@@ -1335,6 +1335,48 @@ GIANT_TEST("game menus: the pause menu's Respawn puts the player back at the che
     std::filesystem::remove_all(folder, gone);
 }
 
+GIANT_TEST("game menus: a fall under the world's fall limit waits while the game is paused, and is taken up when play goes on") {
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "giant_menus_fall";
+    std::error_code gone;
+    std::filesystem::remove_all(folder, gone);
+    {
+        Stage st(folder, false);
+        if (st.device == nullptr) return;
+        CheckpointState checkpoints;
+        st.state.checkpoints = &checkpoints;
+        register_checkpoint_commands(st.commands, st.state);
+        int back = 0;
+        const auto frame = [&] {
+            st.frame();
+            checkpoints.update(st.state);
+            if (respawn_fallen(st.state)) ++back;
+        };
+        GIANT_CHECK(st.run("play", {{"on", true}}).ok);
+        for (int i = 0; i < 30; ++i) frame();
+        GIANT_CHECK(st.run("set_checkpoint", {{"name", "door"}, {"position", {12.0, 2.0, -9.0}}, {"yaw", 45}, {"toast", false}}).ok);
+        GIANT_CHECK(st.run("set_fall_limit", {{"height", -30.0}, {"fade", 1.0}}).ok);
+        for (int i = 0; i < 30; ++i) frame();
+        GIANT_CHECK(back == 0);
+        // Paused, and the limit lifted over the player: nothing while the menu is up.
+        GIANT_CHECK(st.run("open_menu", {{"menu", "pause"}}).ok);
+        frame();
+        GIANT_CHECK(st.run("set_fall_limit", {{"height", 50.0}}).ok);
+        for (int i = 0; i < 30; ++i) frame();
+        GIANT_CHECK(st.menus->paused() && back == 0 && checkpoints.falls() == 0);
+        // Play goes on: put back, the view coming back from black.
+        GIANT_CHECK(st.run("open_menu", {{"menu", "none"}}).ok);
+        frame();
+        frame();
+        GIANT_CHECK(st.menus->menu() == GameMenus::Menu::none && back == 1 && checkpoints.falls() == 1 && checkpoints.respawns() == 1);
+        GIANT_CHECK(st.game_ui->fade_alpha() > 0.5f && st.game_ui->fade_target() == 0.0f);
+        for (int i = 0; i < 90; ++i) frame();
+        const sim::CharacterState me = *st.play.player();
+        GIANT_CHECK(std::fabs(me.position.x - 12.0) < 0.05 && std::fabs(me.position.z + 9.0) < 0.05 && me.on_ground);
+        GIANT_CHECK(back == 1 && st.game_ui->fade_alpha() == 0.0f); // (the checkpoint is under this limit: once)
+    }
+    std::filesystem::remove_all(folder, gone);
+}
+
 GIANT_TEST("game menus: a game's settings as text and back; what is wrong in the text is named and left at its default") {
     GameMenus::Settings s;
     s.ui_scale = 1.25f;

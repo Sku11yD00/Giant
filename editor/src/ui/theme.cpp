@@ -183,7 +183,7 @@ Rgb solid_fill(Rgb accent) {
 
 Rgb control_accent(const ThemeColors& theme, Rgb accent) {
     Rgb c = accent;
-    for (int step = 1; step <= 10 && std::min(contrast(c, theme.field), contrast(c, theme.panel)) < 3.0f; ++step) {
+    for (int step = 1; step <= 10 && std::min({contrast(c, theme.field), contrast(c, theme.panel), contrast(c, theme.raised)}) < 3.0f; ++step) {
         c = mix(accent, theme.text, 0.08f * static_cast<float>(step));
     }
     return c;

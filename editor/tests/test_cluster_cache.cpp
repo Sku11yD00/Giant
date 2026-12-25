@@ -2,6 +2,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <thread>
 #include <vector>
 
 #include "../src/cluster_cache.h"
@@ -157,6 +158,73 @@ GIANT_TEST("cluster cache: a file cut off or altered is refused and built again"
     GIANT_CHECK(same(cache.build(big, {}), plain));
     GIANT_CHECK(cache.stats().read == 1);
     GIANT_CHECK(files(folder).size() == 1); // (no .part left behind)
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
+}
+
+GIANT_TEST("cluster cache: a big part's far form is simplified once and read back the same") {
+    const std::filesystem::path folder = fresh("giant_test_cluster_cache_c");
+    const geometry::TriangleMesh big = sheet(170, 0.05f);
+    const geometry::TriangleMesh plain = geometry::simplify_part(big, 0.05f);
+    GIANT_CHECK(!plain.indices.empty() && plain.indices.size() < big.indices.size());
+    ClusterCache cache(folder);
+    const auto same_mesh = [](const geometry::TriangleMesh& a, const geometry::TriangleMesh& b) {
+        return ClusterCache::pack_mesh(a) == ClusterCache::pack_mesh(b);
+    };
+    GIANT_CHECK(same_mesh(cache.simplify(big, 0.05f, 0, {}), plain));
+    GIANT_CHECK(cache.stats().built == 1 && cache.stats().read == 0);
+    GIANT_CHECK(same_mesh(cache.simplify(big, 0.05f, 0, {}), plain));
+    GIANT_CHECK(cache.stats().built == 1 && cache.stats().read == 1);
+    // Another error is another form; a small part keeps no file.
+    GIANT_CHECK(same_mesh(cache.simplify(big, 0.2f, 0, {}), geometry::simplify_part(big, 0.2f)));
+    GIANT_CHECK(cache.stats().built == 2);
+    const geometry::TriangleMesh small = sheet(20, 0.05f);
+    GIANT_CHECK(same_mesh(cache.simplify(small, 0.05f, 0, {}), geometry::simplify_part(small, 0.05f)));
+    GIANT_CHECK(cache.stats().built == 2 && files(folder).size() == 2);
+    // A spoiled file reads as nothing: an index past the vertices, a cut, a flipped bit.
+    geometry::TriangleMesh read;
+    const std::vector<u8> bytes = ClusterCache::pack_mesh(plain);
+    GIANT_CHECK(ClusterCache::unpack_mesh(bytes, read) && same_mesh(read, plain));
+    geometry::TriangleMesh far = plain;
+    far.indices.back() = static_cast<u32>(far.vertices.size());
+    GIANT_CHECK(!ClusterCache::unpack_mesh(ClusterCache::pack_mesh(far), read));
+    GIANT_CHECK(!ClusterCache::unpack_mesh(std::span<const u8>(bytes).first(bytes.size() / 2), read));
+    std::vector<u8> bad = bytes;
+    bad[bytes.size() / 2] ^= 0x10;
+    GIANT_CHECK(!ClusterCache::unpack_mesh(bad, read));
+    // (A clusters file is not a far part, nor the other way.)
+    geometry::ClusterMesh clusters;
+    GIANT_CHECK(!ClusterCache::unpack(bytes, clusters));
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
+}
+
+GIANT_TEST("cluster cache: meshes prepared on several threads at once are each kept whole, and not read to be thrown away") {
+    const std::filesystem::path folder = fresh("giant_test_cluster_cache_d");
+    std::vector<geometry::TriangleMesh> meshes;
+    for (int i = 0; i < 3; ++i) meshes.push_back(sheet(170, 0.03f + 0.02f * static_cast<float>(i)));
+    ClusterCache cache(folder);
+    {
+        std::vector<std::thread> threads;
+        for (const geometry::TriangleMesh& mesh : meshes) {
+            threads.emplace_back([&cache, &mesh] { cache.prepare(mesh, {}, 0.05f); });
+        }
+        // (The same mesh by two threads at once: both write, one name, a whole file either way.)
+        threads.emplace_back([&cache, &meshes] { cache.prepare(meshes[0], {}, 0.05f); });
+        for (std::thread& t : threads) t.join();
+    }
+    GIANT_CHECK(cache.stats().refused == 0 && cache.stats().read == 0);
+    GIANT_CHECK(files(folder).size() == 6); // a far form and a hierarchy each, no part file left
+    // Asked for now, each is read back, the same as made here.
+    const ClusterCache::Stats before = cache.stats();
+    for (const geometry::TriangleMesh& mesh : meshes) {
+        GIANT_CHECK(same(cache.build(mesh, {}), geometry::build_clusters(mesh)));
+        GIANT_CHECK(ClusterCache::pack_mesh(cache.simplify(mesh, 0.05f, 0, {})) == ClusterCache::pack_mesh(geometry::simplify_part(mesh, 0.05f)));
+    }
+    GIANT_CHECK(cache.stats().read == before.read + 6 && cache.stats().built == before.built && cache.stats().refused == 0);
+    // Prepared again: nothing made, nothing read.
+    cache.prepare(meshes[1], {}, 0.05f);
+    GIANT_CHECK(cache.stats().read == before.read + 6 && cache.stats().built == before.built);
     std::error_code ec;
     std::filesystem::remove_all(folder, ec);
 }

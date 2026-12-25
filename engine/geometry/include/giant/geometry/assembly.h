@@ -37,6 +37,7 @@
 
 #include <string>
 #include <string_view>
+#include <functional>
 #include <span>
 #include <vector>
 
@@ -92,7 +93,9 @@ u32 leaf_pieces(TriangleMesh& part, u32 most = 32);
 
 // The merged far mesh: each part simplified once (simplify_part, at the assembly's far_error), then
 // every placement of it joined. `triangles_kept`, when given, gets each part's simplified count.
-TriangleMesh assembly_far_mesh(const Assembly& assembly, std::vector<u32>* triangles_kept = nullptr);
+// `simplify`, when given, stands in for simplify_part (the editor's, which keeps big parts' on disk).
+using PartSimplifier = std::function<TriangleMesh(const TriangleMesh& part, float error, u32 leaf_triangles, std::span<const u8> locked)>;
+TriangleMesh assembly_far_mesh(const Assembly& assembly, std::vector<u32>* triangles_kept = nullptr, const PartSimplifier& simplify = {});
 
 // A sphere round every placement's part (each part's own bounds moved; the parts' meshes are not
 // walked again per placement).

@@ -912,6 +912,17 @@ struct PlayerStart {
     bool operator==(const PlayerStart&) const = default;
 };
 
+// Falling out of the world (Unreal's Kill Z, a kill plane under a Unity or
+// Godot level): while the world is played, a player whose feet come under
+// `height` is put back at the last checkpoint, the view fading in from
+// black over `fade_seconds`. None set: it falls on (a game then puts a
+// trigger zone with `respawn` under its map itself).
+struct FallLimit {
+    double height = 0.0;       // metres, the world's y
+    float fade_seconds = 0.6f; // 0 to 10
+    bool operator==(const FallLimit&) const = default;
+};
+
 // A camera rig (Cinemachine's virtual cameras, s&box's camera components):
 // how the view is set while the world is played, once use_camera_rig turns
 // to it (a game's logic: a key, a trigger zone, a cutscene's event), in
@@ -1490,6 +1501,8 @@ public:
     Clock clock;
     // Where a new game begins (none: wherever the view is; not tracked: compare).
     std::optional<PlayerStart> player_start;
+    // How far down the player may fall while playing (none: no end; not tracked: compare).
+    std::optional<FallLimit> fall_limit;
     // Camera rigs, by name in the order made (not tracked: compare).
     std::vector<CameraRig> camera_rigs;
     // Keys that run commands while playing, by key (sorted), one a key, at
@@ -1666,6 +1679,7 @@ struct WorldIndex {
     std::optional<Weather> weather;
     Clock clock;
     std::optional<PlayerStart> player_start;
+    std::optional<FallLimit> fall_limit;
     std::vector<CameraRig> camera_rigs;
     std::vector<KeyBind> key_binds;
     std::vector<Language> languages;

@@ -7391,7 +7391,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     extras.planar_depth = data.frame.descriptor;
     // (What the water pass sees of the water, for the choice of a reflector: water_seen.)
     extras.water_seen = m_water_seen.valid() ? m_device.write_descriptor(m_water_seen) : data.frame.descriptor;
-    extras.water_seen_on = m_water_seen.valid() && frame.settings.water ? 1u : 0u;
+    extras.water_seen_on = (m_water_seen.valid() && frame.settings.water ? 1u : 0u) | ((frame.settings.water_parts_off & k_water_parts) << 8); // (bit 0: counted; from bit 8: the parts left out)
     // The shore map: a new one written into the texture not in use (three frames after the last at
     // the soonest: the frames still on the GPU read the other), then that one in use.
     extras.shore = data.frame.descriptor;
@@ -8131,7 +8131,8 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     const usize looks_at = aligned(indices_at + batch.indices.size() * sizeof(u32));
     const usize waves_at = aligned(looks_at + batch.looks.size() * sizeof(gpu::WaterLook));
     // What stands in the water: right after the waves (the shader finds it there: no room in the
-    // push), a count then the nearest k_max_water_obstacles, camera-relative.
+    // push), a count and a circle round all they reach, then the nearest k_max_water_obstacles,
+    // camera-relative.
     const usize obstacles_at = aligned(waves_at + waves.size() * sizeof(gpu::WaterWave));
     const u32 obstacle_count =
         static_cast<u32>(std::min<usize>(frame.water_obstacles.size(), k_max_water_obstacles));
@@ -8159,6 +8160,7 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     {
         u32 given = 0;
         gpu::WaterObstacle* const out = reinterpret_cast<gpu::WaterObstacle*>(bytes + obstacles_at + 16);
+        float low_x = 3.0e38f, high_x = -3.0e38f, low_z = 3.0e38f, high_z = -3.0e38f;
         for (u32 i = 0; i < obstacle_count; ++i) {
             const WaterObstacle& o = frame.water_obstacles[i];
             const double x = o.position.x - frame.view.position.x, z = o.position.z - frame.view.position.z;
@@ -8171,8 +8173,19 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
             }
             out[given++] = {static_cast<float>(x), static_cast<float>(z), o.radius, o.flow_x, o.flow_z,
                             std::max(o.covered, 0.0f), o.phase - std::floor(o.phase), static_cast<float>(level)};
+            // (All any of them reaches, for the circle round them all below.)
+            const float reach = gpu::k_water_obstacle_reach * o.radius;
+            low_x = std::min(low_x, static_cast<float>(x) - reach);
+            high_x = std::max(high_x, static_cast<float>(x) + reach);
+            low_z = std::min(low_z, static_cast<float>(z) - reach);
+            high_z = std::max(high_z, static_cast<float>(z) + reach);
         }
         std::memcpy(bytes + obstacles_at, &given, sizeof(u32));
+        // After the count, a circle round all they reach (centre x and z, radius; camera-relative): a pixel
+        // outside it reads none of them (most of a sea's, every one of a lake's with nothing standing in it).
+        const float around[3] = {given > 0 ? 0.5f * (low_x + high_x) : 0.0f, given > 0 ? 0.5f * (low_z + high_z) : 0.0f,
+                                 given > 0 ? 0.5f * std::hypot(high_x - low_x, high_z - low_z) : -1.0f};
+        std::memcpy(bytes + obstacles_at + 4, around, sizeof(around));
     }
     const bool breakers = m_bed_on && m_foliage_heights->samples() > 0 && frame.settings.water_breakers;
     if (m_bed_on && m_foliage_heights->samples() > 0 && (frame.settings.water_shoaling || frame.settings.water_breakers)) {
@@ -9318,12 +9331,13 @@ void Renderer::copy_streaming_stats() {
 bool Renderer::ensure_voxel_light() {
     if (!m_voxel_light.valid() && !m_voxel_light_failed) {
         rhi::BufferDesc desc;
-        desc.size = u64{m_voxels->capacity()} * voxel::k_brick_voxels * 4;
+        // Two slots a voxel (voxel_gi.slang's light_slot): a thin voxel's light for each face.
+        desc.size = u64{m_voxels->capacity()} * voxel::k_brick_voxels * 2 * 4;
         desc.usage = rhi::BufferUsage::shader_read | rhi::BufferUsage::shader_write;
         desc.name = "voxel light";
         m_voxel_light = m_device.create_buffer(desc);
         if (!m_voxel_light.valid()) {
-            // Not tried again every frame (a failing 64 MiB allocation each
+            // Not tried again every frame (a failing 128 MiB allocation each
             // frame would hitch); turning gi off and on tries again.
             m_voxel_light_failed = true;
             log_error("render", "could not create the voxel light pool (out of GPU memory?); no global illumination");
@@ -9334,7 +9348,7 @@ bool Renderer::ensure_voxel_light() {
     // made then would hitch).
     if (m_voxel_light.valid() && !m_voxel_lamps.valid() && !m_voxel_lamps_failed) {
         rhi::BufferDesc desc;
-        desc.size = u64{m_voxels->capacity()} * voxel::k_brick_voxels * 4;
+        desc.size = u64{m_voxels->capacity()} * voxel::k_brick_voxels * 2 * 4; // (laid out as the light)
         desc.usage = rhi::BufferUsage::shader_read | rhi::BufferUsage::shader_write;
         desc.name = "voxel lamps";
         m_voxel_lamps = m_device.create_buffer(desc);
