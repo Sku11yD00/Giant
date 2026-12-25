@@ -10691,6 +10691,15 @@ GIANT_TEST("render: d3d12 skin's transmission map lets the sun and a lamp throug
         const usize i = (static_cast<usize>(k_h / 2) * k_w + static_cast<usize>(k_w / 2 + dx)) * 4;
         return i < image.size() ? int{image[i]} : -1;
     };
+    // The least red down a column of 49 pixels (one stretch of the slab's edge).
+    const auto least_red_at = [&](int dx) {
+        int least = 255;
+        for (int y = static_cast<int>(k_h / 2) - 24; y <= static_cast<int>(k_h / 2) + 24; ++y) {
+            const usize i = (static_cast<usize>(y) * k_w + static_cast<usize>(k_w / 2 + dx)) * 4;
+            least = i < image.size() ? std::min(least, int{image[i]}) : -1;
+        }
+        return least;
+    };
     const double thin_top = 0.0025;
     const auto sun_map = draw(true, false, thin_top, 1.0);
     const auto lamp_map = draw(false, true, thin_top, 1.0);
@@ -10702,9 +10711,14 @@ GIANT_TEST("render: d3d12 skin's transmission map lets the sun and a lamp throug
     camera_up = 0.1;
     frame.view.near_plane = 0.01f;
     draw(false, true, thin_top, 1.0);
-    frame.view.near_plane = View{}.near_plane;
     const int lamp_inside = red_at(-16); // about 4 cm in
     const int lamp_by_edge = red_at(4);  // about 2 mm in
+    // The sun's pages the same, all along the edge: their texels lie across it at a slant, so
+    // the pixels down the column meet it at every part of a texel.
+    draw(true, false, thin_top, 1.0);
+    frame.view.near_plane = View{}.near_plane;
+    const int sun_inside = least_red_at(-16);
+    const int sun_by_edge = least_red_at(4);
     camera_x = 300.0;
     camera_up = 0.5;
     looks[0].transmission_map = k_no_texture; // the profile alone: next to nothing through 5 mm
@@ -10737,6 +10751,8 @@ GIANT_TEST("render: d3d12 skin's transmission map lets the sun and a lamp throug
                 sun_grown_thick[0]);
     std::printf("    lamp's glow 4 cm in from the edge %d, by the edge %d\n", lamp_inside, lamp_by_edge);
     GIANT_CHECK(lamp_inside > 30 && lamp_by_edge * 2 > lamp_inside);
+    std::printf("    the sun's: least 4 cm in %d, least by the edge %d\n", sun_inside, sun_by_edge);
+    GIANT_CHECK(sun_inside > 30 && sun_by_edge * 2 > sun_inside);
     GIANT_CHECK(sun_map[0] > 60 && sun_map[0] > sun_map[1] + 15 && sun_map[1] >= sun_map[2]);
     GIANT_CHECK(lamp_map[0] > 40 && lamp_map[0] > lamp_map[1] + 15 && lamp_map[1] >= lamp_map[2]);
     GIANT_CHECK(sun_profile[0] * 2 < sun_map[0]);
