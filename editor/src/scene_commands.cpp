@@ -115,6 +115,7 @@ Json entity_json(const Entity& e) {
             {"canopy", e.material.canopy},
             {"visible", e.visible},
             {"body", world::to_string(e.body)}};
+    j["grime"] = grime_json(e.material.grime);
     if (e.mass != 0.0f) {
         j["mass"] = e.mass; // kept for a dynamic body (a fixed one keeps it for when it is made dynamic)
     }
@@ -605,6 +606,7 @@ Json entity_properties() {
                                 "thing (its bounding sphere), so a crown of leaf cards is lit as one soft rounded "
                                 "mass, near and far (0.5 to 0.8 for leaves on a tree split from its trunk). "
                                 "Default 0: as modelled.")},
+        {"grime", grime_schema()},
         {"maps", maps_schema()},
         {"skin", skin_schema()},
         {"eye", eye_schema()},
@@ -887,6 +889,7 @@ std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
     if (args.contains("refraction")) e.material.refraction = args["refraction"].get<float>();
     if (args.contains("alpha_cutoff")) e.material.alpha_cutoff = args["alpha_cutoff"].get<float>();
     if (args.contains("canopy")) e.material.canopy = args["canopy"].get<float>();
+    if (args.contains("grime")) apply_grime(args["grime"], e.material.grime);
     if (args.contains("maps")) {
         if (std::string bad = apply_maps(args["maps"], e.material.maps); !bad.empty()) return bad;
     }
@@ -1092,6 +1095,7 @@ Json render_settings_json(const EditorState& state) {
             {"exposure_speed_down", state.render_settings.exposure_speed_down},
             {"bloom", state.render_settings.bloom},
             {"bloom_strength", state.render_settings.bloom_strength},
+            {"grime", state.render_settings.grime},
             {"night_vision", state.render_settings.night_vision},
             {"tone_mapper", render::k_tone_mapper_names[static_cast<u32>(state.render_settings.tone_mapper) % render::k_tone_mapper_count]},
             {"colour_filter", render::k_colour_filter_names[static_cast<u32>(state.render_settings.colour_filter) % render::k_colour_filter_count]},
@@ -2096,6 +2100,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                  return CommandResult::failure("no entity with id " + std::to_string(id));
              }
              Json out = entity_json(*e);
+             out["grime_drawn"] = grime_drawn_json(e->material);
              if (state.physics != nullptr) {
                  // Not after an edit the physics has yet to see (it puts it there).
                  const auto pose = state.physics->poses().find(id);
@@ -2935,6 +2940,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"exposure_speed_down", number(0, 100, "Stops a second darkening. Default 1.5.")},
                 {"bloom", {{"type", "boolean"}}},
                 {"bloom_strength", number(0, 1, "Share of each pixel's light spread round. Default 0.04.")},
+                {"grime", {{"type", "boolean"}, {"description", "Copies of one material differ in brightness as their materials' grime asks. Default true; false to compare or measure."}}},
                 {"night_vision", number(0, 1, "How much light too dim for colour (moon, stars) goes a cool grey, as eyes see in the dark. Default 1; 0 off.")},
                 {"tone_mapper", {{"enum", std::vector<std::string>(std::begin(render::k_tone_mapper_names),
                                                                   std::end(render::k_tone_mapper_names))}}},
@@ -3113,6 +3119,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.exposure_speed_down = args.value("exposure_speed_down", r.exposure_speed_down);
              r.bloom = args.value("bloom", r.bloom);
              r.bloom_strength = args.value("bloom_strength", r.bloom_strength);
+             r.grime = args.value("grime", r.grime);
              r.night_vision = args.value("night_vision", r.night_vision);
              if (args.contains("tone_mapper")) {
                  const auto* const names = std::begin(render::k_tone_mapper_names);

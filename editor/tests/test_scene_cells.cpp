@@ -263,6 +263,67 @@ GIANT_TEST("scene cells: roadside props draw their kits and wires on the ground,
     GIANT_CHECK(c.live().empty() && c.frame.cells.empty());
 }
 
+GIANT_TEST("scene cells: copies share one material and keep tones of their own, automatic by surface") {
+    Cells c;
+    if (c.renderer == nullptr) return;
+    // Three brick walls and a kit of two pieces: one material for the walls (automatic grime), each copy
+    // its own seed, kept as it moves and as the cell is laid out again.
+    std::vector<world::EntityId> walls;
+    for (int k = 0; k < 3; ++k) {
+        world::Entity e;
+        e.transform.position = {10.0 + k * 3.0, 0.0, 10.0};
+        e.material.surface = world::Surface::brick;
+        walls.push_back(c.scene.add(e));
+    }
+    world::Kit kit;
+    kit.name = "pair";
+    kit.pieces.push_back({});
+    kit.pieces.push_back({});
+    kit.pieces[1].transform.position = {1.0, 0.0, 0.0};
+    c.scene.kits.push_back(kit);
+    world::Entity pair;
+    pair.shape = world::Shape::kit;
+    pair.kit = "pair";
+    pair.transform.position = {20.0, 0.0, 10.0};
+    c.scene.add(pair);
+    c.build();
+    std::vector<render::Instance> now = c.live();
+    GIANT_CHECK(now.size() == 5);
+    if (now.size() != 5) return;
+    GIANT_CHECK(now[0].material == now[1].material && now[1].material == now[2].material);
+    GIANT_CHECK(c.frame.materials[now[0].material].copy_tone == 0.18f);  // brick's
+    GIANT_CHECK(c.frame.materials[now[3].material].copy_tone == 0.12f);  // a plain piece's
+    std::vector<u32> seeds;
+    for (const render::Instance& i : now) seeds.push_back(i.seed);
+    for (usize a = 0; a < seeds.size(); ++a) {
+        for (usize b = a + 1; b < seeds.size(); ++b) GIANT_CHECK(seeds[a] != seeds[b]);
+    }
+    // Moved and built again: the same seed (from what it is, not where).
+    c.scene.modify(walls[1])->transform.position.x += 50.0;
+    c.build();
+    bool found = false;
+    for (const render::Instance& i : c.live()) found = found || (i.position.x > 50.0 && i.seed == seeds[1]);
+    GIANT_CHECK(found);
+    // Given 0: off, and a material of its own.
+    c.scene.modify(walls[2])->material.grime.copy_tone = 0.0f;
+    c.build();
+    bool off = false;
+    for (const render::Instance& i : c.live()) {
+        off = off || (i.seed == seeds[2] && c.frame.materials[i.material].copy_tone == 0.0f);
+    }
+    GIANT_CHECK(off);
+}
+
+GIANT_TEST("scene cells: a scattered item keeps its tone when the ground moves under it") {
+    const u32 seed = scattered_copy_seed({120.25, 4.0, -33.5});
+    GIANT_CHECK(scattered_copy_seed({120.25, -2.5, -33.5}) == seed);   // dented down
+    GIANT_CHECK(scattered_copy_seed({120.25, 900.0, -33.5}) == seed);  // raised by the brush
+    GIANT_CHECK(scattered_copy_seed({120.26, 4.0, -33.5}) != seed);    // the next one along
+    GIANT_CHECK(scattered_copy_seed({120.25, 4.0, -33.49}) != seed);
+    GIANT_CHECK(scattered_copy_seed({-33.5, 4.0, 120.25}) != seed);    // x and z are not one
+    GIANT_CHECK(scattered_copy_seed({1.0e9, 0.0, -1.0e9}) != scattered_copy_seed({1.0e9, 0.0, -1.0e9 + 0.01}));
+}
+
 GIANT_TEST("scene cells: a new scene starts over") {
     Cells c;
     if (c.renderer == nullptr) return;
@@ -579,6 +640,23 @@ GIANT_TEST("scene cells: a mesh in parts draws one instance a part, and all of t
                 c.frame.materials[now[1].material].two_sided && c.frame.materials[now[2].material].sway == 0.0f);
     GIANT_CHECK(c.frame.materials[now[1].material].flutter == 0.25f && c.frame.materials[now[1].material].translucency == 0.3f &&
                 c.frame.materials[now[1].material].canopy == 0.6f);
+    // Grime: every part takes the entity's (automatic by its surface, or given), the cube its own.
+    GIANT_CHECK(c.frame.materials[now[0].material].copy_tone == 0.12f && c.frame.materials[now[1].material].copy_tone == 0.12f);
+    GIANT_CHECK(now[0].seed == now[1].seed && now[0].seed != now[2].seed);
+    c.scene.modify(id)->material.surface = world::Surface::brick;
+    c.build();
+    std::vector<render::Instance> brick = c.live();
+    GIANT_CHECK(brick.size() == 3 && c.frame.materials[brick[0].material].copy_tone == 0.18f &&
+                c.frame.materials[brick[1].material].copy_tone == 0.18f && c.frame.materials[brick[2].material].copy_tone == 0.12f);
+    c.scene.modify(id)->material.grime.copy_tone = 0.0f;
+    c.build();
+    brick = c.live();
+    GIANT_CHECK(brick.size() == 3 && c.frame.materials[brick[0].material].copy_tone == 0.0f &&
+                c.frame.materials[brick[1].material].copy_tone == 0.0f);
+    c.scene.modify(id)->material.surface = world::Surface::standard;
+    c.scene.modify(id)->material.grime.copy_tone.reset();
+    c.build();
+    now = c.live();
     GIANT_CHECK(now[0].position.x == 10.0 && now[1].position.x == 10.0);
     // Moved (as a walker is): both parts go with it, the cell not laid out again, the cube untouched.
     std::unordered_map<world::EntityId, world::Transform> walkers;

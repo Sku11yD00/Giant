@@ -24,13 +24,16 @@ namespace {
 constexpr usize k_skin_key_words = 15;
 constexpr usize k_skin_gloss_word = 56 + SceneFrame::k_hair_key_more_words;
 // SceneFrame::eye_key's words a look: MaterialKey bits 29 to 40, then the k_eye_more_words from
-// k_eye_more_word (MaterialKey's last).
+// k_eye_more_word.
 constexpr usize k_eye_more_word = k_skin_gloss_word + 1;
 constexpr usize k_eye_more_words = 21;
 constexpr usize k_eye_key_words = 12 + k_eye_more_words;
-// Skin's transmission map's ref (MaterialKey's last).
+// Skin's transmission map's ref (then the grime's words, k_grime_word).
 constexpr usize k_skin_through_word = k_eye_more_word + k_eye_more_words;
-static_assert(k_skin_through_word + 1 == std::size(SceneFrame::MaterialKey{}.bits), "the material key's words");
+// The material's grime (world::Grime: its copy tone), from here to the key's end.
+constexpr usize k_grime_word = k_skin_through_word + 1;
+constexpr usize k_grime_words = 1;
+static_assert(k_grime_word + k_grime_words == std::size(SceneFrame::MaterialKey{}.bits), "the material key's words");
 // A hair card look's key words: MaterialKey bits 42 to 51, then from k_hair_key_more on
 // (SceneFrame::k_hair_key_more_words of them: Character Creator's numbers and maps).
 constexpr usize k_hair_key_more = 56;
@@ -177,6 +180,12 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
     std::memcpy(&key.bits[16], &w.translucency, 4);
     std::memcpy(&key.bits[17], &w.alpha_cutoff, 4);
     std::memcpy(&key.bits[18], &w.canopy, 4);
+    // (The ground has its own: its layers' brightness drifting over the land, terrain.slang.)
+    // (Every part of a mesh drawn in parts takes the entity's grime, as it takes its wind: `bends`
+    // is the entity's material there. Parts shaded by looks of their own, skin, eyes, hair cards and
+    // glass, take none: the renderer leaves them out by what they are drawn as.)
+    const float copy_tone = terrain ? 0.0f : world::grime_of(bends).copy_tone;
+    std::memcpy(&key.bits[k_grime_word], &copy_tone, 4);
     u32 detail = TextureLibrary::k_no_ref;
     u32 displacement = TextureLibrary::k_no_ref;
     u32 through = TextureLibrary::k_no_ref;
@@ -279,6 +288,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         r.translucency = w.translucency;
         r.alpha_cutoff = w.alpha_cutoff;
         r.canopy = w.canopy;
+        r.copy_tone = copy_tone;
         // Skin: a look alike (values and detail map) is shared, so a crowd
         // of one look in many colours takes one.
         u32 look_index = render::k_no_skin_look;
@@ -595,11 +605,29 @@ void emit_mirror(const world::Mirror& mirror, const world::Transform& t, SceneFr
 }
 
 // One drawable thing (an entity, or a piece of a placed kit).
+// What tells a copy apart for its tone (render::Instance::seed, world::Grime::copy_tone): from what it
+// is (an entity's id, and a piece's number in its kit; a scattered item's standing place), never
+// from where it is now, so one moving, falling or streaming in again keeps its tone.
+u32 copy_seed(u64 a, u64 b = 0) {
+    u64 x = a * 0x9E3779B97F4A7C15ull ^ (b + 0x632BE59BD9B4E019ull) * 0xC2B2AE3D27D4EB4Full;
+    x ^= x >> 29;
+    x *= 0xBF58476D1CE4E5B9ull;
+    x ^= x >> 32;
+    return static_cast<u32>(x);
+}
+// (Across only, x and z: a scattered item's height follows the ground, which stomps and the terrain
+// brush change under it.)
+u32 copy_seed(const DVec3& standing) {
+    // (Centimetres: a place given twice, saved and loaded, is the same number.)
+    const auto cm = [](double v) { return static_cast<u64>(static_cast<i64>(std::llround(std::clamp(v, -9.0e15, 9.0e15) * 100.0))); };
+    return copy_seed(cm(standing.x), cm(standing.z));
+}
+
 void emit(world::Shape shape, const std::string& mesh_path, const world::Transform& t, const world::Material& m,
           const world::DecalSettings& d, const render::Renderer& renderer, const MeshLibrary& meshes,
           SceneFrame& out, SceneFrame::Cell& cell, render::MeshId own = render::k_no_mesh, bool moves = false,
           const std::vector<render::MeshId>* own_parts = nullptr,
-          const std::vector<world::PartLook>* looks = nullptr, world::EntityId entity = 0) {
+          const std::vector<world::PartLook>* looks = nullptr, world::EntityId entity = 0, u32 seed = 0) {
     if (shape == world::Shape::decal) {
         render::Decal decal;
         decal.position = t.position;
@@ -653,6 +681,7 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
     i.position = t.position;
     i.rotation = t.rotation;
     i.moves = moves;
+    i.seed = seed;
     if (file != nullptr && !file->parts.empty()) {
         // In parts, each with its look: the first the entity's own, the rest the file's. Animated, each
         // part's posed copy (all of them there, or the file's rest pose).
@@ -772,6 +801,7 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
     // the voxel world compare a cell made again one instance with the one before it: a list
     // shifted by a tree gone was all of it other, and a blow redid the whole cell in both.)
     bool put_hole = false;
+    u32 put_seed = 0; // (the item's: render::Instance::seed, from where it stood; draw sets it)
     const auto put = [&](const world::Transform& t, render::MeshId mesh, u32 material) {
         render::Instance i;
         i.position = t.position;
@@ -780,6 +810,7 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
         i.mesh = put_hole ? render::k_no_mesh : mesh;
         i.material = material;
         i.moves = put_moving;
+        i.seed = put_seed;
         ++out.users[material];
         cell.instances.push_back(i);
     };
@@ -849,6 +880,7 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
                        2 * (lying != nullptr ? lying->logs.size() : 0);
     // Every point but the fallen and the notched, then those.
     const auto draw = [&](const world::ScatterPoint& p, const world::Transform& at, const Drawn& how) {
+        put_seed = copy_seed(p.transform.position); // (where it stood, across: a fallen tree, the ground dented under it, keep its tone)
         const world::ScatterItem& item = layers[p.layer].items[p.item];
         Look& look = looks[first[p.layer] + p.item];
         if (!look.known) {
@@ -1250,7 +1282,7 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
                 if (c != out.ropes->end()) own = c->second;
             }
             emit(e->shape, e->mesh, at, e->material, e->decal, renderer, meshes, out, cell, own, moves, own_parts,
-                 e->parts.empty() ? nullptr : &e->parts, id);
+                 e->parts.empty() ? nullptr : &e->parts, id, copy_seed(id));
             emit_lamp(e->lamp, at, cell, lamp_shadow_id(e->lamp, id, 0), !world::hangs(e->shape));
             if (mirror_shape(e->shape)) emit_mirror(e->mirror, at, cell);
             slot();
@@ -1275,7 +1307,7 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
             const bool fell = loose != nullptr && next < loose->size() && (*loose)[next].piece == i;
             const world::Transform t = fell ? (*loose)[next].at : place(at, p.transform);
             emit(p.shape, p.mesh, t, p.material, p.decal, renderer, meshes, out, cell, render::k_no_mesh,
-                 moves || (fell && (*loose)[next].moving()));
+                 moves || (fell && (*loose)[next].moving()), nullptr, nullptr, 0, copy_seed(id, i + 1));
             emit_lamp(p.lamp, t, cell, lamp_shadow_id(p.lamp, id, i + 1));
         }
         slot();
@@ -1395,7 +1427,7 @@ bool rebuild_fallen(const world::Scene& scene, const render::Renderer& renderer,
         const render::Instance& is = fresh.instances[k];
         if (was.material < out.users.size() && --out.users[was.material] == 0) compact = true;
         if (!(was.position == is.position && was.rotation == is.rotation && was.scale == is.scale && was.mesh == is.mesh &&
-              was.material == is.material && was.moves == is.moves)) {
+              was.material == is.material && was.moves == is.moves && was.seed == is.seed)) {
             lo = std::min(lo, k);
             hi = k + 1;
         }
@@ -2812,5 +2844,7 @@ void FoliageGroundSync::update(const world::Terrain& terrain, const world::Crush
         if (m_heights.contains(c)) send_crush(c); // (the rest: sent when they come into the window)
     }
 }
+
+u32 scattered_copy_seed(const DVec3& standing) { return copy_seed(standing); }
 
 } // namespace giant::editor

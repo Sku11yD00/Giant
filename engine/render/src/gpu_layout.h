@@ -75,14 +75,20 @@ inline constexpr float k_no_sea = -1.0e30f;
 struct Instance {
     float model[12]; // rows of the 3x4 model matrix, translation from the cell anchor
     u32 mesh;
-    u32 material; // into the frame's material table (checked on the CPU); top bits: k_always_mesh_bit, k_laid_bit
+    u32 material; // into the frame's material table (checked on the CPU; k_material_index_mask), its copy tone
+                  // over it (k_copy_tone_shift), then k_always_mesh_bit and k_laid_bit
     float max_scale;
     u32 anchor; // byte offset in the same buffer of the anchor's camera-relative xyz
 };
 static_assert(sizeof(Instance) == 64);
 // In Instance::material: render::Instance::always_mesh.
 inline constexpr u32 k_always_mesh_bit = 0x8000'0000u;
-inline constexpr u32 k_laid_bit = 0x4000'0000u; // Instance::material: Instance::laid (the index is the 30 bits under it)
+inline constexpr u32 k_laid_bit = 0x4000'0000u; // Instance::material: Instance::laid
+// Instance::material: the material's index is its low 20 bits; over them, 10 bits of the copy's tone
+// (render::Instance::seed hashed, 0 to k_copy_tones - 1: Material::copy_tone), then the two flags.
+inline constexpr u32 k_material_index_mask = 0x000F'FFFFu;
+inline constexpr u32 k_copy_tone_shift = 20;
+inline constexpr u32 k_copy_tones = 1024;
 
 struct Material {
     float base_roughness[4];
@@ -147,6 +153,14 @@ struct TerrainLayer {
     float top_far[2][4];
 };
 static_assert(sizeof(TerrainLayer) == 144);
+
+// A material's grime (ResolveExtras::grime), one per material, the default last: what is laid
+// over its colour where it is drawn (render::Material's copy_tone; the rest room for more).
+struct MaterialGrime {
+    float copy_tone; // 0 to 1
+    float pad[3];
+};
+static_assert(sizeof(MaterialGrime) == 16);
 
 // A material's wind (FrameConstants::wind_table), one per material.
 struct MaterialWind {
@@ -779,8 +793,14 @@ struct ResolveExtras {
     // how far over it the map's sea stands.
     float shore_sea;
     float shore_swash;
+    // Grime by material (MaterialGrime each, grime_count of them then the default; grime_on 0: no
+    // material has any this frame, and none is read).
+    u32 grime;
+    u32 grime_offset;
+    u32 grime_count;
+    u32 grime_on;
 };
-static_assert(sizeof(ResolveExtras) == 600);
+static_assert(sizeof(ResolveExtras) == 616);
 static_assert(offsetof(ResolveExtras, shore_on) == 568);
 // The edge pass's buffer (ResolveExtras::edges): a header (the count asked for, the count listed),
 // then a word a pixel, then the list (a word a surface: pixel x, y and which other), then each

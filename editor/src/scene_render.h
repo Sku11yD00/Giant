@@ -248,8 +248,9 @@ struct SceneFrame {
         // then skin's gloss (k_skin_gloss_word); then an eye's shade colour and
         // white's and iris's brightness, the shade's reach and the upper lid's shade
         // and the limbal ring's reach and a painted iris's soft edge (k_eye_more_word);
-        // then skin's transmission map's ref (k_skin_through_word).
-        u32 bits[79 + k_hair_key_more_words];
+        // then skin's transmission map's ref (k_skin_through_word); then its grime's
+        // (world::Grime, k_grime_word on).
+        u32 bits[80 + k_hair_key_more_words];
         bool operator==(const MaterialKey&) const = default;
     };
     struct MaterialHash {
@@ -413,6 +414,10 @@ inline float face_wrinkle_scale(float pixels) {
 }
 void pose_faces(SceneFrame& out, const world::Scene& scene,
                 const std::function<FacePose(world::EntityId, const FaceWrinkles&)>& pose_of);
+
+// A scattered item's seed for its tone (render::Instance::seed) from where it stood: by its place
+// across alone, so the ground changing under it (a stomp, the terrain brush) keeps its tone.
+u32 scattered_copy_seed(const DVec3& standing);
 
 void scene_frame(world::Scene& scene, const render::Renderer& renderer, const MeshLibrary& meshes,
                  SceneFrame& out, TerrainMeshes* terrain = nullptr, FarGround* far = nullptr,

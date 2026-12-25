@@ -264,12 +264,15 @@ GIANT_TEST("editor: render settings are view state") {
                                                    {"exposure_speed_down", 2},
                                                    {"bloom", false},
                                                    {"bloom_strength", 0.1},
+                                                   {"grime", false},
                                                    {"tone_mapper", "agx"}});
-    GIANT_CHECK(eye.ok && eye.value["tone_mapper"] == "agx" && eye.value["auto_exposure"] == false);
+    GIANT_CHECK(eye.ok && eye.value["tone_mapper"] == "agx" && eye.value["auto_exposure"] == false &&
+                eye.value["grime"] == false);
     const render::RenderSettings& rs = f.state.render_settings;
     GIANT_CHECK(!rs.auto_exposure && rs.exposure_compensation == 1.5f && rs.exposure_min == -4.0f &&
                 rs.exposure_max == 6.0f && rs.exposure_speed_up == 5.0f && rs.exposure_speed_down == 2.0f &&
-                !rs.bloom && std::abs(rs.bloom_strength - 0.1f) < 1e-6f && rs.tone_mapper == render::ToneMapper::agx);
+                !rs.bloom && std::abs(rs.bloom_strength - 0.1f) < 1e-6f && !rs.grime &&
+                rs.tone_mapper == render::ToneMapper::agx);
     GIANT_CHECK(!f.run("set_render_settings", {{"tone_mapper", "hable"}}).ok);
     // Every built-in tone mapper by name, shown back by the same name.
     for (u32 i = 0; i < render::k_tone_mapper_count; ++i) {
