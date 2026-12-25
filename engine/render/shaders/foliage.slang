@@ -18,6 +18,7 @@ static const uint k_salt_yaw = 3u;
 static const uint k_salt_scale = 4u;
 static const uint k_salt_fade = 5u;
 static const uint k_salt_lean = 6u;
+static const uint k_salt_tone = 7u; // its copy tone (common.slang Instance::copy_tone), where it grows
 static const uint k_crush_side = 256u;    // renderer.h k_foliage_crush_side
 static const uint k_gone_bit = 65536u;    // k_foliage_gone_bit
 static const uint k_crush_ticks = 65535u; // k_foliage_crush_ticks
@@ -461,7 +462,9 @@ void cs_grow(uint3 id : SV_DispatchThreadID) {
     b.Store4(base, asuint(float4(ax.x, ay.x, az.x, at.x)));
     b.Store4(base + 16u, asuint(float4(ax.y, ay.y, az.y, at.y)));
     b.Store4(base + 32u, asuint(float4(ax.z, ay.z, az.z, at.z)));
-    b.Store4(base + 48u, uint4(push.mesh, push.material, asuint(size), push.anchor));
+    // (Its tone a copy's own, as a placed thing's: the same wherever it grows again.)
+    const uint tone = min(uint(foliage_unit(seed, i, j, k_salt_tone) * float(k_copy_tones)), k_copy_tones - 1u);
+    b.Store4(base + 48u, uint4(push.mesh, (push.material & k_material_index_mask) | (tone << k_copy_tone_shift), asuint(size), push.anchor));
     // Drawn: its not-drawn bit cleared.
     b.InterlockedAnd(f.skip_offset + (index >> 5) * 4u, ~(1u << (index & 31u)));
 }

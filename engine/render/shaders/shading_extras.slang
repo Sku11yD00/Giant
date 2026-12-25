@@ -113,6 +113,11 @@ struct Extras {
     float shore_lift;
     float shore_sea;   // the sea's still level, as the map's levels are; with
     float shore_swash; // how far over it the map's sea stands for its swash (0: none)
+    // Grime by material (gpu::MaterialGrime, grime_count then the default; grime_on 0: none anywhere).
+    uint grime;
+    uint grime_offset;
+    uint grime_count;
+    uint grime_on;
 };
 
 Extras load_extras(uint descriptor, uint offset) {
@@ -272,6 +277,11 @@ Extras load_extras(uint descriptor, uint offset) {
     const float2 ss = asfloat(b.Load2(at + 592));
     o.shore_sea = ss.x;
     o.shore_swash = ss.y;
+    const uint4 gm = b.Load4(at + 600);
+    o.grime = gm.x;
+    o.grime_offset = gm.y;
+    o.grime_count = gm.z;
+    o.grime_on = gm.w;
     return o;
 }
 

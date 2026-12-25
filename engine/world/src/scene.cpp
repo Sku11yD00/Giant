@@ -221,6 +221,26 @@ const char* to_string(BodyKind body) {
     return "fixed";
 }
 
+GrimeValues grime_of(const Material& m) {
+    GrimeValues g;
+    if (m.skin || m.eye || m.hair_cards || m.glass) return g; // (shaded by their own looks)
+    // Each surface's: brick and wood vary most from copy to copy, metal least.
+    float tone = 0.12f;
+    switch (m.surface) {
+    case Surface::standard: tone = 0.12f; break;
+    case Surface::flesh: tone = 0.0f; break;
+    case Surface::wood: tone = 0.18f; break;
+    case Surface::glass: tone = 0.0f; break;
+    case Surface::dirt: tone = 0.22f; break;
+    case Surface::foliage: tone = 0.16f; break;
+    case Surface::brick: tone = 0.18f; break;
+    case Surface::concrete: tone = 0.14f; break;
+    case Surface::metal: tone = 0.08f; break;
+    }
+    g.copy_tone = m.grime.copy_tone ? std::clamp(*m.grime.copy_tone, 0.0f, 1.0f) : tone;
+    return g;
+}
+
 const char* to_string(Surface surface) {
     switch (surface) {
     case Surface::standard: return "standard";
@@ -774,6 +794,11 @@ void write_wind(Json& material, const Material& m) {
     if (m.refraction != 0.05f) material["refraction"] = m.refraction;
     if (m.alpha_cutoff != 0.0f) material["alpha_cutoff"] = m.alpha_cutoff;
     if (m.canopy != 0.0f) material["canopy"] = m.canopy;
+    if (m.grime != Grime{}) { // (only values given: the rest stay automatic)
+        Json grime = Json::object();
+        if (m.grime.copy_tone) grime["copy_tone"] = *m.grime.copy_tone;
+        material["grime"] = std::move(grime);
+    }
     write_maps(material, m.maps);
     // An eye is never skin too (a file with both is refused), so the eye alone is kept.
     if (m.skin && !m.eye) {
@@ -3503,6 +3528,19 @@ void read_maps(Reader& r, const std::string& path, MaterialMaps& out, std::strin
 
 bool read_pair(const Json& v, double limit, double& a, double& b); // ([a, b], each finite within limit)
 
+// A material's grime (keys left out keep `out`'s values).
+void read_grime(Reader& r, const std::string& path, Grime& out, std::string& error) {
+    if (const Json* m = r.get("grime", false); m != nullptr && r.ok()) {
+        Reader gr(*m, path + ".grime", error);
+        if (gr.get("copy_tone", false) != nullptr) {
+            float v = out.copy_tone.value_or(0.0f);
+            gr.number("copy_tone", v, 0, 1);
+            out.copy_tone = v;
+        }
+        gr.finish();
+    }
+}
+
 // A material's skin, when it has one.
 void read_skin(Reader& r, const std::string& path, std::optional<SkinLook>& out, std::string& error) {
     if (const Json* m = r.get("skin", false); m != nullptr && r.ok()) {
@@ -3653,6 +3691,7 @@ void read_material(const Json& json, const std::string& path, Material& material
     mr.number("refraction", material.refraction, 0, 1);
     mr.number("alpha_cutoff", material.alpha_cutoff, 0, 1);
     mr.number("canopy", material.canopy, 0, 1);
+    read_grime(mr, path, material.grime, error);
     read_maps(mr, path, material.maps, error);
     read_skin(mr, path, material.skin, error);
     read_eye(mr, path, material, error);
@@ -5177,6 +5216,7 @@ void read_scatter_layer(const Json& json, const std::string& path, ScatterLayer&
                 mr.number("refraction", item.material.refraction, 0, 1);
                 mr.number("alpha_cutoff", item.material.alpha_cutoff, 0, 1);
                 mr.number("canopy", item.material.canopy, 0, 1);
+                read_grime(mr, at + ".material", item.material.grime, error);
                 read_maps(mr, at + ".material", item.material.maps, error);
                 read_skin(mr, at + ".material", item.material.skin, error);
                 read_eye(mr, at + ".material", item.material, error);

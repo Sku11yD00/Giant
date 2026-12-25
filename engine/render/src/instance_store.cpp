@@ -21,6 +21,19 @@ constexpr u32 k_upload_chunk = 1u << 20;
 // uploaded; runs of them shorter than this are, not to split a copy for little.
 constexpr u32 k_least_skipped = 64;
 
+} // namespace
+
+// A copy's tone (gpu::k_copy_tone_shift) from its seed (0: none given, the middle tone): the seed mixed (PCG's output step, as the
+// shaders' hash), so seeds counting up (ids) spread over the whole range.
+u32 copy_tone_of(u32 seed) {
+    if (seed == 0) return gpu::k_copy_tones / 2; // (none given: the middle, as it was drawn without one)
+    const u32 state = seed * 747796405u + 2891336453u;
+    const u32 word = ((state >> ((state >> 28u) + 4u)) ^ state) * 277803737u;
+    return ((word >> 22u) ^ word) % gpu::k_copy_tones;
+}
+
+namespace {
+
 // `in` as the GPU keeps it: translation from `anchor`, the anchor's
 // camera-relative position at byte `anchor_at` of the same buffer.
 gpu::Instance to_gpu(const Instance& in, const DVec3& anchor, u32 anchor_at, u32 material_count) {
@@ -40,7 +53,10 @@ gpu::Instance to_gpu(const Instance& in, const DVec3& anchor, u32 anchor_at, u32
         out.model[row * 4 + 3] = translation[row];
     }
     out.mesh = in.mesh;
-    out.material = in.material < material_count ? in.material : material_count; // the default, last
+    // (The default, last; never past the index's bits, so never into the tone's.)
+    const u32 count = std::min(material_count, gpu::k_material_index_mask);
+    out.material = in.material < count ? in.material : count;
+    out.material |= copy_tone_of(in.seed) << gpu::k_copy_tone_shift;
     out.material |= in.always_mesh ? gpu::k_always_mesh_bit : 0u;
     out.material |= in.laid ? gpu::k_laid_bit : 0u;
     out.max_scale = std::max({std::fabs(in.scale.x), std::fabs(in.scale.y), std::fabs(in.scale.z)});
