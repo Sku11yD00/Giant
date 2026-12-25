@@ -30,6 +30,7 @@
 
 #include "bars.h"
 #include "cards.h"
+#include "entity_kinds.h"
 #include "icons.h"
 #include "look.h"
 
@@ -43,6 +44,7 @@
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -1503,14 +1505,15 @@ void EditorPanels::draw_terrain_brush() {
         m_state.scatter_brush.enabled = false; // (one brush has the mouse)
         m_state.path_draw.enabled = false;
     }
-    static constexpr const char* k_ops[] = {"raise", "lower", "smooth", "flatten", "paint", "erase"};
-    constexpr int ops = 6;
+    // (hole: a cave's or a dungeon's mouth; fill: ground in a hole again.)
+    static constexpr const char* k_ops[] = {"raise", "lower", "smooth", "flatten", "hole", "fill", "paint", "erase"};
+    constexpr int ops = 8;
     int op = 0;
     for (int k = 0; k < ops; ++k) {
         if (b.op == k_ops[k]) op = k;
     }
     for (int k = 0; k < ops; ++k) {
-        if (k > 0 && k != 4) ImGui::SameLine();
+        if (k > 0 && k != 4 && k != 6) ImGui::SameLine();
         if (ImGui::RadioButton(k_ops[k], op == k)) b.op = k_ops[k];
     }
     if (b.op == "paint" || b.op == "erase") {
@@ -2186,6 +2189,8 @@ void EditorPanels::draw_outliner() {
     }
     const usize shown = filter.empty() ? entities.size() : m_outliner_rows.size();
     if (ImGui::BeginChild("outliner", ImVec2(0, 0), ImGuiChildFlags_Borders)) {
+        const std::span<const EntityKind> kinds = entity_kinds();
+        const std::span<const Rgb> colours = entity_kind_colours(*look().colors, look().settings.accent);
         ImGuiListClipper clipper;
         clipper.Begin(static_cast<int>(shown));
         while (clipper.Step()) {
@@ -2194,17 +2199,46 @@ void EditorPanels::draw_outliner() {
                 if (found == nullptr) continue; // (removed since the search)
                 const world::Entity& e = *found;
                 ImGui::PushID(static_cast<int>(e.id));
-                const std::string label = e.name.empty() ? "(unnamed)" : e.name;
-                if (ImGui::Selectable(label.c_str(), e.id == m_state.selected)) {
-                    run("select_entity", {{"id", e.id}});
+                // A row: its kind's icon in its colour, its name (dimmed while hidden), and an eye at the right
+                // while the row is hovered or the thing hidden that shows or hides it (set_entity visible; not a
+                // person's, which set_person changes).
+                const usize kind = entity_kind_index(e);
+                const char* label = e.name.empty() ? "(unnamed)" : e.name.c_str();
+                const float row_x = ImGui::GetCursorPosX();
+                const float row_end = row_x + ImGui::GetContentRegionAvail().x;
+                const bool clicked = ImGui::Selectable("##row", e.id == m_state.selected, ImGuiSelectableFlags_AllowOverlap);
+                // (Over the eye too: else the eye, hovered, would take the row's hover and vanish.)
+                const bool row_hovered = ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenOverlappedByItem);
+                if (ImGui::IsItemHovered()) {
+                    if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
+                        run("focus_entity", {{"id", e.id}}); // (as Unreal and Unity: a double click frames it)
+                    }
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) { // (the card's text made only when it shows)
+                        std::string about(kinds[kind].name);
+                        if (!e.prefab.name.empty()) about += " in prefab \"" + e.prefab.name + "\"";
+                        if (!e.visible) about += ", hidden";
+                        item_help(label, about + ". Click to pick it, double-click to frame it.");
+                    }
                 }
-                if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) {
-                    run("focus_entity", {{"id", e.id}}); // (as Unreal and Unity: a double click frames it)
+                ImGui::SameLine(row_x, 0.0f);
+                ImGui::TextColored(to_imvec(colours[kind], e.visible ? 1.0f : 0.5f), "%s", kinds[kind].icon);
+                ImGui::SameLine();
+                if (e.visible) {
+                    ImGui::TextUnformatted(label);
+                } else {
+                    ImGui::TextDisabled("%s", label);
                 }
-                if (!e.visible) {
-                    ImGui::SameLine();
-                    ImGui::TextDisabled("(hidden)");
+                if ((row_hovered || !e.visible) && e.person == 0) {
+                    const char* eye = e.visible ? icons::eye : icons::eye_off;
+                    const float eye_w = ImGui::CalcTextSize(eye).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+                    ImGui::SameLine(std::max(ImGui::GetCursorPosX(), row_end - eye_w));
+                    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+                    if (ImGui::SmallButton(eye)) run("set_entity", {{"id", e.id}, {"visible", !e.visible}});
+                    ImGui::PopStyleColor();
+                    item_help(e.visible ? "Hide" : "Show", e.visible ? "Hide it: not drawn and not solid. Click again to show it."
+                                                                     : "It is hidden. Click to show it again.");
                 }
+                if (clicked) run("select_entity", {{"id", e.id}});
                 ImGui::PopID();
             }
         }

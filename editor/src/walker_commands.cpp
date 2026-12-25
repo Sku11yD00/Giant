@@ -4,6 +4,8 @@
 #include "nav_state.h"
 #include "physics_state.h"
 #include "ragdoll_state.h"
+#include "link_clips.h"
+#include "mesh_library.h"
 #include "walker_state.h"
 
 #include "giant/core/assert.h"
@@ -35,7 +37,7 @@ Json point_schema(const char* description) {
 Json id_schema() { return {{"type", "integer"}, {"minimum", 1}, {"maximum", 9007199254740991.0}}; }
 Json dvec(const DVec3& v) { return Json::array({v.x, v.y, v.z}); }
 
-Json walker_json(world::EntityId id, const WalkerState::Walker& w) {
+Json walker_json(const EditorState& state, world::EntityId id, const WalkerState::Walker& w) {
     Json path = Json::array();
     for (const DVec3& p : w.follow.path()) path.push_back(dvec(p));
     Json out = {{"id", id},
@@ -55,6 +57,12 @@ Json walker_json(world::EntityId id, const WalkerState::Walker& w) {
                                {"to", dvec(w.crossing->to)},
                                {"seconds", w.crossing->seconds},
                                {"done", w.crossing->done}};
+        // (What its character plays for it, if anything: link_clips.h.)
+        if (state.link_clips != nullptr && state.meshes != nullptr) {
+            if (std::string clip = state.link_clips->playing(state.scene, *state.meshes, w.entity); !clip.empty()) {
+                out["crossing"]["clip"] = std::move(clip);
+            }
+        }
     }
     if (w.turn_wait > 0.0) out["waiting_turn"] = w.turn_wait; // seconds, at a link another is over
     // The links still ahead on its way (each its place in get_nav_links when the way was found).
@@ -153,7 +161,7 @@ void register_walker_commands(ai::CommandRegistry& registry, EditorState& state)
              const std::string error = state.walkers->walk_to(state.scene, id, to, speed, path.empty() ? nullptr : &path);
              if (!error.empty()) return CommandResult::failure(error);
              if (!path.empty()) state.walkers->set_path_links(state.scene, id, links);
-             return CommandResult::success(walker_json(id, *state.walkers->find(id)));
+             return CommandResult::success(walker_json(state, id, *state.walkers->find(id)));
          }});
     add(registry,
         {"stop_walker",
@@ -191,7 +199,7 @@ void register_walker_commands(ai::CommandRegistry& registry, EditorState& state)
                  const world::EntityId id = args["id"].get<world::EntityId>();
                  const WalkerState::Walker* w = state.walkers->find(id);
                  if (w == nullptr) return CommandResult::failure("entity " + std::to_string(id) + " is not walking");
-                 out["walker"] = walker_json(id, *w);
+                 out["walker"] = walker_json(state, id, *w);
              }
              return CommandResult::success(std::move(out));
          }});

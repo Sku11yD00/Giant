@@ -468,15 +468,32 @@ struct HairCardLook {
 struct Grime {
     // Copies of one thing differ in brightness (0 to 1): each placed copy (an entity, a kit's
     // piece, a scattered item) gets a tone of its own that stays with it, and its colour is times
-    // 1 - copy_tone / 2 to 1 + copy_tone / 2 by it. Automatic by surface (grime_of): brick and wood
-    // 0.18, concrete 0.14, metal 0.08, dirt 0.22, foliage 0.16, standard 0.12, flesh 0. On a mesh in
+    // 1 - copy_tone / 2 to 1 + copy_tone / 2 by it. Automatic by surface (grime_of): brick and metal
+    // 0.08, concrete 0.07, wood 0.14, dirt 0.22, foliage 0.16, standard 0.1, flesh 0. On a mesh in
     // parts, every part takes the entity's.
     std::optional<float> copy_tone;
+    // Large soft blotches of dirt and wear (0 to 1), laid in the world (so a row of walls or a
+    // pavement runs on across its pieces with no seam and no repeat), darker and a little rougher
+    // where dirtier: colour times 1 - noise * 0.6 to 1 + noise * 0.6 at the extremes. Things that
+    // can move (a body that is not fixed, a swing) carry theirs with them instead; what bends out of shape (characters, cloth, ropes) and what is
+    // very smooth (roughness under 0.1) takes none. Automatic by
+    // surface (grime_of): concrete and brick 0.35, dirt 0.3, metal and standard 0.2, wood 0.15,
+    // foliage 0.1, flesh 0.
+    std::optional<float> noise;
+    // The blotches' size: metres across the largest (0.25 to 64; a finer layer half as large lies
+    // over them). Automatic by surface: concrete and dirt 4, brick and standard 3, metal 2, foliage
+    // 2, wood 1.5.
+    std::optional<float> noise_size;
     bool operator==(const Grime&) const = default;
 };
+// Grime::noise_size's range, metres.
+inline constexpr float k_grime_noise_size_min = 0.25f;
+inline constexpr float k_grime_noise_size_max = 64.0f;
 // A material's grime as drawn: each value the material gives, else its surface's.
 struct GrimeValues {
     float copy_tone = 0.0f;
+    float noise = 0.0f;
+    float noise_size = 3.0f;
 };
 // A physically based material (metal/roughness, as artists know it).
 struct Material {
@@ -817,7 +834,7 @@ enum class ScatterPruneBy : u8 { random, larger, denser };
 enum class ScatterFeature : u8 { water, rivers, paths, places };
 // Which side of a line along puts its points: both, left or right (looking downstream, or from a
 // path's first point), or on its middle.
-enum class ScatterSides : u8 { both, left, right, middle };
+enum class ScatterSides : u8 { both, left, right, middle, steps }; // (steps: across a river where it steps down)
 struct ScatterNode {
     std::string id; // unique in the graph
     ScatterOp op = ScatterOp::sample;
@@ -1185,11 +1202,16 @@ struct NavLink {
     // Several walkers may be over it at once (a wide gap any number leap). False: one at a time, the rest wait
     // their turn at its start (a ladder, a rope, a plank).
     bool together = false;
+    // The clip a walker's character plays while it crosses, by name in its own file (up to
+    // k_max_name_bytes, on one line). Empty: the clip named as the way it crosses (jump, drop or
+    // climb) if its file has one. A file with no such clip plays none: it is moved as it stood.
+    std::string clip;
     bool operator==(const NavLink&) const = default;
 };
 // What is wrong with one (empty: nothing): a name of 1 to k_max_name_bytes on
 // one line, finite ends within 1e8 no more than k_max_nav_link_length apart
-// over the ground and at least a metre, a cost of 0 to k_max_nav_link_cost.
+// over the ground and at least a metre, a cost of 0 to k_max_nav_link_cost,
+// a clip name of at most k_max_name_bytes on one line.
 std::string nav_link_problem(const NavLink& link);
 
 // A character's animations made after it, in files of their own (Character

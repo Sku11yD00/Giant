@@ -495,6 +495,12 @@ def main() -> int:
         if real_gpu and (width, height) != RESOLUTION:
             print(f"game_gate: warning: the budgets are for {RESOLUTION[0]}x{RESOLUTION[1]}")
         tool("set_render_settings", {**ALL_ON, **WEATHER_ON})
+        # The level the game picked for this PC, said; then High (the world as authored), so the gate's
+        # numbers stay comparable from PC to PC and run to run.
+        picked = tool("get_graphics")
+        print(f"game_gate: graphics: {picked['hardware']['text']}: picked {picked['recommended']} "
+              f"(card {picked['gpu_score']:.0f} against an RTX 3060's 100); measured at high")
+        tool("set_graphics", {"level": "high"})
         tool("set_autosave", {"seconds": 0})  # (Continue is to take up the gate's own save)
 
         def press(button):

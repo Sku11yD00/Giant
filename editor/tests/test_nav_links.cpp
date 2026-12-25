@@ -117,7 +117,7 @@ GIANT_TEST("nav links: set_nav_link makes a way over a wall that find_path takes
         l.to = {1000.0 + k, 0.0, 510.0};
         many.push_back(l);
     }
-    many.push_back({"over", {30.5, 0.0, 32.0}, {33.5, 0.0, 32.0}, false, world::NavLinkKind::jump, 0.0f, true});
+    many.push_back({"over", {30.5, 0.0, 32.0}, {33.5, 0.0, 32.0}, false, world::NavLinkKind::jump, 0.0f, true, false, ""});
     f.state.scene.nav_links = many;
     found = f.path(west, east);
     GIANT_CHECK(found["state"] == "found" && found["links"][0]["name"] == "over" && f.nav.map().links().size() == 2001);

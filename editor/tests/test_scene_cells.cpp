@@ -291,8 +291,8 @@ GIANT_TEST("scene cells: copies share one material and keep tones of their own, 
     GIANT_CHECK(now.size() == 5);
     if (now.size() != 5) return;
     GIANT_CHECK(now[0].material == now[1].material && now[1].material == now[2].material);
-    GIANT_CHECK(c.frame.materials[now[0].material].copy_tone == 0.18f);  // brick's
-    GIANT_CHECK(c.frame.materials[now[3].material].copy_tone == 0.12f);  // a plain piece's
+    GIANT_CHECK(c.frame.materials[now[0].material].copy_tone == 0.08f);  // brick's
+    GIANT_CHECK(c.frame.materials[now[3].material].copy_tone == 0.1f);  // a plain piece's
     std::vector<u32> seeds;
     for (const render::Instance& i : now) seeds.push_back(i.seed);
     for (usize a = 0; a < seeds.size(); ++a) {
@@ -312,6 +312,95 @@ GIANT_TEST("scene cells: copies share one material and keep tones of their own, 
         off = off || (i.seed == seeds[2] && c.frame.materials[i.material].copy_tone == 0.0f);
     }
     GIANT_CHECK(off);
+}
+
+GIANT_TEST("scene cells: grime's blotches are automatic by surface; what can move carries its own") {
+    Cells c;
+    if (c.renderer == nullptr) return;
+    // A concrete wall that stands, a crate that is a physics body, a swinging sign.
+    world::Entity wall;
+    wall.transform.position = {10.0, 0.0, 10.0};
+    wall.material.surface = world::Surface::concrete;
+    const world::EntityId wall_id = c.scene.add(wall);
+    world::Entity crate;
+    crate.transform.position = {14.0, 0.0, 10.0};
+    crate.material.surface = world::Surface::wood;
+    crate.body = world::BodyKind::dynamic;
+    const world::EntityId crate_id = c.scene.add(crate);
+    world::Entity sign;
+    sign.transform.position = {18.0, 0.0, 10.0};
+    sign.swing.on = true;
+    c.scene.add(sign);
+    c.build();
+    std::vector<render::Instance> now = c.live();
+    GIANT_CHECK(now.size() == 3);
+    if (now.size() != 3) return;
+    const render::Material& w = c.frame.materials[now[0].material];
+    const render::Material& k = c.frame.materials[now[1].material];
+    GIANT_CHECK(w.grime_noise == 0.35f && w.grime_noise_size == 4.0f);
+    GIANT_CHECK(k.grime_noise == 0.15f && k.grime_noise_size == 1.5f);
+    GIANT_CHECK(now[0].blotches == render::Blotches::world && now[1].blotches == render::Blotches::own &&
+                now[2].blotches == render::Blotches::own);
+    // Given on one: a material of its own; the crate keeps its own as it stays a body.
+    c.scene.modify(wall_id)->material.grime.noise = 0.0f;
+    c.scene.modify(crate_id)->transform.position.x += 3.0;
+    c.build();
+    now = c.live();
+    GIANT_CHECK(now.size() == 3);
+    if (now.size() != 3) return;
+    GIANT_CHECK(c.frame.materials[now[0].material].grime_noise == 0.0f && now[1].blotches == render::Blotches::own);
+}
+
+GIANT_TEST("scene cells: a whole kit's pieces carry their grime where the kit can move, and lie in the world where it stands") {
+    Cells c;
+    if (c.renderer == nullptr) return;
+    world::Kit post;
+    post.name = "post";
+    world::KitPiece piece;
+    piece.shape = world::Shape::cube;
+    post.pieces = {piece, piece};
+    post.pieces[1].transform.position.y = 2.0;
+    c.scene.kits.push_back(post);
+    world::Entity standing;
+    standing.shape = world::Shape::kit;
+    standing.kit = "post";
+    standing.transform.position = {10.0, 0.0, 10.0};
+    c.scene.add(standing);
+    world::Entity body = standing;
+    body.transform.position.x = 20.0;
+    body.body = world::BodyKind::dynamic;
+    c.scene.add(body);
+    c.build(); // (both in one cell, placed from one kit)
+    const std::vector<render::Instance> now = c.live();
+    GIANT_CHECK(now.size() == 4);
+    for (const render::Instance& i : now) {
+        GIANT_CHECK(i.blotches == (i.position.x < 15.0 ? render::Blotches::world : render::Blotches::own));
+    }
+}
+
+GIANT_TEST("scene cells: a kit's piece given other grime or another surface is drawn anew") {
+    Cells c;
+    if (c.renderer == nullptr) return;
+    world::Kit kit;
+    kit.name = "wall";
+    kit.pieces.push_back({});
+    kit.pieces[0].material.surface = world::Surface::brick;
+    c.scene.kits.push_back(kit);
+    world::Entity e;
+    e.shape = world::Shape::kit;
+    e.kit = "wall";
+    e.transform.position = {10.0, 0.0, 10.0};
+    c.scene.add(e);
+    const auto noise = [&] {
+        c.build();
+        const std::vector<render::Instance> now = c.live();
+        return now.size() == 1 ? c.frame.materials[now[0].material].grime_noise : -1.0f;
+    };
+    GIANT_CHECK(noise() == 0.35f);
+    c.scene.kits[0].pieces[0].material.surface = world::Surface::wood;
+    GIANT_CHECK(noise() == 0.15f);
+    c.scene.kits[0].pieces[0].material.grime.noise = 0.0f;
+    GIANT_CHECK(noise() == 0.0f);
 }
 
 GIANT_TEST("scene cells: a scattered item keeps its tone when the ground moves under it") {
@@ -641,13 +730,13 @@ GIANT_TEST("scene cells: a mesh in parts draws one instance a part, and all of t
     GIANT_CHECK(c.frame.materials[now[1].material].flutter == 0.25f && c.frame.materials[now[1].material].translucency == 0.3f &&
                 c.frame.materials[now[1].material].canopy == 0.6f);
     // Grime: every part takes the entity's (automatic by its surface, or given), the cube its own.
-    GIANT_CHECK(c.frame.materials[now[0].material].copy_tone == 0.12f && c.frame.materials[now[1].material].copy_tone == 0.12f);
+    GIANT_CHECK(c.frame.materials[now[0].material].copy_tone == 0.1f && c.frame.materials[now[1].material].copy_tone == 0.1f);
     GIANT_CHECK(now[0].seed == now[1].seed && now[0].seed != now[2].seed);
     c.scene.modify(id)->material.surface = world::Surface::brick;
     c.build();
     std::vector<render::Instance> brick = c.live();
-    GIANT_CHECK(brick.size() == 3 && c.frame.materials[brick[0].material].copy_tone == 0.18f &&
-                c.frame.materials[brick[1].material].copy_tone == 0.18f && c.frame.materials[brick[2].material].copy_tone == 0.12f);
+    GIANT_CHECK(brick.size() == 3 && c.frame.materials[brick[0].material].copy_tone == 0.08f &&
+                c.frame.materials[brick[1].material].copy_tone == 0.08f && c.frame.materials[brick[2].material].copy_tone == 0.1f);
     c.scene.modify(id)->material.grime.copy_tone = 0.0f;
     c.build();
     brick = c.live();

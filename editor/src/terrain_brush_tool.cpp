@@ -46,11 +46,44 @@ std::optional<DVec3> terrain_ray_hit(const world::Terrain& terrain, const DVec3&
     if (terrain.empty()) return std::nullopt;
     const DVec3 d{direction.x, direction.y, direction.z};
     const auto at = [&](double s) { return DVec3{origin.x + d.x * s, origin.y + d.y * s, origin.z + d.z * s}; };
-    // Above the ground (positive), below (negative), or no ground there.
+    // Above the ground (positive), below (negative), or no ground there. Over a hole (a cave's
+    // mouth: a tile there, no ground) the ray meets the mouth where it comes down to the height of
+    // the ground it last passed over (the mouth's rim), so the hole and fill brushes aim into it,
+    // and a ray through it never comes out under the ground past its far rim.
+    std::optional<double> rim;
+    bool through_mouth = false;
+    // A ray starting over a mouth (looking straight down into it) has passed no ground: the rim is
+    // the ground nearest the point, the first ring of samples round it holding any (16 out at most).
+    const auto rim_near = [&](double x, double z) -> std::optional<double> {
+        const double sp = terrain.spacing();
+        const auto ci = static_cast<i64>(std::floor(x / sp)), cj = static_cast<i64>(std::floor(z / sp));
+        for (i64 r = 1; r <= 16; ++r) {
+            double sum = 0.0;
+            int count = 0;
+            for (i64 j = cj - r; j <= cj + r; ++j) {
+                for (i64 i = ci - r; i <= ci + r; ++i) {
+                    if (std::max(std::abs(i - ci), std::abs(j - cj)) != r) continue;
+                    if (const std::optional<float> v = terrain.sample(i, j)) {
+                        sum += *v;
+                        ++count;
+                    }
+                }
+            }
+            if (count > 0) return sum / count;
+        }
+        return std::nullopt;
+    };
     const auto above = [&](double s) -> std::optional<double> {
         const DVec3 p = at(s);
         const auto h = terrain.height_at(p.x, p.z);
-        if (!h || std::isnan(*h)) return std::nullopt;
+        if (!h || std::isnan(*h)) {
+            const bool tile = terrain.find(terrain.tile_of(p.x, p.z)) != nullptr;
+            if (tile && !rim) rim = rim_near(p.x, p.z);
+            through_mouth = tile && rim.has_value();
+            return through_mouth ? std::optional<double>(p.y - *rim) : std::nullopt;
+        }
+        through_mouth = false;
+        rim = *h;
         return p.y - *h;
     };
     // Half a sample apart near the camera, growing with the distance (a
@@ -63,7 +96,9 @@ std::optional<DVec3> terrain_ray_hit(const world::Terrain& terrain, const DVec3&
     double prev_s = 0.0;
     for (double s = step_at(0.0); s <= max_distance; s += step_at(s)) {
         const std::optional<double> now = above(s);
-        if (now && prev && *now <= 0.0) {
+        if (now && prev && *now <= 0.0 && *prev > 0.0) {
+            // (The mouth's opening: where the ray comes down to its rim's height, a straight line.)
+            if (through_mouth) return at(prev_s + (s - prev_s) * (*prev / (*prev - *now)));
             double a = prev_s;
             double b = s;
             for (int k = 0; k < 24; ++k) {

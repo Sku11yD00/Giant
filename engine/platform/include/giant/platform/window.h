@@ -109,6 +109,12 @@ public:
     // As the OS has it now: over its whole screen; made as large as its screen's work area. (Its
     // size then is not the size it has as a plain window.)
     bool fullscreen() const;
+    // The desktop mode of the screen the window is on: its size in pixels and refresh rate (zeros:
+    // not known, as on the dummy driver).
+    struct ScreenMode {
+        u32 width = 0, height = 0, refresh_hz = 0;
+    };
+    ScreenMode screen_mode() const;
     bool maximized() const;
     // Whether it can take the keyboard's focus (not a WindowDesc::background window).
     bool focusable() const;

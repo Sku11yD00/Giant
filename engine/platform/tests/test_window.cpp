@@ -287,3 +287,22 @@ GIANT_TEST("platform: text input and cursors can be switched") {
     window->set_cursor(Window::Cursor::arrow);
     GIANT_CHECK(window->poll_events());
 }
+
+GIANT_TEST("platform: the screen a window is on tells its desktop size and refresh, or nothing") {
+    WindowDesc desc;
+    desc.title = "giant test";
+    desc.width = 320;
+    desc.height = 200;
+    desc.hidden = true;
+    auto window = Window::create(desc);
+    GIANT_CHECK(window != nullptr);
+    if (window == nullptr) {
+        return;
+    }
+    // (A machine's screen is its own: what is told is whole, and a size has both sides or neither.
+    // The dummy driver's is a 1024 x 768 screen, or nothing.)
+    const Window::ScreenMode mode = window->screen_mode();
+    GIANT_CHECK((mode.width == 0) == (mode.height == 0));
+    GIANT_CHECK(mode.width <= 32768 && mode.height <= 32768 && mode.refresh_hz <= 1000);
+    if (mode.width != 0) GIANT_CHECK(mode.width >= desc.width / 4 && mode.height >= 1);
+}
