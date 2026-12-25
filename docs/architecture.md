@@ -3095,7 +3095,10 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   light goes over it all. A ray stops at the furthest thing its froxel
   shows (nine pixels of the frame's depth) and where no fog lets
   anything back through; the slices past there hold what it had, so
-  nothing is looked up under the ground or behind a wall. Where nothing shades the fog the share is 1, so open ground in fog
+  nothing is looked up under the ground or behind a wall. With the
+  camera under the ground (`under_ground`: 1 m down to 4 m) the haze and
+  the clear air are lit only where the sun reaches them too (`air_unlit`),
+  so a storm's haze does not glow in a tunnel. Where nothing shades the fog the share is 1, so open ground in fog
   is exactly as without the pass. Every frame from that frame alone
   (AGENTS.md rule 2): no history and no dither, so nothing smears or
   crawls; the price is soft shafts (a froxel is 12 pixels wide at 1080
@@ -3130,7 +3133,9 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
     are left darker than day, where with no limit a wood's sunlit leaves
     went pale mint and the night a grey twilight; and a place that asks
     for more than that is left `exposure_dark`, 2.5, stops under at
-    most, so a moonless night, 11 stops under day, is not black). The exposure eases there at `exposure_speed_up` stops a second
+    most, so a moonless night, 11 stops under day, is not black; but no
+    further than the dark outside asks, `outside_stops` from the sun and
+    sky, so an unlit tunnel by day stays dark to eyes used to the day). The exposure eases there at `exposure_speed_up` stops a second
     brightening (default 3) and `exposure_speed_down` darkening (1.5), over
     `FrameInput::delta_seconds` (the editor passes its real frame time, so
     eyes adapt while paused too; a screenshot's extra frame passes 0). The
@@ -14067,7 +14072,12 @@ voxels, in the world), so the image is as sharp moving as standing still.
   filled plus how far what it meets faces it (`most_stopped`: the street
   under a cone that climbs slowly takes its share once, not again at every
   step; adding them up shut out most of the low sky). A cone 95% stopped ends and sees no sky (the few
-  hundredths left lit shut rooms). A sample on the lit voxel's own level
+  hundredths left lit shut rooms). Under the ground (`FrameInput::ground`,
+  the land's heights, over each brick lit: `src/voxel_ground.h`) a cone
+  sees the sky only going up, and the land's sheet from below stops it
+  whole: the voxel world is a void under that sheet, and a tunnel's walls
+  far off, as thin as their voxels, took the open sky's light from it. A
+  sample on the lit voxel's own level
   is the voxel it falls in (its neighbours' samples sit in the grid as its
   own do, a voxel over); on a coarser level it is the 2 x 2 x 2 voxels
   around the point, weighted by distance (`voxels_around`; the nearest

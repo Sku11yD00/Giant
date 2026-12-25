@@ -354,9 +354,10 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
     }
     g_smooth_cones = push.smooth_cones != 0u;
     ByteAddressBuffer jobs = read_buffer(push.jobs);
-    const uint at = push.jobs_offset + group.x * 32;
+    const uint at = push.jobs_offset + group.x * 48;
     const uint4 head = jobs.Load4(at);
     const int3 brick = asint(jobs.Load4(at + 16)).xyz;
+    const float4 over = asfloat(jobs.Load4(at + 32));
     const uint index = head.x;
     const uint level = head.y;
     ByteAddressBuffer pool = read_buffer(push.pool);
@@ -450,6 +451,11 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
         const uint slot = light_slot(index, i, back);
         // Out of its own voxel first, along the normal.
         const float3 origin = centre + n * size;
+        // How far under the land it starts, a voxel's depth to be all under (LightJob::ground: the land's
+        // height over the brick's corners).
+        const float2 across = saturate((origin.xz - brick_min.xz) / l.brick_size);
+        const float land = lerp(lerp(over.x, over.y, across.x), lerp(over.z, over.w, across.x), across.y);
+        g_under = saturate((land - (origin.y - brick_min.y)) / size);
         bool sun = false;
         // Its bodies (see above).
         bool body_shade = false;

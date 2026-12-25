@@ -43,6 +43,7 @@
 #include "asset_thumbnails.h"
 #include "texture_library.h"
 #include "foliage_mask_sync.h"
+#include "scene_ground.h"
 #include "scene_render.h"
 #include "cutscene_export.h"
 #include "cutscene_state.h"
@@ -734,6 +735,7 @@ int run(const Options& options) {
     editor::SwingState swing(renderer.get(), &meshes);
     state.swing = &swing;
     editor::EffectsState effects; // entities' effects and spawned ones, born as particles
+    editor::SceneGround scene_ground; // the land's heights, as the light under it asks for them
     const editor::PhysicsParticleWorld particle_world(physics.world()); // what their particles meet
     state.effects = &effects;
     editor::CutsceneState cutscenes; // the cutscene playing: the view, its entities, its events
@@ -1522,6 +1524,8 @@ int run(const Options& options) {
         input.occluders = occluder_frame;
         input.wind = weather.wind();
         input.particle_styles = effects.styles();
+        scene_ground.follow(state.scene.terrain);
+        input.ground = &scene_ground; // (the light and the haze under the land)
         input.particle_world = &particle_world; // (what colliding styles' particles meet: traced at birth)
         hair.place(&animation, &physics.poses(), &walkers.poses(), &swing.poses(), &ragdolls.poses(), &growth.poses()); // where each is drawn this frame
         input.hair = hair.draws();

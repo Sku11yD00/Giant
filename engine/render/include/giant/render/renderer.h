@@ -72,6 +72,7 @@ class GroundTileStore; // src/terrain_paint.h
 class ShadowPages;      // src/shadow_pages.h
 class VoxelLight;       // src/voxel_light.h
 class VoxelLightBudget; // src/voxel_light.h
+class VoxelGround; // src/voxel_ground.h
 struct ShadowWindows;
 struct DecalBins;       // src/decals.h
 struct LightBins;       // src/lights.h
@@ -913,6 +914,22 @@ public:
     virtual bool cast(const DVec3& from, const DVec3& to, ParticleHit& hit) const = 0;
 };
 
+// The land's height (FrameInput::ground), for the light and the haze under it: a tunnel's cones that
+// leave the voxel world find no sky there, and the haze in it is not the open air's.
+class GroundHeights {
+public:
+    virtual ~GroundHeights() = default;
+    enum class At : u8 {
+        none, // no land there (past its edge)
+        land,
+        hole, // a hole cut in the land (a cave's mouth)
+    };
+    // The land at (x, z), and its height (land only). Asked during render() on the calling thread.
+    virtual At height(double x, double z, double& height) const = 0;
+    // Another each time any height changes (heights are kept until it does).
+    virtual u64 version() const = 0;
+};
+
 // Particles born together: `count` from around `position` (within
 // `spread` metres), going `direction` (within `cone_degrees` of it; 180:
 // any way) at speed_min to speed_max metres a second, plus `velocity` (what
@@ -1411,7 +1428,9 @@ struct RenderSettings {
     // gives way where holding it would leave the image black: a moonless night asks for some 11
     // stops, and at 3.6 it would sit 7 under, nothing to be seen; with 2.5 it is a dark night
     // (the wood, asking 5.7, and the moonlit town, 6.3, stay at or near the limit). Negative:
-    // exposure_max is the end.
+    // exposure_max is the end. It gives way only as far as the dark outside asks: eyes used to
+    // the day do not see in an unlit tunnel (one 15 m down, 9 stops under the day outside, was
+    // lifted to look like an overcast day), those used to a moonless night do.
     bool auto_exposure = true;
     float exposure_compensation = 0.0f; // stops, -10 to 10
     float exposure_min = -16.0f;        // stops, -20 to 20
@@ -1986,6 +2005,8 @@ struct FrameInput {
     // What colliding styles' particles meet (null: they go through, as `none`). Asked at birth only,
     // during render() on the calling thread.
     const ParticleWorld* particle_world = nullptr;
+    // The land's heights (null: nothing is taken for under the ground).
+    const GroundHeights* ground = nullptr;
     // Hair (see HairDraw; the nearest k_max_hair_draws in view).
     std::span<const HairDraw> hair;
     // What swaying materials move in (WindClock::state).
@@ -3412,6 +3433,7 @@ private:
     std::vector<gpu::ShadowLevel> m_shadow_levels;
     // Global illumination.
     std::unique_ptr<VoxelLight> m_light_plan;
+    std::unique_ptr<VoxelGround> m_voxel_ground; // the land's height over the bricks lit
     std::unique_ptr<VoxelLightBudget> m_gi_budget; // bricks a frame held to gi_ms_per_frame
     Lighting m_gi_light_before{};   // the last frame's light outside, with m_gi_light_known (VoxelLight::jumped)
     bool m_gi_light_known = false;

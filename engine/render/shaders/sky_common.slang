@@ -146,6 +146,7 @@ struct Sky {
     float bolt_near;      // metres to its nearest point
     uint bolt_buffer;     // its points and balls (bolt_glow): the params' buffer
     uint bolt_offset;     // and where in it
+    float under;          // how far under the ground the camera is, 0 to 1 (negative: no sun reaches its air at all: air_unlit)
     float rainbow;        // 0 to 1: how plain the rainbow is where rain falls in the sun
     float aurora;         // 0 to 1: the northern lights' strength (0: none)
     float aurora_side;    // texels a side of that map in use, from its corner (src/aurora_map.h)
@@ -303,6 +304,7 @@ Sky load_sky(uint descriptor, uint offset) {
     s.aurora = load4(b, offset + k_rainbow_at).y;
     s.aurora_map = uint(load4(b, offset + k_rainbow_at).z);
     s.aurora_side = load4(b, offset + k_rainbow_at).w;
+    s.under = load4(b, offset + k_rainbow_at + 16u).x;
     return s;
 }
 
@@ -1214,6 +1216,14 @@ float4 fog_light_at(Sky s, uint2 pixel, float distance) {
         a = fog_light_slice(s, uv, uint(k0));
     }
     return lerp(a, b, k - k0);
+}
+
+// The share of the haze's and the clear air's light on the way to a pixel that never gets there: with the
+// camera under the ground (Sky::under), the sky lights only the air the sun can reach too, out of a tunnel's
+// mouth, not that in the tunnel (`share`: fog_light_at's a). In a storm it glowed in the dark 6 times
+// brighter than the walls.
+float air_unlit(Sky s, float share) {
+    return s.under >= 0.0 ? s.under * (1.0 - share) : -s.under;
 }
 
 // The share of the fog's light that is the sun's own (what a shadow

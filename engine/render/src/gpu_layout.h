@@ -1108,8 +1108,9 @@ struct SkyParams {
     float bolt_balls[28][4];   // render::k_bolt_runs
     float bolt_bound[4];       // a ball round all of it (a ray past it tests nothing more)
     float rainbow[4];          // x: how plain the rainbow is, 0 to 1 (sky_common.slang k_rainbow_at); y: the aurora's strength; z: its map's read descriptor, as a number; w: its side in use, texels
+    float under[4];            // x: how far under the ground the camera is, 0 to 1 (its haze is lit where the sun reaches it only; negative: nowhere)
 };
-static_assert(sizeof(SkyParams) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16 + 16);
+static_assert(sizeof(SkyParams) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16 + 16 + 16);
 static_assert(offsetof(SkyParams, rainbow) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16); // sky_common.slang k_rainbow_at
 static_assert(offsetof(SkyParams, bolt_light) == 432 + 12 * sizeof(GpuStormCell)); // sky_common.slang k_bolt_at
 static_assert(offsetof(SkyParams, storms) == 432); // sky_common.slang k_storms_at
@@ -1345,8 +1346,9 @@ struct LightJob {
     u32 lamp_first; // its lamps (src/voxel_lamps.h): u32 entries in LightPush's list
     u32 lamp_count;
     i32 brick[4]; // xyz: its brick coordinate on the level; w: its bodies (src/voxel_bodies.h): first entry << 4 | count
+    float ground[4]; // the land's height over the brick's lowest corners (-x-z, +x-z, -x+z, +x+z), metres over its lowest y (src/voxel_ground.h)
 };
-static_assert(sizeof(LightJob) == 32);
+static_assert(sizeof(LightJob) == 48);
 
 // A character's capsule in the voxel world's light (src/voxel_bodies.h), camera-relative.
 struct VoxelBody {

@@ -150,6 +150,14 @@ float3 voxel_seen_lit_face(Frame f, uint packed, float3 n, uint light, float3 la
     return c;
 }
 
+// How far under the ground the voxel being lit starts its cones, 0 to 1 (voxel_light.slang). The voxel
+// world holds the land as a sheet with nothing below it, so a cone from under it that leaves the voxel
+// world has found no sky: a tunnel's walls, in voxels as coarse as they are thick, start theirs outside
+// them, and took the open sky's light there (a tunnel 15 m down was lit from 40 m on like an overcast day,
+// 12-25). Only one going up may have (out of a hole, a shaft): all of it from k_under_slope's inverse on.
+static float g_under = 0.0;
+static const float k_under_slope = 5.0;
+
 // What a filled voxel does to a cone's sample at `p` (its centre `centre`, its size `size`; `n`, `light`
 // and `lamp` its face's on the side of the cone's origin: face_normal, face_slot): rgb what it sends back
 // along `dir`, a how much of the sample it fills (both times its opacity). A solid
@@ -162,13 +170,16 @@ float3 voxel_seen_lit_face(Frame f, uint packed, float3 n, uint light, float3 la
 // eaves or a thick roof on a thin ceiling too, as dark as before; 1 or 2 here gave back less, and
 // asking that the cone also started in front of the centre gave back none). From behind the face (a
 // room's cone at its wall's outer face) it still only shades.
+// Under the ground (g_under) the land's own sheet over a cone that climbs is met from behind and stops
+// it, wherever the sample falls: passed by, it let the whole sky down into a tunnel's roof.
 static const float k_passed_by = 4.0; // how fast it goes once the sample is in front of the centre (per voxel: all of it a quarter voxel on)
 float4 voxel_met(Frame f, uint packed, float3 n, uint light, float3 lamp, float3 dir, float3 p, float3 centre,
                  float size) {
     float4 met = voxel_opacity(packed) * float4(voxel_seen_lit_face(f, packed, n, light, lamp, dir), 1.0);
     if (!water_voxel(packed) && !cut_voxel(packed)) {
         const float away = 1.0 - saturate(k_facing_slope * (k_facing_back - dot(n, dir)));
-        met *= 1.0 - away * saturate(k_passed_by * dot(n, p - centre) / size);
+        const float roof = n.y > 0.5 && dir.y > 0.2 ? g_under : 0.0;
+        met *= 1.0 - away * (1.0 - roof) * saturate(k_passed_by * dot(n, p - centre) / size);
     }
     return met;
 }
@@ -463,7 +474,8 @@ float3 trace_cone(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 origi
     }
     // (A cone stopped but for the last k_cone_stopped sees no sky: what the loop leaves off at is no
     // window. It lit shut rooms with a few hundredths of the open sky.)
-    return color + saturate((k_cone_stopped - a) / k_cone_stopped) * sky_radiance(f, dir);
+    const float open = lerp(1.0, saturate(dir.y * k_under_slope), g_under);
+    return color + saturate((k_cone_stopped - a) / k_cone_stopped) * open * sky_radiance(f, dir);
 }
 
 // k_cones cones over the hemisphere around `n` from a voxel whose surface's

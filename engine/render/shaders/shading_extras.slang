@@ -441,14 +441,15 @@ float3 clouds_and_fog(Sky s, float3 color, float3 dir, float distance, uint2 pix
     // `through`: how much of the scene's own light comes through.
     // The clear air first (the physical sky's aerial perspective), then the fog.
     const Air air = aerial_at(s, pixel, distance < 1.0e30 ? distance : 0.0);
-    color = color * air.through + air.light;
-    const float air_through = (air.through.r + air.through.g + air.through.b) * (1.0 / 3.0);
-    const float t = fog_transmittance(s, dir, min(distance, 30000.0));
-    const float3 fog = fog_color(s, dir);
     // The light in the air (fog_light.slang): the fog within its reach is
     // darker by the share of it the sun does not reach (light shafts), and
     // the lamps' and the dust's light is added over it all.
     const float4 shaft = fog_light_at(s, pixel, distance);
+    const float air_lit = 1.0 - air_unlit(s, shaft.a);
+    color = color * air.through + air.light * air_lit;
+    const float air_through = (air.through.r + air.through.g + air.through.b) * (1.0 / 3.0);
+    const float t = fog_transmittance(s, dir, min(distance, 30000.0));
+    const float3 fog = fog_color(s, dir) * air_lit;
     const bool shaded = shaft.a < 0.9999;
     const float shade = shaded ? fog_sun_share(s) * (1.0 - shaft.a) : 0.0;
     const float reach_t = shaded ? fog_transmittance(s, dir, min(distance, s.fog_light_far)) : 1.0;
@@ -456,7 +457,7 @@ float3 clouds_and_fog(Sky s, float3 color, float3 dir, float distance, uint2 pix
     const float4 cloud = clouds_at(s, pixel, distance, first, cloud_end, fog_lit);
     color = color * t + fog * ((1.0 - t - shade * (1.0 - reach_t)) * fog_lit);
     if (fog_lit < 0.9999 && t < 0.9999) {
-        color += fog_shade_color(s, dir) * ((1.0 - t) * (1.0 - fog_lit));
+        color += fog_shade_color(s, dir) * (air_lit * (1.0 - t) * (1.0 - fog_lit));
     }
     through = air_through * t;
     cloud_through = cloud.a;

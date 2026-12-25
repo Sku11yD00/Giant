@@ -14,6 +14,7 @@
 #include "mirror.h"
 #include "local_shadows.h"
 #include "voxel_bodies.h"
+#include "voxel_ground.h"
 #include "voxel_lamps.h"
 #include "water.h"
 #include "aurora_map.h"
@@ -790,6 +791,7 @@ bool Renderer::init() {
     m_bloom_up = compute(shaders::bloom_up_cs(), "bloom: up");
     m_light_plan = std::make_unique<VoxelLight>(m_voxels->capacity());
     m_gi_budget = std::make_unique<VoxelLightBudget>();
+    m_voxel_ground = std::make_unique<VoxelGround>();
     m_voxel_lamp_lists = std::make_unique<VoxelLamps>();
     m_voxel_body_lists = std::make_unique<VoxelBodies>();
     ShadowDesc shadow_desc;
@@ -5526,6 +5528,7 @@ bool Renderer::shade_mirror(rhi::CommandList& cmd, const FrameData& data, const 
         p.flags &= ~1u;         // no clouds before its pixels (the cloud targets are the frame's)
         p.atmosphere &= ~2u;    // nor the air over the view (its froxels are the frame's)
         p.fog_light_far = 0.0f; // nor the light in the air (the same)
+        p.under[0] = -std::abs(p.under[0]); // (under the ground, then, no light in its air at all)
         p.weather_flags &= ~1u; // nor rain or snow falling (the frame's falls over the mirror already)
         p.bolt_light = 0.0f;    // nor a bolt (its points are from the frame's camera; the frame draws it over the mirror's part)
         const rhi::TransientMemory params = cmd.upload(bytes_of_one(p));
@@ -5903,6 +5906,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         m_gi_light_before = frame.lighting;
         m_gi_light_known = true;
         m_light_plan->plan(*m_voxels, m_gi_allowed, m_voxel_body_lists->changes());
+        m_voxel_ground->fill(m_light_plan->jobs(), m_voxels->clipmap(), frame.ground);
         m_gi_lit_before[1] = m_gi_lit_before[0];
         m_gi_lit_before[0] = m_light_plan->stats().lit;
     } else {
@@ -9084,7 +9088,8 @@ float Renderer::update_exposure(const FrameInput& frame, bool lit_view) {
         const float target = exposure_lifted(
             exposure_target(m_scene_stops, std::clamp(settings.exposure_compensation, -10.0f, 10.0f) - std::max(gloom, 0.0f),
                             std::clamp(settings.exposure_min, -20.0f, 20.0f),
-                            std::clamp(settings.exposure_max, -20.0f, 20.0f), settings.exposure_dark),
+                            std::clamp(settings.exposure_max, -20.0f, 20.0f), settings.exposure_dark,
+                            outside_stops(frame.lighting.sun_direction, frame.lighting.sun_light, frame.lighting.sky_light)),
             -gloom, std::clamp(settings.exposure_max, -20.0f, 20.0f));
         if (!m_exposure_known) {
             m_exposure_known = true; // the first measurement: at once
@@ -10213,6 +10218,9 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
                      (data.light_count != 0 || (sun_shines && (dust > 0.0f || m_shadows_on)));
     p.fog_light_far =
         m_air_light_on ? std::clamp(finite(settings.air_light_distance, 300.0f), 50.0f, 2000.0f) : 0.0f;
+    // (Under the ground the air is lit where the sun reaches it; with no shadows of a sun to tell, nowhere.)
+    const float under = under_ground(frame.ground, frame.view.position);
+    p.under[0] = m_air_light_on && sun_shines && m_shadows_on ? under : -under;
     params = cmd.upload(bytes_of_one(p));
     if (params.data == nullptr) {
         m_air_light_on = false;

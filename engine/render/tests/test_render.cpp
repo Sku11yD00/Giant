@@ -2969,6 +2969,41 @@ GIANT_TEST("render: d3d12 a shut room is dark inside by day, an open one lit") {
     // lights it, half again as much at least (1.9 times there).
     GIANT_CHECK(shut * 8.0 < outside);
     GIANT_CHECK(shut * 1.5 < open);
+
+    // A tunnel 5 m high and 6.4 m wide, 15 m under the ground, no lamp in it, its far part in voxels as
+    // coarse as its walls are thick: their cones start in the void round it. The land's heights given,
+    // no sky's light is there; without, the open sky's was (the owner's machine, 2026-12-25).
+    struct Level final : GroundHeights {
+        double y = 0.0;
+        At height(double, double, double& h) const override {
+            h = y;
+            return At::land;
+        }
+        u64 version() const override { return 1; }
+    } level;
+    level.y = origin.y;
+    instances.resize(1);
+    instances[0].scale = {300.0f, 1.0f, 300.0f};
+    const float half_long = 70.0f;
+    const double floor_at = -15.0;
+    cube(0.0, floor_at - 0.5, 0.0, 8.2f, 1.0f, 2.0f * half_long);
+    cube(-3.5, floor_at + 2.5, 0.0, 0.6f, 5.0f, 2.0f * half_long);
+    cube(3.5, floor_at + 2.5, 0.0, 0.6f, 5.0f, 2.0f * half_long);
+    cube(0.0, floor_at + 5.3, 0.0, 8.2f, 0.6f, 2.0f * half_long);
+    cube(0.0, floor_at + 2.5, -half_long, 8.2f, 6.2f, 0.6f);
+    cube(0.0, floor_at + 2.5, half_long, 8.2f, 6.2f, 0.6f);
+    const DVec3 below_ground = origin + DVec3{0.0, floor_at + 1.7, 60.0};
+    frame.settings.air_light = false;
+    frame.lighting.exposure = 16.0f; // (the picture's 8 bits hold a 16th of the light)
+    const double void_sky = middle(draw(below_ground, EulerDegrees{})) / 16.0;
+    frame.ground = &level;
+    const double dark = middle(draw(below_ground, EulerDegrees{})) / 16.0;
+    frame.lighting.exposure = 1.0f;
+    const double land = middle(draw(origin + DVec3{0.0, 1.6, 60.0}, EulerDegrees{-60.0f, 0.0f, 0.0f}));
+    std::printf("tunnel 15 m under the ground %.5f, the land not given %.5f, the ground over it %.4f\n", dark, void_sky, land);
+    GIANT_CHECK(dark >= 0.0 && land > 0.12); // (the open land as light as ever)
+    GIANT_CHECK(dark * 100.0 < land);
+    GIANT_CHECK(dark <= void_sky + 1e-4);
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);
