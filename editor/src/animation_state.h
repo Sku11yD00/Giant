@@ -123,6 +123,13 @@ public:
     // The entity's saved animation started over now, whatever a command
     // played (set_animation, even when the value saved is the same).
     void restart_saved(const world::Scene& scene, world::EntityId id);
+    // A clip `play` began, ended by whoever began it (a crossing's clip, link_clips.h): the
+    // entity's saved animation shows again as restart_saved's, but morphs a command holds stay
+    // held and a face goes on speaking (it keeps its place by command while either lasts).
+    void end_play(const world::Scene& scene, world::EntityId id);
+    // How many times as fast as the clock the entity's clips play (tempo_of, as advance bounds
+    // it: one grown plays slower); 1 when not told.
+    float tempo(world::EntityId id) const;
 
     // By command. Each makes the entity animated now if it can be (the
     // copy made at once), and returns an error otherwise: no such entity,
