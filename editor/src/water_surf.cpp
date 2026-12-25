@@ -79,6 +79,14 @@ void WaterSurf::update(EffectsState& effects, const Ground& ground, double level
             last = there;
         }
         if (highest > *here - 0.5 * std::clamp(5.0 * shelving, 0.02, 0.1)) continue;
+        // (And none where the bed rises quite another way than the shore as a whole.)
+        const std::optional<double> ahead_x = ground(x + k_shore, z), back_x = ground(x - k_shore, z);
+        const std::optional<double> ahead_z = ground(x, z + k_shore), back_z = ground(x, z - k_shore);
+        if (ahead_x && back_x && ahead_z && back_z) {
+            const double whole_x = (*ahead_x - *back_x) / (2.0 * k_shore), whole_z = (*ahead_z - *back_z) / (2.0 * k_shore);
+            const double rises = std::hypot(whole_x, whole_z);
+            if (rises > 0.008 && whole_x * rise_x + whole_z * rise_z < k_turn * rises * shelving) continue;
+        }
         const float shore_x = static_cast<float>(rise_x / shelving);
         const float shore_z = static_cast<float>(rise_z / shelving);
         const float h = static_cast<float>(stands);

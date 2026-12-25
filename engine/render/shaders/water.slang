@@ -633,6 +633,11 @@ bool bed_shelf(WaterBed w, float2 xz, out float2 rise) {
 // alone turned in at its mouth and stood in a thin white line up both of them (PC water_mouth2); no wave comes at
 // them across a channel. (High at two places next to each other: a lone rock out there holds no sea back.)
 static const float k_breaker_room[5] = { 10.5, 20.0, 32.5, 48.0, 66.0 }; // metres out (WaterSurf::k_room: keep in step)
+// And nor do waves turn square about: where the bed rises quite another way than the shore as a whole does (the ground
+// k_breaker_shore metres either way), as down a channel's side with open water past its other one, they die down
+// (else their line turned a corner at the river's mouth and ran up beside it: PC water_mouth3).
+static const float k_breaker_shore = 24.0;               // metres (WaterSurf::k_shore)
+static const float2 k_breaker_turn = float2(0.35, 0.75); // the cosine between the two: none at the first, all from the second (k_turn)
 float breaker_room(WaterBed w, float2 xz, float ground, float2 shoreward, float shelves) {
     float highest = -1.0e6;
     float last = -1.0e6;
@@ -645,7 +650,20 @@ float breaker_room(WaterBed w, float2 xz, float ground, float2 shoreward, float 
         highest = max(highest, min(last, there));
         last = there;
     }
-    return 1.0 - smoothstep(-clamp(5.0 * shelves, 0.02, 0.1), 0.0, highest - ground);
+    const float open = 1.0 - smoothstep(-clamp(5.0 * shelves, 0.02, 0.1), 0.0, highest - ground);
+    float4 around;
+    float2 unused_rise;
+    if (!(open > 0.0) || !bed_ground(w, xz + float2(k_breaker_shore, 0.0), around.x, unused_rise) ||
+        !bed_ground(w, xz - float2(k_breaker_shore, 0.0), around.y, unused_rise) ||
+        !bed_ground(w, xz + float2(0.0, k_breaker_shore), around.z, unused_rise) ||
+        !bed_ground(w, xz - float2(0.0, k_breaker_shore), around.w, unused_rise)) {
+        return open;
+    }
+    const float2 whole = float2(around.x - around.y, around.z - around.w) / (2.0 * k_breaker_shore);
+    const float rises = length(whole);
+    // (No way of its own, as on a bar or about a small island: no word on it.)
+    const float turned = 1.0 - smoothstep(k_breaker_turn.x, k_breaker_turn.y, dot(whole, shoreward) / max(rises, 1e-5));
+    return open * (1.0 - turned * smoothstep(0.004, 0.012, rises));
 }
 // The swell's share left `r` metres from the camera on a sea whose still level is `level` (camera-relative)
 // and whose waves are `scale`, over ground at `ground`: 1 over deep water, rising a little as the swell

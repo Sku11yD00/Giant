@@ -38,9 +38,9 @@ constexpr double k_step_tall = 1.35;     // metres (under a fall's least, WaterF
 constexpr double k_step_steepest = 0.35; // metres a metre: water falling more evenly than this has no steps, it is a fall already
 constexpr double k_step_uneven = 0.3;    // how much longer or shorter than the rest a step may be, of its length
 constexpr double k_step_fall = 0.96;     // how much of the fall the drops take (the pools between, the rest)
-constexpr double k_step_whole_width = 8.0; // metres: a river no wider steps from bank to bank, its boulders wedged across it
-constexpr double k_step_wide_width = 20.0; // and one this wide or wider only swells over them, k_step_wide_share of a step
-constexpr double k_step_wide_share = 0.3;
+constexpr double k_step_whole_width = 7.0; // metres: a river no wider steps from bank to bank, its boulders wedged across it
+constexpr double k_step_wide_width = 13.0; // and one this wide or wider runs down as its slope does, no steps in it (even a
+                                           // third of one was a line from bank to bank, and at its mouth a wall: PC water_mouth3)
 constexpr double k_riffle_widths = 6.0;  // widths from riffle to riffle
 constexpr double k_riffle_run = 0.3;     // how much of that the riffle is
 constexpr double k_riffle_fall = 0.75;   // how much of the fall it takes
@@ -638,7 +638,7 @@ std::vector<RiverStep> river_steps(const std::vector<RecipeChannel::Sample>& s, 
 // How much of a step a river `width` metres wide takes: boulders wedge from bank to bank across a brook, not across
 // a wide river. (Whole at any width, a river 18 m wide ran to the sea down straight white stairs.)
 double step_share(double width) {
-    return 1.0 + (k_step_wide_share - 1.0) * smooth01((width - k_step_whole_width) / (k_step_wide_width - k_step_whole_width));
+    return 1.0 - smooth01((width - k_step_whole_width) / (k_step_wide_width - k_step_whole_width));
 }
 
 // The water of a river stepped down its slope, as real water runs: over a step's or a riffle's lip it drops, then

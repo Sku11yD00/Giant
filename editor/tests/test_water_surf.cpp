@@ -5,6 +5,7 @@
 #include "giant_test.h"
 
 #include <cmath>
+#include <cstdio>
 #include <limits>
 
 using namespace giant;
@@ -24,6 +25,7 @@ WaterSurf::Ground beach_south(double slope) {
 struct Born {
     u32 particles = 0;
     u32 bursts = 0;
+    u32 across = 0; // (of them, thrown more along x than z by twice)
     bool in_band = true;
     bool on_crest = true;
     bool shoreward = true;
@@ -43,6 +45,7 @@ Born run(WaterSurf& surf, const WaterSurf::Ground& ground, const render::WaterBr
         for (const render::ParticleBurst& p : fx.take()) {
             ++out.bursts;
             out.particles += p.count;
+            if (std::fabs(p.direction.x) > 2.0f * std::fabs(p.direction.z)) ++out.across;
             if (p.count != 6 && p.count != 12) out.in_band = false;
             // (Born where the lip lands: on from the crest by its lean and throw. The crest is that far back.)
             const double wavelength = b.spacing / slope;
@@ -123,6 +126,17 @@ GIANT_TEST("water surf: spray is born on the band a lip lands in, under a crest,
     WaterSurf brim, lone;
     GIANT_CHECK(run(brim, shallows, b, {12.0, 2.0, 0.0}).bursts == 0);
     GIANT_CHECK(run(lone, rock, b, {12.0, 2.0, 0.0}).bursts == born.bursts);
+    // A river's channel run out through a beach that rises north (the ground falls to its middle from both sides, its
+    // far side lower than the breakers, so nothing there holds the sea back): none along its side, which rises east.
+    const WaterSurf::Ground cut = [](double x, double z) {
+        const double side = x < 4.0 ? -0.9 : x < 9.0 ? -0.9 - 0.2 * (x - 4.0) : x < 25.0 ? -1.9 : std::min(-1.9 + 0.2 * (x - 25.0), -1.4);
+        return std::optional<double>(side + 0.05 * (z - 2.0));
+    };
+    const WaterSurf::Ground slant = [](double x, double) { return std::optional<double>(x < 4.0 ? -0.9 : -0.9 - 0.2 * (x - 4.0)); };
+    WaterSurf mouth, open_side;
+    const u32 up_the_side = run(mouth, cut, b, {7.0, 2.0, 0.0}).across, on_a_beach = run(open_side, slant, b, {7.0, 2.0, 0.0}).across;
+    std::printf("    spray: %u bursts on a steep beach, %u with a channel's side for one\n", on_a_beach, up_the_side);
+    GIANT_CHECK(on_a_beach > 20 && up_the_side * 3 < on_a_beach);
     // As much a second whatever the frame rate (two seconds at 30 and at 120 frames a second).
     WaterSurf slow, fast;
     const Born at30 = run(slow, beach(0.07), b, {12.0, 2.0, 0.0}, 60, 1.0 / 30.0);

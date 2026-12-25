@@ -675,7 +675,7 @@ GIANT_TEST("recipe water: a river drops and pools down its slope, under its bank
             GIANT_CHECK(near(c.front().level, c.front().ground - 0.4f, 1.0e-3f) && near(c.back().level, c.back().ground - 0.4f, 1.0e-3f));
             // (A plane bed runs even; so does what is too steep to stand between its steps. Drops under
             // 2 cm are left alone: a brook's riffles.)
-            // (A wide river past a brook's riffles only swells over its steps: no white stairs from bank to bank.)
+            // (A wide river past a brook's riffles runs even: no white stairs from bank to bank.)
             const bool wide = width > 20.0f && slope > 0.034f;
             if ((slope == 0.012f && width >= 2.0f) || (slope > 0.034f && slope < 0.26f && !wide)) {
                 GIANT_CHECK(still * 2 > c.size() && white > 10);
@@ -693,8 +693,7 @@ GIANT_TEST("recipe water: a river drops and pools down its slope, under its bank
                 GIANT_CHECK(width > 20.0f ? deep - shallow < 0.9f : deep - shallow > 1.2f);
             }
             if (wide && slope < 0.26f) {
-                GIANT_CHECK(steepest > 1.3f * slope);
-                GIANT_CHECK(steepest < 0.7f * slope + 0.3f * 0.75f);
+                GIANT_CHECK(steepest < 1.1f * slope + 0.01f);
             }
             // The river drawn down it follows the steps: straight from point to point, never far off its level.
             std::vector<std::string> left_out;
