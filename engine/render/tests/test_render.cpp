@@ -1517,7 +1517,9 @@ GIANT_TEST("render: d3d12 lights a scene on the software adapter") {
         const TextureId height_map = renderer->add_texture(material_desc(16, 16, rhi::Format::rgba8_unorm), stripes);
         GIANT_CHECK(decals[0].color_map != k_no_texture && height_map != k_no_texture);
         const Vec3 side_sun = frame.lighting.sun_direction;
+        const Vec3 dim_sky = frame.lighting.sky_light, dim_ground = frame.lighting.ground_light;
         frame.lighting.sun_direction = {0.0f, 0.5f, 0.8660254f}; // (over the camera, across the stripes)
+        frame.lighting.sky_light = frame.lighting.ground_light = {0.2f, 0.2f, 0.2f}; // (what is left in full shade: not black)
         for (const bool gpu : {false, true}) {
             decals[0].height_map = k_no_texture;
             decals[0].depth = 0.0f;
@@ -1543,6 +1545,8 @@ GIANT_TEST("render: d3d12 lights a scene on the software adapter") {
             }
         }
         frame.lighting.sun_direction = side_sun;
+        frame.lighting.sky_light = dim_sky;
+        frame.lighting.ground_light = dim_ground;
         decals[0].height_map = k_no_texture;
     }
     // Anti-aliasing (on by default) only softens edges: with it off the
