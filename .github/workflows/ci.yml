@@ -113,6 +113,8 @@ jobs:
           Copy-Item -Recurse build/msvc-release/managed giant-editor-windows/managed
           Remove-Item -Recurse -Force giant-editor-windows/managed/tests
           Copy-Item README.md giant-editor-windows/
+          # The Blender add-on, as Blender installs it (docs/breakable-files.md).
+          Compress-Archive tools/blender/giant_breakable/* giant-editor-windows/giant_breakable.zip
           # The licences of the editor's fonts and icons (Roboto, Cousine: Apache 2.0; Lucide: ISC).
           Copy-Item -Recurse build/msvc-release/editor/licenses giant-editor-windows/licenses
           # The performance gates: python n1_gate.py giant_editor.exe (and n2_gate.py, n3_gate.py, night_gate.py, water_gate.py, effects_gate.py, characters_gate.py, living_gate.py, crowd_gate.py, forest_gate.py, stomp_gate.py, valley_gate.py, game_gate.py), and the sample sandboxes: python sandbox.py giant_editor.exe, python water_sandbox.py giant_editor.exe, python weather_sandbox.py giant_editor.exe

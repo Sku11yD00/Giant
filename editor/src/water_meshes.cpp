@@ -462,13 +462,18 @@ void WaterMeshes::river_plume(const Plume& plume, const PlumeEnd& a, const Plume
                                               plume.churn * static_cast<float>(white)});
         const float flow_mid = static_cast<float>(plume.speed * carry);
         const float flow_side = static_cast<float>(plume.speed * side_carry);
-        const auto put = [&](double ox, double oz, float flow, float rapids, double across) {
+        // (Over a sea it thins out to nothing at its sides, from the mouth's banks on, and down its length: the
+        // sea's own surf, foam and chop come through. Whole, it lay on them as a slab with straight sides.)
+        const double left = std::max(1.0 - smooth01(into / std::min(k_plume_thins * plume.width, reach)), static_cast<double>(pool_white));
+        const double at_sides = 1.0 - smooth01(into / (0.5 * plume.width));
+        const auto put = [&](double ox, double oz, float flow, float rapids, double across, double middle) {
             render::WaterVertex v = vertex(x + ox, level, z + oz, static_cast<float>(tx) * flow, static_cast<float>(tz) * flow);
             v.rapids = rapids;
             v.slope_x = plume.slope_x;
             v.slope_z = plume.slope_z;
             v.look = plume.still; // (the still water's, put on when put together)
             v.swell = plume.swell;
+            if (plume.swell) v.thinned = static_cast<float>(1.0 - left * std::max(at_sides, smooth01(2.0 * middle)));
             if (coursed) {
                 v.course_along = static_cast<float>(std::clamp(plume.course + plume.course_way * into - turn, 0.0, period));
                 v.course_across = static_cast<float>(across);
@@ -481,7 +486,7 @@ void WaterMeshes::river_plume(const Plume& plume, const PlumeEnd& a, const Plume
             const double off = half * (1.0 - 2.0 * s);
             const float m = static_cast<float>(1.0 - std::fabs(1.0 - 2.0 * s));
             put(-tz * off, tx * off, flow_side + (flow_mid - flow_side) * m, side_rapids + (middle_rapids - side_rapids) * m,
-                2.0 * lane * s);
+                2.0 * lane * s, static_cast<double>(m));
         }
     }
     const u32 stride = columns + 1;
@@ -769,7 +774,8 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                 struct Bank {
                     double lx, lz, rx, rz;
                     double tx, tz; // downstream
-                    float fx, fz, slope_x, slope_z;
+                    float fx, fz;
+                    double slope;
                 };
                 // A stretch's own slope (rise a metre downstream; a waterfall's the steepest).
                 const auto stretch_slope = [&](usize a, double& slope) {
@@ -818,8 +824,7 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                     const double slope = stretches > 0 ? sum / stretches : 0.0;
                     const float flow = all_still ? 0.0f : w.flow;
                     banks[p] = {rp.x - tz * half, rp.z + tx * half, rp.x + tz * half, rp.z - tx * half, tx, tz,
-                                static_cast<float>(tx) * flow, static_cast<float>(tz) * flow,
-                                static_cast<float>(tx * slope), static_cast<float>(tz * slope)};
+                                static_cast<float>(tx) * flow, static_cast<float>(tz) * flow, slope};
                 }
                 // How white each stretch runs: where its surface falls steeply (a
                 // waterfall all white).
@@ -833,6 +838,14 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                     stretch_rapids[p] =
                         static_cast<float>(std::clamp((fall - k_rapids_from) / (k_rapids_full - k_rapids_from), 0.0, 1.0));
                 }
+                // What the white water above each point has come down by (its stretches one after another), and
+                // that below it: a brook's step churns the pool under it a little way, a long rapid a long way.
+                std::vector<double> rapid_above(n, 0.0), rapid_below(n, 0.0);
+                const auto rapid_drop = [&](usize q) {
+                    return stretch_rapids[q] > 0.0f ? std::fabs(static_cast<double>(w.path[q].level) - w.path[q + 1].level) : 0.0;
+                };
+                for (usize q = 1; q < n; ++q) rapid_above[q] = stretch_rapids[q - 1] > 0.0f ? rapid_above[q - 1] + rapid_drop(q - 1) : 0.0;
+                for (usize q = n > 0 ? n - 1 : 0; q-- > 0;) rapid_below[q] = stretch_rapids[q] > 0.0f ? rapid_below[q + 1] + rapid_drop(q) : 0.0;
                 // Below each fall (fall_sheets), its plunge pool, measured from the fall's foot along the
                 // river: all white where the sheet lands and boils (as far as it is thrown, and k_plunge_boil
                 // of its width on, 2 m at least); thinning to k_plunge_patchy over k_plunge times its drop (a
@@ -883,7 +896,7 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                 // At a point, the whiter of the stretches either side: a stretch
                 // calmer than its neighbour fades from that white to its own over
                 // its point's width (4 m at least, half its run at most), so the
-                // white thins out below rapids and gathers above them instead of
+                // white thins out below rapids and gathers just above them instead of
                 // starting at a line across the river. A rapid stays all white.
                 const auto point_rapids = [&](usize q) {
                     float most = 0.0f;
@@ -895,7 +908,7 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                     const auto l = [t](double x, double y) { return x + (y - x) * t; };
                     const auto lf = [t](float x, float y) { return x + (y - x) * static_cast<float>(t); };
                     return Bank{l(a.lx, c.lx), l(a.lz, c.lz), l(a.rx, c.rx), l(a.rz, c.rz), l(a.tx, c.tx), l(a.tz, c.tz),
-                                lf(a.fx, c.fx), lf(a.fz, c.fz), lf(a.slope_x, c.slope_x), lf(a.slope_z, c.slope_z)};
+                                lf(a.fx, c.fx), lf(a.fz, c.fz), l(a.slope, c.slope)};
                 };
                 // The river's mouths (water plan W4c): where it runs on into a lake or
                 // the sea (`still`), the mouth is the last point that runs (at its
@@ -1042,14 +1055,17 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                         bool wrap = false; // the river's course wraps here: corners either side of it
                     };
                     std::vector<Across> cuts{{0.0, sheer ? mine : point_rapids(p)}};
-                    const auto fade_t = [&](usize q) {
-                        const double fade = std::max(4.0, static_cast<double>(w.path[q].width));
+                    // (Gathering above a drop within k_white_gathers: water comes to a lip smooth and glassy,
+                    // and is white from there on down.)
+                    const auto fade_t = [&](usize q, bool gathers) {
+                        const double fade = gathers ? std::clamp(rapid_below[q], 0.2, k_white_gathers)
+                                                    : std::min(std::max(4.0, static_cast<double>(w.path[q].width)), std::max(k_white_carried * rapid_above[q], 0.5));
                         return run > 1e-6 ? std::min(fade, 0.5 * run) / run : 0.0;
                     };
-                    if (!sheer && cuts[0].rapids != mine) cuts.push_back({fade_t(p), mine});
+                    if (!sheer && cuts[0].rapids != mine) cuts.push_back({fade_t(p, false), mine});
                     const float last = sheer ? mine : point_rapids(p + 1);
                     if (!sheer && last != mine) {
-                        const double t = 1.0 - fade_t(p + 1);
+                        const double t = 1.0 - fade_t(p + 1, true);
                         if (t > cuts.back().t) {
                             cuts.push_back({t, mine});
                         } else {
@@ -1077,6 +1093,28 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                         for (Across& c : cuts)
                             for (const Pool& pool : pools[p]) c.rapids = std::max(c.rapids, static_cast<float>(pool.white(run * c.t)));
                     }
+                    // Its surface slopes as it falls, turning near its ends alone to what the next one does: a pool
+                    // between two steps lies level (its ends' averages all along it lit it as a slope, and white).
+                    const double turns_in = std::min(k_slope_turns, run / 3.0);
+                    if (!sheer && run > 1e-6) {
+                        const auto cut_at = [&](double t) {
+                            usize k = 1;
+                            while (k < cuts.size() && cuts[k].t < t) ++k;
+                            if (k >= cuts.size() || t - cuts[k - 1].t < 1e-6 || cuts[k].t - t < 1e-6) return;
+                            const Across a = cuts[k - 1], c = cuts[k];
+                            cuts.insert(cuts.begin() + static_cast<std::ptrdiff_t>(k),
+                                        {t, a.rapids + (c.rapids - a.rapids) * static_cast<float>((t - a.t) / (c.t - a.t))});
+                        };
+                        if (std::fabs(banks[p].slope - own) > k_slope_same) cut_at(turns_in / run);
+                        if (std::fabs(banks[p + 1].slope - own) > k_slope_same) cut_at(1.0 - turns_in / run);
+                    }
+                    const auto slope_at = [&](double t) {
+                        if (sheer || !(run > 1e-6)) return own;
+                        const double in = t * run, left = run - in;
+                        if (in < turns_in && in <= left) return banks[p].slope + (own - banks[p].slope) * (in / turns_in);
+                        if (left < turns_in) return banks[p + 1].slope + (own - banks[p + 1].slope) * (left / turns_in);
+                        return own;
+                    };
                     // The river's own place at each corner (render::WaterVertex::course_along: its foam
                     // lines and standing waves are laid out down its course): metres down it, wrapped to
                     // the period. Where it wraps inside the stretch, a cut with corners either side of it
@@ -1114,17 +1152,18 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                         const Bank bank = lerp_bank(banks[p], banks[p + 1], cut.t);
                         const float level =
                             w.path[p].level + (w.path[p + 1].level - w.path[p].level) * static_cast<float>(cut.t);
-                        const double width = std::hypot(bank.rx - bank.lx, bank.rz - bank.lz);
+                        const double width = std::hypot(bank.rx - bank.lx, bank.rz - bank.lz), slope = slope_at(cut.t);
                         const auto put = [&](double along) {
                             const u32 at = static_cast<u32>(b.vertices.size());
                             for (const bool left : {true, false}) {
                                 render::WaterVertex v =
                                     vertex(left ? bank.lx : bank.rx, level, left ? bank.lz : bank.rz, bank.fx, bank.fz);
                                 v.rapids = cut.rapids;
-                                v.slope_x = sheer ? static_cast<float>(bank.tx * own) : bank.slope_x;
-                                v.slope_z = sheer ? static_cast<float>(bank.tz * own) : bank.slope_z;
+                                v.slope_x = static_cast<float>(bank.tx * slope);
+                                v.slope_z = static_cast<float>(bank.tz * slope);
                                 v.course_along = static_cast<float>(std::clamp(along, 0.0, period));
                                 v.course_across = left ? 0.0f : static_cast<float>(width);
+                                v.course_width = static_cast<float>(width);
                                 b.vertices.push_back(v);
                             }
                             return at;
@@ -1214,9 +1253,11 @@ render::WaterVertex mix(const render::WaterVertex& a, const render::WaterVertex&
     v.rapids = a.rapids + (b.rapids - a.rapids) * f;
     v.slope_x = a.slope_x + (b.slope_x - a.slope_x) * f;
     v.slope_z = a.slope_z + (b.slope_z - a.slope_z) * f;
+    v.thinned = a.thinned + (b.thinned - a.thinned) * f;
     if (a.course_along >= 0.0f && b.course_along >= 0.0f) {
         v.course_along = a.course_along + (b.course_along - a.course_along) * f;
         v.course_across = a.course_across + (b.course_across - a.course_across) * f;
+        v.course_width = a.course_width + (b.course_width - a.course_width) * f;
     } else {
         v.course_along = -1.0f;
         v.course_across = 0.0f;

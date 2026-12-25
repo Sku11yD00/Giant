@@ -29,6 +29,29 @@ CellCoord far_chunk_of_cell(CellCoord cell, u32 level) {
 
 CellCoord far_parent(CellCoord chunk) { return {floor_div(chunk.x, k_far_branch), floor_div(chunk.z, k_far_branch)}; }
 
+namespace {
+
+// The finer tile's sample (i, j), or where that is in a hole (a cave's mouth: Terrain, "Holes") the
+// mean of the ground in the `step` x `step` block it stands for: a mouth a few metres across is
+// no gap of a coarse square far off (a cave mesh fills it near by). A block all hole stays one.
+float far_sample(const Terrain::Heights& tile, u32 samples, u32 i, u32 j, u32 step) {
+    const float h = tile[usize{j} * samples + i];
+    if (!std::isnan(h)) return h;
+    double sum = 0.0;
+    u32 count = 0;
+    for (u32 b = j; b < j + step; ++b) {
+        for (u32 a = i; a < i + step; ++a) {
+            const float v = tile[usize{b} * samples + a];
+            if (std::isnan(v)) continue;
+            sum += v;
+            ++count;
+        }
+    }
+    return count > 0 ? static_cast<float>(sum / count) : std::numeric_limits<float>::quiet_NaN();
+}
+
+} // namespace
+
 void far_fill(u32 level, CellCoord chunk, CellCoord tile_coord, const Terrain::Heights* tile, u32 samples,
               Terrain::Heights& chunk_heights) {
     GIANT_ASSERT(level >= 1 && level <= k_far_levels, "far ground levels are 1 and 2");
@@ -44,7 +67,8 @@ void far_fill(u32 level, CellCoord chunk, CellCoord tile_coord, const Terrain::H
     for (u32 b = 0; b < per; ++b) {
         for (u32 a = 0; a < per; ++a) {
             const usize at = usize{tz * per + b} * k_far_samples + (tx * per + a);
-            chunk_heights[at] = tile != nullptr ? (*tile)[usize{b * step} * samples + a * step]
+            // (Level 2's NaN from level 1 is no ground of the world's, the world's edge: kept as it is.)
+            chunk_heights[at] = tile != nullptr ? far_sample(*tile, samples, a * step, b * step, level == 1 ? step : 1)
                                                 : std::numeric_limits<float>::quiet_NaN();
         }
     }

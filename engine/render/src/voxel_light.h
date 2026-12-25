@@ -26,6 +26,16 @@
 //   and the finer ones the rest (either takes what the other leaves): a
 //   giant's box holds more fine bricks than the share lights, and the
 //   coarse ones are few and all she is shaded with from afar.
+// - where the world itself changed (a hole blown in a wall, a door
+//   opened: bricks built again in place), those round it are lit again
+//   the same way after them, with a quarter of their own, for a second and a half: the daylight through the hole
+//   and what it lights on the far side, which the round came to last. Not
+//   where whole windows are built again (k_voxel_light_touched_most).
+// - where the light outside jumped (the clock set from dusk to noon, a
+//   cut to other weather: light_jumped), every brick is out of date at
+//   once: those round the eye are lit again the same way, for a second or
+//   two, with three quarters of the budget, so what is seen close by
+//   settles over a few of their own rounds, not of the whole pool's.
 // Nothing is lit when global illumination is off; turned on again, the
 // bricks put in the pool meanwhile are cleared and lit first (the voxel
 // world numbers its placements), the rest keep their light until the round
@@ -54,6 +64,14 @@ struct VoxelLightStats {
 inline constexpr u32 k_voxel_light_scan = 4096; // pool indices looked at a frame for bricks where bodies changed
 inline constexpr u32 k_voxel_light_rest = 8;    // frames a brick lit for them is left before it is lit for them again
 
+inline constexpr double k_voxel_light_touched_voxel = 1.0; // metres: a change is followed on bricks of voxels up to this
+inline constexpr double k_voxel_light_touched_reach = 8.0; // metres round a changed brick lit again soon (a room across)
+inline constexpr double k_voxel_light_touched_box = 64.0;  // metres a box of changes is across at most
+inline constexpr u32 k_voxel_light_touched_boxes = 8;      // boxes of changes kept at most (the oldest gives way)
+inline constexpr u32 k_voxel_light_touched_frames = 90;    // frames a box lasts after its last change
+inline constexpr u32 k_voxel_light_touched_most = 256;     // bricks built again over some 20 frames past which it is no change of a place, but the round's
+inline constexpr double k_voxel_light_jump_reach = 24.0; // metres round the eye lit first when the light outside jumped
+inline constexpr u32 k_voxel_light_jump_frames = 120;    // frames they are
 inline constexpr u32 k_voxel_light_least = 32; // bricks a frame the GPU time cap never goes under (nor over the settings' most)
 
 // How many bricks to light a frame so the "gi" pass stays near a GPU time
@@ -99,6 +117,10 @@ private:
     u32 m_frame = 0; // for vary()
 };
 
+// Whether the light outside is another from one frame to the next (the sun's or moon's way or
+// strength, the sky's), more than any clock or weather running changes it. Both dark: no.
+bool light_jumped(const Lighting& before, const Lighting& now);
+
 class VoxelLight {
 public:
     explicit VoxelLight(u32 capacity);
@@ -110,6 +132,8 @@ public:
     // bricks lit (at least one when any are in the pool). `changes`:
     // where bodies changed (VoxelBodies::changes()).
     void plan(const VoxelScene& scene, u32 budget, std::span<const VoxelBodyChange> changes = {});
+    // The light outside jumped (light_jumped), before this frame's plan: round `eye` first.
+    void jumped(const DVec3& eye);
     // A frame without global illumination: what the voxel world places
     // meanwhile is caught up with next time.
     void off();
@@ -124,6 +148,8 @@ public:
 
 private:
     void queue(u32 index);
+    void drop(std::deque<u32>& soon, u8 as); // a queue emptied, those in it (m_queued `as`) the round's
+    void touched(const VoxelScene& scene); // the boxes round this frame's bricks built again
 
     u32 m_capacity = 0;
     bool m_catch_up = true; // first frame, or after off() / lost(): look for what was placed meanwhile
@@ -134,7 +160,13 @@ private:
     std::deque<u32> m_urgent;  // pool indices to light before the round
     std::deque<u32> m_soon_first; // pool indices to light after those, before the round (bodies changed there): the bricks coarse for a box they are in
     std::deque<u32> m_soon;       // ...and the finer ones of a box
-    std::vector<u8> m_queued;  // per pool index: 1 in m_urgent, 2 in m_soon or m_soon_first
+    std::deque<u32> m_world;      // ...then those round where the world or the light outside changed
+    std::vector<u8> m_queued;  // per pool index: 1 in m_urgent, 2 in m_soon or m_soon_first, 3 in m_world
+    std::vector<VoxelBodyChange> m_touched; // where the world changed (`until`: the plan() it lasts to)
+    VoxelBodyChange m_jump;                 // where the light jumped round the eye (`until` before this plan(): not now)
+    bool m_jumping = false;                 // the light had jumped as of the last plan
+    float m_rebuilt_lately = 0.0f;          // bricks built again over the last frames (about 20)
+    std::vector<VoxelBodyChange> m_changes; // ...with where bodies did, and m_jump
     u32 m_scan = 0;            // the next pool index looked at for m_soon
     std::vector<u32> m_stamp;  // per pool index: the plan() that last lit it
     std::vector<u32> m_cleared; // per pool index: the plan() that last cleared it

@@ -124,12 +124,14 @@ const char* to_string(ScatterSides sides) {
     case ScatterSides::left: return "left";
     case ScatterSides::right: return "right";
     case ScatterSides::middle: return "middle";
+    case ScatterSides::steps: return "steps";
     default: return "both";
     }
 }
 
 std::optional<ScatterSides> scatter_sides_from_string(std::string_view text) {
-    for (const ScatterSides v : {ScatterSides::both, ScatterSides::left, ScatterSides::right, ScatterSides::middle}) {
+    for (const ScatterSides v : {ScatterSides::both, ScatterSides::left, ScatterSides::right, ScatterSides::middle,
+                                 ScatterSides::steps}) {
         if (text == to_string(v)) return v;
     }
     return std::nullopt;
@@ -687,6 +689,7 @@ u64 name_hash(std::string_view name) {
 // The kinds of the world the layers' graphs look at.
 struct Wanted {
     bool water = false, rivers = false, paths = false, places = false;
+    bool steps = false; // where rivers' water steps down (along's `sides` steps)
 };
 bool world_node(const ScatterNode& n) {
     return n.op == ScatterOp::distance_to || n.op == ScatterOp::along || n.op == ScatterOp::around;
@@ -701,6 +704,7 @@ Wanted wanted_by(std::span<const ScatterLayer> layers) {
             w.rivers = w.rivers || n.to == ScatterFeature::rivers;
             w.paths = w.paths || n.to == ScatterFeature::paths;
             w.places = w.places || n.to == ScatterFeature::places;
+            w.steps = w.steps || (n.op == ScatterOp::along && n.sides == ScatterSides::steps);
         }
     }
     return w;
@@ -717,13 +721,60 @@ bool takes(const Wanted& w, const RecipeStep& step) {
                             (step.kind == RecipeStepKind::path && (w.paths || frozen())));
 }
 
-// What the nodes read of each: alike when these are.
-bool same_shape(const Water& a, const Water& b) {
+// A river's steps down its path in order (ScatterLine::steps): runs of it falling steeply. Next()
+// gives the next one's lip, false after the last. Allocates nothing.
+struct StepWalk {
+    const std::vector<RiverPoint>& path;
+    usize lip = 0; // the step found: its lip's point, how far down the river that is, and its drop
+    double lip_along = 0.0;
+    double drop = 0.0;
+    usize at = 0;
+    double at_along = 0.0;
+
+    bool next() {
+        while (at + 1 < path.size()) {
+            lip = at;
+            lip_along = at_along;
+            while (at + 1 < path.size()) {
+                const double run = std::hypot(path[at + 1].x - path[at].x, path[at + 1].z - path[at].z);
+                const bool falls = run > 0.0 && level(at) - level(at + 1) >= k_step_steep * run;
+                if (!falls && at > lip) break; // (this stretch may begin no step: looked at next)
+                ++at;
+                at_along += run;
+                if (!falls) break;
+            }
+            drop = level(lip) - level(at);
+            const bool fell = level(lip) - level(lip + 1) >= k_step_steep * std::hypot(path[lip + 1].x - path[lip].x, path[lip + 1].z - path[lip].z);
+            // (A cut in the path, as where flow is held back by a hole, is a jump in the level, no step.)
+            if (fell && at_along - lip_along >= k_step_run && drop >= k_step_least && drop < k_step_most) return true;
+        }
+        return false;
+    }
+    double level(usize k) const { return static_cast<double>(path[k].level); }
+};
+
+// Whether two rivers of the same path step down at the same places. (Not by how much: water rising or
+// sinking while the world runs moves no boulder.)
+bool same_steps(const std::vector<RiverPoint>& a, const std::vector<RiverPoint>& b) {
+    StepWalk p{a}, q{b};
+    for (;;) {
+        const bool more = p.next();
+        if (more != q.next()) return false;
+        if (!more) return true;
+        if (p.lip != q.lip) return false;
+    }
+}
+
+// What the nodes read of each: alike when these are (`steps`: a river's steps are looked at too).
+bool same_shape(const Water& a, const Water& b, bool steps) {
     if (a.name != b.name || a.kind != b.kind || a.outline != b.outline || a.path.size() != b.path.size()) return false;
+    bool levels = true;
     for (usize k = 0; k < a.path.size(); ++k) {
         const RiverPoint &p = a.path[k], &q = b.path[k];
         if (p.x != q.x || p.z != q.z || p.width != q.width) return false;
+        levels = levels && p.level == q.level;
     }
+    if (steps && !levels && a.kind == WaterKind::river && !same_steps(a.path, b.path)) return false;
     return a.kind != WaterKind::sea || a.level == b.level; // (the sea is all level)
 }
 // (Baked stretches count: where along nodes place, and what stands there instead; their decals do not.)
@@ -777,8 +828,8 @@ ScatterArea box_of(const Place& p) {
 }
 
 // Boxes of what differs between two lists, matched by name (and, among those alike in name, order).
-template <typename T>
-void changes_of(const std::vector<T>& before, const std::vector<T>& after, std::vector<ScatterArea>& out) {
+template <typename T, typename Same>
+void changes_of(const std::vector<T>& before, const std::vector<T>& after, std::vector<ScatterArea>& out, const Same& same) {
     const auto key = [](const std::vector<T>& list, usize i) {
         usize nth = 0;
         for (usize k = 0; k < i; ++k) nth += list[k].name == list[i].name ? 1u : 0u;
@@ -794,7 +845,7 @@ void changes_of(const std::vector<T>& before, const std::vector<T>& after, std::
     // (Quadratic in a list's length only when names repeat; the lists are what graphs look at.)
     for (usize i = 0; i < before.size(); ++i) {
         const T* now = find(after, key(before, i));
-        if (now == nullptr || !same_shape(before[i], *now)) {
+        if (now == nullptr || !same(before[i], *now)) {
             out.push_back(box_of(before[i]));
             if (now != nullptr) out.push_back(box_of(*now));
         }
@@ -834,6 +885,7 @@ ScatterFeatureInputs scatter_feature_inputs(const std::vector<Water>& water, con
         if (takes(w, step)) out.lines.push_back(step);
     }
     if (w.places) out.places = places;
+    out.steps = w.steps;
     return out;
 }
 
@@ -843,10 +895,11 @@ ScatterFeatureInputs scatter_feature_inputs(const Scene& scene, std::span<const 
 
 bool scatter_world_changed(const ScatterFeatureInputs& seen, const Scene& scene, std::span<const ScatterLayer> layers) {
     const Wanted w = wanted_by(layers);
+    if (w.steps != seen.steps) return true;
     usize k = 0;
     for (const Water& body : scene.water) {
         if (!takes(w, body)) continue;
-        if (k >= seen.water.size() || !same_shape(body, seen.water[k++])) return true;
+        if (k >= seen.water.size() || !same_shape(body, seen.water[k++], w.steps)) return true;
     }
     if (k != seen.water.size()) return true;
     k = 0;
@@ -876,9 +929,11 @@ void scatter_world_share(ScatterFeatureInputs& seen, const Scene& scene, std::sp
 
 std::vector<ScatterArea> scatter_world_changes(const ScatterFeatureInputs& before, const ScatterFeatureInputs& after) {
     std::vector<ScatterArea> out;
-    changes_of(before.water, after.water, out);
-    changes_of(before.lines, after.lines, out);
-    changes_of(before.places, after.places, out);
+    const bool steps = before.steps || after.steps;
+    const auto same = [](const auto& a, const auto& b) { return same_shape(a, b); };
+    changes_of(before.water, after.water, out, [steps](const Water& a, const Water& b) { return same_shape(a, b, steps); });
+    changes_of(before.lines, after.lines, out, same);
+    changes_of(before.places, after.places, out, same);
     return out;
 }
 
@@ -944,6 +999,9 @@ ScatterFeatures make_scatter_features(const ScatterFeatureInputs& in) {
             if (!body.outline.empty()) add(body.outline[0].x, body.outline[0].z, 0.0f); // closed
         } else {
             for (const RiverPoint& p : body.path) add(p.x, p.z, p.width * 0.5f);
+            for (StepWalk w{body.path}; w.next();) {
+                line.steps.push_back({w.lip_along, body.path[w.lip].x, body.path[w.lip].z, static_cast<float>(w.drop)});
+            }
         }
         finish(line);
     }
@@ -1540,6 +1598,49 @@ void scatter_detail::graph_placements(std::span<const ScatterLayer> layers, usiz
                     }
                 }
                 first = end;
+                if (node.sides == ScatterSides::steps) {
+                    auto next = line.steps.begin(); // (a step near two runs is placed once)
+                    for (const auto& [a0, a1] : runs) {
+                        auto at = std::lower_bound(next, line.steps.end(), a0 - std::max(offset, 0.0) - step,
+                                                   [](const ScatterLine::Step& s, double along) { return s.along < along; });
+                        for (; at != line.steps.end() && at->along < a1 + std::fabs(offset) + step && !full; ++at) {
+                            const double lay = at->along + offset; // (a row past the river's ends is not laid)
+                            if (lay < 0.0 || lay > line.samples.back().along) continue;
+                            // (Its own by where it is, not by its number: a step gone upstream moves no other's.)
+                            const u64 own = mix(line.seed ^ mix(static_cast<u64>(std::llround(at->x * 16.0))) ^
+                                                mix(mix(static_cast<u64>(std::llround(at->z * 16.0)))) ^ salt);
+                            // (From its lip's place: the row lies square across the river there.)
+                            const auto after = std::upper_bound(line.samples.begin(), line.samples.end(), lay,
+                                                                [](double along, const ScatterLine::Sample& s) { return along < s.along; });
+                            const usize i = std::min(static_cast<usize>(std::max<std::ptrdiff_t>(after - line.samples.begin() - 1, 0)), last - 1);
+                            const ScatterLine::Sample &a = line.samples[i], &b = line.samples[i + 1];
+                            const double dx = b.x - a.x, dz = b.z - a.z, dl = std::hypot(dx, dz);
+                            if (!(dl > 0.0)) continue;
+                            const double tx = dx / dl, tz = dz / dl, t = std::clamp(lay - a.along, 0.0, dl);
+                            const double half = a.half + (b.half - a.half) * (t / dl);
+                            const i64 row = std::max<i64>(1, static_cast<i64>(std::lround(2.0 * half / step)));
+                            const double apart = 2.0 * half / static_cast<double>(row);
+                            const double share = std::min(1.0, k_step_whole / (2.0 * half)); // (they wedge across no wide river)
+                            for (i64 k = 0; k < row; ++k) {
+                                const u64 h = mix(own ^ mix(static_cast<u64>(k) + 1));
+                                if (share < 1.0 && unit(mix(h ^ 0xA5u)) >= share) continue;
+                                const double across = half - (static_cast<double>(k) + 0.5 + (unit(h) - 0.5) * jitter) * apart;
+                                const double down = t + (unit(mix(h ^ 0xD0u)) - 0.5) * jitter * 0.6 * step;
+                                Pt p;
+                                p.x = a.x + tx * down + tz * across;
+                                p.z = a.z + tz * down - tx * across;
+                                if (!region.holds(p.x, p.z)) continue;
+                                p.yaw = static_cast<float>(std::atan2(tx, tz));
+                                p.hash = mix(h);
+                                pts.push_back(p);
+                                full = pts.size() >= k_max_world_points;
+                                if (full) break;
+                            }
+                        }
+                        next = at;
+                    }
+                    continue;
+                }
                 usize j = 0; // the stretch [j, j + 1] the point lies on
                 for (const auto& [a0, a1] : runs) {
                     for (i64 k = static_cast<i64>(std::floor(a0 / step)); k <= static_cast<i64>(std::floor(a1 / step)) && !full; ++k) {
