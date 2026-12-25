@@ -1701,6 +1701,84 @@ GIANT_TEST("rhi: d3d12 draws a pass without targets that writes a buffer") {
     GIANT_CHECK(device->validation_errors() == 0);
 }
 
+// The software adapter gets a frame's new pipelines a few at a time, the frame sent in parts: every
+// buffer must come out as if it had gone at once.
+GIANT_TEST("rhi: d3d12 a frame sent in parts for its new pipelines keeps buffers' states and contents") {
+    auto device = warp_device();
+    if (device == nullptr) {
+        return;
+    }
+    ComputePipelineDesc desc;
+    desc.compute = shaders::test_fill_cs();
+    std::array<PipelineHandle, 3> fills{};
+    for (PipelineHandle& fill : fills) {
+        fill = device->create_pipeline(desc);
+        GIANT_CHECK(fill.valid());
+    }
+    constexpr u32 k_count = 64;
+    BufferDesc gpu_desc;
+    gpu_desc.size = k_count * 4;
+    gpu_desc.usage = BufferUsage::shader_read | BufferUsage::shader_write;
+    const BufferHandle first = device->create_buffer(gpu_desc);
+    const BufferHandle second = device->create_buffer(gpu_desc);
+    BufferDesc readback_desc;
+    readback_desc.size = k_count * 4 * 3;
+    readback_desc.memory = Memory::readback;
+    const BufferHandle readback = device->create_buffer(readback_desc);
+    std::array<u32, k_count> given{};
+    given.fill(77);
+    BufferHandle late{};
+    // (Twice: the second frame's pipelines are not new, so it goes as one.)
+    for (u32 frame = 0; frame < 2; ++frame) {
+        CommandList* cmd = device->begin_frame(nullptr);
+        GIANT_CHECK(cmd != nullptr);
+        if (cmd == nullptr) {
+            break;
+        }
+        const auto fill = [&](u32 with, BufferHandle buffer, u32 start) {
+            cmd->barrier(buffer, ResourceState::shader_write);
+            cmd->set_pipeline(fills[with]);
+            cmd->push(std::array<u32, 4>{device->write_descriptor(buffer), k_count, start + frame, 0});
+            cmd->dispatch(1);
+        };
+        cmd->begin_timing("in parts");
+        fill(0, first, 1000);
+        // Out of COMMON twice before the frame is cut at the next pipeline.
+        cmd->barrier(first, ResourceState::common);
+        cmd->barrier(first, ResourceState::copy_source);
+        fill(1, second, 2000);
+        cmd->copy_buffer(readback, 0, first, 0, k_count * 4); // in the state it had before the cut
+        // Data given after a cut, read after another.
+        if (frame == 0) {
+            late = device->create_buffer(gpu_desc, {reinterpret_cast<const u8*>(given.data()), sizeof(given)});
+        }
+        cmd->barrier(late, ResourceState::copy_source);
+        cmd->barrier(second, ResourceState::copy_source);
+        cmd->copy_buffer(readback, k_count * 4, second, 0, k_count * 4);
+        fill(2, first, 3000);
+        cmd->copy_buffer(readback, k_count * 8, late, 0, k_count * 4);
+        cmd->end_timing();
+        device->end_frame();
+        const auto values = as_u32(device->read_buffer(readback));
+        GIANT_CHECK(values.size() == k_count * 3);
+        if (values.size() == k_count * 3) {
+            GIANT_CHECK(values[0] == 1000 + frame && values[63] == 1126 + frame);
+            GIANT_CHECK(values[64] == 2000 + frame && values[127] == 2126 + frame);
+            GIANT_CHECK(values[128] == 77 && values[191] == 77);
+        }
+        const auto last = as_u32(device->read_buffer(first));
+        GIANT_CHECK(last.size() == k_count && last[0] == 3000 + frame);
+    }
+    for (const PipelineHandle fill : fills) {
+        device->destroy(fill);
+    }
+    for (const BufferHandle buffer : {first, second, late, readback}) {
+        device->destroy(buffer);
+    }
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+}
+
 GIANT_TEST("rhi: d3d12 runs GPU-written indirect dispatches and draws") {
     auto device = warp_device();
     if (device == nullptr) {
