@@ -137,6 +137,7 @@ struct RopeBody {
     u64 id = 0;
 };
 inline constexpr float k_rope_body_leap = 1.5f; // metres
+inline constexpr float k_rope_tie_leap = 5.0f;  // metres: a tied end that moved more at once was set down there
 // A solid that moves (a crate pushed or falling, a ball rolling, a piece of
 // a wall on its way down): given anew each frame, where it is now.
 struct RopeMover {
@@ -212,11 +213,24 @@ public:
         float advance(float dt, const Vec3& gravity, const Vec3& wind, const Vec3& up, float air_density, u32 iterations);
         void bound();
         void reset(const Vec3& down);
+        // Hung between where its ends are held, as it is tied now.
+        void hang(const Vec3& down);
+        // Its pieces' length: as made, or longer while its ends are held farther apart than it is long.
+        void measure();
         void wake() { m_asleep = false; m_still_steps = 0; m_slow_steps = 0; m_look_steps = 0; m_looks_still = 0; m_calm_steps = 0; m_low = k_no_low; }
 
         world::RopeSettings m_settings;
         float m_length = 0.0f;
         float m_spacing = 0.0f;
+        // Where its ends are held, in its space: the origin and `end`, or where a tied one is (Ropes::tie).
+        Vec3 m_hold[2]{};
+        bool m_tied[2] = {false, false};
+        world::EntityId m_tied_to[2] = {0, 0};
+        bool m_holds_end = true;    // its far end is held (by its settings, or tied)
+        Vec3 m_gathered_at{};       // where its first end was held as its solids were gathered
+        u32 m_long_for = 0;         // tied: steps running with a piece long (its end was taken through a solid)
+        bool m_solids_far = false;  // they are gathered again only because that end has moved on
+        bool tied() const { return m_tied[0] || m_tied[1]; }
         std::vector<Vec3> m_rest;
         std::vector<Vec3> m_points;
         std::vector<Vec3> m_previous;
@@ -269,6 +283,8 @@ public:
             Quat was_to_box;
         };
         std::vector<Solid> m_solids;
+        // Is any of the line in `solid`?
+        bool runs_through(const Solid& solid) const;
         // The movers near it this frame, in its space (after m_solids among those a step minds).
         std::vector<Solid> m_movers;
         // Solids it was made (or moved) running through, in one face and out another:
@@ -316,6 +332,19 @@ public:
     // Adds the line or follows changes to it: new settings make it again
     // (hanging at rest); a new place moves it whole. Bad numbers are clamped.
     void set(world::EntityId id, const world::RopeSettings& settings, const world::Transform& place);
+    // An end tied to a thing: held at `at` in the world, given anew as the
+    // thing moves (each frame; the same as before costs nothing and wakes
+    // nothing). The line keeps its length: ends farther apart than that pull
+    // it straight, its pieces longer alike (what is tied is for others to
+    // hold back). An end that leaps more than k_rope_tie_leap at once, or is
+    // tied as the line is made, has the line hung anew from there. `to` (0:
+    // none) is what keeps this line out no more: the thing it is tied to.
+    // No `at`: that end is as its settings have it. After `set`.
+    struct Tie {
+        std::optional<DVec3> at;
+        world::EntityId to = 0;
+    };
+    void tie(world::EntityId id, const Tie& start, const Tie& end);
     void remove(world::EntityId id);
     void clear();
     // A solid added or changed (false: bad numbers or too many, and it is
@@ -436,6 +465,12 @@ private:
     bool gather_movers(Line& line, const world::Transform& place);
     void wake_lying_on(const RopeSolid& solid); // sleeping lines whose sphere reaches it
     void gather(Line& line, const world::Transform& place);
+    // `solid` in the space of what is at `place` (as one that stands).
+    static Line::Solid local_of(const RopeSolid& solid, const world::Transform& place);
+    // What it ran through and is out of keeps it out again; true: something does.
+    bool unthread(Line& line, const world::Transform& place);
+    // The solids a tied line's long pieces run through are let through it (its end was taken through them).
+    void let_through(Line& line, const world::Transform& place);
     void thread(Line& line, const Vec3& up, bool made);
     void lift(Line& line, const Vec3& up);
     u32 lay_moved(Line& line, const world::Transform& place);

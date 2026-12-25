@@ -3883,3 +3883,195 @@ GIANT_TEST("rope solids stress: walls set down on lines held at both ends, and l
     std::printf("    %u lines with walls set down on them, nudged and dragged: %u over 35 m/s (at most %.1f), %u jumped at the nudge (at most %.3f m), %u stretched (longest piece %.3f), %u awake\n", made, fast, static_cast<double>(top), jumped, static_cast<double>(worst_jump), stretched, static_cast<double>(worst_piece), awake);
     GIANT_CHECK(fast == 0 && jumped == 0 && stretched == 0 && awake == 0);
 }
+
+namespace {
+
+DVec3 world_point(const Ropes& ropes, world::EntityId id, const Vec3& p) {
+    const world::Transform& t = *ropes.place(id);
+    const Vec3 r = rotate(t.rotation, p);
+    return t.position + DVec3{static_cast<double>(r.x), static_cast<double>(r.y), static_cast<double>(r.z)};
+}
+
+double apart(const DVec3& a, const DVec3& b) {
+    const DVec3 d = a - b;
+    return std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z);
+}
+
+} // namespace
+
+GIANT_TEST("rope ties: an end tied to a thing is where it is each step, the line hangs between as long as it is, sleeps when the thing rests, and hangs as before once untied") {
+    Ropes ropes;
+    world::RopeSettings s; // 2 m apart, 2.2 m long
+    world::Transform at;
+    at.position = {10.0, 5.0, -3.0};
+    at.rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, 0.7f);
+    ropes.set(1, s, at);
+    Ropes::Tie none, end;
+    end.at = DVec3{11.5, 5.0, -3.0};
+    end.to = 7;
+    ropes.tie(1, none, end);
+    const Ropes::Line& line = *ropes.find(1);
+    const auto last = [&] { return world_point(ropes, 1, line.points().back()); };
+    GIANT_CHECK(apart(last(), *end.at) < 1e-4); // (tied as it is made: hung there at once)
+    double worst = 0.0;
+    float longest = 0.0f;
+    for (int k = 0; k < 600; ++k) { // it circles, never farther off than the line is long
+        const double a = 0.05 * k;
+        end.at = DVec3{10.0 + 1.4 * std::cos(a), 5.0 - 0.8 * std::sin(0.4 * a), -3.0 + 1.4 * std::sin(a)};
+        ropes.tie(1, none, end);
+        ropes.step(1.0 / 60.0, {}, at.position);
+        worst = std::max(worst, apart(last(), *end.at));
+        longest = std::max(longest, longest_piece(line));
+        GIANT_CHECK(length(line.points()[0]) < 1e-6f);
+    }
+    GIANT_CHECK(worst < 1e-3 && longest < 1.02f);
+    int steps = 0;
+    for (; steps < 1800 && !line.asleep(); ++steps) {
+        ropes.tie(1, none, end); // (given each frame, the same: it does not keep it awake)
+        ropes.step(1.0 / 60.0, {}, at.position);
+    }
+    GIANT_CHECK(line.asleep());
+    // Farther off than it is long: straight, its pieces longer alike.
+    end.at = DVec3{14.0, 5.0, -3.0};
+    ropes.tie(1, none, end);
+    for (int k = 0; k < 120; ++k) ropes.step(1.0 / 60.0, {}, at.position);
+    GIANT_CHECK(std::fabs(measured(line) - 4.0f) < 0.03f && longest_piece(line) < 1.03f && apart(last(), *end.at) < 1e-3);
+    // Untied: as its settings have it.
+    ropes.tie(1, none, none);
+    for (int k = 0; k < 600; ++k) ropes.step(1.0 / 60.0, {}, at.position);
+    GIANT_CHECK(length(line.points().back() - s.end) < 1e-3f && std::fabs(measured(line) - 2.2f) < 0.02f);
+    // A loose end tied is held, and hangs loose again untied.
+    s.hold_end = false;
+    ropes.set(2, s, at);
+    end.at = DVec3{10.5, 4.5, -3.0};
+    ropes.tie(2, none, end);
+    GIANT_CHECK(ropes.find(2)->held(static_cast<u32>(ropes.find(2)->points().size()) - 1));
+    ropes.tie(2, none, none);
+    for (int k = 0; k < 1200; ++k) ropes.step(1.0 / 60.0, {}, at.position);
+    GIANT_CHECK(std::fabs(lowest(*ropes.find(2)) + 2.2f) < 0.05f);
+    // No numbers: as if not tied.
+    end.at = DVec3{std::numeric_limits<double>::quiet_NaN(), 0.0, 0.0};
+    ropes.tie(1, end, end);
+    ropes.step(1.0 / 60.0, {}, at.position);
+    GIANT_CHECK(finite(line.points()[1]) && ropes.stats().resets == 0);
+}
+
+// GIANT_TIE_SEED: other ways.
+GIANT_TEST("rope ties stress: lines tied to things that wander, race, turn about, leap and stop among walls: ends always there, no piece long, none thrown about, all asleep after") {
+    const std::string seed_text = environment_path("GIANT_TIE_SEED").string();
+    const u32 first = seed_text.empty() ? 5u : static_cast<u32>(std::strtoul(seed_text.c_str(), nullptr, 10));
+#ifdef NDEBUG
+    constexpr u32 k_seeds = 4;
+#else
+    constexpr u32 k_seeds = 1;
+#endif
+    double worst_end = 0.0, fastest = 0.0;
+    u64 long_steps = 0, all_steps = 0, awake = 0, lines_in_all = 0, long_rest = 0;
+    double ms = 0.0;
+    u64 frames = 0;
+    for (u32 seed = first; seed < first + k_seeds; ++seed) {
+        u32 state = seed * 2654435761u + 1u;
+        const auto unit = [&state] {
+            state = state * 1664525u + 1013904223u;
+            return static_cast<double>(state >> 8) / 16777216.0;
+        };
+        RopeSettingsSim sim;
+        sim.max_simulated = 256;
+        sim.max_points = 16384;
+        Ropes ropes(sim);
+        for (u32 k = 0; k < 40; ++k) { // walls, posts and crates on a floor
+            RopeSolid solid;
+            solid.center = {40.0 * unit() - 20.0, 1.0, 40.0 * unit() - 20.0};
+            solid.rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, static_cast<float>(3.0 * unit()));
+            solid.half = k % 3 == 0 ? Vec3{2.0f, 1.0f, 0.1f} : k % 3 == 1 ? Vec3{0.15f, 1.5f, 0.15f} : Vec3{0.5f, 0.5f, 0.5f};
+            GIANT_CHECK(ropes.set_solid(1000 + k, solid));
+        }
+        const Ropes::Ground ground = [](double, double) { return std::optional<double>(0.0); };
+        struct Thing {
+            DVec3 at{}, to{};
+            double pace = 0.0;
+        };
+        constexpr u32 k_lines = 48;
+        std::vector<Thing> a(k_lines), b(k_lines);
+        std::vector<std::vector<Vec3>> was(k_lines);
+        std::vector<u8> leapt(k_lines, 0);
+        for (u32 k = 0; k < k_lines; ++k) {
+            world::RopeSettings s;
+            s.end = {static_cast<float>(0.5 + 5.0 * unit()), 0.0f, 0.0f};
+            s.slack = static_cast<float>(1.0 + unit());
+            s.hold_end = k % 4 != 0;
+            world::Transform t;
+            t.position = {30.0 * unit() - 15.0, 0.5 + 2.0 * unit(), 30.0 * unit() - 15.0};
+            t.rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, static_cast<float>(6.0 * unit()));
+            ropes.set(k + 1, s, t);
+            a[k].at = b[k].at = t.position;
+            b[k].at.x += 0.5;
+        }
+        const auto wander = [&](Thing& thing, const DVec3& round, double reach) {
+            if (unit() < 0.02) {
+                thing.to = round + DVec3{(2.0 * unit() - 1.0) * reach, 0.0, (2.0 * unit() - 1.0) * reach};
+                thing.to.y = 0.3 + 2.5 * unit();
+                thing.pace = unit() < 0.2 ? 0.0 : unit() < 0.2 ? 15.0 : 3.0 * unit();
+            }
+            const DVec3 d = thing.to - thing.at;
+            const double far_off = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z), way = thing.pace / 60.0;
+            if (thing.pace > 0.0) thing.at = far_off > way ? thing.at + d * (way / far_off) : thing.to;
+        };
+        for (int frame = 0; frame < 1500; ++frame) {
+            const bool still = frame >= 1200;
+            for (u32 k = 0; k < k_lines; ++k) {
+                const Ropes::Line& line = *ropes.find(k + 1);
+                if (!still) {
+                    const DVec3 home = ropes.place(k + 1)->position;
+                    wander(a[k], home, 6.0);
+                    // (The other within the line's length of it, as something holds back what is tied.)
+                    wander(b[k], a[k].at, 0.5 * static_cast<double>(line.metres()));
+                    const DVec3 d = b[k].at - a[k].at;
+                    const double far_off = std::sqrt(d.x * d.x + d.y * d.y + d.z * d.z), most = 0.98 * static_cast<double>(line.metres());
+                    if (far_off > most) b[k].at = a[k].at + d * (most / far_off);
+                    b[k].at.y = std::max(b[k].at.y, 0.1);
+                    leapt[k] = unit() < 0.0005;
+                    if (leapt[k]) a[k].at.x += 9.0, b[k].at.x += 9.0; // (both set down somewhere else)
+                }
+                Ropes::Tie start, end;
+                if (k % 3 != 0) start = {a[k].at, 5000 + k};
+                if (k % 3 == 0) { // (its first end where its entity is)
+                    DVec3 other = ropes.place(k + 1)->position + (b[k].at - a[k].at);
+                    other.y = std::max(other.y, 0.1);
+                    end = {other, 6000 + k};
+                } else if (k % 2 == 0) {
+                    end = {b[k].at, 6000 + k};
+                }
+                ropes.tie(k + 1, start, end);
+                was[k] = line.points();
+            }
+            const auto t0 = std::chrono::steady_clock::now();
+            ropes.step(1.0 / 60.0, {}, {}, &ground);
+            ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+            ++frames;
+            for (u32 k = 0; k < k_lines; ++k) {
+                const Ropes::Line& line = *ropes.find(k + 1);
+                if (k % 3 != 0) worst_end = std::max(worst_end, apart(world_point(ropes, k + 1, line.points()[0]), a[k].at));
+                float moved = 0.0f;
+                for (usize i = 0; i < line.points().size(); ++i) {
+                    GIANT_CHECK(finite(line.points()[i]));
+                    moved = std::max(moved, length(line.points()[i] - was[k][i]));
+                }
+                if (frame > 0 && leapt[k] == 0) fastest = std::max(fastest, 60.0 * static_cast<double>(moved));
+                ++all_steps;
+                long_steps += longest_piece(line) > 1.25f ? 1u : 0u;
+            }
+        }
+        for (int k = 0; k < 1800; ++k) ropes.step(1.0 / 60.0, {}, {}, &ground);
+        for (const auto& [id, line] : ropes.lines()) {
+            ++lines_in_all;
+            awake += line.asleep() ? 0u : 1u;
+            long_rest += longest_piece(line) > 1.1f ? 1u : 0u;
+        }
+        GIANT_CHECK(ropes.stats().resets == 0);
+    }
+    std::printf("    %llu lines: an end at most %.4f m from its thing; a piece over a quarter long in %.2f%% of steps; fastest %.0f m/s; at rest %llu awake, %llu with a long piece; %.2f ms a step of 48\n",
+                static_cast<unsigned long long>(lines_in_all), worst_end, 100.0 * static_cast<double>(long_steps) / static_cast<double>(all_steps), fastest,
+                static_cast<unsigned long long>(awake), static_cast<unsigned long long>(long_rest), ms / static_cast<double>(frames));
+    GIANT_CHECK(worst_end < 1e-3 && awake == 0 && 20 * long_rest <= lines_in_all && 25 * long_steps < all_steps && fastest < 400.0);
+}
