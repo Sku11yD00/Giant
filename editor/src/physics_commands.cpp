@@ -157,6 +157,16 @@ Json physics_json(const EditorState& state) {
             {"wet", wet_json(p)}};
 }
 
+// Steps a command runs between frames: what hangs from ropes is held back in them too (those tied since the
+// last frame as well), their other ends where they were last drawn.
+void hold_ropes(EditorState& state) {
+    if (state.ropes == nullptr) return;
+    state.ropes->catch_up(state.scene, state.scene.untaken_changes());
+    const RopeState::Poses* const poses[] = {&state.physics->poses()};
+    state.ropes->follow_ties(state.scene, poses, true);
+    state.physics->world().set_tethers(state.ropes->tethers(state.scene, state.physics->bodies()));
+}
+
 CommandResult no_physics() { return CommandResult::failure("physics is not available"); }
 
 Json vec(const DVec3& v) { return Json::array({v.x, v.y, v.z}); }
@@ -378,12 +388,7 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
              const double seconds = args["seconds"].get<double>();
              const u32 steps = std::max(1u, static_cast<u32>(std::lround(seconds / sim::PhysicsWorld::k_step_seconds)));
              state.physics->flush(state.scene);
-             if (state.ropes != nullptr) { // (ropes tied since the last frame hold too)
-                 state.ropes->catch_up(state.scene, state.scene.untaken_changes());
-                 const RopeState::Poses* const poses[] = {&state.physics->poses()};
-                 state.ropes->follow_ties(state.scene, poses);
-                 state.physics->world().set_tethers(state.ropes->tethers(state.scene, state.physics->bodies()));
-             }
+             hold_ropes(state);
              state.physics->run_steps(steps);
              Json out = physics_json(state);
              out["stepped"] = steps;
@@ -1169,6 +1174,7 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
              const double seconds = args["seconds"].get<double>();
              const u32 steps = std::max(1u, static_cast<u32>(std::lround(seconds / sim::PhysicsWorld::k_step_seconds)));
              state.physics->flush(state.scene);
+             hold_ropes(state);
              u32 stepped = 0;
              for (; stepped < steps; ++stepped) {
                  if (!state.play->before_step(state.scene, state.camera, state.scene_generation,

@@ -4044,8 +4044,7 @@ void read_entity(const Json& json, const std::string& path, Entity& e, std::stri
             if (t->is_object() && t->contains("part")) {
                 tr.id("part", out.part, true, k_max_prefab_part_key);
             } else {
-                tr.id("to", out.to, true);
-                if (tr.ok() && out.to == e.id) tr.fail("to", "must not be the rope itself");
+                tr.id("to", out.to, true, k_max_any_entity_id); // (a person too)
             }
             tr.finish();
         };
@@ -5758,6 +5757,10 @@ void read_entities(Reader& root, std::string& error, Take take) {
         const std::string path = "entities[" + std::to_string(i) + "]";
         Entity entity;
         read_entity((*entities)[i], path, entity, error);
+        // (A prefab's part has a key for an id, which another entity's id may be.)
+        for (const RopeTie* tie : {&entity.rope.tie_start, &entity.rope.tie_end}) {
+            if (error.empty() && tie->to != 0 && tie->to == entity.id) error = path + ".rope: an end must not be tied to the rope itself";
+        }
         if (error.empty()) {
             error = take(path, std::move(entity));
         }

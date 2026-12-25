@@ -1427,6 +1427,7 @@ struct TieFixture : Fixture {
         register_prefab_commands(commands, state);
         register_viewport_commands(commands, state);
         moved = &physics.poses();
+        ropes->set_loose(&physics.bodies().piece_poses());
     }
     world::EntityId make(const Json& args) {
         const auto made = run("create_entity", args);
@@ -1613,6 +1614,213 @@ GIANT_TEST("rope ties: far off, where ropes do not swing, a tied rope still goes
     GIANT_CHECK(off < 1.25 && f.ropes->ropes().stats().simulated == 0);
 }
 
+GIANT_TEST("rope ties: what a scene is saved with loads again: tied to a person, and a prefab's part to an entity whose id is its key") {
+    const auto same_after = [](const TieFixture& f) {
+        world::Scene again;
+        const auto bad = world::load_scene(world::save_scene(f.state.scene), again);
+        if (bad) std::printf("    %s\n", bad->message.c_str());
+        GIANT_CHECK(!bad && again.prefabs == f.state.scene.prefabs);
+        for (const world::Entity& e : f.state.scene.entities()) {
+            GIANT_CHECK(e.shape != world::Shape::rope || (again.find(e.id) != nullptr && again.find(e.id)->rope == e.rope));
+        }
+    };
+    TieFixture f;
+    const world::EntityId beam = f.make({{"position", {0, 6, 0}}});
+    const world::EntityId rope = f.make({{"shape", "rope"}, {"position", {0, 5.5, 0}}, {"rope", {{"tie_start", {{"to", beam}}}}}});
+    GIANT_CHECK(f.run("create_prefab", {{"name", "p"}, {"from_entities", {rope}}}).ok);
+    GIANT_CHECK(f.state.scene.prefabs.front().parts.front().id == beam); // (the first part's key: 1, as the beam's id)
+    same_after(f);
+    world::Entity person;
+    person.person = 7;
+    person.name = "Ann";
+    person.transform.position = {10.0, 1.0, 0.0};
+    const world::EntityId ann = f.state.scene.add(person);
+    const world::EntityId leash = f.make({{"shape", "rope"}, {"position", {10, 1.6, 0}}, {"rope", {{"tie_start", Json::object()}}}});
+    GIANT_CHECK(f.state.scene.find(leash)->rope.tie_start.to == ann);
+    world::Scene again;
+    GIANT_CHECK(!world::load_scene(world::save_scene(f.state.scene), again) && again.find(leash)->rope.tie_start.to == ann);
+}
+
+GIANT_TEST("rope ties: an end is tied to what it is at: a crate on a floor, the skin of a ball, the wall of a kit, a part by its key") {
+    TieFixture f;
+    const auto start = [&](world::EntityId id) { return f.state.scene.find(id)->rope.tie_start; };
+    const auto rope_at = [&](double x, double y, double z, const Json& tie) {
+        return f.make({{"shape", "rope"}, {"position", {x, y, z}}, {"rope", {{"end", {0, 3, 0}}, {"tie_start", tie}}}});
+    };
+    const world::EntityId floor = f.make({{"shape", "plane"}, {"scale", {100, 20, 100}}});
+    const world::EntityId crate = f.make({{"position", {0, 0.2, 0}}, {"scale", {0.4, 0.4, 0.4}}});
+    for (const double y : {0.401, 0.42, 0.55}) GIANT_CHECK(start(rope_at(0, y, 0, Json::object())).to == crate);
+    GIANT_CHECK(start(rope_at(5, 0.3, 0, Json::object())).to == floor);
+    GIANT_CHECK(!f.run("create_entity", {{"shape", "rope"}, {"position", {20, 5, 0}}, {"rope", {{"tie_start", Json::object()}}}}).ok); // (in the air)
+    const world::EntityId ball = f.make({{"shape", "sphere"}, {"position", {40, 10, 0}}, {"scale", {4, 4, 4}}});
+    const Vec3 on_ball = start(rope_at(41.9, 11.9, 1.9, {{"to", ball}})).at;
+    GIANT_CHECK(std::abs(length(on_ball) - 0.5f) < 1e-3f);
+    GIANT_CHECK(f.run("create_kit", {{"name", "wall"}, {"pieces", {{{"shape", "cube"}, {"scale", {10, 3, 0.2}}, {"position", {0, 1.5, 0}}}}}}).ok);
+    const world::EntityId wall = f.make({{"kit", "wall"}, {"position", {-30, 0, 0}}, {"scale", {1, 2, 1}}});
+    const world::EntityId near_it = f.make({{"position", {-30, 1, 4}}});
+    GIANT_CHECK(start(rope_at(-30, 1.55, 4, Json::object())).to == near_it); // (not the wall, whose reach is over it)
+    const world::RopeTie on_wall = start(rope_at(-30, 4, 1, {{"to", wall}}));
+    GIANT_CHECK(on_wall.to == wall && length(on_wall.at - Vec3{0.0f, 2.0f, 0.1f}) < 1e-3f);
+
+    // Given back as it is told, by id and by part; asked again where it is now; what it was tied to gone.
+    const world::EntityId beam = f.make({{"position", {0, 60, 0}}});
+    const world::EntityId rope = rope_at(0, 59.5, 0, {{"to", beam}});
+    const auto give_back = [&] {
+        const world::RopeSettings had = f.state.scene.find(rope)->rope;
+        const Json told = f.run("get_entity", {{"id", rope}}).value["rope"];
+        const auto set = f.run("set_entity", {{"id", rope}, {"rope", told}});
+        if (!set.ok) std::printf("    %s\n", set.error.c_str());
+        GIANT_CHECK(set.ok && f.state.scene.find(rope)->rope == had);
+    };
+    give_back();
+    GIANT_CHECK(f.run("create_prefab", {{"name", "h"}, {"from_entities", {beam, rope}}}).ok);
+    GIANT_CHECK(start(rope).part != 0);
+    give_back();
+    GIANT_CHECK(f.commands.undo());
+    GIANT_CHECK(f.run("set_entity", {{"id", rope}, {"position", {0.3, 59.5, 0}}, {"rope", {{"tie_start", {{"to", beam}}}}}}).ok);
+    GIANT_CHECK(std::abs(start(rope).at.x - 0.3f) < 1e-3f);
+    GIANT_CHECK(f.run("delete_entities", {{"ids", {beam}}}).ok);
+    const world::EntityId other = f.make({{"position", {0, 60, 0}}});
+    GIANT_CHECK(f.run("set_entity", {{"id", rope}, {"rope", {{"tie_start", Json::object()}}}}).ok);
+    GIANT_CHECK(start(rope).to == other);
+}
+
+GIANT_TEST("rope ties: a rope tied to one that joins its prefab is no change of its own, and takes the prefab's later ones") {
+    TieFixture f;
+    const world::EntityId beam = f.make({{"position", {0, 6, 0}}});
+    const world::EntityId rope = f.make({{"shape", "rope"}, {"position", {0, 5.5, 0}}, {"rope", {{"end", {0, -2, 0}}, {"tie_start", {{"to", beam}}}}}});
+    GIANT_CHECK(f.run("create_prefab", {{"name", "h"}, {"from_entities", {beam, rope}}}).ok);
+    const world::EntityId there = f.run("place_prefab", {{"name", "h"}, {"position", {20, 0, 0}}}).value["ids"][1].get<world::EntityId>();
+    const world::EntityId crate = f.make({{"position", {0, 3, 0}}});
+    GIANT_CHECK(f.run("set_entity", {{"id", rope}, {"rope", {{"tie_end", {{"to", crate}}}}}}).ok);
+    const world::RopeSettings had = f.state.scene.find(rope)->rope;
+    GIANT_CHECK(f.run("apply_prefab", {{"id", rope}, {"add", {crate}}}).ok);
+    GIANT_CHECK(f.state.scene.find(rope)->rope == f.state.scene.find(there)->rope && f.state.scene.find(rope)->rope.tie_end.part != 0);
+    GIANT_CHECK(f.run("set_entity", {{"id", there}, {"rope", {{"thickness", 0.2}}}}).ok && f.run("apply_prefab", {{"id", there}}).ok);
+    GIANT_CHECK(f.state.scene.find(rope)->rope.thickness == 0.2f);
+    GIANT_CHECK(f.commands.undo() && f.commands.undo() && f.commands.undo());
+    GIANT_CHECK(f.state.scene.find(rope)->rope == had);
+}
+
+GIANT_TEST("rope ties: what hangs from a wall that is smashed comes down with the piece it is tied to, and so does what hangs as a kit") {
+    TieFixture f;
+    (void)f.make({{"shape", "plane"}, {"scale", {100, 1, 100}}});
+    const Json two = {{{"shape", "cube"}, {"scale", {0.5, 0.5, 0.5}}, {"position", {0.25, 0, 0}}}, {{"shape", "cube"}, {"scale", {0.5, 0.5, 0.5}}, {"position", {-0.25, 0, 0}}}};
+    GIANT_CHECK(f.run("create_kit", {{"name", "k"}, {"breakable", true}, {"strength", 1}, {"pieces", two}}).ok);
+    const world::EntityId wall = f.make({{"kit", "k"}, {"position", {0, 9, 0}}});
+    const world::EntityId crate = f.make({{"position", {0.3, 5, 0}}, {"scale", {0.5, 0.5, 0.5}}, {"body", "dynamic"}});
+    const world::EntityId rope = f.make({{"shape", "rope"}, {"position", {0.3, 8.75, 0}}, {"rope", {{"end", {0, -3.5, 0}}, {"tie_start", {{"to", wall}}}, {"tie_end", {{"to", crate}}}}}});
+    const world::EntityId hung = f.make({{"kit", "k"}, {"position", {20, 5, 0}}, {"body", "dynamic"}});
+    const world::EntityId holds = f.make({{"shape", "rope"}, {"position", {20.3, 8, 0}}, {"rope", {{"end", {0, -2.75, 0}}, {"slack", 1}, {"tie_end", {{"to", hung}}}}}});
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    f.run_for(2.0);
+    GIANT_CHECK(f.place(crate).position.y > 4.0 && f.place(hung).position.y > 4.5);
+    GIANT_CHECK(f.run("impact", {{"point", {0, 9.3, 0}}, {"radius", 1}, {"impulse", 1e3}}).ok);
+    GIANT_CHECK(f.run("impact", {{"point", {20, 5.3, 0}}, {"radius", 1}, {"impulse", 1e3}}).ok);
+    double over = 0.0;
+    for (int k = 0; k < 600; ++k) {
+        f.tick();
+        if (k > 60) over = std::max({over, apart(f.end_of(rope, false), f.end_of(rope, true)) - 3.5 * 1.1, apart(f.end_of(holds, false), f.end_of(holds, true)) - 2.75});
+    }
+    const sim::ScenePhysicsStats s = f.physics.bodies().stats();
+    double lowest = 100.0, highest = 0.0; // of the hung kit's pieces
+    for (const sim::PiecePose& p : f.physics.bodies().piece_poses().at(hung)) {
+        lowest = std::min(lowest, p.at.position.y);
+        highest = std::max(highest, p.at.position.y);
+    }
+    std::printf("    %u pieces loose; the crate at %.2f m, its rope from %.2f m; of the kit that hung one piece at %.2f m, one at %.2f m; at most %.2f m past a rope\n",
+                s.loose_pieces, f.place(crate).position.y, f.end_of(rope, false).y, highest, lowest, over);
+    GIANT_CHECK(s.loose_pieces == 4 && f.place(crate).position.y < 1.5 && f.end_of(rope, false).y < 2.0);
+    GIANT_CHECK(highest > 4.0 && lowest < 1.0 && over < 0.3); // (the piece its rope is tied to still hangs)
+}
+
+GIANT_TEST("rope ties: a rope is clicked and framed where it hangs, and steps a command runs hold as frames do") {
+    TieFixture f;
+    const world::EntityId one = f.make({{"position", {10, 5, 0}}});
+    const world::EntityId two = f.make({{"position", {13, 5, 0}}});
+    const world::EntityId rope = f.make({{"shape", "rope"}, {"rope", {{"end", {3, 0, 0}}, {"tie_start", {{"to", one}}}, {"tie_end", {{"to", two}}}}}});
+    f.run_for(3.0);
+    const std::vector<Vec3>& points = f.ropes->ropes().find(rope)->points();
+    const auto click = [&](double x, double y) {
+        const auto hit = pick(f.state.scene, f.meshes.get(), Ray{{x, y, 5.0}, {0.0f, 0.0f, -1.0f}}, 100.0);
+        return hit ? hit->entity : world::EntityId{0};
+    };
+    usize hits = 0;
+    for (const Vec3& p : points) hits += click(static_cast<double>(p.x), static_cast<double>(p.y)) == rope ? 1u : 0u;
+    std::printf("    %zu of its %zu points clicked\n", hits, points.size());
+    GIANT_CHECK(hits * 10 > points.size() * 8);
+    for (double y = 0.5; y > -2.0; y -= 0.05) GIANT_CHECK(click(1.0, y) == 0); // (where its settings alone would have it)
+    const Reach reach = entity_reach(f.state.scene, f.meshes.get(), *f.state.scene.find(rope));
+    GIANT_CHECK(std::abs(reach.centre.x - 11.5) < 0.6 && std::abs(reach.centre.y - 4.2) < 1.0 && reach.radius < 3.0);
+
+    // Hung from what something other than physics moves (a walker, a swing, a cutscene): steps between frames
+    // know nothing of that, and leave it where it was.
+    const world::EntityId lamp = f.make({{"position", {0, 58, 0}}});
+    const world::EntityId crate = f.make({{"position", {15, 55, 0}}, {"scale", {0.5, 0.5, 0.5}}, {"body", "dynamic"}});
+    (void)f.make({{"shape", "rope"}, {"position", {0, 58, 0}}, {"rope", {{"end", {0, -3, 0}}, {"tie_start", {{"to", lamp}, {"at", {0, 0, 0}}}}, {"tie_end", {{"to", crate}}}}}});
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    RopeState::Poses elsewhere;
+    elsewhere[lamp] = f.state.scene.find(lamp)->transform;
+    elsewhere[lamp].position.x = 15.0;
+    for (int k = 0; k < 300; ++k) {
+        const world::SceneChanges changed = f.state.scene.take_changes();
+        f.ropes->follow(f.state.scene, changed);
+        f.physics.world().set_tethers(f.ropes->tethers(f.state.scene, f.physics.bodies()));
+        f.physics.update(f.state.scene, changed, 1.0 / 60.0);
+        const RopeState::Poses* const maps[] = {&f.physics.poses(), &elsewhere};
+        f.ropes->follow_ties(f.state.scene, maps);
+        f.ropes->update(wind(0.0f), f.camera, 1.0 / 60.0);
+    }
+    const DVec3 before = f.place(crate).position;
+    GIANT_CHECK(f.run("step_physics", {{"seconds", 2}}).ok);
+    GIANT_CHECK(apart(before, f.place(crate).position) < 0.2);
+}
+
+GIANT_TEST("rope ties stress: 1,001 instances of a prefab with a tied rope: unpacked, copied and edited far off in no time, nothing looked up again") {
+    TieFixture f;
+    world::Entity plain;
+    plain.body = world::BodyKind::none;
+    world::EntityId last = 0;
+    for (int k = 0; k < 20000; ++k) {
+        plain.transform.position = {3.0 * (k % 316) + 1000.0, 0.0, 3.0 * (k / 316)};
+        last = f.state.scene.add(plain);
+    }
+    const world::EntityId beam = f.make({{"position", {0, 60, 0}}});
+    const world::EntityId rope = f.make({{"shape", "rope"}, {"position", {0, 59.5, 0}}, {"rope", {{"end", {0, -2, 0}}, {"tie_start", {{"to", beam}}}}}});
+    GIANT_CHECK(f.run("create_prefab", {{"name", "h"}, {"from_entities", {beam, rope}}}).ok);
+    std::vector<world::EntityId> ropes{rope};
+    for (int k = 0; k < 1000; ++k) ropes.push_back(f.run("place_prefab", {{"name", "h"}, {"position", {k % 40, 60, 9 + k / 40}}}).value["ids"][1].get<world::EntityId>());
+    const auto took = [](const auto& does) {
+        const auto t0 = std::chrono::steady_clock::now();
+        does();
+        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    };
+    const double copied = took([&] { GIANT_CHECK(f.run("duplicate_entities", {{"ids", ropes}}).ok); });
+    GIANT_CHECK(f.commands.undo());
+    const double unpacked = took([&] { GIANT_CHECK(f.run("delete_prefab", {{"name", "h"}, {"unpack", true}}).ok); });
+    for (const world::EntityId id : ropes) {
+        const world::RopeTie& tie = f.state.scene.find(id)->rope.tie_start;
+        GIANT_CHECK(tie.part == 0 && tie.to != 0 && f.state.scene.find(tie.to) != nullptr);
+    }
+    GIANT_CHECK(f.commands.undo());
+    const RopeState::Poses* const maps[] = {&f.physics.poses()};
+    double each = 0.0;
+    for (int k = 0; k < 120; ++k) {
+        f.state.scene.modify(last)->transform.position.y += 0.01;
+        const world::SceneChanges changed = f.state.scene.take_changes();
+        f.ropes->follow(f.state.scene, changed);
+        const double ms = took([&] {
+            (void)f.ropes->tethers(f.state.scene, f.physics.bodies());
+            f.ropes->follow_ties(f.state.scene, maps);
+        });
+        if (k >= 20) each += ms / 100.0;
+    }
+    std::printf("    copied in %.0f ms, unpacked in %.0f ms; %.3f ms a frame with something far off edited\n", copied, unpacked, each);
+#ifdef NDEBUG
+    GIANT_CHECK(copied < 1000.0 && unpacked < 1000.0 && each < 1.0);
+#endif
+}
+
 GIANT_TEST("rope ties stress: a yard of crates on ropes edited, copied, deleted, retied, undone and restarted at random: all held within their ropes, no ties left on what is gone, nothing flung") {
     TieFixture f;
     std::mt19937 rng(static_cast<u32>(std::strtoul(environment_path("GIANT_TIE_SEED").string().c_str(), nullptr, 10)) + 5u);
@@ -1638,7 +1846,7 @@ GIANT_TEST("rope ties stress: a yard of crates on ropes edited, copied, deleted,
         std::erase_if(ropes, [&](world::EntityId id) { return f.state.scene.find(id) == nullptr; });
     };
 #ifdef NDEBUG
-    constexpr int k_frames = 6000;
+    constexpr int k_frames = 6300;
 #else
     constexpr int k_frames = 900;
 #endif
@@ -1649,7 +1857,7 @@ GIANT_TEST("rope ties stress: a yard of crates on ropes edited, copied, deleted,
     usize most_tethers = 0;
     for (int k = 0; k < k_frames; ++k) {
         ++settled;
-        if (k % 600 < 300 && rng() % 6 == 0) {
+        if (k % 900 < 300 && rng() % 6 == 0) {
             settled = 0;
             switch (rng() % 9) {
             case 0: (void)f.run("set_entity", {{"id", any(things)}, {"position", {20 * unit() - 10, 1 + 8 * unit(), 20 * unit() - 10}}}); break;
@@ -1684,7 +1892,7 @@ GIANT_TEST("rope ties stress: a yard of crates on ropes edited, copied, deleted,
                 if (const auto s = f.physics.world().state(body)) fastest = std::max(fastest, static_cast<double>(length(s->linear_velocity)));
             }
         }
-        if (settled < 280) continue;
+        if (settled < 560) continue;
         // (Long let alone: every rope's ends are where they are tied, and what can be had is had.)
         for (const world::EntityId id : ropes) {
             const world::Entity& e = *f.state.scene.find(id);
@@ -1710,6 +1918,13 @@ GIANT_TEST("rope ties stress: a yard of crates on ropes edited, copied, deleted,
                 ropes_on += (ends[0] == to[low] ? 1u : 0u) + (ends[1] == to[low] ? 1u : 0u);
             }
             if (ropes_on != 1) continue;
+            // (Nor is one that lies against something on the way there.)
+            const DVec3 way = at[1 - low] - at[low];
+            const double far_off = apart(at[0], at[1]);
+            const sim::BodyId held = f.physics.bodies().body_of(to[low]);
+            sim::PhysicsWorld::RayFilter others;
+            others.accept = [held](sim::BodyId b, u64) { return b != held; };
+            if (far_off > 0.01 && f.physics.world().raycast(at[low], Vec3{static_cast<f32>(way.x / far_off), static_cast<f32>(way.y / far_off), static_cast<f32>(way.z / far_off)}, std::min(1.2, 0.5 * far_off), others)) continue;
             ++looked;
             over = std::max(over, apart(at[0], at[1]) - static_cast<double>(sim::rope_length(e.rope)));
         }

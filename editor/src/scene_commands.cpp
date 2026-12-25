@@ -15,6 +15,7 @@
 #include "giant/geometry/breakable.h"
 #include "giant/core/assert.h"
 #include "giant/core/text.h"
+#include "giant/world/prefab.h"
 
 #include <array>
 #include <algorithm>
@@ -24,6 +25,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <optional>
 #include <sstream>
 
@@ -306,10 +308,13 @@ Json tie_schema(const char* which) {
             {"properties",
              {{"to", {{"type", "integer"}, {"minimum", 0}, {"maximum", 9007199254740991.0},
                       {"description", "The entity's id (0: tied to nothing). Left out: what that end is at or nearest to, within 2 m."}}},
+              {"part", {{"type", "integer"}, {"minimum", 1}, {"maximum", world::k_max_prefab_part_key},
+                        {"description", "Instead of `to`: a part of the prefab instance the rope is in, by its key (as get_entity gives it)."}}},
               {"at", triple(-1000, 1000, "Where on it, in its own space, scaled and turned with it: [0, 0.5, 0] is a cube's top. "
                                          "Left out: the place on it nearest to where that end is.")}}},
             {"description", std::string("What ") + which + " is tied to: {} for what it is at, null to let it go. It follows the entity as it falls, swings, "
-                            "walks or is edited; a dynamic one (a crate) hangs from the rope or is towed by it. Copied together, and in "
+                            "walks or is edited; a dynamic one (a crate) hangs from the rope or is towed by it (a hidden rope holds nothing); tied to a breakable kit, "
+                            "it goes with the piece it is on. Copied together, and in "
                             "a prefab, a rope is tied to its own copy's things."}};
 }
 
@@ -742,20 +747,20 @@ std::string tie_rope(const Json& ask, Entity& e, bool start, EditorState& state)
     }
     const Vec3 out = start ? Vec3{} : rotate(e.transform.rotation, e.rope.end);
     const DVec3 end = e.transform.position + DVec3{static_cast<double>(out.x), static_cast<double>(out.y), static_cast<double>(out.z)};
-    // The place on (or in) a thing's box nearest the end, in the thing's own space, and how far off that is.
-    const auto nearest_on = [&](const Entity& thing, float& far_off) {
-        const EntityBox box = entity_box(state.scene, state.meshes, thing);
-        const DVec3 d = end - thing.transform.position;
-        const Vec3 v = rotate(conjugate(thing.transform.rotation), Vec3{static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.z)});
-        const auto on = [](float x, float scale, float lo, float hi) { return scale != 0.0f ? std::clamp(x / scale, lo, hi) : 0.0f; };
-        const Vec3 at{on(v.x, box.scale.x, box.lo.x, box.hi.x), on(v.y, box.scale.y, box.lo.y, box.hi.y), on(v.z, box.scale.z, box.lo.z, box.hi.z)};
-        far_off = length(v - Vec3{at.x * box.scale.x, at.y * box.scale.y, at.z * box.scale.z});
-        return at;
-    };
+    KitReaches kits;
+    std::optional<NearestOn> on;
     const Entity* thing = nullptr;
     world::RopeTie now = tie;
-    if (ask.contains("to")) {
-        const EntityId to = ask["to"].get<EntityId>();
+    if (ask.contains("to") || ask.contains("part")) {
+        if (ask.contains("to") && ask.contains("part")) return "give `to` or `part`, not both";
+        EntityId to = 0;
+        if (ask.contains("part")) {
+            const u64 part = ask["part"].get<u64>();
+            to = world::tied_to(state.scene, e, {0, part, {}});
+            if (to == 0) return "no part " + std::to_string(part) + " in the rope's own prefab instance: give `to`, an entity's id";
+        } else {
+            to = ask["to"].get<EntityId>();
+        }
         if (to == 0) {
             tie = {};
             return {};
@@ -764,31 +769,31 @@ std::string tie_rope(const Json& ask, Entity& e, bool start, EditorState& state)
         thing = state.scene.find(to);
         if (thing == nullptr) return "no entity with id " + std::to_string(to);
         if (world::hangs(thing->shape)) return "entity " + std::to_string(to) + " is a rope or cloth: tie it to a solid thing";
-        if (tie.to != to) now = {to, 0, {}};
-    } else if (!tie.tied()) {
+        now = {to, 0, {}};
+        if (!ask.contains("at")) {
+            on = nearest_on(state.scene, state.meshes, *thing, end, std::numeric_limits<float>::max(), kits);
+            if (!on) return "entity " + std::to_string(to) + " has nothing to tie to: give `at`";
+        }
+    } else if (world::tied_to(state.scene, e, tie) == 0 || state.scene.find(world::tied_to(state.scene, e, tie)) == nullptr) {
         // What the end touches, or is nearest to within k_rope_tie_reach (of two as near, the smaller:
         // a crate on a floor, not the floor).
         float best = k_rope_tie_reach, best_size = 0.0f;
         for (const Entity& other : state.scene.entities()) {
-            if (other.id == e.id || !other.visible || world::hangs(other.shape) || other.shape == world::Shape::decal) continue;
-            float far_off = 0.0f;
-            (void)nearest_on(other, far_off);
-            const EntityBox box = entity_box(state.scene, state.meshes, other);
-            const Vec3 across{(box.hi.x - box.lo.x) * box.scale.x, (box.hi.y - box.lo.y) * box.scale.y, (box.hi.z - box.lo.z) * box.scale.z};
-            const float size = length(across);
-            if (!(far_off < best - 0.01f || (far_off < best + 0.01f && (thing == nullptr ? far_off <= best : size < best_size)))) continue;
-            best = std::min(best, far_off);
-            best_size = size;
+            if (other.id == e.id || !other.visible) continue;
+            const std::optional<NearestOn> there = nearest_on(state.scene, state.meshes, other, end, std::min(best + 0.01f, k_rope_tie_reach), kits);
+            if (!there || !(there->off < best - 0.01f || thing == nullptr || there->size < best_size)) continue;
+            best = std::min(best, there->off);
+            best_size = there->size;
             thing = &other;
+            on = there;
         }
         if (thing == nullptr) return "nothing within " + std::to_string(static_cast<int>(k_rope_tie_reach)) + " m of that end: give `to`, the entity's id";
         now = {thing->id, 0, {}};
     }
     if (ask.contains("at")) {
         now.at = {ask["at"][0].get<float>(), ask["at"][1].get<float>(), ask["at"][2].get<float>()};
-    } else if (!(now == tie) && thing != nullptr) {
-        float far_off = 0.0f;
-        now.at = nearest_on(*thing, far_off);
+    } else if (on) {
+        now.at = on->at;
     }
     // (One of its own prefab instance: by its part, so that every instance's rope goes with its own.)
     if (thing != nullptr && !e.prefab.name.empty() && thing->prefab.name == e.prefab.name && thing->prefab.instance == e.prefab.instance) {

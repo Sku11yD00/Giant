@@ -6888,20 +6888,37 @@ corners) and knows nothing of the line that is drawn. `TetherConstraint`
 rounds, from last step's pull. What makes it hold:
 
 - A light thing with something heavy on it swings to and fro and round
-  faster than a step can follow. `Impl::steady` gives a tethered body, for
-  the solver, mass and inertia by its tethers' pull in the last step (a
-  kilogram with a ton on it: some 15 kg; one hanging by itself: nothing),
-  keeping its momentum as that grows and its speed as it shrinks, and
-  takes them back when it is let go.
-- Two that can't both be had (one crate, two short ropes, far apart) each
-  give way once 0.1 m past their length: no pull is carried to the next
-  step from 0.5 m on. Solved hard, the place where both were had was far off
-  to the side, and things were flung there.
+  faster than a step can follow, and passes on too little of a pull.
+  `Impl::steady` gives a tethered body, for the solver, mass and inertia by
+  its tethers' pull in the last step (a fiftieth of the load on it at
+  least: a hundred tons hang from a 100 kg hook 1.5 cm past their rope; one
+  hanging by itself: nothing), keeping its momentum as that grows and its
+  speed as it shrinks. What is added weighs nothing (its gravity is taken
+  off) and does not count in water. All that is tied together
+  (`group_steadied`) is given no more than ten times what it weighs: a jerk
+  or a conflict would run away otherwise.
+- Past its length it brings its ends in at a pace (5 m/s far off, 2 m/s
+  near), pulling no harder than that takes.
+- What can't be had (one crate, two short ropes, far apart; a crate jammed
+  behind a wall) gives way: hauled at for 0.3 s and no nearer than it ever
+  was, a tether lets go to a crawl (0.2 m/s, less and less), all its body's
+  movement damped, and what is between two comes to rest. It pulls in
+  earnest again four times, after longer each time, then once it comes on
+  freely at that crawl with no other pulling, when something wakes its
+  body, and when another rope of its body is let go.
+- A place in the world, or a fixed end put elsewhere each frame, goes there
+  evenly over the call's steps and tows as fast as it goes (30 m/s: 13 cm
+  past); one that leaps faster than 150 m/s was put there.
 - A swing dies away (a quarter of its speed a second across the rope, all
-  of its spin), and nothing sleeps until it has been slower than 5 cm/s
-  for a second and a half: asleep at the end of a swing, it hung askew.
+  of its spin, against the other end's own speed; shared by the ropes on a
+  body), and nothing sleeps until it has been slower than 5 cm/s for a
+  second and a half: asleep at the end of a swing, it hung askew.
 - The step's set-up reads no speeds: Jolt adds gravity to them at the same
   time on another thread (what it read differed from run to run).
+
+A rope tied to a breakable kit is tied to the piece it is on and goes with
+it once that is loose (`RopeState::loose_piece`). A click and "frame" find a
+tied rope where it hangs (`viewport_pick`'s `hung_rope`).
 
 People, walkers and the player are followed but not held back.
 

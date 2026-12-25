@@ -1483,6 +1483,7 @@ GIANT_TEST("tethers: a hundred tons under a light hook holds, a place in the wor
         std::mt19937 rng(5);
         const auto unit = [&] { return static_cast<double>(rng() % 10001) / 10000.0; };
         double fastest = 0.0;
+        double left = 0.0;
         usize awake = 0;
         constexpr u32 k_tries = 40;
         for (u32 n = 0; n < k_tries; ++n) {
@@ -1501,7 +1502,15 @@ GIANT_TEST("tethers: a hundred tons under a light hook holds, a place in the wor
                 if (f > 3000) fastest = std::max(fastest, static_cast<double>(length(physics.state(held)->linear_velocity)));
             }
             awake += physics.state(held)->active ? 1u : 0u;
+            // All but one let go: that one is had now, though it had long been given up.
+            for (int f = 0; f < 900; ++f) {
+                physics.set_tethers({&tethers[n % 3], 1});
+                (void)physics.step(k_step);
+            }
+            left = std::max(left, past(physics, tethers[n % 3]));
         }
+        std::printf("    all but one of them let go: %.3f m past that one\n", left);
+        GIANT_CHECK(left < 0.05);
         std::printf("    ropes that can't all be had: %.2f m/s after 50 s, %zu of %u awake after a minute\n", fastest, awake, k_tries);
         GIANT_CHECK(fastest < 0.5);
     }

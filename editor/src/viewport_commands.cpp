@@ -13,7 +13,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
@@ -202,6 +204,18 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
                  }
              }
              std::set<std::pair<world::EntityId, u64>> taken; // (instance, part) copied as linked already
+             // The entities of the instances copied from, by instance and part: made for the first rope that asks.
+             std::optional<std::map<std::pair<world::EntityId, u64>, const Entity*>> parts;
+             const auto part_id = [&](const Entity& rope, u64 part) -> EntityId {
+                 if (!parts) {
+                     parts.emplace();
+                     for (const Entity& e : state.scene.entities()) {
+                         if (e.person == 0 && !e.prefab.name.empty() && counts.contains(e.prefab.instance)) parts->try_emplace({e.prefab.instance, e.prefab.part}, &e);
+                     }
+                 }
+                 const auto it = parts->find({rope.prefab.instance, part});
+                 return it != parts->end() && it->second->prefab.name == rope.prefab.name ? it->second->id : 0;
+             };
              for (Entity& c : copies) {
                  if (c.prefab.name.empty()) continue;
                  // (An id listed twice is copied twice: the second copy is a plain entity.)
@@ -210,7 +224,7 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
                  if (again || n.name != c.prefab.name || n.copied != n.whole) {
                      for (world::RopeTie* tie : {&c.rope.tie_start, &c.rope.tie_end}) { // (its part, by its id from here)
                          if (tie->part == 0) continue;
-                         const EntityId to = world::tied_to(state.scene, c, *tie);
+                         const EntityId to = part_id(c, tie->part);
                          *tie = to != 0 ? world::RopeTie{to, 0, tie->at} : world::RopeTie{};
                      }
                      c.prefab = {};

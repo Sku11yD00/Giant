@@ -512,6 +512,16 @@ void register_prefab_commands(ai::CommandRegistry& registry, EditorState& state)
              // Every instance (this one too: its added entities are now its parts') follows.
              std::vector<EntityId> remove;
              world::PrefabUpdate update = world::update_instances(state.scene, before, after);
+             // (A rope of this instance tied to one that joins is tied to it as a part from now on, as its own part is.)
+             for (const EntityId m : members) {
+                 Entity member = *state.scene.find(m);
+                 const world::RopeSettings had = member.rope;
+                 world::tie_to_parts(member.rope, part_of);
+                 if (member.rope == had) continue;
+                 const auto changed = std::find_if(update.changed.begin(), update.changed.end(), [&](const Entity& c) { return c.id == m; });
+                 if (changed != update.changed.end()) world::tie_to_parts(changed->rope, part_of);
+                 else update.changed.push_back(std::move(member));
+             }
              // (The joining entities are not yet linked in the scene: the other instances gain them as new
              // parts; this instance has them already.)
              std::erase_if(update.added, [&](const Entity& n) { return n.prefab.instance == e->prefab.instance; });
@@ -714,11 +724,15 @@ void register_prefab_commands(ai::CommandRegistry& registry, EditorState& state)
              edit.prefabs_before = state.scene.prefabs;
              edit.prefabs_after = state.scene.prefabs;
              std::erase_if(edit.prefabs_after, [&](const Prefab& p) { return p.name == name; });
+             std::unordered_map<EntityId, std::vector<world::PartOf>> parts; // by instance
+             for (const Entity& member : state.scene.entities()) {
+                 if (member.prefab.name == name && member.person == 0) parts[member.prefab.instance].push_back({member.id, member.prefab.part});
+             }
              for (const Entity& member : state.scene.entities()) {
                  if (member.prefab.name != name || member.person != 0) continue;
                  Entity plain = member;
                  if (plain.rope.tie_start.part != 0 || plain.rope.tie_end.part != 0) {
-                     world::tie_to_entities(plain.rope, parts_of(state, members_of(state, member)));
+                     world::tie_to_entities(plain.rope, parts[member.prefab.instance]);
                  }
                  plain.prefab = {};
                  edit.set_after.push_back(std::move(plain));
