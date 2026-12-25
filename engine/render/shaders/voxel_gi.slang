@@ -505,10 +505,10 @@ float4 bounce_on_level(VoxelWorld w, RWByteAddressBuffer light, ByteAddressBuffe
         const float3 t3 = lerp(1.0 - within, within, float3(o));
         const float near = t3.x * t3.y * t3.z;
         const float facing = dot(n, vn);
-        // (None past 53 degrees: where a wall meets the roof or the floor its voxels face between the two,
-        // their cones start inside the other and see what is behind it, and their light drew a bright line
-        // along a room's edges.)
-        const float wt = near * saturate(facing * 2.5 - 1.5);
+        // (None past 37 degrees: where a wall meets the roof or the floor its voxels face between the two,
+        // 45 degrees off either, their cones start inside the other and see what is behind it, and their
+        // light drew a bright line along a room's edges.)
+        const float wt = near * saturate(facing * 5.0 - 4.0);
         const float3 lit = unpack_light(lw);
         sum += wt * lit;
         weight += wt;

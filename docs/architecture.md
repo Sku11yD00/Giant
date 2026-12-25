@@ -13769,7 +13769,7 @@ voxels, in the world), so the image is as sharp moving as standing still.
   level that holds the point, the 2 x 2 x 2 voxels around it (at the
   point itself, so a surface on a voxel boundary gets the same weight
   whichever way it faces), weighted by distance and by how far each faces
-  the same way as the surface (none past 53 degrees: a wall's other side, the
+  the same way as the surface (none past 37 degrees: a wall's other side, the
   floor under it and the voxels where a wall meets a roof, which face
   between the two and see what is behind the other, do not count). Where
   those are not enough, a solid surface takes the same surface's voxels up
