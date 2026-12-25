@@ -1,6 +1,7 @@
 // Worlds streamed by cell: cells load around the camera, far ones unload,
 // and edits are never lost by streaming.
 #include "../src/editor_commands.h"
+#include "../src/live_cells.h"
 #include "../src/mesh_library.h"
 #include "../src/people_state.h"
 #include "../src/scatter_placer.h"
@@ -111,6 +112,91 @@ GIANT_TEST("world streaming: cells near the camera load, far ones unload") {
     GIANT_CHECK(w.scene.size() == 2 && w.named("far") == 2);
     GIANT_CHECK(w.streaming.stats().entities_unloaded == 3);
     GIANT_CHECK(w.streaming.unsaved_cells(w.scene) == 0);
+}
+
+GIANT_TEST("world streaming: cells play holds (something live in them) stay loaded however far the camera goes, and load") {
+    World w;
+    if (w.renderer == nullptr) return;
+    const world::EntityId giant = w.add(10.0, 10.0, "giant");  // cell (0, 0)
+    w.add(100.0, 10.0, "next");                                 // cell (1, 0)
+    w.add(1290.0, 10.0, "over there");                          // cell (20, 0)
+    w.add(2570.0, 10.0, "dungeon");                             // cell (40, 0)
+    GIANT_CHECK(w.streaming.create(w.folder, w.scene, w.generation, {}).error.empty());
+    w.reopen();
+    w.settle(10.0, 10.0);
+    GIANT_CHECK(w.named("giant") == 1 && w.named("next") == 1 && w.named("over there") == 0);
+
+    // The giant walked to the next cell (its pose; the scene still keeps it at its start): play
+    // holds both cells, and the camera goes down a dungeon far off.
+    LivePoses walked;
+    world::Transform pose;
+    pose.position = {101.0, 0.0, 12.0};
+    walked[giant] = pose;
+    walked[999] = pose; // (not in the scene: holds nothing)
+    std::unordered_set<world::CellCoord, world::CellCoordHash> live;
+    const LiveSource lists[] = {{&walked, false}, {nullptr, true}};
+    live_cells(w.scene, lists, nullptr, live);
+    GIANT_CHECK(live.size() == 2 && live.contains({0, 0}) && live.contains({1, 0}));
+    // One that goes places holds the cells round it too (the ground it steps onto next).
+    const LiveSource travelling[] = {{&walked, true}};
+    live_cells(w.scene, travelling, nullptr, live);
+    GIANT_CHECK(live.size() == 9 && live.contains({0, 0}) && live.contains({2, 1}) && live.contains({0, -1}));
+    live_cells(w.scene, lists, nullptr, live);
+    w.streaming.set_held(live);
+    w.settle(2570.0, 10.0);
+    GIANT_CHECK(w.named("giant") == 1 && w.named("next") == 1 && w.named("dungeon") == 1);
+    GIANT_CHECK(w.streaming.stats().held == 2);
+
+    // Something live rolled into a cell on disk, far from the camera: it loads (it has ground and things to hit).
+    pose.position = {1290.0, 0.0, 12.0};
+    walked[giant] = pose;
+    live_cells(w.scene, lists, nullptr, live);
+    w.streaming.set_held(live);
+    w.settle(2570.0, 10.0);
+    GIANT_CHECK(w.named("over there") == 1 && w.named("next") == 0); // (no longer held: let go)
+
+    // Play stopped (no poses): they all go as any far cell does. A cell with no file is never held.
+    walked.clear();
+    live_cells(w.scene, lists, nullptr, live);
+    live.insert({-500, 7});
+    w.streaming.set_held(live);
+    GIANT_CHECK(w.streaming.held().empty());
+    w.settle(2570.0, 10.0);
+    GIANT_CHECK(w.named("giant") == 0 && w.named("over there") == 0 && w.named("dungeon") == 1);
+    GIANT_CHECK(w.streaming.unsaved_cells(w.scene) == 0);
+
+    // Persons are not kept in cells: their poses hold nothing.
+    world::Entity person;
+    person.person = 7;
+    person.transform.position = {3000.0, 0.0, 0.0};
+    const world::EntityId p = w.scene.add(person);
+    walked[p] = pose;
+    live_cells(w.scene, lists, nullptr, live);
+    GIANT_CHECK(live.empty());
+
+    // A body that settled a hair from where it came in (or bobs in place) holds nothing: it would
+    // come back the same. Turned over in place, it does.
+    w.settle(2570.0, 10.0);
+    const world::EntityId crate = w.add(2575.0, 20.0, "crate");
+    walked.clear();
+    world::Transform settled = w.scene.find(crate)->transform;
+    settled.position.y -= 0.01;
+    walked[crate] = settled;
+    live_cells(w.scene, lists, nullptr, live);
+    GIANT_CHECK(live.empty());
+    settled.rotation = {0.0f, 0.0f, 0.7071068f, 0.7071068f};
+    walked[crate] = settled;
+    live_cells(w.scene, lists, nullptr, live);
+    GIANT_CHECK(live.size() == 1 && live.contains({40, 0}));
+
+    // A broken house's loose pieces hold their cells, and the house's.
+    walked.clear();
+    LivePieces pieces;
+    sim::PiecePose piece;
+    piece.at.position = {2700.0, 0.0, 20.0}; // cell (42, 0)
+    pieces[crate].push_back(piece);
+    live_cells(w.scene, lists, &pieces, live);
+    GIANT_CHECK(live.size() == 2 && live.contains({40, 0}) && live.contains({42, 0}));
 }
 
 GIANT_TEST("world streaming: cells with unsaved edits stay until saved") {

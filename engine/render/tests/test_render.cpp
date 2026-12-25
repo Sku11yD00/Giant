@@ -8,6 +8,7 @@
 #include "streaming.h"
 
 #include <algorithm>
+#include <utility>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -1872,6 +1873,134 @@ GIANT_TEST("render: d3d12 copies of one material differ in brightness by their s
         GIANT_CHECK(std::abs(at(off, left) - at(off, middle)) <= 2 && std::abs(at(off, right) - at(off, middle)) <= 2);
         GIANT_CHECK(at(on, left) < at(off, left) - 20 && at(on, right) > at(off, right) + 15);
         GIANT_CHECK(std::abs(at(on, middle) - at(off, middle)) <= 2);
+    }
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
+GIANT_TEST("render: d3d12 grime's blotches lie in the world without a seam at its wrap, and ride with what can move") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 96, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.4f, 0.4f, 0.4f};
+    materials[0].roughness = 0.9f;
+    materials[0].grime_noise_size = 3.0f; // (1365 cells round the wrap: no power of two)
+    std::vector<Instance> instances(1);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].scale = {40.0f, 1.0f, 40.0f};
+    instances[0].seed = 77;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.antialiasing = false;
+    frame.settings.gi = false;
+    frame.settings.shadows = false;
+    frame.settings.contact_shadows = false;
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.0f, 1.0f, 0.0f});
+    frame.lighting.sun_light = {2.0f, 2.0f, 2.0f};
+    frame.lighting.sky_light = {0.1f, 0.1f, 0.1f};
+    frame.lighting.ground_light = {0.1f, 0.1f, 0.1f};
+    // The plate at `at`, seen from 6 m over it.
+    const auto draw = [&](const DVec3& at, float noise, Blotches blotches) {
+        materials[0].grime_noise = noise;
+        instances[0].position = at;
+        instances[0].blotches = blotches;
+        frame.materials = materials;
+        frame.instances = instances;
+        frame.view.position = at + DVec3{0.0, 6.0, 0.0};
+        for (int i = 0; i < 8; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    // The red channel's spread over the view, and the largest and mean difference of two views.
+    const auto spread = [](const std::vector<u8>& p) {
+        int lo = 255, hi = 0;
+        for (usize i = 0; i + 3 < p.size(); i += 4) {
+            lo = std::min<int>(lo, p[i]);
+            hi = std::max<int>(hi, p[i]);
+        }
+        return hi - lo;
+    };
+    const auto differ = [](const std::vector<u8>& a, const std::vector<u8>& b) {
+        int most = 0;
+        double sum = 0.0;
+        for (usize i = 0; i + 3 < a.size() && i + 3 < b.size(); i += 4) {
+            const int d = std::abs(int{a[i]} - int{b[i]});
+            most = std::max(most, d);
+            sum += d;
+        }
+        return std::pair<int, double>{most, sum / static_cast<double>(a.size() / 4)};
+    };
+    const DVec3 origin{-40'000.0, 120.0, 70'000.0};
+    const auto plain = draw(origin, 0.0f, Blotches::world);
+    const auto dirty = draw(origin, 1.0f, Blotches::world);
+    // Either side of the wrap (gpu::k_grime_wrap), 1 m apart: the same blotches where the views
+    // overlap, those read from past its end and from before its start.
+    const DVec3 edge{-10.0 * gpu::k_grime_wrap, 120.0, 100.0};
+    const auto before = draw(edge - DVec3{0.5, 0.0, 0.0}, 1.0f, Blotches::world);
+    const auto after = draw(edge + DVec3{0.5, 0.0, 0.0}, 1.0f, Blotches::world);
+    // What bends out of shape takes none.
+    const auto none = draw(origin, 1.0f, Blotches::none);
+    // How unlike `after` is to `before` slid by `by` pixels across, over the middle row (mean).
+    const auto slid = [&](int by) {
+        double sum = 0.0;
+        int n = 0;
+        for (int x = 0; x < static_cast<int>(k_w); ++x) {
+            const int from = x + by;
+            if (from < 0 || from >= static_cast<int>(k_w)) continue;
+            const usize row = static_cast<usize>(k_h / 2) * k_w;
+            sum += std::abs(int{after[(row + static_cast<usize>(x)) * 4]} - int{before[(row + static_cast<usize>(from)) * 4]});
+            ++n;
+        }
+        return n > 0 ? sum / n : 255.0;
+    };
+    // 3 m on: the world's blotches stay behind; its own come along.
+    const auto moved = draw(origin + DVec3{3.0, 0.0, 0.0}, 1.0f, Blotches::world);
+    const auto own = draw(origin, 1.0f, Blotches::own);
+    const auto own_moved = draw(origin + DVec3{3.0, 0.0, 0.0}, 1.0f, Blotches::own);
+    GIANT_CHECK(plain.size() == k_w * k_h * 4 && dirty.size() == plain.size());
+    if (plain.size() == k_w * k_h * 4 && dirty.size() == plain.size()) {
+        // (1 m across, 6 m below the eye, is this many pixels; a seam would leave no slide that fits.)
+        const double pixels = 0.5 * k_h / (6.0 * std::tan(degrees_to_radians(frame.view.vertical_fov_degrees) * 0.5));
+        double w = 255.0;
+        for (int by = static_cast<int>(pixels) - 1; by <= static_cast<int>(pixels) + 2; ++by) w = std::min(w, slid(by));
+        const auto m = differ(dirty, moved);
+        const auto o = differ(own, own_moved);
+        std::printf("grime noise: spread plain %d dirty %d own %d; over the wrap mean %.2f, moved mean %.2f, own moved most %d\n",
+                    spread(plain), spread(dirty), spread(own), w, m.second, o.first);
+        GIANT_CHECK(spread(plain) <= 6);
+        GIANT_CHECK(spread(dirty) >= 25 && spread(own) >= 25);
+        GIANT_CHECK(w <= 2.5 && spread(before) >= 25);
+        GIANT_CHECK(spread(none) <= 6);
+        GIANT_CHECK(m.second >= 3.0);
+        GIANT_CHECK(o.first <= 2);
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);

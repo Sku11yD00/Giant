@@ -427,6 +427,28 @@ void AnimationState::restart_saved(const world::Scene& scene, world::EntityId id
     a.fresh = false;
 }
 
+void AnimationState::end_play(const world::Scene& scene, world::EntityId id) {
+    const world::Entity* e = scene.find(id);
+    const auto it = m_animated.find(id);
+    if (e == nullptr || it == m_animated.end()) {
+        m_commanded.erase(id);
+        return;
+    }
+    Animated& a = *it->second;
+    const bool holds = std::any_of(a.holding.begin(), a.holding.end(), [](u8 h) { return h != 0; });
+    if (!holds && !speaking(id)) m_commanded.erase(id);
+    a.saved = e->animation;
+    a.by_command = false;
+    play_saved(a, a.posed ? k_saved_fade_seconds : 0.0f);
+    a.fresh = false;
+}
+
+float AnimationState::tempo(world::EntityId id) const {
+    if (!tempo_of) return 1.0f;
+    const float tempo = tempo_of(id);
+    return std::isfinite(tempo) ? std::clamp(tempo, 0.01f, 100.0f) : 1.0f;
+}
+
 AnimationState::Animated* AnimationState::start(const world::Scene& scene, const MeshLibrary& meshes,
                                                 world::EntityId id, std::string& error) {
     const world::Entity* e = scene.find(id);

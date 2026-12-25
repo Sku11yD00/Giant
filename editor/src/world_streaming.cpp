@@ -300,6 +300,7 @@ void WorldStreaming::close() {
     m_wanted.clear();
     m_touched.clear();
     m_brought.clear();
+    m_held.clear();
     m_folder.clear();
     m_generation = 0;
     m_index = {};
@@ -410,6 +411,7 @@ void WorldStreaming::restore(const Memo& memo, world::Scene& scene) {
     m_ready.clear();
     m_touched.clear();
     m_brought.clear();
+    m_held.clear();
     // Which cells have a file, and what they hold, is as it is now (origins
     // too); the memo says only which of them that scene holds in full.
     // A cell whose file was written since (by a save the memo does not
@@ -562,7 +564,10 @@ void WorldStreaming::insert(world::Scene& scene) {
                 cell.saved_version = scene.terrain.version(r.cell);
                 cell.saved_paint_version = scene.terrain.paint_version(r.cell);
             } else {
-                if (*there == *r.heights) cell.saved_version = scene.terrain.version(r.cell);
+                // (NaN-aware: a hole's samples are equal to each other.)
+                const bool same_heights = std::equal(there->begin(), there->end(), r.heights->begin(), r.heights->end(),
+                                                     [](float a, float b) { return a == b || (std::isnan(a) && std::isnan(b)); });
+                if (same_heights) cell.saved_version = scene.terrain.version(r.cell);
                 // Its paint likewise: clean only if the same (else the
                 // scene's is newer, and is written over the file's).
                 const world::Terrain::Paint* paint = scene.terrain.paint(r.cell);
@@ -609,6 +614,7 @@ bool WorldStreaming::unload(world::Scene& scene, const DVec3& camera, const Scen
     std::vector<CellCoord> far;
     for (const CellCoord coord : m_loaded) {
         if (m_brought.contains(coord)) continue; // (asked for: stays)
+        if (m_held.contains(coord)) continue;    // (something live in it: stays)
         const bool ground = m_cells[coord].saved_tile || scene.terrain.find(coord) != nullptr;
         if (load_distance(camera, coord, ground) <= limit) continue;
         // One holding something seen from farther stays while the camera is that near.
@@ -690,10 +696,12 @@ bool WorldStreaming::unload(world::Scene& scene, const DVec3& camera, const Scen
             m_touched.push_back(coord);
         }
     }
-    // And those asked for (bring).
-    for (const CellCoord coord : m_brought) {
-        const auto it = m_cells.find(coord);
-        if (it != m_cells.end() && it->second.state == State::on_disk) m_touched.push_back(coord);
+    // And those asked for (bring), and those something live walked or rolled into (set_held).
+    for (const auto* cells : {&m_brought, &m_held}) {
+        for (const CellCoord coord : *cells) {
+            const auto it = m_cells.find(coord);
+            if (it != m_cells.end() && it->second.state == State::on_disk) m_touched.push_back(coord);
+        }
     }
     return more;
 }
@@ -1390,6 +1398,13 @@ bool WorldStreaming::write_far(const world::Scene& scene,
 
 bool WorldStreaming::all_loaded() const { return m_loaded.size() == m_cells.size(); }
 
+void WorldStreaming::set_held(const std::unordered_set<CellCoord, world::CellCoordHash>& cells) {
+    m_held.clear();
+    for (const CellCoord c : cells) {
+        if (m_cells.contains(c)) m_held.insert(c);
+    }
+}
+
 void WorldStreaming::bring(std::vector<CellCoord> cells) {
     m_brought.clear();
     for (const CellCoord c : cells) {
@@ -1461,6 +1476,7 @@ StreamingStats WorldStreaming::stats() const {
     s.failed = m_count[static_cast<usize>(State::failed)];
     s.ground = static_cast<u32>(m_ground.size());
     s.seen_far = static_cast<u32>(m_seen_far.size());
+    s.held = static_cast<u32>(m_held.size());
     return s;
 }
 

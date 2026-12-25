@@ -57,7 +57,7 @@ bool near(const ImVec2& a, const ImVec2& b, float r) {
 }
 
 const char* const k_features[] = {"water", "rivers", "paths", "places"};
-const char* const k_sides[] = {"both", "left", "right", "middle"};
+const char* const k_sides[] = {"both", "left", "right", "middle", "steps"};
 const char* const k_prune_by[] = {"random", "larger", "denser"};
 const char* const k_modes[] = {"erase", "paint", "restore"};
 
@@ -797,7 +797,7 @@ void ScatterGraphPanel::draw_inspector(const ScatterGraph& g) {
             number("Spacing (m)", &ScatterNode::spacing, world::k_min_scatter_spacing, world::k_max_scatter_spacing, 0.05f);
             number("Jitter", &ScatterNode::jitter, 0.0f, 1.0f, 0.01f);
             number("Offset (m)", &ScatterNode::offset, -256.0f, 256.0f, 0.1f);
-            pick("Sides", k_sides, 4, static_cast<int>(node.sides),
+            pick("Sides", k_sides, 5, static_cast<int>(node.sides),
                  [](ScatterNode& n, int v) { n.sides = static_cast<world::ScatterSides>(v); });
             seed();
         }

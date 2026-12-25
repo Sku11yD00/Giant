@@ -168,6 +168,10 @@ struct Hit {
     uint instance; // into the frame's instances
     uint material;
     uint copy_tone; // the instance's tone (common.slang Instance::copy_tone)
+    bool blotches_own;  // grime's blotches lie in its own space, not the world (common.slang's Instance)
+    bool blotches_none; // it takes none
+    float3 blotch_at;   // where they are read, metres: camera-relative, unbent by the wind, or (own) along
+                        // its own axes, moved by its tone
     uint cluster;  // the visible list's cluster index
     uint level;
     float3 center; // the instance's bounding sphere, camera-relative
@@ -197,6 +201,9 @@ Hit no_hit() {
     h.instance = 0xFFFFFFFFu;
     h.material = 0;
     h.copy_tone = 0;
+    h.blotches_own = false;
+    h.blotches_none = true;
+    h.blotch_at = float3(0.0, 0.0, 0.0);
     h.cluster = 0;
     h.level = 0;
     h.center = float3(0.0, 0.0, 0.0);
@@ -448,6 +455,18 @@ Hit surface_at(Frame f, Extras e, float4 position, uint2 vis) {
     h.instance = entry.x;
     h.material = inst.material;
     h.copy_tone = inst.copy_tone;
+    h.blotches_own = inst.blotches_own;
+    h.blotches_none = inst.blotches_none;
+    const float3 at_rest = pa * w.x + pb * w.y + pc * w.z;
+    h.blotch_at = to_world(inst, at_rest); // (not where the wind bends it to: they would crawl over a tree)
+    if (inst.blotches_own) {
+        // (Metres along its own axes: its scale kept, its turn and place taken out. Moved by its
+        // tone, so copies of one thing do not carry the same blotches.)
+        const float3 axes = float3(length(float3(inst.model[0].x, inst.model[1].x, inst.model[2].x)),
+                                   length(float3(inst.model[0].y, inst.model[1].y, inst.model[2].y)),
+                                   length(float3(inst.model[0].z, inst.model[1].z, inst.model[2].z)));
+        h.blotch_at = at_rest * axes + float3(0.731, 0.377, 0.913) * float(inst.copy_tone);
+    }
     h.cluster = entry.y & ~k_relief_refined;
     h.level = cluster.level;
     h.center = to_world(inst, mesh.bounds.xyz);
@@ -459,18 +478,73 @@ Hit surface_at(Frame f, Extras e, float4 position, uint2 vis) {
 
 // --- Grime (gpu::MaterialGrime) ----------------------------------------------
 
-// What the colour is times for this copy of its thing: 1 - copy_tone / 2 to 1 + copy_tone / 2 by
-// its tone (each placed copy its own, render::Instance::seed), so a kit's walls and curbs do not
-// look cloned. 1 where its material has none (or no material has any grime this frame).
-float grime_tone(Extras e, Hit s) {
+// A value noise over cells `period` to a wrap (lattice corners taken modulo it, so the wrapped
+// place gpu::k_grime_wrap metres on shows no seam), 0 to 1, smooth.
+float grime_hash(float3 corner, uint salt) {
+    uint3 v = uint3(corner) * 1664525u + (1013904223u ^ (salt * 0x9E3779B9u));
+    v.x += v.y * v.z;
+    v.y += v.z * v.x;
+    v.z += v.x * v.y;
+    v ^= v >> 16u;
+    v.x += v.y * v.z;
+    return float(v.x >> 8u) * (1.0 / 16777216.0);
+}
+float grime_noise(float3 p, float period, uint salt) {
+    const float3 lattice = floor(p);
+    const float3 f = p - lattice;
+    const float3 u = f * f * (3.0 - 2.0 * f);
+    // (0 to period - 1; the half: a divide that comes out a hair under a whole number does not
+    // leave a cell at `period` itself.)
+    const float3 i0 = lattice - period * floor((lattice + 0.5) / period);
+    float3 i1 = i0 + 1.0;
+    i1 = float3(i1.x >= period ? 0.0 : i1.x, i1.y >= period ? 0.0 : i1.y, i1.z >= period ? 0.0 : i1.z);
+    const float a = lerp(lerp(grime_hash(i0, salt), grime_hash(float3(i1.x, i0.y, i0.z), salt), u.x),
+                         lerp(grime_hash(float3(i0.x, i1.y, i0.z), salt), grime_hash(float3(i1.x, i1.y, i0.z), salt), u.x), u.y);
+    const float b = lerp(lerp(grime_hash(float3(i0.x, i0.y, i1.z), salt), grime_hash(float3(i1.x, i0.y, i1.z), salt), u.x),
+                         lerp(grime_hash(float3(i0.x, i1.y, i1.z), salt), grime_hash(i1, salt), u.x), u.y);
+    return lerp(a, b, u.z);
+}
+
+// What grime lays over this copy of its thing (gpu::MaterialGrime): x, what its colour is times;
+// y, what its roughness gains. The copy's tone: 1 - copy_tone / 2 to 1 + copy_tone / 2 (each
+// placed copy its own, render::Instance::seed), so a kit's walls and curbs do not look cloned.
+// Its blotches: a noise of two layers (the second half as large) in the world, or in its own space
+// for what can move, darker and rougher where dirtier; each layer fades to its middle where its
+// cells come near a pixel (`footprint`: metres a pixel covers here, its longer way along a surface
+// seen edge-on), so far off nothing sparkles. The smoother it is (`rough`) the fainter they are, none
+// under 0.1: mirrors and polished things stay clean.
+// (1, 0) where its material has none (or no material has any grime this frame).
+float2 grime_over(Extras e, Hit s, float footprint, float rough) {
     if (e.grime_on == 0u) {
-        return 1.0;
+        return float2(1.0, 0.0);
     }
     const uint at = e.grime_offset + min(s.material, e.grime_count) * 16u;
-    const float amount = asfloat(read_buffer(e.grime).Load(at));
+    const uint4 g = read_buffer(e.grime).Load4(at);
+    const float copy_tone = asfloat(g.x);
+    const float noise = s.blotches_none ? 0.0 : asfloat(g.y) * smoothstep(0.1, 0.35, rough);
     // (Evenly from -1/2 to just under 1/2; the middle tone, a copy with no seed, exactly 0.)
     const float tone = (float(s.copy_tone) - float(k_copy_tones / 2u)) / float(k_copy_tones);
-    return 1.0 + amount * tone;
+    float2 over = float2(1.0 + copy_tone * tone, 0.0);
+    if (noise > 0.0) {
+        const float frequency = asfloat(g.z);
+        const float period = float(g.w);
+        const float3 p = (s.blotches_own ? s.blotch_at : s.blotch_at + e.grime_place) * frequency;
+        const float cell = 1.0 / max(frequency, 1e-6); // metres across the larger layer's cells
+        const float big = saturate(cell / max(footprint, 1e-6) * 0.25 - 0.5);
+        const float fine = saturate(cell * 0.5 / max(footprint, 1e-6) * 0.25 - 0.5);
+        float n = 0.0;
+        if (big > 0.0) {
+            n += (grime_noise(p, period, 1u) - 0.5) * 0.7 * big;
+        }
+        if (fine > 0.0) {
+            n += (grime_noise(p * 2.0, period * 2.0, 2u) - 0.5) * 0.3 * fine;
+        }
+        // (Value noise keeps near its middle: stretched so the dirtiest and cleanest reach the ends.)
+        const float dirt = clamp(n * 2.8, -1.0, 1.0);
+        over.x *= 1.0 + noise * 0.6 * dirt;
+        over.y = noise * 0.25 * max(-dirt, 0.0);
+    }
+    return over;
 }
 
 // --- Material textures ------------------------------------------------------
@@ -2224,7 +2298,11 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         const float3 to_eye = safe_normalize(-from_eye, n);
         n = safe_normalize(n + to_eye * max(0.0, 0.05 - dot(n, to_eye)), n);
     }
-    base *= grime_tone(extras, s);
+    const float eye_far = length(from_eye);
+    const float edge_on = abs(dot(s.face_n, from_eye)) / max(eye_far, 1e-6); // (1 seen face on, 0 along it)
+    const float2 grime = grime_over(extras, s, eye_far * 2.0 / max(f.p11 * f.height * max(edge_on, 1e-3), 1e-6), rough);
+    base *= grime.x;
+    rough = saturate(rough + grime.y);
     if (s.laid && s.textures.x == k_no_texture) {
         // A road given no images of its own: tarmac's grain, not one flat colour.
         const float2 grain = laid_grain(s.uv, sqrt(dot(s.uv_dx, s.uv_dx) + dot(s.uv_dy, s.uv_dy))); // (the footprint's diagonal)

@@ -230,12 +230,16 @@ struct Instance {
     float max_scale; // largest absolute axis scale: bounds and errors grow by it
     bool always_mesh; // never left to the far field (terrain tiles)
     bool laid;        // on the ground (a road): its depth raised in the eye's views (raster.slang)
+    bool blotches_own;  // its grime's blotches laid in its own space (render::Blotches::own), not the world
+    bool blotches_none; // it takes none (render::Blotches::none)
 };
 static const uint k_instance_bytes = 64;
 // gpu_layout.h's: an instance's material word holds the index, then the copy's tone over it.
 static const uint k_material_index_mask = 0x000FFFFFu;
 static const uint k_copy_tone_shift = 20u;
-static const uint k_copy_tones = 1024u;
+static const uint k_copy_tones = 256u;
+static const uint k_blotches_own_bit = 0x20000000u;
+static const uint k_blotches_none_bit = 0x10000000u;
 
 Instance load_instance(ByteAddressBuffer b, uint at) {
     Instance i;
@@ -246,6 +250,8 @@ Instance load_instance(ByteAddressBuffer b, uint at) {
     i.copy_tone = (tail.y >> k_copy_tone_shift) & (k_copy_tones - 1u);
     i.always_mesh = (tail.y & 0x80000000u) != 0u;
     i.laid = (tail.y & 0x40000000u) != 0u;
+    i.blotches_own = (tail.y & k_blotches_own_bit) != 0u;
+    i.blotches_none = (tail.y & k_blotches_none_bit) != 0u;
     i.max_scale = asfloat(tail.z);
     const float3 anchor = asfloat(b.Load3(tail.w));
     i.model[0].w += anchor.x;
