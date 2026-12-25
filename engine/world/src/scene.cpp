@@ -1850,6 +1850,7 @@ Json terrain_material_json(const TerrainMaterial& m) {
             if (!l.relief_map.empty()) j["relief_map"] = l.relief_map;
             if (l.relief != 0.0f) j["relief"] = l.relief;
             if (!l.patches) j["patches"] = false;
+            if (l.ground != GroundKind::automatic) j["ground"] = to_string(l.ground);
             layers.push_back(std::move(j));
         }
         out["layers"] = std::move(layers);
@@ -4725,6 +4726,15 @@ void read_terrain_layer(Reader& r, const std::string& path, TerrainLayer& l, std
     r.number("height_blend", l.height_blend, 0, k_max_terrain_layer_height);
     r.string("relief_map", l.relief_map, false, k_max_mesh_path_bytes);
     r.number("relief", l.relief, 0, k_max_terrain_relief);
+    if (r.get("ground", false) != nullptr) {
+        std::string ground;
+        r.string("ground", ground);
+        if (const auto kind = ground_kind_from_string(ground)) {
+            l.ground = *kind;
+        } else if (r.ok()) {
+            r.fail("ground", "must be automatic, rock, gravel, dirt, grass, sand, mud or snow");
+        }
+    }
     read_maps(r, path, l.maps, error);
     if (r.ok() && (!l.maps.metallic.empty() || !l.maps.opacity.empty())) {
         r.fail("maps", "metallic and opacity images have no place on the ground's layers");

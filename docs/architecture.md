@@ -6042,10 +6042,45 @@ terrain tiles are dented (256). A walking giant puts a foot down about
 every half second times the root of its size (1.6 s at ten times, 5 s at
 a hundred). Not measured on a mainstream machine, and no gate measures a
 footfall yet: what a dented tile's rebuild costs there is the unknown.
+The print is the foot's own (editor/src/footprint.h): a skinned file's
+importer reads each foot's underside (`anim::fit_sole`, the same skin as
+the foot's hull, the shin's twist joints' heel included: the lowest
+vertex in each cell of a grid laid level under the foot as bound, 40
+cells along it, each point kept in the space of the joint that moves it
+most), so whatever is worn on the foot, skinned to it as the rest, is
+what presses: a bare foot leaves its toes apart and a shallow arch, a
+flat sole the whole sole, a high heel only its tip and the ball. When a
+foot comes down its sole is posed as it is then (`pose_sole`: through its
+joints, toes bent, then the entity's size and turn) and the footfall lies
+at its outline's middle, its yaw the way its toes point. Worked, it is
+pressed (`press_sole`) as a `world::Dent` carrying its own shape
+(`world::DentStamp`, at most 96 samples a side, the sole's own spacing):
+its lowest point sinks the size's depth times how far the ground gives,
+every other point as much less as it stands higher (a heel that lands
+first digs deeper at the heel; an arch higher than the print is deep
+leaves none), its edge slumped and a rim pushed up round it by the
+ground. The ground's give is the layers' as they show there
+(`world::ground_give_at`: bands and paint, the stack the renderer draws),
+each layer's `ground` (`world::GroundKind`: rock 0.05 of dirt's depth,
+gravel 0.4, grass 0.7, dirt 1, sand 1.3 with the softest edge, mud 1.6
+with the highest rim, snow 2.5 and crisp), automatic by default (from
+its images' file names, else pale grey is snow, else dirt; set it on
+the layer to override), with the weather's ground on it (wet ground goes
+toward mud, lying snow toward snow). The terrain takes a stamp averaged
+over each of its samples (`DentStamp::at` with the spacing), so detail
+finer than the ground holds is averaged, not picked at random; what
+follows dents (crushed foliage, stirred water, road scars) reads the same
+dent (foliage by its bounding oval). A plain shape, or a file with no
+sole (too few foot vertices), presses a person's oval times its size as
+before, given by the ground the same way. A print still needs a sole two
+of the terrain's spacings wide, so at the default 1 m spacing prints
+show from a foot 2 m wide (about seven times a person's); finer prints,
+for people and small giants, are another part. Cost: a sole is up to a
+few hundred points, posed once a footfall (two matrix products each) and
+pressed into a grid of at most 96 by 96 with two small box blurs.
 Left open: a footfall does not hurt or push the player or loose bodies
-under it (it is heard and shakes the view: part 13, below), presses nothing into a floor that is no terrain, the print is the
-same whatever the ground is made of and is flat however the foot is
-tilted; a foot's print is at its ankle joint, not its sole's middle;
+under it (it is heard and shakes the view: part 13, below), presses nothing into a floor that is no terrain;
+no per-character override of the print yet (its file's sole is used);
 dented tiles stay dented for the run and are kept whole by game saves;
 the print limits are the run's, not each giant's (once 256 tiles are
 dented, by craters too, no more prints); a giant who is one of the

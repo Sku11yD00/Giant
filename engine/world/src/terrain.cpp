@@ -460,6 +460,140 @@ float patch_noise(double x, double z, u32 cells, u32 salt) {
 
 } // namespace
 
+const char* to_string(GroundKind kind) {
+    switch (kind) {
+    case GroundKind::automatic: return "automatic";
+    case GroundKind::rock: return "rock";
+    case GroundKind::gravel: return "gravel";
+    case GroundKind::dirt: return "dirt";
+    case GroundKind::grass: return "grass";
+    case GroundKind::sand: return "sand";
+    case GroundKind::mud: return "mud";
+    case GroundKind::snow: return "snow";
+    }
+    return "automatic";
+}
+
+std::optional<GroundKind> ground_kind_from_string(std::string_view name) {
+    for (const GroundKind k : {GroundKind::automatic, GroundKind::rock, GroundKind::gravel, GroundKind::dirt, GroundKind::grass,
+                               GroundKind::sand, GroundKind::mud, GroundKind::snow}) {
+        if (name == to_string(k)) return k;
+    }
+    return std::nullopt;
+}
+
+GroundKind ground_kind_of(const TerrainLayer& layer) {
+    if (layer.ground != GroundKind::automatic) return layer.ground;
+    // The images' names (a file's, not its folders': a folder "Rocks" holds snow too).
+    std::string names;
+    for (const std::string* path : {&layer.maps.base_color, &layer.maps.normal, &layer.maps.roughness_metal, &layer.relief_map}) {
+        const usize slash = path->find_last_of("/\\");
+        for (const char c : slash == std::string::npos ? std::string_view(*path) : std::string_view(*path).substr(slash + 1)) {
+            names.push_back(static_cast<char>(c >= 'A' && c <= 'Z' ? c - 'A' + 'a' : c));
+        }
+        names.push_back(' ');
+    }
+    struct Word {
+        std::string_view word;
+        GroundKind kind;
+    };
+    static constexpr Word k_words[] = {
+        {"snow", GroundKind::snow},     {"frost", GroundKind::snow},    {"ice", GroundKind::snow},
+        {"mud", GroundKind::mud},       {"swamp", GroundKind::mud},     {"bog", GroundKind::mud},
+        {"clay", GroundKind::mud},      {"sand", GroundKind::sand},     {"beach", GroundKind::sand},
+        {"dune", GroundKind::sand},     {"desert", GroundKind::sand},   {"gravel", GroundKind::gravel},
+        {"pebble", GroundKind::gravel}, {"scree", GroundKind::gravel},  {"shingle", GroundKind::gravel},
+        {"rock", GroundKind::rock},     {"stone", GroundKind::rock},    {"cliff", GroundKind::rock},
+        {"granite", GroundKind::rock},  {"basalt", GroundKind::rock},   {"concrete", GroundKind::rock},
+        {"asphalt", GroundKind::rock},  {"paving", GroundKind::rock},   {"cobble", GroundKind::rock},
+        {"brick", GroundKind::rock},    {"slate", GroundKind::rock},    {"grass", GroundKind::grass},
+        {"moss", GroundKind::grass},    {"meadow", GroundKind::grass},  {"lawn", GroundKind::grass},
+        {"turf", GroundKind::grass},    {"leaves", GroundKind::grass},  {"forest", GroundKind::grass},
+        {"dirt", GroundKind::dirt},     {"soil", GroundKind::dirt},     {"earth", GroundKind::dirt},
+    };
+    for (const Word& w : k_words) {
+        if (names.find(w.word) != std::string::npos) return w.kind;
+    }
+    // Pale and grey (linear): snow.
+    const Vec3 c = layer.base_color;
+    const float lo = std::min({c.x, c.y, c.z}), hi = std::max({c.x, c.y, c.z});
+    if (lo > 0.5f && hi - lo < 0.15f * hi) return GroundKind::snow;
+    return GroundKind::dirt;
+}
+
+GroundGive ground_give(GroundKind kind) {
+    switch (kind) {
+    case GroundKind::rock: return {0.05f, 0.0f, 0.0f};
+    case GroundKind::gravel: return {0.4f, 0.1f, 0.5f};
+    case GroundKind::grass: return {0.7f, 0.08f, 0.4f};
+    case GroundKind::sand: return {1.3f, 0.25f, 0.6f};
+    case GroundKind::mud: return {1.6f, 0.4f, 0.1f};
+    case GroundKind::snow: return {2.5f, 0.05f, 0.0f};
+    case GroundKind::automatic:
+    case GroundKind::dirt: break;
+    }
+    return {};
+}
+
+GroundGive ground_give(GroundGive dry, float wetness, float snow_cover) {
+    const auto unit = [](float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f; };
+    const float w = unit(wetness), s = unit(snow_cover);
+    const auto mix = [](const GroundGive& a, const GroundGive& b, float t) {
+        return GroundGive{a.give + (b.give - a.give) * t, a.rim + (b.rim - a.rim) * t, a.soften + (b.soften - a.soften) * t};
+    };
+    GroundGive out = dry;
+    // Wet: what gives at all (not rock, hardly gravel) goes the way of mud, as far as it gives.
+    const float soaks = std::clamp((dry.give - 0.3f) / 0.7f, 0.0f, 1.0f);
+    out = mix(out, ground_give(GroundKind::mud), 0.75f * w * soaks);
+    return mix(out, ground_give(GroundKind::snow), s);
+}
+
+GroundGive ground_give_at(const Terrain& terrain, const TerrainMaterial& material, double x, double z, float wetness,
+                          float snow_cover) {
+    const GroundGive dirt;
+    const std::optional<double> here = terrain.height_at(x, z);
+    if (!here || material.layers.empty()) return ground_give(dirt, wetness, snow_cover);
+    // Its slope, from the heights a spacing either way.
+    const double s = terrain.spacing();
+    const auto h = [&](double dx, double dz) { return terrain.height_at(x + dx, z + dz).value_or(*here); };
+    const double gx = (h(s, 0.0) - h(-s, 0.0)) / (2.0 * s), gz = (h(0.0, s) - h(0.0, -s)) / (2.0 * s);
+    const float slope = static_cast<float>(std::atan(std::sqrt(gx * gx + gz * gz)) * 57.29577951308232);
+    // The painted weights at the nearest sample of its tile.
+    float painted[k_paintable_layers] = {};
+    const CellCoord cell = terrain.tile_of(x, z);
+    if (const Terrain::Paint* paint = terrain.paint(cell); paint != nullptr) {
+        const u32 n = terrain.samples();
+        const double tile = terrain.tile_size();
+        const u32 i = std::min<u32>(static_cast<u32>(std::clamp(std::round((x - cell.x * tile) / s), 0.0, double(n - 1))), n - 1);
+        const u32 j = std::min<u32>(static_cast<u32>(std::clamp(std::round((z - cell.z * tile) / s), 0.0, double(n - 1))), n - 1);
+        const usize at = (usize{j} * n + i) * k_paint_channels;
+        if (at + k_paintable_layers <= paint->size()) {
+            for (u32 l = 0; l < k_paintable_layers; ++l) painted[l] = static_cast<float>((*paint)[at + l]) / 255.0f;
+        }
+    }
+    // The stack, top down: each layer shows through what of it those over it leave.
+    GroundGive out{0.0f, 0.0f, 0.0f};
+    float left = 1.0f;
+    const usize layers = std::min(material.layers.size(), k_max_terrain_layers);
+    for (usize i = layers; i-- > 0 && left > 0.0f;) {
+        const TerrainLayer& l = material.layers[i];
+        float cover = 1.0f;
+        if (i > 0) {
+            cover = terrain_band(slope, l.min_slope, l.max_slope, l.slope_blend) *
+                    terrain_band(static_cast<float>(*here), l.min_height, l.max_height, l.height_blend);
+            if (i <= k_paintable_layers) cover = std::max(cover, painted[i - 1]);
+        }
+        const float shows = left * cover;
+        left -= shows;
+        if (shows <= 0.0f) continue;
+        const GroundGive g = ground_give(ground_kind_of(l));
+        out.give += shows * g.give;
+        out.rim += shows * g.rim;
+        out.soften += shows * g.soften;
+    }
+    return ground_give(out, wetness, snow_cover);
+}
+
 bool terrain_layer_patches(const TerrainLayer& layer) {
     return layer.patches && (!std::isfinite(layer.far_tiling) || layer.far_tiling >= 1.5f);
 }

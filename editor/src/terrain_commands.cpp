@@ -381,7 +381,9 @@ Json layer_json(const world::TerrainLayer& l) {
             {"max_height", l.max_height},
             {"height_blend", l.height_blend},
             {"relief_map", l.relief_map},
-            {"relief", l.relief}};
+            {"relief", l.relief},
+            {"ground", world::to_string(l.ground)},
+            {"ground_found", world::to_string(world::ground_kind_of(l))}};
 }
 
 Json material_json(const world::TerrainMaterial& m) {
@@ -446,7 +448,16 @@ Json layer_schema() {
                                 "stand up with a true outline and real shadows. \"\" for none. A missing file is refused."}}},
               {"relief", number(0, world::k_max_terrain_relief,
                                 "Metres from the relief image's darkest to its brightest (beach rocks: 0.1 to 0.3). "
-                                "Default 0: none.")}}}};
+                                "Default 0: none.")},
+              {"ground",
+               {{"type", "string"},
+                {"enum", {"automatic", "rock", "gravel", "dirt", "grass", "sand", "mud", "snow"}},
+                {"description", "What the ground is to a foot pressed into it: how deep footprints sink (snow deepest, "
+                                "then mud, sand, dirt, grass, gravel; rock takes none), the rim pushed up round them "
+                                "(mud's highest) and how soft their edges are (sand's softest). Default automatic: "
+                                "from the images' file names (snow, mud, sand, gravel, rock, grass, dirt and their "
+                                "kin), else pale grey ground is snow, else dirt (shown as ground_found). The weather "
+                                "adds its own on top (wet ground turns to mud, lying snow to snow)."}}}}}};
 }
 
 // Lowest and highest height of the tiles in `cells` that exist.
@@ -1969,6 +1980,8 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                  l.height_blend = j.value("height_blend", l.height_blend);
                  l.relief = j.value("relief", l.relief);
                  l.relief_map = j.value("relief_map", l.relief_map);
+                 l.ground = world::ground_kind_from_string(j.value("ground", std::string("automatic")))
+                                .value_or(world::GroundKind::automatic);
                  if (!l.relief_map.empty()) {
                      l.relief_map = MeshLibrary::normalize(l.relief_map);
                      // (One the layers name already is taken as it is, as their other images are.)

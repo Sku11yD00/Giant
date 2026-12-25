@@ -266,6 +266,7 @@ GIANT_TEST("terrain: layers save and load with their images, bands and tiling; b
     snow.max_height = 20000.0f;
     snow.height_blend = 60.0f;
     snow.roughness = 0.4f;
+    snow.ground = GroundKind::snow;
     s.terrain.material.layers = {grass, rock, snow};
     const std::string text = save_scene(s);
     GIANT_CHECK(contains(text, "\"layers\"") && contains(text, "ground/grass.png"));
@@ -290,6 +291,9 @@ GIANT_TEST("terrain: layers save and load with their images, bands and tiling; b
     GIANT_CHECK(refused(R"([{"tiling": 0}])", "tiling"));
     GIANT_CHECK(refused(R"([{"far_tiling": 0.5}])", "far_tiling"));
     GIANT_CHECK(refused(R"([{"far_tiling": 17}])", "far_tiling"));
+    GIANT_CHECK(refused(R"([{"ground": "lava"}])", "ground"));
+    GIANT_CHECK(contains(text, "\"ground\": \"snow\"") && back.terrain.material.layers[2].ground == GroundKind::snow &&
+                back.terrain.material.layers[0].ground == GroundKind::automatic);
     GIANT_CHECK(back.terrain.material.layers[0].far_tiling == 3.0f && back.terrain.material.layers[1].far_tiling == 5.0f);
     // A file from before far tiling: 5 times.
     Scene old;
@@ -721,6 +725,113 @@ GIANT_TEST("terrain dent: turned, its length runs from +x toward +z; past the fa
     huge.radius = 1e300;
     apply_dent(t, huge, 32.0, 32.0, changed);
     GIANT_CHECK(changed.empty());
+}
+
+GIANT_TEST("terrain dent: a stamp's own shape, turned with its yaw, averaged over a ground sample, nothing past its grid") {
+    // An L: a bar 8 m along u (from 0) and 2 m across, and a foot 2 m along at its end reaching 4 m across.
+    auto stamp = std::make_shared<DentStamp>();
+    stamp->along = 9;
+    stamp->across = 5;
+    stamp->cell = 1.0;
+    stamp->u0 = -4.0;
+    stamp->v0 = -2.0;
+    stamp->offsets.assign(45, 0.0f);
+    for (u32 i = 0; i < 9; ++i) stamp->offsets[2 * 9 + i] = -1.0f; // v 0
+    for (u32 j = 0; j < 5; ++j) stamp->offsets[j * 9 + 8] = -1.0f;  // u 4
+    GIANT_CHECK(std::fabs(stamp->reach() - std::sqrt(16.0 + 4.0)) < 1e-9);
+    Dent dent;
+    dent.stamp = stamp;
+    GIANT_CHECK(dent_offset(dent, 0.0, 0.0) == -1.0f && dent_offset(dent, 0.0, 2.0) == 0.0f && dent_offset(dent, 4.0, 2.0) == -1.0f);
+    GIANT_CHECK(std::fabs(dent_offset(dent, 0.0, 0.5) + 0.5f) < 1e-6f); // linear between samples
+    GIANT_CHECK(dent_offset(dent, 6.0, 0.0) == 0.0f && dent_offset(dent, 0.0, -3.5) == 0.0f); // past it
+    // Averaged over a 2 m sample: the bar's middle shallower than its line.
+    GIANT_CHECK(dent_offset(dent, 0.0, 0.0, 2.0) > -0.8f && dent_offset(dent, 0.0, 0.0, 2.0) < -0.2f);
+    // Turned a quarter (its length along +z): the foot's reach across at z 36.
+    Terrain t;
+    t.set_samples(64);
+    t.set({0, 0}, Terrain::Heights(4096, 5.0f));
+    dent.yaw = 0.5f * 3.14159265f;
+    std::vector<CellCoord> changed;
+    apply_dent(t, dent, 32.0, 32.0, changed);
+    GIANT_CHECK(changed.size() == 1);
+    GIANT_CHECK(t.height_at(32.0, 32.0).value() < 4.5 && t.height_at(32.0, 36.0).value() < 4.5);
+    GIANT_CHECK(t.height_at(34.0, 32.0).value() == 5.0 && t.height_at(30.0, 36.0).value() < 4.5); // (v is -x once turned)
+    GIANT_CHECK(t.height_at(32.0, 40.0).value() == 5.0 && t.height_at(32.0, 24.0).value() == 5.0);
+    // A stamp that does not add up: no dent.
+    auto bad = std::make_shared<DentStamp>(*stamp);
+    bad->offsets.pop_back();
+    Dent broken;
+    broken.stamp = bad;
+    GIANT_CHECK(dent_reach(broken) == 0.0 && dent_offset(broken, 0.0, 0.0) == 0.0f);
+    changed.clear();
+    apply_dent(t, broken, 32.0, 32.0, changed);
+    GIANT_CHECK(changed.empty());
+}
+
+GIANT_TEST("ground kinds: set, else from the images' names, else pale grey is snow, else dirt; how each gives, wet and snowed on") {
+    TerrainLayer l;
+    GIANT_CHECK(ground_kind_of(l) == GroundKind::dirt);
+    l.maps.base_color = "Textures/Rocks/Snow_Fresh_4K_BaseColor.png";
+    GIANT_CHECK(ground_kind_of(l) == GroundKind::snow); // (the folder's "Rocks" not read)
+    l.maps.base_color = "C:\\Scans\\Muddy_Ground_albedo.jpg";
+    GIANT_CHECK(ground_kind_of(l) == GroundKind::mud);
+    l.maps.base_color = "beach_sand.png";
+    GIANT_CHECK(ground_kind_of(l) == GroundKind::sand);
+    l.maps.base_color = "mossy_cliff.png";
+    GIANT_CHECK(ground_kind_of(l) == GroundKind::rock);
+    l.maps.base_color = "forest_floor.png";
+    GIANT_CHECK(ground_kind_of(l) == GroundKind::grass);
+    l.ground = GroundKind::gravel;
+    GIANT_CHECK(ground_kind_of(l) == GroundKind::gravel);
+    TerrainLayer pale;
+    pale.base_color = {0.8f, 0.82f, 0.85f};
+    GIANT_CHECK(ground_kind_of(pale) == GroundKind::snow);
+    for (const GroundKind k : {GroundKind::automatic, GroundKind::rock, GroundKind::gravel, GroundKind::dirt, GroundKind::grass,
+                               GroundKind::sand, GroundKind::mud, GroundKind::snow}) {
+        GIANT_CHECK(ground_kind_from_string(to_string(k)) == k);
+    }
+    GIANT_CHECK(!ground_kind_from_string("lava").has_value());
+    // Snow gives most, then mud, sand, dirt, grass, gravel, rock; mud's rim is highest.
+    const float order[] = {ground_give(GroundKind::snow).give, ground_give(GroundKind::mud).give, ground_give(GroundKind::sand).give,
+                           ground_give(GroundKind::dirt).give, ground_give(GroundKind::grass).give,
+                           ground_give(GroundKind::gravel).give, ground_give(GroundKind::rock).give};
+    for (usize i = 1; i < std::size(order); ++i) GIANT_CHECK(order[i] < order[i - 1]);
+    GIANT_CHECK(ground_give(GroundKind::dirt) == GroundGive{});
+    // Wet dirt goes toward mud, wet rock stays rock; snow lies over everything.
+    const GroundGive wet = ground_give(ground_give(GroundKind::dirt), 1.0f, 0.0f);
+    GIANT_CHECK(wet.give > 1.3f && wet.rim > 0.3f);
+    GIANT_CHECK(ground_give(ground_give(GroundKind::rock), 1.0f, 0.0f) == ground_give(GroundKind::rock));
+    GIANT_CHECK(ground_give(ground_give(GroundKind::rock), 0.0f, 1.0f) == ground_give(GroundKind::snow));
+    GIANT_CHECK(ground_give(GroundGive{}, NAN, NAN) == GroundGive{});
+}
+
+GIANT_TEST("ground give: the layers as they show at a point (bands, paint), dirt where there is no ground") {
+    Terrain t;
+    t.set_samples(64);
+    t.set({0, 0}, Terrain::Heights(4096, 5.0f));
+    TerrainMaterial m;
+    GIANT_CHECK(ground_give_at(t, m, 10.0, 10.0) == GroundGive{});
+    TerrainLayer grass;
+    grass.ground = GroundKind::grass;
+    TerrainLayer snow;
+    snow.ground = GroundKind::snow;
+    snow.min_height = 100.0f; // above 100 m only
+    snow.height_blend = 1.0f;
+    m.layers = {grass, snow};
+    GIANT_CHECK(ground_give_at(t, m, 10.0, 10.0) == ground_give(GroundKind::grass));
+    GIANT_CHECK(ground_give_at(t, m, 500.0, 10.0) == GroundGive{}); // (no ground)
+    // Painted snow over the grass at the sample nearest.
+    world::Terrain::Paint paint(64 * 64 * k_paint_channels, 0);
+    paint[(10 * 64 + 10) * k_paint_channels + 0] = 255;
+    GIANT_CHECK(t.set_paint({0, 0}, paint));
+    GIANT_CHECK(ground_give_at(t, m, 10.0, 10.0) == ground_give(GroundKind::snow));
+    GIANT_CHECK(ground_give_at(t, m, 20.0, 20.0) == ground_give(GroundKind::grass));
+    // High up, the snow band.
+    t.set({0, 0}, Terrain::Heights(4096, 200.0f));
+    GIANT_CHECK(ground_give_at(t, m, 20.0, 20.0) == ground_give(GroundKind::snow));
+    // The weather's: snow lying over the grass.
+    t.set({0, 0}, Terrain::Heights(4096, 5.0f));
+    GIANT_CHECK(ground_give_at(t, m, 20.0, 20.0, 0.0f, 1.0f) == ground_give(GroundKind::snow));
 }
 
 GIANT_TEST("ground damage: keep leaves the dents as the ground, hands back before and after, and forgets them") {
