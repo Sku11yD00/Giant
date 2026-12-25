@@ -265,8 +265,8 @@ struct Transform {
 // What a thing is made of, as a bullet meets it (giant/sim/ballistics.h):
 // how hard it is to go through, whether shots glance off it. `standard`
 // is a middling solid (unset); the ground is dirt.
-enum class Surface : u8 { standard, flesh, wood, glass, dirt, foliage, brick, concrete, metal };
-constexpr usize k_surface_count = 9;
+enum class Surface : u8 { standard, flesh, wood, glass, dirt, foliage, brick, concrete, metal, stone, plaster, drywall };
+constexpr usize k_surface_count = 12;
 const char* to_string(Surface surface);
 std::optional<Surface> surface_from_string(std::string_view name);
 
@@ -459,15 +459,32 @@ struct HairCardLook {
 struct Grime {
     // Copies of one thing differ in brightness (0 to 1): each placed copy (an entity, a kit's
     // piece, a scattered item) gets a tone of its own that stays with it, and its colour is times
-    // 1 - copy_tone / 2 to 1 + copy_tone / 2 by it. Automatic by surface (grime_of): brick and wood
-    // 0.18, concrete 0.14, metal 0.08, dirt 0.22, foliage 0.16, standard 0.12, flesh 0. On a mesh in
+    // 1 - copy_tone / 2 to 1 + copy_tone / 2 by it. Automatic by surface (grime_of): brick and metal
+    // 0.08, concrete 0.07, wood 0.14, dirt 0.22, foliage 0.16, standard 0.1, flesh 0. On a mesh in
     // parts, every part takes the entity's.
     std::optional<float> copy_tone;
+    // Large soft blotches of dirt and wear (0 to 1), laid in the world (so a row of walls or a
+    // pavement runs on across its pieces with no seam and no repeat), darker and a little rougher
+    // where dirtier: colour times 1 - noise * 0.6 to 1 + noise * 0.6 at the extremes. Things that
+    // can move (a body that is not fixed, a swing) carry theirs with them instead; what bends out of shape (characters, cloth, ropes) and what is
+    // very smooth (roughness under 0.1) takes none. Automatic by
+    // surface (grime_of): concrete and brick 0.35, dirt 0.3, metal and standard 0.2, wood 0.15,
+    // foliage 0.1, flesh 0.
+    std::optional<float> noise;
+    // The blotches' size: metres across the largest (0.25 to 64; a finer layer half as large lies
+    // over them). Automatic by surface: concrete and dirt 4, brick and standard 3, metal 2, foliage
+    // 2, wood 1.5.
+    std::optional<float> noise_size;
     bool operator==(const Grime&) const = default;
 };
+// Grime::noise_size's range, metres.
+inline constexpr float k_grime_noise_size_min = 0.25f;
+inline constexpr float k_grime_noise_size_max = 64.0f;
 // A material's grime as drawn: each value the material gives, else its surface's.
 struct GrimeValues {
     float copy_tone = 0.0f;
+    float noise = 0.0f;
+    float noise_size = 3.0f;
 };
 // A physically based material (metal/roughness, as artists know it).
 struct Material {
@@ -631,6 +648,21 @@ struct Prefab {
     bool operator==(const Prefab&) const = default;
 };
 
+// Kilograms a cubic metre of what a surface is (a breakable piece's weight, by its material's
+// surface: a pre-cut file's "giant_material"); standard and the rest: water's, as any body.
+float surface_density(Surface s);
+
+// A breakable kit's pieces may be cut from others (a pre-cut file's levels: a wall panel cut into
+// chunks, a chunk into shards): a piece with a `parent` stands for nothing while its parent holds
+// and is neither drawn nor solid; when its parent comes loose, the parent's children come loose in
+// its place (the parent is "split": drawn no more). A `whole` piece is the thing uncut (the file's
+// "_whole" mesh): drawn while the placement has nothing loose, never solid; while it is drawn the
+// uncut pieces are not, so no seams show on what stands whole.
+constexpr u32 k_no_parent = ~0u;
+constexpr usize k_max_hull_points = 64; // a mesh piece's collision hull, points kept
+constexpr u32 k_max_piece_level = 4;
+constexpr usize k_max_piece_children = 64; // pieces cut from one (a pre-cut file's limit)
+
 // One part of a kit, placed relative to the kit entity's transform.
 struct KitPiece {
     std::string name;
@@ -640,6 +672,16 @@ struct KitPiece {
     Material material;
     DecalSettings decal;
     Lamp lamp; // when on: each placement gives its light
+    // Breakable pieces from a pre-cut file (all left as they are in a hand-made kit):
+    u32 parent = k_no_parent; // the piece it was cut from, earlier in the list
+    u32 level = 0;            // 1 to k_max_piece_level as the file names it (0: not said)
+    bool whole = false;       // the uncut look (see above)
+    // A mesh piece's collision: the corners of its convex hull in the piece's own frame (before
+    // its transform's scale). Empty: a mesh piece is not solid (as before).
+    std::vector<Vec3> hull;
+    float strength = 0.0f; // N s it takes to come loose; 0: the kit's
+    bool support = false;  // carries weight (a column, a beam, a load-bearing wall): for the stress solver
+    bool anchor = false;   // fixed to the ground whatever its height
     bool operator==(const KitPiece&) const = default;
 };
 
@@ -661,6 +703,12 @@ struct Kit {
     float strength = 0.0f;
     bool operator==(const Kit&) const = default;
 };
+// Whether a kit has a whole piece (its uncut pieces are drawn only once a placement breaks).
+bool has_whole(const Kit& kit);
+// Whether a piece of a kit (`kit_has_whole`: has_whole of it) is drawn: `broken` the placement has
+// pieces loose; `loose` the piece is loose (its pose drawn), `split` it came loose as its children
+// (drawn no more).
+bool piece_drawn(const KitPiece& piece, bool kit_has_whole, bool broken, bool loose, bool split);
 
 // Scatter layers (rules for strewing things over the ground; see
 // giant/world/scatter.h for how they place).
@@ -777,7 +825,7 @@ enum class ScatterPruneBy : u8 { random, larger, denser };
 enum class ScatterFeature : u8 { water, rivers, paths, places };
 // Which side of a line along puts its points: both, left or right (looking downstream, or from a
 // path's first point), or on its middle.
-enum class ScatterSides : u8 { both, left, right, middle };
+enum class ScatterSides : u8 { both, left, right, middle, steps }; // (steps: across a river where it steps down)
 struct ScatterNode {
     std::string id; // unique in the graph
     ScatterOp op = ScatterOp::sample;
@@ -1145,11 +1193,16 @@ struct NavLink {
     // Several walkers may be over it at once (a wide gap any number leap). False: one at a time, the rest wait
     // their turn at its start (a ladder, a rope, a plank).
     bool together = false;
+    // The clip a walker's character plays while it crosses, by name in its own file (up to
+    // k_max_name_bytes, on one line). Empty: the clip named as the way it crosses (jump, drop or
+    // climb) if its file has one. A file with no such clip plays none: it is moved as it stood.
+    std::string clip;
     bool operator==(const NavLink&) const = default;
 };
 // What is wrong with one (empty: nothing): a name of 1 to k_max_name_bytes on
 // one line, finite ends within 1e8 no more than k_max_nav_link_length apart
-// over the ground and at least a metre, a cost of 0 to k_max_nav_link_cost.
+// over the ground and at least a metre, a cost of 0 to k_max_nav_link_cost,
+// a clip name of at most k_max_name_bytes on one line.
 std::string nav_link_problem(const NavLink& link);
 
 // A character's animations made after it, in files of their own (Character

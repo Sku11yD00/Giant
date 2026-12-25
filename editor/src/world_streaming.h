@@ -82,6 +82,7 @@ struct StreamingStats {
     u64 tiles_loaded = 0;      // terrain tiles, ever, since open
     u64 tiles_unloaded = 0;
     u32 seen_far = 0; // cells whose file holds something seen from past the load radius
+    u32 held = 0;     // cells play holds (set_held): something live in them
 };
 
 class WorldStreaming {
@@ -219,6 +220,17 @@ public:
     // loaded, while the camera is that near, as one the files say so of. View state: never
     // written. Replaces what was set before.
     void set_seen_more(const std::unordered_map<world::CellCoord, float, world::CellCoordHash>& cells);
+    // Play's live cells (live_cells.h): those holding something the simulation moved and the
+    // scene does not say so (a walker's feet, a knocked crate, a ragdoll), where it is now and
+    // where its entity is kept. They load, and stay loaded, however far the camera goes (deep in
+    // a dungeon, say), so the outside goes on and keeps what happened in it: unloading one would
+    // drop its live things and bring them back as its file has them. View state: never written,
+    // forgotten when the world closes or another scene takes its place. Replaces what was set.
+    void set_held(const std::unordered_set<world::CellCoord, world::CellCoordHash>& cells);
+    const std::unordered_set<world::CellCoord, world::CellCoordHash>& held() const { return m_held; }
+    // Whether the next update looks at what to unload (settings.unload_every): what to hold need
+    // be worked out only then.
+    bool unloads_next() const { return m_frames + 1 >= std::max<u32>(1, settings.unload_every); }
 
 private:
     u64 m_updates = 0;
@@ -337,6 +349,7 @@ private:
     std::vector<world::CellCoord> m_wanted;  // near cells to read, the next at the back
     std::vector<world::CellCoord> m_touched; // cells to read whatever the distance
     std::unordered_set<world::CellCoord, world::CellCoordHash> m_brought; // bring()'s
+    std::unordered_set<world::CellCoord, world::CellCoordHash> m_held;    // set_held's (those with a file)
     world::CellCoord m_wanted_at{};
     double m_wanted_radius = -1.0;
     bool m_wanted_stale = true;

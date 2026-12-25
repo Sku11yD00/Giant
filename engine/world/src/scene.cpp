@@ -72,6 +72,36 @@ constexpr int k_version = 1;
 
 } // namespace
 
+float surface_density(Surface s) {
+    switch (s) {
+    case Surface::concrete: return 2400.0f;
+    case Surface::brick: return 1900.0f;
+    case Surface::stone: return 2600.0f;
+    case Surface::wood: return 600.0f;
+    case Surface::plaster: return 1200.0f;
+    case Surface::drywall: return 700.0f;
+    case Surface::glass: return 2500.0f;
+    case Surface::metal: return 7850.0f;
+    case Surface::dirt: return 1500.0f;
+    case Surface::standard:
+    case Surface::flesh:
+    case Surface::foliage: return 1000.0f;
+    }
+    return 1000.0f;
+}
+
+bool has_whole(const Kit& kit) {
+    return std::any_of(kit.pieces.begin(), kit.pieces.end(), [](const KitPiece& p) { return p.whole; });
+}
+
+bool piece_drawn(const KitPiece& p, bool kit_has_whole, bool broken, bool loose, bool split) {
+    if (p.whole) return !broken;
+    if (split) return false;
+    if (loose) return true; // (a cut piece comes loose only once its parent split)
+    if (p.parent != k_no_parent) return false; // stands for nothing while its parent holds
+    return broken || !kit_has_whole;
+}
+
 const char* to_string(Shape shape) {
     switch (shape) {
     case Shape::cube: return "cube";
@@ -224,20 +254,32 @@ const char* to_string(BodyKind body) {
 GrimeValues grime_of(const Material& m) {
     GrimeValues g;
     if (m.skin || m.eye || m.hair_cards || m.glass) return g; // (shaded by their own looks)
-    // Each surface's: brick and wood vary most from copy to copy, metal least.
-    float tone = 0.12f;
+    // Each surface's: loose things (wood, dirt) vary most from copy to copy; what is laid edge to edge
+    // (brick walls, concrete slabs) little, or each joint shows as a step, their dirt in the blotches instead.
+    // Concrete and dirt take the most blotches, foliage the fewest.
+    float tone = 0.1f;
+    float noise = 0.2f;
+    float size = 3.0f;
     switch (m.surface) {
-    case Surface::standard: tone = 0.12f; break;
-    case Surface::flesh: tone = 0.0f; break;
-    case Surface::wood: tone = 0.18f; break;
-    case Surface::glass: tone = 0.0f; break;
-    case Surface::dirt: tone = 0.22f; break;
-    case Surface::foliage: tone = 0.16f; break;
-    case Surface::brick: tone = 0.18f; break;
-    case Surface::concrete: tone = 0.14f; break;
-    case Surface::metal: tone = 0.08f; break;
+    case Surface::standard: tone = 0.1f; noise = 0.2f; size = 3.0f; break;
+    case Surface::flesh: tone = 0.0f; noise = 0.0f; break;
+    case Surface::wood: tone = 0.14f; noise = 0.15f; size = 1.5f; break;
+    case Surface::glass: tone = 0.0f; noise = 0.0f; break;
+    case Surface::dirt: tone = 0.22f; noise = 0.3f; size = 4.0f; break;
+    case Surface::foliage: tone = 0.16f; noise = 0.1f; size = 2.0f; break;
+    case Surface::brick: tone = 0.08f; noise = 0.35f; size = 3.0f; break;
+    case Surface::concrete: tone = 0.07f; noise = 0.35f; size = 4.0f; break;
+    case Surface::metal: tone = 0.08f; noise = 0.2f; size = 2.0f; break;
+    case Surface::stone: tone = 0.1f; noise = 0.35f; size = 4.0f; break;
+    case Surface::plaster: tone = 0.06f; noise = 0.2f; size = 4.0f; break;
+    case Surface::drywall: tone = 0.05f; noise = 0.08f; size = 3.0f; break;
     }
-    g.copy_tone = m.grime.copy_tone ? std::clamp(*m.grime.copy_tone, 0.0f, 1.0f) : tone;
+    const auto given = [](const std::optional<float>& v, float automatic, float lo, float hi) {
+        return v && std::isfinite(*v) ? std::clamp(*v, lo, hi) : automatic;
+    };
+    g.copy_tone = given(m.grime.copy_tone, tone, 0.0f, 1.0f);
+    g.noise = given(m.grime.noise, noise, 0.0f, 1.0f);
+    g.noise_size = given(m.grime.noise_size, size, k_grime_noise_size_min, k_grime_noise_size_max);
     return g;
 }
 
@@ -252,6 +294,9 @@ const char* to_string(Surface surface) {
     case Surface::brick: return "brick";
     case Surface::concrete: return "concrete";
     case Surface::metal: return "metal";
+    case Surface::stone: return "stone";
+    case Surface::plaster: return "plaster";
+    case Surface::drywall: return "drywall";
     }
     return "standard";
 }
@@ -797,6 +842,8 @@ void write_wind(Json& material, const Material& m) {
     if (m.grime != Grime{}) { // (only values given: the rest stay automatic)
         Json grime = Json::object();
         if (m.grime.copy_tone) grime["copy_tone"] = *m.grime.copy_tone;
+        if (m.grime.noise) grime["noise"] = *m.grime.noise;
+        if (m.grime.noise_size) grime["noise_size"] = *m.grime.noise_size;
         material["grime"] = std::move(grime);
     }
     write_maps(material, m.maps);
@@ -1319,6 +1366,7 @@ Json nav_links_json(const std::vector<NavLink>& links) {
                  {"to", Json::array({l.to.x, l.to.y, l.to.z})}};
         if (l.both_ways) one["both_ways"] = true;
         if (l.together) one["together"] = true;
+        if (!l.clip.empty()) one["clip"] = l.clip;
         if (l.kind != NavLinkKind::jump) one["kind"] = to_string(l.kind);
         if (l.cost != 0.0f) one["cost"] = l.cost;
         if (!l.enabled) one["enabled"] = false;
@@ -1430,6 +1478,17 @@ Json kits_json(std::span<const Kit> kits) {
             Json piece = {{"name", p.name}};
             write_look(piece, p.shape, p.mesh, {}, p.transform, p.material, p.decal);
             if (!(p.lamp == Lamp{})) piece["lamp"] = lamp_json(p.lamp);
+            if (p.parent != k_no_parent) piece["parent"] = p.parent;
+            if (p.level != 0) piece["level"] = p.level;
+            if (p.whole) piece["whole"] = true;
+            if (!p.hull.empty()) {
+                Json hull = Json::array();
+                for (const Vec3& v : p.hull) hull.push_back(vec3_json(v));
+                piece["hull"] = std::move(hull);
+            }
+            if (p.strength != 0.0f) piece["strength"] = p.strength;
+            if (p.support) piece["support"] = true;
+            if (p.anchor) piece["anchor"] = true;
             pieces.push_back(std::move(piece));
         }
         Json kit = {{"name", k.name}, {"pieces", std::move(pieces)}};
@@ -1740,9 +1799,13 @@ std::string heights_row(std::span<const float> row) {
     out.reserve(row.size() * 8);
     char text[32];
     for (usize i = 0; i < row.size(); ++i) {
+        if (i > 0) out += ' ';
+        if (std::isnan(row[i])) {
+            out += "nan"; // a hole (Terrain, "Holes"); never "-nan"
+            continue;
+        }
         const auto [end, ec] = std::to_chars(text, text + sizeof(text), row[i]);
         GIANT_ASSERT(ec == std::errc{}, "a height did not fit its text");
-        if (i > 0) out += ' ';
         out.append(text, end);
     }
     return out;
@@ -2228,6 +2291,10 @@ std::string nav_link_problem(const NavLink& link) {
         return "from and to must be no more than " + std::to_string(static_cast<int>(k_max_nav_link_length)) + " m apart over the ground";
     }
     if (!(link.cost >= 0.0f && link.cost <= k_max_nav_link_cost)) return "cost must be 0 to " + std::to_string(static_cast<int>(k_max_nav_link_cost));
+    if (link.clip.size() > k_max_name_bytes) return "clip must be at most " + std::to_string(k_max_name_bytes) + " bytes";
+    if (std::any_of(link.clip.begin(), link.clip.end(), [](char c) { return static_cast<unsigned char>(c) < 0x20 || c == 0x7f; })) {
+        return "clip must be on one line";
+    }
     return "";
 }
 
@@ -2895,6 +2962,7 @@ void read_nav_links(Reader& root, std::vector<NavLink>& out, std::string& error)
         r.vec3("to", l.to, -1e8, 1e8);
         r.boolean("both_ways", l.both_ways);
         r.boolean("together", l.together);
+        r.string("clip", l.clip, false, k_max_name_bytes);
         std::string kind = to_string(l.kind);
         r.string("kind", kind);
         if (r.ok()) {
@@ -3536,11 +3604,16 @@ bool read_pair(const Json& v, double limit, double& a, double& b); // ([a, b], e
 void read_grime(Reader& r, const std::string& path, Grime& out, std::string& error) {
     if (const Json* m = r.get("grime", false); m != nullptr && r.ok()) {
         Reader gr(*m, path + ".grime", error);
-        if (gr.get("copy_tone", false) != nullptr) {
-            float v = out.copy_tone.value_or(0.0f);
-            gr.number("copy_tone", v, 0, 1);
-            out.copy_tone = v;
-        }
+        const auto optional = [&gr](const char* key, std::optional<float>& value, double lo, double hi) {
+            if (gr.get(key, false) != nullptr) {
+                float v = value.value_or(static_cast<float>(lo));
+                gr.number(key, v, lo, hi);
+                value = v;
+            }
+        };
+        optional("copy_tone", out.copy_tone, 0, 1);
+        optional("noise", out.noise, 0, 1);
+        optional("noise_size", out.noise_size, k_grime_noise_size_min, k_grime_noise_size_max);
         gr.finish();
     }
 }
@@ -4446,6 +4519,51 @@ void read_routes(Reader& root, Routes& routes, std::string& error) {
     if (const auto bad = check_routes(routes)) error = "routes: " + *bad;
 }
 
+// A pre-cut piece's own keys (KitPiece: parent, level, whole, hull, strength,
+// support, anchor). `index`: its place in the kit (a parent comes before it).
+void read_breakable_piece(Reader& r, const std::string& path, KitPiece& p, usize index, std::string& error) {
+    if (!r.ok()) return;
+    if (const Json* parent = r.get("parent", false)) {
+        if (!parent->is_number_unsigned() || parent->get<u64>() >= index) {
+            r.fail("parent", "must be the index of an earlier piece");
+            return;
+        }
+        p.parent = static_cast<u32>(parent->get<u64>());
+    }
+    i32 level = 0;
+    r.integer("level", level, 0, static_cast<i32>(k_max_piece_level));
+    p.level = static_cast<u32>(level);
+    r.boolean("whole", p.whole);
+    if (r.ok() && p.whole && p.parent != k_no_parent) r.fail("whole", "a whole piece is cut from nothing (no parent)");
+    if (const Json* hull = r.get("hull", false); hull != nullptr && r.ok()) {
+        if (!hull->is_array() || hull->size() < 4 || hull->size() > k_max_hull_points) {
+            r.fail("hull", "must be an array of 4 to " + std::to_string(k_max_hull_points) + " points");
+            return;
+        }
+        for (usize i = 0; i < hull->size(); ++i) {
+            const Json& v = (*hull)[i];
+            if (!v.is_array() || v.size() != 3 || !v[0].is_number() || !v[1].is_number() || !v[2].is_number()) {
+                r.fail("hull", "point " + std::to_string(i) + " must be [x, y, z]");
+                return;
+            }
+            // (Read as doubles: a number past a float's range made a float is undefined.)
+            const double x = v[0].get<double>(), y = v[1].get<double>(), z = v[2].get<double>();
+            const Vec3 point{static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)};
+            if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z) || std::fabs(x) > 1e6 || std::fabs(y) > 1e6 ||
+                std::fabs(z) > 1e6) {
+                r.fail("hull", "point " + std::to_string(i) + " must be finite numbers within a million metres");
+                return;
+            }
+            p.hull.push_back(point);
+        }
+    }
+    r.number("strength", p.strength, 0, k_max_kit_strength);
+    r.boolean("support", p.support);
+    r.boolean("anchor", p.anchor);
+    (void)path;
+    (void)error;
+}
+
 void read_kit(const Json& json, const std::string& path, Kit& k, std::string& error) {
     Reader r(json, path, error);
     r.string("name", k.name, true, k_max_name_bytes);
@@ -4456,6 +4574,7 @@ void read_kit(const Json& json, const std::string& path, Kit& k, std::string& er
         if (!pieces->is_array() || pieces->empty() || pieces->size() > k_max_kit_pieces) {
             r.fail("pieces", "must be an array of 1 to " + std::to_string(k_max_kit_pieces) + " pieces");
         } else {
+            std::vector<usize> cut_from(pieces->size(), 0); // pieces cut from each
             for (usize i = 0; i < pieces->size() && error.empty(); ++i) {
                 const std::string piece_path = path + ".pieces[" + std::to_string(i) + "]";
                 KitPiece p;
@@ -4463,6 +4582,19 @@ void read_kit(const Json& json, const std::string& path, Kit& k, std::string& er
                 pr.string("name", p.name, false, k_max_name_bytes);
                 read_look(pr, piece_path, p.shape, p.mesh, nullptr, p.transform, p.material, p.decal, error);
                 read_lamp(pr, piece_path, p.lamp, error);
+                read_breakable_piece(pr, piece_path, p, i, error);
+                if (pr.ok() && p.parent != k_no_parent) {
+                    // Cut from a piece that can come loose (not the uncut look), a level below it, and
+                    // no more pieces under one than a file may cut (breakable.h's 64).
+                    const KitPiece& from = k.pieces[p.parent];
+                    if (from.whole) pr.fail("parent", "must not be a whole piece (nothing is cut from the uncut look)");
+                    if (pr.ok() && p.level != 0 && from.level != 0 && p.level != from.level + 1) {
+                        pr.fail("level", "must be one below its parent's (" + std::to_string(from.level + 1) + ")");
+                    }
+                    if (pr.ok() && ++cut_from[p.parent] > k_max_piece_children) {
+                        pr.fail("parent", "has more than " + std::to_string(k_max_piece_children) + " pieces cut from it");
+                    }
+                }
                 pr.finish();
                 k.pieces.push_back(std::move(p));
             }
@@ -4659,11 +4791,13 @@ void read_heights(Reader& tr, const char* key, usize n, Terrain::Heights& height
             if (at == end) break;
             float h = 0.0f;
             const auto [next, ec] = std::from_chars(at, end, h);
-            if (ec != std::errc{} || (next < end && *next != ' ') || !std::isfinite(h) ||
+            // (nan: a hole, no ground there.)
+            if (ec != std::errc{} || (next < end && *next != ' ') || std::isinf(h) ||
                 std::fabs(h) > k_max_terrain_height) {
-                tr.fail(where, "must hold numbers from -10000 to 10000, one space apart");
+                tr.fail(where, "must hold numbers from -10000 to 10000 (or nan: a hole), one space apart");
                 break;
             }
+            if (std::isnan(h)) h = std::numeric_limits<float>::quiet_NaN(); // ("-nan" too: one hole)
             heights.push_back(h);
             ++count;
             at = next;
@@ -5057,7 +5191,7 @@ void read_scatter_graph(const Json& json, const std::string& path, ScatterGraph&
             if (const Json* v = nr.get("sides", false); v != nullptr && nr.ok()) {
                 const auto parsed = v->is_string() ? scatter_sides_from_string(v->get<std::string>()) : std::nullopt;
                 if (!parsed) {
-                    nr.fail("sides", "must be both, left, right or middle");
+                    nr.fail("sides", "must be both, left, right, middle or steps");
                 } else {
                     n.sides = *parsed;
                 }

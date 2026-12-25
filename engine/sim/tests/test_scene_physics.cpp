@@ -4,6 +4,7 @@
 #include "giant/sim/scene_physics.h"
 
 #include "giant/world/terrain.h"
+#include "giant/world/terrain_brush.h"
 
 #include "giant_test.h"
 
@@ -212,6 +213,61 @@ GIANT_TEST("scene physics: the ground's tiles collide where the mesh is, edits a
     scene.terrain.remove({-1, -1});
     follow.flush(scene);
     GIANT_CHECK(follow.stats().tile_bodies == 3 && !physics.raycast({-30.0, 100.0, -30.0}, {0, -1, 0}, 200.0));
+}
+
+GIANT_TEST("scene physics: a hole in the ground (a cave's mouth) is solid nowhere it is not drawn, and things fall in") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    ScenePhysics follow(physics);
+    Scene scene;
+    scene.terrain.set_samples(16); // 4 m apart
+    for (i32 cz = -1; cz <= 0; ++cz) {
+        for (i32 cx = -1; cx <= 0; ++cx) scene.terrain.set({cx, cz}, world::Terrain::Heights(16 * 16, 2.0f));
+    }
+    // A slot across the four tiles' corner.
+    world::Brush brush;
+    brush.op = world::BrushOp::hole;
+    brush.radius = 9.0;
+    brush.falloff = 0.0f;
+    std::vector<world::CellCoord> changed;
+    world::apply_brush(scene.terrain, brush, -6.0, 0.0, changed);
+    world::apply_brush(scene.terrain, brush, 6.0, 0.0, changed);
+    GIANT_CHECK(changed.size() >= 4);
+    const EntityId crate = scene.add(make(world::Shape::cube, {0.0, 6.0, 0.0}, {1.0f, 1.0f, 1.0f}, world::BodyKind::dynamic));
+    const EntityId beside = scene.add(make(world::Shape::cube, {0.0, 6.0, 30.0}, {1.0f, 1.0f, 1.0f}, world::BodyKind::dynamic));
+    follow.sync(scene, {}, true);
+    follow.flush(scene);
+    // Every ray down hits exactly where height_at has ground, and nothing where it has none (off
+    // the triangles' own edges, where a ray grazes the ground beside the mouth).
+    int holes = 0, grounds = 0;
+    for (double z = -39.93; z <= 40.0; z += 0.7) {
+        for (double x = -39.91; x <= 40.0; x += 0.7) {
+            if (std::hypot(x, z) < 1.0 || std::hypot(x, z - 30.0) < 1.0) continue; // (under the crates)
+            const std::optional<double> h = scene.terrain.height_at(x, z);
+            const auto hit = physics.raycast({x, 50.0, z}, {0.0f, -1.0f, 0.0f}, 100.0);
+            if (h) {
+                ++grounds;
+                GIANT_CHECK(hit && std::fabs(hit->point.y - *h) < 0.01);
+            } else {
+                ++holes;
+                GIANT_CHECK(!hit || hit->point.y > 2.5); // (the crates, not ground)
+            }
+        }
+    }
+    GIANT_CHECK(holes > 100 && grounds > 1000);
+    run(physics, follow, scene, 180);
+    GIANT_CHECK(at(follow, scene, crate).y < -5.0);                       // fell through the mouth
+    GIANT_CHECK(std::fabs(at(follow, scene, beside).y - 2.5) < 0.05);     // on the ground beside it
+    // Filled again: solid again.
+    brush.op = world::BrushOp::fill;
+    changed.clear();
+    world::apply_brush(scene.terrain, brush, -6.0, 0.0, changed);
+    world::apply_brush(scene.terrain, brush, 6.0, 0.0, changed);
+    run(physics, follow, scene, 1);
+    follow.flush(scene);
+    GIANT_CHECK(scene.terrain.height_at(1.3, 0.7).value() == 2.0);
+    const auto hit = physics.raycast({1.3, 50.0, 0.7}, {0.0f, -1.0f, 0.0f}, 100.0); // (off the samples' lines)
+    GIANT_CHECK(hit && std::fabs(hit->point.y - 2.0) < 0.01);
 }
 
 GIANT_TEST("scene physics: what rested on something taken away falls; the ground first, then what falls") {

@@ -1034,6 +1034,20 @@ an offline cooker can use it without a device.
   holding tiles are drawn again, a few a frame, for readings to come).
   Fog's lamp glow and hair are not clipped (fog takes the lamp's nearest
   point on the ray, hair its middle).
+  Lamps without a tile are measured too (`LocalShadows::measure`): a
+  lamp casting no shadows (the editor gives it its id as a room id,
+  `LocalLight::room_id`, so its light keeps to its room; unshadowed
+  within) and a casting one with none to be had (past the 128, no room).
+  After the plan, those binned whose box is unknown, or grown by changes
+  (only the faces that see them), have those faces drawn on small tiles
+  of their own past the shadow tiles (24 a frame, whole lamps, nearest
+  first; 1.5 MiB more atlas; a lamp casting none from 30 cm out, its
+  own shade left out), measured and read as the rest, and shade
+  nothing. A lamp is not measured again before its reading is due (8
+  plans), and one that moved meanwhile waits twice as long each time (to
+  256: a swinging lantern's box never fits). The tower's dark room beside
+  lit ones: lamps without shadows lit it as much as ten times its own
+  floor at night (0.0077 against 0.0009, the eye held).
   A lit box is hidden texel by texel (the tower's PC run: the boxes were
   known, 100 to 140 binned by them, yet 0 to 4 hidden; a room's box over
   the ceiling is nearer than the ceiling's far end, so one nearest point
@@ -1141,7 +1155,7 @@ an offline cooker can use it without a device.
   picking the faces that see it).
   In the voxel world (lights part L4, `src/voxel_lamps.h`): each voxel
   has a lamp word beside its light word (a second buffer the size of the
-  light pool, 128 MiB by default, made with it). When a
+  light pool, 128 MiB for 32768 bricks, made with it). When a
   brick is lit (`voxel_light.slang`), the CPU lists the lamps whose sphere
   touches it (a 32 m grid; at most 8, the brightest there first; a brick
   of 2 m voxels or more with more lamps takes those in each eighth of it
@@ -1495,10 +1509,16 @@ triangles but draws ~245,000; a conifer ~500,000.
   8 GB, the longest unread going first. Change what `build_clusters`
   gives for the same triangles and that version moves on. A part's
   far form (`simplify_part`, through `assembly_far_mesh`'s `simplify`)
-  is kept the same way. A choppable tree's two cut trunks are prepared
-  on threads of their own (`ClusterCache::prepare`) while the whole
-  trunk is on the main one, so a first import takes about one trunk's
-  time, not three; a slow import's log line says its seconds step by
+  is kept the same way. An import has two halves: `prepare` reads and makes
+  everything on any thread and changes nothing, `upload_next` and
+  `commit` hand it to the renderer and the library on the main one. A
+  choppable tree's cut meshes (two whole trees and some hundreds of small
+  pieces) are prepared on four threads beside the tree itself, so a first
+  import takes about one trunk's time, not three. `load_later` does the
+  first half in the background, one file at a time on threads below the
+  frame's; `poll` uploads up to 40 meshes or 2 ms a frame, never in play,
+  then puts all of them into the library in one frame (the scene is made
+  anew once); a slow import's log line says its seconds step by
   step (file, cut, far mesh, clusters, assembly parts, upload).
 - **Files' parts** must sit beside the `.assembly` file or in a folder
   under it (no absolute paths, nothing up out of it).
@@ -1573,11 +1593,19 @@ cell's work, not the world's:
   Each frame's own passes over the instances go by cell too: the
   renderer keeps a look at each cell by its place in the frame
   (`Renderer::CellLook`: the box about its instances' spheres and about
-  their places, its meshes with their bounds and its materials, four of
-  each at most, and which have no mesh), made again only when the cell's
-  version or size changes or one of its meshes is made again with other
-  bounds. A cell whose look cannot be used (more than four meshes or
-  materials: never; a mesh not ready: until the mesh table changes) is
+  their places, its meshes with their bounds and its materials, 64 of
+  each at most, which material each instance has, and which have no
+  mesh), made again only when the cell's version or size changes or one
+  of its meshes is made again with other bounds. (At most four of each
+  until a block of towers, a dozen materials a cell, had its 300,000
+  pieces read one by one every frame.) A cell changed only in part, by
+  `CellRange::prev_version` (a ground tile made finer or coarser as the
+  camera moves, a piece that moves), has its look made new from what
+  changed alone (`Renderer::renew_look`, `RenderStats::cells_renewed`),
+  while each stays of the kind it was and within the box of the cell's
+  places; else the whole cell is looked over. A cell with glass in it
+  past or across the far field's distance goes one by one. A cell whose
+  look cannot be used (more than 64 meshes or materials: never; a mesh not ready: until the mesh table changes) is
   remembered as such and looked at one by one, not looked at again each
   frame. A cell wholly within the far field's
   distance whose meshes are all ready and none skinned is drawn whole,
@@ -1668,7 +1696,19 @@ cell's work, not the world's:
   load radius, as before); only her own cell comes, so past the far
   ground (`far_radius_2`) she stands on one tile; and she appears at that
   distance without a fade. A giant a game moves or grows needs no
-  entry: her cell differs from its file, so it stays loaded. An
+  entry: her cell differs from its file, so it stays loaded. Play's live
+  things hold their cells too (`live_cells.h`, `WorldStreaming::set_held`,
+  `get_world` `held`): walking, falling and knocking over keep where
+  things are as poses over the scene (walkers, physics bodies, ragdolls,
+  broken kits' loose pieces), so a cell let go would bring them back as
+  its file has them. A cell holding one that moved off its entity (over
+  0.25 m or about 5 degrees) stays, and loads if on disk, however far the
+  camera goes (deep in a dungeon: the outside goes on), where it is now
+  and where its entity is kept; for walkers and ragdolls the cells round
+  it too (the ground ahead). Worked out only on the frames unloading
+  runs (`unloads_next`, every `unload_every`). Stopping play drops the
+  poses and the hold. Known limit: no cap, so a whole town knocked over
+  and walked away from stays loaded until play stops. An
   entity moved (or put back by an undo) into a cell still on disk makes
   that cell load at once, and an entity id already in the scene is
   skipped when its cell loads (the scene's copy is newer). Saving writes
@@ -1738,6 +1778,32 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   keeps its own corner (no spike, and no edge to crack along). `height_at(x, z)` is the surface exactly as the finest
   mesh draws it (two triangles a square, split on the (0, 0)-(1, 1)
   diagonal).
+- **Holes (a cave's or a dungeon's mouth).** The ground stays a height
+  field; caves and dungeons are placed meshes under it, walked into from
+  the open world with no loading screen. A NaN height is a sample with no
+  ground: every triangle with a corner there is left out alike by the
+  meshes (`tile_surface`), the physics (Jolt drops the same triangles of a
+  height field whose sample is `cNoCollisionValue`, split on the same
+  diagonal) and `height_at` (none), so what is seen is exactly what is
+  solid; `sample` gives none there. Holes are heights, so they travel
+  wherever heights go (copies, scene and cell files as `nan`, undo,
+  streaming, game saves) and a hole cut or filled is a height change
+  every follower takes (meshes, physics, scatter and grass: none in a
+  hole, since they ask `height_at`; GPU grass reads NaN and plants
+  nothing). `sculpt_terrain` cuts one (`op` `hole`: no ground where the
+  brush is at least half) and fills one (`fill`: level with the mean of
+  the ground round it as it was: what the dab reaches, or inside a mouth
+  wider than the dab the ground a little past it; none near: `height`); every
+  other brush, dent and crater leaves a hole as it is (a NaN sample is
+  skipped, so nothing creeps out of it). A tile with a hole is drawn at
+  every sample (its coarser strides' errors are unknown) and its mouth's
+  outline (ground beside a hole) is locked like a tile's edge, so far
+  levels of detail never pull it off the cave mesh that fills it. The far
+  ground's first level stands a mouth's block for ground (the mean of the
+  ground in it), so a mouth is no coarse gap far off; a block all hole
+  stays one. Known limit: navigation is one height a sample, so people
+  cannot yet find their way into a dungeon under solid ground (they do
+  into an open pit, where the dungeon's floor is the lowest top).
 - **Changes.** The terrain logs the tiles set, changed (`modify`) and
   removed, as the scene logs entities (`take_changes`; a new, copied or
   assigned terrain is "all").
@@ -2229,7 +2295,11 @@ cut into tiles, one per world cell, kept in `Scene::terrain`:
   slope, noise thinning, distance to water), added when missing so a user
   edits the rule once. Its `area` and `outline` go in as nodes after each
   graph's first points (`points`); dense layers take them as their own
-  `area` and `outline` and keep out of water (grass masks, below). Reeds and shore stones are made `along` the
+  `area` and `outline` and keep out of water (grass masks, below). Its
+  rocks lie along the banks and, large, in a row across a river at each of
+  its steps (`along`'s `sides` steps, `ScatterLine::steps`: from the river's
+  own levels, so they are placed again when a step comes or goes, not when the water only
+  rises or sinks; rivers wider than 8 m get as many as 8 m holds). Reeds and shore stones are made `along` the
   water's lines rather than sampled everywhere and filtered. The trailside
   preset (roads piece 6: rocks, roots, sticks, pebbles) is made `along` the
   recipe's paths alone, all out from a path's edge (none on a road's
@@ -3430,8 +3500,18 @@ moved, turned off or given other numbers, and the ground follows.
   width), stretches shorter than a width taken into the one before, and
   its bed carved to match: pools 1.5 depths deep, pools and riffles every
   six widths, steps every two and a half widths each level to its lip with
-  a pool scoured below, a cascade's boulder bed (its `seed`'s noise), a
+  a pool scoured below (closer where one would drop more than 1.2 m, never
+  under 4 m apart: `step_spacing`), a cascade's boulder bed (its `seed`'s noise), a
   plunge pool below a fall as deep as half the drop (at most three depths).
+  The water steps with the bed (`stepped_levels`): it drops over each
+  riffle's or step's lip and stands all but level to the next, always at or
+  under its even slope, so it keeps within its banks. A step drops at 70 %
+  and by less than a waterfall's 1.5 m, counting what the ground above it has
+  just dropped, no two steps alike in length; a river up to 8 m wide steps
+  whole, a wider one less and less (`step_share`), from 20 m only 0.3 of it: a
+  swell over its boulders, no stairs from bank to bank; over a ledge of the ground's own
+  the water is left as it falls. A river too long for all its steps
+  (`k_max_water_points`) is drawn from lip to lip where they are left out.
   Beds are blended over a width either side where one class meets another
   (not at a fall). Across, the bed rises as a parabola to an edge 0.3 m over
   the water; past the edge the ground is brought to the edge, fading out
@@ -4194,9 +4274,68 @@ kit change) mends it too, while a colour change keeps the break.
 
 Known limits: `impact` walks every entity (fine for a town; a cell index
 later); loose pieces stay in their kit's render cell however far they roll;
-mesh and decal pieces never come loose (only cubes, spheres and planes
-collide, and no sphere flattened under a centimetre); the part index assumes every piece built a shape; damage is not
-saved (N4 part 8); pieces break whole, never into smaller bits.
+decal pieces never come loose, nor a mesh piece without a hull (only
+cubes, spheres, planes and hulls collide, and no sphere flattened under a
+centimetre); the part index assumes every piece built a shape; damage is not
+saved (N4 part 8); a hand-made kit's pieces break whole (a pre-cut file's
+come apart by level, below).
+
+### Pre-cut breakable files (destruction PR 1)
+
+A glTF file cut in Blender as `docs/breakable-files.md` says (a root empty
+with the extra `giant_breakable`, an optional `<name>_whole`, pieces named
+`L1_` to `L4_` nested by parenting, optional `<piece>_col` convex children,
+and the extras `giant_material`, `giant_strength`, `giant_support`,
+`giant_anchor`) is read by `geometry::read_breakable_gltf`
+(`giant/geometry/breakable.h`): each piece's transform relative to the root,
+its level, its parent, its material (its own, else inherited), and a hull
+of at most 64 points (`hull_points`: the `_col` child's points if it has
+one, else its mesh's; farthest points along spread directions (passes of 64 to 512) when
+there are more). What is wrong with an object (no level in its name, a
+level that does not follow its parent's, under 5 cm, over 2000 triangles,
+over 64 children, a material no one knows, a duplicate name) is a problem
+listed per object; the piece is kept where it can be. A file without the
+root extra is an ordinary mesh file.
+
+`create_kit` with `from_file` naming such a file makes a breakable kit of
+its pieces: each a mesh piece "file|object" (the mesh library imports one
+node of a file, `geometry::import_gltf_node`, drawn in its own frame), with
+the new `KitPiece` fields `parent`, `level`, `whole`, `hull`,
+`strength`, `support` and `anchor` (saved in the scene), each with its
+file's look, and what it is made of in its material's `surface` (the file's
+`giant_material`; `stone`, `plaster` and `drywall` were added to the
+surfaces for it). Its result counts the pieces by level
+and lists the problems.
+
+In `ScenePhysics` only first-level pieces (no parent, not the whole) stand:
+a mesh piece by its hull as a `ConvexShape`. The whole is never solid; it
+is drawn while the placement stands and the first-level pieces only once it
+breaks (`world::piece_drawn`). A piece with children that comes loose is
+*split*: its children come loose in its place with its push, each its own
+body of its hull, weighing its bounds' volume times half (a Voronoi cell's
+share) times its surface's density (`surface_density`); the split piece is a `PiecePose` with
+`split` set, drawn no more. A piece's own `strength` wins over its kit's,
+for contacts, shots and blows; an `anchor` piece stands as if on the ground
+(a sign hung off a wall). `support` is read and kept for the stress solver
+(destruction PR 3).
+
+A blow splits one level: a child with children of its own comes loose
+whole, as a body of its hull. A hull's shape is costly to make (64 of them
+took 14 ms on the main thread), so each breakable kit's loose hull shapes
+are made ahead on the physics builder thread when it is first placed at a
+size (`hull_shapes`, at most 8 sizes a kit, as `whole`), each shrunk about
+its own middle; a piece that comes loose before they are ready is made
+then. Bounds of a hull are its own points' reach each way, however far the
+piece's origin is from them (Blender leaves pieces split off one object
+with that object's origin).
+
+The mesh library reads a pre-cut file's pieces at once
+(`MeshLibrary::read_file_objects`, `geometry::import_gltf_nodes`): at
+`create_kit`, and when a scene's kit asks for the first of them, rather than
+reading and parsing the file once a piece.
+
+Known limits: a loose piece does not break again when it lands
+(destruction PR 4); its weight is from its bounds, not its hull's volume.
 
 ### Falling trees (N4 part 5)
 
@@ -5767,7 +5906,7 @@ cells that grow with her limbs) hold more fine bricks than their share of
 the budget lights, so near her the shade past 4 radii, the bounce off her
 and the ground her shadow darkens follow at the round's pace (a full pool
 of 32,768 bricks at 256 a frame: two to three seconds at 60 frames a
-second) while the coarse bricks a far view shades with (from 32 to 64 of
+second; twice that with the 65,536 a 20 GiB card gets) while the coarse bricks a far view shades with (from 32 to 64 of
 her limb's radii off) are lit again ahead of it, 16 a frame of the
 default budget. A character
 changing scale grows nothing again: the hair is resized as it hangs.
@@ -6846,7 +6985,20 @@ as run through a box too when a piece of it lies across one no point is
 in: into a house through a roof thinner than a piece is long. Where the
 turned stretch never lies free, it is laid flatter onto the straight
 way, down to along it. Slack made under the ground is first lifted onto
-it.) Else a
+it.) A rope with a free end, as it is made hanging in the air with
+about half a metre or more of it clear over a solid (dropped onto a
+roof), is not through that either: from its last point clear above, the
+rest is folded back up along itself, each piece its length, or, where
+something is in the way of that (a ceiling), coiled a piece wide about
+that point, and falls onto what is under it. (It used to hang straight
+through for good: the 18 ropes left under their roofs in the second PC
+run of the nine sheds. Of 2,800 dropped from 0.7 to 3 m over pitched
+roofs, tables and balls, 2 to 30 cm thick, none runs through, has a
+point in a solid at any step or ends under a roof, and all rest within
+four minutes, most within one.) That is only for one being made: one
+judged anew where it lies (moved far, what it ran through renumbered)
+is not folded. One made in a solid or less than about 0.4 m over it (a
+lamp's chain out of a ceiling) hangs through as before. Else a
 stretch of it found inside a box with free rope
 on both sides that shares no face to be beyond runs through that box (a
 rope through a wall, a chain through a crate): it stays threaded and
@@ -7192,7 +7344,10 @@ on (by its name, when the meshes are put together) and on a sea ride the
 swell as the sea under them does (`WaterVertex::swell`; cut 2 m fine
 along and across there, at most 64 rows a stretch and 16 columns, to
 follow the waves as the sea's mesh does), so the plume is
-lit as that water and shows no edge where its current has died away; its
+lit as that water and shows no edge where its current has died away
+(and on a sea it thins out, `WaterVertex::thinned`: at its sides from half
+a width out, down its middle over 3 widths, blended over the sea already
+drawn under it, so the sea's own surf, chop and foam come through); its
 sides are still and unwhitened 0.75 widths out (a fall's pool alone
 boils right across); a river with a plume is cut again
 when the still water its ends lie in changes, not for other water; a river wholly in a lake lies still), a sea is handed over as its level and look (the renderer
@@ -7376,11 +7531,14 @@ out in lines along the current (3 to 1, on level water: sloping rapids keep
 their round lumps), over every stretch it reaches (a cut where each fade
 turns; the whitest four pools at a point, so a small fall below a great one
 never ends its trail), and out over the lake or sea a fall comes down into
-(white right across the mouth's plume, gone by its end), and each point its
-stretches' own slopes averaged, so the lighting leans smoothly where the
-geometry folds (a waterfall's corners its own, the steepest: 10). Two
-corners a cut, four cuts a stretch and three more for each pool on it (sixteen at most): the vertex cap (2^18) holds
-8,192 stretches at worst (65,536 where none fades). The waves on running water are carried downstream as a
+(white right across the mouth's plume, gone by its end), and each stretch lit by its
+own slope, turning to the next one's within half a metre of where they meet
+(`k_slope_turns`; averaged there, so the lighting leans smoothly where the
+geometry folds, and a pool between two steps lies level), a waterfall's
+corners its own, the steepest: 10. Below a small step the white thins out
+over three times its drop (`k_white_carried`). Two
+corners a cut, six cuts a stretch and three more for each pool on it (eighteen at most): the vertex cap (2^18) holds
+7,281 stretches at worst (65,536 where none fades or turns). The waves on running water are carried downstream as a
 flow map's two phases would carry a texture: the wave sum taken where
 the water was up to a second ago and a second ahead, from two starts
 half of `k_water_flow_period` (2 s) apart, each faded out as it starts
@@ -7404,7 +7562,11 @@ height fallen downhill, two phases 32 m apart faded across each one's
 wrap, the ground's pattern faded into it by how steep, its noise faded by
 the face's own pixel width, the froth falling at 4 to 12 m/s, streaked: by the ground place alone a
 face's whole height lay over a metre or two of it, its lumps grey smudges
-as tall as the fall; between the froth whole rapids and steep faces are
+as tall as the fall; down a river's own steps and steep stretches, from a
+0.2 lean, its white is threads, strands and clumps running down the
+course at 3 m/s with clear dark tongues between, `drop_drawn`: of round
+lumps each step of a brook was one flat white slab; its banks ragged,
+the white and the water run out in lobes over the last 13 cm of depth; between the froth whole rapids and steep faces are
 aerated, pale and lit through, the bed hidden) (value noise
 over the ground place, 1.6 and 0.8 m, from two starts half a period apart
 as the waves are, scaled back to one's spread where they cross-fade;
@@ -9375,6 +9537,46 @@ crossing is drawn at the physics' steps (not eased between them), the
 character still stands in the world as it is moved, and animation sees only
 its speed over the ground. Cost: 2,000 links far from a way change nothing a
 search can measure; nothing is allocated per frame.
+
+Over a link a walker's character plays a clip of its own file
+(`LinkClips`, `link_clips.h`, after the walkers' step and before the
+animation's update): the one the link names (`NavLink::clip`), or with none
+named the clip called as the way it crosses, `jump`, `drop` or `climb` (a
+drop taken upwards is a climb), so a character that has clips of those
+names leaps and climbs with nothing set (a scene made before plays them
+too; a link that names a clip the file lacks plays none). A jump or a drop
+plays once at the speed that ends it with the crossing (`LinkClips::fit`;
+0.05 to 20 times its own, over the character's tempo: one grown plays its
+clips slower, and its leap still ends as it lands); a climb goes round a
+whole number of times over what is left of the crossing (a link's own clip
+on a ladder, the kind's own whenever the crossing is a climb). Only a
+character animated now and showing its own animation is played: one with
+nothing to play or past the animation's budget is moved as it stands (and
+takes the clip up as far in as the crossing is if it becomes animated part
+way over), one a command plays keeps that, and a pose held from outside (a
+ragdoll) shows instead. At most 8 clips begin a frame (each play poses its
+character at once: 200 begun in one frame took 10 ms), the rest of a crowd
+leaping together over the next frames. A file with no such clip is asked
+once a crossing. When the crossing ends, or the walker goes, its own
+animation shows again (`AnimationState::end_play`: as `restart_saved`, but
+morphs a command holds stay held and a face goes on speaking); a clip a
+command played over the crossing's meanwhile, or a saved animation set
+meanwhile, stays for the rest of the crossing and after. View state: not
+saved, and nothing a save depends on. `get_walker` tells the clip
+(`crossing.clip`). (Stress: 48 characters to and fro over a ladder, a
+plank and a gap for five simulated minutes, three seeds, while commands
+play other clips on them, saved animations are set, characters are hidden,
+deleted and stopped, links are removed and name other clips, and the
+simulation is turned off and on: about 465 clips over 770 crossings; every
+frame whoever plays a crossing's clip is over a link, what a command
+played is still playing, and afterwards nobody plays a crossing's clip.
+1.6 us a frame for the 48. Six changes that break a rule each, made to the
+code by hand, each failed a test. Limits: a clip's own movement of the
+hips is not taken out, so a leap animated forward travels twice; the clip
+is not matched to the arc's height; a command that plays the very clip the
+crossing plays cannot be told from it and ends with the crossing; not
+tried: a ledge climbed back up, people with activities at links, a save
+loaded in mid-air.)
 
 A long way (`SearchLimits::long_trip`, 128 m, or more between its ends) is
 searched in two layers. Every tile carries a coarse map of itself
@@ -12560,6 +12762,54 @@ and load, settings), which also route the real mouse and keys to screens.
   `set_player_input` asked for goes on. It is refused under a menu or a
   loading screen. A loading screen standing ends a jump's own burst (it
   gives the same shares).
+- **Graphics picked for the PC (render/graphics_quality.h).** A game
+  looks, as it starts, at the PC it runs on: the graphics card (its name,
+  maker, own memory and whether it has mesh shaders, from the device), the
+  system's memory, the CPU's threads and the desktop size of the screen
+  its window is on (`Window::screen_mode`; the desktop's, not the window's:
+  players go fullscreen). The card is rated against an RTX 3060's 100 by
+  its name (a table of NVIDIA RTX 20 to 50, GTX 10 and 16, Titans and the
+  pro cards, AMD RX 500 to 9000, Intel Arc and the built-in graphics of
+  both; a Ti, Super, XT or GRE the table has not is its plain card; a
+  laptop's card is four fifths of its desktop namesake for the small ones
+  down to a half for the biggest, whose chips are smaller; a card not in
+  the table by its memory, but never above a 3060: an old card can have
+  much of it; an AMD or Intel one that is no RX, Pro or Arc card is built-in
+  graphics, whatever the BIOS sets aside for it). The level picked is the
+  highest the card holds at 60 frames a second at the screen's size: Ultra
+  needs 150, High 95, Medium 55 at 1080p, times (pixels / 1080p's)^0.75.
+  Then held down by memory (on the card: Ultra 9.5 GiB, High 7, Medium
+  3.5; in the system, built-in graphics' share counted with it: under 11
+  GiB Medium, under 5.5 Low), threads (under 6 Medium, under 4 Low) and a
+  card without mesh shaders (Medium: it draws geometry the slower way). So
+  the most common Steam PC (an RTX 3060, 16 GB, 1080p) is High, the 3060
+  at 1440p Medium, an RTX 5090 at 4K Ultra, built-in graphics and the Steam
+  Deck Low. The pick is kept in the game's settings with the hardware it
+  was made for (`graphics.picked_for`, which begins with the picker's
+  version, `k_picker_version`): on Auto it is made once for each PC and
+  again when the card, the memory, the threads or the screen change, or
+  the engine's table or lines do. The settings' Graphics page steps a
+  level by hand (- and +, one level from the one in use: each change draws
+  the shadow pages again and remakes the mirrors' images, once; never
+  through the levels between) and Detect again (Auto); it says when a
+  level by hand is not what the PC is recommended. `get_graphics` (also
+  for any PC given, as a dry run), `set_graphics`.
+  The levels change what frames cost, not how the world is made to look
+  (`lay_graphics_quality`, laid over the world's own render settings each
+  frame): High is the world as authored (for the RTX 3060 at 1080p);
+  Medium and Low only lower budgets, reaches and steps (cloud steps,
+  mirror sizes and reach, GI and shadow updates a frame, plants' and
+  hair's detail and reach, swaying's reach, the far field's start, the LOD
+  error; Low also leaves out water's mirror and skin relief, and what
+  poses only for it), a value the world has lower staying and a limit of
+  0 (none) capped; Ultra only raises them, a 0 that is a choice (nothing
+  sways, no GI time cap, always the far mesh) staying. Light, colour,
+  exposure, tone, ambient occlusion and the light in the air are never
+  touched; no level draws smaller than the screen and scales up, or
+  blends frames; supersampling is never picked. The editor's play lays a
+  level only when one is picked by hand (Auto there: the world as
+  authored); exported cutscenes never. game_gate sets High, so its
+  numbers stay the world's as authored.
 - **A game as a folder (N7 part 3).** `package_game` writes the open
   world, as saved, as a game into a new folder (`editor/src/game_package.h`;
   never over anything: the folder must not be there, or be empty): the
@@ -12842,6 +13092,21 @@ dimmed with "Auto" beside it (a choice reads "Auto (High)") until it is
 changed; a changed one gets the reset dot, which puts it back to automatic.
 The hover tip says the automatic value either way. The command's field
 takes the value, or null for automatic.
+
+## The Outliner's kinds (editor redesign, piece 4)
+
+Each row of the Outliner starts with an icon for what the thing is, in a
+colour (`ui/entity_kinds.h`): a person, a light, an effect, a prefab's
+part, then by shape (a model, a kit, a decal, cloth, a rope; planes,
+spheres and cubes in grey); the first kind that fits is shown. Colours
+are hues fitted to the theme and accent so they stand off its panel,
+fields, cards and a picked row at 3:1 or more (tested), worked out once
+per theme. A hidden thing's icon and name are dimmed, and an eye at the
+row's right (shown while the row is hovered, or always while hidden;
+none on a person, whom `set_person` changes) hides or shows it
+(`set_entity` visible). The row's card names its kind and prefab. A kind
+is one table entry with a test of what it fits; a feature adds its own
+with `add_entity_kind`, tried before the plain shapes.
 
 ## Asset thumbnails (editor UI plan, piece 4)
 
@@ -13260,7 +13525,10 @@ Done in N2 part 2:
   triangles' summed (a canopy's shortened, not bent out per triangle).
   Until a brick is rebuilt the old one stays; a slab that just came into
   view reads "unbuilt" and the next coarser level stands in. Bricks live in
-  a fixed GPU pool (`RendererDesc::voxel_bricks`, 32768 = 68 MiB) with one
+  a fixed GPU pool (`RendererDesc::voxel_bricks`; 0, the default, by the
+  GPU's memory, `voxel_bricks_for`: 32768 = 68 MiB under 10 GiB, 49152
+  under 20 GiB, 65536 from there: inside a block of nine 40-storey towers
+  full of rooms about 48,000 are wanted round the camera) with one
   u32 slot table per level (only the changed range is copied, with no CPU
   wait); bricks that do not fit wait for room (`missing`). `probe_voxels`
   reads a CPU copy of the occupancy. The gate scene (town and 10,000
@@ -13727,14 +13995,14 @@ the view, so every mesh casts at the detail its shadow texels need.
 
 Light bouncing off the scene, and the sky's light shut out by it, from the
 lit voxel world (N2 part 5; `src/voxel_light.h`, `shaders/voxel_light.slang`,
-`shaders/voxel_gi.slang`). No ray tracing hardware, no noise to denoise and
-nothing carried over from earlier frames, so the image is as sharp moving
-as standing still.
+`shaders/voxel_gi.slang`). No ray tracing hardware, no noise on the screen and no
+history of the picture (what is averaged and what builds up is in the
+voxels, in the world), so the image is as sharp moving as standing still.
 
 - Every filled voxel has a light word in the light pool, a buffer beside
   the brick pool in the same pool indices (two u32 slots per voxel, 4 KiB a
-  brick, 128 MiB for the default 32768 bricks, made on the first frame with
-  GI; the second slot only a thin voxel's, its back face's light): the
+  brick, 128 MiB for 32768 bricks and twice that for 65536, made on the first
+  frame with GI; the second slot only a thin voxel's, its back face's light): the
   bounce and sky light reaching it (RGB, 9-bit mantissas over a
   shared exponent, `voxel::pack_light`) and a bit for whether the sun
   reaches it. A word of 0 means "not lit yet".
@@ -13761,12 +14029,31 @@ as standing still.
   much there (7.9 ms against about 1.9 on an RTX 5090); the cap holds the
   pass on a mainstream card, and light follows the sun and changes more
   slowly there instead. `last_frame.gi` has `allowed`, `ms_per_brick` and `fixed_ms`. For each filled voxel: a march through the voxel world towards
-  the sun (from its own level up) sets the sun bit, and six cones over the
-  hemisphere around its normal (one straight out, five at 60 degrees,
-  cosine weighted, 30 degree half angle) gather the light. A cone steps
+  the sun (from its own level up) sets the sun bit, and five cones (half angle's tan 0.3) over the
+  hemisphere around its normal (a sunflower's spiral, each for the same
+  share of the light by its cosine) gather the light. Each voxel's set is
+  turned about its normal and drawn in or out by a hash of its place, and
+  each face's gather is then averaged with those round it on the same
+  surface, two voxels each way (`surface_average`; the brick's own of this
+  round, the next bricks' of the last; one with something standing on it,
+  the floor under a wall, is left out and takes its neighbours' instead,
+  the darker more): together they see as with many
+  more cones, for the price of five and a few loads. (With one set for
+  all, a room's window was hit by a cone from here and missed from there,
+  and its walls were lit in blocks.) A cone steps
   out through the clipmap, sampling the level whose voxels are about half
-  its width (the coarser levels serve as its wider samples), each filled
-  voxel taking 85% of what is left (times its weight in the sample). A sample on the lit voxel's own level
+  its width, or up to 2 m finer (never under a quarter: at the 2 m level a
+  whole room is solid, and light from its window or a hole in its wall did
+  not cross it), by no more than a voxel beside anything (a longer step
+  half missed a wall a voxel thick) and one and a half through empty air on a coarser level than the voxel's own (at two, walls between two samples let the sky into shut rooms). What is met
+  stops the cone by an optical depth a voxel, `k_depth_across` head on and
+  `k_depth_along` for a surface the cone runs beside (which else stopped it
+  sample after sample: the foot of every shaded wall was about 0.6 as light
+  as it should be), and no sample takes the cone past the part of it that is
+  filled plus how far what it meets faces it (`most_stopped`: the street
+  under a cone that climbs slowly takes its share once, not again at every
+  step; adding them up shut out most of the low sky). A cone 95% stopped ends and sees no sky (the few
+  hundredths left lit shut rooms). A sample on the lit voxel's own level
   is the voxel it falls in (its neighbours' samples sit in the grid as its
   own do, a voxel over); on a coarser level it is the 2 x 2 x 2 voxels
   around the point, weighted by distance (`voxels_around`; the nearest
@@ -13778,7 +14065,8 @@ as standing still.
   cone leaves (centre less than half a voxel above its plane, taken a
   voxel above the lit voxel's centre: a surface on a voxel boundary fills
   a voxel on each side) are left out, as coarse voxels are fuller than what they hold (the sun march
-  leaves them out the same way). What a voxel sends back is lit as
+  leaves them out the same way), but not one that faces the cone
+  (`own_surface`): that is a wall across from it, never its own. What a voxel sends back is lit as
   shading lights a Lambert surface: its colour times the sun over pi
   (when its bit says the sun reaches it) plus its own light word, so
   light bounces once more each time a brick is lit again. A solid voxel's
@@ -13831,12 +14119,26 @@ as standing still.
   pool meanwhile are cleared (the voxel world numbers its placements);
   the rest keep their light until the round reaches them. If a frame's
   clears are lost (out of memory), the next frame clears them again.
+  Two changes go ahead of the round: bricks within 8 m of ones built again
+  in place (a hole blown in a wall, a door) for 90 frames, a quarter of the
+  budget after what characters' bodies take, and, when the light outside jumps from one frame to the next
+  (`light_jumped`: the clock set from dusk to noon, a cut to other
+  weather), those within 24 m of the eye for 120 frames, three quarters of
+  it: a room settles over a few rounds of its own, where the pool's takes
+  hundreds of frames each.
 - Shading looks the light up per pixel (`voxel_bounce`): on the finest
   level that holds the point, the 2 x 2 x 2 voxels around it (at the
   point itself, so a surface on a voxel boundary gets the same weight
   whichever way it faces), weighted by distance and by how far each faces
-  the same way as the surface (a wall's other side, the floor under it, do
-  not count). Where none there is lit, the next levels up; over the last
+  the same way as the surface (a wall's other side and the
+  floor under it do not count; nor, on a solid surface, a voxel turned past
+  18 degrees with a filled one before it: where a wall meets a roof the
+  voxels face between the two and see what is behind the other). Where
+  those are not enough, a solid surface takes the same surface's voxels up
+  to two away on each blend's first level, none with something standing
+  between (`bounce_along`: a wall just under its
+  ceiling; the coarser levels there hold the outside too, and drew a bright
+  line along a room's edges), then the next levels up; over the last
   brick before a window's edge it blends with the next level up, so the
   windows moving show no seams. The light replaces the flat sky and ground
   colours for diffuse, and dims the sky in reflections as much as the sky
@@ -14169,8 +14471,17 @@ foliage too, as grown for the frame's own frustum), the sun and
   view drew something in (its depth says): where all four hold
   something, in still unfaded water, that is the water's mirror and
   neither the screen's ray nor the voxel cone is traced for the pixel;
-  where none does (its sky, or past its reach) the water's own sky, the
-  screen's ray and the cone stand as before, so far hills still show;
+  where none does (its sky, or past its reach) the water's own sky and the
+  screen's ray stand as before, and the cone with them where
+  `RenderSettings::planar_water_cone` asks for it (off by default: water
+  with the view leaves the voxels' reflection out, the costliest part of
+  its shading, 0.5 to 1.9 ms of a 1920 x 1080 screen of sea on an RTX
+  5090, whose coarse light lay on a choppy sea near a wooded shore as
+  murky green patches; what is big still draws past the view's reach, so
+  far hills still show; water without the view, a river, and what lies
+  past its reach trace the cone as before, faded in over the image's
+  last tenth and the reach's, and a sea within 8 m of its plane, a
+  gale's crests and troughs, counts as in the view);
   between, the image lies over them by its share. The cone need not
   look where the view saw nothing: along the still surface's mirror
   direction (a ray running on from the mirrored eye through the point)

@@ -67,7 +67,7 @@ Json item_schema() {
               {"metallic", number(0, 1, "Default 0.")},
               {"emissive", triple(0, 1000, "Default none.")},
               {"surface",
-               {{"enum", {"standard", "flesh", "wood", "glass", "dirt", "foliage", "brick", "concrete", "metal"}},
+               {{"enum", {"standard", "flesh", "wood", "glass", "dirt", "foliage", "brick", "concrete", "metal", "stone", "plaster", "drywall"}},
                 {"description", "What bullets meet (set_entity's surface). Default standard; trees are wood."}}},
               {"sway", number(0, 4, "How it bends in the wind (set_entity's sway): 1 a tree, 2 to 3 grass. "
                                     "Default 0.")},
@@ -139,7 +139,9 @@ Json graph_schema() {
                                      "places: this tag); around: the places' tag."}}},
           {"fade", number(0, 256, "distance_to: metres inside min and max over which the density fades to 0. Default 0.")},
           {"offset", number(-256, 256, "along: metres out from the line's edge (middle: from its middle). Default 0.")},
-          {"sides", {{"enum", {"both", "left", "right", "middle"}}, {"description", "along: default both."}}},
+          {"sides", {{"enum", {"both", "left", "right", "middle", "steps"}},
+                     {"description", "along: default both. steps: a row from bank to bank at each step a river's water drops "
+                                     "over (rivers with water only), offset metres down from its lip: boulders for it to drop over."}}},
           {"count", {{"type", "integer"}, {"minimum", 1}, {"maximum", 256}, {"description", "around: points a place."}}},
           {"from", pair(-1e8, 1e8, "area: [x, z] a corner.")},
           {"to", pair(-1e8, 1e8, "area: [x, z] the opposite corner.")},

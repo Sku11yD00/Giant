@@ -694,10 +694,30 @@ inline ai::Json grime_schema() {
                 {"description", "How much copies of it differ in brightness: each placed copy (entity, kit "
                                 "piece, scattered item) keeps a tone of its own, its colour times 1 - v/2 to "
                                 "1 + v/2, so repeated walls, curbs, crates and rocks do not look cloned. "
-                                "Automatic by surface (brick and wood 0.18, concrete 0.14, metal 0.08, dirt "
-                                "0.22, foliage 0.16, standard 0.12, flesh 0; skin, eyes, hair cards and glass "
+                                "Automatic by surface (brick and metal 0.08, concrete 0.07, stone 0.1, "
+                                "plaster 0.06, drywall 0.05, wood 0.14, dirt "
+                                "0.22, foliage 0.16, standard 0.1, flesh 0; skin, eyes, hair cards and glass "
                                 "none); 0 turns it off; null: automatic again. On a mesh in parts, every part "
-                                "takes the entity's."}}}}},
+                                "takes the entity's."}}},
+              {"noise",
+               {{"type", {"number", "null"}},
+                {"minimum", 0},
+                {"maximum", 1},
+                {"description", "Large soft blotches of dirt and wear laid in the world, so a row of walls or "
+                                "a pavement runs on across its pieces with no seam or repeat: darker and a "
+                                "little rougher where dirtier, colour times 1 - 0.6v to 1 + 0.6v at the "
+                                "extremes. Things that can move (not a fixed body, or swinging) carry theirs "
+                                "with them; characters, cloth, ropes and very smooth things (roughness under 0.1) "
+                                "take none. Automatic by surface (concrete, brick and stone 0.35, dirt 0.3, metal, "
+                                "plaster and standard 0.2, drywall 0.08, wood 0.15, foliage 0.1, flesh 0); 0 turns it off; null: automatic again."}}},
+              {"noise_size",
+               {{"type", {"number", "null"}},
+                {"minimum", world::k_grime_noise_size_min},
+                {"maximum", world::k_grime_noise_size_max},
+                {"description", "Metres across the largest blotches (a finer layer half as large over them). "
+                                "Automatic by surface (concrete, dirt, stone and plaster 4, brick, drywall and "
+                                "standard 3, metal and "
+                                "foliage 2, wood 1.5); null: automatic again."}}}}},
             {"description", "Grime laid over the material where it is drawn, automatic by its surface "
                             "until a value is given. Under decals; not on the ground (its layers have "
                             "their own drift), skin, eyes, hair cards or glass."}};
@@ -705,23 +725,28 @@ inline ai::Json grime_schema() {
 
 // Applies `json` (grime_schema) to `grime`.
 inline void apply_grime(const ai::Json& json, world::Grime& grime) {
-    if (json.contains("copy_tone")) {
-        const ai::Json& v = json["copy_tone"];
-        grime.copy_tone = v.is_null() ? std::optional<float>{} : std::optional<float>{v.get<float>()};
-    }
+    const auto apply = [&json](const char* key, std::optional<float>& value) {
+        if (json.contains(key)) {
+            const ai::Json& v = json[key];
+            value = v.is_null() ? std::optional<float>{} : std::optional<float>{v.get<float>()};
+        }
+    };
+    apply("copy_tone", grime.copy_tone);
+    apply("noise", grime.noise);
+    apply("noise_size", grime.noise_size);
 }
 
 // How it reads back (grime_schema's shape, so it can be given back as it is): the values given, null
 // for those left automatic.
 inline ai::Json grime_json(const world::Grime& grime) {
     const auto value = [](const std::optional<float>& v) { return v ? ai::Json(*v) : ai::Json(nullptr); };
-    return {{"copy_tone", value(grime.copy_tone)}};
+    return {{"copy_tone", value(grime.copy_tone)}, {"noise", value(grime.noise)}, {"noise_size", value(grime.noise_size)}};
 }
 
 // What is drawn, automatic values and all (get_entity's `grime_drawn`).
 inline ai::Json grime_drawn_json(const world::Material& m) {
     const world::GrimeValues drawn = world::grime_of(m);
-    return {{"copy_tone", drawn.copy_tone}};
+    return {{"copy_tone", drawn.copy_tone}, {"noise", drawn.noise}, {"noise_size", drawn.noise_size}};
 }
 
 } // namespace giant::editor

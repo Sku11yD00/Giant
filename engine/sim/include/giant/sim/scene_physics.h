@@ -38,6 +38,7 @@
 #include "giant/sim/physics.h"
 #include "giant/world/scene.h"
 
+#include <atomic>
 #include <deque>
 #include <memory>
 #include <optional>
@@ -103,6 +104,9 @@ struct PiecePose {
     // pieces jostling one another, awake but going nowhere).
     u32 creeping = 0;
     static constexpr float k_creep = 0.05f; // m/s (and rad/s over 2)
+    // Came loose as the pieces cut from it (world::KitPiece::parent): drawn no more, no body; `at`
+    // is where it stood.
+    bool split = false;
     bool moving() const { return still < k_still; }
     // At rest for good: still, or creeping for k_still updates (its body may give way when room is
     // wanted: ScenePhysicsSettings::max_loose).
@@ -348,6 +352,20 @@ private:
         std::shared_ptr<const Broken> pieces;
     };
     mutable std::unordered_map<std::string, std::vector<Whole>> m_whole; // whole()'s, by kit
+    // A kit's loose hull pieces' shapes at one placement size, made ahead on m_builder (a convex
+    // hull is costly: 64 of them made when a piece splits stalled a frame 14 ms).
+    struct HullShapes {
+        std::vector<PreparedShape> shapes; // by piece; invalid: none (not a hull piece)
+        std::atomic<bool> done{false};
+    };
+    struct Hulls {
+        Vec3 scale{};
+        std::shared_ptr<HullShapes> made;
+    };
+    mutable std::unordered_map<std::string, std::vector<Hulls>> m_hulls; // by kit, as m_whole
+    // The kit's hull shapes at `scale`, started on m_builder the first time (null past k_whole_sizes,
+    // or when it has no hull pieces).
+    std::shared_ptr<HullShapes> hull_shapes(const world::Kit& kit, const Vec3& scale) const;
     std::unordered_set<world::EntityId> m_worn;         // placements with wear (strike)
     // Entities to look at: those changed (queued once), then the scene's in
     // turn after an "all"; new dynamic ones go to their own queue to wait
@@ -371,8 +389,8 @@ private:
     std::unordered_set<world::CellCoord, world::CellCoordHash> m_tile_queued;
     std::vector<world::CellCoord> m_building;
     std::deque<BodyId> m_tiles_leaving; // of tiles taken away: let go a share a sync
-    WaitGroup m_builds;
-    JobSystem m_builder{1}; // last: its jobs end before the rest goes
+    mutable WaitGroup m_builds;
+    mutable JobSystem m_builder{1}; // last: its jobs end before the rest goes
 };
 
 } // namespace giant::sim
