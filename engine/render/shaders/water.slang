@@ -935,7 +935,10 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
     }
     o.course = float3(0.0, 0.0, 0.0);
     if ((look & k_fall_bit) == 0u && ((look >> 22u) & 0xffu) != 0u) {
-        o.course = float3(float(((look >> 22u) & 0xffu) - 1u) / 4.0, float((look >> 9u) & 0x1fffu) * (k_course_period / 8191.0), 1.0);
+        // (k_water_course_rapids: the rapids' whole steps, and what is left of the quarter metre across.)
+        const float left = (frac(rapids) - 0.5) / 0.99;
+        rapids = floor(rapids) / 1023.0;
+        o.course = float3((float(((look >> 22u) & 0xffu) - 1u) + left) / 4.0, float((look >> 9u) & 0x1fffu) * (k_course_period / 8191.0), 1.0);
     }
     o.rapids = rapids;
     // (What rides the swell lies as the sea: how far it has thinned out over it in the slope's place.)

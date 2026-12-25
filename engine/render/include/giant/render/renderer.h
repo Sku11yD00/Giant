@@ -1894,6 +1894,7 @@ inline constexpr u32 k_max_far_tiles = 1u << 18;
 // What one frame draws at most (the rest are left out: RenderStats::water_overflow).
 inline constexpr u32 k_max_water_vertices = 1u << 18;
 inline constexpr float k_water_course_period = 512.0f;             // metres down a river its own place wraps at (WaterVertex::course_along)
+inline constexpr float k_water_course_rapids = 1023.0f;            // a coursed vertex's rapids: this many steps, and in the fraction what is left of its quarter metre across
 inline constexpr float k_water_course_across_most = 254.0f / 4.0f; // metres across it, at most
 inline constexpr u32 k_max_water_triangles = 1u << 18;
 inline constexpr u32 k_max_water_looks = 256;
