@@ -699,6 +699,7 @@ struct KitPiece {
 // A reusable assembly of pieces (a modular wall, a house, a tree with its
 // rocks): placed any number of times by kit entities, which all share its
 // meshes and materials. Changing a kit changes every placement.
+constexpr float k_max_kit_hold = 1000.0f; // Kit::hold
 constexpr float k_default_kit_strength = 1500.0f; // a 100 kg rock at 15 m/s
 constexpr float k_max_kit_strength = 1e9f;
 // A breakable kit's glass pieces (Material::glass, or Surface::glass: windows) give way at this
@@ -715,6 +716,10 @@ struct Kit {
     // The blow a piece takes before it comes loose, newton seconds: about
     // the mass times the speed of what strikes it (0: k_default_kit_strength).
     float strength = 0.0f;
+    // How well built it is, once pieces of it are gone: what is left takes this times what its
+    // material's makers allow for (a wall out is borne, most of a storey is not). Under 1 shoddy,
+    // 0: never weighed, it stands while its pieces touch.
+    float hold = 1.0f;
     bool operator==(const Kit&) const = default;
 };
 // The blow a kit's piece takes before it comes loose (N s): its own (KitPiece::strength), else the

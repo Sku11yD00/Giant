@@ -28,6 +28,7 @@
 #include "giant/core/types.h"
 #include "giant/world/water.h"
 
+#include <array>
 #include <memory>
 #include <functional>
 #include <optional>
@@ -76,12 +77,28 @@ struct HeightShape {
 };
 using Shape = std::variant<BoxShape, SphereShape, CapsuleShape, ConvexShape, HeightShape>;
 
+struct PreparedShapeData;
+
+// A body's shape made ahead (PhysicsWorld::prepare): the costly part of
+// adding a body (a 128-sample height field takes about a millisecond).
+// Cheap to copy; invalid when the description was not.
+class PreparedShape {
+public:
+    bool valid() const { return m_data != nullptr; }
+    const PreparedShapeData* data() const { return m_data.get(); }
+
+private:
+    friend class PhysicsWorld;
+    std::shared_ptr<const PreparedShapeData> m_data;
+};
+
 // One shape of a body, placed in the body's frame. A body of several
 // parts is one rigid compound (a house's walls and roof).
 struct Part {
     Shape shape;
     Vec3 offset{};
     Quat rotation{};
+    PreparedShape ready{}; // one shape made ahead (of a body of one part, not placed): used, not `shape`
 };
 
 struct BodyDesc {
@@ -374,20 +391,6 @@ struct RagdollBoneOf {
     u32 bone = 0;
 };
 
-struct PreparedShapeData;
-
-// A body's shape made ahead (PhysicsWorld::prepare): the costly part of
-// adding a body (a 128-sample height field takes about a millisecond).
-// Cheap to copy; invalid when the description was not.
-class PreparedShape {
-public:
-    bool valid() const { return m_data != nullptr; }
-
-private:
-    friend class PhysicsWorld;
-    std::shared_ptr<const PreparedShapeData> m_data;
-};
-
 class PhysicsWorld {
 public:
     // Steps run on `jobs` (which must outlive the world).
@@ -419,6 +422,8 @@ public:
     // have rested on one are woken (`wake_neighbours`; off when the whole
     // world is going).
     void remove(BodyId id);
+    // Where its weight's middle is (none: no such body).
+    std::optional<DVec3> centre_of_mass(BodyId id) const;
     void remove_many(std::span<const BodyId> ids, bool wake_neighbours = true);
     // Every body gone at once (a new scene): the world starts afresh and the
     // old one is let go on a thread of its own. Every body id handed out
@@ -435,6 +440,13 @@ public:
     // on a fixed body where it was).
     void set_transform(BodyId id, const DVec3& position, const Quat& rotation);
     void set_velocity(BodyId id, const Vec3& linear, const Vec3& angular);
+    // Puts heaps of dynamic bodies, each as good as at rest, to sleep where they lie. One that a
+    // body awake may touch stays awake, unless that one's heap sleeps with it: what lies on a lift
+    // or in a hand goes with it, however slowly it moves.
+    void rest(std::span<const std::vector<BodyId>> heaps);
+    // Three points of a body by which its rest is told: its centre of mass, and the ends of its two
+    // longest sides through it (nullopt: no such body).
+    std::optional<std::array<DVec3, 3>> rest_points(BodyId id) const;
     // A dynamic body pushed by `impulse` (N s) at `point` (a bullet's
     // blow: it may turn as well as move); wakes it. Other bodies (and
     // characters') are left alone.

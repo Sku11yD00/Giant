@@ -4365,8 +4365,42 @@ The mesh library reads a pre-cut file's pieces at once
 `create_kit`, and when a scene's kit asks for the first of them, rather than
 reading and parsing the file once a piece.
 
-Known limits: a loose piece does not break again when it lands
-(destruction PR 4); its weight is from its bounds, not its hull's volume.
+Known limit: a loose piece's weight is from its bounds, not its hull's volume.
+
+### Weighing what is left, and falling in chunks (destruction PR 3)
+
+A breakable kit with pieces gone is weighed (`engine/sim/stress.h`): its
+pieces are rigid blocks, their contacts bonds that stretch, shear, bend and
+twist, and the weights are balanced to the ground by conjugate gradients
+(preconditioned by each block's own 6x6 and a coarse solve over at most about
+64 lumps; 720 blocks take 18 to 25 iterations). Nobody sets strengths: a bond
+takes its material's safety, times the kit's `hold`, times what it carries in
+the whole building, or what nine in ten of its joints stay under if that is
+more (a wall that bears little still takes its share when its neighbour goes).
+
+`ScenePhysics` asks on the builder thread and takes the answer
+`k_strain_steps` fixed steps later (one more for every 100 pieces being weighed),
+neither sooner nor later whatever the frame rate or the workers, so a collapse is
+the same every run; the most overloaded bonds give, what loses its hold falls
+and the rest is weighed again, so a collapse runs through a building. A
+giant's limb pushing on a piece is a load on it. An answer that did
+not settle gives nothing.
+
+A joint never takes less than a share of what its material stands
+(`MaterialStrength::bears`): brickwork bears a thousandth, and must not run apart for
+one brick out.
+
+What falls still joined is one body of at most `k_most_chunk` pieces; a
+hard landing breaks off the pieces nearest the blow (a quarter at most at
+once, `breaks_per_step` bodies a step), and goes on breaking from its foot
+up until the blow is spent (`Chunk::unspent`), what comes off thrown out from
+under it: a tower dropped a storey crumbles, it does not stand on. One held up
+only by loose pieces under it (`Chunk::pinned`) gives way the same.
+A heap sleeps once nearly all its pieces lie still (`rest_heaps`, by three
+points of each body as Jolt does), unless something else awake touches it.
+Every hull's shape is made ahead on the builder (`HullShapes`): bodies made
+as a building comes down are put together from them. Settings `stress` and `chunks` of
+`ScenePhysicsSettings` turn either off.
 
 ### Cutting any mesh to break, and guessing what it is made of (destruction PR 1b)
 

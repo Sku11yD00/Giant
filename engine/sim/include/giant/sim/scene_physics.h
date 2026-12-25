@@ -38,6 +38,7 @@
 #include "giant/sim/physics.h"
 #include "giant/world/scene.h"
 
+#include <array>
 #include <atomic>
 #include <deque>
 #include <memory>
@@ -72,6 +73,14 @@ struct ScenePhysicsSettings {
     // two fixed steps each update, smooth at any frame rate. Off: where the
     // last step left them (a test that checks poses against bodies).
     bool smooth = true;
+    // A breakable kit with pieces gone is weighed (stress.h): what is left carrying too much gives,
+    // and what that held falls. Off: only what nothing touches any more falls.
+    bool stress = true;
+    // What falls still joined falls as one body (the top of a tower, a slab of wall) and comes apart
+    // where it lands; off: every piece by itself from the start.
+    bool chunks = true;
+    // Bodies made at most a step by loose things breaking up as they land.
+    u32 breaks_per_step = 256;
 };
 
 struct ScenePhysicsStats {
@@ -88,6 +97,9 @@ struct ScenePhysicsStats {
     u32 loose_pieces = 0;   // their pieces falling (or fallen) as bodies of their own
     u32 rubble = 0;         // their pieces come down as rubble (no body: far off, or past max_loose)
     u32 kept_pieces = 0;    // their pieces down as the scene's kept damage says (no body)
+    u32 chunks = 0;         // bodies of several pieces still joined, falling or fallen
+    u32 straining = 0;      // broken placements being weighed: they may give further
+    u32 bonds_gave = 0;     // joints between pieces given way under what they carried
 };
 
 // A breakable kit's piece, come loose: where it is (its world transform).
@@ -250,6 +262,8 @@ public:
     bool clear(usize others = 0);
 
 private:
+    struct Frame;  // a breakable kit as the stress solver sees it
+    struct Strain; // a broken placement being weighed
     struct Broken; // a breakable kit placement with pieces loose
     struct Tracked {
         BodyId body = k_no_body; // a broken kit's: the pieces still standing (k_no_body: none)
@@ -292,7 +306,8 @@ private:
     std::shared_ptr<const Broken> whole(const world::Kit& kit, const Vec3& scale) const;
     // Loose pieces at rest (not moving) given up as bodies to make room for `want` more, the
     // farthest from the camera first: they stay where they lie, as rubble. Returns how many.
-    usize retire_still(usize want);
+    usize retire_still(usize want, BodyId but = k_no_body);
+    u64 m_none_still = ~u64{0}; // the step it last found fewer than wanted: no use looking again in it
     BodyDesc entity_body(const world::Kit* kit, const world::Entity& e) const;
     // The scene's kept record of `e` while it still matches it (null: none).
     const world::KeptKit* kept_of(const world::Scene& scene, const world::Entity& e) const;
@@ -304,9 +319,55 @@ private:
     // A broken kit's bodies gone (into `gone`), its pieces drawn whole again.
     void mend(world::EntityId id, Tracked& t, std::vector<BodyId>& gone);
     // Pieces of a breakable kit come loose (with what they held up), each
-    // pushed by its `pushes` entry (m/s). Returns how many came loose.
-    usize loosen(world::EntityId id, Tracked& t, const std::vector<std::pair<u32, Vec3>>& pushes);
+    // pushed by its `pushes` entry (m/s). Returns how many came loose. `given`: bonds of it gave
+    // way (Broken::cut): what they held falls though nothing is pushed.
+    usize loosen(world::EntityId id, Tracked& t, const std::vector<std::pair<u32, Vec3>>& pushes, bool given = false);
+    // A broken placement to be weighed again in a moment (the stress solver, on m_builder), and the
+    // answers in: overloaded bonds give, what loses its hold falls. Returns how many pieces fell.
+    void strain(world::EntityId id);
+    // A limb (`by`) pushing on a standing piece with `force` (N, world): it bears on the joints too.
+    void push(world::EntityId id, const Tracked& t, u32 piece, BodyId by, const Vec3& force);
+    usize settle_strains();
     void break_from_hits();
+    // Pieces falling still joined: its body lies about the placement's origin.
+    struct Chunk {
+        std::vector<u32> pieces;      // in order
+        std::vector<u32> part_pieces; // which piece each of its body's parts is
+        // What is left of the blow it landed with, in pieces it still breaks off, and the step the
+        // next come off (it crumbles from below, not all in a frame).
+        u32 unspent = 0;
+        u64 crumbles = 0;
+        // Come loose over other loose pieces: if it has not come down by `crumbles`, pinning them
+        // where they were, it gives way under its own weight from the foot up until it does (a
+        // building does not stand on columns that were cut).
+        std::optional<DVec3> pinned{}; // where it came loose
+        double drop = 0.0;             // how far it has gone then, if it fell
+        double tall = 0.0;             // looked at again while it reaches so high over the building's foot (m)
+    };
+    struct HullShapes; // (below)
+    std::shared_ptr<Chunk> chunk_of(const world::Kit& kit, const Vec3& scale, std::span<const u32> pieces) const;
+    // `pieces` by which are joined to one another (each group in order, k_most_chunk at most).
+    std::vector<std::vector<u32>> joined(const Broken& b, std::span<const u32> pieces) const;
+    // One loose body of `pieces` of a placement standing (or falling) at `at`; `shape` its ready
+    // shape, if there is one.
+    BodyDesc loose_body(world::EntityId id, const world::Kit& kit, const Broken& b, std::span<const u32> pieces,
+                        const world::Transform& at, const HullShapes* hulls, PreparedShape& shape) const;
+    // A blow on a loose body: on which piece, how many times its strength, how it is thrown.
+    struct Landing {
+        BodyId body = k_no_body;
+        u32 piece = 0;
+        float times = 0.0f;
+        Vec3 push{};
+    };
+    // One loose body breaks up under its blows (all of the one body); `crumbling`: a chunk going on
+    // breaking of the blow it landed with. Returns the bodies made.
+    usize break_loose(std::span<const Landing> hits, bool crumbling = false);
+    // Bodies by body, the hardest blow first, k_most of a step's budget; how many bodies are left of it.
+    void break_all(std::vector<Landing>& landings);
+    // The chunks whose next pieces come off by now, each struck at its foot.
+    void crumble();
+    // Whether what holds still under a chunk is what stands for good (ground, a terrace), not loose pieces.
+    bool rests(const Chunk& chunk, const Broken& b, const BodyState& at) const;
     // Where a loose piece placed `at` comes down as rubble: thrown by
     // `push`, flat on what is under it (`base`: the building's foot, if nothing).
     world::Transform rubble_at(world::EntityId id, const world::KitPiece& piece, const world::Transform& at,
@@ -346,9 +407,17 @@ private:
     std::unordered_map<world::EntityId, std::vector<PiecePose>> m_piece_poses;
     struct PieceOf {
         world::EntityId entity = 0;
-        u32 piece = 0;
+        u32 piece = 0; // its first
+        std::shared_ptr<const Chunk> chunk; // several still joined (null: one)
     };
     std::unordered_map<BodyId, PieceOf> m_piece_bodies; // loose pieces' bodies
+    // Lets a kit's loose pieces sleep together once nearly all of them lie still: a heap of hundreds
+    // stays awake for half a minute for the one or two wedged pieces the solver goes on pushing out
+    // of others. Looked at every so many physics steps.
+    void rest_heaps();
+    u64 m_rest_at = 0;                                                // the step of the last look
+    std::unordered_map<BodyId, std::array<DVec3, 3>> m_rest_points; // where those awake were then
+    std::vector<BodyId> m_crumbling;                    // chunks with a blow unspent (Chunk::unspent)
     // Bodies drawn on their way between two steps (smooth): posed again each
     // update until a step leaves them still; in id order.
     std::vector<BodyId> m_blending;
@@ -364,8 +433,13 @@ private:
     mutable std::unordered_map<std::string, std::vector<Whole>> m_whole; // whole()'s, by kit
     // A kit's loose hull pieces' shapes at one placement size, made ahead on m_builder (a convex
     // hull is costly: 64 of them made when a piece splits stalled a frame 14 ms).
+    // Each hull by itself too, as it stands and a hair smaller (loose): a building's body and a
+    // chunk's are made of them (every hull of 2,000 pieces made again at each step of a collapse
+    // stalled frames 60 to 170 ms).
     struct HullShapes {
         std::vector<PreparedShape> shapes; // by piece; invalid: none (not a hull piece)
+        std::vector<std::vector<PreparedShape>> stands; // by piece, by hull (KitPiece::hull_parts)
+        std::vector<std::vector<PreparedShape>> loose;
         std::atomic<bool> done{false};
     };
     struct Hulls {
@@ -377,6 +451,8 @@ private:
     // or when it has no hull pieces).
     std::shared_ptr<HullShapes> hull_shapes(const world::Kit& kit, const Vec3& scale) const;
     std::unordered_set<world::EntityId> m_worn;         // placements with wear (strike)
+    std::unordered_map<world::EntityId, Strain> m_strains; // broken placements being weighed
+    u32 m_gave = 0; // bonds given way since the simulation began
     // Entities to look at: those changed (queued once), then the scene's in
     // turn after an "all"; new dynamic ones go to their own queue to wait
     // for what they could land on.
@@ -400,6 +476,7 @@ private:
     std::vector<world::CellCoord> m_building;
     std::deque<BodyId> m_tiles_leaving; // of tiles taken away: let go a share a sync
     mutable WaitGroup m_builds;
+    WaitGroup m_weighings; // settle_strains' jobs
     mutable JobSystem m_builder{1}; // last: its jobs end before the rest goes
 };
 

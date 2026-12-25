@@ -363,14 +363,18 @@ bool valid_desc(const BodyDesc& d) {
 
 bool placed(const Part& p) { return p.offset != Vec3{} || !(p.rotation == Quat{}); }
 
+JPH::RefConst<JPH::Shape> part_shape(const Part& p, bool moving) {
+    return p.ready.valid() ? p.ready.data()->shape : make_shape(p.shape, moving);
+}
+
 // The body's parts as one shape: a part alone, a part moved or turned, or a
 // compound of what parts could be made. Null when none could.
 JPH::RefConst<JPH::Shape> body_shape(const BodyDesc& d) {
     if (d.parts.empty()) return nullptr;
     const bool moving = d.motion != Motion::fixed;
-    if (d.parts.size() == 1 && !placed(d.parts[0])) return make_shape(d.parts[0].shape, moving);
+    if (d.parts.size() == 1 && !placed(d.parts[0])) return part_shape(d.parts[0], moving);
     if (d.parts.size() == 1) {
-        JPH::RefConst<JPH::Shape> inner = make_shape(d.parts[0].shape, moving);
+        JPH::RefConst<JPH::Shape> inner = part_shape(d.parts[0], moving);
         if (inner == nullptr || !finite(d.parts[0].offset) || !finite(d.parts[0].rotation)) return nullptr;
         JPH::ShapeSettings::ShapeResult r =
             JPH::RotatedTranslatedShapeSettings(to_jolt(d.parts[0].offset), to_jolt(d.parts[0].rotation), inner)
@@ -380,7 +384,7 @@ JPH::RefConst<JPH::Shape> body_shape(const BodyDesc& d) {
     JPH::StaticCompoundShapeSettings compound;
     u32 made = 0;
     for (const Part& p : d.parts) {
-        JPH::RefConst<JPH::Shape> inner = make_shape(p.shape, moving);
+        JPH::RefConst<JPH::Shape> inner = part_shape(p, moving);
         if (inner == nullptr || !finite(p.offset) || !finite(p.rotation)) continue; // left out, not the whole body
         compound.AddShape(to_jolt(p.offset), to_jolt(p.rotation), inner);
         ++made;
@@ -2539,6 +2543,11 @@ std::optional<BodyState> PhysicsWorld::state(BodyId id) const {
     return s;
 }
 
+std::optional<DVec3> PhysicsWorld::centre_of_mass(BodyId id) const {
+    if (!contains(id)) return std::nullopt;
+    return from_jolt_r(m_impl->bodies_interface().GetCenterOfMassPosition(from_id(id)));
+}
+
 std::optional<LocalBounds> PhysicsWorld::local_bounds(BodyId id) const {
     if (!contains(id)) return std::nullopt;
     const JPH::RefConst<JPH::Shape> shape = m_impl->bodies_interface().GetShape(from_id(id));
@@ -2573,6 +2582,78 @@ void PhysicsWorld::set_transform(BodyId id, const DVec3& position, const Quat& r
 void PhysicsWorld::set_velocity(BodyId id, const Vec3& linear, const Vec3& angular) {
     if (!contains(id) || !finite(linear) || !finite(angular) || m_impl->is_character_body(from_id(id))) return;
     m_impl->bodies_interface().SetLinearAndAngularVelocity(from_id(id), to_jolt(linear), to_jolt(angular));
+}
+
+void PhysicsWorld::rest(std::span<const std::vector<BodyId>> heaps) {
+    if (heaps.empty()) return;
+    const JPH::BodyLockInterface& locks = m_impl->system.GetBodyLockInterfaceNoLock();
+    struct Heap {
+        std::vector<JPH::BodyID> ids;
+        std::vector<JPH::AABox> bounds;
+        JPH::AABox all;
+        bool stays = false; // awake
+    };
+    constexpr float k_near = 0.05f;
+    std::vector<Heap> ours(heaps.size());
+    std::unordered_map<BodyId, usize> heap_of;
+    for (usize h = 0; h < heaps.size(); ++h) {
+        for (const BodyId id : heaps[h]) {
+            if (!contains(id) || m_impl->is_character_body(from_id(id)) || m_impl->ragdoll_bones.contains(id)) continue;
+            const JPH::BodyLockRead lock(locks, from_id(id));
+            if (!lock.Succeeded() || !lock.GetBody().IsDynamic()) continue;
+            JPH::AABox box = lock.GetBody().GetWorldSpaceBounds();
+            box.ExpandBy(JPH::Vec3::sReplicate(k_near));
+            ours[h].ids.push_back(from_id(id));
+            ours[h].bounds.push_back(box);
+            ours[h].all.Encapsulate(box);
+            heap_of.emplace(id, h);
+        }
+    }
+    // Kept awake by what is awake and in none, then by the heaps that are.
+    const auto touched = [&](const JPH::AABox& box, std::vector<usize>& woken) {
+        for (usize h = 0; h < ours.size(); ++h) {
+            if (ours[h].stays || !ours[h].all.Overlaps(box)) continue;
+            if (std::none_of(ours[h].bounds.begin(), ours[h].bounds.end(), [&](const JPH::AABox& b) { return b.Overlaps(box); })) continue;
+            ours[h].stays = true;
+            woken.push_back(h);
+        }
+    };
+    std::vector<usize> woken;
+    JPH::BodyIDVector active;
+    m_impl->system.GetActiveBodies(JPH::EBodyType::RigidBody, active);
+    for (const JPH::BodyID id : active) {
+        if (heap_of.contains(to_id(id))) continue;
+        const JPH::BodyLockRead lock(locks, id);
+        if (lock.Succeeded()) touched(lock.GetBody().GetWorldSpaceBounds(), woken);
+    }
+    while (!woken.empty()) {
+        const usize h = woken.back();
+        woken.pop_back();
+        for (const JPH::AABox& box : ours[h].bounds) touched(box, woken);
+    }
+    for (const Heap& h : ours) {
+        if (!h.stays && !h.ids.empty()) m_impl->bodies_interface().DeactivateBodies(h.ids.data(), static_cast<int>(h.ids.size()));
+    }
+}
+
+std::optional<std::array<DVec3, 3>> PhysicsWorld::rest_points(BodyId id) const {
+    if (!contains(id)) return std::nullopt;
+    const JPH::BodyLockRead lock(m_impl->system.GetBodyLockInterfaceNoLock(), from_id(id));
+    if (!lock.Succeeded()) return std::nullopt;
+    const JPH::Body& body = lock.GetBody();
+    const JPH::Vec3 half = body.GetShape()->GetLocalBounds().GetExtent();
+    const int least = half.GetLowestComponentIndex();
+    const JPH::RVec3 centre = body.GetCenterOfMassPosition();
+    JPH::RVec3 at[3] = {centre, centre, centre};
+    for (int axis = 0, k = 1; axis < 3; ++axis) {
+        if (axis == least) continue;
+        JPH::Vec3 out = JPH::Vec3::sZero();
+        out.SetComponent(static_cast<JPH::uint>(axis), half[static_cast<JPH::uint>(axis)]);
+        at[k++] += body.GetRotation() * out;
+    }
+    std::array<DVec3, 3> out;
+    for (usize i = 0; i < 3; ++i) out[i] = {static_cast<double>(at[i].GetX()), static_cast<double>(at[i].GetY()), static_cast<double>(at[i].GetZ())};
+    return out;
 }
 
 void PhysicsWorld::add_impulse(BodyId id, const Vec3& impulse, const DVec3& point) {

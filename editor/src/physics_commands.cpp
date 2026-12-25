@@ -141,6 +141,9 @@ Json physics_json(const EditorState& state) {
             {"broken_kits", s.broken_kits},
             {"loose_pieces", s.loose_pieces},
             {"rubble", s.rubble},
+            {"straining", s.straining},
+            {"joints_gave", s.bonds_gave},
+            {"chunks", s.chunks},
             {"strikers", p.world().strikers()},
             {"blows", {{"footfall", p.blow_count(PhysicsState::BlowKind::footfall)},
                        {"limb", p.blow_count(PhysicsState::BlowKind::limb)}}},
@@ -406,7 +409,9 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
          "character), whether a `character` and the `player` (not drawn wet: it has no body to see)); `strikers`: "
          "bodies that strike what is fixed as they move into it (a giant's limbs); `blows`: since the "
          "simulation began, `footfall` (impact) and `limb` blows (a kick, a limb pushing into a wall); `marks`: "
-         "the `cracks`, `dent`, `web` (glass) and `gouge` (wood) marks blows have left (set_damage_marks).",
+         "the `cracks`, `dent`, `web` (glass) and `gouge` (wood) marks blows have left (set_damage_marks); "
+         "`straining`: broken kits being weighed, which may give further; `joints_gave`: joints between their "
+         "pieces that gave under what they carried; `chunks`: loose bodies of several pieces still joined.",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}},
          true,
          [&state](const Json&, CommandContext&) {
@@ -522,7 +527,7 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
          "is enough for come loose, pushed away, with whatever they held up. A footstep, an explosion, a "
          "wrecking ball. Scatter trees (items with `tree`) whose trunk is within reach and takes at least its "
          "strength snap and topple away from the point. Within 600 m of the camera loose pieces fall as "
-         "bodies (4096 at most); farther, or past that, they come down at once as rubble lying flat, and "
+         "bodies (4096 at most, pieces still joined one); farther, or past that, they come down at once as rubble lying flat, and "
          "trees with no trunk body (beyond about 400 m) are laid down where they fall. What comes down throws "
          "up dust, and what stands round it is marked (set_damage_marks). Stopping the simulation puts every piece back, stands every tree up and clears the dust. Returns `loosened` (pieces), `felled` (trees) and get_physics.",
          Json{{"type", "object"},

@@ -9,6 +9,7 @@ giant_module(sim
     src/physics.cpp
     src/rope.cpp
     src/scene_physics.cpp
+    src/stress.cpp
     src/swing.cpp
   DEPENDS core world
 )
@@ -30,6 +31,7 @@ giant_module_tests(sim
     tests/test_ragdoll.cpp
     tests/test_rope.cpp
     tests/test_scene_physics.cpp
+    tests/test_stress.cpp
     tests/test_swing.cpp
     tests/test_water_physics.cpp
   SHARDS 4

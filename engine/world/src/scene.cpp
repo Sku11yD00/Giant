@@ -1638,6 +1638,7 @@ Json kits_json(std::span<const Kit> kits) {
         Json kit = {{"name", k.name}, {"pieces", std::move(pieces)}};
         if (k.breakable) kit["breakable"] = true;
         if (k.strength != 0.0f) kit["strength"] = k.strength;
+        if (k.hold != 1.0f) kit["hold"] = k.hold;
         out.push_back(std::move(kit));
     }
     return out;
@@ -4766,6 +4767,7 @@ void read_kit(const Json& json, const std::string& path, Kit& k, std::string& er
     }
     r.boolean("breakable", k.breakable);
     r.number("strength", k.strength, 0, k_max_kit_strength);
+    r.number("hold", k.hold, 0, k_max_kit_hold);
     r.finish();
 }
 

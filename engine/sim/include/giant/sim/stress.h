@@ -1,0 +1,105 @@
+// How a breakable thing carries its own weight, and where it gives when some of it is gone (the
+// destruction plan's stress solver). Its pieces are rigid blocks, glued where they touch by bonds
+// that stretch, shear, bend and twist a little, as stiff as their material and as wide as the
+// contact; the blocks' weights are balanced through them to the ground (conjugate gradients on
+// the six ways each block moves). What each bond carries is weighed against what it can take.
+//
+// Nobody says how strong a house is: whatever stands when it is whole was built to. So a bond
+// takes `safety` times what it carries in the whole thing (or what its harder worked bonds do, where
+// it carries little): a house stands with a window out, or a wall; with most of its ground floor
+// gone what is left is overloaded, gives, hands its load on, and the rest comes down after it.
+//
+// Pure maths, no physics world: safe on a worker thread.
+#pragma once
+
+#include "giant/core/math.h"
+#include "giant/core/types.h"
+#include "giant/world/scene.h"
+
+#include <algorithm>
+#include <array>
+#include <span>
+#include <vector>
+
+namespace giant::sim {
+
+struct StressBlock {
+    Vec3 center{};     // metres, in the thing's own frame
+    float mass = 0.0f; // kg
+    bool fixed = false; // held by the ground
+    Vec3 load{};        // N on it besides its weight (what lies on it, a hand pressing)
+};
+
+// Two blocks' contact: a box, thin along `axis`.
+struct StressBond {
+    u32 a = 0;
+    u32 b = 0;
+    Vec3 at{};                          // its middle
+    std::array<float, 3> size{1, 1, 1}; // of the contact, metres (along `axis` it is not read)
+    u8 axis = 1;                        // 0 x, 1 y, 2 z: the way through it
+    world::Surface surface = world::Surface::standard; // the weaker of the two
+};
+
+// What a bond carries, each as a share of what its material stands of it (1: real concrete, wood
+// ... of that size would be at its end).
+struct BondStress {
+    float pressed = 0.0f;
+    float pulled = 0.0f;
+    float sheared = 0.0f;
+    float most() const { return std::max(pressed, std::max(pulled, sheared)); }
+};
+
+// What a material stands (Pa) and how stiff it is.
+struct MaterialStrength {
+    float pressed = 30.0e6f;
+    float pulled = 3.0e6f;
+    float sheared = 5.0e6f;
+    float stiffness = 25.0e9f;
+    float safety = 3.0f; // times what it carries whole that it is built to take
+    // And the share of its strength any joint of it takes, however little it carried: brickwork's
+    // bear a thousandth of what brick stands, and must not run apart for one brick out (its
+    // neighbours then carry some five times their own, a fortieth). Timber and steel frames, far
+    // stronger than what they carry, go by what they carry.
+    float bears = 0.02f;
+};
+MaterialStrength strength_of(world::Surface surface);
+// The one that gives first.
+world::Surface weaker(world::Surface a, world::Surface b);
+
+struct StressSettings {
+    Vec3 gravity{0.0f, -9.81f, 0.0f};
+    u32 iterations = 400;   // of the solver at most
+    float tolerance = 1e-3f; // of the load left unbalanced
+};
+
+class StressSolver {
+public:
+    // The contacts whose two blocks are both `alive` (empty: all) and that are not `cut` (empty:
+    // none). A block with no way to the ground carries nothing (all its bonds read 0).
+    StressSolver(std::span<const StressBlock> blocks, std::span<const StressBond> bonds, const StressSettings& settings = {});
+
+    struct Result {
+        std::vector<BondStress> bonds;
+        u32 iterations = 0;
+        float unbalanced = 0.0f; // share of the load
+        bool settled() const { return unbalanced <= 0.05f; }
+    };
+    // Starts from the last answer (kept in here): a thing a little changed is solved in a fraction
+    // of the steps.
+    Result solve(std::span<const u8> alive = {}, std::span<const u8> cut = {});
+    void set_load(u32 block, const Vec3& load);
+
+private:
+    std::vector<StressBlock> m_blocks;
+    std::vector<StressBond> m_bonds;
+    StressSettings m_settings;
+    std::vector<double> m_moves; // six a block, scaled
+};
+
+// What each bond takes before it gives, from what the whole thing's carry (`intact`): its
+// material's safety times `safety` times that, or what its harder worked joints carry (nine in ten carry less)
+// where it carries less: a wall that bears nothing now takes its share when its neighbour goes. And
+// never less than MaterialStrength::bears (times `safety`).
+std::vector<float> bond_capacity(std::span<const StressBond> bonds, std::span<const BondStress> intact, float safety = 1.0f);
+
+} // namespace giant::sim

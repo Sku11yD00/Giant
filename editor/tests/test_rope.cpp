@@ -937,7 +937,7 @@ GIANT_TEST("rope: a breakable kit's roof knocked down by a blow (the real physic
     const Json wall_w = {{"shape", "cube"}, {"position", {-1.9, 1.5, 0}}, {"scale", {0.2, 3, 3.6}}};
     const Json roof = {{"shape", "cube"}, {"position", {0, 3.1, 0}}, {"scale", {4.2, 0.2, 4}}};
     GIANT_CHECK(f.run("create_kit", {{"name", "hut"}, {"breakable", true}, {"pieces", {wall_x, wall_w, roof}}}).ok);
-    GIANT_CHECK(f.run("set_kit_breakable", {{"name", "hut"}, {"breakable", true}, {"strength", 2000}}).ok);
+    GIANT_CHECK(f.run("set_kit_breakable", {{"name", "hut"}, {"breakable", true}, {"strength", 2000}, {"hold", 0}}).ok); // (never weighed: the roof stands on one wall till that goes too)
     const auto placed = f.run("create_entity", {{"kit", "hut"}, {"position", {0, 0, 0}}});
     GIANT_CHECK(placed.ok);
     const world::EntityId hut = placed.value["id"].get<world::EntityId>();

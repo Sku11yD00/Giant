@@ -2018,6 +2018,7 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
              if (const world::Kit* existing = state.scene.find_kit(name)) {
                  kit.breakable = existing->breakable;
                  kit.strength = existing->strength;
+                 kit.hold = existing->hold;
              }
              const world::Kit* cut_before = state.scene.find_kit(name);
              if (precut && (cut_before == nullptr || !cut_of(*cut_before))) kit.breakable = true; // (a pre-cut file is made to break; breakable: false says otherwise)
@@ -2220,7 +2221,8 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
              return CommandResult::success({{"name", k->name}, {"pieces", std::move(pieces)},
                                             {"placements", placements(state.scene, k->name)},
                                             {"breakable", k->breakable},
-                                            {"strength", k->strength > 0.0f ? k->strength : world::k_default_kit_strength}});
+                                            {"strength", k->strength > 0.0f ? k->strength : world::k_default_kit_strength},
+                                            {"hold", k->hold}});
          }});
 
     add(registry,
@@ -2228,8 +2230,11 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
          "Makes a kit a building that breaks, or not: while simulating, a piece struck hard enough (a "
          "falling or thrown dynamic entity, or `impact`) comes loose and falls, and so does whatever no "
          "longer stands on the ground through touching pieces (those at the kit's bottom stand on it). "
-         "`strength`: the blow (N s, about mass times speed) a piece takes, 0 for 1500 (a glass piece "
-         "2% of it: a pane goes at a touch). Stopping the "
+         "`strength`: the blow (N s, about mass times speed) a piece takes, 0 for 1500 (a glass piece 2% of "
+         "it: a pane goes at a touch). With pieces gone, what is left is weighed: joints left carrying far more than they do in the whole building give one after "
+         "another and what they held comes down, so a wall out is borne and most of a storey gone is not. "
+         "`hold`: how much more they take, by 1 as a rule (by its material: brick least, steel most), under 1 "
+         "shoddy, over 1 a fort, 0 never weighed (it stands while its pieces touch). Stopping the "
          "simulation puts every piece back. Undoable.",
          Json{{"type", "object"},
               {"additionalProperties", false},
@@ -2237,7 +2242,8 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
               {"properties",
                {{"name", {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_name_bytes}}},
                 {"breakable", {{"type", "boolean"}}},
-                {"strength", {{"type", "number"}, {"minimum", 0}, {"maximum", world::k_max_kit_strength}}}}}},
+                {"strength", {{"type", "number"}, {"minimum", 0}, {"maximum", world::k_max_kit_strength}}},
+                {"hold", {{"type", "number"}, {"minimum", 0}, {"maximum", world::k_max_kit_hold}}}}}},
          false,
          [&state](const Json& args, CommandContext& context) {
              const std::string name = args["name"].get<std::string>();
@@ -2246,12 +2252,14 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
              auto before = std::make_shared<std::vector<world::Kit>>(state.scene.kits);
              kit->breakable = args["breakable"].get<bool>();
              kit->strength = args.value("strength", kit->strength);
+             kit->hold = args.value("hold", kit->hold);
              auto after = std::make_shared<std::vector<world::Kit>>(state.scene.kits);
              context.record(scene_change(
                  state, [&state, before] { state.scene.kits = *before; },
                  [&state, after] { state.scene.kits = *after; }));
              return CommandResult::success({{"name", name}, {"breakable", kit->breakable},
-                                            {"strength", kit->strength > 0.0f ? kit->strength : world::k_default_kit_strength}});
+                                            {"strength", kit->strength > 0.0f ? kit->strength : world::k_default_kit_strength},
+                                            {"hold", kit->hold}});
          }});
 }
 
