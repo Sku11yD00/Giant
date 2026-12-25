@@ -1481,7 +1481,8 @@ void bank_light(Sky s, float3 dir, out float3 sky, out float3 sun) {
     sky = lerp(open, float3(grey, grey, grey), 0.5) * 0.85 + float3(0.8, 0.86, 1.0) * (s.flash * 0.4);
     const float mu = dot(dir, s.sun_direction);
     const float face = 0.5 - 0.5 * mu; // 1 with the sun behind the camera
-    sun = s.sun_light * ((0.85 / k_pi_sky) * (0.3 + 0.5 * face + 0.35 * min(hg_phase(mu, 0.7) * 2.0, 1.5)));
+    sun = night_seen_by(s.night, s.sun_light * ((0.85 / k_pi_sky) * (0.3 + 0.5 * face + 0.35 * min(hg_phase(mu, 0.7) * 2.0, 1.5))));
+    sky = night_seen_by(s.night, sky);
 }
 
 // The fog's light to the distance last asked of the walk: `through` is what it let through to
@@ -1572,8 +1573,23 @@ float3 fog_color(Sky s, float3 dir) {
     // (The sun's glow through the fog shaded as the air round the camera is: under a shut deck
     // it lit a blizzard's snow haze orange towards a low sun.)
     // (Lightning's flash lights the fog as it does the land.)
-    return sample_sky(s, level) * 0.6 + (sky_light_of(s) + float3(0.8, 0.86, 1.0) * s.flash) * 0.4 +
-           s.sun_light * (hg_phase(dot(dir, s.sun_direction), 0.6) * 0.15 * cloud_air_shade(s, s.cam_alt));
+    const float mu = dot(dir, s.sun_direction);
+    float3 fog = sample_sky(s, level) * 0.6 + (sky_light_of(s) + float3(0.8, 0.86, 1.0) * s.flash) * 0.4 +
+                 s.sun_light * (hg_phase(mu, 0.6) * 0.15 * cloud_air_shade(s, s.cam_alt));
+    // A thick fog is a cloud on the ground, and lit as one from within: white by day, the sun and
+    // the sky scattered through it many times (the horizon's colour, under a sky blue over it, made
+    // it a deep blue).
+    const float thick = smoothstep(0.004, 0.03, s.fog_density);
+    if (thick > 0.0) {
+        const float3 open = sky_light_of(s);
+        const float grey = dot(open, float3(0.2126, 0.7152, 0.0722));
+        const float down = saturate(0.2 + s.sun_direction.y); // (the sun's light on the fog's top)
+        const float3 white = lerp(open, float3(grey, grey, grey), 0.6) * 0.85 + float3(0.8, 0.86, 1.0) * (s.flash * 0.4) +
+                             s.sun_light * ((0.6 / k_pi_sky) * down * cloud_mean_shade(s) * (0.4 + 0.4 * min(hg_phase(mu, 0.6) * 2.0, 1.5)));
+        fog = lerp(fog, white * lerp(0.9, 1.1, saturate(dir.y)), thick);
+    }
+    // (By night as the clouds it stands before are seen: left as it was, they showed blue in it.)
+    return night_seen_by(s.night, fog);
 }
 
 // The share of its light the fog in a storm's shade keeps (cs_clouds finds the shade).
@@ -1585,7 +1601,7 @@ float3 fog_shade_color(Sky s, float3 dir) {
     // (Half way to grey: the light under a storm is its base's as much as the open sky's round it.)
     const float3 open = sample_sky(s, level) * 0.6 + (sky_light_of(s) + float3(0.8, 0.86, 1.0) * s.flash) * 0.4;
     const float grey = dot(open, float3(0.2126, 0.7152, 0.0722));
-    return lerp(open, float3(grey, grey, grey), 0.5) * k_storm_shade_fog;
+    return night_seen_by(s.night, lerp(open, float3(grey, grey, grey), 0.5) * k_storm_shade_fog);
 }
 
 // Fog over what a pixel shows `distance` away: it fades into the horizon's colour.
