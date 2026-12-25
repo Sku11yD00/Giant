@@ -52,13 +52,14 @@ private:
     bool m_closed = false;
     bool m_failed = false;
     u32 m_frames = 0;
+    double m_longest_record = 0.0, m_longest_present = 0.0; // the longest frame, in seconds
     std::vector<platform::InputEvent> m_kept;
     std::unique_ptr<ImGuiLayer> m_ui; // made when it is first shown
     std::chrono::steady_clock::time_point m_last{};
 };
 
-// The lines under the bar: what it is doing, and how long ("41 of 118, 23 s").
+// The lines under the bar: how far and how long ("41%, 23 s"), and why.
 std::string start_screen_count(const rhi::PipelineProgress& progress);
-const char* start_screen_note(bool game, bool stopping);
+const char* start_screen_note(bool game);
 
 } // namespace giant::editor

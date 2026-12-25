@@ -85,10 +85,10 @@ GIANT_TEST("editor: a quick start shows no start screen, a slow one draws its ba
 }
 
 GIANT_TEST("editor: the start screen's words") {
-    GIANT_CHECK(start_screen_count(at(41, 118, 23.4)) == "41 of 118, 23 s");
-    GIANT_CHECK(std::string(start_screen_note(true, false)).find("update of the game") != std::string::npos);
-    GIANT_CHECK(std::string(start_screen_note(false, false)).find("game") == std::string::npos);
-    GIANT_CHECK(std::string(start_screen_note(true, true)).find("Closing") == 0);
+    GIANT_CHECK(start_screen_count(at(41, 100, 23.9)) == "41%, 23 s");
+    GIANT_CHECK(start_screen_count(at(999, 1000, 23.4)) == "99%, 23 s"); // (never 100 before it is)
+    GIANT_CHECK(std::string(start_screen_note(true)).find("update of the game") != std::string::npos);
+    GIANT_CHECK(std::string(start_screen_note(false)).find("game") == std::string::npos);
 }
 
 GIANT_TEST("editor: a renderer started behind the start screen works, one stopped halfway gives none") {

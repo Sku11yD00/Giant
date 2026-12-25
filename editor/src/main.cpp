@@ -128,6 +128,7 @@
 #include "giant/platform/crash_report.h"
 #include "giant/platform/line_reader.h"
 #include "giant/platform/process_memory.h"
+#include "giant/platform/process.h"
 #include "giant/platform/window.h"
 #include "giant/render/renderer.h"
 #include "giant/rhi/rhi.h"
@@ -655,7 +656,16 @@ int run(const Options& options) {
         // (Its first start on a PC, the driver compiles the shaders: a bar meanwhile, and the window
         // answers. For the editor and an exported game alike.)
         editor::StartScreen start(*window, *device, *swap_chain, window_desc.title, !options.game.empty(), !options.hidden);
-        renderer_desc.progress = [&start](const rhi::PipelineProgress& p) { return start.show(p); };
+        renderer_desc.progress = [&start](const rhi::PipelineProgress& p) {
+            if (!start.show(p) && p.done < p.total) {
+                // Closed meanwhile. What the driver has under way cannot be stopped and takes it up to
+                // a minute; nothing is open yet that needs putting away, so the program ends here.
+                log_info("editor", "the window was closed as it started");
+                flush_console_log();
+                platform::end_process_now(0);
+            }
+            return !start.closed();
+        };
         renderer = render::Renderer::create(*device, renderer_desc);
         if (start.closed()) {
             log_info("editor", "the window was closed as it started");

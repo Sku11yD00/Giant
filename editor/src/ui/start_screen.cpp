@@ -9,6 +9,7 @@
 #include <imgui.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <utility>
 
@@ -19,19 +20,26 @@ StartScreen::StartScreen(platform::Window& window, rhi::Device& device, rhi::Swa
     : m_window(window), m_device(device), m_swap_chain(swap_chain), m_title(std::move(title)), m_game(game),
       m_drawn(drawn) {}
 
-StartScreen::~StartScreen() = default;
+StartScreen::~StartScreen() {
+    if (m_frames == 0) return;
+    char text[160];
+    std::snprintf(text, sizeof(text), "the start screen drew %u frames; the longest took %.2f s (%.2f s of it to record, %.2f s to show)",
+                  m_frames, m_longest_record + m_longest_present, m_longest_record, m_longest_present);
+    log_info("editor", text); // (a driver busy compiling can hold the window's own frames up)
+}
 
 std::string start_screen_count(const rhi::PipelineProgress& progress) {
+    // (Percent, not "119 of 128": the few that are left can be most of the work.)
     char text[64];
-    std::snprintf(text, sizeof(text), "%u of %u, %.0f s", progress.done, progress.total, progress.seconds);
+    std::snprintf(text, sizeof(text), "%.0f%%, %.0f s", std::floor(std::clamp(progress.fraction, 0.0f, 1.0f) * 100.0f),
+                  std::floor(progress.seconds));
     return text;
 }
 
-const char* start_screen_note(bool game, bool stopping) {
-    if (stopping) return "Closing once the shaders under way are done...";
-    return game ? "This takes a minute the first time, and after an update of the game or the graphics driver.\n"
+const char* start_screen_note(bool game) {
+    return game ? "This takes up to a minute the first time, and after an update of the game or the graphics driver.\n"
                   "Later starts skip it."
-                : "This takes a minute the first time, and after a new build or graphics driver.\n"
+                : "This takes up to a minute the first time, and after a new build or graphics driver.\n"
                   "Later starts skip it.";
 }
 
@@ -95,16 +103,17 @@ void StartScreen::draw(const rhi::PipelineProgress& progress, float delta_second
     line(m_title.c_str(), look().text);
     ImGui::PopFont();
     ImGui::Spacing();
-    line(progress.stopping || m_closed ? "Closing" : "Getting the graphics ready for this PC", look().text2);
+    line("Getting the graphics ready for this PC", look().text2);
     ImGui::Spacing();
     ImGui::SetCursorPosX(left);
     ImGui::ProgressBar(std::clamp(progress.fraction, 0.0f, 1.0f), ImVec2(width, 8.0f * scale), "");
     ImGui::Spacing();
     line(start_screen_count(progress).c_str(), look().text3);
-    line(start_screen_note(m_game, progress.stopping || m_closed), look().text3);
+    line(start_screen_note(m_game), look().text3);
     ImGui::End();
     m_ui->end_frame();
 
+    const auto began = std::chrono::steady_clock::now();
     rhi::CommandList* cmd = m_device.begin_frame(&m_swap_chain);
     if (cmd == nullptr) {
         // (Back buffers a resize could not make: asked for again, as the main loop does.)
@@ -119,7 +128,14 @@ void StartScreen::draw(const rhi::PipelineProgress& progress, float delta_second
     m_ui->upload_textures();
     cmd->draw_ui(target, m_ui->frame());
     m_ui->after_draw(*cmd);
+    const auto recorded = std::chrono::steady_clock::now();
     m_device.end_frame();
+    const double record = std::chrono::duration<double>(recorded - began).count();
+    const double present = std::chrono::duration<double>(std::chrono::steady_clock::now() - recorded).count();
+    if (record + present > m_longest_record + m_longest_present) {
+        m_longest_record = record;
+        m_longest_present = present;
+    }
     if (m_frames++ == 0) {
         log_info("editor", "the start screen is up while the graphics driver compiles the shaders");
     }
