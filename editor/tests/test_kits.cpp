@@ -4,11 +4,15 @@
 #include "../src/scene_render.h"
 
 #include "giant_test.h"
+#include "gltf_test_files.h"
 
 #include "giant/rhi/rhi.h"
 
+#include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
+#include <random>
 
 using namespace giant;
 using namespace giant::editor;
@@ -179,4 +183,229 @@ GIANT_TEST("decals: a hole's depth set, read back, refused out of range, kept an
     bool redrawn = false;
     for (const render::Decal& d : frame.decals) redrawn = redrawn || d.depth == 3.0f;
     GIANT_CHECK(redrawn);
+}
+
+GIANT_TEST("kits: placed many times in a cell, each piece's look counted once per placement; gone, their looks go") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = render::Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    world::Scene scene;
+    world::Kit kit;
+    kit.name = "desk";
+    world::KitPiece top;
+    top.transform.position = {0.0, 0.75, 0.0};
+    top.transform.scale = {1.6f, 0.05f, 0.8f};
+    world::KitPiece leg = top;
+    leg.transform.position = {0.7, 0.35, 0.3};
+    leg.transform.scale = {0.05f, 0.7f, 0.05f};
+    leg.material.base_color = {0.9f, 0.1f, 0.1f};
+    world::KitPiece lamp = top;
+    lamp.shape = world::Shape::sphere;
+    lamp.transform.position = {0.5, 1.0, 0.0};
+    lamp.lamp.on = true;
+    kit.pieces = {top, leg, lamp};
+    scene.kits.push_back(kit);
+    world::Entity plain; // something else in the cell, with the default look
+    plain.transform.position = {20.0, 0.0, 20.0};
+    scene.add(plain);
+    MeshLibrary meshes(renderer.get());
+    SceneFrame frame;
+    scene_frame(scene, *renderer, meshes, frame);
+    GIANT_CHECK(frame.materials.size() == 1);
+    std::vector<world::EntityId> desks;
+    for (int i = 0; i < 3; ++i) {
+        world::Entity e;
+        e.shape = world::Shape::kit;
+        e.kit = "desk";
+        e.transform.position = {2.0 + 3.0 * i, 0.0, 5.0};
+        e.transform.rotation = quat_from_euler({0.0f, 30.0f * float(i), 0.0f});
+        desks.push_back(scene.add(e));
+    }
+    scene_frame(scene, *renderer, meshes, frame);
+    const auto drawn = [&] {
+        usize n = 0;
+        for (const render::Instance& i : frame.instances) n += i.mesh != render::k_no_mesh ? 1 : 0;
+        return n;
+    };
+    GIANT_CHECK(drawn() == 1 + 9 && frame.lights.size() == 3);
+    GIANT_CHECK(frame.materials.size() == 2);
+    u32 red = ~0u;
+    for (u32 m = 0; m < frame.materials.size(); ++m)
+        if (frame.materials[m].base_color.x > 0.5f) red = m;
+    GIANT_CHECK(red != ~0u && frame.users[red] == 3);
+    GIANT_CHECK(frame.users[red == 0 ? 1 : 0] == 1 + 6);
+    // Each copy of a piece has a tone of its own (render::Instance::seed): no two placements alike.
+    std::vector<u32> seeds;
+    for (const render::Instance& inst : frame.instances)
+        if (inst.mesh != render::k_no_mesh) seeds.push_back(inst.seed);
+    std::sort(seeds.begin(), seeds.end());
+    GIANT_CHECK(seeds.size() == 10 && seeds.front() != 0 && std::adjacent_find(seeds.begin(), seeds.end()) == seeds.end());
+    // Each placement's pieces where the kit puts them (its leg turned with it).
+    for (int i = 0; i < 3; ++i) {
+        const world::Entity* e = scene.find(desks[static_cast<usize>(i)]);
+        const world::Transform want = place(e->transform, kit.pieces[1].transform);
+        bool found = false;
+        for (const render::Instance& inst : frame.instances) {
+            found = found || (inst.material == red && std::fabs(inst.position.x - want.position.x) < 1e-5 &&
+                              std::fabs(inst.position.z - want.position.z) < 1e-5 && inst.scale == want.scale &&
+                              std::fabs(inst.rotation.x * want.rotation.x + inst.rotation.y * want.rotation.y + inst.rotation.z * want.rotation.z + inst.rotation.w * want.rotation.w) > 0.99999f);
+        }
+        GIANT_CHECK(found);
+    }
+    // Gone: the red look loses its users (no longer drawn as such: SceneFrame compacts in time).
+    for (const world::EntityId id : desks) scene.remove(id);
+    scene_frame(scene, *renderer, meshes, frame);
+    GIANT_CHECK(drawn() == 1 && frame.lights.empty());
+    GIANT_CHECK(frame.materials.size() == 1 || frame.users[red] == 0);
+}
+
+GIANT_TEST("scene frame: many cells changed at once are rebuilt a budget's worth a frame, a scene made anew at once") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = render::Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    world::Scene scene;
+    MeshLibrary meshes(renderer.get());
+    SceneFrame frame;
+    frame.rebuild_instances_per_frame = 10;
+    const auto fill = [&](double x) {
+        for (int i = 0; i < 12; ++i) {
+            world::Entity e;
+            e.transform.position = {x + i, 0.0, 0.0};
+            scene.add(e);
+        }
+    };
+    fill(0.0);
+    fill(1000.0);
+    fill(2000.0);
+    scene_frame(scene, *renderer, meshes, frame); // (the first: made anew, all at once)
+    GIANT_CHECK(frame.instances.size() >= 36 && frame.cells_waiting == 0);
+    fill(5.0 + 0.5);
+    fill(1005.5);
+    fill(2005.5);
+    usize drawn = 0;
+    for (const render::Instance& i : frame.instances) drawn += i.mesh != render::k_no_mesh ? 1 : 0;
+    GIANT_CHECK(drawn == 36);
+    scene_frame(scene, *renderer, meshes, frame);
+    GIANT_CHECK(frame.cells_waiting == 2); // one cell of 24 (past the budget), two waiting
+    scene_frame(scene, *renderer, meshes, frame);
+    GIANT_CHECK(frame.cells_waiting == 1);
+    scene_frame(scene, *renderer, meshes, frame);
+    GIANT_CHECK(frame.cells_waiting == 0);
+    drawn = 0;
+    for (const render::Instance& i : frame.instances) drawn += i.mesh != render::k_no_mesh ? 1 : 0;
+    GIANT_CHECK(drawn == 72);
+    // One waiting past k_cell_most_waits frames is rebuilt whatever comes (others changing every frame).
+    frame.rebuild_instances_per_frame = 1;
+    std::vector<world::EntityId> busy;
+    for (int k = 0; k < 40; ++k) {
+        world::Entity e;
+        e.transform.position = {5000.0 + k, 0.0, 0.0};
+        busy.push_back(scene.add(e));
+    }
+    fill(3000.0);
+    int frames = 0;
+    for (; frames < 40; ++frames) {
+        // (Something changing every frame elsewhere.)
+        world::Entity* b = scene.modify(busy[0]); // (noted as changed)
+        b->transform.position.y += 0.01;
+        scene_frame(scene, *renderer, meshes, frame);
+        if (frame.cells_waiting == 0) break;
+    }
+    GIANT_CHECK(frames <= int(SceneFrame::k_cell_most_waits) + 2);
+}
+
+GIANT_TEST("kits: a pre-cut kit placed whole draws its whole look alone, however many are placed") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = render::Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    world::Scene scene;
+    world::Kit kit;
+    kit.name = "wall";
+    world::KitPiece whole;
+    whole.whole = true;
+    whole.transform.scale = {2.0f, 2.0f, 0.2f};
+    world::KitPiece half;
+    half.transform.scale = {1.0f, 2.0f, 0.2f};
+    half.lamp.on = true; // (a piece not drawn gives no light)
+    world::KitPiece quarter = half;
+    quarter.parent = 1;
+    kit.pieces = {whole, half, quarter};
+    scene.kits.push_back(kit);
+    std::vector<world::EntityId> walls;
+    for (int i = 0; i < 3; ++i) {
+        world::Entity e;
+        e.shape = world::Shape::kit;
+        e.kit = "wall";
+        e.transform.position = {2.0 + 4.0 * i, 0.0, 5.0};
+        walls.push_back(scene.add(e));
+    }
+    MeshLibrary meshes(renderer.get());
+    SceneFrame frame;
+    const auto whole_alone = [&] {
+        usize n = 0;
+        for (const render::Instance& i : frame.instances) {
+            if (i.mesh == render::k_no_mesh) continue;
+            if (!(i.scale == whole.transform.scale)) return false;
+            ++n;
+        }
+        return n == 3 && frame.lights.empty();
+    };
+    scene_frame(scene, *renderer, meshes, frame);
+    GIANT_CHECK(whole_alone());
+    scene.modify(walls[1])->transform.position.y += 1.0; // (moved in place: as many as were made)
+    scene_frame(scene, *renderer, meshes, frame);
+    GIANT_CHECK(whole_alone());
+}
+
+GIANT_TEST("kits: a pre-cut breakable file makes a breakable kit of its levels, its problems said") {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("giant_precut_" + std::to_string(std::random_device{}()));
+    fs::create_directories(dir);
+    std::ofstream(dir / "house.gltf") << geometry::testing::k_breakable_house;
+    Fixture f;
+    const std::string file = MeshLibrary::normalize((dir / "house.gltf").string());
+    const auto made = f.run("create_kit", {{"name", "house"}, {"from_file", file}});
+    GIANT_CHECK(made.ok);
+    if (made.ok) {
+        GIANT_CHECK(made.value["pieces"] == 6 && made.value["whole"] == true);
+        GIANT_CHECK(made.value["levels"] == Json::array({3, 2, 0, 0})); // left, right, tiny; right's two halves
+        GIANT_CHECK(made.value["problems"].size() >= 3); // Wall, L3_lost, L1_tiny (and its material)
+        const world::Kit* kit = f.state.scene.find_kit("house");
+        GIANT_CHECK(kit != nullptr && kit->breakable && kit->pieces.size() == 6);
+        if (kit != nullptr && kit->pieces.size() == 6) {
+            GIANT_CHECK(kit->pieces[0].whole && kit->pieces[0].hull.empty() && kit->pieces[0].mesh == file + "|House_whole");
+            u32 right = world::k_no_parent;
+            for (u32 i = 0; i < kit->pieces.size(); ++i) {
+                if (kit->pieces[i].name == "L1_right") right = i;
+            }
+            GIANT_CHECK(right != world::k_no_parent);
+            usize halves = 0;
+            for (const world::KitPiece& p : kit->pieces) {
+                if (p.parent == right) {
+                    ++halves;
+                    GIANT_CHECK(p.level == 2 && p.hull.size() == 8 && p.shape == world::Shape::mesh);
+                }
+            }
+            GIANT_CHECK(halves == 2);
+            if (right != world::k_no_parent) {
+                GIANT_CHECK(kit->pieces[right].anchor && kit->pieces[right].material.surface == world::Surface::brick);
+            }
+        }
+        // Placed, and saved with the scene as any kit.
+        GIANT_CHECK(f.run("create_entities", {{"entities", {{{"kit", "house"}}}}}).ok);
+        // breakable: false says otherwise.
+        const auto still = f.run("create_kit", {{"name", "house2"}, {"from_file", file}, {"breakable", false}});
+        GIANT_CHECK(still.ok && f.state.scene.find_kit("house2") && !f.state.scene.find_kit("house2")->breakable);
+    }
+    std::error_code ignored;
+    fs::remove_all(dir, ignored);
 }

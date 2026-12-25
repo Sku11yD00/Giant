@@ -34,6 +34,7 @@
 #include "giant/anim/player.h"
 #include "giant/core/types.h"
 #include "giant/geometry/clusters.h"
+#include "giant/geometry/gltf.h"
 #include "giant/geometry/soft_parts.h"
 #include "giant/render/renderer.h"
 #include "giant/world/scene.h"
@@ -288,6 +289,11 @@ public:
     // Imports it again from disk (the file changed); the old one stays if
     // the new import fails.
     Loaded reload(std::string_view path);
+    // Reads the named objects of a glTF at once ("file|object" meshes: a pre-cut file's pieces),
+    // so the loads of them that follow do not each read and parse the whole file again. Those
+    // already loaded are skipped unless `reload`. What no load takes is dropped by forget_read.
+    void read_file_objects(const std::string& file, std::span<const std::string> objects, bool reload);
+    void forget_read() { m_read_objects.clear(); }
     const Mesh* find(std::string_view path) const;
     // Its counts, for take_snapshot (live_snapshot.h).
     void report_live(LiveReport& report) const;
@@ -353,6 +359,7 @@ private:
     std::vector<std::future<void>> m_warming;
     std::vector<std::unique_ptr<Mesh>> m_meshes; // stable addresses
     std::unordered_map<std::string, Mesh*> m_by_path;
+    std::unordered_map<std::string, geometry::ImportResult> m_read_objects; // read_file_objects': "file|object"
     u64 m_version = 0;
     // The stamp of the scene's lists as last followed, and the lists by normalised character path.
     u64 m_followed = 0;

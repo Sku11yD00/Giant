@@ -327,13 +327,15 @@ GIANT_TEST("render: instances by world cell are drawn and left to the far field 
     cell(-510.0, 0.0, 96, 3);    // straddling 500 m: by square, some within, some across, some past
     cell(300.0, -1200.0, 12, 4); // far, one always a mesh
     instances[cells[3].first + 1].always_mesh = true;
-    cell(40.0, -900.0, 12, 6); // far, more materials than a cell's look keeps: one by one
+    cell(40.0, -900.0, 12, 6); // far, of several materials
     for (u32 i = 0; i < 12; ++i) instances[cells[4].first + i].material = std::array<u32, 5>{0, 2, 3, 4, 5}[i % 5];
     cell(-40.0, -80.0, 8, 7); // near, with glass
     instances[cells[5].first + 2].material = 1;
     cell(60.0, -2000.0, 4, 10); // far, always meshes only (a ground tile alone): drawn whole, never the voxel world's
     for (u32 i = 0; i < 4; ++i) instances[cells[6].first + i].always_mesh = true;
-    std::vector<Material> materials(6);
+    cell(-200.0, -40.0, 90, 40); // near, more materials than a cell's look keeps (64): one by one
+    for (u32 i = 0; i < 90; ++i) instances[cells[7].first + i].material = 6 + i;
+    std::vector<Material> materials(96);
     materials[1].glass = true;
     FrameInput frame;
     frame.instances = instances;
@@ -399,6 +401,81 @@ GIANT_TEST("render: instances by world cell are drawn and left to the far field 
     }
     by_cell = s.draw(frame);
     GIANT_CHECK(same(by_cell, alone) && by_cell.cells_looked == 0);
+    // Only the cell of too many materials was looked at one by one: the one of five is held or split as any.
+    GIANT_CHECK(by_cell.cells_whole + by_cell.cells_past + by_cell.cells_split == cells.size() - 1);
+    {
+        // A cell changed only in an always mesh (a ground tile made finer under a tower): made new from that
+        // one alone, and all as when the whole cell is looked over.
+        const Instance was = instances[cells[3].first + 1];
+        Instance& tile = instances[cells[3].first + 1];
+        u64 version = 30;
+        const auto change = [&](u32 first, u32 count, bool promised) {
+            cells[3].prev_version = promised ? cells[3].version : 0;
+            cells[3].changed_first = first;
+            cells[3].changed_count = count;
+            cells[3].version = version++;
+            frame.cells = cells;
+            return s.draw(frame);
+        };
+        const auto as_afresh = [&](const RenderStats& renewed) {
+            keep();
+            const RenderStats afresh = change(0, 0, false);
+            return afresh.cells_looked == 1 && afresh.cells_renewed == 0 && same(afresh, renewed) &&
+                   afresh.cells_past == renewed.cells_past && afresh.cells_whole == renewed.cells_whole;
+        };
+        tile.mesh = s.renderer->builtin(BuiltinMesh::cube);
+        tile.material = 3; // (new to the cell, as the mesh is)
+        RenderStats st = change(1, 1, true);
+        GIANT_CHECK(st.cells_renewed == 1 && st.cells_looked == 0 && as_afresh(st));
+        // (Glass now: it casts no more. The materials' slots follow it.)
+        tile.material = 1;
+        st = change(1, 1, true);
+        GIANT_CHECK(st.cells_renewed == 1 && st.cells_looked == 0);
+        GIANT_CHECK(s.renderer->casting_instances()[cells[3].first + 1] == 0 && as_afresh(st));
+        tile.material = 3;
+        st = change(1, 1, true);
+        GIANT_CHECK(st.cells_renewed == 1 && s.renderer->casting_instances()[cells[3].first + 1] == 1 && as_afresh(st));
+        // A piece moved among the cell's places, and the tile with it: from the two alone too.
+        const Instance piece = instances[cells[3].first];
+        instances[cells[3].first].position.x += 3.0;
+        st = change(0, 2, true);
+        GIANT_CHECK(st.cells_renewed == 1 && st.cells_looked == 0);
+        instances[cells[3].first] = piece;
+        st = change(0, 2, true);
+        GIANT_CHECK(st.cells_renewed == 1 && st.cells_looked == 0);
+        // One of a material not its own before, or that starts to move, comes to rest: the whole cell.
+        instances[cells[3].first].material = 4;
+        st = change(0, 1, true);
+        GIANT_CHECK(st.cells_renewed == 0 && st.cells_looked == 1);
+        instances[cells[3].first] = piece;
+        change(0, 1, false);
+        instances[cells[3].first].moves = true;
+        st = change(0, 1, true);
+        GIANT_CHECK(st.cells_renewed == 0 && st.cells_looked == 1);
+        instances[cells[3].first] = piece;
+        st = change(0, 1, true);
+        GIANT_CHECK(st.cells_renewed == 0 && st.cells_looked == 1);
+        // One no longer an always mesh, gone, or out of the cell's places: the whole cell looked over.
+        tile.always_mesh = false;
+        st = change(1, 1, true);
+        GIANT_CHECK(st.cells_renewed == 0 && st.cells_looked == 1);
+        tile = was;
+        change(1, 1, false);
+        tile.position.x += 500.0;
+        st = change(1, 1, true);
+        GIANT_CHECK(st.cells_renewed == 0 && st.cells_looked == 1);
+        tile = was;
+        change(1, 1, false);
+        tile.mesh = k_no_mesh;
+        st = change(1, 1, true);
+        GIANT_CHECK(st.cells_renewed == 0 && st.cells_looked == 1);
+        tile = was;
+        change(1, 1, false);
+        st = change(1, 1000, true); // (a promise past the cell's end: not taken)
+        GIANT_CHECK(st.cells_renewed == 0 && st.cells_looked == 1);
+    }
+    by_cell = settle();
+    GIANT_CHECK(by_cell.cells_looked == 0);
     // Never a tree missing, even before the voxel world has caught up: each with a mesh drawn or held.
     u32 with_mesh = 0;
     for (const Instance& in : instances) with_mesh += in.mesh != k_no_mesh ? 1u : 0u;
@@ -467,6 +544,73 @@ GIANT_TEST("render: instances by world cell are drawn and left to the far field 
     frame.cells = cells;
     by_cell = s.draw(frame);
     GIANT_CHECK(same(by_cell, rebuilt) && by_cell.cells_whole + 1 == whole_small);
+}
+
+GIANT_TEST("render: a cell of up to 64 meshes and materials is drawn whole, each instance casting by its own") {
+    NullScene s;
+    if (s.renderer == nullptr) return;
+    std::vector<Material> materials(100);
+    materials[63].glass = true; // (casts no shadow)
+    materials[70].glass = true;
+    std::vector<Instance> instances;
+    std::vector<CellRange> cells(1);
+    FrameInput frame;
+    frame.materials = materials;
+    u64 version = 1;
+    // Pieces of `count` materials, in runs and out of order, and a ground tile (always a mesh) of `tile`.
+    const auto build = [&](u32 count, u32 tile) {
+        instances.clear();
+        for (u32 i = 0; i < count * 3; ++i) {
+            Instance in;
+            in.mesh = s.renderer->builtin(i % 2 == 0 ? BuiltinMesh::sphere : BuiltinMesh::cube);
+            in.material = i < count ? i : (i * 7) % count;
+            in.position = {static_cast<double>(i % 16) - 8.0, static_cast<double>(i / 16), -30.0};
+            instances.push_back(in);
+        }
+        Instance ground;
+        ground.mesh = s.renderer->builtin(BuiltinMesh::cube);
+        ground.material = tile;
+        ground.always_mesh = true;
+        ground.position = {0.0, 1.0, -30.0};
+        instances.push_back(ground);
+        cells[0] = {};
+        cells[0].count = static_cast<u32>(instances.size());
+        cells[0].version = version++;
+        frame.instances = instances;
+        frame.cells = cells;
+    };
+    const auto casts_right = [&] {
+        const std::span<const u8> casting = s.renderer->casting_instances();
+        bool right = casting.size() == instances.size();
+        for (usize i = 0; right && i < instances.size(); ++i) {
+            right = (casting[i] != 0) == !materials[instances[i].material].glass;
+        }
+        return right && s.renderer->drawn_instances().size() == instances.size();
+    };
+    build(64, 5);
+    s.settle(frame);
+    RenderStats st = s.draw(frame);
+    GIANT_CHECK(st.cells_whole == 1 && casts_right());
+    // The tile of a 65th material: too many, one by one and drawn the same.
+    build(64, 70);
+    st = s.draw(frame);
+    GIANT_CHECK(st.cells_whole == 0 && casts_right());
+    build(65, 5);
+    st = s.draw(frame);
+    GIANT_CHECK(st.cells_whole == 0 && casts_right());
+    // 40 materials, the tile's one of theirs, then glass of its own, then theirs again: renewed alone.
+    build(40, 5);
+    st = s.draw(frame);
+    GIANT_CHECK(st.cells_whole == 1 && casts_right());
+    for (const u32 tile : {70u, 6u, 63u, 80u}) {
+        instances.back().material = tile;
+        cells[0].prev_version = cells[0].version;
+        cells[0].version = version++;
+        cells[0].changed_first = cells[0].count - 1;
+        cells[0].changed_count = 1;
+        st = s.draw(frame);
+        GIANT_CHECK(st.cells_whole == 1 && st.cells_renewed == 1 && st.cells_looked == 0 && casts_right());
+    }
 }
 
 GIANT_TEST("render: with the voxel pool full, far instances stay meshes") {
@@ -13665,4 +13809,12 @@ GIANT_TEST("render: d3d12 the ground under the water's level and just over it is
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);
+}
+
+GIANT_TEST("render: the voxel brick pool by the GPU's memory unless set") {
+    constexpr u64 gib = u64{1} << 30;
+    GIANT_CHECK(voxel_bricks_for(0) == 32768);       // (unknown: the least)
+    GIANT_CHECK(voxel_bricks_for(8 * gib) == 32768); // an 8 GB card
+    GIANT_CHECK(voxel_bricks_for(12 * gib) == 49152); // an RTX 3060's 12 GB
+    GIANT_CHECK(voxel_bricks_for(32 * gib) == 65536);
 }

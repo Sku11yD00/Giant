@@ -13,3 +13,6 @@ giant_editor_layout.ini
 /.downloads/
 giant_cache/
 tools/sandbox_last.json
+
+# Stress probes write their rows and scratch files here.
+tools/*_stress_out/
