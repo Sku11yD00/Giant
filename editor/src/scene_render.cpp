@@ -1073,6 +1073,8 @@ void emit_road_props(const world::Scene& scene, const render::Renderer& renderer
     props.clear();
     wires.clear();
     out.road_props->on(coord, props, wires);
+    const u32 level = out.road_props->level(coord);
+    const float thin = level == 0 ? 0.0f : level == 1 ? 0.07f : 0.2f;
     const world::Kit* kit = nullptr;
     u32 kit_of = ~0u;
     for (const RoadProp* p : props) {
@@ -1099,16 +1101,23 @@ void emit_road_props(const world::Scene& scene, const render::Renderer& renderer
                 at.position.y = 0.5 * (*back + *fore);
             }
         }
-        // (Its lamps' shadows kept by what names the prop: its step, rule and slot.)
-        const world::EntityId lamp_owner = 0x8000000000000000ull | (u64{p->step} << 40) | (u64{p->rule} << 32) | p->slot;
+        // (Its lamps' shadows kept by what names the prop: its path, rule and slot.)
+        const world::EntityId lamp_owner = 0x8000000000000000ull | (u64{p->path} << 40) | (u64{p->rule} << 32) | p->slot;
         for (u32 i = 0; i < kit->pieces.size(); ++i) {
             const world::KitPiece& piece = kit->pieces[i];
+            // (Far off, pieces well under a pixel thick at 4K are left out: a sign's digits, a pole's
+            // insulators. A mesh file's own size is not known here: always drawn.)
+            if (thin > 0.0f && !piece.lamp.on && (piece.shape == world::Shape::cube || piece.shape == world::Shape::sphere)) {
+                const Vec3 s = piece.transform.scale;
+                const float middle = std::max(std::min(s.x, s.y), std::min(std::max(s.x, s.y), s.z));
+                if (middle < thin) continue;
+            }
             const world::Transform t = place(at, piece.transform);
             emit(piece.shape, piece.mesh, t, piece.material, piece.decal, renderer, meshes, out, cell);
             emit_lamp(piece.lamp, t, cell, lamp_shadow_id(piece.lamp, lamp_owner, i + 1));
         }
     }
-    if (wires.empty() || out.wire_mesh == render::k_no_mesh) return;
+    if (wires.empty() || level >= 2 || out.wire_mesh == render::k_no_mesh) return;
     world::Material look;
     look.base_color = {0.02f, 0.02f, 0.02f};
     look.roughness = 0.6f;
@@ -1116,8 +1125,11 @@ void emit_road_props(const world::Scene& scene, const render::Renderer& renderer
     for (const RoadPropWire* w : wires) {
         const std::optional<double> ha = scene.terrain.height_at(w->ax, w->az), hb = scene.terrain.height_at(w->bx, w->bz);
         if (!ha || !hb) continue;
-        const std::vector<DVec3> line = world::road_prop_wire_line({w->ax, *ha + w->height, w->az}, {w->bx, *hb + w->height, w->bz},
-                                                                   w->sag, RoadProps::k_wire_points);
+        // (Its height from the prop's own foot: it hangs from the level arm, not over the slope.)
+        const std::vector<DVec3> line = world::road_prop_wire_line(
+            {w->ax + static_cast<double>(w->aox), *ha + static_cast<double>(w->height), w->az + static_cast<double>(w->aoz)},
+            {w->bx + static_cast<double>(w->box), *hb + static_cast<double>(w->height), w->bz + static_cast<double>(w->boz)}, w->sag,
+            level == 0 ? RoadProps::k_wire_points : 5);
         for (usize k = 0; k + 1 < line.size(); ++k) {
             const Vec3 d{static_cast<float>(line[k + 1].x - line[k].x), static_cast<float>(line[k + 1].y - line[k].y),
                          static_cast<float>(line[k + 1].z - line[k].z)};
@@ -2122,9 +2134,14 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
                 }
                 return false;
             };
-            const bool props_use = out.road_props != nullptr && out.road_props->uses(kits);
+            if (out.road_props != nullptr && out.road_props->uses(kits)) {
+                // (Cells not in the grid too: one whose kit was missing drew nothing and went.)
+                out.road_props->each_cell([&](world::CellCoord c) {
+                    if (out.road_props->uses(c, kits)) out.grid[c].dirty = true;
+                });
+            }
             for (auto& [coord, cell] : out.grid) {
-                cell.dirty = cell.dirty || (cell.scattered && scatters(coord)) || (props_use && out.road_props->any(coord));
+                cell.dirty = cell.dirty || (cell.scattered && scatters(coord));
                 for (usize i = 0; i < cell.ids.size() && !cell.dirty; ++i) {
                     const world::Entity* e = scene.find(cell.ids[i]);
                     cell.dirty = e != nullptr && e->shape == world::Shape::kit &&

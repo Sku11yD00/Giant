@@ -1081,7 +1081,7 @@ GIANT_TEST("road props: a road's rules stand kits along it by cell, one changed 
     const world::TerrainChanges none;
     props.update(f.state.scene.recipe, f.state.scene.terrain, none, false);
     RoadPropsStats s = props.stats();
-    GIANT_CHECK(s.props >= 14 && s.wires >= 10 && s.cells >= 4 && s.makes == 1 && s.changed == 0);
+    GIANT_CHECK(s.props >= 14 && s.wires >= 10 && s.cells >= 4 && s.makes == 2 && s.changed == 0); // (490 m: two chunks)
     GIANT_CHECK(!props.take_changed().empty());
     // Each stands in the cell that holds it, on the side its rule says, 2 m past the road's edge.
     usize seen = 0;
@@ -1100,7 +1100,7 @@ GIANT_TEST("road props: a road's rules stand kits along it by cell, one changed 
     GIANT_CHECK(seen == s.props);
     // Nothing differing: nothing made, nothing to draw again.
     props.update(f.state.scene.recipe, f.state.scene.terrain, none, false);
-    GIANT_CHECK(props.stats().makes == 1 && props.take_changed().empty());
+    GIANT_CHECK(props.stats().makes == 2 && props.take_changed().empty());
     // The list names a kit the scene lacks, and each prop by rule and slot.
     const ai::CommandResult list = f.run("get_road_props", {{"step", 0}, {"rule", 0}, {"limit", 3}});
     GIANT_CHECK(list.ok && list.value["count"] == s.props && list.value["wires"] == s.wires && list.value["props"].size() == 3 &&
@@ -1114,7 +1114,7 @@ GIANT_TEST("road props: a road's rules stand kits along it by cell, one changed 
     GIANT_CHECK(!f.run("change_road_prop", {{"step", 0}, {"rule", 0}, {"slot", slot}, {"kit", "no such"}}).ok);
     GIANT_CHECK(f.run("change_road_prop", {{"step", 0}, {"rule", 0}, {"slot", slot}, {"removed", true}}).ok);
     props.update(f.state.scene.recipe, f.state.scene.terrain, none, false);
-    GIANT_CHECK(props.stats().props == s.props - 1 && props.stats().wires == s.wires - 2 && props.stats().makes == 2);
+    GIANT_CHECK(props.stats().props == s.props - 1 && props.stats().wires == s.wires - 2 && props.stats().makes == 3); // (its chunk alone)
     GIANT_CHECK(f.run("undo").ok);
     props.update(f.state.scene.recipe, f.state.scene.terrain, none, false);
     GIANT_CHECK(props.stats().props == s.props);
@@ -1186,4 +1186,84 @@ GIANT_TEST("road props: dress_road stands a ready-made roadside, keeps a kit the
     GIANT_CHECK(back.kits == f.state.scene.kits && back.recipe.steps[0].props == f.state.scene.recipe.steps[0].props);
     GIANT_CHECK(f.run("dress_road", {{"step", 0}, {"style", "none"}}).ok && f.state.scene.recipe.steps[0].props.empty());
     GIANT_CHECK(!f.run("dress_road", {{"step", 3}}).ok);
+    // Its speed is on its signs; a kit standing along a road is not deleted from under it.
+    GIANT_CHECK(f.run("dress_road", {{"step", 0}, {"style", "country"}, {"speed", 98}}).ok);
+    GIANT_CHECK(f.state.scene.find_kit("roadside speed sign 100") != nullptr);
+    GIANT_CHECK(!f.run("delete_kit", {{"name", "roadside speed sign 100"}}).ok);
+    // A change outlives its place, and is dropped still; one taken away is listed.
+    GIANT_CHECK(f.run("change_road_prop", {{"step", 0}, {"rule", 0}, {"slot", 5}, {"removed", true}}).ok);
+    const ai::CommandResult gone = f.run("get_road_props", {{"step", 0}});
+    GIANT_CHECK(gone.ok && gone.value["removed"].size() == 1 && gone.value["removed"][0]["slot"] == 5);
+    f.state.scene.recipe.steps[0].path = {{20.0, 60.0, 7.0f}, {60.0, 60.0, 7.0f}};
+    GIANT_CHECK(f.run("change_road_prop", {{"step", 0}, {"rule", 0}, {"slot", 5}, {"reset", true}}).ok);
+    GIANT_CHECK(f.state.scene.recipe.steps[0].prop_changes.empty());
+}
+
+GIANT_TEST("road props: rails at a drop stand when its ground comes in, playing too; a dent makes none until the run is over; ground coming in makes only the chunks on it") {
+    world::GroundRecipe recipe;
+    world::RecipeStep road;
+    road.kind = world::RecipeStepKind::path;
+    road.surface = world::PathSurface::road;
+    road.path = {{10.0, 32.0, 8.0f}, {20000.0, 32.0, 8.0f}};
+    world::RoadPropRule rail;
+    rail.kit = "rail";
+    rail.placing = world::RoadPropPlacing::drops;
+    rail.side = world::RoadPropSide::both;
+    rail.spacing = 2.0f;
+    rail.lead = 0.0f;
+    road.props = {rail};
+    recipe.steps = {road};
+    world::Terrain terrain;
+    GIANT_CHECK(terrain.set_samples(16));
+    // Flat but for a cliff south of the road (z 40 on; a sample every 4 m) in cell (30, 0).
+    const auto tile = [&](i32 x, bool cliff) {
+        std::vector<float> h(16 * 16, 5.0f);
+        for (usize j = 0; j < 16 && cliff; ++j) {
+            for (usize i = 0; i < 16; ++i) h[j * 16 + i] = j >= 10 ? -5.0f : 5.0f;
+        }
+        terrain.set({x, 0}, h);
+    };
+    for (i32 x = 0; x < 10; ++x) tile(x, false);
+    RoadProps props;
+    const world::TerrainChanges none;
+    props.update(recipe, terrain, none, false);
+    GIANT_CHECK(props.stats().props == 0 && props.stats().waiting == 0);
+    const u64 made = props.stats().makes;
+    // The cliff's tile streams in while playing: its rails stand, and few chunks were made.
+    tile(30, true);
+    world::TerrainChanges in;
+    in.tiles = {{30, 0}};
+    props.update(recipe, terrain, in, true);
+    const u64 rails = props.stats().props;
+    GIANT_CHECK(rails >= 25 && rails <= 34 && props.stats().makes - made <= 2);
+    // A stomp digs beside the road elsewhere: nothing until the run is over.
+    tile(5, true);
+    world::TerrainChanges dent;
+    dent.tiles = {{5, 0}};
+    props.update(recipe, terrain, dent, true);
+    GIANT_CHECK(props.stats().props == rails);
+    props.update(recipe, terrain, none, false);
+    GIANT_CHECK(props.stats().props > rails + 20);
+    // Within a budget a frame makes at least one chunk and leaves the rest waiting; all come.
+    recipe.steps[0].props[0].drop = 1.0f;
+    props.update(recipe, terrain, none, false, {}, 1e-6);
+    recipe.steps[0].props[0].drop = 3.0f;
+    usize updates = 0;
+    do {
+        props.update(recipe, terrain, none, false, {}, 1e-6);
+    } while (props.stats().waiting > 0 && ++updates < 1000);
+    GIANT_CHECK(props.stats().waiting == 0 && props.stats().props > rails + 20);
+    // Another road laid across makes only the chunks it passes again.
+    const u64 before = props.stats().makes;
+    world::RecipeStep across = road;
+    across.props.clear();
+    across.path = {{1950.0, -100.0, 8.0f}, {1950.0, 200.0, 8.0f}};
+    recipe.steps.push_back(across);
+    props.update(recipe, terrain, none, false);
+    GIANT_CHECK(props.stats().makes - before <= 2 && props.stats().props < rails * 2);
+    // Its paint alone makes nothing.
+    recipe.steps[1].layer = 2;
+    const u64 again = props.stats().makes;
+    props.update(recipe, terrain, none, false);
+    GIANT_CHECK(props.stats().makes == again);
 }

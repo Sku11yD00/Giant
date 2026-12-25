@@ -536,7 +536,7 @@ void register_road_commands(ai::CommandRegistry& registry, EditorState& state) {
          "Lists the roadside props a path step's `props` rules stand along it (set_ground_recipe: power poles "
          "with wires, signs, guard rails on bends and drops): how many each rule places (`rules`: kit, placing, "
          "count), the `wires` between them, kits named that the scene does not have (`missing_kits`: they draw "
-         "nothing), and the props themselves (`props`: rule, slot, x, z, along, side, kit, changed), along the "
+         "nothing), those taken away by hand (`removed`: rule, slot), and the props themselves (`props`: rule, slot, x, z, along, side, kit, changed), along the "
          "path or nearest `near` first. A prop's rule and slot name it for change_road_prop; they stay the same "
          "while the path's line and the rule's spacing do.",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", list_props}},
@@ -579,6 +579,10 @@ void register_road_commands(ai::CommandRegistry& registry, EditorState& state) {
                      return (a.x - nx) * (a.x - nx) + (a.z - nz) * (a.z - nz) < (b.x - nx) * (b.x - nx) + (b.z - nz) * (b.z - nz);
                  });
              }
+             Json removed = Json::array(); // (taken away by hand: not among the props, but reset by these)
+             for (const world::RoadPropChange& c : step.prop_changes) {
+                 if (c.removed) removed.push_back({{"rule", c.rule}, {"slot", c.slot}});
+             }
              const usize limit = args.value("limit", usize{100});
              Json props = Json::array();
              for (usize i = 0; i < places.size() && i < limit; ++i) {
@@ -588,6 +592,7 @@ void register_road_commands(ai::CommandRegistry& registry, EditorState& state) {
              }
              return CommandResult::success({{"count", total}, {"wires", wires}, {"rules", std::move(rules)},
                                             {"missing_kits", std::move(missing)}, {"changed", step.prop_changes.size()},
+                                            {"removed", std::move(removed)},
                                             {"props", std::move(props)}});
          }});
 
@@ -617,6 +622,14 @@ void register_road_commands(ai::CommandRegistry& registry, EditorState& state) {
              world::RecipeStep out = state.scene.recipe.steps[*k];
              const u32 rule = args["rule"].get<u32>(), slot = args["slot"].get<u32>();
              if (rule >= out.props.size()) return CommandResult::failure("the path has no such prop rule");
+             const auto named = [&](const world::RoadPropChange& c) { return c.rule == rule && c.slot == slot; };
+             if (args.value("reset", false)) {
+                 // (Whether its place is there now or not: a change may outlive it.)
+                 if (std::erase_if(out.prop_changes, named) == 0) return CommandResult::failure("that prop is not changed");
+                 const usize left = out.prop_changes.size();
+                 set_step(state, context, *k, std::move(out));
+                 return CommandResult::success({{"changed", left}});
+             }
              // (The place must be one its rule makes, whatever was changed before.)
              const std::vector<world::RecipePathSample> line = world::recipe_path_spline(out.path);
              const world::RoadPropGround ground = [&](double x, double z) { return state.scene.terrain.height_at(x, z); };
@@ -625,8 +638,8 @@ void register_road_commands(ai::CommandRegistry& registry, EditorState& state) {
                               [&](const world::RoadPropPlace& p) { return p.rule == rule && p.slot == slot; })) {
                  return CommandResult::failure("no prop of that rule stands in that slot (get_road_props lists them)");
              }
-             std::erase_if(out.prop_changes, [&](const world::RoadPropChange& c) { return c.rule == rule && c.slot == slot; });
-             if (!args.value("reset", false)) {
+             std::erase_if(out.prop_changes, named);
+             {
                  world::RoadPropChange change;
                  change.rule = rule;
                  change.slot = slot;

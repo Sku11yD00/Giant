@@ -3576,18 +3576,25 @@ moved, turned off or given other numbers, and the ground follows.
   the rule's grid and its side); `prop_changes` override single slots and hold
   while the line and spacing do. No prop stands on another surfaced path
   (`RoadPropRoads`, a 32 m hash of the paths' pieces): a spaced one moves along
-  to the nearest free spot, a guard is left out. The editor's `RoadProps`
-  works places out only when the path, its rules, its changes or any surfaced
-  path differ (a still frame is a compare), keeps them by 64 m cell, and
-  `scene_render.cpp` draws each cell's kits' pieces, lamps and wires (eight
-  stretched cubes a wire) with the cell, so they are culled, wetted and snowed
-  on as any entity. Guard rails tip with the ground under their ends and
-  stretch to meet round a bend. `editor/src/road_dress.h` has ready-made kits
-  and styles (`dress_road`, and every road the path pen lays); the kits are
-  marked breakable, but a prop has no body yet: it joins the destruction
-  system once that is in. An edit works its path out again and draws again only
-  the cells whose props or wires differ. Limits: wires do not sway, and street
-  lamps burn by day too.
+  to the nearest free spot, a guard is left out; one moved by hand stays
+  where it was put. The editor's `RoadProps` makes places in chunks of
+  256 m of path, the nearest the camera first, for 0.3 ms a frame (4 ms the
+  frame an edit is made, everything behind a loading screen), and makes again
+  only the chunks an edit, another road or ground coming in touches (a still
+  frame is a compare). A dent beside a guarded road waits for the run's end,
+  so rails do not grow out of a stomp. `scene_render.cpp` draws each 64 m
+  cell's kits' pieces, lamps and wires (eight stretched cubes a wire) with the
+  cell, so they are culled, wetted and snowed on as any entity; past 320 m the
+  pieces too thin to see are left out, past 800 m the wires and all but the
+  big pieces. Guard rails tip with the ground under their ends and stretch to
+  meet round a bend. `editor/src/road_dress.h` has ready-made kits and styles
+  (`dress_road`, and every road the path pen lays); the kits are marked
+  breakable, but a prop has no body yet: it joins the destruction system once
+  that is in. Limits: a prop is known by its step, rule and slot (steps
+  reordered, it is another; it needs an id of its own before it can break);
+  a prop cannot be picked in the viewport; trees and scatter do not keep off
+  poles and wires; props end where the loaded ground does; a dent draws its
+  whole cell's props again; wires do not sway; street lamps burn by day too.
 - **Baked stretches (roads piece 7).** `bake_path` freezes a stretch of a
   path step (`[from, to)` metres along its spline; `next` bakes on from
   where the last stretch ends, `whole` all of it; parts already baked are

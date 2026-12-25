@@ -1,5 +1,9 @@
 #include "road_dress.h"
 
+#include <algorithm>
+#include <cmath>
+#include <string>
+
 namespace giant::editor {
 
 namespace {
@@ -58,6 +62,18 @@ world::RoadPropRule rule(const char* kit, world::RoadPropPlacing placing, world:
     return r;
 }
 
+// The speed on a speed sign's kit ("roadside speed sign 60"; 0: no such name).
+int sign_speed(std::string_view name) {
+    const std::string_view start = k_speed;
+    if (name.size() < start.size() + 3 || name.size() > start.size() + 4 || !name.starts_with(start) || name[start.size()] != ' ') return 0;
+    int out = 0;
+    for (const char c : name.substr(start.size() + 1)) {
+        if (c < '0' || c > '9') return 0;
+        out = out * 10 + (c - '0');
+    }
+    return out;
+}
+
 } // namespace
 
 const char* to_string(Roadside style) {
@@ -103,8 +119,10 @@ std::vector<world::RoadPropRule> roadside_rules(Roadside style, float speed) {
         r.wire_spread = 1.9f;
         out.push_back(r);
     };
-    const auto signs = [&](float spacing, float offset) {
-        world::RoadPropRule r = rule(k_speed, Placing::spaced, Side::both, spacing, offset);
+    const auto signs = [&](float spacing, float offset, float usual) {
+        // (The road's own speed on it, to the nearest ten.)
+        const int shown = std::clamp(static_cast<int>(std::lround((speed > 0.0f ? speed : usual) / 10.0f)) * 10, 10, 130);
+        world::RoadPropRule r = rule((std::string(k_speed) + " " + std::to_string(shown)).c_str(), Placing::spaced, Side::both, spacing, offset);
         r.start = 30.0f;
         out.push_back(r);
     };
@@ -114,19 +132,19 @@ std::vector<world::RoadPropRule> roadside_rules(Roadside style, float speed) {
         poles(45.0f, 4.0f);
         rails(60.0f, 12.0f);
         chevrons(50.0f);
-        signs(900.0f, 1.6f);
+        signs(900.0f, 1.6f, 60.0f);
         break;
     case Roadside::town: {
         world::RoadPropRule lamps = rule(k_lamp, Placing::spaced, Side::alternate, 28.0f, 0.8f);
         lamps.start = 8.0f;
         out.push_back(lamps);
-        signs(400.0f, 0.9f);
+        signs(400.0f, 0.9f, 50.0f);
         break;
     }
     case Roadside::highway:
         rails(110.0f, 24.0f);
         out.push_back(rule(k_marker, Placing::spaced, Side::both, 50.0f, 0.5f));
-        signs(1000.0f, 2.2f); // (a rule's furthest spacing)
+        signs(1000.0f, 2.2f, 110.0f); // (a rule's furthest spacing)
         poles(60.0f, 9.0f);
         break;
     case Roadside::trail:
@@ -164,25 +182,34 @@ std::optional<world::Kit> roadside_kit(std::string_view name) {
         glass.lamp.range = 16.0f;
         glass.lamp.source_radius = 0.12f;
         kit.strength = 2500.0f;
-    } else if (name == k_speed) {
+    } else if (sign_speed(name) > 0) {
         // (Round, facing the traffic coming to it: -x.)
         post(kit, 0.0f, 0.0f, 2.5f, 0.06f, k_steel);
         piece(kit, "rim", Shape::sphere, {-0.05f, 2.4f, 0.0f}, {0.03f, 0.75f, 0.75f}, k_red);
         piece(kit, "face", Shape::sphere, {-0.06f, 2.4f, 0.0f}, {0.03f, 0.58f, 0.58f}, k_white);
-        // The number 60, in bars.
-        const auto bar = [&](float across, float up, float w, float h) {
-            piece(kit, "digit", Shape::cube, {-0.078f, 2.4f + up, across}, {0.012f, h, w}, k_black);
-        };
-        // A driver looking along +x has +z on the right.
-        bar(-0.17f, 0.0f, 0.035f, 0.26f);   // 6: its long left side
-        bar(-0.115f, 0.115f, 0.12f, 0.035f);
-        bar(-0.115f, 0.0f, 0.12f, 0.035f);
-        bar(-0.115f, -0.115f, 0.12f, 0.035f);
-        bar(-0.06f, -0.06f, 0.035f, 0.13f);
-        bar(0.05f, 0.0f, 0.035f, 0.26f);    // 0
-        bar(0.16f, 0.0f, 0.035f, 0.26f);
-        bar(0.105f, 0.115f, 0.11f, 0.035f);
-        bar(0.105f, -0.115f, 0.11f, 0.035f);
+        // Its number, in the seven bars of a clock's digits. A driver looking along +x has +z on
+        // the right.
+        const std::string number = std::to_string(sign_speed(name));
+        const float wide = number.size() > 2 ? 0.105f : 0.15f, step = wide + 0.05f, bar = 0.032f, tall = 0.26f;
+        for (usize k = 0; k < number.size(); ++k) {
+            const float mid = (static_cast<float>(k) - 0.5f * static_cast<float>(number.size() - 1)) * step;
+            // Bits: top, upper right, lower right, bottom, lower left, upper left, middle.
+            constexpr u8 k_bars[10] = {0x3f, 0x06, 0x5b, 0x4f, 0x66, 0x6d, 0x7d, 0x07, 0x7f, 0x6f};
+            const u8 bars = k_bars[number[k] - '0'];
+            const float side = 0.5f * (wide - bar), up = 0.5f * (tall - bar);
+            const auto put = [&](int bit, float across, float rise, float w, float h) {
+                if ((bars >> bit & 1) != 0) {
+                    piece(kit, "digit", Shape::cube, {-0.078f, 2.4f + rise, mid + across}, {0.012f, h, w}, k_black);
+                }
+            };
+            put(0, 0.0f, up, wide, bar);
+            put(1, side, 0.5f * up, bar, 0.5f * tall);
+            put(2, side, -0.5f * up, bar, 0.5f * tall);
+            put(3, 0.0f, -up, wide, bar);
+            put(4, -side, -0.5f * up, bar, 0.5f * tall);
+            put(5, -side, 0.5f * up, bar, 0.5f * tall);
+            put(6, 0.0f, 0.0f, wide, bar);
+        }
         kit.strength = 400.0f;
     } else if (name == k_chevron) {
         // On a bend's outside, by the traffic whose right side that is: the road turns to its

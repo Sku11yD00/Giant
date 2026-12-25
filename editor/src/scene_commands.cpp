@@ -1731,7 +1731,7 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
 
     add(registry,
         {"delete_kit",
-         "Removes a kit. Refused while entities or scatter layers place it (delete or change those first). Undoable.",
+         "Removes a kit. Refused while entities, scatter layers or roadside props place it (delete or change those first). Undoable.",
          Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["name"],
              "properties": {"name": {"type": "string", "minLength": 1, "maxLength": 128}}})"),
          false,
@@ -1758,6 +1758,14 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                          return CommandResult::failure("prefab \"" + p.name + "\" places \"" + name +
                                                        "\"; change or remove it first");
                      }
+                 }
+             }
+             for (usize k = 0; k < state.scene.recipe.steps.size(); ++k) {
+                 const world::RecipeStep& s = state.scene.recipe.steps[k];
+                 if (std::any_of(s.props.begin(), s.props.end(), [&](const world::RoadPropRule& r) { return r.kit == name; }) ||
+                     std::any_of(s.prop_changes.begin(), s.prop_changes.end(), [&](const world::RoadPropChange& p) { return p.kit == name; })) {
+                     return CommandResult::failure("the ground recipe's step " + std::to_string(k) + " stands \"" + name +
+                                                   "\" along its path; change its props first (dress_road, set_ground_recipe)");
                  }
              }
              if (state.world != nullptr && state.world->active(state.scene_generation) &&

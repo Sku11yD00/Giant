@@ -687,6 +687,7 @@ int run(const Options& options) {
     state.road_wear = &road_wear;
     editor::RoadProps road_props; // the kits rules stand along roads and trails (poles and wires, signs, guard rails)
     state.road_props = &road_props;
+    bool road_props_all = false; // behind a loading screen: every chunk at once
     state.terrain_meshes = &terrain_meshes;
     state.machine_memory = platform::physical_memory();
     editor::TerrainPaintSync terrain_paint; // the tiles' paint, handed to the renderer
@@ -1104,6 +1105,7 @@ int run(const Options& options) {
             ground_relief.builds = loading ? 4u : 1u; // (its four workers: a build is most of a second of one)
             road_meshes.set_budgets(loading);
             road_wear.set_budgets(loading);
+            road_props_all = loading;
         }
         terrain_meshes.set_camera(state.camera.position); // (far tiles coarser: TerrainMeshes::coarse_far)
         terrain_meshes.update(state.scene.terrain);
@@ -2164,7 +2166,8 @@ int run(const Options& options) {
                               state.scene.identity());
             road_wear.update(state.scene.recipe, state.scene.terrain, terrain_meshes.last_changes(), dents,
                              physics.simulating(), physics.runs(), state.scene.identity(), state.camera.position);
-            road_props.update(state.scene.recipe, state.scene.terrain, terrain_meshes.last_changes(), physics.simulating());
+            road_props.update(state.scene.recipe, state.scene.terrain, terrain_meshes.last_changes(), physics.simulating(),
+                              state.camera.position, road_props_all ? 0.0 : editor::RoadProps::k_budget_ms);
             // Scatter under deep dents crushed (rocks and roots along a stomped road); stopping
             // (or a new run or scene) brings it back.
             if (!physics.simulating() || physics.runs() != scatter_crush_runs || state.scene.identity() != scatter_crush_scene) {

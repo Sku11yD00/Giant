@@ -64,8 +64,8 @@ using RoadPropTaken = std::function<bool(double x, double z, double along)>;
 class RoadPropRoads {
 public:
     explicit RoadPropRoads(std::span<const SurfacedPath> paths);
-    // Whether (x, z), a place `along` metres along the path through `own`, lies on any road or
-    // within `margin` metres of its edge; the path's own pieces near `along` do not count.
+    // Whether (x, z), a place `along` metres along the path through `own`, lies on another road or
+    // within `margin` metres of its edge, or on its own where that comes back past the place.
     bool taken(const std::vector<RecipePathPoint>& own, double x, double z, double along, double margin = 0.6) const;
 
 private:
@@ -77,16 +77,25 @@ private:
     std::unordered_map<CellCoord, std::vector<Piece>, CellCoordHash> m_squares; // 32 m
 };
 
+// Which places to work out: those whose spot on the rule's grid lies in [from, to) metres along
+// the path (each comes out as it does in the whole), of one rule or all.
+struct RoadPropSpan {
+    double from = 0.0, to = 1e30;
+    u32 only_rule = ~0u;
+};
+
 // The places of `rules` along `line` (a path's spline samples, as SurfacedPath::line or
 // recipe_path_spline give them), in the rules' order and along the path, with `changes`
 // taken (those naming no place of now are passed over). `ground` is read only by drops
 // rules (null: they place nothing). `taken` (null: nowhere): a spaced prop there moves along
 // the path to the nearest free spot (under half its spacing, 30 m at most) or is left out, a
-// guard is left out; one changed by hand stands where it was put. The same line, rules and
+// guard is left out; one changed by hand is moved from where its rule would have it stand so,
+// and is never left out. The same line, rules and
 // changes: the same places.
 std::vector<RoadPropPlace> road_prop_places(std::span<const RecipePathSample> line, std::span<const RoadPropRule> rules,
                                             std::span<const RoadPropChange> changes = {},
-                                            const RoadPropGround& ground = {}, const RoadPropTaken& taken = {});
+                                            const RoadPropGround& ground = {}, const RoadPropTaken& taken = {},
+                                            const RoadPropSpan& span = {});
 // The wires between them.
 std::vector<RoadPropWire> road_prop_wires(std::span<const RoadPropPlace> places, std::span<const RoadPropRule> rules);
 // A wire's line from `a` to `b` (its ends, where it hangs from): `points` of them (at least 2),

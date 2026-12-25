@@ -1907,6 +1907,10 @@ void EditorPanels::draw_ground_recipe() {
                 if (ImGui::Combo("Surface", &surface, "Plain\0Trail\0Road\0")) {
                     ai::Json list = all();
                     list[i]["surface"] = world::path_surface_name(static_cast<world::PathSurface>(surface));
+                    if (surface == static_cast<int>(world::PathSurface::plain)) { // (a plain path takes no roadside)
+                        list[i].erase("props");
+                        list[i].erase("prop_changes");
+                    }
                     set(std::move(list));
                 }
                 if (s.surface != world::PathSurface::plain) {

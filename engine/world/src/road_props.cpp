@@ -192,8 +192,9 @@ bool RoadPropRoads::taken(const std::vector<RecipePathPoint>& own, double x, dou
             asked = p.path;
             is_own = m_paths[p.path].points == own;
         }
-        // (Its own road beside it is no other road; where it comes back past itself, it is.)
-        if (is_own && std::abs(p.along - along) < 4.0 * p.half + 40.0) continue;
+        // (The road right beside it is its own; where that comes back past the place, on the
+        // surface itself, it is as another.)
+        if (is_own && (std::abs(p.along - along) < p.half + 8.0 || ox * ox + oz * oz >= p.half * p.half)) continue;
         return true;
     }
     return false;
@@ -201,7 +202,7 @@ bool RoadPropRoads::taken(const std::vector<RecipePathPoint>& own, double x, dou
 
 std::vector<RoadPropPlace> road_prop_places(std::span<const RecipePathSample> line, std::span<const RoadPropRule> rules,
                                             std::span<const RoadPropChange> changes, const RoadPropGround& ground,
-                                            const RoadPropTaken& taken) {
+                                            const RoadPropTaken& taken, const RoadPropSpan& span) {
     std::vector<RoadPropPlace> out;
     if (line.size() < 2 || !(line.back().along > 0.0)) return out;
     const double total = line.back().along;
@@ -212,9 +213,17 @@ std::vector<RoadPropPlace> road_prop_places(std::span<const RecipePathSample> li
     for (u32 r = 0; r < rules.size(); ++r) {
         const RoadPropRule& rule = rules[r];
         if (rule.kit.empty() || !(rule.spacing >= 0.5f)) continue;
+        if (span.only_rule != ~0u && span.only_rule != r) continue;
         const double spacing = static_cast<double>(rule.spacing), start = static_cast<double>(rule.start);
         if (start > total) continue;
         const usize count = std::min<usize>(static_cast<usize>((total - start) / spacing) + 1, k_most_places);
+        // The places asked for: [first, last) of the grid.
+        const auto grid = [&](double along) {
+            const double k = std::ceil((along - start) / spacing - 1e-9);
+            return k <= 0.0 ? usize{0} : k >= static_cast<double>(count) ? count : static_cast<usize>(k);
+        };
+        const usize first = grid(span.from), last = std::max(first, grid(span.to));
+        if (first == last) continue;
         const auto place = [&](usize k, bool left, double along) {
             if (out.size() >= k_most_places) return;
             const u32 slot = static_cast<u32>(k * 2 + (left ? 1 : 0));
@@ -225,10 +234,11 @@ std::vector<RoadPropPlace> road_prop_places(std::span<const RecipePathSample> li
             const double side = left ? -1.0 : 1.0; // (right of the way it runs: (-tz, tx))
             double reach = p.half + static_cast<double>(rule.offset);
             const auto on_road = [&](const At& s, double r_, double m) { return taken(s.x - s.tz * side * r_, s.z + s.tx * side * r_, m); };
-            if (taken && change == nullptr && on_road(p, reach, along)) {
-                if (rule.placing != RoadPropPlacing::spaced) return;
+            if (taken && on_road(p, reach, along)) {
+                // (One changed by hand is never left out: its change says where from there.)
+                if (rule.placing != RoadPropPlacing::spaced && change == nullptr) return;
                 bool free = false;
-                const double most = std::min(0.45 * spacing, 30.0);
+                const double most = rule.placing == RoadPropPlacing::spaced ? std::min(0.45 * spacing, 30.0) : 0.0;
                 for (double d = 1.0; d <= most && !free; d += 1.0) {
                     for (const double to : {along + d, along - d}) {
                         if (free || to < 0.0 || to > total) continue;
@@ -241,7 +251,7 @@ std::vector<RoadPropPlace> road_prop_places(std::span<const RecipePathSample> li
                         free = true;
                     }
                 }
-                if (!free) return;
+                if (!free && change == nullptr) return;
             }
             RoadPropPlace made;
             made.rule = r;
@@ -264,7 +274,7 @@ std::vector<RoadPropPlace> road_prop_places(std::span<const RecipePathSample> li
             out.push_back(made);
         };
         if (rule.placing == RoadPropPlacing::spaced) {
-            for (usize k = 0; k < count; ++k) {
+            for (usize k = first; k < last; ++k) {
                 double along = start + static_cast<double>(k) * spacing;
                 if (rule.jitter > 0.0f) {
                     along += (static_cast<double>(unit(rule.seed, k)) * 2.0 - 1.0) * static_cast<double>(rule.jitter) * spacing;
@@ -290,18 +300,21 @@ std::vector<RoadPropPlace> road_prop_places(std::span<const RecipePathSample> li
         }
         // Guards: the grid places wanted (a tight bend's outside, a side with a drop), then
         // those within the lead of one.
-        marks.assign(count, 0);
+        // (Looked for as far past the places asked for as the lead reaches; marks[i] is place m0 + i.)
+        const usize lead = static_cast<usize>(std::ceil(static_cast<double>(rule.lead) / spacing));
+        const usize m0 = first > lead ? first - lead : 0, m1 = std::min(count, last + lead);
+        marks.assign(m1 - m0, 0);
         if (rule.placing != RoadPropPlacing::drops) {
             const double tight = static_cast<double>(road_bend_radius(rule.speed));
-            for (usize k = 0; k < count; ++k) {
+            for (usize k = m0; k < m1; ++k) {
                 bool turns_left = false;
                 const double along = start + static_cast<double>(k) * spacing;
-                if (road_line_radius(line, along, turns_left) < tight) marks[k] = turns_left ? 2 : 1;
+                if (road_line_radius(line, along, turns_left) < tight) marks[k - m0] = turns_left ? 2 : 1;
             }
         }
         if (rule.placing != RoadPropPlacing::bends && ground) {
             const bool lefts = rule.side != RoadPropSide::right, rights = rule.side != RoadPropSide::left;
-            for (usize k = 0; k < count; ++k) {
+            for (usize k = m0; k < m1; ++k) {
                 const At p = at(line, start + static_cast<double>(k) * spacing);
                 for (const bool left : {true, false}) {
                     if (left ? !lefts : !rights) continue;
@@ -313,34 +326,33 @@ std::vector<RoadPropPlace> road_prop_places(std::span<const RecipePathSample> li
                     for (const double part : {0.5, 1.0}) {
                         if (const auto h = height(p.half + part * static_cast<double>(rule.drop_reach))) lowest = std::min(lowest, *h);
                     }
-                    if (*edge - lowest >= static_cast<double>(rule.drop)) marks[k] |= left ? 1 : 2;
+                    if (*edge - lowest >= static_cast<double>(rule.drop)) marks[k - m0] |= left ? 1 : 2;
                 }
             }
         }
-        const usize lead = static_cast<usize>(std::ceil(static_cast<double>(rule.lead) / spacing));
         if (lead > 0) {
             // (Each side's distance to its nearest wanted place, there and back.)
             for (const u8 bit : {u8{1}, u8{2}}) {
                 usize since = lead + 1;
-                std::vector<u8> led(count, 0);
-                for (usize k = 0; k < count; ++k) {
+                std::vector<u8> led(marks.size(), 0);
+                for (usize k = 0; k < marks.size(); ++k) {
                     since = (marks[k] & bit) != 0 ? 0 : since + 1;
                     if (since <= lead) led[k] = 1;
                 }
                 since = lead + 1;
-                for (usize k = count; k-- > 0;) {
+                for (usize k = marks.size(); k-- > 0;) {
                     since = (marks[k] & bit) != 0 ? 0 : since + 1;
                     if (since <= lead) led[k] = 1;
                 }
-                for (usize k = 0; k < count; ++k) {
+                for (usize k = 0; k < marks.size(); ++k) {
                     if (led[k] != 0) marks[k] |= bit;
                 }
             }
         }
-        for (usize k = 0; k < count; ++k) {
+        for (usize k = first; k < last; ++k) {
             const double along = start + static_cast<double>(k) * spacing;
-            if ((marks[k] & 1) != 0) place(k, true, along);
-            if ((marks[k] & 2) != 0) place(k, false, along);
+            if ((marks[k - m0] & 1) != 0) place(k, true, along);
+            if ((marks[k - m0] & 2) != 0) place(k, false, along);
         }
     }
     return out;

@@ -310,11 +310,28 @@ GIANT_TEST("road props: none stands on another road: a pole moves along to clear
     }
     GIANT_CHECK(pole_count == 11); // every pole still there, the one at 200 beside the crossing...
     GIANT_CHECK(road_prop_wires(places, rules).size() == 10); // ...and the wire over it unbroken
-    // By hand: there, whatever runs there.
-    const std::vector<RoadPropChange> put = {{0, 10, false, 0.5f, 0.0f, 0.0f, {}}};
-    bool there = false;
-    for (const RoadPropPlace& p : road_prop_places(line, rules, put, {}, taken)) there = there || (p.changed && std::abs(p.x - 200.5) < 0.05);
-    GIANT_CHECK(there);
+    // By hand: moved from where it stands so (turned alone, it stays there), left out by nothing.
+    double stood = 0.0;
+    for (const RoadPropPlace& p : places) stood = p.rule == 0 && p.slot == 10 ? p.x : stood;
+    for (const float dx : {0.0f, static_cast<float>(200.0 - stood)}) {
+        const std::vector<RoadPropChange> put = {{0, 10, false, dx, 0.0f, 0.5f, {}}, {1, 200, false, 0.0f, 0.0f, 0.5f, {}}};
+        usize there = 0;
+        for (const RoadPropPlace& p : road_prop_places(line, rules, put, {}, taken)) {
+            there += p.changed && std::abs(p.x - (p.rule == 0 ? stood + static_cast<double>(dx) : 200.0 * 2.0)) < 0.05;
+        }
+        GIANT_CHECK(there >= 1);
+    }
+    // Asked for in stretches, the places are those of the whole.
+    std::vector<RoadPropPlace> parts;
+    for (u32 r = 0; r < 2; ++r) {
+        for (double from = 0.0; from < 400.5; from += 64.0) {
+            for (const RoadPropPlace& p : road_prop_places(line, rules, {}, {}, taken, {from, from + 64.0, r})) parts.push_back(p);
+        }
+    }
+    GIANT_CHECK(parts.size() == places.size());
+    for (usize k = 0; k < std::min(parts.size(), places.size()); ++k) {
+        GIANT_CHECK(parts[k].rule == places[k].rule && parts[k].slot == places[k].slot && parts[k].x == places[k].x);
+    }
 }
 
 GIANT_TEST("road props: guards stand on bends and drops both, once where a place is both") {
@@ -337,6 +354,15 @@ GIANT_TEST("road props: guards stand on bends and drops both, once where a place
     const std::vector<RoadPropRule> rules = {r};
     std::vector<u32> slots;
     for (const RoadPropPlace& p : road_prop_places(line, rules, {}, cliff)) slots.push_back(p.slot);
+    // (In stretches the same ones: each looks as far past its ends as the lead reaches.)
+    r.lead = 12.0f;
+    const std::vector<RoadPropRule> led = {r};
+    std::vector<u32> whole, parts;
+    for (const RoadPropPlace& p : road_prop_places(line, led, {}, cliff)) whole.push_back(p.slot);
+    for (double from = 0.0; from < line.back().along + 1.0; from += 30.0) {
+        for (const RoadPropPlace& p : road_prop_places(line, led, {}, cliff, {}, {from, from + 30.0, ~0u})) parts.push_back(p.slot);
+    }
+    GIANT_CHECK(whole == parts && whole.size() > slots.size());
     std::sort(slots.begin(), slots.end());
     GIANT_CHECK(std::adjacent_find(slots.begin(), slots.end()) == slots.end());
 }

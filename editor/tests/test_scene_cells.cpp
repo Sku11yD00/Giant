@@ -192,7 +192,8 @@ GIANT_TEST("scene cells: roadside props draw their kits and wires on the ground,
     GIANT_CHECK(s.props > 4900 && s.wires > 115);
     // Every pole's two pieces, every post's one, every wire's eight; all on or over the ground.
     const usize posts = props.of_step(0).size() - (s.wires + 1);
-    GIANT_CHECK(c.live().size() == 2 * (s.wires + 1) + posts + (RoadProps::k_wire_points - 1) * s.wires);
+    GIANT_CHECK(c.live().size() <= 2 * (s.wires + 1) + posts + (RoadProps::k_wire_points - 1) * s.wires);
+    GIANT_CHECK(c.live().size() >= 2 * (s.wires + 1) + posts); // (far wires in fewer pieces, or none)
     usize wire_pieces = 0;
     bool low = false, sunk = false;
     for (const render::Instance& i : c.live()) {
@@ -204,7 +205,7 @@ GIANT_TEST("scene cells: roadside props draw their kits and wires on the ground,
             sunk = sunk || i.position.y < 3.99;
         }
     }
-    GIANT_CHECK(wire_pieces == (RoadProps::k_wire_points - 1) * s.wires && !low && !sunk);
+    GIANT_CHECK(wire_pieces > 0 && wire_pieces < (RoadProps::k_wire_points - 1) * s.wires && !low && !sunk);
     // Still: nothing made, nothing built; its cost a compare of the rules.
     const auto t2 = std::chrono::steady_clock::now();
     for (int k = 0; k < 100; ++k) {
@@ -213,7 +214,7 @@ GIANT_TEST("scene cells: roadside props draw their kits and wires on the ground,
         if (c.frame.cells_rebuilt != 0) break;
     }
     const double still = ms(t2) / 100.0;
-    GIANT_CHECK(c.frame.cells_rebuilt == 0 && props.stats().makes == 1);
+    GIANT_CHECK(c.frame.cells_rebuilt == 0 && props.stats().makes == 20);
     // One changed by hand: the path made again, the frame as it was but for the one.
     const usize before = c.live().size();
     c.scene.recipe.steps[0].prop_changes.push_back({1, 200, true, 0.0f, 0.0f, 0.0f, {}});
@@ -225,13 +226,28 @@ GIANT_TEST("scene cells: roadside props draw their kits and wires on the ground,
     GIANT_CHECK(c.frame.cells_rebuilt == 1); // (the cell it stood in alone)
     std::fprintf(stderr, "    roadside props: %zu and %zu wires made in %.1f ms, first frame %.1f ms, a still frame %.3f ms, one changed %.1f ms\n",
                  static_cast<usize>(s.props), static_cast<usize>(s.wires), made, built, still, edited);
+    // Wires stand within 800 m of the camera alone: it goes 2.5 km down the road, they go with it.
+    const auto wires_by = [&](double x) {
+        usize n = 0;
+        for (const render::Instance& i : c.live()) {
+            n += i.scale.y == RoadProps::k_wire_width && std::abs(i.position.x - x) < 200.0;
+        }
+        return n;
+    };
+    GIANT_CHECK(wires_by(200.0) > 0 && wires_by(2500.0) == 0);
+    props.update(c.scene.recipe, terrain, none, false, {2500.0, 0.0, 60.0});
+    c.build();
+    GIANT_CHECK(wires_by(200.0) == 0 && wires_by(2500.0) > 0);
+    props.update(c.scene.recipe, terrain, none, false, {0.0, 0.0, 60.0});
+    c.build();
+    GIANT_CHECK(wires_by(200.0) > 0 && wires_by(2500.0) == 0);
     // The ground under one cell gone: its props go; the kit edited: every cell standing it again.
     terrain.remove({10, 0});
     world::TerrainChanges gone;
     gone.tiles = {{10, 0}};
     props.update(c.scene.recipe, terrain, gone, false);
     c.build();
-    GIANT_CHECK(c.live().size() < before - 1);
+    GIANT_CHECK(c.frame.cells_rebuilt >= 1 && c.frame.cells_rebuilt <= 3);
     c.scene.find_kit("post")->pieces[0].transform.scale = {2.0f, 2.0f, 2.0f};
     c.build();
     GIANT_CHECK(c.frame.cells_rebuilt >= 100);
