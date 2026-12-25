@@ -109,6 +109,7 @@ void EffectsState::clear() {
     m_weather_grounded = 0;
     m_water_born = 0;
     m_break_born = m_break_grounded = 0;
+    m_smoke_born = m_smoke_grounded = 0;
     m_water_grounded = 0;
     m_taken = true;
     m_scene = 0; // the next follow looks over every entity again
@@ -262,6 +263,7 @@ void EffectsState::update(const world::Scene& scene, const DVec3& camera, double
         m_weather_grounded = 0;
         m_water_born = 0;
     m_break_born = m_break_grounded = 0;
+    m_smoke_born = m_smoke_grounded = 0;
         m_water_grounded = 0;
         m_taken = false;
     }
@@ -364,6 +366,8 @@ bool EffectsState::add_burst(std::string_view look, render::ParticleBurst burst,
                           ? Budget{m_water_born, m_water_grounded, water_births_per_frame, water_grounded_per_frame, m_stats.water, m_stats.water_cut}
                       : share == Share::breaks
                           ? Budget{m_break_born, m_break_grounded, break_births_per_frame, break_grounded_per_frame, m_stats.breaks, m_stats.breaks_cut}
+                      : share == Share::smoke
+                          ? Budget{m_smoke_born, m_smoke_grounded, smoke_births_per_frame, 0, m_stats.smoke, m_stats.smoke_cut}
                           : Budget{m_weather_born, m_weather_grounded, weather_births_per_frame, weather_grounded_per_frame, m_stats.weather,
                                    m_stats.weather_cut};
     const std::optional<u32> style = style_index(look);
@@ -379,6 +383,38 @@ bool EffectsState::add_burst(std::string_view look, render::ParticleBurst burst,
     of.born += burst.count;
     if (grounded) of.grounded += burst.count;
     of.given += burst.count;
+    return true;
+}
+
+namespace {
+
+render::LocalLight lamp_of(const world::EffectLight& l, const DVec3& at, double clock, u64 key) {
+    render::LocalLight out;
+    out.position = at;
+    out.color = l.color;
+    out.intensity = l.intensity * world::effect_flicker(l.flicker, clock, key);
+    out.range = l.range;
+    out.kind = render::LightKind::point;
+    out.source_radius = l.source_radius;
+    out.shadow_near = l.shadow_near;
+    if (l.shadows) { // kept by the running effect: the top bit set, the lamps' clear (scene_render.cpp)
+        u32 h = mix(static_cast<u32>(key) ^ 0x6a09e667u);
+        h = mix(h ^ static_cast<u32>(key >> 32) ^ 0xbb67ae85u);
+        const u32 id = h | 0x80000000u;
+        out.shadow_id = id != ~0u ? id : 0x80000001u; // (~0: the renderer's free tile)
+    }
+    return out;
+}
+
+} // namespace
+
+bool EffectsState::add_light(const world::EffectLight& light, const DVec3& at, double clock, u64 key) {
+    if (m_lights.size() >= k_max_effect_lights) {
+        ++m_stats.lights_cut;
+        return false;
+    }
+    m_lights.push_back(lamp_of(light, at, clock, key));
+    m_stats.lights = static_cast<u32>(m_lights.size());
     return true;
 }
 
@@ -424,21 +460,9 @@ void EffectsState::gather_lights(const world::Scene& scene, const DVec3& camera)
             continue;
         }
         const world::EffectLight& l = j.effect->light;
-        render::LocalLight out;
-        out.position = plus(j.position, rotate(j.rotation, l.offset));
-        out.color = l.color;
+        render::LocalLight out = lamp_of(l, plus(j.position, rotate(j.rotation, l.offset)), m_clock, j.key);
         // (A fire run at a fraction of its rate glows as much less.)
-        out.intensity = l.intensity * std::min(j.rate, 1.0f) * world::effect_flicker(l.flicker, m_clock, j.key);
-        out.range = l.range;
-        out.kind = render::LightKind::point;
-        out.source_radius = l.source_radius;
-        out.shadow_near = l.shadow_near;
-        if (l.shadows) { // kept by the running effect: the top bit set, the lamps' clear (scene_render.cpp)
-            u32 h = mix(static_cast<u32>(j.key) ^ 0x6a09e667u);
-            h = mix(h ^ static_cast<u32>(j.key >> 32) ^ 0xbb67ae85u);
-            const u32 id = h | 0x80000000u;
-            out.shadow_id = id != ~0u ? id : 0x80000001u; // (~0: the renderer's free tile)
-        }
+        out.intensity *= std::min(j.rate, 1.0f);
         m_lights.push_back(out);
     }
     m_stats.lights = static_cast<u32>(m_lights.size());

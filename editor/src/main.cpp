@@ -35,6 +35,8 @@
 #include "unseen_frames.h"
 #include "break_effects.h"
 #include "explosives.h"
+#include "fire_state.h"
+#include "smoke_state.h"
 #include "editor_commands.h"
 #include "lakes_filling.h"
 #include "live_cells.h"
@@ -753,6 +755,10 @@ int run(const Options& options) {
     state.break_effects = &break_effects;
     editor::Explosives explosives; // charges planted
     state.explosives = &explosives;
+    editor::SmokeState smoke; // what fills rooms after a blast, and dust off what comes down
+    state.smoke = &smoke;
+    editor::FireState fire;
+    state.fire = &fire;
     editor::WaterFalls water_falls; // mist and spray at the foot of every waterfall
     editor::WaterShore water_shore; // the water's level near each place: the banks and beaches wet by it
     double swash_kept = 0.0;        // the sea's swash as the shore map was last asked for it
@@ -1353,6 +1359,7 @@ int run(const Options& options) {
             const float pixel = 2.0f * std::tan(0.5f * degrees_to_radians(state.camera.vertical_fov_degrees)) / static_cast<float>(std::max(view_height, 1u));
             physics.marks().decals(state.scene, physics.bodies(), state.camera.position, pixel, wet_decals);
         }
+        fire.decals(state, 2.0f * std::tan(0.5f * degrees_to_radians(state.camera.vertical_fov_degrees)) / static_cast<float>(std::max(view_height, 1u)), wet_decals);
         physics.wet().decals(physics.world(), wet_decals);
         input.decals_over = wet_decals; // (after the scene's: wet over a stain)
         input.lights = scene_frame.lights;
@@ -2066,6 +2073,12 @@ int run(const Options& options) {
         }
         cutscenes.follow(state.scene); // (a key or menu swapped the scene this frame: old events dropped)
         physics.drive_posed(state.scene, cutscenes.poses(), game_delta);
+        // (How much destruction there is goes with the graphics level, unless set by itself.)
+        if (const editor::DestructionLevel level = editor::destruction_level_for(menus.graphics_in_force(playing)); level != physics.destruction().automatic) {
+            editor::DestructionQuality q = physics.destruction();
+            q.automatic = level;
+            physics.set_destruction(q);
+        }
         physics.update(state.scene, scene_frame.take_for_followers(), game_delta);
         explosives.update(state, game_delta); // fuses, and what goes off
         walkers.after_step(); // drawn where they walked
@@ -2288,6 +2301,8 @@ int run(const Options& options) {
                 },
                 [&pw](const DVec3& p) { return editor::WeatherEffects::sheltered_in(pw, p); });
         }
+        fire.update(state, game_delta, weather.wind().velocity, weather.shown() ? editor::WeatherEffects::rain(*weather.shown()) : 0.0f);
+        smoke.update(state, game_delta, weather.wind().velocity); // (before what broke is taken)
         break_effects.update(state, game_delta); // dust, chips and sound out of the seams that opened
         // Waterfalls' mist and spray (their own share of the births).
         water_falls.update(effects, state.scene.water, water_meshes.version(), state.camera.position, game_delta,
@@ -2364,6 +2379,7 @@ int run(const Options& options) {
                 editor::hear_rush(heard, state.camera.position, water_wake.rush().at, water_wake.rush().loud);
             }
             audio.set_water(heard);
+            audio.set_fire(fire.heard().gain, fire.heard().direction, fire.heard().spread);
         }
         // The scene's sound emitters (heard through walls) and the reverb zone the camera is in.
         if (!play.playing()) audio.clear_emitter_overrides(); // (a game's play_sound_emitter lasts its play)

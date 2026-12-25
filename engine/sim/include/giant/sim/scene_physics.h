@@ -236,6 +236,14 @@ public:
         float speed = 0.0f;
     };
     std::vector<usize> strike(std::span<const Strike> strikes);
+    // Pieces with nothing left of them that would bear (burnt through): they come down as rubble, never as
+    // bodies that something could go on resting on, standing or loose already; what they held up is weighed
+    // again or falls. One cut into smaller ones goes as those. Returns how many went, or came down with them.
+    usize give_way(std::span<const std::pair<world::EntityId, u32>> pieces);
+    // That it came down as rubble (or was down already, as the scene's kept damage says): no body of it is left.
+    bool crumbled(world::EntityId entity, u32 piece) const;
+    // Moves on whenever the kits it goes by change.
+    u64 kits_version() const { return m_kits_version; }
     // A blow (N s) on something loose of a kit (a chunk come down, a piece): its blows add up as a
     // standing piece's do, and once they come to its strength it comes apart there. Returns how
     // many bodies it came apart into.
@@ -365,7 +373,8 @@ private:
     // Pieces of a breakable kit come loose (with what they held up), each
     // pushed by its `pushes` entry (m/s). Returns how many came loose. `given`: bonds of it gave
     // way (Broken::cut): what they held falls though nothing is pushed.
-    usize loosen(world::EntityId id, Tracked& t, const std::vector<std::pair<u32, Vec3>>& pushes, bool given = false);
+    // (`crumbles`: what is pushed comes down as rubble, with no body.)
+    usize loosen(world::EntityId id, Tracked& t, const std::vector<std::pair<u32, Vec3>>& pushes, bool given = false, bool crumbles = false);
     // One placement under a blow (impact): how many of its pieces came loose.
     struct Blow {
         DVec3 point{};
@@ -490,6 +499,7 @@ private:
     ScenePhysicsSettings m_settings;
     u64 m_scene = 0;
     std::vector<world::Kit> m_kits;
+    u64 m_kits_version = 1;
     std::unordered_map<world::EntityId, Tracked> m_entities;
     // Driven entities (set_driven): the kinematic body last put where it was sent (k_no_body:
     // none yet: the next drive puts it there at once), the scale its shape was last given (over

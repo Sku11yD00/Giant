@@ -1,4 +1,5 @@
 #include "damage_marks.h"
+#include "mesh_library.h"
 
 #include "giant/sim/scene_physics.h"
 
@@ -325,6 +326,37 @@ usize DamageMarks::most() const {
 void DamageMarks::set_share(float share) {
     m_share = std::clamp(share, 0.0f, 8.0f);
     if (m_count > most()) make_room(m_count - most());
+}
+
+DamageMarks::Placed DamageMarks::in_kit(const world::Kit& kit, u32 piece, const Vec3& scale) {
+    const world::KitPiece& p = kit.pieces[piece];
+    const Box b = box_of(p, scale);
+    const Vec3 at = times(narrow(p.transform.position), scale);
+    return {{{static_cast<double>(at.x), static_cast<double>(at.y), static_cast<double>(at.z)}, normalize(p.transform.rotation)}, b.lo, b.hi};
+}
+
+std::optional<DamageMarks::Placed> DamageMarks::placed(const world::Scene& scene, const sim::ScenePhysics& bodies, world::EntityId entity,
+                                                       std::optional<u32> piece, const MeshLibrary* meshes) {
+    const world::Entity* e = scene.find(entity);
+    if (e == nullptr || !e->visible) return std::nullopt;
+    Box b;
+    if (e->shape == world::Shape::kit) {
+        const world::Kit* kit = scene.find_kit(e->kit);
+        if (kit == nullptr || !piece || *piece >= kit->pieces.size()) return std::nullopt;
+        const world::KitPiece& p = kit->pieces[*piece];
+        if (p.whole || (p.parent != world::k_no_parent && !is_split(bodies, entity, p.parent))) return std::nullopt;
+        b = box_of(p, e->transform.scale);
+    } else {
+        const Vec3 half = e->transform.scale * 0.5f;
+        const MeshLibrary::Mesh* mesh = meshes != nullptr && e->shape == world::Shape::mesh ? meshes->find_normalized(e->mesh) : nullptr;
+        if (mesh != nullptr && mesh->box_min.x <= mesh->box_max.x) {
+            const Vec3 u = times(mesh->box_min, e->transform.scale), v = times(mesh->box_max, e->transform.scale);
+            b = {{std::min(u.x, v.x), std::min(u.y, v.y), std::min(u.z, v.z)}, {std::max(u.x, v.x), std::max(u.y, v.y), std::max(u.z, v.z)}};
+        } else b = {{-std::fabs(half.x), -std::fabs(half.y), -std::fabs(half.z)}, {std::fabs(half.x), std::fabs(half.y), std::fabs(half.z)}};
+    }
+    const std::optional<Frame> at = frame_of(scene, bodies, *e, e->shape == world::Shape::kit ? *piece : k_no_piece);
+    if (!at) return std::nullopt;
+    return Placed{*at, b.lo, b.hi};
 }
 
 void DamageMarks::set_settings(const Settings& s) {

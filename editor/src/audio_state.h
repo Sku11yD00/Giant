@@ -271,12 +271,13 @@ public:
     using EntityPlace = std::function<std::optional<DVec3>(u64 id)>;
     void set_soundscape(const world::Scene& scene, const PhysicsState* physics, const DVec3& listener,
                         const EntityPlace& where);
-    static constexpr u32 k_first_emitter_slot = k_weather_slot + 3; // (after the weather's three)
+    static constexpr u32 k_fire_slot = k_weather_slot + 3; // (after the weather's three)
+    static constexpr u32 k_first_emitter_slot = k_fire_slot + 1;
     static constexpr u32 k_emitter_slots = static_cast<u32>(audio::k_max_ambience) - k_first_emitter_slot;
     // (The water's four, the weather's three and the emitters' each have slots of their own:
     // two that shared one would each silence the other's sound every frame.)
     static constexpr u32 k_weather_slots = 3;
-    static_assert(k_weather_slot >= 4 && k_first_emitter_slot >= k_weather_slot + k_weather_slots && k_emitter_slots == 12);
+    static_assert(k_weather_slot >= 4 && k_fire_slot >= k_weather_slot + k_weather_slots && k_emitter_slots == 12);
     static constexpr u32 k_emitter_casts = 16;
     static constexpr float k_occluded_lowpass = 900.0f;
     struct EmitterHeard {
@@ -345,6 +346,9 @@ public:
     bool footfall(const world::Scene& scene, const PhysicsState* physics, const DVec3& at, float size, float impulse,
                   float gain = 1.0f);
     static float footfall_loudness(float impulse);
+    // What burns, heard as one ("fire", played round and round): `gain` 0 to 1 at the ear, from
+    // `direction` (unit), `spread` 0 to 1 all round.
+    void set_fire(float gain, const Vec3& direction, float spread);
     // Something breaking (BreakEffects chooses which, and how many a frame): `loudness` at 1 m, but
     // never over `most` at the listener, with a knock's echoes. None that would be heard under
     // k_unheard. False: not played.
@@ -486,6 +490,7 @@ public:
 private:
     float m_air = 1.0f, m_snow = 0.0f;
     WeatherHeard m_weather_heard;
+    bool m_fire_heard = false;
     std::array<u64, 32> m_strikes{}; // the last strikes met (heard or not), a ring
     u32 m_strike_next = 0;
     u64 m_thunders = 0;

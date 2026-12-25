@@ -4,8 +4,10 @@
 #include "damage_marks.h"
 #include "editor_commands.h"
 #include "effects_state.h"
+#include "fire_state.h"
 #include "physics_state.h"
 #include "play_state.h"
+#include "smoke_state.h"
 
 #include <algorithm>
 #include <cmath>
@@ -123,6 +125,9 @@ std::optional<Explosives::Blast> Explosives::explode(EditorState& state, const P
         c.fuse = 0.05 + far_off / 340.0;
         ++out.set_off;
     }
+    // (What burns near it takes light, that right by it at once.)
+    if (state.fire != nullptr && state.fire->settings.on) (void)state.fire->heat(state, at, 0.7f * out.radius, 2.0f);
+    if (state.smoke != nullptr) state.smoke->blast(state, at, power.kilograms, out.radius);
     if (state.effects != nullptr) {
         const float bursts = std::clamp(size, 0.4f, 4.0f);
         (void)state.effects->spawn(state.scene, "explosion", at, {}, 1.0f, bursts);

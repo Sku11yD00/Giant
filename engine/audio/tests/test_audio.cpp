@@ -865,7 +865,7 @@ GIANT_TEST("audio sounds: thunder cracks, then rolls low and dies away") {
 }
 
 GIANT_TEST("audio sounds: water and weather loops play round with no seam and are as loud as each other") {
-    for (const Sound& s : {synth_lapping(), synth_river(), synth_underwater(), synth_rain(), synth_rain_roof(), synth_wind()}) {
+    for (const Sound& s : {synth_lapping(), synth_river(), synth_underwater(), synth_fire(), synth_rain(), synth_rain_roof(), synth_wind()}) {
         GIANT_CHECK(s.samples.size() >= k_sample_rate * 6);
         double sum = 0.0;
         float peak = 0.0f;

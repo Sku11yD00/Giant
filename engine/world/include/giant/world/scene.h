@@ -702,6 +702,7 @@ struct KitPiece {
 constexpr float k_max_kit_hold = 1000.0f; // Kit::hold
 constexpr float k_max_kit_break_effects = 4.0f; // Kit::break_effects
 constexpr float k_max_kit_bend = 10.0f; // Kit::bend
+constexpr float k_max_kit_burns = 10.0f; // Kit::burns
 constexpr float k_default_kit_strength = 1500.0f; // a 100 kg rock at 15 m/s
 constexpr float k_max_kit_strength = 1e9f;
 // A breakable kit's glass pieces (Material::glass, or Surface::glass: windows) give way at this
@@ -728,6 +729,9 @@ struct Kit {
     // How well what breaks off hangs on, bent, where its material does (steel, the steel in concrete, the
     // fibres of wood): times what it does by itself (0: it falls clean off).
     float bend = 1.0f;
+    // How readily it takes light where its material does (wood, foliage): times what it does by itself
+    // (0: never, treated or soaked).
+    float burns = 1.0f;
     bool operator==(const Kit&) const = default;
 };
 // The blow a kit's piece takes before it comes loose (N s): its own (KitPiece::strength), else the

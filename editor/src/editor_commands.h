@@ -154,6 +154,8 @@ class CutsceneState;
 class CutsceneExport;
 class ExportFrames;
 class BreakEffects;
+class SmokeState;
+class FireState;
 class Explosives;
 class WeatherEffects;
 class WaterFalls;
@@ -525,6 +527,8 @@ struct EditorState {
     // Dust, chips and sound of what breaks (destruction plan, step 6); set by main.
     BreakEffects* break_effects = nullptr;
     Explosives* explosives = nullptr; // charges planted; set by main
+    SmokeState* smoke = nullptr; // smoke and dust that fill rooms; set by main
+    FireState* fire = nullptr; // what burns; set by main
     // Waterfalls' mist and spray (water_falls.h); set by main (and tests). Null: none.
     WaterFalls* water_falls = nullptr;
     // A sea's breakers' spray (water_surf.h); set by main. Null: none.

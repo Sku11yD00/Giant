@@ -415,6 +415,29 @@ std::vector<ParticleLook> make_looks() {
         out.push_back(l);
     }
     {
+        // What fills a room (SmokeState): a metre across at birth (its puffs say how big), hardly moving by
+        // itself, since the smoke's own cells carry it. room_dust: the same off broken masonry.
+        ParticleLook l = look("room_smoke");
+        l.life_min = 2.0f;
+        l.life_max = 3.0f;
+        l.size_start = 1.0f;
+        l.size_end = 1.3f;
+        l.color_start = {0.20f, 0.195f, 0.19f};
+        l.color_end = {0.26f, 0.255f, 0.25f};
+        l.opacity_start = 0.4f;
+        l.opacity_end = 0.0f;
+        l.gravity = 0.0f;
+        l.wind = 0.0f;
+        l.wobble = 0.15f;
+        l.soft = 0.8f;
+        out.push_back(l);
+        l.name = "room_dust";
+        l.color_start = {0.50f, 0.47f, 0.43f};
+        l.color_end = {0.56f, 0.53f, 0.49f};
+        l.opacity_start = 0.36f;
+        out.push_back(l);
+    }
+    {
         ParticleLook l = look("blast_smoke"); // what is left of it: dark, rising, thinning
         l.life_min = 3.0f;
         l.life_max = 7.0f;
@@ -549,6 +572,13 @@ std::vector<Effect> make_effects() {
         e.shape = EmitterShape::disc;
         e.size = {0.4f, 0.0f, 0.0f};
         out.push_back({"embers", {e}, 10.0f, {}});
+    }
+    for (const char* name : {"room_smoke", "room_dust"}) {
+        Emitter e = emitter(name, 6.0f, 0, 180.0f, 0.0f, 0.15f, false);
+        e.shape = EmitterShape::sphere;
+        e.size = {1.0f, 0.0f, 0.0f};
+        e.size_scale = 1.5f;
+        out.push_back({name, {e}, 10.0f, {}});
     }
     out.push_back({"debris_chips", {emitter("debris_chips", 0.0f, 24, 60.0f, 2.0f, 6.0f, true)}, 0.0f, {}});
     out.push_back({"splinters", {emitter("splinters", 0.0f, 16, 50.0f, 2.0f, 6.0f, true)}, 0.0f, {}});

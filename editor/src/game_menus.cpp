@@ -1055,6 +1055,11 @@ void GameMenus::lay_graphics(render::RenderSettings& onto, const Settings& setti
     if (game || !settings.graphics_auto) render::lay_graphics_quality(onto, settings.graphics);
 }
 
+std::optional<render::GraphicsQuality> GameMenus::graphics_in_force(bool playing) const {
+    if (m_state.game_mode || (playing && !m_settings.graphics_auto)) return m_settings.graphics;
+    return std::nullopt;
+}
+
 void GameMenus::lay_graphics_now(render::RenderSettings& onto, bool playing, bool exporting) const {
     if ((m_state.game_mode || playing) && !exporting) lay_graphics(onto, m_settings, m_state.game_mode);
 }

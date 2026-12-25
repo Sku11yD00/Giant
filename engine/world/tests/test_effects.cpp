@@ -57,7 +57,7 @@ Effect vent() {
 
 GIANT_TEST("effects: the built-in library is whole, valid, and every look its effects name is there") {
     const std::set<std::string> names = {"smoke", "fire", "sparks", "dust_kick", "spray", "surf_spray", "mist", "splash", "embers", "debris_chips",
-                                           "splinters", "brick_chips", "plaster_chips", "glass_shards", "break_dust", "brick_dust", "plaster_dust", "explosion", "blast_smoke", "leaves", "rain_splash", "grit", "pulse_sparkle", "pulse_aura"};
+                                           "splinters", "brick_chips", "plaster_chips", "glass_shards", "break_dust", "brick_dust", "plaster_dust", "explosion", "blast_smoke", "room_smoke", "room_dust", "leaves", "rain_splash", "grit", "pulse_sparkle", "pulse_aura"};
     std::set<std::string> looks, effects;
     for (const ParticleLook& l : built_in_particle_looks()) {
         GIANT_CHECK(!check_particle_look(l));

@@ -1031,6 +1031,7 @@ void ScenePhysics::sync(world::Scene& scene, std::span<const world::EntityId> ch
         // A kit's pieces changed: its placements are made again.
         const std::vector<std::string> kits = changed_kits(m_kits, scene.kits);
         m_kits = scene.kits;
+        ++m_kits_version;
         m_whole.clear();
         m_hulls.clear();
         for (auto& [id, t] : m_entities) {
@@ -1817,6 +1818,82 @@ std::vector<usize> ScenePhysics::strike(std::span<const Strike> strikes) {
     return out;
 }
 
+bool ScenePhysics::crumbled(world::EntityId entity, u32 piece) const {
+    const auto it = m_entities.find(entity);
+    if (it == m_entities.end() || it->second.broken == nullptr || piece >= it->second.broken->pieces.size()) return false;
+    const auto& p = it->second.broken->pieces[piece];
+    return p.loose && p.body == k_no_body;
+}
+
+usize ScenePhysics::give_way(std::span<const std::pair<world::EntityId, u32>> pieces) {
+    std::vector<std::pair<world::EntityId, u32>> left(pieces.begin(), pieces.end());
+    std::sort(left.begin(), left.end());
+    left.erase(std::unique(left.begin(), left.end()), left.end());
+    usize went = 0;
+    m_rays_left = m_settings.rubble_rays;
+    for (usize from = 0; from < left.size();) {
+        const world::EntityId id = left[from].first;
+        usize to = from;
+        while (to < left.size() && left[to].first == id) ++to;
+        const std::span<const std::pair<world::EntityId, u32>> own(left.data() + from, to - from);
+        from = to;
+        const auto it = m_entities.find(id);
+        if (it == m_entities.end()) continue;
+        Tracked& t = it->second;
+        if (t.look.shape != world::Shape::kit || t.remake) continue;
+        const world::Kit* kit = find_kit(t.look.kit);
+        if (kit == nullptr || !kit->breakable) continue;
+        std::vector<std::pair<u32, Vec3>> standing;
+        std::vector<u32> loose;
+        for (const auto& [entity, piece] : own) {
+            if (piece >= kit->pieces.size()) continue;
+            if (t.broken != nullptr && t.broken->pieces[piece].loose) loose.push_back(piece);
+            else standing.push_back({piece, Vec3{}});
+        }
+        if (!standing.empty() && t.body != k_no_body) went += loosen(id, t, standing, false, true);
+        for (const u32 piece : loose) {
+            Broken& b = *t.broken;
+            // Out of the chunk it is in first.
+            if (const auto of = m_piece_bodies.find(b.pieces[piece].body); of != m_piece_bodies.end() && of->second.chunk != nullptr) {
+                const BodyId body = b.pieces[piece].body;
+                loosen_firm(std::span<const BodyId>(&body, 1), true);
+                const Landing hit{body, piece, 1.0f, Vec3{}};
+                (void)break_loose(std::span<const Landing>(&hit, 1));
+                if (crumbled(id, piece)) ++went; // (at once: counted below otherwise)
+            }
+            const BodyId body = b.pieces[piece].body;
+            const auto of = m_piece_bodies.find(body);
+            if (of == m_piece_bodies.end() || of->second.chunk != nullptr) continue; // (rubble already, split, or no room to come apart)
+            loosen_firm(std::span<const BodyId>(&body, 1), true);
+            std::vector<PiecePose>& poses = m_piece_poses[id];
+            const auto pose = std::lower_bound(poses.begin(), poses.end(), piece, [](const PiecePose& p, u32 i) { return p.piece < i; });
+            if (pose == poses.end() || pose->piece != piece) continue;
+            const Vec3 going = m_physics.state(body) ? m_physics.state(body)->linear_velocity : Vec3{};
+            m_piece_bodies.erase(of);
+            m_physics.remove(body); // (what rested on it wakes)
+            b.pieces[piece].body = k_no_body;
+            b.pieces[piece].rubble = true;
+            ++m_rubble;
+            ++went;
+            const bool flies = m_flying < m_settings.max_flying;
+            Flight f = come_down(id, kit->pieces[piece], pose->at, going, piece, t.look.transform.position.y + b.lowest, flies);
+            pose->creeping = 0;
+            if (flies) {
+                pose->still = 0;
+                std::vector<Flight>& flights = m_flights[id];
+                flights.insert(std::upper_bound(flights.begin(), flights.end(), piece, [](u32 i, const Flight& x) { return i < x.piece; }), std::move(f));
+                ++m_flying;
+            } else {
+                pose->at = f.end;
+                pose->still = PiecePose::k_still;
+            }
+            m_settling.insert(id);
+            m_redraw.push_back(id);
+        }
+    }
+    return went;
+}
+
 void ScenePhysics::set_driven(const world::Scene& scene, std::span<const world::EntityId> ids) {
     // (Cheap when the set is the same: one lookup each, nothing queued.)
     if (ids.size() == m_driven.size() &&
@@ -1966,7 +2043,7 @@ void ScenePhysics::mend(world::EntityId id, Tracked& t, std::vector<BodyId>& gon
     m_redraw.push_back(id);
 }
 
-usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std::pair<u32, Vec3>>& pushes, bool given) {
+usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std::pair<u32, Vec3>>& pushes, bool given, bool crumbles) {
     const world::Kit* kit = find_kit(t.look.kit);
     if (kit == nullptr || !kit->breakable || t.look.shape != world::Shape::kit) return 0;
     // Its kit changed and it waits to be made again: its pieces (and parts)
@@ -2156,6 +2233,7 @@ usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std
             if (b.pieces[c].loose) continue;
             b.pieces[c].loose = true;
             push[c] = push[i];
+            if (crumbles) named[c] = named[i];
             newly.push_back(c);
         }
     }
@@ -2193,8 +2271,10 @@ usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std
         if (in_chunk[i] == 0) wanted += near_camera(piece_place(t.look.transform, kit->pieces[i].transform)) ? 1u : 0u;
     }
     wanted += chunks.size();
-    const usize free_now = m_piece_bodies.size() < m_settings.max_loose ? m_settings.max_loose - m_piece_bodies.size() : 0;
-    if (wanted > free_now) retire_still(std::min<usize>(wanted, m_settings.max_loose) - free_now);
+    // (Over the cap, as after it was lowered: those too many as well.)
+    if (const usize want = m_piece_bodies.size() + std::min<usize>(wanted, m_settings.max_loose); want > m_settings.max_loose) {
+        retire_still(want - m_settings.max_loose);
+    }
     const usize room = m_piece_bodies.size() < m_settings.max_loose ? m_settings.max_loose - m_piece_bodies.size() : 0;
     std::vector<const std::vector<u32>*> fallen; // the chunks made bodies
     for (const std::vector<u32>& g : chunks) {
@@ -2233,7 +2313,7 @@ usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std
     for (const u32 i : alone) {
         const world::KitPiece& p = kit->pieces[i];
         const world::Transform at = piece_place(t.look.transform, p.transform);
-        if (!near_camera(at) || fallen.size() + bodied.size() >= room || !worth_body(std::cbrt(b.pieces[i].volume), awake + bodied.size())) {
+        if ((crumbles && named[i] != 0) || !near_camera(at) || fallen.size() + bodied.size() >= room || !worth_body(std::cbrt(b.pieces[i].volume), awake + bodied.size())) {
             rubbled.push_back(i);
             continue;
         }

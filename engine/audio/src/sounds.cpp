@@ -522,6 +522,38 @@ Sound synth_river(u32 seed) {
     return looped(std::move(out), n, fade, 0.12f);
 }
 
+Sound synth_fire(u32 seed) {
+    // 7 s: a low roar (noise from 60 to 500 Hz, surging) and crackles (bursts of bright noise a few
+    // milliseconds long, some 14 a second, uneven, now and then a loud pop).
+    const usize n = k_sample_rate * 7, fade = k_sample_rate / 2;
+    std::vector<float> out(n + fade, 0.0f);
+    Noise noise(seed);
+    Noise when(seed * 23u + 7u);
+    float lo = 0.0f, mid = 0.0f, drift = 0.0f, tick_lo = 0.0f;
+    const float a_lo = pole(60.0f), a_mid = pole(500.0f), a_drift = pole(1.2f), a_tick = pole(1800.0f);
+    double next = 0.02, start = -10.0;
+    float loud = 0.0f, dies = 0.004f;
+    for (usize i = 0; i < out.size(); ++i) {
+        const double t = static_cast<double>(i) / k_sample_rate;
+        const float x = noise.next();
+        mid += a_mid * (x - mid);
+        lo += a_lo * (mid - lo);
+        drift += a_drift * (noise.next() - drift);
+        tick_lo += a_tick * (x - tick_lo);
+        if (t >= next) {
+            start = next;
+            const float r = when.next() * 0.5f + 0.5f;
+            loud = 0.15f + 0.85f * r * r * r;
+            dies = 0.0015f + 0.005f * (when.next() * 0.5f + 0.5f);
+            next += 0.005 + 0.13 * static_cast<double>(when.next() * 0.5f + 0.5f);
+        }
+        const float age = static_cast<float>(t - start);
+        const float crackle = age < 0.05f ? (x - tick_lo) * std::exp(-age / dies) * loud : 0.0f;
+        out[i] = (mid - lo) * (1.0f + std::clamp(drift * 12.0f, -0.7f, 1.5f)) + crackle * 0.6f;
+    }
+    return looped(std::move(out), n, fade, 0.12f);
+}
+
 Sound synth_rain(u32 seed) {
     // 8 s: the hiss of the many drops landing all round (noise from 1.5 to
     // 9 kHz, steady: rain has no rhythm) and the nearer ones one by one (a

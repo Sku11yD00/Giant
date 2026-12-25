@@ -4415,6 +4415,25 @@ player near a heavy landing. `Kit::break_effects` scales one building's,
 `set_break_effects` all of them. 24 breaking sounds play at once (8 more for the loudest),
 of the mixer's 64 voices.
 
+Smoke and dust fill rooms (`sim::Smoke`): each cloud a sparse grid of cells
+(0.4 to 16 m, by its size), ten steps a second, a sixth of the clouds each 60th.
+Smoke goes from fuller cells to emptier ones where a ray from one's middle to the
+other's meets nothing, and up when it is hot; pressed thicker than full (a blast's)
+it goes on up to 8 times a step, so a room fills in a moment. What was found solid
+is looked at again in turn, and at once where something broke (`changed`), so it
+pours out of a new hole. With no roof over it the wind takes it. Bounds: 32 clouds,
+16,384 cells (4,096 one), 1,024 rays a tick. `SmokeState` (editor) makes it from
+blasts, fires and what breaks, and draws puffs from the cells, fewer and bigger the
+farther (`EffectsState::Share::smoke`). `Smoke::between` says how much lies between
+two points (for whoever must see).
+
+Fire (`FireState`, editor) burns entities and kits' pieces by their material: heat
+goes to what touches (a table of neighbours made once a kit and size), up soonest,
+down the wind outside, and by one ray a second across gaps. After 60% of its time a
+piece is burnt through and crumbles (`ScenePhysics::give_way`: rubble with no body, so
+nothing can go on resting on it), and what it held up is weighed again and falls. 1,024 burn at once at most (times the
+destruction level's effects); each is looked at every quarter second.
+
 Something loose and heavy (a car, a thrown truck) that breaks what it meets
 goes on through it: when every standing piece it met came loose, it has its
 speed from before the contact back, less what breaking or carrying them along
@@ -4497,7 +4516,8 @@ kept going along. `PhysicsState::set_destruction` puts it in force, simulating o
 stays, and makes way as new pieces come. What gives is worked out from the building alone (stress.h),
 so the same blow brings down the same building at every level; only how many of its pieces tumble as
 bodies differs. A number set by hand (`set_destruction_quality`) holds over the level's.
-`automatic` is the level when none is chosen: the graphics level's, by whoever picks that.
+`automatic` is the level when none is chosen: the graphics level's in a game (`GameMenus::graphics_in_force`),
+so a strong PC gets Ultra by itself.
 
 ### Cutting any mesh to break, and guessing what it is made of (destruction PR 1b)
 

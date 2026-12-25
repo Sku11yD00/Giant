@@ -20,6 +20,16 @@ std::optional<DestructionLevel> destruction_level_from_string(std::string_view n
     return std::nullopt;
 }
 
+DestructionLevel destruction_level_for(std::optional<render::GraphicsQuality> graphics) {
+    switch (graphics.value_or(render::GraphicsQuality::high)) {
+    case render::GraphicsQuality::low: return DestructionLevel::low;
+    case render::GraphicsQuality::medium: return DestructionLevel::medium;
+    case render::GraphicsQuality::high: return DestructionLevel::high;
+    case render::GraphicsQuality::ultra: return DestructionLevel::ultra;
+    }
+    return DestructionLevel::high;
+}
+
 DestructionAmounts destruction_amounts(DestructionLevel level) {
     const sim::ScenePhysicsSettings built; // (High: as built)
     const DestructionAmounts high{built.max_loose, built.max_awake, built.max_flying, built.max_bends, built.simulate_radius, 1.0f, 1.0f};

@@ -89,7 +89,7 @@ struct Ambience {
     float reverb_send = 0.0f;
 };
 // (The editor's: 0 to 3 the water heard, 4 on the scene's sound emitters.)
-inline constexpr usize k_max_ambience = 19; // (the editor: 4 the water's, 3 the weather's, 12 sound emitters)
+inline constexpr usize k_max_ambience = 20; // (the editor: 4 the water's, 3 the weather's, 1 a fire's, 12 sound emitters)
 
 struct MixerStats {
     u32 voices = 0;      // playing now (or waiting for their first tap)

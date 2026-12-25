@@ -707,6 +707,7 @@ AudioState::AudioState(std::filesystem::path lip_cache)
     m_names["sea"] = m_mixer.add_sound(audio::synth_lapping(11));
     m_names["river"] = m_mixer.add_sound(audio::synth_river());
     m_names["underwater"] = m_mixer.add_sound(audio::synth_underwater());
+    m_names["fire"] = m_mixer.add_sound(audio::synth_fire()); // (set_fire)
     // The weather's, the same way (set_weather).
     m_names["rain"] = m_mixer.add_sound(audio::synth_rain());
     m_names["rain_roof"] = m_mixer.add_sound(audio::synth_rain_roof());
@@ -1307,6 +1308,19 @@ void AudioState::set_weather(const world::Weather* shown, const world::Ground& g
         slots[2].spread = 0.8f;
     }
     m_mixer.set_ambience(k_weather_slot, slots); // (one lock for the three)
+}
+
+void AudioState::set_fire(float gain, const Vec3& direction, float spread) {
+    if (gain <= 0.0f && !m_fire_heard) return;
+    m_fire_heard = gain > 0.0f;
+    audio::Ambience a;
+    const std::optional<audio::SoundId> id = find("fire");
+    a.sound = id ? *id : audio::k_no_sound;
+    a.gain = std::clamp(gain, 0.0f, 1.0f) * (m_water_heard.under ? 0.1f : 1.0f);
+    a.direction = direction;
+    a.spread = std::clamp(spread, 0.0f, 1.0f);
+    a.lowpass = 12000.0f / std::max(m_air, 1.0f);
+    m_mixer.set_ambience(k_fire_slot, std::span<const audio::Ambience>(&a, 1));
 }
 
 float AudioState::shot_loudness(float mass, float speed) {

@@ -95,7 +95,9 @@ GIANT_TEST("destruction levels: the command sets, gives back and refuses; the ma
     r = f.run("set_destruction_quality", {{"level", "auto"}, {"max_bends", nullptr}});
     GIANT_CHECK(r.ok && r.value["auto"] == true && r.value["max_bends"] == 512 && f.physics.destruction() == DestructionQuality{});
     DestructionQuality q;
-    q.automatic = DestructionLevel::low; // (as the graphics level sets it)
+    GIANT_CHECK(destruction_level_for(std::nullopt) == DestructionLevel::high && destruction_level_for(render::GraphicsQuality::ultra) == DestructionLevel::ultra &&
+                destruction_level_for(render::GraphicsQuality::medium) == DestructionLevel::medium);
+    q.automatic = destruction_level_for(render::GraphicsQuality::low); // (as the graphics level sets it)
     f.physics.set_destruction(q);
     GIANT_CHECK(f.run("set_destruction_quality").value["level"] == "low");
     for (const Json& bad : {Json{{"level", "best"}}, Json{{"max_loose", -1}}, Json{{"max_loose", 1e9}}, Json{{"simulate_radius", 1}}, Json{{"max_awake", 2.5}}}) {
@@ -115,22 +117,26 @@ GIANT_TEST("destruction levels: a row of towers falls the same at each, with no 
         for (int k = 0; k < 10; ++k) GIANT_CHECK(f.run("create_entity", {{"kit", "tower"}, {"position", {14.0 * k, 0.0, 0.0}}}).ok);
         GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
         for (int k = 0; k < 10; ++k) GIANT_CHECK(f.run("impact", {{"point", {14.0 * k, 1.5, 2.5}}, {"radius", 4.5}, {"impulse", 60000}}).ok);
+        const u32 standing = f.physics.world().stats().bodies; // (the rest is what came loose, one body a piece or several still joined)
         u32 loose = 0;
-        double worst = 0.0;
         for (int step = 0; step < 24; ++step) {
             GIANT_CHECK(f.run("step_physics", {{"seconds", 0.5}}).ok);
-            const sim::ScenePhysicsStats s = f.physics.bodies().stats();
-            loose = std::max(loose, s.loose_pieces);
-            worst = std::max(worst, f.physics.world().stats().last_step_ms);
+            loose = std::max(loose, f.physics.world().stats().bodies - std::min(standing, f.physics.world().stats().bodies));
         }
         const sim::ScenePhysicsStats s = f.physics.bodies().stats();
         down[i] = s.loose_pieces + s.rubble;
         std::printf("  %s: %u down (%u of them bodies at once at most, %u allowed)\n", level, down[i], loose, most);
-        GIANT_CHECK(down[i] > 500);
+        GIANT_CHECK(down[i] > 500 && loose <= most + 1);
         // From the most to the least as it lies there, and a blow after: no more than there were, and it goes on.
         GIANT_CHECK(f.run("set_destruction_quality", {{"level", "low"}, {"max_loose", 100}, {"max_awake", 20}, {"max_bends", 0}}).ok);
         GIANT_CHECK(f.run("impact", {{"point", {0.0, 5.0, 0.0}}, {"radius", 12}, {"impulse", 60000}}).ok);
         GIANT_CHECK(f.run("step_physics", {{"seconds", 1}}).ok && f.physics.bodies().stats().rubble > 0);
+        // Another tower struck then falls as bodies again: what lies there makes way.
+        GIANT_CHECK(f.run("create_entity", {{"kit", "tower"}, {"position", {-30.0, 0.0, 0.0}}}).ok);
+        GIANT_CHECK(f.run("step_physics", {{"seconds", 4}}).ok);
+        GIANT_CHECK(f.run("impact", {{"point", {-30.0, 1.5, 2.5}}, {"radius", 4.5}, {"impulse", 60000}}).ok);
+        GIANT_CHECK(f.run("step_physics", {{"seconds", 0.1}}).ok);
+        GIANT_CHECK(f.physics.world().stats().active > 5 && f.physics.world().stats().bodies <= standing + 102);
     }
     for (const u32 d : down) GIANT_CHECK(d >= down[2] * 9 / 10 && d <= down[2] * 11 / 10);
 }

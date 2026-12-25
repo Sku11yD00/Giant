@@ -9,6 +9,7 @@
 #include <string_view>
 
 #include "giant/core/types.h"
+#include "giant/render/graphics_quality.h"
 #include "giant/sim/scene_physics.h"
 
 namespace giant::editor {
@@ -30,11 +31,13 @@ struct DestructionAmounts {
     bool operator==(const DestructionAmounts&) const = default;
 };
 DestructionAmounts destruction_amounts(DestructionLevel level);
+// The level that goes with a graphics level (none: as built).
+DestructionLevel destruction_level_for(std::optional<render::GraphicsQuality> graphics);
 
 // What a level gives, with what was set by hand in its place.
 struct DestructionQuality {
     std::optional<DestructionLevel> chosen;                // none: automatic
-    DestructionLevel automatic = DestructionLevel::high;   // the graphics level's (whoever has one sets it)
+    DestructionLevel automatic = DestructionLevel::high;   // the graphics level's (the editor sets it each frame)
     std::optional<u32> max_loose, max_awake, max_flying, max_bends;
     std::optional<double> simulate_radius;
 

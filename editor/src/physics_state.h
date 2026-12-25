@@ -412,6 +412,8 @@ public:
     sim::PhysicsWorld& world() { return m_physics; }
     const sim::PhysicsWorld& world() const { return m_physics; }
     const sim::ScenePhysics& bodies() const { return m_bodies; }
+    // Kits' pieces with nothing left that would bear (burnt through: FireState).
+    usize give_way(std::span<const std::pair<world::EntityId, u32>> pieces) { return m_bodies.give_way(pieces); }
 
     // Its counts, for take_snapshot (live_snapshot.h).
     void report_live(LiveReport& report) const;

@@ -1641,6 +1641,7 @@ Json kits_json(std::span<const Kit> kits) {
         if (k.hold != 1.0f) kit["hold"] = k.hold;
         if (k.break_effects != 1.0f) kit["break_effects"] = k.break_effects;
         if (k.bend != 1.0f) kit["bend"] = k.bend;
+        if (k.burns != 1.0f) kit["burns"] = k.burns;
         out.push_back(std::move(kit));
     }
     return out;
@@ -4772,6 +4773,7 @@ void read_kit(const Json& json, const std::string& path, Kit& k, std::string& er
     r.number("hold", k.hold, 0, k_max_kit_hold);
     r.number("break_effects", k.break_effects, 0, k_max_kit_break_effects);
     r.number("bend", k.bend, 0, k_max_kit_bend);
+    r.number("burns", k.burns, 0, k_max_kit_burns);
     r.finish();
 }
 

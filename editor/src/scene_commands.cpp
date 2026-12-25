@@ -2021,6 +2021,7 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                  kit.hold = existing->hold;
                  kit.break_effects = existing->break_effects;
                  kit.bend = existing->bend;
+                 kit.burns = existing->burns;
              }
              const world::Kit* cut_before = state.scene.find_kit(name);
              if (precut && (cut_before == nullptr || !cut_of(*cut_before))) kit.breakable = true; // (a pre-cut file is made to break; breakable: false says otherwise)
@@ -2226,7 +2227,8 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                                             {"strength", k->strength > 0.0f ? k->strength : world::k_default_kit_strength},
                                             {"hold", k->hold},
                                             {"break_effects", k->break_effects},
-                                            {"bend", k->bend}});
+                                            {"bend", k->bend},
+                                            {"burns", k->burns}});
          }});
 
     add(registry,
@@ -2242,6 +2244,7 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
          "up as it breaks and how loud it is, times what its materials make by themselves (default 1, 0 none, 4 at most). `bend`: how well what breaks off hangs on "
          "where its material does by itself (steel bends and stays bent, concrete hangs from the steel in it, wood sags on its fibres and "
          "snaps, plasterboard on its paper; brick, stone, plaster and glass come clean off), times that (default 1, 0 it all comes clean off, "
+         "10 at most). `burns`: how readily it takes light where its material does (wood, foliage; see ignite), times that (default 1, 0 never, "
          "10 at most). Stopping the "
          "simulation puts every piece back. Undoable.",
          Json{{"type", "object"},
@@ -2253,7 +2256,8 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                 {"strength", {{"type", "number"}, {"minimum", 0}, {"maximum", world::k_max_kit_strength}}},
                 {"hold", {{"type", "number"}, {"minimum", 0}, {"maximum", world::k_max_kit_hold}}},
                 {"break_effects", {{"type", "number"}, {"minimum", 0}, {"maximum", world::k_max_kit_break_effects}}},
-                {"bend", {{"type", "number"}, {"minimum", 0}, {"maximum", world::k_max_kit_bend}}}}}},
+                {"bend", {{"type", "number"}, {"minimum", 0}, {"maximum", world::k_max_kit_bend}}},
+                {"burns", {{"type", "number"}, {"minimum", 0}, {"maximum", world::k_max_kit_burns}}}}}},
          false,
          [&state](const Json& args, CommandContext& context) {
              const std::string name = args["name"].get<std::string>();
@@ -2265,6 +2269,7 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
              kit->hold = args.value("hold", kit->hold);
              kit->break_effects = args.value("break_effects", kit->break_effects);
              kit->bend = args.value("bend", kit->bend);
+             kit->burns = args.value("burns", kit->burns);
              auto after = std::make_shared<std::vector<world::Kit>>(state.scene.kits);
              context.record(scene_change(
                  state, [&state, before] { state.scene.kits = *before; },
@@ -2273,7 +2278,8 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                                             {"strength", kit->strength > 0.0f ? kit->strength : world::k_default_kit_strength},
                                             {"hold", kit->hold},
                                             {"break_effects", kit->break_effects},
-                                            {"bend", kit->bend}});
+                                            {"bend", kit->bend},
+                                            {"burns", kit->burns}});
          }});
 }
 

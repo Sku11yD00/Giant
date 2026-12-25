@@ -1614,6 +1614,7 @@ GIANT_TEST("game menus: the Graphics page: Auto picks for the PC and again on an
         // A level by hand is kept whatever PC the game starts on next; Detect again goes back to Auto.
         for (int i = 0; i < 3; ++i) click("quality.down");
         GIANT_CHECK(!menus.settings().graphics_auto && menus.settings().graphics == render::GraphicsQuality::low);
+        GIANT_CHECK(menus.graphics_in_force(true) == render::GraphicsQuality::low); // (what destruction goes by)
         menus.detect_graphics(common);
         GIANT_CHECK(!menus.settings().graphics_auto && menus.settings().graphics == render::GraphicsQuality::low);
         GIANT_CHECK(ui.values.text("graphics.note") == "Recommended for this PC: High");

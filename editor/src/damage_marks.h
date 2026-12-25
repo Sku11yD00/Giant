@@ -27,6 +27,8 @@ class ScenePhysics;
 
 namespace giant::editor {
 
+class MeshLibrary;
+
 class DamageMarks {
 public:
     enum class Kind : u8 { cracks, dent, web, gouge };
@@ -62,6 +64,17 @@ public:
     // it); `far_off`: how far its box is, m. Null: not a kit.
     static std::optional<u32> nearest_piece(const world::Scene& scene, const sim::ScenePhysics& bodies, world::EntityId entity,
                                             const DVec3& point, float* far_off = nullptr);
+    // Where it is and how far it reaches in its own frame. None: gone, hidden, split, or not there yet
+    // (cut from a piece still whole).
+    struct Placed {
+        Frame frame;
+        Vec3 lo{}, hi{};
+    };
+    // (`meshes`: a mesh entity's own box, where it is loaded; none: as big as its scale.)
+    static std::optional<Placed> placed(const world::Scene& scene, const sim::ScenePhysics& bodies, world::EntityId entity,
+                                        std::optional<u32> piece, const MeshLibrary* meshes = nullptr);
+    // A kit's piece as it was built, in the frame of its placement of that scale.
+    static Placed in_kit(const world::Kit& kit, u32 piece, const Vec3& scale);
     struct Mark {
         Kind kind = Kind::cracks;
         u32 piece = k_no_piece;

@@ -68,6 +68,7 @@ Sound make_loop(std::vector<float> made, usize n, usize fade, float rms);
 Sound synth_lapping(u32 seed = 3);
 Sound synth_river(u32 seed = 5);
 Sound synth_underwater(u32 seed = 9);
+Sound synth_fire(u32 seed = 21); // a fire near: a low roar that comes and goes, and crackling
 // The weather, played round and round the same way (RMS about 0.12):
 // rain falling in the open (8 s: a hiss of many small drops, 1.5 to 9 kHz,
 // and nearer drops heard one by one, some 45 a second), rain on a

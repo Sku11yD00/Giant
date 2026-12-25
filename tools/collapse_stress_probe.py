@@ -11,6 +11,8 @@ Sections (each can be run alone: python collapse_stress_probe.py exe A C):
      floor until it goes; bullets at one panel; a car (1,400 kg) dropped 10 m onto the roof
   D  the same collapse twice: the same pieces down each time (to the last bit only where the blows land on
      the same steps: engine/sim/tests, "the same collapse comes down the same")
+  E  eight towers undercut at each destruction level, low to ultra: all come down at every one, with no more
+     loose bodies than the level allows, and the level changed in the middle of a fall stops nothing
 One row a step printed: pieces loose, chunks (bodies of several joined), joints gave, placements
 straining, the physics' step (middle and worst of the looks) and the frames.
 
@@ -58,7 +60,7 @@ def main() -> int:
             options.append(a)
         else:
             letters.append(a)
-    sections = set("".join(letters).upper()) or set("ABCD")
+    sections = set("".join(letters).upper()) or set("ABCDE")
     editor = Editor(sys.argv[1], options, "collapse_stress_probe", timeout=3600, cwd=os.path.dirname(os.path.abspath(__file__)))
     tool = editor.tool
     failures = []
@@ -210,6 +212,25 @@ def main() -> int:
             tool("delete_entities", {"ids": [id_]})
             fresh()
         check(seen[0] == seen[1], f"D: not the same twice: {seen}")
+
+    if "E" in sections:
+        spots = [(-45 + 30 * (i % 4), -15 + 30 * (i // 4)) for i in range(8)]
+        for x, z in spots:
+            tool("create_entity", {"kit": "tower", "position": [x, 0, z]})
+        for level, then in (("low", None), ("medium", None), ("high", None), ("ultra", None), ("ultra", "low")):
+            most = tool("set_destruction_quality", {"level": level})["max_loose"]
+            fresh()
+            standing = tool("get_physics")["bodies"]
+            for x, z in spots:
+                undercut(x, z, PANELS[:7])
+            if then:
+                tool("step_physics", {"seconds": 1.5})
+                most = tool("set_destruction_quality", {"level": then})["max_loose"]
+            r = watch(f"E_{level}" + (f"_then_{then}" if then else ""), 15)
+            tall = max(height(x, z) for x, z in spots)
+            check(tall < 12, f"E: {level}: a tower still {tall} m high")
+            check(r["bodies"] - standing <= most + 1, f"E: {level}: {r['bodies'] - standing} loose bodies, {most} allowed")
+        tool("set_destruction_quality", {"level": "auto"})
 
     editor.close()
     print("collapse: failures", json.dumps(failures), flush=True)
