@@ -205,44 +205,37 @@ def main() -> int:
             sealed = watch("H_sealed", north_box, seconds=4.0)
             # The four panels round the middle of the east wall (+x), pushed out of the room: thrown in, they
             # would cross the view. (Short of the floor and the roof: without them the whole room falls.)
-            # (Panels knocked loose may rock back into their places, on a real GPU's clock: then again, harder.)
-            impulse, loosened = 4.0e4, 0
-            for blow in range(3):
-                hit = tool("impact", {"point": [half - 0.6, ground + 0.2 + PANEL_H, 0.0], "radius": 1.3, "impulse": impulse})
-                loosened = max(loosened, hit.get("loosened") or 0)
-                say("hole loosened", hit.get("loosened"), "impulse", impulse)
-                res = watch("H_hole", north_box, keep={1, 5, 20, 40, 100})
-                res["open_ways"] = open_ways(middle, dirs, 8.0)  # (rays out of the room: 0, no hole)
-                res["blows"] = blow + 1
-                if res["open_ways"]:
-                    break
-                impulse *= 3.0
-            hit["loosened"] = loosened
-            res["knocked_out"] = bool(res["open_ways"])
-            if not res["open_ways"]:
-                # (The loose panels stayed wedged. The light's part does not wait on that: the same room with
-                # the panels gone, in its place in one frame.)
-                problems.append(f"H: {res['blows']} blows left the wall shut ({loosened} panels loosened)")
+            hit = tool("impact", {"point": [half - 0.6, ground + 0.2 + PANEL_H, 0.0], "radius": 1.3, "impulse": 4.0e4})
+            loosened = hit.get("loosened") or 0
+            say("hole loosened", loosened)
+            res = watch("H_hole", north_box, keep={1, 5, 20, 40, 100})
+            res["loosened"] = loosened
+            res["open_ways"] = open_ways(middle, dirs, 8.0)  # (rays out of the room: 0, no hole)
+            knocked_out = bool(res["open_ways"])
+            if loosened > 8:
+                problems.append(f"H: the blow took the room down ({loosened} pieces), not a hole")
+            if not knocked_out:
+                # (Loose panels may rock back and stay wedged, and a second blow passes loose pieces by.
+                # The light's part does not wait on that: the same room with the panels gone, in its
+                # place in one frame.)
+                problems.append(f"H: the blow left the wall shut ({loosened} panels loosened)")
                 tool("simulate", {"on": False})
                 tool("delete_entities", {"ids": [room]})
                 room = tool("create_entity", {"kit": "room with a hole", "position": [0.0, ground, 0.0]})["id"]
-                res = {**watch("H_gone", north_box, keep={1, 5, 20, 40, 100}), "knocked_out": False,
-                       "open_ways": open_ways(middle, dirs, 8.0)}
+                res = watch("H_gone", north_box, keep={1, 5, 20, 40, 100})
+                res["open_ways"] = open_ways(middle, dirs, 8.0)
             tool("set_render_settings", {"debug_view": "lit"})
             look([-3.0, ground + eye, 2.5], [half, ground + 1.2, -0.5])
             time.sleep(1.0)
             tool("capture_screenshot", {"max_width": 800, "file_name": "dl_H_the_hole"})
             tool("set_render_settings", {"debug_view": "bounce_light"})
             look([0.0, ground + eye, 1.0], [0.0, ground + eye, -half])
-            res["loosened"] = hit.get("loosened")
             res["stops_over_sealed"] = round(math.log2(max(res["final"], BLACK) / max(sealed["final"], BLACK)), 2)
             if not res["open_ways"]:
                 problems.append("H: no hole to see light through")
-            elif hit["loosened"] > 8:
-                problems.append(f"H: the blow took the room down ({hit['loosened']} pieces), not a hole")
             elif res["stops_over_sealed"] < 0.5:
                 problems.append(f"H: a hole hardly lights the wall across from it ({res['stops_over_sealed']} stops)")
-            if res["knocked_out"]:
+            if knocked_out:
                 tool("simulate", {"on": False})  # every piece back: the hole shuts
             else:
                 tool("delete_entities", {"ids": [room]})
@@ -262,7 +255,6 @@ def main() -> int:
             watch("C_before", (0.30, 0.32, 0.52, 0.5), seconds=4.0)
             hit = tool("impact", {"point": [ox, ground + 1.0, 0.0], "radius": 8.0, "impulse": 3.0e5})
             res = watch("C_collapse", (0.30, 0.32, 0.52, 0.5), keep={1, 10, 30, 60})
-            res["loosened"] = hit.get("loosened")
             if not hit.get("loosened"):
                 problems.append("C: the blow loosened nothing")
 

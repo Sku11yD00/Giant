@@ -13675,7 +13675,7 @@ voxels, in the world), so the image is as sharp moving as standing still.
   much there (7.9 ms against about 1.9 on an RTX 5090); the cap holds the
   pass on a mainstream card, and light follows the sun and changes more
   slowly there instead. `last_frame.gi` has `allowed`, `ms_per_brick` and `fixed_ms`. For each filled voxel: a march through the voxel world towards
-  the sun (from its own level up) sets the sun bit, and five cones over the
+  the sun (from its own level up) sets the sun bit, and five cones (half angle's tan 0.3) over the
   hemisphere around its normal (a sunflower's spiral, each for the same
   share of the light by its cosine) gather the light. Each voxel's set is
   turned about its normal and drawn in or out by a hash of its place, and
@@ -13769,11 +13769,13 @@ voxels, in the world), so the image is as sharp moving as standing still.
   level that holds the point, the 2 x 2 x 2 voxels around it (at the
   point itself, so a surface on a voxel boundary gets the same weight
   whichever way it faces), weighted by distance and by how far each faces
-  the same way as the surface (none past 37 degrees: a wall's other side, the
-  floor under it and the voxels where a wall meets a roof, which face
-  between the two and see what is behind the other, do not count). Where
+  the same way as the surface (a wall's other side and the
+  floor under it do not count; nor, on a solid surface, a voxel turned past
+  37 degrees with a filled one before it: where a wall meets a roof the
+  voxels face between the two and see what is behind the other). Where
   those are not enough, a solid surface takes the same surface's voxels up
-  to two away on its first level (`bounce_along`: a wall just under its
+  to two away on each blend's first level, none with something standing
+  between (`bounce_along`: a wall just under its
   ceiling; the coarser levels there hold the outside too, and drew a bright
   line along a room's edges), then the next levels up; over the last
   brick before a window's edge it blends with the next level up, so the

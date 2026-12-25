@@ -2606,6 +2606,7 @@ GIANT_TEST("render: d3d12 a shut room is dark inside by day, an open one lit") {
     frame.settings.antialiasing = false;
     frame.settings.voxel_ms_per_frame = 1000.0f;
     frame.settings.gi_bricks_per_frame = 4096;
+    frame.settings.gi_ms_per_frame = 0.0f; // (every brick lit each frame: a software GPU is slow)
     frame.settings.gi = true;
     frame.settings.debug_view = DebugView::lighting; // (the light alone)
     frame.materials = materials;
@@ -2646,6 +2647,29 @@ GIANT_TEST("render: d3d12 a shut room is dark inside by day, an open one lit") {
     const DVec3 inside = origin + DVec3{0.6, t + 1.6, 0.9};
     const EulerDegrees at_wall{-20.0f, 15.0f, 0.0f};
     const double shut = middle(draw(inside, at_wall));
+    // The far wall just under the roof (4 to 14 cm), looked at level: a row or two of the picture, its
+    // middle half. The voxels there face between wall and roof and see the sky behind it: a bright line
+    // along a room's edges (the owner's machine, 2026-12-24).
+    const std::vector<u8> level_view = draw(inside, EulerDegrees{});
+    const auto rows = [&](double from, double to) { // (metres down from the roof)
+        const double away = inside.z - origin.z + half;
+        const auto row = [&](double down) {
+            const double up = (origin.y + t + tall - down - inside.y) / away / std::tan(k_pi / 6.0); // (60 degrees tall)
+            return static_cast<u32>(std::clamp(0.5 * (1.0 - up) * k_h, 0.0, k_h - 1.0));
+        };
+        double sum = 0.0;
+        int n = 0;
+        for (u32 y = row(from); level_view.size() == k_w * k_h * 4 && y <= row(to); ++y) {
+            for (u32 x = k_w / 4; x < 3 * k_w / 4; ++x) {
+                const double c = level_view[(static_cast<usize>(y) * k_w + x) * 4 + 1] / 255.0;
+                sum += c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+                ++n;
+            }
+        }
+        return n > 0 ? sum / n : -1.0;
+    };
+    const double edge = rows(0.04, 0.14);
+    const double below = rows(0.6, 1.0);
     // The same room seen from outside, on the ground before its sunlit (-Z) wall, the middle half of
     // the view on the wall: daylight.
     const double outside = middle(draw(origin + DVec3{0.0, 1.6, -4.5}, EulerDegrees{5.0f, 180.0f, 0.0f}));
@@ -2656,11 +2680,15 @@ GIANT_TEST("render: d3d12 a shut room is dark inside by day, an open one lit") {
     instances.insert(instances.begin() + 5, behind);
     instances.pop_back(); // no roof
     const double open = middle(draw(inside, at_wall));
+    std::printf("shut room's far wall under the roof %.4f, lower down %.4f\n", edge, below);
     std::printf("shut room inside %.4f, a wall gone %.4f, open to the sky %.4f, its sunlit wall outside %.4f "
                 "(lighting view, green, linear)\n",
                 shut, hole, open, outside);
     GIANT_CHECK(shut >= 0.0 && hole >= 0.0 && open >= 0.0 && outside >= 0.0);
     GIANT_CHECK(shut * 1.5 < hole);
+    GIANT_CHECK(hole > 0.003); // (not a step of the picture's 8 bits over black)
+    GIANT_CHECK(edge >= 0.0 && below >= 0.0);
+    GIANT_CHECK(edge < below * 2.0 + 0.01); // (the sky behind the roof is some 0.1 and more)
     GIANT_CHECK(outside > 0.12);
     // Shut: little light (none can get in; what shows is the little that gets past the cones'
     // walls): 3 stops or more under the sunlit wall (4 on the Windows
@@ -2744,6 +2772,7 @@ GIANT_TEST("render: d3d12 bounce light on shaded ground changes smoothly, not in
     frame.settings.voxel_ms_per_frame = 1000.0f;
     frame.settings.gi = true;
     frame.settings.gi_bricks_per_frame = 4096;
+    frame.settings.gi_ms_per_frame = 0.0f; // (every brick lit each frame: a software GPU is slow)
     // The light across the shaded street (about 0.108 m a pixel on the
     // ground, the centre x = 0: from x = -2 to x = 1.7, clear of the walls'
     // feet and of the shadow's edge): the darkest and brightest pixel, and
