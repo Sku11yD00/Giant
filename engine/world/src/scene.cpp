@@ -1329,7 +1329,7 @@ Json look_zones_json(std::span<const LookZone> zones) {
     return list;
 }
 
-// (Only what is not its default is written.)
+// (The module always written, so a set reads plainly; the rest only where not its default.)
 Json building_sets_json(std::span<const BuildingSet> sets) {
     Json list = Json::array();
     const BuildingSet d;

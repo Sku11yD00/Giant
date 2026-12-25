@@ -13654,16 +13654,31 @@ storey's height, a wall's thickness). `make_building_set` takes a folder:
 each file's role comes from the words of its name (`role_from_file_name`,
 the most telling word winning: a window wall is a window), files no word
 places are listed as unsorted, and the module is the middle of the wall
-pieces' box sizes. `make_grey_box_set` makes breakable concrete-block kits
-for every role a building needs before art exists. `place_building_pieces`
+pieces' box sizes; files whose names a scene cannot keep (not UTF-8, a
+`|`, too long) are listed as skipped. `make_grey_box_set` makes breakable
+concrete-block kits for the roles a grey box needs (wall, window, door,
+half_wall, corner, pillar, floor, stairs): blocks about a metre so they
+break in blocks, each wall part also a `whole` box drawn until the
+placement breaks (a few draws a piece, not one a block). Its module is
+fixed by its kits: a new size is a new grey box. `place_building_pieces`
 puts pieces down by role in one undo step: each mesh file becomes once a
-one-piece breakable kit that all its placements share, fitted to its role
-(`fit_building_piece`: a wall runs from its place along x, a wall made
-along z is turned; a floor lies under its place; a post stands centred),
-solid by the hull round its shape except windows, doors and gables, whose
-hull would fill their hole (they are solid once cut). Variants of a role
-are picked by weight from a hash of the place, so placing again picks the
-same. The drawing tools (walls, rooms, storeys, roofs) build on this.
+one-piece kit, "<set>: <role> <file>", that every placement with the same
+fit and breakable flag shares, fitted to its role (`fit_building_piece`:
+a wall runs from its place along x, a wall made along z is turned; a floor
+lies under its place; a post stands centred), solid by the hull round its
+shape except windows, doors and gables, whose hull would fill their hole
+(they are solid once cut). Variants of a role are picked by weight from a
+hash of the place, so placing again picks the same. Undo keeps only the
+ids; what it takes away is what redo puts back. Tools that draw walls,
+rooms, storeys and roofs are to build on this.
+
+*Frame budget.* `make_building_set` (measuring the walls) and the first
+placement of each mesh file import the file on the main thread, as placing
+a model does (a known gap: big art pieces stall the editor for their import
+once; a background import, as `create_kit`'s `background`, is to follow).
+Placing 20,000 grey-box pieces in one command takes ~3 s under the debug
+and sanitizer build, most of it checking the command's arguments.
+
 While playing or simulating the viewport's edge is lit (amber in play,
 the accent simulating) with a banner at its top saying which and how to
 stop or pause, over the scene and under the panels, so play is never

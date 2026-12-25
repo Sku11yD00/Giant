@@ -143,26 +143,46 @@ struct Rect {
     double x0, y0, x1, y1;
 };
 
-void blocks(world::Kit& kit, const std::string& name, const Rect& r, double z0, double z1, world::Surface surface) {
-    if (r.x1 - r.x0 < 0.01 || r.y1 - r.y0 < 0.01 || z1 - z0 < 0.001) return;
-    const usize nx = std::max<usize>(1, static_cast<usize>(std::lround((r.x1 - r.x0) / 1.0)));
-    const usize ny = std::max<usize>(1, static_cast<usize>(std::lround((r.y1 - r.y0) / 1.0)));
-    const double w = (r.x1 - r.x0) / static_cast<double>(nx);
-    const double h = (r.y1 - r.y0) / static_cast<double>(ny);
-    for (usize j = 0; j < ny; ++j) {
-        for (usize i = 0; i < nx; ++i) {
-            world::KitPiece p;
-            p.name = name + " " + std::to_string(kit.pieces.size() + 1);
-            p.shape = world::Shape::cube;
-            p.transform.position = {r.x0 + w * (static_cast<double>(i) + 0.5), r.y0 + h * (static_cast<double>(j) + 0.5),
-                                    (z0 + z1) * 0.5};
-            p.transform.scale = {static_cast<float>(w), static_cast<float>(h), static_cast<float>(z1 - z0)};
-            p.material.surface = surface;
-            p.material.base_color = {0.62f, 0.62f, 0.6f};
-            p.material.roughness = 0.85f;
-            kit.pieces.push_back(std::move(p));
+// A box from lo to hi in blocks about a metre (so it breaks in blocks), drawn while whole as one
+// cube (a `whole` piece: the blocks are drawn only once the placement breaks, so an unbroken
+// building costs a draw a box, not a draw a block).
+void blocks(world::Kit& kit, const std::string& name, const DVec3& lo, const DVec3& hi, const Vec3& colour) {
+    const DVec3 size = hi - lo;
+    if (size.x < 0.01 || size.y < 0.01 || size.z < 0.001) return;
+    const auto count = [](double d) { return std::max<usize>(1, static_cast<usize>(std::lround(d))); };
+    const usize nx = count(size.x);
+    const usize ny = count(size.y);
+    const usize nz = count(size.z);
+    const auto cube = [&](const DVec3& from, const DVec3& to, bool whole) {
+        world::KitPiece p;
+        p.name = name + (whole ? " whole " : " ") + std::to_string(kit.pieces.size() + 1);
+        p.shape = world::Shape::cube;
+        p.whole = whole;
+        p.transform.position = (from + to) * 0.5;
+        p.transform.scale = {static_cast<float>(to.x - from.x), static_cast<float>(to.y - from.y), static_cast<float>(to.z - from.z)};
+        p.material.surface = world::Surface::concrete;
+        p.material.base_color = colour;
+        p.material.roughness = 0.85f;
+        kit.pieces.push_back(std::move(p));
+    };
+    cube(lo, hi, true);
+    const DVec3 step{size.x / static_cast<double>(nx), size.y / static_cast<double>(ny), size.z / static_cast<double>(nz)};
+    for (usize k = 0; k < nz; ++k) {
+        for (usize j = 0; j < ny; ++j) {
+            for (usize i = 0; i < nx; ++i) {
+                const DVec3 from{lo.x + step.x * static_cast<double>(i), lo.y + step.y * static_cast<double>(j),
+                                 lo.z + step.z * static_cast<double>(k)};
+                cube(from, from + step, false);
+            }
         }
     }
+}
+
+constexpr Vec3 k_wall_grey{0.62f, 0.62f, 0.6f};
+constexpr Vec3 k_floor_grey{0.55f, 0.55f, 0.53f};
+
+void blocks(world::Kit& kit, const std::string& name, const Rect& r, double z0, double z1) {
+    blocks(kit, name, DVec3{r.x0, r.y0, z0}, DVec3{r.x1, r.y1, z1}, k_wall_grey);
 }
 
 // A wall `width` x `height` with one hole (none if hole is empty), split round it.
@@ -170,14 +190,14 @@ void wall_with_hole(world::Kit& kit, double width, double height, double t, std:
     const double z0 = -t * 0.5;
     const double z1 = t * 0.5;
     if (!hole) {
-        blocks(kit, "wall", {0, 0, width, height}, z0, z1, world::Surface::concrete);
+        blocks(kit, "wall", {0, 0, width, height}, z0, z1);
         return;
     }
     const Rect h = *hole;
-    blocks(kit, "wall", {0, 0, h.x0, height}, z0, z1, world::Surface::concrete);         // left
-    blocks(kit, "wall", {h.x1, 0, width, height}, z0, z1, world::Surface::concrete);     // right
-    blocks(kit, "wall", {h.x0, 0, h.x1, h.y0}, z0, z1, world::Surface::concrete);        // under
-    blocks(kit, "wall", {h.x0, h.y1, h.x1, height}, z0, z1, world::Surface::concrete);   // over
+    blocks(kit, "wall", {0, 0, h.x0, height}, z0, z1);         // left
+    blocks(kit, "wall", {h.x1, 0, width, height}, z0, z1);     // right
+    blocks(kit, "wall", {h.x0, 0, h.x1, h.y0}, z0, z1);        // under
+    blocks(kit, "wall", {h.x0, h.y1, h.x1, height}, z0, z1);   // over
 }
 
 } // namespace
@@ -212,31 +232,16 @@ std::vector<std::pair<BuildingRole, world::Kit>> grey_box_kits(const std::string
     {
         // A post as thick as the wall, filling the square where two walls meet.
         world::Kit& k = make(BuildingRole::corner);
-        blocks(k, "corner", {-t * 0.5, 0, t * 0.5, height}, -t * 0.5, t * 0.5, world::Surface::concrete);
+        blocks(k, "corner", Rect{-t * 0.5, 0, t * 0.5, height}, -t * 0.5, t * 0.5);
     }
     {
         world::Kit& k = make(BuildingRole::pillar);
         const double s = std::max(0.3, t * 1.5);
-        blocks(k, "pillar", {-s * 0.5, 0, s * 0.5, height}, -s * 0.5, s * 0.5, world::Surface::concrete);
+        blocks(k, "pillar", Rect{-s * 0.5, 0, s * 0.5, height}, -s * 0.5, s * 0.5);
     }
     {
         // A slab with its top at the origin, from it along x and z, in blocks about 1 m.
-        world::Kit& k = make(BuildingRole::floor);
-        const usize n = std::max<usize>(1, static_cast<usize>(std::lround(width)));
-        const double s = width / static_cast<double>(n);
-        for (usize i = 0; i < n; ++i) {
-            for (usize j = 0; j < n; ++j) {
-                world::KitPiece p;
-                p.name = "slab " + std::to_string(k.pieces.size() + 1);
-                p.shape = world::Shape::cube;
-                p.transform.position = {s * (static_cast<double>(i) + 0.5), -t * 0.5, s * (static_cast<double>(j) + 0.5)};
-                p.transform.scale = {static_cast<float>(s), static_cast<float>(t), static_cast<float>(s)};
-                p.material.surface = world::Surface::concrete;
-                p.material.base_color = {0.55f, 0.55f, 0.53f};
-                p.material.roughness = 0.9f;
-                k.pieces.push_back(std::move(p));
-            }
-        }
+        blocks(make(BuildingRole::floor), "slab", DVec3{0.0, -t, 0.0}, DVec3{width, 0.0, width}, k_floor_grey);
     }
     {
         // Steps rising a storey over the module's width, half of it wide (along z), from the origin.
@@ -267,16 +272,17 @@ const BuildingPiece* pick_variant(const std::vector<const BuildingPiece*>& of, c
     if (of.empty()) return nullptr;
     double total = 0.0;
     for (const BuildingPiece* p : of) total += static_cast<double>(p->weight);
-    if (total <= 0.0) return of.front();
     u64 h = seed ^ 0x9E3779B97F4A7C15ull;
     for (const double v : {at.x, at.y, at.z}) {
         h ^= static_cast<u64>(std::llround(v * 100.0)) + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2);
         h *= 0xBF58476D1CE4E5B9ull;
         h ^= h >> 31;
     }
-    double pick = static_cast<double>(h >> 11) / 9007199254740992.0 * total;
+    // (All weighing nothing: each alike.)
+    const bool alike = total <= 0.0;
+    double pick = static_cast<double>(h >> 11) / 9007199254740992.0 * (alike ? static_cast<double>(of.size()) : total);
     for (const BuildingPiece* p : of) {
-        pick -= static_cast<double>(p->weight);
+        pick -= alike ? 1.0 : static_cast<double>(p->weight);
         if (pick < 0.0) return p;
     }
     return of.back();
@@ -287,13 +293,62 @@ std::string stem_of(const std::string& path) {
     return path_to_utf8(path_from_utf8(path.substr(0, bar)).stem());
 }
 
-// A kit name of at most k_max_name_bytes, whole characters only.
-std::string clipped_name(std::string name) {
-    if (name.size() <= world::k_max_name_bytes) return name;
-    usize keep = world::k_max_name_bytes;
-    while (keep > 0 && (static_cast<unsigned char>(name[keep]) & 0xC0) == 0x80) --keep;
-    name.resize(keep);
-    return name;
+// `text` cut to at most `most` bytes, whole characters only.
+std::string clipped(std::string text, usize most) {
+    if (text.size() <= most) return text;
+    usize keep = most;
+    while (keep > 0 && (static_cast<unsigned char>(text[keep]) & 0xC0) == 0x80) --keep;
+    text.resize(keep);
+    return text;
+}
+
+// "<set>: <what>" within a name's bytes: the set's name is what is cut, so two kits of one set never
+// come out the same however long its name.
+std::string kit_name(const std::string& set, const std::string& what) {
+    const std::string tail = ": " + clipped(what, world::k_max_name_bytes / 2);
+    return clipped(set, world::k_max_name_bytes - tail.size()) + tail;
+}
+
+// Whether `text` is UTF-8 (a scene's text must be: a file name read from a folder may not be).
+bool is_utf8(std::string_view text) {
+    for (usize i = 0; i < text.size();) {
+        const auto c = static_cast<unsigned char>(text[i]);
+        const usize n = c < 0x80 ? 1 : (c >> 5) == 0x6 ? 2 : (c >> 4) == 0xE ? 3 : (c >> 3) == 0x1E ? 4 : 0;
+        if (n == 0 || i + n > text.size()) return false;
+        for (usize k = 1; k < n; ++k) {
+            if ((static_cast<unsigned char>(text[i + k]) & 0xC0) != 0x80) return false;
+        }
+        i += n;
+    }
+    return true;
+}
+
+// Why a mesh file cannot be a set's piece ("": it can).
+std::string file_problem(const std::string& file) {
+    if (!is_utf8(file)) return "its name is not UTF-8 (rename it)";
+    if (file.find('|') != std::string::npos) return "its name has a | (which names an object inside a file)";
+    if (file.size() > world::k_max_mesh_path_bytes) return "its path is longer than 1024 bytes";
+    return {};
+}
+
+// What a scene keeps for undo of kits changed by name: each one's value before (none: it was not there).
+struct KitsBefore {
+    std::vector<std::pair<std::string, std::optional<world::Kit>>> kits;
+    void put_back(world::Scene& scene) const {
+        for (const auto& [name, kit] : kits) {
+            const auto at = std::find_if(scene.kits.begin(), scene.kits.end(), [&](const world::Kit& k) { return k.name == name; });
+            if (kit && at != scene.kits.end()) *at = *kit;
+            else if (kit) scene.kits.push_back(*kit);
+            else if (at != scene.kits.end()) scene.kits.erase(at);
+        }
+    }
+};
+void put_kits(world::Scene& scene, const std::vector<world::Kit>& kits) {
+    for (const world::Kit& kit : kits) {
+        const auto at = std::find_if(scene.kits.begin(), scene.kits.end(), [&](const world::Kit& k) { return k.name == kit.name; });
+        if (at != scene.kits.end()) *at = kit;
+        else scene.kits.push_back(kit);
+    }
 }
 
 } // namespace
@@ -306,7 +361,8 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
          "`files`. Each file's role is guessed from its name's words (SM_Wall_Window_01 a window, InnerCorner an "
          "inner_corner, Floor/Tile/Foundation a floor, Roof_Edge a roof_edge, Stairs, Pillar/Column, Door, Gable, "
          "Ridge, Trim/Beam/Cornice, Half/Short wall); `roles` {file name: role} sets any by hand. Files no word "
-         "places are left out and listed as `unsorted`. The module (`width` of a wall piece, `height` of a storey, "
+         "places are left out and listed as `unsorted`; a folder's files whose names cannot be kept (not UTF-8, with a "
+         "|, too long) as `skipped`. The module (`width` of a wall piece, `height` of a storey, "
          "`thickness` of a wall, metres) is measured from the wall pieces' boxes (the middle of them) unless given; "
          "measuring imports them. `breakable` (default true): pieces placed from it are breakable kits. `replace` "
          "true changes a set of this name. At most 256 sets, 512 pieces each. Saved with the scene or world. "
@@ -341,6 +397,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
              }
              if (args.contains("folder") == args.contains("files")) return CommandResult::failure("give a folder or files, one of them");
              std::vector<std::string> files;
+             Json skipped = Json::array();
              if (args.contains("folder")) {
                  namespace fs = std::filesystem;
                  const std::string folder = args["folder"].get<std::string>();
@@ -351,12 +408,21 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                      if (error) return CommandResult::failure(folder + ": " + error.message());
                      if (!it->is_regular_file(error) || !is_mesh_file(it->path())) continue;
                      if (files.size() >= k_max_set_files) break;
-                     files.push_back(MeshLibrary::normalize(path_to_utf8(it->path())));
+                     std::string file = MeshLibrary::normalize(path_to_utf8(it->path()));
+                     if (const std::string why = file_problem(file); !why.empty()) {
+                         skipped.push_back({{"file", is_utf8(file) ? file : path_to_utf8(it->path().filename())}, {"why", why}});
+                         continue;
+                     }
+                     files.push_back(std::move(file));
                  }
                  std::sort(files.begin(), files.end());
                  if (files.empty()) return CommandResult::failure(folder + ": no mesh files (.glb .gltf .fbx .obj) in it");
              } else {
-                 for (const Json& f : args["files"]) files.push_back(MeshLibrary::normalize(f.get<std::string>()));
+                 for (const Json& f : args["files"]) {
+                     std::string file = MeshLibrary::normalize(f.get<std::string>());
+                     if (const std::string why = file_problem(file); !why.empty()) return CommandResult::failure(file + ": " + why);
+                     files.push_back(std::move(file));
+                 }
              }
              const Json roles = args.value("roles", Json::object());
              BuildingSet set;
@@ -433,6 +499,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
              put_sets(state, context, std::move(to));
              Json out = set_json(set);
              out["unsorted"] = std::move(unsorted);
+             if (!skipped.empty()) out["skipped"] = std::move(skipped);
              if (!measured.empty()) out["measured"] = std::move(measured);
              return CommandResult::success(std::move(out));
          }});
@@ -443,15 +510,17 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
          "blocks about a metre each (they break in blocks), named \"<name>: <role>\": wall, window (a 1.2 m hole, "
          "sill 0.9 m), door (1 m x 2.1 m), half_wall, corner (a post the wall's thickness), pillar, floor (a slab "
          "under its place) and stairs (a storey over the module's width). `name` (default \"grey box\"), `width` "
-         "(default 4), `height` (default 3), `thickness` (default 0.2) metres. Its kits are made anew when they "
-         "exist. Undoable. Returns the set.",
+         "(default 4), `height` (default 3), `thickness` (default 0.2) metres. Each block kit draws as a few whole "
+         "boxes until it breaks. A set of this name needs `replace` true; its kits are then made anew (to change "
+         "the module, make it again). Undoable. Returns the set.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"properties",
                {{"name", name_schema()},
                 {"width", number_schema(0.5, 100)},
                 {"height", number_schema(0.5, 100)},
-                {"thickness", number_schema(0.05, 10)}}}},
+                {"thickness", number_schema(0.05, 10)},
+                {"replace", {{"type", "boolean"}}}}}},
          false,
          [&state](const Json& args, CommandContext& context) {
              BuildingSet set;
@@ -464,28 +533,38 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
              if (existing == nullptr && sets.size() >= world::k_max_building_sets) {
                  return CommandResult::failure("there are 256 building sets already (the most): remove one");
              }
-             std::vector<world::Kit> kits = state.scene.kits;
+             if (existing != nullptr && !args.value("replace", false)) {
+                 return CommandResult::failure("a building set named \"" + set.name + "\" exists; give replace: true to make it anew");
+             }
+             auto kits = std::make_shared<std::vector<world::Kit>>();
+             auto before = std::make_shared<KitsBefore>();
              for (auto& [role, kit] : grey_box_kits(set.name, set.width, set.height, set.thickness)) {
-                 kit.name = clipped_name(kit.name);
+                 kit.name = kit_name(set.name, world::to_string(role));
                  if (kit.pieces.size() > world::k_max_kit_pieces) {
                      return CommandResult::failure("the module is too big for a kit's blocks: make it smaller");
                  }
                  set.pieces.push_back({role, std::string(), kit.name, 1.0f});
-                 const auto at = std::find_if(kits.begin(), kits.end(), [&](const world::Kit& k) { return k.name == kit.name; });
-                 if (at != kits.end()) *at = std::move(kit);
-                 else kits.push_back(std::move(kit));
+                 const world::Kit* had = state.scene.find_kit(kit.name);
+                 before->kits.emplace_back(kit.name, had != nullptr ? std::optional<world::Kit>(*had) : std::nullopt);
+                 kits->push_back(std::move(kit));
              }
              if (existing != nullptr) *existing = set;
              else sets.push_back(set);
-             auto before = std::make_shared<std::pair<std::vector<world::Kit>, std::vector<BuildingSet>>>(state.scene.kits,
-                                                                                                         state.scene.building_sets);
-             auto after = std::make_shared<std::pair<std::vector<world::Kit>, std::vector<BuildingSet>>>(std::move(kits), std::move(sets));
-             const auto put = [&state](const std::pair<std::vector<world::Kit>, std::vector<BuildingSet>>& v) {
-                 state.scene.kits = v.first;
-                 state.scene.building_sets = v.second;
-             };
-             put(*after);
-             context.record(scene_change(state, [put, before] { put(*before); }, [put, after] { put(*after); }));
+             // (Only its own kits are kept for undo, not every kit of the scene.)
+             auto sets_before = std::make_shared<std::vector<BuildingSet>>(state.scene.building_sets);
+             auto sets_after = std::make_shared<std::vector<BuildingSet>>(std::move(sets));
+             put_kits(state.scene, *kits);
+             state.scene.building_sets = *sets_after;
+             context.record(scene_change(
+                 state,
+                 [&state, before, sets_before] {
+                     before->put_back(state.scene);
+                     state.scene.building_sets = *sets_before;
+                 },
+                 [&state, kits, sets_after] {
+                     put_kits(state.scene, *kits);
+                     state.scene.building_sets = *sets_after;
+                 }));
              return CommandResult::success(set_json(set));
          }});
 
@@ -520,6 +599,14 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
              std::vector<BuildingSet> to = state.scene.building_sets;
              BuildingSet* set = find_set(to, args["name"].get<std::string>());
              if (set == nullptr) return CommandResult::failure("no building set named \"" + args["name"].get<std::string>() + "\"");
+             // (A grey-box set's kits are cut to its module: a new module is a new grey box.)
+             const bool grey = !set->pieces.empty() && std::all_of(set->pieces.begin(), set->pieces.end(), [&](const BuildingPiece& p) {
+                 return p.kit == kit_name(set->name, world::to_string(p.role));
+             });
+             if (grey && (args.contains("width") || args.contains("height") || args.contains("thickness")) && !args.contains("pieces")) {
+                 return CommandResult::failure("a grey-box set's kits are made to its module: make_grey_box_set with replace: "
+                                               "true and the new size");
+             }
              if (args.contains("width")) set->width = args["width"].get<float>();
              if (args.contains("height")) set->height = args["height"].get<float>();
              if (args.contains("thickness")) set->thickness = args["thickness"].get<float>();
@@ -582,7 +669,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
          "runs from `at` along its yaw's x (yaw 90: along -z), its bottom at at's height and its thickness centred "
          "on the line; a floor or ceiling lies from `at` along x and z with its top at it; a corner, inner_corner or "
          "pillar stands centred on `at`; the rest stand on `at` from their low corner. A mesh piece is made once "
-         "into a kit of its own, \"<set>: <file>\", fitted that way (a wall made along z turned) and breakable as "
+         "into a kit of its own, \"<set>: <role> <file>\", fitted that way (a wall made along z turned) and breakable as "
          "the set says, solid by the hull round its shape (a window, door or gable piece is not solid until it is "
          "cut); every placement shares it. At most 20,000 a step. Returns the new entities' ids in order and the "
          "kits made.",
@@ -629,18 +716,6 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                      why = "meshes cannot be imported in this editor";
                      return std::nullopt;
                  }
-                 const std::string name = clipped_name(set.name + ": " + stem_of(piece.mesh));
-                 // (Already made for this file and role: shared.)
-                 const world::Kit* had = state.scene.find_kit(name);
-                 if (had == nullptr) {
-                     const auto m = std::find_if(made.begin(), made.end(), [&](const world::Kit& k) { return k.name == name; });
-                     if (m != made.end()) had = &*m;
-                 }
-                 if (had != nullptr && had->pieces.size() == 1 && had->pieces[0].mesh == piece.mesh) return kit_of[&piece] = name;
-                 if (had != nullptr) {
-                     why = "a kit named \"" + name + "\" is something else: rename it";
-                     return std::nullopt;
-                 }
                  if (state.play != nullptr && state.play->playing()) {
                      why = "playing: a file is imported while editing (play off first)";
                      return std::nullopt;
@@ -654,15 +729,36 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                      why = piece.mesh + ": no vertices";
                      return std::nullopt;
                  }
+                 // (A kit of this file fitted the same and breaking the same, made before or in this
+                 // step, is shared: another role's fit or another breakable is another kit.)
+                 const world::Transform fit = fit_building_piece(piece.role, m.mesh->box_min, m.mesh->box_max);
+                 const auto same = [&](const world::Kit& k) {
+                     return k.pieces.size() == 1 && k.pieces[0].mesh == piece.mesh && k.breakable == set.breakable &&
+                            k.pieces[0].transform == fit;
+                 };
+                 for (const std::vector<world::Kit>* list : {&made, &state.scene.kits}) {
+                     const auto had = std::find_if(list->begin(), list->end(), same);
+                     if (had != list->end()) return kit_of[&piece] = had->name;
+                 }
+                 // A new name: "<set>: <role> <file>", numbered on where taken.
+                 const std::string base = kit_name(set.name, std::string(world::to_string(piece.role)) + " " + stem_of(piece.mesh));
+                 const auto taken = [&](const std::string& n) {
+                     return state.scene.find_kit(n) != nullptr ||
+                            std::any_of(made.begin(), made.end(), [&](const world::Kit& k) { return k.name == n; });
+                 };
+                 std::string name = base;
+                 for (usize n = 2; taken(name); ++n) {
+                     const std::string number = " " + std::to_string(n);
+                     name = clipped(base, world::k_max_name_bytes - number.size()) + number;
+                 }
                  world::Kit kit;
                  kit.name = name;
                  kit.breakable = set.breakable;
                  world::KitPiece p;
-                 p.name = stem_of(piece.mesh);
-                 p.name = clipped_name(p.name);
+                 p.name = clipped(stem_of(piece.mesh), world::k_max_name_bytes);
                  p.shape = world::Shape::mesh;
                  p.mesh = piece.mesh;
-                 p.transform = fit_building_piece(piece.role, m.mesh->box_min, m.mesh->box_max);
+                 p.transform = fit;
                  take_file_look(*m.mesh, p.material, Json::object());
                  if (!holed(piece.role)) {
                      std::vector<Vec3> points = m.mesh->pick_triangles;
@@ -683,11 +779,11 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
              placed.reserve(args["pieces"].size());
              usize index = 0;
              for (const Json& item : args["pieces"]) {
-                 const std::string at_index = "pieces[" + std::to_string(index++) + "]: ";
+                 const auto at_index = [i = index++] { return "pieces[" + std::to_string(i) + "]: "; };
                  const BuildingRole role = *world::building_role_from_string(item["role"].get<std::string>());
                  const std::vector<const BuildingPiece*>& choices = of[static_cast<usize>(role)];
                  if (choices.empty()) {
-                     return CommandResult::failure(at_index + "the set has no " + world::to_string(role) + " piece");
+                     return CommandResult::failure(at_index() + "the set has no " + world::to_string(role) + " piece");
                  }
                  const Json& a = item["at"];
                  const DVec3 at{a[0].get<double>(), a[1].get<double>(), a[2].get<double>()};
@@ -695,7 +791,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                  if (item.contains("variant")) {
                      const usize v = item["variant"].get<usize>();
                      if (v >= choices.size()) {
-                         return CommandResult::failure(at_index + "the set has " + std::to_string(choices.size()) + " " +
+                         return CommandResult::failure(at_index() + "the set has " + std::to_string(choices.size()) + " " +
                                                        world::to_string(role) + " pieces (variant 0 to " +
                                                        std::to_string(choices.size() - 1) + ")");
                      }
@@ -705,7 +801,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                  }
                  std::string why;
                  const std::optional<std::string> kit = kit_for(*piece, why);
-                 if (!kit) return CommandResult::failure(at_index + why);
+                 if (!kit) return CommandResult::failure(at_index() + why);
                  world::Entity e;
                  e.name = std::string(world::to_string(role));
                  e.shape = world::Shape::kit;
@@ -732,14 +828,13 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                  ids->push_back(id);
                  ids_json.push_back(id);
              }
-             auto stored = std::make_shared<std::vector<world::Entity>>();
-             stored->reserve(ids->size());
-             for (const world::EntityId id : *ids) stored->push_back(*state.scene.find(id));
+             // (Undo keeps what it takes away, for redo; nothing is copied while the step stands.)
+             auto removed = std::make_shared<std::vector<world::Scene::Removed>>();
              auto kits = std::make_shared<std::vector<world::Kit>>(std::move(made));
              context.record(scene_change(
                  state,
-                 [&state, ids, kits] {
-                     state.scene.remove_many(*ids);
+                 [&state, ids, kits, removed] {
+                     *removed = state.scene.remove_many(*ids);
                      for (const world::Kit& k : *kits) {
                          const auto at = std::find_if(state.scene.kits.begin(), state.scene.kits.end(),
                                                       [&](const world::Kit& had) { return had.name == k.name; });
@@ -747,13 +842,12 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                      }
                      if (state.scene.find(state.selected) == nullptr) state.selected = 0;
                  },
-                 [&state, stored, kits] {
+                 [&state, kits, removed] {
                      for (const world::Kit& k : *kits) {
                          if (state.scene.find_kit(k.name) == nullptr) state.scene.kits.push_back(k);
                      }
-                     for (const world::Entity& e : *stored) {
-                         if (state.scene.find(e.id) == nullptr) state.scene.add(e);
-                     }
+                     state.scene.restore_many(std::move(*removed));
+                     removed->clear();
                  }));
              return CommandResult::success({{"ids", std::move(ids_json)}, {"kits_made", std::move(kits_made)}});
          }});
