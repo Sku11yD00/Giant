@@ -1184,6 +1184,7 @@ struct Weather {
     float cloud_density = 0.5f;     // 0 to 1: how thick they are (light and dark)
     float high_clouds = 0.3f;       // 0 to 1: thin ice cloud far above the rest (long wisps)
     float rainbow = 1.0f;           // 0 to 1: how plain the rainbow is where rain falls in sunlight (0: none)
+    float aurora = 0.0f;            // 0 to 1: the northern lights in the night sky (0: none; faint and low in the north to overhead)
     float cloud_base = 1500.0f;     // metres above 0, 100 to 10000
     float cloud_thickness = 1500.0f; // metres, 100 to 10000
     float cloud_scale = 1.0f;       // 0.25 to 4: the clouds' size (1: about 3 km across)

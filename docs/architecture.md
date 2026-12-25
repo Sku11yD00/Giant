@@ -3238,7 +3238,43 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   moon's light at night) plus a little of the sky's, brightest round the
   sun, never hiding all behind them, each fibre size given way to the map's
   mean where a pixel spans its texels (no shimmer at the horizon), off with
-  the clouds, under a shut deck and from above their height. The rainbow
+  the clouds, under a shut deck and from above their height.
+  The aurora (`Weather::aurora`, 0 by default; `aurora_light` in
+  sky_common.slang, added to the night's sky beside the stars and veiled by
+  the high cloud as they are, so it needs the scene's clock or `Sky::stars`
+  set): five curtains standing in the world from 97 km up to some 290 over a
+  round earth, each a wavy line over the ground lying east to west, towards
+  the pole of the stars' frame and overhead at strength 1. Where the view ray
+  crosses over a line between the curtains' foot and top is found, not
+  stepped through (no bands): the stretch is cut in 24, the waves taken once
+  at the cuts for all five lines, and each change of side closed in on with
+  three Illinois steps and one of Newton's, so a curtain folded back along the view shows each of
+  its faces (a first version took one crossing a curtain and lost the folds'
+  bright edges looking along them; a second took eight cuts, and the pairs
+  of folds missed between them drew every edge as a row of even scallops, a
+  twisted rope). The light is taken by the ray's height
+  there: green from the foot, a violet hem in a strong display, red far
+  above, brighter where the ray runs along the curtain, in fine rays with
+  ragged feet, fading out just over the horizon. Flat mirrors show it as they
+  show the stars; no light on the ground from it yet, and none in water.
+  Each line is three waves running along it both ways; the time is in the
+  waves at the cuts and a curtain's own phase a constant turn of them, the
+  cuts' waves turned on from the first by a fixed step. A curtain is 2 km
+  thick: its light is the mean by height over the stretch of the ray inside
+  it, times the lit way (four taps), so one seen end on or from straight
+  under is a soft band and not a hair line of dots. Its light goes by the
+  strength's square (0.35 was already bright). Worked out for every sky pixel
+  this cost 0.35 ms at 1600x900 and 1.6 ms at 4K on an RTX 5090, so no pixel
+  does: the lights stand so far off that they depend only on the direction,
+  and `cs_aurora` keeps them in a sky map (1536 square, an octahedron's upper
+  half, 0.04 to 0.16 degrees a texel, 18 MB) that
+  the sky reads once a pixel. An eighth of it is drawn a frame
+  (`src/aurora_map.h`: no row over about half a second of sky time old, in
+  which nothing drifts by a texel's width to speak of), all of it when the
+  pole or the clock jumps, none of it in a pause. While its strength changes
+  every texel moves: the map is then kept at half the side, whole each frame
+  (a quarter of the work), and made sharp again the frame the change ends.
+  The rainbow
   (`Weather::rainbow`, 1 by default; `rainbow` in sky_common.slang, after the
   clouds and fog in `under_sky`) is light added round the point opposite the
   sun where rain falls (`Sky::rain`) in the sun's light (the cloud shadow a
@@ -6810,7 +6846,20 @@ as run through a box too when a piece of it lies across one no point is
 in: into a house through a roof thinner than a piece is long. Where the
 turned stretch never lies free, it is laid flatter onto the straight
 way, down to along it. Slack made under the ground is first lifted onto
-it.) Else a
+it.) A rope with a free end, as it is made hanging in the air with
+about half a metre or more of it clear over a solid (dropped onto a
+roof), is not through that either: from its last point clear above, the
+rest is folded back up along itself, each piece its length, or, where
+something is in the way of that (a ceiling), coiled a piece wide about
+that point, and falls onto what is under it. (It used to hang straight
+through for good: the 18 ropes left under their roofs in the second PC
+run of the nine sheds. Of 2,800 dropped from 0.7 to 3 m over pitched
+roofs, tables and balls, 2 to 30 cm thick, none runs through, has a
+point in a solid at any step or ends under a roof, and all rest within
+four minutes, most within one.) That is only for one being made: one
+judged anew where it lies (moved far, what it ran through renumbered)
+is not folded. One made in a solid or less than about 0.4 m over it (a
+lamp's chain out of a ceiling) hangs through as before. Else a
 stretch of it found inside a box with free rope
 on both sides that shares no face to be beyond runs through that box (a
 rope through a wall, a chain through a crate): it stays threaded and
