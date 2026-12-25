@@ -23,10 +23,12 @@
 #include "giant/render/renderer.h"
 #include "giant/sim/hit_shapes.h"
 #include "giant/sim/rope.h"
+#include "giant/sim/scene_physics.h"
 #include "giant/world/scene.h"
 
 #include <map>
 #include <set>
+#include <span>
 #include <unordered_map>
 #include <optional>
 #include <vector>
@@ -47,9 +49,15 @@ geometry::SkinnedTriangleMesh rope_mesh(const sim::Ropes::Line& line);
 // How many vertices that mesh has.
 usize rope_vertices(const sim::Ropes::Line& line);
 
-// What `entity` is to a rope: a box or a ball it cannot pass (a fixed cube
-// or evenly scaled sphere), or nothing.
+// What `entity` is to a rope: a box or a ball it cannot pass (a fixed cube,
+// plane or evenly scaled sphere), or nothing.
 std::optional<sim::RopeSolid> rope_solid(const world::Entity& entity);
+// All it is to ropes, added to `out`: the same for a plain entity (part 0),
+// and for a kit placement its standing pieces that are such shapes (part:
+// the piece's index in the kit; `loose`: its pieces come loose, which keep
+// no rope out).
+void rope_solids(const world::Scene& scene, const world::Entity& entity, const std::vector<sim::PiecePose>* loose,
+                 std::vector<sim::Ropes::SolidPart>& out);
 
 class RopeState {
 public:
@@ -76,6 +84,16 @@ public:
     // The bodies ropes are kept out of from the next update on: every character's bone capsules as posed
     // (those within the ropes' reach of the camera), and the player's own (none: not playing).
     void set_bodies(const sim::HitShapes& characters, const DVec3& camera, const sim::RopeCapsule* player = nullptr);
+    // Breakable kits' loose pieces, by placement (ScenePhysics::piece_poses; null: none are): looked at by each
+    // follow, a placement's solids made again when which of its pieces stand changes. Not owned.
+    void set_loose(const std::unordered_map<world::EntityId, std::vector<sim::PiecePose>>* loose) { m_loose = loose; }
+    // The solids that move, from the next update on: the entities with a plain shape (cube, evenly scaled
+    // sphere) whose body falls or swings, where `poses` have them (the first map that has one: physics', the
+    // swings'; none: where the scene has it), and the breakable kits' loose pieces (set_loose) where they
+    // lie. Only those near a rope, within the ropes' reach of the camera; no more than
+    // sim::k_max_rope_movers (said once).
+    using Poses = std::unordered_map<world::EntityId, world::Transform>;
+    void set_movers(const world::Scene& scene, std::span<const Poses* const> poses, const DVec3& camera);
     u32 meshes_per_frame = 4;
 
     // What draws each rope entity (the scene frame's rope meshes), and
@@ -117,6 +135,7 @@ private:
     JobSystem m_jobs{2};
     sim::Ropes m_ropes;
     bool m_warned_solids = false; // said once that the solids are full
+    bool m_short = false;         // solids were refused for want of room
     void warn_solids_full();
     std::set<world::EntityId> m_wanted;           // rope entities shown
     std::map<world::EntityId, Made> m_made;       // with a mesh (made, maybe not loaded yet)
@@ -128,6 +147,24 @@ private:
     std::vector<sim::HitShapes::Bounded> m_characters; // scratch
     std::vector<sim::RopeBody> m_bodies;               // scratch
     std::vector<sim::RopeCapsule> m_capsules;          // scratch
+    std::vector<sim::Ropes::SolidPart> m_parts;        // scratch
+    const std::unordered_map<world::EntityId, std::vector<sim::PiecePose>>* m_loose = nullptr;
+    std::unordered_map<world::EntityId, u64> m_loose_seen; // placements with pieces loose, and which (a hash)
+    std::vector<world::EntityId> m_again;                  // scratch
+    std::set<world::EntityId> m_moving;                    // entities that may be movers (a body that falls or swings, a plain shape)
+    std::vector<sim::RopeMover> m_movers;                  // scratch
+    // Scratch: the cells (of the ground plan) a rope reaches, a set kept in one block (each cell's key where
+    // it hashes to or the next free place; `m_cell_mark` in a place: filled this frame). Too many, or a rope
+    // too long to mark: all movers are asked about (`m_all_cells`).
+    static constexpr u32 k_cells = 1u << 14;
+    std::vector<u64> m_cells = std::vector<u64>(k_cells);
+    std::vector<u32> m_cell_marks = std::vector<u32>(k_cells);
+    u32 m_cell_mark = 0;
+    u32 m_cells_filled = 0;
+    bool m_all_cells = false;
+    bool m_warned_movers = false;
+    u64 m_kits = 0;           // the scene's kits as last followed (a hash of what of them ropes mind)
+    void solids_of(const world::Scene& scene, const world::Entity* e, world::EntityId id);
     u64 m_scene = 0;          // identity as last followed
     u64 m_poses = 0;
 };

@@ -15,6 +15,7 @@
 #include "giant/core/text.h"
 
 #include <algorithm>
+#include <chrono>
 #include <memory>
 #include <cmath>
 #include <filesystem>
@@ -1037,6 +1038,7 @@ Json render_settings_json(const EditorState& state) {
             {"subsurface_scattering", state.render_settings.subsurface_scattering},
             {"skin_relief", state.render_settings.skin_relief},
             {"local_lights", state.render_settings.local_lights},
+            {"light_occlusion", state.render_settings.light_occlusion},
             {"local_shadows", state.render_settings.local_shadows},
             {"local_shadow_faces_per_frame", state.render_settings.local_shadow_faces_per_frame},
             {"local_shadow_small_texels", state.render_settings.local_shadow_small_texels},
@@ -1101,6 +1103,7 @@ Json render_settings_json(const EditorState& state) {
             {"water_breakers", state.render_settings.water_breakers},
             {"water_chop", state.render_settings.water_chop},
             {"water_ripples", state.render_settings.water_ripples},
+            {"water_parts_off", state.render_settings.water_parts_off},
             {"last_frame",
              {{"instances", s.instances}, {"draws", s.draws}, {"post_draws", s.post_draws}, {"multisampled", s.multisampled}, {"samples", s.samples},
               {"clusters", s.clusters},
@@ -1109,7 +1112,10 @@ Json render_settings_json(const EditorState& state) {
               {"occluded_clusters", s.occluded_clusters}, {"overflow", s.overflow},
               {"materials", s.materials}, {"decals", s.decals}, {"decal_overflow", s.decal_overflow},
               {"lights", s.lights}, {"light_overflow", s.light_overflow}, {"lamps_in_view", s.light_lamps},
-              {"lights_merged", s.lights_merged},
+              {"lights_merged", s.lights_merged}, {"lights_hidden", s.lights_hidden},
+              {"lamp_boxes",
+               {{"binned", s.lights_boxed}, {"hidden", s.lights_box_hidden}, {"untried", s.lights_box_untried}, {"known", s.lamp_boxes_known},
+                {"faces_read", s.lamp_faces_read}, {"refused", s.lamp_readings_refused}, {"forgets", s.lamp_box_forgets}}},
               {"planar_reflection", s.planar_reflection},
               {"planar_reflector", s.planar_reflector},
               {"planar_water", s.planar_water},
@@ -1393,18 +1399,20 @@ world::KitPiece piece_from(const Entity& e) {
 // drawing them would (built-in shapes, and meshes whose file has uvs).
 void request_scene_textures(EditorState& state) {
     if (state.textures == nullptr) return;
-    // Skin's own maps: its detail normals, and its displacement when it has relief to push
-    // (as scene_render's material_index asks).
+    // Skin's own maps: its detail normals, its displacement when it has relief to push and
+    // its transmission map when it lets light through (as scene_render's material_index asks).
     const auto skin_maps = [](const world::Material& m) {
         return m.skin && !m.eye &&
                (!m.skin->detail_normal.empty() ||
-                (!m.skin->displacement.empty() && m.skin->relief_levels > 0 && m.skin->displacement_depth > 0.0f));
+                (!m.skin->displacement.empty() && m.skin->relief_levels > 0 && m.skin->displacement_depth > 0.0f) ||
+                (!m.skin->transmission_map.empty() && m.skin->transmission > 0.0f));
     };
     const auto ask_skin = [&](const world::SkinLook& s) {
         if (!s.detail_normal.empty()) state.textures->request(s);
         if (!s.displacement.empty() && s.relief_levels > 0 && s.displacement_depth > 0.0f) {
             state.textures->request_displacement(s);
         }
+        if (!s.transmission_map.empty() && s.transmission > 0.0f) state.textures->request_transmission(s);
     };
     // Hair cards' own maps (Character Creator's flow, root and ID maps), the same way.
     const auto hair_maps = [](const world::Material& m) {
@@ -1572,6 +1580,8 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                  return CommandResult::failure("origin and replace_entities go with from_entities");
              }
              Json file_pieces = Json::array();
+             std::chrono::steady_clock::time_point file_started;
+             ClusterCache::Stats file_kept;
              if (args.contains("from_file")) {
                  // (Its meshes are imported on this thread, a far crown a second or more each.)
                  if (state.play != nullptr && state.play->playing()) {
@@ -1587,6 +1597,8 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
                                                    " materials, more than a kit's " + std::to_string(world::k_max_kit_pieces) +
                                                    " pieces");
                  }
+                 file_started = std::chrono::steady_clock::now();
+                 file_kept = state.meshes->cluster_cache().stats();
                  for (const std::string& path : paths) {
                      // (Replacing a kit reads its file again: an export made anew is what it shows.)
                      const MeshLibrary::Loaded m = replace ? state.meshes->reload(path) : state.meshes->load(path);
@@ -1705,7 +1717,15 @@ void register_kit_commands(ai::CommandRegistry& registry, EditorState& state, co
              Json result = {{"name", name}, {"pieces", kit.pieces.size()},
                             {"placements", placements(state.scene, name)}};
              if (placed->id != 0) result["placed"] = placed->id;
-             if (args.contains("from_file")) result["made_of"] = file_pieces;
+             if (args.contains("from_file")) {
+                 result["made_of"] = file_pieces;
+                 // How long its meshes took, and how many big ones were made now (kept on disk for
+                 // the next time) or read back from an earlier time.
+                 const ClusterCache::Stats now = state.meshes->cluster_cache().stats();
+                 result["import_seconds"] = std::chrono::duration<double>(std::chrono::steady_clock::now() - file_started).count();
+                 result["big_meshes_built"] = now.built - file_kept.built;
+                 result["big_meshes_read"] = now.read - file_kept.read;
+             }
              return CommandResult::success(std::move(result));
          }});
 
@@ -2716,6 +2736,9 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "local_lights: the lamps entities and kit pieces carry (their lamp settings) light the scene "
          "(default on; lit views; last_frame.lights says how many were in view, light_overflow when the "
          "furthest were left out). "
+         "light_occlusion: lamps whose whole reach a recent frame's depth hid (behind walls, floors, hills) are "
+         "left out of shading and shadows (default on; needs gpu_culling and occlusion_culling; "
+         "last_frame.lights_hidden counts them). "
          "local_shadows: lamps with shadows on cast them (the nearest 128 in view; needs shadows; default on); "
          "their shadow tiles are kept and drawn again only when the lamp or something near it changes, at "
          "most local_shadow_faces_per_frame faces a frame (a spot is one, a point lamp six; default 24); "
@@ -2785,6 +2808,10 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "water_ripples: lakes, ponds and rivers take their fine waves from a real sea's slopes, sliding over still "
          "water and carried down running water (default on; off: a few made-up waves alone; "
          "last_frame.sky.water_ripples says whether water was drawn with them). "
+         "water_parts_off: for measuring what the water's shading costs, the parts of it left out, bits added: 1 what "
+         "stands in the water, 2 the made-up waves, 4 the chop's slopes, 8 shadows on it, 16 caustics, 32 the water's "
+         "own colour, 64 lumps of froth, 128 the chop's whitecaps, 256 the sky in the mirror, 512 lamps, 1024 the air "
+         "in front of it (default 0; the picture is wrong with any set). "
          "debug_view lighting shows the lit view in plain white (the light alone); shadow_search and "
          "shadow_filter show how the sun's soft shadow edge was found and filtered (see docs). "
          "View state: not undoable.",
@@ -2845,6 +2872,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"subsurface_scattering", {{"type", "boolean"}}},
                 {"skin_relief", {{"type", "boolean"}}},
                 {"local_lights", {{"type", "boolean"}}},
+                {"light_occlusion", {{"type", "boolean"}}},
                 {"local_shadows", {{"type", "boolean"}}},
                 {"local_shadow_faces_per_frame", {{"type", "integer"}, {"minimum", 1}, {"maximum", 384},
                                                   {"description", "Lamp shadow faces drawn a frame at most. Default 24."}}},
@@ -2905,6 +2933,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"water_breakers", {{"type", "boolean"}}},
                 {"water_chop", {{"type", "boolean"}}},
                 {"water_ripples", {{"type", "boolean"}}},
+                {"water_parts_off", number(0, render::k_water_parts, "Bits. Default 0.")},
                 {"wind_distance", number(0, 100000, "Metres from the camera that swaying materials move in the "
                                                     "wind, fading out over the last third. 0: nothing sways. "
                                                     "Default 150.")},
@@ -3022,6 +3051,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.subsurface_scattering = args.value("subsurface_scattering", r.subsurface_scattering);
              r.skin_relief = args.value("skin_relief", r.skin_relief);
              r.local_lights = args.value("local_lights", r.local_lights);
+             r.light_occlusion = args.value("light_occlusion", r.light_occlusion);
              r.local_shadows = args.value("local_shadows", r.local_shadows);
              r.local_shadow_faces_per_frame = args.value("local_shadow_faces_per_frame", r.local_shadow_faces_per_frame);
              r.local_shadow_small_texels = args.value("local_shadow_small_texels", r.local_shadow_small_texels);
@@ -3085,6 +3115,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
              r.water_breakers = args.value("water_breakers", r.water_breakers);
              r.water_chop = args.value("water_chop", r.water_chop);
              r.water_ripples = args.value("water_ripples", r.water_ripples);
+             r.water_parts_off = static_cast<u32>(std::clamp(args.value("water_parts_off", static_cast<double>(r.water_parts_off)), 0.0, static_cast<double>(render::k_water_parts)));
              r.wind_distance = args.value("wind_distance", r.wind_distance);
              r.grow_pixels = args.value("grow_pixels", r.grow_pixels);
              r.supersampling = args.value("supersampling", r.supersampling);

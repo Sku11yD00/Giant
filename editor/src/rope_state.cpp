@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <string>
 
 namespace giant::editor {
@@ -146,6 +147,9 @@ RopeState::RopeState(render::Renderer* renderer) : m_renderer(renderer) {
     m_characters.reserve(256);
     m_bodies.reserve(256);
     m_capsules.reserve(4096);
+    m_parts.reserve(world::k_max_kit_pieces);
+    m_again.reserve(256);
+    m_movers.reserve(sim::k_max_rope_movers);
 }
 
 RopeState::~RopeState() {
@@ -168,21 +172,29 @@ void RopeState::drop(world::EntityId id) {
     m_drawn.erase(id);
 }
 
-std::optional<sim::RopeSolid> rope_solid(const world::Entity& e) {
-    // What stands still and has a plain shape: a wall, a roof, a crate at
-    // rest, a ball. (Things that fall or are pushed, kits, meshes and
-    // unevenly scaled balls keep no rope out yet.)
-    if (e.body != world::BodyKind::fixed || e.swing.on) return std::nullopt; // (swinging: it does not stand still)
-    const Vec3 size{std::fabs(e.transform.scale.x), std::fabs(e.transform.scale.y), std::fabs(e.transform.scale.z)};
+namespace {
+
+// A unit cube, plane or sphere scaled by `scale` at `center`, turned by `rotation`, as physics has it
+// (sim::ScenePhysics): a box, a slab half a metre thick whose top is the plane, a ball (unevenly scaled: nothing yet).
+std::optional<sim::RopeSolid> solid_of(world::Shape shape, const Vec3& scale, const DVec3& center, const Quat& rotation) {
+    const Vec3 size{std::fabs(scale.x), std::fabs(scale.y), std::fabs(scale.z)};
     sim::RopeSolid solid;
-    solid.center = e.transform.position;
-    solid.rotation = e.transform.rotation;
-    if (e.shape == world::Shape::cube) {
+    solid.center = center;
+    solid.rotation = rotation;
+    if (shape == world::Shape::cube) {
         solid.half = size * 0.5f;
         return solid;
     }
-    if (e.shape == world::Shape::sphere) {
+    if (shape == world::Shape::plane) {
+        constexpr float k_half_thickness = 0.25f;
+        const Vec3 down = rotate(rotation, Vec3{0.0f, -k_half_thickness, 0.0f});
+        solid.center = center + DVec3{static_cast<double>(down.x), static_cast<double>(down.y), static_cast<double>(down.z)};
+        solid.half = {0.5f * size.x, k_half_thickness, 0.5f * size.z};
+        return solid;
+    }
+    if (shape == world::Shape::sphere) {
         const float lo = std::min({size.x, size.y, size.z}), hi = std::max({size.x, size.y, size.z});
+        if (lo < 0.01f) return std::nullopt; // (flattened under a centimetre: no body either)
         if (hi - lo > 1e-4f * hi) return std::nullopt;
         solid.round = true;
         solid.half = {0.5f * hi, 0.5f * hi, 0.5f * hi};
@@ -191,22 +203,229 @@ std::optional<sim::RopeSolid> rope_solid(const world::Entity& e) {
     return std::nullopt;
 }
 
+// (FNV-1a over what is given, eight bytes at a time and then the rest.)
+void mix(u64& h, const void* data, usize bytes) {
+    const unsigned char* p = static_cast<const unsigned char*>(data);
+    usize i = 0;
+    for (; i + 8 <= bytes; i += 8) {
+        u64 word = 0;
+        std::memcpy(&word, p + i, 8);
+        h = (h ^ word) * 1099511628211ull;
+        h ^= h >> 29;
+    }
+    for (; i < bytes; ++i) h = (h ^ p[i]) * 1099511628211ull;
+}
+
+// What of the scene's kits ropes mind: each one's name and its pieces' shapes and places.
+u64 kits_hash(const world::Scene& scene) {
+    u64 h = 1469598103934665603ull;
+    for (const world::Kit& kit : scene.kits) {
+        mix(h, kit.name.data(), kit.name.size());
+        const usize count = kit.pieces.size();
+        mix(h, &count, sizeof(count));
+        for (const world::KitPiece& p : kit.pieces) {
+            const int shape = static_cast<int>(p.shape);
+            mix(h, &shape, sizeof(shape));
+            mix(h, &p.transform.position, sizeof(p.transform.position));
+            mix(h, &p.transform.rotation, sizeof(p.transform.rotation));
+            mix(h, &p.transform.scale, sizeof(p.transform.scale));
+        }
+    }
+    return h;
+}
+
+} // namespace
+
+namespace {
+
+// A body that falls or swings, with a plain shape: where it is each frame is asked of the poses.
+bool may_move(const world::Entity& e) {
+    if (e.shape != world::Shape::cube && e.shape != world::Shape::sphere) return false;
+    return e.body == world::BodyKind::dynamic || (e.body == world::BodyKind::fixed && e.swing.on);
+}
+
+constexpr double k_rope_cell = 8.0; // metres
+u64 rope_cell(double x, double z) {
+    const i64 cx = static_cast<i64>(std::floor(x / k_rope_cell)), cz = static_cast<i64>(std::floor(z / k_rope_cell));
+    return (static_cast<u64>(cx) << 32) ^ (static_cast<u64>(cz) & 0xffffffffull);
+}
+
+} // namespace
+
+void RopeState::set_movers(const world::Scene& scene, std::span<const Poses* const> poses, const DVec3& camera) {
+    m_movers.clear();
+    if (m_wanted.empty() || (m_moving.empty() && (m_loose == nullptr || m_loose->empty()))) {
+        if (m_ropes.mover_count() != 0) m_ropes.set_movers({});
+        return;
+    }
+    // Where the ropes are, on the ground plan: a mover is asked about only in a cell one reaches (or the next).
+    if (++m_cell_mark == 0) {
+        std::fill(m_cell_marks.begin(), m_cell_marks.end(), 0u);
+        m_cell_mark = 1;
+    }
+    m_cells_filled = 0;
+    m_all_cells = false;
+    const auto slot_of = [&](u64 key) { // where the key is, or the free place it would take
+        u32 at = static_cast<u32>((key * 0x9e3779b97f4a7c15ull) >> 50) & (k_cells - 1);
+        while (m_cell_marks[at] == m_cell_mark && m_cells[at] != key) at = (at + 1) & (k_cells - 1);
+        return at;
+    };
+    const double reach = static_cast<double>(m_ropes.settings().distance);
+    for (const world::EntityId id : m_wanted) {
+        const sim::Ropes::Line* line = m_ropes.find(id);
+        const world::Transform* place = m_ropes.place(id);
+        if (line == nullptr || place == nullptr) continue;
+        const DVec3 d = place->position - camera;
+        const double far_off = reach + static_cast<double>(line->metres());
+        if (!(d.x * d.x + d.y * d.y + d.z * d.z < far_off * far_off)) continue;
+        // (Anywhere its length lets it be, round where it is held.)
+        const double round_it = static_cast<double>(line->metres()) + 1.0;
+        const i64 x0 = static_cast<i64>(std::floor((place->position.x - round_it) / k_rope_cell)), x1 = static_cast<i64>(std::floor((place->position.x + round_it) / k_rope_cell));
+        const i64 z0 = static_cast<i64>(std::floor((place->position.z - round_it) / k_rope_cell)), z1 = static_cast<i64>(std::floor((place->position.z + round_it) / k_rope_cell));
+        if (!(x1 - x0 <= 64 && z1 - z0 <= 64)) { // (a rope hundreds of metres long: no cells for it)
+            m_all_cells = true;
+            break;
+        }
+        for (i64 x = x0 - 1; x <= x1 + 1 && !m_all_cells; ++x) {
+            for (i64 z = z0 - 1; z <= z1 + 1; ++z) {
+                const u64 key = (static_cast<u64>(x) << 32) ^ (static_cast<u64>(z) & 0xffffffffull);
+                const u32 at = slot_of(key);
+                if (m_cell_marks[at] == m_cell_mark) continue;
+                if (m_cells_filled >= k_cells / 2) {
+                    m_all_cells = true;
+                    break;
+                }
+                m_cells[at] = key;
+                m_cell_marks[at] = m_cell_mark;
+                ++m_cells_filled;
+            }
+        }
+        if (m_all_cells) break;
+    }
+    usize past = 0;
+    const auto give = [&](u64 id, world::Shape shape, const Vec3& scale, const DVec3& position, const Quat& rotation) {
+        // (By its middle: one within a cell's width of a rope's reach is in a marked cell. One wider than a
+        // cell is asked about wherever it is.)
+        const bool wide = std::max({std::fabs(scale.x), std::fabs(scale.y), std::fabs(scale.z)}) > static_cast<float>(k_rope_cell);
+        if (!m_all_cells && !wide && m_cell_marks[slot_of(rope_cell(position.x, position.z))] != m_cell_mark) return;
+        const std::optional<sim::RopeSolid> solid = solid_of(shape, scale, position, rotation);
+        if (!solid) return;
+        if (m_movers.size() >= sim::k_max_rope_movers) {
+            ++past;
+            return;
+        }
+        m_movers.push_back({id, *solid});
+    };
+    if (m_cells_filled != 0 || m_all_cells) {
+        for (const world::EntityId id : m_moving) {
+            const world::Entity* e = scene.find(id);
+            if (e == nullptr) continue;
+            const world::Transform* at = &e->transform;
+            for (const Poses* map : poses) {
+                if (map == nullptr || map->empty()) continue;
+                if (const auto it = map->find(id); it != map->end()) {
+                    at = &it->second;
+                    break;
+                }
+            }
+            give(id, e->shape, e->transform.scale, at->position, at->rotation);
+        }
+        if (m_loose != nullptr) {
+            for (const auto& [id, pieces] : *m_loose) {
+                const world::Entity* e = scene.find(id);
+                const world::Kit* kit = e != nullptr ? scene.find_kit(e->kit) : nullptr;
+                if (kit == nullptr) continue;
+                for (const sim::PiecePose& p : pieces) {
+                    if (p.piece >= kit->pieces.size()) continue;
+                    const world::Shape shape = kit->pieces[p.piece].shape;
+                    if (shape != world::Shape::cube && shape != world::Shape::sphere) continue; // (a plane come loose is no slab)
+                    give((u64{1} << 63) | (static_cast<u64>(id) << 20) | (p.piece & 0xfffffu), shape, p.at.scale, p.at.position, p.at.rotation);
+                }
+            }
+        }
+    }
+    if (past > 0 && !m_warned_movers) {
+        m_warned_movers = true;
+        log_warning("editor", "ropes: more than " + std::to_string(sim::k_max_rope_movers) + " moving boxes and balls near ropes: the rest keep no rope out");
+    }
+    m_ropes.set_movers(m_movers);
+}
+
+std::optional<sim::RopeSolid> rope_solid(const world::Entity& e) {
+    // What stands still and has a plain shape: a wall, a roof, a floor, a
+    // crate at rest, a ball. (Things that fall or swing are movers:
+    // set_movers. Meshes and unevenly scaled balls keep no rope out yet.)
+    if (e.body != world::BodyKind::fixed || e.swing.on) return std::nullopt; // (swinging: it does not stand still)
+    return solid_of(e.shape, e.transform.scale, e.transform.position, e.transform.rotation);
+}
+
+void rope_solids(const world::Scene& scene, const world::Entity& e, const std::vector<sim::PiecePose>* loose,
+                 std::vector<sim::Ropes::SolidPart>& out) {
+    if (e.shape != world::Shape::kit) {
+        if (const std::optional<sim::RopeSolid> solid = rope_solid(e)) out.push_back({0, *solid});
+        return;
+    }
+    // A kit placement: a body whenever it has one at all (it never falls whole), each piece where the renderer
+    // and physics place it (its offset scaled by the placement's scale, then turned and moved with it).
+    if (e.body == world::BodyKind::none || e.swing.on) return;
+    const world::Kit* kit = scene.find_kit(e.kit);
+    if (kit == nullptr) return;
+    const Vec3& ps = e.transform.scale;
+    // (The loose ones come in piece order: walked alongside. Out of order, each is looked for.)
+    const bool rising = loose != nullptr && std::is_sorted(loose->begin(), loose->end(), [](const sim::PiecePose& a, const sim::PiecePose& b) { return a.piece < b.piece; });
+    usize next_loose = 0;
+    for (u32 i = 0; i < static_cast<u32>(kit->pieces.size()); ++i) {
+        const world::KitPiece& p = kit->pieces[i];
+        bool down = false;
+        if (rising) {
+            while (next_loose < loose->size() && (*loose)[next_loose].piece < i) ++next_loose;
+            down = next_loose < loose->size() && (*loose)[next_loose].piece == i;
+        } else if (loose != nullptr) {
+            down = std::any_of(loose->begin(), loose->end(), [&](const sim::PiecePose& l) { return l.piece == i; });
+        }
+        if (down) continue;
+        if (p.shape != world::Shape::cube && p.shape != world::Shape::plane && p.shape != world::Shape::sphere) continue;
+        const Vec3 offset = rotate(e.transform.rotation, Vec3{static_cast<float>(p.transform.position.x) * ps.x,
+                                                              static_cast<float>(p.transform.position.y) * ps.y,
+                                                              static_cast<float>(p.transform.position.z) * ps.z});
+        const DVec3 center = e.transform.position +
+                             DVec3{static_cast<double>(offset.x), static_cast<double>(offset.y), static_cast<double>(offset.z)};
+        const Vec3 scale{p.transform.scale.x * ps.x, p.transform.scale.y * ps.y, p.transform.scale.z * ps.z};
+        if (const std::optional<sim::RopeSolid> solid = solid_of(p.shape, scale, center, normalize(e.transform.rotation * p.transform.rotation))) {
+            out.push_back({i, *solid});
+        }
+    }
+}
+
 void RopeState::warn_solids_full() {
     if (m_ropes.solid_count() < sim::k_max_rope_solids || m_warned_solids) return;
     m_warned_solids = true;
     log_warning("editor", "ropes: more than " + std::to_string(sim::k_max_rope_solids) +
-                              " fixed cubes and spheres: the rest keep no rope out");
+                              " boxes and balls (fixed cubes, planes, spheres and kits' pieces): the rest keep no rope out");
+}
+
+void RopeState::solids_of(const world::Scene& scene, const world::Entity* e, world::EntityId id) {
+    m_parts.clear();
+    if (e != nullptr) {
+        const std::vector<sim::PiecePose>* loose = nullptr;
+        if (m_loose != nullptr && e->shape == world::Shape::kit) {
+            if (const auto it = m_loose->find(id); it != m_loose->end()) loose = &it->second;
+        }
+        rope_solids(scene, *e, loose, m_parts);
+    }
+    if (m_ropes.set_solids(id, m_parts) > 0) {
+        // Refused for want of room (not for bad numbers): given again once there is some.
+        if (m_ropes.solid_count() >= sim::k_max_rope_solids) m_short = true;
+        warn_solids_full();
+    }
 }
 
 void RopeState::follow_one(const world::Scene& scene, world::EntityId id) {
     m_refused.erase(id); // changed: tried again
     const world::Entity* e = scene.find(id);
-    const std::optional<sim::RopeSolid> solid = e != nullptr ? rope_solid(*e) : std::nullopt;
-    if (!solid) {
-        m_ropes.remove_solid(id);
-    } else if (!m_ropes.set_solid(id, *solid)) {
-        warn_solids_full();
-    }
+    if (e != nullptr && may_move(*e)) m_moving.insert(id);
+    else m_moving.erase(id);
+    solids_of(scene, e, id);
     if (e == nullptr || !e->visible || e->shape != world::Shape::rope) {
         m_wanted.erase(id);
         m_ropes.remove(id);
@@ -240,18 +459,60 @@ void RopeState::catch_up(const world::Scene& scene, const world::SceneChanges& c
         m_refused.clear();
         std::vector<world::EntityId> ids(m_wanted.begin(), m_wanted.end());
         m_ropes.clear_solids();
+        m_kits = kits_hash(scene);
+        m_short = false;
+        m_loose_seen.clear();
+        m_moving.clear();
         for (const world::Entity& e : scene.entities()) {
+            if (may_move(e)) m_moving.insert(e.id);
             if (e.shape == world::Shape::rope) ids.push_back(e.id);
-            if (const std::optional<sim::RopeSolid> solid = rope_solid(e)) {
-                if (!m_ropes.set_solid(e.id, *solid)) warn_solids_full();
-            }
+            solids_of(scene, &e, e.id);
         }
         std::sort(ids.begin(), ids.end());
         ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
         for (const world::EntityId id : ids) follow_one(scene, id);
-        return;
+    } else {
+        for (const world::EntityId id : changed.ids) follow_one(scene, id);
+        // A kit's pieces changed: its placements' solids are made again (all kits': which changed is not kept).
+        // (Looked at only while there are ropes: with none, a kit edit waits for the first, which finds it.)
+        if (const u64 kits = m_wanted.empty() ? m_kits : kits_hash(scene); kits != m_kits) {
+            m_kits = kits;
+            for (const world::Entity& e : scene.entities()) {
+                if (e.shape != world::Shape::kit) continue;
+                solids_of(scene, &e, e.id);
+                m_ropes.forget_threaded(e.id); // (its pieces' numbers may mean other pieces now)
+            }
+        }
     }
-    for (const world::EntityId id : changed.ids) follow_one(scene, id);
+    // Which pieces of the breakable kits stand: a placement whose loose ones changed (more came down, or it was
+    // put back whole) has its solids made again.
+    m_again.clear();
+    for (auto it = m_loose_seen.begin(); it != m_loose_seen.end();) {
+        if (m_loose == nullptr || m_loose->find(it->first) == m_loose->end()) {
+            m_again.push_back(it->first);
+            it = m_loose_seen.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    if (m_loose != nullptr) {
+        for (const auto& [id, pieces] : *m_loose) {
+            u64 h = 1469598103934665603ull;
+            for (const sim::PiecePose& p : pieces) mix(h, &p.piece, sizeof(p.piece));
+            const auto [it, added] = m_loose_seen.try_emplace(id, h);
+            if (!added && it->second == h) continue;
+            it->second = h;
+            m_again.push_back(id);
+        }
+    }
+    for (const world::EntityId id : m_again) solids_of(scene, scene.find(id), id);
+    // Room again where solids were refused for want of it: all are given once more (those kept wake nothing).
+    if (m_short && m_ropes.solid_count() < sim::k_max_rope_solids) {
+        m_short = false;
+        for (const world::Entity& e : scene.entities()) {
+            if (!world::hangs(e.shape)) solids_of(scene, &e, e.id);
+        }
+    }
 }
 
 RopeState::Drawn RopeState::make(world::EntityId id, const sim::Ropes::Line& line) {

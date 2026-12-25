@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <vector>
 
 using namespace giant;
 using namespace giant::sim;
@@ -1797,6 +1798,129 @@ GIANT_TEST("rope solids: a thin wall is not jumped at speed, a turned box and a 
     GIANT_CHECK(ropes.solid_count() == 0);
 }
 
+GIANT_TEST("rope solids: one id may have many (a kit's pieces): given whole, the same wake nothing, those left out go") {
+    // A line held at both ends whose sag lies on a table: the table is piece 3 of a house (id 7), which has a
+    // far wall (piece 9) and a ball (piece 0) too.
+    Ropes ropes;
+    world::RopeSettings s;
+    s.end = {4.0f, 0.0f, 0.0f};
+    s.slack = 1.5f;
+    s.thickness = 0.04f;
+    world::Transform high;
+    high.position = {0.0, 4.0, 0.0};
+    ropes.set(1, s, high);
+    RopeSolid table;
+    table.center = {2.0, 1.25, 0.0};
+    table.half = {0.7f, 1.25f, 1.0f};
+    RopeSolid wall = table;
+    wall.center = {300.0, 1.25, 0.0};
+    RopeSolid ball;
+    ball.center = {2.0, 0.6, 40.0};
+    ball.half = {0.6f, 0.6f, 0.6f};
+    ball.round = true;
+    std::vector<Ropes::SolidPart> house = {{3, table}, {9, wall}, {0, ball}};
+    GIANT_CHECK(ropes.set_solids(7, house) == 0 && ropes.solid_count() == 3);
+    const Ropes::Ground flat = [](double, double) { return std::optional<double>(0.0); };
+    const auto rest = [&] {
+        int f = 0;
+        for (; f < 60 * 40 && !(f > 10 && ropes.find(1)->asleep()); ++f) ropes.step(1.0 / 60.0, {}, {}, &flat);
+        return f < 60 * 40;
+    };
+    GIANT_CHECK(rest() && ropes.find(1)->touching() >= 4 && ropes.find(1)->solids() == 1 && deepest(ropes, 1, table) < 0.001f);
+    // Given again the same, in another order: nothing wakes. Its far piece moved: nothing here wakes either.
+    std::swap(house[0], house[2]);
+    GIANT_CHECK(ropes.set_solids(7, house) == 0 && ropes.solid_count() == 3 && ropes.find(1)->asleep());
+    house[1].solid.center.x = 310.0;
+    GIANT_CHECK(ropes.set_solids(7, house) == 0 && ropes.find(1)->asleep());
+    // Another id's piece 3 is another solid; taking that id away leaves this one's.
+    GIANT_CHECK(ropes.set_solid(8, wall, 3) && ropes.solid_count() == 4);
+    ropes.remove_solid(8);
+    GIANT_CHECK(ropes.solid_count() == 3 && ropes.find(1)->asleep());
+    // The table left out (come loose): gone, and the line wakes and hangs where it stood.
+    house.pop_back(); // (the table: swapped to the back)
+    GIANT_CHECK(ropes.set_solids(7, house) == 0 && ropes.solid_count() == 2 && !ropes.find(1)->asleep());
+    GIANT_CHECK(rest() && ropes.find(1)->solids() == 0 && ropes.find(1)->touching() == 0);
+    float lowest = 0.0f;
+    for (const Vec3& p : ropes.find(1)->points()) lowest = std::min(lowest, p.y);
+    GIANT_CHECK(lowest < -1.9f); // (its top was 1.5 m under the ends; the sag is 2.2 m)
+    // Back (put whole again): the line is lifted onto it.
+    house.push_back({3, table});
+    GIANT_CHECK(ropes.set_solids(7, house) == 0 && !ropes.find(1)->asleep());
+    GIANT_CHECK(rest() && ropes.find(1)->touching() >= 4 && deepest(ropes, 1, table) < 0.001f);
+    // A piece with bad numbers is refused and counted, and dropped if it was kept; the rest are kept.
+    house[0].solid.center.y = std::numeric_limits<double>::quiet_NaN(); // (the ball)
+    GIANT_CHECK(ropes.set_solids(7, house) == 1 && ropes.solid_count() == 2 && ropes.find(1)->asleep());
+    // None given: all of the id's go. An id that has none: nothing happens.
+    GIANT_CHECK(ropes.set_solids(7, {}) == 0 && ropes.solid_count() == 0 && !ropes.find(1)->asleep());
+    GIANT_CHECK(ropes.set_solids(99, {}) == 0);
+    ropes.remove_solid(99);
+    // Past the most kept, a placement's pieces are refused and counted; room made, they are taken.
+    for (u32 i = 0; i + 2 < k_max_rope_solids; ++i) {
+        RopeSolid far = wall;
+        far.center = {1000.0 + 3.0 * static_cast<double>(i % 4096), 0.0, 3.0 * static_cast<double>(i / 4096)};
+        GIANT_CHECK(ropes.set_solid(100, far, i));
+    }
+    house[0].solid = ball;
+    GIANT_CHECK(ropes.set_solids(7, house) == 1 && ropes.solid_count() == k_max_rope_solids);
+    ropes.remove_solid(100);
+    GIANT_CHECK(ropes.solid_count() == 2 && ropes.set_solids(7, house) == 0 && ropes.solid_count() == 3);
+}
+
+GIANT_TEST("rope solids: a line made through one piece of a house is kept out of its others; pieces renumbered, it is judged anew") {
+    // A rope hanging 6 m straight down through a table (piece 4 of house 7), its tail lying against a crate
+    // on the ground (piece 5 of the same house). Another line beside it lies on the table.
+    Ropes ropes;
+    world::RopeSettings s;
+    s.end = {4.0f, 0.0f, 0.0f};
+    s.hold_end = false;
+    s.slack = 1.5f;
+    world::Transform high;
+    high.position = {0.0, 4.0, 0.0};
+    ropes.set(1, s, high);
+    world::RopeSettings across;
+    across.end = {0.0f, 0.0f, 3.0f};
+    across.slack = 1.6f;
+    world::Transform beside_it;
+    beside_it.position = {0.6, 3.0, -1.5};
+    ropes.set(2, across, beside_it); // (its ends over the table's edges, its sag onto its top)
+    RopeSolid table;
+    table.center = {0.0, 2.0, 0.0};
+    table.half = {1.0f, 0.5f, 1.0f};
+    RopeSolid crate = table;
+    crate.center = {0.5, 0.5, 0.0};
+    crate.half = {0.3f, 0.5f, 1.0f};
+    std::vector<Ropes::SolidPart> house = {{4, table}, {5, crate}};
+    GIANT_CHECK(ropes.set_solids(7, house) == 0);
+    const Ropes::Ground flat = [](double, double) { return std::optional<double>(0.0); };
+    run(ropes, {}, 45.0f, &flat);
+    // Through the table (that piece keeps it out no more), kept out of the crate; the other line is kept out of both.
+    GIANT_CHECK(ropes.find(1)->threaded() == 1 && ropes.find(1)->solids() == 1 && ropes.find(1)->asleep());
+    GIANT_CHECK(deepest(ropes, 1, table) > 0.4f && deepest(ropes, 1, crate) < 0.001f);
+    GIANT_CHECK(ropes.find(2)->threaded() == 0 && deepest(ropes, 2, table) < 0.001f && ropes.find(2)->touching() >= 2);
+    // Another house's piece 4, set down where the tail lies: it is not the one run through, and keeps it out.
+    RopeSolid block = crate;
+    block.center = {-0.6, 0.3, 0.0};
+    block.half = {0.3f, 0.3f, 1.0f};
+    GIANT_CHECK(ropes.set_solid(8, block, 4));
+    run(ropes, {}, 20.0f, &flat);
+    GIANT_CHECK(ropes.find(1)->threaded() == 1 && ropes.find(1)->solids() == 2 && deepest(ropes, 1, block) < 0.001f && deepest(ropes, 1, crate) < 0.001f);
+    ropes.remove_solid(8);
+    // The house's pieces renumbered (one taken out before them): piece 4 is the crate now, 3 the table. Told
+    // so, the line is judged anew where it lies: still through the table, still kept out of the crate.
+    house = {{3, table}, {4, crate}};
+    GIANT_CHECK(ropes.set_solids(7, house) == 0);
+    ropes.forget_threaded(7);
+    GIANT_CHECK(!ropes.find(1)->asleep() && ropes.find(2)->threaded() == 0);
+    run(ropes, {}, 30.0f, &flat);
+    std::printf("    renumbered: through %u, minds %u, %.3f m in the table, %.4f m in the crate; the other %.4f m in the table\n", ropes.find(1)->threaded(), ropes.find(1)->solids(),
+                static_cast<double>(deepest(ropes, 1, table)), static_cast<double>(deepest(ropes, 1, crate)), static_cast<double>(deepest(ropes, 2, table)));
+    GIANT_CHECK(ropes.find(1)->threaded() == 1 && ropes.find(1)->solids() == 1 && ropes.find(1)->asleep());
+    GIANT_CHECK(deepest(ropes, 1, table) > 0.4f && deepest(ropes, 1, crate) < 0.001f && deepest(ropes, 2, table) < 0.001f);
+    // Forgetting for an id no line runs through wakes nothing.
+    ropes.forget_threaded(99);
+    GIANT_CHECK(ropes.find(1)->asleep());
+}
+
 GIANT_TEST("rope solids: with more in reach than a line minds, it minds those where it lies, the same way every time") {
     const auto lie = [](std::vector<Vec3>& out) {
         Ropes ropes;
@@ -1889,5 +2013,684 @@ GIANT_TEST("rope solids: 32 chains among 2,000 boxes in a storm cost little, and
     GIANT_CHECK(ropes.stats().resets == 0 && touched > 0 && most <= k_max_line_solids);
     for (const auto& [id, line] : ropes.lines()) {
         for (const Vec3& p : line.points()) GIANT_CHECK(finite(p));
+    }
+}
+
+namespace {
+
+// A hanging rope (3 m, from 5 m up, far from the origin) in a world where the camera sees everything.
+struct Hung {
+    Ropes ropes;
+    world::Transform high;
+    explicit Hung(float metres = 3.0f, RopeSettingsSim sim = {}) : ropes([&] {
+        sim.distance = 1.0e6;
+        return sim;
+    }()) {
+        world::RopeSettings s;
+        s.end = {0.0f, -metres, 0.0f};
+        s.hold_end = false;
+        s.slack = 1.0f;
+        s.thickness = 0.04f;
+        high.position = {100.0, 5.0, 50.0};
+        ropes.set(1, s, high);
+    }
+    const Ropes::Line& line() const { return *ropes.find(1); }
+    float tip_x() const { return at(line(), static_cast<u32>(line().points().size() - 1), high).x - 100.0f; }
+    float fastest(const std::vector<Vec3>& before) const {
+        float most = 0.0f;
+        for (usize i = 0; i < before.size(); ++i) most = std::max(most, length(line().points()[i] - before[i]));
+        return most;
+    }
+};
+
+} // namespace
+
+GIANT_TEST("rope movers: a crate or a ball driven at a hanging rope carries it before it and passes under; it is not in them, nor stretched, however fast") {
+    for (const bool round : {false, true}) {
+        for (const float speed : {0.5f, 3.0f, 12.0f, 40.0f, 85.0f}) {
+            for (const float tick : {1.0f / 60.0f, 1.0f / 240.0f, 1.0f / 20.0f}) {
+                if (speed * tick > 0.95f * k_rope_body_leap) continue; // (further than that in a frame it is taken as set down anew)
+                Hung h;
+                run(h.ropes, {}, 20.0f);
+                GIANT_CHECK(h.line().asleep());
+                // It goes by under where the rope hangs from, its top above the rope's end (2 m up): the end is swept up and over it.
+                RopeMover m;
+                m.id = 9;
+                m.solid.round = round;
+                m.solid.half = round ? Vec3{0.4f, 0.4f, 0.4f} : Vec3{0.3f, 0.35f, 0.5f};
+                m.solid.rotation = round ? Quat{} : quat_from_axis_angle({0.0f, 1.0f, 0.0f}, 0.4f);
+                float deep = 0.0f, pushed = 0.0f, longest = 0.0f;
+                bool woke_early = false, woke = false;
+                const double from = -3.0, to = 4.0;
+                for (double x = from; x < to; x += static_cast<double>(speed * tick)) {
+                    m.solid.center = {100.0 + x, 2.2, 50.0};
+                    GIANT_CHECK(h.ropes.set_movers({&m, 1}) == 0);
+                    h.ropes.step(static_cast<double>(tick), {}, {});
+                    // (Judged where the rope has had its step: on a frame too short for one it is where the last left it.)
+                    if (h.ropes.stats().steps > 0) deep = std::max(deep, deepest(h.ropes, 1, m.solid));
+                    pushed = std::max(pushed, h.tip_x());
+                    longest = std::max(longest, measured(h.line()));
+                    if (x < -1.0 && !h.line().asleep()) woke_early = true;
+                    woke = woke || !h.line().asleep();
+                }
+                // It stops beyond: the rope swings back and comes to rest, the mover still given.
+                for (int i = 0; i < 60 * 40; ++i) {
+                    h.ropes.set_movers({&m, 1});
+                    h.ropes.step(1.0 / 60.0, {}, {});
+                    deep = std::max(deep, deepest(h.ropes, 1, m.solid));
+                }
+                std::printf("    %s at %5.1f m/s, frames of %.4f s: deepest %.4f m, the end carried %.2f m, at its longest %.3f m\n", round ? "ball" : "crate", static_cast<double>(speed),
+                            static_cast<double>(tick), static_cast<double>(deep), static_cast<double>(pushed), static_cast<double>(longest));
+                // (Faster than the rope can get out of its way, the rope's length has the last word: it is in it by centimetres for a step, never stretched.)
+                GIANT_CHECK(deep < (speed <= 12.0f ? 0.005f : 0.08f) && longest < 3.0f * 1.05f && pushed > 0.5f && woke && !woke_early && h.line().asleep());
+                GIANT_CHECK(h.ropes.stats().resets == 0 && h.ropes.stats().movers == 1 && std::fabs(h.tip_x()) < 0.05f);
+            }
+        }
+    }
+}
+
+GIANT_TEST("rope movers: a rope lying on a crate rides on it as it is pushed and lifted; the crate gone, it wakes, falls and rests") {
+    Hung h(4.0f);
+    RopeMover crate;
+    crate.id = 5;
+    crate.solid.half = {1.0f, 0.25f, 1.0f};
+    crate.solid.center = {100.0, 0.5, 50.0}; // under the rope's end (a metre up)
+    float deep = 0.0f, longest = 0.0f;
+    const auto frames = [&](int count, const Vec3& speed, bool given = true) {
+        for (int i = 0; i < count; ++i) {
+            crate.solid.center = crate.solid.center + DVec3{static_cast<double>(speed.x) / 60.0, static_cast<double>(speed.y) / 60.0, static_cast<double>(speed.z) / 60.0};
+            if (given) h.ropes.set_movers({&crate, 1});
+            h.ropes.step(1.0 / 60.0, {}, {});
+            if (given) deep = std::max(deep, deepest(h.ropes, 1, crate.solid));
+            longest = std::max(longest, measured(h.line()));
+        }
+    };
+    frames(60 * 20, {});
+    GIANT_CHECK(h.line().asleep() && h.line().touching() == 0);
+    // Raised under it until its top is 2.5 m up: a metre and a half of the rope is gathered up and lies on it.
+    frames(210, {0.0f, 0.5f, 0.0f});
+    frames(60 * 30, {});
+    const u32 last = static_cast<u32>(h.line().points().size() - 1);
+    GIANT_CHECK(h.line().asleep() && h.line().touching() >= 6 && deep < 0.005f);
+    GIANT_CHECK(std::fabs(at(h.line(), last, h.high).y - 2.52f) < 0.01f); // its end lies on the top
+    // Pushed along at walking pace: what lies on it goes with it (its grip holds it), the sleeper woken.
+    const float before = h.tip_x();
+    frames(1, {0.5f, 0.0f, 0.0f});
+    GIANT_CHECK(!h.line().asleep());
+    frames(59, {0.5f, 0.0f, 0.0f});
+    const float rode = h.tip_x() - before;
+    // Lifted, and turned as it goes.
+    for (int i = 0; i < 30; ++i) {
+        crate.solid.rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, 0.02f * static_cast<float>(i + 1));
+        frames(1, {0.0f, 1.0f, 0.0f});
+    }
+    const float lifted = at(h.line(), last, h.high).y;
+    std::printf("    its end rode %.2f m of the crate's 0.50 m, and is %.2f m up on the crate lifted to 3.00 m; deepest %.4f m, at its longest %.3f m\n", static_cast<double>(rode),
+                static_cast<double>(lifted), static_cast<double>(deep), static_cast<double>(longest));
+    GIANT_CHECK(rode > 0.35f && lifted > 2.95f && deep < 0.005f && longest < 4.0f * 1.03f);
+    // At rest on it again; then the crate is gone (no longer given): it wakes and hangs straight.
+    frames(60 * 30, {});
+    GIANT_CHECK(h.line().asleep() && deep < 0.005f);
+    GIANT_CHECK(h.ropes.set_movers({}) == 0 && h.ropes.mover_count() == 0);
+    frames(1, {}, false);
+    GIANT_CHECK(!h.line().asleep());
+    frames(60 * 40, {}, false);
+    GIANT_CHECK(h.line().asleep() && std::fabs(h.tip_x()) < 0.05f && std::fabs(at(h.line(), last, h.high).y - 1.0f) < 0.02f && h.ropes.stats().resets == 0);
+}
+
+GIANT_TEST("rope movers: one set down over a rope (new, with no id, come by a leap) puts it out and does not throw it; bad ones and those past the most are left out; not given again, they stand") {
+    // Three ways to be set down in a rope at once: each time it leaves by the nearest way, with no speed from it.
+    for (int way = 0; way < 3; ++way) {
+        Hung h;
+        run(h.ropes, {}, 20.0f);
+        RopeMover m;
+        m.id = way == 1 ? 0u : 7u;
+        m.solid.round = way != 2;
+        m.solid.half = {0.4f, 0.4f, 0.4f};
+        m.solid.center = {90.0, 3.5, 50.0};
+        if (way == 2) { // (known, far off, for a while)
+            for (int i = 0; i < 10; ++i) {
+                h.ropes.set_movers({&m, 1});
+                h.ropes.step(1.0 / 60.0, {}, {});
+            }
+            GIANT_CHECK(h.line().asleep());
+        }
+        m.solid.center = {100.1, 3.5, 50.0}; // the rope runs through it, a little off its middle
+        float fastest = 0.0f, deep_late = 0.0f;
+        for (int i = 0; i < 60 * 30; ++i) {
+            const std::vector<Vec3> before = h.line().points();
+            h.ropes.set_movers({&m, 1});
+            h.ropes.step(1.0 / 60.0, {}, {});
+            fastest = std::max(fastest, h.fastest(before));
+            if (i >= 3) deep_late = std::max(deep_late, deepest(h.ropes, 1, m.solid));
+        }
+        std::printf("    set down over it (%s): its fastest point went %.3f m in a step; in it after three steps by %.4f m; asleep %d\n", way == 0 ? "new" : way == 1 ? "no id" : "by a leap",
+                    static_cast<double>(fastest), static_cast<double>(deep_late), h.line().asleep() ? 1 : 0);
+        // (Out by the nearest way: no further than across it, and no faster after.)
+        GIANT_CHECK(fastest < 0.6f && deep_late < 0.005f && h.ropes.stats().resets == 0);
+        // (With no id it is new each frame, and what touches it does not sleep: a mover is to have one.)
+        GIANT_CHECK(h.line().asleep() == (way != 1));
+    }
+    // Bad numbers and those past the most are left out, the rest kept.
+    {
+        Hung h;
+        std::vector<RopeMover> many(k_max_rope_movers + 8);
+        for (usize k = 0; k < many.size(); ++k) {
+            many[k].id = 1000 + k;
+            many[k].solid.center = {200.0 + static_cast<double>(k), 0.0, 0.0};
+        }
+        many[3].solid.center.x = std::numeric_limits<double>::quiet_NaN();
+        many[4].solid.half.y = std::numeric_limits<float>::infinity();
+        many[5].solid.rotation = Quat{0.0f, 0.0f, 0.0f, 0.0f};
+        many[6].solid.half = {2.0e6f, 1.0f, 1.0f};
+        many[7].solid.half = {-0.5f, 0.5f, -0.5f}; // (taken as its size)
+        GIANT_CHECK(h.ropes.set_movers(many) == 4 + 4 && h.ropes.mover_count() == k_max_rope_movers && h.ropes.stats().movers == k_max_rope_movers);
+        run(h.ropes, {}, 1.0f);
+        GIANT_CHECK(h.ropes.stats().resets == 0);
+    }
+    // Given once and not again, it stands where it was: a rope blown against it stays out of it. A line minds
+    // no more than k_max_line_movers of them, the nearest: the wall is given last, with the highest id.
+    {
+        Hung h;
+        std::vector<RopeMover> wall(k_max_line_movers + 20);
+        for (usize k = 0; k < wall.size(); ++k) {
+            wall[k].id = 1 + k;
+            wall[k].solid.half = {0.05f, 0.05f, 0.05f};
+            wall[k].solid.center = {100.0 + 0.5 * static_cast<double>(k % 4) - 0.75, 6.5, 50.0}; // (near it, out of its way)
+        }
+        wall.back().solid.half = {2.0f, 2.5f, 0.1f};
+        wall.back().solid.center = {100.0, 3.5, 50.6}; // a wall downwind of it, higher than it hangs from
+        GIANT_CHECK(h.ropes.set_movers(wall) == 0);
+        float deep = 0.0f;
+        for (int i = 0; i < 60 * 20; ++i) {
+            h.ropes.step(1.0 / 60.0, blowing(25.0f), {});
+            deep = std::max(deep, deepest(h.ropes, 1, wall[0].solid));
+        }
+        const float blown = at(h.line(), static_cast<u32>(h.line().points().size() - 1), h.high).z - 50.0f;
+        std::printf("    blown at a wall given once: its end is %.2f m downwind (the wall's face at 0.50 m), deepest %.4f m, %u against it\n", static_cast<double>(blown), static_cast<double>(deep),
+                    h.line().touching());
+        GIANT_CHECK(deep < 0.005f && blown > 0.3f && blown < 0.5f && h.line().touching() > 0 && h.ropes.mover_count() == wall.size());
+    }
+}
+
+GIANT_TEST("rope movers: a crate or a ball driven through the middle of a line strung between posts, slack or all but taut: it is carried, lets the mover by and is never in it; not stretched, not thrown, at rest after") {
+    for (const float slack : {1.3f, 1.02f}) {
+        for (const bool round : {false, true}) {
+            for (const float speed : {1.0f, 6.0f, 15.0f, 40.0f}) {
+                RopeSettingsSim sim;
+                sim.distance = 1.0e6;
+                Ropes ropes(sim);
+                world::RopeSettings s;
+                s.end = {4.0f, 0.0f, 0.0f};
+                s.slack = slack;
+                s.thickness = 0.04f;
+                world::Transform post;
+                post.position = {100.0, 3.0, 50.0};
+                ropes.set(1, s, post);
+                run(ropes, {}, 40.0f);
+                const Ropes::Line& line = *ropes.find(1);
+                GIANT_CHECK(line.asleep());
+                const u32 mid = static_cast<u32>(line.points().size() / 2);
+                const float low = at(line, mid, post).y;
+                // Across the line (along z), at the height its middle hangs at.
+                RopeMover m;
+                m.id = 3;
+                m.solid.round = round;
+                m.solid.half = round ? Vec3{0.35f, 0.35f, 0.35f} : Vec3{0.4f, 0.3f, 0.3f};
+                float deep = 0.0f, piece = 0.0f, whole = 0.0f, fastest = 0.0f, carried = 0.0f;
+                u32 touched = 0, in_it_for = 0, in_it_most = 0;
+                const auto look = [&](const std::vector<Vec3>& before) {
+                    const float d = deepest(ropes, 1, m.solid);
+                    deep = std::max(deep, d);
+                    in_it_for = d > 0.01f ? in_it_for + 1 : 0;
+                    in_it_most = std::max(in_it_most, in_it_for);
+                    touched += line.touching() > 0 ? 1u : 0u;
+                    whole = std::max(whole, measured(line) / line.metres());
+                    for (u32 i = 0; i + 1 < line.points().size(); ++i) piece = std::max(piece, length(line.points()[i + 1] - line.points()[i]) / line.spacing());
+                    for (usize i = 0; i < before.size(); ++i) fastest = std::max(fastest, length(line.points()[i] - before[i]));
+                    carried = std::max(carried, at(line, mid, post).z - 50.0f);
+                };
+                for (double z = -3.0; z < 6.0; z += static_cast<double>(speed) / 60.0) {
+                    m.solid.center = {102.0, static_cast<double>(low), 50.0 + z};
+                    const std::vector<Vec3> before = line.points();
+                    GIANT_CHECK(ropes.set_movers({&m, 1}) == 0);
+                    ropes.step(1.0 / 60.0, {}, {});
+                    look(before);
+                }
+                for (int i = 0; i < 60 * 60; ++i) {
+                    const std::vector<Vec3> before = line.points();
+                    ropes.set_movers({&m, 1});
+                    ropes.step(1.0 / 60.0, {}, {});
+                    look(before);
+                }
+                std::printf("    slack %.2f, %s at %4.1f m/s: touched in %u steps, carried %.2f m; deepest %.4f m (over 1 cm for %u steps running); longest %.3f, a piece %.3f; fastest point %.3f m a step (the mover %.3f)\n",
+                            static_cast<double>(slack), round ? "ball" : "crate", static_cast<double>(speed), touched, static_cast<double>(carried), static_cast<double>(deep), in_it_most,
+                            static_cast<double>(whole), static_cast<double>(piece), static_cast<double>(fastest), static_cast<double>(speed) / 60.0);
+                GIANT_CHECK(touched > 0 && carried > 0.1f && line.asleep() && ropes.stats().resets == 0);
+                // Not stretched: no piece over the quarter the length's last word leaves, the whole within 3%.
+                GIANT_CHECK(piece < 1.26f && whole < 1.03f);
+                // Not thrown: no point faster than the mover and the pieces' pull (three pieces a step at most).
+                GIANT_CHECK(fastest < 1.5f * speed / 60.0f + 0.1f);
+                // It gives way over or under the mover and is never in it, at any of these speeds.
+                GIANT_CHECK(deep < 0.005f && in_it_most == 0);
+                // At rest it is out of it and back where it hung.
+                GIANT_CHECK(deepest(ropes, 1, m.solid) < 0.005f && std::fabs(at(line, mid, post).y - low) < 0.05f && std::fabs(at(line, mid, post).z - 50.0f) < 0.05f);
+            }
+        }
+    }
+}
+
+GIANT_TEST("rope movers: a bar spinning in place through a hanging rope bats it aside and is not in it; one driven by at the rope's middle bends it round") {
+    // A bar 4 m long turning about its middle, the rope hanging 1.5 m out along it: its tip goes up to 2 m a frame
+    // while its middle stands (a leap is told by the middle alone).
+    for (const float spin : {1.0f, 5.0f, 20.0f, 60.0f}) {
+        Hung h;
+        run(h.ropes, {}, 20.0f);
+        RopeMover bar;
+        bar.id = 11;
+        bar.solid.half = {2.0f, 0.1f, 0.1f};
+        bar.solid.center = {101.5, 3.5, 50.0};
+        float deep = 0.0f, piece = 0.0f, fastest = 0.0f, turned = 1.2f;
+        u32 touched = 0;
+        for (int i = 0; i < 60 * 8; ++i) {
+            turned += spin / 60.0f;
+            bar.solid.rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, turned);
+            const std::vector<Vec3> before = h.line().points();
+            h.ropes.set_movers({&bar, 1});
+            h.ropes.step(1.0 / 60.0, {}, {});
+            deep = std::max(deep, deepest(h.ropes, 1, bar.solid));
+            touched += h.line().touching() > 0 ? 1u : 0u;
+            fastest = std::max(fastest, h.fastest(before));
+            for (u32 p = 0; p + 1 < h.line().points().size(); ++p) piece = std::max(piece, length(h.line().points()[p + 1] - h.line().points()[p]) / h.line().spacing());
+        }
+        // It stops across the rope's place or clear of it: the rope rests, out of it.
+        bar.solid.rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, 1.2f);
+        for (int i = 0; i < 60 * 40; ++i) {
+            h.ropes.set_movers({&bar, 1});
+            h.ropes.step(1.0 / 60.0, {}, {});
+        }
+        std::printf("    bar at %4.1f rad/s (its skin at the rope %.2f m a step): touched in %u steps; deepest %.4f m; a piece at its longest %.3f; fastest point %.3f m a step\n", static_cast<double>(spin),
+                    static_cast<double>(spin) * 1.5 / 60.0, touched, static_cast<double>(deep), static_cast<double>(piece), static_cast<double>(fastest));
+        GIANT_CHECK(touched > 0 && piece < 1.26f && h.ropes.stats().resets == 0 && h.line().asleep() && deepest(h.ropes, 1, bar.solid) < 0.005f);
+        // (Slow, it is never in it. Faster, the rope wound on it is drawn tight and its length has the last
+        // word: in it by less than the bar is thick. It is batted little faster than the bar's skin goes
+        // there (the rope wound round it comes off with a flick: a third of a metre a step at most beyond that).)
+        GIANT_CHECK(deep < (spin <= 1.0f ? 0.005f : 0.1f) && fastest < 1.2f * spin * 1.5f / 60.0f + 0.3f);
+    }
+    // Driven by at the height of the rope's middle (2 m of it hang below): the rope bends round it and slides off.
+    for (const float speed : {1.0f, 6.0f, 15.0f}) {
+        Hung h;
+        run(h.ropes, {}, 20.0f);
+        RopeMover m;
+        m.id = 12;
+        m.solid.half = {0.3f, 0.3f, 0.6f};
+        float deep = 0.0f, piece = 0.0f;
+        u32 touched = 0;
+        for (double x = -3.0; x < 5.0; x += static_cast<double>(speed) / 60.0) {
+            m.solid.center = {100.0 + x, 4.0, 50.0};
+            h.ropes.set_movers({&m, 1});
+            h.ropes.step(1.0 / 60.0, {}, {});
+            deep = std::max(deep, deepest(h.ropes, 1, m.solid));
+            touched += h.line().touching() > 0 ? 1u : 0u;
+            for (u32 p = 0; p + 1 < h.line().points().size(); ++p) piece = std::max(piece, length(h.line().points()[p + 1] - h.line().points()[p]) / h.line().spacing());
+        }
+        for (int i = 0; i < 60 * 40; ++i) {
+            h.ropes.set_movers({&m, 1});
+            h.ropes.step(1.0 / 60.0, {}, {});
+        }
+        std::printf("    crate by at the rope's middle at %4.1f m/s: touched in %u steps; deepest %.4f m; a piece at its longest %.3f; its end %.3f m off at rest\n", static_cast<double>(speed), touched,
+                    static_cast<double>(deep), static_cast<double>(piece), static_cast<double>(h.tip_x()));
+        GIANT_CHECK(touched > 0 && piece < 1.26f && h.ropes.stats().resets == 0 && h.line().asleep() && deepest(h.ropes, 1, m.solid) < 0.005f);
+        GIANT_CHECK(deep < 0.3f);
+    }
+}
+
+GIANT_TEST("rope movers stress: crates and balls thrown about a yard of hanging and strung ropes, at 60 and 144 frames a second; none stays in one, none is stretched, none breaks, all rest after") {
+    std::vector<u32> seeds = {90210u, 7u, 19u, 12345u, 3u, 4u};
+#ifndef NDEBUG
+    seeds.resize(1);
+#endif
+    if (const std::string asked = environment_path("GIANT_ROPE_SEED").string(); !asked.empty()) seeds.assign(1, static_cast<u32>(std::atoll(asked.c_str())));
+    // Looks (a line at a frame its step was taken in) by how deep its deepest point was in a mover, by kind of line.
+    struct Tally {
+        u64 looks = 0, touched = 0, at_hold = 0, taut = 0, over_1cm = 0, over_5cm = 0, over_20cm = 0;
+        u64 hold_over_1cm = 0, taut_over_20cm = 0, least_touched = ~u64{0}, seed_touched = 0;
+        u32 longest_run = 0;                  // most looks running one line had a point over 1 cm in a mover
+        float deepest = 0.0f, longest = 0.0f; // (longest: of its rest length)
+        float taut_deepest = 0.0f, longest_piece = 0.0f; // (longest piece: of the pieces' rest length)
+    };
+    Tally hung, strung;
+    double worst_ms = 0.0, all_ms = 0.0;
+    u64 frames_timed = 0;
+    for (const u32 first_seed : seeds) {
+        u32 seed = first_seed;
+        const auto rnd = [&](float lo, float hi) {
+            seed = seed * 1664525u + 1013904223u;
+            return lo + (hi - lo) * (static_cast<float>(seed >> 8) / 16777216.0f);
+        };
+        RopeSettingsSim sim;
+        sim.distance = 1.0e6;
+        Ropes ropes(sim);
+        const Ropes::Ground ground = [](double, double) { return std::optional<double>(0.0); };
+        // Four rows of six: hanging ropes (3 m, from 4 m up) and lines strung between posts (4 m apart, 2.5 m up, a third longer).
+        constexpr u32 k_lines = 24;
+        std::vector<world::Transform> places(k_lines);
+        for (u32 i = 0; i < k_lines; ++i) {
+            world::RopeSettings s;
+            const bool hangs = (i & 1u) == 0;
+            s.thickness = rnd(0.02f, 0.06f);
+            if (hangs) {
+                s.end = {0.0f, -3.0f, 0.0f};
+                s.hold_end = false;
+                s.slack = 1.0f;
+            } else {
+                s.end = {4.0f, 0.0f, 0.0f};
+                s.slack = 1.3f;
+            }
+            places[i].position = {200.0 + 5.0 * static_cast<double>(i % 6) + (hangs ? 2.0 : 0.0), hangs ? 4.0 : 2.5, 100.0 + 5.0 * static_cast<double>(i / 6)};
+            places[i].rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, hangs ? 0.0f : rnd(-0.6f, 0.6f));
+            ropes.set(1 + i, s, places[i]);
+        }
+        // Sixty crates and balls that fly about the yard, bounce off its bounds and the ground, and spin.
+        struct Thrown {
+            RopeMover mover;
+            Vec3 speed{}, axis{0.0f, 1.0f, 0.0f};
+            float spin = 0.0f, turned = 0.0f;
+        };
+        std::vector<Thrown> thrown(60);
+        std::vector<RopeMover> given(thrown.size());
+        for (usize k = 0; k < thrown.size(); ++k) {
+            Thrown& t = thrown[k];
+            t.mover.id = 100 + k;
+            t.mover.solid.round = (k % 3) == 0;
+            const float size = rnd(0.1f, 0.6f);
+            t.mover.solid.half = t.mover.solid.round ? Vec3{size, size, size} : Vec3{size, rnd(0.1f, 0.6f), rnd(0.1f, 0.6f)};
+            t.mover.solid.center = {200.0 + static_cast<double>(rnd(-3.0f, 30.0f)), static_cast<double>(rnd(1.0f, 5.0f)), 100.0 + static_cast<double>(rnd(-3.0f, 18.0f))};
+            const float pace = k % 5 == 0 ? rnd(8.0f, 15.0f) : rnd(0.5f, 6.0f);
+            Vec3 way{rnd(-1.0f, 1.0f), rnd(-0.5f, 0.5f), rnd(-1.0f, 1.0f)};
+            t.speed = way * (pace / std::max(length(way), 0.01f));
+            Vec3 axis{rnd(-1.0f, 1.0f), rnd(-1.0f, 1.0f), rnd(-1.0f, 1.0f)};
+            t.axis = axis * (1.0f / std::max(length(axis), 0.01f));
+            t.spin = rnd(-3.0f, 3.0f);
+        }
+        const auto fly = [&](float dt) {
+            for (usize k = 0; k < thrown.size(); ++k) {
+                Thrown& t = thrown[k];
+                RopeSolid& s = t.mover.solid;
+                s.center = s.center + DVec3{static_cast<double>(t.speed.x * dt), static_cast<double>(t.speed.y * dt), static_cast<double>(t.speed.z * dt)};
+                const float reach = s.round ? s.half.x : length(s.half);
+                if ((s.center.x < 197.0 && t.speed.x < 0.0f) || (s.center.x > 230.0 && t.speed.x > 0.0f)) t.speed.x = -t.speed.x;
+                if ((s.center.z < 97.0 && t.speed.z < 0.0f) || (s.center.z > 118.0 && t.speed.z > 0.0f)) t.speed.z = -t.speed.z;
+                if ((s.center.y < static_cast<double>(reach) && t.speed.y < 0.0f) || (s.center.y > 5.5 && t.speed.y > 0.0f)) t.speed.y = -t.speed.y;
+                t.turned += t.spin * dt;
+                if (!s.round) s.rotation = quat_from_axis_angle(t.axis, t.turned);
+                given[k] = t.mover;
+            }
+        };
+        std::vector<std::vector<u32>> caught(k_lines, std::vector<u32>(thrown.size(), 0u)); // looks left in which a line is caught on a mover
+        std::vector<u32> run(k_lines, 0u);
+        const auto look = [&](bool judged) {
+            for (u32 i = 0; i < k_lines; ++i) {
+                if (judged) {
+                    for (u32& left : caught[i]) left -= left > 0 ? 1u : 0u;
+                }
+                const Ropes::Line& line = *ropes.find(1 + i);
+                Tally& tally = (i & 1u) == 0 ? hung : strung;
+                tally.longest = std::max(tally.longest, measured(line) / line.metres());
+                for (u32 p = 0; p + 1 < line.points().size(); ++p) tally.longest_piece = std::max(tally.longest_piece, length(line.points()[p + 1] - line.points()[p]) / line.spacing());
+                if (!judged) continue;
+                float deep = 0.0f, hold_deep = 0.0f, taut_deep = 0.0f;
+                bool at_hold = false, taut = false, touched = false;
+                const float half = 0.5f * line.settings().thickness;
+                const u32 last_point = static_cast<u32>(line.points().size() - 1);
+                for (u32 p = 0; p < line.points().size(); ++p) {
+                    const Vec3 w = at(line, p, places[i]);
+                    for (const RopeMover& m : given) {
+                        const Vec3 c{static_cast<float>(m.solid.center.x), static_cast<float>(m.solid.center.y), static_cast<float>(m.solid.center.z)};
+                        const float reach = m.solid.round ? m.solid.half.x : length(m.solid.half);
+                        if (length_squared(w - c) > (reach + 0.1f) * (reach + 0.1f)) continue;
+                        // (The rope's own thickness counted: in the solid grown by half of it.)
+                        RopeSolid grown = m.solid;
+                        grown.half = grown.half + Vec3{half, half, half};
+                        // (One that a held end of the line is in, a nail in the air it flies through: the rope by the
+                        // nail cannot be out of it. And for half a second after: it flew through the nail, the rope
+                        // is hung over it or run through it, and must come through it to be free. Only the rope
+                        // that near the nail, by the mover's width and a piece; counted apart.)
+                        const bool holds_first = inside(grown, at(line, 0, places[i])) > 0.0f;
+                        const bool holds_last = line.held(last_point) && inside(grown, at(line, last_point, places[i])) > 0.0f;
+                        u32& caught_left = caught[i][static_cast<usize>(&m - given.data())];
+                        if (holds_first) caught_left = 30u | (caught_left & 0x200u) | 0x100u; // (bit 8: at the first end; bit 9: at the last)
+                        if (holds_last) caught_left = 30u | (caught_left & 0x100u) | 0x200u;
+                        float in_it = inside(grown, w);
+                        RopeSolid by_it = grown;
+                        by_it.half = by_it.half + Vec3{0.01f, 0.01f, 0.01f};
+                        if ((caught_left & 0xffu) > 0) {
+                            const float by_nail = 2.0f * reach + line.spacing();
+                            const bool near_first = (caught_left & 0x100u) != 0 && line.spacing() * static_cast<float>(p) <= by_nail;
+                            const bool near_last = (caught_left & 0x200u) != 0 && line.spacing() * static_cast<float>(last_point - p) <= by_nail;
+                            if (near_first || near_last) {
+                                at_hold = true;
+                                hold_deep = std::max(hold_deep, in_it);
+                                continue;
+                            }
+                        }
+                        touched = touched || inside(by_it, w) > 0.0f;
+                        // (Or drawn straight from a held end to there: with no rope left to go round it by, its
+                        // length has the last word and it is taken through. Counted apart.)
+                        if (in_it > 0.01f) {
+                            // (Where it would be out of it by the nearest way.)
+                            const Vec3 c2{static_cast<float>(grown.center.x), static_cast<float>(grown.center.y), static_cast<float>(grown.center.z)};
+                            Vec3 out_at = w;
+                            if (grown.round) {
+                                const Vec3 d = w - c2;
+                                out_at = c2 + d * (grown.half.x / std::max(length(d), 1e-6f));
+                            } else {
+                                Vec3 q = rotate(conjugate(grown.rotation), w - c2);
+                                const float gap[3] = {grown.half.x - std::fabs(q.x), grown.half.y - std::fabs(q.y), grown.half.z - std::fabs(q.z)};
+                                if (gap[0] <= gap[1] && gap[0] <= gap[2]) q.x = q.x < 0.0f ? -grown.half.x : grown.half.x;
+                                else if (gap[1] <= gap[2]) q.y = q.y < 0.0f ? -grown.half.y : grown.half.y;
+                                else q.z = q.z < 0.0f ? -grown.half.z : grown.half.z;
+                                out_at = c2 + rotate(grown.rotation, q);
+                            }
+                            // (Held at both ends: by way of there the line would be all but its whole length. With
+                            // a free end: drawn out straight from its nail and well off the plumb, as a rope only
+                            // carried along is; one that hangs as it hung and has a mover in it is not excused.)
+                            const Vec3 first_at = at(line, 0, places[i]);
+                            const float from_first = length(out_at - first_at), rope_first = line.spacing() * static_cast<float>(p);
+                            const float from_last = length(out_at - at(line, last_point, places[i]));
+                            const float aside = std::sqrt((out_at.x - first_at.x) * (out_at.x - first_at.x) + (out_at.z - first_at.z) * (out_at.z - first_at.z));
+                            if (line.held(last_point) ? from_first + from_last > 0.95f * line.metres() : (from_first > 0.95f * rope_first && aside > 0.35f * rope_first)) {
+                                taut = true;
+                                taut_deep = std::max(taut_deep, in_it);
+                                in_it = 0.0f;
+                            }
+                        }
+                        deep = std::max(deep, in_it);
+                    }
+                }
+                ++tally.looks;
+                tally.at_hold += at_hold ? 1u : 0u;
+                tally.taut += taut ? 1u : 0u;
+                tally.touched += touched ? 1u : 0u;
+                tally.seed_touched += touched ? 1u : 0u;
+                tally.hold_over_1cm += hold_deep > 0.01f ? 1u : 0u;
+                tally.taut_over_20cm += taut_deep > 0.2f ? 1u : 0u;
+                tally.taut_deepest = std::max(tally.taut_deepest, taut_deep);
+                run[i] = deep > 0.01f ? run[i] + 1 : 0;
+                tally.longest_run = std::max(tally.longest_run, run[i]);
+                tally.over_1cm += deep > 0.01f ? 1u : 0u;
+                tally.over_5cm += deep > 0.05f ? 1u : 0u;
+                tally.over_20cm += deep > 0.2f ? 1u : 0u;
+                tally.deepest = std::max(tally.deepest, deep);
+            }
+        };
+        // Ten seconds at 60 frames a second, ten at 144 (frames with no step between), then three of long frames (20 a second).
+        for (const float tick : {1.0f / 60.0f, 1.0f / 144.0f, 1.0f / 20.0f}) {
+            for (float t = 0.0f; t < (tick > 0.04f ? 3.0f : 10.0f); t += tick) {
+                fly(tick);
+                GIANT_CHECK(ropes.set_movers(given) == 0);
+                const auto began = std::chrono::steady_clock::now();
+                ropes.step(static_cast<double>(tick), {}, {}, &ground);
+                const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - began).count();
+                worst_ms = std::max(worst_ms, ms);
+                all_ms += ms;
+                ++frames_timed;
+                look(ropes.stats().steps > 0);
+            }
+        }
+        GIANT_CHECK(ropes.stats().resets == 0 && ropes.stats().movers == thrown.size());
+        for (Tally* t : {&hung, &strung}) t->least_touched = std::min(t->least_touched, t->seed_touched), t->seed_touched = 0;
+        // They stop where they are (still given each frame): every line comes to rest, out of all of them.
+        Tally hung_rest, strung_rest;
+        for (int i = 0; i < 60 * 60; ++i) {
+            ropes.set_movers(given);
+            ropes.step(1.0 / 60.0, {}, {}, &ground);
+        }
+        std::swap(hung, hung_rest);
+        std::swap(strung, strung_rest);
+        look(true);
+        u32 asleep = 0;
+        for (u32 i = 0; i < k_lines; ++i) asleep += ropes.find(1 + i)->asleep() ? 1u : 0u;
+        std::printf("    seed %u: stopped, %u of %u lines rest; deepest in a stopped mover %.4f m (hung) %.4f m (strung); at their longest %.3f, %.3f of their length\n", first_seed, asleep, k_lines,
+                    static_cast<double>(hung.deepest), static_cast<double>(strung.deepest), static_cast<double>(hung.longest), static_cast<double>(strung.longest));
+        GIANT_CHECK(asleep == k_lines && hung.deepest < 0.005f && strung.deepest < 0.005f && hung.longest < 1.03f && strung.longest < 1.03f && ropes.stats().resets == 0);
+        std::swap(hung, hung_rest);
+        std::swap(strung, strung_rest);
+        // And taken away: all wake that lay on one, and rest again.
+        ropes.set_movers({});
+        for (int i = 0; i < 60 * 60; ++i) ropes.step(1.0 / 60.0, {}, {}, &ground);
+        asleep = 0;
+        for (u32 i = 0; i < k_lines; ++i) asleep += ropes.find(1 + i)->asleep() ? 1u : 0u;
+        GIANT_CHECK(asleep == k_lines && ropes.stats().resets == 0);
+        for (u32 i = 0; i < k_lines; i += 2) { // (the hanging ones: straight down again)
+            const Ropes::Line& line = *ropes.find(1 + i);
+            const Vec3 end = at(line, static_cast<u32>(line.points().size() - 1), places[i]);
+            GIANT_CHECK(std::fabs(end.x - static_cast<float>(places[i].position.x)) < 0.1f && std::fabs(end.z - static_cast<float>(places[i].position.z)) < 0.1f && end.y < 1.1f);
+        }
+    }
+    const auto say = [](const char* name, const Tally& t) {
+        std::printf("    %s: %llu looks, %llu touching (%llu at least a yard), %llu at a hold (%llu over 1 cm by it), %llu taut (deepest %.3f m, %llu over 20 cm); deepest point over 1 cm in %llu, over 5 cm in %llu, over 20 cm in %llu (deepest %.3f m), %u looks running at most; at its longest %.3f of its length, a piece %.3f\n", name,
+                    static_cast<unsigned long long>(t.looks), static_cast<unsigned long long>(t.touched), static_cast<unsigned long long>(t.least_touched), static_cast<unsigned long long>(t.at_hold), static_cast<unsigned long long>(t.hold_over_1cm), static_cast<unsigned long long>(t.taut),
+                    static_cast<double>(t.taut_deepest), static_cast<unsigned long long>(t.taut_over_20cm), static_cast<unsigned long long>(t.over_1cm), static_cast<unsigned long long>(t.over_5cm),
+                    static_cast<unsigned long long>(t.over_20cm), static_cast<double>(t.deepest), t.longest_run, static_cast<double>(t.longest), static_cast<double>(t.longest_piece));
+    };
+    say("hanging ropes", hung);
+    say("strung lines", strung);
+    // What is left: a rope drawn fast over a mover's edge cuts the corner for a few frames (its length has the
+    // last word). Seldom, by centimetres, and never by much.
+    for (const Tally* t : {&hung, &strung}) {
+        GIANT_CHECK(t->least_touched >= 300 && t->over_1cm * 20 <= t->touched && t->over_5cm * 60 <= t->touched && t->longest_run <= 20);
+        GIANT_CHECK(t->over_20cm == 0 && t->deepest < 0.2f && t->taut_over_20cm == 0 && t->longest < 1.03f && t->longest_piece < 1.26f);
+    }
+    std::printf("    a frame of 24 lines among 60 movers: %.3f ms on average, %.3f ms at worst\n", all_ms / static_cast<double>(std::max<u64>(frames_timed, 1)), worst_ms);
+}
+GIANT_TEST("rope: one with no solid near leans in a storm and is thrown by a blast and a push as it ever was; beside a wall it is thrown too, and rests") {
+    // (The rule that a line's length pass adds no speed is for long lines, from 24 points: this one has 21.
+    // The bars: a tenth either side of what was measured before there was such a rule, which is what is
+    // measured now.)
+    for (const bool walled : {false, true}) {
+        RopeSolid wall; // (behind it, out of its way: not touched)
+        wall.half = {0.1f, 2.0f, 2.0f};
+        wall.center = {99.5, 3.5, 50.0};
+        // A storm across it: it leans, and hangs again after.
+        {
+            Hung h;
+            if (walled) GIANT_CHECK(h.ropes.set_solid(9, wall));
+            run(h.ropes, blowing(25.0f), 10.0f);
+            const u32 last = static_cast<u32>(h.line().points().size() - 1);
+            float lean = 0.0f;
+            for (int i = 0; i < 60; ++i) {
+                h.ropes.step(1.0 / 60.0, blowing(25.0f), {});
+                lean += (at(h.line(), last, h.high).z - 50.0f) / 60.0f;
+            }
+            std::printf("    %s: in a storm of 25 m/s its end leans %.3f m\n", walled ? "by a wall" : "free", static_cast<double>(lean));
+            GIANT_CHECK(walled ? lean > 1.0f && lean < 2.6f : lean > 1.16f && lean < 1.42f);
+            run(h.ropes, {}, 60.0f);
+            GIANT_CHECK(h.line().asleep() && std::fabs(at(h.line(), last, h.high).z - 50.0f) < 0.05f && h.ropes.stats().resets == 0);
+        }
+        // A blast beside it, and a push: thrown as far.
+        for (const bool blast : {true, false}) {
+            Hung h;
+            if (walled) GIANT_CHECK(h.ropes.set_solid(9, wall));
+            run(h.ropes, {}, 20.0f);
+            if (blast) h.ropes.blast({99.0, 3.0, 50.0}, 4.0f, 50.0f);
+            else h.ropes.push({100.0, 3.0, 50.0}, 2.0f, {3.0f, 0.0f, 0.0f});
+            float thrown = 0.0f;
+            for (int i = 0; i < 120; ++i) {
+                h.ropes.step(1.0 / 60.0, {}, {});
+                thrown = std::max(thrown, h.tip_x());
+            }
+            std::printf("    %s, %s: its end thrown %.3f m\n", walled ? "by a wall" : "free", blast ? "a blast" : "a push", static_cast<double>(thrown));
+            if (!walled) GIANT_CHECK(blast ? thrown > 2.24f && thrown < 2.74f : thrown > 1.5f && thrown < 1.84f);
+            else GIANT_CHECK(thrown > (blast ? 1.9f : 1.5f));
+            run(h.ropes, {}, 120.0f);
+            // (The blast by the wall throws it up over the wall's top, half a metre off: it comes to lie over it.)
+            GIANT_CHECK(h.line().asleep() && h.ropes.stats().resets == 0 && (walled ? deepest(h.ropes, 1, wall) < 0.002f : std::fabs(h.tip_x()) < 0.05f));
+            if (walled && !blast) GIANT_CHECK(std::fabs(h.tip_x()) < 0.05f);
+        }
+    }
+}
+
+GIANT_TEST("rope: longer ropes, where the length pass adds less speed to the line and then none (26, 31 and 41 points), are still thrown by a blast and a push, lean in a storm, and rest") {
+    for (const float metres : {3.75f, 4.5f, 6.0f}) {
+        float lean = 0.0f, thrown[2] = {0.0f, 0.0f};
+        {
+            Hung h(metres);
+            run(h.ropes, blowing(25.0f), 10.0f);
+            const u32 last = static_cast<u32>(h.line().points().size() - 1);
+            for (int i = 0; i < 60; ++i) {
+                h.ropes.step(1.0 / 60.0, blowing(25.0f), {});
+                lean += (at(h.line(), last, h.high).z - 50.0f) / 60.0f;
+            }
+            run(h.ropes, {}, 120.0f);
+            GIANT_CHECK(h.line().asleep() && std::fabs(at(h.line(), last, h.high).z - 50.0f) < 0.05f && h.ropes.stats().resets == 0);
+        }
+        for (const int blast : {1, 0}) {
+            Hung h(metres);
+            run(h.ropes, {}, 30.0f);
+            if (blast != 0) h.ropes.blast({99.0, 3.0, 50.0}, 4.0f, 50.0f);
+            else h.ropes.push({100.0, 3.0, 50.0}, 2.0f, {3.0f, 0.0f, 0.0f});
+            for (int i = 0; i < 180; ++i) {
+                h.ropes.step(1.0 / 60.0, {}, {});
+                thrown[blast] = std::max(thrown[blast], h.tip_x());
+            }
+            run(h.ropes, {}, 120.0f);
+            GIANT_CHECK(h.line().asleep() && std::fabs(h.tip_x()) < 0.05f && h.ropes.stats().resets == 0 && measured(h.line()) < metres * 1.02f);
+        }
+        std::printf("    %.2f m (%zu points): its end leans %.2f m in a storm of 25 m/s, is thrown %.2f m by a blast and %.2f m by a push\n", static_cast<double>(metres), Hung(metres).line().points().size(),
+                    static_cast<double>(lean), static_cast<double>(thrown[1]), static_cast<double>(thrown[0]));
+        // (Bars: five sixths of what is measured. With no point allowed more speed than it had, as the rule first
+        // was, a push at its middle moved the end of the 6 m one 2 cm: the line as a whole it is.)
+        const int which = metres < 4.0f ? 0 : metres < 5.0f ? 1 : 2;
+        const float least_lean[3] = {1.2f, 2.5f, 3.3f}, least_blast[3] = {2.1f, 2.7f, 3.8f}, least_push[3] = {1.5f, 0.95f, 0.75f};
+        GIANT_CHECK(lean > least_lean[which] && thrown[1] > least_blast[which] && thrown[0] > least_push[which]);
+    }
+}
+
+GIANT_TEST("rope solids: a long rope hanging against a ball is not thrown about by its own length: it calms and comes to rest") {
+    // (The pass that puts a line's length right from its held end moved the whole tail below a ball each step,
+    // and that was speed to it: a rope over 5 m long thrashed at up to 30 m/s for good.)
+    for (const float metres : {5.0f, 6.0f, 7.9f}) {
+        for (const float off : {0.1f, 0.25f, 0.38f}) {
+            for (const bool late : {false, true}) {
+                Hung h(metres);
+                RopeSolid solid;
+                solid.round = true;
+                solid.half = {0.4f, 0.4f, 0.4f};
+                solid.center = {100.0 + static_cast<double>(off), 3.0, 50.0};
+                if (late) run(h.ropes, {}, 60.0f);
+                GIANT_CHECK(h.ropes.set_solid(9, solid));
+                float early = 0.0f, later = 0.0f;
+                for (int i = 0; i < 9000; ++i) {
+                    const std::vector<Vec3> before = h.line().points();
+                    h.ropes.step(1.0 / 60.0, {}, {});
+                    if (i >= 1200 && i < 3600) early = std::max(early, h.fastest(before));
+                    if (i >= 8400) later = std::max(later, h.fastest(before));
+                }
+                std::printf("    %.1f m, the ball %.2f m aside, %s: fastest point from 20 s to 60 s %.3f m a step, in the last 10 s of 150 %.4f; asleep %d\n", static_cast<double>(metres),
+                            static_cast<double>(off), late ? "set once it hung at rest" : "there from the start", static_cast<double>(early), static_cast<double>(later), h.line().asleep() ? 1 : 0);
+                GIANT_CHECK(early < 0.1f && later < 0.001f && h.line().asleep() && deepest(h.ropes, 1, solid) < 0.002f && h.ropes.stats().resets == 0);
+            }
+        }
     }
 }

@@ -8,6 +8,7 @@
 #include "cells.h"
 #include "decals.h"
 #include "occluders.h"
+#include "light_occlusion.h"
 #include "lights.h"
 #include "ltc.h"
 #include "mirror.h"
@@ -259,6 +260,7 @@ constexpr u64 k_feedback_window = 32;
 // note_wanted's q for "the finest level" (past any texture's size).
 constexpr u32 k_sharpest = 31;
 constexpr u32 k_terrain_height_sharpness = 10; // a ground layer's height image: 2^10 texels a side
+constexpr u32 k_skin_through_sharpness = 10;   // skin's transmission map: 2^10 texels a side at most
 
 bool is_srgb(rhi::Format f) {
     return f == rhi::Format::rgba8_srgb || f == rhi::Format::bc1_srgb || f == rhi::Format::bc7_srgb;
@@ -469,7 +471,8 @@ const std::shared_future<std::vector<float>>& foam_pattern_made();
 
 Renderer::Renderer(ConstructKey, rhi::Device& device, const RendererDesc& desc)
     : m_device(device), m_desc(desc), m_decal_bins(std::make_unique<DecalBins>()),
-      m_light_bins(std::make_unique<LightBins>()) {
+      m_light_bins(std::make_unique<LightBins>()),
+      m_light_depth_meta(std::make_unique<DepthSnapshot[]>(3)), m_light_depth(std::make_unique<DepthSnapshot>()) {
     m_mirror = std::make_unique<MirrorView>();
     m_mirror_bins = std::make_unique<LightBins>();
     foam_pattern_made();
@@ -489,7 +492,7 @@ Renderer::~Renderer() {
           m_resolve, m_cull_reset, m_cull_prepare, m_cull_instances,
           m_cull_traverse, m_cull_retest, m_hzb_first, m_hzb_down, m_smaa_edges, m_smaa_weights,
           m_smaa_blend, m_shrink, m_voxel_view, m_smaa_blend_hdr, m_shrink_hdr, m_voxel_view_hdr, m_post_hdr, m_reflect, m_resolve_direct, m_shadow_mesh, m_shadow_vertex,
-          m_shadow_clear_pages, m_shadow_clear_words, m_light_clear, m_light_voxels, m_sky_view_pass,
+          m_shadow_clear_pages, m_shadow_clear_words, m_lamp_bounds_faces, m_light_clear, m_light_voxels, m_sky_view_pass,
           m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_sky_multi_pass, m_sky_aerial_pass,
           m_air_light_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_dof_pass, m_bloom_up, m_post,
           m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_water_sea, m_water_lip, m_particle_prepare, m_particle_draw, m_particle_composite,
@@ -570,6 +573,7 @@ Renderer::~Renderer() {
     m_device.destroy(m_depth_samples);
     m_device.destroy(m_sample_groups);
     m_device.destroy(m_hzb);
+    for (const rhi::BufferHandle b : m_light_depth_readback) m_device.destroy(b);
     m_device.destroy(m_color);
     m_device.destroy(m_super);
     m_device.destroy(m_edges);
@@ -586,7 +590,8 @@ Renderer::~Renderer() {
         }
     }
     for (const rhi::BufferHandle b : {m_shadow_atlas, m_shadow_requests, m_shadow_readback[0], m_shadow_readback[1],
-                                      m_shadow_readback[2], m_local_atlas}) {
+                                      m_shadow_readback[2], m_local_atlas, m_lamp_bounds, m_lamp_bounds_back[0],
+                                      m_lamp_bounds_back[1], m_lamp_bounds_back[2]}) {
         m_device.destroy(b);
     }
 }
@@ -714,6 +719,7 @@ bool Renderer::init() {
     m_hzb_down = compute(shaders::hzb_down_cs(), "HZB: down");
     m_shadow_clear_pages = compute(shaders::shadow_clear_pages_cs(), "shadows: clear pages");
     m_shadow_clear_words = compute(shaders::shadow_clear_words_cs(), "shadows: clear requests");
+    m_lamp_bounds_faces = compute(shaders::lamp_bounds_faces_cs(), "lamp shadows: lit boxes");
     m_light_clear = compute(shaders::light_clear_cs(), "GI: clear new bricks");
     m_light_voxels = compute(shaders::light_voxels_cs(), "GI: light voxels");
     m_sky_view_pass = compute(shaders::sky_view_cs(), "sky: view table");
@@ -1100,7 +1106,7 @@ bool Renderer::init() {
           m_hzb_down, m_raster_vertex[0], m_raster_vertex[1], m_raster_vertex[2], m_raster_vertex[3],
           m_shadow_vertex_cut, m_resolve, m_smaa_edges, m_smaa_weights, m_smaa_blend, m_shrink, m_voxel_view,
           m_smaa_blend_hdr, m_shrink_hdr, m_voxel_view_hdr, m_post_hdr,
-          m_reflect, m_resolve_direct, m_shadow_vertex, m_shadow_clear_pages, m_shadow_clear_words, m_light_clear,
+          m_reflect, m_resolve_direct, m_shadow_vertex, m_shadow_clear_pages, m_shadow_clear_words, m_lamp_bounds_faces, m_light_clear,
           m_light_voxels, m_sky_view_pass, m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass,
           m_sky_multi_pass, m_sky_aerial_pass, m_air_light_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram,
           m_bloom_down, m_dof_pass, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy,
@@ -1303,8 +1309,37 @@ struct PreparedMesh {
     std::vector<gpu::Node> nodes;
     u32 tree_levels = 0;
     float top = 0.0f;
+    Vec3 box_center{};
+    Vec3 box_half{-1.0f, -1.0f, -1.0f};
     std::shared_ptr<const GeometryStreamer::Layout> lay;
 };
+
+namespace {
+
+// The box round a mesh's vertices (half x < 0: none, no finite vertex): every level's,
+// coarse ones' too (simplifying keeps vertices where they are; merged leaf pieces' are added
+// to the same list before this sees it).
+void box_of(std::span<const geometry::Vertex> vertices, Vec3& center, Vec3& half) {
+    Vec3 lo{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
+    Vec3 hi = -lo;
+    bool any = false;
+    for (const geometry::Vertex& v : vertices) {
+        const Vec3 p = v.position;
+        if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z)) continue;
+        lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
+        hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+        any = true;
+    }
+    if (!any) {
+        center = {};
+        half = {-1.0f, -1.0f, -1.0f};
+        return;
+    }
+    center = (lo + hi) * 0.5f;
+    half = (hi - lo) * 0.5f;
+}
+
+} // namespace
 
 MeshId Renderer::add_mesh(geometry::ClusterMesh data) { return add_mesh(prepare_mesh(std::move(data))); }
 
@@ -1317,6 +1352,7 @@ std::shared_ptr<PreparedMesh> Renderer::prepare_mesh(geometry::ClusterMesh data)
     for (const geometry::Vertex& v : data.vertices) {
         if (std::isfinite(v.position.y)) out->top = std::max(out->top, v.position.y);
     }
+    box_of(data.vertices, out->box_center, out->box_half);
     out->data = std::make_shared<const geometry::ClusterMesh>(std::move(data));
     return out;
 }
@@ -1352,6 +1388,8 @@ MeshId Renderer::add_mesh(std::shared_ptr<PreparedMesh> prepared) {
     }
     mesh.tree_levels = prepared->tree_levels;
     mesh.top = prepared->top;
+    mesh.box_center = prepared->box_center;
+    mesh.box_half = prepared->box_half;
     mesh.data = std::move(prepared->data);
     mesh.live = true;
     if (id == m_meshes.size()) {
@@ -1772,6 +1810,7 @@ MeshId Renderer::add(geometry::ClusterMesh data, const std::vector<geometry::Ski
     for (const geometry::Vertex& v : data.vertices) {
         if (std::isfinite(v.position.y)) mesh.top = std::max(mesh.top, v.position.y);
     }
+    box_of(data.vertices, mesh.box_center, mesh.box_half);
     mesh.data = std::make_shared<const geometry::ClusterMesh>(std::move(data));
     mesh.live = true;
     if (mesh.skin != nullptr) {
@@ -2304,6 +2343,13 @@ bool Renderer::ensure_targets(u32 width, u32 height, bool super, bool hdr) {
     m_device.destroy(m_depth);
     m_device.destroy(m_vis);
     m_device.destroy(m_hzb);
+    for (rhi::BufferHandle& b : m_light_depth_readback) {
+        m_device.destroy(b); // (deferred by the device until the GPU is done with it)
+        b = {};
+    }
+    for (u64& tag : m_light_depth_frame) tag = ~u64{0};
+    m_light_depth->valid = false;
+    m_light_depth_taken = ~u64{0};
     m_device.destroy(m_color);
     m_device.destroy(m_edges);
     m_device.destroy(m_weights);
@@ -2440,6 +2486,16 @@ bool Renderer::ensure_targets(u32 width, u32 height, bool super, bool hdr) {
     hzb.name = "depth pyramid (HZB)";
     m_hzb = m_device.create_buffer(hzb);
     m_hzb_valid = false;
+    // Its coarse levels' copies for the CPU (lamps hidden behind walls): up to about 350 KiB each.
+    {
+        const u32 first = light_occlusion_first_level(m_hzb_width, m_hzb_height, m_hzb_mips);
+        rhi::BufferDesc back;
+        back.size = light_occlusion_texels(m_hzb_width, m_hzb_height, first, m_hzb_mips) * 4;
+        back.usage = rhi::BufferUsage::none;
+        back.memory = rhi::Memory::readback;
+        back.name = "depth pyramid's coarse levels (read back)";
+        for (rhi::BufferHandle& b : m_light_depth_readback) b = m_device.create_buffer(back); // (none: no lamp is hidden)
+    }
     m_width = width;
     m_height = height;
     if (m_super.valid() != super || !m_depth.valid() || !m_vis.valid() || !m_hzb.valid() || !m_color.valid() || !m_edges.valid() ||
@@ -4094,6 +4150,7 @@ void Renderer::cull_on_gpu(rhi::CommandList& cmd, const FrameData& data) {
         raster(cmd, data, 1, true);
         // For the next frame's first pass.
         build_hzb(cmd);
+        copy_light_depth(cmd);
     }
 
 }
@@ -4177,7 +4234,86 @@ bool Renderer::ensure_local_atlas() {
         log_error("render", "could not create the local light shadow tiles (out of GPU memory?); no lamp shadows");
         return false;
     }
+    // The drawn faces' lit boxes and their copies for the CPU (none: lamps keep their spheres).
+    rhi::BufferDesc boxes;
+    boxes.size = u64{k_lamp_bounds_most} * 24;
+    boxes.usage = rhi::BufferUsage::shader_read | rhi::BufferUsage::shader_write;
+    boxes.memory = rhi::Memory::gpu;
+    boxes.name = "lamp shadows' lit boxes";
+    m_lamp_bounds = m_device.create_buffer(boxes);
+    boxes.usage = rhi::BufferUsage::none;
+    boxes.memory = rhi::Memory::readback;
+    boxes.name = "lamp shadows' lit boxes (read back)";
+    for (rhi::BufferHandle& b : m_lamp_bounds_back) b = m_device.create_buffer(boxes);
+    m_lamp_bounds_reading = std::make_unique<LampBoundsReading[]>(3);
     return true;
+}
+
+void Renderer::measure_lamp_faces(rhi::CommandList& cmd) {
+    const std::vector<LocalShadows::Face>& faces = m_local_shadows->draws(); // (those drawn: undo_draws drops the rest)
+    if (faces.empty() || !m_lamp_bounds.valid() || m_lamp_bounds_reading == nullptr) return;
+    const u64 frame_index = m_device.frames_completed();
+    const u32 slot = static_cast<u32>(frame_index % 3);
+    LampBoundsReading& reading = m_lamp_bounds_reading[slot];
+    reading.tag = ~u64{0};
+    if (!m_lamp_bounds_back[slot].valid()) return;
+    const usize count = std::min<usize>(faces.size(), k_lamp_bounds_most);
+    std::vector<u32> words(count * 12, 0u);
+    for (usize i = 0; i < count; ++i) {
+        const LocalShadows::Face& f = faces[i];
+        u32* w = &words[i * 12];
+        w[0] = f.tile * k_local_shadow_small * k_local_shadow_small;
+        w[1] = f.size;
+        std::memcpy(&w[2], &f.tan_half, 4);
+        std::memcpy(&w[3], &f.near, 4);
+        std::memcpy(&w[4], &f.range, 4);
+        std::memcpy(&w[5], &f.forward, 12);
+        std::memcpy(&w[8], &f.right, 12);
+    }
+    const rhi::TransientMemory list = cmd.upload(bytes_of(words));
+    if (list.data == nullptr) return;
+    gpu::LampBoundsPush push{};
+    push.atlas = m_device.read_descriptor(m_local_atlas);
+    push.faces = list.descriptor;
+    push.faces_offset = list.offset;
+    push.out = m_device.write_descriptor(m_lamp_bounds);
+    cmd.barrier(m_local_atlas, rhi::ResourceState::shader_read);
+    cmd.barrier(m_lamp_bounds, rhi::ResourceState::shader_write);
+    cmd.set_pipeline(m_lamp_bounds_faces);
+    cmd.push(push);
+    cmd.dispatch(static_cast<u32>(count));
+    cmd.barrier(m_lamp_bounds, rhi::ResourceState::copy_source);
+    cmd.copy_buffer(m_lamp_bounds_back[slot], 0, m_lamp_bounds, 0, u64{count} * 24);
+    cmd.barrier(m_lamp_bounds, rhi::ResourceState::shader_write);
+    reading.faces.assign(faces.begin(), faces.begin() + static_cast<std::ptrdiff_t>(count));
+    reading.plan = m_local_shadows->frame();
+    reading.tag = frame_index;
+}
+
+void Renderer::read_lamp_faces() {
+    if (m_lamp_bounds_reading == nullptr) return;
+    // The copies the GPU is done with, oldest first (a later reading of a face wins).
+    const u64 now = m_device.frames_completed();
+    for (;;) {
+        u32 best = 3;
+        for (u32 i = 0; i < 3; ++i) {
+            const u64 tag = m_lamp_bounds_reading[i].tag;
+            if (tag != ~u64{0} && tag + rhi::Device::k_frames_in_flight <= now &&
+                (best == 3 || tag < m_lamp_bounds_reading[best].tag)) {
+                best = i;
+            }
+        }
+        if (best == 3) return;
+        LampBoundsReading& reading = m_lamp_bounds_reading[best];
+        reading.tag = ~u64{0};
+        const u64 bytes = u64{reading.faces.size()} * 24;
+        const u8* data = m_device.invalidate_readback(m_lamp_bounds_back[best], bytes) ? m_device.mapped(m_lamp_bounds_back[best])
+                                                                                       : nullptr;
+        if (data == nullptr) continue;
+        std::vector<float> boxes(reading.faces.size() * 6);
+        std::memcpy(boxes.data(), data, bytes);
+        m_local_shadows->read_bounds(reading.plan, reading.faces, boxes);
+    }
 }
 
 namespace {
@@ -4329,6 +4465,7 @@ void Renderer::draw_local_shadows(rhi::CommandList& cmd, FrameData& data, const 
         ++m_local_drawn;
     }
     cmd.barrier(m_local_atlas, rhi::ResourceState::shader_read);
+    measure_lamp_faces(cmd);
     cmd.end_timing();
 }
 
@@ -4960,6 +5097,63 @@ void Renderer::draw_shadows(rhi::CommandList& cmd, FrameData& data, const FrameI
     }
     cmd.barrier(m_shadow_atlas, rhi::ResourceState::shader_read);
     cmd.end_timing();
+}
+
+void Renderer::copy_light_depth(rhi::CommandList& cmd) {
+    const u64 frame_index = m_device.frames_completed();
+    const u32 slot = static_cast<u32>(frame_index % 3);
+    m_light_depth_frame[slot] = ~u64{0}; // (until its meta is set, at the end of culling)
+    const rhi::BufferHandle back = m_light_depth_readback[slot];
+    if (!back.valid() || m_hzb_mips == 0) return;
+    const u32 first = light_occlusion_first_level(m_hzb_width, m_hzb_height, m_hzb_mips);
+    const u64 texels = light_occlusion_texels(m_hzb_width, m_hzb_height, first, m_hzb_mips);
+    cmd.barrier(m_hzb, rhi::ResourceState::copy_source);
+    cmd.copy_buffer(back, 0, m_hzb, light_occlusion_offset(m_hzb_width, m_hzb_height, first) * 4, texels * 4);
+    cmd.barrier(m_hzb, rhi::ResourceState::shader_read);
+    m_light_depth_copied = true;
+    m_light_depth_slot = slot;
+    m_light_depth_index = frame_index;
+}
+
+const DepthSnapshot* Renderer::light_depth() {
+    // The newest copy the GPU is done with, no more than 8 frames old.
+    const u64 now = m_device.frames_completed();
+    u32 best = 3;
+    for (u32 i = 0; i < 3; ++i) {
+        const u64 tag = m_light_depth_frame[i];
+        if (tag != ~u64{0} && tag + rhi::Device::k_frames_in_flight <= now && now - tag <= 8 &&
+            (best == 3 || tag > m_light_depth_frame[best])) {
+            best = i;
+        }
+    }
+    if (best == 3) return nullptr;
+    if (m_light_depth_taken != m_light_depth_frame[best] || !m_light_depth->valid) {
+        const DepthSnapshot& meta = m_light_depth_meta[best];
+        const u64 texels = light_occlusion_texels(meta.width, meta.height, meta.first, meta.levels);
+        if (meta.width != m_hzb_width || meta.height != m_hzb_height || texels == 0) {
+            return nullptr; // (copied before the size changed: its buffer is not that size)
+        }
+        const u8* bytes = m_device.invalidate_readback(m_light_depth_readback[best], texels * 4)
+                              ? m_device.mapped(m_light_depth_readback[best])
+                              : nullptr;
+        if (bytes == nullptr) return nullptr;
+        DepthSnapshot& d = *m_light_depth;
+        d.camera = meta.camera;
+        d.view = meta.view;
+        d.p00 = meta.p00;
+        d.p11 = meta.p11;
+        d.near_plane = meta.near_plane;
+        d.width = meta.width;
+        d.height = meta.height;
+        d.first = meta.first;
+        d.levels = meta.levels;
+        d.depths.resize(texels);
+        std::memcpy(d.depths.data(), bytes, texels * 4);
+        light_occlusion_nearest(d);
+        d.valid = true;
+        m_light_depth_taken = m_light_depth_frame[best];
+    }
+    return m_light_depth.get();
 }
 
 void Renderer::water_seen(float seen[2]) const {
@@ -6064,6 +6258,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         TextureId detail = k_no_texture;
         u32 detail_levels = 0;
         TextureId displacement = k_no_texture; // skin relief's, over the mesh's own uvs
+        TextureId through = k_no_texture;      // skin's transmission map, over them too
         if ((m_gpu_materials.back().flags & gpu::k_material_skin) != 0u) {
             const gpu::SkinLook g = to_gpu(frame.skin_looks[m.skin_look], rhi::k_no_descriptor);
             // (Only one it can sample: a linear texture.)
@@ -6075,6 +6270,10 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                 texture_descriptor(frame.skin_looks[m.skin_look].displacement, false) != rhi::k_no_descriptor) {
                 displacement = frame.skin_looks[m.skin_look].displacement;
             }
+            if (g.transmission > 0.0f &&
+                texture_descriptor(frame.skin_looks[m.skin_look].transmission_map, false) != rhi::k_no_descriptor) {
+                through = frame.skin_looks[m.skin_look].transmission_map;
+            }
         }
         // Hair cards' own maps (Character Creator's flow, root and ID maps): over the same uvs
         // as the base colour, so wanted as sharp as it.
@@ -6083,6 +6282,9 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             const HairCardLook& look = frame.hair_card_looks[m.hair_card_look];
             hair = {look.flow_map, look.root_map, look.id_map};
         }
+        // (A transmission map's glow is soft, an ear's or a finger's breadth: never wanted
+        // sharper than k_skin_through_sharpness, so not through the feedback either.)
+        note_wanted(through, k_skin_through_sharpness);
         if (m.terrain || (detail == k_no_texture && displacement == k_no_texture &&
                           std::all_of(ids.begin(), ids.end(), [](TextureId id) { return id == k_no_texture; }) &&
                           std::all_of(hair.begin(), hair.end(), [](TextureId id) { return id == k_no_texture; }))) {
@@ -6172,7 +6374,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             for (usize i = 0; i < looks; ++i) {
                 const SkinLook& look = frame.skin_looks[i];
                 gpu::SkinLook g = to_gpu(look, texture_descriptor(look.detail_normal, false),
-                                         texture_descriptor(look.displacement, false));
+                                         texture_descriptor(look.displacement, false),
+                                         texture_descriptor(look.transmission_map, false));
                 relief_looks = relief_looks || g.relief_levels > 0;
                 if (look.wrinkles < faces && m_wrinkle_at[look.wrinkles] < 0xFFFFFFFEu) g.wrinkles = m_wrinkle_at[look.wrinkles];
                 if (look.glow < glows && m_glow_at[look.glow] < 0xFFFFFFFEu) g.glow = m_glow_at[look.glow];
@@ -6351,14 +6554,35 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         m_mirror_set = m_mirror->water ? 1u : 0u;
         m_mirror_sea = m_mirror->reflector >= frame.reflectors.size();
     }
+    // Lamps' lit boxes (every frame, lamps or not): what changed since grows them (casters
+    // changed: the sun pages' boxes, posed skinned meshes', plants to parts or back), then the
+    // readings in. Off with light occlusion (the way to see a lamp's whole sphere); with sun
+    // shadows off nothing tracks changes: none kept.
+    if (m_shadows_on) {
+        for (const auto& [key, box] : m_shadows->changed_boxes()) m_local_changed.push_back(box);
+        m_local_changed.insert(m_local_changed.end(), m_assembly_dirty.begin(), m_assembly_dirty.end());
+    }
+    const bool boxes_on = settings.light_occlusion && settings.local_shadows && m_shadows_on;
+    if (boxes_on) {
+        // (Back on: every lamp's faces drawn again, a few a frame, for readings to come.)
+        if (!m_lamp_boxes_were_on) m_local_shadows->invalidate_all(false);
+        m_local_shadows->note_changes(m_local_changed, m_shadows->changed_all());
+        read_lamp_faces();
+    } else {
+        m_local_shadows->forget_bounds(); // (and readings drawn meanwhile refused)
+    }
+    m_lamp_boxes_were_on = boxes_on;
     // Local lights near enough, binned into the view's clusters (lit views).
     if (!frame.lights.empty() && settings.local_lights && lit_view) {
-        bin_lights(frame.lights, frame.view, aspect, frustum, *m_light_bins);
+        const bool hide = settings.light_occlusion && settings.occlusion_culling && settings.gpu_culling &&
+                          settings.debug_view == DebugView::lit;
+        const LocalShadows* lit_boxes = boxes_on ? m_local_shadows.get() : nullptr;
+        bin_lights(frame.lights, frame.view, aspect, frustum, *m_light_bins, hide ? light_depth() : nullptr, lit_boxes);
         if (m_mirror->on) {
             // And into the mirrored view's: those reaching what the reflector can show (not
             // all behind the camera, nor those behind the glass), their places kept relative
             // to the frame's camera.
-            bin_lights(frame.lights, m_mirror->view, aspect, mirror_frustum(*m_mirror), *m_mirror_bins);
+            bin_lights(frame.lights, m_mirror->view, aspect, mirror_frustum(*m_mirror), *m_mirror_bins, nullptr, lit_boxes);
             for (gpu::Light& l : m_mirror_bins->lights) {
                 l.position[0] += m_mirror->eye.x;
                 l.position[1] += m_mirror->eye.y;
@@ -6373,6 +6597,11 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         m_light_bins->overflow = false;
         m_light_bins->lamps = 0;
         m_light_bins->merged = 0;
+        m_light_bins->hidden = 0;
+        m_light_bins->boxed = 0;
+        m_light_bins->box_hidden = 0;
+        m_light_bins->box_untried = 0;
+        m_light_bins->hidden_shadows.clear();
     }
     // Their shadows (with the sun's: GPU culling, a lit view): the nearest
     // shadowed lights keep or get tiles, a few faces drawn a frame.
@@ -6407,7 +6636,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         for (usize i = 0; i < m_light_bins->sources.size(); ++i) any = any || lamp_of(i).shadow_id != 0;
         if (any && ensure_local_atlas()) {
             if (!m_local_were_on) {
-                m_local_shadows->invalidate_all(); // casters may have changed meanwhile
+                // Casters may have changed meanwhile (the lit boxes heard of it: note_changes).
+                m_local_shadows->invalidate_all(false);
                 m_local_were_on = true;
             }
             std::vector<ShadowCandidate> candidates;
@@ -6430,16 +6660,16 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                 std::stable_sort(candidates.begin(), candidates.end(),
                                  [&](const ShadowCandidate& x, const ShadowCandidate& y) { return away(x) < away(y); });
             }
-            // Casters changed: the sun pages' boxes and posed skinned meshes'.
-            for (const auto& [key, box] : m_shadows->changed_boxes()) m_local_changed.push_back(box);
-            m_local_changed.insert(m_local_changed.end(), m_assembly_dirty.begin(), m_assembly_dirty.end()); // (plants to parts or back)
+            // (Casters changed: the sun pages' boxes and posed skinned meshes', gathered before
+            // binning: m_local_changed.)
             // (A pixel's angle: small tiles for lamps whose texels are no larger.)
             const float view_fov = degrees_to_radians(std::clamp(frame.view.vertical_fov_degrees, 1.0f, 170.0f));
             m_local_shadows->pixel_angle = 2.0f * std::tan(view_fov * 0.5f) / static_cast<float>(m_frame_height);
             m_local_shadows->small_texels =
                 std::isfinite(settings.local_shadow_small_texels) ? std::clamp(settings.local_shadow_small_texels, 0.0f, 4.0f) : 1.0f;
             m_local_shadows->plan(candidates, frame.view.position, m_local_changed, m_shadows->changed_all(),
-                                  std::clamp<u32>(settings.local_shadow_faces_per_frame, 1u, 384u));
+                                  std::clamp<u32>(settings.local_shadow_faces_per_frame, 1u, 384u),
+                                  m_light_bins->hidden_shadows);
             m_local_planned = true;
             const std::vector<LocalShadows::Shadowed>& shadowed = m_local_shadows->shadowed();
             for (u32 i = 0; i < shadowed.size(); ++i) {
@@ -6525,6 +6755,10 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         e.pose_reach = m.skin != nullptr ? m.skin->posed_reach : 0.0f;
         const geometry::Sphere& bounds = m.skin != nullptr ? m.skin->posed_bounds : m.data->bounds;
         set_bounds(e.bounds, bounds.center, bounds.radius);
+        // (A posed skin moves its vertices off the bind box: the sphere only.)
+        const bool boxed = m.skin == nullptr && m.box_half.x >= 0.0f;
+        set4(e.box_center, m.box_center, 0.0f);
+        set4(e.box_half, boxed ? m.box_half : Vec3{-1.0f, -1.0f, -1.0f}, 0.0f);
         if (used[id]) {
             // (No barriers for its buffers: they are only read, and a buffer left in common is
             // promoted to a read state by its first use, for free, decaying when the frame's
@@ -6652,9 +6886,25 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         m_hzb_p00 = k.p00;
         m_hzb_p11 = k.p11;
         m_hzb_near = near_plane;
+        if (m_light_depth_copied) {
+            const u32 slot = m_light_depth_slot;
+            const u64 frame_index = m_light_depth_index;
+            DepthSnapshot& meta = m_light_depth_meta[slot];
+            meta.camera = frame.view.position;
+            meta.view = view;
+            meta.p00 = k.p00;
+            meta.p11 = k.p11;
+            meta.near_plane = near_plane;
+            meta.width = m_hzb_width;
+            meta.height = m_hzb_height;
+            meta.levels = m_hzb_mips;
+            meta.first = light_occlusion_first_level(m_hzb_width, m_hzb_height, m_hzb_mips);
+            m_light_depth_frame[slot] = frame_index;
+        }
     } else {
         m_hzb_valid = false;
     }
+    m_light_depth_copied = false;
 
     // Shade each pixel once from the visibility buffer.
     cmd.barrier(m_vis, rhi::ResourceState::shader_read);
@@ -7141,7 +7391,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     extras.planar_depth = data.frame.descriptor;
     // (What the water pass sees of the water, for the choice of a reflector: water_seen.)
     extras.water_seen = m_water_seen.valid() ? m_device.write_descriptor(m_water_seen) : data.frame.descriptor;
-    extras.water_seen_on = m_water_seen.valid() && frame.settings.water ? 1u : 0u;
+    extras.water_seen_on = (m_water_seen.valid() && frame.settings.water ? 1u : 0u) | ((frame.settings.water_parts_off & k_water_parts) << 8); // (bit 0: counted; from bit 8: the parts left out)
     // The shore map: a new one written into the texture not in use (three frames after the last at
     // the soonest: the frames still on the GPU read the other), then that one in use.
     extras.shore = data.frame.descriptor;
@@ -7881,7 +8131,8 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     const usize looks_at = aligned(indices_at + batch.indices.size() * sizeof(u32));
     const usize waves_at = aligned(looks_at + batch.looks.size() * sizeof(gpu::WaterLook));
     // What stands in the water: right after the waves (the shader finds it there: no room in the
-    // push), a count then the nearest k_max_water_obstacles, camera-relative.
+    // push), a count and a circle round all they reach, then the nearest k_max_water_obstacles,
+    // camera-relative.
     const usize obstacles_at = aligned(waves_at + waves.size() * sizeof(gpu::WaterWave));
     const u32 obstacle_count =
         static_cast<u32>(std::min<usize>(frame.water_obstacles.size(), k_max_water_obstacles));
@@ -7909,6 +8160,7 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     {
         u32 given = 0;
         gpu::WaterObstacle* const out = reinterpret_cast<gpu::WaterObstacle*>(bytes + obstacles_at + 16);
+        float low_x = 3.0e38f, high_x = -3.0e38f, low_z = 3.0e38f, high_z = -3.0e38f;
         for (u32 i = 0; i < obstacle_count; ++i) {
             const WaterObstacle& o = frame.water_obstacles[i];
             const double x = o.position.x - frame.view.position.x, z = o.position.z - frame.view.position.z;
@@ -7921,8 +8173,19 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
             }
             out[given++] = {static_cast<float>(x), static_cast<float>(z), o.radius, o.flow_x, o.flow_z,
                             std::max(o.covered, 0.0f), o.phase - std::floor(o.phase), static_cast<float>(level)};
+            // (All any of them reaches, for the circle round them all below.)
+            const float reach = gpu::k_water_obstacle_reach * o.radius;
+            low_x = std::min(low_x, static_cast<float>(x) - reach);
+            high_x = std::max(high_x, static_cast<float>(x) + reach);
+            low_z = std::min(low_z, static_cast<float>(z) - reach);
+            high_z = std::max(high_z, static_cast<float>(z) + reach);
         }
         std::memcpy(bytes + obstacles_at, &given, sizeof(u32));
+        // After the count, a circle round all they reach (centre x and z, radius; camera-relative): a pixel
+        // outside it reads none of them (most of a sea's, every one of a lake's with nothing standing in it).
+        const float around[3] = {given > 0 ? 0.5f * (low_x + high_x) : 0.0f, given > 0 ? 0.5f * (low_z + high_z) : 0.0f,
+                                 given > 0 ? 0.5f * std::hypot(high_x - low_x, high_z - low_z) : -1.0f};
+        std::memcpy(bytes + obstacles_at + 4, around, sizeof(around));
     }
     const bool breakers = m_bed_on && m_foliage_heights->samples() > 0 && frame.settings.water_breakers;
     if (m_bed_on && m_foliage_heights->samples() > 0 && (frame.settings.water_shoaling || frame.settings.water_breakers)) {
@@ -8861,6 +9124,14 @@ void Renderer::finish_stats(const FrameData& data) {
     m_stats.light_overflow = m_light_bins->overflow;
     m_stats.light_lamps = data.light_count != 0 ? m_light_bins->lamps : 0u;
     m_stats.lights_merged = data.light_count != 0 ? m_light_bins->merged : 0u;
+    m_stats.lights_hidden = m_light_bins->hidden;
+    m_stats.lights_boxed = m_light_bins->boxed;
+    m_stats.lights_box_hidden = m_light_bins->box_hidden;
+    m_stats.lights_box_untried = m_light_bins->box_untried;
+    m_stats.lamp_boxes_known = m_local_shadows->bounds_whole();
+    m_stats.lamp_faces_read = m_local_shadows->faces_read();
+    m_stats.lamp_readings_refused = m_local_shadows->readings_refused();
+    m_stats.lamp_box_forgets = m_local_shadows->forgets();
     m_stats.local_shadows = data.local_shadows;
     m_stats.local_shadow_drawn = m_local_drawn;
     m_stats.local_shadow_culls = m_local_culls;
@@ -9060,12 +9331,13 @@ void Renderer::copy_streaming_stats() {
 bool Renderer::ensure_voxel_light() {
     if (!m_voxel_light.valid() && !m_voxel_light_failed) {
         rhi::BufferDesc desc;
-        desc.size = u64{m_voxels->capacity()} * voxel::k_brick_voxels * 4;
+        // Two slots a voxel (voxel_gi.slang's light_slot): a thin voxel's light for each face.
+        desc.size = u64{m_voxels->capacity()} * voxel::k_brick_voxels * 2 * 4;
         desc.usage = rhi::BufferUsage::shader_read | rhi::BufferUsage::shader_write;
         desc.name = "voxel light";
         m_voxel_light = m_device.create_buffer(desc);
         if (!m_voxel_light.valid()) {
-            // Not tried again every frame (a failing 64 MiB allocation each
+            // Not tried again every frame (a failing 128 MiB allocation each
             // frame would hitch); turning gi off and on tries again.
             m_voxel_light_failed = true;
             log_error("render", "could not create the voxel light pool (out of GPU memory?); no global illumination");
@@ -9076,7 +9348,7 @@ bool Renderer::ensure_voxel_light() {
     // made then would hitch).
     if (m_voxel_light.valid() && !m_voxel_lamps.valid() && !m_voxel_lamps_failed) {
         rhi::BufferDesc desc;
-        desc.size = u64{m_voxels->capacity()} * voxel::k_brick_voxels * 4;
+        desc.size = u64{m_voxels->capacity()} * voxel::k_brick_voxels * 2 * 4; // (laid out as the light)
         desc.usage = rhi::BufferUsage::shader_read | rhi::BufferUsage::shader_write;
         desc.name = "voxel lamps";
         m_voxel_lamps = m_device.create_buffer(desc);

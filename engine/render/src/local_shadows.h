@@ -60,6 +60,14 @@ public:
         float near = 0.1f;
         float range = 1.0f; // the light's, for detail
         u32 first_tile = 0; // its light's first quarter tile (the faces of one light share it)
+        // Whose and which: the light's id, this face (0..count-1) of its count, and the
+        // light as drawn (for its lit box, read_bounds).
+        u32 id = 0;
+        u32 face = 0;
+        u32 count = 1;
+        LightKind kind = LightKind::point;
+        Vec3 direction{};
+        float outer = 0.0f;
     };
     // A shadowed light this frame: its GPU record goes beside the lights.
     struct Shadowed {
@@ -72,9 +80,15 @@ public:
     // Plans this frame: which lights keep or get tiles, which faces to draw
     // (at most `budget`). `changed`: the casters' changed boxes; `all`: all
     // casters changed.
+    // `hidden`: shadow ids of lights in the view left out as hidden behind walls
+    // (light_occlusion.h): their tiles are kept (not forgotten, and given up only after those
+    // of lights not in the view), so a lamp coming into sight round a corner is shadowed at
+    // once, not lit through its walls until its faces are drawn again.
     void plan(std::span<const ShadowCandidate> candidates, const DVec3& camera,
-              std::span<const std::pair<DVec3, DVec3>> changed, bool all, u32 budget);
-    void invalidate_all();
+              std::span<const std::pair<DVec3, DVec3>> changed, bool all, u32 budget,
+              std::span<const u32> hidden = {});
+    // `bounds`: the lit boxes too (false: changes were noted all along, note_changes).
+    void invalidate_all(bool bounds = true);
     // (draws() keeps each light's faces together, in face order.)
     // This frame's faces from `from` on could not be drawn: drawn again
     // later, their lights unshadowed there until then.
@@ -93,6 +107,32 @@ public:
     u32 small() const { return m_small; }     // this frame's shadowed lights on small tiles
     u32 no_room() const { return m_no_room; } // this frame's lights left without tiles
     u32 waiting() const { return m_waiting; } // faces of this frame's lights not drawn yet (or stale)
+
+    // Lit boxes (lights part L7): what a shadowed lamp's light can reach, as its drawn faces
+    // tell (a lamp in a closed room lights that room and no further, however far its range
+    // reaches through the walls and floors round it). `boxes`: per face of `faces` (drawn in
+    // plan number `frame`, as draws() gave them), 6 floats read back from the GPU
+    // (lamp_bounds.slang: low x y z, high x y z, metres from the lamp): each the box the face
+    // lets light into. A lamp has a lit box once every face of it is read back, drawn from
+    // where it is now. Casters changed near it (note_changes, every frame they are known,
+    // before binning) grow it by all they may have shadowed until every face that sees them is
+    // drawn and read again; readings arriving late get the changes since they were drawn.
+    // Far lamp groups' (merged) ids are not kept.
+    void read_bounds(u64 frame, std::span<const Face> faces, std::span<const float> boxes);
+    void note_changes(std::span<const std::pair<DVec3, DVec3>> changed, bool all);
+    // Every lit box dropped, and readings of plans so far refused (changes went unseen).
+    void forget_bounds();
+    // The box (world) `light` (with its shadow id) can light, kept within its reach; false:
+    // none known (its sphere stands).
+    bool bound(const LocalLight& light, DVec3& lo, DVec3& hi) const;
+    u64 frame() const { return m_frame; } // this plan's number
+    usize bounds_known() const { return m_bounds.size(); }
+    // What became of the readings, for the stats: lamps with every face read, faces read in all,
+    // readings refused as from before a forget, and forgets.
+    u32 bounds_whole() const;
+    u64 faces_read() const { return m_faces_read; }
+    u64 readings_refused() const { return m_readings_refused; }
+    u64 forgets() const { return m_forgets; }
 
     // The face set of a light: its axis and right (spot: from its direction).
     static void face_axes(LightKind kind, const Vec3& direction, u32 face, Vec3& forward, Vec3& right);
@@ -150,9 +190,46 @@ private:
     static u32 quarters(u32 size) { return (size / k_local_shadow_small) * (size / k_local_shadow_small); }
     void release(u32 id);
 
+    // A lamp's lit box as its faces were read back (lamp space, margins in), and what changed
+    // near it since (world boxes; the plan they are in what is drawn from, and the faces that
+    // see them).
+    struct Grown {
+        u64 stamp = 0;
+        u32 mask = 0;
+        DVec3 lo{};
+        DVec3 hi{};
+    };
+    struct Bound {
+        DVec3 position{};
+        LightKind kind = LightKind::point;
+        Vec3 direction{};
+        float outer = 0.0f;
+        float near = 0.0f;
+        float range = 0.0f;
+        u32 count = 0;
+        u32 have = 0;      // faces read (bit per face)
+        u64 drawn[6]{};    // the plan each was drawn in
+        Vec3 lo[6]{};
+        Vec3 hi[6]{};
+        std::vector<Grown> grown;
+        mutable u64 used = 0;
+        mutable bool fresh = false; // world_lo/hi are up to date
+        mutable DVec3 world_lo{};
+        mutable DVec3 world_hi{};
+    };
+    void grow_bound(Bound& b, u64 stamp, const DVec3& lo, const DVec3& hi) const;
+    std::unordered_map<u32, Bound> m_bounds;
+    std::vector<std::pair<u64, std::vector<std::pair<DVec3, DVec3>>>> m_change_log; // by plan stamp
+    u64 m_bounds_cleared_at = 0;
+    u64 m_notes = 0;
+    u64 m_faces_read = 0;
+    u64 m_readings_refused = 0;
+    u64 m_forgets = 0;
+
     u32 m_tiles;
     std::vector<u32> m_owner; // per quarter tile: the id using it, or k_free
     std::unordered_map<u32, Entry> m_entries;
+    std::vector<u32> m_hidden; // this plan's hidden lights' ids, sorted
     std::vector<Face> m_draws;
     std::vector<Shadowed> m_shadowed;
     u64 m_frame = 0;
@@ -162,5 +239,13 @@ private:
     u32 m_failed = ~0u; // this plan: no row of this many quarter tiles (or more) is to be had
     std::vector<std::pair<u32, u32>> m_rank; // this plan's lights: id, place (by id)
 };
+
+// The faces of one frame's lamp shadows measured for their lit boxes (a read-back copy's).
+struct LampBoundsReading {
+    std::vector<LocalShadows::Face> faces;
+    u64 plan = 0;          // LocalShadows::frame() they were drawn in
+    u64 tag = ~u64{0};     // the device's frames_completed() when recorded (~0: none waiting)
+};
+inline constexpr u32 k_lamp_bounds_most = 384; // faces measured a frame (the most a plan draws)
 
 } // namespace giant::render

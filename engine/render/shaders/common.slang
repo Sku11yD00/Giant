@@ -307,8 +307,10 @@ struct MeshEntry {
     uint levels; // 0: no mesh (removed); nothing is drawn
     float pose_reach; // skinned: how far a pose may move a vertex from bind (LOD spheres widen by it); else 0
     float4 bounds; // whole mesh: centre, radius
+    float3 box_center; // the box round its vertices (mesh units)
+    float3 box_half;   // x < 0: none (skinned): only the sphere is tested
 };
-static const uint k_mesh_bytes = 48;
+static const uint k_mesh_bytes = 80;
 
 MeshEntry load_mesh(ByteAddressBuffer b, uint at) {
     MeshEntry m;
@@ -323,6 +325,8 @@ MeshEntry load_mesh(ByteAddressBuffer b, uint at) {
     m.levels = c.z;
     m.pose_reach = asfloat(c.w);
     m.bounds = load4(b, at + 32);
+    m.box_center = asfloat(b.Load3(at + 48));
+    m.box_half = asfloat(b.Load3(at + 64));
     return m;
 }
 
@@ -671,25 +675,20 @@ bool project_sphere(float3 c, float r, float near_plane, float p00, float p11, o
     return true;
 }
 
-// True when a sphere (camera-relative centre `c`, radius `r`) is certainly
-// hidden behind what the HZB holds. `previous`: test against the HZB of
-// the last frame (from where that camera stood and looked).
-bool occluded(Frame f, ByteAddressBuffer hzb, float3 c, float r, bool previous) {
-    if (f.occlusion == 0 || f.hzb_mips == 0 || (previous && f.camera_delta.w == 0.0)) {
-        return false; // off, or no HZB from a last frame to test against yet
-    }
-    float3 v;
+// The view of a camera-relative point: this frame's, or (`previous`) the
+// last frame's (from where that camera stood and looked).
+float3 hzb_view(Frame f, float3 c, bool previous) {
     if (previous) {
         const float3 p = c + f.camera_delta.xyz;
-        v = float3(dot(f.prev_view_rows[0].xyz, p), dot(f.prev_view_rows[1].xyz, p),
-                   -dot(f.prev_view_rows[2].xyz, p));
-    } else {
-        v = float3(dot(f.view_rows[0].xyz, c), dot(f.view_rows[1].xyz, c), -dot(f.view_rows[2].xyz, c));
+        return float3(dot(f.prev_view_rows[0].xyz, p), dot(f.prev_view_rows[1].xyz, p),
+                      -dot(f.prev_view_rows[2].xyz, p));
     }
-    float4 aabb;
-    if (!project_sphere(v, r, f.near_plane, f.p00, f.p11, aabb)) {
-        return false;
-    }
+    return float3(dot(f.view_rows[0].xyz, c), dot(f.view_rows[1].xyz, c), -dot(f.view_rows[2].xyz, c));
+}
+
+// True when a screen rectangle (uv, y down) whose nearest point is at depth
+// `nearest` (near / distance) is certainly behind what the HZB holds there.
+bool hzb_hides(Frame f, ByteAddressBuffer hzb, float4 aabb, float nearest) {
     aabb = saturate(aabb);
     const float w = (aabb.z - aabb.x) * float(f.hzb_width);
     const float h = (aabb.w - aabb.y) * float(f.hzb_height);
@@ -720,10 +719,91 @@ bool occluded(Frame f, ByteAddressBuffer hzb, float3 c, float r, bool previous) 
             farthest = min(farthest, asfloat(hzb.Load((base + y * size.x + x) * 4)));
         }
     }
-    // Reverse-Z with no far plane: depth = near / distance. The sphere's
-    // nearest point is hidden when it is farther than everything there.
-    const float nearest = f.near_plane / (v.z - r);
+    // Reverse-Z with no far plane: depth = near / distance. Hidden when its
+    // nearest point is farther than everything there.
     return nearest < farthest;
+}
+
+bool hzb_usable(Frame f, bool previous) {
+    // Off, or no HZB from a last frame to test against yet.
+    return f.occlusion != 0 && f.hzb_mips != 0 && !(previous && f.camera_delta.w == 0.0);
+}
+
+// True when a sphere (camera-relative centre `c`, radius `r`) is certainly
+// hidden behind what the HZB holds. `previous`: test against the HZB of
+// the last frame (from where that camera stood and looked).
+bool occluded(Frame f, ByteAddressBuffer hzb, float3 c, float r, bool previous) {
+    if (!hzb_usable(f, previous)) {
+        return false;
+    }
+    const float3 v = hzb_view(f, c, previous);
+    float4 aabb;
+    if (!project_sphere(v, r, f.near_plane, f.p00, f.p11, aabb)) {
+        return false;
+    }
+    return hzb_hides(f, hzb, aabb, f.near_plane / (v.z - r));
+}
+
+// Of the way to the eye a laid instance's depth is brought at most (raster.slang): its
+// depth in the HZB may be that much nearer than where it is.
+static const float k_laid_most = 0.25;
+
+// The same for a box (camera-relative centre `bc`; `axes`: its three half
+// sides as camera-relative vectors, any lengths and turns) grown by `extra`
+// metres every way, and kept within the sphere (`c`, `r`), which holds it too:
+// what tells a thin slab or a long wall hidden, whose sphere reaches far past
+// it (through the floor it lies on into the room under it, say). `depth_share`:
+// its depth may be drawn that much nearer (laid instances).
+bool occluded_box(Frame f, ByteAddressBuffer hzb, float3 bc, float3x3 axes, float extra, float3 c, float r,
+                  float depth_share, bool previous) {
+    if (!hzb_usable(f, previous)) {
+        return false;
+    }
+    const float3 row0 = previous ? f.prev_view_rows[0].xyz : f.view_rows[0].xyz;
+    const float3 row1 = previous ? f.prev_view_rows[1].xyz : f.view_rows[1].xyz;
+    const float3 row2 = previous ? f.prev_view_rows[2].xyz : f.view_rows[2].xyz;
+    // In view space: its centre, and how far it reaches along each view axis (the box's
+    // own sides turned into the view, then `extra`; rows are unit, so `extra` stays metres).
+    const float3 vc = hzb_view(f, bc, previous);
+    float3 reach = float3(extra, extra, extra);
+    [unroll] for (uint k = 0; k < 3; ++k) {
+        reach += float3(abs(dot(row0, axes[k])), abs(dot(row1, axes[k])), abs(dot(row2, axes[k])));
+    }
+    // (The sphere's box in view space too: where the two overlap.)
+    const float3 vs = hzb_view(f, c, previous);
+    const float3 vlo = max(vc - reach, vs - r);
+    const float3 vhi = max(min(vc + reach, vs + r), vlo);
+    if (vlo.z < f.near_plane) {
+        return false; // reaches the near plane (or behind the eye): never culled
+    }
+    // Every point's x / z (and y / z) lies between these (z > 0 throughout).
+    const float minx = vlo.x >= 0.0 ? vlo.x / vhi.z : vlo.x / vlo.z;
+    const float maxx = vhi.x >= 0.0 ? vhi.x / vlo.z : vhi.x / vhi.z;
+    const float miny = vlo.y >= 0.0 ? vlo.y / vhi.z : vlo.y / vlo.z;
+    const float maxy = vhi.y >= 0.0 ? vhi.y / vlo.z : vhi.y / vhi.z;
+    // (As project_sphere: uv, y down.)
+    const float4 aabb = float4(minx * f.p00, maxy * f.p11, maxx * f.p00, miny * f.p11) * float4(0.5, -0.5, 0.5, -0.5) +
+                        float4(0.5, 0.5, 0.5, 0.5);
+    return hzb_hides(f, hzb, aabb, f.near_plane / (vlo.z * (1.0 - depth_share)));
+}
+
+// An instance hidden by its mesh's box where it has one, else by its sphere
+// (`c`, `r`). `r0`: the sphere before growing (with wind and relief): the box
+// grows by as much, and by growing worked out for the box itself (smaller).
+bool instance_occluded(Frame f, ByteAddressBuffer hzb, Instance inst, MeshEntry mesh, float3 c, float r0, float r,
+                       bool previous) {
+    if (mesh.box_half.x < 0.0) {
+        return occluded(f, hzb, c, r, previous);
+    }
+    const float moves = max(r0 - mesh.bounds.w * inst.max_scale, 0.0); // wind, relief
+    const float3 bc = to_world(inst, mesh.box_center);
+    // Its half sides: the model's columns (scale and turn) times the mesh's half sizes.
+    const float3x3 axes = float3x3(float3(inst.model[0].x, inst.model[1].x, inst.model[2].x) * mesh.box_half.x,
+                                   float3(inst.model[0].y, inst.model[1].y, inst.model[2].y) * mesh.box_half.y,
+                                   float3(inst.model[0].z, inst.model[1].z, inst.model[2].z) * mesh.box_half.z);
+    const float holds = length(axes[0]) + length(axes[1]) + length(axes[2]) + moves; // (holds the box, moved)
+    const float extra = moves + grow_reach(f, bc, holds);
+    return occluded_box(f, hzb, bc, axes, extra, c, r, inst.laid ? k_laid_most : 0.0, previous);
 }
 
 // --- Wind (giant/core/wind.h: the same numbers in the same order) ---------------

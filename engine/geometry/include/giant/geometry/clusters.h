@@ -100,6 +100,10 @@ struct ClusterMesh {
 // terrain tile's edge and its wall, which fold along it).
 // `growing`: whether ClusterMesh::grow is made, and the vertices that count
 // with the mesh's own (grow_directions' `with`).
+// Moves on with any change that gives the same triangles another hierarchy (build_clusters,
+// build_piece_clusters, the simplifier, the grow directions): hierarchies kept on disk are named
+// by it, and one built by an older way is built again.
+inline constexpr u32 k_cluster_build_version = 1;
 inline constexpr u8 k_vertex_locked = 1;
 inline constexpr u8 k_vertex_seam = 2;
 struct Growing {

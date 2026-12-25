@@ -29,6 +29,7 @@
 // reload. Undo and redo read nothing.
 #pragma once
 
+#include "cluster_cache.h"
 #include "face_wrinkles.h"
 #include "giant/anim/player.h"
 #include "giant/core/types.h"
@@ -38,6 +39,7 @@
 #include "giant/world/scene.h"
 
 #include <filesystem>
+#include <future>
 #include <map>
 #include <memory>
 #include <optional>
@@ -272,7 +274,10 @@ public:
     static constexpr std::string_view k_chop_marker = "#chop/";
 
     // Without a renderer (tests), meshes are imported and measured only.
-    explicit MeshLibrary(render::Renderer* renderer) : m_renderer(renderer) {}
+    // `clusters`: the folder big meshes' built clusters are kept in (cluster_cache.h); empty: none kept.
+    explicit MeshLibrary(render::Renderer* renderer, std::filesystem::path clusters = {})
+        : m_renderer(renderer), m_clusters(std::move(clusters)) {}
+    const ClusterCache& cluster_cache() const { return m_clusters; }
     ~MeshLibrary();
     MeshLibrary(const MeshLibrary&) = delete;
     MeshLibrary& operator=(const MeshLibrary&) = delete;
@@ -341,6 +346,11 @@ private:
     void give_animations(Mesh& mesh);
 
     render::Renderer* m_renderer;
+    ClusterCache m_clusters;
+    // A choppable tree's two cut trunks being prepared on other threads while its whole trunk
+    // is on this one (import waits for them before it imports a chop mesh). After m_clusters:
+    // they end before it does.
+    std::vector<std::future<void>> m_warming;
     std::vector<std::unique_ptr<Mesh>> m_meshes; // stable addresses
     std::unordered_map<std::string, Mesh*> m_by_path;
     u64 m_version = 0;

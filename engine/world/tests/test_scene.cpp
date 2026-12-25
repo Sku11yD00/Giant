@@ -1466,6 +1466,7 @@ GIANT_TEST("world: skin saves and loads, only when set, and is checked") {
     skin.displacement = "maps/heights.png";
     skin.displacement_depth = 0.002f;
     skin.relief_levels = 3;
+    skin.transmission_map = "maps/thin.png";
     face.material.skin = skin;
     scene.add(face);
     scene.add(named("Rock"));
@@ -1497,6 +1498,7 @@ GIANT_TEST("world: skin saves and loads, only when set, and is checked") {
     const std::string sparse_text = save_scene(sparse);
     GIANT_CHECK(sparse_text.find("detail_strength") == std::string::npos && sparse_text.find("gloss") == std::string::npos);
     GIANT_CHECK(sparse_text.find("displacement") == std::string::npos && sparse_text.find("relief_levels") == std::string::npos);
+    GIANT_CHECK(sparse.find(1)->material.skin->transmission_map.empty() && sparse_text.find("transmission_map") == std::string::npos);
     for (const char* bad_skin : {R"({"scatter": 0.5})", R"({"lobe_roughness": [0.05, 1]})", R"({"lobe_roughness": [1]})",
                                  R"({"transmission": 2})", R"({"detail_tiling": 0.5})", R"({"detail_strength": 1.5})", R"({"gloss": -0.1})", R"({"glow": 1})",
                                  R"({"displacement_depth": 0.5})", R"({"displacement_depth": -0.001})", R"({"relief_levels": 7})",
