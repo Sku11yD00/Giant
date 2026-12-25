@@ -5605,8 +5605,17 @@ when drawn solid, so entities do not draw it (`Part::hidden`) unless one
 gives the part a look; it is still clustered and posed, scatter and
 files drawn whole still draw it, and kit pieces cannot name it. A glow
 that only an emissive map places (maps not drawn yet) is taken off, or
-the whole surface would glow. Cut-out materials with no map, or on the
-first part, still draw solid, with a warning. Known
+the whole surface would glow. A file's own look (its only or first
+part) that is a cut-out is what entities, kit pieces and scatter given
+the file take: its cutoff and sides, and for leaves (a cut-out named so,
+or a material whose extras say `giant_leaves`) both sides, the light
+through them and no roughness under 0.6, lit as modelled
+(`take_file_look`; what is given by hand wins, and another file put in
+its place takes it off again, `leave_file_surface`). The solid parts of
+such a file keep their file's surface (`Part::own_surface`), or a bush's
+stem would be cut out with its leaves. Cut-out materials with no map, a
+skinned file's own look (a body) and hair alone in its file still draw
+solid, with a warning. Known
 gaps, the cut-out path's own: a cut-out draws solid until its base
 colour map has come, and a cut-out material coming into use or leaving
 it draws the sun's shadow pages again (within their budget). The hair is a part of the skinned mesh, so it follows

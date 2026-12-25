@@ -143,18 +143,33 @@ public:
         // A clear shell (blended, its base colour's alpha under 0.4: a cornea over an eye,
         // glass): not drawn, as nothing is blended, unless the entity gives the part a look.
         bool hidden = false;
+        // This one is solid and the file's first part cut out or leaves, so the entity's surface is
+        // that part's alone: this keeps its file's (a bush's stem is not cut out by its leaves' cutoff).
+        bool own_surface = false;
         // The surface (sides, translucency, cut-out, canopy, shadow) the part's file look draws
         // with on an entity whose own is `entity`, into `surface` (only those five fields are
         // written): the entity's, but that a part the file cuts out is cut out at the file's
-        // cutoff while the entity has none, and is two-sided if either says so; it casts a
+        // cutoff while the entity has none, and is two-sided if either says so (leaves are lit
+        // as the file says while the entity says nothing of them); it casts a
         // shadow only if both the entity and the file's look do. False for a part that came
         // in as hair cards, which keeps the file's whole (nothing is written).
         bool surface_on(const world::Material& entity, world::Material& surface) const {
             if (cut_out && material && material->hair_cards) return false;
+            if (own_surface) {
+                const world::Material file = material.value_or(world::Material{});
+                surface.two_sided = file.two_sided;
+                surface.translucency = file.translucency;
+                surface.canopy = file.canopy;
+                surface.casts_shadow = entity.casts_shadow && file.casts_shadow;
+                surface.alpha_cutoff = file.alpha_cutoff;
+                return true;
+            }
             const bool cut = cut_out && material;
-            surface.two_sided = entity.two_sided || (cut && material->two_sided);
-            surface.translucency = entity.translucency;
-            surface.canopy = entity.canopy;
+            // (Leaves the file says so of: lit as leaves whatever the wood they hang on is.)
+            const bool leaf = material && material->canopy > 0.0f;
+            surface.two_sided = entity.two_sided || ((cut || leaf) && material->two_sided);
+            surface.translucency = entity.translucency > 0.0f || !leaf ? entity.translucency : material->translucency;
+            surface.canopy = entity.canopy > 0.0f || !leaf ? entity.canopy : material->canopy;
             surface.casts_shadow = entity.casts_shadow && (!material || material->casts_shadow);
             surface.alpha_cutoff = entity.alpha_cutoff != 0.0f || !cut ? entity.alpha_cutoff : material->alpha_cutoff;
             return true;

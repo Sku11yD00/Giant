@@ -1484,6 +1484,112 @@ GIANT_TEST("textures: set_entity takes maps, refuses missing files, and get_text
     GIANT_CHECK(run("reload_textures", Json::object()).ok);
 }
 
+GIANT_TEST("textures: a file whose own look is a cut-out is drawn cut out with nothing set by hand: a grass card, a "
+           "fence, a bush whose stem keeps its own surface") {
+    const std::filesystem::path dir = fresh_dir("giant_gltf_own_cut");
+    std::vector<u8> rgba(16 * 16 * 4, 200);
+    for (usize i = 0; i < 16 * 8; ++i) rgba[i * 4 + 3] = 0; // half of it is holes
+    const std::string png = encode_png_rgba(16, 16, rgba);
+    const auto write = [&](const char* name, const std::string& most, bool alone, const std::string& other = R"({"name":"stem"})") {
+        const std::vector<u8> glb = geometry::testing::two_material_quad("n.png", png, other, most, alone);
+        std::ofstream(dir / name, std::ios::binary)
+            .write(reinterpret_cast<const char*>(glb.data()), static_cast<std::streamsize>(glb.size()));
+        return (dir / name).generic_string();
+    };
+    const std::string leaf = R"({"name":"MI_Grass","alphaMode":"MASK","alphaCutoff":0.33,"doubleSided":true,)"
+                             R"("extras":{"giant_leaves":true,"giant_through":0.25},)"
+                             R"("pbrMetallicRoughness":{"baseColorTexture":{"index":0},"roughnessFactor":0.4,"metallicFactor":0}})";
+    const std::string grass = write("grass.glb", leaf, true);
+    const std::string bush = write("bush.glb", leaf, false);
+    const std::string shrub = write("shrub.glb", R"({"name":"wood"})", false, leaf);
+    const std::string fence = write("fence.glb", R"({"name":"fence","alphaMode":"MASK",)"
+                                                 R"("pbrMetallicRoughness":{"baseColorTexture":{"index":0}}})", true);
+    const std::string hair = write("hair.glb", R"({"name":"hair","alphaMode":"MASK",)"
+                                               R"("pbrMetallicRoughness":{"baseColorTexture":{"index":0}}})", true);
+    const std::string water = write("water.glb", R"({"name":"water","alphaMode":"BLEND","pbrMetallicRoughness":)"
+                                                 R"({"baseColorFactor":[1,1,1,0.2],"baseColorTexture":{"index":0}}})", true);
+    const std::string rock = write("rock.glb", R"({"name":"rock","pbrMetallicRoughness":{"baseColorTexture":{"index":0}}})", true);
+
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = render::Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    ai::CommandRegistry commands;
+    MeshLibrary meshes(renderer.get());
+    EditorState state;
+    state.meshes = &meshes;
+    register_scene_commands(commands, state);
+    register_scatter_commands(commands, state);
+    const auto run = [&](const char* name, const Json& args) { return commands.execute(name, args, {}); };
+    const auto put = [&](const Json& args) -> const world::Entity* {
+        const auto r = run("create_entity", args);
+        GIANT_CHECK(r.ok);
+        return r.ok ? state.scene.find(r.value["id"].get<world::EntityId>()) : nullptr;
+    };
+    const auto leaves = [](const world::Material& m) {
+        return m.alpha_cutoff == 0.33f && m.two_sided && m.translucency == 0.25f && m.canopy == 0.05f && m.roughness == 0.6f;
+    };
+    const auto solid = [](const world::Material& m) {
+        return m.alpha_cutoff == 0.0f && !m.two_sided && m.translucency == 0.0f && m.canopy == 0.0f;
+    };
+    const world::Entity* e = put({{"name", "grass"}, {"mesh", grass}});
+    GIANT_CHECK(e != nullptr && leaves(e->material));
+    if (e == nullptr) return;
+    const world::EntityId id = e->id;
+    GIANT_CHECK(meshes.find(grass)->parts.empty() && meshes.find(grass)->whole_material && leaves(*meshes.find(grass)->whole_material));
+    for (const std::string& w : meshes.find(grass)->warnings) GIANT_CHECK(w.find("drawn solid") == std::string::npos);
+    // (How it flutters is not the file's to say.)
+    GIANT_CHECK(run("set_entity", {{"id", id}, {"mesh", rock}}).ok && run("set_entity", {{"id", id}, {"flutter", 0.5}}).ok &&
+                run("set_entity", {{"id", id}, {"mesh", grass}}).ok && state.scene.find(id)->material.flutter == 0.5f);
+    // What is given by hand wins, 0 too.
+    e = put({{"name", "by hand"}, {"mesh", grass}, {"alpha_cutoff", 0}, {"two_sided", false}, {"translucency", 0.1}});
+    GIANT_CHECK(e != nullptr && e->material.alpha_cutoff == 0.0f && !e->material.two_sided && e->material.translucency == 0.1f);
+    // Another file in its place takes the leaves' surface off; a value set by hand stays.
+    GIANT_CHECK(run("set_entity", {{"id", id}, {"mesh", rock}}).ok && solid(state.scene.find(id)->material));
+    GIANT_CHECK(run("set_entity", {{"id", id}, {"translucency", 0.7}}).ok && run("set_entity", {{"id", id}, {"mesh", grass}}).ok &&
+                run("set_entity", {{"id", id}, {"translucency", 0.7}}).ok && run("set_entity", {{"id", id}, {"mesh", rock}}).ok);
+    GIANT_CHECK(state.scene.find(id)->material.translucency == 0.7f && state.scene.find(id)->material.alpha_cutoff == 0.0f);
+    // A fence is cut out from its one side, and is no leaf.
+    e = put({{"name", "fence"}, {"mesh", fence}});
+    GIANT_CHECK(e != nullptr && e->material.alpha_cutoff == 0.5f && !e->material.two_sided && e->material.canopy == 0.0f);
+    // Nearly all clear with a map (water, smoke): solid, not cut away whole.
+    e = put({{"name", "water"}, {"mesh", water}});
+    GIANT_CHECK(e != nullptr && solid(e->material));
+    // Hair alone in its file still asks for the entity's settings.
+    e = put({{"name", "hair"}, {"mesh", hair}});
+    GIANT_CHECK(e != nullptr && solid(e->material) && !e->material.hair_cards && !meshes.find(hair)->warnings.empty());
+    // Scattered, the same.
+    GIANT_CHECK(run("add_scatter_layer", {{"name", "meadow"}, {"items", {{{"shape", "mesh"}, {"mesh", grass}}}}}).ok);
+    GIANT_CHECK(state.scene.scatter.size() == 1 && leaves(state.scene.scatter[0].items[0].material));
+    // A bush: most of it leaves (the entity's look), its stem solid and one-sided; one with more wood: the other way round.
+    for (const std::string& file : {bush, shrub}) {
+        const bool leaves_first = file == bush;
+        world::Scene one;
+        e = put({{"name", "plant"}, {"mesh", file}});
+        const MeshLibrary::Mesh* mesh = meshes.find(file);
+        GIANT_CHECK(e != nullptr && mesh != nullptr && mesh->parts.size() == 2);
+        if (e == nullptr || mesh == nullptr || mesh->parts.size() != 2) return;
+        GIANT_CHECK(leaves_first ? leaves(e->material) : solid(e->material));
+        GIANT_CHECK(mesh->parts[1].own_surface == leaves_first && mesh->parts[1].cut_out == !leaves_first);
+        SceneFrame frame;
+        scene_frame(state.scene, *renderer, meshes, frame);
+        int seen = 0;
+        for (const render::Instance& i : frame.instances) {
+            for (usize p = 0; p < 2; ++p) {
+                if (i.mesh != mesh->parts[p].id) continue;
+                ++seen;
+                const render::Material& m = frame.materials[i.material];
+                const bool leafy = (p == 0) == leaves_first;
+                GIANT_CHECK(m.two_sided == leafy && m.translucency == (leafy ? 0.25f : 0.0f) && m.canopy == (leafy ? 0.05f : 0.0f) &&
+                            m.alpha_cutoff == (leafy ? 0.33f : 0.0f));
+            }
+        }
+        GIANT_CHECK(seen == 2);
+    }
+}
+
 GIANT_TEST("textures: a character file's hair comes in as hair cards: a cut-out part named as hair, drawn two-sided "
            "and cut out whatever the entity's surface") {
     const std::filesystem::path dir = fresh_dir("giant_gltf_hair");

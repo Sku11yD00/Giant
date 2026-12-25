@@ -648,7 +648,7 @@ Json entity_properties() {
            "{\"eyes\": {\"eye\": {}}, \"hair\": {\"hair_cards\": {}, \"two_sided\": true, \"alpha_cutoff\": 0.5}}. The first "
            "part (most triangles) is the entity's own look, set by the entity's fields, not here. A part "
            "named here starts from the file's look for it under the entity's two_sided, translucency, "
-           "alpha_cutoff and canopy (a part that came in as hair cards: with its own; one that came in cut out: with the file's cutoff while the entity has none); fields given change it, fields left out keep their value; null takes "
+           "alpha_cutoff and canopy (a part that came in as hair cards: with its own; one that came in cut out: with the file's cutoff while the entity has none; a solid part of a file whose first part is a cut-out or leaves: with its own); fields given change it, fields left out keep their value; null takes "
            "the entity's look for the part off again (back to the file's). Every part sways and flutters "
            "as the entity does. Needs shape mesh with its file imported; kept when the mesh changes "
            "(names the new file lacks do nothing)."}}},
@@ -934,7 +934,10 @@ std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
         }
         // A new file brings its look, under what the arguments give (giving
         // the same file again keeps the look the entity has).
-        if (e.mesh != mesh_before) take_file_look(*loaded.mesh, e.material, args);
+        if (e.mesh != mesh_before) {
+            if (!mesh_before.empty()) leave_file_surface(state.meshes->find_normalized(mesh_before), e.material, args);
+            take_file_look(*loaded.mesh, e.material, args);
+        }
     }
     if (args.contains("parts")) {
         if (std::string bad = apply_parts(args["parts"], e, state); !bad.empty()) return bad;
@@ -2917,15 +2920,17 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "itself: a part whose material is a cut-out or blended one with a base colour map and hair, lash, brow or "
          "beard as a word of its name (\"Hair_Cards\", \"EyeLashes\"; English names only) is hair_cards, two-sided "
          "and cut out at the file's cutoff (0.4 when blended) whatever the entity's sides and cut-out, is never the "
-         "first part, and is listed with hair_cards true; tune it or take it off with parts. Any other part after the first whose "
+         "first part, and is listed with hair_cards true; tune it or take it off with parts. Any other part whose "
          "material is a cut-out or blended one with a base colour map (a dress with holes, a fence; the file needs "
          "uvs) is cut out by the map at the file's cutoff (0.4 when blended, warned of: soft edges turn hard) while "
          "the entity has no alpha_cutoff of its own, two-sided if the file or the entity says so (listed with cut_out "
-         "true); a map with nothing under the cutoff costs nothing, it draws as a solid. A clear shell (blended, its "
+         "true); on the first part (or the only material) entities, kits and scatter given the file take its cutoff and sides, "
+         "and leaves (a cut-out named so, or a material whose extras say giant_leaves) their translucency, canopy and both "
+         "sides, under any given with it, and the solid parts keep the file's sides; a map with nothing under the cutoff costs nothing, it draws as a solid. A clear shell (blended, its "
          "base colour's alpha under 0.4: a cornea over an eye, a window pane) is not drawn on entities (hidden "
          "true) unless the entity gives the part a look, which draws it solid; scatter items and kit pieces cannot. "
          "A glow only an emissive map places is no glow (emissive "
-         "maps are not drawn): give emissive on the entity or part. Cut-out materials with no map, or on the first part, "
+         "maps are not drawn): give emissive on the entity or part. Cut-out materials with no map, a character's first part, and hair alone in its file "
          "draw solid and are warned of. (More than 16: drawn whole with "
          "the busiest material, its maps only if it covers three quarters of the triangles.) `reload` of a character "
          "reads its animation files (add_animations) again too, and `reload` of an animation file alone reads it again "
