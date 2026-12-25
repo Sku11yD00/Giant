@@ -105,6 +105,24 @@ GIANT_TEST("water surf: spray is born on the band a lip lands in, under a crest,
     WaterSurf turned;
     const Born south = run(turned, beach_south(0.07), b, {0.0, 2.0, 12.0}, 120, 1.0 / 60.0, 0.07, true);
     GIANT_CHECK(south.bursts > 20 && south.in_band && south.on_crest && south.shoreward && south.over_water);
+    // The same shelving bed as the side of a channel 20 m wide, its other side as high: no wave comes in over
+    // that, no spray. A wide one's (its far side past the reach) and a bar lower than the breakers: as the beach.
+    const auto channel = [](double wide, double far_top) {
+        return [wide, far_top](double x, double) { return std::optional<double>(x < wide ? -0.07 * x : std::min(-0.07 * wide + (x - wide) * 0.3, far_top)); };
+    };
+    WaterSurf narrow, broad, bar;
+    GIANT_CHECK(run(narrow, channel(25.0, 0.0), b, {12.0, 2.0, 0.0}).bursts == 0);
+    GIANT_CHECK(run(broad, channel(70.0, 0.0), b, {12.0, 2.0, 0.0}).bursts == born.bursts);
+    GIANT_CHECK(run(bar, channel(25.0, -1.4), b, {12.0, 2.0, 0.0}).bursts == born.bursts);
+    // Level shallows with a channel through them, their brim included: none along it; and a lone rock 20 m out, 6 m
+    // across, holds nothing back.
+    const WaterSurf::Ground shallows = [](double x, double) {
+        return std::optional<double>(x < 9.0 ? -0.9 : x < 14.0 ? -0.9 - 0.2 * (x - 9.0) : x < 34.0 ? -1.9 : x < 39.0 ? -1.9 + 0.2 * (x - 34.0) : -0.9);
+    };
+    const WaterSurf::Ground rock = [](double x, double) { return std::optional<double>(x > 29.0 && x < 35.0 ? 1.0 : -0.07 * x); };
+    WaterSurf brim, lone;
+    GIANT_CHECK(run(brim, shallows, b, {12.0, 2.0, 0.0}).bursts == 0);
+    GIANT_CHECK(run(lone, rock, b, {12.0, 2.0, 0.0}).bursts == born.bursts);
     // As much a second whatever the frame rate (two seconds at 30 and at 120 frames a second).
     WaterSurf slow, fast;
     const Born at30 = run(slow, beach(0.07), b, {12.0, 2.0, 0.0}, 60, 1.0 / 30.0);

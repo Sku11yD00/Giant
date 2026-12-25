@@ -121,6 +121,21 @@ u64 still_key(std::span<const world::Water> water, const world::Water& river) {
     return h;
 }
 
+// A value from 0 to 1 that wanders smoothly over a plane, one a unit apart (a river's lips, step_bow).
+double wander(double u, double v) {
+    const auto at = [](i64 x, i64 y) {
+        u32 h = static_cast<u32>(x) * 0x9E3779B1u ^ static_cast<u32>(y) * 0x85EBCA77u;
+        h = (h ^ (h >> 15)) * 0x2C1B3C6Du;
+        h = (h ^ (h >> 12)) * 0x297A2D39u;
+        return static_cast<double>((h ^ (h >> 15)) & 0xffffu) / 65535.0;
+    };
+    const double fu = std::floor(u), fv = std::floor(v);
+    const i64 x = static_cast<i64>(fu), y = static_cast<i64>(fv);
+    const auto ease = [](double t) { return t * t * (3.0 - 2.0 * t); };
+    const double a = ease(u - fu), b = ease(v - fv);
+    return (at(x, y) * (1.0 - a) + at(x + 1, y) * a) * (1.0 - b) + (at(x, y + 1) * (1.0 - a) + at(x + 1, y + 1) * a) * b;
+}
+
 double smooth01(double t) {
     t = std::clamp(t, 0.0, 1.0);
     return t * t * (3.0 - 2.0 * t);
@@ -1076,6 +1091,49 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                     if (thins[1] > 1e-3) most = std::max(most, smooth01(1.0 - (course[mouth_at[1]] - along) / thins[1]));
                     return most;
                 };
+                // Where it drops a step its lip does not lie straight across: the water holds on further down its
+                // middle than at its banks, here more and there less (`bow`: metres at most at each point). Drawn
+                // from bank to bank in one line each step was a ruler's edge across a wide river, PC water_mouth2.
+                // Only ever down the river, over a bed that lies lower: never under it. None at a fall's lip or
+                // foot, at a mouth or out past it, and no row comes past the next.
+                std::vector<double> bow(n, 0.0);
+                for (usize q = 0; q + 1 < n; ++q) {
+                    const double run = course[q + 1] - course[q], drop = static_cast<double>(w.path[q].level) - w.path[q + 1].level;
+                    if (!(run > 1e-3) || !(run <= k_bow_step) || !(drop >= k_bow_drop) || !(drop >= k_bow_slope * run)) continue;
+                    for (const usize e : {q, q + 1}) bow[e] = std::min(k_bow_share * static_cast<double>(w.path[e].width), k_bow_most);
+                }
+                for (usize q = 0; q < n; ++q) {
+                    const bool fall = (q > 0 && in_fall[q - 1] != 0) || (q + 1 < n && in_fall[q] != 0);
+                    const bool sheer = (q > 0 && !(course[q] - course[q - 1] > 1e-6)) || (q + 1 < n && !(course[q + 1] - course[q] > 1e-6));
+                    if (fall || sheer || into[q] >= 0.0 || q == 0 || q + 1 == n) bow[q] = 0.0;
+                }
+                for (usize q = n - 1; q-- > 0;) bow[q] = std::min(bow[q], bow[q + 1] + k_bow_gather * (course[q + 1] - course[q]));
+                // (As many columns across all of it, so that rows meet corner to corner; one where nothing bows.)
+                double widest = 0.0;
+                for (const world::RiverPoint& q : w.path) widest = std::max(widest, static_cast<double>(q.width));
+                // (Fewer on a river of very many points, k_bow_corners all told: the scene's water has one budget.)
+                const u32 afford = static_cast<u32>(std::clamp<usize>(k_bow_corners / n / 2, 1, 8)) * 2u;
+                u32 bow_columns = std::min(2u * std::clamp<u32>(static_cast<u32>(std::ceil(0.5 * widest / k_bow_column)), 1u, 6u), afford);
+                // (At a sea's mouth as many as its plume there, whose swell it rides. Too many for all of a long river:
+                // then that stretch alone, and none of it bows.)
+                u32 mouth_columns = bow_columns;
+                for (const usize end : {usize{0}, usize{1}}) {
+                    if (thins[end] > 1e-3 && ends[end].body->kind == world::WaterKind::sea)
+                        mouth_columns = plume_columns(true, k_plume_fan * std::max(static_cast<double>(w.path[mouth_at[end]].width), 0.5));
+                }
+                const auto thins_in = [&](usize q, usize end) { // (stretch q)
+                    if (!(thins[end] > 1e-3)) return false;
+                    const double mouth = course[mouth_at[end]];
+                    return end == 0 ? course[q] < mouth + thins[end] && course[q + 1] > mouth
+                                    : course[q + 1] > mouth - thins[end] && course[q] < mouth;
+                };
+                if (mouth_columns <= afford) {
+                    bow_columns = mouth_columns;
+                } else {
+                    for (usize q = 0; q + 1 < n; ++q)
+                        if (thins_in(q, 0) || thins_in(q, 1)) bow[q] = bow[q + 1] = 0.0;
+                    for (usize q = n - 1; q-- > 0;) bow[q] = std::min(bow[q], bow[q + 1] + k_bow_gather * (course[q + 1] - course[q]));
+                }
                 // Each stretch its own corners (its slope its own where it is a
                 // waterfall): two across at each end, and where its white fades,
                 // two more a fade's length in. Out in a lake or the sea from a
@@ -1212,6 +1270,9 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                     }
                     // Two corners across at each cut, shared by the quads either side of it (a wrap's:
                     // two either side).
+                    const auto thins_here = [&](usize end) { return !sheer && thins_in(p, end); };
+                    const bool bows = !sheer && (bow[p] > 0.0 || bow[p + 1] > 0.0);
+                    const u32 columns = thins_here(0) || thins_here(1) ? mouth_columns : bows ? bow_columns : 1u;
                     std::vector<std::pair<u32, u32>> corners; // (each cut's, for the quad before it and the one after)
                     corners.reserve(cuts.size());
                     double turns = turn;
@@ -1221,16 +1282,26 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                             w.path[p].level + (w.path[p + 1].level - w.path[p].level) * static_cast<float>(cut.t);
                         const double width = std::hypot(bank.rx - bank.lx, bank.rz - bank.lz), slope = slope_at(cut.t);
                         const float thin = sheer ? 0.0f : static_cast<float>(thinned_at(course[p] + run * cut.t));
+                        // (Straight where its course wraps: the two rows there are one.)
+                        const double here = course[p] + run * cut.t;
+                        const double from_wrap = std::fabs(here - period * std::round(here / period));
+                        const double most = bows ? (bow[p] + (bow[p + 1] - bow[p]) * cut.t) * std::min(from_wrap / k_bow_wrap, 1.0) : 0.0;
                         const auto put = [&](double along) {
                             const u32 at = static_cast<u32>(b.vertices.size());
-                            for (const bool left : {true, false}) {
-                                render::WaterVertex v =
-                                    vertex(left ? bank.lx : bank.rx, level, left ? bank.lz : bank.rz, bank.fx, bank.fz);
+                            for (u32 j = 0; j <= columns; ++j) {
+                                const double f = static_cast<double>(j) / static_cast<double>(columns);
+                                const double off = 2.0 * f - 1.0;
+                                const double on = most > 0.0 ? most * (1.0 - off * off * off * off) *
+                                                                   (0.25 + 0.75 * wander(here / 14.0, f * width / 3.5))
+                                                             : 0.0;
+                                const double tl = std::max(std::hypot(bank.tx, bank.tz), 1e-9);
+                                render::WaterVertex v = vertex(bank.lx + (bank.rx - bank.lx) * f + bank.tx / tl * on, level,
+                                                               bank.lz + (bank.rz - bank.lz) * f + bank.tz / tl * on, bank.fx, bank.fz);
                                 v.rapids = cut.rapids;
                                 v.slope_x = static_cast<float>(bank.tx * slope);
                                 v.slope_z = static_cast<float>(bank.tz * slope);
-                                v.course_along = static_cast<float>(std::clamp(along, 0.0, period));
-                                v.course_across = left ? 0.0f : static_cast<float>(width);
+                                v.course_along = static_cast<float>(std::clamp(along + on, 0.0, period));
+                                v.course_across = static_cast<float>(std::min(width, static_cast<double>(render::k_water_course_across_most)) * f);
                                 v.course_width = static_cast<float>(width);
                                 v.thinned = thin;
                                 b.vertices.push_back(v);
@@ -1247,49 +1318,41 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                             corners.push_back({at, at});
                         }
                     }
+                    const auto strip = [&](u32 at, u32 next) {
+                        for (u32 j = 0; j < columns; ++j)
+                            b.indices.insert(b.indices.end(), {at + j, next + j, at + j + 1, at + j + 1, next + j, next + j + 1});
+                    };
                     // Under it, where it thins out toward a mouth: the same surface as the still water it runs into
                     // (its look, its swell), whole, cut across as the plume is that goes on from it.
                     for (const usize end : {usize{0}, usize{1}}) {
-                        if (sheer || !(thins[end] > 1e-3)) continue;
+                        if (!thins_here(end)) continue;
                         const double mouth = course[mouth_at[end]];
                         const double lo = end == 0 ? mouth : mouth - thins[end], hi = end == 0 ? mouth + thins[end] : mouth;
                         const bool sea = ends[end].body->kind == world::WaterKind::sea;
-                        const u32 columns = plume_columns(sea, k_plume_fan * std::max(static_cast<double>(w.path[mouth_at[end]].width), 0.5));
                         for (usize k = 0; k + 1 < cuts.size(); ++k) {
                             const double middle = course[p] + run * 0.5 * (cuts[k].t + cuts[k + 1].t);
                             if (!(middle > lo && middle < hi)) continue;
                             const u32 first = static_cast<u32>(b.vertices.size());
                             for (const u32 at : {corners[k].second, corners[k + 1].first}) {
-                                const render::WaterVertex l = b.vertices[at], q = b.vertices[at + 1];
                                 for (u32 j = 0; j <= columns; ++j) {
-                                    const double f = static_cast<double>(j) / static_cast<double>(columns);
-                                    render::WaterVertex v = l;
-                                    v.position.x += (q.position.x - l.position.x) * f;
-                                    v.position.z += (q.position.z - l.position.z) * f;
-                                    v.course_across = static_cast<float>(static_cast<double>(q.course_across) * f);
+                                    render::WaterVertex v = b.vertices[at + j];
                                     v.look = end == 0 ? 1u : 2u; // (the still water's, put on when put together)
                                     v.swell = sea;
                                     // (Level where the still water begins, as that is.)
-                                    v.slope_x *= 1.0f - l.thinned;
-                                    v.slope_z *= 1.0f - l.thinned;
+                                    v.slope_x *= 1.0f - v.thinned;
+                                    v.slope_z *= 1.0f - v.thinned;
                                     // (Its sides on a sea as the plume's begin, river_plume.)
-                                    const double in = 1.0 - std::fabs(1.0 - 2.0 * f);
+                                    const double in = 1.0 - std::fabs(1.0 - 2.0 * static_cast<double>(j) / static_cast<double>(columns));
                                     v.thinned = sea ? static_cast<float>((1.0 - smooth01(2.0 * in)) *
                                                                          near_still(v.position.y - static_cast<double>(ends[end].body->level)))
                                                     : 0.0f;
                                     b.vertices.push_back(v);
                                 }
                             }
-                            for (u32 j = 0; j < columns; ++j) {
-                                const u32 a = first + j, c = a + columns + 1;
-                                b.indices.insert(b.indices.end(), {a, c, a + 1, a + 1, c, c + 1});
-                            }
+                            strip(first, first + columns + 1);
                         }
                     }
-                    for (usize k = 0; k + 1 < cuts.size(); ++k) {
-                        const u32 at = corners[k].second, next = corners[k + 1].first;
-                        b.indices.insert(b.indices.end(), {at, next, at + 1, at + 1, next, next + 1});
-                    }
+                    for (usize k = 0; k + 1 < cuts.size(); ++k) strip(corners[k].second, corners[k + 1].first);
                 }
                 // Each fall's sheet (fall_sheets), after the river's stretches (drawn over the pool it
                 // lands on: the water pass blends it over them). Two corners across each row, on the

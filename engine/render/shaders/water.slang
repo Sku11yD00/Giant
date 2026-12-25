@@ -627,6 +627,26 @@ bool bed_shelf(WaterBed w, float2 xz, out float2 rise) {
     rise = float2(lerp(x2, x3, f.x) - lerp(x0, x1, f.x), lerp(z2, z3, f.y) - lerp(z0, z1, f.y)) / (2.0 * float(k_bed_span) * w.spacing);
     return true;
 }
+// How much of the waves that would break at `xz`, over ground at `ground` rising `shelves` a metre toward the shore,
+// had water to come in over: 1 where the bed goes on falling out to sea, 0 where it is as high again within
+// k_breaker_room. A river's channel cut through the shallows has steep sides, and breakers that go by the depth
+// alone turned in at its mouth and stood in a thin white line up both of them (PC water_mouth2); no wave comes at
+// them across a channel. (High at two places next to each other: a lone rock out there holds no sea back.)
+static const float k_breaker_room[5] = { 10.5, 20.0, 32.5, 48.0, 66.0 }; // metres out (WaterSurf::k_room: keep in step)
+float breaker_room(WaterBed w, float2 xz, float ground, float2 shoreward, float shelves) {
+    float highest = -1.0e6;
+    float last = -1.0e6;
+    for (uint k = 0u; k < 5u; ++k) {
+        float there;
+        float2 unused;
+        if (!bed_ground(w, xz - shoreward * k_breaker_room[k], there, unused)) {
+            there = -1.0e6;
+        }
+        highest = max(highest, min(last, there));
+        last = there;
+    }
+    return 1.0 - smoothstep(-clamp(5.0 * shelves, 0.02, 0.1), 0.0, highest - ground);
+}
 // The swell's share left `r` metres from the camera on a sea whose still level is `level` (camera-relative)
 // and whose waves are `scale`, over ground at `ground`: 1 over deep water, rising a little as the swell
 // starts to feel the bed, none where the ground stands over the level; the open sea's again by the reach's edge.
@@ -682,6 +702,7 @@ struct Breaking {
     float lip_along; // 0 at the crest to 1 at the lip's edge
     float lip_thrown; // 0 as it starts out to 1 as it lands
     float lip_on;    // 0: no lip here
+    float kept_out;  // how much of the breakers' foam is left out here (breaker_room)
 };
 
 // The surf's size: a sea's waves and surf, and the wind's.
@@ -700,6 +721,7 @@ Breaking breaking(WaterBed w, float2 xz, float level, float waves, float surf, f
     o.lip_along = 0.0;
     o.lip_thrown = 0.0;
     o.lip_on = 0.0;
+    o.kept_out = 0.0;
     const float r = length(xz);
     const float size = breaker_size(waves, surf);
     float2 rise = cell_rise;
@@ -745,6 +767,8 @@ Breaking breaking(WaterBed w, float2 xz, float level, float waves, float surf, f
     o.cycles = cycles;
     o.deep = depth / break_depth + (weather_noise(at, 32.0, 92u) - 0.5) * 0.3;
     o.on = held;
+    const float room = breaker_room(w, xz, ground, shoreward, m);
+    o.kept_out = held * (1.0 - room); // (of `on`: so it is the same share between a corner that holds and one that does not)
     const float x = o.deep - a * k_surf_spacing / break_depth; // its crest's depth
     // (A wave's length here, by how the bed shelves; over a bed nearly level the waves are long and their
     // crests are pushed on no further than a wave k_breaker_long long would be: they spill, and do not stand up.)
@@ -760,7 +784,7 @@ Breaking breaking(WaterBed w, float2 xz, float level, float waves, float surf, f
         // rounder, and past a third of a wave a triangle they are gone.
         const float coarse = 2.2 * triangle / wavelength;
         const float width = max(lerp(k_breaker_wide, k_breaker_width, shaped), coarse);
-        const float full = min(height, k_breaker_steep * wavelength) * held * (1.0 - smoothstep(0.2, 0.35, coarse));
+        const float full = min(height, k_breaker_steep * wavelength) * held * room * (1.0 - smoothstep(0.2, 0.35, coarse));
         const float crest = full * env;
         const float bell = exp(-(a * a) / (width * width));
         const float bell_rise = -2.0 * a / (width * width) * bell; // a wave of phase
@@ -769,7 +793,7 @@ Breaking breaking(WaterBed w, float2 xz, float level, float waves, float surf, f
         // with the camera's distance; far off its front is only less steep. And none where the wave is none:
         // a corner pushed on with no height beside one unmoved folds the sea.)
         const float narrow = lerp(k_breaker_wide, k_breaker_width, shaped);
-        const float lean = k_breaker_lean * narrow * shaped * pushed * held * (1.0 - smoothstep(0.2, 0.35, coarse));
+        const float lean = k_breaker_lean * narrow * shaped * pushed * held * room * (1.0 - smoothstep(0.2, 0.35, coarse));
         const float push_on = lean * wavelength * bell;
         o.move = float3(shoreward.x * push_on, crest * bell, shoreward.y * push_on);
         // (Toward the shore the phase falls: the height's rise a metre, over how the corners were gathered.)
@@ -837,7 +861,7 @@ struct WaterVaryings {
     float shown : SHOWN;    // how much of it is left over the sea it spreads on (a river's plume; else 1)
     float shoal : SHOAL;    // the swell's share left here (1 over deep water; none on dry ground)
     float4 breaker : BREAKER; // a sea's breakers: the wave's rise a metre along x, z; waves by depth and clock; depth in breaking depths
-    float4 lip : LIP;       // how much of the breakers holds; a lip's drawing: along it (0 crest to 1 edge), thrown (0 to 1), 1 where left out
+    float4 lip : LIP;       // how much of the breakers holds; a lip's drawing: along it (0 crest to 1 edge), thrown (0 to 1), 1 where left out (the sea itself: x, and in y its foam kept out)
     float3 chop : CHOP;     // a sea's place before the chop moved it (camera-relative x, z), and the chop's share there (0: none)
     float fast : FAST;      // how much more a sea freezes here for the shore it lies fast to (0 to 0.5)
     float kept : SV_ClipDistance0; // under 0 at a corner left out of the lips' drawing: its triangles are cut away there
@@ -936,7 +960,7 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
             // (The breakers at the corner's own place: where the chop moved it is not where its wave is.)
             const Breaking k = breaking(bed, chop.xy, still, waves, asfloat(b.Load(look_at + 32u)), ground, rise);
             breaker = float4(k.slope, k.cycles, k.deep);
-            lip = float4(k.on, 0.0, 0.0, 0.0);
+            lip = float4(k.on, k.kept_out, 0.0, 0.0);
             if (push.sea_on == 2u) {
                 // The lips' drawing: a corner on its wave's lip, or left out.
                 // (Past k_lip_far the mesh's triangles are metres long: a lip there was a row of white ticks
@@ -2619,7 +2643,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         }
         const float lying = lip_drawn ? 0.0 : saturate(1.0 - i.breaker.w / 0.6) * smoothstep(0.55, 0.8, patch) * 0.5;
         const float theirs = saturate(max(white, lying) * 1.7 - 0.55 + (froth - 0.5) * 1.8) * saturate(look.waves) * look.surf;
-        surf_foam = lerp(surf_foam, theirs, saturate(i.lip.x * 3.0));
+        surf_foam = lerp(surf_foam, theirs, saturate(i.lip.x * 3.0)) * (lip_drawn ? 1.0 : saturate(1.0 - i.lip.y / i.lip.x));
     }
     // (Under the chop the whitecaps are the foam its own waves lay, below: the made-up ones, soft patches by
     // the made-up waves' crests, lay over them as smooth grey ovals, PC water_ocean9.)

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace giant::editor {
 namespace {
@@ -70,6 +71,14 @@ void WaterSurf::update(EffectsState& effects, const Ground& ground, double level
         double a = cycles - std::floor(cycles);
         if (a > 0.5) a -= 1.0;
         if (!(std::abs(a) < k_crest)) continue;
+        // (As the shader's breaker_room: none where the bed out to sea rises again as high, a channel's side.)
+        double highest = -std::numeric_limits<double>::infinity(), last = highest;
+        for (const double out : k_room) {
+            const double there = ground(x - rise_x / shelving * out, z - rise_z / shelving * out).value_or(-std::numeric_limits<double>::infinity());
+            highest = std::max(highest, std::min(last, there));
+            last = there;
+        }
+        if (highest > *here - 0.5 * std::clamp(5.0 * shelving, 0.02, 0.1)) continue;
         const float shore_x = static_cast<float>(rise_x / shelving);
         const float shore_z = static_cast<float>(rise_z / shelving);
         const float h = static_cast<float>(stands);

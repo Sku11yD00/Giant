@@ -122,6 +122,12 @@ public:
     static constexpr double k_mouth_most = 40.0;  // metres, at the most
     static constexpr double k_mouth_rise = 0.6;   // and no higher than this over its mouth, metres
     static constexpr double k_mouth_near = 0.02, k_mouth_over = 0.15; // metres over the sea: a plume thins out from the second on, all it does by the first
+    // A river's steps' lips, bowed down the river (`bow`): a stretch this short, dropping this much and this steeply
+    // is a step; its lip bows this share of the width, so many metres at most; a row gathers no more than this share
+    // of the way to the next; columns so many metres apart; straight again within so many metres of its course's wrap.
+    static constexpr double k_bow_step = 6.0, k_bow_drop = 0.04, k_bow_slope = 0.1, k_bow_share = 0.12, k_bow_most = 1.8, k_bow_gather = 0.45,
+                            k_bow_column = 1.8, k_bow_wrap = 8.0;
+    static constexpr usize k_bow_corners = 12800; // its points times its columns, at the most
     static constexpr float k_churn_per_speed = 0.15f;
     static constexpr float k_churn_most = 0.35f;
     static constexpr double k_churn_widths = 2.0;

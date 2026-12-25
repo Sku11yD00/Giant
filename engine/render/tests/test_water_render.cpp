@@ -1440,20 +1440,31 @@ GIANT_TEST("water render: d3d12 the sea rises with the swell over the horizon; t
     {
         const SwellWave swell_was = frame.swell[0];
         frame.swell[0] = SwellWave{};
-        renderer->set_foliage_ground_grid(64.0, 2);
-        for (i32 z = -3; z <= 2; ++z) {
-            for (i32 x = -3; x <= 2; ++x) {
-                std::vector<float> h(4);
-                for (i32 s = 0; s < 4; ++s) h[static_cast<usize>(s)] = 0.3f + 0.05f * static_cast<float>(z * 64 + (s / 2) * 32);
-                GIANT_CHECK(renderer->set_foliage_heights(x, z, h));
+        renderer->set_foliage_ground_grid(64.0, 16);
+        const auto shore = [&](double wall) { // (the ground standing over the water from `wall` on out to sea)
+            for (i32 z = -3; z <= 2; ++z) {
+                for (i32 x = -3; x <= 2; ++x) {
+                    std::vector<float> h(256);
+                    for (i32 s = 0; s < 256; ++s) {
+                        const i32 at = z * 64 + (s / 16) * 4;
+                        h[static_cast<usize>(s)] = static_cast<double>(at) > wall ? 0.3f + 0.05f * static_cast<float>(at) : 3.0f;
+                    }
+                    GIANT_CHECK(renderer->set_foliage_heights(x, z, h));
+                }
             }
-        }
+        };
+        shore(-1000.0);
         frame.water_seconds = 2.0;
         const auto broken = draw();
         GIANT_CHECK(renderer->last_stats().water_bed && renderer->last_stats().water_lips);
         frame.settings.water_breakers = false;
         const auto unbroken = draw();
         GIANT_CHECK(!renderer->last_stats().water_lips);
+        // The same shore with the ground out to sea standing over the water again from 56 m out (a channel's
+        // side): no wave has come in there, only what laps is left.
+        shore(-56.0);
+        frame.settings.water_breakers = true;
+        const auto walled = draw();
         frame.settings.water_breakers = true;
         frame.water_seconds = 0.0;
         frame.swell[0] = swell_was;
@@ -1466,6 +1477,16 @@ GIANT_TEST("water render: d3d12 the sea rises with the swell over the horizon; t
         }
         std::printf("    breakers: the sea off a beach changed by up to %d\n", breaker_change);
         GIANT_CHECK(breaker_change > 10);
+        const auto changed = [&](const std::vector<u8>& image) {
+            usize count = 0;
+            for (u32 y = 28; y < k_h; ++y) {
+                for (u32 x = 8; x < 56; ++x) count += std::abs(pixel(image, x, y, 1) - pixel(unbroken, x, y, 1)) > 6 ? usize{1} : usize{0};
+            }
+            return count;
+        };
+        const usize open_sea = changed(broken), across_channel = changed(walled);
+        std::printf("    breakers: %zu pixels off an open beach, %zu on a channel's side\n", open_sea, across_channel);
+        GIANT_CHECK(across_channel < open_sea);
     }
     // The camera half a metre over the still level, but under a crest
     // there (2.5 m): under water, though the still sea is under it.

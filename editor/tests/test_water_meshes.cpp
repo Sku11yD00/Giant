@@ -646,13 +646,13 @@ GIANT_TEST("water meshes: a river foams in rapids where it falls steeply, calm w
         steps.update(brooks);
         const auto s = steps.vertices();
         const auto idx = steps.indices();
-        const auto drawn = [&](double x, auto of) { // (on the river's middle line, as its triangles draw it)
+        const auto drawn = [&](double x, auto of) { // (along the river by its bank, where its steps' lips do not bow, as its triangles draw it)
             for (usize k = 0; k + 2 < idx.size(); k += 3) {
                 const render::WaterVertex &a = s[idx[k]], &b = s[idx[k + 1]], &c = s[idx[k + 2]];
                 const double d = (b.position.z - c.position.z) * (a.position.x - c.position.x) + (c.position.x - b.position.x) * (a.position.z - c.position.z);
                 if (std::fabs(d) < 1e-9) continue;
-                const double u = ((b.position.z - c.position.z) * (x - c.position.x) + (c.position.x - b.position.x) * (0.0 - c.position.z)) / d;
-                const double w = ((c.position.z - a.position.z) * (x - c.position.x) + (a.position.x - c.position.x) * (0.0 - c.position.z)) / d;
+                const double u = ((b.position.z - c.position.z) * (x - c.position.x) + (c.position.x - b.position.x) * (-1.9 - c.position.z)) / d;
+                const double w = ((c.position.z - a.position.z) * (x - c.position.x) + (a.position.x - c.position.x) * (-1.9 - c.position.z)) / d;
                 if (u < -1e-9 || w < -1e-9 || u + w > 1.0 + 1e-9) continue;
                 return u * static_cast<double>(of(a)) + w * static_cast<double>(of(b)) + (1.0 - u - w) * static_cast<double>(of(c));
             }
@@ -1295,6 +1295,92 @@ GIANT_TEST("water meshes: a river's mouth leaves no hole and no line, however it
     }
     // (A river far wider than its last steps are long turns its banks back over the shore: a handful there.)
     GIANT_CHECK(looked > 5000 && holes * 2000 < looked);
+}
+
+GIANT_TEST("water meshes: a step's lip bows down the river unevenly, no row past the next, over any steps") {
+    std::mt19937 rng(16);
+    const auto any = [&](double lo, double hi) { return lo + (hi - lo) * (static_cast<double>(rng() % 100000u) / 99999.0); };
+    double most = 0.0, uneven = 0.0;
+    for (int k = 0; k < 200; ++k) {
+        world::Water r;
+        r.name = "river";
+        r.kind = world::WaterKind::river;
+        r.flow = 2.0f;
+        const float width = static_cast<float>(any(1.0, 40.0));
+        double x = 0.0, level = 60.0;
+        for (int q = 0; q < 60; ++q) {
+            r.path.push_back({x, 0.0, width, static_cast<float>(level)});
+            const bool step = q % 2 == 1;
+            const double run = step ? any(0.05, 6.0) : any(0.05, 15.0);
+            level -= step ? any(0.0, 1.4) : any(0.0, 0.02);
+            x += run;
+        }
+        WaterMeshes m;
+        m.update(std::vector<world::Water>{r});
+        const auto& vs = m.vertices();
+        const auto& is = m.indices();
+        GIANT_CHECK(is.size() >= 300 && vs.size() < 20000);
+        for (usize t = 0; t + 2 < is.size(); t += 3) {
+            const render::WaterVertex &a = vs[is[t]], &b = vs[is[t + 1]], &c = vs[is[t + 2]];
+            if (a.fall_time >= 0.0f) continue; // (a fall's sheet)
+            const double area = (b.position.x - a.position.x) * (c.position.z - a.position.z) - (c.position.x - a.position.x) * (b.position.z - a.position.z);
+            GIANT_CHECK(area <= 1e-6); // (all wound one way: nothing folded over)
+        }
+        for (const render::WaterVertex& c : vs) {
+            if (c.fall_time >= 0.0f || c.course_along < 0.0f) continue;
+            // Its course is its own place (the river is straight along x), and it lies no lower than the river does
+            // there: its bed is under it.
+            GIANT_CHECK(std::fabs(static_cast<double>(c.course_along) - std::fmod(c.position.x, 512.0)) < 0.05 || c.position.x > 511.0);
+            double own = -1e9;
+            for (usize q = 0; q + 1 < r.path.size(); ++q) {
+                const world::RiverPoint &p0 = r.path[q], &p1 = r.path[q + 1];
+                if (c.position.x < p0.x - 1e-3 || c.position.x > p1.x + 1e-3) continue;
+                const double f = std::clamp((c.position.x - p0.x) / std::max(p1.x - p0.x, 1e-9), 0.0, 1.0);
+                const double at = p0.level + (static_cast<double>(p1.level) - p0.level) * f;
+                own = own < -1e8 ? at : std::min(own, at);
+            }
+            GIANT_CHECK(c.position.y > own - 5e-3);
+        }
+        if (width > 14.0f) {
+            // (How unevenly: the same row's bow against its mirror's across the river.)
+            for (usize i = 0; i + 1 < vs.size(); ++i) {
+                if (vs[i].fall_time >= 0.0f || vs[i + 1].position.y != vs[i].position.y) continue;
+                const double off = vs[i + 1].position.x - vs[i].position.x;
+                if (std::fabs(vs[i + 1].position.z - vs[i].position.z) < 0.1) continue;
+                most = std::max(most, std::fabs(off));
+                if (std::fabs(vs[i].position.z) < 4.0 && std::fabs(vs[i + 1].position.z) < 4.0) uneven = std::max(uneven, std::fabs(off));
+            }
+        }
+    }
+    GIANT_CHECK(most > 0.3 && uneven > 0.15);
+    // A river of very many steps stays a small part of the scene's water, and still bows; one ending in a sea too.
+    for (const bool to_sea : {false, true}) {
+        world::Water r;
+        r.name = "river";
+        r.kind = world::WaterKind::river;
+        r.flow = 2.0f;
+        double x = 0.0, level = 700.0;
+        for (int q = 0; q < 3900; ++q) {
+            r.path.push_back({x, 0.0, 30.0f, static_cast<float>(level)});
+            x += q % 2 == 1 ? 3.0 : 8.0;
+            level -= q % 2 == 1 ? 0.3 : 0.0;
+        }
+        world::Water s;
+        s.name = "sea";
+        s.kind = world::WaterKind::sea;
+        s.level = r.path.back().level;
+        std::vector<world::Water> scene{r};
+        if (to_sea) scene.push_back(s);
+        WaterMeshes m;
+        m.update(scene);
+        GIANT_CHECK(m.indices().size() / 3 < render::k_max_water_triangles / 3);
+        double bowed = 0.0;
+        for (usize i = 0; i + 1 < m.vertices().size(); ++i) {
+            const render::WaterVertex &a = m.vertices()[i], &b = m.vertices()[i + 1];
+            if (a.position.y == b.position.y && a.position.x < 1000.0 && std::fabs(a.position.x - b.position.x) < 2.5) bowed = std::max(bowed, std::fabs(a.position.x - b.position.x));
+        }
+        GIANT_CHECK(bowed > 0.3);
+    }
 }
 
 GIANT_TEST("water meshes: a river's plume stays inside the pool it runs into, never past its shore") {
