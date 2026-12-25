@@ -284,14 +284,17 @@ GIANT_TEST("swing: falling bodies and loose pieces are kept out of voxels while 
     for (int i = 0; i < 10; ++i) f.frame_step(0.0f);
     // Falling: drawn moving (in place); the block standing: not.
     GIANT_CHECK(drawn(cube).moves && !drawn(block).moves);
+    GIANT_CHECK(drawn(cube).blotches == render::Blotches::own && drawn(block).blotches == render::Blotches::world);
     GIANT_CHECK(f.run("impact", {{"point", {-2.4, 0.5, 0}}, {"radius", 1}, {"impulse", 2000}}).value["loosened"] == 1);
     for (int i = 0; i < 3; ++i) f.frame_step(0.0f);
     GIANT_CHECK(drawn(block).moves); // knocked loose, tumbling
+    GIANT_CHECK(drawn(block).blotches == render::Blotches::own); // (its grime tumbling with it)
     // Down and still a while: back in the voxel world, both.
     for (int i = 0; i < 600 && (drawn(cube).moves || drawn(block).moves); ++i) {
         f.frame_step(0.0f);
     }
     GIANT_CHECK(!drawn(cube).moves && !drawn(block).moves);
+    GIANT_CHECK(drawn(cube).blotches == render::Blotches::own && drawn(block).blotches == render::Blotches::own); // (no jump)
     GIANT_CHECK(std::fabs(drawn(cube).position.y - 0.5) < 0.05);
     // Knocked again, then made fixed while moving, a command catching the
     // physics up between frames: drawn where the scene has it, in the voxels.

@@ -32,6 +32,8 @@ VIEWS = {
     "crates": ((22.0, GROUND + 2.2, 10.0), (30.0, GROUND + 1.0, 0.0)),
     "rocks": ((-30.0, GROUND + 3.0, 18.0), (-30.0, GROUND, 0.0)),
     "grass": ((0.0, GROUND + 1.6, 40.0), (0.0, GROUND + 0.3, 60.0)),
+    "pavement": ((-120.0, GROUND + 1.8, -20.0), (0.0, GROUND + 0.5, -20.0)),
+    "face_on": ((0.0, GROUND + 1.5, 3.0), (0.0, GROUND + 1.5, 0.0)),
     "all_high": ((0.0, GROUND + 40.0, 60.0), (0.0, GROUND, 0.0)),
 }
 
@@ -63,6 +65,10 @@ def build(tool, folder):
                 yaw = ((i * 7 + j * 3 + level * 5) % 9 - 4) * 2.5
                 things.append(cube(f"crate{i}_{j}_{level}", (26.0 + 1.1 * i, GROUND + 0.5 + level, -1.0 + 1.1 * j),
                                    (1.0, 1.0, 1.0), [0.42, 0.3, 0.18], "wood", 0.8, yaw))
+    # A long pavement of slabs, seen along it: large blotches running on across them, calm far off.
+    for k in range(60):
+        things.append(cube(f"slab{k}", (-118.0 + 4.0 * k, GROUND + 0.05, -20.0), (4.0, 0.1, 6.0),
+                           [0.5, 0.5, 0.48], "concrete"))
     # Rocks: squashed spheres (stone has no surface of its own yet: concrete).
     for k in range(40):
         x = -38.0 + (k % 8) * 2.2 + ((k * 37) % 10) * 0.08
@@ -115,7 +121,9 @@ def main():
             except RuntimeError as e:
                 print(f"grime_probe: the scene would not build: {e}")
                 return 1
-            editor.hover(180)
+            # (A fixed exposure: auto exposure still settling after the build would read as grime.)
+            tool("set_render_settings", {"auto_exposure": False})
+            editor.hover(400)
             for name, (eye, look) in VIEWS.items():
                 tool("set_camera", {"position": list(eye), "look_at": list(look)})
                 for on in (True, False):
@@ -124,8 +132,13 @@ def main():
                     tool("capture_screenshot", {"max_width": 3840,
                                                 "file_name": f"grime_{name}_{'on' if on else 'off'}"})
                 tool("set_render_settings", {"grime": True})
-            # The cost: GPU passes with grime on and off in turns, from the view that shows most.
-            eye, look = VIEWS["all_high"]
+            # Shimmer: the pavement a centimetre on, grime on, to compare with its first picture.
+            eye, look = VIEWS["pavement"]
+            tool("set_camera", {"position": [eye[0] + 0.01, eye[1], eye[2]], "look_at": [look[0] + 0.01, look[1], look[2]]})
+            editor.hover(60)
+            tool("capture_screenshot", {"max_width": 3840, "file_name": "grime_pavement_on_1cm"})
+            # The cost: GPU passes with grime on and off in turns, the screen full of brick (the most it costs).
+            eye, look = VIEWS["face_on"]
             tool("set_camera", {"position": list(eye), "look_at": list(look)})
             editor.hover(120)
             totals = {True: [], False: []}

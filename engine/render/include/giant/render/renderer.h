@@ -471,6 +471,11 @@ struct Material {
     // times 1 - copy_tone / 2 to 1 + copy_tone / 2 by its Instance::seed, under decals. Meshes
     // only (not the ground, skin, an eye, hair cards or glass; not the voxel world's colours).
     float copy_tone = 0.0f;
+    // Large soft blotches (0 to 1; world::Grime::noise) noise_size metres across (0.25 to 64), in
+    // the world's own place (or as Instance::blotches says), under decals; the same meshes. The
+    // smoother the material the fainter (none under roughness 0.1: mirrors and polish stay clean).
+    float grime_noise = 0.0f;
+    float grime_noise_size = 3.0f;
 };
 
 // One of the ground's layers (FrameInput::terrain_layers), for materials
@@ -528,6 +533,12 @@ struct TerrainLayer {
     float height_blend = 10.0f; // metres
 };
 
+// Where an instance's blotches of grime lie: in the `world` (a row of pieces runs on with no seam);
+// in its `own` space, moved by its seed (what can move, a physics body or a swinging sign: they
+// ride with it); or on `none` of it (what bends out of shape, a character or cloth: they would
+// slide over it in either).
+enum class Blotches : u8 { world, own, none };
+
 struct Instance {
     DVec3 position{};
     Quat rotation{};
@@ -560,6 +571,8 @@ struct Instance {
     // tone never changes as it moves or as cells stream. 0: none, drawn at the middle tone (as
     // without grime).
     u32 seed = 0;
+    // Where its grime's blotches (Material::grime_noise) lie.
+    Blotches blotches = Blotches::world;
 };
 
 // A placement of an assembly's part (Renderer::set_assembly; geometry/assembly.h): the part's
@@ -993,7 +1006,8 @@ struct HairDraw {
 // and widens its highlights. With a shadow_id it casts shadows (the
 // nearest few in view; the id must stay the same from frame to frame, as
 // the shadows are kept by it and drawn again only when the light or what
-// is near it changes); without, it lights through walls.
+// is near it changes); without, it lights through walls, unless it has a
+// room_id: then it lights the room it is in, unshadowed.
 // point: all round; spot: a cone; rect: a glowing panel (a window, a TV, a
 // softbox, a strip light) facing `direction`, lit by its whole face (its
 // highlights are its shape, its light soft from a broad one), not a point.
@@ -1016,6 +1030,10 @@ struct LocalLight {
     float height = 1.0f;
     Vec3 right{1.0f, 0.0f, 0.0f};
     u32 shadow_id = 0;          // nonzero: casts shadows (unique among the frame's lights)
+    // Without a shadow_id, nonzero: its light is kept to the room it is in (its lit box, measured
+    // now and then from depth views round it), not let through walls and floors; unshadowed
+    // within. The same frame to frame, unique among the frame's lights (and their shadow ids).
+    u32 room_id = 0;
     float shadow_near = 0.1f;   // metres: nothing nearer the light than this casts (its own lamp's shade)
 };
 // Lights one frame shades at most (the nearest of FrameInput::lights in
@@ -2070,6 +2088,7 @@ struct RenderStats {
     u32 cells_held = 0;     // of those, cells the voxel world held whole (asked once, not instance by instance)
     u32 cells_split = 0;    // cells across the far field's distance, looked at by square (CellLook::squares)
     u32 cells_looked = 0;   // cells whose instances were looked over afresh (new or changed cells, or their meshes made again: not those that only moved in the list)
+    u32 cells_renewed = 0;  // cells changed in part (a ground tile made finer or coarser, a piece that moves), made new from what changed alone
     // Sun shadows (this frame, on the CPU; requests are a few frames old).
     bool shadows = false;     // on this frame
     u32 shadow_pages = 0;     // pages with room in the pool
@@ -2180,6 +2199,7 @@ struct RenderStats {
     u32 lights_box_hidden = 0;   // of them, hidden behind walls (counted in lights_hidden too)
     u32 lights_box_untried = 0;  // of them, shown untested: the binning's texel tests ran out
     u32 lamp_boxes_known = 0;    // lamps with every shadow face read back (a lit box)
+    u32 lamp_faces_measured = 0; // faces drawn this frame for lamps' lit boxes alone (lamps without tiles)
     u64 lamp_faces_read = 0;     // shadow faces read back so far (all frames)
     u64 lamp_readings_refused = 0; // readings dropped as drawn before casters changed unseen (all frames)
     u64 lamp_box_forgets = 0;    // times every lit box was dropped (everything changed, a setting; all frames)
@@ -2244,9 +2264,12 @@ struct RendererDesc {
     u32 assembly_instances = 1u << 18;
     u64 foliage_ground_bytes_per_frame = 2ull << 20;
     // The voxel world: its levels, and GPU memory for its bricks (2176
-    // bytes each; the default is 68 MiB).
+    // bytes each, and 4 KiB more each for their light). 0: by the GPU's own
+    // memory (voxel_bricks_for): 32768 (68 MiB) under 10 GiB, 49152 under
+    // 20 GiB, 65536 from there (a city of towers full of rooms wants ~48,000
+    // round the camera: the rest wait, a coarser level standing in).
     voxel::ClipmapDesc voxel_clipmap{};
-    u32 voxel_bricks = 32768;
+    u32 voxel_bricks = 0;
     // Sun shadow pages of 128 x 128 depths (64 KiB each; the default is
     // 128 MiB), made on the first frame with shadows. Room for two views
     // of what is on screen: when the sun steps, the pages in use are held
@@ -2348,6 +2371,8 @@ inline constexpr double k_skin_ball_slack_texels = 0.5;
 // for lamps' tiles (each lamp is tried against each box), more than k_skin_ball_lamp_boxes.
 inline constexpr u32 k_skin_ball_boxes = 256;
 inline constexpr u32 k_skin_ball_lamp_boxes = 32;
+// RendererDesc::voxel_bricks when 0: by the GPU's dedicated memory (bytes; 0: unknown).
+u32 voxel_bricks_for(u64 video_memory);
 
 // The picture's look as the image's last pass takes it (RenderSettings'
 // grade_*, vignette and film_grain, kept in range): for the renderer, and
@@ -3520,7 +3545,9 @@ private:
     // version and size) as last looked at: what each frame's passes over the instances would otherwise read
     // from every one of them, again and again.
     struct CellLook {
-        static constexpr u32 k_kept = 4; // meshes and materials at most (more: not usable)
+        // Meshes and materials at most (more: not usable, its instances looked at one by one every frame).
+        // (It was four: a floor of a tower, a dozen materials, was read instance by instance every frame.)
+        static constexpr u32 k_kept = 64;
         u64 version = 0;         // of the cell looked at (0: none)
         u32 first = 0;           // ...its place in FrameInput::instances
         u32 count = 0;
@@ -3528,11 +3555,20 @@ private:
         u64 meshes_version = 0;  // the mesh table's when a mesh was not there (looked at again once it moves)
         DVec3 lo{}, hi{};        // around its instances' bounding spheres
         DVec3 at_lo{}, at_hi{};  // around their positions
-        std::array<MeshId, k_kept> meshes{};
-        std::array<geometry::Sphere, k_kept> bounds{}; // each mesh's when looked at (another: looked at again)
-        std::array<u32, k_kept> materials{};
-        u32 mesh_count = 0, material_count = 0;
-        u16 pairs = 0; // bit mesh * k_kept + material: drawn together by an instance not kept
+        std::vector<MeshId> meshes;
+        std::vector<geometry::Sphere> bounds; // each mesh's when looked at (another: looked at again)
+        std::vector<u32> materials;
+        u32 mesh_count = 0, material_count = 0; // (the lists' sizes)
+        // The first of them are those of its instances not kept; the kept ones' (a ground tile's) come after,
+        // so a cell whose kept ones alone changed (CellRange::prev_version) has them made again alone.
+        u32 loose_meshes = 0, loose_materials = 0;
+        // By mesh: bit material, drawn together by an instance not kept (none: 0).
+        std::vector<u64> pairs;
+        bool any_pairs = false;
+        std::vector<u32> material_uses; // by material: how many of its instances not kept have it
+        // Each instance's material by its slot in `materials`, from its first (holes': unused): what is asked
+        // of a cell's materials (is it glass, does it cast) is answered without reading every instance.
+        std::vector<u8> material_of;
         double most_radius = 0.0; // the largest of its spheres (as the far field judges them)
         float most_scale = 0.0f;  // its instances' largest scale (not kept ones': wind, by its meshes' tallest top)
         bool kept_as_mesh = false; // one moves (or its sphere is no number): never left to the voxel world
@@ -3609,6 +3645,13 @@ private:
     std::vector<gpu::VoxelLevel> m_voxel_levels; // this frame's, reused
     u32 m_far_culled = 0;        // this frame: instances left to the voxel world
     u32 m_cells_whole = 0, m_cells_past = 0, m_cells_held = 0, m_cells_split = 0, m_cells_looked = 0; // this frame: RenderStats' own
+    u32 m_cells_renewed = 0;
+    // A look whose cell changed only in part (CellRange::prev_version: a ground tile made finer, a piece
+    // that moves) made new from the changed instances alone: false (the look as it was, or part made: to be
+    // looked at afresh) when they changed otherwise. Its boxes grow and never shrink, within its places' box.
+    bool renew_look(const FrameInput& frame, const CellRange& cell, CellLook& look);
+    // The kept instances' meshes and materials after the others' (false: more than CellLook::k_kept).
+    bool add_kept(const FrameInput& frame, CellLook& look);
     std::vector<u32> m_selected; // CPU culling: clusters of one instance
     std::vector<u32> m_entries;  // CPU culling: (instance, cluster) pairs, flattened
     std::vector<u32> m_wanted;   // CPU culling: groups of one instance not loaded

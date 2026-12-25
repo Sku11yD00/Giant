@@ -304,6 +304,11 @@ gpu::MaterialGrime grime_of(const Material& m, u32 flags) {
                          gpu::k_material_hair_cards | gpu::k_material_glass;
     if ((flags & own_look) != 0u) return g;
     g.copy_tone = std::isfinite(m.copy_tone) ? std::clamp(m.copy_tone, 0.0f, 1.0f) : 0.0f;
+    g.noise = std::isfinite(m.grime_noise) ? std::clamp(m.grime_noise, 0.0f, 1.0f) : 0.0f;
+    // A whole number of cells across the wrap, so the world's wrapped place shows no seam.
+    const float size = std::isfinite(m.grime_noise_size) ? std::clamp(m.grime_noise_size, 0.25f, 64.0f) : 3.0f;
+    g.noise_period = std::max(1u, static_cast<u32>(std::lround(gpu::k_grime_wrap / size)));
+    g.noise_frequency = static_cast<float>(g.noise_period / gpu::k_grime_wrap);
     return g;
 }
 
@@ -668,12 +673,21 @@ void Renderer::init_relief(const rhi::GraphicsPipelineDesc& raster) {
     }
 }
 
+u32 voxel_bricks_for(u64 video_memory) {
+    constexpr u64 gib = u64{1} << 30;
+    if (video_memory >= 20 * gib) return 65536;
+    if (video_memory >= 10 * gib) return 49152;
+    return 32768;
+}
+
 bool Renderer::init() {
     m_streamer = std::make_unique<GeometryStreamer>(m_device, m_desc.geometry_pool_bytes);
     if (!m_streamer->init()) {
         return false;
     }
-    m_voxels = std::make_unique<VoxelScene>(m_device, m_desc.voxel_clipmap, m_desc.voxel_bricks);
+    const u32 bricks =
+        m_desc.voxel_bricks != 0 ? m_desc.voxel_bricks : voxel_bricks_for(m_device.adapter().dedicated_video_memory);
+    m_voxels = std::make_unique<VoxelScene>(m_device, m_desc.voxel_clipmap, bricks);
     m_store = std::make_unique<InstanceStore>(m_device);
     m_paint = std::make_unique<GroundTileStore>(m_device);
     m_foliage_heights = std::make_unique<GroundTileStore>(m_device, u64{1} << 28, 4, "foliage heights");
@@ -4237,7 +4251,8 @@ bool Renderer::ensure_local_atlas() {
     if (m_local_atlas.valid()) return true;
     if (m_local_atlas_failed || m_local_shadows->tiles() == 0) return false;
     rhi::BufferDesc desc;
-    desc.size = u64{m_local_shadows->tiles()} * k_local_shadow_size * k_local_shadow_size * 4;
+    // (And past them, room for the faces drawn for lit boxes alone: LocalShadows::measure.)
+    desc.size = (u64{m_local_shadows->tiles()} + k_lamp_measure_faces / 4) * k_local_shadow_size * k_local_shadow_size * 4;
     desc.usage = rhi::BufferUsage::shader_read | rhi::BufferUsage::shader_write;
     desc.memory = rhi::Memory::gpu;
     desc.name = "local light shadow tiles";
@@ -4377,7 +4392,11 @@ void Renderer::draw_local_shadows(rhi::CommandList& cmd, FrameData& data, const 
         cmd.dispatch(page_words / 4 / 64, push.count);
     }
     cmd.barrier(m_local_atlas, rhi::ResourceState::shader_write); // cleared before drawn
-    if (data.instance_count == 0) m_local_drawn = static_cast<u32>(faces.size()); // drawn empty
+    // (Counted: the shadow tiles' faces, not those drawn for lit boxes alone past them.)
+    const auto shadow_face = [&](const LocalShadows::Face& f) { return f.tile < m_local_shadows->tiles() * 4; };
+    if (data.instance_count == 0) {
+        m_local_drawn = static_cast<u32>(std::count_if(faces.begin(), faces.end(), shadow_face)); // drawn empty
+    }
     // A light's faces drawn this frame (plan keeps them together) share one
     // culling: what is within its reach (a lone face: what it sees), each
     // face then rasterising that into its tile (the rest clipped). The cull
@@ -4475,7 +4494,7 @@ void Renderer::draw_local_shadows(rhi::CommandList& cmd, FrameData& data, const 
             ++m_shadow_draws;
         }
         cmd.end_render_pass();
-        ++m_local_drawn;
+        if (shadow_face(f)) ++m_local_drawn;
     }
     cmd.barrier(m_local_atlas, rhi::ResourceState::shader_read);
     measure_lamp_faces(cmd);
@@ -4542,10 +4561,19 @@ void Renderer::plan_shadows(const FrameInput& frame, bool on) {
     const auto one = [&](u32 i) { m_casts[i] = glass_of(frame.instances[i].material) ? 0 : 1; };
     each_valid(
         [&](const DrawnCell& c) {
-            bool glass = false;
-            for (u32 k = 0; k < c.look->material_count; ++k) glass = glass || glass_of(c.look->materials[k]);
+            std::array<u8, CellLook::k_kept> casts{}; // by the look's materials
+            bool all = true;
+            for (u32 k = 0; k < c.look->material_count; ++k) {
+                casts[k] = glass_of(c.look->materials[k]) ? 0 : 1;
+                all = all && casts[k] != 0;
+            }
+            if (all) {
+                for (u32 s = c.at; s < c.at + c.drawn; ++s) m_casts[m_valid[s]] = 1;
+                return;
+            }
             for (u32 s = c.at; s < c.at + c.drawn; ++s) {
-                m_casts[m_valid[s]] = glass ? (glass_of(frame.instances[m_valid[s]].material) ? 0 : 1) : 1;
+                const u32 i = m_valid[s];
+                m_casts[i] = casts[c.look->material_of[i - c.look->first]];
             }
         },
         one);
@@ -4595,6 +4623,11 @@ const Renderer::CellLook* Renderer::cell_look(const FrameInput& frame, const Cel
             if (same) return &look;
         }
     }
+    if (look.usable && cell.prev_version != 0 && look.version == cell.prev_version && look.first == cell.first &&
+        look.count == cell.count && renew_look(frame, cell, look)) {
+        ++m_cells_renewed;
+        return &look;
+    }
     ++m_cells_looked;
     look.version = cell.version;
     look.first = cell.first;
@@ -4602,19 +4635,26 @@ const Renderer::CellLook* Renderer::cell_look(const FrameInput& frame, const Cel
     look.usable = false;
     look.meshes_version = 0;
     look.mesh_count = look.material_count = 0;
+    look.meshes.clear();
+    look.bounds.clear();
+    look.materials.clear();
+    look.pairs.clear();
+    look.any_pairs = false;
+    look.material_uses.clear();
     look.most_radius = 0.0;
     look.most_scale = 0.0f;
     look.kept_as_mesh = false;
-    look.pairs = 0;
     look.finite = true;
     look.holes.clear(); // (its room kept)
     look.kept.clear();
     look.square.assign(cell.count, 0);
+    look.material_of.assign(cell.count, 0);
     look.places = {}; // (worked out again when split: split_places)
     m_look_spheres.clear();
     constexpr double inf = std::numeric_limits<double>::infinity();
     look.lo = look.at_lo = {inf, inf, inf};
     look.hi = look.at_hi = {-inf, -inf, -inf};
+    u32 mesh_slot = 0, material_slot = 0;
     for (u32 i = cell.first; i < cell.first + cell.count; ++i) {
         const Instance& in = frame.instances[i];
         if (in.mesh == k_no_mesh) {
@@ -4626,23 +4666,37 @@ const Renderer::CellLook* Renderer::cell_look(const FrameInput& frame, const Cel
             look.meshes_version = m_meshes_version; // (its bounds are not known yet)
             return nullptr;
         }
-        u32 k = 0;
-        while (k < look.mesh_count && look.meshes[k] != in.mesh) ++k;
-        if (k == look.mesh_count) {
-            if (k == CellLook::k_kept) return nullptr;
-            look.meshes[k] = in.mesh;
-            look.bounds[k] = m->bounds;
-            ++look.mesh_count;
+        // (Most runs of a cell's instances share their mesh and material: the last ones' slots first. The
+        // kept ones' are added after the walk: add_kept.)
+        if (!in.always_mesh) {
+            if (mesh_slot >= look.mesh_count || look.meshes[mesh_slot] != in.mesh) {
+                mesh_slot = 0;
+                while (mesh_slot < look.mesh_count && look.meshes[mesh_slot] != in.mesh) ++mesh_slot;
+                if (mesh_slot == look.mesh_count) {
+                    if (mesh_slot == CellLook::k_kept) return nullptr;
+                    look.meshes.push_back(in.mesh);
+                    look.bounds.push_back(m->bounds);
+                    look.pairs.push_back(0);
+                    ++look.mesh_count;
+                }
+            }
+            if (material_slot >= look.material_count || look.materials[material_slot] != in.material) {
+                material_slot = 0;
+                while (material_slot < look.material_count && look.materials[material_slot] != in.material) {
+                    ++material_slot;
+                }
+                if (material_slot == look.material_count) {
+                    if (material_slot == CellLook::k_kept) return nullptr;
+                    look.materials.push_back(in.material);
+                    look.material_uses.push_back(0);
+                    ++look.material_count;
+                }
+            }
+            look.pairs[mesh_slot] |= u64{1} << material_slot;
+            look.material_of[i - cell.first] = static_cast<u8>(material_slot);
+            look.any_pairs = true;
+            ++look.material_uses[material_slot];
         }
-        const u32 mesh_slot = k;
-        k = 0;
-        while (k < look.material_count && look.materials[k] != in.material) ++k;
-        if (k == look.material_count) {
-            if (k == CellLook::k_kept) return nullptr;
-            look.materials[k] = in.material;
-            ++look.material_count;
-        }
-        if (!in.always_mesh) look.pairs |= static_cast<u16>(1u << (mesh_slot * CellLook::k_kept + k));
         // As the far field judges it (left_to_voxels): the mesh's sphere at the largest scale.
         const geometry::Sphere& b = m->bounds;
         const Vec3 c = rotate(in.rotation, Vec3{b.center.x * in.scale.x, b.center.y * in.scale.y, b.center.z * in.scale.z});
@@ -4669,6 +4723,9 @@ const Renderer::CellLook* Renderer::cell_look(const FrameInput& frame, const Cel
         look.finite = look.finite && std::isfinite(centre.x) && std::isfinite(centre.y) && std::isfinite(centre.z) &&
                       std::isfinite(in.position.x) && std::isfinite(in.position.y) && std::isfinite(in.position.z);
     }
+    look.loose_meshes = look.mesh_count;
+    look.loose_materials = look.material_count;
+    if (!add_kept(frame, look)) return nullptr;
     look.usable = look.finite;
     // Its squares, of its places' box (x and z).
     for (CellLook::Square& q : look.squares) {
@@ -4697,6 +4754,94 @@ const Renderer::CellLook* Renderer::cell_look(const FrameInput& frame, const Cel
         }
     }
     return look.usable ? &look : nullptr;
+}
+
+bool Renderer::add_kept(const FrameInput& frame, CellLook& look) {
+    look.meshes.resize(look.loose_meshes);
+    look.bounds.resize(look.loose_meshes);
+    look.pairs.resize(look.loose_meshes);
+    look.materials.resize(look.loose_materials);
+    look.mesh_count = look.loose_meshes;
+    look.material_count = look.loose_materials;
+    for (const u32 r : look.kept) {
+        const Instance& in = frame.instances[look.first + r];
+        const geometry::ClusterMesh* m = mesh(in.mesh);
+        if (m == nullptr) return false; // (not so: looked at with its mesh there)
+        if (std::find(look.meshes.begin(), look.meshes.end(), in.mesh) == look.meshes.end()) {
+            if (look.mesh_count == CellLook::k_kept) return false;
+            look.meshes.push_back(in.mesh);
+            look.bounds.push_back(m->bounds);
+            look.pairs.push_back(0); // (kept ones draw no pairs)
+            ++look.mesh_count;
+        }
+        const auto slot = std::find(look.materials.begin(), look.materials.end(), in.material);
+        look.material_of[r] = static_cast<u8>(slot - look.materials.begin());
+        if (slot == look.materials.end()) {
+            if (look.material_count == CellLook::k_kept) return false;
+            look.materials.push_back(in.material);
+            ++look.material_count;
+        }
+    }
+    return true;
+}
+
+bool Renderer::renew_look(const FrameInput& frame, const CellRange& cell, CellLook& look) {
+    if (cell.changed_first > cell.count || cell.changed_count > cell.count - cell.changed_first) return false;
+    // (The meshes as when looked at: their bounds too.)
+    for (u32 k = 0; k < look.loose_meshes; ++k) {
+        const geometry::ClusterMesh* m = mesh(look.meshes[k]);
+        if (m == nullptr || !(m->bounds.center == look.bounds[k].center) || m->bounds.radius != look.bounds[k].radius) {
+            return false;
+        }
+    }
+    const auto listed = [](const std::vector<u32>& list, u32 r) { return std::binary_search(list.begin(), list.end(), r); };
+    for (u32 r = cell.changed_first; r < cell.changed_first + cell.changed_count; ++r) {
+        const Instance& in = frame.instances[cell.first + r];
+        const bool hole = in.mesh == k_no_mesh;
+        if (hole != listed(look.holes, r)) return false;
+        if (hole) continue;
+        // Kept if it was, with a mesh there, its place within the box round the places (the squares are of
+        // that box: a place past it moves them all), its sphere a number.
+        if (in.always_mesh != listed(look.kept, r)) return false;
+        const geometry::ClusterMesh* m = mesh(in.mesh);
+        if (m == nullptr) return false;
+        const geometry::Sphere& b = m->bounds;
+        const Vec3 c = rotate(in.rotation, Vec3{b.center.x * in.scale.x, b.center.y * in.scale.y, b.center.z * in.scale.z});
+        const double radius = static_cast<double>(stand_in_radius_of(*m, in.scale));
+        const DVec3 centre = in.position + DVec3{c.x, c.y, c.z};
+        const DVec3& p = in.position;
+        if (!(p.x >= look.at_lo.x && p.x <= look.at_hi.x && p.y >= look.at_lo.y && p.y <= look.at_hi.y &&
+              p.z >= look.at_lo.z && p.z <= look.at_hi.z) ||
+            !std::isfinite(centre.x) || !std::isfinite(centre.y) || !std::isfinite(centre.z)) {
+            return false;
+        }
+        if (in.always_mesh) continue; // (its mesh and material: add_kept)
+        // Another: of a mesh and material the look has, moving only if the cell was one with a moving one
+        // (it starts or comes to rest: looked at afresh, once). It stays of its square, which grows.
+        const auto slot = std::find(look.meshes.begin(), look.meshes.begin() + look.loose_meshes, in.mesh);
+        const u32 material = look.material_of[r];
+        const float scale = std::max({std::fabs(in.scale.x), std::fabs(in.scale.y), std::fabs(in.scale.z)});
+        if (slot == look.meshes.begin() + look.loose_meshes || look.materials[material] != in.material ||
+            in.moves != look.kept_as_mesh || !std::isfinite(radius) || !std::isfinite(scale)) {
+            return false;
+        }
+        look.pairs[static_cast<usize>(slot - look.meshes.begin())] |= u64{1} << material;
+        look.most_radius = std::max(look.most_radius, radius);
+        look.most_scale = std::max(look.most_scale, scale);
+        const auto grow = [&](DVec3& lo, DVec3& hi, const DVec3& at, double by) {
+            lo = {std::min(lo.x, at.x - by), std::min(lo.y, at.y - by), std::min(lo.z, at.z - by)};
+            hi = {std::max(hi.x, at.x + by), std::max(hi.y, at.y + by), std::max(hi.z, at.z + by)};
+        };
+        CellLook::Square& q = look.squares[look.square[r]];
+        grow(look.lo, look.hi, centre, radius);
+        grow(q.lo, q.hi, centre, radius);
+        grow(q.at_lo, q.at_hi, p, 0.0);
+        q.stand_ins_stamp = 0;
+        if (!look.places.empty()) look.places[r] = {centre, radius};
+    }
+    if (!add_kept(frame, look)) return false;
+    look.version = cell.version;
+    return true;
 }
 
 void Renderer::split_places(const FrameInput& frame, const CellRange& cell, CellLook& look) {
@@ -4832,10 +4977,22 @@ void Renderer::sway_shadows(const FrameInput& frame) {
     each_valid(
         [&](const DrawnCell& c) {
             bool sways = false;
+            std::array<bool, CellLook::k_kept> swaying{}; // by the look's materials
+            usize swaying_count = 0;                      // of its instances not kept
             for (u32 k = 0; k < c.look->material_count; ++k) {
-                sways = sways || m_material_sways[std::min<usize>(c.look->materials[k], material_limit)] != 0;
+                swaying[k] = m_material_sways[std::min<usize>(c.look->materials[k], material_limit)] != 0;
+                sways = sways || swaying[k];
+                if (swaying[k] && k < c.look->loose_materials) swaying_count += c.look->material_uses[k];
             }
             if (!sways || !(nearest2(c.look->at_lo, c.look->at_hi, eye) < wind_distance * wind_distance)) {
+                return;
+            }
+            // Few of its instances sway (a plant in a tower): those one by one. (By squares, the plant would
+            // have the whole tower's height of pages drawn again, leaning as its largest wall would.)
+            if (swaying_count * 8 < c.look->count) {
+                for (u32 s = c.at; s < c.at + c.drawn; ++s) {
+                    if (swaying[c.look->material_of[m_valid[s] - c.look->first]]) one(m_valid[s]);
+                }
                 return;
             }
             // A cell drawn whole, none of whose meshes is skinned: by its squares' boxes (CellLook::squares,
@@ -4850,9 +5007,9 @@ void Renderer::sway_shadows(const FrameInput& frame) {
             // (Its kept ones, a cell's ground tile among them, go one by one: their meshes and materials,
             // a tile's top hundreds of metres up, are not the squares'. CellLook::pairs: which of its meshes
             // its other instances draw with which of its materials.)
-            bool by_square = look.pairs != 0;
+            bool by_square = look.any_pairs;
             for (u32 k = 0; by_square && k < look.mesh_count; ++k) {
-                const bool used = (look.pairs >> (k * CellLook::k_kept) & 0xFu) != 0;
+                const bool used = look.pairs[k] != 0;
                 by_square = !used || m_meshes[look.meshes[k]].skin == nullptr;
             }
             if (grid && by_square && look.usable && c.drawn + look.holes.size() == look.count) {
@@ -4862,7 +5019,7 @@ void Renderer::sway_shadows(const FrameInput& frame) {
                 for (u32 k = 0; k < look.mesh_count; ++k) {
                     const float top = m_meshes[look.meshes[k]].top;
                     for (u32 j = 0; j < look.material_count; ++j) {
-                        if ((look.pairs >> (k * CellLook::k_kept + j) & 1u) == 0) continue;
+                        if ((look.pairs[k] >> j & 1u) == 0) continue;
                         const auto& lean = m_material_lean[std::min<usize>(look.materials[j], material_limit)];
                         reach = std::max(reach, lean.first * top * look.most_scale + lean.second);
                     }
@@ -5788,7 +5945,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     m_drawn_cells.clear();
     m_valid_alone.clear();
-    m_cells_whole = m_cells_past = m_cells_held = m_cells_split = m_cells_looked = 0;
+    m_cells_whole = m_cells_past = m_cells_held = m_cells_split = m_cells_looked = m_cells_renewed = 0;
     const auto one = [&](u32 i) {
         const Instance& in = frame.instances[i];
         const geometry::ClusterMesh* m = mesh(in.mesh);
@@ -5882,9 +6039,13 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         // never another's); the rest worked out afresh. (Put in place only here, so the runs' looks stay
         // where they are for the frame.)
         // (Most frames every cell is where it was: nothing moved.)
+        // (A cell changed in part from the version last looked at keeps that look too: CellRange::prev_version.)
+        const auto look_of = [](const CellLook& look, const CellRange& c) {
+            return look.version == c.version || (c.prev_version != 0 && look.version == c.prev_version);
+        };
         bool in_place = m_cell_looks.size() == frame.cells.size();
         for (usize ci = 0; in_place && ci < frame.cells.size(); ++ci) {
-            in_place = m_cell_looks[ci].version == frame.cells[ci].version;
+            in_place = look_of(m_cell_looks[ci], frame.cells[ci]);
         }
         if (!in_place) {
             m_look_at.clear();
@@ -5893,7 +6054,10 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             }
             m_next_looks.resize(frame.cells.size());
             for (usize ci = 0; ci < frame.cells.size(); ++ci) {
-                const auto was = m_look_at.find(frame.cells[ci].version);
+                auto was = m_look_at.find(frame.cells[ci].version);
+                if (was == m_look_at.end() && frame.cells[ci].prev_version != 0) {
+                    was = m_look_at.find(frame.cells[ci].prev_version);
+                }
                 if (was != m_look_at.end()) {
                     std::swap(m_next_looks[ci], m_cell_looks[was->second]);
                     m_cell_looks[was->second].version = 0; // (taken)
@@ -6103,9 +6267,16 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         // (Cells drawn whole with no glass are passed over; the first glass in view ends the looking.)
         each_valid(
             [&](const DrawnCell& c) {
-                bool glass = false;
-                for (u32 g = 0; g < c.look->material_count; ++g) glass = glass || glass_of(c.look->materials[g]);
-                for (u32 at = c.at; glass && !m_glass_in_view && at < c.at + c.drawn; ++at) glass_one(m_valid[at]);
+                bool any = false;
+                std::array<bool, CellLook::k_kept> glass{}; // by the look's materials
+                for (u32 g = 0; g < c.look->material_count; ++g) {
+                    glass[g] = glass_of(c.look->materials[g]);
+                    any = any || glass[g];
+                }
+                for (u32 at = c.at; any && !m_glass_in_view && at < c.at + c.drawn; ++at) {
+                    const u32 i = m_valid[at];
+                    if (glass[c.look->material_of[i - c.look->first]]) glass_one(i);
+                }
             },
             glass_one);
     }
@@ -6329,7 +6500,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     bool any_grime = false;
     for (usize i = 0; i < material_limit; ++i) {
         m_gpu_grime.push_back(grime_of(frame.materials[i], m_gpu_materials[i].flags));
-        any_grime = any_grime || m_gpu_grime.back().copy_tone > 0.0f;
+        any_grime = any_grime || m_gpu_grime.back().copy_tone > 0.0f || m_gpu_grime.back().noise > 0.0f;
     }
     m_gpu_grime.push_back(gpu::MaterialGrime{});
     data.grime = any_grime ? cmd.upload(bytes_of(m_gpu_grime)) : rhi::TransientMemory{};
@@ -6656,7 +6827,16 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             return s != k_merged_light ? frame.lights[s] : m_light_bins->merged_lamps[m_light_bins->merged_at[i]];
         };
         for (usize i = 0; i < m_light_bins->sources.size(); ++i) any = any || lamp_of(i).shadow_id != 0;
-        if (any && ensure_local_atlas()) {
+        // Lamps whose lit box comes from measuring alone (no tile: without shadows, or none to be
+        // had), nearest first as binned (LocalShadows::measure picks those still wanting one).
+        std::vector<ShadowCandidate> measures;
+        if (boxes_on) {
+            for (u32 i = 0; i < m_light_bins->sources.size(); ++i) {
+                const LocalLight& l = lamp_of(i);
+                if (LocalShadows::box_key(l) != 0) measures.push_back({i, &l});
+            }
+        }
+        if ((any || !measures.empty()) && ensure_local_atlas()) {
             if (!m_local_were_on) {
                 // Casters may have changed meanwhile (the lit boxes heard of it: note_changes).
                 m_local_shadows->invalidate_all(false);
@@ -6693,6 +6873,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                                   std::clamp<u32>(settings.local_shadow_faces_per_frame, 1u, 384u),
                                   m_light_bins->hidden_shadows);
             m_local_planned = true;
+            if (!measures.empty()) m_local_shadows->measure(measures);
             const std::vector<LocalShadows::Shadowed>& shadowed = m_local_shadows->shadowed();
             for (u32 i = 0; i < shadowed.size(); ++i) {
                 const u32 which = shadowed[i].light;
@@ -7237,6 +7418,13 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         extras.grime_offset = static_cast<u32>(data.grime.offset);
         extras.grime_count = data.material_count;
         extras.grime_on = 1u;
+        const auto wrap = [](double v) {
+            const double m = std::fmod(v, gpu::k_grime_wrap);
+            return std::isfinite(m) ? static_cast<float>(m < 0.0 ? m + gpu::k_grime_wrap : m) : 0.0f;
+        };
+        extras.grime_place[0] = wrap(frame.view.position.x);
+        extras.grime_place[1] = wrap(frame.view.position.y);
+        extras.grime_place[2] = wrap(frame.view.position.z);
     }
     const bool shadows = m_shadows_on && data.shadow_table.data != nullptr && data.shadow_levels.data != nullptr;
     // Nothing the far field could show (no level has stand-ins): no march.
@@ -9160,6 +9348,7 @@ void Renderer::finish_stats(const FrameData& data) {
     m_stats.lamp_faces_read = m_local_shadows->faces_read();
     m_stats.lamp_readings_refused = m_local_shadows->readings_refused();
     m_stats.lamp_box_forgets = m_local_shadows->forgets();
+    m_stats.lamp_faces_measured = m_local_planned ? m_local_shadows->measured() : 0u;
     m_stats.local_shadows = data.local_shadows;
     m_stats.local_shadow_drawn = m_local_drawn;
     m_stats.local_shadow_culls = m_local_culls;
@@ -9328,6 +9517,7 @@ void Renderer::copy_streaming_stats() {
     m_stats.cells_held = m_cells_held;
     m_stats.cells_split = m_cells_split;
     m_stats.cells_looked = m_cells_looked;
+    m_stats.cells_renewed = m_cells_renewed;
     const ShadowStats& sh = m_shadows->stats();
     m_stats.shadows = m_shadows_on;
     m_stats.shadow_pages = m_shadows_on ? sh.resident : 0u;

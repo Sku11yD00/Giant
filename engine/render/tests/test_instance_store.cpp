@@ -75,9 +75,10 @@ GIANT_TEST("instance store: a copy's tone rides over its material's index, sprea
     GIANT_CHECK(least > share * 0.5 && most < share * 2.0);
     // Neighbouring ids are not neighbouring tones (two walls side by side differ).
     u32 close = 0;
+    constexpr int k_near = static_cast<int>(gpu::k_copy_tones / 32);
     for (u32 seed = 0; seed < 1000; ++seed) {
         const int d = static_cast<int>(copy_tone_of(seed)) - static_cast<int>(copy_tone_of(seed + 1));
-        close += (d > -16 && d < 16) ? 1u : 0u;
+        close += (d > -k_near && d < k_near) ? 1u : 0u;
     }
     GIANT_CHECK(close < 100);
     // On the GPU: the material's index under the tone, the flags over it, each read back whole,
@@ -89,9 +90,11 @@ GIANT_TEST("instance store: a copy's tone rides over its material's index, sprea
     a.seed = 12345;
     a.laid = true;
     a.always_mesh = true;
+    a.blotches = Blotches::own;
     Instance b = at(2.0, 1.0);
     b.material = 1;
     b.seed = 0xFFFFFFFFu;
+    b.blotches = Blotches::none;
     const std::vector<Instance> in = {a, b};
     GIANT_CHECK(s.update(in, {}, DVec3{}, {0, 1}, gpu::k_material_index_mask));
     const std::vector<u8> bytes = s.device->read_buffer(s.store->buffer());
@@ -102,7 +105,9 @@ GIANT_TEST("instance store: a copy's tone rides over its material's index, sprea
     GIANT_CHECK(((ga.material >> gpu::k_copy_tone_shift) & (gpu::k_copy_tones - 1u)) == copy_tone_of(12345));
     GIANT_CHECK(((gb.material >> gpu::k_copy_tone_shift) & (gpu::k_copy_tones - 1u)) == copy_tone_of(0xFFFFFFFFu));
     GIANT_CHECK((ga.material & gpu::k_laid_bit) != 0u && (ga.material & gpu::k_always_mesh_bit) != 0u);
-    GIANT_CHECK((gb.material & (gpu::k_laid_bit | gpu::k_always_mesh_bit)) == 0u);
+    GIANT_CHECK((ga.material & gpu::k_blotches_own_bit) != 0u && (ga.material & gpu::k_blotches_none_bit) == 0u);
+    GIANT_CHECK((gb.material & gpu::k_blotches_none_bit) != 0u);
+    GIANT_CHECK((gb.material & (gpu::k_laid_bit | gpu::k_always_mesh_bit | gpu::k_blotches_own_bit)) == 0u);
     // Out of range: the default, the mask's whole value, with the tone untouched over it.
     Instance c = at(3.0, 1.0);
     c.material = gpu::k_material_index_mask + 5;

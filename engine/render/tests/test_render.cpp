@@ -8,6 +8,7 @@
 #include "streaming.h"
 
 #include <algorithm>
+#include <utility>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -327,13 +328,15 @@ GIANT_TEST("render: instances by world cell are drawn and left to the far field 
     cell(-510.0, 0.0, 96, 3);    // straddling 500 m: by square, some within, some across, some past
     cell(300.0, -1200.0, 12, 4); // far, one always a mesh
     instances[cells[3].first + 1].always_mesh = true;
-    cell(40.0, -900.0, 12, 6); // far, more materials than a cell's look keeps: one by one
+    cell(40.0, -900.0, 12, 6); // far, of several materials
     for (u32 i = 0; i < 12; ++i) instances[cells[4].first + i].material = std::array<u32, 5>{0, 2, 3, 4, 5}[i % 5];
     cell(-40.0, -80.0, 8, 7); // near, with glass
     instances[cells[5].first + 2].material = 1;
     cell(60.0, -2000.0, 4, 10); // far, always meshes only (a ground tile alone): drawn whole, never the voxel world's
     for (u32 i = 0; i < 4; ++i) instances[cells[6].first + i].always_mesh = true;
-    std::vector<Material> materials(6);
+    cell(-200.0, -40.0, 90, 40); // near, more materials than a cell's look keeps (64): one by one
+    for (u32 i = 0; i < 90; ++i) instances[cells[7].first + i].material = 6 + i;
+    std::vector<Material> materials(96);
     materials[1].glass = true;
     FrameInput frame;
     frame.instances = instances;
@@ -399,6 +402,81 @@ GIANT_TEST("render: instances by world cell are drawn and left to the far field 
     }
     by_cell = s.draw(frame);
     GIANT_CHECK(same(by_cell, alone) && by_cell.cells_looked == 0);
+    // Only the cell of too many materials was looked at one by one: the one of five is held or split as any.
+    GIANT_CHECK(by_cell.cells_whole + by_cell.cells_past + by_cell.cells_split == cells.size() - 1);
+    {
+        // A cell changed only in an always mesh (a ground tile made finer under a tower): made new from that
+        // one alone, and all as when the whole cell is looked over.
+        const Instance was = instances[cells[3].first + 1];
+        Instance& tile = instances[cells[3].first + 1];
+        u64 version = 30;
+        const auto change = [&](u32 first, u32 count, bool promised) {
+            cells[3].prev_version = promised ? cells[3].version : 0;
+            cells[3].changed_first = first;
+            cells[3].changed_count = count;
+            cells[3].version = version++;
+            frame.cells = cells;
+            return s.draw(frame);
+        };
+        const auto as_afresh = [&](const RenderStats& renewed) {
+            keep();
+            const RenderStats afresh = change(0, 0, false);
+            return afresh.cells_looked == 1 && afresh.cells_renewed == 0 && same(afresh, renewed) &&
+                   afresh.cells_past == renewed.cells_past && afresh.cells_whole == renewed.cells_whole;
+        };
+        tile.mesh = s.renderer->builtin(BuiltinMesh::cube);
+        tile.material = 3; // (new to the cell, as the mesh is)
+        RenderStats st = change(1, 1, true);
+        GIANT_CHECK(st.cells_renewed == 1 && st.cells_looked == 0 && as_afresh(st));
+        // (Glass now: it casts no more. The materials' slots follow it.)
+        tile.material = 1;
+        st = change(1, 1, true);
+        GIANT_CHECK(st.cells_renewed == 1 && st.cells_looked == 0);
+        GIANT_CHECK(s.renderer->casting_instances()[cells[3].first + 1] == 0 && as_afresh(st));
+        tile.material = 3;
+        st = change(1, 1, true);
+        GIANT_CHECK(st.cells_renewed == 1 && s.renderer->casting_instances()[cells[3].first + 1] == 1 && as_afresh(st));
+        // A piece moved among the cell's places, and the tile with it: from the two alone too.
+        const Instance piece = instances[cells[3].first];
+        instances[cells[3].first].position.x += 3.0;
+        st = change(0, 2, true);
+        GIANT_CHECK(st.cells_renewed == 1 && st.cells_looked == 0);
+        instances[cells[3].first] = piece;
+        st = change(0, 2, true);
+        GIANT_CHECK(st.cells_renewed == 1 && st.cells_looked == 0);
+        // One of a material not its own before, or that starts to move, comes to rest: the whole cell.
+        instances[cells[3].first].material = 4;
+        st = change(0, 1, true);
+        GIANT_CHECK(st.cells_renewed == 0 && st.cells_looked == 1);
+        instances[cells[3].first] = piece;
+        change(0, 1, false);
+        instances[cells[3].first].moves = true;
+        st = change(0, 1, true);
+        GIANT_CHECK(st.cells_renewed == 0 && st.cells_looked == 1);
+        instances[cells[3].first] = piece;
+        st = change(0, 1, true);
+        GIANT_CHECK(st.cells_renewed == 0 && st.cells_looked == 1);
+        // One no longer an always mesh, gone, or out of the cell's places: the whole cell looked over.
+        tile.always_mesh = false;
+        st = change(1, 1, true);
+        GIANT_CHECK(st.cells_renewed == 0 && st.cells_looked == 1);
+        tile = was;
+        change(1, 1, false);
+        tile.position.x += 500.0;
+        st = change(1, 1, true);
+        GIANT_CHECK(st.cells_renewed == 0 && st.cells_looked == 1);
+        tile = was;
+        change(1, 1, false);
+        tile.mesh = k_no_mesh;
+        st = change(1, 1, true);
+        GIANT_CHECK(st.cells_renewed == 0 && st.cells_looked == 1);
+        tile = was;
+        change(1, 1, false);
+        st = change(1, 1000, true); // (a promise past the cell's end: not taken)
+        GIANT_CHECK(st.cells_renewed == 0 && st.cells_looked == 1);
+    }
+    by_cell = settle();
+    GIANT_CHECK(by_cell.cells_looked == 0);
     // Never a tree missing, even before the voxel world has caught up: each with a mesh drawn or held.
     u32 with_mesh = 0;
     for (const Instance& in : instances) with_mesh += in.mesh != k_no_mesh ? 1u : 0u;
@@ -467,6 +545,73 @@ GIANT_TEST("render: instances by world cell are drawn and left to the far field 
     frame.cells = cells;
     by_cell = s.draw(frame);
     GIANT_CHECK(same(by_cell, rebuilt) && by_cell.cells_whole + 1 == whole_small);
+}
+
+GIANT_TEST("render: a cell of up to 64 meshes and materials is drawn whole, each instance casting by its own") {
+    NullScene s;
+    if (s.renderer == nullptr) return;
+    std::vector<Material> materials(100);
+    materials[63].glass = true; // (casts no shadow)
+    materials[70].glass = true;
+    std::vector<Instance> instances;
+    std::vector<CellRange> cells(1);
+    FrameInput frame;
+    frame.materials = materials;
+    u64 version = 1;
+    // Pieces of `count` materials, in runs and out of order, and a ground tile (always a mesh) of `tile`.
+    const auto build = [&](u32 count, u32 tile) {
+        instances.clear();
+        for (u32 i = 0; i < count * 3; ++i) {
+            Instance in;
+            in.mesh = s.renderer->builtin(i % 2 == 0 ? BuiltinMesh::sphere : BuiltinMesh::cube);
+            in.material = i < count ? i : (i * 7) % count;
+            in.position = {static_cast<double>(i % 16) - 8.0, static_cast<double>(i / 16), -30.0};
+            instances.push_back(in);
+        }
+        Instance ground;
+        ground.mesh = s.renderer->builtin(BuiltinMesh::cube);
+        ground.material = tile;
+        ground.always_mesh = true;
+        ground.position = {0.0, 1.0, -30.0};
+        instances.push_back(ground);
+        cells[0] = {};
+        cells[0].count = static_cast<u32>(instances.size());
+        cells[0].version = version++;
+        frame.instances = instances;
+        frame.cells = cells;
+    };
+    const auto casts_right = [&] {
+        const std::span<const u8> casting = s.renderer->casting_instances();
+        bool right = casting.size() == instances.size();
+        for (usize i = 0; right && i < instances.size(); ++i) {
+            right = (casting[i] != 0) == !materials[instances[i].material].glass;
+        }
+        return right && s.renderer->drawn_instances().size() == instances.size();
+    };
+    build(64, 5);
+    s.settle(frame);
+    RenderStats st = s.draw(frame);
+    GIANT_CHECK(st.cells_whole == 1 && casts_right());
+    // The tile of a 65th material: too many, one by one and drawn the same.
+    build(64, 70);
+    st = s.draw(frame);
+    GIANT_CHECK(st.cells_whole == 0 && casts_right());
+    build(65, 5);
+    st = s.draw(frame);
+    GIANT_CHECK(st.cells_whole == 0 && casts_right());
+    // 40 materials, the tile's one of theirs, then glass of its own, then theirs again: renewed alone.
+    build(40, 5);
+    st = s.draw(frame);
+    GIANT_CHECK(st.cells_whole == 1 && casts_right());
+    for (const u32 tile : {70u, 6u, 63u, 80u}) {
+        instances.back().material = tile;
+        cells[0].prev_version = cells[0].version;
+        cells[0].version = version++;
+        cells[0].changed_first = cells[0].count - 1;
+        cells[0].changed_count = 1;
+        st = s.draw(frame);
+        GIANT_CHECK(st.cells_whole == 1 && st.cells_renewed == 1 && st.cells_looked == 0 && casts_right());
+    }
 }
 
 GIANT_TEST("render: with the voxel pool full, far instances stay meshes") {
@@ -1633,6 +1778,134 @@ GIANT_TEST("render: d3d12 copies of one material differ in brightness by their s
         GIANT_CHECK(std::abs(at(off, left) - at(off, middle)) <= 2 && std::abs(at(off, right) - at(off, middle)) <= 2);
         GIANT_CHECK(at(on, left) < at(off, left) - 20 && at(on, right) > at(off, right) + 15);
         GIANT_CHECK(std::abs(at(on, middle) - at(off, middle)) <= 2);
+    }
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
+GIANT_TEST("render: d3d12 grime's blotches lie in the world without a seam at its wrap, and ride with what can move") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 96, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.4f, 0.4f, 0.4f};
+    materials[0].roughness = 0.9f;
+    materials[0].grime_noise_size = 3.0f; // (1365 cells round the wrap: no power of two)
+    std::vector<Instance> instances(1);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].scale = {40.0f, 1.0f, 40.0f};
+    instances[0].seed = 77;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.antialiasing = false;
+    frame.settings.gi = false;
+    frame.settings.shadows = false;
+    frame.settings.contact_shadows = false;
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -k_pi * 0.5f);
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.0f, 1.0f, 0.0f});
+    frame.lighting.sun_light = {2.0f, 2.0f, 2.0f};
+    frame.lighting.sky_light = {0.1f, 0.1f, 0.1f};
+    frame.lighting.ground_light = {0.1f, 0.1f, 0.1f};
+    // The plate at `at`, seen from 6 m over it.
+    const auto draw = [&](const DVec3& at, float noise, Blotches blotches) {
+        materials[0].grime_noise = noise;
+        instances[0].position = at;
+        instances[0].blotches = blotches;
+        frame.materials = materials;
+        frame.instances = instances;
+        frame.view.position = at + DVec3{0.0, 6.0, 0.0};
+        for (int i = 0; i < 8; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    // The red channel's spread over the view, and the largest and mean difference of two views.
+    const auto spread = [](const std::vector<u8>& p) {
+        int lo = 255, hi = 0;
+        for (usize i = 0; i + 3 < p.size(); i += 4) {
+            lo = std::min<int>(lo, p[i]);
+            hi = std::max<int>(hi, p[i]);
+        }
+        return hi - lo;
+    };
+    const auto differ = [](const std::vector<u8>& a, const std::vector<u8>& b) {
+        int most = 0;
+        double sum = 0.0;
+        for (usize i = 0; i + 3 < a.size() && i + 3 < b.size(); i += 4) {
+            const int d = std::abs(int{a[i]} - int{b[i]});
+            most = std::max(most, d);
+            sum += d;
+        }
+        return std::pair<int, double>{most, sum / static_cast<double>(a.size() / 4)};
+    };
+    const DVec3 origin{-40'000.0, 120.0, 70'000.0};
+    const auto plain = draw(origin, 0.0f, Blotches::world);
+    const auto dirty = draw(origin, 1.0f, Blotches::world);
+    // Either side of the wrap (gpu::k_grime_wrap), 1 m apart: the same blotches where the views
+    // overlap, those read from past its end and from before its start.
+    const DVec3 edge{-10.0 * gpu::k_grime_wrap, 120.0, 100.0};
+    const auto before = draw(edge - DVec3{0.5, 0.0, 0.0}, 1.0f, Blotches::world);
+    const auto after = draw(edge + DVec3{0.5, 0.0, 0.0}, 1.0f, Blotches::world);
+    // What bends out of shape takes none.
+    const auto none = draw(origin, 1.0f, Blotches::none);
+    // How unlike `after` is to `before` slid by `by` pixels across, over the middle row (mean).
+    const auto slid = [&](int by) {
+        double sum = 0.0;
+        int n = 0;
+        for (int x = 0; x < static_cast<int>(k_w); ++x) {
+            const int from = x + by;
+            if (from < 0 || from >= static_cast<int>(k_w)) continue;
+            const usize row = static_cast<usize>(k_h / 2) * k_w;
+            sum += std::abs(int{after[(row + static_cast<usize>(x)) * 4]} - int{before[(row + static_cast<usize>(from)) * 4]});
+            ++n;
+        }
+        return n > 0 ? sum / n : 255.0;
+    };
+    // 3 m on: the world's blotches stay behind; its own come along.
+    const auto moved = draw(origin + DVec3{3.0, 0.0, 0.0}, 1.0f, Blotches::world);
+    const auto own = draw(origin, 1.0f, Blotches::own);
+    const auto own_moved = draw(origin + DVec3{3.0, 0.0, 0.0}, 1.0f, Blotches::own);
+    GIANT_CHECK(plain.size() == k_w * k_h * 4 && dirty.size() == plain.size());
+    if (plain.size() == k_w * k_h * 4 && dirty.size() == plain.size()) {
+        // (1 m across, 6 m below the eye, is this many pixels; a seam would leave no slide that fits.)
+        const double pixels = 0.5 * k_h / (6.0 * std::tan(degrees_to_radians(frame.view.vertical_fov_degrees) * 0.5));
+        double w = 255.0;
+        for (int by = static_cast<int>(pixels) - 1; by <= static_cast<int>(pixels) + 2; ++by) w = std::min(w, slid(by));
+        const auto m = differ(dirty, moved);
+        const auto o = differ(own, own_moved);
+        std::printf("grime noise: spread plain %d dirty %d own %d; over the wrap mean %.2f, moved mean %.2f, own moved most %d\n",
+                    spread(plain), spread(dirty), spread(own), w, m.second, o.first);
+        GIANT_CHECK(spread(plain) <= 6);
+        GIANT_CHECK(spread(dirty) >= 25 && spread(own) >= 25);
+        GIANT_CHECK(w <= 2.5 && spread(before) >= 25);
+        GIANT_CHECK(spread(none) <= 6);
+        GIANT_CHECK(m.second >= 3.0);
+        GIANT_CHECK(o.first <= 2);
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
@@ -13800,4 +14073,12 @@ GIANT_TEST("render: d3d12 the ground under the water's level and just over it is
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);
+}
+
+GIANT_TEST("render: the voxel brick pool by the GPU's memory unless set") {
+    constexpr u64 gib = u64{1} << 30;
+    GIANT_CHECK(voxel_bricks_for(0) == 32768);       // (unknown: the least)
+    GIANT_CHECK(voxel_bricks_for(8 * gib) == 32768); // an 8 GB card
+    GIANT_CHECK(voxel_bricks_for(12 * gib) == 49152); // an RTX 3060's 12 GB
+    GIANT_CHECK(voxel_bricks_for(32 * gib) == 65536);
 }

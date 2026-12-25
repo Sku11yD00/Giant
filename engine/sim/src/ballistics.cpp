@@ -49,6 +49,9 @@ std::array<SurfaceBallistics, world::k_surface_count> default_surfaces() {
     set(world::Surface::brick, 30000.0f, 10.0f, 0.5f);
     set(world::Surface::concrete, 50000.0f, 15.0f, 0.5f);
     set(world::Surface::metal, 400000.0f, 25.0f, 0.7f);
+    set(world::Surface::stone, 80000.0f, 20.0f, 0.5f);
+    set(world::Surface::plaster, 4000.0f, 2.0f, 0.5f);
+    set(world::Surface::drywall, 1500.0f, 0.0f, 0.6f);
     return s;
 }
 
