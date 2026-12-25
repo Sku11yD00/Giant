@@ -62,8 +62,8 @@ void draw_ui_soft(const rhi::UiFrame& ui, const std::function<SoftTexture(rhi::T
             const SoftTexture tex = texture(cmd.texture);
             if (tex.width == 0 || tex.height == 0 || tex.rgba.size() < usize{tex.width} * tex.height * 4) continue;
             const auto whole = [](float a, u32 most) { return static_cast<i64>(std::clamp(a, 0.0f, static_cast<float>(most))); };
-            const i64 clip_x0 = whole(cmd.clip_min_x, width), clip_x1 = whole(cmd.clip_max_x, width);
-            const i64 clip_y0 = whole(cmd.clip_min_y, height), clip_y1 = whole(cmd.clip_max_y, height);
+            const i64 clip_x0 = whole(cmd.clip_min_x, width), clip_x1 = whole(std::ceil(cmd.clip_max_x), width);
+            const i64 clip_y0 = whole(cmd.clip_min_y, height), clip_y1 = whole(std::ceil(cmd.clip_max_y), height);
             for (u32 t = 0; t + 2 < cmd.index_count; t += 3) {
                 std::array<Corner, 3> c;
                 bool there = usize{cmd.first_index} + t + 2 < list.indices.size();

@@ -47,8 +47,9 @@ bool StartScreen::show(const rhi::PipelineProgress& progress) {
     if (m_called.time_since_epoch().count() != 0) {
         m_longest_wait = std::max(m_longest_wait, std::chrono::duration<double>(now - m_called).count());
     }
-    m_called = now;
     if (!m_window.poll_events()) m_closed = true;
+    // (Its title bar or border held: Windows keeps the call until it is let go, which is no wait of ours.)
+    m_called = m_window.take_handled() ? std::chrono::steady_clock::now() : now;
     if (!m_drawn || m_failed || progress.seconds < k_shown_after_seconds) return !m_closed;
     // Twenty times a second is plenty for a bar, and leaves the processor to the compiling.
     const bool first = m_ui == nullptr;

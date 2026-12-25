@@ -385,7 +385,7 @@ bool Window::wait_events(i32 timeout_ms) {
 bool Window::show_pixels(std::span<const u32> pixels, u32 width, u32 height) {
     if (pixels.size() < usize{width} * height || width == 0 || height == 0) return false;
     // (The system's own drawing, never through a graphics device.)
-    SDL_SetHint(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0");
+    SDL_SetHintWithPriority(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0", SDL_HINT_OVERRIDE);
     SDL_Surface* const to = SDL_GetWindowSurface(m_impl->window);
     if (to == nullptr || to->w != static_cast<int>(width) || to->h != static_cast<int>(height)) return false;
     if (!SDL_ConvertPixels(to->w, to->h, SDL_PIXELFORMAT_XRGB8888, pixels.data(), to->w * 4, to->format, to->pixels, to->pitch)) {

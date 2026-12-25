@@ -160,7 +160,7 @@ GIANT_TEST("editor: a UI drawn by the processor: each pixel once, blended, clipp
     rhi::UiDrawCommand cmd;
     cmd.index_count = 6;
     cmd.clip_max_x = 16.0f;
-    cmd.clip_max_y = 6.0f; // (its lower half cut off)
+    cmd.clip_max_y = 5.5f; // (its lower half cut off)
     cmd.texture = 1;
     std::vector<rhi::UiDrawList> lists{{v, square, {&cmd, 1}}};
     const std::vector<u8> white{255, 255, 255, 255}, ramp{0, 0, 0, 255, 255, 255, 255, 255};
