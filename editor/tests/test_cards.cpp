@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <optional>
 #include <span>
 #include <string>
@@ -219,7 +220,8 @@ GIANT_TEST("editor cards: the Grime card shows a surface's own values, a drag ch
     ImGui::GetIO().IniFilename = nullptr;
     Cards cards;
     int sets = 0;
-    float top = 0.0f, left = 0.0f; // the card's first row
+    float top = 0.0f, left = 0.0f, next = 0.0f; // the card's first row, and how far down each next one is
+    float drawn = 0.0f;                         // the card's height, all its rows
     DetailsEdit edit;
     edit.set = [&](std::string_view field, ai::Json value) {
         ++sets;
@@ -229,19 +231,75 @@ GIANT_TEST("editor cards: the Grime card shows a surface's own values, a drag ch
         if (cards.begin(card->title, "", std::span<const std::string>(card->settings))) {
             left = ImGui::GetCursorScreenPos().x;
             top = ImGui::GetCursorScreenPos().y + ImGui::GetFrameHeight() * 0.5f;
+            next = ImGui::GetFrameHeightWithSpacing();
+            const float from = ImGui::GetCursorScreenPos().y;
             card->draw(*state.scene.find(id), edit);
+            drawn = ImGui::GetCursorScreenPos().y - from;
             cards.end();
         }
     };
     for (int i = 0; i < 3; ++i) imgui_frame(ImVec2(-100, -100), false, draw);
     GIANT_CHECK(sets == 0 && state.scene.find(id)->material.grime == world::Grime{}); // (looked at only: all automatic)
-    // Dragged: the first row, how much copies differ, more than brick's own.
-    const ImVec2 at(left + 20.0f, top);
-    imgui_frame(at, true, draw);
-    for (int i = 1; i <= 6; ++i) imgui_frame(ImVec2(at.x + 15.0f * static_cast<float>(i), at.y), true, draw);
-    imgui_frame(ImVec2(at.x + 90.0f, at.y), false, draw);
-    const world::Grime& given = state.scene.find(id)->material.grime;
-    GIANT_CHECK(sets >= 2 && given.copy_tone.has_value() && *given.copy_tone > 0.18f);
-    GIANT_CHECK(!given.noise && !given.noise_size && !given.ground && !given.ground_height && !given.seam);
+    const auto rows = [&] { return static_cast<int>(std::lround(drawn / next)); };
+    GIANT_CHECK(rows() == 6);
+    // Each row dragged a little: it starts from brick's own value and is the only one chosen; its dot
+    // puts it back to automatic.
+    const world::GrimeValues own = world::grime_of(state.scene.find(id)->material);
+    struct Row {
+        std::optional<float> world::Grime::*field;
+        float automatic, range;
+    };
+    const Row fields[] = {{&world::Grime::copy_tone, own.copy_tone, 1.0f},
+                          {&world::Grime::noise, own.noise, 1.0f},
+                          {&world::Grime::noise_size, own.noise_size, world::k_grime_noise_size_max - world::k_grime_noise_size_min},
+                          {&world::Grime::ground, own.ground, 1.0f},
+                          {&world::Grime::ground_height, own.ground_height,
+                           world::k_grime_ground_height_max - world::k_grime_ground_height_min},
+                          {&world::Grime::seam, own.seam, world::k_grime_seam_max}};
+    for (int k = 0; k < 6; ++k) {
+        const Row& row = fields[k];
+        const ImVec2 at(left + 20.0f, top + next * static_cast<float>(k));
+        imgui_frame(at, false, draw);
+        imgui_frame(at, true, draw);
+        for (int i = 1; i <= 6; ++i) imgui_frame(ImVec2(at.x + 5.0f * static_cast<float>(i), at.y), true, draw);
+        imgui_frame(ImVec2(at.x + 30.0f, at.y), false, draw);
+        world::Grime given = state.scene.find(id)->material.grime;
+        const std::optional<float> chosen = given.*row.field;
+        GIANT_CHECK(chosen.has_value());
+        if (chosen) GIANT_CHECK(*chosen > row.automatic && *chosen < row.automatic + row.range * 0.12f);
+        given.*row.field = std::nullopt;
+        GIANT_CHECK(given == world::Grime{});
+        const ImVec2 dot(left - ImGui::GetFontSize() * 0.55f, at.y);
+        imgui_frame(dot, false, draw);
+        imgui_frame(dot, true, draw);
+        imgui_frame(dot, false, draw);
+        GIANT_CHECK(state.scene.find(id)->material.grime == world::Grime{});
+        imgui_frame(ImVec2(-100, -100), false, draw);
+    }
+    GIANT_CHECK(sets >= 12);
+    // Only what it takes: what can move, nothing from the ground; cloth, its brightness alone; glass, no card.
+    const auto set = [&](ai::Json given) {
+        given["id"] = id;
+        GIANT_CHECK(commands.execute("set_entity", given, {}).ok);
+        for (int i = 0; i < 2; ++i) imgui_frame(ImVec2(-100, -100), false, draw);
+    };
+    set({{"body", "dynamic"}});
+    GIANT_CHECK(rows() == 3);
+    set({{"body", "fixed"}});
+    GIANT_CHECK(rows() == 6);
+    world::Entity cloth = *state.scene.find(id);
+    cloth.shape = world::Shape::cloth;
+    const auto draw_cloth = [&] {
+        if (cards.begin(card->title, "", std::span<const std::string>(card->settings))) {
+            const float from = ImGui::GetCursorScreenPos().y;
+            card->draw(cloth, edit);
+            drawn = ImGui::GetCursorScreenPos().y - from;
+            cards.end();
+        }
+    };
+    imgui_frame(ImVec2(-100, -100), false, draw_cloth);
+    GIANT_CHECK(card->shows(cloth) && rows() == 1);
+    set({{"glass", true}});
+    GIANT_CHECK(!card->shows(*state.scene.find(id)));
     ImGui::DestroyContext(ctx);
 }

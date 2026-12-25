@@ -14123,6 +14123,9 @@ changed; a changed one gets the reset dot, which puts it back to automatic.
 The hover tip says the automatic value either way. The command's field
 takes the value, or null for automatic. The Grime card (grime_card.cpp) is
 one: what a thing's surface lays over its look, each value changeable on it.
+It shows only what the thing takes: nothing on glass, skin, eyes, hair, kits
+and decals, only the brightness on cloth, ropes and anything with bones, and
+nothing from the ground on what can move (a dynamic body, a swing).
 
 ## The Outliner's kinds (editor redesign, piece 4)
 
