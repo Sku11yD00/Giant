@@ -1,0 +1,243 @@
+﻿python : [info] editor: the main thread runs a step ahead of the worker threads
+At line:6 char:1
++ python water_cost.py C:\Users\gagem\Downloads\giant-editor-cost6\gian ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([info] editor: ... worker threads:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[info] platform: window created (1600x900 pixels, video driver windows)
+[info] rhi: device: d3d12 on NVIDIA GeForce RTX 5090, mesh shaders yes, shader model 6.6 yes
+[info] rhi: d3d12: HDR10 output on
+[info] editor: renderer ready
+[info] audio: playing on dummy
+[info] editor: commands ready
+[info] editor: MCP server listening on stdin/stdout
+[info] platform: gamepad: Xbox One Controller
+[info] editor: first frame drawn
+[info] editor: frame time 13.176743 ms
+water_cost: beach at z -59: waterline x 853, falls 0.069 a metre over 40 m (depth 10 m out 0.84, 20 m 1.56, 40 m 2.76)
+water_cost: beach at z -99: waterline x 879, falls 0.072 a metre over 40 m (depth 10 m out 1.11, 20 m 1.72, 40 m 2.89)
+water_cost: beach at z -139: waterline x 925, falls 0.105 a metre over 40 m (depth 10 m out 0.98, 20 m 2.08, 40 m 4.19)
+water_cost: beach at z -179: waterline x 983, falls 0.102 a metre over 40 m (depth 10 m out 1.17, 20 m 2.11, 40 m 4.06)
+water_cost: beach at z -19: waterline x 835, falls 0.033 a metre over 40 m (depth 10 m out 1.68, 20 m 1.36, 40 m 1.33)
+water_cost: beach at z 21: waterline x 859, falls 0.015 a metre over 40 m (depth 10 m out 0.20, 20 m 0.29, 40 m 0.62)
+water_cost: beach chosen: waterline (853, -59), slope 0.069
+[info] editor: frame time 10.006374 ms
+[info] editor: frame time 8.333656 ms
+[info] editor: frame time 8.332794 ms
+[info] editor: frame time 8.333700 ms
+[info] editor: frame time 8.403910 ms
+water_cost: beach: all on 8.25 (water 1.84, all passes 5.25, frame 8.01-8.40) ms; passes gi 0.57, culling 0.09, raster 0.05, HZB 0.07, mirror 0.35, shadows 0.20, sky 0.06, clouds 0.09, bounce light 0.16, sun shadows 0.16, air light 0.12, edge surfaces 0.06, shading 1.07, screen reflections 0.05, water 1.86, particles 0.06, post 0.08
+water_cost: beach: screen_ray off: water 1.87 (saves -0.03), all passes 5.13 (saves +0.12)
+[info] editor: frame time 8.604198 ms
+water_cost: beach: voxel_cone off: water 1.03 (saves +0.81), all passes 4.29 (saves +0.96)
+water_cost: beach: ray_and_cone off: water 1.05 (saves +0.79), all passes 4.30 (saves +0.95)
+[info] editor: frame time 8.563378 ms
+water_cost: beach: glossy off: water 2.10 (saves -0.26), all passes 5.46 (saves -0.21)
+water_cost: beach: planar_water off: water 1.86 (saves -0.02), all passes 4.87 (saves +0.38)
+[info] editor: frame time 8.575354 ms
+water_cost: beach: planar_all off: water 2.23 (saves -0.39), all passes 5.25 (saves +0.00)
+water_cost: beach: chop off: water 1.76 (saves +0.07), all passes 5.12 (saves +0.13)
+[info] editor: frame time 8.576840 ms
+water_cost: beach: ripples off: water 1.87 (saves -0.03), all passes 5.21 (saves +0.03)
+water_cost: beach: breakers off: water 1.61 (saves +0.22), all passes 4.95 (saves +0.29)
+[info] editor: frame time 8.560937 ms
+water_cost: beach: breakers_shoaling off: water 2.82 (saves -0.98), all passes 6.16 (saves -0.91)
+water_cost: beach: wet_shores off: water 2.17 (saves -0.33), all passes 5.51 (saves -0.27)
+water_cost: beach: particles off: water 1.91 (saves -0.07), all passes 5.24 (saves +0.01)
+[info] editor: frame time 8.698338 ms
+water_cost: beach: clouds off: water 1.94 (saves -0.10), all passes 5.12 (saves +0.13)
+water_cost: beach: part obstacles off: water 1.99 (saves -0.15), all passes 5.35 (saves -0.10)
+[info] editor: frame time 8.443532 ms
+water_cost: beach: part made_up_waves off: water 1.75 (saves +0.09), all passes 5.12 (saves +0.13)
+water_cost: beach: part chop_slopes off: water 2.11 (saves -0.27), all passes 5.52 (saves -0.27)
+[info] editor: frame time 8.333384 ms
+water_cost: beach: part shadows off: water 1.79 (saves +0.05), all passes 5.17 (saves +0.08)
+water_cost: beach: part caustics off: water 1.93 (saves -0.09), all passes 5.34 (saves -0.09)
+[info] editor: frame time 8.333464 ms
+water_cost: beach: part own_colour off: water 2.15 (saves -0.31), all passes 5.53 (saves -0.28)
+water_cost: beach: part froth off: water 1.80 (saves +0.04), all passes 5.19 (saves +0.06)
+[info] editor: frame time 8.332632 ms
+water_cost: beach: part whitecaps off: water 2.23 (saves -0.39), all passes 5.62 (saves -0.37)
+water_cost: beach: part sky_mirror off: water 1.97 (saves -0.14), all passes 5.35 (saves -0.10)
+[info] editor: frame time 8.333149 ms
+water_cost: beach: part lamps off: water 1.89 (saves -0.05), all passes 5.30 (saves -0.05)
+water_cost: beach: part air off: water 1.94 (saves -0.10), all passes 5.33 (saves -0.09)
+[info] editor: frame time 8.333394 ms
+water_cost: beach: part far_cone off: water 1.80 (saves +0.03), all passes 5.19 (saves +0.06)
+water_cost: beach: part all_parts off: water 1.41 (saves +0.43), all passes 4.78 (saves +0.47)
+[info] editor: frame time 8.333368 ms
+water_cost: beach: part far_cone_again off: water 1.99 (saves -0.16), all passes 5.36 (saves -0.11)
+water_cost: beach: all on again 8.28 (water 1.79, all passes 5.22, frame 8.11-8.46) ms
+[info] editor: frame time 8.406095 ms
+water_cost: side: all on 8.20 (water 3.37, all passes 7.02, frame 7.92-8.47) ms; passes gi 0.56, culling 0.11, raster 0.10, HZB 0.07, mirror 0.38, shadows 0.16, sky 0.06, clouds 0.08, ambient occlusion 0.05, bounce light 0.22, sun shadows 0.18, air light 0.12, edge surfaces 0.11, shading 1.11, screen reflections 0.05, water 3.64, post 0.08
+water_cost: side: screen_ray off: water 2.17 (saves +1.21), all passes 5.61 (saves +1.41)
+water_cost: side: voxel_cone off: water 1.50 (saves +1.87), all passes 5.00 (saves +2.03)
+[info] editor: frame time 8.832159 ms
+water_cost: side: ray_and_cone off: water 1.79 (saves +1.58), all passes 5.28 (saves +1.75)
+water_cost: side: glossy off: water 2.68 (saves +0.70), all passes 6.25 (saves +0.77)
+[info] editor: frame time 8.634978 ms
+water_cost: side: planar_water off: water 3.13 (saves +0.25), all passes 6.35 (saves +0.67)
+water_cost: side: planar_all off: water 2.56 (saves +0.81), all passes 5.89 (saves +1.14)
+[info] editor: frame time 8.634635 ms
+water_cost: side: chop off: water 2.40 (saves +0.97), all passes 6.05 (saves +0.98)
+water_cost: side: ripples off: water 2.41 (saves +0.96), all passes 6.05 (saves +0.97)
+[info] editor: frame time 8.635121 ms
+water_cost: side: breakers off: water 2.22 (saves +1.15), all passes 5.86 (saves +1.16)
+water_cost: side: breakers_shoaling off: water 1.74 (saves +1.63), all passes 5.37 (saves +1.66)
+[info] editor: frame time 8.560677 ms
+water_cost: side: wet_shores off: water 2.53 (saves +0.84), all passes 6.17 (saves +0.86)
+water_cost: side: particles off: water 2.89 (saves +0.49), all passes 6.53 (saves +0.49)
+[info] editor: frame time 8.652272 ms
+water_cost: side: clouds off: water 2.85 (saves +0.53), all passes 6.30 (saves +0.72)
+water_cost: side: part obstacles off: water 2.58 (saves +0.80), all passes 6.22 (saves +0.81)
+[info] editor: frame time 8.487511 ms
+water_cost: side: part made_up_waves off: water 3.48 (saves -0.11), all passes 7.12 (saves -0.10)
+water_cost: side: part chop_slopes off: water 2.43 (saves +0.94), all passes 6.07 (saves +0.95)
+[info] editor: frame time 8.332925 ms
+water_cost: side: part shadows off: water 2.49 (saves +0.88), all passes 6.10 (saves +0.92)
+water_cost: side: part caustics off: water 2.59 (saves +0.79), all passes 6.17 (saves +0.85)
+[info] editor: frame time 8.333630 ms
+water_cost: side: part own_colour off: water 2.55 (saves +0.82), all passes 6.27 (saves +0.75)
+water_cost: side: part froth off: water 3.21 (saves +0.17), all passes 6.84 (saves +0.18)
+[info] editor: frame time 8.333052 ms
+water_cost: side: part whitecaps off: water 2.43 (saves +0.94), all passes 6.08 (saves +0.95)
+water_cost: side: part sky_mirror off: water 2.82 (saves +0.55), all passes 6.45 (saves +0.57)
+[info] editor: frame time 8.334035 ms
+water_cost: side: part lamps off: water 3.13 (saves +0.24), all passes 6.74 (saves +0.29)
+water_cost: side: part air off: water 2.31 (saves +1.06), all passes 6.00 (saves +1.03)
+water_cost: side: part far_cone off: water 3.03 (saves +0.35), all passes 6.61 (saves +0.42)
+[info] editor: frame time 8.333963 ms
+water_cost: side: part all_parts off: water 1.69 (saves +1.68), all passes 5.33 (saves +1.69)
+water_cost: side: part far_cone_again off: water 2.89 (saves +0.48), all passes 6.51 (saves +0.51)
+[info] editor: frame time 8.332368 ms
+water_cost: side: all on again 8.20 (water 2.92, all passes 6.49, frame 8.06-8.41) ms
+water_cost: top: all on 8.28 (water 2.75, all passes 6.15, frame 8.13-8.42) ms; passes gi 0.52, culling 0.09, HZB 0.07, mirror 0.29, shadows 0.14, sky 0.06, bounce light 0.19, sun shadows 0.23, shading 1.28, screen reflections 0.05, water 2.76, particles 0.05, post 0.08
+[info] editor: frame time 8.531347 ms
+water_cost: top: screen_ray off: water 2.76 (saves -0.02), all passes 6.00 (saves +0.15)
+water_cost: top: voxel_cone off: water 2.27 (saves +0.48), all passes 5.52 (saves +0.63)
+[info] editor: frame time 8.709255 ms
+water_cost: top: ray_and_cone off: water 2.26 (saves +0.49), all passes 5.54 (saves +0.60)
+water_cost: top: glossy off: water 2.64 (saves +0.10), all passes 6.07 (saves +0.07)
+[info] editor: frame time 8.664469 ms
+water_cost: top: planar_water off: water 2.31 (saves +0.44), all passes 5.46 (saves +0.69)
+water_cost: top: planar_all off: water 2.51 (saves +0.23), all passes 5.58 (saves +0.57)
+[info] editor: frame time 8.665978 ms
+water_cost: top: chop off: water 2.09 (saves +0.65), all passes 5.50 (saves +0.65)
+water_cost: top: ripples off: water 2.54 (saves +0.21), all passes 5.94 (saves +0.20)
+[info] editor: frame time 8.635984 ms
+water_cost: top: breakers off: water 2.32 (saves +0.43), all passes 5.75 (saves +0.40)
+water_cost: top: breakers_shoaling off: water 2.43 (saves +0.32), all passes 5.83 (saves +0.32)
+[info] editor: frame time 8.650912 ms
+water_cost: top: wet_shores off: water 2.71 (saves +0.04), all passes 6.10 (saves +0.04)
+water_cost: top: particles off: water 2.80 (saves -0.05), all passes 6.20 (saves -0.05)
+[info] editor: frame time 8.664564 ms
+water_cost: top: clouds off: water 2.45 (saves +0.30), all passes 5.76 (saves +0.39)
+water_cost: top: part obstacles off: water 2.82 (saves -0.07), all passes 6.21 (saves -0.06)
+[info] editor: frame time 8.503520 ms
+water_cost: top: part made_up_waves off: water 2.50 (saves +0.25), all passes 5.97 (saves +0.18)
+water_cost: top: part chop_slopes off: water 2.60 (saves +0.15), all passes 6.03 (saves +0.11)
+[info] editor: frame time 8.333145 ms
+water_cost: top: part shadows off: water 2.51 (saves +0.24), all passes 5.94 (saves +0.21)
+water_cost: top: part caustics off: water 2.42 (saves +0.33), all passes 5.82 (saves +0.32)
+[info] editor: frame time 8.333838 ms
+water_cost: top: part own_colour off: water 2.79 (saves -0.04), all passes 6.20 (saves -0.05)
+water_cost: top: part froth off: water 2.59 (saves +0.15), all passes 5.99 (saves +0.16)
+water_cost: top: part whitecaps off: water 2.52 (saves +0.22), all passes 5.90 (saves +0.25)
+[info] editor: frame time 8.333249 ms
+water_cost: top: part sky_mirror off: water 2.69 (saves +0.06), all passes 6.12 (saves +0.03)
+water_cost: top: part lamps off: water 2.68 (saves +0.07), all passes 6.08 (saves +0.06)
+[info] editor: frame time 8.333450 ms
+water_cost: top: part air off: water 2.24 (saves +0.50), all passes 5.64 (saves +0.51)
+water_cost: top: part far_cone off: water 2.65 (saves +0.10), all passes 6.10 (saves +0.05)
+[info] editor: frame time 8.330766 ms
+water_cost: top: part all_parts off: water 1.33 (saves +1.42), all passes 4.72 (saves +1.43)
+water_cost: top: part far_cone_again off: water 2.51 (saves +0.24), all passes 5.93 (saves +0.22)
+water_cost: top: all on again 8.20 (water 2.60, all passes 6.02, frame 7.93-8.31) ms
+[info] editor: frame time 8.362617 ms
+water_cost: sea: all on 8.26 (water 3.66, all passes 7.31, frame 8.14-8.38) ms; passes gi 0.52, culling 0.13, raster 0.12, HZB 0.07, mirror 0.41, shadows 0.14, sky 0.06, clouds 0.07, bounce light 0.22, sun shadows 0.19, air light 0.12, edge surfaces 0.10, shading 1.14, screen reflections 0.05, water 3.77, particles 0.05, post 0.08
+[info] editor: frame time 8.534669 ms
+water_cost: sea: screen_ray off: water 3.47 (saves +0.19), all passes 6.92 (saves +0.39)
+water_cost: sea: voxel_cone off: water 1.97 (saves +1.69), all passes 5.44 (saves +1.86)
+[info] editor: frame time 8.662043 ms
+water_cost: sea: ray_and_cone off: water 1.93 (saves +1.74), all passes 5.41 (saves +1.90)
+water_cost: sea: glossy off: water 3.73 (saves -0.06), all passes 7.32 (saves -0.01)
+[info] editor: frame time 8.637575 ms
+water_cost: sea: planar_water off: water 3.59 (saves +0.08), all passes 6.81 (saves +0.50)
+water_cost: sea: planar_all off: water 3.65 (saves +0.01), all passes 6.86 (saves +0.45)
+[info] editor: frame time 8.636012 ms
+water_cost: sea: chop off: water 2.97 (saves +0.69), all passes 6.60 (saves +0.71)
+water_cost: sea: ripples off: water 3.88 (saves -0.22), all passes 7.53 (saves -0.22)
+[info] editor: frame time 8.621525 ms
+water_cost: sea: breakers off: water 3.65 (saves +0.01), all passes 7.26 (saves +0.05)
+water_cost: sea: breakers_shoaling off: water 3.54 (saves +0.12), all passes 7.19 (saves +0.12)
+[info] editor: frame time 8.665549 ms
+water_cost: sea: wet_shores off: water 3.71 (saves -0.05), all passes 7.33 (saves -0.02)
+water_cost: sea: particles off: water 3.92 (saves -0.26), all passes 7.47 (saves -0.16)
+[info] editor: frame time 8.664766 ms
+water_cost: sea: clouds off: water 3.53 (saves +0.13), all passes 7.00 (saves +0.31)
+water_cost: sea: part obstacles off: water 3.86 (saves -0.20), all passes 7.49 (saves -0.19)
+water_cost: sea: part made_up_waves off: water 3.88 (saves -0.22), all passes 7.52 (saves -0.21)
+[info] editor: frame time 8.475059 ms
+water_cost: sea: part chop_slopes off: water 3.06 (saves +0.60), all passes 6.68 (saves +0.63)
+water_cost: sea: part shadows off: water 3.83 (saves -0.17), all passes 7.48 (saves -0.17)
+[info] editor: frame time 8.333519 ms
+water_cost: sea: part caustics off: water 3.69 (saves -0.03), all passes 7.33 (saves -0.02)
+water_cost: sea: part own_colour off: water 3.50 (saves +0.16), all passes 7.14 (saves +0.17)
+[info] editor: frame time 8.332548 ms
+water_cost: sea: part froth off: water 3.83 (saves -0.17), all passes 7.46 (saves -0.15)
+water_cost: sea: part whitecaps off: water 3.60 (saves +0.06), all passes 7.21 (saves +0.10)
+[info] editor: frame time 8.334114 ms
+water_cost: sea: part sky_mirror off: water 3.94 (saves -0.28), all passes 7.56 (saves -0.25)
+water_cost: sea: part lamps off: water 3.82 (saves -0.16), all passes 7.44 (saves -0.13)
+[info] editor: frame time 8.332472 ms
+water_cost: sea: part air off: water 3.57 (saves +0.09), all passes 7.19 (saves +0.12)
+water_cost: sea: part far_cone off: water 3.96 (saves -0.30), all passes 7.64 (saves -0.33)
+[info] editor: frame time 8.330765 ms
+water_cost: sea: part all_parts off: water 2.17 (saves +1.49), all passes 5.78 (saves +1.53)
+water_cost: sea: part far_cone_again off: water 3.81 (saves -0.14), all passes 7.45 (saves -0.14)
+water_cost: sea: all on again 8.22 (water 3.73, all passes 7.38, frame 8.08-8.38) ms
+[info] editor: frame time 8.446628 ms
+water_cost: opendown: all on 8.17 (water 2.58, all passes 5.96, frame 7.86-8.31) ms; passes gi 0.54, culling 0.08, HZB 0.07, mirror 0.35, shadows 0.08, sky 0.06, ambient occlusion 0.07, bounce light 0.18, sun shadows 0.22, air light 0.12, edge surfaces 0.05, shading 1.25, screen reflections 0.05, water 2.57, post 0.08
+[info] editor: frame time 8.502540 ms
+water_cost: opendown: screen_ray off: water 2.57 (saves +0.01), all passes 5.76 (saves +0.20)
+water_cost: opendown: voxel_cone off: water 1.93 (saves +0.65), all passes 5.18 (saves +0.78)
+[info] editor: frame time 8.648965 ms
+water_cost: opendown: ray_and_cone off: water 1.93 (saves +0.65), all passes 5.18 (saves +0.78)
+water_cost: opendown: glossy off: water 2.59 (saves -0.01), all passes 5.98 (saves -0.02)
+water_cost: opendown: planar_water off: water 2.17 (saves +0.41), all passes 5.27 (saves +0.69)
+[info] editor: frame time 8.813907 ms
+water_cost: opendown: planar_all off: water 2.40 (saves +0.18), all passes 5.45 (saves +0.51)
+water_cost: opendown: chop off: water 2.06 (saves +0.52), all passes 5.43 (saves +0.53)
+[info] editor: frame time 8.560522 ms
+water_cost: opendown: ripples off: water 2.55 (saves +0.04), all passes 5.92 (saves +0.04)
+water_cost: opendown: breakers off: water 2.56 (saves +0.03), all passes 5.96 (saves -0.00)
+[info] editor: frame time 8.664490 ms
+water_cost: opendown: breakers_shoaling off: water 2.62 (saves -0.04), all passes 6.04 (saves -0.07)
+water_cost: opendown: wet_shores off: water 2.82 (saves -0.24), all passes 6.17 (saves -0.21)
+[info] editor: frame time 8.665954 ms
+water_cost: opendown: particles off: water 2.44 (saves +0.15), all passes 5.83 (saves +0.13)
+water_cost: opendown: clouds off: water 2.71 (saves -0.12), all passes 6.01 (saves -0.05)
+[info] editor: frame time 8.680926 ms
+water_cost: opendown: part obstacles off: water 2.51 (saves +0.08), all passes 5.86 (saves +0.10)
+water_cost: opendown: part made_up_waves off: water 2.57 (saves +0.01), all passes 5.96 (saves +0.00)
+[info] editor: frame time 8.332180 ms
+water_cost: opendown: part chop_slopes off: water 2.19 (saves +0.40), all passes 5.60 (saves +0.36)
+water_cost: opendown: part shadows off: water 2.30 (saves +0.29), all passes 5.68 (saves +0.28)
+[info] editor: frame time 8.333703 ms
+water_cost: opendown: part caustics off: water 2.56 (saves +0.02), all passes 5.96 (saves +0.00)
+water_cost: opendown: part own_colour off: water 2.66 (saves -0.08), all passes 6.04 (saves -0.08)
+[info] editor: frame time 8.333580 ms
+water_cost: opendown: part froth off: water 2.67 (saves -0.09), all passes 6.06 (saves -0.10)
+water_cost: opendown: part whitecaps off: water 2.38 (saves +0.20), all passes 5.79 (saves +0.17)
+[info] editor: frame time 8.333282 ms
+water_cost: opendown: part sky_mirror off: water 2.87 (saves -0.29), all passes 6.26 (saves -0.30)
+water_cost: opendown: part lamps off: water 2.63 (saves -0.05), all passes 6.04 (saves -0.08)
+[info] editor: frame time 8.332289 ms
+water_cost: opendown: part air off: water 2.18 (saves +0.41), all passes 5.59 (saves +0.37)
+water_cost: opendown: part far_cone off: water 2.72 (saves -0.14), all passes 6.10 (saves -0.14)
+[info] editor: frame time 8.331648 ms
+water_cost: opendown: part all_parts off: water 1.12 (saves +1.46), all passes 4.53 (saves +1.43)
+water_cost: opendown: part far_cone_again off: water 2.71 (saves -0.13), all passes 6.11 (saves -0.15)
+water_cost: opendown: all on again 8.20 (water 2.84, all passes 6.24, frame 7.73-8.35) ms
+[info] editor: rendered 43870 frames
