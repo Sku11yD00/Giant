@@ -141,6 +141,12 @@ std::vector<PhysicsState::ShotHit> PhysicsState::take(std::span<const sim::Bulle
     return out;
 }
 
+void PhysicsState::set_destruction(const DestructionQuality& quality) {
+    m_destruction = quality;
+    m_bodies.set_settings(quality.physics(sim::ScenePhysicsSettings{}));
+    m_marks.set_share(quality.amounts().marks);
+}
+
 void PhysicsState::take_hits() {
     if (!m_ballistics.hits().empty()) take(m_ballistics.hits(), true);
 }

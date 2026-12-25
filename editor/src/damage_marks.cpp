@@ -275,8 +275,8 @@ bool DamageMarks::add(const world::Scene& scene, const sim::ScenePhysics& bodies
         list.erase(list.begin());
         --m_count;
     }
-    if (m_count >= settings.most) {
-        make_room(std::max<usize>(settings.most / 16, 1));
+    if (m_count >= most()) {
+        make_room(std::max<usize>(most() / 16, 1));
         return add(scene, bodies, blow); // (what it was on may have lost its last one)
     }
     Mark m;
@@ -317,11 +317,21 @@ void DamageMarks::make_room(usize room) {
     }
 }
 
+usize DamageMarks::most() const {
+    if (settings.most == 0) return 0;
+    return static_cast<usize>(std::clamp(static_cast<float>(settings.most) * m_share, 1.0f, static_cast<float>(k_most_marks)));
+}
+
+void DamageMarks::set_share(float share) {
+    m_share = std::clamp(share, 0.0f, 8.0f);
+    if (m_count > most()) make_room(m_count - most());
+}
+
 void DamageMarks::set_settings(const Settings& s) {
     settings = s;
     settings.most = std::min(settings.most, k_most_marks);
     if (!settings.on) clear();
-    if (m_count > settings.most) make_room(m_count - settings.most);
+    if (m_count > most()) make_room(m_count - most());
 }
 
 void DamageMarks::clear() {

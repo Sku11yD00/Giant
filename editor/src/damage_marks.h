@@ -97,6 +97,9 @@ public:
 
     Settings settings;
     void set_settings(const Settings& s);
+    // Times `most` (DestructionQuality).
+    void set_share(float share);
+    usize most() const;
     usize size() const { return m_count; }
     std::array<u32, k_kinds> count() const;
     const std::unordered_map<world::EntityId, std::vector<Mark>>& marks() const { return m_marks; }
@@ -105,6 +108,7 @@ private:
     void make_room(usize room);
 
     std::unordered_map<world::EntityId, std::vector<Mark>> m_marks; // by what they are on
+    float m_share = 1.0f;
     usize m_count = 0;
     u64 m_made = 0;
     u32 m_left = k_most_a_frame;

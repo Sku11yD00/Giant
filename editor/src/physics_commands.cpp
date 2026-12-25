@@ -895,6 +895,48 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
          }});
 
     add(registry,
+        {"set_destruction_quality",
+         "How much destruction there is at once, for the PC the game runs on. `level`: \"low\", \"medium\", \"high\" (as "
+         "built, for an RTX 3060 PC), \"ultra\" (more, for a strong one), or \"auto\" (default: the graphics level's). "
+         "Only amounts change: what breaks and which building falls is the same at every level. Each amount can be set by "
+         "itself over the level's, null giving it back: `max_loose` pieces falling or lying as bodies, `max_awake` moving "
+         "before small ones fly as rubble instead, `max_flying` small rubble in the air, `max_bends` pieces hanging bent, "
+         "`simulate_radius` metres from the camera within which pieces fall as bodies. With no arguments: as it is. View "
+         "state, not saved or undoable. Returns `level`, `auto`, the amounts in force, and `effects` and `marks` (times the "
+         "dust and chips drawn a frame, and set_damage_marks's `most`).",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"properties",
+               {{"level", {{"type", "string"}, {"enum", {"auto", "low", "medium", "high", "ultra"}}}},
+                {"max_loose", {{"type", {"integer", "null"}}, {"minimum", 0}, {"maximum", DestructionQuality::k_most_loose}}},
+                {"max_awake", {{"type", {"integer", "null"}}, {"minimum", 0}, {"maximum", DestructionQuality::k_most_awake}}},
+                {"max_flying", {{"type", {"integer", "null"}}, {"minimum", 0}, {"maximum", DestructionQuality::k_most_flying}}},
+                {"max_bends", {{"type", {"integer", "null"}}, {"minimum", 0}, {"maximum", DestructionQuality::k_most_bends}}},
+                {"simulate_radius",
+                 {{"type", {"number", "null"}}, {"minimum", DestructionQuality::k_least_radius}, {"maximum", DestructionQuality::k_most_radius}}}}}},
+         false,
+         [&state](const Json& args, CommandContext&) {
+             if (state.physics == nullptr) return no_physics();
+             DestructionQuality q = state.physics->destruction();
+             if (const auto it = args.find("level"); it != args.end()) q.chosen = destruction_level_from_string(it->get<std::string>()); // (auto: none)
+             const auto count = [&args](const char* name, std::optional<u32>& to) {
+                 if (const auto it = args.find(name); it != args.end()) to = it->is_null() ? std::nullopt : std::optional<u32>(it->get<u32>());
+             };
+             count("max_loose", q.max_loose);
+             count("max_awake", q.max_awake);
+             count("max_flying", q.max_flying);
+             count("max_bends", q.max_bends);
+             if (const auto it = args.find("simulate_radius"); it != args.end()) {
+                 q.simulate_radius = it->is_null() ? std::nullopt : std::optional<double>(it->get<double>());
+             }
+             state.physics->set_destruction(q);
+             const DestructionAmounts a = q.amounts();
+             return CommandResult::success(Json{{"level", to_string(q.level())}, {"auto", !q.chosen.has_value()}, {"max_loose", a.max_loose}, {"max_awake", a.max_awake},
+                                                {"max_flying", a.max_flying}, {"max_bends", a.max_bends}, {"simulate_radius", a.simulate_radius},
+                                                {"effects", a.effects}, {"marks", a.marks}});
+         }});
+
+    add(registry,
         {"set_break_effects",
          "How breaking things look and sound, by themselves and by what they are made of: dust and chips out of the "
          "seams that open (grey off concrete, red off brick, white off plaster, splinters, glass shards, sparks), a "

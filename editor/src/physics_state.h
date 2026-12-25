@@ -26,6 +26,7 @@
 #include "hit_targets.h"
 #include "scatter_placer.h"
 #include "damage_marks.h"
+#include "destruction_quality.h"
 #include "wet_things.h"
 
 #include <deque>
@@ -371,6 +372,9 @@ public:
     // What went in the water, wet a while after (drawn with wet decals).
     const WetThings& wet() const { return m_wet; }
     // The cracks, dents and gouges of what has hit what since the simulation began.
+    // How much destruction there is at once (destruction_quality.h).
+    const DestructionQuality& destruction() const { return m_destruction; }
+    void set_destruction(const DestructionQuality& quality);
     DamageMarks& marks() { return m_marks; }
     const DamageMarks& marks() const { return m_marks; }
     u64 water_entries() const { return m_water_entries; }
@@ -461,6 +465,7 @@ private:
     u64 m_stand_in_clears = 0;
     u64 m_runs = 0;
     sim::ScenePhysics m_bodies;
+    DestructionQuality m_destruction;
     std::vector<world::EntityId> m_drive_ids;                    // (drive_posed's, grown once)
     std::unordered_map<world::EntityId, DVec3> m_drive_last;     // where each driven one was sent last
     sim::Forest m_forest; // after the world: its trunks go first

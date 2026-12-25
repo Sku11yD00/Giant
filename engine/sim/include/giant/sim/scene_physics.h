@@ -289,6 +289,10 @@ public:
         return it != m_driven.end() ? it->second.sent : std::nullopt;
     }
     usize driven_count() const { return m_driven.size(); }
+    // What it may do at once, changed as it runs: what is there already stays till there is call for room.
+    const ScenePhysicsSettings& settings() const { return m_settings; }
+    void set_settings(const ScenePhysicsSettings& settings) { m_settings = settings; }
+
     ScenePhysicsStats stats() const;
     // True while ground near `at` (its tile and those round it) is still on
     // its way: what walks or falls there would go through.

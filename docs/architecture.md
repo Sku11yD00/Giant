@@ -4488,6 +4488,17 @@ how soon they wear), 0 turns it off.
 What is struck goes the way that is open: the part of the push toward a neighbour that stands is
 left out and the rest is as fast, else a panel rubs against the wall round it and sticks in its hole.
 
+### Destruction levels, Low to Ultra
+
+`DestructionQuality` (editor/src/destruction_quality.h) says how much there is at once: High is
+`ScenePhysicsSettings` as built, Low a quarter of its pieces, Medium half, Ultra twice, with the reach
+pieces fall as bodies in, the rays, the breaks a step, the dust and chips drawn a frame and the cracks
+kept going along. `PhysicsState::set_destruction` puts it in force, simulating or not: what is there
+stays, and makes way as new pieces come. What gives is worked out from the building alone (stress.h),
+so the same blow brings down the same building at every level; only how many of its pieces tumble as
+bodies differs. A number set by hand (`set_destruction_quality`) holds over the level's.
+`automatic` is the level when none is chosen: the graphics level's, by whoever picks that.
+
 ### Cutting any mesh to break, and guessing what it is made of (destruction PR 1b)
 
 What a material is made of is guessed when a mesh is imported

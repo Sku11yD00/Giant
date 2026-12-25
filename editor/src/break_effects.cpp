@@ -120,7 +120,9 @@ void BreakEffects::update(EditorState& state, double seconds) {
     state.physics->clear_breaks();
     std::stable_sort(m_told.begin(), m_told.end(), [](const Told& a, const Told& b) { return a.score > b.score; });
     if (state.effects != nullptr && (settings.dust > 0.0f || settings.chips > 0.0f)) {
-        for (usize k = 0; k < std::min(m_told.size(), k_seen_a_frame); ++k) draw(state, m_told[k].event, m_told[k].scale, m_told[k].distance);
+        const float share = state.physics != nullptr ? state.physics->destruction().amounts().effects : 1.0f;
+        const usize seen = std::max<usize>(static_cast<usize>(static_cast<float>(k_seen_a_frame) * share), 1);
+        for (usize k = 0; k < std::min(m_told.size(), seen); ++k) draw(state, m_told[k].event, m_told[k].scale, m_told[k].distance);
     }
     hear(state, seconds);
     shake(state);

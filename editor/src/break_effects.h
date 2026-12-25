@@ -54,7 +54,7 @@ public:
     };
     static constexpr float k_most = 4.0f;
     static constexpr usize k_most_sounds = 64;    // Settings::sounds
-    static constexpr usize k_seen_a_frame = 48;   // events drawn: the most seen first
+    static constexpr usize k_seen_a_frame = 48;   // events drawn (times DestructionAmounts::effects): the most seen first
     static constexpr usize k_heard_a_frame = 3;   // and heard
     static constexpr double k_chips_reach = 250.0; // metres: farther none is seen
     static constexpr double k_dust_reach = 1500.0;
