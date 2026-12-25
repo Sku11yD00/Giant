@@ -5158,10 +5158,11 @@ GIANT_TEST("render: d3d12 the aurora: green curtains in the night sky, none at 0
     for (usize i = 0; i < then.size() && i < later.size(); i += 4) moved += std::abs(then[i + 1] - later[i + 1]) > 24 ? 1 : 0;
     std::printf("aurora: %ld pixels changed over 900 s\n", moved);
     // Kept up an eighth a frame (src/aurora_map.h), it is the picture drawn whole at that time:
-    // no seams between strips of different ages. (draw makes 3 frames: 24 of them, each 1/60 s on.)
+    // no seams between strips of different ages. (12 s in steps under the age that makes it whole:
+    // rows never drawn would be 12 s old, some twenty times over the bound.)
     std::vector<u8> kept;
-    for (int i = 0; i < 8; ++i) {
-        frame.sky.time += 1.0 / 60.0;
+    for (int i = 0; i < 60; ++i) {
+        frame.sky.time += 0.2;
         kept = draw(50.0f, 0.0f);
     }
     frame.sky.aurora = 0.5f; // (another strength: the map is made whole again, and again back at 1)

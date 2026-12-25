@@ -3267,11 +3267,13 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   this cost 0.35 ms at 1600x900 and 1.6 ms at 4K on an RTX 5090, so no pixel
   does: the lights stand so far off that they depend only on the direction,
   and `cs_aurora` keeps them in a sky map (1536 square, an octahedron's upper
-  half, 0.09 degrees a texel, 18 MB, made when there first is an aurora) that
+  half, 0.04 to 0.16 degrees a texel, 18 MB) that
   the sky reads once a pixel. An eighth of it is drawn a frame
   (`src/aurora_map.h`: no row over about half a second of sky time old, in
   which nothing drifts by a texel's width to speak of), all of it when the
-  strength, the pole or the clock jumps, none of it in a pause.
+  pole or the clock jumps, none of it in a pause. While its strength changes
+  every texel moves: the map is then kept at half the side, whole each frame
+  (a quarter of the work), and made sharp again the frame the change ends.
   The rainbow
   (`Weather::rainbow`, 1 by default; `rainbow` in sky_common.slang, after the
   clouds and fog in `under_sky`) is light added round the point opposite the

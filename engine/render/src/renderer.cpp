@@ -2509,7 +2509,6 @@ bool Renderer::ensure_targets(u32 width, u32 height, bool super, bool hdr) {
     // The sky's textures with the frame's (rule 9: no allocation on the
     // first frame with weather); a failure is tried again on the next resize.
     m_sky_failed = false;
-    m_aurora_failed = false;
     ensure_sky_targets();
     // Bloom's levels and ambient occlusion's likewise (without them, none:
     // the frame still draws).
@@ -9593,10 +9592,14 @@ bool Renderer::ensure_sky_targets() {
     if (!m_sky_multi.valid()) {
         m_sky_multi_haze = -1.0f;
     }
+    if (!m_aurora_map.valid() && m_aurora_kept != nullptr) {
+        *m_aurora_kept = {}; // (made new: nothing in it yet)
+    }
+    make(m_aurora_map, k_aurora_map_size, k_aurora_map_size, rhi::Format::rgba16_float, "sky: aurora");
     make(m_sky_ambient, 9, 1, rhi::Format::rgba16_float, "sky: its light from all round");
     if (!m_sky_view.valid() || !m_cloud_map.valid() || !m_cloud_noise.valid() || !m_cloud_shadow.valid() || !m_cover.valid() || !m_cover_falling.valid() || !m_clouds_a.valid() ||
         !m_clouds_b.valid() || !m_clouds_raw.valid() || !m_clouds_raw_b.valid() || !m_sky_multi.valid() || !m_sky_aerial.valid() || !m_sky_aerial_through.valid() ||
-        !m_sky_ambient.valid() || !m_air_light.valid()) {
+        !m_sky_ambient.valid() || !m_air_light.valid() || !m_aurora_map.valid()) {
         m_sky_failed = true;
         log_error("render", "could not create the sky's textures (out of GPU memory?); the flat sky stays");
         return false;
@@ -9898,27 +9901,14 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     // (The high clouds: 5 bits in atmosphere's 3 to 7; a thin layer, a thirtieth a step. Off with the clouds.)
     p.atmosphere = (p.atmosphere & ~0xf8u) | (static_cast<u32>((settings.clouds ? unit(sky.high_clouds) : 0.0f) * 31.0f + 0.5f) << 3u);
     p.rainbow[0] = unit(sky.rainbow);
-    // (The northern lights, seen with the stars: read out of their map, made when there first are any.)
+    // (The northern lights, seen with the stars: read out of their map.)
+    AuroraMap aurora_next = m_aurora_kept != nullptr ? *m_aurora_kept : AuroraMap{}; // (kept once this frame draws it)
     AuroraRows aurora_draw;
     if (unit(sky.aurora) > 0.0f && p.stars > 0.0f) {
-        if (m_aurora_kept == nullptr) m_aurora_kept = std::make_unique<AuroraMap>();
-        if (!m_aurora_map.valid() && !m_aurora_failed) {
-            rhi::TextureDesc desc;
-            desc.width = k_aurora_map_size;
-            desc.height = k_aurora_map_size;
-            desc.format = rhi::Format::rgba16_float;
-            desc.usage = rhi::TextureUsage::sampled | rhi::TextureUsage::shader_write;
-            desc.name = "sky: aurora";
-            m_aurora_map = m_device.create_texture(desc);
-            *m_aurora_kept = {};
-            m_aurora_failed = !m_aurora_map.valid();
-            if (m_aurora_failed) log_error("render", "could not create the aurora's sky map (out of GPU memory?); there is none");
-        }
-        if (m_aurora_map.valid()) {
-            p.rainbow[1] = unit(sky.aurora);
-            p.rainbow[2] = static_cast<float>(m_device.read_descriptor(m_aurora_map)); // (an index: exact in a float)
-            aurora_draw = aurora_rows(*m_aurora_kept, p.rainbow[1], p.celestial_z[0], p.celestial_z[2], sky.time);
-        }
+        aurora_draw = aurora_rows(aurora_next, unit(sky.aurora), p.celestial_z[0], p.celestial_z[2], sky.time);
+        p.rainbow[1] = unit(sky.aurora);
+        p.rainbow[2] = static_cast<float>(m_device.read_descriptor(m_aurora_map)); // (an index: exact in a float)
+        p.rainbow[3] = static_cast<float>(aurora_next.side);
     }
     // (Snow blown off the ground: 8 bits in atmosphere's 8 to 15.)
     p.atmosphere = (p.atmosphere & ~0xff00u) | (static_cast<u32>(unit(sky.blown) * 255.0f + 0.5f) << 8u);
@@ -10071,9 +10061,11 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
         push.target_b = aurora_draw.first;
         cmd.push(push);
         push.target_b = 0u;
-        cmd.dispatch(groups(k_aurora_map_size), groups(aurora_draw.count));
+        cmd.dispatch(groups(aurora_next.side), groups(aurora_draw.count));
         cmd.barrier(m_aurora_map, rhi::ResourceState::shader_read);
     }
+    if (m_aurora_kept == nullptr) m_aurora_kept = std::make_unique<AuroraMap>();
+    *m_aurora_kept = aurora_next;
     if (stir) {
         // Before the shadows and the clouds that read it.
         const rhi::TextureHandle now_map = m_cloud_stir[m_stir_which];

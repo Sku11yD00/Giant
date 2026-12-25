@@ -3,7 +3,9 @@
 // matter) and every sky pixel reads it, so what the search for the curtains costs does not grow
 // with the picture. It drifts slowly: an eighth of it a frame, top to bottom, keeps every row
 // younger than the eye can tell; all of it at once where a row left over would show (a first
-// map, another strength or pole, the clock set).
+// map, another pole, the clock set). While its strength changes (the weather turning) the whole
+// map moves every frame: it is then kept at half the side, a quarter of the texels, and made
+// sharp again the frame the change ends.
 #pragma once
 
 #include "giant/core/types.h"
@@ -13,12 +15,13 @@
 
 namespace giant::render {
 
-inline constexpr u32 k_aurora_map_size = 1536;  // texels a side: 0.09 degrees each over the half sky (sky_common.slang)
+inline constexpr u32 k_aurora_map_size = 1536;  // texels a side: 0.04 to 0.16 degrees each (sky_common.slang)
 inline constexpr u32 k_aurora_map_strips = 8;   // frames the map takes to go round
 inline constexpr double k_aurora_map_age = 0.5; // seconds of the sky's time the oldest row may lag by
 
 struct AuroraMap {
     bool made = false;
+    u32 side = k_aurora_map_size; // texels a side in use, from its corner
     float strength = 0.0f;
     float pole[2] = {};  // the way to the stars' pole, x and z
     double time = 0.0;   // the sky's time last frame
@@ -34,9 +37,11 @@ struct AuroraRows {
 inline AuroraRows aurora_rows(AuroraMap& map, float strength, float pole_x, float pole_z, double time) {
     if (!std::isfinite(time)) time = 0.0; // (as the shader's clock)
     const double step = time - map.time;
-    const bool whole = !map.made || map.strength != strength || map.pole[0] != pole_x || map.pole[1] != pole_z ||
-                       step < 0.0 || step >= k_aurora_map_age;
+    const bool turning = map.made && map.strength != strength;
+    const bool whole = !map.made || turning || map.side != k_aurora_map_size || map.pole[0] != pole_x ||
+                       map.pole[1] != pole_z || step < 0.0 || step >= k_aurora_map_age;
     map.made = true;
+    map.side = turning ? k_aurora_map_size / 2 : k_aurora_map_size;
     map.strength = strength;
     map.pole[0] = pole_x;
     map.pole[1] = pole_z;
@@ -44,7 +49,7 @@ inline AuroraRows aurora_rows(AuroraMap& map, float strength, float pole_x, floa
     if (whole) {
         map.next = 0;
         map.behind = 0;
-        return {0, k_aurora_map_size};
+        return {0, map.side};
     }
     if (step > 0.0) map.behind = k_aurora_map_size;
     if (map.behind == 0) return {};
