@@ -126,6 +126,8 @@ def key_plan():
              ("i", ("aurora", None), "I  the aurora at night: none, faint, strong, full", "the aurora: the next strength"),
              ("r", ("zone", None), "R  a weather zone past the street's end: none, blizzard, fog, storm",
               "the weather zone: the next weather"),
+             ("backslash", ("zones_on", None), "\\  weather zones / the same weather everywhere",
+              "weather zones, or the same weather everywhere"),
              ("z", ("view", -1), "Z / X  lifted to the previous / next view, H back to the street",
               "the previous place to look from"),
              ("x", ("view", 1), None, "the next place to look from"),
@@ -178,6 +180,7 @@ class Sandbox:
         self.wind, self.fog = None, None   # set by keys: kept over presets
         self.aurora = 0                    # which of AURORA: kept over presets too
         self.zone = 0                      # which of ZONES
+        self.zones_on = True               # or the same weather everywhere
         self.blend_end = 0.0               # when the preset's blend ends (a later change must not cut it)
         self.weather_clock, self.ticked = None, time.monotonic()
         self.light_kind, self.colour, self.brightness = 0, 0, 1.0
@@ -188,7 +191,7 @@ class Sandbox:
     def weather_line(self):
         extra = ", changing on its own" if self.changes > 0.0 else ""
         if ZONES[self.zone]:
-            extra += f"  (weather zone: {ZONES[self.zone]})"
+            extra += f"  (weather zone: {ZONES[self.zone]})" if self.zones_on else "  (the same weather everywhere)"
         return f"Weather: {self.preset}{extra}"
 
     def lights_line(self):
@@ -304,6 +307,9 @@ class Sandbox:
                 tool("set_weather_zone", {"name": "sandbox", "preset": ZONES[to], "strength": 1.0, "over_seconds": 3.0,
                                           **ZONE_PLACE})
             self.zone = to
+        elif kind == "zones_on":
+            self.zones_on = not self.zones_on
+            tool("use_weather_zones", {"on": self.zones_on, "over_seconds": 3.0})
         elif kind == "moon":
             self.day = MOON_DAYS[1] if self.day == MOON_DAYS[0] else MOON_DAYS[0]
             tool("set_time", {"day": self.day})
@@ -541,6 +547,10 @@ def check(editor, box, plan):
     # The weather zone: each weather in turn, and gone again.
     for want in ZONES[1:] + ZONES[:1]:
         press("r")
+        if want == "fog":
+            for on in (False, True):
+                press("backslash")
+                expect(tool("get_weather_zones")["on"] is on, f"\\ has the weather zones {'on' if on else 'off'}")
         zone = tool("get_weather_zones", {"name": "sandbox"})["zones"][0]
         expect(zone["strength"] == (1.0 if want else 0.0), f"R sets the weather zone to {want}: {zone}")
         if want:

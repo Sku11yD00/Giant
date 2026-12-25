@@ -2011,7 +2011,7 @@ int run(const Options& options) {
         const bool playing = play.before_step(state.scene, state.camera, state.scene_generation, game_delta);
         window->set_relative_mouse(playing && !menus.paused() && !(state.pause.on && !photo.on())); // mouse look (a menu, paused: the pointer is free)
         weather.update(saves.weather() != nullptr ? *saves.weather() : state.scene.weather, game_delta, state.camera.position,
-                       state.scene_generation, state.scene.weather_zones); // after the panels' changes (a loaded game's shown over the scene's)
+                       state.scene_generation, state.scene.weather_zones, saves.weather_zones_on(state.scene)); // after the panels' changes (a loaded game's shown over the scene's)
         // Play moves the time on, and simulating when asked to (`simulate` with `clock`).
         time_of_day.update(state.scene.clock, game_delta, state.clock_runs(playing, physics.simulating()),
                            state.scene_generation);

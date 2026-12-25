@@ -74,8 +74,9 @@ std::string camera_text(const EditorCamera& c, bool playing) {
 }
 
 std::string weather_text(const std::optional<world::Weather>& shown, const world::Ground& ground, double seconds,
-                         std::span<const WeatherState::Zone> zones) {
+                         std::span<const WeatherState::Zone> zones, bool zones_on) {
     Json j = Json::object();
+    j["zones_on"] = zones_on;
     j["weather"] = shown ? Json::parse(world::save_weather(*shown)) : Json(nullptr);
     j["wetness"] = ground.wetness;
     j["snow_cover"] = ground.snow_cover;
@@ -225,6 +226,7 @@ struct GameSaves::Sections {
     std::vector<world::Water> water; // the lakes play left
     world::Ground ground;
     std::optional<double> weather_seconds; // the weather's clock (older saves: none)
+    std::optional<bool> zones_on; // the weather zones there, or not (older saves: as the scene has it)
     std::vector<std::pair<std::string, world::Ground>> zone_grounds; // by weather zone (older saves: none)
     std::optional<SavedPlayer> player;
     std::optional<std::pair<double, i32>> time; // the clock's hours and day
@@ -342,7 +344,8 @@ std::string GameSaves::save_to(EditorState& state, const std::string& slot, bool
     const std::optional<world::Weather>& target = weather() != nullptr ? *weather() : state.scene.weather;
     sections["weather"] = weather_text(target, state.weather != nullptr ? state.weather->scene_ground() : world::Ground{},
                                        state.weather != nullptr ? state.weather->time() : 0.0,
-                                       state.weather != nullptr ? state.weather->zones() : std::span<const WeatherState::Zone>{});
+                                       state.weather != nullptr ? state.weather->zones() : std::span<const WeatherState::Zone>{},
+                                       weather_zones_on(state.scene));
     // The lakes play left where the ground was struck (as they stand: one still filling is
     // saved as full as it is), with a loaded game's not left again yet.
     {
@@ -889,6 +892,10 @@ std::string GameSaves::begin_load(EditorState& state, const std::string& slot, b
                     if (!finite_in(j["seconds"], 0.0, 1e9, clock)) return fail(file + ": a bad weather clock");
                     p->sections.weather_seconds = clock;
                 }
+                if (j.contains("zones_on")) {
+                    if (!j["zones_on"].is_boolean()) return fail(file + ": bad weather zones");
+                    p->sections.zones_on = j["zones_on"].get<bool>();
+                }
                 if (j.contains("zones")) {
                     const Json& list = j["zones"];
                     if (!list.is_array() || list.size() > world::k_max_weather_zones) return fail(file + ": bad weather zones");
@@ -1350,6 +1357,7 @@ void GameSaves::close(EditorState& state) {
     forget_ragdolls();
     forget_people();
     drop_weather();
+    drop_zones_on();
     if (state.clock != nullptr) state.clock->show(state.scene.clock); // the scene's time again
     m_applying.clear();
     m_sections.reset();
@@ -1446,6 +1454,7 @@ void GameSaves::take(EditorState& state) {
     state.scene.clear_game_damage();
     clear_ground(state);
     drop_weather();
+    drop_zones_on();
     if (state.clock != nullptr) state.clock->show(state.scene.clock); // (a save without a time shows the scene's)
     m_poses_waiting.clear();
     m_poses_from.reset();
@@ -1521,9 +1530,12 @@ void GameSaves::finish_load(EditorState& state) {
         m_weather_on = true;
         m_weather = s.weather;
         m_scene_weather = state.scene.weather;
+        m_zones_on = s.zones_on;
+        m_scene_everywhere = state.scene.weather_everywhere;
         if (state.weather != nullptr) {
             if (s.weather_seconds) state.weather->set_time(*s.weather_seconds);
-            state.weather->update(m_weather, 0.0, state.camera.position, state.scene_generation, state.scene.weather_zones);
+            state.weather->update(m_weather, 0.0, state.camera.position, state.scene_generation, state.scene.weather_zones,
+                                  weather_zones_on(state.scene));
             state.weather->set_ground(s.ground);
             // (A zone the save does not have, made since or by a save from before zones: as it starts.)
             for (const world::WeatherZone& z : state.scene.weather_zones) {
@@ -1874,6 +1886,8 @@ void GameSaves::update(EditorState& state, double seconds) {
     take(state);
     // The scene's weather changed: it shows again.
     if (m_weather_on && !(state.scene.weather == m_scene_weather)) drop_weather();
+    if (m_zones_on && state.scene.weather_everywhere != m_scene_everywhere) drop_zones_on();
+ drop_zones_on();
     usize tiles = std::max<usize>(ground_tiles_per_frame, 1);
     // A share of the cells (each cell's ground first: what lies on it settles on it), the ground's tiles fewer.
     const usize cells = std::max<usize>(cells_per_frame, 1);
@@ -2056,6 +2070,7 @@ void GameSaves::follow(EditorState& state) {
         m_applying.clear();
         m_sections.reset();
         drop_weather();
+        drop_zones_on();
         clear_ground(state);
         m_poses_waiting.clear();
         m_poses_from.reset();

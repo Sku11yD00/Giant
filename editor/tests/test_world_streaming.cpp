@@ -1489,11 +1489,16 @@ GIANT_TEST("world streaming: unsaved weather, lighting, kits or scatter keep ope
     GIANT_CHECK(e.commands.execute("get_world").value["unsaved_settings"].get<bool>());
     GIANT_CHECK(e.run("save_world"));
     GIANT_CHECK(!e.commands.execute("get_world").value["unsaved_settings"].get<bool>());
+    e.state.scene.weather_everywhere = true;
+    GIANT_CHECK(e.commands.execute("get_world").value["unsaved_settings"].get<bool>());
+    GIANT_CHECK(e.run("save_world"));
+    GIANT_CHECK(!e.commands.execute("get_world").value["unsaved_settings"].get<bool>());
+    e.state.scene.weather_everywhere = false;
     e.state.scene.weather_zones.clear();
     e.state.scene.lighting.exposure = 2.0f;
     GIANT_CHECK(!e.run("open_world", {{"folder", e.folder()}}));
     GIANT_CHECK(e.run("open_world", {{"folder", e.folder()}, {"discard_unsaved", true}}));
-    GIANT_CHECK(e.state.scene.weather_zones == zones);
+    GIANT_CHECK(e.state.scene.weather_zones == zones && e.state.scene.weather_everywhere);
     GIANT_CHECK(e.state.scene.weather.has_value() && e.state.scene.lighting.exposure == 1.0f);
 }
 

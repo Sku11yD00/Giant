@@ -131,7 +131,7 @@ void WeatherState::set_zone_ground(const std::string& name, const world::Ground&
 world::Ground WeatherState::ground_at(double x, double z) const {
     world::Ground g = m_ground;
     for (const Zone& one : m_zones) {
-        if (const float share = world::weather_zone_weight(one.zone, x, z); share > 0.0f) g = over(g, one.ground, share);
+        if (const float share = world::weather_zone_weight(one.zone, x, z) * m_zones_share; share > 0.0f) g = over(g, one.ground, share);
     }
     return g;
 }
@@ -239,7 +239,7 @@ void WeatherState::follow_zones(std::span<const world::WeatherZone> zones, doubl
 }
 
 void WeatherState::update(const std::optional<world::Weather>& target, double seconds, const DVec3& camera,
-                          u64 scene, std::span<const world::WeatherZone> zones) {
+                          u64 scene, std::span<const world::WeatherZone> zones, bool zones_on) {
     seconds = std::isfinite(seconds) ? std::clamp(seconds, 0.0, 1.0) : 0.0; // a stall does not jump the weather
     // A change, or a command asking again (the same weather at once ends a blend).
     if (!(target == m_target) || m_requested) {
@@ -272,6 +272,7 @@ void WeatherState::update(const std::optional<world::Weather>& target, double se
         m_zone_seconds.clear();
         m_zone_ground.clear();
         m_zones_gone.clear();
+        m_zones_on_asked.reset();
         m_ground_on = false;
         m_scene = scene;
         return;
@@ -309,9 +310,23 @@ void WeatherState::update(const std::optional<world::Weather>& target, double se
     // The zones the camera is in, over the scene's weather (its clouds' drift and storms stay).
     const bool restart = !m_ground_on || scene != m_scene;
     follow_zones(zones, seconds, restart);
+    // Zones on or off: there at once, or over the seconds asked for (asked again: over those, from here).
+    if (restart || zones_on != m_zones_on || m_zones_on_asked) {
+        m_zones_on_left = restart ? 0.0 : m_zones_on_asked.value_or(0.0);
+        m_zones_on = zones_on;
+        m_zones_on_asked.reset();
+    }
+    const float share_to = m_zones_on ? 1.0f : 0.0f;
+    if (m_zones_on_left > seconds) {
+        m_zones_share += (share_to - m_zones_share) * static_cast<float>(seconds / m_zones_on_left);
+        m_zones_on_left -= seconds;
+    } else {
+        m_zones_share = share_to;
+        m_zones_on_left = 0.0;
+    }
     world::Weather outside = *m_shown;
     for (Zone& z : m_zones) {
-        z.here = world::weather_zone_weight(z.zone, camera.x, camera.z);
+        z.here = world::weather_zone_weight(z.zone, camera.x, camera.z) * m_zones_share;
         if (z.here > 0.0f) m_shown = world::weather_into(*m_shown, z.zone.weather, z.here);
     }
     m_shown->precipitation = std::max(m_shown->precipitation, m_storm_rain);
@@ -334,6 +349,10 @@ void WeatherState::update(const std::optional<world::Weather>& target, double se
     }
     lay_ground();
     m_scene = scene;
+}
+
+void WeatherState::transition_zones_on(double seconds) {
+    m_zones_on_asked = std::isfinite(seconds) ? std::clamp(seconds, 0.0, 1e9) : 0.0;
 }
 
 void WeatherState::set_time(double seconds) {
@@ -425,7 +444,7 @@ render::SkyPlace sky_place(const world::Weather& w, const world::Ground& ground)
 
 void weather_sky_zones(render::Sky& sky, const WeatherState& weather, const DVec3& camera) {
     sky.zone_count = 0;
-    if (!sky.on || !weather.outside()) return;
+    if (!sky.on || !weather.outside() || !(weather.zones_share() > 0.0f)) return;
     const std::span<const WeatherState::Zone> zones = weather.zones();
     std::array<std::pair<double, usize>, world::k_max_weather_zones> near{};
     usize count = 0;
@@ -451,7 +470,7 @@ void weather_sky_zones(render::Sky& sky, const WeatherState& weather, const DVec
         to.z = from.zone.z;
         to.radius = from.zone.radius;
         to.edge = from.zone.edge;
-        to.strength = from.zone.strength;
+        to.strength = from.zone.strength * weather.zones_share();
         to.bank = 1.0f;
         to.here = sky_place(world::with_local(*weather.outside(), from.zone.weather), from.ground);
     }

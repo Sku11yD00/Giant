@@ -91,19 +91,27 @@ GIANT_TEST("weather zones: saved with scenes and worlds, strictly; bad ones refu
     s.weather_zones = {zone("pass", "blizzard", 1000.5, -500.25, 600.0f, 200.0f), zone("wood", "fog", -3.0, 4.0, 90.0f, 90.0f)};
     s.weather_zones[1].enabled = false;
     s.weather_zones[1].strength = 0.25f;
+    s.weather_everywhere = true;
     const std::string text = save_scene(s);
     Scene back;
     GIANT_CHECK(!load_scene(text, back) && back.weather_zones == s.weather_zones && save_scene(back) == text);
     Scene copy(back);
-    GIANT_CHECK(copy.weather_zones == s.weather_zones);
+    GIANT_CHECK(back.weather_everywhere && copy.weather_everywhere && copy.weather_zones == s.weather_zones);
     Scene moved;
     moved = std::move(copy);
-    GIANT_CHECK(moved.weather_zones == s.weather_zones);
+    GIANT_CHECK(moved.weather_everywhere && moved.weather_zones == s.weather_zones);
+    Scene built(std::move(moved));
+    GIANT_CHECK(built.weather_everywhere && !Scene{}.weather_everywhere && save_scene(Scene{}).find("weather_everywhere") == std::string::npos);
     GIANT_CHECK(save_scene(Scene{}).find("weather_zones") == std::string::npos);
     WorldIndex w;
     w.weather_zones = s.weather_zones;
+    w.weather_everywhere = true;
     WorldIndex world_back;
-    GIANT_CHECK(!load_world_index(save_world_index(w), world_back) && world_back.weather_zones == s.weather_zones);
+    GIANT_CHECK(!load_world_index(save_world_index(w), world_back) && world_back.weather_zones == s.weather_zones && world_back.weather_everywhere);
+    Scene none;
+    std::string number = text;
+    number.replace(number.find("\"weather_everywhere\": true"), 26, "\"weather_everywhere\": 1");
+    GIANT_CHECK(load_scene(number, none).has_value());
     // Damaged text: refused, and named.
     const auto refused = [&](const std::string& from, const std::string& to) {
         std::string bad = text;

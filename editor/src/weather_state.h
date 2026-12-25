@@ -29,9 +29,10 @@ public:
     // clouds overhead stay put).
     // `scene`: the scene's generation (a new one starts the ground again).
     // `zones`: the scene's weather zones: the camera's weather and ground have
-    // those it stands in laid over them (none without a weather).
+    // those it stands in laid over them (none without a weather). `zones_on` false: the
+    // scene's weather everywhere; the zones are followed (their ground goes on) but none is there.
     void update(const std::optional<world::Weather>& target, double seconds, const DVec3& camera = {},
-                u64 scene = 0, std::span<const world::WeatherZone> zones = {});
+                u64 scene = 0, std::span<const world::WeatherZone> zones = {}, bool zones_on = true);
     // The scene's weather (changed or not) is reached over `seconds` from
     // the next update (0: at once), from what shows then.
     void transition(double seconds);
@@ -40,6 +41,12 @@ public:
     // from the next update, from what shows then: its weather and strength, and
     // its place and size (it travels there). A new one comes up from nothing.
     void transition_zone(std::string name, double seconds);
+    // The zones all come up or go (update's `zones_on`, changed or not) over `seconds` from the next update.
+    void transition_zones_on(double seconds);
+    // How much of its strength each zone has now: 1 with the zones on, 0 with the scene's weather everywhere.
+    float zones_share() const { return m_zones_share; }
+    // Seconds left of that change (0: none).
+    double zones_on_remaining() const { return m_zones_on_left; }
     // The zone of that name is made anew: whatever one of that name was (removed since the
     // last update, or before) is forgotten. (One brought back by an undo has its ground again.)
     void new_zone(const world::WeatherZone& zone);
@@ -50,8 +57,8 @@ public:
     // Seconds left of a zone's change under way (0: none).
     double zone_remaining(const std::string& name) const;
 
-    // A weather zone as it stands now: `zone` on its way over a transition (its
-    // strength 0 when off), the ground under it, how much of it the camera has.
+    // A weather zone as it stands now: `zone` on its way over a transition (its strength 0 when
+    // off, and before zones_share), the ground under it, how much of it the camera has.
     struct Zone {
         world::WeatherZone zone;
         world::Ground ground;
@@ -139,6 +146,10 @@ private:
         double elapsed = 0.0;
         bool made = false; // this update
     };
+    float m_zones_share = 1.0f;
+    double m_zones_on_left = 0.0;         // seconds until the share is there
+    std::optional<double> m_zones_on_asked; // transition_zones_on's, since the last update
+    bool m_zones_on = true;               // as last seen
     std::vector<Zone> m_zones;
     std::vector<Track> m_tracks;
     std::vector<std::pair<std::string, double>> m_zone_seconds;       // transition_zone's, since the last update

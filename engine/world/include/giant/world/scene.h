@@ -1646,6 +1646,8 @@ public:
     // Places with a weather of their own (weather_zone.h), by name in creation order (a later one
     // over an earlier where they meet), at most k_max_weather_zones (not tracked: compare).
     std::vector<WeatherZone> weather_zones;
+    // The scene's weather is the same everywhere: its zones are kept but none is there.
+    bool weather_everywhere = false;
 
     // Damage kept (damage.h), by cell: copied, saved and loaded with the
     // scene, not undone by itself (commands record it). Setting a cell's
@@ -1798,6 +1800,7 @@ struct WorldIndex {
     std::vector<ReverbZone> reverb_zones;
     std::vector<LookZone> look_zones;
     std::vector<WeatherZone> weather_zones;
+    bool weather_everywhere = false; // as Scene::weather_everywhere
     std::vector<std::string> meshes; // imported when the world opens
     std::vector<CellCoord> cells;    // cells that have a file
     // The ground: one sample spacing and material for every tile, and the

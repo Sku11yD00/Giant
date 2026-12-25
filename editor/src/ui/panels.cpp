@@ -10,6 +10,7 @@
 #include "../people_senses.h"
 #include "../people_travel.h"
 #include "../clock_state.h"
+#include "../game_saves.h"
 #include "../weather_state.h"
 #include "../world_streaming.h"
 
@@ -3120,7 +3121,13 @@ void EditorPanels::draw_weather() {
 void EditorPanels::draw_weather_zones() {
     ImGui::SeparatorText("Weather zones");
     const std::vector<world::WeatherZone>& zones = m_state.scene.weather_zones;
-    ImGui::BeginDisabled(zones.size() >= world::k_max_weather_zones);
+    const bool there = m_state.saves != nullptr ? m_state.saves->weather_zones_on(m_state.scene) : !m_state.scene.weather_everywhere;
+    if (ImGui::RadioButton("Zones", there) && !there) run("use_weather_zones", {{"on", true}, {"over_seconds", 3.0}});
+    ImGui::SetItemTooltip("Places can have a weather of their own, seen from afar and walked into.");
+    ImGui::SameLine();
+    if (ImGui::RadioButton("Same weather everywhere", !there) && there) run("use_weather_zones", {{"on", false}, {"over_seconds", 3.0}});
+    ImGui::SetItemTooltip("The weather above is round you wherever you go. The zones below are kept, but not shown.");
+    ImGui::BeginDisabled(!there || zones.size() >= world::k_max_weather_zones);
     if (ImGui::BeginCombo("Add here", "choose...")) {
         for (const std::string_view preset : world::weather_preset_names()) {
             if (!ImGui::Selectable(std::string(preset).c_str())) continue;

@@ -11627,6 +11627,10 @@ rain, and keeps a ground for each, stepped under the zone's own weather
 wherever the camera is (`ground` where the camera is, `ground_at` anywhere,
 `scene_ground` outside them; a game save keeps them all). `transition_zone`
 brings a change in over seconds: weather, strength, place and size.
+`Scene::weather_everywhere` (`use_weather_zones`, the weather panel's
+switch) has the scene's weather the same everywhere: the zones are kept and
+their ground goes on, but `zones_share` takes all of their strength, so the
+renderer is given none; a game save keeps the switch.
 Drawing: `weather_sky_zones` gives the renderer the eight nearest
 (`Sky::zones`, `Sky::outside`), packed after the rainbow in SkyParams
 (`src/sky_zones.h`). What the camera is in (light, sound, what falls round
