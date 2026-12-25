@@ -32,12 +32,26 @@ try:
                                "position": [26.0 + 1.1 * i, G + 0.5 + level, -1.0 + 1.1 * j],
                                "rotation": {"yaw": yaw}, "base_color": [0.42, 0.3, 0.18], "roughness": 0.8, "surface": "wood"})
     tool("create_entities", {"entities": things})
+    # A sealed box where the in and out probe stands its 0.25 m one, on ground of the same height in the voxels.
+    t, bx, bz, fb, ih = 0.25, -51.0, -45.0, G + 0.33 + 0.25, 2.6
+    def cube(name, x, y, z, sx, sy, sz, c):
+        return {"name": name, "shape": "cube", "position": [round(x, 4), round(y, 4), round(z, 4)],
+                "scale": [round(sx, 4), round(sy, 4), round(sz, 4)], "base_color": c, "roughness": 0.85}
+    pl, ro = [0.75, 0.72, 0.65], [0.35, 0.18, 0.12]
+    tool("create_entities", {"entities": [
+        cube("floor", bx, fb - t / 2 - 0.05, bz, 3 + 2 * t, t + 0.1, 3 + 2 * t, pl), cube("roof", bx, fb + ih + t / 2, bz, 3 + 2 * t, t, 3 + 2 * t, ro),
+        cube("w", bx - 1.5 - t / 2, fb + ih / 2, bz, t, ih, 3 + 2 * t, pl), cube("e", bx + 1.5 + t / 2, fb + ih / 2, bz, t, ih, 3 + 2 * t, pl),
+        cube("n", bx, fb + ih / 2, bz - 1.5 - t / 2, 3, ih, t, pl), cube("s", bx, fb + ih / 2, bz + 1.5 + t / 2, 3, ih, t, pl)]})
+    tool("set_render_settings", {"auto_exposure": False, "bloom": False, "tone_mapper": "linear"})
     ed.hover(240)
     for view, (eye, look) in {"crates": ((22.0, G + 2.2, 10.0), (30.0, G + 1.0, 0.0)),
-                              "close": ((26.5, G + 1.6, 6.0), (28.0, G + 1.0, 2.0))}.items():
+                              "close": ((26.5, G + 1.6, 6.0), (28.0, G + 1.0, 2.0)),
+                              "box": ((bx - 0.6, fb + 1.5, bz - 0.6), (bx + 1.5, fb + 2.6, bz + 1.5)),
+                              "foot": ((bx - 0.6, fb + 1.5, bz - 0.6), (bx + 1.5, fb + 0.3, bz))}.items():
         tool("set_camera", {"position": list(eye), "look_at": list(look)})
-        ed.hover(120)
-        for name, change in MODES.items():
+        ed.hover(150)
+        modes = MODES if tag in ("N", "X1") and view in ("crates", "close") else {"bounce": MODES["bounce"]}
+        for name, change in modes.items():
             tool("set_render_settings", {**OFF, **change})
             ed.hover(60)
             tool("capture_screenshot", {"max_width": 1600, "file_name": f"crate_{tag}_{view}_{name}"})
