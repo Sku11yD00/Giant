@@ -121,6 +121,8 @@ float3 clouded_sky(Sky s, float3 clear, float3 overhead) {
 static const float k_edge_depth = 0.08;     // metres of water over which the surface comes in
 static const float k_lap_period = 6.0;      // seconds a lap in and out
 static const float k_lap = 0.7;             // how far it laps: the edge's depth from (1 - k_lap) to (1 + k_lap) times
+static const float k_run_out = 0.13;        // metres of water a river's white water leaves dry here and there along its banks
+static const float k_run_out_soft = 0.04;   // and over how many it comes in
 // Ice (the sky's Sky::ice): still water freezes over out from the shallows.
 static const float k_ice_reach = 1.5;          // metres deep the ice has reached at half frozen (Sky::ice 0.5)
 static const float k_ice_still = 0.8;          // metres a second: running water this fast stays open
@@ -2209,8 +2211,16 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     const float lap = 0.5 + 0.5 * sin(6.2831853 * (push.surf_clock / k_lap_period + (bed_depth < 2.0 * k_edge_depth ? weather_noise(at, 3.0, 71u) : 0.0)));
     const float edge_depth = k_edge_depth * lerp(1.0, lerp(1.0 - k_lap, 1.0 + k_lap, lap), saturate(look.waves));
     // (Never on running white water or a steep face: a fall's foot on its rocks stays white.)
-    const float edge = max(smoothstep(0.0, 1.0, bed_depth / max(edge_depth, 1e-3)),
-                           saturate(max(rapids * 4.0, length(lie) / 0.3)));
+    const float steep = saturate(max(rapids * 4.0, length(lie) / 0.3));
+    // (But a river's own white water runs out ragged over its bank's last centimetres, in lobes and tongues that
+    // stay where they are, its white with it (`run_out`): white to its last corner a brook had the outline of its
+    // mesh, straight and angular, PC water_streams2.)
+    float run_out = 1.0;
+    if (coursed && steep > 0.0 && bed_depth < k_run_out + k_run_out_soft) {
+        const float lobes = 0.6 * weather_noise(at, 0.8, 73u) + 0.4 * weather_noise(at, 0.25, 74u);
+        run_out = lerp(1.0, smoothstep(0.0, k_run_out_soft, bed_depth - k_run_out * saturate((lobes - 0.15) / 0.7)), steep);
+    }
+    const float edge = max(smoothstep(0.0, 1.0, bed_depth / max(edge_depth, 1e-3)), steep) * run_out;
     // White water: in rapids, and where it runs fast, on the crests carried down,
     // broken up by lumps of froth carried with the flow (white_lumps: the waves'
     // few crests alone lie in a regular lattice of dots).
@@ -2506,13 +2516,13 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         }
         line_foam = lerp(k_line_share, drawn, seen) * running * saturate(1.0 - rapids / 0.05);
     }
-    const float foam = max(max(max(max(max(shore_foam, surf_foam), caps) * edge, white_all), parted_foam), line_foam) * (1.0 - frozen);
+    const float foam = max(max(max(max(max(shore_foam, surf_foam), caps) * edge, white_all * run_out), parted_foam), line_foam) * (1.0 - frozen);
     // (Falls and their plunge pools only, where the rapids are whole, and a face whose own surface leans past
     // 0.2, wholly by 0.5: rapids are whole by a tenth's slope, and over a third of them milked every sloping
     // river; and never the swell's lean or the water parted round a rock, which milked a rough sea.)
     // (A fall's lip is glassy: the water goes over whole and clear, and whitens as it breaks up.)
     // (Down a river's step the clear tongues between the white stay dark.)
-    const float aerated = saturate(max((rapids - 0.9) * 10.0, (length(i.slope) - 0.2) / 0.3)) * (1.0 - frozen) * sheet_white *
+    const float aerated = saturate(max((rapids - 0.9) * 10.0, (length(i.slope) - 0.2) / 0.3)) * (1.0 - frozen) * sheet_white * run_out *
                           lerp(1.0, 0.7 * drop.x, drop.z);
     // The screen's ray and the voxel cone, unless foam hides the mirror
     // (water reflects at least a fiftieth even seen straight down: no cut-off by angle).

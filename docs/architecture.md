@@ -7440,7 +7440,8 @@ face's whole height lay over a metre or two of it, its lumps grey smudges
 as tall as the fall; down a river's own steps and steep stretches, from a
 0.2 lean, its white is threads, strands and clumps running down the
 course at 3 m/s with clear dark tongues between, `drop_drawn`: of round
-lumps each step of a brook was one flat white slab; between the froth whole rapids and steep faces are
+lumps each step of a brook was one flat white slab; its banks ragged,
+the white and the water run out in lobes over the last 13 cm of depth; between the froth whole rapids and steep faces are
 aerated, pale and lit through, the bed hidden) (value noise
 over the ground place, 1.6 and 0.8 m, from two starts half a period apart
 as the waves are, scaled back to one's spread where they cross-fade;
