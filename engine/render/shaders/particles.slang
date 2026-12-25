@@ -370,6 +370,7 @@ struct ParticleVaryings {
     nointerpolation float4 light : LIGHT; // rgb: its light, a: opacity
     nointerpolation float soft : SOFT;
     nointerpolation uint seed : SEED;
+    nointerpolation float4 own : OWN; // a puff's own turn (its cosine and sine) and place in the noise
     float view_z : VIEW_Z;
 };
 
@@ -384,6 +385,8 @@ ParticleVaryings vs_main(uint vertex_id : SV_VertexID) {
     o.light = float4(d.light, d.opacity);
     o.soft = d.soft;
     o.seed = d.seed;
+    const float angle = 6.2831853 * unit(mix(d.seed));
+    o.own = float4(cos(angle), sin(angle), float2(unit(mix(d.seed + 7u)), unit(mix(d.seed + 13u))) * 17.0);
     o.body = 0.0;
     o.streak = d.streak;
     o.uv = corner;
@@ -413,21 +416,19 @@ ParticleVaryings vs_main(uint vertex_id : SV_VertexID) {
     return o;
 }
 
-// A soft, lumpy blot (a puff's own, by its seed; still from frame to frame).
-float lumps(float2 uv, uint seed) {
-    const float angle = 6.2831853 * unit(mix(seed));
-    const float2 r = float2(cos(angle) * uv.x - sin(angle) * uv.y, sin(angle) * uv.x + cos(angle) * uv.y);
-    const float2 shift = float2(unit(mix(seed + 7u)), unit(mix(seed + 13u))) * 17.0;
-    const float2 q = r * 1.7 + shift;
+// Two soft noises (0 to 1) at `q`, `seed`'s own, for one's cost: the two halves of the same hashes.
+float2 lumps(float2 q, uint seed) {
     const float2 cell = floor(q);
     const float2 t = q - cell;
     const float2 s = t * t * (3.0 - 2.0 * t);
     const uint cx = uint(int(cell.x) + 4096);
     const uint cy = uint(int(cell.y) + 4096);
-    const float n00 = unit(mix(cx * 73856093u ^ cy * 19349663u ^ seed));
-    const float n10 = unit(mix((cx + 1u) * 73856093u ^ cy * 19349663u ^ seed));
-    const float n01 = unit(mix(cx * 73856093u ^ (cy + 1u) * 19349663u ^ seed));
-    const float n11 = unit(mix((cx + 1u) * 73856093u ^ (cy + 1u) * 19349663u ^ seed));
+    const uint4 h = uint4(mix(cx * 73856093u ^ cy * 19349663u ^ seed), mix((cx + 1u) * 73856093u ^ cy * 19349663u ^ seed),
+                          mix(cx * 73856093u ^ (cy + 1u) * 19349663u ^ seed), mix((cx + 1u) * 73856093u ^ (cy + 1u) * 19349663u ^ seed));
+    const float2 n00 = float2(float(h.x & 0xffffu), float(h.x >> 16)) / 65535.0;
+    const float2 n10 = float2(float(h.y & 0xffffu), float(h.y >> 16)) / 65535.0;
+    const float2 n01 = float2(float(h.z & 0xffffu), float(h.z >> 16)) / 65535.0;
+    const float2 n11 = float2(float(h.w & 0xffffu), float(h.w >> 16)) / 65535.0;
     return lerp(lerp(n00, n10, s.x), lerp(n01, n11, s.x), s.y);
 }
 
@@ -446,26 +447,48 @@ Sums ps_main(ParticleVaryings i) {
     // Shape: round (a streak: a capsule along its length).
     const float along = max(abs(i.uv.x) - i.body, 0.0);
     const float r2 = along * along + i.uv.y * i.uv.y;
-    float shape = saturate(1.0 - r2);
-    shape *= shape;
-    if (i.streak == 0u) {
-        shape *= lerp(0.45, 1.0, lumps(i.uv, i.seed));
-    } else if (i.streak == 2u) {
-        // A wisp: the blot torn by its own lumps, coarse and fine, so that its rim is ragged and holes
-        // open in it (more of it gone toward the rim: it thins out there instead of ending on a circle).
-        // (The fine lumps fade to their mean as a wisp gets small on screen: a few pixels across they
-        // would be read too coarsely to hold still as it drifts.)
-        const float fine = lerp(lumps(i.uv * 2.9, i.seed + 31u), 0.5, saturate(fwidth(i.uv.y) * 4.9));
-        const float torn = 0.6 * lumps(i.uv, i.seed) + 0.4 * fine;
-        shape = saturate(((1.0 - r2) * 1.5 - (1.0 - torn)) * 2.5) * (1.0 - r2);
-    }
+    const float body = saturate(1.0 - r2);
+    float shape = body * body;
+    float shade = 1.0;
+    // (Its size on screen, taken before anything leaves: neighbours' differences.)
+    const float texel = fwidth(i.uv.y);
+    const bool wisp = i.streak == 2u;
     const float behind = scene_z - i.view_z;
     const float soft = i.soft > 0.0 ? saturate(behind / i.soft) : (behind > 0.0 ? 1.0 : 0.0);
     const float near = saturate((i.view_z - f.near_plane) / k_near_fade);
-    const float alpha = saturate(i.light.a * shape * soft * near);
+    const float room = i.light.a * soft * near;
+    // (Nothing worked out where even its thickest would not show: behind the scene, faded out, past its rim.)
+    const float most = i.streak == 1u ? shape
+                       : wisp         ? smoothstep(0.0, 0.5, body)
+                                      : saturate(body + 0.4) * smoothstep(0.0, 0.6, body) * 0.8;
     Sums o;
+    o.accum = float4(0.0, 0.0, 0.0, 0.0);
+    o.reveal = float4(0.0, 0.0, 0.0, 0.0);
+    if (!(room * most >= 1.0 / 512.0)) {
+        discard;
+        return o;
+    }
+    if (i.streak != 1u) {
+        // A billow (a puff), or torn spray (a wisp): curls of noise pushed about by a slower noise, dense where
+        // they are bright, and gone toward the rim, where they thin out instead of ending on a circle.
+        // (One soft lump in a round blot, puffs read as balls of cotton wool: PC water_light1; and a disc with a
+        // ragged rim is still a disc from above: PC water_cost2.)
+        const float2 own = float2(i.own.x * i.uv.x - i.own.y * i.uv.y, i.own.y * i.uv.x + i.own.x * i.uv.y);
+        const float2 pushed = own + (wisp ? 0.55 : 0.32) * (lumps(own * 2.2 + i.own.zw, i.seed + 3u) - 0.5);
+        // (The finer curls fade to their mean as it gets small on screen, from two pixels a curl: they would be
+        // read too coarsely to hold still as it drifts.)
+        const float2 seen = saturate(2.0 - texel * float2(9.9, 22.1));
+        const float middling = seen.x > 0.0 ? lerp(0.5, lumps(pushed * 4.9 + i.own.wz, i.seed + 31u).x, seen.x) : 0.5;
+        const float fine = seen.y > 0.0 ? lerp(0.5, lumps(pushed * 11.0 + i.own.zw, i.seed + 57u).x, seen.y) : 0.5;
+        const float curls = 0.47 * lumps(pushed * 2.0 + i.own.wz, i.seed).x + 0.33 * middling + 0.2 * fine - 0.5;
+        shape = wisp ? saturate((body * 1.25 - 0.7 + curls * 2.6) * 1.6) * smoothstep(0.0, 0.5, body)
+                     : saturate(body - 0.2 + curls * 1.2) * smoothstep(0.0, 0.6, body) * 0.8;
+        shade = 1.0 + (wisp ? 1.4 : 1.0) * curls;
+    }
+    const float alpha = saturate(room * shape);
     if (alpha < 1.0 / 512.0) {
         discard;
+        return o;
     }
     // McGuire and Bavoil's weight by depth (their equation 9): nearer
     // counts for more where layers overlap.
@@ -474,7 +497,7 @@ Sums ps_main(ParticleVaryings i) {
     const float zf = z / 200.0;
     const float w = clamp(10.0 / (1e-5 + zw * zw + zf * zf * zf * zf * zf * zf), 1e-2, 3e3);
     // (Kept finite: the sums are 32-bit, the light as lit_output keeps it.)
-    o.accum = float4(min(i.light.rgb, float3(60000.0, 60000.0, 60000.0)) * alpha, alpha) * w;
+    o.accum = float4(min(i.light.rgb * shade, float3(60000.0, 60000.0, 60000.0)) * alpha, alpha) * w;
     o.reveal = float4(alpha, alpha, alpha, alpha);
     return o;
 }

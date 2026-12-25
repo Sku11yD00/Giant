@@ -17,7 +17,13 @@ class JobSystem;
 
 namespace giant::world {
 
-enum class BrushOp : u8 { raise, lower, smooth, flatten };
+// hole: no ground where the brush is at least half (a cave's or a dungeon's
+// mouth: see Terrain, "Holes"); fill: ground again in a hole the dab
+// reaches, level with the mean of the ground round it as it was (what the
+// dab reaches, or, inside a mouth wider than it, the ground a little past
+// it, up to 64 samples past its rim; none: `height`). Every other op
+// leaves a hole as it is.
+enum class BrushOp : u8 { raise, lower, smooth, flatten, hole, fill };
 
 // A point on the ground, metres along x and z.
 struct GroundPoint {
@@ -34,7 +40,7 @@ struct Brush {
     float strength = 1.0f;
     // The outer part of the radius (0 to 1) over which the brush fades out.
     float falloff = 0.5f;
-    float height = 0.0f; // flatten: the height to flatten to
+    float height = 0.0f; // flatten: the height to flatten to; fill: where no ground is near
 };
 
 // How much the brush acts at `distance` metres from its centre: 1 inside

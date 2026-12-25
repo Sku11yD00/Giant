@@ -66,7 +66,9 @@ WaterBatch pack_water(std::span<const WaterVertex> vertices, std::span<const u32
         g.flow[0] = std::clamp(v.flow_x, -100.0f, 100.0f);
         g.flow[1] = std::clamp(v.flow_z, -100.0f, 100.0f);
         g.rapids = std::isfinite(v.rapids) ? std::clamp(v.rapids, 0.0f, 1.0f) : 0.0f;
-        g.slope = pack_slope(v.slope_x) | (pack_slope(v.slope_z) << 16);
+        // (What rides the swell lies as the sea: how far it has thinned out over it in the slope's place.)
+        g.slope = v.swell ? static_cast<u32>(std::lround(clamp_or(v.thinned, 0.0f, 1.0f, 0.0f) * 65535.0f))
+                          : pack_slope(v.slope_x) | (pack_slope(v.slope_z) << 16);
         g.look = (v.look < fallback_look ? v.look : fallback_look) | (v.swell ? k_water_swell_bit : 0u);
         if (v.fall_time >= 0.0f && std::isfinite(v.fall_time)) {
             // A fall's sheet: where on it (the look's spare bits), its width for the rapids (all white).
@@ -90,6 +92,13 @@ WaterBatch pack_water(std::span<const WaterVertex> vertices, std::span<const u32
             g.look |= (std::min(static_cast<u32>(std::lround(along * (static_cast<float>(k_water_course_along_mask) / k_water_course_period))), k_water_course_along_mask)
                        << k_water_course_along_shift) |
                       ((static_cast<u32>(std::lround(across * 4.0f)) + 1u) << k_water_course_across_shift);
+            // What is left of the quarter metre goes in the rapids' fraction, the rapids and the width in its whole
+            // part (a thread of white down a step ran in zigzags from corner to corner, each up to 12 cm off its place).
+            const float left = across * 4.0f - static_cast<float>(std::lround(across * 4.0f)); // -0.5 to 0.5
+            const float width = clamp_or(v.course_width, 0.0f, k_water_course_across_most, 0.0f);
+            const u32 whole = static_cast<u32>(std::lround(g.rapids * static_cast<float>(k_water_course_rapids))) |
+                              (static_cast<u32>(std::lround(width * 4.0f)) << 8);
+            g.rapids = static_cast<float>(whole) + 0.5f + left * 0.98f;
         }
     }
     const usize triangles = indices.size() / 3;

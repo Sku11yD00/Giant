@@ -1285,6 +1285,40 @@ GIANT_TEST("terrain commands: sculpt a stroke, undone in one step; a drag's call
     GIANT_CHECK(!f.run("sculpt_terrain", {{"op", "raise"}, {"points", {{0, 0}, {100000, 0}}}, {"radius", 100}}).ok);
 }
 
+GIANT_TEST("terrain commands: a cave's mouth cut with the hole brush, drawn and solid nowhere, undone, filled") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {127, 63}}, {"samples", 64}, {"height", 5}}).ok);
+    const Terrain& t = f.state.scene.terrain;
+    ai::CommandResult r = f.run("sculpt_terrain", {{"op", "hole"}, {"points", {{60, 30}, {70, 30}}}, {"radius", 3},
+                                                   {"falloff", 0}});
+    GIANT_CHECK(r.ok && r.value["tiles_changed"] == 2);
+    GIANT_CHECK(!t.height_at(64, 30).has_value() && t.height_at(64, 36).value() == 5.0);
+    Json got = f.run("get_terrain", {{"points", {{64, 30}, {64, 40}}}}).value;
+    GIANT_CHECK(got["heights"][0].is_null() && got["heights"][1] == 5.0);
+    // The tile's mesh: no triangle with a corner in the hole; the mouth's outline locked.
+    const TileSurface s = tile_surface(tile_heights(t, {0, 0}));
+    const u32 row = 65;
+    const auto hole = [&](u32 v) { return !t.sample(v % row, v / row).has_value(); };
+    usize triangles = s.mesh.indices.size() / 3;
+    for (usize k = 0; k < s.mesh.indices.size(); ++k) GIANT_CHECK(s.mesh.indices[k] >= row * row || !hole(s.mesh.indices[k]));
+    GIANT_CHECK(triangles < 64u * 64u * 2u);
+    // (57, 30): ground beside the mouth (which starts at x 58), locked; ground far from it is not.
+    GIANT_CHECK(hole(30 * row + 58) && !hole(30 * row + 57) && s.edge[30 * row + 57] == 1 && s.edge[30 * row + 55] == 0 &&
+                s.edge[10 * row + 30] == 0);
+    // Other brushes leave it; undo and redo; fill closes it level with the ground.
+    GIANT_CHECK(f.run("sculpt_terrain", {{"op", "raise"}, {"points", {{64, 30}}}, {"radius", 8}}).ok);
+    GIANT_CHECK(!t.height_at(64, 30).has_value());
+    GIANT_CHECK(f.run("undo").ok && f.run("undo").ok && t.height_at(64, 30).value() == 5.0);
+    GIANT_CHECK(f.run("redo").ok && !t.height_at(64, 30).has_value());
+    r = f.run("sculpt_terrain", {{"op", "fill"}, {"points", {{60, 30}, {70, 30}}}, {"radius", 5}, {"falloff", 0}});
+    GIANT_CHECK(r.ok && r.value["tiles_changed"] == 2 && t.height_at(64, 30).value() == 5.0);
+    // Saved with the scene: the hole comes back as a hole.
+    GIANT_CHECK(f.run("undo").ok);
+    const std::string text = world::save_scene(f.state.scene);
+    world::Scene back;
+    GIANT_CHECK(!world::load_scene(text, back).has_value() && !back.terrain.height_at(64, 30).has_value());
+}
+
 GIANT_TEST("terrain commands: a long drag keeps one copy per tile; undone mid-drag, it starts a new step") {
     Fixture f;
     GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {127, 63}}, {"samples", 16}, {"height", 0}}).ok);
@@ -1426,6 +1460,22 @@ GIANT_TEST("terrain brush tool: a ray from the camera finds the ground under the
     // Looking up, or away from all ground: no hit.
     GIANT_CHECK(!terrain_ray_hit(t, camera.position, {0.0f, 1.0f, 0.0f}, 1000.0).has_value());
     GIANT_CHECK(!terrain_ray_hit(t, {500.0, 50.0, 500.0}, {0.0f, -1.0f, 0.0f}, 1000.0).has_value());
+    // Down into a cave's mouth: met at its rim's height (the hole and fill brushes aim there), not
+    // past its far rim under the ground, from straight over it or at a slant across it.
+    {
+        Terrain holed = t;
+        std::vector<CellCoord> changed;
+        world::Brush cut;
+        cut.op = world::BrushOp::hole;
+        cut.radius = 10.0;
+        cut.falloff = 0.0f;
+        world::apply_brush(holed, cut, 32.0, 32.0, changed);
+        const auto in = terrain_ray_hit(holed, camera.position, down, 1000.0);
+        GIANT_CHECK(in.has_value() && std::fabs(in->y - 3.0) < 0.2 && std::fabs(in->x - 32.0) < 1.0);
+        const Vec3 slant = normalize_or_zero(Vec3{0.3f, -1.0f, 0.0f});
+        const auto across = terrain_ray_hit(holed, {20.0, 13.0, 32.0}, slant, 1000.0);
+        GIANT_CHECK(across.has_value() && std::fabs(across->y - 3.0) < 0.2 && across->x < 45.0);
+    }
     // The left edge of the window looks left of the middle.
     camera.pitch_degrees = 0.0f;
     const Vec3 left = camera_ray(camera, 0.0f, 300.0f, 800.0f, 600.0f);

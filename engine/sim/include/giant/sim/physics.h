@@ -170,7 +170,7 @@ struct ContactHit {
 // one, walking down into it, or held or carried in makes none; a body that
 // went in within half a second not again. A sea steeper than seas stand
 // (2 m waves 40 m long) throws a light raft clear now and then: it slaps
-// down about once a wave. (Not yet: kinematic bodies.)
+// down once or twice a wave. (Not yet: kinematic bodies.)
 struct WaterEntry {
     BodyId body = 0;          // the body (0: a character)
     u32 character = 0;        // the character (0: a body)

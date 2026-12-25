@@ -390,3 +390,16 @@ GIANT_TEST("dense masks: a lake's level moving keeps the tiles over or under bot
     plain.lake.reset();
     GIANT_CHECK(!dense_mask_keeps_tile(higher, plain, t, {1, 0}));
 }
+
+GIANT_TEST("dense masks: a hole (a cave's mouth) on the next tile's first row and column is read as no ground") {
+    Terrain t = slope(0.0f, 6.0f);
+    // Tile (1, 1)'s first sample is tile (0, 0)'s far corner, (1, 0)'s far row and (0, 1)'s far column.
+    (*t.modify({1, 1}))[0] = std::numeric_limits<float>::quiet_NaN();
+    (*t.modify({1, 1}))[3] = std::numeric_limits<float>::quiet_NaN(); // (and (1, 0)'s far row)
+    const std::vector<ScatterLayer> layers{grass()};
+    const std::vector<Water> water{lake(3.0f, -80.0, -80.0, 150.0, 150.0)};
+    const DenseMask mask = dense_mask(layers, water);
+    for (const CellCoord tile : {CellCoord{0, 0}, CellCoord{1, 0}, CellCoord{0, 1}, CellCoord{1, 1}}) {
+        GIANT_CHECK(off_reference(mask, t, tile) == 0);
+    }
+}

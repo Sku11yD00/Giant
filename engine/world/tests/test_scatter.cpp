@@ -1024,6 +1024,150 @@ GIANT_TEST("scatter graph: along plants rows beside a path, facing along it, the
     for (const ScatterPoint& q : cells_with(one, t, -1, -1, 1, 1, f)) GIANT_CHECK(q.transform.position.z > 32.0);
 }
 
+GIANT_TEST("scatter graph: along's steps lay a row across a river at each drop, not at a waterfall, the same whichever cell asks") {
+    const Terrain t = flat(-1, -1, 1, 1);
+    // A brook 6 m wide along z = 32: pools 6 m long, steps 0.6 m in 1 m; one 0.1 m drop, one 3 m fall.
+    Water brook;
+    brook.name = "brook";
+    brook.kind = WaterKind::river;
+    float level = 20.0f;
+    std::vector<double> lips;
+    double x = -60.0;
+    for (int k = 0; k < 24; ++k) {
+        brook.path.push_back({x, 32.0, 6.0f, level});
+        x += 6.0;
+        level -= 0.02f;
+        brook.path.push_back({x, 32.0, 6.0f, level});
+        const float drop = k == 5 ? 0.1f : k == 9 ? 3.0f : 0.6f;
+        if (drop == 0.6f) lips.push_back(x);
+        x += k == 5 ? 0.3 : 1.0;
+        level -= drop;
+    }
+    brook.path.push_back({x, 32.0, 6.0f, level});
+    ScatterNode a = node("a", ScatterOp::along);
+    a.to = ScatterFeature::rivers;
+    a.sides = ScatterSides::steps;
+    a.spacing = 1.5f;
+    a.jitter = 0.0f;
+    a.offset = 0.25f;
+    std::vector<ScatterLayer> layers{graphed({a})};
+    const ScatterFeatures f = features_for(layers, {brook}, {});
+    // (Off a cell's edge: cells are 64 m, the last lip at x 107.)
+    const std::vector<ScatterPoint> p = cells_with(layers, t, -1, -1, 1, 1, f);
+    GIANT_CHECK(p.size() == lips.size() * 4); // 6 m across: four, 1.5 m apart
+    std::vector<int> found(lips.size(), 0);
+    for (const ScatterPoint& q : p) {
+        const double off = std::fabs(q.transform.position.z - 32.0);
+        GIANT_CHECK(std::fabs(off - 0.75) < 1e-6 || std::fabs(off - 2.25) < 1e-6);
+        for (usize k = 0; k < lips.size(); ++k) found[k] += std::fabs(q.transform.position.x - lips[k] - 0.25) < 1e-6 ? 1 : 0;
+    }
+    for (const int n : found) GIANT_CHECK(n == 4);
+    // Jittered: within the banks still, near their lip, and none twice.
+    layers[0].graph->nodes[0].jitter = 1.0f;
+    const std::vector<ScatterPoint> loose = cells_with(layers, t, -1, -1, 1, 1, f);
+    GIANT_CHECK(loose.size() == lips.size() * 4);
+    for (usize i = 0; i < loose.size(); ++i) {
+        const DVec3 at = loose[i].transform.position;
+        GIANT_CHECK(std::fabs(at.z - 32.0) <= 3.0);
+        double nearest = 1e9;
+        for (const double lip : lips) nearest = std::min(nearest, std::fabs(at.x - lip - 0.25));
+        GIANT_CHECK(nearest <= 0.3 * 1.5 + 1e-6);
+        for (usize j = 0; j < i; ++j) GIANT_CHECK(std::hypot(at.x - loose[j].transform.position.x, at.z - loose[j].transform.position.z) > 1e-6);
+    }
+    // Its level alone changed: another shape (the steps are its levels'); a lake's level is not.
+    Scene scene;
+    scene.water = {brook};
+    const ScatterFeatureInputs seen = scatter_feature_inputs(scene, layers);
+    GIANT_CHECK(!scatter_world_changed(seen, scene, layers));
+    scene.water[0].path[3].level -= 0.1f; // (a step a little less: still there)
+    GIANT_CHECK(!scatter_world_changed(seen, scene, layers));
+    for (RiverPoint& q : scene.water[0].path) q.level -= 0.7f; // (as sinking while a hole holds its flow back)
+    GIANT_CHECK(!scatter_world_changed(seen, scene, layers));
+    GIANT_CHECK(scatter_world_changes(seen, scatter_feature_inputs(scene, layers)).empty());
+    // Its first step gone: placed again, the others' boulders where they were.
+    scene.water[0].path[1].level = scene.water[0].path[2].level + 0.1f;
+    GIANT_CHECK(scatter_world_changed(seen, scene, layers));
+    GIANT_CHECK(scatter_world_changes(seen, scatter_feature_inputs(scene, layers)).size() == 2); // (the old box and the new)
+    const std::vector<ScatterPoint> fewer = cells_with(layers, t, -1, -1, 1, 1, features_for(layers, scene.water, {}));
+    GIANT_CHECK(fewer.size() == loose.size() - 4);
+    for (const ScatterPoint& q : fewer) {
+        GIANT_CHECK(std::any_of(loose.begin(), loose.end(), [&](const ScatterPoint& o) {
+            return std::hypot(o.transform.position.x - q.transform.position.x, o.transform.position.z - q.transform.position.z) < 1e-6;
+        }));
+    }
+    // A layer that looks at no steps: a river's levels are nothing to it.
+    layers[0].graph->nodes[0].sides = ScatterSides::both;
+    const ScatterFeatureInputs banks = scatter_feature_inputs(scene, layers);
+    scene.water[0].path[5].level -= 0.5f;
+    GIANT_CHECK(!scatter_world_changed(banks, scene, layers));
+}
+
+GIANT_TEST("scatter graph: along's steps on random winding rivers: every row whole and once, however cells cut it") {
+    const Terrain t = flat(-3, -3, 3, 3);
+    ScatterNode a = node("a", ScatterOp::along);
+    a.to = ScatterFeature::rivers;
+    a.sides = ScatterSides::steps;
+    a.jitter = 1.0f;
+    u64 state = 7;
+    const auto unit = [&state](double lo, double hi) {
+        state = state * 6364136223846793005ull + 1442695040888963407ull;
+        return lo + (hi - lo) * static_cast<double>(state >> 33) / 2147483648.0;
+    };
+    usize steps = 0;
+    for (int k = 0; k < 40; ++k) {
+        Water river;
+        river.name = "river";
+        river.kind = WaterKind::river;
+        double x = unit(-120.0, 120.0), z = unit(-120.0, 120.0), way = unit(0.0, 6.28), level = 50.0;
+        const double turns = unit(0.0, 0.08), width = unit(1.0, 14.0);
+        for (int i = 0; i < 160 && std::fabs(x) < 170.0 && std::fabs(z) < 170.0; ++i) {
+            river.path.push_back({x, z, static_cast<float>(width * unit(0.95, 1.05)), static_cast<float>(level)});
+            const double run = unit(0.6, 1.4);
+            way += unit(-turns, turns);
+            x += run * std::cos(way);
+            z += run * std::sin(way);
+            level -= run * (unit(0.0, 1.0) < 0.3 ? unit(0.2, 1.2) : unit(0.0, 0.19));
+        }
+        if (river.path.size() < 2) continue;
+        a.spacing = static_cast<float>(unit(0.5, 4.0));
+        a.offset = static_cast<float>(unit(-1.0, 2.0));
+        std::vector<ScatterLayer> layers{graphed({a})};
+        const ScatterFeatures f = features_for(layers, {river}, {});
+        const std::vector<ScatterPoint> p = cells_with(layers, t, -3, -3, 3, 3, f);
+        // Each step counted from the path itself, and its row's place.
+        usize rows = 0, wanted = 0;
+        bool whole = true; // (wider than 8 m its rows are thinned)
+        std::vector<double> along(river.path.size(), 0.0);
+        for (usize i = 1; i < along.size(); ++i) {
+            along[i] = along[i - 1] + std::hypot(river.path[i].x - river.path[i - 1].x, river.path[i].z - river.path[i - 1].z);
+        }
+        for (usize i = 0; i + 1 < river.path.size();) {
+            usize to = i;
+            while (to + 1 < river.path.size() && along[to + 1] > along[to] && static_cast<double>(river.path[to].level) - static_cast<double>(river.path[to + 1].level) >=
+                                                     0.2 * (along[to + 1] - along[to])) ++to;
+            const double drop = static_cast<double>(river.path[i].level) - static_cast<double>(river.path[to].level);
+            if (drop >= 0.2 && drop < 1.5) {
+                ++rows;
+                const double at = along[i] + static_cast<double>(a.offset);
+                i = std::max(to, i + 1);
+                if (at < 0.0 || at > along.back()) continue; // (past its ends: none)
+                usize m = 0;
+                while (m + 2 < along.size() && along[m + 1] <= at) ++m;
+                const double share = (at - along[m]) / (along[m + 1] - along[m]);
+                const double wide = static_cast<double>(river.path[m].width) * (1.0 - share) + static_cast<double>(river.path[m + 1].width) * share;
+                whole = whole && wide <= 8.0;
+                wanted += static_cast<usize>(std::max(1l, std::lround(wide / static_cast<double>(a.spacing))));
+                continue;
+            }
+            i = std::max(to, i + 1);
+        }
+        steps += rows;
+        GIANT_CHECK(whole ? p.size() == wanted : p.size() <= wanted);
+        if (whole && p.size() != wanted) std::printf("river %d: %zu points, %zu wanted (%zu rows)\n", k, p.size(), wanted, rows);
+    }
+    GIANT_CHECK(steps > 300);
+}
+
 GIANT_TEST("scatter graph: around rings places of a tag; water reads lakes and the sea") {
     const Terrain t = flat(0, 0, 0, 0);
     ScatterNode r = node("r", ScatterOp::around);
