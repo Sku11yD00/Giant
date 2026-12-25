@@ -17,10 +17,12 @@
 
 import math
 import random
+import re
 
 import bmesh
 import bpy
 from bpy.props import BoolProperty, EnumProperty, IntProperty, StringProperty
+from bpy_extras.io_utils import ExportHelper
 from mathutils import Matrix, Vector
 from mathutils.bvhtree import BVHTree
 
@@ -32,17 +34,27 @@ DEFAULT_PIECES = {
     "plaster": (40, 0), "drywall": (30, 0), "glass": (24, 0), "metal": (6, 0),
 }
 
-# Words in a material's or texture's name that say what it is (the first found wins).
+# What Giant keeps of one file, and the smallest piece it is worth cutting to (m).
+MOST_PIECES = 2000
+LEAST_SIZE = 0.05
+
+# Words in a material's or texture's name that say what it is: what a thing is built of first, the
+# shape of a thing (a beam, a log) only if nothing else says. The start of a word, or with "=" all of it.
 NAME_HINTS = (
-    ("glass", "glass"), ("window", "glass"), ("pane", "glass"),
-    ("brick", "brick"), ("drywall", "drywall"), ("gypsum", "drywall"), ("plaster", "plaster"), ("stucco", "plaster"),
-    ("concrete", "concrete"), ("cement", "concrete"), ("asphalt", "concrete"),
-    ("stone", "stone"), ("rock", "stone"), ("marble", "stone"), ("granite", "stone"), ("cobble", "stone"),
-    ("wood", "wood"), ("bark", "wood"), ("oak", "wood"), ("pine", "wood"), ("plank", "wood"), ("timber", "wood"),
-    ("log", "wood"), ("beam", "wood"),
-    ("metal", "metal"), ("steel", "metal"), ("iron", "metal"), ("rust", "metal"), ("alumin", "metal"),
-    ("copper", "metal"), ("chrome", "metal"),
+    (("glass", "glass"), ("window", "glass"), ("=pane", "glass"), ("=panes", "glass"),
+     ("brick", "brick"), ("drywall", "drywall"), ("gypsum", "drywall"), ("plaster", "plaster"), ("stucco", "plaster"),
+     ("concrete", "concrete"), ("cement", "concrete"), ("asphalt", "concrete"),
+     ("stone", "stone"), ("rock", "stone"), ("marble", "stone"), ("granite", "stone"), ("cobble", "stone"),
+     ("wood", "wood"), ("=bark", "wood"), ("=oak", "wood"), ("=pine", "wood"), ("plank", "wood"), ("timber", "wood"),
+     ("metal", "metal"), ("steel", "metal"), ("=iron", "metal"), ("rust", "metal"), ("alumin", "metal"),
+     ("copper", "metal"), ("chrome", "metal")),
+    (("=log", "wood"), ("=logs", "wood"), ("beam", "wood")),
 )
+
+
+def words_of(name):
+    """"M_RedBrick_01" -> m, red, brick."""
+    return [w.lower() for w in re.findall(r"[A-Z]?[a-z]+|[A-Z]+(?![a-z])", name)]
 
 
 def guess_material(obj):
@@ -52,16 +64,18 @@ def guess_material(obj):
         m = slot.material
         if m is None:
             continue
-        names.append(m.name.lower())
+        names.append(m.name)
         if m.use_nodes and m.node_tree is not None:
             for node in m.node_tree.nodes:
                 if node.type == "TEX_IMAGE" and node.image is not None:
-                    names.append(node.image.name.lower())
-    names.append(obj.name.lower())
-    for name in names:
-        for word, kind in NAME_HINTS:
-            if word in name:
-                return kind
+                    names.append(node.image.name)
+    names.append(obj.name)
+    for hints in NAME_HINTS:
+        for name in names:
+            words = words_of(name)
+            for hint, kind in hints:
+                if hint[1:] in words if hint[0] == "=" else any(w.startswith(hint) for w in words):
+                    return kind
     for slot in obj.material_slots:
         m = slot.material
         if m is None or not m.use_nodes or m.node_tree is None:
@@ -97,7 +111,7 @@ def inside_test(obj_mesh_world):
     return inside
 
 
-def seed_points(bm, count, kind, rng, grain):
+def seed_points(bm, count, kind, rng):
     """`count` seeds inside the mesh in bmesh `bm` (its own frame), spread as `kind` breaks."""
     if count < 2:
         return []
@@ -125,16 +139,39 @@ def seed_points(bm, count, kind, rng, grain):
     return seeds
 
 
-def cell_space(kind, grain, size):
+def cell_space(kind, grain, up):
     """The space the cells are made in (Voronoi there, planes back here): wood's cells are long
     along its grain, brick's wide and flat as courses."""
     s = Matrix.Identity(3)
     if kind == "wood":
         s[grain][grain] = 0.25  # (distance along the grain counts a quarter: long splinters)
     elif kind == "brick":
-        up = 2  # z up in Blender
         s[up][up] = 2.0  # (height counts double: cells wider than tall)
     return s
+
+
+def open_edges(bm):
+    """Edges where the surface ends (an odd number of faces at them): a closed mesh has none."""
+    return [e for e in bm.edges if len(e.link_faces) % 2 == 1]
+
+
+def cap(bm, normal, inside_index):
+    """Closes a cut's outlines with faces of the inside material: an outline within another is a
+    hole in it (a hollow building cut through is a ring)."""
+    edges = open_edges(bm)
+    if not edges:
+        return
+    made = bmesh.ops.triangle_fill(bm, use_beauty=True, use_dissolve=False, edges=edges, normal=normal)["geom"]
+    left = open_edges(bm)
+    if left:  # (a sliver it would not take)
+        made += bmesh.ops.holes_fill(bm, edges=left, sides=0)["faces"]
+    for f in made:
+        if isinstance(f, bmesh.types.BMFace) and f.is_valid:
+            f.material_index = inside_index
+            f.smooth = False
+            f.normal_update()
+            if f.normal.dot(normal) < 0.0:
+                f.normal_flip()
 
 
 def cut_cell(source_bm, seeds, i, space, inside_index):
@@ -154,119 +191,269 @@ def cut_cell(source_bm, seeds, i, space, inside_index):
         normal = (q - me).normalized()
         middle = (me + q) * 0.5
         geom = bm.verts[:] + bm.edges[:] + bm.faces[:]
-        res = bmesh.ops.bisect_plane(bm, geom=geom, plane_co=middle, plane_no=normal, clear_outer=True)
-        cut_edges = [e for e in res["geom_cut"] if isinstance(e, bmesh.types.BMEdge)]
-        if cut_edges:
-            made = bmesh.ops.holes_fill(bm, edges=cut_edges, sides=0)
-            for f in made["faces"]:
-                f.material_index = inside_index
+        bmesh.ops.bisect_plane(bm, geom=geom, dist=1e-6, plane_co=middle, plane_no=normal, clear_outer=True)
+        # (A cut a hair from a corner leaves edges of no length, which no filling closes.)
+        if any(e.calc_length() < 1e-5 for e in bm.edges):
+            bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
+        cap(bm, normal, inside_index)
         if not bm.verts:
             break
     for v in bm.verts:
         v.co = inv @ v.co
-    bmesh.ops.remove_doubles(bm, verts=bm.verts, dist=1e-5)
     return bm
 
 
-def inside_material(kind, obj):
-    """The object's slot index for "Inside_<kind>" (made and added if missing)."""
+def bounds(bm):
+    return (Vector([min(v.co[a] for v in bm.verts) for a in range(3)]), Vector([max(v.co[a] for v in bm.verts) for a in range(3)]))
+
+
+def meet(p, q, by=1e-3):
+    """Whether two bounds touch."""
+    return all(p[0][a] <= q[1][a] + by and q[0][a] <= p[1][a] + by for a in range(3))
+
+
+def shells(bm):
+    """The closed surfaces of `bm`, each a bmesh of its own; one turned in (a hollow's inside) goes with the
+    one round it. `bm` is freed."""
+    part = {}
+    count = 0
+    for start in bm.verts:
+        if start in part:
+            continue
+        run = [start]
+        part[start] = count
+        for v in run:
+            for e in v.link_edges:
+                o = e.other_vert(v)
+                if o not in part:
+                    part[o] = count
+                    run.append(o)
+        count += 1
+    if count < 2:
+        return [bm]
+    of = [part[v] for v in bm.verts]
+    out, hollows = [], []
+    for k in range(count):
+        one = take(bm, [p == k for p in of])
+        (hollows if one.calc_volume(signed=True) < 0.0 else out).append(one)
+    bm.free()
+    if not out:
+        return hollows
+    for h in hollows:
+        lo, hi = bounds(h)
+        round_it = [o for o in out if all(bounds(o)[0][a] <= lo[a] and bounds(o)[1][a] >= hi[a] for a in range(3))]
+        join(min(round_it or out, key=lambda o: abs(o.calc_volume())), h)
+    return out
+
+
+def take(bm, keep):
+    """A copy of the vertices of `bm` that `keep` says, and what is between them."""
+    one = bm.copy()
+    bmesh.ops.delete(one, geom=[v for v, k in zip(one.verts, keep) if not k], context="VERTS")
+    return one
+
+
+def join(bm, other):
+    """Adds `other` to `bm` and frees it."""
+    mesh = bpy.data.meshes.new("giant join")
+    other.to_mesh(mesh)
+    other.free()
+    bm.from_mesh(mesh)
+    bpy.data.meshes.remove(mesh)
+
+
+def cell_parts(sources, seeds, i, space, inside_index):
+    """What the cell of seed i holds: the bits that touch as one bmesh, bits apart as another each (a cell
+    across a room holds some of both its walls)."""
+    out = []
+    for source in sources:
+        for bit in shells(cut_cell(source, seeds, i, space, inside_index)):
+            if len(bit.faces) < 4:
+                bit.free()
+                continue
+            box = bounds(bit)
+            near = [o for o in out if meet(bounds(o), box)]
+            for o in near:
+                out.remove(o)
+                join(bit, o)
+            out.append(bit)
+    return out
+
+
+def inside_material(kind):
     name = "Inside_" + kind.capitalize()
     mat = bpy.data.materials.get(name)
     if mat is None:
         mat = bpy.data.materials.new(name)
         mat.diffuse_color = (0.55, 0.53, 0.5, 1.0) if kind != "wood" else (0.75, 0.6, 0.4, 1.0)
-    for k, slot in enumerate(obj.material_slots):
-        if slot.material == mat:
-            return k
-    obj.data.materials.append(mat)
-    return len(obj.data.materials) - 1
+    return mat
 
 
-def make_piece(name, bm, template, parent, collection):
-    """An object of `bm` named `name`, its origin at its middle, parented to `parent` (kept where
-    it is), with `template`'s materials."""
+def free_name(name):
+    """`name` as Giant takes it (no bar, slash or hash), short enough for what is added to it, and not used by another
+    breakable."""
+    base = re.sub(r"[|/\\#]", "_", name)[:40]
+    taken = {o.name for o in bpy.data.objects}
+    n, free = 1, base
+    while any(t in taken for t in (free + "_breakable", free + "_whole", f"L1_{free}_0")):
+        n += 1
+        free = f"{base}_{n}"
+    return free
+
+
+WORLD = {}  # where each object of the breakable being made is, by name
+
+
+def make_piece(name, bm, frame, materials, parent, collection):
+    """An object of `bm` (in `frame`) named `name`, its origin at its middle, parented to `parent`."""
     mesh = bpy.data.meshes.new(name)
     bm.to_mesh(mesh)
-    for m in template.data.materials:
+    for m in materials:
         mesh.materials.append(m)
     obj = bpy.data.objects.new(name, mesh)
     collection.objects.link(obj)
-    obj.matrix_world = template.matrix_world.copy()
     # Origin to the middle of its bounds (Giant reads each piece about its own middle best).
-    lo = Vector((min(v.co.x for v in mesh.vertices), min(v.co.y for v in mesh.vertices), min(v.co.z for v in mesh.vertices)))
-    hi = Vector((max(v.co.x for v in mesh.vertices), max(v.co.y for v in mesh.vertices), max(v.co.z for v in mesh.vertices)))
+    lo = Vector([min(v.co[a] for v in mesh.vertices) for a in range(3)])
+    hi = Vector([max(v.co[a] for v in mesh.vertices) for a in range(3)])
     middle = (lo + hi) * 0.5
     mesh.transform(Matrix.Translation(-middle))
-    obj.matrix_world = obj.matrix_world @ Matrix.Translation(middle)
-    world = obj.matrix_world.copy()
-    obj.parent = parent
-    obj.matrix_world = world
+    place(obj, frame @ Matrix.Translation(middle), parent)
     return obj
 
 
+def place(obj, world, parent):
+    """Under `parent`, at `world` (kept by hand: Blender's own matrix_world is a step behind)."""
+    obj.parent = parent
+    obj.matrix_parent_inverse = Matrix.Identity(4)
+    obj.matrix_basis = WORLD[parent.name].inverted() @ world
+    WORLD[obj.name] = world
+
+
+def room_for(bm, count):
+    """How many pieces no smaller than LEAST_SIZE fit in `bm`, `count` at most."""
+    size = [max(v.co[a] for v in bm.verts) - min(v.co[a] for v in bm.verts) for a in range(3)]
+    thick = max(min(size), 1e-6)
+    volume = abs(bm.calc_volume())
+    fits = volume / LEAST_SIZE ** 3 if thick >= LEAST_SIZE else volume / thick / LEAST_SIZE ** 2
+    return min(count, int(fits))
+
+
+class NotCut(Exception):
+    """Why a mesh cannot be cut, in words for the person."""
+
+
 def fracture(obj, kind, pieces, sub_pieces, levels, seed, keep_whole, context):
-    """Cuts `obj` (as it looks with its modifiers) into a breakable hierarchy beside it; returns the
-    root empty, or None when it holds no pieces (an open or flat mesh)."""
+    """Cuts `obj` (as it looks, with its modifiers) into a breakable hierarchy beside it. Returns the root
+    empty and what to tell the person of it (or None). Raises NotCut, with nothing left behind."""
     rng = random.Random(seed)
+    context.view_layer.update()
+    evaluated = obj.evaluated_get(context.evaluated_depsgraph_get())
+    # Its own frame, turned as it is but not scaled: grain and courses are of its real size.
+    turn = obj.matrix_world.to_quaternion().to_matrix()
+    frame = Matrix.Translation(obj.matrix_world.translation) @ turn.to_4x4()
+    look = bpy.data.meshes.new_from_object(evaluated)
+    look.transform(frame.inverted() @ obj.matrix_world)
+    if obj.matrix_world.determinant() < 0.0:
+        look.flip_normals()  # (mirrored: inside out)
+    materials = [slot.material for slot in evaluated.material_slots] or [None]
+    materials = [m.original if m is not None else None for m in materials]
+    look.materials.clear()
+    src = bmesh.new()
+    src.from_mesh(look)
+    if open_edges(src):  # (corners not joined, as many imported meshes have them)
+        bmesh.ops.remove_doubles(src, verts=src.verts, dist=1e-5)
+    bmesh.ops.triangulate(src, faces=src.faces[:])
+    why = None
+    if not src.faces:
+        why = "it has no faces"
+    elif open_edges(src):
+        why = f"it is open at {len(open_edges(src))} edges. Fill the holes (Edit Mode: Select > All by Trait > Non Manifold shows them, F fills), or give a flat one thickness with a Solidify modifier"
+    elif abs(src.calc_volume()) < 1e-9:
+        why = "it is flat. Give it thickness with a Solidify modifier"
+    if why is not None:
+        src.free()
+        bpy.data.meshes.remove(look)
+        raise NotCut(why)
+    if src.calc_volume(signed=True) < 0.0:
+        bmesh.ops.reverse_faces(src, faces=src.faces[:])  # (all inside out)
+    for m in materials:
+        look.materials.append(m)
+    whole_volume = src.calc_volume()
+    inside_index = len(materials)
+    materials = materials + [inside_material(kind)]
+    size = [max(v.co[a] for v in src.verts) - min(v.co[a] for v in src.verts) for a in range(3)]
+    space = cell_space(kind, max(range(3), key=lambda a: size[a]), max(range(3), key=lambda a: abs(turn[2][a])))
+
     collection = obj.users_collection[0] if obj.users_collection else context.scene.collection
-    base = obj.name
+    base = free_name(obj.name)
     root = bpy.data.objects.new(base + "_breakable", None)
     root.empty_display_type = "PLAIN_AXES"
     collection.objects.link(root)
-    root.matrix_world = Matrix.Translation(obj.matrix_world.translation)
+    root.matrix_basis = Matrix.Translation(obj.matrix_world.translation)
+    WORLD.clear()
+    WORLD[root.name] = root.matrix_basis.copy()
     root["giant_breakable"] = 1
     root["giant_material"] = kind
-    inside_index = inside_material(kind, obj)
-
     if keep_whole:
-        whole = obj.copy()
-        whole.data = obj.data.copy()
-        whole.name = base + "_whole"
+        whole = bpy.data.objects.new(base + "_whole", look)
+        look.name = whole.name
         collection.objects.link(whole)
-        world = whole.matrix_world.copy()
-        whole.parent = root
-        whole.matrix_world = world
+        place(whole, frame, root)
+    gaps = 0
 
-    def cut(source_obj, bm, count, level, prefix, parent):
-        size = Vector((max(v.co.x for v in bm.verts) - min(v.co.x for v in bm.verts),
-                       max(v.co.y for v in bm.verts) - min(v.co.y for v in bm.verts),
-                       max(v.co.z for v in bm.verts) - min(v.co.z for v in bm.verts)))
-        grain = max(range(3), key=lambda a: size[a])
-        seeds = seed_points(bm, count, kind, rng, grain)
-        space = cell_space(kind, grain, size)
+    def cut(bm, count, level, prefix, parent):
+        nonlocal gaps
         made = []
+        seeds = seed_points(bm, count, kind, rng)
+        sources = shells(bm.copy())
         for i in range(len(seeds)):
-            cell = cut_cell(bm, seeds, i, space, inside_index)
-            if len(cell.faces) < 4:
-                cell.free()
-                continue
-            piece = make_piece(f"L{level}_{prefix}_{len(made)}", cell, source_obj, parent, collection)
-            cell.free()
-            made.append(piece)
+            for part in cell_parts(sources, seeds, i, space, inside_index):
+                gaps += 1 if open_edges(part) else 0
+                made.append(make_piece(f"L{level}_{prefix}_{len(made)}", part, frame, materials, parent, collection))
+                part.free()
+        for source in sources:
+            source.free()
         return made
 
-    context.view_layer.update()
-    evaluated = obj.evaluated_get(context.evaluated_depsgraph_get())
-    src = bmesh.new()
-    src.from_mesh(evaluated.to_mesh())
-    evaluated.to_mesh_clear()
-    bmesh.ops.triangulate(src, faces=src.faces[:])
-    first = cut(obj, src, pieces, 1, base, root)
+    said = []
+    fits = max(room_for(src, pieces), 2)
+    if fits < pieces:
+        said.append(f"cut into {fits}, not {pieces}: smaller than {LEAST_SIZE * 100:.0f} cm is lost in Giant")
+    first = cut(src, fits, 1, base, root)
     src.free()
-    if not first:
-        for o in descendants(root):
-            bpy.data.objects.remove(o, do_unlink=True)
-        return None
+    held = sum(volume_of(o.data) for o in first)
     if levels >= 2 and sub_pieces >= 2:
+        room = max(MOST_PIECES - len(first), 0) // max(len(first), 1)
+        if sub_pieces > room:
+            said.append(f"{room} pieces under each, not {sub_pieces}: Giant takes {MOST_PIECES} in a file")
         for k, piece in enumerate(first):
             bm = bmesh.new()
             bm.from_mesh(piece.data)
-            children = cut(piece, bm, sub_pieces, 2, f"{base}_{k}", piece)
+            count = room_for(bm, min(sub_pieces, room))
+            if count >= 2:
+                bmesh.ops.transform(bm, matrix=frame.inverted() @ WORLD[piece.name], verts=bm.verts)
+                for c in cut(bm, count, 2, f"{base}_{k}", piece):
+                    c.hide_set(True)  # (they stand inside their parent until it breaks)
             bm.free()
-            for c in children:
-                c.hide_set(True)  # (they stand inside their parent until it breaks)
+    if not keep_whole:
+        bpy.data.meshes.remove(look)
+    if gaps or abs(held - whole_volume) > 0.02 * whole_volume:
+        said.append(f"{gaps} pieces have gaps, and they hold {100 * held / whole_volume:.0f} % of it: look for faces that cross each other (Mesh > Clean Up)")
     obj.hide_set(True)
-    return root
+    for o in context.selected_objects:
+        o.select_set(False)
+    root.select_set(True)
+    context.view_layer.objects.active = root  # (Export takes the active one)
+    context.view_layer.update()
+    return root, "; ".join(said) or None
+
+
+def volume_of(mesh):
+    bm = bmesh.new()
+    bm.from_mesh(mesh)
+    v = abs(bm.calc_volume())
+    bm.free()
+    return v
 
 
 def descendants(obj):
@@ -303,27 +490,34 @@ class GIANT_OT_make_breakable(bpy.types.Operator):
         if not meshes:
             self.report({"ERROR"}, "Select one or more mesh objects")
             return {"CANCELLED"}
-        made = 0
+        made = []
         for obj in meshes:
             kind = guess_material(obj) if self.material == "AUTO" else self.material.lower()
             first, under = DEFAULT_PIECES[kind]
             pieces = self.pieces or first
             sub = under if self.sub_pieces < 0 else self.sub_pieces
-            root = fracture(obj, kind, pieces, sub, 2 if sub >= 2 else 1, self.seed, self.keep_whole, context)
-            if root is None:
-                self.report({"WARNING"}, f"{obj.name}: not cut. It has to be closed and have some thickness (Solidify gives a flat one some)")
+            try:
+                root, said = fracture(obj, kind, pieces, sub, 2 if sub >= 2 else 1, self.seed, self.keep_whole, context)
+            except NotCut as why:
+                self.report({"WARNING"}, f"{obj.name}: not cut, {why}")
                 continue
-            made += 1
-            self.report({"INFO"}, f"{obj.name}: {kind}, {len(root.children)} pieces under {root.name}")
+            made.append(root)
+            if said is not None:
+                self.report({"WARNING"}, f"{obj.name}: {said}")
+            count = sum(o.name.startswith("L1_") for o in root.children)
+            self.report({"INFO"}, f"{obj.name}: {kind}, {count} pieces under {root.name}")
+        for root in made:
+            root.select_set(True)
         return {"FINISHED"} if made else {"CANCELLED"}
 
 
-class GIANT_OT_export_breakable(bpy.types.Operator):
+class GIANT_OT_export_breakable(bpy.types.Operator, ExportHelper):
     bl_idname = "giant.export_breakable"
     bl_label = "Export Breakable .glb"
     bl_description = "Export the selected breakable (its root and everything under it) as one .glb for Giant"
 
-    filepath: StringProperty(subtype="FILE_PATH")
+    filename_ext = ".glb"  # (added when left out; ExportHelper asks before a file is replaced)
+    filter_glob: StringProperty(default="*.glb", options={"HIDDEN"})
 
     def invoke(self, context, event):
         root = find_root(context.active_object)
@@ -331,16 +525,20 @@ class GIANT_OT_export_breakable(bpy.types.Operator):
             self.report({"ERROR"}, "Select a breakable (made with Make Breakable) or its root")
             return {"CANCELLED"}
         self.filepath = bpy.path.abspath("//") + bpy.path.clean_name(root.name) + ".glb"
-        context.window_manager.fileselect_add(self)
-        return {"RUNNING_MODAL"}
+        return ExportHelper.invoke(self, context, event)
 
     def execute(self, context):
         root = find_root(context.active_object)
         if root is None:
             self.report({"ERROR"}, "Select a breakable (made with Make Breakable) or its root")
             return {"CANCELLED"}
-        export(root, self.filepath, context)
-        self.report({"INFO"}, f"Exported {root.name} to {self.filepath}")
+        path = bpy.path.ensure_ext(self.filepath, self.filename_ext)
+        lost = [o.name for o in descendants(root) if o.name not in context.view_layer.objects]
+        if lost:
+            self.report({"ERROR"}, f"{len(lost)} of its pieces are in a collection that is switched off (its checkbox in the Outliner), such as {lost[0]}")
+            return {"CANCELLED"}
+        export(root, path, context)
+        self.report({"INFO"}, f"Exported {root.name} to {path}")
         return {"FINISHED"}
 
 
@@ -349,9 +547,13 @@ def export(root, filepath, context):
     applied, hidden pieces included."""
     objects = descendants(root)
     hidden = [o for o in objects if o.hide_get()]
+    off = [o for o in objects if o.hide_viewport]
+    chosen = context.selected_objects
+    for o in off:
+        o.hide_viewport = False
     for o in hidden:
         o.hide_set(False)
-    for o in context.selected_objects:
+    for o in chosen:
         o.select_set(False)
     for o in objects:
         o.select_set(True)
@@ -359,8 +561,14 @@ def export(root, filepath, context):
         bpy.ops.export_scene.gltf(filepath=filepath, export_format="GLB", use_selection=True, export_extras=True,
                                   export_yup=True, export_apply=True)
     finally:
+        for o in objects:
+            o.select_set(False)
+        for o in chosen:
+            o.select_set(True)
         for o in hidden:
             o.hide_set(True)
+        for o in off:
+            o.hide_viewport = True
 
 
 class GIANT_PT_breakable(bpy.types.Panel):

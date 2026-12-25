@@ -68,13 +68,17 @@ the folder.
    materials (the panel says what), cuts it as that breaks (long splinters
    for wood, courses for brick, shards for glass), cuts each piece again a level
    down where that suits it, and names and tags everything. The panel at the
-   bottom left (F9) changes the material, the number of pieces or the seed.
-3. With any piece selected press **Export Breakable .glb**, and give the
-   file to `create_kit`.
+   bottom left (F9) changes it: **Made of**; **Pieces** (0: by its material);
+   **Pieces under each** (-1: by its material, 0: no second level); **Seed**
+   (another way to break); **Keep the uncut look**.
+3. Press **Export Breakable .glb** (what was just made is selected; later, select
+   any piece of it first), and give the file to `create_kit`.
 
-Modifiers are counted in; the original is hidden, not changed (a material for the
-cut faces is added to it). An open or flat mesh is
-not cut and says so. `tools/blender/test_giant_breakable.py` checks the
+It is cut as it looks and as big as it is: modifiers, scale and constraints are
+counted in. Hollow buildings and ones of several closed parts are fine. The original
+is hidden, not changed. An open or flat mesh is not cut, and it says what to do about
+it. It makes no more pieces than Giant takes (2000 a file), and none that would be
+smaller than about 5 cm, and says so when that is fewer than asked for. `tools/blender/test_giant_breakable.py` checks the
 add-on (`pip install bpy`, then run it).
 
 ## In the engine
