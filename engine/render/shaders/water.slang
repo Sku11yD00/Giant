@@ -632,6 +632,8 @@ float shoaling(float r, float level, float scale, float ground) {
 // (`WaterBed`), so only within k_bed_reach of the camera; a wave's push fades out where the sea's triangles
 // are too coarse to carry it: a crest is never narrower than 2.2 of them, so far waves are rounder, and no lip
 // is thrown where they cannot carry a breaking crest.
+static const float k_no_bed_deep = 1000.0;  // a corner's depth, in breaking depths, where no ground is held under it: no pixel
+                                            // between it and one that has ground is anywhere near breaking but beside that one
 static const float k_breaker_from = 2.0;    // times the breaking depth: where a wave starts to rise
 static const float k_breaker_height = 0.7;  // a wave's height where it breaks, of the depth there
 static const float k_breaker_wide = 0.22;   // a crest's width as it starts to rise, in waves (a bell's)
@@ -684,6 +686,11 @@ Breaking breaking(WaterBed w, float2 xz, float level, float waves, float surf, f
     if (!(size > 0.01) || (w.on & 2u) == 0u) {
         return o;
     }
+    // (Where nothing breaks its phase and depth are still the place's own: the pixels between a corner that
+    // breaks and one that does not run from the one's to the other's. At 0 they ran through every depth in
+    // between, and stairs of white ticks lay on the sea where the breakers begin: PC water_ocean31.)
+    o.deep = (level - ground) / (k_break_depth * size);
+    o.cycles = (level - ground) / k_surf_spacing + push.surf_clock / k_surf_period - 0.25;
     // (Only where water could break or the sheet run: the wider look at the bed is not taken elsewhere.)
     if (level - ground > 2.5 * k_break_depth * size || ground - level > 1.0) {
         return o;
@@ -852,7 +859,7 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
         slope = b.Load(at + 28u);
     }
     float shoal = 1.0;
-    float4 breaker = float4(0.0, 0.0, 0.0, 0.0);
+    float4 breaker = float4(0.0, 0.0, 0.0, k_no_bed_deep);
     float4 lip = float4(0.0, 0.0, 0.0, 0.0);
     float3 chop = float3(0.0, 0.0, 0.0);
     bool gone = false;
