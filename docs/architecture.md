@@ -14121,7 +14121,8 @@ Most settings work themselves out and can be changed on one thing.
 dimmed with "Auto" beside it (a choice reads "Auto (High)") until it is
 changed; a changed one gets the reset dot, which puts it back to automatic.
 The hover tip says the automatic value either way. The command's field
-takes the value, or null for automatic.
+takes the value, or null for automatic. The Grime card (grime_card.cpp) is
+one: what a thing's surface lays over its look, each value changeable on it.
 
 ## The Outliner's kinds (editor redesign, piece 4)
 

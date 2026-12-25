@@ -2,6 +2,7 @@
 // the AI (over MCP) build and light a scene. Every scene change is undoable;
 // the camera is view state and is not.
 #include "editor_commands.h"
+#include "grime_card.h"
 #include "material_maps.h"
 #include "mesh_library.h"
 #include "texture_library.h"
@@ -3078,6 +3079,7 @@ ai::Change scene_change(EditorState& state, std::function<void()> undo,
 }
 
 void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) {
+    add_grime_card(state);
     const Json properties = entity_properties();
     Json create_properties = properties;
     create_properties["stand"] = {{"type", "boolean"},

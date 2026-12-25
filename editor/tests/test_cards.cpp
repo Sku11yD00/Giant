@@ -1,5 +1,7 @@
 // "Find a setting" over the Details panel's cards (redesign piece 3): which cards the words typed find.
 #include "../src/details_cards.h"
+#include "../src/editor_commands.h"
+#include "../src/mesh_library.h"
 #include "../src/ui/cards.h"
 #include "../src/ui/setting_filter.h"
 
@@ -196,5 +198,50 @@ GIANT_TEST("editor cards: a drag that starts from automatic keeps one item id, s
     GIANT_CHECK(chosen.has_value() && ids.size() >= 2);
     GIANT_CHECK(!ids.empty() && ids.front() != 0);
     GIANT_CHECK(std::all_of(ids.begin(), ids.end(), [&](ImGuiID id) { return id == ids.front(); }));
+    ImGui::DestroyContext(ctx);
+}
+
+GIANT_TEST("editor cards: the Grime card shows a surface's own values, a drag chooses one on the thing and leaves the rest automatic") {
+    ai::CommandRegistry commands;
+    MeshLibrary meshes{nullptr};
+    EditorState state;
+    state.meshes = &meshes;
+    register_scene_commands(commands, state);
+    const DetailsCardSpec* card = state.details_cards.find("Grime");
+    GIANT_CHECK(card != nullptr);
+    if (card == nullptr) return;
+    const ai::CommandResult wall = commands.execute("create_entity", {{"shape", "cube"}, {"surface", "brick"}}, {});
+    GIANT_CHECK(wall.ok);
+    if (!wall.ok) return;
+    const world::EntityId id = wall.value["id"].get<world::EntityId>();
+    ImGuiContext* ctx = ImGui::CreateContext();
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    ImGui::GetIO().IniFilename = nullptr;
+    Cards cards;
+    int sets = 0;
+    float top = 0.0f, left = 0.0f; // the card's first row
+    DetailsEdit edit;
+    edit.set = [&](std::string_view field, ai::Json value) {
+        ++sets;
+        GIANT_CHECK(commands.execute("set_entity", {{"id", id}, {std::string(field), std::move(value)}}, {}).ok);
+    };
+    const auto draw = [&] {
+        if (cards.begin(card->title, "", std::span<const std::string>(card->settings))) {
+            left = ImGui::GetCursorScreenPos().x;
+            top = ImGui::GetCursorScreenPos().y + ImGui::GetFrameHeight() * 0.5f;
+            card->draw(*state.scene.find(id), edit);
+            cards.end();
+        }
+    };
+    for (int i = 0; i < 3; ++i) imgui_frame(ImVec2(-100, -100), false, draw);
+    GIANT_CHECK(sets == 0 && state.scene.find(id)->material.grime == world::Grime{}); // (looked at only: all automatic)
+    // Dragged: the first row, how much copies differ, more than brick's own.
+    const ImVec2 at(left + 20.0f, top);
+    imgui_frame(at, true, draw);
+    for (int i = 1; i <= 6; ++i) imgui_frame(ImVec2(at.x + 15.0f * static_cast<float>(i), at.y), true, draw);
+    imgui_frame(ImVec2(at.x + 90.0f, at.y), false, draw);
+    const world::Grime& given = state.scene.find(id)->material.grime;
+    GIANT_CHECK(sets >= 2 && given.copy_tone.has_value() && *given.copy_tone > 0.18f);
+    GIANT_CHECK(!given.noise && !given.noise_size && !given.ground && !given.ground_height && !given.seam);
     ImGui::DestroyContext(ctx);
 }

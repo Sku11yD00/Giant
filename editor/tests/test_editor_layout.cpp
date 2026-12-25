@@ -244,14 +244,17 @@ GIANT_TEST("editor layout: list_details_cards lists the built-in cards and those
     wet.draw = [](const world::Entity&, DetailsEdit&) {};
     GIANT_CHECK(f.state.details_cards.add(wet));
     ai::CommandResult r = f.run("list_details_cards");
-    GIANT_CHECK(r.ok && r.value["cards"].size() == 1 && r.value["cards"][0]["title"] == "Wetness");
+    GIANT_CHECK(r.ok && r.value["cards"].size() == 2 && r.value["cards"][0]["title"] == "Grime" &&
+                r.value["cards"][1]["title"] == "Wetness"); // (Grime: the scene commands' own, grime_card.h)
     GIANT_CHECK(r.value["built_in"].size() == 7);
     r = f.run("create_entity", {{"shape", "cube"}});
     GIANT_CHECK(r.ok);
     const Json cube = r.value["id"];
     r = f.run("list_details_cards", {{"id", cube}});
-    GIANT_CHECK(r.ok && r.value["cards"].empty()); // a cube is not a plane
+    GIANT_CHECK(r.ok && r.value["cards"].size() == 1 && r.value["cards"][0]["title"] == "Grime"); // a cube is not a plane
+    r = f.run("create_entity", {{"shape", "decal"}});
+    GIANT_CHECK(r.ok && f.run("list_details_cards", {{"id", r.value["id"]}}).value["cards"].empty()); // (no grime of its own)
     GIANT_CHECK(!f.run("list_details_cards", {{"id", 999999}}).ok);
     GIANT_CHECK(f.state.details_cards.remove("Wetness") && !f.state.details_cards.remove("Wetness"));
-    GIANT_CHECK(f.run("list_details_cards").value["cards"].empty());
+    GIANT_CHECK(f.run("list_details_cards").value["cards"].size() == 1);
 }
