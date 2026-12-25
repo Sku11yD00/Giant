@@ -57,16 +57,6 @@ def main():
                           "path": [{"x": round(a, 2), "z": round(b, 2), "width": width} for a, b in line]})
             made.append((name, line))
         tool("set_ground_recipe", {"steps": steps})
-        # (Boulders across each step, where the build knows them: along's sides "steps".)
-        try:
-            tool("add_scatter_layer", {"name": "step boulders", "items": [
-                {"shape": "sphere", "scale": [1.1, 2.0], "base_color": [0.3, 0.29, 0.27], "sink": 0.1, "roughness": 0.85}], "graph": {"nodes": [
-                    {"id": "steps", "op": "along", "feature": "rivers", "sides": "steps", "spacing": 1.3, "jitter": 0.8, "offset": 0.3},
-                    {"id": "wedged", "op": "keep", "inputs": ["steps"], "share": 0.8}]}})
-            tool("set_water_rocks", {"on": True})
-            say("boulders at the steps")
-        except Exception as e:
-            say(f"no boulders: {e}")
         for _ in range(10):
             editor.call("ping")
         if not DRY:
@@ -110,6 +100,17 @@ def main():
             say(f"dry run, no pictures: {[(n, [round(v, 1) for v in e]) for n, e, _ in views]}")
             views = []
         ws.open_views(tool, [(list(e), list(l)) for _, e, l in views])
+        # (After the views are cleared of scatter: cleared with them, no boulder showed, PC water_streams2.)
+        # (Boulders across each step, where the build knows them: along's sides "steps".)
+        try:
+            tool("add_scatter_layer", {"name": "step boulders", "items": [
+                {"shape": "sphere", "scale": [1.1, 2.0], "base_color": [0.3, 0.29, 0.27], "sink": 0.1, "roughness": 0.85}], "graph": {"nodes": [
+                    {"id": "steps", "op": "along", "feature": "rivers", "sides": "steps", "spacing": 1.3, "jitter": 0.8, "offset": 0.3},
+                    {"id": "wedged", "op": "keep", "inputs": ["steps"], "share": 0.8}]}})
+            tool("set_water_rocks", {"on": True})
+            say("boulders at the steps")
+        except Exception as e:
+            say(f"no boulders: {e}")
         for name, eye, look in views:
             g = ground([[eye[0], eye[2]]])[0] or eye[1]
             eye = [eye[0], max(eye[1], g + 1.2), eye[2]]
