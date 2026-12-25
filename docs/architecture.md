@@ -3399,7 +3399,11 @@ moved, turned off or given other numbers, and the ground follows.
   plunge pool below a fall as deep as half the drop (at most three depths).
   The water steps with the bed (`stepped_levels`): it drops over each
   riffle's or step's lip and stands all but level to the next, always at or
-  under its even slope, so it keeps within its banks.
+  under its even slope, so it keeps within its banks. A step drops at 70 %
+  and by less than a waterfall's 1.5 m, counting what the ground above it has
+  just dropped, no two steps alike in length; over a ledge of the ground's own
+  the water is left as it falls. A river too long for all its steps
+  (`k_max_water_points`) is drawn from lip to lip where they are left out.
   Beds are blended over a width either side where one class meets another
   (not at a fall). Across, the bed rises as a parabola to an edge 0.3 m over
   the water; past the edge the ground is brought to the edge, fading out
@@ -7344,11 +7348,14 @@ out in lines along the current (3 to 1, on level water: sloping rapids keep
 their round lumps), over every stretch it reaches (a cut where each fade
 turns; the whitest four pools at a point, so a small fall below a great one
 never ends its trail), and out over the lake or sea a fall comes down into
-(white right across the mouth's plume, gone by its end), and each point its
-stretches' own slopes averaged, so the lighting leans smoothly where the
-geometry folds (a waterfall's corners its own, the steepest: 10). Two
-corners a cut, four cuts a stretch and three more for each pool on it (sixteen at most): the vertex cap (2^18) holds
-8,192 stretches at worst (65,536 where none fades). The waves on running water are carried downstream as a
+(white right across the mouth's plume, gone by its end), and each stretch lit by its
+own slope, turning to the next one's within half a metre of where they meet
+(`k_slope_turns`; averaged there, so the lighting leans smoothly where the
+geometry folds, and a pool between two steps lies level), a waterfall's
+corners its own, the steepest: 10. Below a small step the white thins out
+over three times its drop (`k_white_carried`). Two
+corners a cut, six cuts a stretch and three more for each pool on it (eighteen at most): the vertex cap (2^18) holds
+7,281 stretches at worst (65,536 where none fades or turns). The waves on running water are carried downstream as a
 flow map's two phases would carry a texture: the wave sum taken where
 the water was up to a second ago and a second ahead, from two starts
 half of `k_water_flow_period` (2 s) apart, each faded out as it starts
