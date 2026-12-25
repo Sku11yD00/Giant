@@ -937,10 +937,11 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
     }
     o.course = float3(0.0, 0.0, 0.0);
     if ((look & k_fall_bit) == 0u && ((look >> 22u) & 0xffu) != 0u) {
-        // (k_water_course_rapids: the rapids' whole steps, and what is left of the quarter metre across.)
-        const float left = (frac(rapids) - 0.5) / 0.99;
-        rapids = floor(rapids) / 1023.0;
-        o.course = float3((float(((look >> 22u) & 0xffu) - 1u) + left) / 4.0, float((look >> 9u) & 0x1fffu) * (k_course_period / 8191.0), 1.0);
+        // (k_water_course_rapids: the rapids' steps, the river's width, and what is left of the quarter metre across.)
+        const float left = (frac(rapids) - 0.5) / 0.98;
+        const uint whole = uint(rapids);
+        rapids = float(whole & 0xffu) / 255.0;
+        o.course = float3((float(((look >> 22u) & 0xffu) - 1u) + left) / 4.0, float((look >> 9u) & 0x1fffu) * (k_course_period / 8191.0), 1.0 + float(whole >> 8u) / 4.0);
     }
     o.rapids = rapids;
     // (What rides the swell lies as the sea: how far it has thinned out over it in the slope's place.)
@@ -2216,9 +2217,17 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // stay where they are, its white with it (`run_out`): white to its last corner a brook had the outline of its
     // mesh, straight and angular, PC water_streams2.)
     float run_out = 1.0;
-    if (coursed && steep > 0.0 && bed_depth < k_run_out + k_run_out_soft) {
-        const float lobes = 0.6 * weather_noise(at, 0.8, 73u) + 0.4 * weather_noise(at, 0.25, 74u);
-        run_out = lerp(1.0, smoothstep(0.0, k_run_out_soft, bed_depth - k_run_out * saturate((lobes - 0.15) / 0.7)), steep);
+    // (By its banks only: a shallow brook runs white over its whole bed. And not at a rock that stands in it,
+    // where the depth seen is to the rock's face: its froth lies up against it.)
+    const float wide = i.course.z - 1.0;
+    const float by_bank = coursed && wide > 0.0 ? 1.0 - smoothstep(0.25, 0.5, min(i.course.x, wide - i.course.x) / (0.5 * wide)) : 0.0;
+    const float ragged_by = steep * by_bank * saturate(1.0 - obstacle_foam * 4.0);
+    const float run_out_soft = max(k_run_out_soft, 1.5 * bed_change);
+    if (ragged_by > 0.0 && bed_depth < k_run_out + run_out_soft) {
+        // (Each octave to its mean before a pixel is half as wide as its cells: it shimmered.)
+        const float2 kept = saturate(2.0 - footprint / float2(0.4, 0.125));
+        const float lobes = 0.6 * lerp(0.5, weather_noise(at, 0.8, 73u), kept.x) + 0.4 * lerp(0.5, weather_noise(at, 0.25, 74u), kept.y);
+        run_out = lerp(1.0, smoothstep(0.0, run_out_soft, bed_depth - k_run_out * saturate((lobes - 0.15) / 0.7)), ragged_by);
     }
     const float edge = max(smoothstep(0.0, 1.0, bed_depth / max(edge_depth, 1e-3)), steep) * run_out;
     // White water: in rapids, and where it runs fast, on the crests carried down,

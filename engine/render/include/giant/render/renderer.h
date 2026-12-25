@@ -1666,6 +1666,8 @@ struct WaterVertex {
     // far side all lies at the most, its pattern drawn out across).
     float course_along = -1.0f;
     float course_across = 0.0f;
+    // How wide the river is there, metres (what lies near its banks is told by it; 0: not said, a plume's).
+    float course_width = 0.0f;
     // What rides the swell without being the sea (a river's plume spreading over it): how much of the sea
     // under it shows through, 0 (none: it covers it) to 1. Where it has thinned out nothing of it is left,
     // so it ends at no line. Only with `swell` (its `slope_x`, `slope_z` are then not used: it lies as the sea).
@@ -1894,7 +1896,8 @@ inline constexpr u32 k_max_far_tiles = 1u << 18;
 // What one frame draws at most (the rest are left out: RenderStats::water_overflow).
 inline constexpr u32 k_max_water_vertices = 1u << 18;
 inline constexpr float k_water_course_period = 512.0f;             // metres down a river its own place wraps at (WaterVertex::course_along)
-inline constexpr float k_water_course_rapids = 1023.0f;            // a coursed vertex's rapids: this many steps, and in the fraction what is left of its quarter metre across
+inline constexpr u32 k_water_course_rapids = 255;                  // a coursed vertex's rapids word: its rapids in this many steps, its width in
+                                                                   // quarter metres over them, and in the fraction what is left of its quarter metre across
 inline constexpr float k_water_course_across_most = 254.0f / 4.0f; // metres across it, at most
 inline constexpr u32 k_max_water_triangles = 1u << 18;
 inline constexpr u32 k_max_water_looks = 256;

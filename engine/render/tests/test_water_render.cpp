@@ -533,7 +533,7 @@ GIANT_TEST("water render: rapids packed in range; running water's clock cycles")
         return (static_cast<float>((look >> k_water_course_across_shift) & k_water_course_across_mask) - 1.0f) / 4.0f;
     };
     GIANT_CHECK((coursed.vertices[0].look & k_water_fall_bit) == 0u && (coursed.vertices[0].look & k_water_swell_bit) != 0u);
-    GIANT_CHECK((coursed.vertices[0].look & k_water_look_mask) == 0u && std::fabs(std::floor(coursed.vertices[0].rapids) / k_water_course_rapids - 0.25f) < 1.0e-3f);
+    GIANT_CHECK((coursed.vertices[0].look & k_water_look_mask) == 0u && (static_cast<u32>(coursed.vertices[0].rapids) & 0xffu) == 64u);
     GIANT_CHECK(std::fabs(down(coursed.vertices[0].look) - 100.3125f) <= 0.5f * k_water_course_period / 8191.0f + 1e-4f && over(coursed.vertices[0].look) == 7.25f);
     // (Past the period: its end, never wrapped back to its start; too far across: the most.)
     GIANT_CHECK(down(coursed.vertices[1].look) == k_water_course_period);
@@ -542,12 +542,14 @@ GIANT_TEST("water render: rapids packed in range; running water's clock cycles")
     // Across it to a millimetre: what the quarters leave is in the rapids' fraction, the rapids whole beside it.
     for (int k = 0; k <= 6350; k += 7) {
         const float wide = static_cast<float>(k) * 0.01f, white = static_cast<float>(k % 101) / 100.0f;
-        for (WaterVertex& w : v) w.course_along = 1.0f, w.course_across = wide, w.rapids = white;
+        for (WaterVertex& w : v) w.course_along = 1.0f, w.course_across = wide, w.course_width = wide, w.rapids = white;
         const WaterBatch fine = pack_water(v, idx, {}, {});
         const float word = fine.vertices[1].rapids;
-        const float left = (word - std::floor(word) - 0.5f) / 0.99f;
-        GIANT_CHECK(std::fabs(over(fine.vertices[1].look) + left / 4.0f - wide) < 1.0e-3f);
-        GIANT_CHECK(std::fabs(std::floor(word) / k_water_course_rapids - white) < 1.0e-3f);
+        const float left = (word - std::floor(word) - 0.5f) / 0.98f;
+        const u32 whole = static_cast<u32>(word);
+        GIANT_CHECK(std::fabs(over(fine.vertices[1].look) + left / 4.0f - wide) < 2.0e-3f);
+        GIANT_CHECK(std::fabs(static_cast<float>(whole & 0xffu) / 255.0f - white) <= 0.5f / 255.0f + 1e-5f);
+        GIANT_CHECK(std::fabs(static_cast<float>(whole >> 8) / 4.0f - wide) <= 0.126f);
     }
     // (None: its bits all clear; a sheet's corner keeps the sheet's.)
     v[0].course_along = -1.0f;

@@ -762,6 +762,7 @@ GIANT_TEST("water meshes: a river's corners know their place down its course and
     GIANT_CHECK(v.size() % 2 == 0);
     for (usize k = 0; k + 1 < v.size(); k += 2) {
         GIANT_CHECK(v[k].course_across == 0.0f && v[k + 1].course_across > 5.9f && v[k + 1].course_across < 9.0f);
+        GIANT_CHECK(v[k].course_width == v[k + 1].course_across && v[k + 1].course_width == v[k + 1].course_across);
         GIANT_CHECK(v[k].course_along == v[k + 1].course_along);
     }
     // Its first corners at 0; at each wrap (512 m down: x 212 on the third stretch; 1,024 m: where the fourth

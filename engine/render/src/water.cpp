@@ -92,10 +92,13 @@ WaterBatch pack_water(std::span<const WaterVertex> vertices, std::span<const u32
             g.look |= (std::min(static_cast<u32>(std::lround(along * (static_cast<float>(k_water_course_along_mask) / k_water_course_period))), k_water_course_along_mask)
                        << k_water_course_along_shift) |
                       ((static_cast<u32>(std::lround(across * 4.0f)) + 1u) << k_water_course_across_shift);
-            // What is left of the quarter metre goes in the rapids' fraction, the rapids in its whole part (a
-            // thread of white down a step ran in zigzags from corner to corner, each up to 12 cm off its place).
+            // What is left of the quarter metre goes in the rapids' fraction, the rapids and the width in its whole
+            // part (a thread of white down a step ran in zigzags from corner to corner, each up to 12 cm off its place).
             const float left = across * 4.0f - static_cast<float>(std::lround(across * 4.0f)); // -0.5 to 0.5
-            g.rapids = static_cast<float>(std::lround(g.rapids * k_water_course_rapids)) + 0.5f + left * 0.99f;
+            const float width = clamp_or(v.course_width, 0.0f, k_water_course_across_most, 0.0f);
+            const u32 whole = static_cast<u32>(std::lround(g.rapids * static_cast<float>(k_water_course_rapids))) |
+                              (static_cast<u32>(std::lround(width * 4.0f)) << 8);
+            g.rapids = static_cast<float>(whole) + 0.5f + left * 0.98f;
         }
     }
     const usize triangles = indices.size() / 3;

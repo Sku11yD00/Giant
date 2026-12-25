@@ -1163,6 +1163,7 @@ void WaterMeshes::update(std::span<const world::Water> water) {
                                 v.slope_z = static_cast<float>(bank.tz * slope);
                                 v.course_along = static_cast<float>(std::clamp(along, 0.0, period));
                                 v.course_across = left ? 0.0f : static_cast<float>(width);
+                                v.course_width = static_cast<float>(width);
                                 b.vertices.push_back(v);
                             }
                             return at;
@@ -1256,6 +1257,7 @@ render::WaterVertex mix(const render::WaterVertex& a, const render::WaterVertex&
     if (a.course_along >= 0.0f && b.course_along >= 0.0f) {
         v.course_along = a.course_along + (b.course_along - a.course_along) * f;
         v.course_across = a.course_across + (b.course_across - a.course_across) * f;
+        v.course_width = a.course_width + (b.course_width - a.course_width) * f;
     } else {
         v.course_along = -1.0f;
         v.course_across = 0.0f;
