@@ -226,18 +226,24 @@ struct Instance {
     float4 model[3]; // rows of the 3x4 mesh-to-camera-relative matrix (once loaded)
     uint mesh;
     uint material;   // into the frame's material table
+    uint copy_tone;  // this copy's tone, 0 to k_copy_tones - 1 (gpu::k_copy_tone_shift; the material's copy_tone)
     float max_scale; // largest absolute axis scale: bounds and errors grow by it
     bool always_mesh; // never left to the far field (terrain tiles)
     bool laid;        // on the ground (a road): its depth raised in the eye's views (raster.slang)
 };
 static const uint k_instance_bytes = 64;
+// gpu_layout.h's: an instance's material word holds the index, then the copy's tone over it.
+static const uint k_material_index_mask = 0x000FFFFFu;
+static const uint k_copy_tone_shift = 20u;
+static const uint k_copy_tones = 1024u;
 
 Instance load_instance(ByteAddressBuffer b, uint at) {
     Instance i;
     [unroll] for (uint r = 0; r < 3; ++r) { i.model[r] = load4(b, at + r * 16); }
     const uint4 tail = b.Load4(at + 48);
     i.mesh = tail.x;
-    i.material = tail.y & 0x3FFFFFFFu; // the top bits are always_mesh and laid (gpu::k_always_mesh_bit, k_laid_bit)
+    i.material = tail.y & k_material_index_mask; // over it its tone, then always_mesh and laid (gpu::k_always_mesh_bit, k_laid_bit)
+    i.copy_tone = (tail.y >> k_copy_tone_shift) & (k_copy_tones - 1u);
     i.always_mesh = (tail.y & 0x80000000u) != 0u;
     i.laid = (tail.y & 0x40000000u) != 0u;
     i.max_scale = asfloat(tail.z);

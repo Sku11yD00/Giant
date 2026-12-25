@@ -217,6 +217,24 @@ void register_layout_commands(ai::CommandRegistry& registry, EditorState& state)
          [&state](const Json&, CommandContext&) { return CommandResult::success(state.layout.to_json()); }});
 
     add(registry,
+        {"list_details_cards",
+         "The Details panel's cards: the built-in ones (Transform, Shape, Look, Light, Physics, Effect, Hair) and those "
+         "other parts of the editor added (title, what it is for, its settings' names, order). With `id`, only the "
+         "added cards that thing shows. Each card's controls run commands (set_entity and others), so anything "
+         "a card does can be done by those commands.",
+         Json::parse(R"({"type": "object", "additionalProperties": false,
+             "properties": {"id": {"type": "integer", "minimum": 1}}})"),
+         true,
+         [&state](const Json& args, CommandContext&) {
+             const world::Entity* e = nullptr;
+             if (args.contains("id")) {
+                 e = state.scene.find(args["id"].get<world::EntityId>());
+                 if (e == nullptr) return CommandResult::failure("no thing with id " + std::to_string(args["id"].get<u64>()));
+             }
+             return CommandResult::success(state.details_cards.to_json(e));
+         }});
+
+    add(registry,
         {"show_panel",
          "Opens (or with open false, closes) one of the editor's panels by name (list_panels names them), its tab brought "
          "to the front of its place. View state: "

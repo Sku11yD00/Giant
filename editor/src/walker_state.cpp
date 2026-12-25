@@ -13,6 +13,7 @@ constexpr double k_near_end_seconds = 10.0; // within 3 m of the end this long: 
 constexpr double k_link_reach = 1.2;    // metres from a link's start (at the scene's size) one crosses from
 constexpr double k_queue_metres = 8.0;  // within this of a link's start one is queueing for it
 constexpr double k_queue_patience = 8.0;
+constexpr double k_pack_apart = 1.0; // metres between two walkers' ends within which they are one crowd (one standing ends the other's walk)
 constexpr double k_link_wait_seconds = 3.0; // one waits this long for a link's far end to be free
 constexpr double k_stuck_share = 0.33;  // moved less than this share of what it was steered to: stuck
 constexpr float k_refit = 0.02f;        // its size this far (a share) from its character's: made again
@@ -281,6 +282,7 @@ bool WalkerState::halt(world::EntityId id) {
     w.phase = Phase::arrived;
     w.reason.clear();
     w.velocity = {};
+    w.landed.reset();
     return true;
 }
 
@@ -378,6 +380,7 @@ std::string WalkerState::start(const world::Scene& scene, world::EntityId id, co
     w.left_from = 0.0;
     w.near_end_for = 0.0;
     w.stuck_from = w.feet;
+    w.landed.reset(); // (a walk begun anew is judged as any)
     w.search = 0;
     if (from != nullptr) {
         if (w.striding) {
@@ -422,6 +425,8 @@ bool WalkerState::stop(world::EntityId id) {
 }
 
 void WalkerState::clear() {
+    m_waiting_turns = 0;
+    m_over.clear();
     std::vector<world::EntityId> ids;
     ids.reserve(m_walkers.size());
     for (const auto& [id, w] : m_walkers) ids.push_back(id);
@@ -492,9 +497,28 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
         }
         // (One wider than a square is found by all, not by the squares round them.)
         if (w.radius() > 0.5f * static_cast<float>(k_grid)) {
-            m_big.push_back({id, {w.feet, w.velocity, w.radius()}});
+            m_big.push_back({id, {w.feet, w.velocity, w.radius(), false}});
         } else {
             m_grid[square_of(w.feet)].push_back(id);
+        }
+    }
+    // The links someone is over as the step begins (one at a time on those not `together`).
+    m_over.clear();
+    m_waiting_turns = 0;
+    ++m_looks;
+    for (auto& [id, w] : m_walkers) {
+        if (w.crossing) over(w.crossing->link_from, w.crossing->link_to, true)->crossed = true;
+        // (A wait it did not go on with at the last look is over: pushed off the link's start, stopped, failed.)
+        if (w.waited_at + 1 != m_looks) {
+            w.link_wait = 0.0;
+            w.turn_wait = 0.0;
+        }
+        if (w.phase == Phase::walking && !w.striding && !w.rest_links.empty() && w.rest_links.front() < scene.nav_links.size()) {
+            const world::NavLink& l = scene.nav_links[w.rest_links.front()];
+            if (!l.together) {
+                Over* o = over(l.from, l.to, true);
+                o->waited = std::max(o->waited, w.turn_wait);
+            }
         }
     }
     for (auto& [id, w] : m_walkers) {
@@ -522,6 +546,7 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                 // Landed: on along the rest of its way (if it was not given another meanwhile).
                 std::vector<DVec3> rest = std::move(c.rest);
                 std::vector<u32> rest_links = std::move(c.rest_links);
+                w.landed = c.to;
                 w.crossing.reset();
                 ++m_crossed;
                 if (!rest.empty() && w.phase == Phase::walking) {
@@ -608,14 +633,34 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                 as.slow = 0.0f;
                 as.arrive = std::max(as.arrive, as.corner);
             }
+            // One standing in the way ends a walk near its end only if it is of the same crowd: sent to the
+            // same spot, or near it, and come to rest there. One in line at a link (walking still), or
+            // standing where it was sent somewhere else, is walked round and on.
+            const auto passed = [&w](const Walker& o) {
+                const double apart = k_pack_apart * static_cast<double>(std::max({w.size, o.size, 1.0f}));
+                // (Nor one that only stands for now, its own way still looked for or blocked: it has not come
+                // as near as it can.)
+                const bool there = o.phase == Phase::arrived || o.phase == Phase::failed;
+                return !there || std::hypot(o.target.x - w.target.x, o.target.z - w.target.z) > apart;
+            };
+            // Right behind one in the line for the link its own way takes next.
+            bool behind = false;
+            const auto lines = [&](const Walker& o) {
+                if (!to_link || o.lined_at + 1 < m_looks || o.rest_links.empty() || o.rest_links.front() != w.rest_links.front()) return;
+                const double touching = static_cast<double>(o.radius() + w.radius()) + 1.0;
+                behind = behind || std::hypot(o.feet.x - w.feet.x, o.feet.z - w.feet.z) < touching;
+            };
             for (const Big& big : m_big) {
                 if (m_near.size() >= k_most) break;
-                const nav::Neighbour& o = big.as;
                 if (big.id == id) continue;
+                nav::Neighbour o = big.as;
                 if (w.striding && o.radius < k_step_over * w.radius()) continue;
                 const double reach = static_cast<double>(o.radius + as.radius + as.avoid) + k_grid;
                 const double dx = o.position.x - w.feet.x, dz = o.position.z - w.feet.z;
-                if (dx * dx + dz * dz < reach * reach) m_near.push_back(o);
+                if (dx * dx + dz * dz >= reach * reach) continue;
+                o.in_line = passed(m_walkers.at(big.id));
+                lines(m_walkers.at(big.id));
+                m_near.push_back(o);
             }
             for (int ring = 0; ring < 10 && m_near.size() < k_most; ++ring) {
                 const i32 dx = ring == 0 ? 0 : (ring - 1) % 3 - 1, dz = ring == 0 ? 0 : (ring - 1) / 3 - 1;
@@ -627,7 +672,8 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                     if (other == id) continue;
                     const Walker& o = m_walkers.at(other);
                     if (w.striding && o.radius() < k_step_over * w.radius()) continue; // stepped over
-                    m_near.push_back({o.feet, o.velocity, o.radius()});
+                    lines(o);
+                    m_near.push_back({o.feet, o.velocity, o.radius(), passed(o)});
                 }
             }
             for (const nav::Neighbour& o : others) {
@@ -684,12 +730,31 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                     }
                     if (taken && w.link_wait < k_link_wait_seconds) {
                         w.link_wait += simulated;
+                        w.waited_at = m_looks;
                         w.velocity = {};
                         world.set_character_input(w.character, {});
                         continue;
                     }
                     w.link_wait = 0.0;
                     hop.link = w.rest_links.front();
+                    hop.link_from = scene.nav_links[hop.link].from;
+                    hop.link_to = scene.nav_links[hop.link].to;
+                    // Another over this link (either way): it waits its turn, however long (a crossing ends).
+                    // The turn is the one's who has waited longest (none is passed over for ever).
+                    if (!scene.nav_links[hop.link].together) {
+                        Over* o = over(hop.link_from, hop.link_to, true);
+                        if (o->crossed || o->waited > w.turn_wait + 1e-9) {
+                            w.turn_wait += simulated;
+                            w.waited_at = m_looks;
+                            w.lined_at = m_looks;
+                            ++m_waiting_turns;
+                            w.velocity = {};
+                            world.set_character_input(w.character, {});
+                            continue;
+                        }
+                        o->crossed = true;
+                    }
+                    w.turn_wait = 0.0;
                     hop.kind = hop.link < scene.nav_links.size() ? scene.nav_links[hop.link].kind : world::NavLinkKind::jump;
                     const double run = std::hypot(hop.to.x - hop.from.x, hop.to.z - hop.from.z);
                     const double rise = hop.to.y - hop.from.y;
@@ -731,14 +796,30 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                     w.stuck_for = 0.0;
                     w.expected = 0.0;
                     w.left_from = w.follow.remaining(w.feet);
+                } else if (to_link && in_line_for(scene, w) &&
+                           (behind || w.follow.remaining(w.feet) < k_queue_metres * static_cast<double>(std::max(w.size, 1.0f)))) {
+                    // (In line for a link someone is over: near its start, or right behind one who is in
+                    // the line, however long the line is and whichever way it trails. It moves as each
+                    // lands. One kept back by something else is stuck as any.)
+                    w.lined_at = m_looks;
+                    w.stuck_for = 0.0;
+                    w.expected = 0.0;
+                    w.left_from = w.follow.remaining(w.feet);
                 } else {
                     // (Queueing for a link, near its start: slow going is its turn coming, not being stuck.
                     // Its test runs k_queue_patience times as long, for that much less ground.)
-                    const double patience = to_link && w.follow.remaining(w.feet) < k_queue_metres * static_cast<double>(std::max(w.size, 1.0f))
-                                                ? 1.0 / k_queue_patience
-                                                : 1.0;
+                    const double queue = k_queue_metres * static_cast<double>(std::max(w.size, 1.0f));
+                    if (w.landed && std::hypot(w.feet.x - w.landed->x, w.feet.z - w.landed->z) > queue) w.landed.reset();
+                    const double patience = (to_link && w.follow.remaining(w.feet) < queue) || w.landed ? 1.0 / k_queue_patience : 1.0;
                     w.stuck_for += simulated * patience;
                     w.expected += static_cast<double>(std::hypot(velocity.x, velocity.z)) * simulated * patience;
+                }
+                // (Near its end and kept from it by one standing there: the near-end rule ends the walk, not
+                // a way looked for again four times and given up.)
+                if (near_end && !to_link && !w.striding) {
+                    w.stuck_for = 0.0;
+                    w.expected = 0.0;
+                    w.left_from = w.follow.remaining(w.feet);
                 }
                 if (w.stuck_for >= k_stuck_seconds) {
                     const double left = w.follow.remaining(w.feet);
@@ -774,6 +855,23 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
     }
 }
 
+WalkerState::Over* WalkerState::over(const DVec3& from, const DVec3& to, bool add) {
+    for (Over& o : m_over) {
+        if (o.from == from && o.to == to) return &o;
+    }
+    if (!add) return nullptr;
+    m_over.push_back({from, to, false, 0.0});
+    return &m_over.back();
+}
+
+bool WalkerState::in_line_for(const world::Scene& scene, const Walker& w) {
+    if (w.rest_links.empty() || w.rest_links.front() >= scene.nav_links.size()) return false;
+    const world::NavLink& l = scene.nav_links[w.rest_links.front()];
+    if (l.together) return false;
+    const Over* o = over(l.from, l.to, false);
+    return o != nullptr && (o->crossed || o->waited > 0.0);
+}
+
 DVec3 WalkerState::crossing_point(const Walker::Crossing& c, double t) {
     t = std::clamp(t, 0.0, 1.0);
     DVec3 p = c.from + (c.to - c.from) * t;
@@ -795,6 +893,7 @@ void WalkerState::drop_way(Walker& w) {
     w.rest.clear();
     w.rest_links.clear();
     w.link_wait = 0.0;
+    w.turn_wait = 0.0;
     if (w.crossing) {
         w.crossing->rest.clear();
         w.crossing->rest_links.clear();

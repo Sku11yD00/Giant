@@ -53,6 +53,7 @@ struct FoliageGrow;
 struct AssemblyPlacement;
 struct Material;
 struct MaterialWind;
+struct MaterialGrime;
 struct GpuOccluder;
 struct GpuCoverBody;
 struct VoxelLevel;
@@ -466,6 +467,10 @@ struct Material {
     // drawn solid.
     bool glass = false;
     float refraction = 0.05f;
+    // Copies differ in brightness (0 to 1; world::Grime::copy_tone): each instance's colour is
+    // times 1 - copy_tone / 2 to 1 + copy_tone / 2 by its Instance::seed, under decals. Meshes
+    // only (not the ground, skin, an eye, hair cards or glass; not the voxel world's colours).
+    float copy_tone = 0.0f;
 };
 
 // One of the ground's layers (FrameInput::terrain_layers), for materials
@@ -550,6 +555,11 @@ struct Instance {
     // nothing, and so drawn as a mesh at every distance (the far field
     // never stands in for it). It bounces no light.
     bool moves = false;
+    // What tells this copy apart from others of its look (Material::copy_tone): any number, the
+    // same frame after frame for the same thing (an entity's id, a scattered item's place), so its
+    // tone never changes as it moves or as cells stream. 0: none, drawn at the middle tone (as
+    // without grime).
+    u32 seed = 0;
 };
 
 // A placement of an assembly's part (Renderer::set_assembly; geometry/assembly.h): the part's
@@ -714,6 +724,7 @@ struct Sky {
     float cloud_density = 0.5f;  // 0 to 1
     float high_clouds = 0.0f;    // 0 to 1: thin ice cloud at 9 km, long wisps (one flat layer behind the rest)
     float rainbow = 0.0f;        // 0 to 1: how plain the rainbow is where rain falls in the sun's light
+    float aurora = 0.0f;         // 0 to 1: the northern lights' strength (seen by night, where the stars are)
     float cloud_base = 1500.0f;
     float cloud_top = 3000.0f;
     float cloud_tile = 32000.0f; // metres the clouds' pattern repeats (their size: about a tenth)
@@ -1379,6 +1390,11 @@ struct RenderSettings {
     // (so it only moves light about: none is added).
     bool bloom = true;
     float bloom_strength = 0.04f;
+    // Grime (lit views): copies of one material differ in brightness by
+    // their seeds, as much as each material's grime asks (automatic by
+    // surface). Off draws every copy at its material's own brightness, to
+    // compare and to measure what grime costs.
+    bool grime = true;
     ToneMapper tone_mapper = ToneMapper::pbr_neutral;
     // The tone mapper's look (lit views; changed freely while the game
     // runs). tone_white: the exposed light that comes out white with ACES,
@@ -3375,6 +3391,9 @@ private:
     rhi::PipelineHandle m_sky_multi_pass;
     rhi::PipelineHandle m_sky_aerial_pass;
     rhi::PipelineHandle m_sky_ambient_pass;
+    rhi::PipelineHandle m_aurora_pass;
+    rhi::TextureHandle m_aurora_map;   // rgba16_float, the northern lights by direction (src/aurora_map.h)
+    std::unique_ptr<struct AuroraMap> m_aurora_kept; // what is in it
     rhi::TextureHandle m_sky_view;     // rgba16_float, the sky's light by direction
     rhi::TextureHandle m_sky_multi;    // rgba16_float, light scattered many times (32 square)
     rhi::TextureHandle m_sky_aerial;   // rgba16_float, the air over the view's light (32 slices of 32 square, side by side)
@@ -3597,6 +3616,7 @@ private:
     std::vector<gpu::MeshEntry> m_table; // the mesh table
     std::vector<gpu::Material> m_gpu_materials;
     std::vector<gpu::MaterialWind> m_gpu_wind; // per material, the default last
+    std::vector<gpu::MaterialGrime> m_gpu_grime; // per material, the default last
     std::vector<float> m_gpu_relief_reach;     // skin relief's per material, the default last (FrameData::relief_reach)
     std::vector<u8> m_material_sways;          // per material (the default last): 1 if it sways
     struct SwayBox {

@@ -16,6 +16,7 @@
 #include "voxel_bodies.h"
 #include "voxel_lamps.h"
 #include "water.h"
+#include "aurora_map.h"
 #include "bolt_shape.h"
 #include "brdf.h"
 #include "exposure.h"
@@ -109,7 +110,8 @@ constexpr u32 k_occluded_capacity = 1u << 18; // clusters retested in the second
 // The instances live in the InstanceStore, uploaded in chunks
 // (k_max_instances: renderer.h).
 constexpr u32 k_vertices_per_cluster = geometry::k_cluster_max_triangles * 3;
-constexpr u32 k_max_materials = 1u << 20; // per frame (48 MiB)
+// Per frame (64 MiB): the default's index, k_max_materials, still fits gpu::k_material_index_mask.
+constexpr u32 k_max_materials = gpu::k_material_index_mask;
 constexpr u32 k_max_mesh_groups = 65535; // per dimension of a mesh dispatch
 // Mesh groups in one dispatch: whole rows of 65535 under the 2^22 total.
 constexpr u32 k_max_cpu_clusters = 64u * k_max_mesh_groups;
@@ -293,6 +295,18 @@ float lod_error_of(const RenderSettings& s) {
 
 gpu::MaterialWind wind_of(const Material& m) { return {wind_value(m.sway), wind_value(m.flutter)}; }
 
+// What a material lays over its colour (gpu::MaterialGrime): none on what shades by its own look
+// (the ground, skin, an eye, hair cards, glass), nor anything not a number.
+// (`flags`: its gpu::Material's, which say what it is drawn as this frame.)
+gpu::MaterialGrime grime_of(const Material& m, u32 flags) {
+    gpu::MaterialGrime g{};
+    const u32 own_look = gpu::k_material_terrain | gpu::k_material_skin | gpu::k_material_eye |
+                         gpu::k_material_hair_cards | gpu::k_material_glass;
+    if ((flags & own_look) != 0u) return g;
+    g.copy_tone = std::isfinite(m.copy_tone) ? std::clamp(m.copy_tone, 0.0f, 1.0f) : 0.0f;
+    return g;
+}
+
 // How far an instance can sway past its bounds this frame (common.slang's
 // wind_reach with swayer_of): 0 for still ones and past wind_distance.
 float wind_reach(const FrameInput& frame, const Instance& in, float top) {
@@ -372,6 +386,7 @@ struct Renderer::FrameData {
     bool skin = false;              // a skin material this frame (with its looks)
     bool spread = false;            // one whose look spreads its light (strength over 0)
     bool relief = false;            // skin relief's lists made and drawn this frame (main view, GPU culling)
+    rhi::TransientMemory grime; // a gpu::MaterialGrime per material, the default last (none: no grime anywhere)
     rhi::TransientMemory relief_reach; // with relief: a float per material, the default last (gpu::CullPush::relief_reach)
     rhi::TransientMemory skin_looks; // gpu::SkinLook each
     u32 skin_look_count = 0;
@@ -493,7 +508,7 @@ Renderer::~Renderer() {
           m_smaa_blend, m_shrink, m_voxel_view, m_smaa_blend_hdr, m_shrink_hdr, m_voxel_view_hdr, m_post_hdr, m_reflect, m_resolve_direct, m_shadow_mesh, m_shadow_vertex,
           m_shadow_clear_pages, m_shadow_clear_words, m_lamp_bounds_faces, m_light_clear, m_light_voxels, m_sky_view_pass,
           m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_sky_multi_pass, m_sky_aerial_pass,
-          m_air_light_pass, m_sky_ambient_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_dof_pass, m_bloom_up, m_post,
+          m_air_light_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_dof_pass, m_bloom_up, m_post,
           m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_water_sea, m_water_lip, m_particle_prepare, m_particle_draw, m_particle_composite,
           m_resolve_spread, m_resolve_direct_spread, m_resolve_lean, m_resolve_direct_lean, m_resolve_spread_lean, m_resolve_direct_spread_lean, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
           m_hair_shadow_sums, m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass,
@@ -547,7 +562,7 @@ Renderer::~Renderer() {
         m_device.destroy(b);
     }
     for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_cloud_noise, m_cloud_stir[0], m_cloud_stir[1], m_cloud_shadow, m_clouds_a, m_clouds_raw, m_clouds_raw_b, m_clouds_b, m_cover, m_cover_falling, m_shore[0], m_shore[1], m_chop_move[0][0], m_chop_move[0][1], m_chop_move[0][2], m_chop_move[1][0], m_chop_move[1][1], m_chop_move[1][2], m_chop_move[2][0], m_chop_move[2][1], m_chop_move[2][2], m_chop_lean[0][0], m_chop_lean[0][1], m_chop_lean[0][2], m_chop_lean[1][0], m_chop_lean[1][1], m_chop_lean[1][2], m_chop_lean[2][0], m_chop_lean[2][1], m_chop_lean[2][2], m_ripples[0], m_ripples[1], m_foam_pattern, m_sky_multi,
-                                       m_sky_aerial, m_sky_aerial_through, m_sky_ambient, m_air_light}) {
+                                       m_sky_aerial, m_sky_aerial_through, m_sky_ambient, m_air_light, m_aurora_map}) {
         m_device.destroy(t);
     }
     m_device.destroy(m_voxel_light);
@@ -732,6 +747,7 @@ bool Renderer::init() {
     m_sky_aerial_pass = compute(shaders::sky_aerial_cs(), "sky: the air over the view");
     m_air_light_pass = compute(shaders::fog_light_cs(), "sky: the light in the air");
     m_sky_ambient_pass = compute(shaders::sky_ambient_cs(), "sky: its light from all round");
+    m_aurora_pass = compute(shaders::aurora_cs(), "sky: aurora map");
     m_skin = compute(shaders::skin_cs(), "skin: pose meshes");
     m_histogram_clear = compute(shaders::histogram_clear_cs(), "exposure: clear the histogram");
     m_histogram = compute(shaders::histogram_cs(), "exposure: histogram");
@@ -1106,7 +1122,7 @@ bool Renderer::init() {
           m_smaa_blend_hdr, m_shrink_hdr, m_voxel_view_hdr, m_post_hdr,
           m_reflect, m_resolve_direct, m_shadow_vertex, m_shadow_clear_pages, m_shadow_clear_words, m_lamp_bounds_faces, m_light_clear,
           m_light_voxels, m_sky_view_pass, m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass,
-          m_sky_multi_pass, m_sky_aerial_pass, m_air_light_pass, m_sky_ambient_pass, m_skin, m_histogram_clear, m_histogram,
+          m_sky_multi_pass, m_sky_aerial_pass, m_air_light_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram,
           m_bloom_down, m_dof_pass, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy,
           m_water, m_water_sea, m_water_lip, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
           m_resolve_direct_spread, m_resolve_lean, m_resolve_direct_lean, m_resolve_spread_lean, m_resolve_direct_spread_lean, m_subsurface_pass, m_hair_pose, m_hair_shadow_front, m_hair_shadow_sums,
@@ -6308,6 +6324,15 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         }
     }
     m_gpu_materials.push_back(to_gpu(Material{}, texture_descriptor, 0, 0, 0));
+    // Grime: only uploaded when some material has any (its table is read by no shader otherwise).
+    m_gpu_grime.clear();
+    bool any_grime = false;
+    for (usize i = 0; i < material_limit; ++i) {
+        m_gpu_grime.push_back(grime_of(frame.materials[i], m_gpu_materials[i].flags));
+        any_grime = any_grime || m_gpu_grime.back().copy_tone > 0.0f;
+    }
+    m_gpu_grime.push_back(gpu::MaterialGrime{});
+    data.grime = any_grime ? cmd.upload(bytes_of(m_gpu_grime)) : rhi::TransientMemory{};
     data.kinds = 0;
     data.no_shadow = false;
     data.skin = false;
@@ -7207,6 +7232,12 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     push.tile_rows = data.tile_rows;
     push.specular_aa = settings.specular_antialiasing ? 1u : 0u;
     gpu::ResolveExtras extras{};
+    if (settings.grime && data.grime.data != nullptr) {
+        extras.grime = data.grime.descriptor;
+        extras.grime_offset = static_cast<u32>(data.grime.offset);
+        extras.grime_count = data.material_count;
+        extras.grime_on = 1u;
+    }
     const bool shadows = m_shadows_on && data.shadow_table.data != nullptr && data.shadow_levels.data != nullptr;
     // Nothing the far field could show (no level has stand-ins): no march.
     const bool far_march = far_field && data.voxel_levels.data != nullptr &&
@@ -9590,10 +9621,14 @@ bool Renderer::ensure_sky_targets() {
     if (!m_sky_multi.valid()) {
         m_sky_multi_haze = -1.0f;
     }
+    if (!m_aurora_map.valid() && m_aurora_kept != nullptr) {
+        *m_aurora_kept = {}; // (made new: nothing in it yet)
+    }
+    make(m_aurora_map, k_aurora_map_size, k_aurora_map_size, rhi::Format::rgba16_float, "sky: aurora");
     make(m_sky_ambient, 9, 1, rhi::Format::rgba16_float, "sky: its light from all round");
     if (!m_sky_view.valid() || !m_cloud_map.valid() || !m_cloud_noise.valid() || !m_cloud_shadow.valid() || !m_cover.valid() || !m_cover_falling.valid() || !m_clouds_a.valid() ||
         !m_clouds_b.valid() || !m_clouds_raw.valid() || !m_clouds_raw_b.valid() || !m_sky_multi.valid() || !m_sky_aerial.valid() || !m_sky_aerial_through.valid() ||
-        !m_sky_ambient.valid() || !m_air_light.valid()) {
+        !m_sky_ambient.valid() || !m_air_light.valid() || !m_aurora_map.valid()) {
         m_sky_failed = true;
         log_error("render", "could not create the sky's textures (out of GPU memory?); the flat sky stays");
         return false;
@@ -9895,6 +9930,15 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     // (The high clouds: 5 bits in atmosphere's 3 to 7; a thin layer, a thirtieth a step. Off with the clouds.)
     p.atmosphere = (p.atmosphere & ~0xf8u) | (static_cast<u32>((settings.clouds ? unit(sky.high_clouds) : 0.0f) * 31.0f + 0.5f) << 3u);
     p.rainbow[0] = unit(sky.rainbow);
+    // (The northern lights, seen with the stars: read out of their map.)
+    AuroraMap aurora_next = m_aurora_kept != nullptr ? *m_aurora_kept : AuroraMap{}; // (kept once this frame draws it)
+    AuroraRows aurora_draw;
+    if (unit(sky.aurora) > 0.0f && p.stars > 0.0f) {
+        aurora_draw = aurora_rows(aurora_next, unit(sky.aurora), p.celestial_z[0], p.celestial_z[2], sky.time);
+        p.rainbow[1] = unit(sky.aurora);
+        p.rainbow[2] = static_cast<float>(m_device.read_descriptor(m_aurora_map)); // (an index: exact in a float)
+        p.rainbow[3] = static_cast<float>(aurora_next.side);
+    }
     // (Snow blown off the ground: 8 bits in atmosphere's 8 to 15.)
     p.atmosphere = (p.atmosphere & ~0xff00u) | (static_cast<u32>(unit(sky.blown) * 255.0f + 0.5f) << 8u);
     // (Still water frozen over: 16 bits in atmosphere's 16 to 31; fine steps, as the ice's
@@ -10039,6 +10083,18 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     } else {
         m_sky_ambient_made = false; // (on again: the flat colours until it is filled again)
     }
+    if (aurora_draw.count > 0) {
+        cmd.barrier(m_aurora_map, rhi::ResourceState::shader_write);
+        cmd.set_pipeline(m_aurora_pass);
+        push.target = m_device.write_descriptor(m_aurora_map);
+        push.target_b = aurora_draw.first;
+        cmd.push(push);
+        push.target_b = 0u;
+        cmd.dispatch(groups(aurora_next.side), groups(aurora_draw.count));
+        cmd.barrier(m_aurora_map, rhi::ResourceState::shader_read);
+    }
+    if (m_aurora_kept == nullptr) m_aurora_kept = std::make_unique<AuroraMap>();
+    *m_aurora_kept = aurora_next;
     if (stir) {
         // Before the shadows and the clouds that read it.
         const rhi::TextureHandle now_map = m_cloud_stir[m_stir_which];
