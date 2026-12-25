@@ -412,8 +412,11 @@ if(GIANT_BUILD_TESTS)
   target_include_directories(giant_editor_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine/geometry/tests) # gltf_test_files.h
   giant_apply_warnings(giant_editor_tests)
   giant_apply_sanitizers(giant_editor_tests)
-  add_test(NAME editor_commands COMMAND giant_editor_tests)
-  # ~300 s under ThreadSanitizer on CI runners, ~850 s in MSVC's debug build; 2026-12-09 a slow
-  # runner was cut off at 1800 s with 462 of 537 tests done, all passing. A hang limit.
-  set_tests_properties(editor_commands PROPERTIES TIMEOUT 4200)
+  # As three tests, editor_commands_1 to _3, every third of the suite's each (--shard=K/N), so the limit
+  # is a share's. The whole suite takes ~2000 s in MSVC's debug build; on 2026-12-25 a runner half as
+  # fast was cut off at 4200 s with 1066 tests done, all passing. A hang limit.
+  foreach(shard RANGE 1 3)
+    add_test(NAME editor_commands_${shard} COMMAND giant_editor_tests --shard=${shard}/3)
+    set_tests_properties(editor_commands_${shard} PROPERTIES TIMEOUT 4200)
+  endforeach()
 endif()

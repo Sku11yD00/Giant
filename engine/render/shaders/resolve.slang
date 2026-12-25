@@ -2013,9 +2013,16 @@ SunLent no_sun_lent() {
 // Bounce light from its own pass (RenderSettings::half_size_bounce, cs_bounce): shade_pixel's
 // own pixels, the main view's frame alone.
 static bool g_bounce_pass = false;
-// Set by the lean entries (ps_main_lean and the rest), the main view's with the sun pass on: the
-// sun's shadows read from cs_sun's, no soft lookup in the shader at all (a constant once inlined).
+// Set by the lean entries (ps_main_lean and the rest), the main view's with the sun pass on, or with
+// no shadows: the sun's shadows read from cs_sun's, no soft lookup in the shader at all (a constant
+// once inlined).
 static bool g_lean = false;
+
+// What cs_sun found for a pixel's own surface: the sun's share on the side towards it, and through
+// from behind. No pass, for want of shadows: all of it.
+float2 sun_from_pass(Extras extras, uint2 pixel) {
+    return extras.sun_on != 0u ? asfloat(read_texture_uint2(extras.sun).Load(int3(int2(pixel), 0))) : float2(1.0, 1.0);
+}
 
 // `spread`: skin's diffuse light goes to Shaded::subsurface (for
 // subsurface.slang to spread) instead of radiance.
@@ -2429,7 +2436,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         // (The own surface's from its pass, cs_sun, in the lean shading (g_lean), which holds no
         // soft lookup of its own: the others' 4 taps there, hair cards' too.)
         if (g_lean) {
-            sun = own ? asfloat(read_texture_uint2(extras.sun).Load(int3(int2(pixel), 0)).x)
+            sun = own ? sun_from_pass(extras, pixel).x
                       : sun_visibility(extras.shadows, s.shadow_world, sun_side, f.sun_direction.xyz,
                                        pixel_size * shown_pixels(f), false, false, steepest);
         } else {
@@ -2656,7 +2663,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                                 : saturate(-dot(n, f.sun_direction.xyz));
         if (back > 0.0) {
             const float shine = leaf  ? leaf_shine
-                                : g_lean ? (own ? asfloat(read_texture_uint2(extras.sun).Load(int3(int2(pixel), 0)).y)
+                                : g_lean ? (own ? sun_from_pass(extras, pixel).y
                                                 : sun_visibility(extras.shadows, s.shadow_world, -surface_n, f.sun_direction.xyz,
                                                                  pixel_size * shown_pixels(f), false, false, steepest)) * clouds
                                 : sun_visibility(extras.shadows, s.shadow_world, -surface_n, f.sun_direction.xyz, pixel_size * shown_pixels(f),
