@@ -227,8 +227,12 @@ struct LightShadow {
     float tan_half;
     float right[3];
     u32 size; // texels across each face (256 or 128)
+    float offset[3]; // where its faces were drawn from, metres from where the light is now
+    float pad0;
+    float forward[3]; // a spot's direction as its face was drawn
+    float pad1;
 };
-static_assert(sizeof(LightShadow) == 32);
+static_assert(sizeof(LightShadow) == 64);
 
 struct MeshEntry {
     u32 residency;  // u32 per group: its geometry's byte offset in the pool, or k_not_resident
@@ -393,7 +397,8 @@ struct CullPush {
     u32 relief_reach_count;
     // Instances from this one on are the GPU's foliage: past foliage_reach metres from the
     // view's eye they are left out (a mirror's view: RenderSettings::planar_water_foliage).
-    // ~0u: none counted so.
+    // ~0u: none counted so, and foliage_reach above 0 is then a lamp's shadow_housing: an
+    // instance no larger, which the view's eye (the lamp) is inside of, is left out.
     u32 foliage_from;
     float foliage_reach;
 };

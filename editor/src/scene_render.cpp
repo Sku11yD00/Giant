@@ -539,7 +539,6 @@ render::DecalShape decal_shape(world::DecalShape s) {
 }
 
 // A lamp an entity or kit piece carries, where it is drawn (`t`).
-// (Cloth's scale is unused: `scaled` false keeps the offset in metres.)
 // The id a lamp's shadows (or, casting none, its lit room) are kept by in
 // the renderer, the same frame to frame: its entity and which of its lamps
 // (0 the entity's own, 1 + i kit piece i's). put_lamp gives it as the
@@ -557,9 +556,24 @@ u32 lamp_shadow_id(const world::Lamp& lamp, world::EntityId entity, u32 which) {
     return id != 0 ? id : 1u;
 }
 
+// What it may be shut in and still shine (render::LocalLight::shadow_housing): a bulb's glass or a
+// lantern up to about a metre across, whoever's it is (a kit's other piece, a mesh), and the cube or
+// sphere carrying it, however large, where it is well inside: solid, its light would never come out.
+float lamp_housing(const world::Lamp& lamp, world::Shape shape, const Vec3& s) {
+    constexpr float k_lantern = 0.5f;
+    const Vec3 at = {std::abs(lamp.offset.x), std::abs(lamp.offset.y), std::abs(lamp.offset.z)};
+    const bool inside = (shape == world::Shape::cube && std::max({at.x, at.y, at.z}) < 0.5f) ||
+                        (shape == world::Shape::sphere && length(at) < 0.5f);
+    if (!inside) return k_lantern;
+    const float radius = shape == world::Shape::cube ? 0.8661f : 0.5f; // (of its bounding sphere, at scale 1)
+    return std::max(k_lantern, radius * std::max({std::abs(s.x), std::abs(s.y), std::abs(s.z)}) * 1.01f);
+}
+
+// (`shape`: what carries it. Cloth's scale is unused: its offset is in metres.)
 void put_lamp(render::LocalLight& out, const world::Lamp& lamp, const world::Transform& t, u32 shadow_id,
-              bool scaled = true) {
+              world::Shape shape) {
     constexpr float k_radians = 3.14159265358979f / 180.0f;
+    const bool scaled = !world::hangs(shape);
     const Vec3 s = scaled ? t.scale : Vec3{1.0f, 1.0f, 1.0f};
     const Vec3 offset = {lamp.offset.x * s.x, lamp.offset.y * s.y, lamp.offset.z * s.z};
     const Vec3 turned = rotate(t.rotation, offset);
@@ -581,13 +595,14 @@ void put_lamp(render::LocalLight& out, const world::Lamp& lamp, const world::Tra
     out.shadow_id = lamp.shadows ? shadow_id : 0u;
     out.room_id = lamp.shadows ? 0u : shadow_id;
     out.shadow_near = lamp.shadow_near;
+    out.shadow_housing = lamp_housing(lamp, shape, t.scale);
 }
 
 void emit_lamp(const world::Lamp& lamp, const world::Transform& t, SceneFrame::Cell& cell, u32 shadow_id,
-               bool scaled = true) {
+               world::Shape shape) {
     if (!lamp.on) return;
     render::LocalLight l;
-    put_lamp(l, lamp, t, shadow_id, scaled);
+    put_lamp(l, lamp, t, shadow_id, shape);
     cell.lights.push_back(l);
 }
 
@@ -1230,12 +1245,12 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
             }
             emit(e->shape, e->mesh, at, e->material, e->decal, renderer, meshes, out, cell, own, moves, own_parts,
                  e->parts.empty() ? nullptr : &e->parts, id, copy_seed(id), blotches);
-            emit_lamp(e->lamp, at, cell, lamp_shadow_id(e->lamp, id, 0), !world::hangs(e->shape));
+            emit_lamp(e->lamp, at, cell, lamp_shadow_id(e->lamp, id, 0), e->shape);
             if (mirror_shape(e->shape)) emit_mirror(e->mirror, at, cell);
             slot();
             continue;
         }
-        emit_lamp(e->lamp, at, cell, lamp_shadow_id(e->lamp, id, 0)); // the placement's own, then its pieces'
+        emit_lamp(e->lamp, at, cell, lamp_shadow_id(e->lamp, id, 0), e->shape); // the placement's own, then its pieces'
         const world::Kit* kit = scene.find_kit(e->kit);
         if (kit == nullptr) {
             slot();
@@ -1273,7 +1288,7 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
                     decal.size = t.scale;
                     cell.decals.push_back(decal);
                 }
-                emit_lamp(p.lamp, t, cell, lamp_shadow_id(p.lamp, id, i + 1));
+                emit_lamp(p.lamp, t, cell, lamp_shadow_id(p.lamp, id, i + 1), p.shape);
             }
             slot();
             continue;
@@ -1291,7 +1306,7 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
             emit(p.shape, p.mesh, t, p.material, p.decal, renderer, meshes, out, cell, render::k_no_mesh,
                  moves || (fell && (*loose)[next].moving()), nullptr, nullptr, 0, copy_seed(id, i + 1),
                  fell ? render::Blotches::own : blotches);
-            emit_lamp(p.lamp, t, cell, lamp_shadow_id(p.lamp, id, i + 1));
+            emit_lamp(p.lamp, t, cell, lamp_shadow_id(p.lamp, id, i + 1), p.shape);
         }
         slot();
     }
@@ -1474,7 +1489,7 @@ bool rebuild_moved(const world::Scene& scene, const MeshLibrary& meshes, SceneFr
             if (kit == nullptr) {
                 if (slot->count == 0 && slot->decals == 0 && slot->lights == own_lamp) {
                     if (own_lamp == 1) {
-                        put_lamp(cell.lights[slot->light_first], e->lamp, at, lamp_shadow_id(e->lamp, id, 0));
+                        put_lamp(cell.lights[slot->light_first], e->lamp, at, lamp_shadow_id(e->lamp, id, 0), e->shape);
                         lights_moved = true;
                     }
                     continue;
@@ -1529,7 +1544,7 @@ bool rebuild_moved(const world::Scene& scene, const MeshLibrary& meshes, SceneFr
             u32 instance = slot->first;
             u32 decal = slot->decal_first;
             u32 light = slot->light_first;
-            if (own_lamp == 1) put_lamp(cell.lights[light++], e->lamp, at, lamp_shadow_id(e->lamp, id, 0));
+            if (own_lamp == 1) put_lamp(cell.lights[light++], e->lamp, at, lamp_shadow_id(e->lamp, id, 0), e->shape);
             for (u32 k = 0; k < kit->pieces.size(); ++k) {
                 const world::KitPiece& p = kit->pieces[k];
                 while (loose != nullptr && next < loose->size() && (*loose)[next].piece < k) ++next;
@@ -1544,13 +1559,13 @@ bool rebuild_moved(const world::Scene& scene, const MeshLibrary& meshes, SceneFr
                             fell ? render::Blotches::own : blotches);
                     }
                 }
-                if (p.lamp.on) put_lamp(cell.lights[light++], p.lamp, t, lamp_shadow_id(p.lamp, id, k + 1));
+                if (p.lamp.on) put_lamp(cell.lights[light++], p.lamp, t, lamp_shadow_id(p.lamp, id, k + 1), p.shape);
             }
         } else {
             if (slot->lights != (e->lamp.on ? 1u : 0u)) return false;
             if (slot->lights == 1) {
                 put_lamp(cell.lights[slot->light_first], e->lamp, at, lamp_shadow_id(e->lamp, id, 0),
-                         !world::hangs(e->shape));
+                         e->shape);
                 lights_moved = true;
             }
             if (slot->count + slot->decals == 0) continue; // draws nothing (a mesh not loaded, a cloth with no mesh yet)

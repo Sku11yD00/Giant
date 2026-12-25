@@ -1035,6 +1035,12 @@ struct LocalLight {
     // within. The same frame to frame, unique among the frame's lights (and their shadow ids).
     u32 room_id = 0;
     float shadow_near = 0.1f;   // metres: nothing nearer the light than this casts (its own lamp's shade)
+    // Its housing: an instance the light is well inside of (its mesh's box and sphere), itself no
+    // larger than this (metres, its bounding sphere's radius), casts none of its shadows, whatever
+    // its shape: a bulb's glass, a lantern's box. Walls round it, which it is not inside of, do.
+    // Past half a metre only one about as large as this (within 3%): the thing carrying it, not a
+    // room of one mesh round both. 0: all cast. (Skinned meshes always do.)
+    float shadow_housing = 0.0f;
 };
 // Lights one frame shades at most (the nearest of FrameInput::lights in
 // view), and at most per cluster of the screen (the nearest again).
@@ -1341,7 +1347,8 @@ struct RenderSettings {
     bool hair_shadows = true;
     // Their shadows (lights with a shadow_id; needs `shadows` and GPU
     // culling): faces of shadow tiles drawn a frame at most (nearest first;
-    // a face not drawn yet lets its light through).
+    // a face not drawn yet lets its light through), or five more, as a moved light's six are
+    // drawn together.
     bool local_shadows = true;
     u32 local_shadow_faces_per_frame = 24;
     // A lamp far enough that a texel of a small shadow tile (128 x 128, a

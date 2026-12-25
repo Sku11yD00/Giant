@@ -5990,6 +5990,167 @@ GIANT_TEST("render: lamps hidden behind walls: none on a device that draws nothi
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 a lamp shines out of its own bulb and lantern, and a wall close by still stops it") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 128, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // Looking straight down at a floor: a wall across its middle (x 700), a lamp 0.4 m to its left in
+    // what may house it. The picture's left is lit when the light comes out, its right when it leaks.
+    std::vector<Instance> instances(2);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = DVec3{700.0, 0.0, -20.0};
+    instances[0].scale = {40.0f, 1.0f, 40.0f};
+    instances[1].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[1].position = DVec3{700.0, 2.0, -20.0};
+    instances[1].scale = {0.1f, 4.0f, 40.0f};
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.8f, 0.8f, 0.8f};
+    materials[0].roughness = 0.9f;
+    std::vector<LocalLight> lights(1);
+    lights[0].position = {699.6, 1.0, -20.0};
+    lights[0].intensity = 30.0f;
+    lights[0].range = 8.0f;
+    lights[0].shadow_id = 9;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.gi = false;
+    frame.settings.physical_sky = false;
+    frame.settings.reflections = false;
+    frame.settings.screen_space_reflections = false;
+    frame.settings.antialiasing = false;
+    frame.view.position = {700.0, 9.0, -20.0};
+    frame.view.orientation = {-0.70710678f, 0.0f, 0.0f, 0.70710678f}; // (x, y, z, w: a quarter turn down)
+    frame.materials = materials;
+    frame.lights = lights;
+    frame.lighting.background = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sun_direction = {0.0f, 1.0f, 0.0f};
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sky_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.ground_light = {0.0f, 0.0f, 0.0f};
+    struct Sides {
+        double left = 0.0, right = 0.0;
+    };
+    // The floor's mean green 2.6 to 6.5 m either side of the wall (the lantern, by the wall, not in it).
+    int frames = 6, edge = 0; // (edge: where the floor turns from lit to dark most, columns from the wall)
+    const auto sides = [&](const char* what) {
+        for (int i = 0; i < frames; ++i) {
+            frame.lights = lights;
+            frame.instances = instances;
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        const std::vector<u8> p = device->read_texture(target);
+        Sides s;
+        u32 n = 0;
+        for (u32 y = k_h / 4; y < k_h * 3 / 4; ++y) {
+            for (u32 d = 16; d < 40; ++d, ++n) {
+                s.left += p[(usize{y} * k_w + k_w / 2 - d) * 4 + 1];
+                s.right += p[(usize{y} * k_w + k_w / 2 + d) * 4 + 1];
+            }
+        }
+        s.left /= n;
+        s.right /= n;
+        int most = 0;
+        for (u32 d = 20; d < 50; ++d) {
+            const auto at = [&](u32 c) { return int(p[(usize{k_h / 2} * k_w + k_w / 2 - c) * 4 + 1]); };
+            if (at(d + 1) - at(d) > most) {
+                most = at(d + 1) - at(d);
+                edge = int(d);
+            }
+        }
+        std::printf("    %s: this side of the wall %.1f, past it %.1f\n", what, s.left, s.right);
+        return s;
+    };
+    const Sides bare = sides("a bare lamp");
+    GIANT_CHECK(bare.left > 20.0 && bare.right < 1.0);
+    // In a box: dark, unless the box is its housing. Turned and stretched, the same.
+    instances.push_back(instances[1]);
+    instances[2].position = lights[0].position;
+    instances[2].scale = {0.3f, 0.4f, 0.3f};
+    const Sides shut = sides("shut in a box");
+    GIANT_CHECK(shut.left < 1.0 && shut.right < 1.0);
+    lights[0].shadow_housing = 0.5f;
+    instances[2].position.y += 0.01; // (moved: its shadows are drawn again)
+    const Sides lantern = sides("in its lantern");
+    GIANT_CHECK(lantern.left > bare.left * 0.9 && lantern.right < 1.0);
+    instances[2].rotation = {0.0f, 0.38268343f, 0.0f, 0.92387953f};
+    instances[2].scale = {0.2f, -0.5f, 0.35f};
+    const Sides turned = sides("in a turned one");
+    GIANT_CHECK(turned.left > bare.left * 0.9 && turned.right < 1.0);
+    // Moved, its shadow still the one drawn before (another lamp comes and takes the turn): looked
+    // up from where it was drawn. A low wall between ends its shadow at the same place on the
+    // floor, and past the tall one it stays dark.
+    instances.push_back(instances[1]);
+    instances[3].position = {698.6, 0.4, -20.0};
+    instances[3].scale = {0.05f, 0.8f, 40.0f};
+    sides("behind a low wall");
+    const int still = edge;
+    lights.push_back(lights[0]);
+    lights[1].position = {699.6, 1.0, -8.0};
+    lights[1].shadow_id = 10;
+    lights[0].position.x -= 0.38;
+    instances[2].position = lights[0].position;
+    frame.settings.local_shadow_faces_per_frame = 1;
+    frames = 1;
+    const Sides swinging = sides("the same, moved, its old shadow standing in");
+    std::printf("    the low wall's shadow ends %d columns from the tall one, then %d\n", still, edge);
+    GIANT_CHECK(swinging.right < 1.0 && std::abs(edge - still) <= 1);
+    frame.settings.local_shadow_faces_per_frame = 24;
+    frames = 6;
+    const Sides after = sides("the same, drawn again");
+    std::printf("    drawn again: %d\n", edge);
+    GIANT_CHECK(after.right < 1.0 && edge < still - 4);
+    lights.pop_back();
+    instances.pop_back();
+    // A long panel, its lamp inside, along the wall and 5 cm from it: the wall still casts.
+    instances[2].rotation = {};
+    instances[2].position = lights[0].position = {699.85, 1.0, -20.0};
+    instances[2].scale = {0.1f, 0.05f, 3.0f};
+    lights[0].shadow_near = 0.05f;
+    lights[0].shadow_housing = 2.63f; // (its radius 2.598)
+    const Sides panel = sides("in a long panel by the wall");
+    GIANT_CHECK(panel.left > 20.0 && panel.right < 1.0);
+    // One mesh round them both, a room somewhat smaller than the panel is long: it casts.
+    instances.push_back(instances[2]);
+    instances[3].position = {699.6, 1.0, -20.0};
+    instances[3].scale = {0.9f, 1.9f, 0.9f};
+    const Sides room = sides("in a long panel in a closed room");
+    GIANT_CHECK(room.left < 1.0 && room.right < 1.0);
+    instances.pop_back();
+    // The same panel, the lamp on its underside: it is not in it, and the panel casts upwards only.
+    lights[0].position.y -= 0.025;
+    lights[0].shadow_near = 0.02f;
+    const Sides under = sides("on a panel's underside");
+    GIANT_CHECK(under.left > 20.0 && under.right < 1.0);
+    // No larger than told: a larger box it is in casts.
+    instances[2].position = lights[0].position = {699.6, 1.0, -20.0};
+    instances[2].scale = {0.6f, 0.6f, 0.6f};
+    lights[0].shadow_near = 0.1f;
+    lights[0].shadow_housing = 0.5f;
+    const Sides larger = sides("in a box past its housing");
+    GIANT_CHECK(larger.left < 1.0 && larger.right < 1.0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 a lamp behind a wall is left out, the picture the same; out from behind it, back at once") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;

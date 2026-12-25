@@ -965,7 +965,15 @@ an offline cooker can use it without a device.
   there, GGX and Lambert as for the sun. Lit views only, not the far
   field (which takes them from the voxel world instead, below);
   `RenderSettings::local_lights` turns them off. Lights without a shadow
-  id light through walls.
+  id light through walls (or, with a room id, their room alone, unshadowed:
+  below); an entity's or kit piece's lamp casts by default
+  (`world::Lamp::shadows`), so a lamp in a closed room does not light the
+  ground outside it. What houses a lamp casts none of its
+  shadows (`LocalLight::shadow_housing`, cull.slang's `houses_eye`): an
+  instance it is well inside of, up to a lantern's size, or the cube or
+  sphere carrying it whatever its size (`lamp_housing`,
+  `editor/src/scene_render.cpp`). Found by which box the lamp is in, not
+  by distance, so a wall 5 cm from a long ceiling panel still casts.
   Lamps hidden behind walls (lights part L6, `src/light_occlusion.h`,
   found by `tools/skyscraper_cull_probe.py`: from a 40-storey tower's
   corridor 164 lamps were shaded where one storey has 15, and past the
@@ -1130,16 +1138,19 @@ an offline cooker can use it without a device.
   whole world to the horizon, 2.6 ms on an RTX 5090).
   Tiles are kept by id frame to frame: a face is drawn again only when its
   light changes (cone, near: unshadowed until drawn; range alone: what was
-  drawn stands in), moves (the
-  faces drawn from within 1% of its range, or 1 cm, keep shading
-  meanwhile, so a swinging lantern over the budget keeps a shadow), or a
+  drawn stands in), moves (what was drawn from within 5% of its range, or
+  10 cm, keeps shading meanwhile, looked up from where it was drawn
+  (`gpu::LightShadow::offset`, `forward`), so a swinging lantern over the
+  budget keeps a steady shadow a few frames late; its faces are drawn
+  again all in one frame, so they meet at their edges), or a
   caster near it comes, goes or moves (the sun pages' changed boxes and
   posed skinned meshes', tested against every kept light, in view or not,
   and only the faces that see the box: a sign swinging beside a lantern
   redraws the one face looking at it; the old depths stand in). At most
   `RenderSettings::local_shadow_faces_per_frame` faces (24) are drawn a
   frame, for at most 128 lights: faces with nothing to shade with first,
-  then those whose old depths stand in, each drawn longest ago first (a
+  then those whose light has moved over 1% of its range since, then others
+  whose old depths stand in, each drawn longest ago first (a
   large tile's wait counted twice: when there are more than the budget, a
   near light's faces come round twice as often as a far one's), so
   lights changing every frame share the budget and all their faces come

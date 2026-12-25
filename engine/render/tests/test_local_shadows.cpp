@@ -110,21 +110,68 @@ GIANT_TEST("local shadows: a moved or changed light is unshadowed until drawn ag
     plan(s, lights, 24);
     GIANT_CHECK(s.draws().size() == 6);
     GIANT_CHECK(shadowed(s, 0) != nullptr && std::fabs(shadowed(s, 0)->record.near - 0.3f) < 1e-6f);
-    // Moved a little (a lantern swinging): drawn again, the old faces
-    // shading meanwhile; moved on further than that from where they were
-    // drawn, the faces not drawn again since are dropped.
+    // Moved a little (a lantern swinging): its old faces shade meanwhile, looked up from where
+    // they were drawn; drawn again all at once, whatever the budget, so that no two of them are
+    // from different places.
     plan(s, lights, 24);
     GIANT_CHECK(s.draws().empty());
-    lights[0].position.x += 0.03; // under 5 cm (1% of its 5 m range)
+    lights[0].position.x += 0.2; // under 25 cm (5% of its 5 m range)
+    plan(s, lights, 0);
+    GIANT_CHECK(s.draws().empty() && s.waiting() == 6);
+    GIANT_CHECK(shadowed(s, 0) != nullptr && shadowed(s, 0)->record.drawn == 0x3fu &&
+                std::fabs(shadowed(s, 0)->record.offset[0] + 0.2f) < 1e-5f && shadowed(s, 0)->record.offset[1] == 0.0f);
     plan(s, lights, 2);
-    GIANT_CHECK(s.draws().size() == 2 && s.waiting() == 4);
-    GIANT_CHECK(shadowed(s, 0) != nullptr && shadowed(s, 0)->record.drawn == 0x3fu);
-    lights[0].position.x += 0.03; // 6 cm from where four faces were drawn, 3 cm from the two just drawn
-    plan(s, lights, 1);
-    // (Faces with nothing to shade with go first: face 2.)
-    GIANT_CHECK(s.draws().size() == 1 && shadowed(s, 0)->record.drawn == 0x7u);
+    GIANT_CHECK(s.draws().size() == 6 && s.waiting() == 0);
+    GIANT_CHECK(shadowed(s, 0)->record.drawn == 0x3fu && shadowed(s, 0)->record.offset[0] == 0.0f);
+    // Two moved with room for one and a half: one is drawn whole, the other waits whole.
+    {
+        LocalShadows two(16);
+        std::vector<LocalLight> pair{lamp(1, {0.0, 0.0, 0.0}), lamp(2, {8.0, 0.0, 0.0})};
+        plan(two, pair);
+        for (LocalLight& l : pair) l.position.y += 0.1;
+        plan(two, pair, 9);
+        GIANT_CHECK(two.draws().size() == 6 && two.waiting() == 6);
+        plan(two, pair, 9);
+        GIANT_CHECK(two.draws().size() == 6 && two.waiting() == 0);
+    }
+    // Lights with nothing drawn, which go first, do not leave it waiting for good.
+    {
+        LocalShadows busy(16);
+        std::vector<LocalLight> all{lamp(1, {0.0, 0.0, 0.0}), lamp(2, {8.0, 0.0, 0.0}, LightKind::spot)};
+        all[1].direction = {1.0f, 0.0f, 0.0f};
+        plan(busy, all);
+        u32 whole = 0;
+        for (u32 k = 1; k <= 90; ++k) {
+            all[0].position.y = k % 2 == 0 ? 0.0 : 0.02;
+            all[1].direction = normalize_or_zero(Vec3{std::cos(0.05f * float(k)), 0.0f, std::sin(0.05f * float(k))});
+            plan(busy, all, 6);
+            GIANT_CHECK(busy.draws().size() <= 11);
+            whole += busy.draws().size() >= 6 ? 1u : 0u;
+            GIANT_CHECK(shadowed(busy, 1) != nullptr); // the turning one every frame
+        }
+        std::printf("    a swinging lamp beside a turning spot drawn %u times in 90 frames\n", whole);
+        GIANT_CHECK(whole >= 2);
+    }
+    // One carried fast goes before others that move a little: drawn every frame.
+    {
+        LocalShadows town(64);
+        std::vector<LocalLight> all;
+        for (u32 k = 0; k < 8; ++k) all.push_back(lamp(k + 1, {4.0 + k, 0.0, 0.0}));
+        all.push_back(lamp(20, {0.0, 0.0, 30.0}));
+        plan(town, all, 54);
+        for (u32 k = 1; k <= 12; ++k) {
+            for (u32 l = 0; l < 8; ++l) all[l].position.y = k % 2 == 0 ? 0.0 : 0.02;
+            all[8].position.x += 0.1;
+            plan(town, all, 12);
+            GIANT_CHECK(shadowed(town, 8) != nullptr && shadowed(town, 8)->record.offset[0] == 0.0f);
+        }
+    }
+    // Moved on further than that from where they were drawn: dropped.
+    lights[0].position.x += 0.3;
+    plan(s, lights, 0);
+    GIANT_CHECK(shadowed(s, 0) == nullptr);
     plan(s, lights, 24);
-    GIANT_CHECK(s.draws().size() == 5 && shadowed(s, 0)->record.drawn == 0x3fu);
+    GIANT_CHECK(s.draws().size() == 6 && shadowed(s, 0)->record.drawn == 0x3fu);
     // A spot turned: dropped at once.
     std::vector<LocalLight> spot{lamp(5, {0.0, 3.0, 0.0}, LightKind::spot)};
     spot[0].direction = {0.0f, -1.0f, 0.0f};
@@ -432,7 +479,7 @@ GIANT_TEST("local shadows: faces that could not be drawn are drawn again, unshad
     GIANT_CHECK(s.draws().size() == 6 && shadowed(s, 0)->record.drawn == 0x3fu);
 }
 
-GIANT_TEST("local shadows: a spot keeps the right axis it was drawn with, dropped when the axis jumps") {
+GIANT_TEST("local shadows: a spot keeps the right axis and axis it was drawn with, also when the right axis jumps") {
     LocalShadows s(16);
     std::vector<LocalLight> spot{lamp(1, {0.0, 3.0, 0.0}, LightKind::spot)};
     // Its axis just under 0.9 along x: the right axis is made from x.
@@ -447,10 +494,18 @@ GIANT_TEST("local shadows: a spot keeps the right axis it was drawn with, droppe
         const LightShadowRight r{shadowed(s, 0)->record.right};
         GIANT_CHECK(r.v.x == drawn.x && r.v.y == drawn.y && r.v.z == drawn.z);
     }
-    // Over 0.9: made from z now, a quarter turn from before: dropped at once.
+    // Over 0.9: made from z now, a quarter turn from before: still looked up as it was drawn.
     spot[0].direction = normalize_or_zero(Vec3{0.9001f, -std::sqrt(1.0f - 0.9001f * 0.9001f), 0.0f});
     plan(s, spot, 0);
-    GIANT_CHECK(shadowed(s, 0) == nullptr);
+    GIANT_CHECK(shadowed(s, 0) != nullptr);
+    if (shadowed(s, 0) != nullptr) {
+        const LightShadowRight r{shadowed(s, 0)->record.right};
+        GIANT_CHECK(r.v.x == drawn.x && r.v.y == drawn.y && r.v.z == drawn.z);
+        GIANT_CHECK(std::fabs(shadowed(s, 0)->record.forward[0] - 0.8999f) < 1e-4f);
+    }
+    plan(s, spot);
+    const LightShadowRight now{shadowed(s, 0)->record.right};
+    GIANT_CHECK(std::fabs(now.v.x * drawn.x + now.v.y * drawn.y + now.v.z * drawn.z) < 0.1f);
 }
 
 GIANT_TEST("local shadows: a light far from the camera takes small tiles, a quarter the room; near again, large") {

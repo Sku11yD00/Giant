@@ -92,7 +92,7 @@ float light_cone(LocalLight light, float3 l) {
 // face's axis, larger nearer; 0 nothing). A light's faces follow one
 // another in the atlas from its first quarter tile (128 x 128 words).
 static const uint k_light_shadow_quarter = 128 * 128;
-static const uint k_light_shadow_bytes = 32; // gpu::LightShadow
+static const uint k_light_shadow_bytes = 64; // gpu::LightShadow
 
 // One depth tap: 1 if `receiver` is as near as what the tile holds there.
 // (`first`: the face's first word; `size`: texels across it.)
@@ -116,6 +116,7 @@ struct LightTexel {
     float near_dist;
     float along; // the point's distance along the face's axis (before the push)
     float texel; // a texel's size there, metres
+    float3 d;    // the point from where the faces were drawn (a moving light's are a frame or two old)
 };
 
 bool light_texel(LocalLights ls, ByteAddressBuffer b, LocalLight light, float3 d, float3 push_n, float push,
@@ -126,17 +127,20 @@ bool light_texel(LocalLights ls, ByteAddressBuffer b, LocalLight light, float3 d
     o.receiver = 0.0;
     o.along = 0.0;
     o.texel = 0.0;
+    o.d = d;
     const uint at = ls.shadows + (light.shadow - 1u) * k_light_shadow_bytes;
     const float4 a = asfloat(b.Load4(at));
     const float3 spot_right = asfloat(b.Load3(at + 16));
     const uint size = clamp(b.Load(at + 28), 1u, 256u);
+    d -= asfloat(b.Load3(at + 32));
+    o.d = d;
     const float near_dist = a.x;
     o.near_dist = near_dist;
     const uint tile = asuint(a.y);
     const uint drawn = asuint(a.z);
     const float tan_half = a.w;
     uint face = 0;
-    float3 forward = light.direction;
+    float3 forward = asfloat(b.Load3(at + 48));
     float3 right = spot_right;
     if (light.spot_scale <= 0.0) {
         // A point light: the cube face its major axis points through.
@@ -217,8 +221,8 @@ float light_thickness(LocalLights ls, ByteAddressBuffer b, LocalLight light, flo
     }
     const float along = t.along;
     // Along the face's axis to along the ray.
-    const float to_ray = length(world - light.position) / along;
-    const float c = saturate(dot(surface_n, normalize(world - light.position)));
+    const float to_ray = length(t.d) / along;
+    const float c = saturate(dot(surface_n, normalize(t.d)));
     const float slant = min(1.5 * t.texel * (1.0 - c * c) / max(c, 0.2), 3.0 * t.texel);
     const int2 i = int2(floor(t.p));
     const float2 w = t.p - floor(t.p);
