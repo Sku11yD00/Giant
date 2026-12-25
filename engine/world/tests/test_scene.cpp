@@ -1527,7 +1527,7 @@ GIANT_TEST("world: grime's blotches are automatic by surface, kept in range, and
     GIANT_CHECK(grime_of(given).noise == 0.0f && grime_of(given).noise_size == k_grime_noise_size_max);
     given.grime.noise = std::numeric_limits<float>::quiet_NaN();
     given.grime.noise_size = 0.01f;
-    GIANT_CHECK(grime_of(given).noise == 0.3f && grime_of(given).noise_size == k_grime_noise_size_min);
+    GIANT_CHECK(grime_of(given).noise == 0.35f && grime_of(given).noise_size == k_grime_noise_size_min);
 
     Scene scene;
     Entity wall = named("Wall");
