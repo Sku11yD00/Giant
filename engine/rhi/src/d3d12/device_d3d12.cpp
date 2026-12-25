@@ -38,7 +38,9 @@
 #include <cstring>
 #include <deque>
 #include <filesystem>
+#include <functional>
 #include <optional>
+#include <ranges>
 #include <string>
 #include <vector>
 
@@ -287,6 +289,7 @@ struct DxPipeline {
     ComPtr<ID3D12PipelineState> state;
     bool compute = false;
     bool mesh = false; // a mesh shader pipeline
+    bool used = false; // set on a command list before (looked at on the software adapter only)
     std::array<Format, k_max_color_targets> color_formats{};
     u32 color_count = 0;
     Format depth_format = Format::unknown;
@@ -335,6 +338,7 @@ struct Frame {
     std::vector<GpuTiming> timings;         // this slot's scopes (names; ms once read)
     u64 timed_frame = 0;                    // frames begun when it was recorded; 0: nothing pending
     bool upload_timed = false;              // the upload list wrote k_query_upload_begin
+    bool sent_in_parts = false;             // send_part sent some of it already
 };
 
 class D3D12Device;
@@ -410,6 +414,11 @@ public:
 
 private:
     void flush_push(bool compute);
+    // The software adapter (WARP) compiles a pipeline's shaders when a submission first draws with
+    // it, and a frame that brought in a dozen, the shading shader among them, took the device away
+    // (0x887A0005) once they were too much together, though each was fine alone. So there a frame's
+    // new pipelines go out a render pass or compute shader at a time. Never on a real GPU.
+    void send_new_pipelines();
     void check_graphics(bool mesh) const;
     ID3D12Resource* args_resource(BufferHandle args, u64 offset, u64 bytes);
 
@@ -423,6 +432,7 @@ private:
     PipelineHandle m_pipeline;
     bool m_pipeline_compute = false;
     bool m_pipeline_mesh = false;
+    bool m_new_pipeline = false; // one was used for the first time since the last send_part
     std::array<u32, k_push_dwords> m_push{};
     u32 m_push_dwords = 0;
     std::vector<u32> m_open_timings; // scope indices; k_untimed past the cap
@@ -534,6 +544,11 @@ public:
     // Buffers decay to COMMON when the list that used them finishes (D3D12's
     // implicit state rules), so the tracked state follows after each submit.
     void track_decay(BufferHandle buffer) { m_decaying.push_back(buffer); }
+    // The software adapter only: sends what the frame recorded so far and waits for it, then goes on
+    // recording into the same list. Call outside render passes; the pipeline and index buffer set on
+    // the list do not stay set.
+    void send_part();
+    bool software() const { return m_info.software; }
     bool timing() const { return m_timestamp_frequency != 0; }
 
 private:
@@ -563,6 +578,9 @@ private:
     void collect_timings();
     bool init_timing();
     void decay_buffer_states();
+    void wait_for_previous_frame();
+    void submit_uploads(Frame& frame); // the frame's upload list, if one is open
+    void submit_list();                // m_list: closed and sent
     bool pick_adapter(bool software, ComPtr<IDXGIAdapter1>& out);
     bool init_globals();
     u64 signal();
@@ -1368,7 +1386,7 @@ ID3D12GraphicsCommandList* D3D12Device::upload_list() {
         return nullptr;
     }
     m_upload_open = true;
-    if (timing()) {
+    if (timing() && !frame.sent_in_parts) {
         m_upload_list->EndQuery(frame.queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP,
                                 k_query_upload_begin);
         frame.upload_timed = true;
@@ -2488,6 +2506,7 @@ CommandList* D3D12Device::begin_frame(SwapChain* swap_chain) {
     m_release_ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - waited).count();
     frame.timed_frame = 0;
     frame.upload_timed = false;
+    frame.sent_in_parts = false;
     frame.timings.clear();
     frame.upload_allocator->Reset();
     frame.allocator->Reset();
@@ -2511,6 +2530,88 @@ CommandList* D3D12Device::begin_frame(SwapChain* swap_chain) {
         }
     }
     return &m_commands;
+}
+
+void D3D12Device::wait_for_previous_frame() {
+    const u64 previous = m_frame_slots[(m_frame_index + k_frames - 1) % k_frames].fence;
+    if (previous != 0 && !m_lost) {
+        const auto wait_start = std::chrono::steady_clock::now();
+        wait_for(previous);
+        m_wait_ms += std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - wait_start).count();
+        if (!m_lost) {
+            ++m_counts.frame_waits;
+        }
+    }
+}
+
+void D3D12Device::submit_uploads(Frame& frame) {
+    // The frame's uploads first, in a submission of their own: the buffers
+    // they copied into decay back to COMMON when it ends, before the frame's
+    // list runs, as the tracked states say. Same queue, so in order; no wait.
+    if (m_upload_open) {
+        m_upload_open = false;
+        if (frame.upload_timed) {
+            m_upload_list->ResolveQueryData(frame.queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP,
+                                            k_query_upload_begin, 1, frame.timing_readback.Get(),
+                                            u64{k_query_upload_begin} * sizeof(u64));
+        }
+        // (Not sent once the device is lost, a hang found by the wait above too.)
+        if (check_gpu(m_upload_list->Close(), "Close(upload)") && !m_lost) {
+            ID3D12CommandList* uploads[] = {m_upload_list.Get()};
+            m_queue->ExecuteCommandLists(1, uploads);
+        } else {
+            // The frame's list would read resources never filled, and the
+            // upload's start time was never written: stop using the device.
+            frame.upload_timed = false;
+            if (!m_lost) {
+                log_error("rhi", "d3d12: the frame's upload list failed; treating the device as lost");
+                m_lost = true;
+            }
+        }
+    }
+}
+
+void D3D12Device::submit_list() {
+    if (check_gpu(m_list->Close(), "Close") && !m_lost) {
+        ID3D12CommandList* lists[] = {m_list.Get()};
+        m_queue->ExecuteCommandLists(1, lists);
+    } else if (!m_lost) {
+        // The frame's work never ran: nothing it copied or drew may be taken as done.
+        log_error("rhi", "d3d12: the frame's command list failed; treating the device as lost");
+        m_lost = true;
+    }
+}
+
+void D3D12Device::send_part() {
+    GIANT_ASSERT(m_recording && software(), "send_part: a frame's, on the software adapter");
+    Frame& frame = recording_frame();
+    wait_for_previous_frame(); // (as end_frame does before it sends)
+    // The uploads' time is a span up to the frame's list: with more than one of each, not measured.
+    frame.sent_in_parts = true;
+    frame.upload_timed = false;
+    submit_uploads(frame);
+    submit_list();
+    wait_for(signal());
+    if (!check_gpu(m_list->Reset(frame.allocator.Get(), nullptr), "Reset(rest of the frame)")) {
+        return;
+    }
+    bind_globals(m_list.Get());
+    // The buffers used so far decayed to COMMON: put back to the states they are tracked in, which
+    // the rest of the frame goes by. (Still in m_decaying, for the end of the frame.)
+    std::vector<D3D12_RESOURCE_BARRIER> back;
+    for (const BufferHandle handle : m_decaying) {
+        const DxBuffer* b = m_buffers.get(handle);
+        if (b != nullptr && b->state != ResourceState::common) {
+            back.push_back(transition(b->resource.Get(), D3D12_RESOURCE_STATE_COMMON, to_d3d(b->state)));
+        }
+    }
+    // (One that went back to COMMON and out of it again is in m_decaying twice.)
+    const auto resource = [](const D3D12_RESOURCE_BARRIER& b) { return b.Transition.pResource; };
+    std::ranges::sort(back, std::less<>{}, resource);
+    back.erase(std::ranges::unique(back, std::equal_to<>{}, resource).begin(), back.end());
+    if (!back.empty()) {
+        m_list->ResourceBarrier(static_cast<UINT>(back.size()), back.data());
+    }
 }
 
 void D3D12Device::end_frame() {
@@ -2544,48 +2645,10 @@ void D3D12Device::end_frame() {
     // frame before being done when a frame is sent. GPU-bound, it costs the
     // gap between frames (~1% at 51 fps, 4K); CPU-bound, the frame before is
     // long done and it costs nothing.
-    const u64 previous = m_frame_slots[(m_frame_index + k_frames - 1) % k_frames].fence;
-    if (previous != 0 && !m_lost) {
-        const auto wait_start = std::chrono::steady_clock::now();
-        wait_for(previous);
-        m_wait_ms += std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - wait_start).count();
-        if (!m_lost) {
-            ++m_counts.frame_waits;
-        }
-    }
+    wait_for_previous_frame();
     ++m_frame_index;
-    // The frame's uploads first, in a submission of their own: the buffers
-    // they copied into decay back to COMMON when it ends, before the frame's
-    // list runs, as the tracked states say. Same queue, so in order; no wait.
-    if (m_upload_open) {
-        m_upload_open = false;
-        if (frame.upload_timed) {
-            m_upload_list->ResolveQueryData(frame.queries.Get(), D3D12_QUERY_TYPE_TIMESTAMP,
-                                            k_query_upload_begin, 1, frame.timing_readback.Get(),
-                                            u64{k_query_upload_begin} * sizeof(u64));
-        }
-        // (Not sent once the device is lost, a hang found by the wait above too.)
-        if (check_gpu(m_upload_list->Close(), "Close(upload)") && !m_lost) {
-            ID3D12CommandList* uploads[] = {m_upload_list.Get()};
-            m_queue->ExecuteCommandLists(1, uploads);
-        } else {
-            // The frame's list would read resources never filled, and the
-            // upload's start time was never written: stop using the device.
-            frame.upload_timed = false;
-            if (!m_lost) {
-                log_error("rhi", "d3d12: the frame's upload list failed; treating the device as lost");
-                m_lost = true;
-            }
-        }
-    }
-    if (check_gpu(m_list->Close(), "Close") && !m_lost) {
-        ID3D12CommandList* lists[] = {m_list.Get()};
-        m_queue->ExecuteCommandLists(1, lists);
-    } else if (!m_lost) {
-        // The frame's work never ran: nothing it copied or drew may be taken as done.
-        log_error("rhi", "d3d12: the frame's command list failed; treating the device as lost");
-        m_lost = true;
-    }
+    submit_uploads(frame);
+    submit_list();
     decay_buffer_states();
     if (m_swap_chain != nullptr) {
         const UINT interval = m_swap_chain->vsync ? 1 : 0;
@@ -2795,6 +2858,7 @@ void D3D12CommandList::begin(ID3D12GraphicsCommandList* list, Frame* frame) {
     m_frame = frame;
     m_in_pass = false;
     m_pipeline = {};
+    m_new_pipeline = false;
     m_push_dwords = 0;
     m_open_timings.clear();
 }
@@ -2891,8 +2955,20 @@ void D3D12CommandList::barrier(TextureHandle handle, ResourceState state) {
     ++m_device.stats().barriers;
 }
 
+void D3D12CommandList::send_new_pipelines() {
+    if (m_new_pipeline) {
+        m_new_pipeline = false;
+        m_device.send_part();
+        // A pipeline set before stays set, as without the cut (push constants go with each draw).
+        if (const DxPipeline* p = m_device.pipeline(m_pipeline)) {
+            m_list->SetPipelineState(p->state.Get());
+        }
+    }
+}
+
 void D3D12CommandList::begin_render_pass(const RenderPassDesc& desc) {
     GIANT_ASSERT(!m_in_pass, "render passes do not nest");
+    send_new_pipelines();
     GIANT_ASSERT(desc.color_count <= k_max_color_targets, "too many colour targets");
     std::array<D3D12_CPU_DESCRIPTOR_HANDLE, k_max_color_targets> rtvs{};
     m_pass_width = 0;
@@ -2964,6 +3040,13 @@ void D3D12CommandList::set_pipeline(PipelineHandle handle) {
     GIANT_ASSERT(p != nullptr, "set_pipeline: dead pipeline");
     if (p == nullptr) {
         return;
+    }
+    if (m_device.software() && !p->used) {
+        if (!m_in_pass) {
+            send_new_pipelines();
+        }
+        p->used = true;
+        m_new_pipeline = true;
     }
     m_list->SetPipelineState(p->state.Get());
     m_pipeline = handle;
