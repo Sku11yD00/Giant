@@ -289,6 +289,7 @@ struct DxTexture {
 };
 
 inline bool g_probe_skip = false;
+LONG CALLBACK probe_exception(EXCEPTION_POINTERS* e);
 
 struct DxPipeline {
     ComPtr<ID3D12PipelineState> state;
