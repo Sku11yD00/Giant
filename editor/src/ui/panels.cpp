@@ -1826,6 +1826,15 @@ void EditorPanels::draw_ground_recipe() {
                     }
                     if (s.surface != world::PathSurface::plain) {
                         number("Wear", "wear", s.wear, 0.01f, 0.0f, 1.0f, "%.2f");
+                        // Its roadside: a ready-made one put on (dress_road), or what its rules make.
+                        int style = 0;
+                        const std::string shown = s.props.empty() ? "Roadside: bare" : "Roadside: " + std::to_string(s.props.size()) + " rules";
+                        ImGui::TextUnformatted(shown.c_str());
+                        if (ImGui::Combo("Dress", &style, "choose...\0Bare\0Country\0Town\0Highway\0Trail\0") && style > 0) {
+                            static constexpr const char* k_styles[] = {"", "none", "country", "town", "highway", "trail"};
+                            run("dress_road", {{"step", i}, {"style", k_styles[style]}}, 0);
+                        }
+                        item_help("Poles and wires, signs, guard rails on bends and drops, street lamps: placed along it by themselves");
                     }
                     if (s.surface == world::PathSurface::road) {
                         // The road mesh's look (its maps: the set_ground_recipe command's road.maps).
@@ -1925,6 +1934,13 @@ void EditorPanels::draw_ground_recipe() {
         int layer = static_cast<int>(pen.layer);
         if (ImGui::Combo("Paint layer", &layer, "none\0layer 1\0layer 2\0layer 3\0layer 4\0layer 5\0layer 6\0layer 7\0")) {
             pen.layer = static_cast<u32>(layer);
+        }
+        if (pen.surface == world::PathSurface::road) {
+            static constexpr const char* k_styles[] = {"none", "country", "town", "highway"};
+            int style = 0;
+            for (int s = 0; s < 4; ++s) style = pen.roadside == k_styles[s] ? s : style;
+            if (ImGui::Combo("Roadside", &style, "Bare\0Country\0Town\0Highway\0")) pen.roadside = k_styles[style];
+            item_help("What stands along it by itself: poles and wires, signs, guard rails on bends and drops, street lamps");
         }
         ImGui::TextDisabled("%zu points: click the ground; Backspace takes one back, Enter finishes, Escape drops it and puts the pen away",
                             pen.points.size());

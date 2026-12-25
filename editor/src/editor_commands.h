@@ -64,6 +64,7 @@ struct PathDrawSettings {
     world::PathSurface surface = world::PathSurface::trail;
     float width = 2.5f; // metres
     u32 layer = 0;      // the ground layer painted over it (0: none)
+    std::string roadside = "country"; // a road is dressed so when laid (dress_road's style; "none": bare)
     std::vector<world::GroundPoint> points;
     std::optional<DVec3> hover; // where the pointer meets the ground (none: off it)
     std::string error;          // why the last finish was refused

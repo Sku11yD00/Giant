@@ -222,6 +222,7 @@ GIANT_TEST("scene cells: roadside props draw their kits and wires on the ground,
     c.build();
     const double edited = ms(t3);
     GIANT_CHECK(c.live().size() == before - 1);
+    GIANT_CHECK(c.frame.cells_rebuilt == 1); // (the cell it stood in alone)
     std::fprintf(stderr, "    roadside props: %zu and %zu wires made in %.1f ms, first frame %.1f ms, a still frame %.3f ms, one changed %.1f ms\n",
                  static_cast<usize>(s.props), static_cast<usize>(s.wires), made, built, still, edited);
     // The ground under one cell gone: its props go; the kit edited: every cell standing it again.

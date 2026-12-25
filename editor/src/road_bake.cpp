@@ -1,6 +1,7 @@
 #include "road_bake.h"
 
 #include "editor_commands.h"
+#include "road_dress.h"
 #include "road_wear.h"
 #include "world_streaming.h"
 
@@ -461,6 +462,68 @@ void register_road_commands(ai::CommandRegistry& registry, EditorState& state) {
              return CommandResult::success({{"removed", removed}, {"baked", stretches_json(state.scene.recipe.steps[*k].baked)}});
          }});
 
+    Json dress_props = step_schema();
+    dress_props["style"] = {{"type", "string"}, {"enum", {"none", "country", "town", "highway", "trail"}},
+                            {"description", "country (default for a road): power poles with wires, guard rails on tight bends "
+                                            "and drops, bend chevrons, speed signs; town: street lamps, speed signs; highway: "
+                                            "guard rails, marker posts, speed signs, power poles further out; trail (default "
+                                            "for a trail): waymark posts; none: takes every prop off."}};
+    dress_props["speed"] = {{"type", "number"}, {"minimum", 10}, {"maximum", 300},
+                            {"description", "The speed it is driven at (km/h; default the style's: country 60, highway 110): "
+                                            "bends too tight for it are guarded."}};
+    add(registry,
+        {"dress_road",
+         "Dresses a trail or road with ready-made roadside props that place themselves: puts a style's rules on the "
+         "path step (its `props`, replacing those there and any prop changed by hand) and makes the kits they stand "
+         "(named \"roadside ...\") that the scene does not have; a kit of that name already in the scene is used as it "
+         "is, so replacing one with your own model changes every road. Props follow the path when it moves and keep "
+         "off other roads. Change the rules with set_ground_recipe, one prop with change_road_prop. Returns the rules' "
+         "kits, those made (`kits_made`) and how many props stand (`count`). Undoable.",
+         Json{{"type", "object"}, {"additionalProperties", false}, {"properties", dress_props}},
+         false,
+         [&state](const Json& args, CommandContext& context) {
+             std::string error;
+             const std::optional<usize> k = named_step(state, args, error);
+             if (!k) return CommandResult::failure(error);
+             world::RecipeStep step = state.scene.recipe.steps[*k];
+             if (step.surface == world::PathSurface::plain) return CommandResult::failure("only a trail or road is dressed (its `surface`)");
+             const std::string usual = step.surface == world::PathSurface::trail ? "trail" : "country";
+             const std::optional<Roadside> style = roadside_from_string(args.value("style", usual));
+             if (!style) return CommandResult::failure("style must be none, country, town, highway or trail");
+             step.props = roadside_rules(*style, args.value("speed", 0.0f));
+             step.prop_changes.clear();
+             if (const std::optional<std::string> bad = world::check_recipe_step(step)) return CommandResult::failure(*bad);
+             auto kits_before = std::make_shared<const std::vector<world::Kit>>(state.scene.kits);
+             std::vector<world::Kit> kits = state.scene.kits;
+             Json made = Json::array(), used = Json::array();
+             for (const world::RoadPropRule& r : step.props) {
+                 used.push_back(r.kit);
+                 if (std::any_of(kits.begin(), kits.end(), [&](const world::Kit& have) { return have.name == r.kit; })) continue;
+                 if (std::optional<world::Kit> kit = roadside_kit(r.kit)) {
+                     kits.push_back(std::move(*kit));
+                     made.push_back(r.kit);
+                 }
+             }
+             auto kits_after = std::make_shared<const std::vector<world::Kit>>(std::move(kits));
+             auto was = std::make_shared<const world::RecipeStep>(state.scene.recipe.steps[*k]);
+             auto is = std::make_shared<const world::RecipeStep>(std::move(step));
+             const bool new_kits = !made.empty();
+             const auto put = [&state, k = *k, new_kits](const world::RecipeStep& s, const std::vector<world::Kit>& all) {
+                 if (new_kits) state.scene.kits = all;
+                 if (k < state.scene.recipe.steps.size()) state.scene.recipe.steps[k] = s;
+             };
+             context.record(scene_change(state, [put, was, kits_before] { put(*was, *kits_before); },
+                                         [put, is, kits_after] { put(*is, *kits_after); }));
+             put(*is, *kits_after);
+             const std::vector<world::SurfacedPath> paths = world::surfaced_paths(state.scene.recipe);
+             const world::RoadPropRoads roads(paths);
+             const usize count = world::road_prop_places(world::recipe_path_spline(is->path), is->props, {},
+                                                         [&](double x, double z) { return state.scene.terrain.height_at(x, z); },
+                                                         [&](double x, double z, double along) { return roads.taken(is->path, x, z, along); })
+                                     .size();
+             return CommandResult::success({{"kits", std::move(used)}, {"kits_made", std::move(made)}, {"count", count}});
+         }});
+
     Json list_props = step_schema();
     list_props["rule"] = {{"type", "integer"}, {"minimum", 0}, {"maximum", world::k_max_road_prop_rules - 1},
                           {"description", "Only this rule's props (its index in the step's `props`)."}};
@@ -485,8 +548,13 @@ void register_road_commands(ai::CommandRegistry& registry, EditorState& state) {
              const world::RecipeStep& step = state.scene.recipe.steps[*k];
              const std::vector<world::RecipePathSample> line = world::recipe_path_spline(step.path);
              const world::RoadPropGround ground = [&](double x, double z) { return state.scene.terrain.height_at(x, z); };
-             std::vector<world::RoadPropPlace> places = world::road_prop_places(line, step.props, step.prop_changes, ground);
-             const usize wires = world::road_prop_wires(places, step.props).size();
+             const std::vector<world::SurfacedPath> paths = world::surfaced_paths(state.scene.recipe);
+             const world::RoadPropRoads roads(paths);
+             std::vector<world::RoadPropPlace> places =
+                 world::road_prop_places(line, step.props, step.prop_changes, ground,
+                                         [&](double x, double z, double along) { return roads.taken(step.path, x, z, along); });
+             usize wires = 0;
+             for (const world::RoadPropWire& w : world::road_prop_wires(places, step.props)) wires += step.props[w.rule].wire_count;
              Json rules = Json::array();
              Json missing = Json::array();
              for (usize r = 0; r < step.props.size(); ++r) {

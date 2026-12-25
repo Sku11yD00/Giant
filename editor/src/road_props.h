@@ -33,6 +33,10 @@ struct RoadProp {
     float along = 0.0f;
     bool left = false;
     bool changed = false; // by hand
+    // Guards (bends, drops): the length along the road each spans; it tips with the ground under
+    // its two ends, so a rail follows a slope instead of climbing it in steps. 0: stands upright.
+    float span = 0.0f;
+    float stretch = 1.0f; // its kit along x, so rails meet round a bend
 };
 
 // A wire from one prop to the next: its ends' places on the ground, hung `height` metres over
@@ -73,6 +77,7 @@ public:
     static constexpr float k_wire_width = 0.03f; // metres
 
 private:
+    std::vector<world::SurfacedPath> m_roads; // every trail and road (props keep off the others)
     struct Path {
         u32 step = 0;
         std::vector<world::RecipePathPoint> points;
@@ -87,8 +92,9 @@ private:
         std::vector<std::pair<u32, u32>> props, wires; // (path, index)
         // The other cells whose wires end here (their far poles stand on this ground).
         std::vector<world::CellCoord> wires_from;
+        u64 look = 0; // a hash of what stands here (order aside): cells alike are not drawn again
     };
-    void make(Path& path, const world::RecipeStep& step, const world::Terrain& terrain);
+    void make(Path& path, const world::RecipeStep& step, const world::Terrain& terrain, const world::RoadPropRoads& roads);
     void bin();
     u32 kit_index(std::string_view name);
 

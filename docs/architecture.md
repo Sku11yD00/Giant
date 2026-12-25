@@ -3560,6 +3560,28 @@ moved, turned off or given other numbers, and the ground follows.
   it all back. Drawn with
   the cell's ground as its decals, as the scars are. `get_terrain`'s
   `roads.wear` counts the tiles, decals and those cleared.
+- **Roadside props (roads piece 10).** A trail or road step's `props`
+  (`giant/world/road_prop_rules.h`, at most 16 rules) stand kits along it by
+  themselves: one every so many metres, along the outside of bends too tight
+  for a speed (radius under v²/25.4 m: a 6 % bank and 0.14 side friction), and
+  where the ground falls away beside it. `road_prop_places` is a pure function
+  of the path's spline, the rules, the props changed by hand and the ground,
+  so a moved road takes its props along. Each place has a slot (its place on
+  the rule's grid and its side); `prop_changes` override single slots and hold
+  while the line and spacing do. No prop stands on another surfaced path
+  (`RoadPropRoads`, a 32 m hash of the paths' pieces): a spaced one moves along
+  to the nearest free spot, a guard is left out. The editor's `RoadProps`
+  works places out only when the path, its rules, its changes or any surfaced
+  path differ (a still frame is a compare), keeps them by 64 m cell, and
+  `scene_render.cpp` draws each cell's kits' pieces, lamps and wires (eight
+  stretched cubes a wire) with the cell, so they are culled, wetted and snowed
+  on as any entity. Guard rails tip with the ground under their ends and
+  stretch to meet round a bend. `editor/src/road_dress.h` has ready-made kits
+  and styles (`dress_road`, and every road the path pen lays); the kits are
+  marked breakable, but a prop has no body yet: it joins the destruction
+  system once that is in. An edit works its path out again and draws again only
+  the cells whose props or wires differ. Limits: wires do not sway, and street
+  lamps burn by day too.
 - **Baked stretches (roads piece 7).** `bake_path` freezes a stretch of a
   path step (`[from, to)` metres along its spline; `next` bakes on from
   where the last stretch ends, `whole` all of it; parts already baked are

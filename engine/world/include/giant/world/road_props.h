@@ -23,12 +23,14 @@
 #include "giant/core/types.h"
 #include "giant/world/ground_recipe.h"
 #include "giant/world/road_prop_rules.h"
+#include "giant/world/roads.h"
 
 #include <functional>
 #include <optional>
 #include <span>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <vector>
 
 namespace giant::world {
@@ -39,6 +41,7 @@ struct RoadPropPlace {
     double x = 0.0, z = 0.0;
     float yaw = 0.0f;   // radians about up (0: the kit's +x along world +x; as a decal's)
     float along = 0.0f; // metres along the path
+    float aside = 0.0f; // metres from its middle, as its rule has it
     bool left = false;
     bool changed = false; // by a RoadPropChange
     std::string_view kit; // the rule's, or its change's (views into the rules and changes given)
@@ -53,13 +56,37 @@ struct RoadPropWire {
 // The ground's height at (x, z) (none: no ground there).
 using RoadPropGround = std::function<std::optional<double>(double x, double z)>;
 
+// Whether a place `along` metres along the path is taken (another road runs there).
+using RoadPropTaken = std::function<bool(double x, double z, double along)>;
+
+// The trails and roads of a recipe, to ask whether a spot lies on one (a prop is never stood on
+// another road, nor on its own where that comes back past itself).
+class RoadPropRoads {
+public:
+    explicit RoadPropRoads(std::span<const SurfacedPath> paths);
+    // Whether (x, z), a place `along` metres along the path through `own`, lies on any road or
+    // within `margin` metres of its edge; the path's own pieces near `along` do not count.
+    bool taken(const std::vector<RecipePathPoint>& own, double x, double z, double along, double margin = 0.6) const;
+
+private:
+    struct Piece {
+        double ax, az, bx, bz, half, along;
+        u32 path;
+    };
+    std::span<const SurfacedPath> m_paths; // (the caller's, kept while this is asked)
+    std::unordered_map<CellCoord, std::vector<Piece>, CellCoordHash> m_squares; // 32 m
+};
+
 // The places of `rules` along `line` (a path's spline samples, as SurfacedPath::line or
 // recipe_path_spline give them), in the rules' order and along the path, with `changes`
 // taken (those naming no place of now are passed over). `ground` is read only by drops
-// rules (null: they place nothing). The same line, rules and changes: the same places.
+// rules (null: they place nothing). `taken` (null: nowhere): a spaced prop there moves along
+// the path to the nearest free spot (under half its spacing, 30 m at most) or is left out, a
+// guard is left out; one changed by hand stands where it was put. The same line, rules and
+// changes: the same places.
 std::vector<RoadPropPlace> road_prop_places(std::span<const RecipePathSample> line, std::span<const RoadPropRule> rules,
                                             std::span<const RoadPropChange> changes = {},
-                                            const RoadPropGround& ground = {});
+                                            const RoadPropGround& ground = {}, const RoadPropTaken& taken = {});
 // The wires between them.
 std::vector<RoadPropWire> road_prop_wires(std::span<const RoadPropPlace> places, std::span<const RoadPropRule> rules);
 // A wire's line from `a` to `b` (its ends, where it hangs from): `points` of them (at least 2),

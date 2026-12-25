@@ -1147,3 +1147,43 @@ GIANT_TEST("road props: a road's rules stand kits along it by cell, one changed 
     props.update(f.state.scene.recipe, f.state.scene.terrain, none, false);
     GIANT_CHECK(props.stats().props == 0 && props.stats().cells == 0 && !props.take_changed().empty());
 }
+
+GIANT_TEST("road props: dress_road stands a ready-made roadside, keeps a kit the scene has, and the pen's roads come dressed") {
+    Fixture f;
+    register_road_commands(f.commands, f.state);
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {511, 255}}, {"samples", 64}, {"height", 5}}).ok);
+    world::Kit own; // the scene's own power pole: used as it is
+    own.name = "roadside power pole";
+    own.pieces.emplace_back().name = "my pole";
+    f.state.scene.kits.push_back(own);
+    PathDrawSettings& pen = f.state.path_draw;
+    pen.surface = world::PathSurface::road;
+    pen.width = 7.0f;
+    pen.points = {{20.0, 60.0}, {250.0, 60.0}, {300.0, 90.0}, {310.0, 230.0}};
+    GIANT_CHECK(finish_path_draw(f.state, f.commands) && pen.error.empty());
+    GIANT_CHECK(f.state.scene.recipe.steps.size() == 1 && f.state.scene.recipe.steps[0].props.size() == 4);
+    GIANT_CHECK(f.state.scene.find_kit("roadside power pole")->pieces.size() == 1); // (not replaced)
+    for (const world::RoadPropRule& r : f.state.scene.recipe.steps[0].props) GIANT_CHECK(f.state.scene.find_kit(r.kit) != nullptr);
+    const ai::CommandResult list = f.run("get_road_props", {{"step", 0}});
+    GIANT_CHECK(list.ok && list.value["missing_kits"].empty() && list.value["wires"].get<int>() >= 12);
+    // Its bend is guarded, its straight is not.
+    if (list.ok) GIANT_CHECK(list.value["rules"][1]["kit"] == "roadside guard rail" && list.value["rules"][1]["count"].get<int>() > 5 &&
+                             list.value["rules"][1]["count"].get<int>() < 120);
+    // One undo takes the roadside off (its new kits too), the road stays.
+    GIANT_CHECK(f.run("undo").ok);
+    GIANT_CHECK(f.state.scene.recipe.steps.size() == 1 && f.state.scene.recipe.steps[0].props.empty() && f.state.scene.kits.size() == 1);
+    // Every style: its rules pass, its kits are made, valid and break; "none" clears.
+    for (const char* style : {"country", "town", "highway", "trail"}) {
+        const ai::CommandResult r = f.run("dress_road", {{"step", 0}, {"style", style}});
+        GIANT_CHECK(r.ok && r.value["count"].get<int>() > 0);
+        for (const world::RoadPropRule& rule : f.state.scene.recipe.steps[0].props) {
+            const world::Kit* kit = f.state.scene.find_kit(rule.kit);
+            GIANT_CHECK(kit != nullptr && !kit->pieces.empty() && (kit->breakable || kit->pieces[0].name == "my pole"));
+        }
+    }
+    world::Scene back;
+    GIANT_CHECK(!world::load_scene(world::save_scene(f.state.scene), back).has_value());
+    GIANT_CHECK(back.kits == f.state.scene.kits && back.recipe.steps[0].props == f.state.scene.recipe.steps[0].props);
+    GIANT_CHECK(f.run("dress_road", {{"step", 0}, {"style", "none"}}).ok && f.state.scene.recipe.steps[0].props.empty());
+    GIANT_CHECK(!f.run("dress_road", {{"step", 3}}).ok);
+}

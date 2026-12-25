@@ -4,6 +4,7 @@
 
 #include "giant_test.h"
 
+#include <algorithm>
 #include <cmath>
 #include <numbers>
 #include <string>
@@ -275,4 +276,67 @@ GIANT_TEST("road props: a rule's numbers are checked, and its words read back") 
     bad([](RoadPropRule& b) { b.drop_reach = 0.5f; }, "drop_reach");
     bad([](RoadPropRule& b) { b.wire_height = 0.0f; }, "wire_height");
     bad([](RoadPropRule& b) { b.wire_sag = 0.5f; }, "wire_sag");
+}
+
+GIANT_TEST("road props: none stands on another road: a pole moves along to clear it, a rail opens for it, one put there by hand stays") {
+    SurfacedPath a, b;
+    a.surface = b.surface = PathSurface::road;
+    a.points = {{0.0, 0.0, 8.0f}, {200.0, 0.0, 8.0f}, {400.0, 0.0, 8.0f}};
+    b.points = {{200.0, -100.0, 10.0f}, {200.0, 0.0, 10.0f}, {200.0, 100.0, 10.0f}}; // (over the pole at 200)
+    GroundRecipe recipe;
+    for (const SurfacedPath* p : {&a, &b}) {
+        RecipeStep s;
+        s.kind = RecipeStepKind::path;
+        s.surface = PathSurface::road;
+        s.path = p->points;
+        recipe.steps.push_back(s);
+    }
+    const std::vector<SurfacedPath> paths = surfaced_paths(recipe);
+    const RoadPropRoads roads(paths);
+    GIANT_CHECK(roads.taken(a.points, 200.0, 6.0, 200.0) && roads.taken(a.points, 205.4, 6.0, 205.0));
+    GIANT_CHECK(!roads.taken(a.points, 206.0, 6.0, 206.0) && !roads.taken(a.points, 100.0, 2.0, 100.0)); // (its own road)
+    const std::vector<RecipePathSample> line = recipe_path_spline(a.points);
+    RoadPropRule rail;
+    rail.kit = "rail";
+    rail.spacing = 2.0f;
+    rail.offset = 0.9f;
+    const std::vector<RoadPropRule> rules = {poles(), rail};
+    const RoadPropTaken taken = [&](double x, double z, double along) { return roads.taken(a.points, x, z, along); };
+    const std::vector<RoadPropPlace> places = road_prop_places(line, rules, {}, {}, taken);
+    usize pole_count = 0;
+    for (const RoadPropPlace& p : places) {
+        GIANT_CHECK(std::abs(p.x - 200.0) >= 5.59);
+        pole_count += p.rule == 0;
+    }
+    GIANT_CHECK(pole_count == 11); // every pole still there, the one at 200 beside the crossing...
+    GIANT_CHECK(road_prop_wires(places, rules).size() == 10); // ...and the wire over it unbroken
+    // By hand: there, whatever runs there.
+    const std::vector<RoadPropChange> put = {{0, 10, false, 0.5f, 0.0f, 0.0f, {}}};
+    bool there = false;
+    for (const RoadPropPlace& p : road_prop_places(line, rules, put, {}, taken)) there = there || (p.changed && std::abs(p.x - 200.5) < 0.05);
+    GIANT_CHECK(there);
+}
+
+GIANT_TEST("road props: guards stand on bends and drops both, once where a place is both") {
+    const std::vector<RecipePathSample> line = bent_line(100.0, 40.0, false);
+    RoadPropRule r;
+    r.kit = "rail";
+    r.spacing = 2.0f;
+    r.offset = 0.9f;
+    r.lead = 0.0f;
+    r.side = RoadPropSide::both;
+    const RoadPropGround cliff = [](double x, double z) { return std::optional<double>(z < -4.5 && x > 60.0 ? -10.0 : 0.0); };
+    const auto count = [&](RoadPropPlacing placing) {
+        r.placing = placing;
+        const std::vector<RoadPropRule> rules = {r};
+        return road_prop_places(line, rules, {}, cliff).size();
+    };
+    const usize bends = count(RoadPropPlacing::bends), drops = count(RoadPropPlacing::drops), both = count(RoadPropPlacing::guards);
+    GIANT_CHECK(bends > 0 && drops > 0 && both >= std::max(bends, drops) && both <= bends + drops);
+    r.placing = RoadPropPlacing::guards;
+    const std::vector<RoadPropRule> rules = {r};
+    std::vector<u32> slots;
+    for (const RoadPropPlace& p : road_prop_places(line, rules, {}, cliff)) slots.push_back(p.slot);
+    std::sort(slots.begin(), slots.end());
+    GIANT_CHECK(std::adjacent_find(slots.begin(), slots.end()) == slots.end());
 }

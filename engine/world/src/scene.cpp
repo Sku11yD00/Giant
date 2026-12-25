@@ -1501,6 +1501,8 @@ Json recipe_json(const GroundRecipe& recipe, bool with_baked = true) {
                     if (p.wires) rule["wires"] = true;
                     put("wire_height", p.wire_height, plain.wire_height);
                     put("wire_sag", p.wire_sag, plain.wire_sag);
+                    if (p.wire_count != plain.wire_count) rule["wire_count"] = p.wire_count;
+                    put("wire_spread", p.wire_spread, plain.wire_spread);
                     props.push_back(std::move(rule));
                 }
                 step["props"] = std::move(props);
@@ -5268,7 +5270,7 @@ void read_road_props(Reader& r, const std::string& path, RecipeStep& s, std::str
             if (const auto known = road_prop_placing_from_string(placing)) {
                 rule.placing = *known;
             } else {
-                pr.fail("placing", "must be spaced, bends or drops");
+                pr.fail("placing", "must be spaced, bends, drops or guards");
             }
         }
         if (pr.ok()) {
@@ -5293,6 +5295,10 @@ void read_road_props(Reader& r, const std::string& path, RecipeStep& s, std::str
         pr.boolean("wires", rule.wires);
         pr.number("wire_height", rule.wire_height, 0.5, 60.0);
         pr.number("wire_sag", rule.wire_sag, 0.0, 0.2);
+        i32 wire_count = static_cast<i32>(rule.wire_count);
+        pr.integer("wire_count", wire_count, 1, 6);
+        rule.wire_count = static_cast<u32>(wire_count);
+        pr.number("wire_spread", rule.wire_spread, 0.0, 10.0);
         pr.finish();
         s.props.push_back(std::move(rule));
     }

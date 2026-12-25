@@ -12,7 +12,8 @@ namespace giant::world {
 
 // `alternate`: left, right, left... `outside`: the outside of the bend it stands on (the right
 // where the path runs straight).
-enum class RoadPropPlacing : u8 { spaced, bends, drops };
+// `guards`: bends and drops together, one rail where a place is both.
+enum class RoadPropPlacing : u8 { spaced, bends, drops, guards };
 enum class RoadPropSide : u8 { left, right, both, alternate, outside };
 const char* to_string(RoadPropPlacing placing);
 const char* to_string(RoadPropSide side);
@@ -45,10 +46,12 @@ struct RoadPropRule {
     float drop_reach = 4.0f;
     // Wires from each one to the next on its side (spaced): hung `wire_height` metres up (0.5 to
     // 60), sagging `wire_sag` of the span (0 to 0.2) in its middle; none past a gap of more
-    // than one and a half spacings (a prop taken away).
+    // than nearly two spacings (a prop taken away).
     bool wires = false;
     float wire_height = 8.0f;
     float wire_sag = 0.03f;
+    u32 wire_count = 1;        // 1 to 6 side by side (a pole's cross-arm)
+    float wire_spread = 0.0f;  // metres across them all, 0 to 10, along the kit's z
     bool operator==(const RoadPropRule&) const = default;
 };
 // What is wrong with it ("" nothing): its numbers.
