@@ -9,6 +9,7 @@
 #include "ground_scan.h"
 #include "road_meshes.h"
 #include "road_scars.h"
+#include "road_props.h"
 #include "road_wear.h"
 #include "world_streaming.h"
 
@@ -2263,6 +2264,11 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                  if (state.road_wear != nullptr) {
                      const RoadWearStats w = state.road_wear->stats();
                      out["roads"]["wear"] = {{"tiles", w.tiles}, {"decals", w.decals}, {"cleared", w.cleared}};
+                 }
+                 if (state.road_props != nullptr) {
+                     const RoadPropsStats p = state.road_props->stats();
+                     out["roads"]["props"] = {{"count", p.props}, {"wires", p.wires}, {"cells", p.cells},
+                                              {"changed", p.changed}, {"makes", p.makes}, {"make_ms", p.make_ms}};
                  }
              }
              if (state.ground_relief != nullptr) {

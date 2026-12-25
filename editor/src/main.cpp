@@ -685,6 +685,8 @@ int run(const Options& options) {
     state.road_scars = &road_scars;
     editor::RoadWear road_wear; // cracks, patches, potholes, ruts and mud holes along roads and trails
     state.road_wear = &road_wear;
+    editor::RoadProps road_props; // the kits rules stand along roads and trails (poles and wires, signs, guard rails)
+    state.road_props = &road_props;
     state.terrain_meshes = &terrain_meshes;
     state.machine_memory = platform::physical_memory();
     editor::TerrainPaintSync terrain_paint; // the tiles' paint, handed to the renderer
@@ -957,6 +959,8 @@ int run(const Options& options) {
     scene_frame.roads = &road_meshes;
     scene_frame.road_scars = &road_scars;
     scene_frame.road_wear = &road_wear;
+    scene_frame.road_props = &road_props;
+    scene_frame.wire_mesh = renderer->builtin(render::BuiltinMesh::cube);
     physics.take_frame_changes = [&scene_frame] { return scene_frame.take_for_followers(); };
     editor::EditorPanels panels(commands, state, log_history);
     // After the registry, so scripts' OnStop can still run commands.
@@ -2159,6 +2163,7 @@ int run(const Options& options) {
                               state.scene.identity());
             road_wear.update(state.scene.recipe, state.scene.terrain, terrain_meshes.last_changes(), dents,
                              physics.simulating(), physics.runs(), state.scene.identity(), state.camera.position);
+            road_props.update(state.scene.recipe, state.scene.terrain, terrain_meshes.last_changes(), physics.simulating());
             // Scatter under deep dents crushed (rocks and roots along a stomped road); stopping
             // (or a new run or scene) brings it back.
             if (!physics.simulating() || physics.runs() != scatter_crush_runs || state.scene.identity() != scatter_crush_scene) {

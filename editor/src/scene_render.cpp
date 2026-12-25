@@ -1049,6 +1049,68 @@ const world::Transform& drawn_at(const SceneFrame& out, const world::Entity& e) 
 // Rebuilds a cell's instances and decals from its entities (and its
 // terrain tile). False if a material lost its last user (the table should
 // be compacted).
+// The cell's roadside props (road_props.h): each the pieces of its kit, stood on the ground where
+// its rule put it, and the wires starting in the cell (straight pieces of a sagging line, a cube
+// stretched along each).
+void emit_road_props(const world::Scene& scene, const render::Renderer& renderer, const MeshLibrary& meshes,
+                     world::CellCoord coord, SceneFrame& out, SceneFrame::Cell& cell) {
+    std::vector<const RoadProp*>& props = out.prop_scratch;
+    std::vector<const RoadPropWire*>& wires = out.wire_scratch;
+    props.clear();
+    wires.clear();
+    out.road_props->on(coord, props, wires);
+    const world::Kit* kit = nullptr;
+    u32 kit_of = ~0u;
+    for (const RoadProp* p : props) {
+        if (p->kit != kit_of) {
+            kit_of = p->kit;
+            kit = scene.find_kit(out.road_props->kit_name(p->kit));
+        }
+        if (kit == nullptr) continue;
+        const std::optional<double> ground = scene.terrain.height_at(p->x, p->z);
+        if (!ground) continue;
+        world::Transform at;
+        at.position = {p->x, *ground, p->z};
+        at.rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, -p->yaw);
+        // (Its lamps' shadows kept by what names the prop: its step, rule and slot.)
+        const world::EntityId lamp_owner = 0x8000000000000000ull | (u64{p->step} << 40) | (u64{p->rule} << 32) | p->slot;
+        for (u32 i = 0; i < kit->pieces.size(); ++i) {
+            const world::KitPiece& piece = kit->pieces[i];
+            const world::Transform t = place(at, piece.transform);
+            emit(piece.shape, piece.mesh, t, piece.material, piece.decal, renderer, meshes, out, cell);
+            emit_lamp(piece.lamp, t, cell, lamp_shadow_id(piece.lamp, lamp_owner, i + 1));
+        }
+    }
+    if (wires.empty() || out.wire_mesh == render::k_no_mesh) return;
+    world::Material look;
+    look.base_color = {0.02f, 0.02f, 0.02f};
+    look.roughness = 0.6f;
+    const u32 material = material_index(look, out);
+    for (const RoadPropWire* w : wires) {
+        const std::optional<double> ha = scene.terrain.height_at(w->ax, w->az), hb = scene.terrain.height_at(w->bx, w->bz);
+        if (!ha || !hb) continue;
+        const std::vector<DVec3> line = world::road_prop_wire_line({w->ax, *ha + w->height, w->az}, {w->bx, *hb + w->height, w->bz},
+                                                                   w->sag, RoadProps::k_wire_points);
+        for (usize k = 0; k + 1 < line.size(); ++k) {
+            const Vec3 d{static_cast<float>(line[k + 1].x - line[k].x), static_cast<float>(line[k + 1].y - line[k].y),
+                         static_cast<float>(line[k + 1].z - line[k].z)};
+            const float length = std::sqrt(length_squared(d));
+            if (!(length > 1e-3f)) continue;
+            render::Instance i;
+            i.position = {0.5 * (line[k].x + line[k + 1].x), 0.5 * (line[k].y + line[k + 1].y), 0.5 * (line[k].z + line[k + 1].z)};
+            // (+x along the piece: turned about up to its heading, then tipped to its rise.)
+            i.rotation = normalize(quat_from_axis_angle({0.0f, 1.0f, 0.0f}, -std::atan2(d.z, d.x)) *
+                                   quat_from_axis_angle({0.0f, 0.0f, 1.0f}, std::asin(std::clamp(d.y / length, -1.0f, 1.0f))));
+            i.scale = {length, RoadProps::k_wire_width, RoadProps::k_wire_width};
+            i.mesh = out.wire_mesh;
+            i.material = material;
+            cell.instances.push_back(i);
+            if (material < out.users.size()) ++out.users[material];
+        }
+    }
+    if (material < out.users.size()) --out.users[material]; // (material_index counted one use)
+}
+
 bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const MeshLibrary& meshes,
              const TerrainMeshes* terrain, const FarGround* far, const ScatterPlacer* scatter, world::CellCoord coord,
              SceneFrame& out, SceneFrame::Cell& cell) {
@@ -1138,6 +1200,12 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
             emit_lamp(p.lamp, t, cell, lamp_shadow_id(p.lamp, id, i + 1));
         }
         slot();
+    }
+    cell.propped = false;
+    if (out.road_props != nullptr && out.road_props->any(coord)) {
+        const usize before_props = cell.instances.size() + cell.decals.size() + cell.lights.size();
+        emit_road_props(scene, renderer, meshes, coord, out, cell);
+        cell.propped = cell.instances.size() + cell.decals.size() + cell.lights.size() > before_props;
     }
     cell.scattered = false;
     cell.fallen_points.clear();
@@ -1457,6 +1525,7 @@ void start_over(const world::Scene& scene, const TerrainMeshes* terrain, const F
         out.grid[c].ids.push_back(e.id);
         out.where[e.id] = c;
     }
+    if (out.road_props != nullptr) out.road_props->each_cell([&](world::CellCoord c) { out.grid[c]; });
     out.terrain_material = scene.terrain.material;
     out.ground_layered = ground_layered(scene);
     if (terrain != nullptr) {
@@ -1935,6 +2004,9 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
             if (out.grid.count(c) != 0) roads.push_back(c);
         }
     }
+    // Cells whose roadside props changed: made again whole (their kits' pieces are not ground).
+    const std::vector<world::CellCoord> props_changed =
+        out.road_props != nullptr ? out.road_props->take_changed() : std::vector<world::CellCoord>{};
     if (changes.all || scene.identity() != out.scene_identity || meshes.version() != out.meshes_version) {
         out.scene_identity = scene.identity();
         out.meshes_version = meshes.version();
@@ -1947,6 +2019,9 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
             out.grid[c].ground_dirty = true; // (a new cell is dirty anyway)
         }
         for (const world::CellCoord c : roads) out.grid[c].ground_dirty = true;
+        // (New cells too: a prop stands where its ground is loaded, whether its tile is drawn from
+        // this cell or by the far ground; a cell with nothing to draw goes again below.)
+        for (const world::CellCoord c : props_changed) out.grid[c].dirty = true;
         // (Only what the ground's instances carry: the layers themselves go
         // to the renderer each frame, so dragging a layer's slider
         // rebuilds no cells.)
@@ -2019,8 +2094,9 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
                 }
                 return false;
             };
+            const bool props_use = out.road_props != nullptr && out.road_props->uses(kits);
             for (auto& [coord, cell] : out.grid) {
-                cell.dirty = cell.dirty || (cell.scattered && scatters(coord));
+                cell.dirty = cell.dirty || (cell.scattered && scatters(coord)) || (props_use && out.road_props->any(coord));
                 for (usize i = 0; i < cell.ids.size() && !cell.dirty; ++i) {
                     const world::Entity* e = scene.find(cell.ids[i]);
                     cell.dirty = e != nullptr && e->shape == world::Shape::kit &&
@@ -2077,7 +2153,7 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
             layout = layout || fresh;
             rebuilt.push_back(it->first);
         }
-        if (cell.ids.empty() && !cell.ground && !cell.scattered) {
+        if (cell.ids.empty() && !cell.ground && !cell.scattered && !cell.propped) {
             layout = true;
             if (cell.placed) release(out, cell.first, cell.capacity);
             it = out.grid.erase(it);
@@ -2136,7 +2212,7 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
         out.cells_rebuilt = 0; // counted once, by the full rebuild
         for (auto it = out.grid.begin(); it != out.grid.end();) {
             rebuild(scene, renderer, meshes, terrain, far, scatter, it->first, out, it->second);
-            if (it->second.ids.empty() && !it->second.ground && !it->second.scattered) {
+            if (it->second.ids.empty() && !it->second.ground && !it->second.scattered && !it->second.propped) {
                 it = out.grid.erase(it); // a tile gone since its mesh was built
             } else {
                 ++it;

@@ -4,6 +4,8 @@
 #include "../src/mesh_library.h"
 #include "../src/path_draw_tool.h"
 #include "../src/road_meshes.h"
+#include "../src/road_bake.h"
+#include "../src/road_props.h"
 #include "../src/road_scars.h"
 #include "../src/road_wear.h"
 #include "../src/scene_render.h"
@@ -1059,4 +1061,89 @@ GIANT_TEST("road wear: a long footprint clears only the wear wholly inside its b
     later.update(recipe, terrain, changes, std::vector{d}, true, 1, 0, DVec3{1000.0, 0.0, 1000.0});
     later.update(recipe, terrain, {}, {}, true, 1, 0, camera);
     GIANT_CHECK(same(all_wear(later, 0, 3, 0, 1), after));
+}
+
+GIANT_TEST("road props: a road's rules stand kits along it by cell, one changed by hand stays changed, and only a path that differs is made again") {
+    Fixture f;
+    register_road_commands(f.commands, f.state);
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {511, 127}}, {"samples", 64}, {"height", 5}}).ok);
+    world::Kit pole;
+    pole.name = "pole";
+    pole.breakable = true;
+    pole.pieces.emplace_back().name = "post";
+    f.state.scene.kits.push_back(pole);
+    const Json road = {{"kind", "path"}, {"surface", "road"},
+                       {"path", Json::array({{{"x", 10}, {"z", 60}, {"width", 8}}, {{"x", 500}, {"z", 60}, {"width", 8}}})},
+                       {"props", Json::array({{{"kit", "pole"}, {"spacing", 40}, {"offset", 2}, {"wires", true}},
+                                              {{"kit", "sign"}, {"spacing", 120}, {"side", "left"}}})}};
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", Json::array({road})}}).ok);
+    RoadProps props;
+    const world::TerrainChanges none;
+    props.update(f.state.scene.recipe, f.state.scene.terrain, none, false);
+    RoadPropsStats s = props.stats();
+    GIANT_CHECK(s.props >= 14 && s.wires >= 10 && s.cells >= 4 && s.makes == 1 && s.changed == 0);
+    GIANT_CHECK(!props.take_changed().empty());
+    // Each stands in the cell that holds it, on the side its rule says, 2 m past the road's edge.
+    usize seen = 0;
+    for (i32 cx = 0; cx < 8; ++cx) {
+        for (i32 cz = 0; cz < 2; ++cz) {
+            std::vector<const RoadProp*> here;
+            std::vector<const RoadPropWire*> wires;
+            props.on({cx, cz}, here, wires);
+            for (const RoadProp* p : here) {
+                GIANT_CHECK(world::cell_of(DVec3{p->x, 0.0, p->z}) == (world::CellCoord{cx, cz}));
+                if (props.kit_name(p->kit) == "pole") GIANT_CHECK(std::abs(std::abs(p->z - 60.0) - 6.0) < 0.05);
+            }
+            seen += here.size();
+        }
+    }
+    GIANT_CHECK(seen == s.props);
+    // Nothing differing: nothing made, nothing to draw again.
+    props.update(f.state.scene.recipe, f.state.scene.terrain, none, false);
+    GIANT_CHECK(props.stats().makes == 1 && props.take_changed().empty());
+    // The list names a kit the scene lacks, and each prop by rule and slot.
+    const ai::CommandResult list = f.run("get_road_props", {{"step", 0}, {"rule", 0}, {"limit", 3}});
+    GIANT_CHECK(list.ok && list.value["count"] == s.props && list.value["wires"] == s.wires && list.value["props"].size() == 3 &&
+                list.value["missing_kits"] == Json::array({"sign"}));
+    if (!list.ok) return;
+    const u32 slot = list.value["props"][1]["slot"].get<u32>();
+    // One pole taken out by hand: gone, its two wires with it, and the change survives the path
+    // growing (the rest made again around it).
+    GIANT_CHECK(!f.run("change_road_prop", {{"step", 0}, {"rule", 0}, {"slot", 999999}, {"removed", true}}).ok);
+    GIANT_CHECK(!f.run("change_road_prop", {{"step", 0}, {"rule", 0}, {"slot", slot}}).ok);
+    GIANT_CHECK(!f.run("change_road_prop", {{"step", 0}, {"rule", 0}, {"slot", slot}, {"kit", "no such"}}).ok);
+    GIANT_CHECK(f.run("change_road_prop", {{"step", 0}, {"rule", 0}, {"slot", slot}, {"removed", true}}).ok);
+    props.update(f.state.scene.recipe, f.state.scene.terrain, none, false);
+    GIANT_CHECK(props.stats().props == s.props - 1 && props.stats().wires == s.wires - 2 && props.stats().makes == 2);
+    GIANT_CHECK(f.run("undo").ok);
+    props.update(f.state.scene.recipe, f.state.scene.terrain, none, false);
+    GIANT_CHECK(props.stats().props == s.props);
+    GIANT_CHECK(f.run("change_road_prop", {{"step", 0}, {"rule", 0}, {"slot", slot}, {"dz", 3.0}, {"turn", 0.5}}).ok);
+    props.update(f.state.scene.recipe, f.state.scene.terrain, none, false);
+    GIANT_CHECK(props.stats().props == s.props && props.stats().changed == 1);
+    bool moved = false;
+    for (const RoadProp& p : props.of_step(0)) {
+        if (p.rule == 0 && p.slot == slot) moved = p.changed && std::abs(std::abs(p.z - 60.0) - 6.0) > 2.9;
+    }
+    GIANT_CHECK(moved);
+    GIANT_CHECK(f.run("change_road_prop", {{"step", 0}, {"rule", 0}, {"slot", slot}, {"reset", true}}).ok);
+    props.update(f.state.scene.recipe, f.state.scene.terrain, none, false);
+    GIANT_CHECK(props.stats().changed == 0);
+    // The ground changed under some: only their cells are drawn again, nothing made (no rule reads the ground).
+    props.take_changed();
+    const u64 makes = props.stats().makes;
+    world::TerrainChanges dug;
+    dug.tiles = {{3, 1}, {40, 40}}; // (the poles stand at z 66: row 1)
+    props.update(f.state.scene.recipe, f.state.scene.terrain, dug, true);
+    const std::vector<world::CellCoord> again = props.take_changed();
+    // (And the cell before it: the wire from there ends on the ground dug.)
+    const auto redrawn = [&](world::CellCoord c) { return std::find(again.begin(), again.end(), c) != again.end(); };
+    GIANT_CHECK(again.size() == 2 && redrawn({3, 1}) && redrawn({2, 1}) && props.stats().makes == makes);
+    // Kits: asked whether any prop stands one of those changed.
+    const std::vector<std::string> poles{"pole"}, others{"house"};
+    GIANT_CHECK(props.uses(poles) && !props.uses(others));
+    // The rules gone: nothing stands.
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", Json::array()}}).ok);
+    props.update(f.state.scene.recipe, f.state.scene.terrain, none, false);
+    GIANT_CHECK(props.stats().props == 0 && props.stats().cells == 0 && !props.take_changed().empty());
 }

@@ -135,6 +135,7 @@ class GroundRelief;
 class RoadMeshes;
 class RoadScars;
 class RoadWear;
+class RoadProps;
 class FarGround;
 class ScatterPlacer;
 class FarScatter;
@@ -471,6 +472,7 @@ struct EditorState {
     RoadMeshes* road_meshes = nullptr;
     RoadScars* road_scars = nullptr;
     RoadWear* road_wear = nullptr;
+    RoadProps* road_props = nullptr;
     // The streamed world's far ground (get_terrain reports it; save_world
     // hands it the chunks written); set by main.
     FarGround* far_ground = nullptr;

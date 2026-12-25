@@ -1,5 +1,6 @@
 // The scene handed to the renderer by world cell: only what changed is rebuilt.
 #include "../src/mesh_library.h"
+#include "../src/road_props.h"
 #include "../src/scene_render.h"
 
 #include "giant_test.h"
@@ -7,6 +8,8 @@
 #include "giant/rhi/rhi.h"
 #include "gltf_test_files.h"
 
+#include <chrono>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -138,6 +141,105 @@ GIANT_TEST("scene cells: a kit change rebuilds the cells placing it, and unused 
         GIANT_CHECK(i.material < c.frame.materials.size());
     }
     GIANT_CHECK(c.frame.materials[c.frame.instances[2].material].base_color.x == 1.0f);
+}
+
+GIANT_TEST("scene cells: roadside props draw their kits and wires on the ground, and thousands cost a still frame nothing") {
+    Cells c;
+    if (c.renderer == nullptr) return;
+    world::Terrain& terrain = c.scene.terrain;
+    GIANT_CHECK(terrain.set_samples(16));
+    for (i32 x = 0; x < 80; ++x) {
+        for (i32 z = 0; z < 2; ++z) terrain.set({x, z}, std::vector<float>(16 * 16, 3.0f));
+    }
+    world::Kit pole;
+    pole.name = "pole";
+    for (int k = 0; k < 2; ++k) {
+        world::KitPiece post;
+        post.transform.position = {0.0, 1.0 + k, 0.0};
+        pole.pieces.push_back(post);
+    }
+    pole.pieces[1].lamp.on = true;
+    pole.pieces[1].lamp.shadows = true;
+    world::Kit post = pole;
+    post.name = "post";
+    post.pieces.resize(1);
+    c.scene.kits = {pole, post};
+    world::RecipeStep road;
+    road.kind = world::RecipeStepKind::path;
+    road.surface = world::PathSurface::road;
+    road.path = {{10.0, 60.0, 8.0f}, {5000.0, 60.0, 8.0f}};
+    world::RoadPropRule poles;
+    poles.kit = "pole";
+    poles.wires = true;
+    world::RoadPropRule rail;
+    rail.kit = "post";
+    rail.spacing = 2.0f;
+    rail.side = world::RoadPropSide::both;
+    road.props = {poles, rail};
+    c.scene.recipe.steps = {road};
+    RoadProps props;
+    c.frame.road_props = &props;
+    c.frame.wire_mesh = c.renderer->builtin(render::BuiltinMesh::cube);
+    const world::TerrainChanges none;
+    const auto ms = [](auto from) { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count(); };
+    const auto t0 = std::chrono::steady_clock::now();
+    props.update(c.scene.recipe, terrain, none, false);
+    const double made = ms(t0);
+    const auto t1 = std::chrono::steady_clock::now();
+    c.build();
+    const double built = ms(t1);
+    const RoadPropsStats s = props.stats();
+    GIANT_CHECK(s.props > 4900 && s.wires > 115);
+    // Every pole's two pieces, every post's one, every wire's eight; all on or over the ground.
+    const usize posts = props.of_step(0).size() - (s.wires + 1);
+    GIANT_CHECK(c.live().size() == 2 * (s.wires + 1) + posts + (RoadProps::k_wire_points - 1) * s.wires);
+    usize wire_pieces = 0;
+    bool low = false, sunk = false;
+    for (const render::Instance& i : c.live()) {
+        if (i.scale.y == RoadProps::k_wire_width) {
+            ++wire_pieces;
+            // (Hung 8 m over the ground at 3 m, sagging 3 % of 40 m.)
+            low = low || i.position.y < 3.0 + 8.0 - 1.3 || i.position.y > 11.01;
+        } else {
+            sunk = sunk || i.position.y < 3.99;
+        }
+    }
+    GIANT_CHECK(wire_pieces == (RoadProps::k_wire_points - 1) * s.wires && !low && !sunk);
+    // Still: nothing made, nothing built; its cost a compare of the rules.
+    const auto t2 = std::chrono::steady_clock::now();
+    for (int k = 0; k < 100; ++k) {
+        props.update(c.scene.recipe, terrain, none, false);
+        c.build();
+        if (c.frame.cells_rebuilt != 0) break;
+    }
+    const double still = ms(t2) / 100.0;
+    GIANT_CHECK(c.frame.cells_rebuilt == 0 && props.stats().makes == 1);
+    // One changed by hand: the path made again, the frame as it was but for the one.
+    const usize before = c.live().size();
+    c.scene.recipe.steps[0].prop_changes.push_back({1, 200, true, 0.0f, 0.0f, 0.0f, {}});
+    const auto t3 = std::chrono::steady_clock::now();
+    props.update(c.scene.recipe, terrain, none, false);
+    c.build();
+    const double edited = ms(t3);
+    GIANT_CHECK(c.live().size() == before - 1);
+    std::fprintf(stderr, "    roadside props: %zu and %zu wires made in %.1f ms, first frame %.1f ms, a still frame %.3f ms, one changed %.1f ms\n",
+                 static_cast<usize>(s.props), static_cast<usize>(s.wires), made, built, still, edited);
+    // The ground under one cell gone: its props go; the kit edited: every cell standing it again.
+    terrain.remove({10, 0});
+    world::TerrainChanges gone;
+    gone.tiles = {{10, 0}};
+    props.update(c.scene.recipe, terrain, gone, false);
+    c.build();
+    GIANT_CHECK(c.live().size() < before - 1);
+    c.scene.find_kit("post")->pieces[0].transform.scale = {2.0f, 2.0f, 2.0f};
+    c.build();
+    GIANT_CHECK(c.frame.cells_rebuilt >= 100);
+    // The rules taken off: nothing left, no empty cells kept.
+    c.scene.recipe.steps[0].props.clear();
+    c.scene.recipe.steps[0].prop_changes.clear();
+    props.update(c.scene.recipe, terrain, none, false);
+    c.build();
+    GIANT_CHECK(c.live().empty() && c.frame.cells.empty());
 }
 
 GIANT_TEST("scene cells: a new scene starts over") {
