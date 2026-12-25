@@ -140,6 +140,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <string_view>
 #include <system_error>
 
@@ -947,6 +948,22 @@ int run(const Options& options) {
         menus.set_settings(kept);
         menus.keep_in(kept_in);
     }
+    {
+        // What this PC has: the graphics level is picked for it (on Auto, once for each PC: a game's file keeps the pick).
+        render::Hardware hardware;
+        const rhi::AdapterInfo& adapter = device->adapter();
+        hardware.gpu = adapter.name;
+        hardware.gpu_vendor = adapter.vendor_id;
+        hardware.video_memory = adapter.dedicated_video_memory;
+        hardware.software = adapter.software;
+        hardware.system_memory = state.machine_memory;
+        hardware.cpu_threads = std::thread::hardware_concurrency();
+        const platform::Window::ScreenMode screen = window->screen_mode();
+        hardware.screen_width = screen.width;
+        hardware.screen_height = screen.height;
+        hardware.refresh_hz = screen.refresh_hz;
+        menus.detect_graphics(hardware);
+    }
     play.escape_stops = false; // Esc in play opens the pause menu (its Quit stops play)
     std::vector<rhi::UiDrawList> ui_lists; // the game's UI, then the panels
     // Before the scripts: their OnStop may run commands (a raycast reads it).
@@ -1261,6 +1278,10 @@ int run(const Options& options) {
         // view, a photo taken or a cutscene's exported frames (pictures others will look at).
         if ((state.game_mode || play.playing()) && !state.picture_only && !cutscene_export.taking_frames())
             editor::GameMenus::lay_colour_filter(input.settings, menus.settings());
+        // The player's graphics level (Auto: picked for this PC as the program started): a game's frames
+        // and its photos; in the editor's play only a level picked by hand; never an exported cutscene's.
+        if ((state.game_mode || play.playing()) && !cutscene_export.taking_frames())
+            editor::GameMenus::lay_graphics(input.settings, menus.settings(), state.game_mode);
         input.display_peak_nits = state.display.peak_nits;
         // (The far field begins where the far scatter's tiles do, if nearer: they have no mesh to show before it.)
         input.settings.far_field_distance =

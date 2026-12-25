@@ -1494,3 +1494,171 @@ GIANT_TEST("game menus: a game's settings are kept in a file as they change, the
     std::error_code ec;
     for (const std::filesystem::path& made : {folder, second, third}) std::filesystem::remove_all(made, ec);
 }
+
+namespace {
+
+render::Hardware a_pc(const char* gpu, double vram_gib, u32 width, u32 height) {
+    render::Hardware h;
+    h.gpu = gpu;
+    h.gpu_vendor = render::k_vendor_nvidia;
+    h.video_memory = static_cast<u64>(vram_gib * static_cast<double>(1ull << 30));
+    h.system_memory = 16ull << 30;
+    h.cpu_threads = 12;
+    h.screen_width = width;
+    h.screen_height = height;
+    h.refresh_hz = 144;
+    return h;
+}
+
+} // namespace
+
+GIANT_TEST("game menus: the Graphics page: Auto picks for the PC and again on another; a level by hand is kept; as text; MCP") {
+    const std::filesystem::path folder = fresh_folder();
+    {
+        Stage st(folder, false);
+        if (st.device == nullptr) return;
+        GameMenus& menus = *st.menus;
+        GameUi& ui = *st.game_ui;
+        // As it starts: Auto, nothing picked yet, and the file says nothing of it.
+        GIANT_CHECK(menus.settings().graphics_auto && menus.settings().graphics_picked_for.empty());
+        GIANT_CHECK(settings_text(menus.settings()).find("graphics") == std::string::npos);
+        // The most common Steam PC: High (the world as authored).
+        const render::Hardware common = a_pc("NVIDIA GeForce RTX 3060", 12, 1920, 1080);
+        menus.detect_graphics(common);
+        GIANT_CHECK(menus.settings().graphics_auto && menus.settings().graphics == render::GraphicsQuality::high);
+        GIANT_CHECK(menus.settings().graphics_picked_for == render::hardware_key(common));
+        GIANT_CHECK(ui.values.text("graphics.quality") == "Auto (High)");
+        GIANT_CHECK(ui.values.text("graphics.pc").find("RTX 3060, 12 GB") != std::string::npos);
+        // Started again on the same PC: the pick kept, not picked anew (a level the file had stays).
+        GameMenus::Settings same = menus.settings();
+        same.graphics = render::GraphicsQuality::medium; // (as if picked so before)
+        menus.set_settings(same);
+        menus.detect_graphics(common);
+        GIANT_CHECK(menus.settings().graphics == render::GraphicsQuality::medium);
+        // On another PC (a 1440p screen): picked anew.
+        const render::Hardware wide = a_pc("NVIDIA GeForce RTX 3060", 12, 2560, 1440);
+        menus.detect_graphics(wide);
+        GIANT_CHECK(menus.settings().graphics == render::GraphicsQuality::medium && menus.settings().graphics_picked_for == render::hardware_key(wide));
+        const render::Hardware big = a_pc("NVIDIA GeForce RTX 5090", 32, 3840, 2160);
+        menus.detect_graphics(big);
+        GIANT_CHECK(menus.settings().graphics == render::GraphicsQuality::ultra);
+        // The page, from the settings over play: Auto, Low, Medium, High, Ultra, Auto again.
+        GIANT_CHECK(st.run("play", {{"on", true}}).ok);
+        st.frame();
+        GIANT_CHECK(st.run("open_menu", {{"menu", "settings"}}).ok);
+        st.frame();
+        GIANT_CHECK(st.run("ui_click", {{"screen", "menu.settings"}, {"id", "graphics"}}).ok);
+        st.frame();
+        GIANT_CHECK(menus.menu() == GameMenus::Menu::graphics && menus.paused() && st.run("get_menu").value["menu"] == "graphics");
+        const auto click = [&](const char* id) {
+            GIANT_CHECK(st.run("ui_click", {{"screen", "menu.graphics"}, {"id", id}}).ok);
+            st.frame();
+        };
+        const char* steps[] = {"Low", "Medium", "High", "Ultra"};
+        for (u32 i = 0; i < 4; ++i) {
+            click("quality.toggle");
+            GIANT_CHECK(!menus.settings().graphics_auto && menus.settings().graphics == static_cast<render::GraphicsQuality>(i));
+            GIANT_CHECK(ui.values.text("graphics.quality") == steps[i]);
+            // (By hand and not what this PC is recommended: said.)
+            GIANT_CHECK(ui.values.text("graphics.note").empty() == (i == 3));
+        }
+        click("quality.toggle");
+        GIANT_CHECK(menus.settings().graphics_auto && menus.settings().graphics == render::GraphicsQuality::ultra && ui.values.text("graphics.quality") == "Auto (Ultra)");
+        // A level by hand is kept whatever PC the game starts on next; Detect again goes back to Auto.
+        click("quality.toggle");
+        GIANT_CHECK(!menus.settings().graphics_auto && menus.settings().graphics == render::GraphicsQuality::low);
+        menus.detect_graphics(common);
+        GIANT_CHECK(!menus.settings().graphics_auto && menus.settings().graphics == render::GraphicsQuality::low);
+        GIANT_CHECK(ui.values.text("graphics.note") == "Recommended for this PC: High");
+        // As text and back.
+        std::vector<std::string> problems;
+        const std::string text = settings_text(menus.settings());
+        GIANT_CHECK(text.find("\"graphics\": {\"auto\":false,\"level\":\"low\"") != std::string::npos);
+        GIANT_CHECK(settings_from_text(text, problems) == menus.settings() && problems.empty());
+        click("detect");
+        GIANT_CHECK(menus.settings().graphics_auto && menus.settings().graphics == render::GraphicsQuality::high);
+        GIANT_CHECK(settings_from_text(settings_text(menus.settings()), problems) == menus.settings() && problems.empty());
+        // What is wrong in the text: said, and Auto (picked again as the game starts).
+        for (const char* bad : {R"({"graphics": "ultra"})", R"({"graphics": {"auto": false, "level": "epic"}})", R"({"graphics": {"level": "low"}})",
+                                R"({"graphics": {"auto": 1, "level": "low"}})", R"({"graphics": {"auto": false, "level": "low", "picked_for": 3}})"}) {
+            problems.clear();
+            const GameMenus::Settings odd = settings_from_text(bad, problems);
+            GIANT_CHECK(problems.size() == 1 && odd.graphics_auto && odd.graphics_picked_for.empty());
+        }
+        GameMenus::Settings wild;
+        wild.graphics = static_cast<render::GraphicsQuality>(77);
+        wild.graphics_picked_for = std::string(5000, 'x');
+        GIANT_CHECK(GameMenus::clamped(wild).graphics == render::GraphicsQuality::high && GameMenus::clamped(wild).graphics_picked_for.empty());
+        // Laid over a frame: a game's always; the editor's play only a level by hand.
+        const render::RenderSettings world;
+        render::RenderSettings frame = world;
+        GameMenus::Settings on_auto;
+        on_auto.graphics = render::GraphicsQuality::low;
+        GameMenus::lay_graphics(frame, on_auto, false);
+        GIANT_CHECK(frame.cloud_steps == world.cloud_steps);
+        GameMenus::lay_graphics(frame, on_auto, true);
+        GIANT_CHECK(frame.cloud_steps < world.cloud_steps);
+        frame = world;
+        on_auto.graphics_auto = false;
+        GameMenus::lay_graphics(frame, on_auto, false);
+        GIANT_CHECK(frame.cloud_steps < world.cloud_steps);
+        // MCP: get_graphics, another PC's pick (nothing changes), set_graphics.
+        Json got = st.run("get_graphics").value;
+        GIANT_CHECK(got["level"] == "high" && got["auto"] == true && got["recommended"] == "high" && got["gpu_matched"] == "rtx 3060" &&
+                    got["hardware"]["screen"] == Json::array({1920, 1080}) && got["applied"] == false);
+        const Json other = st.run("get_graphics", {{"hardware", {{"gpu", "NVIDIA GeForce RTX 4090"}, {"video_memory_gb", 24}, {"system_memory_gb", 32},
+                                                                  {"cpu_threads", 24}, {"screen", {3840, 2160}}}}}).value;
+        GIANT_CHECK(other["recommended"] == "high" && other["by_gpu"] == "high");
+        GIANT_CHECK(st.run("get_graphics").value["hardware"]["gpu"] == "NVIDIA GeForce RTX 3060");
+        got = st.run("set_graphics", {{"level", "medium"}}).value;
+        GIANT_CHECK(got["level"] == "medium" && got["auto"] == false && got["applied"] == true && ui.values.text("graphics.quality") == "Medium");
+        GIANT_CHECK(st.run("get_menu").value["settings"]["graphics"] == "medium");
+        got = st.run("set_graphics", {{"level", "auto"}}).value;
+        GIANT_CHECK(got["level"] == "high" && got["auto"] == true);
+        GIANT_CHECK(!st.run("set_graphics", {{"level", "epic"}}).ok && !st.run("set_graphics").ok);
+        // Back and Esc go to the settings.
+        GIANT_CHECK(st.run("open_menu", {{"menu", "graphics"}}).ok);
+        st.frame();
+        st.input.push_back(key(platform::Key::escape));
+        st.frame();
+        GIANT_CHECK(menus.menu() == GameMenus::Menu::settings);
+        GIANT_CHECK(st.run("open_menu", {{"menu", "graphics"}}).ok);
+        st.frame();
+        click("back");
+        GIANT_CHECK(menus.menu() == GameMenus::Menu::settings);
+    }
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
+}
+
+GIANT_TEST("game menus: a game's first start picks its graphics and keeps the pick in its file; a new card picks again") {
+    const std::filesystem::path folder = fresh_folder();
+    const std::filesystem::path file = folder / "kept" / "settings.json";
+    const auto kept = [&] {
+        std::vector<std::string> problems;
+        const GameMenus::Settings s = settings_from_text(read_text_file(file).value_or(""), problems);
+        GIANT_CHECK(problems.empty());
+        return s;
+    };
+    {
+        Stage st(folder, false);
+        if (st.device == nullptr) return;
+        // As main does: the file's settings (none yet), kept there, then the PC found.
+        st.menus->keep_in(path_to_utf8(file));
+        st.menus->detect_graphics(a_pc("NVIDIA GeForce RTX 4060", 8, 1920, 1080));
+        GIANT_CHECK(st.menus->store());
+        GIANT_CHECK(kept().graphics_auto && kept().graphics == render::GraphicsQuality::high && !kept().graphics_picked_for.empty());
+    }
+    {
+        // The player put in a stronger card: picked again, and kept.
+        Stage st(fresh_folder(), false);
+        if (st.device == nullptr) return;
+        st.menus->set_settings(kept());
+        st.menus->keep_in(path_to_utf8(file));
+        st.menus->detect_graphics(a_pc("NVIDIA GeForce RTX 5080", 16, 1920, 1080));
+        GIANT_CHECK(st.menus->store());
+        GIANT_CHECK(kept().graphics_auto && kept().graphics == render::GraphicsQuality::ultra);
+    }
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
+}
