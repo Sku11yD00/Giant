@@ -2155,6 +2155,7 @@ struct RenderStats {
     bool ambient_occlusion = false;  // GTAO on
     bool half_size_bounce = false;   // bounce light worked out at half size (RenderSettings::half_size_bounce)
     bool sun_pass = false;           // sun shadows looked up in their own pass (RenderSettings::sun_pass)
+    bool lean_shading = false;       // shaded without soft sun lookups (sun_pass, or no shadows)
     bool edge_pass = false;          // edge pixels' other surfaces shaded in their own pass (RenderSettings::edge_pass)
     u32 edge_room = 0;               // the surfaces it has room to list (more are shaded by shading itself)
     bool contact_shadows = false;    // the sun's contact shadows marched
@@ -3141,7 +3142,7 @@ private:
     // freed after a while without skin) and the kernel.
     rhi::PipelineHandle m_resolve_spread;
     rhi::PipelineHandle m_resolve_direct_spread;
-    // The same four with the sun's shadows from cs_sun (resolve.slang's g_lean: no soft lookup).
+    // The same four with the sun's shadows from cs_sun, or none (resolve.slang's g_lean: no soft lookup).
     rhi::PipelineHandle m_resolve_lean;
     rhi::PipelineHandle m_resolve_direct_lean;
     rhi::PipelineHandle m_resolve_spread_lean;
