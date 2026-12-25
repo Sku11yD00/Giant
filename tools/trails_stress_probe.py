@@ -1219,12 +1219,85 @@ def main() -> int:
         shot("crater", [mid[0] - 12, 5, mid[2] - 12], mid)
         tool("simulate", {"on": False})
 
+    def section_r():
+        """Roads and trails in the weather (a real GPU): the worn roads and a rutted trail dry, in light rain,
+        in a downpour, drying after it, under snow and with ice: pictures and costs, to see what rain and snow
+        do on them today and where it looks wrong."""
+        if not real:
+            row("R skipped", why="no real GPU")
+            return
+        ground(size=256)
+        main_path = [{"x": -220 + 11 * k, "z": 50 * math.sin(k * 0.22), "width": 7} for k in range(41)]
+        side_path = [{"x": 20 + 25 * math.sin(k * 0.25), "z": -210 + 10.5 * k, "width": 5} for k in range(41)]
+        cart = [{"x": -200 + 10 * k, "z": 120 + 30 * math.sin(k * 0.3), "width": 3} for k in range(41)]
+        steps = [{"kind": "path", "name": "main road", "path": main_path, "surface": "road", "layer": 1, "falloff": 6, "wear": 1.0},
+                 {"kind": "path", "name": "side road", "path": side_path, "surface": "road", "layer": 1, "falloff": 6, "wear": 0.5},
+                 trail("cart track", cart, wear=1.0)]
+        _, ms = timed("set_ground_recipe", {"steps": steps})
+        row("R roads", ms=round(ms))
+        time.sleep(6.0)
+        tool("set_time", {"on": True, "hours": 15, "day": 172, "latitude": 48, "speed": 1.0})
+        b = main_path[14]
+        c = cart[20]
+
+        def shot(name, position, look):
+            h = heights([[position[0], position[2]], [look[0], look[2]]])
+            eye = [position[0], (h[0] or 0) + position[1], position[2]]
+            tool("set_camera", {"position": eye, "look_at": [look[0], (h[1] or 0) + 0.2, look[2]]})
+            time.sleep(1.5)
+            editor.hover(90)
+            tool("capture_screenshot", {"max_width": 1920, "file_name": f"rain_{name}"})
+            row(f"R {name}", gpu_ms=gpu(), frames=frames(60))
+
+        def looks(tag):
+            shot(f"{tag}_cross_close", [-6, 3, -62], [5, 0, -49])
+            shot(f"{tag}_cross_feet", [1, 1.2, -55], [6, 0, -49])
+            shot(f"{tag}_road_walk", [main_path[10]["x"], 1.7, main_path[10]["z"]], [b["x"], 0, b["z"]])
+            shot(f"{tag}_road_above", [b["x"], 9, b["z"]], [b["x"] + 0.5, 0, b["z"] + 0.2])
+            shot(f"{tag}_road_far", [b["x"] - 60, 30, b["z"] - 150], [b["x"] + 40, 0, b["z"]])
+            shot(f"{tag}_trail_walk", [cart[16]["x"], 1.7, cart[16]["z"]], [c["x"], 0, c["z"]])
+            shot(f"{tag}_trail_above", [c["x"], 7, c["z"]], [c["x"] + 0.5, 0, c["z"] + 0.2])
+        for tag, weather in (("dry", {"precipitation": 0, "wetness": 0, "snow_cover": 0, "ice": 0, "temperature": 15}),
+                             ("light", {"precipitation": 0.3, "wetness": 0.4, "temperature": 12, "cloud_cover": 0.8}),
+                             ("downpour", {"precipitation": 1.0, "wetness": 1.0, "temperature": 12, "cloud_cover": 1.0}),
+                             ("after", {"precipitation": 0, "wetness": 0.6, "temperature": 15, "cloud_cover": 0.3}),
+                             ("snow", {"precipitation": 0.6, "wetness": 0, "snow_cover": 0.6, "temperature": -5, "cloud_cover": 1.0}),
+                             ("ice", {"precipitation": 0, "wetness": 0.3, "snow_cover": 0, "ice": 0.7, "temperature": -8, "cloud_cover": 0.3})):
+            try:
+                tool("set_weather", weather)
+            except Exception as error:
+                # (A field this build does not take: the rest without it.)
+                row(f"R {tag} refused", why=str(error)[:200])
+                try:
+                    tool("set_weather", {k: v for k, v in weather.items() if k in ("precipitation", "wetness", "snow_cover", "temperature")})
+                except Exception as again:
+                    problem(f"R: weather {tag} refused: {str(again)[:160]}")
+                    continue
+            time.sleep(6.0)
+            got = tool("get_weather")
+            row(f"R weather {tag}", ground=got.get("ground"), falling=got.get("falling"))
+            looks(tag)
+        # stomps in the rain: a footprint and a crater on the wet road
+        tool("set_weather", {"precipitation": 0.8, "wetness": 1.0, "snow_cover": 0, "ice": 0, "temperature": 12})
+        time.sleep(4.0)
+        tool("simulate", {"on": True})
+        time.sleep(1.0)
+        q = main_path[16]
+        _, foot = timed("dent_ground", {"point": [q["x"], 0, q["z"]], "radius": 1.2, "depth": 0.45, "stretch": 2.5, "yaw": 20})
+        _, big = timed("dent_ground", {"point": [5, 0, -49], "radius": 7, "depth": 2.5})
+        time.sleep(3.0)
+        row("R stomps in rain", footprint_ms=round(foot, 1), crater_ms=round(big, 1), frames=frames(120))
+        shot("stomp_crater", [-8, 4, -64], [5, 0, -49])
+        shot("stomp_footprint", [q["x"] - 5, 2, q["z"] - 5], [q["x"], 0, q["z"]])
+        tool("simulate", {"on": False})
+        tool("set_weather", {"precipitation": 0, "wetness": 0, "snow_cover": 0, "ice": 0, "temperature": 15})
+
     try:
         info = tool("get_engine_info")
         row("start", adapter=info.get("adapter"), backend=info.get("backend"), version=info.get("version"))
         for letter, fn in (("A", section_a), ("B", section_b), ("C", section_c), ("D", section_d),
                            ("E", section_e), ("F", section_f), ("G", section_g), ("H", section_h),
-                           ("I", section_i), ("J", section_j), ("K", section_k), ("L", section_l), ("M", section_m), ("N", section_n), ("O", section_o), ("P", section_p), ("Q", section_q)):
+                           ("I", section_i), ("J", section_j), ("K", section_k), ("L", section_l), ("M", section_m), ("N", section_n), ("O", section_o), ("P", section_p), ("Q", section_q), ("R", section_r)):
             if letter in sections:
                 safe(letter, fn)
         errors = [line for line in tool("get_log").get("lines", []) if "error" in str(line).lower()][:20]
