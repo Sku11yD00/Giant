@@ -100,6 +100,14 @@ for v in list(VARIANTS):
     for f in glob.glob(os.path.join(PKG, "screenshots", "io_W_noon_*.png")) + glob.glob(os.path.join(PKG, "screenshots", "io_L_noon*.png")) + glob.glob(os.path.join(PKG, "screenshots", "io_O_*.png")): shutil.move(f, o)
     src = os.path.join(PKG, "indoor_outdoor_out")
     if os.path.isdir(src): shutil.move(src, os.path.join(o, "indoor_outdoor_out"))
+    for f in ("night_all.py", "tower_lamps.py"): shutil.copy(os.path.join(HERE, f), PKG)
+    run(v, "night_all", [sys.executable, "night_all.py", "giant_editor.exe", "--muted"], env, 6, PKG)
+    run(v, "night_few", [sys.executable, "night_gate.py", "giant_editor.exe", "--muted"], env, 6, PKG)
+    for cast in ("1", "0"):
+        env["SKY_CAST"] = cast
+        run(v, "tower_cast" + cast, [sys.executable, "tower_lamps.py", "giant_editor.exe", "C", "--muted"], env, 5, PKG)
+        r_ = os.path.join(PKG, "skyscraper_out", "rows.jsonl")
+        if os.path.isfile(r_): shutil.move(r_, os.path.join(o, "tower_cast%s.jsonl" % cast))
     run(v, "lamps", [sys.executable, "lamp_cost_probe.py", "giant_editor.exe", "--muted"], env, 5, PKG)
     for f in glob.glob(os.path.join(PKG, "screenshots", "io_O_lamp_rooms*.png")): shutil.move(f, os.path.join(o, os.path.basename(f)))
 say("ALLDONE", time.strftime("%H:%M:%S"))
