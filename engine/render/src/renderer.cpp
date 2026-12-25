@@ -7158,7 +7158,9 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // Reflections (lit views): voxel cones need the lit voxel world.
     const bool reflections = settings.reflections && lit_view;
     const bool voxel_reflections = reflections && gi;
-    const bool screen_reflections = reflections && settings.screen_space_reflections;
+    // (Not in the shadow views, which show the sun lookup's own working and no light.)
+    const bool shadow_view = settings.debug_view == DebugView::shadow_search || settings.debug_view == DebugView::shadow_filter;
+    const bool screen_reflections = reflections && settings.screen_space_reflections && !shadow_view;
     const bool glossy_reflections = screen_reflections && settings.glossy_reflections && m_bloom_ready;
     // The sky (lit views): its view table, cloud shadows and clouds, before shading.
     rhi::TransientMemory sky_params{};
@@ -7700,9 +7702,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     extras.bounce_on = half_bounce ? 1u : 0u;
     m_stats.half_size_bounce = half_bounce;
     // The sun's shadows likewise (but in the shadow views, which show the lookup's own working).
-    const bool sun_pass = frame.settings.sun_pass && m_shadows_on && lit_view && m_sun_ready &&
-                          frame.settings.debug_view != DebugView::shadow_search &&
-                          frame.settings.debug_view != DebugView::shadow_filter;
+    const bool sun_pass = frame.settings.sun_pass && m_shadows_on && lit_view && m_sun_ready && !shadow_view;
     extras.sun = sun_pass ? m_device.read_descriptor(m_sun_shadow) : data.frame.descriptor;
     extras.sun_on = sun_pass ? 1u : 0u;
     m_stats.sun_pass = sun_pass;
