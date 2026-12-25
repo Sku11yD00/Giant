@@ -1,0 +1,133 @@
+﻿python : [info] editor: the main thread runs a step ahead of the worker threads
+At line:1 char:876
++ ... X+1),$p.Y); python cold_shots.py C:\Users\gagem\Downloads\giant-edito ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([info] editor: ... worker threads:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[info] platform: window created (1600x900 pixels, video driver windows)
+[info] rhi: device: d3d12 on NVIDIA GeForce RTX 5090, mesh shaders yes, shader model 6.6 yes
+[info] rhi: d3d12: HDR10 output on
+[info] editor: renderer ready
+[info] audio: playing on dummy
+[info] editor: commands ready
+[info] editor: MCP server listening on stdin/stdout
+[info] graphics: this PC: NVIDIA GeForce RTX 5090, 31 GB; 62 GB RAM; 32 threads; 3840 x 2160 at 120 Hz. Picked ultra 
+(the card (NVIDIA GeForce RTX 5090, rated 460 against an RTX 3060's 100) holds ultra at 3840 x 2160)
+[info] platform: gamepad: Xbox One Controller
+[info] editor: first frame drawn
+co_shots: beach at z -57: waterline x 854, falls 0.070 a metre over 40 m (depth 10 m out 0.99, 20 m 1.83, 40 m 2.78)
+co_shots: beach at z -97: waterline x 876, falls 0.068 a metre over 40 m (depth 10 m out 0.99, 20 m 1.69, 40 m 2.74)
+co_shots: beach at z -137: waterline x 924, falls 0.106 a metre over 40 m (depth 10 m out 1.13, 20 m 2.14, 40 m 4.23)
+co_shots: beach at z -177: waterline x 980, falls 0.105 a metre over 40 m (depth 10 m out 1.24, 20 m 2.21, 40 m 4.19)
+co_shots: beach at z -17: waterline x 834, falls 0.035 a metre over 40 m (depth 10 m out 1.09, 20 m 1.58, 40 m 1.41)
+co_shots: beach at z 23: waterline x 864, falls 0.010 a metre over 40 m (depth 10 m out 0.08, 20 m 0.18, 40 m 0.39)
+co_shots: beach chosen: waterline (876, -97), slope 0.068
+[info] editor: frame time 14.251448 ms
+[info] editor: frame time 8.562884 ms
+[info] editor: frame time 8.334587 ms
+co_shots: open: {'ice': 0.0, 'sea_ice': 0.0, 'snow_cover': 0.0, 'wetness': 0.0}, drawn False
+co_shots: co_beach_open: GPU 7.84 (water 1.14, all passes 6.03, frame 6.15-8.38) ms
+[info] editor: frame time 8.606544 ms
+co_shots: co_top_open: GPU 7.94 (water 1.89, all passes 6.26, frame 5.96-8.45) ms
+co_shots: co_open_open: GPU 7.86 (water 1.41, all passes 5.76, frame 5.64-8.78) ms
+[info] editor: frame time 8.801127 ms
+co_shots: co_openhigh_open: GPU 7.92 (water 1.31, all passes 5.48, frame 5.42-8.67) ms
+co_shots: co_opendown_open: GPU 7.84 (water 1.87, all passes 6.06, frame 6.01-8.61) ms
+[info] editor: frame time 8.835402 ms
+co_shots: co_shore_open: GPU 8.21 (water 1.67, all passes 7.00, frame 6.59-8.79) ms
+[info] editor: frame time 8.739841 ms
+co_shots: co_high_open: GPU 7.90 (water 1.62, all passes 6.57, frame 6.42-8.69) ms
+[info] editor: frame time 8.334214 ms
+[info] editor: frame time 8.333529 ms
+co_shots: scatter: {'ice': 1.0, 'sea_ice': 0.25113412737846375, 'snow_cover': 1.0, 'wetness': 0.0}, drawn True
+co_shots: co_beach_scatter: GPU 7.92 (water 1.39, all passes 6.57, frame 6.58-8.47) ms
+[info] editor: frame time 8.591126 ms
+co_shots: co_top_scatter: GPU 7.97 (water 2.20, all passes 6.93, frame 6.52-8.68) ms
+[info] editor: frame time 8.738960 ms
+co_shots: co_open_scatter: GPU 7.86 (water 1.59, all passes 6.00, frame 6.27-8.40) ms
+co_shots: co_openhigh_scatter: GPU 7.82 (water 1.54, all passes 5.85, frame 5.79-8.73) ms
+[info] editor: frame time 8.620809 ms
+co_shots: co_opendown_scatter: GPU 8.11 (water 2.03, all passes 6.40, frame 6.21-8.86) ms
+co_shots: co_shore_scatter: GPU 8.00 (water 1.86, all passes 7.26, frame 7.13-8.65) ms
+[info] editor: frame time 8.742377 ms
+co_shots: co_high_scatter: GPU 8.17 (water 1.92, all passes 6.93, frame 7.08-8.79) ms
+[info] editor: frame time 8.504121 ms
+[info] editor: frame time 8.332761 ms
+co_shots: half: {'ice': 1.0, 'sea_ice': 0.5031354427337646, 'snow_cover': 1.0, 'wetness': 0.0}, drawn True
+[info] editor: frame time 8.473678 ms
+co_shots: co_beach_half: GPU 8.15 (water 1.45, all passes 6.80, frame 6.69-9.12) ms
+co_shots: co_top_half: GPU 8.14 (water 2.24, all passes 7.24, frame 7.40-8.74) ms
+[info] editor: frame time 8.724286 ms
+co_shots: co_open_half: GPU 8.00 (water 1.58, all passes 6.37, frame 6.35-8.64) ms
+co_shots: co_openhigh_half: GPU 8.01 (water 1.59, all passes 6.24, frame 6.22-8.87) ms
+[info] editor: frame time 8.592325 ms
+co_shots: co_opendown_half: GPU 8.07 (water 2.19, all passes 6.66, frame 6.51-8.70) ms
+co_shots: co_shore_half: GPU 8.15 (water 1.69, all passes 7.32, frame 7.59-8.76) ms
+[info] editor: frame time 8.819889 ms
+co_shots: co_high_half: GPU 7.90 (water 2.02, all passes 6.97, frame 6.71-8.78) ms
+[info] editor: frame time 8.501838 ms
+[info] editor: frame time 8.334271 ms
+co_shots: arctic: {'ice': 1.0, 'sea_ice': 0.8031356930732727, 'snow_cover': 1.0, 'wetness': 0.0}, drawn True
+[info] editor: frame time 8.459077 ms
+co_shots: co_beach_arctic: GPU 7.90 (water 1.36, all passes 6.64, frame 6.56-8.80) ms
+co_shots: co_top_arctic: GPU 7.95 (water 2.30, all passes 7.18, frame 7.29-8.45) ms
+[info] editor: frame time 8.693395 ms
+co_shots: co_open_arctic: GPU 7.91 (water 1.56, all passes 6.30, frame 6.16-8.73) ms
+co_shots: co_openhigh_arctic: GPU 7.95 (water 1.57, all passes 6.27, frame 5.90-8.72) ms
+[info] editor: frame time 8.591806 ms
+co_shots: co_opendown_arctic: GPU 7.98 (water 2.25, all passes 6.73, frame 6.61-8.67) ms
+co_shots: co_shore_arctic: GPU 8.15 (water 1.49, all passes 7.03, frame 7.13-9.04) ms
+[info] editor: frame time 8.795848 ms
+co_shots: co_high_arctic: GPU 8.31 (water 2.05, all passes 7.32, frame 7.15-8.77) ms
+[info] editor: frame time 8.552570 ms
+[info] editor: frame time 8.333379 ms
+co_shots: closed: {'ice': 1.0, 'sea_ice': 1.0, 'snow_cover': 1.0, 'wetness': 0.0}, drawn True
+[info] editor: frame time 8.473410 ms
+co_shots: co_beach_closed: GPU 6.33 (water 1.24, all passes 6.31, frame 6.15-6.51) ms
+[info] editor: frame time 8.576664 ms
+co_shots: co_top_closed: GPU 6.70 (water 2.09, all passes 6.68, frame 6.26-7.09) ms
+co_shots: co_open_closed: GPU 5.84 (water 1.41, all passes 5.82, frame 5.61-6.35) ms
+[info] editor: frame time 8.709381 ms
+co_shots: co_openhigh_closed: GPU 5.93 (water 1.45, all passes 5.90, frame 5.60-6.30) ms
+co_shots: co_opendown_closed: GPU 6.39 (water 2.10, all passes 6.37, frame 6.08-6.84) ms
+[info] editor: frame time 8.607587 ms
+co_shots: co_shore_closed: GPU 6.85 (water 1.33, all passes 6.82, frame 6.45-7.61) ms
+co_shots: co_high_closed: GPU 6.98 (water 1.86, all passes 6.96, frame 6.64-7.30) ms
+[info] editor: frame time 8.799685 ms
+[info] editor: frame time 8.333655 ms
+[info] editor: frame time 8.476537 ms
+co_shots: switch 0: {'ice': 0.0, 'sea_ice': 0.0, 'snow_cover': 0.0, 'wetness': 0.018264444544911385}
+[info] editor: frame time 8.459016 ms
+[info] editor: frame time 8.333267 ms
+[info] editor: frame time 8.333619 ms
+[info] editor: frame time 8.333352 ms
+[info] editor: frame time 8.333619 ms
+[info] editor: frame time 8.332959 ms
+co_shots: switch 1: {'ice': 0.4979804456233978, 'sea_ice': 0.15708620846271515, 'snow_cover': 0.026151038706302643, 'wetness': 0.017814166843891144}
+[info] editor: frame time 8.459888 ms
+[info] editor: frame time 8.334340 ms
+[info] editor: frame time 8.333058 ms
+[info] editor: frame time 8.332646 ms
+[info] editor: frame time 8.334173 ms
+co_shots: switch 2: {'ice': 1.0, 'sea_ice': 0.33005091547966003, 'snow_cover': 0.05150007829070091, 'wetness': 0.01777120865881443}
+[info] editor: frame time 8.459507 ms
+[info] editor: frame time 8.332546 ms
+[info] editor: frame time 8.333951 ms
+[info] editor: frame time 8.333575 ms
+[info] editor: frame time 8.332634 ms
+[info] editor: frame time 8.333423 ms
+co_shots: switch 3: {'ice': 1.0, 'sea_ice': 0.5030257105827332, 'snow_cover': 0.07619071006774902, 'wetness': 0.017729464918375015}
+[info] editor: frame time 8.460116 ms
+[info] editor: frame time 8.333454 ms
+[info] editor: frame time 8.333640 ms
+[info] editor: frame time 8.332695 ms
+[info] editor: frame time 8.333376 ms
+[info] editor: frame time 8.333595 ms
+co_shots: switch 4: {'ice': 1.0, 'sea_ice': 0.6759843826293945, 'snow_cover': 0.1002364233136177, 'wetness': 0.01768890768289566}
+[info] editor: frame time 8.460517 ms
+[info] editor: frame time 8.332558 ms
+[info] editor: frame time 8.333387 ms
+[info] editor: frame time 8.333700 ms
+[info] editor: frame time 8.332928 ms
+[info] editor: rendered 36807 frames

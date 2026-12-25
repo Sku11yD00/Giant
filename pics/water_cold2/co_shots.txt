@@ -1,0 +1,52 @@
+beach at z -57: waterline x 854, falls 0.070 a metre over 40 m (depth 10 m out 0.99, 20 m 1.83, 40 m 2.78)
+beach at z -97: waterline x 876, falls 0.068 a metre over 40 m (depth 10 m out 0.99, 20 m 1.69, 40 m 2.74)
+beach at z -137: waterline x 924, falls 0.106 a metre over 40 m (depth 10 m out 1.13, 20 m 2.14, 40 m 4.23)
+beach at z -177: waterline x 980, falls 0.105 a metre over 40 m (depth 10 m out 1.24, 20 m 2.21, 40 m 4.19)
+beach at z -17: waterline x 834, falls 0.035 a metre over 40 m (depth 10 m out 1.09, 20 m 1.58, 40 m 1.41)
+beach at z 23: waterline x 864, falls 0.010 a metre over 40 m (depth 10 m out 0.08, 20 m 0.18, 40 m 0.39)
+beach chosen: waterline (876, -97), slope 0.068
+open: {'ice': 0.0, 'sea_ice': 0.0, 'snow_cover': 0.0, 'wetness': 0.0}, drawn False
+co_beach_open: GPU 7.84 (water 1.14, all passes 6.03, frame 6.15-8.38) ms
+co_top_open: GPU 7.94 (water 1.89, all passes 6.26, frame 5.96-8.45) ms
+co_open_open: GPU 7.86 (water 1.41, all passes 5.76, frame 5.64-8.78) ms
+co_openhigh_open: GPU 7.92 (water 1.31, all passes 5.48, frame 5.42-8.67) ms
+co_opendown_open: GPU 7.84 (water 1.87, all passes 6.06, frame 6.01-8.61) ms
+co_shore_open: GPU 8.21 (water 1.67, all passes 7.00, frame 6.59-8.79) ms
+co_high_open: GPU 7.90 (water 1.62, all passes 6.57, frame 6.42-8.69) ms
+scatter: {'ice': 1.0, 'sea_ice': 0.25113412737846375, 'snow_cover': 1.0, 'wetness': 0.0}, drawn True
+co_beach_scatter: GPU 7.92 (water 1.39, all passes 6.57, frame 6.58-8.47) ms
+co_top_scatter: GPU 7.97 (water 2.20, all passes 6.93, frame 6.52-8.68) ms
+co_open_scatter: GPU 7.86 (water 1.59, all passes 6.00, frame 6.27-8.40) ms
+co_openhigh_scatter: GPU 7.82 (water 1.54, all passes 5.85, frame 5.79-8.73) ms
+co_opendown_scatter: GPU 8.11 (water 2.03, all passes 6.40, frame 6.21-8.86) ms
+co_shore_scatter: GPU 8.00 (water 1.86, all passes 7.26, frame 7.13-8.65) ms
+co_high_scatter: GPU 8.17 (water 1.92, all passes 6.93, frame 7.08-8.79) ms
+half: {'ice': 1.0, 'sea_ice': 0.5031354427337646, 'snow_cover': 1.0, 'wetness': 0.0}, drawn True
+co_beach_half: GPU 8.15 (water 1.45, all passes 6.80, frame 6.69-9.12) ms
+co_top_half: GPU 8.14 (water 2.24, all passes 7.24, frame 7.40-8.74) ms
+co_open_half: GPU 8.00 (water 1.58, all passes 6.37, frame 6.35-8.64) ms
+co_openhigh_half: GPU 8.01 (water 1.59, all passes 6.24, frame 6.22-8.87) ms
+co_opendown_half: GPU 8.07 (water 2.19, all passes 6.66, frame 6.51-8.70) ms
+co_shore_half: GPU 8.15 (water 1.69, all passes 7.32, frame 7.59-8.76) ms
+co_high_half: GPU 7.90 (water 2.02, all passes 6.97, frame 6.71-8.78) ms
+arctic: {'ice': 1.0, 'sea_ice': 0.8031356930732727, 'snow_cover': 1.0, 'wetness': 0.0}, drawn True
+co_beach_arctic: GPU 7.90 (water 1.36, all passes 6.64, frame 6.56-8.80) ms
+co_top_arctic: GPU 7.95 (water 2.30, all passes 7.18, frame 7.29-8.45) ms
+co_open_arctic: GPU 7.91 (water 1.56, all passes 6.30, frame 6.16-8.73) ms
+co_openhigh_arctic: GPU 7.95 (water 1.57, all passes 6.27, frame 5.90-8.72) ms
+co_opendown_arctic: GPU 7.98 (water 2.25, all passes 6.73, frame 6.61-8.67) ms
+co_shore_arctic: GPU 8.15 (water 1.49, all passes 7.03, frame 7.13-9.04) ms
+co_high_arctic: GPU 8.31 (water 2.05, all passes 7.32, frame 7.15-8.77) ms
+closed: {'ice': 1.0, 'sea_ice': 1.0, 'snow_cover': 1.0, 'wetness': 0.0}, drawn True
+co_beach_closed: GPU 6.33 (water 1.24, all passes 6.31, frame 6.15-6.51) ms
+co_top_closed: GPU 6.70 (water 2.09, all passes 6.68, frame 6.26-7.09) ms
+co_open_closed: GPU 5.84 (water 1.41, all passes 5.82, frame 5.61-6.35) ms
+co_openhigh_closed: GPU 5.93 (water 1.45, all passes 5.90, frame 5.60-6.30) ms
+co_opendown_closed: GPU 6.39 (water 2.10, all passes 6.37, frame 6.08-6.84) ms
+co_shore_closed: GPU 6.85 (water 1.33, all passes 6.82, frame 6.45-7.61) ms
+co_high_closed: GPU 6.98 (water 1.86, all passes 6.96, frame 6.64-7.30) ms
+switch 0: {'ice': 0.0, 'sea_ice': 0.0, 'snow_cover': 0.0, 'wetness': 0.018264444544911385}
+switch 1: {'ice': 0.4979804456233978, 'sea_ice': 0.15708620846271515, 'snow_cover': 0.026151038706302643, 'wetness': 0.017814166843891144}
+switch 2: {'ice': 1.0, 'sea_ice': 0.33005091547966003, 'snow_cover': 0.05150007829070091, 'wetness': 0.01777120865881443}
+switch 3: {'ice': 1.0, 'sea_ice': 0.5030257105827332, 'snow_cover': 0.07619071006774902, 'wetness': 0.017729464918375015}
+switch 4: {'ice': 1.0, 'sea_ice': 0.6759843826293945, 'snow_cover': 0.1002364233136177, 'wetness': 0.01768890768289566}
