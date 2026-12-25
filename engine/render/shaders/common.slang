@@ -524,6 +524,22 @@ float2 laid_grain(float2 uv, float footprint) {
     // (Paler stones are the drier, rougher ones; the grain too fine to draw roughens all of it.)
     return float2(shade, clamp((shade - 1.0) * 0.2, -0.1, 0.1) + 0.04 * (1.0 - fine));
 }
+// The ground's roughness and how much of it is soil that turns to mud, in the one channel terrain.slang
+// has left for both (15 steps of soil, two apart, over a roughness of 0 to 1).
+float terrain_rough_soil(float rough, float soil) {
+    return rough + 2.0 * round(saturate(soil) * 15.0);
+}
+float terrain_soil(float both, out float rough) {
+    const float steps = floor(both * 0.5);
+    rough = saturate(both - 2.0 * steps);
+    return steps / 15.0;
+}
+// A laid mesh's own numbers at a vertex (geometry's pack_laid, in the word others grow by): metres
+// from a road's middle to its edge, and 1 where it lies on another road.
+float2 cluster_laid(ByteAddressBuffer pool, uint base, Cluster c, uint local_vertex) {
+    const uint u = pool.Load(cluster_vertex_at(base, c, local_vertex) + 28);
+    return float2(float((u >> 8) & 0xffffu) * 0.01, float((u >> 3) & 1u));
+}
 // The way a vertex grows (geometry's pack_grow: two snorm12 octahedral
 // coordinates, the length in 64ths above them), in the mesh's space; zero
 // for one that does not.

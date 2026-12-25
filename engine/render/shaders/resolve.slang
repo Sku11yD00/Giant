@@ -179,6 +179,7 @@ struct Hit {
     float scale; // the instance's largest scale
     bool always_mesh; // never a far-field stand-in (terrain tiles)
     float laid_soft; // a laid mesh's soft edge here (common.slang's laid_uv), 0: none
+    float2 laid_section; // a road's half width there, metres, and how far it lies on another road (cluster_laid)
     bool laid;       // a laid mesh's (a road's: its drawn depth is raised toward the eye, raster.slang)
     float detail_variance; // skin's detail bumps too fine to draw, as normal_variance's (skin_detail sets it)
 };
@@ -190,6 +191,7 @@ Hit no_hit() {
     h.n = float3(0.0, 1.0, 0.0);
     h.uv = float2(0.0, 0.0);
     h.laid_soft = 0.0;
+    h.laid_section = float2(0.0, 0.0);
     h.laid = false;
     h.uv_dx = float2(0.0, 0.0);
     h.uv_dy = float2(0.0, 0.0);
@@ -298,6 +300,9 @@ Hit surface_at(Frame f, Extras e, float4 position, uint2 vis) {
     float4 t1;
     float4 t2;
     float3 laid_soft = float3(0.0, 0.0, 0.0); // each corner's soft edge (a laid mesh's)
+    float2 laid0 = float2(0.0, 0.0); // and its road's section (cluster_laid)
+    float2 laid1 = float2(0.0, 0.0);
+    float2 laid2 = float2(0.0, 0.0);
     float3 flat0 = float3(0.0, 0.0, 0.0);
     float3 flat1 = float3(0.0, 0.0, 0.0);
     float3 flat2 = float3(0.0, 0.0, 0.0);
@@ -360,6 +365,9 @@ Hit surface_at(Frame f, Extras e, float4 position, uint2 vis) {
             uv0 = laid_uv(uv0, laid_soft.x);
             uv1 = laid_uv(uv1, laid_soft.y);
             uv2 = laid_uv(uv2, laid_soft.z);
+            laid0 = cluster_laid(pool, geometry, cluster, corners.x);
+            laid1 = cluster_laid(pool, geometry, cluster, corners.y);
+            laid2 = cluster_laid(pool, geometry, cluster, corners.z);
         }
         t0 = cluster_tangent(pool, geometry, cluster, corners.x);
         t1 = cluster_tangent(pool, geometry, cluster, corners.y);
@@ -429,6 +437,7 @@ Hit surface_at(Frame f, Extras e, float4 position, uint2 vis) {
         }
     }
     h.laid_soft = dot(laid_soft, w);
+    h.laid_section = laid0 * w.x + laid1 * w.y + laid2 * w.z;
     h.laid = inst.laid;
     const bool skin = (h.flags & (k_material_skin | k_material_eye | k_material_hair_cards)) != 0u;
     if (any(h.textures != k_no_texture) || skin || h.laid) { // (a laid mesh's: its grain, laid_grain)
@@ -552,24 +561,34 @@ float2 grime_over(Extras e, Hit s, float footprint, float rough) {
 // The shape of a road's own section at a pixel, for the weather: water runs off its crown to the
 // gutters along its sides and stands in the wheel tracks, worn a little deeper; snow is packed in
 // them. A road of two lanes has a pair of tracks in each, a narrow one a pair down its middle.
-// `footprint`: metres the pixel spans across the ground (what is narrower fades to nothing).
-GroundShape road_shape(Extras e, Hit s, float footprint) {
-    GroundShape o = { 0.0, 0.0 };
+// None where it lies on another road (two roads' lanes would cross), nor where the ground shows
+// through its soft edge (`ground`, 0 to 1). Far off the tracks are their mean, not gone.
+GroundShape road_shape(Extras e, Hit s, float ground) {
+    GroundShape o = { 0.0, 0.0, 0.0 };
     if (!s.laid || s.material >= e.road_count) {
         return o;
     }
-    const float4 r = asfloat(read_buffer(e.roads).Load4(e.roads_offset + s.material * 16u));
-    const float side = r.x; // metres from its middle to its edge
-    const float x = abs(s.uv.x) * r.y;
-    if (side <= 0.0 || x > side) {
+    const float3 r = asfloat(read_buffer(e.roads).Load3(e.roads_offset + s.material * 16u)); // repeat, puddles, tracks
+    const float side = s.laid_section.x; // metres from its middle to its edge
+    const float x = abs(s.uv.x) * r.x;
+    const float own = (1.0 - s.laid_section.y) * (1.0 - ground);
+    if (r.x <= 0.0 || side <= 0.0 || own <= 0.0) {
         return o;
     }
-    const float lane = side >= 2.4 ? side * 0.5 : 0.0;
+    const float footprint = length(float2(s.uv_dx.x, s.uv_dy.x)) * r.x; // metres a pixel spans across the road
+    const bool lanes = side >= 2.4;
+    const float lane = lanes ? side * 0.5 : 0.0;
     const float d = abs(abs(x - lane) - min(0.8, side * 0.5)) / 0.3;
-    const float track = exp2(-d * d) * saturate(2.0 - footprint / 0.4);
-    const float gutter = smoothstep(side - min(0.9, side * 0.4), side - 0.2, x) * saturate(2.0 - footprint / 0.8);
-    o.low = r.z * (0.008 * track + 0.014 * gutter - 0.006 * saturate(1.0 - x / side));
-    o.track = r.w * track;
+    // (A track is 0.64 m of it all told: two or four of them over the road's width.)
+    const float mean = min((lanes ? 1.28 : 0.64) / side, 1.0);
+    const float track = lerp(mean, exp2(-d * d), saturate(2.0 - footprint / 0.4));
+    // (Deepest a little in from the edge and level with it at it: water there ends with the ground's
+    // own, not in a line along the edge.)
+    const float deepest = side - min(0.35, side * 0.2);
+    const float gutter = (x < deepest ? smoothstep(side - min(1.0, side * 0.5), deepest, x) : 1.0 - smoothstep(deepest, side, x)) *
+                         saturate(2.0 - footprint / 0.6);
+    o.low = r.y * (0.008 * track + 0.014 * gutter - 0.006 * saturate(1.0 - x / side)) * own;
+    o.track = r.z * track * own;
     return o;
 }
 
@@ -2163,7 +2182,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 if (sky_on && !lighting_view) {
                     float far_puddle;
                     float far_covered;
-                    weather_surface(sky, world, 0.0, { 0.0, 0.0 }, albedo, far_rough, far_metal, far_n, vn, far_pixel, far_puddle, far_covered);
+                    weather_surface(sky, world, 0.0, { 0.0, 0.0, 0.0 }, albedo, far_rough, far_metal, far_n, vn, far_pixel, far_puddle, far_covered);
                     // (No normal map's spread out here to widen a wet film's highlight: on the
                     // voxels' stepped tops it would be a hard glint that crawls.)
                     far_rough = max(far_rough, 0.3);
@@ -2346,12 +2365,14 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         rough = saturate(rough + grain.y);
     }
     float far_grass_light = 1.0; // (the sun and sky through far grass, terrain.slang's far_grass)
+    float soil = 0.0;            // (how much of it is soil that rain turns to mud, terrain.slang's)
+    float laid_ground = 0.0;     // (how much of the ground shows through a road's soft edge)
     float layer_occlusion = 1.0; // (the ground layers' occlusion images: the sky's light in the hollows)
     if (extras.terrain_on != 0u && (material_flags & k_material_terrain) != 0u) {
         // The ground's layers, from terrain.slang's pass.
         const float4 sr = read_texture(extras.terrain_surface).Load(int3(int2(pixel), 0));
         base = sr.rgb;
-        rough = sr.a;
+        soil = terrain_soil(sr.a, rough);
         // (The normal folded onto a square about +y, terrain.slang's terrain_fold; then the layers'
         // ambient occlusion and the light through far grass.)
         const float4 tn = read_texture(extras.terrain_normal).Load(int3(int2(pixel), 0));
@@ -2372,7 +2393,10 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         if (ground > 0.0) {
             const float4 sr = read_texture(extras.terrain_surface).Load(int3(int2(pixel), 0));
             base = lerp(base, sr.rgb, ground);
-            rough = lerp(rough, sr.a, ground);
+            float ground_rough;
+            soil = terrain_soil(sr.a, ground_rough) * ground;
+            laid_ground = ground;
+            rough = lerp(rough, ground_rough, ground);
             metal *= 1.0 - ground;
             emissive *= 1.0 - ground;
             const float3 ground_n = safe_normalize(ao_octahedral(tn.xy).xzy, surface_n);
@@ -2412,8 +2436,12 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         const float across_ground = pixel_size / max(abs(dot(surface_n, from_eye)) / max(eye_distance, 1e-6), 0.1);
         float puddle;
         float covered;
-        GroundShape ground_shape = road_shape(extras, s, across_ground);
-        ground_shape.low += decal_low;
+        GroundShape ground_shape = { decal_low, 0.0, soil };
+        if ((sky.weather_flags & 2u) != 0u) {
+            const GroundShape road = road_shape(extras, s, laid_ground);
+            ground_shape.low += road.low;
+            ground_shape.track = road.track;
+        }
         weather_surface(sky, world, decal_wet, ground_shape, base, rough, metal, n, surface_n, across_ground, puddle, covered);
         // (Snow and standing water fill the hollows the ground layers' occlusion images shade.)
         layer_occlusion = lerp(layer_occlusion, 1.0, covered);

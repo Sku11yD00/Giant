@@ -33,9 +33,9 @@ constexpr usize k_skin_through_word = k_eye_more_word + k_eye_more_words;
 // The material's grime (world::Grime: its copy tone, noise and noise size), from here to the key's end.
 constexpr usize k_grime_word = k_skin_through_word + 1;
 constexpr usize k_grime_words = 3;
-// Then a road's section (RoadLook's side, tiling, puddles and tracks; 0 for what is none).
+// Then a road's section (RoadLook's tiling, puddles and tracks; 0 for what is none).
 constexpr usize k_road_word = k_grime_word + k_grime_words;
-constexpr usize k_road_words = 4;
+constexpr usize k_road_words = 3;
 static_assert(k_road_word + k_road_words == std::size(SceneFrame::MaterialKey{}.bits), "the material key's words");
 // A hair card look's key words: MaterialKey bits 42 to 51, then from k_hair_key_more on
 // (SceneFrame::k_hair_key_more_words of them: Character Creator's numbers and maps).
@@ -192,7 +192,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
     std::memcpy(&key.bits[k_grime_word + 1], &grime.noise, 4);
     std::memcpy(&key.bits[k_grime_word + 2], &grime.noise_size, 4);
     if (road != nullptr) {
-        const float section[k_road_words] = {road->side, road->tiling, road->puddles, road->tracks};
+        const float section[k_road_words] = {road->tiling, road->puddles, road->tracks};
         std::memcpy(&key.bits[k_road_word], section, sizeof(section));
     }
     u32 detail = TextureLibrary::k_no_ref;
@@ -304,7 +304,6 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         r.grime_noise = grime.noise;
         r.grime_noise_size = grime.noise_size;
         if (road != nullptr) {
-            r.road_side = road->side;
             r.road_repeat = road->tiling;
             r.road_puddles = road->puddles;
             r.road_tracks = road->tracks;
@@ -512,6 +511,8 @@ bool terrain_layers(const world::Scene& scene, SceneFrame& out) {
         r.tiling = l.tiling;
         r.far_tiling = l.far_tiling;
         r.patches = world::terrain_layer_patches(l);
+        // (Automatic: soil only where the trail is painted, not on a hillside the layer lies on by its bands.)
+        r.mud_painted = l.mud < 0.0f;
         r.mud = l.mud >= 0.0f ? l.mud : trail_layer(scene.recipe, static_cast<u32>(i)) ? 1.0f : 0.0f;
         // Relief (stones pushed out of the ground at the layer's own tiling) is drawn on the tiles
         // by the camera: the larger sizes start a tile out (64 m, all in by 80 m), where its stones
@@ -2715,31 +2716,26 @@ float darkness_out(float sun_elevation_degrees, float cloud_cover) {
 }
 
 std::span<const render::LocalLight> lit_at_night(SceneFrame& frame, float darkness) {
-    constexpr float k_warm = 0.6f; // degrees over which one comes up to its whole light
-    constexpr float k_apart = 1.5f; // and by how many the first and the last of them are apart, each way
-    const auto lit = [&](float own) { return std::clamp((darkness + own) / k_warm, 0.0f, 1.0f); };
-    // (The scene's own lights stay as they are: they are gathered again only when something changes.)
-    const auto night = [](const render::LocalLight& l) { return l.mark == SceneFrame::k_night_lamp; };
-    const bool any = std::any_of(frame.lights.begin(), frame.lights.end(), night);
-    frame.lit_lights.clear();
-    for (const render::LocalLight& from : frame.lights) {
-        if (!any) break;
-        render::LocalLight l = from;
-        if (night(l)) {
-            // (Its own moment, from the id it keeps from frame to frame.)
-            const u32 id = (l.shadow_id != 0 ? l.shadow_id : l.room_id) * 2654435761u;
-            const float share = lit((static_cast<float>(id >> 16) / 65535.0f * 2.0f - 1.0f) * k_apart);
-            if (share <= 0.0f) continue;
-            l.intensity *= share;
-        }
-        frame.lit_lights.push_back(l);
-    }
-    // (In steps: the voxel world's light follows a change of a glow, and a dusk is slow.)
-    const float glow = std::round(lit(0.0f) * 8.0f) / 8.0f;
+    // Degrees of sun over which they come up to their whole light, all together (as a street's do),
+    // so each and the glow of what carries it (a material the lamps of one kit share) keep step.
+    constexpr float k_warm = 0.6f;
+    const float share = std::clamp(darkness / k_warm, 0.0f, 1.0f);
     for (const SceneFrame::NightGlow& g : frame.night_glows) {
-        if (g.material < frame.materials.size()) frame.materials[g.material].emissive = g.emissive * glow;
+        if (g.material < frame.materials.size()) frame.materials[g.material].emissive = g.emissive * share;
     }
-    return any ? std::span<const render::LocalLight>(frame.lit_lights) : std::span<const render::LocalLight>(frame.lights);
+    const auto night = [](const render::LocalLight& l) { return l.mark == SceneFrame::k_night_lamp; };
+    if (share >= 1.0f || std::none_of(frame.lights.begin(), frame.lights.end(), night)) return frame.lights;
+    // (The scene's own lights stay as they are: they are gathered again only when something changes.)
+    frame.lit_lights.clear();
+    for (const render::LocalLight& l : frame.lights) {
+        if (!night(l)) {
+            frame.lit_lights.push_back(l);
+        } else if (share > 0.0f) {
+            frame.lit_lights.push_back(l);
+            frame.lit_lights.back().intensity *= share;
+        }
+    }
+    return frame.lit_lights;
 }
 
 render::Lighting scene_lighting(const world::Lighting& l, std::optional<float> daylight) {

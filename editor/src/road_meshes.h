@@ -40,9 +40,8 @@ struct RoadLook {
     Vec3 color{};
     float roughness = 0.75f;
     world::MaterialMaps maps;
-    // How the weather lies on it (render::Material's road_*): metres from its middle to its edge
-    // (its points' mean) and a repeat of its texture, its puddles and its tracks in snow.
-    float side = 0.0f;
+    // How the weather lies on it (render::Material's road_*): metres a repeat of its texture, its
+    // puddles and its tracks in snow.
     float tiling = 4.0f;
     float puddles = 1.0f;
     float tracks = 1.0f;
@@ -80,6 +79,8 @@ inline constexpr float k_road_soft_shift = 4096.0f;
 // too), where it meets the next tile's mesh, so every level of detail keeps the seam.
 geometry::TriangleMesh road_mesh(const std::vector<RoadStrip>& strips, float tiling, float skirt,
                                  std::vector<u8>* locked = nullptr);
+// The strips' width at each of their mesh's vertices (geometry::pack_laid), found by place.
+std::vector<u32> road_words(const std::vector<RoadStrip>& strips, const std::vector<geometry::Vertex>& vertices);
 
 struct RoadMeshStats {
     u32 tiles = 0;     // with a road on them

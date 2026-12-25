@@ -155,6 +155,93 @@ GIANT_TEST("road mesh: a strip lies face up with walls facing out, uvs in metres
     GIANT_CHECK(std::abs(lowest - 0.5f) < 1e-6f);
 }
 
+GIANT_TEST("road mesh: its width and where it lies on another road at every vertex the clusters keep") {
+    RoadStrip s;
+    s.across = 3;
+    for (u32 r = 0; r < 4; ++r) {
+        const float z = static_cast<float>(r) * 2.0f, half = 2.0f + static_cast<float>(r); // widening
+        for (const float t : {-1.0f, 0.0f, 1.0f}) s.points.push_back({t * half, 1.0f, z});
+        for (const u32 c : {0u, 1u, 2u}) s.under.push_back(r == 3 && c == 2 ? 1 : 0); // its last row's right edge on another
+        s.along.push_back(z);
+        s.half.push_back(half);
+        s.side.push_back({1.0f, 0.0f, 0.0f});
+    }
+    const geometry::ClusterMesh mesh = geometry::build_clusters(road_mesh({s}, 2.0f, 0.5f));
+    const std::vector<u32> words = road_words({s}, mesh.vertices);
+    GIANT_CHECK(words.size() == mesh.vertices.size() && !words.empty());
+    for (usize k = 0; k < words.size(); ++k) {
+        const u32 row = static_cast<u32>(std::lround(mesh.vertices[k].position.z / 2.0f));
+        GIANT_CHECK(words[k] == geometry::pack_laid(2.0f + static_cast<float>(row), row == 3)); // (walls' lower points too)
+        GIANT_CHECK(geometry::unpack_grow(words[k]) == Vec3{} && (words[k] & geometry::k_relief_vertex) == 0);
+    }
+    GIANT_CHECK(geometry::pack_laid(3.5f, false) == 350u << 8 && geometry::pack_laid(0.0f, true) == 0);
+}
+
+GIANT_TEST("road meshes: a road's puddles, snow tracks and tiling reach what is drawn, a change of them alone remaking no mesh") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = render::Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    MeshLibrary meshes(renderer.get());
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {63, 63}}, {"samples", 64}, {"height", 5}}).ok);
+    world::Scene& scene = f.state.scene;
+    world::RecipeStep road;
+    road.kind = world::RecipeStepKind::path;
+    road.surface = world::PathSurface::road;
+    road.path = {{4.0, 20.0, 6.0f}, {60.0, 20.0, 6.0f}};
+    road.road_tiling = 3.0f;
+    road.road_puddles = 0.5f;
+    road.road_snow_tracks = 0.25f;
+    scene.recipe.steps.push_back(road);
+    road.path = {{4.0, 40.0, 6.0f}, {60.0, 40.0, 6.0f}};
+    road.road_puddles = 2.0f;
+    scene.recipe.steps.push_back(road);
+    TerrainMeshes terrain(renderer.get());
+    RoadMeshes roads(renderer.get());
+    SceneFrame frame;
+    frame.roads = &roads;
+    rhi::TextureDesc target_desc;
+    target_desc.width = 64;
+    target_desc.height = 64;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // The puddles of the roads drawn, in order. (A few frames drawn: a mesh is swapped in once it is loaded.)
+    const auto drawn = [&] {
+        for (int i = 0; i < 6; ++i) {
+            terrain.finish(scene.terrain);
+            roads.finish(scene.terrain, scene.recipe);
+            scene_frame(scene, *renderer, meshes, frame, &terrain);
+            render::FrameInput input;
+            input.view.position = {32.0, 12.0, 60.0};
+            input.instances = frame.instances;
+            input.cells = frame.cells;
+            input.materials = frame.materials;
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, input);
+                device->end_frame();
+            }
+        }
+        std::vector<float> puddles;
+        for (const render::Instance& i : frame.instances) {
+            if (i.mesh == render::k_no_mesh || !i.laid) continue;
+            const render::Material& m = frame.materials[i.material];
+            GIANT_CHECK(m.road_repeat == 3.0f && m.road_tracks == 0.25f);
+            puddles.push_back(m.road_puddles);
+        }
+        std::sort(puddles.begin(), puddles.end());
+        return puddles;
+    };
+    GIANT_CHECK(drawn() == (std::vector<float>{0.5f, 2.0f}));
+    const u64 built = roads.stats().built;
+    scene.recipe.steps[0].road_puddles = 0.0f;
+    GIANT_CHECK(drawn() == (std::vector<float>{0.0f, 2.0f}) && roads.stats().built == built);
+}
+
 GIANT_TEST("road meshes: a road's tiles made, moved, recoloured without a rebuild, following the ground, gone") {
     Fixture f;
     GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {127, 127}}, {"samples", 64}, {"height", 5}}).ok);

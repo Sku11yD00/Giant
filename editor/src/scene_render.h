@@ -271,7 +271,7 @@ struct SceneFrame {
         // and the limbal ring's reach and a painted iris's soft edge (k_eye_more_word);
         // then skin's transmission map's ref (k_skin_through_word); then its grime's
         // (world::Grime, k_grime_word on); then a road's section (k_road_word on).
-        u32 bits[86 + k_hair_key_more_words];
+        u32 bits[85 + k_hair_key_more_words];
         bool operator==(const MaterialKey&) const = default;
     };
     struct MaterialHash {
@@ -472,8 +472,8 @@ render::Lighting scene_lighting(const world::Lighting& lighting, std::optional<f
 // How dark it is out, in degrees the sun lies under where lamps come on (negative: day). They come on
 // with the sun a little over the horizon, sooner under a sky full of cloud (0 to 1).
 float darkness_out(float sun_elevation_degrees, float cloud_cover);
-// The frame's lights with the lamps lit only at night (world::Lamp::at_night) by that: those off left
-// out, each on at a moment of its own near dusk, and the glow of what carries them with them. Called
+// The frame's lights with the lamps lit only at night (world::Lamp::at_night) by that: left out by
+// day, coming up together at dusk, and the glow of what carries them with them. Called
 // once a frame, after scene_frame; good until the next call of either.
 std::span<const render::LocalLight> lit_at_night(SceneFrame& frame, float darkness);
 

@@ -919,6 +919,14 @@ GIANT_TEST("terrain commands: layers set as a whole, read back, undone, and thei
     // The plain look keeps the layers.
     GIANT_CHECK(f.run("set_terrain_material", {{"roughness", 0.5}}).ok && layers.size() == 3);
     GIANT_CHECK(f.commands.undo());
+    // Mud: automatic (null) unless told.
+    r = f.run("set_terrain_layers", {{"layers", Json::array({Json{{"mud", 0.4}}, Json{{"mud", nullptr}}, Json::object()})}});
+    GIANT_CHECK(r.ok && layers.size() == 3 && layers[0].mud == 0.4f && layers[1].mud < 0.0f && layers[2].mud < 0.0f);
+    r = f.run("get_terrain");
+    GIANT_CHECK(r.ok && std::abs(r.value["material"]["layers"][0]["mud"].get<float>() - 0.4f) < 1e-6f &&
+                r.value["material"]["layers"][1]["mud"].is_null());
+    GIANT_CHECK(!f.run("set_terrain_layers", {{"layers", Json::array({Json{{"mud", 1.5}}})}}).ok);
+    GIANT_CHECK(f.commands.undo());
     // Out of range, too many, an image that is not there, a metal image: refused, nothing changed.
     GIANT_CHECK(!f.run("set_terrain_layers", {{"layers", Json::array({Json{{"max_slope", 95}}})}}).ok);
     GIANT_CHECK(!f.run("set_terrain_layers", {{"layers", Json::array({Json{{"tiling", 0}}})}}).ok);

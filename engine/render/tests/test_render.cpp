@@ -5068,7 +5068,9 @@ GIANT_TEST("render: d3d12 on a road rain gathers in its tracks, sides and holes,
         }
     }
     slab.indices = {0, 2, 1, 1, 2, 3};
-    const MeshId mesh = renderer->add_mesh(geometry::build_clusters(slab));
+    geometry::ClusterMesh road = geometry::build_clusters(slab);
+    road.grow.assign(road.vertices.size(), geometry::pack_laid(k_side, false));
+    const MeshId mesh = renderer->add_mesh(road);
     GIANT_CHECK(mesh != k_no_mesh);
     std::vector<Instance> instances(1);
     instances[0].mesh = mesh;
@@ -5077,7 +5079,6 @@ GIANT_TEST("render: d3d12 on a road rain gathers in its tracks, sides and holes,
     std::vector<Material> materials(1);
     materials[0].base_color = {0.12f, 0.12f, 0.12f};
     materials[0].roughness = 0.85f;
-    materials[0].road_side = k_side;
     materials[0].road_repeat = 4.0f;
     FrameInput frame;
     frame.settings.auto_exposure = false;
@@ -5140,21 +5141,22 @@ GIANT_TEST("render: d3d12 on a road rain gathers in its tracks, sides and holes,
     // Snow: packed (greyer) in the four tracks, whole between them; with no tracks, even.
     const auto driven = draw(0.0f, 0.9f, 0.0f, 1.0f, 1.0f);
     const auto untouched = draw(0.0f, 0.9f, 0.0f, 1.0f, 0.0f);
-    const auto shade_of = [&](const std::vector<u8>& p) { return [&p, &level](u32 x, u32 y) { return level(p, x, y); }; };
+    const auto shade_of = [&](const std::vector<u8>& p) { return [p, &level](u32 x, u32 y) { return level(p, x, y); }; };
     const double tracks = 0.5 * (over(1.1, 1.3, shade_of(driven)) + over(2.7, 2.9, shade_of(driven)));
     const double between = 0.5 * (over(0.0, 0.3, shade_of(driven)) + over(1.9, 2.1, shade_of(driven)));
     const double even = 0.5 * (over(1.1, 1.3, shade_of(untouched)) + over(2.7, 2.9, shade_of(untouched)));
     std::printf("road snow: tracks %.0f, between %.0f, no tracks there %.0f\n", tracks, between, even);
     GIANT_CHECK(tracks < between * 0.85);
     GIANT_CHECK(std::abs(even - between) < between * 0.08);
-    // Rain: the water its section gathers (against the same road with no section to gather it) lies
-    // along its sides and in its tracks, not on its crown.
-    const auto gathered = draw(0.7f, 0.0f, 0.0f, 1.0f, 1.0f);
-    const auto level_road = draw(0.7f, 0.0f, 0.0f, 0.0f, 1.0f);
+    // Rain, just before level ground has any puddle (the same road with no section to gather it): water
+    // stands along its sides and in its tracks, none on its crown.
+    const auto gathered = draw(0.34f, 0.0f, 0.0f, 2.0f, 1.0f);
+    const auto level_road = draw(0.34f, 0.0f, 0.0f, 0.0f, 1.0f);
     const auto more = [&](u32 x, u32 y) { return std::abs(level(gathered, x, y) - level(level_road, x, y)) > 4 ? 1.0 : 0.0; };
-    const double sides = over(3.3, 3.8, more), in_tracks = over(1.1, 1.3, more), crown = over(0.0, 0.4, more);
+    const double sides = over(3.4, 3.8, more), in_tracks = 0.5 * (over(1.1, 1.3, more) + over(2.7, 2.9, more)), crown = over(0.0, 0.4, more);
     std::printf("road rain: share changed by its section: sides %.3f, tracks %.3f, crown %.3f\n", sides, in_tracks, crown);
-    GIANT_CHECK(sides > 0.05 && sides > crown * 2.0);
+    // (By the shader's own numbers: about 0.48, 0.25 and 0.)
+    GIANT_CHECK(sides > 0.2 && in_tracks > 0.08 && crown < 0.02);
     // A hole holds water while the road round it has none (a little wet), seen as it freezes: pale
     // ice in the hole, and nothing changed on the road.
     std::vector<Decal> decals(1);
@@ -5181,6 +5183,31 @@ GIANT_TEST("render: d3d12 on a road rain gathers in its tracks, sides and holes,
     std::printf("road hole: iced %d of %d, on the road %d\n", iced, hole_pixels, elsewhere);
     GIANT_CHECK(iced > hole_pixels / 2);
     GIANT_CHECK(elsewhere < 20);
+    // A ground layer that turns to mud (seen in place of the road, level ground under 0.35 wet: no
+    // puddles): darker than the same ground only wetted, not when dry or frozen, nor where a layer
+    // muddy only where it is painted is not.
+    frame.decals = {};
+    materials.assign(1, Material{});
+    materials[0].terrain = true;
+    frame.materials = materials;
+    instances[0] = Instance{};
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].scale = {200.0f, 1.0f, 200.0f};
+    std::vector<TerrainLayer> layers(1);
+    layers[0].base_color = {0.4f, 0.4f, 0.4f};
+    layers[0].roughness = 0.9f;
+    frame.terrain_layers = layers;
+    const auto ground = [&](float wet, float ice, float mud, bool painted) {
+        layers[0].mud = mud;
+        layers[0].mud_painted = painted;
+        return over(0.0, 4.0, shade_of(draw(wet, 0.0f, ice, 1.0f, 1.0f)));
+    };
+    const double wetted = ground(0.34f, 0.0f, 0.0f, false), muddy = ground(0.34f, 0.0f, 1.0f, false);
+    const double unpainted = ground(0.34f, 0.0f, 1.0f, true), firm = ground(0.34f, 1.0f, 1.0f, false);
+    const double dry = ground(0.0f, 0.0f, 0.0f, false), dry_soil = ground(0.0f, 0.0f, 1.0f, false);
+    std::printf("mud: wetted %.0f, muddy %.0f, unpainted %.0f, frozen %.0f, dry %.0f and %.0f\n", wetted, muddy, unpainted, firm, dry, dry_soil);
+    GIANT_CHECK(muddy < wetted * 0.95);
+    GIANT_CHECK(std::abs(unpainted - wetted) < 2.0 && std::abs(firm - wetted) < 2.0 && std::abs(dry_soil - dry) < 2.0);
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);

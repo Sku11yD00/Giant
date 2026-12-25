@@ -1,5 +1,6 @@
 // The scene handed to the renderer by world cell: only what changed is rebuilt.
 #include "../src/mesh_library.h"
+#include "../src/road_dress.h"
 #include "../src/road_props.h"
 #include "../src/scene_render.h"
 
@@ -848,13 +849,33 @@ GIANT_TEST("scene cells: a lamp lit only at night comes on at dusk with the glow
         }
         return std::array<float, 4>{static_cast<float>(lights.size()), light, least, most};
     };
-    const std::array<float, 4> day = at(-30.0f), dusk = at(0.3f), night = at(20.0f), again = at(-30.0f);
+    const std::array<float, 4> day = at(-30.0f), before = at(-0.1f), dusk = at(0.3f), night = at(20.0f), again = at(-30.0f);
     GIANT_CHECK(day[0] == 1.0f && day[1] == 8.0f && day[2] == 0.0f && day[3] == 2.0f);
     GIANT_CHECK(night[0] == k_lamps + 1.0f && night[1] == 8.0f * (k_lamps + 1) && night[2] == 2.0f);
-    // At dusk some are on and some not yet, and the glow is part way.
-    GIANT_CHECK(dusk[0] > 1.0f + k_lamps * 0.25f && dusk[0] < 1.0f + k_lamps);
-    GIANT_CHECK(dusk[2] > 0.0f && dusk[2] < 2.0f && dusk[3] == 2.0f);
+    // At dusk each is part way up, its light and the glow of what carries it alike.
+    GIANT_CHECK(before == day);
+    GIANT_CHECK(dusk[0] == k_lamps + 1.0f && std::abs(dusk[1] - (8.0f + k_lamps * 4.0f)) < 0.01f);
+    GIANT_CHECK(std::abs(dusk[2] - 1.0f) < 0.001f && dusk[3] == 2.0f);
     GIANT_CHECK(again == day);
+    // A placed kit's lamp too (a street lamp): by day its glass is dark and gives no light.
+    const std::optional<world::Kit> street = roadside_kit("roadside street lamp");
+    GIANT_CHECK(street.has_value());
+    if (!street) return;
+    c.scene.kits.push_back(*street);
+    world::Entity stands;
+    stands.shape = world::Shape::kit;
+    stands.kit = street->name;
+    stands.transform.position = {20.0, 0.0, 20.0};
+    c.scene.add(stands);
+    GIANT_CHECK(at(-30.0f)[0] == 1.0f && at(20.0f)[0] == k_lamps + 2.0f);
+    const auto glows = [&](float darkness) {
+        c.build();
+        lit_at_night(c.frame, darkness);
+        int n = 0;
+        for (const render::Instance& i : c.live()) n += i.position.x > 15.0 && i.position.z > 15.0 && !(c.frame.materials[i.material].emissive == Vec3{}) ? 1 : 0;
+        return n;
+    };
+    GIANT_CHECK(glows(-30.0f) == 0 && glows(20.0f) >= 1);
     // By the sun and the cloud: day at noon, dark after sunset, sooner under an overcast sky.
     GIANT_CHECK(darkness_out(60.0f, 0.0f) < -10.0f && darkness_out(-5.0f, 0.0f) > 5.0f);
     GIANT_CHECK(darkness_out(8.0f, 0.2f) < -2.0f && darkness_out(8.0f, 1.0f) > 2.0f);

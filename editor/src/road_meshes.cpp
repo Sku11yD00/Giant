@@ -6,6 +6,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <unordered_map>
 #include <cstring>
 #include <limits>
 
@@ -18,16 +19,9 @@ bool is_road(const world::RecipeStep& s) {
            s.path.size() >= 2;
 }
 
-// (`side`: road_side's of its points, which the caller holds when they are the same.)
-RoadLook look_of(const world::RecipeStep& s, float side) {
-    return {s.road_color, s.road_roughness, s.road_maps, side, std::max(s.road_tiling, world::k_min_road_tiling),
-            s.road_puddles, s.road_snow_tracks};
-}
-
-float road_side(const std::vector<world::RecipePathPoint>& points) {
-    float sum = 0.0f;
-    for (const world::RecipePathPoint& p : points) sum += p.width;
-    return points.empty() ? 0.0f : 0.5f * sum / static_cast<float>(points.size());
+RoadLook look_of(const world::RecipeStep& s) {
+    return {s.road_color, s.road_roughness, s.road_maps, std::max(s.road_tiling, world::k_min_road_tiling), s.road_puddles,
+            s.road_snow_tracks};
 }
 
 u64 mix(u64 h, u64 v) {
@@ -172,6 +166,35 @@ geometry::TriangleMesh road_mesh(const std::vector<RoadStrip>& strips, float til
     return mesh;
 }
 
+std::vector<u32> road_words(const std::vector<RoadStrip>& strips, const std::vector<geometry::Vertex>& vertices) {
+    // (By place: the clusters keep the strips' points as they are, whatever their order, and a
+    // wall's lower points have their height alone changed.)
+    const auto place = [](const Vec3& p) {
+        u32 x = 0, z = 0;
+        std::memcpy(&x, &p.x, 4);
+        std::memcpy(&z, &p.z, 4);
+        return (static_cast<u64>(x) << 32) | z;
+    };
+    std::unordered_map<u64, u32> words;
+    for (const RoadStrip& s : strips) {
+        const usize n = s.across;
+        if (n < 2 || s.points.size() != s.along.size() * n) continue;
+        words.reserve(words.size() + s.points.size());
+        const bool dips = s.under.size() == s.points.size();
+        for (usize r = 0; r < s.along.size(); ++r) {
+            const bool joined = dips && (s.under[r * n] != 0 || s.under[r * n + n - 1] != 0);
+            const u32 word = geometry::pack_laid(s.half[r], joined);
+            for (usize c = 0; c < n; ++c) words[place(s.points[r * n + c])] = word;
+        }
+    }
+    std::vector<u32> out(vertices.size(), 0);
+    for (usize k = 0; k < vertices.size(); ++k) {
+        const auto w = words.find(place(vertices[k].position));
+        if (w != words.end()) out[k] = w->second;
+    }
+    return out;
+}
+
 RoadMeshes::RoadMeshes(render::Renderer* renderer) : m_renderer(renderer) {}
 
 RoadMeshes::~RoadMeshes() {
@@ -226,14 +249,14 @@ void RoadMeshes::follow(const world::GroundRecipe& recipe) {
         if (found < m_roads.size()) {
             taken[found] = 1;
             roads.push_back(std::move(m_roads[found]));
-            roads.back().look = look_of(s, roads.back().look.side);
+            roads.back().look = look_of(s);
             continue;
         }
         Road r;
         r.points = s.path;
         r.tiling = s.road_tiling;
         r.soft = s.road_soft_edge;
-        r.look = look_of(s, road_side(s.path));
+        r.look = look_of(s);
         r.spline = world::recipe_path_spline(s.path);
         if (r.spline.size() < 2) continue; // (as surfaced_paths: nothing to lay)
         // Each piece goes to the tile its middle is over; consecutive pieces over one tile make a run.
@@ -726,8 +749,9 @@ void RoadMeshes::start(const world::Terrain& terrain, const DVec3& camera) {
                 const geometry::TriangleMesh mesh = road_mesh(item.strips[k], item.tiling[k], k_skirt, &locked);
                 if (mesh.indices.empty()) continue;
                 item.triangles[k] = static_cast<u32>(mesh.indices.size() / 3);
-                item.prepared[k] =
-                    render::Renderer::prepare_mesh(geometry::build_clusters(mesh, locked, geometry::Growing{false, {}}));
+                geometry::ClusterMesh clusters = geometry::build_clusters(mesh, locked, geometry::Growing{false, {}});
+                clusters.grow = road_words(item.strips[k], clusters.vertices);
+                item.prepared[k] = render::Renderer::prepare_mesh(std::move(clusters));
             }
             item.strips.clear();
         }
@@ -746,7 +770,7 @@ void RoadMeshes::update(const world::Terrain& terrain, const world::GroundRecipe
             break;
         }
         const Road& r = m_roads[k++];
-        if (r.points != s.path || r.tiling != s.road_tiling || r.soft != s.road_soft_edge || !(r.look == look_of(s, r.look.side))) {
+        if (r.points != s.path || r.tiling != s.road_tiling || r.soft != s.road_soft_edge || !(r.look == look_of(s))) {
             same = false;
             break;
         }

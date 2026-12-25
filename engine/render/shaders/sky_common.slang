@@ -2072,6 +2072,7 @@ float wet_film(float wetness) { return saturate(wetness * 4.0); }
 struct GroundShape {
     float low;   // metres under what lies round it: water gathers there first (negative: it drains)
     float track; // 0 to 1: how much wheels run there (snow packed thin and grey)
+    float soil;  // 0 to 1: how much of it is bare soil (soaked, it turns to dark, slick mud)
 };
 static const float k_low_level = 12.0; // the puddles' level (0 to 1) a metre lower is worth
 static const float k_low_dry = 0.9;    // how far the level falls as the ground dries (only what lies low holds water)
@@ -2102,6 +2103,10 @@ void weather_surface(Sky s, float3 p, float wet_already, GroundShape shape, inou
     const float2 at = s.place + p.xz;
     const float up = n.y;
     const float3 lying = ground_here(s, p.xz); // (wetness, snow cover)
+    // (Mud: soaked soil, darker and slicker than what is only wetted; firm when frozen.)
+    const float mud = shape.soil * saturate((lying.x - 0.1) / 0.5) * (1.0 - saturate(lying.z)) * open;
+    base *= 1.0 - 0.45 * mud;
+    rough *= 1.0 - 0.4 * mud;
     // (Walls half: rain runs off them, and a house front is no mirror.)
     wet_surface(max(wet_film(lying.x) * open * lerp(0.5, 1.0, saturate(up)), wet_already), base, rough, metal);
     // Puddles: water standing in the low spots of the ground's small
@@ -2114,14 +2119,15 @@ void weather_surface(Sky s, float3 p, float wet_already, GroundShape shape, inou
     // (filtered by the pixel's size, as the rain's rings are): the shores
     // widen to the pixel and the puddles there blend to their share of the
     // ground, never a speckle that crawls as the camera moves (no frames blended).
-    // (Low places fill long before level ground does, and dry last, from their rims in.)
-    if ((lying.x > 0.35 || (shape.low > 0.0 && lying.x > 0.02)) && surface_n.y > 0.985) {
+    // (Low places fill long before level ground does, and dry last, from their rims in: the level
+    // falls to a hole's own floor just as the ground is dry, however deep it is.)
+    const float sunk = shape.low * k_low_level;
+    const float level = lerp(k_puddle_low, k_puddle_high, saturate((lying.x - 0.35) / 0.65)) -
+                        max(k_low_dry, sunk + k_puddle_low + 0.05) * saturate(1.0 - lying.x / 0.35);
+    if ((lying.x > 0.35 || (shape.low > 0.0 && level + sunk + max(pixel * 0.8, 0.04) > 0.0)) && surface_n.y > 0.985) {
         // (The level from 0.3 to 0.47 put two fifths of a road under water: one sheet of
         // mirror. Now a hundredth of the ground as they start, a sixth soaked: separate
         // pools in the deepest hollows, as rain leaves them.)
-        const float sunk = shape.low * k_low_level;
-        const float level = lerp(k_puddle_low, k_puddle_high, saturate((lying.x - 0.35) / 0.65)) -
-                            k_low_dry * saturate(1.0 - lying.x / 0.35);
         const float keep4 = saturate(2.0 - pixel / 1.0); // (each octave kept while its cell is over 2 pixels or so)
         const float keep1 = saturate(2.0 - pixel / 0.25);
         const float keep05 = saturate(2.0 - pixel / 0.125);

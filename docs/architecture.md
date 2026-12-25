@@ -3597,14 +3597,16 @@ moved, turned off or given other numbers, and the ground follows.
   The weather lies on a road by its own section (`gpu::MaterialRoad`, a
   row a material, uploaded only while some material is a road;
   resolve.slang's `road_shape`, read off the mesh's uv): rain gathers in
-  its wheel tracks (a pair a lane) and along its sides and leaves its
-  crown first, and snow is packed thin and grey in the tracks. Potholes,
+  its wheel tracks (a pair a lane) and a little in from its sides and
+  leaves its crown first, by its width at each vertex (`geometry::pack_laid`,
+  in the word other meshes grow by) and not where it lies on another road, and snow is packed thin and grey in the tracks. Potholes,
   ruts and mud holes (sunk decals, on roads and trails alike) hand
   `weather_surface` how deep they are, so they fill before level ground
   does and are the last to dry. Puddles freeze to a pale sheet with no
   rain rings. A trail's ground layer turns to mud (`TerrainLayer::mud`, automatic for a
-  layer a trail is painted with): darker and slicker by the wetness where
-  the camera is, on the CPU, no shader. All of it follows the weather's own wetness, snow and ice,
+  layer a trail is painted with, and then only where it is painted): terrain.slang
+  gives how much of the ground is such soil (with its roughness, `terrain_rough_soil`)
+  and `weather_surface` makes it darker and slicker by the wetness there. All of it follows the weather's own wetness, snow and ice,
   a weather zone's too; `road.puddles` and `road.snow_tracks` override it.
   A road's side frays into the ground (`road.soft_edge`, 0 to 1): the
   mesh's edge vertices, and its wall's, carry a mark in their u, a whole

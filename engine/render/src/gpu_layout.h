@@ -138,7 +138,8 @@ inline constexpr u32 material_kind(u32 flags) {
 struct TerrainLayer {
     float color_rough[4];
     u32 textures[4]; // read descriptors: base colour, normal, roughness and metallic; then flags (1: the
-                     // third's second channel is ambient occlusion)
+                     // third's second channel is ambient occlusion; 2: patches; 4: its mud only where
+                     // it is painted; bits 8 to 15: how muddy it gets, of 255)
     float tiling;    // metres a texture repeat covers
     float min_slope; // degrees
     float max_slope;
@@ -167,13 +168,13 @@ struct MaterialGrime {
     float noise_frequency;
     u32 noise_period; // cells across k_grime_wrap (the larger layer's; the finer one has twice)
 };
-// A road's section by material (render::Material::road_side and the rest): resolve.slang's
+// A road's section by material (render::Material::road_repeat and the rest): resolve.slang's
 // road_shape. All 0: not a road.
 struct MaterialRoad {
-    float side;    // metres from its middle to its edge
-    float repeat;  // metres a repeat of its uv
+    float repeat;  // metres a repeat of its uv (0: not a road)
     float puddles; // how much water gathers on it, times
     float tracks;  // 0 to 1: how packed the snow is where wheels run
+    float pad;
 };
 static_assert(sizeof(MaterialRoad) == 16);
 inline constexpr double k_grime_wrap = 4096.0; // metres: ResolveExtras::grime_place wraps at it

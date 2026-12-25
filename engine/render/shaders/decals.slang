@@ -210,6 +210,8 @@ float3 sunk_normal(Decal d, float3 n, float hole, float2 grad) {
     return safe_normalize(n + (ax - n * dot(ax, n)) * slope.x + (az - n * dot(az, n)) * slope.y, n);
 }
 
+static const float k_crack_low = 0.03; // metres a drawn crack is taken to be deep, for the water in it
+
 // Blends every decal over `pixel` into the surface's material; `wet`
 // (0 to 1) takes the most of the wet decals there. A hole decal (Decal::depth) also bends
 // `n` to its walls and floor where it is seen, and `sun_open` (0 to 1) is how much of the sun
@@ -417,6 +419,8 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
         }
         const float a = d.color_opacity.a * mask * facing * depth;
         sun_open = lerp(sun_open, 1.0, a);
+        // (Flat over what it lies on: a patch fills a hole. A crack is a thin one itself.)
+        low = shape == 4 ? max(low, k_crack_low * a) : lerp(low, 0.0, a);
         base = lerp(base, d.color_opacity.rgb, a);
         roughness = lerp(roughness, d.emissive_roughness.a, a);
         metallic = lerp(metallic, d.metallic, a);

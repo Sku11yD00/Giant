@@ -440,11 +440,10 @@ struct Material {
     Vec3 base_color_average{1.0f, 1.0f, 1.0f};
     float coverage = 1.0f;
     // A road's (Instance::laid, its uv's u in repeats from its middle): how the weather lies on it.
-    // Metres from its middle to its edge (0: not a road) and a repeat of its uv; how much water
-    // gathers in its wheel tracks and along its sides (0 to 2); how packed the snow is where wheels
-    // run (0: as beside the road, 1).
-    float road_side = 0.0f;
-    float road_repeat = 1.0f;
+    // Metres a repeat of its uv spans (0: not a road; its width is its mesh's: geometry::pack_laid);
+    // how much water gathers in its wheel tracks and along its sides (0 to 2); how packed the snow
+    // is where wheels run (0: as beside the road, 1).
+    float road_repeat = 0.0f;
     float road_puddles = 1.0f;
     float road_tracks = 1.0f;
     // Skin: an index into FrameInput::skin_looks (k_no_skin_look, or past
@@ -534,7 +533,8 @@ struct TerrainLayer {
     // No larger size nearer than this many metres (0: wherever the rule says): for a layer whose
     // relief stands near the camera at the layer's own tiling, so its stones keep their own picture.
     float far_from = 0.0f;
-    float mud = 0.0f;       // 0 to 1: how dark and slick it turns as the ground soaks (Sky::wetness)
+    float mud = 0.0f;       // 0 to 1: how dark and slick it turns where the ground is soaked
+    bool mud_painted = false; // that only where the layer is painted, not where its bands lay it
     float min_slope = 0.0f; // degrees from level (0 to 90)
     float max_slope = 90.0f;
     float slope_blend = 5.0f;   // degrees
