@@ -741,7 +741,7 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
          "`by_gpu` (what the card alone holds at the screen's size), `gpu_score` (against an RTX 3060's 100, by the card's name: "
          "`gpu_known`, `gpu_matched`; else guessed from its memory), `integrated`, `laptop` and `why` (each reason, in words). "
          "High is the world's own render settings as authored (for an RTX 3060 at 1080p, 60 fps); Medium and Low only lower "
-         "what frames cost, Ultra only raises it; every level draws at the screen's own size (no upscaling) and blends no "
+         "what frames cost (Medium leaves out multisampling, Low also screen reflections and the soft edges of shadows), Ultra only raises it; every level draws at the screen's own size (no upscaling) and blends no "
          "frames. Give `hardware` (as returned: gpu, video_memory_gb, system_memory_gb, cpu_threads, screen, gpu_vendor, "
          "software) to see what would be picked for another PC: nothing changes.",
          Json{{"type", "object"},

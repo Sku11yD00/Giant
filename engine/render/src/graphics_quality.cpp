@@ -313,6 +313,10 @@ void lay_graphics_quality(RenderSettings& s, GraphicsQuality quality) {
         s.foliage_distance = std::max(std::min(s.foliage_distance, 0.25f), s.foliage_distance * 0.8f); // (not under its 0.25 floor)
         at_most(s.assembly_reach, 300.0f);
         at_most(s.hair_detail, 2.0f);
+        // (What pays: 6 to 16% of a frame on the owner's RTX 5090, tools/graphics_cost_probe.py,
+        // 2026-12-25, and the multisampled targets' memory. `antialiasing` still smooths edges.)
+        s.multisampling = false;
+        s.glossy_reflections = false; // (screen reflections stay, on smooth surfaces)
         at_most(s.multisampling_surfaces, 2u);
         at_most(s.local_shadow_faces_per_frame, 16u);
         at_least(s.local_shadow_small_texels, 1.5f);
@@ -330,11 +334,21 @@ void lay_graphics_quality(RenderSettings& s, GraphicsQuality quality) {
         at_most(s.planar_water_distance, 100.0f);
         at_most(s.planar_water_foliage, 30.0f);
         s.skin_relief = false;
+        // What pays, as Medium's: edges by `antialiasing` alone; bounce light and rough reflections
+        // from the nearest voxels (with their squares), no reflections of the screen (the voxels'
+        // stay), the sun's edges hard and without the contact shadows.
+        s.multisampling = false;
+        s.gi_smooth_cones = false;
+        s.smooth_reflections = false;
+        s.screen_space_reflections = false;
+        s.glossy_reflections = false;
+        s.contact_shadows = false;
+        s.shadow_softness = 0.0f;
         at_most(s.gi_ms_per_frame, 0.75f);
         at_most(s.gi_bricks_per_frame, 128u);
         at_most(s.shadow_pages_per_frame, 48u);
         at_most(s.wind_shadow_pages_per_frame, 16u);
-        s.foliage_distance = std::max(std::min(s.foliage_distance, 0.25f), s.foliage_distance * 0.6f);
+        s.foliage_distance = std::max(std::min(s.foliage_distance, 0.25f), s.foliage_distance * 0.4f);
         at_most(s.assembly_reach, 200.0f);
         at_most(s.hair_detail, 1.5f);
         at_most(s.multisampling_surfaces, 2u);
@@ -342,7 +356,7 @@ void lay_graphics_quality(RenderSettings& s, GraphicsQuality quality) {
         at_least(s.local_shadow_small_texels, 2.0f);
         at_most(s.wind_distance, 80.0f);
         s.far_field_distance *= 0.6f;
-        at_least(s.lod_error_pixels, 2.0f);
+        at_least(s.lod_error_pixels, 3.0f);
         return;
     }
 }

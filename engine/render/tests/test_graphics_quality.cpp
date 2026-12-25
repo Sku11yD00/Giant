@@ -216,18 +216,20 @@ std::vector<double> costs(const RenderSettings& s) {
             s.foliage_distance,       s.assembly_reach,      s.planar_water_scale, s.local_shadow_faces_per_frame,
             s.multisampling_surfaces, s.wind_distance,       s.planar_reflection_scale, s.planar_reflection_far,
             s.planar_reflection_distance, s.planar_water_distance, s.planar_water_foliage,
-            s.far_field_distance,     s.wind_shadow_pages_per_frame, s.planar_water, s.skin_relief);
+            s.far_field_distance,     s.wind_shadow_pages_per_frame, s.planar_water, s.skin_relief,
+            s.multisampling, s.glossy_reflections, s.screen_space_reflections, s.smooth_reflections, s.gi_smooth_cones,
+            s.contact_shadows, s.shadow_softness);
 }
 // Where more is cheaper (bigger error allowed, smaller shadow tiles sooner).
 std::vector<double> cheaper_when_more(const RenderSettings& s) { return numbers(s.lod_error_pixels, s.local_shadow_small_texels); }
 
 // What sets the look, never touched.
 std::vector<double> look(const RenderSettings& s) {
-    return numbers(s.shadow_softness, s.exposure_compensation, s.exposure_max, s.bloom_strength, s.tone_white, s.tone_contrast,
+    return numbers(s.exposure_compensation, s.exposure_max, s.bloom_strength, s.tone_white, s.tone_contrast,
             s.tone_saturation, s.grade_temperature, s.vignette, s.film_grain, s.night_vision, s.supersampling,
-            static_cast<u32>(s.tone_mapper), s.multisampling, s.multisampling_samples, s.shadows, s.gi, s.clouds, s.antialiasing,
-            s.air_dust, s.aerial_distance, s.grow_pixels, s.air_light_distance, s.ambient_occlusion_radius, s.glossy_reflections,
-            s.contact_shadows, s.contact_shadow_length, s.ambient_occlusion, s.subsurface_scattering);
+            static_cast<u32>(s.tone_mapper), s.multisampling_samples, s.shadows, s.gi, s.clouds, s.antialiasing,
+            s.air_dust, s.aerial_distance, s.grow_pixels, s.air_light_distance, s.ambient_occlusion_radius, s.reflections,
+            s.planar_reflections, s.half_size_bounce, s.sun_pass, s.air_light, s.bloom, s.local_shadows, s.foliage, s.contact_shadow_length, s.ambient_occlusion, s.subsurface_scattering);
 }
 
 } // namespace
@@ -252,6 +254,12 @@ GIANT_TEST("graphics: High is the world as authored; Medium and Low only lower c
     lay_graphics_quality(medium, GraphicsQuality::medium);
     const std::vector<double> l = costs(low), m = costs(medium);
     for (usize i = 0; i < l.size(); ++i) GIANT_CHECK(l[i] <= m[i]);
+    // What was measured to pay (tools/graphics_cost_probe.py): most of a frame is shading, which no budget touches.
+    GIANT_CHECK(world.multisampling && !medium.multisampling && !low.multisampling);
+    GIANT_CHECK(medium.gi_smooth_cones && medium.screen_space_reflections && medium.shadow_softness == world.shadow_softness);
+    GIANT_CHECK(!low.gi_smooth_cones && !low.smooth_reflections && !low.screen_space_reflections && low.shadow_softness == 0.0f);
+    // Edges are still smoothed, and still nothing drawn smaller than the screen.
+    GIANT_CHECK(medium.antialiasing && low.antialiasing && low.supersampling == world.supersampling);
 }
 
 GIANT_TEST("graphics: a world's own cheaper or dearer choices stay") {
@@ -260,6 +268,8 @@ GIANT_TEST("graphics: a world's own cheaper or dearer choices stay") {
     world.planar_water = false;    // off by the world
     world.foliage_distance = 0.3f; // near its 0.25 floor
     world.hair_detail = 8.0f;      // over Ultra's 4
+    world.multisampling = false;   // off by the world: no level turns it on
+    world.shadow_softness = 0.0f;
     RenderSettings medium = world, ultra = world, low = world;
     lay_graphics_quality(medium, GraphicsQuality::medium);
     lay_graphics_quality(ultra, GraphicsQuality::ultra);
@@ -267,6 +277,7 @@ GIANT_TEST("graphics: a world's own cheaper or dearer choices stay") {
     GIANT_CHECK(medium.cloud_steps == 16);
     GIANT_CHECK(!medium.planar_water && !ultra.planar_water);
     GIANT_CHECK(ultra.hair_detail == 8.0f);
+    GIANT_CHECK(!medium.multisampling && !ultra.multisampling && ultra.shadow_softness == 0.0f && medium.shadow_softness == 0.0f);
     GIANT_CHECK(low.foliage_distance >= 0.25f && medium.foliage_distance >= 0.25f);
     // Laid again (each frame lays it over the world's own, never over its own result: but twice is no worse).
     RenderSettings twice = low;
