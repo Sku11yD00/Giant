@@ -5,3 +5,9 @@ W1 io rc 0 5.2 min clean driver resets 0 22:56:27
 W1 tower rc 0 0.4 min clean driver resets 0 22:56:48
 W1 cost rc 0 0.7 min clean driver resets 0 22:57:29
 destruction dl rc 1 1.9 min clean driver resets 0 22:59:21
+W2 compiled 115 / 115 23:00:30
+W2 cube rc 0 1.5 min clean driver resets 0 23:02:02
+W2 io rc 0 5.2 min clean driver resets 0 23:07:11
+W2 tower rc 0 0.4 min clean driver resets 0 23:07:33
+W2 cost rc 0 0.7 min clean driver resets 0 23:08:13
+ALLDONE 23:08:13
