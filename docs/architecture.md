@@ -4118,8 +4118,12 @@ one lying in a fast hand short of it at each step and make it stiff:
 `let_ride`, before the step, takes the sweep off bones that go with a mover,
 `end_ride` puts it back. `stop_dolls`, last, brings a ragdoll with a bone
 through something fixed (touching it already, a sweep does not see it) out
-whole. (Stress: a foot at 20 m/s left 40 of 100 bricks behind, at 80 m/s 90,
-now 0 and 8; of 20 ragdolls kicked, swatted or lifted at 40 m/s it went
+whole; one with nowhere to go (squeezed between a hand and a wall, wedged in a
+steep gully) is left as its contacts have it, since put back where it lay it
+would hang there and gain speed. What goes fast (over its inner radius in a
+step) is stopped at a still or slow mover as at a wall, so bricks clapped
+between two palms stay between them. (Stress: a foot at 20 m/s left 40 of 100 bricks behind, at 80 m/s 90,
+now 0 and 0; of 20 ragdolls kicked, swatted or lifted at 40 m/s it went
 through all, now 0 to 3; one in a hand at a steady 20 m/s was thrown out, now
 moves in it as at rest; 120 limbs swinging through each other give the same
 outcome on 1 to 4 threads.) A body a step wakes is known from where it lay by
