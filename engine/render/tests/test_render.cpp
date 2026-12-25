@@ -1351,6 +1351,53 @@ GIANT_TEST("render: d3d12 lights a scene on the software adapter") {
             }
         }
     }
+    // A picture decal's height map with no normal map: its holes' walls are lit by the map's slope,
+    // and its own lip shades it (stripes, level and sunk by turns, against the same picture flat).
+    {
+        std::vector<u8> grey(static_cast<usize>(16 * 16 * 4), 255), stripes(static_cast<usize>(16 * 16 * 4), 255);
+        for (usize i = 0; i < stripes.size(); i += 4) {
+            const usize row = i / 4 / 16;
+            const u8 h = row % 8 < 4 ? u8{255} : u8{0};
+            stripes[i] = stripes[i + 1] = stripes[i + 2] = h;
+        }
+        decals[0] = Decal{};
+        decals[0].position = camera + DVec3{0.0, 0.0, -2.0};
+        decals[0].rotation = Quat{0.70710678f, 0.0f, 0.0f, 0.70710678f};
+        decals[0].size = {0.6f, 1.0f, 0.6f};
+        decals[0].shape = DecalShape::image;
+        decals[0].base_color = {0.5f, 0.5f, 0.5f};
+        decals[0].color_map = renderer->add_texture(material_desc(16, 16, rhi::Format::rgba8_srgb), grey);
+        const TextureId height_map = renderer->add_texture(material_desc(16, 16, rhi::Format::rgba8_unorm), stripes);
+        GIANT_CHECK(decals[0].color_map != k_no_texture && height_map != k_no_texture);
+        const Vec3 side_sun = frame.lighting.sun_direction;
+        frame.lighting.sun_direction = {0.0f, 0.5f, 0.8660254f}; // (over the camera, across the stripes)
+        for (const bool gpu : {false, true}) {
+            decals[0].height_map = k_no_texture;
+            decals[0].depth = 0.0f;
+            frame.decals = decals;
+            const auto flat = draw(gpu, false, false);
+            decals[0].height_map = height_map;
+            decals[0].depth = 0.05f;
+            frame.decals = decals;
+            const auto sunk = draw(gpu, false, false);
+            GIANT_CHECK(flat.size() == k_w * k_h * 4 && sunk.size() == flat.size());
+            if (flat.size() == k_w * k_h * 4 && sunk.size() == flat.size()) {
+                // Down the middle, over the decal: some of it darker by more than the floor's lost sky
+                // alone (half at the most), and none of it black.
+                int darkest = 100;
+                for (u32 y = k_h / 2 - 8; y <= k_h / 2 + 8; ++y) {
+                    const usize at = (static_cast<usize>(y) * k_w + k_w / 2) * 4;
+                    if (flat[at] > 40) {
+                        darkest = std::min(darkest, int{sunk[at]} * 100 / int{flat[at]});
+                    }
+                }
+                GIANT_CHECK(darkest < 60);
+                GIANT_CHECK(darkest > 0);
+            }
+        }
+        frame.lighting.sun_direction = side_sun;
+        decals[0].height_map = k_no_texture;
+    }
     // Anti-aliasing (on by default) only softens edges: with it off the
     // silhouettes are hard steps, and every pixel SMAA changed sits on one.
     frame.decals = {};

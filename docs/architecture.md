@@ -895,7 +895,11 @@ an offline cooker can use it without a device.
   walls or floor the decal's colour shows, darker deeper (down to 35%, as
   a hole's floor sees little sky), and the surface's own normal (its
   slope and normal map kept) is bent by the profile's slope there, so the
-  sun lights its far wall and leaves its near one dark. A mirror's view
+  sun lights its far wall and leaves its near one dark. The hole also shades
+  itself: six steps up the sun's ray from there, in shade where its own
+  wall or lip stands over the ray. A picture's height map
+  (`DecalShape::image`) is lit and shaded the same way, its slope taken
+  from the map where it brings no normal map of its own. A mirror's view
   marches along the mirror's ray. Only the pixel's shading changes: the
   surface's outline, its shadows, what stands on it and the voxel world
   do not (nothing falls in), the floor is not shadowed by its walls, and

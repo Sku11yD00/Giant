@@ -166,13 +166,54 @@ float3 hole_march(uint shape, float phase, float walls, float depth, float2 q0, 
     return float3(q0 + dq * hi, saturate(hi * sink / max(depth, 1e-4)));
 }
 
+// A decal's sunk profile (0 to 1 of its depth) at q: an image's height map or a shape's hole.
+float sunk_profile(Decal d, uint shape, float phase, float2 q, float walls, float2 dx, float2 dy) {
+    return shape == k_decal_image ? image_profile(d.maps[3], d.height_surface, q, walls, dx, dy)
+                                  : hole_profile(shape, q, phase, walls);
+}
+
+// How much of the sun (0 to 1) reaches a point `deep` (0 to 1 of `hole` metres) down a sunk decal
+// at q: a few steps up the sun's ray, in shade where the hole's own floor, wall or lip stands over
+// it, softly as a wide source's edge. `rise` is how fast the ray climbs out (a metre along it).
+float hole_sun(Decal d, uint shape, float phase, float walls, float hole, float2 q, float deep, float3 sun,
+               float3 up, float aa, float2 dx, float2 dy) {
+    const float rise = dot(sun, up);
+    const float2 dq = 2.0 * float2(dot(d.rows[0].xyz, sun), dot(d.rows[2].xyz, sun));
+    const float start = hole * deep;
+    // (Too shallow or too far off for its shade to cross a pixel, or no sun on the surface at all.)
+    if (rise <= 0.02 || start * length(dq) <= aa * rise) {
+        return 1.0;
+    }
+    const uint steps = 6;
+    float over = 0.0;
+    [unroll] for (uint i = 1; i <= steps; ++i) {
+        const float climbed = start * float(i) / float(steps);
+        const float floor_depth = hole * sunk_profile(d, shape, phase, q + dq * (climbed / rise), walls, dx, dy);
+        over = max(over, start - climbed - floor_depth);
+    }
+    return 1.0 - smoothstep(0.02, 0.18, over / hole);
+}
+
+// `n` bent to a sunk decal's slope: `grad` is its profile's slope per unit of q, each way. Per
+// metre along the stamp's axes laid onto the surface, so a sloped road's floor keeps its slope and
+// normal map, and there is no seam at the lip.
+float3 sunk_normal(Decal d, float3 n, float hole, float2 grad) {
+    const float2 slope = hole * grad * 2.0 * float2(length(d.rows[0].xyz), length(d.rows[2].xyz));
+    const float3 ax = safe_normalize(d.rows[0].xyz, float3(1.0, 0.0, 0.0));
+    const float3 az = safe_normalize(d.rows[2].xyz, float3(0.0, 0.0, 1.0));
+    return safe_normalize(n + (ax - n * dot(ax, n)) * slope.x + (az - n * dot(az, n)) * slope.y, n);
+}
+
 // Blends every decal over `pixel` into the surface's material; `wet`
 // (0 to 1) takes the most of the wet decals there. A hole decal (Decal::depth) also bends
-// `n` to its walls and floor where it is seen.
+// `n` to its walls and floor where it is seen, and `sun_open` (0 to 1) is how much of the sun
+// (its direction `sun`) its own walls let in there.
 void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_offset, uint columns,
                   uint rows, uint2 pixel, float3 world, float3 from_eye, inout float3 n, float pixel_size, inout float3 base,
-                  inout float roughness, inout float metallic, inout float3 emissive, out float wet) {
+                  inout float roughness, inout float metallic, inout float3 emissive, float3 sun, out float wet,
+                  out float sun_open) {
     wet = 0.0;
+    sun_open = 1.0;
     if (columns == 0) {
         return;
     }
@@ -215,6 +256,8 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
             const float w = max(d.softness, aa);
             float2 at = p.xz * 2.0;
             float deep = 0.0;
+            float open = 1.0;                // the sun its walls let in
+            float2 sunk = float2(0.0, 0.0);  // its height map's slope, where that lights it
             const float fade = d.color_opacity.a * facing * depth;
             if (fade <= 0.0) {
                 continue;
@@ -253,6 +296,16 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
                     at = at + dq * hi;
                 }
                 deep = image_profile(d.maps[3], d.height_surface, at, walls, dx, dy);
+                if (deep > 0.0) {
+                    open = hole_sun(d, shape, 0.0, walls, hole, at, deep, sun, up, aa, dx, dy);
+                    if (d.maps[1] == k_decal_no_map) {
+                        // No normal map of its own: its walls are lit by the height map's slope.
+                        const float e = max(aa, 0.015);
+                        sunk = float2(image_profile(d.maps[3], d.height_surface, at + float2(e, 0.0), walls, dx, dy),
+                                      image_profile(d.maps[3], d.height_surface, at + float2(0.0, e), walls, dx, dy));
+                        sunk = (sunk - deep) / e;
+                    }
+                }
             }
             const float edge = 1.0 - max(abs(at.x), abs(at.y));
             if (edge <= 0.0) {
@@ -276,8 +329,11 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
                 const float3 tz = az - n * dot(az, n);
                 const float3 bent = safe_normalize(n * sqrt(saturate(1.0 - dot(xy, xy))) + tx * xy.x - tz * xy.y, n);
                 n = safe_normalize(lerp(n, bent, a), n);
+            } else if (any(sunk != float2(0.0, 0.0))) {
+                n = safe_normalize(lerp(n, sunk_normal(d, n, hole, sunk), a), n);
             }
-            const float shade = lerp(1.0, 0.6, deep); // (a hole's floor sees less sky)
+            sun_open = lerp(sun_open, open, a);
+            const float shade = lerp(1.0, 0.5, deep); // (a hole's floor sees less sky)
             base = lerp(base, d.color_opacity.rgb * colour.rgb * shade, a);
             float rough = d.emissive_roughness.a;
             if (d.maps[2] != k_decal_no_map) {
@@ -335,18 +391,11 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
                     const float e = 0.005;
                     const float gx = (hole_profile(shape, at + float2(e, 0.0), phase, walls) - lookup) / e;
                     const float gz = (hole_profile(shape, at + float2(0.0, e), phase, walls) - lookup) / e;
-                    // The surface sinks by hole * profile: its slope per metre, each way, along
-                    // the stamp's axes laid onto the surface (so a sloped road's floor keeps its
-                    // slope and normal map, and there is no seam at the lip).
-                    const float2 per_metre = 2.0 * float2(length(d.rows[0].xyz), length(d.rows[2].xyz));
-                    const float3 ax = safe_normalize(d.rows[0].xyz, float3(1.0, 0.0, 0.0));
-                    const float3 az = safe_normalize(d.rows[2].xyz, float3(0.0, 0.0, 1.0));
-                    const float3 tx = ax - n * dot(ax, n);
-                    const float3 tz = az - n * dot(az, n);
-                    const float sx = hole * gx * per_metre.x, sz = hole * gz * per_metre.y;
-                    const float3 hn = safe_normalize(n + tx * sx + tz * sz, n);
+                    const float3 hn = sunk_normal(d, n, hole, float2(gx, gz));
                     const float a = d.color_opacity.a * mask * facing * depth;
                     n = safe_normalize(lerp(n, hn, a), n);
+                    const float2 none = float2(0.0, 0.0);
+                    sun_open = lerp(sun_open, hole_sun(d, shape, phase, walls, hole, at, lookup, sun, up, aa, none, none), a);
                     const float shade = lerp(1.0, 0.35, deep); // (a hole's floor sees little sky)
                     base = lerp(base, d.color_opacity.rgb * shade, a);
                     roughness = lerp(roughness, d.emissive_roughness.a, a);
@@ -357,6 +406,7 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
             }
         }
         const float a = d.color_opacity.a * mask * facing * depth;
+        sun_open = lerp(sun_open, 1.0, a);
         base = lerp(base, d.color_opacity.rgb, a);
         roughness = lerp(roughness, d.emissive_roughness.a, a);
         metallic = lerp(metallic, d.metallic, a);
