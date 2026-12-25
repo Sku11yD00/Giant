@@ -3,6 +3,7 @@
 #include "editor_commands.h"
 #include "game_menus.h"
 #include "game_ui.h"
+#include "photo_mode.h"
 #include "play_state.h"
 
 #include <cmath>
@@ -29,6 +30,8 @@ void CheckpointState::reset() {
     m_began.reset();
     m_stood.reset();
     m_respawns = 0;
+    m_falls = 0;
+    m_under = false;
     m_restored_for = 0;
 }
 
@@ -39,6 +42,8 @@ void CheckpointState::restore(const EditorState& state, const std::optional<Chec
     m_restored_for = playing ? state.play->plays() : 0;
     m_began.reset(); // (where the loaded play first stands)
     m_stood.reset();
+    m_falls = 0;
+    m_under = false;
 }
 
 void CheckpointState::update(const EditorState& state) {
@@ -53,6 +58,8 @@ void CheckpointState::update(const EditorState& state) {
         }
         m_began.reset();
         m_stood.reset();
+        m_falls = 0;
+        m_under = false;
         m_play = now;
     }
     if (!playing) return;
@@ -63,7 +70,10 @@ void CheckpointState::update(const EditorState& state) {
     const std::optional<sim::CharacterState> c = play->player();
     if (!c) return;
     // Where it first stood: once it is put down (not while the world under it is still coming).
-    if (!m_began) m_began = at_eyes(*play, *c);
+    // (Not under the world's fall limit: a game loaded in mid fall has not begun there, and a fall would be
+    // put back to where it is.)
+    const bool under = state.scene.fall_limit && !(c->position.y >= state.scene.fall_limit->height);
+    if (!m_began && !under) m_began = at_eyes(*play, *c);
     if (c->on_ground && !c->climbing && play->carrier() == sim::k_no_body) m_stood = at_eyes(*play, *c);
 }
 
@@ -81,6 +91,25 @@ std::optional<Checkpoint> CheckpointState::standing(const EditorState& state) co
         return last;
     }
     return std::nullopt;
+}
+
+bool CheckpointState::fell(const EditorState& state) {
+    const PlayState* play = state.play;
+    if (play == nullptr || !play->playing() || !state.scene.fall_limit) {
+        m_under = false;
+        return false;
+    }
+    // Being put down: where it is held is not where it fell to.
+    if (play->waiting_for_ground() || play->travelling()) return false;
+    const std::optional<sim::CharacterState> c = play->player();
+    if (!c) return false;
+    // (A place that is no number is under any limit: a player thrown to nowhere comes back too.)
+    const bool under = !(c->position.y >= state.scene.fall_limit->height);
+    if (!under) {
+        m_under = false;
+        return false;
+    }
+    return !m_under;
 }
 
 std::optional<CheckpointState::Place> CheckpointState::place(const EditorState& state) const {
@@ -117,6 +146,15 @@ std::string respawn_player(EditorState& state, float fade_seconds) {
         state.game_ui->fade_to(0x000000u, 0.0f, static_cast<double>(std::min(fade_seconds, CheckpointState::k_most_fade)));
     }
     return "";
+}
+
+bool respawn_fallen(EditorState& state) {
+    if (state.checkpoints == nullptr || !state.checkpoints->fell(state)) return false;
+    if (state.menus != nullptr && state.menus->menu() != GameMenus::Menu::none) return false;
+    if (state.photo != nullptr && state.photo->on()) return false; // (as triggers and keys wait: the picture is not moved)
+    if (!respawn_player(state, state.scene.fall_limit->fade_seconds).empty()) return false; // (tried again next frame)
+    state.checkpoints->count_fall();
+    return true;
 }
 
 } // namespace giant::editor
