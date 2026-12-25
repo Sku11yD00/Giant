@@ -100,6 +100,10 @@ GIANT_TEST("building sets: roles are guessed from file names, the most telling w
     GIANT_CHECK(role_from_file_name("Wall_Door_Frame.fbx") == BuildingRole::door);
     GIANT_CHECK(role_from_file_name("WindowFrame.fbx") == BuildingRole::window);
     GIANT_CHECK(role_from_file_name("Pillar_Base.fbx") == BuildingRole::pillar);
+    GIANT_CHECK(role_from_file_name("WALLs.fbx") == BuildingRole::wall);
+    GIANT_CHECK(role_from_file_name("SM_DOORs.fbx") == BuildingRole::door);
+    GIANT_CHECK(role_from_file_name("Ceiling_Window.fbx") == BuildingRole::window); // a skylight
+    GIANT_CHECK(role_from_file_name("Wall_Rail.fbx") == BuildingRole::wall);
     for (usize r = 0; r < world::k_building_role_count; ++r) {
         const auto role = static_cast<BuildingRole>(r);
         GIANT_CHECK(world::building_role_from_string(world::to_string(role)) == role);
@@ -333,21 +337,29 @@ GIANT_TEST("building sets: kits are told apart by file, fit and breaking, howeve
     GIANT_CHECK(f.run("set_building_set", {{"name", "s"},
                                            {"pieces", {{{"role", "wall"}, {"mesh", a}},
                                                        {{"role", "wall"}, {"mesh", MeshLibrary::normalize(f.file("b/Wall.glb"))}},
-                                                       {{"role", "floor"}, {"mesh", a}}}}})
+                                                       {{"role", "floor"}, {"mesh", a}},
+                                                       {{"role", "window"}, {"mesh", a}}}}})
                     .ok);
     const usize kits_before = f.state.scene.kits.size();
     const ai::CommandResult r = f.run("place_building_pieces", {{"set", "s"},
                                                                 {"pieces", {{{"role", "wall"}, {"at", at(0, 0, 0)}, {"variant", 0}},
                                                                             {{"role", "wall"}, {"at", at(0, 0, 0)}, {"variant", 1}},
-                                                                            {{"role", "floor"}, {"at", at(0, 0, 0)}}}}});
+                                                                            {{"role", "floor"}, {"at", at(0, 0, 0)}},
+                                                                            {{"role", "window"}, {"at", at(0, 0, 0)}}}}});
     GIANT_CHECK(r.ok);
-    GIANT_CHECK(r.value["kits_made"].size() == usize{3});
+    // A wall and a window of one file fit alike but are two kits: the wall solid, the window open.
+    GIANT_CHECK(r.value["kits_made"].size() == usize{4});
+    const world::Kit* wall_kit = f.state.scene.find_kit(f.state.scene.find(r.value["ids"][0].get<world::EntityId>())->kit);
+    const world::Kit* window_kit = f.state.scene.find_kit(f.state.scene.find(r.value["ids"][3].get<world::EntityId>())->kit);
+    GIANT_CHECK(wall_kit != window_kit && !wall_kit->pieces[0].hull.empty() && window_kit->pieces[0].hull.empty());
     // Not breakable any more: placed again, another kit (the old placements keep theirs).
     GIANT_CHECK(f.run("set_building_set", {{"name", "s"}, {"breakable", false}}).ok);
     const ai::CommandResult again = f.run("place_building_pieces", {{"set", "s"}, {"pieces", {{{"role", "wall"}, {"at", at(0, 0, 0)}, {"variant", 0}}}}});
     GIANT_CHECK(again.ok && again.value["kits_made"].size() == usize{1});
     GIANT_CHECK(!f.state.scene.find_kit(again.value["kits_made"][0].get<std::string>())->breakable);
-    GIANT_CHECK(f.state.scene.kits.size() == kits_before + 4);
+    GIANT_CHECK(f.state.scene.kits.size() == kits_before + 5);
+    // Another set whose long name differs only past the cut cannot take the first one's kits.
+    GIANT_CHECK(!f.run("make_grey_box_set", {{"name", long_name + "x"}}).ok);
     // Names a scene cannot keep: a | refused in files.
     GIANT_CHECK(!f.run("make_building_set", {{"name", "p"}, {"files", {f.file("Wall|A.glb")}}}).ok);
 }

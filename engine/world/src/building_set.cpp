@@ -27,7 +27,8 @@ std::vector<std::string> words_of(std::string_view name) {
         const auto ub = static_cast<unsigned char>(before);
         // (A capital after a small letter, and a digit next to a letter, start a word: "WallWindow01"; so
         // does the last of a run of capitals before a small letter: "SMWall" is SM, Wall.)
-        const auto un = static_cast<unsigned char>(i + 1 < name.size() ? name[i + 1] : '\0');
+        // (Two small letters after it, so a plural "WALLs" stays one word.)
+        const auto un = static_cast<unsigned char>(i + 2 < name.size() && std::islower(static_cast<unsigned char>(name[i + 2])) ? name[i + 1] : '\0');
         const bool split = !letter || (std::isupper(uc) && std::islower(ub)) || (std::isdigit(uc) && std::isalpha(ub)) ||
                            (std::isalpha(uc) && std::isdigit(ub)) || (std::isupper(uc) && std::isupper(ub) && std::islower(un));
         if (split && !word.empty()) {
@@ -62,13 +63,16 @@ std::optional<BuildingRole> role_from_file_name(std::string_view file_name) {
     };
     // The most telling first: a stair wall is stairs, a window wall a window, a roof's edge a roof edge.
     // A railing or banister is trim whatever it stands on ("Stair_Railing").
-    if (any({"railing", "rail", "banister", "balustrade", "handrail"})) return BuildingRole::trim;
+    if (any({"railing", "banister", "balustrade", "handrail"})) return BuildingRole::trim;
     if (any({"stair", "stairs", "staircase", "steps", "stairway"})) return BuildingRole::stairs;
     if (any({"gable"})) return BuildingRole::gable;
     if (any({"ridge"})) return BuildingRole::roof_ridge;
     if (any({"roof", "roofing", "rooftop"})) {
         return any({"edge", "eave", "eaves", "trim", "end", "side", "corner"}) ? BuildingRole::roof_edge : BuildingRole::roof;
     }
+    // (An opening wins over what it is in: a skylight's ceiling is a window, a hatch's floor a door.)
+    if (any({"door", "doors", "doorway", "doorframe", "entrance", "entry", "gate", "gateway", "archway"})) return BuildingRole::door;
+    if (any({"window", "windows", "win", "wnd", "glass", "glazed"})) return BuildingRole::window;
     const bool walled = any({"wall", "walls", "facade"});
     // (A floor's or ceiling's corner piece is a floor or ceiling, not a post; a foundation wall a wall.)
     if (!walled && any({"ceiling", "ceil"})) return BuildingRole::ceiling;
@@ -76,8 +80,6 @@ std::optional<BuildingRole> role_from_file_name(std::string_view file_name) {
     if (any({"corner", "crn", "angle"})) {
         return any({"in", "inner", "inside", "interior", "concave", "int"}) ? BuildingRole::inner_corner : BuildingRole::corner;
     }
-    if (any({"door", "doors", "doorway", "doorframe", "entrance", "entry", "gate", "gateway", "archway"})) return BuildingRole::door;
-    if (any({"window", "windows", "win", "wnd", "glass", "glazed"})) return BuildingRole::window;
     // ("Tile" alone is a floor tile; with "wall" a wall's.)
     if (!walled && any({"tile", "tiles"})) return BuildingRole::floor;
     if (any({"pillar", "column", "post", "pole"})) return BuildingRole::pillar;

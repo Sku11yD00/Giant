@@ -545,6 +545,11 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                  }
                  set.pieces.push_back({role, std::string(), kit.name, 1.0f});
                  const world::Kit* had = state.scene.find_kit(kit.name);
+                 const bool own = existing != nullptr && std::any_of(existing->pieces.begin(), existing->pieces.end(),
+                                                                     [&](const BuildingPiece& p) { return p.kit == kit.name; });
+                 if (had != nullptr && !own) {
+                     return CommandResult::failure("a kit named \"" + kit.name + "\" is already something else: give the set another name");
+                 }
                  before->kits.emplace_back(kit.name, had != nullptr ? std::optional<world::Kit>(*had) : std::nullopt);
                  kits->push_back(std::move(kit));
              }
@@ -599,14 +604,6 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
              std::vector<BuildingSet> to = state.scene.building_sets;
              BuildingSet* set = find_set(to, args["name"].get<std::string>());
              if (set == nullptr) return CommandResult::failure("no building set named \"" + args["name"].get<std::string>() + "\"");
-             // (A grey-box set's kits are cut to its module: a new module is a new grey box.)
-             const bool grey = !set->pieces.empty() && std::all_of(set->pieces.begin(), set->pieces.end(), [&](const BuildingPiece& p) {
-                 return p.kit == kit_name(set->name, world::to_string(p.role));
-             });
-             if (grey && (args.contains("width") || args.contains("height") || args.contains("thickness")) && !args.contains("pieces")) {
-                 return CommandResult::failure("a grey-box set's kits are made to its module: make_grey_box_set with replace: "
-                                               "true and the new size");
-             }
              if (args.contains("width")) set->width = args["width"].get<float>();
              if (args.contains("height")) set->height = args["height"].get<float>();
              if (args.contains("thickness")) set->thickness = args["thickness"].get<float>();
@@ -621,6 +618,14 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                      piece.weight = p.value("weight", 1.0f);
                      set->pieces.push_back(std::move(piece));
                  }
+             }
+             // (A grey-box set's kits are cut to its module: a new module is a new grey box.)
+             const bool grey = !set->pieces.empty() && std::all_of(set->pieces.begin(), set->pieces.end(), [&](const BuildingPiece& p) {
+                 return p.kit == kit_name(set->name, world::to_string(p.role));
+             });
+             if (grey && (args.contains("width") || args.contains("height") || args.contains("thickness"))) {
+                 return CommandResult::failure("a grey-box set's kits are made to its module: make_grey_box_set with replace: "
+                                               "true and the new size");
              }
              if (const std::string problem = world::building_set_problem(*set); !problem.empty()) {
                  return CommandResult::failure(problem);
@@ -733,8 +738,9 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                  // step, is shared: another role's fit or another breakable is another kit.)
                  const world::Transform fit = fit_building_piece(piece.role, m.mesh->box_min, m.mesh->box_max);
                  const auto same = [&](const world::Kit& k) {
-                     return k.pieces.size() == 1 && k.pieces[0].mesh == piece.mesh && k.breakable == set.breakable &&
-                            k.pieces[0].transform == fit;
+                     // (Of this set, solid or open as its role is: a wall and a window of one file are two.)
+                     return k.name.starts_with(kit_name(set.name, "")) && k.pieces.size() == 1 && k.pieces[0].mesh == piece.mesh &&
+                            k.breakable == set.breakable && k.pieces[0].transform == fit && k.pieces[0].hull.empty() == holed(piece.role);
                  };
                  for (const std::vector<world::Kit>* list : {&made, &state.scene.kits}) {
                      const auto had = std::find_if(list->begin(), list->end(), same);
