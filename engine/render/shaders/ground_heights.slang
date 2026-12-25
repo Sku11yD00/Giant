@@ -97,9 +97,20 @@ bool bed_ground(WaterBed w, float2 xz, out float height, out float2 rise) {
         b = near.y;
         c = far.x;
         d = far.y;
-    } else if (!bed_sample(w, l, a) || !bed_sample(w, l + int2(1, 0), b) || !bed_sample(w, l + int2(0, 1), c) ||
-               !bed_sample(w, l + int2(1, 1), d)) {
-        return false;
+    } else {
+        // (Across tiles: a corner at a time, a loop so that shaders hold the look in the table once more, not four times.)
+        float4 h = float4(0.0, 0.0, 0.0, 0.0);
+        [loop] for (int k = 0; k < 4; ++k) {
+            float one;
+            if (!bed_sample(w, l + int2(k & 1, k >> 1), one)) {
+                return false;
+            }
+            h += float4(k == 0 ? one : 0.0, k == 1 ? one : 0.0, k == 2 ? one : 0.0, k == 3 ? one : 0.0);
+        }
+        a = h.x;
+        b = h.y;
+        c = h.z;
+        d = h.w;
     }
     height = lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y) - w.eye_y;
     rise = float2(lerp(b - a, d - c, f.y), lerp(c - a, d - b, f.x)) / w.spacing;

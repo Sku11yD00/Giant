@@ -510,6 +510,20 @@ float grime_noise(float3 p, float3 period, uint salt) {
     return lerp(y.x, y.y, u.x) * (1.0 / 16777216.0);
 }
 
+// Two such noises about their middle (-1/2 to 1/2), each times its weight (0: not read), a loop so
+// that shaders hold its code once: `p` and `period` the first's, the second at `finer` times the detail.
+float grime_layers(float3 p, float3 period, float finer, float2 weights, uint salt) {
+    float sum = 0.0;
+    [loop] for (uint k = 0u; k < 2u; ++k) {
+        const float weight = k == 0u ? weights.x : weights.y;
+        const float times = k == 0u ? 1.0 : finer;
+        if (weight > 0.0) {
+            sum += (grime_noise(p * times, period * times, salt + k) - 0.5) * weight;
+        }
+    }
+    return sum;
+}
+
 // Dirt splashed up from the ground: within k_grime_ground_reach of the camera (renderer.h's), what its
 // colour is times at its worst (a brown darkening, not a grey one).
 static const float k_grime_ground_reach = 128.0;
@@ -518,8 +532,8 @@ static const float k_grime_wrap = 4096.0;   // gpu::k_grime_wrap
 static const uint k_grime_ground_at = 632u; // gpu::ResolveExtras::grime_ground
 
 // How dirty a side of something is from the ground under it, 0 to 1: all at the ground, none `reach`
-// metres up it, higher and lower along it by splashes of its own (a noise of tufts half a metre and
-// 0.15 m wide, twice as tall, at `place`: metres in the world, wrapped at k_grime_wrap; fading to its
+// metres up it, higher and lower along it by splashes of its own (a noise of tufts 0.4 m and
+// 0.14 m across, at `place`: metres in the world, wrapped at k_grime_wrap; fading to its
 // middle where they near a pixel, `footprint`) and by `ragged` (-1 to 1, the blotches' noise). Tops take none (what falls on them is
 // not splashed up; a pavement stays as it is), nor undersides, nor what lies under the ground (a cellar),
 // nor what is laid on it (a road, however steep).
@@ -543,13 +557,10 @@ float ground_dirt(Hit s, float reach, float ragged, float3 place, float footprin
     }
     const float wide = saturate(0.125 / max(footprint, 1e-6) - 0.5);
     const float thin = saturate(0.0375 / max(footprint, 1e-6) - 0.5);
-    float tufts = 0.0;
-    if (wide > 0.0) {
-        tufts += (grime_noise(place * float3(2.0, 1.0, 2.0), k_grime_wrap * float3(2.0, 1.0, 2.0), 3u) - 0.5) * wide;
-    }
-    if (thin > 0.0) {
-        tufts += (grime_noise(place * float3(6.0, 3.0, 6.0), k_grime_wrap * float3(6.0, 3.0, 6.0), 4u) - 0.5) * 0.6 * thin;
-    }
+    // (Its cells turned across all three axes, or along a wall they line up as a comb. By whole numbers,
+    // so what is a wrap apart still reads the same.)
+    const float3 p = float3(2.0 * place.x + place.y - place.z, 2.0 * place.y - place.x - place.z, place.x + place.y + 2.0 * place.z);
+    const float tufts = grime_layers(p, k_grime_wrap.xxx, 3.0, float2(wide, 0.5 * thin), 3u);
     const float left = saturate(1.0 - max(up, 0.0) / (reach * (1.0 + clamp(tufts * 1.1, -0.7, 0.7) + 0.2 * ragged)));
     return near * side * left * left * (3.0 - 2.0 * left) * smoothstep(-0.7, -0.2, up);
 }
@@ -584,13 +595,7 @@ float4 grime_over(Extras e, Hit s, float footprint, float rough) {
         const float cell = 1.0 / max(frequency, 1e-6); // metres across the larger layer's cells
         const float big = saturate(cell / max(footprint, 1e-6) * 0.25 - 0.5);
         const float fine = saturate(cell * 0.5 / max(footprint, 1e-6) * 0.25 - 0.5);
-        float n = 0.0;
-        if (big > 0.0) {
-            n += (grime_noise(p, period, 1u) - 0.5) * 0.7 * big;
-        }
-        if (fine > 0.0) {
-            n += (grime_noise(p * 2.0, period * 2.0, 2u) - 0.5) * 0.3 * fine;
-        }
+        const float n = grime_layers(p, period.xxx, 2.0, float2(0.7 * big, 0.3 * fine), 1u);
         // (Value noise keeps near its middle: stretched so the dirtiest and cleanest reach the ends.)
         dirt = clamp(n * 2.8, -1.0, 1.0);
         over.xyz *= 1.0 + noise * 0.6 * dirt;
