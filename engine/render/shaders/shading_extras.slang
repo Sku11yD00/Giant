@@ -443,7 +443,6 @@ float3 clouds_and_fog(Sky s, float3 color, float3 dir, float distance, uint2 pix
     const Air air = aerial_at(s, pixel, distance < 1.0e30 ? distance : 0.0);
     color = color * air.through + air.light;
     const float air_through = (air.through.r + air.through.g + air.through.b) * (1.0 / 3.0);
-    const float t = fog_transmittance(s, dir, min(distance, 30000.0));
     const float3 fog = fog_color(s, dir);
     // The light in the air (fog_light.slang): the fog within its reach is
     // darker by the share of it the sun does not reach (light shafts), and
@@ -451,10 +450,29 @@ float3 clouds_and_fog(Sky s, float3 color, float3 dir, float distance, uint2 pix
     const float4 shaft = fog_light_at(s, pixel, distance);
     const bool shaded = shaft.a < 0.9999;
     const float shade = shaded ? fog_sun_share(s) * (1.0 - shaft.a) : 0.0;
-    const float reach_t = shaded ? fog_transmittance(s, dir, min(distance, s.fog_light_far)) : 1.0;
     float fog_lit; // (the share of the fog's light that is not in a storm's shade)
     const float4 cloud = clouds_at(s, pixel, distance, first, cloud_end, fog_lit);
-    color = color * t + fog * ((1.0 - t - shade * (1.0 - reach_t)) * fog_lit);
+    const float near_reach = min(min(first, distance), s.fog_light_far);
+    const float reach = min(distance, s.fog_light_far);
+    const bool before = shaded && cloud.a < 0.9999;
+    float near_reach_t = 1.0;
+    float reach_t = 1.0;
+    float t = 1.0;
+    float3 fog_light;
+    [branch] if (s.zone_count == 0u) {
+        near_reach_t = before ? fog_plain(s, dir, near_reach) : 1.0;
+        reach_t = shaded ? fog_plain(s, dir, reach) : 1.0;
+        t = fog_plain(s, dir, min(distance, 30000.0));
+        fog_light = fog * (1.0 - t);
+    } else {
+        const float2 uv = (float2(pixel) + 0.5) / max(s.full_size, float2(1.0, 1.0));
+        near_reach_t = before ? zone_fog_at(s, uv, dir, near_reach).x : 1.0;
+        reach_t = shaded ? zone_fog_at(s, uv, dir, reach).x : 1.0;
+        const float3 seen = zone_fog_at(s, uv, dir, distance);
+        t = seen.x;
+        fog_light = fog_light_to(s, dir, seen, fog);
+    }
+    color = color * t + max(fog_light - fog * (shade * (1.0 - reach_t)), float3(0.0, 0.0, 0.0)) * fog_lit;
     if (fog_lit < 0.9999 && t < 0.9999) {
         color += fog_shade_color(s, dir) * ((1.0 - t) * (1.0 - fog_lit));
     }
@@ -472,7 +490,6 @@ float3 clouds_and_fog(Sky s, float3 color, float3 dir, float distance, uint2 pix
     if (shaded) {
         // (The fog before the clouds darker by the share of it the sun does not reach, as the
         // fog over the scene beside them is: the light shafts.)
-        const float near_reach_t = fog_transmittance(s, dir, min(first, s.fog_light_far));
         color = max(color - fog * (shade * (1.0 - near_reach_t) * (1.0 - cloud.a) * fog_lit), float3(0.0, 0.0, 0.0));
     }
     return color + shaft.rgb;
@@ -493,7 +510,9 @@ float3 under_sky(Sky s, float3 color, float3 dir, float distance, uint2 pixel, o
     float cloud_through;
     color = clouds_and_fog(s, color, dir, distance, pixel, through, first, cloud_end, cloud_through);
     if (bolt) {
-        color = rainbow(s, color, dir, min(distance, first));
+        // (What falls in a weather zone may begin at the camera, and the bow stands on it: with
+        // zones, as far as the clouds' end.)
+        color = rainbow(s, color, dir, min(distance, s.zone_count > 0u ? cloud_end : first));
         color += bolt_glow(s, dir, distance, first, cloud_end, cloud_through);
     }
     return apply_falling(s, color, dir, distance);
@@ -540,7 +559,9 @@ float3 under_sky_lit(Sky s, Extras e, Frame f, float3 color, float3 dir, float d
     float cloud_through;
     color = clouds_and_fog(s, color, dir, distance, pixel, through, first, cloud_end, cloud_through);
     if (bolt) {
-        color = rainbow(s, color, dir, min(distance, first));
+        // (What falls in a weather zone may begin at the camera, and the bow stands on it: with
+        // zones, as far as the clouds' end.)
+        color = rainbow(s, color, dir, min(distance, s.zone_count > 0u ? cloud_end : first));
         color += bolt_glow(s, dir, distance, first, cloud_end, cloud_through);
     }
     const Falling drops = falling_drops(s, color, dir, distance);

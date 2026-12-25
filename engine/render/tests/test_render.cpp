@@ -4715,6 +4715,94 @@ GIANT_TEST("render: d3d12 snow in a gale looking straight up or down is not in r
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 snowflakes keep their size in a middling wind: no slabs between a calm fall and a gale's streaks") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 128, k_h = 128;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // Night, a lamp at the eye: what falls shines against the dark.
+    std::vector<LocalLight> lights(1);
+    lights[0].position = {0.0, 2.0, 0.0};
+    lights[0].range = 20.0f;
+    lights[0].intensity = 40.0f;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    frame.settings.physical_sky = false;
+    frame.settings.air_light = false;
+    frame.settings.air_dust = 0.0f;
+    frame.view.position = {0.0, 2.0, 0.0};
+    frame.view.vertical_fov_degrees = 40.0f;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, -0.8f, 0.2f});
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sky_light = {0.004f, 0.005f, 0.008f};
+    frame.lighting.ground_light = {0.002f, 0.002f, 0.002f};
+    frame.lighting.exposure = 4.0f;
+    frame.lights = lights;
+    frame.sky.on = true;
+    const auto draw = [&] {
+        for (int i = 0; i < 6; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    // The share of a level view that falling snow lights, over several moments.
+    const auto lit = [&](float wind) {
+        frame.sky.wind = {wind, 0.0f, 0.0f};
+        frame.sky.snow = 0.0f;
+        const std::vector<u8> bare = draw();
+        if (bare.size() != usize{k_w} * k_h * 4) return -1.0;
+        usize count = 0;
+        constexpr int k_moments = 4;
+        for (int moment = 0; moment < k_moments; ++moment) {
+            frame.sky.time = 10.0 + 1.37 * moment;
+            frame.sky.snow = 1.0f;
+            const std::vector<u8> with = draw();
+            GIANT_CHECK(renderer->last_stats().falling);
+            GIANT_CHECK(with.size() == bare.size());
+            if (with.size() != bare.size()) return -1.0;
+            for (usize i = 0; i < with.size(); i += 4) {
+                const int more = with[i] + with[i + 1] + with[i + 2] - bare[i] - bare[i + 1] - bare[i + 2];
+                if (more > 9) ++count;
+            }
+        }
+        return static_cast<double>(count) / (static_cast<double>(k_w) * k_h * k_moments);
+    };
+    const double calm = lit(0.0f), breeze = lit(12.0f), strong = lit(15.0f), gale = lit(22.0f);
+    std::printf("  snow lights %.3f of the view calm, %.3f at 12 m/s, %.3f at 15, %.3f in a gale\n", calm, breeze, strong, gale);
+    GIANT_CHECK(calm > 0.01);
+    GIANT_CHECK(gale > calm); // (streaks four times a flake's length)
+    // A flake on its way to being a streak covers no more than the streak does (blended by their
+    // coordinates, the two shapes cancelled out: slabs seven times a flake's size at 12 m/s).
+    GIANT_CHECK(breeze <= gale * 1.1);
+    GIANT_CHECK(strong <= gale * 1.1);
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 rain and snow by day can be told from the sky behind them looking up") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
@@ -5559,10 +5647,10 @@ GIANT_TEST("render: d3d12 the aurora: green curtains in the night sky, none at 0
     frame.lighting.exposure = 4.0f;
     frame.sky.on = true;
     frame.sky.stars = 10.0f; // (the night's brightness times ten, at a day's exposure)
-    const auto draw = [&](float pitch, float yaw) {
+    const auto draw = [&](float pitch, float yaw, int frames = 3) {
         frame.view.orientation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, degrees_to_radians(yaw)) *
                                  quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(pitch));
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < frames; ++i) {
             rhi::CommandList* cmd = device->begin_frame(nullptr);
             GIANT_CHECK(cmd != nullptr);
             if (cmd != nullptr) {
@@ -5675,6 +5763,18 @@ GIANT_TEST("render: d3d12 the aurora: green curtains in the night sky, none at 0
     for (usize i = 0; i < kept.size() && i < fresh.size(); i += 4) apart += std::abs(kept[i + 1] - fresh[i + 1]) > 12 ? 1 : 0;
     std::printf("aurora: %ld pixels of the map kept up apart from the map made whole\n", apart);
     GIANT_CHECK(kept.size() == fresh.size() && apart * 200 < static_cast<long>(k_w * k_h));
+    // While its strength turns the soft map is seen (one frame, a pause: it alone): the same lights in
+    // the same places.
+    frame.sky.aurora = 0.995f;
+    const std::vector<u8> soft = draw(50.0f, 0.0f, 1);
+    long off = 0, total = 0, total_soft = 0;
+    for (usize i = 0; i < soft.size() && i < fresh.size(); i += 4) {
+        off += std::abs(soft[i + 1] - fresh[i + 1]) > 32 ? 1 : 0;
+        total += fresh[i + 1];
+        total_soft += soft[i + 1];
+    }
+    std::printf("aurora: the soft map %ld pixels off the sharp one, its light %ld to %ld\n", off, total_soft, total);
+    GIANT_CHECK(soft.size() == fresh.size() && off * 25 < static_cast<long>(k_w * k_h) && std::abs(total_soft - total) * 20 < total);
     GIANT_CHECK(moved * 200 > static_cast<long>(k_w * k_h));
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
@@ -14177,6 +14277,196 @@ GIANT_TEST("render: d3d12 the ground under the water's level and just over it is
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);
+}
+
+GIANT_TEST("render: d3d12 a weather zone is where it stands: its snow, fog and clouds seen from outside, none past it, and the whole weather from within") {
+    WarpScene w;
+    if (!w.make()) {
+        return; // not on Windows
+    }
+    std::vector<Instance> instances(1);
+    instances[0].mesh = w.renderer->builtin(BuiltinMesh::plane);
+    instances[0].scale = {4000.0f, 1.0f, 4000.0f};
+    instances[0].always_mesh = true;
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.1f, 0.1f, 0.1f};
+    materials[0].roughness = 0.9f;
+    FrameInput frame;
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.sun_direction = {0.3f, 0.9f, 0.2f};
+    frame.settings.auto_exposure = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    frame.settings.bloom = false;
+    frame.sky.on = true;
+    const auto look = [&](const DVec3& from, float yaw, float pitch) {
+        frame.view.position = from;
+        frame.view.orientation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, degrees_to_radians(yaw)) *
+                                 quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(pitch));
+        return w.draw(frame, 3);
+    };
+    constexpr usize k_size = usize{WarpScene::k_w} * WarpScene::k_h * 4;
+    // How far two pictures are apart (green), and how many pixels by more than 6 levels, in columns from..to.
+    struct Apart {
+        int most = 0;
+        int many = 0;
+    };
+    const auto apart = [&](const std::vector<u8>& a, const std::vector<u8>& b, u32 from = 0, u32 to = WarpScene::k_w) {
+        Apart out;
+        GIANT_CHECK(a.size() == k_size && b.size() == k_size);
+        if (a.size() != k_size || b.size() != k_size) return out;
+        for (u32 y = 0; y < WarpScene::k_h; ++y) {
+            for (u32 x = from; x < to; ++x) {
+                const int d = std::abs(WarpScene::px(a, x, y)[1] - WarpScene::px(b, x, y)[1]);
+                out.most = std::max(out.most, d);
+                out.many += d > 6 ? 1 : 0;
+            }
+        }
+        return out;
+    };
+    // Snow over the east half, seen from above: white there, bare ground west of it.
+    frame.sky.zone_count = 1;
+    frame.sky.zones[0] = {1000.0, 0.0, 1000.0f, 5.0f, 1.0f, {}};
+    frame.sky.zones[0].here.snow_cover = 1.0f;
+    const std::vector<u8> down = look({0.0, 60.0, 0.0}, 0.0f, -90.0f);
+    const int west = WarpScene::px(down, 8, 24)[1], east = WarpScene::px(down, 56, 24)[1];
+    std::printf("weather zone: ground %d outside, %d under its snow\n", west, east);
+    GIANT_CHECK(east > west + 60);
+    // A bank of fog 600 m off to the north: hides what is that way, nothing to its sides nor behind the eye.
+    frame.sky.zones[0] = {0.0, -600.0, 100.0f, 50.0f, 1.0f, {}};
+    const DVec3 eye{0.0, 2.0, 0.0};
+    const std::vector<u8> plain_north = look(eye, 0.0f, 0.0f), plain_south = look(eye, 180.0f, 0.0f);
+    frame.sky.zones[0].here.fog_density = 0.05f;
+    frame.sky.zones[0].here.fog_falloff = 0.01f;
+    const std::vector<u8> bank = look(eye, 0.0f, 0.0f), away = look(eye, 180.0f, 0.0f);
+    const Apart middle = apart(bank, plain_north, 26, 38), sides = apart(bank, plain_north, 0, 14), behind = apart(away, plain_south);
+    std::printf("weather zone: fog bank changes %d pixels of the middle, %d of the side, %d behind (most %d, %d, %d)\n", middle.many, sides.many,
+                behind.many, middle.most, sides.most, behind.most);
+    GIANT_CHECK(middle.many > 20 && sides.many == 0 && behind.many == 0);
+    // A great thin bank laid over that one: its own fog there, not none at all, nor the dense one's.
+    frame.sky.zone_count = 2;
+    frame.sky.zones[1] = {0.0, -600.0, 5000.0f, 50.0f, 1.0f, {}};
+    frame.sky.zones[1].here.fog_density = 0.002f;
+    frame.sky.zones[1].here.fog_falloff = 0.01f;
+    const std::vector<u8> both = look(eye, 0.0f, 0.0f);
+    frame.sky.zones[0] = frame.sky.zones[1];
+    frame.sky.zone_count = 1;
+    const std::vector<u8> thin = look(eye, 0.0f, 0.0f);
+    const Apart over = apart(both, thin), some = apart(thin, plain_north);
+    std::printf("weather zone: a thin bank over a dense one, %d pixels off the thin one alone; it changes %d\n", over.many, some.many);
+    GIANT_CHECK(over.many == 0 && some.many > 100);
+    // Zones in it (a part of the way strong, over each other and over its rim's inside) of the very same
+    // fog change nothing of it: every piece of the ray is some zone's, once.
+    frame.sky.zone_count = 4;
+    for (u32 i = 1; i < 4; ++i) {
+        frame.sky.zones[i] = frame.sky.zones[0];
+        frame.sky.zones[i].x = 150.0 * i - 300.0;
+        frame.sky.zones[i].z = -250.0 * i;
+        frame.sky.zones[i].radius = 300.0f + 100.0f * static_cast<float>(i);
+        frame.sky.zones[i].edge = 200.0f;
+        frame.sky.zones[i].strength = 0.3f * static_cast<float>(i);
+    }
+    const Apart within = apart(look(eye, 0.0f, 0.0f), thin);
+    std::printf("weather zones: three of the same fog in a bank, %d pixels off it alone (most %d)\n", within.many, within.most);
+    GIANT_CHECK(within.many == 0);
+    // Snow falling 6 km to the north, and none of it fog: curtains from the clouds' base to the ground
+    // that way, nothing over the base, nothing the other way. Without the cloud pass it is fog again.
+    frame.sky.zone_count = 1;
+    frame.sky.zones[0] = {0.0, -6000.0, 800.0f, 250.0f, 1.0f, {}, 1.0f};
+    const std::vector<u8> none_north = look(eye, 0.0f, 5.0f), none_up = look(eye, 0.0f, 50.0f), none_south = look(eye, 180.0f, 5.0f);
+    SkyPlace& snowing = frame.sky.zones[0].here;
+    snowing.fog_density = 0.01f;
+    snowing.fog_falloff = 0.001f;
+    snowing.falling_snow = 0.01f;
+    const Apart falls = apart(look(eye, 0.0f, 5.0f), none_north), over_it = apart(look(eye, 0.0f, 50.0f), none_up),
+                past_it = apart(look(eye, 180.0f, 5.0f), none_south);
+    std::printf("weather zone: snow falling far off changes %d pixels that way (most %d), %d over the clouds' base, %d the other way\n", falls.many,
+                falls.most, over_it.many, past_it.many);
+    GIANT_CHECK(falls.many > 60 && over_it.many == 0 && past_it.many == 0);
+    frame.settings.clouds = false;
+    const std::vector<u8> as_fog = look(eye, 0.0f, 5.0f);
+    snowing = {};
+    const Apart fog_alone = apart(as_fog, look(eye, 0.0f, 5.0f));
+    std::printf("weather zone: with clouds off its snow is fog, %d pixels\n", fog_alone.many);
+    GIANT_CHECK(fog_alone.many > 60);
+    frame.settings.clouds = true;
+    // Cloud over a place to the north alone, looking up that way; blue the other way.
+    frame.sky.zones[0] = {0.0, -4000.0, 2000.0f, 200.0f, 1.0f, {}};
+    const std::vector<u8> clear_north = look(eye, 0.0f, 25.0f), clear_south = look(eye, 180.0f, 25.0f);
+    frame.sky.zones[0].here.cloud_cover = 1.0f;
+    frame.sky.zones[0].here.cloud_density = 0.7f;
+    const Apart cloud = apart(look(eye, 0.0f, 25.0f), clear_north), blue = apart(look(eye, 180.0f, 25.0f), clear_south);
+    std::printf("weather zone: its clouds change %d pixels that way (most %d), %d the other (most %d)\n", cloud.many, cloud.most, blue.many, blue.most);
+    GIANT_CHECK(cloud.many > 100 && blue.many == 0);
+    // Fog over a wide soft edge comes on evenly: never less of it farther in (rings on the ground at
+    // the edge's rims, where a pixel's own distance hid the next rim from its fog; upright lines in
+    // the sky, where a ray only just missed one).
+    const auto falls_back = [&](const std::vector<u8>& foggy, const std::vector<u8>& without, bool across) {
+        int most = 0, fell = 0;
+        const u32 count = across ? WarpScene::k_w : WarpScene::k_h;
+        for (u32 i = 0; i < count; ++i) {
+            const u32 x = across ? i : WarpScene::k_w / 2, y = across ? WarpScene::k_h / 2 : WarpScene::k_h - 1 - i;
+            int changed = 0;
+            for (usize c = 0; c < 3; ++c) changed += std::abs(WarpScene::px(foggy, x, y)[c] - WarpScene::px(without, x, y)[c]);
+            most = std::max(most, changed);
+            fell = std::max(fell, most - changed);
+        }
+        std::printf("weather zone: fog over a soft edge, %d levels at most, %d back down on the way in\n", most, fell);
+        GIANT_CHECK(most > 40 && fell * 12 < most);
+    };
+    frame.view.vertical_fov_degrees = 8.0f;
+    frame.sky.zones[0] = {0.0, -2000.0, 1000.0f, 600.0f, 1.0f, {}};
+    const DVec3 high{0.0, 300.0, 0.0};
+    const std::vector<u8> bare_ground = look(high, 0.0f, -13.0f);
+    frame.sky.zones[0].here.fog_density = 0.002f;
+    frame.sky.zones[0].here.fog_falloff = 1e-5f;
+    falls_back(look(high, 0.0f, -13.0f), bare_ground, false); // (1000 to 1900 m off, from the picture's foot up)
+    frame.sky.zones[0] = {0.0, -5000.0, 3000.0f, 900.0f, 1.0f, {}};
+    const std::vector<u8> bare_sky = look(eye, 30.0f, 20.0f);
+    frame.sky.zones[0].here.fog_density = 0.0005f;
+    frame.sky.zones[0].here.fog_falloff = 1e-5f;
+    falls_back(look(eye, 30.0f, 20.0f), bare_sky, true); // (past its side, from without at the left to well in at the right)
+    frame.view.vertical_fov_degrees = 60.0f;
+    // Deep in a zone wider than can be seen: the same picture as that weather everywhere.
+    SkyPlace all;
+    all.cloud_cover = 0.95f;
+    all.cloud_density = 0.7f;
+    all.fog_density = 0.002f;
+    all.fog_falloff = 0.004f;
+    all.wetness = 0.6f;
+    all.snow_cover = 0.4f;
+    frame.sky.cloud_cover = all.cloud_cover;
+    frame.sky.cloud_density = all.cloud_density;
+    frame.sky.fog_density = all.fog_density;
+    frame.sky.fog_falloff = all.fog_falloff;
+    frame.sky.wetness = all.wetness;
+    frame.sky.snow_cover = all.snow_cover;
+    frame.sky.zone_count = 0;
+    const std::vector<u8> everywhere = look(eye, 30.0f, 5.0f);
+    frame.sky.zone_count = 1;
+    frame.sky.zones[0] = {0.0, 0.0, 200000.0f, 1000.0f, 1.0f, all};
+    frame.sky.outside.snow_cover = all.snow_cover; // (the land past the scene's ground is outside every zone)
+    const Apart same = apart(look(eye, 30.0f, 5.0f), everywhere);
+    std::printf("weather zone: within one, %d pixels apart from its weather everywhere (most %d)\n", same.many, same.most);
+    GIANT_CHECK(same.many == 0);
+    // And from high over a fog that lies low: its table's marks run on under the ground, where it is
+    // thicker without end, and none of that may come up into the picture (rings on the ground).
+    frame.sky.zone_count = 0;
+    frame.sky.cloud_cover = 0.0f;
+    frame.sky.fog_density = 0.018f;
+    frame.sky.fog_falloff = 1.0f / 60.0f;
+    const std::vector<u8> low_everywhere = look({0.0, 800.0, 0.0}, 0.0f, -45.0f);
+    frame.sky.zone_count = 1;
+    frame.sky.zones[0].here.cloud_cover = 0.0f;
+    frame.sky.zones[0].here.fog_density = 0.018f;
+    frame.sky.zones[0].here.fog_falloff = 1.0f / 60.0f;
+    const Apart from_high = apart(look({0.0, 800.0, 0.0}, 0.0f, -45.0f), low_everywhere);
+    std::printf("weather zone: low fog from high over it, %d pixels apart from the same everywhere (most %d)\n", from_high.many, from_high.most);
+    GIANT_CHECK(from_high.many == 0);
+    GIANT_CHECK(w.device->validation_errors() == 0);
 }
 
 GIANT_TEST("render: the voxel brick pool by the GPU's memory unless set") {

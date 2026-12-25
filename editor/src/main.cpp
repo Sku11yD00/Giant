@@ -1187,6 +1187,7 @@ int run(const Options& options) {
         // stamp compared, nothing more, when nothing changed), then edits since the animation last
         // looked (commands, panels): followed first, so no cell is built with a copy its entity
         // should no longer draw.
+        if (!play.playing()) meshes.poll(); // (what is read in the background, handed over a little a frame: never in play)
         meshes.follow_animations(state.scene);
         animation.follow_now(state.scene, meshes, state.scene.untaken_changes());
         cloth.follow(state.scene, state.scene.untaken_changes());
@@ -1254,6 +1255,7 @@ int run(const Options& options) {
             editor::snow_in_view(weather.ground().snow_cover, weather_cover, state.render_settings.wet_surfaces));
         input.sky = editor::weather_sky(lit.lighting, weather.shown(), weather.cloud_offset(), weather.ground(),
                                         weather.time());
+        editor::weather_sky_zones(input.sky, weather, input.view.position);
         const float lightning = editor::weather_storms(
             input.sky, weather.shown(), weather.storm_offset(), input.view.position, weather.time(),
             [&state](double x, double z) {
@@ -2009,7 +2011,7 @@ int run(const Options& options) {
         const bool playing = play.before_step(state.scene, state.camera, state.scene_generation, game_delta);
         window->set_relative_mouse(playing && !menus.paused() && !(state.pause.on && !photo.on())); // mouse look (a menu, paused: the pointer is free)
         weather.update(saves.weather() != nullptr ? *saves.weather() : state.scene.weather, game_delta, state.camera.position,
-                       state.scene_generation); // after the panels' changes (a loaded game's shown over the scene's)
+                       state.scene_generation, state.scene.weather_zones); // after the panels' changes (a loaded game's shown over the scene's)
         // Play moves the time on, and simulating when asked to (`simulate` with `clock`).
         time_of_day.update(state.scene.clock, game_delta, state.clock_runs(playing, physics.simulating()),
                            state.scene_generation);

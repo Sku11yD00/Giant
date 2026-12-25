@@ -1,0 +1,254 @@
+// Weather zones' commands (world/weather_zone.h): set_weather_zone,
+// remove_weather_zone, get_weather_zones: places with a weather of their own.
+// Scene data (saved, undoable); a change can come in over seconds (view only:
+// the scene holds where it is going).
+#include "editor_commands.h"
+#include "game_saves.h"
+#include "weather_state.h"
+
+#include "giant/core/assert.h"
+#include "giant/world/weather.h"
+#include "giant/world/weather_zone.h"
+
+#include <algorithm>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace giant::editor {
+
+namespace {
+
+using ai::CommandContext;
+using ai::CommandResult;
+using ai::Json;
+
+void add(ai::CommandRegistry& registry, ai::CommandDesc desc) {
+    const bool added = registry.add(std::move(desc));
+    GIANT_ASSERT(added, "a weather zone command is registered twice");
+}
+
+Json name_schema() { return {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_name_bytes}}; }
+Json number(double lo, double hi, const char* description) {
+    return {{"type", "number"}, {"minimum", lo}, {"maximum", hi}, {"description", description}};
+}
+
+Json local_json(const world::LocalWeather& w) {
+    return {{"cloud_cover", w.cloud_cover},     {"cloud_density", w.cloud_density}, {"wind_direction_degrees", w.wind_direction_degrees},
+            {"wind_speed", w.wind_speed},       {"fog_density", w.fog_density},     {"fog_height", w.fog_height},
+            {"haze", w.haze},                   {"precipitation", w.precipitation}, {"temperature", w.temperature},
+            {"wetness", w.wetness},             {"snow_cover", w.snow_cover},       {"ice", w.ice}};
+}
+
+// How much a zone has the view now: as shown (mid-change), else as set.
+float in_view(const EditorState& state, const world::WeatherZone& z) {
+    if (state.weather != nullptr && state.weather->zone_remaining(z.name) > 0.0) {
+        for (const WeatherState::Zone& shown : state.weather->zones()) {
+            if (shown.zone.name == z.name) return world::weather_zone_weight(shown.zone, state.camera.position.x, state.camera.position.z);
+        }
+    }
+    return world::weather_zone_weight(z, state.camera.position.x, state.camera.position.z);
+}
+
+// The weather the zones stand in: a loaded game's over the scene's.
+const std::optional<world::Weather>& weather_round(const EditorState& state) {
+    return state.saves != nullptr && state.saves->weather() != nullptr ? *state.saves->weather() : state.scene.weather;
+}
+
+Json zone_json(const EditorState& state, const world::WeatherZone& z) {
+    Json one{{"name", z.name},     {"x", z.x},
+             {"z", z.z},           {"radius", z.radius},
+             {"edge", z.edge},     {"strength", z.strength},
+             {"enabled", z.enabled}, {"weather", local_json(z.weather)},
+             {"view_in", in_view(state, z)}};
+    // The ground there now, whoever is near it (null: not shown yet).
+    one["ground"] = nullptr;
+    if (state.weather != nullptr) {
+        for (const WeatherState::Zone& shown : state.weather->zones()) {
+            if (shown.zone.name != z.name) continue;
+            one["ground"] = {{"wetness", shown.ground.wetness}, {"snow_cover", shown.ground.snow_cover}, {"ice", shown.ground.ice}};
+        }
+    }
+    return one;
+}
+
+Json zones_report(const EditorState& state, const std::string& only = {}) {
+    Json zones = Json::array();
+    usize inside = 0;
+    const std::vector<world::WeatherZone>& list = state.scene.weather_zones;
+    for (const world::WeatherZone& z : list) {
+        if (in_view(state, z) > 0.0f) ++inside;
+        if (only.empty() || z.name == only) zones.push_back(zone_json(state, z));
+    }
+    return {{"zones", std::move(zones)},
+            {"count", list.size()},
+            {"most", world::k_max_weather_zones},
+            {"view_in", inside},
+            {"scene_has_weather", weather_round(state).has_value()}};
+}
+
+void put_zones(EditorState& state, CommandContext& context, std::vector<world::WeatherZone> to) {
+    std::vector<world::WeatherZone> before = state.scene.weather_zones;
+    state.scene.weather_zones = to;
+    context.record(scene_change(
+        state, [&state, before = std::move(before)] { state.scene.weather_zones = before; },
+        [&state, to = std::move(to)] { state.scene.weather_zones = to; }));
+}
+
+auto find_named(std::vector<world::WeatherZone>& list, const std::string& name) {
+    return std::find_if(list.begin(), list.end(), [&](const world::WeatherZone& z) { return z.name == name; });
+}
+
+} // namespace
+
+void register_weather_zone_commands(ai::CommandRegistry& registry, EditorState& state) {
+    Json presets = Json::array();
+    for (const std::string_view name : world::weather_preset_names()) presets.push_back(std::string(name));
+    add(registry,
+        {"set_weather_zone",
+         "Makes or changes a weather zone, by `name`: a circle on the ground with a weather of its own in the scene's "
+         "(a snowed-in pass, a wood always in fog, a rainy coast), whatever the height. A new one stands at `x`, `z` "
+         "(default: under the view), `radius` metres (default 600) with its weather coming in over `edge` metres in "
+         "from the rim (default a third of the radius), and starts from `preset` if given, else from the scene's "
+         "weather; then the fields given are set, the rest stay. A zone sets only what belongs to a place: clouds' "
+         "cover and density, wind near the ground, fog, haze, rain or snow, temperature, and its ground, which wets, "
+         "dries, snows over and thaws under the zone's own weather whether anyone is there or not. The clouds' "
+         "height, size and drift, thunderstorms, high clouds, rainbow and aurora are the scene's (set_weather), one "
+         "sky for all. Where zones meet, the later made lies over the earlier. `strength` 0 to 1; `enabled` false: "
+         "kept but not there. `over_seconds` brings the change in over that long (a new one comes up from nothing; a "
+         "changed place or radius travels there). Needs a scene with weather to show. At most 64. Saved with the "
+         "scene or world. Undoable. Returns the zone as get_weather_zones shows it.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", {"name"}},
+              {"properties",
+               {{"name", name_schema()},
+                {"preset", {{"enum", presets}, {"description", "A weather to start from."}}},
+                {"x", number(-1e8, 1e8, "World metres: its middle.")},
+                {"z", number(-1e8, 1e8, "World metres: its middle.")},
+                {"radius", number(world::k_least_zone_radius, world::k_most_zone_radius, "Metres: none of it from here out.")},
+                {"edge", number(1, world::k_most_zone_radius, "Metres in from the rim over which it comes in, at most the radius.")},
+                {"strength", number(0, 1, "How much of it at most. Default 1.")},
+                {"enabled", {{"type", "boolean"}}},
+                {"cloud_cover", number(0, 1, "0 clear to 1 overcast.")},
+                {"cloud_density", number(0, 1, "How thick and dark the clouds are.")},
+                {"wind_direction_degrees", number(-360, 360, "Where the wind blows to (0 north, 90 east).")},
+                {"wind_speed", number(0, 200, "Metres a second.")},
+                {"fog_density", number(0, 1, "Ground fog: 0.6 hides things about 85 m away, 1 about 15 m.")},
+                {"fog_height", number(1, 10000, "Metres: the fog thins by half each this much higher.")},
+                {"haze", number(0, 10, "Dust and moisture in the air.")},
+                {"precipitation", number(0, 1, "How hard it rains or snows.")},
+                {"temperature", number(-50, 50, "Degrees Celsius: snow at -1 and below, rain at 2 and above.")},
+                {"wetness", number(0, 1, "How wet its ground is, now and as the scene starts.")},
+                {"snow_cover", number(0, 1, "How much snow lies there, now and as the scene starts.")},
+                {"ice", number(0, 1, "How much its still water is frozen over, now and as the scene starts.")},
+                {"over_seconds", number(0, 3600, "Bring the change in over this long. Default 0.")}}}},
+         false,
+         [&state](const Json& args, CommandContext& context) {
+             const std::string name = args["name"].get<std::string>();
+             std::vector<world::WeatherZone> to = state.scene.weather_zones;
+             auto at = find_named(to, name);
+             const bool made = at == to.end();
+             if (made) {
+                 if (to.size() >= world::k_max_weather_zones) {
+                     return CommandResult::failure("there are " + std::to_string(world::k_max_weather_zones) +
+                                                   " weather zones already (the most): remove one");
+                 }
+                 to.push_back({});
+                 at = to.end() - 1;
+                 at->name = name;
+                 at->x = state.camera.position.x;
+                 at->z = state.camera.position.z;
+                 at->weather = world::local_weather(weather_round(state).value_or(world::Weather{}));
+             }
+             world::WeatherZone& z = *at;
+             if (args.contains("preset")) {
+                 const std::optional<world::Weather> p = world::weather_preset(args["preset"].get<std::string>());
+                 if (!p) return CommandResult::failure("no such preset");
+                 z.weather = world::local_weather(*p);
+             }
+             z.x = args.value("x", z.x);
+             z.z = args.value("z", z.z);
+             z.radius = args.value("radius", z.radius);
+             // (Not given: a third of a new one's radius; an old one's, never past its new radius.)
+             z.edge = args.contains("edge") ? args["edge"].get<float>() : made ? z.radius / 3.0f : std::min(z.edge, z.radius);
+             z.strength = args.value("strength", z.strength);
+             z.enabled = args.value("enabled", z.enabled);
+             const auto field = [&args](const char* key, float& out) { out = args.value(key, out); };
+             world::LocalWeather& w = z.weather;
+             field("cloud_cover", w.cloud_cover);
+             field("cloud_density", w.cloud_density);
+             field("wind_direction_degrees", w.wind_direction_degrees);
+             field("wind_speed", w.wind_speed);
+             field("fog_density", w.fog_density);
+             field("fog_height", w.fog_height);
+             field("haze", w.haze);
+             field("precipitation", w.precipitation);
+             field("temperature", w.temperature);
+             field("wetness", w.wetness);
+             field("snow_cover", w.snow_cover);
+             field("ice", w.ice);
+             if (std::string problem = world::weather_zone_problem(z); !problem.empty()) {
+                 return CommandResult::failure(std::move(problem));
+             }
+             const world::WeatherZone set = z;
+             if (state.weather != nullptr) {
+                 if (made) state.weather->new_zone(set);
+                 state.weather->transition_zone(name, args.value("over_seconds", 0.0));
+                 // Ground values given: the ground is there now, the others as the weather has left them.
+                 const auto given = [&](const char* key, float value) { return args.contains(key) ? std::optional<float>(value) : std::nullopt; };
+                 if (!made) {
+                     state.weather->change_zone_ground(name, given("wetness", w.wetness), given("snow_cover", w.snow_cover), given("ice", w.ice));
+                 }
+                 // One made without a weather of its own: its ground goes on from the ground there now.
+                 if (made && !args.contains("preset") && state.weather->ground_on()) {
+                     state.weather->set_zone_ground(name, state.weather->ground_at(set.x, set.z));
+                     state.weather->change_zone_ground(name, given("wetness", w.wetness), given("snow_cover", w.snow_cover), given("ice", w.ice));
+                 }
+             }
+             if (to != state.scene.weather_zones) put_zones(state, context, std::move(to));
+             return CommandResult::success(zone_json(state, set));
+         }});
+
+    add(registry,
+        {"remove_weather_zone",
+         "Takes a weather zone away (set_weather_zone) by `name`, or every one with `all` true. (To let one fade out, "
+         "set its strength to 0 over_seconds first.) Undoable. Returns get_weather_zones's report.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"properties", {{"name", name_schema()}, {"all", {{"type", "boolean"}}}}}},
+         false,
+         [&state](const Json& args, CommandContext& context) {
+             std::vector<world::WeatherZone> to;
+             if (args.value("all", false)) {
+                 if (args.contains("name")) return CommandResult::failure("give `name` or `all`, not both");
+             } else {
+                 if (!args.contains("name")) return CommandResult::failure("give the weather zone's `name` (or `all` true)");
+                 const std::string name = args["name"].get<std::string>();
+                 to = state.scene.weather_zones;
+                 const auto at = find_named(to, name);
+                 if (at == to.end()) return CommandResult::failure("there is no weather zone '" + name + "'");
+                 to.erase(at);
+             }
+             if (to != state.scene.weather_zones) put_zones(state, context, std::move(to));
+             return CommandResult::success(zones_report(state));
+         }});
+
+    add(registry,
+        {"get_weather_zones",
+         "The weather zones (set_weather_zone) in the order they were made: each one's place, radius, edge, strength, "
+         "enabled, weather, its ground now (wetness, snow_cover, ice; null: not shown yet) and `view_in` (how much it "
+         "has the view, 0 to 1). `name`: that one only. With them `count`, `most`, `view_in` (how many have the view) "
+         "and `scene_has_weather` (false: set_weather first, or no zone shows).",
+         Json{{"type", "object"}, {"additionalProperties", false}, {"properties", {{"name", name_schema()}}}},
+         true,
+         [&state](const Json& args, CommandContext&) {
+             const std::string only = args.value("name", std::string());
+             if (!only.empty() && find_named(state.scene.weather_zones, only) == state.scene.weather_zones.end()) {
+                 return CommandResult::failure("there is no weather zone '" + only + "'");
+             }
+             return CommandResult::success(zones_report(state, only));
+         }});
+}
+
+} // namespace giant::editor

@@ -410,7 +410,7 @@ Scene::Scene(const Scene& other)
       person_looks(other.person_looks), people(other.people), next_person_id(other.next_person_id),
       routines(other.routines), behaviours(other.behaviours), routes(other.routes),
       particle_looks(other.particle_looks), effects(other.effects), cutscenes(other.cutscenes),
-      sound_emitters(other.sound_emitters), reverb_zones(other.reverb_zones), look_zones(other.look_zones),
+      sound_emitters(other.sound_emitters), reverb_zones(other.reverb_zones), look_zones(other.look_zones), weather_zones(other.weather_zones),
       m_character_animations(other.m_character_animations),
       m_character_animations_stamp(other.m_character_animations_stamp), m_entities(other.m_entities),
       m_index(other.m_index),
@@ -426,7 +426,7 @@ Scene::Scene(Scene&& other) noexcept
       routines(std::move(other.routines)), behaviours(std::move(other.behaviours)), routes(std::move(other.routes)),
       particle_looks(std::move(other.particle_looks)),
       effects(std::move(other.effects)), cutscenes(std::move(other.cutscenes)),
-      sound_emitters(std::move(other.sound_emitters)), reverb_zones(std::move(other.reverb_zones)), look_zones(std::move(other.look_zones)), m_character_animations(std::move(other.m_character_animations)),
+      sound_emitters(std::move(other.sound_emitters)), reverb_zones(std::move(other.reverb_zones)), look_zones(std::move(other.look_zones)), weather_zones(std::move(other.weather_zones)), m_character_animations(std::move(other.m_character_animations)),
       m_character_animations_stamp(other.m_character_animations_stamp), m_entities(std::move(other.m_entities)),
       m_index(std::move(other.m_index)), m_next_id(other.m_next_id), m_damage(std::move(other.m_damage)),
       m_kept_kits(std::move(other.m_kept_kits)), m_game(std::move(other.m_game)),
@@ -492,6 +492,7 @@ Scene& Scene::operator=(Scene&& other) noexcept {
         sound_emitters = std::move(other.sound_emitters);
         reverb_zones = std::move(other.reverb_zones);
         look_zones = std::move(other.look_zones);
+        weather_zones = std::move(other.weather_zones);
         m_entities = std::move(other.m_entities);
         m_index = std::move(other.m_index);
         m_next_id = other.m_next_id;
@@ -1312,6 +1313,35 @@ Json look_zones_json(std::span<const LookZone> zones) {
         if (l.exposure != 0.0f) one["exposure"] = l.exposure;
         if (l.saturation != 1.0f) one["saturation"] = l.saturation;
         if (l.contrast != 1.0f) one["contrast"] = l.contrast;
+        list.push_back(std::move(one));
+    }
+    return list;
+}
+
+Json weather_zones_json(std::span<const WeatherZone> zones) {
+    Json list = Json::array();
+    for (const WeatherZone& z : zones) {
+        const LocalWeather& w = z.weather;
+        Json one{{"name", z.name},
+                 {"x", z.x},
+                 {"z", z.z},
+                 {"radius", z.radius},
+                 {"edge", z.edge},
+                 {"weather",
+                  {{"cloud_cover", w.cloud_cover},
+                   {"cloud_density", w.cloud_density},
+                   {"wind_direction_degrees", w.wind_direction_degrees},
+                   {"wind_speed", w.wind_speed},
+                   {"fog_density", w.fog_density},
+                   {"fog_height", w.fog_height},
+                   {"haze", w.haze},
+                   {"precipitation", w.precipitation},
+                   {"temperature", w.temperature},
+                   {"wetness", w.wetness},
+                   {"snow_cover", w.snow_cover},
+                   {"ice", w.ice}}}};
+        if (z.strength != 1.0f) one["strength"] = z.strength;
+        if (!z.enabled) one["enabled"] = false;
         list.push_back(std::move(one));
     }
     return list;
@@ -2495,6 +2525,7 @@ std::string save_scene(const Scene& scene) {
     if (!scene.sound_emitters.empty()) out["sound_emitters"] = sound_emitters_json(scene.sound_emitters);
     if (!scene.reverb_zones.empty()) out["reverb_zones"] = reverb_zones_json(scene.reverb_zones);
     if (!scene.look_zones.empty()) out["look_zones"] = look_zones_json(scene.look_zones);
+    if (!scene.weather_zones.empty()) out["weather_zones"] = weather_zones_json(scene.weather_zones);
     if (const Terrain& t = scene.terrain;
         !t.empty() || t.samples() != k_default_terrain_samples || !(t.material == TerrainMaterial{})) {
         out["terrain"] = terrain_json(t);
@@ -3596,6 +3627,40 @@ void read_look_zones(Reader& root, std::vector<LookZone>& out, std::string& erro
         r.number("contrast", l.contrast, 0.5, 2);
         if (r.ok()) {
             if (const std::string bad = look_zone_problem(z); !bad.empty()) r.fail("", bad);
+        }
+    });
+}
+
+void read_weather_zones(Reader& root, std::vector<WeatherZone>& out, std::string& error) {
+    read_named_list(root, "weather_zones", k_max_weather_zones, out, error, [&](Reader& r, const std::string& path, WeatherZone& z) {
+        r.string("name", z.name, true, k_max_name_bytes);
+        r.get("x", true);
+        r.number("x", z.x, -1e8, 1e8);
+        r.get("z", true);
+        r.number("z", z.z, -1e8, 1e8);
+        r.number("radius", z.radius, k_least_zone_radius, k_most_zone_radius);
+        r.number("edge", z.edge, 1, k_most_zone_radius);
+        r.number("strength", z.strength, 0, 1);
+        r.boolean("enabled", z.enabled);
+        if (const Json* own = r.get("weather", false); own != nullptr && r.ok()) {
+            Reader wr(*own, path + ".weather", error);
+            LocalWeather& w = z.weather;
+            wr.number("cloud_cover", w.cloud_cover, 0, 1);
+            wr.number("cloud_density", w.cloud_density, 0, 1);
+            wr.number("wind_direction_degrees", w.wind_direction_degrees, -360, 360);
+            wr.number("wind_speed", w.wind_speed, 0, 200);
+            wr.number("fog_density", w.fog_density, 0, 1);
+            wr.number("fog_height", w.fog_height, 1, 10000);
+            wr.number("haze", w.haze, 0, 10);
+            wr.number("precipitation", w.precipitation, 0, 1);
+            wr.number("temperature", w.temperature, -50, 50);
+            wr.number("wetness", w.wetness, 0, 1);
+            wr.number("snow_cover", w.snow_cover, 0, 1);
+            wr.number("ice", w.ice, 0, 1);
+            wr.finish();
+        }
+        if (r.ok()) {
+            if (const std::string bad = weather_zone_problem(z); !bad.empty()) r.fail("", bad);
         }
     });
 }
@@ -6004,6 +6069,7 @@ std::optional<LoadError> load_scene(std::string_view text, Scene& out) {
     read_sound_emitters(root, scene.sound_emitters, error);
     read_reverb_zones(root, scene.reverb_zones, error);
     read_look_zones(root, scene.look_zones, error);
+    read_weather_zones(root, scene.weather_zones, error);
     if (const Json* terrain = root.get("terrain", false); terrain != nullptr && root.ok()) {
         read_terrain(*terrain, scene.terrain, error);
     }
@@ -6167,6 +6233,7 @@ std::string save_world_index(const WorldIndex& world) {
     if (!world.sound_emitters.empty()) out["sound_emitters"] = sound_emitters_json(world.sound_emitters);
     if (!world.reverb_zones.empty()) out["reverb_zones"] = reverb_zones_json(world.reverb_zones);
     if (!world.look_zones.empty()) out["look_zones"] = look_zones_json(world.look_zones);
+    if (!world.weather_zones.empty()) out["weather_zones"] = weather_zones_json(world.weather_zones);
     std::vector<std::string> meshes = world.meshes;
     std::sort(meshes.begin(), meshes.end());
     meshes.erase(std::unique(meshes.begin(), meshes.end()), meshes.end());
@@ -6259,6 +6326,7 @@ std::optional<LoadError> load_world_index(std::string_view text, WorldIndex& out
     read_sound_emitters(root, world.sound_emitters, error);
     read_reverb_zones(root, world.reverb_zones, error);
     read_look_zones(root, world.look_zones, error);
+    read_weather_zones(root, world.weather_zones, error);
     if (const Json* meshes = root.get("meshes", false); meshes != nullptr && root.ok()) {
         if (!meshes->is_array()) {
             root.fail("meshes", "must be an array of paths");
