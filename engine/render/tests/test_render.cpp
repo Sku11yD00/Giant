@@ -5036,6 +5036,156 @@ GIANT_TEST("render: d3d12 after rain the flat ground holds mirror puddles that g
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 on a road rain gathers in its tracks, sides and holes, freezes there, and snow is packed where wheels run") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 192, k_h = 128;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // A road 8 m wide along z (two lanes: wheels 1.2 m and 2.8 m from its middle), a repeat of its
+    // texture 4 m, seen from 7.5 m straight above: a pixel is 5.5 cm.
+    constexpr float k_side = 4.0f;
+    constexpr double k_height = 7.5;
+    geometry::TriangleMesh slab;
+    for (const float z : {-40.0f, 40.0f}) {
+        for (const float x : {-k_side, k_side}) {
+            geometry::Vertex v;
+            v.position = {x, 0.0f, z};
+            v.normal = {0.0f, 1.0f, 0.0f};
+            v.uv = {x * 0.25f, z * 0.25f};
+            slab.vertices.push_back(v);
+        }
+    }
+    slab.indices = {0, 2, 1, 1, 2, 3};
+    const MeshId mesh = renderer->add_mesh(geometry::build_clusters(slab));
+    GIANT_CHECK(mesh != k_no_mesh);
+    std::vector<Instance> instances(1);
+    instances[0].mesh = mesh;
+    instances[0].laid = true;
+    instances[0].always_mesh = true;
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.12f, 0.12f, 0.12f};
+    materials[0].roughness = 0.85f;
+    materials[0].road_side = k_side;
+    materials[0].road_repeat = 4.0f;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    frame.settings.physical_sky = false;
+    frame.settings.tone_mapper = ToneMapper::linear;
+    frame.view.position = {0.0, k_height, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -1.5707963f);
+    frame.view.vertical_fov_degrees = 50.0f;
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.0f, 0.5f, 0.8f});
+    frame.lighting.sun_light = {1.0f, 1.0f, 1.0f};
+    frame.lighting.sky_light = {0.3f, 0.3f, 0.3f};
+    frame.lighting.ground_light = {0.1f, 0.1f, 0.1f};
+    frame.sky.on = true;
+    const auto draw = [&](float wet, float snow, float ice, float puddles, float tracks) {
+        frame.sky.wetness = wet;
+        frame.sky.snow_cover = snow;
+        frame.sky.ice = ice;
+        materials[0].road_puddles = puddles;
+        materials[0].road_tracks = tracks;
+        for (int i = 0; i < 4; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        auto pixels = device->read_texture(target);
+        GIANT_CHECK(pixels.size() == usize{k_w} * k_h * 4);
+        pixels.resize(usize{k_w} * k_h * 4);
+        return pixels;
+    };
+    const auto level = [&](const std::vector<u8>& p, u32 x, u32 y) {
+        const usize i = (usize{y} * k_w + x) * 4;
+        return int{p[i]} + int{p[i + 1]} + int{p[i + 2]};
+    };
+    // Metres from the road's middle at a column, and the mean over the columns `from` to `to` of it.
+    const double metre = 2.0 * k_height * std::tan(degrees_to_radians(25.0f)) / k_h;
+    const auto over = [&](double from, double to, const auto& value) {
+        double sum = 0.0;
+        int n = 0;
+        for (u32 x = 0; x < k_w; ++x) {
+            const double off = std::abs((static_cast<double>(x) + 0.5 - 0.5 * k_w) * metre);
+            if (off < from || off > to) continue;
+            for (u32 y = 0; y < k_h; ++y) {
+                sum += value(x, y);
+                ++n;
+            }
+        }
+        return n > 0 ? sum / n : 0.0;
+    };
+    // Snow: packed (greyer) in the four tracks, whole between them; with no tracks, even.
+    const auto driven = draw(0.0f, 0.9f, 0.0f, 1.0f, 1.0f);
+    const auto untouched = draw(0.0f, 0.9f, 0.0f, 1.0f, 0.0f);
+    const auto shade_of = [&](const std::vector<u8>& p) { return [&p, &level](u32 x, u32 y) { return level(p, x, y); }; };
+    const double tracks = 0.5 * (over(1.1, 1.3, shade_of(driven)) + over(2.7, 2.9, shade_of(driven)));
+    const double between = 0.5 * (over(0.0, 0.3, shade_of(driven)) + over(1.9, 2.1, shade_of(driven)));
+    const double even = 0.5 * (over(1.1, 1.3, shade_of(untouched)) + over(2.7, 2.9, shade_of(untouched)));
+    std::printf("road snow: tracks %.0f, between %.0f, no tracks there %.0f\n", tracks, between, even);
+    GIANT_CHECK(tracks < between * 0.85);
+    GIANT_CHECK(std::abs(even - between) < between * 0.08);
+    // Rain: the water its section gathers (against the same road with no section to gather it) lies
+    // along its sides and in its tracks, not on its crown.
+    const auto gathered = draw(0.7f, 0.0f, 0.0f, 1.0f, 1.0f);
+    const auto level_road = draw(0.7f, 0.0f, 0.0f, 0.0f, 1.0f);
+    const auto more = [&](u32 x, u32 y) { return std::abs(level(gathered, x, y) - level(level_road, x, y)) > 4 ? 1.0 : 0.0; };
+    const double sides = over(3.3, 3.8, more), in_tracks = over(1.1, 1.3, more), crown = over(0.0, 0.4, more);
+    std::printf("road rain: share changed by its section: sides %.3f, tracks %.3f, crown %.3f\n", sides, in_tracks, crown);
+    GIANT_CHECK(sides > 0.05 && sides > crown * 2.0);
+    // A hole holds water while the road round it has none (a little wet), seen as it freezes: pale
+    // ice in the hole, and nothing changed on the road.
+    std::vector<Decal> decals(1);
+    decals[0].position = {0.0, 0.0, 0.0};
+    decals[0].size = {2.0f, 1.0f, 2.0f};
+    decals[0].shape = DecalShape::disc;
+    decals[0].base_color = {0.05f, 0.05f, 0.05f};
+    decals[0].softness = 0.3f;
+    decals[0].depth = 0.12f;
+    frame.decals = decals;
+    const auto pool = draw(0.25f, 0.0f, 0.0f, 0.0f, 1.0f);
+    const auto frozen = draw(0.25f, 0.0f, 1.0f, 0.0f, 1.0f);
+    int iced = 0, elsewhere = 0;
+    for (u32 y = 0; y < k_h; ++y) {
+        for (u32 x = 0; x < k_w; ++x) {
+            const double dx = (x + 0.5 - 0.5 * k_w) * metre, dy = (y + 0.5 - 0.5 * k_h) * metre;
+            const double r = std::sqrt(dx * dx + dy * dy);
+            const bool paler = level(frozen, x, y) > level(pool, x, y) + 20;
+            iced += r < 0.6 && paler ? 1 : 0;
+            elsewhere += r > 1.3 && std::abs(level(frozen, x, y) - level(pool, x, y)) > 4 ? 1 : 0;
+        }
+    }
+    const int hole_pixels = static_cast<int>(3.14159 * 0.36 / (metre * metre));
+    std::printf("road hole: iced %d of %d, on the road %d\n", iced, hole_pixels, elsewhere);
+    GIANT_CHECK(iced > hole_pixels / 2);
+    GIANT_CHECK(elsewhere < 20);
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 high clouds are pale wisps over a clear sky, drawn out one way, the same whatever the wind, off with the clouds and from above them") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;

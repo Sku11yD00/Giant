@@ -190,6 +190,9 @@ struct Lamp {
     float height = 1.0f;          // rect: metres, 0.01 to 100, along its own Z (before its scale)
     bool shadows = false;         // casts shadows (the nearest few in view)
     float shadow_near = 0.1f;     // metres, 0.01 to 10: nothing nearer the light casts (its own shade)
+    // Lit only while it is dark out: it comes on at dusk (sooner under a dark sky) and goes off at
+    // dawn, each lamp at a moment of its own, and the glow of the surface that carries it with it.
+    bool at_night = false;
     bool operator==(const Lamp&) const = default;
 };
 

@@ -184,7 +184,8 @@ Json entity_json(const Entity& e) {
                      {"width", l.width},
                      {"height", l.height},
                      {"shadows", l.shadows},
-                     {"shadow_near", l.shadow_near}};
+                     {"shadow_near", l.shadow_near},
+                     {"at_night", l.at_night}};
     }
     if (!(e.mirror == world::Mirror{})) {
         const world::Mirror& m = e.mirror; // kept while off
@@ -432,6 +433,9 @@ Json entity_properties() {
             {"shadows", {{"type", "boolean"},
                          {"description", "It casts shadows (the nearest 128 lamps in view that cast do; a "
                                          "point or rect lamp costs six times a spot). Default off."}}},
+            {"at_night", {{"type", "boolean"},
+                          {"description", "Lit only while it is dark out: on at dusk (sooner under a dark sky), off at "
+                                          "dawn, by the scene's clock or its sun. Default false."}}},
             {"shadow_near", number(0.01, 10, "Metres from the light within which nothing casts (so its own "
                                              "lantern glass or shade does not darken everything). Default 0.1.")}}},
           {"description", "A light it carries (a lamp, a lantern, a street light, a window's glow), drawn in the "
@@ -812,6 +816,7 @@ std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
         e.lamp.height = l.value("height", e.lamp.height);
         e.lamp.shadows = l.value("shadows", e.lamp.shadows);
         e.lamp.shadow_near = l.value("shadow_near", e.lamp.shadow_near);
+        e.lamp.at_night = l.value("at_night", e.lamp.at_night);
     }
     if (args.contains("mirror")) {
         const Json& m = args["mirror"];

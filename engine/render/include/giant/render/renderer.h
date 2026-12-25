@@ -1108,6 +1108,7 @@ struct LocalLight {
     // within. The same frame to frame, unique among the frame's lights (and their shadow ids).
     u32 room_id = 0;
     float shadow_near = 0.1f;   // metres: nothing nearer the light than this casts (its own lamp's shade)
+    u32 mark = 0;               // the caller's own (not read here)
 };
 // Lights one frame shades at most (the nearest of FrameInput::lights in
 // view), and at most per cluster of the screen (the nearest again).

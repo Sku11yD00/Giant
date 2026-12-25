@@ -181,6 +181,7 @@ std::optional<world::Kit> roadside_kit(std::string_view name) {
         glass.lamp.intensity = 14.0f;
         glass.lamp.range = 16.0f;
         glass.lamp.source_radius = 0.12f;
+        glass.lamp.at_night = true;
         kit.strength = 2500.0f;
     } else if (sign_speed(name) > 0) {
         // (Round, facing the traffic coming to it: -x.)

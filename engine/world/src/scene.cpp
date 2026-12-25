@@ -1011,6 +1011,7 @@ Json lamp_json(const Lamp& l) {
                 {"source_radius", l.source_radius},
                 {"shadows", l.shadows},
                 {"shadow_near", l.shadow_near}};
+    if (l.at_night) out["at_night"] = true;
     if (l.kind == LampKind::rect || l.width != Lamp{}.width || l.height != Lamp{}.height) {
         out["width"] = l.width; // (left out where unused: older scenes read the same)
         out["height"] = l.height;
@@ -4000,6 +4001,7 @@ void read_lamp(Reader& r, const std::string& path, Lamp& l, std::string& error) 
         lr.number("height", l.height, 0.01, 100);
         lr.boolean("shadows", l.shadows);
         lr.number("shadow_near", l.shadow_near, 0.01, 10);
+        lr.boolean("at_night", l.at_night);
         lr.finish();
     }
 }

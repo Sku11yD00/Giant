@@ -247,6 +247,16 @@ struct SceneFrame {
     bool eye_refused = false; // (the same, for eyes)
     bool hair_cards_refused = false; // (and for hair cards)
 
+    // Lamps lit only at night (world::Lamp::at_night): marked k_night_lamp in `lights`, and the
+    // materials of what carries them, with the glow they were given (lit_at_night).
+    static constexpr u32 k_night_lamp = 1;
+    struct NightGlow {
+        u32 material = 0;
+        Vec3 emissive{};
+    };
+    std::vector<NightGlow> night_glows;
+    bool carries_night_lamp = false; // (while what carries one is emitted)
+
     struct MaterialKey {
         // The values, the texture refs, 1 for the ground's terrain material,
         // then two-sided, translucency, alpha cutoff and canopy; then skin:
@@ -457,6 +467,14 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
 world::Transform place(const world::Transform& parent, const world::Transform& child);
 
 render::Lighting scene_lighting(const world::Lighting& lighting, std::optional<float> daylight = std::nullopt);
+
+// How dark it is out, in degrees the sun lies under where lamps come on (negative: day). They come on
+// with the sun a little over the horizon, sooner under a sky full of cloud (0 to 1).
+float darkness_out(float sun_elevation_degrees, float cloud_cover);
+// The frame's lamps lit only at night (world::Lamp::at_night) by that: those off left out of its
+// lights, each on at a moment of its own near dusk, and the glow of what carries them with them.
+// Called once a frame, after scene_frame.
+void lit_at_night(SceneFrame& frame, float darkness);
 
 // Keeps the renderer's painted terrain tiles (Renderer::set_terrain_paint)
 // the terrain's, with the ground recipe's trails and roads painted over

@@ -8,10 +8,13 @@
 #include "giant/rhi/rhi.h"
 #include "gltf_test_files.h"
 
+#include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <limits>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -814,6 +817,53 @@ GIANT_TEST("scene cells: a placed kit with a piece in parts moves in place, each
     GIANT_CHECK(now[0].position.x == 12.0 && now[1].position.x == 12.0 && now[2].position.x == 15.0 &&
                 now[3].position.x == 20.0);
     GIANT_CHECK(now[0].mesh == loaded.mesh->parts[0].id && now[1].mesh == loaded.mesh->parts[1].id);
+}
+
+GIANT_TEST("scene cells: a lamp lit only at night comes on at dusk with the glow of what carries it, others burn on") {
+    Cells c;
+    if (c.renderer == nullptr) return;
+    constexpr int k_lamps = 40;
+    const auto lamp = [&](double x, bool at_night) {
+        world::Entity e;
+        e.transform.position = {x, 3.0, 5.0};
+        e.material.emissive = {2.0f, 1.0f, 0.5f};
+        e.lamp.on = true;
+        e.lamp.intensity = 8.0f;
+        e.lamp.at_night = at_night;
+        return c.scene.add(e);
+    };
+    for (int i = 0; i < k_lamps; ++i) lamp(1.0 + i, true);
+    lamp(50.0, false);
+    // How many lamps the frame has at a darkness, their light in all, and the glows of the two materials.
+    const auto at = [&](float darkness) {
+        c.build();
+        lit_at_night(c.frame, darkness);
+        float light = 0.0f, least = 1e9f, most = 0.0f;
+        for (const render::LocalLight& l : c.frame.lights) light += l.intensity;
+        for (const render::Instance& i : c.live()) {
+            const float glow = c.frame.materials[i.material].emissive.x;
+            least = std::min(least, glow);
+            most = std::max(most, glow);
+        }
+        return std::array<float, 4>{static_cast<float>(c.frame.lights.size()), light, least, most};
+    };
+    const std::array<float, 4> day = at(-30.0f), dusk = at(0.3f), night = at(20.0f), again = at(-30.0f);
+    GIANT_CHECK(day[0] == 1.0f && day[1] == 8.0f && day[2] == 0.0f && day[3] == 2.0f);
+    GIANT_CHECK(night[0] == k_lamps + 1.0f && night[1] == 8.0f * (k_lamps + 1) && night[2] == 2.0f);
+    // At dusk some are on and some not yet, and the glow is part way.
+    GIANT_CHECK(dusk[0] > 1.0f + k_lamps * 0.25f && dusk[0] < 1.0f + k_lamps);
+    GIANT_CHECK(dusk[2] > 0.0f && dusk[2] < 2.0f && dusk[3] == 2.0f);
+    GIANT_CHECK(again == day);
+    // By the sun and the cloud: day at noon, dark after sunset, sooner under an overcast sky.
+    GIANT_CHECK(darkness_out(60.0f, 0.0f) < -10.0f && darkness_out(-5.0f, 0.0f) > 5.0f);
+    GIANT_CHECK(darkness_out(8.0f, 0.2f) < -2.0f && darkness_out(8.0f, 1.0f) > 2.0f);
+    GIANT_CHECK(darkness_out(std::numeric_limits<float>::quiet_NaN(), 2.0f) < 0.0f);
+    // Kept in the scene's file.
+    world::Scene back;
+    GIANT_CHECK(!world::load_scene(world::save_scene(c.scene), back).has_value());
+    int kept = 0;
+    for (const world::Entity& e : back.entities()) kept += e.lamp.at_night ? 1 : 0;
+    GIANT_CHECK(kept == k_lamps);
 }
 
 GIANT_TEST("mesh parts: triangles with no material are a part of their own; more than thirty-two materials draw whole") {

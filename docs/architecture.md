@@ -3740,7 +3740,11 @@ moved, turned off or given other numbers, and the ground follows.
   reordered, it is another; it needs an id of its own before it can break);
   a prop cannot be picked in the viewport; trees and scatter do not keep off
   poles and wires; props end where the loaded ground does; a dent draws its
-  whole cell's props again; wires do not sway; street lamps burn by day too.
+  whole cell's props again; wires do not sway. Street lamps light at dusk
+  (`Lamp::at_night`, any entity's or kit piece's lamp): `lit_at_night` leaves
+  those that are off out of the frame's lights, by the clock's or the scene's
+  sun and the cloud over it, each at a moment of its own, and turns the glow
+  of the surface that carries one with it.
 - **Baked stretches (roads piece 7).** `bake_path` freezes a stretch of a
   path step (`[from, to)` metres along its spline; `next` bakes on from
   where the last stretch ends, `whole` all of it; parts already baked are

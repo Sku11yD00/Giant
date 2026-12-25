@@ -2591,6 +2591,10 @@ void EditorPanels::draw_properties() {
                         set("lamp", {{"source_radius", std::clamp(radius, 0.0f, 10.0f)}});
                     }
                 }
+                bool at_night = e->lamp.at_night;
+                if (ImGui::Checkbox("Only at night", &at_night)) {
+                    set("lamp", {{"at_night", at_night}});
+                }
                 bool shadows = e->lamp.shadows;
                 if (ImGui::Checkbox("Casts shadows", &shadows)) {
                     set("lamp", {{"shadows", shadows}});

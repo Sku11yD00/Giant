@@ -279,6 +279,9 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
     const bool glass = m.glass && !terrain;
     key.bits[14] |= glass ? 2u : 0u;
     if (glass) std::memcpy(&key.bits[16], &m.refraction, 4); // (in translucency's place: glass has none)
+    // (The glow of what carries a lamp lit only at night: a material of its own, lit_at_night's.)
+    const bool night_glow = out.carries_night_lamp && !terrain && !(m.emissive == Vec3{});
+    key.bits[14] |= night_glow ? 8u : 0u;
     const auto [it, added] = out.lookup.try_emplace(key, static_cast<u32>(out.materials.size()));
     if (added) {
         render::Material r;
@@ -460,6 +463,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
             }
         }
         if (out.textures != nullptr) set_textures(r, refs, *out.textures, w.alpha_cutoff);
+        if (night_glow) out.night_glows.push_back({static_cast<u32>(out.materials.size()), r.emissive});
         out.materials.push_back(r);
         out.material_textures.push_back(refs);
         out.material_kind.push_back({w.two_sided, w.alpha_cutoff, w.casts_shadow, r.skin_look, r.eye_look, r.hair_card_look, r.glass});
@@ -595,6 +599,7 @@ void put_lamp(render::LocalLight& out, const world::Lamp& lamp, const world::Tra
     out.shadow_id = lamp.shadows ? shadow_id : 0u;
     out.room_id = lamp.shadows ? 0u : shadow_id;
     out.shadow_near = lamp.shadow_near;
+    out.mark = lamp.at_night ? SceneFrame::k_night_lamp : 0u;
 }
 
 void emit_lamp(const world::Lamp& lamp, const world::Transform& t, SceneFrame::Cell& cell, u32 shadow_id,
@@ -1271,8 +1276,10 @@ void emit_road_props(const world::Scene& scene, const render::Renderer& renderer
                 if (middle < thin) continue;
             }
             const world::Transform t = place(at, piece.transform);
+            out.carries_night_lamp = piece.lamp.on && piece.lamp.at_night;
             emit(piece.shape, piece.mesh, t, piece.material, piece.decal, renderer, meshes, out, cell, render::k_no_mesh,
                  slight(piece));
+            out.carries_night_lamp = false;
             emit_lamp(piece.lamp, t, cell, lamp_shadow_id(piece.lamp, lamp_owner, i + 1));
         }
     }
@@ -1371,8 +1378,10 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
                 const auto c = out.ropes->find(id);
                 if (c != out.ropes->end()) own = c->second;
             }
+            out.carries_night_lamp = e->lamp.on && e->lamp.at_night;
             emit(e->shape, e->mesh, at, e->material, e->decal, renderer, meshes, out, cell, own, moves, own_parts,
                  e->parts.empty() ? nullptr : &e->parts, id, copy_seed(id), blotches);
+            out.carries_night_lamp = false;
             emit_lamp(e->lamp, at, cell, lamp_shadow_id(e->lamp, id, 0), !world::hangs(e->shape));
             if (mirror_shape(e->shape)) emit_mirror(e->mirror, at, cell);
             slot();
@@ -1431,9 +1440,11 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
             // (A pre-cut file's pieces: the whole look until it breaks, cut pieces once their parent split.)
             if (!world::piece_drawn(p, whole_kit, broken, fell, fell && (*loose)[next].split)) continue;
             const world::Transform t = fell ? (*loose)[next].at : place(at, p.transform);
+            out.carries_night_lamp = p.lamp.on && p.lamp.at_night;
             emit(p.shape, p.mesh, t, p.material, p.decal, renderer, meshes, out, cell, render::k_no_mesh,
                  moves || (fell && (*loose)[next].moving()), nullptr, nullptr, 0, copy_seed(id, i + 1),
                  fell ? render::Blotches::own : blotches);
+            out.carries_night_lamp = false;
             emit_lamp(p.lamp, t, cell, lamp_shadow_id(p.lamp, id, i + 1));
         }
         slot();
@@ -1750,6 +1761,7 @@ void start_over(const world::Scene& scene, const TerrainMeshes* terrain, const F
     out.where.clear();
     out.lookup.clear();
     out.materials.clear();
+    out.night_glows.clear();
     out.skin_looks.clear();
     out.skin_detail.clear();
     out.skin_displacement.clear();
@@ -2683,6 +2695,37 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
         }
         out.lights.insert(out.lights.end(), cell.lights.begin(), cell.lights.end());
         out.reflectors.insert(out.reflectors.end(), cell.reflectors.begin(), cell.reflectors.end());
+    }
+}
+
+float darkness_out(float sun_elevation_degrees, float cloud_cover) {
+    const float cover = std::isfinite(cloud_cover) ? std::clamp(cloud_cover, 0.0f, 1.0f) : 0.0f;
+    const float sun = std::isfinite(sun_elevation_degrees) ? sun_elevation_degrees : 90.0f;
+    return 3.0f + 9.0f * cover * cover * cover - sun; // (an overcast sky at dusk: lamps come on well before sunset)
+}
+
+void lit_at_night(SceneFrame& frame, float darkness) {
+    constexpr float k_warm = 0.6f; // degrees over which one comes up to its whole light
+    constexpr float k_apart = 1.5f; // and by how many the first and the last of them are apart, each way
+    const auto lit = [&](float own) { return std::clamp((darkness + own) / k_warm, 0.0f, 1.0f); };
+    usize kept = 0;
+    for (usize i = 0; i < frame.lights.size(); ++i) {
+        render::LocalLight& l = frame.lights[i];
+        if (l.mark == SceneFrame::k_night_lamp) {
+            // (Its own moment, from the id it keeps from frame to frame.)
+            const u32 id = (l.shadow_id != 0 ? l.shadow_id : l.room_id) * 2654435761u;
+            const float share = lit((static_cast<float>(id >> 16) / 65535.0f * 2.0f - 1.0f) * k_apart);
+            if (share <= 0.0f) continue;
+            l.intensity *= share;
+        }
+        if (kept != i) frame.lights[kept] = l;
+        ++kept;
+    }
+    frame.lights.resize(kept);
+    // (In steps: the voxel world's light follows a change of a glow, and a dusk is slow.)
+    const float glow = std::round(lit(0.0f) * 8.0f) / 8.0f;
+    for (const SceneFrame::NightGlow& g : frame.night_glows) {
+        if (g.material < frame.materials.size()) frame.materials[g.material].emissive = g.emissive * glow;
     }
 }
 
