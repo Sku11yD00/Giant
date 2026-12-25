@@ -13645,6 +13645,25 @@ one-off), kept in 8 m cells so each frame tries only those near it
 (0.006 ms a frame in that build). The picked thing's box for the grid is
 found again only when it or the scene changes.
 
+
+**Building sets** (`world/building_set.h`, `editor/src/building_commands.cpp`).
+A set names a modular kit's pieces by role (wall, window, door, corner,
+inner_corner, half_wall, floor, ceiling, roof, roof_edge, roof_ridge,
+gable, stairs, pillar, trim) and its module (a wall piece's width, a
+storey's height, a wall's thickness). `make_building_set` takes a folder:
+each file's role comes from the words of its name (`role_from_file_name`,
+the most telling word winning: a window wall is a window), files no word
+places are listed as unsorted, and the module is the middle of the wall
+pieces' box sizes. `make_grey_box_set` makes breakable concrete-block kits
+for every role a building needs before art exists. `place_building_pieces`
+puts pieces down by role in one undo step: each mesh file becomes once a
+one-piece breakable kit that all its placements share, fitted to its role
+(`fit_building_piece`: a wall runs from its place along x, a wall made
+along z is turned; a floor lies under its place; a post stands centred),
+solid by the hull round its shape except windows, doors and gables, whose
+hull would fill their hole (they are solid once cut). Variants of a role
+are picked by weight from a hash of the place, so placing again picks the
+same. The drawing tools (walls, rooms, storeys, roofs) build on this.
 While playing or simulating the viewport's edge is lit (amber in play,
 the accent simulating) with a banner at its top saying which and how to
 stop or pause, over the scene and under the panels, so play is never

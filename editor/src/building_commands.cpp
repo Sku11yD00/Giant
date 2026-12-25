@@ -1,0 +1,762 @@
+// Building sets' commands (world/building_set.h): make_building_set (a folder
+// of modular pieces, their roles guessed from their names and the module
+// measured from the walls), make_grey_box_set (a set of breakable block kits
+// to build with before any art exists), set_building_set, get_building_sets,
+// remove_building_set, and place_building_pieces, which puts a set's pieces
+// down by role: each mesh piece once as a breakable kit of its own, fitted so
+// that every wall runs from its place along x, every floor lies under it,
+// every corner stands on it; placements share the kit.
+#include "building_commands.h"
+
+#include "material_maps.h"
+#include "mesh_library.h"
+#include "play_state.h"
+
+#include "giant/core/assert.h"
+#include "giant/core/math.h"
+#include "giant/core/text.h"
+#include "giant/geometry/breakable.h"
+#include "giant/world/building_set.h"
+
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <memory>
+#include <string>
+#include <system_error>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+namespace giant::editor {
+
+namespace {
+
+using ai::CommandContext;
+using ai::CommandResult;
+using ai::Json;
+using world::BuildingPiece;
+using world::BuildingRole;
+using world::BuildingSet;
+
+constexpr usize k_max_set_files = 2048;   // files looked at in a folder
+constexpr usize k_max_placed = 20000;     // pieces put down in one command
+
+void add(ai::CommandRegistry& registry, ai::CommandDesc desc) {
+    const bool added = registry.add(std::move(desc));
+    GIANT_ASSERT(added, "a building command is registered twice");
+}
+
+Json name_schema() { return {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_name_bytes}}; }
+Json number_schema(double lo, double hi) { return {{"type", "number"}, {"minimum", lo}, {"maximum", hi}}; }
+Json role_schema() {
+    Json names = Json::array();
+    for (usize r = 0; r < world::k_building_role_count; ++r) names.push_back(world::to_string(static_cast<BuildingRole>(r)));
+    return {{"type", "string"}, {"enum", std::move(names)}};
+}
+
+Json set_json(const BuildingSet& set) {
+    Json pieces = Json::array();
+    std::array<usize, world::k_building_role_count> counts{};
+    for (const BuildingPiece& p : set.pieces) {
+        Json one{{"role", world::to_string(p.role)}, {"weight", p.weight}};
+        if (!p.mesh.empty()) one["mesh"] = p.mesh;
+        else one["kit"] = p.kit;
+        pieces.push_back(std::move(one));
+        ++counts[static_cast<usize>(p.role)];
+    }
+    Json roles = Json::object();
+    for (usize r = 0; r < counts.size(); ++r) {
+        if (counts[r] > 0) roles[world::to_string(static_cast<BuildingRole>(r))] = counts[r];
+    }
+    return {{"name", set.name},       {"width", set.width},         {"height", set.height}, {"thickness", set.thickness},
+            {"breakable", set.breakable}, {"pieces", std::move(pieces)}, {"roles", std::move(roles)}};
+}
+
+world::BuildingSet* find_set(std::vector<BuildingSet>& sets, const std::string& name) {
+    const auto at = std::find_if(sets.begin(), sets.end(), [&](const BuildingSet& s) { return s.name == name; });
+    return at == sets.end() ? nullptr : &*at;
+}
+
+void put_sets(EditorState& state, CommandContext& context, std::vector<BuildingSet> to) {
+    std::vector<BuildingSet> before = state.scene.building_sets;
+    state.scene.building_sets = to;
+    context.record(scene_change(
+        state, [&state, before = std::move(before)] { state.scene.building_sets = before; },
+        [&state, to = std::move(to)] { state.scene.building_sets = to; }));
+}
+
+bool is_mesh_file(const std::filesystem::path& p) {
+    std::string ext = path_to_utf8(p.extension());
+    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return ext == ".glb" || ext == ".gltf" || ext == ".fbx" || ext == ".obj";
+}
+
+// Roles that run along a line (a wall's kind): fitted from their place along x.
+bool runs(BuildingRole r) {
+    switch (r) {
+    case BuildingRole::wall:
+    case BuildingRole::window:
+    case BuildingRole::door:
+    case BuildingRole::half_wall:
+    case BuildingRole::gable:
+    case BuildingRole::trim:
+    case BuildingRole::roof_edge:
+    case BuildingRole::roof_ridge: return true;
+    default: return false;
+    }
+}
+// Roles that stand on a point (a post): centred on their place.
+bool stands(BuildingRole r) {
+    return r == BuildingRole::corner || r == BuildingRole::inner_corner || r == BuildingRole::pillar;
+}
+// Roles with a hole through them: a hull round all of one would fill it.
+bool holed(BuildingRole r) { return r == BuildingRole::window || r == BuildingRole::door || r == BuildingRole::gable; }
+
+} // namespace
+
+// How a piece of `role` with its own box `lo`..`hi` sits in its kit: turned (a wall made along z
+// turned to run along x) and moved so that a wall runs from the kit's origin along x with its
+// bottom on it and its middle on the line; a floor lies from the origin along x and z, its top at
+// it; a post stands on it, centred; anything else stands on it from its low corner.
+world::Transform fit_building_piece(BuildingRole role, const Vec3& lo, const Vec3& hi) {
+    world::Transform t;
+    const float across_x = hi.x - lo.x;
+    const float across_z = hi.z - lo.z;
+    if (runs(role) && across_z > across_x * 1.2f) t.rotation = normalize(quat_from_euler({0.0f, -90.0f, 0.0f}));
+    const WorldBox b = world_box(DVec3{}, t.rotation, Vec3{1.0f, 1.0f, 1.0f}, lo, hi);
+    const DVec3 mid = (b.lo + b.hi) * 0.5;
+    DVec3 to{};
+    if (runs(role)) to = {-b.lo.x, -b.lo.y, -mid.z};
+    else if (role == BuildingRole::floor || role == BuildingRole::ceiling) to = {-b.lo.x, -b.hi.y, -b.lo.z};
+    else if (stands(role)) to = {-mid.x, -b.lo.y, -mid.z};
+    else to = {-b.lo.x, -b.lo.y, -b.lo.z};
+    t.position = to;
+    return t;
+}
+
+// The grey-box set's kits: blocks about a metre each (so a wall breaks in blocks), a wall from
+// the origin along x, `holes` [x0, y0, x1, y1] left open in it.
+namespace {
+
+struct Rect {
+    double x0, y0, x1, y1;
+};
+
+void blocks(world::Kit& kit, const std::string& name, const Rect& r, double z0, double z1, world::Surface surface) {
+    if (r.x1 - r.x0 < 0.01 || r.y1 - r.y0 < 0.01 || z1 - z0 < 0.001) return;
+    const usize nx = std::max<usize>(1, static_cast<usize>(std::lround((r.x1 - r.x0) / 1.0)));
+    const usize ny = std::max<usize>(1, static_cast<usize>(std::lround((r.y1 - r.y0) / 1.0)));
+    const double w = (r.x1 - r.x0) / static_cast<double>(nx);
+    const double h = (r.y1 - r.y0) / static_cast<double>(ny);
+    for (usize j = 0; j < ny; ++j) {
+        for (usize i = 0; i < nx; ++i) {
+            world::KitPiece p;
+            p.name = name + " " + std::to_string(kit.pieces.size() + 1);
+            p.shape = world::Shape::cube;
+            p.transform.position = {r.x0 + w * (static_cast<double>(i) + 0.5), r.y0 + h * (static_cast<double>(j) + 0.5),
+                                    (z0 + z1) * 0.5};
+            p.transform.scale = {static_cast<float>(w), static_cast<float>(h), static_cast<float>(z1 - z0)};
+            p.material.surface = surface;
+            p.material.base_color = {0.62f, 0.62f, 0.6f};
+            p.material.roughness = 0.85f;
+            kit.pieces.push_back(std::move(p));
+        }
+    }
+}
+
+// A wall `width` x `height` with one hole (none if hole is empty), split round it.
+void wall_with_hole(world::Kit& kit, double width, double height, double t, std::optional<Rect> hole) {
+    const double z0 = -t * 0.5;
+    const double z1 = t * 0.5;
+    if (!hole) {
+        blocks(kit, "wall", {0, 0, width, height}, z0, z1, world::Surface::concrete);
+        return;
+    }
+    const Rect h = *hole;
+    blocks(kit, "wall", {0, 0, h.x0, height}, z0, z1, world::Surface::concrete);         // left
+    blocks(kit, "wall", {h.x1, 0, width, height}, z0, z1, world::Surface::concrete);     // right
+    blocks(kit, "wall", {h.x0, 0, h.x1, h.y0}, z0, z1, world::Surface::concrete);        // under
+    blocks(kit, "wall", {h.x0, h.y1, h.x1, height}, z0, z1, world::Surface::concrete);   // over
+}
+
+} // namespace
+
+std::vector<std::pair<BuildingRole, world::Kit>> grey_box_kits(const std::string& set, double width, double height,
+                                                               double thickness) {
+    std::vector<std::pair<BuildingRole, world::Kit>> out;
+    const auto make = [&](BuildingRole role) -> world::Kit& {
+        world::Kit k;
+        k.name = set + ": " + world::to_string(role);
+        k.breakable = true;
+        out.emplace_back(role, std::move(k));
+        return out.back().second;
+    };
+    const double t = std::max(thickness, 0.05);
+    wall_with_hole(make(BuildingRole::wall), width, height, t, std::nullopt);
+    {
+        // A window 1.2 m wide (at most half the wall), its sill 0.9 m up, 1.2 m high (held under the top).
+        const double w = std::min(1.2, width * 0.5);
+        const double sill = std::min(0.9, height * 0.3);
+        const double top = std::min(sill + 1.2, height - 0.3);
+        wall_with_hole(make(BuildingRole::window), width, height, t,
+                       top > sill + 0.1 ? std::optional<Rect>{Rect{(width - w) * 0.5, sill, (width + w) * 0.5, top}} : std::nullopt);
+    }
+    {
+        const double w = std::min(1.0, width * 0.5);
+        const double top = std::min(2.1, height - 0.2);
+        wall_with_hole(make(BuildingRole::door), width, height, t,
+                       top > 0.5 ? std::optional<Rect>{Rect{(width - w) * 0.5, 0.0, (width + w) * 0.5, top}} : std::nullopt);
+    }
+    wall_with_hole(make(BuildingRole::half_wall), width * 0.5, height, t, std::nullopt);
+    {
+        // A post as thick as the wall, filling the square where two walls meet.
+        world::Kit& k = make(BuildingRole::corner);
+        blocks(k, "corner", {-t * 0.5, 0, t * 0.5, height}, -t * 0.5, t * 0.5, world::Surface::concrete);
+    }
+    {
+        world::Kit& k = make(BuildingRole::pillar);
+        const double s = std::max(0.3, t * 1.5);
+        blocks(k, "pillar", {-s * 0.5, 0, s * 0.5, height}, -s * 0.5, s * 0.5, world::Surface::concrete);
+    }
+    {
+        // A slab with its top at the origin, from it along x and z, in blocks about 1 m.
+        world::Kit& k = make(BuildingRole::floor);
+        const usize n = std::max<usize>(1, static_cast<usize>(std::lround(width)));
+        const double s = width / static_cast<double>(n);
+        for (usize i = 0; i < n; ++i) {
+            for (usize j = 0; j < n; ++j) {
+                world::KitPiece p;
+                p.name = "slab " + std::to_string(k.pieces.size() + 1);
+                p.shape = world::Shape::cube;
+                p.transform.position = {s * (static_cast<double>(i) + 0.5), -t * 0.5, s * (static_cast<double>(j) + 0.5)};
+                p.transform.scale = {static_cast<float>(s), static_cast<float>(t), static_cast<float>(s)};
+                p.material.surface = world::Surface::concrete;
+                p.material.base_color = {0.55f, 0.55f, 0.53f};
+                p.material.roughness = 0.9f;
+                k.pieces.push_back(std::move(p));
+            }
+        }
+    }
+    {
+        // Steps rising a storey over the module's width, half of it wide (along z), from the origin.
+        world::Kit& k = make(BuildingRole::stairs);
+        const usize n = std::max<usize>(2, static_cast<usize>(std::lround(height / 0.18)));
+        const double rise = height / static_cast<double>(n);
+        const double run = width / static_cast<double>(n);
+        for (usize i = 0; i < n; ++i) {
+            world::KitPiece p;
+            p.name = "step " + std::to_string(i + 1);
+            p.shape = world::Shape::cube;
+            const double top = rise * static_cast<double>(i + 1);
+            p.transform.position = {run * (static_cast<double>(i) + 0.5), top * 0.5, width * 0.25};
+            p.transform.scale = {static_cast<float>(run), static_cast<float>(top), static_cast<float>(width * 0.5)};
+            p.material.surface = world::Surface::concrete;
+            p.material.base_color = {0.58f, 0.58f, 0.56f};
+            p.material.roughness = 0.9f;
+            k.pieces.push_back(std::move(p));
+        }
+    }
+    return out;
+}
+
+namespace {
+
+// A placement's pick among the variants of a role: by weight, the same for the same place.
+const BuildingPiece* pick_variant(const std::vector<const BuildingPiece*>& of, const DVec3& at, u64 seed) {
+    if (of.empty()) return nullptr;
+    double total = 0.0;
+    for (const BuildingPiece* p : of) total += static_cast<double>(p->weight);
+    if (total <= 0.0) return of.front();
+    u64 h = seed ^ 0x9E3779B97F4A7C15ull;
+    for (const double v : {at.x, at.y, at.z}) {
+        h ^= static_cast<u64>(std::llround(v * 100.0)) + 0x9E3779B97F4A7C15ull + (h << 6) + (h >> 2);
+        h *= 0xBF58476D1CE4E5B9ull;
+        h ^= h >> 31;
+    }
+    double pick = static_cast<double>(h >> 11) / 9007199254740992.0 * total;
+    for (const BuildingPiece* p : of) {
+        pick -= static_cast<double>(p->weight);
+        if (pick < 0.0) return p;
+    }
+    return of.back();
+}
+
+std::string stem_of(const std::string& path) {
+    const usize bar = path.find('|');
+    return path_to_utf8(path_from_utf8(path.substr(0, bar)).stem());
+}
+
+// A kit name of at most k_max_name_bytes, whole characters only.
+std::string clipped_name(std::string name) {
+    if (name.size() <= world::k_max_name_bytes) return name;
+    usize keep = world::k_max_name_bytes;
+    while (keep > 0 && (static_cast<unsigned char>(name[keep]) & 0xC0) == 0x80) --keep;
+    name.resize(keep);
+    return name;
+}
+
+} // namespace
+
+void register_building_commands(ai::CommandRegistry& registry, EditorState& state) {
+    add(registry,
+        {"make_building_set",
+         "Makes a building set (as Unreal's modular kits and Bethesda's kit workflow: pieces made to a module that "
+         "snap together) from a `folder` of mesh files (.glb .gltf .fbx .obj, not its subfolders) or a list of "
+         "`files`. Each file's role is guessed from its name's words (SM_Wall_Window_01 a window, InnerCorner an "
+         "inner_corner, Floor/Tile/Foundation a floor, Roof_Edge a roof_edge, Stairs, Pillar/Column, Door, Gable, "
+         "Ridge, Trim/Beam/Cornice, Half/Short wall); `roles` {file name: role} sets any by hand. Files no word "
+         "places are left out and listed as `unsorted`. The module (`width` of a wall piece, `height` of a storey, "
+         "`thickness` of a wall, metres) is measured from the wall pieces' boxes (the middle of them) unless given; "
+         "measuring imports them. `breakable` (default true): pieces placed from it are breakable kits. `replace` "
+         "true changes a set of this name. At most 256 sets, 512 pieces each. Saved with the scene or world. "
+         "Undoable. Returns the set as get_building_sets shows it, with `unsorted`.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", {"name"}},
+              {"properties",
+               {{"name", name_schema()},
+                {"folder", {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_mesh_path_bytes}}},
+                {"files",
+                 {{"type", "array"},
+                  {"minItems", 1},
+                  {"maxItems", world::k_max_building_pieces},
+                  {"items", {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_mesh_path_bytes}}}}},
+                {"roles", {{"type", "object"}, {"additionalProperties", role_schema()}}},
+                {"width", number_schema(0.1, 100)},
+                {"height", number_schema(0.1, 100)},
+                {"thickness", number_schema(0, 10)},
+                {"breakable", {{"type", "boolean"}}},
+                {"replace", {{"type", "boolean"}}}}}},
+         false,
+         [&state](const Json& args, CommandContext& context) {
+             const std::string name = args["name"].get<std::string>();
+             std::vector<BuildingSet> to = state.scene.building_sets;
+             BuildingSet* existing = find_set(to, name);
+             if (existing != nullptr && !args.value("replace", false)) {
+                 return CommandResult::failure("a building set named \"" + name + "\" exists; give replace: true to change it");
+             }
+             if (existing == nullptr && to.size() >= world::k_max_building_sets) {
+                 return CommandResult::failure("there are 256 building sets already (the most): remove one");
+             }
+             if (args.contains("folder") == args.contains("files")) return CommandResult::failure("give a folder or files, one of them");
+             std::vector<std::string> files;
+             if (args.contains("folder")) {
+                 namespace fs = std::filesystem;
+                 const std::string folder = args["folder"].get<std::string>();
+                 std::error_code error;
+                 fs::directory_iterator it(path_from_utf8(folder), fs::directory_options::skip_permission_denied, error);
+                 if (error) return CommandResult::failure(folder + ": " + error.message());
+                 for (; it != fs::directory_iterator{}; it.increment(error)) {
+                     if (error) return CommandResult::failure(folder + ": " + error.message());
+                     if (!it->is_regular_file(error) || !is_mesh_file(it->path())) continue;
+                     if (files.size() >= k_max_set_files) break;
+                     files.push_back(MeshLibrary::normalize(path_to_utf8(it->path())));
+                 }
+                 std::sort(files.begin(), files.end());
+                 if (files.empty()) return CommandResult::failure(folder + ": no mesh files (.glb .gltf .fbx .obj) in it");
+             } else {
+                 for (const Json& f : args["files"]) files.push_back(MeshLibrary::normalize(f.get<std::string>()));
+             }
+             const Json roles = args.value("roles", Json::object());
+             BuildingSet set;
+             set.name = name;
+             if (existing != nullptr) {
+                 set.width = existing->width;
+                 set.height = existing->height;
+                 set.thickness = existing->thickness;
+                 set.breakable = existing->breakable;
+             }
+             set.breakable = args.value("breakable", set.breakable);
+             Json unsorted = Json::array();
+             std::vector<std::string> named_by_hand;
+             for (const std::string& file : files) {
+                 const std::string file_name = path_to_utf8(path_from_utf8(file).filename());
+                 std::optional<BuildingRole> role;
+                 if (roles.contains(file_name)) {
+                     role = world::building_role_from_string(roles[file_name].get<std::string>());
+                     named_by_hand.push_back(file_name);
+                 } else {
+                     role = world::role_from_file_name(file_name);
+                 }
+                 if (!role) {
+                     unsorted.push_back(file);
+                     continue;
+                 }
+                 if (set.pieces.size() >= world::k_max_building_pieces) {
+                     return CommandResult::failure("more than 512 pieces: make several sets");
+                 }
+                 set.pieces.push_back({*role, file, std::string(), 1.0f});
+             }
+             for (auto it = roles.begin(); it != roles.end(); ++it) {
+                 if (std::find(named_by_hand.begin(), named_by_hand.end(), it.key()) == named_by_hand.end()) {
+                     return CommandResult::failure("roles: no file named \"" + it.key() + "\" among them");
+                 }
+             }
+             if (set.pieces.empty()) return CommandResult::failure("no file's name says what it is for: give `roles`");
+             // The module from the walls: the middle of their sizes (one odd piece changes nothing).
+             Json measured = Json::object();
+             const bool all_given = args.contains("width") && args.contains("height") && args.contains("thickness");
+             if (!all_given && state.meshes != nullptr) {
+                 if (state.play != nullptr && state.play->playing()) {
+                     return CommandResult::failure("playing: a file is imported while editing (play off first)");
+                 }
+                 std::vector<float> widths, heights, thicks;
+                 for (const BuildingPiece& p : set.pieces) {
+                     if (p.role != BuildingRole::wall && p.role != BuildingRole::window && p.role != BuildingRole::door) continue;
+                     const MeshLibrary::Loaded m = state.meshes->load(p.mesh);
+                     if (m.mesh == nullptr || m.mesh->box_min.x > m.mesh->box_max.x) continue;
+                     const Vec3 size = m.mesh->box_max - m.mesh->box_min;
+                     widths.push_back(std::max(size.x, size.z));
+                     heights.push_back(size.y);
+                     thicks.push_back(std::min(size.x, size.z));
+                 }
+                 const auto middle = [](std::vector<float>& v) {
+                     std::nth_element(v.begin(), v.begin() + static_cast<std::ptrdiff_t>(v.size() / 2), v.end());
+                     return v[v.size() / 2];
+                 };
+                 if (!widths.empty()) {
+                     set.width = std::clamp(middle(widths), 0.1f, 100.0f);
+                     set.height = std::clamp(middle(heights), 0.1f, 100.0f);
+                     set.thickness = std::clamp(middle(thicks), 0.0f, 10.0f);
+                     measured = {{"from_walls", widths.size()}};
+                 }
+             }
+             if (args.contains("width")) set.width = args["width"].get<float>();
+             if (args.contains("height")) set.height = args["height"].get<float>();
+             if (args.contains("thickness")) set.thickness = args["thickness"].get<float>();
+             if (const std::string problem = world::building_set_problem(set); !problem.empty()) {
+                 return CommandResult::failure(problem);
+             }
+             if (existing != nullptr) *existing = set;
+             else to.push_back(set);
+             put_sets(state, context, std::move(to));
+             Json out = set_json(set);
+             out["unsorted"] = std::move(unsorted);
+             if (!measured.empty()) out["measured"] = std::move(measured);
+             return CommandResult::success(std::move(out));
+         }});
+
+    add(registry,
+        {"make_grey_box_set",
+         "Makes a grey-box building set to block out buildings before any art exists: breakable kits of concrete "
+         "blocks about a metre each (they break in blocks), named \"<name>: <role>\": wall, window (a 1.2 m hole, "
+         "sill 0.9 m), door (1 m x 2.1 m), half_wall, corner (a post the wall's thickness), pillar, floor (a slab "
+         "under its place) and stairs (a storey over the module's width). `name` (default \"grey box\"), `width` "
+         "(default 4), `height` (default 3), `thickness` (default 0.2) metres. Its kits are made anew when they "
+         "exist. Undoable. Returns the set.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"properties",
+               {{"name", name_schema()},
+                {"width", number_schema(0.5, 100)},
+                {"height", number_schema(0.5, 100)},
+                {"thickness", number_schema(0.05, 10)}}}},
+         false,
+         [&state](const Json& args, CommandContext& context) {
+             BuildingSet set;
+             set.name = args.value("name", std::string("grey box"));
+             set.width = args.value("width", 4.0f);
+             set.height = args.value("height", 3.0f);
+             set.thickness = args.value("thickness", 0.2f);
+             std::vector<BuildingSet> sets = state.scene.building_sets;
+             BuildingSet* existing = find_set(sets, set.name);
+             if (existing == nullptr && sets.size() >= world::k_max_building_sets) {
+                 return CommandResult::failure("there are 256 building sets already (the most): remove one");
+             }
+             std::vector<world::Kit> kits = state.scene.kits;
+             for (auto& [role, kit] : grey_box_kits(set.name, set.width, set.height, set.thickness)) {
+                 kit.name = clipped_name(kit.name);
+                 if (kit.pieces.size() > world::k_max_kit_pieces) {
+                     return CommandResult::failure("the module is too big for a kit's blocks: make it smaller");
+                 }
+                 set.pieces.push_back({role, std::string(), kit.name, 1.0f});
+                 const auto at = std::find_if(kits.begin(), kits.end(), [&](const world::Kit& k) { return k.name == kit.name; });
+                 if (at != kits.end()) *at = std::move(kit);
+                 else kits.push_back(std::move(kit));
+             }
+             if (existing != nullptr) *existing = set;
+             else sets.push_back(set);
+             auto before = std::make_shared<std::pair<std::vector<world::Kit>, std::vector<BuildingSet>>>(state.scene.kits,
+                                                                                                         state.scene.building_sets);
+             auto after = std::make_shared<std::pair<std::vector<world::Kit>, std::vector<BuildingSet>>>(std::move(kits), std::move(sets));
+             const auto put = [&state](const std::pair<std::vector<world::Kit>, std::vector<BuildingSet>>& v) {
+                 state.scene.kits = v.first;
+                 state.scene.building_sets = v.second;
+             };
+             put(*after);
+             context.record(scene_change(state, [put, before] { put(*before); }, [put, after] { put(*after); }));
+             return CommandResult::success(set_json(set));
+         }});
+
+    add(registry,
+        {"set_building_set",
+         "Changes a building set: only the fields given change. `width`, `height`, `thickness` its module (metres); "
+         "`breakable`; `pieces` the whole list anew, each {role, mesh or kit, weight (0 to 100, default 1: how often "
+         "it is picked among its role's variants)}. Undoable. Returns the set.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", {"name"}},
+              {"properties",
+               {{"name", name_schema()},
+                {"width", number_schema(0.1, 100)},
+                {"height", number_schema(0.1, 100)},
+                {"thickness", number_schema(0, 10)},
+                {"breakable", {{"type", "boolean"}}},
+                {"pieces",
+                 {{"type", "array"},
+                  {"maxItems", world::k_max_building_pieces},
+                  {"items",
+                   {{"type", "object"},
+                    {"additionalProperties", false},
+                    {"required", {"role"}},
+                    {"properties",
+                     {{"role", role_schema()},
+                      {"mesh", {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_mesh_path_bytes}}},
+                      {"kit", name_schema()},
+                      {"weight", number_schema(0, 100)}}}}}}}}}},
+         false,
+         [&state](const Json& args, CommandContext& context) {
+             std::vector<BuildingSet> to = state.scene.building_sets;
+             BuildingSet* set = find_set(to, args["name"].get<std::string>());
+             if (set == nullptr) return CommandResult::failure("no building set named \"" + args["name"].get<std::string>() + "\"");
+             if (args.contains("width")) set->width = args["width"].get<float>();
+             if (args.contains("height")) set->height = args["height"].get<float>();
+             if (args.contains("thickness")) set->thickness = args["thickness"].get<float>();
+             if (args.contains("breakable")) set->breakable = args["breakable"].get<bool>();
+             if (args.contains("pieces")) {
+                 set->pieces.clear();
+                 for (const Json& p : args["pieces"]) {
+                     BuildingPiece piece;
+                     piece.role = *world::building_role_from_string(p["role"].get<std::string>());
+                     if (p.contains("mesh")) piece.mesh = MeshLibrary::normalize(p["mesh"].get<std::string>());
+                     piece.kit = p.value("kit", std::string());
+                     piece.weight = p.value("weight", 1.0f);
+                     set->pieces.push_back(std::move(piece));
+                 }
+             }
+             if (const std::string problem = world::building_set_problem(*set); !problem.empty()) {
+                 return CommandResult::failure(problem);
+             }
+             Json out = set_json(*set);
+             put_sets(state, context, std::move(to));
+             return CommandResult::success(std::move(out));
+         }});
+
+    add(registry,
+        {"get_building_sets",
+         "Lists the building sets (make_building_set, make_grey_box_set): each one's module, pieces and how many of "
+         "each role. `name`: that one only.",
+         Json{{"type", "object"}, {"additionalProperties", false}, {"properties", {{"name", name_schema()}}}},
+         true,
+         [&state](const Json& args, CommandContext&) {
+             Json sets = Json::array();
+             const std::string only = args.value("name", std::string());
+             for (const BuildingSet& s : state.scene.building_sets) {
+                 if (only.empty() || s.name == only) sets.push_back(set_json(s));
+             }
+             return CommandResult::success({{"sets", std::move(sets)}, {"count", state.scene.building_sets.size()},
+                                            {"most", world::k_max_building_sets}});
+         }});
+
+    add(registry,
+        {"remove_building_set",
+         "Removes a building set. Its kits and the pieces placed from it stay. Undoable.",
+         Json{{"type", "object"}, {"additionalProperties", false}, {"required", {"name"}}, {"properties", {{"name", name_schema()}}}},
+         false,
+         [&state](const Json& args, CommandContext& context) {
+             std::vector<BuildingSet> to = state.scene.building_sets;
+             const std::string name = args["name"].get<std::string>();
+             const auto at = std::find_if(to.begin(), to.end(), [&](const BuildingSet& s) { return s.name == name; });
+             if (at == to.end()) return CommandResult::failure("no building set named \"" + name + "\"");
+             to.erase(at);
+             put_sets(state, context, std::move(to));
+             return CommandResult::success({{"removed", name}});
+         }});
+
+    add(registry,
+        {"place_building_pieces",
+         "Puts down a building set's pieces by role in one step (one undo): `pieces` [{role, at [x, y, z] metres, "
+         "yaw degrees (default 0), variant (an index among the role's pieces; default: picked by weight, the same "
+         "for the same place)}]. A wall's kind (wall, window, door, half_wall, gable, trim, roof_edge, roof_ridge) "
+         "runs from `at` along its yaw's x (yaw 90: along -z), its bottom at at's height and its thickness centred "
+         "on the line; a floor or ceiling lies from `at` along x and z with its top at it; a corner, inner_corner or "
+         "pillar stands centred on `at`; the rest stand on `at` from their low corner. A mesh piece is made once "
+         "into a kit of its own, \"<set>: <file>\", fitted that way (a wall made along z turned) and breakable as "
+         "the set says, solid by the hull round its shape (a window, door or gable piece is not solid until it is "
+         "cut); every placement shares it. At most 20,000 a step. Returns the new entities' ids in order and the "
+         "kits made.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", {"set", "pieces"}},
+              {"properties",
+               {{"set", name_schema()},
+                {"pieces",
+                 {{"type", "array"},
+                  {"minItems", 1},
+                  {"maxItems", k_max_placed},
+                  {"items",
+                   {{"type", "object"},
+                    {"additionalProperties", false},
+                    {"required", {"role", "at"}},
+                    {"properties",
+                     {{"role", role_schema()},
+                      {"at", {{"type", "array"}, {"minItems", 3}, {"maxItems", 3}, {"items", number_schema(-1e8, 1e8)}}},
+                      {"yaw", number_schema(-3600, 3600)},
+                      {"variant", {{"type", "integer"}, {"minimum", 0}, {"maximum", world::k_max_building_pieces}}}}}}}}}}}},
+         false,
+         [&state](const Json& args, CommandContext& context) {
+             const std::string set_name = args["set"].get<std::string>();
+             const auto found = std::find_if(state.scene.building_sets.begin(), state.scene.building_sets.end(),
+                                             [&](const BuildingSet& s) { return s.name == set_name; });
+             if (found == state.scene.building_sets.end()) return CommandResult::failure("no building set named \"" + set_name + "\"");
+             const BuildingSet set = *found;
+             std::array<std::vector<const BuildingPiece*>, world::k_building_role_count> of;
+             for (usize r = 0; r < of.size(); ++r) of[r] = world::pieces_of(set, static_cast<BuildingRole>(r));
+             // Each piece's kit: the set's kit, or one made now for a mesh file (once a file).
+             std::vector<world::Kit> made;
+             std::unordered_map<const BuildingPiece*, std::string> kit_of;
+             const auto kit_for = [&](const BuildingPiece& piece, std::string& why) -> std::optional<std::string> {
+                 if (const auto k = kit_of.find(&piece); k != kit_of.end()) return k->second;
+                 if (!piece.kit.empty()) {
+                     if (state.scene.find_kit(piece.kit) == nullptr) {
+                         why = "the set's kit \"" + piece.kit + "\" is not in the scene";
+                         return std::nullopt;
+                     }
+                     return kit_of[&piece] = piece.kit;
+                 }
+                 if (state.meshes == nullptr) {
+                     why = "meshes cannot be imported in this editor";
+                     return std::nullopt;
+                 }
+                 const std::string name = clipped_name(set.name + ": " + stem_of(piece.mesh));
+                 // (Already made for this file and role: shared.)
+                 const world::Kit* had = state.scene.find_kit(name);
+                 if (had == nullptr) {
+                     const auto m = std::find_if(made.begin(), made.end(), [&](const world::Kit& k) { return k.name == name; });
+                     if (m != made.end()) had = &*m;
+                 }
+                 if (had != nullptr && had->pieces.size() == 1 && had->pieces[0].mesh == piece.mesh) return kit_of[&piece] = name;
+                 if (had != nullptr) {
+                     why = "a kit named \"" + name + "\" is something else: rename it";
+                     return std::nullopt;
+                 }
+                 if (state.play != nullptr && state.play->playing()) {
+                     why = "playing: a file is imported while editing (play off first)";
+                     return std::nullopt;
+                 }
+                 const MeshLibrary::Loaded m = state.meshes->load(piece.mesh);
+                 if (m.mesh == nullptr) {
+                     why = piece.mesh + ": " + m.error;
+                     return std::nullopt;
+                 }
+                 if (m.mesh->box_min.x > m.mesh->box_max.x) {
+                     why = piece.mesh + ": no vertices";
+                     return std::nullopt;
+                 }
+                 world::Kit kit;
+                 kit.name = name;
+                 kit.breakable = set.breakable;
+                 world::KitPiece p;
+                 p.name = stem_of(piece.mesh);
+                 p.name = clipped_name(p.name);
+                 p.shape = world::Shape::mesh;
+                 p.mesh = piece.mesh;
+                 p.transform = fit_building_piece(piece.role, m.mesh->box_min, m.mesh->box_max);
+                 take_file_look(*m.mesh, p.material, Json::object());
+                 if (!holed(piece.role)) {
+                     std::vector<Vec3> points = m.mesh->pick_triangles;
+                     if (points.size() < 4) {
+                         const Vec3 lo = m.mesh->box_min;
+                         const Vec3 hi = m.mesh->box_max;
+                         points = {{lo.x, lo.y, lo.z}, {hi.x, lo.y, lo.z}, {lo.x, hi.y, lo.z}, {hi.x, hi.y, lo.z},
+                                   {lo.x, lo.y, hi.z}, {hi.x, lo.y, hi.z}, {lo.x, hi.y, hi.z}, {hi.x, hi.y, hi.z}};
+                     }
+                     p.hull = geometry::hull_points(points);
+                     if (p.hull.size() < 4) p.hull.clear();
+                 }
+                 kit.pieces.push_back(std::move(p));
+                 made.push_back(std::move(kit));
+                 return kit_of[&piece] = name;
+             };
+             std::vector<world::Entity> placed;
+             placed.reserve(args["pieces"].size());
+             usize index = 0;
+             for (const Json& item : args["pieces"]) {
+                 const std::string at_index = "pieces[" + std::to_string(index++) + "]: ";
+                 const BuildingRole role = *world::building_role_from_string(item["role"].get<std::string>());
+                 const std::vector<const BuildingPiece*>& choices = of[static_cast<usize>(role)];
+                 if (choices.empty()) {
+                     return CommandResult::failure(at_index + "the set has no " + world::to_string(role) + " piece");
+                 }
+                 const Json& a = item["at"];
+                 const DVec3 at{a[0].get<double>(), a[1].get<double>(), a[2].get<double>()};
+                 const BuildingPiece* piece = nullptr;
+                 if (item.contains("variant")) {
+                     const usize v = item["variant"].get<usize>();
+                     if (v >= choices.size()) {
+                         return CommandResult::failure(at_index + "the set has " + std::to_string(choices.size()) + " " +
+                                                       world::to_string(role) + " pieces (variant 0 to " +
+                                                       std::to_string(choices.size() - 1) + ")");
+                     }
+                     piece = choices[v];
+                 } else {
+                     piece = pick_variant(choices, at, static_cast<u64>(role));
+                 }
+                 std::string why;
+                 const std::optional<std::string> kit = kit_for(*piece, why);
+                 if (!kit) return CommandResult::failure(at_index + why);
+                 world::Entity e;
+                 e.name = std::string(world::to_string(role));
+                 e.shape = world::Shape::kit;
+                 e.kit = *kit;
+                 e.transform.position = at;
+                 e.transform.rotation = normalize(quat_from_euler({0.0f, item.value("yaw", 0.0f), 0.0f}));
+                 placed.push_back(std::move(e));
+             }
+             Json kits_made = Json::array();
+             for (const world::Kit& k : made) {
+                 kits_made.push_back(k.name);
+                 state.scene.kits.push_back(k);
+             }
+             auto ids = std::make_shared<std::vector<world::EntityId>>();
+             ids->reserve(placed.size());
+             Json ids_json = Json::array();
+             for (world::Entity& e : placed) {
+                 const world::EntityId id = state.scene.add(std::move(e));
+                 if (id == 0) {
+                     state.scene.remove_many(*ids);
+                     state.scene.kits.resize(state.scene.kits.size() - made.size());
+                     return CommandResult::failure("no entity ids left");
+                 }
+                 ids->push_back(id);
+                 ids_json.push_back(id);
+             }
+             auto stored = std::make_shared<std::vector<world::Entity>>();
+             stored->reserve(ids->size());
+             for (const world::EntityId id : *ids) stored->push_back(*state.scene.find(id));
+             auto kits = std::make_shared<std::vector<world::Kit>>(std::move(made));
+             context.record(scene_change(
+                 state,
+                 [&state, ids, kits] {
+                     state.scene.remove_many(*ids);
+                     for (const world::Kit& k : *kits) {
+                         const auto at = std::find_if(state.scene.kits.begin(), state.scene.kits.end(),
+                                                      [&](const world::Kit& had) { return had.name == k.name; });
+                         if (at != state.scene.kits.end()) state.scene.kits.erase(at);
+                     }
+                     if (state.scene.find(state.selected) == nullptr) state.selected = 0;
+                 },
+                 [&state, stored, kits] {
+                     for (const world::Kit& k : *kits) {
+                         if (state.scene.find_kit(k.name) == nullptr) state.scene.kits.push_back(k);
+                     }
+                     for (const world::Entity& e : *stored) {
+                         if (state.scene.find(e.id) == nullptr) state.scene.add(e);
+                     }
+                 }));
+             return CommandResult::success({{"ids", std::move(ids_json)}, {"kits_made", std::move(kits_made)}});
+         }});
+}
+
+} // namespace giant::editor

@@ -417,7 +417,7 @@ Scene::Scene(const Scene& other)
       person_looks(other.person_looks), people(other.people), next_person_id(other.next_person_id),
       routines(other.routines), behaviours(other.behaviours), routes(other.routes),
       particle_looks(other.particle_looks), effects(other.effects), cutscenes(other.cutscenes),
-      sound_emitters(other.sound_emitters), reverb_zones(other.reverb_zones), look_zones(other.look_zones),
+      sound_emitters(other.sound_emitters), reverb_zones(other.reverb_zones), look_zones(other.look_zones), building_sets(other.building_sets),
       m_character_animations(other.m_character_animations),
       m_character_animations_stamp(other.m_character_animations_stamp), m_entities(other.m_entities),
       m_index(other.m_index),
@@ -433,7 +433,7 @@ Scene::Scene(Scene&& other) noexcept
       routines(std::move(other.routines)), behaviours(std::move(other.behaviours)), routes(std::move(other.routes)),
       particle_looks(std::move(other.particle_looks)),
       effects(std::move(other.effects)), cutscenes(std::move(other.cutscenes)),
-      sound_emitters(std::move(other.sound_emitters)), reverb_zones(std::move(other.reverb_zones)), look_zones(std::move(other.look_zones)), m_character_animations(std::move(other.m_character_animations)),
+      sound_emitters(std::move(other.sound_emitters)), reverb_zones(std::move(other.reverb_zones)), look_zones(std::move(other.look_zones)), building_sets(std::move(other.building_sets)), m_character_animations(std::move(other.m_character_animations)),
       m_character_animations_stamp(other.m_character_animations_stamp), m_entities(std::move(other.m_entities)),
       m_index(std::move(other.m_index)), m_next_id(other.m_next_id), m_damage(std::move(other.m_damage)),
       m_kept_kits(std::move(other.m_kept_kits)), m_game(std::move(other.m_game)),
@@ -501,6 +501,7 @@ Scene& Scene::operator=(Scene&& other) noexcept {
         sound_emitters = std::move(other.sound_emitters);
         reverb_zones = std::move(other.reverb_zones);
         look_zones = std::move(other.look_zones);
+        building_sets = std::move(other.building_sets);
         m_entities = std::move(other.m_entities);
         m_index = std::move(other.m_index);
         m_next_id = other.m_next_id;
@@ -1323,6 +1324,27 @@ Json look_zones_json(std::span<const LookZone> zones) {
         if (l.exposure != 0.0f) one["exposure"] = l.exposure;
         if (l.saturation != 1.0f) one["saturation"] = l.saturation;
         if (l.contrast != 1.0f) one["contrast"] = l.contrast;
+        list.push_back(std::move(one));
+    }
+    return list;
+}
+
+// (Only what is not its default is written.)
+Json building_sets_json(std::span<const BuildingSet> sets) {
+    Json list = Json::array();
+    const BuildingSet d;
+    for (const BuildingSet& b : sets) {
+        Json one{{"name", b.name}, {"width", b.width}, {"height", b.height}, {"thickness", b.thickness}};
+        if (b.breakable != d.breakable) one["breakable"] = b.breakable;
+        Json pieces = Json::array();
+        for (const BuildingPiece& p : b.pieces) {
+            Json piece{{"role", to_string(p.role)}};
+            if (!p.mesh.empty()) piece["mesh"] = p.mesh;
+            if (!p.kit.empty()) piece["kit"] = p.kit;
+            if (p.weight != 1.0f) piece["weight"] = p.weight;
+            pieces.push_back(std::move(piece));
+        }
+        one["pieces"] = std::move(pieces);
         list.push_back(std::move(one));
     }
     return list;
@@ -2535,6 +2557,7 @@ std::string save_scene(const Scene& scene) {
     if (!scene.sound_emitters.empty()) out["sound_emitters"] = sound_emitters_json(scene.sound_emitters);
     if (!scene.reverb_zones.empty()) out["reverb_zones"] = reverb_zones_json(scene.reverb_zones);
     if (!scene.look_zones.empty()) out["look_zones"] = look_zones_json(scene.look_zones);
+    if (!scene.building_sets.empty()) out["building_sets"] = building_sets_json(scene.building_sets);
     if (const Terrain& t = scene.terrain;
         !t.empty() || t.samples() != k_default_terrain_samples || !(t.material == TerrainMaterial{})) {
         out["terrain"] = terrain_json(t);
@@ -3662,6 +3685,41 @@ void read_look_zones(Reader& root, std::vector<LookZone>& out, std::string& erro
         r.number("contrast", l.contrast, 0.5, 2);
         if (r.ok()) {
             if (const std::string bad = look_zone_problem(z); !bad.empty()) r.fail("", bad);
+        }
+    });
+}
+
+void read_building_sets(Reader& root, std::vector<BuildingSet>& out, std::string& error) {
+    read_named_list(root, "building_sets", k_max_building_sets, out, error, [&](Reader& r, const std::string& path, BuildingSet& b) {
+        r.string("name", b.name, true, k_max_name_bytes);
+        r.number("width", b.width, 0.1, 100);
+        r.number("height", b.height, 0.1, 100);
+        r.number("thickness", b.thickness, 0, 10);
+        r.boolean("breakable", b.breakable);
+        const Json* pieces = r.get("pieces", false);
+        if (pieces != nullptr && r.ok()) {
+            if (!pieces->is_array() || pieces->size() > k_max_building_pieces) {
+                r.fail("pieces", "must be an array of at most " + std::to_string(k_max_building_pieces));
+            } else {
+                for (usize i = 0; i < pieces->size() && error.empty(); ++i) {
+                    Reader p((*pieces)[i], path + ".pieces[" + std::to_string(i) + "]", error);
+                    BuildingPiece piece;
+                    std::string role;
+                    p.string("role", role, true, 32);
+                    if (p.ok()) {
+                        if (const std::optional<BuildingRole> known = building_role_from_string(role)) piece.role = *known;
+                        else p.fail("role", "is not a building role");
+                    }
+                    p.string("mesh", piece.mesh, false, k_max_mesh_path_bytes);
+                    p.string("kit", piece.kit, false, k_max_name_bytes);
+                    p.number("weight", piece.weight, 0, 100);
+                    p.finish();
+                    b.pieces.push_back(std::move(piece));
+                }
+            }
+        }
+        if (r.ok()) {
+            if (const std::string bad = building_set_problem(b); !bad.empty()) r.fail("", bad);
         }
     });
 }
@@ -6100,6 +6158,7 @@ std::optional<LoadError> load_scene(std::string_view text, Scene& out) {
     read_sound_emitters(root, scene.sound_emitters, error);
     read_reverb_zones(root, scene.reverb_zones, error);
     read_look_zones(root, scene.look_zones, error);
+    read_building_sets(root, scene.building_sets, error);
     if (const Json* terrain = root.get("terrain", false); terrain != nullptr && root.ok()) {
         read_terrain(*terrain, scene.terrain, error);
     }
@@ -6264,6 +6323,7 @@ std::string save_world_index(const WorldIndex& world) {
     if (!world.sound_emitters.empty()) out["sound_emitters"] = sound_emitters_json(world.sound_emitters);
     if (!world.reverb_zones.empty()) out["reverb_zones"] = reverb_zones_json(world.reverb_zones);
     if (!world.look_zones.empty()) out["look_zones"] = look_zones_json(world.look_zones);
+    if (!world.building_sets.empty()) out["building_sets"] = building_sets_json(world.building_sets);
     std::vector<std::string> meshes = world.meshes;
     std::sort(meshes.begin(), meshes.end());
     meshes.erase(std::unique(meshes.begin(), meshes.end()), meshes.end());
@@ -6357,6 +6417,7 @@ std::optional<LoadError> load_world_index(std::string_view text, WorldIndex& out
     read_sound_emitters(root, world.sound_emitters, error);
     read_reverb_zones(root, world.reverb_zones, error);
     read_look_zones(root, world.look_zones, error);
+    read_building_sets(root, world.building_sets, error);
     if (const Json* meshes = root.get("meshes", false); meshes != nullptr && root.ok()) {
         if (!meshes->is_array()) {
             root.fail("meshes", "must be an array of paths");

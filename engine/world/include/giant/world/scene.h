@@ -15,6 +15,7 @@
 #include "giant/world/effects.h"
 #include "giant/world/material_maps.h"
 #include "giant/world/look_zone.h"
+#include "giant/world/building_set.h"
 #include "giant/world/soundscape.h"
 #include "giant/world/ground_recipe.h"
 #include "giant/world/terrain.h"
@@ -1687,6 +1688,9 @@ public:
     // Places with a look of their own (look_zone.h), by name in creation order, at most
     // k_max_look_zones (not tracked: compare).
     std::vector<LookZone> look_zones;
+    // Modular building sets (building_set.h), by name in creation order, at most
+    // k_max_building_sets (not tracked: compare).
+    std::vector<BuildingSet> building_sets;
 
     // Damage kept (damage.h), by cell: copied, saved and loaded with the
     // scene, not undone by itself (commands record it). Setting a cell's
@@ -1839,6 +1843,7 @@ struct WorldIndex {
     std::vector<SoundEmitter> sound_emitters;
     std::vector<ReverbZone> reverb_zones;
     std::vector<LookZone> look_zones;
+    std::vector<BuildingSet> building_sets;
     std::vector<std::string> meshes; // imported when the world opens
     std::vector<CellCoord> cells;    // cells that have a file
     // The ground: one sample spacing and material for every tile, and the
