@@ -1588,7 +1588,8 @@ GIANT_TEST("tethers: a rope let go or added, or an end put elsewhere, does not f
         const BodyId hung = physics.add(box({0.0, -2.3, 0.0}, {0.3f, 0.3f, 0.3f}, 50.0f));
         Tether t = to({0.0, 0.0, 0.0}, hung, {0.0f, 0.3f, 0.0f}, 2.0f, 1);
         for (int f = 0; f < 540; ++f) {
-            if (f == 300) t.ends[0].at.y += up;
+            if (f == 300 || f == 306) t.ends[0].at.y += 0.5 * up;
+            if (f == 315 || f == 345) t.ends[0].at.x += f == 315 ? up : -up; // (and one undone)
             physics.set_tethers({&t, 1});
             (void)physics.step(k_step);
             fastest = std::max(fastest, static_cast<double>(length(physics.state(hung)->linear_velocity)));

@@ -6911,13 +6911,13 @@ rounds, from last step's pull. What makes it hold:
   past); one that is all at once 3 m/s faster than in the last call (and
   over twice as fast) was put there, by an edit: what hangs on it follows
   at the pace of what is past its length and is not flung. One moved so
-  again within half a second (every few frames, or after hitches) tows as
-  fast as it goes on the whole.
+  a third time within half a second (every few frames, or after hitches)
+  tows as fast as it goes on the whole.
 - `Tether::key` says whose it is: a rope untied leaves the others' lines
   as they are.
 - A swing dies away (a quarter of its speed a second across the rope, all
   of its spin; shared by the ropes on a body), against how fast that goes
-  which all of it hangs from, or, hung from nothing (a lamp on a cart), as
+  which it hangs from, by however many others (`Steadied::links`), or, hung from nothing (a lamp on a cart), as
   much taken from the one end as given to the other. And nothing sleeps until it has been slower than 5 cm/s for a
   second and a half: asleep at the end of a swing, it hung askew. What has
   only wobbled (under 0.5 m/s) for 20 s is damped as what gives way is.
