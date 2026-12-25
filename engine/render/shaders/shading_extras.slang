@@ -443,8 +443,6 @@ float3 clouds_and_fog(Sky s, float3 color, float3 dir, float distance, uint2 pix
     const Air air = aerial_at(s, pixel, distance < 1.0e30 ? distance : 0.0);
     color = color * air.through + air.light;
     const float air_through = (air.through.r + air.through.g + air.through.b) * (1.0 / 3.0);
-    // (One walk through the fog, the nearest asked first.)
-    FogWalk walk = fog_walk(s, dir, min(distance, 30000.0), s.fall_near);
     const float3 fog = fog_color(s, dir);
     // The light in the air (fog_light.slang): the fog within its reach is
     // darker by the share of it the sun does not reach (light shafts), and
@@ -454,10 +452,30 @@ float3 clouds_and_fog(Sky s, float3 color, float3 dir, float distance, uint2 pix
     const float shade = shaded ? fog_sun_share(s) * (1.0 - shaft.a) : 0.0;
     float fog_lit; // (the share of the fog's light that is not in a storm's shade)
     const float4 cloud = clouds_at(s, pixel, distance, first, cloud_end, fog_lit);
-    const float near_reach_t = shaded && cloud.a < 0.9999 ? fog_walk_to(s, dir, walk, min(min(first, distance), s.fog_light_far)) : 1.0;
-    const float reach_t = shaded ? fog_walk_to(s, dir, walk, min(distance, s.fog_light_far)) : 1.0;
-    const float t = fog_walk_to(s, dir, walk, min(distance, 30000.0));
-    const float3 fog_light = fog_walk_light(s, dir, walk, t, fog);
+    const float near_reach = min(min(first, distance), s.fog_light_far);
+    const float reach = min(distance, s.fog_light_far);
+    const bool before = shaded && cloud.a < 0.9999;
+    float near_reach_t = 1.0;
+    float reach_t = 1.0;
+    float t = 1.0;
+    float3 fog_light;
+    [branch] if (s.zone_count == 0u) {
+        near_reach_t = before ? fog_plain(s, dir, near_reach) : 1.0;
+        reach_t = shaded ? fog_plain(s, dir, reach) : 1.0;
+        t = fog_plain(s, dir, min(distance, 30000.0));
+        fog_light = fog * (1.0 - t);
+    } else {
+        // (One walk through the fog, the nearest asked first; in a loop, since the walk is long and
+        // each place it is written is a copy of it in every shader that draws fog.)
+        FogWalk walk = fog_walk(s, dir, min(distance, 30000.0), s.fall_near);
+        [loop] for (uint k = before ? 0u : (shaded ? 1u : 2u); k < 3u; ++k) {
+            const float seen = fog_walk_to(s, dir, walk, k == 0u ? near_reach : (k == 1u ? reach : min(distance, 30000.0)));
+            near_reach_t = k == 0u ? seen : near_reach_t;
+            reach_t = k == 1u ? seen : reach_t;
+            t = seen;
+        }
+        fog_light = fog_walk_light(s, dir, walk, t, fog);
+    }
     color = color * t + max(fog_light - fog * (shade * (1.0 - reach_t)), float3(0.0, 0.0, 0.0)) * fog_lit;
     if (fog_lit < 0.9999 && t < 0.9999) {
         color += fog_shade_color(s, dir) * ((1.0 - t) * (1.0 - fog_lit));

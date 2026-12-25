@@ -1356,7 +1356,7 @@ struct FogWalk {
 };
 
 // `limit`: metres past which it will not be asked. `near`: metres to which what falls in the zones
-// is fog (all the way where no cloud pass draws the rest).
+// is fog (all the way where no cloud pass draws the rest). (Only with weather zones: else fog_plain.)
 FogWalk fog_walk(Sky s, float3 dir, float limit, float near) {
     FogWalk w;
     w.near = near;
@@ -1366,7 +1366,7 @@ FogWalk fog_walk(Sky s, float3 dir, float limit, float near) {
     w.all = 0u;
     w.from = 0.0;
     w.depth = 0.0;
-    if (s.zone_count > 0u && s.fog_density > 0.0) {
+    if (s.fog_density > 0.0) {
         const float flat2 = dot(dir.xz, dir.xz);
         // Well inside the zone laid over the rest, and what is asked for too: no rims to look for
         // (the ground about a camera in a zone, most of the screen).
@@ -1455,8 +1455,7 @@ float fog_walk_to(Sky s, float3 dir, inout FogWalk w, float distance) {
         return exp(-(fog_depth(s, dir, fog.x, fog.y, 0.0, split) + fog_depth(s, dir, fog.z, fog.w, split, distance)));
     }
     if (w.all == 0u) {
-        const float2 fog = s.zone_count == 0u ? float2(s.fog_density, s.fog_falloff) : s.outside_fog;
-        return exp(-fog_depth(s, dir, fog.x, fog.y, 0.0, distance));
+        return exp(-fog_depth(s, dir, s.outside_fog.x, s.outside_fog.y, 0.0, distance));
     }
     if (distance < w.from) {
         w.left = w.all;
@@ -1542,19 +1541,33 @@ void bank_light(Sky s, float3 dir, out float3 sky, out float3 sun) {
     sky = night_seen_by(s.night, sky);
 }
 
-// The fog's light to the distance last asked of the walk: `through` is what it let through to
-// there, `fog` the colour of the fog that is no bank.
-float3 fog_walk_light(Sky s, float3 dir, FogWalk w, float through, float3 fog) {
-    if (w.lit_to.x <= 0.0) {
-        return fog * (1.0 - through);
+// The fog's light along `dir` to where it lets `to.x` through, `to.yz` the share of that light that is a
+// bank's and that share by its sun; `fog` is the colour of the fog that is no bank.
+float3 fog_light_to(Sky s, float3 dir, float3 to, float3 fog) {
+    if (to.y <= 0.0) {
+        return fog * (1.0 - to.x);
     }
     float3 sky;
     float3 sun;
     bank_light(s, dir, sky, sun);
-    return fog * max(1.0 - through - w.lit_to.x, 0.0) + sky * w.lit_to.x + sun * w.lit_to.y;
+    return fog * max(1.0 - to.x - to.y, 0.0) + sky * to.y + sun * to.z;
+}
+
+// The same to the distance last asked of the walk (`through`: what it let through to there).
+float3 fog_walk_light(Sky s, float3 dir, FogWalk w, float through, float3 fog) {
+    return fog_light_to(s, dir, float3(through, w.lit_to), fog);
+}
+
+// What the fog lets through where there are no weather zones: one fog, in closed form. (The walk's
+// tables are some ninety numbers a pixel; a scene without zones neither fills nor carries them.)
+float fog_plain(Sky s, float3 dir, float distance) {
+    return s.fog_density <= 0.0 ? 1.0 : exp(-fog_depth(s, dir, s.fog_density, s.fog_falloff, 0.0, distance));
 }
 
 float fog_transmittance(Sky s, float3 dir, float distance) {
+    [branch] if (s.zone_count == 0u) {
+        return fog_plain(s, dir, distance);
+    }
     FogWalk w = fog_walk(s, dir, distance, k_fog_end);
     return fog_walk_to(s, dir, w, distance);
 }
@@ -2675,7 +2688,7 @@ float3 rainbow(Sky s, float3 color, float3 dir, float distance) {
         sun_through = lerp(mean, there, by_place);
     }
     const float lit = smoothstep(0.25, 0.7, sun_through);
-    const float seen = fog_transmittance(s, dir, 600.0);
+    const float seen = fog_plain(s, dir, 600.0); // (with weather zones, by the fog at the camera)
     const float w = s.rainbow * rain * depth * lit * seen;
     // The drops that send a colour back hold a little of the others' light behind them back
     // too (the rain curtain a bow stands on is darker than clear sky): light only added over
@@ -2755,10 +2768,25 @@ float3 bolt_glow(Sky s, float3 dir, float distance, float cloud_first, float clo
     const float cloud_last = min(cloud_end, distance);
     const float before = saturate((at - cloud_first) / max(cloud_last - cloud_first, 100.0));
     const float hidden = pow(max(cloud_through, 1e-4), before);
-    FogWalk walk = fog_walk(s, dir, min(at, 30000.0), s.fall_near); // (what falls in the zones is in `cloud_through`)
+    // (What falls in the zones is in `cloud_through`; through their fog by a few looks along the way,
+    // the walk being long and a bolt a line of light.)
+    float fog_through;
+    const float reach = min(at, 30000.0);
+    [branch] if (s.zone_count == 0u) {
+        fog_through = fog_plain(s, dir, reach);
+    } else {
+        float depth = 0.0;
+        float from = 0.0;
+        [loop] for (uint k = 1u; k <= 12u; ++k) { // (closer together near the camera)
+            const float u = float(k) / 12.0;
+            const float to = reach * u * u;
+            depth += fog_density_at(s, dir * (0.5 * (from + to))) * (to - from);
+            from = to;
+        }
+        fog_through = exp(-min(depth, 80.0));
+    }
     return float3(0.8, 0.86, 1.0) *
-           (min(most, 1.0) * hidden * s.bolt_light * k_bolt_radiance * exp(-at / k_bolt_air) *
-            fog_walk_to(s, dir, walk, min(at, 30000.0)));
+           (min(most, 1.0) * hidden * s.bolt_light * k_bolt_radiance * exp(-at / k_bolt_air) * fog_through);
 }
 
 // The same with the sun unshadowed and no lamps (where neither can be found).

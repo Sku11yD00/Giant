@@ -838,11 +838,70 @@ float3 air_depth_to(AirAlong a, float far) {
     return a.rate_r * lr + float3(a.rate_m, a.rate_m, a.rate_m) * lm;
 }
 
-// This thread's one walk through the fog along its ray (air_along starts it; the storms' and
-// the layer's samples go on with it).
-static FogWalk g_fog_walk;
+// What the fog lets through along this thread's ray (x), and of its light the share that is a zone's
+// bank and that share by its sun (yz: fog_walk_light), at distances that grow by a fixed ratio: with
+// weather zones the walk through their rims is long, and the clouds' and storms' samples ask for
+// hundreds of places. So it is walked once, here, and they read between two of these.
+static const uint k_fog_marks = 24u;
+static const float k_fog_marks_from = 60.0; // (metres: near the camera they lie some 10 apart)
+static const float k_fog_marks_to = 30000.0;
+static float3 g_fog_marks[k_fog_marks];
+static uint g_fog_marked = 0u;               // how many there are; 0: one fog all along the ray, no marks
+static float4 g_fog_one = float4(0.0, 0.0, 0.0, 0.0); // that one: its density and falloff to g_fog_near, and past it
+static float g_fog_near = 0.0;
 
-AirAlong air_along(Sky s, float3 dir) {
+// `reach`: metres past which nothing is asked.
+void mark_fog(Sky s, float3 dir, float reach) {
+    FogWalk w = fog_walk(s, dir, k_fog_marks_to, s.fall_near);
+    g_fog_marked = 0u;
+    g_fog_near = 0.0;
+    g_fog_one = s.outside_fog.xyxy;
+    if (w.alone >= 0) { // (well inside a zone, as most of the screen is for a camera in one)
+        g_fog_near = w.near;
+        g_fog_one = sky_zone(s, uint(w.alone), 32u);
+    }
+    if (w.alone >= 0 || w.all == 0u) {
+        return;
+    }
+    const float rate = log2(1.0 + k_fog_marks_to / k_fog_marks_from) / float(k_fog_marks - 1u);
+    float at = 0.0;
+    g_fog_marks[0] = float3(1.0, 0.0, 0.0);
+    // (To the first past `reach`, or where the fog is shut: at least two.)
+    uint k = 1u;
+    [loop] for (; k < k_fog_marks && at < reach && g_fog_marks[k - 1u].x > 1e-3; ++k) {
+        at = k_fog_marks_from * (exp2(float(k) * rate) - 1.0);
+        const float through = fog_walk_to(s, dir, w, at);
+        g_fog_marks[k] = float3(through, w.lit_to);
+    }
+    g_fog_marked = k;
+}
+
+// The fog to `distance` along the thread's ray, as the marks have it.
+float3 fog_along(Sky s, float3 dir, float distance) {
+    [branch] if (s.zone_count == 0u || s.fog_density <= 0.0) {
+        return float3(fog_plain(s, dir, distance), 0.0, 0.0);
+    }
+    [branch] if (g_fog_marked == 0u) {
+        const float split = min(g_fog_near, distance);
+        return float3(exp(-(fog_depth(s, dir, g_fog_one.x, g_fog_one.y, 0.0, split) + fog_depth(s, dir, g_fog_one.z, g_fog_one.w, split, distance))),
+                      0.0, 0.0);
+    }
+    const float rate = log2(1.0 + k_fog_marks_to / k_fog_marks_from) / float(k_fog_marks - 1u);
+    const uint k = min(uint(log2(1.0 + max(distance, 0.0) / k_fog_marks_from) / rate), g_fog_marked - 2u);
+    const float3 a = g_fog_marks[k];
+    const float3 b = g_fog_marks[k + 1u];
+    // (Between two marks the fog is taken as even: its depth grows with the metres, and the light with
+    // what is no longer let through.)
+    const float t0 = k_fog_marks_from * (exp2(float(k) * rate) - 1.0);
+    const float t1 = k_fog_marks_from * (exp2(float(k + 1u) * rate) - 1.0);
+    const float part = saturate((distance - t0) / (t1 - t0));
+    const float through = b.x > 1e-12 ? a.x * pow(b.x / a.x, part) : a.x * (1.0 - part);
+    const float gone = a.x - b.x > 1e-7 ? saturate((a.x - through) / (a.x - b.x)) : part;
+    return float3(through, lerp(a.yz, b.yz, gone));
+}
+
+// (`scene`: metres to what the ray meets.)
+AirAlong air_along(Sky s, float3 dir, float scene) {
     AirAlong a;
     a.on = (s.atmosphere & 2u) != 0u;
     a.fog_on = s.fog_density > 0.0;
@@ -880,8 +939,8 @@ AirAlong air_along(Sky s, float3 dir) {
         // (To the ground looking down, else out of the air.)
         a.most = dir.y < -1e-4 ? min(h / -dir.y, 3.0e5) : 3.0e5;
     }
-    if (a.fog_on) {
-        g_fog_walk = fog_walk(s, dir, 30000.0, s.fall_near);
+    [branch] if (a.fog_on && s.zone_count > 0u) {
+        mark_fog(s, dir, clamp(scene, 1.0, k_fog_marks_to));
     }
     // The storm's shade the ray meets first (the camera's own before all: the air and the fog
     // are nearly all in the first kilometres), of two the camera is in the longer.
@@ -912,8 +971,8 @@ AirAlong air_along(Sky s, float3 dir) {
             a.shade1 = air_depth_to(a, a.sh1).g;
         }
         if (a.fog_on) {
-            a.fog0 = fog_walk_to(s, dir, g_fog_walk, min(a.sh0, 30000.0));
-            a.fog1 = fog_walk_to(s, dir, g_fog_walk, min(a.sh1, 30000.0));
+            a.fog0 = fog_along(s, dir, min(a.sh0, 30000.0)).x;
+            a.fog1 = fog_along(s, dir, min(a.sh1, 30000.0)).x;
         }
     }
     return a;
@@ -943,9 +1002,10 @@ float3 through_air(Sky s, AirAlong a, float3 in_light, float t) {
     }
     if (a.fog_on) {
         const float reach = min(t, 30000.0); // (as far as the fog goes over the scene)
-        const float through = fog_walk_to(s, a.dir, g_fog_walk, reach);
+        const float3 fog = fog_along(s, a.dir, reach);
+        const float through = fog.x;
         const float lit = fog_lit_to(a, reach, through);
-        seen = seen * through + fog_walk_light(s, a.dir, g_fog_walk, through, a.fog) * lit + a.fog_shade * ((1.0 - lit) * (1.0 - through));
+        seen = seen * through + fog_light_to(s, a.dir, fog, a.fog) * lit + a.fog_shade * ((1.0 - lit) * (1.0 - through));
     }
     return seen;
 }
@@ -1167,7 +1227,7 @@ float4 march_fall(Sky s, float3 dir, float scene, float jitter, float3 above, fl
         return float4(0.0, 0.0, 0.0, 1.0);
     }
     // (Nothing of it is seen through the fog before it, as in a blizzard.)
-    if (air.fog_on && !bright_behind(s, dir) && fog_walk_to(s, dir, g_fog_walk, near) < 0.01) {
+    if (air.fog_on && !bright_behind(s, dir) && fog_along(s, dir, near).x < 0.01) {
         return float4(0.0, 0.0, 0.0, 1.0);
     }
     const float wind = length(s.wind);
@@ -1319,7 +1379,7 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
     // (Weather zones: those the ray comes by, or its samples' light on the way to the sun.)
     s.zones_on = zones_along(s, dir, 1.1 * max(s.cloud_top - s.cloud_base, 0.0) * length(s.sun_direction.xz) + k_zone_cloud_bends +
                                          k_fall_lean * max(s.cloud_base - s.fog_floor, 0.0)); // (their rims' bends, and what falls leaning)
-    const AirAlong air = air_along(s, dir);
+    const AirAlong air = air_along(s, dir, scene);
     float3 light = float3(0.0, 0.0, 0.0);
     float transmittance = 1.0;
     float first = k_no_cloud_km;
@@ -1365,7 +1425,7 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
     const bool clouds = s.zone_count > 0u ? s.zone_clouds != 0u : s.cloud_cover > 0.0 && s.cloud_density > 0.0;
     // (None through a fog that hides them, as a blizzard's.)
     const bool hidden = clouds && air.fog_on && leave > enter && s.cam_alt < s.cloud_base && !bright_behind(s, dir) &&
-                        fog_walk_to(s, dir, g_fog_walk, min(enter, 30000.0)) < 0.003;
+                        fog_along(s, dir, min(enter, 30000.0)).x < 0.003;
     if (leave > enter && enter < fade_from + 35000.0 && clouds && !hidden) {
         const uint steps = clamp(uint(s.cloud_steps), 8u, 256u);
         const float ds = (leave - enter) / float(steps);
@@ -1600,7 +1660,7 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
     float fog_lit = 1.0;
     if (air.fog_on) {
         const float reach = min(scene, 30000.0);
-        fog_lit = fog_lit_to(air, reach, fog_walk_to(s, dir, g_fog_walk, reach));
+        fog_lit = fog_lit_to(air, reach, fog_along(s, dir, reach).x);
     }
     write_texture(push.target_b)[id.xy] = float4(first, scene_km, end_km, fog_lit);
 }
