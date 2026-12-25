@@ -73,6 +73,22 @@ void WeatherState::transition_zone(std::string name, double seconds) {
     m_zone_seconds.emplace_back(std::move(name), seconds);
 }
 
+void WeatherState::new_zone(const std::string& name) {
+    for (Zone& z : m_zones) {
+        if (z.zone.name == name) z.zone.name.clear(); // (no zone's name: the next update makes it)
+    }
+    const auto named = [&](const auto& one) { return one.first == name; };
+    std::erase_if(m_zones_gone, named);
+    std::erase_if(m_zone_ground, named);
+}
+
+double WeatherState::zone_remaining(const std::string& name) const {
+    for (usize i = 0; i < m_zones.size(); ++i) {
+        if (m_zones[i].zone.name == name) return m_tracks[i].duration > 0.0 ? std::max(m_tracks[i].duration - m_tracks[i].elapsed, 0.0) : 0.0;
+    }
+    return 0.0;
+}
+
 void WeatherState::set_zone_ground(const std::string& name, const world::Ground& ground) {
     for (Zone& z : m_zones) {
         if (z.zone.name == name) {
@@ -104,6 +120,7 @@ void WeatherState::follow_zones(std::span<const world::WeatherZone> zones, doubl
     if (restart) {
         m_zones.clear();
         m_tracks.clear();
+        m_zones_gone.clear();
     }
     bool same = zones.size() == m_zones.size();
     for (usize i = 0; same && i < zones.size(); ++i) same = zones[i].name == m_zones[i].zone.name;
@@ -129,8 +146,14 @@ void WeatherState::follow_zones(std::span<const world::WeatherZone> zones, doubl
                 continue;
             }
             Zone made{arrived(z), {z.weather.wetness, z.weather.snow_cover, z.weather.ice}, 0.0f};
+            const auto gone = std::find_if(m_zones_gone.begin(), m_zones_gone.end(), [&](const auto& g) { return g.first == z.name; });
+            if (gone != m_zones_gone.end()) {
+                made.ground = gone->second; // (its removal undone)
+                m_zones_gone.erase(gone);
+            }
             Track track;
             track.target = z;
+            track.made = true;
             if (const double* s = asked(z.name); s != nullptr && *s > 0.0) {
                 track.from = made.zone;
                 track.from.strength = 0.0f;
@@ -139,6 +162,12 @@ void WeatherState::follow_zones(std::span<const world::WeatherZone> zones, doubl
             }
             m_zones.push_back(std::move(made));
             m_tracks.push_back(std::move(track));
+        }
+        for (Zone& h : had) {
+            if (!h.zone.name.empty()) m_zones_gone.emplace_back(std::move(h.zone.name), h.ground);
+        }
+        if (m_zones_gone.size() > world::k_max_weather_zones) {
+            m_zones_gone.erase(m_zones_gone.begin(), m_zones_gone.end() - static_cast<std::ptrdiff_t>(world::k_max_weather_zones));
         }
     }
     for (auto& [name, ground] : m_zone_ground) {
@@ -150,14 +179,15 @@ void WeatherState::follow_zones(std::span<const world::WeatherZone> zones, doubl
         Track& t = m_tracks[i];
         Zone& z = m_zones[i];
         const double* s = asked(zones[i].name);
-        const bool changed = !(t.target == zones[i]);
-        if (changed || (s != nullptr && t.duration > 0.0 && *s <= 0.0)) { // (asked at once: ends one under way)
+        // (Asked again with the same end: from here, over the new seconds. One just made is on its way already.)
+        if (!(t.target == zones[i]) || (s != nullptr && !t.made)) {
             t.target = zones[i];
             t.elapsed = 0.0;
             t.duration = s != nullptr ? *s : 0.0;
             t.from = z.zone;
             if (!(t.duration > 0.0)) z.zone = arrived(t.target);
         }
+        t.made = false;
         if (t.duration > 0.0) {
             t.elapsed += seconds;
             if (t.elapsed >= t.duration) {
@@ -204,6 +234,7 @@ void WeatherState::update(const std::optional<world::Weather>& target, double se
         m_tracks.clear();
         m_zone_seconds.clear();
         m_zone_ground.clear();
+        m_zones_gone.clear();
         m_ground_on = false;
         m_scene = scene;
         return;
@@ -348,7 +379,10 @@ void weather_sky_zones(render::Sky& sky, const WeatherState& weather, const DVec
     usize count = 0;
     for (usize i = 0; i < zones.size() && count < near.size(); ++i) {
         const world::WeatherZone& z = zones[i].zone;
-        if (z.strength > 0.0f) near[count++] = {std::hypot(z.x - camera.x, z.z - camera.z) - static_cast<double>(z.radius), i};
+        if (!(z.strength > 0.0f)) continue;
+        // (Those the camera is in before all, the smallest first.)
+        const double off = std::hypot(z.x - camera.x, z.z - camera.z) - static_cast<double>(z.radius);
+        near[count++] = {off < 0.0 ? -1.0 / static_cast<double>(z.radius) : off, i};
     }
     if (count == 0) return;
     const auto begin = near.begin(), end = begin + static_cast<std::ptrdiff_t>(count);

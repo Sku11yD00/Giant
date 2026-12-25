@@ -3,6 +3,7 @@
 // Scene data (saved, undoable); a change can come in over seconds (view only:
 // the scene holds where it is going).
 #include "editor_commands.h"
+#include "game_saves.h"
 #include "weather_state.h"
 
 #include "giant/core/assert.h"
@@ -39,12 +40,27 @@ Json local_json(const world::LocalWeather& w) {
             {"wetness", w.wetness},             {"snow_cover", w.snow_cover},       {"ice", w.ice}};
 }
 
+// How much a zone has the view now: as shown (mid-change), else as set.
+float in_view(const EditorState& state, const world::WeatherZone& z) {
+    if (state.weather != nullptr) {
+        for (const WeatherState::Zone& shown : state.weather->zones()) {
+            if (shown.zone.name == z.name) return world::weather_zone_weight(shown.zone, state.camera.position.x, state.camera.position.z);
+        }
+    }
+    return world::weather_zone_weight(z, state.camera.position.x, state.camera.position.z);
+}
+
+// The weather the zones stand in: a loaded game's over the scene's.
+const std::optional<world::Weather>& weather_round(const EditorState& state) {
+    return state.saves != nullptr && state.saves->weather() != nullptr ? *state.saves->weather() : state.scene.weather;
+}
+
 Json zone_json(const EditorState& state, const world::WeatherZone& z) {
     Json one{{"name", z.name},     {"x", z.x},
              {"z", z.z},           {"radius", z.radius},
              {"edge", z.edge},     {"strength", z.strength},
              {"enabled", z.enabled}, {"weather", local_json(z.weather)},
-             {"view_in", world::weather_zone_weight(z, state.camera.position.x, state.camera.position.z)}};
+             {"view_in", in_view(state, z)}};
     // The ground there now, whoever is near it (null: not shown yet).
     one["ground"] = nullptr;
     if (state.weather != nullptr) {
@@ -61,14 +77,14 @@ Json zones_report(const EditorState& state, const std::string& only = {}) {
     usize inside = 0;
     const std::vector<world::WeatherZone>& list = state.scene.weather_zones;
     for (const world::WeatherZone& z : list) {
-        if (world::weather_zone_weight(z, state.camera.position.x, state.camera.position.z) > 0.0f) ++inside;
+        if (in_view(state, z) > 0.0f) ++inside;
         if (only.empty() || z.name == only) zones.push_back(zone_json(state, z));
     }
     return {{"zones", std::move(zones)},
             {"count", list.size()},
             {"most", world::k_max_weather_zones},
             {"view_in", inside},
-            {"scene_has_weather", state.scene.weather.has_value()}};
+            {"scene_has_weather", weather_round(state).has_value()}};
 }
 
 void put_zones(EditorState& state, CommandContext& context, std::vector<world::WeatherZone> to) {
@@ -143,7 +159,7 @@ void register_weather_zone_commands(ai::CommandRegistry& registry, EditorState& 
                  at->name = name;
                  at->x = state.camera.position.x;
                  at->z = state.camera.position.z;
-                 at->weather = world::local_weather(state.scene.weather.value_or(world::Weather{}));
+                 at->weather = world::local_weather(weather_round(state).value_or(world::Weather{}));
              }
              world::WeatherZone& z = *at;
              if (args.contains("preset")) {
@@ -177,6 +193,7 @@ void register_weather_zone_commands(ai::CommandRegistry& registry, EditorState& 
              }
              const world::WeatherZone set = z;
              if (state.weather != nullptr) {
+                 if (made) state.weather->new_zone(name);
                  state.weather->transition_zone(name, args.value("over_seconds", 0.0));
                  // Ground values given: the ground is there now, the others as the weather has left them.
                  if (!made && (args.contains("wetness") || args.contains("snow_cover") || args.contains("ice"))) {
@@ -189,6 +206,14 @@ void register_weather_zone_commands(ai::CommandRegistry& registry, EditorState& 
                          state.weather->set_zone_ground(name, g);
                          break;
                      }
+                 }
+                 // One made without a weather of its own: its ground goes on from the ground there now.
+                 if (made && !args.contains("preset") && state.weather->ground_on()) {
+                     world::Ground g = state.weather->ground_at(set.x, set.z);
+                     if (args.contains("wetness")) g.wetness = w.wetness;
+                     if (args.contains("snow_cover")) g.snow_cover = w.snow_cover;
+                     if (args.contains("ice")) g.ice = w.ice;
+                     state.weather->set_zone_ground(name, g);
                  }
              }
              if (to != state.scene.weather_zones) put_zones(state, context, std::move(to));

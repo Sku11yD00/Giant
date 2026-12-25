@@ -2999,6 +2999,7 @@ void EditorPanels::draw_weather() {
     }
     if (!w) {
         ImGui::TextDisabled("No weather: the flat sky colours above.");
+        if (!m_state.scene.weather_zones.empty()) draw_weather_zones(); // (theirs to see and take away)
         return;
     }
     const auto set = [this](const char* field, float value) {
@@ -3069,12 +3070,22 @@ void EditorPanels::draw_weather_zones() {
     std::string remove;
     for (usize i = 0; i < zones.size(); ++i) {
         const world::WeatherZone z = zones[i]; // (a copy: a command below may change the list)
-        const float here = world::weather_zone_weight(z, m_state.camera.position.x, m_state.camera.position.z);
+        float here = 0.0f;
+        if (m_state.weather != nullptr) {
+            for (const WeatherState::Zone& shown : m_state.weather->zones()) {
+                if (shown.zone.name == z.name) here = shown.here;
+            }
+        }
         ImGui::PushID(static_cast<int>(i));
         const std::string title = z.name + (here > 0.0f ? "  (you are in it)" : "") + "###zone";
         if (ImGui::TreeNode(title.c_str())) {
             const auto set = [&](const char* field, ai::Json value) {
-                run("set_weather_zone", {{"name", z.name}, {field, std::move(value)}}, edit_group());
+                ai::Json args{{"name", z.name}, {field, std::move(value)}};
+                // (A change under way goes on over what is left of it, as the scene's weather's does.)
+                if (const double left = m_state.weather != nullptr ? m_state.weather->zone_remaining(z.name) : 0.0; left > 0.0) {
+                    args["over_seconds"] = left;
+                }
+                run("set_weather_zone", args, edit_group());
             };
             const auto slider = [&](const char* label, const char* field, float value, float lo, float hi, const char* format = "%.2f",
                                     ImGuiSliderFlags flags = 0) {

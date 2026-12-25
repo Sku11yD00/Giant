@@ -1525,6 +1525,10 @@ void GameSaves::finish_load(EditorState& state) {
             if (s.weather_seconds) state.weather->set_time(*s.weather_seconds);
             state.weather->update(m_weather, 0.0, state.camera.position, state.scene_generation, state.scene.weather_zones);
             state.weather->set_ground(s.ground);
+            // (A zone the save does not have, made since or by a save from before zones: as it starts.)
+            for (const world::WeatherZone& z : state.scene.weather_zones) {
+                state.weather->set_zone_ground(z.name, {z.weather.wetness, z.weather.snow_cover, z.weather.ice});
+            }
             for (const auto& [name, ground] : s.zone_grounds) state.weather->set_zone_ground(name, ground); // (one since removed: forgotten at the next update)
         }
     }

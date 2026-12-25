@@ -13744,7 +13744,7 @@ GIANT_TEST("render: d3d12 a weather zone is where it stands: its snow, fog and c
     FrameInput frame;
     frame.instances = instances;
     frame.materials = materials;
-    frame.lighting.sun_direction = normalize(Vec3{0.3f, 0.8f, 0.2f});
+    frame.lighting.sun_direction = {0.3f, 0.9f, 0.2f};
     frame.settings.auto_exposure = false;
     frame.settings.gi = false;
     frame.settings.voxel_world = false;
@@ -13796,6 +13796,18 @@ GIANT_TEST("render: d3d12 a weather zone is where it stands: its snow, fog and c
     std::printf("weather zone: fog bank changes %d pixels of the middle, %d of the side, %d behind (most %d, %d, %d)\n", middle.many, sides.many,
                 behind.many, middle.most, sides.most, behind.most);
     GIANT_CHECK(middle.many > 20 && sides.many == 0 && behind.many == 0);
+    // A great thin bank laid over that one: its own fog there, not none at all, nor the dense one's.
+    frame.sky.zone_count = 2;
+    frame.sky.zones[1] = {0.0, -600.0, 5000.0f, 50.0f, 1.0f, {}};
+    frame.sky.zones[1].here.fog_density = 0.002f;
+    frame.sky.zones[1].here.fog_falloff = 0.01f;
+    const std::vector<u8> both = look(eye, 0.0f, 0.0f);
+    frame.sky.zones[0] = frame.sky.zones[1];
+    frame.sky.zone_count = 1;
+    const std::vector<u8> thin = look(eye, 0.0f, 0.0f);
+    const Apart over = apart(both, thin), some = apart(thin, plain_north);
+    std::printf("weather zone: a thin bank over a dense one, %d pixels off the thin one alone; it changes %d\n", over.many, some.many);
+    GIANT_CHECK(over.many == 0 && some.many > 100);
     // Cloud over a place to the north alone, looking up that way; blue the other way.
     frame.sky.zones[0] = {0.0, -4000.0, 2000.0f, 200.0f, 1.0f, {}};
     const std::vector<u8> clear_north = look(eye, 0.0f, 25.0f), clear_south = look(eye, 180.0f, 25.0f);
@@ -13826,4 +13838,5 @@ GIANT_TEST("render: d3d12 a weather zone is where it stands: its snow, fog and c
     const Apart same = apart(look(eye, 30.0f, 5.0f), everywhere);
     std::printf("weather zone: within one, %d pixels apart from its weather everywhere (most %d)\n", same.many, same.most);
     GIANT_CHECK(same.many == 0);
+    GIANT_CHECK(w.device->validation_errors() == 0);
 }

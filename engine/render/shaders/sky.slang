@@ -428,9 +428,9 @@ void cs_cloud_shadow(uint3 id : SV_DispatchThreadID) {
     float depth = 0.0;
     for (uint i = 0; i < steps; ++i) {
         const float3 p = start + dir * ((float(i) + 0.5) * ds);
-        depth += cloud_shape(s, p, 0.0) * ds;
+        depth += cloud_shape(s, p, 0.0) * cloud_here(s, p.xz).y * ds;
     }
-    const float t = exp(-depth * cloud_here(s, start.xz).y * k_cloud_extinction);
+    const float t = exp(-depth * k_cloud_extinction);
     // Light through many clouds is never quite black (it scatters through).
     write_texture(push.target)[id.xy] = float4(max(t, 0.06), 0.0, 0.0, 1.0);
 }
@@ -1044,7 +1044,7 @@ float4 march_storm(Sky s, Storm c, float3 dir, float scene, float jitter, float3
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void cs_clouds(uint3 id : SV_DispatchThreadID) {
-    const Sky s = load_sky(push.params, push.params_offset);
+    Sky s = load_sky(push.params, push.params_offset);
     if (float(id.x) >= s.half_size.x || float(id.y) >= s.half_size.y) {
         return;
     }
@@ -1063,6 +1063,8 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
     const float scene = depth > 0.0 ? f.near_plane / depth * ray_length : 3.0e38;
     const float scene_km = min(scene * 0.001, k_no_cloud_km);
 
+    // (Weather zones: those the ray comes by, or its samples' light on the way to the sun.)
+    s.zones_on = zones_along(s, dir, 1.5 * max(s.cloud_top - s.cloud_base, 0.0));
     const AirAlong air = air_along(s, dir);
     float3 light = float3(0.0, 0.0, 0.0);
     float transmittance = 1.0;

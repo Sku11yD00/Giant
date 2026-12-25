@@ -40,6 +40,11 @@ public:
     // from the next update, from what shows then: its weather and strength, and
     // its place and size (it travels there). A new one comes up from nothing.
     void transition_zone(std::string name, double seconds);
+    // The zone of that name is made anew: whatever one of that name was (removed since the
+    // last update, or before) is forgotten. (One brought back by an undo has its ground again.)
+    void new_zone(const std::string& name);
+    // Seconds left of a zone's change under way (0: none).
+    double zone_remaining(const std::string& name) const;
 
     // A weather zone as it stands now: `zone` on its way over a transition (its
     // strength 0 when off), the ground under it, how much of it the camera has.
@@ -128,6 +133,7 @@ private:
         world::WeatherZone from;
         double duration = 0.0; // 0: there
         double elapsed = 0.0;
+        bool made = false; // this update
     };
     std::vector<Zone> m_zones;
     std::vector<Track> m_tracks;
@@ -135,6 +141,7 @@ private:
     std::vector<std::pair<std::string, world::Ground>> m_zone_ground; // set_zone_ground's for zones not seen yet
     void follow_zones(std::span<const world::WeatherZone> zones, double seconds, bool restart);
     void lay_ground();
+    std::vector<std::pair<std::string, world::Ground>> m_zones_gone; // the ground of zones taken away (the last k_max_weather_zones)
 };
 
 // Metres the cloud pattern repeats over.

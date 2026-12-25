@@ -1,6 +1,5 @@
 // The weather zones a frame draws (render::Sky::zones), checked and packed for
-// the shaders (sky_common.slang's zones): camera-relative, in their order, each
-// with the fog it takes the place of. Apart from the renderer so tests can check it.
+// the shaders (sky_common.slang's zones): camera-relative, in their order. Apart from the renderer so tests can check it.
 #pragma once
 
 #include "gpu_layout.h"
@@ -11,12 +10,6 @@
 #include <cmath>
 
 namespace giant::render {
-
-// How much of a zone is at a place `x`, `z` from its middle (as world::weather_zone_reach).
-inline float sky_zone_reach(double x, double z, float radius, float edge) {
-    const double t = std::clamp((static_cast<double>(radius) - std::sqrt(x * x + z * z)) / std::max(static_cast<double>(edge), 1.0), 0.0, 1.0);
-    return static_cast<float>(t * t * (3.0 - 2.0 * t));
-}
 
 inline void fill_sky_zones(gpu::SkyParams& p, const Sky& sky, const DVec3& camera) {
     const auto held = [](float v, float lo, float hi, float otherwise) { return std::isfinite(v) ? std::clamp(v, lo, hi) : otherwise; };
@@ -59,14 +52,6 @@ inline void fill_sky_zones(gpu::SkyParams& p, const Sky& sky, const DVec3& camer
         g.fog_falloff = here.fog_falloff;
         g.ice = here.ice;
         g.strength = std::min(z.strength, 1.0f);
-        g.under_density = outside.fog_density;
-        g.under_falloff = outside.fog_falloff;
-        for (u32 k = 0; k < p.zone_count; ++k) {
-            const gpu::GpuSkyZone& o = p.zones[k];
-            const float share = o.strength * sky_zone_reach(static_cast<double>(g.x) - o.x, static_cast<double>(g.z) - o.z, o.radius, o.edge);
-            g.under_density += (o.fog_density - g.under_density) * share;
-            g.under_falloff += (o.fog_falloff - g.under_falloff) * share;
-        }
         clouds = clouds || cloudy(here);
         ++p.zone_count;
     }

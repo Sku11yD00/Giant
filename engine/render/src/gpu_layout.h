@@ -978,7 +978,7 @@ struct GpuStormCell {
 };
 static_assert(sizeof(GpuStormCell) == 48);
 
-// A weather zone (render::SkyZone; sky_common.slang's sky_zone_*), camera-relative.
+// A weather zone (render::SkyZone; sky_common.slang's sky_zone), camera-relative.
 struct GpuSkyZone {
     float x; // its middle
     float z;
@@ -990,8 +990,7 @@ struct GpuSkyZone {
     float snow_cover;
     float fog_density;
     float fog_falloff;
-    float under_density; // the fog there without it (the zones before it, at its middle): what its own takes the place of
-    float under_falloff;
+    float pad0[2];
     float ice;
     float strength;
     float pad[2];

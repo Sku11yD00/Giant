@@ -11383,12 +11383,11 @@ it, the sky's own air) still goes by the blended values; what stands
 somewhere goes by its place: `cloud_here` (the march, its light and the
 cloud shadow map; a zone's clouds reach 800 m past its rim, as they hang
 kilometres up), `ground_here` (wet, snowy and icy surfaces, water) and the
-fog, whose depth along a ray is the outside's plus, for each zone, its own
-less the fog it takes the place of over the ray's stretch inside it, closed
-form, the edge as three rims one in another. Falling rain and snow are in
-that fog (`world::snow_haze`), so a snowfall is a pale curtain from outside.
-A zone's fog takes the place of the fog at its middle, so two that only
-partly overlap have a little too much or too little where they meet. With
+fog, whose depth along a ray is taken in the pieces the zones' rims cut it
+into, each in closed form, the edge as three rims one in another. The cloud
+march leaves out the zones its ray does not come by (`zones_along`).
+Falling rain and snow are in that fog (`world::snow_haze`), so a snowfall
+is a pale curtain from outside. With
 no zones each of these is the one test and the values as before. Not yet:
 rainbows in a zone's rain, thunderstorms in one zone alone, and the light on
 what lies in a zone the camera is not in is the camera's (only its cloud
