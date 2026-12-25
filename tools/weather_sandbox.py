@@ -18,6 +18,8 @@ keyboard):
                  sunset (19:45), dusk (20:30), night (23:30)
     T / Y        the clock runs (a day in about two and a half minutes) / stops
     M            the moon: full / new (the night's light; the sun's place moves a little with the day)
+    I            the aurora, seen at night: none / faint in the north / strong / full, overhead (kept as the
+                 weather changes)
     Z / X        the view: lifted to the previous / next place to look from (over the square at 30 m, 300 m
                  up, at the clouds, over them, over the forest); you stand on a small platform there
     H            back down to the street
@@ -53,6 +55,7 @@ BLEND_SECONDS = 6.0
 TIMES = (("f1", 3.67, "dawn twilight"), ("f2", 4.33, "sunrise"), ("f3", 8.0, "morning"), ("f4", 12.0, "noon"),
          ("f5", 17.0, "afternoon"), ("f6", 19.75, "sunset"), ("f7", 20.5, "dusk"), ("f8", 23.5, "night"))
 CLOCK_FAST = 600.0         # game seconds a real second while the clock runs: a day in 144 s
+AURORA = (0.0, 0.35, 0.7, 1.0)  # the aurora's strengths the I key steps through
 MOON_DAYS = (168, 183)     # a full moon and a new one (engine/world clock: new on day 1, a month 365/12 days)
 WEATHER_PACE = 60.0        # the weather's clock while it changes on its own: a 2-hour spell in 2 minutes
 WIND = {"minus": 1.0, "equals": 25.0}
@@ -113,6 +116,7 @@ def key_plan():
     plan += [("t", ("clock", CLOCK_FAST), "T / Y  the clock runs fast / stops", "the clock runs fast"),
              ("y", ("clock", 0.0), None, "the clock stops"),
              ("m", ("moon", None), "M  the moon full / new", "the moon: full or new"),
+             ("i", ("aurora", None), "I  the aurora at night: none, faint, strong, full", "the aurora: the next strength"),
              ("z", ("view", -1), "Z / X  lifted to the previous / next view, H back to the street",
               "the previous place to look from"),
              ("x", ("view", 1), None, "the next place to look from"),
@@ -163,6 +167,7 @@ class Sandbox:
         self.preset, self.changes, self.view, self.day = "fair", 0.0, 0, MOON_DAYS[0]
         self.note, self.note_since = "", 0.0
         self.wind, self.fog = None, None   # set by keys: kept over presets
+        self.aurora = 0                    # which of AURORA: kept over presets too
         self.blend_end = 0.0               # when the preset's blend ends (a later change must not cut it)
         self.weather_clock, self.ticked = None, time.monotonic()
         self.light_kind, self.colour, self.brightness = 0, 0, 1.0
@@ -255,6 +260,8 @@ class Sandbox:
                 args["wind_speed"] = self.wind
             if self.fog is not None:
                 args["fog_density"] = self.fog
+            if self.aurora:
+                args["aurora"] = AURORA[self.aurora]
             tool("set_weather", args)
             self.blend_end = time.monotonic() + BLEND_SECONDS
         elif kind == "changes":
@@ -274,6 +281,9 @@ class Sandbox:
             tool("set_time", {"hours": value})
         elif kind == "clock":
             tool("set_time", {"speed": value})
+        elif kind == "aurora":
+            self.aurora = (self.aurora + 1) % len(AURORA)
+            tool("set_weather", {"aurora": AURORA[self.aurora], "over_seconds": over(2.0)})
         elif kind == "moon":
             self.day = MOON_DAYS[1] if self.day == MOON_DAYS[0] else MOON_DAYS[0]
             tool("set_time", {"day": self.day})
@@ -491,6 +501,16 @@ def check(editor, box, plan):
     press("y")
     expect((tool("get_time").get("clock") or {}).get("speed", 1.0) == 0.0, "Y stops it")
     press("f8")
+    for want in AURORA[1:] + AURORA[:1]:
+        press("i")
+        got = tool("get_weather")["weather"].get("aurora")
+        expect(got is not None and abs(got - want) < 1e-3, f"I sets the aurora to {want}: {got}")
+    press("i")
+    press("2")
+    expect(abs(tool("get_weather")["weather"].get("aurora", -1.0) - AURORA[1]) < 1e-3, "a preset keeps the aurora")
+    for _ in range(len(AURORA) - 1):
+        press("i")
+    expect(tool("get_weather")["weather"].get("aurora") == 0.0, "I comes back round to none")
     lits = []
     for _ in range(2):
         press("m")

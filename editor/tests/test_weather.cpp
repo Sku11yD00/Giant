@@ -57,6 +57,12 @@ GIANT_TEST("weather commands: set from a preset and fields, get, clear, all undo
     GIANT_CHECK(f.run("get_weather").value["weather"]["rainbow"].get<float>() == 0.5f);
     GIANT_CHECK(!f.run("set_weather", {{"rainbow", -0.5}}).ok && f.state.scene.weather->rainbow == 0.5f);
     GIANT_CHECK(f.run("undo").ok && f.state.scene.weather->rainbow == 1.0f);
+    // The aurora: the same, and handed to the sky.
+    GIANT_CHECK(f.run("set_weather", {{"aurora", 0.5}}).ok && f.state.scene.weather->aurora == 0.5f);
+    GIANT_CHECK(f.run("get_weather").value["weather"]["aurora"].get<float>() == 0.5f);
+    GIANT_CHECK(weather_sky(world::Lighting{}, f.state.scene.weather, {}).aurora == 0.5f);
+    GIANT_CHECK(!f.run("set_weather", {{"aurora", 1.5}}).ok && f.state.scene.weather->aurora == 0.5f);
+    GIANT_CHECK(f.run("undo").ok && f.state.scene.weather->aurora == 0.0f);
     // The high clouds: a field as the rest, read back, refused out of range, undone.
     GIANT_CHECK(f.run("set_weather", {{"high_clouds", 0.75}}).ok && f.state.scene.weather->high_clouds == 0.75f);
     GIANT_CHECK(f.run("get_weather").value["weather"]["high_clouds"].get<float>() == 0.75f);

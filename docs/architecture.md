@@ -3238,7 +3238,43 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   moon's light at night) plus a little of the sky's, brightest round the
   sun, never hiding all behind them, each fibre size given way to the map's
   mean where a pixel spans its texels (no shimmer at the horizon), off with
-  the clouds, under a shut deck and from above their height. The rainbow
+  the clouds, under a shut deck and from above their height.
+  The aurora (`Weather::aurora`, 0 by default; `aurora_light` in
+  sky_common.slang, added to the night's sky beside the stars and veiled by
+  the high cloud as they are, so it needs the scene's clock or `Sky::stars`
+  set): five curtains standing in the world from 97 km up to some 290 over a
+  round earth, each a wavy line over the ground lying east to west, towards
+  the pole of the stars' frame and overhead at strength 1. Where the view ray
+  crosses over a line between the curtains' foot and top is found, not
+  stepped through (no bands): the stretch is cut in 24, the waves taken once
+  at the cuts for all five lines, and each change of side closed in on with
+  three Illinois steps and one of Newton's, so a curtain folded back along the view shows each of
+  its faces (a first version took one crossing a curtain and lost the folds'
+  bright edges looking along them; a second took eight cuts, and the pairs
+  of folds missed between them drew every edge as a row of even scallops, a
+  twisted rope). The light is taken by the ray's height
+  there: green from the foot, a violet hem in a strong display, red far
+  above, brighter where the ray runs along the curtain, in fine rays with
+  ragged feet, fading out just over the horizon. Flat mirrors show it as they
+  show the stars; no light on the ground from it yet, and none in water.
+  Each line is three waves running along it both ways; the time is in the
+  waves at the cuts and a curtain's own phase a constant turn of them, the
+  cuts' waves turned on from the first by a fixed step. A curtain is 2 km
+  thick: its light is the mean by height over the stretch of the ray inside
+  it, times the lit way (four taps), so one seen end on or from straight
+  under is a soft band and not a hair line of dots. Its light goes by the
+  strength's square (0.35 was already bright). Worked out for every sky pixel
+  this cost 0.35 ms at 1600x900 and 1.6 ms at 4K on an RTX 5090, so no pixel
+  does: the lights stand so far off that they depend only on the direction,
+  and `cs_aurora` keeps them in a sky map (1536 square, an octahedron's upper
+  half, 0.04 to 0.16 degrees a texel, 18 MB) that
+  the sky reads once a pixel. An eighth of it is drawn a frame
+  (`src/aurora_map.h`: no row over about half a second of sky time old, in
+  which nothing drifts by a texel's width to speak of), all of it when the
+  pole or the clock jumps, none of it in a pause. While its strength changes
+  every texel moves: the map is then kept at half the side, whole each frame
+  (a quarter of the work), and made sharp again the frame the change ends.
+  The rainbow
   (`Weather::rainbow`, 1 by default; `rainbow` in sky_common.slang, after the
   clouds and fog in `under_sky`) is light added round the point opposite the
   sun where rain falls (`Sky::rain`) in the sun's light (the cloud shadow a
@@ -9298,7 +9334,37 @@ walker crosses: the character is moved along a line (`crossing_point`: an
 arc for a jump, a fall for a drop, straight for a climb, a drop taken
 upwards climbed) for as long as that takes at its pace, with no steering and
 no stuck test meanwhile, then it is given the rest and walks on. It waits up
-to 3 s while someone walks where it would land. Over a link, a save or a new
+to 3 s while someone walks where it would land. One at a time: while
+another is over the link, either way, it waits at its end for as long as
+that takes (a crossing always ends), unless the link is `together` (a wide
+gap a crowd leaps). `WalkerState` lists the links in use once a step
+(`m_over`, a scratch list, each link told by its two ends, so the list of
+links may change under a crossing): who is over each, and the longest
+anyone has waited for it. The turn is the longest waiter's; one beginning
+to cross marks the link, so two in one step cannot both begin. A wait not
+gone on with at the next look is over (`waited_at`: pushed off the start,
+stopped, failed). Those in line are not stuck while their link is in use:
+near its start, or right behind one who is in the line (`lined_at`, handed
+back along the line a walker a step), so a line of any length, trailing
+any way, holds; one kept back by something else is stuck as any. One that
+lands in the line for the way back has the queue's patience until it is
+8 m clear or sent anew. The follower's rule that one standing nearer the
+end ends a walk (`pack`) is for a crowd sent to one spot:
+`nav::Neighbour::in_line` switches it off for a neighbour, and
+`WalkerState` leaves it on only between walkers whose ends are within a
+metre of each other, once the other has come to rest (arrived or failed).
+Before, any walker standing nearer one's end ended one's walk on the last
+stretch, metres short, and some of a crowd never set off because those
+beside them had not yet. Near its end a walker kept from it by one
+standing there is not sent to look for its way again: the near-end rule
+ends its walk after 10 s. (Stress: 16 seeds of 52 walkers at a ladder both
+ways, a plank and a wide gap, the plank drawn up for a while and walkers
+taken out of the world in mid-air; 200 at one ladder; 20 from each side of
+one; the list of links changed under a queue. Never two over a link that
+takes one, every walker at its own spot, none given up. 200 take 5.2 s
+each where a climb takes 4 to 6, the longest wait 31 s. Known: a crowd
+sent to one spot stops in a trail behind the first to
+come, not in a ring round it.) Over a link, a save or a new
 way asked for goes by where it lands (`standing`, `from_where`). A link
 taken away, switched off or moved before a walker reaches it is not
 leapt: at its start the walker checks that the link in that place of the
@@ -12804,6 +12870,26 @@ differs from its default (rotation, scale, colour, roughness, metallic,
 emissive, glass, visible, body) has a dot in its card's margin: a click
 puts the default back, one undo step through `set_entity`. Any panel can
 use the same cards.
+
+## Details cards any system adds, and automatic settings (editor redesign)
+
+A system with settings on a picked thing (destruction, surface detail,
+roads, effects) adds its own card to the Details panel instead of editing
+it: `EditorState::details_cards.add(DetailsCardSpec)` (details_cards.h)
+with a unique title, a Lucide icon, what it is for (the header's hover tip),
+its settings' names (so Find a setting finds the card), an order, which
+things it shows on, and a draw function. Added cards come after the
+built-in ones. Their controls change the thing only through commands:
+`DetailsEdit::set` runs set_entity on the picked thing (a drag is one undo
+step) and `DetailsEdit::run` any other command. list_details_cards lists
+them, all or those a thing shows.
+
+Most settings work themselves out and can be changed on one thing.
+`Cards::auto_float`, `auto_choice` and `auto_check` draw such a setting
+dimmed with "Auto" beside it (a choice reads "Auto (High)") until it is
+changed; a changed one gets the reset dot, which puts it back to automatic.
+The hover tip says the automatic value either way. The command's field
+takes the value, or null for automatic.
 
 ## Asset thumbnails (editor UI plan, piece 4)
 

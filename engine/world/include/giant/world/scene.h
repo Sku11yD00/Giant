@@ -1142,6 +1142,9 @@ struct NavLink {
     NavLinkKind kind = NavLinkKind::jump; // how a walker crosses: a hop in an arc, a step off and a fall, straight up or down at a climb's pace
     float cost = 0.0f;   // metres on top of its length: how much rather a walker walks round (0 to k_max_nav_link_cost)
     bool enabled = true; // off: as if it were not there (a drawbridge up)
+    // Several walkers may be over it at once (a wide gap any number leap). False: one at a time, the rest wait
+    // their turn at its start (a ladder, a rope, a plank).
+    bool together = false;
     bool operator==(const NavLink&) const = default;
 };
 // What is wrong with one (empty: nothing): a name of 1 to k_max_name_bytes on
@@ -1176,6 +1179,7 @@ struct Weather {
     float cloud_density = 0.5f;     // 0 to 1: how thick they are (light and dark)
     float high_clouds = 0.3f;       // 0 to 1: thin ice cloud far above the rest (long wisps)
     float rainbow = 1.0f;           // 0 to 1: how plain the rainbow is where rain falls in sunlight (0: none)
+    float aurora = 0.0f;            // 0 to 1: the northern lights in the night sky (0: none; faint and low in the north to overhead)
     float cloud_base = 1500.0f;     // metres above 0, 100 to 10000
     float cloud_thickness = 1500.0f; // metres, 100 to 10000
     float cloud_scale = 1.0f;       // 0.25 to 4: the clouds' size (1: about 3 km across)
