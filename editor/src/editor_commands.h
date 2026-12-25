@@ -13,6 +13,7 @@
 #include "asset_files.h"
 #include "asset_index.h"
 #include "chat.h"
+#include "details_cards.h"
 #include "editor_layout.h"
 #include "find_anything.h"
 #include "mods.h"
@@ -424,6 +425,8 @@ struct EditorState {
     world::EntityId selected = 0; // in the outliner; view state
     // The editor window's panels, Add menu, layouts and UI size (editor_layout.h): view state.
     EditorLayout layout;
+    // Cards other parts of the editor add to the Details panel (details_cards.h).
+    DetailsCards details_cards;
     // Imported meshes; set by main (and tests). Entities with shape mesh
     // name a file in it.
     MeshLibrary* meshes = nullptr;

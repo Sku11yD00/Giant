@@ -1,0 +1,64 @@
+# Pre-cut breakable files
+
+A breakable building, wall, pillar or prop is cut in Blender (or Houdini,
+or any tool that exports glTF with custom properties) and brought into
+Giant as one `.glb` (or `.gltf`) per breakable thing. The step-by-step
+Blender guide is the owner's "Pre-cut pieces in Blender" doc; this page is
+the format the engine reads (`engine/geometry/include/giant/geometry/breakable.h`).
+
+## The file
+
+```
+House                (an empty; extras: giant_breakable = 1, giant_material = "brick")
+├── House_whole      (optional: the uncut mesh, drawn while it stands)
+├── L1_left          (a first-level piece; extras: giant_material, giant_strength, giant_support)
+├── L1_right         (extras: giant_anchor = 1)
+│   ├── L1_right_col (optional: a simpler convex mesh for its collision)
+│   ├── L2_right_a   (cut from L1_right)
+│   └── L2_right_b
+└── ...
+```
+
+- **Root**: any object whose extras (Blender: Custom Properties, exported
+  with "Include > Custom Properties") have `giant_breakable` = 1. Only its
+  children are read; the rest of the file is ignored. A file without such
+  a root is an ordinary mesh file. The root's own place, turn and size are
+  not kept (pieces are read relative to it): place and size the kit in Giant.
+- **`<anything>_whole`**: the uncut look. Drawn while the placement stands;
+  never solid. Optional (without it the first-level pieces are drawn
+  standing).
+- **`L1_` to `L4_`**: pieces, by level. An `L1_` piece is a child of the
+  root; an `L2_` piece is a child of the `L1_` piece it was cut from, and so
+  on. When a piece comes loose it comes apart into the pieces cut from it.
+- **`<piece>_col`**: a convex mesh, child of its piece, used for collision
+  instead of the piece's own points. Not drawn.
+- **Cut faces** use a material whose name starts with `Inside` (for
+  example `Inside_Concrete`), so the inside can look different.
+
+## Extras (Custom Properties)
+
+| Property | Meaning | Default |
+| --- | --- | --- |
+| `giant_breakable` | 1 on the root | (required) |
+| `giant_material` | concrete, brick, stone, wood, plaster, drywall, glass or metal: the piece's material `surface` in Giant (its weight, and its bullet, sound and dust behaviour) | its parent's, then the root's, else what its look says |
+| `giant_strength` | the blow in N·s it takes to come loose | the kit's (1500) |
+| `giant_support` | 1: it carries weight (a column, a beam, a load-bearing wall) | 0 |
+| `giant_anchor` | 1: it stands as if on the ground whatever its height | 0 |
+
+## Limits and problems
+
+At most 2000 pieces a file, 64 children a piece, 2000 triangles a piece
+and pieces at least 5 cm across; collision hulls keep at most 64 points.
+`create_kit` with `from_file` lists every object that breaks a rule in its
+result's `problems` (a name without a level, a level that does not follow
+its parent's, an unknown material, too small, too many triangles, flat
+with no depth, a name used twice in the file or with `| / \ #` in it) and
+keeps what it can. A piece left out takes the pieces cut from it with it.
+
+## In the engine
+
+`create_kit {"name": ..., "from_file": "house.glb"}` makes a breakable kit
+(`breakable: false` says otherwise) whose pieces are mesh pieces
+`"house.glb|L1_left"` and so on; the result has `pieces`, `whole`,
+`levels` (pieces per level 1 to 4) and `problems`. See
+`docs/architecture.md`, "Pre-cut breakable files".

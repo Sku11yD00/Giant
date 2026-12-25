@@ -228,6 +228,33 @@ GIANT_TEST("scene cells: grime's blotches are automatic by surface; what can mov
     GIANT_CHECK(c.frame.materials[now[0].material].grime_noise == 0.0f && now[1].blotches == render::Blotches::own);
 }
 
+GIANT_TEST("scene cells: a whole kit's pieces carry their grime where the kit can move, and lie in the world where it stands") {
+    Cells c;
+    if (c.renderer == nullptr) return;
+    world::Kit post;
+    post.name = "post";
+    world::KitPiece piece;
+    piece.shape = world::Shape::cube;
+    post.pieces = {piece, piece};
+    post.pieces[1].transform.position.y = 2.0;
+    c.scene.kits.push_back(post);
+    world::Entity standing;
+    standing.shape = world::Shape::kit;
+    standing.kit = "post";
+    standing.transform.position = {10.0, 0.0, 10.0};
+    c.scene.add(standing);
+    world::Entity body = standing;
+    body.transform.position.x = 20.0;
+    body.body = world::BodyKind::dynamic;
+    c.scene.add(body);
+    c.build(); // (both in one cell, placed from one kit)
+    const std::vector<render::Instance> now = c.live();
+    GIANT_CHECK(now.size() == 4);
+    for (const render::Instance& i : now) {
+        GIANT_CHECK(i.blotches == (i.position.x < 15.0 ? render::Blotches::world : render::Blotches::own));
+    }
+}
+
 GIANT_TEST("scene cells: a kit's piece given other grime or another surface is drawn anew") {
     Cells c;
     if (c.renderer == nullptr) return;

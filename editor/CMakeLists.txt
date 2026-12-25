@@ -90,6 +90,7 @@ add_executable(giant_editor
   src/find_commands.cpp
   src/asset_files.cpp
   src/asset_notes.cpp
+  src/details_cards.cpp
   src/asset_thumbnails.cpp
   src/viewport_pick.cpp
   src/chat_bridge.cpp
@@ -212,7 +213,8 @@ if(GIANT_BUILD_TESTS)
     add_test(NAME editor_smoke COMMAND giant_editor --frames 30 --hidden --backend null)
     set_tests_properties(editor_smoke PROPERTIES ENVIRONMENT "SDL_VIDEO_DRIVER=dummy")
   endif()
-  set_tests_properties(editor_smoke PROPERTIES TIMEOUT 120)
+  # (118 to 119 s on the slower Windows CI runners by 2026-12-25, on the software renderer with validation.)
+  set_tests_properties(editor_smoke PROPERTIES TIMEOUT 300)
 
   # Drive the editor over MCP the way Claude Code does.
   find_package(Python3 COMPONENTS Interpreter)
@@ -236,7 +238,7 @@ if(GIANT_BUILD_TESTS)
         "GIANT_SAMPLE_SCRIPTS=${CMAKE_BINARY_DIR}/managed/samples/HelloGiant/HelloGiant.dll"
         "ASAN_OPTIONS=handle_segv=0:allow_user_segv_handler=1:detect_leaks=0:use_sigaltstack=0")
     endif()
-    set_tests_properties(editor_mcp PROPERTIES TIMEOUT 4560 ENVIRONMENT "${mcp_env}")
+    set_tests_properties(editor_mcp PROPERTIES TIMEOUT 6060 ENVIRONMENT "${mcp_env}")
     # The program run as a game (--game <world>): its main menu, play, back to the menu, out.
     add_test(NAME editor_game
       COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/game_smoke.py
@@ -394,13 +396,13 @@ if(GIANT_BUILD_TESTS)
                  src/mesh_library.cpp src/cluster_cache.cpp src/cc_character.cpp src/face_wrinkles.cpp src/texture_library.cpp src/scene_render.cpp src/world_streaming.cpp src/frame_times.cpp
                  src/animation_state.cpp src/lip_shapes.cpp src/animation_commands.cpp src/hit_targets.cpp src/cloth_state.cpp src/rope_state.cpp src/rope_commands.cpp
                  src/cloth_commands.cpp src/hair_state.cpp src/hair_commands.cpp src/pose_bakes.cpp src/pose_commands.cpp src/swing_commands.cpp src/swing_state.cpp src/nav_commands.cpp src/nav_state.cpp src/walker_commands.cpp src/walker_state.cpp src/growth_state.cpp src/growth_commands.cpp src/footfall_state.cpp src/footfall_commands.cpp src/follower_state.cpp src/hand_state.cpp src/hand_commands.cpp src/limb_state.cpp src/limb_commands.cpp src/ride_state.cpp src/order_state.cpp src/ride_commands.cpp src/key_binds.cpp src/player_keys.cpp src/key_bind_commands.cpp src/translations.cpp src/language_commands.cpp src/camera_rigs.cpp src/camera_rig_commands.cpp src/photo_mode.cpp src/photo_commands.cpp src/gamepad_commands.cpp src/trigger_state.cpp src/trigger_commands.cpp src/use_state.cpp src/use_commands.cpp src/checkpoint_state.cpp src/checkpoint_commands.cpp src/follower_commands.cpp src/ragdoll_commands.cpp src/ragdoll_state.cpp src/audio_commands.cpp src/audio_state.cpp
-                 src/game_saves.cpp src/save_commands.cpp src/game_ui.cpp src/game_ui_commands.cpp src/game_menus.cpp src/game_package.cpp src/chat_commands.cpp src/script_commands.cpp src/mods.cpp src/mods_commands.cpp src/editor_layout.cpp src/layout_commands.cpp src/viewport_commands.cpp src/viewport_pick.cpp src/asset_index.cpp src/asset_commands.cpp src/asset_file_commands.cpp src/find_anything.cpp src/find_commands.cpp src/asset_files.cpp src/asset_notes.cpp src/asset_thumbnails.cpp src/growth_pulse.cpp
+                 src/game_saves.cpp src/save_commands.cpp src/game_ui.cpp src/game_ui_commands.cpp src/game_menus.cpp src/game_package.cpp src/chat_commands.cpp src/script_commands.cpp src/mods.cpp src/mods_commands.cpp src/editor_layout.cpp src/layout_commands.cpp src/viewport_commands.cpp src/viewport_pick.cpp src/asset_index.cpp src/asset_commands.cpp src/asset_file_commands.cpp src/find_anything.cpp src/find_commands.cpp src/asset_files.cpp src/asset_notes.cpp src/details_cards.cpp src/asset_thumbnails.cpp src/growth_pulse.cpp
                  src/live_snapshot.cpp src/snapshot_commands.cpp
                  src/sound_commands.cpp
                  src/look_zone_commands.cpp
-                 src/profiler.cpp src/profiler_commands.cpp src/ui/theme.cpp src/ui/bars.cpp src/ui/setting_filter.cpp)
+                 src/profiler.cpp src/profiler_commands.cpp src/ui/theme.cpp src/ui/bars.cpp src/ui/setting_filter.cpp src/ui/cards.cpp src/ui/look.cpp)
   target_link_libraries(giant_editor_tests PRIVATE giant_editor_fonts giant::core giant::platform giant::rhi giant::geometry giant::texture
-                        giant::render giant::world giant::sim giant::nav giant::audio giant::save giant::ui giant::ai giant::test_main)
+                        giant::render giant::world giant::sim giant::nav giant::audio giant::save giant::ui giant::ai giant::test_main third_party::imgui)
   target_include_directories(giant_editor_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine/geometry/tests) # gltf_test_files.h
   giant_apply_warnings(giant_editor_tests)
   giant_apply_sanitizers(giant_editor_tests)

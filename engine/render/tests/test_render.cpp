@@ -328,13 +328,15 @@ GIANT_TEST("render: instances by world cell are drawn and left to the far field 
     cell(-510.0, 0.0, 96, 3);    // straddling 500 m: by square, some within, some across, some past
     cell(300.0, -1200.0, 12, 4); // far, one always a mesh
     instances[cells[3].first + 1].always_mesh = true;
-    cell(40.0, -900.0, 12, 6); // far, more materials than a cell's look keeps: one by one
+    cell(40.0, -900.0, 12, 6); // far, of several materials
     for (u32 i = 0; i < 12; ++i) instances[cells[4].first + i].material = std::array<u32, 5>{0, 2, 3, 4, 5}[i % 5];
     cell(-40.0, -80.0, 8, 7); // near, with glass
     instances[cells[5].first + 2].material = 1;
     cell(60.0, -2000.0, 4, 10); // far, always meshes only (a ground tile alone): drawn whole, never the voxel world's
     for (u32 i = 0; i < 4; ++i) instances[cells[6].first + i].always_mesh = true;
-    std::vector<Material> materials(6);
+    cell(-200.0, -40.0, 90, 40); // near, more materials than a cell's look keeps (64): one by one
+    for (u32 i = 0; i < 90; ++i) instances[cells[7].first + i].material = 6 + i;
+    std::vector<Material> materials(96);
     materials[1].glass = true;
     FrameInput frame;
     frame.instances = instances;
@@ -400,6 +402,81 @@ GIANT_TEST("render: instances by world cell are drawn and left to the far field 
     }
     by_cell = s.draw(frame);
     GIANT_CHECK(same(by_cell, alone) && by_cell.cells_looked == 0);
+    // Only the cell of too many materials was looked at one by one: the one of five is held or split as any.
+    GIANT_CHECK(by_cell.cells_whole + by_cell.cells_past + by_cell.cells_split == cells.size() - 1);
+    {
+        // A cell changed only in an always mesh (a ground tile made finer under a tower): made new from that
+        // one alone, and all as when the whole cell is looked over.
+        const Instance was = instances[cells[3].first + 1];
+        Instance& tile = instances[cells[3].first + 1];
+        u64 version = 30;
+        const auto change = [&](u32 first, u32 count, bool promised) {
+            cells[3].prev_version = promised ? cells[3].version : 0;
+            cells[3].changed_first = first;
+            cells[3].changed_count = count;
+            cells[3].version = version++;
+            frame.cells = cells;
+            return s.draw(frame);
+        };
+        const auto as_afresh = [&](const RenderStats& renewed) {
+            keep();
+            const RenderStats afresh = change(0, 0, false);
+            return afresh.cells_looked == 1 && afresh.cells_renewed == 0 && same(afresh, renewed) &&
+                   afresh.cells_past == renewed.cells_past && afresh.cells_whole == renewed.cells_whole;
+        };
+        tile.mesh = s.renderer->builtin(BuiltinMesh::cube);
+        tile.material = 3; // (new to the cell, as the mesh is)
+        RenderStats st = change(1, 1, true);
+        GIANT_CHECK(st.cells_renewed == 1 && st.cells_looked == 0 && as_afresh(st));
+        // (Glass now: it casts no more. The materials' slots follow it.)
+        tile.material = 1;
+        st = change(1, 1, true);
+        GIANT_CHECK(st.cells_renewed == 1 && st.cells_looked == 0);
+        GIANT_CHECK(s.renderer->casting_instances()[cells[3].first + 1] == 0 && as_afresh(st));
+        tile.material = 3;
+        st = change(1, 1, true);
+        GIANT_CHECK(st.cells_renewed == 1 && s.renderer->casting_instances()[cells[3].first + 1] == 1 && as_afresh(st));
+        // A piece moved among the cell's places, and the tile with it: from the two alone too.
+        const Instance piece = instances[cells[3].first];
+        instances[cells[3].first].position.x += 3.0;
+        st = change(0, 2, true);
+        GIANT_CHECK(st.cells_renewed == 1 && st.cells_looked == 0);
+        instances[cells[3].first] = piece;
+        st = change(0, 2, true);
+        GIANT_CHECK(st.cells_renewed == 1 && st.cells_looked == 0);
+        // One of a material not its own before, or that starts to move, comes to rest: the whole cell.
+        instances[cells[3].first].material = 4;
+        st = change(0, 1, true);
+        GIANT_CHECK(st.cells_renewed == 0 && st.cells_looked == 1);
+        instances[cells[3].first] = piece;
+        change(0, 1, false);
+        instances[cells[3].first].moves = true;
+        st = change(0, 1, true);
+        GIANT_CHECK(st.cells_renewed == 0 && st.cells_looked == 1);
+        instances[cells[3].first] = piece;
+        st = change(0, 1, true);
+        GIANT_CHECK(st.cells_renewed == 0 && st.cells_looked == 1);
+        // One no longer an always mesh, gone, or out of the cell's places: the whole cell looked over.
+        tile.always_mesh = false;
+        st = change(1, 1, true);
+        GIANT_CHECK(st.cells_renewed == 0 && st.cells_looked == 1);
+        tile = was;
+        change(1, 1, false);
+        tile.position.x += 500.0;
+        st = change(1, 1, true);
+        GIANT_CHECK(st.cells_renewed == 0 && st.cells_looked == 1);
+        tile = was;
+        change(1, 1, false);
+        tile.mesh = k_no_mesh;
+        st = change(1, 1, true);
+        GIANT_CHECK(st.cells_renewed == 0 && st.cells_looked == 1);
+        tile = was;
+        change(1, 1, false);
+        st = change(1, 1000, true); // (a promise past the cell's end: not taken)
+        GIANT_CHECK(st.cells_renewed == 0 && st.cells_looked == 1);
+    }
+    by_cell = settle();
+    GIANT_CHECK(by_cell.cells_looked == 0);
     // Never a tree missing, even before the voxel world has caught up: each with a mesh drawn or held.
     u32 with_mesh = 0;
     for (const Instance& in : instances) with_mesh += in.mesh != k_no_mesh ? 1u : 0u;
@@ -468,6 +545,73 @@ GIANT_TEST("render: instances by world cell are drawn and left to the far field 
     frame.cells = cells;
     by_cell = s.draw(frame);
     GIANT_CHECK(same(by_cell, rebuilt) && by_cell.cells_whole + 1 == whole_small);
+}
+
+GIANT_TEST("render: a cell of up to 64 meshes and materials is drawn whole, each instance casting by its own") {
+    NullScene s;
+    if (s.renderer == nullptr) return;
+    std::vector<Material> materials(100);
+    materials[63].glass = true; // (casts no shadow)
+    materials[70].glass = true;
+    std::vector<Instance> instances;
+    std::vector<CellRange> cells(1);
+    FrameInput frame;
+    frame.materials = materials;
+    u64 version = 1;
+    // Pieces of `count` materials, in runs and out of order, and a ground tile (always a mesh) of `tile`.
+    const auto build = [&](u32 count, u32 tile) {
+        instances.clear();
+        for (u32 i = 0; i < count * 3; ++i) {
+            Instance in;
+            in.mesh = s.renderer->builtin(i % 2 == 0 ? BuiltinMesh::sphere : BuiltinMesh::cube);
+            in.material = i < count ? i : (i * 7) % count;
+            in.position = {static_cast<double>(i % 16) - 8.0, static_cast<double>(i / 16), -30.0};
+            instances.push_back(in);
+        }
+        Instance ground;
+        ground.mesh = s.renderer->builtin(BuiltinMesh::cube);
+        ground.material = tile;
+        ground.always_mesh = true;
+        ground.position = {0.0, 1.0, -30.0};
+        instances.push_back(ground);
+        cells[0] = {};
+        cells[0].count = static_cast<u32>(instances.size());
+        cells[0].version = version++;
+        frame.instances = instances;
+        frame.cells = cells;
+    };
+    const auto casts_right = [&] {
+        const std::span<const u8> casting = s.renderer->casting_instances();
+        bool right = casting.size() == instances.size();
+        for (usize i = 0; right && i < instances.size(); ++i) {
+            right = (casting[i] != 0) == !materials[instances[i].material].glass;
+        }
+        return right && s.renderer->drawn_instances().size() == instances.size();
+    };
+    build(64, 5);
+    s.settle(frame);
+    RenderStats st = s.draw(frame);
+    GIANT_CHECK(st.cells_whole == 1 && casts_right());
+    // The tile of a 65th material: too many, one by one and drawn the same.
+    build(64, 70);
+    st = s.draw(frame);
+    GIANT_CHECK(st.cells_whole == 0 && casts_right());
+    build(65, 5);
+    st = s.draw(frame);
+    GIANT_CHECK(st.cells_whole == 0 && casts_right());
+    // 40 materials, the tile's one of theirs, then glass of its own, then theirs again: renewed alone.
+    build(40, 5);
+    st = s.draw(frame);
+    GIANT_CHECK(st.cells_whole == 1 && casts_right());
+    for (const u32 tile : {70u, 6u, 63u, 80u}) {
+        instances.back().material = tile;
+        cells[0].prev_version = cells[0].version;
+        cells[0].version = version++;
+        cells[0].changed_first = cells[0].count - 1;
+        cells[0].changed_count = 1;
+        st = s.draw(frame);
+        GIANT_CHECK(st.cells_whole == 1 && st.cells_renewed == 1 && st.cells_looked == 0 && casts_right());
+    }
 }
 
 GIANT_TEST("render: with the voxel pool full, far instances stay meshes") {
@@ -5236,6 +5380,163 @@ GIANT_TEST("render: d3d12 a giant's leg through an overcast deck clears a hole i
     GIANT_CHECK(open > shut + 20);
     GIANT_CHECK(after > shut + 15);
     GIANT_CHECK(healed < shut + 5);
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
+GIANT_TEST("render: d3d12 the aurora: green curtains in the night sky, none at 0, by day's sky or under the horizon, moving with the time") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 128, k_h = 96;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // Nothing but sky, wide, 50 degrees up; a black sky with the sun down: only what the night adds.
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.physical_sky = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    frame.view.position = {0.0, 2.0, 0.0};
+    frame.view.vertical_fov_degrees = 80.0f;
+    frame.lighting.sun_direction = {0.0f, -1.0f, 0.0f};
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sky_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.ground_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.exposure = 4.0f;
+    frame.sky.on = true;
+    frame.sky.stars = 10.0f; // (the night's brightness times ten, at a day's exposure)
+    const auto draw = [&](float pitch, float yaw) {
+        frame.view.orientation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, degrees_to_radians(yaw)) *
+                                 quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(pitch));
+        for (int i = 0; i < 3; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    struct Seen {
+        long lit = 0, red = 0, green = 0, blue = 0;
+    };
+    // What the aurora adds to the stars' sky, over four ways round.
+    const auto seen = [&](float aurora, double time, float pitch, int first = 0, int ways = 4) {
+        Seen out;
+        for (int way = first; way < first + ways; ++way) {
+            frame.sky.time = time;
+            frame.sky.aurora = 0.0f;
+            const std::vector<u8> bare = draw(pitch, 90.0f * static_cast<float>(way));
+            frame.sky.aurora = aurora;
+            const std::vector<u8> with = draw(pitch, 90.0f * static_cast<float>(way));
+            GIANT_CHECK(bare.size() == usize{k_w} * k_h * 4 && with.size() == bare.size());
+            if (bare.size() != usize{k_w} * k_h * 4 || with.size() != bare.size()) return out;
+            for (usize i = 0; i < with.size(); i += 4) {
+                const int r = with[i] - bare[i], g = with[i + 1] - bare[i + 1], b = with[i + 2] - bare[i + 2];
+                // (It only adds light; told by the green, as the tone mapper's toe takes a little of a
+                // pixel's blue or red where the green grows.)
+                GIANT_CHECK(g >= -2);
+                out.lit += g > 24 ? 1 : 0;
+                out.red += std::max(r, 0);
+                out.green += std::max(g, 0);
+                out.blue += std::max(b, 0);
+            }
+        }
+        return out;
+    };
+    const long pixels = 4L * k_w * k_h;
+    const Seen full = seen(1.0f, 100.0, 50.0f);
+    std::printf("aurora: full lit %ld of %ld, red %ld green %ld blue %ld\n", full.lit, pixels, full.red, full.green, full.blue);
+    // Curtains: some of the sky, not all of it; green before red and blue.
+    GIANT_CHECK(full.lit * 100 > pixels && full.lit * 10 < pixels * 8);
+    GIANT_CHECK(full.green * 10 > full.red * 13 && full.green * 10 > full.blue * 13);
+    // None at 0.
+    const Seen none = seen(0.0f, 100.0, 50.0f);
+    GIANT_CHECK(none.lit == 0 && none.green == 0 && none.red == 0);
+    // A faint one: less of it than a full one.
+    const Seen faint = seen(0.3f, 100.0, 50.0f);
+    std::printf("aurora: faint lit %ld, green %ld\n", faint.lit, faint.green);
+    GIANT_CHECK(faint.green < full.green);
+    // None under the horizon.
+    const Seen under = seen(1.0f, 100.0, -50.0f);
+    GIANT_CHECK(under.lit == 0 && under.green == 0);
+    // None without the night's stars (the day's sky).
+    frame.sky.stars = 0.0f;
+    const Seen day = seen(1.0f, 100.0, 50.0f);
+    GIANT_CHECK(day.lit == 0 && day.green == 0);
+    frame.sky.stars = 10.0f;
+    // It lies towards the pole of the stars' frame: with the pole 60 degrees up over -z (north), a
+    // faint display stands in the north's sky and not the south's.
+    const float pole_up = degrees_to_radians(60.0f);
+    frame.sky.celestial = {Vec3{1.0f, 0.0f, 0.0f}, Vec3{0.0f, -std::cos(pole_up), -std::sin(pole_up)},
+                           Vec3{0.0f, std::sin(pole_up), -std::cos(pole_up)}};
+    const Seen north = seen(0.3f, 100.0, 25.0f, 0, 1);
+    const Seen south = seen(0.3f, 100.0, 25.0f, 2, 1);
+    std::printf("aurora: faint green to the north %ld, to the south %ld\n", north.green, south.green);
+    GIANT_CHECK(north.green > 0 && north.green > south.green * 2);
+    // Looking along the curtains (east), where they fold back over each other: no dark specks in
+    // them (a pixel under half of the lit ones over and under it), which a crossing search that
+    // stalls leaves.
+    frame.sky.aurora = 1.0f;
+    const std::vector<u8> along = draw(25.0f, 90.0f);
+    long specks = 0, bright = 0;
+    for (u32 y = 1; y + 1 < k_h && along.size() == usize{k_w} * k_h * 4; ++y) {
+        for (u32 x = 0; x < k_w; ++x) {
+            const int over = along[((y - 1) * k_w + x) * 4 + 1], here = along[(y * k_w + x) * 4 + 1],
+                      below = along[((y + 1) * k_w + x) * 4 + 1];
+            if (over > 80 && below > 80) {
+                ++bright;
+                specks += here * 2 < std::min(over, below) ? 1 : 0;
+            }
+        }
+    }
+    std::printf("aurora: along the curtains %ld lit pixels, %ld specks\n", bright, specks);
+    GIANT_CHECK(bright > 50 && specks * 50 < bright);
+    frame.sky.celestial = {Vec3{1.0f, 0.0f, 0.0f}, Vec3{0.0f, 1.0f, 0.0f}, Vec3{0.0f, 0.0f, 1.0f}};
+    // It moves: a quarter of an hour on, the curtains hang elsewhere.
+    frame.sky.aurora = 1.0f;
+    frame.sky.time = 100.0;
+    const std::vector<u8> then = draw(50.0f, 0.0f);
+    frame.sky.time = 1000.0;
+    const std::vector<u8> later = draw(50.0f, 0.0f);
+    GIANT_CHECK(then.size() == later.size());
+    long moved = 0;
+    for (usize i = 0; i < then.size() && i < later.size(); i += 4) moved += std::abs(then[i + 1] - later[i + 1]) > 24 ? 1 : 0;
+    std::printf("aurora: %ld pixels changed over 900 s\n", moved);
+    // Kept up an eighth a frame (src/aurora_map.h), it is the picture drawn whole at that time:
+    // no seams between strips of different ages. (12 s in steps under the age that makes it whole:
+    // rows never drawn would be 12 s old, some twenty times over the bound.)
+    std::vector<u8> kept;
+    for (int i = 0; i < 60; ++i) {
+        frame.sky.time += 0.2;
+        kept = draw(50.0f, 0.0f);
+    }
+    frame.sky.aurora = 0.5f; // (another strength: the map is made whole again, and again back at 1)
+    draw(50.0f, 0.0f);
+    frame.sky.aurora = 1.0f;
+    const std::vector<u8> fresh = draw(50.0f, 0.0f);
+    long apart = 0;
+    for (usize i = 0; i < kept.size() && i < fresh.size(); i += 4) apart += std::abs(kept[i + 1] - fresh[i + 1]) > 12 ? 1 : 0;
+    std::printf("aurora: %ld pixels of the map kept up apart from the map made whole\n", apart);
+    GIANT_CHECK(kept.size() == fresh.size() && apart * 200 < static_cast<long>(k_w * k_h));
+    GIANT_CHECK(moved * 200 > static_cast<long>(k_w * k_h));
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);
@@ -13699,4 +14000,12 @@ GIANT_TEST("render: d3d12 the ground under the water's level and just over it is
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);
+}
+
+GIANT_TEST("render: the voxel brick pool by the GPU's memory unless set") {
+    constexpr u64 gib = u64{1} << 30;
+    GIANT_CHECK(voxel_bricks_for(0) == 32768);       // (unknown: the least)
+    GIANT_CHECK(voxel_bricks_for(8 * gib) == 32768); // an 8 GB card
+    GIANT_CHECK(voxel_bricks_for(12 * gib) == 49152); // an RTX 3060's 12 GB
+    GIANT_CHECK(voxel_bricks_for(32 * gib) == 65536);
 }

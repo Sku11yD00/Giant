@@ -694,7 +694,8 @@ inline ai::Json grime_schema() {
                 {"description", "How much copies of it differ in brightness: each placed copy (entity, kit "
                                 "piece, scattered item) keeps a tone of its own, its colour times 1 - v/2 to "
                                 "1 + v/2, so repeated walls, curbs, crates and rocks do not look cloned. "
-                                "Automatic by surface (brick and metal 0.08, concrete 0.07, wood 0.14, dirt "
+                                "Automatic by surface (brick and metal 0.08, concrete 0.07, stone 0.1, "
+                                "plaster 0.06, drywall 0.05, wood 0.14, dirt "
                                 "0.22, foliage 0.16, standard 0.1, flesh 0; skin, eyes, hair cards and glass "
                                 "none); 0 turns it off; null: automatic again. On a mesh in parts, every part "
                                 "takes the entity's."}}},
@@ -707,14 +708,15 @@ inline ai::Json grime_schema() {
                                 "little rougher where dirtier, colour times 1 - 0.6v to 1 + 0.6v at the "
                                 "extremes. Things that can move (not a fixed body, or swinging) carry theirs "
                                 "with them; characters, cloth, ropes and very smooth things (roughness under 0.1) "
-                                "take none. Automatic by surface (concrete and brick 0.35, dirt 0.3, metal and "
-                                "standard 0.2, wood 0.15, foliage 0.1, flesh 0); 0 turns it off; null: automatic again."}}},
+                                "take none. Automatic by surface (concrete, brick and stone 0.35, dirt 0.3, metal, "
+                                "plaster and standard 0.2, drywall 0.08, wood 0.15, foliage 0.1, flesh 0); 0 turns it off; null: automatic again."}}},
               {"noise_size",
                {{"type", {"number", "null"}},
                 {"minimum", world::k_grime_noise_size_min},
                 {"maximum", world::k_grime_noise_size_max},
                 {"description", "Metres across the largest blotches (a finer layer half as large over them). "
-                                "Automatic by surface (concrete and dirt 4, brick and standard 3, metal and "
+                                "Automatic by surface (concrete, dirt, stone and plaster 4, brick, drywall and "
+                                "standard 3, metal and "
                                 "foliage 2, wood 1.5); null: automatic again."}}}}},
             {"description", "Grime laid over the material where it is drawn, automatic by its surface "
                             "until a value is given. Under decals; not on the ground (its layers have "

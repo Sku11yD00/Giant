@@ -243,7 +243,10 @@ GIANT_TEST("cloth: a blast throws it, new settings make it again, moving it wake
     GIANT_CHECK(cloths.find(1) == nullptr && cloths.stats().sheets == 0);
 }
 
-GIANT_TEST("cloth: a storm never stretches a sheet far, however it is held") {
+namespace {
+
+// (A test each way of holding it, so a slow checked build runs them side by side.)
+void stretch_in_a_storm(world::ClothPin pin) {
     // The worst stretch between neighbours on the grid, against their rest.
     const auto worst = [](const Cloths::Sheet& sheet) {
         float most = 0.0f;
@@ -257,35 +260,39 @@ GIANT_TEST("cloth: a storm never stretches a sheet far, however it is held") {
         }
         return most;
     };
-    for (const world::ClothPin pin : {world::ClothPin::top, world::ClothPin::corners, world::ClothPin::left}) {
-        for (const float speed : {15.0f, 60.0f}) {
-            for (const bool face_on : {true, false}) {
-                Cloths cloths;
-                world::ClothSettings s;
-                s.width = 4.0f;
-                s.height = 6.0f;
-                s.pin = pin;
-                s.weight = 0.1f;
-                world::Transform t;
-                if (face_on) t.rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, -1.5707963f);
-                cloths.set(1, s, t);
-                WindState w = blowing(speed);
-                w.gustiness = 1.0f;
-                float most = 0.0f;
-                for (int i = 0; i < 600; ++i) {
-                    w.flutter_clock = std::fmod(w.flutter_clock + (1.0f + 0.15f * speed) / 60.0f, 256.0f);
-                    w.gust_x = std::fmod(w.gust_x + speed * 0.8f / 60.0f, 64.0f);
-                    cloths.step(1.0 / 60.0, w, {});
-                    if (i > 300) most = std::max(most, worst(*cloths.find(1)));
-                }
-                std::printf("    pin %s, %.0f m/s %s: stretched at most %.2fx\n", world::to_string(pin), speed,
-                            face_on ? "face-on" : "along it", most);
-                GIANT_CHECK(most < 1.45f);
-                GIANT_CHECK(cloths.stats().resets == 0);
+    for (const float speed : {15.0f, 60.0f}) {
+        for (const bool face_on : {true, false}) {
+            Cloths cloths;
+            world::ClothSettings s;
+            s.width = 4.0f;
+            s.height = 6.0f;
+            s.pin = pin;
+            s.weight = 0.1f;
+            world::Transform t;
+            if (face_on) t.rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, -1.5707963f);
+            cloths.set(1, s, t);
+            WindState w = blowing(speed);
+            w.gustiness = 1.0f;
+            float most = 0.0f;
+            for (int i = 0; i < 600; ++i) {
+                w.flutter_clock = std::fmod(w.flutter_clock + (1.0f + 0.15f * speed) / 60.0f, 256.0f);
+                w.gust_x = std::fmod(w.gust_x + speed * 0.8f / 60.0f, 64.0f);
+                cloths.step(1.0 / 60.0, w, {});
+                if (i > 300) most = std::max(most, worst(*cloths.find(1)));
             }
+            std::printf("    pin %s, %.0f m/s %s: stretched at most %.2fx\n", world::to_string(pin), speed,
+                        face_on ? "face-on" : "along it", most);
+            GIANT_CHECK(most < 1.45f);
+            GIANT_CHECK(cloths.stats().resets == 0);
         }
     }
 }
+
+} // namespace
+
+GIANT_TEST("cloth: a storm never stretches a sheet far, held along its top") { stretch_in_a_storm(world::ClothPin::top); }
+GIANT_TEST("cloth: a storm never stretches a sheet far, held by its corners") { stretch_in_a_storm(world::ClothPin::corners); }
+GIANT_TEST("cloth: a storm never stretches a sheet far, held along one side") { stretch_in_a_storm(world::ClothPin::left); }
 
 GIANT_TEST("cloth: a sheet made again keeps counting its versions on") {
     Cloths cloths;

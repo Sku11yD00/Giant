@@ -1034,6 +1034,20 @@ an offline cooker can use it without a device.
   holding tiles are drawn again, a few a frame, for readings to come).
   Fog's lamp glow and hair are not clipped (fog takes the lamp's nearest
   point on the ray, hair its middle).
+  Lamps without a tile are measured too (`LocalShadows::measure`): a
+  lamp casting no shadows (the editor gives it its id as a room id,
+  `LocalLight::room_id`, so its light keeps to its room; unshadowed
+  within) and a casting one with none to be had (past the 128, no room).
+  After the plan, those binned whose box is unknown, or grown by changes
+  (only the faces that see them), have those faces drawn on small tiles
+  of their own past the shadow tiles (24 a frame, whole lamps, nearest
+  first; 1.5 MiB more atlas; a lamp casting none from 30 cm out, its
+  own shade left out), measured and read as the rest, and shade
+  nothing. A lamp is not measured again before its reading is due (8
+  plans), and one that moved meanwhile waits twice as long each time (to
+  256: a swinging lantern's box never fits). The tower's dark room beside
+  lit ones: lamps without shadows lit it as much as ten times its own
+  floor at night (0.0077 against 0.0009, the eye held).
   A lit box is hidden texel by texel (the tower's PC run: the boxes were
   known, 100 to 140 binned by them, yet 0 to 4 hidden; a room's box over
   the ceiling is nearer than the ceiling's far end, so one nearest point
@@ -1141,7 +1155,7 @@ an offline cooker can use it without a device.
   picking the faces that see it).
   In the voxel world (lights part L4, `src/voxel_lamps.h`): each voxel
   has a lamp word beside its light word (a second buffer the size of the
-  light pool, 128 MiB by default, made with it). When a
+  light pool, 128 MiB for 32768 bricks, made with it). When a
   brick is lit (`voxel_light.slang`), the CPU lists the lamps whose sphere
   touches it (a 32 m grid; at most 8, the brightest there first; a brick
   of 2 m voxels or more with more lamps takes those in each eighth of it
@@ -1573,11 +1587,19 @@ cell's work, not the world's:
   Each frame's own passes over the instances go by cell too: the
   renderer keeps a look at each cell by its place in the frame
   (`Renderer::CellLook`: the box about its instances' spheres and about
-  their places, its meshes with their bounds and its materials, four of
-  each at most, and which have no mesh), made again only when the cell's
-  version or size changes or one of its meshes is made again with other
-  bounds. A cell whose look cannot be used (more than four meshes or
-  materials: never; a mesh not ready: until the mesh table changes) is
+  their places, its meshes with their bounds and its materials, 64 of
+  each at most, which material each instance has, and which have no
+  mesh), made again only when the cell's version or size changes or one
+  of its meshes is made again with other bounds. (At most four of each
+  until a block of towers, a dozen materials a cell, had its 300,000
+  pieces read one by one every frame.) A cell changed only in part, by
+  `CellRange::prev_version` (a ground tile made finer or coarser as the
+  camera moves, a piece that moves), has its look made new from what
+  changed alone (`Renderer::renew_look`, `RenderStats::cells_renewed`),
+  while each stays of the kind it was and within the box of the cell's
+  places; else the whole cell is looked over. A cell with glass in it
+  past or across the far field's distance goes one by one. A cell whose
+  look cannot be used (more than 64 meshes or materials: never; a mesh not ready: until the mesh table changes) is
   remembered as such and looked at one by one, not looked at again each
   frame. A cell wholly within the far field's
   distance whose meshes are all ready and none skinned is drawn whole,
@@ -3238,7 +3260,43 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   moon's light at night) plus a little of the sky's, brightest round the
   sun, never hiding all behind them, each fibre size given way to the map's
   mean where a pixel spans its texels (no shimmer at the horizon), off with
-  the clouds, under a shut deck and from above their height. The rainbow
+  the clouds, under a shut deck and from above their height.
+  The aurora (`Weather::aurora`, 0 by default; `aurora_light` in
+  sky_common.slang, added to the night's sky beside the stars and veiled by
+  the high cloud as they are, so it needs the scene's clock or `Sky::stars`
+  set): five curtains standing in the world from 97 km up to some 290 over a
+  round earth, each a wavy line over the ground lying east to west, towards
+  the pole of the stars' frame and overhead at strength 1. Where the view ray
+  crosses over a line between the curtains' foot and top is found, not
+  stepped through (no bands): the stretch is cut in 24, the waves taken once
+  at the cuts for all five lines, and each change of side closed in on with
+  three Illinois steps and one of Newton's, so a curtain folded back along the view shows each of
+  its faces (a first version took one crossing a curtain and lost the folds'
+  bright edges looking along them; a second took eight cuts, and the pairs
+  of folds missed between them drew every edge as a row of even scallops, a
+  twisted rope). The light is taken by the ray's height
+  there: green from the foot, a violet hem in a strong display, red far
+  above, brighter where the ray runs along the curtain, in fine rays with
+  ragged feet, fading out just over the horizon. Flat mirrors show it as they
+  show the stars; no light on the ground from it yet, and none in water.
+  Each line is three waves running along it both ways; the time is in the
+  waves at the cuts and a curtain's own phase a constant turn of them, the
+  cuts' waves turned on from the first by a fixed step. A curtain is 2 km
+  thick: its light is the mean by height over the stretch of the ray inside
+  it, times the lit way (four taps), so one seen end on or from straight
+  under is a soft band and not a hair line of dots. Its light goes by the
+  strength's square (0.35 was already bright). Worked out for every sky pixel
+  this cost 0.35 ms at 1600x900 and 1.6 ms at 4K on an RTX 5090, so no pixel
+  does: the lights stand so far off that they depend only on the direction,
+  and `cs_aurora` keeps them in a sky map (1536 square, an octahedron's upper
+  half, 0.04 to 0.16 degrees a texel, 18 MB) that
+  the sky reads once a pixel. An eighth of it is drawn a frame
+  (`src/aurora_map.h`: no row over about half a second of sky time old, in
+  which nothing drifts by a texel's width to speak of), all of it when the
+  pole or the clock jumps, none of it in a pause. While its strength changes
+  every texel moves: the map is then kept at half the side, whole each frame
+  (a quarter of the work), and made sharp again the frame the change ends.
+  The rainbow
   (`Weather::rainbow`, 1 by default; `rainbow` in sky_common.slang, after the
   clouds and fog in `under_sky`) is light added round the point opposite the
   sun where rain falls (`Sky::rain`) in the sun's light (the cloud shadow a
@@ -4158,9 +4216,68 @@ kit change) mends it too, while a colour change keeps the break.
 
 Known limits: `impact` walks every entity (fine for a town; a cell index
 later); loose pieces stay in their kit's render cell however far they roll;
-mesh and decal pieces never come loose (only cubes, spheres and planes
-collide, and no sphere flattened under a centimetre); the part index assumes every piece built a shape; damage is not
-saved (N4 part 8); pieces break whole, never into smaller bits.
+decal pieces never come loose, nor a mesh piece without a hull (only
+cubes, spheres, planes and hulls collide, and no sphere flattened under a
+centimetre); the part index assumes every piece built a shape; damage is not
+saved (N4 part 8); a hand-made kit's pieces break whole (a pre-cut file's
+come apart by level, below).
+
+### Pre-cut breakable files (destruction PR 1)
+
+A glTF file cut in Blender as `docs/breakable-files.md` says (a root empty
+with the extra `giant_breakable`, an optional `<name>_whole`, pieces named
+`L1_` to `L4_` nested by parenting, optional `<piece>_col` convex children,
+and the extras `giant_material`, `giant_strength`, `giant_support`,
+`giant_anchor`) is read by `geometry::read_breakable_gltf`
+(`giant/geometry/breakable.h`): each piece's transform relative to the root,
+its level, its parent, its material (its own, else inherited), and a hull
+of at most 64 points (`hull_points`: the `_col` child's points if it has
+one, else its mesh's; farthest points along spread directions (passes of 64 to 512) when
+there are more). What is wrong with an object (no level in its name, a
+level that does not follow its parent's, under 5 cm, over 2000 triangles,
+over 64 children, a material no one knows, a duplicate name) is a problem
+listed per object; the piece is kept where it can be. A file without the
+root extra is an ordinary mesh file.
+
+`create_kit` with `from_file` naming such a file makes a breakable kit of
+its pieces: each a mesh piece "file|object" (the mesh library imports one
+node of a file, `geometry::import_gltf_node`, drawn in its own frame), with
+the new `KitPiece` fields `parent`, `level`, `whole`, `hull`,
+`strength`, `support` and `anchor` (saved in the scene), each with its
+file's look, and what it is made of in its material's `surface` (the file's
+`giant_material`; `stone`, `plaster` and `drywall` were added to the
+surfaces for it). Its result counts the pieces by level
+and lists the problems.
+
+In `ScenePhysics` only first-level pieces (no parent, not the whole) stand:
+a mesh piece by its hull as a `ConvexShape`. The whole is never solid; it
+is drawn while the placement stands and the first-level pieces only once it
+breaks (`world::piece_drawn`). A piece with children that comes loose is
+*split*: its children come loose in its place with its push, each its own
+body of its hull, weighing its bounds' volume times half (a Voronoi cell's
+share) times its surface's density (`surface_density`); the split piece is a `PiecePose` with
+`split` set, drawn no more. A piece's own `strength` wins over its kit's,
+for contacts, shots and blows; an `anchor` piece stands as if on the ground
+(a sign hung off a wall). `support` is read and kept for the stress solver
+(destruction PR 3).
+
+A blow splits one level: a child with children of its own comes loose
+whole, as a body of its hull. A hull's shape is costly to make (64 of them
+took 14 ms on the main thread), so each breakable kit's loose hull shapes
+are made ahead on the physics builder thread when it is first placed at a
+size (`hull_shapes`, at most 8 sizes a kit, as `whole`), each shrunk about
+its own middle; a piece that comes loose before they are ready is made
+then. Bounds of a hull are its own points' reach each way, however far the
+piece's origin is from them (Blender leaves pieces split off one object
+with that object's origin).
+
+The mesh library reads a pre-cut file's pieces at once
+(`MeshLibrary::read_file_objects`, `geometry::import_gltf_nodes`): at
+`create_kit`, and when a scene's kit asks for the first of them, rather than
+reading and parsing the file once a piece.
+
+Known limits: a loose piece does not break again when it lands
+(destruction PR 4); its weight is from its bounds, not its hull's volume.
 
 ### Falling trees (N4 part 5)
 
@@ -5731,7 +5848,7 @@ cells that grow with her limbs) hold more fine bricks than their share of
 the budget lights, so near her the shade past 4 radii, the bounce off her
 and the ground her shadow darkens follow at the round's pace (a full pool
 of 32,768 bricks at 256 a frame: two to three seconds at 60 frames a
-second) while the coarse bricks a far view shades with (from 32 to 64 of
+second; twice that with the 65,536 a 20 GiB card gets) while the coarse bricks a far view shades with (from 32 to 64 of
 her limb's radii off) are lit again ahead of it, 16 a frame of the
 default budget. A character
 changing scale grows nothing again: the hair is resized as it hangs.
@@ -6810,7 +6927,20 @@ as run through a box too when a piece of it lies across one no point is
 in: into a house through a roof thinner than a piece is long. Where the
 turned stretch never lies free, it is laid flatter onto the straight
 way, down to along it. Slack made under the ground is first lifted onto
-it.) Else a
+it.) A rope with a free end, as it is made hanging in the air with
+about half a metre or more of it clear over a solid (dropped onto a
+roof), is not through that either: from its last point clear above, the
+rest is folded back up along itself, each piece its length, or, where
+something is in the way of that (a ceiling), coiled a piece wide about
+that point, and falls onto what is under it. (It used to hang straight
+through for good: the 18 ropes left under their roofs in the second PC
+run of the nine sheds. Of 2,800 dropped from 0.7 to 3 m over pitched
+roofs, tables and balls, 2 to 30 cm thick, none runs through, has a
+point in a solid at any step or ends under a roof, and all rest within
+four minutes, most within one.) That is only for one being made: one
+judged anew where it lies (moved far, what it ran through renumbered)
+is not folded. One made in a solid or less than about 0.4 m over it (a
+lamp's chain out of a ceiling) hangs through as before. Else a
 stretch of it found inside a box with free rope
 on both sides that shares no face to be beyond runs through that box (a
 rope through a wall, a chain through a crate): it stays threaded and
@@ -9298,7 +9428,37 @@ walker crosses: the character is moved along a line (`crossing_point`: an
 arc for a jump, a fall for a drop, straight for a climb, a drop taken
 upwards climbed) for as long as that takes at its pace, with no steering and
 no stuck test meanwhile, then it is given the rest and walks on. It waits up
-to 3 s while someone walks where it would land. Over a link, a save or a new
+to 3 s while someone walks where it would land. One at a time: while
+another is over the link, either way, it waits at its end for as long as
+that takes (a crossing always ends), unless the link is `together` (a wide
+gap a crowd leaps). `WalkerState` lists the links in use once a step
+(`m_over`, a scratch list, each link told by its two ends, so the list of
+links may change under a crossing): who is over each, and the longest
+anyone has waited for it. The turn is the longest waiter's; one beginning
+to cross marks the link, so two in one step cannot both begin. A wait not
+gone on with at the next look is over (`waited_at`: pushed off the start,
+stopped, failed). Those in line are not stuck while their link is in use:
+near its start, or right behind one who is in the line (`lined_at`, handed
+back along the line a walker a step), so a line of any length, trailing
+any way, holds; one kept back by something else is stuck as any. One that
+lands in the line for the way back has the queue's patience until it is
+8 m clear or sent anew. The follower's rule that one standing nearer the
+end ends a walk (`pack`) is for a crowd sent to one spot:
+`nav::Neighbour::in_line` switches it off for a neighbour, and
+`WalkerState` leaves it on only between walkers whose ends are within a
+metre of each other, once the other has come to rest (arrived or failed).
+Before, any walker standing nearer one's end ended one's walk on the last
+stretch, metres short, and some of a crowd never set off because those
+beside them had not yet. Near its end a walker kept from it by one
+standing there is not sent to look for its way again: the near-end rule
+ends its walk after 10 s. (Stress: 16 seeds of 52 walkers at a ladder both
+ways, a plank and a wide gap, the plank drawn up for a while and walkers
+taken out of the world in mid-air; 200 at one ladder; 20 from each side of
+one; the list of links changed under a queue. Never two over a link that
+takes one, every walker at its own spot, none given up. 200 take 5.2 s
+each where a climb takes 4 to 6, the longest wait 31 s. Known: a crowd
+sent to one spot stops in a trail behind the first to
+come, not in a ring round it.) Over a link, a save or a new
 way asked for goes by where it lands (`standing`, `from_where`). A link
 taken away, switched off or moved before a walker reaches it is not
 leapt: at its start the walker checks that the link in that place of the
@@ -12757,6 +12917,26 @@ emissive, glass, visible, body) has a dot in its card's margin: a click
 puts the default back, one undo step through `set_entity`. Any panel can
 use the same cards.
 
+## Details cards any system adds, and automatic settings (editor redesign)
+
+A system with settings on a picked thing (destruction, surface detail,
+roads, effects) adds its own card to the Details panel instead of editing
+it: `EditorState::details_cards.add(DetailsCardSpec)` (details_cards.h)
+with a unique title, a Lucide icon, what it is for (the header's hover tip),
+its settings' names (so Find a setting finds the card), an order, which
+things it shows on, and a draw function. Added cards come after the
+built-in ones. Their controls change the thing only through commands:
+`DetailsEdit::set` runs set_entity on the picked thing (a drag is one undo
+step) and `DetailsEdit::run` any other command. list_details_cards lists
+them, all or those a thing shows.
+
+Most settings work themselves out and can be changed on one thing.
+`Cards::auto_float`, `auto_choice` and `auto_check` draw such a setting
+dimmed with "Auto" beside it (a choice reads "Auto (High)") until it is
+changed; a changed one gets the reset dot, which puts it back to automatic.
+The hover tip says the automatic value either way. The command's field
+takes the value, or null for automatic.
+
 ## Asset thumbnails (editor UI plan, piece 4)
 
 Tiles show a 128-texel picture of the asset where its kind has a maker
@@ -13174,7 +13354,10 @@ Done in N2 part 2:
   triangles' summed (a canopy's shortened, not bent out per triangle).
   Until a brick is rebuilt the old one stays; a slab that just came into
   view reads "unbuilt" and the next coarser level stands in. Bricks live in
-  a fixed GPU pool (`RendererDesc::voxel_bricks`, 32768 = 68 MiB) with one
+  a fixed GPU pool (`RendererDesc::voxel_bricks`; 0, the default, by the
+  GPU's memory, `voxel_bricks_for`: 32768 = 68 MiB under 10 GiB, 49152
+  under 20 GiB, 65536 from there: inside a block of nine 40-storey towers
+  full of rooms about 48,000 are wanted round the camera) with one
   u32 slot table per level (only the changed range is copied, with no CPU
   wait); bricks that do not fit wait for room (`missing`). `probe_voxels`
   reads a CPU copy of the occupancy. The gate scene (town and 10,000
@@ -13647,8 +13830,8 @@ as standing still.
 
 - Every filled voxel has a light word in the light pool, a buffer beside
   the brick pool in the same pool indices (two u32 slots per voxel, 4 KiB a
-  brick, 128 MiB for the default 32768 bricks, made on the first frame with
-  GI; the second slot only a thin voxel's, its back face's light): the
+  brick, 128 MiB for 32768 bricks and twice that for 65536, made on the first
+  frame with GI; the second slot only a thin voxel's, its back face's light): the
   bounce and sky light reaching it (RGB, 9-bit mantissas over a
   shared exponent, `voxel::pack_light`) and a bit for whether the sun
   reaches it. A word of 0 means "not lit yet".

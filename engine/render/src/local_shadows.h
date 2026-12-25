@@ -41,6 +41,11 @@ namespace giant::render {
 inline constexpr u32 k_local_shadow_size = 256; // texels across a tile (a near light's)
 inline constexpr u32 k_local_shadow_small = 128; // and across a far light's: a quarter of one
 inline constexpr u32 k_max_shadowed_lights = 128; // per frame
+// Faces a frame drawn for lamps' lit boxes alone (LocalShadows::measure), each on a quarter tile
+// of its own past the atlas's shadow tiles: a lamp without a tile there (no shadows, or none to
+// be had) still learns the room it lights.
+inline constexpr u32 k_lamp_measure_faces = 24;
+static_assert(k_lamp_measure_faces % 4 == 0); // (whole large tiles of room for them)
 
 // A light that may cast shadows this frame, nearest first.
 struct ShadowCandidate {
@@ -133,6 +138,16 @@ public:
     u64 faces_read() const { return m_faces_read; }
     u64 readings_refused() const { return m_readings_refused; }
     u64 forgets() const { return m_forgets; }
+    // The id a lamp's lit box is kept by: its shadow id, or without one its room id (0: none).
+    static u32 box_key(const LocalLight& light) { return light.shadow_id != 0 ? light.shadow_id : light.room_id; }
+    // Lamps without tiles this plan (no shadows, or none to be had), nearest first: the faces of
+    // those whose lit box is unknown or grown by changes are drawn too, on quarter tiles of their
+    // own past the shadow tiles (`tiles()` x 4 on), up to `budget` faces (at most
+    // k_lamp_measure_faces), for their readings alone (they shade nothing). Call after plan(); a
+    // lamp's faces are not drawn again before its reading is due. Its light is then kept to its
+    // lit box as a shadowed lamp's is (lights through walls no more), unshadowed within.
+    void measure(std::span<const ShadowCandidate> lamps, u32 budget = k_lamp_measure_faces);
+    u32 measured() const { return m_measured; } // faces this plan drew for lit boxes alone
 
     // The face set of a light: its axis and right (spot: from its direction).
     static void face_axes(LightKind kind, const Vec3& direction, u32 face, Vec3& forward, Vec3& right);
@@ -218,6 +233,18 @@ private:
         mutable DVec3 world_hi{};
     };
     void grow_bound(Bound& b, u64 stamp, const DVec3& lo, const DVec3& hi) const;
+    // The faces of `light` (kept by `key`) its lit box wants drawn: all where none is known for
+    // it as it is, else those not read and those changes grew it by.
+    u32 faces_wanted(const LocalLight& light, u32 key) const;
+    // Lamps measured alone: when, from where, and how long they wait before they are again (their
+    // reading on its way; longer each time one has moved meanwhile: a swinging lantern's never fits).
+    struct Measuring {
+        u64 at = 0;
+        u64 wait = 0;
+        DVec3 position{};
+    };
+    std::unordered_map<u32, Measuring> m_measured_at;
+    u32 m_measured = 0;
     std::unordered_map<u32, Bound> m_bounds;
     std::vector<std::pair<u64, std::vector<std::pair<DVec3, DVec3>>>> m_change_log; // by plan stamp
     u64 m_bounds_cleared_at = 0;
@@ -246,6 +273,6 @@ struct LampBoundsReading {
     u64 plan = 0;          // LocalShadows::frame() they were drawn in
     u64 tag = ~u64{0};     // the device's frames_completed() when recorded (~0: none waiting)
 };
-inline constexpr u32 k_lamp_bounds_most = 384; // faces measured a frame (the most a plan draws)
+inline constexpr u32 k_lamp_bounds_most = 384 + k_lamp_measure_faces; // faces measured a frame (the most a plan draws)
 
 } // namespace giant::render
