@@ -389,9 +389,12 @@ struct ViewportTool {
     float snap_reach = 0.25f;
     bool show_grid = true;
     // The build tool: clicks on the ground put down points on the set's module grid, and finishing
-    // builds walls along them (build_walls) or, with `build_room`, a room round them (build_room).
+    // builds walls along them (build_walls) or, with `build_room`, a building round them
+    // (build_building: `build_storeys` storeys, floors, and a roof unless `build_roof` is off).
     std::string build_set;
     bool build_room = false;
+    u32 build_storeys = 1;
+    bool build_roof = true;
 };
 const char* tool_name(ViewportTool::Kind kind);
 

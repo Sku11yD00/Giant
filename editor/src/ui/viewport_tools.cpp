@@ -262,8 +262,9 @@ void ViewportTools::draw_build(bool in_view) {
     // What it would build (planned again only when a point or the pointer's point changed): the count and
     // the walls cut to fit, said beside the pointer.
     if (!(m_build_plan.at == at) || m_build_plan.points != m_build_points.size() || m_build_plan.room != tool.build_room ||
-        m_build_plan.set != set->name || m_build_plan.width != set->width) {
-        m_build_plan = {at, m_build_points.size(), tool.build_room, set->name, set->width, 0, 0, 0.0};
+        m_build_plan.set != set->name || m_build_plan.width != set->width || m_build_plan.storeys != tool.build_storeys ||
+        m_build_plan.roof != tool.build_roof) {
+        m_build_plan = {at, m_build_points.size(), tool.build_room, set->name, set->width, 0, 0, 0.0, tool.build_storeys, tool.build_roof};
         std::vector<DVec3> next = m_build_points;
         if (!closing) next.push_back(at);
         const bool closed = tool.build_room || closing;
@@ -275,7 +276,12 @@ void ViewportTools::draw_build(bool in_view) {
             usize cut = 0;
             m_build_plan.pieces = plan_walls(*set, next, closed, true, &cut).size();
             m_build_plan.cut = cut;
-            if (tool.build_room && next.size() >= 3) m_build_plan.pieces += plan_floor(*set, next, world::BuildingRole::floor, 0.0, 20000).size();
+            if (tool.build_room && next.size() >= 3) {
+                const BuildingPlan whole = plan_building(*set, next, tool.build_storeys, true, tool.build_roof ? RoofKind::automatic : RoofKind::none,
+                                                         35.0f, 20000);
+                m_build_plan.pieces = whole.places.size();
+                m_build_plan.cut = whole.cut;
+            }
         }
     }
 
@@ -312,7 +318,7 @@ void ViewportTools::draw_build(bool in_view) {
         std::snprintf(text, sizeof text, "%s: %.1f m, %zu pieces%s%s", set->name.c_str(), m_build_plan.length, m_build_plan.pieces,
                       m_build_plan.cut > 0 ? (", " + std::to_string(m_build_plan.cut) + " cut to fit").c_str() : "",
                       full ? " (1,024 points: Enter builds)"
-                      : closing ? (tool.build_room ? " (click: build the room)" : " (click: close the walls)")
+                      : closing ? (tool.build_room ? " (click: build it)" : " (click: close the walls)")
                       : m_build_points.empty() ? " (Shift: 45 degree steps, Ctrl: off the grid)" : " (Enter builds)");
         say(text, m_build_plan.cut > 0 || full ? warn : line);
     }
@@ -345,9 +351,13 @@ void ViewportTools::draw_build(bool in_view) {
     if (!finish || m_build_points.size() < needed) return;
     ai::Json points = ai::Json::array();
     for (const DVec3& p : m_build_points) points.push_back({p.x, p.y, p.z});
-    const char* command = tool.build_room ? "build_room" : "build_walls";
+    const char* command = tool.build_room ? "build_building" : "build_walls";
     ai::Json args{{"set", set->name}, {"points", std::move(points)}};
     if (!tool.build_room) args["closed"] = closed;
+    if (tool.build_room) {
+        args["storeys"] = tool.build_storeys;
+        args["roof"] = tool.build_roof ? "auto" : "none";
+    }
     const ai::CommandResult result = m_commands.execute(command, args, {});
     // (Refused: the points stay, to fix and try again.)
     if (!result.ok) log_warning("editor", std::string(command) + ": " + result.error);

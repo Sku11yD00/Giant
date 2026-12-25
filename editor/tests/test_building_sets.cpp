@@ -631,3 +631,65 @@ GIANT_TEST("building draw cost: a 20,000-piece street shares its meshes and mate
     // ...and every placement shares the set's few looks (one material entry each, whatever the count).
     GIANT_CHECK(frame.materials.size() <= usize{8});
 }
+
+GIANT_TEST("building storeys and roofs: walls a storey apart, a floor on each, a gable over a rectangle, flat over others") {
+    Fixture f;
+    GIANT_CHECK(f.run("make_grey_box_set").ok);
+    const Json rect = {at(0, 0, 0), at(12, 0, 0), at(12, 0, 8), at(0, 0, 8)};
+    const ai::CommandResult r = f.run("build_building", {{"set", "grey box"}, {"points", rect}, {"storeys", 2}});
+    GIANT_CHECK(r.ok);
+    GIANT_CHECK(r.value["roof"] == "gable");
+    const double top = 6.0;
+    const double rise = 4.0 * std::tan(35.0 * 3.14159265358979323846 / 180.0);
+    usize walls_low = 0, walls_high = 0, floors_low = 0, floors_high = 0, slabs = 0, rows = 0;
+    double highest = -1e9;
+    KitBoxes boxes;
+    for (const Json& id : r.value["ids"]) {
+        const world::Entity& e = *f.state.scene.find(id.get<world::EntityId>());
+        const std::optional<WorldBox> b = entity_box(f.state.scene, &f.meshes, e, &boxes);
+        GIANT_CHECK(b.has_value());
+        const double y = e.transform.position.y;
+        if (e.name == "wall" && y < 2.9) ++walls_low;
+        else if (e.name == "wall" && y < 5.9) ++walls_high;
+        else if (e.name == "wall") {
+            ++rows; // a gable's row: inside its end, under the slope
+            GIANT_CHECK(b->hi.y <= top + rise + 1e-6);
+            GIANT_CHECK(b->lo.z >= -0.2 && b->hi.z <= 8.2);
+        } else if (e.name == "floor" && y < 2.9) {
+            ++floors_low;
+        } else if (e.name == "floor" && y < 5.9) {
+            ++floors_high;
+        } else if (e.name == "floor") {
+            ++slabs; // the roof's slopes (no roof piece: its floors)
+            GIANT_CHECK(b->lo.x > -1e-3 && b->hi.x < 12 + 1e-3);
+            GIANT_CHECK(b->lo.z > -0.5 && b->hi.z < 8.5);
+            highest = std::max(highest, b->hi.y);
+        }
+    }
+    GIANT_CHECK(walls_low == usize{10} && walls_high == usize{10});
+    GIANT_CHECK(floors_low == usize{6} && floors_high == usize{6});
+    GIANT_CHECK(slabs == usize{3 * 2 * 2}); // 3 along, 2 down (the last cut), two slopes
+    GIANT_CHECK(rows >= usize{4});
+    GIANT_CHECK_NEAR(highest, top + rise, 0.25); // (the ridge, within a slab's thickness turned)
+    GIANT_CHECK(r.value["walls_cut"].get<usize>() == usize{0});
+    // An L: flat on top; a gable asked over it is refused; none: no roof.
+    const Json ell = {at(40, 0, 0), at(52, 0, 0), at(52, 0, 8), at(44, 0, 8), at(44, 0, 4), at(40, 0, 4)};
+    const ai::CommandResult l = f.run("build_building", {{"set", "grey box"}, {"points", ell}});
+    GIANT_CHECK(l.ok && l.value["roof"] == "flat");
+    usize flat = 0;
+    for (const Json& id : l.value["ids"]) {
+        const world::Entity& e = *f.state.scene.find(id.get<world::EntityId>());
+        flat += e.name == "floor" && e.transform.position.y > 2.9;
+    }
+    GIANT_CHECK(flat == usize{5});
+    GIANT_CHECK(!f.run("build_building", {{"set", "grey box"}, {"points", ell}, {"roof", "gable"}}).ok);
+    const ai::CommandResult none = f.run("build_building", {{"set", "grey box"}, {"points", rect}, {"roof", "none"}, {"floors", false}});
+    GIANT_CHECK(none.ok && none.value["ids"].size() == usize{10 + 4});
+    // Too big: refused, nothing placed.
+    const Json wide = {at(0, 0, 100), at(400, 0, 100), at(400, 0, 500), at(0, 0, 500)};
+    GIANT_CHECK(!f.run("build_building", {{"set", "grey box"}, {"points", wide}, {"storeys", 50}}).ok);
+    GIANT_CHECK(f.commands.undo());
+    GIANT_CHECK(f.commands.undo());
+    GIANT_CHECK(f.commands.undo());
+    GIANT_CHECK(f.state.scene.entities().empty());
+}

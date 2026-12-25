@@ -124,6 +124,8 @@ private:
         float width = 0.0f;
         usize pieces = 0, cut = 0;
         double length = 0.0;
+        u32 storeys = 1;
+        bool roof = true;
     };
     BuildPlan m_build_plan;
 };

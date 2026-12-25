@@ -25,14 +25,18 @@ world::Transform fit_building_piece(world::BuildingRole role, const Vec3& lo, co
 std::vector<std::pair<world::BuildingRole, world::Kit>> grey_box_kits(const std::string& set, double width, double height,
                                                                       double thickness);
 
-// One piece to put down: its role at a place, turned `yaw` degrees about up, stretched along its
-// run (x) by `stretch` (a wall cut to fill a gap), as one variant or picked.
+// One piece to put down: its role at a place, turned `yaw` degrees about up (then `pitch` about its
+// own x: a roof's slope, its +z going down), stretched along its run (x) by `stretch` (a wall cut to
+// fill a gap) and by `stretch_y` and `stretch_z` along its own y and z, as one variant or picked.
 struct PiecePlace {
     world::BuildingRole role = world::BuildingRole::wall;
     DVec3 at{};
     float yaw = 0.0f;
     float stretch = 1.0f;
     std::optional<usize> variant;
+    float pitch = 0.0f;
+    float stretch_y = 1.0f;
+    float stretch_z = 1.0f;
 };
 
 // Walls along `points` (a line through them; `closed`: back to the first), each stretch from one
@@ -52,6 +56,24 @@ std::vector<PiecePlace> plan_walls(const world::BuildingSet& set, std::span<cons
 std::vector<PiecePlace> plan_floor(const world::BuildingSet& set, std::span<const DVec3> points,
                                    world::BuildingRole role = world::BuildingRole::floor, double rise = 0.0,
                                    usize most = 20000, bool* over = nullptr);
+
+// How a building is topped (build_building): `automatic` a gable roof on a four-sided outline with
+// right angles, else flat.
+enum class RoofKind : u8 { automatic, none, flat, gable };
+
+// A building on the closed outline `points`: `storeys` of walls (as plan_walls), a floor on each
+// (`floors`), and its roof: flat (the set's roof pieces, else its floors, at the top) or gable (a
+// rectangle's two slopes at `pitch` degrees from its long middle line, a ridge piece along it if
+// the set has one, and its two short ends closed by the set's gable pieces or, without, by rows of
+// wall cut to a stepped triangle). At most `most` pieces: `problem` says what is wrong instead.
+struct BuildingPlan {
+    std::vector<PiecePlace> places;
+    usize cut = 0;
+    RoofKind roof = RoofKind::none; // what it got
+    std::string problem;
+};
+BuildingPlan plan_building(const world::BuildingSet& set, std::span<const DVec3> points, usize storeys, bool floors, RoofKind roof,
+                           float pitch, usize most);
 
 // The build tool's next point for the pointer over `ground`: on the module grid `step` (x and z;
 // `free`: where it is), or with `angled` from the last point at a whole eighth of a turn and whole

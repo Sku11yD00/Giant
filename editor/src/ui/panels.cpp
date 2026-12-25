@@ -1072,7 +1072,14 @@ void EditorPanels::draw_toolbar() {
             }
             ImGui::Separator();
             if (ImGui::RadioButton("Walls along the points", !tool.build_room)) run("set_viewport_tool", {{"build_room", false}});
-            if (ImGui::RadioButton("A room round them (walls and floor)", tool.build_room)) run("set_viewport_tool", {{"build_room", true}});
+            if (ImGui::RadioButton("A building round them", tool.build_room)) run("set_viewport_tool", {{"build_room", true}});
+            ImGui::BeginDisabled(!tool.build_room);
+            int storeys = static_cast<int>(tool.build_storeys);
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
+            if (ImGui::SliderInt("Storeys", &storeys, 1, 50)) run("set_viewport_tool", {{"build_storeys", storeys}});
+            bool roofed = tool.build_roof;
+            if (ImGui::Checkbox("Roof (a gable on rectangles, else flat)", &roofed)) run("set_viewport_tool", {{"build_roof", roofed}});
+            ImGui::EndDisabled();
             ImGui::EndPopup();
         }
         bar_divider();
