@@ -494,6 +494,8 @@ constexpr float k_tether_swing_loss = 0.25f; // a second
 constexpr float k_tether_turn_loss = 1.0f;
 constexpr float k_tether_still = 0.05f; // m/s
 constexpr float k_tether_rest = 1.5f;   // seconds slower than that before it may sleep
+constexpr float k_tether_stir = 0.5f;  // m/s, and seconds slower than that: what still wobbles then is soon stilled
+constexpr float k_tether_quiet = 20.0f;
 constexpr float k_tether_slip = 0.01f;  // metres past its tether what sleeps is woken at
 constexpr float k_tether_haul = 2.0f;   // m/s one past its length is brought in at, at most: near it
 constexpr float k_tether_haul_far = 5.0f; // and far off, slower and slower as it nears
@@ -508,6 +510,7 @@ constexpr float k_tether_give_pull = 1.5f; // m/s a step it can change what it h
 constexpr float k_tether_haul_pull = 20.0f; // and before, past its length
 constexpr float k_tether_leap = 150.0f; // m/s: an end in the world that went faster was put there
 // What a tether holds up is at most this many times as heavy as what it is tied to between (made heavier for it).
+constexpr float k_tether_jump = 3.0f;   // m/s: one that went that much faster than in the call before, too
 constexpr float k_tether_ratio = 50.0f;
 constexpr double k_far_off = 1.0e8;   // metres: no place farther out
 constexpr float k_far_local = 1.0e5f; // metres: none on a body
@@ -540,7 +543,12 @@ class TetherConstraint final : public JPH::TwoBodyConstraint {
         for (u32 k = 0; k < 2; ++k) {
             if (!m_world[k]) continue;
             m_speed[k] = JPH::Vec3(m_to[k] - m_at[k]) / seconds;
-            if (m_speed[k].LengthSq() > k_tether_leap * k_tether_leap) put(k, m_to[k]);
+            // (Put there at once, by an edit or an undo: what hangs on it is not flung after it. What goes there goes
+            // on much as in the last call, of one step or two.)
+            const JPH::Vec3 went = m_speed[k];
+            const float jump = std::max(k_tether_jump, 1.25f * m_went[k].Length());
+            if (went.LengthSq() > k_tether_leap * k_tether_leap || (went - m_went[k]).LengthSq() > jump * jump) put(k, m_to[k]);
+            m_went[k] = went;
         }
     }
     bool holds(const JPH::BodyID& body) const { return mBody1->GetID() == body || mBody2->GetID() == body; }
@@ -600,7 +608,10 @@ class TetherConstraint final : public JPH::TwoBodyConstraint {
                 const float nearer = m_over_then - over;
                 if (m_gives_way) {
                     // (Less and less while it stays so: then they rest. Freed, it comes on.)
-                    m_gives_way = nearer < 0.5f * m_give * m_strained;
+                    if (nearer >= 0.5f * m_give * m_strained && m_tries < k_tether_tries) {
+                        m_gives_way = false;
+                        ++m_tries;
+                    }
                     // (Coming on all along at the pace it is let, nothing holds it any more: it pulls in earnest again,
                     // after longer each time.)
                     m_free = alone && m_over_last - over > 0.5f * m_give * m_strained ? m_free + 1 : 0;
@@ -634,9 +645,11 @@ class TetherConstraint final : public JPH::TwoBodyConstraint {
         // (Brought in fast only what goes slowly: what is swung about is not to be swung faster.)
         m_hauls = JPH::Vec3(end_speed(1) - end_speed(0)).LengthSq() < k_tether_haul_slow * k_tether_haul_slow ? k_tether_haul_far : k_tether_haul;
         m_gave = m_gives_way ? k_tether_gave : std::max(m_gave - dt, 0.0f);
-        if (m_gives_way && m_tries < k_tether_tries) stay_awake(); // (to try again)
+        // (To try again; and hung from an end that creeps, not to stop and start.)
+        const bool creeps = std::max(m_speed[0].LengthSq(), m_speed[1].LengthSq()) > 1.0e-6f;
+        if ((m_gives_way && m_tries < k_tether_tries) || creeps) stay_awake();
         if (m_pull <= 0.0f) return;
-        bool swings = false;
+        bool swings = false, stirs = false;
         for (u32 k = 0; k < 2; ++k) {
             JPH::Body& b = k == 0 ? *mBody1 : *mBody2;
             if (!b.IsDynamic() || !b.IsActive()) continue;
@@ -647,14 +660,16 @@ class TetherConstraint final : public JPH::TwoBodyConstraint {
             // (Two that hold it between them: along them too, or it would sway to and fro between the two.)
             if (m_gave <= 0.0f) past -= along;
             swings = swings || past.LengthSq() > k_tether_still * k_tether_still;
+            stirs = stirs || past.LengthSq() > k_tether_stir * k_tether_stir;
             const float share = 1.0f / static_cast<float>(std::max(ties[k], 1u));
-            const float loss = m_gave > 0.0f ? k_tether_gave_loss : k_tether_swing_loss;
+            const float loss = m_gave > 0.0f || m_quiet >= k_tether_quiet ? k_tether_gave_loss : k_tether_swing_loss;
             JPH::MotionProperties& m = *b.GetMotionProperties();
             m.SetLinearVelocity(b.GetLinearVelocity() - std::min(loss * dt, 1.0f) * share * past);
             m.SetAngularVelocity(b.GetAngularVelocity() * (1.0f - std::min(k_tether_turn_loss * dt, 1.0f) * share));
         }
         // Slow at the end of a swing is not at rest: asleep there, it would hang askew.
         m_still = swings ? 0.0f : m_still + dt;
+        m_quiet = stirs ? 0.0f : m_quiet + dt;
         if (m_still >= k_tether_rest) return;
         stay_awake();
     }
@@ -798,8 +813,10 @@ class TetherConstraint final : public JPH::TwoBodyConstraint {
     float m_over_then = 0.0f; // metres past it then
     float m_pull = 0.0f; // this step's (kg m/s): the next one starts from it
     float m_still = 0.0f; // seconds it has hardly swung
+    float m_quiet = 0.0f; // and only wobbled
     JPH::RVec3 m_to[2] = {JPH::RVec3::sZero(), JPH::RVec3::sZero()};  // where an end in the world goes
     JPH::Vec3 m_speed[2] = {JPH::Vec3::sZero(), JPH::Vec3::sZero()}; // and how fast
+    JPH::Vec3 m_went[2] = {JPH::Vec3::sZero(), JPH::Vec3::sZero()};  // how fast it was sent in the last call, put there or not
     float m_length;
     bool m_world[2] = {false, false};
     bool m_holds = false;
@@ -992,8 +1009,11 @@ struct PhysicsWorld::Impl {
             const float inertia = std::max(s.wants_inertia - 0.1f * s.inertia.ReduceMin(), 0.0f);
             s.wants_mass = s.wants_inertia = 0.0f;
             s.pulled_by = std::exchange(s.pulled_by_next, 0u);
-            const auto to = [](float now, float wanted) { // (at once up, slowly down)
-                const float down = 0.99f * now;
+            // (At once up, slowly down; soon, with nothing pulling at it: as heavy without its weight, it would sink
+            // like a balloon.)
+            const float keep = s.pulled_by == 0 ? 0.5f : 0.99f;
+            const auto to = [keep](float now, float wanted) {
+                const float down = keep * now;
                 return std::max(wanted, down < 1.0e-4f ? 0.0f : down);
             };
             weigh_steadied(s, to(s.more_mass, mass), to(s.more_inertia, inertia));
@@ -2109,7 +2129,7 @@ struct PhysicsWorld::Impl {
             float volume = 0.0f, submerged = 0.0f;
             JPH::Vec3 buoyed_at;
             b.GetSubmergedVolume(surface, up, volume, submerged, buoyed_at);
-            const float inverse_mass = b.GetMotionProperties()->GetInverseMass();
+            const float inverse_mass = b.GetMotionProperties()->GetInverseMass(); // (with what its tethers add)
             if (!(volume > 0.0f) || !(submerged > 0.0f) || !(inverse_mass > 0.0f)) {
                 seen_dry(id);
                 continue;
@@ -2148,10 +2168,11 @@ struct PhysicsWorld::Impl {
             }
             // Jolt's factor: 1 is a body as dense as the water.
             const float buoyancy = k_water_density * volume * inverse_mass;
+            const float floats = k_water_density * volume / own_mass(b); // how light it is for its size
             // Riding the swell: kept awake (its turns, where it stops a
             // moment at the top and the bottom, would otherwise let it sleep).
             // (Only what floats: a body sunk to the bed sleeps.)
-            if ((here->slope_x != 0.0f || here->slope_z != 0.0f) && (submerged < volume * 0.999f || buoyancy > 1.0f)) {
+            if ((here->slope_x != 0.0f || here->slope_z != 0.0f) && (submerged < volume * 0.999f || floats > 1.0f)) {
                 b.ResetSleepTimer();
             }
             const JPH::Vec3 flow(here->flow_x, 0.0f, here->flow_z);
@@ -2162,10 +2183,10 @@ struct PhysicsWorld::Impl {
             // is not swept along a river bed). Before the buoyancy, so what
             // holds it up against gravity is not taken off with it.
             const float under = std::min(2.0f * submerged / volume, 1.0f);
-            const float keep = std::max(0.0f, 1.0f - k_water_damping * under * std::min(buoyancy, 1.0f) * dt);
+            const float keep = std::max(0.0f, 1.0f - k_water_damping * under * std::min(floats, 1.0f) * dt);
             // Towards the flow only what floats (or nearly): a sunk body is
             // left to the drag (a rock rolls only in a fast river).
-            const JPH::Vec3 along = flow * std::clamp((buoyancy - 0.9f) / 0.1f, 0.0f, 1.0f);
+            const JPH::Vec3 along = flow * std::clamp((floats - 0.9f) / 0.1f, 0.0f, 1.0f);
             b.SetLinearVelocityClamped(along + (b.GetLinearVelocity() - along) * keep);
             b.SetAngularVelocityClamped(b.GetAngularVelocity() * keep);
             b.ApplyBuoyancyImpulse(volume, submerged, buoyed_at, buoyancy, k_water_drag, k_water_turn_drag, flow,
@@ -3399,6 +3420,13 @@ void PhysicsWorld::set_tethers(std::span<const Tether> given) {
     auto& by = m_impl->tethers_by;
     if (given.empty() && before.empty()) return;
     const auto bodies_of = [](const Tether& t) { return (static_cast<u64>(t.ends[0].body) << 32) | t.ends[1].body; };
+    const auto apart_from = [](const Tether& a, const Tether& b) { // how unlike they are, in metres
+        double d = static_cast<double>(std::fabs(a.length - b.length));
+        for (u32 k = 0; k < 2; ++k) {
+            d += a.ends[k].body == k_no_body ? length(a.ends[k].at - b.ends[k].at) : static_cast<double>(length(a.ends[k].local - b.ends[k].local));
+        }
+        return static_cast<float>(d);
+    };
     next.clear();
     by.clear();
     bool looked = false;
@@ -3411,10 +3439,12 @@ void PhysicsWorld::set_tethers(std::span<const Tether> given) {
                                                 : std::fabs(e.local.x) <= k_far_local && std::fabs(e.local.y) <= k_far_local && std::fabs(e.local.z) <= k_far_local);
         }
         if (!good) continue;
-        // The one of before between the same bodies is the same one, with all it pulls: in its old place in the
-        // list as nearly always, or found.
+        // The one of before between the same bodies (of the same key; of those the nearest) is the same one, with all
+        // it pulls: in its old place in the list as nearly always, or found.
         Impl::Tied* was = nullptr;
-        if (const usize i = next.size(); i < before.size() && before[i].line != nullptr && bodies_of(before[i].tether) == bodies_of(t)) {
+        float least = 0.0f;
+        const auto same = [&](const Tether& x) { return x.key == t.key && bodies_of(x) == bodies_of(t); };
+        if (const usize i = next.size(); i < before.size() && before[i].line != nullptr && same(before[i].tether) && (t.key != 0 || before[i].tether == t)) {
             was = &before[i];
         } else {
             if (!looked) {
@@ -3424,9 +3454,12 @@ void PhysicsWorld::set_tethers(std::span<const Tether> given) {
             }
             for (auto it = std::lower_bound(by.begin(), by.end(), std::pair{std::pair{bodies_of(t), 0u}, 0u});
                  it != by.end() && it->first.first == bodies_of(t); ++it) {
-                if (before[it->second].line == nullptr) continue;
-                was = &before[it->second];
-                break;
+                Impl::Tied& one = before[it->second];
+                if (one.line == nullptr || one.tether.key != t.key) continue;
+                const float off = apart_from(one.tether, t);
+                if (was != nullptr && !(off < least)) continue;
+                least = off;
+                was = &one;
             }
         }
         Impl::Tied& to = next.emplace_back();

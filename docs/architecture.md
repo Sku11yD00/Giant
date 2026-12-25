@@ -6893,7 +6893,7 @@ rounds, from last step's pull. What makes it hold:
   its tethers' pull in the last step (a fiftieth of the load on it at
   least: a hundred tons hang from a 100 kg hook 1.5 cm past their rope; one
   hanging by itself: nothing), keeping its momentum as that grows and its
-  speed as it shrinks. What is added weighs nothing (its gravity is taken
+  speed as it shrinks (soon, once nothing pulls at it). What is added weighs nothing (its gravity is taken
   off) and does not count in water. All that is tied together
   (`group_steadied`) is given no more than ten times what it weighs: a jerk
   or a conflict would run away otherwise.
@@ -6903,16 +6903,21 @@ rounds, from last step's pull. What makes it hold:
   behind a wall) gives way: hauled at for 0.3 s and no nearer than it ever
   was, a tether lets go to a crawl (0.2 m/s, less and less), all its body's
   movement damped, and what is between two comes to rest. It pulls in
-  earnest again four times, after longer each time, then once it comes on
+  earnest again four times at most, after longer each time, then once it comes on
   freely at that crawl with no other pulling, when something wakes its
   body, and when another rope of its body is let go.
 - A place in the world, or a fixed end put elsewhere each frame, goes there
   evenly over the call's steps and tows as fast as it goes (30 m/s: 13 cm
-  past); one that leaps faster than 150 m/s was put there.
+  past); one that is all at once 3 m/s faster than in the last call (and
+  over twice as fast) was put there, by an edit: what hangs on it follows
+  at the pace of what is past its length and is not flung.
+- `Tether::key` says whose it is: a rope untied leaves the others' lines
+  as they are.
 - A swing dies away (a quarter of its speed a second across the rope, all
   of its spin, against the other end's own speed; shared by the ropes on a
   body), and nothing sleeps until it has been slower than 5 cm/s for a
-  second and a half: asleep at the end of a swing, it hung askew.
+  second and a half: asleep at the end of a swing, it hung askew. What has
+  only wobbled (under 0.5 m/s) for 20 s is damped as what gives way is.
 - The step's set-up reads no speeds: Jolt adds gravity to them at the same
   time on another thread (what it read differed from run to run).
 

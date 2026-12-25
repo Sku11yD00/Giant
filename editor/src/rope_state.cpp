@@ -448,26 +448,33 @@ void RopeState::follow_one(const world::Scene& scene, world::EntityId id) {
         m_ropes.tie(id, {}, {});
         return;
     }
-    Tied t;
-    t.tie[0] = e->rope.tie_start;
-    t.tie[1] = e->rope.tie_end;
-    for (u32 k = 0; k < 2; ++k) t.to[k] = t.tie[k].to;
-    m_find_parts = m_find_parts || t.tie[0].part != 0 || t.tie[1].part != 0;
+    // (What was found of its ends is kept: edited each frame, it goes on holding what hangs from it.)
+    const auto [entry, added] = m_tied.try_emplace(id);
+    Tied& t = entry->second;
+    for (u32 k = 0; k < 2; ++k) {
+        const world::RopeTie& tie = k == 0 ? e->rope.tie_start : e->rope.tie_end;
+        if (!(tie == t.tie[k])) t.piece[k] = Tied::k_not_found;
+        if (tie.part == 0) {
+            m_find_parts = m_find_parts || t.tie[k].part != 0; // (asked for no more)
+            t.to[k] = tie.to;
+        } else {
+            m_find_parts = m_find_parts || added || std::none_of(m_asks.begin(), m_asks.end(), [&](const Asks& a) {
+                return a.rope == id && a.end == k && a.is(e->prefab.instance, tie.part);
+            });
+        }
+        t.tie[k] = tie;
+    }
     const Vec3 out = rotate(e->transform.rotation, e->rope.end);
     t.rest[0] = e->transform.position;
     t.rest[1] = e->transform.position + DVec3{static_cast<double>(out.x), static_cast<double>(out.y), static_cast<double>(out.z)};
     t.length = sim::rope_length(settings);
     t.holds_end = settings.hold_end;
-    m_tied[id] = t;
 }
 
 bool RopeState::asked_of(const world::Entity* e, world::EntityId id) const {
     if (m_asks.empty()) return false;
-    if (e != nullptr && !e->prefab.name.empty()) {
-        const auto it = std::lower_bound(m_asks.begin(), m_asks.end(), e->prefab.instance, [](const Asks& a, world::EntityId instance) { return a.instance < instance; });
-        if (it != m_asks.end() && it->instance == e->prefab.instance) return true;
-    }
-    return std::any_of(m_asks.begin(), m_asks.end(), [&](const Asks& a) { return a.found == id; });
+    const bool in = e != nullptr && !e->prefab.name.empty();
+    return std::any_of(m_asks.begin(), m_asks.end(), [&](const Asks& a) { return (a.found == id) != (in && a.is(e->prefab.instance, e->prefab.part)); });
 }
 
 // The entities ties by part name, looked for in one pass over the scene.
@@ -497,15 +504,24 @@ void RopeState::find_parts(const world::Scene& scene) {
 }
 
 const sim::PiecePose* RopeState::loose_piece(const world::Scene& scene, const world::Entity& e, Tied& t, u32 k, Vec3& off) {
-    if (e.shape != world::Shape::kit || m_loose == nullptr || m_loose->empty()) return nullptr;
-    const auto it = m_loose->find(e.id);
-    if (it == m_loose->end() || it->second.empty()) {
-        t.loose[k] = 0;
+    if (e.shape != world::Shape::kit) return nullptr;
+    const std::vector<sim::PiecePose>* of = nullptr;
+    if (m_loose != nullptr && !m_loose->empty()) {
+        if (const auto it = m_loose->find(e.id); it != m_loose->end() && !it->second.empty()) of = &it->second;
+    }
+    if (of == nullptr) {
+        t.piece[k] = Tied::k_not_found;
         return nullptr;
     }
     const world::Kit* kit = scene.find_kit(e.kit);
     if (kit == nullptr) return nullptr;
-    const std::vector<sim::PiecePose>& loose = it->second;
+    const std::vector<sim::PiecePose>& loose = *of;
+    const auto now = [&]() -> const sim::PiecePose* { // the one it is on, if that is loose
+        const auto l = std::find_if(loose.begin(), loose.end(), [&](const sim::PiecePose& p) { return p.piece == t.piece[k]; });
+        return l == loose.end() ? nullptr : &*l;
+    };
+    // (One that is split is there as its own pieces; those of one that is whole are not there.)
+    const auto there = [&](usize i, const sim::PiecePose* l) { return l != nullptr ? !l->split : kit->pieces[i].parent == world::k_no_parent; };
     const Vec3& scale = e.transform.scale;
     const Vec3 on = t.tie[k].at;
     // Where it is tied, from a piece's middle, in that piece's own space (sized as it stands).
@@ -514,9 +530,9 @@ const sim::PiecePose* RopeState::loose_piece(const world::Scene& scene, const wo
         const Vec3 d = on - at;
         return rotate(conjugate(p.transform.rotation), Vec3{d.x * scale.x, d.y * scale.y, d.z * scale.z});
     };
-    if (t.loose[k] != loose.size()) {
-        t.loose[k] = loose.size();
-        t.piece[k] = std::numeric_limits<u32>::max();
+    const sim::PiecePose* on_it = now();
+    if (t.piece[k] >= kit->pieces.size() || !there(t.piece[k], on_it) || loose.size() < t.loose[k]) {
+        t.piece[k] = Tied::k_not_found;
         m_pieces.assign(kit->pieces.size(), nullptr);
         for (const sim::PiecePose& l : loose) {
             if (l.piece < m_pieces.size()) m_pieces[l.piece] = &l;
@@ -524,8 +540,7 @@ const sim::PiecePose* RopeState::loose_piece(const world::Scene& scene, const wo
         float best = std::numeric_limits<float>::max();
         for (usize i = 0; i < kit->pieces.size(); ++i) {
             const world::KitPiece& p = kit->pieces[i];
-            // (One that is split is there as its own pieces; those of one that is whole are not there.)
-            if (p.shape == world::Shape::decal || (m_pieces[i] != nullptr ? m_pieces[i]->split : p.parent != world::k_no_parent)) continue;
+            if (p.shape == world::Shape::decal || !there(i, m_pieces[i])) continue;
             Vec3 lo{-0.5f, -0.5f, -0.5f}, hi{0.5f, 0.5f, 0.5f};
             for (usize n = 0; n < p.hull.size(); ++n) {
                 const Vec3& c = p.hull[n];
@@ -543,12 +558,12 @@ const sim::PiecePose* RopeState::loose_piece(const world::Scene& scene, const wo
             best = away;
             t.piece[k] = static_cast<u32>(i);
         }
+        on_it = now();
     }
-    if (t.piece[k] >= kit->pieces.size()) return nullptr;
-    const auto found = std::find_if(loose.begin(), loose.end(), [&](const sim::PiecePose& l) { return l.piece == t.piece[k]; });
-    if (found == loose.end()) return nullptr;
+    t.loose[k] = loose.size();
+    if (on_it == nullptr) return nullptr;
     off = from_piece(kit->pieces[t.piece[k]]);
-    return &*found;
+    return on_it;
 }
 
 void RopeState::follow_ties(const world::Scene& scene, std::span<const Poses* const> poses, bool more) {
@@ -563,10 +578,10 @@ void RopeState::follow_ties(const world::Scene& scene, std::span<const Poses* co
             const world::Transform* place = &thing->transform;
             const Vec3& on = t.tie[k].at;
             Vec3 off{};
-            bool posed = false;
+            bool posed = false, on_piece = false;
             if (const sim::PiecePose* piece = loose_piece(scene, *thing, t, k, off)) {
                 place = &piece->at;
-                posed = true;
+                posed = on_piece = true;
             } else {
                 for (const Poses* map : poses) {
                     if (map == nullptr || map->empty()) continue;
@@ -580,9 +595,13 @@ void RopeState::follow_ties(const world::Scene& scene, std::span<const Poses* co
             }
             off = rotate(place->rotation, off);
             DVec3 at = place->position + DVec3{static_cast<double>(off.x), static_cast<double>(off.y), static_cast<double>(off.z)};
-            if (more && !posed && before && t.had[k] == thing->transform) at = *before;
+            // (Not one the physics had moved, or would: it was put back, or stands where the scene has it.)
+            const bool physical = thing->body == world::BodyKind::dynamic || on_piece;
+            if (more && !posed && before && t.at_of[k] == thing->id && !t.physical[k] && !physical && t.had[k] == thing->transform) at = *before;
             if (!std::isfinite(at.x) || !std::isfinite(at.y) || !std::isfinite(at.z)) continue;
             t.at[k] = at;
+            t.at_of[k] = thing->id;
+            t.physical[k] = physical;
             t.had[k] = thing->transform;
             ties[k] = {at, thing->id};
         }
@@ -598,6 +617,7 @@ std::span<const sim::Tether> RopeState::tethers(const world::Scene& scene, const
         if (m_tethers.size() >= sim::k_max_tethers) break;
         sim::Tether tether;
         tether.length = t.length;
+        tether.key = id;
         bool pulls = false;
         for (u32 k = 0; k < 2; ++k) {
             sim::Tether::End& end = tether.ends[k];
@@ -615,7 +635,7 @@ std::span<const sim::Tether> RopeState::tethers(const world::Scene& scene, const
             }
             if (end.body != sim::k_no_body) {
                 pulls = true;
-            } else if (there && !t.at[k]) {
+            } else if (there && (!t.at[k] || t.at_of[k] != thing->id)) {
                 pulls = false; // (its end not followed yet: next frame)
                 break;
             } else {
@@ -682,6 +702,7 @@ void RopeState::catch_up(const world::Scene& scene, const world::SceneChanges& c
         // (Looked at only while there are ropes: with none, a kit edit waits for the first, which finds it.)
         if (const u64 kits = m_wanted.empty() ? m_kits : kits_hash(scene); kits != m_kits) {
             m_kits = kits;
+            for (auto& [id, t] : m_tied) t.piece[0] = t.piece[1] = Tied::k_not_found;
             for (const world::Entity& e : scene.entities()) {
                 if (e.shape != world::Shape::kit) continue;
                 solids_of(scene, &e, e.id);

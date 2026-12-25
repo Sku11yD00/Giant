@@ -1543,6 +1543,81 @@ GIANT_TEST("tethers: a hundred tons under a light hook holds, a place in the wor
     }
 }
 
+GIANT_TEST("tethers: a rope let go or added, or an end put elsewhere, does not fling what hangs; what held a load falls as itself") {
+    JobSystem jobs(1);
+    constexpr double k_step = 1.0 / 60.0;
+    const auto to = [](DVec3 at, BodyId body, Vec3 local, float length, u64 key) {
+        Tether t;
+        t.ends[0].at = at;
+        t.ends[1].body = body;
+        t.ends[1].local = local;
+        t.length = length;
+        t.key = key;
+        return t;
+    };
+    const auto box = [](DVec3 at, Vec3 half, float mass) {
+        BodyDesc d;
+        d.motion = Motion::dynamic;
+        d.position = at;
+        d.mass = mass;
+        d.parts.push_back({BoxShape{half}});
+        return d;
+    };
+    for (const bool keyed : {false, true}) { // two that hold it, and a slack one before them in the list
+        PhysicsWorld physics(jobs);
+        const BodyId held = physics.add(box({0.0, -3.0, 0.0}, {0.3f, 0.3f, 0.3f}, 50.0f));
+        const std::vector<Tether> all = {to({0.0, 2.0, 2.0}, held, {}, 20.0f, keyed ? 1 : 0), to({-3.0, 0.0, 0.0}, held, {-0.3f, 0.0f, 0.0f}, 4.1f, keyed ? 2 : 0),
+                                         to({3.0, 0.0, 0.0}, held, {0.3f, 0.0f, 0.0f}, 4.1f, keyed ? 3 : 0)};
+        const std::span<const Tether> list(all);
+        for (int f = 0; f < 600; ++f) {
+            physics.set_tethers(list);
+            (void)physics.step(k_step);
+        }
+        double fastest = 0.0;
+        for (int f = 0; f < 360; ++f) { // (let go, tied again, let go)
+            physics.set_tethers(f / 120 == 1 ? list : list.subspan(1));
+            (void)physics.step(k_step);
+            fastest = std::max(fastest, static_cast<double>(length(physics.state(held)->linear_velocity)));
+        }
+        std::printf("    a slack one let go and tied again (%s): %.2f m/s\n", keyed ? "by key" : "by place", fastest);
+        GIANT_CHECK(fastest < 0.2);
+    }
+    double fastest = 0.0;
+    for (const double up : {0.25, 0.5, 1.0, 2.4}) { // a nudge of an end, or its undo
+        PhysicsWorld physics(jobs);
+        const BodyId hung = physics.add(box({0.0, -2.3, 0.0}, {0.3f, 0.3f, 0.3f}, 50.0f));
+        Tether t = to({0.0, 0.0, 0.0}, hung, {0.0f, 0.3f, 0.0f}, 2.0f, 1);
+        for (int f = 0; f < 540; ++f) {
+            if (f == 300) t.ends[0].at.y += up;
+            physics.set_tethers({&t, 1});
+            (void)physics.step(k_step);
+            fastest = std::max(fastest, static_cast<double>(length(physics.state(hung)->linear_velocity)));
+        }
+        GIANT_CHECK(std::abs(physics.state(hung)->position.y - (up - 2.3)) < 0.1);
+    }
+    std::printf("    an end put up to 2.4 m higher: %.2f m/s\n", fastest);
+    GIANT_CHECK(fastest < 5.0);
+    { // a light hook that held a ton, both ropes gone slack: it falls as a kilogram does
+        PhysicsWorld physics(jobs);
+        const BodyId hook = physics.add(box({0.0, -2.0, 0.0}, {0.05f, 0.05f, 0.05f}, 1.0f));
+        const BodyId load = physics.add(box({0.0, -4.5, 0.0}, {0.4f, 0.4f, 0.4f}, 1000.0f));
+        std::array<Tether, 2> tethers = {to({0.0, 0.0, 0.0}, hook, {}, 2.0f, 1), to({}, load, {0.0f, 0.4f, 0.0f}, 2.1f, 2)};
+        tethers[1].ends[0].body = hook;
+        for (int f = 0; f < 300; ++f) {
+            physics.set_tethers(tethers);
+            (void)physics.step(k_step);
+        }
+        tethers[0].length = 100.0f;
+        for (int f = 0; f < 60; ++f) {
+            physics.set_tethers({tethers.data(), 1});
+            (void)physics.step(k_step);
+        }
+        const double fell = static_cast<double>(-physics.state(hook)->linear_velocity.y);
+        std::printf("    a kilogram that held a ton falls at %.2f m/s after a second\n", fell);
+        GIANT_CHECK(fell > 8.0);
+    }
+}
+
 GIANT_TEST("tethers stress: tied, cut, taken away with their things and set anew at random: nothing flung, what is let go is as it was, the same each time") {
     std::vector<DVec3> first;
     for (int again = 0; again < 2; ++again) {

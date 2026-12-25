@@ -310,6 +310,7 @@ struct Tether {
     };
     End ends[2];
     float length = 1.0f; // metres, over 0
+    u64 key = 0;         // whose it is (the rope's id): the same one again from call to call. 0: found by its places
     bool operator==(const Tether&) const = default;
 };
 inline constexpr usize k_max_tethers = 1024;

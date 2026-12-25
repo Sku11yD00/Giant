@@ -154,10 +154,13 @@ private:
         world::RopeTie tie[2];
         world::EntityId to[2] = {0, 0}; // found (ties by part: once their entities are looked up)
         std::optional<DVec3> at[2];     // where follow_ties last had them
+        world::EntityId at_of[2] = {0, 0}; // on what
         world::Transform had[2];        // where the scene had those things then
-        // Tied to a kit with pieces loose: the one it is on, and where in the kit's list of loose ones it was
-        // found (found anew once there are more or fewer).
-        u32 piece[2] = {0, 0};
+        bool physical[2] = {false, false}; // the physics moved them then
+        // Tied to a kit with pieces loose: the one it is on, and how many were then. (Found anew once that one is
+        // split, or whole again, or there are fewer.)
+        static constexpr u32 k_not_found = std::numeric_limits<u32>::max();
+        u32 piece[2] = {k_not_found, k_not_found};
         usize loose[2] = {0, 0};
         DVec3 rest[2];                  // where its settings hold its ends
         float length = 0.0f;
@@ -172,9 +175,10 @@ private:
         world::EntityId rope = 0;
         u32 end = 0;
         world::EntityId found = 0;
+        bool is(world::EntityId i, u64 p) const { return instance == i && part == p; }
     };
     std::vector<Asks> m_asks; // the ties by part, by instance and part
-    bool asked_of(const world::Entity* e, world::EntityId id) const; // `id` (now `e`) may be, or have been, one of them
+    bool asked_of(const world::Entity* e, world::EntityId id) const; // `id` (now `e`) became, or is no more, one of them
     // The piece end k is on, come loose (null: it stands, or the thing is no such kit); `off`: where on it, in
     // its own space, turned with it, in metres.
     const sim::PiecePose* loose_piece(const world::Scene& scene, const world::Entity& kit, Tied& t, u32 k, Vec3& off);

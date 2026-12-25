@@ -307,12 +307,12 @@ Json tie_schema(const char* which) {
             {"additionalProperties", false},
             {"properties",
              {{"to", {{"type", "integer"}, {"minimum", 0}, {"maximum", 9007199254740991.0},
-                      {"description", "The entity's id (0: tied to nothing). Left out: what that end is at or nearest to, within 2 m."}}},
+                      {"description", "The entity's id (0: tied to nothing). Left out: what it is tied to now, else what that end is at or nearest to, within 2 m."}}},
               {"part", {{"type", "integer"}, {"minimum", 1}, {"maximum", world::k_max_prefab_part_key},
                         {"description", "Instead of `to`: a part of the prefab instance the rope is in, by its key (as get_entity gives it)."}}},
               {"at", triple(-1000, 1000, "Where on it, in its own space, scaled and turned with it: [0, 0.5, 0] is a cube's top. "
                                          "Left out: the place on it nearest to where that end is.")}}},
-            {"description", std::string("What ") + which + " is tied to: {} for what it is at, null to let it go. It follows the entity as it falls, swings, "
+            {"description", std::string("What ") + which + " is tied to: {} for what it is at (tied already, it stays on that: give `to` for another), null to let it go. It follows the entity as it falls, swings, "
                             "walks or is edited; a dynamic one (a crate) hangs from the rope or is towed by it (a hidden rope holds nothing); tied to a breakable kit, "
                             "it goes with the piece it is on. Copied together, and in "
                             "a prefab, a rope is tied to its own copy's things."}};

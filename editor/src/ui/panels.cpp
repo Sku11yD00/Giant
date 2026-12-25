@@ -5,6 +5,7 @@
 #include "../terrain_brush_tool.h"
 #include "../viewport_pick.h"
 #include "../physics_state.h"
+#include "../rope_state.h"
 #include "../play_state.h"
 #include "../people_routines.h"
 #include "../people_senses.h"
@@ -2414,7 +2415,7 @@ void EditorPanels::draw_properties() {
                     ImGui::SameLine();
                     ImGui::TextDisabled("%s: not tied", which);
                 } else {
-                    const world::EntityId to = world::tied_to(m_state.scene, *e, tie);
+                    const world::EntityId to = m_state.ropes != nullptr ? m_state.ropes->tied_to(e->id)[start ? 0 : 1] : world::tied_to(m_state.scene, *e, tie);
                     const world::Entity* thing = m_state.scene.find(to);
                     if (ImGui::Button("Untie")) set("rope", {{key, nullptr}});
                     ImGui::SameLine();

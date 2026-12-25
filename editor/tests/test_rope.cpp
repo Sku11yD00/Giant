@@ -1734,6 +1734,102 @@ GIANT_TEST("rope ties: what hangs from a wall that is smashed comes down with th
     GIANT_CHECK(highest > 4.0 && lowest < 1.0 && over < 0.3); // (the piece its rope is tied to still hangs)
 }
 
+GIANT_TEST("rope ties: a rope edited every frame goes on holding what hangs from it, whatever is edited") {
+    for (const char* const what : {"base_color", "weight", "at"}) {
+        TieFixture f;
+        const world::EntityId beam = f.make({{"position", {0, 10, 0}}});
+        const world::EntityId crate = f.make({{"position", {0, 7, 0}}, {"scale", {0.5, 0.5, 0.5}}, {"body", "dynamic"}});
+        const world::EntityId rope = f.make({{"shape", "rope"}, {"position", {0, 9.5, 0}}, {"rope", {{"end", {0, -2.25, 0}}, {"tie_start", {{"to", beam}}}, {"tie_end", {{"to", crate}}}}}});
+        GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+        // As main has it: the physics first, the ropes' edits seen after.
+        const auto frame = [&] {
+            f.physics.world().set_tethers(f.ropes->tethers(f.state.scene, f.physics.bodies()));
+            f.physics.update(f.state.scene, f.state.scene.untaken_changes(), 1.0 / 60.0);
+            const RopeState::Poses* const maps[] = {&f.physics.poses()};
+            f.ropes->follow_ties(f.state.scene, maps);
+            f.ropes->update(wind(0.0f), f.camera, 1.0 / 60.0);
+            f.ropes->follow(f.state.scene, f.state.scene.take_changes());
+        };
+        for (int k = 0; k < 300; ++k) frame();
+        const double hung = f.place(crate).position.y;
+        double lowest = hung;
+        usize fewest = 1;
+        for (int k = 0; k < 120; ++k) {
+            const double more = 0.0005 * k;
+            const std::string key = what;
+            const Json edit = key == "base_color" ? Json{{"base_color", {0.5 + more, 0.4, 0.3}}}
+                              : key == "weight"   ? Json{{"rope", {{"weight", 0.3 + more}}}}
+                                                  : Json{{"rope", {{"tie_start", {{"at", {more, -0.5, 0}}}}}}};
+            Json args = edit;
+            args["id"] = rope;
+            GIANT_CHECK(f.run("set_entity", args).ok);
+            frame();
+            fewest = std::min(fewest, f.physics.world().tether_count());
+            lowest = std::min(lowest, f.place(crate).position.y);
+        }
+        std::printf("    %s each frame: hung at %.3f m, lowest %.3f m\n", what, hung, lowest);
+        GIANT_CHECK(fewest == 1 && lowest > hung - 0.02);
+    }
+}
+
+GIANT_TEST("rope ties: stopped, started and smashed again, what hangs from a wall goes by how the wall is now") {
+    // A block cut in two (it comes down as its halves), and three far off that come loose with the same blow.
+    for (const bool before : {false, true}) {
+        TieFixture f;
+        (void)f.make({{"shape", "plane"}, {"scale", {100, 1, 100}}});
+        world::Kit kit;
+        kit.name = "k";
+        kit.breakable = true;
+        kit.strength = 1.0f;
+        const auto add = [&](double x, double y, float size, u32 parent) {
+            world::KitPiece p;
+            p.shape = world::Shape::cube;
+            p.transform.position = {x, y, 0.0};
+            p.transform.scale = {size, size, size};
+            p.parent = parent;
+            kit.pieces.push_back(p);
+        };
+        add(0.0, 0.5, 1.0f, world::k_no_parent);
+        add(-0.25, 0.5, 0.5f, 0);
+        add(0.25, 0.5, 0.5f, 0);
+        for (const double y : {0.5, 1.5, 2.5}) add(30.0, y, 1.0f, world::k_no_parent);
+        f.state.scene.kits.push_back(kit);
+        const world::EntityId wall = f.make({{"kit", "k"}, {"position", {0, 8, 0}}});
+        const world::EntityId crate = f.make({{"position", {0.3, 5, 0}}, {"scale", {0.5, 0.5, 0.5}}, {"body", "dynamic"}});
+        (void)f.make({{"shape", "rope"}, {"position", {0.3, 8, 0}}, {"rope", {{"end", {0, -2.75, 0}}, {"tie_start", {{"to", wall}, {"at", {0.3, 0.3, 0}}}}, {"tie_end", {{"to", crate}}}}}});
+        if (before) {
+            GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+            f.run_for(1.0);
+            GIANT_CHECK(f.run("impact", {{"point", {30, 9.5, 1}}, {"radius", 3}, {"impulse", 2000}}).ok);
+            f.run_for(3.0);
+            GIANT_CHECK(f.run("simulate", {{"on", false}}).ok);
+            f.run_for(1.0);
+        }
+        GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+        f.run_for(1.0);
+        const double hung = f.place(crate).position.y;
+        GIANT_CHECK(f.run("impact", {{"point", {0, 8.5, 1}}, {"radius", 1.6}, {"impulse", 300}}).ok);
+        f.run_for(6.0);
+        const double down = f.place(crate).position.y;
+        // Put back and stepped by one batch of commands, no frame between: it hangs from the wall as it stands.
+        GIANT_CHECK(f.run("simulate", {{"on", false}}).ok && f.run("simulate", {{"on", true}}).ok && f.run("step_physics", {{"seconds", 3}}).ok);
+        const double again = f.place(crate).position.y;
+        std::printf("    %s: hung at %.2f m, smashed %.2f m, put back %.2f m\n", before ? "smashed elsewhere in a run before" : "the first run", hung, down, again);
+        GIANT_CHECK(hung > 4.5 && down < 1.0 && again > 4.5);
+    }
+    // And from what fell itself, made fixed while stopped.
+    TieFixture f;
+    (void)f.make({{"shape", "plane"}, {"scale", {100, 1, 100}}});
+    const world::EntityId holder = f.make({{"position", {0, 10, 0}}, {"body", "dynamic"}});
+    const world::EntityId crate = f.make({{"position", {0, 7, 0}}, {"scale", {0.5, 0.5, 0.5}}, {"body", "dynamic"}});
+    (void)f.make({{"shape", "rope"}, {"position", {0, 9.5, 0}}, {"rope", {{"end", {0, -2.25, 0}}, {"tie_start", {{"to", holder}}}, {"tie_end", {{"to", crate}}}}}});
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+    f.run_for(4.0);
+    GIANT_CHECK(f.place(crate).position.y < 1.0);
+    GIANT_CHECK(f.run("simulate", {{"on", false}}).ok && f.run("set_entity", {{"id", holder}, {"body", "fixed"}}).ok && f.run("simulate", {{"on", true}}).ok && f.run("step_physics", {{"seconds", 3}}).ok);
+    GIANT_CHECK(f.place(crate).position.y > 6.5);
+}
+
 GIANT_TEST("rope ties: a rope is clicked and framed where it hangs, and steps a command runs hold as frames do") {
     TieFixture f;
     const world::EntityId one = f.make({{"position", {10, 5, 0}}});
