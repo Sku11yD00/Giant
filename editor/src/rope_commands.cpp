@@ -40,7 +40,8 @@ void register_rope_commands(ai::CommandRegistry& registry, EditorState& state) {
          "every frame and the rest take turns, `unmoved` of them without one last step), how many rest asleep (calm air, "
          "nothing pushing), fixed steps taken, `grounded` points lying on the ground, `touching` points against a solid "
          "(of the `solids` known: the scene's cubes and evenly scaled spheres whose `body` is fixed, hidden ones "
-         "too, at most 8192, which keep ropes out; things that fall or swing, kits and meshes do not yet; a rope made "
+         "too, planes and kits' pieces, at most 32768, which keep ropes out; `movers`: the cubes and spheres that fall or "
+         "swing and kits' loose pieces near a rope, which push it and carry it, at most 1024; meshes do not yet; a rope made "
          "running through a box stays threaded through it), `pressed` points against a body (of the `bodies` known: "
          "every character's limbs as posed and the player while playing, which push ropes aside; `tight`: lines a body pulled "
          "tight this step and went through, having no slack left to go round it), lines put back at rest after "
@@ -66,6 +67,7 @@ void register_rope_commands(ai::CommandRegistry& registry, EditorState& state) {
                          {"grounded", s.grounded},
                          {"touching", s.touching},
                          {"solids", s.solids},
+                         {"movers", s.movers},
                          {"bodies", s.bodies},
                          {"pressed", s.pressed},
                          {"tight", s.tight},

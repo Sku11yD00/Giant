@@ -623,7 +623,7 @@ struct ResolveExtras {
     // What uses the voxel fields at the top (either sets them).
     u32 far_on;   // bit 0: the far field marches; bits 8 to 15: how dark its stand-ins' shadows are, of 255 (0: none)
     u32 gi_on;    // 1: bounce light from the lit voxels (voxel_gi.slang)
-    u32 gi_light; // write descriptor of the voxel light pool (u32 per voxel, brick after brick)
+    u32 gi_light; // write descriptor of the voxel light pool (two u32 slots per voxel, brick after brick: voxel_gi.slang light_slot)
     // Reflections. Bit 0: voxel cones (needs gi_on); bit 1: glossy pixels
     // are marked for the screen reflections pass.
     u32 reflect_on;
@@ -884,9 +884,10 @@ struct SkinLook {
     u32 displacement;
     float displacement_depth;
     u32 relief_levels;
-    u32 pad3;
+    u32 transmission_map; // read descriptor (rhi::k_no_descriptor: none): where it is thin
 };
 static_assert(sizeof(SkinLook) == 64);
+static_assert(offsetof(SkinLook, transmission_map) == 60); // resolve.slang's k_skin_through_look
 static_assert(offsetof(SkinLook, glow) == 40); // resolve.slang's k_skin_glow_look
 static_assert(offsetof(SkinLook, gloss) == 44); // resolve.slang's k_skin_gloss_look
 inline constexpr u32 k_skin_look_bytes = 64; // resolve.slang's and relief.slang's
@@ -1396,7 +1397,8 @@ struct SwellWave {
 };
 static_assert(sizeof(SwellWave) == 32);
 // What stands in the water (render::WaterObstacle), camera-relative: after
-// the waves, a count (16 bytes) then k_max_water_obstacles of these.
+// the waves, 16 bytes (a count, then a circle round all any of them reaches:
+// its middle's x and z and its radius, -1 with none) then k_max_water_obstacles of these.
 struct WaterObstacle {
     float x;      // camera-relative, at the surface
     float z;
@@ -1408,6 +1410,10 @@ struct WaterObstacle {
     float level; // its water's surface, camera-relative
 };
 static_assert(sizeof(WaterObstacle) == 32);
+// Radii from its centre one of them reaches at most (water.slang's obstacles_here: its wake behind it,
+// r + k_obstacle_carry * 2 r / k_obstacle_strouhal * k_obstacle_eddies + 3 r = 36 r; to its sides k_obstacle_reach, 6 r:
+// that box's corner 36.5 r off).
+inline constexpr float k_water_obstacle_reach = 37.0f;
 // The sea's bed (water.slang's WaterBed): where the ground's heights are (the foliage's tiles: a hashed
 // table of tiles and their pool, GroundTileStore), right before the swell in the water's upload. All 0: none.
 struct WaterBed {

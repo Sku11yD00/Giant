@@ -153,6 +153,8 @@ public:
     Ref request(const world::SkinLook& skin);
     // Skin relief's displacement map (heights in red, cooked as one channel; k_no_ref for none).
     Ref request_displacement(const world::SkinLook& skin);
+    // Its transmission map (SkinLook::transmission_map), one linear channel.
+    Ref request_transmission(const world::SkinLook& skin);
     // Hair cards' own maps: the flow map (linear slopes, its green flipped by flow_green_down,
     // averaged in smaller levels only where `maps` says strands are: its opacity image, else its
     // colour image's alpha), the root and ID maps (linear, red, one channel each); k_no_ref for

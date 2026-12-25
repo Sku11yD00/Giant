@@ -339,7 +339,7 @@ Scene::Identity& Scene::Identity::operator=(const Identity&) {
 Scene::Scene(const Scene& other)
     : lighting(other.lighting), kits(other.kits), prefabs(other.prefabs), terrain(other.terrain), scatter(other.scatter), scatter_graphs(other.scatter_graphs),
       recipe(other.recipe),
-      weather(other.weather), clock(other.clock), player_start(other.player_start), camera_rigs(other.camera_rigs), key_binds(other.key_binds),
+      weather(other.weather), clock(other.clock), player_start(other.player_start), fall_limit(other.fall_limit), camera_rigs(other.camera_rigs), key_binds(other.key_binds),
       languages(other.languages), languages_revision(other.languages_revision), triggers(other.triggers), uses(other.uses), nav_links(other.nav_links),
       water(other.water), places(other.places),
       person_looks(other.person_looks), people(other.people), next_person_id(other.next_person_id),
@@ -354,7 +354,7 @@ Scene::Scene(const Scene& other)
 
 Scene::Scene(Scene&& other) noexcept
     : lighting(other.lighting), kits(std::move(other.kits)), prefabs(std::move(other.prefabs)), terrain(std::move(other.terrain)),
-      scatter(std::move(other.scatter)), scatter_graphs(std::move(other.scatter_graphs)), recipe(std::move(other.recipe)), weather(other.weather), clock(other.clock), player_start(other.player_start),
+      scatter(std::move(other.scatter)), scatter_graphs(std::move(other.scatter_graphs)), recipe(std::move(other.recipe)), weather(other.weather), clock(other.clock), player_start(other.player_start), fall_limit(other.fall_limit),
       camera_rigs(std::move(other.camera_rigs)), key_binds(std::move(other.key_binds)), languages(std::move(other.languages)), languages_revision(other.languages_revision), triggers(std::move(other.triggers)), uses(std::move(other.uses)), nav_links(std::move(other.nav_links)),
       water(std::move(other.water)), places(std::move(other.places)), person_looks(std::move(other.person_looks)),
       people(std::move(other.people)), next_person_id(other.next_person_id),
@@ -401,6 +401,7 @@ Scene& Scene::operator=(Scene&& other) noexcept {
         weather = other.weather;
         clock = other.clock;
         player_start = other.player_start;
+        fall_limit = other.fall_limit;
         camera_rigs = std::move(other.camera_rigs);
         key_binds = std::move(other.key_binds);
         languages = std::move(other.languages);
@@ -784,6 +785,7 @@ void write_wind(Json& material, const Material& m) {
         skin["lobe_roughness"] = Json::array({s.lobe_roughness[0], s.lobe_roughness[1]});
         skin["lobe_mix"] = s.lobe_mix;
         skin["transmission"] = s.transmission;
+        if (!s.transmission_map.empty()) skin["transmission_map"] = s.transmission_map;
         if (!s.detail_normal.empty()) skin["detail_normal"] = s.detail_normal;
         skin["detail_tiling"] = s.detail_tiling;
         if (s.detail_strength != 1.0f) skin["detail_strength"] = s.detail_strength;
@@ -1244,6 +1246,10 @@ Json look_zones_json(std::span<const LookZone> zones) {
 
 Json player_start_json(const PlayerStart& s) {
     return {{"position", dvec3_json(s.position)}, {"yaw", s.yaw_degrees}};
+}
+
+Json fall_limit_json(const FallLimit& f) {
+    return {{"height", f.height}, {"fade", f.fade_seconds}};
 }
 
 Json camera_rigs_json(const std::vector<CameraRig>& rigs) {
@@ -2324,6 +2330,7 @@ std::string save_scene(const Scene& scene) {
     if (scene.player_start) {
         out["player_start"] = player_start_json(*scene.player_start);
     }
+    if (scene.fall_limit) out["fall_limit"] = fall_limit_json(*scene.fall_limit);
     if (!scene.languages.empty()) out["languages"] = languages_json(scene.languages);
     if (!scene.camera_rigs.empty()) out["camera_rigs"] = camera_rigs_json(scene.camera_rigs);
     if (!scene.triggers.empty()) out["triggers"] = triggers_json(scene.triggers);
@@ -2628,6 +2635,16 @@ void read_player_start(const Json& json, std::optional<PlayerStart>& out, std::s
     r.number("yaw", s.yaw_degrees, -180, 180);
     r.finish();
     if (r.ok()) out = s;
+}
+
+void read_fall_limit(const Json& json, std::optional<FallLimit>& out, std::string& error) {
+    Reader r(json, "fall_limit", error);
+    FallLimit f;
+    r.get("height", true);
+    r.number("height", f.height, -1e8, 1e8);
+    r.number("fade", f.fade_seconds, 0, 10);
+    r.finish();
+    if (r.ok()) out = f;
 }
 
 void read_languages(Reader& root, std::vector<Language>& out, std::string& error) {
@@ -3528,6 +3545,7 @@ void read_skin(Reader& r, const std::string& path, std::optional<SkinLook>& out,
         }
         sr.number("lobe_mix", s.lobe_mix, 0, 1);
         sr.number("transmission", s.transmission, 0, 1);
+        sr.string("transmission_map", s.transmission_map, false, k_max_mesh_path_bytes);
         sr.string("detail_normal", s.detail_normal, false, k_max_mesh_path_bytes);
         sr.number("detail_tiling", s.detail_tiling, 1, 256);
         sr.number("detail_strength", s.detail_strength, 0, 1);
@@ -5655,6 +5673,9 @@ std::optional<LoadError> load_scene(std::string_view text, Scene& out) {
     if (const Json* start = root.get("player_start", false); start != nullptr && root.ok()) {
         read_player_start(*start, scene.player_start, error);
     }
+    if (const Json* fall = root.get("fall_limit", false); fall != nullptr && root.ok()) {
+        read_fall_limit(*fall, scene.fall_limit, error);
+    }
     read_key_binds(root, scene.key_binds, error);
     read_languages(root, scene.languages, error);
     read_camera_rigs(root, scene.camera_rigs, error);
@@ -5814,6 +5835,7 @@ std::string save_world_index(const WorldIndex& world) {
     if (world.player_start) {
         out["player_start"] = player_start_json(*world.player_start);
     }
+    if (world.fall_limit) out["fall_limit"] = fall_limit_json(*world.fall_limit);
     if (!world.languages.empty()) out["languages"] = languages_json(world.languages);
     if (!world.camera_rigs.empty()) out["camera_rigs"] = camera_rigs_json(world.camera_rigs);
     if (!world.triggers.empty()) out["triggers"] = triggers_json(world.triggers);
@@ -5907,6 +5929,9 @@ std::optional<LoadError> load_world_index(std::string_view text, WorldIndex& out
     }
     if (const Json* start = root.get("player_start", false); start != nullptr && root.ok()) {
         read_player_start(*start, world.player_start, error);
+    }
+    if (const Json* fall = root.get("fall_limit", false); fall != nullptr && root.ok()) {
+        read_fall_limit(*fall, world.fall_limit, error);
     }
     read_key_binds(root, world.key_binds, error);
     read_languages(root, world.languages, error);

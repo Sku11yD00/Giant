@@ -1525,6 +1525,7 @@ GIANT_TEST("world: skin saves and loads, only when set, and is checked") {
     skin.displacement = "maps/heights.png";
     skin.displacement_depth = 0.002f;
     skin.relief_levels = 3;
+    skin.transmission_map = "maps/thin.png";
     face.material.skin = skin;
     scene.add(face);
     scene.add(named("Rock"));
@@ -1556,6 +1557,7 @@ GIANT_TEST("world: skin saves and loads, only when set, and is checked") {
     const std::string sparse_text = save_scene(sparse);
     GIANT_CHECK(sparse_text.find("detail_strength") == std::string::npos && sparse_text.find("gloss") == std::string::npos);
     GIANT_CHECK(sparse_text.find("displacement") == std::string::npos && sparse_text.find("relief_levels") == std::string::npos);
+    GIANT_CHECK(sparse.find(1)->material.skin->transmission_map.empty() && sparse_text.find("transmission_map") == std::string::npos);
     for (const char* bad_skin : {R"({"scatter": 0.5})", R"({"lobe_roughness": [0.05, 1]})", R"({"lobe_roughness": [1]})",
                                  R"({"transmission": 2})", R"({"detail_tiling": 0.5})", R"({"detail_strength": 1.5})", R"({"gloss": -0.1})", R"({"glow": 1})",
                                  R"({"displacement_depth": 0.5})", R"({"displacement_depth": -0.001})", R"({"relief_levels": 7})",
@@ -1916,6 +1918,44 @@ GIANT_TEST("world: a player start saves and loads with a scene and a world, only
     Scene plain;
     GIANT_CHECK(!load_scene(R"({"format": "giant-scene", "version": 1, "player_start": {"position": [4, 5, 6]}})", plain).has_value());
     GIANT_CHECK(plain.player_start && plain.player_start->position == DVec3(4.0, 5.0, 6.0) && plain.player_start->yaw_degrees == 0.0f);
+}
+
+GIANT_TEST("world: a fall limit saves and loads with a scene and a world, only when set, and is checked") {
+    Scene scene;
+    GIANT_CHECK(!scene.fall_limit && !contains(save_scene(scene), "fall_limit"));
+    scene.fall_limit = FallLimit{-72000.987654321, 2.5f}; // (a double: no float holds it)
+    Scene loaded;
+    GIANT_CHECK(!load_scene(save_scene(scene), loaded).has_value() && loaded.fall_limit == scene.fall_limit);
+    const Scene copy = scene;
+    GIANT_CHECK(copy.fall_limit == scene.fall_limit);
+    Scene assigned;
+    assigned = scene;
+    GIANT_CHECK(assigned.fall_limit == scene.fall_limit);
+    Scene moved = std::move(loaded);
+    GIANT_CHECK(moved.fall_limit == scene.fall_limit);
+    Scene taken;
+    taken = std::move(moved);
+    GIANT_CHECK(taken.fall_limit == scene.fall_limit);
+    GIANT_CHECK(!load_scene(save_scene(Scene{}), taken).has_value() && !taken.fall_limit);
+    WorldIndex world;
+    GIANT_CHECK(!contains(save_world_index(world), "fall_limit"));
+    world.fall_limit = scene.fall_limit;
+    WorldIndex back;
+    GIANT_CHECK(!load_world_index(save_world_index(world), back).has_value() && back.fall_limit == world.fall_limit);
+    // Checked: a height is needed, a number within the world; a fade of 0 to 10 seconds; nothing else.
+    for (const char* bad : {R"({})", R"({"height": "low"})", R"({"height": -1e9})", R"({"height": -50, "fade": -1})",
+                            R"({"height": -50, "fade": 11})", R"({"height": -50, "depth": 3})", R"(-50)", R"({"fade": 1})"}) {
+        Scene refused;
+        const auto error = load_scene(std::string(R"({"format": "giant-scene", "version": 1, "fall_limit": )") + bad + "}", refused);
+        GIANT_CHECK(error.has_value() && contains(error->message, "fall_limit") && !refused.fall_limit);
+        WorldIndex index;
+        std::string text = save_world_index(WorldIndex{});
+        text.insert(text.rfind('}'), std::string(R"(, "fall_limit": )") + bad);
+        GIANT_CHECK(load_world_index(text, index).has_value() && !index.fall_limit);
+    }
+    Scene plain;
+    GIANT_CHECK(!load_scene(R"({"format": "giant-scene", "version": 1, "fall_limit": {"height": -30}})", plain).has_value());
+    GIANT_CHECK(plain.fall_limit && plain.fall_limit->height == -30.0 && plain.fall_limit->fade_seconds == 0.6f);
 }
 
 GIANT_TEST("world: characters' animation files save and load by character, sorted, and are checked") {
