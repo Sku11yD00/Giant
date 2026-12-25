@@ -13641,9 +13641,9 @@ the view, so every mesh casts at the detail its shadow texels need.
 
 Light bouncing off the scene, and the sky's light shut out by it, from the
 lit voxel world (N2 part 5; `src/voxel_light.h`, `shaders/voxel_light.slang`,
-`shaders/voxel_gi.slang`). No ray tracing hardware, no noise to denoise and
-nothing carried over from earlier frames, so the image is as sharp moving
-as standing still.
+`shaders/voxel_gi.slang`). No ray tracing hardware, no noise on the screen and no
+history of the picture (what is averaged and what builds up is in the
+voxels, in the world), so the image is as sharp moving as standing still.
 
 - Every filled voxel has a light word in the light pool, a buffer beside
   the brick pool in the same pool indices (two u32 slots per voxel, 4 KiB a
@@ -13681,7 +13681,9 @@ as standing still.
   turned about its normal and drawn in or out by a hash of its place, and
   each face's gather is then averaged with those round it on the same
   surface, two voxels each way (`surface_average`; the brick's own of this
-  round, the next bricks' of the last): together they see as with many
+  round, the next bricks' of the last; one with something standing on it,
+  the floor under a wall, is left out and takes its neighbours' instead,
+  the darker more): together they see as with many
   more cones, for the price of seven and a few loads. (With one set for
   all, a room's window was hit by a cone from here and missed from there,
   and its walls were lit in blocks.) A cone steps
@@ -13689,7 +13691,7 @@ as standing still.
   its width, or up to 2 m finer (never under a quarter: at the 2 m level a
   whole room is solid, and light from its window or a hole in its wall did
   not cross it), by no more than a voxel beside anything (a longer step
-  half missed a wall a voxel thick) and two through empty air. What is met
+  half missed a wall a voxel thick) and two through empty air on a coarser level than the voxel's own. What is met
   stops the cone by an optical depth a voxel, `k_depth_across` head on and
   `k_depth_along` for a surface the cone runs beside (which else stopped it
   sample after sample: the foot of every shaded wall was about 0.6 as light

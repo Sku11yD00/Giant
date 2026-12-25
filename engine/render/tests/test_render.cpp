@@ -2559,14 +2559,21 @@ GIANT_TEST("render: d3d12 a shut room is dark inside by day, an open one lit") {
     // The same room seen from outside, on the ground before its sunlit (-Z) wall, the middle half of
     // the view on the wall: daylight.
     const double outside = middle(draw(origin + DVec3{0.0, 1.6, -4.5}, EulerDegrees{5.0f, 180.0f, 0.0f}));
+    // The wall behind the camera gone (a hole blown in it): its light reaches the far wall.
+    const Instance behind = instances[5];
+    instances.erase(instances.begin() + 5);
+    const double hole = middle(draw(inside, at_wall));
+    instances.insert(instances.begin() + 5, behind);
     instances.pop_back(); // no roof
     const double open = middle(draw(inside, at_wall));
-    std::printf("shut room inside %.4f, open to the sky %.4f, its sunlit wall outside %.4f (lighting view, green, linear)\n",
-                shut, open, outside);
-    GIANT_CHECK(shut >= 0.0 && open >= 0.0 && outside >= 0.0);
+    std::printf("shut room inside %.4f, a wall gone %.4f, open to the sky %.4f, its sunlit wall outside %.4f "
+                "(lighting view, green, linear)\n",
+                shut, hole, open, outside);
+    GIANT_CHECK(shut >= 0.0 && hole >= 0.0 && open >= 0.0 && outside >= 0.0);
+    GIANT_CHECK(shut * 1.5 < hole);
     GIANT_CHECK(outside > 0.12);
-    // Shut: little light (none can get in; what shows is the little that gets through the cones'
-    // walls, which hold back 85% a voxel): 3 stops or more under the sunlit wall (4 on the Windows
+    // Shut: little light (none can get in; what shows is the little that gets past the cones'
+    // walls): 3 stops or more under the sunlit wall (4 on the Windows
     // software GPU, 2026-12-24; before the facing rule about 2). Open to the sky, in shade: the sky
     // lights it, half again as much at least (1.9 times there).
     GIANT_CHECK(shut * 8.0 < outside);
@@ -2700,15 +2707,14 @@ GIANT_TEST("render: d3d12 bounce light on shaded ground changes smoothly, not in
                     found.least, found.most, found.kink);
         return found;
     };
-    // The nearest voxel alone (gi_smooth_cones off): steps (a change of
-    // slope of 13 on the Windows software GPU). Smooth: none (4 there).
+    // Smooth: no steps. The nearest voxel alone (gi_smooth_cones off) is only printed: its steps (a
+    // change of slope of 13 on the Windows software GPU, against 4) are averaged over the surface since.
     const Street nearest = street(false, 16);
     const Street smooth = street(true, 16);
     if (nearest.read && smooth.read) {
         GIANT_CHECK(nearest.least >= 24 && nearest.most <= 250); // lit, and not burnt out
         GIANT_CHECK(smooth.least >= 24 && smooth.most <= 250);
         GIANT_CHECK(smooth.kink <= 6);
-        GIANT_CHECK(nearest.kink >= smooth.kink + 4);
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);

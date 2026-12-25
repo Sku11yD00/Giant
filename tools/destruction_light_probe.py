@@ -1,20 +1,22 @@
 #!/usr/bin/env python3
-"""Destruction light probe: how the voxel GI keeps up when the world breaks. Fixed exposure, linear tone
-mapper, sun 35 deg from the east, flat grey ground, the bounce light alone
-in the pictures (debug view bounce_light: no sun, no shadow edge crossing the box); breakable rooms built as kits (set_kit_breakable).
+"""Destruction light probe: how the voxel bounce light keeps up when the world breaks. Fixed exposure,
+linear tone mapper, sun 35 deg from the east, flat grey ground, the bounce light alone in the pictures
+(debug view bounce_light: no sun, no shadow edge crossing the box); breakable rooms built as kits.
 Sections (each alone: python destruction_light_probe.py giant_editor.exe H C):
-  H  a hole: a sealed 8 x 8 m room; from inside, the north wall (no sun on it) is watched while a blow
-     knocks a 2 m hole in the east wall behind the camera. A picture every ~0.15 s for 8 s: how long the
-     bounce light takes to come in (settle = the last moment it is more than 10 % off its final value),
-     and whether it overshoots, flickers or goes dark first. Then the same with the hole shut again
+  H  a hole: a sealed 8 x 8 m room; from inside, the north wall (no sun on it) is watched while a blow from
+     inside knocks four panels (about 4 x 3 m) out of the east wall. Pictures as fast as they come for
+     15 s: how long the bounce light takes to come in (settle: the last moment it is more than 10 % of
+     the change off its final value), whether it flickers or goes dark first. Then the hole shut again
      (simulation off puts every piece back): how long the light takes to go.
-  C  a collapse: a house knocked down next to a wall it shaded; the wall watched from outside: settle,
-     frames (worst, p99, hitches), voxel bricks pending/missing/overflow, light jobs waiting.
-  R  rubble: 500 loose cubes (0.5 m) dropped in a heap by a wall; the same numbers while they fall and once
-     they rest (does moving rubble flicker the light, does resting rubble shade the wall).
-  T  a street of 12 rooms, 24 blows 0.2 s apart down it: frames, voxel queue, pool use, light jobs.
-One row a picture or step to destruction_light_out/rows.jsonl, a summary (settle times, worst frames) at
-the end and in summary.json. Silent (SDL_AUDIO_DRIVER=dummy, --muted).
+  C  a collapse: a house knocked down next to a wall; the wall watched from outside: settle, voxel bricks
+     pending/missing/overflow, light jobs waiting.
+  R  rubble: 500 loose cubes (0.5 m) dropped in a heap by a wall; the wall beside the heap watched while
+     they fall and once they rest (does moving rubble flicker the light).
+  T  a street of 12 rooms, 24 blows 0.2 s apart down it, no pictures taken: frames (worst, p99, hitches),
+     voxel queue, pool use, light jobs. (The others' pictures are slow frames themselves.)
+A problem: a room not sealed, a blow that loosens nothing or opens no way out, a hole that lights nothing,
+a full voxel pool or one that never catches up. One row a picture or step to
+destruction_light_out/rows.jsonl, the results at the end and in summary.json. Silent.
 
     python destruction_light_probe.py giant_editor.exe [sections] [--background ...]"""
 import json
@@ -23,23 +25,14 @@ import os
 import sys
 import time
 
-if os.environ.get("PROBE_SOUND") != "1":
-    os.environ["SDL_AUDIO_DRIVER"] = "dummy"
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gate_common import Editor, decode_png  # noqa: E402
+from gate_common import LIN, Editor, decode_png, frame_stats  # noqa: E402
 
 ROOM, HEIGHT, WALL = 8.0, 3.0, 0.3  # inside width/depth, inside height, wall thickness (m)
 PANELS, PANEL_H = 4, 1.5  # panels along a wall, and their height (m): what a blow knocks out
 WATCH = 15.0  # seconds a hole or a collapse is watched
-SETTLE_OFF = 0.10  # settled once it stays within 10 % of its final value
-
-
-def srgb_to_linear(c):
-    c /= 255.0
-    return c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
-
-
-LIN = [srgb_to_linear(float(i)) for i in range(256)]
+SETTLE_OFF = 0.10  # settled once it stays within 10 % of the change of its final value
+BLACK = 1e-4  # linear luminance taken for none (an 8-bit step is 3e-4)
 
 
 def box_lum(width, height, pixels, box):
@@ -87,8 +80,6 @@ def main() -> int:
             options.append(a)
         else:
             letters.append(a)
-    if "--muted" not in options:
-        options.append("--muted")
     sections = set("".join(letters).upper()) or set("HCRT")
     here = os.path.dirname(os.path.abspath(exe))
     out = os.path.join(here, "destruction_light_out")
@@ -97,7 +88,7 @@ def main() -> int:
     tool = editor.tool
     log = open(os.path.join(out, "rows.jsonl"), "a", encoding="utf-8")
     summary, problems = {}, []
-    state = {"recorded": tool("get_engine_info")["frame_times"]["recorded"], "n": 0}
+    state = {"n": 0}
 
     def say(*a):
         print("destruct_light:", *a, flush=True)
@@ -105,21 +96,6 @@ def main() -> int:
     def row(r):
         log.write(json.dumps(r) + "\n")
         log.flush()
-
-    def frames_since():
-        ft = tool("get_engine_info", {"phases_since": state["recorded"]})["frame_times"]
-        new = ft["recorded"] - state["recorded"]
-        state["recorded"] = ft["recorded"]
-        recent = ft["recent_ms"]
-        return recent[-new:] if 0 < new <= len(recent) else (recent if new > 0 else [])
-
-    def frame_stats(times):
-        if not times:
-            return {}
-        s = sorted(times)
-        med = s[len(s) // 2]
-        return {"frames": len(s), "median_ms": round(med, 2), "p99_ms": round(s[min(len(s) - 1, int(len(s) * 0.99))], 2),
-                "worst_ms": round(s[-1], 2), "hitches": sum(1 for t in s if t > 2.0 * max(med, 8.33))}
 
     def gi_state():
         lf = editor.last_frame()
@@ -148,7 +124,6 @@ def main() -> int:
     def watch(label, box, seconds=WATCH, keep=None):
         """Pictures as fast as they come for `seconds`: (t, lum, gi state) rows and the settle time."""
         t0 = time.perf_counter()
-        frames_since()
         rows = []
         while True:
             t = time.perf_counter() - t0
@@ -159,22 +134,24 @@ def main() -> int:
             rows.append({"t": round(t, 3), "lum": round(lum, 5), **g})
             if keep and len(rows) in keep:
                 tool("capture_screenshot", {"max_width": 800, "file_name": f"dl_{label}_{len(rows)}"})
-        fs = frame_stats(frames_since())
-        final = sum(r["lum"] for r in rows if r["t"] > seconds - 2.0) / max(1, sum(1 for r in rows if r["t"] > seconds - 2.0))
-        off = [r for r in rows if final > 0 and abs(r["lum"] / final - 1.0) > SETTLE_OFF]
+        end = [r["lum"] for r in rows if r["t"] > seconds - 2.0] or [rows[-1]["lum"]]
+        final = sum(end) / len(end)
+        change = max(abs(r["lum"] - final) for r in rows)
+        # (Of the change, not of the final value: a room gone dark ends at nothing.)
+        off = [r for r in rows if abs(r["lum"] - final) > max(SETTLE_OFF * change, 4 * BLACK)]
         settle = off[-1]["t"] if off else 0.0
         lums = [r["lum"] for r in rows]
-        last2 = [r["lum"] for r in rows if r["t"] > seconds - 2.0]
-        flicker = (max(last2) - min(last2)) / final if last2 and final > 0 else None
+        flicker = (max(end) - min(end)) / max(final, BLACK)
         res = {"label": label, "first": rows[0]["lum"] if rows else None, "final": round(final, 5),
                "settle_s": settle, "lowest": round(min(lums), 5), "highest": round(max(lums), 5),
-               "flicker_last2s": round(flicker, 3) if flicker is not None else None,
+               "flicker_last2s": round(flicker, 3),
                "pending_most": max((r["pending"] or 0) for r in rows), "missing_most": max((r["missing"] or 0) for r in rows),
                "overflow_most": max((r["overflow"] or 0) for r in rows),
-               "gi_waiting_most": max((r["gi_waiting"] or 0) for r in rows), "pictures": len(rows), **fs}
+               "gi_waiting_most": max((r["gi_waiting"] or 0) for r in rows), "pictures": len(rows)}
         for r in rows:
             row({"label": label, **r})
-        row({"label": label, "result": res})
+        if res["overflow_most"]:
+            problems.append(f"{label}: the voxel pool overflowed")
         say(label, json.dumps(res))
         summary[label] = res
         return res
@@ -222,8 +199,9 @@ def main() -> int:
             look([0.0, ground + eye, 1.0], [0.0, ground + eye, -half])
             time.sleep(4.0)
             sealed = watch("H_sealed", north_box, seconds=4.0)
-            # 2 m hole in the east wall (+x) at the middle, both panel rows
-            hit = tool("impact", {"point": [half + WALL + 0.6, ground + 0.2 + PANEL_H, 0.0], "radius": 1.6, "impulse": 4.0e4})
+            # The four panels round the middle of the east wall (+x), pushed out of the room: thrown in, they
+            # would cross the view. (Short of the floor and the roof: without them the whole room falls.)
+            hit = tool("impact", {"point": [half - 0.6, ground + 0.2 + PANEL_H, 0.0], "radius": 1.3, "impulse": 4.0e4})
             say("hole loosened", hit.get("loosened"))
             res = watch("H_hole", north_box, keep={1, 5, 20, 40, 100})
             res["open_ways"] = open_ways(middle, dirs, 8.0)  # (rays out of the room: 0, no hole)
@@ -234,11 +212,13 @@ def main() -> int:
             tool("set_render_settings", {"debug_view": "bounce_light"})
             look([0.0, ground + eye, 1.0], [0.0, ground + eye, -half])
             res["loosened"] = hit.get("loosened")
-            res["stops_over_sealed"] = None
-            if sealed["final"] > 0 and res["final"] > 0:
-                res["stops_over_sealed"] = round(math.log2(res["final"] / sealed["final"]), 2)
-            if not hit.get("loosened"):
-                problems.append("H: the blow loosened nothing (no hole)")
+            res["stops_over_sealed"] = round(math.log2(max(res["final"], BLACK) / max(sealed["final"], BLACK)), 2)
+            if not hit.get("loosened") or not res["open_ways"]:
+                problems.append("H: the blow opened no hole")
+            elif hit["loosened"] > 8:
+                problems.append(f"H: the blow took the room down ({hit['loosened']} pieces), not a hole")
+            elif res["stops_over_sealed"] < 0.5:
+                problems.append(f"H: a hole hardly lights the wall across from it ({res['stops_over_sealed']} stops)")
             tool("simulate", {"on": False})  # every piece back: the hole shuts
             watch("H_shut", north_box)
 
@@ -252,10 +232,12 @@ def main() -> int:
             # the wall's east face (toward the house and the sun), seen from the north-east
             look([ox - 2.0, ground + 2.0, 12.0], [ox - 8.5, ground + 2.0, 0.0])
             time.sleep(4.0)
-            watch("C_before", (0.2, 0.3, 0.6, 0.7), seconds=4.0)
+            watch("C_before", (0.30, 0.32, 0.52, 0.5), seconds=4.0)
             hit = tool("impact", {"point": [ox, ground + 1.0, 0.0], "radius": 8.0, "impulse": 3.0e5})
-            res = watch("C_collapse", (0.2, 0.3, 0.6, 0.7), keep={1, 10, 30, 60})
+            res = watch("C_collapse", (0.30, 0.32, 0.52, 0.5), keep={1, 10, 30, 60})
             res["loosened"] = hit.get("loosened")
+            if not hit.get("loosened"):
+                problems.append("C: the blow loosened nothing")
 
         if "R" in sections:
             rx = -60.0
@@ -264,13 +246,13 @@ def main() -> int:
             tool("simulate", {"on": True})
             look([rx, ground + 2.0, 8.0], [rx, ground + 1.0, -6.0])
             time.sleep(3.0)
-            watch("R_before", (0.25, 0.25, 0.75, 0.55), seconds=4.0)
+            watch("R_before", (0.28, 0.25, 0.46, 0.55), seconds=4.0)
             crates = [{"name": f"rubble{i}", "shape": "cube", "body": "dynamic", "scale": [0.5, 0.5, 0.5],
                        "base_color": [0.55, 0.5, 0.45],
-                       "position": [rx - 4.0 + (i % 10) * 0.8, ground + 3.0 + (i // 100) * 0.8, -4.5 + ((i // 10) % 10) * 0.45]}
+                       "position": [rx + 1.0 + (i % 10) * 0.7, ground + 3.0 + (i // 100) * 0.8, -4.5 + ((i // 10) % 10) * 0.45]}
                       for i in range(500)]
             tool("create_entities", {"entities": crates})
-            watch("R_falling", (0.25, 0.25, 0.75, 0.55), keep={1, 10, 40})
+            watch("R_falling", (0.28, 0.25, 0.46, 0.55), keep={1, 10, 40})
 
         if "T" in sections:
             tx = 0.0
@@ -280,7 +262,7 @@ def main() -> int:
             wait_bodies()
             look([tx, ground + 30.0, 80.0], [tx, ground, 127.0])
             time.sleep(4.0)
-            frames_since()
+            times, recorded = [], editor.begin_frames()
             t0 = time.perf_counter()
             rows = []
             for k in range(24):
@@ -288,10 +270,13 @@ def main() -> int:
                 hit = tool("impact", {"point": p, "radius": 5.0, "impulse": 2.0e5})
                 time.sleep(0.2)
                 rows.append({"k": k, "t": round(time.perf_counter() - t0, 2), "loosened": hit.get("loosened"), **gi_state()})
+                times, recorded = editor.read_frames(times, recorded, k)
             for _ in range(40):
                 time.sleep(0.25)
                 rows.append({"t": round(time.perf_counter() - t0, 2), **gi_state()})
-            fs = frame_stats(frames_since())
+                times, recorded = editor.read_frames(times, recorded, 24)
+            editor.end_frames(times)
+            fs = {name: round(v, 2) for name, v in frame_stats(times).items()}
             for r in rows:
                 row({"label": "T_street", **r})
             res = {"rooms": len(ids), **fs, "pending_most": max((r["pending"] or 0) for r in rows),
@@ -300,7 +285,12 @@ def main() -> int:
                    "bricks_most": max((r["bricks"] or 0) for r in rows), "capacity": rows[-1]["capacity"],
                    "gi_waiting_most": max((r["gi_waiting"] or 0) for r in rows),
                    "pending_clear_s": next((r["t"] for r in rows if r["t"] > rows[23]["t"] and not r["pending"]), None)}
-            row({"label": "T_street", "result": res})
+            if sum(r.get("loosened") or 0 for r in rows) == 0:
+                problems.append("T: the blows loosened nothing")
+            if res["overflow_most"]:
+                problems.append("T: the voxel pool overflowed")
+            if res["pending_clear_s"] is None:
+                problems.append("T: the voxel world never caught up")
             say("T_street", json.dumps(res))
             summary["T_street"] = res
             tool("capture_screenshot", {"max_width": 800, "file_name": "dl_T_after"})
@@ -308,6 +298,8 @@ def main() -> int:
         problems.append(f"error: {e}")
         say("ERROR", e)
     finally:
+        for label, res in summary.items():
+            row({"label": label, "result": res})
         summary["problems"] = problems
         json.dump(summary, open(os.path.join(out, "summary.json"), "w", encoding="utf-8"), indent=1)
         say("summary", json.dumps(summary))
