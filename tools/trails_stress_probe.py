@@ -1132,6 +1132,39 @@ def main() -> int:
                     picture.update(height_map=high, height_surface=0.5, depth=0.08)
                 row(f"Q decal {name}", picture=picture)
                 pictures.append(picture)
+        # Close by: the same potholes and cracks on three flat roads side by side: sunk by their height
+        # maps, twice as deep, and with no height map; seen standing, crouching and from above, the sun
+        # high, mid and low. The holes must read as holes, their shade on the side the sun comes from.
+        ground(size=256, hills=False)
+        lanes = []
+        for lane, how in enumerate(("sunk", "deep", "flat")):
+            pics = []
+            for picture in pictures:
+                own = {k: v for k, v in picture.items() if how != "flat" or k not in ("height_map", "height_surface", "depth")}
+                if how == "deep":
+                    own["depth"] = min(2 * own.get("depth", 0.1), 0.5)
+                pics.append({**own, "spread": 0.2})
+            path = [{"x": -60 + 10 * k, "z": (lane - 1) * 12, "width": 6} for k in range(13)]
+            lanes.append({"kind": "path", "name": f"lane {how}", "path": path, "surface": "road", "layer": 1,
+                          "falloff": 2, "wear": 1.0, "wear_pictures": pics})
+        tool("set_ground_recipe", {"steps": lanes})
+        time.sleep(8.0)
+        light = tool("get_lighting")
+        for name, sun in (("high", 60), ("mid", 35), ("low", 14)):
+            tool("set_lighting", {"sun_elevation_degrees": sun, "sun_azimuth_degrees": 200})
+            for lane, how in enumerate(("sunk", "deep", "flat")):
+                z = (lane - 1) * 12
+                for view, up, ahead in (("stand", 1.7, 4.0), ("crouch", 0.8, 3.0), ("over", 5.0, 0.3)):
+                    if view != "stand" and name != "mid":
+                        continue
+                    tool("set_camera", {"position": [0, 10 + up, z], "look_at": [ahead, 10, z]})
+                    time.sleep(1.0)
+                    editor.hover(60)
+                    tool("capture_screenshot", {"max_width": 1920, "file_name": f"hole_{name}_{view}_{how}"})
+                    row(f"Q hole {name} {view} {how}", gpu_ms=gpu(), frames=frames(60))
+        tool("set_lighting", {k: light[k] for k in ("sun_elevation_degrees", "sun_azimuth_degrees")})
+        if os.environ.get("TRAILS_Q") == "close":
+            return
         ground(size=1024)
         long_road = [{"x": -950 + 19 * k, "z": 120 * math.sin(k * 0.11), "width": 8} for k in range(101)]
         second = [{"x": -950 + 19 * k, "z": 300 + 90 * math.sin(k * 0.13 + 1), "width": 7} for k in range(101)]
