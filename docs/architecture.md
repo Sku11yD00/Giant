@@ -12687,6 +12687,28 @@ thread, the GPU's frame, video memory used of the budget, the frame
 averaged and frames a second (`frame_numbers_text`; refreshed twice a
 second so it can be read; what the device does not know is left out).
 
+## The side rail and the Details cards (editor redesign, piece 3)
+
+A thin rail down the window's left edge has a button for every panel
+registered (`EditorLayout::panels`), in the Window menu's groups with a
+short line between: the panel's icon (`PanelSpec::icon`; its first letter
+when it has none), lit while open, with an accent bar while its tab is
+the one shown, and the panel's card (its name and what it is for). A
+click opens a closed panel or brings it to the front, and closes one
+already in front (`show_panel`). A panel added later is on the rail by
+itself; more than fit scroll with the wheel.
+
+The Details panel is a column of cards (`ui/cards.h`): Transform, Shape,
+Look, Light, Physics, Effect and Hair (for what can wear it), each a
+raised, rounded group with its icon and title in bold, folding when the
+title is clicked. A "Find a setting" box over them keeps only the cards
+whose title or settings hold every word typed, any case
+(`setting_matches`, tested), shown open; Esc empties it. A setting that
+differs from its default (rotation, scale, colour, roughness, metallic,
+emissive, glass, visible, body) has a dot in its card's margin: a click
+puts the default back, one undo step through `set_entity`. Any panel can
+use the same cards.
+
 ## Asset thumbnails (editor UI plan, piece 4)
 
 Tiles show a 128-texel picture of the asset where its kind has a maker

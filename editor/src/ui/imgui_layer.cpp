@@ -268,6 +268,7 @@ void ImGuiLayer::apply_style() {
     l.field = c4(t.field);
     l.raised = c4(t.raised);
     l.line = c4(t.line);
+    l.control = c4(control_accent(t, m_theme.accent));
     l.text_font = m_text_font;
     l.bold_font = m_bold_font;
     set_look(l);
