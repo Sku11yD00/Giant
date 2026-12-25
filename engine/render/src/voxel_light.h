@@ -148,6 +148,7 @@ public:
 
 private:
     void queue(u32 index);
+    void drop(std::deque<u32>& soon, u8 as); // a queue emptied, those in it (m_queued `as`) the round's
     void touched(const VoxelScene& scene); // the boxes round this frame's bricks built again
 
     u32 m_capacity = 0;

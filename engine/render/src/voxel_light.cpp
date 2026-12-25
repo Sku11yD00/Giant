@@ -163,7 +163,19 @@ void VoxelLight::touched(const VoxelScene& scene) {
     }
 }
 
+void VoxelLight::drop(std::deque<u32>& soon, u8 as) {
+    for (const u32 i : soon) {
+        if (m_queued[i] == as) m_queued[i] = 0;
+    }
+    soon.clear();
+}
+
 void VoxelLight::jumped(const DVec3& eye) {
+    // (Cut to elsewhere while the light had jumped here: not here first.)
+    if (eye.x < m_jump.lo.x || eye.x > m_jump.hi.x || eye.y < m_jump.lo.y || eye.y > m_jump.hi.y || eye.z < m_jump.lo.z ||
+        eye.z > m_jump.hi.z) {
+        drop(m_world, 3);
+    }
     constexpr double reach = k_voxel_light_jump_reach;
     m_jump.lo = {eye.x - reach, eye.y - reach, eye.z - reach};
     m_jump.hi = {eye.x + reach, eye.y + reach, eye.z + reach};
@@ -175,6 +187,8 @@ void VoxelLight::jumped(const DVec3& eye) {
 void VoxelLight::off() {
     m_touched.clear();
     m_jump = {};
+    m_jumping = false;
+    drop(m_world, 3);
     m_catch_up = true;
     m_clears.clear();
     m_jobs.clear();
@@ -279,7 +293,8 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
         for (u32 looked = 0; looked < std::min(capacity, k_voxel_light_scan); ++looked) {
             const u32 i = m_scan;
             m_scan = m_scan + 1 < capacity ? m_scan + 1 : 0;
-            if (m_queued[i] != 0 || !rested(i) || !scene.pool_brick(i, level, brick)) continue;
+            // (One waiting as the world's is a body's once she comes.)
+            if ((m_queued[i] != 0 && !(m_queued[i] == 3 && world > 0)) || !rested(i) || !scene.pool_brick(i, level, brick)) continue;
             const double size = clipmap.brick_size(level);
             if (size / 8.0 > most) continue;
             const DVec3 lo = clipmap.brick_min(level, brick);
@@ -303,18 +318,13 @@ void VoxelLight::plan(const VoxelScene& scene, u32 budget, std::span<const Voxel
             if (body) {
                 m_queued[i] = 2;
                 (coarse ? m_soon_first : m_soon).push_back(i);
-            } else if (in_box) {
+            } else if (in_box && m_queued[i] == 0) {
                 m_queued[i] = 3;
                 m_world.push_back(i);
             }
         }
     }
-    const auto drop = [&](std::deque<u32>& soon, u8 as) { // nothing changing there any more: the round's
-        for (const u32 i : soon) {
-            if (m_queued[i] == as) m_queued[i] = 0;
-        }
-        soon.clear();
-    };
+    // Nothing changing there any more: the round's.
     if (world == 0 || share == 0) {
         drop(m_soon_first, 2);
         drop(m_soon, 2);

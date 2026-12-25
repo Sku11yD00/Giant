@@ -339,7 +339,7 @@ GIANT_TEST("gi light: bricks round a change of the world are lit again ahead of 
     // not built again themselves, are lit again soon.
     b.instances.pop_back();
     std::set<u32> rebuilt;
-    u32 again = 0, beside = 0;
+    u32 again = 0, beside = 0, away = 0; // (away: metres from the wall, not built again themselves)
     for (u32 frame = 0; frame < k_voxel_light_touched_frames; ++frame) {
         b.step();
         rebuilt.insert(b.voxels->rebuilt().begin(), b.voxels->rebuilt().end());
@@ -354,10 +354,11 @@ GIANT_TEST("gi light: bricks round a change of the world are lit again ahead of 
             const DVec3 lo = b.voxels->clipmap().brick_min(job.level, {job.brick[0], job.brick[1], job.brick[2]});
             const double size = b.voxels->clipmap().brick_size(job.level);
             constexpr double k_most = k_voxel_light_touched_reach + 6.0; // (and the bricks built again: 4 m, the wall in two)
+            if (!rebuilt.contains(job.index) && std::max(std::abs(lo.x + size / 2), std::abs(lo.z + size / 2)) > 4.0) ++away;
             GIANT_CHECK(lo.x <= k_most && lo.x + size >= -k_most && lo.z <= k_most && lo.z + size >= -k_most);
         }
     }
-    GIANT_CHECK(!rebuilt.empty() && again >= k_voxel_light_touched_frames / 2 && beside > 0);
+    GIANT_CHECK(!rebuilt.empty() && again >= k_voxel_light_touched_frames / 2 && beside > 0 && away > 0);
     // Nothing changing any more: only the round, once the box has run out.
     for (u32 frame = 0; frame < k_voxel_light_touched_frames + 60; ++frame) {
         b.step();
@@ -453,7 +454,7 @@ GIANT_TEST("gi light: a body's bricks do not wait behind those of a jump, during
     walker.hi = {1.5, 2.0, 1.5};
     walker.voxel = 0.5;
     walker.first = 0.0625;
-    const std::vector<VoxelBodyChange> bodies{walker};
+    std::vector<VoxelBodyChange> bodies{walker};
     const auto lit_in = [&](u32 frames) { // hers, in so many frames
         u32 n = 0;
         for (u32 frame = 0; frame < frames; ++frame) {
@@ -476,6 +477,13 @@ GIANT_TEST("gi light: a body's bricks do not wait behind those of a jump, during
     lit_in(k_voxel_light_jump_frames - 40);
     const u32 after = lit_in(40);
     GIANT_CHECK(alone > 0 && during * 10 >= alone * 9 && after * 10 >= alone * 9);
+    // She comes only once all round is waiting for the jump: hers no later for it.
+    bodies.clear();
+    lit_in(20);
+    light.jumped({0.0, 1.0, 0.0});
+    lit_in(3); // (the pool looked through: all of the box's bricks wait)
+    bodies.push_back(walker);
+    GIANT_CHECK(lit_in(10) * 4 * 10 >= alone * 7);
 }
 
 GIANT_TEST("gi light: a box's coarse bricks have a part of the share, its finer ones the rest") {
