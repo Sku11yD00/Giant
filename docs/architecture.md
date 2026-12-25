@@ -13857,7 +13857,7 @@ voxels, in the world), so the image is as sharp moving as standing still.
   whichever way it faces), weighted by distance and by how far each faces
   the same way as the surface (a wall's other side and the
   floor under it do not count; nor, on a solid surface, a voxel turned past
-  37 degrees with a filled one before it: where a wall meets a roof the
+  18 degrees with a filled one before it: where a wall meets a roof the
   voxels face between the two and see what is behind the other). Where
   those are not enough, a solid surface takes the same surface's voxels up
   to two away on each blend's first level, none with something standing

@@ -526,11 +526,11 @@ float4 bounce_on_level(VoxelWorld w, RWByteAddressBuffer light, ByteAddressBuffe
         const float facing = dot(n, vn);
         // (Where a wall meets the roof or the floor its voxels face between the two, 45 degrees off
         // either: their cones start inside the other and see what is behind it, and their light drew a
-        // bright line along a room's edges. So on a solid surface a voxel past 37 degrees with a filled
+        // bright line along a room's edges. So on a solid surface a voxel past 18 degrees with a filled
         // one before it, the way the surface faces, does not count. One at a crate's edge, open before
         // it, does.)
         float turned = saturate(facing * 1.25 - 0.25);
-        if (beside && turned > 0.0 && facing < 0.8 && voxel_faces(l, level, n_axis, pool, table, v + int3(round(n))) != 0u) {
+        if (beside && turned > 0.0 && facing < 0.95 && voxel_faces(l, level, n_axis, pool, table, v + int3(round(n))) != 0u) {
             turned = 0.0;
         }
         const float wt = near * turned;
@@ -544,10 +544,10 @@ float4 bounce_on_level(VoxelWorld w, RWByteAddressBuffer light, ByteAddressBuffe
 
 // The light of the same surface a little farther off (up to two voxels, a tent), for a point whose
 // nearest voxels face other ways: a wall just under the ceiling, where the voxels hold both. Only voxels
-// facing as the point does and within a voxel of its plane count, and none with a face between that the way
-// there goes into (the street past a room's wall is as flat as its floor; away from the wall is not). As bounce_on_level: rgb the weighted
-// sum, a the weights'. Looked up on a blend's first level before the coarser ones, whose voxels at a
-// room's edge hold the outside too.
+// facing as the point does and within a voxel of its plane count, and none with a face
+// between that the way there goes into (the street past a room's wall is as flat as its floor; away from
+// the wall is not). As bounce_on_level: rgb the weighted sum, a the weights'. Looked up on a blend's
+// first level before the coarser ones, whose voxels at a room's edge hold the outside too.
 float4 bounce_along(VoxelWorld w, RWByteAddressBuffer light, ByteAddressBuffer levels, ByteAddressBuffer pool,
                     ByteAddressBuffer table, uint level, float3 p, float3 n) {
     const Level l = load_level(levels, w.levels_offset, level);
@@ -597,15 +597,22 @@ float4 bounce_along(VoxelWorld w, RWByteAddressBuffer light, ByteAddressBuffer l
         bool stopped = false;
         for (uint h = 0u; h < 2u && !stopped; ++h) { // where the point stands, and halfway
             const float3 stand = h == 0u ? start : (start + float3(v)) * 0.5;
-            const int3 before = int3(floor(stand + 0.5)) * across + v * (1 - across) + out_of;
-            const uint faces = voxel_faces(l, level, n_axis, pool, table, before);
+            const int3 cell = int3(floor(stand + 0.5));
+            const uint faces = voxel_faces(l, level, n_axis, pool, table, cell * across + v * (1 - across) + out_of);
             if (faces == 0u) {
                 continue;
             }
-            const float3 there = float3(before) - start;
-            const float3 beside_it = abs(there - n * dot(there, n));
-            const bool own = max(max(beside_it.x, beside_it.y), beside_it.z) <= 0.5;
-            stopped = dot(go, face_normal(faces, own ? eye : -there)) < -0.1;
+            // Axis by axis (where faces meet, a voxel's normal is a mix, and may take in a face's hidden
+            // end): in the point's own row its faces are turned to the eye, which sees the point, and stop
+            // only the way into them; in another's, any stops the way.
+            const float3 fn = unpack_normal(faces);
+            const float3 way = go * (fn - n * dot(fn, n));
+            const float3 turned = fn * eye;
+            const bool3 own = cell == int3(floor(start + 0.5));
+            const float3 against = float3(own.x ? (turned.x < 0.0 ? -way.x : way.x) : -abs(way.x),
+                                          own.y ? (turned.y < 0.0 ? -way.y : way.y) : -abs(way.y),
+                                          own.z ? (turned.z < 0.0 ? -way.z : way.z) : -abs(way.z));
+            stopped = dot(min(against, 0.0), float3(1.0, 1.0, 1.0)) < -0.1;
         }
         if (stopped) {
             continue;
