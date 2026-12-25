@@ -70,6 +70,12 @@ GIANT_TEST("sky zones: what falls in one is the cloud pass's, or its fog's where
     GIANT_CHECK(p.zones[0].fog_density == 0.03f); // (all of it, for the first metres)
     // Nothing falling: the rest is the whole fog, whatever it says.
     GIANT_CHECK(p.zones[1].falling_snow == 0.0f && p.zones[1].rest_density == 0.03f && p.zones[1].rest_falloff == p.zones[1].fog_falloff);
+    // It is fog for the first 150 m of a camera in the zone, half that half way over its edge, none outside.
+    GIANT_CHECK(p.fall_near == 150.0f);
+    fill_sky_zones(p, sky, {450.0, 0.0, 0.0}, true);
+    GIANT_CHECK(std::abs(p.fall_near - 75.0f) < 0.01f);
+    fill_sky_zones(p, sky, {501.0, 0.0, 0.0}, true);
+    GIANT_CHECK(p.fall_near == 0.0f);
     fill_sky_zones(p, sky, {}, false);
     GIANT_CHECK(p.zones[0].falling_snow == 0.0f && p.zones[0].rest_density == 0.03f && p.zones[0].rest_falloff == p.zones[0].fog_falloff);
 }
@@ -90,6 +96,7 @@ GIANT_TEST("sky zones: whatever they hold, what the shaders get is numbers in ra
         gpu::SkyParams p{};
         fill_sky_zones(p, sky, {static_cast<double>(any()), 0.0, 0.0});
         GIANT_CHECK(p.zone_count <= k_max_sky_zones);
+        GIANT_CHECK(p.zone_count == 0 || (p.fall_near >= 0.0f && p.fall_near <= 150.0f));
         kept += p.zone_count;
         GIANT_CHECK(unit(p.outside_cloud_cover) && unit(p.outside_fog_density) && unit(p.outside_snow_cover) && unit(p.outside_ice));
         for (u32 k = 0; k < p.zone_count; ++k) {

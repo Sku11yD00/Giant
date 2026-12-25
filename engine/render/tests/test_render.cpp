@@ -13863,6 +13863,35 @@ GIANT_TEST("render: d3d12 a weather zone is where it stands: its snow, fog and c
     const Apart cloud = apart(look(eye, 0.0f, 25.0f), clear_north), blue = apart(look(eye, 180.0f, 25.0f), clear_south);
     std::printf("weather zone: its clouds change %d pixels that way (most %d), %d the other (most %d)\n", cloud.many, cloud.most, blue.many, blue.most);
     GIANT_CHECK(cloud.many > 100 && blue.many == 0);
+    // Fog over a wide soft edge comes on evenly: never less of it farther in (rings on the ground at
+    // the edge's rims, where a pixel's own distance hid the next rim from its fog; upright lines in
+    // the sky, where a ray only just missed one).
+    const auto falls_back = [&](const std::vector<u8>& foggy, const std::vector<u8>& without, bool across) {
+        int most = 0, fell = 0;
+        const u32 count = across ? WarpScene::k_w : WarpScene::k_h;
+        for (u32 i = 0; i < count; ++i) {
+            const u32 x = across ? i : WarpScene::k_w / 2, y = across ? WarpScene::k_h / 2 : WarpScene::k_h - 1 - i;
+            int changed = 0;
+            for (usize c = 0; c < 3; ++c) changed += std::abs(WarpScene::px(foggy, x, y)[c] - WarpScene::px(without, x, y)[c]);
+            most = std::max(most, changed);
+            fell = std::max(fell, most - changed);
+        }
+        std::printf("weather zone: fog over a soft edge, %d levels at most, %d back down on the way in\n", most, fell);
+        GIANT_CHECK(most > 40 && fell * 12 < most);
+    };
+    frame.view.vertical_fov_degrees = 8.0f;
+    frame.sky.zones[0] = {0.0, -2000.0, 1000.0f, 600.0f, 1.0f, {}};
+    const DVec3 high{0.0, 300.0, 0.0};
+    const std::vector<u8> bare_ground = look(high, 0.0f, -13.0f);
+    frame.sky.zones[0].here.fog_density = 0.002f;
+    frame.sky.zones[0].here.fog_falloff = 1e-5f;
+    falls_back(look(high, 0.0f, -13.0f), bare_ground, false); // (1000 to 1900 m off, from the picture's foot up)
+    frame.sky.zones[0] = {0.0, -5000.0, 3000.0f, 900.0f, 1.0f, {}};
+    const std::vector<u8> bare_sky = look(eye, 30.0f, 20.0f);
+    frame.sky.zones[0].here.fog_density = 0.0005f;
+    frame.sky.zones[0].here.fog_falloff = 1e-5f;
+    falls_back(look(eye, 30.0f, 20.0f), bare_sky, true); // (past its side, from without at the left to well in at the right)
+    frame.view.vertical_fov_degrees = 60.0f;
     // Deep in a zone wider than can be seen: the same picture as that weather everywhere.
     SkyPlace all;
     all.cloud_cover = 0.95f;

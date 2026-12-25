@@ -1124,7 +1124,8 @@ struct SkyParams {
     float outside_snow_cover;
     float outside_fog_density;
     float outside_fog_falloff;
-    float outside_pad2[2];
+    float fall_near; // metres from the camera what falls in the zones is fog
+    float outside_pad2;
     GpuSkyZone zones[8]; // render::k_max_sky_zones
 };
 static_assert(sizeof(SkyParams) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16 + 16 + 48 + 8 * sizeof(GpuSkyZone));

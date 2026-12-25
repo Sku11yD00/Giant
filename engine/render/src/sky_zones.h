@@ -11,6 +11,9 @@
 
 namespace giant::render {
 
+// Metres from a camera in a zone that what falls there is the fog's; further off it is curtains.
+inline constexpr float k_fall_near = 150.0f;
+
 // `curtains`: the cloud pass runs and draws what falls in a zone; else that stays in the zone's fog.
 inline void fill_sky_zones(gpu::SkyParams& p, const Sky& sky, const DVec3& camera, bool curtains = true) {
     const auto held = [](float v, float lo, float hi, float otherwise) { return std::isfinite(v) ? std::clamp(v, lo, hi) : otherwise; };
@@ -34,6 +37,7 @@ inline void fill_sky_zones(gpu::SkyParams& p, const Sky& sky, const DVec3& camer
     const SkyPlace outside = place(sky.outside);
     const auto cloudy = [](const SkyPlace& s) { return s.cloud_cover > 0.0f && s.cloud_density > 0.0f; };
     bool clouds = cloudy(outside);
+    float in_one = 0.0f; // how far the camera is into one where something falls
     for (u32 i = 0; i < std::min(sky.zone_count, k_max_sky_zones); ++i) {
         const SkyZone& z = sky.zones[i];
         const double x = z.x - camera.x, along = z.z - camera.z;
@@ -64,6 +68,10 @@ inline void fill_sky_zones(gpu::SkyParams& p, const Sky& sky, const DVec3& camer
         g.rest_density = falls ? here.rest_density : here.fog_density;
         g.rest_falloff = falls ? here.rest_falloff : here.fog_falloff;
         clouds = clouds || cloudy(here);
+        if (falls) { // (as the shaders' sky_zone_reach)
+            const float t = std::clamp((g.radius - std::hypot(g.x, g.z)) / g.edge, 0.0f, 1.0f);
+            in_one = std::max(in_one, t * t * (3.0f - 2.0f * t));
+        }
         ++p.zone_count;
     }
     if (p.zone_count == 0) return;
@@ -75,6 +83,7 @@ inline void fill_sky_zones(gpu::SkyParams& p, const Sky& sky, const DVec3& camer
     p.outside_fog_density = outside.fog_density;
     p.outside_fog_falloff = outside.fog_falloff;
     p.outside_ice = outside.ice;
+    p.fall_near = k_fall_near * in_one;
 }
 
 } // namespace giant::render
