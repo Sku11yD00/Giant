@@ -2148,13 +2148,14 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
             // Only fallen trees moved: in place if it can be, else the whole
             // cell (so many a frame; the rest stay waiting).
             bool lost = false;
+            const u64 was = cell.version;
             if (in_place || !rebuild_fallen(scene, renderer, meshes, scatter, it->first, out, cell, lost)) {
                 if (fallen_rebuilds < out.fallen_rebuilds_per_frame) {
                     cell.dirty = true;
                     ++fallen_rebuilds;
                 }
             } else {
-                in_place = true;
+                in_place = cell.version != was; // (the trees drawn as they were: no new version to add a move to)
             }
             compact = compact || lost;
         }

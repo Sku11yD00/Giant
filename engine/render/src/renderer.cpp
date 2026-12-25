@@ -4541,7 +4541,15 @@ void Renderer::plan_shadows(const FrameInput& frame, bool on) {
     each_valid(
         [&](const DrawnCell& c) {
             std::array<u8, CellLook::k_kept> casts{}; // by the look's materials
-            for (u32 k = 0; k < c.look->material_count; ++k) casts[k] = glass_of(c.look->materials[k]) ? 0 : 1;
+            bool all = true;
+            for (u32 k = 0; k < c.look->material_count; ++k) {
+                casts[k] = glass_of(c.look->materials[k]) ? 0 : 1;
+                all = all && casts[k] != 0;
+            }
+            if (all) {
+                for (u32 s = c.at; s < c.at + c.drawn; ++s) m_casts[m_valid[s]] = 1;
+                return;
+            }
             for (u32 s = c.at; s < c.at + c.drawn; ++s) {
                 const u32 i = m_valid[s];
                 m_casts[i] = casts[c.look->material_of[i - c.look->first]];
@@ -4595,7 +4603,7 @@ const Renderer::CellLook* Renderer::cell_look(const FrameInput& frame, const Cel
         }
     }
     if (look.usable && cell.prev_version != 0 && look.version == cell.prev_version && look.first == cell.first &&
-        look.count == cell.count && renew_kept(frame, cell, look)) {
+        look.count == cell.count && renew_look(frame, cell, look)) {
         ++m_cells_renewed;
         return &look;
     }
@@ -4611,6 +4619,7 @@ const Renderer::CellLook* Renderer::cell_look(const FrameInput& frame, const Cel
     look.materials.clear();
     look.pairs.clear();
     look.any_pairs = false;
+    look.material_uses.clear();
     look.most_radius = 0.0;
     look.most_scale = 0.0f;
     look.kept_as_mesh = false;
@@ -4658,12 +4667,14 @@ const Renderer::CellLook* Renderer::cell_look(const FrameInput& frame, const Cel
                 if (material_slot == look.material_count) {
                     if (material_slot == CellLook::k_kept) return nullptr;
                     look.materials.push_back(in.material);
+                    look.material_uses.push_back(0);
                     ++look.material_count;
                 }
             }
             look.pairs[mesh_slot] |= u64{1} << material_slot;
             look.material_of[i - cell.first] = static_cast<u8>(material_slot);
             look.any_pairs = true;
+            ++look.material_uses[material_slot];
         }
         // As the far field judges it (left_to_voxels): the mesh's sphere at the largest scale.
         const geometry::Sphere& b = m->bounds;
@@ -4753,18 +4764,29 @@ bool Renderer::add_kept(const FrameInput& frame, CellLook& look) {
     return true;
 }
 
-bool Renderer::renew_kept(const FrameInput& frame, const CellRange& cell, CellLook& look) {
+bool Renderer::renew_look(const FrameInput& frame, const CellRange& cell, CellLook& look) {
     if (cell.changed_first > cell.count || cell.changed_count > cell.count - cell.changed_first) return false;
-    // Every changed one kept before and kept now, with a mesh there, its place within the box round the
-    // places (the squares are of that box: a place past it moves them all), its sphere a number.
+    // (The meshes as when looked at: their bounds too.)
+    for (u32 k = 0; k < look.loose_meshes; ++k) {
+        const geometry::ClusterMesh* m = mesh(look.meshes[k]);
+        if (m == nullptr || !(m->bounds.center == look.bounds[k].center) || m->bounds.radius != look.bounds[k].radius) {
+            return false;
+        }
+    }
+    const auto listed = [](const std::vector<u32>& list, u32 r) { return std::binary_search(list.begin(), list.end(), r); };
     for (u32 r = cell.changed_first; r < cell.changed_first + cell.changed_count; ++r) {
-        if (!std::binary_search(look.kept.begin(), look.kept.end(), r)) return false;
         const Instance& in = frame.instances[cell.first + r];
-        if (in.mesh == k_no_mesh || !in.always_mesh) return false;
+        const bool hole = in.mesh == k_no_mesh;
+        if (hole != listed(look.holes, r)) return false;
+        if (hole) continue;
+        // Kept if it was, with a mesh there, its place within the box round the places (the squares are of
+        // that box: a place past it moves them all), its sphere a number.
+        if (in.always_mesh != listed(look.kept, r)) return false;
         const geometry::ClusterMesh* m = mesh(in.mesh);
         if (m == nullptr) return false;
         const geometry::Sphere& b = m->bounds;
         const Vec3 c = rotate(in.rotation, Vec3{b.center.x * in.scale.x, b.center.y * in.scale.y, b.center.z * in.scale.z});
+        const double radius = static_cast<double>(stand_in_radius_of(*m, in.scale));
         const DVec3 centre = in.position + DVec3{c.x, c.y, c.z};
         const DVec3& p = in.position;
         if (!(p.x >= look.at_lo.x && p.x <= look.at_hi.x && p.y >= look.at_lo.y && p.y <= look.at_hi.y &&
@@ -4772,13 +4794,29 @@ bool Renderer::renew_kept(const FrameInput& frame, const CellRange& cell, CellLo
             !std::isfinite(centre.x) || !std::isfinite(centre.y) || !std::isfinite(centre.z)) {
             return false;
         }
-    }
-    // (The others' meshes as when looked at: their bounds too.)
-    for (u32 k = 0; k < look.loose_meshes; ++k) {
-        const geometry::ClusterMesh* m = mesh(look.meshes[k]);
-        if (m == nullptr || !(m->bounds.center == look.bounds[k].center) || m->bounds.radius != look.bounds[k].radius) {
+        if (in.always_mesh) continue; // (its mesh and material: add_kept)
+        // Another: of a mesh and material the look has, moving only if the cell was one with a moving one
+        // (it starts or comes to rest: looked at afresh, once). It stays of its square, which grows.
+        const auto slot = std::find(look.meshes.begin(), look.meshes.begin() + look.loose_meshes, in.mesh);
+        const u32 material = look.material_of[r];
+        const float scale = std::max({std::fabs(in.scale.x), std::fabs(in.scale.y), std::fabs(in.scale.z)});
+        if (slot == look.meshes.begin() + look.loose_meshes || look.materials[material] != in.material ||
+            in.moves != look.kept_as_mesh || !std::isfinite(radius) || !std::isfinite(scale)) {
             return false;
         }
+        look.pairs[static_cast<usize>(slot - look.meshes.begin())] |= u64{1} << material;
+        look.most_radius = std::max(look.most_radius, radius);
+        look.most_scale = std::max(look.most_scale, scale);
+        const auto grow = [&](DVec3& lo, DVec3& hi, const DVec3& at, double by) {
+            lo = {std::min(lo.x, at.x - by), std::min(lo.y, at.y - by), std::min(lo.z, at.z - by)};
+            hi = {std::max(hi.x, at.x + by), std::max(hi.y, at.y + by), std::max(hi.z, at.z + by)};
+        };
+        CellLook::Square& q = look.squares[look.square[r]];
+        grow(look.lo, look.hi, centre, radius);
+        grow(q.lo, q.hi, centre, radius);
+        grow(q.at_lo, q.at_hi, p, 0.0);
+        q.stand_ins_stamp = 0;
+        if (!look.places.empty()) look.places[r] = {centre, radius};
     }
     if (!add_kept(frame, look)) return false;
     look.version = cell.version;
@@ -4918,10 +4956,22 @@ void Renderer::sway_shadows(const FrameInput& frame) {
     each_valid(
         [&](const DrawnCell& c) {
             bool sways = false;
+            std::array<bool, CellLook::k_kept> swaying{}; // by the look's materials
+            usize swaying_count = 0;                      // of its instances not kept
             for (u32 k = 0; k < c.look->material_count; ++k) {
-                sways = sways || m_material_sways[std::min<usize>(c.look->materials[k], material_limit)] != 0;
+                swaying[k] = m_material_sways[std::min<usize>(c.look->materials[k], material_limit)] != 0;
+                sways = sways || swaying[k];
+                if (swaying[k] && k < c.look->loose_materials) swaying_count += c.look->material_uses[k];
             }
             if (!sways || !(nearest2(c.look->at_lo, c.look->at_hi, eye) < wind_distance * wind_distance)) {
+                return;
+            }
+            // Few of its instances sway (a plant in a tower): those one by one. (By squares, the plant would
+            // have the whole tower's height of pages drawn again, leaning as its largest wall would.)
+            if (swaying_count * 8 < c.look->count) {
+                for (u32 s = c.at; s < c.at + c.drawn; ++s) {
+                    if (swaying[c.look->material_of[m_valid[s] - c.look->first]]) one(m_valid[s]);
+                }
                 return;
             }
             // A cell drawn whole, none of whose meshes is skinned: by its squares' boxes (CellLook::squares,

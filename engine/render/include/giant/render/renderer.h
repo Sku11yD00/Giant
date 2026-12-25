@@ -2059,7 +2059,7 @@ struct RenderStats {
     u32 cells_held = 0;     // of those, cells the voxel world held whole (asked once, not instance by instance)
     u32 cells_split = 0;    // cells across the far field's distance, looked at by square (CellLook::squares)
     u32 cells_looked = 0;   // cells whose instances were looked over afresh (new or changed cells, or their meshes made again: not those that only moved in the list)
-    u32 cells_renewed = 0;  // cells changed only in their kept instances (a ground tile made finer or coarser), made new from those alone
+    u32 cells_renewed = 0;  // cells changed in part (a ground tile made finer or coarser, a piece that moves), made new from what changed alone
     // Sun shadows (this frame, on the CPU; requests are a few frames old).
     bool shadows = false;     // on this frame
     u32 shadow_pages = 0;     // pages with room in the pool
@@ -3533,6 +3533,7 @@ private:
         // By mesh: bit material, drawn together by an instance not kept (none: 0).
         std::vector<u64> pairs;
         bool any_pairs = false;
+        std::vector<u32> material_uses; // by material: how many of its instances not kept have it
         // Each instance's material by its slot in `materials`, from its first (holes': unused): what is asked
         // of a cell's materials (is it glass, does it cast) is answered without reading every instance.
         std::vector<u8> material_of;
@@ -3613,9 +3614,10 @@ private:
     u32 m_far_culled = 0;        // this frame: instances left to the voxel world
     u32 m_cells_whole = 0, m_cells_past = 0, m_cells_held = 0, m_cells_split = 0, m_cells_looked = 0; // this frame: RenderStats' own
     u32 m_cells_renewed = 0;
-    // A look whose cell changed only in kept instances (CellRange::prev_version) made new from them alone:
-    // false (the look as it was, or part made: looked at afresh) when anything else may have changed.
-    bool renew_kept(const FrameInput& frame, const CellRange& cell, CellLook& look);
+    // A look whose cell changed only in part (CellRange::prev_version: a ground tile made finer, a piece
+    // that moves) made new from the changed instances alone: false (the look as it was, or part made: to be
+    // looked at afresh) when they changed otherwise. Its boxes grow and never shrink, within its places' box.
+    bool renew_look(const FrameInput& frame, const CellRange& cell, CellLook& look);
     // The kept instances' meshes and materials after the others' (false: more than CellLook::k_kept).
     bool add_kept(const FrameInput& frame, CellLook& look);
     std::vector<u32> m_selected; // CPU culling: clusters of one instance

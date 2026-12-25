@@ -1592,10 +1592,13 @@ cell's work, not the world's:
   mesh), made again only when the cell's version or size changes or one
   of its meshes is made again with other bounds. (At most four of each
   until a block of towers, a dozen materials a cell, had its 300,000
-  pieces read one by one every frame.) A cell changed only in its always
-  meshes, by `CellRange::prev_version` (a ground tile made finer or
-  coarser as the camera moves), has its look made new from those alone
-  (`Renderer::renew_kept`, `RenderStats::cells_renewed`). A cell whose
+  pieces read one by one every frame.) A cell changed only in part, by
+  `CellRange::prev_version` (a ground tile made finer or coarser as the
+  camera moves, a piece that moves), has its look made new from what
+  changed alone (`Renderer::renew_look`, `RenderStats::cells_renewed`),
+  while each stays of the kind it was and within the box of the cell's
+  places; else the whole cell is looked over. A cell with glass in it
+  past or across the far field's distance goes one by one. A cell whose
   look cannot be used (more than 64 meshes or materials: never; a mesh not ready: until the mesh table changes) is
   remembered as such and looked at one by one, not looked at again each
   frame. A cell wholly within the far field's
