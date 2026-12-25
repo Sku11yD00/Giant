@@ -6,10 +6,11 @@
 // (radiance) into the first target, which then stands for radiance.
 //
 // A tap's reach on screen is its offset times the scatter at the pixel's
-// distance (at most k_max_spread_share of the view's height). A tap
-// standing for more pixels than k_tap_pixels takes the mean of several
-// across them, so a face filling the view keeps its whole spread without
-// steps in it. A tap on a pixel that is not
+// distance (at most k_max_spread_share of the view's height, or
+// k_max_spread_pixels). Reaching further than those pixels, the taps that
+// carry the light are taken as two, half as far apart: a face filling the
+// view keeps its whole spread, its steps past a hard shadow's edge half
+// what they were, for 27 taps an axis at the most (17 further off). A tap on a pixel that is not
 // skin, or further in depth than the scatter, takes the middle's light
 // instead (Jimenez 2015), so light never leaks across a silhouette or
 // into what lies behind.
@@ -35,8 +36,7 @@ ConstantBuffer<SubsurfacePush> push : register(b0);
 // runs through the folds of a backlit ear in Character Creator was missing from ours.)
 static const float k_max_spread_pixels = 64.0;
 static const float k_max_spread_share = 0.18;
-static const float k_tap_pixels = 16.0;
-static const uint k_most_in_tap = 8;
+static const float k_split_weight = 0.01; // a tap's red share worth two
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -64,6 +64,7 @@ void cs_spread(uint3 id : SV_DispatchThreadID) {
     // The scatter's reach in pixels here.
     const float most = max(k_max_spread_pixels * shown_pixels(f), k_max_spread_share * float(f.height));
     const float reach = min(middle.a * f.p11 * float(f.height) / (2.0 * z), most);
+    const bool wide = reach > k_max_spread_pixels * shown_pixels(f);
     // Taps lie at t * |t|, t a step of `half_step` * 2 apart (src/subsurface.h).
     const float half_step = 1.0 / float(push.taps - 1u);
     const int2 axis = down ? int2(0, 1) : int2(1, 0);
@@ -74,9 +75,8 @@ void cs_spread(uint3 id : SV_DispatchThreadID) {
         const float4 tap = asfloat(kernel.Load4(push.kernel_offset + i * 16u));
         float3 c = middle.rgb;
         if (i > 0u) {
-            // The stretch it stands for: 4 |t| half_step of the reach.
             const float t = sqrt(abs(tap.a));
-            const uint parts = clamp(uint(ceil(4.0 * t * half_step * reach / (k_tap_pixels * shown_pixels(f)) - 0.01)), 1u, k_most_in_tap);
+            const uint parts = wide && tap.r > k_split_weight ? 2u : 1u;
             c = float3(0.0, 0.0, 0.0);
             [loop] for (uint k = 0; k < parts; ++k) {
                 const float u = min(t + half_step * ((2.0 * float(k) + 1.0) / float(parts) - 1.0), 1.0);

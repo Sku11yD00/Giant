@@ -5104,7 +5104,8 @@ times the look's strength, past the fog) out of the radiance and write it
 to a target of its own; `subsurface.slang` then blurs it across and down
 the screen (17 taps of the separable kernel from d'Eon's six-Gaussian skin
 profile, `src/subsurface.h`, scaled by the look's scatter in metres at the
-pixel's distance, at most 64 pixels; a tap off the skin or further in depth
+pixel's distance, at most 0.18 of the view's height, its main taps
+taken as two past 64 pixels; a tap off the skin or further in depth
 than the scatter takes the middle's light) and adds it to the radiance into
 that target, which stands for the radiance from there (screen reflections,
 water, post). Its two full-size rgba16f targets are made on the first frame
@@ -5139,8 +5140,9 @@ slope across the nearer surface (8 mm texels on the finest level).
 A look with a `transmission_map` (linear, one channel: Character
 Creator's Transmission Map, white where she is thin) lets the map's share
 through instead, as Character Creator and its importers do (transmission =
-map x the skin's Subsurface Falloff, 255, 94, 77, `k_skin_through_tint` x
-base colour), on the side facing away from the light alone (max(0, -n.l),
+map x a tint x base colour; the tint, `k_skin_through_tint`, is 0.18 of a
+lit side's light and redder than the skin's Subsurface Falloff, as measured
+beside Character Creator 5 with one lamp behind her ear), on the side facing away from the light alone (max(0, -n.l),
 as theirs: wrapped past the terminator it lit a backlit hand's whole back
 to the knuckles) times `transmission`: the profile through
 the shadow depths was right for a 15 mm slab of broad skin, but an ear's
@@ -5563,7 +5565,7 @@ largest scale its instance is drawn at (`render::Material::skin_sized`,
 scatter by `Instance::max_scale`, so one look serves every size and one
 growing changes nothing in the material or look tables): a giant's skin is a
 person's seen bigger, the spread as far across her (the renderer takes
-scatter to 100 m; the pass's reach stays at most 64 pixels, so it costs no more; a tap is weighed by the lesser
+scatter to 100 m; the pass's reach stays at most 0.18 of the view's height, and its taps at most 27 an axis; a tap is weighed by the lesser
 of the two skins' scatter, so a person before her does not bleed onto
 her). Light through her thin parts goes by the look's own scatter, not
 the grown one: a grown hand is as thick as it looks and lets nothing
