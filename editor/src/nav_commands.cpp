@@ -46,6 +46,7 @@ Json link_json(EditorState& state, const world::NavLink& l) {
              {"to", dvec(l.to)},
              {"both_ways", l.both_ways},
              {"together", l.together},
+             {"clip", l.clip},
              {"kind", world::to_string(l.kind)},
              {"cost", l.cost},
              {"enabled", l.enabled},
@@ -131,7 +132,13 @@ void register_nav_commands(ai::CommandRegistry& registry, EditorState& state) {
          "with `both_ways`, it is climbed), climb (straight along it at half its walking pace: a ladder, a rope). "
          "`both_ways` (default false: taken from `from` only). `together` (default false): walkers cross one at a "
          "time, whichever way each goes, the rest waiting their turn at its ends (a ladder, a plank, a rope); true: "
-         "any number at once (a wide gap a crowd leaps). `cost` (0 to 10000, default 0): metres counted on top "
+         "any number at once (a wide gap a crowd leaps). `clip` (default \"\"): the clip a walker's "
+         "character plays while it crosses, by name in its own file; \"\": the clip named as the way it crosses "
+         "(jump, drop or climb: a drop taken upwards is a climb) if its file has one. A jump or a drop plays it once, "
+         "fitted to the crossing's time; a climb plays it round (a clip named here goes round on a climb link, either "
+         "way). A character whose file has no such clip, or that is not animated now, is moved as it stands; one "
+         "whose animation a command plays, or whose pose a ragdoll holds, keeps that (get_walker `crossing.clip` "
+         "tells). Its own animation shows again after; morphs held by set_morphs stay held. `cost` (0 to 10000, default 0): metres counted on top "
          "of its length, so walkers take it only where the way round is that much longer. `enabled` false: as if it "
          "were not there (a drawbridge up). Paths (find_path, walk_to, followers) take a link as they take a step, "
          "short ways and long; each end must be on walkable ground to be used (get_nav_links `stands`). With links a "
@@ -151,6 +158,7 @@ void register_nav_commands(ai::CommandRegistry& registry, EditorState& state) {
                 {"kind", {{"type", "string"}, {"enum", {"jump", "drop", "climb"}}}},
                 {"both_ways", {{"type", "boolean"}}},
                 {"together", {{"type", "boolean"}}},
+                {"clip", {{"type", "string"}, {"maxLength", world::k_max_name_bytes}}},
                 {"cost", {{"type", "number"}, {"minimum", 0}, {"maximum", world::k_max_nav_link_cost}}},
                 {"enabled", {{"type", "boolean"}}}}}},
          false,
@@ -176,6 +184,7 @@ void register_nav_commands(ai::CommandRegistry& registry, EditorState& state) {
              if (args.contains("kind")) l.kind = *world::nav_link_kind_from_string(args["kind"].get<std::string>());
              if (args.contains("both_ways")) l.both_ways = args["both_ways"].get<bool>();
              if (args.contains("together")) l.together = args["together"].get<bool>();
+             if (args.contains("clip")) l.clip = args["clip"].get<std::string>();
              if (args.contains("cost")) l.cost = args["cost"].get<float>();
              if (args.contains("enabled")) l.enabled = args["enabled"].get<bool>();
              if (std::string problem = world::nav_link_problem(l); !problem.empty()) return CommandResult::failure(std::move(problem));
