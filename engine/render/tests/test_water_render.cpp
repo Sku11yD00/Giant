@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <bit>
 #include <cmath>
 #include <cstdlib>
 #include <cstdio>
@@ -458,7 +459,7 @@ GIANT_TEST("water render: rapids packed in range; running water's clock cycles")
     GIANT_CHECK(std::fabs(unpack(s.vertices[0].slope) - 0.5f) < 1e-3f && unpack(s.vertices[0].slope >> 16) == -10.0f);
     GIANT_CHECK(s.vertices[1].slope == 0u && s.vertices[2].slope == 0u);
     // What rides the swell lies as the sea: in the slope's place how far it has thinned out over it, kept in 0
-    // to 1, a bad one not at all; its slope not used, nor `thinned` off the swell.
+    // to 1, a bad one not at all; its slope not used. Off the swell: in the last eight bits of its flow's x.
     std::vector<WaterVertex> plume(3);
     for (WaterVertex& c : plume) c.swell = true;
     plume[0].thinned = 0.5f;
@@ -467,8 +468,16 @@ GIANT_TEST("water render: rapids packed in range; running water's clock cycles")
     plume[2].thinned = std::nanf("");
     const WaterBatch thin = pack_water(plume, idx, {}, {});
     GIANT_CHECK(thin.vertices[0].slope == 32768u && thin.vertices[1].slope == 65535u && thin.vertices[2].slope == 0u);
+    for (WaterVertex& c : plume) c.flow_x = -0.7f;
+    for (const gpu::WaterVertex& c : pack_water(plume, idx, {}, {}).vertices) GIANT_CHECK((std::bit_cast<u32>(c.flow[0]) & 0xffu) == 0u);
     for (WaterVertex& c : plume) c.swell = false;
-    GIANT_CHECK(pack_water(plume, idx, {}, {}).vertices[1].slope == 0u);
+    const WaterBatch off = pack_water(plume, idx, {}, {});
+    GIANT_CHECK(off.vertices[1].slope == 0u);
+    const u32 gone[3] = {128u, 255u, 0u};
+    for (usize k = 0; k < 3; ++k) {
+        const u32 bits = std::bit_cast<u32>(off.vertices[k].flow[0]);
+        GIANT_CHECK((bits & 0xffu) == gone[k] && std::fabs(std::bit_cast<float>(bits & ~0xffu) + 0.7f) < 1e-4f);
+    }
     GIANT_CHECK(b.indices.size() == 3);
     // A fall's sheet: marked, where across it (fifteenths of its width) and how long fallen (256ths of a second)
     // in its look's spare bits, its width for its rapids; the look's index and the swell's bit kept; numbers

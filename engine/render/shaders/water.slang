@@ -667,6 +667,7 @@ static const float k_lip_to = 0.55;         // and at which it has fallen
 static const float k_lip_window = 0.25;     // waves ahead of the crest whose corners make the lip
 static const float k_lip_throw = 1.6;       // wave heights the lip's edge has gone out ahead of the crest when it lands
 static const float k_swash = 0.35;          // the swash's run up the beach, of a breaking wave's height (water.h's k_water_swash: keep in step, with k_breaker_height and k_break_depth)
+static const float k_swash_from = 0.25;     // metres of depth over which its film comes in
 static const float k_swash_film = 0.04;     // metres of water at the swash's edge
 
 struct Breaking {
@@ -809,12 +810,17 @@ Breaking breaking(WaterBed w, float2 xz, float level, float waves, float surf, f
     const float run = since < 0.3 ? sin(1.5707963 * since / 0.3) : max(cos(1.5707963 * (since - 0.3) / 0.5), 0.0);
     const float top = k_swash * height * run * held * (0.7 + 0.6 * weather_noise(at, 8.0, 94u));
     const float over = ground - level;
-    if (over > -0.05 && over < top) {
-        o.move.y = max(o.move.y, over + k_swash_film + 0.05 * saturate(1.0 - max(over, 0.0) / max(top, 1e-3)));
+    // (Its film no more than the swash itself is, and coming in over the last of the depth before it: whole at once, the
+    // sea's corners there stood a hand higher than those beside them, a saw's teeth all along a calm or frozen
+    // shore, PC water_cold1.)
+    const float film = saturate(top / 0.06);
+    if (over > -k_swash_from && over < top) {
+        o.move.y = max(o.move.y, max(over, 0.0) + film * saturate(1.0 + over / k_swash_from) *
+                                     (k_swash_film + 0.05 * saturate(1.0 - max(over, 0.0) / max(top, 1e-3))));
     } else if (over >= top && over < top + 0.3 && top > 0.0) {
         // (Past its edge the sheet goes into the ground along the ground: its edge lies on the beach's
         // contour, not along the sea's triangles.)
-        o.move.y = max(o.move.y, over + k_swash_film - (over - top) * 0.6);
+        o.move.y = max(o.move.y, top + film * (k_swash_film + 0.4 * (over - top)));
     }
     return o;
 }
@@ -843,6 +849,7 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
     float3 p;
     uint look;
     float2 flow = float2(0.0, 0.0);
+    float shown = 1.0;
     float rapids = 0.0;
     uint slope = 0u;
     if (push.sea_on != 0u) {
@@ -875,7 +882,9 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
         const uint at = push.vertices_offset + index * 32u;
         p = asfloat(b.Load3(at));
         look = b.Load(at + 12u);
-        flow = asfloat(b.Load2(at + 16u));
+        const uint2 flow_bits = b.Load2(at + 16u);
+        flow = asfloat(uint2(flow_bits.x & ~0xffu, flow_bits.y));
+        shown = 1.0 - float(flow_bits.x & 0xffu) / 255.0;
         rapids = asfloat(b.Load(at + 24u));
         slope = b.Load(at + 28u);
     }
@@ -969,10 +978,11 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
         o.course = float3((float(((look >> 22u) & 0xffu) - 1u) + left) / 4.0, float((look >> 9u) & 0x1fffu) * (k_course_period / 8191.0), 1.0 + float(whole >> 8u) / 4.0);
     }
     o.rapids = rapids;
-    // (What rides the swell lies as the sea: how far it has thinned out over it in the slope's place.)
+    // (What rides the swell lies as the sea: how far it has thinned out over it in the slope's place; other water's
+    // in the last bits of its flow.)
     const bool rides = (look & k_swell_bit) != 0u;
     o.slope = rides ? float2(0.0, 0.0) : float2(float(int(slope << 16) >> 16), float(int(slope) >> 16)) * (k_slope_most / 32767.0);
-    o.shown = rides ? 1.0 - float(slope & 0xffffu) / 65535.0 : 1.0;
+    o.shown = rides ? 1.0 - float(slope & 0xffffu) / 65535.0 : shown;
     o.look = look;
     o.shoal = shoal;
     o.breaker = breaker;
@@ -1926,7 +1936,9 @@ IcePixel ice_pixel(float3 v, float distance, float width) {
 // The ice itself: wide floes, middling ones between them, pancakes in the open water left, each there from
 // its own share up, their leads narrowing as the sea closes. `clump` and `rough`: two noises of the place,
 // the same over a pixel's three reads for its slope.
-SeaIce sea_ice_at(WaterChop c, float2 at, float share, IcePixel px, float clump, float rough) {
+// `bend`: metres the pattern is read off to the side there (sea_ice_bend).
+SeaIce sea_ice_at(WaterChop c, float2 place, float2 bend, float share, IcePixel px, float clump, float rough) {
+    const float2 at = place + bend;
     SamplerState wrap = get_sampler(k_sampler_anisotropic_wrap);
     const float4 floes = read_texture(c.sea_ice.x).SampleGrad(wrap, at / k_floe_tile, px.across / k_floe_tile, px.along / k_floe_tile);
     const float4 cakes = read_texture(c.sea_ice.y).SampleGrad(wrap, at / k_cake_tile, px.across / k_cake_tile, px.along / k_cake_tile);
@@ -1951,12 +1963,23 @@ SeaIce sea_ice_at(WaterChop c, float2 at, float share, IcePixel px, float clump,
                                                  0.6 * smoothstep(0.0, 0.95, share) * (1.0 - 0.5 * smoothstep(0.85, 1.0, share)), px.far.z);
     // Its top: rising from its edges, snow drifted over it, pancakes with their raised rims, and where wide
     // floes were pressed together a ridge of broken blocks.
-    const float drift = cakes.z - 0.35;
+    // (Far off no more than the drifts' mean: they repeat every k_cake_tile, and lay as a grid to the horizon, PC water_cold1.)
+    const float drift = lerp(cakes.z, 0.5, px.far.y) - 0.35;
     const float ridge_at = in_wide - 1.1;
     const float ridge = exp(-ridge_at * ridge_at) * smoothstep(0.6, 0.95, share) * smoothstep(0.35, 0.65, rough);
+    float blocks = 0.0;
+    [branch] if (ridge > 0.01 && px.far.x < 1.0) {
+        // (The pancakes' cells once more, turned and under half as big: blocks a metre wide, each tipped up to a height of
+        // its own. A turn and size that still repeat with the pattern's square.)
+        const float2 turned = float2(2.0 * at.x + at.y, 2.0 * at.y - at.x);
+        const float2 block = read_texture(c.sea_ice.y).SampleGrad(wrap, turned / k_cake_tile,
+                                                                  float2(2.0 * px.across.x + px.across.y, 2.0 * px.across.y - px.across.x) / k_cake_tile,
+                                                                  float2(2.0 * px.along.x + px.along.y, 2.0 * px.along.y - px.along.x) / k_cake_tile).xy;
+        blocks = (ridge - 0.01) * (0.1 + 0.95 * block.x * saturate(4.0 * block.y) + 0.15 * cakes.w);
+    }
     const float rim = max(in_cake, 0.0);
     SeaIce o;
-    o.height = (1.0 - px.far.x) * cover_wide * (0.32 * (1.0 - exp(-4.0 * max(in_wide, 0.0))) + 0.35 * drift + ridge * (0.2 + 1.1 * cakes.w * cakes.w)) +
+    o.height = (1.0 - px.far.x) * cover_wide * (0.32 * (1.0 - exp(-4.0 * max(in_wide, 0.0))) + 0.35 * drift + blocks) +
                (1.0 - px.far.y) * cover_middle * (0.22 * (1.0 - exp(-5.0 * max(in_middle, 0.0))) + 0.25 * drift) +
                (1.0 - px.far.z) * cover_cake * (0.09 * (1.0 - exp(-12.0 * rim)) + 0.05 * exp(-70.0 * rim * rim) + 0.05 * ragged);
     o.cover = floe + cover_cake;
@@ -1965,6 +1988,13 @@ SeaIce sea_ice_at(WaterChop c, float2 at, float share, IcePixel px, float clump,
     o.slush = max(smoothstep(0.05, 0.6, share) * (0.35 + 0.65 * cakes.w) * 0.8, smoothstep(0.9, 1.0, share));
     o.off = lerp(max(off, 0.0), 9.0, px.far.y);
     return o;
+}
+
+// How far off to the side the ice's pattern is read at a place: up to some 90 m, bending over half a kilometre, so
+// its squares stand in no rows seen from high up.
+float2 sea_ice_bend(float2 at) {
+    return 150.0 * (float2(weather_noise(at, 512.0, 101u), weather_noise(at, 512.0, 102u)) - 0.5) +
+           24.0 * (float2(weather_noise(at, 128.0, 103u), weather_noise(at, 128.0, 104u)) - 0.5);
 }
 
 // Sea smoke along the view `v` to the water at `p` (`at`: that place in the world), `distance` metres off, a
@@ -2028,7 +2058,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // lower down, its edges drawn in raggedly), its froth's pattern, and how white (the lip glassy).
     // (Worked out before anything else is: a pixel none of it covers is left as it was drawn, at no more cost.)
     const bool sheet = i.fall.z > 0.0;
-    // (A river's plume thins out to nothing over the sea.)
+    // (A river's plume thins out to nothing over the sea, and a river over its plume at its mouth.)
     float veil = i.shown;
     if (veil <= 0.004) {
         discard;
@@ -2268,9 +2298,12 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         // grid alone the clumps stood in rows.)
         const float clump = 0.5 * weather_noise(at, 16.0, 67u) + 0.5 * weather_noise(float2(at.x + at.y, at.y - at.x), 32.0, 69u);
         const float rough_ice = weather_noise(at, 16.0, 68u);
-        const SeaIce ice = sea_ice_at(fields, at, share, ice_px, clump, rough_ice);
+        const float2 bend = sea_ice_bend(at);
+        const SeaIce ice = sea_ice_at(fields, at, bend, share, ice_px, clump, rough_ice);
         // (Thin as the water at its edge; from below or level, what is behind says nothing of the depth.)
-        const float edge_in = v.y < 0.0 ? saturate(bed_down / k_edge_depth) : 1.0;
+        // (Where it lies fast to the shore it is ice nearly to its last centimetre: a strip of open water lay
+        // between the ice and the snow of the beach, PC water_cold1.)
+        const float edge_in = v.y < 0.0 ? saturate(bed_down / (k_edge_depth * lerp(1.0, 0.15, saturate(2.0 * i.fast * ice.cover)))) : 1.0;
         frozen = ice.cover * edge_in;
         slush = ice.slush * (1.0 - ice.cover) * edge_in;
         foot = 0.55 * exp(-ice.off / 0.35) * (1.0 - ice.cover) * edge_in;
@@ -2280,8 +2313,8 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         const float e_ice = max(ice_px.soft, 0.12);
         float2 ice_slope = float2(0.0, 0.0);
         if (ice.cover > 0.0 && ice_px.far.x < 1.0) {
-            ice_slope = float2(sea_ice_at(fields, at + float2(e_ice, 0.0), share, ice_px, clump, rough_ice).height,
-                               sea_ice_at(fields, at + float2(0.0, e_ice), share, ice_px, clump, rough_ice).height);
+            ice_slope = float2(sea_ice_at(fields, at + float2(e_ice, 0.0), bend, share, ice_px, clump, rough_ice).height,
+                               sea_ice_at(fields, at + float2(0.0, e_ice), bend, share, ice_px, clump, rough_ice).height);
             ice_slope = clamp((ice_slope - ice.height) / e_ice, -2.0, 2.0);
         }
         const float3 top = normalize(float3(-lie.x - ice_slope.x, 1.0, -lie.y - ice_slope.y));

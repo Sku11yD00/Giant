@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <random>
 
 using namespace giant;
 using namespace giant::editor;
@@ -962,9 +963,37 @@ GIANT_TEST("water meshes: a river running on into a lake or the sea carries its 
     // the current has died away) and none rides a swell; the river's own keep the river's.
     for (const render::WaterVertex& c : m.vertices()) {
         if (std::fabs(c.position.z - 20.0) > 20.0 || c.course_along < 0.0f) continue;
-        GIANT_CHECK(!c.swell && c.thinned == 0.0f);
-        if (c.position.x > 50.0 + 1e-3) GIANT_CHECK(c.look == 0);  // the lake's (first in the scene)
-        if (c.position.x < 50.0 - 1e-3) GIANT_CHECK(c.look == 1);
+        GIANT_CHECK(!c.swell);
+        if (c.look == 0) GIANT_CHECK(c.thinned == 0.0f); // (the lake's, first in the scene: what lies under the river there)
+        if (c.position.x > 50.0 + 1e-3) GIANT_CHECK(c.look == 0);
+        if (c.position.x < 50.0 - 6.0 * WaterMeshes::k_mouth_widths - 1e-3) GIANT_CHECK(c.look == 1 && c.thinned == 0.0f);
+    }
+    // The river ends in no line across it at its mouth: over its last k_mouth_widths widths it thins out, all of it
+    // at 0 (whole) there and at 1 (gone) at the mouth, never less on the way; and the plume begins as far up under it,
+    // no wider than the river.
+    {
+        const double from = 50.0 - 6.0 * WaterMeshes::k_mouth_widths;
+        std::vector<std::pair<double, float>> down;
+        double plume_from = 1e9;
+        for (const render::WaterVertex& c : m.vertices()) {
+            if (std::fabs(c.position.z - 20.0) > 20.0 || c.course_along < 0.0f || c.position.x > 50.0 + 1e-3) continue;
+            if (c.look == 1) {
+                down.emplace_back(c.position.x, c.thinned);
+            } else if (c.position.x < 50.0 - 1e-3) {
+                plume_from = std::min(plume_from, static_cast<double>(c.position.x));
+                GIANT_CHECK(std::fabs(c.position.z - 20.0) <= 3.0 + 1e-3 && c.flow_x == 2.0f && c.rapids == 0.0f);
+            }
+        }
+        std::sort(down.begin(), down.end());
+        GIANT_CHECK(down.size() >= 10 && down.back().second == 1.0f && std::fabs(down.back().first - 50.0) < 1e-3);
+        usize part = 0;
+        for (usize k = 1; k < down.size(); ++k) {
+            GIANT_CHECK(down[k].second >= down[k - 1].second - 1e-6f);
+            if (down[k].first <= from + 1e-3) GIANT_CHECK(down[k].second < 1e-6f);
+            if (down[k].second > 0.0f && down[k].second < 1.0f) ++part;
+        }
+        GIANT_CHECK(part >= 6); // (three cuts of two corners between)
+        GIANT_CHECK(std::fabs(plume_from - from) < 1e-3);
     }
     // A longer river, its mouth 500 m down its course: the course wraps 12 m out on the plume, which is cut
     // there (a row at the turn's end and one at its start, as the river's own wrap), every corner in the turn,
@@ -1057,20 +1086,17 @@ GIANT_TEST("water meshes: a river running on into a lake or the sea carries its 
             }
             GIANT_CHECK(outer != nullptr && outer->flow_x == 0.0f && outer->flow_z == 0.0f && outer->rapids == 0.0f);
         }
-        // And it ends at no line on the sea: thinned out to nothing at its sides from half a width out, down its
-        // middle by k_plume_thins widths; whole at the mouth (its banks there) and all of the river above it.
+        // And it ends at no line on the sea: thinned out to nothing at its sides from the mouth on (no wedge cut out
+        // of the surf beside it), down its middle by k_plume_thins widths; whole in the middle of the mouth.
         std::vector<std::pair<double, float>> down;
         for (const render::WaterVertex& c : m4.vertices()) {
             const double into = c.position.x - 60.0, off = std::fabs(c.position.z - 20.0);
-            if (into < 1e-3) {
-                GIANT_CHECK(c.thinned < 1e-3f);
-                continue;
-            }
+            if (into < -1e-3 || !c.swell) continue; // (the river's own, thinning out over it)
             double half = 0.0;
             for (const render::WaterVertex& o : m4.vertices()) {
                 if (std::fabs(o.position.x - c.position.x) < 1e-6) half = std::max(half, std::fabs(o.position.z - 20.0));
             }
-            if (into > 3.0 + 1e-3 && off > half - 1e-6) GIANT_CHECK(c.thinned == 1.0f);
+            if (off > half - 1e-6) GIANT_CHECK(c.thinned == 1.0f);
             if (off < 1e-6) down.emplace_back(into, c.thinned);
         }
         std::sort(down.begin(), down.end());
@@ -1126,6 +1152,149 @@ GIANT_TEST("water meshes: a river running on into a lake or the sea carries its 
     for (world::WaterPoint& p : away.outline) p.x += 300.0;
     m.update(std::vector<world::Water>{away, r});
     GIANT_CHECK(across(m, 140.0).side == 2.0f);
+}
+
+// How much of what lies under a scene's water shows through at a place, its triangles laid over each other in the
+// order they are drawn (1: no water there), and how much of the topmost water is of look `look`.
+struct Laid {
+    double open = 1.0;
+    double lowest = 1e9; // its lowest surface there
+    double share[4] = {};
+};
+Laid laid_at(const WaterMeshes& m, double x, double z) {
+    Laid out;
+    const auto& vs = m.vertices();
+    const auto& is = m.indices();
+    for (usize k = 0; k + 2 < is.size(); k += 3) {
+        const render::WaterVertex &a = vs[is[k]], &b = vs[is[k + 1]], &c = vs[is[k + 2]];
+        const double area = (b.position.x - a.position.x) * (c.position.z - a.position.z) - (c.position.x - a.position.x) * (b.position.z - a.position.z);
+        if (std::fabs(area) < 1e-9) continue;
+        const double v = ((x - a.position.x) * (c.position.z - a.position.z) - (c.position.x - a.position.x) * (z - a.position.z)) / area;
+        const double w = ((b.position.x - a.position.x) * (z - a.position.z) - (x - a.position.x) * (b.position.z - a.position.z)) / area;
+        if (v < 0.0 || w < 0.0 || v + w > 1.0) continue;
+        const double shown = 1.0 - (a.thinned * (1.0 - v - w) + b.thinned * v + c.thinned * w);
+        out.open *= 1.0 - shown;
+        out.lowest = std::min(out.lowest, a.position.y * (1.0 - v - w) + b.position.y * v + c.position.y * w);
+        for (double& s : out.share) s *= 1.0 - shown;
+        if (a.look < 4) out.share[a.look] += shown;
+    }
+    return out;
+}
+
+GIANT_TEST("water meshes: a river's mouth leaves no hole and no line, however it bends, falls short or runs between two waters") {
+    const auto still = [](world::WaterKind kind, float level, double x0, double z0, double x1, double z1) {
+        world::Water w;
+        w.name = "still";
+        w.kind = kind;
+        w.level = level;
+        if (kind != world::WaterKind::sea) w.outline = {{x0, z0}, {x1, z0}, {x1, z1}, {x0, z1}};
+        return w;
+    };
+    const auto river = [](std::vector<world::RiverPoint> path) {
+        world::Water r;
+        r.name = "river";
+        r.kind = world::WaterKind::river;
+        r.flow = 2.0f;
+        r.path = std::move(path);
+        return r;
+    };
+    constexpr auto sea = world::WaterKind::sea, lake = world::WaterKind::lake;
+    // Down to a sea well under its mouth: covered from bank to bank as long as it runs over the sea's level.
+    {
+        WaterMeshes m;
+        m.update(std::vector<world::Water>{still(sea, 0.0f, 0, 0, 0, 0), river({{0, 0, 10, 0.8f}, {60, 0, 10, 0.75f}, {100, 0, 10, 0.0f}, {140, 0, 10, 0.0f}})});
+        for (double x = 1.0; x < 91.0; x += 0.77)
+            for (const double z : {-4.9, -3.0, 0.1, 4.0, 4.9}) GIANT_CHECK(laid_at(m, x, z).open < 1e-3);
+        GIANT_CHECK(laid_at(m, 99.9, 10.0).open > 0.9); // (the sea's own there: gone at the plume's sides)
+        // The river's look goes over to the sea's bit by bit: nowhere a jump.
+        double was = laid_at(m, 20.05, 0.1).share[1];
+        GIANT_CHECK(was > 0.99);
+        for (double x = 20.55; x < 90.0; x += 0.5) {
+            const double now = laid_at(m, x, 0.1).share[1];
+            GIANT_CHECK(std::fabs(now - was) < 0.12);
+            was = now;
+        }
+        GIANT_CHECK(was < 1e-3);
+    }
+    // Bending just over its mouth, and at it: as covered as the river alone, bank to bank.
+    for (const bool at_mouth : {false, true}) {
+        std::vector<world::RiverPoint> path{{0, 50, 10, 5}, {60, 50, 10, 5}, {60, 56, 10, 5}, {60, 75, 10, 5}};
+        if (at_mouth) path.erase(path.begin() + 2);
+        const world::Water r = river(path);
+        WaterMeshes m, alone;
+        m.update(std::vector<world::Water>{still(lake, 5.0f, 40, 60, 80, 200), r});
+        alone.update(std::vector<world::Water>{r});
+        usize covered = 0;
+        for (double x = 40.3; x < 72.0; x += 0.5)
+            for (double z = 40.3; z < 59.0; z += 0.5) {
+                if (laid_at(alone, x, z).open > 1e-6) continue;
+                ++covered;
+                GIANT_CHECK(laid_at(m, x, z).open < 1e-3);
+            }
+        GIANT_CHECK(covered > 500);
+    }
+    // Eight metres of river between a lake and the sea or another lake, in several points and in one stretch: each
+    // water's look goes over into the next with no jump, and none reaches over the other's mouth.
+    for (const bool one : {false, true}) {
+        std::vector<world::RiverPoint> path{{-30, 0, 10, 5}, {-4, 0, 10, 5}, {0, 0, 10, 5}, {4, 0, 10, 5}, {30, 0, 10, 5}};
+        if (one) path.erase(path.begin() + 2);
+        world::Water from = still(lake, 5.0f, -60, -40, -6, 40), to = still(lake, 5.0f, 6, -40, 60, 40);
+        to.name = "next"; // (a look of its own)
+        WaterMeshes m;
+        m.update(std::vector<world::Water>{from, to, river(path)});
+        double was0 = laid_at(m, -9.95, 0.1).share[0], most_river = 0.0;
+        GIANT_CHECK(was0 > 0.99);
+        for (double x = -9.75; x < 10.0; x += 0.2) {
+            const Laid l = laid_at(m, x, 0.1);
+            GIANT_CHECK(l.open < 1e-3 && std::fabs(l.share[0] - was0) < 0.12);
+            was0 = l.share[0];
+            most_river = std::max(most_river, l.share[2]);
+            if (x > 4.0) GIANT_CHECK(l.share[0] < 1e-3);
+            if (x < -4.0) GIANT_CHECK(l.share[1] < 1e-3);
+        }
+        GIANT_CHECK(most_river > 0.95 && was0 < 1e-3);
+    }
+    // Three hundred rivers of any width, bend and drop into a sea or a lake: wherever the river alone would cover
+    // its bed, over the still water's level, the two of them do.
+    std::mt19937 rng(641);
+    const auto any = [&](double lo, double hi) { return lo + (hi - lo) * (static_cast<double>(rng() % 100000u) / 99999.0); };
+    usize looked = 0, holes = 0;
+    for (int k = 0; k < 300; ++k) {
+        const bool at_sea = k % 2 == 0;
+        std::vector<world::RiverPoint> path;
+        double x = 0.0, z = 0.0, way = any(-0.6, 0.6), level = any(0.0, 6.0);
+        const double width = any(2.0, 40.0);
+        for (const usize points = 4 + rng() % 8u; path.size() < points;) {
+            path.push_back({x, z, static_cast<float>(width * any(0.8, 1.2)), static_cast<float>(level)});
+            const double step = any(1.0, 30.0);
+            way = std::clamp(way + any(-0.7, 0.7), -1.2, 1.2);
+            x += step * std::cos(way);
+            z += step * std::sin(way);
+            level = std::max(level - any(0.0, 1.2), 0.0);
+        }
+        for (int out = 0; out < 3; ++out) path.push_back({x += 10.0, z, static_cast<float>(width), 0.0f});
+        const double shore = path[path.size() - 3].x - 3.0;
+        const world::Water r = river(path);
+        WaterMeshes m, alone;
+        m.update(std::vector<world::Water>{at_sea ? still(sea, 0.0f, 0, 0, 0, 0) : still(lake, 0.0f, shore, -900.0, shore + 900.0, 900.0), r});
+        alone.update(std::vector<world::Water>{r});
+        for (const render::WaterVertex& v : m.vertices()) GIANT_CHECK(v.thinned >= 0.0f && v.thinned <= 1.0f && std::isfinite(v.position.y));
+        GIANT_CHECK(m.vertices().size() < 20000);
+        for (usize q = 0; q + 1 < path.size(); ++q)
+            for (double t = 0.05; t < 1.0; t += 0.15)
+                for (const double side : {-0.45, -0.2, 0.0, 0.3, 0.45}) {
+                    const double dx = path[q + 1].x - path[q].x, dz = path[q + 1].z - path[q].z, len = std::hypot(dx, dz);
+                    const double at_x = path[q].x + dx * t - dz / len * side * width, at_z = path[q].z + dz * t + dx / len * side * width;
+                    if (!at_sea && at_x > shore) continue;
+                    const Laid river_there = laid_at(alone, at_x, at_z);
+                    const double over = river_there.lowest;
+                    if (river_there.open > 1e-6 || (at_sea && over < 2.0 * WaterMeshes::k_mouth_over)) continue;
+                    ++looked;
+                    if (laid_at(m, at_x, at_z).open > 0.02) ++holes;
+                }
+    }
+    // (A river far wider than its last steps are long turns its banks back over the shore: a handful there.)
+    GIANT_CHECK(looked > 5000 && holes * 2000 < looked);
 }
 
 GIANT_TEST("water meshes: a river's plume stays inside the pool it runs into, never past its shore") {

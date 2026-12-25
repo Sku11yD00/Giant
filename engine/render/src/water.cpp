@@ -1,6 +1,7 @@
 #include "water.h"
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 
 namespace giant::render {
@@ -63,7 +64,10 @@ WaterBatch pack_water(std::span<const WaterVertex> vertices, std::span<const u32
         g.position[0] = static_cast<float>(p.x);
         g.position[1] = static_cast<float>(p.y);
         g.position[2] = static_cast<float>(p.z);
-        g.flow[0] = std::clamp(v.flow_x, -100.0f, 100.0f);
+        // (How far other water than what rides the swell has thinned out: in the last eight bits of its flow's x, which
+        // keeps sixteen of its own.)
+        const u32 thinned = v.swell ? 0u : static_cast<u32>(std::lround(clamp_or(v.thinned, 0.0f, 1.0f, 0.0f) * 255.0f));
+        g.flow[0] = std::bit_cast<float>((std::bit_cast<u32>(std::clamp(v.flow_x, -100.0f, 100.0f)) & ~0xffu) | thinned);
         g.flow[1] = std::clamp(v.flow_z, -100.0f, 100.0f);
         g.rapids = std::isfinite(v.rapids) ? std::clamp(v.rapids, 0.0f, 1.0f) : 0.0f;
         // (What rides the swell lies as the sea: how far it has thinned out over it in the slope's place.)

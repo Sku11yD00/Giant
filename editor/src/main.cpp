@@ -636,9 +636,17 @@ int run(const Options& options) {
 
     render::RendererDesc renderer_desc;
     renderer_desc.foliage_instances = options.foliage_instances;
+    // (A first run makes the driver compile every pipeline, many seconds of it: the window's events are looked at
+    // between them, or Windows shows it as not responding and offers to close it.)
+    device->set_between_pipelines([&window] { (void)window->poll_events(); });
     auto renderer = render::Renderer::create(*device, renderer_desc);
+    device->set_between_pipelines({});
     if (renderer == nullptr) {
         return 1;
+    }
+    if (!window->poll_events()) {
+        log_info("editor", "the window was closed while the editor started");
+        return 0;
     }
     log_info("editor", "renderer ready"); // (start-up's steps, so a run that dies in one says which)
 

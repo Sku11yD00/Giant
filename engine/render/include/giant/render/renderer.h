@@ -1688,9 +1688,9 @@ struct WaterVertex {
     float course_across = 0.0f;
     // How wide the river is there, metres (what lies near its banks is told by it; 0: not said, a plume's).
     float course_width = 0.0f;
-    // What rides the swell without being the sea (a river's plume spreading over it): how much of the sea
-    // under it shows through, 0 (none: it covers it) to 1. Where it has thinned out nothing of it is left,
-    // so it ends at no line. Only with `swell` (its `slope_x`, `slope_z` are then not used: it lies as the sea).
+    // How much of the water drawn under it shows through, 0 (none: it covers it) to 1: a river's plume spreading
+    // over a sea, a river over its plume at its mouth. Where it has thinned out nothing of it is left, so it ends
+    // at no line. (With `swell` its `slope_x`, `slope_z` are not used: it lies as the sea.)
     float thinned = 0.0f;
 };
 // Water that moves (FrameInput::water_sim; living ground, piece 3b): one
