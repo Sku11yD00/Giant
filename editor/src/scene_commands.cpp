@@ -112,7 +112,7 @@ Json entity_json(const Entity& e) {
             {"canopy", e.material.canopy},
             {"visible", e.visible},
             {"body", world::to_string(e.body)}};
-    put_grime_json(e.material, j);
+    j["grime"] = grime_json(e.material.grime);
     if (e.mass != 0.0f) {
         j["mass"] = e.mass; // kept for a dynamic body (a fixed one keeps it for when it is made dynamic)
     }
@@ -2058,6 +2058,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                  return CommandResult::failure("no entity with id " + std::to_string(id));
              }
              Json out = entity_json(*e);
+             out["grime_drawn"] = grime_drawn_json(e->material);
              if (state.physics != nullptr) {
                  // Not after an edit the physics has yet to see (it puts it there).
                  const auto pose = state.physics->poses().find(id);

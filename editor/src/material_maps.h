@@ -711,13 +711,17 @@ inline void apply_grime(const ai::Json& json, world::Grime& grime) {
     }
 }
 
-// How it reads back: the values drawn (`grime`, grime_schema's shape), and beside it which were
-// given rather than automatic (`grime_given`), into `out`.
-inline void put_grime_json(const world::Material& m, ai::Json& out) {
-    ai::Json given = ai::Json::array();
-    if (m.grime.copy_tone) given.push_back("copy_tone");
-    out["grime"] = {{"copy_tone", world::grime_of(m).copy_tone}};
-    out["grime_given"] = std::move(given);
+// How it reads back (grime_schema's shape, so it can be given back as it is): the values given, null
+// for those left automatic.
+inline ai::Json grime_json(const world::Grime& grime) {
+    const auto value = [](const std::optional<float>& v) { return v ? ai::Json(*v) : ai::Json(nullptr); };
+    return {{"copy_tone", value(grime.copy_tone)}};
+}
+
+// What is drawn, automatic values and all (get_entity's `grime_drawn`).
+inline ai::Json grime_drawn_json(const world::Material& m) {
+    const world::GrimeValues drawn = world::grime_of(m);
+    return {{"copy_tone", drawn.copy_tone}};
 }
 
 } // namespace giant::editor

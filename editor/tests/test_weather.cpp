@@ -314,13 +314,13 @@ GIANT_TEST("weather: the wind near the ground follows it, gusting harder in a st
     GIANT_CHECK(f.run("undo").ok && f.state.scene.find(id)->material.canopy == 0.0f);
     // Grime: automatic by surface, given by command (undoable), null automatic again; checked.
     auto read = f.run("get_entity", {{"id", id}}).value;
-    GIANT_CHECK(read["grime"]["copy_tone"].get<float>() == 0.12f && read["grime_given"].empty());
+    GIANT_CHECK(read["grime_drawn"]["copy_tone"].get<float>() == 0.12f && read["grime"]["copy_tone"].is_null());
     GIANT_CHECK(f.run("set_entity", {{"id", id}, {"surface", "brick"}}).ok);
-    GIANT_CHECK(f.run("get_entity", {{"id", id}}).value["grime"]["copy_tone"].get<float>() == 0.18f);
+    GIANT_CHECK(f.run("get_entity", {{"id", id}}).value["grime_drawn"]["copy_tone"].get<float>() == 0.18f);
     GIANT_CHECK(f.run("set_entity", {{"id", id}, {"grime", {{"copy_tone", 0.4}}}}).ok);
     GIANT_CHECK(f.state.scene.find(id)->material.grime.copy_tone == 0.4f);
     read = f.run("get_entity", {{"id", id}}).value;
-    GIANT_CHECK(read["grime"]["copy_tone"].get<float>() == 0.4f && read["grime_given"] == ai::Json::array({"copy_tone"}));
+    GIANT_CHECK(read["grime"]["copy_tone"].get<float>() == 0.4f && read["grime_drawn"]["copy_tone"].get<float>() == 0.4f);
     // (What is read back can be given back.)
     GIANT_CHECK(f.run("set_entity", {{"id", id}, {"grime", read["grime"]}}).ok);
     GIANT_CHECK(f.run("set_entity", {{"id", id}, {"grime", {{"copy_tone", nullptr}}}}).ok);
