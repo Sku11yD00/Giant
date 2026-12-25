@@ -1529,7 +1529,8 @@ void GameSaves::finish_load(EditorState& state) {
             for (const world::WeatherZone& z : state.scene.weather_zones) {
                 state.weather->set_zone_ground(z.name, {z.weather.wetness, z.weather.snow_cover, z.weather.ice});
             }
-            for (const auto& [name, ground] : s.zone_grounds) state.weather->set_zone_ground(name, ground); // (one since removed: forgotten at the next update)
+            for (const auto& [name, ground] : s.zone_grounds) state.weather->set_zone_ground(name, ground);
+            state.weather->keep_gone_zones(s.zone_grounds, state.scene.weather_zones); // (one since removed: for an undo)
         }
     }
     if (s.time && state.clock != nullptr) state.clock->set_time(s.time->first, s.time->second); // until the scene's clock changes

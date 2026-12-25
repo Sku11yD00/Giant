@@ -170,6 +170,24 @@ GIANT_TEST("weather zones: asked again mid-change, remade in one frame, brought 
     GIANT_CHECK(f.run("set_weather_zone", {{"name", "pass"}, {"preset", "snow"}, {"x", 9000}, {"snow_cover", 0.1}, {"over_seconds", 10}}).ok);
     f.step(0.0);
     GIANT_CHECK(f.weather.zones()[0].zone.x == 9000.0 && f.weather.zones()[0].zone.strength == 0.0f && f.weather.zones()[0].ground.snow_cover == 0.1f);
+    // Undone back past it, step by step or at once: the first one with its own snow, not the second's.
+    f.weather.set_zone_ground("pass", {0.0f, 0.3f, 0.0f});
+    GIANT_CHECK(f.run("undo").ok && f.run("undo").ok);
+    f.step(0.0);
+    GIANT_CHECK(f.weather.zones().size() == 1 && f.weather.zones()[0].zone.x == 0.0 && std::abs(f.weather.zones()[0].ground.snow_cover - 0.8f) < 0.01f);
+    GIANT_CHECK(f.run("redo").ok);
+    f.step(0.0);
+    GIANT_CHECK(f.weather.zones().empty() && f.run("redo").ok);
+    f.step(0.0);
+    GIANT_CHECK(f.weather.zones()[0].zone.x == 9000.0 && std::abs(f.weather.zones()[0].ground.snow_cover - 0.3f) < 0.01f);
+    // Made and changed again before a frame: the ground given last. Set as it is now, and told so at once.
+    f.weather.set_ground({0.5f, 0.0f, 0.0f});
+    GIANT_CHECK(f.run("set_weather_zone", {{"name", "twice"}}).ok && f.run("set_weather_zone", {{"name", "twice"}, {"snow_cover", 1}}).ok);
+    f.step(0.0);
+    GIANT_CHECK(f.weather.zones()[1].ground.snow_cover == 1.0f && f.weather.zones()[1].ground.wetness == 0.5f);
+    GIANT_CHECK(f.run("set_weather_zone", {{"name", "twice"}, {"enabled", false}}).value["view_in"] == 0.0f);
+    GIANT_CHECK(f.run("remove_weather_zone", {{"name", "twice"}}).ok);
+    f.step(0.0);
     // One made as the weather there is has the ground there is, not a bare circle.
     f.weather.set_ground({0.5f, 0.25f, 0.0f});
     GIANT_CHECK(f.run("set_weather_zone", {{"name", "same"}}).ok);

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <random>
 #include <vector>
 
 using namespace giant;
@@ -23,32 +24,41 @@ GIANT_TEST("render: the aurora's map is drawn whole at first and when its pole o
     GIANT_CHECK(aurora_rows(map, 0.5f, 0.1f, -0.9f, std::numeric_limits<double>::quiet_NaN()).count == 0); // (0 still)
 }
 
-GIANT_TEST("render: a turning aurora is the soft map, blended over as it starts and as it stops") {
+GIANT_TEST("render: a turning aurora is the soft map, blended over as it starts and as it stops, no frame much dearer") {
+    std::mt19937 rng(5);
+    for (const double frame : {1.0 / 240.0, 1.0 / 60.0, 1.0 / 30.0, 0.07}) {
+        AuroraMap map;
+        double time = 10.0;
+        float strength = 0.2f, last = 0.0f;
+        aurora_rows(map, strength, 0.0f, -1.0f, time);
+        std::vector<float> drawn(k_aurora_map_size, strength); // the strength each row of the sharp map was drawn at
+        int frames_soft = 0, frames_sharp = 0;
+        for (int i = 0; i < 6000; ++i) {
+            // Changes of all lengths, begun at any time, some before the last has blended back.
+            const bool turning = rng() % 40 != 0 ? strength != map.strength || (i / 97) % 3 == 1 : rng() % 2 == 0;
+            if (turning) strength = strength > 0.9f ? 0.1f : strength + 0.001f;
+            const bool turned = strength != map.strength;
+            const float soft_before = map.soft;
+            const AuroraRows rows = aurora_rows(map, strength, 0.0f, -1.0f, time += frame);
+            for (u32 r = rows.first; r < rows.first + rows.count; ++r) drawn[r] = strength;
+            GIANT_CHECK(rows.soft == (map.soft > 0.0f)); // (what is seen of it is of this frame)
+            GIANT_CHECK(std::abs(map.soft - last) <= static_cast<float>(frame / k_aurora_blend) + 1e-4f); // never a jump
+            GIANT_CHECK(rows.count <= (frame < 0.05 ? k_aurora_map_size / k_aurora_map_strips : k_aurora_map_size / 2)); // nor all at once
+            // The sharp one comes back only when all of it is of this strength; the one going out is whole, as it was.
+            const auto [least, most] = std::minmax_element(drawn.begin(), drawn.end());
+            if (map.soft < soft_before) GIANT_CHECK(*least == strength && *most == strength);
+            if (map.soft < 1.0f) GIANT_CHECK(*least == *most);
+            if (turned) GIANT_CHECK(rows.soft && rows.count == 0);
+            frames_soft += map.soft >= 1.0f ? 1 : 0;
+            frames_sharp += map.soft <= 0.0f ? 1 : 0;
+            last = map.soft;
+        }
+        GIANT_CHECK(frames_soft > 100 && frames_sharp > 100);
+    }
     AuroraMap map;
-    aurora_rows(map, 0.2f, 0.0f, -1.0f, 10.0);
+    AuroraRows rows;
     double time = 10.0;
-    float strength = 0.2f, last = 0.0f;
-    int alone = 0;
-    // (What is seen is always of this frame's strength; its soft share never jumps.)
-    const auto check = [&](const AuroraRows& rows, bool turning) {
-        GIANT_CHECK(std::abs(map.soft - last) < 0.05f && rows.soft == (map.soft > 0.0f));
-        if (turning) GIANT_CHECK(rows.count == (map.soft < 1.0f ? k_aurora_map_size : 0u));
-        last = map.soft;
-    };
-    for (int i = 0; i < 100; ++i) {
-        check(aurora_rows(map, strength += 0.005f, 0.0f, -1.0f, time += 1.0 / 60.0), true);
-        alone += map.soft >= 1.0f ? 1 : 0;
-    }
-    GIANT_CHECK(alone > 70);
-    AuroraRows rows = aurora_rows(map, strength, 0.0f, -1.0f, time += 1.0 / 60.0);
-    check(rows, false);
-    GIANT_CHECK(rows.first == 0 && rows.count == k_aurora_map_size); // (the sharp one was let go: all of it anew)
-    for (int i = 0; i < 40; ++i) {
-        rows = aurora_rows(map, strength, 0.0f, -1.0f, time += 1.0 / 60.0);
-        check(rows, false);
-        GIANT_CHECK(rows.count == k_aurora_map_size / k_aurora_map_strips);
-    }
-    GIANT_CHECK(map.soft == 0.0f && !rows.soft);
+    aurora_rows(map, 0.2f, 0.0f, -1.0f, time);
     // In a pause it is the soft one while it turns and the sharp one at once when it stops.
     rows = aurora_rows(map, 0.1f, 0.0f, -1.0f, time);
     GIANT_CHECK(rows.soft && rows.count == 0 && map.soft == 1.0f);

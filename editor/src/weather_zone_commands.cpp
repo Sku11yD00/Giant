@@ -42,7 +42,7 @@ Json local_json(const world::LocalWeather& w) {
 
 // How much a zone has the view now: as shown (mid-change), else as set.
 float in_view(const EditorState& state, const world::WeatherZone& z) {
-    if (state.weather != nullptr) {
+    if (state.weather != nullptr && state.weather->zone_remaining(z.name) > 0.0) {
         for (const WeatherState::Zone& shown : state.weather->zones()) {
             if (shown.zone.name == z.name) return world::weather_zone_weight(shown.zone, state.camera.position.x, state.camera.position.z);
         }
@@ -193,27 +193,17 @@ void register_weather_zone_commands(ai::CommandRegistry& registry, EditorState& 
              }
              const world::WeatherZone set = z;
              if (state.weather != nullptr) {
-                 if (made) state.weather->new_zone(name);
+                 if (made) state.weather->new_zone(set);
                  state.weather->transition_zone(name, args.value("over_seconds", 0.0));
                  // Ground values given: the ground is there now, the others as the weather has left them.
-                 if (!made && (args.contains("wetness") || args.contains("snow_cover") || args.contains("ice"))) {
-                     for (const WeatherState::Zone& shown : state.weather->zones()) {
-                         if (shown.zone.name != name) continue;
-                         world::Ground g = shown.ground;
-                         if (args.contains("wetness")) g.wetness = w.wetness;
-                         if (args.contains("snow_cover")) g.snow_cover = w.snow_cover;
-                         if (args.contains("ice")) g.ice = w.ice;
-                         state.weather->set_zone_ground(name, g);
-                         break;
-                     }
+                 const auto given = [&](const char* key, float value) { return args.contains(key) ? std::optional<float>(value) : std::nullopt; };
+                 if (!made) {
+                     state.weather->change_zone_ground(name, given("wetness", w.wetness), given("snow_cover", w.snow_cover), given("ice", w.ice));
                  }
                  // One made without a weather of its own: its ground goes on from the ground there now.
                  if (made && !args.contains("preset") && state.weather->ground_on()) {
-                     world::Ground g = state.weather->ground_at(set.x, set.z);
-                     if (args.contains("wetness")) g.wetness = w.wetness;
-                     if (args.contains("snow_cover")) g.snow_cover = w.snow_cover;
-                     if (args.contains("ice")) g.ice = w.ice;
-                     state.weather->set_zone_ground(name, g);
+                     state.weather->set_zone_ground(name, state.weather->ground_at(set.x, set.z));
+                     state.weather->change_zone_ground(name, given("wetness", w.wetness), given("snow_cover", w.snow_cover), given("ice", w.ice));
                  }
              }
              if (to != state.scene.weather_zones) put_zones(state, context, std::move(to));

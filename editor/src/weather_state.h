@@ -42,7 +42,11 @@ public:
     void transition_zone(std::string name, double seconds);
     // The zone of that name is made anew: whatever one of that name was (removed since the
     // last update, or before) is forgotten. (One brought back by an undo has its ground again.)
-    void new_zone(const std::string& name);
+    void new_zone(const world::WeatherZone& zone);
+    // Some of a zone's ground set from now on, the rest as it is (also of one made since the last update).
+    void change_zone_ground(const std::string& name, std::optional<float> wetness, std::optional<float> snow_cover, std::optional<float> ice);
+    // A loaded game's: the ground of its zones that the scene has not (an undo may bring them back).
+    void keep_gone_zones(std::span<const std::pair<std::string, world::Ground>> grounds, std::span<const world::WeatherZone> zones);
     // Seconds left of a zone's change under way (0: none).
     double zone_remaining(const std::string& name) const;
 
@@ -141,7 +145,13 @@ private:
     std::vector<std::pair<std::string, world::Ground>> m_zone_ground; // set_zone_ground's for zones not seen yet
     void follow_zones(std::span<const world::WeatherZone> zones, double seconds, bool restart);
     void lay_ground();
-    std::vector<std::pair<std::string, world::Ground>> m_zones_gone; // the ground of zones taken away (the last k_max_weather_zones)
+    struct Gone {
+        std::string name;
+        std::optional<DVec3> at; // where it was (two of one name stand apart; a saved one's place is not known)
+        world::Ground ground;
+        bool is(const world::WeatherZone& z) const { return name == z.name && (!at || (at->x == z.x && at->z == z.z)); }
+    };
+    std::vector<Gone> m_zones_gone; // the ground of zones taken away (the last k_max_weather_zones)
 };
 
 // Metres the cloud pattern repeats over.

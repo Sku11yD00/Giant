@@ -10105,12 +10105,12 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
         if (aurora_draw.count > 0) {
             push.target_b = aurora_draw.first;
             cmd.push(push);
-            cmd.dispatch(groups(k_aurora_map_size), groups(aurora_draw.count));
+            cmd.dispatch(k_aurora_map_size / 16, aurora_draw.count / 16); // (cs_aurora's groups are 16 square)
         }
         if (aurora_draw.soft) { // (other rows of it: neither waits for the other)
             push.target_b = k_aurora_map_size;
             cmd.push(push);
-            cmd.dispatch(groups(k_aurora_soft_size), groups(k_aurora_soft_size));
+            cmd.dispatch(k_aurora_soft_size / 16, k_aurora_soft_size / 16);
         }
         push.target_b = 0u;
         cmd.barrier(m_aurora_map, rhi::ResourceState::shader_read);

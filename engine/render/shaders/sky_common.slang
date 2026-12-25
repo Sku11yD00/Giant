@@ -1251,9 +1251,12 @@ float cloud_shadow(Sky s, float3 p) {
     const float2 uv = (q - s.shadow_origin) / s.shadow_size;
     // Past the map (far off, or a low sun's long shadows), the clouds' mean
     // shade, faded into over the map's outer tenth: no hard edge.
-    const float mean = cloud_mean_shade_of(s, cloud_here(s, q));
     const float2 edge = min(uv, 1.0 - uv);
     const float inside = saturate(min(edge.x, edge.y) * 10.0);
+    float mean = 0.0;
+    if (inside < 1.0) {
+        mean = cloud_mean_shade_of(s, cloud_here(s, q));
+    }
     if (inside <= 0.0) {
         return lerp(1.0, mean, overhead);
     }
@@ -1288,81 +1291,124 @@ float fog_depth(Sky s, float3 dir, float density, float b, float t0, float t1) {
     return isfinite(depth) ? clamp(depth, 0.0, 1.0e6) : 1.0e6;
 }
 
-// Fog along a ray from the camera to `distance`: what is left of what lies there. Inside a
+// Fog along a ray from the camera: what is left of what lies `distance` metres on. Inside a
 // weather zone its own fog takes the place of what is there without it (the scene's, or an
 // earlier zone's), as fog_density_at has it: the ray is taken in the pieces the zones' rims cut
 // it into, each fog's depth over a piece in closed form. A zone's edge is three rims one in
 // another, each its share of the way in, so it has no outline.
+// Asked for one distance after another along the same ray (a march's samples), the walk goes on
+// from the last piece's start and not from the camera; a nearer one starts it again.
 static const float k_zone_rims[4] = { 0.0, 0.2592593, 0.7407407, 1.0 }; // (smoothstep's rise over each third)
-float fog_transmittance(Sky s, float3 dir, float distance) {
+static const float k_fog_end = 1.0e9;
+struct FogWalk {
+    float2 rims[k_max_sky_zones * 3u]; // where the ray is inside each zone's rims, the outermost first (none: 0 to 0)
+    uint all;    // the zones it meets, a bit each
+    uint left;   // those it has not come out of yet
+    float from;  // where the piece begins that the walk is in
+    float depth; // the fog's depth to there
+};
+
+// `limit`: metres past which it will not be asked.
+FogWalk fog_walk(Sky s, float3 dir, float limit) {
+    FogWalk w;
+    w.all = 0u;
+    w.from = 0.0;
+    w.depth = 0.0;
+    if (s.zone_count > 0u && s.fog_density > 0.0) {
+        const float flat2 = dot(dir.xz, dir.xz);
+        [loop] for (uint left = s.zones_on; left != 0u; left &= left - 1u) {
+            const uint i = firstbitlow(left);
+            const float4 shape = sky_zone(s, i, 0u);
+            const float along = dot(shape.xy, dir.xz);
+            const float middle = dot(shape.xy, shape.xy);
+            [unroll] for (uint k = 0u; k < 3u; ++k) {
+                const float rim = shape.z - shape.w * ((float(k) + 0.5) / 3.0);
+                // (Straight up or down: all of the ray in it or none.)
+                float t0 = 0.0;
+                float t1 = middle < rim * rim ? k_fog_end : 0.0;
+                if (flat2 > 1e-8) {
+                    const float under = along * along - flat2 * (middle - rim * rim);
+                    const float half = sqrt(max(under, 0.0));
+                    t0 = max((along - half) / flat2, 0.0);
+                    t1 = under > 0.0 ? (along + half) / flat2 : 0.0;
+                }
+                const bool in_it = t1 > t0 && t0 < limit;
+                w.rims[i * 3u + k] = in_it ? float2(t0, t1) : float2(0.0, 0.0);
+                if (in_it) {
+                    w.all |= 1u << i;
+                }
+            }
+        }
+    }
+    w.left = w.all;
+    return w;
+}
+
+float fog_walk_to(Sky s, float3 dir, inout FogWalk w, float distance) {
     if (s.fog_density <= 0.0) {
         return 1.0;
     }
-    if (s.zone_count == 0u) {
-        return exp(-fog_depth(s, dir, s.fog_density, s.fog_falloff, 0.0, distance));
+    if (w.all == 0u) {
+        const float2 fog = s.zone_count == 0u ? float2(s.fog_density, s.fog_falloff) : s.outside_fog;
+        return exp(-fog_depth(s, dir, fog.x, fog.y, 0.0, distance));
     }
-    // Where the ray is inside each zone's rims (none: from 0 to 0).
-    float2 rims[k_max_sky_zones * 3u];
-    [unroll] for (uint n = 0u; n < k_max_sky_zones * 3u; ++n) {
-        rims[n] = float2(0.0, 0.0);
+    if (distance < w.from) {
+        w.left = w.all;
+        w.from = 0.0;
+        w.depth = 0.0;
     }
-    const float flat2 = dot(dir.xz, dir.xz);
-    uint met = 0u;
-    [loop] for (uint left = s.zones_on; left != 0u; left &= left - 1u) {
-        const uint i = firstbitlow(left);
-        const float4 shape = sky_zone(s, i, 0u);
-        const float along = dot(shape.xy, dir.xz);
-        const float middle = dot(shape.xy, shape.xy);
-        [unroll] for (uint k = 0u; k < 3u; ++k) {
-            const float rim = shape.z - shape.w * ((float(k) + 0.5) / 3.0);
-            // (Straight up or down: all of the ray in it or none.)
-            float t0 = 0.0;
-            float t1 = middle < rim * rim ? distance : 0.0;
-            if (flat2 > 1e-8) {
-                const float under = along * along - flat2 * (middle - rim * rim);
-                const float half = sqrt(max(under, 0.0));
-                t0 = max((along - half) / flat2, 0.0);
-                t1 = under > 0.0 ? min((along + half) / flat2, distance) : 0.0;
-            }
-            if (t1 > t0) {
-                rims[i * 3u + k] = float2(t0, t1);
-                met |= 1u << i;
-            }
-        }
-    }
-    float depth = 0.0;
-    float from = 0.0;
-    [loop] for (uint piece = 0u; piece < k_max_sky_zones * 6u + 1u && from < distance && depth < 20.0; ++piece) {
-        float to = distance;
-        [loop] for (uint cut = met; cut != 0u; cut &= cut - 1u) {
-            const uint i = firstbitlow(cut);
-            [unroll] for (uint k = 0u; k < 3u; ++k) {
-                const float2 r = rims[i * 3u + k];
-                to = r.x > from ? min(to, r.x) : (r.y > from ? min(to, r.y) : to);
-            }
-        }
+    [loop] for (uint piece = 0u; piece < k_max_sky_zones * 6u + 1u && w.from < distance && w.depth < 20.0; ++piece) {
         // The last zone's share first, what it leaves to those under it, the rest the scene's.
-        const float mid = 0.5 * (from + to);
+        // (Which rims a piece is in is told by its start: a rim's near end counts in, its far one out.)
+        float to = k_fog_end;
+        float2 fogs[k_max_sky_zones]; // of those it is in, the last first
+        float shares[k_max_sky_zones];
+        uint count = 0u;
         float share = 1.0;
-        [loop] for (uint over = met; over != 0u && share > 0.0;) {
+        [loop] for (uint over = w.left; over != 0u;) {
             const uint i = firstbithigh(over);
             over &= ~(1u << i);
-            uint inside = 0u;
-            [unroll] for (uint k = 0u; k < 3u; ++k) {
-                const float2 r = rims[i * 3u + k];
-                inside += mid > r.x && mid < r.y ? 1u : 0u;
+            const float2 outer = w.rims[i * 3u];
+            if (outer.y <= w.from) { // (come out of)
+                w.left &= ~(1u << i);
+                continue;
             }
-            if (inside > 0u) {
+            if (outer.x > w.from) { // (ahead)
+                to = min(to, outer.x);
+                continue;
+            }
+            uint inside = 1u;
+            to = min(to, outer.y);
+            [unroll] for (uint k = 1u; k < 3u; ++k) {
+                const float2 r = w.rims[i * 3u + k];
+                to = r.x > w.from ? min(to, r.x) : (r.y > w.from ? min(to, r.y) : to);
+                inside += w.from >= r.x && w.from < r.y ? 1u : 0u;
+            }
+            if (share > 0.0) {
                 const float own = k_zone_rims[inside] * sky_zone(s, i, 48u).y;
-                const float2 fog = sky_zone(s, i, 32u).xy;
-                depth += share * own * fog_depth(s, dir, fog.x, fog.y, from, to);
+                fogs[count] = sky_zone(s, i, 32u).xy;
+                shares[count] = share * own;
                 share *= 1.0 - own;
+                ++count;
             }
         }
-        depth += share * fog_depth(s, dir, s.outside_fog.x, s.outside_fog.y, from, to);
-        from = to;
+        const float end = min(to, distance);
+        float depth = share > 0.0 ? share * fog_depth(s, dir, s.outside_fog.x, s.outside_fog.y, w.from, end) : 0.0;
+        [loop] for (uint n = 0u; n < count; ++n) {
+            depth += shares[n] * fog_depth(s, dir, fogs[n].x, fogs[n].y, w.from, end);
+        }
+        if (to > distance) { // (part of the piece: the next asked goes on from its start)
+            return exp(-(w.depth + depth));
+        }
+        w.depth += depth;
+        w.from = to;
     }
-    return exp(-depth);
+    return exp(-w.depth);
+}
+
+float fog_transmittance(Sky s, float3 dir, float distance) {
+    FogWalk w = fog_walk(s, dir, distance);
+    return fog_walk_to(s, dir, w, distance);
 }
 
 // The fog's density (per metre) at a camera-relative point.

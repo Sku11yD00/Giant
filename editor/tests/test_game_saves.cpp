@@ -2679,6 +2679,10 @@ GIANT_TEST("game saves: each weather zone's ground is kept; one a save does not 
         GIANT_CHECK(run("load_game", {{"slot", "one"}, {"wait", true}}).ok);
         settle(5);
         GIANT_CHECK(weather.zones().empty() && weather.shown().has_value());
+        // Brought back by an undo it has the ground it was saved with.
+        GIANT_CHECK(run("undo").ok);
+        settle(1);
+        GIANT_CHECK(!weather.zones().empty() && std::abs(weather.zones()[0].ground.snow_cover - 0.75f) < 0.01f);
     }
     std::error_code ignored;
     std::filesystem::remove_all(folder, ignored);

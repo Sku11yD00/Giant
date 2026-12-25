@@ -73,13 +73,40 @@ void WeatherState::transition_zone(std::string name, double seconds) {
     m_zone_seconds.emplace_back(std::move(name), seconds);
 }
 
-void WeatherState::new_zone(const std::string& name) {
-    for (Zone& z : m_zones) {
-        if (z.zone.name == name) z.zone.name.clear(); // (no zone's name: the next update makes it)
+void WeatherState::new_zone(const world::WeatherZone& zone) {
+    std::erase_if(m_zones_gone, [&](const Gone& g) { return g.is(zone); });
+    for (usize i = 0; i < m_zones.size(); ++i) {
+        if (m_zones[i].zone.name != zone.name) continue;
+        const world::WeatherZone& was = m_tracks[i].target;
+        if (was.x != zone.x || was.z != zone.z) m_zones_gone.push_back({zone.name, DVec3{was.x, 0.0, was.z}, m_zones[i].ground});
+        m_zones[i].zone.name.clear(); // (no zone's name: the next update makes it)
     }
-    const auto named = [&](const auto& one) { return one.first == name; };
-    std::erase_if(m_zones_gone, named);
-    std::erase_if(m_zone_ground, named);
+    std::erase_if(m_zone_ground, [&](const auto& one) { return one.first == zone.name; });
+}
+
+void WeatherState::keep_gone_zones(std::span<const std::pair<std::string, world::Ground>> grounds, std::span<const world::WeatherZone> zones) {
+    m_zones_gone.clear();
+    for (const auto& [name, ground] : grounds) {
+        const bool there = std::any_of(zones.begin(), zones.end(), [&](const world::WeatherZone& z) { return z.name == name; });
+        if (!there) m_zones_gone.push_back({name, std::nullopt, held(ground)});
+    }
+}
+
+void WeatherState::change_zone_ground(const std::string& name, std::optional<float> wetness, std::optional<float> snow_cover, std::optional<float> ice) {
+    const auto changed = [&](world::Ground g) {
+        g.wetness = wetness.value_or(g.wetness);
+        g.snow_cover = snow_cover.value_or(g.snow_cover);
+        g.ice = ice.value_or(g.ice);
+        return held(g);
+    };
+    for (Zone& z : m_zones) {
+        if (z.zone.name != name) continue;
+        z.ground = changed(z.ground);
+        lay_ground();
+    }
+    for (auto& [n, ground] : m_zone_ground) {
+        if (n == name) ground = changed(ground);
+    }
 }
 
 double WeatherState::zone_remaining(const std::string& name) const {
@@ -123,7 +150,13 @@ void WeatherState::follow_zones(std::span<const world::WeatherZone> zones, doubl
         m_zones_gone.clear();
     }
     bool same = zones.size() == m_zones.size();
-    for (usize i = 0; same && i < zones.size(); ++i) same = zones[i].name == m_zones[i].zone.name;
+    for (usize i = 0; same && i < zones.size(); ++i) {
+        same = zones[i].name == m_zones[i].zone.name;
+        // (Moved to where one of its name stood that is gone: that one, brought back.)
+        if (same && !(m_tracks[i].target == zones[i])) {
+            same = std::none_of(m_zones_gone.begin(), m_zones_gone.end(), [&](const Gone& g) { return g.is(zones[i]); });
+        }
+    }
     const auto asked = [this](const std::string& name) -> const double* {
         for (const auto& [n, s] : m_zone_seconds)
             if (n == name) return &s;
@@ -137,7 +170,11 @@ void WeatherState::follow_zones(std::span<const world::WeatherZone> zones, doubl
         m_tracks.clear();
         for (const world::WeatherZone& z : zones) {
             const auto at = std::find_if(had.begin(), had.end(), [&](const Zone& h) { return h.zone.name == z.name; });
-            if (at != had.end()) {
+            const auto gone = std::find_if(m_zones_gone.begin(), m_zones_gone.end(), [&](const Gone& g) { return g.is(z); });
+            // (Of the same name, but another that stood here before: undone back to that one.)
+            const bool back = gone != m_zones_gone.end() && at != had.end() &&
+                              (tracks[static_cast<usize>(at - had.begin())].target.x != z.x || tracks[static_cast<usize>(at - had.begin())].target.z != z.z);
+            if (at != had.end() && !back) {
                 m_tracks.push_back(std::move(tracks[static_cast<usize>(at - had.begin())]));
                 m_zones.push_back(std::move(*at));
                 m_tracks.back().target.name = z.name; // (its place in the list is found by it)
@@ -146,9 +183,8 @@ void WeatherState::follow_zones(std::span<const world::WeatherZone> zones, doubl
                 continue;
             }
             Zone made{arrived(z), {z.weather.wetness, z.weather.snow_cover, z.weather.ice}, 0.0f};
-            const auto gone = std::find_if(m_zones_gone.begin(), m_zones_gone.end(), [&](const auto& g) { return g.first == z.name; });
             if (gone != m_zones_gone.end()) {
-                made.ground = gone->second; // (its removal undone)
+                made.ground = gone->ground; // (its removal undone)
                 m_zones_gone.erase(gone);
             }
             Track track;
@@ -163,8 +199,9 @@ void WeatherState::follow_zones(std::span<const world::WeatherZone> zones, doubl
             m_zones.push_back(std::move(made));
             m_tracks.push_back(std::move(track));
         }
-        for (Zone& h : had) {
-            if (!h.zone.name.empty()) m_zones_gone.emplace_back(std::move(h.zone.name), h.ground);
+        for (usize i = 0; i < had.size(); ++i) {
+            const world::WeatherZone& was = tracks[i].target;
+            if (!had[i].zone.name.empty()) m_zones_gone.push_back({had[i].zone.name, DVec3{was.x, 0.0, was.z}, had[i].ground});
         }
         if (m_zones_gone.size() > world::k_max_weather_zones) {
             m_zones_gone.erase(m_zones_gone.begin(), m_zones_gone.end() - static_cast<std::ptrdiff_t>(world::k_max_weather_zones));

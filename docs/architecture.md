@@ -3274,8 +3274,9 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   which nothing drifts by a texel's width to speak of), all of it when the
   pole or the clock jumps, none of it in a pause. While its strength changes
   every texel moves: a soft map of half the side, whole each frame (a quarter
-  of the work), then stands in, blended over in 0.4 s as a change starts and
-  as it ends (swapped in one frame, the sharpness jumped).
+  of the work), then stands in. As a change starts the sharp map fades out as
+  it last was; as it ends it is filled strip by strip unseen and blended back
+  in (0.3 s each), so neither the sharpness nor the work a frame jumps.
   The rainbow
   (`Weather::rainbow`, 1 by default; `rainbow` in sky_common.slang, after the
   clouds and fog in `under_sky`) is light added round the point opposite the
@@ -11386,7 +11387,9 @@ somewhere goes by its place: `cloud_here` (the march, its light and the
 cloud shadow map; a zone's clouds reach 800 m past its rim, as they hang
 kilometres up), `ground_here` (wet, snowy and icy surfaces, water) and the
 fog, whose depth along a ray is taken in the pieces the zones' rims cut it
-into, each in closed form, the edge as three rims one in another. The cloud
+into, each in closed form, the edge as three rims one in another. A
+ray's samples share one walk through those pieces (`FogWalk`: each goes on
+from the last). The cloud
 march leaves out the zones its ray does not come by (`zones_along`).
 Falling rain and snow are in that fog (`world::snow_haze`), so a snowfall
 is a pale curtain from outside. With

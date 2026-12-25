@@ -41,38 +41,38 @@ void cs_sky_view(uint3 id : SV_DispatchThreadID) {
 // from its size on the soft map under it. A curtain's edge is hard, and one look a texel drew it
 // in steps that showed as teeth on a 4K screen: a texel unlike one beside it is the mean of four
 // looks across it (the group's own texels and the ring round them are looked at first).
-groupshared float g_aurora[100]; // 10 x 10: how bright each is
+groupshared float g_aurora[324]; // 18 x 18: how bright each is
 float3 aurora_texel(Sky s, float2 at, bool soft) {
     const float size = soft ? k_aurora_soft_size : k_aurora_map_size;
     return aurora_light(s, aurora_map_dir(saturate((at - float2(0.0, soft ? k_aurora_map_size : 0.0)) / size)));
 }
 [shader("compute")]
-[numthreads(8, 8, 1)]
+[numthreads(16, 16, 1)]
 void cs_aurora(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 own : SV_GroupThreadID, uint index : SV_GroupIndex) {
     const Sky s = load_sky(push.params, push.params_offset);
     const bool soft = push.target_b >= uint(k_aurora_map_size);
-    const float2 corner = float2(group.xy * 8u + uint2(0u, push.target_b)); // the group's first texel
+    const float2 corner = float2(group.xy * 16u + uint2(0u, push.target_b)); // the group's first texel
     float3 light = float3(0.0, 0.0, 0.0);
-    // This thread's own texel, then (36 of the 64) one of the ring.
+    // This thread's own texel, then (64 of the 256) one of the ring, its corners left out.
     [loop] for (uint turn = 0u; turn < 2u; ++turn) {
         int2 cell = int2(own.xy) + 1;
         if (turn == 1u) {
-            if (index >= 36u) {
+            if (index >= 64u) {
                 break;
             }
-            const int along = int(index % 9u);
-            const uint side = index / 9u;
-            cell = side == 0u ? int2(along, 0) : (side == 1u ? int2(9, along) : (side == 2u ? int2(9 - along, 9) : int2(0, 9 - along)));
+            const int along = int(index % 16u) + 1;
+            const uint side = index / 16u;
+            cell = side == 0u ? int2(along, 0) : (side == 1u ? int2(17, along) : (side == 2u ? int2(along, 17) : int2(0, along)));
         }
         const float3 c = aurora_texel(s, corner + float2(cell) - 0.5, soft);
-        g_aurora[cell.y * 10 + cell.x] = c.r + c.g + c.b;
+        g_aurora[cell.y * 18 + cell.x] = c.r + c.g + c.b;
         light = turn == 0u ? c : light;
     }
     GroupMemoryBarrierWithGroupSync();
-    const uint here = (own.y + 1u) * 10u + own.x + 1u;
+    const uint here = (own.y + 1u) * 18u + own.x + 1u;
     const float mine = g_aurora[here];
-    const float least = min(min(g_aurora[here - 1u], g_aurora[here + 1u]), min(g_aurora[here - 10u], g_aurora[here + 10u]));
-    const float most = max(max(g_aurora[here - 1u], g_aurora[here + 1u]), max(g_aurora[here - 10u], g_aurora[here + 10u]));
+    const float least = min(min(g_aurora[here - 1u], g_aurora[here + 1u]), min(g_aurora[here - 18u], g_aurora[here + 18u]));
+    const float most = max(max(g_aurora[here - 1u], g_aurora[here + 1u]), max(g_aurora[here - 18u], g_aurora[here + 18u]));
     if (max(most, mine) - min(least, mine) > 0.1 * max(most, mine) + 0.002) {
         static const float2 k_across[4] = { float2(-0.125, -0.375), float2(0.375, -0.125), float2(0.125, 0.375), float2(-0.375, 0.125) };
         light = float3(0.0, 0.0, 0.0);
@@ -838,6 +838,10 @@ float3 air_depth_to(AirAlong a, float far) {
     return a.rate_r * lr + float3(a.rate_m, a.rate_m, a.rate_m) * lm;
 }
 
+// This thread's one walk through the fog along its ray (air_along starts it; the storms' and
+// the layer's samples go on with it).
+static FogWalk g_fog_walk;
+
 AirAlong air_along(Sky s, float3 dir) {
     AirAlong a;
     a.on = (s.atmosphere & 2u) != 0u;
@@ -876,6 +880,9 @@ AirAlong air_along(Sky s, float3 dir) {
         // (To the ground looking down, else out of the air.)
         a.most = dir.y < -1e-4 ? min(h / -dir.y, 3.0e5) : 3.0e5;
     }
+    if (a.fog_on) {
+        g_fog_walk = fog_walk(s, dir, 30000.0);
+    }
     // The storm's shade the ray meets first (the camera's own before all: the air and the fog
     // are nearly all in the first kilometres), of two the camera is in the longer.
     bool found = false;
@@ -905,8 +912,8 @@ AirAlong air_along(Sky s, float3 dir) {
             a.shade1 = air_depth_to(a, a.sh1).g;
         }
         if (a.fog_on) {
-            a.fog0 = fog_transmittance(s, dir, min(a.sh0, 30000.0));
-            a.fog1 = fog_transmittance(s, dir, min(a.sh1, 30000.0));
+            a.fog0 = fog_walk_to(s, dir, g_fog_walk, min(a.sh0, 30000.0));
+            a.fog1 = fog_walk_to(s, dir, g_fog_walk, min(a.sh1, 30000.0));
         }
     }
     return a;
@@ -936,7 +943,7 @@ float3 through_air(Sky s, AirAlong a, float3 in_light, float t) {
     }
     if (a.fog_on) {
         const float reach = min(t, 30000.0); // (as far as the fog goes over the scene)
-        const float through = fog_transmittance(s, a.dir, reach);
+        const float through = fog_walk_to(s, a.dir, g_fog_walk, reach);
         const float lit = fog_lit_to(a, reach, through);
         seen = seen * through + (a.fog * lit + a.fog_shade * (1.0 - lit)) * (1.0 - through);
     }
@@ -1353,7 +1360,7 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
     float fog_lit = 1.0;
     if (air.fog_on) {
         const float reach = min(scene, 30000.0);
-        fog_lit = fog_lit_to(air, reach, fog_transmittance(s, dir, reach));
+        fog_lit = fog_lit_to(air, reach, fog_walk_to(s, dir, g_fog_walk, reach));
     }
     write_texture(push.target_b)[id.xy] = float4(first, scene_km, end_km, fog_lit);
 }

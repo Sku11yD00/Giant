@@ -13820,6 +13820,20 @@ GIANT_TEST("render: d3d12 a weather zone is where it stands: its snow, fog and c
     const Apart over = apart(both, thin), some = apart(thin, plain_north);
     std::printf("weather zone: a thin bank over a dense one, %d pixels off the thin one alone; it changes %d\n", over.many, some.many);
     GIANT_CHECK(over.many == 0 && some.many > 100);
+    // Zones in it (a part of the way strong, over each other and over its rim's inside) of the very same
+    // fog change nothing of it: every piece of the ray is some zone's, once.
+    frame.sky.zone_count = 4;
+    for (u32 i = 1; i < 4; ++i) {
+        frame.sky.zones[i] = frame.sky.zones[0];
+        frame.sky.zones[i].x = 150.0 * i - 300.0;
+        frame.sky.zones[i].z = -250.0 * i;
+        frame.sky.zones[i].radius = 300.0f + 100.0f * static_cast<float>(i);
+        frame.sky.zones[i].edge = 200.0f;
+        frame.sky.zones[i].strength = 0.3f * static_cast<float>(i);
+    }
+    const Apart within = apart(look(eye, 0.0f, 0.0f), thin);
+    std::printf("weather zones: three of the same fog in a bank, %d pixels off it alone (most %d)\n", within.many, within.most);
+    GIANT_CHECK(within.many == 0);
     // Cloud over a place to the north alone, looking up that way; blue the other way.
     frame.sky.zones[0] = {0.0, -4000.0, 2000.0f, 200.0f, 1.0f, {}};
     const std::vector<u8> clear_north = look(eye, 0.0f, 25.0f), clear_south = look(eye, 180.0f, 25.0f);
