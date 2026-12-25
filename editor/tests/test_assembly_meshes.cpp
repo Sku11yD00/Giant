@@ -7,11 +7,13 @@
 #include "giant_test.h"
 #include "gltf_test_files.h"
 
+#include <chrono>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <random>
 #include <string>
+#include <thread>
 
 using namespace giant;
 using namespace giant::editor;
@@ -249,4 +251,135 @@ GIANT_TEST("assembly meshes: a kit made of a file whole has a piece for each mat
     GIANT_CHECK(plain.ok && plain.value["pieces"] == 1);
     std::error_code ignored;
     fs::remove_all(dir, ignored);
+}
+
+namespace {
+// Polled as the editor's frames do until `path` is there; the longest poll in ms.
+double poll_until(MeshLibrary& meshes, const std::string& path, bool again = false) {
+    double longest = 0.0;
+    for (int frame = 0; frame < 60000 && !meshes.load_later(path, again).done; ++frame) {
+        const auto start = std::chrono::steady_clock::now();
+        meshes.poll();
+        longest = std::max(longest, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return longest;
+}
+} // namespace
+
+GIANT_TEST("assembly meshes: a tree read in the background is the tree load gives, and is never there without its cut meshes") {
+    const std::string path = "@assembly/broadleaf/3/wood";
+    MeshLibrary at_once{nullptr};
+    const MeshLibrary::Loaded want = at_once.load(path);
+    GIANT_CHECK(want.mesh != nullptr && want.mesh->chop != nullptr);
+    if (want.mesh == nullptr || want.mesh->chop == nullptr) return;
+    // (Into a renderer, on the device that draws nothing.)
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    const std::unique_ptr<rhi::Device> device = rhi::create_device(desc);
+    const std::unique_ptr<render::Renderer> renderer = render::Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    MeshLibrary meshes{renderer.get()};
+    GIANT_CHECK(!meshes.load_later(path).done && meshes.loading().size() == 1);
+    GIANT_CHECK(!meshes.load_later(path).done && meshes.loading().size() == 1); // (asked twice: one load)
+    bool whole = true;
+    for (int frame = 0; frame < 60000 && !meshes.load_later(path).done; ++frame) {
+        meshes.poll();
+        const MeshLibrary::Mesh* there = meshes.find(path);
+        whole = whole && (there == nullptr || there->chop != nullptr);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    const MeshLibrary::Loading got = meshes.load_later(path);
+    GIANT_CHECK(whole && got.done && got.loaded.mesh != nullptr && got.loaded.mesh == meshes.find(path));
+    GIANT_CHECK(got.meshes > 0 && got.meshes_made == got.meshes && meshes.loading().empty());
+    if (got.loaded.mesh == nullptr || got.loaded.mesh->chop == nullptr) return;
+    GIANT_CHECK(got.loaded.mesh->id != render::k_no_mesh && !got.loaded.mesh->assembly_parts.empty());
+    GIANT_CHECK(meshes.meshes().size() == at_once.meshes().size());
+    for (const std::unique_ptr<MeshLibrary::Mesh>& m : at_once.meshes()) {
+        const MeshLibrary::Mesh* same = meshes.find(m->path);
+        GIANT_CHECK(same != nullptr && same->triangles == m->triangles && same->clusters == m->clusters && same->levels == m->levels &&
+                    same->box_min == m->box_min && same->box_max == m->box_max);
+    }
+    GIANT_CHECK(got.loaded.mesh->chop->bark.size() == want.mesh->chop->bark.size() && got.loaded.mesh->chop->radius == want.mesh->chop->radius);
+    meshes.forget_loading(path);
+    GIANT_CHECK(meshes.load_later(path).done); // (there: nothing is read)
+    // Read again in the background: where it was, its cut meshes too.
+    const usize count = meshes.meshes().size();
+    const MeshLibrary::Mesh* const top = got.loaded.mesh->chop->top;
+    const u64 version = meshes.version();
+    const double longest = poll_until(meshes, path, true);
+    GIANT_CHECK(meshes.load_later(path, true).loaded.mesh == got.loaded.mesh && meshes.meshes().size() == count && meshes.version() > version);
+    GIANT_CHECK(got.loaded.mesh->chop != nullptr && got.loaded.mesh->chop->top == top);
+    std::printf("  %zu meshes handed over; the longest poll %.2f ms\n", count, longest);
+}
+
+GIANT_TEST("assembly meshes: loads in the background asked for by hand, let go, failed and many at once") {
+    const std::string wood = "@assembly/conifer/4/wood";
+    {
+        // Asked for at once while on its way: finished then and there, once.
+        MeshLibrary meshes{nullptr};
+        (void)meshes.load_later(wood);
+        meshes.poll();
+        const MeshLibrary::Loaded now = meshes.load(wood);
+        GIANT_CHECK(now.mesh != nullptr && now.mesh->chop != nullptr && meshes.load_later(wood).done);
+        GIANT_CHECK(meshes.load_later(wood).loaded.mesh == now.mesh);
+        // Still waiting for its turn (never polled), and read again by hand while on its way.
+        (void)meshes.load_later("@tree/broadleaf/9/leaves");
+        GIANT_CHECK(meshes.load("@tree/broadleaf/9/leaves").mesh != nullptr);
+        meshes.forget_loading(wood);
+        (void)meshes.load_later(wood, true);
+        meshes.poll();
+        GIANT_CHECK(meshes.reload(wood).mesh == now.mesh && meshes.loading().empty());
+    }
+    {
+        // Let go of in the middle of it.
+        MeshLibrary meshes{nullptr};
+        (void)meshes.load_later(wood);
+        (void)meshes.load_later("@assembly/broadleaf/5/leaves");
+        meshes.poll();
+    }
+    MeshLibrary meshes{nullptr};
+    (void)poll_until(meshes, "no/such.assembly");
+    const MeshLibrary::Loading failed = meshes.load_later("no/such.assembly");
+    GIANT_CHECK(failed.done && failed.loaded.mesh == nullptr && failed.loaded.error.find("could not open") != std::string::npos);
+    meshes.forget_loading("no/such.assembly");
+    GIANT_CHECK(!meshes.load_later("no/such.assembly").done); // (a failure is not kept: tried again)
+    std::vector<std::string> many;
+    for (int seed = 0; seed < 3; ++seed) {
+        for (const char* what : {"wood", "leaves"}) many.push_back("@tree/conifer/" + std::to_string(seed) + "/" + what);
+        many.push_back("@assembly/broadleaf/" + std::to_string(seed) + "/leaves");
+    }
+    for (const std::string& path : many) (void)meshes.load_later(path);
+    for (const std::string& path : many) (void)poll_until(meshes, path);
+    for (const std::string& path : many) GIANT_CHECK(meshes.find(path) != nullptr);
+    GIANT_CHECK(meshes.loading().empty());
+}
+
+GIANT_TEST("assembly meshes: a kit of a file read in the background is made when its meshes are there") {
+    ai::CommandRegistry commands;
+    MeshLibrary meshes{nullptr};
+    EditorState state;
+    state.meshes = &meshes;
+    register_scene_commands(commands, state);
+    const auto run = [&](const char* name, const ai::Json& args) { return commands.execute(name, args, {}); };
+    const ai::Json ask{{"name", "oak"}, {"from_file", "@assembly/broadleaf/7/wood"}, {"background", true}, {"replace", true}};
+    ai::CommandResult made = run("create_kit", ask);
+    GIANT_CHECK(made.ok && made.value.value("loading", false) && made.value["meshes"].size() == 1 && state.scene.find_kit("oak") == nullptr);
+    GIANT_CHECK(run("list_meshes", ai::Json::object()).value["loading"].size() == 1);
+    for (int frame = 0; frame < 60000 && made.ok && made.value.value("loading", false); ++frame) {
+        meshes.poll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        made = run("create_kit", ask);
+    }
+    GIANT_CHECK(made.ok && made.value["pieces"] == 1 && made.value["import_seconds"].get<double>() > 0.0);
+    GIANT_CHECK(state.scene.find_kit("oak") != nullptr);
+    GIANT_CHECK(!run("create_kit", {{"name", "x"}, {"pieces", {{{"shape", "cube"}}}}, {"background", true}}).ok);
+    ai::CommandResult mesh = run("import_mesh", {{"path", "no/such.glb"}, {"background", true}});
+    for (int frame = 0; frame < 60000 && mesh.ok; ++frame) {
+        meshes.poll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        mesh = run("import_mesh", {{"path", "no/such.glb"}, {"background", true}});
+    }
+    GIANT_CHECK(!mesh.ok && mesh.error.find("no/such.glb") != std::string::npos);
 }

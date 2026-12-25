@@ -39,8 +39,8 @@
 #include "giant/render/renderer.h"
 #include "giant/world/scene.h"
 
+#include <atomic>
 #include <filesystem>
-#include <future>
 #include <map>
 #include <memory>
 #include <optional>
@@ -276,8 +276,7 @@ public:
 
     // Without a renderer (tests), meshes are imported and measured only.
     // `clusters`: the folder big meshes' built clusters are kept in (cluster_cache.h); empty: none kept.
-    explicit MeshLibrary(render::Renderer* renderer, std::filesystem::path clusters = {})
-        : m_renderer(renderer), m_clusters(std::move(clusters)) {}
+    explicit MeshLibrary(render::Renderer* renderer, std::filesystem::path clusters = {});
     const ClusterCache& cluster_cache() const { return m_clusters; }
     ~MeshLibrary();
     MeshLibrary(const MeshLibrary&) = delete;
@@ -294,6 +293,32 @@ public:
     // already loaded are skipped unless `reload`. What no load takes is dropped by forget_read.
     void read_file_objects(const std::string& file, std::span<const std::string> objects, bool reload);
     void forget_read() { m_read_objects.clear(); }
+    // Loads (`again`: reloads) it in the background: read and made on other threads while the
+    // editor goes on, then handed to the renderer a few meshes a frame (poll). Asked again it says
+    // how far it is; once done it says so, with what load would give, until it is taken
+    // (forget_loading), so whoever waits for several can ask for each until all are there. A file
+    // loaded already is there at once. load and reload of a file on its way finish it on the spot.
+    struct Loading {
+        bool done = false;
+        Loaded loaded;            // once done
+        float seconds = 0.0f;     // since it was asked for (done: what it took)
+        u32 meshes_made = 0;      // a choppable tree's cut meshes and itself, made so far
+        u32 meshes = 0;           // of so many (0: not known yet)
+    };
+    Loading load_later(std::string_view path, bool again = false);
+    void forget_loading(std::string_view path);
+    // Once a frame, on the main thread: hands over what is made, for about `ms` at most, and
+    // starts what waits (k_most_loading at a time, each on a few threads).
+    void poll(double ms = k_poll_ms);
+    // What is on its way, in the order asked for: path and how far.
+    std::vector<std::pair<std::string, Loading>> loading() const;
+    static constexpr double k_poll_ms = 2.0;
+    // No more than so many meshes handed over a frame: each is three small copies on the GPU, and
+    // the device keeps 256 between two frames before it waits for one.
+    static constexpr u32 k_poll_meshes = 32;
+    static constexpr usize k_most_loading = 2;
+    // Done and not asked about for so long: let go (the mesh stays).
+    static constexpr float k_forget_seconds = 600.0f;
     const Mesh* find(std::string_view path) const;
     // Its counts, for take_snapshot (live_snapshot.h).
     void report_live(LiveReport& report) const;
@@ -340,8 +365,24 @@ public:
 
 private:
     Loaded import(const std::string& path, Mesh* replace);
-    // A wood assembly's chop meshes imported (again, when it is) and named in its Mesh::chop.
-    void import_chop(Mesh& mesh, bool again);
+    // Import in two halves: prepare does all that takes time, on any thread (it reads files and
+    // the cluster cache and changes nothing of the library or the renderer); commit hands what it
+    // made to the renderer and the library, on the main thread. `work`: what a chop mesh is made
+    // from, held by its tree's import. `job`: told how far it is, and asked whether to give up (between steps).
+    struct Prepared;
+    struct ChopWork;
+    struct Job; // a load in the background (load_later)
+    std::unique_ptr<Prepared> prepare(const std::string& path, const ChopWork* work, Job* job);
+    Loaded commit(Prepared& prepared, Mesh* replace);
+    // A choppable tree's chop meshes handed over, `most` at a time, before the tree itself (so it
+    // is never there without them); 0 when none is left. `again`: over those loaded already.
+    usize commit_chops(Prepared& prepared, bool again, usize most);
+    // They are named in the tree's Mesh::chop.
+    void name_chops(Mesh& mesh, const Prepared& prepared);
+    Job* job(const std::string& path) const;
+    static Loading how_far(const Job& job);
+    // The job's meshes made (waited for) and handed over now, whole; its result.
+    Loaded finish(Job& job);
     // The file as read for its clips: kept, or tried, or read now (and kept aside as tried); null with why.
     const AnimationFile* animation_file(const std::string& file, std::string& error);
     // `skinned`'s own clips, then each of `files`' (read: animation_file), in order. `keep`: files
@@ -353,10 +394,7 @@ private:
 
     render::Renderer* m_renderer;
     ClusterCache m_clusters;
-    // A choppable tree's two cut trunks being prepared on other threads while its whole trunk
-    // is on this one (import waits for them before it imports a chop mesh). After m_clusters:
-    // they end before it does.
-    std::vector<std::future<void>> m_warming;
+    std::vector<std::unique_ptr<Job>> m_jobs; // after m_clusters: their threads end before it does
     std::vector<std::unique_ptr<Mesh>> m_meshes; // stable addresses
     std::unordered_map<std::string, Mesh*> m_by_path;
     std::unordered_map<std::string, geometry::ImportResult> m_read_objects; // read_file_objects': "file|object"

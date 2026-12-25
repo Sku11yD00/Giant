@@ -41,10 +41,6 @@ public:
     // assembly's far mesh simplifies its trunk each time it is made: assembly_far_mesh's `simplify`).
     geometry::TriangleMesh simplify(const geometry::TriangleMesh& part, float error, u32 leaf_triangles, std::span<const u8> locked);
 
-    // Makes and keeps what build(mesh, locked) and simplify(mesh, far_error, 0, locked) would,
-    // unless kept already (then nothing is read): for a thread that prepares ahead of the asking.
-    void prepare(const geometry::TriangleMesh& mesh, std::span<const u8> locked, float far_error);
-
     struct Stats {
         u64 read = 0;    // builds read back
         u64 built = 0;   // builds made and kept

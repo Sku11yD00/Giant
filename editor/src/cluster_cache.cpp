@@ -269,13 +269,6 @@ geometry::TriangleMesh ClusterCache::simplify(const geometry::TriangleMesh& part
     return made;
 }
 
-void ClusterCache::prepare(const geometry::TriangleMesh& mesh, std::span<const u8> locked, float far_error) {
-    if (m_folder.empty() || mesh.indices.size() / 3 < k_least_triangles) return;
-    std::error_code ec;
-    if (!std::filesystem::exists(m_folder / simple_name(mesh, far_error, 0, locked), ec)) (void)simplify(mesh, far_error, 0, locked);
-    if (!std::filesystem::exists(m_folder / clusters_name(mesh, locked, 0), ec)) (void)build(mesh, locked, 0);
-}
-
 std::vector<u8> ClusterCache::pack_mesh(const geometry::TriangleMesh& mesh) {
     std::vector<u8> out;
     out.reserve(32 + mesh.vertices.size() * sizeof(geometry::Vertex) + mesh.indices.size() * 4);
