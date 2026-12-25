@@ -6701,7 +6701,15 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
 
     // Decals in view, binned into screen tiles (lit view only).
     if (!frame.decals.empty() && settings.debug_view == DebugView::lit) {
-        bin_decals(frame.decals, frame.view.position, view_proj, frustum, width, height, *m_decal_bins);
+        // An image decal's textures: asked for at the level its size on screen needs (a texel a
+        // pixel), as no material's feedback covers them.
+        const DecalTexture decal_texture = [this](TextureId id, bool srgb, float pixels) {
+            const TextureSlot* slot = texture_slot(id);
+            if (slot == nullptr || slot->srgb != srgb) return rhi::k_no_descriptor;
+            note_wanted(id, static_cast<u32>(std::bit_width(static_cast<u32>(std::clamp(pixels, 1.0f, 65536.0f)))));
+            return slot->descriptor;
+        };
+        bin_decals(frame.decals, frame.view.position, view_proj, frustum, width, height, *m_decal_bins, decal_texture);
     } else {
         m_decal_bins->decals.clear();
         m_decal_bins->overflow = false;

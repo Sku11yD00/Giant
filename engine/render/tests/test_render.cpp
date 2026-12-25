@@ -1451,6 +1451,105 @@ GIANT_TEST("render: d3d12 lights a scene on the software adapter") {
             GIANT_CHECK(std::abs(int{wet[above]} - int{pixels[above]}) <= 2);
         }
     }
+    // A picture decal on the sphere's front: its colour image shows (green
+    // on the grey sphere), nothing where the image's alpha is 0, and none of
+    // it past its reach.
+    {
+        std::vector<u8> green(64), clear(64, 0);
+        for (usize i = 0; i < 64; i += 4) {
+            green[i] = 0;
+            green[i + 1] = 255;
+            green[i + 2] = 0;
+            green[i + 3] = 255;
+        }
+        const TextureId green_map = renderer->add_texture(material_desc(4, 4, rhi::Format::rgba8_srgb), green);
+        const TextureId clear_map = renderer->add_texture(material_desc(4, 4, rhi::Format::rgba8_srgb), clear);
+        GIANT_CHECK(green_map != k_no_texture && clear_map != k_no_texture);
+        decals[0] = Decal{};
+        decals[0].position = camera + DVec3{0.0, 0.0, -2.0};
+        decals[0].rotation = Quat{0.70710678f, 0.0f, 0.0f, 0.70710678f};
+        decals[0].size = {0.6f, 1.0f, 0.6f};
+        decals[0].shape = DecalShape::image;
+        decals[0].base_color = {1.0f, 1.0f, 1.0f};
+        const usize centre = (static_cast<usize>(k_h / 2) * k_w + k_w / 2) * 4;
+        for (const bool gpu : {false, true}) {
+            decals[0].color_map = green_map;
+            decals[0].reach = 0.0f;
+            frame.decals = decals;
+            const auto shown = draw(gpu, false, false);
+            GIANT_CHECK(renderer->last_stats().decals == 1);
+            if (shown.size() == k_w * k_h * 4 && pixels.size() == shown.size()) {
+                GIANT_CHECK(int{shown[centre + 1]} > int{shown[centre]} + 40 && int{shown[centre + 1]} > int{shown[centre + 2]} + 40);
+                const usize beside = centre + 12 * 4;
+                GIANT_CHECK(std::abs(int{shown[beside]} - int{pixels[beside]}) <= 2);
+            }
+            decals[0].color_map = clear_map;
+            frame.decals = decals;
+            const auto unseen = draw(gpu, false, false);
+            if (unseen.size() == k_w * k_h * 4 && pixels.size() == unseen.size()) {
+                GIANT_CHECK(std::abs(int{unseen[centre + 1]} - int{pixels[centre + 1]}) <= 2);
+            }
+            decals[0].color_map = green_map;
+            decals[0].reach = 1.5f; // (it is 2 m off)
+            frame.decals = decals;
+            const auto far_off = draw(gpu, false, false);
+            GIANT_CHECK(renderer->last_stats().decals == 0);
+            if (far_off.size() == k_w * k_h * 4 && pixels.size() == far_off.size()) {
+                GIANT_CHECK(std::abs(int{far_off[centre + 1]} - int{pixels[centre + 1]}) <= 2);
+            }
+        }
+    }
+    // A picture decal's height map with no normal map: its holes' walls are lit by the map's slope,
+    // and its own lip shades it (stripes, level and sunk by turns, against the same picture flat).
+    {
+        std::vector<u8> grey(static_cast<usize>(16 * 16 * 4), 255), stripes(static_cast<usize>(16 * 16 * 4), 255);
+        for (usize i = 0; i < stripes.size(); i += 4) {
+            const usize row = i / 4 / 16;
+            const u8 h = row % 8 < 4 ? u8{255} : u8{0};
+            stripes[i] = stripes[i + 1] = stripes[i + 2] = h;
+        }
+        decals[0] = Decal{};
+        decals[0].position = camera + DVec3{0.0, 0.0, -2.0};
+        decals[0].rotation = Quat{0.70710678f, 0.0f, 0.0f, 0.70710678f};
+        decals[0].size = {0.6f, 1.0f, 0.6f};
+        decals[0].shape = DecalShape::image;
+        decals[0].base_color = {0.5f, 0.5f, 0.5f};
+        decals[0].color_map = renderer->add_texture(material_desc(16, 16, rhi::Format::rgba8_srgb), grey);
+        const TextureId height_map = renderer->add_texture(material_desc(16, 16, rhi::Format::rgba8_unorm), stripes);
+        GIANT_CHECK(decals[0].color_map != k_no_texture && height_map != k_no_texture);
+        const Vec3 side_sun = frame.lighting.sun_direction;
+        const Vec3 dim_sky = frame.lighting.sky_light, dim_ground = frame.lighting.ground_light;
+        frame.lighting.sun_direction = {0.0f, 0.5f, 0.8660254f}; // (over the camera, across the stripes)
+        frame.lighting.sky_light = frame.lighting.ground_light = {0.2f, 0.2f, 0.2f}; // (what is left in full shade: not black)
+        for (const bool gpu : {false, true}) {
+            decals[0].height_map = k_no_texture;
+            decals[0].depth = 0.0f;
+            frame.decals = decals;
+            const auto flat = draw(gpu, false, false);
+            decals[0].height_map = height_map;
+            decals[0].depth = 0.2f; // (a pixel is near 4 cm here: a shallower hole's shade is under one, and left out)
+            frame.decals = decals;
+            const auto sunk = draw(gpu, false, false);
+            GIANT_CHECK(flat.size() == k_w * k_h * 4 && sunk.size() == flat.size());
+            if (flat.size() == k_w * k_h * 4 && sunk.size() == flat.size()) {
+                // Down the middle, over the decal: some of it darker by more than the floor's lost sky
+                // alone (half at the most), and none of it black.
+                int darkest = 100;
+                for (u32 y = k_h / 2 - 8; y <= k_h / 2 + 8; ++y) {
+                    const usize at = (static_cast<usize>(y) * k_w + k_w / 2) * 4;
+                    if (flat[at] > 40) {
+                        darkest = std::min(darkest, int{sunk[at]} * 100 / int{flat[at]});
+                    }
+                }
+                GIANT_CHECK(darkest < 60);
+                GIANT_CHECK(darkest > 0);
+            }
+        }
+        frame.lighting.sun_direction = side_sun;
+        frame.lighting.sky_light = dim_sky;
+        frame.lighting.ground_light = dim_ground;
+        decals[0].height_map = k_no_texture;
+    }
     // Anti-aliasing (on by default) only softens edges: with it off the
     // silhouettes are hard steps, and every pixel SMAA changed sits on one.
     frame.decals = {};

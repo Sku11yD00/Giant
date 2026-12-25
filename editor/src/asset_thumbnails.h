@@ -28,6 +28,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -49,9 +50,16 @@ Thumbnail draw_mesh_thumbnail(const geometry::TriangleMesh& mesh, const std::vec
 // A picture shrunk to fit `side` (its shape kept, centred).
 Thumbnail shrink_image(u32 width, u32 height, const std::vector<u8>& rgba, u32 side);
 
-// The makers for models (.glb, .gltf, .fbx) and images. Empty: could not be read (the reason in `error`).
+// The makers for models (.glb, .gltf, .fbx), images (and DDS), high dynamic range images (.hdr, .exr:
+// tone mapped as texture::tone_map_preview) and sounds (.wav: its wave). Empty: could not be read (the
+// reason in `error`). An asset's own picture (asset_index.h) is read as an image, whatever its kind.
 std::optional<Thumbnail> model_thumbnail(const std::filesystem::path& file, std::string& error);
 std::optional<Thumbnail> texture_thumbnail(const std::filesystem::path& file, std::string& error);
+std::optional<Thumbnail> hdr_thumbnail(const std::filesystem::path& file, std::string& error);
+std::optional<Thumbnail> sound_thumbnail(const std::filesystem::path& file, std::string& error);
+// A sound's wave, `side` texels a side, white on clear: each column's lowest to highest sample, its
+// loudness (RMS) brighter in the middle, scaled so the loudest peak reaches nine tenths of the way.
+Thumbnail draw_waveform(std::span<const float> samples, u32 side);
 
 // The thumbnail file's name for one version of an asset (Thumbnails::key).
 std::string thumbnail_file_name(u64 key);
@@ -122,6 +130,7 @@ private:
         u64 key = 0;
         std::filesystem::path file;
         std::string type;
+        std::filesystem::path picture; // its own picture (empty: none)
     };
     struct Done {
         u64 key = 0;

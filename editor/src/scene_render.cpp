@@ -538,6 +538,7 @@ render::DecalShape decal_shape(world::DecalShape s) {
     case world::DecalShape::ring: return render::DecalShape::ring;
     case world::DecalShape::splat: return render::DecalShape::splat;
     case world::DecalShape::cracks: return render::DecalShape::cracks;
+    case world::DecalShape::image: return render::DecalShape::image;
     }
     return render::DecalShape::disc;
 }
@@ -653,6 +654,17 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
         decal.shape = decal_shape(d.shape);
         decal.seed = d.seed;
         decal.depth = d.depth;
+        decal.reach = d.reach;
+        if (d.shape == world::DecalShape::image) {
+            // Its pictures, as the library's refs here (a cell's decals are kept from frame to
+            // frame, the textures' ids are not): scene_frame makes them ids as it gathers them.
+            const std::array<u32, 4> refs = texture_refs(m, true, out);
+            decal.color_map = refs[0];
+            decal.normal_map = refs[1];
+            decal.roughness_map = refs[2];
+            decal.height_map = out.textures != nullptr ? out.textures->request_height(d.height_map) : TextureLibrary::k_no_ref;
+            decal.height_surface = d.height_surface;
+        }
         cell.decals.push_back(decal);
         return;
     }
@@ -1061,7 +1073,22 @@ void emit_ground(const world::Scene& scene, const TerrainMeshes* terrain, const 
     if (out.road_wear != nullptr && cell.ground) {
         // Cracks, patches, potholes, ruts and mud holes along its roads and trails.
         if (const std::vector<render::Decal>* wear = out.road_wear->on(coord)) {
+            const usize first_wear = cell.decals.size();
             cell.decals.insert(cell.decals.end(), wear->begin(), wear->end());
+            // Picture decals: their picture's maps asked of the library (refs here, ids when
+            // the frame gathers them, as a decal entity's).
+            for (usize k = first_wear; k < cell.decals.size(); ++k) {
+                render::Decal& d = cell.decals[k];
+                if (d.shape != render::DecalShape::image) continue;
+                const world::WearPicture* w = out.road_wear->picture(d.color_map);
+                d.color_map = d.normal_map = d.roughness_map = d.height_map = TextureLibrary::k_no_ref;
+                if (w == nullptr || out.textures == nullptr) continue;
+                const std::array<u32, 4> refs = out.textures->request(w->maps);
+                d.color_map = refs[0];
+                d.normal_map = refs[1];
+                d.roughness_map = refs[2];
+                d.height_map = out.textures->request_height(w->height_map);
+            }
         }
     }
     if (out.road_scars != nullptr && cell.ground) {
@@ -1073,9 +1100,10 @@ void emit_ground(const world::Scene& scene, const TerrainMeshes* terrain, const 
             cell.decals.insert(cell.decals.end(), s->decals.begin(), s->decals.end());
             if (out.road_scars->chunk_mesh == render::k_no_mesh || s->chunks.empty()) continue;
             world::Material look;
-            look.base_color = s->look;
+            look.base_color = s->chunk_color;
             look.roughness = s->roughness;
-            const u32 material = material_index(look, out);
+            look.maps = s->maps; // (a slab of a textured road wears its images)
+            const u32 material = material_index(look, out, true);
             for (const RoadChunk& c : s->chunks) {
                 render::Instance i;
                 i.position = c.position;
@@ -1125,6 +1153,16 @@ const world::Transform& drawn_at(const SceneFrame& out, const world::Entity& e) 
     return p != nullptr ? *p : e.transform;
 }
 
+// A piece too slight for the voxel world (a post, a rail, a sign's plate): there it fills whole
+// voxels, and what lies on the ground by the metre (snow, rain's wet) stopped in black squares
+// under every wire and lamp arm. It is drawn as a mesh at any distance instead.
+bool slight(const world::KitPiece& piece) {
+    if (piece.shape != world::Shape::cube && piece.shape != world::Shape::sphere) return false;
+    const Vec3 s = piece.transform.scale;
+    const float thin = std::min({s.x, s.y, s.z}), middle = std::max(std::min(s.x, s.y), std::min(std::max(s.x, s.y), s.z));
+    return thin < 0.08f || middle < 0.5f;
+}
+
 // A kit's pieces as emit makes them, each at its own place in the kit, for placing again and again
 // (only where it stands, its size and its copy's seed differ: rebuild copies them and sets those, and
 // counts their materials' users).
@@ -1172,6 +1210,98 @@ const KitMade& kit_made(const world::Kit& kit, std::unordered_map<const world::K
 // Rebuilds a cell's instances and decals from its entities (and its
 // terrain tile). False if a material lost its last user (the table should
 // be compacted).
+// The cell's roadside props (road_props.h): each the pieces of its kit, stood on the ground where
+// its rule put it, and the wires starting in the cell (straight pieces of a sagging line, a cube
+// stretched along each).
+void emit_road_props(const world::Scene& scene, const render::Renderer& renderer, const MeshLibrary& meshes,
+                     world::CellCoord coord, SceneFrame& out, SceneFrame::Cell& cell) {
+    std::vector<const RoadProp*>& props = out.prop_scratch;
+    std::vector<const RoadPropWire*>& wires = out.wire_scratch;
+    props.clear();
+    wires.clear();
+    out.road_props->on(coord, props, wires);
+    const u32 level = out.road_props->level(coord);
+    const float thin = level == 0 ? 0.0f : level == 1 ? 0.07f : 0.2f;
+    const world::Kit* kit = nullptr;
+    u32 kit_of = ~0u;
+    for (const RoadProp* p : props) {
+        if (p->kit != kit_of) {
+            kit_of = p->kit;
+            kit = scene.find_kit(out.road_props->kit_name(p->kit));
+        }
+        if (kit == nullptr) continue;
+        const std::optional<double> ground = scene.terrain.height_at(p->x, p->z);
+        if (!ground) continue;
+        world::Transform at;
+        at.position = {p->x, *ground, p->z};
+        at.rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, -p->yaw);
+        if (p->span > 0.0f) {
+            // (A guard: tipped with the ground under its two ends.)
+            at.scale.x = p->stretch;
+            const double e = 0.5 * static_cast<double>(p->span * p->stretch), ux = std::cos(static_cast<double>(p->yaw)) * e,
+                         uz = std::sin(static_cast<double>(p->yaw)) * e;
+            const std::optional<double> back = scene.terrain.height_at(p->x - ux, p->z - uz),
+                                        fore = scene.terrain.height_at(p->x + ux, p->z + uz);
+            if (back && fore) {
+                const double tip = std::clamp(std::atan2(*fore - *back, 2.0 * e), -0.6, 0.6);
+                at.rotation = normalize(at.rotation * quat_from_axis_angle({0.0f, 0.0f, 1.0f}, static_cast<float>(tip)));
+                at.position.y = 0.5 * (*back + *fore);
+            }
+        }
+        // (Its lamps' shadows kept by what names the prop: its path, rule and slot.)
+        const world::EntityId lamp_owner = 0x8000000000000000ull | (u64{p->path} << 40) | (u64{p->rule} << 32) | p->slot;
+        const bool whole_kit = world::has_whole(*kit);
+        for (u32 i = 0; i < kit->pieces.size(); ++i) {
+            const world::KitPiece& piece = kit->pieces[i];
+            // (A pre-cut file's cut pieces are not drawn while it is whole.)
+            if (!world::piece_drawn(piece, whole_kit, false, false, false)) continue;
+            // (Far off, pieces well under a pixel thick at 4K are left out: a sign's digits, a pole's
+            // insulators. A mesh file's own size is not known here: always drawn.)
+            if (thin > 0.0f && !piece.lamp.on && (piece.shape == world::Shape::cube || piece.shape == world::Shape::sphere)) {
+                const Vec3 s = piece.transform.scale;
+                const float middle = std::max(std::min(s.x, s.y), std::min(std::max(s.x, s.y), s.z));
+                if (middle < thin) continue;
+            }
+            const world::Transform t = place(at, piece.transform);
+            emit(piece.shape, piece.mesh, t, piece.material, piece.decal, renderer, meshes, out, cell, render::k_no_mesh,
+                 slight(piece));
+            emit_lamp(piece.lamp, t, cell, lamp_shadow_id(piece.lamp, lamp_owner, i + 1));
+        }
+    }
+    if (wires.empty() || level >= 2 || out.wire_mesh == render::k_no_mesh) return;
+    world::Material look;
+    look.base_color = {0.02f, 0.02f, 0.02f};
+    look.roughness = 0.6f;
+    const u32 material = material_index(look, out);
+    for (const RoadPropWire* w : wires) {
+        const std::optional<double> ha = scene.terrain.height_at(w->ax, w->az), hb = scene.terrain.height_at(w->bx, w->bz);
+        if (!ha || !hb) continue;
+        // (Its height from the prop's own foot: it hangs from the level arm, not over the slope.)
+        const std::vector<DVec3> line = world::road_prop_wire_line(
+            {w->ax + static_cast<double>(w->aox), *ha + static_cast<double>(w->height), w->az + static_cast<double>(w->aoz)},
+            {w->bx + static_cast<double>(w->box), *hb + static_cast<double>(w->height), w->bz + static_cast<double>(w->boz)}, w->sag,
+            level == 0 ? RoadProps::k_wire_points : 5);
+        for (usize k = 0; k + 1 < line.size(); ++k) {
+            const Vec3 d{static_cast<float>(line[k + 1].x - line[k].x), static_cast<float>(line[k + 1].y - line[k].y),
+                         static_cast<float>(line[k + 1].z - line[k].z)};
+            const float length = std::sqrt(length_squared(d));
+            if (!(length > 1e-3f)) continue;
+            render::Instance i;
+            i.position = {0.5 * (line[k].x + line[k + 1].x), 0.5 * (line[k].y + line[k + 1].y), 0.5 * (line[k].z + line[k + 1].z)};
+            // (+x along the piece: turned about up to its heading, then tipped to its rise.)
+            i.rotation = normalize(quat_from_axis_angle({0.0f, 1.0f, 0.0f}, -std::atan2(d.z, d.x)) *
+                                   quat_from_axis_angle({0.0f, 0.0f, 1.0f}, std::asin(std::clamp(d.y / length, -1.0f, 1.0f))));
+            i.scale = {length, RoadProps::k_wire_width, RoadProps::k_wire_width};
+            i.mesh = out.wire_mesh;
+            i.material = material;
+            i.moves = true; // (out of the voxel world: slight)
+            cell.instances.push_back(i);
+            if (material < out.users.size()) ++out.users[material];
+        }
+    }
+    if (material < out.users.size()) --out.users[material]; // (material_index counted one use)
+}
+
 bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const MeshLibrary& meshes,
              const TerrainMeshes* terrain, const FarGround* far, const ScatterPlacer* scatter, world::CellCoord coord,
              SceneFrame& out, SceneFrame::Cell& cell) {
@@ -1299,6 +1429,12 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
             emit_lamp(p.lamp, t, cell, lamp_shadow_id(p.lamp, id, i + 1));
         }
         slot();
+    }
+    cell.propped = false;
+    if (out.road_props != nullptr && out.road_props->any(coord)) {
+        const usize before_props = cell.instances.size() + cell.decals.size() + cell.lights.size();
+        emit_road_props(scene, renderer, meshes, coord, out, cell);
+        cell.propped = cell.instances.size() + cell.decals.size() + cell.lights.size() > before_props;
     }
     cell.scattered = false;
     cell.fallen_points.clear();
@@ -1639,6 +1775,7 @@ void start_over(const world::Scene& scene, const TerrainMeshes* terrain, const F
         out.grid[c].ids.push_back(e.id);
         out.where[e.id] = c;
     }
+    if (out.road_props != nullptr) out.road_props->each_cell([&](world::CellCoord c) { out.grid[c]; });
     out.terrain_material = scene.terrain.material;
     out.ground_layered = ground_layered(scene);
     if (terrain != nullptr) {
@@ -1895,8 +2032,7 @@ bool same_kit(const world::Kit& a, const world::Kit& b) {
             !(p.material.eye == q.material.eye) || p.material.casts_shadow != q.material.casts_shadow ||
             !(p.material.hair_cards == q.material.hair_cards) || p.material.surface != q.material.surface ||
             !(p.material.grime == q.material.grime) ||
-            p.decal.shape != q.decal.shape || p.decal.opacity != q.decal.opacity ||
-            p.decal.softness != q.decal.softness || p.decal.seed != q.decal.seed || p.decal.depth != q.decal.depth ||
+            !(p.decal == q.decal) ||
             !(p.lamp == q.lamp) || p.parent != q.parent || p.whole != q.whole) {
             return false;
         }
@@ -2118,6 +2254,9 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
             if (out.grid.count(c) != 0) roads.push_back(c);
         }
     }
+    // Cells whose roadside props changed: made again whole (their kits' pieces are not ground).
+    const std::vector<world::CellCoord> props_changed =
+        out.road_props != nullptr ? out.road_props->take_changed() : std::vector<world::CellCoord>{};
     bool started_over = false; // (everything built at once)
     if (changes.all || scene.identity() != out.scene_identity || meshes.version() != out.meshes_version) {
         out.scene_identity = scene.identity();
@@ -2132,6 +2271,9 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
             out.grid[c].ground_dirty = true; // (a new cell is dirty anyway)
         }
         for (const world::CellCoord c : roads) out.grid[c].ground_dirty = true;
+        // (New cells too: a prop stands where its ground is loaded, whether its tile is drawn from
+        // this cell or by the far ground; a cell with nothing to draw goes again below.)
+        for (const world::CellCoord c : props_changed) out.grid[c].dirty = true;
         // (Only what the ground's instances carry: the layers themselves go
         // to the renderer each frame, so dragging a layer's slider
         // rebuilds no cells.)
@@ -2204,6 +2346,12 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
                 }
                 return false;
             };
+            if (out.road_props != nullptr && out.road_props->uses(kits)) {
+                // (Cells not in the grid too: one whose kit was missing drew nothing and went.)
+                out.road_props->each_cell([&](world::CellCoord c) {
+                    if (out.road_props->uses(c, kits)) out.grid[c].dirty = true;
+                });
+            }
             for (auto& [coord, cell] : out.grid) {
                 cell.dirty = cell.dirty || (cell.scattered && scatters(coord));
                 for (usize i = 0; i < cell.ids.size() && !cell.dirty; ++i) {
@@ -2273,7 +2421,7 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
             rebuilt_instances += cell.instances.size();
             cell.waits = 0;
         }
-        if (cell.ids.empty() && !cell.ground && !cell.scattered) {
+        if (cell.ids.empty() && !cell.ground && !cell.scattered && !cell.propped) {
             layout = true;
             if (cell.placed) release(out, cell.first, cell.capacity);
             it = out.grid.erase(it);
@@ -2332,7 +2480,7 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
         out.cells_rebuilt = 0; // counted once, by the full rebuild
         for (auto it = out.grid.begin(); it != out.grid.end();) {
             rebuild(scene, renderer, meshes, terrain, far, scatter, it->first, out, it->second);
-            if (it->second.ids.empty() && !it->second.ground && !it->second.scattered) {
+            if (it->second.ids.empty() && !it->second.ground && !it->second.scattered && !it->second.propped) {
                 it = out.grid.erase(it); // a tile gone since its mesh was built
             } else {
                 ++it;
@@ -2403,6 +2551,14 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
         for (const std::array<u32, 4>& refs : out.terrain_layer_textures) {
             for (const u32 ref : refs) {
                 if (ref != TextureLibrary::k_no_ref) used.push_back(ref);
+            }
+        }
+        for (const auto& [coord, cell] : out.grid) { // image decals' (theirs are refs in the cells)
+            for (const render::Decal& d : cell.decals) {
+                if (d.shape != render::DecalShape::image) continue;
+                for (const u32 ref : {d.color_map, d.normal_map, d.roughness_map, d.height_map}) {
+                    if (ref != TextureLibrary::k_no_ref) used.push_back(ref);
+                }
             }
         }
         out.textures->set_used(used);
@@ -2508,7 +2664,15 @@ void scene_frame(world::Scene& scene, const render::Renderer& renderer, const Me
     out.reflectors.clear();
     for (const world::CellCoord coord : out.order) {
         const SceneFrame::Cell& cell = out.grid.at(coord);
+        const usize first_decal = out.decals.size();
         out.decals.insert(out.decals.end(), cell.decals.begin(), cell.decals.end());
+        for (usize k = first_decal; k < out.decals.size(); ++k) { // an image's refs to this frame's ids
+            render::Decal& d = out.decals[k];
+            if (d.shape != render::DecalShape::image) continue;
+            for (render::TextureId* map : {&d.color_map, &d.normal_map, &d.roughness_map, &d.height_map}) {
+                *map = out.textures != nullptr ? out.textures->id(*map) : render::k_no_texture;
+            }
+        }
         out.lights.insert(out.lights.end(), cell.lights.begin(), cell.lights.end());
         out.reflectors.insert(out.reflectors.end(), cell.reflectors.begin(), cell.reflectors.end());
     }

@@ -2423,8 +2423,10 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     const float eye_distance = length(from_eye);
     const float pixel_size = eye_distance * 2.0 / max(f.p11 * f.height, 1e-6);
     float decal_wet;
+    float decal_sun; // the sun a hole decal's own walls let in
     apply_decals(push.decals, push.decal_offset, push.tile_offset, push.entry_offset, push.tile_columns,
-                 push.tile_rows, pixel, world, from_eye, n, pixel_size, base, rough, metal, emissive, decal_wet);
+                 push.tile_rows, pixel, world, from_eye, n, pixel_size, base, rough, metal, emissive,
+                 f.sun_direction.xyz, decal_wet, decal_sun);
     // The water beside it: the ground under it and in a band over its edge wet (shore_wet; by what the
     // ground is, as any wet: porous earth and sand darken, rock and what is smooth gloss).
     // (Under the water it is soaked, not filmed: darker by its pores, its gloss left to the water over it.)
@@ -2601,7 +2603,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     if (screen && !s.laid && extras.contact_on != 0u && sun > 0.0 && dot(surface_n, f.sun_direction.xyz) > 0.0) {
         small_shadow = min(small_shadow, read_texture_float(extras.contact).Load(int3(int2(pixel), 0)));
     }
-    sun *= small_shadow;
+    sun *= small_shadow * decal_sun;
     // The grass's shade (foliage.h): the sun and sky through the blades over this point.
     const float2 grass = grass_through(extras, world, f.sun_direction.y);
     sun *= grass.x * far_grass_light;
