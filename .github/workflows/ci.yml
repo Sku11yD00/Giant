@@ -109,6 +109,9 @@ jobs:
           Copy-Item -Recurse build/msvc-release/editor/licenses giant-editor-windows/licenses
           # The performance gates: python n1_gate.py giant_editor.exe (and n2_gate.py, n3_gate.py, night_gate.py, water_gate.py, effects_gate.py, characters_gate.py, living_gate.py, crowd_gate.py, forest_gate.py, stomp_gate.py, valley_gate.py, game_gate.py), and the sample sandboxes: python sandbox.py giant_editor.exe, python water_sandbox.py giant_editor.exe, python weather_sandbox.py giant_editor.exe
           Copy-Item tools/gate_common.py, tools/n1_gate.py, tools/n2_gate.py, tools/n3_gate.py, tools/night_gate.py, tools/water_gate.py, tools/effects_gate.py, tools/characters_gate.py, tools/living_gate.py, tools/crowd_gate.py, tools/forest_gate.py, tools/stomp_gate.py, tools/valley_gate.py, tools/game_gate.py, tools/gate_person.py, tools/sandbox.py, tools/water_sandbox.py, tools/weather_sandbox.py, tools/sky_stress_probe.py, tools/foliage_probe.py, tools/grass_stress_probe.py, tools/scatter_panel_probe.py, tools/landscape_stress_probe.py, tools/assembly_probe.py, tools/chop_probe.py, tools/grime_probe.py giant-editor-windows/
+          # An Unreal project's meshes and textures for Giant: python unreal/giant_export.py <project>.uproject <content path>
+          New-Item -ItemType Directory -Force giant-editor-windows/unreal | Out-Null
+          Copy-Item tools/unreal/giant_export.py, tools/unreal/export_meshes.py giant-editor-windows/unreal/
       - uses: actions/upload-artifact@v4
         with:
           name: giant-editor-windows

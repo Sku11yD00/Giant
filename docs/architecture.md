@@ -1499,7 +1499,20 @@ triangles but draws ~245,000; a conifer ~500,000.
   `tools/unreal/giant_export.py <project>.uproject <content path>` is
   the one command for it: it finds the project's engine, runs the export
   without a window (the project is only read) and prints the `create_kit`
-  line for each mesh.
+  line for each mesh. It is in the Windows package, in `unreal/`.
+- **Any Unreal mesh, material or texture** comes out of the same command
+  ready to use (rocks, props, buildings, a pack's whole folder). A
+  material's maps are found by its parameters' names, else by how each
+  texture's name ends (`material_maps`), leaving out
+  those of a second layer (detail, moss, macro ...), and written as glTF
+  has them: normal maps turned green up, roughness and metal packed in
+  green and blue from whatever order or separate maps the pack has, an
+  opacity map as the colour map's alpha. Leaves get no roughness map (a
+  crown's reflections cost more than all the rest of it). What the
+  project says in its shader graph alone (a tint worked out there, layers
+  blended, a parallax) does not come along. `tools/unreal/
+  test_export_meshes.py` runs the exporter against a stand-in for
+  Unreal's Python.
 - **Big meshes prepared once**: building a mesh's cluster hierarchy
   takes a few seconds per million triangles, and an exported tree's
   trunk is built three times over (whole, and its two cut pieces), about
