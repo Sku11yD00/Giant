@@ -4,6 +4,8 @@
 #include "../src/mesh_library.h"
 #include "../src/path_draw_tool.h"
 #include "../src/road_meshes.h"
+#include "../src/road_bake.h"
+#include "../src/road_props.h"
 #include "../src/road_scars.h"
 #include "../src/road_wear.h"
 #include "../src/scene_render.h"
@@ -614,6 +616,37 @@ bool box_holds_ground(const world::Terrain& terrain, const render::Decal& d) {
 
 } // namespace
 
+GIANT_TEST("road scars: a crater's slabs lie along its rim's slope, small enough that none hangs an end in the air") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {255, 127}}, {"samples", 64}, {"height", 5}}).ok);
+    world::Terrain& terrain = f.state.scene.terrain;
+    world::GroundRecipe recipe;
+    world::RecipeStep road;
+    road.kind = world::RecipeStepKind::path;
+    road.surface = world::PathSurface::road;
+    road.path = {{0.0, 60.0, 10.0f}, {250.0, 60.0, 10.0f}};
+    recipe.steps = {road};
+    RoadScars scars;
+    scars.update(std::vector{press(terrain, 120.0, 60.0, 7.0, 2.5f)}, recipe, terrain, true);
+    GIANT_CHECK(scars.scars().size() == 1);
+    if (scars.scars().size() != 1) return;
+    GIANT_CHECK(scars.scars()[0].chunks.size() >= 6);
+    for (const RoadChunk& c : scars.scars()[0].chunks) {
+        GIANT_CHECK(on_ground(terrain, c));
+        GIANT_CHECK(c.size.x <= 1.6f && c.size.z <= 1.6f && c.size.y <= 0.3f);
+        // Its underside's corners: the one furthest off the ground under it is within a hand of it
+        // for each metre of slab (its own small tilt), not a rim's height up.
+        double most = 0.0;
+        for (int k = 0; k < 4; ++k) {
+            const Vec3 corner{(k & 1) != 0 ? 0.5f * c.size.x : -0.5f * c.size.x, -0.5f * c.size.y,
+                              (k & 2) != 0 ? 0.5f * c.size.z : -0.5f * c.size.z};
+            const Vec3 at = rotate(c.rotation, corner);
+            most = std::max(most, c.position.y + at.y - terrain.height_at(c.position.x + at.x, c.position.z + at.z).value());
+        }
+        GIANT_CHECK(most <= 0.12 + 0.3 * static_cast<double>(std::max(c.size.x, c.size.z)));
+    }
+}
+
 GIANT_TEST("road scars: a stomp cracks a road and throws chunks on the ground, churns a trail to mud; later stomps clear and lay them; stopping clears all") {
     Fixture f;
     GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {255, 127}}, {"samples", 64}, {"height", 5}}).ok);
@@ -787,6 +820,205 @@ GIANT_TEST("road wear: none new; worn roads crack, patch and hole, trails rut an
     // A recipe with no paths: all gone.
     slow.update(world::GroundRecipe{}, terrain, {}, {}, false, 0, 0, DVec3{0.0, 0.0, 60.0});
     GIANT_CHECK(slow.stats().decals == 0 && slow.stats().tiles == 0);
+}
+
+GIANT_TEST("road wear: a road's wear pictures are laid along it by their own rates, on the surface, each naming its picture; every decal fades out before the reach") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {1023, 127}}, {"samples", 64}, {"height", 5}}).ok);
+    const world::Terrain& terrain = f.state.scene.terrain;
+    world::GroundRecipe recipe;
+    world::RecipeStep road;
+    road.kind = world::RecipeStepKind::path;
+    road.surface = world::PathSurface::road;
+    road.path = {{0.0, 40.0, 10.0f}, {1020.0, 40.0, 10.0f}};
+    road.wear = 1.0f;
+    world::WearPicture crack; // many, any way round
+    crack.maps.base_color = "crack_color.png";
+    crack.height_map = "crack_height.png";
+    crack.depth = 0.05f;
+    crack.size = 2.0f;
+    crack.every = 4.0f;
+    world::WearPicture tyre; // few, long and thin, along the road
+    tyre.maps.base_color = "tyre.png";
+    tyre.size = 6.0f;
+    tyre.aspect = 0.2f;
+    tyre.spread = 0.0f;
+    tyre.every = 40.0f;
+    tyre.turn = 0.0f;
+    road.wear_pictures = {crack, tyre};
+    recipe.steps = {road};
+    const DVec3 camera{30.0, 0.0, 60.0};
+    RoadWear wear;
+    wear.set_budgets(true);
+    wear.update(recipe, terrain, {}, {}, false, 0, 0, camera);
+    const world::SurfacedPath path = world::surfaced_paths(recipe)[0];
+    usize cracks = 0, tyres = 0, drawn = 0;
+    for (i32 x = 0; x < 6; ++x) {
+        const auto* decals = wear.on({x, 0});
+        if (decals == nullptr) continue;
+        for (const render::Decal& d : *decals) {
+            GIANT_CHECK(d.reach == RoadWear::k_decal_reach); // (the drawn kinds too)
+            if (d.shape != render::DecalShape::image) {
+                ++drawn;
+                continue;
+            }
+            const world::WearPicture* picture = wear.picture(d.color_map);
+            GIANT_CHECK(picture != nullptr);
+            if (picture == nullptr) continue;
+            GIANT_CHECK(world::path_cover(path, d.position.x, d.position.z) >= 0.99f);
+            if (*picture == crack) {
+                ++cracks;
+                GIANT_CHECK(d.depth == 0.05f && d.size.x <= 2.0f && d.size.x >= 1.39f && d.seed == 0);
+            } else {
+                ++tyres;
+                GIANT_CHECK(*picture == tyre && d.depth == 0.0f && d.size.x == 6.0f && std::abs(d.size.z - 1.2f) < 1e-4f && d.seed == 1);
+                // Along the road (which runs along x): its long side too.
+                const Vec3 along = rotate(d.rotation, Vec3{1.0f, 0.0f, 0.0f});
+                GIANT_CHECK(std::abs(along.x) > 0.999f);
+            }
+        }
+    }
+    // About 384 m of road in reach: one crack every 4 m (those that fit), a tyre mark every 40.
+    GIANT_CHECK(cracks > 50 && cracks < 130 && tyres > 3 && tyres < 20 && drawn > 20);
+    GIANT_CHECK(wear.picture(2) == nullptr);
+    // The same each time; fewer with less wear; none with the pictures taken away.
+    const usize all = wear.stats().decals;
+    RoadWear again;
+    again.set_budgets(true);
+    again.update(recipe, terrain, {}, {}, false, 0, 0, camera);
+    GIANT_CHECK(again.stats().decals == all);
+    recipe.steps[0].wear = 0.5f;
+    again.update(recipe, terrain, {}, {}, false, 0, 0, camera);
+    GIANT_CHECK(again.stats().decals < all * 3 / 4);
+    recipe.steps[0].wear = 1.0f;
+    recipe.steps[0].wear_pictures.clear();
+    wear.take_changed();
+    wear.update(recipe, terrain, {}, {}, false, 0, 0, camera);
+    GIANT_CHECK(wear.stats().decals == drawn && !wear.take_changed().empty());
+    // A picture's look changed: made again (its tiles drawn anew), the picture found by its id.
+    recipe.steps[0].wear_pictures = {tyre};
+    wear.update(recipe, terrain, {}, {}, false, 0, 0, camera);
+    wear.take_changed();
+    recipe.steps[0].wear_pictures[0].every = 10.0f;
+    wear.update(recipe, terrain, {}, {}, false, 0, 0, camera);
+    GIANT_CHECK(!wear.take_changed().empty());
+    usize more = 0;
+    for (i32 x = 0; x < 6; ++x) {
+        if (const auto* decals = wear.on({x, 0})) {
+            for (const render::Decal& d : *decals) {
+                if (d.shape != render::DecalShape::image) continue;
+                ++more;
+                GIANT_CHECK(wear.picture(d.color_map) != nullptr && wear.picture(d.color_map)->every == 10.0f);
+            }
+        }
+    }
+    GIANT_CHECK(more > 2 * tyres);
+    // Baked: a picture decal keeps its place, size and which of the path's pictures it is.
+    const std::vector<world::BakedDecal> baked = RoadWear::bake(recipe.steps[0], 0.0, 200.0);
+    {
+        // A step carrying them is a valid one (a bake's own check, a saved scene's): pictures
+        // yes, a wet decal no; nor pictures enough to cover the road more than twice over.
+        world::RecipeStep kept = recipe.steps[0];
+        world::BakedStretch stretch;
+        stretch.from = 0.0;
+        stretch.to = 200.0;
+        stretch.decals = baked;
+        kept.baked = world::BakedStretches{std::vector<world::BakedStretch>{stretch}};
+        GIANT_CHECK(!world::check_recipe_step(kept).has_value());
+        world::RecipeStep wet = kept;
+        std::vector<world::BakedStretch> wet_list{stretch};
+        if (!wet_list[0].decals.empty()) wet_list[0].decals[0].shape = 5;
+        wet.baked = world::BakedStretches{wet_list};
+        GIANT_CHECK(baked.empty() || world::check_recipe_step(wet).has_value());
+        world::RecipeStep thick = recipe.steps[0];
+        thick.wear_pictures.assign(16, world::WearPicture{});
+        for (world::WearPicture& w : thick.wear_pictures) {
+            w.size = 8.0f;
+            w.every = 1.0f;
+        }
+        const auto refused = world::check_recipe_step(thick);
+        GIANT_CHECK(refused.has_value() && refused->find("twice over") != std::string::npos);
+        thick.wear_pictures[0].size = 9.0f;
+        GIANT_CHECK(world::check_recipe_step(thick).has_value());
+    }
+    usize baked_pictures = 0;
+    for (const world::BakedDecal& b : baked) {
+        if (b.shape != static_cast<u32>(render::DecalShape::image)) continue;
+        ++baked_pictures;
+        GIANT_CHECK(b.seed == 0 && b.along == 6.0f);
+        const render::Decal back = RoadWear::decal_of(b);
+        GIANT_CHECK(back.shape == render::DecalShape::image && back.seed == 0);
+    }
+    GIANT_CHECK(baked_pictures > 5);
+}
+
+GIANT_TEST("road wear and scars: a textured road's wear, scars and thrown slabs take their shades from its image, not its colour alone") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {255, 127}}, {"samples", 64}, {"height", 5}}).ok);
+    world::Terrain& terrain = f.state.scene.terrain;
+    world::GroundRecipe recipe;
+    world::RecipeStep plain; // (a path that is no road: the tints are the surfaced ones')
+    plain.kind = world::RecipeStepKind::path;
+    plain.path = {{0.0, 100.0, 3.0f}, {250.0, 100.0, 3.0f}};
+    world::RecipeStep road;
+    road.kind = world::RecipeStepKind::path;
+    road.surface = world::PathSurface::road;
+    road.road_color = {1.0f, 1.0f, 1.0f}; // (as a textured road's is: its image shown as it is)
+    road.road_maps.base_color = "asphalt_color.png";
+    road.path = {{0.0, 40.0, 10.0f}, {250.0, 40.0, 10.0f}};
+    road.wear = 1.0f;
+    recipe.steps = {plain, road};
+    const Vec3 tint{0.2f, 0.1f, 0.05f};
+    const DVec3 camera{30.0, 0.0, 60.0};
+    const auto brightest = [&](RoadWear& wear) {
+        float most = 0.0f;
+        usize count = 0;
+        for (i32 x = 0; x < 4; ++x) {
+            const auto* decals = wear.on({x, 0});
+            if (decals == nullptr) continue;
+            for (const render::Decal& d : *decals) {
+                most = std::max({most, d.base_color.x, d.base_color.y, d.base_color.z});
+                ++count;
+            }
+        }
+        GIANT_CHECK(count > 20);
+        return most;
+    };
+    RoadWear wear;
+    wear.set_budgets(true);
+    wear.update(recipe, terrain, {}, {}, false, 0, 0, camera);
+    const float untinted = brightest(wear);
+    GIANT_CHECK(untinted > 0.9f); // (white patches: what the picture showed)
+    // Its image read: the wear made again in its shades (a patch at most 1.5 of the road's look).
+    wear.set_tints(std::vector<Vec3>{tint});
+    wear.update(recipe, terrain, {}, {}, false, 0, 0, camera);
+    for (int k = 0; k < 8; ++k) wear.update(recipe, terrain, {}, {}, false, 0, 0, camera);
+    GIANT_CHECK(brightest(wear) <= 0.2f * 1.5f + 1e-4f);
+    // (Its image not read yet: said so, for a bake to wait on.)
+    GIANT_CHECK(wear.tint_known(recipe, 1));
+    wear.set_tints(std::vector<Vec3>{tint}, std::vector<u8>{0});
+    GIANT_CHECK(!wear.tint_known(recipe, 1) && wear.tint_known(recipe, 0));
+    wear.set_tints(std::vector<Vec3>{tint}, std::vector<u8>{1});
+    GIANT_CHECK(wear.tint_known(recipe, 1));
+    GIANT_CHECK(wear.tint_of(recipe, 1) == tint && wear.tint_of(recipe, 0) == (Vec3{1.0f, 1.0f, 1.0f}) &&
+                wear.tint_of(recipe, 7) == (Vec3{1.0f, 1.0f, 1.0f}));
+    // A bake keeps the shades too.
+    float baked_most = 0.0f;
+    for (const world::BakedDecal& d : RoadWear::bake(road, 0.0, 64.0, tint)) {
+        baked_most = std::max({baked_most, d.color.x, d.color.y, d.color.z});
+    }
+    GIANT_CHECK(baked_most > 0.0f && baked_most <= 0.2f * 1.5f + 1e-4f);
+    // A stomp's scar: its decals in the two together, its slabs in the road's own colour and images.
+    RoadScars scars;
+    scars.set_tints(std::vector<Vec3>{tint});
+    scars.update(std::vector{press(terrain, 60.0, 40.0, 4.0, 1.0f)}, recipe, terrain, true);
+    GIANT_CHECK(scars.scars().size() == 1);
+    if (scars.scars().size() != 1) return;
+    const RoadScar& scar = scars.scars()[0];
+    GIANT_CHECK(scar.look == tint && scar.chunk_color == road.road_color && scar.maps == road.road_maps);
+    for (const render::Decal& d : scar.decals) {
+        GIANT_CHECK(std::max({d.base_color.x, d.base_color.y, d.base_color.z}) < 0.25f);
+    }
 }
 
 GIANT_TEST("road wear: a stomp clears the wear in its bowl and fits the rest to the ground; a stop brings it back") {
@@ -1059,4 +1291,209 @@ GIANT_TEST("road wear: a long footprint clears only the wear wholly inside its b
     later.update(recipe, terrain, changes, std::vector{d}, true, 1, 0, DVec3{1000.0, 0.0, 1000.0});
     later.update(recipe, terrain, {}, {}, true, 1, 0, camera);
     GIANT_CHECK(same(all_wear(later, 0, 3, 0, 1), after));
+}
+
+GIANT_TEST("road props: a road's rules stand kits along it by cell, one changed by hand stays changed, and only a path that differs is made again") {
+    Fixture f;
+    register_road_commands(f.commands, f.state);
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {511, 127}}, {"samples", 64}, {"height", 5}}).ok);
+    world::Kit pole;
+    pole.name = "pole";
+    pole.breakable = true;
+    pole.pieces.emplace_back().name = "post";
+    f.state.scene.kits.push_back(pole);
+    const Json road = {{"kind", "path"}, {"surface", "road"},
+                       {"path", Json::array({{{"x", 10}, {"z", 60}, {"width", 8}}, {{"x", 500}, {"z", 60}, {"width", 8}}})},
+                       {"props", Json::array({{{"kit", "pole"}, {"spacing", 40}, {"offset", 2}, {"wires", true}},
+                                              {{"kit", "sign"}, {"spacing", 120}, {"side", "left"}}})}};
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", Json::array({road})}}).ok);
+    RoadProps props;
+    const world::TerrainChanges none;
+    props.update(f.state.scene.recipe, f.state.scene.terrain, none, false);
+    RoadPropsStats s = props.stats();
+    GIANT_CHECK(s.props >= 14 && s.wires >= 10 && s.cells >= 4 && s.makes == 2 && s.changed == 0); // (490 m: two chunks)
+    GIANT_CHECK(!props.take_changed().empty());
+    // Each stands in the cell that holds it, on the side its rule says, 2 m past the road's edge.
+    usize seen = 0;
+    for (i32 cx = 0; cx < 8; ++cx) {
+        for (i32 cz = 0; cz < 2; ++cz) {
+            std::vector<const RoadProp*> here;
+            std::vector<const RoadPropWire*> wires;
+            props.on({cx, cz}, here, wires);
+            for (const RoadProp* p : here) {
+                GIANT_CHECK(world::cell_of(DVec3{p->x, 0.0, p->z}) == (world::CellCoord{cx, cz}));
+                if (props.kit_name(p->kit) == "pole") GIANT_CHECK(std::abs(std::abs(p->z - 60.0) - 6.0) < 0.05);
+            }
+            seen += here.size();
+        }
+    }
+    GIANT_CHECK(seen == s.props);
+    // Nothing differing: nothing made, nothing to draw again.
+    props.update(f.state.scene.recipe, f.state.scene.terrain, none, false);
+    GIANT_CHECK(props.stats().makes == 2 && props.take_changed().empty());
+    // The list names a kit the scene lacks, and each prop by rule and slot.
+    const ai::CommandResult list = f.run("get_road_props", {{"step", 0}, {"rule", 0}, {"limit", 3}});
+    GIANT_CHECK(list.ok && list.value["count"] == s.props && list.value["wires"] == s.wires && list.value["props"].size() == 3 &&
+                list.value["missing_kits"] == Json::array({"sign"}));
+    if (!list.ok) return;
+    const u32 slot = list.value["props"][1]["slot"].get<u32>();
+    // One pole taken out by hand: gone, its two wires with it, and the change survives the path
+    // growing (the rest made again around it).
+    GIANT_CHECK(!f.run("change_road_prop", {{"step", 0}, {"rule", 0}, {"slot", 999999}, {"removed", true}}).ok);
+    GIANT_CHECK(!f.run("change_road_prop", {{"step", 0}, {"rule", 0}, {"slot", slot}}).ok);
+    GIANT_CHECK(!f.run("change_road_prop", {{"step", 0}, {"rule", 0}, {"slot", slot}, {"kit", "no such"}}).ok);
+    GIANT_CHECK(f.run("change_road_prop", {{"step", 0}, {"rule", 0}, {"slot", slot}, {"removed", true}}).ok);
+    props.update(f.state.scene.recipe, f.state.scene.terrain, none, false);
+    GIANT_CHECK(props.stats().props == s.props - 1 && props.stats().wires == s.wires - 2 && props.stats().makes == 3); // (its chunk alone)
+    GIANT_CHECK(f.run("undo").ok);
+    props.update(f.state.scene.recipe, f.state.scene.terrain, none, false);
+    GIANT_CHECK(props.stats().props == s.props);
+    GIANT_CHECK(f.run("change_road_prop", {{"step", 0}, {"rule", 0}, {"slot", slot}, {"dz", 3.0}, {"turn", 0.5}}).ok);
+    props.update(f.state.scene.recipe, f.state.scene.terrain, none, false);
+    GIANT_CHECK(props.stats().props == s.props && props.stats().changed == 1);
+    bool moved = false;
+    for (const RoadProp& p : props.of_step(0)) {
+        if (p.rule == 0 && p.slot == slot) moved = p.changed && std::abs(std::abs(p.z - 60.0) - 6.0) > 2.9;
+    }
+    GIANT_CHECK(moved);
+    GIANT_CHECK(f.run("change_road_prop", {{"step", 0}, {"rule", 0}, {"slot", slot}, {"reset", true}}).ok);
+    props.update(f.state.scene.recipe, f.state.scene.terrain, none, false);
+    GIANT_CHECK(props.stats().changed == 0);
+    // The ground changed under some: only their cells are drawn again, nothing made (no rule reads the ground).
+    props.take_changed();
+    const u64 makes = props.stats().makes;
+    world::TerrainChanges dug;
+    dug.tiles = {{3, 1}, {40, 40}}; // (the poles stand at z 66: row 1)
+    props.update(f.state.scene.recipe, f.state.scene.terrain, dug, true);
+    const std::vector<world::CellCoord> again = props.take_changed();
+    // (And the cell before it: the wire from there ends on the ground dug.)
+    const auto redrawn = [&](world::CellCoord c) { return std::find(again.begin(), again.end(), c) != again.end(); };
+    GIANT_CHECK(again.size() == 2 && redrawn({3, 1}) && redrawn({2, 1}) && props.stats().makes == makes);
+    // Kits: asked whether any prop stands one of those changed.
+    const std::vector<std::string> poles{"pole"}, others{"house"};
+    GIANT_CHECK(props.uses(poles) && !props.uses(others));
+    // The rules gone: nothing stands.
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", Json::array()}}).ok);
+    props.update(f.state.scene.recipe, f.state.scene.terrain, none, false);
+    GIANT_CHECK(props.stats().props == 0 && props.stats().cells == 0 && !props.take_changed().empty());
+}
+
+GIANT_TEST("road props: dress_road stands a ready-made roadside, keeps a kit the scene has, and the pen's roads come dressed") {
+    Fixture f;
+    register_road_commands(f.commands, f.state);
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {511, 255}}, {"samples", 64}, {"height", 5}}).ok);
+    world::Kit own; // the scene's own power pole: used as it is
+    own.name = "roadside power pole";
+    own.pieces.emplace_back().name = "my pole";
+    f.state.scene.kits.push_back(own);
+    PathDrawSettings& pen = f.state.path_draw;
+    pen.surface = world::PathSurface::road;
+    pen.width = 7.0f;
+    pen.points = {{20.0, 60.0}, {250.0, 60.0}, {300.0, 90.0}, {310.0, 230.0}};
+    GIANT_CHECK(finish_path_draw(f.state, f.commands) && pen.error.empty());
+    GIANT_CHECK(f.state.scene.recipe.steps.size() == 1 && f.state.scene.recipe.steps[0].props.size() == 4);
+    GIANT_CHECK(f.state.scene.find_kit("roadside power pole")->pieces.size() == 1); // (not replaced)
+    for (const world::RoadPropRule& r : f.state.scene.recipe.steps[0].props) GIANT_CHECK(f.state.scene.find_kit(r.kit) != nullptr);
+    const ai::CommandResult list = f.run("get_road_props", {{"step", 0}});
+    GIANT_CHECK(list.ok && list.value["missing_kits"].empty() && list.value["wires"].get<int>() >= 12);
+    // Its bend is guarded, its straight is not.
+    if (list.ok) GIANT_CHECK(list.value["rules"][1]["kit"] == "roadside guard rail" && list.value["rules"][1]["count"].get<int>() > 5 &&
+                             list.value["rules"][1]["count"].get<int>() < 120);
+    // One undo takes the roadside off (its new kits too), the road stays.
+    GIANT_CHECK(f.run("undo").ok);
+    GIANT_CHECK(f.state.scene.recipe.steps.size() == 1 && f.state.scene.recipe.steps[0].props.empty() && f.state.scene.kits.size() == 1);
+    // Every style: its rules pass, its kits are made, valid and break; "none" clears.
+    for (const char* style : {"country", "town", "highway", "trail"}) {
+        const ai::CommandResult r = f.run("dress_road", {{"step", 0}, {"style", style}});
+        GIANT_CHECK(r.ok && r.value["count"].get<int>() > 0);
+        for (const world::RoadPropRule& rule : f.state.scene.recipe.steps[0].props) {
+            const world::Kit* kit = f.state.scene.find_kit(rule.kit);
+            GIANT_CHECK(kit != nullptr && !kit->pieces.empty() && (kit->breakable || kit->pieces[0].name == "my pole"));
+        }
+    }
+    world::Scene back;
+    GIANT_CHECK(!world::load_scene(world::save_scene(f.state.scene), back).has_value());
+    GIANT_CHECK(back.kits == f.state.scene.kits && back.recipe.steps[0].props == f.state.scene.recipe.steps[0].props);
+    GIANT_CHECK(f.run("dress_road", {{"step", 0}, {"style", "none"}}).ok && f.state.scene.recipe.steps[0].props.empty());
+    GIANT_CHECK(!f.run("dress_road", {{"step", 3}}).ok);
+    // Its speed is on its signs; a kit standing along a road is not deleted from under it.
+    GIANT_CHECK(f.run("dress_road", {{"step", 0}, {"style", "country"}, {"speed", 98}}).ok);
+    GIANT_CHECK(f.state.scene.find_kit("roadside speed sign 100") != nullptr);
+    GIANT_CHECK(!f.run("delete_kit", {{"name", "roadside speed sign 100"}}).ok);
+    // A change outlives its place, and is dropped still; one taken away is listed.
+    GIANT_CHECK(f.run("change_road_prop", {{"step", 0}, {"rule", 0}, {"slot", 5}, {"removed", true}}).ok);
+    const ai::CommandResult gone = f.run("get_road_props", {{"step", 0}});
+    GIANT_CHECK(gone.ok && gone.value["removed"].size() == 1 && gone.value["removed"][0]["slot"] == 5);
+    f.state.scene.recipe.steps[0].path = {{20.0, 60.0, 7.0f}, {60.0, 60.0, 7.0f}};
+    GIANT_CHECK(f.run("change_road_prop", {{"step", 0}, {"rule", 0}, {"slot", 5}, {"reset", true}}).ok);
+    GIANT_CHECK(f.state.scene.recipe.steps[0].prop_changes.empty());
+}
+
+GIANT_TEST("road props: rails at a drop stand when its ground comes in, playing too; a dent makes none until the run is over; ground coming in makes only the chunks on it") {
+    world::GroundRecipe recipe;
+    world::RecipeStep road;
+    road.kind = world::RecipeStepKind::path;
+    road.surface = world::PathSurface::road;
+    road.path = {{10.0, 32.0, 8.0f}, {20000.0, 32.0, 8.0f}};
+    world::RoadPropRule rail;
+    rail.kit = "rail";
+    rail.placing = world::RoadPropPlacing::drops;
+    rail.side = world::RoadPropSide::both;
+    rail.spacing = 2.0f;
+    rail.lead = 0.0f;
+    road.props = {rail};
+    recipe.steps = {road};
+    world::Terrain terrain;
+    GIANT_CHECK(terrain.set_samples(16));
+    // Flat but for a cliff south of the road (z 40 on; a sample every 4 m) in cell (30, 0).
+    const auto tile = [&](i32 x, bool cliff) {
+        std::vector<float> h(16 * 16, 5.0f);
+        for (usize j = 0; j < 16 && cliff; ++j) {
+            for (usize i = 0; i < 16; ++i) h[j * 16 + i] = j >= 10 ? -5.0f : 5.0f;
+        }
+        terrain.set({x, 0}, h);
+    };
+    for (i32 x = 0; x < 10; ++x) tile(x, false);
+    RoadProps props;
+    const world::TerrainChanges none;
+    props.update(recipe, terrain, none, false);
+    GIANT_CHECK(props.stats().props == 0 && props.stats().waiting == 0);
+    const u64 made = props.stats().makes;
+    // The cliff's tile streams in while playing: its rails stand, and few chunks were made.
+    tile(30, true);
+    world::TerrainChanges in;
+    in.tiles = {{30, 0}};
+    props.update(recipe, terrain, in, true);
+    const u64 rails = props.stats().props;
+    GIANT_CHECK(rails >= 25 && rails <= 34 && props.stats().makes - made <= 2);
+    // A stomp digs beside the road elsewhere: nothing until the run is over.
+    tile(5, true);
+    world::TerrainChanges dent;
+    dent.tiles = {{5, 0}};
+    props.update(recipe, terrain, dent, true);
+    GIANT_CHECK(props.stats().props == rails);
+    props.update(recipe, terrain, none, false);
+    GIANT_CHECK(props.stats().props > rails + 20);
+    // Within a budget a frame makes at least one chunk and leaves the rest waiting; all come.
+    recipe.steps[0].props[0].drop = 1.0f;
+    props.update(recipe, terrain, none, false, {}, 1e-6);
+    recipe.steps[0].props[0].drop = 3.0f;
+    usize updates = 0;
+    do {
+        props.update(recipe, terrain, none, false, {}, 1e-6);
+    } while (props.stats().waiting > 0 && ++updates < 1000);
+    GIANT_CHECK(props.stats().waiting == 0 && props.stats().props > rails + 20);
+    // Another road laid across makes only the chunks it passes again.
+    const u64 before = props.stats().makes;
+    world::RecipeStep across = road;
+    across.props.clear();
+    across.path = {{1950.0, -100.0, 8.0f}, {1950.0, 200.0, 8.0f}};
+    recipe.steps.push_back(across);
+    props.update(recipe, terrain, none, false);
+    GIANT_CHECK(props.stats().makes - before <= 2 && props.stats().props < rails * 2);
+    // Its paint alone makes nothing.
+    recipe.steps[1].layer = 2;
+    const u64 again = props.stats().makes;
+    props.update(recipe, terrain, none, false);
+    GIANT_CHECK(props.stats().makes == again);
 }

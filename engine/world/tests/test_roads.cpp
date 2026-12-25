@@ -155,6 +155,73 @@ GIANT_TEST("roads: a road's look is checked, saved as text, partly given, and is
                     .has_value());
 }
 
+GIANT_TEST("roads: a road's roadside prop rules and changed props are checked, saved as text, and are not ground") {
+    RecipeStep road = trail_step();
+    road.surface = PathSurface::road;
+    RoadPropRule poles;
+    poles.kit = "power pole";
+    poles.spacing = 45.0f;
+    poles.offset = 3.0f;
+    poles.side = RoadPropSide::left;
+    poles.wires = true;
+    poles.wire_height = 9.0f;
+    RoadPropRule rail;
+    rail.kit = "guard post";
+    rail.placing = RoadPropPlacing::bends;
+    rail.spacing = 2.0f;
+    rail.speed = 60.0f;
+    road.props = {poles, rail};
+    RoadPropChange gone;
+    gone.rule = 0;
+    gone.slot = 5;
+    gone.removed = true;
+    RoadPropChange moved;
+    moved.rule = 1;
+    moved.slot = 2;
+    moved.dx = 0.5f;
+    moved.turn = 0.25f;
+    moved.kit = "bent post";
+    road.prop_changes = {gone, moved};
+    GIANT_CHECK(!check_recipe_step(road).has_value());
+    GroundRecipe recipe;
+    recipe.steps = {road};
+    GroundRecipe back;
+    const std::string text = save_ground_recipe(recipe);
+    GIANT_CHECK(!load_ground_recipe(text, back).has_value());
+    GIANT_CHECK(back == recipe);
+    GIANT_CHECK(text.find("\"placing\": \"bends\"") != std::string::npos && text.find("\"drop\"") == std::string::npos);
+    // A look alone is no new ground.
+    RecipeStep other = road;
+    other.props[0].spacing = 30.0f;
+    GIANT_CHECK(recipe_steps_alike(road, other) && !(road == other));
+    other = road;
+    other.prop_changes.pop_back();
+    GIANT_CHECK(recipe_steps_alike(road, other) && !(road == other));
+    for (const auto& bad_of : std::initializer_list<void (*)(RecipeStep&)>{
+             [](RecipeStep& r) { r.props[0].kit.clear(); }, [](RecipeStep& r) { r.props[0].spacing = 0.1f; },
+             [](RecipeStep& r) { r.props[1].speed = 5.0f; }, [](RecipeStep& r) { r.props[0].wire_sag = 0.5f; },
+             [](RecipeStep& r) { r.prop_changes[0].rule = 2; }, [](RecipeStep& r) { r.prop_changes[1].dx = 100.0f; },
+             [](RecipeStep& r) { r.prop_changes[1] = r.prop_changes[0]; }, // (one prop changed twice)
+             [](RecipeStep& r) { r.surface = PathSurface::plain; },
+             [](RecipeStep& r) { r.props.resize(k_max_road_prop_rules + 1, r.props[0]); }}) {
+        RecipeStep bad = road;
+        bad_of(bad);
+        GIANT_CHECK(check_recipe_step(bad).has_value());
+    }
+    // Given in part: the rest default. Unknown words and changes without rules are refused.
+    GIANT_CHECK(!load_ground_recipe(R"([{"kind": "path", "surface": "road", "props": [{"kit": "sign", "side": "both"}],
+        "path": [{"x": 0, "z": 0}, {"x": 9, "z": 0}]}])", back).has_value());
+    GIANT_CHECK(back.steps.size() == 1 && back.steps[0].props.size() == 1 && back.steps[0].props[0].spacing == 40.0f &&
+                back.steps[0].props[0].side == RoadPropSide::both);
+    for (const char* bad : {R"("props": [{"kit": "sign", "side": "middle"}])", R"("props": [{"kit": "sign", "tilt": 1}])",
+                            R"("props": [{"spacing": 10}])", R"("prop_changes": [{"rule": 0, "slot": 1}])",
+                            R"("props": [{"kit": "sign"}], "prop_changes": [{"rule": 0}])"}) {
+        const std::string json = std::string(R"([{"kind": "path", "surface": "road", )") + bad +
+                                 R"(, "path": [{"x": 0, "z": 0}, {"x": 9, "z": 0}]}])";
+        GIANT_CHECK(load_ground_recipe(json, back).has_value());
+    }
+}
+
 GIANT_TEST("roads: a trail is worn down in its middle; a road keeps its crown") {
     GroundRecipe recipe;
     RecipeStep flat_ground;

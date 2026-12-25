@@ -32,7 +32,7 @@ struct BakeCounts {
 // step, its stretches added in order). An error (nothing to bake, too much for the limits).
 // `streamed`: an open world, whose ground not loaded refuses (what stands there cannot be known).
 std::optional<std::string> bake_stretch(const world::Scene& scene, usize step, double from, double to, bool streamed,
-                                        world::RecipeStep& out, BakeCounts& counts);
+                                        world::RecipeStep& out, BakeCounts& counts, const Vec3& tint = {1.0f, 1.0f, 1.0f});
 
 // Takes away the baked things a run's dents crushed from the recipe's path steps, by the same
 // rules as live: items the scatter's crushers lowered at least `deep` times their scale (trees and
