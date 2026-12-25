@@ -1193,11 +1193,16 @@ struct NavLink {
     // Several walkers may be over it at once (a wide gap any number leap). False: one at a time, the rest wait
     // their turn at its start (a ladder, a rope, a plank).
     bool together = false;
+    // The clip a walker's character plays while it crosses, by name in its own file (up to
+    // k_max_name_bytes, on one line). Empty: the clip named as the way it crosses (jump, drop or
+    // climb) if its file has one. A file with no such clip plays none: it is moved as it stood.
+    std::string clip;
     bool operator==(const NavLink&) const = default;
 };
 // What is wrong with one (empty: nothing): a name of 1 to k_max_name_bytes on
 // one line, finite ends within 1e8 no more than k_max_nav_link_length apart
-// over the ground and at least a metre, a cost of 0 to k_max_nav_link_cost.
+// over the ground and at least a metre, a cost of 0 to k_max_nav_link_cost,
+// a clip name of at most k_max_name_bytes on one line.
 std::string nav_link_problem(const NavLink& link);
 
 // A character's animations made after it, in files of their own (Character
