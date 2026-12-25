@@ -147,6 +147,9 @@ struct Sky {
     uint bolt_buffer;     // its points and balls (bolt_glow): the params' buffer
     uint bolt_offset;     // and where in it
     float rainbow;        // 0 to 1: how plain the rainbow is where rain falls in the sun
+    float aurora;         // 0 to 1: the northern lights' strength (0: none)
+    float aurora_side;    // texels a side of that map in use, from its corner (src/aurora_map.h)
+    uint aurora_map;      // read descriptor: them by direction (cs_aurora; only with aurora > 0)
     float flash;          // lightning's light on the land now (the fog's share: fog_color)
     float night;          // night vision's amount (common.slang night_seen), for the sky's own
     float2 billow_xz;     // the camera's place in the billows (metres, wrapped at a whole number of each repeat)
@@ -297,6 +300,9 @@ Sky load_sky(uint descriptor, uint offset) {
     s.bolt_buffer = descriptor;
     s.bolt_offset = offset + k_bolt_at + 16u;
     s.rainbow = load4(b, offset + k_rainbow_at).x;
+    s.aurora = load4(b, offset + k_rainbow_at).y;
+    s.aurora_map = uint(load4(b, offset + k_rainbow_at).z);
+    s.aurora_side = load4(b, offset + k_rainbow_at).w;
     return s;
 }
 
@@ -623,6 +629,205 @@ float3 star_light(Sky s, float3 dir) {
     return light * (s.stars * air);
 }
 
+// --- The aurora ---------------------------------------------------------------
+
+static const float k_aurora_light = 0.0015;// a curtain's light seen square on at its brightest, as the stars' (a night's exposure)
+static const float k_aurora_foot = 97.0;   // km: the curtains' lower edge
+static const float k_aurora_top = 290.0;   // km: where their red tops end
+static const int k_aurora_curtains = 5;
+static const float k_aurora_thick = 2.0;   // km through a curtain
+
+// A smooth noise along a line, 0 to 1 (the same again every 65536).
+float aurora_noise(float x, uint seed) {
+    const float i = floor(x);
+    const float u = x - i;
+    const float w = u * u * (3.0 - 2.0 * u);
+    const uint a = uint(int(i)) & 0xFFFFu;
+    return lerp(weather_unit(uint3(a, seed, 0x0A0Bu)), weather_unit(uint3((a + 1u) & 0xFFFFu, seed, 0x0A0Bu)), w);
+}
+
+static const int k_aurora_spans = 24; // stretches of the ray looked through for a curtain's crossings
+
+// The aurora's light by height (km): green from its foot (oxygen's 558 nm, brightest about
+// 106 km), a thin violet hem under that in a strong display, red far above.
+float3 aurora_glow(float h, float strength) {
+    const float green = smoothstep(k_aurora_foot, 106.0, h) * exp(-max(h - 106.0, 0.0) / 45.0);
+    const float red = smoothstep(150.0, 240.0, h) * smoothstep(k_aurora_top, 250.0, h) * 0.18;
+    const float hem = smoothstep(k_aurora_foot - 1.0, 100.0, h) * smoothstep(108.0, 101.0, h) * strength * strength * 0.5;
+    return float3(0.22, 1.0, 0.42) * green + float3(1.0, 0.08, 0.16) * red + float3(0.55, 0.3, 1.0) * hem;
+}
+
+// The northern lights along `dir`: five curtains hanging from 97 km up to some 290, standing
+// in the world over a round earth (a walk does not move them, and their rays, upright there,
+// draw together overhead as real ones do into a corona). Each is a wavy line over the ground
+// lying east to west: so far north of the camera (km) `x` km to its east, three waves running
+// along it both ways.
+// Where the view ray, between the heights of the curtains' foot and top, crosses over a line
+// is found (no steps through the sky to show as bands): the ray's stretch is cut in 24, the
+// waves taken at each cut once for all five lines (a curtain's own phase is a constant turn of
+// them), and each cut-to-cut change of side closed in on (the Illinois rule, three steps, and
+// one of Newton's), so a curtain folded back along the view shows each of its faces. Pairs of
+// crossings closer than a cut are missed: under 1% of the light, looking along the curtains
+// (with eight cuts it was 5 to 7%, and it showed: a fold's edge came out as a row of even
+// scallops, one a cut, a twisted rope). Dear for a pixel, so only the map's texels do it.
+// The curtain's light is taken at the ray's height there: green from its foot (oxygen's
+// 558 nm, brightest about 106 km), a thin violet hem under that in a strong display, red far
+// above; more of it where the ray runs along the curtain (its folds' bright edges), fine rays
+// along it with ragged feet. They lie towards the pole (the stars' frame's z) and come
+// overhead as `aurora` grows. The time's turns are whole in its 3584 s wrap: no jump. (At the
+// stars' brightness 1, before k_aurora_light: what cs_aurora keeps in the map.)
+float3 aurora_light(Sky s, float3 dir) {
+    // (Faded out to nothing 1.2 degrees over the horizon, where it ends: no cut line.)
+    const float air = saturate((dir.y - 0.02) * 6.0);
+    if (s.aurora <= 0.0 || air <= 0.0) {
+        return float3(0.0, 0.0, 0.0);
+    }
+    const float strength = saturate(s.aurora);
+    const float2 pole = float2(s.celestial_z.x, s.celestial_z.z);
+    const float pole_far = length(pole);
+    const float2 north = pole_far > 1.0e-3 ? pole / pole_far : float2(0.0, -1.0);
+    const float2 east = float2(-north.y, north.x);
+    const float turn = s.time * (2.0 * k_pi_sky / 3584.0);
+    // (The middle of the lit belt: 700 km to the north in a faint display, overhead in a full one.)
+    const float belt_at = lerp(700.0, 60.0, strength);
+    const float belt_wide = lerp(220.0, 420.0, strength);
+    const float earth = 6371.0;
+    const float flat = max(length(dir.xz), 1.0e-4);
+    const float e = dot(dir.xz, east) / flat;
+    const float n = dot(dir.xz, north) / flat;
+    const float rise = dir.y / flat;
+    // (Along the ground to where the ray is `h` up: h = d rise + d d / 2 earth.)
+    const float rag = 10.0; // km: how far a ray's foot hangs under the curtain's
+    const float low = k_aurora_foot - rag - 2.0;
+    // (And 40 km of ground either way: a curtain the ray runs along, in its thickness, is lit
+    // though the ray crosses its middle under its foot or over its top.)
+    const float near = max(2.0 * low / (rise + sqrt(rise * rise + 2.0 * low / earth)) - 40.0, 0.0);
+    const float far = 2.0 * k_aurora_top / (rise + sqrt(rise * rise + 2.0 * k_aurora_top / earth)) + 40.0;
+    // The three waves at a cut, once for every curtain: at the first, then turned on by a cut's
+    // step each time (the time is in them: the waves run along the lines).
+    const float3 wave = float3(1.0 / 310.0, 1.0 / 83.0, 1.0 / 47.0);
+    const float3 size = float3(70.0, 22.0, 7.0);
+    const float3 run = turn * float3(1.0, -4.0, 9.0);
+    const float3 first = wave * (e * near) + run;
+    const float3 on = wave * (e * (far - near) / float(k_aurora_spans));
+    const float3 on_sin = sin(on);
+    const float3 on_cos = cos(on);
+    float3 cut_sin = sin(first);
+    float3 cut_cos = cos(first);
+    // Which side of each line the ray is on at the cut before: under 0 south of it (0: none before).
+    float side[k_aurora_curtains] = { 0.0, 0.0, 0.0, 0.0, 0.0 };
+    float3 light = float3(0.0, 0.0, 0.0);
+    [loop] for (int j = 0; j <= k_aurora_spans; ++j) {
+        const float from = lerp(near, far, float(j - 1) / float(k_aurora_spans));
+        const float to = lerp(near, far, float(j) / float(k_aurora_spans));
+        if (j > 0) {
+            const float3 was = cut_sin;
+            cut_sin = was * on_cos + cut_cos * on_sin;
+            cut_cos = cut_cos * on_cos - was * on_sin;
+        }
+        [unroll] for (int k = 0; k < k_aurora_curtains; ++k) {
+            const float phase = float(k) * 2.399;
+            const float at = belt_at + (float(k) - 0.5 * float(k_aurora_curtains - 1)) * 130.0 + 40.0 * sin(phase * 3.1);
+            // (A constant for each curtain: folded by the compiler.)
+            const float3 turned = phase * float3(1.0, 1.7, 2.9);
+            const float side1 = n * to - (at + dot(size, cut_sin * cos(turned) + cut_cos * sin(turned)));
+            const float before = side[k];
+            side[k] = side1;
+            // (No crossing in most stretches: a real branch, so the search is run only where a
+            // curtain is.)
+            [branch] if (before * side1 < 0.0) {
+                float d0 = from;
+                float d1 = to;
+                float f0 = before;
+                float f1 = side1;
+                float d = d0 + (d1 - d0) * f0 / (f0 - f1);
+                int kept = 0; // which end the last step left in place: -1 the near one, 1 the far one
+                [unroll] for (int step = 0; step < 3; ++step) {
+                    const float fd = n * d - (at + dot(size, sin(wave * (e * d) + run + turned)));
+                    // (An end left in place twice running has its value halved: a plain secant stalls
+                    // on a bend and left dark specks.)
+                    if (fd * f0 > 0.0) {
+                        d0 = d;
+                        f0 = fd;
+                        f1 *= kept == 1 ? 0.5 : 1.0;
+                        kept = 1;
+                    } else {
+                        d1 = d;
+                        f1 = fd;
+                        f0 *= kept == -1 ? 0.5 : 1.0;
+                        kept = -1;
+                    }
+                    const float over = f0 - f1;
+                    d = d0 + (d1 - d0) * f0 / (abs(over) > 1.0e-9 ? over : 1.0e-9);
+                }
+                // The line there, and one step of Newton's along its slope.
+                const float3 angle = wave * (e * d) + run + turned;
+                const float line_at = at + dot(size, sin(angle));
+                const float slope = dot(size * wave, cos(angle));
+                const float short_by = n * d - line_at;
+                const float found = saturate(1.0 - abs(short_by) / 3.0);
+                {
+                    const float fall = n - e * slope;
+                    const float better = d - short_by / (abs(fall) > 1.0e-3 ? fall : 1.0e-3);
+                    d = better > min(d0, d1) && better < max(d0, d1) ? better : d;
+                }
+                const float x = e * d;
+                // Its rays: fine upright streaks, some taller, their feet ragged.
+                const float r = x / 5.0 + float(k) * 17.0 + sin(turn * 32.0 + phase) * 1.5 + 4096.0;
+                const float ray = aurora_noise(r, 79u);
+                const float rays = 0.3 + 0.7 * ray * ray * (0.5 + aurora_noise(r * 0.31 + 3.0, 83u));
+                const float h = d * rise + d * d / (2.0 * earth) - rag * aurora_noise(x / 37.0 + float(k) * 5.0 + 4096.0, 89u);
+                const float off_belt = (line_at - belt_at) / belt_wide;
+                const float belt = exp(-off_belt * off_belt) * (0.6 + 0.4 * sin(turn * 5.0 + phase * 4.0));
+                // The curtain is 2 km thick: the ray is inside it for `inside` km of ground (more
+                // the more it runs along the curtain), climbing through `half` km of height either
+                // way of the crossing. Its light is the mean by height over that climb, where the
+                // curtain is lit, times the lit way: so a curtain seen end on, or from straight
+                // under, is a soft band as wide as it is thick and not a hair line.
+                const float inside = min(k_aurora_thick * sqrt(1.0 + slope * slope) / max(abs(n - e * slope), 1.0e-4), 150.0);
+                const float climb = rise + d / earth;
+                const float half = 0.5 * inside * climb;
+                const float from_h = max(h - half, k_aurora_foot - 1.0);
+                const float to_h = min(h + half, k_aurora_top);
+                [branch] if (to_h > from_h) {
+                    float3 glow = float3(0.0, 0.0, 0.0);
+                    [unroll] for (int tap = 0; tap < 4; ++tap) {
+                        glow += aurora_glow(lerp(from_h, to_h, (float(tap) + 0.5) / 4.0), strength);
+                    }
+                    const float lit = min(min((to_h - from_h) / max(climb, 1.0e-4), inside) / flat, 12.0 * k_aurora_thick);
+                    light += glow * (0.25 * rays * belt * lit * found);
+                }
+            }
+        }
+    }
+    // (A faint display is faint: by the strength's square.)
+    return light * ((0.08 + 0.92 * strength * strength) * air);
+}
+
+static const float k_aurora_map_size = 1536.0; // src/aurora_map.h
+
+// The map's fold: the half of the sky over the horizon on a square (an octahedron's upper half
+// turned 45 degrees: texels 0.04 to 0.16 degrees wide, the horizon round its rim).
+float2 aurora_map_uv(float3 dir) {
+    const float2 p = dir.xz / (abs(dir.x) + abs(dir.y) + abs(dir.z));
+    return float2(p.x + p.y, p.x - p.y) * 0.5 + 0.5;
+}
+float3 aurora_map_dir(float2 uv) {
+    const float2 q = uv * 2.0 - 1.0;
+    const float2 p = float2(q.x + q.y, q.x - q.y) * 0.5;
+    return normalize(float3(p.x, 1.0 - abs(p.x) - abs(p.y), p.y));
+}
+
+// The northern lights along `dir`, out of their map.
+float3 aurora_seen(Sky s, float3 dir) {
+    if (s.aurora <= 0.0 || dir.y <= 0.02) {
+        return float3(0.0, 0.0, 0.0);
+    }
+    // (Within the part in use, half a texel off its edge: what lies past that is another map's.)
+    const float2 at = clamp(aurora_map_uv(dir) * s.aurora_side, 0.5, s.aurora_side - 0.5) / k_aurora_map_size;
+    return read_texture(s.aurora_map).SampleLevel(get_sampler(k_sampler_linear_clamp), at, 0.0).rgb * (k_aurora_light * s.stars);
+}
+
 // What the sky shows along `dir`: the air, the sun's disc (or the moon's,
 // lit by its phase), and at night the stars behind them.
 float3 sky_background(Sky s, float3 dir) {
@@ -658,6 +863,7 @@ float3 sky_background(Sky s, float3 dir) {
     }
     if (s.stars > 0.0 && dir.y > -0.05) {
         c += star_light(s, dir) * ((1.0 - disc) * (1.0 - high.a)); // (hidden behind the disc, veiled by the high cloud)
+        c += aurora_seen(s, dir) * (1.0 - high.a);
     }
     return c;
 }
