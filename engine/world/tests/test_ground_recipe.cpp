@@ -723,6 +723,18 @@ GIANT_TEST("ground recipe: a river's steps stay whole where its width changes, a
             GIANT_CHECK(c[i].level <= c[i - 1].level && c[i].bed < c[i].level);
             GIANT_CHECK(c[i].level >= c[i].ground - 0.41f - 1.3f);
         }
+        if (channel_type_of(static_cast<double>(t.slope)) == ChannelType::pool_riffle) {
+            // (Shallow where the water runs down a riffle, deep in the pools between.)
+            double run_depth = 0.0, pool_depth = 0.0;
+            usize runs = 0, pools = 0;
+            for (usize i = 1; i < c.size(); ++i) {
+                const bool falling = c[i - 1].level - c[i].level > 1.5f * t.slope * static_cast<float>(c[i].along - c[i - 1].along);
+                (falling ? run_depth : pool_depth) += static_cast<double>(c[i].level - c[i].bed);
+                (falling ? runs : pools) += 1;
+            }
+            GIANT_CHECK(runs > 10 && pools > 10);
+            GIANT_CHECK(run_depth / static_cast<double>(runs) + 0.2 < pool_depth / static_cast<double>(pools));
+        }
         if (channel_type_of(static_cast<double>(t.slope)) != ChannelType::step_pool) continue;
         usize drops = 0, with_bed = 0;
         for (usize i = 4; i + 4 < c.size(); ++i) {

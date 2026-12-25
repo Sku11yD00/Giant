@@ -707,10 +707,10 @@ void shape_channel(const RecipeStep& step, RecipeChannel& c) {
                 bed = level - 1.5 * depth;
                 break;
             case ChannelType::pool_riffle: {
-                // (A smoothed triangle wave, 1 at a pool and -1 at a riffle: cos would differ between machines.)
-                // (The riffle in the middle of the reach its water falls over.)
+                // (A smoothed triangle wave, 1 at a riffle and 0 at a pool: cos would differ between machines. The
+                // riffle, shallowest, is in the middle of the reach its water falls over.)
                 const double run = s[steps[i].to].along - s[steps[i].from].along;
-                const double phase = run > 0.0 ? (p.along - s[steps[i].from].along) / run - 0.5 * k_riffle_run + 1.0 : 0.5;
+                const double phase = run > 0.0 ? (p.along - s[steps[i].from].along) / run - 0.5 * k_riffle_run + 0.5 : 0.0;
                 const double tri = 1.0 - std::abs(2.0 * (phase - std::floor(phase)) - 1.0);
                 bed = level - depth * (1.0 + 0.35 * (1.0 - 2.0 * smooth01(tri)));
                 break;

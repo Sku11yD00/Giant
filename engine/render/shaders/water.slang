@@ -211,9 +211,9 @@ static const float k_sheet_thin = 0.3;       // of it left covering at the foot 
 static const float k_sheet_full = 0.92;      // and of a fast one's (k_sheet_fast metres a second at the lip)
 static const float k_sheet_fast = 6.0;
 static const float k_strand_across = 0.35;   // metres across a strand
-static const float k_strand_long = 0.9;      // seconds of falling water a strand runs on for
+static const int k_strand_rows = 7;          // strands one after another in k_surf_period (each about 0.9 s of falling water)
 static const float k_clump_across = 1.1;     // metres across the clumps that gather and part the strands
-static const float k_clump_long = 0.45;      // seconds
+static const int k_clump_rows = 13;          // the same (0.45 s)
 static const float k_sheet_ragged = 0.3;     // of its width its broken edges draw in, at most (k_sheet_ragged_most metres)
 static const float k_sheet_ragged_most = 1.2;
 static const float k_sheet_rock = 1.2;       // metres a metre it slopes running down rock, at most (twice it: all in the air)
@@ -1503,6 +1503,9 @@ float2 froth_cells(WaterChop c, FrothMore more, float footprint) {
     Texture2D<float4> pattern = read_texture(c.foam);
     SamplerState wrap = get_sampler(k_sampler_linear_wrap);
     const float2 level = clamp(log2(max(footprint, 1e-4) * k_chop_samples / k_course_cells), 0.0, 7.0);
+    if (level.y >= 4.0) {
+        return float2(k_froth_lace, 0.877); // (far off, its means: nothing read)
+    }
     float2 cells[2];
     [unroll]
     for (uint k = 0u; k < 2u; ++k) {
@@ -1549,10 +1552,25 @@ float3 lying_foam(float2 place, float footprint) {
 }
 
 // Noise over a fall's sheet at `x` metres across where the water left the lip at `left` seconds: streaks `across`
-// metres wide that run on for `runs` seconds of falling water; its mean where a pixel `wide` has outgrown them.
-float sheet_streaks(float x, float left, float across, float runs, float wide, uint seed) {
+// metres wide, `rows` of them one after another in k_surf_period (so it runs on without a jump where the clock
+// starts over); its mean where a pixel `wide` has outgrown them.
+float sheet_streaks(float x, float left, float across, int rows, float wide, uint seed) {
     const float seen = saturate(2.0 - wide / (0.5 * across));
-    return seen > 0.0 ? lerp(0.5, weather_noise(float2(x, left * (across / runs)), across, seed), seen) : 0.5;
+    if (seen <= 0.0) {
+        return 0.5;
+    }
+    const float2 v = float2(x / across, left * (float(rows) / k_surf_period));
+    const float2 i = floor(v);
+    const float2 u = v - i;
+    const float2 w = u * u * (3.0 - 2.0 * u);
+    const uint x0 = uint(int(i.x) + 4096);
+    const uint y0 = uint(((int(i.y) % rows) + rows) % rows);
+    const uint y1 = (y0 + 1u) % uint(rows);
+    const float n00 = weather_unit(uint3(x0, y0, seed));
+    const float n10 = weather_unit(uint3(x0 + 1u, y0, seed));
+    const float n01 = weather_unit(uint3(x0, y1, seed));
+    const float n11 = weather_unit(uint3(x0 + 1u, y1, seed));
+    return lerp(0.5, lerp(lerp(n00, n10, w.x), lerp(n01, n11, w.x), w.y), seen);
 }
 
 // A fall's sheet's pattern where the water `across` metres from its left edge left the lip at `left` seconds
@@ -1565,18 +1583,19 @@ struct SheetPattern {
     float fine;   // the threads inside them, down to a few centimetres
     float edge;   // how far its edge has drawn in
 };
-SheetPattern sheet_pattern(float across, float left, float fallen, float side, float wide) {
+SheetPattern sheet_pattern(float across, float left, float fallen, float side, bool by_edge, float wide) {
     SheetPattern o;
     // (Strands swing a little sideways as they fall: straight down, they read as a comb's teeth.)
     const float loose = saturate(fallen * 1.2);
-    const float x = across + (sheet_streaks(across, left, 1.6, 0.5, wide, 81u) - 0.5) * (0.5 * loose) +
-                    (sheet_streaks(across, left, 0.5, 0.22, wide, 82u) - 0.5) * (0.14 * loose);
-    o.strand = sheet_streaks(x, left, k_strand_across, k_strand_long, wide, 83u);
-    o.clump = sheet_streaks(across + 17.0, left, k_clump_across, k_clump_long, wide, 85u);
-    o.lumps = sheet_streaks(x + 9.0, left, 0.45, 0.13, wide, 86u);
-    o.fine = 0.4 * sheet_streaks(x + 3.1, left, 0.16, 0.34, wide, 88u) + 0.35 * sheet_streaks(x + 7.7, left, 0.075, 0.24, wide, 89u) +
-             0.25 * sheet_streaks(x + 1.3, left, 0.035, 0.16, wide, 90u);
-    o.edge = weather_noise(float2(side * 9.0 + 3.0, left * 1.3), 1.0, 87u);
+    const float x = across + (sheet_streaks(across, left, 1.6, 12, wide, 81u) - 0.5) * (0.5 * loose) +
+                    (sheet_streaks(across, left, 0.5, 27, wide, 82u) - 0.5) * (0.14 * loose);
+    o.strand = sheet_streaks(x, left, k_strand_across, k_strand_rows, wide, 83u);
+    o.clump = sheet_streaks(across + 17.0, left, k_clump_across, k_clump_rows, wide, 85u);
+    o.lumps = sheet_streaks(x + 9.0, left, 0.45, 46, wide, 86u);
+    o.fine = 0.4 * sheet_streaks(x + 3.1, left, 0.16, 18, wide, 88u) + 0.35 * sheet_streaks(x + 7.7, left, 0.075, 25, wide, 89u) +
+             0.25 * sheet_streaks(x + 1.3, left, 0.035, 38, wide, 90u);
+    // (Only near enough to an edge for it to matter: the middle of a wide fall pays nothing for it.)
+    o.edge = by_edge ? sheet_streaks(side * 9.0 + 3.0, left, 1.0, 8, 0.0, 87u) : 0.5;
     return o;
 }
 
@@ -1835,21 +1854,12 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         const float3 sheet_n = normalize(float3(-i.slope.x, 1.0, -i.slope.y));
         const float wide = distance * 2.0 / max(f.p11 * f.height, 1e-6) / max(abs(dot(v, sheet_n)), 0.05);
         const float side = i.fall.x * 2.0 > i.fall.z ? 1.0 : 0.0;
-        // (The clock starts over every k_surf_period: over its last second the pattern that then begins
-        // fades in, the same water a period on, so it runs on without a jump; two unlike patterns halfway
-        // averaged are calmer, and would thin or fill the fall for that second: scaled back to one's spread.)
         const float left = push.surf_clock - fallen;
-        const float turn = smoothstep(k_surf_period - 1.0, k_surf_period, push.surf_clock);
-        SheetPattern pattern = sheet_pattern(i.fall.x, left, fallen, side, wide);
-        if (turn > 0.0) {
-            const SheetPattern next = sheet_pattern(i.fall.x, left - k_surf_period, fallen, side, wide);
-            const float back = rsqrt(max((1.0 - turn) * (1.0 - turn) + turn * turn, 0.5));
-            pattern.strand = 0.5 + (lerp(pattern.strand, next.strand, turn) - 0.5) * back;
-            pattern.clump = 0.5 + (lerp(pattern.clump, next.clump, turn) - 0.5) * back;
-            pattern.lumps = 0.5 + (lerp(pattern.lumps, next.lumps, turn) - 0.5) * back;
-            pattern.fine = 0.5 + (lerp(pattern.fine, next.fine, turn) - 0.5) * back;
-            pattern.edge = 0.5 + (lerp(pattern.edge, next.edge, turn) - 0.5) * back;
-        }
+        const float air = saturate((steep - k_sheet_rock) / k_sheet_rock);
+        const float ragged = min(k_sheet_ragged * i.fall.z, k_sheet_ragged_most) * broken * lerp(0.6, 1.0, air);
+        const float from_edge = min(i.fall.x, i.fall.z - i.fall.x);
+        const bool by_edge = from_edge < 1.6 * ragged + 0.5 * max(wide, 0.03);
+        SheetPattern pattern = sheet_pattern(i.fall.x, left, fallen, side, by_edge, wide);
         const float strand_seen = saturate(2.0 - wide / (0.5 * k_strand_across));
         const float clump_seen = saturate(2.0 - wide / (0.5 * k_clump_across));
         // (Of the strands and clumps alone it was a smooth curtain with a few broad stripes: PC water_light1.)
@@ -1857,7 +1867,6 @@ float4 ps_main(WaterVaryings i) : SV_Target {
                             (pattern.lumps - 0.5) * (0.45 * broken) + (pattern.fine - 0.5) * 0.8;
         // In the air it breaks up (a faster river's fall stays fuller to its foot); running down rock it
         // stays nearly whole (told by how steep it is there: sheer in the air, k_sheet_rock or less on rock).
-        const float air = saturate((steep - k_sheet_rock) / k_sheet_rock);
         const float least = lerp(k_sheet_on_rock, lerp(k_sheet_thin, k_sheet_full, saturate(length(i.flow) / k_sheet_fast)), air);
         const float cover = lerp(1.0, least, broken);
         // (Over the lip the cut lies below all the pattern reaches: no holes in it there.)
@@ -1867,15 +1876,14 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         // (Past where a pixel holds many strands: their share of it, even.)
         // (Behind and between the clumps hangs thinner water, threads and drops.)
         const float threads = 0.6 * broken * smoothstep(0.25, 0.7, pattern.fine + 0.35 * (mixed - 0.5));
-        veil = lerp(cover, max(smoothstep(cut - soft, cut + soft, mixed), threads), clump_seen);
-        const float ragged = min(k_sheet_ragged * i.fall.z, k_sheet_ragged_most) * broken * lerp(0.6, 1.0, air);
+        veil = lerp(cover + 0.13 * broken * (1.0 - cover), max(smoothstep(cut - soft, cut + soft, mixed), threads), clump_seen);
         const float inset = ragged * saturate(pattern.edge * 1.2 + (pattern.strand - 0.5) * 0.8);
-        const float from_edge = min(i.fall.x, i.fall.z - i.fall.x);
         // (At its own side the sheet ends as its triangles do; drawn in, it fades over a pixel or so.)
         veil *= inset > 1e-4 ? saturate((from_edge - inset) / max(max(wide, 0.03), 0.4 * inset) + 0.5) : 1.0;
         sheet_lumps = saturate(0.5 + (mixed - 0.5) * 1.6);
         // Its lumps and threads shade each other: the light its white gives back.
-        sheet_shade = clamp(0.8 + 0.4 * (pattern.lumps - 0.5) * broken + 0.75 * (pattern.fine - 0.5) + 0.3 * (mixed - 0.5), 0.4, 1.1);
+        // (Far off, the mean of what the water covers: brighter than the pattern's own.)
+        sheet_shade = clamp(lerp(0.9, 0.8, clump_seen) + 0.4 * (pattern.lumps - 0.5) * broken + 0.75 * (pattern.fine - 0.5) + 0.3 * (mixed - 0.5), 0.4, 1.1);
         sheet_white = max(smoothstep(0.0, k_sheet_glassy + 0.5 * k_sheet_break, fallen), 0.1);
         if (veil <= 0.004) {
             discard;
@@ -2406,6 +2414,8 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         // (Past where a pixel shows the patches their mean white, which the even amount there is not: thin
         // foam vanished and thick foam went solid.)
         drawn = lerp(drawn, float2(k_froth_far * froth_share * sqrt(froth_share), 0.9), saturate(footprint / k_froth_patch.y - 1.0));
+        // (The banks' and the rocks' foam is no part of that mean: as much of it as there is.)
+        drawn.x = max(drawn.x, 0.7 * max(shore_foam * edge, parted_foam) * saturate(footprint / k_froth_patch.y - 1.0));
         white_all = lerp(drawn.x * sheet_white, white, course_face);
         shore_foam *= course_face;
         parted_foam *= course_face;
