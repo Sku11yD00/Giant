@@ -13728,3 +13728,102 @@ GIANT_TEST("render: d3d12 the ground under the water's level and just over it is
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);
 }
+
+GIANT_TEST("render: d3d12 a weather zone is where it stands: its snow, fog and clouds seen from outside, none past it, and the whole weather from within") {
+    WarpScene w;
+    if (!w.make()) {
+        return; // not on Windows
+    }
+    std::vector<Instance> instances(1);
+    instances[0].mesh = w.renderer->builtin(BuiltinMesh::plane);
+    instances[0].scale = {4000.0f, 1.0f, 4000.0f};
+    instances[0].always_mesh = true;
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.1f, 0.1f, 0.1f};
+    materials[0].roughness = 0.9f;
+    FrameInput frame;
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.sun_direction = normalize(Vec3{0.3f, 0.8f, 0.2f});
+    frame.settings.auto_exposure = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    frame.settings.bloom = false;
+    frame.sky.on = true;
+    const auto look = [&](const DVec3& from, float yaw, float pitch) {
+        frame.view.position = from;
+        frame.view.orientation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, degrees_to_radians(yaw)) *
+                                 quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(pitch));
+        return w.draw(frame, 3);
+    };
+    constexpr usize k_size = usize{WarpScene::k_w} * WarpScene::k_h * 4;
+    // How far two pictures are apart (green), and how many pixels by more than 6 levels, in columns from..to.
+    struct Apart {
+        int most = 0;
+        int many = 0;
+    };
+    const auto apart = [&](const std::vector<u8>& a, const std::vector<u8>& b, u32 from = 0, u32 to = WarpScene::k_w) {
+        Apart out;
+        GIANT_CHECK(a.size() == k_size && b.size() == k_size);
+        if (a.size() != k_size || b.size() != k_size) return out;
+        for (u32 y = 0; y < WarpScene::k_h; ++y) {
+            for (u32 x = from; x < to; ++x) {
+                const int d = std::abs(WarpScene::px(a, x, y)[1] - WarpScene::px(b, x, y)[1]);
+                out.most = std::max(out.most, d);
+                out.many += d > 6 ? 1 : 0;
+            }
+        }
+        return out;
+    };
+    // Snow over the east half, seen from above: white there, bare ground west of it.
+    frame.sky.zone_count = 1;
+    frame.sky.zones[0] = {1000.0, 0.0, 1000.0f, 5.0f, 1.0f, {}};
+    frame.sky.zones[0].here.snow_cover = 1.0f;
+    const std::vector<u8> down = look({0.0, 60.0, 0.0}, 0.0f, -90.0f);
+    const int west = WarpScene::px(down, 8, 24)[1], east = WarpScene::px(down, 56, 24)[1];
+    std::printf("weather zone: ground %d outside, %d under its snow\n", west, east);
+    GIANT_CHECK(east > west + 60);
+    // A bank of fog 600 m off to the north: hides what is that way, nothing to its sides nor behind the eye.
+    frame.sky.zones[0] = {0.0, -600.0, 100.0f, 50.0f, 1.0f, {}};
+    const DVec3 eye{0.0, 2.0, 0.0};
+    const std::vector<u8> plain_north = look(eye, 0.0f, 0.0f), plain_south = look(eye, 180.0f, 0.0f);
+    frame.sky.zones[0].here.fog_density = 0.05f;
+    frame.sky.zones[0].here.fog_falloff = 0.01f;
+    const std::vector<u8> bank = look(eye, 0.0f, 0.0f), away = look(eye, 180.0f, 0.0f);
+    const Apart middle = apart(bank, plain_north, 26, 38), sides = apart(bank, plain_north, 0, 14), behind = apart(away, plain_south);
+    std::printf("weather zone: fog bank changes %d pixels of the middle, %d of the side, %d behind (most %d, %d, %d)\n", middle.many, sides.many,
+                behind.many, middle.most, sides.most, behind.most);
+    GIANT_CHECK(middle.many > 20 && sides.many == 0 && behind.many == 0);
+    // Cloud over a place to the north alone, looking up that way; blue the other way.
+    frame.sky.zones[0] = {0.0, -4000.0, 2000.0f, 200.0f, 1.0f, {}};
+    const std::vector<u8> clear_north = look(eye, 0.0f, 25.0f), clear_south = look(eye, 180.0f, 25.0f);
+    frame.sky.zones[0].here.cloud_cover = 1.0f;
+    frame.sky.zones[0].here.cloud_density = 0.7f;
+    const Apart cloud = apart(look(eye, 0.0f, 25.0f), clear_north), blue = apart(look(eye, 180.0f, 25.0f), clear_south);
+    std::printf("weather zone: its clouds change %d pixels that way (most %d), %d the other (most %d)\n", cloud.many, cloud.most, blue.many, blue.most);
+    GIANT_CHECK(cloud.many > 100 && blue.many == 0);
+    // Deep in a zone wider than can be seen: the same picture as that weather everywhere.
+    SkyPlace all;
+    all.cloud_cover = 0.95f;
+    all.cloud_density = 0.7f;
+    all.fog_density = 0.002f;
+    all.fog_falloff = 0.004f;
+    all.wetness = 0.6f;
+    all.snow_cover = 0.4f;
+    frame.sky.cloud_cover = all.cloud_cover;
+    frame.sky.cloud_density = all.cloud_density;
+    frame.sky.fog_density = all.fog_density;
+    frame.sky.fog_falloff = all.fog_falloff;
+    frame.sky.wetness = all.wetness;
+    frame.sky.snow_cover = all.snow_cover;
+    frame.sky.zone_count = 0;
+    const std::vector<u8> everywhere = look(eye, 30.0f, 5.0f);
+    frame.sky.zone_count = 1;
+    frame.sky.zones[0] = {0.0, 0.0, 200000.0f, 1000.0f, 1.0f, all};
+    frame.sky.outside.snow_cover = all.snow_cover; // (the land past the scene's ground is outside every zone)
+    const Apart same = apart(look(eye, 30.0f, 5.0f), everywhere);
+    std::printf("weather zone: within one, %d pixels apart from its weather everywhere (most %d)\n", same.many, same.most);
+    GIANT_CHECK(same.many == 0);
+}

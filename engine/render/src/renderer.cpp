@@ -30,6 +30,7 @@
 #include "render_shaders.h"
 #include "shadow_pages.h"
 #include "skin_lod.h"
+#include "sky_zones.h"
 #include "smaa.h"
 #include "streaming.h"
 #include "relief.h"
@@ -6795,7 +6796,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // The weather's cover map reads the voxel world too.
     const bool weather_cover = frame.sky.on && settings.weather_cover && settings.voxel_world &&
                                (frame.sky.rain > 0.0f || frame.sky.snow > 0.0f || frame.sky.wetness > 0.0f ||
-                                frame.sky.snow_cover > 0.0f);
+                                frame.sky.snow_cover > 0.0f || frame.sky.zone_count > 0u);
     if (far_field || m_gi_on || settings.debug_view == DebugView::voxels || weather_cover) {
         m_voxel_levels.resize(m_voxels->levels());
         m_voxels->write_levels(m_voxel_levels.data(), frame.view.position);
@@ -9799,8 +9800,22 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     p.flash = flash_seen(light.flash, m_frame_exposure);
     // (Night vision for the sky's own: the clouds' light and the land past the scene's ground.)
     p.night = night_vision_amount(settings, light);
-    const bool layer = p.cloud_cover > 0.0f && p.cloud_density > 0.0f;
+    bool layer = p.cloud_cover > 0.0f && p.cloud_density > 0.0f;
     if (!layer) p.cloud_cover = 0.0f; // (the sky's light and the night's glow go by the layer's cover alone)
+    // Weather zones: what differs by place, over what the rest has.
+    bool zone_ground = false;
+    fill_sky_zones(p, sky, cam);
+    if (p.zone_count > 0u) {
+        layer = p.zone_clouds != 0u;
+        zone_ground = p.outside_wetness > 0.0f || p.outside_snow_cover > 0.0f;
+        bool fog = p.outside_fog_density > 0.0f;
+        for (u32 i = 0; i < p.zone_count; ++i) {
+            zone_ground = zone_ground || p.zones[i].wetness > 0.0f || p.zones[i].snow_cover > 0.0f;
+            fog = fog || p.zones[i].fog_density > 0.0f;
+        }
+        // (Fog somewhere: the shaders' fog is on, by place, though the camera's has none.)
+        if (fog) p.fog_density = std::max(p.fog_density, 1e-12f);
+    }
     const bool clouds = settings.clouds && (layer || p.storm_count > 0u);
     const bool shadows = clouds && layer && settings.cloud_shadows && sun.y > 0.0f;
     // The shadow map: a square on the camera, its corner snapped to the
@@ -9960,7 +9975,7 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     p.pixel_angle = 2.0f * std::tan(degrees_to_radians(std::clamp(frame.view.vertical_fov_degrees, 1.0f, 170.0f)) * 0.5f) /
                     static_cast<float>(std::max(m_height, 1u)) * m_super_scale;
     const bool falling = settings.precipitation && (p.rain > 0.0f || p.snow > 0.0f);
-    const bool surfaces = settings.wet_surfaces && (p.wetness > 0.0f || p.snow_cover > 0.0f);
+    const bool surfaces = settings.wet_surfaces && (p.wetness > 0.0f || p.snow_cover > 0.0f || zone_ground);
     const bool voxels = m_voxels != nullptr && data.voxel_levels.data != nullptr && m_voxels->levels() > 0;
     // The cover map: a square on the camera snapped to its metre texels. Made from the voxel
     // world, and from big bodies over it (a giant: not in the voxel world), which shelter too.

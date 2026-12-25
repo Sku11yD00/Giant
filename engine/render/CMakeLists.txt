@@ -176,6 +176,7 @@ giant_module_tests(render
     tests/test_skin.cpp
     tests/test_exposure.cpp
     tests/test_aurora_map.cpp
+    tests/test_sky_zones.cpp
     tests/test_bolt_shape.cpp
     tests/test_brdf.cpp
     tests/test_subsurface.cpp

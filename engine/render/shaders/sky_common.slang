@@ -53,6 +53,13 @@ static const uint k_storms_at = 432u; // (each 48 bytes)
 static const uint k_bolt_at = k_storms_at + k_max_storms * 48u;
 // (After the bolt's light, its 172 points, 28 balls and bound: gpu_layout.h's SkyParams::rainbow.)
 static const uint k_rainbow_at = k_bolt_at + 16u + 172u * 16u + 28u * 16u + 16u;
+// Weather zones (gpu_layout.h SkyParams::zone_count, GpuSkyZone): how many and what every other
+// place has, then the zones, 64 bytes each.
+static const uint k_zones_at = k_rainbow_at + 16u;
+static const uint k_max_sky_zones = 8u;
+// A zone's clouds reach this many metres past its rim (seen from under them they are kilometres
+// off: a deck no wider than its rain stood over it like a lid), thinning over that and its edge.
+static const float k_zone_cloud_out = 800.0;
 // The physical sky's tables (sizes the CPU makes them): light scattered
 // many times by height and the sun's height; the air over the view
 // (k_aerial_size froxels across, up and deep, the slices side by side).
@@ -157,6 +164,14 @@ struct Sky {
     float2 drift_place;   // the camera's place along and across the wind (metres, wrapped: blown snow)
     float fall_lift;      // the camera's height over the one what falls is leant from (metres, falling_kind)
     float place_y;        // the camera's height wrapped at k_weather_wrap metres (place's y)
+    // Weather zones (0: none, and every place has the values above). With them the values above
+    // are the camera's place's: ask cloud_here, ground_here and the fog's functions for another's.
+    uint zone_count;
+    uint zone_clouds;     // 1: cloud in one of them or outside
+    uint zones_at;        // where in bolt_buffer they are
+    float4 outside;       // outside them all: cloud cover and density, the ground's wetness and snow cover
+    float2 outside_fog;   // the fog's density and falloff there
+    float outside_ice;
 };
 // Light in the air (fog_light.slang): froxels across, up and deep, the
 // slices side by side (gpu: renderer.cpp's of the same names).
@@ -303,7 +318,62 @@ Sky load_sky(uint descriptor, uint offset) {
     s.aurora = load4(b, offset + k_rainbow_at).y;
     s.aurora_map = uint(load4(b, offset + k_rainbow_at).z);
     s.aurora_side = load4(b, offset + k_rainbow_at).w;
+    const uint4 zones = b.Load4(offset + k_zones_at);
+    s.zone_count = min(zones.x, k_max_sky_zones);
+    s.zone_clouds = zones.y;
+    s.outside_ice = asfloat(zones.z);
+    s.zones_at = offset + k_zones_at + 48u;
+    s.outside = load4(b, offset + k_zones_at + 16u);
+    s.outside_fog = load4(b, offset + k_zones_at + 32u).xy;
     return s;
+}
+
+// --- Weather zones --------------------------------------------------------------
+
+// Zone `i`'s sixteen bytes at `at`.
+float4 sky_zone(Sky s, uint i, uint at) { return load4(read_buffer(s.bolt_buffer), s.zones_at + i * 64u + at); }
+
+// How much of a zone (its middle's x and z, radius and edge) is at a camera-relative place
+// (src/sky_zones.h sky_zone_reach).
+float sky_zone_reach(float4 shape, float2 xz) {
+    const float t = saturate((shape.z - length(xz - shape.xy)) / shape.w);
+    return t * t * (3.0 - 2.0 * t);
+}
+
+// The clouds' cover (x) and density (y) over a camera-relative place.
+float2 cloud_here(Sky s, float2 xz) {
+    if (s.zone_count == 0u) {
+        return float2(s.cloud_cover, s.cloud_density);
+    }
+    float2 here = s.outside.xy;
+    [loop] for (uint i = 0u; i < s.zone_count; ++i) {
+        const float4 shape = sky_zone(s, i, 0u) + float4(0.0, 0.0, k_zone_cloud_out, k_zone_cloud_out);
+        const float reach = sky_zone_reach(shape, xz);
+        if (reach > 0.0) {
+            const float2 own = sky_zone(s, i, 16u).xy;
+            const float share = reach * sky_zone(s, i, 48u).y;
+            // (A place with no cloud has no say in how dense it is.)
+            const float weigh = share * own.x / max(lerp(here.x, own.x, share), 1e-4);
+            here = float2(lerp(here.x, own.x, share), lerp(here.y, own.y, saturate(weigh)));
+        }
+    }
+    return here;
+}
+
+// The ground at a camera-relative place: its wetness, snow cover, and ice on still water.
+float3 ground_here(Sky s, float2 xz) {
+    if (s.zone_count == 0u) {
+        return float3(s.wetness, s.snow_cover, s.ice);
+    }
+    float3 here = float3(s.outside.zw, s.outside_ice);
+    [loop] for (uint i = 0u; i < s.zone_count; ++i) {
+        const float reach = sky_zone_reach(sky_zone(s, i, 0u), xz);
+        if (reach > 0.0) {
+            const float2 more = sky_zone(s, i, 48u).xy;
+            here = lerp(here, float3(sky_zone(s, i, 16u).zw, more.x), reach * more.y);
+        }
+    }
+    return here;
 }
 
 // How far the night has come (0 by day, 1 at night): from the sun 3 degrees
@@ -522,7 +592,7 @@ float3 sky_radiance(Sky s, float3 dir, float alt, bool multi, bool sky_table) {
         const float shade = cloud_mean_shade(s);
         const float3 falls = s.sun_light * (saturate(s.sun_direction.y) * shade / k_pi_sky) +
                              (sky_table ? sky_light_of(s) : s.sky_light);
-        const float3 albedo = lerp(s.ground_albedo, float3(0.8, 0.8, 0.8), saturate(s.snow_cover));
+        const float3 albedo = lerp(s.ground_albedo, float3(0.8, 0.8, 0.8), saturate(s.zone_count > 0u ? s.outside.w : s.snow_cover));
         // (Seen by night as the scene's ground is: a cool grey.)
         land = exp(-view_depth) * albedo * falls;
     }
@@ -1002,11 +1072,15 @@ float2 cloud_stir(Sky s, float2 xz, float h) {
 // `torn` (0 to 1) says how stirred it is there (frayed edges).
 float cloud_outline_stirred(Sky s, float3 p, float h, out float torn) {
     torn = 0.0;
+    const float asked = cloud_here(s, p.xz).x;
+    if (s.zone_count > 0u && asked <= 0.0) {
+        return 0.0; // (clear here, cloud elsewhere)
+    }
     const float4 m = cloud_pattern(s, p.xz, 1.0);
     const float base = m.r * 0.65 + m.g * 0.35;
     // (Somewhat more than asked of the pattern: the billows eat into it, and
     // a sky asked for 0.95 or more is shut.)
-    const float cover = saturate(s.cloud_cover * 1.2 + 0.03);
+    const float cover = saturate(asked * 1.2 + 0.03);
     float coverage = saturate((base - (1.0 - cover)) / max(cover, 0.05));
     // Overcast: no gaps, eased in over cloud_cover 0.6 to 0.81 (where `cover` comes to 1): a
     // weather blend passing through filled them in one frame, then (0.9 to 1) in a tenth of
@@ -1070,7 +1144,7 @@ float cloud_shape_of(Sky s, float3 p, float outline, float h, float torn, float 
     const float low = saturate((n.r * 0.55 + n.g * 0.3 + n.b * 0.15 - 0.1) * 1.8);
     // Thin parts (edges, base, top) are eaten most; a deck's middle keeps
     // its body (an overcast sky stays shut).
-    const float erode = lerp(0.45, 0.3, smoothstep(0.8, 1.0, s.cloud_cover));
+    const float erode = lerp(0.45, 0.3, smoothstep(0.8, 1.0, cloud_here(s, p.xz).x));
     float shape = cloud_remap(outline, (1.0 - low) * erode, 1.0);
     if (detail > 0.0 && shape > 0.0) {
         // (No offset by `torn` here: it changes across a hole's rim within a
@@ -1151,39 +1225,96 @@ float cloud_shadow(Sky s, float3 p) {
     return lerp(1.0, lerp(mean, map, inside), overhead);
 }
 
-// Height fog along a ray from the camera to `distance`: what is left of
-// what lies there (transmittance), from fog thinning exponentially upwards.
-float fog_transmittance(Sky s, float3 dir, float distance) {
-    if (s.fog_density <= 0.0) {
-        return 1.0;
+// The optical depth of a fog of `density` at its floor, thinning by `b` a metre up, along a ray
+// from `t0` to `t1` metres.
+float fog_depth(Sky s, float3 dir, float density, float b, float t0, float t1) {
+    const float distance = t1 - t0;
+    if (density <= 0.0 || distance <= 0.0) {
+        return 0.0;
     }
     // Optical depth of density * exp(-b h) along the ray, from h0 to h1,
     // in one difference of exponents each clamped (a high camera looking
     // down must neither underflow the camera's term nor overflow the far one).
-    const float b = s.fog_falloff;
-    const float h0 = max(s.cam_alt - s.fog_floor, -1000.0);
+    const float h0 = max(s.cam_alt - s.fog_floor + dir.y * t0, -1000.0);
     const float h1 = max(h0 + dir.y * distance, -1000.0);
     if (min(-b * h0, -b * h1) > 80.0) {
-        return 0.0; // the whole ray deep in fog thicker than floats hold: opaque
+        return 1.0e6; // the whole ray deep in fog thicker than floats hold: opaque
     }
     const float e0 = exp(clamp(-b * h0, -80.0, 80.0));
     const float k = b * (h1 - h0);
     float depth;
     if (abs(k) > 1e-4) {
         const float e1 = exp(clamp(-b * h1, -80.0, 80.0));
-        depth = s.fog_density * distance * (e0 - e1) / k;
+        depth = density * distance * (e0 - e1) / k;
     } else {
-        depth = s.fog_density * distance * e0 * (1.0 - 0.5 * k);
+        depth = density * distance * e0 * (1.0 - 0.5 * k);
     }
-    return isfinite(depth) ? exp(-max(depth, 0.0)) : 0.0;
+    return isfinite(depth) ? clamp(depth, 0.0, 1.0e6) : 1.0e6;
 }
 
-// The fog's density (per metre) at a camera-relative height.
-float fog_density_at(Sky s, float y) {
+// Fog along a ray from the camera to `distance`: what is left of what lies there. A weather
+// zone's fog takes the place of the fog there without it over the ray's stretch inside it: its
+// edge as three rims one in another, each its share of the way in, so it has no outline.
+float fog_transmittance(Sky s, float3 dir, float distance) {
+    if (s.fog_density <= 0.0) {
+        return 1.0;
+    }
+    if (s.zone_count == 0u) {
+        return exp(-fog_depth(s, dir, s.fog_density, s.fog_falloff, 0.0, distance));
+    }
+    float depth = fog_depth(s, dir, s.outside_fog.x, s.outside_fog.y, 0.0, distance);
+    const float flat2 = dot(dir.xz, dir.xz);
+    [loop] for (uint i = 0u; i < s.zone_count; ++i) {
+        const float4 fog = sky_zone(s, i, 32u); // (its own density and falloff, and those it takes the place of)
+        if (all(fog.xy == fog.zw)) {
+            continue;
+        }
+        const float4 shape = sky_zone(s, i, 0u);
+        const float along = dot(shape.xy, dir.xz);
+        const float middle = dot(shape.xy, shape.xy);
+        const float strength = sky_zone(s, i, 48u).y;
+        [unroll] for (uint k = 0u; k < 3u; ++k) {
+            const float rim = shape.z - shape.w * ((float(k) + 0.5) / 3.0);
+            // (Straight up or down: all of the ray in it or none.)
+            float t0 = 0.0;
+            float t1 = middle < rim * rim ? distance : 0.0;
+            if (flat2 > 1e-8) {
+                const float under = along * along - flat2 * (middle - rim * rim);
+                if (under <= 0.0) {
+                    break; // (past this rim, and those inside it)
+                }
+                const float half = sqrt(under);
+                t0 = max((along - half) / flat2, 0.0);
+                t1 = min((along + half) / flat2, distance);
+            }
+            if (t1 > t0) {
+                // (The rims' shares of a smooth edge: smoothstep's rise over each third.)
+                const float share = strength * (k == 1u ? 0.4814815 : 0.2592593);
+                depth += share * (fog_depth(s, dir, fog.x, fog.y, t0, t1) - fog_depth(s, dir, fog.z, fog.w, t0, t1));
+            }
+        }
+    }
+    return exp(-max(depth, 0.0));
+}
+
+// The fog's density (per metre) at a camera-relative point.
+float fog_density_at(Sky s, float3 p) {
     if (s.fog_density <= 0.0) {
         return 0.0;
     }
-    return s.fog_density * exp(clamp(-s.fog_falloff * max(s.cam_alt - s.fog_floor + y, -1000.0), -80.0, 80.0));
+    const float up = max(s.cam_alt - s.fog_floor + p.y, -1000.0);
+    if (s.zone_count == 0u) {
+        return s.fog_density * exp(clamp(-s.fog_falloff * up, -80.0, 80.0));
+    }
+    float density = s.outside_fog.x * exp(clamp(-s.outside_fog.y * up, -80.0, 80.0));
+    [loop] for (uint i = 0u; i < s.zone_count; ++i) {
+        const float reach = sky_zone_reach(sky_zone(s, i, 0u), p.xz);
+        if (reach > 0.0) {
+            const float2 fog = sky_zone(s, i, 32u).xy;
+            density = lerp(density, fog.x * exp(clamp(-fog.y * up, -80.0, 80.0)), reach * sky_zone(s, i, 48u).y);
+        }
+    }
+    return density;
 }
 
 // One slice of the light in the air at `uv` on the screen (kept half a
@@ -1582,8 +1713,9 @@ void weather_surface(Sky s, float3 p, float wet_already, inout float3 base, inou
     }
     const float2 at = s.place + p.xz;
     const float up = n.y;
+    const float3 lying = ground_here(s, p.xz); // (wetness, snow cover)
     // (Walls half: rain runs off them, and a house front is no mirror.)
-    wet_surface(max(wet_film(s.wetness) * open * lerp(0.5, 1.0, saturate(up)), wet_already), base, rough, metal);
+    wet_surface(max(wet_film(lying.x) * open * lerp(0.5, 1.0, saturate(up)), wet_already), base, rough, metal);
     // Puddles: water standing in the low spots of the ground's small
     // unevenness (a noise of hollows 4 m, 1.3 m and 0.4 m across, its cells
     // warped so they are not round), up to a level that rises as it gets
@@ -1594,11 +1726,11 @@ void weather_surface(Sky s, float3 p, float wet_already, inout float3 base, inou
     // (filtered by the pixel's size, as the rain's rings are): the shores
     // widen to the pixel and the puddles there blend to their share of the
     // ground, never a speckle that crawls as the camera moves (no frames blended).
-    if (s.wetness > 0.35 && surface_n.y > 0.985) {
+    if (lying.x > 0.35 && surface_n.y > 0.985) {
         // (The level from 0.3 to 0.47 put two fifths of a road under water: one sheet of
         // mirror. Now a hundredth of the ground as they start, a sixth soaked: separate
         // pools in the deepest hollows, as rain leaves them.)
-        const float level = lerp(k_puddle_low, k_puddle_high, saturate((s.wetness - 0.35) / 0.65));
+        const float level = lerp(k_puddle_low, k_puddle_high, saturate((lying.x - 0.35) / 0.65));
         const float keep4 = saturate(2.0 - pixel / 1.0); // (each octave kept while its cell is over 2 pixels or so)
         const float keep1 = saturate(2.0 - pixel / 0.25);
         const float keep05 = saturate(2.0 - pixel / 0.125);
@@ -1645,7 +1777,7 @@ void weather_surface(Sky s, float3 p, float wet_already, inout float3 base, inou
     // Snow: on what faces up, thin first in lumps, then all over.
     const float lumps = weather_noise(at, 1.6, 23u); // cells that divide k_weather_wrap
     const float facing = smoothstep(0.3, 0.7, up + (lumps - 0.5) * 0.2);
-    const float snow = saturate(s.snow_cover * 1.4 - lumps * 0.4) * facing * open;
+    const float snow = saturate(lying.y * 1.4 - lumps * 0.4) * facing * open;
     // (A little bluer than grey: under a low warm sun it read cream.)
     base = lerp(base, float3(0.88, 0.91, 0.97), snow);
     rough = lerp(rough, 0.7, snow);

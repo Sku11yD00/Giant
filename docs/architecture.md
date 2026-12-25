@@ -11362,6 +11362,38 @@ board it would go through, or a glance off, are not followed; a resolved
 shot is); the far ground past the terrain's tiles is not met; there is no
 Doppler, and wind does not carry sound.
 
+Weather zones (`world/weather_zone.h`, editor `weather_zone_commands.cpp`):
+a circle on the ground with a weather of its own in the scene's, whatever
+the height, coming in over `edge` metres in from its rim; at most 64, kept
+with the scene or the world's index, the later laid over the earlier. A
+zone holds only what belongs to a place (`LocalWeather`: the clouds' cover
+and density, wind near the ground, fog, haze, what falls, temperature and
+its ground); the layer's height, size and drift, the storms, high clouds,
+rainbow and aurora stay the scene's, so walking into one never moves the
+sky. `WeatherState` lays those the camera is in over the scene's weather
+(`shown`; `outside` is without them), after the wander and before a storm's
+rain, and keeps a ground for each, stepped under the zone's own weather
+wherever the camera is (`ground` where the camera is, `ground_at` anywhere,
+`scene_ground` outside them; a game save keeps them all). `transition_zone`
+brings a change in over seconds: weather, strength, place and size.
+Drawing: `weather_sky_zones` gives the renderer the eight nearest
+(`Sky::zones`, `Sky::outside`), packed after the rainbow in SkyParams
+(`src/sky_zones.h`). What the camera is in (light, sound, what falls round
+it, the sky's own air) still goes by the blended values; what stands
+somewhere goes by its place: `cloud_here` (the march, its light and the
+cloud shadow map; a zone's clouds reach 800 m past its rim, as they hang
+kilometres up), `ground_here` (wet, snowy and icy surfaces, water) and the
+fog, whose depth along a ray is the outside's plus, for each zone, its own
+less the fog it takes the place of over the ray's stretch inside it, closed
+form, the edge as three rims one in another. Falling rain and snow are in
+that fog (`world::snow_haze`), so a snowfall is a pale curtain from outside.
+A zone's fog takes the place of the fog at its middle, so two that only
+partly overlap have a little too much or too little where they meet. With
+no zones each of these is the one test and the values as before. Not yet:
+rainbows in a zone's rain, thunderstorms in one zone alone, and the light on
+what lies in a zone the camera is not in is the camera's (only its cloud
+shadows are its own).
+
 Look zones (Unity's local Volumes; `world/look_zone.h`, editor
 `look_zone_commands.cpp`): a box or sphere with a picture look of its own
 (`ZoneLook`: white balance, lift, gamma, gain, vignette, grain, exposure

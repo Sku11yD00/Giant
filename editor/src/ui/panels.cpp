@@ -3044,6 +3044,71 @@ void EditorPanels::draw_weather() {
     if (ImGui::Button("Clear weather")) {
         run("clear_weather");
     }
+    draw_weather_zones();
+}
+
+// Places with a weather of their own, each folded away until opened.
+void EditorPanels::draw_weather_zones() {
+    ImGui::SeparatorText("Weather zones");
+    const std::vector<world::WeatherZone>& zones = m_state.scene.weather_zones;
+    ImGui::BeginDisabled(zones.size() >= world::k_max_weather_zones);
+    if (ImGui::BeginCombo("Add here", "choose...")) {
+        for (const std::string_view preset : world::weather_preset_names()) {
+            if (!ImGui::Selectable(std::string(preset).c_str())) continue;
+            // (Named after its weather, numbered from the second.)
+            std::string name(preset);
+            for (usize n = 2; std::any_of(zones.begin(), zones.end(), [&](const world::WeatherZone& z) { return z.name == name; }); ++n) {
+                name = std::string(preset) + " " + std::to_string(n);
+            }
+            run("set_weather_zone", {{"name", name}, {"preset", std::string(preset)}, {"over_seconds", 5.0}});
+        }
+        ImGui::EndCombo();
+    }
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("A place round the view with this weather, inside the scene's own.");
+    std::string remove;
+    for (usize i = 0; i < zones.size(); ++i) {
+        const world::WeatherZone z = zones[i]; // (a copy: a command below may change the list)
+        const float here = world::weather_zone_weight(z, m_state.camera.position.x, m_state.camera.position.z);
+        ImGui::PushID(static_cast<int>(i));
+        const std::string title = z.name + (here > 0.0f ? "  (you are in it)" : "") + "###zone";
+        if (ImGui::TreeNode(title.c_str())) {
+            const auto set = [&](const char* field, ai::Json value) {
+                run("set_weather_zone", {{"name", z.name}, {field, std::move(value)}}, edit_group());
+            };
+            const auto slider = [&](const char* label, const char* field, float value, float lo, float hi, const char* format = "%.2f",
+                                    ImGuiSliderFlags flags = 0) {
+                if (ImGui::SliderFloat(label, &value, lo, hi, format, flags)) set(field, std::clamp(value, lo, hi));
+            };
+            bool on = z.enabled;
+            if (ImGui::Checkbox("On", &on)) set("enabled", on);
+            ImGui::SameLine();
+            if (ImGui::Button("Move here")) {
+                run("set_weather_zone", {{"name", z.name}, {"x", m_state.camera.position.x}, {"z", m_state.camera.position.z}});
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Remove")) remove = z.name;
+            slider("Radius", "radius", z.radius, world::k_least_zone_radius, world::k_most_zone_radius, "%.0f m", ImGuiSliderFlags_Logarithmic);
+            slider("Edge", "edge", z.edge, 1.0f, z.radius, "%.0f m", ImGuiSliderFlags_Logarithmic);
+            slider("Strength", "strength", z.strength, 0.0f, 1.0f);
+            const world::LocalWeather& w = z.weather;
+            slider("Cloud cover", "cloud_cover", w.cloud_cover, 0.0f, 1.0f);
+            slider("Cloud density", "cloud_density", w.cloud_density, 0.0f, 1.0f);
+            slider("Wind direction", "wind_direction_degrees", w.wind_direction_degrees, -360.0f, 360.0f, "%.0f deg");
+            slider("Wind speed", "wind_speed", w.wind_speed, 0.0f, 200.0f, "%.1f m/s", ImGuiSliderFlags_Logarithmic);
+            slider("Fog", "fog_density", w.fog_density, 0.0f, 1.0f);
+            slider("Fog height", "fog_height", w.fog_height, 1.0f, 10000.0f, "%.0f m", ImGuiSliderFlags_Logarithmic);
+            slider("Haze", "haze", w.haze, 0.0f, 10.0f);
+            slider("Rain / snow", "precipitation", w.precipitation, 0.0f, 1.0f);
+            slider("Temperature", "temperature", w.temperature, -50.0f, 50.0f, "%.0f C");
+            slider("Ground wet", "wetness", w.wetness, 0.0f, 1.0f);
+            slider("Snow lying", "snow_cover", w.snow_cover, 0.0f, 1.0f);
+            slider("Ice", "ice", w.ice, 0.0f, 1.0f);
+            ImGui::TreePop();
+        }
+        ImGui::PopID();
+    }
+    if (!remove.empty()) run("remove_weather_zone", {{"name", remove}});
 }
 
 void EditorPanels::draw_clock() {

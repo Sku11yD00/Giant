@@ -1594,8 +1594,14 @@ def main() -> int:
         for expected in ("get_engine_info", "get_profiler", "set_profiler", "save_profile", "set_clear_color", "undo", "get_log", "quit_editor", "get_animation",
                          "get_swing", "find_path", "get_nav", "set_nav_link", "remove_nav_link", "get_nav_links", "walk_to", "get_walker", "grow", "stop_growth", "get_growth", "growth_pulse", "set_growth_pulse", "get_growth_pulses", "set_footfalls", "follow", "stop_following", "get_followers", "offer_hand", "pick_up", "put_down", "withdraw_hand", "get_hands", "set_limbs", "get_limbs", "ride", "dismount", "get_ride", "order", "get_orders", "bind_key", "unbind_key", "press_key", "get_key_binds", "set_camera_rig", "remove_camera_rig", "get_camera_rigs", "use_camera_rig", "shake_camera", "set_photo_mode", "get_photo_mode", "take_photo", "get_gamepad", "rumble_gamepad", "set_trigger", "remove_trigger", "get_triggers", "enable_trigger", "set_use", "remove_use", "get_uses", "enable_use", "use", "set_checkpoint", "get_checkpoint", "respawn", "get_ropes", "push_ropes", "get_footfalls", "set_window_minimized", "play_sound", "speak",
                          "record_audio", "get_audio", "set_sound_emitter", "remove_sound_emitter", "get_sound_emitters", "play_sound_emitter",
+<<<<<<< HEAD
                          "set_reverb_zone", "remove_reverb_zone", "get_reverb_zones", "set_look_zone", "remove_look_zone", "get_look_zones", "save_game", "load_game", "list_saves", "get_save",
                          "set_autosave", "travel_player", "set_player_view", "set_player_start", "get_player_start", "set_fall_limit", "get_fall_limit", "get_game_ui", "set_game_ui", "show_toast", "ui_load_screen",
+=======
+                         "set_reverb_zone", "remove_reverb_zone", "get_reverb_zones", "set_look_zone", "remove_look_zone", "get_look_zones",
+                         "set_weather_zone", "remove_weather_zone", "get_weather_zones", "save_game", "load_game", "list_saves", "get_save",
+                         "set_autosave", "travel_player", "set_player_view", "set_player_start", "get_player_start", "get_game_ui", "set_game_ui", "show_toast", "ui_load_screen",
+>>>>>>> 0d4d619 (Weather zones: places with a weather, a ground and a look of their own, seen from outside and walked into)
                          "ui_remove_screen", "ui_set_values", "ui_click", "ui_key", "get_ui_events",
                          "get_ui_screen", "ui_set_marker", "ui_remove_marker", "get_ui_markers", "ui_fade", "get_menu", "open_menu",
                          "set_game_settings", "set_language", "remove_language", "get_languages", "set_player_keys", "set_water_falls", "get_water_falls", "set_water_rocks", "get_water_rocks", "set_live_water", "get_live_water", "settle_water", "bake_pose", "get_baked_poses", "clear_baked_poses", "set_figure_settings"):

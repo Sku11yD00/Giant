@@ -430,7 +430,7 @@ void cs_cloud_shadow(uint3 id : SV_DispatchThreadID) {
         const float3 p = start + dir * ((float(i) + 0.5) * ds);
         depth += cloud_shape(s, p, 0.0) * ds;
     }
-    const float t = exp(-depth * s.cloud_density * k_cloud_extinction);
+    const float t = exp(-depth * cloud_here(s, start.xz).y * k_cloud_extinction);
     // Light through many clouds is never quite black (it scatters through).
     write_texture(push.target)[id.xy] = float4(max(t, 0.06), 0.0, 0.0, 1.0);
 }
@@ -469,7 +469,8 @@ float tau_to_sun(Sky s, float3 p) {
     // Up, the way out is the column's own top (cloud_outline_stirred's `tall`, fading from
     // under half of it): the layer's top lies well above the billows, and counting the clear
     // air up to it put a low sun out on the deck's tops too.
-    const float broad = smoothstep(0.6, 0.95, s.cloud_cover);
+    const float2 here = cloud_here(s, p.xz);
+    const float broad = smoothstep(0.6, 0.95, here.x);
     if (broad > 0.0) {
         const float hp = saturate((height_at(s.cam_alt, p) - s.cloud_base) / thickness);
         const float sy = s.sun_direction.y;
@@ -481,7 +482,7 @@ float tau_to_sun(Sky s, float3 p) {
         const float out_of = left * thickness / max(abs(sy), 0.005);
         depth += broad * 0.35 * clamp(out_of - reach, 0.0, 200000.0);
     }
-    return depth * s.cloud_density * k_cloud_extinction;
+    return depth * here.y * k_cloud_extinction;
 }
 
 // The phase of the three octaves of cloud_sun_scatter for a view at
@@ -1104,12 +1105,13 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
     // How far off the layer fades into the sky behind it: past its own height
     // over a high camera (looking down on a deck from 50 km it stays).
     const float fade_from = 25000.0 + max(s.cam_alt - s.cloud_top, 0.0);
-    if (leave > enter && enter < fade_from + 35000.0 && s.cloud_cover > 0.0 && s.cloud_density > 0.0) {
+    const float2 met = cloud_here(s, dir.xz * enter); // (the clouds where the ray comes to them)
+    const bool clouds = s.zone_count > 0u ? s.zone_clouds != 0u : s.cloud_cover > 0.0 && s.cloud_density > 0.0;
+    if (leave > enter && enter < fade_from + 35000.0 && clouds) {
         const uint steps = clamp(uint(s.cloud_steps), 8u, 256u);
         const float ds = (leave - enter) / float(steps);
         const float mu = dot(dir, s.sun_direction);
         const float3 phases = cloud_phases(mu);
-        const float sigma_scale = s.cloud_density * k_cloud_extinction;
         // Under a broad deck the light from all round is the deck's own (the
         // sun's, scattered through it many times): grey, not the blue sky's.
         const float3 lum = float3(0.2126, 0.7152, 0.0722);
@@ -1204,9 +1206,10 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
                 if (first >= k_no_cloud_km) {
                     first = clear_until * 0.001;
                 }
-                const float sigma = shape * sigma_scale;
+                const float2 here = cloud_here(s, p.xz);
+                const float sigma = shape * (here.y * k_cloud_extinction);
                 // Lower in a cloud, less of the sky's light reaches in.
-                const float3 ambient = lerp(lerp(below * 0.5 + above * 0.3, above, h), deck_light, s.cloud_cover) *
+                const float3 ambient = lerp(lerp(below * 0.5 + above * 0.3, above, h), deck_light, here.x) *
                                        lerp(0.7, 1.0, h);
                 // The sky's light from all round, scattered evenly (a third reaches the eye).
                 const float3 in_light =
@@ -1225,7 +1228,7 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
         // a third through at a high sun: the disc there was a crisp ball with no sunlight
         // on the ground, the shadow map's deck being shut). What little comes through is
         // taken as the cloud's own light: a bright patch where the sun stands, no ball.
-        const float shut_deck = smoothstep(0.75, 1.0, saturate(s.cloud_cover * 1.2 + 0.03));
+        const float shut_deck = smoothstep(0.75, 1.0, saturate(met.x * 1.2 + 0.03));
         if (shut_deck > 0.0 && transmittance > 0.01 && transmittance < 0.6) {
             const float shut = shut_deck * (1.0 - smoothstep(0.3, 0.6, transmittance));
             light += transmittance * shut * last_in;
@@ -1272,7 +1275,7 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
         // rain and the tower's foot, laid over the deck as a grey cylinder seen from high up).
         // (Eased in with the deck's cover and density: no pop as a weather blend shuts it; on the
         // round deck, as cloud_span draws it.)
-        const float shut = smoothstep(0.85, 0.95, s.cloud_cover) * saturate(s.cloud_density * 4.0);
+        const float shut = smoothstep(0.85, 0.95, met.x) * saturate(met.y * 4.0);
         if (s.cam_alt > s.cloud_top && shut > 0.0) {
             const float2 deck = sphere_hits(s.cam_alt, s.cloud_top, dir.y);
             if (deck.x > 0.0) {

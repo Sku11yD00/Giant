@@ -704,6 +704,28 @@ struct StormCloud {
 };
 inline constexpr u32 k_max_storms = 12;
 
+// The most weather zones a frame draws (the nearest are the ones to give it).
+inline constexpr u32 k_max_sky_zones = 8;
+// The part of a sky that may differ from place to place.
+struct SkyPlace {
+    float cloud_cover = 0.0f;
+    float cloud_density = 0.5f;
+    float fog_density = 0.0f; // as Sky's
+    float fog_falloff = 0.01f;
+    float wetness = 0.0f;
+    float snow_cover = 0.0f;
+    float ice = 0.0f;
+};
+// A place with a weather of its own (world::WeatherZone): a circle on the ground,
+// whatever the height, coming in over `edge` metres in from its rim.
+struct SkyZone {
+    double x = 0.0; // world metres: its middle
+    double z = 0.0;
+    float radius = 600.0f;
+    float edge = 200.0f;
+    float strength = 1.0f; // 0 to 1
+    SkyPlace here;
+};
 // The sky over the scene: an atmosphere the sun shines through, a layer of
 // clouds that shades the ground, and height fog (src/sky shaders). Off:
 // Lighting::background, flat, and no fog. Lit views only.
@@ -725,6 +747,14 @@ struct Sky {
     float high_clouds = 0.0f;    // 0 to 1: thin ice cloud at 9 km, long wisps (one flat layer behind the rest)
     float rainbow = 0.0f;        // 0 to 1: how plain the rainbow is where rain falls in the sun's light
     float aurora = 0.0f;         // 0 to 1: the northern lights' strength (seen by night, where the stars are)
+    // Weather zones (zone_count 0: none, the sky is the same everywhere). With
+    // them the values below and above are the camera's place's; `outside` is
+    // every other place's, with the zones over it in their order (the later
+    // over the earlier): the clouds, their shadows, the fog and the ground by
+    // where they are, so a zone is seen from outside and out of.
+    u32 zone_count = 0;
+    SkyPlace outside;
+    std::array<SkyZone, k_max_sky_zones> zones{};
     float cloud_base = 1500.0f;
     float cloud_top = 3000.0f;
     float cloud_tile = 32000.0f; // metres the clouds' pattern repeats (their size: about a tenth)

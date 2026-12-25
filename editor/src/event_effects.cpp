@@ -122,7 +122,7 @@ void event_effects_frame(EditorState& state, double seconds) {
         state.effects->walked = 0.0;
         return;
     }
-    const world::Ground ground = state.weather != nullptr ? state.weather->ground() : world::Ground{};
+    const world::Ground ground = state.weather != nullptr ? state.weather->ground_at(p->position.x, p->position.z) : world::Ground{};
     sim::RayHit stood;
     stood.body = p->ground; // (none: the ground's tiles)
     const world::Surface under = state.physics->surface_of(stood);

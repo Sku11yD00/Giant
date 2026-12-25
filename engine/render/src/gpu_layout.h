@@ -978,6 +978,26 @@ struct GpuStormCell {
 };
 static_assert(sizeof(GpuStormCell) == 48);
 
+// A weather zone (render::SkyZone; sky_common.slang's sky_zone_*), camera-relative.
+struct GpuSkyZone {
+    float x; // its middle
+    float z;
+    float radius;
+    float edge;
+    float cloud_cover;
+    float cloud_density;
+    float wetness;
+    float snow_cover;
+    float fog_density;
+    float fog_falloff;
+    float under_density; // the fog there without it (the zones before it, at its middle): what its own takes the place of
+    float under_falloff;
+    float ice;
+    float strength;
+    float pad[2];
+};
+static_assert(sizeof(GpuSkyZone) == 64);
+
 struct SkyParams {
     float sun_direction[3];
     float cloud_cover;
@@ -1089,8 +1109,23 @@ struct SkyParams {
     float bolt_balls[28][4];   // render::k_bolt_runs
     float bolt_bound[4];       // a ball round all of it (a ray past it tests nothing more)
     float rainbow[4];          // x: how plain the rainbow is, 0 to 1 (sky_common.slang k_rainbow_at); y: the aurora's strength; z: its map's read descriptor, as a number; w: its side in use, texels
+    // Weather zones (sky_common.slang k_zones_at): how many, whether there is cloud in any
+    // or outside them, and what every other place has (render::Sky::outside).
+    u32 zone_count;
+    u32 zone_clouds; // 1: cloud somewhere
+    float outside_ice;
+    float outside_pad;
+    float outside_cloud_cover;
+    float outside_cloud_density;
+    float outside_wetness;
+    float outside_snow_cover;
+    float outside_fog_density;
+    float outside_fog_falloff;
+    float outside_pad2[2];
+    GpuSkyZone zones[8]; // render::k_max_sky_zones
 };
-static_assert(sizeof(SkyParams) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16 + 16);
+static_assert(sizeof(SkyParams) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16 + 16 + 48 + 8 * sizeof(GpuSkyZone));
+static_assert(offsetof(SkyParams, zone_count) == offsetof(SkyParams, rainbow) + 16); // sky_common.slang k_zones_at
 static_assert(offsetof(SkyParams, rainbow) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16); // sky_common.slang k_rainbow_at
 static_assert(offsetof(SkyParams, bolt_light) == 432 + 12 * sizeof(GpuStormCell)); // sky_common.slang k_bolt_at
 static_assert(offsetof(SkyParams, storms) == 432); // sky_common.slang k_storms_at
