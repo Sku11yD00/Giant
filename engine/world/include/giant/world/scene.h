@@ -475,16 +475,30 @@ struct Grime {
     // over them). Automatic by surface: concrete and dirt 4, brick and standard 3, metal 2, foliage
     // 2, wood 1.5.
     std::optional<float> noise_size;
+    // Dirt splashed up from the ground (0 to 1): the foot of what stands on the terrain is browner,
+    // darker and rougher, all at the ground to none ground_height metres up, its edge ragged by the
+    // blotches. On its sides, not its tops or undersides; not on roads, what can move,
+    // nor what takes no blotches; within 128 m of the camera. Automatic by surface: brick and concrete 0.5, wood 0.4, standard 0.3,
+    // metal 0.25, dirt, foliage and flesh 0.
+    std::optional<float> ground;
+    // How far up it reaches: metres (0.05 to 10). Automatic by surface: brick and concrete 0.8, wood
+    // and standard 0.6, metal 0.4.
+    std::optional<float> ground_height;
     bool operator==(const Grime&) const = default;
 };
 // Grime::noise_size's range, metres.
 inline constexpr float k_grime_noise_size_min = 0.25f;
 inline constexpr float k_grime_noise_size_max = 64.0f;
+// Grime::ground_height's.
+inline constexpr float k_grime_ground_height_min = 0.05f;
+inline constexpr float k_grime_ground_height_max = 10.0f;
 // A material's grime as drawn: each value the material gives, else its surface's.
 struct GrimeValues {
     float copy_tone = 0.0f;
     float noise = 0.0f;
     float noise_size = 3.0f;
+    float ground = 0.0f;
+    float ground_height = 0.6f;
 };
 // A physically based material (metal/roughness, as artists know it).
 struct Material {

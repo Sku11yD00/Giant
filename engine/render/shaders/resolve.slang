@@ -38,6 +38,7 @@
 #include "shading_extras.slang"
 #include "sample_groups.slang"
 #include "relief.slang"
+#include "ground_heights.slang"
 
 struct ResolvePush {
     float4 background; // linear; where nothing was drawn
@@ -505,26 +506,58 @@ float grime_noise(float3 p, float period, uint salt) {
     return lerp(a, b, u.z);
 }
 
-// What grime lays over this copy of its thing (gpu::MaterialGrime): x, what its colour is times;
-// y, what its roughness gains. The copy's tone: 1 - copy_tone / 2 to 1 + copy_tone / 2 (each
+// Dirt splashed up from the ground: within k_grime_ground_reach of the camera (renderer.h's), what its
+// colour is times at its worst (a brown darkening, not a grey one).
+static const float k_grime_ground_reach = 128.0;
+static const float3 k_grime_ground_tint = float3(0.42, 0.34, 0.26);
+static const uint k_grime_ground_at = 632u; // gpu::ResolveExtras::grime_ground
+
+// How dirty a side of something is from the ground under it, 0 to 1: all at the ground, none `reach`
+// metres up it, ragged by `ragged` (-1 to 1, the blotches' noise). Tops take none (what falls on them is
+// not splashed up; a pavement stays as it is), nor undersides, nor what lies under the ground (a cellar),
+// nor what is laid on it (a road, however steep).
+float ground_dirt(Hit s, float reach, float ragged) {
+    const float far = length(s.blotch_at);
+    const float near = 1.0 - smoothstep(k_grime_ground_reach * (2.0 / 3.0), k_grime_ground_reach, far);
+    // (By the smoothed normal: by the triangle's own a round rock would show its facets.)
+    const float side = (1.0 - smoothstep(0.35, 0.8, s.n.y)) * smoothstep(-0.8, -0.35, s.n.y);
+    if (s.laid || near * side <= 0.0) {
+        return 0.0;
+    }
+    const WaterBed heights = load_ground_heights(read_buffer(push.extras), push.extras_offset + k_grime_ground_at);
+    float ground;
+    float2 rise;
+    if (heights.on == 0u || !bed_ground(heights, s.blotch_at.xz, ground, rise)) {
+        return 0.0;
+    }
+    const float up = s.blotch_at.y - ground;
+    const float left = saturate(1.0 - max(up, 0.0) / (reach * (1.0 + 0.6 * ragged)));
+    return near * side * left * left * smoothstep(-0.7, -0.2, up);
+}
+
+// What grime lays over this copy of its thing (gpu::MaterialGrime): xyz, what its colour is times;
+// w, what its roughness gains. The copy's tone: 1 - copy_tone / 2 to 1 + copy_tone / 2 (each
 // placed copy its own, render::Instance::seed), so a kit's walls and curbs do not look cloned.
 // Its blotches: a noise of two layers (the second half as large) in the world, or in its own space
 // for what can move, darker and rougher where dirtier; each layer fades to its middle where its
 // cells come near a pixel (`footprint`: metres a pixel covers here, its longer way along a surface
 // seen edge-on), so far off nothing sparkles. The smoother it is (`rough`) the fainter they are, none
 // under 0.1: mirrors and polished things stay clean.
-// (1, 0) where its material has none (or no material has any grime this frame).
-float2 grime_over(Extras e, Hit s, float footprint, float rough) {
+// Over both, dirt splashed up from the ground (ground_dirt) on what stands in the world.
+// (1, 1, 1, 0) where its material has none (or no material has any grime this frame).
+float4 grime_over(Extras e, Hit s, float footprint, float rough) {
     if (e.grime_on == 0u) {
-        return float2(1.0, 0.0);
+        return float4(1.0, 1.0, 1.0, 0.0);
     }
-    const uint at = e.grime_offset + min(s.material, e.grime_count) * 16u;
+    const uint at = e.grime_offset + min(s.material, e.grime_count) * 32u;
     const uint4 g = read_buffer(e.grime).Load4(at);
     const float copy_tone = asfloat(g.x);
-    const float noise = s.blotches_none ? 0.0 : asfloat(g.y) * smoothstep(0.1, 0.35, rough);
+    const float takes = s.blotches_none ? 0.0 : smoothstep(0.1, 0.35, rough);
+    const float noise = asfloat(g.y) * takes;
     // (Evenly from -1/2 to just under 1/2; the middle tone, a copy with no seed, exactly 0.)
     const float tone = (float(s.copy_tone) - float(k_copy_tones / 2u)) / float(k_copy_tones);
-    float2 over = float2(1.0 + copy_tone * tone, 0.0);
+    float4 over = float4((1.0 + copy_tone * tone).xxx, 0.0);
+    float dirt = 0.0; // (the blotches: -1 dirtiest to 1 cleanest)
     if (noise > 0.0) {
         const float frequency = asfloat(g.z);
         const float period = float(g.w);
@@ -540,9 +573,15 @@ float2 grime_over(Extras e, Hit s, float footprint, float rough) {
             n += (grime_noise(p * 2.0, period * 2.0, 2u) - 0.5) * 0.3 * fine;
         }
         // (Value noise keeps near its middle: stretched so the dirtiest and cleanest reach the ends.)
-        const float dirt = clamp(n * 2.8, -1.0, 1.0);
-        over.x *= 1.0 + noise * 0.6 * dirt;
-        over.y = noise * 0.25 * max(-dirt, 0.0);
+        dirt = clamp(n * 2.8, -1.0, 1.0);
+        over.xyz *= 1.0 + noise * 0.6 * dirt;
+        over.w = noise * 0.25 * max(-dirt, 0.0);
+    }
+    const float2 splashed = asfloat(read_buffer(e.grime).Load2(at + 16u)); // how much, metres up
+    if (splashed.x * takes > 0.0 && !s.blotches_own) {
+        const float d = splashed.x * takes * ground_dirt(s, splashed.y, -dirt);
+        over.xyz *= lerp(float3(1.0, 1.0, 1.0), k_grime_ground_tint, d);
+        over.w += 0.3 * d;
     }
     return over;
 }
@@ -2300,9 +2339,9 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     }
     const float eye_far = length(from_eye);
     const float edge_on = abs(dot(s.face_n, from_eye)) / max(eye_far, 1e-6); // (1 seen face on, 0 along it)
-    const float2 grime = grime_over(extras, s, eye_far * 2.0 / max(f.p11 * f.height * max(edge_on, 1e-3), 1e-6), rough);
-    base *= grime.x;
-    rough = saturate(rough + grime.y);
+    const float4 grime = grime_over(extras, s, eye_far * 2.0 / max(f.p11 * f.height * max(edge_on, 1e-3), 1e-6), rough);
+    base *= grime.xyz;
+    rough = saturate(rough + grime.w);
     if (s.laid && s.textures.x == k_no_texture) {
         // A road given no images of its own: tarmac's grain, not one flat colour.
         const float2 grain = laid_grain(s.uv, sqrt(dot(s.uv_dx, s.uv_dx) + dot(s.uv_dy, s.uv_dy))); // (the footprint's diagonal)
