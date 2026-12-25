@@ -266,9 +266,9 @@ GrimeValues grime_of(const Material& m) {
     case Surface::brick: tone = 0.18f; break;
     case Surface::concrete: tone = 0.14f; break;
     case Surface::metal: tone = 0.08f; break;
-    case Surface::stone: tone = 0.18f; break;
-    case Surface::plaster: tone = 0.08f; break;
-    case Surface::drywall: tone = 0.06f; break;
+    case Surface::stone: tone = 0.1f; break;
+    case Surface::plaster: tone = 0.06f; break;
+    case Surface::drywall: tone = 0.05f; break;
     }
     g.copy_tone = m.grime.copy_tone ? std::clamp(*m.grime.copy_tone, 0.0f, 1.0f) : tone;
     return g;
