@@ -272,6 +272,37 @@ bool voxel_at(VoxelWorld w, ByteAddressBuffer levels, ByteAddressBuffer pool, By
     return false;
 }
 
+// The light word a cone takes for a face not lit yet (`level`, the voxel's `centre`, the face's normal
+// `n`): the same surface's on the next coarser level that has it lit, whose window came by here long
+// before. None: lit by nothing, and the bounces to come fill it in. The sky's colours stood in before,
+// and each round of the bricks took only as much off as the walls swallow: whoever walked along a tunnel
+// deep under the ground had an overcast day's light on its walls all the way, bricks coming in ahead of
+// the eye faster than it died away (the owner's machine, 2026-12-25).
+uint stand_in_word(VoxelWorld w, RWByteAddressBuffer light, ByteAddressBuffer levels, ByteAddressBuffer pool,
+                   ByteAddressBuffer table, uint level, float3 centre, float3 n) {
+    uint i = level + 1u;
+    [loop]
+    while (i < min(w.level_count, k_max_levels)) {
+        uint used;
+        bool filled;
+        uint index;
+        uint voxel;
+        float3 at;
+        if (!voxel_at(w, levels, pool, table, centre, i, used, filled, index, voxel, at)) {
+            break;
+        }
+        if (filled) {
+            const uint packed = pool.Load(index * k_brick_bytes + 64 + voxel * 4);
+            const uint word = light.Load(face_slot(index, voxel, packed, n) * 4);
+            if (light_lit(word) && dot(face_normal(packed, n), n) > 0.5) {
+                return word;
+            }
+        }
+        i = used + 1u;
+    }
+    return 1u << 27; // (lit, by nothing)
+}
+
 // What a cone's sample at camera-relative `p` meets on `level`: the
 // 2 x 2 x 2 voxels around the point, weighted by distance, so the answer
 // changes smoothly as the point moves (the nearest voxel alone made every
@@ -323,7 +354,10 @@ float4 voxels_around(VoxelWorld w, RWByteAddressBuffer light, Frame f, ByteAddre
                     }
                     // (A thin voxel: its face on the cone's side.)
                     const uint slot = face_slot(index, at, packed, origin - centre);
-                    const uint lw = light.Load(slot * 4);
+                    uint lw = light.Load(slot * 4);
+                    if (!light_lit(lw)) {
+                        lw = stand_in_word(w, light, levels, pool, table, level, centre, vn);
+                    }
                     const float3 lamp = voxel_lamp(w, slot);
                     const float4 here = wt * voxel_met(f, packed, vn, lw, lamp, dir, p, centre, size);
                     met += here;
@@ -395,7 +429,10 @@ float3 trace_cone(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 origi
         }
         if (filled) {
             const uint slot = face_slot(index, voxel, packed, origin - centre); // (a thin voxel: its face on the cone's side)
-            const uint lw = light.Load(slot * 4);
+            uint lw = light.Load(slot * 4);
+            if (!light_lit(lw)) {
+                lw = stand_in_word(w, light, levels, pool, table, used, centre, vn);
+            }
             const float3 lamp = voxel_lamp(w, slot);
             met = voxel_met(f, packed, vn, lw, lamp, dir, origin + dir * t, centre, size);
             depth = met.a * voxel_depth(packed, vn, dir);
