@@ -657,6 +657,7 @@ usize PhysicsState::wear_ground(world::Scene& scene, double x, double z, float s
                 for (i64 i = std::max(a0, cx * n); i <= std::min(a1, cx * n + n - 1); ++i) {
                     const double d = moved_at((static_cast<double>(i) * s - x0) / q, (static_cast<double>(j) * s - z0) / q);
                     if (!(std::abs(d) > 1.0e-5)) continue; // (or not a number)
+                    if (std::isnan((*now)[static_cast<usize>((j - cz * n) * n + (i - cx * n))])) continue; // (a hole stays one)
                     if (!any) {
                         heights = *now;
                         any = true;

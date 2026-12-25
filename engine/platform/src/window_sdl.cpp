@@ -15,6 +15,7 @@
 #endif
 
 #include <array>
+#include <cmath>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -124,6 +125,19 @@ bool Window::request_fullscreen(bool on) {
 }
 
 bool Window::fullscreen() const { return (SDL_GetWindowFlags(m_impl->window) & SDL_WINDOW_FULLSCREEN) != 0; }
+
+Window::ScreenMode Window::screen_mode() const {
+    ScreenMode out;
+    const SDL_DisplayID display = SDL_GetDisplayForWindow(m_impl->window);
+    const SDL_DisplayMode* mode = display != 0 ? SDL_GetDesktopDisplayMode(display) : nullptr;
+    if (mode == nullptr || mode->w <= 0 || mode->h <= 0) return out;
+    // (A mode's size is in points; a high-DPI screen has more pixels to each.)
+    const float density = mode->pixel_density > 0.0f ? mode->pixel_density : 1.0f;
+    out.width = static_cast<u32>(std::lround(static_cast<float>(mode->w) * density));
+    out.height = static_cast<u32>(std::lround(static_cast<float>(mode->h) * density));
+    out.refresh_hz = mode->refresh_rate > 0.0f ? static_cast<u32>(std::lround(mode->refresh_rate)) : 0;
+    return out;
+}
 
 bool Window::maximized() const { return (SDL_GetWindowFlags(m_impl->window) & SDL_WINDOW_MAXIMIZED) != 0; }
 

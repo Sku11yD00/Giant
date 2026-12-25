@@ -454,6 +454,18 @@ GIANT_TEST("water render: rapids packed in range; running water's clock cycles")
     const auto unpack = [](u32 bits) { return static_cast<float>(static_cast<i16>(static_cast<u16>(bits))) * (10.0f / 32767.0f); };
     GIANT_CHECK(std::fabs(unpack(s.vertices[0].slope) - 0.5f) < 1e-3f && unpack(s.vertices[0].slope >> 16) == -10.0f);
     GIANT_CHECK(s.vertices[1].slope == 0u && s.vertices[2].slope == 0u);
+    // What rides the swell lies as the sea: in the slope's place how far it has thinned out over it, kept in 0
+    // to 1, a bad one not at all; its slope not used, nor `thinned` off the swell.
+    std::vector<WaterVertex> plume(3);
+    for (WaterVertex& c : plume) c.swell = true;
+    plume[0].thinned = 0.5f;
+    plume[0].slope_x = 3.0f;
+    plume[1].thinned = 7.0f;
+    plume[2].thinned = std::nanf("");
+    const WaterBatch thin = pack_water(plume, idx, {}, {});
+    GIANT_CHECK(thin.vertices[0].slope == 32768u && thin.vertices[1].slope == 65535u && thin.vertices[2].slope == 0u);
+    for (WaterVertex& c : plume) c.swell = false;
+    GIANT_CHECK(pack_water(plume, idx, {}, {}).vertices[1].slope == 0u);
     GIANT_CHECK(b.indices.size() == 3);
     // A fall's sheet: marked, where across it (fifteenths of its width) and how long fallen (256ths of a second)
     // in its look's spare bits, its width for its rapids; the look's index and the swell's bit kept; numbers
@@ -521,12 +533,24 @@ GIANT_TEST("water render: rapids packed in range; running water's clock cycles")
         return (static_cast<float>((look >> k_water_course_across_shift) & k_water_course_across_mask) - 1.0f) / 4.0f;
     };
     GIANT_CHECK((coursed.vertices[0].look & k_water_fall_bit) == 0u && (coursed.vertices[0].look & k_water_swell_bit) != 0u);
-    GIANT_CHECK((coursed.vertices[0].look & k_water_look_mask) == 0u && coursed.vertices[0].rapids == 0.25f);
+    GIANT_CHECK((coursed.vertices[0].look & k_water_look_mask) == 0u && (static_cast<u32>(coursed.vertices[0].rapids) & 0xffu) == 64u);
     GIANT_CHECK(std::fabs(down(coursed.vertices[0].look) - 100.3125f) <= 0.5f * k_water_course_period / 8191.0f + 1e-4f && over(coursed.vertices[0].look) == 7.25f);
     // (Past the period: its end, never wrapped back to its start; too far across: the most.)
     GIANT_CHECK(down(coursed.vertices[1].look) == k_water_course_period);
     GIANT_CHECK(over(coursed.vertices[1].look) == k_water_course_across_most && (coursed.vertices[1].look & k_water_fall_bit) == 0u);
     GIANT_CHECK(down(coursed.vertices[2].look) == 0.0f && over(coursed.vertices[2].look) == 0.0f);
+    // Across it to a millimetre: what the quarters leave is in the rapids' fraction, the rapids whole beside it.
+    for (int k = 0; k <= 6350; k += 7) {
+        const float wide = static_cast<float>(k) * 0.01f, white = static_cast<float>(k % 101) / 100.0f;
+        for (WaterVertex& w : v) w.course_along = 1.0f, w.course_across = wide, w.course_width = wide, w.rapids = white;
+        const WaterBatch fine = pack_water(v, idx, {}, {});
+        const float word = fine.vertices[1].rapids;
+        const float left = (word - std::floor(word) - 0.5f) / 0.98f;
+        const u32 whole = static_cast<u32>(word);
+        GIANT_CHECK(std::fabs(over(fine.vertices[1].look) + left / 4.0f - wide) < 2.0e-3f);
+        GIANT_CHECK(std::fabs(static_cast<float>(whole & 0xffu) / 255.0f - white) <= 0.5f / 255.0f + 1e-5f);
+        GIANT_CHECK(std::fabs(static_cast<float>(whole >> 8) / 4.0f - wide) <= 0.126f);
+    }
     // (None: its bits all clear; a sheet's corner keeps the sheet's.)
     v[0].course_along = -1.0f;
     v[1].course_along = std::nanf("");
@@ -914,6 +938,34 @@ GIANT_TEST("water render: d3d12 running water carries its waves; rapids foam; a 
                 differing(running, parted_far), differing(running, parted_both));
     GIANT_CHECK(differing(running, parted) > 8 && differing(running, parted_far) == 0);
     GIANT_CHECK(differing(parted, parted_both) == 0);
+    // Riding a swell as a river's plume does, thinned out to nothing: what lies under it as if it were not
+    // there; half thinned out, its white is between that and its own.
+    for (WaterVertex& w : v) {
+        w.flow_z = 0.0f;
+        w.rapids = 1.0f;
+        w.swell = true;
+    }
+    const auto whole = draw();
+    for (WaterVertex& w : v) w.thinned = 0.5f;
+    const auto half = draw();
+    for (WaterVertex& w : v) w.thinned = 1.0f;
+    const auto gone = draw();
+    frame.water_vertices = {};
+    frame.water_indices = {};
+    const auto none = draw();
+    const u32 mx = k_w / 2, my = k_h / 2;
+    double sums[3] = {};
+    for (u32 y = 0; y < k_h; ++y) {
+        for (u32 x = 0; x < k_w; ++x) {
+            sums[0] += green(whole, x, y);
+            sums[1] += green(half, x, y);
+            sums[2] += green(none, x, y);
+        }
+    }
+    std::printf("    a plume whole %.0f, half thinned out %.0f, none of it %.0f; thinned out it differs from none at %zu (middle %d, %d)\n",
+                sums[0], sums[1], sums[2], differing(gone, none), green(gone, mx, my), green(none, mx, my));
+    GIANT_CHECK(differing(gone, none) == 0);
+    GIANT_CHECK(sums[0] > sums[1] && sums[1] > sums[2]);
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }
@@ -1042,9 +1094,23 @@ GIANT_TEST("water render: d3d12 a fall's sheet goes over its lip whole and break
     const double lip = share(fall, bare, y0 + 1, y0 + 1);
     const double low = share(fall, bare, half, y1);
     const double moved = share(fall, later, half, y1);
-    std::printf("    the sheet's box %u..%u x %u..%u: water over %.2f of it under the lip, %.2f of its lower half; "
-                "0.2 s on %.2f of the lower half differs\n", x0, x1, y0, y1, lip, low, moved);
-    GIANT_CHECK(lip > 0.85 && low > 0.1 && low < 0.9 && moved > 0.08);
+    // How much of the lower half is mostly water: at least half as much light over the bare view as its whitest
+    // twentieth. (Between the strands hang threads and drops: nearly every pixel there holds a trace of water.)
+    const auto light = [](const std::vector<u8>& a, usize i) { return i < a.size() ? std::pow(static_cast<double>(a[i]) / 255.0, 2.2) : 0.0; };
+    std::vector<double> gains;
+    for (u32 y = half; y <= y1; ++y) {
+        for (u32 x = x0 + 3; x + 3 <= x1; ++x) {
+            const usize i = (static_cast<usize>(y) * k_w + x) * 4 + 1;
+            gains.push_back(std::abs(light(fall, i) - light(bare, i)));
+        }
+    }
+    std::sort(gains.begin(), gains.end());
+    const double white = gains[gains.size() - 1 - gains.size() / 20];
+    const double solid = static_cast<double>(gains.end() - std::lower_bound(gains.begin(), gains.end(), 0.5 * white)) / static_cast<double>(gains.size());
+    std::printf("    the sheet's box %u..%u x %u..%u: water over %.2f of it under the lip, %.2f of its lower half, "
+                "mostly water over %.2f of that; 0.2 s on %.2f of the lower half differs\n", x0, x1, y0, y1, lip, low, solid, moved);
+    GIANT_CHECK(lip > 0.85 && low > 0.1 && moved > 0.08);
+    GIANT_CHECK(white > 0.05 && solid > 0.1 && solid < 0.8);
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }
@@ -1964,8 +2030,14 @@ GIANT_TEST("water render: d3d12 still water mirrors a glowing post by the mirror
     frame.settings.planar_water = false;
     const std::vector<u8> cone_only = draw();
     frame.settings.planar_water = true;
+    frame.settings.planar_water_cone = true; // (asked for: water with the mirrored view leaves the cone out otherwise)
     const std::vector<u8> cone_mirror = draw();
     GIANT_CHECK(renderer->last_stats().planar_water && renderer->last_stats().gi);
+    frame.settings.planar_water_cone = false;
+    const std::vector<u8> cone_left_out = draw();
+    std::printf("    and with the cone left to water without the view: %u\n", reds(cone_left_out, 32, 64));
+    // (Fewer, not none: past the view's reach the cone is traced as before.)
+    GIANT_CHECK(reds(cone_left_out, 32, 64) + 40 <= reds(cone_mirror, 32, 64));
     std::printf("    past its reach, by the voxel cone: %u red water pixels with water's mirror, %u without\n",
                 reds(cone_mirror, 32, 64), reds(cone_only, 32, 64));
     GIANT_CHECK(reds(cone_mirror, 34, 47) + 4 >= reds(cone_only, 34, 47));
