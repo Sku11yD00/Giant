@@ -48,8 +48,9 @@ def box_lum(width, height, pixels, box):
     return lum / n if n else 0.0
 
 
-def room_pieces():
-    """A sealed room: floor, roof, four walls of about 2 x 1.5 m panels (0.3 m thick)."""
+def room_pieces(hole=False):
+    """A sealed room: floor, roof, four walls of about 2 x 1.5 m panels (0.3 m thick). `hole`: without the
+    panels round the middle of its east wall."""
     c = [0.7, 0.68, 0.62]
     half, t = ROOM / 2, WALL
     pieces = [{"name": "floor", "shape": "cube", "position": [0, 0.1, 0], "scale": [ROOM + 2 * t, 0.2, ROOM + 2 * t],
@@ -67,6 +68,8 @@ def room_pieces():
                     pos, scale = [nx * (half + t / 2), y, along], [t, PANEL_H, wide]
                 else:
                     pos, scale = [along, y, nz * (half + t / 2)], [wide, PANEL_H, t]
+                if hole and nx == 1 and abs(along) < wide:
+                    continue
                 pieces.append({"name": f"w{side}_{k}_{r}", "shape": "cube", "position": pos, "scale": scale,
                                "base_color": c, "surface": "concrete"})
     return pieces
@@ -183,12 +186,13 @@ def main() -> int:
         tool("set_render_settings", {"auto_exposure": False, "bloom": False, "tone_mapper": "linear",
                                      "debug_view": "bounce_light"})
         tool("create_kit", {"name": "room", "pieces": room_pieces(), "breakable": True})
+        tool("create_kit", {"name": "room with a hole", "pieces": room_pieces(hole=True), "breakable": True})
         half = ROOM / 2
         eye = 1.6 + 0.2
         north_box = (0.3, 0.3, 0.7, 0.6)  # the middle of the picture: the north wall's inside
 
         if "H" in sections:
-            tool("create_entity", {"kit": "room", "position": [0.0, ground, 0.0]})
+            room = tool("create_entity", {"kit": "room", "position": [0.0, ground, 0.0]})["id"]
             tool("simulate", {"on": True})
             wait_bodies()
             middle = [0.0, ground + 1.7, 0.0]
@@ -214,6 +218,16 @@ def main() -> int:
                     break
                 impulse *= 3.0
             hit["loosened"] = loosened
+            res["knocked_out"] = bool(res["open_ways"])
+            if not res["open_ways"]:
+                # (The loose panels stayed wedged. The light's part does not wait on that: the same room with
+                # the panels gone, in its place in one frame.)
+                problems.append(f"H: {res['blows']} blows left the wall shut ({loosened} panels loosened)")
+                tool("simulate", {"on": False})
+                tool("delete_entities", {"ids": [room]})
+                room = tool("create_entity", {"kit": "room with a hole", "position": [0.0, ground, 0.0]})["id"]
+                res = {**watch("H_gone", north_box, keep={1, 5, 20, 40, 100}), "knocked_out": False,
+                       "open_ways": open_ways(middle, dirs, 8.0)}
             tool("set_render_settings", {"debug_view": "lit"})
             look([-3.0, ground + eye, 2.5], [half, ground + 1.2, -0.5])
             time.sleep(1.0)
@@ -222,13 +236,17 @@ def main() -> int:
             look([0.0, ground + eye, 1.0], [0.0, ground + eye, -half])
             res["loosened"] = hit.get("loosened")
             res["stops_over_sealed"] = round(math.log2(max(res["final"], BLACK) / max(sealed["final"], BLACK)), 2)
-            if not hit.get("loosened") or not res["open_ways"]:
-                problems.append("H: the blow opened no hole")
+            if not res["open_ways"]:
+                problems.append("H: no hole to see light through")
             elif hit["loosened"] > 8:
                 problems.append(f"H: the blow took the room down ({hit['loosened']} pieces), not a hole")
             elif res["stops_over_sealed"] < 0.5:
                 problems.append(f"H: a hole hardly lights the wall across from it ({res['stops_over_sealed']} stops)")
-            tool("simulate", {"on": False})  # every piece back: the hole shuts
+            if res["knocked_out"]:
+                tool("simulate", {"on": False})  # every piece back: the hole shuts
+            else:
+                tool("delete_entities", {"ids": [room]})
+                tool("create_entity", {"kit": "room", "position": [0.0, ground, 0.0]})
             watch("H_shut", north_box)
 
         if "C" in sections:
