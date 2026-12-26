@@ -2500,7 +2500,8 @@ usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std
             newly.push_back(i);
         }
     }
-    // (What is not there any more is not seen to fall.)
+    // (What is not there any more is not seen to fall. Those struck stay the first of the rest.)
+    const usize struck_here = static_cast<usize>(std::count_if(newly.begin(), newly.begin() + static_cast<std::ptrdiff_t>(struck), [&b](u32 i) { return !b.pieces[i].away; }));
     std::erase_if(newly, [&b](u32 i) {
         if (b.pieces[i].away) b.pieces[i].split = true;
         return b.pieces[i].away;
@@ -2530,7 +2531,7 @@ usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std
         if (struck <= k_bent_over && kit->bend > 0.0f && m_settings.max_bends > 0) {
             // (All of them looked at together, in whatever order they were struck.)
             std::vector<u32> posts;
-            for (usize s = 0; s < struck; ++s) {
+            for (usize s = 0; s < struck_here; ++s) {
                 const u32 i = newly[s];
                 if (kit->pieces[i].material.surface != world::Surface::metal || !(length(push[i]) < k_bent_under) || !b.pieces[i].children.empty() ||
                     !is_post(b, i, down)) {
