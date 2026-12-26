@@ -1,5 +1,6 @@
 #include "giant/geometry/gltf.h"
 #include "giant/geometry/breakable.h"
+#include "giant/geometry/fbx.h"
 
 #include "gltf_bytes.h"
 
@@ -234,6 +235,47 @@ public:
     // (generate_tangents makes the others).
     std::span<const u8> tangents_given() const { return m_given; }
 
+    // Targets `a` and `b` of a mesh move every primitive alike (1): each attribute of one is the
+    // other's, the same accessor or the same values (read only as far as the primitive's
+    // vertices, charged to the import's morph budget: -1 past it); 0 when not.
+    int same_target(const cgltf_mesh& gm, cgltf_size a, cgltf_size b) {
+        for (cgltf_size p = 0; p < gm.primitives_count; ++p) {
+            const cgltf_primitive& prim = gm.primitives[p];
+            if (a >= prim.targets_count || b >= prim.targets_count) return 0;
+            const cgltf_morph_target& ta = prim.targets[a];
+            const cgltf_morph_target& tb = prim.targets[b];
+            if (ta.attributes_count != tb.attributes_count) return 0;
+            const cgltf_accessor* positions = nullptr;
+            for (cgltf_size i = 0; i < prim.attributes_count; ++i) {
+                if (prim.attributes[i].type == cgltf_attribute_type_position) positions = prim.attributes[i].data;
+            }
+            for (cgltf_size i = 0; i < tb.attributes_count; ++i) {
+                const cgltf_attribute& attribute = tb.attributes[i];
+                const cgltf_accessor* other = nullptr;
+                for (cgltf_size j = 0; j < ta.attributes_count; ++j) {
+                    if (ta.attributes[j].type == attribute.type && ta.attributes[j].index == attribute.index) other = ta.attributes[j].data;
+                }
+                const cgltf_accessor* mine = attribute.data;
+                if (other == mine) continue;
+                if (other == nullptr || mine == nullptr || positions == nullptr || other->count != mine->count ||
+                    mine->count != positions->count || other->type != mine->type) {
+                    return 0;
+                }
+                m_morph_values_read += mine->count;
+                if (m_morph_values_read > m_morph_values) return -1;
+                const cgltf_size floats = cgltf_accessor_unpack_floats(mine, nullptr, 0);
+                if (floats != cgltf_accessor_unpack_floats(other, nullptr, 0)) return 0;
+                m_compare_a.resize(floats);
+                m_compare_b.resize(floats);
+                if (cgltf_accessor_unpack_floats(mine, m_compare_a.data(), floats) != floats ||
+                    cgltf_accessor_unpack_floats(other, m_compare_b.data(), floats) != floats || m_compare_a != m_compare_b) {
+                    return 0;
+                }
+            }
+        }
+        return 1;
+    }
+
     // Its mesh's primitives into `target`, placed by `transform`.
     bool mesh(const cgltf_node* node, const NodeTransform& transform, const Target& target) {
         m_unpacked.clear();
@@ -262,6 +304,7 @@ public:
                 }
             }
             m_claimed.resize(k_max_morph_targets, 0);
+            m_first_of_name.clear();
             // A node's own weights stand over its mesh's (glTF).
             const cgltf_float* rest = node->weights_count > 0 ? node->weights : gm.weights;
             const cgltf_size rest_count = node->weights_count > 0 ? node->weights_count : gm.weights_count;
@@ -275,15 +318,34 @@ public:
                     const std::string suffix = "#" + std::to_string(k);
                     name = cut_name(mesh_name, k_max_morph_name_bytes - suffix.size()) + suffix;
                 }
+                // A name twice in one mesh: an exact copy of the first (as Character Creator's hair
+                // shapes come) adds nothing and is passed over; one that moves otherwise is kept as
+                // "name (2)" (then 3, ...), so what it moves is not lost.
+                const std::string first = name;
+                std::vector<cgltf_size>& had = m_first_of_name[first];
+                bool exact = false;
+                for (const cgltf_size earlier : had) {
+                    const int same = same_target(gm, earlier, k);
+                    if (same < 0) return fail("the file's morph targets move more than " + std::to_string(m_morph_values / 1000000) + " million vertices");
+                    exact = same > 0;
+                    if (exact) break;
+                }
+                if (exact) {
+                    warn_once(m_warned_morph_copies, "a mesh's morph targets repeating another of the same name exactly were passed over (no change)");
+                    m_morph_slot.push_back(-1);
+                    continue;
+                }
+                had.push_back(k);
+                for (u32 copy = 2;; ++copy) {
+                    const auto it = m_morph_slots.find(name);
+                    if (it == m_morph_slots.end() || m_claimed[static_cast<usize>(it->second)] == 0) break;
+                    const std::string suffix = " (" + std::to_string(copy) + ")";
+                    name = cut_name(first.c_str(), k_max_morph_name_bytes - suffix.size()) + suffix;
+                    if (copy == 2) warn_once(m_warned_morph_names, "a mesh's morph targets repeating a name but moving otherwise were kept as \"name (2)\"");
+                }
                 i32 slot = -1;
                 if (const auto it = m_morph_slots.find(name); it != m_morph_slots.end()) {
                     slot = it->second;
-                    if (m_claimed[static_cast<usize>(slot)] != 0) {
-                        // Twice in one mesh: the first one stands.
-                        warn_once(m_warned_morph_names, "a mesh's morph targets repeating a name were skipped");
-                        m_morph_slot.push_back(-1);
-                        continue;
-                    }
                 } else if (target.morphs->size() < k_max_morph_targets) {
                     slot = static_cast<i32>(target.morphs->size());
                     m_morph_slots.emplace(name, slot);
@@ -1003,9 +1065,12 @@ private:
     u64 m_morph_values = k_max_gltf_morph_values; // read at most
     bool m_warned_morph_count = false;
     bool m_warned_morph_names = false;
+    bool m_warned_morph_copies = false;
     const std::vector<MorphTarget>* m_morph_owner = nullptr; // what m_morph_slots indexes
     std::unordered_map<std::string, i32> m_morph_slots;
     std::vector<u8> m_claimed; // per morph: this mesh has one of that name
+    std::unordered_map<std::string, std::vector<cgltf_size>> m_first_of_name; // this mesh's targets kept, by name
+    std::vector<float> m_compare_a, m_compare_b; // (same_target's)
     std::unordered_map<const cgltf_mesh*, std::vector<i32>> m_mesh_slots;
     bool m_warned_morph_values = false;
     std::vector<Vec3> m_points; // per primitive: transformed positions
@@ -1566,22 +1631,12 @@ bool base64_size(std::string_view text, cgltf_size& size) {
 // glTF's folder; never outside it, never a scheme or a backslash). Empty
 // (with a warning) if it cannot be had. Maps on another uv set are left out
 // (only TEXCOORD_0 is read); extensions' images (WebP, KTX2) are not read.
-ImportedImage read_image(const cgltf_data& data, const cgltf_texture_view& view, std::vector<std::string>& warnings) {
+// The image itself first.
+ImportedImage read_image(const cgltf_data& data, const cgltf_image* image, std::vector<std::string>& warnings) {
     ImportedImage out;
     const auto warn = [&warnings](const std::string& text) {
         if (std::find(warnings.begin(), warnings.end(), text) == warnings.end()) warnings.push_back(text);
     };
-    if (view.texture == nullptr) return out;
-    if (view.texcoord != 0) {
-        warn("maps on texture coordinates other than TEXCOORD_0 were left out");
-        return out;
-    }
-    if (view.has_transform) warn("texture transforms (KHR_texture_transform) are ignored");
-    const cgltf_image* image = view.texture->image;
-    if (image == nullptr) {
-        warn("a texture without a PNG or JPEG image (WebP, KTX2) was left out");
-        return out;
-    }
     const std::string_view uri = image->uri != nullptr ? image->uri : "";
     if (image->buffer_view != nullptr || uri.starts_with("data:")) {
         out.embedded = static_cast<i32>(image - data.images);
@@ -1602,6 +1657,23 @@ ImportedImage read_image(const cgltf_data& data, const cgltf_texture_view& view,
     const std::u8string u8 = relative.generic_u8string();
     out.path.assign(u8.begin(), u8.end());
     return out;
+}
+
+ImportedImage read_image(const cgltf_data& data, const cgltf_texture_view& view, std::vector<std::string>& warnings) {
+    const auto warn = [&warnings](const std::string& text) {
+        if (std::find(warnings.begin(), warnings.end(), text) == warnings.end()) warnings.push_back(text);
+    };
+    if (view.texture == nullptr) return {};
+    if (view.texcoord != 0) {
+        warn("maps on texture coordinates other than TEXCOORD_0 were left out");
+        return {};
+    }
+    if (view.has_transform) warn("texture transforms (KHR_texture_transform) are ignored");
+    if (view.texture->image == nullptr) {
+        warn("a texture without a PNG or JPEG image (WebP, KTX2) was left out");
+        return {};
+    }
+    return read_image(data, view.texture->image, warnings);
 }
 
 // What follows `"key":` among the top keys of a material's extras (a JSON object; keys inside its
@@ -1666,6 +1738,7 @@ ImportedMaterial read_material(const cgltf_data& data, const cgltf_material& m, 
     out.normal_image = read_image(data, m.normal_texture, warnings);
     out.occlusion_image = read_image(data, m.occlusion_texture, warnings);
     out.names_emissive = m.emissive_texture.texture != nullptr;
+    out.emissive_image = read_image(data, m.emissive_texture, warnings);
     out.cut_out = m.alpha_mode != cgltf_alpha_mode_opaque;
     out.blended = m.alpha_mode == cgltf_alpha_mode_blend;
     out.alpha_cutoff = m.alpha_mode == cgltf_alpha_mode_mask ? unit(m.alpha_cutoff, 0.5f) : 0.5f;
@@ -1677,6 +1750,16 @@ ImportedMaterial read_material(const cgltf_data& data, const cgltf_material& m, 
         float said = 0.0f;
         const auto got = std::from_chars(through.data(), through.data() + through.size(), said);
         if (got.ec == std::errc{} && std::isfinite(said)) out.through = std::clamp(said, 0.0f, 1.0f);
+        // An FBX's maps of one thing each, by image index (fbx.cpp).
+        const auto own = [&](std::string_view key, ImportedImage& into) {
+            const std::string_view value = extras_value(extras, key);
+            cgltf_size index = 0;
+            const auto read = std::from_chars(value.data(), value.data() + value.size(), index);
+            if (read.ec == std::errc{} && index < data.images_count) into = read_image(data, &data.images[index], warnings);
+        };
+        own("giant_roughness_image", out.roughness_image);
+        own("giant_metallic_image", out.metallic_image);
+        own("giant_opacity_image", out.opacity_image);
     }
     return out;
 }
@@ -1969,6 +2052,7 @@ ImportResult import_gltf_file(const std::filesystem::path& path) { return import
 ImportResult import_gltf_animations(const std::filesystem::path& path) { return import_gltf_path(path, true); }
 
 bool read_gltf_image(const std::filesystem::path& path, u32 index, std::vector<u8>& out, std::string& error) {
+    if (is_fbx_path(path)) return read_fbx_image(path, index, out, error);
     out.clear();
     std::vector<u8> bytes;
     std::string full;
@@ -2036,6 +2120,7 @@ ImportResult import_gltf_memory(std::span<const u8> data) { return import(data, 
 
 std::vector<std::filesystem::path> gltf_buffer_files(const std::filesystem::path& path) {
     std::vector<std::filesystem::path> files;
+    if (is_fbx_path(path)) return files; // (an FBX's images kept inside it: in the FBX itself)
     std::vector<u8> bytes;
     std::string full;
     std::string error;

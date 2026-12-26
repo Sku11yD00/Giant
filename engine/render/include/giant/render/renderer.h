@@ -1336,12 +1336,7 @@ struct RenderSettings {
     // nearest match works its own out. The same light (it changes over metres), a quarter of the
     // lookups, and out of the shading pass. Off: shading works each pixel's out itself.
     bool half_size_bounce = true;
-    // The sun's shadows for each pixel's own surface looked up in a pass of their own before
-    // shading ("sun shadows" in the GPU's timings), read by shading: the same answer, cheaper,
-    // as the lookup's reads one after another stall the shading pass's few waves less there.
-    // False: shading looks them up itself. (The shadow views always do.)
-    bool sun_pass = true;
-    // With multisampling (and the sun pass, and bounce light at half size when on): an edge
+    // With multisampling (and shadows, and bounce light at half size when on): an edge
     // pixel's other surfaces listed and shaded in a pass of their own ("edge surfaces" in the
     // GPU's timings), one to a lane, and mixed in by shading: the same picture (but the normal's
     // change for a highlight's anti-aliasing, measured within the pixel), cheaper where edges
@@ -2242,8 +2237,7 @@ struct RenderStats {
     bool air_light = false;          // the light in the air (light shafts, lamps in fog) worked out
     bool ambient_occlusion = false;  // GTAO on
     bool half_size_bounce = false;   // bounce light worked out at half size (RenderSettings::half_size_bounce)
-    bool sun_pass = false;           // sun shadows looked up in their own pass (RenderSettings::sun_pass)
-    bool lean_shading = false;       // shaded without soft sun lookups (sun_pass, or no shadows)
+    bool sun_pass = false;           // sun shadows looked up, in their own pass before shading (lit views with shadows)
     bool edge_pass = false;          // edge pixels' other surfaces shaded in their own pass (RenderSettings::edge_pass)
     u32 edge_room = 0;               // the surfaces it has room to list (more are shaded by shading itself)
     bool contact_shadows = false;    // the sun's contact shadows marched
@@ -3226,7 +3220,7 @@ private:
     rhi::PipelineHandle m_bounce_pass;
     rhi::TextureHandle m_bounce_light;
     bool m_bounce_ready = false;
-    // The sun's shadows in a pass of their own (RenderSettings::sun_pass; resolve.slang's cs_sun).
+    // The sun's shadows in a pass of their own (resolve.slang's cs_sun).
     rhi::PipelineHandle m_sun_pass;
     rhi::TextureHandle m_sun_shadow;
     // The edge pass (RenderSettings::edge_pass): resolve.slang's cs_edge_* and cs_edges, their
@@ -3240,7 +3234,6 @@ private:
     u32 m_edge_room = 0;
     bool m_edges_failed = false; // could not be made at this size: shading shades them itself
     bool m_edges_new = false;    // made since its count was last set to none
-    bool m_sun_ready = false;
     rhi::PipelineHandle m_contact_pass; // contact shadows (ao.slang's cs_contact)
     rhi::TextureHandle m_contact;       // the sun let through, full size
     bool m_contact_ready = false;
@@ -3253,11 +3246,6 @@ private:
     // freed after a while without skin) and the kernel.
     rhi::PipelineHandle m_resolve_spread;
     rhi::PipelineHandle m_resolve_direct_spread;
-    // The same four with the sun's shadows from cs_sun, or none (resolve.slang's g_lean: no soft lookup).
-    rhi::PipelineHandle m_resolve_lean;
-    rhi::PipelineHandle m_resolve_direct_lean;
-    rhi::PipelineHandle m_resolve_spread_lean;
-    rhi::PipelineHandle m_resolve_direct_spread_lean;
     rhi::PipelineHandle m_subsurface_pass;
     std::array<rhi::TextureHandle, 2> m_subsurface{};
     bool m_subsurface_logged = false;

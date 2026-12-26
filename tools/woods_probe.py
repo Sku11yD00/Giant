@@ -165,8 +165,6 @@ def main() -> int:
             changes = CHANGES
             if "half_size_bounce" in base:
                 changes = changes + (("bounce pass off", {"half_size_bounce": False}),)
-            if "sun_pass" in base:
-                changes = changes + (("sun pass off", {"sun_pass": False}),)
             if "edge_pass" in base:
                 changes = changes + (("edge pass off", {"edge_pass": False}),)
             for label, change in (() if QUICK else changes):
