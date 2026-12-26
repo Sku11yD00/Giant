@@ -13908,8 +13908,20 @@ Latin, Greek and Cyrillic).
   atlas only when the UI's size changes); after the UI is drawn its textures
   go back to their common state so the next frame can write them. The UI's
   size is automatic (the window's height in points over 1200, 1 to 2.5, in
-  twentieths: 1.8 on a 4K screen at 100%; followed once a resize has held
-  still 0.3 s) or set (0.5 to 3).
+  twentieths: 1.8 on a 4K screen at 100%; more where the system's display
+  scaling asks for it, `Window::point_scale`, as long as the window holds 700
+  points of the UI; followed once a resize has held still 0.3 s) or set (0.5
+  to 3).
+- **Docked places sized for the window and the text**
+  (`editor/src/ui/dock_layout.h`): the default columns and bottom strip take
+  a share of the window, held between what their panels need and can use in
+  font heights (`default_dock_sizes`). ImGui keeps a side place's size in
+  points whatever the window does, so when the window or the text changes and
+  holds still, `fit_docks` sizes each place anew in the same proportion to the
+  default: a default layout stays the default, one arranged by hand stays as
+  arranged. What the sizes were made for is kept with the layout (`Docked=`);
+  a layout kept without it is taken as made for the dock space it was kept
+  with, and places too small to use are given their default size once.
 - **Unsaved changes** in the status bar come from `CommandRegistry::changes()`
   (each command that recorded a change, each undo and redo) against the count
   when the world was opened or last saved (`WorldStreaming::saves`), not the
