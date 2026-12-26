@@ -2454,12 +2454,14 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     }
     const float eye_distance = length(from_eye);
     const float pixel_size = eye_distance * 2.0 / max(f.p11 * f.height, 1e-6);
+    const float3 undecaled_n = n;
     float decal_wet;
     float decal_sun; // the sun a hole decal's own walls let in
     float decal_low; // metres down in one
     apply_decals(push.decals, push.decal_offset, push.tile_offset, push.entry_offset, g_mirror ? 0u : push.tile_columns,
                  g_mirror ? 0u : push.tile_rows, pixel, world, from_eye, n, pixel_size, base, rough, metal, emissive,
                  f.sun_direction.xyz, decal_wet, decal_sun, decal_low);
+    const float3 decal_relief = n - undecaled_n;
     // The water beside it: the ground under it and in a band over its edge wet (shore_wet; by what the
     // ground is, as any wet: porous earth and sand darken, rock and what is smooth gloss).
     // (Under the water it is soaked, not filmed: darker by its pores, its gloss left to the water over it.)
@@ -2488,11 +2490,11 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         ground_shape.low += decal_low;
         ground_shape.soil = soil;
         weather_surface(sky, world, decal_wet, ground_shape, base, rough, metal, n, surface_n, across_ground, puddle, covered);
-        // (Snow fills a pothole: its own walls shade nothing any more. Without it, small ones showed
-        // through deep snow as black dashes.)
+        // (Snow fills potholes and cracks: their walls shade nothing any more, and what is left of their
+        // relief after the snow took half goes too.)
         const float filled = covered > puddle ? covered : 0.0;
         decal_sun = lerp(decal_sun, 1.0, filled);
-        n = safe_normalize(lerp(n, surface_n, filled * saturate(decal_low / 0.01)), surface_n);
+        n = safe_normalize(n - decal_relief * (filled * (1.0 - 0.5 * filled)), surface_n);
         // (Snow and standing water fill the hollows the ground layers' occlusion images shade.)
         layer_occlusion = lerp(layer_occlusion, 1.0, covered);
         // (Standing water is flat however bumpy what is under it: its highlights as sharp as its mirror.)
