@@ -1932,6 +1932,12 @@ GIANT_TEST("rope ties stress: a yard of crates on ropes edited, copied, deleted,
     std::mt19937 rng(static_cast<u32>(std::strtoul(environment_path("GIANT_TIE_SEED").string().c_str(), nullptr, 10)) + 5u);
     const auto unit = [&] { return static_cast<double>(rng() % 100001) / 100000.0; };
     (void)f.make({{"shape", "plane"}, {"scale", {200, 1, 200}}});
+    // One by itself beside the yard, never edited (made first: no undo gets back to it): a yard may well end with
+    // none alone on its rope.
+    const world::EntityId beam = f.make({{"shape", "cube"}, {"position", {80, 12, 0}}, {"body", "fixed"}});
+    const world::EntityId crate = f.make({{"shape", "cube"}, {"position", {80.6, 10, 0.4}}, {"body", "dynamic"}});
+    const world::EntityId alone = f.make({{"shape", "rope"}, {"position", {80, 11.5, 0}},
+                                          {"rope", {{"end", {0.6, -1, 0.4}}, {"slack", 1.5}, {"hold_end", true}, {"tie_start", {{"to", beam}}}, {"tie_end", {{"to", crate}, {"at", {0, 0.5, 0}}}}}}});
     std::vector<world::EntityId> things, ropes;
     const auto thing = [&](bool falls) {
         things.push_back(f.make({{"shape", rng() % 4 == 0 ? "sphere" : "cube"}, {"position", {20 * unit() - 10, 1 + 8 * unit(), 20 * unit() - 10}},
@@ -1961,6 +1967,7 @@ GIANT_TEST("rope ties stress: a yard of crates on ropes edited, copied, deleted,
     double over = 0.0;
     usize looked = 0;
     usize most_tethers = 0;
+    std::vector<world::EntityId> looking;
     for (int k = 0; k < k_frames; ++k) {
         ++settled;
         if (k % 900 < 300 && rng() % 6 == 0) {
@@ -2000,7 +2007,9 @@ GIANT_TEST("rope ties stress: a yard of crates on ropes edited, copied, deleted,
         }
         if (settled < 560) continue;
         // (Long let alone: every rope's ends are where they are tied, and what can be had is had.)
-        for (const world::EntityId id : ropes) {
+        looking = ropes;
+        looking.push_back(alone);
+        for (const world::EntityId id : looking) {
             const world::Entity& e = *f.state.scene.find(id);
             const std::array<world::EntityId, 2> to = f.ropes->tied_to(id);
             const world::RopeTie ties[2] = {e.rope.tie_start, e.rope.tie_end};
