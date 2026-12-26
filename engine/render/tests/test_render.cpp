@@ -5203,11 +5203,7 @@ GIANT_TEST("render: d3d12 on a road rain gathers in its tracks, sides and holes,
                 }
             }
             std::printf("road rows: snow %.2f: %d pale ticks with multisampling\n", static_cast<double>(snow), ticks);
-<<<<<<< HEAD
-            GIANT_CHECK(ticks < 8);
-=======
             GIANT_CHECK(ticks < (snow < 0.5f ? 16 : 5)); // (9 and 0; 23 and 9 with the texture coordinates of a pixel off its triangle)
->>>>>>> wet-roads
         }
         frame.view = above;
         instances[0].mesh = mesh;
@@ -5281,11 +5277,7 @@ GIANT_TEST("render: d3d12 on a road rain gathers in its tracks, sides and holes,
                 bare_dark, buried_dark, soaked_dark, crater_dark, shade);
     GIANT_CHECK(bare_dark > 100);
     GIANT_CHECK(buried_dark < 5 && soaked_dark < 5);
-<<<<<<< HEAD
-    GIANT_CHECK(crater_dark > 100);
-=======
     GIANT_CHECK(crater_dark > 100 && shade > 145'000); // (164,564; 126,354 with its floor in the sun, as if filled)
->>>>>>> wet-roads
     // A ground layer that turns to mud (seen in place of the road, level ground under 0.35 wet: no
     // puddles): darker than the same ground only wetted, not when dry or frozen, nor where a layer
     // muddy only where it is painted is not.
@@ -9029,13 +9021,8 @@ GIANT_TEST("render: d3d12 a laid instance a few centimetres under the ground's t
     }
     // A road's bank (its u marked as a soft edge's: laid_uv) as it goes in under the ground, with the sun's
     // shadows on: as bright as with none, not in the shadow of the ground it shows over, however soft
-<<<<<<< HEAD
-    // the road's edge is set.
-    for (const float soft : {7.0f, 2.0f}) {
-=======
     // the road's edge is set (0: hard, as at a crossing's corner).
     for (const float soft : {7.0f, 2.0f, 0.0f}) {
->>>>>>> wet-roads
         geometry::TriangleMesh bank;
         for (const float z : {-200.0f, 200.0f}) {
             for (const float x : {-200.0f, 200.0f}) {
@@ -9070,11 +9057,7 @@ GIANT_TEST("render: d3d12 a laid instance a few centimetres under the ground's t
         }
         std::printf("laid: a bank under the ground's edge, softness %.0f of 7: %d pixels of it, red %ld lit, %ld with shadows on\n",
                     static_cast<double>(soft), seen, without, with);
-<<<<<<< HEAD
-        GIANT_CHECK(seen > 100 && with * 100 > without * 95);
-=======
         GIANT_CHECK(seen > 100 && with * 1000 > without * 997); // (the same; 1 in 100 less in the ground's shadow)
->>>>>>> wet-roads
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
