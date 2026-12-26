@@ -1,7 +1,7 @@
 // The sky's passes (sky_common.slang has the model): the physical sky's
 // tables (light scattered many times, the air over the view, the sky's
-// light from all round), the sky view table, the clouds' pattern (made
-// once), the cloud shadow map and the clouds themselves at half
+// light from all round), the sky view table, the clouds' pattern and the
+// high clouds' ice (made once), the cloud shadow map and the clouds themselves at half
 // resolution, every frame and without history (each
 // frame stands alone, AGENTS.md rule 2: the march's start is dithered by a
 // fixed pattern, not one that changes per frame).
@@ -468,6 +468,43 @@ void cs_cloud_map(uint3 id : SV_DispatchThreadID) {
     // Stretch the contrast so cover maps onto the sky's share.
     const float r = saturate((big - 0.25) / 0.5);
     write_texture(push.target)[id.xy] = float4(r, puffs, detail, tall);
+}
+
+// The high clouds' ice (sky_common.slang high_clouds), k_high_cloud_map_size texels a side, wrapping both
+// ways, x along the high wind: heads, strewn off any grid, each with the tail its falling ice makes. At
+// every texel the ice that came by is summed back up the wind to the heads it fell from, on a path that
+// curves more the further it has gone, differently from place to place; the heads' own grain, drawn out
+// that way, is the tails' fibres. r: all of it, g: with the broad fibres only, b: with none, of one mean
+// (measured on the finished map), as square roots. Made once, in rows (push.bodies_offset: the first).
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_high_cloud_map(uint3 id : SV_DispatchThreadID) {
+    const Sky s = load_sky(push.params, push.params_offset);
+    const Texture2D<float4> map = read_texture(s.cloud_map);
+    const SamplerState wrap = get_sampler(k_sampler_linear_wrap);
+    const uint2 texel = uint2(id.x, id.y + push.bodies_offset);
+    const float2 uv = (float2(texel) + 0.5) / float(k_high_cloud_map_size);
+    const float lean = map.SampleLevel(wrap, uv, 0.0).a - 0.5;
+    const float curl = map.SampleLevel(wrap, uv + float2(0.37, 0.71), 0.0).a - 0.4;
+    const uint taps = 96; // (64 left a ripple in the tails: three texels apart at the far end)
+    float3 ice = float3(0.0, 0.0, 0.0);
+    for (uint k = 0; k < taps; ++k) {
+        const float f = (float(k) + 0.5) / float(taps);
+        const float back = pow(f, 1.2); // 0 to 1: a quarter of the map (closer together near the head)
+        const float left = exp(-3.4 * back) * 3.4 * 1.2 * pow(f, 0.2) / float(taps);
+        const float2 from = uv - float2(back, (lean * 0.55 + curl * 2.0 * back) * back) * 0.25;
+        const float2 push_off = float2(map.SampleLevel(wrap, from + float2(0.13, 0.61), 0.0).a, map.SampleLevel(wrap, from + float2(0.71, 0.27), 0.0).a);
+        const float2 p = from + (push_off - 0.5) * 0.5;
+        // (Whole numbers of repeats, turned: it wraps, and stands in no rows.)
+        const float head = left * smoothstep(0.5, 0.92, map.SampleLevel(wrap, float2(p.x + p.y + 0.13, p.y - p.x + 0.61), 0.0).r * 0.45 +
+                                                            map.SampleLevel(wrap, float2(p.x * 3.0 - p.y * 2.0 + 0.7, p.y * 3.0 + p.x * 2.0 + 0.2), 0.0).r * 0.55);
+        if (head > 0.0) {
+            const float broad = 1.7 * (map.SampleLevel(wrap, from * float2(2.0, 14.0) + float2(0.3, 0.9), 0.0).r - 0.42);
+            const float fine = 1.2 * (map.SampleLevel(wrap, from * float2(3.0, 31.0) + float2(0.2, 0.4), 0.0).r - 0.45);
+            ice += head * float3(clamp(0.2 + broad + fine, 0.0, 2.5), clamp(0.25 + broad, 0.0, 2.5) * 1.145, 0.523);
+        }
+    }
+    write_texture(push.target)[texel] = float4(sqrt(saturate(ice)), 1.0);
 }
 
 // --- Cloud shadows: the sunlight through the layer, from above the ground -------

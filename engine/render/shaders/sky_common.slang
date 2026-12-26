@@ -29,6 +29,7 @@ static const uint k_sky_view_width = 192;
 static const uint k_sky_view_height = 108;
 static const uint k_cloud_shadow_size = 256;
 static const uint k_cloud_map_size = 512;
+static const uint k_high_cloud_map_size = 1024;
 // The clouds' billows: a cube of noise this many texels a side, its slices
 // laid out k_cloud_noise_slices_across to a row in a square atlas, each with
 // a border texel (gpu: renderer.cpp's of the same names).
@@ -54,9 +55,11 @@ static const uint k_bolt_at = k_storms_at + k_max_storms * 48u;
 // (After the bolt's light, its 172 points, 28 balls and bound: gpu_layout.h's SkyParams::rainbow.)
 static const uint k_rainbow_at = k_bolt_at + 16u + 172u * 16u + 28u * 16u + 16u;
 static const uint k_cold_at = k_rainbow_at + 16u;
+// How much high cloud and its map (SkyParams::high_cloud).
+static const uint k_high_cloud_at = k_cold_at + 16u;
 // Weather zones (gpu_layout.h SkyParams::zone_count, GpuSkyZone): how many and what every other
 // place has, then the zones, 80 bytes each.
-static const uint k_zones_at = k_cold_at + 16u;
+static const uint k_zones_at = k_high_cloud_at + 16u;
 static const uint k_max_sky_zones = 8u;
 // A zone's clouds reach this many metres past its rim (seen from under them they are kilometres
 // up: no wider than the zone, it rained out of a blue sky with one cloud in it), thinning out over
@@ -118,7 +121,7 @@ struct Sky {
     float cover_size;     // metres
     uint weather_flags;   // bit 0: falling; bit 1: wet and snowy surfaces; bit 2: the cover map
     float blown;          // 0 to 1: dry snow lifted off the ground by a gale (atmosphere bits 8-15)
-    float high_clouds;    // 0 to 1: thin ice cloud at k_high_cloud_height (atmosphere bits 3-7)
+    float high_clouds;    // 0 to 1: thin ice cloud at k_high_cloud_height
     float2 high_at;       // the camera's place in the high clouds' pattern, in repeats of it
     float ice;            // 0 to 1: still water frozen over (atmosphere bits 16-31; water.slang)
     float2 place;         // the camera's x, z wrapped at k_weather_wrap metres
@@ -167,6 +170,7 @@ struct Sky {
     float fog_floor;      // metres above 0 the fog (and snow in the air) is measured up from
     float2 drift_place;   // the camera's place along and across the wind (metres, wrapped: blown snow)
     float fall_lift;      // the camera's height over the one what falls is leant from (metres, falling_kind)
+    uint high_cloud_map;  // read descriptor: the high clouds' heads and tails (sky.slang cs_high_cloud_map)
     float sea_ice;        // 0 to 1: how much of the seas is ice (water.slang)
     float dust;           // 0 to 1: the share of the fog here that is dust
     float3 dust_color;
@@ -284,7 +288,6 @@ Sky load_sky(uint descriptor, uint offset) {
     s.pixel_angle = r14.z;
     s.atmosphere = asuint(r14.w);
     s.blown = float((s.atmosphere >> 8u) & 255u) / 255.0;
-    s.high_clouds = float((s.atmosphere >> 3u) & 31u) / 31.0;
     s.ice = float(s.atmosphere >> 16u) / 65535.0;
     s.voxel_pool = r15.x;
     s.voxel_table = r15.y;
@@ -338,6 +341,9 @@ Sky load_sky(uint descriptor, uint offset) {
     s.bolt_light = r27.x;
     s.bolt_near = r27.y;
     s.high_at = r27.zw;
+    const float2 high_cloud = load4(b, offset + k_high_cloud_at).xy;
+    s.high_clouds = high_cloud.x;
+    s.high_cloud_map = uint(high_cloud.y);
     s.bolt_buffer = descriptor;
     s.bolt_offset = offset + k_bolt_at + 16u;
     const float4 cold = load4(b, offset + k_cold_at);
@@ -1043,13 +1049,16 @@ float4 cloud_pattern(Sky s, float2 xz, float scale) {
 // The high clouds (cirrus): thin ice cloud far above the rest, one flat
 // layer on the round earth behind everything else in the sky: rgb its light,
 // a how much of what is behind it it hides (never all: the sun and the
-// brightest stars show through). Its shape is the clouds' pattern read in a
-// frame of its own, eight times as long as wide and turned 20 degrees from
-// +x (the high winds' way, not the ground's: the wisps keep their lie as the
-// weather turns), in four reads: where there is any (a broad mask), two sizes
-// of fibre, and a slow bend of them all across their length (the hooks and
-// waves cirrus has). Smears of the pattern along the ground's wind, tried
-// first, were blobs: a second layer of puffs. The camera's place in the
+// brightest stars show through). Cirrus is ice falling out of small dense
+// heads into slower air, which draws it out behind them in curving tails that
+// thin away: a map of just that is made once (sky.slang cs_high_cloud_map) and
+// read here at two sizes, one or the other, over fields tens of kilometres
+// wide. (Before it, smears of the clouds' pattern were brush strokes of white
+// paint: the owner's water sandbox, 2026-12-26; and three sizes of hair in
+// bundles were all of one kind beside photographs, with no heads.) The frame
+// it lies in is turned 20 degrees from +x (the high winds' way, not the
+// ground's: the wisps keep their lie as the weather turns), bent by sums of
+// sines (the pattern's 256 levels bent it in steps). The camera's place in the
 // frame comes wrapped from the CPU (`high_at`), so it is exact far out and
 // has no seam; the wind carries it with the other clouds. Lit by the sun as
 // it is up there (white when the ground's light is already orange, the last
@@ -1059,10 +1068,20 @@ float4 cloud_pattern(Sky s, float2 xz, float scale) {
 // haze. Sky pixels only: the sky's light tables and the far reflections go
 // without (it is thin), a planar mirror and the screen's reflections show it.
 static const float k_high_cloud_height = 9000.0;   // metres above y = 0
-static const float k_high_cloud_most = 0.5;        // of what is behind, hidden where it is thickest
+static const float k_high_cloud_most = 0.88;       // of what is behind, hidden where it is thickest
 static const float2 k_high_cloud_way = float2(0.9396926, 0.3420201); // the wisps' lie (renderer.cpp's k_high_cloud_*)
 static const float k_high_cloud_along = 256000.0;  // metres the frame repeats at along the wisps
-static const float k_high_cloud_across = 64000.0;  // and across them
+static const float k_high_cloud_across = 256000.0; // and across them (at 64 km the same cloud stood twice in one view)
+
+// How dense the ice is at `at` (repeats of the baked map, sky.slang cs_high_cloud_map), a pixel `spans`
+// texels of it wide: the map keeps the same clouds with all their fibres (r), their broad ones (g) and
+// none (b), of one mean, in place of smaller copies of itself. (Kept as square roots: 8 bits.)
+float high_cloud_ice(Texture2D<float4> ice, float2 at, float spans) {
+    const float3 kept = ice.SampleLevel(get_sampler(k_sampler_linear_wrap), at, 0.0).rgb;
+    const float root = lerp(lerp(kept.r, kept.g, smoothstep(1.3, 3.5, spans)), kept.b, smoothstep(3.8, 12.8, spans));
+    return root * root;
+}
+
 float4 high_clouds(Sky s, float3 dir, float mu) {
     // (Under a shut deck nothing of it shows: not looked up.)
     if (s.high_clouds <= 0.0 || dir.y <= 0.0 || s.cam_alt >= k_high_cloud_height ||
@@ -1086,24 +1105,37 @@ float4 high_clouds(Sky s, float3 dir, float mu) {
     const float2 uv = s.high_at + float2(dot(at, k_high_cloud_way) / k_high_cloud_along,
                                          dot(at, float2(-k_high_cloud_way.y, k_high_cloud_way.x)) / k_high_cloud_across);
     const Texture2D<float4> map = read_texture(s.cloud_map);
+    const Texture2D<float4> ice = read_texture(s.high_cloud_map);
     const SamplerState wrap = get_sampler(k_sampler_linear_wrap);
+    const float spans = t * s.pixel_angle / max(dir.y, 0.02); // metres of the layer a pixel is wide
     // (Whole multiples of the frame each, so every read wraps where the frame does.)
-    const float bend = (map.SampleLevel(wrap, uv * float2(8.0, 2.0) + float2(0.31, 0.17), 0.0).a - 0.5) * 0.06;
-    const float where = map.SampleLevel(wrap, uv * float2(4.0, 1.0) + float2(0.77, 0.45), 0.0).a;
-    const float2 bent = float2(uv.x, uv.y + bend);
-    float wide = map.SampleLevel(wrap, bent * float2(2.0, 4.0) + float2(0.13, 0.57), 0.0).r;
-    float fine = map.SampleLevel(wrap, bent * float2(3.0, 7.0) + float2(0.71, 0.29), 0.0).r;
-    // Towards the horizon a pixel spans the pattern's texels across the wisps (31 m the wide
-    // fibres', 18 m the fine): each gives way to the map's mean there, a veil and no shimmer
-    // (no frames blended).
-    const float spans = t * s.pixel_angle / max(dir.y, 0.02);
-    wide = lerp(0.53, wide, saturate(2.0 - spans / (k_high_cloud_across / (4.0 * 512.0))));
-    fine = lerp(0.53, fine, saturate(2.0 - spans / (k_high_cloud_across / (7.0 * 512.0))));
-    const float v = wide * 0.55 + fine * 0.45 + (where - 0.5) * 0.5;
-    // (More of it: the pattern's level falls and the wisps widen. A tenth of the sky at
-    // 0.15, a fifth at 0.3, three fifths at 1: modelled, then looked at.)
-    const float level = lerp(0.7, 0.42, s.high_clouds);
-    const float cover = smoothstep(level, level + 0.2, v) * (0.55 + 0.45 * fine) * sqrt(s.high_clouds);
+    const float2 bends = sin((2.0 * k_pi_sky) * (float2(3.0, 7.0) * uv.x + float2(4.0, -9.0) * uv.y + float2(0.1, 0.4)));
+    const float2 bent = float2(uv.x, uv.y + dot(bends, float2(0.003, 0.0015)));
+    // Fields tens of kilometres wide. More of it: they widen, then thicken, and the thin veils between
+    // the heads, which go first, come back. Of the sky an eighth plainly at 0.15, a quarter at 0.3, under
+    // half at 0.5, nearly all at 1: modelled. (The first little of it comes in
+    // from nothing.)
+    const float broad = map.SampleLevel(wrap, uv * float2(3.0, 5.0) + float2(0.77, 0.45), 0.0).a * 0.55 +
+                        map.SampleLevel(wrap, uv * float2(4.0, 3.0) + float2(0.2, 0.9), 0.0).r * 0.45;
+    const float level = lerp(0.86, 0.06, pow(s.high_clouds, 0.7));
+    const float field = saturate(s.high_clouds * 6.5) * smoothstep(level - 0.2, level + 0.4, broad);
+    if (field <= 0.0) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+    // The map at two sizes, one here, the other there: the same clouds never stand in a row.
+    const float other = smoothstep(0.44, 0.56, map.SampleLevel(wrap, float2(uv.x * 4.0 + uv.y * 3.0, uv.y * 3.0) + float2(0.3, 0.1), 0.0).a);
+    const float texel = k_high_cloud_across / 7.0 / float(k_high_cloud_map_size);
+    float dense = 0.0;
+    if (other < 1.0) {
+        dense += (1.0 - other) * high_cloud_ice(ice, bent * float2(8.0, 7.0) + float2(0.1, 0.3), spans / texel);
+    }
+    if (other > 0.0) {
+        dense += other * high_cloud_ice(ice, bent * float2(5.0, 5.0) + float2(0.4, 0.7), spans / texel * 0.7);
+    }
+    // Hairs finer than the map's texels, for a close look: some 100 metres apart, whole to ten texels a pixel.
+    const float hair = map.SampleLevel(wrap, float2(bent.x * 33.0, bent.y * 331.0 - bent.x * 33.0) + float2(0.83, 0.41), 0.0).r - 0.5;
+    dense *= max(1.0 + 0.9 * hair * saturate(2.0 - spans * 331.0 * 512.0 / k_high_cloud_across / 10.0), 0.0);
+    const float cover = 1.0 - exp(-max(dense - 0.12 * (1.0 - s.high_clouds), 0.0) * field * 3.2 * (0.8 + 0.9 * s.high_clouds));
     if (cover <= 0.0) {
         return float4(0.0, 0.0, 0.0, 0.0);
     }

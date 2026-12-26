@@ -5117,9 +5117,18 @@ GIANT_TEST("render: d3d12 high clouds are pale wisps over a clear sky, drawn out
     };
     frame.sky.high_clouds = 0.0f;
     const std::vector<u8> bare = draw();
+    // (Their map is made in rows by now, a renderer that starts with them makes it at once: the same map.)
     frame.sky.high_clouds = 1.0f;
+    draw();
+    draw();
     const std::vector<u8> full = draw();
-    frame.sky.high_clouds = 0.6f;
+    std::vector<u8> from_start;
+    if (auto other = Renderer::create(*device)) {
+        std::swap(renderer, other);
+        from_start = draw();
+        std::swap(renderer, other);
+    }
+    frame.sky.high_clouds = 0.25f;
     const std::vector<u8> some = draw();
     GIANT_CHECK(bare.size() == usize{k_w} * k_h * 4);
     const long pixels = long{k_w - 1} * (k_h - 1); // (those compared)
@@ -5130,6 +5139,31 @@ GIANT_TEST("render: d3d12 high clouds are pale wisps over a clear sky, drawn out
     frame.sky.wind = {0.0f, 0.0f, 12.0f};
     const Seen turned = compare(draw(), full);
     frame.sky.wind = {12.0f, 0.0f, 0.0f};
+    // Closer, heads and tails with their fibres, not a few smooth bodies: lighter and darker again
+    // many times over down a column (8 in a model of the pattern; smears of the clouds' pattern, 2).
+    frame.view.vertical_fov_degrees = 30.0f;
+    const std::vector<u8> near_hairs = draw();
+    frame.sky.high_clouds = 0.0f;
+    const std::vector<u8> near_bare = draw();
+    frame.view.vertical_fov_degrees = 60.0f;
+    frame.sky.high_clouds = 1.0f;
+    long hairs = 0, columns = 0;
+    for (u32 x = 8; x < k_w; x += 16, ++columns) {
+        int low = at(near_hairs, x, 0) - at(near_bare, x, 0), high = low;
+        bool rising = true;
+        for (u32 y = 1; y < k_h; ++y) {
+            const int d = at(near_hairs, x, y) - at(near_bare, x, y);
+            high = std::max(high, d);
+            low = std::min(low, d);
+            if (rising ? d < high - 8 : d > low + 8) {
+                rising = !rising;
+                hairs += rising ? 0 : 1;
+                low = high = d;
+            }
+        }
+    }
+    std::printf("high clouds: %.1f hairs a column of the closer view\n", static_cast<double>(hairs) / static_cast<double>(columns));
+    GIANT_CHECK(hairs >= columns * 4);
     // Off with the clouds; nothing of them from above their height.
     frame.settings.clouds = false;
     const std::vector<u8> with_off = draw();
@@ -5142,16 +5176,17 @@ GIANT_TEST("render: d3d12 high clouds are pale wisps over a clear sky, drawn out
     const std::vector<u8> bare_above = draw();
     frame.sky.high_clouds = 1.0f;
     const Seen above = compare(draw(), bare_above);
-    std::printf("high clouds: of %ld pixels %ld differ at 1 (%ld lighter), %ld at 0.6; steps across %ld down %ld; wind turned %ld, "
+    std::printf("high clouds: of %ld pixels %ld differ at 1 (%ld lighter), %ld at 0.25; steps across %ld down %ld; wind turned %ld, "
                 "clouds off %ld, from above %ld\n",
                 pixels, all.differ, all.lighter, few.differ, all.across, all.down, turned.differ, off.differ, above.differ);
     GIANT_CHECK(all.differ > pixels / 10);           // there, over a good part of the sky
-    GIANT_CHECK(few.differ < pixels / 2);            // at 0.6 gaps of blue, not one even sheet (24252 of 24257 at 1, 5791 at 0.6)
+    GIANT_CHECK(few.differ < pixels / 2);            // at 0.25 gaps of blue, not one even sheet
     GIANT_CHECK(all.lighter * 10 >= all.differ * 9); // pale against the blue, not dark
     GIANT_CHECK(few.differ < all.differ);            // fewer of them at less
     // Drawn out one way (20 degrees off the picture's x, looking up): far smoother along it
-    // than across it (2.7 times in a model of the pattern), not round puffs.
+    // than across it (over twice in a model of the pattern at this size), not round puffs.
     GIANT_CHECK(all.across > 0 && all.across * 5 < all.down * 4);
+    GIANT_CHECK(from_start == full);
     GIANT_CHECK(turned.differ == 0);
     GIANT_CHECK(off.differ == 0);
     GIANT_CHECK(above.differ == 0);

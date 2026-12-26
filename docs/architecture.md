@@ -3366,17 +3366,24 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   `k_deck_swell`) and its base hangs lower where it is thick
   (`k_deck_base`), so a deck is mottled from below; what its thin
   places let through is taken as cloud light (no sun's disc through them). High clouds
-  (`Weather::high_clouds`, 0.3 by default, 5 bits of the sky's `atmosphere`) are one flat
+  (`Weather::high_clouds`, 0.3 by default) are one flat
   layer at `k_high_cloud_height` (9 km) behind everything else in the sky
-  (`high_clouds` in sky_common.slang, sky pixels only): the clouds' pattern
-  read four times in a frame of its own, eight times as long as wide and
-  turned 20 degrees from +x (a mask, two sizes of fibre, a slow bend across
-  them), the camera's place in it wrapped on the CPU (`SkyParams::high_cloud_at`:
-  no seam, carried by the wind with the rest); smears of the pattern along
-  the wind were round puffs on the PC. Lit by the sun as it is up there (the
+  (`high_clouds` in sky_common.slang, sky pixels only), made as cirrus is:
+  ice falls out of small dense heads and is drawn out behind them in curving
+  tails. `cs_high_cloud_map` (sky.slang) sums that once into a wrapping map
+  (1024 texels a side, rgba8: 4 MB): 96 steps back up the wind from every
+  texel, all of it in the first sky if that has high clouds, else 8 rows a
+  frame (64 once they are wanted; they show when it is whole). The map keeps the clouds with all fibres, broad ones and none, of one
+  mean, in place of mips (no shimmer at the horizon). A pixel reads it at two
+  sizes, 32 by 37 and 51 km (one or, between, both), where two broad reads of
+  the clouds' pattern say there is a field of it, with hairs of the pattern on
+  it for a close look, in a frame of its own turned 20 degrees from +x, bent
+  by sums of sines, the camera's place in it wrapped on the CPU
+  (`SkyParams::high_cloud_at`:
+  no seam, carried by the wind with the rest); smears of the clouds' pattern were
+  brush strokes, and bundles of hair without heads all of one kind, beside photographs. Lit by the sun as it is up there (the
   moon's light at night) plus a little of the sky's, brightest round the
-  sun, never hiding all behind them, each fibre size given way to the map's
-  mean where a pixel spans its texels (no shimmer at the horizon), off with
+  sun, never hiding all behind them, off with
   the clouds, under a shut deck and from above their height.
   The aurora (`Weather::aurora`, 0 by default; `aurora_light` in
   sky_common.slang, added to the night's sky beside the stars and veiled by

@@ -1136,6 +1136,7 @@ struct SkyParams {
     float cold[2];             // x: how much of the seas is ice, 0 to 1; y: the sea smoke, 0 to 1 (sky_common.slang k_cold_at)
     float dust;                // 0 to 1: the share of the fog that is dust
     u32 dust_look;             // its colour, 8 bits each from the lowest, then how much of it streams over the ground
+    float high_cloud[4];       // x: how much high cloud, 0 to 1; y: its map's read descriptor, as a number (sky_common.slang k_high_cloud_at)
     // Weather zones (sky_common.slang k_zones_at): how many, whether there is cloud in any
     // or outside them, and what every other place has (render::Sky::outside).
     u32 zone_count;
@@ -1152,9 +1153,10 @@ struct SkyParams {
     u32 zone_fog;    // the zones' fog over the view (sky.slang cs_zone_fog): its read descriptor and 1 (0: none made)
     GpuSkyZone zones[8]; // render::k_max_sky_zones
 };
-static_assert(sizeof(SkyParams) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16 + 16 + 16 + 48 + 8 * sizeof(GpuSkyZone));
+static_assert(sizeof(SkyParams) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16 + 16 + 16 + 16 + 48 + 8 * sizeof(GpuSkyZone));
 static_assert(offsetof(SkyParams, cold) == offsetof(SkyParams, rainbow) + 16); // sky_common.slang k_cold_at
-static_assert(offsetof(SkyParams, zone_count) == offsetof(SkyParams, cold) + 16); // sky_common.slang k_zones_at
+static_assert(offsetof(SkyParams, high_cloud) == offsetof(SkyParams, cold) + 16); // sky_common.slang k_high_cloud_at
+static_assert(offsetof(SkyParams, zone_count) == offsetof(SkyParams, high_cloud) + 16); // sky_common.slang k_zones_at
 static_assert(offsetof(SkyParams, rainbow) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16); // sky_common.slang k_rainbow_at
 static_assert(offsetof(SkyParams, bolt_light) == 432 + 12 * sizeof(GpuStormCell)); // sky_common.slang k_bolt_at
 static_assert(offsetof(SkyParams, storms) == 432); // sky_common.slang k_storms_at

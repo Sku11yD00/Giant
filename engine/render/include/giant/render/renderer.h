@@ -3518,6 +3518,7 @@ private:
     // The sky.
     rhi::PipelineHandle m_sky_view_pass;
     rhi::PipelineHandle m_cloud_map_pass;
+    rhi::PipelineHandle m_high_cloud_map_pass;
     rhi::PipelineHandle m_cloud_shadow_pass;
     rhi::PipelineHandle m_cloud_stir_pass;
     rhi::PipelineHandle m_cover_pass;
@@ -3540,6 +3541,7 @@ private:
     bool m_air_light_on = false;    // this frame's sky reads it: filled before shading
     rhi::TextureHandle m_sky_ambient;  // rgba16_float, 9 by 1: the sky's light from all round (spherical harmonics)
     rhi::TextureHandle m_cloud_map;    // rgba8_unorm, the clouds' pattern (made once)
+    rhi::TextureHandle m_high_cloud_map; // rgba8_unorm, the high clouds' heads and tails (made once, in rows)
     rhi::TextureHandle m_cloud_noise;  // rgba8_unorm, the clouds' billows: a 3D noise's slices (made with the pattern)
     // The cloud stir map, two kept in turn (each frame's made from the last):
     // rgba16_float, r cleared, g piled up, b and a the heights reached; the
@@ -3574,6 +3576,7 @@ private:
     rhi::TextureHandle m_clouds_raw_b; // the same of m_clouds_b (the distances)
     rhi::TextureHandle m_clouds_b;     // rgba16_float, half resolution: their distance and the scene's
     bool m_cloud_map_made = false;
+    u32 m_high_cloud_rows = 0; // of m_high_cloud_map, made so far
     bool m_sky_ambient_made = false; // filled by a frame before (global illumination reads it before the sky's passes)
     float m_sky_multi_haze = -1.0f;  // the haze the multiple-scattering table was made for (-1: none; it depends on nothing else)
     bool m_sky_failed = false; // its textures could not be made: tried again when the frame's targets are remade
