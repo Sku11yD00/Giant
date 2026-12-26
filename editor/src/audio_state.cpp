@@ -86,13 +86,13 @@ LipFound find_or_bake_lips(const std::string& sound_path, const std::filesystem:
     std::vector<u8> bytes;
     {
         std::error_code ec;
-        const auto size = std::filesystem::file_size(std::filesystem::path(sound_path), ec);
+        const auto size = std::filesystem::file_size(path_from_utf8(sound_path), ec);
         if (ec) return {};
         if (size > k_most_wav_bytes) {
             log_warning("audio", "lip sync not worked out: over 256 MB (" + std::to_string(size / (1024u * 1024u)) + " MB)");
             return {};
         }
-        std::ifstream in(std::filesystem::path(sound_path), std::ios::binary);
+        std::ifstream in(path_from_utf8(sound_path), std::ios::binary);
         if (!in) return {};
         bytes.resize(static_cast<usize>(size));
         in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
@@ -104,10 +104,10 @@ LipFound find_or_bake_lips(const std::string& sound_path, const std::filesystem:
     std::string prefix;
     if (!cache.empty()) {
         std::error_code ec;
-        std::filesystem::path whole = std::filesystem::weakly_canonical(std::filesystem::path(sound_path), ec);
+        std::filesystem::path whole = std::filesystem::weakly_canonical(path_from_utf8(sound_path), ec);
         if (ec || whole.empty()) {
             ec.clear();
-            whole = std::filesystem::absolute(std::filesystem::path(sound_path), ec);
+            whole = std::filesystem::absolute(path_from_utf8(sound_path), ec);
         }
         if (!ec) {
             // (UTF-8: a path the ANSI code page cannot hold does not throw on Windows.)
@@ -770,7 +770,7 @@ std::string AudioState::load(const std::string& name, const std::string& path, b
     m_names[name] = id;
     m_paths[name] = path;
     // Its lip sync beside it, if any (a bad one is said, and the sound still loads).
-    if (auto sync = read_lipsync(audio::lipsync_path_for(path), true)) {
+    if (auto sync = read_lipsync(path_from_utf8(audio::lipsync_path_for(path)), true)) {
         m_lipsync[id] = std::move(sync);
     } else if (auto_lips && seconds <= k_auto_lips_seconds) {
         // Else its own, on the worker (the WAV read again there: nothing copied here).

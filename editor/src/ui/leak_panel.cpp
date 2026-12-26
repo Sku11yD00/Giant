@@ -1,5 +1,6 @@
 #include "leak_panel.h"
 
+#include "../live_snapshot.h"
 #include "look.h"
 
 #include <imgui.h>
@@ -46,6 +47,7 @@ void LeakPanel::take() {
     m_failed = !r.ok;
     m_message = r.ok ? "Taken. Do the thing you suspect, then take another." : r.error;
     if (r.ok) m_label = {};
+    m_changes.clear(); // (what grew was between the ones before)
     refresh();
 }
 
@@ -58,13 +60,17 @@ void LeakPanel::compare() {
         m_message = m_taken.size() < 2 ? "Take two snapshots at least, three or more to be sure." : r.error;
         return;
     }
-    const u64 leaks = r.value["grew_every_step"].get<u64>();
-    if (m_taken.size() < 3) {
+    const u64 leaks = r.value["grew_every_step"].get<u64>(), most = r.value["grew_most_steps"].get<u64>();
+    if (r.value["changes"].empty()) {
+        m_message = "Nothing grew by more than 64 KB: no leak seen.";
+    } else if (m_taken.size() < 3) {
         m_message = "What grew. Take a third after doing it again: what grows every time is a leak.";
     } else if (leaks > 0) {
         m_message = std::to_string(leaks) + " grew every time: likely leaks.";
     } else {
-        m_message = "Nothing grew every time: no leak found.";
+        m_message = most > 0 ? "Nothing grew every time, but " + std::to_string(most) +
+                                   " grew nearly every time. Do it once more and compare again."
+                             : "Nothing grew every time: no leak seen.";
     }
     for (const Json& c : r.value["changes"]) {
         Change row;
@@ -74,7 +80,9 @@ void LeakPanel::compare() {
         char text[32];
         std::snprintf(text, sizeof text, "%+.0f", count);
         row.count = count == 0.0 ? "-" : text;
-        row.mark = c["grew_every_step"].get<bool>()   ? Change::Mark::likely
+        const bool total = c["group"].get<std::string_view>() == k_live_totals;
+        row.mark = total                              ? Change::Mark::total
+                   : c["grew_every_step"].get<bool>()   ? Change::Mark::likely
                    : c["grew_most_steps"].get<bool>() ? Change::Mark::maybe
                    : c["by_design"].get<bool>()       ? Change::Mark::by_design
                                                       : Change::Mark::none;
@@ -153,6 +161,7 @@ void LeakPanel::draw() {
             case Change::Mark::likely: ImGui::TextColored(to_imvec(k_warn), "Likely"); break;
             case Change::Mark::maybe: ImGui::TextUnformatted("Maybe"); break;
             case Change::Mark::by_design: ImGui::TextColored(look().text3, "No, kept on purpose"); break;
+            case Change::Mark::total: ImGui::TextColored(look().text3, "A total"); break;
             case Change::Mark::none: break;
             }
         }

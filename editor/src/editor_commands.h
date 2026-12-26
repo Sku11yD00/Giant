@@ -868,6 +868,8 @@ void register_photo_commands(ai::CommandRegistry& registry, EditorState& state);
 // player is told on beginning. Empty: begun; else why not (not playing, a menu open, a cutscene has
 // the view).
 std::string begin_photo_mode(EditorState& state, float reach);
+// Why it cannot begin now ("": it can).
+std::string photo_mode_refusal(const EditorState& state);
 // What a larger picture is of, noted as it is asked for; and why it is no longer that (a string that
 // lives for ever; null: it still is): another scene, play begun or stopped, a menu, a cutscene, a loaded game.
 void note_photo_subject(const EditorState& state, LargePhotoJob& job);

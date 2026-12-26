@@ -490,7 +490,8 @@ void register_animation_commands(ai::CommandRegistry& registry, EditorState& sta
                  after = {}; // clearing what an entity that cannot animate has: back to none at all
              } else if (!after.clip.empty() || (matched_given && !after.matched.empty())) {
                  if (mesh == nullptr) return CommandResult::failure(error);
-                 if (!after.clip.empty() && mesh->skinned->find_clip(after.clip) == anim::k_no_clip) {
+                 // (The one saved already may stay though its file lost it: it stands at rest, as it did.)
+                 if (!after.clip.empty() && after.clip != found->animation.clip && mesh->skinned->find_clip(after.clip) == anim::k_no_clip) {
                      return CommandResult::failure(mesh->path + " has no clip named \"" + after.clip +
                                                    "\"; list_animations shows them");
                  }

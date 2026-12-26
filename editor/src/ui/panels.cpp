@@ -749,7 +749,7 @@ void EditorPanels::draw_menu_bar() {
             const NavLinkView& nav = m_state.nav_view;
             if (ImGui::MenuItem("Walking links", nullptr, nav.links)) run("set_nav_view", {{"links", !nav.links}});
             item_help("Walking links", "The jumps, drops and climbs people may take, drawn as arrows: yellow jumps, orange drops, blue "
-                                       "climbs, grey ones switched off.");
+                                       "climbs, grey ones switched off. Not drawn while playing.");
             ImGui::BeginDisabled(!nav.links);
             float distance = nav.distance;
             ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
@@ -1167,9 +1167,12 @@ void EditorPanels::draw_toolbar() {
         const bool simulating = m_state.physics != nullptr && m_state.physics->simulating();
         const char* play_label = playing ? "Stop" : "Play";
         const char* sim_label = simulating ? "Stop" : "Simulate";
+        const bool words = m_bar_words; // (dropped in a narrow window or at a large UI size: the icons and tips stay)
         // (Play and Stop one width, so the group stays put as it changes.)
-        const float play_w = std::max(bar_button_width(icons::play, "Play"), bar_button_width(icons::square, "Stop"));
-        const float sim_w = std::max(bar_button_width(icons::atom, "Simulate"), bar_button_width(icons::square, "Stop"));
+        const float play_words = std::max(bar_button_width(icons::play, "Play"), bar_button_width(icons::square, "Stop"));
+        const float sim_words = std::max(bar_button_width(icons::atom, "Simulate"), bar_button_width(icons::square, "Stop"));
+        const float play_w = words ? play_words : bar_button_width(icons::play, nullptr);
+        const float sim_w = words ? sim_words : bar_button_width(icons::atom, nullptr);
         float middle = 0.0f;
         if (m_state.play != nullptr) middle += play_w + tight;
         if (m_state.physics != nullptr) middle += sim_w + tight;
@@ -1182,6 +1185,14 @@ void EditorPanels::draw_toolbar() {
         const BarPlaces places = place_bar_groups(ImGui::GetWindowWidth() * 0.5f, ImGui::GetWindowContentRegionMax().x, left_end, middle,
                                                   right, style.ItemSpacing.x * 3.0f);
 
+        {
+            // Whether the words fit, told from what the groups take with them (so it does not flicker between the two).
+            float full = middle;
+            if (!words && m_state.play != nullptr) full += play_words - play_w;
+            if (!words && m_state.physics != nullptr) full += sim_words - sim_w;
+            m_bar_words = left_end + full + right + style.ItemSpacing.x * 6.0f <= ImGui::GetWindowContentRegionMax().x;
+        }
+
         ImGui::SameLine(places.middle);
         bool first = true;
         const auto next = [&] {
@@ -1190,7 +1201,7 @@ void EditorPanels::draw_toolbar() {
         };
         if (m_state.play != nullptr) {
             next();
-            if (bar_button(playing ? icons::square : icons::play, play_label, "play", playing, playing ? "Stop playing" : "Play",
+            if (bar_button(playing ? icons::square : icons::play, words ? play_label : nullptr, "play", playing, playing ? "Stop playing" : "Play",
                            playing ? "Back to editing: the player is taken away, the camera put back." :
                                      "Walk the scene as the player, from where the camera is. Changes made in play are not kept.",
                            playing ? "Esc" : "", playing ? nullptr : &k_ok, play_w)) {
@@ -1199,7 +1210,7 @@ void EditorPanels::draw_toolbar() {
         }
         if (m_state.physics != nullptr) {
             next();
-            if (bar_button(simulating ? icons::square : icons::atom, sim_label, "simulate", simulating, simulating ? "Stop simulating" : "Simulate",
+            if (bar_button(simulating ? icons::square : icons::atom, words ? sim_label : nullptr, "simulate", simulating, simulating ? "Stop simulating" : "Simulate",
                            simulating ? "Things go back to where they were." : "Things fall and move, without a player. Stopping puts them back.",
                            {}, nullptr, sim_w)) {
                 run("simulate", {{"on", !simulating}});
@@ -1233,11 +1244,14 @@ void EditorPanels::draw_toolbar() {
         bar_divider();
         {
             const bool photo = m_state.photo != nullptr && m_state.photo->on();
-            ImGui::BeginDisabled(!playing && !photo);
-            if (bar_button(icons::camera, nullptr, "photo", photo, photo ? "Leave photo mode" : "Photo mode",
-                           photo     ? "Back to playing, where it stopped."
-                           : playing ? "Stops the game and lets you fly round the moment and take its picture."
-                                     : "Stops the game to take its picture. Press Play first.")) {
+            const std::string refused = photo || !playing ? std::string() : photo_mode_refusal(m_state);
+            ImGui::BeginDisabled(!photo && (!playing || !refused.empty()));
+            if (bar_button(icons::camera, nullptr, "photo", photo, "Photo mode",
+                           photo              ? "On: fly round and take pictures. Enter takes one, Esc leaves."
+                           : !playing         ? "Fly round a moment of the game and take its picture. Press Play first, then F9."
+                           : !refused.empty() ? "Not now: " + refused + "."
+                                              : "Stops the game to fly round the moment and take its picture. Enter takes one, Esc leaves.",
+                           "F9")) {
                 run("set_photo_mode", {{"on", !photo}});
             }
             ImGui::EndDisabled();
@@ -3031,7 +3045,10 @@ void EditorPanels::draw_properties() {
             if (card.shows && !card.shows(*e)) continue;
             ImGui::PushID(card.title.c_str());
             if (cards.begin(card.title, card.icon, std::span<const std::string>(card.settings), card.about)) {
+                // (Its controls are this thing's: one typed in or dragged as another is picked is let go, not carried over.)
+                ImGui::PushID(reinterpret_cast<const void*>(static_cast<std::uintptr_t>(picked)));
                 card.draw(*e, edit);
+                ImGui::PopID();
                 cards.end();
             }
             ImGui::PopID();

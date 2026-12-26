@@ -101,6 +101,7 @@ private:
     TimelinePanel m_timeline;          // the Timeline panel: a cutscene's keys and events, its playhead
     AssetBrowser m_assets;    // the Assets panel
     QuickFind m_quick;        // Ctrl+P's find box and Ctrl+Space's asset drawer
+    bool m_bar_words = true;  // Play and Simulate say so beside their icons (while the toolbar has the room)
     LeakPanel m_leaks;        // the Leak finder panel, and File > Snapshots
     ProfilerPanel m_profiler; // the Profiler panel: frames as bars, hitches caught
     std::vector<std::string> m_front_tabs; // a fresh layout's front tab in each place, chosen once docked

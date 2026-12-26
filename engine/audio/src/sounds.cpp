@@ -2,6 +2,7 @@
 #include "giant/audio/sounds.h"
 
 #include "giant/core/math.h"
+#include "giant/core/text.h"
 #include "giant/core/text_files.h"
 
 #include <algorithm>
@@ -944,7 +945,7 @@ std::optional<Sound> decode_wav(std::span<const u8> b) {
 }
 
 std::optional<Sound> load_wav(const std::string& path) {
-    const std::optional<std::vector<u8>> bytes = read_binary_file(std::filesystem::path(path));
+    const std::optional<std::vector<u8>> bytes = read_binary_file(path_from_utf8(path));
     if (!bytes) return std::nullopt;
     return decode_wav(*bytes);
 }
@@ -999,7 +1000,7 @@ std::vector<u8> encode_wav(std::span<const float> interleaved, u32 channels) {
 bool save_wav(const std::string& path, std::span<const float> interleaved, u32 channels) {
     const std::vector<u8> bytes = encode_wav(interleaved, channels);
     if (bytes.empty()) return false;
-    std::ofstream out(path, std::ios::binary);
+    std::ofstream out(path_from_utf8(path), std::ios::binary);
     if (!out) return false;
     out.write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
     return static_cast<bool>(out);

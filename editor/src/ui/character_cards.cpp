@@ -5,6 +5,7 @@
 #include "../details_cards.h"
 #include "../hit_targets.h"
 #include "../limb_state.h"
+#include "../lip_shapes.h"
 #include "../mesh_library.h"
 #include "../physics_state.h"
 #include "../ragdoll_state.h"
@@ -13,6 +14,7 @@
 #include "icons.h"
 #include "look.h"
 
+#include "giant/audio/lipsync.h"
 #include "giant/core/text.h"
 #include "giant/platform/window.h"
 #include "giant/sim/hit_shapes.h"
@@ -39,22 +41,33 @@ using ai::Json;
 struct HeldNumber {
     ImGuiID id = 0;
     float value = 0.0f;
+    int drawn = 0; // the frame it was last shown in while held
 
     // The new value, once.
     std::optional<float> drag(const char* label, float saved, float speed, float min, float max, const char* format) {
         const ImGuiID mine = ImGui::GetID(label);
+        const int frame = ImGui::GetFrameCount();
+        if (id == mine && frame > drawn + 1) id = 0; // (its card went away while it was held: that drag is over)
         float shown = id == mine ? value : saved;
         const bool moved = ImGui::DragFloat(label, &shown, speed, min, max, format, ImGuiSliderFlags_AlwaysClamp);
         if (moved) {
             id = mine;
             value = shown;
         }
+        if (id == mine) drawn = frame;
         const bool done = ImGui::IsItemDeactivatedAfterEdit();
         if (ImGui::IsItemDeactivated() && id == mine) id = 0;
         if (done && shown != saved) return shown;
         return std::nullopt;
     }
 };
+
+// A note over the whole width, in the hint's colour or a warning's.
+void note(const std::string& text, bool warn = false) {
+    ImGui::PushStyleColor(ImGuiCol_Text, warn ? to_imvec(k_warn) : look().text3);
+    ImGui::TextWrapped("%s", text.c_str());
+    ImGui::PopStyleColor();
+}
 
 // A line of text, handed on when the box is left or Enter pressed (ImGui keeps what is typed until then).
 template <usize N>
@@ -119,35 +132,47 @@ struct Chosen {
     }
 };
 
-// A box to drop or type a file's path in, and the button to choose one.
-template <usize N>
-std::optional<std::string> file_box(const EditorState& state, Chosen& chosen, const char* label, const char* hint, const char* title,
-                                    const char* about, const char* kind, const char* endings, std::initializer_list<std::string_view> drops,
-                                    const std::string& for_what) {
-    ImGui::PushID(label);
-    const float gap = ImGui::GetStyle().ItemInnerSpacing.x;
-    ImGui::SetNextItemWidth(std::max(ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() - gap, 1.0f));
-    std::optional<std::string> file = text_box<N>(label, hint, {});
-    item_help(title, about);
-    if (auto dropped = dropped_asset(drops)) file = std::move(dropped);
-    ImGui::SameLine(0.0f, gap);
-    chosen.button(state, kind, endings, for_what);
-    if (auto picked = chosen.take(for_what)) file = std::move(picked);
-    ImGui::PopID();
-    return file;
-}
+// A box to drop, type (Enter takes it) or choose a file in. What it is given goes to `take`, whose error
+// is shown under it with the path kept, to be put right.
+struct FileBox {
+    std::array<char, 1024> text{};
+    std::string error;
+    Chosen chosen;
+
+    template <typename Take>
+    void draw(const EditorState& state, const char* label, const char* hint, const char* title, const char* about, const char* kind,
+              const char* endings, std::initializer_list<std::string_view> drops, const std::string& for_what, const Take& take) {
+        ImGui::PushID(label);
+        const float gap = ImGui::GetStyle().ItemInnerSpacing.x;
+        ImGui::SetNextItemWidth(std::max(ImGui::GetContentRegionAvail().x - ImGui::GetFrameHeight() - gap, 1.0f));
+        std::optional<std::string> file;
+        if (ImGui::InputTextWithHint(label, hint, text.data(), text.size(), ImGuiInputTextFlags_EnterReturnsTrue) && text[0] != '\0') {
+            file = text.data();
+        }
+        if (ImGui::IsItemEdited()) error.clear();
+        item_help(title, about);
+        if (auto dropped = dropped_asset(drops)) file = std::move(dropped);
+        ImGui::SameLine(0.0f, gap);
+        chosen.button(state, kind, endings, for_what);
+        if (auto picked = chosen.take(for_what)) file = std::move(picked);
+        if (file) {
+            error = take(*file);
+            text = {};
+            if (!error.empty()) (void)file->copy(text.data(), text.size() - 1);
+        }
+        if (!error.empty()) note(error, true);
+        ImGui::PopID();
+    }
+    void clear() {
+        text = {};
+        error.clear();
+    }
+};
 
 const MeshLibrary::Mesh* character_of(const EditorState& state, const world::Entity& e) {
     if (state.meshes == nullptr || e.shape != world::Shape::mesh) return nullptr;
     const MeshLibrary::Mesh* mesh = state.meshes->find_normalized(e.mesh);
     return mesh != nullptr && mesh->skinned != nullptr ? mesh : nullptr;
-}
-
-// A note over the whole width, in the hint's colour or a warning's.
-void note(const std::string& text, bool warn = false) {
-    ImGui::PushStyleColor(ImGuiCol_Text, warn ? to_imvec(k_warn) : look().text3);
-    ImGui::TextWrapped("%s", text.c_str());
-    ImGui::PopStyleColor();
 }
 
 // One of the file's clips; `none` (when not null) is offered first and chosen as "".
@@ -175,16 +200,25 @@ std::optional<std::string> clip_combo(const char* label, const MeshLibrary::Skin
 }
 
 struct AnimationCard {
+    ai::CommandRegistry& commands;
     EditorState& state;
     world::EntityId of = 0; // whose the choices below are
     std::string mesh;
     HeldNumber speed;
-    Chosen add_file, add_voice;
-    std::string try_a, try_b, sound, words;
+    FileBox add_file, add_voice;
+    std::string try_a, try_b, sound, words, words_of_sound;
     float weight = 0.5f;
     bool in_step = true;
+    std::weak_ptr<const MeshLibrary::Skinned> looked; // the model `mouth` was looked for in
+    bool mouth = false;                               // it has mouth shapes or a jaw
 
-    explicit AnimationCard(EditorState& s) : state(s) {}
+    AnimationCard(ai::CommandRegistry& c, EditorState& s) : commands(c), state(s) {}
+
+    // A command whose refusal the person must see: what it said ("": done).
+    std::string tried(const char* command, const Json& args) {
+        const ai::CommandResult r = commands.execute(command, args, {0, true});
+        return r.ok ? std::string() : r.error;
+    }
 
     void draw(const world::Entity& e, DetailsEdit& edit) {
         const MeshLibrary::Mesh* m = character_of(state, e);
@@ -195,13 +229,16 @@ struct AnimationCard {
             of = e.id;
             mesh = e.mesh;
             speed = {};
+            add_file.clear();
             try_a.clear();
             try_b.clear();
         }
         // (Copied: a command changes the entity it is read from.)
         const world::EntityAnimation saved = e.animation;
         const std::string name = e.name;
-        const auto set = [&](Json more) {
+        const bool visible = e.visible;
+        const std::string problem = saved.matched.empty() ? std::string() : state.animation->motion_problem(e, *state.meshes);
+        const auto set = [&](const Json& more) {
             Json args{{"id", of}, {"clip", saved.clip}, {"speed", saved.speed}, {"loop", saved.loop}};
             args.update(more);
             edit.run("set_animation", std::move(args));
@@ -212,42 +249,69 @@ struct AnimationCard {
         if (const auto clip = clip_combo("Plays", *skinned, saved.clip, "Nothing (rest pose)")) set({{"clip", *clip}});
         item_help("Plays", "The animation it plays, saved with the scene.");
         if (lost) note("Its model has no animation named \"" + saved.clip + "\": pick another.", true);
-        ImGui::BeginDisabled(saved.clip.empty() || lost);
+        const bool matching = !saved.matched.empty() && problem.empty();
+        ImGui::BeginDisabled(saved.clip.empty() || lost || matching);
+        const char* idle = matching ? "It matches its movement: what it does sets this." : saved.clip.empty() || lost ? "Pick what it plays first." : nullptr;
         if (Cards::reset_dot(saved.speed != 1.0f, "Speed")) set({{"speed", 1.0f}});
         if (const auto v = speed.drag("Speed", saved.speed, 0.01f, -world::k_max_animation_speed, world::k_max_animation_speed, "x%.2f")) {
             set({{"speed", *v}});
         }
-        item_help("Speed", "How fast it plays: 1 as made, 0 holds it still, below 0 plays it backwards.");
+        item_help("Speed", idle != nullptr ? idle : "How fast it plays: 1 as made, 0 holds it still, below 0 plays it backwards.");
         bool loop = saved.loop;
         if (Cards::reset_dot(!saved.loop, "Repeats")) set({{"loop", true}});
         if (ImGui::Checkbox("Repeats", &loop)) set({{"loop", loop}});
-        item_help("Repeats", "Over and over. Off: once, then it holds the end.");
+        item_help("Repeats", idle != nullptr ? idle : "Over and over. Off: once, then it holds the end.");
         ImGui::EndDisabled();
+        draw_matched(*skinned, saved, problem, set);
 
-        bool matched = !saved.matched.empty();
-        ImGui::BeginDisabled(skinned->clips.empty() && !matched);
-        if (ImGui::Checkbox("Matches its movement", &matched)) {
-            Json args{{"matched", matched ? Json::array({"*"}) : Json::array()}};
-            if (lost) args["clip"] = "";
-            set(std::move(args));
-        }
-        ImGui::EndDisabled();
-        item_help("Matches its movement", "Stands, walks, runs and turns by itself as it is moved, picking among its animations every frame. "
-                                          "Plays is used only until it is ready.");
-        if (!saved.matched.empty()) {
-            const world::Entity* now = state.scene.find(of); // (a control above may have changed it)
-            if (const std::string problem = now != nullptr ? state.animation->motion_problem(*now, *state.meshes) : std::string();
-                !problem.empty()) {
-                note("It cannot match its movement: " + problem, true);
-            } else if (saved.matched.size() > 1 || saved.matched.front() != "*") {
-                note("Among " + std::to_string(saved.matched.size()) + " chosen animations.");
-            }
-        }
-
-        const bool visible = e.visible;
         draw_files(edit);
         draw_try(visible, edit, *skinned, set);
-        draw_line(edit, name);
+        draw_line(edit, name, visible, skinned);
+    }
+
+    template <typename Set>
+    void draw_matched(const MeshLibrary::Skinned& skinned, const world::EntityAnimation& saved, const std::string& problem, const Set& set) {
+        bool matched = !saved.matched.empty();
+        ImGui::BeginDisabled(skinned.clips.empty() && !matched);
+        if (ImGui::Checkbox("Matches its movement", &matched)) set({{"matched", matched ? Json::array({"*"}) : Json::array()}});
+        ImGui::EndDisabled();
+        item_help("Matches its movement", "Stands, walks, runs and turns by itself when it is sent walking, picking among its animations every "
+                                          "frame. Its hips and feet need the usual bone names. Plays is used until it is ready.");
+        if (saved.matched.empty()) return;
+        const bool all = saved.matched.size() == 1 && saved.matched.front() == "*";
+        char count[48];
+        std::snprintf(count, sizeof count, all ? "All of them" : "%zu animations", saved.matched.size());
+        if (ImGui::BeginCombo("Picks among", count)) {
+            if (ImGui::Selectable("All of them", all, ImGuiSelectableFlags_NoAutoClosePopups) && !all) set({{"matched", Json::array({"*"})}});
+            ImGuiListClipper clipper;
+            clipper.Begin(static_cast<int>(skinned.clips.size()));
+            while (clipper.Step()) {
+                for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
+                    const std::string& clip = skinned.clips[static_cast<usize>(i)].name;
+                    const auto had = std::find(saved.matched.begin(), saved.matched.end(), clip);
+                    const bool in = !all && had != saved.matched.end();
+                    // (The last one stays: none at all is the switch above.)
+                    const bool fixed = in ? saved.matched.size() == 1 : !all && saved.matched.size() >= world::k_max_matched_clips;
+                    ImGui::PushID(i);
+                    ImGui::BeginDisabled(fixed);
+                    if (ImGui::Selectable(clip.c_str(), in, ImGuiSelectableFlags_NoAutoClosePopups)) {
+                        // (Names the file no longer has go with the first change: a list naming one is refused.)
+                        Json list = Json::array();
+                        for (const std::string& c : saved.matched) {
+                            if (!all && c != clip && skinned.find_clip(c) != anim::k_no_clip) list.push_back(c);
+                        }
+                        if (!in) list.push_back(clip);
+                        if (list.empty()) list.push_back(clip);
+                        set({{"matched", std::move(list)}});
+                    }
+                    ImGui::EndDisabled();
+                    ImGui::PopID();
+                }
+            }
+            ImGui::EndCombo();
+        }
+        item_help("Picks among", "Which animations it may use: an idle, walks, runs, turns and stops. Leave out a dance or a wave.");
+        if (!problem.empty()) note("It cannot match its movement: " + problem, true);
     }
 
     void draw_files(DetailsEdit& edit) {
@@ -271,12 +335,12 @@ struct AnimationCard {
             ImGui::PopID();
         }
         if (gone) edit.run("remove_animations", {{"path", mesh}, {"files", Json::array({*gone})}});
-        const auto file = file_box<world::k_max_mesh_path_bytes>(
-            state, add_file, "##add file", "Drop a file, or type its path", "Add an animation file",
-            "An .fbx, .glb or .gltf made for the same skeleton (Character Creator's Motion export, a walk from elsewhere). Its "
-            "animations join this model's, for everyone using it. Drag one here from Assets, or type its path and press Enter.",
-            "Animations", "fbx;glb;gltf", {".fbx", ".glb", ".gltf"}, mesh);
-        if (file) edit.run("add_animations", {{"path", mesh}, {"files", Json::array({*file})}});
+        add_file.draw(state, "##add file", "Drop a file, or type its path", "Add an animation file",
+                      "An .fbx, .glb or .gltf made for the same skeleton (Character Creator's Motion export, a walk from elsewhere). Its "
+                      "animations join this model's, for everyone using it. Drag one here from Assets, or type its path and press Enter.",
+                      "Animations", "fbx;glb;gltf", {".fbx", ".glb", ".gltf"}, mesh, [&](const std::string& file) {
+                          return tried("add_animations", {{"path", mesh}, {"files", Json::array({file})}});
+                      });
     }
 
     template <typename Set>
@@ -287,39 +351,50 @@ struct AnimationCard {
         // What it plays now (looked up here: a command above may have let it go, and one below may).
         const AnimationState::Animated* playing = state.animation->find(of);
         const bool by_command = playing != nullptr && playing->by_command;
-        if (playing != nullptr && !playing->held_pose && !playing->matching && playing->player.main().clip < playing->skinned->clips.size()) {
+        const bool limp = playing != nullptr && playing->held_pose;
+        float at = 0.0f;
+        if (limp) {
+            note("Limp: Get up or Put back first (Body).");
+        } else if (!visible) {
+            note("Hidden: nothing plays.");
+        } else if (playing != nullptr && !playing->matching && playing->player.main().clip < playing->skinned->clips.size()) {
             const anim::ClipState& main = playing->player.main();
             const anim::Clip& clip = playing->skinned->clips[main.clip];
+            at = main.time;
             ImGui::PushStyleColor(ImGuiCol_Text, look().text3);
             ImGui::Text("%s: %.2f of %.2f s", clip.name.c_str(), static_cast<double>(main.time), static_cast<double>(clip.duration));
             ImGui::PopStyleColor();
-        } else if (!visible) {
-            note("Hidden: nothing plays.");
         }
-        ImGui::BeginDisabled(skinned.clips.empty() || !visible);
-        if (const auto clip = clip_combo("Clip", skinned, try_a, nullptr)) {
-            try_a = *clip;
-            edit.run("play_animation", {{"id", of}, {"clip", try_a}});
-        }
-        item_help("Clip", "Plays it now, to look at. Nothing is saved.");
-        ImGui::BeginDisabled(try_a.empty());
-        const auto blend = [&] {
-            edit.run("blend_animations", {{"id", of}, {"a", try_a}, {"b", try_b}, {"weight", weight}, {"sync", in_step}});
-        };
-        if (const auto clip = clip_combo("Mixed with", skinned, try_b, "Nothing")) {
-            try_b = *clip;
+        ImGui::BeginDisabled(skinned.clips.empty() || !visible || limp);
+        const auto show = [&] {
             if (try_b.empty()) {
                 edit.run("play_animation", {{"id", of}, {"clip", try_a}});
             } else {
-                blend();
+                edit.run("blend_animations", {{"id", of}, {"a", try_a}, {"b", try_b}, {"weight", weight}, {"sync", in_step}});
             }
+        };
+        if (const auto clip = clip_combo("Clip", skinned, try_a, nullptr)) {
+            try_a = *clip;
+            show();
         }
-        item_help("Mixed with", "A second animation held together with the first: a walk with a run, a stand with a wave.");
+        item_help("Clip", "Plays it now, to look at. Nothing is saved.");
+        ImGui::BeginDisabled(try_a.empty());
+        if (const auto clip = clip_combo("Mixed with", skinned, try_b, "Nothing")) {
+            try_b = *clip;
+            show();
+        }
+        item_help("Mixed with", try_a.empty() ? "Pick a clip first." : "A second animation held together with the first: a walk with a run, a stand with a wave.");
         if (!try_b.empty()) {
-            if (ImGui::SliderFloat("Mix", &weight, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) blend();
+            if (ImGui::SliderFloat("Mix", &weight, 0.0f, 1.0f, "%.2f", ImGuiSliderFlags_AlwaysClamp)) show();
             item_help("Mix", "0 is all of the first, 1 all of the second.");
-            if (ImGui::Checkbox("In step", &in_step)) blend();
+            if (ImGui::Checkbox("In step", &in_step)) show();
             item_help("In step", "Both at the same part of their length, so the feet of a walk and a run land together.");
+        } else if (!try_a.empty() && by_command) {
+            const float length = skinned.clips[skinned.find_clip(try_a)].duration;
+            if (ImGui::SliderFloat("Moment", &at, 0.0f, length, "%.2f s", ImGuiSliderFlags_AlwaysClamp)) {
+                edit.run("play_animation", {{"id", of}, {"clip", try_a}, {"start", std::max(at, 0.0f)}, {"blend_seconds", 0.0}});
+            }
+            item_help("Moment", "Drag to any part of the clip. Hold all keeps it there.");
         }
         ImGui::EndDisabled();
         ImGui::EndDisabled();
@@ -330,68 +405,110 @@ struct AnimationCard {
             try_b.clear();
         }
         ImGui::EndDisabled();
-        item_help("Back to its own", "Ends the try: it plays what is saved again.");
+        item_help("Back to its own", by_command ? "Ends the try: it plays what is saved again." : "It plays what is saved now.");
         const bool paused = state.animation->paused();
         const char* hold = paused ? "Go on" : "Hold all";
         beside(button_width("Hold all"));
         if (ImGui::Button(hold)) edit.run("step_animation", {{"paused", !paused}});
-        item_help(paused ? "Go on" : "Hold all", paused ? "Every animation moves on again." : "Every animation in the view stands still, to look at a pose.");
+        item_help(paused ? "Go on" : "Hold all", paused ? "Every animation moves on again." :
+                                                          "Every animation stands still, to look at a pose, until Go on or the next Play.");
         beside(ImGui::GetFrameHeight());
         ImGui::BeginDisabled(!paused);
         if (ImGui::Button(icons::step_forward)) edit.run("step_animation", {{"seconds", 1.0 / 30.0}});
         ImGui::EndDisabled();
-        item_help("Step", "Moves every held animation on by a thirtieth of a second.");
+        item_help("Step", paused ? "Moves every held animation on by a thirtieth of a second." : "Moves held animations on a little. Press Hold all first.");
+        if (paused) note("Every animation is held still.", true);
     }
 
-    void draw_line(DetailsEdit& edit, const std::string& name) {
+    // The words a sound's subtitles have now.
+    void take_words() {
+        words_of_sound = sound;
+        words.clear();
+        if (sound.empty()) return;
+        if (const auto sync = state.audio->lipsync(sound); sync != nullptr) {
+            for (const audio::SubtitleLine& line : sync->lines) {
+                if (!words.empty()) words += ' ';
+                words += line.text;
+            }
+        }
+    }
+
+    void draw_line(DetailsEdit& edit, const std::string& name, bool visible, const std::shared_ptr<const MeshLibrary::Skinned>& skinned) {
         if (state.audio == nullptr) return;
         ImGui::SeparatorText("Say a line");
         if (!sound.empty() && state.audio->path_of(sound).empty()) sound.clear();
         if (ImGui::BeginCombo("Line", sound.empty() ? "Pick a sound" : sound.c_str())) {
+            bool any = false;
             for (const std::string& s : state.audio->names()) {
                 if (state.audio->path_of(s).empty()) continue; // (made here: nobody's voice)
+                any = true;
                 if (ImGui::Selectable(s.c_str(), s == sound)) sound = s;
             }
+            if (!any) ImGui::TextDisabled("None yet: add a recording below");
             ImGui::EndCombo();
         }
         item_help("Line", "A voice recording loaded from a file.");
-        const auto file = file_box<1024>(state, add_voice, "##add voice", "Drop a .wav, or type its path", "Add a recording",
-                                         "A .wav of the line being said. Its lips are worked out by themselves.", "Recordings", "wav",
-                                         {".wav"}, "");
-        if (file) {
-            const std::vector<std::string> taken = state.audio->names();
-            // (One loaded already is picked again.)
-            const auto had = std::find_if(taken.begin(), taken.end(), [&](const std::string& s) { return state.audio->path_of(s) == *file; });
-            sound = had != taken.end() ? *had : sound_name_for(*file, taken);
-            if (had == taken.end() && !sound.empty()) edit.run("load_sound", {{"name", sound}, {"path", *file}});
+        add_voice.draw(state, "##add voice", "Drop a .wav, or type its path", "Add a recording",
+                       "A .wav (16-bit, or 32-bit float) of the line being said. Its lips are worked out by themselves. It stays in the "
+                       "list until the editor closes.",
+                       "Recordings", "wav", {".wav"}, "", [&](const std::string& file) {
+                           const std::vector<std::string> taken = state.audio->names();
+                           // (One loaded already is picked again.)
+                           const auto had = std::find_if(taken.begin(), taken.end(), [&](const std::string& s) { return state.audio->path_of(s) == file; });
+                           const std::string called = had != taken.end() ? *had : sound_name_for(file, taken);
+                           if (called.empty()) return std::string("That names no file.");
+                           std::string why = had != taken.end() ? std::string() : tried("load_sound", {{"name", called}, {"path", file}});
+                           if (why.empty()) sound = called;
+                           return why;
+                       });
+        if (sound != words_of_sound) take_words();
+        const bool saying = state.animation->speaking(of);
+        if (saying) {
+            if (ImGui::Button("Stop")) edit.run("stop_sounds", Json::object());
+            item_help("Stop", "Stops every sound playing now, this line with them.");
+        } else {
+            ImGui::BeginDisabled(sound.empty() || !visible);
+            if (ImGui::Button("Say it")) edit.run("speak", {{"id", of}, {"sound", sound}});
+            ImGui::EndDisabled();
+            item_help("Say it", sound.empty() ? "Pick a line first."
+                                : !visible    ? "Hidden: show it first."
+                                              : "Says the line from its mouth now, its lips moving. Its subtitles show while playing.");
         }
-        ImGui::BeginDisabled(sound.empty());
-        if (ImGui::Button("Say it")) edit.run("speak", {{"id", of}, {"sound", sound}});
-        ImGui::EndDisabled();
-        item_help("Say it", "Says the line from its mouth now, its lips moving, with subtitles when it has words.");
         if (sound.empty()) return;
         const AudioState::Lips lips = state.audio->lips(sound);
-        beside(ImGui::CalcTextSize("No lip movement").x);
+        beside(ImGui::CalcTextSize("Working out lips").x);
         ImGui::AlignTextToFramePadding();
         ImGui::TextColored(look().text3, "%s", lips == AudioState::Lips::ready ? "Lips ready" : lips == AudioState::Lips::baking ? "Working out lips" : "No lip movement");
+        if (state.layout.muted()) note("The editor is muted: its lips move, but nothing is heard.");
+        if (looked.lock() != skinned) {
+            looked = skinned;
+            mouth = !lip_shapes(skinned->clusters().morphs).empty() || find_jaw(skinned->skeleton).joint != k_no_jaw;
+        }
+        if (!mouth) note("This model has no mouth shapes or jaw bone: its mouth will not move.", true);
         ImGui::SetNextItemWidth(-FLT_MIN);
-        if (const auto typed = text_box<4096>("##words", "What is said, for subtitles", words)) words = *typed;
-        item_help("Words", "The line as text. Written beside the recording with its lips, so it keeps them.");
+        if (const auto typed = text_box<k_most_words>("##words", "What is said, for subtitles", words)) words = *typed;
+        const bool fits = words.size() < k_most_words;
+        item_help("Words", "The line as text, for its subtitles.");
+        ImGui::BeginDisabled(words.empty() || !fits);
         if (ImGui::Button("Make subtitles")) {
             edit.run("bake_lip_sync", {{"path", state.audio->path_of(sound)}, {"text", words}, {"speaker", name}});
         }
-        item_help("Make subtitles", "Works out the lips and times the words to the voice, and saves both beside the recording.");
+        ImGui::EndDisabled();
+        item_help("Make subtitles", words.empty() ? "Type what is said first."
+                                    : !fits       ? "These words are too long for the box: bake_lip_sync writes them."
+                                                  : "Times these words to the voice and writes them beside the recording with its lips, in "
+                                                    "place of any there. Undo does not bring the old ones back.");
     }
+    static constexpr usize k_most_words = 8192;
 };
 
 struct BodyCard {
     EditorState& state;
     HeldNumber held;
-    // How many bones each zone takes, worked out again when the model or its zones change.
-    std::shared_ptr<const MeshLibrary::Skinned> counted;
+    // The bones each zone takes, worked out again when the model or its zones change.
+    std::weak_ptr<const MeshLibrary::Skinned> counted;
     sim::HitZoneMap counted_zones;
-    std::vector<u32> bones;
-    u32 in_none = 0;
+    std::vector<std::string> bones; // a zone's tip each, then the note on those in none ("": none)
 
     explicit BodyCard(EditorState& s) : state(s) {}
 
@@ -401,34 +518,36 @@ struct BodyCard {
         const std::shared_ptr<const MeshLibrary::Skinned> skinned = m->skinned;
         const world::EntityId id = e.id;
         const std::string mesh = e.mesh;
-        const bool can_walk = e.body == world::BodyKind::none, visible = e.visible;
-        if (state.ragdolls != nullptr) draw_limp(id, can_walk, visible, *skinned, edit);
-        if (state.limbs != nullptr) draw_limbs(id, edit);
+        const bool no_body = e.body == world::BodyKind::none, visible = e.visible;
+        if (state.ragdolls != nullptr) draw_limp(id, no_body, visible, *skinned, edit);
+        if (state.limbs != nullptr) draw_limbs(id, no_body, edit);
         if (state.hits != nullptr) draw_zones(mesh, skinned, edit);
     }
 
     void draw_limp(world::EntityId id, bool can_walk, bool visible, const MeshLibrary::Skinned& skinned, DetailsEdit& edit) {
         const bool simulating = state.physics != nullptr && state.physics->simulating();
-        const RagdollState::Ragdoll* limp = state.ragdolls->current(state.scene) ? state.ragdolls->find(id) : nullptr;
-        const bool is_limp = limp != nullptr;
+        const bool limp = state.ragdolls->current(state.scene) && state.ragdolls->find(id) != nullptr;
         const bool has_bones = !skinned.capsules.empty();
-        ImGui::BeginDisabled(!simulating || is_limp || !visible || !has_bones);
+        ImGui::BeginDisabled(!simulating || limp || !visible || !has_bones);
         if (ImGui::Button("Go limp")) edit.run("ragdoll_entity", {{"id", id}});
         ImGui::EndDisabled();
-        item_help("Go limp", !simulating  ? "It falls as its bones would. Press Play or Simulate first."
-                             : !has_bones ? "Its model has no bones to fall with."
-                             : !visible   ? "Hidden: show it first."
-                                          : "It falls from the pose it is in, as its bones would.");
+        item_help("Go limp", limp               ? "It is limp already."
+                             : !simulating      ? "It falls as its bones would. Press Play or Simulate first."
+                             : !has_bones       ? "Its model has no bones to fall with."
+                             : !visible         ? "Hidden: show it first."
+                             : state.pause.on   ? "It falls from the pose it is in, once the pause ends."
+                                                : "It falls from the pose it is in, as its bones would.");
         beside(button_width("Get up"));
-        ImGui::BeginDisabled(!is_limp || !can_walk);
+        ImGui::BeginDisabled(!limp || !can_walk);
         if (ImGui::Button("Get up")) edit.run("get_up", {{"id", id}});
         ImGui::EndDisabled();
-        item_help("Get up", can_walk ? "Rises from where it lies." : "Only a character whose Physics body is None can get up and walk.");
+        item_help("Get up", !can_walk ? "Only a character whose Physics body is none can get up and walk." :
+                            !limp     ? "It is not limp: Go limp first." : "Rises from where it lies.");
         beside(button_width("Put back"));
-        ImGui::BeginDisabled(!is_limp);
+        ImGui::BeginDisabled(!limp);
         if (ImGui::Button("Put back")) edit.run("stop_ragdoll", {{"id", id}});
         ImGui::EndDisabled();
-        item_help("Put back", "Stands where the scene has it again, at once.");
+        item_help("Put back", limp ? "Stands where the scene has it again, at once." : "It is not limp: Go limp first.");
     }
 
     // The number as a person reads it: 0.01, not the float a hair under it (which the command's least refuses).
@@ -450,42 +569,50 @@ struct BodyCard {
         if (to != now) edit.run(command, {{field, to}});
     }
 
-    void draw_limbs(world::EntityId id, DetailsEdit& edit) {
+    void draw_limbs(world::EntityId id, bool no_body, DetailsEdit& edit) {
         ImGui::SeparatorText("Giants are solid (every giant)");
         const LimbState::Settings s = state.limbs->settings(), usual;
         bool on = s.on;
         if (Cards::reset_dot(s.on != usual.on, "Solid limbs")) edit.run("set_limbs", {{"on", usual.on}});
         if (ImGui::Checkbox("Solid limbs", &on)) edit.run("set_limbs", {{"on", on}});
-        item_help("Solid limbs", "Each limb of a giant is solid as it moves: people climb her and are carried, and what she kicks breaks. "
-                                 "Lasts until the editor closes.");
+        item_help("Solid limbs", "While playing or simulating, each limb of a giant is solid as it moves: people climb her and are carried, and "
+                                 "what she kicks breaks. Only for characters whose Physics body is none. Lasts until the editor closes.");
         ImGui::BeginDisabled(!s.on);
         constexpr const char* k_set = "set_limbs";
-        number(edit, k_set, "from_radius", "From thickness", s.from_radius, usual.from_radius, 0.01f, 0.01f, 1000.0f, "%.2f m",
+        number(edit, k_set, "from_radius", "Giant from", s.from_radius, usual.from_radius, 0.01f, 0.01f, 1000.0f, "%.2f m",
                "A character counts as a giant once its thickest part has this radius: 0.5 m is about three times a person. "
                "Lasts until the editor closes.");
-        number(edit, k_set, "least_radius", "Thinnest limb", s.least_radius, usual.least_radius, 0.005f, 0.01f, 1000.0f, "%.2f m",
-               "Limbs thinner than this are left out (fingers of a smaller giant). Lasts until the editor closes.");
+        number(edit, k_set, "least_radius", "Thinnest", s.least_radius, usual.least_radius, 0.005f, 0.01f, 1000.0f, "%.2f m",
+               "Limbs with a smaller radius than this are left out (the fingers of a smaller giant). Lasts until the editor closes.");
         number(edit, k_set, "within", "Within", s.within, usual.within, 1.0f, 0.0f, 1000000.0f, "%.0f m",
-               "How near a giant must be to the player, or the camera, to be solid. Lasts until the editor closes.");
-        whole(edit, k_set, "most", "Most limbs", s.most, usual.most, 1.0f, 0, 1024,
+               "How near a giant must be to the player, or the camera, to be solid. A big one counts from further away. "
+               "Lasts until the editor closes.");
+        whole(edit, k_set, "most", "Most", s.most, usual.most, 1.0f, 0, 1024,
               "Solid limbs in all, the nearest giants first. Lasts until the editor closes.");
         ImGui::EndDisabled();
-        if (const u32 bodies = state.limbs->bodies_of(id); bodies > 0) note("This one has " + std::to_string(bodies) + " solid limbs now.");
+        if (const u32 bodies = state.limbs->bodies_of(id); bodies > 0) {
+            note("This one has " + std::to_string(bodies) + " solid limbs now.");
+        } else if (s.on && !no_body) {
+            note("This one's limbs are not solid at any size: its Physics body is not none.");
+        }
     }
 
     void count_bones(const std::shared_ptr<const MeshLibrary::Skinned>& skinned, const sim::HitZoneMap& map) {
-        if (counted == skinned && counted_zones == map) return;
+        if (counted.lock() == skinned && counted_zones == map) return;
         counted = skinned;
         counted_zones = map;
-        bones.assign(map.rules.size(), 0);
-        in_none = 0;
+        bones.assign(map.rules.size() + 1, {});
+        std::vector<u32> count(map.rules.size() + 1, 0);
         for (const anim::BoneCapsule& c : skinned->capsules) {
-            const u16 zone = c.joint < skinned->skeleton.names.size() ? map.zone_of(skinned->skeleton.names[c.joint]) : sim::k_no_zone;
-            if (zone < bones.size()) {
-                ++bones[zone];
-            } else {
-                ++in_none;
-            }
+            const bool named = c.joint < skinned->skeleton.names.size();
+            const usize zone = std::min<usize>(named ? map.zone_of(skinned->skeleton.names[c.joint]) : sim::k_no_zone, map.rules.size());
+            ++count[zone];
+            if (!named || count[zone] > 24) continue; // (a tip, not the whole list)
+            if (count[zone] > 1) bones[zone] += ", ";
+            bones[zone] += skinned->skeleton.names[c.joint];
+        }
+        for (usize i = 0; i <= map.rules.size(); ++i) {
+            if (count[i] > 24) bones[i] += " and " + std::to_string(count[i] - 24) + " more";
         }
     }
 
@@ -493,6 +620,7 @@ struct BodyCard {
         ImGui::SeparatorText("Hit zones (this model)");
         const sim::HitZoneMap map = state.hits->zones(mesh); // (copied: a command changes it)
         count_bones(skinned, map);
+        note("Not saved: they last until the editor closes, and Undo does not cover them.");
         std::optional<sim::HitZoneMap> changed;
         const float x = ImGui::GetFrameHeight(), gap = ImGui::GetStyle().ItemInnerSpacing.x;
         for (usize i = 0; i < map.rules.size(); ++i) {
@@ -503,10 +631,11 @@ struct BodyCard {
                 if (!changed) changed = map;
                 changed->rules[i].zone = *zone;
             }
-            item_help("Zone", "Its name, as a hit reports it (\"head\"). It has " + std::to_string(bones[i]) + " of this model's bones.");
+            item_help("Zone", "Its name, as a hit reports it (\"head\"). " +
+                                  (bones[i].empty() ? std::string("None of this model's bones are in it.") : "Its bones here: " + bones[i] + "."));
             ImGui::SameLine(0.0f, gap);
             ImGui::SetNextItemWidth(room * 0.65f);
-            if (const auto words = text_box<1024>("##words", "Words in a bone's name", words_line(map.rules[i].match))) {
+            if (const auto words = text_box<k_most_words>("##words", "Words in a bone's name", words_line(map.rules[i].match))) {
                 if (std::vector<std::string> list = words_of(*words); !list.empty()) {
                     if (!changed) changed = map;
                     changed->rules[i].match = std::move(list);
@@ -527,17 +656,17 @@ struct BodyCard {
         ImGui::BeginDisabled(map.rules.size() >= 256);
         if (ImGui::Button("Add a zone")) {
             if (!changed) changed = map;
-            changed->rules.push_back({"new zone", {"bone name"}});
+            changed->rules.insert(changed->rules.begin(), {"new zone", {"bone name"}});
         }
         ImGui::EndDisabled();
-        item_help("Add a zone", "Another named part of the body, at the end of the list.");
+        item_help("Add a zone", "Another named part of the body, at the top of the list: the first zone that fits a bone takes it, so a \"left hand\" goes above \"arm\".");
         beside(button_width("Usual zones"));
         bool reset = false;
         ImGui::BeginDisabled(map == sim::default_hit_zones());
         reset = ImGui::Button("Usual zones");
         ImGui::EndDisabled();
-        item_help("Usual zones", "Head, neck, torso, arms and legs again. Zones last until the editor closes.");
-        if (in_none > 0) note(std::to_string(in_none) + " bones are in no zone.");
+        item_help("Usual zones", map == sim::default_hit_zones() ? "These are the usual ones." : "Head, neck, torso, arms and legs again.");
+        if (!bones.back().empty()) note("In no zone: " + bones.back() + ".");
         if (reset) {
             edit.run("set_hit_zones", {{"mesh", mesh}, {"reset", true}});
         } else if (changed) {
@@ -546,6 +675,8 @@ struct BodyCard {
             edit.run("set_hit_zones", {{"mesh", mesh}, {"zones", std::move(zones)}});
         }
     }
+    // As many as set_hit_zones takes (64 words of 128 bytes, a comma and a space between).
+    static constexpr usize k_most_words = 64 * 130;
 };
 
 } // namespace
@@ -591,22 +722,22 @@ std::string sound_name_for(std::string_view path, const std::vector<std::string>
     return name;
 }
 
-bool register_character_cards(EditorState& state) {
+bool register_character_cards(ai::CommandRegistry& commands, EditorState& state) {
     const auto shows = [&state](const world::Entity& e) { return character_of(state, e) != nullptr; };
     DetailsCardSpec animation;
     animation.title = "Animation";
     animation.icon = icons::film;
     animation.about = "What it plays, its animation files, and saying a line with its lips moving.";
-    animation.settings = {"Plays", "Clip", "Speed", "Repeats", "Matches its movement", "Animation files", "Try in the view", "Mixed with",
-                          "Mix", "In step", "Hold all", "Say a line", "Lip sync", "Subtitles", "Voice"};
+    animation.settings = {"Plays", "Clip", "Speed", "Repeats", "Matches its movement", "Picks among", "Animation files", "Try in the view",
+                          "Mixed with", "Mix", "In step", "Moment", "Hold all", "Say a line", "Lip sync", "Subtitles", "Voice"};
     animation.order = 130;
     animation.shows = [&state, shows](const world::Entity& e) { return state.animation != nullptr && shows(e); };
-    animation.draw = [card = std::make_shared<AnimationCard>(state)](const world::Entity& e, DetailsEdit& edit) { card->draw(e, edit); };
+    animation.draw = [card = std::make_shared<AnimationCard>(commands, state)](const world::Entity& e, DetailsEdit& edit) { card->draw(e, edit); };
     DetailsCardSpec body;
     body.title = "Body";
     body.icon = icons::bone;
     body.about = "Going limp and getting up, a giant's solid limbs, and hit zones.";
-    body.settings = {"Go limp", "Ragdoll", "Get up", "Put back", "Solid limbs", "From thickness", "Thinnest limb", "Within", "Most limbs", "Hit zones"};
+    body.settings = {"Go limp", "Ragdoll", "Get up", "Put back", "Solid limbs", "Giant from", "Thinnest", "Within", "Most", "Hit zones"};
     body.order = 135;
     body.shows = shows;
     body.draw = [card = std::make_shared<BodyCard>(state)](const world::Entity& e, DetailsEdit& edit) { card->draw(e, edit); };

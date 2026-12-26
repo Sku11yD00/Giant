@@ -1077,7 +1077,7 @@ int run(const Options& options) {
     scene_frame.road_props = &road_props;
     scene_frame.wire_mesh = renderer->builtin(render::BuiltinMesh::cube);
     physics.take_frame_changes = [&scene_frame] { return scene_frame.take_for_followers(); };
-    editor::register_character_cards(state);
+    editor::register_character_cards(commands, state);
     editor::EditorPanels panels(commands, state, log_history);
     // After the registry, so scripts' OnStop can still run commands.
     ScriptRunner scripts(commands, state);
@@ -1914,7 +1914,7 @@ int run(const Options& options) {
         frame_info.ui_ms = phase_ms[static_cast<usize>(editor::FramePhase::ui)]; // (the last frame's: the status bar's)
         phase_ms = {};
 
-        // The toolbar's Pause and Step (pause_game; F7, F8 here, as in play the keys are the player's):
+        // The toolbar's Pause and Step (pause_game; F7, F8, and F9 its photo mode here, as in play the keys are the player's):
         // forgotten once neither plays nor simulates, and while an export takes its frames (its time is its own).
         if ((!play.playing() && !physics.simulating()) || cutscene_export.taking_frames()) state.pause = {};
         if (!state.game_mode && (play.playing() || physics.simulating()) && !cutscene_export.taking_frames() && !ui->wants_keyboard()) {
@@ -1926,6 +1926,11 @@ int run(const Options& options) {
                     (void)commands.execute("pause_game", {{"on", !state.pause.on}}, {});
                 } else if (e.key == platform::Key::f8) {
                     (void)commands.execute("pause_game", {{"step", 1}}, {});
+                } else if (e.key == platform::Key::f9 && play.playing()) {
+                    // (Photo mode, as the toolbar's camera: in play the mouse is the player's.)
+                    if (const ai::CommandResult r = commands.execute("set_photo_mode", {{"toggle", true}}, {}); !r.ok) {
+                        log_warning("editor", "photo mode: " + r.error);
+                    }
                 }
             }
         }
@@ -1943,6 +1948,8 @@ int run(const Options& options) {
         // still; resuming takes them back (and drops the panels' focus).
         if (play.playing() != was_playing) {
             was_playing = play.playing();
+            // (Every animation held to look at a pose, Details' Hold all: a game begins with them moving.)
+            if (was_playing) animation.set_paused(false);
             viewport_camera.reset(); // keys held when play started or stopped never arrive
         }
         // (Paused from the toolbar or F7: the mouse is the editor's too.)

@@ -15,6 +15,9 @@
 #include "../src/ui/leak_panel.h"
 #include "../src/walker_state.h"
 
+#include "giant/audio/lipsync.h"
+#include "giant/audio/sounds.h"
+#include "giant/core/text.h"
 #include "giant/sim/hit_shapes.h"
 
 #include "giant_test.h"
@@ -23,6 +26,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <cstdint>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -98,7 +102,7 @@ struct Stage {
         connect_walkers(state);
         connect_ragdolls(state);
         connect_blows(state);
-        GIANT_CHECK(register_character_cards(state));
+        GIANT_CHECK(register_character_cards(commands, state));
         const ai::CommandResult r = commands.execute(
             "create_entity", {{"shape", "mesh"}, {"mesh", person_file("person.glb")}, {"name", "Ada"}, {"body", "none"}}, {0, true});
         GIANT_CHECK(r.ok);
@@ -129,7 +133,9 @@ struct Stage {
             if (!card.shows(*e)) continue;
             ImGui::PushID(card.title.c_str());
             if (cards.begin(card.title, card.icon, std::span<const std::string>(card.settings), card.about)) {
+                ImGui::PushID(reinterpret_cast<const void*>(static_cast<std::uintptr_t>(picked))); // (as the panel: this thing's own)
                 card.draw(*e, edit);
+                ImGui::PopID();
                 cards.end();
             }
             ImGui::PopID();
@@ -171,7 +177,8 @@ struct Stage {
         // (Its id, as ImGui makes it: window, then the card's pushed title, then the label.)
         ImGuiWindow* window = ImGui::FindWindowByName("details");
         if (window == nullptr) return std::nullopt;
-        const ImGuiID id = ImHashStr(label, 0, ImHashStr(card, 0, window->ID));
+        const void* of = reinterpret_cast<const void*>(static_cast<std::uintptr_t>(picked));
+        const ImGuiID id = ImHashStr(label, 0, ImHashData(&of, sizeof of, ImHashStr(card, 0, window->ID)));
         for (float y = 2.0f; y < bottom; y += 4.0f) {
             for (const float x : {40.0f, 90.0f, 140.0f, 190.0f, 240.0f}) {
                 mouse = ImVec2(x, y);
@@ -239,7 +246,7 @@ GIANT_TEST("editor character cards: they show on characters only, and the find b
     world::Entity lost = *s.entity();
     lost.mesh = "nowhere.glb";
     GIANT_CHECK(!animation->shows(lost) && !body->shows(lost));
-    GIANT_CHECK(!register_character_cards(s.state)); // once
+    GIANT_CHECK(!register_character_cards(s.commands, s.state)); // once
     s.draw();
     GIANT_CHECK(s.ran.empty()); // drawing changes nothing
 }
@@ -303,24 +310,155 @@ GIANT_TEST("editor character cards: a hit zone's words are typed, and the usual 
     if (!at) return;
     s.click(*at);
     GIANT_CHECK(s.hits.zones(mesh).rules.size() == usual + 1);
-    // The new one's words: its box is the row over the button.
-    at = s.where("Body", "Add a zone");
-    if (!at) return;
-    const float row = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y;
-    s.click(ImVec2(200.0f, at->y - row));
+    // The new one is first (its words win): its box is as many rows over the button.
+    const auto words_box = [&s, &mesh] {
+        const auto button = s.where("Body", "Add a zone");
+        const float row = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y;
+        return ImVec2(200.0f, button ? button->y - row * static_cast<float>(s.hits.zones(mesh).rules.size()) : -1.0f);
+    };
+    s.click(words_box());
     ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, true);
     press(s, ImGuiKey_A);
     ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, false);
     type("tail, wing,");
     s.draw();
-    GIANT_CHECK((s.hits.zones(mesh).rules.back().match == std::vector<std::string>{"bone name"})); // not while it is typed
+    GIANT_CHECK((s.hits.zones(mesh).rules.front().match == std::vector<std::string>{"bone name"})); // not while it is typed
     press(s, ImGuiKey_Enter);
-    GIANT_CHECK((s.hits.zones(mesh).rules.back().match == std::vector<std::string>{"tail", "wing"}));
+    GIANT_CHECK((s.hits.zones(mesh).rules.front().match == std::vector<std::string>{"tail", "wing"}));
+    // Typed on, and another character picked before it is let go: it is on neither.
+    const std::string other = person_file("other.glb");
+    const ai::CommandResult made = s.commands.execute("create_entity", {{"shape", "mesh"}, {"mesh", other}, {"name", "Bob"}}, {0, true});
+    GIANT_CHECK(made.ok);
+    const world::EntityId ada = s.picked;
+    s.click(words_box());
+    type("wrong");
+    s.draw();
+    s.picked = made.value["id"].get<world::EntityId>();
+    s.draw();
+    press(s, ImGuiKey_Enter);
+    GIANT_CHECK(s.hits.zones(s.entity()->mesh) == sim::default_hit_zones());
+    s.picked = ada;
+    s.draw();
+    GIANT_CHECK((s.hits.zones(mesh).rules.front().match == std::vector<std::string>{"tail", "wing"}));
+    // A long list is kept whole when a letter is added.
+    std::string longest;
+    for (int i = 0; i < 64; ++i) longest += (i > 0 ? "," : "") + std::string(120, 'a') + std::to_string(i);
+    Json zones = Json::array({Json{{"zone", "all"}, {"match", words_of(longest)}}});
+    GIANT_CHECK(s.commands.execute("set_hit_zones", {{"mesh", mesh}, {"zones", zones}}, {0, true}).ok);
+    s.draw();
+    s.click(words_box());
+    press(s, ImGuiKey_End);
+    type("b");
+    s.draw();
+    press(s, ImGuiKey_Enter);
+    GIANT_CHECK(s.hits.zones(mesh).rules.front().match.size() == 64 && s.hits.zones(mesh).rules.front().match.back().ends_with("63b"));
     at = s.where("Body", "Usual zones");
     GIANT_CHECK(at.has_value());
     if (!at) return;
     s.click(*at);
     GIANT_CHECK(s.hits.zones(mesh) == sim::default_hit_zones() && s.refused.empty());
+}
+
+GIANT_TEST("editor character cards: a drag whose card goes away is over, and a lost clip can still be tried and left") {
+    Stage s;
+    if (s.entity() == nullptr) return;
+    for (int i = 0; i < 3; ++i) s.draw();
+    const auto at = s.where("Body", "Giant from");
+    GIANT_CHECK(at.has_value());
+    if (!at) return;
+    const float before = s.limbs.settings().from_radius;
+    const auto drag = [&](float to) {
+        s.mouse = *at;
+        s.draw();
+        s.down = true;
+        s.draw();
+        for (int i = 0; i < 20; ++i) {
+            s.mouse.x += to / 20.0f;
+            s.draw();
+        }
+    };
+    drag(60.0f);
+    const world::EntityId ada = s.picked;
+    s.picked = 0;
+    s.draw();
+    s.down = false;
+    s.draw();
+    s.picked = ada;
+    s.draw();
+    GIANT_CHECK(s.ran.empty() && s.limbs.settings().from_radius == before);
+    drag(20.0f);
+    s.down = false;
+    s.draw();
+    GIANT_CHECK(s.count("set_limbs") == 1 && std::fabs(s.limbs.settings().from_radius - before - 0.2f) < 0.12f);
+
+    // Its saved clip gone from its file: another tried, then back to standing at rest, the saved one left as it was.
+    if (world::Entity* e = s.state.scene.modify(s.picked)) e->animation.clip = "gone";
+    s.step();
+    GIANT_CHECK(s.commands.execute("play_animation", {{"id", s.picked}, {"clip", "idle"}}, {0, true}).ok);
+    s.draw();
+    const auto back = s.where("Animation", "Back to its own");
+    GIANT_CHECK(back.has_value());
+    if (!back) return;
+    s.click(*back);
+    GIANT_CHECK(s.refused.empty() && s.entity()->animation.clip == "gone");
+    const AnimationState::Animated* playing = s.animation.find(s.picked);
+    GIANT_CHECK(playing == nullptr || !playing->by_command);
+    GIANT_CHECK(!s.commands.execute("set_animation", {{"id", s.picked}, {"clip", "never"}}, {0, true}).ok);
+}
+
+GIANT_TEST("editor character cards: a recording's own words show, stay its own, and a file refused says why") {
+    Stage s;
+    if (s.entity() == nullptr) return;
+    // Two recordings in a folder of another alphabet; the second has its subtitles already.
+    const std::filesystem::path dir = test_dir() / path_from_utf8("\xd0\xb3\xd0\xbe\xd0\xbb\xd0\xbe\xd1\x81");
+    std::filesystem::create_directories(dir);
+    audio::Sound sound;
+    sound.samples.assign(audio::k_sample_rate / 2, 0.25f);
+    const std::string a = path_to_utf8(dir / "a.wav"), b = path_to_utf8(dir / "b.wav");
+    for (const std::string& file : {a, b}) {
+        std::filesystem::remove(path_from_utf8(audio::lipsync_path_for(file)));
+        GIANT_CHECK(audio::save_wav(file, sound.samples, 1));
+    }
+    GIANT_CHECK(s.commands.execute("bake_lip_sync", {{"path", b}, {"text", "The words of b."}}, {0, true}).ok);
+    for (int i = 0; i < 3; ++i) s.draw();
+    // The box to add one is under the Line list.
+    const auto line = s.where("Animation", "Line");
+    GIANT_CHECK(line.has_value());
+    if (!line) return;
+    const float row = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y;
+    const auto add = [&](const std::string& file) {
+        s.click(ImVec2(100.0f, line->y + row));
+        ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, true);
+        press(s, ImGuiKey_A);
+        ImGui::GetIO().AddKeyEvent(ImGuiMod_Ctrl, false);
+        type(file.c_str());
+        s.draw();
+        press(s, ImGuiKey_Enter);
+        s.draw();
+    };
+    add(a + ".nothing");
+    GIANT_CHECK(!s.where("Animation", "Make subtitles").has_value());
+    add(a);
+    GIANT_CHECK(s.audio.path_of("a") == a);
+    const auto make = s.where("Animation", "Make subtitles");
+    if (make) s.click(*make); // (no words: greyed)
+    GIANT_CHECK(s.count("bake_lip_sync") == 0);
+    add(b);
+    GIANT_CHECK(s.audio.path_of("b") == b);
+    const auto again = s.where("Animation", "Make subtitles");
+    GIANT_CHECK(again.has_value());
+    if (!again) return;
+    s.click(*again);
+    const Json* ran = s.last("bake_lip_sync");
+    GIANT_CHECK(ran != nullptr && (*ran)["path"] == b && (*ran)["text"] == "The words of b." && s.refused.empty());
+    const auto sync = s.audio.lipsync("b");
+    GIANT_CHECK(sync != nullptr && sync->lines.size() == 1 && sync->lines[0].text == "The words of b.");
+    // Back to the first: not the second's words.
+    add(a);
+    GIANT_CHECK(s.audio.names().size() > 1);
+    const auto first = s.where("Animation", "Make subtitles");
+    if (first) s.click(*first);
+    GIANT_CHECK(s.count("bake_lip_sync") == 1);
 }
 
 GIANT_TEST("editor character cards stress: clicks, drags and typing anywhere, while the character changes under them") {
@@ -381,12 +519,9 @@ GIANT_TEST("editor character cards stress: clicks, drags and typing anywhere, wh
         refused.insert(s.refused.begin(), s.refused.end());
         GIANT_CHECK(s.limbs.settings().most <= 1024 && s.limbs.settings().from_radius >= 0.01f);
     }
-    // What a control sends always fits its command: only a file typed wrong is ever refused.
-    for (const std::string& r : refused) {
-        const bool file = r.starts_with("add_animations: ") || r.starts_with("load_sound: ");
-        if (!file) std::printf("refused: %s\n", r.c_str());
-        GIANT_CHECK(file);
-    }
+    // What a control sends always fits its command.
+    for (const std::string& r : refused) std::printf("refused: %s\n", r.c_str());
+    GIANT_CHECK(refused.empty());
     for (const char* name : {"set_animation", "play_animation", "step_animation", "set_limbs", "set_hit_zones"}) {
         if (!commands_run.contains(name)) std::printf("never run: %s\n", name);
         GIANT_CHECK(commands_run.contains(name));

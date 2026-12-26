@@ -37,7 +37,7 @@ public:
         std::string name; // "group: name"
         std::string size; // "+12.0 MB"
         std::string count;
-        enum class Mark : u8 { none, likely, maybe, by_design } mark = Mark::none;
+        enum class Mark : u8 { none, likely, maybe, by_design, total } mark = Mark::none;
     };
     const std::vector<Change>& changes() const { return m_changes; }
     const std::string& message() const { return m_message; }

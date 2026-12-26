@@ -12,6 +12,8 @@
 
 #include "../editor_commands.h"
 
+#include "giant/ai/commands.h"
+
 #include <string>
 #include <string_view>
 #include <vector>
@@ -19,7 +21,7 @@
 namespace giant::editor {
 
 // Adds both cards to `state.details_cards` (false: one was there already).
-bool register_character_cards(EditorState& state);
+bool register_character_cards(ai::CommandRegistry& commands, EditorState& state);
 
 // Words typed with commas between them, each trimmed; empty ones and repeats left out.
 std::vector<std::string> words_of(std::string_view typed);
