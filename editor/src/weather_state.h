@@ -184,9 +184,10 @@ float snow_in_view(float snow_cover, float shelter, bool drawn);
 // The renderer's lighting for a scene: its own, or under its weather (the
 // sun through the air, the sky's light greyed by clouds). `daylight`: the
 // sky's light against the day's (a clock's, ClockLight); none: by the sun.
-// (`snow_cover`: the ground's, which holds the picture lighter by day.)
+// (`snow_cover`: the ground's, which holds the picture lighter by day; `stars_out`: ClockLight's.)
 render::Lighting weather_lighting(const world::Lighting& lighting, const std::optional<world::Weather>& weather,
-                                  std::optional<float> daylight = std::nullopt, float snow_cover = 0.0f, float height = 0.0f);
+                                  std::optional<float> daylight = std::nullopt, float snow_cover = 0.0f, float height = 0.0f,
+                                  float stars_out = 0.0f);
 // The renderer's sky for a weather (off without one), with what falls
 // and the ground (`ground`, `time`: WeatherState's).
 render::Sky weather_sky(const world::Lighting& lighting, const std::optional<world::Weather>& weather,

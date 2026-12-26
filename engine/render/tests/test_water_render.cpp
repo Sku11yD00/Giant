@@ -347,6 +347,37 @@ GIANT_TEST("water render: d3d12 shallow water shows its bed, deep water its own 
     }
     std::printf("    bed %d, foam pixels %zu\n", green(bare, 32, 32), bright);
     GIANT_CHECK(bright > 64);
+    // The northern lights in still water by night: green, none under a shut deck, and none by day.
+    looks[0].waves = 0.0f;
+    frame.view.position = {600.0, 2.0, 0.0};
+    frame.lighting.sun_direction = {0.0f, -1.0f, 0.0f};
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sky_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.ground_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.exposure = 4.0f;
+    frame.sky.on = true;
+    frame.sky.time = 100.0;
+    const auto lit_green = [&](float stars, float cover, float share = 1.0f) { // what they add to the water, over four ways round
+        long sum = 0;
+        frame.sky.aurora_share = share;
+        frame.sky.stars = stars;
+        frame.sky.cloud_cover = cover;
+        for (int way = 0; way < 4; ++way) {
+            frame.view.orientation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, 1.5707963f * static_cast<float>(way)) *
+                                     quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -0.5f);
+            frame.sky.aurora = 0.0f;
+            const std::vector<u8> without = draw();
+            frame.sky.aurora = 1.0f;
+            const std::vector<u8> with = draw();
+            for (u32 y = 40; y < k_h; ++y) {
+                for (u32 x = 0; x < k_w; ++x) sum += green(with, x, y) - green(without, x, y);
+            }
+        }
+        return sum;
+    };
+    const long lights = lit_green(100.0f, 0.0f), covered = lit_green(100.0f, 1.0f), by_day = lit_green(0.0f, 0.0f), paled = lit_green(100.0f, 0.0f, 0.25f);
+    std::printf("    northern lights in the water: %ld, under a shut deck %ld, by day %ld, paled %ld\n", lights, covered, by_day, paled);
+    GIANT_CHECK(lights > 4L * 24 * k_w && covered * 10 < lights && by_day * 10 < lights && paled > 0 && paled * 10 < lights * 7);
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }

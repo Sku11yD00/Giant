@@ -1,4 +1,5 @@
 // Weather: presets, blending, checks, saving, and the light it gives.
+#include "giant/world/clock.h"
 #include "giant/world/weather.h"
 #include "giant/world/wind.h"
 
@@ -1034,4 +1035,40 @@ GIANT_TEST("weather: dust hides what is far, dims and colours the sun, and rain 
         bad.dust_color.y = v;
         GIANT_CHECK(check_weather(bad).has_value());
     }
+}
+
+GIANT_TEST("weather: the northern lights light the land green, less through cloud, coming out with the stars") {
+    const Lighting l;
+    Weather none;
+    none.cloud_cover = 0.0f;
+    Weather full = none;
+    full.aurora = 1.0f;
+    const auto lit = [&](const Weather& w, float share, float out) { return weather_light(l, w, share, 0.0f, 0.0f, out); };
+    const auto added = [&](Weather w, float share, float out) {
+        const Vec3 with = lit(w, share, out).sky_light;
+        w.aurora = 0.0f;
+        const Vec3 without = lit(w, share, out).sky_light;
+        return Vec3{with.x - without.x, with.y - without.y, with.z - without.z};
+    };
+    const Vec3 night = added(full, k_star_light, 1.0f);
+    const Vec3 stars = lit(none, k_star_light, 1.0f).sky_light;
+    GIANT_CHECK(night.y > stars.y && night.y < 4.0f * stars.y);
+    GIANT_CHECK(night.y > 1.5f * night.x && night.y > 1.5f * night.z && night.x > 0.0f);
+    GIANT_CHECK(lit(full, k_star_light, 1.0f).ground_light.y > lit(none, k_star_light, 1.0f).ground_light.y);
+    // Their share of the light: most of a dark night's, little of a full moon's, none without them.
+    GIANT_CHECK(lit(full, k_star_light, 1.0f).aurora > 0.5f && lit(full, k_star_light, 1.0f).aurora < 0.9f);
+    GIANT_CHECK(lit(full, k_moon_light + k_star_light, 1.0f).aurora < 0.3f && lit(none, k_star_light, 1.0f).aurora == 0.0f);
+    Weather half = full;
+    half.aurora = 0.5f;
+    GIANT_CHECK(std::abs(added(half, k_star_light, 1.0f).y * 4.0f - night.y) < 0.02f * night.y);
+    Weather shut = full;
+    shut.cloud_cover = 1.0f;
+    shut.cloud_density = 1.0f;
+    GIANT_CHECK(added(shut, k_star_light, 1.0f).y < 0.2f * night.y);
+    // With the stars, evenly; none before them, nor for bad numbers.
+    GIANT_CHECK(added(full, k_star_light, 0.0f).y == 0.0f && std::abs(added(full, k_star_light, 0.5f).y * 2.0f - night.y) < 0.02f * night.y);
+    GIANT_CHECK(added(full, k_star_light, std::nanf("")).y == 0.0f && lit(full, k_star_light, std::nanf("")).aurora == 0.0f);
+    Weather bad = full;
+    bad.aurora = std::nanf("");
+    GIANT_CHECK(lit(bad, k_star_light, 1.0f).sky_light == stars && lit(bad, k_star_light, 1.0f).aurora == 0.0f);
 }

@@ -1141,7 +1141,7 @@ struct SkyParams {
     float cold[2];             // x: how much of the seas is ice, 0 to 1; y: the sea smoke, 0 to 1 (sky_common.slang k_cold_at)
     float dust;                // 0 to 1: the share of the fog that is dust
     u32 dust_look;             // its colour, 8 bits each from the lowest, then how much of it streams over the ground
-    float high_cloud[4];       // x: how much high cloud, 0 to 1; y: its map's read descriptor, as a number (sky_common.slang k_high_cloud_at)
+    float high_cloud[4];       // x: how much high cloud, 0 to 1; y: its map's read descriptor, as a number; z: how bright the aurora is drawn; w: its share of the sky's light on the land (sky_common.slang k_high_cloud_at)
     // Weather zones (sky_common.slang k_zones_at): how many, whether there is cloud in any
     // or outside them, and what every other place has (render::Sky::outside).
     u32 zone_count;

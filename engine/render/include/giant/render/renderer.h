@@ -730,6 +730,9 @@ struct Lighting {
     // mid-grey surface a little under mid-grey at the frame's exposure (so a
     // night's flash lights the land without whiting the screen out).
     float flash = 0.0f;
+    // The share of sky_light that is the northern lights' (0 to 1): left out of the night
+    // sky's own glow (they are drawn in it), and night vision takes less colour by it.
+    float aurora = 0.0f;
 };
 
 // A thunderstorm in the sky (world/weather.h StormCell): a tower of cloud
@@ -808,6 +811,7 @@ struct Sky {
     float high_clouds = 0.0f;    // 0 to 1: thin ice cloud at 9 km, long wisps (one flat layer behind the rest)
     float rainbow = 0.0f;        // 0 to 1: how plain the rainbow is where rain falls in the sun's light
     float aurora = 0.0f;         // 0 to 1: the northern lights' strength (seen by night, where the stars are)
+    float aurora_share = 1.0f;   // 0 to 1: how bright they are against the stars as drawn (`stars` is raised under a moon; they pale in its sky)
     // Weather zones (zone_count 0: none, the sky is the same everywhere). With
     // them the values below and above are the camera's place's; `outside` is
     // every other place's, with the zones over it in their order (the later
