@@ -1246,6 +1246,11 @@ void WaterMeshes::update(std::span<const world::Water> water, const Ground& grou
                 // waterfall): two across at each end, and where its white fades,
                 // two more a fade's length in. Out in a lake or the sea from a
                 // mouth, the river's plume instead (river_plume).
+                // (What is the still water's own, the plumes and what lies under the river where it thins out, is drawn
+                // before any of the river: a later stretch's, riding its swell, else stood over the end of the stretch
+                // before it, a grey patch with a sharp edge up from the sea, PC water_mouth4.)
+                std::vector<u32> first_drawn;
+                const usize river_from = b.indices.size();
                 for (usize p = 0; p + 1 < n; ++p) {
                     if (in_fall[p] != 0) continue; // (its fall's sheet, below)
                     // (The one stretch between two mouths has both its ends at 0 and runs.)
@@ -1254,7 +1259,7 @@ void WaterMeshes::update(std::span<const world::Water> water, const Ground& grou
                         const bool downstream = mouth_at[1] < n && p >= mouth_at[1];
                         const Still& e = ends[downstream ? 1 : 0];
                         river_plume(plume_at(downstream ? mouth_at[1] : mouth_at[0], downstream), plume_end(p),
-                                    plume_end(p + 1), b.vertices, b.indices,
+                                    plume_end(p + 1), b.vertices, first_drawn,
                                     [&](double x, double z) { return in_still(e, x, z); });
                         continue;
                     }
@@ -1426,9 +1431,9 @@ void WaterMeshes::update(std::span<const world::Water> water, const Ground& grou
                             corners.push_back({at, at});
                         }
                     }
-                    const auto strip = [&](u32 at, u32 next) {
+                    const auto strip = [&](std::vector<u32>& to, u32 at, u32 next) {
                         for (u32 j = 0; j < columns; ++j)
-                            b.indices.insert(b.indices.end(), {at + j, next + j, at + j + 1, at + j + 1, next + j, next + j + 1});
+                            to.insert(to.end(), {at + j, next + j, at + j + 1, at + j + 1, next + j, next + j + 1});
                     };
                     // Under it, where it thins out toward a mouth: the same surface as the still water it runs into
                     // (its look, its swell), whole, cut across as the plume is that goes on from it.
@@ -1457,11 +1462,12 @@ void WaterMeshes::update(std::span<const world::Water> water, const Ground& grou
                                     b.vertices.push_back(v);
                                 }
                             }
-                            strip(first, first + columns + 1);
+                            strip(first_drawn, first, first + columns + 1);
                         }
                     }
-                    for (usize k = 0; k + 1 < cuts.size(); ++k) strip(corners[k].second, corners[k + 1].first);
+                    for (usize k = 0; k + 1 < cuts.size(); ++k) strip(b.indices, corners[k].second, corners[k + 1].first);
                 }
+                b.indices.insert(b.indices.begin() + static_cast<std::ptrdiff_t>(river_from), first_drawn.begin(), first_drawn.end());
                 // Each fall's sheet (fall_sheets), after the river's stretches (drawn over the pool it
                 // lands on: the water pass blends it over them). Two corners across each row, on the
                 // river's own banks there: it stays in the river's channel however that bends.

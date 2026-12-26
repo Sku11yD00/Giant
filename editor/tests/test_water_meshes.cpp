@@ -1217,6 +1217,28 @@ GIANT_TEST("water meshes: a river's mouth leaves no hole and no line, however it
         }
         GIANT_CHECK(was < 1e-3);
     }
+    // All of a still water's own surface there is drawn before any of the river, whose points lie close over the mouth:
+    // riding the sea's swell, a stretch's would stand over the end of the stretch before it.
+    for (const auto kind : {sea, lake}) {
+        std::vector<world::RiverPoint> path;
+        for (double x = 0.0; x <= 140.0; x += 4.0) path.push_back({x, 0, 10, static_cast<float>(std::clamp((100.0 - x) * 0.01, 0.0, 0.5))});
+        WaterMeshes m;
+        m.update(std::vector<world::Water>{still(kind, 0.0f, 100, -300, 700, 300), river(path)});
+        bool river_yet = false;
+        usize under = 0, late = 0;
+        const auto& is = m.indices();
+        for (usize k = 0; k + 2 < is.size(); k += 3) {
+            const render::WaterVertex& v = m.vertices()[is[k]];
+            if (v.course_along < 0.0f) continue;
+            if (v.look == 1) {
+                river_yet = true;
+            } else {
+                ++under;
+                if (river_yet) ++late;
+            }
+        }
+        GIANT_CHECK(river_yet && under > 20 && late == 0);
+    }
     // Bending just over its mouth, and at it: as covered as the river alone, bank to bank.
     for (const bool at_mouth : {false, true}) {
         std::vector<world::RiverPoint> path{{0, 50, 10, 5}, {60, 50, 10, 5}, {60, 56, 10, 5}, {60, 75, 10, 5}};

@@ -7940,9 +7940,11 @@ thinning out behind, patches left lying in the shallows; past the bed's
 reach the surf is the bands of foam by the pixel's own bed depth, as
 before. Physics knows none of it: a swimmer is not carried by a breaker.
 No wave breaks where it could not have come in (`breaker_room`): with the
-bed as high again within 66 m out to sea, or rising quite another way than
-the shore as a whole does (24 and 48 m either way, by the ground under the
-water's level only: `breaker_turn`), as down the sides of a river's channel.
+bed as high again within 66 m out to sea, or rising across the way to the
+shore as a whole (the ground 48 m up its own rise, down it and to either
+side, between the water's level and where waves start to rise) 1.5 to 3
+times as steeply as that ground does (`breaker_turn`),
+as down the sides of a river's channel.
 The bed's slope under a breaker is taken over a 6 m span (`bed_shelf`), so
 a crest does not kink at each terrain cell. A lip's left-out corners clip
 their triangles (`SV_ClipDistance`), the lip rides the swell with the wave,
