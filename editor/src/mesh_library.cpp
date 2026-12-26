@@ -398,6 +398,10 @@ world::Material file_material(const geometry::ImportedMaterial& m, const std::st
                                    "is under 0.4, solid elsewhere (nothing is blended); give the " +
                                    (own ? "entity" : "part") + " an alpha_cutoff to move it");
             }
+        } else if (!maps && !m.base_color_image.empty()) {
+            warnings.push_back("\"" + m.name + "\" is a cut-out among other materials, none of them most of the file: one look "
+                               "for all of it has no maps, so it is drawn solid; place it as an entity, or scatter files of "
+                               "one material each");
         } else if (out.maps.base_color.empty()) {
             warnings.push_back("\"" + m.name + "\" is a cut-out or blended material with no base colour map to cut it out "
                                "by: drawn solid");
