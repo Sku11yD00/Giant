@@ -2527,20 +2527,36 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     const float steepest = (material_flags & k_material_skin) != 0u ? lerp(4.0, 16.0, skin_grows) : 4.0;
     float sun = sun_lent.sun;
     float3 shadow_seen = sun_lent.seen;
-    if (!same_face) {
+    // A thin surface's other lookup, on its side away from the viewer: the sun through it from behind.
+    // (A leaf by its own face, not the crown's bent normal: its one lookup was on that side.)
+    const bool shone_through = translucency > 0.0 && !lobes.hair && !leaf && dot(n, f.sun_direction.xyz) < 0.0;
+    float sun_through = 1.0;
+    // (The own surface's from its pass, cs_sun, in the lean shading (g_lean), which holds no
+    // soft lookup of its own: the others' 4 taps there, hair cards' too.)
+    const bool from_pass = g_lean && own;
+    if (from_pass) {
+        const float2 found = sun_from_pass(extras, pixel);
+        sun = found.x;
+        sun_through = found.y;
+    }
+    // (One lookup in a loop over the two sides, not two: it is most of this shader's size, and a
+    // software adapter loses its device on a larger one.)
+    [loop] for (uint side = 0u; side < 2u; ++side) {
+        const bool front = side == 0u;
+        if (from_pass || (front ? same_face : !shone_through)) {
+            continue;
+        }
         // (An edge pixel's other surfaces, a share of a pixel each: 4 taps, not 16. Under trees most
         // pixels are edges: the owner's PC at 4K, 2026-12-12, multisampling a third of the shading pass.)
-        // (The own surface's from its pass, cs_sun, in the lean shading (g_lean), which holds no
-        // soft lookup of its own: the others' 4 taps there, hair cards' too.)
-        if (g_lean) {
-            sun = own ? sun_from_pass(extras, pixel).x
-                      : sun_visibility(extras.shadows, s.shadow_world, sun_side, f.sun_direction.xyz,
-                                       pixel_size * shown_pixels(f), false, false, steepest);
+        const float found = sun_visibility(extras.shadows, s.shadow_world, front ? sun_side : -surface_n, f.sun_direction.xyz,
+                                           pixel_size * shown_pixels(f), !g_lean && (!front || ((!leaf || blade) && own)),
+                                           !g_lean && (!front || own || lobes.hair), steepest);
+        if (front) {
+            sun = found;
+            shadow_seen = f.debug_view == k_view_shadow_filter ? g_shadow_filter : g_shadow_search; // (this lookup's)
         } else {
-            sun = sun_visibility(extras.shadows, s.shadow_world, sun_side, f.sun_direction.xyz,
-                                 pixel_size * shown_pixels(f), (!leaf || blade) && own, own || lobes.hair, steepest);
+            sun_through = found;
         }
-        shadow_seen = f.debug_view == k_view_shadow_filter ? g_shadow_filter : g_shadow_search; // (this lookup's)
     }
     if (own) {
         sun_lent.n = surface_n;
@@ -2759,12 +2775,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         const float back = leaf ? (leaf_away ? saturate(-dot(surface_n, f.sun_direction.xyz)) : 0.0)
                                 : saturate(-dot(n, f.sun_direction.xyz));
         if (back > 0.0) {
-            const float shine = leaf  ? leaf_shine
-                                : g_lean ? (own ? sun_from_pass(extras, pixel).y
-                                                : sun_visibility(extras.shadows, s.shadow_world, -surface_n, f.sun_direction.xyz,
-                                                                 pixel_size * shown_pixels(f), false, false, steepest)) * clouds
-                                : sun_visibility(extras.shadows, s.shadow_world, -surface_n, f.sun_direction.xyz, pixel_size * shown_pixels(f),
-                                                 true, true, steepest) * clouds;
+            const float shine = leaf ? leaf_shine : sun_through * clouds;
             color += base * ((1.0 - saturate(metal)) * translucency * back * shine / k_pi) * f.sun_light.rgb;
         }
     }
