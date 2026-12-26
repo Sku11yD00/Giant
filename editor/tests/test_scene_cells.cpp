@@ -893,6 +893,30 @@ GIANT_TEST("mesh parts: triangles with no material are a part of their own; more
     const MeshLibrary::Loaded eight = many(8), nine = many(9);
     GIANT_CHECK(eight.mesh != nullptr && eight.mesh->scattered_parts == 8);
     GIANT_CHECK(nine.mesh != nullptr && nine.mesh->parts.size() == 9 && nine.mesh->scattered_parts == 0);
+    // A flower on a stem, the stem the shorter: both bend in the wind by the whole plant's height
+    // (each by its own, they came apart).
+    {
+        std::vector<u8> bin;
+        geometry::testing::append(bin, std::vector<float>{0, 0, 0, 0.1f, 0, 0, 0, 0.9f, 0, 0, 0.8f, 0, 0.1f, 0.8f, 0, 0, 1.3f, 0});
+        geometry::testing::append(bin, std::vector<u32>{0, 1, 2, 3, 4, 5});
+        const std::string json =
+            R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],)"
+            R"("meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1,"material":0},)"
+            R"({"attributes":{"POSITION":0},"indices":2,"material":1}]}],"materials":[{"name":"stem"},{"name":"flower"}],)"
+            R"("buffers":[{"byteLength":96}],)"
+            R"("bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":72},{"buffer":0,"byteOffset":72,"byteLength":24}],)"
+            R"("accessors":[{"bufferView":0,"componentType":5126,"count":6,"type":"VEC3","min":[0,0,0],"max":[0.1,1.3,0]},)"
+            R"({"bufferView":1,"componentType":5125,"count":3,"type":"SCALAR"},)"
+            R"({"bufferView":1,"byteOffset":12,"componentType":5125,"count":3,"type":"SCALAR"}]})";
+        const std::vector<u8> glb = geometry::testing::make_glb(json, bin);
+        std::ofstream(dir / "flower.glb", std::ios::binary)
+            .write(reinterpret_cast<const char*>(glb.data()), static_cast<std::streamsize>(glb.size()));
+        const MeshLibrary::Loaded plant = c.meshes->load((dir / "flower.glb").generic_string());
+        GIANT_CHECK(plant.mesh != nullptr && plant.mesh->parts.size() == 2);
+        if (plant.mesh != nullptr && plant.mesh->parts.size() == 2) {
+            for (const MeshLibrary::Part& part : plant.mesh->parts) GIANT_CHECK(std::fabs(c.renderer->mesh_top(part.id) - 1.3f) < 1e-5f);
+        }
+    }
     // Materials with no names: every part still has a name of its own.
     const MeshLibrary::Loaded unnamed = many_named("unnamed", {nullptr, nullptr, nullptr});
     GIANT_CHECK(unnamed.mesh != nullptr && unnamed.mesh->parts.size() == 3);

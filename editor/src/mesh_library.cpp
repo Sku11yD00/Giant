@@ -1964,6 +1964,14 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
                           imported.triangle_materials.size() == imported.mesh.indices.size() / 3;
     std::vector<geometry::ClusterMesh> part_clusters;
     std::vector<std::string> seam_warnings;
+    std::unordered_map<u16, float> areas; // of the parts, by material (none for a cut piece, never scattered)
+    if (in_parts && imported.triangle_materials.size() * 3 == imported.mesh.indices.size()) {
+        for (usize t = 0; t < imported.triangle_materials.size(); ++t) {
+            const auto at = [&](usize corner) { return imported.mesh.vertices[imported.mesh.indices[t * 3 + corner]].position; };
+            const float area = 0.5f * length(cross(at(1) - at(0), at(2) - at(0)));
+            if (std::isfinite(area)) areas[imported.triangle_materials[t]] += area;
+        }
+    }
     if (in_parts && cut_made != nullptr) {
         for (const PartSource& source : sources) {
             const CutMade::Piece::Part* part = cut_part(cut_made->pieces[cut_piece], source.material);
@@ -2019,6 +2027,10 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
     }
     step("clusters");
     if (stopped()) return fail(path + ": stopped");
+    float top = 0.0f; // (the whole's: its parts bend in the wind as one)
+    for (const geometry::Vertex& v : imported.mesh.vertices) {
+        if (std::isfinite(v.position.y)) top = std::max(top, v.position.y);
+    }
     imported.mesh = {}; // free the source triangles before uploading
     if (clusters.empty()) {
         return fail(path + ": the file has no usable triangles");
@@ -2247,6 +2259,7 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
         for (usize p = 0; p < sources.size(); ++p) {
             Part& part = mesh->parts.emplace_back();
             part.triangles = part_clusters[p].source_triangles;
+            part.area = areas[sources[p].material];
             part.name = names[p];
             if (sources[p].material != geometry::k_default_material) {
                 // (Told of by the part's name, which is what its look is given by.)
@@ -2414,10 +2427,6 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
     if (m_renderer != nullptr) {
         out->whole = render::Renderer::prepare_mesh(std::move(clusters));
         if (!out->whole) return fail(path + ": could not upload the mesh to the GPU");
-        float top = 0.0f; // (the whole's: its parts bend in the wind as one)
-        for (const geometry::Vertex& v : imported.mesh.vertices) {
-            if (std::isfinite(v.position.y)) top = std::max(top, v.position.y);
-        }
         for (geometry::ClusterMesh& part : part_clusters) {
             out->parts.push_back(render::Renderer::prepare_mesh(std::move(part), top));
             if (!out->parts.back()) return fail(path + ": could not upload the mesh's parts to the GPU");

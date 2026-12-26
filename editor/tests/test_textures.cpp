@@ -2221,6 +2221,8 @@ GIANT_TEST("mesh parts: waiting for textures asks for every part's maps; a scatt
             GIANT_CHECK(a.mesh == mesh->parts[0].id && b.mesh == mesh->parts[1].id && a.material != b.material);
             GIANT_CHECK(a.seed == b.seed && a.density == b.density && a.spacing == b.spacing && a.jitter == b.jitter);
             GIANT_CHECK(a.counts != b.counts);
+            GIANT_CHECK(mesh->parts[0].area > 0.0f && mesh->parts[1].area > 0.0f && std::fabs(a.share + b.share - 1.0f) < 1e-5f &&
+                        a.share > 0.0f && b.share > 0.0f);
         }
         const world::ScatterItem again = scene.scatter[0].items[0];
         scene.scatter[0].items.assign(12, again);

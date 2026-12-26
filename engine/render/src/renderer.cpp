@@ -3907,10 +3907,11 @@ void Renderer::grow_foliage(rhi::CommandList& cmd, const FrameData& data, const 
         }
         g.mask_texel = static_cast<float>(tile / k_foliage_mask_side);
         // Blades (its material's flag, set as the materials went up) shade the ground and each other.
-        g.shade = f.counts && f.material < m_gpu_materials.size() && (m_gpu_materials[f.material].flags & gpu::k_material_blades) != 0u ? 1u : 0u;
-        g.tint = f.counts ? far_grass_leaf(f, s) * far_setting : 0.0f;
+        const bool blades = f.material < m_gpu_materials.size() && (m_gpu_materials[f.material].flags & gpu::k_material_blades) != 0u;
+        g.shade = f.counts && blades ? 1u : 0u;
+        g.tint = far_grass_leaf(f, s) * far_setting * (std::isfinite(f.share) ? std::clamp(f.share, 0.0f, 1.0f) : 1.0f);
         g.far_bits = (f.far_without_mask ? 1u : 0u) |
-                     (g.shade != 0u ? static_cast<u32>(std::lround(near_shade * 255.0f)) << 8 : 0u);
+                     (blades || f.among_blades ? static_cast<u32>(std::lround(near_shade * 255.0f)) << 8 : 0u);
         // Its colour from afar: the material's, by its texture's average where alpha keeps it.
         Vec3 c;
         const Material fallback{}; // (the default, last in the GPU's table, as g.material falls back to)
