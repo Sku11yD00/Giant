@@ -2868,8 +2868,9 @@ struct PhysicsWorld::Impl {
         s.mUseManifoldReduction = !d.report_parts; // merged manifolds keep one part's id
         // What rolls must not catch on the seams between the ground's triangles (a ball hopped half its height on
         // level ground, and lost a third of its speed). Not for all: rubble with edges of its own keeps
-        // rocking on them then (up to 8 of 1,000 bits still awake after 15 s; else 2).
-        s.mEnhancedInternalEdgeRemoval = d.motion == Motion::dynamic && rolls(*shape);
+        // rocking on them then (up to 8 of 1,000 bits still awake after 15 s; else 2), and a ragdoll's bones
+        // wedged in a gully hang still at speed (10 steps; else 1).
+        s.mEnhancedInternalEdgeRemoval = d.motion == Motion::dynamic && group == nullptr && rolls(*shape);
         if (group != nullptr) {
             s.mCollisionGroup = *group;
         }
