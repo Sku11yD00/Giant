@@ -51,7 +51,8 @@ jobs:
       # between runs: their hosts fail or refuse for long stretches. The one
       # job that fetches Slang keeps a cache of its own, since a saved key is
       # never written again and another job, done first, would save it bare.
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: downloads
         with:
           path: .downloads
           key: downloads-${{ runner.os }}${{ matrix.compiler == 'gcc' && matrix.preset == 'dev' && '-slang' || '-plain' }}-${{ hashFiles('third_party/CMakeLists.txt') }}
@@ -62,6 +63,12 @@ jobs:
           cmake --preset ${{ matrix.preset }} -DGIANT_REQUIRE_DOTNET=ON
           ${{ matrix.compiler == 'gcc' && matrix.preset == 'dev' && '-DGIANT_COMPILE_SHADERS=ON' || '' }}
         env: {GITHUB_TOKEN: '${{ github.token }}'} # (giant_download's second host)
+      # (Kept as soon as all are here: a later red test or a newer push would lose them.)
+      - uses: actions/cache/save@v4
+        if: steps.downloads.outputs.cache-hit != 'true'
+        with:
+          path: .downloads
+          key: downloads-${{ runner.os }}${{ matrix.compiler == 'gcc' && matrix.preset == 'dev' && '-slang' || '-plain' }}-${{ hashFiles('third_party/CMakeLists.txt') }}
       - run: cmake --build --preset ${{ matrix.preset }}
       - run: ctest --preset ${{ matrix.preset }}
 
@@ -78,7 +85,8 @@ jobs:
         run: Add-WindowsCapability -Online -Name "Tools.Graphics.DirectX~~~~0.0.1.0"
       # Release downloads (the Slang compiler) kept between runs: GitHub's
       # release asset downloads fail with 504s for long stretches.
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: downloads
         with:
           path: .downloads
           key: downloads-${{ runner.os }}-${{ hashFiles('third_party/CMakeLists.txt') }}
@@ -90,6 +98,12 @@ jobs:
       # windows-release-tests): in one job they ran past the six hours a job may take.
       - run: cmake --preset msvc-release -DGIANT_REQUIRE_VALIDATION=ON -DGIANT_REQUIRE_DOTNET=ON
         env: {GITHUB_TOKEN: '${{ github.token }}'} # (giant_download's second host)
+      # (Kept as soon as all are here: a later red test or a newer push would lose them.)
+      - uses: actions/cache/save@v4
+        if: steps.downloads.outputs.cache-hit != 'true'
+        with:
+          path: .downloads
+          key: downloads-${{ runner.os }}-${{ hashFiles('third_party/CMakeLists.txt') }}
       - run: cmake --build --preset msvc-release
       - name: Package the editor
         shell: pwsh
@@ -140,13 +154,20 @@ jobs:
       - name: Install the D3D12 validation layer (Graphics Tools)
         shell: pwsh
         run: Add-WindowsCapability -Online -Name "Tools.Graphics.DirectX~~~~0.0.1.0"
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: downloads
         with:
           path: .downloads
           key: downloads-${{ runner.os }}-${{ hashFiles('third_party/CMakeLists.txt') }}
           restore-keys: downloads-${{ runner.os }}-
       - run: cmake --preset msvc -DGIANT_REQUIRE_VALIDATION=ON -DGIANT_REQUIRE_DOTNET=ON
         env: {GITHUB_TOKEN: '${{ github.token }}'} # (giant_download's second host)
+      # (Kept as soon as all are here: a later red test or a newer push would lose them.)
+      - uses: actions/cache/save@v4
+        if: steps.downloads.outputs.cache-hit != 'true'
+        with:
+          path: .downloads
+          key: downloads-${{ runner.os }}-${{ hashFiles('third_party/CMakeLists.txt') }}
       - run: cmake --build --preset msvc
       - run: ctest --preset msvc -R "^render_"
 
@@ -164,12 +185,19 @@ jobs:
       - name: Install the D3D12 validation layer (Graphics Tools)
         shell: pwsh
         run: Add-WindowsCapability -Online -Name "Tools.Graphics.DirectX~~~~0.0.1.0"
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
+        id: downloads
         with:
           path: .downloads
           key: downloads-${{ runner.os }}-${{ hashFiles('third_party/CMakeLists.txt') }}
           restore-keys: downloads-${{ runner.os }}-
       - run: cmake --preset msvc-release -DGIANT_REQUIRE_VALIDATION=ON -DGIANT_REQUIRE_DOTNET=ON
         env: {GITHUB_TOKEN: '${{ github.token }}'} # (giant_download's second host)
+      # (Kept as soon as all are here: a later red test or a newer push would lose them.)
+      - uses: actions/cache/save@v4
+        if: steps.downloads.outputs.cache-hit != 'true'
+        with:
+          path: .downloads
+          key: downloads-${{ runner.os }}-${{ hashFiles('third_party/CMakeLists.txt') }}
       - run: cmake --build --preset msvc-release
       - run: ctest --preset msvc-release

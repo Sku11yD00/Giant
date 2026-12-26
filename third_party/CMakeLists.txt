@@ -98,7 +98,8 @@ endfunction()
 # A library's sources at a pinned commit, kept in .downloads/src/ like the
 # files above (GitHub refuses clones to CI runners too, with 403s): fetched
 # once, tried again with a growing pause, and used from there by every build
-# folder. The commit's hash is git's own check of what came. Sets
+# folder. Git checks what came against the commit's hash; a
+# kept folder is not checked again (delete it to fetch it anew). Sets
 # `<name>_kept` to the folder, for FetchContent_Declare's SOURCE_DIR.
 find_package(Git REQUIRED)
 function(giant_fetch_source name repository commit)
@@ -114,6 +115,9 @@ function(giant_fetch_source name repository commit)
     endif()
   endif()
   set(coming ${PROJECT_SOURCE_DIR}/.downloads/src/coming-${name})
+  # (Inside a git hook these name the caller's own repository; and a line that has stalled is given up.)
+  set(git ${CMAKE_COMMAND} -E env --unset=GIT_DIR --unset=GIT_WORK_TREE --unset=GIT_INDEX_FILE GIT_TERMINAL_PROMPT=0
+    ${GIT_EXECUTABLE} -c core.autocrlf=false -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=60)
   foreach(pause 0 10 30 60 120)
     if(pause GREATER 0)
       message(STATUS "Fetching ${name} failed (${said}); trying again in ${pause} s")
@@ -122,15 +126,15 @@ function(giant_fetch_source name repository commit)
     file(REMOVE_RECURSE ${coming})
     file(MAKE_DIRECTORY ${coming})
     execute_process(
-      COMMAND ${GIT_EXECUTABLE} init -q
+      COMMAND ${git} init -q
       COMMAND_ERROR_IS_FATAL ANY
       WORKING_DIRECTORY ${coming})
     execute_process(
-      COMMAND ${CMAKE_COMMAND} -E env GIT_TERMINAL_PROMPT=0 ${GIT_EXECUTABLE} -c core.autocrlf=false fetch -q --depth 1 ${repository} ${commit}
+      COMMAND ${git} fetch -q --depth 1 ${repository} ${commit}
       WORKING_DIRECTORY ${coming} RESULT_VARIABLE failed ERROR_VARIABLE said ERROR_STRIP_TRAILING_WHITESPACE)
     if(NOT failed)
       execute_process(
-        COMMAND ${GIT_EXECUTABLE} -c core.autocrlf=false -c advice.detachedHead=false checkout -q ${commit}
+        COMMAND ${git} -c advice.detachedHead=false checkout -q ${commit}
         WORKING_DIRECTORY ${coming} RESULT_VARIABLE failed ERROR_VARIABLE said ERROR_STRIP_TRAILING_WHITESPACE)
     endif()
     if(NOT failed)
@@ -153,6 +157,8 @@ set(SDL_TESTS OFF CACHE BOOL "" FORCE)
 set(SDL_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(SDL_INSTALL OFF CACHE BOOL "" FORCE)
 set(SDL_DISABLE_INSTALL ON CACHE BOOL "" FORCE)
+# (Said outright: SDL would ask git, and find Giant's own commit.)
+set(SDL_REVISION "SDL-3.2.24-release-3.2.24" CACHE STRING "" FORCE)
 giant_fetch_source(SDL3 https://github.com/libsdl-org/SDL.git
   a8589a84226a6202831a3d49ff4edda4acab9acd) # release-3.2.24
 FetchContent_Declare(SDL3
