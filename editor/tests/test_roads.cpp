@@ -153,6 +153,23 @@ GIANT_TEST("road mesh: a strip lies face up with walls facing out, uvs in metres
         lowest = std::min({lowest, a.y, b.y, c.y});
     }
     GIANT_CHECK(std::abs(lowest - 0.5f) < 1e-6f);
+    // Banked out under the ground: a gentle bank is lit as the road's edge is, a steep one by its slope.
+    for (const float fall : {0.15f, 2.0f}) {
+        RoadStrip banked = s;
+        for (u32 r = 0; r < 4; ++r) {
+            const float z = static_cast<float>(r) * 2.0f;
+            banked.feet.push_back({-3.8f, 1.0f - fall, z});
+            banked.feet.push_back({3.8f, 1.0f - fall, z});
+        }
+        const geometry::TriangleMesh m = road_mesh({banked}, 2.0f, 0.5f);
+        GIANT_CHECK(m.indices.size() == walled.indices.size());
+        for (usize k = flat.indices.size(); k < m.indices.size(); k += 3) {
+            const geometry::Vertex &a = m.vertices[m.indices[k]], &b = m.vertices[m.indices[k + 1]], &c = m.vertices[m.indices[k + 2]];
+            const Vec3 n = cross(b.position - a.position, c.position - a.position);
+            GIANT_CHECK(n.x * a.position.x > 0.0f && n.y > 0.0f); // out and up
+            GIANT_CHECK(fall < 1.0f ? a.normal.y > 0.999f : dot(a.normal, n) > 0.999f * length(n));
+        }
+    }
 }
 
 GIANT_TEST("road mesh: its width and where it lies on another road at every vertex the clusters keep") {

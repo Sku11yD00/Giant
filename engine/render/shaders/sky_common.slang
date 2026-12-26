@@ -2189,8 +2189,9 @@ void weather_surface(Sky s, float3 p, float wet_already, GroundShape shape, inou
     float packed = saturate(shape.track);
     float worn = 0.0; // of the snow gone where it is packed
     if (packed > 0.0) {
-        const float breaks = lerp(0.5, weather_noise(at, 1.0, 71u), saturate(2.0 - pixel / 0.25)) * 0.6 +
-                             lerp(0.5, weather_noise(at, 0.25, 73u), saturate(2.0 - pixel / 0.0625)) * 0.4;
+        const float breaks = lerp(0.5, weather_noise(at, 1.0, 71u), saturate(2.0 - pixel / 0.25)) * 0.55 +
+                             lerp(0.5, weather_noise(at, 0.25, 73u), saturate(2.0 - pixel / 0.0625)) * 0.3 +
+                             lerp(0.5, weather_noise(at, 0.0625, 79u), saturate(2.0 - pixel / 0.0156)) * 0.15; // (crumbs, close by)
         packed = saturate(packed * lerp(0.55, 1.45, breaks));
         worn = packed * (0.55 - 0.45 * lying.y) * smoothstep(0.25, 0.75, breaks) * 1.6;
     }
