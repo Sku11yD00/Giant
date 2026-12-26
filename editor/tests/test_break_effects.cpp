@@ -11,7 +11,6 @@
 
 #include "giant/world/effects.h"
 
-#include <chrono>
 #include <cmath>
 
 using namespace giant;
@@ -168,9 +167,9 @@ GIANT_TEST("breaking: a town coming down keeps to its budgets, few sounds at onc
         (void)f.run("step_physics", {{"seconds", 1.0 / 60.0}});
         f.audio.update(f.state.camera, 1.0 / 60.0);
         f.effects.update(f.state.scene, f.state.camera.position, 1.0 / 60.0, [](double, double) { return std::optional<double>(0.0); });
-        const auto from = std::chrono::steady_clock::now();
+        const giant::test::Work work;
         f.breaking.update(f.state, 1.0 / 60.0);
-        worst = std::max(worst, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
+        worst = std::max(worst, work.ms());
         most_born = std::max(most_born, f.effects.stats().breaks);
         GIANT_CHECK(f.breaking.counts().heard - heard <= BreakEffects::k_heard_a_frame);
         heard = f.breaking.counts().heard;

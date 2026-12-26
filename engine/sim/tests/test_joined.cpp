@@ -5,7 +5,6 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <numeric>
@@ -575,19 +574,19 @@ GIANT_TEST("joined: what a terrace of nearly 4,000 pieces costs to join, and eac
     }
     t.run(5);
     const auto took = [&](EntityId id, u32 piece) {
-        const auto start = std::chrono::steady_clock::now();
+        const giant::test::Work work;
         const ScenePhysics::Strike s{id, piece, 1.0e6f, {0.0f, 0.0f, 1.0f}, 2.0f};
         (void)t.follow.strike(std::span<const ScenePhysics::Strike>(&s, 1));
-        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        return work.ms();
     };
     const double first = took(all[0], 3);
     GIANT_CHECK(t.follow.stats().joined == all.size());
     std::vector<double> after, frames;
     for (usize k = 0; k < 40; ++k) {
         after.push_back(took(all[(k * 37) % all.size()], static_cast<u32>(k % 4)));
-        const auto start = std::chrono::steady_clock::now();
+        const giant::test::Work work;
         t.run(1);
-        frames.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+        frames.push_back(work.ms());
     }
     std::sort(after.begin(), after.end());
     std::sort(frames.begin(), frames.end());
@@ -805,9 +804,9 @@ GIANT_TEST("joined: a wall dragged about for minutes beside a broken building co
     for (int i = 0; i < 400; ++i) {
         // (Dragged, with a rest now and then: it is of the building at each.)
         t.scene.modify(a[1])->transform.position.x = home.x + 0.002 * (i % 7);
-        const auto from = std::chrono::steady_clock::now();
+        const giant::test::Work work;
         t.run(i % 10 == 9 ? 20 : 1);
-        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
+        const double ms = work.ms();
         if (i < 100 || i >= 300) worst[i < 100 ? 0 : 1] += ms;
         if (i % 10 == 9) GIANT_CHECK(t.follow.stats().joined == a.size());
     }
@@ -895,49 +894,62 @@ GIANT_TEST("joined: what comes to touch only a wall that was away and is back, o
 }
 
 GIANT_TEST("joined: a tower cut small comes down storey by storey, not as a cloud") {
-    Town town;
-    cut_fine(town.scene.kits);
+    // Three towers, the blasts at their feet a hand's breadth apart. (How a tower falls hangs on the last digit: over
+    // 292 falls the pieces of its upper storeys astray were 0% to 1% in most, and past these limits in 1 of 100 at
+    // two seconds and in 4 of 100 at ten, where a storey slid off the heap whole. So that is asked of the middle one
+    // of the three, not of each.)
     constexpr usize storeys = 5;
-    const std::vector<EntityId> parts = town.tower(static_cast<int>(storeys));
-    const usize a_storey = parts.size() / storeys;
-    town.run(3);
-    while (town.follow.entities_waiting()) town.run(1);
-    for (const double x : {-4.0, 0.0, 4.0}) {
-        for (const double z : {-4.6, 4.6}) town.follow.impact({x, 1.0, z}, 4.76f, 30000.0f);
-    }
-    // How high a storey's pieces are, and the share of them more than a metre out over the tower's foot.
-    const auto storey = [&](usize s) {
-        double high = 0.0;
-        usize out = 0, n = 0;
-        for (usize i = s * a_storey; i < (s + 1) * a_storey; ++i) {
-            const auto it = town.follow.piece_poses().find(parts[i]);
-            if (it == town.follow.piece_poses().end()) continue;
-            for (const auto& p : it->second) {
-                high += p.at.position.y;
-                out += std::max(std::fabs(p.at.position.x), std::fabs(p.at.position.z)) > 5.0 ? 1u : 0u;
-                ++n;
-            }
+    std::vector<double> falling, astray, top;
+    for (const double aside : {0.0, 0.05, 0.1}) {
+        Town town;
+        cut_fine(town.scene.kits);
+        const std::vector<EntityId> parts = town.tower(static_cast<int>(storeys));
+        const usize a_storey = parts.size() / storeys;
+        town.run(3);
+        while (town.follow.entities_waiting()) town.run(1);
+        for (const double x : {-4.0, 0.0, 4.0}) {
+            for (const double z : {-4.6, 4.6}) town.follow.impact({x + aside, 1.0, z}, 4.76f, 30000.0f);
         }
-        const double all = static_cast<double>(std::max<usize>(n, 1));
-        return std::pair{high / all, static_cast<double>(out) / all};
-    };
-    const auto print = [&](double seconds) {
-        std::printf("       %.1f s:", seconds);
-        for (usize s = 0; s < storeys; ++s) std::printf(" %.1f m (%.0f%% out)", storey(s).first, 100.0 * storey(s).second);
-        const auto now = town.follow.stats();
-        std::printf(", chunks %u, loose %u, rubble %u\n", now.chunks, now.loose_pieces, now.rubble);
-    };
-    town.run(60);
-    print(1.0);
-    for (usize s = 1; s < storeys; ++s) GIANT_CHECK(storey(s).first > storey(s - 1).first + 1.0); // each still over the last
-    town.run(60);
-    print(2.0);
-    for (usize s = 2; s < storeys; ++s) GIANT_CHECK(storey(s).second < 0.05); // and over where it stood
-    town.run(480);
-    print(10.0);
+        // How high a storey's pieces are, and the share of them more than a metre out over the tower's foot.
+        const auto storey = [&](usize s) {
+            double high = 0.0;
+            usize out = 0, n = 0;
+            for (usize i = s * a_storey; i < (s + 1) * a_storey; ++i) {
+                const auto it = town.follow.piece_poses().find(parts[i]);
+                if (it == town.follow.piece_poses().end()) continue;
+                for (const auto& p : it->second) {
+                    high += p.at.position.y;
+                    out += std::max(std::fabs(p.at.position.x), std::fabs(p.at.position.z)) > 5.0 ? 1u : 0u;
+                    ++n;
+                }
+            }
+            const double all = static_cast<double>(std::max<usize>(n, 1));
+            return std::pair{high / all, static_cast<double>(out) / all};
+        };
+        const auto print = [&](double seconds) {
+            std::printf("       %.1f s:", seconds);
+            for (usize s = 0; s < storeys; ++s) std::printf(" %.1f m (%.0f%% out)", storey(s).first, 100.0 * storey(s).second);
+            const auto now = town.follow.stats();
+            std::printf(", chunks %u, loose %u, rubble %u\n", now.chunks, now.loose_pieces, now.rubble);
+        };
+        town.run(60);
+        print(1.0);
+        for (usize s = 1; s < storeys; ++s) GIANT_CHECK(storey(s).first > storey(s - 1).first + 1.0); // each still over the last
+        town.run(60);
+        print(2.0);
+        falling.push_back((storey(2).second + storey(3).second + storey(4).second) / 3.0);
+        town.run(480);
+        print(10.0);
+        astray.push_back(0.5 * (storey(2).second + storey(3).second));
+        top.push_back(storey(storeys - 1).first);
+    }
+    std::sort(falling.begin(), falling.end());
+    std::sort(astray.begin(), astray.end());
+    std::sort(top.begin(), top.end());
+    GIANT_CHECK(falling[1] < 0.05); // coming down over where it stood
     // (In bodies of 256 pieces and grown any way round, a fifth of these two were thrown out.)
-    GIANT_CHECK(storey(2).second < 0.1 && storey(3).second < 0.1);
-    GIANT_CHECK(storey(storeys - 1).first < 6.0); // (it stood at 14 m)
+    GIANT_CHECK(astray[1] < 0.1);
+    GIANT_CHECK(top[1] < 6.0); // (it stood at 14 m)
 }
 
 GIANT_TEST("joined: whatever fell upstairs or next door comes down when that goes, after loading too and with no rays left") {
