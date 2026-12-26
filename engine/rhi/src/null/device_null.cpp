@@ -59,6 +59,7 @@ float linear_to_srgb(float v) {
 std::vector<u8> encode_clear(Format format, const Color& color, float depth) {
     std::vector<u8> px(bytes_per_pixel(format));
     switch (format) {
+    case Format::r8_unorm: px = {to_unorm8(color.r)}; break;
     case Format::rgba8_unorm:
         px = {to_unorm8(color.r), to_unorm8(color.g), to_unorm8(color.b), to_unorm8(color.a)};
         break;
@@ -940,9 +941,9 @@ void NullCommandList::draw_ui(TextureHandle target, const UiFrame& ui) {
                          "UI command reads past its indices");
             NullTexture* tex = m_device.texture(texture_from_ui_id(cmd.texture));
             GIANT_ASSERT(tex != nullptr && has(tex->desc.usage, TextureUsage::sampled) &&
-                             tex->desc.format == Format::rgba8_unorm &&
+                             tex->desc.format == (cmd.shade == UiShade::sdf ? Format::r8_unorm : Format::rgba8_unorm) &&
                              !(texture_from_ui_id(cmd.texture) == target),
-                         "UI command needs a live, sampled rgba8_unorm texture (not the target)");
+                         "UI command needs a live, sampled texture of its shade's format (not the target)");
             for (u32 i = 0; i < cmd.index_count && cmd.first_index + i < list.indices.size(); ++i) {
                 GIANT_ASSERT(static_cast<u64>(list.indices[cmd.first_index + i]) + cmd.vertex_offset <
                                  list.vertices.size(),

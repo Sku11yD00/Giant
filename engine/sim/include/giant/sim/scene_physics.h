@@ -209,6 +209,8 @@ public:
     std::optional<world::Transform> body_at(world::EntityId entity) const;
     world::EntityId entity_of(BodyId body) const;
     BodyId body_of(world::EntityId entity) const;
+    // The body of a breakable kit placement's loose piece (none: it stands, or lies as rubble).
+    BodyId body_of_piece(world::EntityId entity, u32 piece) const;
 
     // Entities moved by something else (a cutscene's tracks): while driven their bodies are
     // kinematic, whatever their own body says (kits aside: a house stays fixed), so they push

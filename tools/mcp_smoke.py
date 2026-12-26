@@ -974,6 +974,30 @@ def player_gate(tool, call, check):
     check(os.path.getsize(taken["saved_to"]) > 8 and taken["width"] > 0 and tool("get_photo_mode")["pictures"] == 1,
           f"take_photo saves a picture, got {taken}")
     os.remove(taken["saved_to"])
+    # One twice as large each way: drawn over the next frames, one at a time.
+    large = tool("take_photo", {"scale": 2})
+    wait = call("tools/call", {"name": "take_photo", "arguments": {}})
+    film = call("tools/call", {"name": "export_cutscene", "arguments": {"name": "none"}})
+    check(large["taking"] is True and large["width"] == 2 * taken["width"] and wait.get("isError") is True and
+          film.get("isError") is True and "picture" in film["content"][0]["text"],
+          f"a larger picture is begun, one at a time, and no film meanwhile, got {large}, {wait}, {film}")
+    for _ in range(2000):
+        now = tool("get_photo_mode")
+        if "taking" not in now and now["writing"] == 0:
+            break
+        time.sleep(0.05)
+    with open(large["saved_to"], "rb") as f:
+        head = f.read(24)
+    check(now["pictures"] == 2 and "last_error" not in now and head[:4] == b"\x89PNG" and
+          struct.unpack(">II", head[16:24]) == (large["width"], large["height"]),
+          f"the larger picture is saved, got {now}, {head}")
+    os.remove(large["saved_to"])
+    # Another given up: no file left.
+    large = tool("take_photo", {"scale": 2})
+    gone = tool("take_photo", {"cancel": True})
+    now = tool("get_photo_mode")
+    check(gone["cancelled"] is True and "taking" not in now and "last_error" in now and not os.path.exists(large["saved_to"]) and
+          tool("take_photo", {"cancel": True})["cancelled"] is False, f"a larger picture is given up, got {gone}, {now}")
     left = tool("set_photo_mode", {"toggle": True})
     call("ping")
     check(not left["on"], f"photo mode left, got {left}")
@@ -1121,6 +1145,16 @@ def player_gate(tool, call, check):
     langs = tool("set_language", {"code": "en", "name": "English", "strings": {"line.hi": "Hi {n}"}})
     check(langs["languages"][0]["strings"] == 1, f"a language is added, got {langs}")
     tool("set_language", {"code": "fr", "name": "Francais", "strings": {"menu.resume": "Reprendre"}})
+    # Another alphabet's letters are made in the background, before they are shown.
+    tool("set_language", {"code": "ru", "name": "\u0420\u0443\u0441\u0441\u043a\u0438\u0439", "strings": {"line.hi": "\u041f\u0440\u0438\u0432\u0435\u0442"}})
+    for _ in range(2000):
+        font = tool("get_game_ui")["font"]
+        if font["to_come"] == 0 and font["added"] >= 6:
+            break
+        time.sleep(0.05)
+    check(font["to_come"] == 0 and font["added"] >= 6 and font["no_room"] == 0 and font["on_gpu"] is True,
+          f"Russian letters join the game's font, got {font}")
+    tool("remove_language", {"code": "ru"})
     menu = tool("set_game_settings", {"language": "fr"})
     check(menu["settings"]["language"] == "fr", f"the language is picked, got {menu['settings']}")
     call("ping")
@@ -1592,11 +1626,11 @@ def main() -> int:
 
         names = {t["name"] for t in call("tools/list")["tools"]}
         for expected in ("get_engine_info", "get_profiler", "set_profiler", "save_profile", "set_clear_color", "undo", "get_log", "quit_editor", "get_animation",
-                         "get_swing", "find_path", "get_nav", "set_nav_link", "remove_nav_link", "get_nav_links", "walk_to", "get_walker", "grow", "stop_growth", "get_growth", "growth_pulse", "set_growth_pulse", "get_growth_pulses", "set_footfalls", "follow", "stop_following", "get_followers", "offer_hand", "pick_up", "put_down", "withdraw_hand", "get_hands", "set_limbs", "get_limbs", "ride", "dismount", "get_ride", "order", "get_orders", "bind_key", "unbind_key", "press_key", "get_key_binds", "set_camera_rig", "remove_camera_rig", "get_camera_rigs", "use_camera_rig", "shake_camera", "set_photo_mode", "get_photo_mode", "take_photo", "get_gamepad", "rumble_gamepad", "set_trigger", "remove_trigger", "get_triggers", "enable_trigger", "set_use", "remove_use", "get_uses", "enable_use", "use", "set_checkpoint", "get_checkpoint", "respawn", "get_ropes", "push_ropes", "get_footfalls", "set_window_minimized", "play_sound", "speak",
+                         "get_swing", "find_path", "get_nav", "set_nav_link", "remove_nav_link", "get_nav_links", "set_nav_view", "get_nav_view", "walk_to", "get_walker", "grow", "stop_growth", "get_growth", "growth_pulse", "set_growth_pulse", "get_growth_pulses", "set_footfalls", "follow", "stop_following", "get_followers", "offer_hand", "pick_up", "put_down", "withdraw_hand", "get_hands", "set_limbs", "get_limbs", "ride", "dismount", "get_ride", "order", "get_orders", "bind_key", "unbind_key", "press_key", "get_key_binds", "set_camera_rig", "remove_camera_rig", "get_camera_rigs", "use_camera_rig", "shake_camera", "set_photo_mode", "get_photo_mode", "take_photo", "get_gamepad", "rumble_gamepad", "set_trigger", "remove_trigger", "get_triggers", "enable_trigger", "set_use", "remove_use", "get_uses", "enable_use", "use", "set_checkpoint", "get_checkpoint", "respawn", "get_ropes", "push_ropes", "get_footfalls", "set_window_minimized", "play_sound", "speak",
                          "record_audio", "get_audio", "set_sound_emitter", "remove_sound_emitter", "get_sound_emitters", "play_sound_emitter",
                          "set_reverb_zone", "remove_reverb_zone", "get_reverb_zones", "set_look_zone", "remove_look_zone", "get_look_zones",
                          "set_weather_zone", "remove_weather_zone", "use_weather_zones", "get_weather_zones", "save_game", "load_game", "list_saves", "get_save",
-                         "set_autosave", "travel_player", "set_player_view", "set_player_start", "get_player_start", "set_fall_limit", "get_fall_limit", "get_game_ui", "set_game_ui", "show_toast", "ui_load_screen",
+                         "set_autosave", "travel_player", "set_player_view", "set_player_start", "get_player_start", "set_fall_limit", "get_fall_limit", "get_game_ui", "set_game_ui", "show_toast", "set_ui_font", "remove_ui_font", "ui_load_screen",
                          "ui_remove_screen", "ui_set_values", "ui_click", "ui_key", "get_ui_events",
                          "get_ui_screen", "ui_set_marker", "ui_remove_marker", "get_ui_markers", "ui_fade", "get_menu", "open_menu",
                          "set_game_settings", "set_language", "remove_language", "get_languages", "set_player_keys", "set_water_falls", "get_water_falls", "set_water_rocks", "get_water_rocks", "set_live_water", "get_live_water", "settle_water", "bake_pose", "get_baked_poses", "clear_baked_poses", "set_figure_settings"):
@@ -1627,6 +1661,23 @@ def main() -> int:
         check(listed["count"] == 1 and listed["links"][0]["name"] == "smoke hop", f"the nav link is listed, got {listed}")
         long = call("tools/call", {"name": "set_nav_link", "arguments": {"name": "smoke far", "from": [0, 0, 0], "to": [300, 0, 0]}})
         check(long.get("isError") is True, "a nav link longer than 64 m is refused")
+        # Drawn in the viewport while editing (set_nav_view): seen from where the camera stands, and not when turned off.
+        view = tool("set_nav_view", {"distance": 5000})
+        check(view["links"] is True and view["distance"] == 5000 and view["max_links"] == 512, f"set_nav_view answers, got {view}")
+        camera = tool("get_camera")
+        tool("set_camera", {"position": [0, 2, 10], "look_at": [0, 0, 0]})
+        tool("set_nav_link", {"name": "smoke seen", "from": [-1.5, 0, 0], "to": [1.5, 0, 0.5]})
+        for _ in range(3):
+            call("ping")
+        seen = tool("get_nav_view")
+        check(seen["drawn"] >= 1 and seen["lines"] >= 12, f"a nav link ahead of the camera is drawn in the viewport, got {seen}")
+        tool("set_nav_view", {"links": False})
+        for _ in range(3):
+            call("ping")
+        check(tool("get_nav_view")["drawn"] == 0, "nav links are not drawn when turned off")
+        tool("remove_nav_link", {"name": "smoke seen"})
+        tool("set_camera", {"position": camera["position"], "yaw": camera["yaw"], "pitch": camera["pitch"]})
+        tool("set_nav_view", {"links": True, "distance": 150})
         check(tool("remove_nav_link", {"name": "smoke hop"})["count"] == 0, "the nav link is removed")
         check(tool("get_walker")["walkers"] == 0, "get_walker answers")
         heard = tool("play_sound", {"at": [30, 2, 0], "loudness": 100})

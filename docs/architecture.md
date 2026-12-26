@@ -1237,8 +1237,14 @@ an offline cooker can use it without a device.
   error, hair's strands, the sun's shadow level for the scene, water and
   particles, the caps on ambient occlusion's, contact shadows' and
   skin light's reach, and how thin rain and snow are drawn. A shadow's own LOD is by its texels as before.
-  Texture detail and growing follow the larger frame, and bloom's six
-  halvings start from it, so its glow is narrower on screen (left open).
+  Texture detail and growing follow the larger frame. Bloom, blurry
+  reflections and depth of field halve it down to the target's pixels
+  first (`m_bloom_first` more halvings), so they are as wide on screen as
+  without; depth of field still tells what is in front by the larger
+  frame's own depth. A target that is itself finer than the screen (a
+  large photo) says by how much (`FrameInput::picture_scale`, 1 to 8), and
+  all of these go by the screen's pixels in it, grain too, while the LOD
+  error and hair's strands go by its own.
   The view keeps the target's shape (the two sides round apart). A
   side that would pass 16384 holds both sides to the most that fits.
   Where the larger frame cannot be made (no memory) the frame is drawn at
@@ -4252,6 +4258,65 @@ dynamic platform it rides moves with the view.
 Like simulating it is view state: stopping removes the character and puts
 the camera and simulating back as they were.
 
+### Bodies that go too fast, or fall out of the world
+
+A fixed step finds what a body touches where it is, not what it passes on
+the way: a brick at 10 m/s went through a 20 cm floor in 30 of 200 tries.
+After each step `stop_gone_through` casts one ray for every awake dynamic
+body that moved a tenth of a millimetre or more, from its centre of mass before the
+step to after it, against fixed bodies. One whose middle went through
+something is put back to where it met it, at its speed, so the next step
+strikes, bounces and reports it as any contact. One that was half in already is not put
+back at speed (what it touches there did not hold it, and it would repeat
+that step for ever, faster and faster): it loses its speed into the surface
+and is brought out by at most 5 cm a step. (Stress: 5,145 bricks,
+planks, crates, balls and paired plates flung about a room with 20 cm walls
+at up to 150 m/s: about half got out before, 0 to 4 now; 5 to 7% of the
+step when 2,000 fall at once.) Jolt's own sweep (`LinearCast`) was tried for
+all bodies and dropped: small things went through thin lifts and hands under
+them, and a big collapse cost 1.7 times as much. It is kept for ragdoll
+bones, which a put-back would tear off, and for bodies of up to 64 parts
+whose middle is in the air (a hoop, a table).
+
+What moves as it is told (`move_kinematic`: a giant's hand or foot, a lift)
+is not stopped by what it meets: `take_along`, before that, looks at each
+that moved over 3 cm in the step, and at the bodies in the box it swept. One
+whose middle the mover's surface went past, by the way it made as the mover
+sees it, is brought out in front, asleep before or not, goes no slower than
+the surface there, and is reported as a hit; the look at walls and ground
+comes after, so nothing is pressed through one. It is brought straight out of
+the surface (what it slid along since stays) and not through another mover (a
+palm under the hand that comes down); movers are looked at in the order of
+their ids, so two that go past the same thing do so the same on every run. A
+ragdoll goes whole, always: all of it is set where it lay before the step,
+moved on by the longest way any bone needs (a contact that threw some bones a
+step ahead of the rest is undone: its joints were 1.5 m apart). Its bones are
+swept by Jolt against where the mover has come to already, which would stop
+one lying in a fast hand short of it at each step and make it stiff:
+`let_ride`, before the step, takes the sweep off bones that go with a mover,
+`end_ride` puts it back. `stop_dolls`, last, brings a ragdoll with a bone
+through something fixed (touching it already, a sweep does not see it) out
+whole; one with nowhere to go (squeezed between a hand and a wall, wedged in a
+steep gully) is left as its contacts have it, since put back where it lay it
+would hang there and gain speed. What goes fast (over its inner radius in a
+step) is stopped at a still or slow mover as at a wall, so bricks clapped
+between two palms stay between them. (Stress: a foot at 20 m/s left 40 of 100 bricks behind, at 80 m/s 90,
+now 0 and 0; of 20 ragdolls kicked, swatted or lifted at 40 m/s it went
+through all, now 0 to 3; one in a hand at a steady 20 m/s was thrown out, now
+moves in it as at rest; 120 limbs swinging through each other give the same
+outcome on 1 to 4 threads.) A body a step wakes is known from where it lay by
+Jolt's activation listener.
+
+`fall_floor()` is 200 m under the lowest there ever was to come down on:
+fixed and kinematic bodies, a lake's or the sea's level. Every 30 steps
+dynamic bodies under it, going down, are put to sleep where they are
+(`PhysicsStats::fallen`); under it they pass through each other, so they do
+not heap up and wake one another. If something lower turns up they fall on.
+A walker under it is put back where it last stood on fixed ground with room
+to stand, else where the scene has it, else held there until there is ground
+(`WalkerState::mind_fall`; `fell`, `lost`); one that falls seven times on one
+way gives that way up. The player has `fall_limit` instead (below).
+
 ### Drawing bodies between steps
 
 Every loose thing is drawn the way the camera and characters are: between
@@ -6962,9 +7027,77 @@ far sheet holds still rather than waving.
 distance, 1 to 3; `thickness`; `look` rope or chain; `weight` kg a
 metre). Saved with the entity (`rope`, only when set), a prefab field of
 its own; kit pieces and scatter items cannot be ropes, and the entity's
-scale is unused. What it looks like, not what it holds: it carries no
-load and pushes nothing (`world::hangs` is true of cloth and
-ropes: neither is a body, a walker's floor, a follower or grown).
+scale is unused. `world::hangs` is true of cloth and ropes: neither is a
+body, a walker's floor, a follower or grown.
+
+An end may be tied to an entity (`tie_start`, `tie_end`: a `RopeTie`, the
+entity's id and where on it, `at`, in its own space scaled and turned with
+it). Inside a prefab instance the thing is named by its part's key, not
+its id, so every instance's rope is tied to its own instance's things and
+none of it is an override; `create_prefab`, `apply_prefab` (`add`),
+`unpack_prefab` and `delete_prefab` turn one into the other, and
+`duplicate_entities` ties a copied rope to the copies made with it.
+`tie_end: {}` ties to what the end is at (within 2 m; of two as near, the
+smaller), `null` lets go. A thing that is not there (deleted, in a cell
+not loaded) is as none. Each frame `RopeState::follow_ties` works out where
+the ends are drawn (growth, cutscenes, physics, ragdolls, walkers, swings,
+else the scene) and gives them to `Ropes::tie`: the line is the same one,
+its held ends walked there, hung anew where one leaps more than 5 m, and
+kept out no more by the thing it is tied to. Past `distance` it does not
+swing but is hung anew once it is off by a five hundredth of how far away
+it is.
+
+What falls is held back: `RopeState::tethers` gives the physics one
+`sim::Tether` for each such rope with a dynamic body at an end
+(`PhysicsWorld::set_tethers`, each frame; the same as before costs a
+look): two places, each on a body or in the world, no farther apart than
+the rope is long. It pulls and never pushes, goes straight (not round
+corners) and knows nothing of the line that is drawn. `TetherConstraint`
+(physics.cpp) is solved among Jolt's own constraints and contacts, 20
+rounds, from last step's pull. What makes it hold:
+
+- A light thing with something heavy on it swings to and fro and round
+  faster than a step can follow, and passes on too little of a pull.
+  `Impl::steady` gives a tethered body, for the solver, mass and inertia by
+  its tethers' pull in the last step (a fiftieth of the load on it at
+  least: a hundred tons hang from a 100 kg hook 1.5 cm past their rope; one
+  hanging by itself: nothing), keeping its momentum as that grows and its
+  speed as it shrinks (soon, once nothing pulls at it). What is added weighs nothing (its gravity is taken
+  off) and does not count in water. All that is tied together
+  (`group_steadied`) is given no more than ten times what it weighs: a jerk
+  or a conflict would run away otherwise.
+- Past its length it brings its ends in at a pace (5 m/s far off, 2 m/s
+  near), pulling no harder than that takes.
+- What can't be had (one crate, two short ropes, far apart; a crate jammed
+  behind a wall) gives way: hauled at for 0.3 s and no nearer than it ever
+  was, a tether lets go to a crawl (0.2 m/s, less and less), all its body's
+  movement damped, and what is between two comes to rest. It pulls in
+  earnest again four times at most, after longer each time, then once it comes on
+  freely at that crawl with no other pulling, when something wakes its
+  body, and when another rope of its body is let go.
+- A place in the world, or a fixed end put elsewhere each frame, goes there
+  evenly over the call's steps and tows as fast as it goes (30 m/s: 13 cm
+  past); one that is all at once 3 m/s faster than in the last call (and
+  over twice as fast) was put there, by an edit: what hangs on it follows
+  at the pace of what is past its length and is not flung. One moved so
+  a third time within half a second (every few frames, or after hitches)
+  tows as fast as it goes on the whole.
+- `Tether::key` says whose it is: a rope untied leaves the others' lines
+  as they are.
+- A swing dies away (a quarter of its speed a second across the rope, all
+  of its spin; shared by the ropes on a body), against how fast that goes
+  which it hangs from, by however many others (`Steadied::links`), or, hung from nothing (a lamp on a cart), as
+  much taken from the one end as given to the other. And nothing sleeps until it has been slower than 5 cm/s for a
+  second and a half: asleep at the end of a swing, it hung askew. What has
+  only wobbled (under 0.5 m/s) for 20 s is damped as what gives way is.
+- The step's set-up reads no speeds: Jolt adds gravity to them at the same
+  time on another thread (what it read differed from run to run).
+
+A rope tied to a breakable kit is tied to the piece it is on and goes with
+it once that is loose (`RopeState::loose_piece`). A click and "frame" find a
+tied rope where it hangs (`viewport_pick`'s `hung_rope`).
+
+People, walkers and the player are followed but not held back.
 
 `giant/sim/rope.h` moves it: points about 0.15 m apart (3 to 64; a longer
 rope has longer pieces, not more), simulated in the entity's space as
@@ -7161,7 +7294,79 @@ point in a solid at any step or ends under a roof, and all rest within
 four minutes, most within one.) That is only for one being made: one
 judged anew where it lies (moved far, what it ran through renumbered)
 is not folded. One made in a solid or less than about 0.4 m over it (a
-lamp's chain out of a ceiling) hangs through as before. Else a
+lamp's chain out of a ceiling) hangs through as before.
+
+Only a rope's points are kept out of solids, so a piece between two
+points that are both out of a box can run through the box's corner, or
+right through a slab. Drawn that way the pull on its ends is into the
+box's faces and nothing slides them round its edge: a rope hanging off
+an eave and drawn up the roof stayed against the slab's lower end, one
+drawn across a ridge against the end of the slab that stands over the
+other, the piece between several times its length for good. So after
+the points, each pass looks at the pieces left long (over 1.25 of their
+length) that run through a box that stands with both ends out of it.
+In by one face and out by the one across (through a slab): both ends
+go the same way, toward the nearest of the faces between, until the
+whole way through is clear of it. In by one face and out by the one
+beside it (across a corner): the middle of its way through is pushed
+out by the nearest face, and each end also goes along the face it is
+on toward the edge between the two. Half a piece a pass at most, no
+speed gained, and an end that would come into a solid by it, or through
+one, stays. With that go three smaller rules: a point lying on a solid
+beside a piece drawn long has no grip on it; one lying on a face, drawn
+on, and a centimetre or less under the face beside it leaves by that
+one; and a point whose way is refused goes back to where the step's
+last pass left it clear, not to where the step began. (Before: of 180 ropes dragged a centimetre a
+frame across ridges of 15 to 50 degrees and back, slabs 10 to 40 cm
+thick, 30 to 39 rested with a piece over 1.5 of its length, up to 42
+times. After, with the way round measured as below: none of 2,400 over
+40 seeds, 1.24 at most.) A loose line's point left the
+other side of a box from the one before it (its way round over the
+nearest edge more than 1.25 of a piece, or the piece drawn long over a
+corner) is drawn after that one the way it has to go, up its side, over
+and down, its tail behind it, and until it is round the piece between
+the two does not pull (`m_round`): the straight pull is into the wall,
+and brought it level with the other each step. The climb is a piece and
+a half a step at most; once round, its length brings it up to the other
+at once, as fast as a rope's length ever does. An edge that another
+solid stands against (the next panel of the wall) or that is under the
+ground is no way round. Where there is none, or a point is pinned on a
+box's very edge, a second (`k_cut_steps`) after it was left there the
+far side is laid back along the near one and falls from there: the rope
+slips through the wall once, rather than hang stretched through it for
+good. (Of 3,000 loose ropes blasted at walls 10 to 60 cm thick 903
+rested with a piece over 1.25 of its length, 12.6 times at most. Now, of
+9,800 at walls, tilted ones, panels, corners, posts, rooms and stacks,
+three, 1.49 at most, and no piece is over 1.5 for more than a second.
+About 7% more a step for a loose rope by a wall. A rope whose hold
+stands in a solid still rests stretched at the hold.) A piece
+of a line held at both ends that runs through a box, across a corner or
+right through, has its length measured the way it has to go instead of
+straight: from the one point to the box's edge, over, and down to the
+other (`Line::Round`, found as a step ends, for the next one's length
+passes). The two are drawn together that way, as over a pulley, and the
+line's weight on either side holds the other up. (Of 480 lines laid
+slack over walls 2 to 50 cm thick, 361 were cut into, up to 1.9 m deep;
+now none, and none rests with a piece over 1.25 of its length.) An edge
+another solid stands against, or one the line is too short to go round
+by, is no way. A piece with a long way to go (a wall set down across a
+line at rest) is brought in by half a piece a step, `Round::goal`, and
+so is one that has come round with metres of the line still in it; what
+it is over its length is let to the passes that bound the line by its
+ends. (All at once, the line was thrown at up to 118 m/s.) A line moved
+while it stays where it lies takes its edges with it. Left with a piece
+over 1.5 of its length for a second all the same, a line too short to
+go round is left to the pushes alone until no piece of it is long.
+(Over 6,750 random lines held over 15 kinds of walls, crates, roofs
+and rooms, left alone, dragged, blown about or with the solids set
+down on them, against before: 1,070 rested with a piece over 1.25 of
+its length, now 180; 25 never slept, now 7; 220 had a point over
+40 m/s, now 181, most of them spun with their holds.) A point's own way is
+never let round a box's edge by any of this: a rule that did took a
+taut line pulled down onto a ridge into the attic, in by each slab's
+end and out by its underside, and the test of hollow houses is there
+for that. Pieces are not kept out of balls, nor out of solids that
+move. A
 stretch of it found inside a box with free rope
 on both sides that shares no face to be beyond runs through that box (a
 rope through a wall, a chain through a crate): it stays threaded and
@@ -9745,6 +9950,36 @@ crossing plays cannot be told from it and ends with the crossing; not
 tried: a ledge climbed back up, people with activities at links, a save
 loaded in mid-air.)
 
+While editing, the viewport draws the links (`nav_link_view.h`,
+`set_nav_view`, `get_nav_view`; `ViewportTools::draw` returns before them
+while playing): each the way a walker crosses it from `from` (a jump's arc
+and a drop's fall as `WalkerState::crossing_point` has them, a climb's
+straight line), an arrow head where it lands (both ends of one taken both
+ways), a tick at each end and, within 40 m, its name; yellow jumps, orange
+drops, blue climbs, grey when switched off, fading over the last third of
+`distance` (150 m, to a link's nearest end or its middle; 512 links at most
+by default). `nav_link_lines` turns the scene's list into lines in window
+points (as `project_to_window` puts points), cut 5 cm ahead of the camera
+and clipped to the window and 16 points round it along the line itself
+(Liang and Barsky), so a link running past the camera is drawn where it
+is; a head is drawn only at an end that is itself in view.
+`ViewportTools::draw_links` hands the lines to ImGui's background list. It
+draws nothing itself, so it is tested without a window; the lists are the
+viewport's own, kept between frames. View state: not saved. (Stress: 4,096
+links of every kind seen 1,200 times, from inside links, from 1,000 km up,
+50,000 km from the origin, with fields of view of 1 to 170 degrees and
+windows a point wide: every line finite and within the window's margin,
+and every link wholly in view has each piece of its way where
+`project_to_window` puts it. Seven changes that break a rule each, made by
+hand, each failed a test. 0.16 ms a frame by default in the middle of
+4,096 links, 236 of them drawn. The smoke run checks the editor itself
+draws one and stops when turned off.) Limits: a link is drawn at the
+heights it was given, not at the ground's own there (which walkers use);
+the lines are not hidden behind what stands in front of them; with more
+links in reach than `max_links`, the first of the list are drawn, not the
+nearest; a drop taken both ways is drawn as it falls, not as it is climbed
+back.
+
 A long way (`SearchLimits::long_trip`, 128 m, or more between its ends) is
 searched in two layers. Every tile carries a coarse map of itself
 (`build_coarse`, made by `build_tile` on the worker, about 0.1 ms): its
@@ -9854,8 +10089,13 @@ Others near (the nearest 8 within 1.5 m past touching) push it away, the
 closer the harder, and one ahead coming at it makes it step to its right,
 so two meeting pass left side to left side. A corner is passed once it
 is near or walked beyond (along the way to it), so a hairpin is walked
-round. At the end, one standing there (or crowding it too) lets it stop as
-near as it can come. Pure: the caller moves it.
+round. Its end taken by others, it gathers round them (below). Given what it
+walks on (`nav::Ground`) it is not pushed off a ledge or a bank: it keeps its
+own width from a drop to one side, steps in from one nearer, and stops on
+none's lip. Its way cutting a corner over a drop (the map's ground reaches a
+little past a real edge), it goes along the edge until past it, and a corner
+is not left behind while the way on from it leads over one. Pure: the caller
+moves it.
 
 The editor's `WalkerState` (editor/src/walker_state.h) makes an entity
 sent walking (`walk_to`, body `none`, while simulating) a physics
@@ -9875,10 +10115,48 @@ it (it is hit as its capsule: no hit zones yet). Others it keeps clear of
 are the walkers in the 2 m squares round it (its own first) and the
 player. Stopping the simulation (even started again before the next
 frame) or another scene lets every walker go; `step_physics` steers them
-before each fixed step. Walker poses go to the drawing in a map of their
+before each fixed step.
+
+Many sent to one spot gather round it (`nav::PathFollower::steer`). Once
+others of its crowd (sent within 1 m of the same spot and come to rest)
+stand on its end or in its way there, a walker makes for a place beside
+one of them instead: six round each, 10 cm clear, the nearest the spot of
+those it can walk straight to and that nobody still walking has the better
+claim to (nearer it, or all but on it and nearer the spot). A place counts
+only as far out as a full disc of as many would reach
+(`nav::gather_radius`, from the room each takes up); with none in sight it
+goes on round the crowd to its open side, and is let stand farther out bit
+by bit after a lap (a wall takes up a side). Held off for 3 s it goes the
+other way round, then looks for its way again (shoved past a doorway),
+then stops there (never on the lip of a ledge). With some come to rest at its
+spot, those at another as near as twice their crowd's reach count as its
+crowd: two crowds side by side are walked round as one. Those a body's height
+or more above or below are on another floor and count for nothing. One held up against others on their way too (a jam at a
+door) is not given up for a minute, and keeps less room to the others each
+time, until it is 3 m on. One at rest shoved up to a drop steps
+back in. One at rest that stands in the way of another held up steps to the
+nearer side of that one's way at its own pace (`WalkerState::step_aside`; a
+row standing a metre apart let nobody by), keeps to that side until clear,
+never more than two bodies' widths from its place, and goes back once nobody
+held up is near: held off for 4 s it waits and tries again, five times, then
+stays (on a raft or a lift it stays at once: its place has gone on). One whose
+own spot is the walker's too does not step aside. Known limit: one pressed
+against a wall by several, another standing behind it, has nowhere to go
+(crossing both ways through rows a metre apart, 9 of 140 still give up; 53 of
+60 did). One striding has the same four tries with others
+by it; alone it is stuck at once (its way would be the same again). A walk pushed about by others walking keeps 0.3 of its pace along
+its way, or a line of them along a wall would shove one another into it
+for good. The ground is what physics has under its next stride (`Underfoot`:
+short rays, so any floor will do, one that moves or floats too), looked for only near a drop: once each
+0.75 m the nav map is asked whether there is ground without one 1.75 m each
+way. Cost, release: 500 walkers 1.2 to 2.5 ms a step (the most while half of
+them stand in one crowd and half circle it), 300 0.8 to 1.8 ms; one circling
+looks for a place every fourth step. Walker poses go to the drawing in a map of their
 own (`scene_frame`'s `walkers`). Known limits: a
 walker is drawn in the cell the scene puts it in (one walking far may be
-culled with that cell); no animation is chosen for its pace yet; a stuck
+culled with that cell); in a crush on a ledge one may be squeezed over it;
+one given its way over a deck with a floor under it loses that way when held
+up (the map has the lower floor); no animation is chosen for its pace yet; a stuck
 walker's new search waits for frames (not step_physics).
 
 ## People (living-world plan LW1a)
@@ -12174,21 +12452,71 @@ and load, settings), which also route the real mouse and keys to screens.
 
 - **Fonts** (`ui::Font`): TrueType bytes (stb_truetype, the copy Dear
   ImGui ships, compiled static in `font.cpp`) made into signed distance
-  glyphs, packed (stb_rect_pack) into one RGBA8 atlas: white, the alpha a
+  glyphs, packed (stb_rect_pack) into one R8 atlas: a
   distance, 0.5 on the outline, `spread` pixels (8 at the 40 px it is made
   at) to 0 or 1. Basic Latin, Latin-1, Latin Extended-A and a few symbols
   (dashes, quotes, bullet, ellipsis, euro, arrows, minus, times): 330
-  glyphs of the default font, 1024 x 512, about 150 ms, once, when it is
-  loaded (never mid-frame). A character it lacks draws as '?'. Kerning:
+  glyphs of the default font in a corner of a page of 2048 x 2048 (4 MB),
+  about 150 ms, once, when it is loaded (never mid-frame). Kerning:
   the font's kern table between the glyphs held, plus GPOS between Basic
   Latin's. A 4 x 4 solid block in the atlas lets rectangles share the
   text's draw call. The default font is Roboto Medium (Apache 2.0, from
   ImGui's misc/fonts), built into the engine (`embed_file.cmake`). Only
-  fonts the project ships are loaded: stb_truetype trusts its input.
+  fonts the project ships and the system's own are loaded: stb_truetype
+  trusts its input.
+- **Every alphabet** (`ui::GlyphMaker`): a font that grows notes each
+  other character text asks it for (Cyrillic, Greek, Chinese, Japanese,
+  Korean, symbols); the maker makes them on the job system, those shown
+  now first, from the font's own outlines (Roboto has Greek, Cyrillic,
+  Vietnamese; kerned with their own alphabet), else from the first of a
+  list of font files that has it, each file read there when a character
+  first gets that far. The outline is filled in four times finer and the
+  distance to its edge taken by a transform of the squares (Felzenszwalb),
+  half a millisecond to two a glyph however many strokes it has, CFF
+  outlines too; within 4 of 255 of stb's by the edge. Wide characters are
+  made 1.35 times finer. A frame copies the finished ones in (32 at most,
+  under 0.1 ms) and uploads the rows written to; up to 8 pages (32 MB,
+  and as much on the GPU, about 5,500 Chinese characters), the next made
+  on a job while the last is half empty. Until made a character takes
+  about its room and shows nothing, and a screen laid out with it is laid
+  out again once it is there; one in no font draws as '?'; one that has
+  no width (a joiner, a mark of direction) draws nothing. A text's glyphs
+  are drawn page by page: a command a page. The editor gives it the
+  system's fonts (`system_fonts.h`: on Windows Segoe UI, then YaHei, Yu
+  Gothic, JhengHei, Malgun, the language's own first, then Segoe UI
+  Symbol; Leelawadee UI for Thai, Lao and Khmer), so a game ships none,
+  and asks for all of a language's text (64 KB of it a frame),
+  the languages' names, a screen's text as it is loaded and all a voice
+  line's subtitles beforehand. Which of Japan's, China's, Taiwan's or
+  Korea's comes first is the language's code (`ja`, `zh`, `zh_tw`, `ko`):
+  a game written in one of them names its language. Another language with other fonts first
+  forgets what was made: Japan and China draw the same character
+  differently. Not done: right to left scripts and those whose letters
+  join (Arabic, Hebrew, Hindi).
+- **A game's own typefaces** (`set_ui_font`, `remove_ui_font`, undoable;
+  `world::Scene::ui_fonts`, at most 8, kept with the world and packaged
+  with the game as any file it names): .ttf, .otf (its cubic outlines
+  measured as the glyphs made later are) or .ttc, each by a name. The one
+  named "text" is what everything is written in; a widget asks for another
+  with `"font": "title"` (`Font::named`: one not there is the text's).
+  Read and made into their first page on a job, put on together once all
+  are, the ones before shown till then (a game that has just begun draws
+  no text until they are, two seconds at most); a page is 4 MB on each
+  side. Setting one again reads its file again. An icon font's own
+  characters (U+E000 on) are drawn from it alone; a font with no space or
+  '?' has a blank and a box; one whose line height is not its letters' is
+  sized by its em. A
+  letter one has not, Latin too, comes from the text's, the others as they
+  are listed, the engine's, then the system's. One gone or broken is said
+  in the log and in `get_game_ui` `typefaces`, and what asked for it is
+  written in the text's or the engine's.
 - **Text** (`ui::measure`, `Canvas::text`): UTF-8 read strictly (bad
   bytes, overlongs and surrogates as U+FFFD), kerned, line breaks, wrap at
-  the last space within a width (a word wider than it broken where it
-  stops fitting), align left, centre or right, line spacing, outline and
+  the last space within a width, or between two Chinese or Japanese
+  characters, but not before a mark that closes or after one that opens,
+  nor beside a no-break space or a joiner; a space of no width (U+200B) is
+  a place to break in any script (Thai's words)
+  (a word wider than it broken where it stops fitting), align left, centre or right, line spacing, outline and
   drop shadow. The baseline is snapped to a pixel.
 - **Canvas** (`ui::Canvas`): rectangles, frames, lines, images and text
   in pixels into one `rhi::UiDrawList`; consecutive draws with the same
@@ -12888,6 +13216,22 @@ and load, settings), which also route the real mouse and keys to screens.
   and hands the pixels to `PhotoWriter`, which encodes and writes the PNG
   on a thread of its own; a picture asked for by key is taken between
   frames. Flying allocates nothing a frame.
+- **Large photos.** `take_photo`'s `scale` (photo mode's P: 1, 2, 4 or 8
+  times the window's pixels each way, no side past 16384) is not drawn in
+  the call: `LargePhoto` (`editor/src/large_photo.h`) makes an image of
+  that size and the main loop draws its frames into it, from a copy of the
+  view asked for, the game standing still and the window showing it
+  averaged down (`Renderer::show_picture`), until the finer clusters,
+  textures, light and ground it asks for are in (`ViewSettle`: nothing
+  coming for four frames; what stops coming is not waited for). That frame
+  is copied to a readback buffer, read once the GPU is done, and encoded
+  and written by `PhotoWriter`. Fifteen seconds of it at most are drawn;
+  play stopped, a menu, a loaded game, another scene or `cancel` give it
+  up. Its shadows are planned as the screen's (the pages and the lamps'
+  atlas are of one size), its decal tiles are as many as the screen's. The card's room is asked first
+  (`photo_scale_that_fits`: what the window's frame takes,
+  `Renderer::target_bytes`, by the pixels): the largest scale that fits is
+  taken and said.
 - **Camera rigs.** A scene or world may hold camera rigs
   (`world::CameraRig`, `Scene::camera_rigs`; Cinemachine's virtual
   cameras, s&box's camera components): `follow` (an offset turned with
@@ -13125,10 +13469,9 @@ and load, settings), which also route the real mouse and keys to screens.
   there nothing settles, so the pond's bakes are checked on a real GPU
   only.
 
-Known limits: one font, no scripts beyond Latin (no CJK, Arabic or
-Cyrillic yet: the atlas would grow, or glyphs be made on demand on a
-job); no colour emoji; text shaping is per character (no ligatures or
-GPOS beyond Basic Latin's kerning).
+Known limits: no colour emoji; text shaping is per character (no ligatures,
+no joined or right to left letters, no GPOS beyond the kerning of Basic
+Latin, Greek and Cyrillic).
 
 ## The editor's window (editor UI plan, piece 1)
 
@@ -13285,6 +13628,36 @@ the player takes no keys or mouse. F7 and F8 are read from the window's
 keys in main, as in play the panels get none; a world that binds either
 in play (`bind_key`) keeps it, and a cutscene export's frames drop the
 pause.
+
+**Grid snapping** (`grid_snap.h`, `viewport_pick.h`). With Snap on (Ctrl
+held while dragging does the other), moving along the world's axes lands
+on one world grid `snap_position` apart, not steps from where the drag began
+(ImGuizmo's own snap counts from the start, so a piece that began off the
+grid stayed off it): the handles get their own unsnapped matrix back each
+frame (`ViewportTools::m_raw`), and the place sent to `set_entity` is
+snapped on the axes the drag moved (`moved_axes`, a 0.1 mm tolerance, as
+the handles' float maths leaves ~1e-6 m on the others). `grid_anchor`
+says which point lands on the grid: automatic takes the thing's origin
+where it lies on a face of its box (a modular piece made with its origin on
+a corner or edge), else the box's low face. With `snap_pieces` the moved
+box then clicks flush with the faces of boxes within `snap_reach`
+(per axis, `snap_to_pieces`), so walls, floors and roofs meet with no gap;
+nothing records the join (destruction finds touching pieces itself).
+Upright things turned about the up axis land on whole `snap_rotation` steps
+(`snapped_yaw`); pitched ones keep their turn. Model drops land on the
+grid at the height under the grid point. `snap_to_grid` does the same to
+placed things as one undo step. Steps are cleaned to the decimal typed
+(`grid_step`) so the grid stays on round numbers far out. The grid is
+drawn on the background draw list under what is moved or dropped, coarser
+by 4s when too fine to see.
+
+*Frame budget.* A drag gathers the boxes within 16 m once at its start
+and again only when it leaves them (`snap_neighbours`: one walk of the
+scene with each kit's own box worked out once; ~60 ms under the debug and
+sanitizer build for 22,000 entities with 2,000 kits, an editor-only
+one-off), kept in 8 m cells so each frame tries only those near it
+(0.006 ms a frame in that build). The picked thing's box for the grid is
+found again only when it or the scene changes.
 
 While playing or simulating the viewport's edge is lit (amber in play,
 the accent simulating) with a banner at its top saying which and how to

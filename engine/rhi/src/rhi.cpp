@@ -83,6 +83,7 @@ std::vector<PipelineHandle> Device::create_pipelines(std::span<const PipelineDes
 u32 bytes_per_pixel(Format format) {
     switch (format) {
     case Format::unknown: return 0;
+    case Format::r8_unorm: return 1;
     case Format::rgba8_unorm:
     case Format::rgba8_srgb:
     case Format::rgb10a2_unorm:

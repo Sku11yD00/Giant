@@ -10,10 +10,12 @@
 #include "far_ground.h"
 #include "game_saves.h"
 #include "world_streaming.h"
+#include "viewport_pick.h"
 
 #include "giant/geometry/breakable.h"
 #include "giant/core/assert.h"
 #include "giant/core/text.h"
+#include "giant/world/prefab.h"
 #include "giant/core/thread_time.h"
 
 #include <array>
@@ -27,6 +29,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <optional>
 #include <sstream>
 
@@ -41,6 +44,7 @@ using world::Entity;
 using world::EntityId;
 
 constexpr usize k_max_batch = 10'000;
+constexpr float k_rope_tie_reach = 2.0f; // metres an end looks about it for what to be tied to
 constexpr usize k_max_placing = 256;       // place_asset: things waiting for their files at once
 constexpr u32 k_placed_a_frame = 16;       // ... and put in the scene in one frame
 constexpr float k_placed_tree_sway = 0.1f; // a tree placed by place_asset, in the wind
@@ -171,6 +175,12 @@ Json entity_json(const Entity& e) {
         const world::RopeSettings& p = e.rope; // kept when the shape changes, as cloth is
         j["rope"] = {{"end", {p.end.x, p.end.y, p.end.z}}, {"hold_end", p.hold_end}, {"slack", p.slack},
                      {"thickness", p.thickness},           {"look", world::to_string(p.look)}, {"weight", p.weight}};
+        for (const auto& [key, tie] : {std::pair{"tie_start", &p.tie_start}, std::pair{"tie_end", &p.tie_end}}) {
+            if (!tie->tied()) continue;
+            j["rope"][key] = {{"at", {tie->at.x, tie->at.y, tie->at.z}}};
+            if (tie->to != 0) j["rope"][key]["to"] = tie->to;
+            else j["rope"][key]["part"] = tie->part; // (of its own prefab instance)
+        }
     }
     if (!(e.swing == world::SwingSettings{})) {
         const world::SwingSettings& w = e.swing;
@@ -303,6 +313,22 @@ Json triple(double minimum, double maximum, const char* description) {
             {"description", description}};
 }
 
+Json tie_schema(const char* which) {
+    return {{"type", {"object", "null"}},
+            {"additionalProperties", false},
+            {"properties",
+             {{"to", {{"type", "integer"}, {"minimum", 0}, {"maximum", 9007199254740991.0},
+                      {"description", "The entity's id (0: tied to nothing). Left out: what it is tied to now, else what that end is at or nearest to, within 2 m."}}},
+              {"part", {{"type", "integer"}, {"minimum", 1}, {"maximum", world::k_max_prefab_part_key},
+                        {"description", "Instead of `to`: a part of the prefab instance the rope is in, by its key (as get_entity gives it)."}}},
+              {"at", triple(-1000, 1000, "Where on it, in its own space, scaled and turned with it: [0, 0.5, 0] is a cube's top. "
+                                         "Left out: the place on it nearest to where that end is.")}}},
+            {"description", std::string("What ") + which + " is tied to: {} for what it is at (tied already, it stays on that: give `to` for another), null to let it go. It follows the entity as it falls, swings, "
+                            "walks or is edited; a dynamic one (a crate) hangs from the rope or is towed by it (a hidden rope holds nothing); tied to a breakable kit, "
+                            "it goes with the piece it is on. Copied together, and in "
+                            "a prefab, a rope is tied to its own copy's things."}};
+}
+
 // Every field an entity has; all optional (defaults on create, unchanged
 // on set).
 Json entity_properties() {
@@ -383,10 +409,13 @@ Json entity_properties() {
             {"slack", number(1, 3, "How many times longer it is than its ends are apart: 1 taut, 1.1 the default, 1.5 hangs deep.")},
             {"thickness", number(0.005, 0.5, "Metres across (a chain: how wide its links are). Default 0.03.")},
             {"look", {{"enum", {"rope", "chain"}}, {"description", "A three-strand rope (the default) or chain links."}}},
+            {"tie_start", tie_schema("the end at its origin")},
+            {"tie_end", tie_schema("the other end (`end`); tied, it is held whatever hold_end says")},
             {"weight", number(0.01, 50, "Kilograms a metre: 0.01 string, 0.3 a rope (the default), 3 a chain, 50 a ship's chain. Lighter swings more in the wind.")}}},
           {"description", "Rope settings (shape rope): a washing line, a chain across a gate, a bell pull, a hanging chain. It sags under its weight, "
                           "swings in the weather's wind, is thrown by blasts (impact, push_ropes) and lies on the terrain under it, within 80 m of the "
-                          "camera; farther off it holds still. Scale is unused. It carries no load and nothing collides with it (it is seen, not climbed). "
+                          "camera; farther off it holds still. Scale is unused. Tie an end to an entity (tie_start, tie_end) and it goes with it, and holds back what falls "
+                          "(body dynamic): that hangs, swings or is towed on it. Nothing collides with it (it is seen, not climbed). "
                           "Uses base_color, roughness and metallic."}}},
         {"swing",
          {{"type", "object"},
@@ -732,6 +761,72 @@ std::string apply_parts(const Json& parts, Entity& e, EditorState& state) {
 }
 
 // Returns what is wrong (and may have changed `e` partly), or "".
+// An end of the rope `e` tied as asked: to `to` (0: let go; none: what it is tied to now, or else what
+// its end is nearest to), at `at` (none: where that end is now, brought onto the thing's box).
+std::string tie_rope(const Json& ask, Entity& e, bool start, EditorState& state) {
+    world::RopeTie& tie = start ? e.rope.tie_start : e.rope.tie_end;
+    if (ask.is_null()) {
+        tie = {};
+        return {};
+    }
+    const Vec3 out = start ? Vec3{} : rotate(e.transform.rotation, e.rope.end);
+    const DVec3 end = e.transform.position + DVec3{static_cast<double>(out.x), static_cast<double>(out.y), static_cast<double>(out.z)};
+    KitReaches kits;
+    std::optional<NearestOn> on;
+    const Entity* thing = nullptr;
+    world::RopeTie now = tie;
+    if (ask.contains("to") || ask.contains("part")) {
+        if (ask.contains("to") && ask.contains("part")) return "give `to` or `part`, not both";
+        EntityId to = 0;
+        if (ask.contains("part")) {
+            const u64 part = ask["part"].get<u64>();
+            to = world::tied_to(state.scene, e, {0, part, {}});
+            if (to == 0) return "no part " + std::to_string(part) + " in the rope's own prefab instance: give `to`, an entity's id";
+        } else {
+            to = ask["to"].get<EntityId>();
+        }
+        if (to == 0) {
+            tie = {};
+            return {};
+        }
+        if (to == e.id) return "a rope cannot be tied to itself";
+        thing = state.scene.find(to);
+        if (thing == nullptr) return "no entity with id " + std::to_string(to);
+        if (world::hangs(thing->shape)) return "entity " + std::to_string(to) + " is a rope or cloth: tie it to a solid thing";
+        now = {to, 0, {}};
+        if (!ask.contains("at")) {
+            on = nearest_on(state.scene, state.meshes, *thing, end, std::numeric_limits<float>::max(), kits);
+            if (!on) return "entity " + std::to_string(to) + " has nothing to tie to: give `at`";
+        }
+    } else if (world::tied_to(state.scene, e, tie) == 0 || state.scene.find(world::tied_to(state.scene, e, tie)) == nullptr) {
+        // What the end touches, or is nearest to within k_rope_tie_reach (of two as near, the smaller:
+        // a crate on a floor, not the floor).
+        float best = k_rope_tie_reach, best_size = 0.0f;
+        for (const Entity& other : state.scene.entities()) {
+            if (other.id == e.id || !other.visible) continue;
+            const std::optional<NearestOn> there = nearest_on(state.scene, state.meshes, other, end, std::min(best + 0.01f, k_rope_tie_reach), kits);
+            if (!there || !(there->off < best - 0.01f || thing == nullptr || there->size < best_size)) continue;
+            best = std::min(best, there->off);
+            best_size = there->size;
+            thing = &other;
+            on = there;
+        }
+        if (thing == nullptr) return "nothing within " + std::to_string(static_cast<int>(k_rope_tie_reach)) + " m of that end: give `to`, the entity's id";
+        now = {thing->id, 0, {}};
+    }
+    if (ask.contains("at")) {
+        now.at = {ask["at"][0].get<float>(), ask["at"][1].get<float>(), ask["at"][2].get<float>()};
+    } else if (on) {
+        now.at = on->at;
+    }
+    // (One of its own prefab instance: by its part, so that every instance's rope goes with its own.)
+    if (thing != nullptr && !e.prefab.name.empty() && thing->prefab.name == e.prefab.name && thing->prefab.instance == e.prefab.instance) {
+        now = {0, thing->prefab.part, now.at};
+    }
+    tie = now;
+    return world::rope_problem(e.rope);
+}
+
 std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
     const std::string mesh_before = e.mesh;
     if (args.contains("name")) e.name = args["name"].get<std::string>();
@@ -935,6 +1030,15 @@ std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
         // A new file brings its look, under what the arguments give (giving
         // the same file again keeps the look the entity has).
         if (e.mesh != mesh_before) take_file_look(*loaded.mesh, e.material, args);
+    }
+    if (args.contains("rope")) {
+        const Json& p = args["rope"];
+        // (Its ends are tied last: where they are is asked of its place and `end` as given.)
+        for (const bool start : {true, false}) {
+            const char* const key = start ? "tie_start" : "tie_end";
+            if (!p.contains(key)) continue;
+            if (std::string why = tie_rope(p[key], e, start, state); !why.empty()) return "rope " + std::string(key) + ": " + why;
+        }
     }
     if (args.contains("parts")) {
         if (std::string bad = apply_parts(args["parts"], e, state); !bad.empty()) return bad;
