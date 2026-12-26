@@ -19,9 +19,11 @@
 #include "giant/world/ground_recipe.h"
 #include "giant/world/terrain.h"
 
+#include <algorithm>
 #include <map>
 #include <optional>
 #include <span>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -719,6 +721,24 @@ constexpr float k_max_kit_strength = 1e9f;
 // share of its strength: a pane a person leans on holds, one bumped by a giant shatters.
 constexpr float k_glass_strength_share = 0.02f;
 
+struct Kit;
+
+// The other ways a kit is cut to break (Kit::other_cuts): copied and compared as one thing, whole kits
+// being compared every frame.
+class KitCuts {
+public:
+    bool empty() const { return m_kits == nullptr; }
+    usize size() const;
+    const Kit& operator[](usize i) const;
+    const Kit* begin() const;
+    const Kit* end() const;
+    void set(std::vector<Kit> kits);
+    bool operator==(const KitCuts& other) const;
+
+private:
+    std::shared_ptr<const std::vector<Kit>> m_kits; // never an empty one
+};
+
 struct Kit {
     std::string name; // unique in the scene
     std::vector<KitPiece> pieces;
@@ -749,8 +769,47 @@ struct Kit {
     // Its uncut piece's look is its own, not its file's (a tint given to the wall it was made of): kept when
     // the file is exported anew and cut again.
     bool own_look = false;
+    // How many ways it is cut to break, its own pieces the first, so that placements side by side do not
+    // break alike: 0 as many as suits it (default_kit_cuts), 1 the one.
+    u32 cuts = 0;
+    // The others: each this kit in all but its pieces and its name (match_cuts), which no list shows. Each
+    // placement breaks by one of them all, always the same (cut_for).
+    KitCuts other_cuts{};
     bool operator==(const Kit&) const = default;
 };
+inline constexpr u32 k_most_kit_cuts = 8;
+// Four, fewer for a kit of hundreds of pieces (a whole building: seldom two side by side).
+u32 default_kit_cuts(usize pieces);
+// The kit as placement `id` of it breaks: `kit` or one of its other cuts. Pieces of a placement (by their
+// index: sim::PiecePose, KeptPiece) are this kit's.
+const Kit& cut_for(const Kit& kit, u64 id);
+// Its other cuts' names and settings made as its own (after any change to those).
+void match_cuts(Kit& kit);
+// The kit's own name of one of its cuts' (any other name: the same).
+std::string_view name_of_kit(std::string_view cut);
+// Each piece of a kit, its other cuts' too.
+template <typename F>
+void each_piece(const Kit& kit, F&& f) {
+    for (const KitPiece& p : kit.pieces) f(p);
+    for (const Kit& cut : kit.other_cuts) {
+        for (const KitPiece& p : cut.pieces) f(p);
+    }
+}
+template <typename F>
+void each_piece(Kit& kit, F&& f) {
+    for (KitPiece& p : kit.pieces) f(p);
+    if (kit.other_cuts.empty()) return;
+    std::vector<Kit> cuts(kit.other_cuts.begin(), kit.other_cuts.end());
+    for (Kit& cut : cuts) {
+        for (KitPiece& p : cut.pieces) f(p);
+    }
+    // (Nothing changed: still the one thing its copies hold, told the same at a glance.)
+    if (!std::equal(cuts.begin(), cuts.end(), kit.other_cuts.begin())) kit.other_cuts.set(std::move(cuts));
+}
+// The same pieces, in every way they are cut (whatever their settings).
+bool same_pieces(const Kit& a, const Kit& b);
+// Whether a kit may be called this: no control characters (its cuts are told by one).
+bool kit_name_ok(std::string_view name);
 // The blow a kit's piece takes before it comes loose (N s): its own (KitPiece::strength), else the
 // kit's, a glass piece's k_glass_strength_share of it. A piece out of range: the kit's.
 float piece_strength(const Kit& kit, usize piece);
@@ -1619,6 +1678,8 @@ public:
     // load_scene keep them so).
     std::vector<Kit> kits;
     const Kit* find_kit(std::string_view name) const;
+    // What a placement is made of: its kit, as it breaks (cut_for); null: the scene has no such kit.
+    const Kit* kit_of(const Entity& placement) const;
     // By name, in creation order; names unique (prefab.h).
     std::vector<Prefab> prefabs;
     const Prefab* find_prefab(std::string_view name) const;

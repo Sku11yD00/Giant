@@ -60,7 +60,7 @@ sim::Ballistics::Target PhysicsState::target_of(const sim::RayHit& hit) const {
             out.surface = e->material.surface;
             return out;
         }
-        const world::Kit* kit = m_scene_at->find_kit(e->kit);
+        const world::Kit* kit = m_scene_at->kit_of(*e);
         if (kit != nullptr && owner.piece && *owner.piece < kit->pieces.size()) {
             out.surface = kit->pieces[*owner.piece].material.surface;
         }

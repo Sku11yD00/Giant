@@ -2382,6 +2382,7 @@ void EditorPanels::draw_properties() {
             }
             if (const world::Kit* kit = m_state.scene.find_kit(e->kit)) {
                 ImGui::TextDisabled("%zu pieces (their own materials)", kit->pieces.size());
+                if (!kit->other_cuts.empty()) ImGui::TextDisabled("Breaks in one of %zu ways", kit->other_cuts.size() + 1);
             }
         }
         if (e->shape == world::Shape::decal) {

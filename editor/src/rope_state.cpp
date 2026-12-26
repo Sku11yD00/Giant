@@ -223,13 +223,13 @@ u64 kits_hash(const world::Scene& scene) {
         mix(h, kit.name.data(), kit.name.size());
         const usize count = kit.pieces.size();
         mix(h, &count, sizeof(count));
-        for (const world::KitPiece& p : kit.pieces) {
+        world::each_piece(kit, [&h](const world::KitPiece& p) {
             const int shape = static_cast<int>(p.shape);
             mix(h, &shape, sizeof(shape));
             mix(h, &p.transform.position, sizeof(p.transform.position));
             mix(h, &p.transform.rotation, sizeof(p.transform.rotation));
             mix(h, &p.transform.scale, sizeof(p.transform.scale));
-        }
+        });
     }
     return h;
 }
@@ -333,7 +333,7 @@ void RopeState::set_movers(const world::Scene& scene, std::span<const Poses* con
         if (m_loose != nullptr) {
             for (const auto& [id, pieces] : *m_loose) {
                 const world::Entity* e = scene.find(id);
-                const world::Kit* kit = e != nullptr ? scene.find_kit(e->kit) : nullptr;
+                const world::Kit* kit = e != nullptr ? scene.kit_of(*e) : nullptr;
                 if (kit == nullptr) continue;
                 for (const sim::PiecePose& p : pieces) {
                     if (p.piece >= kit->pieces.size()) continue;
@@ -368,7 +368,7 @@ void rope_solids(const world::Scene& scene, const world::Entity& e, const std::v
     // A kit placement: a body whenever it has one at all (it never falls whole), each piece where the renderer
     // and physics place it (its offset scaled by the placement's scale, then turned and moved with it).
     if (e.body == world::BodyKind::none || e.swing.on) return;
-    const world::Kit* kit = scene.find_kit(e.kit);
+    const world::Kit* kit = scene.kit_of(e);
     if (kit == nullptr) return;
     const Vec3& ps = e.transform.scale;
     // (The loose ones come in piece order: walked alongside. Out of order, each is looked for.)

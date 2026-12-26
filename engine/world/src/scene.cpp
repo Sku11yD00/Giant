@@ -91,6 +91,67 @@ float surface_density(Surface s) {
     return 1000.0f;
 }
 
+usize KitCuts::size() const { return m_kits != nullptr ? m_kits->size() : 0; }
+const Kit& KitCuts::operator[](usize i) const { return (*m_kits)[i]; }
+const Kit* KitCuts::begin() const { return m_kits != nullptr ? m_kits->data() : nullptr; }
+const Kit* KitCuts::end() const { return m_kits != nullptr ? m_kits->data() + m_kits->size() : nullptr; }
+void KitCuts::set(std::vector<Kit> kits) {
+    m_kits = kits.empty() ? nullptr : std::make_shared<const std::vector<Kit>>(std::move(kits));
+}
+bool KitCuts::operator==(const KitCuts& other) const {
+    return m_kits == other.m_kits || (m_kits != nullptr && other.m_kits != nullptr && *m_kits == *other.m_kits);
+}
+
+namespace {
+constexpr char k_cut_name = '\x1f'; // between a kit's name and which of its other cuts it is
+}
+
+u32 default_kit_cuts(usize pieces) { return static_cast<u32>(std::clamp<usize>(1000 / std::max<usize>(pieces, 1), 2, 4)); }
+
+const Kit& cut_for(const Kit& kit, u64 id) {
+    if (kit.other_cuts.empty()) return kit;
+    u64 h = id * 0x9E3779B97F4A7C15ull; // (ids side by side, any of them)
+    h ^= h >> 32;
+    h *= 0xD6E8FEB86659FD93ull;
+    h ^= h >> 32;
+    const usize n = static_cast<usize>(h % (kit.other_cuts.size() + 1));
+    return n == 0 ? kit : kit.other_cuts[n - 1];
+}
+
+void match_cuts(Kit& kit) {
+    if (kit.other_cuts.empty()) return;
+    std::vector<Kit> cuts(kit.other_cuts.begin(), kit.other_cuts.end());
+    for (usize n = 0; n < cuts.size(); ++n) {
+        std::vector<KitPiece> pieces = std::move(cuts[n].pieces);
+        Kit& cut = cuts[n];
+        cut = Kit{};
+        cut.name = kit.name + k_cut_name + std::to_string(n + 2);
+        cut.pieces = std::move(pieces);
+        cut.breakable = kit.breakable;
+        cut.strength = kit.strength;
+        cut.hold = kit.hold;
+        cut.break_effects = kit.break_effects;
+        cut.bend = kit.bend;
+        cut.burns = kit.burns;
+        cut.joins = kit.joins;
+        cut.own_look = kit.own_look;
+        cut.cuts = 1;
+    }
+    kit.other_cuts.set(std::move(cuts));
+}
+
+bool same_pieces(const Kit& a, const Kit& b) {
+    if (!(a.pieces == b.pieces)) return false;
+    return a.other_cuts == b.other_cuts || std::equal(a.other_cuts.begin(), a.other_cuts.end(), b.other_cuts.begin(), b.other_cuts.end(),
+                                                      [](const Kit& x, const Kit& y) { return x.pieces == y.pieces; });
+}
+
+bool kit_name_ok(std::string_view name) {
+    return std::none_of(name.begin(), name.end(), [](char c) { return static_cast<unsigned char>(c) < 0x20; });
+}
+
+std::string_view name_of_kit(std::string_view cut) { return cut.substr(0, cut.rfind(k_cut_name)); }
+
 bool has_whole(const Kit& kit) {
     return std::any_of(kit.pieces.begin(), kit.pieces.end(), [](const KitPiece& p) { return p.whole; });
 }
@@ -469,6 +530,11 @@ const Kit* Scene::find_kit(std::string_view name) const {
         }
     }
     return nullptr;
+}
+
+const Kit* Scene::kit_of(const Entity& placement) const {
+    const Kit* kit = placement.shape == Shape::kit ? find_kit(placement.kit) : nullptr;
+    return kit != nullptr ? &cut_for(*kit, placement.id) : nullptr;
 }
 
 Kit* Scene::find_kit(std::string_view name) {
@@ -918,7 +984,7 @@ u32 kit_cut(const Kit& kit) {
 bool Scene::cut_as(const KeptKit& kept) const {
     if (kept.cut == 0) return true;
     const Kit* kit = find_kit(kept.kit);
-    return kit == nullptr || kit_cut(*kit) == kept.cut;
+    return kit == nullptr || kit_cut(cut_for(*kit, kept.entity)) == kept.cut;
 }
 
 const KeptKit* Scene::kept_kit(EntityId id, const Transform* placed) const {
@@ -1618,29 +1684,33 @@ Json lighting_json(const Lighting& l) {
     };
 }
 
+Json kit_pieces_json(std::span<const KitPiece> all) {
+    Json pieces = Json::array();
+    for (const KitPiece& p : all) {
+        Json piece = {{"name", p.name}};
+        write_look(piece, p.shape, p.mesh, {}, p.transform, p.material, p.decal);
+        if (!(p.lamp == Lamp{})) piece["lamp"] = lamp_json(p.lamp);
+        if (p.parent != k_no_parent) piece["parent"] = p.parent;
+        if (p.level != 0) piece["level"] = p.level;
+        if (p.whole) piece["whole"] = true;
+        if (!p.hull.empty()) {
+            Json hull = Json::array();
+            for (const Vec3& v : p.hull) hull.push_back(vec3_json(v));
+            piece["hull"] = std::move(hull);
+            if (!p.hull_parts.empty()) piece["hull_parts"] = p.hull_parts;
+        }
+        if (p.strength != 0.0f) piece["strength"] = p.strength;
+        if (p.support) piece["support"] = true;
+        if (p.anchor) piece["anchor"] = true;
+        pieces.push_back(std::move(piece));
+    }
+    return pieces;
+}
+
 Json kits_json(std::span<const Kit> kits) {
     Json out = Json::array();
     for (const Kit& k : kits) {
-        Json pieces = Json::array();
-        for (const KitPiece& p : k.pieces) {
-            Json piece = {{"name", p.name}};
-            write_look(piece, p.shape, p.mesh, {}, p.transform, p.material, p.decal);
-            if (!(p.lamp == Lamp{})) piece["lamp"] = lamp_json(p.lamp);
-            if (p.parent != k_no_parent) piece["parent"] = p.parent;
-            if (p.level != 0) piece["level"] = p.level;
-            if (p.whole) piece["whole"] = true;
-            if (!p.hull.empty()) {
-                Json hull = Json::array();
-                for (const Vec3& v : p.hull) hull.push_back(vec3_json(v));
-                piece["hull"] = std::move(hull);
-                if (!p.hull_parts.empty()) piece["hull_parts"] = p.hull_parts;
-            }
-            if (p.strength != 0.0f) piece["strength"] = p.strength;
-            if (p.support) piece["support"] = true;
-            if (p.anchor) piece["anchor"] = true;
-            pieces.push_back(std::move(piece));
-        }
-        Json kit = {{"name", k.name}, {"pieces", std::move(pieces)}};
+        Json kit = {{"name", k.name}, {"pieces", kit_pieces_json(k.pieces)}};
         if (k.breakable) kit["breakable"] = true;
         if (k.strength != 0.0f) kit["strength"] = k.strength;
         if (k.hold != 1.0f) kit["hold"] = k.hold;
@@ -1649,6 +1719,12 @@ Json kits_json(std::span<const Kit> kits) {
         if (k.burns != 1.0f) kit["burns"] = k.burns;
         if (!k.joins) kit["joins"] = false;
         if (k.own_look) kit["own_look"] = true;
+        if (k.cuts != 0) kit["cuts"] = k.cuts;
+        if (!k.other_cuts.empty()) {
+            Json cuts = Json::array();
+            for (const Kit& cut : k.other_cuts) cuts.push_back(kit_pieces_json(cut.pieces));
+            kit["other_cuts"] = std::move(cuts);
+        }
         out.push_back(std::move(kit));
     }
     return out;
@@ -4804,42 +4880,46 @@ void read_breakable_piece(Reader& r, const std::string& path, KitPiece& p, usize
     (void)error;
 }
 
+// A kit's pieces, or those of another of its cuts, under `key` of it.
+void read_kit_pieces(Reader& r, const Json& pieces, const std::string& path, const std::string& key, std::vector<KitPiece>& out, std::string& error) {
+    if (!pieces.is_array() || pieces.empty() || pieces.size() > k_max_kit_pieces) {
+        r.fail(key, "must be an array of 1 to " + std::to_string(k_max_kit_pieces) + " pieces");
+    } else {
+        std::vector<usize> cut_from(pieces.size(), 0); // pieces cut from each
+        for (usize i = 0; i < pieces.size() && error.empty(); ++i) {
+            const std::string piece_path = path + "." + key + "[" + std::to_string(i) + "]";
+            KitPiece p;
+            Reader pr(pieces[i], piece_path, error);
+            pr.string("name", p.name, false, k_max_name_bytes);
+            read_look(pr, piece_path, p.shape, p.mesh, nullptr, p.transform, p.material, p.decal, error);
+            read_lamp(pr, piece_path, p.lamp, error);
+            read_breakable_piece(pr, piece_path, p, i, error);
+            if (pr.ok() && p.parent != k_no_parent) {
+                // Cut from a piece that can come loose (not the uncut look), a level below it, and
+                // no more pieces under one than a file may cut (breakable.h's 64).
+                const KitPiece& from = out[p.parent];
+                if (from.whole) pr.fail("parent", "must not be a whole piece (nothing is cut from the uncut look)");
+                if (pr.ok() && p.level != 0 && from.level != 0 && p.level != from.level + 1) {
+                    pr.fail("level", "must be one below its parent's (" + std::to_string(from.level + 1) + ")");
+                }
+                if (pr.ok() && ++cut_from[p.parent] > k_max_piece_children) {
+                    pr.fail("parent", "has more than " + std::to_string(k_max_piece_children) + " pieces cut from it");
+                }
+            }
+            pr.finish();
+            out.push_back(std::move(p));
+        }
+    }
+}
+
 void read_kit(const Json& json, const std::string& path, Kit& k, std::string& error) {
     Reader r(json, path, error);
     r.string("name", k.name, true, k_max_name_bytes);
+    if (r.ok() && !kit_name_ok(k.name)) r.fail("name", "must have no control characters");
     if (r.ok() && k.name.empty()) {
         r.fail("name", "must not be empty");
     }
-    if (const Json* pieces = r.get("pieces", true); pieces != nullptr && r.ok()) {
-        if (!pieces->is_array() || pieces->empty() || pieces->size() > k_max_kit_pieces) {
-            r.fail("pieces", "must be an array of 1 to " + std::to_string(k_max_kit_pieces) + " pieces");
-        } else {
-            std::vector<usize> cut_from(pieces->size(), 0); // pieces cut from each
-            for (usize i = 0; i < pieces->size() && error.empty(); ++i) {
-                const std::string piece_path = path + ".pieces[" + std::to_string(i) + "]";
-                KitPiece p;
-                Reader pr((*pieces)[i], piece_path, error);
-                pr.string("name", p.name, false, k_max_name_bytes);
-                read_look(pr, piece_path, p.shape, p.mesh, nullptr, p.transform, p.material, p.decal, error);
-                read_lamp(pr, piece_path, p.lamp, error);
-                read_breakable_piece(pr, piece_path, p, i, error);
-                if (pr.ok() && p.parent != k_no_parent) {
-                    // Cut from a piece that can come loose (not the uncut look), a level below it, and
-                    // no more pieces under one than a file may cut (breakable.h's 64).
-                    const KitPiece& from = k.pieces[p.parent];
-                    if (from.whole) pr.fail("parent", "must not be a whole piece (nothing is cut from the uncut look)");
-                    if (pr.ok() && p.level != 0 && from.level != 0 && p.level != from.level + 1) {
-                        pr.fail("level", "must be one below its parent's (" + std::to_string(from.level + 1) + ")");
-                    }
-                    if (pr.ok() && ++cut_from[p.parent] > k_max_piece_children) {
-                        pr.fail("parent", "has more than " + std::to_string(k_max_piece_children) + " pieces cut from it");
-                    }
-                }
-                pr.finish();
-                k.pieces.push_back(std::move(p));
-            }
-        }
-    }
+    if (const Json* pieces = r.get("pieces", true); pieces != nullptr && r.ok()) read_kit_pieces(r, *pieces, path, "pieces", k.pieces, error);
     r.boolean("breakable", k.breakable);
     r.number("strength", k.strength, 0, k_max_kit_strength);
     r.number("hold", k.hold, 0, k_max_kit_hold);
@@ -4848,6 +4928,23 @@ void read_kit(const Json& json, const std::string& path, Kit& k, std::string& er
     r.number("burns", k.burns, 0, k_max_kit_burns);
     r.boolean("joins", k.joins);
     r.boolean("own_look", k.own_look);
+    if (const Json* cuts = r.get("cuts", false); cuts != nullptr) {
+        if (!cuts->is_number_unsigned() || cuts->get<u64>() == 0 || cuts->get<u64>() > k_most_kit_cuts) {
+            r.fail("cuts", "must be a whole number from 1 to " + std::to_string(k_most_kit_cuts));
+        } else {
+            k.cuts = cuts->get<u32>();
+        }
+    }
+    if (const Json* others = r.get("other_cuts", false); others != nullptr && r.ok()) {
+        if (!others->is_array() || others->size() >= k_most_kit_cuts) {
+            r.fail("other_cuts", "must be an array of at most " + std::to_string(k_most_kit_cuts - 1) + " cuts, each an array of pieces");
+        } else {
+            std::vector<Kit> cuts(others->size());
+            for (usize i = 0; i < cuts.size() && r.ok(); ++i) read_kit_pieces(r, (*others)[i], path, "other_cuts[" + std::to_string(i) + "]", cuts[i].pieces, error);
+            k.other_cuts.set(std::move(cuts));
+            match_cuts(k);
+        }
+    }
     r.finish();
 }
 

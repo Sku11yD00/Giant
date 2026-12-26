@@ -1367,7 +1367,7 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
             continue;
         }
         emit_lamp(e->lamp, at, cell, lamp_shadow_id(e->lamp, id, 0)); // the placement's own, then its pieces'
-        const world::Kit* kit = scene.find_kit(e->kit);
+        const world::Kit* kit = scene.kit_of(*e);
         if (kit == nullptr) {
             slot();
             continue;
@@ -1607,7 +1607,7 @@ bool rebuild_moved(const world::Scene& scene, const MeshLibrary& meshes, SceneFr
         const bool moves = entity_moves(out, *e);
         const render::Blotches blotches = entity_blotches(*e, moves);
         if (e->shape == world::Shape::kit) {
-            const world::Kit* kit = scene.find_kit(e->kit);
+            const world::Kit* kit = scene.kit_of(*e);
             const u32 own_lamp = e->lamp.on ? 1u : 0u;
             if (kit == nullptr) {
                 if (slot->count == 0 && slot->decals == 0 && slot->lights == own_lamp) {
@@ -2013,6 +2013,10 @@ void place_figures(SceneFrame& out, SceneFrame::Cell& cell) {
 
 bool same_kit(const world::Kit& a, const world::Kit& b) {
     if (a.name != b.name || a.pieces.size() != b.pieces.size()) {
+        return false;
+    }
+    if (!(a.other_cuts == b.other_cuts) && !std::equal(a.other_cuts.begin(), a.other_cuts.end(), b.other_cuts.begin(), b.other_cuts.end(),
+                                                       [](const world::Kit& x, const world::Kit& y) { return x.pieces == y.pieces; })) {
         return false;
     }
     for (usize i = 0; i < a.pieces.size(); ++i) {

@@ -23,7 +23,7 @@ std::optional<Frame> frame_of(const world::Scene& scene, const sim::ScenePhysics
     if (const std::optional<world::Transform> driven = bodies.driven_at(e.id)) at = *driven; // (a cutscene's)
     if (piece == DamageMarks::k_no_piece) return Frame{at.position, normalize(at.rotation)};
     if (e.shape != world::Shape::kit) return std::nullopt;
-    const world::Kit* kit = scene.find_kit(e.kit);
+    const world::Kit* kit = scene.kit_of(e);
     if (kit == nullptr || piece >= kit->pieces.size()) return std::nullopt;
     if (const auto loose = bodies.piece_poses().find(e.id); loose != bodies.piece_poses().end()) {
         // (In piece order.)
@@ -187,7 +187,7 @@ std::optional<DamageMarks::Frame> DamageMarks::frame(const world::Scene& scene, 
 std::optional<u32> DamageMarks::nearest_piece(const world::Scene& scene, const sim::ScenePhysics& bodies, world::EntityId entity,
                                               const DVec3& point, float* far_off) {
     const world::Entity* e = scene.find(entity);
-    const world::Kit* kit = e != nullptr && e->shape == world::Shape::kit ? scene.find_kit(e->kit) : nullptr;
+    const world::Kit* kit = e != nullptr && e->shape == world::Shape::kit ? scene.kit_of(*e) : nullptr;
     if (kit == nullptr) return std::nullopt;
     std::optional<u32> best;
     float nearest = 0.0f;
@@ -227,7 +227,7 @@ bool DamageMarks::add(const world::Scene& scene, const sim::ScenePhysics& bodies
     std::optional<Box> bounds; // how far it reaches in its own frame, where that is known
     const u32 piece = e->shape == world::Shape::kit && blow.piece ? *blow.piece : k_no_piece;
     if (e->shape == world::Shape::kit) {
-        const world::Kit* kit = scene.find_kit(e->kit);
+        const world::Kit* kit = scene.kit_of(*e);
         if (kit == nullptr || piece >= kit->pieces.size()) return false;
         const world::KitPiece& p = kit->pieces[piece];
         material = &p.material;
@@ -343,7 +343,7 @@ std::optional<DamageMarks::Placed> DamageMarks::placed(const world::Scene& scene
     if (e == nullptr || !e->visible) return std::nullopt;
     Box b;
     if (e->shape == world::Shape::kit) {
-        const world::Kit* kit = scene.find_kit(e->kit);
+        const world::Kit* kit = scene.kit_of(*e);
         if (kit == nullptr || !piece || *piece >= kit->pieces.size()) return std::nullopt;
         const world::KitPiece& p = kit->pieces[*piece];
         if (p.whole || (p.parent != world::k_no_parent && !is_split(bodies, entity, p.parent))) return std::nullopt;
@@ -393,7 +393,7 @@ void DamageMarks::decals(const world::Scene& scene, const sim::ScenePhysics& bod
         // (A piece's marks lie one after another as often as not: its frame looked up once a run.)
         u32 of = k_no_piece - 1;
         std::optional<Frame> frame;
-        const world::Kit* kit = e->shape == world::Shape::kit ? scene.find_kit(e->kit) : nullptr;
+        const world::Kit* kit = e->shape == world::Shape::kit ? scene.kit_of(*e) : nullptr;
         const bool broken = kit != nullptr && bodies.piece_poses().contains(e->id);
         Families families;
         const auto gone = [&](Mark& m) {

@@ -246,6 +246,119 @@ GIANT_TEST("joined: from outside each placement's pieces are its own, and stoppi
     GIANT_CHECK(t.follow.stats().joined == a.size());
 }
 
+GIANT_TEST("joined: rubble saved lying on nothing comes down once something stirs; what lies on something stays") {
+    Town t;
+    const EntityId hangs = t.place("floor", {0.0, 0.0, 0.0}), lies = t.place("floor", {20.0, 0.0, 0.0}), other = t.place("wall", {60.0, 0.0, 0.0});
+    // A shelf: a thin wall 3 m tall, on it a slab lying across by a hand's breadth of its width.
+    Entity shelf;
+    shelf.shape = world::Shape::cube;
+    shelf.transform.position = {30.7, 1.5, 0.0};
+    shelf.transform.scale = {0.12f, 3.0f, 4.0f};
+    t.scene.add(shelf);
+    t.run(5);
+    world::CellDamage cell;
+    const auto kept_at = [&](EntityId id, std::initializer_list<DVec3> at) {
+        world::KeptKit k;
+        const Entity& e = *t.scene.find(id);
+        k.entity = id;
+        k.kit = e.kit;
+        k.position = e.transform.position;
+        k.rotation = e.transform.rotation;
+        k.scale = e.transform.scale;
+        u32 i = 0;
+        for (const DVec3& p : at) {
+            world::KeptPiece piece;
+            piece.piece = i++;
+            piece.position = p;
+            piece.scale = {2.0f, 0.2f, 2.0f};
+            k.pieces.push_back(piece);
+        }
+        cell.kits.push_back(k);
+    };
+    kept_at(hangs, {{0.0, 6.0, 8.0}, {1.0, 6.15, 8.5}});
+    kept_at(lies, {{20.0, 0.1, 8.0}, {30.0, 3.1, 0.0}, {30.2, 3.3, 0.1}});
+    world::sort_damage(cell);
+    t.scene.set_damage(world::cell_of({0.0, 0.0, 0.0}), cell);
+    t.run(200);
+    const auto y = [&](EntityId id, u32 piece) {
+        for (const PiecePose& p : t.follow.piece_poses().at(id)) {
+            if (p.piece == piece) return p.at.position.y;
+        }
+        return -1.0;
+    };
+    t.out({other});
+    t.run(900);
+    std::printf("  hung at %.2f %.2f, lay at %.2f %.2f %.2f\n", y(hangs, 0), y(hangs, 1), y(lies, 0), y(lies, 1), y(lies, 2));
+    GIANT_CHECK(y(hangs, 0) < 0.5 && y(hangs, 1) < 0.6);
+    GIANT_CHECK(std::fabs(y(lies, 0) - 0.1) < 0.01 && std::fabs(y(lies, 1) - 3.1) < 0.01 && std::fabs(y(lies, 2) - 3.3) < 0.01);
+    GIANT_CHECK(t.physics.stats().active == 0);
+}
+
+// The wall cut other ways too: into 2, 12 and 24 panels.
+void cut_other_ways(world::Kit& k) {
+    std::vector<world::Kit> cuts;
+    for (const auto& [across, up] : {std::pair{2, 1}, std::pair{4, 3}, std::pair{6, 4}}) {
+        std::vector<world::KitPiece> p;
+        const Vec3 size{4.0f / static_cast<float>(across), 3.0f / static_cast<float>(up), 0.2f};
+        for (int y = 0; y < up; ++y) {
+            for (int x = 0; x < across; ++x) p.push_back(cube({(x + 0.5) * 4.0 / across - 2.0, (y + 0.5) * 3.0 / up, 0.0}, size));
+        }
+        cuts.push_back(kit("", std::move(p)));
+    }
+    k.other_cuts.set(std::move(cuts));
+    world::match_cuts(k);
+}
+
+GIANT_TEST("joined: each wall breaks by its own cut of several, saved, loaded and wrecked further by the same") {
+    Town t;
+    cut_other_ways(t.scene.kits[0]);
+    const std::vector<EntityId> a = t.tower(3);
+    std::vector<usize> cuts;
+    for (const EntityId id : a) {
+        const world::Kit* k = t.scene.kit_of(*t.scene.find(id));
+        if (k->name != "floor" && std::find(cuts.begin(), cuts.end(), k->pieces.size()) == cuts.end()) cuts.push_back(k->pieces.size());
+    }
+    GIANT_CHECK(cuts.size() == 4);
+    t.run(5);
+    // All of its pieces out of one wall after another, by its own cut's count.
+    const auto whole_out = [&t](EntityId id) {
+        std::vector<ScenePhysics::Strike> strikes;
+        const u32 n = static_cast<u32>(t.scene.kit_of(*t.scene.find(id))->pieces.size());
+        for (u32 p = 0; p < n + 5; ++p) strikes.push_back({id, p, 1.0e6f, {0.0f, 0.0f, 1.0f}, 2.0f}); // (some it has not)
+        t.follow.strike(strikes);
+        return n;
+    };
+    usize out = 0;
+    for (const usize i : {usize{0}, usize{2}}) {
+        const u32 n = whole_out(a[i]);
+        GIANT_CHECK(t.down(a[i]) == n);
+        out += n;
+    }
+    t.run(400);
+    GIANT_CHECK(t.down(a) >= out && t.follow.stats().joined == a.size());
+    const usize was = t.down(a);
+    world::Damage kept;
+    for (const world::KeptKit& k : t.follow.damage()) {
+        const Entity& e = *t.scene.find(k.entity);
+        GIANT_CHECK(k.kit == e.kit && t.scene.cut_as(k) && k.pieces.size() == t.down(k.entity));
+        for (const world::KeptPiece& p : k.pieces) GIANT_CHECK(p.piece < t.scene.kit_of(e)->pieces.size());
+        kept[world::cell_of(k.position)].kits.push_back(k);
+    }
+    for (auto& [c, d] : kept) {
+        world::sort_damage(d);
+        t.scene.set_damage(c, d);
+    }
+    t.run(5);
+    GIANT_CHECK(t.down(a) == was && t.down(a[0]) == t.scene.kit_of(*t.scene.find(a[0]))->pieces.size());
+    for (usize i = 0; i < 12; ++i) {
+        if (i % 6 < 4) whole_out(a[i]);
+    }
+    t.run(500);
+    GIANT_CHECK(t.top({0.0, 0.0, 0.0}) < 5.0);
+    t.follow.reset_poses();
+    GIANT_CHECK(t.down(a) == was);
+}
+
 GIANT_TEST("joined: kept, saved and wrecked further") {
     Town t;
     const std::vector<EntityId> a = t.tower(3);

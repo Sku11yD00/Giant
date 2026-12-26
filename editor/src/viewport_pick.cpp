@@ -178,11 +178,13 @@ struct KitInfo {
     float reach = 0.0f;
 };
 
-KitInfo kit_info(const world::Scene& scene, const MeshLibrary* meshes, const std::string& name,
+KitInfo kit_info(const world::Scene& scene, const MeshLibrary* meshes, const world::Entity& e,
                  std::unordered_map<std::string_view, KitInfo>& cache) {
+    const world::Kit* const kit = scene.kit_of(e);
+    const std::string_view name = kit != nullptr ? std::string_view{kit->name} : std::string_view{e.kit};
     if (const auto found = cache.find(name); found != cache.end()) return found->second;
     KitInfo info;
-    info.kit = scene.find_kit(name);
+    info.kit = kit;
     if (info.kit != nullptr) {
         for (const world::KitPiece& p : info.kit->pieces) {
             const Vec3 at{static_cast<float>(p.transform.position.x), static_cast<float>(p.transform.position.y),
@@ -191,7 +193,7 @@ KitInfo kit_info(const world::Scene& scene, const MeshLibrary* meshes, const std
             info.reach = std::max(info.reach, length(at) + r);
         }
     }
-    cache.emplace(info.kit != nullptr ? std::string_view{info.kit->name} : std::string_view{name}, info);
+    cache.emplace(name, info);
     return info;
 }
 
@@ -230,7 +232,7 @@ std::optional<float> hit_entity(const world::Scene& scene, const world::Entity& 
         const std::optional<LocalRay> r = to_local(ray, e.transform.position, e.transform.rotation, scale);
         return r ? hit_shape(e.shape, e.mesh, e.cloth, meshes, *r, lim) : std::nullopt;
     }
-    const KitInfo info = kit_info(scene, meshes, e.kit, kits);
+    const KitInfo info = kit_info(scene, meshes, e, kits);
     if (info.kit == nullptr ||
         !may_hit(ray, e.transform.position, static_cast<double>(info.reach * largest(e.transform.scale)), limit)) {
         return std::nullopt;
@@ -317,7 +319,7 @@ Reach entity_reach(const world::Scene& scene, const MeshLibrary* meshes, const w
     const world::Transform& t = e.transform;
     if (e.shape == world::Shape::kit) {
         std::unordered_map<std::string_view, KitInfo> kits;
-        const KitInfo info = kit_info(scene, meshes, e.kit, kits);
+        const KitInfo info = kit_info(scene, meshes, e, kits);
         return {t.position, static_cast<double>(std::max(info.reach, 0.5f) * largest(t.scale))};
     }
     Vec3 lo = -k_half, hi = k_half;

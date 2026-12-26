@@ -90,7 +90,7 @@ float side_of(const Vec3& half) { return 4.0f * std::max({half.x * half.y, half.
 
 const world::Material* material_of(const world::Scene& scene, const world::Entity& e, u32 piece) {
     if (e.shape != world::Shape::kit) return piece == FireState::k_no_piece ? &e.material : nullptr;
-    const world::Kit* kit = scene.find_kit(e.kit);
+    const world::Kit* kit = scene.kit_of(e);
     return kit != nullptr && piece < kit->pieces.size() ? &kit->pieces[piece].material : nullptr;
 }
 
@@ -214,7 +214,7 @@ FireState::Spot* FireState::spot(const EditorState& state, world::EntityId entit
     if (e == nullptr || !e->visible) return nullptr;
     const world::Material* m = material_of(state.scene, *e, piece);
     if (m == nullptr || m->glass || !(takes_light(m->surface) > 0.0f)) return nullptr;
-    const world::Kit* kit = e->shape == world::Shape::kit ? state.scene.find_kit(e->kit) : nullptr;
+    const world::Kit* kit = e->shape == world::Shape::kit ? state.scene.kit_of(*e) : nullptr;
     if (kit != nullptr && !(kit->burns > 0.0f)) return nullptr;
     Spot s;
     s.entity = entity;
@@ -235,7 +235,7 @@ bool FireState::warm(const EditorState& state, world::EntityId entity, u32 piece
     if (m == nullptr || !(heat > 0.0f)) return false;
     Spot* s = spot(state, entity, piece);
     if (s == nullptr || s->lit || !(s->fuel > 0.0f)) return false;
-    const world::Kit* kit = e->shape == world::Shape::kit ? state.scene.find_kit(e->kit) : nullptr;
+    const world::Kit* kit = e->shape == world::Shape::kit ? state.scene.kit_of(*e) : nullptr;
     s->heat += heat * takes_light(m->surface) * (kit != nullptr ? kit->burns : 1.0f);
     if (s->heat < 1.0f) return false;
     s->heat = 1.0f;
@@ -246,12 +246,12 @@ bool FireState::warm(const EditorState& state, world::EntityId entity, u32 piece
 
 const FireState::House* FireState::house(const world::Entity& e, const world::Kit& kit) {
     for (const std::unique_ptr<House>& h : m_houses) {
-        if (h->kit == e.kit && h->pieces == kit.pieces.size() && h->scale == e.transform.scale) return h.get();
+        if (h->kit == kit.name && h->pieces == kit.pieces.size() && h->scale == e.transform.scale) return h.get();
     }
     if (m_tables_left == 0) return nullptr; // (its turn comes)
     --m_tables_left;
     if (m_houses.size() >= 256) m_houses.erase(m_houses.begin());
-    m_houses.push_back(std::make_unique<House>(House{e.kit, kit.pieces.size(), e.transform.scale, std::vector<std::vector<u32>>(kit.pieces.size())}));
+    m_houses.push_back(std::make_unique<House>(House{kit.name, kit.pieces.size(), e.transform.scale, std::vector<std::vector<u32>>(kit.pieces.size())}));
     House& h = *m_houses.back();
     // (In the kit's own frame, along x: each against those that begin before it ends.)
     struct Reach {
@@ -310,7 +310,7 @@ usize FireState::heat(EditorState& state, const DVec3& at, float radius, float h
         const auto loose = bodies.piece_poses().find(may.entity);
         // (Loose pieces of it may lie farther off than it reaches.)
         if (apart > static_cast<double>(radius) + may.reach + (loose != bodies.piece_poses().end() ? 200.0 : 0.0)) continue;
-        const world::Kit* kit = state.scene.find_kit(e->kit);
+        const world::Kit* kit = state.scene.kit_of(*e);
         if (kit == nullptr) continue;
         for (u32 i = 0; i < kit->pieces.size(); ++i) {
             if (!(takes_light(kit->pieces[i].material.surface) > 0.0f)) continue;
@@ -385,7 +385,7 @@ void FireState::burn(EditorState& state, usize index, float seconds, const Vec3&
             }
             return;
         }
-        const world::Kit* of = e->shape == world::Shape::kit ? state.scene.find_kit(e->kit) : nullptr;
+        const world::Kit* of = e->shape == world::Shape::kit ? state.scene.kit_of(*e) : nullptr;
         // (Another thing than it was lit as, or a kit with fewer pieces.)
         if (s.piece == k_no_piece ? e->shape == world::Shape::kit : (of == nullptr || s.piece >= of->pieces.size())) {
             gone(s);
@@ -411,7 +411,7 @@ void FireState::burn(EditorState& state, usize index, float seconds, const Vec3&
     }
     const Spot was = m_spots[index];
     const world::Entity& e = *state.scene.find(was.entity);
-    const world::Kit* kit = e.shape == world::Shape::kit ? state.scene.find_kit(e.kit) : nullptr;
+    const world::Kit* kit = e.shape == world::Shape::kit ? state.scene.kit_of(e) : nullptr;
     if (!place(state, m_spots[index])) {
         // Come apart: what was cut from it is as it was; else it is gone.
         gone(m_spots[index]);

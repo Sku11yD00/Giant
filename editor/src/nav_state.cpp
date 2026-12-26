@@ -96,7 +96,7 @@ void nav_obstacles(const world::Scene& scene, const world::Entity& e, const rend
         if (box_of(e.shape, e.mesh, t.scale, t.position, rot, renderer, meshes, o)) out.push_back(o);
         return;
     }
-    const world::Kit* kit = scene.find_kit(e.kit);
+    const world::Kit* kit = scene.kit_of(e);
     if (kit == nullptr) return;
     const world::KeptKit* kept = scene.kept_kit(e.id, &t);
     std::vector<u8> loose;
@@ -251,7 +251,7 @@ void NavState::follow(const world::Scene& scene, const world::SceneChanges& chan
         };
         for (const world::Kit& k : scene.kits) {
             const world::Kit* was = find(m_kits, k.name);
-            if (was == nullptr || !(was->pieces == k.pieces)) kits.insert(k.name);
+            if (was == nullptr || !world::same_pieces(*was, k)) kits.insert(k.name);
         }
         for (const world::Kit& k : m_kits) {
             if (find(scene.kits, k.name) == nullptr) kits.insert(k.name);
@@ -464,7 +464,7 @@ void NavState::refollow(const world::Scene& scene, usize count) {
         const world::EntityId id = m_refollow.front();
         if (n > 0 && pieces >= refollow_pieces_per_frame) break;
         if (const world::Entity* e = scene.find(id); e != nullptr && e->shape == world::Shape::kit) {
-            if (const world::Kit* kit = scene.find_kit(e->kit)) pieces += kit->pieces.size();
+            if (const world::Kit* kit = scene.kit_of(*e)) pieces += kit->pieces.size();
         }
         m_refollow.pop_front();
         m_refollowing.erase(id);

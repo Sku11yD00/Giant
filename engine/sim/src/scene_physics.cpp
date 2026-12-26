@@ -22,7 +22,7 @@ namespace {
 // Shape, kit, size and body (and mass, for a dynamic one): what a body is
 // made from (not where it is, what it is called or how it looks).
 bool same_body(const world::Entity& a, const world::Entity& b) {
-    return a.shape == b.shape && a.kit == b.kit && a.transform.scale == b.transform.scale && a.body == b.body &&
+    return a.shape == b.shape && world::name_of_kit(a.kit) == world::name_of_kit(b.kit) && a.transform.scale == b.transform.scale && a.body == b.body &&
            (a.body != world::BodyKind::dynamic || a.mass == b.mass);
 }
 
@@ -38,7 +38,7 @@ std::vector<std::string> changed_kits(const std::vector<world::Kit>& was, const 
     };
     for (const world::Kit& k : now) {
         const world::Kit* before = find(was, k.name);
-        if (before == nullptr || !(before->pieces == k.pieces) || before->breakable != k.breakable) {
+        if (before == nullptr || !world::same_pieces(*before, k) || before->breakable != k.breakable) {
             out.push_back(k.name);
         }
     }
@@ -355,6 +355,12 @@ constexpr float k_big_share = 2.0f;
 // Rubble: thrown so far at most; taking up more room than its own (heaped any way up); no steeper than
 // so much a metre; one piece spread over so many metres of ground each way at most.
 constexpr float k_most_throw = 10.0f;
+// What lies is looked over for what lies on nothing so long after anything last moved (steps), by so big squares
+// of ground (m); so many pieces an update, and so many asked what they touch.
+constexpr u64 k_look_every = 120;
+constexpr double k_look_square = 2.0;
+constexpr usize k_look_pieces = 1000;
+constexpr usize k_look_asks = 64;
 // Rubble whose floor went: so many rays an update looking what is under it now, and so many updates waited for
 // a building that is being made again.
 constexpr usize k_perch_rays = 1024;
@@ -720,6 +726,7 @@ bool ScenePhysics::clear(usize others) {
     m_flying = 0;
     m_perched.clear();
     m_unperched.clear();
+    m_look = {};
     m_firm.clear();
     m_blows.clear();
     m_heaps.clear();
@@ -777,10 +784,21 @@ const world::Kit* ScenePhysics::find_kit(const std::string& name) const {
         const auto of = m_joined_kits.find(name);
         return of != m_joined_kits.end() ? &m_joined.at(of->second).kit : nullptr;
     }
+    const std::string_view own = world::name_of_kit(name);
     for (const world::Kit& k : m_kits) {
-        if (k.name == name) return &k;
+        if (k.name != own) continue;
+        if (own.size() == name.size()) return &k;
+        for (const world::Kit& cut : k.other_cuts) {
+            if (cut.name == name) return &cut;
+        }
+        return nullptr;
     }
     return nullptr;
+}
+
+const world::Kit* ScenePhysics::kit_for(const world::Entity& e) const {
+    const world::Kit* kit = e.shape == world::Shape::kit ? find_kit(e.kit) : nullptr;
+    return kit != nullptr ? &world::cut_for(*kit, e.id) : nullptr;
 }
 
 BodyDesc ScenePhysics::entity_body(const world::Kit* kit, const world::Entity& e) const {
@@ -932,7 +950,8 @@ u32 ScenePhysics::sync_entity(const world::Scene& scene, world::EntityId id, std
     m_worn.erase(id);
     m_strains.erase(id); // (an answer on its way is of what it was: its bonds are not these)
     t.look = *e;
-    const world::Kit* kit = e->shape == world::Shape::kit ? find_kit(e->kit) : nullptr;
+    const world::Kit* kit = kit_for(*e);
+    if (kit != nullptr) t.look.kit = kit->name;
     // Kept damage: the pieces it says came down lie where it says (no
     // bodies), the rest stand as one body.
     BodyDesc desc = kept != nullptr && kit != nullptr ? make_kept(id, t, *kit, kept->pieces) : entity_body(kit, *e);
@@ -976,6 +995,8 @@ u32 ScenePhysics::sync_entity(const world::Scene& scene, world::EntityId id, std
 bool ScenePhysics::entities_waiting() const {
     return !m_queue.empty() || !m_dynamic_queue.empty() || m_scan_at < m_scan.size();
 }
+
+bool ScenePhysics::grounds_waiting() const { return entities_waiting() || !m_tile_queued.empty() || !m_building.empty(); }
 
 bool ScenePhysics::ground_waiting(const world::Terrain& terrain, const DVec3& at) const {
     if (m_tile_queued.empty() && m_building.empty()) return false;
@@ -1221,11 +1242,11 @@ void ScenePhysics::sync(world::Scene& scene, std::span<const world::EntityId> ch
         std::erase_if(m_away, [&](const auto& a) {
             const std::vector<Joined::Member>& of = m_joined.at(a.second).members;
             const auto own = std::find_if(of.begin(), of.end(), [&a](const Joined::Member& m) { return m.id == a.first; });
-            return own == of.end() || std::find(kits.begin(), kits.end(), own->kit) != kits.end();
+            return own == of.end() || std::find(kits.begin(), kits.end(), world::name_of_kit(own->kit)) != kits.end();
         });
         for (auto& [id, j] : m_joined) take_strengths(id, j); // (read at each break, as one's by itself)
         for (auto& [id, t] : m_entities) {
-            if (t.look.shape == world::Shape::kit && std::find(kits.begin(), kits.end(), t.look.kit) != kits.end()) {
+            if (t.look.shape == world::Shape::kit && std::find(kits.begin(), kits.end(), world::name_of_kit(t.look.kit)) != kits.end()) {
                 t.remake = true;
                 enqueue(scene, id);
             }
@@ -1282,6 +1303,7 @@ usize ScenePhysics::update_poses() {
     }
     mind_bends(); // (after all that breaks: what still hangs, from what is there now)
     fly_on();
+    look_at_lying();
     // Those the last step moved join those on their way between steps (both in id order).
     m_blend_scratch.clear();
     std::set_union(m_blending.begin(), m_blending.end(), m_physics.moved().begin(), m_physics.moved().end(),
@@ -1795,6 +1817,7 @@ void ScenePhysics::reset_poses() {
     m_strains.clear();
     m_perched.clear();
     m_unperched.clear();
+    m_look = {};
     drop_bends();
     m_crumbling.clear();
     m_blows.clear();
@@ -2331,6 +2354,7 @@ namespace giant::sim {
 
 void ScenePhysics::mend(world::EntityId id, Tracked& t, std::vector<BodyId>& gone) {
     if (t.broken == nullptr) return;
+    m_look.let_go.erase(m_look.let_go.lower_bound({id, 0}), m_look.let_go.lower_bound({id + 1, 0})); // (broken anew, all anew)
     for (const Broken::Piece& p : t.broken->pieces) {
         if (p.rubble) --m_rubble;
         if (p.kept && !p.split) --m_kept; // (split: counted as the pieces cut from it)
@@ -3733,7 +3757,7 @@ bool ScenePhysics::come_back(const world::Entity& e) {
     Joined& j = m_joined.at(in);
     const auto own = std::find_if(j.members.begin(), j.members.end(), [&e](const Joined::Member& m) { return m.id == e.id; });
     Broken& b = *m_entities.at(in).broken;
-    if (e.shape != world::Shape::kit || e.kit != own->kit || e.body == world::BodyKind::none || !(e.transform.position == own->at.position) ||
+    if (e.shape != world::Shape::kit || e.kit != world::name_of_kit(own->kit) || e.body == world::BodyKind::none || !(e.transform.position == own->at.position) ||
         !(e.transform.rotation == own->at.rotation) || !(e.transform.scale == own->at.scale)) {
         return false; // (somewhere else: by itself)
     }
@@ -3743,6 +3767,7 @@ bool ScenePhysics::come_back(const world::Entity& e) {
     if (had != m_entities.end()) return false; // (by itself since; it is whole, and stands there)
     Tracked& t = m_entities[e.id];
     t.look = e;
+    t.look.kit = own->kit;
     t.in = in;
     t.from = own->from;
     t.cells = own->cells;
@@ -4169,7 +4194,7 @@ const world::KeptKit* ScenePhysics::kept_of(const world::Scene& scene, const wor
         !(k->rotation == e.transform.rotation) || !(k->scale == e.transform.scale)) {
         return nullptr; // moved, resized or another kit since: it stands whole
     }
-    const world::Kit* kit = find_kit(e.kit);
+    const world::Kit* kit = kit_for(e);
     return kit != nullptr && kit->breakable ? k : nullptr;
 }
 
@@ -4509,23 +4534,170 @@ void ScenePhysics::let_go(std::vector<Box> from) {
         }
         std::swap(from, next);
     }
+    for (Site& s : sites) {
+        if (!s.going.empty()) drop_from(s.id, *s.t, *s.kit, s.going);
+    }
+}
+
+void ScenePhysics::drop_from(world::EntityId id, Tracked& t, const world::Kit& kit, std::vector<u32>& going) {
     // As bodies while there is room, the biggest first; else down as rubble.
     const usize most = m_settings.max_loose - m_settings.max_loose / 4;
-    for (Site& s : sites) {
-        if (s.going.empty()) continue;
-        const Broken& b = *s.t->broken;
-        const std::vector<PiecePose>& poses = m_piece_poses[s.id];
-        const auto size = [&](u32 k) { return std::cbrt(b.pieces[poses[k].piece].volume); };
-        std::sort(s.going.begin(), s.going.end(), [&](u32 x, u32 y) { return size(x) > size(y) || (size(x) == size(y) && x < y); });
-        const bool near = !m_camera || length(s.t->look.transform.position - *m_camera) <= m_settings.simulate_radius;
-        const usize room = near && most > m_piece_bodies.size() ? most - m_piece_bodies.size() : 0;
-        const usize awake = 2 * static_cast<usize>(m_physics.stats().active);
-        std::vector<u32> bodied, dropped;
-        for (const u32 k : s.going) {
-            const bool falls = size(k) >= k_lies_solid && bodied.size() < room && worth_body(size(k), awake + 2 * bodied.size());
-            (falls ? bodied : dropped).push_back(k);
+    const Broken& b = *t.broken;
+    const std::vector<PiecePose>& poses = m_piece_poses[id];
+    const auto size = [&](u32 k) { return std::cbrt(b.pieces[poses[k].piece].volume); };
+    std::sort(going.begin(), going.end(), [&](u32 x, u32 y) { return size(x) > size(y) || (size(x) == size(y) && x < y); });
+    const bool near = !m_camera || length(t.look.transform.position - *m_camera) <= m_settings.simulate_radius;
+    const usize room = near && most > m_piece_bodies.size() ? most - m_piece_bodies.size() : 0;
+    const usize awake = 2 * static_cast<usize>(m_physics.stats().active);
+    std::vector<u32> bodied, dropped;
+    for (const u32 k : going) {
+        const bool falls = size(k) >= k_lies_solid && bodied.size() < room && worth_body(size(k), awake + 2 * bodied.size());
+        (falls ? bodied : dropped).push_back(k);
+    }
+    (void)free_lying(id, t, kit, bodied, dropped);
+}
+
+void ScenePhysics::look_at_lying() {
+    Look& l = m_look;
+    const u64 now = m_physics.stats().steps;
+    if (now < l.began) l = {}; // (the steps count from 0 again)
+    if (m_physics.stats().active > 0 || m_flying > 0) l.stirred = now;
+    if (l.sites.empty()) {
+        if (m_laid == 0 || l.stirred <= l.began || now < l.began + k_look_every || grounds_waiting()) return;
+        l.began = now;
+        for (const world::EntityId id : m_broken) {
+            if (const auto it = m_entities.find(id); it != m_entities.end() && it->second.broken != nullptr && it->second.broken->lies != k_no_body) l.sites.push_back(id);
         }
-        (void)free_lying(s.id, *s.t, *s.kit, bodied, dropped);
+        std::sort(l.sites.begin(), l.sites.end());
+        l.next = 0;
+        l.lying.clear();
+        l.squares.clear();
+        l.bodies.clear();
+        l.going.clear();
+        l.widest = 0.0f;
+    }
+    // At the end those that hang come down, a placement's at once (what lies there is made anew each time).
+    const auto done = [&] {
+        for (auto& [id, pieces] : l.going) {
+            const auto it = m_entities.find(id);
+            const auto poses = m_piece_poses.find(id);
+            if (it == m_entities.end() || poses == m_piece_poses.end() || it->second.broken == nullptr || it->second.remake || it->second.broken->lies == k_no_body) continue;
+            const world::Kit* kit = find_kit(it->second.look.kit);
+            if (kit == nullptr) continue;
+            std::vector<u32> going;
+            for (const auto& [piece, at] : pieces) {
+                if (piece >= it->second.broken->pieces.size() || !it->second.broken->pieces[piece].lying()) continue;
+                const auto pose = std::lower_bound(poses->second.begin(), poses->second.end(), piece, [](const PiecePose& q, u32 i) { return q.piece < i; });
+                if (pose == poses->second.end() || pose->piece != piece || length(pose->at.position - at) > 0.01) continue;
+                // (Let go once from a place: found on nothing there again, it lies by a corner no ray meets.)
+                const auto [was, first] = l.let_go.try_emplace({id, piece}, at);
+                if (!first && length(was->second - at) < 0.3) continue;
+                was->second = at;
+                going.push_back(static_cast<u32>(pose - poses->second.begin()));
+            }
+            if (!going.empty()) drop_from(id, it->second, *kit, going);
+        }
+        l.sites.clear();
+    };
+    if (l.sites.empty()) return;
+    if (grounds_waiting()) return; // (what it lies on may not be there yet)
+    const auto square = [](double v) { return static_cast<i32>(std::floor(std::clamp(v / k_look_square, -1.0e9, 1.0e9))); };
+    if (l.next < l.sites.size()) { // what lies, where
+        for (usize had = l.lying.size(); l.next < l.sites.size() && l.lying.size() < had + k_look_pieces; ++l.next) {
+            const world::EntityId id = l.sites[l.next];
+            const auto it = m_entities.find(id);
+            const auto poses = m_piece_poses.find(id);
+            if (it == m_entities.end() || poses == m_piece_poses.end() || it->second.broken == nullptr || it->second.remake) continue;
+            const world::Kit* kit = find_kit(it->second.look.kit);
+            if (kit == nullptr) continue;
+            l.bodies.insert(it->second.broken->lies);
+            for (const PiecePose& pose : poses->second) {
+                if (!it->second.broken->pieces[pose.piece].lying()) continue;
+                const Box box = lying_box(kit->pieces[pose.piece], pose.at);
+                l.squares[{square(box.middle.x), square(box.middle.z)}].push_back(static_cast<u32>(l.lying.size()));
+                l.widest = std::max({l.widest, box.half.x, box.half.z});
+                l.lying.push_back({id, pose.piece, pose.at.position, box, false});
+            }
+        }
+        l.at = 0;
+        l.group.clear();
+        l.met = l.asked = 0;
+        return;
+    }
+    // Those that touch, a group at a time: does any of it touch what is not lying there itself?
+    PhysicsWorld::RayFilter other;
+    // (A body of what lies made anew since holds it, for now: more may lie in it than was looked at.)
+    other.accept = [&l](BodyId body, u64) { return !l.bodies.contains(body); };
+    const auto touches = [&](const Box& box, bool closely) {
+        constexpr double k_by = 0.08; // m
+        const DVec3 h{box.half.x, box.half.y, box.half.z};
+        const auto down = [&](double x, double z) {
+            return m_physics.raycast({box.middle.x + x * h.x, box.middle.y + h.y, box.middle.z + z * h.z}, {0.0f, -1.0f, 0.0f}, 2.0 * h.y + k_by, other).has_value();
+        };
+        if (closely) { // a ray each 30 cm: a slab may lie across no more than a post
+            const auto rays = [](double half) { return std::clamp(static_cast<int>(2.0 * half / 0.3) + 1, 3, 12); };
+            const int nx = rays(h.x), nz = rays(h.z);
+            for (int z = 0; z < nz; ++z) {
+                for (int x = 0; x < nx; ++x) {
+                    if (down((2.0 * x + 1.0) / nx - 1.0, (2.0 * z + 1.0) / nz - 1.0)) return true;
+                }
+            }
+            return false;
+        }
+        for (const Vec3& to : {Vec3{0.0f, 0.0f, 0.0f}, Vec3{0.7f, 0.0f, 0.7f}, Vec3{-0.7f, 0.0f, 0.7f}, Vec3{0.7f, 0.0f, -0.7f}, Vec3{-0.7f, 0.0f, -0.7f}}) {
+            if (down(static_cast<double>(to.x), static_cast<double>(to.z))) return true;
+        }
+        for (const float way : {-1.0f, 1.0f}) {
+            if (m_physics.raycast(box.middle, {way, 0.0f, 0.0f}, h.x + k_by, other) || m_physics.raycast(box.middle, {0.0f, 0.0f, way}, h.z + k_by, other)) return true;
+        }
+        return false;
+    };
+    usize looked = 0, asked = 0;
+    while (looked < k_look_pieces && asked < k_look_asks) {
+        if (l.group.empty()) {
+            while (l.at < l.lying.size() && l.lying[l.at].seen) ++l.at;
+            if (l.at == l.lying.size()) return done();
+            l.group.push_back(static_cast<u32>(l.at));
+            l.lying[l.at].seen = true;
+            l.met = 0;
+        }
+        if (l.met < l.group.size()) { // (as far as this update goes)
+            for (; l.met < l.group.size() && looked < k_look_pieces; ++l.met, ++looked) {
+                const Box box = l.lying[l.group[l.met]].box;
+                const i32 r = 1 + static_cast<i32>(static_cast<double>(std::max(box.half.x, box.half.z) + l.widest) / k_look_square);
+                for (i32 z = square(box.middle.z) - r; z <= square(box.middle.z) + r; ++z) {
+                    for (i32 x = square(box.middle.x) - r; x <= square(box.middle.x) + r; ++x) {
+                        const auto in = l.squares.find({x, z});
+                        if (in == l.squares.end()) continue;
+                        std::erase_if(in->second, [&](u32 k) { // (each found once, and passed over no more)
+                            if (l.lying[k].seen) return true;
+                            if (!meet(box, l.lying[k].box)) return false;
+                            l.lying[k].seen = true;
+                            l.group.push_back(k);
+                            return true;
+                        });
+                    }
+                }
+            }
+            if (l.met < l.group.size()) return;
+            // (The lowest first: a heap on the ground is told by its first few.)
+            std::sort(l.group.begin(), l.group.end(), [&l](u32 x, u32 y) {
+                const double a = l.lying[x].box.middle.y - static_cast<double>(l.lying[x].box.half.y), b = l.lying[y].box.middle.y - static_cast<double>(l.lying[y].box.half.y);
+                return a < b || (a == b && x < y);
+            });
+            l.asked = 0;
+        }
+        bool held = false;
+        for (; !held && l.asked < l.group.size() && asked < k_look_asks; ++l.asked, ++asked) held = touches(l.lying[l.group[l.asked]].box, false);
+        if (!held && l.asked < l.group.size()) return; // (on with it the next update)
+        if (!held) held = std::any_of(l.group.begin(), l.group.end(), [&](u32 k) {
+            const Box& box = l.lying[k].box;
+            return std::max(box.half.x, box.half.z) > 0.3f && touches(box, true);
+        });
+        if (!held) {
+            for (const u32 k : l.group) l.going[l.lying[k].id].push_back({l.lying[k].piece, l.lying[k].at});
+        }
+        l.group.clear();
     }
 }
 
@@ -4586,8 +4758,8 @@ std::vector<world::KeptKit> ScenePhysics::damage() const {
         if (p == poses.end() || p->piece - from >= count) return;
         world::KeptKit& k = out.emplace_back();
         k.entity = id;
-        k.kit = it->second.look.kit;
-        if (const world::Kit* kit = find_kit(k.kit)) k.cut = world::kit_cut(*kit);
+        k.kit = world::name_of_kit(it->second.look.kit);
+        if (const world::Kit* kit = find_kit(it->second.look.kit)) k.cut = world::kit_cut(*kit);
         k.position = it->second.look.transform.position;
         k.rotation = it->second.look.transform.rotation;
         k.scale = it->second.look.transform.scale;

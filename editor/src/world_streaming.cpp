@@ -221,9 +221,9 @@ std::optional<std::string> WorldStreaming::open(const std::filesystem::path& fol
         m = MeshLibrary::normalize(m);
     }
     for (world::Kit& kit : index.kits) {
-        for (world::KitPiece& p : kit.pieces) {
+        world::each_piece(kit, [](world::KitPiece& p) {
             if (!p.mesh.empty()) p.mesh = MeshLibrary::normalize(p.mesh);
-        }
+        });
     }
     for (world::ScatterLayer& layer : index.scatter) {
         for (world::ScatterItem& i : layer.items) {
@@ -983,9 +983,9 @@ WorldStreaming::Saved WorldStreaming::write(const world::Scene& scene, std::vect
         meshes.push_back(MeshLibrary::normalize(look.mesh));
     }
     for (const world::Kit& kit : owned.kits) {
-        for (const world::KitPiece& piece : kit.pieces) {
+        world::each_piece(kit, [&meshes](const world::KitPiece& piece) {
             if (piece.shape == world::Shape::mesh) meshes.push_back(MeshLibrary::normalize(piece.mesh));
-        }
+        });
     }
     // What the scene holds, by cell.
     std::unordered_map<CellCoord, std::vector<Entity>, world::CellCoordHash> members;

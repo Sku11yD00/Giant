@@ -12,6 +12,7 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <random>
 
 using namespace giant;
@@ -506,6 +507,73 @@ GIANT_TEST("kits: placed walls and cubes are made breakable where they stand, th
     fs::remove_all(dir, ignored);
 }
 
+GIANT_TEST("kits: copies of a wall, a block and a mirror each break by one of several cuts, always the same one") {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("giant_cut_ways_" + std::to_string(std::random_device{}()));
+    fs::create_directories(dir);
+    std::string wall(geometry::testing::k_breakable_house);
+    wall = wall.substr(0, wall.find("\"nodes\":[{")) +
+           R"("nodes":[{"name":"Wall","mesh":0,"translation":[0,1.5,0],"scale":[4,3,0.3]}],"scenes":[{"nodes":[0]}],"scene":0})";
+    std::ofstream(dir / "SM_Wall.gltf") << wall;
+    const std::string file = MeshLibrary::normalize((dir / "SM_Wall.gltf").string());
+    Fixture f;
+    Json entities = Json::array();
+    for (int i = 0; i < 16; ++i) {
+        entities.push_back({{"mesh", file}, {"position", {4 * i, 0, 0}}, {"base_color", {0.1, 0.2, 0.9}}});
+        entities.push_back({{"shape", "cube"}, {"position", {4 * i, 3.1, 0}}, {"scale", {4, 0.2, 4}}, {"surface", "concrete"}});
+    }
+    entities.push_back({{"shape", "cube"}, {"position", {0, 0, 20}}, {"scale", {2, 2, 0.05}}, {"surface", "glass"}});
+    const auto placed = f.run("create_entities", {{"entities", entities}});
+    GIANT_CHECK(placed.ok);
+    if (!placed.ok) return;
+    const auto made = f.run("make_breakable", {{"all", true}});
+    GIANT_CHECK(made.ok && made.value["kits"].size() == 3 && made.value["problems"].empty() && f.state.scene.kits.size() == 3);
+    for (const world::Kit& kit : f.state.scene.kits) {
+        GIANT_CHECK(kit.other_cuts.size() == world::default_kit_cuts(kit.pieces.size()) - 1 && kit.other_cuts.size() >= 1);
+        for (usize a = 0; a < kit.other_cuts.size(); ++a) {
+            const world::Kit& cut = kit.other_cuts[a];
+            // As the kit in all but where it is cut: uncut it looks the same.
+            GIANT_CHECK(world::has_whole(cut) && cut.pieces[0] == kit.pieces[0] && cut.breakable && cut.own_look == kit.own_look && world::name_of_kit(cut.name) == kit.name);
+            GIANT_CHECK(!(cut.pieces == kit.pieces) && (kit.pieces[0].shape != world::Shape::mesh || world::kit_cut(cut) != world::kit_cut(kit)) && cut.pieces[1].material == kit.pieces[1].material);
+            for (usize b = 0; b < a; ++b) GIANT_CHECK(!(kit.other_cuts[b].pieces == cut.pieces));
+        }
+    }
+    // Every cut of the blocks fills the slab, no block over another.
+    const world::Kit& blocks = *f.state.scene.find_kit("Blocks");
+    for (const world::Kit& cut : blocks.other_cuts) {
+        float volume = 0.0f;
+        for (const world::KitPiece& p : cut.pieces) {
+            const Vec3& s = p.transform.scale;
+            if (!p.whole) volume += s.x * s.y * s.z;
+            if (!p.whole) GIANT_CHECK(s.x > 0.0f && std::fabs(p.transform.position.x) + 0.5 * static_cast<double>(s.x) < 0.50001 && std::fabs(p.transform.position.z) + 0.5 * static_cast<double>(s.z) < 0.50001);
+        }
+        GIANT_CHECK(std::fabs(volume - 1.0f) < 1e-4f);
+    }
+    // A row of the wall: every way is used, and the same thing breaks the same after saving and loading.
+    std::map<std::string, int> used;
+    for (const world::Entity& e : f.state.scene.entities()) ++used[f.state.scene.kit_of(e)->name];
+    GIANT_CHECK(used.size() >= 7);
+    const auto text = world::save_scene(f.state.scene);
+    world::Scene loaded;
+    GIANT_CHECK(!world::load_scene(text, loaded));
+    GIANT_CHECK(loaded.kits == f.state.scene.kits);
+    for (const world::Entity& e : f.state.scene.entities()) GIANT_CHECK(*loaded.kit_of(*loaded.find(e.id)) == *f.state.scene.kit_of(e));
+    // A setting goes to every way; undone too.
+    const std::string name = f.state.scene.kits[0].name;
+    GIANT_CHECK(f.run("set_kit_breakable", {{"name", name}, {"breakable", true}, {"strength", 77.0}}).ok && f.state.scene.kits[0].other_cuts[0].strength == 77.0f);
+    GIANT_CHECK(f.commands.undo() && f.state.scene.kits[0].other_cuts[0].strength == 0.0f);
+    GIANT_CHECK(f.run("get_kit", {{"name", name}}).value["cut_ways"] == f.state.scene.kits[0].other_cuts.size() + 1);
+    // Told to be one, or more, or made of a file by name.
+    GIANT_CHECK(f.commands.undo() && f.state.scene.kits.empty());
+    GIANT_CHECK(f.run("make_breakable", {{"all", true}, {"cut_ways", 1}}).ok && f.state.scene.kits[0].other_cuts.empty());
+    const auto kit = f.run("create_kit", {{"name", "wall"}, {"from_file", file}, {"breakable", true}, {"cut_ways", 6}});
+    GIANT_CHECK(kit.ok && kit.value["cut"]["ways"] == 6 && f.state.scene.find_kit("wall")->other_cuts.size() == 5);
+    const auto again = f.run("create_kit", {{"name", "wall"}, {"from_file", file}, {"replace", true}});
+    GIANT_CHECK(again.ok && again.value["cut"] == kit.value["cut"]);
+    std::error_code ignored;
+    fs::remove_all(dir, ignored);
+}
+
 GIANT_TEST("kits: what is larger than a wall is cut into more, up to the most a cut makes") {
     const auto counts = [](const Vec3& size, geometry::BreakStyle style = geometry::BreakStyle::courses) {
         u32 pieces = 0, under = 0;
@@ -648,7 +716,7 @@ GIANT_TEST("kits: an ordinary mesh file made breakable is cut by what it is made
         world::KeptKit fallen;
         fallen.entity = id;
         fallen.kit = "wall";
-        fallen.cut = world::kit_cut(*same.state.scene.find_kit("wall"));
+        fallen.cut = world::kit_cut(*same.state.scene.kit_of(*same.state.scene.find(id)));
         fallen.pieces.push_back({5, {1.0, 0.0, 1.0}, {}, {1.0f, 1.0f, 1.0f}});
         damage.kits.push_back(fallen);
         same.state.scene.set_damage(world::cell_of({}), damage);

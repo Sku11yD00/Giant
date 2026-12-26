@@ -247,6 +247,7 @@ GIANT_TEST("mirrors: made breakable, one shows its image till it breaks, and its
     world::Kit& hers = *std::find_if(f.state.scene.kits.begin(), f.state.scene.kits.end(), [](const world::Kit& k) { return k.name == "Mirror"; });
     const world::Kit as_cut = hers;
     hers.pieces.erase(hers.pieces.begin());
+    hers.other_cuts = {};
     f.frame = SceneFrame{};
     GIANT_CHECK(show() == 1);
     loose[mirror] = {fell};

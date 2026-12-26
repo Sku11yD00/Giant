@@ -4390,6 +4390,18 @@ before a blow, so a town at rest costs what it did.
 - Plain meshes and cubes break this way once `make_breakable` (editor) has made
   them placements of kits cut from them. A tint of their own goes on the pieces
   of the file's main look (`Kit::own_look`: kept as the file is cut again).
+- Placements side by side do not break alike: what is cut automatically
+  (`make_breakable`, `create_kit` from a file) is cut in several ways
+  (`Kit::other_cuts`: four, down to two for a kit of hundreds of pieces; `Kit::cuts`
+  and the commands' `cut_ways` say otherwise, 1 for all alike), the same file
+  with other seeds, a cube into blocks of uneven sizes. A placement breaks by
+  one of them, picked by its id (`world::cut_for`): the same one after saving
+  and loading, a copy of it perhaps another. Uncut they are the same, so
+  nothing shows until it breaks. Whoever goes by a placement's piece indices
+  asks `Scene::kit_of(entity)`, never `find_kit(entity.kit)`; the simulation
+  names the cut its bodies are made of ("wall\x1f3", `name_of_kit` gives
+  "wall"), which no list or file shows. Scatter and roadside props use the
+  first cut only. A file pre-cut by hand has the one way it was cut.
 - A cube of glass, and a mirror (`Mirror` on; glass unless its surface says
   otherwise), is cut into shards, not blocks: from a box of its real size
   (`MeshLibrary::k_box_prefix`, "@box/<mm>x<mm>x<mm>", no file), about 24 a
@@ -4799,7 +4811,10 @@ What breaks costs by distance from the camera, in rings:
   nothing is (`fly_on`, 1,024 rays an update). At most `rubble_rays` (4096)
   rays a blow to come down on; past them about one for every 4 m square of
   ground, buildings that may go left out (`m_ground_seen`). Nothing found:
-  at its building's foot. It heaps:
+  at its building's foot. Bigger pieces lie as fixed bodies; what is left
+  of those with nothing under it by any way not told (what they lay on
+  rolled off) is found by going over all that lies, a little an update,
+  every two seconds while things move (`look_at_lying`). Rubble heaps:
   how high rubble lies is kept by square metre (`m_heaps`), a piece lies on
   what is there, tipped, and rolls to a lower square while the side is
   steeper than 0.7 m a metre. At most `max_flying` (32,768) fly at once,

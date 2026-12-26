@@ -317,6 +317,7 @@ public:
     ScenePhysicsStats stats() const;
     // True while ground near `at` (its tile and those round it) is still on
     // its way: what walks or falls there would go through.
+    bool grounds_waiting() const; // any body or ground still to be made
     bool ground_waiting(const world::Terrain& terrain, const DVec3& at) const;
     // True while entities are still waiting to be looked at (bodies to make).
     bool entities_waiting() const;
@@ -368,7 +369,8 @@ private:
     void drop_pose(world::EntityId id);
     // update_poses' start: an update further for what moves (moving()).
     void settle_poses();
-    const world::Kit* find_kit(const std::string& name) const;
+    const world::Kit* find_kit(const std::string& name) const; // (or one of its other cuts, by that one's)
+    const world::Kit* kit_for(const world::Entity& e) const;   // a placement's, as it breaks (world::cut_for)
     // A breakable kit's pieces placed whole at `scale` (their bounds, which touch, how far they
     // reach): made once a kit and scale, shared by every placement (a blow looks at it; a placement
     // that breaks takes its own copy). Forgotten when the kits change.
@@ -403,6 +405,35 @@ private:
     // What was at `from` no longer holds anything: what lay on it, of any building, and has nothing else
     // under it comes down, and what lay on that; as bodies while there is room, else as rubble.
     void let_go(std::vector<Box> from);
+    // These of its poses, which lie, come down: as bodies while there is room, the rest as rubble.
+    void drop_from(world::EntityId id, Tracked& t, const world::Kit& kit, std::vector<u32>& going);
+    // What lies as one fixed body may have lain on what has gone since without a word (a loose piece that
+    // rolled away, a body given up beside it): every two seconds while anything moves, and once more when all
+    // is still, what lies is gone over a little an update, and what touches nothing else comes down.
+    void look_at_lying();
+    struct Look {
+        struct Lying {
+            world::EntityId id = 0;
+            u32 piece = 0;
+            DVec3 at{};
+            Box box;
+            bool seen = false;
+        };
+        u64 began = 0, stirred = 0;          // steps
+        std::vector<world::EntityId> sites;  // to go over (none: not looking)
+        usize next = 0;                      // of them
+        std::vector<Lying> lying;
+        std::unordered_map<world::CellCoord, std::vector<u32>, world::CellCoordHash> squares; // of `lying`, by its middle
+        float widest = 0.0f;
+        usize at = 0;                        // of `lying`: all before it seen
+        std::vector<u32> group;              // of `lying`, touching each other
+        usize met = 0;                       // of it: whom those touch found
+        usize asked = 0;                     // of it
+        std::unordered_set<BodyId> bodies;   // of `sites`, as `lying` was gathered
+        std::map<world::EntityId, std::vector<std::pair<u32, DVec3>>> going; // what hangs: the pieces, and where
+        std::map<std::pair<world::EntityId, u32>, DVec3> let_go; // from where, last
+    };
+    Look m_look;
     // The pieces of what lies as they lie.
     static Box lying_box(const world::KitPiece& piece, const world::Transform& at);
     // One that lay there comes down as rubble (its pose, and the counts).
