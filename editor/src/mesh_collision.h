@@ -75,12 +75,15 @@ public:
 private:
     struct Entry {
         u64 seen = ~u64{0}; // the library's version when looked at
+        u64 serial = 0;     // and the mesh's (MeshLibrary::Mesh::serial)
         bool there = false;
         SolidParts parts;
         std::shared_ptr<const Solid> solid, all;
         bool boxed = false; // the tight box is known (made when first asked for)
         Vec3 lo{}, hi{};
     };
+    // The library's mesh as it is now, into `e`.
+    void look(const std::string& mesh, Entry& e) const;
     const MeshLibrary& m_library;
     const render::Renderer& m_renderer;
     std::unordered_map<std::string, Entry> m_entries;
@@ -92,6 +95,7 @@ public:
     static constexpr float k_most_off = 3.0e-4f; // of its bounding radius (finer than it is drawn from any distance)
     static constexpr u32 k_hull_triangles = 6000; // hulls are made from its level of about as many
     static constexpr usize k_hulls = 8;
+    static constexpr float k_guess = 12.0f; // metres round a file being read that may be its ground: how large it is, nobody knows
 
     MeshCollision(const MeshLibrary& library, const render::Renderer& renderer, const sim::PhysicsWorld& physics);
     ~MeshCollision() override;
@@ -125,6 +129,7 @@ private:
     };
     struct Entry {
         bool there = false;    // the library has it
+        u64 serial = 0;        // MeshLibrary::Mesh::serial
         bool coming = false;   // it is being read
         SolidParts parts;
         float reach = 0.0f; // of its origin
@@ -132,14 +137,15 @@ private:
     };
 
     // The library's mesh as it is now, into `e`. False: as before.
-    bool look(const std::string& mesh, Entry& e) const;
+    bool look(const std::string& mesh, Entry& e, bool being_read) const;
     static void make(Made& made, const sim::PhysicsWorld& physics);
 
     const MeshLibrary& m_library;
     const render::Renderer& m_renderer;
     const sim::PhysicsWorld& m_physics;
     std::unordered_map<std::string, Entry> m_entries;
-    u64 m_seen = 0; // the library's version
+    u64 m_seen = 0;         // the library's version
+    u64 m_seen_loading = 0; // and its loading_serial
     void count(const Entry& e) {
         m_coming += e.coming ? 1u : 0u;
         m_missing += !e.there && !e.coming ? 1u : 0u;
@@ -147,8 +153,10 @@ private:
     u32 m_coming = 0, m_missing = 0; // entries being read; neither there nor being read
     std::vector<std::pair<std::string, std::shared_ptr<Made>>> m_making;
     float m_seconds = 0.0f, m_longest = 0.0f;
-    WaitGroup m_jobs_done;
-    JobSystem m_jobs{1, JobSystem::Pace::deferred}; // last: its jobs end before the rest goes
+    WaitGroup m_jobs_done, m_moving_done; // (one each: who waits is woken by the jobs of the system waited on)
+    // Last: their jobs end before the rest goes. (What moves has a worker of its own: a cutscene's platform
+    // does not wait behind a scan's millions of triangles.)
+    JobSystem m_jobs{1, JobSystem::Pace::deferred}, m_moving_jobs{1, JobSystem::Pace::deferred};
 };
 
 } // namespace giant::editor

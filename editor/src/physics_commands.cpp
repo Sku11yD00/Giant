@@ -487,7 +487,7 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
     add(registry,
         {"get_physics",
          "Reports the physics: whether simulating, how many bodies (entities, dynamic ones, ground tiles; "
-         "entities that do not collide, such as meshes and decals for now, or the world refused), what is "
+         "entities that do not collide, such as decals and a bush's leaves, or the world refused), what is "
          "still `waiting` to be made (the bodies follow the scene a share each frame; ground tiles' shapes "
          "are made in the background), how many entities simulating has `moved`, steps run and the last "
          "step's CPU milliseconds; `wet`: what went in the water and is wet a while after (drawn darker and "

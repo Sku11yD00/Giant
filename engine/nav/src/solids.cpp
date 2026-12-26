@@ -117,7 +117,7 @@ void TileSolids::add(const Obstacle& o, float bottom, float top) {
         if (!(size > 0.0f) || std::fabs(across) < 1e-4f * size) continue; // (a wall)
         u32 i0 = 0, i1 = 0, j0 = 0, j1 = 0;
         if (!samples(x0, x1, i0, i1) || !samples(z0, z1, j0, j1)) continue;
-        const bool up = o.solid->both_sides() || (across > 0.0f) != mirrored;
+        const bool faces_up = (across > 0.0f) != mirrored, up = faces_up || o.solid->both_sides();
         const bool flat = std::fabs(across) >= walked * size;
         for (u32 j = j0; j <= j1; ++j) {
             for (u32 i = i0; i <= i1; ++i) {
@@ -128,7 +128,7 @@ void TileSolids::add(const Obstacle& o, float bottom, float top) {
                 const float w = 1.0f - u - v;
                 constexpr float k_edge = -1e-5f;
                 if (u < k_edge || v < k_edge || w < k_edge) continue;
-                m_hits.push_back({j * k_nav_side + i, a.y * u + b.y * v + c.y * w, solid, up, flat});
+                m_hits.push_back({j * k_nav_side + i, a.y * u + b.y * v + c.y * w, solid, up, faces_up, flat});
             }
         }
     }
@@ -140,7 +140,7 @@ void TileSolids::sort() {
         if (a.k != b.k) return a.k < b.k;
         if (a.y != b.y) return a.y < b.y;
         if (a.solid != b.solid) return a.solid < b.solid;
-        return a.up != b.up ? b.up : (a.flat != b.flat && b.flat);
+        return a.faces_up != b.faces_up ? b.faces_up : (a.flat != b.flat && b.flat);
     });
     m_first.assign(usize{k_nav_side} * k_nav_side + 1, 0);
     for (const Hit& h : m_hits) ++m_first[h.k + 1];
@@ -153,42 +153,66 @@ TileSolids::Within TileSolids::within(u32 k, float y) const {
     const float at = y + m_settings.step_height;
     for (usize h = 0; h < hits.size(); ++h) {
         if (!(hits[h].y > at)) continue;
-        // The first of its solid's over one: looking down, it is a ceiling.
         const u32 solid = hits[h].solid;
-        bool first = true;
-        const Hit* below = nullptr;
-        for (usize l = 0; l < h && first; ++l) {
-            if (hits[l].solid != solid) continue;
-            first = !(hits[l].y > at);
-            below = &hits[l];
+        bool counted = false;
+        for (usize l = 0; l < h && !counted; ++l) counted = hits[l].solid == solid && hits[l].y > at;
+        if (counted) continue;
+        // Of its faces over one, those that look up less those that look down (a ceiling and the roof on it are
+        // none; the pieces of a rock put together, one in the other, still one); and the other way round of those
+        // beneath. (An edge's two triangles are one face.)
+        int over_one = 0, beneath = 0;
+        const Hit* last[2] = {nullptr, nullptr};
+        for (const Hit& f : hits) {
+            if (f.solid != solid) continue;
+            const Hit*& before = last[f.faces_up ? 1 : 0];
+            const bool same = before != nullptr && f.y - before->y < 1e-4f;
+            before = &f;
+            if (same) continue;
+            const int way = f.faces_up ? 1 : -1;
+            if (f.y > at) over_one += way;
+            else beneath -= way;
         }
-        if (!first || !hits[h].up) continue;
-        if (below == nullptr) out = Within::perhaps;
-        if (below != nullptr && !below->up) return Within::sure;
+        if (over_one <= 0) continue;
+        if (beneath > 0) return Within::sure;
+        if (beneath == 0) out = Within::perhaps;
     }
     return out;
 }
 
+bool TileSolids::climbs(u32 k, const std::vector<float>& height, float step) {
+    constexpr u32 n = k_nav_side;
+    const u32 i = k % n, j = k / n;
+    const auto up = [&](u32 q) { return height[q] > height[k] + 0.1f && height[q] <= height[k] + 2.0f * step; };
+    return (i > 0 && up(k - 1)) || (i + 1 < n && up(k + 1)) || (j > 0 && up(k - n)) || (j + 1 < n && up(k + n));
+}
+
 template <typename Fn>
 void TileSolids::each_near(const std::vector<u8>& ask, const std::vector<float>& height, float reach, Fn&& fn) const {
-    const float low = m_settings.step_height + k_step_slack, high = m_settings.clearance;
+    const float step = m_settings.step_height, high = m_settings.clearance;
     for (const Triangle& t : m_triangles) {
         u32 i0 = 0, i1 = 0, j0 = 0, j1 = 0;
         if (!samples(std::min({t.a.x, t.b.x, t.c.x}) - reach, std::max({t.a.x, t.b.x, t.c.x}) + reach, i0, i1) ||
             !samples(std::min({t.a.z, t.b.z, t.c.z}) - reach, std::max({t.a.z, t.b.z, t.c.z}) + reach, j0, j1)) {
             continue;
         }
+        const Slice whole = slice(t.a, t.b, t.c, t.lo, t.hi);
+        const float limit = (reach + 0.01f) * (reach + 0.01f);
         Slice s;
         float sliced = std::numeric_limits<float>::quiet_NaN(); // the height `s` is for
+        bool as_stairs = false;                                 // and how
         for (u32 j = j0; j <= j1; ++j) {
             for (u32 i = i0; i <= i1; ++i) {
                 const u32 k = j * k_nav_side + i;
                 if (ask[k] == 0) continue;
                 const float g = height[k];
-                if (!(t.hi > g + low) || !(t.lo < g + high)) continue;
-                if (sliced != g) {
-                    s = slice(t.a, t.b, t.c, g + low, g + high);
+                if (!(t.hi > g + step) || !(t.lo < g + high) || !(distance2(whole, middle(i), middle(j)) < limit)) continue;
+                // (Two treads up within the agent's radius is a flight of stairs still; a kerb that high is not stepped up.)
+                const bool stairs = climbs(k, height, step);
+                if (stairs && !(t.hi > g + step + k_step_slack)) continue;
+                if (sliced != g || as_stairs != stairs) {
+                    s = slice(t.a, t.b, t.c, g + step + (stairs ? k_step_slack : 0.0f), g + high);
                     sliced = g;
+                    as_stairs = stairs;
                 }
                 if (s.n != 0) fn(k, s, middle(i), middle(j));
             }
@@ -233,11 +257,13 @@ void find_joins(const std::vector<u8>& open, const std::vector<float>& height, c
         bool there[8];
         float at[8];
         u32 shut[8]; // (open ground: none)
+        bool past[8];
         for (int d = 0; d < 8; ++d) {
             const i64 x = i + k_x[d], z = j + k_z[d];
             // (Past the tile's edge the next tile's ground, unknown: as if open, as high as here.)
             const bool out = x < 0 || z < 0 || x >= n || z >= n;
             const usize q = out ? 0 : static_cast<usize>(z * n + x);
+            past[d] = out;
             there[d] = out || open[q] != 0 || joins[q] != 0;
             at[d] = out ? height[k] : height[q];
             shut[d] = !out && joins[q] != 0 ? shut_ways(spots[q]) : 0;
@@ -245,8 +271,9 @@ void find_joins(const std::vector<u8>& open, const std::vector<float>& height, c
         const u32 here = shut_ways(spots[k]);
         // From each round it to the next, and from it to each beside it: the way (0 to 3: +x, -x, +z, -z).
         static constexpr int k_on[8] = {2, 1, 1, 3, 3, 0, 0, 2}, k_to[8] = {0, 0, 2, 0, 1, 0, 3, 0};
+        // (Two past the edge: nobody knows. A doorway along it is kept, and at most one too many where a wall goes over it.)
         const auto linked = [&](int a, int b) {
-            return there[a] && there[b] && std::fabs(at[a] - at[b]) <= step && (shut[a] >> k_on[a] & 1u) == 0 && (shut[b] >> (k_on[a] ^ 1) & 1u) == 0;
+            return !(past[a] && past[b]) && there[a] && there[b] && std::fabs(at[a] - at[b]) <= step && (shut[a] >> k_on[a] & 1u) == 0 && (shut[b] >> (k_on[a] ^ 1) & 1u) == 0;
         };
         const auto beside = [&](int d) {
             return there[d] && std::fabs(at[d] - height[k]) <= step && (here >> k_to[d] & 1u) == 0 && (shut[d] >> (k_to[d] ^ 1) & 1u) == 0;

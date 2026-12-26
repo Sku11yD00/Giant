@@ -124,6 +124,7 @@ public:
         Is is = Is::none;
         PreparedShape shape;  // ready: to be scaled (PhysicsWorld::scaled)
         float reach = 0.0f;   // waiting: how far of its own origin it goes, at most (metres)
+        bool guessed = false; // nobody knows how large it is: `reach` as it stands there, whatever its scale
     };
     virtual ~MeshShapes() = default;
     // `moves`: the body is to fall or be driven.
@@ -403,7 +404,12 @@ private:
     // when that changes.
     void add_mesh(world::EntityId id, const std::string& mesh, world::Collision collision, const Vec3& scale, const Vec3& offset,
                   const Quat& rotation, bool moves, BodyDesc& d);
-    void follow_meshes(const world::Scene& scene, bool wait);
+    // Whether some mesh's shape was found changed.
+    bool follow_meshes(const world::Scene& scene, bool wait);
+    // Whether the shape of a mesh that `e` is (or its kit's pieces are) is on its way: asked for, and `e`
+    // put down to be made once it is there.
+    bool mesh_on_its_way(const world::Entity& e, const world::Kit* kit, bool moves);
+    void forget_meshes(world::EntityId id, const world::Entity& look);
     // A breakable kit's pieces placed whole at `scale` (their bounds, which touch, how far they
     // reach): made once a kit and scale, shared by every placement (a blow looks at it; a placement
     // that breaks takes its own copy). Forgotten when the kits change.

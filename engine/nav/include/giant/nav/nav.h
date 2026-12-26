@@ -134,7 +134,9 @@ struct NavTile {
     world::CellCoord cell;
     std::vector<float> height; // per sample (row by row along +z, each along +x): where one stands (NaN: no ground)
     std::vector<u8> walkable;  // 1: can be stood on; 2: deep water there, swum (NavMap::Sample::deep); 3: stood on, but aside,
-                               // with (from bit 2 on, a bit each) the ways one does not go from there: +x, -x, +z, -z
+                               // with (from bit 2 on, a bit each) the ways one does not go from there: +x, -x, +z, -z.
+                               // And 64: only the next tile can tell whether one gets there (a floor or a wall's
+                               // top that goes on past the edge): an end is put there last (Sample::unsure)
     // The samples whose middle is too near something, though a spot beside it is not, and which alone join
     // the ground on two sides (a doorway narrower than the samples can tell): how far from the middle that
     // spot is, metres. In the order of the samples.
@@ -226,6 +228,7 @@ public:
         float height = 0.0f;
         bool deep = false; // walkable by swimming (water wade_depth or more over the ground)
         bool aside = false; // passed beside its middle (NavTile::asides)
+        bool unsure = false; // perhaps nobody gets there
         u8 shut = 0;        // then the ways one does not go from there, though there is ground (a thin wall): bits, +x, -x, +z, -z
     };
     Sample sample(i64 gi, i64 gj) const;
@@ -323,6 +326,7 @@ private:
         i64 j = 0;
         bool operator>(const Node& o) const { return f > o.f; }
     };
+    SearchState advance_as_is(u32 nodes);
     bool snap(const DVec3& p, i64& i, i64& j, bool& missing, u64& work);
     // Whether the tiles it has read are as they were (else start again).
     bool unchanged();
@@ -344,6 +348,8 @@ private:
     world::CellCoord m_missing{};
     const char* m_reason = "";
     bool m_started = false;
+    bool m_sure = false;       // the ends are put only where one surely gets
+    bool m_end_unsure = false; // one of them was not
     i64 m_si = 0, m_sj = 0, m_gi = 0, m_gj = 0;
     std::priority_queue<Node, std::vector<Node>, std::greater<Node>> m_open;
     // What the search knows of a sample, kept by tile (dense: lookups are

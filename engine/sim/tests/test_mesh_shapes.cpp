@@ -391,6 +391,90 @@ GIANT_TEST("mesh entities: flush waits for their shapes; a kit's mesh pieces sta
     GIANT_CHECK(physics.size() == 0);
 }
 
+GIANT_TEST("mesh entities: while another shape of theirs is made they keep the one they have, and what stands on them stands") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    Made made(physics);
+    ScenePhysics follow(physics);
+    Scene scene;
+    TriangleShape slab;
+    add_box(slab, {-5.0f, -0.5f, -5.0f}, {5.0f, 0.0f, 5.0f});
+    made.add("floor.glb", slab);
+    follow.set_mesh_shapes(&made);
+    const EntityId floor = scene.add(mesh("floor.glb", {0.0, 0.0, 0.0}));
+    step(physics, follow, scene, 1);
+    const CharacterId one = physics.add_character({.position = {1.0, 0.05, 0.0}});
+    step(physics, follow, scene, 30);
+    const BodyId was = follow.body_of(floor);
+    GIANT_CHECK(was != k_no_body && physics.character_state(one)->on_ground);
+    // It is to be driven (a lift in a cutscene), its hulls not made yet; then it is put 2 m along, as it is.
+    made.all["floor.glb"].there = false;
+    follow.set_driven(scene, std::span<const EntityId>(&floor, 1));
+    double lowest = 1.0;
+    for (int k = 0; k < 60; ++k) {
+        if (k == 30) {
+            Entity e = *scene.find(floor);
+            e.transform.position.x = 2.0;
+            put(scene, e);
+        }
+        step(physics, follow, scene, 1);
+        lowest = std::min(lowest, physics.character_state(one)->position.y);
+    }
+    GIANT_CHECK(follow.body_of(floor) == was);
+    GIANT_CHECK_NEAR(physics.state(was)->position.x, 2.0, 1e-6);
+    made.arrive("floor.glb");
+    step(physics, follow, scene, 2);
+    const BodyId now = follow.body_of(floor);
+    GIANT_CHECK(now != was && now != k_no_body && !physics.state(was).has_value());
+    for (int k = 0; k < 120; ++k) {
+        world::Transform to = scene.find(floor)->transform;
+        to.position.y = 0.01 * k;
+        GIANT_CHECK(follow.drive(floor, to, false));
+        step(physics, follow, scene, 1);
+        lowest = std::min(lowest, physics.character_state(one)->position.y);
+    }
+    GIANT_CHECK(lowest > -0.05);
+    GIANT_CHECK_NEAR(physics.character_state(one)->position.y, 1.19, 0.06);
+    GIANT_CHECK(physics.character_state(one)->on_ground);
+    // Its file read again meanwhile, then gone: nothing under one's feet only then.
+    follow.set_driven(scene, {});
+    step(physics, follow, scene, 90);
+    made.all["floor.glb"].there = false;
+    made.changed.push_back("floor.glb");
+    step(physics, follow, scene, 30);
+    GIANT_CHECK(follow.body_of(floor) != k_no_body && physics.character_state(one)->on_ground);
+    made.all.erase("floor.glb");
+    made.changed.push_back("floor.glb");
+    step(physics, follow, scene, 2);
+    GIANT_CHECK(follow.body_of(floor) == k_no_body);
+}
+
+GIANT_TEST("mesh entities: what waits for its shape is waited for where it is now, and by flush to the last one") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    Made made(physics);
+    ScenePhysics follow(physics);
+    Scene scene;
+    TriangleShape slab;
+    add_box(slab, {-5.0f, -0.5f, -5.0f}, {5.0f, 0.0f, 5.0f});
+    made.add("floor.glb", slab, false);
+    TriangleShape block;
+    add_box(block, {-0.5f, -0.5f, -0.5f}, {0.5f, 0.5f, 0.5f});
+    made.add("block.glb", block, false);
+    follow.set_mesh_shapes(&made);
+    const EntityId floor = scene.add(mesh("floor.glb", {0.0, 0.0, 0.0}));
+    step(physics, follow, scene, 1);
+    Entity e = *scene.find(floor);
+    e.transform.position = {300.0, 0.0, 0.0};
+    put(scene, e);
+    step(physics, follow, scene, 1);
+    GIANT_CHECK(follow.ground_waiting(scene.terrain, {300.0, 0.0, 0.0}) && !follow.ground_waiting(scene.terrain, {0.0, 0.0, 0.0}));
+    // One to fall on it, whose own shape is asked for only once the floor is there.
+    const EntityId crate = scene.add(mesh("block.glb", {300.0, 2.0, 0.0}, {1.0f, 1.0f, 1.0f}, world::BodyKind::dynamic));
+    follow.flush(scene, std::span<const EntityId>(&crate, 1));
+    GIANT_CHECK(follow.body_of(floor) != k_no_body && follow.body_of(crate) != k_no_body && follow.stats().meshes_waiting == 0);
+}
+
 GIANT_TEST("mesh entities: many come, go and are read again at random; each has its body in the end, and only that") {
     JobSystem jobs(2);
     PhysicsWorld physics(jobs);

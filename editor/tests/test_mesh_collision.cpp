@@ -220,6 +220,26 @@ GIANT_TEST("mesh collision: what falls does by hulls that follow it") {
     GIANT_CHECK_NEAR(f.down(0.0, 5.0, 0.0), 4.0, 0.03);
 }
 
+GIANT_TEST("mesh collision: what falls keeps its parts that do not close up") {
+    Fixture f;
+    // A table whose top is one flat sheet, its legs boxes; then a tent, all of it open.
+    std::vector<Vec3> table{{-1.0f, 1.0f, -0.5f}, {-1.0f, 1.0f, 0.5f}, {1.0f, 1.0f, 0.5f}, {-1.0f, 1.0f, -0.5f}, {1.0f, 1.0f, 0.5f}, {1.0f, 1.0f, -0.5f}};
+    for (const float x : {-0.95f, 0.85f}) {
+        for (const float z : {-0.45f, 0.35f}) add_box(table, {x, 0.0f, z}, {x + 0.1f, 0.9f, z + 0.1f});
+    }
+    const std::string path = f.file("sheet_table.glb"), tent = f.file("tent.glb");
+    write_file(path, {{k_plain, table}});
+    write_file(tent, {{k_plain, {{-1.0f, 0.0f, -1.0f}, {-1.0f, 0.0f, 1.0f}, {0.0f, 1.0f, 1.0f}, {-1.0f, 0.0f, -1.0f}, {0.0f, 1.0f, 1.0f}, {0.0f, 1.0f, -1.0f},
+                                 {1.0f, 0.0f, 1.0f}, {1.0f, 0.0f, -1.0f}, {0.0f, 1.0f, -1.0f}, {1.0f, 0.0f, 1.0f}, {0.0f, 1.0f, -1.0f}, {0.0f, 1.0f, 1.0f}}}});
+    GIANT_CHECK(f.meshes->load(path).mesh != nullptr && f.meshes->load(tent).mesh != nullptr);
+    f.put(path, {0.0, 0.0, 0.0}, world::BodyKind::dynamic);
+    f.put(tent, {10.0, 0.0, 0.0}, world::BodyKind::dynamic);
+    GIANT_CHECK_NEAR(f.down(0.0, 5.0, 0.0), 4.0, 0.06);
+    GIANT_CHECK_NEAR(f.down(0.9, 5.0, 0.4), 4.0, 0.06);
+    GIANT_CHECK(!f.physics.world().raycast({-5.0, 0.4, 0.0}, {1.0f, 0.0f, 0.0f}, 10.0).has_value());
+    GIANT_CHECK_NEAR(f.down(10.0, 5.0, 0.0), 4.0, 0.06);
+}
+
 GIANT_TEST("mesh collision: a cave of very many triangles is as it is drawn, made off the frame, and shared") {
     Fixture f;
     // A tunnel along x under a hill, its rough walls a grid: 700,000 triangles (fewer unoptimised).

@@ -7,6 +7,8 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <tuple>
+#include <unordered_set>
 
 namespace giant::editor {
 
@@ -56,6 +58,75 @@ bool bounds_of(const std::vector<Vec3>& points, Vec3& lo, Vec3& hi) {
         hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
     }
     return true;
+}
+
+// Takes the pieces of `t` that do not close up (a table's top that is one sheet, a cart's side) out: a
+// hull each, of at most `most` of them, the largest first. What is left, closed, goes to `closed`.
+std::vector<std::vector<Vec3>> take_open(const sim::TriangleShape& t, geometry::TriangleMesh& closed, usize most) {
+    // Points at one place are one.
+    std::vector<u32> order(t.points.size()), one(t.points.size());
+    for (u32 k = 0; k < static_cast<u32>(order.size()); ++k) order[k] = k;
+    const auto key = [&](u32 k) { return std::make_tuple(t.points[k].x, t.points[k].y, t.points[k].z); };
+    std::sort(order.begin(), order.end(), [&](u32 a, u32 b) { return key(a) != key(b) ? key(a) < key(b) : a < b; });
+    for (usize k = 0; k < order.size(); ++k) one[order[k]] = k > 0 && key(order[k]) == key(order[k - 1]) ? one[order[k - 1]] : order[k];
+    std::vector<u32> piece(t.points.size());
+    for (u32 k = 0; k < static_cast<u32>(piece.size()); ++k) piece[k] = k;
+    const auto root = [&](u32 k) {
+        while (piece[k] != k) k = piece[k] = piece[piece[k]];
+        return k;
+    };
+    std::vector<std::pair<u64, u32>> edges; // each way once, with a corner of it
+    edges.reserve(t.corners.size());
+    for (usize c = 0; c + 2 < t.corners.size(); c += 3) {
+        const u32 v[3] = {one[t.corners[c]], one[t.corners[c + 1]], one[t.corners[c + 2]]};
+        if (v[0] == v[1] || v[1] == v[2] || v[2] == v[0]) continue;
+        for (u32 k = 0; k < 3; ++k) {
+            edges.emplace_back(u64{v[k]} << 32 | v[(k + 1) % 3], v[k]);
+            const u32 a = root(v[k]), b = root(v[(k + 1) % 3]);
+            if (a != b) piece[std::max(a, b)] = std::min(a, b);
+        }
+    }
+    std::sort(edges.begin(), edges.end());
+    std::vector<u8> open(t.points.size(), 0); // by its piece's root
+    for (const auto& [edge, v] : edges) {
+        const auto back = std::lower_bound(edges.begin(), edges.end(), std::pair<u64, u32>{edge << 32 | edge >> 32, 0});
+        if (back == edges.end() || back->first != (edge << 32 | edge >> 32)) open[root(v)] = 1;
+    }
+    std::vector<std::pair<u32, Vec3>> loose; // their corners, by piece
+    closed.vertices.resize(t.points.size());
+    for (usize k = 0; k < t.points.size(); ++k) closed.vertices[k].position = t.points[k];
+    for (usize c = 0; c + 2 < t.corners.size(); c += 3) {
+        const u32 of = root(one[t.corners[c]]);
+        for (usize k = 0; k < 3; ++k) {
+            if (open[of] != 0) loose.emplace_back(of, t.points[t.corners[c + k]]);
+            else closed.indices.push_back(t.corners[c + k]);
+        }
+    }
+    std::stable_sort(loose.begin(), loose.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::vector<std::vector<Vec3>> out;
+    for (usize k = 0; k < loose.size(); ++k) {
+        if (k == 0 || loose[k].first != loose[k - 1].first) out.emplace_back();
+        out.back().push_back(loose[k].second);
+    }
+    const auto size = [](const std::vector<Vec3>& p) {
+        Vec3 lo, hi;
+        return bounds_of(p, lo, hi) ? length(hi - lo) : 0.0f;
+    };
+    std::stable_sort(out.begin(), out.end(), [&](const auto& a, const auto& b) { return size(a) > size(b); });
+    if (out.size() > most) out.resize(most);
+    for (std::vector<Vec3>& p : out) {
+        const std::vector<Vec3> hull = geometry::hull_points(p);
+        if (hull.size() >= 4) {
+            p = hull;
+            continue;
+        }
+        // (Flat: its box, which the body makes a thin one of.)
+        Vec3 lo, hi;
+        bounds_of(p, lo, hi);
+        p.clear();
+        for (int k = 0; k < 8; ++k) p.push_back({(k & 1) != 0 ? hi.x : lo.x, (k & 2) != 0 ? hi.y : lo.y, (k & 4) != 0 ? hi.z : lo.z});
+    }
+    return out;
 }
 
 } // namespace
@@ -144,12 +215,13 @@ void MeshSolids::Solid::triangles(const Vec3& from, const Vec3& to, float error,
     }
 }
 
-MeshSolids::Found MeshSolids::find(const std::string& mesh, world::Collision collision) {
-    Entry& e = m_entries[mesh];
+void MeshSolids::look(const std::string& mesh, Entry& e) const {
     if (e.seen != m_library.version()) {
         e.seen = m_library.version();
         const MeshLibrary::Mesh* m = m_library.find_normalized(mesh);
+        if (m != nullptr && e.there && e.serial == m->serial) return;
         e.there = m != nullptr;
+        e.serial = m != nullptr ? m->serial : 0;
         SolidParts now = m != nullptr ? solid_parts(mesh, *m, m_renderer) : SolidParts{};
         // (As it was: the same solid, so nothing built of it is built again.)
         if (!(now == e.parts)) {
@@ -177,6 +249,11 @@ MeshSolids::Found MeshSolids::find(const std::string& mesh, world::Collision col
             e.boxed = false;
         }
     }
+}
+
+MeshSolids::Found MeshSolids::find(const std::string& mesh, world::Collision collision) {
+    Entry& e = m_entries[mesh];
+    look(mesh, e);
     const bool own = collision != world::Collision::automatic;
     if (!e.there || (e.parts.skinned && !own)) return {};
     Found out;
@@ -202,34 +279,37 @@ MeshSolids::Found MeshSolids::find(const std::string& mesh, world::Collision col
 }
 
 void MeshSolids::tidy() {
-    std::erase_if(m_entries, [](const auto& e) {
-        const Entry& of = e.second;
+    std::erase_if(m_entries, [&](auto& e) {
+        Entry& of = e.second;
+        if (of.boxed) look(e.first, of);
+        if (of.boxed && of.there) return false; // (who takes its box holds nothing of it, and asks again)
         const long own = of.solid == of.all ? 2 : 1; // (an entry's own hold on it)
         return (of.solid == nullptr || of.solid.use_count() <= own) && (of.all == nullptr || of.all.use_count() <= own);
     });
 }
 
 MeshCollision::MeshCollision(const MeshLibrary& library, const render::Renderer& renderer, const sim::PhysicsWorld& physics)
-    : m_library(library), m_renderer(renderer), m_physics(physics), m_seen(library.version()) {}
+    : m_library(library), m_renderer(renderer), m_physics(physics), m_seen(library.version()), m_seen_loading(library.loading_serial()) {}
 
 MeshCollision::~MeshCollision() {
     for (const auto& [mesh, made] : m_making) made->unwanted.store(true, std::memory_order_relaxed);
     m_jobs.wait(m_jobs_done);
+    m_moving_jobs.wait(m_moving_done);
 }
 
-bool MeshCollision::look(const std::string& mesh, Entry& e) const {
+bool MeshCollision::look(const std::string& mesh, Entry& e, bool being_read) const {
     const MeshLibrary::Mesh* m = m_library.find_normalized(mesh);
+    if (m != nullptr && e.there && e.serial == m->serial) return false;
     Entry now;
     if (m != nullptr) {
         now.there = true;
+        now.serial = m->serial;
         now.parts = solid_parts(mesh, *m, m_renderer);
         now.reach = radius_of(now.parts.all);
     }
-    now.coming = false;
-    if (m == nullptr) {
-        for (const auto& [path, how] : m_library.loading()) now.coming = now.coming || (path == mesh && !how.done);
-    }
+    now.coming = m == nullptr && being_read;
     if (now.there == e.there && now.coming == e.coming && now.parts == e.parts) {
+        e.serial = now.serial;
         return false;
     }
     for (const std::shared_ptr<Made>& made : e.made) {
@@ -243,11 +323,12 @@ void MeshCollision::make(Made& made, const sim::PhysicsWorld& physics) {
     const float radius = radius_of(made.of);
     sim::BodyDesc d;
     if (made.way == exact || made.way == exact_all) {
-        // (Too much for one shape, never met yet: tried coarser.)
+        // (Still too many, a raw scan's noise: coarser; too much for one shape, never met yet: so too.)
         for (float most = k_most_off; most < 0.2f && !made.shape.valid(); most *= 8.0f) {
             if (made.unwanted.load(std::memory_order_relaxed)) return;
             sim::TriangleShape t;
             const float error = error_for(made.of, k_exact_triangles, most * radius);
+            if (most < 0.01f && triangles_at(made.of, error) > k_exact_triangles) continue;
             for (const auto& p : made.of) collision_triangles(*p, error, t);
             made.triangles = static_cast<u32>(t.corners.size() / 3);
             if (made.triangles == 0) return;
@@ -271,10 +352,9 @@ void MeshCollision::make(Made& made, const sim::PhysicsWorld& physics) {
         std::vector<std::vector<Vec3>> hulls;
         if (made.way == Way::hulls) {
             geometry::TriangleMesh mesh;
-            mesh.vertices.resize(t.points.size());
-            for (usize k = 0; k < t.points.size(); ++k) mesh.vertices[k].position = t.points[k];
-            mesh.indices = std::move(t.corners);
-            hulls = geometry::convex_parts(mesh, k_hulls);
+            std::vector<std::vector<Vec3>> sheets = take_open(t, mesh, k_hulls);
+            if (!mesh.indices.empty()) hulls = geometry::convex_parts(mesh, k_hulls);
+            for (std::vector<Vec3>& s : sheets) hulls.push_back(std::move(s));
         }
         std::erase_if(hulls, [](const std::vector<Vec3>& h) { return h.size() < 4; });
         if (hulls.empty()) hulls.push_back(geometry::hull_points(t.points));
@@ -287,10 +367,10 @@ sim::MeshShapes::Found MeshCollision::find(const std::string& mesh, world::Colli
     const auto [it, first] = m_entries.try_emplace(mesh);
     Entry& e = it->second;
     if (first) {
-        look(mesh, e);
+        look(mesh, e, m_library.is_loading(mesh));
         count(e);
     }
-    if (e.coming) return {Found::Is::waiting, {}, 50.0f}; // (how large it is, nobody knows yet)
+    if (e.coming) return {Found::Is::waiting, {}, k_guess, true};
     const bool own = collision != world::Collision::automatic;
     if (!e.there || (e.parts.skinned && !own)) return {};
     const Way way = collision == world::Collision::box      ? box
@@ -310,7 +390,8 @@ sim::MeshShapes::Found MeshCollision::find(const std::string& mesh, world::Colli
             made->done.store(true, std::memory_order_release);
         } else {
             m_making.push_back({mesh, made});
-            m_jobs.submit(m_jobs_done, [made, &physics = m_physics] {
+            const bool still = way == exact || way == exact_all;
+            (still ? m_jobs : m_moving_jobs).submit(still ? m_jobs_done : m_moving_done, [made, &physics = m_physics] {
                 if (!made->unwanted.load(std::memory_order_relaxed)) {
                     const auto start = std::chrono::steady_clock::now();
                     make(*made, physics);
@@ -327,18 +408,24 @@ sim::MeshShapes::Found MeshCollision::find(const std::string& mesh, world::Colli
 }
 
 void MeshCollision::take_changed(std::vector<std::string>& out, bool wait) {
-    if (wait) m_jobs.wait(m_jobs_done);
-    if (m_seen != m_library.version() || m_coming != 0 || m_missing != 0) {
-        const bool all = m_seen != m_library.version();
-        // (One nobody was reading may be read by now: only that is looked for, among the few being read.)
-        const bool reading = !all && m_missing != 0 && !m_library.loading().empty();
+    if (wait) {
+        m_jobs.wait(m_jobs_done);
+        m_moving_jobs.wait(m_moving_done);
+    }
+    const bool all = m_seen != m_library.version();
+    // (One nobody was reading may be read by now, and one being read given up.)
+    const bool reading = m_seen_loading != m_library.loading_serial() && (m_coming != 0 || m_missing != 0);
+    m_seen_loading = m_library.loading_serial();
+    if (all || reading) {
         m_seen = m_library.version();
-        if (all || reading || m_coming != 0) {
-            m_coming = m_missing = 0;
-            for (auto& [mesh, e] : m_entries) {
-                if ((all || e.coming || (reading && !e.there)) && look(mesh, e)) out.push_back(mesh);
-                count(e);
-            }
+        std::unordered_set<std::string> files;
+        if (m_coming != 0 || m_missing != 0) {
+            for (auto& [path, how] : m_library.loading()) files.insert(path);
+        }
+        m_coming = m_missing = 0;
+        for (auto& [mesh, e] : m_entries) {
+            if ((all || !e.there) && look(mesh, e, files.contains(mesh))) out.push_back(mesh);
+            count(e);
         }
     }
     std::erase_if(m_making, [&](const auto& m) {

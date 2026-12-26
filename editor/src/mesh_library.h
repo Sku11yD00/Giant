@@ -181,6 +181,7 @@ public:
         Vec3 box_max{-1.0f, -1.0f, -1.0f};
         std::vector<Vec3> pick_triangles;
         float import_seconds = 0.0f;
+        u64 serial = 0; // another each time its file is read: the same, and its triangles and looks are the same
         u64 stamp = 0; // of its file's triangles as it was read (cut_stamp); 0 for what no file holds whole
         std::vector<std::string> warnings;
         bool has_uvs = false; // the file has texture coordinates (material maps draw only then)
@@ -363,6 +364,9 @@ public:
     void poll(double ms = k_poll_ms);
     // What is on its way, in the order asked for: path and how far.
     std::vector<std::pair<std::string, Loading>> loading() const;
+    // Whether a file (by its normalized path) is; and a count that goes up whenever that may have changed for any.
+    bool is_loading(std::string_view path) const;
+    u64 loading_serial() const { return m_loading_serial; }
     static constexpr double k_poll_ms = 2.0;
     // No more than so many meshes handed over a frame: each is four small copies on the GPU, and
     // the device keeps 256 between two frames before it waits for one.
@@ -457,12 +461,14 @@ private:
 
     render::Renderer* m_renderer;
     ClusterCache m_clusters;
+    u64 m_loading_serial = 0;
     std::vector<std::unique_ptr<Job>> m_jobs;   // after m_clusters: their threads end before it does
     std::vector<std::unique_ptr<Job>> m_ending; // given up, their threads not ended yet
     std::vector<std::unique_ptr<Mesh>> m_meshes; // stable addresses
     std::unordered_map<std::string, Mesh*> m_by_path;
     std::unordered_map<std::string, geometry::ImportResult> m_read_objects; // read_file_objects': "file|object"
     u64 m_version = 0;
+    u64 m_serial = 0; // the last Mesh::serial given
     // The stamp of the scene's lists as last followed, and the lists by normalised character path.
     u64 m_followed = 0;
     std::map<std::string, std::vector<std::string>> m_animations;

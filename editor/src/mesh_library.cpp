@@ -2470,6 +2470,7 @@ MeshLibrary::Loaded MeshLibrary::commit(Prepared& prepared, Mesh* replace, bool 
     }
     const float handing = prepared.handing;
     mesh->import_seconds = prepared.seconds + handing;
+    mesh->serial = ++m_serial;
     char upload[32];
     std::snprintf(upload, sizeof(upload), ", upload %.2f", static_cast<double>(handing));
     const std::string steps = prepared.steps + upload;
@@ -2558,6 +2559,7 @@ MeshLibrary::Loading MeshLibrary::load_later(std::string_view path, bool again) 
     made->path = file;
     made->again = again;
     m_jobs.push_back(std::move(made));
+    ++m_loading_serial;
     return how_far(*m_jobs.back());
 }
 
@@ -2574,6 +2576,10 @@ std::vector<std::pair<std::string, MeshLibrary::Loading>> MeshLibrary::loading()
     return out;
 }
 
+bool MeshLibrary::is_loading(std::string_view path) const {
+    return std::any_of(m_jobs.begin(), m_jobs.end(), [&](const std::unique_ptr<Job>& j) { return !j->done && j->path == path; });
+}
+
 void MeshLibrary::let_go(const std::string& path) {
     for (std::unique_ptr<Job>& j : m_jobs) {
         if (j->path != path) continue;
@@ -2583,6 +2589,7 @@ void MeshLibrary::let_go(const std::string& path) {
         if (j->making.valid()) m_ending.push_back(std::move(j));
     }
     std::erase_if(m_jobs, [&](const std::unique_ptr<Job>& j) { return j == nullptr || j->path == path; });
+    ++m_loading_serial;
 }
 
 MeshLibrary::Loaded MeshLibrary::finish(Job& job) {
@@ -2594,6 +2601,7 @@ MeshLibrary::Loaded MeshLibrary::finish(Job& job) {
     job.loaded = commit(*job.prepared, const_cast<Mesh*>(find_normalized(job.path)));
     job.prepared.reset();
     job.done = true;
+    ++m_loading_serial;
     job.ended = std::chrono::steady_clock::now();
     job.seconds = std::chrono::duration<float>(job.ended - job.asked).count();
     return job.loaded;

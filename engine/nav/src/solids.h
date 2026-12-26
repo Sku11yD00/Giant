@@ -42,7 +42,8 @@ public:
         u32 k = 0; // the sample
         float y = 0.0f;
         u32 solid = 0;
-        bool up = false;   // its face looks up (or it is solid from both sides)
+        bool up = false;   // stood on: its face looks up, or it is solid from both sides
+        bool faces_up = false;
         bool flat = false; // no steeper than one walks
     };
     // Those over sample k, lowest first.
@@ -68,6 +69,8 @@ private:
         Vec3 a, b, c;
         float lo = 0.0f, hi = 0.0f;
     };
+    // Whether the ground goes up from sample k, as a flight of stairs does.
+    static bool climbs(u32 k, const std::vector<float>& height, float step);
     template <typename Fn>
     void each_near(const std::vector<u8>& ask, const std::vector<float>& height, float reach, Fn&& fn) const;
 
