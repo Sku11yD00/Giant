@@ -351,7 +351,7 @@ void cs_contact(uint3 id : SV_DispatchThreadID) {
         const float scene_z = f.near_plane / sd;
         const float behind = -q.z - scene_z; // how far the step is behind what is drawn there
         const float bias = 0.02 + 0.002 * scene_z;
-        if (behind > bias && behind < thickness && !drawn_laid(met)) { // (asked of the few that would shade)
+        if (behind > bias && behind < thickness) { // (asked of the few that would shade)
             const float2 edge = min(uv, 1.0 - uv);
             const float fade = saturate(min(edge.x, edge.y) * 20.0) * saturate(4.0 * (1.0 - t / len));
             lit = min(lit, 1.0 - fade);
