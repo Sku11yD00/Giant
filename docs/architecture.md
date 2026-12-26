@@ -14635,7 +14635,7 @@ reflections are as sharp moving as standing still.
   20 bytes a pixel: 41 MB at 1080p, 74 MB at 1440p and 166 MB at 4K at the
   default 1, and about 18 MB of culling lists; made at the first lit frame
   with the setting on, not when the first mirror comes into view: rule 9)
-  and shaded by `ps_direct` with the frame's own extras less what goes by
+  and shaded by `ps_mirror` with the frame's own extras less what goes by
   the frame's pixels; both passes are scissored to the reflector's box on
   screen. Its cost: the culling of all instances once more (the frame's
   culls them twice), then the drawing and shading of its share of the
