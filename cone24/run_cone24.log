@@ -1,0 +1,6 @@
+begin 08:24:18
+tunnel rc 1 2.1 min driver resets 0 08:26:23
+haze rc 1 7.0 min driver resets 0 08:33:24
+tower_night rc 0 1.3 min driver resets 0 08:34:44
+blizzard rc 0 1.1 min driver resets 0 08:35:53
+ALLDONE 08:35:53

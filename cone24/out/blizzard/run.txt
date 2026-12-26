@@ -1,0 +1,17 @@
+indoor_outdoor: NVIDIA GeForce RTX 5090
+indoor_outdoor: W blizzard: outside scene -2.3306784629821777 stops, inside -7.964152812957764: 5.63 stops apart; eye -0.71 out / +3.60 in (+4.31); settles 10.44 s going in, 0.74 s coming out; under-shoot coming out -0.05; start/end outside differ -0.04; frames median 8.34 p99 9.63 worst 10.0 hitches 0
+indoor_outdoor: W_blizzard_out_door {'mult': 0.8527175188064575, 'stops': -2.8022754192352295, 'lum': 0.0679, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.632}
+indoor_outdoor: W_blizzard_threshold {'mult': 12.125731468200684, 'stops': -6.979542255401611, 'lum': 0.0794, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.381}
+indoor_outdoor: W_blizzard_room {'mult': 12.125731468200684, 'stops': -7.210726737976074, 'lum': 0.0443, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.308}
+indoor_outdoor: W_blizzard_room_out {'mult': 12.125731468200684, 'stops': -6.971889019012451, 'lum': 0.1921, 'clipped': 0.114, 'crushed': 0.0, 'blue_red': 0.343}
+indoor_outdoor: W_blizzard_back_room {'mult': 12.125731468200684, 'stops': -7.770017147064209, 'lum': 0.0307, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.476}
+indoor_outdoor: W_blizzard_ceiling_joint {'mult': 12.125731468200684, 'stops': -7.121633529663086, 'lum': 0.0412, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.151}
+indoor_outdoor: W_blizzard_window_patch {'mult': 12.125731468200684, 'stops': -7.042675495147705, 'lum': 0.0917, 'clipped': 0.039, 'crushed': 0.0, 'blue_red': 0.296}
+indoor_outdoor: W_blizzard_corner_floor {'mult': 12.125731468200684, 'stops': -7.385560035705566, 'lum': 0.0471, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.29}
+indoor_outdoor: W blizzard: room still for 60 frames, scene stops spread 0.000
+indoor_outdoor: W blizzard: room lum 0.0443 clipped 0.0 crushed 0.0 blue/red 0.308; looking out: doorway clipped 0.762, wall lum 0.0394; back room lum 0.0307
+indoor_outdoor: SUMMARY
+   W blizzard: outside scene -2.3306784629821777 stops, inside -7.964152812957764: 5.63 stops apart; eye -0.71 out / +3.60 in (+4.31); settles 10.44 s going in, 0.74 s coming out; under-shoot coming out -0.05; start/end outside differ -0.04; frames median 8.34 p99 9.63 worst 10.0 hitches 0
+   W blizzard: room still for 60 frames, scene stops spread 0.000
+   W blizzard: room lum 0.0443 clipped 0.0 crushed 0.0 blue/red 0.308; looking out: doorway clipped 0.762, wall lum 0.0394; back room lum 0.0307
+indoor_outdoor: PROBLEMS 0
