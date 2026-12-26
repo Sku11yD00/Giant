@@ -45,6 +45,9 @@ void WaterFalls::set_settings(const Settings& settings) {
 
 std::vector<WaterFalls::Fall> WaterFalls::find(std::span<const world::Water> water) {
     std::vector<Fall> out;
+    // (Falls as the rivers are drawn: none under the sea.)
+    const std::optional<std::vector<world::Water>> met = WaterMeshes::meet_still(water);
+    if (met) water = *met;
     for (usize i = 0; i < water.size(); ++i) {
         const world::Water& w = water[i];
         if (w.kind != world::WaterKind::river || !w.visible || !(w.flow > 0.0f) || w.path.size() < 2) continue;
