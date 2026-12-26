@@ -437,14 +437,18 @@ Json entity_properties() {
             {"height", number(0.01, 100, "Rect: metres along the entity's own z (scaled with it, at most 100 m; "
                                          "plain metres for cloth). Default 1.")},
             {"shadows", {{"type", "boolean"},
-                         {"description", "It casts shadows (the nearest 128 lamps in view that cast do; a "
-                                         "point or rect lamp costs six times a spot). Default off."}}},
+                         {"description", "It casts shadows (the nearest lamps in view that cast do: 128, or about "
+                                         "100 where all are points; a point or rect lamp costs six times a spot). "
+                                         "Default on; off, nothing in its room shades it."}}},
             {"shadow_near", number(0.01, 10, "Metres from the light within which nothing casts (so its own "
-                                             "lantern glass or shade does not darken everything). Default 0.1.")}}},
+                                             "lantern glass or shade does not darken everything). The cube or "
+                                             "sphere carrying it, and any lantern up to about 1 m across "
+                                             "it is inside of, never cast: a larger mesh round the bulb "
+                                             "needs this. Default 0.1.")}}},
           {"description", "A light it carries (a lamp, a lantern, a street light, a window's glow), drawn in the "
                           "lit view out to 4 km, following it as it moves or swings. Any shape; a hidden entity "
-                          "gives none. Pair it with emissive for the bulb itself to glow. Without shadows it "
-                          "lights through walls. Kept while off. A kit piece's lamp lights every placement (not scatter's); for cloth the offset is in metres (its scale is unused)."}}},
+                          "gives none. Pair it with emissive for the bulb itself to glow. "
+                          "Kept while off. A kit piece's lamp lights every placement (not scatter's); for cloth the offset is in metres (its scale is unused)."}}},
         {"mirror",
          {{"type", "object"},
           {"additionalProperties", false},
@@ -1251,7 +1255,7 @@ Json render_settings_json(const EditorState& state) {
                 {"lightning", s.lightning},
                 {"falling", s.falling},
                 {"wet_surfaces", s.wet_surfaces},
-                {"weather_cover", s.weather_cover}, {"wet_shores", s.water_shore}, {"water_bed", s.water_bed}, {"water_lips", s.water_lips}, {"water_chop", s.water_chop}, {"water_ripples", s.water_ripples},
+                {"weather_cover", s.weather_cover}, {"wet_shores", s.water_shore}, {"water_bed", s.water_bed}, {"water_lips", s.water_lips}, {"water_chop", s.water_chop}, {"water_ripples", s.water_ripples}, {"water_sea_ice", s.water_sea_ice},
                  {"cover_bodies", s.weather_cover_bodies}}}}}};
 }
 

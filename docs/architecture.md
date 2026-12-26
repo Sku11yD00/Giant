@@ -969,7 +969,15 @@ an offline cooker can use it without a device.
   there, GGX and Lambert as for the sun. Lit views only, not the far
   field (which takes them from the voxel world instead, below);
   `RenderSettings::local_lights` turns them off. Lights without a shadow
-  id light through walls.
+  id light through walls (or, with a room id, their room alone, unshadowed:
+  below); an entity's or kit piece's lamp casts by default
+  (`world::Lamp::shadows`), so a lamp in a closed room does not light the
+  ground outside it. What houses a lamp casts none of its
+  shadows (`LocalLight::shadow_housing`, cull.slang's `houses_eye`): an
+  instance it is well inside of, up to a lantern's size, or the cube or
+  sphere carrying it whatever its size (`lamp_housing`,
+  `editor/src/scene_render.cpp`). Found by which box the lamp is in, not
+  by distance, so a wall 5 cm from a long ceiling panel still casts.
   Lamps hidden behind walls (lights part L6, `src/light_occlusion.h`,
   found by `tools/skyscraper_cull_probe.py`: from a 40-storey tower's
   corridor 164 lamps were shaded where one storey has 15, and past the
@@ -1134,16 +1142,19 @@ an offline cooker can use it without a device.
   whole world to the horizon, 2.6 ms on an RTX 5090).
   Tiles are kept by id frame to frame: a face is drawn again only when its
   light changes (cone, near: unshadowed until drawn; range alone: what was
-  drawn stands in), moves (the
-  faces drawn from within 1% of its range, or 1 cm, keep shading
-  meanwhile, so a swinging lantern over the budget keeps a shadow), or a
+  drawn stands in), moves (what was drawn from within 5% of its range, or
+  10 cm, keeps shading meanwhile, looked up from where it was drawn
+  (`gpu::LightShadow::offset`, `forward`), so a swinging lantern over the
+  budget keeps a steady shadow a few frames late; its faces are drawn
+  again all in one frame, so they meet at their edges), or a
   caster near it comes, goes or moves (the sun pages' changed boxes and
   posed skinned meshes', tested against every kept light, in view or not,
   and only the faces that see the box: a sign swinging beside a lantern
   redraws the one face looking at it; the old depths stand in). At most
   `RenderSettings::local_shadow_faces_per_frame` faces (24) are drawn a
   frame, for at most 128 lights: faces with nothing to shade with first,
-  then those whose old depths stand in, each drawn longest ago first (a
+  then those whose light has moved over 1% of its range since, then others
+  whose old depths stand in, each drawn longest ago first (a
   large tile's wait counted twice: when there are more than the budget, a
   near light's faces come round twice as often as a far one's), so
   lights changing every frame share the budget and all their faces come
@@ -3277,11 +3288,29 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   grows at a steady rate below 0 degrees (an hour to all at -10, ten at -1)
   and thaws above (two hours at 10); water.slang freezes still water out
   from the shallows as it grows (`k_ice_reach` metres deep at half, all
-  of it at 1; never the sea nor water running over 0.8 m/s): flat, lit as
+  of it at 1; never water running over 0.8 m/s, and the sea has its own,
+  below): flat, lit as
   a rough surface (dark clear ice where no snow lies, a faint mirror; the
   ground's snow in drifts over it), hiding most of what lies under it.
   Ice is a look only: nothing walks on it and the water sim does not
-  know it. The renderer's `Sky` takes what falls, the wind,
+  know it. The sea's ice (`Ground::sea_ice`) freezes from -1.8 degrees, a
+  third as fast, up to what the wind lets close (`world::sea_ice_most`:
+  0.6 in a gale), and is drawn as floes: wide ones, middling ones between
+  them, pancakes with raised rims in the water left, grease ice between,
+  pressure ridges where it closes, thicker fast to the shore. All of it is
+  read out of two 512^2 pictures that tile (`render/src/sea_ice.h`: each
+  cell's own number, the share of ice from which its floe is there, and
+  the distance to its edge; made on a thread as the first sea is drawn),
+  so the floes come one by one and their leads close as it freezes; past a
+  few metres a pixel their even share. It rides the swell and puts the
+  waves down: `world::open_sea` of the wind raises the chop, the surf and
+  the whitecaps, and `SwellTrack` takes the ice too (physics floats on the
+  same). Under `Weather::extreme_cold` (a switch, 0 to 1 so that it
+  blends) `world::air_temperature` is -35 at most, water freezes twenty
+  times as fast, and `world::sea_smoke` stands off open water: wisps drawn
+  in the water pass over the water's own pixels (what stands in them is
+  not hidden). Banks and beaches the water wets glaze over as far as the
+  water has frozen (resolve.slang, by `shore_wet`'s third value). The renderer's `Sky` takes what falls, the wind,
   the ground and a time. In the sky passes a cover map (256^2, a metre a
   texel round the camera, r32) marches the voxel world straight down per
   column (from 800 m above, or the coarsest window's top, to the finest
@@ -3525,9 +3554,9 @@ moved, turned off or given other numbers, and the ground follows.
   riffle's or step's lip and stands all but level to the next, always at or
   under its even slope, so it keeps within its banks. A step drops at 70 %
   and by less than a waterfall's 1.5 m, counting what the ground above it has
-  just dropped, no two steps alike in length; a river up to 8 m wide steps
-  whole, a wider one less and less (`step_share`), from 20 m only 0.3 of it: a
-  swell over its boulders, no stairs from bank to bank; over a ledge of the ground's own
+  just dropped, no two steps alike in length; a river up to 7 m wide steps
+  whole, a wider one less and less (`step_share`), from 13 m not at all: it
+  runs down its even slope, no stairs from bank to bank; over a ledge of the ground's own
   the water is left as it falls. A river too long for all its steps
   (`k_max_water_points`) is drawn from lip to lip where they are left out.
   Beds are blended over a width either side where one class meets another
@@ -4744,27 +4773,39 @@ conversion does:
   shape weights' curves are put on the clip after the glTF read, a morph
   channel per shape with its own keys (glTF's form, every target at every
   key, would not fit a face of hundreds of shapes over a long clip).
-- Materials: the colour, roughness and metalness values ufbx finds, and
-  the colour and normal maps that are image files in the FBX's folder (by
-  the file's relative name, else its own name beside the FBX, in
-  `textures` or in `<file>.fbm`; never a path outside the folder). Opacity
-  marks the material blended (cut out by its colour map's alpha, as glTF
-  ones are, or by an opacity map that is a file of its own). FBX keeps
-  roughness, metalness and opacity as an image each, where glTF packs
-  them: a physically based material's are handed on beside the glTF
-  (`ImportedMaterial::roughness_image`, `metallic_image`,
-  `opacity_image`) and cooked together by the editor
+- Materials: the colour, roughness and metalness values ufbx finds, the
+  emission colour times its factor (a map, when there is one, is the
+  colour), and the colour, normal, occlusion and emission maps: image files
+  in the FBX's folder (by the file's relative name, else its own name beside
+  the FBX, in `textures` or in `<file>.fbm`; never a path outside the
+  folder), else the image the FBX keeps inside it. Such a map is said by its
+  texture file's index (`ImportedImage::embedded`); `read_gltf_image` on an
+  .fbx reads it back (`read_fbx_image`: the file read again without meshes
+  or animation, every image inside it kept once for the reads that follow and
+  let go when each has been read). Opacity marks the material blended (cut
+  out by its colour map's alpha, as glTF ones are, or by an opacity map of
+  its own). FBX keeps roughness, metalness and opacity as an image each,
+  where glTF packs them: a physically based material's travel in the
+  material's extras by image index (`giant_roughness_image`,
+  `giant_metallic_image`, `giant_opacity_image`), so materials sharing a
+  name keep theirs (`ImportedMaterial::roughness_image`, `metallic_image`,
+  `opacity_image`), and are cooked together by the editor
   (`MaterialMaps::roughness`, `metallic`, `opacity`: "Textures from files").
+- A blend shape repeating a name in its mesh: an exact copy of an earlier
+  one (Character Creator writes its hair shapes twice) is passed over, it
+  adds nothing; one that moves otherwise is kept as "name (2)", with its
+  own weight curve. glTF targets are treated alike.
 A one-off check while it was built (not a test in the repo: the files are
 ufbx's own samples) set posed imports against the reference meshes ufbx
 ships for files from Blender, Maya and 3ds Max (skinned, with pivots and Z
 up): within a tenth of a millimetre at the keys. Where a mesh's clusters
 do not agree on where it was bound (meshes bound in different poses to one
 skeleton), each vertex is placed by its own bones' binds, weighted. Not
-read yet, and warned of: a map that is not a file in the FBX's folder
-(images kept inside the FBX too), a Phong material's shininess map (it
-runs the other way from roughness), in-between blend shapes, a second uv
-set.
+read yet, and warned of: a map that is neither a file in the FBX's folder
+nor kept inside it, a Phong material's shininess map (it runs the other way
+from roughness), in-between blend shapes, a map laid on a second uv set
+(drawn on the first; a second set no map uses, as a lightmap's, is not
+warned of: nothing is lost).
 Cameras and lights are not read, without a word. A character keeps 512
 morph targets, as from glTF: weight curves of shapes past them are
 dropped, counted in one warning. Blend shapes of a file with no skin are
@@ -4772,10 +4813,11 @@ skipped, as glTF's are. Cost: a load-time step only (nothing at run time).
 The import runs where a glTF's does, on the thread that asked for it, and
 keeps no cooked copy, so a big character is read again each time the
 editor or game starts with it (a cooked cache is its own piece). While it
-runs it holds ufbx's scene, then the .glb, then the glTF read, one after
-the other (each freed before the next grows), so its peak is the largest
-of them beside what is already made, not their sum (not measured on a
-full Character Creator export yet).
+runs it holds ufbx's scene (with the images kept inside the file, read
+to know they are there; an animations-only read leaves them), then the
+.glb, then the glTF read, one after the other (each freed before the next
+grows), so its peak is the largest of them beside what is already made,
+not their sum (not measured on a full Character Creator export yet).
 
 **Animations in files of their own** (`add_animations`). A character is
 made once and its animations over time: Character Creator's "FBX Options:
@@ -7429,7 +7471,14 @@ water past a river's first or last point, and past a point inside it the
 stretch beyond has the water at its own width, the stretch before only
 in the wedge outside a bend; where a river's end points lie
 in a lake at its level, within 0.25 m (or, at its last end only, at a
-sea's level within as much), the river's mouth (W4c,
+sea's level within as much; whatever levels it was given,
+`WaterMeshes::meet_still` first brings a river's last end to the still
+water it lies in, in what is drawn and never in the scene: trimmed where it
+comes down to a sea's level, at a lake's level from there on, brought down
+over its last two widths from up to 1 m over (over a sea only where the
+ground is under it, and never where it ends in another river), nothing drawn
+of one all under it; physics keeps the river's own levels, at most that metre
+off), the river's mouth (W4c,
 `WaterMeshes::river_plume`): from its last point that runs (below a fall
 into the water, the fall's foot: the fall is drawn as one) its current is
 carried out into the still water as a plume, fastest down its middle and
@@ -7914,6 +7963,12 @@ starts out, the bore white from its foot over its crest with foam
 thinning out behind, patches left lying in the shallows; past the bed's
 reach the surf is the bands of foam by the pixel's own bed depth, as
 before. Physics knows none of it: a swimmer is not carried by a breaker.
+No wave breaks where it could not have come in (`breaker_room`): with the
+bed as high again within 66 m out to sea, or rising across the way to the
+shore as a whole (the ground 48 m up its own rise, down it and to either
+side, between the water's level and where waves start to rise) 1.5 to 3
+times as steeply as that ground does (`breaker_turn`),
+as down the sides of a river's channel.
 The bed's slope under a breaker is taken over a 6 m span (`bed_shelf`), so
 a crest does not kink at each terrain cell. A lip's left-out corners clip
 their triangles (`SV_ClipDistance`), the lip rides the swell with the wave,
@@ -12910,18 +12965,39 @@ and load, settings), which also route the real mouse and keys to screens.
   through the levels between) and Detect again (Auto); it says when a
   level by hand is not what the PC is recommended. `get_graphics` (also
   for any PC given, as a dry run), `set_graphics`.
+  A pick is a guess, so a game on Auto is watched as it is played
+  (`FrameCheck`, `GameMenus::check_frame`): where frames average more than
+  3 % over their time (60 a second, or the screen's rate if lower) and the
+  graphics card fills 85 % of them, in four stretches of 5 s in a row, the
+  game goes a level down, and is watched again. The lower level waits for
+  the next menu or loading screen (it remakes the mirrors' images: a hitch
+  in play), 2 minutes at most. After 10 minutes of play that kept the rate
+  it is watched no more, unless the picture is made larger
+  (`graphics.checked`: the pixels it was held at). Frames slow by the CPU
+  or a driver's cap count for neither, as a lower level would not mend
+  them. Only play counts: not the 10 s after a menu, a loading or a new
+  level, a window behind another's, photo mode, or a PC on its battery. It
+  never goes up by itself: another PC or Detect again picks anew. The page says it was lowered.
   The levels change what frames cost, not how the world is made to look
   (`lay_graphics_quality`, laid over the world's own render settings each
   frame): High is the world as authored (for the RTX 3060 at 1080p);
   Medium and Low only lower budgets, reaches and steps (cloud steps,
   mirror sizes and reach, GI and shadow updates a frame, plants' and
   hair's detail and reach, swaying's reach, the far field's start, the LOD
-  error; Low also leaves out water's mirror and skin relief, and what
-  poses only for it), a value the world has lower staying and a limit of
+  error) and leave out what costs most for what it shows, priced one by
+  one with `tools/graphics_cost_probe.py`: Medium multisampling (edges are
+  smoothed from the finished image alone) and blurred screen reflections;
+  Low also reflections of the screen (the voxels' and mirrors' stay; a
+  world without the voxels' keeps them), the
+  smooth sampling of bounce light and voxel reflections, contact shadows,
+  the sun shadows' soft edges, water's mirror, and skin relief with what
+  poses only for it. (Before, they saved next to nothing: Low 1 to 14 % of
+  High's frame on the RTX 5090, in a town, a field and a wood's edge, as
+  most of a frame is shading, which budgets do not touch.) A value the world has lower staying and a limit of
   0 (none) capped; Ultra only raises them, a 0 that is a choice (nothing
-  sways, no GI time cap, always the far mesh) staying. Light, colour,
+  sways, no GI time cap, always the far mesh) staying. Colour,
   exposure, tone, ambient occlusion and the light in the air are never
-  touched; no level draws smaller than the screen and scales up, or
+  touched, and bounce light is never turned off; no level draws smaller than the screen and scales up, or
   blends frames; supersampling is never picked. The editor's play lays a
   level only when one is picked by hand (Auto there: the world as
   authored); exported cutscenes never. game_gate sets High, so its
@@ -12983,7 +13059,7 @@ and load, settings), which also route the real mouse and keys to screens.
   another working folder.
 - **The water sandbox.** `tools/water_sandbox.py` builds the valley
   gate's recipe on its own floor (a 16 m fall, an 11 m fall, the basin's
-  lake, the river cut at the sea's level where it meets it, the land
+  lake, its river running on under the sea, which the engine trims, the land
   falling under a sea), six boulders in a gentle stretch, and a pond dug
   by `sculpt_terrain` (live water leaves the recipe's own water alone).
   Its keys are bound to `show_toast` only; the script sees each press in
@@ -13025,8 +13101,20 @@ GPOS beyond Basic Latin's kerning).
   atlas only when the UI's size changes); after the UI is drawn its textures
   go back to their common state so the next frame can write them. The UI's
   size is automatic (the window's height in points over 1200, 1 to 2.5, in
-  twentieths: 1.8 on a 4K screen at 100%; followed once a resize has held
-  still 0.3 s) or set (0.5 to 3).
+  twentieths: 1.8 on a 4K screen at 100%; more where the system's display
+  scaling asks for it, `Window::point_scale`, as long as the window holds 700
+  points of the UI; followed once a resize has held still 0.3 s) or set (0.5
+  to 3).
+- **Docked places sized for the window and the text**
+  (`editor/src/ui/dock_layout.h`): the default columns and bottom strip take
+  a share of the window, held between what their panels need and can use in
+  font heights (`default_dock_sizes`). ImGui keeps a side place's size in
+  points whatever the window does, so when the window or the text changes and
+  holds still, `fit_docks` sizes each place anew in the same proportion to the
+  default: a default layout stays the default, one arranged by hand stays as
+  arranged. What the sizes were made for is kept with the layout (`Docked=`);
+  a layout kept without it is taken as made for the dock space it was kept
+  with, and places too small to use are given their default size once.
 - **Unsaved changes** in the status bar come from `CommandRegistry::changes()`
   (each command that recorded a change, each undo and redo) against the count
   when the world was opened or last saved (`WorldStreaming::saves`), not the
@@ -14201,12 +14289,13 @@ voxels, in the world), so the image is as sharp moving as standing still.
   frame or two late against the bricks lit then and fits it as a fixed part
   and a part a brick (least squares, newer frames weighing more:
   `VoxelLightBudget`; 4 frames in every 64 light half the bricks, so the fit
-  sees more than one count, and a time over 1.25 times the fit's is put
-  down to the bricks at once, the fit starting again), and lights what fits
-  the time, all of them where the fixed part alone is over it and they add
-  little (on a big GPU the bricks are lit side by side, so the pass takes
+  sees more than one count, and a time over 1.25 times the fit's three
+  frames running is put down to the bricks, the fit starting again), and
+  lights what fits the time, a quarter of it always the bricks' however
+  long the fixed part takes (on a big GPU the bricks are lit side by side, so the pass takes
   about its slowest brick's time however few: a time split evenly over the
-  bricks held a forest at 32 bricks and 5.3 ms on an RTX 5090), never under 32 bricks (twice that while over four times as many new
+  bricks held a forest at 32 bricks and 5.3 ms on an RTX 5090; so did a fit
+  over 30 frames of jittering times, a round of the pool taking up to 15 s), never under 32 bricks (twice that while over four times as many new
   bricks wait to be lit, flying into new ground; the new bricks'
   clears, a plain fill, are left out of the "gi" timing, and a timing is taken only where
   the last two frames lit about as many bricks, within 5%, as it is a
@@ -14221,7 +14310,9 @@ voxels, in the world), so the image is as sharp moving as standing still.
   turned about its normal and drawn in or out by a hash of its place, and
   each face's gather is then averaged with those round it on the same
   surface, two voxels each way (`surface_average`; the brick's own of this
-  round, the next bricks' of the last; one with something standing on it,
+  round, the next bricks' of the last, held within three times what the brick's own
+  range over there: else old light lingered along the bricks' edges round
+  after round, a grid of lines on a wood's dark ground; one with something standing on it,
   the floor under a wall, is left out and takes its neighbours' instead,
   the darker more): together they see as with many
   more cones, for the price of five and a few loads. (With one set for
@@ -14322,7 +14413,10 @@ voxels, in the world), so the image is as sharp moving as standing still.
   voxels face between the two and see what is behind the other). Where
   those are not enough, a solid surface takes the same surface's voxels up
   to two away on each blend's first level, none with something standing
-  between (`bounce_along`: a wall just under its
+  between (`bounce_along`, on the finest level alone, 32 m about the eye, as
+  the check for turned voxels: farther off a room's edges may show a faint
+  line, but in a wood the ground looked so for every point, 8.2 ms at 4K on an
+  RTX 5090 instead of 3.6; a wall just under its
   ceiling; the coarser levels there hold the outside too, and drew a bright
   line along a room's edges), then the next levels up; over the last
   brick before a window's edge it blends with the next level up, so the
@@ -14575,7 +14669,7 @@ reflections are as sharp moving as standing still.
   20 bytes a pixel: 41 MB at 1080p, 74 MB at 1440p and 166 MB at 4K at the
   default 1, and about 18 MB of culling lists; made at the first lit frame
   with the setting on, not when the first mirror comes into view: rule 9)
-  and shaded by `ps_direct` with the frame's own extras less what goes by
+  and shaded by `ps_mirror` with the frame's own extras less what goes by
   the frame's pixels; both passes are scissored to the reflector's box on
   screen. Its cost: the culling of all instances once more (the frame's
   culls them twice), then the drawing and shading of its share of the

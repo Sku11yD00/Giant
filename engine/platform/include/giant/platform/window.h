@@ -40,6 +40,9 @@ struct NativeWindow {
 // Opens a folder in the system's file manager (Explorer, Finder, the desktop's). False if it could not.
 bool open_in_file_manager(const std::filesystem::path& folder);
 
+// The PC runs on its battery now (false: plugged in, no battery, or not known).
+bool on_battery();
+
 class Window;
 // One kind of file the system's Open dialog offers: its name and endings ("Pictures", "png;jpg").
 struct FileKind {
@@ -89,6 +92,11 @@ public:
     // size unless the screen is high-DPI.
     u32 point_width() const;
     u32 point_height() const;
+    // How much bigger than its points the system asks text to be drawn on this window's screen: its
+    // display scaling on Windows and X11 (1.5 at 150%, where points are pixels), 1 where the points hold it already.
+    float point_scale() const;
+    // The same from the system's text scale in pixels and the pixels a point has (0: not known, so 1).
+    static float point_scale(float display_scale, float pixel_density);
 
     // True once after the drawable size changed; the swap chain should resize.
     bool take_resized();
@@ -131,6 +139,8 @@ public:
     bool maximized() const;
     // Whether it can take the keyboard's focus (not a WindowDesc::background window).
     bool focusable() const;
+    // It has the keyboard's focus now.
+    bool focused() const;
     void request_minimize();
     void request_restore();
 

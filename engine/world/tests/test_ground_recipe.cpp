@@ -636,7 +636,7 @@ GIANT_TEST("recipe water: a river drops and pools down its slope, under its bank
         for (i32 z = -2; z <= 1; ++z) ground.set({x, z}, flat);
     }
     for (const float slope : {0.002f, 0.005f, 0.012f, 0.02f, 0.035f, 0.05f, 0.07f, 0.1f, 0.15f, 0.25f, 0.45f}) {
-        for (const float width : {1.0f, 2.0f, 4.0f, 9.0f, 25.0f, 60.0f}) {
+        for (const float width : {1.0f, 2.0f, 4.0f, 7.0f, 13.0f, 25.0f, 60.0f}) {
             GroundRecipe r;
             RecipeStep hill;
             hill.kind = RecipeStepKind::import;
@@ -675,14 +675,14 @@ GIANT_TEST("recipe water: a river drops and pools down its slope, under its bank
             GIANT_CHECK(near(c.front().level, c.front().ground - 0.4f, 1.0e-3f) && near(c.back().level, c.back().ground - 0.4f, 1.0e-3f));
             // (A plane bed runs even; so does what is too steep to stand between its steps. Drops under
             // 2 cm are left alone: a brook's riffles.)
-            // (A wide river past a brook's riffles only swells over its steps: no white stairs from bank to bank.)
-            const bool wide = width > 20.0f && slope > 0.034f;
+            // (A wide river past a brook's riffles runs even: no white stairs from bank to bank.)
+            const bool wide = width >= 13.0f && slope > 0.034f;
             if ((slope == 0.012f && width >= 2.0f) || (slope > 0.034f && slope < 0.26f && !wide)) {
                 GIANT_CHECK(still * 2 > c.size() && white > 10);
             }
             // (Over a step's lip it drops, no ramp: a steep brook's was one smooth chute.)
             if (slope > 0.09f && slope < 0.26f && !wide) GIANT_CHECK(steepest > 0.4f);
-            if (slope == 0.05f && width > 8.0f) {
+            if (slope == 0.05f && width >= 7.0f) {
                 // (The bed under a wide one lies as much more evenly: how far under the water it goes up and down.)
                 float shallow = 1.0e9f, deep = 0.0f;
                 for (usize i = c.size() / 4; i < c.size() * 3 / 4; ++i) {
@@ -690,11 +690,10 @@ GIANT_TEST("recipe water: a river drops and pools down its slope, under its bank
                     shallow = std::min(shallow, even);
                     deep = std::max(deep, even);
                 }
-                GIANT_CHECK(width > 20.0f ? deep - shallow < 0.9f : deep - shallow > 1.2f);
+                GIANT_CHECK(width >= 13.0f ? deep - shallow < 0.9f : deep - shallow > 1.2f);
             }
             if (wide && slope < 0.26f) {
-                GIANT_CHECK(steepest > 1.3f * slope);
-                GIANT_CHECK(steepest < 0.7f * slope + 0.3f * 0.75f);
+                GIANT_CHECK(steepest < 1.1f * slope + 0.01f);
             }
             // The river drawn down it follows the steps: straight from point to point, never far off its level.
             std::vector<std::string> left_out;

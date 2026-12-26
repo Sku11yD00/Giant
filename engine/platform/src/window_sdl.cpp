@@ -126,6 +126,8 @@ bool Window::request_fullscreen(bool on) {
 
 bool Window::fullscreen() const { return (SDL_GetWindowFlags(m_impl->window) & SDL_WINDOW_FULLSCREEN) != 0; }
 
+bool on_battery() { return SDL_GetPowerInfo(nullptr, nullptr) == SDL_POWERSTATE_ON_BATTERY; }
+
 Window::ScreenMode Window::screen_mode() const {
     ScreenMode out;
     const SDL_DisplayID display = SDL_GetDisplayForWindow(m_impl->window);
@@ -143,6 +145,8 @@ bool Window::maximized() const { return (SDL_GetWindowFlags(m_impl->window) & SD
 
 bool Window::focusable() const { return (SDL_GetWindowFlags(m_impl->window) & SDL_WINDOW_NOT_FOCUSABLE) == 0; }
 
+bool Window::focused() const { return (SDL_GetWindowFlags(m_impl->window) & SDL_WINDOW_INPUT_FOCUS) != 0; }
+
 void Window::request_size(u32 width, u32 height) {
     SDL_SetWindowSize(m_impl->window, static_cast<int>(width), static_cast<int>(height));
     SDL_SyncWindow(m_impl->window);
@@ -158,6 +162,15 @@ u32 Window::point_height() const {
     int h = 0;
     SDL_GetWindowSize(m_impl->window, nullptr, &h);
     return static_cast<u32>(h > 0 ? h : 0);
+}
+
+float Window::point_scale() const {
+    return point_scale(SDL_GetWindowDisplayScale(m_impl->window), SDL_GetWindowPixelDensity(m_impl->window));
+}
+
+float Window::point_scale(float display_scale, float pixel_density) {
+    if (!(display_scale > 0.0f) || !(pixel_density > 0.0f)) return 1.0f; // (0: SDL could not tell)
+    return display_scale / pixel_density;
 }
 
 u32 Window::sdl_window_id_for_tests() const { return SDL_GetWindowID(m_impl->window); }
