@@ -135,7 +135,7 @@ GIANT_TEST("asset commands: list, search and look again; the scanner swaps in a 
         GIANT_CHECK(!commands.execute("list_assets").ok); // no browser here
         state.assets = &scanner;
         ai::CommandResult r = commands.execute("list_asset_types");
-        GIANT_CHECK(r.ok && r.value["types"].size() == 7 && r.value["types"][0]["command"] == "create_entity");
+        GIANT_CHECK(r.ok && r.value["types"].size() == 8 && r.value["types"][0]["command"] == "place_asset");
         r = commands.execute("rescan_assets", {{"wait", true}});
         GIANT_CHECK(r.ok && r.value["assets"] == 8 && r.value["scanning"] == false);
         const u64 version = scanner.version();
@@ -189,8 +189,8 @@ GIANT_TEST("asset commands: list, search and look again; the scanner swaps in a 
 GIANT_TEST("asset index: double-clicking runs the kind's command; limits stop a scan; linked folders are not followed") {
     const AssetTypes types = default_asset_types();
     const std::optional<AssetUse> place = asset_use(*types.find("model"), "assets/oak.glb", DVec3{1.0, 2.0, 3.0});
-    GIANT_CHECK(place && place->command == "create_entity" && place->args["mesh"] == "assets/oak.glb" &&
-                place->args["shape"] == "mesh" && place->args["position"][2] == 3.0);
+    GIANT_CHECK(place && place->command == "place_asset" && place->args["path"] == "assets/oak.glb" &&
+                place->args["position"][2] == 3.0);
     const std::optional<AssetUse> open = asset_use(*types.find("world"), "worlds/valley", DVec3{});
     GIANT_CHECK(open && open->command == "open_world" && open->args["folder"] == "worlds/valley");
     GIANT_CHECK(!asset_use(*types.find("texture"), "a.png", DVec3{}));

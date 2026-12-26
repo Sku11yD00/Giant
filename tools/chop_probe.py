@@ -17,6 +17,9 @@ size in metres (default 12 and 0.25).
   import the file's tree read in the background, first as the scene is made and then again in the
          standing wood: every frame's time while it loads, then the same with the editor waiting
          for it (needs CHOP_ASSEMBLY, and no CHOP_MATERIALS)
+  drop   the file dropped in the empty scene as the asset browser does it (place_asset): one while it
+         is not read yet, one undone on its way, then 240 more, one a frame; every frame's time until they
+         stand. Runs alone, with no wood (needs CHOP_ASSEMBLY)
   keep   the damage kept with the scene and the simulation stopped: stumps and tops must stay
 
 CHOP_STEPS: the steps to run (default one,many,keep). CHOP_EDITOR_OPTIONS: more options for the editor ("--backend null --hidden" to run with no GPU).
@@ -61,6 +64,65 @@ def import_behind(editor, own, replace, label):
         longest = sorted(frame["phases"].items(), key=lambda x: -x[1])[:4]
         print(f"chop_probe: import {label}: a {frame['ms']:.1f} ms frame: " + ", ".join(f"{k} {v:.1f}" for k, v in longest))
     return made
+
+
+def warnings_said(tool):
+    lines = [entry for entry in tool("get_log").get("entries", []) if entry.get("level") in ("warning", "error")]
+    for entry in lines[-12:]:
+        print(f"chop_probe: log {entry.get('level')}: {entry.get('text')}")
+
+
+def drop_step(editor, tool, own, y):
+    """An exported tree dropped in the world, as a person does it, and then far more of them."""
+    def standing():
+        return tool("list_entities", {"limit": 1})["count"]
+
+    def drop(label, places, undo=0):
+        before = standing()
+        began = time.perf_counter()
+        recorded = editor.begin_frames()
+        times, slow_ask = [], 0.0
+        for k, (x, z) in enumerate(places):
+            asked = time.perf_counter()
+            tool("place_asset", {"path": own, "position": [x, y, z], "stand": True})
+            slow_ask = max(slow_ask, (time.perf_counter() - asked) * 1000.0)
+            if k % 20 == 19:  # (a frame goes by for each)
+                times, recorded = editor.read_frames(times, recorded)
+        for _ in range(undo):
+            tool("undo")
+        wanted = before + len(places) - undo
+        while standing() < wanted:
+            if time.perf_counter() - began > 300.0:
+                raise RuntimeError(f"{label}: {standing()} of {wanted} stand after 300 s")
+            editor.hover(10)
+            times, recorded = editor.read_frames(times, recorded)
+        took = time.perf_counter() - began
+        for _ in range(4):
+            editor.hover(20)  # (the frames that draw them first)
+            times, recorded = editor.read_frames(times, recorded)
+        editor.end_frames(times)
+        wrong = "" if standing() == wanted else f" WRONG: {standing()} stand, not {wanted}"
+        print(f"chop_probe: drop {label}: {took:.2f} s until they stand (the slowest answer {slow_ask:.1f} ms): "
+              f"{describe(frame_stats(times))}{wrong}")
+        for frame in sorted(editor.slow, key=lambda f: -f["ms"])[:5]:
+            longest = sorted(frame["phases"].items(), key=lambda x: -x[1])[:4]
+            print(f"chop_probe: drop {label}: a {frame['ms']:.1f} ms frame: " + ", ".join(f"{k} {v:.1f}" for k, v in longest))
+
+    tool("set_camera", {"position": [-22.0, y + 5.0, 0.0], "look_at": [0.0, y + 7.0, 0.0]})
+    settle(editor, 600)
+    print(f"chop_probe: drop: the empty scene: {describe(frames(editor))}")
+    drop("first", [(0.0, 0.0), (6.0, 8.0)], undo=1)
+    settle(editor, 1500)
+    tool("capture_screenshot", {"max_width": 3840, "file_name": "chop_drop_one"})
+    drop("240 more", [(10.0 + 7.0 * (k % 16), -52.0 + 7.0 * (k // 16)) for k in range(240)])
+    settle(editor, 3000)
+    tool("capture_screenshot", {"max_width": 3840, "file_name": "chop_drop_many"})
+    print(f"chop_probe: drop: with 241 standing: {describe(frames(editor))}")
+    kits = [k["name"] for k in tool("list_kits")["kits"]]
+    print(f"chop_probe: drop: kits {kits}" + ("" if len(kits) == 1 else " WRONG: one file, one kit"))
+    for _ in range(241):
+        tool("undo")
+    print(f"chop_probe: drop: all undone, {standing()} stand" + ("" if standing() == 0 else " WRONG"))
 
 
 def plant(editor, tool, spacing, half):
@@ -215,6 +277,11 @@ def main() -> int:
         tool("create_terrain", {"from": [-ground, -ground], "to": [ground - 1, ground - 1], "samples": 32,
                                 "hills": {"base": 10, "amplitude": 0.0, "size": 500, "octaves": 1, "seed": 5}})
         tool("set_terrain_material", {"base_color": [0.22, 0.26, 0.14], "roughness": 0.9})
+        if "drop" in os.environ.get("CHOP_STEPS", "").split(","):
+            tool("set_render_settings", ALL_ON)
+            drop_step(editor, tool, os.environ["CHOP_ASSEMBLY"], tool("get_terrain", {"points": [[0.0, 0.0]]})["heights"][0])
+            warnings_said(tool)
+            return 0
         plant(editor, tool, spacing, half)
         tool("set_render_settings", ALL_ON)
         y = tool("get_terrain", {"points": [[0.0, 0.0]]})["heights"][0]
@@ -420,10 +487,7 @@ def main() -> int:
             if before.get("chopped") and not after.get("chopped"):
                 print("chop_probe: WRONG: kept damage lost the chopped trees' stumps")
             tool("capture_screenshot", {"max_width": 3840, "file_name": "chop_kept"})
-        log = tool("get_log")
-        lines = [entry for entry in log.get("entries", []) if entry.get("level") in ("warning", "error")]
-        for entry in lines[-12:]:
-            print(f"chop_probe: log {entry.get('level')}: {entry.get('text')}")
+        warnings_said(tool)
     finally:
         editor.close()
     return 0
