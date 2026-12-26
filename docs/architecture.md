@@ -3734,6 +3734,13 @@ moved, turned off or given other numbers, and the ground follows.
   under the pointer; `editor/src/ui/road_cards.h` draws the settings. What
   moves the ground is taken when a control is let go, a look while it is
   dragged.
+- **What a road's edit works through.** A recipe holds up to 512 steps. A
+  river's or path's footprint (`giant/world/recipe_footprint.h`) is the 64 m
+  cells along its line, not the square round it: set_ground_recipe loads,
+  counts and reworks those alone, so a road from corner to corner of a wide
+  map is taken. `RecipeFootprints` works out a step's cells only when its box
+  meets the change, and the commands above name the other steps
+  (`{same_as: k}`) instead of sending them as text.
 - **Edits waiting for their ground.** In an open world an edit that reaches
   ground not loaded fails with "loading ground". Everything people do in the
   editor goes through `GroundWait::run` (`editor/src/ground_wait.h`), which

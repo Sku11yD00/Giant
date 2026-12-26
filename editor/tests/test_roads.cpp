@@ -2107,3 +2107,84 @@ GIANT_TEST("a roadside prop by its name: stood elsewhere, turned, taken away; na
     f.stand();
     GIANT_CHECK(f.poles().size() == poles);
 }
+
+GIANT_TEST("roads stress: 500 dressed and worn roads in a county: what a still frame, a moved point and a look cost the frame") {
+    Fixture f;
+    register_road_commands(f.commands, f.state);
+    register_road_edit_commands(f.commands, f.state);
+    world::Kit post;
+    post.name = "Post";
+    post.pieces.emplace_back().name = "post";
+    f.state.scene.kits.push_back(post);
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {4095, 4095}}, {"samples", 16}, {"height", 5}}).ok);
+    Json steps = Json::array();
+    const Json rules = Json::array({{{"kit", "Post"}, {"placing", "spaced"}, {"spacing", 45}, {"side", "right"}, {"offset", 1.5}}});
+    for (int k = 0; k < 500; ++k) {
+        const double x = 60.0 + 165.0 * (k % 23), z = 60.0 + 180.0 * (k / 23);
+        Json path = Json::array();
+        for (int i = 0; i < 9; ++i) {
+            const double along = 50.0 * i, side = 14.0 * std::sin(i * 0.9 + k);
+            path.push_back({{"x", std::min(4090.0, k % 2 == 0 ? x + along : x + side)}, {"z", std::min(4090.0, k % 2 == 0 ? z + side : z + along)}, {"width", 6}});
+        }
+        steps.push_back({{"kind", "path"}, {"name", "R" + std::to_string(k)}, {"surface", k % 3 == 0 ? "trail" : "road"}, {"layer", 1},
+                         {"wear", 0.6}, {"falloff", 5}, {"path", path}, {"props", rules}});
+    }
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", steps}}).ok);
+    RoadMeshes meshes(nullptr);
+    RoadWear wear;
+    RoadScars scars;
+    RoadProps props;
+    PathPicker picker;
+    const DVec3 camera{2000.0, 8.0, 2000.0};
+    const Ray down{{2000.0, 60.0, 2000.0}, Vec3{0.0995f, -0.9950f, 0.0f}};
+    const auto frame = [&](bool loading) { // each system's milliseconds
+        const world::Terrain& t = f.state.scene.terrain;
+        const world::GroundRecipe& r = f.state.scene.recipe;
+        std::array<double, 5> out{};
+        const auto timed = [&out](usize k, auto&& work) {
+            const auto start = std::chrono::steady_clock::now();
+            work();
+            out[k] = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        };
+        meshes.set_budgets(loading);
+        wear.set_budgets(loading);
+        timed(0, [&] { meshes.update(t, r, {}, camera); });
+        timed(1, [&] { scars.update({}, r, t, false); });
+        timed(2, [&] { wear.update(r, t, {}, {}, false, 0, 0, camera); });
+        timed(3, [&] { props.update(r, t, {}, false, camera, loading ? 0.0 : 0.3); });
+        timed(4, [&] { (void)picker.pick(f.state.scene, down); });
+        return out;
+    };
+    const auto say = [](const char* what, const std::array<double, 5>& ms) {
+        double sum = 0.0;
+        for (const double v : ms) sum += v;
+        log_info("test", std::string(what) + ": " + std::to_string(sum) + " ms (meshes " + std::to_string(ms[0]) + ", scars " + std::to_string(ms[1]) +
+                             ", wear " + std::to_string(ms[2]) + ", props " + std::to_string(ms[3]) + ", pointer " + std::to_string(ms[4]) + ")");
+    };
+    const auto worst_of = [&](int frames) {
+        std::array<double, 5> worst{};
+        for (int i = 0; i < frames; ++i) {
+            const std::array<double, 5> ms = frame(false);
+            for (usize k = 0; k < 5; ++k) worst[k] = std::max(worst[k], ms[k]);
+        }
+        return worst;
+    };
+    say("500 roads, loading", frame(true));
+    (void)frame(true);
+    GIANT_CHECK(props.stats().props > 1000 && wear.stats().decals > 100);
+    const usize standing = props.stats().props;
+    say("a still frame, worst of 30", worst_of(30));
+    Json moved = {{"name", "R210"}, {"point", 4}, {"x", steps[210]["path"][4]["x"].get<double>() + 9.0}, {"z", steps[210]["path"][4]["z"]}};
+    auto start = std::chrono::steady_clock::now();
+    const auto since = [&start] { return std::to_string(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count()) + " ms"; };
+    GIANT_CHECK(f.run("change_path_point", moved).ok);
+    log_info("test", "change_path_point among 500: " + since());
+    say("the frame after a point moved", frame(false));
+    say("the 200 after it, worst", worst_of(200));
+    start = std::chrono::steady_clock::now();
+    GIANT_CHECK(f.run("set_path", {{"name", "R211"}, {"wear", 0.9}}).ok);
+    log_info("test", "a look among 500: " + since());
+    say("the frame after a look", frame(false));
+    say("the 200 after it, worst", worst_of(200));
+    GIANT_CHECK(props.stats().props + 5 > standing && props.stats().props < standing + 5);
+}
