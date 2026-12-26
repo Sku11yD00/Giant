@@ -32,7 +32,10 @@
 // what waits.
 #pragma once
 
+#include "footprint.h"
+
 #include "giant/world/scene.h"
+#include "giant/world/weather.h"
 
 #include <deque>
 #include <span>
@@ -78,8 +81,14 @@ public:
         float size = 1.0f; // times the scene's scale
         bool left = false;
         u64 serial = 0; // 1, 2, ...: in the order they came down
+        // The foot's sole as it was posed when it came down (its file's anim::FootSole): what the
+        // print is pressed by, and `at` is its outline's middle. None (a plain shape, a file with
+        // no sole): a person's foot times its size, at the foot joint.
+        std::shared_ptr<const PosedSole> sole;
         // Once worked:
         bool printed = false; // a footprint pressed
+        bool shaped = false;  // by its sole (else a person's foot's oval)
+        world::GroundGive ground; // how the ground there gave
         usize tiles = 0;    // terrain tiles dented
         usize loosened = 0; // kit pieces
         usize felled = 0;   // trees
@@ -128,6 +137,10 @@ public:
                 const AnimationState* animation, double seconds);
     void clear();
 
+    // The ground under the weather now (wet ground gives like mud, lying snow like snow): set
+    // each frame before update.
+    world::Ground weather{};
+
     // Told of each footfall as it is worked (what else it sets off: sounds, a shake).
     std::function<void(const Footfall&)> on_footfall;
 
@@ -166,8 +179,11 @@ private:
         u32 left_joint = 0;
         u32 right_joint = 0;
         bool joints = false;
+        // Its file's soles by foot (the sole whose joint is that foot's), when it has them.
+        const anim::FootSole* left_sole = nullptr;
+        const anim::FootSole* right_sole = nullptr;
     };
-    void put(world::EntityId id, const DVec3& at, float yaw, float size, bool left);
+    void put(world::EntityId id, const DVec3& at, float yaw, float size, bool left, std::shared_ptr<const PosedSole> sole = nullptr);
     void work(world::Scene& scene, PhysicsState& physics, Footfall fall);
 
     Settings m_settings;

@@ -11369,6 +11369,80 @@ GIANT_TEST("render: d3d12 skin spreads a lamp's light past its cone's edge, red 
     GIANT_CHECK(std::abs(at(skin_on, 64, 1) - at(skin_off, 64, 1)) <= 4);
     GIANT_CHECK(at(skin_on, 120, 0) <= 2);
     GIANT_CHECK(at(skin_on, 86, 0) <= at(skin_off, 86, 0) + 1); // (inside the edge: some goes out)
+    // Close up (half as far, 8 times the pixels: some 140 of them in the reach, where 64 were
+    // the most once), the light spreads as far over the skin, in small steps.
+    constexpr u32 k_close = 1024;
+    target_desc.width = k_close;
+    target_desc.height = k_close;
+    const rhi::TextureHandle close_target = device->create_texture(target_desc);
+    frame.view.position.y = 0.5;
+    lights[0].position.y = 0.4; // (not in the view's way; its disc 20 cm in radius)
+    std::vector<u8> close;
+    for (int i = 0; i < 8; ++i) {
+        rhi::CommandList* cmd = device->begin_frame(nullptr);
+        GIANT_CHECK(cmd != nullptr);
+        if (cmd != nullptr) {
+            renderer->render(*cmd, close_target, frame);
+            device->end_frame();
+        }
+    }
+    device->wait_idle();
+    close = device->read_texture(close_target);
+    const auto red = [&](double metres) { // along the row, from under the lamp
+        const auto x = static_cast<usize>(512.0 + metres / (0.5 * std::tan(0.5235988)) * 512.0);
+        const usize i = (static_cast<usize>(k_close / 2) * k_close + x) * 4;
+        return i < close.size() ? static_cast<int>(close[i]) : -1;
+    };
+    int step = 0;
+    for (double m = 0.206; m < 0.28; m += 0.0006) step = std::max(step, std::abs(red(m) - red(m + 0.0006)));
+    std::printf("    close up, red: under %d, 1 cm past the edge %d, 2 cm %d, 3 cm %d, 7.5 cm %d; greatest step %d\n", red(0.0),
+                red(0.21), red(0.22), red(0.23), red(0.275), step);
+    GIANT_CHECK(red(0.22) > 45 && red(0.21) > red(0.22) && red(0.22) > red(0.23) && red(0.23) > 20);
+    GIANT_CHECK(step <= 20);
+    // An edge between two pieces of skin in the light that spreads there (a second floor 3 mm
+    // over the first past 2 cm out, turned a little so its edge crosses the pixels every way):
+    // its pixels take the spread light too (by the front surface's share, half of a pixel at
+    // least), with no dark dots along it.
+    instances.push_back(instances[0]);
+    instances[1].scale = {1.0f, 1.0f, 1.0f};
+    instances[1].rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, 0.12f);
+    instances[1].position = DVec3{300.0 + 0.22 + 0.5 / std::cos(0.12), 0.003, 0.0};
+    frame.instances = instances;
+    for (int i = 0; i < 8; ++i) {
+        rhi::CommandList* cmd = device->begin_frame(nullptr);
+        GIANT_CHECK(cmd != nullptr);
+        if (cmd != nullptr) {
+            renderer->render(*cmd, close_target, frame);
+            device->end_frame();
+        }
+    }
+    device->wait_idle();
+    close = device->read_texture(close_target);
+    int darkest = 255, beside_it = 0, dots = 0;
+    for (int y = 432; y < 592; ++y) {
+        // The least red within 24 pixels of where the edge crosses this row, against the pixels
+        // 3 to either side of it.
+        const double out = 0.22 - std::tan(0.12) * (y - 512) * (0.5 * std::tan(0.5235988) / 512.0);
+        const double other = 0.22 + std::tan(0.12) * (y - 512) * (0.5 * std::tan(0.5235988) / 512.0);
+        for (const double edge : {out, other}) { // (whichever way it turns)
+            const int x = static_cast<int>(512.0 + edge / (0.5 * std::tan(0.5235988)) * 512.0);
+            const auto level = [&](int at_x) {
+                const usize i = (static_cast<usize>(y) * k_close + static_cast<usize>(at_x)) * 4;
+                return i < close.size() ? static_cast<int>(close[i]) : -1;
+            };
+            for (int at_x = x - 24; at_x <= x + 24; ++at_x) {
+                const int round_it = std::min(level(at_x - 3), level(at_x + 3));
+                if (level(at_x) * 2 < round_it) ++dots;
+                if (level(at_x) - round_it < darkest - beside_it) {
+                    darkest = level(at_x);
+                    beside_it = round_it;
+                }
+            }
+        }
+    }
+    std::printf("    an edge in the spread light: darkest %d beside %d, dark dots %d\n", darkest, beside_it, dots);
+    GIANT_CHECK(beside_it > 0 && dots == 0);
+    device->destroy(close_target);
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }
@@ -11511,7 +11585,8 @@ GIANT_TEST("render: d3d12 skin's transmission map lets the sun and a lamp throug
     // through 5 mm: 3.4 mm of it), seen from 0.5 m above and lit only from below.
     const TextureId white = renderer->add_texture(material_desc(4, 4, rhi::Format::rgba8_unorm), std::vector<u8>(64, 255));
     const TextureId black = renderer->add_texture(material_desc(4, 4, rhi::Format::rgba8_unorm), std::vector<u8>(64, 0));
-    GIANT_CHECK(white != k_no_texture && black != k_no_texture);
+    const TextureId grey = renderer->add_texture(material_desc(4, 4, rhi::Format::rgba8_unorm), std::vector<u8>(64, 178));
+    GIANT_CHECK(white != k_no_texture && black != k_no_texture && grey != k_no_texture);
     std::vector<Instance> instances(1);
     instances[0].mesh = renderer->builtin(BuiltinMesh::cube);
     instances[0].position = DVec3{300.0, 0.0, 0.0};
@@ -11538,9 +11613,10 @@ GIANT_TEST("render: d3d12 skin's transmission map lets the sun and a lamp throug
     frame.lighting.ground_light = {0.0f, 0.0f, 0.0f};
     std::vector<LocalLight> lights(1);
     lights[0].range = 3.0f;
-    lights[0].intensity = 0.3f;
+    lights[0].intensity = 0.8f;
     lights[0].shadow_id = 1;
-    const Vec3 sun_direction = normalize_or_zero(Vec3{0.1f, -1.0f, 0.05f});
+    Vec3 sun_direction = normalize_or_zero(Vec3{0.1f, -1.0f, 0.05f});
+    float sun_power = 8.0f;
     // `top`: the slab's top face's height; the camera 0.5 m over it (times `size`), the lamp
     // 0.3 m under its bottom.
     std::vector<u8> image;
@@ -11553,9 +11629,9 @@ GIANT_TEST("render: d3d12 skin's transmission map lets the sun and a lamp throug
         frame.view.position = {camera_x, top + camera_up * size, 0.0};
         lights[0].position = {300.0, top - instances[0].scale.y - 0.3 * size, 0.0};
         lights[0].range = static_cast<float>(3.0 * size);
-        lights[0].intensity = static_cast<float>(0.3 * size * size);
+        lights[0].intensity = static_cast<float>(0.8 * size * size);
         frame.lighting.sun_direction = sun ? sun_direction : Vec3{0.0f, 1.0f, 0.0f};
-        frame.lighting.sun_light = sun ? Vec3{3.0f, 3.0f, 3.0f} : Vec3{0.0f, 0.0f, 0.0f};
+        frame.lighting.sun_light = sun ? Vec3{sun_power, sun_power, sun_power} : Vec3{0.0f, 0.0f, 0.0f};
         frame.lights = lamp ? std::span<const LocalLight>(lights) : std::span<const LocalLight>();
         int quiet = 0;
         for (int i = 0; i < 64 && (i < 16 || quiet < 4); ++i) {
@@ -11590,6 +11666,35 @@ GIANT_TEST("render: d3d12 skin's transmission map lets the sun and a lamp throug
         return least;
     };
     const double thin_top = 0.0025;
+    // What comes through against what a lit side gives back, the sun turned round (its shine
+    // aside: a rough face): some 0.38 of the red, as measured in Character Creator 5.
+    const auto linear = [](int v) { return std::pow((static_cast<double>(v) / 255.0 + 0.055) / 1.055, 2.4); };
+    frame.settings.tone_mapper = ToneMapper::linear;
+    sun_power = 2.5f;
+    const auto dim_map = draw(true, false, thin_top, 1.0);
+    sun_direction = sun_direction * -1.0f;
+    const auto lit = draw(true, false, thin_top, 1.0);
+    sun_direction = sun_direction * -1.0f;
+    // The same whichever way the far side faces the light (its lit side takes half at 60
+    // degrees), as an ear's outer rim glows whole.
+    const Vec3 above = sun_direction;
+    sun_direction = normalize_or_zero(Vec3{0.866f, -0.5f, 0.0f});
+    const auto slant_map = draw(true, false, thin_top, 1.0);
+    sun_direction = above;
+    // A finger's share of the map (0.7): nothing shows, as there.
+    looks[0].transmission_map = grey;
+    const auto finger_map = draw(true, false, thin_top, 1.0);
+    looks[0].transmission_map = white;
+    sun_power = 8.0f;
+    frame.settings.tone_mapper = FrameInput{}.settings.tone_mapper;
+    const double through_red = linear(dim_map[0]) / linear(lit[0]);
+    std::printf("    through against lit: %d %d %d, lit %d %d %d: %.3f of the red\n", dim_map[0], dim_map[1], dim_map[2],
+                lit[0], lit[1], lit[2], through_red);
+    GIANT_CHECK(lit[0] < 250 && through_red > 0.2 && through_red < 0.42);
+    GIANT_CHECK(linear(dim_map[1]) < 0.3 * linear(dim_map[0])); // (red, not salmon)
+    std::printf("    at 60 degrees %d %d %d, a finger's share %d\n", slant_map[0], slant_map[1], slant_map[2], finger_map[0]);
+    GIANT_CHECK(std::abs(slant_map[0] - dim_map[0]) <= 12);
+    GIANT_CHECK(finger_map[0] <= 3);
     const auto sun_map = draw(true, false, thin_top, 1.0);
     const auto lamp_map = draw(false, true, thin_top, 1.0);
     // Up to the edge of the ear as the lamp sees it: the camera 10 cm over the slab, 1 cm in
@@ -11651,6 +11756,7 @@ GIANT_TEST("render: d3d12 skin's transmission map lets the sun and a lamp throug
     GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     renderer->remove_texture(white);
     renderer->remove_texture(black);
+    renderer->remove_texture(grey);
     device->destroy(target);
 }
 
