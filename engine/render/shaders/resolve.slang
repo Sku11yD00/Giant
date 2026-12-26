@@ -2022,7 +2022,7 @@ static bool g_lean = false;
 static bool g_mirror = false;
 
 // The extras and the sky a mirrored view is shaded with: what goes by the frame's own pixels is off.
-// (Off in what shade_mirror hands over as well.)
+// (Off in what shade_mirror hands over as well: turn one on again in both.)
 Extras of_view(Extras e) {
     if (!g_mirror) return e;
     e.far_on = 0u;
