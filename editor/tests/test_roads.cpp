@@ -722,6 +722,18 @@ GIANT_TEST("road meshes: a road's edges are soft by its setting, hard where they
         for (const RoadStrip& s : crossing.strips(terrain, {0, 0})) {
             const geometry::TriangleMesh mesh = road_mesh({s}, 4.0f, 0.0f);
             for (const geometry::Vertex& v : mesh.vertices) GIANT_CHECK(v.normal.y > 0.998f); // (3.6 degrees)
+            // Nor is a bank that narrows to nothing in the sharp corner lit as an upright wall.
+            const geometry::TriangleMesh banked = road_mesh({s}, 4.0f, 0.35f);
+            usize sloped = 0;
+            for (usize k = 0; k + 2 < banked.indices.size(); k += 3) {
+                const geometry::Vertex &v0 = banked.vertices[banked.indices[k]], &v1 = banked.vertices[banked.indices[k + 1]],
+                                       &v2 = banked.vertices[banked.indices[k + 2]];
+                const Vec3 face = cross(v1.position - v0.position, v2.position - v0.position);
+                if (std::abs(face.y) < 0.02f * length(face) || length(face) < 1e-6f) continue; // (straight down: hidden)
+                ++sloped;
+                GIANT_CHECK(std::min({v0.normal.y, v1.normal.y, v2.normal.y}) > 0.9f);
+            }
+            GIANT_CHECK(sloped > 100);
             std::vector<geometry::Vertex> points(s.points.size());
             for (usize k = 0; k < points.size(); ++k) points[k].position = s.points[k];
             const std::vector<u32> words = road_words({s}, points);

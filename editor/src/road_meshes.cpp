@@ -121,6 +121,11 @@ geometry::TriangleMesh road_mesh(const std::vector<RoadStrip>& strips, float til
         for (const u32 edge : {0u, n - 1}) {
             const float out = edge == 0 ? -1.0f : 1.0f;
             const u32 wall = static_cast<u32>(mesh.vertices.size());
+            // Whether a row's foot stands out from its edge (a bank's), not straight down.
+            const auto stands_out = [&](u32 r) {
+                const Vec3 to = s.feet[usize{r} * 2 + (edge == 0 ? 0 : 1)] - s.points[usize{r} * n + edge];
+                return dot(to, s.side[r] * out) > 0.0f;
+            };
             for (u32 r = 0; r < rows; ++r) {
                 const geometry::Vertex& e = mesh.vertices[top + r * n + edge];
                 geometry::Vertex hi;
@@ -141,6 +146,12 @@ geometry::TriangleMesh road_mesh(const std::vector<RoadStrip>& strips, float til
                     const float steep = std::clamp(2.0f * fall / run - 1.0f, 0.0f, 1.0f); // (0 to 27 degrees, 1 from 45)
                     const Vec3 as = e.normal * (1.0f - steep) + lean * (steep / length(lean));
                     hi.normal = as * (1.0f / length(as));
+                    lo.normal = hi.normal;
+                } else if (feet && ((r > 0 && stands_out(r - 1)) || (r + 1 < rows && stands_out(r + 1)))) {
+                    // (A bank narrowing to nothing at a sharp corner between two roads: seen from above
+                    // as far as it goes, so lit as the bank it ends. Lit as an upright wall it was a
+                    // black and a white fleck in the corner; the owner's PC, 2026-12-25.)
+                    hi.normal = e.normal;
                     lo.normal = hi.normal;
                 }
                 mesh.vertices.push_back(hi);

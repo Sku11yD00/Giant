@@ -2072,9 +2072,9 @@ float wet_film(float wetness) { return saturate(wetness * 4.0); }
 struct GroundShape {
     float low;   // metres under what lies round it: water gathers there first (negative: it drains)
     float soil;  // 0 to 1: how much of it is bare soil (soaked, it turns to dark, slick mud)
-    // A wall snow drifts against and fills up to: a hole's side, a road's bank.
-    float sheer; // how much less it faces up (its normal's y) than what lies round it
-    float deep;  // metres of snow that bury it
+    // A wall snow drifts against until it is level with what lies round it: a hole's side, a road's bank.
+    float3 settled; // the normal of what lies round it (0: no wall)
+    float deep;     // metres of snow that bury it
     // Where wheels run, for the snow (road_shape):
     float driven; // 0 to 1: how much is driven there (0: no tracks at all, and none of the rest is read)
     float track;  // 0 to 1: how far in a track the point lies (1 along its middle)
@@ -2250,7 +2250,8 @@ void weather_surface(Sky s, float3 p, float wet_already, GroundShape shape, inou
     const float laid = saturate(lying.y * 1.4 - lumps * 0.4);
     // (A hole's walls are too steep for snow to lie on, but it fills the hole: left to their own slope
     // they stayed black specks on a road under deep snow, seen shallowly, where only they show.)
-    const float level_up = up + shape.sheer * saturate(laid * k_snow_deep / max(shape.deep, 0.1));
+    const float buried = any(shape.settled != 0.0) ? saturate(laid * k_snow_deep / max(shape.deep, 0.1)) : 0.0;
+    const float level_up = lerp(up, shape.settled.y, buried);
     const float facing = smoothstep(0.3, 0.7, level_up + (lumps - 0.5) * 0.2);
     float snow = laid * facing * open;
     // (A little bluer than grey: under a low warm sun it read cream.)
@@ -2300,6 +2301,7 @@ void weather_surface(Sky s, float3 p, float wet_already, GroundShape shape, inou
         }
     }
     metal = lerp(metal, 0.0, snow);
+    n = safe_normalize(lerp(n, shape.settled, buried * snow), float3(0.0, 1.0, 0.0));
     n = normalize(lerp(n, float3(0.0, 1.0, 0.0), snow * 0.5) + float3(tipped.x, 0.0, tipped.y));
 }
 
