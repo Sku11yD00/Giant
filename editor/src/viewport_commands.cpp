@@ -44,7 +44,7 @@ Json triple(double limit, const char* description) {
 DVec3 dvec3(const Json& j) { return {j[0].get<double>(), j[1].get<double>(), j[2].get<double>()}; }
 Json json(const DVec3& v) { return Json::array({v.x, v.y, v.z}); }
 
-constexpr std::array<const char*, 4> k_tool_names = {"pick", "move", "turn", "size"};
+constexpr std::array<const char*, 4> k_tool_names = {"pick", "position", "rotation", "scale"};
 
 } // namespace
 
@@ -54,7 +54,7 @@ namespace {
 
 Json tool_json(const ViewportTool& t) {
     return {{"tool", tool_name(t.kind)}, {"local", t.local}, {"snap", t.snap},
-            {"snap_move", t.snap_move}, {"snap_turn", t.snap_turn}, {"snap_size", t.snap_size}};
+            {"snap_position", t.snap_position}, {"snap_rotation", t.snap_rotation}, {"snap_scale", t.snap_scale}};
 }
 
 Json pause_json(const EditorState& state) {
@@ -256,18 +256,18 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
 
     add(registry,
         {"set_viewport_tool",
-         "Sets the viewport's tool (the toolbar's Pick, Move, Turn and Size; keys Q, W, E, R): pick only picks what is "
+         "Sets the viewport's tool (the toolbar's Pick, Position, Rotation and Scale; keys Q, W, E, R): pick only picks what is "
          "clicked, the others show their handles on it. Also `local` (the handles along the thing's own axes, else "
-         "the world's), `snap` (drag in steps; Ctrl held while dragging does the other) and the steps: `snap_move` "
-         "(metres), `snap_turn` (degrees), `snap_size` (of the size). Any part, all checked first. View state: not "
+         "the world's), `snap` (drag in steps; Ctrl held while dragging does the other) and the steps: `snap_position` "
+         "(metres), `snap_rotation` (degrees), `snap_scale` (a part of the scale). Any part, all checked first. View state: not "
          "undoable. Returns the tool as it is now.",
          Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
-             "tool": {"type": "string", "enum": ["pick", "move", "turn", "size"]},
+             "tool": {"type": "string", "enum": ["pick", "position", "rotation", "scale"]},
              "local": {"type": "boolean"},
              "snap": {"type": "boolean"},
-             "snap_move": {"type": "number", "minimum": 0.001, "maximum": 100},
-             "snap_turn": {"type": "number", "minimum": 1, "maximum": 90},
-             "snap_size": {"type": "number", "minimum": 0.001, "maximum": 10}}})"),
+             "snap_position": {"type": "number", "minimum": 0.001, "maximum": 100},
+             "snap_rotation": {"type": "number", "minimum": 1, "maximum": 90},
+             "snap_scale": {"type": "number", "minimum": 0.001, "maximum": 10}}})"),
          false,
          [&state](const Json& args, CommandContext&) {
              ViewportTool t = state.tool;
@@ -279,9 +279,9 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
              }
              if (args.contains("local")) t.local = args["local"].get<bool>();
              if (args.contains("snap")) t.snap = args["snap"].get<bool>();
-             if (args.contains("snap_move")) t.snap_move = args["snap_move"].get<float>();
-             if (args.contains("snap_turn")) t.snap_turn = args["snap_turn"].get<float>();
-             if (args.contains("snap_size")) t.snap_size = args["snap_size"].get<float>();
+             if (args.contains("snap_position")) t.snap_position = args["snap_position"].get<float>();
+             if (args.contains("snap_rotation")) t.snap_rotation = args["snap_rotation"].get<float>();
+             if (args.contains("snap_scale")) t.snap_scale = args["snap_scale"].get<float>();
              state.tool = t;
              return CommandResult::success(tool_json(t));
          }});

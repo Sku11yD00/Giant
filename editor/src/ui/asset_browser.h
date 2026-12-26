@@ -101,6 +101,10 @@ private:
     // The folder tree's rows in sight (opened folders' children), redone when the list or an opening changes.
     std::unordered_set<std::string> m_open_folders{""};
     std::vector<u32> m_folder_rows;
+    // Each tag and how many assets carry it, counted again only when the notes change (a new snapshot), not
+    // each frame: 50,000 tagged assets take milliseconds to count.
+    std::shared_ptr<const AssetNotes> m_tags_of;
+    std::vector<std::pair<std::string, usize>> m_tags;
     std::shared_ptr<const AssetNotes> m_asked_notes; // the notes the newest search was asked with
     // The popups: what they are for, and what is typed.
     std::string m_rename_path;       // the asset or folder renamed

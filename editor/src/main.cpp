@@ -728,6 +728,13 @@ int run(const Options& options) {
     state.hits = &hit_targets;
     editor::PhysicsState physics;
     state.physics = &physics;
+    // (Ground dented in play streams out with its cell and comes back dented.)
+    world_streaming.ground_can_go = [&physics](const world::Terrain& t, world::CellCoord c, u64 v) {
+        return physics.ground_can_go(t, c, v);
+    };
+    world_streaming.ground_go = [&physics](world::Terrain& t, world::CellCoord c) { physics.ground_go(t, c); };
+    world_streaming.ground_back = [&physics](world::Terrain& t, world::CellCoord c) { physics.ground_back(t, c); };
+    world_streaming.ground_forget = [&physics](world::CellCoord c) { physics.ground_forget(c); };
     physics.set_hit_targets(&hit_targets);
     editor::PlayState play(physics);
     state.play = &play;
@@ -1820,6 +1827,7 @@ int run(const Options& options) {
         // Build the UI first: what it changes shows in this frame.
         (void)assets.poll(); // a finished look at the files, swapped in
         editor::take_imports(state); // files copied in from Explorer
+        if (!play.playing()) editor::place_loaded(commands, state); // what was dropped before its file was read
         thumbnails.new_frame();
         ui->set_theme(state.layout.theme());
         ui->set_ui_scale(state.layout.settled_ui_scale(static_cast<float>(window->point_height()), std::chrono::duration<double>(clock::now().time_since_epoch()).count()));
@@ -2207,6 +2215,7 @@ int run(const Options& options) {
         }
         growth.update(state.scene, physics.simulating(), physics.runs(), game_delta); // drawn at its new size next frame
         pulses.update(state.scene, physics.simulating(), physics.runs(), game_delta);
+        footfalls.weather = weather.ground(); // (wet ground gives like mud, lying snow like snow)
         footfalls.update(state.scene, physics, growth, &walkers, &animation, game_delta); // what its steps do to the world
         {
             const std::vector<editor::PhysicsState::DentMark> dents = physics.take_dents();
