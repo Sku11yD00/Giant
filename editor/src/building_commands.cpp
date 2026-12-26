@@ -490,7 +490,7 @@ bool rectangle(std::span<const DVec3> points) {
 } // namespace
 
 BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points, usize storeys, bool floors, RoofKind roof, float pitch,
-                           usize most, double gable_height, usize window_every, bool door) {
+                           usize most, double gable_height, usize window_every, bool door, bool stairs) {
     BuildingPlan plan;
     const double h = static_cast<double>(set.height);
     const double w = static_cast<double>(set.width);
@@ -520,11 +520,55 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
     std::vector<PiecePlace> ground = storey;
     add_openings(set, storey, window_every, false);
     add_openings(set, ground, window_every, door);
-    plan.places.reserve(storey.size() * storeys);
+    // The stairwell: the floor tile farthest from the door (else from the first point).
+    usize well = storey.size();
+    if (stairs && floors && storeys > 1 && has_role(set, BuildingRole::stairs)) {
+        DVec3 from = points[0];
+        for (const PiecePlace& p : ground) {
+            if (p.role != BuildingRole::door) continue;
+            const double r = static_cast<double>(p.yaw) * 3.14159265358979323846 / 180.0;
+            from = p.at + DVec3{std::cos(r), 0.0, -std::sin(r)} * (w * 0.5); // (its middle: yaw 90 runs along -z)
+        }
+        double farthest = -1.0;
+        for (usize i = 0; i < storey.size(); ++i) {
+            const PiecePlace& p = storey[i];
+            if (p.role != BuildingRole::floor) continue;
+            const double r = static_cast<double>(p.yaw) * 3.14159265358979323846 / 180.0;
+            const DVec3 x{std::cos(r), 0.0, -std::sin(r)};
+            const DVec3 z{std::sin(r), 0.0, std::cos(r)};
+            const DVec3 d = p.at + (x + z) * (w * 0.5) - from;
+            const double far = d.x * d.x + d.z * d.z;
+            if (far > farthest + 1e-9) {
+                farthest = far;
+                well = i;
+            }
+        }
+    }
+    const bool flights = well < storey.size();
+    if (storey.size() * storeys + (flights ? storeys : 0) > most) return too_many();
+    plan.places.reserve(storey.size() * storeys + (flights ? storeys : 0));
     for (usize k = 0; k < storeys; ++k) {
-        for (PiecePlace p : k == 0 ? ground : storey) {
+        const std::vector<PiecePlace>& laid = k == 0 ? ground : storey;
+        for (usize i = 0; i < laid.size(); ++i) {
+            if (flights && k > 0 && i == well) continue; // (the stairs come up through it)
+            PiecePlace p = laid[i];
             p.at.y += h * static_cast<double>(k);
             plan.places.push_back(p);
+        }
+        if (flights && k + 1 < storeys) {
+            // Switching back each storey: an odd one turned half round from the tile's far corner, so it climbs the
+            // other half of the well back the way the last one came (a flight half a module wide, as the
+            // grey box's, does not stand in the one under or over it).
+            PiecePlace flight = storey[well];
+            flight.role = BuildingRole::stairs;
+            flight.side = PiecePlace::k_no_side;
+            if (k % 2 == 1) {
+                const double r = static_cast<double>(flight.yaw) * 3.14159265358979323846 / 180.0;
+                flight.at = flight.at + (DVec3{std::cos(r), 0.0, -std::sin(r)} + DVec3{std::sin(r), 0.0, std::cos(r)}) * w;
+                flight.yaw += 180.0f;
+            }
+            flight.at.y += h * static_cast<double>(k);
+            plan.places.push_back(flight);
         }
         plan.cut += cut;
     }
@@ -1452,8 +1496,11 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
          "pieces; walls cut to fit are counted in walls_cut. Windows and a door by rule (when the set has them): "
          "on each side, from its middle wall out, every `windows`th wall a window (default 2, 0 none; a side's end "
          "walls kept solid when it has three or more), and with `door` (default true) the middle wall of the longest "
-         "side on the ground storey a door. Returns what place_building_pieces does, with walls_cut and the roof "
-         "it got.",
+         "side on the ground storey a door. With `stairs` (default true; two storeys or more and a set with stairs) "
+         "a flight up from each storey but the top one, on the floor tile farthest from the door, the tile over it "
+         "left open. `height` (metres) instead of storeys: as many storeys as fit (at least 1, at most 50), as "
+         "Building Generator fits a footprint to a height. Returns what place_building_pieces does, with walls_cut, "
+         "the roof it got and its `storeys`.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", {"set", "points"}},
@@ -1465,13 +1512,19 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                 {"roof", {{"type", "string"}, {"enum", {"auto", "none", "flat", "gable"}}}},
                 {"pitch", number_schema(5, 75)},
                 {"windows", {{"type", "integer"}, {"minimum", 0}, {"maximum", 16}}},
-                {"door", {{"type", "boolean"}}}}}},
+                {"door", {{"type", "boolean"}}},
+                {"stairs", {{"type", "boolean"}}},
+                {"height", number_schema(0.1, 1000)}}}},
          false,
          [&state, points_of, result, too_many](const Json& args, CommandContext& context) {
              const BuildingSet* set = find_set(state.scene.building_sets, args["set"].get<std::string>());
              if (set == nullptr) return CommandResult::failure("no building set named \"" + args["set"].get<std::string>() + "\"");
              const std::vector<DVec3> points = points_of(args["points"]);
-             const usize storeys = args.value("storeys", usize{1});
+             if (args.contains("storeys") && args.contains("height")) return CommandResult::failure("give storeys or height, not both");
+             // As many storeys as fit in `height` (at least one).
+             const usize storeys = args.contains("height")
+                                       ? std::clamp<usize>(static_cast<usize>(std::floor(args["height"].get<double>() / static_cast<double>(set->height) + 1e-6)), 1, 50)
+                                       : args.value("storeys", usize{1});
              if (too_many(*set, points, true)) {
                  return CommandResult::failure("more than 20,000 pieces: build it in parts");
              }
@@ -1490,11 +1543,14 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
              }
              const BuildingPlan plan = plan_building(*set, points, storeys, args.value("floors", true), roof,
                                                      args.value("pitch", k_default_roof_pitch), k_max_placed, gable_height,
-                                                     args.value("windows", usize{2}), args.value("door", true));
+                                                     args.value("windows", usize{2}), args.value("door", true), args.value("stairs", true));
              if (!plan.problem.empty()) return CommandResult::failure(plan.problem);
              if (plan.places.empty()) return CommandResult::failure("the outline makes nothing (too small, or all in one place)");
              CommandResult r = result(place_pieces(state, context, set->name, plan.places), plan.cut);
-             if (r.ok) r.value["roof"] = plan.roof == RoofKind::gable ? "gable" : plan.roof == RoofKind::flat ? "flat" : "none";
+             if (r.ok) {
+                 r.value["roof"] = plan.roof == RoofKind::gable ? "gable" : plan.roof == RoofKind::flat ? "flat" : "none";
+                 r.value["storeys"] = storeys;
+             }
              return r;
          }});
 

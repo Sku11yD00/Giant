@@ -677,7 +677,7 @@ GIANT_TEST("building storeys and roofs: walls a storey apart, a floor on each, a
     GIANT_CHECK(openings_low.size() == usize{6} && openings_high.size() == usize{6});
     GIANT_CHECK(std::count(openings_low.begin(), openings_low.end(), "door") == 1);
     GIANT_CHECK(std::count(openings_high.begin(), openings_high.end(), "door") == 0);
-    GIANT_CHECK(floors_low == usize{6} && floors_high == usize{6});
+    GIANT_CHECK(floors_low == usize{6} && floors_high == usize{5}); // (the tile over the stairs open)
     GIANT_CHECK(slabs == usize{3 * 2 * 2}); // 3 along, 2 down (the last cut), two slopes
     GIANT_CHECK(rows >= usize{4});
     GIANT_CHECK_NEAR(highest, top + rise, 0.25); // (the ridge, within a slab's thickness turned)
@@ -943,4 +943,125 @@ GIANT_TEST("building swaps stress: 20,000 pieces swapped in one step stay quick 
     for (const Json& id : cut_ids) {
         GIANT_CHECK(f.state.scene.find(id.get<world::EntityId>())->kit.starts_with("grey box: wall cut "));
     }
+}
+
+GIANT_TEST("building stairs and height: a flight up each storey but the top, far from the door, the tile over it open") {
+    Fixture f;
+    GIANT_CHECK(f.run("make_grey_box_set").ok);
+    const Json rect = {at(0, 0, 0), at(12, 0, 0), at(12, 0, 8), at(0, 0, 8)};
+    // 10 m high at 3 m a storey: 3 storeys.
+    const ai::CommandResult r = f.run("build_building", {{"set", "grey box"}, {"points", rect}, {"height", 10.0}, {"roof", "none"}});
+    GIANT_CHECK(r.ok);
+    GIANT_CHECK(r.value["storeys"] == 3);
+    std::vector<const world::Entity*> flights;
+    std::array<usize, 3> floors{};
+    std::vector<DVec3> tiles[3];
+    DVec3 door{};
+    for (const Json& id : r.value["ids"]) {
+        const world::Entity& e = *f.state.scene.find(id.get<world::EntityId>());
+        const auto storey = static_cast<usize>(std::lround(e.transform.position.y / 3.0));
+        if (e.name == "stairs") flights.push_back(&e);
+        if (e.name == "floor") {
+            ++floors[storey];
+            tiles[storey].push_back(e.transform.position);
+        }
+        if (e.name == "door") door = e.transform.position;
+    }
+    GIANT_CHECK(flights.size() == usize{2});
+    GIANT_CHECK(floors[0] == usize{6} && floors[1] == usize{5} && floors[2] == usize{5});
+    // A well on one tile: open on every storey over the ground; the second flight switched back from the far corner.
+    GIANT_CHECK(flights.size() == usize{2});
+    const DVec3 p0 = flights[0]->transform.position;
+    const DVec3 p1 = flights[1]->transform.position;
+    const auto same = [](const DVec3& t, const DVec3& p) { return std::abs(t.x - p.x) < 1e-6 && std::abs(t.z - p.z) < 1e-6; };
+    GIANT_CHECK(std::any_of(tiles[0].begin(), tiles[0].end(), [&](const DVec3& t) { return same(t, p0); }));
+    for (usize k = 1; k < 3; ++k) GIANT_CHECK(std::none_of(tiles[k].begin(), tiles[k].end(), [&](const DVec3& t) { return same(t, p0); }));
+    GIANT_CHECK_NEAR(p0.y, 0.0, 1e-9);
+    GIANT_CHECK_NEAR(p1.y, 3.0, 1e-9);
+    GIANT_CHECK_NEAR(std::hypot(p1.x - p0.x, p1.z - p0.z), 4.0 * std::sqrt(2.0), 1e-6); // the tile's far corner
+    KitBoxes boxes;
+    const std::optional<WorldBox> b0 = entity_box(f.state.scene, &f.meshes, *flights[0], &boxes);
+    const std::optional<WorldBox> b1 = entity_box(f.state.scene, &f.meshes, *flights[1], &boxes);
+    GIANT_CHECK(b0 && b1);
+    // Within the tile, side by side (each half of it): the upper does not stand in the lower.
+    const auto overlap = [](double a0, double a1, double c0, double c1) { return std::min(a1, c1) - std::max(a0, c0); };
+    GIANT_CHECK(overlap(b0->lo.x, b0->hi.x, b1->lo.x, b1->hi.x) < 1e-3 || overlap(b0->lo.z, b0->hi.z, b1->lo.z, b1->hi.z) < 1e-3);
+    // Away from the door (the house is 12 x 8: farther than its middle).
+    GIANT_CHECK(std::hypot(p0.x + 2.0 - door.x, p0.z + 2.0 - door.z) > 4.0);
+    // Off: no flights, every floor whole. One storey: none. Both storeys and height: refused.
+    const ai::CommandResult plain =
+        f.run("build_building", {{"set", "grey box"}, {"points", rect}, {"storeys", 3}, {"stairs", false}, {"roof", "none"}});
+    GIANT_CHECK(plain.ok);
+    usize plain_floors = 0, plain_flights = 0;
+    for (const Json& id : plain.value["ids"]) {
+        const std::string& name = f.state.scene.find(id.get<world::EntityId>())->name;
+        plain_floors += name == "floor";
+        plain_flights += name == "stairs";
+    }
+    GIANT_CHECK(plain_floors == usize{18} && plain_flights == usize{0});
+    GIANT_CHECK(!f.run("build_building", {{"set", "grey box"}, {"points", rect}, {"storeys", 2}, {"height", 6.0}}).ok);
+    const ai::CommandResult low = f.run("build_building", {{"set", "grey box"}, {"points", rect}, {"height", 1.0}});
+    GIANT_CHECK(low.ok && low.value["storeys"] == 1);
+}
+
+GIANT_TEST("building street stress: 20,000 pieces of whole houses build, draw as shared instances, and undo quickly") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    const std::unique_ptr<rhi::Device> device = rhi::create_device(desc);
+    const std::unique_ptr<render::Renderer> renderer = render::Renderer::create(*device);
+    ai::CommandRegistry commands;
+    MeshLibrary meshes(renderer.get());
+    EditorState state;
+    state.meshes = &meshes;
+    register_scene_commands(commands, state);
+    register_building_commands(commands, state);
+    const auto run = [&](const char* name, const Json& args) { return commands.execute(name, args, {}); };
+    GIANT_CHECK(run("make_grey_box_set", Json::object()).ok);
+    // Houses of 2 to 4 storeys and a few sizes, gabled on a street, until 20,000 pieces.
+    usize pieces = 0, houses = 0;
+    double slowest = 0.0;
+    const auto t0 = std::chrono::steady_clock::now();
+    while (pieces < 20000) {
+        const double x = static_cast<double>(houses % 20) * 20.0;
+        const double z = static_cast<double>(houses / 20) * 18.0;
+        const double a = 8.0 + 4.0 * static_cast<double>(houses % 3);
+        const double b = 8.0 + 4.0 * static_cast<double>(houses % 2);
+        const auto h0 = std::chrono::steady_clock::now();
+        const ai::CommandResult r = run("build_building", {{"set", "grey box"},
+                                                          {"points", {at(x, 0, z), at(x + a, 0, z), at(x + a, 0, z + b), at(x, 0, z + b)}},
+                                                          {"storeys", 2 + houses % 3},
+                                                          {"pitch", 30 + 5 * static_cast<int>(houses % 4)}});
+        slowest = std::max(slowest, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - h0).count());
+        GIANT_CHECK(r.ok);
+        if (!r.ok) break;
+        pieces += r.value["ids"].size();
+        ++houses;
+    }
+    const double build = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    usize kit_pieces = 0;
+    for (const world::Kit& k : state.scene.kits) kit_pieces += k.pieces.size();
+    SceneFrame frame;
+    const auto f0 = std::chrono::steady_clock::now();
+    scene_frame(state.scene, *renderer, meshes, frame);
+    const double first = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - f0).count();
+    const auto f1 = std::chrono::steady_clock::now();
+    scene_frame(state.scene, *renderer, meshes, frame);
+    const double steady = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - f1).count();
+    usize drawn = 0;
+    for (const render::Instance& i : frame.instances) drawn += i.mesh != render::k_no_mesh;
+    const usize kits = state.scene.kits.size();
+    const auto u0 = std::chrono::steady_clock::now();
+    while (commands.undo()) {
+    }
+    const double undo = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - u0).count();
+    std::printf("    %zu houses, %zu pieces in %.0f ms (slowest house %.0f ms); %zu kits (%zu kit pieces); %zu instances, %zu "
+                "materials; first frame %.0f ms, next %.1f ms; all undone in %.0f ms\n",
+                houses, pieces, build, slowest, kits, kit_pieces, drawn, frame.materials.size(), first, steady,
+                undo);
+    // (Debug with ASan: a release build is several times quicker.)
+    GIANT_CHECK(slowest < 2000.0);
+    GIANT_CHECK(drawn >= pieces && drawn <= pieces * 4);
+    GIANT_CHECK(frame.materials.size() <= usize{8});
+    GIANT_CHECK(kits < usize{200}); // cut roof rows and gables in sixteenths: few, shared
+    GIANT_CHECK(state.scene.entities().empty());
 }

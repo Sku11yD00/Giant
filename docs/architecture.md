@@ -13726,6 +13726,17 @@ picked piece for its role's next variant; a swap that changes nothing makes
 no undo step. 20,000 swaps take about 0.7 s (debug), 20,000 cut ones there
 and back 1.3 s: a cut size is made or checked once a step.
 
+*Stairs and heights.* build_building puts a stairwell on the floor tile
+farthest from the door: the tile stays open on every storey over the ground
+and a flight climbs from each storey but the top, switching back (odd
+storeys turned half round from the tile's far corner, so a flight half a
+module wide climbs the other half of the well). `height` instead of
+`storeys` fits as many storeys as a height holds, as Building Generator
+does. Stress (debug, ASan): a street of 197 houses of 2 to 4 storeys, 20,023
+pieces, builds in about 1 s (the slowest house 64 ms), makes 47 kits, draws
+as 37,328 whole-box instances with 3 materials (0.9 ms a frame after the
+first), and undoes in 0.8 s.
+
 *Frame budget.* `make_building_set` (measuring the walls) and the first
 placement of each mesh file import the file on the main thread, as placing
 a model does (a known gap: big art pieces stall the editor for their import

@@ -86,9 +86,14 @@ struct BuildingPlan {
 };
 // `gable_height`: the set's gable piece's own height (0: unknown, not raised).
 inline constexpr float k_default_roof_pitch = 35.0f;
-// `window_every` and `door`: add_openings on each storey (the door on the ground storey only).
+// `window_every` and `door`: add_openings on each storey (the door on the ground storey only). `stairs`
+// (with floors, two storeys or more, and a set with stairs): a flight on each storey but the top one in a
+// well on the floor tile farthest from the door (else from the first point), the tile left open on every
+// storey over the ground; flights switch back, rising along the tile's x on even storeys and back on odd
+// ones from its far corner.
 BuildingPlan plan_building(const world::BuildingSet& set, std::span<const DVec3> points, usize storeys, bool floors, RoofKind roof,
-                           float pitch, usize most, double gable_height = 0.0, usize window_every = 0, bool door = false);
+                           float pitch, usize most, double gable_height = 0.0, usize window_every = 0, bool door = false,
+                           bool stairs = false);
 
 // The build tool's next point for the pointer over `ground`: on the module grid `step` (x and z;
 // `free`: where it is), or with `angled` from the last point at a whole eighth of a turn and whole
