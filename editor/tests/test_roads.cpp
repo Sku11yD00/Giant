@@ -659,6 +659,35 @@ GIANT_TEST("road meshes: a road's edges are soft by its setting, hard where they
         }
         GIANT_CHECK(out > 20 && straight > 20 && shared >= 4);
     }
+    // Roads crossing at a slant: a side stops being its road's own edge where the other road's
+    // begins, not at the next sample along (its verge lay in a strip over the other's surface).
+    {
+        world::GroundRecipe slant;
+        slant.steps = {road({{4.0, 30.0, 6.0f}, {60.0, 30.0, 6.0f}}, 1.0f), road({{12.0, 4.0, 6.0f}, {52.0, 60.0, 6.0f}}, 1.0f)};
+        RoadMeshes crossing(nullptr);
+        crossing.finish(terrain, slant);
+        const double len = std::hypot(40.0, 56.0);
+        usize changes = 0;
+        for (const RoadStrip& s : crossing.strips(terrain, {0, 0})) {
+            const usize rows = s.along.size(), n = s.across;
+            const bool level = std::abs(s.side[0].z) > 0.99f; // the first road's
+            for (const usize edge : {usize{0}, usize{n - 1}}) {
+                for (usize r = 0; r + 1 < rows; ++r) {
+                    const bool a = s.under[r * n + edge] != 0, b = s.under[(r + 1) * n + edge] != 0;
+                    if (a == b) continue;
+                    ++changes;
+                    // Both points within 2 cm of the other road's edge.
+                    for (const usize k : {r, r + 1}) {
+                        const Vec3 p = s.points[k * n + edge];
+                        const double off = level ? std::abs((static_cast<double>(p.x) - 12.0) * 56.0 - (static_cast<double>(p.z) - 4.0) * 40.0) / len
+                                                 : std::abs(static_cast<double>(p.z) - 30.0);
+                        GIANT_CHECK(std::abs(off - 3.0) < 0.02);
+                    }
+                }
+            }
+        }
+        GIANT_CHECK(changes == 8); // (each road's two sides, onto the other and off it)
+    }
     // A hard-edged road: no flag set.
     for (const RoadStrip& s : roads.strips(terrain, {2, 1})) {
         for (const u8 level : s.soft) GIANT_CHECK(level == 0);

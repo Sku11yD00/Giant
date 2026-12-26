@@ -526,8 +526,8 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
             const Vec3& e = strip.points[k / 2 * across + (k % 2 == 0 ? 0 : across - 1)];
             strip.feet[k].y = std::min(strip.feet[k].y, e.y - k_skirt);
         }
-        if (!which.empty() && which.back() > run.last + 1) drop_row(which.size() - 1);
-        if (!which.empty() && which.front() < run.first) drop_row(0);
+        while (!which.empty() && which.back() > run.last + 1) drop_row(which.size() - 1);
+        while (!which.empty() && which.front() < run.first) drop_row(0);
         if (strip.along.size() >= 2) out.push_back(std::move(strip));
         strip = RoadStrip{};
         strip.across = across;
@@ -589,44 +589,48 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
         }
         return false;
     };
-    for (u32 i = from; i <= to; ++i) {
-        // The way along at the sample (from its neighbours), and across it.
+    // A row's middle, the way across it, half its width and how far along the road it lies: at a
+    // sample of the spline, or at `t` of the way from one to the next (its points on the lines between theirs).
+    struct Row {
+        double x = 0.0, z = 0.0, sx = 0.0, sz = 0.0, half = 0.0, along = 0.0;
+    };
+    const auto row_of = [&](u32 i) -> std::optional<Row> {
+        // (The way along at the sample from its neighbours.)
         const u32 a = i > 0 ? i - 1 : i, b = i + 1 < sp.size() ? i + 1 : i;
-        double dx = sp[b].x - sp[a].x, dz = sp[b].z - sp[a].z;
+        const double dx = sp[b].x - sp[a].x, dz = sp[b].z - sp[a].z;
         const double len = std::sqrt(dx * dx + dz * dz);
-        if (!(len > 1e-9)) {
-            close();
-            continue;
-        }
-        dx /= len;
-        dz /= len;
-        const double sx = -dz, sz = dx;
-        const double half = 0.5 * static_cast<double>(sp[i].width);
-        bool whole = true;
+        if (!(len > 1e-9)) return std::nullopt;
+        return Row{sp[i].x, sp[i].z, -dz / len, dx / len, 0.5 * static_cast<double>(sp[i].width), sp[i].along};
+    };
+    const auto between = [](const Row& a, const Row& b, double t) {
+        const auto mix = [t](double u, double v) { return u + (v - u) * t; };
+        Row o{mix(a.x, b.x), mix(a.z, b.z), mix(a.sx * a.half, b.sx * b.half), mix(a.sz * a.half, b.sz * b.half), 0.0, mix(a.along, b.along)};
+        o.half = std::max(std::sqrt(o.sx * o.sx + o.sz * o.sz), 1e-6);
+        o.sx /= o.half;
+        o.sz /= o.half;
+        return o;
+    };
+    const auto edge_joined = [&](const Row& r, double side) {
+        return on_another(r.x + r.sx * side * r.half, r.z + r.sz * side * r.half, r.along, 2.0 * r.half);
+    };
+    // Puts a row down (`i`: the sample it counts as, for the run's ends); false where there is no ground.
+    const auto add_row = [&](const Row& r, u32 i, bool road_end) {
         for (u32 c = 0; c < across; ++c) {
             const double t = static_cast<double>(c) / static_cast<double>(across - 1) * 2.0 - 1.0;
-            const double x = sp[i].x + sx * t * half, z = sp[i].z + sz * t * half;
+            const double x = r.x + r.sx * t * r.half, z = r.z + r.sz * t * r.half;
             const std::optional<double> h = terrain.height_at(x, z);
-            if (!h) {
-                whole = false;
-                break;
-            }
+            if (!h) return false;
             row[c] = {static_cast<float>(x - ox), static_cast<float>(*h + k_lift), static_cast<float>(z - oz)};
             row_at[c] = {x, z};
-        }
-        if (!whole) {
-            close(); // (no ground under it: the road breaks there)
-            continue;
         }
         strip.points.insert(strip.points.end(), row.begin(), row.end());
         at.insert(at.end(), row_at.begin(), row_at.end());
         which.push_back(i);
-        strip.along.push_back(static_cast<float>(sp[i].along));
+        strip.along.push_back(static_cast<float>(r.along));
         // (A road's very end lying on another road: the whole row, which has no wall to hide.)
-        const bool road_end = i == 0 || usize{i} + 1 == sp.size();
         for (u32 c = 0; c < across; ++c) {
             const bool edge_point = c == 0 || c + 1 == across;
-            const bool joined = (edge_point || road_end) && on_another(row_at[c][0], row_at[c][1], sp[i].along, static_cast<double>(sp[i].width));
+            const bool joined = (edge_point || road_end) && on_another(row_at[c][0], row_at[c][1], r.along, 2.0 * r.half);
             if (edge_point) {
                 strip.soft.push_back(!joined ? soft_level : u8{0});
                 // A soft edge's foot stands out from it, under the ground there; straight down
@@ -634,9 +638,9 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
                 Vec3 foot = row[c];
                 if (!joined && soft_level > 0) {
                     const double bank = c == 0 ? -k_bank : k_bank;
-                    const double x = row_at[c][0] + sx * bank, z = row_at[c][1] + sz * bank;
+                    const double x = row_at[c][0] + r.sx * bank, z = row_at[c][1] + r.sz * bank;
                     const std::optional<double> h = terrain.height_at(x, z);
-                    if (h && !on_another(x, z, sp[i].along, static_cast<double>(sp[i].width))) {
+                    if (h && !on_another(x, z, r.along, 2.0 * r.half)) {
                         foot = {static_cast<float>(x - ox), static_cast<float>(*h - k_bank_under), static_cast<float>(z - oz)};
                     }
                 }
@@ -644,8 +648,55 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
             }
             strip.under.push_back(joined ? 1 : 0);
         }
-        strip.half.push_back(static_cast<float>(half));
-        strip.side.push_back({static_cast<float>(sx), 0.0f, static_cast<float>(sz)});
+        strip.half.push_back(static_cast<float>(r.half));
+        strip.side.push_back({static_cast<float>(r.sx), 0.0f, static_cast<float>(r.sz)});
+        return true;
+    };
+    std::optional<Row> last;
+    std::array<bool, 2> last_joined{}; // its two sides (as the first and last points of its row)
+    for (u32 i = from; i <= to; ++i) {
+        const std::optional<Row> here = row_of(i);
+        if (!here) {
+            close();
+            last.reset();
+            continue;
+        }
+        // Where a side comes onto another road, or off it, between two samples: a row either side of
+        // that place, so it dips at the other road's edge. From one sample to the next (metres) the
+        // side's own verge lay across the other road's surface, a pale strip with dark flecks in it.
+        std::array<bool, 2> joined{};
+        if (!about.empty()) joined = {edge_joined(*here, -1.0), edge_joined(*here, 1.0)};
+        if (last && joined != last_joined) {
+            std::array<double, 4> cuts{};
+            usize count = 0;
+            for (const usize e : {usize{0}, usize{1}}) {
+                const bool was = last_joined[e];
+                if (was == joined[e]) continue;
+                const double side = e == 0 ? -1.0 : 1.0;
+                double lo = 0.0, hi = 1.0;
+                const double fine = 0.01 / std::max(here->along - last->along, 0.01); // to a centimetre
+                while (hi - lo > fine) {
+                    const double mid = 0.5 * (lo + hi);
+                    (edge_joined(between(*last, *here, mid), side) == was ? lo : hi) = mid;
+                }
+                cuts[count++] = lo;
+                cuts[count++] = hi;
+            }
+            std::sort(cuts.begin(), cuts.begin() + static_cast<std::ptrdiff_t>(count));
+            // (They count as the sample outside the run, if one of the two is.)
+            const u32 as = i > run.last + 1 ? i : i - 1;
+            for (usize k = 0; k < count; ++k) {
+                if (cuts[k] <= 0.0 || cuts[k] >= 1.0 || (k > 0 && cuts[k] - cuts[k - 1] < 1e-6)) continue;
+                if (!add_row(between(*last, *here, cuts[k]), as, false)) close();
+            }
+        }
+        if (!add_row(*here, i, i == 0 || usize{i} + 1 == sp.size())) {
+            close(); // (no ground under it: the road breaks there)
+            last.reset();
+            continue;
+        }
+        last = here;
+        last_joined = joined;
     }
     close();
     return out;
