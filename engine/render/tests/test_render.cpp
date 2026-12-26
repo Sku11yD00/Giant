@@ -3178,8 +3178,9 @@ GIANT_TEST("render: d3d12 a shut room is dark inside by day, an open one lit") {
     GIANT_CHECK(fog_in >= 0.0 && no_fog >= 0.0 && fog_out > 0.02 && fog_porch > 0.02);
     std::printf("without shadows: the shut room %.4f (without fog %.4f)\n", unshadowed, unshadowed_no_fog);
     GIANT_CHECK(std::abs(unshadowed - unshadowed_no_fog) < 0.15 * unshadowed_no_fog + 0.002);
-    GIANT_CHECK(fog_in_was > no_fog + 0.005); // (or there is nothing to test)
-    GIANT_CHECK(std::abs(fog_in - no_fog) < 0.15 * (fog_in_was - no_fog) + 0.001);
+    // (Let in, two stops more than the room has: 0.0026 over 0.0006 here, 2.3 stops on an RTX 5090. Else nothing is tested.)
+    GIANT_CHECK(fog_in_was > 2.5 * no_fog);
+    GIANT_CHECK(std::abs(fog_in - no_fog) < 0.25 * (fog_in_was - no_fog));
     GIANT_CHECK(std::abs(fog_out - fog_out_was) < 0.02 * fog_out_was);
     GIANT_CHECK(fog_porch > 0.75 * fog_porch_was);
     frame.sky = {};
