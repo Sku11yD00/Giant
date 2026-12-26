@@ -26,33 +26,48 @@ bool streams(const EditorState& state) { return state.world != nullptr && state.
 
 bool GroundWait::refused_for_ground(const ai::CommandResult& result) { return !result.ok && result.error.rfind("loading ground", 0) == 0; }
 
+void GroundWait::check(EditorState& state) {
+    if (m_edits.empty() || (m_scene == state.scene_generation && m_on == state.scene.recipe)) return;
+    log_warning("editor", m_edits.front().command + " was waiting for its ground and is dropped: the scene or its ground recipe changed meanwhile");
+    give_up(state);
+}
+
 ai::CommandResult GroundWait::run(EditorState& state, ai::CommandRegistry& commands, std::string_view command, const ai::Json& args,
                                   ai::ExecuteOptions options) {
+    check(state);
+    if (command == "undo" && !m_edits.empty()) {
+        // (The last thing done is the one that waits.)
+        const std::string dropped = m_edits.front().command;
+        give_up(state);
+        return ai::CommandResult::success({{"dropped", dropped}});
+    }
     if (!of_the_recipe(command)) return commands.execute(command, args, options);
-    // The whole recipe given: made from the one of now, it stands for all that waited.
-    if (command == "set_ground_recipe") m_edits.clear();
-    if (!m_edits.empty() && (m_scene != state.scene_generation || !(m_on == state.scene.recipe))) give_up(state);
-    if (m_edits.empty()) {
-        ai::CommandResult result = commands.execute(command, args, options);
-        if (!refused_for_ground(result)) return result;
-        m_scene = state.scene_generation;
-        m_on = state.scene.recipe;
-        m_frames = 0;
-    } else if (Edit& last = m_edits.back(); options.merge_group != 0 && last.options.merge_group == options.merge_group && last.command == command) {
-        last.args = args;
+    if (!m_edits.empty()) {
+        Edit& first = m_edits.front();
+        if (options.merge_group == 0 || first.options.merge_group != options.merge_group || first.command != command) {
+            return ai::CommandResult::failure("the last change of the ground is still waiting for its ground to load: wait a moment, or undo it");
+        }
+        first.args = args;
         return ai::CommandResult::success({{"waiting", true}});
     }
+    ai::CommandResult result = commands.execute(command, args, options);
+    if (!refused_for_ground(result)) return result;
+    m_scene = state.scene_generation;
+    m_on = state.scene.recipe;
+    m_frames = 0;
     m_edits.push_back({std::string(command), args, options});
     return ai::CommandResult::success({{"waiting", true}});
 }
 
+ai::CommandResult GroundWait::after(EditorState&, ai::CommandRegistry& commands, std::string_view command, const ai::Json& args) {
+    if (m_edits.empty()) return commands.execute(command, args);
+    m_edits.push_back({std::string(command), args, {}});
+    return ai::CommandResult::success({{"waiting", true}});
+}
+
 void GroundWait::update(EditorState& state, ai::CommandRegistry& commands) {
+    check(state);
     if (m_edits.empty()) return;
-    if (m_scene != state.scene_generation || !(m_on == state.scene.recipe)) {
-        log_info("editor", "an edit of the ground waiting for its ground was dropped: the scene or its recipe changed meanwhile");
-        give_up(state);
-        return;
-    }
     // Given again only once the ground asked for is in (each try reads the recipe's maps again), and at most a
     // few times a second.
     if (++m_frames < 20) return;
@@ -62,14 +77,17 @@ void GroundWait::update(EditorState& state, ai::CommandRegistry& commands) {
             if (state.world->ground_coming(c)) return;
         }
     }
-    while (!m_edits.empty()) {
-        const Edit edit = m_edits.front();
-        const ai::CommandResult result = commands.execute(edit.command, edit.args, edit.options);
-        if (refused_for_ground(result)) return;
-        m_edits.erase(m_edits.begin());
-        if (!result.ok) log_warning("editor", edit.command + ": " + result.error);
-        m_on = state.scene.recipe;
+    const Edit edit = m_edits.front();
+    const ai::CommandResult result = commands.execute(edit.command, edit.args, edit.options);
+    if (refused_for_ground(result)) return;
+    if (!result.ok) {
+        log_warning("editor", edit.command + ": " + result.error);
+        give_up(state); // (what goes with it has nothing to go with)
+        return;
     }
+    m_edits.erase(m_edits.begin());
+    m_on = state.scene.recipe;
+    m_frames = 19; // (the next frame)
 }
 
 void GroundWait::give_up(EditorState& state) {

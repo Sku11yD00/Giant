@@ -7,11 +7,13 @@
 // and its slot ("Road 2 / 0 / 14").
 #pragma once
 
+#include "giant/ai/commands.h"
+
 namespace giant::editor {
 
 struct EditorState;
 
-// Adds both kinds and their cards to EditorState::placed. `state` must outlive it.
-void add_road_kinds(EditorState& state);
+// Adds the kinds and their cards to EditorState::placed. `state` and `commands` must outlive it.
+void add_road_kinds(EditorState& state, const ai::CommandRegistry& commands);
 
 } // namespace giant::editor

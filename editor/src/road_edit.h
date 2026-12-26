@@ -17,6 +17,7 @@
 
 #include "giant/ai/json.h"
 #include "giant/world/ground_recipe.h"
+#include "giant/world/road_props.h"
 #include "giant/world/terrain.h"
 
 #include <optional>
@@ -39,9 +40,9 @@ std::vector<std::string> path_names(const world::GroundRecipe& recipe);
 std::string new_path_name(const world::GroundRecipe& recipe, world::PathSurface surface);
 
 // `changes` of the path `was` carried over to `now` (its line, or its rules' numbers, differ):
-// each goes to the place of its rule nearest where its own was, if one is within half the rule's
-// spacing (4 m at least) and no other change has it; else it is dropped, as is one of a rule whose kit or
-// placing is another.
+// each goes to the place of its rule (wherever it is in the list now) nearest where its own was, if one is within half
+// the rule's spacing (4 m at least) and no other change has it; else it is dropped, as is one of a rule that is
+// gone. One whose place cannot be told, its ground not loaded, stays as it is.
 std::vector<world::RoadPropChange> carry_prop_changes(const world::RecipeStep& was, const world::RecipeStep& now,
                                                       const world::Terrain& terrain);
 
@@ -84,6 +85,10 @@ struct RoadPropName {
 };
 std::string road_prop_name(std::string_view road, u32 rule, u32 slot);
 std::optional<RoadPropName> read_road_prop_name(std::string_view name);
+
+// Where the prop of a path step's rule and slot stands by the recipe as it is (its kit left empty), or none:
+// taken out, no such place, or left out for a road in its way.
+std::optional<world::RoadPropPlace> road_prop_stands(const world::Scene& scene, usize step, u32 rule, u32 slot);
 
 struct RoadPropHit {
     usize step = 0;

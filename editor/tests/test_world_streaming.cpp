@@ -13,6 +13,7 @@
 
 #include "giant/rhi/rhi.h"
 
+#include <algorithm>
 #include <atomic>
 #include <charconv>
 #include <filesystem>
@@ -383,7 +384,7 @@ GIANT_TEST("world streaming: a world keeps its ground recipe; ground a step reac
     GIANT_CHECK(commands.execute("open_world", {{"folder", folder}, {"discard_unsaved", true}}).ok);
     GIANT_CHECK(w.streaming.brought().empty());
 
-    // What people do waits for its ground and is given again by itself, in order, each an undo step of its own.
+    // What people do waits for its ground and is given again by itself, then what goes with it, each an undo step of its own.
     register_road_commands(commands, state);
     register_road_edit_commands(commands, state);
     frames(50);
@@ -399,17 +400,42 @@ GIANT_TEST("world streaming: a world keeps its ground recipe; ground a step reac
     with_road.push_back({{"kind", "path"}, {"name", "far road"}, {"surface", "road"}, {"path", {{{"x", 1285}, {"z", 8}, {"width", 6}}, {{"x", 1335}, {"z", 8}, {"width", 6}}}}});
     GIANT_CHECK(state.scene.terrain.find({20, 0}) == nullptr);
     ai::CommandResult r = wait.run(state, commands, "set_ground_recipe", {{"steps", with_road}});
-    GIANT_CHECK(r.ok && r.value.value("waiting", false) && wait.count() == 1 && state.scene.recipe.steps.size() == were);
-    // After it, what is done to that road; a drag keeps its last value.
-    GIANT_CHECK(wait.run(state, commands, "dress_road", {{"name", "far road"}, {"style", "town"}}).ok);
-    for (const double wear : {0.1, 0.2, 0.6}) GIANT_CHECK(wait.run(state, commands, "set_path", {{"name", "far road"}, {"wear", wear}}, {77, true}).ok);
-    GIANT_CHECK(wait.count() == 3);
+    GIANT_CHECK(r.ok && r.value.value("waiting", false) && wait.waiting() && state.scene.recipe.steps.size() == were);
+    // Its roadside goes with it. Any other edit of the ground meanwhile is refused, not lost in silence nor given to
+    // steps it was not made on; what is not of the ground goes through.
+    GIANT_CHECK(wait.after(state, commands, "dress_road", {{"name", "far road"}, {"style", "town"}}).ok);
+    ai::Json other = with_road;
+    other.back()["name"] = "another road";
+    const u64 changes = commands.changes();
+    r = wait.run(state, commands, "set_ground_recipe", {{"steps", other}});
+    GIANT_CHECK(!r.ok && r.error.find("waiting") != std::string::npos && commands.changes() == changes);
+    GIANT_CHECK(!wait.run(state, commands, "set_path", {{"name", "hill"}, {"wear", 0.1}}, {77, true}).ok && wait.waiting());
+    GIANT_CHECK(wait.run(state, commands, "create_entity", {{"name", "meanwhile"}, {"position", {5, 0, 5}}}).ok && wait.waiting());
     let(80);
     GIANT_CHECK(!wait.waiting() && state.scene.recipe.steps.size() == were + 1 && w.streaming.brought().empty());
     if (state.scene.recipe.steps.size() == were + 1) {
-        GIANT_CHECK(state.scene.recipe.steps.back().wear == 0.6f && !state.scene.recipe.steps.back().props.empty());
-        for (int i = 0; i < 3; ++i) GIANT_CHECK(commands.undo());
+        GIANT_CHECK(state.scene.recipe.steps.back().name == "far road" && !state.scene.recipe.steps.back().props.empty());
+        for (int i = 0; i < 3; ++i) GIANT_CHECK(wait.run(state, commands, "undo", {}).ok);
     }
+    GIANT_CHECK(state.scene.recipe.steps.size() == were && commands.execute("save_world").ok);
+    // Undo while it waits takes that one back, not the one before it; what went with it goes too.
+    frames(50);
+    GIANT_CHECK(state.scene.terrain.find({20, 0}) == nullptr);
+    GIANT_CHECK(wait.run(state, commands, "set_ground_recipe", {{"steps", with_road}}).ok && wait.waiting());
+    GIANT_CHECK(wait.after(state, commands, "dress_road", {{"name", "far road"}, {"style", "town"}}).ok);
+    const world::GroundRecipe as_was = state.scene.recipe;
+    r = wait.run(state, commands, "undo", {});
+    GIANT_CHECK(r.ok && r.value.value("dropped", "") == "set_ground_recipe" && !wait.waiting() && w.streaming.brought().empty());
+    let(60);
+    GIANT_CHECK(state.scene.recipe == as_was);
+    // A drag keeps its last value only.
+    for (const double z : {8.0, 12.0, 16.0}) {
+        with_road.back()["path"][1]["z"] = z;
+        GIANT_CHECK(wait.run(state, commands, "set_ground_recipe", {{"steps", with_road}}, {78, true}).ok && wait.waiting());
+    }
+    let(80);
+    GIANT_CHECK(state.scene.recipe.steps.size() == were + 1 && state.scene.recipe.steps.back().path[1].z == 16.0);
+    GIANT_CHECK(wait.run(state, commands, "undo", {}).ok);
     GIANT_CHECK(state.scene.recipe.steps.size() == were);
     // The recipe changed from elsewhere meanwhile: dropped, not given late. And given up by hand.
     GIANT_CHECK(commands.execute("save_world").ok);
@@ -424,6 +450,12 @@ GIANT_TEST("world streaming: a world keeps its ground recipe; ground a step reac
     GIANT_CHECK(wait.run(state, commands, "set_ground_recipe", {{"steps", with_road}}).ok && wait.waiting());
     wait.give_up(state);
     GIANT_CHECK(!wait.waiting() && w.streaming.brought().empty());
+    // Another scene meanwhile: dropped.
+    GIANT_CHECK(wait.run(state, commands, "set_ground_recipe", {{"steps", with_road}}).ok && wait.waiting());
+    GIANT_CHECK(commands.execute("open_world", {{"folder", folder}, {"discard_unsaved", true}}).ok);
+    let(60);
+    GIANT_CHECK(!wait.waiting() && std::none_of(state.scene.recipe.steps.begin(), state.scene.recipe.steps.end(),
+                                                [](const world::RecipeStep& step) { return step.name == "far road"; }));
     // Anything else goes straight through.
     GIANT_CHECK(!wait.run(state, commands, "select_nothing_such", {}).ok);
 }

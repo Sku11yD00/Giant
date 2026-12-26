@@ -2,6 +2,7 @@
 // Every change is undoable; the tiles' meshes follow on worker threads
 // (TerrainMeshes), so get_terrain says when they are all drawn.
 #include "editor_commands.h"
+#include "road_edit.h"
 #include "material_maps.h"
 #include "physics_state.h"
 #include "terrain_meshes.h"
@@ -1232,8 +1233,13 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
              const world::GroundRecipe& recipe = state.scene.recipe;
              Json areas = Json::array();
              for (const world::RecipeStep& s : recipe.steps) areas.push_back(recipe_area_json(world::recipe_step_area(s)));
-             return CommandResult::success(
-                 {{"steps", Json::parse(world::save_ground_recipe(recipe))}, {"areas", std::move(areas)}});
+             // (Each path by the name the road commands know it by.)
+             Json steps = Json::parse(world::save_ground_recipe(recipe));
+             const std::vector<std::string> names = path_names(recipe);
+             for (usize i = 0; i < names.size() && i < steps.size(); ++i) {
+                 if (!names[i].empty()) steps[i]["name"] = names[i];
+             }
+             return CommandResult::success({{"steps", std::move(steps)}, {"areas", std::move(areas)}});
          }});
 
     add(registry, state,
@@ -1349,7 +1355,14 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
              if (const auto bad = world::load_ground_recipe(steps.dump(), recipe)) {
                  return CommandResult::failure(bad->message);
              }
-             for (const auto& [i, k] : same_as) recipe.steps[i] = state.scene.recipe.steps[k];
+             if (!same_as.empty()) {
+                 // (Called what they are called now: a road given no name would be another "Road 1" once one before it goes.)
+                 const std::vector<std::string> names = path_names(state.scene.recipe);
+                 for (const auto& [i, k] : same_as) {
+                     recipe.steps[i] = state.scene.recipe.steps[k];
+                     if (!names[k].empty()) recipe.steps[i].name = names[k];
+                 }
+             }
              for (const auto& [i, k] : baked_from) {
                  const world::RecipeStep& was = state.scene.recipe.steps[k];
                  if (recipe.steps[i].kind != world::RecipeStepKind::path || was.kind != world::RecipeStepKind::path) {

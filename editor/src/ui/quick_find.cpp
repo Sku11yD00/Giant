@@ -43,7 +43,7 @@ void QuickFind::draw(float view_min_x, float view_min_y, float view_max_x, float
 }
 
 void QuickFind::run(const char* command, const ai::Json& args) {
-    const ai::CommandResult r = m_commands.execute(command, args, {});
+    const ai::CommandResult r = m_state.ground_wait.run(m_state, m_commands, command, args);
     if (!r.ok) log_warning("editor", std::string(command) + ": " + r.error);
 }
 

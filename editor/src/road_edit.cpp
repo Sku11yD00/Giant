@@ -10,6 +10,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cmath>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace giant::editor {
@@ -26,10 +27,62 @@ const char* new_path_base(world::PathSurface surface) {
     return surface == world::PathSurface::road ? "Road" : surface == world::PathSurface::trail ? "Trail" : "Path";
 }
 
-// Where `step`'s rules would stand their props with nothing changed by hand.
-std::vector<world::RoadPropPlace> unchanged_places(const world::RecipeStep& step, const world::Terrain& terrain) {
-    return world::road_prop_places(world::recipe_path_spline(step.path), step.props, {},
-                                   [&](double x, double z) { return terrain.height_at(x, z); });
+// Where step `k`'s rule stands the prop of `slot` changed by hand as `hand` says, clear of the roads beside it as
+// RoadProps has it.
+std::optional<world::RoadPropPlace> rule_place(const world::Scene& scene, usize k, u32 rule, u32 slot, std::span<const world::RoadPropChange> hand) {
+    const world::RecipeStep& step = scene.recipe.steps[k];
+    if (rule >= step.props.size()) return std::nullopt;
+    const world::RoadPropRule& r = step.props[rule];
+    world::RoadPropSpan span;
+    span.only_rule = rule;
+    const double along = static_cast<double>(r.start) + static_cast<double>(slot / 2) * static_cast<double>(r.spacing);
+    span.from = along - 0.5 * static_cast<double>(r.spacing);
+    span.to = along + 0.5 * static_cast<double>(r.spacing);
+    const std::vector<world::RecipePathSample> line = world::recipe_path_spline(step.path);
+    const auto find = [&](const world::RoadPropTaken& taken) -> std::optional<world::RoadPropPlace> {
+        for (world::RoadPropPlace& p : world::road_prop_places(line, step.props, hand,
+                                                               [&](double x, double z) { return scene.terrain.height_at(x, z); }, taken, span)) {
+            if (p.slot != slot) continue;
+            p.kit = {}; // (a view into rules that may go)
+            return p;
+        }
+        return std::nullopt;
+    };
+    const std::optional<world::RoadPropPlace> alone = find({});
+    if (!alone) return std::nullopt;
+    // The roads near enough to be in its way (it moves along by 30 m at most).
+    world::GroundRecipe near;
+    for (const world::RecipeStep& s : scene.recipe.steps) {
+        if (s.kind != world::RecipeStepKind::path || s.path.empty()) continue;
+        double x0 = s.path[0].x, x1 = x0, z0 = s.path[0].z, z1 = z0;
+        for (const world::RecipePathPoint& p : s.path) {
+            x0 = std::min(x0, p.x), x1 = std::max(x1, p.x), z0 = std::min(z0, p.z), z1 = std::max(z1, p.z);
+        }
+        // (Its line may bend out past its points, by less than the box's own size.)
+        const double out = std::max(x1 - x0, z1 - z0) + static_cast<double>(world::k_max_recipe_path_width) + 32.0;
+        if (alone->x < x0 - out || alone->x > x1 + out || alone->z < z0 - out || alone->z > z1 + out) continue;
+        const world::RecipeArea area = world::recipe_step_area(s);
+        if (!area.touches(alone->x - 40.0, alone->z - 40.0, alone->x + 40.0, alone->z + 40.0)) continue;
+        world::RecipeStep& kept = near.steps.emplace_back();
+        kept.kind = s.kind;
+        kept.surface = s.surface;
+        kept.path = s.path;
+        kept.edge = s.edge;
+    }
+    const std::vector<world::SurfacedPath> paths = world::surfaced_paths(near);
+    const world::RoadPropRoads roads(paths);
+    return find([&](double x, double z, double at) { return roads.taken(step.path, x, z, at); });
+}
+
+// `base` with " n" after it, cut to fit a name.
+std::string numbered(std::string base, u32 n) {
+    const std::string tail = " " + std::to_string(n);
+    if (base.size() + tail.size() > world::k_max_recipe_name) {
+        usize end = world::k_max_recipe_name - tail.size();
+        while (end > 0 && (static_cast<unsigned char>(base[end]) & 0xC0u) == 0x80u) --end; // (not inside a letter)
+        base.resize(end);
+    }
+    return base + tail;
 }
 
 } // namespace
@@ -53,7 +106,7 @@ std::vector<std::string> path_names(const world::GroundRecipe& recipe) {
         if (s.kind != world::RecipeStepKind::path || !out[k].empty()) continue;
         const std::string base = !s.name.empty() ? s.name : new_path_base(s.surface);
         for (u32 n = s.name.empty() ? 1 : 2; out[k].empty(); ++n) {
-            std::string name = base + " " + std::to_string(n);
+            std::string name = numbered(base, n);
             if (taken.insert(name).second) out[k] = std::move(name);
         }
     }
@@ -72,39 +125,96 @@ std::vector<world::RoadPropChange> carry_prop_changes(const world::RecipeStep& w
                                                       const world::Terrain& terrain) {
     std::vector<world::RoadPropChange> out;
     if (was.prop_changes.empty() || now.props.empty()) return out;
-    if (was.path == now.path && was.props == now.props) return was.prop_changes;
-    const std::vector<world::RoadPropPlace> before = unchanged_places(was, terrain);
-    const std::vector<world::RoadPropPlace> after = unchanged_places(now, terrain);
-    // Every change with every place it may go to, the nearest pairs taken first.
-    struct Pair {
-        double d2;
-        usize change, place;
-    };
-    std::vector<Pair> pairs;
-    for (usize i = 0; i < was.prop_changes.size(); ++i) {
-        const world::RoadPropChange& c = was.prop_changes[i];
-        if (c.rule >= now.props.size() || c.rule >= was.props.size()) continue;
-        const world::RoadPropRule& rule = now.props[c.rule];
-        if (rule.kit != was.props[c.rule].kit || rule.placing != was.props[c.rule].placing) continue;
-        const auto at = std::find_if(before.begin(), before.end(),
-                                     [&](const world::RoadPropPlace& p) { return p.rule == c.rule && p.slot == c.slot; });
-        if (at == before.end()) continue;
-        const double reach2 = squared(std::max(4.0, 0.5 * static_cast<double>(rule.spacing)));
-        for (usize k = 0; k < after.size(); ++k) {
-            // (Its own side: a rail over the road is another one.)
-            if (after[k].rule != c.rule || after[k].left != at->left) continue;
-            const double d2 = squared(after[k].x - at->x) + squared(after[k].z - at->z);
-            if (d2 <= reach2) pairs.push_back({d2, i, k});
+    const bool same_line = was.path == now.path;
+    if (same_line && was.props == now.props) return was.prop_changes;
+    // The rule each old one is now: the same one wherever it is in the list, else, in order, one of its kit and
+    // placing (its numbers changed).
+    constexpr usize k_none = ~usize{0};
+    std::vector<usize> is(was.props.size(), k_none);
+    std::vector<u8> used(now.props.size(), 0);
+    const auto match = [&](const auto& alike) {
+        for (usize r = 0; r < was.props.size(); ++r) {
+            for (usize n = 0; n < now.props.size() && is[r] == k_none; ++n) {
+                if (used[n] == 0 && alike(was.props[r], now.props[n])) is[r] = n, used[n] = 1;
+            }
         }
-    }
-    std::stable_sort(pairs.begin(), pairs.end(), [](const Pair& a, const Pair& b) { return a.d2 < b.d2; });
-    std::vector<u8> gone(was.prop_changes.size(), 0), taken(after.size(), 0);
-    for (const Pair& p : pairs) {
-        if (gone[p.change] != 0 || taken[p.place] != 0) continue;
-        gone[p.change] = taken[p.place] = 1;
-        world::RoadPropChange c = was.prop_changes[p.change];
-        c.slot = after[p.place].slot;
-        out.push_back(std::move(c));
+    };
+    match([](const world::RoadPropRule& a, const world::RoadPropRule& b) { return a == b; });
+    match([](const world::RoadPropRule& a, const world::RoadPropRule& b) { return a.kit == b.kit && a.placing == b.placing; });
+    const std::vector<world::RecipePathSample> line_was = world::recipe_path_spline(was.path), line_now = same_line ? line_was : world::recipe_path_spline(now.path);
+    const auto ground = [&](double x, double z) { return terrain.height_at(x, z); };
+    for (usize r = 0; r < was.props.size(); ++r) {
+        if (is[r] == k_none) continue;
+        const u32 rule = static_cast<u32>(is[r]);
+        std::vector<world::RoadPropChange> changes;
+        for (const world::RoadPropChange& c : was.prop_changes) {
+            if (c.rule != r) continue;
+            changes.push_back(c);
+            changes.back().rule = rule;
+        }
+        if (changes.empty()) continue;
+        if (same_line && was.props[r] == now.props[rule]) {
+            out.insert(out.end(), changes.begin(), changes.end());
+            continue;
+        }
+        world::RoadPropSpan only_was, only_now;
+        only_was.only_rule = static_cast<u32>(r);
+        only_now.only_rule = rule;
+        const std::vector<world::RoadPropPlace> before = world::road_prop_places(line_was, was.props, {}, ground, {}, only_was);
+        const std::vector<world::RoadPropPlace> after = world::road_prop_places(line_now, now.props, {}, ground, {}, only_now);
+        std::unordered_map<u32, usize> by_slot;
+        for (usize k = 0; k < before.size(); ++k) by_slot.emplace(before[k].slot, k);
+        const double reach = std::max(4.0, 0.5 * static_cast<double>(now.props[rule].spacing));
+        const auto square = [reach](double x, double z) {
+            return world::CellCoord{static_cast<i32>(std::floor(x / reach)), static_cast<i32>(std::floor(z / reach))};
+        };
+        std::unordered_map<world::CellCoord, std::vector<usize>, world::CellCoordHash> near;
+        for (usize k = 0; k < after.size(); ++k) near[square(after[k].x, after[k].z)].push_back(k);
+        // Every change with every place it may go to, the nearest pairs taken first.
+        struct Pair {
+            double d2;
+            usize change, place;
+        };
+        std::vector<Pair> pairs;
+        std::vector<u8> gone(changes.size(), 0), taken(after.size(), 0);
+        std::vector<usize> unknown;
+        for (usize i = 0; i < changes.size(); ++i) {
+            const auto found = by_slot.find(changes[i].slot);
+            if (found == by_slot.end()) {
+                unknown.push_back(i);
+                continue;
+            }
+            const world::RoadPropPlace& at = before[found->second];
+            const world::CellCoord mid = square(at.x, at.z);
+            for (i32 z = mid.z - 1; z <= mid.z + 1; ++z) {
+                for (i32 x = mid.x - 1; x <= mid.x + 1; ++x) {
+                    const auto here = near.find({x, z});
+                    if (here == near.end()) continue;
+                    for (const usize k : here->second) {
+                        // (Its own side: a rail over the road is another one.)
+                        if (after[k].left != at.left) continue;
+                        const double d2 = squared(after[k].x - at.x) + squared(after[k].z - at.z);
+                        if (d2 <= squared(reach)) pairs.push_back({d2, i, k});
+                    }
+                }
+            }
+        }
+        std::stable_sort(pairs.begin(), pairs.end(), [](const Pair& a, const Pair& b) {
+            return a.d2 != b.d2 ? a.d2 < b.d2 : a.change != b.change ? a.change < b.change : a.place < b.place;
+        });
+        std::unordered_set<u32> slots;
+        for (const Pair& p : pairs) {
+            if (gone[p.change] != 0 || taken[p.place] != 0) continue;
+            gone[p.change] = taken[p.place] = 1;
+            changes[p.change].slot = after[p.place].slot;
+            slots.insert(changes[p.change].slot);
+            out.push_back(changes[p.change]);
+        }
+        // (Where its place cannot be told, a rail at a drop whose ground is not loaded, it stays the change of its slot;
+        // one that names no place does nothing.)
+        for (const usize i : unknown) {
+            if (slots.insert(changes[i].slot).second) out.push_back(changes[i]);
+        }
     }
     return out;
 }
@@ -242,10 +352,12 @@ CommandResult give(ai::CommandRegistry& registry, Json steps, CommandContext& co
 }
 
 // One step as set_ground_recipe takes it, its baked stretches left out; without `with_line`, a short line
-// stands for its own (a long one is most of the text, and most changes are not of it).
+// stands for its own (a long one is most of the text, and most changes are not of it). The props' changes by hand are
+// left out too: give_step carries them over.
 Json step_json(const world::RecipeStep& step, bool with_line = true) {
     world::GroundRecipe one;
     one.steps.push_back(step);
+    one.steps[0].prop_changes.clear();
     if (!with_line) one.steps[0].path = {{0.0, 0.0, 8.0f}, {100.0, 0.0, 8.0f}};
     return Json::parse(world::save_ground_recipe(one, false))[0];
 }
@@ -253,15 +365,18 @@ Json step_json(const world::RecipeStep& step, bool with_line = true) {
 // Gives the recipe with step `k` as `step` (its baked stretches kept), its props' changes carried
 // over to its new line. A change of its look alone is put in at once: the rest of the recipe is not read
 // again, so a slider dragged costs one step's work however many roads there are. `line`: whether `step`
-// holds its line (step_json).
-CommandResult give_step(ai::CommandRegistry& registry, EditorState& state, usize k, const Json& step, bool line, CommandContext& context) {
+// holds its line (step_json); `changes`: whether it says itself what is changed of its props.
+CommandResult give_step(ai::CommandRegistry& registry, EditorState& state, usize k, const Json& step, bool line, bool changes,
+                        CommandContext& context) {
     world::GroundRecipe read;
     if (const auto bad = world::load_ground_recipe(Json::array({step}).dump(), read)) return CommandResult::failure(bad->message);
     const world::RecipeStep& was = state.scene.recipe.steps[k];
     world::RecipeStep now = std::move(read.steps[0]);
     now.baked = was.baked; // (shared, not copied)
     if (!line) now.path = was.path;
-    if (now.prop_changes == was.prop_changes) now.prop_changes = carry_prop_changes(was, now, state.scene.terrain);
+    // (The name it goes by stays its name, whatever becomes of the others.)
+    if (now.name == was.name) now.name = path_names(state.scene.recipe)[k];
+    if (!changes) now.prop_changes = carry_prop_changes(was, now, state.scene.terrain);
     if (const std::optional<std::string> bad = world::check_recipe_step(now)) return CommandResult::failure(*bad);
     if (world::recipe_steps_alike(was, now)) {
         put_path_step(state, context, k, std::move(now));
@@ -269,6 +384,11 @@ CommandResult give_step(ai::CommandRegistry& registry, EditorState& state, usize
     }
     Json steps = kept_steps_json(state.scene.recipe);
     steps[k] = step_json(now);
+    if (!now.prop_changes.empty()) {
+        world::GroundRecipe one;
+        one.steps.push_back(now);
+        steps[k]["prop_changes"] = std::move(Json::parse(world::save_ground_recipe(one, false))[0]["prop_changes"]);
+    }
     if (!now.baked.empty()) steps[k]["baked_from"] = k;
     return give(registry, std::move(steps), context);
 }
@@ -279,6 +399,14 @@ void add(ai::CommandRegistry& registry, ai::CommandDesc desc) {
 }
 
 } // namespace
+
+std::optional<world::RoadPropPlace> road_prop_stands(const world::Scene& scene, usize step, u32 rule, u32 slot) {
+    if (step >= scene.recipe.steps.size()) return std::nullopt;
+    const std::vector<world::RoadPropChange>& changes = scene.recipe.steps[step].prop_changes;
+    const auto of_it = std::find_if(changes.begin(), changes.end(), [&](const world::RoadPropChange& c) { return c.rule == rule && c.slot == slot; });
+    const std::span<const world::RoadPropChange> hand = of_it == changes.end() ? std::span<const world::RoadPropChange>() : std::span(&*of_it, 1);
+    return rule_place(scene, step, rule, slot, hand);
+}
 
 void register_road_edit_commands(ai::CommandRegistry& registry, EditorState& state) {
     // (Named as in the step; null: automatic.)
@@ -336,7 +464,7 @@ void register_road_edit_commands(ai::CommandRegistry& registry, EditorState& sta
              // (A plain path carries no roadside.)
              if (step.value("surface", Json("plain")) == Json("plain")) step.erase("props");
              if (!step.contains("props")) step.erase("prop_changes");
-             return give_step(registry, state, *k, step, line, context);
+             return give_step(registry, state, *k, step, line, set.contains("prop_changes"), context);
          }});
 
     Json point_props = path_named();
@@ -395,7 +523,7 @@ void register_road_edit_commands(ai::CommandRegistry& registry, EditorState& sta
              Json path = Json::array();
              for (const world::RecipePathPoint& p : points) path.push_back({{"x", p.x}, {"z", p.z}, {"width", p.width}});
              step["path"] = std::move(path);
-             CommandResult r = give_step(registry, state, *k, step, true, context);
+             CommandResult r = give_step(registry, state, *k, step, true, false, context);
              if (r.ok) r.value["points"] = points.size();
              return r;
          }});
@@ -409,12 +537,12 @@ void register_road_edit_commands(ai::CommandRegistry& registry, EditorState& sta
         }
         const std::optional<usize> k = named_path_step(state, {{"name", p->road}}, error);
         if (!k) return std::nullopt;
-        const world::RecipeStep& step = state.scene.recipe.steps[*k];
-        for (const world::RoadPropPlace& place : unchanged_places(step, state.scene.terrain)) {
-            if (place.rule != p->rule || place.slot != p->slot) continue;
-            world::RoadPropPlace at = place;
-            at.kit = {}; // (a view into rules that may go)
-            return std::pair{Json{{"step", *k}, {"rule", p->rule}, {"slot", p->slot}}, at};
+        // (As one changed by hand, by nothing: such a one is never left out.)
+        world::RoadPropChange by_hand;
+        by_hand.rule = p->rule;
+        by_hand.slot = p->slot;
+        if (const std::optional<world::RoadPropPlace> at = rule_place(state.scene, *k, p->rule, p->slot, {&by_hand, 1})) {
+            return std::pair{Json{{"step", *k}, {"rule", p->rule}, {"slot", p->slot}}, *at};
         }
         error = "no such prop stands there (get_road_props lists them)";
         return std::nullopt;
@@ -438,8 +566,9 @@ void register_road_edit_commands(ai::CommandRegistry& registry, EditorState& sta
              Json change = found->first;
              const world::RoadPropPlace& home = found->second;
              world::RoadPropChange now;
+             bool changed = false;
              for (const world::RoadPropChange& c : state.scene.recipe.steps[change["step"].get<usize>()].prop_changes) {
-                 if (c.rule == home.rule && c.slot == home.slot) now = c;
+                 if (c.rule == home.rule && c.slot == home.slot) now = c, changed = true;
              }
              if (args.contains("position")) {
                  const double dx = args["position"][0].get<double>() - home.x, dz = args["position"][2].get<double>() - home.z;
@@ -451,7 +580,14 @@ void register_road_edit_commands(ai::CommandRegistry& registry, EditorState& sta
              if (args.contains("yaw")) {
                  now.turn = std::remainder(-degrees_to_radians(args["yaw"].get<float>()) - home.yaw, 6.2831853f);
              }
-             if (now.dx == 0.0f && now.dz == 0.0f && now.turn == 0.0f && now.kit.empty()) return CommandResult::success();
+             // (Back where its rule has it, to a millimetre: automatic again, one taken away too.)
+             if (std::fabs(now.dx) < 1e-3f && std::fabs(now.dz) < 1e-3f) now.dx = now.dz = 0.0f;
+             if (std::fabs(now.turn) < 1e-4f) now.turn = 0.0f;
+             if (now.dx == 0.0f && now.dz == 0.0f && now.turn == 0.0f && now.kit.empty()) {
+                 if (!changed) return CommandResult::success();
+                 change["reset"] = true;
+                 return registry.find("change_road_prop")->run(change, context);
+             }
              change["dx"] = now.dx;
              change["dz"] = now.dz;
              change["turn"] = now.turn;

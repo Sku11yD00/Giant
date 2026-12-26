@@ -680,7 +680,7 @@ GIANT_TEST("ground recipe commands: a county of 500 roads and trails; one point 
             const double along = 50.0 * i, side = 14.0 * std::sin(i * 0.9 + k);
             path.push_back({{"x", std::min(4090.0, k % 2 == 0 ? x + along : x + side)}, {"z", std::min(4090.0, k % 2 == 0 ? z + side : z + along)}, {"width", 5}});
         }
-        list.push_back({{"kind", "path"}, {"surface", k % 3 == 0 ? "trail" : "road"}, {"dip", 0.1}, {"falloff", 5}, {"path", path}});
+        list.push_back({{"kind", "path"}, {"name", "R" + std::to_string(k)}, {"surface", k % 3 == 0 ? "trail" : "road"}, {"dip", 0.1}, {"falloff", 5}, {"path", path}});
     }
     const auto timed = [&](const char* what, const Json& steps) {
         const auto start = std::chrono::steady_clock::now();

@@ -3729,8 +3729,9 @@ moved, turned off or given other numbers, and the ground follows.
   recipe, anything else runs set_ground_recipe's work. Every path has a name
   no other has (`path_names`), and so has each prop beside it ("Road 2 / 0 /
   14"). A prop changed by hand is kept by its slot, which counts along the
-  path: when the line changes, `carry_prop_changes` gives each change to the
-  place nearest where it was. `PathPicker` and `pick_road_prop` find what is
+  path: when the line or the rules change, `carry_prop_changes` gives each
+  change to the place of its rule nearest where it was, and leaves alone one
+  whose ground is not loaded. `PathPicker` and `pick_road_prop` find what is
   under the pointer; `editor/src/ui/road_cards.h` draws the settings. What
   moves the ground is taken when a control is let go, a look while it is
   dragged.
@@ -3743,9 +3744,12 @@ moved, turned off or given other numbers, and the ground follows.
   (`{same_as: k}`) instead of sending them as text.
 - **Edits waiting for their ground.** In an open world an edit that reaches
   ground not loaded fails with "loading ground". Everything people do in the
-  editor goes through `GroundWait::run` (`editor/src/ground_wait.h`), which
-  keeps such an edit, and those of the recipe after it, and gives them again in
-  order once the ground is in; an undo or another scene meanwhile drops them.
+  panels, the viewport and the quick find goes through `GroundWait::run`
+  (`editor/src/ground_wait.h`), which keeps such an edit, with what goes with it
+  (a new road's roadside), and gives it again once the ground is in. One waits
+  at a time: another edit of the recipe meanwhile is refused (the road cards
+  are greyed), the same drag's next value takes its place, undo drops it, and
+  so does another scene.
 - **Roadside props (roads piece 10).** A trail or road step's `props`
   (`giant/world/road_prop_rules.h`, at most 16 rules) stand kits along it by
   themselves: one every so many metres, along the outside of bends too tight

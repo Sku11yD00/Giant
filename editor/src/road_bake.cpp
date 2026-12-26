@@ -328,8 +328,16 @@ std::optional<usize> named_path_step(const EditorState& state, const ai::Json& a
 }
 
 void put_path_step(EditorState& state, ai::CommandContext& context, usize k, world::RecipeStep step) {
+    // (A drag's next value takes the last one's place in the undo step: one copy of a road's hand changes a drag.)
+    if (const auto last = state.path_step_put.step.lock(); last && context.merging() && state.path_step_put.index == k &&
+                                                           state.path_step_put.scene == state.scene_generation) {
+        *last = std::move(step);
+        state.scene.recipe.steps[k] = *last;
+        return;
+    }
     auto was = std::make_shared<const world::RecipeStep>(state.scene.recipe.steps[k]);
-    auto is = std::make_shared<const world::RecipeStep>(std::move(step));
+    auto is = std::make_shared<world::RecipeStep>(std::move(step));
+    state.path_step_put = {is, k, state.scene_generation};
     const auto put = [&state, k](const world::RecipeStep& s) {
         if (k < state.scene.recipe.steps.size()) state.scene.recipe.steps[k] = s;
     };
@@ -538,7 +546,7 @@ void register_road_commands(ai::CommandRegistry& registry, EditorState& state) {
          "Lists the roadside props a path step's `props` rules stand along it (set_ground_recipe: power poles "
          "with wires, signs, guard rails on bends and drops): how many each rule places (`rules`: kit, placing, "
          "count), the `wires` between them, kits named that the scene does not have (`missing_kits`: they draw "
-         "nothing), those taken away by hand (`removed`: rule, slot), and the props themselves (`props`: rule, slot, x, z, along, side, kit, changed), along the "
+         "nothing), those taken away by hand (`removed`: rule, slot), and the props themselves (`props`: name (what place_road_prop and remove_road_prop take), rule, slot, yaw (degrees), x, z, along, side, kit, changed), along the "
          "path or nearest `near` first. A prop's rule and slot name it for change_road_prop; they stay the same "
          "while the path's line and the rule's spacing do.",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", list_props}},
@@ -586,10 +594,12 @@ void register_road_commands(ai::CommandRegistry& registry, EditorState& state) {
                  if (c.removed) removed.push_back({{"rule", c.rule}, {"slot", c.slot}});
              }
              const usize limit = args.value("limit", usize{100});
+             const std::string road = path_names(state.scene.recipe)[*k];
              Json props = Json::array();
              for (usize i = 0; i < places.size() && i < limit; ++i) {
                  const world::RoadPropPlace& p = places[i];
-                 props.push_back({{"rule", p.rule}, {"slot", p.slot}, {"x", p.x}, {"z", p.z}, {"along", p.along},
+                 props.push_back({{"name", road_prop_name(road, p.rule, p.slot)}, {"rule", p.rule}, {"slot", p.slot},
+                                  {"yaw", -static_cast<double>(p.yaw) * 57.29577951308232}, {"x", p.x}, {"z", p.z}, {"along", p.along},
                                   {"side", p.left ? "left" : "right"}, {"kit", std::string(p.kit)}, {"changed", p.changed}});
              }
              return CommandResult::success({{"count", total}, {"wires", wires}, {"rules", std::move(rules)},

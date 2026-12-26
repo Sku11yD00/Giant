@@ -10,9 +10,12 @@
 
 #include "giant/world/road_props.h"
 
+#include <imgui.h>
+
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <utility>
 
 namespace giant::editor {
 
@@ -25,7 +28,7 @@ constexpr double k_degrees = 57.29577951308232;
 // The recipe's paths as a list, and the picked prop: worked out again only when what it is made from differs.
 class RoadList {
 public:
-    explicit RoadList(EditorState& state) : m_state(state) {}
+    RoadList(EditorState& state, const ai::CommandRegistry& commands) : m_state(state), m_commands(commands) {}
 
     const std::vector<u32>& steps() { // the recipe steps that are paths
         look();
@@ -60,32 +63,30 @@ public:
     struct Prop {
         u32 step = 0, rule = 0, slot = 0;
         std::string name;
-        RoadProp stands;
+        world::RoadPropPlace stands;
     };
-    const std::optional<Prop>& prop() const { return m_prop; }
-    void hold(u32 step, const RoadProp& p) {
-        look();
-        m_prop = Prop{step, p.rule, p.slot, prop_name(step, p.rule, p.slot), p};
+    // The held one as it is now: found again by its name when anything changed.
+    const std::optional<Prop>& prop() {
+        if (m_prop) (void)find_prop(std::string(m_prop->name));
+        return m_prop;
     }
-    // Finds it as it stands now: its road may have moved, or it may be gone.
+    // Finds it as it stands now (its road may have moved, or it may be gone) and holds it.
     std::optional<usize> find_prop(std::string_view name) {
-        if (m_state.road_props == nullptr) return std::nullopt;
-        const u64 made = m_state.road_props->stats().makes;
-        if (m_prop && m_prop->name == name && m_prop_makes == made) return 0;
+        const Key now = key();
+        if (m_prop && m_prop->name == name && m_prop_key == now) return 0;
         m_prop.reset();
         const std::optional<RoadPropName> named = read_road_prop_name(name);
         const std::optional<usize> road = named ? index_of_name(named->road) : std::nullopt;
         if (!road) return std::nullopt;
-        for (const RoadProp& p : m_state.road_props->of_step(m_paths[*road])) {
-            if (p.rule != named->rule || p.slot != named->slot) continue;
-            hold(m_paths[*road], p);
-            m_prop_makes = made;
-            return 0;
-        }
-        return std::nullopt;
+        const u32 step = m_paths[*road];
+        const std::optional<world::RoadPropPlace> stands = road_prop_stands(m_state.scene, step, named->rule, named->slot);
+        if (!stands) return std::nullopt;
+        m_prop = Prop{step, named->rule, named->slot, std::string(name), *stands};
+        m_prop_key = now;
+        return 0;
     }
-    const world::RoadPropChange* change() const {
-        if (!m_prop || m_prop->step >= m_state.scene.recipe.steps.size()) return nullptr;
+    const world::RoadPropChange* change() {
+        if (!prop() || m_prop->step >= m_state.scene.recipe.steps.size()) return nullptr;
         for (const world::RoadPropChange& c : m_state.scene.recipe.steps[m_prop->step].prop_changes) {
             if (c.rule == m_prop->rule && c.slot == m_prop->slot) return &c;
         }
@@ -95,37 +96,40 @@ public:
         look();
         return road_prop_name(step < m_names.size() ? m_names[step] : m_none, rule, slot);
     }
-    EditorState& state() const { return m_state; }
+    u64 changes() const { return m_commands.changes(); }
 
 private:
+    // What the list is made from: commands are what change a recipe, or another scene; props also wait for ground.
+    struct Key {
+        u64 changes = ~u64{0}, scene = 0, makes = 0;
+        usize steps = 0;
+        bool operator==(const Key&) const = default;
+    };
+    Key key() const {
+        return {m_commands.changes(), m_state.scene_generation, m_state.road_props != nullptr ? m_state.road_props->stats().makes : 0,
+                m_state.scene.recipe.steps.size()};
+    }
     void look() {
+        Key now = key();
+        now.makes = 0; // (the list is not of the props)
+        if (now == m_key) return;
+        m_key = now;
         const std::vector<world::RecipeStep>& steps = m_state.scene.recipe.steps;
-        bool same = m_seen.size() == steps.size();
-        for (usize k = 0; same && k < steps.size(); ++k) {
-            same = m_seen[k].path == (steps[k].kind == world::RecipeStepKind::path) && m_seen[k].surface == steps[k].surface && m_seen[k].name == steps[k].name;
-        }
-        if (same) return;
-        m_seen.clear();
         m_paths.clear();
         for (usize k = 0; k < steps.size(); ++k) {
-            m_seen.push_back({steps[k].kind == world::RecipeStepKind::path, steps[k].surface, steps[k].name});
-            if (m_seen.back().path) m_paths.push_back(static_cast<u32>(k));
+            if (steps[k].kind == world::RecipeStepKind::path) m_paths.push_back(static_cast<u32>(k));
         }
         m_names = path_names(m_state.scene.recipe);
     }
 
-    struct Seen {
-        bool path = false;
-        world::PathSurface surface = world::PathSurface::plain;
-        std::string name;
-    };
     EditorState& m_state;
-    std::vector<Seen> m_seen;
+    const ai::CommandRegistry& m_commands;
+    Key m_key;
     std::vector<u32> m_paths;
     std::vector<std::string> m_names; // by step
     std::string m_none;
     std::optional<Prop> m_prop;
-    u64 m_prop_makes = 0;
+    Key m_prop_key;
 };
 
 std::vector<DVec3> line_of(const RoadList& list, const std::vector<world::RecipePathPoint>& path) {
@@ -149,6 +153,23 @@ DVec3 middle_of(const RoadList& list, const world::RecipeStep& s) {
     const world::RecipePathPoint& p = s.path[s.path.size() / 2];
     return list.on_ground(p.x, p.z);
 }
+
+// A card while a change waits for its ground: greyed, saying so, until that one is in or given up.
+class Waits {
+public:
+    explicit Waits(EditorState& state) {
+        const bool waiting = state.ground_wait.waiting();
+        if (waiting) {
+            ImGui::TextDisabled("Loading the ground this reaches...");
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Give up")) state.ground_wait.give_up(state);
+        }
+        ImGui::BeginDisabled(waiting);
+    }
+    ~Waits() { ImGui::EndDisabled(); }
+    Waits(const Waits&) = delete;
+    Waits& operator=(const Waits&) = delete;
+};
 
 void add_path_kind(EditorState& state, const std::shared_ptr<RoadList>& list, world::PathSurface surface) {
     const bool road = surface == world::PathSurface::road;
@@ -194,9 +215,19 @@ void add_path_kind(EditorState& state, const std::shared_ptr<RoadList>& list, wo
     k.index_by_name = [list](std::string_view name) { return list->index_of_name(name); };
     k.fields = [](usize) { return Json::object(); }; // (its cards read the step)
     k.hidden = {"enabled", "surface", "path", "amount", "falloff", "layer", "edge", "dip", "wear", "wear_pictures", "props", "prop_changes", "road", "step"};
-    k.shape = [list](usize i) {
+    // (Asked for every frame of the picked one: kept while its line is.)
+    struct Outline {
+        std::vector<world::RecipePathPoint> path;
+        std::vector<DVec3> line;
+        std::pair<u64, u64> made;
+    };
+    k.shape = [list, kept = std::make_shared<Outline>()](usize i) {
         const world::RecipeStep* s = list->step(i);
-        return s == nullptr ? PlacedShape{} : PlacedShape::line(line_of(*list, s->path));
+        if (s == nullptr) return PlacedShape{};
+        // (An undo puts tiles back without a new version: that is a change of its own.)
+        const std::pair made{world::Terrain::latest_version(), list->changes()};
+        if (kept->path != s->path || kept->made != made) *kept = {s->path, line_of(*list, s->path), made};
+        return PlacedShape::line(kept->line);
     };
     k.hit = [list, &state](const Ray& ray, double max_distance) -> std::optional<PlacedHit> {
         const std::optional<PathHit> hit = list->picker.pick(state.scene, ray, max_distance);
@@ -253,9 +284,10 @@ void add_path_kind(EditorState& state, const std::shared_ptr<RoadList>& list, wo
         c.about = about;
         c.settings = std::move(settings);
         c.order = order;
-        c.draw = [list, draw](const PlacedItem& item, DetailsEdit& edit) {
+        c.draw = [list, &state, draw](const PlacedItem& item, DetailsEdit& edit) {
             const world::RecipeStep* s = list->step(item.index);
             if (s == nullptr) return;
+            const Waits waits(state);
             const world::RecipeStep now = *s; // (a control's command replaces the step mid-draw)
             (list->cards.*draw)({now, item.name, item.part}, edit);
         };
@@ -276,6 +308,7 @@ void add_path_kind(EditorState& state, const std::shared_ptr<RoadList>& list, wo
     side.draw = [list, &state](const PlacedItem& item, DetailsEdit& edit) {
         const world::RecipeStep* s = list->step(item.index);
         if (s == nullptr) return;
+        const Waits waits(state);
         const world::RecipeStep now = *s;
         list->cards.roadside({now, item.name, item.part}, state.scene, edit);
     };
@@ -307,14 +340,14 @@ void add_prop_kind(EditorState& state, const std::shared_ptr<RoadList>& list) {
     k.index_by_name = [list](std::string_view name) { return list->find_prop(name); };
     k.fields = [list](usize) {
         if (!list->prop()) return Json::object();
-        const RoadProp& p = list->prop()->stands;
+        const world::RoadPropPlace& p = list->prop()->stands;
         const DVec3 at = list->on_ground(p.x, p.z);
         return Json{{"position", {at.x, at.y, at.z}}, {"yaw", -static_cast<double>(p.yaw) * k_degrees}};
     };
     k.hidden = {"prop", "position", "yaw"};
     k.shape = [list](usize) {
         if (!list->prop()) return PlacedShape{};
-        const RoadProp& p = list->prop()->stands;
+        const world::RoadPropPlace& p = list->prop()->stands;
         return PlacedShape::ring(list->on_ground(p.x, p.z), 1.5f);
     };
     k.moving = [list](usize, std::optional<usize>, const DVec3& to) { return PlacedShape::ring(list->on_ground(to.x, to.z), 1.5f); };
@@ -338,6 +371,7 @@ void add_prop_kind(EditorState& state, const std::shared_ptr<RoadList>& list) {
         if (held.rule >= now.props.size()) return;
         const std::optional<usize> road = list->index_of_step(held.step);
         if (!road) return;
+        const Waits waits(state);
         const std::string name = list->name(*road);
         std::optional<world::RoadPropChange> change;
         if (const world::RoadPropChange* by_hand = list->change()) change = *by_hand;
@@ -345,6 +379,7 @@ void add_prop_kind(EditorState& state, const std::shared_ptr<RoadList>& list) {
         place.rule = held.rule;
         place.slot = held.slot;
         place.along = held.stands.along;
+        place.left = held.stands.left;
         const std::string kit = change && !change->kit.empty() ? change->kit : now.props[held.rule].kit;
         place.kit = kit;
         list->cards.prop({now, name, std::nullopt}, place, change ? &*change : nullptr, state.scene, edit);
@@ -354,8 +389,8 @@ void add_prop_kind(EditorState& state, const std::shared_ptr<RoadList>& list) {
 
 } // namespace
 
-void add_road_kinds(EditorState& state) {
-    const auto list = std::make_shared<RoadList>(state);
+void add_road_kinds(EditorState& state, const ai::CommandRegistry& commands) {
+    const auto list = std::make_shared<RoadList>(state, commands);
     add_path_kind(state, list, world::PathSurface::road);
     add_path_kind(state, list, world::PathSurface::trail);
     add_prop_kind(state, list);
