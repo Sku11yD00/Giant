@@ -1650,6 +1650,10 @@ GIANT_TEST("world: skin saves and loads, only when set, and is checked") {
     skin.displacement_depth = 0.002f;
     skin.relief_levels = 3;
     skin.transmission_map = "maps/thin.png";
+    skin.shine.mask = "maps/spec.png";
+    skin.shine.cavity_map = "maps/cavity.png";
+    skin.shine.cavity = 0.25f;
+    skin.shine.areas = {{"maps/nose.png", {1.5f, 0.75f, 1.0f, 0.0f}}, {"maps/neck.png", {2.0f, 1.0f, 1.0f, 1.0f}}};
     face.material.skin = skin;
     scene.add(face);
     scene.add(named("Rock"));
@@ -1682,10 +1686,15 @@ GIANT_TEST("world: skin saves and loads, only when set, and is checked") {
     GIANT_CHECK(sparse_text.find("detail_strength") == std::string::npos && sparse_text.find("gloss") == std::string::npos);
     GIANT_CHECK(sparse_text.find("displacement") == std::string::npos && sparse_text.find("relief_levels") == std::string::npos);
     GIANT_CHECK(sparse.find(1)->material.skin->transmission_map.empty() && sparse_text.find("transmission_map") == std::string::npos);
+    GIANT_CHECK(sparse.find(1)->material.skin->shine.empty() && sparse_text.find("shine") == std::string::npos);
     for (const char* bad_skin : {R"({"scatter": 0.5})", R"({"lobe_roughness": [0.05, 1]})", R"({"lobe_roughness": [1]})",
                                  R"({"transmission": 2})", R"({"detail_tiling": 0.5})", R"({"detail_strength": 1.5})", R"({"gloss": -0.1})", R"({"glow": 1})",
                                  R"({"displacement_depth": 0.5})", R"({"displacement_depth": -0.001})", R"({"relief_levels": 7})",
-                                 R"({"relief_levels": 2.5})", R"({"displacement": 3})"}) {
+                                 R"({"relief_levels": 2.5})", R"({"displacement": 3})",
+                                 R"({"shine": {"cavity": 2}})", R"({"shine": {"other": 1}})", R"({"shine": {"areas": 3}})",
+                                 R"({"shine": {"areas": [{"gloss": [1, 1, 1, 1]}]}})", R"({"shine": {"areas": [{"mask": "a", "gloss": [1, 1, 1]}]}})",
+                                 R"({"shine": {"areas": [{"mask": "a", "gloss": [1, 1, 1, 3]}]}})",
+                                 R"({"shine": {"areas": [{"mask": "a", "gloss": [1, 1, 1, 1]}, {"mask": "a", "gloss": [1, 1, 1, 1]}, {"mask": "a", "gloss": [1, 1, 1, 1]}, {"mask": "a", "gloss": [1, 1, 1, 1]}]}})"}) {
         Scene bad;
         const std::string json = std::string(R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "material": {"skin": )") +
                                  bad_skin + "}}]}";

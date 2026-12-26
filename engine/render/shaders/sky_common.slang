@@ -2226,10 +2226,12 @@ float snow_lies(float2 at, float cover, float tilt, float pixel) {
 // `pixel`: metres a pixel spans there (the puddles' edges a pixel soft).
 // `covered`: how much of it lies under standing water or snow (what was in its hollows is not seen).
 // `moves`: it may move (render::Blotches not `world`): snow lies evenly on it, or the ground's patches slid over it.
+// `film`: how much of it a film of water lies over (0 to 1), snow aside.
 void weather_surface(Sky s, float3 p, float wet_already, inout float3 base, inout float rough, inout float metal,
-                     inout float3 n, float3 surface_n, float pixel, bool moves, out float puddle, out float covered) {
+                     inout float3 n, float3 surface_n, float pixel, bool moves, out float puddle, out float covered, out float film) {
     puddle = 0.0;
     covered = 0.0;
+    film = wet_already;
     if ((s.weather_flags & 2u) == 0u) {
         wet_surface(wet_already, base, rough, metal);
         return;
@@ -2243,7 +2245,8 @@ void weather_surface(Sky s, float3 p, float wet_already, inout float3 base, inou
     const float up = n.y;
     const float3 lying = ground_here(s, p.xz); // (wetness, snow cover)
     // (Walls half: rain runs off them, and a house front is no mirror.)
-    wet_surface(max(wet_film(lying.x) * open * lerp(0.5, 1.0, saturate(up)), wet_already), base, rough, metal);
+    film = max(wet_film(lying.x) * open * lerp(0.5, 1.0, saturate(up)), wet_already);
+    wet_surface(film, base, rough, metal);
     // Puddles: water standing in the low spots of the ground's small
     // unevenness (a noise of hollows 4 m, 1.3 m and 0.4 m across, its cells
     // warped so they are not round), up to a level that rises as it gets
@@ -2316,6 +2319,7 @@ void weather_surface(Sky s, float3 p, float wet_already, inout float3 base, inou
     }
     rough = lerp(rough, 0.7, snow);
     covered = max(puddle, snow);
+    film *= 1.0 - snow;
     // Snow blown off the ground in a gale: pale streaks a few metres long
     // snaking over it along the wind (two layers sliding downwind, each
     // faded out as it starts again, so they never jump).

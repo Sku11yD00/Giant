@@ -337,6 +337,29 @@ std::optional<Surface> surface_from_string(std::string_view name);
 // over the mesh's uvs, its whole range `displacement_depth` metres (0 to
 // 0.05; a person's pores and wrinkles a millimetre or two) at the
 // character's own size (a giant's grows with her).
+// `shine`: how its shine varies over it (real skin's does: a dull cheek, a
+// shiny nose, dark pores; one even gloss all over is much of what looks
+// like wax). It is cooked into the material's roughness texture (without a
+// roughness map it does nothing) and costs nothing to draw. `mask` (an image
+// file, its red; empty: none) is how much of its highlights and reflections
+// it keeps, times `cavity_map` (likewise: dark in the pores and creases) by
+// `cavity` (0 to 1) of it. `areas` (at most 3): masks of parts of it, one
+// in each of an image's four channels, and how much smoother (over 1) or
+// rougher each part is: its smoothness (1 - roughness) times `gloss` (0 to 2).
+struct SkinShineArea {
+    std::string mask;
+    float gloss[4] = {1.0f, 1.0f, 1.0f, 1.0f};
+    bool operator==(const SkinShineArea&) const = default;
+};
+inline constexpr usize k_max_skin_shine_areas = 3;
+struct SkinShine {
+    std::string mask;
+    std::string cavity_map;
+    float cavity = 0.5f;
+    std::vector<SkinShineArea> areas;
+    bool empty() const { return mask.empty() && cavity_map.empty() && areas.empty(); }
+    bool operator==(const SkinShine&) const = default;
+};
 struct SkinLook {
     float scatter = 0.012f;
     float strength = 1.0f;
@@ -352,6 +375,7 @@ struct SkinLook {
     std::string displacement;
     float displacement_depth = 0.0f;
     u32 relief_levels = 5;
+    SkinShine shine;
     bool operator==(const SkinLook&) const = default;
 };
 
