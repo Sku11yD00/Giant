@@ -128,6 +128,7 @@ std::wstring widen(const char* text) {
 // (sRGB and UNORM views of colour, depth and float views of depth).
 DXGI_FORMAT resource_format(Format f) {
     switch (f) {
+    case Format::r8_unorm: return DXGI_FORMAT_R8_UNORM;
     case Format::rgba8_unorm:
     case Format::rgba8_srgb: return DXGI_FORMAT_R8G8B8A8_TYPELESS;
     case Format::rgba16_float: return DXGI_FORMAT_R16G16B16A16_FLOAT;
@@ -151,6 +152,7 @@ DXGI_FORMAT resource_format(Format f) {
 // The view format for sampling and render targets.
 DXGI_FORMAT view_format(Format f) {
     switch (f) {
+    case Format::r8_unorm: return DXGI_FORMAT_R8_UNORM;
     case Format::rgba8_unorm: return DXGI_FORMAT_R8G8B8A8_UNORM;
     case Format::rgba8_srgb: return DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
     case Format::depth32_float: return DXGI_FORMAT_R32_FLOAT; // for sampling
@@ -3315,8 +3317,8 @@ void D3D12CommandList::draw_ui(TextureHandle target, const UiFrame& ui) {
             const TextureHandle texture = texture_from_ui_id(cmd.texture);
             const DxTexture* tex = m_device.texture(texture);
             GIANT_ASSERT(tex != nullptr && tex->read != k_no_descriptor &&
-                             tex->desc.format == Format::rgba8_unorm && !(texture == target),
-                         "UI command needs a live, sampled rgba8_unorm texture (not the target)");
+                             tex->desc.format == (cmd.shade == UiShade::sdf ? Format::r8_unorm : Format::rgba8_unorm) && !(texture == target),
+                         "UI command needs a live, sampled texture of its shade's format (not the target)");
             if (tex != nullptr && tex->read != k_no_descriptor && !(texture == target) &&
                 tex->state != ResourceState::shader_read) {
                 barrier(texture, ResourceState::shader_read);

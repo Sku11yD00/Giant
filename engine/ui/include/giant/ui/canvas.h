@@ -40,7 +40,9 @@ struct TextStyle {
     float shadow = 0.0f;        // pixels down and right a shadow is drawn (0: none)
     u32 shadow_color = rgba(0, 0, 0, 160);
     Align align = Align::left;  // of each line within `wrap` (or about the point, with no wrap)
-    float wrap = 0.0f;          // wrapped at spaces to this width (0: only at line breaks)
+    // Wrapped to this width at spaces, and between Chinese and Japanese characters (not before a mark that
+    // ends something, nor after one that opens it); 0: only at line breaks.
+    float wrap = 0.0f;
     float line_spacing = 1.0f;
 };
 
@@ -52,6 +54,8 @@ char32_t next_code_point(std::string_view text, usize& at);
 
 class Canvas {
 public:
+    // Text takes its room but is not drawn (its typeface is still being read).
+    bool text_hidden = false;
     // A new frame `width` by `height` pixels; text with no font of its own
     // and rectangles use `font` (its texture must be set: else nothing is drawn).
     void begin(float width, float height, const Font& font);
@@ -99,6 +103,12 @@ private:
     std::vector<rhi::UiDrawCommand> m_commands;
     std::vector<Rect> m_clips;
     Shade m_last;
+    // A glyph's quad on another page than the text's first, put off till after it (glyphs').
+    struct Apart {
+        u8 page = 0;
+        float x0 = 0.0f, y0 = 0.0f, x1 = 0.0f, y1 = 0.0f, u0 = 0.0f, v0 = 0.0f, u1 = 0.0f, v1 = 0.0f;
+    };
+    std::vector<Apart> m_apart;
 };
 
 } // namespace giant::ui

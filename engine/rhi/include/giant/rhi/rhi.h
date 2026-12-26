@@ -103,6 +103,7 @@ enum class Sampler : u32 {
 
 enum class Format {
     unknown,
+    r8_unorm,      // one channel (a font's distances)
     rgba8_unorm,   // gamma-space colour as stored (UI)
     rgba8_srgb,    // colour in linear space, stored sRGB-encoded
     rgba16_float,  // HDR colour
@@ -351,7 +352,7 @@ struct UiVertex {
 // How a UI command's texture is read.
 enum class UiShade : u32 {
     plain = 0, // colour times the texture
-    // The texture's alpha is a signed distance (0.5 on the edge, more
+    // The texture's red is a signed distance (0.5 on the edge, more
     // inside): text and shapes sharp at any size, the edge a pixel wide on
     // screen. `outline` (in distance units, 0 to 0.5) widens it outward in
     // `outline_color`.
@@ -364,7 +365,7 @@ struct UiDrawCommand {
     u32 vertex_offset = 0; // added to every index
     // Pixels outside this rectangle are not drawn.
     float clip_min_x = 0.0f, clip_min_y = 0.0f, clip_max_x = 0.0f, clip_max_y = 0.0f;
-    TextureId texture = 0; // a live, sampled rgba8_unorm texture
+    TextureId texture = 0; // a live, sampled texture: rgba8_unorm (plain), r8_unorm (sdf)
     UiShade shade = UiShade::plain;
     float outline = 0.0f;  // sdf: how far out the outline reaches (distance units, 0 to 0.5)
     u32 outline_color = 0; // sdf: RGBA8, red in the lowest byte

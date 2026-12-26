@@ -1343,12 +1343,10 @@ GIANT_TEST("rhi: d3d12 draws signed distance UI: sharp edge where the distance i
     TextureDesc desc;
     desc.width = 8;
     desc.height = 1;
-    desc.format = Format::rgba8_unorm;
+    desc.format = Format::r8_unorm;
     desc.usage = TextureUsage::sampled;
     std::vector<u8> ramp;
-    for (u32 i = 0; i < 8; ++i) {
-        for (const u32 c : {255u, 255u, 255u, i * 255u / 7u}) ramp.push_back(static_cast<u8>(c));
-    }
+    for (u32 i = 0; i < 8; ++i) ramp.push_back(static_cast<u8>(i * 255u / 7u));
     const TextureHandle field = device->create_texture(desc, ramp);
     UiQuad quad(0, 0, 64, 8, rgba(255, 0, 0, 255), ui_texture_id(field));
     quad.commands[0].shade = UiShade::sdf;

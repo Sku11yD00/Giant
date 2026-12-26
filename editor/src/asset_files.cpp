@@ -122,6 +122,7 @@ usize rename_asset_paths(world::Scene& scene, const std::string& from, const std
     }
     if (in_animations > 0) scene.set_character_animations(std::move(animations));
     n += in_animations;
+    for (world::UiFont& font : scene.ui_fonts) n += rename_one(font.path, from, to);
     for (world::RecipeStep& step : scene.recipe.steps) n += rename_one(step.file, from, to); // height maps
     for (world::TerrainLayer& layer : scene.terrain.material.layers) {
         n += rename_maps(layer.maps, from, to);

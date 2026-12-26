@@ -45,7 +45,7 @@ float4 ui_colour(VsOut i) {
     const float4 t = read_texture(push.texture).Sample(get_sampler(k_sampler_linear_clamp), i.uv);
     if (push.shade != 1) return i.color * t;
     // Distance to coverage over about a pixel on screen, whatever the size drawn.
-    const float d = t.a;
+    const float d = t.r;
     const float w = max(fwidth(d), 1e-4);
     const float fill = saturate((d - 0.5) / w + 0.5);
     if (push.outline <= 0.0) return float4(i.color.rgb, i.color.a * fill);

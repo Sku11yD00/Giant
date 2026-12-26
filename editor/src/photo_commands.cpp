@@ -1,10 +1,14 @@
 // set_photo_mode, get_photo_mode, take_photo: photo mode while the world is
 // played (photo_mode.h).
 #include "asset_thumbnails.h"
+#include "cutscene_export.h"
+#include "cutscene_state.h"
 #include "cutscene_state.h"
 #include "editor_commands.h"
 #include "game_ui.h"
 #include "game_menus.h"
+#include "game_saves.h"
+#include "large_photo.h"
 #include "photo_mode.h"
 #include "play_state.h"
 
@@ -14,6 +18,8 @@
 #include "giant/core/log.h"
 #include "giant/core/png.h"
 #include "giant/core/text.h"
+#include "giant/render/renderer.h"
+#include "giant/rhi/rhi.h"
 
 #include <algorithm>
 #include <atomic>
@@ -45,6 +51,14 @@ Json report(const EditorState& state) {
     Json out{{"on", photo.on()}, {"pictures", photo.pictures()},
              {"writing", state.photo_writer != nullptr ? state.photo_writer->waiting() : 0u},
              {"folder", path_to_utf8(state.photo_folder)}};
+    if (const LargePhoto* large = state.large_photo; large != nullptr) {
+        if (large->running()) {
+            out["taking"] = {{"name", path_to_utf8(large->job().path.filename())}, {"width", large->job().width}, {"height", large->job().height},
+                             {"frames", large->frames()}};
+        }
+        if (!large->last_error().empty()) out["last_error"] = large->last_error();
+    }
+    out["size"] = photo.shot().size;
     if (!photo.on()) return out;
     const PhotoShot& s = photo.shot();
     out["position"] = {s.position.x, s.position.y, s.position.z};
@@ -72,6 +86,16 @@ bool safe_name(const std::string& name) {
     return std::all_of(name.begin(), name.end(), [](char c) {
         return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
     });
+}
+
+std::string size_text(u32 width, u32 height) { return std::to_string(width) + " x " + std::to_string(height); }
+
+// The scale a picture asked for at `asked` can be taken at now (the largest the card has room for).
+u32 scale_now(const EditorState& state, u32 asked) {
+    const u32 width = state.window->pixel_width(), height = state.window->pixel_height();
+    if (asked <= 1 || state.large_photo == nullptr) return 1;
+    return photo_scale_that_fits(asked, width, height, state.renderer != nullptr ? state.renderer->target_bytes(width, height) : 0,
+                                 state.device != nullptr ? state.device->video_memory() : rhi::VideoMemory{});
 }
 
 // The picture as a PNG at `path`. False: it could not be encoded or written (nothing half written is left).
@@ -135,6 +159,30 @@ void PhotoWriter::write_fitted(std::filesystem::path path, u32 width, u32 height
 
 bool PhotoWriter::take_fitted_written() { return m->fitted.exchange(0) > 0; }
 
+void say_photo_size(EditorState& state) {
+    if (state.photo == nullptr || state.game_ui == nullptr || state.window == nullptr) return;
+    const u32 scale = scale_now(state, state.photo->shot().size);
+    state.game_ui->toast("{#photo.size} " + size_text(state.window->pixel_width() * scale, state.window->pixel_height() * scale), 2.0);
+}
+
+void note_photo_subject(const EditorState& state, LargePhotoJob& job) {
+    job.scene_generation = state.scene_generation;
+    job.playing = state.play != nullptr && state.play->playing();
+    job.menu = state.menus != nullptr ? static_cast<u32>(state.menus->menu()) : 0;
+    job.loads = state.saves != nullptr ? state.saves->status().loads : 0;
+    job.cutscene = state.cutscenes != nullptr && state.cutscenes->playing() ? state.cutscenes->cutscene().name : std::string();
+}
+
+const char* photo_subject_gone(const EditorState& state, const LargePhotoJob& job) {
+    if (job.scene_generation != state.scene_generation) return "another scene was opened";
+    if (job.playing != (state.play != nullptr && state.play->playing())) return "play began or stopped";
+    if (job.loads != (state.saves != nullptr ? state.saves->status().loads : 0)) return "a game was loaded";
+    if (job.menu != (state.menus != nullptr ? static_cast<u32>(state.menus->menu()) : 0)) return "a menu was opened or closed";
+    const bool film = state.cutscenes != nullptr && state.cutscenes->playing();
+    if (film ? job.cutscene != state.cutscenes->cutscene().name : !job.cutscene.empty()) return "a cutscene began or ended";
+    return nullptr;
+}
+
 std::string begin_photo_mode(EditorState& state, float reach) {
     if (state.photo == nullptr) return "photo mode is not available here";
     if (state.photo->on()) return {};
@@ -156,11 +204,12 @@ void register_photo_commands(ai::CommandRegistry& registry, EditorState& state) 
          "menu's Photo mode begins it as well). The picture alone is seen from it: the game's camera, what is "
          "heard and the world loaded stay with the player. While on, the person flies it (their own move keys: "
          "forward, back, left, right, run faster, jump up, down; Q and E down and up; the mouse turns, the wheel "
-         "zooms, Z and V tilt, X levels, F depth of field, [ and ] focus, - and = blur, H the game's UI, Enter "
+         "zooms, Z and V tilt, X levels, F depth of field, [ and ] focus, - and = blur, P the picture's size, H the game's UI, Enter "
          "takes a picture, Esc leaves; a toast says so on beginning), and the fields here set it: `position`, "
          "`yaw`, `pitch`, `tilt` (degrees the picture is turned clockwise, -90 to 90), `fov` (vertical, 5 to 120), "
          "`focus` (metres to what is sharp: depth of field as a cutscene camera key's; null: none of its own), "
-         "`focus_blur` (0 to 1), `hide_ui` (the game's UI not drawn). Refused when not playing, under a menu, or "
+         "`focus_blur` (0 to 1), `hide_ui` (the game's UI not drawn), `size` (the pictures it takes: the window's "
+         "pixels times 1 to 8 each way; kept when it ends). Refused when not playing, under a menu, or "
          "while a cutscene has the view (which also end it). View only, not undoable. Returns get_photo_mode.",
          Json{{"type", "object"},
               {"additionalProperties", false},
@@ -178,6 +227,7 @@ void register_photo_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"focus", {{"type", {"number", "null"}}, {"minimum", PhotoMode::k_min_focus}, {"maximum", PhotoMode::k_max_focus},
                            {"description", "Metres to what is sharp; null: no depth of field of its own."}}},
                 {"focus_blur", number(0, 1, "How strong the blur away from the focus is.")},
+                {"size", {{"type", "integer"}, {"minimum", 1}, {"maximum", PhotoMode::k_most_size}, {"description", "A picture's pixels, times the window's each way."}}},
                 {"hide_ui", {{"type", "boolean"}}}}}},
          false,
          [&state](const Json& args, CommandContext&) {
@@ -212,6 +262,7 @@ void register_photo_commands(ai::CommandRegistry& registry, EditorState& state) 
              if (args.contains("focus")) s.focus = args["focus"].is_null() ? 0.0f : args["focus"].get<float>();
              s.focus_blur = args.value("focus_blur", s.focus_blur);
              s.hide_ui = args.value("hide_ui", s.hide_ui);
+             s.size = args.value("size", s.size);
              photo.set_shot(s);
              return CommandResult::success(report(state));
          }});
@@ -219,7 +270,9 @@ void register_photo_commands(ai::CommandRegistry& registry, EditorState& state) 
     add(registry,
         {"get_photo_mode",
          "Photo mode (set_photo_mode): `on`, `pictures` (taken since the program began), `writing` (taken, not yet "
-         "on disk), `folder` (where take_photo saves) and, while on, where the "
+         "on disk), `taking` (a picture larger than the window still being drawn: `name`, `width`, `height`, `frames` "
+         "drawn for it), `last_error` (why the last such one failed), `size` (take_photo's `scale` in it), `folder` "
+         "(where take_photo saves) and, while on, where the "
          "view is (`position`, `yaw`, `pitch`, `tilt`, `fov`), its `focus` (null: none) and `focus_blur`, `hide_ui`, "
          "`reach` and `from` (where it began).",
          Json{{"type", "object"}, {"additionalProperties", false}},
@@ -231,28 +284,45 @@ void register_photo_commands(ai::CommandRegistry& registry, EditorState& state) 
 
     add(registry,
         {"take_photo",
-         "Takes a picture of the game as it looks now, at the window's full size, without the editor's panels, "
+         "Takes a picture of the game as it looks now, at the window's full size or `scale` times its pixels each "
+         "way (1 to 8, no side past 16384; default: photo mode's `size` in it, else 1), without the editor's panels, "
          "and saves it as <name>.png in the pictures folder (a game: `photos` beside the person's settings; the "
          "editor: `photos` in its working folder). `name`: letters, digits, - and _; default photo-<time>-<number>; "
          "one of that name is not written over. `ui`: the game's UI in the picture (default: not in photo mode, "
          "as shown out of it). The file is encoded and written on another thread (there a moment after this "
-         "returns; get_photo_mode `writing` counts those still to come). Returns `saved_to`, `width`, `height`, "
-         "and with `preview` (default true) the picture scaled to at most `max_width` (default 1024) to look at.",
+         "returns; get_photo_mode `writing` counts those still to come). A "
+         "larger one is drawn over the next frames, finer detail coming in, the game standing still meanwhile "
+         "(`taking`: true; get_photo_mode's `taking` is gone and `pictures` one more once it is done; one at a time; given up by `cancel` true, by play "
+         "stopped, a menu opened or closed, a cutscene begun or ended, a game loaded or another scene), "
+         "at the largest scale the graphics card has room for (`asked_scale` when that is less); what glows, blurs and grains "
+         "is as wide as on the screen. Returns `saved_to`, `width`, `height`, "
+         "and, unless larger, with `preview` (default true) the picture scaled to at most `max_width` (default 1024) to look at.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"properties",
                {{"name", {{"type", "string"}, {"minLength", 1}, {"maxLength", 64}}},
                 {"ui", {{"type", "boolean"}}},
+                {"scale", {{"type", "integer"}, {"minimum", 1}, {"maximum", PhotoMode::k_most_size}}},
+                {"cancel", {{"type", "boolean"}, {"description", "Give up the larger picture being taken (alone)."}}},
                 {"preview", {{"type", "boolean"}}},
                 {"max_width", {{"type", "integer"}, {"minimum", 64}, {"maximum", 3840}}}}}},
          false,
          [&state](const Json& args, CommandContext&) {
+             if (args.value("cancel", false)) {
+                 if (args.size() > 1) return CommandResult::failure("cancel goes alone");
+                 const bool one = state.large_photo != nullptr && state.large_photo->running();
+                 if (one) state.large_photo->cancel("given up by command");
+                 return CommandResult::success({{"cancelled", one}});
+             }
              if (!state.render_screenshot || state.window == nullptr) return CommandResult::failure("pictures are not available here");
              const std::string given = args.value("name", std::string());
              if (!safe_name(given)) return CommandResult::failure("name may only use letters, digits, - and _");
              const u32 width = state.window->pixel_width();
              const u32 height = state.window->pixel_height();
              if (width == 0 || height == 0) return CommandResult::failure("the window is minimised; restore it first");
+             if (state.large_photo != nullptr && state.large_photo->running()) {
+                 return CommandResult::failure("a picture is being taken (get_photo_mode `taking`)");
+             }
              std::error_code error;
              const std::filesystem::path& folder = state.photo_folder;
              std::filesystem::create_directories(folder, error);
@@ -271,6 +341,30 @@ void register_photo_commands(ai::CommandRegistry& registry, EditorState& state) 
                  if (!free_name) return CommandResult::failure("too many pictures this second");
              }
              const bool in_photo_mode = state.photo != nullptr && state.photo->on();
+             const u32 asked = args.value("scale", in_photo_mode ? state.photo->shot().size : 1u);
+             if (const u32 scale = scale_now(state, asked); scale > 1) {
+                 if (state.cutscene_export != nullptr && state.cutscene_export->running()) return CommandResult::failure("a cutscene is being exported");
+                 LargePhotoJob job;
+                 job.path = path;
+                 job.width = width * scale;
+                 job.height = height * scale;
+                 job.scale = scale;
+                 if (state.photo != nullptr) job.mode = *state.photo;
+                 job.camera = state.camera;
+                 job.ui = args.value("ui", !in_photo_mode);
+                 note_photo_subject(state, job);
+                 if (std::string why = state.large_photo->start(std::move(job)); !why.empty()) return CommandResult::failure(std::move(why));
+                 {
+                     std::ofstream holds(path, std::ios::binary); // (kept at once, as below)
+                 }
+                 if (in_photo_mode) state.photo->forget_take();
+                 // (Not over a picture with the game's UI in it: it would be in the picture.)
+                 if (state.game_ui != nullptr && !args.value("ui", !in_photo_mode)) state.game_ui->toast("{#photo.taking} " + size_text(width * scale, height * scale), 10.0);
+                 Json out{{"saved_to", path_to_utf8(std::filesystem::absolute(path, error))}, {"width", width * scale}, {"height", height * scale},
+                          {"scale", scale}, {"taking", true}};
+                 if (scale < asked) out["asked_scale"] = asked;
+                 return CommandResult::success(std::move(out));
+             }
              const bool was_only = std::exchange(state.picture_only, true);
              const bool was_ui = std::exchange(state.picture_ui, args.value("ui", !in_photo_mode));
              std::vector<u8> pixels = state.render_screenshot();

@@ -1329,12 +1329,7 @@ struct RenderSettings {
     // nearest match works its own out. The same light (it changes over metres), a quarter of the
     // lookups, and out of the shading pass. Off: shading works each pixel's out itself.
     bool half_size_bounce = true;
-    // The sun's shadows for each pixel's own surface looked up in a pass of their own before
-    // shading ("sun shadows" in the GPU's timings), read by shading: the same answer, cheaper,
-    // as the lookup's reads one after another stall the shading pass's few waves less there.
-    // False: shading looks them up itself. (The shadow views always do.)
-    bool sun_pass = true;
-    // With multisampling (and the sun pass, and bounce light at half size when on): an edge
+    // With multisampling (and shadows, and bounce light at half size when on): an edge
     // pixel's other surfaces listed and shaded in a pass of their own ("edge surfaces" in the
     // GPU's timings), one to a lane, and mixed in by shading: the same picture (but the normal's
     // change for a highlight's anti-aliasing, measured within the pixel), cheaper where edges
@@ -2021,6 +2016,9 @@ struct CellRange {
     u32 changed_count = 0;
 };
 
+// FrameInput::picture_scale at most.
+inline constexpr float k_max_picture_scale = 8.0f;
+
 struct FrameInput {
     View view;
     Lighting lighting;
@@ -2060,6 +2058,14 @@ struct FrameInput {
     std::span<const HairDraw> hair;
     // What swaying materials move in (WindClock::state).
     WindState wind;
+    // How many of the target's pixels stand for one on the screen, each way (1 to
+    // k_max_picture_scale; 1: the target is what is seen): a picture taken larger than the
+    // screen. What goes by pixels on screen (glow's and blurs' widths, grain, how far
+    // ambient occlusion and contact shadows look, how thick rain is drawn) then stays as it
+    // is seen on the screen, while detail (LOD, hair, textures) is by the target's own pixels.
+    // Shadows (the sun's level, lamps' tiles) are the screen's too: their pages and atlas are of
+    // one size, and a picture that asked for finer would find no room for some.
+    float picture_scale = 1.0f;
     // Seconds since the last frame, for auto exposure's easing (0: held;
     // at most 1 counts).
     float delta_seconds = 1.0f / 60.0f;
@@ -2222,8 +2228,7 @@ struct RenderStats {
     bool air_light = false;          // the light in the air (light shafts, lamps in fog) worked out
     bool ambient_occlusion = false;  // GTAO on
     bool half_size_bounce = false;   // bounce light worked out at half size (RenderSettings::half_size_bounce)
-    bool sun_pass = false;           // sun shadows looked up in their own pass (RenderSettings::sun_pass)
-    bool lean_shading = false;       // shaded without soft sun lookups (sun_pass, or no shadows)
+    bool sun_pass = false;           // sun shadows looked up, in their own pass before shading (lit views with shadows)
     bool edge_pass = false;          // edge pixels' other surfaces shaded in their own pass (RenderSettings::edge_pass)
     u32 edge_room = 0;               // the surfaces it has room to list (more are shaded by shading itself)
     bool contact_shadows = false;    // the sun's contact shadows marched
@@ -2724,7 +2729,15 @@ public:
     // background first. Instances with an unknown mesh are skipped.
     void render(rhi::CommandList& cmd, rhi::TextureHandle target, const FrameInput& frame);
 
+    // Inside a frame: `picture` (rgba8_srgb, sampled, already drawn: one larger than the screen, being
+    // taken) averaged down over all of `target`, on an HDR10 one its white at `paper_white_nits`.
+    void show_picture(rhi::CommandList& cmd, rhi::TextureHandle picture, rhi::TextureHandle target, float paper_white_nits);
     const RenderStats& last_stats() const { return m_stats; }
+    // Bytes of GPU memory in what is sized by the frame last drawn (its images and depth pyramid,
+    // supersampling's and multisampling's in them): a frame of four times the pixels takes four times as much.
+    u64 target_bytes() const;
+    // And as much for a target of `width` x `height`, everything else as last drawn (0: nothing drawn yet).
+    u64 target_bytes(u32 width, u32 height) const;
     // What it holds now, for finding leaks (the editor's take_snapshot):
     // meshes added and not removed (their geometry is in the shared cluster
     // pool, which no GPU buffer row shows), skinned meshes (copies too), textures.
@@ -2883,6 +2896,9 @@ private:
 
     bool init();
     bool ensure_targets(u32 width, u32 height, bool super, bool hdr);
+    // Bloom's levels begin after `halvings` of the frame (m_bloom_first): made again when that changed.
+    // (`same_size`: the frame's own size stays, so they are made here, not by ensure_targets).
+    void bloom_first(u32 halvings, bool same_size);
     void shrink(rhi::CommandList& cmd, rhi::TextureHandle target, const Vec3& background);
     // Multisampling: its targets made (or dropped) for the frame's size and
     // the setting; whether this frame is multisampled. And the pass that
@@ -3193,7 +3209,7 @@ private:
     rhi::PipelineHandle m_bounce_pass;
     rhi::TextureHandle m_bounce_light;
     bool m_bounce_ready = false;
-    // The sun's shadows in a pass of their own (RenderSettings::sun_pass; resolve.slang's cs_sun).
+    // The sun's shadows in a pass of their own (resolve.slang's cs_sun).
     rhi::PipelineHandle m_sun_pass;
     rhi::TextureHandle m_sun_shadow;
     // The edge pass (RenderSettings::edge_pass): resolve.slang's cs_edge_* and cs_edges, their
@@ -3207,7 +3223,6 @@ private:
     u32 m_edge_room = 0;
     bool m_edges_failed = false; // could not be made at this size: shading shades them itself
     bool m_edges_new = false;    // made since its count was last set to none
-    bool m_sun_ready = false;
     rhi::PipelineHandle m_contact_pass; // contact shadows (ao.slang's cs_contact)
     rhi::TextureHandle m_contact;       // the sun let through, full size
     bool m_contact_ready = false;
@@ -3220,11 +3235,6 @@ private:
     // freed after a while without skin) and the kernel.
     rhi::PipelineHandle m_resolve_spread;
     rhi::PipelineHandle m_resolve_direct_spread;
-    // The same four with the sun's shadows from cs_sun, or none (resolve.slang's g_lean: no soft lookup).
-    rhi::PipelineHandle m_resolve_lean;
-    rhi::PipelineHandle m_resolve_direct_lean;
-    rhi::PipelineHandle m_resolve_spread_lean;
-    rhi::PipelineHandle m_resolve_direct_spread_lean;
     rhi::PipelineHandle m_subsurface_pass;
     std::array<rhi::TextureHandle, 2> m_subsurface{};
     bool m_subsurface_logged = false;
@@ -3297,6 +3307,7 @@ private:
     rhi::TextureHandle m_color;   // shaded image before anti-aliasing (rgba8_srgb)
     rhi::TextureHandle m_super;   // supersampling: the finished frame before it is averaged down (rgba8_srgb; else invalid)
     float m_super_scale = 1.0f;   // this frame: its pixels down one of the target's (1: not supersampled)
+    float m_shown_scale = 1.0f;   // and down one of the screen's (times FrameInput::picture_scale)
     u32 m_frame_height = 1;       // this frame: lines drawn (supersampling's too)
     float m_aspect = 1.0f;        // this frame: the target's width over its height (the view's shape)
     u64 m_super_failed = ~u64{0}; // pixels of the smallest larger frame that could not be made (none as big is tried until the setting changes)
@@ -3354,13 +3365,18 @@ private:
     // Bloom: the light halved k_bloom_levels times (down), and back up
     // (up[i]: down[i] plus up[i + 1] spread; the last level is down's own).
     static constexpr u32 k_bloom_levels = 6;
-    rhi::TextureHandle m_bloom_downs[k_bloom_levels];
-    rhi::TextureHandle m_bloom_ups[k_bloom_levels - 1];
+    // (A frame of several pixels for one on the screen is first halved to the screen's,
+    // m_bloom_first times: the levels from there on are as wide on screen as in any other.)
+    static constexpr u32 k_most_bloom_first = 4; // (supersampling 2 times a picture's 8)
+    static constexpr u32 k_bloom_halvings = k_bloom_levels + k_most_bloom_first;
+    u32 m_bloom_first = 0;
+    rhi::TextureHandle m_bloom_downs[k_bloom_halvings];
+    rhi::TextureHandle m_bloom_ups[k_bloom_halvings - 1]; // (from m_bloom_first on)
     // Depth of field's blurred light at half size (a: how blurred, 0 to 1); made with the frame's
     // targets whether it is on or not, so turning it on makes nothing.
     rhi::TextureHandle m_dof;
-    u32 m_bloom_width[k_bloom_levels] = {};
-    u32 m_bloom_height[k_bloom_levels] = {};
+    u32 m_bloom_width[k_bloom_halvings] = {};
+    u32 m_bloom_height[k_bloom_halvings] = {};
     // (Blurry reflections make their levels in m_bloom_downs too, before
     // the screen reflections read them: bloom fills them again after.)
     // Auto exposure: the histogram, read back once the GPU is done with it.

@@ -527,7 +527,7 @@ Renderer::~Renderer() {
           m_cloud_map_pass, m_high_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_sky_multi_pass, m_sky_aerial_pass,
           m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_dof_pass, m_bloom_up, m_post,
           m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_water_sea, m_water_lip, m_particle_prepare, m_particle_draw, m_particle_composite,
-          m_resolve_spread, m_resolve_direct_spread, m_resolve_lean, m_resolve_direct_lean, m_mirror_pass, m_resolve_spread_lean, m_resolve_direct_spread_lean, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
+          m_resolve_spread, m_resolve_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
           m_hair_shadow_sums, m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass,
           m_relief_step, m_relief_pick, m_relief_need, m_relief_emit, m_raster_relief[0], m_raster_relief[1],
           m_raster_relief[2]}) {
@@ -922,18 +922,12 @@ bool Renderer::init() {
     resolve.cull = rhi::CullMode::none;
     resolve.name = "shade visibility";
     pipelines.add(m_resolve, resolve);
-    resolve.pixel = shaders::resolve_lean_ps(); // the same, the sun from cs_sun (RenderSettings::sun_pass), or no shadows
-    resolve.name = "shade visibility (lean: no sun lookup)";
-    pipelines.add(m_resolve_lean, resolve);
     resolve.pixel = shaders::resolve_direct_ps(); // without screen reflections: the radiance alone
     resolve.color_formats = {};
     resolve.color_formats[0] = rhi::Format::rgba16_float;
     resolve.color_count = 1;
     resolve.name = "shade visibility (no screen reflections)";
     pipelines.add(m_resolve_direct, resolve);
-    resolve.pixel = shaders::resolve_direct_lean_ps();
-    resolve.name = "shade visibility (no screen reflections; lean: no sun lookup)";
-    pipelines.add(m_resolve_direct_lean, resolve);
     resolve.pixel = shaders::resolve_mirror_ps(); // a mirrored view (shade_mirror): without what it never shows
     resolve.name = "shade a mirrored view";
     pipelines.add(m_mirror_pass, resolve);
@@ -947,9 +941,6 @@ bool Renderer::init() {
     resolve.color_count = 2;
     resolve.name = "shade visibility, skin set aside (no screen reflections)";
     pipelines.add(m_resolve_direct_spread, resolve);
-    resolve.pixel = shaders::resolve_direct_spread_lean_ps();
-    resolve.name = "shade visibility, skin set aside (no screen reflections; lean: no sun lookup)";
-    pipelines.add(m_resolve_direct_spread_lean, resolve);
     resolve.pixel = shaders::resolve_spread_ps();
     resolve.color_formats[0] = rhi::Format::rgba16_float;
     resolve.color_formats[1] = rhi::Format::rg32_uint;
@@ -958,9 +949,6 @@ bool Renderer::init() {
     resolve.color_count = 4;
     resolve.name = "shade visibility, skin set aside";
     pipelines.add(m_resolve_spread, resolve);
-    resolve.pixel = shaders::resolve_spread_lean_ps();
-    resolve.name = "shade visibility, skin set aside (lean: no sun lookup)";
-    pipelines.add(m_resolve_spread_lean, resolve);
     rhi::GraphicsPipelineDesc reflect;
     reflect.vertex = shaders::reflect_vs();
     reflect.pixel = shaders::reflect_ps();
@@ -1175,7 +1163,7 @@ bool Renderer::init() {
           m_sky_multi_pass, m_sky_aerial_pass, m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram,
           m_bloom_down, m_dof_pass, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy,
           m_water, m_water_sea, m_water_lip, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
-          m_resolve_direct_spread, m_resolve_lean, m_resolve_direct_lean, m_mirror_pass, m_resolve_spread_lean, m_resolve_direct_spread_lean, m_subsurface_pass, m_hair_pose, m_hair_shadow_front, m_hair_shadow_sums,
+          m_resolve_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front, m_hair_shadow_sums,
           m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass, m_glass}) {
         if (!p.valid()) {
             log_error("render", "could not create the renderer's pipelines");
@@ -2374,6 +2362,39 @@ Mat4 Renderer::view_projection(const View& view, float aspect) {
     return perspective_reverse_z(fov, aspect, near_plane) * view_from_orientation(view.orientation);
 }
 
+u64 Renderer::target_bytes() const {
+    u64 bytes = 0;
+    const auto add = [&](std::span<const rhi::TextureHandle> textures) {
+        for (const rhi::TextureHandle t : textures) {
+            if (const rhi::TextureDesc* desc = m_device.describe(t); desc != nullptr) bytes += rhi::texture_bytes(*desc);
+        }
+    };
+    const rhi::TextureHandle own[] = {
+        m_depth, m_vis, m_color, m_edges, m_weights, m_radiance, m_gloss, m_fallback, m_scene, m_super, m_vis_samples, m_depth_samples,
+        m_sample_groups, m_dof, m_ao_raw, m_ao, m_bounce_light, m_sun_shadow, m_contact, m_occlusion, m_terrain_surface, m_terrain_normal,
+        m_particle_accum, m_particle_reveal, m_particle_light, m_water_light, m_water_depth, m_glass_vis, m_glass_depth, m_glass_light,
+        m_hair_depth, m_hair_accum, m_hair_reveal, m_hair_light, m_clouds_a, m_clouds_b, m_clouds_raw, m_clouds_raw_b};
+    add(own);
+    add(m_bloom_downs);
+    add(m_bloom_ups);
+    add(m_subsurface);
+    for (const MirrorTargets& t : m_mirror_targets) {
+        const rhi::TextureHandle mirror[] = {t.vis, t.depth, t.radiance};
+        add(mirror);
+    }
+    for (const rhi::BufferHandle b : {m_hzb, m_edge_surfaces}) {
+        if (const rhi::BufferDesc* desc = m_device.describe(b); desc != nullptr) bytes += desc->size;
+    }
+    return bytes;
+}
+
+u64 Renderer::target_bytes(u32 width, u32 height) const {
+    if (m_width == 0 || m_height == 0) return 0;
+    const double super = static_cast<double>(std::max(m_super_scale, 1.0f));
+    const double pixels = static_cast<double>(m_width) * static_cast<double>(m_height);
+    return static_cast<u64>(static_cast<double>(target_bytes()) * (static_cast<double>(width) * static_cast<double>(height) * super * super / pixels));
+}
+
 bool Renderer::ensure_targets(u32 width, u32 height, bool super, bool hdr) {
     const bool kept = m_super.valid() == super && m_depth.valid() && m_vis.valid() && m_hzb.valid() && m_color.valid() &&
                       m_edges.valid() && m_weights.valid() && m_radiance.valid() && m_gloss.valid() &&
@@ -2451,7 +2472,6 @@ bool Renderer::ensure_targets(u32 width, u32 height, bool super, bool hdr) {
     m_bounce_ready = false;
     m_device.destroy(m_sun_shadow);
     m_sun_shadow = {};
-    m_sun_ready = false;
     m_device.destroy(m_edge_surfaces); // by the frame's size: made again when next wanted
     m_edge_surfaces = {};
     m_edge_room = 0;
@@ -2582,11 +2602,26 @@ bool Renderer::ensure_targets(u32 width, u32 height, bool super, bool hdr) {
     return true;
 }
 
+void Renderer::bloom_first(u32 halvings, bool same_size) {
+    if (halvings == m_bloom_first) return;
+    m_bloom_first = halvings;
+    for (rhi::TextureHandle& t : m_bloom_downs) {
+        m_device.destroy(t);
+        t = {};
+    }
+    for (rhi::TextureHandle& t : m_bloom_ups) {
+        m_device.destroy(t);
+        t = {};
+    }
+    m_bloom_ready = false;
+    if (same_size) ensure_post_targets(); // (else by ensure_targets)
+}
+
 bool Renderer::ensure_post_targets() {
     bool ok = true;
     u32 w = m_width;
     u32 h = m_height;
-    for (u32 i = 0; i < k_bloom_levels; ++i) {
+    for (u32 i = 0; i < m_bloom_first + k_bloom_levels; ++i) {
         w = std::max((w + 1) / 2, 1u);
         h = std::max((h + 1) / 2, 1u);
         m_bloom_width[i] = w;
@@ -2605,7 +2640,7 @@ bool Renderer::ensure_post_targets() {
             ok = ok && t.valid();
         };
         make(m_bloom_downs[i], "bloom: down");
-        if (i + 1 < k_bloom_levels) {
+        if (i >= m_bloom_first && i + 1 < m_bloom_first + k_bloom_levels) {
             make(m_bloom_ups[i], "bloom: up");
         }
     }
@@ -2659,8 +2694,6 @@ bool Renderer::ensure_post_targets() {
         desc.name = "sun shadows";
         m_sun_shadow = m_device.create_texture(desc);
     }
-    m_sun_ready = m_sun_shadow.valid() && m_sun_pass.valid() && m_resolve_lean.valid() && m_resolve_direct_lean.valid() &&
-                  m_resolve_spread_lean.valid() && m_resolve_direct_spread_lean.valid();
     ok = ok && m_sun_shadow.valid();
     // Particles' sums: half the frame's size, as ambient occlusion's; the
     // light with them over it, the frame's size.
@@ -2707,7 +2740,7 @@ bool Renderer::ensure_post_targets() {
     if (!ok && !m_post_logged) {
         // Tried again with the next resize.
         m_post_logged = true;
-        log_error("render", "could not create bloom's, ambient occlusion's, contact shadows', terrain layers' or particles' textures (out of GPU memory?)");
+        log_error("render", "could not create bloom's, ambient occlusion's, the sun's or contact shadows', terrain layers' or particles' textures (out of GPU memory?)");
     }
     return ok;
 }
@@ -5784,6 +5817,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     const u32 target_width = target_desc->width;
     const u32 target_height = target_desc->height;
     const float super_asked = supersampling_of(settings);
+    const float picture_scale = std::isfinite(frame.picture_scale) ? std::clamp(frame.picture_scale, 1.0f, k_max_picture_scale) : 1.0f;
     // (No side past what a texture may be, 16384: both sides by the same, so the frame's pixels stay square.)
     const float longest = static_cast<float>(std::max({target_width, target_height, 1u}));
     const float super = std::max(std::min(super_asked, 16384.0f / longest), 1.0f);
@@ -5803,6 +5837,12 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         height = target_height;
         shrinks = false;
     }
+    // Bloom's halvings down to the screen's pixels (its levels made again for another number of them).
+    const auto halvings_to_screen = [&](u32 lines) {
+        const float finer = static_cast<float>(lines) / static_cast<float>(std::max(target_height, 1u)) * picture_scale;
+        return std::min(static_cast<u32>(std::lround(std::log2(std::max(finer, 1.0f)))), k_most_bloom_first);
+    };
+    bloom_first(halvings_to_screen(height), width == m_width && height == m_height);
     if (!ensure_targets(width, height, shrinks, m_hdr)) {
         if (!shrinks) {
             return;
@@ -5812,6 +5852,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         width = target_width;
         height = target_height;
         shrinks = false;
+        bloom_first(halvings_to_screen(height), width == m_width && height == m_height);
         if (!ensure_targets(width, height, false, m_hdr)) {
             return;
         }
@@ -5824,6 +5865,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // may be a hair off square; what the caller lays over the target with
     // its shape still lines up).
     m_super_scale = static_cast<float>(height) / static_cast<float>(std::max(target_height, 1u));
+    m_shown_scale = m_super_scale * picture_scale;
     m_aspect = static_cast<float>(target_width) / static_cast<float>(std::max(target_height, 1u));
     m_frame_height = std::max(height, 1u);
     const rhi::TextureHandle shown = target; // what the caller sees
@@ -6402,7 +6444,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     k.threshold = lod_error_of(settings) * m_super_scale; // (in the frame's pixels)
     k.pixels_per_unit = 0.5f * focal * static_cast<float>(height);
     k.grow[1] = grow_of(settings) / k.pixels_per_unit; // (a pixel d metres off is d / pixels_per_unit metres)
-    k.grow[2] = m_super_scale; // (what goes by pixels on screen: by the target's, not the frame's)
+    k.grow[2] = m_shown_scale; // (what goes by pixels on screen: by the screen's, not the frame's)
     k.grow[3] = laid_pixels(settings, m_super_scale) / k.pixels_per_unit;
     k.near_plane = near_plane;
     k.width = static_cast<float>(width);
@@ -6726,7 +6768,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             note_wanted(id, static_cast<u32>(std::bit_width(static_cast<u32>(std::clamp(pixels, 1.0f, 65536.0f)))));
             return slot->descriptor;
         };
-        bin_decals(frame.decals, frame.view.position, view_proj, frustum, width, height, *m_decal_bins, decal_texture);
+        bin_decals(frame.decals, frame.view.position, view_proj, frustum, width, height, *m_decal_bins, decal_texture,
+                   m_bloom_first);
     } else {
         m_decal_bins->decals.clear();
         m_decal_bins->overflow = false;
@@ -6744,7 +6787,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             data.decal_offset = data.decals.offset;
             data.tile_offset = data.decals.offset + static_cast<u32>(decal_bytes);
             data.entry_offset = data.tile_offset + static_cast<u32>(tile_bytes);
-            data.tile_columns = bins.columns;
+            data.tile_columns = bins.columns | (bins.halvings << 24); // (see decals.slang)
             data.tile_rows = bins.rows;
         }
     }
@@ -6935,7 +6978,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             // binning: m_local_changed.)
             // (A pixel's angle: small tiles for lamps whose texels are no larger.)
             const float view_fov = degrees_to_radians(std::clamp(frame.view.vertical_fov_degrees, 1.0f, 170.0f));
-            m_local_shadows->pixel_angle = 2.0f * std::tan(view_fov * 0.5f) / static_cast<float>(m_frame_height);
+            m_local_shadows->pixel_angle = 2.0f * std::tan(view_fov * 0.5f) / static_cast<float>(m_frame_height) *
+                                           (m_shown_scale / m_super_scale); // (a larger picture's lamps share the atlas as the screen's do)
             m_local_shadows->small_texels =
                 std::isfinite(settings.local_shadow_small_texels) ? std::clamp(settings.local_shadow_small_texels, 0.0f, 4.0f) : 1.0f;
             m_local_shadows->plan(candidates, frame.view.position, m_local_changed, m_shadows->changed_all(),
@@ -7759,15 +7803,12 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     extras.bounce = half_bounce ? m_device.read_descriptor(m_bounce_light) : data.frame.descriptor;
     extras.bounce_on = half_bounce ? 1u : 0u;
     m_stats.half_size_bounce = half_bounce;
-    // The sun's shadows likewise (but in the shadow views, which show the lookup's own working).
-    const bool sun_pass = frame.settings.sun_pass && m_shadows_on && lit_view && m_sun_ready && !shadow_view;
+    // The sun's shadows likewise (in the shadow views it hands on how its lookup went).
+    // (No memory for its texture: the sun with no shadows on it, until the next size.)
+    const bool sun_pass = m_shadows_on && lit_view && m_sun_shadow.valid();
     extras.sun = sun_pass ? m_device.read_descriptor(m_sun_shadow) : data.frame.descriptor;
     extras.sun_on = sun_pass ? 1u : 0u;
     m_stats.sun_pass = sun_pass;
-    // The lean shading, with no soft lookup of its own: also with no shadows at all, where every such
-    // lookup comes to full sun (a third less shader, for the same picture).
-    const bool lean = sun_pass || (!m_shadows_on && m_sun_ready);
-    m_stats.lean_shading = lean;
     // Edge pixels' other surfaces in a pass of their own (resolve.slang's cs_edges): with the
     // own surface's sun and bounce light from their passes, which it lends them.
     if (!m_multisampled && m_edge_surfaces.valid()) {
@@ -7775,7 +7816,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         m_edge_surfaces = {};
     }
     // (Its list keeps a pixel's x and y in 14 bits each.)
-    bool edge_pass = frame.settings.edge_pass && sun_pass && m_multisampled && (half_bounce || !gi) &&
+    bool edge_pass = frame.settings.edge_pass && sun_pass && !shadow_view && m_multisampled && (half_bounce || !gi) &&
                      m_width <= 16384 && m_height <= 16384 &&
                      m_edge_reset.valid() && m_edge_args.valid() && m_edge_shade.valid();
     if (edge_pass && !m_edge_surfaces.valid() && !m_edges_failed) {
@@ -7903,13 +7944,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     cmd.begin_timing("shading"); // (after the mirror's own)
     cmd.begin_render_pass(pass);
-    if (lean) {
-        cmd.set_pipeline(screen_reflections ? (spread ? m_resolve_spread_lean : m_resolve_lean)
-                                            : (spread ? m_resolve_direct_spread_lean : m_resolve_direct_lean));
-    } else {
-        cmd.set_pipeline(screen_reflections ? (spread ? m_resolve_spread : m_resolve)
-                                            : (spread ? m_resolve_direct_spread : m_resolve_direct));
-    }
+    cmd.set_pipeline(screen_reflections ? (spread ? m_resolve_spread : m_resolve)
+                                        : (spread ? m_resolve_direct_spread : m_resolve_direct));
     cmd.push(push);
     cmd.draw(3);
     ++m_stats.draws;
@@ -7952,7 +7988,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             down.frame = data.frame.descriptor;
             down.frame_offset = data.frame.offset;
             rhi::TextureHandle from = radiance;
-            for (u32 i = 0; i < k_bloom_levels; ++i) {
+            for (u32 i = 0; i < m_bloom_first + k_bloom_levels; ++i) {
                 cmd.barrier(m_bloom_downs[i], rhi::ResourceState::shader_write);
                 cmd.set_pipeline(m_bloom_down);
                 down.source = m_device.read_descriptor(from);
@@ -7964,10 +8000,11 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
                 cmd.dispatch((down.width + 7) / 8, (down.height + 7) / 8);
                 cmd.barrier(m_bloom_downs[i], rhi::ResourceState::shader_read);
                 from = m_bloom_downs[i];
-                reflect.levels[i] = m_device.read_descriptor(m_bloom_downs[i]);
+                if (i >= m_bloom_first) reflect.levels[i - m_bloom_first] = m_device.read_descriptor(m_bloom_downs[i]);
             }
             static_assert(std::size(reflect.levels) == k_bloom_levels);
             reflect.blur = k_bloom_levels;
+            reflect.first = m_bloom_first;
         }
         rhi::RenderPassDesc finish;
         // Cleared all the same: defined where no draw is recorded (the null device).
@@ -9377,7 +9414,7 @@ void Renderer::post(rhi::CommandList& cmd, const FrameData& data, const FrameInp
     const bool bloom = settings.bloom && lit_view && strength > 0.0f && m_bloom_ready;
     if (bloom) {
         rhi::TextureHandle from = light;
-        for (u32 i = 0; i < k_bloom_levels; ++i) {
+        for (u32 i = 0; i < m_bloom_first + k_bloom_levels; ++i) {
             cmd.barrier(m_bloom_downs[i], rhi::ResourceState::shader_write);
             cmd.set_pipeline(m_bloom_down);
             push.source = m_device.read_descriptor(from);
@@ -9390,7 +9427,7 @@ void Renderer::post(rhi::CommandList& cmd, const FrameData& data, const FrameInp
             cmd.barrier(m_bloom_downs[i], rhi::ResourceState::shader_read);
             from = m_bloom_downs[i];
         }
-        for (u32 i = k_bloom_levels - 1; i-- > 0;) {
+        for (u32 i = m_bloom_first + k_bloom_levels - 1; i-- > m_bloom_first;) {
             cmd.barrier(m_bloom_ups[i], rhi::ResourceState::shader_write);
             cmd.set_pipeline(m_bloom_up);
             push.source = m_device.read_descriptor(from);
@@ -9410,12 +9447,33 @@ void Renderer::post(rhi::CommandList& cmd, const FrameData& data, const FrameInp
     const bool dof = focus.on && lit_view && m_dof.valid() && m_depth.valid();
     if (dof) {
         cmd.barrier(m_depth, rhi::ResourceState::shader_read);
+        // (Of a frame finer than the screen the light around each pixel is gathered from it halved
+        // down to twice the screen's pixels, bloom's levels, done with: as many taps miss little
+        // between them, and little of a sharp bright thing's light is mixed into what is round it.)
+        rhi::TextureHandle around = light;
+        for (u32 i = 0; i + 1 < m_bloom_first && m_bloom_ready; ++i) {
+            gpu::PostPush down{};
+            down.frame = data.frame.descriptor;
+            down.frame_offset = data.frame.offset;
+            cmd.barrier(m_bloom_downs[i], rhi::ResourceState::shader_write);
+            cmd.set_pipeline(m_bloom_down);
+            down.source = m_device.read_descriptor(around);
+            down.target = m_device.write_descriptor(m_bloom_downs[i]);
+            down.width = m_bloom_width[i];
+            down.height = m_bloom_height[i];
+            down.flags = i == 0 ? 9u : 0u; // (without bloom's cap on the brightest)
+            cmd.push(down);
+            cmd.dispatch(groups(down.width), groups(down.height));
+            cmd.barrier(m_bloom_downs[i], rhi::ResourceState::shader_read);
+            around = m_bloom_downs[i];
+        }
         cmd.barrier(m_dof, rhi::ResourceState::shader_write);
         cmd.set_pipeline(m_dof_pass);
         gpu::PostPush blur{};
         blur.frame = data.frame.descriptor;
         blur.frame_offset = data.frame.offset;
         blur.source = light_read;
+        blur.flags = m_device.read_descriptor(around);
         blur.add = m_device.read_descriptor(m_depth);
         blur.target = m_device.write_descriptor(m_dof);
         blur.width = m_bloom_width[0];
@@ -9438,7 +9496,7 @@ void Renderer::post(rhi::CommandList& cmd, const FrameData& data, const FrameInp
     cmd.begin_render_pass(pass);
     cmd.set_pipeline(m_hdr ? m_post_hdr : m_post);
     push.source = light_read;
-    push.add = bloom ? m_device.read_descriptor(m_bloom_ups[0]) : light_read;
+    push.add = bloom ? m_device.read_descriptor(m_bloom_ups[m_bloom_first]) : light_read;
     push.target = dof ? m_device.read_descriptor(m_dof) : 0u; // (read here: depth of field's blurred light)
     push.width = m_width;
     push.height = m_height;
@@ -9459,7 +9517,7 @@ void Renderer::post(rhi::CommandList& cmd, const FrameData& data, const FrameInp
         push.vignette_start = picture.vignette_start;
         push.grain = picture.grain;
         push.grain_seed = static_cast<u32>(m_device.frames_completed() & 0xffffffu);
-        push.grain_cell = std::max(m_super_scale, 1.0f);
+        push.grain_cell = std::max(m_shown_scale, 1.0f);
         push.aspect = static_cast<float>(m_width) / static_cast<float>(std::max(m_height, 1u));
     }
     if (lit_view) push.flags |= colour_filter_bits(settings); // (a colour-blind filter: bits alone)
@@ -9613,6 +9671,30 @@ void Renderer::shrink(rhi::CommandList& cmd, rhi::TextureHandle target, const Ve
     cmd.end_render_pass();
     ++m_stats.post_draws;
     cmd.end_timing();
+}
+
+void Renderer::show_picture(rhi::CommandList& cmd, rhi::TextureHandle picture, rhi::TextureHandle target, float paper_white_nits) {
+    // (Copied: the device's descriptions may move.)
+    const rhi::TextureDesc* from = m_device.describe(picture);
+    const rhi::TextureDesc* to = m_device.describe(target);
+    if (from == nullptr || to == nullptr) return;
+    const bool hdr = to->format == rhi::Format::rgb10a2_unorm;
+    gpu::ShrinkPush push{};
+    push.scale[0] = static_cast<float>(from->width) / static_cast<float>(std::max(to->width, 1u));
+    push.scale[1] = static_cast<float>(from->height) / static_cast<float>(std::max(to->height, 1u));
+    push.size[0] = static_cast<float>(from->width);
+    push.size[1] = static_cast<float>(from->height);
+    push.color = m_device.read_descriptor(picture);
+    push.looks = 1u;
+    push.paper_white = hdr ? (std::isfinite(paper_white_nits) ? std::clamp(paper_white_nits, 80.0f, 1000.0f) : 200.0f) : 0.0f;
+    cmd.barrier(picture, rhi::ResourceState::shader_read);
+    rhi::RenderPassDesc desc;
+    desc.colors[0] = {target, rhi::LoadOp::clear, {0.0f, 0.0f, 0.0f, 1.0f}};
+    cmd.begin_render_pass(desc);
+    cmd.set_pipeline(hdr ? m_shrink_hdr : m_shrink);
+    cmd.push(push);
+    cmd.draw(3);
+    cmd.end_render_pass();
 }
 
 void Renderer::copy_streaming_stats() {
@@ -10334,9 +10416,9 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     p.place[0] = wrap_place(cam.x);
     p.place[1] = wrap_place(cam.z);
     p.place_y = wrap_place(cam.y);
-    // (A pixel of the target's: supersampling draws the streaks no thinner.)
+    // (A pixel of the screen's: supersampling, or a larger picture, draws the streaks no thinner.)
     p.pixel_angle = 2.0f * std::tan(degrees_to_radians(std::clamp(frame.view.vertical_fov_degrees, 1.0f, 170.0f)) * 0.5f) /
-                    static_cast<float>(std::max(m_height, 1u)) * m_super_scale;
+                    static_cast<float>(std::max(m_height, 1u)) * m_shown_scale;
     const bool falling = settings.precipitation && (p.rain > 0.0f || p.snow > 0.0f);
     const bool surfaces = settings.wet_surfaces && (p.wetness > 0.0f || p.snow_cover > 0.0f || (p.dust_look >> 24u) > 0u || zone_ground);
     const bool voxels = m_voxels != nullptr && data.voxel_levels.data != nullptr && m_voxels->levels() > 0;

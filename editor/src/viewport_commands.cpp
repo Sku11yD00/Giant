@@ -13,7 +13,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <unordered_map>
 #include <unordered_set>
@@ -54,7 +56,9 @@ namespace {
 
 Json tool_json(const ViewportTool& t) {
     return {{"tool", tool_name(t.kind)}, {"local", t.local}, {"snap", t.snap},
-            {"snap_position", t.snap_position}, {"snap_rotation", t.snap_rotation}, {"snap_scale", t.snap_scale}};
+            {"snap_position", t.snap_position}, {"snap_rotation", t.snap_rotation}, {"snap_scale", t.snap_scale},
+            {"grid_anchor", to_string(t.grid_anchor)}, {"snap_pieces", t.snap_pieces}, {"snap_reach", t.snap_reach},
+            {"show_grid", t.show_grid}};
 }
 
 Json pause_json(const EditorState& state) {
@@ -202,12 +206,29 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
                  }
              }
              std::set<std::pair<world::EntityId, u64>> taken; // (instance, part) copied as linked already
+             // The entities of the instances copied from, by instance and part: made for the first rope that asks.
+             std::optional<std::map<std::pair<world::EntityId, u64>, const Entity*>> parts;
+             const auto part_id = [&](const Entity& rope, u64 part) -> EntityId {
+                 if (!parts) {
+                     parts.emplace();
+                     for (const Entity& e : state.scene.entities()) {
+                         if (e.person == 0 && !e.prefab.name.empty() && counts.contains(e.prefab.instance)) parts->try_emplace({e.prefab.instance, e.prefab.part}, &e);
+                     }
+                 }
+                 const auto it = parts->find({rope.prefab.instance, part});
+                 return it != parts->end() && it->second->prefab.name == rope.prefab.name ? it->second->id : 0;
+             };
              for (Entity& c : copies) {
                  if (c.prefab.name.empty()) continue;
                  // (An id listed twice is copied twice: the second copy is a plain entity.)
                  const bool again = !taken.insert({c.prefab.instance, c.prefab.part}).second;
                  const Count& n = counts[c.prefab.instance];
                  if (again || n.name != c.prefab.name || n.copied != n.whole) {
+                     for (world::RopeTie* tie : {&c.rope.tie_start, &c.rope.tie_end}) { // (its part, by its id from here)
+                         if (tie->part == 0) continue;
+                         const EntityId to = part_id(c, tie->part);
+                         *tie = to != 0 ? world::RopeTie{to, 0, tie->at} : world::RopeTie{};
+                     }
                      c.prefab = {};
                  } else {
                      c.prefab.origin.position = c.prefab.origin.position + offset;
@@ -225,6 +246,22 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
                  }
                  created->push_back(*state.scene.find(id));
                  ids.push_back(id);
+             }
+             // A copied rope is tied to the copy of what it was tied to, if that was copied with it.
+             {
+                 std::unordered_map<EntityId, EntityId> copy_of;
+                 usize i = 0;
+                 for (const Json& j : args["ids"]) copy_of.try_emplace(j.get<EntityId>(), (*created)[i++].id);
+                 for (Entity& c : *created) {
+                     bool tied = false;
+                     for (world::RopeTie* tie : {&c.rope.tie_start, &c.rope.tie_end}) {
+                         const auto it = tie->to != 0 ? copy_of.find(tie->to) : copy_of.end();
+                         if (it == copy_of.end()) continue;
+                         tie->to = it->second;
+                         tied = true;
+                     }
+                     if (tied) state.scene.modify(c.id)->rope = c.rope;
+                 }
              }
              // (Each copied instance named afresh by its first copy's id.)
              std::unordered_map<world::EntityId, world::EntityId> renamed;
@@ -255,19 +292,114 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
          }});
 
     add(registry,
+        {"snap_to_grid",
+         "Lines placed things up exactly, as the move handles do while snapping: each one's grid_anchor goes on the "
+         "world grid (`step` metres apart, default the tool's snap_position; its grid_anchor unless `anchor` is given), an "
+         "upright one's turn about the up axis on whole steps of the tool's snap_rotation (`turn`, default true; a "
+         "pitched or leaning one keeps its turn), then (`pieces`, default the tool's snap_pieces) it clicks flush with "
+         "the faces of things within the tool's snap_reach, in the order given (so a row of walls meets wall to wall). "
+         "Decals, cloth, ropes and meshes not loaded have only their origin put on the grid, across (x and z), not up "
+         "or down. People are refused. One undo step (none when nothing moved). Returns each one's id and position.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", {"ids"}},
+              {"properties",
+               {{"ids", {{"type", "array"}, {"minItems", 1}, {"maxItems", 10000}, {"items", {{"type", "integer"}, {"minimum", 1}, {"maximum", 9007199254740991.0}}}}},
+                {"step", {{"type", "number"}, {"minimum", 0.001}, {"maximum", 100}}},
+                {"anchor", {{"type", "string"}, {"enum", {"automatic", "pivot", "corner"}}}},
+                {"turn", {{"type", "boolean"}}},
+                {"pieces", {{"type", "boolean"}}}}}},
+         false,
+         [&state](const Json& args, CommandContext& context) {
+             ViewportTool tool = state.tool;
+             if (args.contains("step")) tool.snap_position = args["step"].get<float>();
+             if (args.contains("anchor")) tool.grid_anchor = *grid_anchor_from_string(args["anchor"].get<std::string>().c_str());
+             if (args.contains("pieces")) tool.snap_pieces = args["pieces"].get<bool>();
+             const bool turn = !args.contains("turn") || args["turn"].get<bool>();
+             std::vector<EntityId> ids;
+             std::unordered_set<EntityId> listed;
+             for (const Json& j : args["ids"]) {
+                 const EntityId id = j.get<EntityId>();
+                 const Entity* e = state.scene.find(id);
+                 if (e == nullptr) return CommandResult::failure("no entity with id " + std::to_string(id));
+                 if (e->person != 0) return CommandResult::failure("entity " + std::to_string(id) + " stands for a person: set_person moves it");
+                 if (listed.insert(id).second) ids.push_back(id);
+             }
+             // Each one's turn first (its box follows its turn), then its box, once.
+             KitBoxes kits;
+             std::vector<world::Transform> before;
+             std::vector<std::optional<WorldBox>> boxes;
+             before.reserve(ids.size());
+             boxes.reserve(ids.size());
+             std::optional<WorldBox> all;
+             for (const EntityId id : ids) {
+                 Entity& e = *state.scene.modify(id);
+                 before.push_back(e.transform);
+                 if (turn) e.transform.rotation = snapped_yaw(e.transform.rotation, tool.snap_rotation);
+                 boxes.push_back(entity_box(state.scene, state.meshes, e, &kits));
+                 if (const std::optional<WorldBox>& b = boxes.back()) {
+                     all = all ? WorldBox{{std::min(all->lo.x, b->lo.x), std::min(all->lo.y, b->lo.y), std::min(all->lo.z, b->lo.z)},
+                                          {std::max(all->hi.x, b->hi.x), std::max(all->hi.y, b->hi.y), std::max(all->hi.z, b->hi.z)}}
+                               : *b;
+                 }
+             }
+             // What they may click flush with: the things round them, gathered once (not those being lined up);
+             // each joins once it is lined up, so each meets those before it.
+             SnapNeighbours near;
+             if (tool.snap_pieces && all) {
+                 near = snap_neighbours(state.scene, state.meshes, *all, grid_step(tool.snap_reach) + grid_step(tool.snap_position), ids);
+             }
+             Json out = Json::array();
+             bool moved_any = false;
+             for (usize i = 0; i < ids.size(); ++i) {
+                 Entity& e = *state.scene.modify(ids[i]);
+                 const std::optional<WorldBox>& box = boxes[i];
+                 const DVec3 from = e.transform.position;
+                 e.transform.position = snapped_position(tool, box, from, from, {true, !!box, true}, tool.snap_pieces ? &near : nullptr);
+                 if (box && tool.snap_pieces) near.add(moved(*box, e.transform.position - from));
+                 moved_any = moved_any || !(e.transform == before[i]);
+                 out.push_back({{"id", ids[i]}, {"position", json(e.transform.position)}});
+             }
+             if (moved_any) {
+                 auto was = std::make_shared<std::vector<std::pair<EntityId, world::Transform>>>();
+                 auto now = std::make_shared<std::vector<std::pair<EntityId, world::Transform>>>();
+                 for (usize i = 0; i < ids.size(); ++i) {
+                     was->push_back({ids[i], before[i]});
+                     now->push_back({ids[i], state.scene.find(ids[i])->transform});
+                 }
+                 const auto put = [&state](const std::vector<std::pair<EntityId, world::Transform>>& to) {
+                     for (const auto& [id, t] : to) {
+                         if (Entity* e = state.scene.modify(id)) e->transform = t;
+                     }
+                 };
+                 context.record(scene_change(state, [put, was] { put(*was); }, [put, now] { put(*now); }));
+             }
+             return CommandResult::success({{"entities", std::move(out)}});
+         }});
+
+    add(registry,
         {"set_viewport_tool",
          "Sets the viewport's tool (the toolbar's Pick, Position, Rotation and Scale; keys Q, W, E, R): pick only picks what is "
          "clicked, the others show their handles on it. Also `local` (the handles along the thing's own axes, else "
          "the world's), `snap` (drag in steps; Ctrl held while dragging does the other) and the steps: `snap_position` "
-         "(metres), `snap_rotation` (degrees), `snap_scale` (a part of the scale). Any part, all checked first. View state: not "
-         "undoable. Returns the tool as it is now.",
+         "(metres: the world grid's spacing; moving along the world's axes, and dropping assets, lands on that grid, "
+         "not steps from where the drag began), `snap_rotation` (degrees: turns land on whole steps), `snap_scale` (of the "
+         "size). While snapping: `grid_anchor` (which point lands on the grid: automatic, the thing's origin where it "
+         "lies on a face of its box, else the box's low face; pivot; corner, the box's low corner), `snap_pieces` (a "
+         "moved thing clicks flush with the faces of things within `snap_reach` metres, so modular walls, floors and "
+         "roofs meet edge to edge), `show_grid` (the grid drawn under what is moved or dropped). Any part, all checked "
+         "first. View state: not undoable. Returns the tool as it is now.",
          Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
              "tool": {"type": "string", "enum": ["pick", "position", "rotation", "scale"]},
              "local": {"type": "boolean"},
              "snap": {"type": "boolean"},
              "snap_position": {"type": "number", "minimum": 0.001, "maximum": 100},
              "snap_rotation": {"type": "number", "minimum": 1, "maximum": 90},
-             "snap_scale": {"type": "number", "minimum": 0.001, "maximum": 10}}})"),
+             "snap_scale": {"type": "number", "minimum": 0.001, "maximum": 10},
+             "grid_anchor": {"type": "string", "enum": ["automatic", "pivot", "corner"]},
+             "snap_pieces": {"type": "boolean"},
+             "snap_reach": {"type": "number", "minimum": 0.01, "maximum": 10},
+             "show_grid": {"type": "boolean"}}})"),
          false,
          [&state](const Json& args, CommandContext&) {
              ViewportTool t = state.tool;
@@ -282,6 +414,15 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
              if (args.contains("snap_position")) t.snap_position = args["snap_position"].get<float>();
              if (args.contains("snap_rotation")) t.snap_rotation = args["snap_rotation"].get<float>();
              if (args.contains("snap_scale")) t.snap_scale = args["snap_scale"].get<float>();
+             if (args.contains("grid_anchor")) {
+                 const std::string name = args["grid_anchor"].get<std::string>();
+                 const std::optional<GridAnchor> anchor = grid_anchor_from_string(name.c_str());
+                 if (!anchor) return CommandResult::failure("no grid anchor " + name);
+                 t.grid_anchor = *anchor;
+             }
+             if (args.contains("snap_pieces")) t.snap_pieces = args["snap_pieces"].get<bool>();
+             if (args.contains("snap_reach")) t.snap_reach = args["snap_reach"].get<float>();
+             if (args.contains("show_grid")) t.show_grid = args["show_grid"].get<bool>();
              state.tool = t;
              return CommandResult::success(tool_json(t));
          }});

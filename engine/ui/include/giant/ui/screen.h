@@ -26,7 +26,7 @@
 //    "background": "#rrggbb[aa]", "border": units, "border_color": "#...",
 //    "color": "#...",              // text, a bar's fill, an image's tint
 //    "text": "Ammo {ammo}",        // {name} or {name:2} (two decimals) from the values
-//    "font_size": units, "align": "left" | "center" | "right", "wrap": bool,
+//    "font": a typeface's name (Font::named), "font_size": units, "align": "left" | "center" | "right", "wrap": bool,
 //    "outline": units, "outline_color": "#...", "shadow": units,
 //    "value": "name" | number, "max": "name" | number,   // a bar's fill
 //    "direction": "right" | "left" | "up" | "down",      // a bar's
@@ -121,6 +121,7 @@ struct Widget {
     u32 background = 0, border_color = 0, color = k_white, hover = 0, outline_color = k_black;
     float border = 0.0f;
     std::string text;
+    std::string font; // a typeface by name (Font::named; empty, or none of the name: the UI's own)
     float font_size = 24.0f;
     Align align = Align::left;
     bool wrap = false;
@@ -203,6 +204,7 @@ private:
     usize m_text_bytes = 0;
     // As last laid out (so it is not again while nothing changed).
     const Font* m_font = nullptr;
+    u64 m_font_changes = 0; // (Font::changes)
     const Values* m_values = nullptr;
     bool m_dirty = false; // a fade out ended: laid out again
     std::vector<std::pair<std::string, u64>> m_reads; // the values its layout read, and their generations
