@@ -287,7 +287,8 @@ std::optional<Surface> surface_from_string(std::string_view name);
 // sun or a shadow-casting lamp passes through its thin parts (ears,
 // fingers); `transmission_map` (an image file, as MaterialMaps' paths;
 // empty: none) says where it is thin (Character Creator's Transmission
-// Map: white the ears, nostrils and fingers, black where nothing passes):
+// Map: white the ears' rims and nostrils, black where nothing passes; it
+// shows from 0.75, whole from 0.9):
 // with one, that light is the map's share of it, reddened, whatever the
 // character's size, wherever nothing thicker than such a part (at her size)
 // stands between it and the light; without, the light's way through her by

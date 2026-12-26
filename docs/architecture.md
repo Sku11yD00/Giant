@@ -1289,8 +1289,9 @@ an offline cooker can use it without a device.
   share); ground behind a ground edge (a crest against a farther slope)
   is shaded with the crest's layers, since there is one terrain texel a
   pixel (more often with three or four surfaces shaded: two grounds
-  behind one crown's edge); skin on an edge pixel keeps its light where it lands (not
-  spread); a mirror-like surface behind an edge shows the sky's and the
+  behind one crown's edge); skin behind another surface's edge keeps its light where it lands
+  (the edge pixel's own surface spreads its light, by its share: kept in the
+  radiance's alpha, 0.5 to 1, for `subsurface.slang`); a mirror-like surface behind an edge shows the sky's and the
   ground's colours in that share, not its reflection (no voxel cone, no
   screen reflection there), a pixel's rim round things standing on a
   polished floor; sky seen through gaps in a crown takes the clouds as the
@@ -5163,7 +5164,8 @@ times the look's strength, past the fog) out of the radiance and write it
 to a target of its own; `subsurface.slang` then blurs it across and down
 the screen (17 taps of the separable kernel from d'Eon's six-Gaussian skin
 profile, `src/subsurface.h`, scaled by the look's scatter in metres at the
-pixel's distance, at most 64 pixels; a tap off the skin or further in depth
+pixel's distance, at most 0.18 of the view's height, its main taps
+taken as two past 64 pixels; a tap off the skin or further in depth
 than the scatter takes the middle's light) and adds it to the radiance into
 that target, which stands for the radiance from there (screen reflections,
 water, post). Its two full-size rgba16f targets are made on the first frame
@@ -5197,11 +5199,16 @@ so light through a slowly thickening part can band), and to a texel's
 slope across the nearer surface (8 mm texels on the finest level).
 A look with a `transmission_map` (linear, one channel: Character
 Creator's Transmission Map, white where she is thin) lets the map's share
-through instead, as Character Creator and its importers do (transmission =
-map x the skin's Subsurface Falloff, 255, 94, 77, `k_skin_through_tint` x
-base colour), on the side facing away from the light alone (max(0, -n.l),
-as theirs: wrapped past the terminator it lit a backlit hand's whole back
-to the knuckles) times `transmission`: the profile through
+through instead: the map's share x a tint x base colour, on the side facing
+away from the light alone (lit past the terminator it lit a backlit hand's
+whole back to the knuckles) but evenly over it, fading out toward it
+(-n.l from 0.35 to 0.1). The tint
+(`k_skin_through_tint`, 0.38 of a lit side's red, far redder than the
+skin's Subsurface Falloff) and the share (`through_share`: the square of
+the map's rise from 0.75 to 0.9, so an ear's white rim and the nostrils
+show, its bowl hardly, and her fingers, 0.6 to 0.72, not at all, as
+there) are fitted to Character Creator 5's
+picture of a backlit ear; times `transmission`: the profile through
 the shadow depths was right for a 15 mm slab of broad skin, but an ear's
 5 mm of a face's look passed under 2% red, and the depths' texel of slack
 left only a hard orange line on the helix (the owner's PC, 2026-12-24, 1x
@@ -5622,7 +5629,7 @@ largest scale its instance is drawn at (`render::Material::skin_sized`,
 scatter by `Instance::max_scale`, so one look serves every size and one
 growing changes nothing in the material or look tables): a giant's skin is a
 person's seen bigger, the spread as far across her (the renderer takes
-scatter to 100 m; the pass's reach stays at most 64 pixels, so it costs no more; a tap is weighed by the lesser
+scatter to 100 m; the pass's reach stays at most 0.18 of the view's height, and its taps at most 27 an axis; a tap is weighed by the lesser
 of the two skins' scatter, so a person before her does not bleed onto
 her). Light through her thin parts goes by the look's own scatter, not
 the grown one: a grown hand is as thick as it looks and lets nothing
