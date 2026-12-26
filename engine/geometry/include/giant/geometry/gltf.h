@@ -101,6 +101,16 @@ struct ImportedMaterial {
     // as leaves, without going by its name.
     bool leaves = false;
     float through = 0.0f;
+    // The colour of the light through it, where the file gives one (glTF's
+    // KHR_materials_diffuse_transmission): through_color (linear; may pass 1) times through_image's
+    // colour (sRGB, over the colour map's uvs), the light on its far side that comes out of the
+    // side seen. glTF parts a surface's light between its two faces where Unreal (whose leaves
+    // tools/unreal/export_meshes.py writes so) adds the far side's to the near one's: here it is
+    // twice the file's factor times its colour, Unreal's subsurface colour. Said: it wins over
+    // `through` (an amount for a tint by the base colour).
+    bool through_tinted = false;
+    Vec3 through_color{1.0f, 1.0f, 1.0f};
+    ImportedImage through_image;
     float roughness = 1.0f;
     float metallic = 1.0f;
     bool says_metallic = false; // the file gives it a look at all (none: metallic is only glTF's default)

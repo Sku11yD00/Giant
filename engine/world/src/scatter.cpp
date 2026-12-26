@@ -594,8 +594,8 @@ std::optional<std::string> check_scatter_layer(const ScatterLayer& l, std::span<
         const Material& m = i.material;
         const auto colour = [&](const Vec3& c, float hi) { return range(c.x, 0, hi) && range(c.y, 0, hi) && range(c.z, 0, hi); };
         if (!colour(m.base_color, 1.0f) || !range(m.roughness, 0, 1) || !range(m.metallic, 0, 1) ||
-            !colour(m.emissive, 1000.0f)) {
-            return "an item's material: base_color, roughness, metallic 0 to 1; emissive 0 to 1000";
+            !colour(m.emissive, 1000.0f) || (m.through_color && !colour(*m.through_color, 4.0f))) {
+            return "an item's material: base_color, roughness, metallic 0 to 1; emissive 0 to 1000; through_color 0 to 4";
         }
     }
     return std::nullopt;

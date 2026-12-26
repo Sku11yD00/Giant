@@ -400,6 +400,8 @@ Json layer_schema() {
     Json maps = maps_schema();
     maps["properties"].erase("metallic");
     maps["properties"].erase("opacity");
+    maps["properties"].erase("emissive");
+    maps["properties"].erase("through");
     maps["properties"]["roughness"]["description"] =
         "A grey roughness image of its own (as ground scans ship: ..._Roughness.jpg), multiplying roughness. Read "
         "where there is no roughness_metal.";

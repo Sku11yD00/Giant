@@ -1045,6 +1045,8 @@ void write_maps(Json& material, const MaterialMaps& maps) {
     if (!maps.roughness.empty()) out["roughness"] = maps.roughness;
     if (!maps.metallic.empty()) out["metallic"] = maps.metallic;
     if (!maps.opacity.empty()) out["opacity"] = maps.opacity;
+    if (!maps.emissive.empty()) out["emissive"] = maps.emissive;
+    if (!maps.through.empty()) out["through"] = maps.through;
     if (maps.normal_green_down) out["normal_green_down"] = true;
     material["maps"] = std::move(out);
 }
@@ -1056,6 +1058,7 @@ void write_wind(Json& material, const Material& m) {
     if (m.two_sided) material["two_sided"] = true;
     if (!m.casts_shadow) material["casts_shadow"] = false;
     if (m.translucency != 0.0f) material["translucency"] = m.translucency;
+    if (m.through_color) material["through_color"] = vec3_json(*m.through_color);
     if (m.glass) material["glass"] = true;
     if (m.refraction != 0.05f) material["refraction"] = m.refraction;
     if (m.alpha_cutoff != 0.0f) material["alpha_cutoff"] = m.alpha_cutoff;
@@ -4025,6 +4028,15 @@ void read_surface(Reader& r, Surface& out) {
     }
 }
 
+// A material's "through_color", if given.
+void read_through_color(Reader& r, Material& material) {
+    if (r.get("through_color", false) != nullptr) {
+        Vec3 through = material.through_color.value_or(Vec3{1.0f, 1.0f, 1.0f});
+        r.vec3("through_color", through, 0, 4);
+        material.through_color = through;
+    }
+}
+
 // A material's "maps" (its image files), if given.
 void read_maps(Reader& r, const std::string& path, MaterialMaps& out, std::string& error) {
     if (const Json* m = r.get("maps", false); m != nullptr && r.ok()) {
@@ -4036,6 +4048,8 @@ void read_maps(Reader& r, const std::string& path, MaterialMaps& out, std::strin
         mr.string("roughness", out.roughness, false, k_max_mesh_path_bytes);
         mr.string("metallic", out.metallic, false, k_max_mesh_path_bytes);
         mr.string("opacity", out.opacity, false, k_max_mesh_path_bytes);
+        mr.string("emissive", out.emissive, false, k_max_mesh_path_bytes);
+        mr.string("through", out.through, false, k_max_mesh_path_bytes);
         mr.boolean("normal_green_down", out.normal_green_down);
         mr.finish();
     }
@@ -4236,6 +4250,7 @@ void read_material(const Json& json, const std::string& path, Material& material
     mr.boolean("two_sided", material.two_sided);
     mr.boolean("casts_shadow", material.casts_shadow);
     mr.number("translucency", material.translucency, 0, 1);
+    read_through_color(mr, material);
     mr.boolean("glass", material.glass);
     mr.number("refraction", material.refraction, 0, 1);
     mr.number("alpha_cutoff", material.alpha_cutoff, 0, 1);
@@ -5274,8 +5289,8 @@ void read_terrain_layer(Reader& r, const std::string& path, TerrainLayer& l, std
         }
     }
     read_maps(r, path, l.maps, error);
-    if (r.ok() && (!l.maps.metallic.empty() || !l.maps.opacity.empty())) {
-        r.fail("maps", "metallic and opacity images have no place on the ground's layers");
+    if (r.ok() && (!l.maps.metallic.empty() || !l.maps.opacity.empty() || !l.maps.emissive.empty() || !l.maps.through.empty())) {
+        r.fail("maps", "metallic, opacity, emissive and through images have no place on the ground's layers");
     }
 }
 
@@ -5898,6 +5913,7 @@ void read_scatter_layer(const Json& json, const std::string& path, ScatterLayer&
                 mr.boolean("two_sided", item.material.two_sided);
                 mr.boolean("casts_shadow", item.material.casts_shadow);
                 mr.number("translucency", item.material.translucency, 0, 1);
+                read_through_color(mr, item.material);
                 mr.boolean("glass", item.material.glass);
                 mr.number("refraction", item.material.refraction, 0, 1);
                 mr.number("alpha_cutoff", item.material.alpha_cutoff, 0, 1);

@@ -677,6 +677,42 @@ void apply_textures(Hit s, inout float3 base, inout float rough, inout float met
     }
 }
 
+// --- Glow maps and light-through tints (gpu::MaterialGlow) -------------------
+
+// A material's glow map and the colour of the sun through it (render::Material's
+// emissive_texture, through_tinted, through_color, through_texture): `glow`, what its emissive is
+// times (its map's colour; 1: none); `through`, the light-through tint in its base colour's
+// (`base`) place, its own where `tinted`.
+struct Glow {
+    float3 glow;
+    float3 through;
+    bool tinted;
+};
+Glow glow_of(Extras e, Hit s, float3 base) {
+    Glow g;
+    g.glow = float3(1.0, 1.0, 1.0);
+    g.through = base;
+    g.tinted = false;
+    if (e.glow_on == 0u) {
+        return g;
+    }
+    ByteAddressBuffer table = read_buffer(e.glow);
+    const uint at = e.glow_offset + min(s.material, e.glow_count) * 32u;
+    const uint4 a = table.Load4(at);
+    const uint2 maps = table.Load2(at + 16u);
+    if (maps.x != k_no_texture) {
+        g.glow = material_sample(maps.x, s).rgb; // (an sRGB view: linear here)
+    }
+    if (a.w != 0u) {
+        g.tinted = true;
+        g.through = asfloat(a.xyz);
+        if (maps.y != k_no_texture) {
+            g.through *= material_sample(maps.y, s).rgb;
+        }
+    }
+    return g;
+}
+
 // Texture streaming's feedback (Renderer::texture_residency): for one
 // pixel in 16 a frame (a 4x4 pattern stepping each frame), the texel
 // density its textured material needs here, kept as the largest per
@@ -2297,6 +2333,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     const Eye eye = eye_surface(extras, textured, safe_normalize(-from_eye, n), n);
     float skin_shine = 1.0; // how much of its highlights and reflections skin keeps here
     apply_textures(textured, base, rough, metal, occlusion, skin_shine);
+    const Glow glow = glow_of(extras, textured, base);
+    emissive *= glow.glow;
     skin_wrinkle_colors(extras, textured, base_roughness, base, rough);
     eye_colors(eye, base_roughness.rgb, base, rough, metal);
     variance += eye.variance;
@@ -2798,7 +2836,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                                                 : sun_visibility(extras.shadows, s.shadow_world, -surface_n, f.sun_direction.xyz,
                                                                  pixel_size * shown_pixels(f), false, false, steepest)) * clouds
                                 : from_behind_sun * clouds;
-            color += base * ((1.0 - saturate(metal)) * translucency * back * shine / k_pi) * f.sun_light.rgb;
+            // (Its own tint where it has one, else its colour as shaded.)
+            color += (glow.tinted ? glow.through : base) * ((1.0 - saturate(metal)) * translucency * back * shine / k_pi) * f.sun_light.rgb;
         }
     }
     if (f.debug_view == k_view_bounce) {

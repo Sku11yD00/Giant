@@ -561,6 +561,10 @@ struct Material {
     // tinted by the base colour) to the side away from it.
     bool two_sided = false;
     float translucency = 0.0f;
+    // The colour of that light through it (linear, 0 to 4; times maps.through), in the base
+    // colour's place: a leaf's light through it is yellower than its face (a file's
+    // KHR_materials_diffuse_transmission, Unreal's subsurface colour). None: its base colour.
+    std::optional<Vec3> through_color;
     // Casts the sun's and lamps' shadows (true). Eyelashes do not: their cards' shadow pages
     // texels wide lay a hard dark comb over the eye's white (her eyes navy and shard-striped in
     // the sun when grown), where a real lash's thin strands cast almost nothing. Contact shadows

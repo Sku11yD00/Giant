@@ -316,6 +316,23 @@ gpu::MaterialGrime grime_of(const Material& m, u32 flags) {
     return g;
 }
 
+// A material's glow map and light-through tint (gpu::MaterialGlow): none on glass or the ground.
+template <class Descriptor>
+gpu::MaterialGlow glow_of(const Material& m, u32 flags, Descriptor&& descriptor) {
+    gpu::MaterialGlow g{{0.0f, 0.0f, 0.0f}, 0u, rhi::k_no_descriptor, rhi::k_no_descriptor, {0u, 0u}};
+    if ((flags & (gpu::k_material_terrain | gpu::k_material_glass)) != 0u) return g;
+    g.emissive_map = descriptor(m.emissive_texture, true);
+    if (m.through_tinted) {
+        g.through_tinted = 1u;
+        const auto unit = [](float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, 4.0f) : 1.0f; };
+        g.through_color[0] = unit(m.through_color.x);
+        g.through_color[1] = unit(m.through_color.y);
+        g.through_color[2] = unit(m.through_color.z);
+        g.through_map = descriptor(m.through_texture, true);
+    }
+    return g;
+}
+
 // How far an instance can sway past its bounds this frame (common.slang's
 // wind_reach with swayer_of): 0 for still ones and past wind_distance.
 float wind_reach(const FrameInput& frame, const Instance& in, float top) {
@@ -399,6 +416,7 @@ struct Renderer::FrameData {
     bool spread = false;            // one whose look spreads its light (strength over 0)
     bool relief = false;            // skin relief's lists made and drawn this frame (main view, GPU culling)
     rhi::TransientMemory grime; // a gpu::MaterialGrime per material, the default last (none: no grime anywhere)
+    rhi::TransientMemory glow;  // a gpu::MaterialGlow per material, the default last (none: no glow map or tint anywhere)
     rhi::TransientMemory relief_reach; // with relief: a float per material, the default last (gpu::CullPush::relief_reach)
     rhi::TransientMemory skin_looks; // gpu::SkinLook each
     u32 skin_look_count = 0;
@@ -6589,6 +6607,9 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         if ((m_gpu_materials.back().flags & gpu::k_material_hair_cards) != 0u) {
             const HairCardLook& look = frame.hair_card_looks[m.hair_card_look];
             hair = {look.flow_map, look.root_map, look.id_map};
+        } else {
+            // (Else the glow and light-through maps there: over the same uvs, as sharp as the colour.)
+            hair = {m.emissive_texture, m.through_tinted ? m.through_texture : k_no_texture, k_no_texture};
         }
         // (A transmission map's glow is soft, an ear's or a finger's breadth: never wanted
         // sharper than k_skin_through_sharpness, so not through the feedback either.)
@@ -6628,6 +6649,16 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     m_gpu_grime.push_back(gpu::MaterialGrime{});
     data.grime = any_grime ? cmd.upload(bytes_of(m_gpu_grime)) : rhi::TransientMemory{};
+    // Glow maps and light-through tints: the same, uploaded only when some material has one.
+    m_gpu_glow.clear();
+    bool any_glow = false;
+    for (usize i = 0; i < material_limit; ++i) {
+        m_gpu_glow.push_back(glow_of(frame.materials[i], m_gpu_materials[i].flags, texture_descriptor));
+        const gpu::MaterialGlow& g = m_gpu_glow.back();
+        any_glow = any_glow || g.through_tinted != 0u || g.emissive_map != rhi::k_no_descriptor;
+    }
+    m_gpu_glow.push_back(gpu::MaterialGlow{{0.0f, 0.0f, 0.0f}, 0u, rhi::k_no_descriptor, rhi::k_no_descriptor, {0u, 0u}});
+    data.glow = any_glow ? cmd.upload(bytes_of(m_gpu_glow)) : rhi::TransientMemory{};
     data.kinds = 0;
     data.no_shadow = false;
     data.skin = false;
@@ -7553,6 +7584,12 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     push.tile_rows = data.tile_rows;
     push.specular_aa = settings.specular_antialiasing ? 1u : 0u;
     gpu::ResolveExtras extras{};
+    if (data.glow.data != nullptr) {
+        extras.glow = data.glow.descriptor;
+        extras.glow_offset = static_cast<u32>(data.glow.offset);
+        extras.glow_count = data.material_count;
+        extras.glow_on = 1u;
+    }
     if (settings.grime && data.grime.data != nullptr) {
         extras.grime = data.grime.descriptor;
         extras.grime_offset = static_cast<u32>(data.grime.offset);

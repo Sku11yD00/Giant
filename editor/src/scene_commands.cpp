@@ -104,6 +104,7 @@ Json part_look_json(const world::Material& m) {
               {"refraction", m.refraction},
               {"alpha_cutoff", m.alpha_cutoff},
               {"canopy", m.canopy}};
+    if (m.through_color) j["through_color"] = vec3_json(*m.through_color);
     if (!m.maps.empty() || m.maps.normal_green_down) j["maps"] = maps_json(m.maps);
     if (m.skin) j["skin"] = skin_json(*m.skin);
     if (m.eye) j["eye"] = eye_json(*m.eye);
@@ -135,6 +136,7 @@ Json entity_json(const Entity& e) {
             {"canopy", e.material.canopy},
             {"visible", e.visible},
             {"body", world::to_string(e.body)}};
+    if (e.material.through_color) j["through_color"] = vec3_json(*e.material.through_color);
     j["grime"] = grime_json(e.material.grime);
     if (e.mass != 0.0f) {
         j["mass"] = e.mass; // kept for a dynamic body (a fixed one keeps it for when it is made dynamic)
@@ -339,7 +341,26 @@ Json tie_schema(const char* which) {
 
 // Every field an entity has; all optional (defaults on create, unchanged
 // on set).
-Json entity_properties() {
+// A material's "through_color" (world::Material::through_color): a colour, or null for its base colour's.
+Json through_color_schema(const char* description) {
+    return {{"type", {"array", "null"}},
+            {"items", {{"type", "number"}, {"minimum", 0}, {"maximum", 4}}},
+            {"minItems", 3},
+            {"maxItems", 3},
+            {"description", description}};
+}
+
+constexpr const char* k_through_color_about =
+    "Linear RGB colour of the sun's light through it (translucency's), in its base colour's place, times "
+    "maps.through: a leaf's is yellower than its face. 0 to 4. Imported from a file's "
+    "KHR_materials_diffuse_transmission (Unreal's subsurface colour). null: its base colour (the default).";
+
+std::optional<Vec3> through_color_from(const Json& v) {
+    if (v.is_null()) return std::nullopt;
+    return vec3_from(v);
+}
+
+Json entity_properties_listed() {
     return {
         {"name", {{"type", "string"}, {"maxLength", 128}}},
         {"shape",
@@ -705,6 +726,14 @@ Json entity_properties() {
     };
 }
 
+Json entity_properties() {
+    // (Added after: a longer nested list costs MSVC much more to read.)
+    Json j = entity_properties_listed();
+    j["through_color"] = through_color_schema(k_through_color_about);
+    j["parts"]["additionalProperties"]["properties"]["through_color"] = through_color_schema("As the entity's.");
+    return j;
+}
+
 // The `parts` argument: looks for the parts of the entity's mesh, by name.
 // Returns what is wrong (and may have changed `e` partly), or "".
 std::string apply_parts(const Json& parts, Entity& e, EditorState& state) {
@@ -752,6 +781,7 @@ std::string apply_parts(const Json& parts, Entity& e, EditorState& state) {
         if (given.contains("two_sided")) look.two_sided = given["two_sided"].get<bool>();
         if (given.contains("casts_shadow")) look.casts_shadow = given["casts_shadow"].get<bool>();
         if (given.contains("translucency")) look.translucency = given["translucency"].get<float>();
+        if (given.contains("through_color")) look.through_color = through_color_from(given["through_color"]);
         if (given.contains("glass")) look.glass = given["glass"].get<bool>();
         if (given.contains("refraction")) look.refraction = given["refraction"].get<float>();
         if (given.contains("alpha_cutoff")) look.alpha_cutoff = given["alpha_cutoff"].get<float>();
@@ -1001,6 +1031,7 @@ std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
     if (args.contains("two_sided")) e.material.two_sided = args["two_sided"].get<bool>();
     if (args.contains("casts_shadow")) e.material.casts_shadow = args["casts_shadow"].get<bool>();
     if (args.contains("translucency")) e.material.translucency = args["translucency"].get<float>();
+    if (args.contains("through_color")) e.material.through_color = through_color_from(args["through_color"]);
     if (args.contains("glass")) e.material.glass = args["glass"].get<bool>();
     if (args.contains("refraction")) e.material.refraction = args["refraction"].get<float>();
     if (args.contains("alpha_cutoff")) e.material.alpha_cutoff = args["alpha_cutoff"].get<float>();
@@ -2231,7 +2262,7 @@ void request_scene_textures(EditorState& state) {
             uvs = found != nullptr && found->has_uvs;
         }
         if (!uvs) return;
-        if (!m.maps.empty()) state.textures->request(m.maps, m.eye || !m.skin ? nullptr : &*m.skin);
+        if (!m.maps.empty()) state.textures->request(m.maps, m.eye || !m.skin ? nullptr : &*m.skin, m.through_color.has_value());
         if (detail) ask_skin(*m.skin);
         if (hair) state.textures->request(*m.hair_cards, m.maps);
     };
@@ -2250,7 +2281,7 @@ void request_scene_textures(EditorState& state) {
             }
             if (look == nullptr) continue;
             if (found->parts[p].hidden && look == &*found->parts[p].material) continue; // not drawn
-            if (!look->maps.empty()) state.textures->request(look->maps, look->eye || !look->skin ? nullptr : &*look->skin);
+            if (!look->maps.empty()) state.textures->request(look->maps, look->eye || !look->skin ? nullptr : &*look->skin, look->through_color.has_value());
             if (skin_maps(*look)) ask_skin(*look->skin);
             if (hair_maps(*look)) state.textures->request(*look->hair_cards, look->maps);
         }

@@ -170,6 +170,18 @@ struct MaterialGrime {
 inline constexpr double k_grime_wrap = 4096.0; // metres: ResolveExtras::grime_place wraps at it
 static_assert(sizeof(MaterialGrime) == 16);
 
+// A material's glow map and light-through tint (ResolveExtras::glow), one per material, the
+// default last (render::Material's emissive_texture, through_tinted, through_color and
+// through_texture).
+struct MaterialGlow {
+    float through_color[3];
+    u32 through_tinted; // 1: the light through it is through_color (times through_map), not its base colour
+    u32 emissive_map;   // read descriptors (rhi::k_no_descriptor: none)
+    u32 through_map;
+    u32 pad[2];
+};
+static_assert(sizeof(MaterialGlow) == 32);
+
 // A material's wind (FrameConstants::wind_table), one per material.
 struct MaterialWind {
     float sway;
@@ -817,8 +829,15 @@ struct ResolveExtras {
     // blotches laid in the world (camera-relative + this) stay put as the camera moves.
     float grime_place[3];
     float grime_pad;
+    // Glow maps and light-through tints by material (MaterialGlow each, glow_count of them then the
+    // default; glow_on 0: no material has either this frame, and none is read).
+    u32 glow;
+    u32 glow_offset;
+    u32 glow_count;
+    u32 glow_on;
 };
-static_assert(sizeof(ResolveExtras) == 632);
+static_assert(sizeof(ResolveExtras) == 648);
+static_assert(offsetof(ResolveExtras, glow) == 632);
 static_assert(offsetof(ResolveExtras, shore_on) == 568);
 // The edge pass's buffer (ResolveExtras::edges): a header (the count asked for, the count listed),
 // then a word a pixel, then the list (a word a surface: pixel x, y and which other), then each

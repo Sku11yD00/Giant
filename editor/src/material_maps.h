@@ -23,7 +23,7 @@ inline ai::Json maps_schema() {
                         {"maxLength", world::k_max_mesh_path_bytes},
                         {"description", description}};
     };
-    return {{"type", "object"},
+    ai::Json j = {{"type", "object"},
             {"additionalProperties", false},
             {"properties",
              {{"base_color", path("Colour image (PNG, JPEG, TGA or BMP), multiplying base_color: set "
@@ -54,6 +54,14 @@ inline ai::Json maps_schema() {
              "stream in where drawn up close) and kept "
              "cooked in giant_cache/textures under the working folder; the plain values show "
              "until then (get_textures)."}};
+    // (Added one at a time: a longer nested list costs MSVC much more to read.)
+    j["properties"]["emissive"] = path("Glow image (colour), multiplying emissive: where and in what colour it "
+                                       "glows (set emissive to the brightness, e.g. [1, 1, 1], to show it as "
+                                       "painted).");
+    j["properties"]["through"] = path("Colour image of the sun's light through a thin surface (a leaf's, "
+                                      "yellower than its face), multiplying through_color. Read only where "
+                                      "through_color is given.");
+    return j;
 }
 
 // Applies `json` (maps_schema) to `maps`; returns what is wrong (a file
@@ -84,7 +92,9 @@ inline std::string apply_maps(const ai::Json& json, world::MaterialMaps& maps) {
                                    {"occlusion", &maps.occlusion},
                                    {"roughness", &maps.roughness},
                                    {"metallic", &maps.metallic},
-                                   {"opacity", &maps.opacity}}) {
+                                   {"opacity", &maps.opacity},
+                                   {"emissive", &maps.emissive},
+                                   {"through", &maps.through}}) {
         if (std::string bad = field(key, *out); !bad.empty()) return bad;
     }
     maps.normal_green_down = json.value("normal_green_down", maps.normal_green_down);
@@ -718,6 +728,7 @@ inline void take_file_look(const MeshLibrary::Mesh& mesh, world::Material& mater
     material.roughness = args.contains("roughness") ? given.roughness : file.roughness;
     material.metallic = args.contains("metallic") ? given.metallic : file.metallic;
     material.emissive = args.contains("emissive") ? given.emissive : file.emissive;
+    material.through_color = args.contains("through_color") ? given.through_color : file.through_color;
     // What it is made of, as the file's look says it (guessed from its names: world::guess_surface),
     // where nothing has said yet.
     if (!args.contains("surface") && material.surface == world::Surface::standard) material.surface = file.surface;
@@ -763,6 +774,8 @@ inline ai::Json maps_json(const world::MaterialMaps& maps) {
     if (!maps.roughness.empty()) j["roughness"] = maps.roughness;
     if (!maps.metallic.empty()) j["metallic"] = maps.metallic;
     if (!maps.opacity.empty()) j["opacity"] = maps.opacity;
+    if (!maps.emissive.empty()) j["emissive"] = maps.emissive;
+    if (!maps.through.empty()) j["through"] = maps.through;
     if (maps.normal_green_down) j["normal_green_down"] = true;
     return j;
 }

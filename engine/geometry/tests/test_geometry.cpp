@@ -308,6 +308,22 @@ GIANT_TEST("geometry: a material's alpha mode, cutoff and sides are read") {
     const ImportedMaterial glow = paint(R"({"name":"p","emissiveFactor":[1,1,1],"emissiveTexture":{"index":0}})");
     GIANT_CHECK(glow.names_emissive && glow.emissive.x == 1.0f && !mask.names_emissive);
     GIANT_CHECK(!glow.emissive_image.empty() && mask.emissive_image.empty());
+    // The light through it, said by KHR_materials_diffuse_transmission: twice the factor times the
+    // colour (Unreal's subsurface colour), with its colour map; unsaid: none.
+    GIANT_CHECK(!mask.through_tinted && mask.through_image.empty());
+    const ImportedMaterial lit = paint(
+        R"({"name":"p","extensions":{"KHR_materials_diffuse_transmission":{"diffuseTransmissionFactor":0.75,)"
+        R"("diffuseTransmissionColorFactor":[1,0.5,0.25],"diffuseTransmissionColorTexture":{"index":0}}}})");
+    GIANT_CHECK(lit.through_tinted && !lit.through_image.empty());
+    GIANT_CHECK(std::abs(lit.through_color.x - 1.5f) < 1e-6f && std::abs(lit.through_color.y - 0.75f) < 1e-6f &&
+                std::abs(lit.through_color.z - 0.375f) < 1e-6f);
+    // (glTF's defaults: factor 0, colour white, so a bare one lets nothing through; out-of-range values held.)
+    const ImportedMaterial bare = paint(R"({"name":"p","extensions":{"KHR_materials_diffuse_transmission":{}}})");
+    GIANT_CHECK(bare.through_tinted && bare.through_color.x == 0.0f && bare.through_image.empty());
+    const ImportedMaterial wide = paint(
+        R"({"name":"p","extensions":{"KHR_materials_diffuse_transmission":{"diffuseTransmissionFactor":9,)"
+        R"("diffuseTransmissionColorFactor":[-1,2,1]}}})");
+    GIANT_CHECK(wide.through_tinted && wide.through_color.x == 0.0f && wide.through_color.y == 2.0f && wide.through_color.z == 2.0f);
     // An FBX's maps of one thing each, by image index in the extras (out of range: none).
     const ImportedMaterial own = paint(R"({"name":"p","extras":{"giant_roughness_image":0,"giant_opacity_image":9}})");
     GIANT_CHECK(!own.roughness_image.empty() && own.metallic_image.empty() && own.opacity_image.empty());

@@ -142,10 +142,13 @@ public:
     // The texture for this key, cooking it in the background if new (or
     // loading it again if it was unloaded). An empty path is k_no_ref.
     Ref request(const Key& key);
-    // A material's four maps, as a mesh drawing it asks for them: base
-    // colour, normal, roughness-metal (with the normal map), occlusion. `skin`: its skin
-    // look (null: none), whose shine is cooked into the third.
-    std::array<Ref, 4> request(const world::MaterialMaps& maps, const world::SkinLook* skin = nullptr);
+    // A material's maps, as a mesh drawing it asks for them: base colour, normal,
+    // roughness-metal (with the normal map), occlusion, then glow and light-through colour
+    // (both sRGB as the base colour; the last only with `through`: the material has a
+    // through_color to tint). `skin`: its skin look (null: none), whose shine is cooked into
+    // the third.
+    using MaterialRefs = std::array<Ref, 6>;
+    MaterialRefs request(const world::MaterialMaps& maps, const world::SkinLook* skin = nullptr, bool through = false);
     // A ground layer's: base colour, normal, and one texture of roughness (a packed
     // roughness_metal image's, or a grey `roughness` image) with `occlusion` beside it where
     // the metal would be, so the ground's shader reads both with one sample. The fourth is

@@ -33,7 +33,10 @@ constexpr usize k_skin_through_word = k_eye_more_word + k_eye_more_words;
 // The material's grime (world::Grime: its copy tone, noise and noise size), from here to the key's end.
 constexpr usize k_grime_word = k_skin_through_word + 1;
 constexpr usize k_grime_words = 3;
-static_assert(k_grime_word + k_grime_words == std::size(SceneFrame::MaterialKey{}.bits), "the material key's words");
+// Its glow and light-through maps' refs, 1 if it has a through_color, and that colour, to the key's end.
+constexpr usize k_glow_word = k_grime_word + k_grime_words;
+constexpr usize k_glow_words = 6;
+static_assert(k_glow_word + k_glow_words == std::size(SceneFrame::MaterialKey{}.bits), "the material key's words");
 // A hair card look's key words: MaterialKey bits 42 to 51, then from k_hair_key_more on
 // (SceneFrame::k_hair_key_more_words of them: Character Creator's numbers and maps).
 constexpr usize k_hair_key_more = 56;
@@ -60,12 +63,12 @@ render::BuiltinMesh builtin(world::Shape shape) {
 // shapes, meshes whose file has them); else it draws the plain values.
 // Looked up once a scene_frame call for each material's maps (a kit piece
 // placed ten thousand times asks once).
-std::array<u32, 4> texture_refs(const world::Material& m, bool textured, SceneFrame& out) {
-    std::array<u32, 4> refs{TextureLibrary::k_no_ref, TextureLibrary::k_no_ref, TextureLibrary::k_no_ref,
-                            TextureLibrary::k_no_ref};
+TextureLibrary::MaterialRefs texture_refs(const world::Material& m, bool textured, SceneFrame& out) {
+    TextureLibrary::MaterialRefs refs;
+    refs.fill(TextureLibrary::k_no_ref);
     if (out.textures == nullptr || !textured || m.maps.empty()) return refs;
     const auto [it, added] = out.maps_seen.try_emplace(&m.maps);
-    if (added) it->second = out.textures->request(m.maps, m.skin && !m.eye ? &*m.skin : nullptr);
+    if (added) it->second = out.textures->request(m.maps, m.skin && !m.eye ? &*m.skin : nullptr, m.through_color.has_value());
     return it->second;
 }
 
@@ -81,12 +84,14 @@ bool has_uvs(world::Shape shape, const MeshLibrary::Mesh* mesh) {
 }
 
 // `alpha_cutoff`: the material's own (the row's may be 0 while unused).
-void set_textures(render::Material& r, const std::array<u32, 4>& refs, const TextureLibrary& textures,
+void set_textures(render::Material& r, const TextureLibrary::MaterialRefs& refs, const TextureLibrary& textures,
                   float alpha_cutoff) {
     r.base_color_texture = textures.id(refs[0]);
     r.normal_texture = textures.id(refs[1]);
     r.roughness_metal_texture = textures.id(refs[2]);
     r.occlusion_texture = textures.id(refs[3]);
+    r.emissive_texture = textures.id(refs[4]);
+    r.through_texture = textures.id(refs[5]);
     // The voxel world's view of the base colour texture, while it is drawn.
     const TextureLibrary::Entry* e = r.base_color_texture != render::k_no_texture ? textures.entry(refs[0]) : nullptr;
     r.base_color_average = e != nullptr ? e->summary.average_at(alpha_cutoff) : Vec3{1.0f, 1.0f, 1.0f};
@@ -175,8 +180,8 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
     const float values[10] = {m.base_color.x, m.base_color.y, m.base_color.z, m.roughness, m.metallic,
                               m.emissive.x,   m.emissive.y,   m.emissive.z,   bends.sway,      bends.flutter};
     std::memcpy(key.bits, values, sizeof(values));
-    const std::array<u32, 4> refs = texture_refs(m, textured, out);
-    std::copy(refs.begin(), refs.end(), key.bits + 10);
+    const TextureLibrary::MaterialRefs refs = texture_refs(m, textured, out);
+    std::copy(refs.begin(), refs.begin() + 4, key.bits + 10);
     key.bits[14] = terrain ? 1u : 0u;
     key.bits[15] = (w.two_sided ? 1u : 0u) | (w.casts_shadow ? 0u : 2u);
     std::memcpy(&key.bits[16], &w.translucency, 4);
@@ -190,6 +195,15 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
     std::memcpy(&key.bits[k_grime_word], &grime.copy_tone, 4);
     std::memcpy(&key.bits[k_grime_word + 1], &grime.noise, 4);
     std::memcpy(&key.bits[k_grime_word + 2], &grime.noise_size, 4);
+    // Its glow map and its own colour of the light through it (none on the ground: its layers').
+    const bool through_tinted = m.through_color.has_value() && !terrain;
+    const Vec3 through_color = through_tinted ? *m.through_color : Vec3{1.0f, 1.0f, 1.0f};
+    key.bits[k_glow_word] = terrain ? TextureLibrary::k_no_ref : refs[4];
+    key.bits[k_glow_word + 1] = through_tinted ? refs[5] : TextureLibrary::k_no_ref;
+    key.bits[k_glow_word + 2] = through_tinted ? 1u : 0u;
+    std::memcpy(&key.bits[k_glow_word + 3], &through_color.x, 4);
+    std::memcpy(&key.bits[k_glow_word + 4], &through_color.y, 4);
+    std::memcpy(&key.bits[k_glow_word + 5], &through_color.z, 4);
     u32 detail = TextureLibrary::k_no_ref;
     u32 displacement = TextureLibrary::k_no_ref;
     u32 through = TextureLibrary::k_no_ref;
@@ -291,6 +305,8 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         r.two_sided = w.two_sided;
         r.casts_shadow = w.casts_shadow;
         r.translucency = w.translucency;
+        r.through_tinted = through_tinted;
+        r.through_color = through_color;
         r.alpha_cutoff = w.alpha_cutoff;
         r.canopy = w.canopy;
         r.copy_tone = grime.copy_tone;
@@ -673,7 +689,7 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
         if (d.shape == world::DecalShape::image) {
             // Its pictures, as the library's refs here (a cell's decals are kept from frame to
             // frame, the textures' ids are not): scene_frame makes them ids as it gathers them.
-            const std::array<u32, 4> refs = texture_refs(m, true, out);
+            const TextureLibrary::MaterialRefs refs = texture_refs(m, true, out);
             decal.color_map = refs[0];
             decal.normal_map = refs[1];
             decal.roughness_map = refs[2];
@@ -1097,7 +1113,7 @@ void emit_ground(const world::Scene& scene, const TerrainMeshes* terrain, const 
                 const world::WearPicture* w = out.road_wear->picture(d.color_map);
                 d.color_map = d.normal_map = d.roughness_map = d.height_map = TextureLibrary::k_no_ref;
                 if (w == nullptr || out.textures == nullptr) continue;
-                const std::array<u32, 4> refs = out.textures->request(w->maps);
+                const TextureLibrary::MaterialRefs refs = out.textures->request(w->maps);
                 d.color_map = refs[0];
                 d.normal_map = refs[1];
                 d.roughness_map = refs[2];
