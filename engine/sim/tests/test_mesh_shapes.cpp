@@ -615,6 +615,34 @@ GIANT_TEST("mesh entities: many come, go and are read again at random; each has 
     }
 }
 
+GIANT_TEST("mesh shapes: what falls as sheets with no thickness has a weight, is pushed as light things are, and comes to rest") {
+    JobSystem jobs(1);
+    for (const int sheets : {1, 6}) {
+        PhysicsWorld physics(jobs);
+        BodyDesc ground;
+        ground.parts.push_back({BoxShape{{50.0f, 1.0f, 50.0f}}, {}, {}, {}});
+        ground.position = {0.0, -1.0, 0.0};
+        physics.add(ground);
+        BodyDesc raft;
+        raft.motion = Motion::dynamic;
+        raft.position = {0.0, 1.0, 0.0};
+        for (int k = 0; k < sheets; ++k) {
+            const float x = 0.5f * static_cast<float>(k);
+            raft.parts.push_back({ConvexShape{{{x, 0.0f, -1.0f}, {x, 0.0f, 1.0f}, {x + 0.4f, 0.0f, 1.0f}, {x + 0.4f, 0.0f, -1.0f}}, 0.0f}, {}, {}, {}});
+        }
+        const BodyId id = physics.add(raft);
+        GIANT_CHECK(id != k_no_body);
+        physics.add(ball({0.2, 4.0, 0.0}, 0.2f, {1.0f, -3.0f, 0.0f}));
+        float fastest = 0.0f;
+        for (int k = 0; k < 900; ++k) {
+            physics.step(1.0 / 60.0);
+            fastest = std::max(fastest, length(physics.state(id)->linear_velocity));
+        }
+        const BodyState s = *physics.state(id);
+        GIANT_CHECK(fastest < 15.0f && length(s.linear_velocity) < 0.1f && s.position.y > -0.05 && s.position.y < 0.5 && std::fabs(s.position.x) < 10.0);
+    }
+}
+
 GIANT_TEST("mesh shapes: a place is found by any point it holds, and by no other, whatever its size and wherever it was") {
     std::mt19937 rng(3);
     const auto to = [&](double most) { return std::uniform_real_distribution<double>(-most, most)(rng); };
