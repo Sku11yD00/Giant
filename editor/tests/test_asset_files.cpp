@@ -181,7 +181,9 @@ GIANT_TEST("asset rename: everything the world names follows a file or a folder 
     layer.maps.base_color = "assets/rocks/ground.png";
     scene.terrain.material.layers.push_back(layer);
 
-    GIANT_CHECK(rename_asset_paths(scene, "assets/rocks", "assets/stones") == 5);
+    scene.ui_fonts = {{"title", "assets/rocks/title.ttf"}};
+
+    GIANT_CHECK(rename_asset_paths(scene, "assets/rocks", "assets/stones") == 6 && scene.ui_fonts[0].path == "assets/stones/title.ttf");
     const world::Entity* after = scene.find(id);
     GIANT_CHECK(after->mesh == "assets/stones/big.glb" && after->material.maps.base_color == "assets/stones/big.glb#image0");
     GIANT_CHECK(after->material.maps.normal == "assets/rocks_other/n.png" && after->parts[0].material.maps.roughness == "assets/stones/r.png");

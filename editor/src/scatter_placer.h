@@ -5,7 +5,7 @@
 // placements swap in whole, so a frame never waits and a cell never shows
 // half its points. Only cells within `radius` of the camera are placed,
 // nearest first, and all of them together hold at most max_instances
-// instances (a kit item counts its pieces): a cell arriving over it takes
+// instances (a kit item counts its pieces, a file in parts its parts): a cell arriving over it takes
 // room from farther cells, and cells cut short try again when room frees.
 // scene_frame draws them with the cell's entities.
 #pragma once
@@ -28,10 +28,12 @@
 
 namespace giant::editor {
 
+class MeshLibrary;
+
 struct ScatterStats {
     u32 cells = 0;      // with placements
     u64 points = 0;     // placements in all
-    u64 instances = 0;  // what they draw (a kit item's pieces each)
+    u64 instances = 0;  // what they draw (a kit item's pieces, a file's parts, each)
     u32 building = 0;   // cells waiting to be placed, or being placed
     u32 cut_short = 0;  // cells cut short or left out (k_max_instances_per_cell, max_instances)
     u64 placed = 0;     // cells placed, ever
@@ -46,6 +48,7 @@ public:
     struct Cell {
         std::shared_ptr<const Layers> layers;
         std::vector<world::ScatterPoint> points;
+        std::vector<u32> weights; // instances a point of each item was counted as, the layers' items in a row
         u64 instances = 0; // what they draw
         u64 serial = 0;    // another for each placement swapped in (never 0)
     };
@@ -122,6 +125,8 @@ public:
     // once a frame (a pass over the cells cut short, a few thousand at most).
     double left_out_from() const;
     u64 instances() const { return m_instances; } // what the cells draw now
+    // The files loaded: one in parts draws several instances a point (set before update; null: all one).
+    const MeshLibrary* meshes = nullptr;
     DVec3 camera{};        // where the camera is (set before update)
     double radius = 2048.0; // metres from the camera to a cell's centre, at most, for it to be placed
     u64 max_instances = 1u << 19;
@@ -138,19 +143,18 @@ public:
     static constexpr usize k_instances_per_frame = 4096, k_loading_instances_per_frame = 1u << 16;
 
 private:
+    // How many instances a point of the item is: a kit's pieces, a file's parts, or one.
+    u32 draws_of(const world::Scene& scene, const world::ScatterItem& item) const;
     struct Placed {
         Cell cell;
         u64 key = 0; // layers and ground it was made from
-        u64 kits = 0; // the kits' piece counts it was made with (ScatterPlacer::m_kits)
     };
     struct Result {
         world::CellCoord cell;
         u64 serial = 0;
         u64 key = 0;
-        u64 kits = 0;
         Cell placed;
-        std::vector<u32> weights; // instances a point of each item draws (by first[layer] + item)
-        std::vector<u32> first;
+        std::vector<u32> first; // (Cell::weights')
         bool cut_short = false; // by the budget (max_instances)
         bool capped = false;    // by k_max_instances_per_cell
     };
@@ -180,7 +184,7 @@ private:
     world::CellCoord m_camera_cell{0, 0};
     double m_radius = -1.0; // as last seen
     u64 m_max_instances = 0; // as last seen
-    u64 m_kits = 0;         // the piece counts of the kits items name, as last seen
+    u64 m_kits = 0;         // what a point of each item draws (draws_of), as last seen
     bool m_freed = false;   // room freed this frame
     std::unordered_map<world::CellCoord, Placed, world::CellCoordHash> m_cells;
     std::vector<Crusher> m_crushers;

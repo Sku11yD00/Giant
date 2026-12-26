@@ -1164,3 +1164,38 @@ GIANT_TEST("character: climbing a wall under a flat overhang it works out along 
     GIANT_CHECK(top > 4.4);   // (onto the slab, 4.5 m up)
     GIANT_CHECK(drop < 0.1); // (never let go under it or at its edge)
 }
+
+GIANT_TEST("character: what is a part of it does not hold it; it holds everyone else, and nobody once it is nobody's") {
+    JobSystem jobs(2);
+    PhysicsWorld world(jobs);
+    world.add(ground());
+    // A limb across the way of both, moving with neither.
+    const BodyDesc limb = box({1.0, 1.5, 0.0}, {0.5f, 1.5f, 4.0f}, Motion::kinematic);
+    const BodyId body = world.add(limb);
+    world.set_part_of(body, 7);
+    CharacterDesc own;
+    own.position = {-1.0, 0.0, -2.0};
+    own.user = 7;
+    CharacterDesc other = own;
+    other.position = {-1.0, 0.0, 2.0};
+    other.user = 8;
+    const CharacterId a = world.add_character(own), b = world.add_character(other);
+    CharacterInput go;
+    go.velocity = {2.0f, 0.0f, 0.0f};
+    world.set_character_input(a, go);
+    world.set_character_input(b, go);
+    for (int i = 0; i < 120; ++i) world.step(PhysicsWorld::k_step_seconds);
+    GIANT_CHECK(world.character_state(a)->position.x > 2.5);
+    GIANT_CHECK(world.character_state(b)->position.x < 0.3);
+    // Its own again no longer: held on the way back.
+    world.set_part_of(body, 0);
+    go.velocity = {-2.0f, 0.0f, 0.0f};
+    world.set_character_input(a, go);
+    for (int i = 0; i < 180; ++i) world.step(PhysicsWorld::k_step_seconds);
+    GIANT_CHECK(world.character_state(a)->position.x > 1.6);
+    // Removed: forgotten with it.
+    world.set_part_of(body, 7);
+    world.remove(body);
+    for (int i = 0; i < 120; ++i) world.step(PhysicsWorld::k_step_seconds);
+    GIANT_CHECK(world.character_state(a)->position.x < 0.0);
+}

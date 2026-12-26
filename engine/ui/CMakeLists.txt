@@ -2,6 +2,7 @@ giant_module(ui
   SOURCES
     src/canvas.cpp
     src/font.cpp
+    src/glyph_maker.cpp
     src/hud.cpp
     src/screen.cpp
   DEPENDS core rhi
@@ -21,6 +22,7 @@ target_sources(giant_ui PRIVATE ${font_cpp})
 giant_module_tests(ui
   SOURCES
     tests/test_ui.cpp
+    tests/test_glyphs.cpp
     tests/test_screen.cpp
     tests/test_hud.cpp
 )
