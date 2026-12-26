@@ -1,4 +1,2 @@
 on a road rain gathers
-still water mirrors
-a mirror shows what is behind the camera
 render: d3d12 a laid instance a few centimetres under
