@@ -115,7 +115,7 @@ def main() -> int:
             report({"step": f"A_{name}", "loose": p["loose_pieces"], "chunks": p.get("chunks"), "stump": round(max(tops), 2), "tall": tall,
                     "active": p.get("active")})
             # (A post's strands reach the ground from where it was struck: it may leave no stump.)
-            check((0.1 * tall if tall > 4 else 0.0) < max(tops) < 0.75 * tall, f"A: {name}: {max(tops)} of {tall} m stand")
+            check((0.1 * tall if tall > 4 else -0.01) < max(tops) < 0.75 * tall, f"A: {name}: {max(tops)} of {tall} m stand")
             tool("delete_entities", {"ids": [id_]})
             tool("simulate", {"on": False})
             tool("simulate", {"on": True})
