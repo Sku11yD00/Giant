@@ -3159,6 +3159,7 @@ private:
     // The same four with the sun's shadows from cs_sun, or none (resolve.slang's g_lean: no soft lookup).
     rhi::PipelineHandle m_resolve_lean;
     rhi::PipelineHandle m_resolve_direct_lean;
+    rhi::PipelineHandle m_mirror_pass; // a mirrored view shaded (resolve.slang ps_mirror)
     rhi::PipelineHandle m_resolve_spread_lean;
     rhi::PipelineHandle m_resolve_direct_spread_lean;
     rhi::PipelineHandle m_subsurface_pass;
