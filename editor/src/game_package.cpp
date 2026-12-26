@@ -365,8 +365,16 @@ WorldFiles world_files(const fs::path& world_folder, const fs::path& working_fol
         for (const Json& font : world["ui_fonts"]) {
             if (!font.is_object() || !font.contains("path") || !font["path"].is_string()) continue;
             const std::string path = font["path"].get<std::string>();
-            std::error_code ec;
-            if (!fs::is_regular_file(working_folder / path_from_utf8(path), ec)) out.gone.push_back(path);
+            bool there = false;
+            // (A name on another machine is never looked for: names_in.)
+            if (!path.starts_with("//") && !path.starts_with("\\\\")) {
+                try {
+                    std::error_code ec;
+                    there = fs::is_regular_file(working_folder / path_from_utf8(MeshLibrary::normalize(path)), ec);
+                } catch (const std::exception&) { // (no path)
+                }
+            }
+            if (!there && std::find(out.gone.begin(), out.gone.end(), path) == out.gone.end()) out.gone.push_back(path);
         }
     }
     follow_gltf(working_folder, files, outside, out.unread);

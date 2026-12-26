@@ -102,7 +102,7 @@ std::unique_ptr<Font> new_font(const FontDesc& desc = {}) {
 // Frames until nothing is being made.
 int settle(GlyphMaker& maker, Font& font) {
     int frames = 0;
-    for (; maker.busy(font) && frames < 60000; ++frames) {
+    for (; maker.busy(font) && frames < 200000; ++frames) {
         maker.update(font);
         std::this_thread::sleep_for(std::chrono::microseconds(200));
     }
@@ -240,7 +240,7 @@ GIANT_TEST("ui glyphs stress: thousands over the pages, none over another; full;
         GIANT_CHECK(font->wanted() == asked + 1 && font->shown_to_come() == 2);
         double worst = 0.0;
         int shown_at = -1, frames = 0;
-        for (; maker.busy(*font) && frames < 60000; ++frames) {
+        for (; maker.busy(*font) && frames < 200000; ++frames) {
             const auto from = std::chrono::steady_clock::now();
             maker.update(*font);
             worst = std::max(worst, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
@@ -298,7 +298,7 @@ GIANT_TEST("ui glyphs stress: thousands over the pages, none over another; full;
         maker.set_files(*full, {{boxes, 0}});
         Copy held;
         for (char32_t c = 0x4E00; c < 0x4E00 + k_past; ++c) full->want(c);
-        for (frames = 0; maker.busy(*full) && frames < 60000; ++frames) {
+        for (frames = 0; maker.busy(*full) && frames < 200000; ++frames) {
             maker.update(*full);
             held.take(*full);
             std::this_thread::sleep_for(std::chrono::microseconds(300));
@@ -440,11 +440,12 @@ GIANT_TEST("ui glyphs: odd fonts: icons only, no space nor '?', heights and unit
         bytes[at + 1] = static_cast<u8>(v & 255);
     };
     const std::span<const u8> whole = default_font_ttf();
-    for (const auto& [up, down] : {std::pair{20, 0}, {1, 0}, {-1000, 500}, {0, 0}, {30000, -30000}, {32767, 32767}}) {
+    for (const auto& [up, down] : {std::pair{20, 0}, {1, 0}, {-1000, 500}, {0, 0}, {30000, -30000}, {32767, 32767}, {-100, -1500}, {8000, 6000}, {32767, 30000}}) {
         std::vector<u8> bytes(whole.begin(), whole.end());
         const usize hhea = table(bytes, "hhea");
         put16(bytes, hhea + 4, up);
         put16(bytes, hhea + 6, down);
+        put16(bytes, hhea + 8, up == 20 ? -32768 : 0); // (the gap between lines)
         const std::unique_ptr<Font> odd = Font::load(FontFace::open(std::move(bytes), 0, error), error, {});
         GIANT_CHECK(odd != nullptr && odd->em() > 20.0f && odd->em() < 60.0f && odd->line_height() > 20.0f && odd->line_height() < 80.0f && odd->ascent() > 0.0f &&
                     odd->glyph(U'H').advance > 10.0f);

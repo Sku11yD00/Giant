@@ -48,6 +48,7 @@ struct GameUi::Reading {
     };
     std::vector<Made> made;
     std::atomic<bool> done{false}, stop{false};
+    bool grows = false; // (someone makes what it lacks)
 
     void run() {
         made.resize(asked.size());
@@ -55,7 +56,7 @@ struct GameUi::Reading {
             try {
                 if (const std::shared_ptr<const ui::FontFace> face = read_ui_font(asked[i].path, made[i].error)) {
                     made[i].font = ui::Font::load(face, made[i].error);
-                    if (made[i].font != nullptr) made[i].font->grow(true); // (its tables made here)
+                    if (made[i].font != nullptr) made[i].font->grow(grows); // (its tables made here)
                 }
             } catch (const std::exception& e) { // (no memory for it)
                 made[i].error = e.what();
@@ -208,11 +209,42 @@ void GameUi::set_glyph_files() {
     });
 }
 
-void GameUi::follow_fonts(const world::Scene& scene) {
+namespace {
+
+std::vector<std::pair<i64, u64>> stamps_of(const std::vector<world::UiFont>& fonts) {
+    std::vector<std::pair<i64, u64>> out;
+    for (const world::UiFont& f : fonts) {
+        std::error_code ec;
+        std::pair<i64, u64> stamp{0, 0};
+        try {
+            const std::filesystem::path path = path_from_utf8(f.path);
+            const auto size = std::filesystem::file_size(path, ec);
+            if (!ec) stamp.second = size;
+            const auto time = std::filesystem::last_write_time(path, ec);
+            if (!ec) stamp.first = static_cast<i64>(time.time_since_epoch().count());
+        } catch (const std::exception&) { // (no path: no file)
+        }
+        out.push_back(stamp);
+    }
+    return out;
+}
+
+} // namespace
+
+void GameUi::follow_fonts(const world::Scene& scene, u64 generation) {
     if (m_own.font == nullptr) return;
     std::erase_if(m_leaving, [](Typeface& face) { return face.glyphs == nullptr || face.glyphs->stopped(); });
     if (m_reading != nullptr && m_reading->done.load(std::memory_order_acquire)) (void)put_on_fonts();
-    if (scene.ui_fonts == m_fonts_asked && (scene.ui_fonts_revision == m_fonts_revision || scene.ui_fonts.empty())) return;
+    const bool same = scene.ui_fonts == m_fonts_asked, other_scene = generation != m_fonts_generation;
+    m_fonts_generation = generation;
+    if (same && scene.ui_fonts.empty()) return;
+    if (same && !other_scene && scene.ui_fonts_revision == m_fonts_revision) return;
+    std::vector<std::pair<i64, u64>> stamps = stamps_of(scene.ui_fonts);
+    if (same && other_scene && stamps == m_fonts_stamps) {
+        m_fonts_revision = scene.ui_fonts_revision;
+        return;
+    }
+    m_fonts_stamps = std::move(stamps);
     m_fonts_asked = scene.ui_fonts;
     m_fonts_revision = scene.ui_fonts_revision;
     m_fonts.clear();
@@ -222,6 +254,7 @@ void GameUi::follow_fonts(const world::Scene& scene) {
     m_coming.clear();
     m_reading = std::make_shared<Reading>(); // (one still being read finishes for nobody)
     m_reading->asked = m_fonts_asked;
+    m_reading->grows = m_jobs != nullptr;
     if (m_fonts_asked.empty() || m_jobs == nullptr) {
         m_reading->run();
         while (!put_on_fonts()) {}
@@ -638,8 +671,10 @@ void GameUi::update(const EditorState& state, double seconds, float width, float
     }
     const float s = m_scale;
     // A game that has just begun: its text comes in its own typeface, not first in the engine's (two seconds at most).
+    // (One with none so far has shown its text: it stays while its first are read.)
+    if (state.game_mode && m_reading == nullptr) m_any_yet = true;
     m_canvas.text_hidden = state.game_mode && !m_any_yet && m_reading != nullptr && m_first_wait < 2.0;
-    if (m_canvas.text_hidden) m_first_wait += seconds;
+    if (m_canvas.text_hidden) m_first_wait += std::clamp(seconds, 0.001, 0.1); // (a slow frame is not all of it)
     m_canvas.begin(width, height, *m_font);
     const float cx = std::round(0.5f * width), cy = std::round(0.5f * height);
 

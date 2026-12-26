@@ -25,6 +25,7 @@ struct GlyphMaker::Shared {
         std::string path;
         std::once_flag once;
         std::shared_ptr<const std::vector<u8>> bytes;
+        std::atomic<bool> failed{false}; // read, and it could not be
         // The one of `path`, as long as any maker has it.
         static std::shared_ptr<Bytes> of(const std::string& path) {
             static std::mutex s_mutex;
@@ -32,7 +33,7 @@ struct GlyphMaker::Shared {
             const std::lock_guard lock(s_mutex);
             std::weak_ptr<Bytes>& held = s_files[path];
             std::shared_ptr<Bytes> b = held.lock();
-            if (b == nullptr) {
+            if (b == nullptr || b->failed) { // (tried again: it may have been held by another program)
                 b = std::make_shared<Bytes>();
                 b->path = path;
                 held = b;
@@ -64,7 +65,10 @@ struct GlyphMaker::Shared {
     }
 
     static void open(Other& o) {
-        std::call_once(o.from->once, [&] { read(*o.from); });
+        std::call_once(o.from->once, [&] {
+            read(*o.from);
+            o.from->failed = o.from->bytes == nullptr;
+        });
         if (o.from->bytes == nullptr) return;
         std::string why;
         o.face = FontFace::open(o.from->bytes, o.file.index, why);

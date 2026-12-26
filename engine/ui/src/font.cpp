@@ -327,10 +327,11 @@ std::unique_ptr<Font> Font::load(std::shared_ptr<const FontFace> face, std::stri
     stbtt_GetFontVMetrics(&info, &ascent, &descent, &gap);
     f.m_ascent = static_cast<float>(ascent) * f.m_scale;
     f.m_descent = static_cast<float>(-descent) * f.m_scale;
-    f.m_line_height = static_cast<float>(ascent - descent + gap) * f.m_scale;
+    f.m_line_height = static_cast<float>(ascent - descent + std::max(gap, 0)) * f.m_scale;
     const float to_em = stbtt_ScaleForMappingEmToPixels(&info, 1.0f);
     float em = f.m_scale / to_em;
-    if (ascent - descent <= 0 || !std::isfinite(em) || em < 0.3f * desc.pixel_size || em > 2.5f * desc.pixel_size || f.m_line_height > 4.0f * desc.pixel_size) {
+    if (ascent <= 0 || ascent - descent <= 0 || !std::isfinite(em) || em < 0.25f * desc.pixel_size || em > 2.5f * desc.pixel_size ||
+        f.m_line_height > 4.0f * desc.pixel_size || std::fabs(f.m_descent) > 3.0f * em || f.m_ascent > 3.5f * em) {
         // (Its line's height is not its letters': an icon font's, or a broken one's. The usual, by its em.)
         em = 0.85f * desc.pixel_size;
         f.m_scale = em * to_em;

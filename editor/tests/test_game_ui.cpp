@@ -508,10 +508,11 @@ GIANT_TEST("game ui: the game's own typefaces, text's and titles', read on a job
     t.usage = rhi::TextureUsage::render_target;
     const rhi::TextureHandle target = device->create_texture(t);
     double worst = 0.0;
+    u64 generation = 1;
     const auto frame = [&] {
         const auto from = std::chrono::steady_clock::now();
         translations.update(state.scene, 1, "", game_ui.values);
-        game_ui.follow_fonts(state.scene);
+        game_ui.follow_fonts(state.scene, generation);
         game_ui.follow_language(translations, state.scene);
         game_ui.update(state, 1.0 / 60.0, 640.0f, 360.0f);
         rhi::CommandList* cmd = device->begin_frame(nullptr);
@@ -576,6 +577,47 @@ GIANT_TEST("game ui: the game's own typefaces, text's and titles', read on a job
     GIANT_CHECK(run("set_ui_font", {{"path", body}}).ok && state.scene.ui_fonts == both);
     settle();
     GIANT_CHECK(game_ui.font() != engines && game_ui.fonts()[1].error.empty());
+    // Another scene with the same list: read again only if a file changed.
+    const ui::Font* held = game_ui.font();
+    ++generation;
+    frame();
+    GIANT_CHECK(!game_ui.fonts_coming() && game_ui.font() == held);
+    {
+        std::vector<u8> longer(roboto.begin(), roboto.end());
+        longer.push_back(0);
+        (void)write("body.ttf", longer);
+    }
+    frame();
+    GIANT_CHECK(!game_ui.fonts_coming());
+    ++generation;
+    frame();
+    GIANT_CHECK(game_ui.fonts_coming());
+    settle();
+    GIANT_CHECK(game_ui.fonts()[1].font == game_ui.font());
+    // A game that begins: no text until its typefaces are on, then it; in one that had none, text stays as they come.
+    {
+        GameUi first(device.get(), &jobs), later(device.get(), &jobs);
+        EditorState game;
+        game.physics = &physics;
+        game.play = &play;
+        game.game_mode = true;
+        const world::Scene none;
+        const auto step = [&](GameUi& ui, const world::Scene& scene) {
+            ui.follow_fonts(scene, 1);
+            ui.update(game, 5.0, 640.0f, 360.0f); // (a slow first frame does not use the wait up)
+            return ui.vertices();
+        };
+        const std::string_view words = R"({"type": "text", "text": "Hello"})";
+        GIANT_CHECK(first.load_screen("s", words, 0, why) && later.load_screen("s", words, 0, why));
+        const usize bare = step(first, state.scene), said = step(later, none);
+        GIANT_CHECK(first.fonts_coming() && said == bare + 5 * 4 && step(later, state.scene) == said && later.fonts_coming());
+        for (int i = 0; i < 20000 && (first.fonts_coming() || later.fonts_coming()); ++i) {
+            first.follow_fonts(state.scene, 1);
+            later.follow_fonts(state.scene, 1);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        GIANT_CHECK(step(first, state.scene) == said && step(later, state.scene) == said);
+    }
     // Changed every few frames, drawn all the while.
     for (int i = 0; i < 60; ++i) {
         state.scene.ui_fonts = i % 3 == 0 ? both : i % 3 == 1 ? std::vector<world::UiFont>{both[1]} : std::vector<world::UiFont>{};

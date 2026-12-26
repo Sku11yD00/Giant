@@ -183,7 +183,8 @@ public:
     usize letters_to_come() const;
     // The game's own typefaces (world::Scene::ui_fonts): read and made on a job when they change, put on once all
     // are (the ones before shown till then). Each frame, before follow_language.
-    void follow_fonts(const world::Scene& scene);
+    // `generation`: another scene's (EditorState::scene_generation) has its files looked at again, if they changed.
+    void follow_fonts(const world::Scene& scene, u64 generation);
     // Of each asked for: whether it is on, still coming (neither), or why it cannot be.
     struct FontStatus {
         std::string name, path, error;
@@ -245,7 +246,9 @@ private:
     struct Reading; // the game's fonts being read on a job
     std::shared_ptr<Reading> m_reading;
     std::vector<world::UiFont> m_fonts_asked;
-    u64 m_fonts_revision = 0;
+    u64 m_fonts_revision = 0, m_fonts_generation = 0;
+    // Of each file asked for as it was read: when written, how long.
+    std::vector<std::pair<i64, u64>> m_fonts_stamps;
     std::vector<Typeface> m_coming;  // read, their textures made one a frame
     std::vector<Typeface> m_leaving; // let go of, the few letters being made not yet given up
     double m_first_wait = 0.0;       // seconds a game's first typefaces were waited for, its text not drawn
