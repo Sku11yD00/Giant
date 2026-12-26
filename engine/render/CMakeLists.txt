@@ -74,6 +74,7 @@ giant_shaders(render
     shaders/resolve.slang:ps_direct_spread:pixel:resolve_direct_spread_ps
     shaders/resolve.slang:ps_main_lean:pixel:resolve_lean_ps
     shaders/resolve.slang:ps_direct_lean:pixel:resolve_direct_lean_ps
+    shaders/resolve.slang:ps_mirror:pixel:resolve_mirror_ps
     shaders/resolve.slang:ps_spread_lean:pixel:resolve_spread_lean_ps
     shaders/resolve.slang:ps_direct_spread_lean:pixel:resolve_direct_spread_lean_ps
     shaders/reflect.slang:vs_main:vertex:reflect_vs

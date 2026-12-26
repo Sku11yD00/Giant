@@ -3120,6 +3120,7 @@ private:
     rhi::TextureHandle m_particle_reveal;
     rhi::TextureHandle m_particle_light;      // the frame's size: the light with them over it
     bool m_particles_ready = false;           // those three made for this size
+    rhi::PipelineHandle m_mirror_pass; // a mirrored view shaded (resolve.slang ps_mirror)
     rhi::PipelineHandle m_resolve_direct; // shading without screen reflections: m_radiance alone
     // After shading (post.slang): auto exposure's histogram, bloom, exposure and tone mapping.
     rhi::PipelineHandle m_histogram_clear;
