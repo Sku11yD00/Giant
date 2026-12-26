@@ -1488,7 +1488,7 @@ int run(const Options& options) {
         state.water_swell = world::swell_most(swell);
         // The water's surfaces: drawn in the lit view with the water on,
         // in the voxel world (lakes and rivers) whatever is drawn.
-        water_meshes.update(state.scene.water);
+        water_meshes.update(state.scene.water, [&state](double x, double z) { return state.scene.terrain.height_at(x, z); });
         water_meshes.set_cut(water_wake.cut()); // (the water that moves is drawn there instead)
         input.water_sim = water_wake.input();
         input.water_vertices = water_meshes.vertices();
@@ -1928,7 +1928,8 @@ int run(const Options& options) {
         if (!play.playing()) editor::place_loaded(commands, state); // what was dropped before its file was read
         thumbnails.new_frame();
         ui->set_theme(state.layout.theme());
-        ui->set_ui_scale(state.layout.settled_ui_scale(static_cast<float>(window->point_height()), std::chrono::duration<double>(clock::now().time_since_epoch()).count()));
+        ui->set_ui_scale(state.layout.settled_ui_scale(static_cast<float>(window->point_height()), std::chrono::duration<double>(clock::now().time_since_epoch()).count(),
+                                                       window->point_scale()));
         ui->begin_frame(delta, input);
         // A menu over play takes the mouse and keys (Esc opens the pause menu).
         const float pixels_per_point = window->point_width() > 0
@@ -2463,7 +2464,7 @@ int run(const Options& options) {
                 [&pw](const DVec3& p) { return editor::WeatherEffects::sheltered_in(pw, p); });
         }
         // Waterfalls' mist and spray (their own share of the births).
-        water_falls.update(effects, state.scene.water, water_meshes.version(), state.camera.position, game_delta,
+        water_falls.update(effects, water_meshes.met(), water_meshes.version(), state.camera.position, game_delta,
                            {river_below.running() ? std::string_view(river_below.river()) : std::string_view(),
                             [&river_below](usize point) { return river_below.flow_at(point); }});
         // Spray where the breakers' lips land (the highest visible sea with surf; the waterfalls' setting and

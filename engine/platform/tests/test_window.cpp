@@ -135,6 +135,10 @@ GIANT_TEST("platform: a size change is reported once") {
     // The dummy driver has no high-DPI scaling, so points equal pixels.
     GIANT_CHECK(window->point_width() == 400);
     GIANT_CHECK(window->point_height() == 300);
+    GIANT_CHECK(window->point_scale() == 1.0f); // (no display scaling under the dummy driver)
+    GIANT_CHECK(platform::Window::point_scale(1.5f, 1.0f) == 1.5f); // Windows at 150%
+    GIANT_CHECK(platform::Window::point_scale(2.0f, 2.0f) == 1.0f); // a Mac's: its points are bigger already
+    GIANT_CHECK(platform::Window::point_scale(0.0f, 1.0f) == 1.0f && platform::Window::point_scale(1.0f, 0.0f) == 1.0f);
 }
 
 GIANT_TEST("platform: minimise and restore are tracked") {
