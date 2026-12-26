@@ -141,6 +141,8 @@ public:
     const world::WorldIndex& index() const { return m_index; }
     // What the world's mods changed as it was opened (mods.h); none when no world is open.
     const ModsLaid& mods_laid() const { return m_mods; }
+    // A mod's kit cut again as its file is now: still the mod's, not a change of the person's.
+    void mods_kit_cut_again(const world::Kit& was, const world::Kit& now);
 
     // The samples a side of the terrain tiles in the world's files, while
     // any file holds one (the scene's terrain must use the same).

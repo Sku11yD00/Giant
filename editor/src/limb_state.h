@@ -60,6 +60,30 @@ inline constexpr u32 k_limbs_a_frame = 24;
 inline constexpr u32 k_limbs_again_a_frame = 16; // of them, made again at a new size at most
 inline constexpr double k_hull_shapes_ms = 1.0;   // a frame's time for making hull shapes (each once a file)
 inline constexpr float k_hull_rounding = 0.01f;   // a hull shape's corners rounded by this much of its size
+// A limb strikes (sim::PhysicsWorld::set_striker: kicks, walking into a wall) as if it were this many
+// times its own mass (its flesh at the density of water): the leg and the body behind a shin.
+inline constexpr float k_strike_share = 3.0f;
+
+// A giant's limb this frame, as what it strikes is met (LimbState::sweeps): its capsule's ends `a`
+// and `b` (a hull's: its middle, with the radius round it), its radius, the mass it strikes with
+// (kg: k_strike_share times its own) and its middle's velocity (m/s, over the frame). For things
+// with no body while they stand (roadside props, rocks): met against these, they come alive.
+struct LimbSweep {
+    world::EntityId giant = 0;
+    DVec3 a{};
+    DVec3 b{};
+    float radius = 0.0f;
+    float mass = 0.0f;
+    Vec3 velocity{};
+};
+// The blow a limb gives at `point` on a surface facing `normal` (out of it, toward the limb; zero:
+// head on): its mass times its closing speed there, N s, as the physics gives a building on a first
+// contact, and the way it pushes (the limb's velocity, along it; none when it moves away).
+struct LimbBlow {
+    float blow = 0.0f;
+    Vec3 direction{};
+};
+LimbBlow limb_blow(const LimbSweep& sweep, const DVec3& point, const Vec3& normal);
 
 class LimbState {
 public:
@@ -80,6 +104,7 @@ public:
         const WalkerState* walkers = nullptr;
         const HandState* hands = nullptr;
         DVec3 focus{}; // the nearest giants to here come first when there are too many
+        double seconds = 0.0; // the game's time this frame (the limbs' velocities: 0, none)
     };
     struct Stats {
         u32 giants = 0;   // with limb bodies now
@@ -102,6 +127,8 @@ public:
     world::EntityId owner(sim::BodyId body) const;
     // How many bodies an entity has now.
     u32 bodies_of(world::EntityId id) const;
+    // The limbs with bodies, as this frame's update sent them (none while not simulating).
+    const std::vector<LimbSweep>& sweeps() const { return m_sweeps; }
 
 private:
     struct Limb {
@@ -153,6 +180,7 @@ private:
     std::vector<u8> m_covered;
     Stats m_stats;
     u64 m_scene = 0;
+    std::vector<LimbSweep> m_sweeps;
 };
 
 } // namespace giant::editor

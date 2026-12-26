@@ -198,6 +198,13 @@ GIANT_TEST("world streaming: cells play holds (something live in them) stay load
     pieces[crate].push_back(piece);
     live_cells(w.scene, lists, &pieces, live);
     GIANT_CHECK(live.size() == 2 && live.contains({40, 0}) && live.contains({42, 0}));
+    // One lying as the save has it holds nothing.
+    live_cells(w.scene, lists, &pieces, live, [&](world::EntityId id) { return id == crate; });
+    GIANT_CHECK(live.empty());
+    // A charge planted on something, and where something burns.
+    const LivePlace places[] = {{crate, {2700.0, 1.0, 20.0}}, {0, {-10.0, 0.0, 5.0}}, {0, {std::nan(""), 0.0, 0.0}}};
+    hold_places(w.scene, places, live);
+    GIANT_CHECK(live.size() == 3 && live.contains({40, 0}) && live.contains({42, 0}) && live.contains({-1, 0}));
 }
 
 GIANT_TEST("world streaming: cells with unsaved edits stay until saved") {
@@ -1532,9 +1539,24 @@ GIANT_TEST("world streaming: unsaved weather, lighting, kits or scatter keep ope
     GIANT_CHECK(!e.run("open_world", {{"folder", e.folder()}}));
     GIANT_CHECK(e.run("save_world"));
     GIANT_CHECK(!e.commands.execute("get_world").value["unsaved_settings"].get<bool>());
+    // Weather zones: the same, and there again when the world is opened.
+    e.state.scene.weather_zones.push_back({});
+    e.state.scene.weather_zones[0].name = "pass";
+    e.state.scene.weather_zones[0].weather.snow_cover = 1.0f;
+    const std::vector<world::WeatherZone> zones = e.state.scene.weather_zones;
+    GIANT_CHECK(e.commands.execute("get_world").value["unsaved_settings"].get<bool>());
+    GIANT_CHECK(e.run("save_world"));
+    GIANT_CHECK(!e.commands.execute("get_world").value["unsaved_settings"].get<bool>());
+    e.state.scene.weather_everywhere = true;
+    GIANT_CHECK(e.commands.execute("get_world").value["unsaved_settings"].get<bool>());
+    GIANT_CHECK(e.run("save_world"));
+    GIANT_CHECK(!e.commands.execute("get_world").value["unsaved_settings"].get<bool>());
+    e.state.scene.weather_everywhere = false;
+    e.state.scene.weather_zones.clear();
     e.state.scene.lighting.exposure = 2.0f;
     GIANT_CHECK(!e.run("open_world", {{"folder", e.folder()}}));
     GIANT_CHECK(e.run("open_world", {{"folder", e.folder()}, {"discard_unsaved", true}}));
+    GIANT_CHECK(e.state.scene.weather_zones == zones && e.state.scene.weather_everywhere);
     GIANT_CHECK(e.state.scene.weather.has_value() && e.state.scene.lighting.exposure == 1.0f);
 }
 

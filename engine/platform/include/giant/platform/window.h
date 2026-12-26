@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <span>
 #include <optional>
 #include <string>
 #include <vector>
@@ -121,6 +122,15 @@ public:
     bool wait_events(i32 timeout_ms);
 
     NativeWindow native() const;
+
+    // Shows a picture drawn by the processor, pixel_width() x pixel_height() of 0x00RRGGBB, rows top to
+    // bottom: for before a swap chain shows its first frame (after it, the system shows that one's
+    // alone). False when it cannot, or the size is another. end_pixels gives its memory back.
+    bool show_pixels(std::span<const u32> pixels, u32 width, u32 height);
+    void end_pixels();
+
+    // Off the screen for good, before the program ends (letting go of the device can take seconds).
+    void hide();
 
     // Asks the OS to resize (in points) or minimise the window. The change arrives as an
     // event in the next poll_events (used by tests and the editor's layouts).
