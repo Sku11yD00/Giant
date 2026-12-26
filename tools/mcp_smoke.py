@@ -1145,6 +1145,16 @@ def player_gate(tool, call, check):
     langs = tool("set_language", {"code": "en", "name": "English", "strings": {"line.hi": "Hi {n}"}})
     check(langs["languages"][0]["strings"] == 1, f"a language is added, got {langs}")
     tool("set_language", {"code": "fr", "name": "Francais", "strings": {"menu.resume": "Reprendre"}})
+    # Another alphabet's letters are made in the background, before they are shown.
+    tool("set_language", {"code": "ru", "name": "\u0420\u0443\u0441\u0441\u043a\u0438\u0439", "strings": {"line.hi": "\u041f\u0440\u0438\u0432\u0435\u0442"}})
+    for _ in range(2000):
+        font = tool("get_game_ui")["font"]
+        if font["to_come"] == 0 and font["added"] >= 6:
+            break
+        time.sleep(0.05)
+    check(font["to_come"] == 0 and font["added"] >= 6 and font["no_room"] == 0 and font["on_gpu"] is True,
+          f"Russian letters join the game's font, got {font}")
+    tool("remove_language", {"code": "ru"})
     menu = tool("set_game_settings", {"language": "fr"})
     check(menu["settings"]["language"] == "fr", f"the language is picked, got {menu['settings']}")
     call("ping")

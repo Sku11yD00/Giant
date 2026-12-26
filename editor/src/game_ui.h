@@ -32,6 +32,10 @@
 #include <string_view>
 #include <vector>
 
+namespace giant::world {
+class Scene;
+}
+
 namespace giant::editor {
 
 struct EditorState;
