@@ -34,3 +34,17 @@ giant_module_tests(core
     tests/test_ground_slump.cpp
     tests/test_ground_carve.cpp
 )
+
+# A program that logs one line and returns, hundreds of times: each ends as it says, none in a crash.
+if(GIANT_BUILD_TESTS)
+  add_executable(giant_log_exit tests/log_exit.cpp)
+  target_link_libraries(giant_log_exit PRIVATE giant::core)
+  giant_apply_warnings(giant_log_exit)
+  giant_apply_sanitizers(giant_log_exit)
+  find_package(Python3 COMPONENTS Interpreter)
+  if(Python3_FOUND)
+    add_test(NAME log_exit COMMAND Python3::Interpreter ${PROJECT_SOURCE_DIR}/tools/repeat_run.py
+             --runs 400 --seconds 90 --expect 1 --show $<TARGET_FILE:giant_log_exit>)
+    set_tests_properties(log_exit PROPERTIES TIMEOUT 170)
+  endif()
+endif()
