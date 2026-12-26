@@ -22,6 +22,7 @@
 #include <array>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -149,6 +150,9 @@ struct WindowPoint {
 std::optional<WindowPoint> project_to_window(const EditorCamera& camera, const DVec3& point, float width, float height);
 // The point `metres` ahead of the camera, where new things are put (+ Add, the asset browser).
 DVec3 ahead_of_camera(const EditorCamera& camera, double metres);
+// Where the Add menu puts what `command` makes: ahead_of_camera 5 m, but a whole building
+// (add_grey_box_building) 16 m ahead along the ground's plane, so it stands in view, not round the camera.
+DVec3 place_ahead(const EditorCamera& camera, std::string_view command);
 Mat4 handle_matrix(const world::Transform& transform, const DVec3& camera);
 world::Transform transform_from_handle(const Mat4& m, const DVec3& camera);
 Mat4 handle_view(const EditorCamera& camera);

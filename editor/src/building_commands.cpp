@@ -11,6 +11,7 @@
 #include "material_maps.h"
 #include "mesh_library.h"
 #include "play_state.h"
+#include "viewport_pick.h"
 
 #include "giant/core/assert.h"
 #include "giant/core/math.h"
@@ -1298,18 +1299,37 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
             if (kit.pieces.size() > world::k_max_kit_pieces) {
                 return CommandResult::failure("the module is too big for a kit's blocks: make it smaller");
             }
-            set.pieces.push_back({role, std::string(), kit.name, 1.0f});
+            // (Made anew, a set keeps its pieces' weights.)
+            float weight = 1.0f;
+            if (existing != nullptr) {
+                for (const BuildingPiece& p : existing->pieces) {
+                    if (p.kit == kit.name) weight = p.weight;
+                }
+            }
+            set.pieces.push_back({role, std::string(), kit.name, weight});
             const world::Kit* had = state.scene.find_kit(kit.name);
-            const bool own = existing != nullptr && std::any_of(existing->pieces.begin(), existing->pieces.end(),
-                                                                [&](const BuildingPiece& p) { return p.kit == kit.name; });
+            // Its own: the set's kit, or one left behind by a removed grey box of the name (blocks only, in no
+            // other set), so a removed grey box can be made again.
+            const bool kept = existing != nullptr && std::any_of(existing->pieces.begin(), existing->pieces.end(),
+                                                                 [&](const BuildingPiece& p) { return p.kit == kit.name; });
+            const bool left = had != nullptr && existing == nullptr &&
+                              std::all_of(had->pieces.begin(), had->pieces.end(), [](const world::KitPiece& k) { return k.mesh.empty(); }) &&
+                              std::none_of(sets.begin(), sets.end(), [&](const BuildingSet& b) {
+                                  return std::any_of(b.pieces.begin(), b.pieces.end(), [&](const BuildingPiece& p) { return p.kit == kit.name; });
+                              });
+            const bool own = kept || left;
             if (had != nullptr && !own) {
                 return CommandResult::failure("a kit named \"" + kit.name + "\" is already something else: give the set another name");
             }
             before->kits.emplace_back(kit.name, had != nullptr ? std::optional<world::Kit>(*had) : std::nullopt);
             kits->push_back(std::move(kit));
         }
-        if (existing != nullptr) *existing = set;
-        else sets.push_back(set);
+        if (existing != nullptr) {
+            set.breakable = existing->breakable;
+            *existing = set;
+        } else {
+            sets.push_back(set);
+        }
         // (Only its own kits are kept for undo, not every kit of the scene.)
         auto sets_before = std::make_shared<std::vector<BuildingSet>>(state.scene.building_sets);
         auto sets_after = std::make_shared<std::vector<BuildingSet>>(std::move(sets));
@@ -1394,10 +1414,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                  }
              }
              // (A grey-box set's kits are cut to its module: a new module is a new grey box.)
-             const bool grey = !set->pieces.empty() && std::all_of(set->pieces.begin(), set->pieces.end(), [&](const BuildingPiece& p) {
-                 return p.kit == kit_name(set->name, world::to_string(p.role));
-             });
-             if (grey && (args.contains("width") || args.contains("height") || args.contains("thickness"))) {
+             if (is_grey_box_set(*set) && (args.contains("width") || args.contains("height") || args.contains("thickness"))) {
                  return CommandResult::failure("a grey-box set's kits are made to its module: make_grey_box_set with replace: "
                                                "true and the new size");
              }
@@ -1814,8 +1831,9 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
         {"add_grey_box_building",
          "Puts a grey-box house at `position` [x, y, z] (the Add menu's Buildings > Grey-box building): the grey-box "
          "set made first if the scene has none (make_grey_box_set), then build_building round a 12 x 8 m outline on "
-         "its grid centred there, 2 storeys with windows, a door, stairs and a gable roof. One undo step. Returns "
-         "what build_building does, and `id` its first piece.",
+         "its grid centred there and dropped onto the ground or whatever stands under it, 2 storeys with windows, a "
+         "door, stairs and a gable roof. One undo step. Returns what build_building does, and `id` its first piece "
+         "(what the Add menu selects).",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", {"position"}},
@@ -1829,8 +1847,11 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
              }
              const BuildingSet* set = find_set(state.scene.building_sets, name);
              const double w = static_cast<double>(set->width);
-             const auto p = args["position"].get<std::vector<double>>();
-             // (Its corner on the set's grid, the house round the point.)
+             auto p = args["position"].get<std::vector<double>>();
+             // On the ground (or what stands) under the point, its corner on the set's grid, the house round it.
+             const DropHit below = drop_point(state.scene, state.meshes,
+                                              Ray{DVec3{p[0], p[1] + 0.5, p[2]}, Vec3{0.0f, -1.0f, 0.0f}});
+             if (!below.in_air) p[1] = below.point.y;
              const double x = std::round((p[0] - 1.5 * w) / w) * w;
              const double z = std::round((p[2] - w) / w) * w;
              const Json points = Json::array({Json::array({x, p[1], z}), Json::array({x + 3 * w, p[1], z}),
@@ -1839,6 +1860,33 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
              if (r.ok && !r.value["ids"].empty()) r.value["id"] = r.value["ids"][0];
              return r;
          }});
+}
+
+bool is_grey_box_set(const BuildingSet& set) {
+    return !set.pieces.empty() && std::all_of(set.pieces.begin(), set.pieces.end(), [&](const BuildingPiece& p) {
+        return p.mesh.empty() && p.kit == kit_name(set.name, world::to_string(p.role));
+    });
+}
+
+std::string building_set_name_for(const std::vector<BuildingSet>& sets, const std::string& folder, bool* replace) {
+    std::string trimmed = folder;
+    while (trimmed.size() > 1 && (trimmed.back() == '/' || trimmed.back() == '\\')) trimmed.pop_back();
+    const std::string dir = MeshLibrary::normalize(trimmed);
+    std::string base = path_to_utf8(path_from_utf8(dir).filename());
+    if (base.empty() || base == "." || base == "..") base = "building set";
+    const auto from_here = [&](const BuildingSet& s) {
+        return std::any_of(s.pieces.begin(), s.pieces.end(), [&](const BuildingPiece& p) {
+            return !p.mesh.empty() && path_to_utf8(path_from_utf8(p.mesh).parent_path()) == dir;
+        });
+    };
+    for (usize n = 1;; ++n) {
+        const std::string name = n == 1 ? base : base + " " + std::to_string(n);
+        const auto s = std::find_if(sets.begin(), sets.end(), [&](const BuildingSet& b) { return b.name == name; });
+        if (s == sets.end() || from_here(*s)) {
+            if (replace != nullptr) *replace = s != sets.end();
+            return name;
+        }
+    }
 }
 
 } // namespace giant::editor

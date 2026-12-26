@@ -129,6 +129,9 @@ private:
         float pitch = 0.0f;
         std::string problem; // why it would not build
         std::string roof_shape;
+        u32 windows = 0;
+        bool door = false, stairs = false;
+        u64 changes = 0; // the scene's (a set's pieces edited plan anew)
     };
     BuildPlan m_build_plan;
 };

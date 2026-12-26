@@ -1148,4 +1148,44 @@ GIANT_TEST("building editor places: a grey-box house from the Add menu in one un
     const world::Entity& any = f.state.scene.entities().front();
     const std::optional<PlacedPiece> of = building_piece_of(f.state.scene, any);
     GIANT_CHECK(of.has_value() && of->set->name == "grey box");
+    GIANT_CHECK(is_grey_box_set(*of->set));
+    // set_viewport_tool's answer carries the new options.
+    for (const char* key : {"build_roof_shape", "build_windows", "build_door", "build_stairs"}) GIANT_CHECK(t.value.contains(key));
+}
+
+GIANT_TEST("building editor places: the house stands on the ground, a removed grey box is made again, folder sets keep apart") {
+    Fixture f;
+    // Asked for at eye height (the Add menu's point ahead): the house's lowest piece sits on the ground.
+    GIANT_CHECK(f.run("add_grey_box_building", {{"position", {0.0, 7.5, -16.0}}}).ok);
+    double lowest = 1e300;
+    for (const world::Entity& e : f.state.scene.entities()) lowest = std::min(lowest, e.transform.position.y);
+    GIANT_CHECK(std::abs(lowest) < 1e-6);
+    // The grey box's module changed by making it again keeps its weights and breakable.
+    std::vector<world::BuildingPiece> pieces = f.state.scene.building_sets[0].pieces;
+    pieces[0].weight = 3.0f;
+    Json list = Json::array();
+    for (const world::BuildingPiece& p : pieces) list.push_back({{"role", world::to_string(p.role)}, {"kit", p.kit}, {"weight", p.weight}});
+    GIANT_CHECK(f.run("set_building_set", {{"name", "grey box"}, {"pieces", list}, {"breakable", false}}).ok);
+    GIANT_CHECK(!f.run("set_building_set", {{"name", "grey box"}, {"width", 3.0}}).ok);
+    GIANT_CHECK(f.run("make_grey_box_set", {{"replace", true}, {"width", 3.0}}).ok);
+    GIANT_CHECK(f.state.scene.building_sets[0].width == 3.0f && f.state.scene.building_sets[0].pieces[0].weight == 3.0f &&
+                !f.state.scene.building_sets[0].breakable);
+    // Removed (its kits left for what was built), it can be made again, and so can the Add menu's house.
+    GIANT_CHECK(f.run("remove_building_set", {{"name", "grey box"}}).ok);
+    GIANT_CHECK(f.run("make_grey_box_set", Json::object()).ok);
+    GIANT_CHECK(f.run("remove_building_set", {{"name", "grey box"}}).ok);
+    GIANT_CHECK(f.run("add_grey_box_building", {{"position", {60.0, 0.0, 0.0}}}).ok);
+    // Folders' sets: a folder's own set again, another folder of the same name a new name.
+    world::BuildingSet from_a;
+    from_a.name = "walls";
+    from_a.pieces.push_back({world::BuildingRole::wall, "assets/a/walls/Wall.glb", std::string(), 1.0f});
+    std::vector<world::BuildingSet> sets{from_a};
+    bool replace = false;
+    GIANT_CHECK(building_set_name_for(sets, "assets/a/walls/", &replace) == "walls" && replace);
+    GIANT_CHECK(building_set_name_for(sets, "assets/b/walls", &replace) == "walls 2" && !replace);
+    GIANT_CHECK(building_set_name_for(sets, "assets/c/doors", &replace) == "doors" && !replace);
+    world::BuildingSet grey;
+    grey.name = "grey box";
+    sets.push_back(grey);
+    GIANT_CHECK(building_set_name_for(sets, "art/grey box", &replace) == "grey box 2" && !replace);
 }

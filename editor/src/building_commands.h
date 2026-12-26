@@ -88,6 +88,14 @@ private:
 };
 std::optional<PlacedPiece> building_piece_of(const world::Scene& scene, const world::Entity& e, PieceLookup* lookup = nullptr);
 
+// Whether `set` is a grey-box set (make_grey_box_set): every piece its own kit "<set>: <role>", cut to the
+// set's module (so a new module is make_grey_box_set again, not set_building_set).
+bool is_grey_box_set(const world::BuildingSet& set);
+// The name a set made from the mesh files in `folder` takes: the folder's own name, or when a set of that
+// name came from another folder, the first free "<name> 2", "<name> 3"... `replace` (if given) says whether
+// the name is that folder's own set already (make_building_set's replace).
+std::string building_set_name_for(const std::vector<world::BuildingSet>& sets, const std::string& folder, bool* replace);
+
 // How a building is topped (build_building): `automatic` a gable roof on a four-sided outline with
 // right angles, else flat.
 enum class RoofKind : u8 { automatic, none, flat, gable };

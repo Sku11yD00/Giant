@@ -228,11 +228,10 @@ ai::Json fill_ahead(const ai::Json& args, const EditorState& state) {
 }
 
 bool run_find_hit(const FindHit& hit, ai::CommandRegistry& registry, EditorState& state, std::string* why) {
-    const DVec3 at = ahead_of_camera(state.camera, 5.0);
-    const ai::Json ahead = {at.x, at.y, at.z};
     ai::Json id;
     for (const FindStep& step : hit.steps) {
-        const ai::CommandResult r = registry.execute(step.command, fill_in(step.args, ahead, id), {});
+        const DVec3 at = place_ahead(state.camera, step.command);
+        const ai::CommandResult r = registry.execute(step.command, fill_in(step.args, ai::Json{at.x, at.y, at.z}, id), {});
         if (!r.ok) {
             if (why != nullptr) *why = step.command + ": " + r.error;
             return false;

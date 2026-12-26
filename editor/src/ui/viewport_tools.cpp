@@ -219,7 +219,7 @@ void ViewportTools::draw_build(bool in_view) {
     }
     if (set == sets.end()) {
         m_build_points.clear();
-        if (in_view) say("No building set: right-click Build to make a grey-box set", IM_COL32(240, 190, 80, 235));
+        if (in_view) say("No building set: the arrow beside Build makes a grey-box set", IM_COL32(240, 190, 80, 235));
         return;
     }
     // Another tool has the mouse (a brush, the path pen): Build waits.
@@ -264,9 +264,12 @@ void ViewportTools::draw_build(bool in_view) {
     // the walls cut to fit, said beside the pointer.
     if (!(m_build_plan.at == at) || m_build_plan.points != m_build_points.size() || m_build_plan.room != building_mode ||
         m_build_plan.set != set->name || m_build_plan.width != set->width || m_build_plan.storeys != tool.build_storeys ||
-        m_build_plan.roof != tool.build_roof || m_build_plan.pitch != tool.build_pitch || m_build_plan.roof_shape != tool.build_roof_shape) {
+        m_build_plan.roof != tool.build_roof || m_build_plan.pitch != tool.build_pitch || m_build_plan.roof_shape != tool.build_roof_shape ||
+        m_build_plan.windows != tool.build_windows || m_build_plan.door != tool.build_door || m_build_plan.stairs != tool.build_stairs ||
+        m_build_plan.changes != m_commands.changes()) {
         m_build_plan = {at, m_build_points.size(), building_mode, set->name, set->width, 0, 0, 0.0, tool.build_storeys, tool.build_roof,
-                        tool.build_pitch, {}, tool.build_roof_shape};
+                        tool.build_pitch, {}, tool.build_roof_shape, tool.build_windows, tool.build_door, tool.build_stairs,
+                        m_commands.changes()};
         std::vector<DVec3> next = m_build_points;
         if (!closing) next.push_back(at);
         const bool closed = building_mode || closing;
@@ -278,10 +281,10 @@ void ViewportTools::draw_build(bool in_view) {
         if (m_build_plan.length / step >= 20000.0) {
             m_build_plan.problem = "too long: more than 20,000 pieces";
         } else if (building_mode && next.size() >= 3) {
-            // (Windows, the door and stairs change pieces' roles, not their count.)
+            // (As build_building plans it: the stairwell, windows and door too.)
             const RoofKind shape = tool.build_roof_shape == "flat" ? RoofKind::flat : tool.build_roof_shape == "gable" ? RoofKind::gable : RoofKind::automatic;
             const BuildingPlan whole = plan_building(*set, next, tool.build_storeys, true, tool.build_roof ? shape : RoofKind::none,
-                                                     tool.build_pitch, 20000);
+                                                     tool.build_pitch, 20000, 0.0, tool.build_windows, tool.build_door, tool.build_stairs);
             m_build_plan.pieces = whole.places.size();
             m_build_plan.cut = whole.cut;
             m_build_plan.problem = whole.problem;

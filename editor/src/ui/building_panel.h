@@ -26,11 +26,18 @@ private:
     void draw_sets();
     void draw_pieces(const world::BuildingSet& set);
     void draw_new_buildings();
-    void run(const char* command, const ai::Json& args = ai::Json::object());
+    // Runs a command; a failure is said at the panel's top (and logged). `value` gets its result.
+    bool run(const char* command, const ai::Json& args = ai::Json::object(), ai::Json* value = nullptr);
+    void made(const ai::Json& set);
+    bool module_drag(const char* label, float& value, float speed, float lo, float hi, const char* format);
 
     ai::CommandRegistry& m_commands;
     EditorState& m_state;
     std::array<char, 1024> m_folder{};
+    std::string m_note; // what the last make did, or why a command failed
+    bool m_note_bad = false;
+    u32 m_drag = 0; // the drag going on (ImGuiID) and its value
+    float m_drag_value = 0.0f;
 };
 
 } // namespace giant::editor

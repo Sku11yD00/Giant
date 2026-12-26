@@ -1007,7 +1007,6 @@ float bar_button_width(const char* icon, const char* label) {
     return ImGui::CalcTextSize(text.c_str()).x + ImGui::GetStyle().FramePadding.x * 2.0f;
 }
 
-// Between buttons of one group.
 // A narrow arrow beside a toolbar button, opening its options (nobody finds a right-click alone).
 bool bar_arrow(const char* id, std::string_view title, std::string_view about) {
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
@@ -1082,21 +1081,37 @@ void EditorPanels::draw_toolbar() {
         if (ImGui::BeginPopup("build settings")) {
             if (m_state.scene.building_sets.empty()) {
                 ImGui::TextDisabled("No building sets yet.");
-                if (ImGui::Selectable("Make a grey-box set")) run("make_grey_box_set");
+                if (ImGui::Selectable("Make a grey-box set")) {
+                    const ai::CommandResult made = m_commands.execute("make_grey_box_set", ai::Json::object(), {});
+                    if (made.ok) run("set_viewport_tool", {{"build_set", "grey box"}});
+                    else log_warning("editor", "make_grey_box_set: " + made.error);
+                }
+                item_help("Make a grey-box set", "Breakable concrete blocks for every role, to block out buildings before the art exists.");
             }
-            for (const world::BuildingSet& b : m_state.scene.building_sets) {
-                if (ImGui::RadioButton(b.name.c_str(), tool.build_set == b.name)) run("set_viewport_tool", {{"build_set", b.name}});
+            // (The Build tool's set, else the first, as it builds with.)
+            const bool known = std::any_of(m_state.scene.building_sets.begin(), m_state.scene.building_sets.end(),
+                                           [&](const world::BuildingSet& b) { return b.name == tool.build_set; });
+            for (usize i = 0; i < m_state.scene.building_sets.size(); ++i) {
+                const world::BuildingSet& b = m_state.scene.building_sets[i];
+                ImGui::PushID(static_cast<int>(i));
+                if (ImGui::RadioButton(b.name.c_str(), known ? tool.build_set == b.name : i == 0)) run("set_viewport_tool", {{"build_set", b.name}});
+                ImGui::PopID();
+                item_help(b.name, "Build with this building set.");
             }
             ImGui::Separator();
             const bool whole = tool.build_mode == ViewportTool::BuildMode::building;
             if (ImGui::RadioButton("Walls along the points", !whole)) run("set_viewport_tool", {{"build_mode", "walls"}});
+            item_help("Walls along the points", "Clicks put down walls along a line, corners where it turns.");
             if (ImGui::RadioButton("A building round them", whole)) run("set_viewport_tool", {{"build_mode", "building"}});
+            item_help("A building round them", "Clicks draw a footprint; a whole building goes up round it.");
             ImGui::BeginDisabled(!whole);
             int storeys = static_cast<int>(tool.build_storeys);
             ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
             if (ImGui::SliderInt("Storeys", &storeys, 1, 50)) run("set_viewport_tool", {{"build_storeys", storeys}});
+            item_help("Storeys", "How many storeys, each the set's storey height over the last.");
             bool roofed = tool.build_roof;
             if (ImGui::Checkbox("Roof", &roofed)) run("set_viewport_tool", {{"build_roof", roofed}});
+            item_help("Roof", "Put a roof on top (its shape and pitch on the Building panel).");
             ImGui::EndDisabled();
             ImGui::Separator();
             if (ImGui::Selectable("More...")) run("show_panel", {{"name", BuildingPanel::k_name}});
@@ -1129,9 +1144,9 @@ void EditorPanels::draw_toolbar() {
         }
         if (ImGui::BeginPopup("snap settings")) {
             ImGui::BeginDisabled(m_state.scene.find(m_state.selected) == nullptr);
-            if (ImGui::Selectable("Snap the picked things to the grid")) run("snap_to_grid", {{"ids", {m_state.selected}}});
+            if (ImGui::Selectable("Snap the picked thing to the grid")) run("snap_to_grid", {{"ids", {m_state.selected}}});
             ImGui::EndDisabled();
-            item_help("Snap the picked things to the grid", "Line the picked thing up on the grid now, its turn on whole steps, flush with "
+            item_help("Snap the picked thing to the grid", "Line the picked thing up on the grid now, its turn on whole steps, flush with "
                                                             "pieces near it (one undo step).");
             ImGui::Separator();
             if (ImGui::MenuItem("Snap to pieces", nullptr, tool.snap_pieces)) run("set_viewport_tool", {{"snap_pieces", !tool.snap_pieces}});
@@ -2292,9 +2307,9 @@ void EditorPanels::draw_ground_recipe() {
 
 void EditorPanels::create_ahead(ai::Json args, const std::string& command) {
     // In front of the camera, so it shows up where the person looks.
-    const DVec3 at = ahead_of_camera(m_state.camera, 5.0);
-    args["position"] = {at.x, at.y, at.z};
     const std::string name = command.empty() ? "create_entity" : command;
+    const DVec3 at = place_ahead(m_state.camera, name);
+    args["position"] = {at.x, at.y, at.z};
     const ai::CommandResult result = m_commands.execute(name.c_str(), args, {});
     if (result.ok) {
         if (result.value.contains("id")) run("select_entity", {{"id", result.value["id"]}});
