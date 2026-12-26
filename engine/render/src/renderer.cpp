@@ -15,6 +15,7 @@
 #include "local_shadows.h"
 #include "voxel_bodies.h"
 #include "voxel_lamps.h"
+#include "sea_ice.h"
 #include "water.h"
 #include "aurora_map.h"
 #include "bolt_shape.h"
@@ -486,6 +487,7 @@ namespace {
 // The foam's pattern, begun on a thread of its own the first time a renderer is made (it takes some ten
 // milliseconds: made on the first frame water was drawn it was a frame's hitch), once for the process.
 const std::shared_future<std::vector<float>>& foam_pattern_made();
+const std::vector<u8>* sea_ice_made(u32 picture); // (the sea ice's likewise)
 } // namespace
 
 Renderer::Renderer(ConstructKey, rhi::Device& device, const RendererDesc& desc)
@@ -495,6 +497,7 @@ Renderer::Renderer(ConstructKey, rhi::Device& device, const RendererDesc& desc)
     m_mirror = std::make_unique<MirrorView>();
     m_mirror_bins = std::make_unique<LightBins>();
     foam_pattern_made();
+    sea_ice_made(0);
 }
 
 Renderer::~Renderer() {
@@ -515,7 +518,7 @@ Renderer::~Renderer() {
           m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_sky_multi_pass, m_sky_aerial_pass,
           m_air_light_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_dof_pass, m_bloom_up, m_post,
           m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_water_sea, m_water_lip, m_particle_prepare, m_particle_draw, m_particle_composite,
-          m_resolve_spread, m_resolve_direct_spread, m_resolve_lean, m_resolve_direct_lean, m_resolve_spread_lean, m_resolve_direct_spread_lean, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
+          m_resolve_spread, m_resolve_direct_spread, m_resolve_lean, m_resolve_direct_lean, m_mirror_pass, m_resolve_spread_lean, m_resolve_direct_spread_lean, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
           m_hair_shadow_sums, m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass,
           m_relief_step, m_relief_pick, m_relief_need, m_relief_emit, m_raster_relief[0], m_raster_relief[1],
           m_raster_relief[2]}) {
@@ -566,7 +569,7 @@ Renderer::~Renderer() {
                                       m_histogram_readback[2]}) {
         m_device.destroy(b);
     }
-    for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_cloud_noise, m_cloud_stir[0], m_cloud_stir[1], m_cloud_shadow, m_clouds_a, m_clouds_raw, m_clouds_raw_b, m_clouds_b, m_cover, m_cover_falling, m_shore[0], m_shore[1], m_chop_move[0][0], m_chop_move[0][1], m_chop_move[0][2], m_chop_move[1][0], m_chop_move[1][1], m_chop_move[1][2], m_chop_move[2][0], m_chop_move[2][1], m_chop_move[2][2], m_chop_lean[0][0], m_chop_lean[0][1], m_chop_lean[0][2], m_chop_lean[1][0], m_chop_lean[1][1], m_chop_lean[1][2], m_chop_lean[2][0], m_chop_lean[2][1], m_chop_lean[2][2], m_ripples[0], m_ripples[1], m_foam_pattern, m_sky_multi,
+    for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_cloud_noise, m_cloud_stir[0], m_cloud_stir[1], m_cloud_shadow, m_clouds_a, m_clouds_raw, m_clouds_raw_b, m_clouds_b, m_cover, m_cover_falling, m_shore[0], m_shore[1], m_chop_move[0][0], m_chop_move[0][1], m_chop_move[0][2], m_chop_move[1][0], m_chop_move[1][1], m_chop_move[1][2], m_chop_move[2][0], m_chop_move[2][1], m_chop_move[2][2], m_chop_lean[0][0], m_chop_lean[0][1], m_chop_lean[0][2], m_chop_lean[1][0], m_chop_lean[1][1], m_chop_lean[1][2], m_chop_lean[2][0], m_chop_lean[2][1], m_chop_lean[2][2], m_ripples[0], m_ripples[1], m_foam_pattern, m_sea_ice[0], m_sea_ice[1], m_sky_multi,
                                        m_sky_aerial, m_sky_aerial_through, m_sky_ambient, m_air_light, m_aurora_map}) {
         m_device.destroy(t);
     }
@@ -952,6 +955,9 @@ bool Renderer::init() {
     resolve.pixel = shaders::resolve_direct_lean_ps();
     resolve.name = "shade visibility (no screen reflections; lean: no sun lookup)";
     m_resolve_direct_lean = m_device.create_pipeline(resolve);
+    resolve.pixel = shaders::resolve_mirror_ps(); // a mirrored view (shade_mirror): without what it never shows
+    resolve.name = "shade a mirrored view";
+    m_mirror_pass = m_device.create_pipeline(resolve);
     // Glass over the light (ps_glass): the same vertex shader and push constants.
     resolve.pixel = shaders::resolve_glass_ps();
     resolve.name = "glass";
@@ -1139,7 +1145,7 @@ bool Renderer::init() {
           m_sky_multi_pass, m_sky_aerial_pass, m_air_light_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram,
           m_bloom_down, m_dof_pass, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy,
           m_water, m_water_sea, m_water_lip, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
-          m_resolve_direct_spread, m_resolve_lean, m_resolve_direct_lean, m_resolve_spread_lean, m_resolve_direct_spread_lean, m_subsurface_pass, m_hair_pose, m_hair_shadow_front, m_hair_shadow_sums,
+          m_resolve_direct_spread, m_resolve_lean, m_resolve_direct_lean, m_mirror_pass, m_resolve_spread_lean, m_resolve_direct_spread_lean, m_subsurface_pass, m_hair_pose, m_hair_shadow_front, m_hair_shadow_sums,
           m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass, m_glass}) {
         if (!p.valid()) {
             log_error("render", "could not create the renderer's pipelines");
@@ -5533,14 +5539,14 @@ bool Renderer::shade_mirror(rhi::CommandList& cmd, const FrameData& data, const 
         return false; // out of memory: no mirror this frame
     }
     cmd.begin_timing("mirror");
-    // Shaded as the frame is, by the pass without the screen's reflections. (Every pixel of
+    // Shaded as the frame is, by a pass of its own without what is left out above (under half the shader). (Every pixel of
     // its box is written, and the frame reads no other: nothing to clear.)
     rhi::RenderPassDesc shade;
     const Vec3& bg = frame.lighting.background;
     shade.colors[0] = {m_mirror_targets[m_mirror_set].radiance, rhi::LoadOp::discard, {bg.x, bg.y, bg.z, 0.0f}};
     cmd.begin_render_pass(shade);
     cmd.set_scissor(m_mirror_box[0], m_mirror_box[1], m_mirror_box[2], m_mirror_box[3]);
-    cmd.set_pipeline(m_resolve_direct);
+    cmd.set_pipeline(m_mirror_pass);
     gpu::ResolvePush p = push;
     p.relief_patches = rhi::k_no_descriptor; // (a mirror's view draws no relief)
     p.relief_triangles = rhi::k_no_descriptor;
@@ -8241,6 +8247,50 @@ void Renderer::water_foam_pattern(const FrameInput& frame, gpu::WaterChop& out) 
     out.on |= 4u;
 }
 
+namespace {
+// The sea ice's pictures (sea_ice.h) with their smaller levels, begun on a thread of their own the first time a
+// renderer is made (they take some tenths of a second), once for the process. Null while they are being made.
+const std::vector<u8>* sea_ice_made(u32 picture) {
+    static const std::array<std::shared_future<std::vector<u8>>, 2> made = {
+        std::async(std::launch::async, [] { return sea_ice_levels(sea_ice_floes()); }).share(),
+        std::async(std::launch::async, [] { return sea_ice_levels(sea_ice_cakes()); }).share()};
+    const std::shared_future<std::vector<u8>>& one = made[picture];
+    return one.wait_for(std::chrono::seconds(0)) == std::future_status::ready ? &one.get() : nullptr;
+}
+} // namespace
+
+// The sea ice's pattern into `out`: its textures made with the first sea drawn (long before most freeze: none
+// is made as a sea freezes), one written a frame once its picture is ready; a sea is drawn open until both are.
+void Renderer::water_sea_ice(const FrameInput& frame, gpu::WaterChop& out) {
+    if (!frame.settings.water || frame.seas.empty()) return;
+    if (m_sea_ice_in < 2) {
+        for (rhi::TextureHandle& t : m_sea_ice) {
+            if (t.valid()) continue;
+            rhi::TextureDesc desc;
+            desc.width = k_sea_ice_size;
+            desc.height = k_sea_ice_size;
+            desc.format = rhi::Format::rgba8_unorm;
+            desc.usage = rhi::TextureUsage::sampled;
+            desc.mips = rhi::full_mip_count(k_sea_ice_size, k_sea_ice_size);
+            desc.name = "water: sea ice pattern";
+            t = m_device.create_texture(desc);
+            if (!t.valid()) return;
+        }
+        const std::vector<u8>* made = sea_ice_made(m_sea_ice_in);
+        if (made == nullptr) return;
+        usize from = 0;
+        for (u32 side = k_sea_ice_size, mip = 0; side > 0; side /= 2, ++mip) {
+            const usize count = static_cast<usize>(side) * side * 4;
+            if (!m_device.write_texture(m_sea_ice[m_sea_ice_in], mip, 0, std::span<const u8>(made->data() + from, count))) return; // (asked again next frame)
+            from += count;
+        }
+        if (++m_sea_ice_in < 2) return;
+    }
+    out.sea_ice[0] = m_device.read_descriptor(m_sea_ice[0]);
+    out.sea_ice[1] = m_device.read_descriptor(m_sea_ice[1]);
+    out.on |= 8u;
+}
+
 void Renderer::water_chop(const FrameInput& frame, gpu::WaterChop& out) {
     out = {};
     const WaterChopInput& chop = frame.water_chop;
@@ -8347,6 +8397,16 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     // The camera's water's look last (after the default).
     const u32 under_look = static_cast<u32>(batch.looks.size());
     if (under_on) batch.looks.push_back(pack_water_look(under.look));
+    // Ice on the seas (theirs alone: a look is a body's own) puts their breakers down, to none under a closed one.
+    const float sea_ice = frame.sky.on && std::isfinite(frame.sky.sea_ice) ? std::clamp(frame.sky.sea_ice, 0.0f, 1.0f) : 0.0f;
+    if (sea_ice > 0.0f) {
+        for (u32 i = 0; i < sea_count; ++i) {
+            const u32 look = std::min(seas[i].look, fallback_look);
+            bool counted = false; // (two seas of one look)
+            for (u32 j = 0; j < i; ++j) counted = counted || std::min(seas[j].look, fallback_look) == look;
+            if (!counted) batch.looks[look].surf *= 1.0f - sea_ice;
+        }
+    }
     if (!m_water_light.valid()) {
         rhi::TextureDesc desc;
         desc.width = m_width;
@@ -8458,10 +8518,12 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
         water_chop(frame, chop);
         water_ripples(frame, chop);
         water_foam_pattern(frame, chop);
+        water_sea_ice(frame, chop);
         if (chop.on != 0u) {
             std::memcpy(bytes + chop_at, &chop, sizeof chop);
             m_stats.water_chop = (chop.on & 1u) != 0u;
             m_stats.water_ripples = (chop.on & 2u) != 0u;
+            m_stats.water_sea_ice = (chop.on & 8u) != 0u && sea_ice > 0.0f;
         }
     }
     std::memcpy(bytes + swell_at, swell.data(), swell.size() * sizeof(gpu::SwellWave));
@@ -8556,6 +8618,11 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
     // (Of several seas the nearest shows at a pixel, whichever was given first; of two at one place, the
     // first.)
     if (sea_count > 0) cmd.set_pipeline(m_water_sea);
+    const gpu::WaterPush open_water = push;
+    // (Under the seas' ice the wind raises the less: water_open_wind. The seas' alone, not a lake's.)
+    push.surf = water_surf(water_open_wind(frame.wind.velocity, sea_ice));
+    push.whitecaps = water_whitecaps(water_open_wind(frame.wind.velocity, sea_ice));
+    push.whitecap_z = water_whitecap_z(push.whitecaps);
     for (u32 i = 0; i < sea_count; ++i) {
         push.sea_on = 1u;
         push.sea_level = static_cast<float>(seas[i].level - frame.view.position.y);
@@ -8582,6 +8649,9 @@ rhi::TextureHandle Renderer::draw_water(rhi::CommandList& cmd, const FrameData& 
             m_stats.water_lips = true;
         }
     }
+    push.surf = open_water.surf;
+    push.whitecaps = open_water.whitecaps;
+    push.whitecap_z = open_water.whitecap_z;
     if (sea_count > 0) cmd.set_pipeline(m_water);
     draw_indices(under_seas, static_cast<u32>(batch.indices.size()) - under_seas);
     if (sim_mesh.index_count > 0) {
@@ -10149,6 +10219,8 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     // (The high clouds: 5 bits in atmosphere's 3 to 7; a thin layer, a thirtieth a step. Off with the clouds.)
     p.atmosphere = (p.atmosphere & ~0xf8u) | (static_cast<u32>((settings.clouds ? unit(sky.high_clouds) : 0.0f) * 31.0f + 0.5f) << 3u);
     p.rainbow[0] = unit(sky.rainbow);
+    p.cold[0] = unit(sky.sea_ice);
+    p.cold[1] = unit(sky.sea_smoke);
     // (The northern lights, seen with the stars: read out of their map.)
     AuroraMap aurora_next = m_aurora_kept != nullptr ? *m_aurora_kept : AuroraMap{}; // (kept once this frame draws it)
     AuroraRows aurora_draw;

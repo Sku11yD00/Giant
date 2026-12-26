@@ -9,19 +9,15 @@ include(FetchContent)
 # fetched here is tried again with a growing pause, and kept in .downloads/
 # at the top of the tree, shared by every build folder (CI caches it): a
 # file there that matches its pinned SHA-256 is not fetched again. The hash
-# is checked every time, kept file or fresh.
-#
-# A file of a repository (raw.githubusercontent.com) is asked for from
-# GitHub's API too, every other try: another host, which answers while the
-# first refuses a runner. (GITHUB_TOKEN in the environment, CI's own, lifts
-# the API's limit of 60 files an hour an address.)
+# is checked every time, kept file or fresh. A file of a GitHub repository is
+# asked of jsDelivr's copy too each time GitHub refuses it (some runners are
+# refused for longer than any pause here).
 function(giant_download url path sha256)
-  get_filename_component(file ${path} NAME)
-  set(other "")
-  if(url MATCHES "^https://raw\\.githubusercontent\\.com/([^/]+/[^/]+)/([^/]+)/(.+)$")
-    set(other "https://api.github.com/repos/${CMAKE_MATCH_1}/contents/${CMAKE_MATCH_3}?ref=${CMAKE_MATCH_2}")
+  set(mirror "")
+  if(url MATCHES "^https://raw\\.githubusercontent\\.com/([^/]+)/([^/]+)/([^/]+)/(.+)$")
+    set(mirror https://cdn.jsdelivr.net/gh/${CMAKE_MATCH_1}/${CMAKE_MATCH_2}@${CMAKE_MATCH_3}/${CMAKE_MATCH_4})
   endif()
-  set(use_other FALSE)
+  get_filename_component(file ${path} NAME)
   set(have "")
   if(EXISTS ${path})
     file(SHA256 ${path} have)
@@ -31,23 +27,11 @@ function(giant_download url path sha256)
       break()
     endif()
     if(pause GREATER 0)
-      message(STATUS "Download of ${file} failed (${status}); trying again in ${pause} s")
+      message(STATUS "Download of ${file} failed; trying again in ${pause} s")
       execute_process(COMMAND ${CMAKE_COMMAND} -E sleep ${pause})
     endif()
     # No EXPECTED_HASH here: a failed download with one is a configure error.
-    if(use_other)
-      set(headers HTTPHEADER "Accept: application/vnd.github.raw+json")
-      if(DEFINED ENV{GITHUB_TOKEN} AND NOT "$ENV{GITHUB_TOKEN}" STREQUAL "")
-        list(APPEND headers HTTPHEADER "Authorization: Bearer $ENV{GITHUB_TOKEN}")
-      endif()
-      file(DOWNLOAD ${other} ${path} STATUS status TLS_VERIFY ON ${headers})
-      set(use_other FALSE)
-    else()
-      file(DOWNLOAD ${url} ${path} STATUS status TLS_VERIFY ON)
-      if(other)
-        set(use_other TRUE)
-      endif()
-    endif()
+    file(DOWNLOAD ${url} ${path} STATUS status TLS_VERIFY ON)
     list(GET status 0 code)
     set(have "")
     if(code EQUAL 0)
@@ -56,6 +40,12 @@ function(giant_download url path sha256)
         # (Fetched whole and still not the pinned file: another try would not change that.)
         file(REMOVE ${path})
         message(FATAL_ERROR "${url}: SHA-256 ${have}, expected ${sha256}")
+      endif()
+    elseif(mirror)
+      file(DOWNLOAD ${mirror} ${path} STATUS status TLS_VERIFY ON)
+      list(GET status 0 code)
+      if(code EQUAL 0)
+        file(SHA256 ${path} have) # (Not the pinned file: as if refused.)
       endif()
     endif()
   endforeach()
@@ -98,9 +88,8 @@ endfunction()
 # A library's sources at a pinned commit, kept in .downloads/src/ like the
 # files above (GitHub refuses clones to CI runners too, with 403s): fetched
 # once, tried again with a growing pause, and used from there by every build
-# folder. Git checks what came against the commit's hash; a
-# kept folder is not checked again (delete it to fetch it anew). Sets
-# `<name>_kept` to the folder, for FetchContent_Declare's SOURCE_DIR.
+# folder. Git checks what came against the commit's hash; a kept folder is
+# not checked again (delete it to fetch it anew). Sets `<name>_kept` to the folder, for FetchContent_Declare's SOURCE_DIR.
 find_package(Git REQUIRED)
 function(giant_fetch_source name repository commit)
   string(SUBSTRING ${commit} 0 12 short)
