@@ -178,7 +178,7 @@ void scatter_detail::layer_points_in(std::span<const ScatterLayer> layers, usize
         std::vector<Placement> placed;
         graph_placements(layers, index, terrain, box, placed, features);
         for (const Placement& p : placed) {
-            if (!clear.holds(p.x, p.z)) out.push_back({p.x, p.z});
+            if (p.baked || !clear.holds(p.x, p.z)) out.push_back({p.x, p.z});
         }
         return;
     }
@@ -249,7 +249,7 @@ void for_placements(std::span<const ScatterLayer> layers, usize index, const Ter
         std::vector<Placement> placed;
         graph_placements(layers, index, terrain, box, placed, features);
         for (const Placement& p : placed) {
-            if (cell_of({p.x, 0.0, p.z}) == cell && !clear.holds(p.x, p.z)) each(p); // (not another cell's)
+            if (cell_of({p.x, 0.0, p.z}) == cell && (p.baked || !clear.holds(p.x, p.z))) each(p); // (not another cell's)
         }
         return;
     }

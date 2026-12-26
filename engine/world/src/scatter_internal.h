@@ -150,6 +150,7 @@ struct Placement {
     float yaw = 0.0f;
     float align = 0.0f;
     float sink = 0.0f;
+    bool baked = false; // frozen by hand (bake_path): stands, whatever keeps off the path now
 };
 
 // Where a place on the ground is: x and z.

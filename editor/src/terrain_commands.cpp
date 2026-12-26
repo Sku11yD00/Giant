@@ -1260,7 +1260,7 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
          "`prop_changes` (props changed by hand, change_road_prop's: give them back as read); a road also lays a mesh along it (4 cm over the ground, walls down its sides), its look "
          "in `road`: {color (linear 0 to 1, default dark asphalt), roughness (default 0.75), tiling (metres a "
          "texture repeat, default 4), maps (as a material's), soft_edge (0 a hard edge to 1, default 1: its outermost strip "
-         "frays into the ground's own layers; not where its edge lies on another road, so roads join)}; dense scatter layers keep off trails and roads (keep_off_paths); "
+         "frays into the ground's own layers; not where its edge lies on another road, so roads join)}; scatter layers keep off trails, roads and the poles and wires along them (keep_off_paths); "
          "both fade out over `falloff` past their edge, and a change under any of a river's or path's length "
          "moves all of it. A river carries water unless `water` is false: river bodies at its levels and a lake "
          "over each pool, marked from_recipe and made again whenever the recipe changes (`water` in the result "

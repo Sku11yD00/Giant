@@ -1,5 +1,6 @@
 // Scatter: placements by rule over the ground, cell by cell, the same every time.
 #include "giant/world/scatter.h"
+#include "giant/world/road_props.h"
 #include "giant/world/scatter_graph.h"
 
 #include "giant_test.h"
@@ -1928,6 +1929,7 @@ GIANT_TEST("scatter: placed layers keep off trails and roads and what stands bes
     poles.side = RoadPropSide::right;
     poles.offset = 5.0f; // (at z = 41)
     poles.wires = true;
+    poles.wire_count = 2;
     poles.wire_spread = 2.0f;
     const auto cell = [&](const std::vector<ScatterLayer>& of, const GroundRecipe& r) {
         const ScatterFeatures f = features_for(of, {}, r);
@@ -1991,7 +1993,40 @@ GIANT_TEST("scatter: placed layers keep off trails and roads and what stands bes
     scene.recipe.steps[0].props[0].offset = 20.0f;
     GIANT_CHECK(scatter_world_changed(seen, scene, layers));
     const std::vector<ScatterArea> where = scatter_world_changes(seen, scatter_feature_inputs(scene, layers));
-    GIANT_CHECK(where.size() == 2 && where[1].to_z >= 57.0 && where[1].to_z < 100.0);
+    const RoadPropRule& moved = scene.recipe.steps[0].props[0];
+    const double span = moved.spacing * (1.95 + 2.0 * moved.jitter) + moved.wire_spread; // (the longest wire)
+    GIANT_CHECK(where.size() == 2 && where[1].to_z >= 57.0 && where[1].to_z < 100.0 + span);
+    // (A look of it alone is no change; one moved by hand is.)
+    seen = scatter_feature_inputs(scene, layers);
+    scene.recipe.steps[0].props[0].turn = 1.0f;
+    scene.recipe.steps[0].props[0].kit = "other";
+    GIANT_CHECK(!scatter_world_changed(seen, scene, layers));
+    scene.recipe.steps[0].prop_changes.push_back({0, 2, false, 3.0f, 0.0f, 0.0f, ""});
+    GIANT_CHECK(scatter_world_changed(seen, scene, layers));
+    // Another road laid over a pole: the wires to the poles either side of it go too, and trees may stand there.
+    {
+        const auto crossed = [&](bool wires) {
+            Scene other = scene;
+            other.recipe.steps[0].props[0].wires = wires;
+            const ScatterFeatureInputs was = scatter_feature_inputs(other, layers);
+            RecipeStep across;
+            across.name = "across";
+            across.kind = RecipeStepKind::path;
+            across.surface = PathSurface::road;
+            across.path = {{500, -20, 6}, {500, 90, 6}};
+            other.recipe.steps.push_back(across);
+            const std::vector<ScatterArea> areas = scatter_world_changes(was, scatter_feature_inputs(other, layers));
+            GIANT_CHECK(areas.size() == 1);
+            return areas[0].to_x - areas[0].from_x;
+        };
+        GIANT_CHECK(crossed(true) >= crossed(false) + 2.0 * 1.95 * scene.recipe.steps[0].props[0].spacing);
+    }
+    // A first layer keeping off beside one that looks at paths: the lines are the same, yet where they run is made again.
+    std::vector<ScatterLayer> with{looks[0]};
+    seen = scatter_feature_inputs(scene, with);
+    with.push_back(trees);
+    GIANT_CHECK(scatter_world_changed(seen, scene, with));
+    GIANT_CHECK(scatter_world_changes(seen, scatter_feature_inputs(scene, with)).size() == 1);
 }
 
 GIANT_TEST("scatter: a forest over long winding roads: none nearer an edge than the margin, by the paths themselves") {
@@ -2057,4 +2092,116 @@ GIANT_TEST("scatter: a forest over long winding roads: none nearer an edge than 
     GIANT_CHECK(k == kept.size() && kept.size() < all.size() && kept.size() * 2 > all.size());
     GIANT_CHECK(least > -0.1);         // (the samples are about a metre apart: a circle at each)
     GIANT_CHECK(farthest_gone < 4.0); // (the poles' strip ends 4 m past the edge, the margin 0.3 or 1 m; tight bends a little less)
+}
+
+GIANT_TEST("scatter: clear of every prop and wire where they stand: round bends, sides alternating, across the road, moved or taken away by hand; what a bake froze stands") {
+    const i32 n = 4; // cells a side
+    const Terrain t = flat(0, 0, n - 1, n - 1);
+    ScatterLayer trees;
+    trees.name = "trees";
+    trees.items.push_back({});
+    trees.spacing = 1.5f;
+    std::vector<ScatterLayer> layers{trees};
+    RecipeStep road;
+    road.name = "bend";
+    road.kind = RecipeStepKind::path;
+    road.surface = PathSurface::road;
+    for (int k = 0; k <= 12; ++k) { // (round a circle of 50 m)
+        const double a = k * 0.45;
+        road.path.push_back({128.0 + 50.0 * std::cos(a), 128.0 + 50.0 * std::sin(a), 8.0f});
+    }
+    RoadPropRule poles;
+    poles.kit = "pole";
+    poles.spacing = 45.0f;
+    poles.offset = 4.0f;
+    poles.wires = true;
+    poles.wire_count = 3;
+    poles.wire_spread = 1.9f;
+    const auto all_of = [&](const GroundRecipe& r) {
+        const ScatterFeatures f = features_for(layers, {}, r);
+        std::vector<ScatterPoint> out;
+        for (i32 z = 0; z < n; ++z) {
+            for (i32 x = 0; x < n; ++x) scatter_cell(layers, 0, t, {x, z}, out, &f);
+        }
+        return out;
+    };
+    const std::vector<ScatterPoint> bare = all_of({});
+    struct Case {
+        RoadPropSide side;
+        float offset;
+        bool by_hand;
+    };
+    for (const Case& c : {Case{RoadPropSide::right, 4.0f, false}, Case{RoadPropSide::left, 4.0f, false}, Case{RoadPropSide::alternate, 9.0f, false},
+                          Case{RoadPropSide::right, -14.0f, false}, Case{RoadPropSide::outside, 4.0f, true}}) {
+        RecipeStep step = road;
+        step.props = {poles};
+        step.props[0].side = c.side;
+        step.props[0].offset = c.offset;
+        const std::vector<RecipePathSample> line = recipe_path_spline(step.path);
+        if (c.by_hand) {
+            const std::vector<RoadPropPlace> was = road_prop_places(line, step.props);
+            GIANT_CHECK(was.size() >= 5);
+            step.prop_changes = {{0, was[1].slot, false, 12.0f, -7.0f, 0.0f, ""}, {0, was[3].slot, true, 0.0f, 0.0f, 0.0f, ""}};
+        }
+        GroundRecipe r;
+        r.steps = {step};
+        const std::vector<ScatterPoint> kept = all_of(r);
+        const std::vector<RoadPropPlace> places = road_prop_places(line, step.props, step.prop_changes);
+        const std::vector<RoadPropWire> wires = road_prop_wires(places, step.props);
+        GIANT_CHECK(places.size() >= 4 && !wires.empty());
+        // How far a spot is from the nearest prop, and from the nearest wire's own straight line.
+        const auto near = [&](const ScatterPoint& p) {
+            const double x = p.transform.position.x, z = p.transform.position.z;
+            double prop = 1e9, wire = 1e9;
+            for (const RoadPropPlace& q : places) prop = std::min(prop, std::hypot(q.x - x, q.z - z));
+            for (const RoadPropWire& w : wires) {
+                const RoadPropPlace &a = places[w.from], &b = places[w.to];
+                const double dx = b.x - a.x, dz = b.z - a.z;
+                const double at = std::clamp(((x - a.x) * dx + (z - a.z) * dz) / (dx * dx + dz * dz), 0.0, 1.0);
+                wire = std::min(wire, std::hypot(x - a.x - dx * at, z - a.z - dz * at));
+            }
+            return std::pair{prop, wire};
+        };
+        for (const ScatterPoint& p : kept) {
+            const auto [prop, wire] = near(p);
+            GIANT_CHECK(prop > 0.999 && wire > 2.949); // (half their spread and 2 m)
+        }
+        // Nothing else gone but by the road itself.
+        usize k = 0;
+        for (const ScatterPoint& p : bare) {
+            if (k < kept.size() && kept[k] == p) {
+                ++k;
+                continue;
+            }
+            const auto [prop, wire] = near(p);
+            double edge = 1e9;
+            for (const RecipePathSample& q : line) edge = std::min(edge, std::hypot(q.x - p.transform.position.x, q.z - p.transform.position.z) - 4.0);
+            GIANT_CHECK(prop <= 1.001 || wire <= 2.951 || edge < 1.2);
+        }
+        GIANT_CHECK(k == kept.size());
+    }
+    // Baked by the road when its graph looked at paths; now it does not: the frozen stand, the rest keeps off.
+    ScatterNode s = node("s", ScatterOp::sample);
+    s.spacing = 3.0f;
+    layers = {graphed({s}, "verge")};
+    BakedStretch baked;
+    baked.from = 0.0;
+    baked.to = 40.0;
+    baked.layers = {layers[0].name};
+    BakedItem item;
+    item.x = 178.0; // (on the road)
+    item.z = 130.0;
+    baked.items = {item};
+    road.baked = std::vector<BakedStretch>{baked};
+    GroundRecipe r;
+    r.steps = {road};
+    const std::vector<ScatterPoint> with = all_of(r);
+    const auto frozen = std::count_if(with.begin(), with.end(), [](const ScatterPoint& p) { return p.transform.position.x == 178.0 && p.transform.position.z == 130.0; });
+    GIANT_CHECK(frozen == 1);
+    // (Asked what the graph's last node made: as placed.)
+    const ScatterFeatures f = features_for(layers, {}, r);
+    std::vector<ScatterPoint> placed;
+    scatter_cell(layers, 0, t, {2, 2}, placed, &f);
+    const usize there = static_cast<usize>(std::count_if(placed.begin(), placed.end(), [](const ScatterPoint& p) { return p.transform.position.x != 178.0; }));
+    GIANT_CHECK(there > 0 && scatter_node_points(layers, 0, "s", t, {2, 2}, &f).size() == there);
 }

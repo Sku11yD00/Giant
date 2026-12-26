@@ -103,6 +103,7 @@ struct ScatterFeatureInputs {
     std::vector<Place> places;
     bool steps = false; // a graph looks at where the rivers' water steps down (along's `sides` steps)
     bool clear = false; // a layer keeps off the trails and roads (scatter_keeps_off_paths)
+    bool looks = false; // a graph looks at rivers or paths
     bool operator==(const ScatterFeatureInputs&) const = default;
     bool empty() const { return water.empty() && lines.empty() && places.empty(); }
 };
@@ -133,6 +134,7 @@ struct ScatterLine {
     bool recipe = false;                         // a recipe step's (else a body of water's)
     bool lake = false;                           // a lake's shore (closed: its last sample is its first)
     bool clear = false;                          // ground a trail or road keeps clear (no node sees it)
+    bool pairs = false;                          // its samples are pieces of their own, two by two
     std::string name;
     u64 seed = 0; // its name and where it starts, hashed (two lines alike in name differ)
     struct Sample {
