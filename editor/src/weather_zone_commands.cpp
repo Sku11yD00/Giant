@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -41,25 +42,15 @@ Json local_json(const world::LocalWeather& w) {
             {"wetness", w.wetness},             {"snow_cover", w.snow_cover},       {"ice", w.ice}};
 }
 
-// Whether the zones are there (a loaded game's over the scene's), or the scene's weather everywhere.
-bool zones_on(const EditorState& state) {
-    return state.saves != nullptr ? state.saves->weather_zones_on(state.scene) : !state.scene.weather_everywhere;
-}
-
 // How much a zone has the view now: as shown (mid-change), else as set.
 float in_view(const EditorState& state, const world::WeatherZone& z) {
-    const float on = state.weather != nullptr && state.weather->zones_on_remaining() > 0.0 ? state.weather->zones_share() : zones_on(state) ? 1.0f : 0.0f;
+    const float on = state.weather != nullptr && state.weather->zones_on_remaining() > 0.0 ? state.weather->zones_share() : weather_zones_on(state) ? 1.0f : 0.0f;
     if (state.weather != nullptr && state.weather->zone_remaining(z.name) > 0.0) {
         for (const WeatherState::Zone& shown : state.weather->zones()) {
             if (shown.zone.name == z.name) return world::weather_zone_weight(shown.zone, state.camera.position.x, state.camera.position.z) * on;
         }
     }
     return world::weather_zone_weight(z, state.camera.position.x, state.camera.position.z) * on;
-}
-
-// The weather the zones stand in: a loaded game's over the scene's.
-const std::optional<world::Weather>& weather_round(const EditorState& state) {
-    return state.saves != nullptr && state.saves->weather() != nullptr ? *state.saves->weather() : state.scene.weather;
 }
 
 Json zone_json(const EditorState& state, const world::WeatherZone& z) {
@@ -91,8 +82,8 @@ Json zones_report(const EditorState& state, const std::string& only = {}) {
             {"count", list.size()},
             {"most", world::k_max_weather_zones},
             {"view_in", inside},
-            {"on", zones_on(state)},
-            {"scene_has_weather", weather_round(state).has_value()}};
+            {"on", weather_zones_on(state)},
+            {"scene_has_weather", weather_round_zones(state).has_value()}};
 }
 
 void put_zones(EditorState& state, CommandContext& context, std::vector<world::WeatherZone> to) {
@@ -103,11 +94,44 @@ void put_zones(EditorState& state, CommandContext& context, std::vector<world::W
         [&state, to = std::move(to)] { state.scene.weather_zones = to; }));
 }
 
+// A zone as it was when the newest undo step on it began.
+struct Sizing {
+    u64 group = 0;
+    std::string name{};
+    float radius = 1.0f;
+    float edge = 1.0f;
+};
+
+// A zone's other name, in the scene and in the weather shown (so it goes on as it is), there and back.
+void rename_zone(EditorState& state, CommandContext& context, const std::string& from, const std::string& to) {
+    const auto call = [&state](const std::string& was, const std::string& is) {
+        std::vector<world::WeatherZone>& zones = state.scene.weather_zones;
+        const auto named = [&zones](const std::string& name) {
+            return std::find_if(zones.begin(), zones.end(), [&](const world::WeatherZone& z) { return z.name == name; });
+        };
+        // (Taken since by one made without an undo step, a script's: two of one name could not be read back.)
+        const auto one = named(was);
+        if (one == zones.end() || named(is) != zones.end()) return;
+        one->name = is;
+        if (state.weather != nullptr) state.weather->rename_zone(was, *one);
+    };
+    call(from, to);
+    context.record(scene_change(state, [call, from, to] { call(to, from); }, [call, from, to] { call(from, to); }));
+}
+
 auto find_named(std::vector<world::WeatherZone>& list, const std::string& name) {
     return std::find_if(list.begin(), list.end(), [&](const world::WeatherZone& z) { return z.name == name; });
 }
 
 } // namespace
+
+bool weather_zones_on(const EditorState& state) {
+    return state.saves != nullptr ? state.saves->weather_zones_on(state.scene) : !state.scene.weather_everywhere;
+}
+
+const std::optional<world::Weather>& weather_round_zones(const EditorState& state) {
+    return state.saves != nullptr && state.saves->weather() != nullptr ? *state.saves->weather() : state.scene.weather;
+}
 
 void register_weather_zone_commands(ai::CommandRegistry& registry, EditorState& state) {
     Json presets = Json::array();
@@ -131,15 +155,17 @@ void register_weather_zone_commands(ai::CommandRegistry& registry, EditorState& 
               {"required", {"name"}},
               {"properties",
                {{"name", name_schema()},
+                {"new_name", {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_name_bytes},
+                              {"description", "Another name for it; it goes on as it is. Given with nothing but `name`."}}},
                 {"preset", {{"enum", presets}, {"description", "A weather to start from."}}},
                 {"x", number(-1e8, 1e8, "World metres: its middle.")},
                 {"z", number(-1e8, 1e8, "World metres: its middle.")},
                 {"radius", number(world::k_least_zone_radius, world::k_most_zone_radius, "Metres: none of it from here out.")},
                 {"position", {{"type", "array"}, {"items", {{"type", "number"}, {"minimum", -1e8}, {"maximum", 1e8}}}, {"minItems", 3}, {"maxItems", 3},
                               {"description", "In place of `x` and `z`: [x, height, z]; the height is not used."}}},
-                {"size", {{"type", "array"}, {"items", {{"type", "number"}, {"minimum", 0}, {"maximum", 2.0 * world::k_most_zone_radius}}}, {"minItems", 3}, {"maxItems", 3},
+                {"size", {{"type", "array"}, {"items", {{"type", "number"}, {"minimum", 0}, {"maximum", 1e9}}}, {"minItems", 3}, {"maxItems", 3},
                           {"description", "In place of `radius`: [width, height, depth] in metres. It is round: of the two across, "
-                                          "the one that changes says how wide it is, held to the radii it may have; the height is not used."}}},
+                                          "the one that changes says how wide it is (a new one: the larger), held to the radii it may have; the height is not used."}}},
                 {"edge", number(1, world::k_most_zone_radius, "Metres in from the rim over which it comes in, at most the radius.")},
                 {"strength", number(0, 1, "How much of it at most. Default 1.")},
                 {"enabled", {{"type", "boolean"}}},
@@ -158,8 +184,24 @@ void register_weather_zone_commands(ai::CommandRegistry& registry, EditorState& 
                 {"ice", number(0, 1, "How much its still water is frozen over, now and as the scene starts.")},
                 {"over_seconds", number(0, 3600, "Bring the change in over this long. Default 0.")}}}},
          false,
-         [&state](const Json& args, CommandContext& context) {
+         [&state, sizing = std::make_shared<Sizing>()](const Json& args, CommandContext& context) {
              const std::string name = args["name"].get<std::string>();
+             if (args.contains("new_name")) {
+                 const std::string to = args["new_name"].get<std::string>();
+                 if (args.size() != 2) return CommandResult::failure("give `new_name` with `name` alone");
+                 const auto one = find_named(state.scene.weather_zones, name);
+                 if (one == state.scene.weather_zones.end()) return CommandResult::failure("there is no weather zone '" + name + "'");
+                 if (to != name) {
+                     if (find_named(state.scene.weather_zones, to) != state.scene.weather_zones.end()) {
+                         return CommandResult::failure("there is a weather zone '" + to + "' already");
+                     }
+                     world::WeatherZone called = *one;
+                     called.name = to;
+                     if (std::string problem = world::weather_zone_problem(called); !problem.empty()) return CommandResult::failure(std::move(problem));
+                     rename_zone(state, context, name, to);
+                 }
+                 return CommandResult::success(zone_json(state, *find_named(state.scene.weather_zones, to)));
+             }
              if (args.contains("position") && (args.contains("x") || args.contains("z"))) {
                  return CommandResult::failure("give `position`, or `x` and `z`, not both");
              }
@@ -177,7 +219,7 @@ void register_weather_zone_commands(ai::CommandRegistry& registry, EditorState& 
                  at->name = name;
                  at->x = state.camera.position.x;
                  at->z = state.camera.position.z;
-                 at->weather = world::local_weather(weather_round(state).value_or(world::Weather{}));
+                 at->weather = world::local_weather(weather_round_zones(state).value_or(world::Weather{}));
              }
              world::WeatherZone& z = *at;
              if (args.contains("preset")) {
@@ -191,15 +233,17 @@ void register_weather_zone_commands(ai::CommandRegistry& registry, EditorState& 
                  z.x = args["position"][0].get<double>();
                  z.z = args["position"][2].get<double>();
              }
-             const float radius_before = z.radius;
+             // (From where a drag began, or an edge held at 1 m while it was small would come back wide.)
+             const bool dragged = context.merging() && sizing->group == context.merge_group() && sizing->name == name;
+             if (!dragged) *sizing = {context.merge_group(), name, z.radius, z.edge};
              z.radius = args.value("radius", z.radius);
              if (args.contains("size")) {
                  const float wide = 0.5f * args["size"][0].get<float>(), deep = 0.5f * args["size"][2].get<float>();
-                 const float changed = std::abs(wide - z.radius) >= std::abs(deep - z.radius) ? wide : deep;
+                 const float changed = made ? std::max(wide, deep) : std::abs(wide - z.radius) >= std::abs(deep - z.radius) ? wide : deep;
                  z.radius = std::clamp(changed, world::k_least_zone_radius, world::k_most_zone_radius);
              }
              // (Not given: a third of a new one's radius; an old one's, in proportion as it is sized, else never past its new radius.)
-             z.edge = args.contains("edge") ? args["edge"].get<float>() : made ? z.radius / 3.0f : args.contains("size") ? std::clamp(z.edge * (z.radius / radius_before), 1.0f, z.radius) : std::min(z.edge, z.radius);
+             z.edge = args.contains("edge") ? args["edge"].get<float>() : made ? z.radius / 3.0f : args.contains("size") ? std::clamp(sizing->edge * (z.radius / sizing->radius), 1.0f, z.radius) : std::min(z.edge, z.radius);
              z.strength = args.value("strength", z.strength);
              z.enabled = args.value("enabled", z.enabled);
              const auto field = [&args](const char* key, float& out) { out = args.value(key, out); };

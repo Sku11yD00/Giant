@@ -12510,6 +12510,11 @@ rainbows in a zone's rain, thunderstorms in one zone alone, and the light on
 what lies in a zone the camera is not in is the camera's (only its cloud
 shadows are its own).
 
+In the editor a zone is a placed thing (`ui/weather_zone_things.h`): a ring at
+the land's height at its middle, moved and sized by its handles, with two cards
+in Details; its fields are set_weather_zone's own arguments, so a copy is the
+same fields under another name. The Weather panel keeps only the switch.
+
 Look zones (Unity's local Volumes; `world/look_zone.h`, editor
 `look_zone_commands.cpp`): a box or sphere with a picture look of its own
 (`ZoneLook`: white balance, lift, gamma, gain, vignette, grain, exposure

@@ -168,7 +168,7 @@ GIANT_TEST("weather panel: it stands with no weather, with zones and none, and w
     f.frame(k_away, false);
     f.frame(k_away, false);
     GIANT_CHECK(f.scrolled <= 0.0f);
-    f.state.scene.weather.reset(); // the zones stay: to be seen and taken away
+    f.state.scene.weather.reset(); // the zones stay
     f.frame(k_away, false);
     f.state.weather = nullptr;
     f.frame(k_away, false);

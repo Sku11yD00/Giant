@@ -1,9 +1,8 @@
 #include "weather_panel.h"
 
 #include "../weather_state.h"
-#include "../game_saves.h"
-#include "icons.h"
 #include "look.h"
+#include "weather_controls.h"
 
 #include "giant/core/log.h"
 #include "giant/world/weather.h"
@@ -12,47 +11,10 @@
 #include <imgui.h>
 
 #include <algorithm>
-#include <cctype>
 #include <optional>
 #include <string>
-#include <vector>
 
 namespace giant::editor {
-
-namespace {
-
-// (A preset without a line here shows its name alone.)
-const char* preset_icon(std::string_view name) {
-    struct Named {
-        std::string_view name;
-        const char* icon;
-    };
-    static constexpr Named k_icons[] = {
-        {"clear", icons::sun},         {"fair", icons::sun},   {"cloudy", icons::cloud},    {"overcast", icons::cloud},
-        {"rain", icons::droplet},      {"storm", icons::zap},  {"thunderheads", icons::zap}, {"snow", icons::snowflake},
-        {"blizzard", icons::snowflake}, {"fog", icons::cloud}, {"arctic", icons::snowflake}, {"sandstorm", icons::wind},
-    };
-    for (const Named& n : k_icons) {
-        if (n.name == name) return n.icon;
-    }
-    return "";
-}
-
-// A slider's width that leaves room for the longest label beside it.
-float slider_width() {
-    const float room = ImGui::GetContentRegionAvail().x;
-    return std::max(room - ImGui::CalcTextSize("Cloud thickness").x - ImGui::GetStyle().ItemInnerSpacing.x, room * 0.3f);
-}
-
-// The next button, checkbox or radio button (`label`) goes beside the last item where there is room, else under it.
-void beside(const char* label) {
-    const ImGuiStyle& style = ImGui::GetStyle();
-    const float wide = ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + ImGui::CalcTextSize(label).x; // (the widest of the three)
-    const float end = ImGui::GetItemRectMax().x + style.ItemSpacing.x + std::max(wide, ImGui::CalcTextSize(label).x + 2.0f * style.FramePadding.x);
-    if (end <= ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x) ImGui::SameLine();
-}
-
-} // namespace
 
 void WeatherPanel::run(const char* command, const ai::Json& args, u64 merge_group) {
     const ai::CommandResult result = m_commands.execute(command, args, {merge_group, true});
@@ -73,34 +35,13 @@ void WeatherPanel::draw() {
         ImGui::TextWrapped("No weather: the flat sky colours show. Pick one above.");
         ImGui::PopStyleColor();
     }
-    // (Without a weather there is nothing to stand in, but those kept can be seen and taken away.)
+    // (Without a weather there is nothing to stand in, but those kept are still in the Outliner.)
     if (m_state.scene.weather || !m_state.scene.weather_zones.empty()) draw_zones();
 }
 
-// A button for each preset, as many beside each other as fit. It blends in over a few seconds.
 void WeatherPanel::draw_presets() {
-    const float gap = ImGui::GetStyle().ItemSpacing.x;
-    const float room = ImGui::GetContentRegionAvail().x;
-    float widest = 0.0f;
-    std::vector<std::string> labels;
-    for (const std::string_view name : world::weather_preset_names()) {
-        std::string shown(name);
-        shown[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(shown[0])));
-        std::string label = std::string(preset_icon(name)) + "  " + shown + "###" + std::string(name);
-        widest = std::max(widest, ImGui::CalcTextSize(label.c_str(), nullptr, true).x);
-        labels.push_back(std::move(label));
-    }
-    widest += 2.0f * ImGui::GetStyle().FramePadding.x;
-    const int across = std::max(static_cast<int>((room + gap) / (widest + gap)), 1);
-    const float width = std::max((room - gap * static_cast<float>(across - 1)) / static_cast<float>(across), 1.0f);
-    const auto names = world::weather_preset_names();
-    for (usize i = 0; i < labels.size(); ++i) {
-        if (static_cast<int>(i) % across != 0) ImGui::SameLine();
-        if (ImGui::Button(labels[i].c_str(), ImVec2(width, 0.0f))) {
-            run("set_weather", {{"preset", std::string(names[i])}, {"over_seconds", 5.0}});
-        }
-        item_note("Blends in over 5 seconds (at once where there was no weather). The sliders below then change it further.");
-    }
+    const auto picked = weather_preset_buttons("Blends in over 5 seconds (at once where there was no weather). The sliders below then change it further.");
+    if (picked) run("set_weather", {{"preset", std::string(*picked)}, {"over_seconds", 5.0}});
 }
 
 void WeatherPanel::draw_groups(const world::Weather& w) {
@@ -115,7 +56,7 @@ void WeatherPanel::draw_groups(const world::Weather& w) {
         if (ImGui::SliderFloat(label, &value, lo, hi, format, flags)) set(field, std::clamp(value, lo, hi));
         item_note(help);
     };
-    ImGui::PushItemWidth(slider_width());
+    ImGui::PushItemWidth(weather_slider_width());
     if (ImGui::CollapsingHeader("Clouds", ImGuiTreeNodeFlags_DefaultOpen)) {
         slider("Cloud cover", "cloud_cover", w.cloud_cover, 0.0f, 1.0f, "How much of the sky the clouds fill: 1 shuts it.");
         slider("Cloud density", "cloud_density", w.cloud_density, 0.0f, 1.0f, "Thin and see-through, or thick and dark below.");
@@ -169,88 +110,25 @@ void WeatherPanel::draw_groups(const world::Weather& w) {
     ImGui::PopItemWidth();
 }
 
-// Places with a weather of their own, each folded away until opened.
+// Whether the places with a weather of their own are there. Each is a thing in the scene
+// (weather_zone_things.h), picked and changed as any other.
 void WeatherPanel::draw_zones() {
     ImGui::SeparatorText("Weather zones");
-    const std::vector<world::WeatherZone>& zones = m_state.scene.weather_zones;
-    const bool there = m_state.saves != nullptr ? m_state.saves->weather_zones_on(m_state.scene) : !m_state.scene.weather_everywhere;
+    const bool there = weather_zones_on(m_state);
     if (ImGui::RadioButton("Zones", there) && !there) run("use_weather_zones", {{"on", true}, {"over_seconds", 3.0}});
     ImGui::SetItemTooltip("Places can have a weather of their own, seen from afar and walked into.");
     beside("Same weather everywhere");
     if (ImGui::RadioButton("Same weather everywhere", !there) && there) run("use_weather_zones", {{"on", false}, {"over_seconds", 3.0}});
-    ImGui::SetItemTooltip("The weather above is round you wherever you go. The zones below are kept, but not shown.");
-    ImGui::BeginDisabled(!there || zones.size() >= world::k_max_weather_zones);
-    ImGui::SetNextItemWidth(slider_width());
-    if (ImGui::BeginCombo("Add here", "choose...")) {
-        for (const std::string_view preset : world::weather_preset_names()) {
-            if (!ImGui::Selectable(std::string(preset).c_str())) continue;
-            // (Named after its weather, numbered from the second.)
-            std::string name(preset);
-            for (usize n = 2; std::any_of(zones.begin(), zones.end(), [&](const world::WeatherZone& z) { return z.name == name; }); ++n) {
-                name = std::string(preset) + " " + std::to_string(n);
-            }
-            run("set_weather_zone", {{"name", name}, {"preset", std::string(preset)}, {"over_seconds", 5.0}});
-        }
-        ImGui::EndCombo();
+    ImGui::SetItemTooltip("The weather above is round you wherever you go. The zones are kept, but not shown.");
+    const usize count = m_state.scene.weather_zones.size();
+    ImGui::PushStyleColor(ImGuiCol_Text, look().text3);
+    if (count == 0) {
+        ImGui::TextWrapped("None yet: + Add > Zones > Weather zone makes one.");
+    } else {
+        ImGui::TextWrapped("%s: pick one in the Outliner, under Zones, to change it.",
+                           count == 1 ? "1 zone" : (std::to_string(count) + " zones").c_str());
     }
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip("A place round the view with this weather, inside the scene's own.");
-    std::string remove;
-    for (usize i = 0; i < zones.size(); ++i) {
-        const world::WeatherZone z = zones[i]; // (a copy: a command below may change the list)
-        float here = 0.0f;
-        if (m_state.weather != nullptr) {
-            for (const WeatherState::Zone& shown : m_state.weather->zones()) {
-                if (shown.zone.name == z.name) here = shown.here;
-            }
-        }
-        ImGui::PushID(static_cast<int>(i));
-        const std::string title = z.name + (here > 0.0f ? "  (you are in it)" : "") + "###zone";
-        if (ImGui::TreeNode(title.c_str())) {
-            ImGui::PushItemWidth(slider_width());
-            const auto set = [&](const char* field, ai::Json value) {
-                ai::Json args{{"name", z.name}, {field, std::move(value)}};
-                // (A change under way goes on over what is left of it, as the scene's weather's does.)
-                if (const double left = m_state.weather != nullptr ? m_state.weather->zone_remaining(z.name) : 0.0; left > 0.0) {
-                    args["over_seconds"] = left;
-                }
-                run("set_weather_zone", args, edit_group());
-            };
-            const auto slider = [&](const char* label, const char* field, float value, float lo, float hi, const char* format = "%.2f",
-                                    ImGuiSliderFlags flags = 0) {
-                if (ImGui::SliderFloat(label, &value, lo, hi, format, flags)) set(field, std::clamp(value, lo, hi));
-            };
-            bool on = z.enabled;
-            if (ImGui::Checkbox("On", &on)) set("enabled", on);
-            beside("Move here");
-            if (ImGui::Button("Move here")) {
-                run("set_weather_zone", {{"name", z.name}, {"x", m_state.camera.position.x}, {"z", m_state.camera.position.z}});
-            }
-            beside("Remove");
-            if (ImGui::Button("Remove")) remove = z.name;
-            slider("Radius", "radius", z.radius, world::k_least_zone_radius, world::k_most_zone_radius, "%.0f m", ImGuiSliderFlags_Logarithmic);
-            slider("Edge", "edge", z.edge, 1.0f, z.radius, "%.0f m", ImGuiSliderFlags_Logarithmic);
-            slider("Strength", "strength", z.strength, 0.0f, 1.0f);
-            const world::LocalWeather& w = z.weather;
-            slider("Cloud cover", "cloud_cover", w.cloud_cover, 0.0f, 1.0f);
-            slider("Cloud density", "cloud_density", w.cloud_density, 0.0f, 1.0f);
-            slider("Wind direction", "wind_direction_degrees", w.wind_direction_degrees, -360.0f, 360.0f, "%.0f deg");
-            slider("Wind speed", "wind_speed", w.wind_speed, 0.0f, 200.0f, "%.1f m/s", ImGuiSliderFlags_Logarithmic);
-            slider("Fog", "fog_density", w.fog_density, 0.0f, 1.0f);
-            slider("Fog height", "fog_height", w.fog_height, 1.0f, 10000.0f, "%.0f m", ImGuiSliderFlags_Logarithmic);
-            slider("Haze", "haze", w.haze, 0.0f, 10.0f);
-            slider("Dust", "dust", w.dust, 0.0f, 1.0f);
-            slider("Rain / snow", "precipitation", w.precipitation, 0.0f, 1.0f);
-            slider("Temperature", "temperature", w.temperature, -50.0f, 50.0f, "%.0f C");
-            slider("Ground wet", "wetness", w.wetness, 0.0f, 1.0f);
-            slider("Snow lying", "snow_cover", w.snow_cover, 0.0f, 1.0f);
-            slider("Ice", "ice", w.ice, 0.0f, 1.0f);
-            ImGui::PopItemWidth();
-            ImGui::TreePop();
-        }
-        ImGui::PopID();
-    }
-    if (!remove.empty()) run("remove_weather_zone", {{"name", remove}});
+    ImGui::PopStyleColor();
 }
 
 } // namespace giant::editor

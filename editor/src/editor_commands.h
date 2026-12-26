@@ -947,6 +947,9 @@ void register_sound_commands(ai::CommandRegistry& registry, EditorState& state);
 void register_look_zone_commands(ai::CommandRegistry& registry, EditorState& state);
 // set_weather_zone, remove_weather_zone, use_weather_zones, get_weather_zones (weather_zone_commands.cpp): places with a weather of their own.
 void register_weather_zone_commands(ai::CommandRegistry& registry, EditorState& state);
+// Whether the zones are there, or the scene's weather everywhere; and the weather they stand in (a loaded game's over the scene's, both).
+bool weather_zones_on(const EditorState& state);
+const std::optional<world::Weather>& weather_round_zones(const EditorState& state);
 // The frame's render settings with the zones' look laid over them (added, multiplied and held to
 // the settings' own ranges; a default look changes nothing).
 void lay_zone_look(render::RenderSettings& settings, const world::ZoneLook& look);

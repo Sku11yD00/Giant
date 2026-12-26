@@ -52,6 +52,8 @@ public:
     // The zone of that name is made anew: whatever one of that name was (removed since the
     // last update, or before) is forgotten. (One brought back by an undo has its ground again.)
     void new_zone(const world::WeatherZone& zone);
+    // The zone of that name goes on under another (`renamed`: the scene's, with it), as it is: its ground, a change under way.
+    void rename_zone(const std::string& from, const world::WeatherZone& renamed);
     // Some of a zone's ground set from now on, the rest as it is (also of one made since the last update).
     void change_zone_ground(const std::string& name, std::optional<float> wetness, std::optional<float> snow_cover, std::optional<float> ice);
     // A loaded game's: the ground of its zones that the scene has not (an undo may bring them back).

@@ -1,7 +1,8 @@
 // The Weather panel (World > Weather): the presets as buttons, then the
 // scene's weather in groups that fold (clouds, wind and fog, rain and snow,
-// storms, the ground now), then the places with a weather of their own.
-// Every change is a command (set_weather, set_weather_zone, ...), so Ctrl+Z
+// storms, the ground now), then whether the places with a weather of their own
+// are there (each is a thing in the scene: weather_zone_things.h).
+// Every change is a command (set_weather, use_weather_zones, ...), so Ctrl+Z
 // takes it back and Claude can do the same.
 #pragma once
 

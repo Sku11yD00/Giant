@@ -190,7 +190,9 @@ add_executable(giant_editor
   src/ui/scatter_graph_panel.cpp
   src/ui/timeline_panel.cpp
   src/ui/profiler_panel.cpp
+  src/ui/weather_controls.cpp
   src/ui/weather_panel.cpp
+  src/ui/weather_zone_things.cpp
   src/ui/asset_browser.cpp
   src/ui/quick_find.cpp
   src/ui/theme.cpp
@@ -406,6 +408,7 @@ if(GIANT_BUILD_TESTS)
     tests/test_start_screen.cpp
     tests/test_bars.cpp
     tests/test_weather_panel.cpp
+    tests/test_weather_zone_things.cpp
     tests/test_cards.cpp
     tests/test_dock_layout.cpp
     tests/test_entity_kinds.cpp
@@ -423,7 +426,7 @@ if(GIANT_BUILD_TESTS)
                  src/sound_commands.cpp
                  src/ui/dock_layout.cpp
                  src/look_zone_commands.cpp
-                 src/profiler.cpp src/profiler_commands.cpp src/ui/theme.cpp src/ui/bars.cpp src/ui/setting_filter.cpp src/ui/weather_panel.cpp src/ui/cards.cpp src/ui/look.cpp src/ui/entity_kinds.cpp src/ui/imgui_layer.cpp src/ui/start_screen.cpp src/ui/soft_ui.cpp)
+                 src/profiler.cpp src/profiler_commands.cpp src/ui/theme.cpp src/ui/bars.cpp src/ui/setting_filter.cpp src/ui/weather_controls.cpp src/ui/weather_panel.cpp src/ui/weather_zone_things.cpp src/ui/cards.cpp src/ui/look.cpp src/ui/entity_kinds.cpp src/ui/imgui_layer.cpp src/ui/start_screen.cpp src/ui/soft_ui.cpp)
   target_link_libraries(giant_editor_tests PRIVATE giant_editor_fonts giant::core giant::platform giant::rhi giant::geometry giant::texture
                         giant::render giant::world giant::sim giant::nav giant::audio giant::save giant::ui giant::ai giant::test_main third_party::imgui SDL3::SDL3-static)
   target_include_directories(giant_editor_tests PRIVATE ${PROJECT_SOURCE_DIR}/engine/geometry/tests) # gltf_test_files.h

@@ -87,6 +87,47 @@ void WeatherState::new_zone(const world::WeatherZone& zone) {
     std::erase_if(m_zone_ground, [&](const auto& one) { return one.first == zone.name; });
 }
 
+void WeatherState::rename_zone(const std::string& from, const world::WeatherZone& renamed) {
+    const std::string& to = renamed.name;
+    if (from == to) return;
+    // Another shown under the new name was taken away since the last update: it is gone, as that would have it.
+    for (usize i = 0; i < m_zones.size(); ++i) {
+        if (m_zones[i].zone.name != to) continue;
+        const world::WeatherZone& was = m_tracks[i].target;
+        m_zones_gone.push_back({to, DVec3{was.x, 0.0, was.z}, m_zones[i].ground});
+        m_zones[i].zone.name.clear();
+    }
+    std::erase_if(m_zone_seconds, [&](const auto& one) { return one.first == to; });
+    std::erase_if(m_zone_ground, [&](const auto& one) { return one.first == to; });
+    // One gone that had this name and place is not this one. (A loaded game's, whose place is not known,
+    // is: the game was saved before the rename that is undone now.)
+    std::optional<world::Ground> saved;
+    std::erase_if(m_zones_gone, [&](const Gone& g) {
+        if (!g.is(renamed)) return false;
+        if (!g.at) saved = g.ground;
+        return true;
+    });
+    bool shown = false;
+    for (usize i = 0; i < m_zones.size(); ++i) {
+        if (m_zones[i].zone.name != from) continue;
+        m_zones[i].zone.name = to;
+        m_tracks[i].target.name = to;
+        shown = true;
+    }
+    if (!shown) { // brought back by an undo since the last update: its ground waits under the name it had
+        for (Gone& g : m_zones_gone) {
+            if (g.name == from && g.at && g.at->x == renamed.x && g.at->z == renamed.z) g.name = to;
+        }
+    }
+    for (auto& [name, seconds] : m_zone_seconds) {
+        if (name == from) name = to;
+    }
+    for (auto& [name, ground] : m_zone_ground) {
+        if (name == from) name = to;
+    }
+    if (saved) set_zone_ground(to, *saved);
+}
+
 void WeatherState::keep_gone_zones(std::span<const std::pair<std::string, world::Ground>> grounds, std::span<const world::WeatherZone> zones) {
     m_zones_gone.clear();
     for (const auto& [name, ground] : grounds) {
