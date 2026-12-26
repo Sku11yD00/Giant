@@ -5,6 +5,7 @@
 #include "giant_test.h"
 
 #include <cmath>
+#include <cstdio>
 #include <limits>
 
 using namespace giant;
@@ -24,6 +25,7 @@ WaterSurf::Ground beach_south(double slope) {
 struct Born {
     u32 particles = 0;
     u32 bursts = 0;
+    u32 across = 0; // (of them, thrown more along x than z by twice)
     bool in_band = true;
     bool on_crest = true;
     bool shoreward = true;
@@ -43,6 +45,7 @@ Born run(WaterSurf& surf, const WaterSurf::Ground& ground, const render::WaterBr
         for (const render::ParticleBurst& p : fx.take()) {
             ++out.bursts;
             out.particles += p.count;
+            if (std::fabs(p.direction.x) > 2.0f * std::fabs(p.direction.z)) ++out.across;
             if (p.count != 6 && p.count != 12) out.in_band = false;
             // (Born where the lip lands: on from the crest by its lean and throw. The crest is that far back.)
             const double wavelength = b.spacing / slope;
@@ -105,6 +108,46 @@ GIANT_TEST("water surf: spray is born on the band a lip lands in, under a crest,
     WaterSurf turned;
     const Born south = run(turned, beach_south(0.07), b, {0.0, 2.0, 12.0}, 120, 1.0 / 60.0, 0.07, true);
     GIANT_CHECK(south.bursts > 20 && south.in_band && south.on_crest && south.shoreward && south.over_water);
+    // The same shelving bed as the side of a channel 20 m wide, its other side as high: no wave comes in over
+    // that, no spray. A wide one's (its far side past the reach) and a bar lower than the breakers: as the beach.
+    const auto channel = [](double wide, double far_top) {
+        return [wide, far_top](double x, double) { return std::optional<double>(x < wide ? -0.07 * x : std::min(-0.07 * wide + (x - wide) * 0.3, far_top)); };
+    };
+    WaterSurf narrow, broad, bar;
+    GIANT_CHECK(run(narrow, channel(25.0, 0.0), b, {12.0, 2.0, 0.0}).bursts == 0);
+    GIANT_CHECK(run(broad, channel(70.0, 0.0), b, {12.0, 2.0, 0.0}).bursts == born.bursts);
+    GIANT_CHECK(run(bar, channel(25.0, -1.4), b, {12.0, 2.0, 0.0}).bursts == born.bursts);
+    // Level shallows with a channel through them, their brim included: none along it; and a lone rock 20 m out, 6 m
+    // across, holds nothing back.
+    const WaterSurf::Ground shallows = [](double x, double) {
+        return std::optional<double>(x < 9.0 ? -0.9 : x < 14.0 ? -0.9 - 0.2 * (x - 9.0) : x < 34.0 ? -1.9 : x < 39.0 ? -1.9 + 0.2 * (x - 34.0) : -0.9);
+    };
+    const WaterSurf::Ground rock = [](double x, double) { return std::optional<double>(x > 29.0 && x < 35.0 ? 1.0 : -0.07 * x); };
+    WaterSurf brim, lone;
+    GIANT_CHECK(run(brim, shallows, b, {12.0, 2.0, 0.0}).bursts == 0);
+    GIANT_CHECK(run(lone, rock, b, {12.0, 2.0, 0.0}).bursts == born.bursts);
+    // A river's channel run out through a beach that rises north (the ground falls to its middle from both sides, its
+    // far side lower than the breakers, so nothing there holds the sea back): none along its side, which rises east.
+    const WaterSurf::Ground cut = [](double x, double z) {
+        const double side = x < 4.0 ? -0.9 : x < 9.0 ? -0.9 - 0.2 * (x - 4.0) : x < 25.0 ? -1.9 : std::min(-1.9 + 0.2 * (x - 25.0), -1.4);
+        return std::optional<double>(side + 0.05 * (z - 2.0));
+    };
+    const WaterSurf::Ground one_side = [](double x, double z) {
+        return std::optional<double>((x < 4.0 ? -0.9 : std::max(-0.9 - 0.2 * (x - 4.0), -6.0)) + 0.05 * (z - 2.0));
+    };
+    WaterSurf mouth, open_side;
+    const u32 up_the_side = run(mouth, cut, b, {7.0, 2.0, 0.0}, 1200).across, on_a_shelf = run(open_side, one_side, b, {7.0, 2.0, 0.0}, 1200).across;
+    std::printf("    spray: %u bursts along a shelf's edge, %u with a channel's far side past it\n", on_a_shelf, up_the_side);
+    GIANT_CHECK(on_a_shelf > 20 && up_the_side * 2 < on_a_shelf);
+    // But a beach beside a cliff, or with a tall rock 24 m along it, keeps its own.
+    const WaterSurf::Ground cliff = [](double x, double z) { return std::optional<double>(z > 20.0 ? 15.0 : -0.07 * x); };
+    const WaterSurf::Ground stack = [](double x, double z) { return std::optional<double>(z > 20.0 && z < 28.0 ? 8.0 : -0.07 * x); };
+    const auto near_it = [](double x, double z) { return std::fabs(z) < 19.0 ? std::optional<double>(-0.07 * x) : std::nullopt; };
+    WaterSurf beside, by_rock, alone;
+    const u32 kept = run(beside, cliff, b, {12.0, 2.0, 0.0}).bursts, rock_kept = run(by_rock, stack, b, {12.0, 2.0, 0.0}).bursts;
+    const u32 without = run(alone, near_it, b, {12.0, 2.0, 0.0}).bursts;
+    std::printf("    spray: %u bursts beside a cliff, %u by a rock, %u on the beach short of it\n", kept, rock_kept, without);
+    GIANT_CHECK(kept >= without && rock_kept >= without && without > 10);
     // As much a second whatever the frame rate (two seconds at 30 and at 120 frames a second).
     WaterSurf slow, fast;
     const Born at30 = run(slow, beach(0.07), b, {12.0, 2.0, 0.0}, 60, 1.0 / 30.0);

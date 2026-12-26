@@ -235,7 +235,7 @@ void hear_rush(WaterHeard& heard, const DVec3& listener, const DVec3& at, float 
 }
 
 WaterHeard WaterHearing::update(const WaterLookup& water, const GroundLookup& ground, const DVec3& listener, float wind,
-                                const std::function<bool(double level)>& reached, u32 ways) {
+                                const std::function<bool(double level)>& reached, u32 ways, float ice, float sea_ice) {
     WaterHeard out;
     if (!water || !std::isfinite(listener.x) || !std::isfinite(listener.y) || !std::isfinite(listener.z)) return out;
     constexpr std::array<double, k_water_steps + 1> k_steps{0.0,  1.0,  2.0,  3.0,  4.5,  6.5,  9.0,
@@ -256,8 +256,11 @@ WaterHeard WaterHearing::update(const WaterLookup& water, const GroundLookup& gr
     // The waves' strength: a lake's lap with the wind and its waves; the sea's more.
     const auto lap = [&](const world::Water& w) {
         const float waves = std::isfinite(w.waves) ? std::clamp(w.waves, 0.0f, 4.0f) : 1.0f;
-        return w.kind == world::WaterKind::sea ? 0.5 + 1.0 * static_cast<double>(surf * waves)
-                                               : 0.25 + 0.75 * static_cast<double>(surf * waves);
+        // (What is frozen over laps on no shore.)
+        const bool sea = w.kind == world::WaterKind::sea;
+        const float frozen = sea ? sea_ice : ice;
+        const double open = 1.0 - static_cast<double>(std::isfinite(frozen) ? std::clamp(frozen, 0.0f, 1.0f) : 0.0f);
+        return open * (sea ? 0.5 + 1.0 * static_cast<double>(surf * waves) : 0.25 + 0.75 * static_cast<double>(surf * waves));
     };
     const auto running = [](const world::WaterHere& h) {
         const double speed = std::hypot(static_cast<double>(h.flow_x), static_cast<double>(h.flow_z));

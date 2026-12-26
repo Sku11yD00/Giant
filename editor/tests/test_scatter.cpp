@@ -3041,3 +3041,45 @@ GIANT_TEST("roads stress: 2 km of roads crossing, baked whole and stomped hundre
     // Steady frames: well under a tenth of a millisecond even in this sanitized debug build.
     GIANT_CHECK(wear_frame < 0.5 && scatter_frame < 0.5);
 }
+
+GIANT_TEST("scatter world: the first road laid in a world whose layers keep off roads marks the cells near it alone, as does the first such layer beside one that looks at paths") {
+    ScatterWorld w;
+    world::Scene scene;
+    world::ScatterLayer trees;
+    trees.name = "trees";
+    trees.items.push_back({});
+    std::vector<world::ScatterLayer> layers{trees};
+    w.finish(scene, layers);
+    // The scene as it is now taken in: the road's cells marked, and no others.
+    const auto takes_near_alone = [&] {
+        const u64 before = w.serial(), near = w.stamp(64, 64, 128, 128), far = w.stamp(1024, 1024, 1088, 1088);
+        w.finish(scene, layers);
+        const std::optional<std::vector<world::ScatterArea>> areas = w.changed_since(before);
+        return areas && !areas->empty() && w.stamp(64, 64, 128, 128) != near && w.stamp(1024, 1024, 1088, 1088) == far;
+    };
+    world::RecipeStep road;
+    road.name = "road";
+    road.kind = world::RecipeStepKind::path;
+    road.surface = world::PathSurface::road;
+    road.path = {{70, 70, 6}, {120, 120, 6}};
+    scene.recipe.steps = {road};
+    GIANT_CHECK(takes_near_alone());
+    // Gone again: the same.
+    scene.recipe.steps.clear();
+    GIANT_CHECK(takes_near_alone());
+    // With a graph looking at paths in place already, and trees that then start to keep off.
+    scene.recipe.steps = {road};
+    world::ScatterLayer verge;
+    verge.name = "verge";
+    verge.items.push_back({});
+    world::ScatterNode n;
+    n.id = "s";
+    n.op = world::ScatterOp::along;
+    n.to = world::ScatterFeature::paths;
+    verge.graph = world::ScatterGraph{{n}, ""};
+    layers = {verge, trees};
+    layers[1].keep_off_paths = false;
+    w.finish(scene, layers);
+    layers[1].keep_off_paths = true;
+    GIANT_CHECK(takes_near_alone());
+}

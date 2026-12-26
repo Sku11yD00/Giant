@@ -100,6 +100,9 @@ float water_clock(double seconds, float period);
 // How high the surf runs under wind `velocity` (m/s): a calm's ripples
 // lap (0.15) to a strong wind's breakers (1, from 8 m/s over the water).
 float water_surf(const Vec3& velocity);
+// The wind (its velocity) that gets to raise waves on a sea this much frozen (Sky::sea_ice): all of it over
+// open water, none over a closed sea; as world::open_sea.
+Vec3 water_open_wind(const Vec3& velocity, float sea_ice);
 // The breakers' sizes (water.slang's k_break_depth, k_breaker_height, k_swash: keep in step).
 inline constexpr float k_water_break_depth = 1.5f;    // metres of water a whole wave breaks in
 inline constexpr float k_water_breaker_height = 0.7f; // a wave's height there, of that depth

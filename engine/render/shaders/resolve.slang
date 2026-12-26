@@ -1686,27 +1686,39 @@ float3 skin_transmittance(float mm) {
 static const float k_skin_least_through = 0.002; // metres a size grown past 1 (a thin ear's)
 
 // With a transmission map (gpu::SkinLook::transmission_map): its share
-// passes, tinted k_skin_through_tint (Character Creator's skin Subsurface
-// Falloff, 255, 94, 77: its importers' transmission is map x falloff x base
-// colour), wherever what stands between the point and the light is no
-// thicker than k_skin_through_thin times the character's size (an ear's or
-// a finger's, with a shadow texel's slack), none past twice that (the head
-// behind a backlit ear, her other hand). The same at any size: a giant's
-// ears glow as a person's do, as Character Creator draws them.
-static const float3 k_skin_through_tint = float3(1.0, 0.37, 0.3);
+// passes, k_skin_through_tint of what a side facing the light squarely gives
+// back, much the same whichever way the far side faces, wherever what stands between the
+// point and the light is no thicker than k_skin_through_thin times the
+// character's size (an ear's or a finger's, with a shadow texel's slack),
+// none past twice that (the head behind a backlit ear, her other hand). The
+// same at any size: a giant's ears glow as a person's do.
+//
+// The tint, the map's curve and the evenness are fitted to Character Creator
+// 5's picture of a backlit ear (one lamp behind it, two views, 2026-12-25;
+// each shaded pixel's ray cast through the same mesh and map, the light spread
+// under the skin taken out by subsurface.h's profile): 22% off in the red,
+// against 27% for a wider curve (0.35 to 0.85) by max(0, -n.l), which left the
+// ear's outer rim (map 0.9) 2.5 times too dim and its bowl (0.6 to 0.8) about
+// right. All of the light passing by Creator's own Subsurface Falloff (255, 94,
+// 77) made ears glow salmon pink, several times brighter than there.
+static const float3 k_skin_through_tint = float3(0.38, 0.053, 0.021);
 static const float k_skin_through_thin = 0.03; // metres, at a person's size
+// How squarely the far side faces away before anything passes, and all of it: none by the
+// terminator, where the sun's coarse shadow texels lose a sheet's thickness (sun_thickness_on:
+// not known within some 10 degrees of it), so the glow has faded before that can cut it off.
+static const float k_skin_through_edge = 0.1;
+static const float k_skin_through_side = 0.35;
 
 // A transmission map's texel as the share that passes: Character Creator's
-// maps grey the whole face and the back of the hand (0.3 to 0.45) as well as
-// white ears and nostrils (0.9) and fingers (0.6 to 0.75); taken whole, a
-// lamp behind her head lit her jaw, temple and forehead red and a backlit
-// hand glowed over its whole back (the owner's PC, 2026-12-24). Remapped
-// from k_skin_through_from (nothing) to k_skin_through_to (all), as
-// Reallusion's HDRP importer remaps its thickness: only the thin parts.
-static const float k_skin_through_from = 0.35;
-static const float k_skin_through_to = 0.85;
+// maps grey the whole face and the back of the hand (0.3 to 0.45), fingers
+// (0.6 to 0.72) and the ear's bowl as well as its white outer rim and nostrils
+// (0.9), and only the whitest show in it. Rising as the square from
+// k_skin_through_from (nothing) to k_skin_through_to (all).
+static const float k_skin_through_from = 0.75;
+static const float k_skin_through_to = 0.9;
 float through_share(float texel) {
-    return saturate((texel - k_skin_through_from) / (k_skin_through_to - k_skin_through_from));
+    const float t = saturate((texel - k_skin_through_from) / (k_skin_through_to - k_skin_through_from));
+    return t * t;
 }
 
 // Light through thin skin from a light in direction `l` (unit) whose light
@@ -1723,11 +1735,10 @@ float3 through_skin(float3 base, float3 n, float3 l, float3 light, float thickne
         return float3(0.0, 0.0, 0.0);
     }
     if (through.w >= 0.0) {
-        // (Only the side facing away from the light, as Character Creator's own: max(0, -n.l).
-        // Wrapped past the terminator, as the profile is, the map lit the whole back of a
-        // backlit hand to its knuckles; the owner's PC, 2026-12-24.)
+        // (Only the side facing away from the light: lit past the terminator too, the map lit
+        // the whole back of a backlit hand to its knuckles; the owner's PC, 2026-12-24.)
         const float open = 1.0 - smoothstep(through.z, 2.0 * through.z, thickness);
-        return k_skin_through_tint * base * (through.w * open * saturate(-dot(n, l)) / k_pi) * light;
+        return k_skin_through_tint * base * (through.w * open * smoothstep(k_skin_through_edge, k_skin_through_side, -dot(n, l)) / k_pi) * light;
     }
     return skin_transmittance(max(thickness, through.z) * through.y) * base * (saturate(0.3 - dot(n, l)) / k_pi) * light;
 }
@@ -2461,19 +2472,37 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     // The water beside it: the ground under it and in a band over its edge wet (shore_wet; by what the
     // ground is, as any wet: porous earth and sand darken, rock and what is smooth gloss).
     // (Under the water it is soaked, not filmed: darker by its pores, its gloss left to the water over it.)
+    float unglazed = rough;
     if (!lighting_view) {
         const bool ground = (material_flags & (k_material_skin | k_material_eye | k_material_hair_cards | k_material_blades)) == 0u &&
                             !lobes.hair;
-        const float2 shore = shore_wet(extras, world, ground);
+        const float3 shore = shore_wet(extras, world, ground);
         // (Darker by all of it, film and soak together: wet_surface darkens by the film again, taken out here.)
         const float porous = saturate(rough * 1.3) * (1.0 - saturate(metal));
         base *= lerp(1.0, 0.45, (shore.x + shore.y) * porous) / lerp(1.0, 0.45, shore.x * porous);
-        decal_wet = max(decal_wet, shore.x);
+        float film = shore.x;
+        unglazed = rough;
+        // In a frost (as far as the water itself has frozen) what the water left on its banks is ice: a pale,
+        // slick glaze over the ground, broken up by patches the spray never reached.
+        const float frost = sky_on ? saturate(3.0 * max(sky.ice, sky.sea_ice)) : 0.0;
+        [branch] if (frost > 0.0 && shore.z > 0.0) {
+            const float2 place = sky.place + world.xz;
+            // (Finer than the pixel lies on the ground: the noise's mean.)
+            const float lies = pixel_size / max(abs(dot(surface_n, from_eye)) / max(eye_distance, 1e-6), 0.02);
+            const float patchy = 0.5 + (weather_noise(place, 0.5, 71u) - 0.5) * 0.6 * saturate(2.0 - lies / 0.25) +
+                                 (weather_noise(place, 0.125, 72u) - 0.5) * 0.4 * saturate(2.0 - lies / 0.0625);
+            const float glaze = frost * smoothstep(0.35, 0.6, 1.5 * sqrt(shore.z) - patchy) * saturate(surface_n.y * 2.0);
+            base = lerp(base, float3(0.55, 0.64, 0.70) * (0.75 + 0.5 * patchy), 0.75 * glaze);
+            rough = lerp(rough, 0.16 + 0.25 * patchy, glaze);
+            metal *= 1.0 - glaze;
+            film *= 1.0 - glaze;
+        }
+        decal_wet = max(decal_wet, film);
     }
     // Voxel cones follow the dry surface: rain makes all open ground glossy,
     // and a cone on every wet pixel would cost the frame what a storm must
     // not (the wet gloss shows in the screen's reflections and the sky's).
-    const float dry_rough = rough;
+    const float dry_rough = unglazed; // (nor on a frozen shore's glaze)
     if (sky_on && !lighting_view) {
         // wet (the rain's or a wet decal's), puddles, snow
         const float across_ground = pixel_size / max(abs(dot(surface_n, from_eye)) / max(eye_distance, 1e-6), 0.1);
@@ -2906,8 +2935,10 @@ Shaded shade_pixel(float4 position, bool spread) {
     // One surface a turn, the own one first. A loop, so that the shading is
     // in the shader once: written out for each it multiplied the pixel
     // shaders, and with them the time a driver takes to make their pipelines.
-    // (Skin on an edge keeps its light where it lands: a share of a pixel
-    // cannot be set aside and spread.)
+    // (The own surface's skin light is set aside to spread on an edge too, whole, its share
+    // of the pixel in the radiance's alpha for subsurface.slang; the others' stays where it
+    // lands. Left where it landed, the pixels along the rim of a backlit ear, unlit
+    // themselves, drew a dotted black line through the light spread round them.)
     Shaded o = plain_output(float3(0.0, 0.0, 0.0));
     Mixed m;
     m.lit = float3(0.0, 0.0, 0.0);
@@ -2947,9 +2978,11 @@ Shaded shade_pixel(float4 position, bool spread) {
             share = float(group_samples(groups, turn - 1u)) / float(listed);
         }
         const bool own = turn == 0u;
-        const Shaded shaded = shade_surface(f, extras, through, v, h, change, own && spread && groups == 0u, own, beside, lent, lendable, sun_lent);
+        const Shaded shaded = shade_surface(f, extras, through, v, h, change, own && spread, own, beside, lent, lendable, sun_lent);
         if (groups != 0u) {
-            const float weight = mix_in(m, f, shaded.radiance, share);
+            // (With what it set aside: it counts by all its light.)
+            const float4 whole = float4(shaded.radiance.rgb + shaded.subsurface.rgb, shaded.radiance.a);
+            const float weight = mix_in(m, f, whole, share);
             if (own) {
                 own_weight = weight;
                 own_share = share;
@@ -2978,7 +3011,10 @@ Shaded shade_pixel(float4 position, bool spread) {
         // The own surface's part of the whole: its screen reflection, which
         // reflect.slang adds, counts for as much.
         const float part = lerp(own_weight / max(m.lit_weight, 1.0e-6), own_share, plainly);
-        o.radiance = float4(light, 1.0);
+        // (Its light set aside comes back spread, times its part: over a half in the alpha, lit
+        // still. 1 where nothing was set aside.)
+        o.radiance = float4(max(light - o.subsurface.rgb * part, float3(0.0, 0.0, 0.0)),
+                            o.subsurface.a > 0.0 ? 0.5 + 0.5 * saturate(part) : 1.0);
         const uint3 q = uint3(round(float3(o.gloss.x & 1023u, (o.gloss.x >> 10u) & 1023u, (o.gloss.x >> 20u) & 1023u) * part));
         o.gloss.x = q.x | (q.y << 10u) | (q.z << 20u);
         return o;

@@ -784,6 +784,8 @@ struct Sky {
     float snow_cover = 0.0f;
     float blown = 0.0f; // 0 to 1: dry snow lifted off the ground by a gale (drifting streaks over it)
     float ice = 0.0f;   // 0 to 1: still water frozen over (out from the shallows first)
+    float sea_ice = 0.0f;   // 0 to 1: how much of the seas is ice (scattered floes to closed; thicker on their shores)
+    float sea_smoke = 0.0f; // 0 to 1: the fog that stands off open water in a hard frost
     double time = 0.0; // seconds: what falls moves with it
     float fog_floor = 0.0f;  // metres above 0 the fog and snow in the air are measured up from (Weather::ground_level)
     DVec3 billow_offset{};   // metres the wind has carried the clouds' billows (x and z; as cloud_offset, never rescaled
@@ -1715,9 +1717,9 @@ struct WaterVertex {
     float course_across = 0.0f;
     // How wide the river is there, metres (what lies near its banks is told by it; 0: not said, a plume's).
     float course_width = 0.0f;
-    // What rides the swell without being the sea (a river's plume spreading over it): how much of the sea
-    // under it shows through, 0 (none: it covers it) to 1. Where it has thinned out nothing of it is left,
-    // so it ends at no line. Only with `swell` (its `slope_x`, `slope_z` are then not used: it lies as the sea).
+    // How much of the water drawn under it shows through, 0 (none: it covers it) to 1: a river's plume spreading
+    // over a sea, a river over its plume at its mouth. Where it has thinned out nothing of it is left, so it ends
+    // at no line. (With `swell` its `slope_x`, `slope_z` are not used: it lies as the sea.)
     float thinned = 0.0f;
 };
 // Water that moves (FrameInput::water_sim; living ground, piece 3b): one
@@ -2208,6 +2210,7 @@ struct RenderStats {
     bool water_bed = false;     // the sea read the ground's heights this frame (its shoaling, its breakers)
     bool water_chop = false;    // the seas were drawn with the chop's fields this frame
     bool water_ripples = false; // the water was drawn with the ripples' fields this frame
+    bool water_sea_ice = false; // and its seas with ice on them (Sky::sea_ice, its pattern in)
     bool water_lips = false;    // the seas' breakers' lips' drawing was made (water_breakers, with the bed read; not from under water)
     u32 weather_cover_bodies = 0; // big bodies' capsules sheltering in it (k_cover_body_radius)
     u32 dust_puffs = 0;         // dust puffs drawn
@@ -2961,6 +2964,7 @@ private:
     void water_chop(const FrameInput& frame, gpu::WaterChop& out);
     void water_ripples(const FrameInput& frame, gpu::WaterChop& out);
     void water_foam_pattern(const FrameInput& frame, gpu::WaterChop& out);
+    void water_sea_ice(const FrameInput& frame, gpu::WaterChop& out);
     bool write_chop_levels(rhi::TextureHandle t, std::span<const float> from);
     rhi::TextureHandle draw_water(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame,
                                   rhi::TextureHandle light);
@@ -3392,6 +3396,8 @@ private:
     bool m_ripples_in = false;
     rhi::TextureHandle m_foam_pattern; // the foam's lace and bubbles (made and written the first frame water is drawn)
     bool m_foam_pattern_in = false;
+    rhi::TextureHandle m_sea_ice[2]; // the sea ice's floes, and its pancakes and drifts (src/sea_ice.h; made with the foam's)
+    u32 m_sea_ice_in = 0;            // how many of them are written
     std::array<float, k_water_ripple_fields> m_ripple_tiles{};
     u32 m_shore_live = 0;
     u64 m_shore_version = 0;       // the map in m_shore[m_shore_live] (0: none)
