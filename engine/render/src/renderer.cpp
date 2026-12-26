@@ -6019,7 +6019,24 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // Instances with a live mesh, but for the small ones wholly past the
     // far field's distance: the voxel world shows those (once it holds
     // them as they are now).
-    const bool far_field = settings.voxel_far_field && settings.voxel_world && lit_view;
+    const bool far_wanted = settings.voxel_far_field && settings.voxel_world;
+    if (!far_wanted && m_far_light.valid()) {
+        m_device.destroy(m_far_light); // (its memory back while there is no far field)
+        m_far_light = {};
+    }
+    if (far_wanted && !m_far_light.valid() && !m_far_failed) {
+        // Its light's own target (resolve.slang's cs_far), before anything is left to it.
+        rhi::TextureDesc desc;
+        desc.width = m_width;
+        desc.height = m_height;
+        desc.format = rhi::Format::rgba16_float;
+        desc.usage = rhi::TextureUsage::sampled | rhi::TextureUsage::shader_write;
+        desc.name = "far field's light";
+        m_far_light = m_device.create_texture(desc);
+        m_far_failed = !m_far_light.valid();
+        if (m_far_failed) log_warning("render", "far field: no memory for its light; far things are drawn as meshes at this size");
+    }
+    const bool far_field = far_wanted && lit_view && m_far_light.valid();
     const double far_distance = std::max(static_cast<double>(settings.far_field_distance), 0.0);
     const double far_radius = std::max(static_cast<double>(settings.far_field_max_radius), 0.0);
     // The instance's bounding sphere is wholly past the distance, it is
@@ -7816,18 +7833,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     extras.sun = sun_pass ? m_device.read_descriptor(m_sun_shadow) : data.frame.descriptor;
     extras.sun_on = sun_pass ? 1u : 0u;
     m_stats.sun_pass = sun_pass;
-    // The far field's light likewise (cs_far), the frame's size: made when one is first marched.
-    if ((extras.far_on & 1u) != 0u && !m_far_light.valid() && !m_far_failed) {
-        rhi::TextureDesc desc;
-        desc.width = m_width;
-        desc.height = m_height;
-        desc.format = rhi::Format::rgba16_float;
-        desc.usage = rhi::TextureUsage::sampled | rhi::TextureUsage::shader_write;
-        desc.name = "far field's light";
-        m_far_light = m_device.create_texture(desc);
-        m_far_failed = !m_far_light.valid();
-        if (m_far_failed) log_warning("render", "far field: no memory for its light; it is not shown at this size");
-    }
+    // The far field's light likewise (cs_far).
     const bool far_pass = (extras.far_on & 1u) != 0u && m_far_light.valid();
     if (!far_pass) extras.far_on = 0u;
     extras.far_light = far_pass ? m_device.read_descriptor(m_far_light) : data.frame.descriptor;
