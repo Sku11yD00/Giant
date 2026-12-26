@@ -860,7 +860,7 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
                {{"origin", triple(1e8, "World metres.")},
                 {"direction", triple(1e6, "Need not be unit length; not zero.")},
                 {"speed", {{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", 5000}, {"description", "m/s. Default 880."}}},
-                {"mass", {{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", 100}, {"description", "Kilograms. Default 0.008."}}},
+                {"mass", {{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", 100}, {"x-start", 0.008}, {"description", "Kilograms. Default 0.008."}}},
                 {"penetration",
                  {{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", 100}, {"description", "Default 1."}}},
                 {"resolve", {{"type", "boolean"}, {"description", "Fly it to its end now. Default false."}}}}}},
@@ -1142,7 +1142,7 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
     add(registry,
         {"ignite",
          "While simulating, sets alight what burns (made of wood or foliage; plasterboard hardly): an `entity` (a kit's `piece`), or all "
-         "within `radius` metres of `position`. Fire spreads by itself to what touches it, up soonest and down the wind outside, and "
+         "within `radius` metres of `position`, or (`reach`) of where the camera looks. Fire spreads by itself to what touches it, up soonest and down the wind outside, and "
          "across small gaps; it smokes (the smoke fills the house), blackens, and a breakable kit's piece burnt through crumbles, so "
          "a wooden house comes down. Scattered trees and plants do not burn yet. Explosions set fires by themselves. Rain puts out what the sky is over. Returns `lit`: how many.",
          Json{{"type", "object"},
@@ -1151,17 +1151,32 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
                {{"entity", {{"type", "integer"}, {"minimum", 1}}},
                 {"piece", {{"type", "integer"}, {"minimum", 0}, {"description", "Of a kit's placement, with `entity`."}}},
                 {"position", triple(1e8, "World metres.")},
+                {"reach", {{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", 1000}, {"description", "Metres: in place of entity and position, the first thing the camera looks at within it."}}},
                 {"radius", {{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", 1000}, {"description", "Metres. Default 0.5."}}}}}},
          false,
          [&state](const Json& args, CommandContext&) {
              if (state.physics == nullptr || state.fire == nullptr) return no_physics();
-             if (args.contains("entity") == args.contains("position")) return CommandResult::failure("one of entity or position is needed");
+             if (static_cast<int>(args.contains("entity")) + static_cast<int>(args.contains("position")) + static_cast<int>(args.contains("reach")) != 1) {
+                 return CommandResult::failure("one of entity, position or reach is needed");
+             }
              if (!state.physics->simulating()) return CommandResult::failure("not simulating (simulate on first)");
              state.physics->flush(state.scene);
-             if (args.contains("position")) {
-                 const Json& p = args["position"];
+             if (!args.contains("entity")) {
+                 DVec3 at;
+                 if (args.contains("position")) {
+                     const Json& p = args["position"];
+                     at = {p[0].get<double>(), p[1].get<double>(), p[2].get<double>()};
+                 } else {
+                     DVec3 origin;
+                     Vec3 direction;
+                     if (!aimed(state, args, origin, direction)) return CommandResult::failure("direction is zero");
+                     const PhysicsState::Aim met = state.physics->aim(origin, direction, args["reach"].get<float>(),
+                                                                      state.play != nullptr && state.play->playing() ? state.play->player_body() : sim::k_no_body);
+                     if (!met.hit) return CommandResult::failure("nothing within reach to set alight");
+                     at = met.point;
+                 }
                  // (Heat enough for all of it but the very edge.)
-                 const usize lit = state.fire->heat(state, {p[0].get<double>(), p[1].get<double>(), p[2].get<double>()}, args.value("radius", 0.5f), 1000.0f);
+                 const usize lit = state.fire->heat(state, at, args.value("radius", 0.5f), 1000.0f);
                  if (lit == 0) return CommandResult::failure(state.fire->full(state) ? "as much burns as may at once (set_destruction_quality)" : "nothing there takes light");
                  return CommandResult::success({{"lit", lit}});
              }
