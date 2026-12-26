@@ -491,3 +491,118 @@ GIANT_TEST("mesh collision: a cave placed at a hole in the ground is walked into
     go({63.7 + 42.0, 6.0, 32.0 + static_cast<double>(bend(42.0f))});
     go({55.0, 10.0, 32.0});
 }
+
+GIANT_TEST("mesh collision: thousands of detailed things come and go with nothing waited for, and rubble lies still on them") {
+    Fixture f;
+    std::mt19937 rng(21);
+    std::uniform_real_distribution<float> any(0.0f, 1.0f);
+#ifdef NDEBUG
+    constexpr int k_files = 12, k_round = 90, k_put = 6000, k_balls = 1500;
+#else
+    constexpr int k_files = 4, k_round = 40, k_put = 600, k_balls = 100;
+#endif
+    // Boulders of their own, 2 to 4 m round, bumpy (16,000 triangles each).
+    std::vector<std::string> files;
+    for (int n = 0; n < k_files; ++n) {
+        const float big = 1.0f + any(rng), a = 6.0f * any(rng), b = 6.0f * any(rng);
+        const auto at = [&](int i, int j) {
+            const float u = 3.14159265f * static_cast<float>(i) / k_round, v = 6.2831853f * static_cast<float>(j % k_round) / k_round;
+            const float r = big * (1.0f + 0.15f * std::sin(3.0f * u + a) * std::cos(2.0f * v + b) + 0.03f * std::sin(17.0f * u) * std::sin(13.0f * v));
+            return Vec3{r * std::sin(u) * std::cos(v), r * std::cos(u), r * std::sin(u) * std::sin(v)};
+        };
+        std::vector<Vec3> c;
+        for (int i = 0; i < k_round; ++i) {
+            for (int j = 0; j < k_round; ++j) {
+                for (const Vec3& p : {at(i, j), at(i + 1, j + 1), at(i + 1, j), at(i, j), at(i, j + 1), at(i + 1, j + 1)}) c.push_back(p);
+            }
+        }
+        files.push_back(f.file(("boulder" + std::to_string(n) + ".glb").c_str()));
+        write_file(files.back(), {{k_plain, c}});
+        GIANT_CHECK(f.meshes->load(files.back()).mesh != nullptr);
+    }
+    world::Entity ground;
+    ground.shape = world::Shape::plane;
+    ground.transform.scale = {400.0f, 1.0f, 400.0f};
+    f.state.scene.add(ground);
+    f.physics.update(f.state.scene, f.state.scene.take_changes(), 0.0);
+    double longest = 0.0, all = 0.0;
+    int frames = 0;
+    const auto frame = [&](double dt) {
+        const world::SceneChanges changed = f.state.scene.take_changes();
+        const auto start = std::chrono::steady_clock::now();
+        f.physics.update(f.state.scene, changed, dt);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        longest = std::max(longest, ms);
+        all += ms;
+        ++frames;
+    };
+    // Streamed in a hundred a frame, turned and at sizes of their own.
+    std::vector<world::EntityId> put;
+    const auto one = [&] {
+        world::Entity e;
+        e.shape = world::Shape::mesh;
+        e.mesh = files[static_cast<usize>(any(rng) * 0.999f * k_files)];
+        e.transform.position = {static_cast<double>(any(rng) * 380.0f - 190.0f), 0.0, static_cast<double>(any(rng) * 380.0f - 190.0f)};
+        e.transform.rotation = normalize(Quat{any(rng) - 0.5f, any(rng) - 0.5f, any(rng) - 0.5f, any(rng) + 0.1f});
+        const float size = 0.5f + any(rng);
+        e.transform.scale = {size, size * (0.7f + 0.6f * any(rng)), size};
+        return f.state.scene.add(e);
+    };
+    while (static_cast<int>(put.size()) < k_put) {
+        for (int k = 0; k < 100; ++k) put.push_back(one());
+        frame(0.0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    for (int k = 0; k < 20000 && f.shapes->stats().waiting != 0; ++k) {
+        frame(0.0);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    frame(0.0);
+    const MeshCollision::Stats s = f.shapes->stats();
+    GIANT_CHECK(s.shapes == static_cast<u32>(k_files) && s.failed == 0); // (one a file, however many stand)
+    std::printf("  %d put, %u shapes: %.2f ms a frame, the longest %.2f ms\n", k_put, s.shapes, all / frames, longest);
+#ifdef NDEBUG
+    GIANT_CHECK(longest < 60.0);
+#endif
+    // Balls and boxes rain on them; half of what stands goes and comes meanwhile.
+    std::vector<world::EntityId> rain;
+    for (int k = 0; k < k_balls; ++k) {
+        world::Entity e;
+        e.shape = k % 2 == 0 ? world::Shape::sphere : world::Shape::cube;
+        e.body = world::BodyKind::dynamic;
+        e.transform.scale = Vec3{1.0f, 1.0f, 1.0f} * (0.3f + 0.5f * any(rng));
+        e.transform.position = {static_cast<double>(any(rng) * 100.0f - 50.0f), static_cast<double>(5.0f + 20.0f * any(rng)), static_cast<double>(any(rng) * 100.0f - 50.0f)};
+        rain.push_back(f.state.scene.add(e));
+    }
+    f.physics.flush(f.state.scene);
+    f.physics.set_simulating(true);
+    longest = all = 0.0;
+    frames = 0;
+    for (int k = 0; k < 900; ++k) {
+        if (k < 300) {
+            for (int n = 0; n < 5; ++n) {
+                const usize q = static_cast<usize>(any(rng) * 0.999f * static_cast<float>(put.size()));
+                f.state.scene.remove(put[q]);
+                put[q] = one();
+            }
+        }
+        frame(1.0 / 60.0);
+    }
+    // Then: nothing through the ground, and the boxes at rest (a ball rolls on where it is level).
+    const auto where = [&](world::EntityId id) {
+        const auto p = f.physics.poses().find(id);
+        return p != f.physics.poses().end() ? p->second.position : f.state.scene.find(id)->transform.position;
+    };
+    std::vector<DVec3> was;
+    for (const world::EntityId id : rain) was.push_back(where(id));
+    for (int k = 0; k < 60; ++k) f.physics.update(f.state.scene, {}, 1.0 / 60.0);
+    int under = 0, moving = 0;
+    for (usize k = 0; k < rain.size(); ++k) {
+        const DVec3 at = where(rain[k]), by = at - was[k];
+        under += !(at.y > 0.0) ? 1 : 0;
+        moving += k % 2 == 1 && std::hypot(by.x, by.y, by.z) > 0.01 ? 1 : 0;
+    }
+    std::printf("  %d fallen on them: %d through the ground, %d boxes still moving after 15 s, %.2f ms a frame, the longest %.2f ms\n", k_balls, under, moving, all / frames, longest);
+    GIANT_CHECK(under == 0);
+    GIANT_CHECK(moving <= k_balls / 200);
+}
