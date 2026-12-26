@@ -82,6 +82,9 @@ std::string weather_text(const std::optional<world::Weather>& shown, const world
     j["snow_cover"] = ground.snow_cover;
     j["ice"] = ground.ice;
     j["sea_ice"] = ground.sea_ice;
+    j["rinsed"] = ground.rinsed;
+    j["spotted"] = ground.spotted;
+    j["frost"] = ground.frost;
     j["seconds"] = seconds; // the weather's clock (a changing weather's spell, the storms' lives)
     if (!zones.empty()) { // the ground in each weather zone (the zones are the scene's)
         Json list = Json::array();
@@ -879,14 +882,18 @@ std::string GameSaves::begin_load(EditorState& state, const std::string& slot, b
                 p->sections.camera = c;
                 p->sections.playing = j.value("playing", false);
             } else if (name == "weather") {
-                double wet = 0.0, snow = 0.0, ice = 0.0, sea_ice = 0.0;
+                double wet = 0.0, snow = 0.0, ice = 0.0, sea_ice = 0.0, rinsed = 0.0, spotted = 0.0, frost = 0.0;
                 if (!finite_in(j.value("wetness", Json(0.0)), 0.0, 1.0, wet) ||
                     !finite_in(j.value("snow_cover", Json(0.0)), 0.0, 1.0, snow) ||
                     !finite_in(j.value("ice", Json(0.0)), 0.0, 1.0, ice) ||
-                    !finite_in(j.value("sea_ice", Json(0.0)), 0.0, 1.0, sea_ice))
+                    !finite_in(j.value("sea_ice", Json(0.0)), 0.0, 1.0, sea_ice) ||
+                    !finite_in(j.value("rinsed", Json(0.0)), 0.0, 1.0, rinsed) ||
+                    !finite_in(j.value("spotted", Json(0.0)), 0.0, 1.0, spotted) ||
+                    !finite_in(j.value("frost", Json(0.0)), 0.0, 1.0, frost))
                     return fail(file + ": a bad ground");
-                p->sections.ground = {static_cast<float>(wet), static_cast<float>(snow), static_cast<float>(ice),
-                                      static_cast<float>(sea_ice)};
+                p->sections.ground = {static_cast<float>(wet),    static_cast<float>(snow),    static_cast<float>(ice),
+                                      static_cast<float>(sea_ice), static_cast<float>(rinsed), static_cast<float>(spotted),
+                                      static_cast<float>(frost)};
                 p->sections.has_weather = true;
                 if (j.contains("seconds")) {
                     double clock = 0.0;

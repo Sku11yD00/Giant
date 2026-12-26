@@ -852,6 +852,12 @@ struct Sky {
     float ice = 0.0f;   // 0 to 1: still water frozen over (out from the shallows first)
     float sea_ice = 0.0f;   // 0 to 1: how much of the seas is ice (scattered floes to closed; thicker on their shores)
     float sea_smoke = 0.0f; // 0 to 1: the fog that stands off open water in a hard frost
+    // What the weather has done to what stands in the open (world::Ground's, 0 to 1 each): rinsed
+    // by rain, spotted by its drops drying, frosted. Grime follows them (glass's wear first), one
+    // value for the whole view (gpu::ResolveExtras::grime_weather).
+    float rinsed = 0.0f;
+    float spotted = 0.0f;
+    float frost = 0.0f;
     double time = 0.0; // seconds: what falls moves with it
     float fog_floor = 0.0f;  // metres above 0 the fog and snow in the air are measured up from (Weather::ground_level)
     DVec3 billow_offset{};   // metres the wind has carried the clouds' billows (x and z; as cloud_offset, never rescaled

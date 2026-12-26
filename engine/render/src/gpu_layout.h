@@ -845,7 +845,9 @@ struct ResolveExtras {
     // The camera's place wrapped at k_grime_wrap metres (each axis 0 to k_grime_wrap): grime's
     // blotches laid in the world (camera-relative + this) stay put as the camera moves.
     float grime_place[3];
-    float grime_pad;
+    // What the weather did to what stands in the open (render::Sky's rinsed, spotted, frost), 8 bits
+    // each from the lowest, one value for the whole view (0: nothing, or no weather on surfaces).
+    u32 grime_weather;
     WaterBed grime_ground; // the ground's heights, for dirt splashed up from it (on 0: none)
 };
 static_assert(sizeof(ResolveExtras) == 680);

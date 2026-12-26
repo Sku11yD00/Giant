@@ -7183,7 +7183,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // The weather's cover map reads the voxel world too.
     const bool weather_cover = frame.sky.on && settings.weather_cover && settings.voxel_world &&
                                (frame.sky.rain > 0.0f || frame.sky.snow > 0.0f || frame.sky.wetness > 0.0f ||
-                                frame.sky.snow_cover > 0.0f || frame.sky.zone_count > 0u);
+                                frame.sky.snow_cover > 0.0f || frame.sky.zone_count > 0u || frame.sky.rinsed > 0.0f ||
+                                frame.sky.spotted > 0.0f || frame.sky.frost > 0.0f);
     if (far_field || m_gi_on || settings.debug_view == DebugView::voxels || weather_cover) {
         m_voxel_levels.resize(m_voxels->levels());
         m_voxels->write_levels(m_voxel_levels.data(), frame.view.position);
@@ -7651,6 +7652,13 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         extras.grime_place[0] = wrap(frame.view.position.x);
         extras.grime_place[1] = wrap(frame.view.position.y);
         extras.grime_place[2] = wrap(frame.view.position.z);
+        // What the weather did to what stands in the open, one value for the view (glass's wear reads it).
+        if (frame.sky.on && settings.wet_surfaces) {
+            const auto byte = [](float v) {
+                return static_cast<u32>(std::lround((std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f) * 255.0f));
+            };
+            extras.grime_weather = byte(frame.sky.rinsed) | byte(frame.sky.spotted) << 8u | byte(frame.sky.frost) << 16u;
+        }
     }
     if (settings.grime && data.grime_ground && m_foliage_heights->tiles() > 0) {
         if (!m_bed_asked) take_ground_heights(cmd); // (nothing culled on the GPU this frame: no foliage pass)
@@ -10536,7 +10544,9 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
             if (cover_bodies.data != nullptr) p.cover_bodies = static_cast<u32>(m_cover_bodies.size());
         }
     }
-    const bool cover = settings.weather_cover && (falling || surfaces) && (voxels || p.cover_bodies != 0);
+    // (and for what the weather did to what stands in the open: glass's wear asks how open it stands)
+    const bool weathered = settings.wet_surfaces && (sky.rinsed > 0.0f || sky.spotted > 0.0f || sky.frost > 0.0f);
+    const bool cover = settings.weather_cover && (falling || surfaces || weathered) && (voxels || p.cover_bodies != 0);
     p.weather_flags = (falling ? 1u : 0u) | (surfaces ? 2u : 0u) | (cover ? 4u : 0u);
     p.cover = m_device.read_descriptor(m_cover);
     p.cover_falling = m_device.read_descriptor(p.cover_bodies != 0 ? m_cover_falling : m_cover);

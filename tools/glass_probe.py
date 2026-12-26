@@ -16,6 +16,12 @@ Scenes, on flat ground under a clear sky:
           (voxel reflections, bounce light, shadows, the sky's air, lamps), to see what it spends on
   mirrors a bathroom with a wall mirror over a basin and a gym wall of mirrors: pictures, and the GPU's
           passes timed with planar reflections on and off
+  stress  (only when named) trying to break glass: the tower worn to the full and clean, timed with grime
+          on and off; worn panes close, at 3 m and 30 m (twice, 2 cm apart, to see shimmer); rain, snow
+          and night through windows; a 400 x 200 m pane, a 4 mm bead, glass 3 km off, the camera 1 cm
+          from a pane and inside a glass box; a city of 6,000 panes; 2,000 cups each worn differently
+          (as many materials); a cup's wear changed every frame and glass switched on and off every
+          frame (worst frames told)
 
 Pictures go to screenshots/glass_<view>.png next to the editor; the window is sized to width x height
 (default 3840 2160). GLASS_ONLY: scene names, comma separated. GLASS_ROUNDS: timing rounds (default 3).
@@ -129,10 +135,13 @@ def cube(name, at, size, color, roughness=0.8, surface="standard", **more):
             "surface": surface, **more}
 
 
-def pane(name, at, size, color=(0.96, 0.98, 0.97), roughness=0.02, refraction=0.05, yaw=0.0):
-    return {"name": name, "shape": "cube", "position": [round(v, 4) for v in at], "scale": list(size),
-            "rotation": {"yaw": yaw}, "base_color": list(color), "roughness": roughness, "glass": True,
-            "refraction": refraction, "surface": "glass", "body": "none"}
+def pane(name, at, size, color=(0.96, 0.98, 0.97), roughness=0.02, refraction=0.05, yaw=0.0, wear=None):
+    out = {"name": name, "shape": "cube", "position": [round(v, 4) for v in at], "scale": list(size),
+           "rotation": {"yaw": yaw}, "base_color": list(color), "roughness": roughness, "glass": True,
+           "refraction": refraction, "surface": "glass", "body": "none"}
+    if wear is not None:
+        out["grime"] = {"smudges": wear, "prints": wear, "dust": wear, "spots": wear}
+    return out
 
 
 def fresh(tool, hours):
@@ -211,7 +220,7 @@ def house_scene(tool):
     tool("create_entities", {"entities": things})
 
 
-def tower_scene(tool):
+def tower_scene(tool, wear=None):
     """A glass-fronted tower 30 m wide, 20 storeys, panes 1.5 x 3.5 m in thin mullions, an inner
     glass wall 4 m behind its front, a lit floor slab every storey."""
     things, width, storeys = [], 30.0, 20
@@ -221,7 +230,7 @@ def tower_scene(tool):
         things.append(cube("slab", (0, y + 0.1, -6), (width, 0.2, 12.0), [0.55, 0.55, 0.52], 0.8, "concrete"))
         for i in range(20):
             x = -width / 2 + 1.5 * i + 0.75
-            things.append(pane("front", (x, y + 2.0, z), (1.46, 3.5, 0.012), [0.75, 0.82, 0.85], 0.02, 0.03))
+            things.append(pane("front", (x, y + 2.0, z), (1.46, 3.5, 0.012), [0.75, 0.82, 0.85], 0.02, 0.03, wear=wear))
             if i % 2 == 0:
                 things.append(pane("inner", (x + 0.75, y + 2.0, z - 4.0), (2.96, 3.5, 0.012), [0.95, 0.97, 0.96], 0.03, 0.03))
             things.append(cube("mullion", (x - 0.75, y + 2.0, z + 0.03), (0.04, 3.55, 0.08), [0.2, 0.2, 0.22], 0.4, "metal", metallic=1.0))
@@ -268,6 +277,165 @@ def mirrors_scene(tool):
     for k in range(6):
         things.append(cube("rack", (gx - 3.5 + 1.4 * k, GROUND + 0.5, -4.5), (0.6, 1.0, 0.4), [0.15, 0.15, 0.17], 0.35, "metal", metallic=1.0))
     tool("create_entities", {"entities": things})
+
+
+def worst_frames(editor, tool, label, frames, each):
+    """Calls each(frame) before each of `frames` frames; tells the median, 99th percentile and worst."""
+    recorded = editor.begin_frames()
+    times = []
+    for k in range(frames):
+        each(k)
+        editor.call("ping")  # (a frame)
+        if k % 100 == 99 or k == frames - 1:
+            times, recorded = editor.read_frames(times, recorded)
+    if times:
+        t = sorted(times)
+        print(f"glass_probe: {label}: {len(t)} frames, median {t[len(t) // 2]:.2f} ms, 99th {t[int(len(t) * 0.99)]:.2f} ms, "
+              f"worst {t[-1]:.2f} ms", flush=True)
+
+
+def stress(editor, tool, shot, rounds, files):
+    def step(label, fn):
+        try:
+            fn()
+        except Exception as e:  # (one experiment failing must not stop the rest: told)
+            print(f"glass_probe: stress: {label} FAILED: {e}", flush=True)
+
+    def worn_tower():
+        for wear, name in ((1.0, "worn to the full"), (0.0, "clean")):
+            fresh(tool, 15.0)
+            tower_scene(tool, wear)
+            tool("set_render_settings", {"auto_exposure": False})
+            tool("set_camera", {"position": [0.0, GROUND + 9.0, 7.0], "look_at": [0.0, GROUND + 9.0, 0.0]})
+            editor.hover(200)
+            timed(editor, tool, f"stress: tower face {name}", rounds, "grime")
+        y = GROUND + 9.0  # (the full wear standing)
+        for name, d in (("close", 0.3), ("3m", 3.0), ("30m", 30.0)):
+            shot(f"stress_worn_{name}", (0.3, y + 0.1, d), (0.3, y, 0.0))
+            if name != "close":
+                shot(f"stress_worn_{name}_b", (0.32, y + 0.1, d), (0.32, y, 0.0), 10)
+    step("worn tower", worn_tower)
+
+    def weather():
+        fresh(tool, 11.0)
+        house_scene(tool)
+        tool("set_render_settings", {"auto_exposure": True})
+        editor.hover(200)
+        # A skylight (snow lies on it) and a worn pane out in the open beside the house.
+        tool("create_entities", {"entities": [pane("skylight", (4.5, GROUND + 1.0, 3.0), (1.2, 0.01, 1.2)),
+                                              pane("worn", (-4.5, GROUND + 1.6, 3.0), (1.2, 1.4, 0.01), wear=0.8),
+                                              cube("behind_worn", (-4.5, GROUND + 1.6, 2.0), (1.6, 1.8, 0.1), [0.05, 0.05, 0.06], 0.6)]})
+        worn_eye, worn_at = (-4.5, GROUND + 1.6, 3.35), (-4.5, GROUND + 1.6, 3.0)
+        for preset in ("rain", "snow"):
+            tool("set_weather", {"preset": preset, "changes": 0})
+            editor.hover(200)
+            shot(f"stress_{preset}_out", (0.0, GROUND + 1.6, 6.0), (0.0, GROUND + 1.6, 0.0))
+            shot(f"stress_{preset}_in", (0.0, GROUND + 1.6, -3.2), (0.0, GROUND + 1.6, 3.0))
+            shot(f"stress_{preset}_close", worn_eye, worn_at)
+            if preset == "rain":
+                tool("set_render_settings", {"auto_exposure": False})
+                tool("set_camera", {"position": list(worn_eye), "look_at": list(worn_at)})
+                editor.hover(30)
+                timed(editor, tool, "stress: raining on a pane close up", rounds)
+                tool("set_render_settings", {"auto_exposure": True})
+        tool("set_camera", {"position": [4.5, GROUND + 2.6, 4.2], "look_at": [4.5, GROUND + 1.0, 3.0]})
+        editor.hover(30)
+        shot("stress_snow_skylight", (4.5, GROUND + 2.6, 4.2), (4.5, GROUND + 1.0, 3.0))
+        # What the weather leaves: rinsed, spotted, frost, each on its own (set by hand), then the
+        # weather's clock run on so it does it by itself (an hour of rain, a dry day, a cold night).
+        for name, ground in (("rinsed", {"rinsed": 1, "spotted": 0, "frost": 0}), ("spotted", {"rinsed": 0, "spotted": 1, "frost": 0}),
+                             ("frost", {"rinsed": 0, "spotted": 0, "frost": 1})):
+            tool("set_weather", {"preset": "clear", "changes": 0, "wetness": 0, "snow_cover": 0, **ground})
+            editor.hover(60)
+            shot(f"stress_left_{name}", worn_eye, worn_at)
+        tool("set_weather", {"preset": "clear", "changes": 0, "wetness": 0, "snow_cover": 0, "rinsed": 0, "spotted": 0, "frost": 0})
+        for name, weather, hours in (("after_rain", {"preset": "rain"}, 1.0), ("dry_day", {"preset": "clear"}, 12.0),
+                                     ("cold_night", {"preset": "clear", "temperature": -6}, 1.0)):
+            tool("set_weather", {**weather, "changes": 0, "advance_seconds": hours * 3600})
+            editor.hover(60)
+            g = tool("get_weather").get("ground", {})
+            print(f"glass_probe: stress: weather {name}: ground {json.dumps(g)}", flush=True)
+            shot(f"stress_by_itself_{name}", worn_eye, worn_at)
+        tool("set_weather", {"preset": "clear", "changes": 0, "rinsed": 0, "spotted": 0, "frost": 0})
+        tool("set_time", {"on": True, "hours": 23.0, "day": 172, "latitude": 40})
+        tool("create_entities", {"entities": [{"name": "lamp_in", "shape": "sphere", "position": [0.0, GROUND + 2.4, -2.0],
+                                               "scale": [0.2, 0.2, 0.2], "emissive": [20, 16, 10], "body": "none",
+                                               "lamp": {"on": True, "intensity": 4.0, "range": 12.0}}]})
+        editor.hover(300)
+        shot("stress_night_out", (0.0, GROUND + 1.6, 6.0), (0.0, GROUND + 1.6, 0.0))
+    step("weather", weather)
+
+    def extremes():
+        fresh(tool, 15.0)
+        things = [pane("huge", (0.0, GROUND + 100.0, -300.0), (400.0, 200.0, 0.05)),
+                  pane("far", (0.0, GROUND + 50.0, -3000.0), (60.0, 100.0, 0.05)),
+                  {"name": "bead", "shape": "sphere", "position": [20.0, TABLE_TOP, 0.0], "scale": [0.004, 0.004, 0.004],
+                   "glass": True, "refraction": 0.5, "surface": "glass", "body": "none", "roughness": 0.02},
+                  cube("stand", (20.0, TABLE_TOP - 0.03, 0.0), (0.3, 0.06, 0.3), [0.8, 0.2, 0.1], 0.5),
+                  pane("touch", (40.0, GROUND + 1.6, 0.0), (2.0, 2.0, 0.01), wear=1.0),
+                  cube("behind", (40.0, GROUND + 1.6, -1.0), (2.0, 2.0, 0.1), [0.1, 0.3, 0.8], 0.5)]
+        for k, (at, size) in enumerate((((60.0, GROUND + 3.0, 0.0), (4.0, 0.02, 4.0)), ((60.0, GROUND + 1.0, 0.0), (4.0, 0.02, 4.0)),
+                                        ((58.0, GROUND + 2.0, 0.0), (0.02, 2.0, 4.0)), ((62.0, GROUND + 2.0, 0.0), (0.02, 2.0, 4.0)),
+                                        ((60.0, GROUND + 2.0, -2.0), (4.0, 2.0, 0.02)), ((60.0, GROUND + 2.0, 2.0), (4.0, 2.0, 0.02)))):
+            things.append(pane(f"box{k}", at, size))
+        tool("create_entities", {"entities": things})
+        tool("set_render_settings", {"auto_exposure": True})
+        editor.hover(300)
+        shot("stress_huge", (0.0, GROUND + 2.0, 60.0), (0.0, GROUND + 60.0, -300.0))
+        shot("stress_far", (0.0, GROUND + 30.0, 0.0), (0.0, GROUND + 50.0, -3000.0))
+        shot("stress_bead", (20.0, TABLE_TOP + 0.01, 0.06), (20.0, TABLE_TOP, 0.0))
+        shot("stress_touch", (40.0, GROUND + 1.6, 0.012), (40.0, GROUND + 1.6, -1.0))
+        shot("stress_in_box", (60.0, GROUND + 2.0, 0.0), (61.0, GROUND + 2.2, -1.5))
+        tool("set_render_settings", {"auto_exposure": False})
+        tool("set_camera", {"position": [0.0, GROUND + 2.0, 60.0], "look_at": [0.0, GROUND + 60.0, -300.0]})
+        editor.hover(60)
+        timed(editor, tool, "stress: 400 x 200 m pane", rounds)
+    step("extremes", extremes)
+
+    def city():
+        fresh(tool, 15.0)
+        things = []
+        for tx in range(10):
+            for tz in range(6):
+                bx, bz = -90.0 + 20.0 * tx, -20.0 - 20.0 * tz
+                for s in range(10):
+                    for side in range(10):
+                        things.append(pane("p", (bx - 7.5 + 1.5 * side + 0.75, GROUND + 3.5 * s + 1.75, bz), (1.46, 3.4, 0.012),
+                                           [0.7, 0.8, 0.85]))
+                things.append(cube("core", (bx, GROUND + 17.5, bz - 5.0), (15.0, 35.0, 9.0), [0.5, 0.5, 0.48], 0.9, "concrete"))
+        tool("create_entities", {"entities": things})
+        tool("set_render_settings", {"auto_exposure": False})
+        tool("set_camera", {"position": [0.0, GROUND + 15.0, 60.0], "look_at": [0.0, GROUND + 15.0, -60.0]})
+        editor.hover(300)
+        shot("stress_city", (0.0, GROUND + 15.0, 60.0), (0.0, GROUND + 15.0, -60.0), 10)
+        timed(editor, tool, "stress: city of 6,000 panes", rounds)
+    step("city", city)
+
+    def many_materials():
+        if not files:
+            return
+        fresh(tool, 10.0)
+        things = []
+        for k in range(2000):
+            x, z = -22.0 + 0.5 * (k % 90), -2.0 - 0.5 * (k // 90)
+            things.append({"name": "c", "mesh": files["tumbler"], "position": [x, GROUND, z], "glass": True, "refraction": 0.05,
+                           "surface": "glass", "body": "none", "roughness": 0.02,
+                           "grime": {"prints": round((k % 1000) / 1000.0, 3), "smudges": round((k // 1000) * 0.5, 3)}})
+        cup_ids = tool("create_entities", {"entities": things}).get("ids", [])
+        tool("set_render_settings", {"auto_exposure": False})
+        tool("set_camera", {"position": [0.0, GROUND + 2.0, 4.0], "look_at": [0.0, GROUND, -6.0]})
+        editor.hover(200)
+        lf = editor.last_frame()
+        print(f"glass_probe: stress: 2,000 cups each worn its own way: instances {lf.get('instances')}, materials "
+              f"{lf.get('materials')}", flush=True)
+        worst_frames(editor, tool, "stress: 2,000 differently worn cups, still", 240, lambda k: None)
+        ids = cup_ids[:50]
+        worst_frames(editor, tool, "stress: 50 cups' fingerprints changed every frame", 240,
+                     lambda k: tool("set_entity", {"id": ids[k % len(ids)], "grime": {"prints": (k % 7) / 7.0}}) if ids else None)
+        worst_frames(editor, tool, "stress: glass switched on and off every frame", 240,
+                     lambda k: tool("set_render_settings", {"glass": k % 2 == 0}))
+        tool("set_render_settings", {"glass": True})
+    step("many materials", many_materials)
 
 
 def timed(editor, tool, label, rounds, setting="glass"):
@@ -401,6 +569,10 @@ def main():
                 tool("set_camera", {"position": [12.0, GROUND + 1.6, 0.5], "look_at": [12.0, GROUND + 1.3, -6.0]})
                 editor.hover(60)
                 timed(editor, tool, "gym mirror wall", rounds, "planar_reflections")
+            if "stress" in only:
+                if files is None:
+                    files = {"tumbler": lathe_glb(os.path.join(folder, "tumbler.glb"), tumbler(), name="Tumbler")}
+                stress(editor, tool, shot, rounds, files)
         print("glass_probe: pictures in screenshots/glass_*.png", flush=True)
         return 0
     finally:

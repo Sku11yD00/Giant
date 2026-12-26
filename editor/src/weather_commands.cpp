@@ -123,6 +123,16 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
                                               "The air at -35 degrees or below: snow, never rain; sea smoke over open "
                                               "water; ponds frozen over in under a minute, the sea in about "
                                               "three. A preset leaves it as it is; turned off, the ice thaws only as the weather lets it.")},
+                {"advance_seconds", number(0, 30 * 86400, "Runs the ground on this long under the weather given "
+                                                       "(wetting and drying, snow, ice, rinsing, spots, frost), "
+                                                       "at once: to see what hours or days of it leave.")},
+                {"rinsed", number(0, 1, "What stands in the open, now: how much rain has rinsed off its dust and "
+                                        "grease (glass's wear follows it). Then rain rinses and dry days dirty it "
+                                        "again by themselves.")},
+                {"spotted", number(0, 1, "What stands in the open, now: the water spots drops left as they dried "
+                                         "(on glass). Then drying lays them and rain rinses them by itself.")},
+                {"frost", number(0, 1, "What stands in the open, now: frost on it (on glass). Then it grows below 0 "
+                                       "degrees and melts above by itself.")},
                 {"ground_level", number(-10000, 10000, "Metres above 0 the weather stands on: its clouds, storms, fog and "
                                                        "snow in the air are measured up from here (a map on a "
                                                        "mountain pass at 2000 m: 2000). Default 0.")},
@@ -180,15 +190,22 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
                  // Only the values given: the other stays where the
                  // weather has taken it (or, with no ground yet, starts at
                  // the new weather's start value).
+                 const bool weathered = args.contains("rinsed") || args.contains("spotted") || args.contains("frost");
                  if (args.contains("wetness") || args.contains("snow_cover") || args.contains("ice") ||
-                     args.contains("sea_ice")) {
+                     args.contains("sea_ice") || weathered) {
                      world::Ground g = state.weather->ground_on() ? state.weather->scene_ground()
                                                                   : world::Ground{w.wetness, w.snow_cover, w.ice, w.sea_ice};
                      if (args.contains("wetness")) g.wetness = w.wetness;
                      if (args.contains("snow_cover")) g.snow_cover = w.snow_cover;
                      if (args.contains("ice")) g.ice = w.ice;
                      if (args.contains("sea_ice")) g.sea_ice = w.sea_ice;
+                     if (args.contains("rinsed")) g.rinsed = args["rinsed"].get<float>();
+                     if (args.contains("spotted")) g.spotted = args["spotted"].get<float>();
+                     if (args.contains("frost")) g.frost = args["frost"].get<float>();
                      state.weather->set_ground(g);
+                 }
+                 if (args.contains("advance_seconds") && state.weather->ground_on()) {
+                     state.weather->set_ground(world::weather_ground(state.weather->ground(), w, args["advance_seconds"].get<double>()));
                  }
              }
              record(state, context, before, w);
@@ -247,7 +264,8 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
                  const DVec3 o = state.weather->cloud_offset();
                  out["cloud_offset"] = {o.x, o.z};
                  const world::Ground g = state.weather->ground();
-                 out["ground"] = {{"wetness", g.wetness}, {"snow_cover", g.snow_cover}, {"ice", g.ice}, {"sea_ice", g.sea_ice}};
+                 out["ground"] = {{"wetness", g.wetness}, {"snow_cover", g.snow_cover}, {"ice", g.ice}, {"sea_ice", g.sea_ice},
+                                  {"rinsed", g.rinsed}, {"spotted", g.spotted}, {"frost", g.frost}};
                  if (state.weather->shown()) {
                      out["air_temperature"] = world::air_temperature(*state.weather->shown());
                      out["sea_smoke"] = world::sea_smoke(*state.weather->shown());

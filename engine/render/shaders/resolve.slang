@@ -3203,29 +3203,57 @@ float3 across_surface(float3 d, float3 nl) { return d - dot(d, nl) * nl; }
 // difference so near glass keeps every hundredth of a millimetre, and moved by its copy's tone so copies
 // of one thing differ. `footprint`: metres a pixel spans here; what is finer than that fades to its
 // mean, so far off nothing sparkles.
-GlassWear glass_wear(Extras e, Hit s, float footprint) {
+// The weather on a pane, for its wear (ps_glass works it out where the sky is on; all 0 elsewhere):
+// what the weather did to it standing in the open (world::Ground's rinsed, spotted, frost, each by
+// how open it stands), drops on it (raining now, or left as it dries) and snow lying on it.
+struct GlassWeather {
+    float rinsed;
+    float spotted;
+    float frost;
+    float drops;
+    float snow;
+};
+GlassWeather no_glass_weather() {
+    GlassWeather g;
+    g.rinsed = 0.0;
+    g.spotted = 0.0;
+    g.frost = 0.0;
+    g.drops = 0.0;
+    g.snow = 0.0;
+    return g;
+}
+static const float k_drop_cell = 0.006;   // metres: a raindrop's cell on glass
+static const float k_trail_cell = 0.025;  // metres across a drop's trail's cell (and 12 times that down it)
+
+GlassWear glass_wear(Extras e, Hit s, float footprint, GlassWeather weather) {
     GlassWear w;
     w.film = float3(0.0, 0.0, 0.0);
     w.rough = 0.0;
     w.dim = 0.0;
     w.blur = 0.0;
-    if (e.grime_on == 0u) {
+    // (Drops and snow are the weather's own: on glass with grime off as well.)
+    const uint bits = e.grime_on != 0u ? read_buffer(e.grime).Load(e.grime_offset + min(s.material, e.grime_count) * 32u + 24u) : 0u;
+    const bool weathered = weather.spotted + weather.frost + weather.drops + weather.snow > 0.0;
+    if (bits == 0u && !weathered) {
         return w;
     }
-    const uint bits = read_buffer(e.grime).Load(e.grime_offset + min(s.material, e.grime_count) * 32u + 24u);
-    if (bits == 0u) {
-        return w;
-    }
-    const float4 amount = float4(uint4(bits, bits >> 8u, bits >> 16u, bits >> 24u) & 255u) * (1.0 / 255.0);
+    float4 amount = float4(uint4(bits, bits >> 8u, bits >> 16u, bits >> 24u) & 255u) * (1.0 / 255.0);
+    // Rain rinses dust off and some of the grease (fingerprints are mostly inside, held); its drops
+    // dry to spots.
+    amount.x *= 1.0 - 0.4 * weather.rinsed;
+    amount.z *= 1.0 - 0.85 * weather.rinsed;
+    amount.w = saturate(amount.w + weather.spotted);
     const Instance inst = load_instance(read_buffer(push.instances), push.instance_offset + s.instance * k_instance_bytes);
     const float3 d = s.world - float3(inst.model[0].w, inst.model[1].w, inst.model[2].w);
     float3 q;
     float3 nl;
+    float3 up;
     [unroll] for (uint k = 0u; k < 3u; ++k) {
         const float3 axis = float3(inst.model[0][k], inst.model[1][k], inst.model[2][k]);
         const float length_of = max(length(axis), 1e-6);
         q[k] = dot(d, axis) / length_of;
         nl[k] = dot(s.n, axis) / length_of;
+        up[k] = axis.y / length_of;
     }
     nl = normalize(nl);
     q += float3(0.731, 0.377, 0.913) * (0.37 * float(s.copy_tone));
@@ -3296,11 +3324,61 @@ GlassWear glass_wear(Extras e, Hit s, float footprint) {
         }
         spot = lerp(spot, chance * 0.04, spread);
     }
+    // Drops: beads 1 to 4 mm, a bright glint high on each (the sky above in it) and what is behind
+    // blurred and dimmed through it; raining hard, trails where drops ran down. Past a millimetre or
+    // two a pixel, their share as a faint even blur.
+    float bead = 0.0;
+    float glint = 0.0;
+    if (weather.drops > 0.0) {
+        const float spread = saturate(footprint / 0.002 - 0.5);
+        const float3 down = -normalize(up - dot(up, nl) * nl + float3(1e-5, 2e-5, 3e-5));
+        if (spread < 1.0) {
+            const int3 c = int3(floor(q / k_drop_cell));
+            const float4 h = wear_hash(c, 51u);
+            const float3 to_drop = q - (float3(c) + 0.3 + 0.4 * h.xyz) * k_drop_cell;
+            if (h.w < weather.drops * 0.6 && abs(dot(to_drop, nl)) < 0.15 * k_drop_cell) {
+                const float radius = 0.0006 + 0.0014 * wear_hash(c, 52u).x;
+                const float3 off = across_surface(to_drop, nl);
+                const float r = length(off) / radius;
+                if (r < 1.0) {
+                    bead = 1.0 - smoothstep(0.8, 1.0, r);
+                    // (the glint up and to the side of its middle, a fifth of it across)
+                    glint = 1.0 - smoothstep(0.1, 0.25, length(off / radius + down * 0.45));
+                }
+            }
+            // Trails: a thin wet line down from where a drop ran (only in hard rain or just after).
+            if (weather.drops > 0.5) {
+                const float3 across = normalize(cross(nl, down));
+                const float a = dot(q, across) / k_trail_cell;
+                const float b = dot(q, down) / (12.0 * k_trail_cell);
+                const int3 tc = int3(int(floor(a)), int(floor(b)), int(floor(dot(q, nl) / k_trail_cell)));
+                const float4 th = wear_hash(tc, 53u);
+                // (one trail a cell, in its middle 60%, running part of the way down it)
+                if (th.w < (weather.drops - 0.5) * 0.8 && frac(b) < 0.3 + 0.6 * th.y) {
+                    const float wiggle = (grime_noise(q * 40.0, wrap, 54u) - 0.5) * 0.004;
+                    const float x = abs((frac(a) - 0.2 - 0.6 * th.x) * k_trail_cell + wiggle);
+                    bead = max(bead, (1.0 - smoothstep(0.0003, 0.0007, x)) * 0.5);
+                }
+            }
+        }
+        bead = lerp(bead, weather.drops * 0.25, spread);
+        glint = lerp(glint, weather.drops * 0.02, spread);
+    }
+    // Frost: feathered crystals over patches that close up as it grows, then all of it.
+    float frost = 0.0;
+    if (weather.frost > 0.0) {
+        const float patches = grime_noise(q * 14.0, wrap, 61u);
+        const float cover = saturate((patches + weather.frost * 1.4 - 1.0) * 4.0);
+        const float crystals = lerp(0.6, grime_noise(q * 600.0, wrap, 62u), saturate(0.002 / max(footprint, 1e-6) - 0.5));
+        frost = cover * (0.55 + 0.45 * crystals);
+    }
+    const float snow = weather.snow;
     w.film = smudge * float3(0.012, 0.0118, 0.0114) + print * float3(0.02, 0.0196, 0.019) +
-             dust * float3(0.19, 0.175, 0.155) + spot * float3(0.32, 0.32, 0.31);
-    w.rough = max(max(smudge * 0.32, print * 0.42), max(dust * 0.65, spot * 0.5));
-    w.dim = saturate(smudge * 0.04 + print * 0.06 + dust * 0.35 + spot * 0.25);
-    w.blur = max(max(smudge * 0.18, print * 0.2), max(dust * 0.25, spot * 0.1));
+             dust * float3(0.19, 0.175, 0.155) + spot * float3(0.32, 0.32, 0.31) + glint * float3(0.6, 0.6, 0.6) +
+             frost * float3(0.55, 0.58, 0.62) + snow * float3(0.88, 0.91, 0.97);
+    w.rough = max(max(max(smudge * 0.32, print * 0.42), max(dust * 0.65, spot * 0.5)), max(frost * 0.7, snow * 0.7));
+    w.dim = saturate(smudge * 0.04 + print * 0.06 + dust * 0.35 + spot * 0.25 + bead * 0.2 + frost * 0.7 + snow);
+    w.blur = max(max(max(smudge * 0.18, print * 0.2), max(dust * 0.25, spot * 0.1)), max(max(bead * 0.6, frost * 0.9), snow));
     return w;
 }
 
@@ -3406,7 +3484,28 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
     const float n_dot_v = saturate(-dot(n, v));
     const float fresnel = 0.04 + 0.96 * pow(1.0 - n_dot_v, 5.0);
     // Its wear (glass_wear): a film shade_surface lights (g_glass_film), the view through it dimmed and blurred.
-    const GlassWear wear = glass_wear(extras, s, distance * 2.0 / max(f.p11 * f.height * max(n_dot_v, 0.2), 1e-6));
+    // The weather on it: by how openly each face stands under the sky (a window's outside; not a
+    // glass wall deep indoors), what falls now and what lies, and what the weather did to it.
+    GlassWeather weather = no_glass_weather();
+    if (extras.sky_on != 0u) {
+        const Sky sky = load_sky(extras.sky_params, extras.sky_params_offset);
+        const float3 done = float3(uint3(extras.grime_weather, extras.grime_weather >> 8u, extras.grime_weather >> 16u) & 255u) * (1.0 / 255.0);
+        const bool falls = (sky.weather_flags & 1u) != 0u && sky.rain > 0.0;
+        const bool lies = (sky.weather_flags & 2u) != 0u;
+        if (falls || lies || any(done > 0.0)) {
+            const float open = max(open_sky(sky, s.world, s.n), open_sky(sky, s.world, -s.n));
+            weather.rinsed = done.x * open;
+            weather.spotted = done.y * open;
+            weather.frost = done.z * open;
+            const float rain = falls ? sky.rain * max(open_sky_for(sky, s.world, s.n, true), open_sky_for(sky, s.world, -s.n, true)) : 0.0;
+            weather.drops = saturate(max(rain, lies ? wet_film(sky.wetness) * 0.5 * open : 0.0));
+            if (lies && sky.snow_cover > 0.0) {
+                const float3 top = s.n.y >= 0.0 ? s.n : -s.n;
+                weather.snow = saturate(sky.snow_cover * 1.4) * smoothstep(0.5, 0.8, top.y) * open_sky(sky, s.world, top);
+            }
+        }
+    }
+    const GlassWear wear = glass_wear(extras, s, distance * 2.0 / max(f.p11 * f.height * max(n_dot_v, 0.2), 1e-6), weather);
     g_glass_pass = true;
     g_glass_film = float4(wear.film, wear.rough);
     rough = max(rough, wear.blur);

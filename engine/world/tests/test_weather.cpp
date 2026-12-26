@@ -330,6 +330,46 @@ GIANT_TEST("weather: rain or snow by temperature; the ground wets, dries, is cov
     GIANT_CHECK(!load_scene(save_scene(scene), loaded).has_value() && loaded.weather == scene.weather);
 }
 
+GIANT_TEST("weather: rain rinses what stands out, its drops dry to spots, frost comes and goes with the cold") {
+    Weather rain = *weather_preset("rain");
+    rain.precipitation = 1.0f;
+    rain.temperature = 12.0f;
+    const Weather sun = *weather_preset("clear");
+    // Ten minutes of hard rain rinses most of it; two dry days dirty it again.
+    const Ground wet = weather_ground({}, rain, 600.0);
+    GIANT_CHECK(wet.rinsed > 0.6f && wet.spotted == 0.0f && wet.frost == 0.0f);
+    GIANT_CHECK(weather_ground({}, rain, 3600.0).rinsed > 0.99f);
+    const Ground dry = weather_ground(wet, sun, 3600.0);
+    GIANT_CHECK(dry.rinsed > 0.9f * wet.rinsed);
+    GIANT_CHECK(weather_ground(wet, sun, 2.0 * 86400.0).rinsed < 0.45f * wet.rinsed);
+    // Drying in the open leaves spots (a soaked surface about half), not while it rains; the next
+    // rain rinses them; a week wears them down.
+    GIANT_CHECK(dry.spotted > 0.25f && dry.spotted <= 0.5f);
+    Ground spotted = dry;
+    spotted.wetness = 0.0f;
+    GIANT_CHECK(weather_ground(spotted, rain, 600.0).spotted < 0.2f * spotted.spotted);
+    GIANT_CHECK(weather_ground(spotted, sun, 7.0 * 86400.0).spotted < 0.5f * spotted.spotted);
+    // Any step size gives about the same.
+    Ground steps = wet;
+    for (int i = 0; i < 3600; ++i) steps = weather_ground(steps, sun, 1.0);
+    GIANT_CHECK(std::fabs(steps.spotted - dry.spotted) < 0.01f && std::fabs(steps.rinsed - dry.rinsed) < 1e-3f);
+    // Frost: about ten minutes at -5, faster colder, none above 0; it melts in about a minute at 10.
+    Weather cold = sun;
+    cold.temperature = -5.0f;
+    const Ground frosted = weather_ground({}, cold, 600.0);
+    GIANT_CHECK(frosted.frost > 0.6f && frosted.frost < 0.7f);
+    cold.temperature = -20.0f;
+    GIANT_CHECK(weather_ground({}, cold, 600.0).frost > 0.95f);
+    Weather warm = sun;
+    warm.temperature = 2.0f;
+    GIANT_CHECK(weather_ground({}, warm, 3600.0).frost == 0.0f); // (none grows above 0)
+    warm.temperature = 10.0f;
+    GIANT_CHECK(weather_ground(frosted, warm, 120.0).frost < 0.2f * frosted.frost);
+    // Kept in range from bad starts.
+    const Ground bad = weather_ground({0.0f, 0.0f, 0.0f, 7.0f, -2.0f, std::nanf("")}, rain, 10.0);
+    GIANT_CHECK(bad.rinsed <= 1.0f && bad.spotted >= 0.0f && bad.frost == 0.0f);
+}
+
 GIANT_TEST("weather: the wind near the ground it blows half the clouds' wind, gustier in a storm") {
     const Wind calm = ground_wind(*weather_preset("clear"));
     const Wind storm = ground_wind(*weather_preset("storm"));

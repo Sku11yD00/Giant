@@ -32,13 +32,15 @@ namespace {
 
 world::Ground held(const world::Ground& g) {
     const auto unit = [](float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f; };
-    return {unit(g.wetness), unit(g.snow_cover), unit(g.ice), unit(g.sea_ice)};
+    return {unit(g.wetness), unit(g.snow_cover), unit(g.ice), unit(g.sea_ice),
+            unit(g.rinsed),  unit(g.spotted),    unit(g.frost)};
 }
 
 // (The sea's ice is the scene's everywhere: a zone's is its land and ponds'.)
 world::Ground over(const world::Ground& a, const world::Ground& b, float share) {
     const auto mix = [share](float from, float to) { return from + (to - from) * share; };
-    return {mix(a.wetness, b.wetness), mix(a.snow_cover, b.snow_cover), mix(a.ice, b.ice), a.sea_ice};
+    return {mix(a.wetness, b.wetness), mix(a.snow_cover, b.snow_cover), mix(a.ice, b.ice), a.sea_ice,
+            mix(a.rinsed, b.rinsed),   mix(a.spotted, b.spotted),       mix(a.frost, b.frost)};
 }
 
 // A scene's zone as shown once there: one that is off has no strength.
@@ -547,6 +549,9 @@ render::Sky weather_sky(const world::Lighting& lighting, const std::optional<wor
     sky.ice = ground.ice;
     sky.sea_ice = ground.sea_ice;
     sky.sea_smoke = world::sea_smoke(w);
+    sky.rinsed = ground.rinsed;
+    sky.spotted = ground.spotted;
+    sky.frost = ground.frost;
     sky.time = time;
     return sky;
 }

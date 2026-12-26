@@ -287,8 +287,31 @@ Ground ground_step(Ground ground, const Weather& w, double seconds) {
         sea_ice = std::min(sea_ice + (-1.8 - t) / 108000.0 * haste * seconds, most);
     }
     if (sea_ice > most) sea_ice = std::max(sea_ice - 0.4 / 3600.0 * seconds, most);
+    // Rinsed: towards rain's share of rain against the dust settling again (two days).
+    double rinsed = (std::isfinite(ground.rinsed) ? std::clamp(static_cast<double>(ground.rinsed), 0.0, 1.0) : 0.0);
+    const double rinse_in = f.rain / 600.0;
+    const double settle = (1.0 - f.rain) / 172800.0;
+    if (const double sum = rinse_in + settle; sum > 0.0) {
+        const double target = rinse_in / sum;
+        rinsed = target + (rinsed - target) * std::exp(-sum * seconds);
+    }
+    // Spots: each share of the wetness that dries in the open leaves its marks (a soaked
+    // surface drying out spots it about 0.6), rain rinses them off, a week wears them away.
+    double spotted = (std::isfinite(ground.spotted) ? std::clamp(static_cast<double>(ground.spotted), 0.0, 1.0) : 0.0);
+    spotted *= std::exp(-(f.rain / 300.0 + 1.0 / 604800.0) * seconds);
+    const double wet_before = std::isfinite(ground.wetness) ? std::clamp(static_cast<double>(ground.wetness), 0.0, 1.0) : 0.0;
+    if (f.rain <= 0.0 && snow <= 0.0) spotted += 0.6 * std::max(wet_before - wet, 0.0);
+    // Frost: grows below 0 (towards whole, faster the colder), melts above it.
+    double frost = (std::isfinite(ground.frost) ? std::clamp(static_cast<double>(ground.frost), 0.0, 1.0) : 0.0);
+    if (t < 0.0) {
+        frost = 1.0 + (frost - 1.0) * std::exp(-(-t / 3000.0) * seconds);
+    } else {
+        frost *= std::exp(-((t + 0.5) / 600.0) * seconds);
+    }
     return {static_cast<float>(std::clamp(wet, 0.0, 1.0)), static_cast<float>(std::clamp(snow, 0.0, 1.0)),
-            static_cast<float>(std::clamp(ice, 0.0, 1.0)), static_cast<float>(std::clamp(sea_ice, 0.0, 1.0))};
+            static_cast<float>(std::clamp(ice, 0.0, 1.0)), static_cast<float>(std::clamp(sea_ice, 0.0, 1.0)),
+            static_cast<float>(std::clamp(rinsed, 0.0, 1.0)),
+            static_cast<float>(std::clamp(spotted, 0.0, 1.0)), static_cast<float>(std::clamp(frost, 0.0, 1.0))};
 }
 
 } // namespace
