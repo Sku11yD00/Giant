@@ -270,6 +270,7 @@ public:
     // the file names unless the path ends "|<material>" ("trees/oak.assembly|leaves"); each part
     // a mesh file beside it (drawn whole, one look: its file's busiest material's).
     static constexpr std::string_view k_assembly_extension = ".assembly";
+    static bool is_assembly_file(std::string_view path); // by its ending, in any case, with or without "|<material>"
     // What draws a choppable assembly cut ("<assembly path>#chop/<open, top, stump, stump_face,
     // top_face, bark<stage> or wood<stage>>"): made with the assembly, never asked for by hand.
     static constexpr std::string_view k_chop_marker = "#chop/";

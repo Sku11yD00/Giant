@@ -323,10 +323,8 @@ std::string GameSaves::save_to(EditorState& state, const std::string& slot, bool
     if (state.physics != nullptr) {
         for (auto& [c, h] : state.physics->ground_now(state.scene)) (*cells)[key_of(c)].ground = std::move(h);
     }
-    for (const auto& [k, h] : m_ground_waiting) {
-        GameCell& cell = (*cells)[k];
-        if (!cell.ground) cell.ground = h;
-    }
+    // (Waiting wins: when its tile comes in the game's ground is pressed and the dents there go.)
+    for (const auto& [k, h] : m_ground_waiting) (*cells)[k].ground = h;
     const bool playing = state.play != nullptr && state.play->playing();
     std::map<std::string, std::string> sections;
     // (The player's eyes while playing, wherever a third-person camera stands: a save with no

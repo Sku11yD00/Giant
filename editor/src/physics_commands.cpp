@@ -146,7 +146,8 @@ Json physics_json(const EditorState& state) {
                        {"refused", f.refused},
                        {"shrugged", f.shrugged}}},
             {"ground",
-             {{"dents", p.ground().dents()}, {"tiles", p.ground().tiles()}, {"game", p.game_ground().tiles()}}},
+             {{"dents", p.ground().dents()}, {"tiles", p.ground().tiles()}, {"game", p.game_ground().tiles()},
+              {"away", p.ground().away_tiles() + p.game_ground().away_tiles()}}},
             {"kept", kept_json(state.scene, s, f)},
             {"dust", {{"puffs", d.puffs}, {"emitted", d.emitted}, {"merged", d.merged}, {"dropped", d.dropped},
                       {"events_dropped", d.events_dropped}}},
@@ -791,7 +792,8 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
          "scene files), streams with its cell, and shows whether simulating or not; stopping the "
          "simulation leaves it. A building moved, resized or given another kit afterwards stands whole "
          "again, and a tree placed anew (another model, size or place) stands. clear_damage takes it "
-         "away. Returns `cells` (changed), `tiles` (dents kept), the totals kept (`kits`, `pieces`, "
+         "away. Returns `cells` (changed), `tiles` (dents kept), `tiles_out_not_kept` (dented tiles streamed out with "
+         "their cells, far off: they stay dents, kept aside, until stopping), the totals kept (`kits`, `pieces`, "
          "`trees`), `mods_kits_not_kept` (broken placements of a kit a mod brought: their damage is not "
          "kept, the world's files hold nothing of a mod's pieces), `baked_crushed` (a trail's or road's baked "
          "things and wear decals a stomp crushed this run, taken out of its baked stretches: `items`, "
@@ -845,6 +847,8 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
              Json out = physics_json(state);
              out["cells"] = cells.size();
              out["tiles"] = kept->ground.size();
+             // (Dented tiles out with their cells, far off: not kept, they stay dents until stopping.)
+             out["tiles_out_not_kept"] = state.physics->ground().kept_out();
              out["kits"] = kept->kits;
              out["pieces"] = kept->pieces;
              out["trees"] = kept->trees;

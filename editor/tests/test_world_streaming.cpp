@@ -11,6 +11,7 @@
 #include "giant_test.h"
 
 #include "giant/rhi/rhi.h"
+#include "giant/world/ground_damage.h"
 
 #include <atomic>
 #include <charconv>
@@ -1139,6 +1140,56 @@ GIANT_TEST("world streaming: terrain tiles are saved in their cell's file and st
     // Nothing changed: a save writes no cell.
     const auto again = w.streaming.save(w.scene, {});
     GIANT_CHECK(again.error.empty() && again.cells_written == 0 && again.cells_removed == 0);
+}
+
+GIANT_TEST("world streaming: ground dented in play streams out with its cell and comes back dented; it keeps no chunk in") {
+    World w;
+    if (w.renderer == nullptr) return;
+    w.scene.terrain.set_samples(16);
+    w.scene.terrain.set({0, 0}, ramp(16, 1.0f));
+    w.scene.terrain.set({1, 0}, ramp(16, 2.0f));   // the same far-ground chunk
+    w.scene.terrain.set({40, 0}, ramp(16, 3.0f));
+    GIANT_CHECK(w.streaming.create(w.folder, w.scene, w.generation, {}).error.empty());
+    w.reopen();
+    w.settle(10.0, 10.0);
+    GIANT_CHECK(w.scene.terrain.size() == 2);
+    world::GroundDamage play;
+    world::Dent d;
+    d.radius = 6.0;
+    d.depth = 2.0f;
+    std::vector<world::CellCoord> changed;
+    play.dent(w.scene.terrain, d, 30.0, 30.0, changed);
+    GIANT_CHECK(changed.size() == 1);
+    const world::Terrain::Heights dented = *w.scene.terrain.find({0, 0});
+    // Without the hooks a dent is an edit: its tile, and its chunk's others, stay.
+    w.settle(2570.0, 10.0);
+    GIANT_CHECK(w.scene.terrain.find({0, 0}) != nullptr && w.scene.terrain.find({1, 0}) != nullptr);
+    // With them (main's: PhysicsState's), both go; the dents are kept aside.
+    w.streaming.ground_can_go = [&play](const world::Terrain& t, world::CellCoord c, u64 v) {
+        const std::optional<u64> under = play.under(t, c);
+        return under && *under == v;
+    };
+    w.streaming.ground_go = [&play](world::Terrain& t, world::CellCoord c) { play.send_away(t, c); };
+    w.streaming.ground_back = [&play](world::Terrain& t, world::CellCoord c) { play.bring_back(t, c); };
+    w.settle(2570.0, 10.0);
+    GIANT_CHECK(w.scene.terrain.size() == 1 && w.scene.terrain.find({40, 0}) != nullptr);
+    GIANT_CHECK(play.away_tiles() == 1 && w.streaming.unsaved_cells(w.scene) == 0);
+    // Back: dented again, bit for bit; the other tile as its file has it.
+    w.settle(10.0, 10.0);
+    GIANT_CHECK(w.scene.terrain.size() == 2 && *w.scene.terrain.find({0, 0}) == dented);
+    GIANT_CHECK(play.away_tiles() == 0 && play.under(w.scene.terrain, {0, 0}).has_value());
+    // The files never had the dents: a save with them lifted (as GroundAsSaved does) writes nothing.
+    play.lift(w.scene.terrain);
+    const auto none = w.streaming.save(w.scene, {});
+    GIANT_CHECK(none.error.empty() && none.cells_written == 0);
+    play.put_back(w.scene.terrain);
+    GIANT_CHECK(*w.scene.terrain.find({0, 0}) == dented);
+    // A dent over a sculpt not saved yet is an edit still: the tile stays (the file is older than both).
+    (*w.scene.terrain.modify({1, 0}))[3] = 9.0f;
+    play.dent(w.scene.terrain, d, 94.0, 30.0, changed);
+    w.settle(2570.0, 10.0);
+    GIANT_CHECK(w.scene.terrain.find({1, 0}) != nullptr && w.scene.terrain.find({0, 0}) != nullptr);
+    play.restore(w.scene.terrain);
 }
 
 GIANT_TEST("world streaming: an edited tile stays loaded until saved; a cell left without ground loses its file") {
