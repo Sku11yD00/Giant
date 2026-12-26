@@ -857,10 +857,15 @@ an offline cooker can use it without a device.
   corners on seams. A character in parts uploads a copy of every part
   in the frame it starts animating (all or none), which then counts
   against the frame's budget of copies for the next. Scatter items and the pieces of scattered kits
-  draw the whole mesh with one look (a scattered piece that took the
+  are drawn in parts too, each part an instance a copy
+  (`Mesh::scattered_parts`, which `ScatterPlacer` counts against its
+  budgets as it counts a kit's pieces; a dense layer's item is a foliage
+  kind a part, alike but for mesh and look, so they grow in the same
+  places). A file with more than eight parts to draw is scattered as the
+  whole mesh with one look (a scattered piece that took the
   first part's maps from the file draws them only where the whole look
-  keeps them), as does a file with more than
-  thirty-two materials: for those `MeshLibrary` keeps the one with the
+  keeps them), as is a file with more than
+  thirty-two materials everywhere: for those `MeshLibrary` keeps the one with the
   most triangles as the file's look (none if the default has more), with
   its maps only when it covers at least three quarters of the triangles. Images inside the file are named
   `"<mesh path>#image<N>"` and never copied out: texture workers read

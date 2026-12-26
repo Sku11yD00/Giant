@@ -888,6 +888,11 @@ GIANT_TEST("mesh parts: triangles with no material are a part of their own; more
     };
     const MeshLibrary::Loaded most = many(32);
     GIANT_CHECK(most.mesh != nullptr && most.mesh->parts.size() == 32 && most.mesh->file_materials == 32);
+    // Scattered in parts up to eight; more is the whole mesh with one look, one instance a copy.
+    GIANT_CHECK(most.mesh != nullptr && most.mesh->scattered_parts == 0 && most.mesh->whole_material);
+    const MeshLibrary::Loaded eight = many(8), nine = many(9);
+    GIANT_CHECK(eight.mesh != nullptr && eight.mesh->scattered_parts == 8);
+    GIANT_CHECK(nine.mesh != nullptr && nine.mesh->parts.size() == 9 && nine.mesh->scattered_parts == 0);
     // Materials with no names: every part still has a name of its own.
     const MeshLibrary::Loaded unnamed = many_named("unnamed", {nullptr, nullptr, nullptr});
     GIANT_CHECK(unnamed.mesh != nullptr && unnamed.mesh->parts.size() == 3);

@@ -1,5 +1,7 @@
 #include "scatter_placer.h"
 
+#include "mesh_library.h"
+
 #include <algorithm>
 #include <bit>
 #include <cmath>
@@ -253,6 +255,21 @@ void ScatterPlacer::remove(world::CellCoord cell) {
     m_freed = true;
 }
 
+u32 ScatterPlacer::draws_of(const world::Scene& scene, const world::ScatterItem& item) const {
+    const auto file = [&](const std::string& path) -> u32 {
+        const MeshLibrary::Mesh* mesh = meshes == nullptr ? nullptr : meshes->find_normalized(path);
+        return mesh == nullptr ? 1u : std::max(mesh->scattered_parts, 1u);
+    };
+    if (item.shape == world::Shape::mesh) return file(item.mesh);
+    if (item.shape != world::Shape::kit) return 1;
+    const world::Kit* kit = scene.find_kit(item.kit);
+    u32 draws = 0;
+    if (kit != nullptr) {
+        for (const world::KitPiece& p : kit->pieces) draws += p.shape == world::Shape::mesh ? file(p.mesh) : 1u;
+    }
+    return draws;
+}
+
 void ScatterPlacer::update(const world::Scene& scene, const world::TerrainChanges& changes) {
     const world::Terrain& terrain = scene.terrain;
     bool all = changes.all;
@@ -261,14 +278,15 @@ void ScatterPlacer::update(const world::Scene& scene, const world::TerrainChange
         drop_all();
         all = true;
     }
-    // The kits items name, by piece count (what a point draws): a change
-    // places every cell again, as a layer change does.
+    // What a point of each item draws, where that is not one thing (kits, files in parts): a
+    // change (a kit's pieces, a file in parts loaded) places every cell again, as a layer change does.
     u64 kits = 0x6B17u;
+    u64 at = 0;
     for (const world::ScatterLayer& l : scene.scatter) {
         for (const world::ScatterItem& i : l.items) {
-            if (i.shape != world::Shape::kit) continue;
-            const world::Kit* kit = scene.find_kit(i.kit);
-            kits = mix(kits, kit == nullptr ? 0 : kit->pieces.size() + 1);
+            ++at;
+            const u32 draws = draws_of(scene, i);
+            if (draws != 1) kits = mix(mix(kits, at), draws);
         }
     }
     if (!world::same_placed_layers(scene.scatter, scene.scatter_graphs, *m_layers) || kits != m_kits) {
@@ -522,7 +540,7 @@ void ScatterPlacer::update(const world::Scene& scene, const world::TerrainChange
                 if (const world::Terrain::Heights* h = terrain.find(n)) ground.set(n, *h);
             }
         }
-        // What a point of each item draws: a kit's pieces (decals too), or one. A layer too far to draw
+        // What a point of each item draws (draws_of). A layer too far to draw
         // here is not placed (none of its points).
         std::vector<u32> first_item(m_layers->size() + 1, 0);
         std::vector<u32> weights;
@@ -531,12 +549,7 @@ void ScatterPlacer::update(const world::Scene& scene, const world::TerrainChange
         for (usize k = 0; k < m_layers->size(); ++k) {
             too_far[k] = out_of_reach((*m_layers)[k], d2) ? 1 : 0;
             for (const world::ScatterItem& item : (*m_layers)[k].items) {
-                u32 w8 = 1;
-                if (item.shape == world::Shape::kit) {
-                    const world::Kit* kit = scene.find_kit(item.kit);
-                    w8 = kit == nullptr ? 0 : static_cast<u32>(kit->pieces.size());
-                }
-                weights.push_back(std::max<u32>(w8, 1)); // a point costs one at least
+                weights.push_back(std::max<u32>(draws_of(scene, item), 1)); // a point costs one at least
             }
             first_item[k + 1] = static_cast<u32>(weights.size());
         }

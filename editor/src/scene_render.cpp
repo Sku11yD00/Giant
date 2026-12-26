@@ -769,6 +769,28 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
     cell.instances.push_back(i);
 }
 
+// A scattered file's parts past its first (MeshLibrary::Mesh::scattered_parts), each with the look
+// an entity's would have: the file's, what files do not say from the scattered thing's `m`.
+struct ScatteredPart {
+    render::MeshId mesh = render::k_no_mesh;
+    u32 material = 0;
+};
+void scattered_rest(const MeshLibrary::Mesh& file, const world::Material& m, SceneFrame& out, std::vector<ScatteredPart>& rest) {
+    static const world::Material plain;
+    for (usize p = 1; file.scattered_parts > 0 && p < file.parts.size(); ++p) {
+        const MeshLibrary::Part& part = file.parts[p];
+        if (part.hidden || part.id == render::k_no_mesh) continue;
+        world::Material surface;
+        const bool items = part.surface_on(m, surface);
+        rest.push_back({part.id, material_index(part.material ? *part.material : plain, out, file.has_uvs, false, &m,
+                                                items ? &surface : nullptr)});
+    }
+}
+// The mesh a scattered copy's own look goes on: the file's first part, or all of it.
+render::MeshId scattered_first(const MeshLibrary::Mesh& file) {
+    return file.scattered_parts > 0 && file.parts.front().id != render::k_no_mesh ? file.parts.front().id : file.id;
+}
+
 // A cell's scatter placements: each item's mesh and material looked up
 // once a cell (a forest cell is thousands of the same few things).
 // Fallen trees (`fallen`, in point order) are drawn where they lie, after
@@ -813,6 +835,7 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
         u32 material = 0;
         const Chop* chop = nullptr; // its wood can be chopped
         u32 cut_material = 0;       // the cut wood's
+        std::vector<ScatteredPart> rest; // the file's other parts
     };
     struct Look {
         bool known = false;
@@ -820,6 +843,7 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
         u32 material = 0;
         const Chop* chop = nullptr;
         u32 cut_material = 0;
+        std::vector<ScatteredPart> rest;
         bool choppable = false; // it, or a piece of its kit
         const world::Kit* kit = nullptr;
         std::vector<Piece> pieces; // a kit's, looked up once
@@ -927,7 +951,7 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
                         const MeshLibrary::Mesh* found = nullptr;
                         if (piece.shape == world::Shape::mesh) {
                             found = meshes.find_normalized(piece.mesh);
-                            if (found != nullptr) lp.mesh = found->id;
+                            if (found != nullptr) lp.mesh = scattered_first(*found);
                         } else if (piece.shape != world::Shape::decal) {
                             lp.mesh = renderer.builtin(builtin(piece.shape));
                         }
@@ -939,29 +963,33 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
                             look.choppable = true;
                         }
                         if (lp.mesh != render::k_no_mesh) {
-                            // A scattered piece draws its file whole, not in parts: its first
-                            // part's maps (the look pieces take from the file) belong on the
+                            // A piece whose file has too many parts to scatter is drawn whole: its
+                            // first part's maps (the look pieces take from the file) belong on the
                             // whole only where the file's whole look keeps them.
                             bool maps = has_uvs(piece.shape, found);
-                            if (found != nullptr && !found->parts.empty() && found->parts.front().material &&
+                            if (found != nullptr && !found->parts.empty() && found->scattered_parts == 0 && found->parts.front().material &&
                                 piece.material.maps == found->parts.front().material->maps) {
                                 maps = maps && found->whole_material && !found->whole_material->maps.empty();
                             }
                             lp.material = material_index(piece.material, out, maps);
                             --out.users[lp.material]; // counted per instance below
+                            if (found != nullptr) scattered_rest(*found, piece.material, out, lp.rest);
+                            for (const ScatteredPart& r : lp.rest) --out.users[r.material];
                         }
                     }
                 }
             }
             const MeshLibrary::Mesh* found = item.shape == world::Shape::mesh ? meshes.find_normalized(item.mesh) : nullptr;
             if (item.shape == world::Shape::mesh) {
-                if (found != nullptr) look.mesh = found->id;
+                if (found != nullptr) look.mesh = scattered_first(*found);
             } else if (item.shape != world::Shape::decal && item.shape != world::Shape::kit) {
                 look.mesh = renderer.builtin(builtin(item.shape));
             }
             if (look.mesh != render::k_no_mesh) {
                 look.material = material_index(item.material, out, has_uvs(item.shape, found));
                 --out.users[look.material]; // counted per instance below
+                if (found != nullptr) scattered_rest(*found, item.material, out, look.rest);
+                for (const ScatteredPart& r : look.rest) --out.users[r.material];
             }
             if (found != nullptr && found->chop != nullptr && found->chop->stump_face != nullptr &&
                 found->chop->stump_face->material) {
@@ -981,6 +1009,7 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
                 const world::Transform t = as.cut == Cut::log ? at : place(at, lp.piece->transform);
                 if (lp.mesh != render::k_no_mesh) {
                     put_cut(t, lp.mesh, lp.material, lp.chop, lp.cut_material, as);
+                    for (const ScatteredPart& r : lp.rest) put_cut(t, r.mesh, r.material, nullptr, 0, as);
                 } else if (lp.piece->shape == world::Shape::decal && as.cut != Cut::stump && as.cut != Cut::log && !put_hole) {
                     emit(lp.piece->shape, lp.piece->mesh, t, lp.piece->material, lp.piece->decal, renderer, meshes,
                          out, cell);
@@ -988,7 +1017,10 @@ void emit_scatter(const world::Scene& scene, const ScatterPlacer::Cell& placed, 
             }
             return;
         }
-        if (look.mesh != render::k_no_mesh) put_cut(at, look.mesh, look.material, look.chop, look.cut_material, as);
+        if (look.mesh != render::k_no_mesh) {
+            put_cut(at, look.mesh, look.material, look.chop, look.cut_material, as);
+            for (const ScatteredPart& r : look.rest) put_cut(at, r.mesh, r.material, nullptr, 0, as);
+        }
     };
     usize next_fallen = 0, next_chopped = 0;
     for (u32 index = 0; index < placed.points.size() && !fallen_only; ++index) {
@@ -2135,11 +2167,15 @@ world::Transform place(const world::Transform& parent, const world::Transform& c
 // The scene's dense scatter layers (world::ScatterLayer::dense) as the
 // renderer's foliage kinds: each visible item whose mesh is here, its share
 // of the layer's density by weight (at most render::k_max_foliage_kinds in
-// all). Their materials are held one user a kind, so the table keeps them.
+// all). A file in parts is a kind a part, alike but for mesh and look, so they grow in the same
+// places; the parts past the first come after every item's first, so what room there is goes to
+// the items before it goes to parts. Their materials are held one user a kind, so the table keeps them.
 // True when the kinds' materials changed.
 bool dense_foliage(const world::Scene& scene, const render::Renderer& renderer, const MeshLibrary& meshes,
                    SceneFrame& out) {
     std::vector<u32> held;
+    std::vector<render::FoliageKind> more; // the other parts'
+    std::vector<ScatteredPart> rest;
     out.foliage.clear();
     out.foliage_coming = false;
     // The masked layers' bits, as the mask's tiles have them (only kept out of water, with none:
@@ -2170,7 +2206,7 @@ bool dense_foliage(const world::Scene& scene, const render::Renderer& renderer, 
             const MeshLibrary::Mesh* found = item.shape == world::Shape::mesh ? meshes.find_normalized(item.mesh) : nullptr;
             render::MeshId mesh = render::k_no_mesh;
             if (item.shape == world::Shape::mesh) {
-                if (found != nullptr) mesh = found->id;
+                if (found != nullptr) mesh = scattered_first(*found);
             } else if (item.shape != world::Shape::decal && item.shape != world::Shape::kit &&
                        !world::hangs(item.shape)) {
                 mesh = renderer.builtin(builtin(item.shape));
@@ -2204,7 +2240,20 @@ bool dense_foliage(const world::Scene& scene, const render::Renderer& renderer, 
             f.seed = l.seed * 0x9E3779B1u + static_cast<u32>(k) * 0x85EBCA77u + static_cast<u32>(index) * 0xC2B2AE3Du;
             f.mask = mask;
             out.foliage.push_back(f);
+            if (found == nullptr) continue;
+            rest.clear();
+            scattered_rest(*found, item.material, out, rest);
+            for (const ScatteredPart& r : rest) {
+                f.mesh = r.mesh;
+                f.material = r.material;
+                held.push_back(r.material);
+                more.push_back(f);
+            }
         }
+    }
+    for (const render::FoliageKind& f : more) {
+        if (out.foliage.size() >= render::k_max_foliage_kinds) break;
+        out.foliage.push_back(f);
     }
     // (Last frame's let go after this frame's are held: none drops to no users between.)
     for (const u32 m : out.foliage_held) {

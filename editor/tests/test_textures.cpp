@@ -1930,8 +1930,8 @@ GIANT_TEST("textures: a glTF's own look comes with it, its images named inside i
         const MeshLibrary::Mesh* mesh = meshes.find(quad);
         GIANT_CHECK(mesh != nullptr && mesh->parts.size() == 2 && mesh->parts[1].material &&
                     mesh->parts[1].material->metallic == 0.0f && mesh->parts[1].material->maps.empty());
-        // Drawn whole (scatter), rust covers under three quarters: its look without its maps.
-        GIANT_CHECK(mesh != nullptr && mesh->whole_material && mesh->whole_material->maps.empty() &&
+        // Scattered in parts too, rust the item's own look: with its maps, though under three quarters is rust.
+        GIANT_CHECK(mesh != nullptr && mesh->scattered_parts == 2 && mesh->whole_material && !mesh->whole_material->maps.empty() &&
                     std::fabs(mesh->whole_material->roughness - 0.3f) < 1e-6f);
     }
     // The quad without "paint": rust alone, with its maps.
@@ -1989,9 +1989,9 @@ GIANT_TEST("textures: a glTF's own look comes with it, its images named inside i
     const auto layer = run("add_scatter_layer", {{"name", "crates"}, {"items", {{{"mesh", only}}}}});
     GIANT_CHECK(layer.ok && state.scene.scatter.size() == 1 &&
                 state.scene.scatter[0].items[0].material.maps.occlusion == only + "#image2");
-    // One given the file with two materials draws it whole: rust's values without its maps.
+    // One given the file with two materials draws it in parts: rust's values and maps on rust alone.
     const auto mixed = run("add_scatter_layer", {{"name", "quads"}, {"items", {{{"mesh", quad}}}}});
-    GIANT_CHECK(mixed.ok && state.scene.scatter.size() == 2 && state.scene.scatter[1].items[0].material.maps.empty() &&
+    GIANT_CHECK(mixed.ok && state.scene.scatter.size() == 2 && !state.scene.scatter[1].items[0].material.maps.empty() &&
                 std::fabs(state.scene.scatter[1].items[0].material.roughness - 0.3f) < 1e-6f);
     // Maps may name an image inside a glTF directly.
     GIANT_CHECK(run("set_entity", {{"id", id}, {"maps", {{"base_color", only + "#image0"}}}}).ok);
@@ -2015,7 +2015,7 @@ GIANT_TEST("textures: a glTF's own look comes with it, its images named inside i
     GIANT_CHECK(textures.entry(vrm_base)->status == TextureLibrary::Status::ready);
 }
 
-GIANT_TEST("mesh parts: waiting for textures asks for every part's maps; a scattered kit's piece, drawn whole, leaves the first part's maps out") {
+GIANT_TEST("mesh parts: waiting for textures asks for every part's maps; a scattered kit's piece and a scattered file are drawn in parts, each with its maps") {
     const std::filesystem::path dir = fresh_dir("giant_parts_maps");
     std::vector<u8> rgba(16 * 16 * 4, 200);
     const std::string png = encode_png_rgba(16, 16, rgba);
@@ -2038,8 +2038,7 @@ GIANT_TEST("mesh parts: waiting for textures asks for every part's maps; a scatt
         std::ofstream(dir / "flipped.glb", std::ios::binary).write(text.data(), static_cast<std::streamsize>(text.size()));
     }
     {
-        // "paint" given its metal map on the first uvs: its part keeps it, but drawn whole (it
-        // covers two triangles of three) the map goes and with it the metal, which the file says.
+        // "paint" given its metal map on the first uvs: its part keeps it, scattered too (in parts).
         std::string text(glb.begin(), glb.end());
         const std::string a = R"("indices":2,"material":0})";
         const std::string b = R"("indices":3,"material":1})";
@@ -2058,10 +2057,8 @@ GIANT_TEST("mesh parts: waiting for textures asks for every part's maps; a scatt
         GIANT_CHECK(mesh != nullptr && mesh->parts.size() == 2 && mesh->parts[0].material && mesh->whole_material);
         if (mesh == nullptr || mesh->parts.size() != 2 || !mesh->parts[0].material || !mesh->whole_material) return;
         GIANT_CHECK(!mesh->parts[0].material->maps.roughness_metal.empty() && mesh->parts[0].material->metallic == 1.0f);
-        GIANT_CHECK(mesh->whole_material->maps.empty() && mesh->whole_material->metallic == 0.0f);
-        usize told = 0;
-        for (const std::string& w : mesh->warnings) told += w.starts_with("drawn whole (scattered): ") ? usize{1} : usize{0};
-        GIANT_CHECK(told == 1);
+        GIANT_CHECK(mesh->scattered_parts == 2 && mesh->whole_material == mesh->material);
+        for (const std::string& w : mesh->warnings) GIANT_CHECK(!w.starts_with("drawn whole (scattered): "));
     }
     {
         ai::CommandRegistry commands;
@@ -2118,8 +2115,8 @@ GIANT_TEST("mesh parts: waiting for textures asks for every part's maps; a scatt
     MeshLibrary meshes(renderer.get());
     const MeshLibrary::Mesh* mesh = meshes.load(quad).mesh;
     GIANT_CHECK(mesh != nullptr && mesh->parts.size() == 2 && mesh->material && !mesh->material->maps.empty() &&
-                mesh->whole_material && mesh->whole_material->maps.empty());
-    if (mesh == nullptr || !mesh->material) return;
+                mesh->scattered_parts == 2 && mesh->whole_material == mesh->material);
+    if (mesh == nullptr || !mesh->material || mesh->parts.size() != 2) return;
     TextureLibrary textures(renderer.get(), {});
     SceneFrame frame;
     frame.textures = &textures;
@@ -2146,23 +2143,74 @@ GIANT_TEST("mesh parts: waiting for textures asks for every part's maps; a scatt
     layer.items = {item};
     scene.scatter.push_back(layer);
     ScatterPlacer placer;
+    placer.meshes = &meshes;
     placer.finish(scene, scene.terrain.take_changes());
+    GIANT_CHECK(placer.stats().instances == placer.stats().points * 4); // two pieces of two parts
     scene_frame(scene, *renderer, meshes, frame, nullptr, nullptr, &placer);
-    usize from_file = 0, own = 0;
+    usize from_file = 0, own = 0, rest = 0;
     for (const render::Instance& i : frame.instances) {
         if (i.mesh == render::k_no_mesh) continue;
-        GIANT_CHECK(i.mesh == mesh->id); // whole, not in parts
+        if (i.mesh == mesh->parts[1].id) {
+            ++rest; // "paint" as the file has it: no maps
+            GIANT_CHECK(frame.material_textures[i.material][0] == TextureLibrary::k_no_ref);
+            continue;
+        }
+        GIANT_CHECK(i.mesh == mesh->parts[0].id);
         const std::array<u32, 4>& refs = frame.material_textures[i.material];
         if (frame.materials[i.material].roughness == 0.9f) {
             ++own;
             GIANT_CHECK(refs[0] != TextureLibrary::k_no_ref); // a map given to the piece itself stays
         } else {
             ++from_file;
-            GIANT_CHECK(refs[0] == TextureLibrary::k_no_ref && refs[1] == TextureLibrary::k_no_ref &&
-                        refs[3] == TextureLibrary::k_no_ref); // rust's maps would lie over paint's triangle
+            GIANT_CHECK(refs[0] != TextureLibrary::k_no_ref); // rust's maps, on rust's triangles alone
         }
     }
-    GIANT_CHECK(from_file > 0 && own == from_file);
+    GIANT_CHECK(from_file > 0 && own == from_file && rest == 2 * own);
+
+    // A scatter item given the file itself: the same, and a cell placed before the file came is
+    // placed again, counting its parts, when it does.
+    scene.scatter[0].items[0] = {};
+    scene.scatter[0].items[0].shape = world::Shape::mesh;
+    scene.scatter[0].items[0].mesh = mesh->path;
+    scene.scatter[0].items[0].material = *mesh->whole_material;
+    ScatterPlacer early;
+    MeshLibrary empty(renderer.get());
+    early.meshes = &empty;
+    early.finish(scene, scene.terrain.take_changes());
+    const u64 points = early.stats().points;
+    GIANT_CHECK(points > 0 && early.stats().instances == points);
+    early.meshes = &meshes;
+    early.finish(scene, scene.terrain.take_changes());
+    GIANT_CHECK(early.stats().points == points && early.stats().instances == points * 2);
+    {
+        SceneFrame item_frame;
+        item_frame.textures = &textures;
+        scene_frame(scene, *renderer, meshes, item_frame, nullptr, nullptr, &early);
+        std::array<usize, 2> drawn{};
+        for (const render::Instance& i : item_frame.instances) {
+            for (usize p = 0; p < 2; ++p) drawn[p] += i.mesh == mesh->parts[p].id ? 1u : 0u;
+        }
+        GIANT_CHECK(drawn[0] == points && drawn[1] == points);
+
+        // Dense: a kind a part, alike but for mesh and look (so they grow in the same places), the
+        // parts past the first after every item's first, and never over the kinds drawn.
+        scene.scatter[0].dense = true;
+        scene.scatter[0].spacing = 0.5f;
+        scene_frame(scene, *renderer, meshes, item_frame, nullptr, nullptr, &early);
+        GIANT_CHECK(item_frame.foliage.size() == 2);
+        if (item_frame.foliage.size() == 2) {
+            const render::FoliageKind& a = item_frame.foliage[0];
+            const render::FoliageKind& b = item_frame.foliage[1];
+            GIANT_CHECK(a.mesh == mesh->parts[0].id && b.mesh == mesh->parts[1].id && a.material != b.material);
+            GIANT_CHECK(a.seed == b.seed && a.density == b.density && a.spacing == b.spacing && a.jitter == b.jitter);
+        }
+        const world::ScatterItem again = scene.scatter[0].items[0];
+        scene.scatter[0].items.assign(12, again);
+        scene_frame(scene, *renderer, meshes, item_frame, nullptr, nullptr, &early);
+        usize firsts = 0;
+        for (const render::FoliageKind& f : item_frame.foliage) firsts += f.mesh == mesh->parts[0].id ? 1u : 0u;
+        GIANT_CHECK(item_frame.foliage.size() == render::k_max_foliage_kinds && firsts == 12);
+    }
     textures.finish();
 }
 

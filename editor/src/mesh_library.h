@@ -179,6 +179,7 @@ public:
     };
     static constexpr usize k_max_pick_triangles = 20000;
     static constexpr usize k_max_parts = 32; // a file with more materials is drawn whole, with one look
+    static constexpr usize k_max_scattered_parts = 8; // (a plant's stem, leaves, flower...; a scattered file with more: whole)
     static constexpr usize k_max_wrinkle_triangles = 400000; // a head with more comes in without expression wrinkles
     // A part of at least this many triangles with a quarter of its corners
     // where it meets other parts (kept at every level of detail) is warned of.
@@ -216,12 +217,15 @@ public:
         std::string character_creator;
         // Its parts (empty: drawn whole, `id`, with one look). The first is
         // the one an entity's own look fields are drawn on (`material` is
-        // its look, with its maps); the rest take the file's. Scatter
-        // items and scatter kits' pieces draw the whole mesh with one look.
+        // its look, with its maps); the rest take the file's.
         std::vector<Part> parts;
-        // The look for drawing it whole as one (scatter): as `material`
-        // without parts; with them the first part's, its maps only when it
-        // covers three quarters of the triangles (else they would land on
+        // How many of the parts a scattered copy draws (scatter items, scattered kits' pieces): the
+        // first and those not hidden, while they are at most k_max_scattered_parts. 0: drawn whole
+        // as one mesh with one look (no parts, or too many: each is an instance a copy).
+        u32 scattered_parts = 0;
+        // The look of a scattered copy's first part (`scattered_parts`), or of the whole drawn as
+        // one: as `material` without parts or with them scattered in parts; else the first part's,
+        // its maps only when it covers three quarters of the triangles (else they would land on
         // the other parts' uvs).
         std::optional<world::Material> whole_material;
         std::shared_ptr<const Skinned> skinned; // null: not skinned

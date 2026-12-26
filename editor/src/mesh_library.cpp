@@ -2335,7 +2335,12 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
         }
         // Entities given the file take its biggest part's look for their own fields.
         mesh->material = mesh->parts.front().material;
-        if (sources.front().material != geometry::k_default_material) {
+        usize seen = 1;
+        for (usize p = 1; p < mesh->parts.size(); ++p) seen += mesh->parts[p].hidden ? 0u : 1u;
+        if (seen <= k_max_scattered_parts) {
+            mesh->scattered_parts = static_cast<u32>(seen);
+            mesh->whole_material = mesh->material;
+        } else if (sources.front().material != geometry::k_default_material) {
             const geometry::ImportedMaterial& busiest = imported.materials[sources.front().material];
             u64 total = imported.default_material_triangles;
             for (const geometry::ImportedMaterial& m : imported.materials) total += m.triangles;
