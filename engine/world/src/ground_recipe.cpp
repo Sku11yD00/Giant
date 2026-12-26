@@ -1271,57 +1271,71 @@ usize recipe_step_rain(const RecipeStep& step) {
     return erode_drops(step, erode_grid(step).size()) * static_cast<usize>(k_drop_steps);
 }
 
-RecipePrepared prepare_recipe(const GroundRecipe& recipe, RecipeMaps maps, std::span<const u8> only) {
-    RecipePrepared out;
-    out.channels.resize(recipe.steps.size());
-    // Each step's area, so a place reads only the steps that reach it.
+RecipeChannel recipe_channel(const GroundRecipe& recipe, RecipeMaps maps, usize i, std::span<const usize> before,
+                             std::span<const RecipeChannel* const> channels) {
+    RecipeChannel c;
+    const RecipeStep& step = recipe.steps[i];
+    if (!reads_ground(step.kind) || !step.enabled || !(step.strength > 0.0f)) return c;
     std::vector<RecipeArea> areas;
-    areas.reserve(recipe.steps.size());
-    for (const RecipeStep& s : recipe.steps) areas.push_back(recipe_step_area(s));
-    // The steps before the one worked out that share ground with it, and the ground they leave at (x, z).
-    std::vector<usize> before;
+    areas.reserve(before.size());
+    for (const usize k : before) areas.push_back(recipe_step_area(recipe.steps[k]));
+    // The ground the steps before leave at (x, z).
     const auto ground_before = [&](double x, double z) {
         float g = 0.0f;
-        for (const usize k : before) {
-            if (!areas[k].touches(x, z, x, z)) continue;
-            g = recipe_step_height(recipe.steps[k], k < maps.size() ? maps[k] : nullptr, x, z, g,
-                                   out.channels[k].empty() ? nullptr : &out.channels[k]);
+        for (usize b = 0; b < before.size(); ++b) {
+            if (!areas[b].touches(x, z, x, z)) continue;
+            const usize k = before[b];
+            g = recipe_step_height(recipe.steps[k], k < maps.size() ? maps[k] : nullptr, x, z, g, channels[b]);
         }
         return g;
     };
+    if (step.kind == RecipeStepKind::erode) {
+        c.change = worn_ground(step, ground_before);
+        return c;
+    }
+    const std::vector<SplinePoint> spline = spline_of(step.path);
+    if (spline.size() < 2) return c;
+    c.samples.reserve(spline.size());
+    float widest = 0.0f;
+    for (const SplinePoint& p : spline) {
+        // The ground the steps before leave here (their rivers and paths too).
+        const float g = ground_before(p.x, p.z);
+        RecipeChannel::Sample sample;
+        sample.x = p.x;
+        sample.z = p.z;
+        sample.along = p.along;
+        sample.width = p.width;
+        sample.ground = g;
+        c.samples.push_back(sample);
+        widest = std::max(widest, p.width);
+    }
+    c.reach = 0.5 * static_cast<double>(widest) + static_cast<double>(step.falloff);
+    shape_channel(step, c);
+    index_channel(c);
+    return c;
+}
+
+RecipePrepared prepare_recipe(const GroundRecipe& recipe, RecipeMaps maps, std::span<const u8> only) {
+    RecipePrepared out;
+    out.channels.resize(recipe.steps.size());
+    std::vector<RecipeArea> areas;
+    areas.reserve(recipe.steps.size());
+    for (const RecipeStep& s : recipe.steps) areas.push_back(recipe_step_area(s));
+    std::vector<usize> before;
+    std::vector<const RecipeChannel*> channels;
     for (usize i = 0; i < recipe.steps.size(); ++i) {
         const RecipeStep& step = recipe.steps[i];
-        if (!reads_ground(step.kind) || !step.enabled || !(step.strength > 0.0f)) continue;
-        if (!only.empty() && (i >= only.size() || only[i] == 0)) continue;
+        if (!reads_ground(step.kind) || (!only.empty() && (i >= only.size() || only[i] == 0))) continue;
+        // (The steps before it that share its box.)
         before.clear();
+        channels.clear();
         const RecipeArea reads = recipe_step_reads(step);
         for (usize k = 0; k < i; ++k) {
-            if (reads.everywhere || areas[k].touches(reads.x0, reads.z0, reads.x1, reads.z1)) before.push_back(k);
+            if (!areas[k].touches(reads.x0, reads.z0, reads.x1, reads.z1)) continue;
+            before.push_back(k);
+            channels.push_back(out.channels[k].empty() ? nullptr : &out.channels[k]);
         }
-        if (step.kind == RecipeStepKind::erode) {
-            out.channels[i].change = worn_ground(step, [&](double x, double z) { return ground_before(x, z); });
-            continue;
-        }
-        const std::vector<SplinePoint> spline = spline_of(step.path);
-        if (spline.size() < 2) continue;
-        RecipeChannel& c = out.channels[i];
-        c.samples.reserve(spline.size());
-        float widest = 0.0f;
-        for (const SplinePoint& p : spline) {
-            // The ground the steps before leave here (their rivers and paths too).
-            const float g = ground_before(p.x, p.z);
-            RecipeChannel::Sample sample;
-            sample.x = p.x;
-            sample.z = p.z;
-            sample.along = p.along;
-            sample.width = p.width;
-            sample.ground = g;
-            c.samples.push_back(sample);
-            widest = std::max(widest, p.width);
-        }
-        c.reach = 0.5 * static_cast<double>(widest) + static_cast<double>(step.falloff);
-        shape_channel(step, c);
-        index_channel(c);
+        out.channels[i] = recipe_channel(recipe, maps, i, before, channels);
     }
     return out;
 }

@@ -396,6 +396,10 @@ struct RecipePrepared {
 // the drops' work); with `only`, just the steps it marks (the others are left empty, and leave the
 // ground alone).
 RecipePrepared prepare_recipe(const GroundRecipe& recipe, RecipeMaps maps, std::span<const u8> only = {});
+// One step's channel (steps[i]), from the steps before it that reach it, `before`, in order, and their
+// channels (null for one that has none): what prepare_recipe makes of each.
+RecipeChannel recipe_channel(const GroundRecipe& recipe, RecipeMaps maps, usize i, std::span<const usize> before,
+                             std::span<const RecipeChannel* const> channels);
 // The spline a river or path follows (centripetal Catmull-Rom through its points), about a metre
 // apart: where, metres along it, and its width there.
 struct RecipePathSample {

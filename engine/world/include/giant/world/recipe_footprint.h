@@ -25,6 +25,8 @@ struct RecipeFootprint {
     bool meets(const RecipeFootprint& other) const;
 };
 
+// (A river or path reaching further than this from its middle is most of its box: asked by that.)
+inline constexpr double k_max_footprint_reach = 512.0; // metres
 RecipeFootprint recipe_footprint(const RecipeStep& step);
 RecipeFootprint recipe_footprint(const RecipeStep& step, const RecipeArea& area); // (area: its recipe_step_area)
 // Where it reads the ground the steps before it leave (recipe_step_reads); `own`: its recipe_footprint.

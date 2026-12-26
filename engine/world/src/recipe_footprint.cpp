@@ -28,10 +28,9 @@ RecipeFootprint recipe_footprint(const RecipeStep& step, const RecipeArea& area)
     if ((step.kind != RecipeStepKind::river && step.kind != RecipeStepKind::path) || out.area.nowhere()) return out;
     float widest = 0.0f;
     for (const RecipePathPoint& p : step.path) widest = std::max(widest, p.width);
-    // (recipe_step_area's reach. One so wide that it is most of its box is asked by the box.)
+    // (recipe_step_area's reach.)
     const double reach = 0.5 * static_cast<double>(widest) + static_cast<double>(step.falloff) + 1.0;
-    constexpr double k_widest = 512.0;
-    if (reach > k_widest) return out;
+    if (reach > k_max_footprint_reach) return out;
     const std::vector<RecipePathSample> line = recipe_path_spline(step.path);
     if (line.size() < 2) return out;
     out.along = true;
