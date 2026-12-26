@@ -2249,7 +2249,7 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
                 geometry::ImportedMaterial m = imported.materials[sources[p].material];
                 m.name = part.name;
                 const bool later = p > 0 && imported.has_uvs;
-                part.hidden = p > 0 && clear_shell(m) && !named_as_glass(m.name);
+                part.hidden = p > 0 && clear_shell(m) && !named_as_glass(m.name) && m.transmission < 0.5f; // (glass by its word: drawn)
                 part.material = file_material(m, look_path, true, mesh->warnings, later, &part.cut_out, part.hidden);
             }
         }

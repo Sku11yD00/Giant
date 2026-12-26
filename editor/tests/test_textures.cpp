@@ -1523,6 +1523,9 @@ GIANT_TEST("textures: a character file's hair comes in as hair cards: a cut-out 
         R"("KHR_materials_volume":{"thicknessFactor":0.01}}})");
     const std::string sheet = write("sheet.glb", R"({"name":"Material.004","pbrMetallicRoughness":{"roughnessFactor":0.2},)"
         R"("extensions":{"KHR_materials_transmission":{"transmissionFactor":0.95}}})");
+    // (and one blended nearly clear, as Blender may write it, not named as glass: drawn as glass, not hidden)
+    const std::string faint = write("faint.glb", R"({"name":"Material.006","alphaMode":"BLEND","pbrMetallicRoughness":)"
+        R"({"baseColorFactor":[1,1,1,0.1]},"extensions":{"KHR_materials_transmission":{"transmissionFactor":1}}})");
     const std::string murky = write("murky.glb", R"({"name":"Material.005","pbrMetallicRoughness":{},)"
         R"("extensions":{"KHR_materials_transmission":{"transmissionFactor":0.2}}})");
     const std::string glow = write("glow.glb", R"({"name":"glow","emissiveFactor":[1,1,1],"emissiveTexture":{"index":0},)"
@@ -1609,6 +1612,9 @@ GIANT_TEST("textures: a character file's hair comes in as hair cards: a cut-out 
         if (cup != nullptr) GIANT_CHECK(std::abs(cup->base_color.x - 0.9f) < 1e-5f && cup->base_color.y == 1.0f);
         const world::Material* thin = part_of(sheet);
         GIANT_CHECK(thin != nullptr && thin->glass && thin->refraction == 0.05f && thin->roughness == 0.2f);
+        const world::Material* clear_glass = part_of(faint);
+        const MeshLibrary::Mesh* faint_mesh = meshes.find(faint);
+        GIANT_CHECK(clear_glass != nullptr && clear_glass->glass && faint_mesh != nullptr && !faint_mesh->parts[1].hidden);
         const world::Material* not_glass = part_of(murky);
         GIANT_CHECK(not_glass != nullptr && !not_glass->glass);
         const MeshLibrary::Mesh* m = meshes.find(tumbler);

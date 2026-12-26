@@ -2563,7 +2563,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     // Voxel cones follow the dry surface: rain makes all open ground glossy,
     // and a cone on every wet pixel would cost the frame what a storm must
     // not (the wet gloss shows in the screen's reflections and the sky's).
-    const float dry_rough = unglazed; // (nor on a frozen shore's glaze)
+    // (Glass's wear hazes its cone as it hazes its highlights: the film's roughness, ps_glass's.)
+    const float dry_rough = g_glass_pass ? max(unglazed, g_glass_film.a) : unglazed; // (nor on a frozen shore's glaze)
     float film = decal_wet; // how wet it is (0 to 1)
     if (sky_on && !lighting_view) {
         // wet (the rain's or a wet decal's), puddles, snow
@@ -2757,8 +2758,10 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     }
     float4 bounce = float4(0.0, 0.0, 0.0, 0.0);
     // (Glass, g_glass_pass: no colour to light but its wear's faint film, and its reflections the
-    // voxel cone's, which knows the sky hidden as well as the bounce light would: none looked up.)
-    if (extras.gi_on != 0 && !(g_glass_pass && (extras.reflect_on & 1u) != 0u)) {
+    // voxel cone's at full weight, which knows the sky hidden as well as the bounce light would:
+    // none looked up. Frosted or worn glass past the cone's fade still takes it, to dim the sky.)
+    const bool cone_all = (extras.reflect_on & 1u) != 0u && dry_rough <= k_voxel_reflection_rough - k_reflection_fade;
+    if (extras.gi_on != 0 && !(g_glass_pass && cone_all)) {
         // (One leaf's bounce light does for the others in its pixel: it changes over metres,
         // and the leaves of a crown are lit as one rounded mass.)
         // (Nor the own surface's for an edge pixel's others, a share of a pixel each: bounce light
@@ -3244,9 +3247,12 @@ GlassWear glass_wear(Extras e, Hit s, float footprint) {
         if (spread < 1.0) {
             const int3 c = int3(floor(q / k_print_cell));
             const float4 h = wear_hash(c, 21u);
-            if (h.w < chance) {
+            const float3 to_print = q - (float3(c) + 0.3 + 0.4 * h.xyz) * k_print_cell;
+            // (Only a print whose middle lies on the surface near here: on a curved or tilted one a
+            // middle far off it along the normal would be drawn cut by its cell's walls.)
+            if (h.w < chance && abs(dot(to_print, nl)) < 0.15 * k_print_cell) {
                 const float4 g = wear_hash(c, 22u);
-                const float3 off = across_surface(q - (float3(c) + 0.3 + 0.4 * h.xyz) * k_print_cell, nl);
+                const float3 off = across_surface(to_print, nl);
                 const float3 lean = normalize(cross(nl, g.xyz - 0.5) + float3(1e-4, 2e-4, 3e-4));
                 const float a = 0.0085 + 0.003 * g.w;
                 const float b = 0.72 * a;
@@ -3278,9 +3284,10 @@ GlassWear glass_wear(Extras e, Hit s, float footprint) {
         if (spread < 1.0) {
             const int3 c = int3(floor(q / k_spot_cell));
             const float4 h = wear_hash(c, 41u);
-            if (h.w < chance) {
+            const float3 to_spot = q - (float3(c) + 0.3 + 0.4 * h.xyz) * k_spot_cell;
+            if (h.w < chance && abs(dot(to_spot, nl)) < 0.15 * k_spot_cell) { // (as a print's)
                 const float radius = 0.0012 + 0.0022 * wear_hash(c, 42u).x;
-                const float at = length(across_surface(q - (float3(c) + 0.3 + 0.4 * h.xyz) * k_spot_cell, nl));
+                const float at = length(across_surface(to_spot, nl));
                 const float rim = 0.0004;
                 const float sharp = max(smoothstep(radius - rim, radius - 0.3 * rim, at) * (1.0 - smoothstep(radius - 0.3 * rim, radius, at)),
                                         0.25 * (1.0 - smoothstep(0.9 * radius, radius, at)));
@@ -3431,21 +3438,25 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
     if (weight > 0.0) {
         through = sum / weight;
     }
-    // The air before the glass, which what is behind already carries: once, its light and how much
-    // of the glass's own comes through it (shade_surface leaves it out in this pass).
-    float3 air = float3(0.0, 0.0, 0.0);
-    float clear = 1.0;
-    if (extras.sky_on != 0u) {
-        const Sky sky = load_sky(extras.sky_params, extras.sky_params_offset);
-        air = under_sky_lit(sky, extras, f, air, v, distance, uint2(pixel), clear); // (as `through` has it)
-    }
-    air = apply_dust(extras, f, air, v, distance, clear);
     float4 lent = float4(0.0, 0.0, 0.0, 0.0);
     bool lendable = false;
     SunLent sun_lent = no_sun_lent();
     const Shaded own = shade_surface(f, extras, position, vis, s, 0.0, false, true, false, lent, lendable, sun_lent);
-    const float3 shown = own.radiance.rgb * clear + air +
-                         max(through - air, float3(0.0, 0.0, 0.0)) * tint * ((1.0 - fresnel) * (1.0 - g_glass_covered) * (1.0 - wear.dim));
+    float3 shown = own.radiance.rgb + through * tint * ((1.0 - fresnel) * (1.0 - g_glass_covered) * (1.0 - wear.dim));
+    if (f.debug_view == 0) {
+        // The air before the glass, which what is behind already carries: once, over the glass's own
+        // light (shade_surface leaves it out in this pass), and what it adds taken from what is behind
+        // (`through` has it already). Falling drops and flakes cover the glass's own light as well.
+        float3 lit = own.radiance.rgb;
+        float clear = 1.0;
+        if (extras.sky_on != 0u) {
+            const Sky sky = load_sky(extras.sky_params, extras.sky_params_offset);
+            lit = under_sky_lit(sky, extras, f, lit, v, distance, uint2(pixel), clear);
+        }
+        lit = apply_dust(extras, f, lit, v, distance, clear);
+        const float3 air = max(lit - own.radiance.rgb * clear, float3(0.0, 0.0, 0.0));
+        shown = lit + max(through - air, float3(0.0, 0.0, 0.0)) * tint * ((1.0 - fresnel) * (1.0 - g_glass_covered) * (1.0 - wear.dim));
+    }
     return float4(min(shown, float3(60000.0, 60000.0, 60000.0)), 1.0);
 }
 
