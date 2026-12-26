@@ -45,7 +45,7 @@ bool viewport_key(ImGuiKeyChord key) { return ImGui::Shortcut(key, ImGuiInputFla
 } // namespace
 
 void ViewportTools::run(const char* command, const ai::Json& args, u64 merge_group) {
-    const ai::CommandResult result = m_commands.execute(command, args, {merge_group, true});
+    const ai::CommandResult result = m_state.ground_wait.run(m_state, m_commands, command, args, {merge_group, true});
     if (!result.ok) log_warning("editor", std::string(command) + ": " + result.error);
 }
 

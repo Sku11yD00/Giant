@@ -1,5 +1,6 @@
 // Worlds streamed by cell: cells load around the camera, far ones unload,
 // and edits are never lost by streaming.
+#include "../src/road_edit.h"
 #include "../src/editor_commands.h"
 #include "../src/live_cells.h"
 #include "../src/mesh_library.h"
@@ -381,6 +382,50 @@ GIANT_TEST("world streaming: a world keeps its ground recipe; ground a step reac
     GIANT_CHECK(!commands.execute("set_ground_recipe", {{"steps", far}}).ok && !w.streaming.brought().empty());
     GIANT_CHECK(commands.execute("open_world", {{"folder", folder}, {"discard_unsaved", true}}).ok);
     GIANT_CHECK(w.streaming.brought().empty());
+
+    // What people do waits for its ground and is given again by itself, in order, each an undo step of its own.
+    register_road_commands(commands, state);
+    register_road_edit_commands(commands, state);
+    frames(50);
+    GroundWait& wait = state.ground_wait;
+    const auto let = [&](int count) {
+        for (int i = 0; i < count; ++i) {
+            frames(1);
+            wait.update(state, commands);
+        }
+    };
+    const usize were = state.scene.recipe.steps.size();
+    ai::Json with_road = recipe_steps_json(state.scene.recipe);
+    with_road.push_back({{"kind", "path"}, {"name", "far road"}, {"surface", "road"}, {"path", {{{"x", 1285}, {"z", 8}, {"width", 6}}, {{"x", 1335}, {"z", 8}, {"width", 6}}}}});
+    GIANT_CHECK(state.scene.terrain.find({20, 0}) == nullptr);
+    ai::CommandResult r = wait.run(state, commands, "set_ground_recipe", {{"steps", with_road}});
+    GIANT_CHECK(r.ok && r.value.value("waiting", false) && wait.count() == 1 && state.scene.recipe.steps.size() == were);
+    // After it, what is done to that road; a drag keeps its last value.
+    GIANT_CHECK(wait.run(state, commands, "dress_road", {{"name", "far road"}, {"style", "town"}}).ok);
+    for (const double wear : {0.1, 0.2, 0.6}) GIANT_CHECK(wait.run(state, commands, "set_path", {{"name", "far road"}, {"wear", wear}}, {77, true}).ok);
+    GIANT_CHECK(wait.count() == 3);
+    let(80);
+    GIANT_CHECK(!wait.waiting() && state.scene.recipe.steps.size() == were + 1 && w.streaming.brought().empty());
+    if (state.scene.recipe.steps.size() == were + 1) {
+        GIANT_CHECK(state.scene.recipe.steps.back().wear == 0.6f && !state.scene.recipe.steps.back().props.empty());
+        for (int i = 0; i < 3; ++i) GIANT_CHECK(commands.undo());
+    }
+    GIANT_CHECK(state.scene.recipe.steps.size() == were);
+    // The recipe changed from elsewhere meanwhile: dropped, not given late. And given up by hand.
+    GIANT_CHECK(commands.execute("save_world").ok);
+    frames(50);
+    GIANT_CHECK(state.scene.terrain.find({20, 0}) == nullptr);
+    GIANT_CHECK(wait.run(state, commands, "set_ground_recipe", {{"steps", with_road}}).ok && wait.waiting());
+    ai::Json renamed = recipe_steps_json(state.scene.recipe);
+    renamed[0]["name"] = "renamed meanwhile";
+    GIANT_CHECK(commands.execute("set_ground_recipe", {{"steps", renamed}}).ok);
+    let(60);
+    GIANT_CHECK(!wait.waiting() && state.scene.recipe.steps.size() == were && state.scene.recipe.steps[0].name == "renamed meanwhile");
+    GIANT_CHECK(wait.run(state, commands, "set_ground_recipe", {{"steps", with_road}}).ok && wait.waiting());
+    wait.give_up(state);
+    GIANT_CHECK(!wait.waiting() && w.streaming.brought().empty());
+    // Anything else goes straight through.
+    GIANT_CHECK(!wait.run(state, commands, "select_nothing_such", {}).ok);
 }
 
 GIANT_TEST("world streaming: open_world and save_world commands") {

@@ -14,6 +14,7 @@
 #include "asset_index.h"
 #include "chat.h"
 #include "details_cards.h"
+#include "ground_wait.h"
 #include "editor_layout.h"
 #include "find_anything.h"
 #include "mods.h"
@@ -415,6 +416,8 @@ struct EditorState {
     BrushSettings brush;
     ScatterBrushSettings scatter_brush;
     PathDrawSettings path_draw;
+    // What people did to ground not loaded yet (ground_wait.h): done once it is in.
+    GroundWait ground_wait;
     // What the Scatter graph panel shows (show_scatter_graph): view state.
     ScatterGraphView scatter_graph_view;
     // What the Timeline panel shows (show_timeline): view state.

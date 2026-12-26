@@ -1942,6 +1942,7 @@ int run(const Options& options) {
                 path_draw.update(input, ui->wants_mouse(), ui->wants_keyboard(), static_cast<float>(window->point_width()),
                                  static_cast<float>(window->point_height()), state, commands);
             }
+            state.ground_wait.update(state, commands);
             if (!cutscenes.drives_camera()) viewport_camera.update(state.camera, delta);
         }
         if (!state.game_mode) panels.draw(frame_info);

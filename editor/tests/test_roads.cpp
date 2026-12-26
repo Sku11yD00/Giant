@@ -2088,3 +2088,35 @@ GIANT_TEST("a road's cards: nothing asked for untouched; every control dragged, 
     }
     ImGui::DestroyContext(ctx);
 }
+
+GIANT_TEST("a roadside prop by its name: stood elsewhere, turned, taken away; names read back, bad ones refused") {
+    RoadFixture f;
+    GIANT_CHECK(f.run("set_path", {{"step", 0}, {"new_name", "A / 3 / 4"}}).ok); // (a road's name may look like a prop's)
+    const std::string name = road_prop_name("A / 3 / 4", 0, f.poles()[2].slot);
+    const std::optional<RoadPropName> read = read_road_prop_name(name);
+    GIANT_CHECK(read && read->road == "A / 3 / 4" && read->rule == 0 && read->slot == f.poles()[2].slot);
+    for (const char* bad : {"", "Road", "Road / 1", " / 1 / 2", "Road / 1 / x", "Road / -1 / 2", "Road / 1 / 2 ", "Road / 99999999999 / 1"}) {
+        GIANT_CHECK(!read_road_prop_name(bad));
+    }
+    const RoadProp was = f.poles()[2];
+    GIANT_CHECK(f.run("place_road_prop", {{"prop", name}, {"position", {was.x + 3.0, 0, was.z - 2.0}}, {"yaw", 30}}).ok);
+    f.stand();
+    RoadProp now = f.poles()[2];
+    GIANT_CHECK(near(static_cast<float>(now.x - was.x), 3.0f, 1e-3f) && near(static_cast<float>(now.z - was.z), -2.0f, 1e-3f) && now.changed);
+    // As the view's handles read it: 30 degrees about up.
+    GIANT_CHECK(near(std::remainder(-now.yaw * 57.29578f - 30.0f, 360.0f), 0.0f, 0.01f));
+    // Moved again it keeps its turn; put where it was it is its rule's place again, still turned.
+    GIANT_CHECK(f.run("place_road_prop", {{"prop", name}, {"position", {was.x, 0, was.z}}}).ok);
+    f.stand();
+    now = f.poles()[2];
+    GIANT_CHECK(near(static_cast<float>(now.x - was.x), 0.0f, 1e-3f) && near(std::remainder(-now.yaw * 57.29578f - 30.0f, 360.0f), 0.0f, 0.01f));
+    GIANT_CHECK(!f.run("place_road_prop", {{"prop", name}, {"position", {was.x + 100.0, 0, was.z}}}).ok);
+    GIANT_CHECK(!f.run("place_road_prop", {{"prop", name}}).ok && !f.run("place_road_prop", {{"prop", "A / 3 / 4 / 0 / 99999"}, {"yaw", 1}}).ok);
+    const usize poles = f.poles().size();
+    GIANT_CHECK(f.run("remove_road_prop", {{"prop", name}}).ok);
+    f.stand();
+    GIANT_CHECK(f.poles().size() == poles - 1);
+    GIANT_CHECK(f.run("set_path", {{"step", 0}, {"prop_changes", nullptr}}).ok && f.road().prop_changes.empty());
+    f.stand();
+    GIANT_CHECK(f.poles().size() == poles);
+}

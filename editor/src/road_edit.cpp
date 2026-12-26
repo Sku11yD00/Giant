@@ -8,6 +8,7 @@
 #include "giant/world/roads.h"
 
 #include <algorithm>
+#include <charconv>
 #include <cmath>
 #include <unordered_set>
 
@@ -161,6 +162,28 @@ std::optional<PathHit> PathPicker::pick(const world::Scene& scene, const Ray& ra
         }
     }
     return best;
+}
+
+std::string road_prop_name(std::string_view road, u32 rule, u32 slot) {
+    return std::string(road) + " / " + std::to_string(rule) + " / " + std::to_string(slot);
+}
+
+std::optional<RoadPropName> read_road_prop_name(std::string_view name) {
+    // (From its end: a road's own name may hold slashes.)
+    const auto number = [&name]() -> std::optional<u32> {
+        const usize at = name.rfind(" / ");
+        if (at == std::string_view::npos) return std::nullopt;
+        const std::string_view digits = name.substr(at + 3);
+        u32 value = 0;
+        const auto [end, bad] = std::from_chars(digits.data(), digits.data() + digits.size(), value);
+        if (digits.empty() || bad != std::errc{} || end != digits.data() + digits.size()) return std::nullopt;
+        name = name.substr(0, at);
+        return value;
+    };
+    const std::optional<u32> slot = number();
+    const std::optional<u32> rule = slot ? number() : std::nullopt;
+    if (!rule || name.empty()) return std::nullopt;
+    return RoadPropName{std::string(name), *rule, *slot};
 }
 
 std::optional<RoadPropHit> pick_road_prop(const world::Scene& scene, const MeshLibrary* meshes, const RoadProps& props, const Ray& ray,
@@ -428,6 +451,79 @@ void register_road_edit_commands(ai::CommandRegistry& registry, EditorState& sta
              CommandResult r = give_step(registry, state, *k, step, true, context);
              if (r.ok) r.value["points"] = points.size();
              return r;
+         }});
+
+    // One prop by its own name, where it should stand: change_road_prop says how far that is from its rule's place.
+    const auto by_name = [&state](const Json& args, std::string& error) -> std::optional<std::pair<Json, world::RoadPropPlace>> {
+        const std::optional<RoadPropName> p = read_road_prop_name(args["prop"].get<std::string>());
+        if (!p) {
+            error = "a prop is called by its road, rule and slot, as \"Road 2 / 0 / 14\"";
+            return std::nullopt;
+        }
+        const std::optional<usize> k = named_path_step(state, {{"name", p->road}}, error);
+        if (!k) return std::nullopt;
+        const world::RecipeStep& step = state.scene.recipe.steps[*k];
+        for (const world::RoadPropPlace& place : unchanged_places(step, state.scene.terrain)) {
+            if (place.rule != p->rule || place.slot != p->slot) continue;
+            world::RoadPropPlace at = place;
+            at.kit = {}; // (a view into rules that may go)
+            return std::pair{Json{{"step", *k}, {"rule", p->rule}, {"slot", p->slot}}, at};
+        }
+        error = "no such prop stands there (get_road_props lists them)";
+        return std::nullopt;
+    };
+    const Json prop_name = {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_recipe_name + 32},
+                            {"description", "The prop: its road's name, its rule and its slot, as \"Road 2 / 0 / 14\" (get_road_props)."}};
+    add(registry,
+        {"place_road_prop",
+         "Stands one roadside prop somewhere else by hand (`position`, world metres; its height is the ground's) or turns it (`yaw`, degrees "
+         "about up), the rest staying automatic: change_road_prop's change, said as a place. At most 64 m from where its rule has it. Undoable.",
+         Json{{"type", "object"}, {"additionalProperties", false}, {"required", {"prop"}},
+              {"properties", {{"prop", prop_name},
+                              {"position", {{"type", "array"}, {"minItems", 3}, {"maxItems", 3}, {"items", {{"type", "number"}, {"minimum", -1e7}, {"maximum", 1e7}}}}},
+                              {"yaw", {{"type", "number"}, {"minimum", -36000}, {"maximum", 36000}}}}}},
+         false,
+         [&registry, &state, by_name](const Json& args, CommandContext& context) {
+             std::string error;
+             const auto found = by_name(args, error);
+             if (!found) return CommandResult::failure(error);
+             if (!args.contains("position") && !args.contains("yaw")) return CommandResult::failure("give position or yaw");
+             Json change = found->first;
+             const world::RoadPropPlace& home = found->second;
+             world::RoadPropChange now;
+             for (const world::RoadPropChange& c : state.scene.recipe.steps[change["step"].get<usize>()].prop_changes) {
+                 if (c.rule == home.rule && c.slot == home.slot) now = c;
+             }
+             if (args.contains("position")) {
+                 const double dx = args["position"][0].get<double>() - home.x, dz = args["position"][2].get<double>() - home.z;
+                 if (std::fabs(dx) > 64.0 || std::fabs(dz) > 64.0) return CommandResult::failure("a prop stays within 64 m of where its rule has it");
+                 now.dx = static_cast<float>(dx);
+                 now.dz = static_cast<float>(dz);
+             }
+             // (A prop's own yaw turns the other way about up.)
+             if (args.contains("yaw")) {
+                 now.turn = std::remainder(-degrees_to_radians(args["yaw"].get<float>()) - home.yaw, 6.2831853f);
+             }
+             if (now.dx == 0.0f && now.dz == 0.0f && now.turn == 0.0f && now.kit.empty()) return CommandResult::success();
+             change["dx"] = now.dx;
+             change["dz"] = now.dz;
+             change["turn"] = now.turn;
+             if (!now.kit.empty()) change["kit"] = now.kit;
+             return registry.find("change_road_prop")->run(change, context);
+         }});
+    add(registry,
+        {"remove_road_prop",
+         "Takes one roadside prop away by hand (a gap in the rail, a pole taken out); the rest stay. Undoable; set_path with prop_changes "
+         "null brings all of a road's back.",
+         Json{{"type", "object"}, {"additionalProperties", false}, {"required", {"prop"}}, {"properties", {{"prop", prop_name}}}},
+         false,
+         [&registry, by_name](const Json& args, CommandContext& context) {
+             std::string error;
+             const auto found = by_name(args, error);
+             if (!found) return CommandResult::failure(error);
+             Json change = found->first;
+             change["removed"] = true;
+             return registry.find("change_road_prop")->run(change, context);
          }});
 
     add(registry,

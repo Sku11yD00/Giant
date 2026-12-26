@@ -1,0 +1,364 @@
+#include "road_kinds.h"
+
+#include "editor_commands.h"
+#include "placed_things.h"
+#include "road_edit.h"
+#include "road_props.h"
+#include "ui/icons.h"
+#include "ui/road_cards.h"
+#include "viewport_pick.h"
+
+#include "giant/world/road_props.h"
+
+#include <algorithm>
+#include <cmath>
+#include <memory>
+
+namespace giant::editor {
+
+namespace {
+
+using ai::Json;
+
+constexpr double k_degrees = 57.29577951308232;
+
+// The recipe's paths as a list, and the picked prop: worked out again only when what it is made from differs.
+class RoadList {
+public:
+    explicit RoadList(EditorState& state) : m_state(state) {}
+
+    const std::vector<u32>& steps() { // the recipe steps that are paths
+        look();
+        return m_paths;
+    }
+    const std::string& name(usize index) {
+        look();
+        return index < m_paths.size() ? m_names[m_paths[index]] : m_none;
+    }
+    const world::RecipeStep* step(usize index) {
+        look();
+        return index < m_paths.size() ? &m_state.scene.recipe.steps[m_paths[index]] : nullptr;
+    }
+    std::optional<usize> index_of_step(usize step) {
+        look();
+        const auto at = std::find(m_paths.begin(), m_paths.end(), static_cast<u32>(step));
+        return at == m_paths.end() ? std::nullopt : std::optional<usize>(static_cast<usize>(at - m_paths.begin()));
+    }
+    std::optional<usize> index_of_name(std::string_view name) {
+        look();
+        for (usize i = 0; i < m_paths.size(); ++i) {
+            if (m_names[m_paths[i]] == name) return i;
+        }
+        return std::nullopt;
+    }
+    DVec3 on_ground(double x, double z) const { return {x, m_state.scene.terrain.height_at(x, z).value_or(0.0) + 0.1, z}; }
+
+    PathPicker picker;
+    RoadCards cards;
+
+    // --- The one prop asked about, held as index 0 (a kind too many to list) ---
+    struct Prop {
+        u32 step = 0, rule = 0, slot = 0;
+        std::string name;
+        RoadProp stands;
+    };
+    const std::optional<Prop>& prop() const { return m_prop; }
+    void hold(u32 step, const RoadProp& p) {
+        look();
+        m_prop = Prop{step, p.rule, p.slot, prop_name(step, p.rule, p.slot), p};
+    }
+    // Finds it as it stands now: its road may have moved, or it may be gone.
+    std::optional<usize> find_prop(std::string_view name) {
+        if (m_state.road_props == nullptr) return std::nullopt;
+        const u64 made = m_state.road_props->stats().makes;
+        if (m_prop && m_prop->name == name && m_prop_makes == made) return 0;
+        m_prop.reset();
+        const std::optional<RoadPropName> named = read_road_prop_name(name);
+        const std::optional<usize> road = named ? index_of_name(named->road) : std::nullopt;
+        if (!road) return std::nullopt;
+        for (const RoadProp& p : m_state.road_props->of_step(m_paths[*road])) {
+            if (p.rule != named->rule || p.slot != named->slot) continue;
+            hold(m_paths[*road], p);
+            m_prop_makes = made;
+            return 0;
+        }
+        return std::nullopt;
+    }
+    const world::RoadPropChange* change() const {
+        if (!m_prop || m_prop->step >= m_state.scene.recipe.steps.size()) return nullptr;
+        for (const world::RoadPropChange& c : m_state.scene.recipe.steps[m_prop->step].prop_changes) {
+            if (c.rule == m_prop->rule && c.slot == m_prop->slot) return &c;
+        }
+        return nullptr;
+    }
+    std::string prop_name(u32 step, u32 rule, u32 slot) {
+        look();
+        return road_prop_name(step < m_names.size() ? m_names[step] : m_none, rule, slot);
+    }
+    EditorState& state() const { return m_state; }
+
+private:
+    void look() {
+        const std::vector<world::RecipeStep>& steps = m_state.scene.recipe.steps;
+        bool same = m_seen.size() == steps.size();
+        for (usize k = 0; same && k < steps.size(); ++k) {
+            same = m_seen[k].path == (steps[k].kind == world::RecipeStepKind::path) && m_seen[k].surface == steps[k].surface && m_seen[k].name == steps[k].name;
+        }
+        if (same) return;
+        m_seen.clear();
+        m_paths.clear();
+        for (usize k = 0; k < steps.size(); ++k) {
+            m_seen.push_back({steps[k].kind == world::RecipeStepKind::path, steps[k].surface, steps[k].name});
+            if (m_seen.back().path) m_paths.push_back(static_cast<u32>(k));
+        }
+        m_names = path_names(m_state.scene.recipe);
+    }
+
+    struct Seen {
+        bool path = false;
+        world::PathSurface surface = world::PathSurface::plain;
+        std::string name;
+    };
+    EditorState& m_state;
+    std::vector<Seen> m_seen;
+    std::vector<u32> m_paths;
+    std::vector<std::string> m_names; // by step
+    std::string m_none;
+    std::optional<Prop> m_prop;
+    u64 m_prop_makes = 0;
+};
+
+std::vector<DVec3> line_of(const RoadList& list, const std::vector<world::RecipePathPoint>& path) {
+    const std::vector<world::RecipePathSample> samples = world::recipe_path_spline(path);
+    std::vector<DVec3> out;
+    // (At most a few hundred pieces: a long road's outline is a guide, not its surface.)
+    const usize stride = std::max<usize>(1, samples.size() / 256);
+    for (usize i = 0; i < samples.size(); i += stride) out.push_back(list.on_ground(samples[i].x, samples[i].z));
+    if (samples.size() > 1 && (samples.size() - 1) % stride != 0) out.push_back(list.on_ground(samples.back().x, samples.back().z));
+    return out;
+}
+
+Json points_json(const std::vector<world::RecipePathPoint>& path, double dx = 0.0, double dz = 0.0) {
+    Json out = Json::array();
+    for (const world::RecipePathPoint& p : path) out.push_back({{"x", p.x + dx}, {"z", p.z + dz}, {"width", p.width}});
+    return out;
+}
+
+DVec3 middle_of(const RoadList& list, const world::RecipeStep& s) {
+    if (s.path.empty()) return {};
+    const world::RecipePathPoint& p = s.path[s.path.size() / 2];
+    return list.on_ground(p.x, p.z);
+}
+
+void add_path_kind(EditorState& state, const std::shared_ptr<RoadList>& list, world::PathSurface surface) {
+    const bool road = surface == world::PathSurface::road;
+    // (One kind lists both: a path is a trail or a road by a setting, and stays the same thing when it changes. The other
+    // is only its entry in + Add.)
+    PlacedKind k;
+    k.kind = road ? "road" : "trail";
+    k.title = road ? "Road" : "Trail";
+    k.group = "Roads and trails";
+    k.icon = icons::route;
+    k.hue = road ? Rgb{0xf0, 0xc8, 0x5a} : Rgb{0x96, 0xdc, 0x78};
+    k.about = road ? "Asphalt laid over the land, with its own wear, puddles and things along it. Click the ground to lay its points, Enter to finish."
+                   : "A path worn into the ground. Click the ground to lay its points, Enter to finish.";
+    k.order = road ? 700 : 701;
+    k.set = "set_path";
+    k.remove = "remove_path";
+    k.rename_field = "new_name";
+    k.start = [&state, surface] {
+        PathDrawSettings& pen = state.path_draw;
+        if (pen.surface != surface) pen.width = surface == world::PathSurface::road ? 7.0f : 2.5f;
+        pen.surface = surface;
+        pen.enabled = true;
+        state.brush.enabled = false; // (one tool has the mouse)
+        state.scatter_brush.enabled = false;
+    };
+    k.refuses = [&state]() -> std::string {
+        if (state.scene.terrain.empty()) return "There is no ground to lay it on yet: make some in the Terrain panel.";
+        if (state.scene.recipe.steps.size() >= world::k_max_recipe_steps) return "The ground recipe is full.";
+        return {};
+    };
+    if (!road) {
+        k.count = [] { return usize{0}; };
+        k.row = [](usize) { return PlacedRow{}; };
+        k.fields = [](usize) { return Json::object(); };
+        (void)state.placed.add(std::move(k));
+        return;
+    }
+    k.count = [list] { return list->steps().size(); };
+    k.row = [list](usize i) {
+        const world::RecipeStep* s = list->step(i);
+        return s == nullptr ? PlacedRow{} : PlacedRow{list->name(i), middle_of(*list, *s), s->enabled};
+    };
+    k.index_by_name = [list](std::string_view name) { return list->index_of_name(name); };
+    k.fields = [](usize) { return Json::object(); }; // (its cards read the step)
+    k.hidden = {"enabled", "surface", "path", "amount", "falloff", "layer", "edge", "dip", "wear", "wear_pictures", "props", "prop_changes", "road", "step"};
+    k.shape = [list](usize i) {
+        const world::RecipeStep* s = list->step(i);
+        return s == nullptr ? PlacedShape{} : PlacedShape::line(line_of(*list, s->path));
+    };
+    k.hit = [list, &state](const Ray& ray, double max_distance) -> std::optional<PlacedHit> {
+        const std::optional<PathHit> hit = list->picker.pick(state.scene, ray, max_distance);
+        if (!hit) return std::nullopt;
+        const std::optional<usize> i = list->index_of_step(hit->step);
+        return i ? std::optional<PlacedHit>(PlacedHit{*i, std::nullopt, hit->distance}) : std::nullopt;
+    };
+    k.parts = [list](usize i) {
+        std::vector<DVec3> out;
+        if (const world::RecipeStep* s = list->step(i)) {
+            for (const world::RecipePathPoint& p : s->path) out.push_back(list->on_ground(p.x, p.z));
+        }
+        return out;
+    };
+    k.on_release = true;
+    k.moving = [list](usize i, std::optional<usize> part, const DVec3& to) {
+        const world::RecipeStep* s = list->step(i);
+        if (s == nullptr) return PlacedShape{};
+        std::vector<world::RecipePathPoint> path = s->path;
+        if (part) {
+            if (*part < path.size()) {
+                path[*part].x = to.x;
+                path[*part].z = to.z;
+            }
+        } else {
+            const DVec3 from = middle_of(*list, *s);
+            for (world::RecipePathPoint& p : path) {
+                p.x += to.x - from.x;
+                p.z += to.z - from.z;
+            }
+        }
+        return PlacedShape::line(line_of(*list, path));
+    };
+    k.move_part = [list](usize i, usize part, const DVec3& to) {
+        return PlacedCommand{"change_path_point", {{"name", list->name(i)}, {"point", part}, {"x", to.x}, {"z", to.z}}};
+    };
+    k.remove_part = [list](usize i, usize part) {
+        return PlacedCommand{"change_path_point", {{"name", list->name(i)}, {"point", part}, {"do", "remove"}}};
+    };
+    k.insert_part = [list](usize i, usize part, const DVec3& at) {
+        return PlacedCommand{"change_path_point", {{"name", list->name(i)}, {"point", part + 1}, {"do", "add"}, {"x", at.x}, {"z", at.z}}};
+    };
+    k.move_all = [list](usize i, const DVec3& by) {
+        const world::RecipeStep* s = list->step(i);
+        return PlacedCommand{"set_path", {{"name", list->name(i)}, {"path", s == nullptr ? Json::array() : points_json(s->path, by.x, by.z)}}};
+    };
+    if (!state.placed.add(std::move(k))) return;
+
+    const auto card = [&state, list](const char* title, const char* icon, const char* about, std::vector<std::string> settings, i32 order,
+                                     void (RoadCards::*draw)(const RoadCards::Item&, DetailsEdit&)) {
+        PlacedCard c;
+        c.title = title;
+        c.icon = icon;
+        c.about = about;
+        c.settings = std::move(settings);
+        c.order = order;
+        c.draw = [list, draw](const PlacedItem& item, DetailsEdit& edit) {
+            const world::RecipeStep* s = list->step(item.index);
+            if (s == nullptr) return;
+            const world::RecipeStep now = *s; // (a control's command replaces the step mid-draw)
+            (list->cards.*draw)({now, item.name, item.part}, edit);
+        };
+        (void)state.placed.add_card("road", std::move(c));
+    };
+    card("Road", icons::route, "Where it runs and how it lies in the land.",
+         {"There", "Surface", "Width", "Steepest", "Blend into land", "Worn dip", "Length"}, 700, &RoadCards::road);
+    card("Look", icons::palette, "What it looks like.",
+         {"Ground under it", "Paint fades over", "Colour", "Roughness", "Soft edge", "Pictures", "Picture size", "Bumps", "Texture maps"}, 710, &RoadCards::look);
+    card("Wear and weather", icons::droplet, "Cracks and potholes, puddles in rain, tracks in snow.",
+         {"Wear", "Puddles", "Tracks in snow", "Your own wear pictures"}, 720, &RoadCards::wear);
+    PlacedCard side;
+    side.title = "Roadside";
+    side.icon = icons::lamp;
+    side.about = "Poles and wires, signs, guard rails and anything of your own, placed along it by themselves.";
+    side.settings = {"Roadside", "Kit", "Where", "Side", "Every", "From the edge", "Wires", "Guard rails", "Signs", "Power poles"};
+    side.order = 730;
+    side.draw = [list, &state](const PlacedItem& item, DetailsEdit& edit) {
+        const world::RecipeStep* s = list->step(item.index);
+        if (s == nullptr) return;
+        const world::RecipeStep now = *s;
+        list->cards.roadside({now, item.name, item.part}, state.scene, edit);
+    };
+    (void)state.placed.add_card("road", std::move(side));
+    card("Bake", icons::save, "Keep its wear and plants exactly as they are now.", {"Bake", "Unbake"}, 740, &RoadCards::bake);
+}
+
+void add_prop_kind(EditorState& state, const std::shared_ptr<RoadList>& list) {
+    PlacedKind k;
+    k.kind = "roadside_prop";
+    k.title = "Roadside prop";
+    k.group = "Roads and trails";
+    k.icon = icons::lamp;
+    k.hue = {0xf0, 0xc8, 0x5a};
+    k.about = "One pole, sign or rail placed along a road.";
+    k.order = 702;
+    k.listed = false;
+    k.set = "place_road_prop";
+    k.remove = "remove_road_prop";
+    k.name_field = "prop";
+    k.turns = true;
+    k.on_release = true;
+    k.count = [list] { return list->prop() ? usize{1} : usize{0}; };
+    k.row = [list](usize) {
+        if (!list->prop()) return PlacedRow{};
+        const RoadList::Prop& p = *list->prop();
+        return PlacedRow{p.name, list->on_ground(p.stands.x, p.stands.z)};
+    };
+    k.index_by_name = [list](std::string_view name) { return list->find_prop(name); };
+    k.fields = [list](usize) {
+        if (!list->prop()) return Json::object();
+        const RoadProp& p = list->prop()->stands;
+        const DVec3 at = list->on_ground(p.x, p.z);
+        return Json{{"position", {at.x, at.y, at.z}}, {"yaw", -static_cast<double>(p.yaw) * k_degrees}};
+    };
+    k.hidden = {"prop", "position", "yaw"};
+    k.shape = [list](usize) {
+        if (!list->prop()) return PlacedShape{};
+        const RoadProp& p = list->prop()->stands;
+        return PlacedShape::ring(list->on_ground(p.x, p.z), 1.5f);
+    };
+    k.moving = [list](usize, std::optional<usize>, const DVec3& to) { return PlacedShape::ring(list->on_ground(to.x, to.z), 1.5f); };
+    k.hit = [list, &state](const Ray& ray, double max_distance) -> std::optional<PlacedHit> {
+        if (state.road_props == nullptr) return std::nullopt;
+        const std::optional<RoadPropHit> hit = pick_road_prop(state.scene, state.meshes, *state.road_props, ray, std::min(max_distance, 2000.0));
+        if (!hit || !list->find_prop(list->prop_name(static_cast<u32>(hit->step), hit->rule, hit->slot))) return std::nullopt;
+        return PlacedHit{0, std::nullopt, hit->distance};
+    };
+    if (!state.placed.add(std::move(k))) return;
+    PlacedCard c;
+    c.title = "Roadside prop";
+    c.icon = icons::lamp;
+    c.about = "This one alone: moved, turned or swapped by hand. The rest stay automatic.";
+    c.settings = {"Kit", "Moved", "Turned", "Back to automatic"};
+    c.order = 700;
+    c.draw = [list, &state](const PlacedItem&, DetailsEdit& edit) {
+        if (!list->prop() || list->prop()->step >= state.scene.recipe.steps.size()) return;
+        const RoadList::Prop held = *list->prop();
+        const world::RecipeStep now = state.scene.recipe.steps[held.step];
+        if (held.rule >= now.props.size()) return;
+        const std::optional<usize> road = list->index_of_step(held.step);
+        if (!road) return;
+        const std::string name = list->name(*road);
+        std::optional<world::RoadPropChange> change;
+        if (const world::RoadPropChange* by_hand = list->change()) change = *by_hand;
+        world::RoadPropPlace place;
+        place.rule = held.rule;
+        place.slot = held.slot;
+        place.along = held.stands.along;
+        const std::string kit = change && !change->kit.empty() ? change->kit : now.props[held.rule].kit;
+        place.kit = kit;
+        list->cards.prop({now, name, std::nullopt}, place, change ? &*change : nullptr, state.scene, edit);
+    };
+    (void)state.placed.add_card("roadside_prop", std::move(c));
+}
+
+} // namespace
+
+void add_road_kinds(EditorState& state) {
+    const auto list = std::make_shared<RoadList>(state);
+    add_path_kind(state, list, world::PathSurface::road);
+    add_path_kind(state, list, world::PathSurface::trail);
+    add_prop_kind(state, list);
+}
+
+} // namespace giant::editor

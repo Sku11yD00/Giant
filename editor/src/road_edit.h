@@ -21,6 +21,7 @@
 
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace giant::editor {
@@ -76,6 +77,14 @@ private:
 };
 
 // The roadside prop a ray meets first (by its kit's pieces, stood upright on the ground), or none.
+// A prop is called by its road's name, its rule and its slot: "Road 2 / 0 / 14".
+struct RoadPropName {
+    std::string road;
+    u32 rule = 0, slot = 0;
+};
+std::string road_prop_name(std::string_view road, u32 rule, u32 slot);
+std::optional<RoadPropName> read_road_prop_name(std::string_view name);
+
 struct RoadPropHit {
     usize step = 0;
     u32 rule = 0, slot = 0;
@@ -98,8 +107,8 @@ std::vector<PathHandle> path_handles(const world::RecipeStep& step, const world:
 std::optional<PathHandle> path_handle_at(const std::vector<PathHandle>& handles, const EditorCamera& camera, float x, float y,
                                          float width, float height, float reach = 9.0f);
 
-// set_path, change_path_point, remove_path. After register_terrain_commands (they run its
-// set_ground_recipe).
+// set_path, change_path_point, remove_path, place_road_prop, remove_road_prop. They run the work of
+// set_ground_recipe and change_road_prop (looked up as they run).
 void register_road_edit_commands(ai::CommandRegistry& registry, EditorState& state);
 
 } // namespace giant::editor

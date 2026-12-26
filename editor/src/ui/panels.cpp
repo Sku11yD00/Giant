@@ -218,7 +218,7 @@ u64 EditorPanels::layout_signature() const {
 }
 
 void EditorPanels::run(const char* command, const ai::Json& args, u64 merge_group) {
-    const ai::CommandResult result = m_commands.execute(command, args, {merge_group, true});
+    const ai::CommandResult result = m_state.ground_wait.run(m_state, m_commands, command, args, {merge_group, true});
     if (!result.ok) {
         log_warning("editor", std::string(command) + ": " + result.error);
     }
@@ -1739,51 +1739,12 @@ void EditorPanels::draw_ground_recipe() {
         }
         return list;
     };
-    // In an open world the ground the steps reach may have to be loaded first: the command says
-    // so ("loading ground") and the same steps are given again, a few times a second, until taken.
-    const auto give = [this](const ai::Json& list) {
-        const ai::CommandResult result = m_commands.execute("set_ground_recipe", {{"steps", list}}, {0, true});
-        if (result.ok) {
-            m_recipe_waiting = nullptr;
-        } else if (result.error.rfind("loading ground", 0) == 0) {
-            if (m_recipe_waiting.is_null()) {
-                m_recipe_waiting_scene = m_state.scene_generation;
-                m_recipe_waiting_on = m_state.scene.recipe;
-            }
-            m_recipe_waiting = list;
-        } else {
-            m_recipe_waiting = nullptr;
-            log_warning("editor", "set_ground_recipe: " + result.error);
-        }
-    };
-    const auto set = [&give](ai::Json list) { give(list); };
-    const auto give_up = [this] {
-        m_recipe_waiting = nullptr;
-        if (m_state.world != nullptr && m_state.world->active(m_state.scene_generation)) m_state.world->bring({});
-    };
-    // Steps waiting for their ground are dropped once the scene, or its recipe, is no longer what
-    // they were made from (another scene, an undo, a command from elsewhere): given late, they
-    // would undo what came since.
-    if (!m_recipe_waiting.is_null() &&
-        (m_recipe_waiting_scene != m_state.scene_generation || !(m_recipe_waiting_on == m_state.scene.recipe))) {
-        give_up();
-    }
-    if (!m_recipe_waiting.is_null()) {
-        ImGui::TextDisabled("Loading the ground the steps reach...");
+    // (In an open world the ground the steps reach may have to be loaded first: they wait for it, ground_wait.h.)
+    const auto set = [this](const ai::Json& list) { run("set_ground_recipe", {{"steps", list}}, 0); };
+    if (m_state.ground_wait.waiting()) {
+        ImGui::TextDisabled("Loading the ground this reaches...");
         ImGui::SameLine();
-        if (ImGui::SmallButton("Give up")) {
-            give_up();
-        } else if (ImGui::GetFrameCount() % 20 == 0) {
-            // Given again only once the ground asked for is in (each try reads the maps again).
-            bool coming = false;
-            if (m_state.world != nullptr && m_state.world->active(m_state.scene_generation)) {
-                for (const world::CellCoord c : m_state.world->brought()) coming = coming || m_state.world->ground_coming(c);
-            }
-            if (!coming) {
-                const ai::Json again = m_recipe_waiting;
-                give(again);
-            }
-        }
+        if (ImGui::SmallButton("Give up")) m_state.ground_wait.give_up(m_state);
     }
     if (recipe.steps.empty()) {
         ImGui::TextDisabled("No steps: the ground is as sculpted. Steps shape it without changing a file.");
