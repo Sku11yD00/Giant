@@ -4063,9 +4063,11 @@ new falling bodies off a mesh whose shape is being made (its reach), or whose
 file is being read (12 m for walkers, 150 m for what falls: nobody knows its
 size). An entity that is to have another shape (driven now, its file read
 again, another mesh) keeps the body it has until the new one is there, so what
-stands on it stands. Bodies of triangles and height fields use Jolt's enhanced
-internal edge removal: without it a ball hopped half its height on level
-ground at the seams between triangles.
+stands on it stands. What rolls (balls, capsules) uses Jolt's enhanced internal
+edge removal: without it a ball hopped half its height on level ground at the
+seams between triangles. Rubble and ragdolls do not: with it they kept
+rocking. A falling shape of sheets with no thickness weighs 1 kg a square
+metre.
 
 Simulated motion never goes into the scene. The dynamic bodies' places
 are poses beside it (`ScenePhysics::poses`), and the editor draws those
@@ -10545,7 +10547,10 @@ walks on (`nav::Ground`) it is not pushed off a ledge or a bank: it keeps its
 own width from a drop to one side, steps in from one nearer, and stops on
 none's lip. Its way cutting a corner over a drop (the map's ground reaches a
 little past a real edge), it goes along the edge until past it, and a corner
-is not left behind while the way on from it leads over one. Pure: the caller
+is not left behind while the way on from it leads over one. A drop the map
+claims is looked at with rays before anyone minds it (`Underfoot::ledge`): the
+map's half-metre samples take the yard behind a door post for one. Banks
+steeper than about 46 degrees count as drops. Pure: the caller
 moves it.
 
 The editor's `WalkerState` (editor/src/walker_state.h) makes an entity
