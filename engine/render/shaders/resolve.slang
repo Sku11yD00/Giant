@@ -2488,6 +2488,11 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         ground_shape.low += decal_low;
         ground_shape.soil = soil;
         weather_surface(sky, world, decal_wet, ground_shape, base, rough, metal, n, surface_n, across_ground, puddle, covered);
+        // (Snow fills a pothole: its own walls shade nothing any more. Without it, small ones showed
+        // through deep snow as black dashes.)
+        const float filled = covered > puddle ? covered : 0.0;
+        decal_sun = lerp(decal_sun, 1.0, filled);
+        n = safe_normalize(lerp(n, surface_n, filled * saturate(decal_low / 0.01)), surface_n);
         // (Snow and standing water fill the hollows the ground layers' occlusion images shade.)
         layer_occlusion = lerp(layer_occlusion, 1.0, covered);
         // (Standing water is flat however bumpy what is under it: its highlights as sharp as its mirror.)

@@ -2122,12 +2122,18 @@ SnowTracks snow_tracks(GroundShape shape, float cover) {
     o.bare = lerp(saturate(shape.mean * 0.57), smoothstep(0.5, 0.95, t), shape.seen) * shape.driven *
              (1.0 - 0.95 * smoothstep(0.0, 0.9, cover));
     o.tipped = shape.lean * (0.05 * cover * shape.driven);
-    // The tread, where the last wheel left it whole: bars 7.5 cm apart, slanting away from the
-    // track's middle, while a pixel resolves them.
-    const float tread = saturate(2.0 - span.y / 0.02) * saturate(2.0 - span.x / 0.06) * o.packed * cover;
+    // The tread, where the last wheel left it whole: blocks 7.5 cm apart along ribs 5.5 cm wide, each
+    // rib's out of step with the next, while a pixel resolves them. (Whole bars across the track read
+    // as a digger's, and drawn stronger as a zebra's; the owner's PC, 2026-12-25.)
+    const float tread = saturate(2.0 - span.y / 0.02) * saturate(2.0 - span.x / 0.02) * o.packed * cover *
+                        smoothstep(0.35, 0.8, shape.track);
     if (tread > 0.0) {
-        const float kept = smoothstep(0.4, 0.7, weather_noise(float2(shape.lane.x / 0.22, shape.lane.y / 2.3), 1.0, 83u));
-        o.tipped += shape.along * (sin(6.2831853 * (frac(shape.lane.y / 0.075) + abs(shape.lane.x) * 4.0)) * 0.22 * tread * kept);
+        const float ribs = shape.lane.x / 0.055;
+        const float rib = floor(ribs);
+        const float kept = smoothstep(0.35, 0.65, weather_noise(float2(shape.lane.x / 0.4, shape.lane.y / 2.3), 1.0, 83u) + streak * 0.8);
+        const float block = sin(6.2831853 * (frac(shape.lane.y / 0.075) + abs(shape.lane.x) * 2.0 + frac(rib * 0.381966))) *
+                            smoothstep(0.0, 0.12, 0.5 - abs(ribs - rib - 0.5));
+        o.tipped += shape.along * (block * 0.13 * tread * kept);
     }
     return o;
 }
