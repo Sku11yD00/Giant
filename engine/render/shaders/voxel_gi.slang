@@ -568,6 +568,14 @@ float4 bounce_along(VoxelWorld w, RWByteAddressBuffer light, ByteAddressBuffer l
     const float eye_far = max(max(abs(eye.x), abs(eye.y)), abs(eye.z));
     const float3 start = g + eye * (0.12 / max(eye_far, 0.12 * size));
     float4 sum = float4(0.0, 0.0, 0.0, 0.0);
+    // (Neighbours share a brick, and most ways there the cells they cross: each is looked up again only
+    // where it is another than the one before.)
+    int3 last_brick = int3(-1, -1, -1);
+    uint index = k_unbuilt;
+    int3 stood_cell = int3(-2, -2, -2); // (no array: one indexed in a loop spills, slowly on software GPUs)
+    int3 halfway_cell = int3(-2, -2, -2);
+    uint stood_faces = 0u;
+    uint halfway_faces = 0u;
     for (uint c = 0; c < 64; ++c) {
         const int3 v = base + int3(int(c & 3u), int((c >> 2) & 3u), int(c >> 4)) - 1;
         const float3 off = g - float3(v); // voxels, from its centre to the point
@@ -578,7 +586,11 @@ float4 bounce_along(VoxelWorld w, RWByteAddressBuffer light, ByteAddressBuffer l
         if (near <= 0.0 || any(v < int3(0, 0, 0)) || any(v >= int3(edge, edge, edge))) {
             continue;
         }
-        const uint index = table.Load((level * slots + slot_of(l.brick + (v >> 3), n_axis)) * 4);
+        const int3 brick = v >> 3;
+        if (any(brick != last_brick)) {
+            last_brick = brick;
+            index = table.Load((level * slots + slot_of(l.brick + brick, n_axis)) * 4);
+        }
         if (index >= k_unbuilt) {
             continue;
         }
@@ -595,10 +607,22 @@ float4 bounce_along(VoxelWorld w, RWByteAddressBuffer light, ByteAddressBuffer l
         }
         const float3 go = n * dot(off, n) - off; // along the surface, to it
         bool stopped = false;
-        for (uint h = 0u; h < 2u && !stopped; ++h) { // where the point stands, and halfway
+        // Where the point stands, and halfway. (A loop, not written out twice: every surface's shader holds this.)
+        [loop] for (uint h = 0u; h < 2u && !stopped; ++h) {
             const float3 stand = h == 0u ? start : (start + float3(v)) * 0.5;
             const int3 cell = int3(floor(stand + 0.5));
-            const uint faces = voxel_faces(l, level, n_axis, pool, table, cell * across + v * (1 - across) + out_of);
+            const int3 crossed = cell * across + v * (1 - across) + out_of;
+            uint faces = h == 0u ? stood_faces : halfway_faces;
+            if (any(crossed != (h == 0u ? stood_cell : halfway_cell))) {
+                faces = voxel_faces(l, level, n_axis, pool, table, crossed);
+                if (h == 0u) {
+                    stood_cell = crossed;
+                    stood_faces = faces;
+                } else {
+                    halfway_cell = crossed;
+                    halfway_faces = faces;
+                }
+            }
             if (faces == 0u) {
                 continue;
             }
@@ -719,8 +743,13 @@ float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 p, 
         if (!first && !second) {
             break;
         }
+        // What faces between two surfaces is told from them, and a surface's light looked for farther
+        // along it (bounce_along), on the finest level alone.
+        // (Not on coarser levels, 32 m off and more: a room's edges may show a faint line from there, but a wood's ground looked
+        // there and all round for each of its points: the bounce light 8.2 ms at 4K on an RTX 5090, 3.6 without.)
+        const bool edges = beside && level == 0u && k == 0u;
         float4 beside_here;
-        const float4 here = bounce_on_level(w, light, levels, pool, table, level + k, p, n, beside, beside_here);
+        const float4 here = bounce_on_level(w, light, levels, pool, table, level + k, p, n, edges, beside_here);
         if (first) {
             bounce_add(here, sum, have);
         }
@@ -732,14 +761,9 @@ float4 voxel_bounce(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 p, 
         if (second) {
             bounce_add(here, sum_up, have_up);
         }
-        // Each blend's own first level: the surface a little farther off before a level up.
-        if (beside && ((k == 0u && have < 1.0) || (k == 1u && second && have_up < 1.0))) {
-            const float4 along = bounce_along(w, light, levels, pool, table, level + k, p, n);
-            if (k == 0u) {
-                bounce_add(along, sum, have);
-            } else {
-                bounce_add(along, sum_up, have_up);
-            }
+        // The surface a little farther off before a level up.
+        if (edges && have < 1.0) {
+            bounce_add(bounce_along(w, light, levels, pool, table, 0u, p, n), sum, have);
         }
     }
     if (beside) {

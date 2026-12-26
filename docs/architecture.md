@@ -1002,7 +1002,15 @@ an offline cooker can use it without a device.
   there, GGX and Lambert as for the sun. Lit views only, not the far
   field (which takes them from the voxel world instead, below);
   `RenderSettings::local_lights` turns them off. Lights without a shadow
-  id light through walls.
+  id light through walls (or, with a room id, their room alone, unshadowed:
+  below); an entity's or kit piece's lamp casts by default
+  (`world::Lamp::shadows`), so a lamp in a closed room does not light the
+  ground outside it. What houses a lamp casts none of its
+  shadows (`LocalLight::shadow_housing`, cull.slang's `houses_eye`): an
+  instance it is well inside of, up to a lantern's size, or the cube or
+  sphere carrying it whatever its size (`lamp_housing`,
+  `editor/src/scene_render.cpp`). Found by which box the lamp is in, not
+  by distance, so a wall 5 cm from a long ceiling panel still casts.
   Lamps hidden behind walls (lights part L6, `src/light_occlusion.h`,
   found by `tools/skyscraper_cull_probe.py`: from a 40-storey tower's
   corridor 164 lamps were shaded where one storey has 15, and past the
@@ -1167,16 +1175,19 @@ an offline cooker can use it without a device.
   whole world to the horizon, 2.6 ms on an RTX 5090).
   Tiles are kept by id frame to frame: a face is drawn again only when its
   light changes (cone, near: unshadowed until drawn; range alone: what was
-  drawn stands in), moves (the
-  faces drawn from within 1% of its range, or 1 cm, keep shading
-  meanwhile, so a swinging lantern over the budget keeps a shadow), or a
+  drawn stands in), moves (what was drawn from within 5% of its range, or
+  10 cm, keeps shading meanwhile, looked up from where it was drawn
+  (`gpu::LightShadow::offset`, `forward`), so a swinging lantern over the
+  budget keeps a steady shadow a few frames late; its faces are drawn
+  again all in one frame, so they meet at their edges), or a
   caster near it comes, goes or moves (the sun pages' changed boxes and
   posed skinned meshes', tested against every kept light, in view or not,
   and only the faces that see the box: a sign swinging beside a lantern
   redraws the one face looking at it; the old depths stand in). At most
   `RenderSettings::local_shadow_faces_per_frame` faces (24) are drawn a
   frame, for at most 128 lights: faces with nothing to shade with first,
-  then those whose old depths stand in, each drawn longest ago first (a
+  then those whose light has moved over 1% of its range since, then others
+  whose old depths stand in, each drawn longest ago first (a
   large tile's wait counted twice: when there are more than the budget, a
   near light's faces come round twice as often as a far one's), so
   lights changing every frame share the budget and all their faces come
@@ -15081,12 +15092,13 @@ voxels, in the world), so the image is as sharp moving as standing still.
   frame or two late against the bricks lit then and fits it as a fixed part
   and a part a brick (least squares, newer frames weighing more:
   `VoxelLightBudget`; 4 frames in every 64 light half the bricks, so the fit
-  sees more than one count, and a time over 1.25 times the fit's is put
-  down to the bricks at once, the fit starting again), and lights what fits
-  the time, all of them where the fixed part alone is over it and they add
-  little (on a big GPU the bricks are lit side by side, so the pass takes
+  sees more than one count, and a time over 1.25 times the fit's three
+  frames running is put down to the bricks, the fit starting again), and
+  lights what fits the time, a quarter of it always the bricks' however
+  long the fixed part takes (on a big GPU the bricks are lit side by side, so the pass takes
   about its slowest brick's time however few: a time split evenly over the
-  bricks held a forest at 32 bricks and 5.3 ms on an RTX 5090), never under 32 bricks (twice that while over four times as many new
+  bricks held a forest at 32 bricks and 5.3 ms on an RTX 5090; so did a fit
+  over 30 frames of jittering times, a round of the pool taking up to 15 s), never under 32 bricks (twice that while over four times as many new
   bricks wait to be lit, flying into new ground; the new bricks'
   clears, a plain fill, are left out of the "gi" timing, and a timing is taken only where
   the last two frames lit about as many bricks, within 5%, as it is a
@@ -15101,7 +15113,9 @@ voxels, in the world), so the image is as sharp moving as standing still.
   turned about its normal and drawn in or out by a hash of its place, and
   each face's gather is then averaged with those round it on the same
   surface, two voxels each way (`surface_average`; the brick's own of this
-  round, the next bricks' of the last; one with something standing on it,
+  round, the next bricks' of the last, held within three times what the brick's own
+  range over there: else old light lingered along the bricks' edges round
+  after round, a grid of lines on a wood's dark ground; one with something standing on it,
   the floor under a wall, is left out and takes its neighbours' instead,
   the darker more): together they see as with many
   more cones, for the price of five and a few loads. (With one set for
@@ -15202,7 +15216,10 @@ voxels, in the world), so the image is as sharp moving as standing still.
   voxels face between the two and see what is behind the other). Where
   those are not enough, a solid surface takes the same surface's voxels up
   to two away on each blend's first level, none with something standing
-  between (`bounce_along`: a wall just under its
+  between (`bounce_along`, on the finest level alone, 32 m about the eye, as
+  the check for turned voxels: farther off a room's edges may show a faint
+  line, but in a wood the ground looked so for every point, 8.2 ms at 4K on an
+  RTX 5090 instead of 3.6; a wall just under its
   ceiling; the coarser levels there hold the outside too, and drew a bright
   line along a room's edges), then the next levels up; over the last
   brick before a window's edge it blends with the next level up, so the
