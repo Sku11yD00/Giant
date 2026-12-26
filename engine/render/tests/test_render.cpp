@@ -9021,8 +9021,8 @@ GIANT_TEST("render: d3d12 a laid instance a few centimetres under the ground's t
     }
     // A road's bank (its u marked as a soft edge's: laid_uv) as it goes in under the ground, with the sun's
     // shadows on: as bright as with none, not in the shadow of the ground it shows over, however soft
-    // the road's edge is set (0: hard, as at a crossing's corner).
-    for (const float soft : {7.0f, 2.0f, 0.0f}) {
+    // the road's edge is set.
+    for (const float soft : {7.0f, 2.0f}) {
         geometry::TriangleMesh bank;
         for (const float z : {-200.0f, 200.0f}) {
             for (const float x : {-200.0f, 200.0f}) {
@@ -9061,6 +9061,94 @@ GIANT_TEST("render: d3d12 a laid instance a few centimetres under the ground's t
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
+GIANT_TEST("render: d3d12 a low sun's shadow runs straight on from the ground onto a laid road") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 128, k_h = 96;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // A road 1 cm over the ground, from 8 m ahead on, and a wall a metre high along both, to the right,
+    // the sun low beyond it: its shadow's edge runs away from the camera, over the ground and the road.
+    std::vector<Instance> instances(3);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].scale = {80.0f, 1.0f, 80.0f};
+    instances[1] = instances[0];
+    instances[1].position = {0.0, 0.01, -28.0};
+    instances[1].scale = {40.0f, 1.0f, 40.0f};
+    instances[2].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[2].position = {5.0, 0.5, -15.0};
+    instances[2].scale = {0.3f, 1.0f, 40.0f};
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.5f, 0.5f, 0.5f};
+    materials[0].roughness = 0.9f;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.physical_sky = false;
+    frame.settings.reflections = false;
+    frame.settings.screen_space_reflections = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.contact_shadows = false;
+    frame.settings.antialiasing = false;
+    frame.view.position = {0.0, 2.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(-10.0f));
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{1.0f, 0.27f, 0.0f}); // some 15 degrees up
+    frame.lighting.sun_light = {3.0f, 3.0f, 3.0f};
+    frame.lighting.sky_light = {0.1f, 0.1f, 0.1f};
+    frame.lighting.ground_light = {0.1f, 0.1f, 0.1f};
+    const auto draw = [&](bool laid, bool shadows) {
+        instances[1].laid = laid;
+        frame.settings.shadows = shadows;
+        for (int i = 0; i < (shadows ? 16 : 3); ++i) { // (the shadows' pages are asked for, read back and drawn)
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        GIANT_CHECK(!shadows || renderer->last_stats().shadow_waiting == 0);
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    // How many of a row's pixels are in shadow, against the same picture without shadows.
+    const auto shade = [&](const std::vector<u8>& with, const std::vector<u8>& without, u32 y) {
+        int dark = 0;
+        for (u32 x = 0; x < k_w; ++x) {
+            const usize i = (static_cast<usize>(y) * k_w + x) * 4 + 1;
+            if (i < with.size() && i < without.size() && int{with[i]} * 10 < int{without[i]} * 7) ++dark;
+        }
+        return dark;
+    };
+    const std::vector<u8> plain_lit = draw(false, false), plain = draw(false, true);
+    const std::vector<u8> road_lit = draw(true, false), road = draw(true, true);
+    int most = 0, least = static_cast<int>(k_w);
+    for (u32 y = 42; y < 90; y += 4) { // (from some 20 m ahead to the ground before the road)
+        const int as = shade(plain, plain_lit, y), is = shade(road, road_lit, y);
+        std::printf("    road in a low sun's shadow, row %u: %d pixels, not laid %d\n", y, is, as);
+        most = std::max(most, std::abs(is - as));
+        least = std::min(least, as);
+    }
+    GIANT_CHECK(least > 4 && most <= 2);
+    GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
     device->destroy(target);
 }
 

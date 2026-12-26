@@ -128,11 +128,6 @@ geometry::TriangleMesh road_mesh(const std::vector<RoadStrip>& strips, float til
         for (const u32 edge : {0u, n - 1}) {
             const float out = edge == 0 ? -1.0f : 1.0f;
             const u32 wall = static_cast<u32>(mesh.vertices.size());
-            // Whether a row's foot stands out from its edge (a bank's), not straight down.
-            const auto stands_out = [&](u32 r) {
-                const Vec3 to = s.feet[usize{r} * 2 + (edge == 0 ? 0 : 1)] - s.points[usize{r} * n + edge];
-                return dot(to, s.side[r] * out) > 0.0f;
-            };
             const auto soft_row = [&](u32 r) { return soft && s.soft[usize{r} * 2 + (edge == 0 ? 0 : 1)] != 0; };
             for (u32 r = 0; r < rows; ++r) {
                 const geometry::Vertex& e = mesh.vertices[top + r * n + edge];
@@ -155,8 +150,7 @@ geometry::TriangleMesh road_mesh(const std::vector<RoadStrip>& strips, float til
                     const Vec3 as = e.normal * (1.0f - steep) + lean * (steep / length(lean));
                     hi.normal = as * (1.0f / length(as));
                     lo.normal = hi.normal;
-                } else if (feet && ((r > 0 && (stands_out(r - 1) || soft_row(r - 1))) || soft_row(r) ||
-                                    (r + 1 < rows && (stands_out(r + 1) || soft_row(r + 1))))) {
+                } else if (feet && ((r > 0 && soft_row(r - 1)) || soft_row(r) || (r + 1 < rows && soft_row(r + 1)))) {
                     // (A bank narrowing to nothing at a sharp corner between two roads, and a soft edge
                     // too near another road to have one: under the ground, but drawn a little over it
                     // from afar, so lit as the road beside. Lit as an upright wall it was a black and
@@ -181,13 +175,14 @@ geometry::TriangleMesh road_mesh(const std::vector<RoadStrip>& strips, float til
                 mesh.indices.insert(mesh.indices.end(), {a, b, d, d, b, e});
             }
             // Wound to face out (as above: the whole wall's faces summed, so a row repeated, a
-            // triangle with no area, cannot turn it).
+            // triangle with no area, cannot turn it.
+            // Against the strip's own side: a soft edge's wall is lit as the road, straight up.)
             float outward = 0.0f;
             for (usize k = first_wall; k < mesh.indices.size(); k += 3) {
                 const geometry::Vertex& a = mesh.vertices[mesh.indices[k]];
                 const Vec3 f = cross(mesh.vertices[mesh.indices[k + 1]].position - a.position,
                                      mesh.vertices[mesh.indices[k + 2]].position - a.position);
-                outward += dot(f, a.normal);
+                outward += dot(f, s.side[(mesh.indices[k] - wall) / 2]) * out;
             }
             if (outward < 0.0f) {
                 for (usize k = first_wall; k < mesh.indices.size(); k += 3) {

@@ -711,6 +711,36 @@ GIANT_TEST("road meshes: a road's edges are soft by its setting, hard where they
         }
         GIANT_CHECK(out > 20 && straight > 20 && shared >= 4);
     }
+    // An edge's upright walls the whole strip long, on level ground: soft, lit as the road; hard, from
+    // the side; and facing out either way.
+    for (const u8 level : {u8{7}, u8{0}}) {
+        RoadStrip s;
+        s.across = 2;
+        for (const float z : {0.0f, 5.0f, 10.0f}) {
+            for (const float x : {-3.0f, 3.0f}) {
+                s.points.push_back({x, 1.0f, z});
+                s.feet.push_back({x, 0.65f, z});
+                s.soft.push_back(level);
+                s.under.push_back(0);
+            }
+            s.along.push_back(z);
+            s.half.push_back(3.0f);
+            s.side.push_back({1.0f, 0.0f, 0.0f});
+        }
+        const geometry::TriangleMesh mesh = road_mesh({s}, 4.0f, 0.35f);
+        usize walls = 0;
+        for (usize k = 0; k + 2 < mesh.indices.size(); k += 3) {
+            const geometry::Vertex &v0 = mesh.vertices[mesh.indices[k]], &v1 = mesh.vertices[mesh.indices[k + 1]],
+                                   &v2 = mesh.vertices[mesh.indices[k + 2]];
+            const Vec3 face = cross(v1.position - v0.position, v2.position - v0.position);
+            if (std::abs(face.x) < 0.5f * length(face)) continue; // (the road itself)
+            ++walls;
+            const float side = v0.position.x > 0.0f ? 1.0f : -1.0f;
+            GIANT_CHECK(face.x * side > 0.0f);
+            for (const geometry::Vertex* v : {&v0, &v1, &v2}) GIANT_CHECK(level != 0 ? v->normal.y > 0.99f : v->normal.x * side > 0.99f);
+        }
+        GIANT_CHECK(walls == 8);
+    }
     // Roads crossing at a slant: a side stops being its road's own edge where the other road's
     // begins, not at the next sample along (its verge lay in a strip over the other's surface).
     {

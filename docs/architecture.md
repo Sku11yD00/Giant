@@ -3585,11 +3585,13 @@ moved, turned off or given other numbers, and the ground follows.
   above it, a quarter of the way at most), since past where
   its lift is a pixel the ground's far triangles would otherwise show
   through. Where it is drawn does not move; shadows take its own depth, but
-  it looks its own up as high as it is drawn (Hit::shadow_world), or its bank
-  and walls, which run in under the ground, stood in the ground's. Contact shadows,
+  its bank, which runs in under the ground, looks its own up as high as it is
+  drawn (Hit::shadow_world), or it stood in the ground's. Contact shadows,
   found in the drawn depth, are left off a laid mesh's own surface (seen
   low along it, the raised depth shadowed the road with itself in a dark
-  stippled streak); the sun's shadow pages still fall on it.
+  stippled streak), and it casts none of them (the ground beside a far
+  road stood in the shadow of the raised edge); the sun's shadow pages
+  still fall on it.
   A laid mesh whose material has no base colour image (a road given no
   `road.maps`) gets tarmac's grain from resolve.slang (common.slang's
   `laid_grain`): stones set in bitumen at two sizes (a 256th and a 96th
