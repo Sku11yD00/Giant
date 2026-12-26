@@ -66,6 +66,8 @@ public:
     // Processes pending events. Returns false once the user asked to close.
     // Keyboard and mouse input is collected for take_input_events().
     bool poll_events();
+    // Goes on after the user asked to close (poll_events returned false): a question about unsaved work is up.
+    void forget_close_request() { m_close_requested = false; }
 
     // Input received since the last call, oldest first.
     std::vector<InputEvent> take_input_events();

@@ -13297,6 +13297,43 @@ changed; a changed one gets the reset dot, which puts it back to automatic.
 The hover tip says the automatic value either way. The command's field
 takes the value, or null for automatic.
 
+## Placed things, the Game panel and command forms (the whole editor in reach)
+
+Where each system goes in the editor is in docs/editor-map.md. Three
+registries carry it, so a system never edits the panels:
+
+- **Placed things** (`placed_things.h`): what has a place but is no entity
+  (triggers, use points, sounds, echo and look zones, camera rigs, walking
+  links, people's places; roads, water and weather zones are still on their
+  panels, and move here with their own systems' next changes).
+  A `PlacedKind` says how many there are, their names and places, their
+  settings (the fields of its `set` command) and the commands that make,
+  change and take one away. From that come the Outliner's rows (only those
+  in sight are asked for), + Add, quick find, markers and outlines in the
+  viewport (the nearest 256 within 400 m), the handles, F, Delete and
+  Ctrl+D, and Details: a card made from the command's schema unless the
+  system adds its own (`add_card`, naming the fields it `covers`). One kind
+  may have points (`parts`; `closed` for a shore, whose last leads on to its
+  first), a click test on its own surface (`hit`), things that cannot be moved
+  (`movable`), a change only when the handle is let go (`on_release`), or be
+  too many to list (`listed` false). The pick is view state (`select_placed`), never
+  together with a picked entity.
+- **Sections** (`panel_sections.h`): the Game panel is made of them, and any
+  panel shows those added to it under its own content; `add_command_section` makes one from a settings command and the
+  command that reads it. **Test actions** fill the toolbar's Test menu and
+  say what each needs first (playing, simulating, a pick).
+- **Command forms** (`ui/command_form.h`): each argument's control follows
+  from its schema and its words from the command's description, so every
+  command has a form in the Commands panel, with a Run button and its
+  answer. A list of points or of objects is rows with + Add; a new point
+  stands where the camera looks. Nothing works only by chat.
+
+Every control has a hover tip: its line in `ui/setting_tips.cpp`, found by
+its panel and label without the panel's code asking (a panel's file includes
+`ui/setting_tips.h`), or its own `item_help`, which wins. The File menu
+(`ui/file_menu.h`) opens worlds and brings files in; closing the editor with
+work not saved asks first.
+
 ## The Outliner's kinds (editor redesign, piece 4)
 
 Each row of the Outliner starts with an icon for what the thing is, in a

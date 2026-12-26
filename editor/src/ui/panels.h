@@ -18,6 +18,8 @@
 #include "asset_browser.h"
 #include "quick_find.h"
 #include "cards.h"
+#include "command_form.h"
+#include "file_menu.h"
 #include "viewport_tools.h"
 
 #include "giant/ai/commands.h"
@@ -26,6 +28,7 @@
 #include "giant/world/ground_recipe.h"
 
 #include <array>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -44,11 +47,16 @@ public:
     // Builds this frame's UI. Call between ImGuiLayer::begin_frame and
     // end_frame.
     void draw(const FrameInfo& frame);
+    // The window is asked to close: true when there is work not saved, and the question about it is put up
+    // (the answer closes the editor, or not).
+    bool ask_to_close();
 
 private:
     void draw_menu_bar();
     void draw_toolbar();    // undo, redo, save, + Add, play, simulate, the layout
     void draw_add_menu();   // the toolbar's + Add (EditorLayout::placeables, the kits, a model file)
+    bool in_world() const;  // the scene is the open world's
+    bool work_unsaved();    // closing now would lose something
     void draw_save_as();    // saving with no world open: a folder to make one in
     void draw_status_bar(); // what is picked, how many things, saved or not, the frame's numbers
     void draw_rail();       // the side rail: a button for every panel, by its Window-menu group
@@ -74,7 +82,9 @@ private:
     void draw_people();        // the People panel: list, filter, follow one, what it does and why
     void draw_chat();          // the Chat panel: the conversation with Claude, and a box to write in
     void draw_log();
-    void draw_commands();
+    void draw_picture();  // the Picture panel: the look, then the sections added to it (panel_sections.h)
+    void draw_sections(const std::string& panel); // the sections added to a panel, under its own content
+    void draw_test_menu(); // the toolbar's Test menu (EditorState::tests)
     void draw_engine(const FrameInfo& frame);
     void draw_questions();            // what a command asked the person, one at a time: theirs to answer, here alone
     bool question_ready(const std::string& key, double seconds);
@@ -120,6 +130,9 @@ private:
     DockFollower m_dock_follower; // sizes the docked places anew when the window or the UI's size changes
     u64 m_kept_signature = 0;
     bool m_save_as = false;
+    std::string m_save_as_error; // why the folder given would not do
+    bool m_save_as_up = false;   // its popup was up in the last frame
+    bool m_left_unsaved = false; // the open world had work not saved when last the scene was its own
     std::array<char, 1024> m_world_folder{}; // "Save as a new world"'s folder
     std::array<char, 128> m_outliner_filter{}; // the Outliner's search
     std::vector<world::EntityId> m_outliner_rows; // the entities it finds
@@ -137,6 +150,9 @@ private:
     u64 m_world_session = 0;
     u64 m_world_saves = 0;
     u64 m_changes_at_save = 0;
+    CommandsPanel m_commands_panel;
+    FileMenu m_file_menu;
+    std::map<std::string, Cards> m_section_cards; // each panel's added sections (panel_sections.h)
     Cards m_details_cards; // the Details panel's cards and its Find a setting box
     std::string m_frame_numbers; // the status bar's numbers, made again twice a second (steady to read)
     double m_frame_numbers_at = -1.0;

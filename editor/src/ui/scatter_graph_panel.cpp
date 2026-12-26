@@ -10,6 +10,7 @@
 #include "giant/world/terrain.h"
 
 #include "look.h"
+#include "setting_tips.h"
 
 #include <imgui.h>
 
@@ -60,6 +61,7 @@ const char* const k_features[] = {"water", "rivers", "paths", "places"};
 const char* const k_sides[] = {"both", "left", "right", "middle", "steps"};
 const char* const k_prune_by[] = {"random", "larger", "denser"};
 const char* const k_modes[] = {"erase", "paint", "restore"};
+const char* const k_mode_labels[] = {"Erase", "Paint", "Restore"};
 
 } // namespace
 
@@ -250,7 +252,7 @@ void ScatterGraphPanel::draw_target_picker() {
         m_biome_error.clear();
         ImGui::OpenPopup("biome");
     }
-    item_help("Ready-made layers for a forest, meadow, riverbank or rocky slope (add_scatter_biome)");
+    item_help("Ready-made layers for a forest, meadow, riverbank or rocky slope");
     draw_biome_popup();
     if (!ImGui::BeginTabBar("targets")) return;
     // (A tab asked for is selected from the next frame: till then the other may still show, and
@@ -947,10 +949,10 @@ void ScatterGraphPanel::draw_brush() {
     const bool dense = layer != nullptr && layer->dense;
     if (dense && b.mode == "paint") b.mode = "erase";
     for (int k = 0; k < 3; ++k) {
-        if (k > 0) ImGui::SameLine();
+        if (k > 0) beside(checkbox_width(k_mode_labels[k]));
         const bool paint = std::string_view(k_modes[k]) == "paint";
         ImGui::BeginDisabled(dense && paint);
-        if (ImGui::RadioButton(k_modes[k], b.mode == k_modes[k])) b.mode = k_modes[k];
+        if (ImGui::RadioButton(k_mode_labels[k], b.mode == k_modes[k])) b.mode = k_modes[k];
         ImGui::EndDisabled();
     }
     ImGui::SliderFloat("Radius (m)", &b.radius, 0.5f, 64.0f, "%.1f", ImGuiSliderFlags_Logarithmic);

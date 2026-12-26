@@ -1299,6 +1299,7 @@ void swap_scene(EditorState& state, world::Scene next, CommandContext& context,
         state.scene = side.scene;
         state.scene_generation = side.generation;
         state.selected = 0;
+        state.placed_pick.reset();
         if (side.memo != nullptr) {
             world->restore(*side.memo, state.scene);
         }
@@ -2196,7 +2197,7 @@ void place_loaded(ai::CommandRegistry& registry, EditorState& state) {
         }
         ++landed;
         // (Never out of the hand of a drag, which moves what is selected.)
-        if (state.selected == 0) state.selected = p.entity.id;
+        if (state.selected == 0 && !state.placed_pick) state.selected = p.entity.id;
     }
     state.placing = std::move(waiting);
     for (const auto& [path, answer] : answers) {
@@ -2733,7 +2734,8 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "world open, makes a new world there from the scene and opens it (the folder must "
          "not hold one). Cells with unsaved edits never unload, so nothing is lost by "
          "flying away; saving lets them go. Making a new world is refused while one is open "
-         "(close_world first). With mods on (list_mods), the places, person looks, routines, behaviours, kits and people mods "
+         "(close_world first); when the scene is no longer the open world's (new_scene replaced it), `replace_open` true closes "
+         "that world once the new folder is found fit, and what was not saved in it is lost. With mods on (list_mods), the places, person looks, routines, behaviours, kits and people mods "
          "brought are not written (the world's files stay its own, and its own thing of a name a mod replaced is kept "
          "as it was); a change made to one of those is not saved (nor one made anew under such a name), and they are named in "
          "`mods_things_not_saved` (names only, at most 32; `mods_things_not_saved_count` is how many there are). "
@@ -2743,6 +2745,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
          "simulating, or when nothing changed and it has one); `snapshot` in the result says whether one was taken.",
          Json::parse(R"({"type": "object", "additionalProperties": false,
              "properties": {"folder": {"type": "string", "minLength": 1, "maxLength": 1024},
+                            "replace_open": {"type": "boolean"},
                             "snapshot": {"type": "boolean"}}})"),
          false,
          [&state](const Json& args, CommandContext&) {
@@ -2764,7 +2767,7 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                          "the open world is saved in " + path_to_utf8(w.folder()) +
                          "; saving it to another folder is not supported yet (copy the folder)");
                  } else {
-                     saved = w.create(folder, state.scene, state.scene_generation, meshes_used(state.scene, false));
+                     saved = w.create(folder, state.scene, state.scene_generation, meshes_used(state.scene, false), args.value("replace_open", false));
                  }
              } else if (active) {
                  if (state.far_ground != nullptr) state.far_ground->wait_reads(); // a file read stays open (Windows)

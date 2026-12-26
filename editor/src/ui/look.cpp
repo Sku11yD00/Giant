@@ -1,6 +1,7 @@
 #include "look.h"
 
 #include <algorithm>
+#include <cstdarg>
 
 namespace giant::editor {
 
@@ -83,6 +84,24 @@ void room_for_numbers(const char* label) {
 void item_help(std::string_view title, std::string_view about, std::string_view keys) {
     if (about.empty() && keys.empty()) return; // (a title alone says nothing the item does not)
     if (!ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) return;
+    help_tooltip(title, about, keys);
+}
+void hint(const char* format, ...) {
+    va_list args;
+    va_start(args, format);
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextDisabledV(format, args);
+    ImGui::PopTextWrapPos();
+    va_end(args);
+}
+
+void menu_heading(const char* text) {
+    ImGui::PushStyleColor(ImGuiCol_Text, look().text3);
+    ImGui::SeparatorText(text);
+    ImGui::PopStyleColor();
+}
+
+void help_tooltip(std::string_view title, std::string_view about, std::string_view keys) {
     const float pad = ImGui::GetFontSize() * 0.7f;
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(pad, pad * 0.85f));
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, ImGui::GetFontSize() * 0.3f));

@@ -17,6 +17,8 @@
 #include "editor_layout.h"
 #include "find_anything.h"
 #include "mods.h"
+#include "panel_sections.h"
+#include "placed_things.h"
 
 #include <algorithm>
 #include <array>
@@ -454,6 +456,16 @@ struct EditorState {
     EditorLayout layout;
     // Cards other parts of the editor add to the Details panel (details_cards.h).
     DetailsCards details_cards;
+    // Things with a place that are not entities, by kind (placed_things.h), and which is picked: none while
+    // an entity is (`selected`). Whether the viewport marks them (set_placed_markers) is view state too.
+    PlacedThings placed;
+    std::optional<PlacedPick> placed_pick;
+    bool placed_markers = true;
+    // A command whose form the Commands panel opens next (show_command).
+    std::string command_form;
+    // Sections added to panels, and the toolbar's Test menu (panel_sections.h).
+    PanelSections sections;
+    TestActions tests;
     // Imported meshes; set by main (and tests). Entities with shape mesh
     // name a file in it.
     MeshLibrary* meshes = nullptr;
@@ -906,6 +918,9 @@ void register_profiler_commands(ai::CommandRegistry& registry, EditorState& stat
 void register_sound_commands(ai::CommandRegistry& registry, EditorState& state);
 // set_look_zone, remove_look_zone, get_look_zones: places with a picture look of their own.
 void register_look_zone_commands(ai::CommandRegistry& registry, EditorState& state);
+// list_placed, select_placed, focus_placed, set_placed_markers; and the engine's kinds of placed things
+// (placed_things.h) put in state.placed.
+void register_placed_commands(ai::CommandRegistry& registry, EditorState& state);
 // The frame's render settings with the zones' look laid over them (added, multiplied and held to
 // the settings' own ranges; a default look changes nothing).
 void lay_zone_look(render::RenderSettings& settings, const world::ZoneLook& look);

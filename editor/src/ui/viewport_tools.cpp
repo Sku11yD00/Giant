@@ -58,6 +58,12 @@ void ViewportTools::draw(float view_min_x, float view_min_y, float view_max_x, f
     }
     keys();
     draw_handles();
+    {
+        const ImVec2 at = ImGui::GetIO().MousePos;
+        m_placed.draw_viewport(ImVec2(view_min_x, view_min_y), ImVec2(view_max_x, view_max_y),
+                               at.x >= view_min_x && at.y >= view_min_y && at.x < view_max_x && at.y < view_max_y && over_viewport() &&
+                                   !m_dragging && !m_state.mouse_tool_active() && !ImGui::IsMouseDown(ImGuiMouseButton_Right));
+    }
 
     // A click in the viewport (pressed and let go there, not moved, not on the handles) picks what is under it.
     const ImGuiIO& io = ImGui::GetIO();
@@ -71,7 +77,14 @@ void ViewportTools::draw(float view_min_x, float view_min_y, float view_max_x, f
     }
     if (ImGui::IsMouseReleased(ImGuiMouseButton_Left) && m_pressed_in_view && !m_pressed_on_handles) {
         const float moved = std::abs(mouse.x - m_press_x) + std::abs(mouse.y - m_press_y);
-        if (in_view && moved < 4.0f) run("pick_entity", {{"x", mouse.x}, {"y", mouse.y}});
+        if (in_view && moved < 4.0f) {
+            // (A marker under the pointer first, unless something stands well before it.)
+            const ai::CommandResult hit = m_commands.execute("pick_entity", {{"x", mouse.x}, {"y", mouse.y}, {"select", false}}, {});
+            const double entity = hit.ok && hit.value.value("hit", false) ? hit.value.value("distance", 0.0) : 1e12;
+            if (!m_placed.pick_marker(entity + 0.75) && !m_placed.pick_surface(mouse, entity)) {
+                run("pick_entity", {{"x", mouse.x}, {"y", mouse.y}});
+            }
+        }
         m_pressed_in_view = false;
     }
     draw_drop(view_min_x, view_min_y, view_max_x, view_max_y);
@@ -186,14 +199,34 @@ void ViewportTools::keys() {
     if (viewport_key(ImGuiKey_W)) run("set_viewport_tool", {{"tool", "position"}});
     if (viewport_key(ImGuiKey_E)) run("set_viewport_tool", {{"tool", "rotation"}});
     if (viewport_key(ImGuiKey_R)) run("set_viewport_tool", {{"tool", "scale"}});
-    const world::Entity* e = movable_selection(m_state);
-    if (e == nullptr) return;
-    const world::EntityId id = e->id;
-    if (viewport_key(ImGuiKey_F)) run("focus_entity", {{"id", id}});
+    if (viewport_key(ImGuiKey_F)) do_to_picked(Do::look_at);
     if (viewport_key(ImGuiKey_Delete)) {
-        run("delete_entities", {{"ids", {id}}});
+        do_to_picked(Do::remove);
     } else if (viewport_key(ImGuiMod_Ctrl | ImGuiKey_D)) {
-        run("duplicate_entities", {{"ids", {id}}, {"offset", {1.0, 0.0, 0.0}}});
+        do_to_picked(Do::copy);
+    }
+}
+
+bool ViewportTools::can_do() const {
+    if (m_dragging || m_placed.dragging()) return false;
+    return picked_placed(m_state).has_value() || movable_selection(m_state) != nullptr;
+}
+
+void ViewportTools::do_to_picked(Do what) {
+    if (!can_do()) return;
+    if (picked_placed(m_state)) {
+        switch (what) {
+        case Do::look_at: m_placed.frame_picked(); break;
+        case Do::copy: m_placed.copy_picked(); break;
+        case Do::remove: m_placed.delete_picked(); break;
+        }
+        return;
+    }
+    const world::EntityId id = movable_selection(m_state)->id;
+    switch (what) {
+    case Do::look_at: run("focus_entity", {{"id", id}}); break;
+    case Do::copy: run("duplicate_entities", {{"ids", {id}}, {"offset", {1.0, 0.0, 0.0}}}); break;
+    case Do::remove: run("delete_entities", {{"ids", {id}}}); break;
     }
 }
 

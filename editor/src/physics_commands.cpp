@@ -557,7 +557,7 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
                {{"origin", triple(1e8, "World metres.")},
                 {"direction", triple(1e6, "Need not be unit length; not zero.")},
                 {"speed", {{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", 5000}, {"description", "m/s. Default 880."}}},
-                {"mass", {{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", 100}, {"description", "Kilograms. Default 0.008."}}},
+                {"mass", {{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", 100}, {"x-start", 0.008}, {"description", "Kilograms. Default 0.008."}}},
                 {"penetration",
                  {{"type", "number"}, {"exclusiveMinimum", 0}, {"maximum", 100}, {"description", "Default 1."}}},
                 {"resolve", {{"type", "boolean"}, {"description", "Fly it to its end now. Default false."}}}}}},

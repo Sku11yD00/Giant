@@ -1079,7 +1079,7 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
              return CommandResult::success({{"ids", std::move(ids)}, {"people", state.scene.people.size()}});
          }});
     Json set_props = person_properties();
-    set_props["id"] = {{"type", "integer"}, {"minimum", 1}, {"maximum", 4294967295.0}};
+    set_props["id"] = {{"type", "integer"}, {"x-ref", "person"}, {"minimum", 1}, {"maximum", 4294967295.0}};
     add(registry,
         {"set_person",
          "Changes a person (by id): only the fields given. Undoable.",
@@ -1102,7 +1102,7 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
     add(registry,
         {"remove_people",
          "Removes people by id (1 to 4096 a call, each once; refused whole if one is not there). One undo step.",
-         object_schema({"ids"}, {{"ids", {{"type", "array"},
+         object_schema({"ids"}, {{"ids", {{"type", "array"}, {"x-ref", "person"},
                                           {"minItems", 1},
                                           {"maxItems", k_most_a_call},
                                           {"items", {{"type", "integer"}, {"minimum", 1}, {"maximum", 4294967295.0}}}}}}),
@@ -1124,7 +1124,7 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
              return CommandResult::success({{"removed", ids.size()}, {"people", state.scene.people.size()}});
          }});
     Json people_props = list_properties("people");
-    people_props["ids"] = {{"type", "array"},
+    people_props["ids"] = {{"type", "array"}, {"x-ref", "person"},
                            {"maxItems", k_most_listed},
                            {"items", {{"type", "integer"}, {"minimum", 1}, {"maximum", 4294967295.0}}},
                            {"description", "These people alone (null in `people` for one not there); nothing else may be given."}};
@@ -1201,7 +1201,7 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
          "set_camera's yaw and pitch look round it (a position given is not kept, and look_at aims from where the camera was). Following ends when the person is removed, another scene is taken up or play "
          "starts. A loaded game ends it too. Returns `following` (the id, or null; get_camera gives it as well) and `distance`. View state: not undone, not saved.",
          object_schema(Json::array(),
-                       {{"id", {{"type", {"integer", "null"}}, {"minimum", 1}, {"maximum", 4294967295.0},
+                       {{"id", {{"type", {"integer", "null"}}, {"x-ref", "person"}, {"minimum", 1}, {"maximum", 4294967295.0},
                                  {"description", "The person to follow; null or left out: nobody."}}},
                         {"distance", {{"type", "number"}, {"minimum", 1}, {"maximum", 200},
                                       {"description", "Metres behind it (default 6, or as last given)."}}}}),
@@ -1323,7 +1323,7 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
                         {"walk_poses", {{"type", "integer"}, {"minimum", 2}, {"maximum", PeopleFigures::k_max_walk_poses}}},
                         {"stride", {{"type", "number"}, {"minimum", 0.1}, {"maximum", 10}}},
                         {"hidden", {{"type", "string"}, {"maxLength", world::k_max_tag_bytes}}},
-                        {"id", {{"type", "integer"}, {"minimum", 1}}},
+                        {"id", {{"type", "integer"}, {"x-ref", "person"}, {"minimum", 1}}},
                         {"triangles",
                          {{"type", "integer"}, {"minimum", PoseBakes::k_min_triangles}, {"maximum", PoseBakes::k_max_triangles}}},
                         {"clip", {{"type", "string"}, {"maxLength", world::k_max_name_bytes}}}}),
@@ -1586,7 +1586,7 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
          "at most), the trip going on as far as it has walked. Sent again, it goes on from where it has got to. Stopping the simulation puts everyone "
          "back where the scene has them. View state: not undone, not saved.",
          object_schema({"id", "to"},
-                       {{"id", {{"type", "integer"}, {"minimum", 1}, {"maximum", 4294967295.0}}},
+                       {{"id", {{"type", "integer"}, {"x-ref", "person"}, {"minimum", 1}, {"maximum", 4294967295.0}}},
                         {"to", {{"description", "A place's name or a point [x, y, z]."}}},
                         {"speed", {{"type", "number"}, {"minimum", 0.1}, {"maximum", 100}}},
                         {"within", {{"type", "number"}, {"minimum", 0}, {"maximum", PeopleTravel::k_join_within}}}}),
@@ -1616,7 +1616,7 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
     add(registry,
         {"stop_person",
          "Ends a person's trip (`id`): it stays where it has got to. View state.",
-         object_schema({"id"}, {{"id", {{"type", "integer"}, {"minimum", 1}, {"maximum", 4294967295.0}}}}),
+         object_schema({"id"}, {{"id", {{"type", "integer"}, {"x-ref", "person"}, {"minimum", 1}, {"maximum", 4294967295.0}}}}),
          false,
          [&state](const Json& args, CommandContext&) {
              if (state.travel == nullptr) return CommandResult::failure("nobody travels here");
@@ -1635,7 +1635,7 @@ void register_people_commands(ai::CommandRegistry& registry, EditorState& state)
          "`searches` and the route nodes they `opened`. With `id`: that person's `at` and `trip` (`phase` "
          "searching, travelling or failed with `why`; `to`, `place`, `speed`, `embodied`; travelling: "
          "`gone` and `length` in metres, `arrives_in` seconds, null while embodied), null when it has none.",
-         object_schema(Json::array(), {{"id", {{"type", "integer"}, {"minimum", 1}, {"maximum", 4294967295.0}}}}),
+         object_schema(Json::array(), {{"id", {{"type", "integer"}, {"x-ref", "person"}, {"minimum", 1}, {"maximum", 4294967295.0}}}}),
          true,
          [&state](const Json& args, CommandContext&) {
              if (state.travel == nullptr) return CommandResult::failure("nobody travels here");

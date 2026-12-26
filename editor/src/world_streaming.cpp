@@ -819,8 +819,8 @@ void WorldStreaming::update(world::Scene& scene, u64 generation, const DVec3& ca
 }
 
 WorldStreaming::Saved WorldStreaming::create(const std::filesystem::path& folder, const world::Scene& scene,
-                                             u64 generation, std::vector<std::string> meshes) {
-    if (is_open()) {
+                                             u64 generation, std::vector<std::string> meshes, bool replace) {
+    if (is_open() && !replace) {
         return {"a world is open (" + path_to_utf8(m_folder) + "): save it, or close_world, before making another"};
     }
     std::error_code error;

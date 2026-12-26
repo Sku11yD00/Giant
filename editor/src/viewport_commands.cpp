@@ -79,6 +79,7 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
                  return CommandResult::failure("no entity with id " + std::to_string(id));
              }
              state.selected = id;
+             state.placed_pick.reset();
              return CommandResult::success({{"selected", id}});
          }});
 
@@ -119,7 +120,10 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
                  return CommandResult::failure("give x and y, or origin and direction");
              }
              const std::optional<PickHit> hit = pick(state.scene, state.meshes, ray, args.value("max_distance", 1e6));
-             if (args.value("select", true)) state.selected = hit ? hit->entity : 0;
+             if (args.value("select", true)) {
+                 state.selected = hit ? hit->entity : 0;
+                 state.placed_pick.reset();
+             }
              if (!hit) return CommandResult::success({{"hit", false}});
              return CommandResult::success({{"hit", true}, {"id", hit->entity}, {"point", json(hit->point)}, {"distance", hit->distance}});
          }});
@@ -237,6 +241,7 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
              }
              const world::EntityId selected_before = state.selected;
              state.selected = created->back().id;
+             state.placed_pick.reset();
              auto created_ids = std::make_shared<std::vector<EntityId>>();
              for (const Entity& c : *created) created_ids->push_back(c.id);
              context.record(scene_change(
@@ -244,12 +249,16 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
                  [&state, created_ids, selected_before] {
                      state.scene.remove_many(*created_ids);
                      state.selected = state.scene.find(selected_before) ? selected_before : 0;
+                     if (state.selected != 0) state.placed_pick.reset();
                  },
                  [&state, created] {
                      for (const Entity& c : *created) {
                          if (state.scene.find(c.id) == nullptr) state.scene.add(c);
                      }
-                     if (state.scene.find(created->back().id) != nullptr) state.selected = created->back().id;
+                     if (state.scene.find(created->back().id) != nullptr) {
+                         state.selected = created->back().id;
+                         state.placed_pick.reset();
+                     }
                  }));
              return CommandResult::success({{"ids", std::move(ids)}});
          }});

@@ -14,17 +14,27 @@
 
 #include "giant/ai/commands.h"
 
+#include "placed_view.h"
+
 #include <string>
 
 namespace giant::editor {
 
 class ViewportTools {
 public:
-    ViewportTools(ai::CommandRegistry& commands, EditorState& state) : m_commands(commands), m_state(state) {}
+    ViewportTools(ai::CommandRegistry& commands, EditorState& state) : m_commands(commands), m_state(state), m_placed(commands, state) {}
 
     // Between ImGui's NewFrame and Render, after the dock space: `view_min`
     // and `view_max` are the viewport's free area (its central dock node).
     void draw(float view_min_x, float view_min_y, float view_max_x, float view_max_y);
+
+    // Zones, sounds, places and the like (placed_things.h): their marks here, their rows and settings elsewhere.
+    PlacedView& placed() { return m_placed; }
+
+    // What the keys F, Ctrl+D and Delete do, for the Edit menu too: to the placed thing or entity picked.
+    enum class Do : u8 { look_at, copy, remove };
+    [[nodiscard]] bool can_do() const;
+    void do_to_picked(Do what);
 
 private:
     void run(const char* command, const ai::Json& args = ai::Json::object(), u64 merge_group = 0);
@@ -34,6 +44,7 @@ private:
 
     ai::CommandRegistry& m_commands;
     EditorState& m_state;
+    PlacedView m_placed;
     bool m_dragging = false;
     u64 m_drag = 0;          // the undo group of the drag now
     float m_press_x = 0.0f, m_press_y = 0.0f;

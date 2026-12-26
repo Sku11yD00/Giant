@@ -336,6 +336,7 @@ void register_prefab_commands(ai::CommandRegistry& registry, EditorState& state)
                  ids.push_back(e.id);
              }
              state.selected = instance;
+             state.placed_pick.reset();
              record(state, context, std::make_shared<const Edit>(std::move(edit)));
              return CommandResult::success({{"name", name}, {"instance", instance}, {"ids", std::move(ids)}});
          }});
