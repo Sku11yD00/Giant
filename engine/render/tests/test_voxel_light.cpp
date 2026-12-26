@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <limits>
 #include <memory>
 #include <set>
@@ -671,6 +672,45 @@ GIANT_TEST("gi light: the bricks a frame are held to the GPU time, between the l
         GIANT_CHECK(allowed >= 45 && allowed <= 55);
         GIANT_CHECK(std::abs(both.fixed_ms() - 1.0f) < 0.15f);
         (void)varied;
+    }
+    // The dense wood on an RTX 5090: 1.4 ms fixed, 0.003 a brick, and timings that jitter with a long
+    // frame now and then. (It read the noise as dear bricks and sat at the least, 32: a round of the
+    // pool took up to 15 s.)
+    {
+        VoxelLightBudget wood;
+        u32 seed = 1;
+        u64 sum = 0;
+        for (int i = 0; i < 3000; ++i) {
+            const u32 lit = wood.vary(wood.bricks(256, 1.5f));
+            seed = seed * 1664525u + 1013904223u;
+            const float jitter = (static_cast<float>(seed >> 16) / 65535.0f - 0.5f) * 0.4f;
+            wood.measured(1.4f + 0.003f * static_cast<float>(lit) + jitter + (i % 53 == 0 ? 0.8f : 0.0f), lit);
+            if (i >= 1000) sum += lit;
+        }
+        std::printf("    in a dense wood: %.0f bricks a frame\n", static_cast<double>(sum) / 2000.0);
+        GIANT_CHECK(sum / 2000 >= 90 && sum / 2000 <= 160);
+    }
+    // Out of a forest into a town, on a mainstream card, with only the frames whose count is the last
+    // one's measured (as the renderer does): the bricks come back within seconds.
+    {
+        VoxelLightBudget walk;
+        u32 seed = 7, last = 0;
+        const auto go = [&](int frames, float fixed, float each) {
+            u32 allowed = 0;
+            for (int i = 0; i < frames; ++i) {
+                allowed = walk.bricks(256, 1.5f);
+                const u32 lit = walk.vary(allowed);
+                seed = seed * 1664525u + 1013904223u;
+                const float jitter = 1.0f + (static_cast<float>(seed >> 16) / 65535.0f - 0.5f) * 0.1f;
+                if (lit == last) walk.measured((fixed + each * static_cast<float>(lit)) * jitter, lit);
+                last = lit;
+            }
+            return allowed;
+        };
+        const u32 forest = go(1000, 1.4f, 0.03f);
+        const u32 town = go(600, 0.5f, 0.005f);
+        std::printf("    forest %u bricks a frame, then the town %u\n", forest, town);
+        GIANT_CHECK(forest <= 40 && town >= 150);
     }
     // Over the time however few, and each brick dear: the least.
     {

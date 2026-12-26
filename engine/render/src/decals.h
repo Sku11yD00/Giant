@@ -42,9 +42,9 @@ gpu::Decal to_gpu(const Decal& decal, const DVec3& camera, const DecalTexture& t
 
 // `view_proj` takes camera-relative positions to clip space. Decals past their reach are left
 // out. `halvings`: the tiles are 2^halvings times as wide (a frame finer than the screen has as many
-// as the screen's would, and room for as many decals).
+// as the screen's would, and room for as many decals). `over`: more of them, drawn over those.
 void bin_decals(std::span<const Decal> decals, const DVec3& camera, const Mat4& view_proj,
                 const geometry::Frustum& frustum, u32 width, u32 height, DecalBins& out,
-                const DecalTexture& texture = {}, u32 halvings = 0);
+                const DecalTexture& texture = {}, u32 halvings = 0, std::span<const Decal> over = {});
 
 } // namespace giant::render

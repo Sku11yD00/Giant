@@ -35,7 +35,7 @@ gpu::Decal to_gpu(const Decal& d, const DVec3& camera, const DecalTexture& textu
     out.softness = std::clamp(d.softness, 0.0f, 1.0f);
     // (A shape past the last known: cracks, as before wet was added.)
     const u32 shape = static_cast<u32>(d.shape);
-    out.shape = shape <= static_cast<u32>(DecalShape::image) ? shape : static_cast<u32>(DecalShape::cracks);
+    out.shape = shape <= static_cast<u32>(DecalShape::fracture) ? shape : static_cast<u32>(DecalShape::cracks);
     // An image's maps (and with no height map, no hole).
     for (u32& m : out.maps) m = rhi::k_no_descriptor;
     out.height_surface = std::clamp(d.height_surface, 0.01f, 1.0f);
@@ -46,7 +46,7 @@ gpu::Decal to_gpu(const Decal& d, const DVec3& camera, const DecalTexture& textu
         }
     }
     // A hole's depth, in whole centimetres (only the shapes that show one).
-    const bool holed = d.shape == DecalShape::disc || d.shape == DecalShape::rectangle || d.shape == DecalShape::splat ||
+    const bool holed = d.shape == DecalShape::disc || d.shape == DecalShape::rectangle || d.shape == DecalShape::splat || d.shape == DecalShape::dent ||
                        (d.shape == DecalShape::image && out.maps[3] != rhi::k_no_descriptor);
     if (holed && d.depth > 0.0f) {
         const float cm = std::min(d.depth, k_max_decal_depth) * 100.0f;
@@ -58,7 +58,7 @@ gpu::Decal to_gpu(const Decal& d, const DVec3& camera, const DecalTexture& textu
 
 void bin_decals(std::span<const Decal> decals, const DVec3& camera, const Mat4& view_proj,
                 const geometry::Frustum& frustum, u32 width, u32 height, DecalBins& out,
-                const DecalTexture& texture, u32 halvings) {
+                const DecalTexture& texture, u32 halvings, std::span<const Decal> over) {
     out.decals.clear();
     out.entries.clear();
     out.overflow = false;
@@ -67,7 +67,7 @@ void bin_decals(std::span<const Decal> decals, const DVec3& camera, const Mat4& 
     out.columns = (width + side - 1) / side;
     out.rows = (height + side - 1) / side;
     out.tiles.assign(usize{out.columns} * out.rows * 2, 0);
-    if (decals.empty() || out.columns == 0 || out.rows == 0) {
+    if ((decals.empty() && over.empty()) || out.columns == 0 || out.rows == 0) {
         return;
     }
     // Tile rectangles of the decals in view: x0, y0, x1, y1 (exclusive).
@@ -76,13 +76,13 @@ void bin_decals(std::span<const Decal> decals, const DVec3& camera, const Mat4& 
     };
     std::vector<Rect> rects;
     u64 entries = 0;
-    for (const Decal& d : decals) {
+    const auto bin = [&](const Decal& d) {
         const Vec3 t = to_camera_relative(d.position, camera);
         const Vec3 half = {std::fabs(d.size.x) * 0.5f, std::fabs(d.size.y) * 0.5f, std::fabs(d.size.z) * 0.5f};
         const float radius = length(half);
         if (!std::isfinite(radius) || !std::isfinite(t.x + t.y + t.z) ||
             (d.reach > 0.0f && dot(t, t) >= d.reach * d.reach) || !geometry::sphere_in_frustum(frustum, t, radius)) {
-            continue;
+            return;
         }
         const Vec3 axes[3] = {rotate(d.rotation, {half.x, 0, 0}), rotate(d.rotation, {0, half.y, 0}),
                               rotate(d.rotation, {0, 0, half.z})};
@@ -114,20 +114,22 @@ void bin_decals(std::span<const Decal> decals, const DVec3& camera, const Mat4& 
             r.x1 = tile(std::floor(x1) / static_cast<float>(side) + 1.0f, out.columns);
             r.y1 = tile(std::floor(y1) / static_cast<float>(side) + 1.0f, out.rows);
             if (r.x0 >= r.x1 || r.y0 >= r.y1) {
-                continue; // off screen
+                return; // off screen
             }
         }
         const u64 covered = u64{r.x1 - r.x0} * (r.y1 - r.y0);
         if (out.decals.size() >= k_max_decals || entries + covered > k_max_decal_entries) {
             out.overflow = true;
-            continue; // a smaller one further on may still fit
+            return; // a smaller one further on may still fit
         }
         entries += covered;
         rects.push_back(r);
         // (How wide it is on screen: all of it when it reaches behind the camera.)
         const float pixels = behind ? static_cast<float>(std::max(width, height)) : std::max(x1 - x0, y1 - y0);
         out.decals.push_back(to_gpu(d, camera, texture, pixels));
-    }
+    };
+    for (const Decal& d : decals) bin(d);
+    for (const Decal& d : over) bin(d);
     // Count per tile, then place each decal's index in its tiles, in order.
     for (const Rect& r : rects) {
         for (u32 y = r.y0; y < r.y1; ++y) {

@@ -96,10 +96,10 @@ usize rename_asset_paths(world::Scene& scene, const std::string& from, const std
         n += here;
     }
     for (world::Kit& k : scene.kits) {
-        for (world::KitPiece& p : k.pieces) {
+        world::each_piece(k, [&](world::KitPiece& p) {
             n += rename_one(p.mesh, from, to);
             n += rename_material(p.material, from, to);
-        }
+        });
     }
     for (world::Prefab& prefab : scene.prefabs) {
         for (world::Entity& part : prefab.parts) {

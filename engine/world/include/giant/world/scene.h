@@ -18,10 +18,13 @@
 #include "giant/world/soundscape.h"
 #include "giant/world/ground_recipe.h"
 #include "giant/world/terrain.h"
+#include "giant/world/weather_zone.h"
 
+#include <algorithm>
 #include <map>
 #include <optional>
 #include <span>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -184,8 +187,9 @@ struct SwingSettings {
 // light): a point light at its origin plus `offset` (in its own space,
 // scaled and turned with it; for cloth, whose scale is unused, in metres), or a spot shining down its own -Y. Its light
 // at 1 m is colour x intensity, in the sun's units (the default sun is 3),
-// fading to nothing at `range`. With `shadows` it casts them (the nearest few
-// lamps in view); without, it lights through walls. A rect is a glowing
+// fading to nothing at `range`. With `shadows` (on unless told not to) it casts
+// them (the nearest in view); without, it lights its
+// room's box, unshadowed. A rect is a glowing
 // panel (a window, a TV, a softbox) `width` along its own X by `height`
 // along its own Z (scaled with it), shining down its own -Y like a spot:
 // lit by its whole face, its highlights its shape.
@@ -206,7 +210,7 @@ struct Lamp {
     float source_radius = 0.05f;  // metres, 0 to 10: the bulb's size (point and spot)
     float width = 1.0f;           // rect: metres, 0.01 to 100, along its own X (before its scale)
     float height = 1.0f;          // rect: metres, 0.01 to 100, along its own Z (before its scale)
-    bool shadows = false;         // casts shadows (the nearest few in view)
+    bool shadows = true;          // casts shadows (the nearest 128 in view, points about 100); off: unshadowed in its room
     float shadow_near = 0.1f;     // metres, 0.01 to 10: nothing nearer the light casts (its own shade)
     bool operator==(const Lamp&) const = default;
 };
@@ -220,7 +224,8 @@ struct Lamp {
 // cube's top with offset [0, 0.5, 0]). The entity's own smooth surface there
 // shows the mirrored world (give it a metallic material with roughness under
 // 0.1); this says only where the mirror is. Kept while off. Cube, plane and
-// mesh entities (a flat face to show it).
+// mesh entities (a flat face to show it), and a breakable kit placed (what
+// make_breakable made of one) until something comes loose.
 enum class MirrorFacing : u8 { front, up };
 const char* to_string(MirrorFacing facing);
 std::optional<MirrorFacing> mirror_facing_from_string(std::string_view name);
@@ -705,6 +710,13 @@ struct Prefab {
 // surface: a pre-cut file's "giant_material"); standard and the rest: water's, as any body.
 float surface_density(Surface s);
 
+// What a material is made of, guessed from its name and its images' names (the surest word: what
+// it is built of over what lies on it; the material's name before its images'; "M_RedBrick_01",
+// "Mossy_Rock", "oak_bark_diffuse.png"), else its
+// look: glass, metal (metallic 0.5 or more). Standard if nothing says. Importers fill only a
+// surface not said; what a file or a person says wins.
+Surface guess_surface(std::string_view material_name, std::span<const std::string_view> image_names, float metallic, bool glass);
+
 // A breakable kit's pieces may be cut from others (a pre-cut file's levels: a wall panel cut into
 // chunks, a chunk into shards): a piece with a `parent` stands for nothing while its parent holds
 // and is neither drawn nor solid; when its parent comes loose, the parent's children come loose in
@@ -713,6 +725,7 @@ float surface_density(Surface s);
 // uncut pieces are not, so no seams show on what stands whole.
 constexpr u32 k_no_parent = ~0u;
 constexpr usize k_max_hull_points = 64; // a mesh piece's collision hull, points kept
+constexpr usize k_max_hull_parts = 16;  // convex parts of one piece's collision
 constexpr u32 k_max_piece_level = 4;
 constexpr usize k_max_piece_children = 64; // pieces cut from one (a pre-cut file's limit)
 
@@ -732,6 +745,9 @@ struct KitPiece {
     // A mesh piece's collision: the corners of its convex hull in the piece's own frame (before
     // its transform's scale). Empty: a mesh piece is not solid (as before).
     std::vector<Vec3> hull;
+    // A piece that is not about convex (a corner of a house, a wall round its doorway) is solid as
+    // several hulls, the points of each after the last's: how many are each one's. Empty: one hull.
+    std::vector<u32> hull_parts;
     float strength = 0.0f; // N s it takes to come loose; 0: the kit's
     bool support = false;  // carries weight (a column, a beam, a load-bearing wall): for the stress solver
     bool anchor = false;   // fixed to the ground whatever its height
@@ -741,8 +757,33 @@ struct KitPiece {
 // A reusable assembly of pieces (a modular wall, a house, a tree with its
 // rocks): placed any number of times by kit entities, which all share its
 // meshes and materials. Changing a kit changes every placement.
+constexpr float k_max_kit_hold = 1000.0f; // Kit::hold
+constexpr float k_max_kit_break_effects = 4.0f; // Kit::break_effects
+constexpr float k_max_kit_bend = 10.0f; // Kit::bend
+constexpr float k_max_kit_burns = 10.0f; // Kit::burns
 constexpr float k_default_kit_strength = 1500.0f; // a 100 kg rock at 15 m/s
 constexpr float k_max_kit_strength = 1e9f;
+// A breakable kit's glass pieces (Material::glass, or Surface::glass: windows) give way at this
+// share of its strength: a pane a person leans on holds, one bumped by a giant shatters.
+constexpr float k_glass_strength_share = 0.02f;
+
+struct Kit;
+
+// The other ways a kit is cut to break (Kit::other_cuts): copied and compared as one thing, whole kits
+// being compared every frame.
+class KitCuts {
+public:
+    bool empty() const { return m_kits == nullptr; }
+    usize size() const;
+    const Kit& operator[](usize i) const;
+    const Kit* begin() const;
+    const Kit* end() const;
+    void set(std::vector<Kit> kits);
+    bool operator==(const KitCuts& other) const;
+
+private:
+    std::shared_ptr<const std::vector<Kit>> m_kits; // never an empty one
+};
 
 struct Kit {
     std::string name; // unique in the scene
@@ -754,8 +795,78 @@ struct Kit {
     // The blow a piece takes before it comes loose, newton seconds: about
     // the mass times the speed of what strikes it (0: k_default_kit_strength).
     float strength = 0.0f;
+    // How well built it is, once pieces of it are gone: what is left takes this times what its
+    // material's makers allow for (a wall out is borne, most of a storey is not). Under 1 shoddy,
+    // 0: never weighed, it stands while its pieces touch.
+    float hold = 1.0f;
+    // How much dust and chips it throws up as it breaks, and how loud: times what its materials
+    // make by themselves (0: none).
+    float break_effects = 1.0f;
+    // How well what breaks off hangs on, bent, where its material does (steel, the steel in concrete, the
+    // fibres of wood): times what it does by itself (0: it falls clean off).
+    float bend = 1.0f;
+    // How readily it takes light where its material does (wood, foliage): times what it does by itself
+    // (0: never, treated or soaked).
+    float burns = 1.0f;
+    // Placed against others that break and join too (a house snapped together from wall, floor and roof
+    // kits), it is one building with them: they carry one another and come down together. Off: each
+    // placement stands on its own lowest pieces, whatever is under it.
+    bool joins = true;
+    // Its uncut piece's look is its own, not its file's (a tint given to the wall it was made of): kept when
+    // the file is exported anew and cut again.
+    bool own_look = false;
+    // How many ways it is cut to break, its own pieces the first, so that placements side by side do not
+    // break alike: 0 as many as suits it (default_kit_cuts), 1 the one.
+    u32 cuts = 0;
+    // The others: each this kit in all but its pieces and its name (match_cuts), which no list shows. Each
+    // placement breaks by one of them all, always the same (cut_for).
+    KitCuts other_cuts{};
     bool operator==(const Kit&) const = default;
 };
+inline constexpr u32 k_most_kit_cuts = 8;
+// Four, fewer for a kit of hundreds of pieces (a whole building: seldom two side by side).
+u32 default_kit_cuts(usize pieces);
+// The kit as placement `id` of it breaks: `kit` or one of its other cuts. Pieces of a placement (by their
+// index: sim::PiecePose, KeptPiece) are this kit's.
+const Kit& cut_for(const Kit& kit, u64 id);
+// Its other cuts' names and settings made as its own (after any change to those).
+void match_cuts(Kit& kit);
+// The kit's own name of one of its cuts' (any other name: the same).
+std::string_view name_of_kit(std::string_view cut);
+// Each piece of a kit, its other cuts' too.
+template <typename F>
+void each_piece(const Kit& kit, F&& f) {
+    for (const KitPiece& p : kit.pieces) f(p);
+    for (const Kit& cut : kit.other_cuts) {
+        for (const KitPiece& p : cut.pieces) f(p);
+    }
+}
+template <typename F>
+void each_piece(Kit& kit, F&& f) {
+    for (KitPiece& p : kit.pieces) f(p);
+    if (kit.other_cuts.empty()) return;
+    std::vector<Kit> cuts(kit.other_cuts.begin(), kit.other_cuts.end());
+    for (Kit& cut : cuts) {
+        for (KitPiece& p : cut.pieces) f(p);
+    }
+    // (Nothing changed: still the one thing its copies hold, told the same at a glance.)
+    if (!std::equal(cuts.begin(), cuts.end(), kit.other_cuts.begin())) kit.other_cuts.set(std::move(cuts));
+}
+// The same pieces, in every way they are cut (whatever their settings).
+bool same_pieces(const Kit& a, const Kit& b);
+// Whether a kit may be called this: no control characters (its cuts are told by one).
+bool kit_name_ok(std::string_view name);
+// The blow a kit's piece takes before it comes loose (N s): its own (KitPiece::strength), else the
+// kit's, a glass piece's k_glass_strength_share of it. A piece out of range: the kit's.
+float piece_strength(const Kit& kit, usize piece);
+
+// What the name of a piece cut from a mesh file has between the file and how it was cut (the
+// editor's MeshLibrary makes them).
+inline constexpr std::string_view k_cut_mesh_marker = "#cut/";
+// How a kit's pieces were cut from its file, as a number: another for any other cut (its file
+// exported anew, more pieces); 0 for a kit that was not cut so.
+u32 kit_cut(const Kit& kit);
+
 // Whether a kit has a whole piece (its uncut pieces are drawn only once a placement breaks).
 bool has_whole(const Kit& kit);
 // Whether a piece of a kit (`kit_has_whole`: has_whole of it) is drawn: `broken` the placement has
@@ -1633,6 +1744,8 @@ public:
     // load_scene keep them so).
     std::vector<Kit> kits;
     const Kit* find_kit(std::string_view name) const;
+    // What a placement is made of: its kit, as it breaks (cut_for); null: the scene has no such kit.
+    const Kit* kit_of(const Entity& placement) const;
     // By name, in creation order; names unique (prefab.h).
     std::vector<Prefab> prefabs;
     const Prefab* find_prefab(std::string_view name) const;
@@ -1710,6 +1823,11 @@ public:
     // Places with a look of their own (look_zone.h), by name in creation order, at most
     // k_max_look_zones (not tracked: compare).
     std::vector<LookZone> look_zones;
+    // Places with a weather of their own (weather_zone.h), by name in creation order (a later one
+    // over an earlier where they meet), at most k_max_weather_zones (not tracked: compare).
+    std::vector<WeatherZone> weather_zones;
+    // The scene's weather is the same everywhere: its zones are kept but none is there.
+    bool weather_everywhere = false;
 
     // Damage kept (damage.h), by cell: copied, saved and loaded with the
     // scene, not undone by itself (commands record it). Setting a cell's
@@ -1727,7 +1845,10 @@ public:
     // kept one (of a cell the game holds nothing of); with `placed`, the
     // one made where it is placed now (two cells' files may name it: one
     // kept before it moved, stale).
+    // One made of another cut of its kit is stale too.
     const KeptKit* kept_kit(EntityId id, const Transform* placed = nullptr) const;
+    // Whether a record's pieces are the pieces its kit has now (a kit cut again has others).
+    bool cut_as(const KeptKit& kept) const;
     // Counts every set_damage and set_game_damage (a follower looks over the damage only when it moved).
     u64 damage_edits() const { return m_damage_edits; }
 
@@ -1862,6 +1983,8 @@ struct WorldIndex {
     std::vector<SoundEmitter> sound_emitters;
     std::vector<ReverbZone> reverb_zones;
     std::vector<LookZone> look_zones;
+    std::vector<WeatherZone> weather_zones;
+    bool weather_everywhere = false; // as Scene::weather_everywhere
     std::vector<std::string> meshes; // imported when the world opens
     std::vector<CellCoord> cells;    // cells that have a file
     // The ground: one sample spacing and material for every tile, and the

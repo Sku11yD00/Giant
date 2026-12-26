@@ -200,6 +200,7 @@ struct SceneFrame {
         u32 decals = 0;
         u32 light_first = 0; // its lamps (the entity's, or its kit pieces' in order)
         u32 lights = 0;
+        bool mirrors = false; // it has a reflector in the cell (`reflectors`)
     };
 
     // Material image files are cooked by `textures` (set by the owner; null:

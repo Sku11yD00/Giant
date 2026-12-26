@@ -36,6 +36,10 @@
 // work): the toolbar's speaker button, Ctrl+M or mute_sounds lets them be heard again. Not kept.
 #include "chat_bridge.h"
 #include "unseen_frames.h"
+#include "break_effects.h"
+#include "explosives.h"
+#include "fire_state.h"
+#include "smoke_state.h"
 #include "editor_commands.h"
 #include "lakes_filling.h"
 #include "live_cells.h"
@@ -806,6 +810,14 @@ int run(const Options& options) {
     state.export_frames = &export_image;
     editor::WeatherEffects weather_effects; // rain splashing, a storm's leaves and grit, near the camera
     state.weather_effects = &weather_effects;
+    editor::BreakEffects break_effects; // dust, chips and sound of what breaks
+    state.break_effects = &break_effects;
+    editor::Explosives explosives; // charges planted
+    state.explosives = &explosives;
+    editor::SmokeState smoke; // what fills rooms after a blast, and dust off what comes down
+    state.smoke = &smoke;
+    editor::FireState fire;
+    state.fire = &fire;
     editor::WaterFalls water_falls; // mist and spray at the foot of every waterfall
     editor::WaterShore water_shore; // the water's level near each place: the banks and beaches wet by it
     double swash_kept = 0.0;        // the sea's swash as the shore map was last asked for it
@@ -899,7 +911,17 @@ int run(const Options& options) {
         filter.accept = [p, own](sim::BodyId id, u64) {
             return !p->world().is_character_body(id) && (*own == 0 || p->entity_of(id) != *own);
         };
-        return physics.world().raycast(from, way, reach, filter).has_value();
+        // (Of a broken building of several placements, by the piece met: the cupboard's own hide it as little
+        // as when it stood by itself, the wall it is behind does.)
+        double gone = 0.0;
+        for (int through = 0; through < 8 && gone < reach; ++through) {
+            const DVec3 at{from.x + d.x / length * gone, from.y + d.y / length * gone, from.z + d.z / length * gone};
+            const auto hit = physics.world().raycast(at, way, reach - gone, filter);
+            if (!hit) return false;
+            if (entity == 0 || physics.bodies().owner_of(hit->body, hit->part).entity != entity) return true;
+            gone += static_cast<double>(hit->distance) + 0.05;
+        }
+        return false;
     };
     animation.grown = &growth.poses();
     // One grown walks at its size, and moves as slowly as its size asks.
@@ -932,6 +954,7 @@ int run(const Options& options) {
     state.ragdolls = &ragdolls;
     // The cells something live is in now (live_cells.h; kept to reuse its storage).
     std::unordered_set<world::CellCoord, world::CellCoordHash> live_cells_now;
+    std::vector<editor::LivePlace> live_places;
     people.ragdolls = &ragdolls;
     editor::connect_ragdolls(state);
     editor::connect_growth(state);
@@ -1109,8 +1132,7 @@ int run(const Options& options) {
     std::vector<sim::DustPuff> dust_near;
     std::vector<render::DustPuff> dust_frame;
     std::vector<render::Occluder> occluder_frame;
-    std::vector<render::Decal> wet_decals;   // what went in the water, wet a while
-    std::vector<render::Decal> frame_decals; // the scene's and those
+    std::vector<render::Decal> wet_decals; // the marks blows left, and what went in the water, wet a while
     std::vector<render::LocalLight> frame_lights; // the scene's lamps and the effects' lights
     std::vector<render::Reflector> frame_reflectors; // the scene's mirrors and the lakes' surfaces
     std::vector<render::WaterObstacle> frame_obstacles; // what stands in the water, near the camera
@@ -1323,6 +1345,7 @@ int run(const Options& options) {
             editor::snow_in_view(weather.ground().snow_cover, weather_cover, state.render_settings.wet_surfaces));
         input.sky = editor::weather_sky(lit.lighting, weather.shown(), weather.cloud_offset(), weather.ground(),
                                         weather.time());
+        editor::weather_sky_zones(input.sky, weather, input.view.position);
         const float lightning = editor::weather_storms(
             input.sky, weather.shown(), weather.storm_offset(), input.view.position, weather.time(),
             [&state](double x, double z) {
@@ -1426,12 +1449,13 @@ int run(const Options& options) {
         }
         input.decals = scene_frame.decals;
         wet_decals.clear();
-        physics.wet().decals(physics.world(), wet_decals);
-        if (!wet_decals.empty()) { // (after the scene's: wet over a stain)
-            frame_decals.assign(scene_frame.decals.begin(), scene_frame.decals.end());
-            frame_decals.insert(frame_decals.end(), wet_decals.begin(), wet_decals.end());
-            input.decals = frame_decals;
+        if (physics.marks().size() > 0) {
+            const float pixel = 2.0f * std::tan(0.5f * degrees_to_radians(state.camera.vertical_fov_degrees)) / static_cast<float>(std::max(view_height, 1u));
+            physics.marks().decals(state.scene, physics.bodies(), state.camera.position, pixel, wet_decals);
         }
+        fire.decals(state, 2.0f * std::tan(0.5f * degrees_to_radians(state.camera.vertical_fov_degrees)) / static_cast<float>(std::max(view_height, 1u)), wet_decals);
+        physics.wet().decals(physics.world(), wet_decals);
+        input.decals_over = wet_decals; // (after the scene's: wet over a stain)
         input.lights = scene_frame.lights;
         input.reflectors = scene_frame.reflectors;
         if (!effects.lights().empty() || !pulses.pulsing().empty()) { // (a fire's glow: last update's, as its particles)
@@ -2135,7 +2159,7 @@ int run(const Options& options) {
         const bool playing = play.before_step(state.scene, state.camera, state.scene_generation, game_delta);
         window->set_relative_mouse(playing && !menus.paused() && !(state.pause.on && !photo.on())); // mouse look (a menu, paused: the pointer is free)
         weather.update(saves.weather() != nullptr ? *saves.weather() : state.scene.weather, game_delta, state.camera.position,
-                       state.scene_generation); // after the panels' changes (a loaded game's shown over the scene's)
+                       state.scene_generation, state.scene.weather_zones, saves.weather_zones_on(state.scene)); // after the panels' changes (a loaded game's shown over the scene's)
         // Play moves the time on, and simulating when asked to (`simulate` with `clock`).
         time_of_day.update(state.scene.clock, game_delta, state.clock_runs(playing, physics.simulating()),
                            state.scene_generation);
@@ -2200,9 +2224,16 @@ int run(const Options& options) {
         }
         cutscenes.follow(state.scene); // (a key or menu swapped the scene this frame: old events dropped)
         physics.drive_posed(state.scene, cutscenes.poses(), game_delta);
+        // (How much destruction there is goes with the graphics level, unless set by itself.)
+        if (const editor::DestructionLevel level = editor::destruction_level_for(menus.graphics_in_force(playing)); level != physics.destruction().automatic) {
+            editor::DestructionQuality q = physics.destruction();
+            q.automatic = level;
+            physics.set_destruction(q);
+        }
         // (What hangs from ropes tied to it, held back in this frame's steps: their other ends as last drawn.)
         physics.world().set_tethers(ropes.tethers(state.scene, physics.bodies()));
         physics.update(state.scene, scene_frame.take_for_followers(), game_delta);
+        explosives.update(state, game_delta); // fuses, and what goes off
         walkers.after_step(); // drawn where they walked
         ragdolls.after_step(); // posed by their bones (handed to the animation below)
         if (playing) play.after_step(state.camera, game_delta); // the camera at its eyes
@@ -2322,7 +2353,7 @@ int run(const Options& options) {
         {
             const auto played = play.player();
             limbs.update({state.scene, physics, animation, meshes, &growth, &walkers, &hands,
-                          played ? played->position : state.camera.position});
+                          played ? played->position : state.camera.position, game_delta});
         }
         // Those riding what hands, rides and limbs just sent (this pose's): drawn on it now, not a
         // frame behind (the player's camera too, unless a cutscene has it).
@@ -2462,6 +2493,9 @@ int run(const Options& options) {
                 },
                 [&pw](const DVec3& p) { return editor::WeatherEffects::sheltered_in(pw, p); });
         }
+        fire.update(state, game_delta, weather.wind().velocity, weather.shown() ? editor::WeatherEffects::rain(*weather.shown()) : 0.0f);
+        smoke.update(state, game_delta, weather.wind().velocity); // (before what broke is taken)
+        break_effects.update(state, game_delta); // dust, chips and sound out of the seams that opened
         // Waterfalls' mist and spray (their own share of the births).
         water_falls.update(effects, state.scene.water, water_meshes.version(), state.camera.position, game_delta,
                            {river_below.running() ? std::string_view(river_below.river()) : std::string_view(),
@@ -2490,12 +2524,13 @@ int run(const Options& options) {
         mark(editor::FramePhase::effects);
         nav.update(state.scene); // tiles taken and started, searches moved on (bounded)
         mark(editor::FramePhase::nav);
+        float outside_shut = 0.0f; // how far the listener is shut in from what sounds outside
         {
             // How sheltered the listener is (editor::WeatherShelter: cover overhead, how near it
             // is, how open the sides are), by the physics' rays against what stands still; the
             // weather heard by it, and the thunder of each new strike.
             const sim::PhysicsWorld& pw = physics.world();
-            if (weather.shown()) {
+            if (weather.shown() || fire.heard().gain > 0.0f) {
                 sim::PhysicsWorld::RayFilter still;
                 still.fixed_only = true;
                 const editor::WeatherShelter::Found found = weather_shelter.update(
@@ -2505,21 +2540,26 @@ int run(const Options& options) {
                         return hit->distance;
                     },
                     state.camera.position, static_cast<double>(delta));
-                weather_cover = found.cover;
-                audio.set_weather(&*weather.shown(), weather.ground(), weather.wind().velocity, found.cover,
-                                  found.roof_near, found.open);
-                // (Asked for each frame, with no storms too: those on their way still arrive.)
-                std::array<world::StormCell, world::k_storm_cells> cells{};
-                const std::size_t n = weather.shown()->storms > 0.0f
-                                          ? world::storm_cells(*weather.shown(), state.camera.position.x,
-                                                               state.camera.position.z, weather.storm_offset(),
-                                                               weather.time(), cells)
-                                          : 0;
-                audio.thunder(std::span<const world::StormCell>(cells.data(), n), static_cast<double>(delta),
-                              found.cover, found.open);
+                outside_shut = found.cover * (1.0f - found.open);
+                weather_cover = weather.shown() ? found.cover : 0.0f;
+                if (weather.shown()) {
+                    audio.set_weather(&*weather.shown(), weather.ground(), weather.wind().velocity, found.cover,
+                                      found.roof_near, found.open);
+                    // (Asked for each frame, with no storms too: those on their way still arrive.)
+                    std::array<world::StormCell, world::k_storm_cells> cells{};
+                    const std::size_t n = weather.shown()->storms > 0.0f
+                                              ? world::storm_cells(*weather.shown(), state.camera.position.x,
+                                                                   state.camera.position.z, weather.storm_offset(),
+                                                                   weather.time(), cells)
+                                              : 0;
+                    audio.thunder(std::span<const world::StormCell>(cells.data(), n), static_cast<double>(delta),
+                                  found.cover, found.open);
+                }
             } else {
                 weather_shelter.reset();
                 weather_cover = 0.0f;
+            }
+            if (!weather.shown()) {
                 audio.set_weather(nullptr, weather.ground());
                 audio.thunder({}, static_cast<double>(delta)); // (those already on their way still arrive)
             }
@@ -2539,6 +2579,7 @@ int run(const Options& options) {
                 editor::hear_rush(heard, state.camera.position, water_wake.rush().at, water_wake.rush().loud);
             }
             audio.set_water(heard);
+            audio.set_fire(fire.heard().gain * (1.0f - 0.9f * outside_shut * fire.heard().outside), fire.heard().direction, fire.heard().spread);
         }
         // The scene's sound emitters (heard through walls) and the reverb zone the camera is in.
         if (!play.playing()) audio.clear_emitter_overrides(); // (a game's play_sound_emitter lasts its play)
@@ -2682,7 +2723,14 @@ int run(const Options& options) {
             // (What play moved stays, wherever the camera goes: the outside goes on while you are deep in a dungeon.)
             if (world_streaming.unloads_next()) {
                 const editor::LiveSource live[] = {{&physics.poses(), false}, {&walkers.poses(), true}, {&ragdolls.poses(), true}};
-                editor::live_cells(state.scene, live, &physics.piece_poses(), live_cells_now);
+                editor::live_cells(state.scene, live, &physics.piece_poses(), live_cells_now,
+                                   [&physics](world::EntityId id) { return physics.as_kept(id); });
+                live_places.clear();
+                for (const editor::Explosives::Charge& c : explosives.charges()) live_places.push_back({c.on, c.at});
+                for (const editor::FireState::Spot& s : fire.spots()) {
+                    if (s.lit) live_places.push_back({s.entity, s.at});
+                }
+                editor::hold_places(state.scene, live_places, live_cells_now);
                 world_streaming.set_held(live_cells_now);
             }
             // (What has grown is seen from as far as its size now takes it.)

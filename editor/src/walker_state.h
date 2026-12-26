@@ -123,6 +123,7 @@ public:
         bool striding = false;  // too wide for a character: its feet follow the ground by rays
         DVec3 previous{};       // striding: its feet before the last fixed step
         float fall = 0.0f;      // striding: metres a second down
+        bool shoving = false;   // striding: held by what is breakable, pushing it (its last step)
         bool grounded = false;  // striding: stood on the ground after its last step
         bool waiting = false; // striding: nothing under it at its last step (it waits; not stuck while ground there is on its way)
         // Nav links on its way (world::NavLink): its path is walked a stretch at a time. `follow`
@@ -172,6 +173,8 @@ public:
     static float tempo(float size);
     // Wider than this (metres, its radius at its size) one strides.
     static constexpr float k_stride_radius = 1.5f;
+    // Of its radius, how near one striding comes to what is breakable (its body's own depth).
+    static constexpr float k_core_share = 0.4f;
     // What it steers by at its size (speed, radius and the distances of `settings`).
     static nav::FollowSettings sized(const Walker& w);
     // How it moves as its clips have it (AnimationState::goal_of's velocity): at the scene's

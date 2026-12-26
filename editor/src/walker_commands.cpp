@@ -109,7 +109,8 @@ void register_walker_commands(ai::CommandRegistry& registry, EditorState& state)
          "it names its entity. One grown (grow) walks at its size: `speed` is its speed at the scene's size, "
          "and it walks the square root of its size times as fast, its clips that much slower (so its stride "
          "is its size times as long), as wide, tall and high-stepping as it now is. Wider than 3 m it strides: "
-         "straight to `to`, up what is no higher than its step and stopped by fixed things that are; then it "
+         "straight to `to`, up what is no higher than its step and stopped by fixed things that are, but walking right up "
+         "to a breakable kit and pushing it with its weight until that gives (or some ten seconds); then it "
          "has no character (nothing is pushed by it, and a raycast meets its hit shapes only). View state, not undoable. Returns the walker as get_walker's `walker` gives it.",
          Json{{"type", "object"},
               {"additionalProperties", false},

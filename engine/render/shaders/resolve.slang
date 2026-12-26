@@ -2059,6 +2059,8 @@ static bool g_bounce_pass = false;
 // no shadows: the sun's shadows read from cs_sun's, no soft lookup in the shader at all (a constant
 // once inlined).
 static bool g_lean = false;
+// How much of a glass surface decals cover (a crack, soot, paint): shade_surface's, for ps_glass.
+static float g_glass_covered = 0.0;
 // Set by ps_mirror, a mirrored view's shading (Renderer::shade_mirror): what it leaves out is left
 // out of the shader too, not only skipped (constants once inlined).
 static bool g_mirror = false;
@@ -2160,8 +2162,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 const float3 world = dir * t;
                 const float3 vn = seen_normal(packed, dir);
                 const float far_pixel = t * 2.0 / max(f.p11 * f.height, 1e-6);
-                // (The lean shading's 4 taps: a far wood's shadows are coarse texels already.)
-                float sun = sun_visibility(extras.shadows, world, vn, f.sun_direction.xyz, far_pixel * shown_pixels(f), !g_lean, !g_lean);
+                // (4 taps: a far wood's shadows are coarse texels already.)
+                float sun = sun_visibility(extras.shadows, world, vn, f.sun_direction.xyz, far_pixel * shown_pixels(f), false, false);
                 if (sky_on) {
                     sun *= cloud_shadow(sky, world);
                 }
@@ -2443,9 +2445,12 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     const float pixel_size = eye_distance * 2.0 / max(f.p11 * f.height, 1e-6);
     float decal_wet;
     float decal_sun; // the sun a hole decal's own walls let in
+    float decal_covers;
     apply_decals(push.decals, push.decal_offset, push.tile_offset, push.entry_offset, g_mirror ? 0u : push.tile_columns,
                  g_mirror ? 0u : push.tile_rows, pixel, world, from_eye, n, pixel_size, base, rough, metal, emissive,
-                 f.sun_direction.xyz, decal_wet, decal_sun);
+                 f.sun_direction.xyz, decal_wet, decal_sun, decal_covers);
+    const float3 on_glass = base; // (what is stamped on it, by its share: glass has no colour of its own)
+    if (glass) g_glass_covered = decal_covers;
     // The water beside it: the ground under it and in a band over its edge wet (shore_wet; by what the
     // ground is, as any wet: porous earth and sand darken, rock and what is smooth gloss).
     // (Under the water it is soaked, not filmed: darker by its pores, its gloss left to the water over it.)
@@ -2495,8 +2500,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         wet_surface(decal_wet, base, rough, metal);
     }
     if (glass) {
-        // (Wet or snowed on, still its gloss alone: no colour of its own.)
-        base = float3(0.0, 0.0, 0.0);
+        // (Wet or snowed on, still its gloss alone, and what is stamped on it.)
+        base = on_glass;
         metal = 0.0;
     }
     if (lighting_view) {
@@ -2534,7 +2539,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     const float steepest = (material_flags & k_material_skin) != 0u ? lerp(4.0, 16.0, skin_grows) : 4.0;
     float sun = sun_lent.sun;
     float3 shadow_seen = sun_lent.seen;
-    if (!same_face) {
+    float from_behind_sun = 1.0; // (the sun's share through a thin surface from behind; not where g_lean)
+    if (!same_face || !g_lean) {
         // (An edge pixel's other surfaces, a share of a pixel each: 4 taps, not 16. Under trees most
         // pixels are edges: the owner's PC at 4K, 2026-12-12, multisampling a third of the shading pass.)
         // (The own surface's from its pass, cs_sun, in the lean shading (g_lean), which holds no
@@ -2543,11 +2549,26 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
             sun = own ? sun_from_pass(extras, pixel).x
                       : sun_visibility(extras.shadows, s.shadow_world, sun_side, f.sun_direction.xyz,
                                        pixel_size * shown_pixels(f), false, false, steepest);
+            shadow_seen = f.debug_view == k_view_shadow_filter ? g_shadow_filter : g_shadow_search; // (this lookup's)
         } else {
-            sun = sun_visibility(extras.shadows, s.shadow_world, sun_side, f.sun_direction.xyz,
-                                 pixel_size * shown_pixels(f), (!leaf || blade) && own, own || lobes.hair, steepest);
+            // The side towards the sun, then through a thin surface from behind (where its light is
+            // used, below): one soft lookup in the shader, gone round twice. Each copy of it is about a
+            // tenth of the whole, and with three the software GPU the tests draw on lost its
+            // device (0x887A0005) over a mirror's shading.
+            const bool through_thin = translucency > 0.0 && !leaf && !lobes.hair && dot(n, f.sun_direction.xyz) < 0.0;
+            [loop] for (uint side = same_face ? 1u : 0u; side < (through_thin ? 2u : 1u); ++side) {
+                const bool behind = side == 1u;
+                const float seen = sun_visibility(extras.shadows, s.shadow_world, behind ? -surface_n : sun_side,
+                                                  f.sun_direction.xyz, pixel_size * shown_pixels(f),
+                                                  (behind || !leaf || blade) && own, own || (lobes.hair && !behind), steepest);
+                if (behind) {
+                    from_behind_sun = seen;
+                } else {
+                    sun = seen;
+                    shadow_seen = f.debug_view == k_view_shadow_filter ? g_shadow_filter : g_shadow_search; // (this lookup's)
+                }
+            }
         }
-        shadow_seen = f.debug_view == k_view_shadow_filter ? g_shadow_filter : g_shadow_search; // (this lookup's)
     }
     if (own) {
         sun_lent.n = surface_n;
@@ -2776,8 +2797,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                                 : g_lean ? (own ? sun_from_pass(extras, pixel).y
                                                 : sun_visibility(extras.shadows, s.shadow_world, -surface_n, f.sun_direction.xyz,
                                                                  pixel_size * shown_pixels(f), false, false, steepest)) * clouds
-                                : sun_visibility(extras.shadows, s.shadow_world, -surface_n, f.sun_direction.xyz, pixel_size * shown_pixels(f),
-                                                 true, true, steepest) * clouds;
+                                : from_behind_sun * clouds;
             color += base * ((1.0 - saturate(metal)) * translucency * back * shine / k_pi) * f.sun_light.rgb;
         }
     }
@@ -3205,7 +3225,7 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
     bool lendable = false;
     SunLent sun_lent = no_sun_lent();
     const Shaded own = shade_surface(f, extras, position, vis, s, 0.0, false, true, false, lent, lendable, sun_lent);
-    const float3 shown = own.radiance.rgb + max(through - air, float3(0.0, 0.0, 0.0)) * tint * (1.0 - fresnel);
+    const float3 shown = own.radiance.rgb + max(through - air, float3(0.0, 0.0, 0.0)) * tint * ((1.0 - fresnel) * (1.0 - g_glass_covered));
     return float4(min(shown, float3(60000.0, 60000.0, 60000.0)), 1.0);
 }
 

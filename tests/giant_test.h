@@ -15,6 +15,14 @@
 
 namespace giant::test {
 
+// What a test takes is only held to a limit in a release build: a debug build with sanitizers on a shared
+// runner is ten times slower and more, by its mood. GIANT_CHECK(right && (!k_timed || ms < 100.0)).
+#ifdef NDEBUG
+inline constexpr bool k_timed = true;
+#else
+inline constexpr bool k_timed = false;
+#endif
+
 using TestFn = void (*)();
 
 struct TestCase {
