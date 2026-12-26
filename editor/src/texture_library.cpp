@@ -366,38 +366,70 @@ void TextureLibrary::pack_occlusion(texture::Image& image, const texture::Image*
 void TextureLibrary::pack_shine(texture::Image& image, const world::SkinShine& shine, const texture::Image* mask,
                                 const texture::Image* cavity, std::span<const texture::Image* const> areas) {
     if (!whole(image)) return;
-    const float deep = std::isfinite(shine.cavity) ? std::clamp(shine.cavity, 0.0f, 1.0f) : 0.5f;
-    const bool masked = mask != nullptr && whole(*mask);
-    const bool hollows = cavity != nullptr && whole(*cavity) && deep > 0.0f;
-    // (Only the channels that change something are read: a head has some six of twelve.)
-    struct Part {
+    // One channel of an image, read a row at a time at the packed one's size (0 to 1, bilinear). The
+    // columns' taps are found once: worked out for every texel of every mask, a head's took seconds.
+    struct Channel {
         const texture::Image* image;
         u32 channel;
         float more;
+        std::vector<u32> x0, x1;
+        std::vector<float> tx, row;
+        Channel(const texture::Image& from, u32 which, float amount, u32 width)
+            : image(&from), channel(which), more(amount), x0(width), x1(width), tx(width), row(width) {
+            for (u32 x = 0; x < width; ++x) {
+                const float at = std::clamp((static_cast<float>(x) + 0.5f) / static_cast<float>(width) * static_cast<float>(from.width) - 0.5f,
+                                            0.0f, static_cast<float>(from.width - 1));
+                x0[x] = static_cast<u32>(at);
+                x1[x] = std::min(x0[x] + 1, from.width - 1);
+                tx[x] = at - static_cast<float>(x0[x]);
+            }
+        }
+        void read(u32 y, u32 height) {
+            const float at = std::clamp((static_cast<float>(y) + 0.5f) / static_cast<float>(height) * static_cast<float>(image->height) - 0.5f,
+                                        0.0f, static_cast<float>(image->height - 1));
+            const u32 y0 = static_cast<u32>(at), y1 = std::min(y0 + 1, image->height - 1);
+            const float ty = at - static_cast<float>(y0);
+            const u8* const top = image->rgba.data() + static_cast<usize>(y0) * image->width * 4 + channel;
+            const u8* const low = image->rgba.data() + static_cast<usize>(y1) * image->width * 4 + channel;
+            for (usize x = 0; x < row.size(); ++x) {
+                const usize a = usize{x0[x]} * 4, b = usize{x1[x]} * 4;
+                const float upper = static_cast<float>(top[a]) * (1.0f - tx[x]) + static_cast<float>(top[b]) * tx[x];
+                const float lower = static_cast<float>(low[a]) * (1.0f - tx[x]) + static_cast<float>(low[b]) * tx[x];
+                row[x] = (upper * (1.0f - ty) + lower * ty) / 255.0f;
+            }
+        }
     };
-    std::vector<Part> parts;
+    const float deep = std::isfinite(shine.cavity) ? std::clamp(shine.cavity, 0.0f, 1.0f) : 0.5f;
+    std::vector<Channel> parts; // (only the channels that change something)
     for (usize a = 0; a < areas.size() && a < shine.areas.size(); ++a) {
         if (areas[a] == nullptr || !whole(*areas[a])) continue;
-        for (u32 c = 0; c < 4; ++c) {
+        const texture::Image& from = *areas[a];
+        // (An image with no alpha of its own reads as 255 all over: no area, not all of the skin.)
+        bool alpha = false;
+        for (usize i = 3; !alpha && i < static_cast<usize>(from.width) * from.height * 4; i += 4) alpha = from.rgba[i] != 255;
+        for (u32 c = 0; c < (alpha ? 4u : 3u); ++c) {
             const float gloss = shine.areas[a].gloss[c];
-            if (std::isfinite(gloss) && std::abs(gloss - 1.0f) > 1e-4f) parts.push_back({areas[a], c, std::clamp(gloss, 0.0f, 2.0f) - 1.0f});
+            if (std::isfinite(gloss) && std::abs(gloss - 1.0f) > 1e-4f) parts.emplace_back(from, c, std::clamp(gloss, 0.0f, 2.0f) - 1.0f, image.width);
         }
     }
+    std::vector<Channel> kept; // what it keeps of its highlights: 1 less `more` of what each lacks
+    if (mask != nullptr && whole(*mask)) kept.emplace_back(*mask, 0u, 1.0f, image.width);
+    if (cavity != nullptr && whole(*cavity) && deep > 0.0f) kept.emplace_back(*cavity, 0u, deep, image.width);
     for (u32 y = 0; y < image.height; ++y) {
-        for (u32 x = 0; x < image.width; ++x) {
-            u8* texel = &image.rgba[(static_cast<usize>(y) * image.width + x) * 4];
+        for (Channel& p : parts) p.read(y, image.height);
+        for (Channel& k : kept) k.read(y, image.height);
+        u8* texel = &image.rgba[static_cast<usize>(y) * image.width * 4];
+        for (u32 x = 0; x < image.width; ++x, texel += 4) {
             float gloss = 1.0f;
-            for (const Part& p : parts) {
-                gloss += p.more * static_cast<float>(grey_at(*p.image, x, y, image.width, image.height, p.channel)) / 255.0f;
-            }
+            for (const Channel& p : parts) gloss += p.more * p.row[x];
             if (gloss != 1.0f) {
                 const float smooth = std::clamp((255.0f - static_cast<float>(texel[1])) * std::max(gloss, 0.0f), 0.0f, 255.0f);
                 texel[1] = static_cast<u8>(255.0f - smooth + 0.5f);
             }
-            float kept = masked ? static_cast<float>(grey_at(*mask, x, y, image.width, image.height)) : 255.0f;
-            if (hollows) kept *= 1.0f - deep * (1.0f - static_cast<float>(grey_at(*cavity, x, y, image.width, image.height)) / 255.0f);
+            float keeps = 1.0f;
+            for (const Channel& k : kept) keeps *= 1.0f - k.more * (1.0f - k.row[x]);
             texel[0] = 255;
-            texel[2] = static_cast<u8>(std::clamp(kept, 0.0f, 255.0f) + 0.5f);
+            texel[2] = static_cast<u8>(std::clamp(keeps, 0.0f, 1.0f) * 255.0f + 0.5f);
             texel[3] = 255;
         }
     }
@@ -602,6 +634,9 @@ TextureLibrary::Ref TextureLibrary::request(const Key& given) {
         if (!key.normal.empty()) key.normal = MeshLibrary::normalize(given.normal);
         if (!key.second.empty()) key.second = MeshLibrary::normalize(given.second);
         if (!key.occlusion.empty()) key.occlusion = MeshLibrary::normalize(given.occlusion);
+        if (!key.shine.mask.empty()) key.shine.mask = MeshLibrary::normalize(given.shine.mask);
+        if (!key.shine.cavity_map.empty()) key.shine.cavity_map = MeshLibrary::normalize(given.shine.cavity_map);
+        for (world::SkinShineArea& a : key.shine.areas) a.mask = MeshLibrary::normalize(a.mask);
         auto known = m_lookup.find(key);
         if (known == m_lookup.end()) {
             known = m_lookup.emplace(key, static_cast<Ref>(m_entries.size())).first;

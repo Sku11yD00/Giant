@@ -674,7 +674,7 @@ CcPart apply_cc_material(const CcMaterial& cc, std::string_view name, const std:
             bool differs = false;
             for (usize c = 0; c < 4; ++c) {
                 const char* const scale = k_shine_areas[i].scales[c];
-                if (scale == nullptr || cc.numbers.find(scale) == cc.numbers.end()) continue;
+                if (scale == nullptr) continue;
                 area.gloss[c] = unit((1.0 - micro - cc.number(scale, 0.0)) / plain, 0.0, 2.0);
                 differs = differs || std::abs(area.gloss[c] - 1.0f) > 0.005f;
             }

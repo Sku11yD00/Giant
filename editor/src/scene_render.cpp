@@ -106,8 +106,8 @@ constexpr u32 k_no_face = ~0u;
 u32 face_slot(SceneFrame& out, world::EntityId entity, const std::shared_ptr<const FaceWrinkles>& wrinkles, const world::SkinLook& skin) {
     u32 free_slot = k_no_face;
     for (usize i = 0; i < out.faces.size(); ++i) {
-        if (out.faces[i].entity == entity && out.faces[i].wrinkles == wrinkles) return static_cast<u32>(i);
-        // (The entity's mesh changed: its slot goes on to the new one's, as nothing drawn
+        if (out.faces[i].entity == entity && out.faces[i].wrinkles == wrinkles && out.faces[i].areas == skin.shine.areas) return static_cast<u32>(i);
+        // (The entity's mesh or its skin's areas changed: its slot goes on to the new one's, as nothing drawn
         // names the old any more.)
         if (out.faces[i].entity == entity) {
             free_slot = static_cast<u32>(i);
@@ -124,6 +124,7 @@ u32 face_slot(SceneFrame& out, world::EntityId entity, const std::shared_ptr<con
     face = {};
     face.entity = entity;
     face.wrinkles = wrinkles;
+    face.areas = skin.shine.areas;
     face.maps.fill(TextureLibrary::k_no_ref);
     if (out.textures != nullptr) {
         for (u32 set = 0; set < render::k_wrinkle_sets; ++set) {

@@ -136,6 +136,8 @@ GIANT_TEST("character creator: the export's JSON is read by material: its maps, 
     const std::vector<std::string> images = cc_image_names(*cc);
     GIANT_CHECK(std::find(images.begin(), images.end(), "textures/body_Displacement.png") != images.end());
     GIANT_CHECK(std::find(images.begin(), images.end(), "textures/body_TransMap.png") != images.end());
+    GIANT_CHECK(std::find(images.begin(), images.end(), "textures/body_Cavity.png") != images.end());
+    GIANT_CHECK(std::find(images.begin(), images.end(), "textures/body_Areas.tga") != images.end());
     GIANT_CHECK(std::find(images.begin(), images.end(), "textures/eye_Displacement.png") == images.end());
     // Flesh and a tongue take a skin look too (with its relief): their maps go along as well.
     {
@@ -219,13 +221,13 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
         // Where it is thin: its Transmission Map, the light through her ears and fingers.
         GIANT_CHECK(body.skin->transmission_map == folder.at("body_TransMap.png") && body.skin->transmission == 1.0f);
         // Its shine over it: the cavity map, and each masked area's gloss against the rest's
-        // (1 - 0.166 less its own scale, over 0.944); channels with no scale as the rest.
+        // (1 - 0.166 less its own scale, over 0.944); a channel whose scale is left out as 0.
         const world::SkinShine& shine = body.skin->shine;
         GIANT_CHECK(shine.mask.empty() && shine.cavity_map == folder.at("body_Cavity.png") && std::abs(shine.cavity - 0.1f) < 1e-6f);
         GIANT_CHECK(shine.areas.size() == 1 && shine.areas[0].mask == folder.at("body_Areas.tga"));
         if (shine.areas.size() == 1) {
             const float* const g = shine.areas[0].gloss;
-            GIANT_CHECK(std::abs(g[0] - 0.834f / 0.944f) < 1e-4f && g[1] == 1.0f && std::abs(g[2] - 1.05f / 0.944f) < 1e-4f && g[3] == 1.0f);
+            GIANT_CHECK(std::abs(g[0] - 0.834f / 0.944f) < 1e-4f && g[1] == g[0] && std::abs(g[2] - 1.05f / 0.944f) < 1e-4f && g[3] == g[0]);
         }
     }
     GIANT_CHECK(warnings.size() == 1 && warned(warnings, "body_Metallic.png") && warned(warnings, "Std_Skin_Body"));

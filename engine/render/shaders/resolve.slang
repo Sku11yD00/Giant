@@ -2684,7 +2684,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         // Skin's highlight: weaker than plastic's face on, and no bright glaze along its edges
         // unless it is wet (rain's film leaves it rougher than k_skin_dry_rough) or as smooth.
         lobes.f0 = k_skin_f0 * lerp(skin_shine, 1.0, saturate(film)); // (less in its pores; water fills them)
-        lobes.f90 = lerp(1.0, k_skin_f90 * skin_shine, smoothstep(k_skin_wet_rough, k_skin_dry_rough, rough) * (1.0 - saturate(film)));
+        lobes.f90 = lerp(skin_shine * lerp(1.0, k_skin_f90, smoothstep(k_skin_wet_rough, k_skin_dry_rough, rough)), 1.0, saturate(film));
     }
     float3 diffuse_sun;
     float3 diffuse_lamps;

@@ -2156,6 +2156,12 @@ GIANT_TEST("textures: skin's shine cooks into its roughness: areas glossier or d
     const std::array<const texture::Image*, 2> lost{nullptr, nullptr};
     TextureLibrary::pack_shine(out, shine, nullptr, nullptr, lost);
     GIANT_CHECK(green(3, 0) == 155 && out.rgba[2] == 255);
+    // An area image with no alpha of its own (255 all over): its fourth number is of nothing.
+    out = plain;
+    const texture::Image opaque = flat(2, 2, {0, 0, 0, 255});
+    const std::array<const texture::Image*, 1> only{&opaque};
+    TextureLibrary::pack_shine(out, shine, nullptr, nullptr, only);
+    GIANT_CHECK(green(0, 0) == 155 && green(3, 1) == 155);
     // Odd numbers, areas over each other and images cut short: in range, nothing read past an end.
     shine.areas = {{"a", {2.0f, 2.0f, 2.0f, 2.0f}}, {"b", {std::nanf(""), -5.0f, 1e9f, 0.0f}}};
     shine.cavity = std::nanf("");
@@ -2202,6 +2208,16 @@ GIANT_TEST("textures: skin's shine cooks into its roughness: areas glossier or d
     GIANT_CHECK(textures.entry(lacking)->status == TextureLibrary::Status::ready &&
                 textures.entry(lacking)->warning.find("gone.png") != std::string::npos);
     GIANT_CHECK(textures.request(world::MaterialMaps{}, &skin)[2] == TextureLibrary::k_no_ref);
+    // Set, read back and cleared as set_entity takes it.
+    std::optional<world::SkinLook> set;
+    GIANT_CHECK(apply_skin(Json{{"shine", {{"mask", skin.shine.mask}, {"cavity", 0.25}, {"areas", {{{"mask", skin.shine.areas[0].mask}, {"gloss", {1.5, 1, 1, 1}}}}}}}}, set).empty());
+    GIANT_CHECK(set && set->shine.areas == skin.shine.areas && set->shine.mask == skin.shine.mask && set->shine.cavity == 0.25f);
+    const Json shown = skin_json(*set);
+    std::optional<world::SkinLook> again;
+    GIANT_CHECK(shown.contains("shine") && apply_skin(Json{{"shine", shown["shine"]}}, again).empty() && again->shine == set->shine);
+    GIANT_CHECK(!apply_skin(Json{{"shine", {{"mask", (dir / "gone.png").generic_string()}}}}, again).empty() && again->shine == set->shine);
+    GIANT_CHECK(apply_skin(Json{{"shine", {{"mask", ""}, {"areas", Json::array()}}}}, again).empty() && again->shine == world::SkinShine{});
+    GIANT_CHECK(!skin_json(*again).contains("shine"));
 }
 
 GIANT_TEST("textures: grey roughness and metalness images cook as one; an opacity image becomes the colour's alpha") {

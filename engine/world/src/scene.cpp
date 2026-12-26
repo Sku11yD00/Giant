@@ -869,10 +869,8 @@ void write_wind(Json& material, const Material& m) {
         if (!s.shine.empty()) {
             Json shine = Json::object();
             if (!s.shine.mask.empty()) shine["mask"] = s.shine.mask;
-            if (!s.shine.cavity_map.empty()) {
-                shine["cavity_map"] = s.shine.cavity_map;
-                shine["cavity"] = s.shine.cavity;
-            }
+            if (!s.shine.cavity_map.empty()) shine["cavity_map"] = s.shine.cavity_map;
+            shine["cavity"] = s.shine.cavity;
             if (!s.shine.areas.empty()) {
                 Json areas = Json::array();
                 for (const SkinShineArea& a : s.shine.areas) {
