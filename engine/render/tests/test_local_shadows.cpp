@@ -442,7 +442,7 @@ GIANT_TEST("local shadows: lights changing every frame share the budget, every f
         for (const LocalShadows::Face& f : fast.draws()) {
             for (u32 l = 0; l < 2; ++l) {
                 const LocalShadows::Shadowed* sh = shadowed(fast, l);
-                if (sh != nullptr && f.tile >= sh->record.tile && f.tile < sh->record.tile + 24)
+                if (sh != nullptr && f.tile >= sh->record.tile && f.tile < sh->record.tile + 24u)
                     got[l] |= 1u << ((f.tile - sh->record.tile) / 4);
             }
         }
@@ -634,7 +634,7 @@ GIANT_TEST("local shadows: undoing a small face's draw marks that face") {
     GIANT_CHECK(s.draws().size() == 6 && s.draws()[3].size == 128);
     s.undo_draws(3); // faces 3, 4, 5 were not drawn
     s.plan(candidates(lights), DVec3{}, {}, false, 24);
-    GIANT_CHECK(s.draws().size() == 3 && s.draws()[0].tile == shadowed(s, 0)->record.tile + 3);
+    GIANT_CHECK(s.draws().size() == 3 && s.draws()[0].tile == shadowed(s, 0)->record.tile + 3u);
 }
 
 GIANT_TEST("local shadows: a light hidden behind a wall keeps its tiles before one out of view, and is not forgotten") {

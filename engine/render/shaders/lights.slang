@@ -92,7 +92,7 @@ float light_cone(LocalLight light, float3 l) {
 // face's axis, larger nearer; 0 nothing). A light's faces follow one
 // another in the atlas from its first quarter tile (128 x 128 words).
 static const uint k_light_shadow_quarter = 128 * 128;
-static const uint k_light_shadow_bytes = 64; // gpu::LightShadow
+static const uint k_light_shadow_bytes = 48; // gpu::LightShadow
 
 // One depth tap: 1 if `receiver` is as near as what the tile holds there.
 // (`first`: the face's first word; `size`: texels across it.)
@@ -130,18 +130,19 @@ bool light_texel(LocalLights ls, ByteAddressBuffer b, LocalLight light, float3 d
     o.d = d;
     const uint at = ls.shadows + (light.shadow - 1u) * k_light_shadow_bytes;
     const float4 a = asfloat(b.Load4(at));
-    const float3 spot_right = asfloat(b.Load3(at + 16));
-    const uint size = clamp(b.Load(at + 28), 1u, 256u);
-    d -= asfloat(b.Load3(at + 32));
+    const float4 turned = asfloat(b.Load4(at + 16));
+    const float4 from = asfloat(b.Load4(at + 32));
+    const uint size = clamp((asuint(a.y) >> 16) & 1023u, 1u, 256u);
+    d -= from.yzw;
     o.d = d;
     const float near_dist = a.x;
     o.near_dist = near_dist;
-    const uint tile = asuint(a.y);
-    const uint drawn = asuint(a.z);
-    const float tan_half = a.w;
+    const uint tile = asuint(a.y) & 0xffffu;
+    const uint drawn = asuint(a.y) >> 26;
+    const float tan_half = a.z;
     uint face = 0;
-    float3 forward = asfloat(b.Load3(at + 48));
-    float3 right = spot_right;
+    float3 forward = float3(turned.zw, from.x);
+    float3 right = float3(a.w, turned.xy);
     if (light.spot_scale <= 0.0) {
         // A point light: the cube face its major axis points through.
         const float3 m = abs(d);

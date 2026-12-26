@@ -227,17 +227,16 @@ static_assert(sizeof(Light) == 112);
 // (tan) and a spot's right axis.
 struct LightShadow {
     float near;
-    u32 tile; // its first face's first quarter tile (128 x 128 texels); its faces follow one another
-    u32 drawn;
+    u32 tile : 16; // its first face's first quarter tile (128 x 128 texels); its faces follow one another
+    u32 size : 10; // texels across each face (256 or 128)
+    u32 drawn : 6; // a bit a face
     float tan_half;
     float right[3];
-    u32 size; // texels across each face (256 or 128)
-    float offset[3]; // where its faces were drawn from, metres from where the light is now
-    float pad0;
     float forward[3]; // a spot's direction as its face was drawn
-    float pad1;
+    float offset[3];  // where its faces were drawn from, metres from where the light is now
 };
-static_assert(sizeof(LightShadow) == 64);
+// (Three reads in the shader, written out at every place a lamp's shadow is looked up.)
+static_assert(sizeof(LightShadow) == 48);
 
 struct MeshEntry {
     u32 residency;  // u32 per group: its geometry's byte offset in the pool, or k_not_resident
