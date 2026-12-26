@@ -4043,9 +4043,29 @@ at what changed, not the scene's size; a moved entity is teleported, a
 resized one remade, and a body that goes or moves wakes what slept on it.
 `Entity::body` says how an entity collides (`fixed`, `dynamic`, `none`)
 and `Entity::mass` its weight (0: from its size, water's density); both
-are saved only when not the default. Meshes and decals do not collide
-yet, and kits stay fixed whatever their body (they break rather than
-fall, N4 part 4).
+are saved only when not the default. Decals do not collide, and kits stay
+fixed whatever their body (they break rather than fall, N4 part 4).
+
+Imported meshes collide by what is made of them once, on a worker
+(`editor/src/mesh_collision.h`, handed to `ScenePhysics` as `MeshShapes`), and
+shared by all that stand there at whatever size. What stands still collides by
+its triangles (`TriangleShape`): all of them up to 262,144, of a finer mesh
+its level of detail just coarse enough. What falls, swings or is driven
+collides by up to eight hulls that follow it, and as many for its sheets (a
+table's top of one side), since triangles do not move. Leaves, grass and hair
+do not collide, told by the material (hair cards, canopy, light through it) or
+by whole words of the part's name; nor does a skinned mesh by itself (ragdolls
+and limbs are its shapes). `Entity::collision` says otherwise for one entity:
+`exact`, `hulls`, `hull`, `box`.
+
+Nothing falls through what is on its way: `ground_waiting` holds walkers and
+new falling bodies off a mesh whose shape is being made (its reach), or whose
+file is being read (12 m for walkers, 150 m for what falls: nobody knows its
+size). An entity that is to have another shape (driven now, its file read
+again, another mesh) keeps the body it has until the new one is there, so what
+stands on it stands. Bodies of triangles and height fields use Jolt's enhanced
+internal edge removal: without it a ball hopped half its height on level
+ground at the seams between triangles.
 
 Simulated motion never goes into the scene. The dynamic bodies' places
 are poses beside it (`ScenePhysics::poses`), and the editor draws those
@@ -7591,8 +7611,7 @@ movers, below), so a rope strung over a house comes down with its
 roof. A solid put somewhere at once (a kit
 given a taller roof, a hut put back whole when the play stops) does
 not sweep a rope along: one it came to stand over is left under it.
-Imported meshes keep no rope out: they have no collision of any kind
-yet. Solids that move keep it out as well (`RopeMover`,
+Imported meshes keep no rope out yet. Solids that move keep it out as well (`RopeMover`,
 `Ropes::set_movers`, at most 1,024, a line minding the nearest 32 of
 those near it; `movers` in `get_ropes`): the editor gives, each frame
 (`RopeState::set_movers`), the cubes and evenly scaled spheres whose
@@ -10219,6 +10238,26 @@ ground is the lowest obstacle top with no lid too low over it (a floor
 plane, a deck, not a footing under the floor). `build_tile` is pure (any
 thread): about 1.6 ms a tile, sampling the terrain once on a grid a sample
 wider than the tile for the slopes at its edges.
+
+An obstacle may be solid by its triangles (`Obstacle::solid`, a `nav::Solid`;
+the editor gives the imported meshes, `MeshSolids`): houses are walked into by
+their doorways, stairs, ramps and caves walked, on top of what is built on the
+ground or on its footing. `src/solids.h` holds a tile's triangles: the ground
+under each sample from the faces that look up, what stands within the agent's
+radius between a step and head room, and whether a place is within something
+closed (faces up less faces down over it and beneath it, by their winding). A
+doorway the samples' middles all miss is gone through beside them: such a
+sample is an "aside" (`NavTile::asides`), with bits for the sides a thin wall
+shuts. Ground that only the next tile could tell apart from a rock's inside is
+marked unsure; a search that ends there and finds no way is made once more
+with the ends beside it. 573,440 triangles in one tile take about 0.3 s of a
+worker.
+
+Known limits: a sample has one height, so there is no second storey over
+ground one can walk, and no cave under terrain without a hole in it (the way
+in is where the hole is); stairs with risers over 0.2 m may be lost at some
+angles (two treads between samples are over a step); doorways under 0.85 m may
+be too.
 
 `PathSearch` is A* over the samples of the tiles there are (8 ways, no
 step higher than `step_height`, no corner cut past a blocked sample), in
