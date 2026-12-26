@@ -14080,7 +14080,7 @@ unless playing or simulating, forgotten once both stop): while paused the
 game's seconds are 0 (scripts too, and in play the mouse is the
 editor's, so settings can be changed), and each step lets one frame of
 1/60 s through (`GamePause::take`, steps capped at 600); paused in play,
-the player takes no keys or mouse. F7 and F8 are read from the window's
+the player takes no keys or mouse. F7, F8 (and F9, photo mode) are read from the window's
 keys in main, as in play the panels get none; a world that binds either
 in play (`bind_key`) keeps it, and a cutscene export's frames drop the
 pause.
@@ -14165,6 +14165,33 @@ dimmed with "Auto" beside it (a choice reads "Auto (High)") until it is
 changed; a changed one gets the reset dot, which puts it back to automatic.
 The hover tip says the automatic value either way. The command's field
 takes the value, or null for automatic.
+
+## A character's cards, photo mode and the Leak finder
+
+`ui/character_cards.cpp` adds two cards for skinned characters. Animation:
+the clip played, speed, repeats, matching its movement and the clips picked
+among, the model's animation files, trying clips, mixes and any moment of a
+clip in the view, and saying a recorded line. Body: going limp, getting up,
+a giant's solid limbs and the model's hit zones, each with the bones it
+takes. A number dragged is set once, when it is let go (`HeldNumber`): a
+clip started over or bodies made again on every frame of a drag would show
+nothing. The panel puts the entity's id round each card's controls, so what
+is typed or dragged as another thing is picked is let go, never carried
+over to it. A refused file says why under its box and keeps the path
+(`FileBox`), as `DetailsEdit::run` only logs. A recording's words are read
+again whenever its lip sync is another one, unless new ones are being
+typed, so the button never puts old words over newer ones.
+
+Photo mode is the toolbar's camera, or F9 in play, where the mouse is the
+player's (F7 to F9 leave a key alone that the world binds or one of the
+player's moves uses). Play and Simulate say so beside their icons while the
+toolbar has the room. View > Walking links is `set_nav_view`. File >
+Snapshots and the Leak finder panel (`ui/leak_panel.cpp`) take and compare
+the snapshots of "Finding leaks": they keep what the commands answered, so
+drawing the panel costs its visible rows. The Engine panel's Solid models
+lines are `MeshCollision::stats`. tests/test_character_cards.cpp draws the
+cards without a window over the real commands and clicks, drags and types
+all over them while the character is hidden, changed, limp or gone.
 
 ## The Outliner's kinds (editor redesign, piece 4)
 
