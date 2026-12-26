@@ -1420,8 +1420,10 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                  const std::vector<world::RecipeStep>& steps_kept = kept.recipe->steps;
                  for (usize i = 0; i < std::min(old.steps.size(), steps_kept.size()); ++i) {
                      const auto map = kept.maps.find(steps_kept[i].file);
+                     // (A map gone since is another ground too.)
                      if (!world::recipe_steps_alike(old.steps[i], steps_kept[i]) ||
-                         (old_maps[i] != nullptr && !same_map(old_maps[i], map == kept.maps.end() ? nullptr : map->second.get()))) {
+                         (takes_map(old.steps[i]) && old.steps[i].enabled &&
+                          !same_map(old_maps[i], map == kept.maps.end() ? nullptr : map->second.get()))) {
                          break;
                      }
                      old_channels.give(i, kept.channels[i]);
@@ -1496,7 +1498,8 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                      touched.push_back(new_prints[i]);
                  }
              }
-             if (old_channels.over() || new_channels.over()) return too_much(old_channels.work() + new_channels.work());
+             // (Each to its own limit, so whether a change is taken is not a matter of what was kept.)
+             if (old_channels.over() || new_channels.over()) return too_much(std::max(old_channels.work(), new_channels.work()));
              world::RecipeArea area{false, 0.0, 0.0, -1.0, -1.0}; // the box of it all
              for (const world::RecipeFootprint& m : touched) area.add(m.area);
              const auto reached = [&touched, &area](CellCoord c, double spacing) {
@@ -1649,8 +1652,8 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                      work += on * n * n;
                      if (on > 0) old_worked[i] = old_channels.at(i);
                  }
-                 work += old_channels.work() + new_channels.work();
-                 if (old_channels.over() || new_channels.over() || work > k_max_recipe_work) return too_much(work);
+                 work += new_channels.work();
+                 if (old_channels.over() || new_channels.over() || work > k_max_recipe_work) return too_much(std::max(work, old_channels.work()));
              }
              // A river given downstream first: its ground rises along it, so its water lies as one flat pool.
              std::vector<std::string> rising;

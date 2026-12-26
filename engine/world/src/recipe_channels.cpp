@@ -14,8 +14,8 @@ bool worked_out(const RecipeStep& s) {
 }
 
 bool same_sample(const RecipeChannel::Sample& a, const RecipeChannel::Sample& b) {
-    const auto close = [](float u, float v) { return std::fabs(u - v) <= 1.0e-6f * std::max(1.0f, std::fabs(u)); };
-    return a.x == b.x && a.z == b.z && close(a.width, b.width) && close(a.level, b.level) && close(a.bed, b.bed) && close(a.pool, b.pool);
+    // (To the last bit: a difference let pass is never made up, and a slow drag's would add up.)
+    return a.x == b.x && a.z == b.z && a.width == b.width && a.level == b.level && a.bed == b.bed && a.pool == b.pool;
 }
 
 } // namespace
@@ -45,7 +45,8 @@ const RecipeChannel* RecipeChannels::at(usize i) {
             before.push_back(k);
             channels.push_back(at(k));
         }
-        m_work += recipe_step_samples(step) * before.size() + recipe_step_rain(step);
+        // (A height through a river or path is about four plain ones' time.)
+        m_work += 4 * recipe_step_samples(step) * before.size() + recipe_step_rain(step);
         m_over = m_over || m_work > m_most;
         if (m_over) return nullptr;
         m_steps[i] = std::make_shared<const RecipeChannel>(recipe_channel(m_recipe, m_maps, i, before, channels));

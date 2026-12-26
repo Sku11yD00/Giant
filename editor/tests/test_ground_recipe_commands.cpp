@@ -590,6 +590,10 @@ GIANT_TEST("ground recipe commands: any run of edits to crossing roads leaves th
     const auto point = [&] { return Json{{"x", pick(-250, 250)}, {"z", pick(-250, 250)}, {"width", pick(2, 12)}}; };
     const auto step = [&]() -> Json {
         const double kind = pick(0, 10);
+        if (kind < 0.7) {
+            const double x = pick(-200, 150), z = pick(-200, 150);
+            return {{"kind", "erode"}, {"amount", 0.3}, {"falloff", 5}, {"outline", {{x, z}, {x + 50, z}, {x + 50, z + 40}, {x, z + 40}}}};
+        }
         if (kind < 1.5) {
             const double x = pick(-200, 150), z = pick(-200, 150);
             return {{"kind", "raise"}, {"amount", pick(-3, 3)}, {"falloff", 6}, {"outline", {{x, z}, {x + 60, z}, {x + 60, z + 40}, {x, z + 40}}}};
@@ -603,7 +607,8 @@ GIANT_TEST("ground recipe commands: any run of edits to crossing roads leaves th
     const Json ground = {{"from", {-256, -256}}, {"to", {255, 255}}, {"samples", 16}, {"hills", hills}};
     Fixture f;
     GIANT_CHECK(f.run("create_terrain", ground).ok);
-    Json list = Json::array();
+    // (High up, where a float's last digit is a tenth of a millimetre and rain makes a gully of it.)
+    Json list = Json::array({Json{{"kind", "raise"}, {"amount", 1500.0}}});
     for (int i = 0; i < 8; ++i) list.push_back(step());
     GIANT_CHECK(f.run("set_ground_recipe", {{"steps", list}}).ok);
     for (int edit = 0; edit < 40; ++edit) {
@@ -616,6 +621,9 @@ GIANT_TEST("ground recipe commands: any run of edits to crossing roads leaves th
             list.insert(list.begin() + static_cast<std::ptrdiff_t>(k), step());
         } else if (what < 4.4 && list.size() > 4) {
             list.erase(k);
+        } else if (what < 4.6) {
+            // (Undone and done again: the ground and what is kept of the roads go back too.)
+            GIANT_CHECK(f.run("undo").ok && f.run("undo").ok && f.run("redo").ok && f.run("redo").ok);
         } else if (what < 5.0) {
             std::swap(list[k], list[(k + 1) % list.size()]);
         } else if (what < 5.5) {
@@ -720,4 +728,43 @@ GIANT_TEST("ground recipe commands: a county of 500 roads and trails; one point 
                          std::to_string(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / 100.0) + " ms");
     while (list.size() <= world::k_max_recipe_steps) list.push_back(list[0]);
     GIANT_CHECK(!f.run("set_ground_recipe", {{"steps", list}}).ok);
+}
+
+GIANT_TEST("ground recipe commands: a thousandth of a metre at a time, the ground comes out as made in one go") {
+    // A mound raised under one end of a road, high up: the road's level moves past the mound too, by less a
+    // command than was once taken for rounding, and a step stood across the road.
+    const auto list = [](double mound) {
+        return Json::array({Json{{"kind", "raise"}, {"amount", 1500.0}},
+                            Json{{"kind", "raise"}, {"amount", mound}, {"outline", {{10, 20}, {60, 20}, {60, 100}, {10, 100}}}},
+                            Json{{"kind", "path"}, {"surface", "road"}, {"falloff", 6}, {"amount", 0.02},
+                                 {"path", {{{"x", 20}, {"z", 60}, {"width", 6}}, {{"x", 480}, {"z", 60}, {"width", 6}}}}}});
+    };
+    const Json ground = {{"from", {0, 0}}, {"to", {511, 127}}, {"samples", 16}, {"height", 0}};
+    Fixture f, whole;
+    GIANT_CHECK(f.run("create_terrain", ground).ok && whole.run("create_terrain", ground).ok);
+    double mound = 5.0;
+    for (int i = 0; i < 150; ++i, mound += 0.0012) GIANT_CHECK(f.run("set_ground_recipe", {{"steps", list(mound)}}).ok);
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", list(mound)}}).ok && whole.run("set_ground_recipe", {{"steps", list(mound)}}).ok);
+    double worst = 0.0;
+    for (double x = 0.0; x < 512.0; x += 4.0) worst = std::max(worst, std::fabs(f.at(x, 60.0) - whole.at(x, 60.0)));
+    GIANT_CHECK(worst < 0.02); // (a float's rounding, 150 times; it was 0.18)
+}
+
+GIANT_TEST("ground recipe commands: roads kept worked out are not taken for a map that is gone") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {255, 127}}, {"samples", 16}, {"height", 0}}).ok);
+    const std::string map = f.map("gone_map", 65535, 65535, 65535, 65535);
+    Json list = Json::array({Json{{"kind", "import"}, {"file", map}, {"from", {0, 0}}, {"to", {255, 127}}, {"low", 0}, {"high", 20}},
+                             Json{{"kind", "path"}, {"surface", "road"}, {"falloff", 4},
+                                  {"path", {{{"x", 20}, {"z", 60}, {"width", 6}}, {{"x", 230}, {"z", 60}, {"width", 6}}}}}});
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", list}}).ok);
+    const std::string scene = (std::filesystem::temp_directory_path() / "giant_gone_map.scene.json").string();
+    GIANT_CHECK(f.run("save_scene", {{"path", scene}}).ok);
+    std::filesystem::remove(map);
+    GIANT_CHECK(f.run("load_scene", {{"path", scene}}).ok);
+    list[0]["enabled"] = false;
+    GIANT_CHECK(f.run("set_ground_recipe", {{"steps", list}}).ok);
+    // (What the map's ground was cannot be known: nothing moves, the road least of all by itself.)
+    GIANT_CHECK(std::fabs(f.at(120.0, 60.0) - f.at(120.0, 100.0)) < 0.2);
+    std::filesystem::remove(scene);
 }

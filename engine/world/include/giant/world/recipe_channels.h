@@ -42,8 +42,7 @@ private:
 // recipe_moved says where they differ.
 bool recipe_same_shaping(const RecipeStep& a, const RecipeStep& b);
 // Where two such steps' ground can differ: the cells along the stretch of either line that is not the
-// other's (its place, width, level and bed). Nowhere when they shape the ground alike. Differences
-// of a float's last digits (a level is averaged from running sums) are none.
+// other's (its place, width, level and bed). Nowhere when they shape the ground alike.
 RecipeFootprint recipe_moved(const RecipeStep& was, const RecipeChannel& was_channel, const RecipeStep& now,
                              const RecipeChannel& now_channel);
 

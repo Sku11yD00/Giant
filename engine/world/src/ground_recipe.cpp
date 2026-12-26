@@ -703,7 +703,10 @@ void shape_channel(const RecipeStep& step, RecipeChannel& c) {
     std::vector<RecipeChannel::Sample>& s = c.samples;
     const usize n = s.size();
     std::vector<double> ground(n);
-    for (usize i = 0; i < n; ++i) ground[i] = s[i].ground;
+    // (Heights in whole 2^-20 m, a millionth: their running sums are then exact, so an average is of its own window
+    // alone, and ground changed at one end of a road leaves the levels at the other as they were, to the last bit.)
+    const auto whole = [](double v) { return std::floor(v * 1048576.0 + 0.5) / 1048576.0; };
+    for (usize i = 0; i < n; ++i) ground[i] = whole(s[i].ground);
     // The level along it, averaged over `half` samples either side (prefix sums).
     const auto averaged = [n](const std::vector<double>& v, usize half) {
         std::vector<double> sums(n + 1, 0.0), out(n);
@@ -823,7 +826,7 @@ void shape_channel(const RecipeStep& step, RecipeChannel& c) {
     {
         std::vector<double> bed(n), sums(n + 1, 0.0);
         for (usize i = 0; i < n; ++i) bed[i] = s[i].bed;
-        for (usize i = 0; i < n; ++i) sums[i + 1] = sums[i] + bed[i];
+        for (usize i = 0; i < n; ++i) sums[i + 1] = sums[i] + whole(bed[i]);
         for (usize k = 1; k < c.stretches.size(); ++k) {
             const RecipeChannel::Stretch &up = c.stretches[k - 1], &down = c.stretches[k];
             if (up.type == ChannelType::falls || down.type == ChannelType::falls) continue;
