@@ -100,18 +100,38 @@ def main():
 
             wet = lambda passes: sum(ms for name, ms in passes.items() if "water" in name.lower())
             parts = [("obstacles", 1), ("made_up_waves", 2), ("chop_slopes", 4), ("shadows", 8), ("caustics", 16), ("own_colour", 32), ("froth", 64),
-                     ("whitecaps", 128), ("sky_mirror", 256), ("lamps", 512), ("air", 1024), ("far_cone", 2048), ("all_parts", 4095)]
+                     ("whitecaps", 128), ("sky_mirror", 256), ("lamps", 512), ("air", 1024), ("all_parts", 2047)]
             offs = [("screen_ray", "screen_space_reflections"), ("voxel_cone", "reflections"), ("glossy", "glossy_reflections"),
                     ("planar_water", "planar_water"), ("planar_all", "planar_reflections"), ("chop", "water_chop"), ("ripples", "water_ripples"),
                     ("breakers", "water_breakers"), ("shoaling", "water_shoaling"), ("wet_shores", "wet_shores"), ("particles", "particles"), ("clouds", "clouds")]
             for name, eye, look in views:
                 tool("set_camera", {"position": [round(v, 2) for v in eye], "look_at": [round(v, 2) for v in look]})
-                wait_scatter(editor, 3000)
-                settle(editor, 3000)
+                if not os.environ.get("MC_QUICK"):  # (to try the script out)
+                    wait_scatter(editor, 3000)
+                    settle(editor, 3000)
                 wait(2.0)
                 frame, on = read(16)
                 say(f"{name}: frame {frame:.2f}, water {wet(on):.2f}; " + ", ".join(f"{k} {ms:.2f}" for k, ms in sorted(on.items(), key=lambda x: -x[1]) if ms >= 0.05))
                 editor.call("tools/call", {"name": "capture_screenshot", "arguments": {"max_width": 3840, "file_name": f"mc_{name}"}})
+                # (Bodies left out one kind at a time: what lies drawn over what.)
+                kinds = {}
+                for body in water.water.values():
+                    kinds.setdefault(body["kind"], []).append(body["name"])
+                for kind, names in kinds.items():
+                    try:
+                        for body in names:
+                            tool("set_water", {"name": body, "visible": False})
+                        wait(1.0)
+                        _, off = read()
+                        say(f"{name}: no {kind}: water {wet(off):.2f} (of {wet(on):.2f})")
+                    except Exception as error:
+                        say(f"{name}: no {kind} refused ({error!r})")
+                    for body in names:
+                        try:
+                            tool("set_water", {"name": body, "visible": True})
+                        except Exception as error:
+                            say(f"{body} not shown again ({error!r})")
+                    wait(1.0)
                 tries = [(tag, {"water_parts_off": bits}, {"water_parts_off": 0}) for tag, bits in parts]
                 tries += [(tag, {key: False}, {key: True}) for tag, key in offs]
                 for tag, change, back in tries:
