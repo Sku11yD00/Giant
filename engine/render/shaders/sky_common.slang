@@ -2130,10 +2130,10 @@ SnowTracks snow_tracks(GroundShape shape, float cover) {
     if (tread > 0.0) {
         const float ribs = shape.lane.x / 0.055;
         const float rib = floor(ribs);
-        const float kept = smoothstep(0.35, 0.65, weather_noise(float2(shape.lane.x / 0.4, shape.lane.y / 2.3), 1.0, 83u) + streak * 0.8);
+        const float kept = smoothstep(0.45, 0.75, weather_noise(float2(shape.lane.x / 0.4, shape.lane.y / 2.3), 1.0, 83u) + streak * 0.8);
         const float block = sin(6.2831853 * (frac(shape.lane.y / 0.075) + abs(shape.lane.x) * 2.0 + frac(rib * 0.381966))) *
                             smoothstep(0.0, 0.12, 0.5 - abs(ribs - rib - 0.5));
-        o.tipped += shape.along * (block * 0.13 * tread * kept);
+        o.tipped += shape.along * (block * 0.08 * tread * kept);
     }
     return o;
 }

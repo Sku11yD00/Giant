@@ -1498,6 +1498,20 @@ def main() -> int:
                     shot(f"{tag}_above", [b["x"], 9, b["z"]], [b["x"] + 0.5, 0, b["z"] + 0.2])
                     shot(f"{tag}_cross", [-6, 3, -62], [5, 0, -49])
                     shot(f"{tag}_far", [b["x"] - 60, 30, b["z"] - 150], [b["x"] + 40, 0, b["z"]])
+            # (A short dark dash ahead on the road in every snow, 2026-12-25: what draws it, a part off at a time.)
+            for part in (None, "shadows", "ambient_occlusion", "gi", "multisampling", "screen_space_reflections"):
+                was = tool("get_render_settings").get(part, True) if part else None
+                if part:
+                    tool("set_render_settings", {part: False})
+                shot(f"tracks_dash_{part or 'whole'}", [main_path[10]["x"], 1.7, main_path[10]["z"]], [b["x"], 0, b["z"]])
+                if part:
+                    tool("set_render_settings", {part: was})
+            shot("tracks_dash_ahead", [main_path[11]["x"], 1.7, main_path[11]["z"]], [b["x"], 0, b["z"]])
+            steps[0]["wear"] = 0.0
+            tool("set_ground_recipe", {"steps": steps})
+            time.sleep(3.0)
+            shot("tracks_dash_no_wear", [main_path[10]["x"], 1.7, main_path[10]["z"]], [b["x"], 0, b["z"]])
+            steps[0]["wear"] = 1.0
             for tracks in (1.0, 0.0, 1.0, 0.0):
                 steps[0]["road"] = {"snow_tracks": tracks}
                 tool("set_ground_recipe", {"steps": steps})
