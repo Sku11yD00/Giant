@@ -15,6 +15,11 @@ function(giant_apply_sanitizers target)
   if(GIANT_SANITIZE AND GIANT_SANITIZE_THREAD)
     message(FATAL_ERROR "GIANT_SANITIZE and GIANT_SANITIZE_THREAD cannot be combined")
   endif()
+  # The standard library's own checks, as the MSVC debug runtime has them (an index past the end, a
+  # clamp whose bounds are the wrong way round). gcc turns them on by itself only without -O.
+  if((GIANT_SANITIZE OR GIANT_SANITIZE_THREAD) AND NOT MSVC)
+    target_compile_definitions(${target} PRIVATE _GLIBCXX_ASSERTIONS)
+  endif()
   if(GIANT_SANITIZE_THREAD AND NOT MSVC)
     target_compile_options(${target} PRIVATE -fsanitize=thread -fno-omit-frame-pointer)
     target_link_options(${target} PRIVATE -fsanitize=thread)
