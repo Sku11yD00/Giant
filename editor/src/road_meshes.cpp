@@ -125,11 +125,16 @@ geometry::TriangleMesh road_mesh(const std::vector<RoadStrip>& strips, float til
                 lo.position.y -= skirt;
                 if (feet) lo.position = s.feet[usize{r} * 2 + (edge == 0 ? 0 : 1)];
                 lo.uv.u += out * length(lo.position - hi.position) * per;
-                // (A bank's faces lean back: between out and up.)
+                // (A bank lies as the road's edge does, so wet, snow and light run on over it to the
+                // ground beside: by its own few degrees of slope a downpour drew it as a dark strip,
+                // without the ground's film of water; the owner's PC, 2026-12-25. A steep one, over
+                // a crater, is lit by its slope: between out and up.)
                 const float run = dot(lo.position - hi.position, hi.normal), fall = hi.position.y - lo.position.y;
                 if (run > 0.0f && fall > 0.0f) {
                     const Vec3 lean = hi.normal * fall + Vec3{0.0f, run, 0.0f};
-                    hi.normal = lean * (1.0f / length(lean));
+                    const float steep = std::clamp(2.0f * fall / run - 1.0f, 0.0f, 1.0f); // (0 to 27 degrees, 1 from 45)
+                    const Vec3 as = e.normal * (1.0f - steep) + lean * (steep / length(lean));
+                    hi.normal = as * (1.0f / length(as));
                     lo.normal = hi.normal;
                 }
                 mesh.vertices.push_back(hi);
