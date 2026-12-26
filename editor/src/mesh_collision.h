@@ -1,0 +1,110 @@
+// What meshes collide with (sim::MeshShapes): made from the triangles the
+// renderer holds of them, on a worker, once a mesh and way (world::Collision),
+// shared by all that stand there at whatever size.
+//
+//   MeshCollision shapes(library, renderer, physics.world());
+//   physics.set_mesh_shapes(&shapes);
+//
+// What stands still collides by its triangles: all of them up to
+// k_exact_triangles, and of a finer mesh its level of detail just coarse
+// enough (a scan of ten million collides by a few hundred thousand, within
+// k_most_off of its size of where it is drawn). What moves collides by up to
+// k_hulls hulls that follow it (geometry::convex_parts). Leaves, grass and
+// hair do not collide (soft): one walks through a bush and stands on a
+// rock. Nor does a skinned mesh, by itself: it moves otherwise than it stands
+// (hit_targets, ragdolls and limbs are its shapes). Both do when their
+// entity asks for a way of its own.
+#pragma once
+
+#include "giant/core/jobs.h"
+#include "giant/geometry/clusters.h"
+#include "giant/sim/scene_physics.h"
+#include "mesh_library.h"
+
+#include <array>
+#include <memory>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace giant::render {
+class Renderer;
+}
+
+namespace giant::editor {
+
+// Whether a part of a mesh gives way (leaves, grass, hair), by its file's look and name.
+bool soft_part(std::string_view name, const world::Material* look, bool cut_out);
+
+// The triangles of `mesh` with nothing coarser than `error` (mesh units): one whole level of detail,
+// without cracks. Appended, three points' indices each.
+void collision_triangles(const geometry::ClusterMesh& mesh, float error, sim::TriangleShape& out);
+
+class MeshCollision final : public sim::MeshShapes {
+public:
+    static constexpr u32 k_exact_triangles = 1u << 18;
+    static constexpr float k_most_off = 3.0e-4f; // of its bounding radius (finer than it is drawn from any distance)
+    static constexpr u32 k_hull_triangles = 6000; // hulls are made from its level of about as many
+    static constexpr usize k_hulls = 8;
+
+    MeshCollision(const MeshLibrary& library, const render::Renderer& renderer, const sim::PhysicsWorld& physics);
+    ~MeshCollision() override;
+
+    Found find(const std::string& mesh, world::Collision collision, bool moves) override;
+    void take_changed(std::vector<std::string>& out, bool wait) override;
+
+    struct Stats {
+        u32 meshes = 0;      // asked for
+        u32 waiting = 0;     // shapes on their way
+        u32 shapes = 0;      // made
+        u64 triangles = 0;   // in those of triangles
+        u32 failed = 0;      // no shape could be made of it (all its triangles are slivers)
+        float seconds = 0.0f;      // of a worker's time, all in all
+        float longest = 0.0f;      // the longest one took
+    };
+    Stats stats() const;
+
+private:
+    // What is made of a mesh, one each when first asked for.
+    enum Way : u8 { exact, exact_all, hulls, hull, box, ways };
+    struct Made {
+        std::vector<std::shared_ptr<const geometry::ClusterMesh>> of; // held while it is made
+        bool both_sides = false;
+        Way way = exact;
+        sim::PreparedShape shape;
+        u32 triangles = 0;
+        float seconds = 0.0f;
+        std::atomic<bool> done{false};
+        std::atomic<bool> unwanted{false}; // its mesh was read again meanwhile
+    };
+    struct Entry {
+        bool there = false;    // the library has it
+        bool coming = false;   // it is being read
+        std::vector<std::shared_ptr<const geometry::ClusterMesh>> solid, all; // its parts that do not give way, and all
+        bool both_sides = false, all_both_sides = false; // a part of them is drawn from both sides
+        bool skinned = false;
+        float reach = 0.0f; // of its origin
+        std::array<std::shared_ptr<Made>, ways> made;
+    };
+
+    // The library's mesh as it is now, into `e`. False: as before.
+    bool look(const std::string& mesh, Entry& e) const;
+    static void make(Made& made, const sim::PhysicsWorld& physics);
+
+    const MeshLibrary& m_library;
+    const render::Renderer& m_renderer;
+    const sim::PhysicsWorld& m_physics;
+    std::unordered_map<std::string, Entry> m_entries;
+    u64 m_seen = 0; // the library's version
+    void count(const Entry& e) {
+        m_coming += e.coming ? 1u : 0u;
+        m_missing += !e.there && !e.coming ? 1u : 0u;
+    }
+    u32 m_coming = 0, m_missing = 0; // entries being read; neither there nor being read
+    std::vector<std::pair<std::string, std::shared_ptr<Made>>> m_making;
+    float m_seconds = 0.0f, m_longest = 0.0f;
+    WaitGroup m_jobs_done;
+    JobSystem m_jobs{1, JobSystem::Pace::deferred}; // last: its jobs end before the rest goes
+};
+
+} // namespace giant::editor

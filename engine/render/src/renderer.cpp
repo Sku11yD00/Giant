@@ -2322,6 +2322,10 @@ const geometry::ClusterMesh* Renderer::mesh(MeshId id) const {
     return id < m_meshes.size() && m_meshes[id].live ? m_meshes[id].data.get() : nullptr;
 }
 
+std::shared_ptr<const geometry::ClusterMesh> Renderer::shared_mesh(MeshId id) const {
+    return id < m_meshes.size() && m_meshes[id].live ? m_meshes[id].data : nullptr;
+}
+
 std::vector<VoxelProbeLevel> Renderer::probe_voxels(const DVec3& position) const {
     std::vector<VoxelProbeLevel> out;
     for (u32 level = 0; level < m_voxels->levels(); ++level) {

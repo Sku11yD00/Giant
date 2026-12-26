@@ -1,0 +1,311 @@
+// What meshes collide with (MeshCollision): files read, their shapes made on a
+// worker, the scene's mesh entities solid by them.
+#include "../src/editor_commands.h"
+#include "../src/mesh_collision.h"
+#include "../src/physics_state.h"
+
+#include "giant_test.h"
+#include "gltf_test_files.h"
+
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <random>
+#include <string>
+
+using namespace giant;
+using namespace giant::editor;
+using namespace giant::geometry::testing;
+namespace fs = std::filesystem;
+
+namespace {
+
+// A part of a file: triangles (three corners each) in one material (its JSON).
+struct FilePart {
+    std::string material;
+    std::vector<Vec3> corners;
+};
+
+void write_file(const std::string& path, const std::vector<FilePart>& parts) {
+    std::vector<u8> bin;
+    std::string primitives, materials, views, accessors;
+    for (usize i = 0; i < parts.size(); ++i) {
+        const std::vector<Vec3>& c = parts[i].corners;
+        Vec3 lo = c.front(), hi = lo;
+        std::vector<float> values;
+        for (const Vec3& p : c) {
+            lo = {std::min(lo.x, p.x), std::min(lo.y, p.y), std::min(lo.z, p.z)};
+            hi = {std::max(hi.x, p.x), std::max(hi.y, p.y), std::max(hi.z, p.z)};
+            values.insert(values.end(), {p.x, p.y, p.z});
+        }
+        const std::string comma = i == 0 ? "" : ",", n = std::to_string(i);
+        views += comma + R"({"buffer":0,"byteOffset":)" + std::to_string(bin.size()) + R"(,"byteLength":)" + std::to_string(values.size() * 4) + "}";
+        const auto three = [](const Vec3& v) { return std::to_string(v.x) + "," + std::to_string(v.y) + "," + std::to_string(v.z); };
+        accessors += comma + R"({"bufferView":)" + n + R"(,"componentType":5126,"type":"VEC3","count":)" + std::to_string(c.size()) + R"(,"min":[)" + three(lo) + R"(],"max":[)" + three(hi) + "]}";
+        primitives += comma + R"({"attributes":{"POSITION":)" + n + R"(},"material":)" + n + "}";
+        materials += comma + parts[i].material;
+        append(bin, values);
+    }
+    const std::string json = R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],"meshes":[{"primitives":[)" + primitives +
+                             R"(]}],"materials":[)" + materials + R"(],"buffers":[{"byteLength":)" + std::to_string(bin.size()) + R"(}],"bufferViews":[)" + views +
+                             R"(],"accessors":[)" + accessors + "]}";
+    const std::vector<u8> glb = make_glb(json, bin);
+    std::ofstream out(path, std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(glb.data()), static_cast<std::streamsize>(glb.size()));
+}
+
+void add_box(std::vector<Vec3>& out, const Vec3& lo, const Vec3& hi) {
+    const auto corner = [&](int i) { return Vec3{(i & 1) != 0 ? hi.x : lo.x, (i & 2) != 0 ? hi.y : lo.y, (i & 4) != 0 ? hi.z : lo.z}; };
+    constexpr int k_faces[6][4] = {{0, 4, 6, 2}, {1, 3, 7, 5}, {0, 1, 5, 4}, {2, 6, 7, 3}, {0, 2, 3, 1}, {4, 5, 7, 6}};
+    for (const auto& f : k_faces) {
+        for (const int k : {0, 1, 2, 0, 2, 3}) out.push_back(corner(f[k]));
+    }
+}
+
+std::vector<Vec3> box(const Vec3& lo, const Vec3& hi) {
+    std::vector<Vec3> out;
+    add_box(out, lo, hi);
+    return out;
+}
+
+const std::string k_plain = R"({"name":"stone"})";
+
+// The editor's scene, meshes and physics, on the device that draws nothing.
+struct Fixture {
+    fs::path dir;
+    std::unique_ptr<rhi::Device> device;
+    std::unique_ptr<render::Renderer> renderer;
+    std::unique_ptr<MeshLibrary> meshes;
+    EditorState state;
+    PhysicsState physics;
+    std::unique_ptr<MeshCollision> shapes;
+    ai::CommandRegistry commands;
+
+    Fixture() : dir(fs::temp_directory_path() / ("giant_mesh_collision_" + std::to_string(std::random_device{}()))) {
+        fs::create_directories(dir);
+        rhi::DeviceDesc desc;
+        desc.backend = rhi::Backend::null;
+        device = rhi::create_device(desc);
+        renderer = render::Renderer::create(*device);
+        meshes = std::make_unique<MeshLibrary>(renderer.get());
+        shapes = std::make_unique<MeshCollision>(*meshes, *renderer, physics.world());
+        physics.set_mesh_shapes(shapes.get());
+        state.meshes = meshes.get();
+        state.physics = &physics;
+        register_scene_commands(commands, state);
+    }
+    ~Fixture() {
+        physics.set_mesh_shapes(nullptr);
+        std::error_code error;
+        fs::remove_all(dir, error);
+    }
+    std::string file(const char* name) const { return MeshLibrary::normalize((dir / name).generic_string()); }
+    world::EntityId put(const std::string& mesh, const DVec3& at, world::BodyKind body = world::BodyKind::fixed) {
+        world::Entity e;
+        e.shape = world::Shape::mesh;
+        e.mesh = mesh;
+        e.transform.position = at;
+        e.body = body;
+        return state.scene.add(e);
+    }
+    // How far down from `y` over (x, z) something is met; -1: nothing.
+    double down(double x, double y, double z) {
+        physics.flush(state.scene);
+        const std::optional<sim::RayHit> hit = physics.world().raycast({x, y, z}, {0.0f, -1.0f, 0.0f}, 1000.0);
+        return hit ? y - hit->point.y : -1.0;
+    }
+};
+
+} // namespace
+
+GIANT_TEST("mesh collision: a file's walls and fence stop one, its leaves do not, until they are asked to") {
+    Fixture f;
+    const std::string hut = f.file("hut.glb");
+    write_file(hut, {{k_plain, box({-2.0f, 0.0f, -2.0f}, {2.0f, 1.0f, 2.0f})},
+                     {R"({"name":"Fence","alphaMode":"MASK","doubleSided":true})", box({4.0f, 0.0f, -2.0f}, {8.0f, 1.0f, 2.0f})},
+                     {R"({"name":"Oak_Leaves","alphaMode":"MASK","doubleSided":true})", box({-2.0f, 5.0f, -2.0f}, {8.0f, 6.0f, 2.0f})}});
+    GIANT_CHECK(f.meshes->load(hut).mesh != nullptr);
+    const world::EntityId id = f.put(hut, {0.0, 0.0, 0.0});
+    GIANT_CHECK_NEAR(f.down(0.0, 10.0, 0.0), 9.0, 1e-3);
+    GIANT_CHECK_NEAR(f.down(6.0, 10.0, 0.0), 9.0, 1e-3);
+    GIANT_CHECK(f.down(3.0, 10.0, 0.0) < 0.0); // (between them)
+    const auto set = [&](const char* way) { GIANT_CHECK(f.commands.execute("set_entity", {{"id", id}, {"collision", way}}).ok); };
+    set("exact");
+    GIANT_CHECK_NEAR(f.down(3.0, 10.0, 0.0), 4.0, 1e-3);
+    set("hull"); // (round walls and fence)
+    GIANT_CHECK_NEAR(f.down(3.0, 10.0, 0.0), 9.0, 0.02);
+    set("hulls");
+    GIANT_CHECK(f.down(3.0, 10.0, 0.0) < 0.0);
+    GIANT_CHECK_NEAR(f.down(6.0, 10.0, 0.0), 9.0, 0.02);
+    set("box");
+    GIANT_CHECK_NEAR(f.down(3.0, 10.0, 1.9), 9.0, 1e-3);
+    GIANT_CHECK(!f.commands.execute("set_entity", {{"id", id}, {"collision", "round"}}).ok);
+    // Kept with the scene; automatic is not written.
+    const std::string text = world::save_scene(f.state.scene);
+    GIANT_CHECK(text.find("\"collision\"") != std::string::npos);
+    world::Scene again;
+    GIANT_CHECK(!world::load_scene(text, again).has_value() && again.find(id) != nullptr && again.find(id)->collision == world::Collision::box);
+    set("automatic");
+    GIANT_CHECK(world::save_scene(f.state.scene).find("\"collision\"") == std::string::npos);
+    GIANT_CHECK(f.down(3.0, 10.0, 0.0) < 0.0);
+    // One shape a mesh and way, however many stand.
+    const u32 made = f.shapes->stats().shapes;
+    for (int k = 1; k < 50; ++k) f.put(hut, {100.0 * k, 0.0, 0.0});
+    GIANT_CHECK_NEAR(f.down(4900.0, 10.0, 0.0), 9.0, 1e-3);
+    GIANT_CHECK(f.shapes->stats().shapes == made && f.shapes->stats().waiting == 0 && f.shapes->stats().failed == 0);
+}
+
+GIANT_TEST("mesh collision: a file read again, or there only later, is what one stands on") {
+    Fixture f;
+    const std::string rock = f.file("rock.glb");
+    const world::EntityId id = f.put(rock, {0.0, 0.0, 0.0});
+    GIANT_CHECK(f.down(0.0, 10.0, 0.0) < 0.0); // (not read yet)
+    write_file(rock, {{k_plain, box({-1.0f, 0.0f, -1.0f}, {1.0f, 1.0f, 1.0f})}});
+    GIANT_CHECK(!f.meshes->load_later(rock).done);
+    world::SceneChanges none;
+    f.physics.update(f.state.scene, none, 0.0);
+    GIANT_CHECK(f.physics.bodies().ground_waiting(f.state.scene.terrain, {5.0, 0.0, 5.0}) || f.meshes->load_later(rock).done);
+    for (int k = 0; k < 20000 && !f.meshes->load_later(rock).done; ++k) {
+        f.meshes->poll();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    GIANT_CHECK_NEAR(f.down(0.0, 10.0, 0.0), 9.0, 1e-3);
+    write_file(rock, {{k_plain, box({-1.0f, 0.0f, -1.0f}, {1.0f, 3.0f, 1.0f})}});
+    GIANT_CHECK(f.meshes->reload(rock).mesh != nullptr);
+    GIANT_CHECK_NEAR(f.down(0.0, 10.0, 0.0), 7.0, 1e-3);
+    // Over frames too, with nobody waiting for it.
+    write_file(rock, {{k_plain, box({-1.0f, 0.0f, -1.0f}, {1.0f, 5.0f, 1.0f})}});
+    GIANT_CHECK(f.meshes->reload(rock).mesh != nullptr);
+    double met = 0.0;
+    for (int k = 0; k < 5000 && std::fabs(met - 5.0) > 1e-3; ++k) {
+        f.physics.update(f.state.scene, none, 0.0);
+        const std::optional<sim::RayHit> hit = f.physics.world().raycast({0.0, 10.0, 0.0}, {0.0f, -1.0f, 0.0f}, 100.0);
+        met = hit ? 10.0 - hit->point.y : 0.0;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    GIANT_CHECK_NEAR(met, 5.0, 1e-3);
+    GIANT_CHECK(f.state.scene.remove(id));
+    GIANT_CHECK(f.down(0.0, 10.0, 0.0) < 0.0);
+}
+
+GIANT_TEST("mesh collision: what falls does by hulls that follow it") {
+    Fixture f;
+    // A table: something goes under its top.
+    std::vector<Vec3> table = box({-1.0f, 0.9f, -0.5f}, {1.0f, 1.0f, 0.5f});
+    for (const float x : {-0.95f, 0.85f}) {
+        for (const float z : {-0.45f, 0.35f}) add_box(table, {x, 0.0f, z}, {x + 0.1f, 0.9f, z + 0.1f});
+    }
+    const std::string path = f.file("table.glb");
+    write_file(path, {{k_plain, table}});
+    GIANT_CHECK(f.meshes->load(path).mesh != nullptr);
+    world::Entity ground;
+    ground.transform.scale = {50.0f, 1.0f, 50.0f};
+    ground.transform.position = {0.0, -0.5, 0.0};
+    f.state.scene.add(ground);
+    const world::EntityId id = f.put(path, {0.0, 0.5, 0.0}, world::BodyKind::dynamic);
+    f.physics.flush(f.state.scene);
+    f.physics.set_simulating(true);
+    f.physics.run_steps(120);
+    const auto& poses = f.physics.poses();
+    GIANT_CHECK(poses.contains(id));
+    if (!poses.contains(id)) return;
+    GIANT_CHECK_NEAR(poses.at(id).position.y, 0.0, 0.02);
+    // Along the ground through its middle, between the legs: nothing. Its top holds.
+    const std::optional<sim::RayHit> under = f.physics.world().raycast({-5.0, 0.4, 0.0}, {1.0f, 0.0f, 0.0f}, 10.0);
+    GIANT_CHECK(!under.has_value());
+    GIANT_CHECK_NEAR(f.down(0.0, 5.0, 0.0), 4.0, 0.03);
+}
+
+GIANT_TEST("mesh collision: a cave of very many triangles is as it is drawn, made off the frame, and shared") {
+    Fixture f;
+    // A tunnel along x under a hill, its rough walls a grid: 700,000 triangles (fewer unoptimised).
+#ifdef NDEBUG
+    constexpr int k_along = 900, k_round = 390;
+#else
+    constexpr int k_along = 500, k_round = 280;
+#endif
+    const auto radius_at = [](double u, double v) {
+        return 4.0 + 0.5 * std::sin(0.4 * u) + 0.25 * std::sin(1.7 * u + 3.0 * v) + 0.05 * std::sin(9.0 * v + 5.0 * u);
+    };
+    const auto at = [&](int i, int j) {
+        const double u = 90.0 * i / k_along, v = 6.283185307179586 * (j % k_round) / k_round, r = radius_at(u, v);
+        return Vec3{static_cast<float>(u - 45.0), static_cast<float>(r * std::cos(v)), static_cast<float>(r * std::sin(v))};
+    };
+    std::vector<Vec3> c;
+    c.reserve(usize{k_along} * k_round * 6);
+    for (int i = 0; i < k_along; ++i) {
+        for (int j = 0; j < k_round; ++j) {
+            for (const Vec3& p : {at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j), at(i + 1, j + 1), at(i, j + 1)}) c.push_back(p);
+        }
+    }
+    const std::string path = f.file("cave.glb");
+    write_file(path, {{k_plain, c}});
+    GIANT_CHECK(f.meshes->load(path).mesh != nullptr);
+    f.put(path, {1000.0, 0.0, 0.0});
+    // The frames while it is made: none waits for it.
+    const world::SceneChanges changed = f.state.scene.take_changes();
+    f.physics.update(f.state.scene, changed, 0.0);
+    double longest = 0.0;
+    int frames = 0;
+    while (f.shapes->stats().waiting != 0 && frames < 60000) {
+        const auto start = std::chrono::steady_clock::now();
+        f.physics.update(f.state.scene, {}, 0.0);
+        longest = std::max(longest, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+        ++frames;
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    f.physics.update(f.state.scene, {}, 0.0);
+    const MeshCollision::Stats s = f.shapes->stats();
+    GIANT_CHECK(s.shapes == 1 && s.failed == 0 && s.triangles > 20000 && s.triangles <= MeshCollision::k_exact_triangles);
+    // From its middle outward, everywhere: the wall is where it is drawn, and its two ends are open.
+    std::mt19937 rng(5);
+    std::uniform_real_distribution<double> any(0.0, 1.0);
+    double worst = 0.0;
+    int slipped = 0;
+    for (int k = 0; k < 20000; ++k) {
+        const double u = 1.0 + 88.0 * any(rng), v = 6.283185307179586 * any(rng);
+        const std::optional<sim::RayHit> hit =
+            f.physics.world().raycast({1000.0 + u - 45.0, 0.0, 0.0}, {0.0f, static_cast<float>(std::cos(v)), static_cast<float>(std::sin(v))}, 20.0);
+        // (A ray exactly along an edge, to the last bit, may slip between its two triangles.)
+        if (!hit) {
+            ++slipped;
+            continue;
+        }
+        worst = std::max(worst, std::fabs(std::hypot(hit->point.y, hit->point.z) - radius_at(u, v)));
+    }
+    std::printf("  %zu triangles, %llu kept, made in %.2f s, the longest frame %.2f ms, the wall off by %.1f mm at most\n", c.size() / 3,
+                static_cast<unsigned long long>(s.triangles), static_cast<double>(s.seconds), longest, worst * 1000.0);
+    GIANT_CHECK(slipped <= 2);
+    GIANT_CHECK(worst < 0.06);
+    GIANT_CHECK(!f.physics.world().raycast({1000.0, 0.0, 0.0}, {1.0f, 0.0f, 0.0f}, 200.0).has_value());
+#ifdef NDEBUG
+    GIANT_CHECK(longest < 20.0);
+#endif
+}
+
+GIANT_TEST("mesh collision: a skinned mesh does not collide by itself, as a statue it does when asked") {
+    Fixture f;
+    const std::string path = f.file("arm.glb");
+    const std::vector<u8> glb = skinned_arm();
+    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(glb.data()), static_cast<std::streamsize>(glb.size()));
+    GIANT_CHECK(f.meshes->load(path).mesh != nullptr);
+    const world::EntityId id = f.put(path, {0.0, 0.0, 0.0});
+    GIANT_CHECK(f.down(0.0, 10.0, 0.0) < 0.0 && f.physics.bodies().body_of(id) == sim::k_no_body);
+    GIANT_CHECK(f.commands.execute("set_entity", {{"id", id}, {"collision", "box"}}).ok);
+    f.physics.flush(f.state.scene);
+    GIANT_CHECK(f.physics.bodies().body_of(id) != sim::k_no_body);
+}
+
+GIANT_TEST("mesh collision: which parts give way") {
+    world::Material leafy, plain, sheet;
+    leafy.translucency = 0.4f;
+    sheet.two_sided = true;
+    GIANT_CHECK(soft_part("anything", &leafy, false) && soft_part("Oak_LEAVES_01", nullptr, true) && soft_part("grass", &sheet, false));
+    GIANT_CHECK(!soft_part("Grass", &plain, false)); // (a lawn's ground)
+    // Whole words only, and leaves modelled one by one are leaves without being cut out.
+    GIANT_CHECK(soft_part("OakLeaves02", &plain, false) && soft_part("MI_Fern_a", &sheet, false) && soft_part("Pine Needles", nullptr, false));
+    GIANT_CHECK(!soft_part("ChairLegs", &sheet, true) && !soft_part("Furniture", &sheet, true) && !soft_part("Splash_guard", &sheet, true));
+    GIANT_CHECK(!soft_part("fence", &sheet, true) && !soft_part("", nullptr, false) && !soft_part("rock", &plain, false));
+}

@@ -42,6 +42,7 @@
 #include "live_cells.h"
 #include "live_snapshot.h"
 #include "mcp_pump.h"
+#include "mesh_collision.h"
 #include "mesh_library.h"
 #include "asset_index.h"
 #include "asset_thumbnails.h"
@@ -732,6 +733,8 @@ int run(const Options& options) {
     editor::PhysicsState physics;
     state.physics = &physics;
     physics.set_hit_targets(&hit_targets);
+    editor::MeshCollision mesh_collision(meshes, *renderer, physics.world()); // what meshes collide with
+    physics.set_mesh_shapes(&mesh_collision);
     editor::PlayState play(physics);
     state.play = &play;
     editor::AnimationState animation(renderer.get()); // after the renderer: its copies leave first

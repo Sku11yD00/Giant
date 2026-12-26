@@ -2663,6 +2663,8 @@ public:
     u32 far_tiles() const;
     // Null for an unknown or removed id.
     const geometry::ClusterMesh* mesh(MeshId mesh) const;
+    // The same, held for as long as it is wanted (by a worker, past its removal here).
+    std::shared_ptr<const geometry::ClusterMesh> shared_mesh(MeshId mesh) const;
 
     // Records the frame into `target`: an rgba8_srgb render target (the
     // swap chain's back buffer or an offscreen image). Clears it to the

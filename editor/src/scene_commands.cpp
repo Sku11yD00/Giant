@@ -124,6 +124,7 @@ Json entity_json(const Entity& e) {
             {"canopy", e.material.canopy},
             {"visible", e.visible},
             {"body", world::to_string(e.body)}};
+    if (e.shape == world::Shape::mesh || e.collision != world::Collision::automatic) j["collision"] = world::to_string(e.collision);
     j["grime"] = grime_json(e.material.grime);
     if (e.mass != 0.0f) {
         j["mass"] = e.mass; // kept for a dynamic body (a fixed one keeps it for when it is made dynamic)
@@ -658,8 +659,15 @@ Json entity_properties() {
          {{"enum", {"fixed", "dynamic", "none"}},
           {"description", "Physics: fixed collides and never moves (the default), dynamic falls and is "
                           "pushed while simulating (a crate, a boulder), none does not collide. Cubes, "
-                          "spheres, planes and kits collide; meshes and decals do not yet. A kit stays "
+                          "spheres, planes, meshes (see `collision`) and kits collide; decals do not. A kit stays "
                           "fixed."}}},
+        {"collision",
+         {{"enum", {"automatic", "exact", "hulls", "hull", "box"}},
+          {"description", "What a mesh collides with. automatic (the default): exact while it stands still, hulls "
+                          "where it falls, swings or is moved by a cutscene; its leaves, grass and hair do not collide, nor "
+                          "does a skinned mesh. exact: its triangles, leaves and all, so doorways and tunnels are open (what "
+                          "moves takes hulls still). hulls: up to eight rounded shapes that follow it. hull: one drawn tight "
+                          "round it. box: its box. body none: nothing."}}},
         {"mass", number(0, world::k_max_body_mass,
                         "Kilograms, for a dynamic body. Default 0: from its size, as water.")},
     };
@@ -909,6 +917,9 @@ std::string apply_fields(const Json& args, Entity& e, EditorState& state) {
         e.body = world::body_from_string(args["body"].get<std::string>()).value_or(e.body);
     }
     if (args.contains("mass")) e.mass = args["mass"].get<float>();
+    if (args.contains("collision")) {
+        e.collision = world::collision_from_string(args["collision"].get<std::string>()).value_or(e.collision);
+    }
     if (e.shape == world::Shape::kit && (args.contains("shape") || args.contains("kit"))) {
         if (e.kit.empty()) {
             return "shape kit needs a kit: give kit, e.g. \"house\" (list_kits shows them)";

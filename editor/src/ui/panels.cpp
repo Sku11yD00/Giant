@@ -2604,7 +2604,7 @@ void EditorPanels::draw_properties() {
         }
         cards.end();
     }
-    if (cards.begin("Physics", icons::atom, {"Body", "Swings", "Hangs below", "Hinge", "Swing weight", "Swing limit"})) {
+    if (cards.begin("Physics", icons::atom, {"Body", "Collision", "Swings", "Hangs below", "Hinge", "Swing weight", "Swing limit"})) {
         {
             // How it collides: fixed, falls (while simulating), or not at all.
             const char* bodies[] = {"fixed", "dynamic", "none"};
@@ -2612,6 +2612,12 @@ void EditorPanels::draw_properties() {
             if (Cards::reset_dot(e->body != world::BodyKind::fixed, "Body")) set("body", "fixed");
             if (ImGui::Combo("Body", &body, bodies, IM_ARRAYSIZE(bodies))) {
                 set("body", std::string(bodies[body]));
+            }
+            if (e->shape == world::Shape::mesh && e->body != world::BodyKind::none) {
+                const char* ways[] = {"automatic", "exact", "hulls", "hull", "box"};
+                int way = static_cast<int>(e->collision);
+                if (Cards::reset_dot(e->collision != world::Collision::automatic, "Collision")) set("collision", "automatic");
+                if (ImGui::Combo("Collision", &way, ways, IM_ARRAYSIZE(ways))) set("collision", std::string(ways[way]));
             }
         }
         if (sim::can_swing(e->shape)) {

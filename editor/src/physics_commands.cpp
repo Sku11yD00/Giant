@@ -11,6 +11,7 @@
 #include "audio_state.h"
 #include "game_menus.h"
 #include "game_saves.h"
+#include "mesh_collision.h"
 #include "physics_state.h"
 #include "hit_targets.h"
 #include "lakes_filling.h"
@@ -119,6 +120,14 @@ Json marks_json(const PhysicsState& p) {
     return out;
 }
 
+// The shapes made for meshes to collide with.
+Json mesh_shapes_json(const PhysicsState& p, const sim::ScenePhysicsStats& s) {
+    if (p.mesh_shapes() == nullptr) return nullptr;
+    const MeshCollision::Stats m = p.mesh_shapes()->stats();
+    return {{"meshes", m.meshes},       {"shapes", m.shapes},   {"triangles", m.triangles}, {"waiting", m.waiting},
+            {"entities_waiting", s.meshes_waiting}, {"failed", m.failed}, {"seconds", m.seconds},     {"longest", m.longest}};
+}
+
 Json physics_json(const EditorState& state) {
     const PhysicsState& p = *state.physics;
     const sim::PhysicsStats w = p.world().stats();
@@ -137,6 +146,7 @@ Json physics_json(const EditorState& state) {
             {"driven", p.driven()},
             {"ground_tiles", s.tile_bodies},
             {"not_colliding", s.not_colliding},
+            {"mesh_shapes", mesh_shapes_json(p, s)},
             {"refused", s.refused},
             {"waiting", s.waiting},
             {"ground_waiting", s.tiles_waiting},

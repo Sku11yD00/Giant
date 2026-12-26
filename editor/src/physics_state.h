@@ -42,6 +42,7 @@
 namespace giant::editor {
 
 class LiveReport;
+class MeshCollision;
 
 class PhysicsState {
 public:
@@ -411,6 +412,9 @@ public:
     }
 
     sim::PhysicsWorld& world() { return m_physics; }
+    // What meshes collide with (null: they do not). To outlive the last update.
+    void set_mesh_shapes(MeshCollision* shapes);
+    const MeshCollision* mesh_shapes() const { return m_mesh_shapes; }
     const sim::PhysicsWorld& world() const { return m_physics; }
     const sim::ScenePhysics& bodies() const { return m_bodies; }
     // Kits' pieces with nothing left that would bear (burnt through: FireState).
@@ -478,6 +482,7 @@ private:
     void mark_blast(const DVec3& point, float radius, float impulse);
     std::deque<ShotHit> m_recent;
     const HitTargets* m_targets = nullptr;
+    const MeshCollision* m_mesh_shapes = nullptr;
     u64 m_scene = 0;
     const world::Scene* m_scene_at = nullptr; // as last noticed (the editor's scene outlives this)
     u64 m_damage_edits = ~u64{0};             // the scene's kept damage the forest follows

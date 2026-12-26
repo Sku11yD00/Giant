@@ -1,5 +1,7 @@
 #include "physics_state.h"
 
+#include "mesh_collision.h"
+
 #include "live_snapshot.h"
 
 #include "giant/geometry/chop.h"
@@ -338,6 +340,11 @@ void PhysicsState::notice_scene(const world::Scene& scene) {
     } else {
         m_forest.clear();
     }
+}
+
+void PhysicsState::set_mesh_shapes(MeshCollision* shapes) {
+    m_mesh_shapes = shapes;
+    m_bodies.set_mesh_shapes(shapes);
 }
 
 void PhysicsState::set_simulating(bool on) {
