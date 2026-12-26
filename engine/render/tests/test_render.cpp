@@ -11345,7 +11345,7 @@ GIANT_TEST("render: d3d12 skin keeps its freckles under the spread light, and sh
     };
     const double face_on = shine(90.0, 0.6f, 10.0f);
     const double along = shine(10.0, 0.6f, 1.0f);
-    const double wet = shine(10.0, 0.1f, 0.0003f);
+    const double wet = shine(10.0, 0.1f, 0.002f);
     GIANT_CHECK(face_on > 0.6 && face_on < 0.8);
     GIANT_CHECK(along > 0.4 && along < 0.62);
     GIANT_CHECK(wet > 0.9 && wet < 1.05);

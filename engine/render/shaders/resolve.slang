@@ -881,7 +881,7 @@ float3 shade(Extras e, Frame f, float3 world, float3 n, float3 base, float rough
     const float3 fss_ess = f0 * ab.x + f90 * ab.y;
     const float ess = ab.x + ab.y;
     const float ems = 1.0 - ess;
-    const float3 f_avg = f0 + (1.0 - f0) / 21.0;
+    const float3 f_avg = f0 + (f90 - f0) / 21.0;
     const float3 fms_ems = fss_ess * f_avg * ems / (1.0 - ems * f_avg);
 
     float3 color;
@@ -2176,7 +2176,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 if (sky_on && !lighting_view) {
                     float far_puddle;
                     float far_covered;
-                    weather_surface(sky, world, 0.0, albedo, far_rough, far_metal, far_n, vn, far_pixel, far_puddle, far_covered);
+                    float far_film;
+                    weather_surface(sky, world, 0.0, albedo, far_rough, far_metal, far_n, vn, far_pixel, far_puddle, far_covered, far_film);
                     // (No normal map's spread out here to widen a wet film's highlight: on the
                     // voxels' stepped tops it would be a hard glint that crawls.)
                     far_rough = max(far_rough, 0.3);
@@ -2419,12 +2420,13 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     // and a cone on every wet pixel would cost the frame what a storm must
     // not (the wet gloss shows in the screen's reflections and the sky's).
     const float dry_rough = rough;
+    float film = decal_wet; // how wet it is (0 to 1)
     if (sky_on && !lighting_view) {
         // wet (the rain's or a wet decal's), puddles, snow
         const float across_ground = pixel_size / max(abs(dot(surface_n, from_eye)) / max(eye_distance, 1e-6), 0.1);
         float puddle;
         float covered;
-        weather_surface(sky, world, decal_wet, base, rough, metal, n, surface_n, across_ground, puddle, covered);
+        weather_surface(sky, world, decal_wet, base, rough, metal, n, surface_n, across_ground, puddle, covered, film);
         // (Snow and standing water fill the hollows the ground layers' occlusion images shade.)
         layer_occlusion = lerp(layer_occlusion, 1.0, covered);
         // (Standing water is flat however bumpy what is under it: its highlights as sharp as its mirror.)
@@ -2669,9 +2671,9 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     }
     if (lobes.on) {
         // Skin's highlight: weaker than plastic's face on, and no bright glaze along its edges
-        // unless it is smooth as wet skin is.
+        // unless it is wet (rain's film leaves it rougher than k_skin_dry_rough) or as smooth.
         lobes.f0 = k_skin_f0;
-        lobes.f90 = lerp(1.0, k_skin_f90, smoothstep(k_skin_wet_rough, k_skin_dry_rough, rough));
+        lobes.f90 = lerp(1.0, k_skin_f90, smoothstep(k_skin_wet_rough, k_skin_dry_rough, rough) * (1.0 - saturate(film)));
     }
     float3 diffuse_sun;
     float3 diffuse_lamps;
@@ -2731,7 +2733,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     if (shadow_view_on) {
         o.radiance = float4(shadow_seen, 0.0); // (as written: no exposure, bloom or tone curve)
     }
-    if (scatter_strength > 0.0) {
+    // (The highlights' and the bounce light's views show those alone.)
+    if (scatter_strength > 0.0 && f.debug_view != k_view_specular && f.debug_view != k_view_bounce) {
         o.skin_color = skin_color_after(base * (1.0 - saturate(metal)));
         o.subsurface = float4(min(spread_light * through / o.skin_color, float3(60000.0, 60000.0, 60000.0)), scatter);
     }
