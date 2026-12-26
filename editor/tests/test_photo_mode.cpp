@@ -1,6 +1,7 @@
 // Photo mode: begun and ended by command (refused out of play), the view
 // flown by keys and mouse within its reach, zoomed, tilted, focused, handed
 // back as it was; bad numbers held; a frame's work small.
+#include "../src/cutscene_state.h"
 #include "../src/editor_commands.h"
 #include "../src/large_photo.h"
 #include "../src/photo_mode.h"
@@ -202,6 +203,18 @@ GIANT_TEST("photo mode: the mouse turns it (finer zoomed in), the wheel zooms, k
     GIANT_CHECK(!photo.handle_input({key(Key::p, true, true)}, keys, binds).leave && !photo.handle_input({key(Key::p, false)}, keys, binds).leave);
     GIANT_CHECK(keys.set_bind("p", Key::o, binds).empty());
     GIANT_CHECK(!photo.handle_input({key(Key::p, true)}, keys, binds).leave && photo.handle_input({key(Key::o, true)}, keys, binds).leave);
+    // On a pad's B (the player freed it and put it there): it leaves, and is not the size.
+    std::vector<world::KeyBind> on_pad(1);
+    on_pad[0].key = "pad_b";
+    on_pad[0].command = "set_photo_mode";
+    PlayerKeys freed = PlayerKeys::defaults();
+    for (auto& of : freed.actions) {
+        for (Key& k : of) {
+            if (k == Key::pad_b) k = Key::unknown;
+        }
+    }
+    const PhotoMode::Asked by_pad = photo.handle_input({key(Key::pad_b, true)}, freed, on_pad);
+    GIANT_CHECK(by_pad.leave && !by_pad.sized);
     // The mouse at the player's own speed.
     photo.end();
     photo.begin(camera);
@@ -405,6 +418,31 @@ GIANT_TEST("large photo: settled once nothing came in for some frames; what neve
     GIANT_CHECK(s.gave_up() && frames == ViewSettle::k_most);
 }
 
+GIANT_TEST("large photo: of one moment, no longer it once another scene opens or a cutscene begins, ends or is another") {
+    EditorState state;
+    CutsceneState cutscenes;
+    state.cutscenes = &cutscenes;
+    for (const char* name : {"a", "b"}) {
+        world::Cutscene film;
+        film.name = name;
+        film.seconds = 5.0;
+        state.scene.cutscenes.push_back(film);
+    }
+    LargePhotoJob still, filmed;
+    note_photo_subject(state, still);
+    GIANT_CHECK(photo_subject_gone(state, still) == nullptr);
+    GIANT_CHECK(cutscenes.play(state.scene, "a", 0.0, 0.0f).empty());
+    GIANT_CHECK(photo_subject_gone(state, still) != nullptr);
+    note_photo_subject(state, filmed);
+    GIANT_CHECK(photo_subject_gone(state, filmed) == nullptr);
+    GIANT_CHECK(cutscenes.play(state.scene, "b", 0.0, 0.0f).empty());
+    GIANT_CHECK(photo_subject_gone(state, filmed) != nullptr);
+    cutscenes.cancel();
+    GIANT_CHECK(photo_subject_gone(state, filmed) != nullptr && photo_subject_gone(state, still) == nullptr);
+    ++state.scene_generation;
+    GIANT_CHECK(photo_subject_gone(state, still) != nullptr);
+}
+
 GIANT_TEST("large photo stress: taken, cancelled at every stage, refused twice at once; no file left empty, no memory kept (null device)") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::null;
@@ -478,6 +516,12 @@ GIANT_TEST("large photo stress: taken, cancelled at every stage, refused twice a
         }
         writer.wait();
         GIANT_CHECK(!large.running() && large.gave_up() && frames >= 15 && frames < 25 && std::filesystem::file_size(folder / "slow.png") > 100);
+        // A PC that slept in the middle of it: that is no time drawn.
+        GIANT_CHECK(large.start(job("slept")).empty());
+        large.settle(500, 3600.0);
+        large.settle(400, 3600.0);
+        GIANT_CHECK(large.taking() && !large.gave_up());
+        large.cancel("enough");
         // The program ended: one drawn is written, one not leaves nothing; none under way is nothing to do.
         GIANT_CHECK(large.start(job("last")).empty());
         while (large.taking()) frame(large, 0);

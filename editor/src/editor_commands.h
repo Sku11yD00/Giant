@@ -172,6 +172,7 @@ class CameraRigs;
 class PhotoMode;
 class PhotoWriter;
 class LargePhoto;
+struct LargePhotoJob;
 class TriggerState;
 class UseState;
 class CheckpointState;
@@ -824,6 +825,10 @@ void register_photo_commands(ai::CommandRegistry& registry, EditorState& state);
 // player is told on beginning. Empty: begun; else why not (not playing, a menu open, a cutscene has
 // the view).
 std::string begin_photo_mode(EditorState& state, float reach);
+// What a larger picture is of, noted as it is asked for; and why it is no longer that (a string that
+// lives for ever; null: it still is): another scene, play begun or stopped, a menu, a cutscene, a loaded game.
+void note_photo_subject(const EditorState& state, LargePhotoJob& job);
+const char* photo_subject_gone(const EditorState& state, const LargePhotoJob& job);
 // The picture size chosen in photo mode, said on the game's UI in pixels (what the card has room for).
 void say_photo_size(EditorState& state);
 // Encodes and writes pictures on a thread of its own, one at a time; the program's end waits for

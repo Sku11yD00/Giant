@@ -70,6 +70,7 @@ struct LargePhotoJob {
     bool playing = false;
     u32 menu = 0;  // the game menu open (GameMenus::Menu)
     u64 loads = 0; // games loaded
+    std::string cutscene; // the one playing (none: empty)
 };
 
 class LargePhoto {
@@ -90,6 +91,7 @@ public:
     // While taking, before the frame is drawn: how much was still coming in for the frame before.
     // (Past k_most_seconds of it, taken as it is: a frame may take a slow card a quarter of a second.)
     static constexpr double k_most_seconds = 15.0;
+    static constexpr double k_most_frame = 1.0; // (a frame counts for no more: a PC that slept is no time drawn)
     void settle(u64 busy, double seconds = 0.0);
     // The frame about to be drawn is the one kept.
     bool keeps() const { return m_keep; }

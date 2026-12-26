@@ -88,7 +88,9 @@ PhotoMode::Asked PhotoMode::handle_input(const std::vector<platform::InputEvent>
                 asked.sized = true;
             };
             // (A pad's B is the size, also with a move on it: its triggers sink and rise here.)
-            if (e.key == Key::pad_b) {
+            // (Not when it is the key photo mode is left by, below.)
+            const world::KeyBind* const on_it = e.key == Key::pad_b ? keys.bind_of(e.key, binds) : nullptr;
+            if (e.key == Key::pad_b && (on_it == nullptr || on_it->command != "set_photo_mode")) {
                 if (e.down && !e.repeat) next_size();
                 break;
             }

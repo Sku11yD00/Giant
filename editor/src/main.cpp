@@ -1083,6 +1083,11 @@ int run(const Options& options) {
     // frame) is cleared first: the panels over nothing, the scene in the export's image alone.
     std::vector<rhi::UiVertex> large_ui_vertices; // (scaled_ui's)
     std::vector<rhi::UiDrawCommand> large_ui_commands;
+    // A picture larger than the window is of one moment: given up when what it shows is another's.
+    const auto still_of_it = [&] {
+        if (!large_photo.taking()) return;
+        if (const char* gone = editor::photo_subject_gone(state, large_photo.job())) large_photo.cancel(gone);
+    };
     const auto record_frame = [&](rhi::CommandList& cmd, rhi::TextureHandle scene_target, rhi::TextureHandle ui_target) {
         mark(editor::FramePhase::other);
         // (A picture larger than the window being taken: from where it was asked for, all that comes in
@@ -1094,7 +1099,8 @@ int run(const Options& options) {
         travel.update(state.scene, travel_clock.run, travel_clock.seconds);
         mark(editor::FramePhase::travel);
         // The one followed keeps the camera by it, where it is this frame (follow_person; play ends it).
-        editor::follow_person_camera(state);
+        // (Not in a larger picture: it keeps the view it was asked from.)
+        if (!for_large) editor::follow_person_camera(state);
         // What the people hear of the noises made (a share of the people a frame while any spreads),
         // and who sees the player (at the camera: its eyes while playing).
         // (A screenshot's frame does not look or listen again.)
@@ -1241,7 +1247,7 @@ int run(const Options& options) {
         // very frame, the exported one too.
         if (cutscenes.drives_camera()) {
             cutscenes.aim(state.scene);
-            cutscenes.apply_camera(state.camera);
+            if (!for_large) cutscenes.apply_camera(state.camera);
         }
         // Photo mode: this frame is drawn from its view; the game's camera is the player's again after.
         const editor::PhotoMode& shown_photo = for_large ? large_photo.job().mode : photo;
@@ -1736,10 +1742,7 @@ int run(const Options& options) {
         }
         // A picture larger than the window: its pixels to the writer once the GPU is done with them; given
         // up when another scene is opened under it.
-        if (large_photo.taking() && large_photo.job().scene_generation != state.scene_generation) large_photo.cancel("another scene was opened");
-        if (large_photo.taking() && large_photo.job().playing != play.playing()) large_photo.cancel("play began or stopped");
-        if (large_photo.taking() && large_photo.job().loads != saves.status().loads) large_photo.cancel("a game was loaded");
-        if (large_photo.taking() && large_photo.job().menu != static_cast<u32>(menus.menu())) large_photo.cancel("a menu was opened or closed");
+        still_of_it();
         if (large_photo.poll(photo_writer)) {
             photo.taken();
             game_ui.toast("{#photo.saved}", 2.0);
@@ -2563,6 +2566,7 @@ int run(const Options& options) {
         // A pre-roll or settle frame is drawn there too, not captured (what the renderer streams and
         // steps goes on).
         const bool export_frame = cutscene_export.capturing();
+        still_of_it(); // (what this very frame's keys, panels and commands did too)
         const bool export_drawn = export_frame || cutscene_export.drawn_not_captured();
         const rhi::TextureHandle window_image = unseen ? unseen_image : swap_chain->current_texture();
         record_frame(*cmd,

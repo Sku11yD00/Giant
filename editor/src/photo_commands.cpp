@@ -3,6 +3,7 @@
 #include "asset_thumbnails.h"
 #include "cutscene_export.h"
 #include "cutscene_state.h"
+#include "cutscene_state.h"
 #include "editor_commands.h"
 #include "game_ui.h"
 #include "game_menus.h"
@@ -164,6 +165,24 @@ void say_photo_size(EditorState& state) {
     state.game_ui->toast("{#photo.size} " + size_text(state.window->pixel_width() * scale, state.window->pixel_height() * scale), 2.0);
 }
 
+void note_photo_subject(const EditorState& state, LargePhotoJob& job) {
+    job.scene_generation = state.scene_generation;
+    job.playing = state.play != nullptr && state.play->playing();
+    job.menu = state.menus != nullptr ? static_cast<u32>(state.menus->menu()) : 0;
+    job.loads = state.saves != nullptr ? state.saves->status().loads : 0;
+    job.cutscene = state.cutscenes != nullptr && state.cutscenes->playing() ? state.cutscenes->cutscene().name : std::string();
+}
+
+const char* photo_subject_gone(const EditorState& state, const LargePhotoJob& job) {
+    if (job.scene_generation != state.scene_generation) return "another scene was opened";
+    if (job.playing != (state.play != nullptr && state.play->playing())) return "play began or stopped";
+    if (job.loads != (state.saves != nullptr ? state.saves->status().loads : 0)) return "a game was loaded";
+    if (job.menu != (state.menus != nullptr ? static_cast<u32>(state.menus->menu()) : 0)) return "a menu was opened or closed";
+    const bool film = state.cutscenes != nullptr && state.cutscenes->playing();
+    if (film ? job.cutscene != state.cutscenes->cutscene().name : !job.cutscene.empty()) return "a cutscene began or ended";
+    return nullptr;
+}
+
 std::string begin_photo_mode(EditorState& state, float reach) {
     if (state.photo == nullptr) return "photo mode is not available here";
     if (state.photo->on()) return {};
@@ -274,7 +293,7 @@ void register_photo_commands(ai::CommandRegistry& registry, EditorState& state) 
          "returns; get_photo_mode `writing` counts those still to come). A "
          "larger one is drawn over the next frames, finer detail coming in, the game standing still meanwhile "
          "(`taking`: true; get_photo_mode's `taking` is gone and `pictures` one more once it is done; one at a time; given up by `cancel` true, by play "
-         "stopped, a menu opened or closed, a game loaded or another scene), "
+         "stopped, a menu opened or closed, a cutscene begun or ended, a game loaded or another scene), "
          "at the largest scale the graphics card has room for (`asked_scale` when that is less); what glows, blurs and grains "
          "is as wide as on the screen. Returns `saved_to`, `width`, `height`, "
          "and, unless larger, with `preview` (default true) the picture scaled to at most `max_width` (default 1024) to look at.",
@@ -333,10 +352,7 @@ void register_photo_commands(ai::CommandRegistry& registry, EditorState& state) 
                  if (state.photo != nullptr) job.mode = *state.photo;
                  job.camera = state.camera;
                  job.ui = args.value("ui", !in_photo_mode);
-                 job.scene_generation = state.scene_generation;
-                 job.playing = state.play != nullptr && state.play->playing();
-                 job.menu = state.menus != nullptr ? static_cast<u32>(state.menus->menu()) : 0;
-                 job.loads = state.saves != nullptr ? state.saves->status().loads : 0;
+                 note_photo_subject(state, job);
                  if (std::string why = state.large_photo->start(std::move(job)); !why.empty()) return CommandResult::failure(std::move(why));
                  {
                      std::ofstream holds(path, std::ios::binary); // (kept at once, as below)

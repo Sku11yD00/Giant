@@ -7174,7 +7174,7 @@ GIANT_TEST("render: d3d12 a picture larger than the screen glows, blurs and refl
         t.width = k_w * 4;
         t.height = k_h * 4;
         t.format = rhi::Format::rgba8_srgb;
-        t.usage = rhi::TextureUsage::render_target;
+        t.usage = rhi::TextureUsage::render_target | rhi::TextureUsage::sampled;
         const rhi::TextureHandle picture = device->create_texture(t);
         t.width = k_w;
         t.height = k_h;
@@ -7197,7 +7197,7 @@ GIANT_TEST("render: d3d12 a picture larger than the screen glows, blurs and refl
                 if (hdr) {
                     u32 bits = 0;
                     std::memcpy(&bits, seen.data() + at * 4, 4);
-                    // (200 nits are 0.58 of PQ; the wide gamut takes some of red's share to green.)
+                    // (By hand 568, 526, 322: the wide gamut takes some of red's share to green.)
                     const u32 red = bits & 1023u, green = (bits >> 10) & 1023u, blue = (bits >> 20) & 1023u;
                     GIANT_CHECK(red > 540 && red < 600 && green > 480 && green < red && blue < green);
                 } else {

@@ -69,7 +69,7 @@ LargePhoto::~LargePhoto() {
 
 void LargePhoto::settle(u64 busy, double seconds) {
     if (!taking()) return;
-    if (std::isfinite(seconds) && seconds > 0.0) m_seconds += seconds;
+    if (std::isfinite(seconds) && seconds > 0.0) m_seconds += std::min(seconds, k_most_frame);
     m_keep = m_settle.settled(busy) || (m_seconds >= k_most_seconds && m_settle.frames() > 1);
 }
 
