@@ -2478,6 +2478,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     // and a cone on every wet pixel would cost the frame what a storm must
     // not (the wet gloss shows in the screen's reflections and the sky's).
     const float dry_rough = rough;
+    float3 specks = float3(0.0, 0.0, 0.0);
     if (sky_on && !lighting_view) {
         // wet (the rain's or a wet decal's), puddles, snow
         const float across_ground = pixel_size / max(abs(dot(surface_n, from_eye)) / max(eye_distance, 1e-6), 0.1);
@@ -2495,6 +2496,11 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         // (Snow fills potholes and cracks: their walls shade nothing any more, and what is left of their
         // relief after the snow took half goes too.)
         const float filled = covered > puddle ? covered : 0.0;
+#if SPECKS == 1
+        specks = float3(s.laid ? 1.0 : 0.0, covered, saturate(surface_n.y));
+#elif SPECKS == 2
+        specks = float3(open_sky(sky, world, undecaled_n), saturate(decal_low * 6.0), frac(world.y));
+#endif
         decal_sun = lerp(decal_sun, 1.0, filled);
         n = safe_normalize(n - decal_relief * (filled * (1.0 - 0.5 * filled)), surface_n);
         // (Snow and standing water fill the hollows the ground layers' occlusion images shade.)
@@ -2762,6 +2768,9 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     const float3 spread_light = (diffuse_sun + diffuse_lamps) * scatter_strength;
     color -= spread_light;
     // The light's parts alone (debug views; skin's spread light is left out of them).
+#if SPECKS > 0
+    color = specks;
+#endif
     const float3 mirrored = max(color + spread_light - diffuse_sun - diffuse_lamps - emissive, float3(0.0, 0.0, 0.0));
     if (f.debug_view == k_view_diffuse) {
         color -= mirrored;

@@ -1482,6 +1482,25 @@ def main() -> int:
             shot(f"{tag}_trail_walk", [cart[16]["x"], 1.7, cart[16]["z"]], [c["x"], 0, c["z"]])
             shot(f"{tag}_trail_above", [c["x"], 7, c["z"]], [c["x"] + 0.5, 0, c["z"] + 0.2])
         dry = {"precipitation": 0, "wetness": 0, "snow_cover": 0, "ice": 0, "temperature": 15, "cloud_cover": 0.3}
+        if os.environ.get("TRAILS_T") == "specks":
+            tool("set_time", {"on": True, "hours": 11, "day": 20, "latitude": 48, "speed": 0.0})
+            tool("set_weather", {**dry, "snow_cover": 1.0, "temperature": -5, "cloud_cover": 0.0})
+            time.sleep(4.0)
+            for wear in ("wear", "no_wear"):
+                if wear == "no_wear":
+                    for step in steps:
+                        if step.get("wear"):
+                            step["wear"] = 0.0
+                    tool("set_ground_recipe", {"steps": steps})
+                    time.sleep(3.0)
+                shot(f"specks_{wear}_walk", [main_path[10]["x"], 1.7, main_path[10]["z"]], [b["x"], 0, b["z"]])
+                shot(f"specks_{wear}_bend", [main_path[11]["x"], 1.7, main_path[11]["z"]], [b["x"], 0, b["z"]])
+                shot(f"specks_{wear}_cross", [-6, 3, -62], [5, 0, -49])
+                shot(f"specks_{wear}_cross_near", [-3, 2.0, -58.5], [5, 0, -49])
+                shot(f"specks_{wear}_cross_left", [-6, 2.0, -60], [-2, 0, -44])
+                shot(f"specks_{wear}_cross_right", [-2, 2.0, -58], [9, 0, -52])
+                shot(f"specks_{wear}_cross_above", [0, 16, -50], [0.5, 0, -49.8])
+            return
         if os.environ.get("TRAILS_T") == "snow":
             # (Only tyre tracks in snow, from its first dusting to deep, in a low winter sun and under cloud,
             # to lay beside photographs; and what the tracks cost.)
