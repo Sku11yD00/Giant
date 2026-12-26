@@ -6,12 +6,12 @@ pinned to an exact version and listed here before it is used.
 | Library | Version | Licence | Used by | Added in |
 | --- | --- | --- | --- | --- |
 | [SDL3](https://github.com/libsdl-org/SDL) | 3.2.24 (`a8589a8`) | zlib | platform (windows, input) | N0 part 2 |
-| [nlohmann/json](https://github.com/nlohmann/json) | 3.12.0 (release archive, SHA-256 pinned) | MIT | ai (commands, MCP server), editor through ai | N0 part 3 |
+| [nlohmann/json](https://github.com/nlohmann/json) | 3.12.0 (`55f9368`) | MIT | ai (commands, MCP server), editor through ai | N0 part 3 |
 | [Dear ImGui](https://github.com/ocornut/imgui) (docking) | 1.92.9b (`b48d1af`) | MIT | editor (panels) | N0 part 3 |
 | [ImGuizmo](https://github.com/CedricGuillemet/ImGuizmo) (`ImGuizmo.cpp` only) | `5b473bc` (2026-11-24) | MIT | editor (move, turn and size handles in the viewport) | Editor UI piece 2 |
 | [meshoptimizer](https://github.com/zeux/meshoptimizer) (with `demo/clusterlod.h`) | 1.3 (`9e1f07b`) | MIT | geometry (clusters, simplification, cluster LOD) | N1 part 2 |
 | [cgltf](https://github.com/jkuhlmann/cgltf) | 1.15 (`360db1a`) | MIT | geometry (glTF 2.0 import) | N1 part 2 |
-| [ufbx](https://github.com/ufbx/ufbx) | 0.21.2 (`6bdef5f`) | MIT or public domain | geometry (FBX import) | Character Creator import |
+| [ufbx](https://github.com/ufbx/ufbx) | 0.21.2 (`6ecd617`) | MIT or public domain | geometry (FBX import) | Character Creator import |
 | [SMAA](https://github.com/iryoku/smaa) area and search textures | `71c806a` | MIT | render (edge anti-aliasing; the shader is our own port) | N1 part 6 |
 | [three.js](https://github.com/mrdoob/three.js) `RectAreaLightTexturesLib.js` (the LTC fits of [selfshadow/ltc_code](https://github.com/selfshadow/ltc_code)) | r187 (`7e89746`, SHA-256 pinned) | MIT | render (rect lights' LTC table; the shading is our own) | looks part 3 |
 | [Slang](https://github.com/shader-slang/slang) compiler | 2026.19 (release binaries, SHA-256 pinned) | Apache 2.0 with LLVM exception | build time: compiles shaders | N1 part 1 |

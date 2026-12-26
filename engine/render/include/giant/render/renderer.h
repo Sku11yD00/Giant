@@ -292,6 +292,9 @@ struct SkinLook {
     float detail_tiling = 16.0f; // 1 to 256
     float detail_strength = 1.0f; // 0 to 1: how deep its bumps are, of the map's
     float gloss = 1.0f; // 0 to 1: roughness 1 - gloss * (1 - the material's) (world::SkinLook::gloss)
+    // The roughness texture's second channel is not metal but how much of its highlights and
+    // reflections the skin keeps there (world::SkinShine).
+    bool shine = false;
     TextureId displacement = k_no_texture;
     float displacement_depth = 0.0f; // mesh units (0 to 1)
     u32 relief_levels = 5;           // 0 to 6
@@ -625,6 +628,13 @@ struct FoliageKind {
     // for a kind whose mask keeps it out of water alone (no area, outline or erased dabs), which
     // stands on to the horizon.
     bool far_without_mask = false;
+    // A plant grown in parts is a kind a part, in the same places. One of them alone counts in the
+    // shade blades throw on the ground (`counts`), or the plant would shade over and over; the far
+    // ground takes each part's colour by its share of the plant's surface (`share`, all of a plant's
+    // adding to 1), lit as blades where any part is (`among_blades`).
+    bool counts = true;
+    float share = 1.0f;
+    bool among_blades = false;
     bool operator==(const FoliageKind&) const = default;
 };
 inline constexpr u32 k_max_foliage_kinds = 16;
@@ -2557,7 +2567,10 @@ public:
     // reads nothing of a renderer's and may run on any thread; add_mesh
     // then only makes its buffers (the size of its cluster tables, not of
     // its triangles). None, and k_no_mesh, for a mesh add_mesh refuses.
-    static std::shared_ptr<PreparedMesh> prepare_mesh(geometry::ClusterMesh mesh);
+    // `top`: how high the thing it is a part of stands, where that is higher than its own highest
+    // corner: sway bends by the height over the foot as a share of it, so a plant's stem, leaves
+    // and flowers, each a mesh, bend as one only when they share it.
+    static std::shared_ptr<PreparedMesh> prepare_mesh(geometry::ClusterMesh mesh, float top = 0.0f);
     MeshId add_mesh(std::shared_ptr<PreparedMesh> prepared);
     // A skinned mesh (geometry::build_skinned_clusters, its original
     // triangles alone or with its levels of detail), with `joints` joints.
@@ -2734,6 +2747,7 @@ public:
     const geometry::ClusterMesh* mesh(MeshId mesh) const;
     // The same, held for as long as it is wanted (by a worker, past its removal here).
     std::shared_ptr<const geometry::ClusterMesh> shared_mesh(MeshId mesh) const;
+    float mesh_top(MeshId mesh) const; // the height it bends in the wind by (prepare_mesh's `top`); 0: no such mesh
 
     // Records the frame into `target`: an rgba8_srgb render target (the
     // swap chain's back buffer or an offscreen image). Clears it to the
@@ -3248,6 +3262,7 @@ private:
     rhi::PipelineHandle m_resolve_direct_spread;
     rhi::PipelineHandle m_subsurface_pass;
     std::array<rhi::TextureHandle, 2> m_subsurface{};
+    rhi::TextureHandle m_skin_color; // the share of the skin's colour laid on after the spread
     bool m_subsurface_logged = false;
     u32 m_subsurface_idle = 0;
     std::array<float, 4 * 17> m_subsurface_kernel{}; // SubsurfaceTap each (src/subsurface.h)
@@ -3293,6 +3308,7 @@ private:
     rhi::BufferHandle m_grass_shade;      // its grid (float4 a texel)
     float m_grass_base_x = 0.0f;          // where it lay this frame: texel (0, 0)'s corner, camera-relative
     float m_grass_base_z = 0.0f;
+    float m_grass_texel = 0.5f; // metres: grows with the reach (foliage.h's foliage_shade_texel)
     float m_grass_reach = 0.0f;           // and how far from the camera it shades
     bool m_grass_shaded = false;          // written this frame
     rhi::BufferHandle m_far_grass;        // the kinds for the ground's far grass (terrain.slang's far_grass)

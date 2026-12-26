@@ -857,10 +857,20 @@ an offline cooker can use it without a device.
   corners on seams. A character in parts uploads a copy of every part
   in the frame it starts animating (all or none), which then counts
   against the frame's budget of copies for the next. Scatter items and the pieces of scattered kits
-  draw the whole mesh with one look (a scattered piece that took the
+  are drawn in parts too, each part an instance a copy
+  (`Mesh::scattered_parts`, which `ScatterPlacer` counts against its
+  budgets as it counts a kit's pieces; a dense layer's item is a foliage
+  kind a part, alike but for mesh and look, so they grow in the same
+  places, one of them counted for the shade blades throw, and each
+  colouring the far ground by its share of the plant's surface; without room for all its parts in the sixteen kinds it
+  is drawn whole, as is a file that came after its cell was placed until
+  the cell is placed again). Every part bends in the wind by the whole
+  file's height (`prepare_mesh`'s `top`), so stem, leaves and flowers
+  stay together. A file with more than eight parts to draw is scattered as the
+  whole mesh with one look (a scattered piece that took the
   first part's maps from the file draws them only where the whole look
-  keeps them), as does a file with more than
-  thirty-two materials: for those `MeshLibrary` keeps the one with the
+  keeps them), as is a file with more than
+  thirty-two materials everywhere: for those `MeshLibrary` keeps the one with the
   most triangles as the file's look (none if the default has more), with
   its maps only when it covers at least three quarters of the triangles. Images inside the file are named
   `"<mesh path>#image<N>"` and never copied out: texture workers read
@@ -1545,12 +1555,28 @@ triangles but draws ~245,000; a conifer ~500,000.
   export_meshes.py` writes both for a material of Unreal's foliage or
   subsurface shading (the pack's subsurface colour against its base
   tint), and the pack's base tint as the glTF base colour factor. The
+  colour of the light through a leaf (its own map, or its colour map
+  under a tint) goes into the glb as `KHR_materials_diffuse_transmission`:
+  factor times colour is half of Unreal's subsurface colour. The
   editor's `create_kit` with `from_file` then makes a ready kit of such
   an export: a piece for each material the assembly's parts name.
   `tools/unreal/giant_export.py <project>.uproject <content path>` is
   the one command for it: it finds the project's engine, runs the export
   without a window (the project is only read) and prints the `create_kit`
-  line for each mesh.
+  line for each mesh. It is in the Windows package, in `unreal/`.
+- **Any Unreal mesh, material or texture** comes out of the same command
+  ready to use (rocks, props, buildings, a pack's whole folder). A
+  material's maps are found by its parameters' names, else by how each
+  texture's name ends (`material_maps`), leaving out
+  those of a second layer (detail, moss, macro ...), and written as glTF
+  has them: normal maps turned green up, roughness and metal packed in
+  green and blue from whatever order or separate maps the pack has, an
+  opacity map as the colour map's alpha. Leaves get no roughness map (a
+  crown's reflections cost more than all the rest of it). What the
+  project says in its shader graph alone (a tint worked out there, layers
+  blended, a parallax) does not come along. `tools/unreal/
+  test_export_meshes.py` runs the exporter against a stand-in for
+  Unreal's Python.
 - **Big meshes prepared once**: building a mesh's cluster hierarchy
   takes a few seconds per million triangles, and an exported tree's
   trunk is built three times over (whole, and its two cut pieces), about
@@ -5672,18 +5698,25 @@ Skin (C4a). A material with a skin look (`Material::skin_look` into
 `FrameInput::skin_looks`, packed in `gpu::Material::flags` as
 `k_material_skin` and the look's index + 1 in bits 8 to 15) is shaded with
 a two-lobe highlight (GGX at the roughness times 0.75 and 1.3, the second
-15 %) and its diffuse light spreads under the surface. With
+15 %) and its diffuse light spreads under the surface. It mirrors 0.028 of
+the light met face on (plastic's is 0.04) and rises to half along its edges,
+not to all, unless it is wet (roughness 0.12 and less: to all, 0.3 and up:
+half): an even bright glaze round every edge is what makes skin look like
+wax. With
 `RenderSettings::subsurface_scattering` on, resolve's `ps_spread` /
 `ps_direct_spread` leave the skin's diffuse light (sun, sky, bounce, lamps;
-times the look's strength, past the fog) out of the radiance and write it
-to a target of its own; `subsurface.slang` then blurs it across and down
+times the look's strength, past the fog) out of the radiance and write it,
+over the square root of the skin's colour, to a target of its own and that
+square root to another (rgba8); `subsurface.slang` then blurs it across and down
 the screen (17 taps of the separable kernel from d'Eon's six-Gaussian skin
 profile, `src/subsurface.h`, scaled by the look's scatter in metres at the
 pixel's distance, at most 0.18 of the view's height, its main taps
 taken as two past 64 pixels; a tap off the skin or further in depth
-than the scatter takes the middle's light) and adds it to the radiance into
+than the scatter takes the middle's light), lays the square root of the
+pixel's own colour on it (all of the colour before the blur melts freckles,
+pores and lip lines into wax; d'Eon and Luebke 2007 split it so) and adds it to the radiance into
 that target, which stands for the radiance from there (screen reflections,
-water, post). Its two full-size rgba16f targets are made on the first frame
+water, post). Its two full-size rgba16f targets and the rgba8 one are made on the first frame
 whose skin spreads (the setting on, a lit view) and freed after 600 frames
 without. Timed as
 "subsurface scattering"; it runs only on frames with a skin material whose
@@ -5740,6 +5773,18 @@ in the tangent frame turned to it, over the material's own normal map
 (skin pixels rebuild uvs and tangents even without material textures);
 streaming's feedback asks for it the tiling's levels finer than the
 material's maps.
+
+How skin's shine varies (`world::SkinShine`, a look's `shine`). One even
+gloss over nose, cheeks, lips and pores alike is much of what looks like
+wax, so a Character Creator import takes what the export's JSON says of it:
+the Specular Mask, the Cavity Map by its Cavity Strength, and the masks of
+the face's (or body's) areas with a roughness scale each, as a share of the
+unmasked skin's. All of it is cooked into the material's roughness texture
+(`TextureLibrary::pack_shine`): the areas' gloss in the roughness itself, how
+much of its highlights and reflections the skin keeps in the second channel,
+where other materials have metal (`render::SkinLook::shine` says so to the
+shader; skin is no metal). So it takes no texture, no memory and no sample
+more. Where it is wet the film fills the pores and the mask gives way.
 
 Skin at giant sizes. A giant's skin is a person's drawn hundreds of times
 larger: her pores grow with her, and a camera near her shin sees the
@@ -6114,8 +6159,17 @@ when drawn solid, so entities do not draw it (`Part::hidden`) unless one
 gives the part a look; it is still clustered and posed, scatter and
 files drawn whole still draw it, and kit pieces cannot name it. A glow
 that only an emissive map places (maps not drawn yet) is taken off, or
-the whole surface would glow. Cut-out materials with no map, or on the
-first part, still draw solid, with a warning. Known
+the whole surface would glow. A file's own look (its only or first
+part) that is a cut-out is what entities, kit pieces and scatter given
+the file take: its cutoff and sides, and for leaves (a cut-out named so,
+or a material whose extras say `giant_leaves`) both sides, the light
+through them and no roughness under 0.6, lit as modelled
+(`take_file_look`; what is given by hand wins, and another file put in
+its place takes it off again, `leave_file_surface`). The solid parts of
+such a file keep their file's surface (`Part::own_surface`), or a bush's
+stem would be cut out with its leaves. Cut-out materials with no map, a
+skinned file's own look (a body) and hair alone in its file still draw
+solid, with a warning. Known
 gaps, the cut-out path's own: a cut-out draws solid until its base
 colour map has come, and a cut-out material coming into use or leaving
 it draws the sun's shadow pages again (within their budget). The hair is a part of the skinned mesh, so it follows
@@ -14217,7 +14271,11 @@ software rasteriser on the thumbnails' own worker (imported as the editor
 would; each triangle its material's base colour times its colour map's
 average, glass and other see-through shells left out; a three-quarter view
 from the front, right and above with its outline fitted to the picture; a
-key light and the sky; drawn at twice the size and averaged down), images
+key light and the sky; drawn at twice the size and averaged down), trees in
+parts (.assembly) the same way, each part's own triangles at every place it
+stands (each mesh file read once, placed one at a time; past 8 million
+triangles its commonest parts are thinned, past 256 MB of files none; its
+picture on disk is another once a part's file is), images
 are shrunk keeping their shape. The worker runs a step behind the engine's
 other threads (`defer_this_thread`). A picture is made only when its tile is
 in sight, the newest asked first (at most 256 waiting; the oldest asked are
