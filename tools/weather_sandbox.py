@@ -21,7 +21,7 @@ keyboard):
     M            the moon: full / new (the night's light; the sun's place moves a little with the day)
     I            the aurora, seen at night: none / faint in the north / strong / full, overhead (kept as the
                  weather changes)
-    R            a weather zone, a kilometre off past the end of the street, with a weather of its own: none / a
+    ;            a weather zone, a kilometre off past the end of the street, with a weather of its own: none / a
                  blizzard / fog / a storm (seen from outside; the last two views stand beside it and in it)
     Z / X        the view: lifted to the previous / next place to look from (over the square at 30 m, 300 m
                  up, at the clouds, over them, over the forest, beside the weather zone and in it); you stand
@@ -70,9 +70,9 @@ FOG_STEPS = (0.0, 0.15, 0.35, 0.6, 0.8, 1.0)
 # Where the lift takes you: (name, feet x, metres over the town, z). The first is the street, where play starts.
 VIEWS = (("the street", 0.0, 0.0, 36.0), ("over the square, 30 m", 0.0, 30.0, 48.0), ("300 m up", 0.0, 300.0, 0.0),
          ("at the clouds, 1.5 km", 0.0, 1500.0, 0.0), ("over the clouds, 6 km", 0.0, 6000.0, 0.0),
-         ("over the forest, 100 m", 600.0, 100.0, 600.0), ("beside the weather zone (R)", 0.0, 80.0, -200.0),
-         ("in the weather zone (R)", 0.0, 80.0, -1000.0))
-# The weather zone R sets: its weathers in turn (None: no zone), and where it stands.
+         ("over the forest, 100 m", 600.0, 100.0, 600.0), ("beside the weather zone (;)", 0.0, 80.0, -200.0),
+         ("in the weather zone (;)", 0.0, 80.0, -1000.0))
+# The weather zone ; sets: its weathers in turn (None: no zone), and where it stands.
 ZONES = (None, "blizzard", "fog", "storm")
 ZONE_PLACE = {"x": 0.0, "z": -1000.0, "radius": 600.0, "edge": 200.0}
 LIFT_PARK = -60.0          # metres under the town where the lift waits
@@ -126,7 +126,7 @@ def key_plan():
              ("y", ("clock", 0.0), None, "the clock stops"),
              ("m", ("moon", None), "M  the moon full / new", "the moon: full or new"),
              ("i", ("aurora", None), "I  the aurora at night: none, faint, strong, full", "the aurora: the next strength"),
-             ("r", ("zone", None), "R  a weather zone past the street's end: none, blizzard, fog, storm",
+             ("semicolon", ("zone", None), ";  a weather zone past the street's end: none, blizzard, fog, storm",
               "the weather zone: the next weather"),
              ("backslash", ("zones_on", None), "\\  weather zones / the same weather everywhere",
               "weather zones, or the same weather everywhere"),
@@ -548,17 +548,17 @@ def check(editor, box, plan):
     expect(max(lits) > 0.95 and min(lits) < 0.05, f"M gives a full moon and a new one: {lits}")
     # The weather zone: each weather in turn, and gone again.
     for want in ZONES[1:] + ZONES[:1]:
-        press("r")
+        press("semicolon")
         if want == "fog":
             for on in (False, True):
                 press("backslash")
                 expect(tool("get_weather_zones")["on"] is on, f"\\ has the weather zones {'on' if on else 'off'}")
         zone = tool("get_weather_zones", {"name": "sandbox"})["zones"][0]
-        expect(zone["strength"] == (1.0 if want else 0.0), f"R sets the weather zone to {want}: {zone}")
+        expect(zone["strength"] == (1.0 if want else 0.0), f"; sets the weather zone to {want}: {zone}")
         if want:
             is_there = zone["weather"]
             expect((is_there["precipitation"] > 0.9) == (want != "fog") and (is_there["fog_density"] > 0.5) == (want == "fog"),
-                   f"R gives the weather zone a {want}: {is_there}")
+                   f"; gives the weather zone a {want}: {is_there}")
     # The lift: up through every view, then home.
     for i in range(1, len(VIEWS)):
         press("x")
