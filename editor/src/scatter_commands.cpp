@@ -268,9 +268,11 @@ Json layer_properties() {
                                                "the sea: where the water's surface is over the ground); only in a "
                                                "scene with visible water (none: it costs nothing). Default true."}}},
         {"keep_off_paths", {{"type", "boolean"},
-                            {"description", "Dense only: none grows on the ground recipe's trails and roads (path "
-                                            "steps with a surface); only in a scene with some (none: it costs "
-                                            "nothing). Default true."}}},
+                            {"description", "None grows on the ground recipe's trails and roads (path steps with a "
+                                            "surface); placed layers also keep a little off their edges, and off the "
+                                            "poles, signs, rails and wires along them (dress_road). A layer whose graph "
+                                            "looks at paths itself is not held. Costs nothing with no such path. "
+                                            "Default true."}}},
     };
 }
 

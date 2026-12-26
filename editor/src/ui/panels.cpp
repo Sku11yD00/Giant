@@ -1362,14 +1362,14 @@ void EditorPanels::draw_scatter() {
                                "%.2f", ImGuiSliderFlags_Logarithmic)) {
             set("spacing", std::clamp(spacing, fewest, world::k_max_scatter_spacing));
         }
+        bool bare = l.keep_off_paths;
+        if (ImGui::Checkbox("Keep off trails and roads", &bare)) set("keep_off_paths", bare);
+        item_help("Off the ground recipe's trails and roads, and off the poles and wires along them (a graph that looks at paths itself is left alone)");
         if (l.dense) {
             ImGui::TextDisabled("Dense: grown by the GPU round the camera");
             bool dry = l.keep_out_of_water;
             if (ImGui::Checkbox("Keep out of water", &dry)) set("keep_out_of_water", dry);
             item_help("Off ground under lakes, rivers and the sea (no cost without water)");
-            bool bare = l.keep_off_paths;
-            if (ImGui::Checkbox("Keep off trails and roads", &bare)) set("keep_off_paths", bare);
-            item_help("Off the ground recipe's trails and roads (no cost without any)");
             const bool outlined = l.outline.size() >= 3;
             if (l.area || outlined || !l.erase.empty()) {
                 ImGui::TextDisabled("%s%s%zu erased dabs", l.area ? "Inside an area; " : "", outlined ? "inside an outline; " : "",
@@ -1610,7 +1610,8 @@ void EditorPanels::draw_terrain_layers() {
                            {"max_height", l.max_height},
                            {"height_blend", l.height_blend},
                            {"relief_map", l.relief_map},
-                           {"relief", l.relief}});
+                           {"relief", l.relief},
+                           {"ground", world::to_string(l.ground)}});
         }
         return out;
     };
@@ -1659,6 +1660,29 @@ void EditorPanels::draw_terrain_layers() {
             if (ImGui::IsItemHovered()) {
                 ImGui::SetTooltip("Near by the images lie in irregular patches (turned, moved), so the same stone does not\n"
                                   "stand in rows. Off for ground with a direction: wind ripples, paving. Needs far tiling on.");
+            }
+            {
+                // What the ground is to a foot: automatic (as found from the images), or set.
+                static constexpr world::GroundKind k_kinds[] = {world::GroundKind::automatic, world::GroundKind::rock,
+                                                                world::GroundKind::gravel,    world::GroundKind::dirt,
+                                                                world::GroundKind::grass,     world::GroundKind::sand,
+                                                                world::GroundKind::mud,       world::GroundKind::snow};
+                const std::string shown = l.ground == world::GroundKind::automatic
+                                              ? std::string("automatic (") + world::to_string(world::ground_kind_of(l)) + ")"
+                                              : std::string(world::to_string(l.ground));
+                if (ImGui::BeginCombo("Ground", shown.c_str())) {
+                    for (const world::GroundKind k : k_kinds) {
+                        if (ImGui::Selectable(world::to_string(k), k == l.ground)) field("ground", world::to_string(k));
+                    }
+                    ImGui::EndCombo();
+                }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("What this ground is to a foot pressed into it: how deep footprints sink (snow deepest,\n"
+                                      "then mud, sand, dirt, grass, gravel; rock takes none), the rim pushed up round them\n"
+                                      "(mud's highest) and how soft their edges are (sand's softest). Automatic: from the\n"
+                                      "images' file names, else pale grey ground is snow, else dirt. Wet weather turns it\n"
+                                      "toward mud and lying snow toward snow on top of this.");
+                }
             }
             if (!l.relief_map.empty()) {
                 float relief = l.relief;
