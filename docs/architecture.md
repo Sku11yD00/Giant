@@ -3307,6 +3307,9 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   roughness `k_wet_rough` 0.4, walls half; the rest of the way the
   puddles' level rises from `k_puddle_low` to `k_puddle_high` (a hundredth
   of flat ground under water to a sixth: separate pools, not one sheet).
+  Snow fills the hollows first, whole and white, with tufts and stones bare
+  between (`snow_lies`: four sizes of noise under a level that rises with the
+  cover, each its mean once a pixel spans it), all white from 0.85.
   A puddle's bed is as dark as the soaked ring round it (`k_puddle_bed`),
   so from straight above, where water mirrors next to nothing, it is no
   black hole in the road.

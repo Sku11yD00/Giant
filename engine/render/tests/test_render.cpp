@@ -9179,6 +9179,35 @@ GIANT_TEST("render: d3d12 snow and wet ground under the weather, kept off where 
         device->wait_idle();
         return device->read_texture(target);
     }();
+    // From 4 m up over four places with nothing falling: at a middling cover the snow lies whole in the
+    // hollows and leaves the rest bare; it is no see-through white over all of it.
+    frame.sky.snow = 0.0f;
+    constexpr std::array<float, 5> k_covers{0.0f, 0.2f, 0.4f, 0.6f, 1.0f};
+    std::array<double, 5> share{};
+    double whole = 0.0, bare = 0.0; // at 0.4: how much of the ground is all white, and not white at all
+    for (const DVec3& place : {DVec3{-5.0, 4.0, -5.0}, DVec3{5.0, 4.0, -5.0}, DVec3{-5.0, 4.0, 5.0}, DVec3{5.0, 4.0, 5.0}}) {
+        frame.view.position = origin + place;
+        std::array<std::vector<u8>, 5> lying;
+        for (usize i = 0; i < k_covers.size(); ++i) {
+            frame.sky.snow_cover = k_covers[i];
+            lying[i] = draw(false);
+            GIANT_CHECK(lying[i].size() == usize{k_w} * k_h * 4);
+            if (lying[i].size() != usize{k_w} * k_h * 4) return;
+        }
+        for (usize k = 0; k < lying[0].size(); k += 4) {
+            const double dark = lying[0][k + 1], white = lying[4][k + 1];
+            for (usize i = 0; i < lying.size(); ++i) {
+                const double at = (lying[i][k + 1] - dark) / std::max(white - dark, 1.0);
+                share[i] += at / (4.0 * k_w * k_h);
+                if (i == 2 && at > 0.9) whole += 1.0 / (4.0 * k_w * k_h);
+                if (i == 2 && at < 0.35) bare += 1.0 / (4.0 * k_w * k_h);
+            }
+        }
+    }
+    std::printf("snow lying: %.2f %.2f %.2f of the ground white at 0.2, 0.4, 0.6; at 0.4 %.2f all white, %.2f bare\n", share[1], share[2],
+                share[3], whole, bare);
+    GIANT_CHECK(share[1] < share[2] && share[2] < share[3] && share[1] < 0.5 && share[3] > 0.6);
+    GIANT_CHECK(whole > 0.05 && bare > 0.05); // (see-through snow: neither)
     const usize size = usize{k_w} * k_h * 4;
     GIANT_CHECK(dry.size() == size && wet.size() == size && snowy.size() == size && sheltered.size() == size);
     if (dry.size() == size && wet.size() == size && snowy.size() == size && sheltered.size() == size) {
