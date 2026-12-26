@@ -229,7 +229,7 @@ std::vector<double> look(const RenderSettings& s) {
             s.tone_saturation, s.grade_temperature, s.vignette, s.film_grain, s.night_vision, s.supersampling,
             static_cast<u32>(s.tone_mapper), s.multisampling_samples, s.shadows, s.gi, s.clouds, s.antialiasing,
             s.air_dust, s.aerial_distance, s.grow_pixels, s.air_light_distance, s.ambient_occlusion_radius, s.reflections,
-            s.planar_reflections, s.half_size_bounce, s.sun_pass, s.air_light, s.bloom, s.local_shadows, s.foliage, s.contact_shadow_length, s.ambient_occlusion, s.subsurface_scattering);
+            s.planar_reflections, s.half_size_bounce, s.air_light, s.bloom, s.local_shadows, s.foliage, s.contact_shadow_length, s.ambient_occlusion, s.subsurface_scattering);
 }
 
 } // namespace

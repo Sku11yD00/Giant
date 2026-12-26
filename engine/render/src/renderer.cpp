@@ -542,7 +542,7 @@ Renderer::~Renderer() {
           m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_sky_multi_pass, m_sky_aerial_pass,
           m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_dof_pass, m_bloom_up, m_post,
           m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_water_sea, m_water_lip, m_particle_prepare, m_particle_draw, m_particle_composite,
-          m_resolve_spread, m_resolve_direct_spread, m_resolve_lean, m_resolve_direct_lean, m_mirror_pass, m_resolve_spread_lean, m_resolve_direct_spread_lean, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
+          m_resolve_spread, m_resolve_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
           m_hair_shadow_sums, m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass,
           m_relief_step, m_relief_pick, m_relief_need, m_relief_emit, m_raster_relief[0], m_raster_relief[1],
           m_raster_relief[2]}) {
@@ -937,18 +937,12 @@ bool Renderer::init() {
     resolve.cull = rhi::CullMode::none;
     resolve.name = "shade visibility";
     pipelines.add(m_resolve, resolve);
-    resolve.pixel = shaders::resolve_lean_ps(); // the same, the sun from cs_sun (RenderSettings::sun_pass), or no shadows
-    resolve.name = "shade visibility (lean: no sun lookup)";
-    pipelines.add(m_resolve_lean, resolve);
     resolve.pixel = shaders::resolve_direct_ps(); // without screen reflections: the radiance alone
     resolve.color_formats = {};
     resolve.color_formats[0] = rhi::Format::rgba16_float;
     resolve.color_count = 1;
     resolve.name = "shade visibility (no screen reflections)";
     pipelines.add(m_resolve_direct, resolve);
-    resolve.pixel = shaders::resolve_direct_lean_ps();
-    resolve.name = "shade visibility (no screen reflections; lean: no sun lookup)";
-    pipelines.add(m_resolve_direct_lean, resolve);
     resolve.pixel = shaders::resolve_mirror_ps(); // a mirrored view (shade_mirror): without what it never shows
     resolve.name = "shade a mirrored view";
     pipelines.add(m_mirror_pass, resolve);
@@ -963,9 +957,6 @@ bool Renderer::init() {
     resolve.color_count = 3;
     resolve.name = "shade visibility, skin set aside (no screen reflections)";
     pipelines.add(m_resolve_direct_spread, resolve);
-    resolve.pixel = shaders::resolve_direct_spread_lean_ps();
-    resolve.name = "shade visibility, skin set aside (no screen reflections; lean: no sun lookup)";
-    pipelines.add(m_resolve_direct_spread_lean, resolve);
     resolve.pixel = shaders::resolve_spread_ps();
     resolve.color_formats[0] = rhi::Format::rgba16_float;
     resolve.color_formats[1] = rhi::Format::rg32_uint;
@@ -975,9 +966,6 @@ bool Renderer::init() {
     resolve.color_count = 5;
     resolve.name = "shade visibility, skin set aside";
     pipelines.add(m_resolve_spread, resolve);
-    resolve.pixel = shaders::resolve_spread_lean_ps();
-    resolve.name = "shade visibility, skin set aside (lean: no sun lookup)";
-    pipelines.add(m_resolve_spread_lean, resolve);
     rhi::GraphicsPipelineDesc reflect;
     reflect.vertex = shaders::reflect_vs();
     reflect.pixel = shaders::reflect_ps();
@@ -1192,7 +1180,7 @@ bool Renderer::init() {
           m_sky_multi_pass, m_sky_aerial_pass, m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram,
           m_bloom_down, m_dof_pass, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy,
           m_water, m_water_sea, m_water_lip, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
-          m_resolve_direct_spread, m_resolve_lean, m_resolve_direct_lean, m_mirror_pass, m_resolve_spread_lean, m_resolve_direct_spread_lean, m_subsurface_pass, m_hair_pose, m_hair_shadow_front, m_hair_shadow_sums,
+          m_resolve_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front, m_hair_shadow_sums,
           m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass, m_glass}) {
         if (!p.valid()) {
             log_error("render", "could not create the renderer's pipelines");
@@ -2501,7 +2489,6 @@ bool Renderer::ensure_targets(u32 width, u32 height, bool super, bool hdr) {
     m_bounce_ready = false;
     m_device.destroy(m_sun_shadow);
     m_sun_shadow = {};
-    m_sun_ready = false;
     m_device.destroy(m_edge_surfaces); // by the frame's size: made again when next wanted
     m_edge_surfaces = {};
     m_edge_room = 0;
@@ -2726,8 +2713,6 @@ bool Renderer::ensure_post_targets() {
         desc.name = "sun shadows";
         m_sun_shadow = m_device.create_texture(desc);
     }
-    m_sun_ready = m_sun_shadow.valid() && m_sun_pass.valid() && m_resolve_lean.valid() && m_resolve_direct_lean.valid() &&
-                  m_resolve_spread_lean.valid() && m_resolve_direct_spread_lean.valid();
     ok = ok && m_sun_shadow.valid();
     // Particles' sums: half the frame's size, as ambient occlusion's; the
     // light with them over it, the frame's size.
@@ -2774,7 +2759,7 @@ bool Renderer::ensure_post_targets() {
     if (!ok && !m_post_logged) {
         // Tried again with the next resize.
         m_post_logged = true;
-        log_error("render", "could not create bloom's, ambient occlusion's, contact shadows', terrain layers' or particles' textures (out of GPU memory?)");
+        log_error("render", "could not create bloom's, ambient occlusion's, the sun's or contact shadows', terrain layers' or particles' textures (out of GPU memory?)");
     }
     return ok;
 }
@@ -7865,15 +7850,12 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     extras.bounce = half_bounce ? m_device.read_descriptor(m_bounce_light) : data.frame.descriptor;
     extras.bounce_on = half_bounce ? 1u : 0u;
     m_stats.half_size_bounce = half_bounce;
-    // The sun's shadows likewise (but in the shadow views, which show the lookup's own working).
-    const bool sun_pass = frame.settings.sun_pass && m_shadows_on && lit_view && m_sun_ready && !shadow_view;
+    // The sun's shadows likewise (in the shadow views it hands on how its lookup went).
+    // (No memory for its texture: the sun with no shadows on it, until the next size.)
+    const bool sun_pass = m_shadows_on && lit_view && m_sun_shadow.valid();
     extras.sun = sun_pass ? m_device.read_descriptor(m_sun_shadow) : data.frame.descriptor;
     extras.sun_on = sun_pass ? 1u : 0u;
     m_stats.sun_pass = sun_pass;
-    // The lean shading, with no soft lookup of its own: also with no shadows at all, where every such
-    // lookup comes to full sun (a third less shader, for the same picture).
-    const bool lean = sun_pass || (!m_shadows_on && m_sun_ready);
-    m_stats.lean_shading = lean;
     // Edge pixels' other surfaces in a pass of their own (resolve.slang's cs_edges): with the
     // own surface's sun and bounce light from their passes, which it lends them.
     if (!m_multisampled && m_edge_surfaces.valid()) {
@@ -7881,7 +7863,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         m_edge_surfaces = {};
     }
     // (Its list keeps a pixel's x and y in 14 bits each.)
-    bool edge_pass = frame.settings.edge_pass && sun_pass && m_multisampled && (half_bounce || !gi) &&
+    bool edge_pass = frame.settings.edge_pass && sun_pass && !shadow_view && m_multisampled && (half_bounce || !gi) &&
                      m_width <= 16384 && m_height <= 16384 &&
                      m_edge_reset.valid() && m_edge_args.valid() && m_edge_shade.valid();
     if (edge_pass && !m_edge_surfaces.valid() && !m_edges_failed) {
@@ -8009,13 +7991,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     cmd.begin_timing("shading"); // (after the mirror's own)
     cmd.begin_render_pass(pass);
-    if (lean) {
-        cmd.set_pipeline(screen_reflections ? (spread ? m_resolve_spread_lean : m_resolve_lean)
-                                            : (spread ? m_resolve_direct_spread_lean : m_resolve_direct_lean));
-    } else {
-        cmd.set_pipeline(screen_reflections ? (spread ? m_resolve_spread : m_resolve)
-                                            : (spread ? m_resolve_direct_spread : m_resolve_direct));
-    }
+    cmd.set_pipeline(screen_reflections ? (spread ? m_resolve_spread : m_resolve)
+                                        : (spread ? m_resolve_direct_spread : m_resolve_direct));
     cmd.push(push);
     cmd.draw(3);
     ++m_stats.draws;
