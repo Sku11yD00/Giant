@@ -133,6 +133,10 @@ geometry::TriangleMesh road_mesh(const std::vector<RoadStrip>& strips, float til
                 const Vec3 to = s.feet[usize{r} * 2 + (edge == 0 ? 0 : 1)] - s.points[usize{r} * n + edge];
                 return dot(to, s.side[r] * out) > 0.0f;
             };
+<<<<<<< HEAD
+=======
+            const auto soft_row = [&](u32 r) { return soft && s.soft[usize{r} * 2 + (edge == 0 ? 0 : 1)] != 0; };
+>>>>>>> wet-roads
             for (u32 r = 0; r < rows; ++r) {
                 const geometry::Vertex& e = mesh.vertices[top + r * n + edge];
                 geometry::Vertex hi;
@@ -154,10 +158,20 @@ geometry::TriangleMesh road_mesh(const std::vector<RoadStrip>& strips, float til
                     const Vec3 as = e.normal * (1.0f - steep) + lean * (steep / length(lean));
                     hi.normal = as * (1.0f / length(as));
                     lo.normal = hi.normal;
+<<<<<<< HEAD
                 } else if (feet && ((r > 0 && stands_out(r - 1)) || (r + 1 < rows && stands_out(r + 1)))) {
                     // (A bank narrowing to nothing at a sharp corner between two roads: seen from above
                     // as far as it goes, so lit as the bank it ends. Lit as an upright wall it was a
                     // black and a white fleck in the corner; the owner's PC, 2026-12-25.)
+=======
+                } else if (feet && ((r > 0 && (stands_out(r - 1) || soft_row(r - 1))) || soft_row(r) ||
+                                    (r + 1 < rows && (stands_out(r + 1) || soft_row(r + 1))))) {
+                    // (A bank narrowing to nothing at a sharp corner between two roads, and a soft edge
+                    // too near another road to have one: under the ground, but drawn a little over it
+                    // from afar, so lit as the road beside. Lit as an upright wall it was a black and
+                    // a white fleck in the corner, and a coarser level drew that out along the whole
+                    // bank; the owner's PC, 2026-12-25 and 26.)
+>>>>>>> wet-roads
                     hi.normal = e.normal;
                     lo.normal = hi.normal;
                 }

@@ -7268,6 +7268,17 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         contact.height = m_height;
         const float length = settings.contact_shadow_length;
         contact.radius = std::isfinite(length) ? std::clamp(length, 0.05f, 2.0f) : 0.3f;
+        // (Which instance each pixel shows: a laid one shades nothing here.)
+        contact.vis = m_device.read_descriptor(m_vis);
+        if (gpu && m_cull.visible.valid()) {
+            contact.visible = m_device.read_descriptor(m_cull.visible);
+            contact.visible_offset = 0;
+        } else {
+            contact.visible = data.entries.data != nullptr ? data.entries.descriptor : data.frame.descriptor;
+            contact.visible_offset = data.entries.offset;
+        }
+        contact.instances = data.instances.descriptor != rhi::k_no_descriptor ? data.instances.descriptor : data.frame.descriptor;
+        contact.instance_offset = data.instances.offset;
         cmd.set_pipeline(m_contact_pass);
         cmd.push(contact);
         cmd.dispatch((m_width + 7) / 8, (m_height + 7) / 8);

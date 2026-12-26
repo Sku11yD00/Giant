@@ -1279,11 +1279,15 @@ struct AoPush {
     u32 target;
     u32 width;
     u32 height;
-    u32 pad0;
+    u32 vis; // cs_contact alone reads this and the next four
     float radius;
-    float pad1[3];
+    u32 visible;
+    u32 visible_offset;
+    u32 instances;
+    u32 instance_offset;
+    u32 pad[3];
 };
-static_assert(sizeof(AoPush) == 48);
+static_assert(sizeof(AoPush) == 64);
 
 // terrain.slang's TerrainPush.
 struct TerrainPush {

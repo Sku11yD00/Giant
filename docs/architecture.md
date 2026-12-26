@@ -3585,8 +3585,13 @@ moved, turned off or given other numbers, and the ground follows.
   above it, a quarter of the way at most), since past where
   its lift is a pixel the ground's far triangles would otherwise show
   through. Where it is drawn does not move; shadows take its own depth, but
+<<<<<<< HEAD
   its bank, which runs in under the ground, looks its own up as high as it is
   drawn (Hit::shadow_world), or it stood in the ground's. Contact shadows,
+=======
+  it looks its own up as high as it is drawn (Hit::shadow_world), or its bank
+  and walls, which run in under the ground, stood in the ground's. Contact shadows,
+>>>>>>> wet-roads
   found in the drawn depth, are left off a laid mesh's own surface (seen
   low along it, the raised depth shadowed the road with itself in a dark
   stippled streak); the sun's shadow pages still fall on it.

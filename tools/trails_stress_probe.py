@@ -1535,7 +1535,7 @@ def main() -> int:
             looks("thin_snow")
             tool("set_weather", {**dry, "precipitation": 1.0, "wetness": 1.0, "cloud_cover": 1.0})
             time.sleep(4.0)
-            for part in ("ambient_occlusion", "gi", "screen_space_reflections", "shadows"):
+            for part in ("ambient_occlusion", "multisampling", "gi", "screen_space_reflections", "shadows"):
                 was = tool("get_render_settings").get(part, True)
                 tool("set_render_settings", {part: False})
                 time.sleep(1.0)

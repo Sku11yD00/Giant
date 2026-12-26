@@ -36,7 +36,7 @@ jobs:
             }
             foreach ($b in $batch) {
               if (-not $b.p.WaitForExit(900000)) { $b.p.Kill(); Write-Output "HUNG $($b.t)" }
-              Get-Content "$($b.f).out", "$($b.f).err" | Select-String "\[error|ok \]|\[FAIL|FAILED|no tests|^road |^laid|check failed|test_render.cpp:" | Select-Object -First 40 | ForEach-Object { $_.Line }
+              Get-Content "$($b.f).out", "$($b.f).err" | Select-String "\[error|ok \]|\[FAIL|FAILED|no tests|^road |^laid|before a road|floor by the block|check failed|test_render.cpp:" | Select-Object -First 40 | ForEach-Object { $_.Line }
             }
           }
           exit 0
