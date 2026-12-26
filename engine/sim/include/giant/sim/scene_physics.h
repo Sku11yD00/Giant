@@ -46,6 +46,7 @@
 #include "giant/sim/break_events.h"
 #include "giant/sim/dust.h"
 #include "giant/sim/physics.h"
+#include "giant/sim/place_grid.h"
 #include "giant/world/scene.h"
 
 #include <array>
@@ -859,6 +860,10 @@ private:
         bool guessed = false; // (a guess)
     };
     std::unordered_map<world::EntityId, MeshWait> m_mesh_waits; // whose mesh's shape is on its way, standing still
+    PlaceGrid m_waits_near, m_waits_falls;                      // where those are: how near is too near, and for what falls
+    void put_wait(world::EntityId id, const MeshWait& wait);
+    void drop_wait(world::EntityId id);
+    void move_wait(world::EntityId id, const DVec3& at);
     std::vector<std::string> m_mesh_changed;                    // (follow_meshes' scratch)
     std::optional<DVec3> m_camera;
     Dust* m_dust = nullptr;

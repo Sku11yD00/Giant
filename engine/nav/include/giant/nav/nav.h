@@ -98,10 +98,10 @@ class Solid {
 public:
     virtual ~Solid() = default;
     // At least those within the box `lo` to `hi`, none off by more than `error` where that saves any (all in
-    // its own space): three corners each, counter-clockwise from outside, put at the end of `out`.
-    virtual void triangles(const Vec3& lo, const Vec3& hi, float error, std::vector<Vec3>& out) const = 0;
-    // Solid from behind too (a sheet): stood on whichever way it faces.
-    virtual bool both_sides() const { return false; }
+    // its own space): three corners each, counter-clockwise from outside, put at the end of `out`. How many
+    // of the corners put there are solid from outside only: the rest, after those, from behind too (sheets:
+    // stood on whichever way they face).
+    virtual usize triangles(const Vec3& lo, const Vec3& hi, float error, std::vector<Vec3>& out) const = 0;
 };
 
 // Something in the way (or stood on, if low enough): a box in the world, or what `solid` is within it.
@@ -328,7 +328,7 @@ private:
         bool operator>(const Node& o) const { return f > o.f; }
     };
     SearchState advance_as_is(u32 nodes);
-    bool snap(const DVec3& p, i64& i, i64& j, bool& missing, u64& work);
+    bool snap(const DVec3& p, bool stands, i64& i, i64& j, bool& missing, u64& work);
     // Whether the tiles it has read are as they were (else start again).
     bool unchanged();
     void restart();
@@ -350,6 +350,7 @@ private:
     const char* m_reason = "";
     bool m_started = false;
     bool m_sure = false;       // the ends are put only where one surely gets
+    u64 m_sure_version = 0;    // the map's, then
     bool m_end_unsure = false; // one of them was not
     i64 m_si = 0, m_sj = 0, m_gi = 0, m_gj = 0;
     std::priority_queue<Node, std::vector<Node>, std::greater<Node>> m_open;

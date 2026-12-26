@@ -662,3 +662,52 @@ GIANT_TEST("mesh collision: thousands of detailed things come and go with nothin
     GIANT_CHECK(under == 0);
     GIANT_CHECK(moving <= k_balls / 200);
 }
+
+GIANT_TEST("mesh collision: people come out of a raised doorway from anywhere in the room, whichever way the house is turned") {
+    // (Aslant to the map's samples, the yard behind the jamb looked like a ledge beside the top step.)
+    std::mt19937 rng(21);
+    std::uniform_real_distribution<float> any(0.0f, 1.0f);
+#ifdef NDEBUG
+    constexpr int k_houses = 9;
+#else
+    constexpr int k_houses = 3;
+#endif
+    Walks f;
+    world::Entity ground;
+    ground.shape = world::Shape::plane;
+    ground.transform.position = {60.0, 0.0, 60.0};
+    ground.transform.scale = {140.0f, 1.0f, 140.0f};
+    f.state.scene.add(ground);
+    std::vector<world::EntityId> who;
+    std::vector<DVec3> yards;
+    for (int k = 0; k < k_houses; ++k) {
+        const float width = 1.0f + 0.3f * any(rng), door = -1.9f + 3.8f * any(rng), floor = 0.55f + 0.6f * any(rng);
+        const std::string path = f.file(("raised" + std::to_string(k) + ".glb").c_str());
+        write_file(path, {{k_plain, house(width, door, floor)}});
+        GIANT_CHECK(f.meshes->load(path).mesh != nullptr);
+        world::Entity e;
+        e.shape = world::Shape::mesh;
+        e.mesh = path;
+        e.transform.position = {15.0 + 25.0 * (k % 3) + static_cast<double>(any(rng)), 0.0, 15.0 + 25.0 * (k / 3) + static_cast<double>(any(rng))};
+        e.transform.rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, degrees_to_radians(360.0f * any(rng)));
+        f.state.scene.add(e);
+        const auto in_world = [&](const Vec3& p) {
+            const Vec3 r = rotate(e.transform.rotation, p);
+            return e.transform.position + DVec3{r.x, r.y, r.z};
+        };
+        for (int n = 0; n < 3; ++n) {
+            who.push_back(f.person(in_world({-1.8f + 1.8f * static_cast<float>(n), floor + 0.01f, 1.0f})));
+            yards.push_back(in_world({-1.5f + 1.5f * static_cast<float>(n), 0.0f, -7.0f}));
+        }
+    }
+    GIANT_CHECK(f.commands.execute("simulate", {{"on", true}}).ok);
+    f.walk({}, 1);
+    for (usize k = 0; k < who.size(); ++k) {
+        GIANT_CHECK(f.commands.execute("walk_to", {{"id", who[k]}, {"to", {yards[k].x, 0.0, yards[k].z}}}).ok);
+    }
+    f.walk(who, 40);
+    for (usize k = 0; k < who.size(); ++k) {
+        const ai::Json w = f.walker(who[k]);
+        GIANT_CHECK(w["phase"] == "arrived" && std::fabs(w["feet"][1].get<double>()) < 0.05);
+    }
+}

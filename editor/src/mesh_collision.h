@@ -43,8 +43,9 @@ void collision_triangles(const geometry::ClusterMesh& mesh, float error, sim::Tr
 
 // A mesh of the library's as what it collides with.
 struct SolidParts {
-    std::vector<std::shared_ptr<const geometry::ClusterMesh>> solid, all; // its parts that do not give way, and all
-    bool both_sides = false, all_both_sides = false; // a part of them is drawn from both sides
+    // Its parts that do not give way, and all; of each the first so many drawn from outside only, the rest from both sides.
+    std::vector<std::shared_ptr<const geometry::ClusterMesh>> solid, all;
+    usize solid_one_sided = 0, all_one_sided = 0;
     bool skinned = false;
     bool operator==(const SolidParts&) const = default;
 };
@@ -57,10 +58,9 @@ public:
     MeshSolids(const MeshLibrary& library, const render::Renderer& renderer) : m_library(library), m_renderer(renderer) {}
     struct Solid final : nav::Solid {
         std::vector<std::shared_ptr<const geometry::ClusterMesh>> parts;
-        bool sheet = false;
-        Vec3 lo{}, hi{}; // holds it whole
-        void triangles(const Vec3& from, const Vec3& to, float error, std::vector<Vec3>& out) const override;
-        bool both_sides() const override { return sheet; }
+        usize one_sided = 0; // of the parts (SolidParts')
+        Vec3 lo{}, hi{};     // holds it whole
+        usize triangles(const Vec3& from, const Vec3& to, float error, std::vector<Vec3>& out) const override;
     };
     // `known` false: not there (yet), or skinned: nobody knows what is in the way. `solid` null: nothing is.
     struct Found {

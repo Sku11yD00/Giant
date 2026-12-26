@@ -101,6 +101,7 @@ struct WalkerState::Underfoot final : nav::Ground {
         if (!hit) return std::nullopt;
         return hit->distance > 1e-4 ? hit->point.y : height; // (inside something: a wall, no drop)
     }
+    bool in_the_way(const DVec3& from, const DVec3& to) const override { return on_map && nav::walled(map, from, to); }
     bool falls_away(const DVec3& from, const DVec3& to, double round) const override {
         if (level != nullptr && std::fabs(to.x - level->x) + round <= k_level && std::fabs(to.z - level->z) + round <= k_level) return false;
         const double dx = to.x - from.x, dz = to.z - from.z, way = std::hypot(dx, dz);
@@ -115,8 +116,30 @@ struct WalkerState::Underfoot final : nav::Ground {
             const double by = r % 2 == 0 ? round : -round;
             if (!under(to.x + (r < 2 ? by : 0.0), to.z + (r < 2 ? 0.0 : by), height)) return true;
         }
-        return on_map && nav::drops_away(map, from, to);
+        bool water = false;
+        return on_map && nav::drops_away(map, from, to, &water) && (water || ledge(from, to));
     }
+    // Where the map says so, half a metre at a time: whether there is a ledge indeed, more than a step down, and
+    // not the ground on the other side of a door's jamb, or a flight of stairs come down aslant.
+    bool ledge(const DVec3& from, const DVec3& to) const {
+        const double dx = to.x - from.x, dz = to.z - from.z, way = std::hypot(dx, dz);
+        if (!(way > 1e-6)) return true;
+        sim::PhysicsWorld::RayFilter solid;
+        solid.accept = [this](sim::BodyId id, u64) { return !world.is_character_body(id); };
+        const std::optional<sim::RayHit> wall = world.raycast({from.x, from.y + step + 0.05, from.z}, {static_cast<float>(dx / way), 0.0f, static_cast<float>(dz / way)}, way, solid);
+        const double open = wall ? static_cast<double>(wall->distance) : way;
+        const int parts = static_cast<int>(std::clamp(std::ceil(open / k_close), 1.0, 64.0));
+        double height = from.y, before = from.y; // (a slope too steep to stand on is one as well: told over two parts)
+        for (int k = 1; k <= parts; ++k) {
+            const double t = open / way * k / parts;
+            const std::optional<double> g = under(from.x + dx * t, from.z + dz * t, height);
+            if (!g || *g < before - step) return true;
+            before = height;
+            height = *g;
+        }
+        return false;
+    }
+    static constexpr double k_close = 0.125;
     static constexpr double k_stretch = 0.5; // metres looked at a time
     static constexpr double k_level = 1.75;
     static constexpr int k_level_most = 8;   // samples each way
@@ -779,7 +802,9 @@ void WalkerState::before_step(const world::Scene& scene, double seconds) {
                 w.phase = Phase::failed;
                 w.reason = "its search went";
             } else if (s->state() == nav::SearchState::found) {
-                w.follow.set_path(s->path());
+                // (Every other time it was stuck: by the middle of the ground it stands on, off the door's jamb it
+                // was caught on.)
+                w.follow.set_path(s->path(), w.searches % 2 == 0 && !w.striding);
                 take_links(scene, s->path_links(), w);
                 w.phase = Phase::walking;
                 w.stuck_for = 0.0;

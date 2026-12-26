@@ -777,6 +777,8 @@ bool ScenePhysics::clear(usize others) {
     m_hulls.clear();
     m_mesh_users.clear();
     m_mesh_waits.clear();
+    m_waits_near.clear();
+    m_waits_falls.clear();
     m_scene = 0;
     return whole;
 }
@@ -827,14 +829,36 @@ void ScenePhysics::add_mesh(world::EntityId id, const std::string& mesh, world::
         const double reach = static_cast<double>(length(offset)) + static_cast<double>(found.reach) * size;
         if (const auto t = m_entities.find(id); t != m_entities.end()) t->second.mesh_waits = true;
         if (d.motion == Motion::dynamic) return; // (it falls when it is there)
-        MeshWait& w = m_mesh_waits[id];
-        w.at = d.position;
-        w.reach = std::max(w.reach, reach);
-        w.guessed = w.guessed || found.guessed;
+        MeshWait w{d.position, reach, found.guessed};
+        if (const auto before = m_mesh_waits.find(id); before != m_mesh_waits.end()) {
+            w.reach = std::max(w.reach, before->second.reach);
+            w.guessed = w.guessed || before->second.guessed;
+        }
+        put_wait(id, w);
         return;
     }
     PreparedShape shape = scale == Vec3{1.0f, 1.0f, 1.0f} ? found.shape : m_physics.scaled(found.shape, scale);
     if (shape.valid()) d.parts.push_back({BoxShape{}, offset, rotation, std::move(shape)});
+}
+
+void ScenePhysics::put_wait(world::EntityId id, const MeshWait& wait) {
+    m_mesh_waits[id] = wait;
+    m_waits_near.put(id, wait.at, wait.reach + k_mesh_near);
+    m_waits_falls.put(id, wait.at, (wait.guessed ? std::max(wait.reach, k_mesh_unknown) : wait.reach) + k_mesh_near);
+}
+
+void ScenePhysics::drop_wait(world::EntityId id) {
+    if (m_mesh_waits.erase(id) == 0) return;
+    m_waits_near.drop(id);
+    m_waits_falls.drop(id);
+}
+
+void ScenePhysics::move_wait(world::EntityId id, const DVec3& at) {
+    if (m_mesh_waits.empty()) return;
+    const auto it = m_mesh_waits.find(id);
+    if (it == m_mesh_waits.end() || it->second.at == at) return;
+    it->second.at = at;
+    put_wait(id, MeshWait{it->second});
 }
 
 bool ScenePhysics::mesh_on_its_way(const world::Entity& e, const world::Kit* kit, bool moves) {
@@ -867,8 +891,9 @@ bool ScenePhysics::mesh_on_its_way(const world::Entity& e, const world::Kit* kit
     const auto it = m_entities.find(e.id);
     const bool other = it == m_entities.end() || it->second.look.shape != e.shape || it->second.look.mesh != e.mesh || e.shape == world::Shape::kit ||
                        !(it->second.look.transform.scale == e.transform.scale);
-    if (waits && other && (moves || e.body != world::BodyKind::dynamic)) m_mesh_waits[e.id] = wait;
-    else m_mesh_waits.erase(e.id);
+    // (A kit always stands.)
+    if (waits && other && (moves || e.shape == world::Shape::kit || e.body != world::BodyKind::dynamic)) put_wait(e.id, wait);
+    else drop_wait(e.id);
     return waits;
 }
 
@@ -977,7 +1002,7 @@ void ScenePhysics::enqueue(const world::Scene& scene, world::EntityId id) {
     const bool dynamic = (e != nullptr && e->body == world::BodyKind::dynamic && e->shape != world::Shape::kit) ||
                          (it != m_entities.end() && it->second.dynamic);
     if (dynamic) {
-        if (!m_driven.contains(id)) m_mesh_waits.erase(id); // (it stood there: it must not wait for itself)
+        if (!m_driven.contains(id)) drop_wait(id); // (it stood there: it must not wait for itself)
         if (m_dynamic_queued.insert(id).second) m_dynamic_queue.push_back(id);
     } else if (m_queued.insert(id).second) {
         m_queue.push_back(id);
@@ -1023,7 +1048,7 @@ u32 ScenePhysics::sync_entity(const world::Scene& scene, world::EntityId id, std
         }
     }
     if (e == nullptr) {
-        m_mesh_waits.erase(id);
+        drop_wait(id);
         m_strains.erase(id);
         if (it != m_entities.end()) {
             forget_meshes(id, it->second.look);
@@ -1057,7 +1082,7 @@ u32 ScenePhysics::sync_entity(const world::Scene& scene, world::EntityId id, std
             if (t.dynamic) m_physics.set_velocity(t.body, {}, {});
         }
         t.look.transform = e->transform;
-        if (const auto w = m_mesh_waits.find(id); w != m_mesh_waits.end()) w->second.at = e->transform.position;
+        move_wait(id, e->transform.position);
         put_near(id, t);
         if (!t.cells.empty() && !m_joined.empty()) m_moved[id] = m_physics.stats().steps;
         t.wear.clear();
@@ -1083,6 +1108,11 @@ u32 ScenePhysics::sync_entity(const world::Scene& scene, world::EntityId id, std
             t.look.transform.rotation = e->transform.rotation;
             put_near(id, t);
             drop_pose(id);
+        } else if (t.kinematic && !m_driven.contains(id) && !m_released.contains(id)) {
+            // (Let go by what drove it: home, as the scene has it, whatever it still looks like.)
+            m_physics.set_transform(t.body, e->transform.position, e->transform.rotation);
+            m_physics.set_velocity(t.body, {}, {});
+            (void)m_physics.rescale_kinematic(t.body, {1.0f, 1.0f, 1.0f});
         }
         return others + 1;
     }
@@ -1100,7 +1130,7 @@ u32 ScenePhysics::sync_entity(const world::Scene& scene, world::EntityId id, std
     m_worn.erase(id);
     m_strains.erase(id); // (an answer on its way is of what it was: its bonds are not these)
     t.look = *e;
-    m_mesh_waits.erase(id); // (put down again if it still waits)
+    drop_wait(id); // (put down again if it still waits)
     if (kit != nullptr) t.look.kit = kit->name;
     // Kept damage: the pieces it says came down lie where it says (no
     // bodies), the rest stand as one body.
@@ -1115,6 +1145,7 @@ u32 ScenePhysics::sync_entity(const world::Scene& scene, world::EntityId id, std
         if (driven->second.sent) {
             desc.position = driven->second.sent->position;
             desc.rotation = driven->second.sent->rotation;
+            move_wait(id, desc.position);
         }
     }
     // A dynamic one let go: made where it was last driven, at rest, and drawn there.
@@ -1149,11 +1180,7 @@ bool ScenePhysics::entities_waiting() const {
 bool ScenePhysics::grounds_waiting() const { return entities_waiting() || !m_tile_queued.empty() || !m_building.empty() || !m_mesh_waits.empty(); }
 
 bool ScenePhysics::ground_waiting(const world::Terrain& terrain, const DVec3& at, bool falls) const {
-    for (const auto& [id, w] : m_mesh_waits) {
-        const double x = at.x - w.at.x, z = at.z - w.at.z;
-        const double reach = (falls && w.guessed ? std::max(w.reach, k_mesh_unknown) : w.reach) + k_mesh_near;
-        if (x * x + z * z <= reach * reach) return true;
-    }
+    if ((falls ? m_waits_falls : m_waits_near).any(at)) return true;
     if (m_tile_queued.empty() && m_building.empty()) return false;
     const world::CellCoord c = terrain.tile_of(at.x, at.z);
     for (i32 dz = -1; dz <= 1; ++dz) {
@@ -2441,6 +2468,7 @@ bool ScenePhysics::drive(world::EntityId id, const world::Transform& to, bool ju
     if (it == m_driven.end()) return false;
     Driven& d = it->second;
     d.sent = to; // (a kinematic body made for it is made here)
+    move_wait(id, to.position);
     const BodyId body = body_of(id);
     if (body == k_no_body || m_edited.count(id) != 0) return false;
     const auto tracked = m_entities.find(id);

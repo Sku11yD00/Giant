@@ -92,7 +92,7 @@ void TileSolids::add(const Obstacle& o, float bottom, float top) {
         hi = {std::max(hi.x, q.x), std::max(hi.y, q.y), std::max(hi.z, q.z)};
     }
     std::vector<Vec3> found;
-    o.solid->triangles(lo, hi, k_error / std::max({std::fabs(s.x), std::fabs(s.y), std::fabs(s.z)}), found);
+    const usize one_sided = o.solid->triangles(lo, hi, k_error / std::max({std::fabs(s.x), std::fabs(s.y), std::fabs(s.z)}), found);
     const bool mirrored = (s.x < 0.0f) != ((s.y < 0.0f) != (s.z < 0.0f));
     const float walked = std::cos(degrees_to_radians(m_settings.max_slope_degrees));
     const DVec3 from = o.origin - corner;
@@ -101,7 +101,6 @@ void TileSolids::add(const Obstacle& o, float bottom, float top) {
         return Vec3{static_cast<float>(from.x + r.x), static_cast<float>(from.y + r.y), static_cast<float>(from.z + r.z)};
     };
     const u32 solid = m_solids++;
-    m_both.push_back(o.solid->both_sides() ? 1 : 0);
     for (usize t = 0; t + 2 < found.size(); t += 3) {
         const Triangle tri{place(found[t]), place(found[t + 1]), place(found[t + 2]), 0.0f, 0.0f};
         const Vec3 &a = tri.a, &b = tri.b, &c = tri.c;
@@ -118,7 +117,7 @@ void TileSolids::add(const Obstacle& o, float bottom, float top) {
         if (!(size > 0.0f) || std::fabs(across) < 1e-4f * size) continue; // (a wall)
         u32 i0 = 0, i1 = 0, j0 = 0, j1 = 0;
         if (!samples(x0, x1, i0, i1) || !samples(z0, z1, j0, j1)) continue;
-        const bool faces_up = (across > 0.0f) != mirrored, up = faces_up || o.solid->both_sides();
+        const bool faces_up = (across > 0.0f) != mirrored, both = t >= one_sided;
         const bool flat = std::fabs(across) >= walked * size;
         for (u32 j = j0; j <= j1; ++j) {
             for (u32 i = i0; i <= i1; ++i) {
@@ -129,7 +128,7 @@ void TileSolids::add(const Obstacle& o, float bottom, float top) {
                 const float w = 1.0f - u - v;
                 constexpr float k_edge = -1e-5f;
                 if (u < k_edge || v < k_edge || w < k_edge) continue;
-                m_hits.push_back({j * k_nav_side + i, a.y * u + b.y * v + c.y * w, solid, up, faces_up, flat});
+                m_hits.push_back({j * k_nav_side + i, a.y * u + b.y * v + c.y * w, solid, faces_up || both, faces_up, both, flat});
             }
         }
     }
@@ -171,7 +170,7 @@ TileSolids::Within TileSolids::within(u32 k, float y) const {
             if (same) continue;
             const int way = f.faces_up ? 1 : -1;
             if (f.y > at) over_one += way;
-            else if (f.faces_up || m_both[solid] == 0 || !(std::fabs(f.y - y) < 0.02f)) beneath -= way; // (a floor of one sheet, solid from both sides)
+            else if (f.faces_up || !f.both || !(std::fabs(f.y - y) < 0.02f)) beneath -= way; // (a floor of one sheet, solid from both sides)
         }
         if (over_one <= 0) continue;
         if (beneath > 0) return Within::sure;
