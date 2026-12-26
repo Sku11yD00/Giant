@@ -390,6 +390,11 @@ void ViewportTools::keys() {
         run("delete_entities", {{"ids", {id}}});
     } else if (viewport_key(ImGuiMod_Ctrl | ImGuiKey_D)) {
         run("duplicate_entities", {{"ids", {id}}, {"offset", {1.0, 0.0, 0.0}}});
+    } else if (viewport_key(ImGuiKey_V) && e->shape == world::Shape::kit) {
+        // A building set's piece: the set's next piece of its role in its place (things not from a set: nothing).
+        const bool from_set = std::any_of(m_state.scene.building_sets.begin(), m_state.scene.building_sets.end(),
+                                          [&](const world::BuildingSet& s) { return e->kit.starts_with(s.name + ": "); });
+        if (from_set) run("swap_building_pieces", {{"ids", {id}}});
     }
 }
 

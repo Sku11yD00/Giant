@@ -29,6 +29,7 @@
 #include <string>
 #include <system_error>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -388,7 +389,12 @@ std::vector<PiecePlace> plan_walls(const BuildingSet& set, std::span<const DVec3
         const float yaw = yaw_along(dx, dz);
         // (A hair under a whole number of modules is that number: a grid's floats are not exact.)
         const auto whole = static_cast<usize>(std::floor(length / w + 1e-4));
-        for (usize k = 0; k < whole; ++k) out.push_back({BuildingRole::wall, a + dir * (w * static_cast<double>(k)), yaw, 1.0f, {}});
+        for (usize k = 0; k < whole; ++k) {
+            PiecePlace place{BuildingRole::wall, a + dir * (w * static_cast<double>(k)), yaw, 1.0f, {}};
+            place.side = static_cast<u32>(i);
+            place.along = static_cast<u32>(k);
+            out.push_back(place);
+        }
         const double left = length - w * static_cast<double>(whole);
         if (left > 0.01) {
             const DVec3 at = a + dir * (w * static_cast<double>(whole));
@@ -428,6 +434,40 @@ std::vector<PiecePlace> plan_walls(const BuildingSet& set, std::span<const DVec3
     return out;
 }
 
+void add_openings(const BuildingSet& set, std::span<PiecePlace> storey, usize window_every, bool door) {
+    const bool windows = window_every > 0 && has_role(set, BuildingRole::window);
+    door = door && has_role(set, BuildingRole::door);
+    if (!windows && !door) return;
+    // Each side's whole walls.
+    std::unordered_map<u32, u32> count;
+    for (const PiecePlace& p : storey) {
+        if (p.side != PiecePlace::k_no_side && p.role == BuildingRole::wall) count[p.side] = std::max(count[p.side], p.along + 1);
+    }
+    u32 door_side = PiecePlace::k_no_side;
+    u32 longest = 0;
+    for (const PiecePlace& p : storey) {
+        // (In the order the sides come: the first of equal ones.)
+        if (p.side == PiecePlace::k_no_side || p.role != BuildingRole::wall) continue;
+        if (const u32 n = count[p.side]; n > longest) {
+            longest = n;
+            door_side = p.side;
+        }
+    }
+    for (PiecePlace& p : storey) {
+        if (p.side == PiecePlace::k_no_side || p.role != BuildingRole::wall) continue;
+        const u32 n = count[p.side];
+        const u32 middle = (n - 1) / 2;
+        if (door && p.side == door_side && p.along == middle) {
+            p.role = BuildingRole::door;
+            continue;
+        }
+        if (!windows) continue;
+        if (n >= 3 && (p.along == 0 || p.along + 1 == n)) continue;
+        const u64 every = window_every;
+        if (p.along % every == middle % every) p.role = BuildingRole::window;
+    }
+}
+
 namespace {
 
 // Whether `points` are a rectangle (four corners, sides at right angles), and its corners in order.
@@ -446,7 +486,7 @@ bool rectangle(std::span<const DVec3> points) {
 } // namespace
 
 BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points, usize storeys, bool floors, RoofKind roof, float pitch,
-                           usize most, double gable_height) {
+                           usize most, double gable_height, usize window_every, bool door) {
     BuildingPlan plan;
     const double h = static_cast<double>(set.height);
     const double w = static_cast<double>(set.width);
@@ -472,9 +512,13 @@ BuildingPlan plan_building(const BuildingSet& set, std::span<const DVec3> points
         if (over) return too_many();
     }
     if (storey.size() * storeys > most) return too_many();
+    // Windows on every storey, the door on the ground one.
+    std::vector<PiecePlace> ground = storey;
+    add_openings(set, storey, window_every, false);
+    add_openings(set, ground, window_every, door);
     plan.places.reserve(storey.size() * storeys);
     for (usize k = 0; k < storeys; ++k) {
-        for (PiecePlace p : storey) {
+        for (PiecePlace p : k == 0 ? ground : storey) {
             p.at.y += h * static_cast<double>(k);
             plan.places.push_back(p);
         }
@@ -685,6 +729,140 @@ std::vector<PiecePlace> plan_floor(const BuildingSet& set, std::span<const DVec3
 
 namespace {
 
+// Kits for a building set's pieces (place_pieces, swap_building_pieces): the set's kit, or one made now
+// for a mesh file (once a file), and kits cut to a size. What it makes is in `made` (not yet in the scene).
+struct KitMaker {
+    EditorState& state;
+    const BuildingSet& set;
+    std::vector<world::Kit> made;
+    std::unordered_map<const BuildingPiece*, std::string> kit_of;
+
+    std::optional<std::string> kit_for(const BuildingPiece& piece, std::string& why) {
+        if (const auto k = kit_of.find(&piece); k != kit_of.end()) return k->second;
+        if (!piece.kit.empty()) {
+            if (state.scene.find_kit(piece.kit) == nullptr) {
+                why = "the set's kit \"" + piece.kit + "\" is not in the scene";
+                return std::nullopt;
+            }
+            return kit_of[&piece] = piece.kit;
+        }
+        if (state.meshes == nullptr) {
+            why = "meshes cannot be imported in this editor";
+            return std::nullopt;
+        }
+        if (state.play != nullptr && state.play->playing()) {
+            why = "playing: a file is imported while editing (play off first)";
+            return std::nullopt;
+        }
+        const MeshLibrary::Loaded m = state.meshes->load(piece.mesh);
+        if (m.mesh == nullptr) {
+            why = piece.mesh + ": " + m.error;
+            return std::nullopt;
+        }
+        if (m.mesh->box_min.x > m.mesh->box_max.x) {
+            why = piece.mesh + ": no vertices";
+            return std::nullopt;
+        }
+        // (A kit of this file fitted the same and breaking the same, made before or in this
+        // step, is shared: another role's fit or another breakable is another kit.)
+        const world::Transform fit = fit_building_piece(piece.role, m.mesh->box_min, m.mesh->box_max);
+        const auto same = [&](const world::Kit& k) {
+            // (Of this set, solid or open as its role is: a wall and a window of one file are two.)
+            return k.name.starts_with(kit_name(set.name, "")) && k.pieces.size() == 1 && k.pieces[0].mesh == piece.mesh &&
+                   k.breakable == set.breakable && k.pieces[0].transform == fit && k.pieces[0].hull.empty() == holed(piece.role);
+        };
+        for (const std::vector<world::Kit>* list : {&made, &state.scene.kits}) {
+            const auto had = std::find_if(list->begin(), list->end(), same);
+            if (had != list->end()) return kit_of[&piece] = had->name;
+        }
+        // A new name: "<set>: <role> <file>", numbered on where taken.
+        const std::string base = kit_name(set.name, std::string(world::to_string(piece.role)) + " " + stem_of(piece.mesh));
+        const auto taken = [&](const std::string& n) {
+            return state.scene.find_kit(n) != nullptr ||
+                   std::any_of(made.begin(), made.end(), [&](const world::Kit& k) { return k.name == n; });
+        };
+        std::string name = base;
+        for (usize n = 2; taken(name); ++n) {
+            const std::string number = " " + std::to_string(n);
+            name = clipped(base, world::k_max_name_bytes - number.size()) + number;
+        }
+        world::Kit kit;
+        kit.name = name;
+        kit.breakable = set.breakable;
+        world::KitPiece p;
+        p.name = clipped(stem_of(piece.mesh), world::k_max_name_bytes);
+        p.shape = world::Shape::mesh;
+        p.mesh = piece.mesh;
+        p.transform = fit;
+        take_file_look(*m.mesh, p.material, Json::object());
+        if (!holed(piece.role)) {
+            std::vector<Vec3> points = m.mesh->pick_triangles;
+            if (points.size() < 4) {
+                const Vec3 lo = m.mesh->box_min;
+                const Vec3 hi = m.mesh->box_max;
+                points = {{lo.x, lo.y, lo.z}, {hi.x, lo.y, lo.z}, {lo.x, hi.y, lo.z}, {hi.x, hi.y, lo.z},
+                          {lo.x, lo.y, hi.z}, {hi.x, lo.y, hi.z}, {lo.x, hi.y, hi.z}, {hi.x, hi.y, hi.z}};
+            }
+            p.hull = geometry::hull_points(points);
+            if (p.hull.size() < 4) p.hull.clear();
+        }
+        kit.pieces.push_back(std::move(p));
+        made.push_back(std::move(kit));
+        return kit_of[&piece] = name;
+    }
+
+    // A kit cut to `by` of it along its own x, y and z (a wall filling a gap, a gable's row, a roof's
+    // last row): each piece's place, and its size along whichever of its own axes lies along each, so a
+    // turned wall is shortened, not thinned (a placement's scale would be taken in each piece's own
+    // frame). Made once a size.
+    std::optional<std::string> stretched_kit_for(const std::string& name, Vec3 by, std::string& why) {
+        // (To a ten-thousandth: sixteenths stay exact, a 4 m wall's cut within half a millimetre.)
+        const auto rounded = [](float v) { return std::round(v * 10000.0f) / 10000.0f; };
+        by = {rounded(by.x), rounded(by.y), rounded(by.z)};
+        if (by.x <= 0.0f || by.y <= 0.0f || by.z <= 0.0f) {
+            why = "a piece cut to nothing";
+            return std::nullopt;
+        }
+        char tail[64];
+        if (by.y == 1.0f && by.z == 1.0f) std::snprintf(tail, sizeof tail, " cut %.4f", static_cast<double>(by.x));
+        else std::snprintf(tail, sizeof tail, " cut %.4f %.4f %.4f", static_cast<double>(by.x), static_cast<double>(by.y), static_cast<double>(by.z));
+        const std::string cut_name = clipped(name, world::k_max_name_bytes - std::strlen(tail)) + tail;
+        const auto mine = [&](const world::Kit& k) { return k.name == cut_name; };
+        if (std::any_of(made.begin(), made.end(), mine)) return cut_name;
+        const world::Kit* source = state.scene.find_kit(name);
+        if (source == nullptr) {
+            const auto m = std::find_if(made.begin(), made.end(), [&](const world::Kit& k) { return k.name == name; });
+            if (m != made.end()) source = &*m;
+        }
+        if (source == nullptr) {
+            why = "no kit \"" + name + "\"";
+            return std::nullopt;
+        }
+        world::Kit cut = *source;
+        cut.name = cut_name;
+        for (world::KitPiece& p : cut.pieces) {
+            p.transform.position = {p.transform.position.x * static_cast<double>(by.x), p.transform.position.y * static_cast<double>(by.y),
+                                    p.transform.position.z * static_cast<double>(by.z)};
+            // Each of its own axes takes the factor of the kit's axis it lies most along (exact for pieces
+            // turned by quarter turns).
+            const Vec3 axes[3] = {rotate(p.transform.rotation, Vec3{1.0f, 0.0f, 0.0f}), rotate(p.transform.rotation, Vec3{0.0f, 1.0f, 0.0f}),
+                                  rotate(p.transform.rotation, Vec3{0.0f, 0.0f, 1.0f})};
+            float* sizes[3] = {&p.transform.scale.x, &p.transform.scale.y, &p.transform.scale.z};
+            for (usize a = 0; a < 3; ++a) {
+                const float ax = std::abs(axes[a].x), ay = std::abs(axes[a].y), az = std::abs(axes[a].z);
+                *sizes[a] *= ax >= ay && ax >= az ? by.x : ay >= az ? by.y : by.z;
+            }
+        }
+        if (const world::Kit* had = state.scene.find_kit(cut_name)) {
+            if (*had == cut) return cut_name;
+            why = "a kit named \"" + cut_name + "\" is something else: rename it";
+            return std::nullopt;
+        }
+        made.push_back(std::move(cut));
+        return cut_name;
+    }
+};
+
 // Puts down `places` from the set named `set_name` as one undo step (place_building_pieces).
 CommandResult place_pieces(EditorState& state, CommandContext& context, const std::string& set_name,
                            std::span<const PiecePlace> places) {
@@ -694,131 +872,11 @@ CommandResult place_pieces(EditorState& state, CommandContext& context, const st
          const BuildingSet set = *found;
          std::array<std::vector<const BuildingPiece*>, world::k_building_role_count> of;
          for (usize r = 0; r < of.size(); ++r) of[r] = world::pieces_of(set, static_cast<BuildingRole>(r));
-         // Each piece's kit: the set's kit, or one made now for a mesh file (once a file).
-         std::vector<world::Kit> made;
-         std::unordered_map<const BuildingPiece*, std::string> kit_of;
-         const auto kit_for = [&](const BuildingPiece& piece, std::string& why) -> std::optional<std::string> {
-             if (const auto k = kit_of.find(&piece); k != kit_of.end()) return k->second;
-             if (!piece.kit.empty()) {
-                 if (state.scene.find_kit(piece.kit) == nullptr) {
-                     why = "the set's kit \"" + piece.kit + "\" is not in the scene";
-                     return std::nullopt;
-                 }
-                 return kit_of[&piece] = piece.kit;
-             }
-             if (state.meshes == nullptr) {
-                 why = "meshes cannot be imported in this editor";
-                 return std::nullopt;
-             }
-             if (state.play != nullptr && state.play->playing()) {
-                 why = "playing: a file is imported while editing (play off first)";
-                 return std::nullopt;
-             }
-             const MeshLibrary::Loaded m = state.meshes->load(piece.mesh);
-             if (m.mesh == nullptr) {
-                 why = piece.mesh + ": " + m.error;
-                 return std::nullopt;
-             }
-             if (m.mesh->box_min.x > m.mesh->box_max.x) {
-                 why = piece.mesh + ": no vertices";
-                 return std::nullopt;
-             }
-             // (A kit of this file fitted the same and breaking the same, made before or in this
-             // step, is shared: another role's fit or another breakable is another kit.)
-             const world::Transform fit = fit_building_piece(piece.role, m.mesh->box_min, m.mesh->box_max);
-             const auto same = [&](const world::Kit& k) {
-                 // (Of this set, solid or open as its role is: a wall and a window of one file are two.)
-                 return k.name.starts_with(kit_name(set.name, "")) && k.pieces.size() == 1 && k.pieces[0].mesh == piece.mesh &&
-                        k.breakable == set.breakable && k.pieces[0].transform == fit && k.pieces[0].hull.empty() == holed(piece.role);
-             };
-             for (const std::vector<world::Kit>* list : {&made, &state.scene.kits}) {
-                 const auto had = std::find_if(list->begin(), list->end(), same);
-                 if (had != list->end()) return kit_of[&piece] = had->name;
-             }
-             // A new name: "<set>: <role> <file>", numbered on where taken.
-             const std::string base = kit_name(set.name, std::string(world::to_string(piece.role)) + " " + stem_of(piece.mesh));
-             const auto taken = [&](const std::string& n) {
-                 return state.scene.find_kit(n) != nullptr ||
-                        std::any_of(made.begin(), made.end(), [&](const world::Kit& k) { return k.name == n; });
-             };
-             std::string name = base;
-             for (usize n = 2; taken(name); ++n) {
-                 const std::string number = " " + std::to_string(n);
-                 name = clipped(base, world::k_max_name_bytes - number.size()) + number;
-             }
-             world::Kit kit;
-             kit.name = name;
-             kit.breakable = set.breakable;
-             world::KitPiece p;
-             p.name = clipped(stem_of(piece.mesh), world::k_max_name_bytes);
-             p.shape = world::Shape::mesh;
-             p.mesh = piece.mesh;
-             p.transform = fit;
-             take_file_look(*m.mesh, p.material, Json::object());
-             if (!holed(piece.role)) {
-                 std::vector<Vec3> points = m.mesh->pick_triangles;
-                 if (points.size() < 4) {
-                     const Vec3 lo = m.mesh->box_min;
-                     const Vec3 hi = m.mesh->box_max;
-                     points = {{lo.x, lo.y, lo.z}, {hi.x, lo.y, lo.z}, {lo.x, hi.y, lo.z}, {hi.x, hi.y, lo.z},
-                               {lo.x, lo.y, hi.z}, {hi.x, lo.y, hi.z}, {lo.x, hi.y, hi.z}, {hi.x, hi.y, hi.z}};
-                 }
-                 p.hull = geometry::hull_points(points);
-                 if (p.hull.size() < 4) p.hull.clear();
-             }
-             kit.pieces.push_back(std::move(p));
-             made.push_back(std::move(kit));
-             return kit_of[&piece] = name;
-         };
-         // A kit cut to `by` of it along its own x, y and z (a wall filling a gap, a gable's row, a roof's
-         // last row): each piece's place, and its size along whichever of its own axes lies along each, so a
-         // turned wall is shortened, not thinned (a placement's scale would be taken in each piece's own
-         // frame). Made once a size.
-         const auto stretched_kit_for = [&](const std::string& name, Vec3 by, std::string& why) -> std::optional<std::string> {
-             // (To a ten-thousandth: sixteenths stay exact, a 4 m wall's cut within half a millimetre.)
-             const auto rounded = [](float v) { return std::round(v * 10000.0f) / 10000.0f; };
-             by = {rounded(by.x), rounded(by.y), rounded(by.z)};
-             if (by.x <= 0.0f || by.y <= 0.0f || by.z <= 0.0f) {
-                 why = "a piece cut to nothing";
-                 return std::nullopt;
-             }
-             char tail[64];
-             if (by.y == 1.0f && by.z == 1.0f) std::snprintf(tail, sizeof tail, " cut %.4f", static_cast<double>(by.x));
-             else std::snprintf(tail, sizeof tail, " cut %.4f %.4f %.4f", static_cast<double>(by.x), static_cast<double>(by.y), static_cast<double>(by.z));
-             const std::string cut_name = clipped(name, world::k_max_name_bytes - std::strlen(tail)) + tail;
-             const auto mine = [&](const world::Kit& k) { return k.name == cut_name; };
-             if (std::any_of(made.begin(), made.end(), mine)) return cut_name;
-             const world::Kit* source = state.scene.find_kit(name);
-             if (source == nullptr) {
-                 const auto m = std::find_if(made.begin(), made.end(), [&](const world::Kit& k) { return k.name == name; });
-                 if (m != made.end()) source = &*m;
-             }
-             if (source == nullptr) {
-                 why = "no kit \"" + name + "\"";
-                 return std::nullopt;
-             }
-             world::Kit cut = *source;
-             cut.name = cut_name;
-             for (world::KitPiece& p : cut.pieces) {
-                 p.transform.position = {p.transform.position.x * static_cast<double>(by.x), p.transform.position.y * static_cast<double>(by.y),
-                                         p.transform.position.z * static_cast<double>(by.z)};
-                 // Each of its own axes takes the factor of the kit's axis it lies most along (exact for pieces
-                 // turned by quarter turns).
-                 const Vec3 axes[3] = {rotate(p.transform.rotation, Vec3{1.0f, 0.0f, 0.0f}), rotate(p.transform.rotation, Vec3{0.0f, 1.0f, 0.0f}),
-                                       rotate(p.transform.rotation, Vec3{0.0f, 0.0f, 1.0f})};
-                 float* sizes[3] = {&p.transform.scale.x, &p.transform.scale.y, &p.transform.scale.z};
-                 for (usize a = 0; a < 3; ++a) {
-                     const float ax = std::abs(axes[a].x), ay = std::abs(axes[a].y), az = std::abs(axes[a].z);
-                     *sizes[a] *= ax >= ay && ax >= az ? by.x : ay >= az ? by.y : by.z;
-                 }
-             }
-             if (const world::Kit* had = state.scene.find_kit(cut_name)) {
-                 if (*had == cut) return cut_name;
-                 why = "a kit named \"" + cut_name + "\" is something else: rename it";
-                 return std::nullopt;
-             }
-             made.push_back(std::move(cut));
-             return cut_name;
+         KitMaker maker{state, set, {}, {}};
+         std::vector<world::Kit>& made = maker.made;
+         const auto kit_for = [&](const BuildingPiece& piece, std::string& why) { return maker.kit_for(piece, why); };
+         const auto stretched_kit_for = [&](const std::string& name, Vec3 by, std::string& why) {
+             return maker.stretched_kit_for(name, by, why);
          };
          std::vector<world::Entity> placed;
          placed.reserve(places.size());
@@ -1384,8 +1442,11 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
          "the set has one, the short ends closed by its gable pieces or by rows of wall cut to a stepped "
          "triangle), flat (the set's roof pieces, else its floors, on top) or none. A roof's last row and column are "
          "cut up to whole sixteenths of the module (a little eave and gable overhang), so buildings share their cut "
-         "pieces; walls cut to fit are counted in walls_cut. Returns what place_building_pieces does, with "
-         "walls_cut and the roof it got.",
+         "pieces; walls cut to fit are counted in walls_cut. Windows and a door by rule (when the set has them): "
+         "on each side, from its middle wall out, every `windows`th wall a window (default 2, 0 none; a side's end "
+         "walls kept solid when it has three or more), and with `door` (default true) the middle wall of the longest "
+         "side on the ground storey a door. Returns what place_building_pieces does, with walls_cut and the roof "
+         "it got.",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", {"set", "points"}},
@@ -1395,7 +1456,9 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                 {"storeys", {{"type", "integer"}, {"minimum", 1}, {"maximum", 50}}},
                 {"floors", {{"type", "boolean"}}},
                 {"roof", {{"type", "string"}, {"enum", {"auto", "none", "flat", "gable"}}}},
-                {"pitch", number_schema(5, 75)}}}},
+                {"pitch", number_schema(5, 75)},
+                {"windows", {{"type", "integer"}, {"minimum", 0}, {"maximum", 16}}},
+                {"door", {{"type", "boolean"}}}}}},
          false,
          [&state, points_of, result, too_many](const Json& args, CommandContext& context) {
              const BuildingSet* set = find_set(state.scene.building_sets, args["set"].get<std::string>());
@@ -1419,12 +1482,162 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                  break;
              }
              const BuildingPlan plan = plan_building(*set, points, storeys, args.value("floors", true), roof,
-                                                     args.value("pitch", k_default_roof_pitch), k_max_placed, gable_height);
+                                                     args.value("pitch", k_default_roof_pitch), k_max_placed, gable_height,
+                                                     args.value("windows", usize{2}), args.value("door", true));
              if (!plan.problem.empty()) return CommandResult::failure(plan.problem);
              if (plan.places.empty()) return CommandResult::failure("the outline makes nothing (too small, or all in one place)");
              CommandResult r = result(place_pieces(state, context, set->name, plan.places), plan.cut);
              if (r.ok) r.value["roof"] = plan.roof == RoofKind::gable ? "gable" : plan.roof == RoofKind::flat ? "flat" : "none";
              return r;
+         }});
+
+    add(registry,
+        {"swap_building_pieces",
+         "Swaps placed building pieces (`ids`, 1 to 20,000, things placed from a building set) for other pieces of "
+         "their set where they stand, in one undo step (as Unreal's modular kit tools swap a piece in place): to "
+         "`role` (a wall for a window or a door, ...; default its own) and `variant` (its number among the set's "
+         "pieces of that role; default the next one when the role is kept, else picked by place as placing does). "
+         "A piece cut to fit is cut the same. Things not from a set are refused. Returns each id's new kit and "
+         "the kits made.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", {"ids"}},
+              {"properties",
+               {{"ids",
+                 {{"type", "array"}, {"minItems", 1}, {"maxItems", k_max_placed}, {"items", {{"type", "integer"}, {"minimum", 1}}}}},
+                {"role", role_schema()},
+                {"variant", {{"type", "integer"}, {"minimum", 0}}}}}},
+         false,
+         [&state](const Json& args, CommandContext& context) {
+             // Which set, role and variant a kit is (and the cut after it, if any).
+             struct Of {
+                 const BuildingSet* set = nullptr;
+                 BuildingRole role = BuildingRole::wall;
+                 usize variant = 0;
+                 Vec3 by{1.0f, 1.0f, 1.0f};
+             };
+             std::unordered_map<std::string, std::optional<Of>> known;
+             const auto piece_of = [&](const std::string& kit) -> std::optional<Of> {
+                 if (const auto k = known.find(kit); k != known.end()) return k->second;
+                 Of of;
+                 std::string base = kit;
+                 if (const usize at = kit.rfind(" cut "); at != std::string::npos) {
+                     float x = 0.0f, y = 0.0f, z = 0.0f;
+                     char rest = 0;
+                     const char* tail = kit.c_str() + at + 5;
+                     const int n = std::sscanf(tail, "%f %f %f%c", &x, &y, &z, &rest);
+                     if (n == 3) of.by = {x, y, z};
+                     else if (std::sscanf(tail, "%f%c", &x, &rest) == 1) of.by = {x, 1.0f, 1.0f};
+                     if (n == 3 || of.by.x != 1.0f) base = kit.substr(0, at);
+                 }
+                 const world::Kit* made = state.scene.find_kit(base);
+                 for (const BuildingSet& set : state.scene.building_sets) {
+                     if (!base.starts_with(kit_name(set.name, ""))) continue;
+                     for (usize r = 0; r < world::k_building_role_count; ++r) {
+                         const auto role = static_cast<BuildingRole>(r);
+                         const std::vector<const BuildingPiece*> choices = world::pieces_of(set, role);
+                         for (usize v = 0; v < choices.size(); ++v) {
+                             const BuildingPiece& p = *choices[v];
+                             const bool same = !p.kit.empty() ? p.kit == base
+                                                              : made != nullptr && made->pieces.size() == 1 && made->pieces[0].mesh == p.mesh &&
+                                                                    base.starts_with(kit_name(set.name, std::string(world::to_string(role)) + " "));
+                             if (!same) continue;
+                             of.set = &set;
+                             of.role = role;
+                             of.variant = v;
+                             return known[kit] = of;
+                         }
+                     }
+                 }
+                 return known[kit] = std::nullopt;
+             };
+             const std::vector<world::EntityId> ids = args["ids"].get<std::vector<world::EntityId>>();
+             std::optional<BuildingRole> to_role;
+             if (args.contains("role")) to_role = world::building_role_from_string(args["role"].get<std::string>());
+             const std::optional<usize> to_variant = args.contains("variant") ? std::optional<usize>(args["variant"].get<usize>()) : std::nullopt;
+             // One maker a set (its kits made once).
+             std::vector<std::unique_ptr<KitMaker>> makers;
+             const auto maker_of = [&](const BuildingSet& set) -> KitMaker& {
+                 for (auto& m : makers) {
+                     if (&m->set == &set) return *m;
+                 }
+                 return *makers.emplace_back(std::make_unique<KitMaker>(KitMaker{state, set, {}, {}}));
+             };
+             struct Swap {
+                 world::EntityId id;
+                 std::string kit_was, kit;
+                 std::string name_was, name;
+             };
+             auto swaps = std::make_shared<std::vector<Swap>>();
+             swaps->reserve(ids.size());
+             std::unordered_set<world::EntityId> seen;
+             for (usize i = 0; i < ids.size(); ++i) {
+                 const auto at_index = [i] { return "ids[" + std::to_string(i) + "]: "; };
+                 const world::EntityId id = ids[i];
+                 if (!seen.insert(id).second) continue;
+                 const world::Entity* e = state.scene.find(id);
+                 if (e == nullptr) return CommandResult::failure(at_index() + "no thing " + std::to_string(id));
+                 const std::optional<Of> of = e->shape == world::Shape::kit ? piece_of(e->kit) : std::nullopt;
+                 if (!of) return CommandResult::failure(at_index() + "\"" + e->name + "\" was not placed from a building set");
+                 const BuildingRole role = to_role.value_or(of->role);
+                 const std::vector<const BuildingPiece*> choices = world::pieces_of(*of->set, role);
+                 if (choices.empty()) {
+                     return CommandResult::failure(at_index() + "the set \"" + of->set->name + "\" has no " + world::to_string(role) + " piece");
+                 }
+                 const BuildingPiece* piece = nullptr;
+                 if (to_variant) {
+                     if (*to_variant >= choices.size()) {
+                         return CommandResult::failure(at_index() + "the set has " + std::to_string(choices.size()) + " " +
+                                                       world::to_string(role) + " pieces (variant 0 to " +
+                                                       std::to_string(choices.size() - 1) + ")");
+                     }
+                     piece = choices[*to_variant];
+                 } else if (role == of->role) {
+                     piece = choices[(of->variant + 1) % choices.size()];
+                 } else {
+                     piece = pick_variant(choices, e->transform.position, static_cast<u64>(role));
+                 }
+                 KitMaker& maker = maker_of(*of->set);
+                 std::string why;
+                 std::optional<std::string> kit = maker.kit_for(*piece, why);
+                 if (kit && (of->by.x != 1.0f || of->by.y != 1.0f || of->by.z != 1.0f)) kit = maker.stretched_kit_for(*kit, of->by, why);
+                 if (!kit) return CommandResult::failure(at_index() + why);
+                 const std::string name = e->name == world::to_string(of->role) ? std::string(world::to_string(role)) : e->name;
+                 swaps->push_back({id, e->kit, *kit, e->name, name});
+             }
+             auto kits = std::make_shared<std::vector<world::Kit>>();
+             Json kits_made = Json::array();
+             for (auto& m : makers) {
+                 for (world::Kit& k : m->made) {
+                     kits_made.push_back(k.name);
+                     kits->push_back(std::move(k));
+                 }
+             }
+             const auto apply = [&state, swaps, kits](bool forward) {
+                 if (forward) {
+                     for (const world::Kit& k : *kits) {
+                         if (state.scene.find_kit(k.name) == nullptr) state.scene.kits.push_back(k);
+                     }
+                 }
+                 for (const Swap& s : *swaps) {
+                     if (world::Entity* e = state.scene.modify(s.id)) {
+                         e->kit = forward ? s.kit : s.kit_was;
+                         e->name = forward ? s.name : s.name_was;
+                     }
+                 }
+                 if (!forward) {
+                     for (const world::Kit& k : *kits) {
+                         const auto at = std::find_if(state.scene.kits.begin(), state.scene.kits.end(),
+                                                      [&](const world::Kit& had) { return had.name == k.name; });
+                         if (at != state.scene.kits.end()) state.scene.kits.erase(at);
+                     }
+                 }
+             };
+             apply(true);
+             context.record(scene_change(state, [apply] { apply(false); }, [apply] { apply(true); }));
+             Json kit_of = Json::object();
+             for (const Swap& s : *swaps) kit_of[std::to_string(s.id)] = s.kit;
+             return CommandResult::success({{"kits", std::move(kit_of)}, {"kits_made", std::move(kits_made)}});
          }});
 }
 

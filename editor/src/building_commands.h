@@ -37,6 +37,11 @@ struct PiecePlace {
     float pitch = 0.0f;
     float stretch_y = 1.0f;
     float stretch_z = 1.0f;
+    // A whole wall of plan_walls: its side (from points[side]) and its place along it, counted from 0
+    // (k_no_side: anything else).
+    u32 side = k_no_side;
+    u32 along = 0;
+    static constexpr u32 k_no_side = ~u32{0};
 };
 
 // Walls along `points` (a line through them; `closed`: back to the first), each stretch from one
@@ -57,6 +62,13 @@ std::vector<PiecePlace> plan_floor(const world::BuildingSet& set, std::span<cons
                                    world::BuildingRole role = world::BuildingRole::floor, double rise = 0.0,
                                    usize most = 20000, bool* over = nullptr);
 
+// Turns whole walls (plan_walls') of one storey into the set's windows and a door, by rule (as Unreal's
+// modular building tools and Bethesda's kits lay a facade out): on each side, from the middle piece out,
+// every `window_every`th wall a window (0: none), keeping a side's end pieces solid when it has three or
+// more; with `door`, the middle wall of the longest side (the first of equal ones) a door. Roles the set
+// lacks are left walls. Cut walls, half walls and posts are kept.
+void add_openings(const world::BuildingSet& set, std::span<PiecePlace> storey, usize window_every, bool door);
+
 // How a building is topped (build_building): `automatic` a gable roof on a four-sided outline with
 // right angles, else flat.
 enum class RoofKind : u8 { automatic, none, flat, gable };
@@ -74,8 +86,9 @@ struct BuildingPlan {
 };
 // `gable_height`: the set's gable piece's own height (0: unknown, not raised).
 inline constexpr float k_default_roof_pitch = 35.0f;
+// `window_every` and `door`: add_openings on each storey (the door on the ground storey only).
 BuildingPlan plan_building(const world::BuildingSet& set, std::span<const DVec3> points, usize storeys, bool floors, RoofKind roof,
-                           float pitch, usize most, double gable_height = 0.0);
+                           float pitch, usize most, double gable_height = 0.0, usize window_every = 0, bool door = false);
 
 // The build tool's next point for the pointer over `ground`: on the module grid `step` (x and z;
 // `free`: where it is), or with `angled` from the last point at a whole eighth of a turn and whole

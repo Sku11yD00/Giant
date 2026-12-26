@@ -13707,6 +13707,20 @@ why it would not build. Kits a deleted building leaves behind stay until
 deleted (delete_kit); finding kits by name is a list search, fine for the
 few a building set makes.
 
+*Windows, doors and swaps.* build_building lays a facade out by rule, as
+Unreal's modular tools and Bethesda's kits do: plan_walls marks each whole
+wall with its side and place along it, and add_openings turns, from each
+side's middle out, every `windows`th wall into the set's window (a side's
+end walls kept solid when it has three or more), and the middle wall of the
+longest side on the ground storey into its door. Both are on by default
+when the set has those pieces. swap_building_pieces swaps placed pieces in
+place for another role or the next variant: it reads a placement's kit name
+back to its set, role and variant (and the cut after it), and makes the new
+kit through the same KitMaker place_building_pieces uses, so a swapped cut
+wall is cut the same and kits stay shared. V in the viewport swaps the
+picked piece for its role's next variant. 20,000 swaps take about half a
+second (debug).
+
 *Frame budget.* `make_building_set` (measuring the walls) and the first
 placement of each mesh file import the file on the main thread, as placing
 a model does (a known gap: big art pieces stall the editor for their import
