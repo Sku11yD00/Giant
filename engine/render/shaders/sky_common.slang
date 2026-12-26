@@ -2073,25 +2073,27 @@ float wet_film(float wetness) { return saturate(wetness * 4.0); }
 // it stays bare: tufts and stones, then only the odd tuft, none from 0.85 on. (Laid over all the
 // ground at once, each spot part white, grass showed through it as through fog.) `tilt`: how far the
 // spot leans off its surface (0 flat to 1: a blade, a stone's side: bare for longer).
-// The ground's small unevenness is four sizes of noise, 2 m down to 3 cm, each its mean once a pixel
+// The ground's small unevenness is four sizes of noise, 1.8 m down to 3 cm, each its mean once a pixel
 // spans it and the snow's edge as much softer: far off the ground is as white as its share of snow.
 float snow_lies(float2 at, float cover, float tilt, float pixel) {
     if (cover <= 0.0) return 0.0;
     if (cover >= 0.85) return 1.0;
     const float4 keep = saturate(2.0 - pixel / float4(0.5, 0.125, 0.03125, 0.0078125));
-    const float4 size = float4(0.34, 0.24, 0.26, 0.16);
+    const float4 size = float4(0.42, 0.36, 0.15, 0.04);
     float h = 0.5 + tilt * 0.25;
     if (keep.x > 0.0) {
-        // (Bent, or the noise's square cells show in the patches' outlines.)
-        const float2 q = at + (keep.y > 0.0 ? (float2(weather_noise(at, 0.5, 29u), weather_noise(at, 0.5, 31u)) - 0.5) * 0.35 * keep.y
+        // (Each size turned another way, by whole numbers so all of it still wraps, and the large ones
+        // bent: noise is made of squares, and they showed in the patches' outlines.)
+        const float2 fold = float2(2.0 * at.x - at.y, at.x + 2.0 * at.y);
+        const float2 q = at + (keep.y > 0.0 ? (float2(weather_noise(fold, 1.0, 29u), weather_noise(fold, 1.0, 31u)) - 0.5) * 0.3 * keep.y
                                             : float2(0.0, 0.0));
-        h += (weather_noise(q, 2.0, 23u) - 0.5) * size.x * keep.x;
-        if (keep.y > 0.0) h += (weather_noise(q, 0.5, 25u) - 0.5) * size.y * keep.y;
-        if (keep.z > 0.0) h += (weather_noise(q, 0.125, 27u) - 0.5) * size.z * keep.z;
-        if (keep.w > 0.0) h += (weather_noise(at, 0.03125, 33u) - 0.5) * size.w * keep.w;
+        h += (weather_noise(float2(q.x - 2.0 * q.y, 2.0 * q.x + q.y), 4.0, 23u) - 0.5) * size.x * keep.x;
+        if (keep.y > 0.0) h += (weather_noise(float2(2.0 * q.x - q.y, q.x + 2.0 * q.y), 1.0, 25u) - 0.5) * size.y * keep.y;
+        if (keep.z > 0.0) h += (weather_noise(float2(3.0 * at.x - 2.0 * at.y, 2.0 * at.x + 3.0 * at.y), 0.5, 27u) - 0.5) * size.z * keep.z;
+        if (keep.w > 0.0) h += (weather_noise(float2(4.0 * at.x - at.y, at.x + 4.0 * at.y), 0.125, 33u) - 0.5) * size.w * keep.w;
     }
     const float level = 0.24 + cover * 0.7 + saturate((cover - 0.75) * 10.0) * 0.3;
-    const float edge = 0.035 + 0.37 * length((1.0 - keep) * size);
+    const float edge = 0.05 + 0.37 * length((1.0 - keep) * size);
     return smoothstep(-edge, edge, level - h) * saturate(cover * 20.0);
 }
 
