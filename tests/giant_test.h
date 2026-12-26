@@ -16,11 +16,12 @@
 namespace giant::test {
 
 // What a test takes is only held to a limit in a release build: a debug build with sanitizers on a shared
-// runner is ten times slower and more, by its mood. GIANT_CHECK(right && (!k_timed || ms < 100.0)).
+// runner is ten times slower and more, by its mood. GIANT_CHECK(right && in_time(ms < 100.0)).
+// (A function, not a constant to test: MSVC warns of a condition that is always the same.)
 #ifdef NDEBUG
-inline constexpr bool k_timed = true;
+inline bool in_time(bool within) { return within; }
 #else
-inline constexpr bool k_timed = false;
+inline bool in_time(bool) { return true; }
 #endif
 
 using TestFn = void (*)();
