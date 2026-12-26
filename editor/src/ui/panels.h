@@ -14,6 +14,7 @@
 #include "../steady_passes.h"
 #include "scatter_graph_panel.h"
 #include "scatter_panel.h"
+#include "unreal_popup.h"
 #include "destruction_panel.h"
 #include "timeline_panel.h"
 #include "leak_panel.h"
@@ -112,6 +113,7 @@ private:
     ViewportTools m_viewport; // click to pick, the handles, the viewport's keys
     ScatterGraphPanel m_scatter_graph; // the Scatter graph panel, its preview and the scatter brush's circle
     ScatterPanel m_scatter;            // the Scatter panel (after the graph panel, which it opens)
+    UnrealPopup m_unreal;              // File > Import from Unreal project
     TimelinePanel m_timeline;          // the Timeline panel: a cutscene's keys and events, its playhead
     DestructionPanel m_destruction;    // the Destruction panel: how much breaking makes, in this world and on this PC
     AssetBrowser m_assets;    // the Assets panel

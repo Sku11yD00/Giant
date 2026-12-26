@@ -365,7 +365,7 @@ ImportReport import_files(const std::vector<fs::path>& files, const fs::path& ro
     return copier.report;
 }
 
-AssetImporter::AssetImporter() : m_jobs(std::make_unique<JobSystem>(1)) {}
+AssetImporter::AssetImporter() : m_jobs(std::make_unique<JobSystem>(1, JobSystem::Pace::deferred)) {}
 
 AssetImporter::~AssetImporter() {
     m_stop.store(true);
@@ -375,7 +375,6 @@ AssetImporter::~AssetImporter() {
 void AssetImporter::import(std::vector<fs::path> files, fs::path root, std::string folder) {
     m_running.fetch_add(1);
     m_jobs->submit(m_group, [this, files = std::move(files), root = std::move(root), folder = std::move(folder)] {
-        defer_this_thread();
         ImportReport report;
         try {
             m_progress.store(0);

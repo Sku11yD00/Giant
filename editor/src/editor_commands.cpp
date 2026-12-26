@@ -122,6 +122,7 @@ void register_editor_commands(ai::CommandRegistry& registry, EditorState& state)
     register_asset_commands(registry, state);
     register_snapshot_commands(registry, state);
     register_asset_file_commands(registry, state);
+    register_unreal_commands(registry, state);
     register_find_commands(registry, state);
     register_profiler_commands(registry, state);
     register_sound_commands(registry, state);

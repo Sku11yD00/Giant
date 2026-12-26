@@ -16,8 +16,11 @@ Fab stay on your machine: do not commit what this writes.
 import argparse
 import json
 import os
+import struct
 import subprocess
 import sys
+import tempfile
+import time
 
 
 def launcher_engines():
@@ -108,6 +111,80 @@ def find_engine(project, given):
                      % (wants or "(none named)", ", ".join(sorted(engines)) or "none"))
 
 
+def watch_process(pid):
+    """A function that says whether the process `pid` still runs."""
+    if os.name != "nt":
+        def runs():
+            try:
+                os.kill(pid, 0)
+            except ProcessLookupError:
+                return False
+            except OSError:
+                pass
+            return True
+        return runs
+    import ctypes
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.OpenProcess.restype = ctypes.c_void_p
+    kernel.WaitForSingleObject.argtypes = [ctypes.c_void_p, ctypes.c_uint32]
+    handle = kernel.OpenProcess(0x00100000, False, pid)  # SYNCHRONIZE
+    # (Not to be opened: taken as running, the stop file and the time-out still end it.)
+    return lambda: not handle or kernel.WaitForSingleObject(handle, 0) != 0
+
+
+def end_with_us(process):
+    """Windows: `process` ends when this program does, however that is ended. What to keep until then, or None."""
+    if os.name != "nt" or sys.maxsize <= 2**32:
+        return None
+    import ctypes
+    kernel = ctypes.WinDLL("kernel32")
+    kernel.CreateJobObjectW.restype = ctypes.c_void_p
+    kernel.CreateJobObjectW.argtypes = [ctypes.c_void_p, ctypes.c_wchar_p]
+    kernel.SetInformationJobObject.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p, ctypes.c_uint32]
+    kernel.AssignProcessToJobObject.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+    job = kernel.CreateJobObjectW(None, None)
+    # JOBOBJECT_EXTENDED_LIMIT_INFORMATION, 144 bytes; LimitFlags at 16: KILL_ON_JOB_CLOSE.
+    limits = ctypes.create_string_buffer(144)
+    struct.pack_into("<I", limits, 16, 0x2000)
+    if job and kernel.SetInformationJobObject(job, 9, limits, 144):
+        kernel.AssignProcessToJobObject(job, int(process._handle))
+    return job
+
+
+def run_unreal(line, env, timeout, stop_file=None, owner=None):
+    """Runs Unreal to its end, its output kept: (exit code, output). Stopped early by a time-out, a stop file, or its
+    owner (a process id) gone."""
+    owner_runs = watch_process(owner) if owner else lambda: True
+    with tempfile.TemporaryFile() as said:
+        try:
+            unreal = subprocess.Popen(line, env=env, stdin=subprocess.DEVNULL, stdout=said, stderr=subprocess.STDOUT)
+        except OSError as e:
+            raise SystemExit("could not start %s: %s" % (line[0], e))
+        kept = end_with_us(unreal)  # noqa: F841 (closed when this program ends)
+        until = time.monotonic() + timeout
+        why = None
+        try:
+            while why is None:
+                try:
+                    unreal.wait(0.2)
+                    break
+                except subprocess.TimeoutExpired:
+                    if stop_file and os.path.exists(stop_file):
+                        why = "stopped"
+                    elif not owner_runs():
+                        why = "the program that asked for it is gone (stopped)"
+                    elif time.monotonic() > until:
+                        why = "Unreal did not finish in %d seconds (stopped)" % timeout
+        finally:
+            if unreal.poll() is None:
+                unreal.kill()
+                unreal.wait()
+        if why:
+            raise SystemExit(why)
+        said.seek(0)
+        return unreal.returncode, said.read()
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Export Unreal meshes and textures for Giant (the project is only read).")
     parser.add_argument("project", help="the .uproject file")
@@ -116,6 +193,8 @@ def main(argv=None):
     parser.add_argument("--lod", type=int, default=0)
     parser.add_argument("--no-textures", action="store_true")
     parser.add_argument("--engine", help="the Unreal Engine folder, if it is not found")
+    parser.add_argument("--stop-file", help="stops Unreal as soon as this file is there (how the editor's Stop reaches it)")
+    parser.add_argument("--owner", type=int, help="stops Unreal when the program with this process id is gone")
     parser.add_argument("--timeout", type=int, default=3600, help="seconds to wait for Unreal (default an hour)")
     args = parser.parse_args(argv)
 
@@ -146,16 +225,11 @@ def main(argv=None):
     line = [cmd, project, "-run=pythonscript", "-script=" + script, "-unattended", "-nosplash", "-nullrhi", "-nosound"]
     print("Unreal Engine: %s (%s)" % (folder, why))
     print("Exporting %s to %s ..." % (", ".join(args.assets), out), flush=True)
-    try:
-        done = subprocess.run(line, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=args.timeout)
-    except subprocess.TimeoutExpired:
-        raise SystemExit("Unreal did not finish in %d seconds (stopped)" % args.timeout)
-    except OSError as e:
-        raise SystemExit("could not start %s: %s" % (cmd, e))
-    log = done.stdout.decode("utf-8", "replace")
+    code, log = run_unreal(line, env, args.timeout, args.stop_file, args.owner)
+    log = log.decode("utf-8", "replace")
     if not os.path.isfile(record) or os.path.getmtime(record) == before:
         sys.stdout.write("\n".join(log.splitlines()[-40:]) + "\n")
-        raise SystemExit("nothing was exported (Unreal's last lines are above; exit code %d)" % done.returncode)
+        raise SystemExit("nothing was exported (Unreal's last lines are above; exit code %d)" % code)
 
     with open(record, encoding="utf-8") as f:
         written = json.load(f)

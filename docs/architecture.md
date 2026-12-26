@@ -14879,6 +14879,16 @@ with it; links are not followed and build trees are left out; a drop stops at
 copied. When a copy finishes (`take_imports`, once a frame) the list is
 looked at again and the first file picked.
 
+File > Import from Unreal project (`import_unreal`, `UnrealImport`) brings
+assets out of an Unreal project on this computer: `tools/unreal/giant_export.py`,
+which the package holds in `unreal/`, runs the project's own Unreal without a
+window and writes .glb, .assembly and .png files into `assets/unreal/<project>`.
+Python and Unreal are programs of their own beside the editor, their output in
+`giant_cache/unreal_import/log.txt`. Stopping is asked by a file the script
+looks for (`--stop-file`), so Unreal is stopped with it; killing the script
+alone would leave Unreal running. It also ends when the editor is gone
+(`--owner`). Each project has a folder of its own. The project is only read.
+
 Favourites and tags (`AssetNotes`) are text in giant_assets.json in the
 working folder (rule 8; hidden from the browser), changed by
 `set_asset_favorite` and `tag_assets` (undoable, written beside and renamed

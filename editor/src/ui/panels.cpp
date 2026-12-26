@@ -131,7 +131,7 @@ bool contains_ignoring_case(const std::string& text, const std::string& needle) 
 } // namespace
 
 EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, const LogHistory& log)
-    : m_commands(commands), m_state(state), m_log(log), m_viewport(commands, state), m_scatter_graph(commands, state), m_scatter(commands, state, m_scatter_graph), m_timeline(commands, state), m_destruction(commands, state), m_assets(commands, state), m_quick(commands, state),
+    : m_commands(commands), m_state(state), m_log(log), m_viewport(commands, state), m_scatter_graph(commands, state), m_scatter(commands, state, m_scatter_graph), m_unreal(commands, state), m_timeline(commands, state), m_destruction(commands, state), m_assets(commands, state), m_quick(commands, state),
       m_leaks(commands), m_profiler(commands, state), m_weather(commands, state), m_building(commands, state), m_commands_panel(commands, state),
       m_file_menu(commands, state,
                   {[this] { return work_unsaved(); }, [this] { return m_commands.execute("save_world", ai::Json::object(), {0, true}).ok; },
@@ -139,6 +139,10 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
     // Every panel, in one list (editor_layout.h): a new one is one more line here (or an add_panel from
     // its own file), and it is in the Window menu, the layouts and list_panels/show_panel by itself.
     add_foliage_card(m_state);
+    if (m_state.unreal != nullptr) {
+        m_file_menu.add({"Import from Unreal project...", "Brings meshes, trees, materials and textures out of an Unreal project on this computer, ready to place.",
+                         [this] { m_unreal.open(); }, {}});
+    }
     EditorLayout& layout = m_state.layout;
     const auto add = [&layout](const char* name, const char* menu, DockSlot slot, const char* about, std::function<void()> draw,
                                bool open = true) {
@@ -1438,6 +1442,7 @@ void EditorPanels::draw_toolbar() {
         }
         item_help("Layout", "Which panels show and where, made for a kind of work. Window > Layout puts panels back.");
         draw_save_as();
+        m_unreal.draw();
     }
     ImGui::End();
 }
