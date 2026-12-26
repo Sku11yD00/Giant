@@ -182,7 +182,7 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
                  // the new weather's start value).
                  if (args.contains("wetness") || args.contains("snow_cover") || args.contains("ice") ||
                      args.contains("sea_ice")) {
-                     world::Ground g = state.weather->ground_on() ? state.weather->ground()
+                     world::Ground g = state.weather->ground_on() ? state.weather->scene_ground()
                                                                   : world::Ground{w.wetness, w.snow_cover, w.ice, w.sea_ice};
                      if (args.contains("wetness")) g.wetness = w.wetness;
                      if (args.contains("snow_cover")) g.snow_cover = w.snow_cover;

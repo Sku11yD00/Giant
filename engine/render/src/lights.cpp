@@ -369,12 +369,14 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
         DVec3 middle{};
         double least = 1.0e30; // the smallest range among them
         double clear = 0.0;    // the widest of their own shadows' near distances
+        float housing = 0.0f;  // and the largest of their housings
         u32 caster = 0;        // the smallest shadow id among them (0: none casts)
         for (const u32 i : g.lamps) {
             const LocalLight& l = lights[i];
             middle = middle + l.position;
             least = std::min(least, double(light_range(l)));
             clear = std::max(clear, double(std::isfinite(l.shadow_near) ? std::clamp(l.shadow_near, 0.0f, 1000.0f) : 0.1f));
+            if (std::isfinite(l.shadow_housing)) housing = std::max(housing, l.shadow_housing);
             if (l.shadow_id != 0 && (caster == 0 || l.shadow_id < caster)) caster = l.shadow_id;
         }
         middle = middle * (1.0 / double(g.lamps.size()));
@@ -414,7 +416,8 @@ void bin_lights(std::span<const LocalLight> lights, const View& view, float aspe
             // Nothing among the lamps casts (their fittings): in steps, so lamps that swing do
             // not change it every frame (a change leaves the group unshadowed until drawn).
             const double step = least / 16.0;
-            m.shadow_near = static_cast<float>(std::min(std::ceil(apart / step) * step + clear, double(m.range)));
+            m.shadow_near = static_cast<float>(std::min(std::ceil(apart / step) * step + clear + double(std::min(housing, 0.5f)), double(m.range))); // (and their fittings)
+            m.shadow_housing = housing;
         }
         Vec3 c;
         float r;
