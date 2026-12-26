@@ -71,13 +71,16 @@ GIANT_TEST("asset drop: a model stands where it lands, a texture paints what it 
     Fixture f;
     const AssetDrop ground{{1.0, 2.0, 3.0}, 0, false, "", "", false, false};
     const AssetUse model = asset_drop(f.type("model"), "assets/oak.glb", ground);
-    GIANT_CHECK(model.command == "create_entity" && model.label == "Place here" && model.args["stand"] == true && !model.caution);
+    GIANT_CHECK(model.command == "place_asset" && model.label == "Place here" && model.args["stand"] == true && !model.caution);
     AssetDrop air = ground;
     air.in_air = true;
     const AssetUse in_air = asset_drop(f.type("model"), "assets/oak.glb", air);
-    GIANT_CHECK(in_air.command == "create_entity" && in_air.caution && !in_air.args.contains("stand"));
-    GIANT_CHECK(model.args["mesh"] == "assets/oak.glb" && model.args["position"] == Json::array({1.0, 2.0, 3.0}));
+    GIANT_CHECK(in_air.command == "place_asset" && in_air.caution && !in_air.args.contains("stand"));
+    GIANT_CHECK(model.args["path"] == "assets/oak.glb" && model.args["position"] == Json::array({1.0, 2.0, 3.0}));
     GIANT_CHECK(asset_drop(f.type("model"), "assets/oak.glb", {{0, 0, 0}, 7, false, "Crate", "", false, false}).label == "Place on Crate");
+
+    const AssetUse tree = asset_drop(f.type("assembly"), "trees/maple.assembly", ground);
+    GIANT_CHECK(tree.command == "place_asset" && tree.args["path"] == "trees/maple.assembly" && f.types.for_file("Maple.ASSEMBLY").has_value());
 
     // A texture: nothing on the ground; on a thing, the map its name says, its plain value made 1.
     GIANT_CHECK(asset_drop(f.type("texture"), "t/bark.png", ground).command.empty());
@@ -232,8 +235,8 @@ GIANT_TEST("asset drop: plan_asset_drop says what a drop would do, changing noth
     GIANT_CHECK(!f.run("plan_asset_drop", {{"path", "x.unknown"}, {"x", 1}, {"y", 1}}).ok);
     GIANT_CHECK(!f.run("plan_asset_drop", {{"path", "a.glb"}, {"x", 1}, {"y", 1}}).ok); // no window here
     GIANT_CHECK(f.state.scene.size() == before);
-    // A model planned onto the cube: create_entity standing on its top.
+    // A model planned onto the cube: place_asset standing on its top.
     r = f.run("plan_asset_drop", {{"path", "a.glb"}, {"origin", Json::array({32.0, 20.0, 32.0})}, {"direction", Json::array({0.0, -1.0, 0.0})}});
-    GIANT_CHECK(r.ok && r.value["command"] == "create_entity" && r.value["args"]["stand"] == true && r.value["label"] == "Place on cube 1");
+    GIANT_CHECK(r.ok && r.value["command"] == "place_asset" && r.value["args"]["stand"] == true && r.value["label"] == "Place on cube 1");
     f.state.assets = nullptr;
 }

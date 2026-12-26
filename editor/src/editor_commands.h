@@ -23,6 +23,7 @@
 #include <array>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <memory>
 #include <optional>
 #include <span>
@@ -66,6 +67,7 @@ struct PathDrawSettings {
     world::PathSurface surface = world::PathSurface::trail;
     float width = 2.5f; // metres
     u32 layer = 0;      // the ground layer painted over it (0: none)
+    std::string roadside = "country"; // a road is dressed so when laid (dress_road's style; "none": bare)
     std::vector<world::GroundPoint> points;
     std::optional<DVec3> hover; // where the pointer meets the ground (none: off it)
     std::string error;          // why the last finish was refused
@@ -137,6 +139,7 @@ class GroundRelief;
 class RoadMeshes;
 class RoadScars;
 class RoadWear;
+class RoadProps;
 class FarGround;
 class ScatterPlacer;
 class FarScatter;
@@ -402,6 +405,29 @@ struct GamePause {
     bool holds() const { return on && steps == 0; }
 };
 
+// One kit made, changed or removed, as an undo step keeps it: by its name, so that steps apart leave each
+// other's kits alone.
+struct KitChange {
+    std::string name;
+    std::optional<world::Kit> before, after;
+    usize at = 0; // where it goes in the list when it is put back
+    void apply(world::Scene& scene, bool forward) const;
+};
+
+// One file place_asset puts in the world: shared by the list of those on their way and its undo step.
+struct Placing {
+    ai::Json args; // the command's
+    std::string file;
+    std::future<std::pair<std::vector<std::string>, std::string>> reading; // an .assembly's meshes, or why not
+    std::vector<std::string> paths;                                        // the meshes it waits for
+    usize next = 0;                                                        // the first not known to be there
+    u64 scene = 0;                                                         // the scene it is for (scene_generation)
+    std::string failed;
+    bool landed = false; // in the scene: this entity, and the kit made for it (null: it was there)
+    world::Entity entity;
+    std::shared_ptr<KitChange> kit;
+};
+
 struct EditorState {
     // The computer's RAM in bytes (platform::physical_memory; 0: not known, as in tests): ground
     // that would fill half of it is refused (terrain_commands.cpp).
@@ -439,6 +465,8 @@ struct EditorState {
     // Imported meshes; set by main (and tests). Entities with shape mesh
     // name a file in it.
     MeshLibrary* meshes = nullptr;
+    // What place_asset was asked for whose files are on their way (place_loaded, each frame).
+    std::vector<std::shared_ptr<Placing>> placing;
     // The asset browser's list of files under the working folder (asset_index.h);
     // set by main (and tests). Null: list_assets is refused.
     AssetScanner* assets = nullptr;
@@ -483,6 +511,7 @@ struct EditorState {
     RoadMeshes* road_meshes = nullptr;
     RoadScars* road_scars = nullptr;
     RoadWear* road_wear = nullptr;
+    RoadProps* road_props = nullptr;
     // The streamed world's far ground (get_terrain reports it; save_world
     // hands it the chunks written); set by main.
     FarGround* far_ground = nullptr;
@@ -895,6 +924,9 @@ float zone_exposure(const world::ZoneLook& look);
 // sharp at pose.focus metres, the sharp band and its falloff in proportion to it (near focus, a thin
 // band), blurred as much as pose.focus_blur (less, focused past world::k_cutscene_focus_far). A pose without focus leaves the settings as they are.
 void lay_shot_focus(render::RenderSettings& settings, const world::CameraPose& pose);
+// Once a frame (main, between frames; not in play): what place_asset was asked for whose files are there now,
+// placed and selected; one whose file cannot be read is said in the log.
+void place_loaded(ai::CommandRegistry& registry, EditorState& state);
 // Once a frame (main): finished copies said in the log, looked at again and picked in the Assets panel.
 void take_imports(EditorState& state);
 // The person's answer to EditorState::mods_scripts_request, given in the editor's window (the panels'

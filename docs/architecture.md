@@ -895,7 +895,11 @@ an offline cooker can use it without a device.
   walls or floor the decal's colour shows, darker deeper (down to 35%, as
   a hole's floor sees little sky), and the surface's own normal (its
   slope and normal map kept) is bent by the profile's slope there, so the
-  sun lights its far wall and leaves its near one dark. A mirror's view
+  sun lights its far wall and leaves its near one dark. The hole also shades
+  itself: six steps up the sun's ray from there, in shade where its own
+  wall or lip stands over the ray. A picture's height map
+  (`DecalShape::image`) is lit and shaded the same way, its slope taken
+  from the map where it brings no normal map of its own. A mirror's view
   marches along the mirror's ray. Only the pixel's shading changes: the
   surface's outline, its shadows, what stands on it and the voxel world
   do not (nothing falls in), the floor is not shadowed by its walls, and
@@ -3649,7 +3653,20 @@ moved, turned off or given other numbers, and the ground follows.
   the metre, so the same path wears the same each time,
   however and in whatever order its tiles are made; an edit upstream
   moves what lies past it (the tiles' keys hold where along the path
-  their pieces lie). At wear 1, a road has a crack
+  their pieces lie). A step's `wear_pictures` (at most 16) are
+  scattered with it: image decals (`DecalShape::image`: colour with its
+  alpha as the outline, normal, roughness and a height image whose parts
+  under `height_surface` sink by parallax, up to `depth`), each kind at
+  its own rate, kept in the wear's table (`RoadWear::picture`) until the
+  scene's frame turns their library refs into textures. Every wear decal
+  carries `reach` 256 m (a tile short of the wear's 320 m), fading out
+  over its last quarter (`render::decal_fade`) and culled past it on the
+  CPU, so a tile made or dropped at the rim never shows. A textured
+  road's colour only multiplies its image, so the drawn wear, a stomp's
+  scars and the thrown slabs take their shades from the image's average
+  colour times it (`set_tints`, from the texture library's colour
+  summary; white until read), and the slabs wear the road's images.
+  At wear 1, a road has a crack
   every 12 m (a cracks decal 1.5 to 4 m), a patch every 25 m (a
   rectangle of newer, darker asphalt or an older, paler fill, turned
   along it) and a pothole every 30 m (a splat hole decal 0.5 to 1.6 m,
@@ -3682,6 +3699,35 @@ moved, turned off or given other numbers, and the ground follows.
   it all back. Drawn with
   the cell's ground as its decals, as the scars are. `get_terrain`'s
   `roads.wear` counts the tiles, decals and those cleared.
+- **Roadside props (roads piece 10).** A trail or road step's `props`
+  (`giant/world/road_prop_rules.h`, at most 16 rules) stand kits along it by
+  themselves: one every so many metres, along the outside of bends too tight
+  for a speed (radius under v²/25.4 m: a 6 % bank and 0.14 side friction), and
+  where the ground falls away beside it. `road_prop_places` is a pure function
+  of the path's spline, the rules, the props changed by hand and the ground,
+  so a moved road takes its props along. Each place has a slot (its place on
+  the rule's grid and its side); `prop_changes` override single slots and hold
+  while the line and spacing do. No prop stands on another surfaced path
+  (`RoadPropRoads`, a 32 m hash of the paths' pieces): a spaced one moves along
+  to the nearest free spot, a guard is left out; one moved by hand stays
+  where it was put. The editor's `RoadProps` makes places in chunks of
+  256 m of path, the nearest the camera first, for 0.3 ms a frame (4 ms the
+  frame an edit is made, everything behind a loading screen), and makes again
+  only the chunks an edit, another road or ground coming in touches (a still
+  frame is a compare). A dent beside a guarded road waits for the run's end,
+  so rails do not grow out of a stomp. `scene_render.cpp` draws each 64 m
+  cell's kits' pieces, lamps and wires (eight stretched cubes a wire) with the
+  cell, so they are culled, wetted and snowed on as any entity; past 320 m the
+  pieces too thin to see are left out, past 800 m the wires and all but the
+  big pieces. Guard rails tip with the ground under their ends and stretch to
+  meet round a bend. `editor/src/road_dress.h` has ready-made kits and styles
+  (`dress_road`, and every road the path pen lays); the kits are marked
+  breakable, but a prop has no body yet: it joins the destruction system once
+  that is in. Limits: a prop is known by its step, rule and slot (steps
+  reordered, it is another; it needs an id of its own before it can break);
+  a prop cannot be picked in the viewport; trees and scatter do not keep off
+  poles and wires; props end where the loaded ground does; a dent draws its
+  whole cell's props again; wires do not sway; street lamps burn by day too.
 - **Baked stretches (roads piece 7).** `bake_path` freezes a stretch of a
   path step (`[from, to)` metres along its spline; `next` bakes on from
   where the last stretch ends, `whole` all of it; parts already baked are
@@ -12954,8 +13000,8 @@ case), a kind filter, sub-folders on or off. What it shows is
 "show the rocks folder"). Kinds of asset are one list (`AssetTypes`,
 asset_index.h): a name, file endings, a colour, a badge, a marker file that
 makes a folder one asset (a world: world.json), and the command
-double-clicking one runs with its arguments (a model: `create_entity` ahead
-of the camera; a world: `open_world`). A new kind is one `add` (data, no
+double-clicking one runs with its arguments (a model, or a tree in parts
+(.assembly): `place_asset` ahead of the camera; a world: `open_world`). A new kind is one `add` (data, no
 switch to extend); `AssetScanner::add_type` takes more until the first look.
 Build trees, caches, saves, dot folders, links and junctions are not looked
 into; at most 200,000 assets and 50,000 folders.
@@ -13224,8 +13270,18 @@ always on the frame it is let go.
 
 Letting go runs the kind's drop command (`AssetType::drop`, data like its
 double-click command: one more kind is one function), one undo step, and
-selects what it made. A model is `create_entity` with `stand`: lifted so
-its lowest point (its file's box, turned and sized) rests where it lands. A
+selects what it made. A model is `place_asset` with `stand`: lifted so
+its lowest point (its file's box, turned and sized) rests where it lands. An
+.assembly (a tree exported from Unreal) is a kit of its materials, made by
+the first drop and used by the next ones. A file not read yet is read in the
+background (`MeshLibrary::load_later`; `EditorState::placing` keeps what
+waits) and `place_loaded` puts it there on the frame it is in the library,
+between frames and at most 16 a frame. The undo step is the drop's own:
+undone before the file is there, it never comes, and what lands clears no
+redo. Kits are kept in undo steps by name (`KitChange`), so a step made
+while one was on its way does not take its kit with it. What lands is
+selected only when nothing else is: never out of the hand of a drag. A scene
+opened meanwhile gets nothing of it. A
 texture is `set_entity` on the thing it lands on, as the map its file name
 says (`texture_map_for`: the last word, sizes and variants like _4k, _1001,
 _gl skipped; _albedo/_diff colour, _nrm/_nor normal with DirectX ones
@@ -13239,8 +13295,8 @@ not painted; a mesh drawn in parts gets it on its main part (said so).
 `plan_asset_drop` gives an AI agent the same: what a drop at a point of the
 view (or along a ray) would do and the command to run, changing nothing.
 Known limit: picking walks every entity (a ball test each), so on very
-large scenes a moving pointer costs a little each frame; the first drop of
-a model not yet imported reads it on the main thread, as a double-click does.
+large scenes a moving pointer costs a little each frame; nothing shows where a
+thing will stand while its file is read (the status bar says it is on its way).
 
 `show_panel` and `show_assets` bring the panel's tab to the front of its
 place (`EditorLayout::show`), over a fresh layout's own choice there. The

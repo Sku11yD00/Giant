@@ -55,7 +55,7 @@ void dent_frame(const world::Dent& dent, double dx, double dz, double& du, doubl
 bool inside_bowl(const PhysicsState::DentMark& d, const render::Decal& decal, double half_length, double half_width) {
     const Vec3 along = rotate(decal.rotation, Vec3{0.5f * decal.size.x, 0.0f, 0.0f});
     const Vec3 across = rotate(decal.rotation, Vec3{0.0f, 0.0f, 0.5f * decal.size.z});
-    const bool square = decal.shape == render::DecalShape::rectangle;
+    const bool square = decal.shape == render::DecalShape::rectangle || decal.shape == render::DecalShape::image;
     for (int k = 0; k < 16; ++k) {
         const double angle = static_cast<double>(k) * (std::numbers::pi / 8.0);
         double cu = std::cos(angle), cv = std::sin(angle);
@@ -228,15 +228,40 @@ void wear_piece(const world::SurfacedPath& path, const RoadWear::Style& style, u
                 }
             }
         }
+        // Its pictures (scanned cracks, potholes, stains, tyre marks): each kind by its own roll.
+        for (usize i = 0; i < style.pictures.size(); ++i) {
+            const world::WearPicture& w = style.pictures[i];
+            const Kind kind = static_cast<Kind>(16 + i);
+            if (!roll(kind, 1.0 / static_cast<double>(std::max(w.every, 1.0f)))) continue;
+            const float along = w.size * (1.0f - w.spread * r(kind, 2));
+            const float across = along * w.aspect;
+            const float turn = 6.2831853f * w.turn * (r(kind, 4) - 0.5f);
+            // (Turned: its corners reach further across and along.)
+            const double c = std::abs(std::cos(static_cast<double>(turn))), sn = std::abs(std::sin(static_cast<double>(turn)));
+            const double h_across = 0.5 * (static_cast<double>(across) * c + static_cast<double>(along) * sn);
+            const double h_along = 0.5 * (static_cast<double>(along) * c + static_cast<double>(across) * sn);
+            if (!within(h_along) || !offset_for(kind, h_across + h_along * swing, offset)) continue;
+            render::Decal d = place(kind, along, across, offset, turn);
+            d.shape = render::DecalShape::image;
+            d.seed = static_cast<u32>(i);
+            d.color_map = i < style.picture_ids.size() ? style.picture_ids[i] : render::k_no_texture;
+            d.base_color = w.color;
+            d.roughness = w.roughness;
+            d.opacity = w.opacity;
+            d.softness = 0.05f;
+            d.depth = w.depth;
+            d.height_surface = w.height_surface;
+            keep(kind, slot, d);
+        }
     }
 }
 
 
 } // namespace
 
-void RoadWear::style_of(const world::RecipeStep& s, Style& st, u64 bake_key) {
+void RoadWear::style_of(const world::RecipeStep& s, Style& st, u64 bake_key, const Vec3& tint) {
     st.wear = s.wear;
-    st.color = s.road_color;
+    st.color = {s.road_color.x * tint.x, s.road_color.y * tint.y, s.road_color.z * tint.z};
     st.roughness = s.road_roughness;
     // Where it starts and which way it first goes (two roads branching from one point wear
     // apart), and where it ends (two paths sharing their first points wear apart too).
@@ -244,6 +269,22 @@ void RoadWear::style_of(const world::RecipeStep& s, Style& st, u64 bake_key) {
     st.seed = mix(st.seed ^ bits_of(s.path.back().x) ^ mix(bits_of(s.path.back().z) + s.path.size()));
     st.key = mix(st.seed ^ mix(bits_of(st.wear) ^ (bits_of(st.roughness) << 32))) ^
              mix(bits_of(st.color.x) ^ (bits_of(st.color.y) << 21) ^ (bits_of(st.color.z) << 42)) ^ bake_key;
+    if (!(st.pictures == s.wear_pictures) || (st.pictures.empty() && st.pictures_key != 0)) {
+        st.pictures = s.wear_pictures;
+        st.picture_ids.clear();
+        st.pictures_key = 0;
+        for (const world::WearPicture& w : st.pictures) {
+            u64 k = mix(bits_of(w.size) ^ (bits_of(w.aspect) << 32)) ^ mix(bits_of(w.spread) ^ (bits_of(w.every) << 32)) ^
+                    mix(bits_of(w.turn) ^ (bits_of(w.depth) << 32)) ^ mix(bits_of(w.height_surface) ^ (bits_of(w.roughness) << 32)) ^
+                    mix(bits_of(w.opacity) ^ (bits_of(w.color.x) << 11) ^ (bits_of(w.color.y) << 22) ^ (bits_of(w.color.z) << 31));
+            for (const std::string* path : {&w.maps.base_color, &w.maps.normal, &w.maps.roughness_metal, &w.maps.roughness,
+                                            &w.maps.opacity, &w.height_map}) {
+                k = mix(k ^ std::hash<std::string>{}(*path));
+            }
+            st.pictures_key = mix(st.pictures_key ^ k);
+        }
+    }
+    st.key = mix(st.key ^ st.pictures_key);
 }
 
 namespace {
@@ -291,7 +332,21 @@ void RoadWear::follow(const world::GroundRecipe& recipe) {
             m_bake_keys[k] = key;
             baked_changed = true;
         }
-        style_of(s, m_styles[k], m_bake_keys[k]);
+        style_of(s, m_styles[k], m_bake_keys[k], k < m_tints.size() ? m_tints[k] : Vec3{1.0f, 1.0f, 1.0f});
+        // Its pictures' places in the table (each kind once, whichever paths use it).
+        Style& st = m_styles[k];
+        if (st.picture_ids.size() != st.pictures.size()) {
+            st.picture_ids.clear();
+            for (const world::WearPicture& w : st.pictures) {
+                auto at = std::find(m_pictures.begin(), m_pictures.end(), w);
+                if (at == m_pictures.end()) {
+                    m_pictures.push_back(w);
+                    at = m_pictures.end() - 1;
+                }
+                st.picture_ids.push_back(static_cast<u32>(at - m_pictures.begin()));
+            }
+            baked_changed = true; // (its baked picture decals name them by index)
+        }
         ++k;
     }
     if (!baked_changed) return;
@@ -300,7 +355,13 @@ void RoadWear::follow(const world::GroundRecipe& recipe) {
         for (usize b = 0; b < m_bakes[p].size(); ++b) {
             const std::vector<world::BakedDecal>& decals = m_bakes[p][b].decals;
             for (usize i = 0; i < decals.size(); ++i) {
-                const render::Decal d = decal_of(decals[i]);
+                render::Decal d = decal_of(decals[i]);
+                if (d.shape == render::DecalShape::image) {
+                    // (Its picture by index among the path's now; none any more: not drawn.)
+                    if (p >= m_styles.size() || d.seed >= m_styles[p].picture_ids.size()) continue;
+                    d.color_map = m_styles[p].picture_ids[d.seed];
+                    d.height_surface = m_styles[p].pictures[d.seed].height_surface;
+                }
                 BakedCell& cell = m_baked_cells[world::cell_of(d.position)];
                 // (Its id from the decal itself, not where it is listed: a stretch baked before it
                 // or a decal crushed out of the list leaves the others' ids, so what a dent cleared
@@ -321,7 +382,7 @@ void RoadWear::follow(const world::GroundRecipe& recipe) {
             cell.key = mix(cell.key ^ bits_of(d.size.x) ^ (bits_of(d.size.z) << 32) ^ bits_of(d.opacity) ^
                            (bits_of(d.base_color.x) << 7) ^ (bits_of(d.base_color.y) << 19) ^ (bits_of(d.base_color.z) << 29) ^
                            (bits_of(d.roughness) << 3) ^ (bits_of(d.softness) << 11) ^ (bits_of(d.depth) << 23) ^
-                           static_cast<u64>(d.shape));
+                           static_cast<u64>(d.shape) ^ (static_cast<u64>(d.color_map) << 40));
         }
     }
 }
@@ -366,7 +427,27 @@ world::BakedDecal RoadWear::baked_of(const render::Decal& d) {
     return b;
 }
 
-std::vector<world::BakedDecal> RoadWear::bake(const world::RecipeStep& step, double from, double to) {
+Vec3 RoadWear::tint_of(const world::GroundRecipe& recipe, usize step) const {
+    usize k = 0;
+    for (usize i = 0; i < recipe.steps.size() && i <= step; ++i) {
+        if (!surfaced_step(recipe.steps[i])) continue;
+        if (i == step) return k < m_tints.size() ? m_tints[k] : Vec3{1.0f, 1.0f, 1.0f};
+        ++k;
+    }
+    return {1.0f, 1.0f, 1.0f};
+}
+
+bool RoadWear::tint_known(const world::GroundRecipe& recipe, usize step) const {
+    usize k = 0;
+    for (usize i = 0; i < recipe.steps.size() && i <= step; ++i) {
+        if (!surfaced_step(recipe.steps[i])) continue;
+        if (i == step) return k >= m_tints_known.size() || m_tints_known[k] != 0;
+        ++k;
+    }
+    return true;
+}
+
+std::vector<world::BakedDecal> RoadWear::bake(const world::RecipeStep& step, double from, double to, const Vec3& tint) {
     std::vector<world::BakedDecal> out;
     if (!surfaced_step(step) || !(step.wear > 0.0f)) return out;
     world::GroundRecipe one;
@@ -375,7 +456,7 @@ std::vector<world::BakedDecal> RoadWear::bake(const world::RecipeStep& step, dou
     const std::vector<world::SurfacedPath> paths = world::surfaced_paths(one);
     if (paths.empty()) return out;
     Style style;
-    style_of(step, style, 0);
+    style_of(step, style, 0, tint);
     const auto take = [&](double m, double, double) { return m >= from && m < to; };
     const auto keep = [&](Kind, u64, const render::Decal& d) { out.push_back(baked_of(d)); };
     for (usize s = 0; s + 1 < paths[0].line.size(); ++s) {
@@ -442,6 +523,7 @@ void RoadWear::lay(const world::Terrain& terrain, u64 id, render::Decal d) {
     const std::optional<double> floor = terrain.height_at(d.position.x, d.position.z);
     if (!floor) return; // (no ground: none)
     fit_decal_box(terrain, d, *floor, 0.5, 0.3);
+    d.reach = k_decal_reach;
     m_making.decals.push_back(d);
     m_making.ids.push_back(id);
 }
@@ -475,7 +557,8 @@ namespace {
 bool same_decal(const render::Decal& a, const render::Decal& b) {
     return a.position == b.position && a.rotation == b.rotation && a.size == b.size && a.base_color == b.base_color &&
            a.opacity == b.opacity && a.roughness == b.roughness && a.shape == b.shape && a.softness == b.softness &&
-           a.seed == b.seed && a.depth == b.depth;
+           a.seed == b.seed && a.depth == b.depth && a.color_map == b.color_map && a.height_surface == b.height_surface &&
+           a.reach == b.reach;
 }
 } // namespace
 
