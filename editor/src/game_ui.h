@@ -24,6 +24,7 @@
 #include "giant/ui/hud.h"
 #include "giant/ui/screen.h"
 
+#include <array>
 #include <deque>
 #include <map>
 #include <memory>
@@ -217,8 +218,9 @@ private:
     u64 m_language_seen = ~u64{0}; // Translations::builds
     std::string m_language;
     void begin_language(const Translations& translations, const world::Scene& scene);
-    bool m_page_failed = false;
-    u32 m_refused = 0; // frames running that the device did not take what was changed
+    // Of each page: no texture could be made (its characters are not drawn), and one was, but what it holds is
+    // not yet written (undefined: not drawn from).
+    std::array<bool, ui::Font::k_max_pages> m_page_failed{}, m_page_empty{};
     // The language's strings still to be asked for, some a frame.
     std::shared_ptr<const ui::Values::Strings> m_asking;
     ui::Values::Strings::const_iterator m_asking_at;

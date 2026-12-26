@@ -119,7 +119,7 @@ void lay_out(const Font& font, std::string_view text, float k, float wrap, F&& o
         }
         const float step = step_of(prev, c);
         // (A line of only leading spaces is not broken: the letter joins it.)
-        if (wrap > 0.0f && width + step > wrap && here > begin && !(trailing && trail_from == begin)) {
+        if (wrap > 0.0f && width + step > wrap && prev != 0 && !(trailing && trail_from == begin)) {
             if (breakable) {
                 trailing = false;
                 on_line(Line{begin, break_at, width_at_break});

@@ -226,7 +226,7 @@ GIANT_TEST("ui glyphs stress: thousands over the pages, none over another; full;
 #ifdef NDEBUG
         constexpr u32 k_many = 3000, k_past = 1500;
 #else
-        constexpr u32 k_many = 900, k_past = 1300; // (the sanitizers' builds are many times slower)
+        constexpr u32 k_many = 900, k_past = 1500; // (the sanitizers' builds are many times slower)
 #endif
         for (u32 i = 0; i < k_many; ++i) text += utf8(0x4E00 + static_cast<u32>(random() % 20000));
         GlyphMaker::want(*font, text);
@@ -378,6 +378,14 @@ GIANT_TEST("ui glyphs: a font file cut short anywhere is refused or drawn, never
         else for (const char32_t c : std::u32string_view(U"AЖώ")) (void)face->make(c, 40.0f, 8, 1.0f, true, made);
     }
     GIANT_CHECK(refused >= 55);
+    // A collection cut inside its own header, before it says where the font asked for is.
+    std::vector<u8> several = {'t', 't', 'c', 'f', 0, 1, 0, 0, 0, 0, 0, 10, 0, 0, 0, 40, 0, 0, 0, 40};
+    for (usize n = 0; n <= several.size(); ++n) {
+        for (const int index : {0, 1, 3, 2000000000}) {
+            std::string error;
+            GIANT_CHECK(FontFace::open(std::vector<u8>(several.begin(), several.begin() + static_cast<std::ptrdiff_t>(n)), index, error) == nullptr);
+        }
+    }
 }
 
 GIANT_TEST("ui text: Chinese and Japanese lines broken between characters, not before what closes nor after what opens") {
@@ -389,11 +397,11 @@ GIANT_TEST("ui text: Chinese and Japanese lines broken between characters, not b
     style.size = 40.0f;
     // (Each still to come: an em wide. The canvas' lines read back by its quads would be of glyphs: measured instead.)
     const float em = font->em();
-    const auto lines = [&](std::string_view text, float ems) {
+    const auto lines = [&](std::string_view text, float ems, bool within = true) {
         style.wrap = (ems + 0.01f) * em;
         const float one = measure(*font, "x", style).y, size = measure(*font, text, style).y;
         const float step = font->line_height();
-        GIANT_CHECK(measure(*font, text, style).x <= style.wrap);
+        GIANT_CHECK(!within || measure(*font, text, style).x <= style.wrap);
         return static_cast<int>(std::lround((size - one) / step)) + 1;
     };
     GIANT_CHECK(lines("一二三四五六七八九十", 5.0f) == 2);
@@ -409,6 +417,8 @@ GIANT_TEST("ui text: Chinese and Japanese lines broken between characters, not b
     style.wrap = 5.0f * em;
     const float parted = measure(*font, "aaaaaa\u200Bbbbbbb", style).x, whole = measure(*font, "aaaaaabbbbbb", style).x;
     GIANT_CHECK(std::fabs(parted - std::max(measure(*font, "aaaaaa", style).x, measure(*font, "bbbbbb", style).x)) < 0.01f && whole > parted);
+    // (A line that begins with one of no width, its letter wider than the wrap: no empty line before it.)
+    GIANT_CHECK(lines("一 \u200B二", 0.5f, false) == 2 && lines("一 二", 0.5f, false) == 2);
     // Latin words among them whole; Korean at its spaces only.
     GIANT_CHECK(lines("一二三four五", 4.0f) == 2);
     GIANT_CHECK(lines("가나다 라마바", 5.0f) == 2);

@@ -164,7 +164,10 @@ std::shared_ptr<const FontFace> FontFace::open(std::shared_ptr<const std::vector
     std::shared_ptr<FontFace> face(new FontFace());
     Data& d = *face->m_data;
     d.bytes = std::move(bytes);
-    const int offset = stbtt_GetFontOffsetForIndex(d.bytes->data(), std::max(index, 0));
+    index = std::max(index, 0);
+    // (A collection says where its fonts are: cut short before the one asked for, it is none.)
+    const bool several = std::memcmp(d.bytes->data(), "ttcf", 4) == 0;
+    const int offset = several && u64{16} + 4 * static_cast<u64>(index) > d.bytes->size() ? -1 : stbtt_GetFontOffsetForIndex(d.bytes->data(), index);
     if (!tables_within(*d.bytes, offset) || stbtt_InitFont(&d.info, d.bytes->data(), offset) == 0) {
         error = "not a font (TrueType or OpenType)";
         return nullptr;
