@@ -518,6 +518,11 @@ constexpr float k_tether_ratio = 50.0f;
 constexpr double k_far_off = 1.0e8;   // metres: no place farther out
 constexpr float k_far_local = 1.0e5f; // metres: none on a body
 
+// (The padding Jolt's aligned vectors bring is meant: C4324.)
+#if defined(_MSC_VER)
+#pragma warning(push)
+#pragma warning(disable : 4324)
+#endif
 // A tether (set_tethers) among Jolt's constraints, solved with the contacts. Jolt's own distance constraint
 // can't have its end in the world moved, and lets a slack one stretch for a step before it holds.
 class TetherConstraint final : public JPH::TwoBodyConstraint {
@@ -901,6 +906,9 @@ class TetherConstraint final : public JPH::TwoBodyConstraint {
     bool m_world[2] = {false, false};
     bool m_holds = false;
 };
+#if defined(_MSC_VER)
+#pragma warning(pop)
+#endif
 
 struct PhysicsWorld::Impl {
     explicit Impl(JobSystem& job_system, const PhysicsSettings& s)
