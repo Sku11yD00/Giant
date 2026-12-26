@@ -156,7 +156,7 @@ struct Hit {
     float3 world;  // camera-relative
     float3 shadow_world; // where shadows are looked up: world, but skin relief's flat triangle under it, and
                          // skin's lifted to the curved surface its corners' normals describe (terminator_point),
-                         // and a road's bank as high as it is drawn (raster.slang)
+                         // and a road's bank as high as it is drawn (raster.slang), the road by 4 cm at most
     float3 n;      // unit
     float2 uv;     // the mesh's texture coordinates here
     float2 uv_dx;  // and their change to the next pixel right and down (ray
@@ -441,14 +441,16 @@ Hit surface_at(Frame f, Extras e, float4 position, uint2 vis) {
     h.laid_section = laid0 * w.x + laid1 * w.y + laid2 * w.z;
     h.laid = inst.laid;
     const float softest = max(laid_soft.x, max(laid_soft.y, laid_soft.z)); // (its edge's: the road's own setting)
-    if (h.laid && softest > 0.0) {
+    if (h.laid) {
         // A road's bank runs in under the ground beside it, and is drawn as if it lay a little higher
         // the further it is (raster.slang): seen where it is still just under the ground, it stood in
         // the ground's own shadow, a thin dark line along a far road's edge (the owner's PC,
-        // 2026-12-26). So looked up as high as it is drawn, from
-        // nothing at the points next in from its edge.
+        // 2026-12-26). So looked up as high as it is drawn, from nothing at the points next in from its
+        // edge. Between them a hand's breadth of it at most, for a far ground triangle that cuts just
+        // over the road (a faint line across it): more, and a low sun's shadow jogged at the road's edge.
         const float over = abs(eye.y - h.world.y);
-        h.shadow_world.y += min(f.grow.w * max(depth_ahead(f, h.world), 0.0), k_laid_most * over) * h.laid_soft / softest;
+        const float drawn = min(f.grow.w * max(depth_ahead(f, h.world), 0.0), k_laid_most * over);
+        h.shadow_world.y += max(min(drawn, 0.04), softest > 0.0 ? drawn * h.laid_soft / softest : 0.0);
     }
     const bool skin = (h.flags & (k_material_skin | k_material_eye | k_material_hair_cards)) != 0u;
     if (any(h.textures != k_no_texture) || skin || h.laid) { // (a laid mesh's: its grain, laid_grain)
