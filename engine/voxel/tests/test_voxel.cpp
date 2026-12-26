@@ -409,6 +409,17 @@ GIANT_TEST("voxel: leaves and cut-outs carry the leaf bit, walls and trunks do n
     }
     GIANT_CHECK((wall & k_leaf_bit) == 0 && (crate & k_leaf_bit) == 0 && (trunk & k_leaf_bit) == 0);
     GIANT_CHECK((grass & k_leaf_bit) != 0 && (card & k_leaf_bit) != 0 && (crown & k_leaf_bit) != 0);
+    // A roof with leaves on it, and ground or a floor with grass standing in it, are no leaves.
+    for (const bool roof : {true, false}) {
+        BrickBuilder builder;
+        builder.reset(0.5f);
+        builder.add_triangle(a, b, c, green, roof, 1.0f, {}, !roof);
+        builder.set_canopy(roof, roof);
+        for (int i = 0; i < 12; ++i) builder.add_triangle(a, b, c, green, true, roof ? 1.0f : 0.5f);
+        const Brick brick = builder.build();
+        const u32 v = brick.voxels[voxel_index(1, 1, 1)];
+        GIANT_CHECK(v != 0 && brick.stands_in(voxel_index(1, 1, 1)) && (v & k_leaf_bit) == 0);
+    }
     // (Greys stay grey: as many steps of green as of red and blue.)
     for (float g = 0.0f; g <= 1.0f; g += 0.05f) {
         const Vec3 grey = unpack_color(pack_voxel({g, g, g}, {0, 1, 0}));

@@ -119,7 +119,7 @@ void cs_fog_light(uint3 id : SV_DispatchThreadID) {
     const bool lamps_on = e.local.count != 0u;
     const float sun_phase = hg_phase(dot(dir, s.sun_direction), k_dust_g);
     const bool shelter = s.shelter.w >= 0.0;
-    const float camera_open = shelter ? air_open(s, s.shelter.xyz, 1.0) : 1.0;
+    const float camera_open = shelter ? air_open(s, float3(0.0, 0.0, 0.0), 1.0) : 1.0;
     float inside = 0.0; // (the share of the fog so far in closed rooms)
     const float n = float(k_fog_light_slices);
     const float far_end = max(s.fog_light_far, 1.0);
@@ -157,7 +157,7 @@ void cs_fog_light(uint3 id : SV_DispatchThreadID) {
                 }
             }
             // (Not in a closed room, nor under the ground.)
-            const float fog_here = fog * (shelter ? air_open(s, s.shelter.xyz + p, camera_open) * (land.on ? out_over : 1.0) : 1.0);
+            const float fog_here = fog * (shelter ? air_open(s, p, camera_open) * (land.on ? lerp(1.0, out_over, saturate(s.under)) : 1.0) : 1.0);
             const float through = exp(-(clear_depth + fog_here * (0.5 * ds)));
             if (sun_on) {
                 // (As wide as the slice is long too: a shadow finer than the slice would flicker as it slides.)

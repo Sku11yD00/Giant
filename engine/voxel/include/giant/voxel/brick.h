@@ -246,6 +246,7 @@ private:
         float block_bottom = 2.0f;
         float block_thick = 0.0f;
         bool shapes = false;
+        bool hard = false; // solid stand-in triangles that are no tree's (a house's: k_leaf_bit)
         float canopy = 0.0f; // of `stand`'s weight, leafy crowns' (set_canopy)
         float bare = 0.0f;   // of it, bare wood's (set_canopy)
         float leaves = 0.0f; // of it, leaves' made as triangles, and their colour's sum

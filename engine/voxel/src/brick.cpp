@@ -279,6 +279,7 @@ void BrickBuilder::add(u32 index, const Vec3& color, const Vec3& normal, float c
     }
     Part& part = m_water ? sum.water : stand_in ? sum.stand : ground ? sum.ground : sum.own;
     sum.shapes = sum.shapes || (stand_in && !m_water);
+    sum.hard = sum.hard || (stand_in && !m_water && !m_canopy && coverage >= 1.0f);
     part.color += color * coverage;
     part.normal += normal * coverage;
     part.spread += Vec3{std::fabs(normal.x), std::fabs(normal.y), std::fabs(normal.z)} * coverage;
@@ -447,6 +448,7 @@ u32 BrickBuilder::add_point(const Vec3& at, u32 triangles, float area, const Vec
     }
     Part& part = stand_in ? sum.stand : ground ? sum.ground : sum.own;
     sum.shapes = sum.shapes || stand_in;
+    sum.hard = sum.hard || (stand_in && !m_canopy && coverage >= 1.0f);
     part.color += color * (coverage * n);
     const bool facing = std::isfinite(normals.x) && std::isfinite(normals.y) && std::isfinite(normals.z);
     part.normal += (facing ? normals : Vec3{}) * coverage;
@@ -659,9 +661,12 @@ Brick BrickBuilder::build() const {
                 // stand-ins: their foot's voxels face up and out, the ground's beside them too).
                 // (A crown's finer voxel, plain: still its leaves' colour alone where it has leaves
                 // made as triangles, so the light it gives back is not bark's.)
+                // (Leaves on a roof or over the ground in the same voxel: a roof, and ground.)
+                const bool passed = !own.solid && !sum.hard &&
+                                    (!sum.stand.solid || (leafy && !(sum.bare >= 0.99f * sum.canopy)));
                 const Vec3 plain = leafy && sum.leaves > 0.0f ? sum.leaf_color / sum.leaves : color;
                 brick.set(i, pack_faced_voxel(plain, buried ? sum.stand.normal - sum.under_stand * 2.0f : sum.stand.normal, sum.stand.weight, sum.stand.spread) |
-                                 (!sum.stand.solid || (leafy && !(sum.bare >= 0.99f * sum.canopy)) ? k_leaf_bit : 0u),
+                                 (passed ? k_leaf_bit : 0u),
                           true);
             }
         } else if (sum.water.weight > 0.0f && (sum.water.cover >= k_water_share || (sum.water.cover > 1e-3f && !fills(own, i)))) {

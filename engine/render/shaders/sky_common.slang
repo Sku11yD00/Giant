@@ -1228,34 +1228,39 @@ float4 fog_light_at(Sky s, uint2 pixel, float distance) {
     return lerp(a, b, k - k0);
 }
 
-// How open to the sky the air is, 0 to 1, at a place in air_shelter.slang's cells (metres from their
-// lowest corner; Sky::shelter there). Towards the cells' edge all is open, but across the ground with
-// the camera itself under a roof: then as at the edge for half as far again (a long hall goes on).
-float air_open(Sky s, float3 at, float camera_open) {
+// How open to the sky the air is, 0 to 1, `rel` metres from the frame's camera (air_shelter.slang's
+// cells). Past what the cells are sure to reach (k_shelter_far across, k_shelter_up, k_shelter_down;
+// from the camera, not from the cells, which move a metre at a time): open, with the camera in the
+// open; with it under a roof, as where the ray left them, for a hall goes on (to four times as far).
+static const float k_shelter_far = 15.0;
+static const float k_shelter_up = 6.5;
+static const float k_shelter_down = 3.3;
+float air_open(Sky s, float3 rel, float camera_open) {
     if (s.shelter.w < 0.0) {
         return 1.0;
     }
     const float side = float(k_shelter_cells);
     const float layers = float(k_shelter_layers);
-    // (The cells are asked about 0.625 of the way across each: k_shelter_at.)
-    const float3 in_cells = clamp(at - k_shelter_at, float3(0.0, 0.0, 0.0), float3(side, layers, side) - 1.0);
-    const float2 beside = abs(at.xz - 0.5 * side) - 0.5 * side; // metres past the cells, across the ground
-    const float across = max(beside.x, beside.y);
-    const float past = lerp(saturate(across / (0.5 * side)), saturate((across + 4.0) / 3.0), camera_open);
-    const float over = max(saturate((at.y - (layers - 4.0)) / 3.0), saturate((1.0 - at.y) / 3.0));
-    const float gone = max(past, over);
+    const float beside = max(abs(rel.x), abs(rel.z));
+    const float out_there = max(saturate((beside - (k_shelter_far - 4.0)) / 4.0),
+                                max(saturate((rel.y - (k_shelter_up - 2.5)) / 2.5), saturate((-rel.y - (k_shelter_down - 1.5)) / 1.5)));
+    const float past = max(beside / k_shelter_far, max(rel.y / k_shelter_up, -rel.y / k_shelter_down));
+    const float gone = lerp(saturate((past - 2.0) * 0.5), out_there, camera_open);
     if (gone >= 1.0) {
         return 1.0;
     }
-    const float low = min(floor(in_cells.y), layers - 2.0);
+    // (The cells are asked about k_shelter_at of the way across each.)
+    const float3 at = clamp(s.shelter.xyz + rel / max(past, 1.0) - k_shelter_at, float3(0.0, 0.0, 0.0),
+                            float3(side, layers, side) - 1.0);
+    const float low = min(floor(at.y), layers - 2.0);
     Texture2D<float4> cells = read_texture(uint(s.shelter.w));
     const SamplerState filter = get_sampler(k_sampler_linear_clamp);
-    const float v = (in_cells.z + 0.5) / side;
-    const float2 a = cells.SampleLevel(filter, float2((low * side + in_cells.x + 0.5) / (side * layers), v), 0.0).rg;
-    const float2 b = cells.SampleLevel(filter, float2(((low + 1.0) * side + in_cells.x + 0.5) / (side * layers), v), 0.0).rg;
-    const float2 both = lerp(a, b, in_cells.y - low);
-    // (Only cells in walls or the ground about it: nothing to go by, open.)
-    const float open = both.g > 0.02 ? saturate(both.r / both.g) : 1.0;
+    const float v = (at.z + 0.5) / side;
+    const float2 a = cells.SampleLevel(filter, float2((low * side + at.x + 0.5) / (side * layers), v), 0.0).rg;
+    const float2 b = cells.SampleLevel(filter, float2(((low + 1.0) * side + at.x + 0.5) / (side * layers), v), 0.0).rg;
+    const float2 both = lerp(a, b, at.y - low);
+    // (Only cells in walls or the ground about it, nothing to go by: as at the camera.)
+    const float open = both.g > 0.02 ? saturate(both.r / both.g) : camera_open;
     return lerp(open, 1.0, gone);
 }
 
@@ -1276,7 +1281,7 @@ float sheltered_fog(Sky s, uint2 pixel, float distance, float reach_t) {
         const float k0 = min(floor(k), n - 2.0);
         share = lerp(fog_light_slice(s, uv, uint(k0), 1u).r, fog_light_slice(s, uv, uint(k0) + 1u, 1u).r, k - k0);
     } else {
-        share = 1.0 - air_open(s, s.shelter.xyz, 1.0);
+        share = 1.0 - air_open(s, float3(0.0, 0.0, 0.0), 1.0);
     }
     return pow(max(reach_t, 1e-30), -saturate(share));
 }

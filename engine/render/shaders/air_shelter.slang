@@ -34,7 +34,7 @@ static const uint k_shelter_ways = 12;    // 8 low, then 4 half way up
 static const float k_shelter_shut = 1.0;  // ways out a closed room may still have (a window, a door)
 static const float k_shelter_wide = 2.5;  // and this many more: open air
 
-bool free_way(VoxelWorld w, float3 p, float3 dir, float reach, out float met) {
+bool free_way(VoxelWorld w, float3 p, float3 dir, float reach, out float met, out bool back) {
     const float4 no_skip = float4(0.0, 0.0, 0.0, -1.0);
     const float4 no_ground = float4(0.0, 0.0, 0.0, 0.0);
     uint packed;
@@ -43,6 +43,8 @@ bool free_way(VoxelWorld w, float3 p, float3 dir, float reach, out float met) {
     float4 woods;
     const bool hit = march_voxels_carved(w, p, dir, 0u, 0.0, reach, no_skip, no_ground, false, false, met, packed, hit_at,
                                          hit_voxel, woods);
+    // (Met from behind, a voxel facing the way the ray goes: the land from below.)
+    back = hit && !thin_voxel(packed) && dot(unpack_normal(packed), dir) > 0.7;
     return !hit;
 }
 
@@ -68,13 +70,15 @@ void cs_air_shelter(uint3 id : SV_DispatchThreadID) {
     float open = 1.0;
     float known = 1.0;
     float up;
-    if (!free_way(w, p, float3(0.0, 1.0, 0.0), k_shelter_roof, up)) {
+    bool under_land;
+    if (!free_way(w, p, float3(0.0, 1.0, 0.0), k_shelter_roof, up, under_land)) {
         open = 0.0;
-        // Nothing under it (in the ground: the land is a sheet with nothing below), or its floor and
-        // its roof near together (in a wall or a slab): it says nothing.
+        // In the ground (the land right over it, seen from below, or nothing under it: the land is a
+        // sheet), or its floor and its roof near together (in a wall or a slab): it says nothing.
         float down;
-        const bool nothing = free_way(w, p, float3(0.0, -1.0, 0.0), k_shelter_floor, down);
-        known = nothing || up + down < k_shelter_gap ? 0.0 : 1.0;
+        bool back;
+        const bool nothing = free_way(w, p, float3(0.0, -1.0, 0.0), k_shelter_floor, down, back);
+        known = under_land || nothing || up + down < k_shelter_gap ? 0.0 : 1.0;
         if (known > 0.0) {
             float ways = 0.0;
             [loop] for (uint i = 0; i < k_shelter_ways && ways < k_shelter_shut + k_shelter_wide; ++i) {
@@ -86,7 +90,7 @@ void cs_air_shelter(uint3 id : SV_DispatchThreadID) {
                 const float3 dir = low ? float3(cos(turn) * 0.9925, 0.1219, sin(turn) * 0.9925)
                                        : float3(cos(turn) * 0.7071, 0.7071, sin(turn) * 0.7071);
                 float met;
-                ways += free_way(w, p, dir, k_shelter_reach, met) ? 1.0 : 0.0;
+                ways += free_way(w, p, dir, k_shelter_reach, met, back) ? 1.0 : 0.0;
             }
             open = saturate((ways - k_shelter_shut) / k_shelter_wide);
         }

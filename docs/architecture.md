@@ -3114,7 +3114,9 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   is in closed rooms in its texture's lower half, and `clouds_and_fog`
   leaves that much out (`sheltered_fog`); a mirror's view goes by the
   camera's own cell for its first 12 m. Known limit: a roofed hall over
-  80 m long, 16 m wide and 5 m tall is open in its middle.
+  80 m long, 16 m wide and 5 m tall is open in its middle, and a tree too
+  big for a stand-in (`far_field_max_radius`) with leaves made as
+  triangles counts as a roof.
   Where nothing shades the fog the share is 1, so open ground in fog
   is exactly as without the pass. Every frame from that frame alone
   (AGENTS.md rule 2): no history and no dither, so nothing smears or
