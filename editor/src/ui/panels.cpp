@@ -12,7 +12,6 @@
 #include "../people_travel.h"
 #include "../clock_state.h"
 #include "../game_saves.h"
-#include "../weather_state.h"
 #include "../world_streaming.h"
 
 #include "giant/core/log.h"
@@ -29,7 +28,6 @@
 #include "../water_rocks.h"
 #include "../water_wake.h"
 #include "../hair_state.h"
-#include "giant/world/weather.h"
 
 #include "bars.h"
 #include "cards.h"
@@ -84,7 +82,7 @@ const char* panel_icon(std::string_view name) {
         {"Timeline", icons::clapperboard},  {"Water", icons::waves},                {"Effects", icons::sparkles},
         {"People", icons::users},           {"Chat", icons::message_square},        {"Commands", icons::terminal},
         {"Assets", icons::folder},          {"Log", icons::file},                   {"Engine", icons::gauge},
-        {"Profiler", icons::activity},
+        {"Profiler", icons::activity},      {"Weather", icons::cloud},
     };
     for (const Named& n : k_icons) {
         if (n.name == name) return n.icon;
@@ -123,7 +121,7 @@ bool contains_ignoring_case(const std::string& text, const std::string& needle) 
 
 EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, const LogHistory& log)
     : m_commands(commands), m_state(state), m_log(log), m_viewport(commands, state), m_scatter_graph(commands, state), m_timeline(commands, state), m_assets(commands, state), m_quick(commands, state),
-      m_profiler(commands, state) {
+      m_profiler(commands, state), m_weather(commands, state) {
     // Every panel, in one list (editor_layout.h): a new one is one more line here (or an add_panel from
     // its own file), and it is in the Window menu, the layouts and list_panels/show_panel by itself.
     EditorLayout& layout = m_state.layout;
@@ -142,11 +140,12 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
     };
     add(k_outliner, "Scene", DockSlot::left, "Everything in the scene: pick one to edit it.", [this] { draw_outliner(); });
     add(k_details, "Scene", DockSlot::right, "The picked thing's settings.", [this] { draw_properties(); });
-    add(k_lighting, "World", DockSlot::left_bottom, "Sun, sky, weather and the time of day.", [this] {
+    add(k_lighting, "World", DockSlot::left_bottom, "Sun, sky and the time of day.", [this] {
         draw_lighting();
-        draw_weather();
         draw_clock();
     });
+    add(WeatherPanel::k_name, "World", DockSlot::left_bottom, "Clouds, wind, fog, rain, snow and storms, and places with a weather of their own.",
+        [this] { m_weather.draw(); });
     add(k_terrain, "World", DockSlot::left_bottom, "The ground: brush, layers and the ground recipe.", [this] {
         draw_terrain_brush();
         draw_terrain_layers();
@@ -181,7 +180,7 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
     layout.add_preset({"Big viewport", "Only the outliner, the details and the assets: the most room for the scene.", {k_outliner, k_details, k_assets}});
     layout.add_preset({"World building",
                        "The ground, plants, water and light beside the scene.",
-                       {k_outliner, k_details, k_lighting, k_terrain, k_scatter, k_water, k_assets, k_log}});
+                       {k_outliner, k_details, k_lighting, WeatherPanel::k_name, k_terrain, k_scatter, k_water, k_assets, k_log}});
     layout.add_preset({"Debug", "The log, commands and engine numbers.", {k_outliner, k_details, k_log, k_commands, k_engine}});
     for (Placeable& p : default_placeables()) (void)layout.add_placeable(std::move(p));
 
@@ -318,6 +317,7 @@ void EditorPanels::draw(const FrameInfo& frame) {
     for (PanelSpec& panel : layout.panels()) {
         if (!panel.open) continue;
         const Clock::time_point from = Clock::now();
+        dock_new_panel(panel);
         const bool shown = ImGui::Begin(panel.name.c_str(), &panel.open, panel.window_flags);
         // Its tab (or title bar) explains the panel when hovered (Begin leaves it as the last item).
         item_help(panel.name, panel.about);
@@ -618,6 +618,29 @@ void EditorPanels::build_default_layout(unsigned int dockspace_id) {
         }
     }
     ImGui::DockBuilderFinish(dockspace_id);
+}
+
+void EditorPanels::dock_new_panel(const PanelSpec& panel) {
+    const char* name = panel.name.c_str();
+    if (ImGui::FindWindowByName(name) != nullptr || ImGui::FindWindowSettingsByID(ImHashStr(name)) != nullptr) return;
+    // Where the saved layout (or this session) has a panel of the same place.
+    const auto dock_of = [](const PanelSpec& p) -> ImGuiID {
+        if (const ImGuiWindow* w = ImGui::FindWindowByName(p.name.c_str())) return w->DockId;
+        const ImGuiWindowSettings* saved = ImGui::FindWindowSettingsByID(ImHashStr(p.name.c_str()));
+        return saved != nullptr ? saved->DockId : 0;
+    };
+    for (const PanelSpec& beside : m_state.layout.panels()) {
+        if (&beside == &panel || !beside.open || beside.slot != panel.slot) continue;
+        const ImGuiID dock = dock_of(beside);
+        const ImGuiDockNode* node = dock != 0 ? ImGui::DockBuilderGetNode(dock) : nullptr;
+        if (node == nullptr) continue;
+        ImGui::SetNextWindowDockID(dock);
+        // (A tab bar picks each tab newly added to it: the one in front stays there.)
+        for (const PanelSpec& p : m_state.layout.panels()) {
+            if (node->SelectedTabId == ImHashStr("#TAB", 0, ImHashStr(p.name.c_str()))) m_shown_tabs.push_back({p.name, m_frame_number + 60, 0});
+        }
+        return;
+    }
 }
 
 void EditorPanels::save() {
@@ -3169,157 +3192,6 @@ void EditorPanels::draw_look() {
                                     {"film_grain", 0.0},
                                     {"depth_of_field", false}});
     }
-}
-
-void EditorPanels::draw_weather() {
-    ImGui::SeparatorText("Weather");
-    const std::optional<world::Weather>& w = m_state.scene.weather;
-    // A preset blends in over a few seconds; the sliders change it at once.
-    if (ImGui::BeginCombo("Preset", "choose...")) {
-        for (const std::string_view name : world::weather_preset_names()) {
-            if (ImGui::Selectable(std::string(name).c_str())) {
-                run("set_weather", {{"preset", std::string(name)}, {"over_seconds", 5.0}}, 0);
-            }
-        }
-        ImGui::EndCombo();
-    }
-    if (!w) {
-        ImGui::TextDisabled("No weather: the flat sky colours above.");
-        if (!m_state.scene.weather_zones.empty()) draw_weather_zones(); // (theirs to see and take away)
-        return;
-    }
-    const auto set = [this](const char* field, float value) {
-        ai::Json args = {{field, value}};
-        // During a preset's blend, a slider keeps blending (over what is left).
-        if (m_state.weather != nullptr && m_state.weather->remaining() > 0.0) {
-            args["over_seconds"] = m_state.weather->remaining();
-        }
-        run("set_weather", args, edit_group());
-    };
-    const auto slider = [&set](const char* label, const char* field, float value, float lo, float hi,
-                               const char* format = "%.2f", ImGuiSliderFlags flags = 0) {
-        if (ImGui::SliderFloat(label, &value, lo, hi, format, flags)) set(field, std::clamp(value, lo, hi));
-    };
-    slider("Cloud cover", "cloud_cover", w->cloud_cover, 0.0f, 1.0f);
-    slider("Cloud density", "cloud_density", w->cloud_density, 0.0f, 1.0f);
-    slider("High clouds", "high_clouds", w->high_clouds, 0.0f, 1.0f);
-    slider("Rainbow", "rainbow", w->rainbow, 0.0f, 1.0f);
-    slider("Aurora", "aurora", w->aurora, 0.0f, 1.0f);
-    slider("Cloud base", "cloud_base", w->cloud_base, 100.0f, 10000.0f, "%.0f m");
-    slider("Cloud thickness", "cloud_thickness", w->cloud_thickness, 100.0f, 10000.0f, "%.0f m");
-    slider("Cloud size", "cloud_scale", w->cloud_scale, 0.25f, 4.0f);
-    slider("Wind direction", "wind_direction_degrees", w->wind_direction_degrees, -360.0f, 360.0f, "%.0f deg");
-    slider("Wind speed", "wind_speed", w->wind_speed, 0.0f, 200.0f, "%.1f m/s", ImGuiSliderFlags_Logarithmic);
-    slider("Fog", "fog_density", w->fog_density, 0.0f, 1.0f);
-    slider("Fog height", "fog_height", w->fog_height, 1.0f, 10000.0f, "%.0f m", ImGuiSliderFlags_Logarithmic);
-    slider("Haze", "haze", w->haze, 0.0f, 10.0f);
-    slider("Dust", "dust", w->dust, 0.0f, 1.0f);
-    if (float rgb[3] = {w->dust_color.x, w->dust_color.y, w->dust_color.z};
-        w->dust > 0.0f && ImGui::ColorEdit3("Dust colour", rgb, ImGuiColorEditFlags_Float)) {
-        run("set_weather", {{"dust_color", {std::clamp(rgb[0], 0.0f, 1.0f), std::clamp(rgb[1], 0.0f, 1.0f), std::clamp(rgb[2], 0.0f, 1.0f)}}});
-    }
-    slider("Rain / snow", "precipitation", w->precipitation, 0.0f, 1.0f);
-    slider("Temperature", "temperature", w->temperature, -50.0f, 50.0f, "%.0f C");
-    if (bool deep = w->extreme_cold > 0.5f; ImGui::Checkbox("Extreme cold", &deep)) set("extreme_cold", deep ? 1.0f : 0.0f);
-    slider("Storms", "storms", w->storms, 0.0f, 1.0f);
-    slider("Changes", "changes", w->changes, 0.0f, 1.0f);
-    slider("Ground level", "ground_level", w->ground_level, -10000.0f, 10000.0f, "%.0f m");
-    // The ground's start values: setting one puts the ground there now.
-    slider("Ground wet", "wetness", w->wetness, 0.0f, 1.0f);
-    slider("Snow lying", "snow_cover", w->snow_cover, 0.0f, 1.0f);
-    slider("Ice", "ice", w->ice, 0.0f, 1.0f);
-    slider("Sea ice", "sea_ice", w->sea_ice, 0.0f, 1.0f);
-    if (m_state.weather != nullptr) {
-        const world::Ground g = m_state.weather->ground();
-        const world::Falling f = world::falling(m_state.weather->shown() ? *m_state.weather->shown() : *w);
-        ImGui::TextDisabled("Now: ground %.0f%% wet, %.0f%% snow, %.0f%% ice, sea %.0f%% ice; falling: rain %.2f, snow %.2f",
-                            g.wetness * 100.0f, g.snow_cover * 100.0f, g.ice * 100.0f, g.sea_ice * 100.0f, f.rain, f.snow);
-    }
-    if (ImGui::Button("Clear weather")) {
-        run("clear_weather");
-    }
-    draw_weather_zones();
-}
-
-// Places with a weather of their own, each folded away until opened.
-void EditorPanels::draw_weather_zones() {
-    ImGui::SeparatorText("Weather zones");
-    const std::vector<world::WeatherZone>& zones = m_state.scene.weather_zones;
-    const bool there = m_state.saves != nullptr ? m_state.saves->weather_zones_on(m_state.scene) : !m_state.scene.weather_everywhere;
-    if (ImGui::RadioButton("Zones", there) && !there) run("use_weather_zones", {{"on", true}, {"over_seconds", 3.0}});
-    ImGui::SetItemTooltip("Places can have a weather of their own, seen from afar and walked into.");
-    ImGui::SameLine();
-    if (ImGui::RadioButton("Same weather everywhere", !there) && there) run("use_weather_zones", {{"on", false}, {"over_seconds", 3.0}});
-    ImGui::SetItemTooltip("The weather above is round you wherever you go. The zones below are kept, but not shown.");
-    ImGui::BeginDisabled(!there || zones.size() >= world::k_max_weather_zones);
-    if (ImGui::BeginCombo("Add here", "choose...")) {
-        for (const std::string_view preset : world::weather_preset_names()) {
-            if (!ImGui::Selectable(std::string(preset).c_str())) continue;
-            // (Named after its weather, numbered from the second.)
-            std::string name(preset);
-            for (usize n = 2; std::any_of(zones.begin(), zones.end(), [&](const world::WeatherZone& z) { return z.name == name; }); ++n) {
-                name = std::string(preset) + " " + std::to_string(n);
-            }
-            run("set_weather_zone", {{"name", name}, {"preset", std::string(preset)}, {"over_seconds", 5.0}});
-        }
-        ImGui::EndCombo();
-    }
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip("A place round the view with this weather, inside the scene's own.");
-    std::string remove;
-    for (usize i = 0; i < zones.size(); ++i) {
-        const world::WeatherZone z = zones[i]; // (a copy: a command below may change the list)
-        float here = 0.0f;
-        if (m_state.weather != nullptr) {
-            for (const WeatherState::Zone& shown : m_state.weather->zones()) {
-                if (shown.zone.name == z.name) here = shown.here;
-            }
-        }
-        ImGui::PushID(static_cast<int>(i));
-        const std::string title = z.name + (here > 0.0f ? "  (you are in it)" : "") + "###zone";
-        if (ImGui::TreeNode(title.c_str())) {
-            const auto set = [&](const char* field, ai::Json value) {
-                ai::Json args{{"name", z.name}, {field, std::move(value)}};
-                // (A change under way goes on over what is left of it, as the scene's weather's does.)
-                if (const double left = m_state.weather != nullptr ? m_state.weather->zone_remaining(z.name) : 0.0; left > 0.0) {
-                    args["over_seconds"] = left;
-                }
-                run("set_weather_zone", args, edit_group());
-            };
-            const auto slider = [&](const char* label, const char* field, float value, float lo, float hi, const char* format = "%.2f",
-                                    ImGuiSliderFlags flags = 0) {
-                if (ImGui::SliderFloat(label, &value, lo, hi, format, flags)) set(field, std::clamp(value, lo, hi));
-            };
-            bool on = z.enabled;
-            if (ImGui::Checkbox("On", &on)) set("enabled", on);
-            ImGui::SameLine();
-            if (ImGui::Button("Move here")) {
-                run("set_weather_zone", {{"name", z.name}, {"x", m_state.camera.position.x}, {"z", m_state.camera.position.z}});
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Remove")) remove = z.name;
-            slider("Radius", "radius", z.radius, world::k_least_zone_radius, world::k_most_zone_radius, "%.0f m", ImGuiSliderFlags_Logarithmic);
-            slider("Edge", "edge", z.edge, 1.0f, z.radius, "%.0f m", ImGuiSliderFlags_Logarithmic);
-            slider("Strength", "strength", z.strength, 0.0f, 1.0f);
-            const world::LocalWeather& w = z.weather;
-            slider("Cloud cover", "cloud_cover", w.cloud_cover, 0.0f, 1.0f);
-            slider("Cloud density", "cloud_density", w.cloud_density, 0.0f, 1.0f);
-            slider("Wind direction", "wind_direction_degrees", w.wind_direction_degrees, -360.0f, 360.0f, "%.0f deg");
-            slider("Wind speed", "wind_speed", w.wind_speed, 0.0f, 200.0f, "%.1f m/s", ImGuiSliderFlags_Logarithmic);
-            slider("Fog", "fog_density", w.fog_density, 0.0f, 1.0f);
-            slider("Fog height", "fog_height", w.fog_height, 1.0f, 10000.0f, "%.0f m", ImGuiSliderFlags_Logarithmic);
-            slider("Haze", "haze", w.haze, 0.0f, 10.0f);
-            slider("Dust", "dust", w.dust, 0.0f, 1.0f);
-            slider("Rain / snow", "precipitation", w.precipitation, 0.0f, 1.0f);
-            slider("Temperature", "temperature", w.temperature, -50.0f, 50.0f, "%.0f C");
-            slider("Ground wet", "wetness", w.wetness, 0.0f, 1.0f);
-            slider("Snow lying", "snow_cover", w.snow_cover, 0.0f, 1.0f);
-            slider("Ice", "ice", w.ice, 0.0f, 1.0f);
-            ImGui::TreePop();
-        }
-        ImGui::PopID();
-    }
-    if (!remove.empty()) run("remove_weather_zone", {{"name", remove}});
 }
 
 void EditorPanels::draw_clock() {

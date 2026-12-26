@@ -1,5 +1,5 @@
 // The editor's window: the menu bar, the toolbar, the status bar and the
-// panels (outliner, details, lighting, terrain, scatter, water, effects,
+// panels (outliner, details, lighting, weather, terrain, scatter, water, effects,
 // people, chat, commands, log, engine), each registered once in
 // EditorState::layout (editor_layout.h) and drawn from there. Every change
 // goes through a command (AGENTS.md rule 7), so what a person does here is
@@ -14,6 +14,7 @@
 #include "scatter_graph_panel.h"
 #include "timeline_panel.h"
 #include "profiler_panel.h"
+#include "weather_panel.h"
 #include "asset_browser.h"
 #include "quick_find.h"
 #include "cards.h"
@@ -61,8 +62,6 @@ private:
     void draw_properties();
     void draw_lighting();
     void draw_look(); // the tone mapper and its look, changed live
-    void draw_weather();
-    void draw_weather_zones();
     void draw_clock();
     void draw_terrain_brush(); // the viewport brush's settings (EditorState::brush)
     void draw_terrain_layers(); // the ground's layers (set_terrain_layers)
@@ -82,6 +81,7 @@ private:
     void draw_scripts_request();      // whether a script file may be loaded (EditorState::scripts_request)
     void draw_chat_request(const ChatGate::Request& request); // whether Claude may run a command that changes something
     void build_default_layout(unsigned int dockspace_id);
+    void dock_new_panel(const PanelSpec& panel); // one the saved layout does not know: in its place, not over the viewport
     // Runs a command from the UI; failures are logged for the person to see.
     void run(const char* command, const ai::Json& args = ai::Json::object(), u64 merge_group = 0);
     // One merge group per continuous edit of the current widget.
@@ -97,6 +97,7 @@ private:
     AssetBrowser m_assets;    // the Assets panel
     QuickFind m_quick;        // Ctrl+P's find box and Ctrl+Space's asset drawer
     ProfilerPanel m_profiler; // the Profiler panel: frames as bars, hitches caught
+    WeatherPanel m_weather;   // the Weather panel: presets, the weather's groups, its zones
     std::vector<std::string> m_front_tabs; // a fresh layout's front tab in each place, chosen once docked
     u64 m_front_tabs_until = 0;            // (given up after a few frames)
     struct ShownTab {
