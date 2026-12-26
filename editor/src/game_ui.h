@@ -12,7 +12,7 @@
 //
 // Sized by the window: 1 UI unit is a pixel at 1080 lines high (scaled by
 // height / 1080). The font's atlas is made and uploaded once, when this is
-// made; a frame's UI is one canvas (a few draw calls). View state: nothing
+// made (characters beyond Latin join it as text brings them); a frame's UI is one canvas (a few draw calls). View state: nothing
 // of it is saved or undone.
 #pragma once
 
@@ -20,6 +20,7 @@
 #include "giant/core/types.h"
 #include "giant/rhi/rhi.h"
 #include "giant/ui/canvas.h"
+#include "giant/ui/glyph_maker.h"
 #include "giant/ui/hud.h"
 #include "giant/ui/screen.h"
 
@@ -34,11 +35,14 @@
 namespace giant::editor {
 
 struct EditorState;
+class Translations;
 
 class GameUi {
 public:
     // Its font's atlas uploaded to `device` (null: not drawn: tests).
-    explicit GameUi(rhi::Device* device);
+    // `jobs` (outliving it): what text shows beyond Latin letters is made on them (ui::GlyphMaker), from the
+    // engine's font and the system's; null: it draws as '?'.
+    explicit GameUi(rhi::Device* device, JobSystem* jobs = nullptr);
     ~GameUi();
     GameUi(const GameUi&) = delete;
     GameUi& operator=(const GameUi&) = delete;
@@ -157,6 +161,14 @@ public:
     usize events() const { return m_events.size(); }
     static constexpr usize k_max_events = 64;
 
+    // Each frame, after the translations' own update: another language's fonts, and all its text's characters
+    // made before they are shown (cheap unless something changed).
+    void follow_language(const Translations& translations, const world::Scene& scene);
+    // Inside a frame, before it is drawn: glyphs made since to the GPU; and after it is drawn.
+    void upload();
+    void after_draw(rhi::CommandList& cmd);
+    const ui::GlyphMaker* glyphs() const { return m_glyphs.get(); }
+
     // Each frame: built for a `width` by `height` pixel target.
     void update(const EditorState& state, double seconds, float width, float height);
     bool shown() const { return m_shown; }
@@ -192,8 +204,13 @@ private:
         double left = 0.0; // seconds
     };
     rhi::Device* m_device = nullptr;
-    rhi::TextureHandle m_atlas;
+    std::vector<rhi::TextureHandle> m_atlas; // by the font's page
     std::unique_ptr<ui::Font> m_font;
+    std::unique_ptr<ui::GlyphMaker> m_glyphs;
+    u64 m_language_seen = ~u64{0}; // Translations::builds
+    std::string m_language;
+    bool m_page_failed = false;
+    bool upload_page(usize page);
     std::string m_error;
     ui::Canvas m_canvas;
     std::deque<Toast> m_toasts;

@@ -10,6 +10,7 @@
 #include "key_binds.h"
 
 #include "giant/core/assert.h"
+#include "giant/core/text.h"
 #include "giant/platform/window.h"
 
 #include <cmath>
@@ -38,7 +39,17 @@ Json status_json(const GameUi& g) {
         font = {{"glyphs", f->glyph_count()},
                 {"atlas", {f->atlas_width(), f->atlas_height()}},
                 {"pixel_size", f->pixel_size()},
-                {"on_gpu", f->texture != 0}};
+                {"on_gpu", f->texture != 0},
+                {"pages", f->pages().size()},
+                {"added", f->put_count()},
+                {"to_come", f->wanted() + (g.glyphs() != nullptr ? g.glyphs()->in_flight() : 0)},
+                {"missing", f->missing_count()},
+                {"no_room", f->no_room_count()}};
+        Json files = Json::array();
+        if (g.glyphs() != nullptr) {
+            for (const ui::FontFile& file : g.glyphs()->files()) files.push_back(path_to_utf8(path_from_utf8(file.path).filename()));
+        }
+        font["falls_back_on"] = std::move(files);
     }
     Json screens = Json::array();
     for (const std::string& name : g.screen_names()) {

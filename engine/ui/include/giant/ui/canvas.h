@@ -40,7 +40,9 @@ struct TextStyle {
     float shadow = 0.0f;        // pixels down and right a shadow is drawn (0: none)
     u32 shadow_color = rgba(0, 0, 0, 160);
     Align align = Align::left;  // of each line within `wrap` (or about the point, with no wrap)
-    float wrap = 0.0f;          // wrapped at spaces to this width (0: only at line breaks)
+    // Wrapped to this width at spaces, and between Chinese and Japanese characters (not before a mark that
+    // ends something, nor after one that opens it); 0: only at line breaks.
+    float wrap = 0.0f;
     float line_spacing = 1.0f;
 };
 

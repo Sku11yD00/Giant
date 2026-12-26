@@ -966,7 +966,8 @@ int run(const Options& options) {
     if (ui == nullptr) {
         return 1;
     }
-    editor::GameUi game_ui(device.get()); // the game's own UI: its font made and uploaded now, once
+    JobSystem glyph_jobs{2, JobSystem::Pace::deferred}; // (the game UI's letters beyond Latin)
+    editor::GameUi game_ui(device.get(), &glyph_jobs); // the game's own UI: its font made and uploaded now, once
     state.game_ui = &game_ui;
     editor::GameMenus menus(state); // the pause, saves and settings menus, on the game UI
     // (Made once: asked before each bound key's command, see key_binds.handle_input below.)
@@ -1596,6 +1597,7 @@ int run(const Options& options) {
         cmd.begin_timing("UI");
         thumbnails.upload();   // pictures finished on its worker, a few a frame
         ui->upload_textures(); // the font's new glyphs, before they are drawn
+        game_ui.upload();      // and the game's
         ui_lists.clear();
         // (Photo mode may hide the game's UI; a picture being taken leaves the editor's panels out.)
         if (game_ui.shown() && !(photo.on() && photo.shot().hide_ui) && !(state.picture_only && !state.picture_ui)) {
@@ -1614,6 +1616,7 @@ int run(const Options& options) {
         }
         cmd.draw_ui(ui_target, rhi::UiFrame{ui_lists, state.render_settings.hdr_paper_white_nits});
         ui->after_draw(cmd);
+        game_ui.after_draw(cmd);
         thumbnails.after_draw(cmd);
         cmd.end_timing();
         mark(editor::FramePhase::ui_draw);
@@ -2484,6 +2487,7 @@ int run(const Options& options) {
         mark(editor::FramePhase::audio);
         // The game's text in the player's language (made again only when the languages or the pick change).
         translations.update(state.scene, state.scene_generation, menus.settings().language, game_ui.values);
+        game_ui.follow_language(translations, state.scene);
         // The game's UI from this frame's camera (the player's eyes, in play): markers meet the scene drawn.
         game_ui.update(state, delta, static_cast<float>(window->pixel_width()),
                        static_cast<float>(window->pixel_height())); // (counted with the panels)

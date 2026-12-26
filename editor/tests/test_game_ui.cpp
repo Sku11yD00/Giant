@@ -5,13 +5,22 @@
 #include "../src/game_ui.h"
 #include "../src/physics_state.h"
 #include "../src/play_state.h"
+#include "../src/system_fonts.h"
+#include "../src/translations.h"
 
 #include "giant_test.h"
 
+#include "giant/core/jobs.h"
+#include "giant/core/text.h"
 #include "giant/rhi/rhi.h"
 #include "giant/world/scene.h"
 
+#include <chrono>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace giant;
@@ -368,4 +377,98 @@ GIANT_TEST("game ui: HUD pieces: markers in the world, a compass with them on it
     GIANT_CHECK(run("ui_remove_marker", {{"id", "camp"}}).ok && !run("ui_remove_marker", {{"id", "camp"}}).ok);
     r = run("ui_remove_marker", {{"all", true}});
     GIANT_CHECK(r.ok && r.value["markers"] == 0 && !run("ui_remove_marker").ok);
+}
+
+GIANT_TEST("game ui: another language's letters made beforehand and drawn on the null device; its own fonts first") {
+    // Which files, in which order: a language's own first, one of each, what is not there left out.
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "giant_fonts_test";
+    std::error_code error;
+    std::filesystem::remove_all(folder, error);
+    std::filesystem::create_directories(folder, error);
+    for (const char* name : {"segoeui.ttf", "seguisym.ttf", "YuGothM.ttc", "meiryo.ttc", "msyh.ttc", "simsun.ttc", "msjh.ttc", "malgun.ttf"})
+        std::ofstream(folder / name) << "font";
+    const auto order = [&](std::string_view language) {
+        std::string names;
+        for (const ui::FontFile& f : windows_fonts(language, folder)) names += path_to_utf8(path_from_utf8(f.path).stem()) + " ";
+        return names;
+    };
+    GIANT_CHECK(order("") == "segoeui msyh YuGothM msjh malgun seguisym " && order("ru") == order("") && order("zh") == order(""));
+    GIANT_CHECK(order("ja") == "segoeui YuGothM msyh msjh malgun seguisym " && order("ja_jp") == order("ja"));
+    GIANT_CHECK(order("zh_tw") == "segoeui msjh msyh YuGothM malgun seguisym " && order("zh_hant_hk") == order("zh_tw"));
+    GIANT_CHECK(order("ko") == "segoeui malgun msyh YuGothM msjh seguisym ");
+    std::filesystem::remove(folder / "YuGothM.ttc");
+    GIANT_CHECK(order("ja") == "segoeui meiryo msyh msjh malgun seguisym ");
+    std::filesystem::remove_all(folder, error);
+    GIANT_CHECK(order("ja").empty());
+
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    const std::unique_ptr<rhi::Device> device = rhi::create_device(desc);
+    GIANT_CHECK(device != nullptr);
+    if (device == nullptr) return;
+    JobSystem jobs(2);
+    PhysicsState physics;
+    PlayState play{physics};
+    GameUi game_ui(device.get(), &jobs);
+    EditorState state;
+    state.physics = &physics;
+    state.play = &play;
+    state.game_ui = &game_ui;
+    ai::CommandRegistry commands;
+    register_game_ui_commands(commands, state);
+    game_ui.show = GameUi::Show::always;
+    world::Language en, ru, ja;
+    en.code = "en", en.name = "English", en.strings = {{"line", "Hello"}};
+    ru.code = "ru", ru.name = "Русский", ru.strings = {{"line", "Привет, мир! Съешь ещё этих мягких булок"}};
+    ja.code = "ja", ja.name = "日本語", ja.strings = {{"line", "こんにちは、世界"}};
+    state.scene.languages = {en, ru, ja};
+    Translations translations;
+    rhi::TextureDesc t;
+    t.width = 640;
+    t.height = 360;
+    t.format = rhi::Format::rgba8_srgb;
+    t.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(t);
+    const auto frame = [&](const char* picked) {
+        translations.update(state.scene, 1, picked, game_ui.values);
+        game_ui.follow_language(translations, state.scene);
+        game_ui.update(state, 1.0 / 60.0, 640.0f, 360.0f);
+        rhi::CommandList* cmd = device->begin_frame(nullptr);
+        GIANT_CHECK(cmd != nullptr);
+        if (cmd == nullptr) return;
+        game_ui.upload();
+        const rhi::UiDrawList list = game_ui.list();
+        cmd->draw_ui(target, rhi::UiFrame{{&list, 1}, 200.0f});
+        game_ui.after_draw(*cmd);
+        device->end_frame();
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    };
+    const auto settle = [&](const char* picked) {
+        int frames = 0;
+        do frame(picked);
+        while (game_ui.glyphs()->busy(*game_ui.font()) && ++frames < 20000);
+        GIANT_CHECK(!game_ui.glyphs()->busy(*game_ui.font()));
+    };
+    // English: the other languages' names are made (a player picks one by it), before any is shown.
+    settle("en");
+    for (const char32_t c : std::u32string_view(U"Русский")) GIANT_CHECK(game_ui.font()->has(c));
+    GIANT_CHECK(!game_ui.font()->has(U'ё'));
+    // Russian: all its text's, before it is shown; a toast in it asks for nothing more.
+    settle("ru");
+    for (const char32_t c : std::u32string_view(U"ПриветСъшьщё")) GIANT_CHECK(game_ui.font()->has(c));
+    game_ui.toast("{#line}", 5.0);
+    frame("ru");
+    GIANT_CHECK(game_ui.font()->wanted() == 0 && game_ui.vertices() > 0);
+    ai::CommandResult r = commands.execute("get_game_ui", Json::object(), {});
+    GIANT_CHECK(r.ok && r.value["font"]["to_come"] == 0 && r.value["font"]["added"].get<int>() >= 25 && r.value["font"]["falls_back_on"].is_array());
+    // There and back while they are made; a voice line's text and a screen's are asked for as they begin.
+    for (int i = 0; i < 60; ++i) frame(i % 3 == 0 ? "ja" : i % 3 == 1 ? "ru" : "en");
+    std::string why;
+    GIANT_CHECK(game_ui.load_screen("s", R"({"type": "text", "text": "Ω μέγα"})", 0, why));
+    settle("ja");
+    GIANT_CHECK(game_ui.font()->has(U'Ω') && game_ui.font()->has(U'έ') && game_ui.font()->has(U'Р'));
+    std::printf("    here %zu characters are in no font, %zu fonts to fall back on\n", game_ui.font()->missing_count(),
+                game_ui.glyphs()->files().size());
+    device->wait_idle();
+    device->destroy(target);
 }

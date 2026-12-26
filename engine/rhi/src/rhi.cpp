@@ -59,6 +59,7 @@ std::unique_ptr<Device> create_device(const DeviceDesc& desc) {
 u32 bytes_per_pixel(Format format) {
     switch (format) {
     case Format::unknown: return 0;
+    case Format::r8_unorm: return 1;
     case Format::rgba8_unorm:
     case Format::rgba8_srgb:
     case Format::rgb10a2_unorm:

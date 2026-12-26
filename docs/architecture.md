@@ -12288,21 +12288,46 @@ and load, settings), which also route the real mouse and keys to screens.
 
 - **Fonts** (`ui::Font`): TrueType bytes (stb_truetype, the copy Dear
   ImGui ships, compiled static in `font.cpp`) made into signed distance
-  glyphs, packed (stb_rect_pack) into one RGBA8 atlas: white, the alpha a
+  glyphs, packed (stb_rect_pack) into one R8 atlas: a
   distance, 0.5 on the outline, `spread` pixels (8 at the 40 px it is made
   at) to 0 or 1. Basic Latin, Latin-1, Latin Extended-A and a few symbols
   (dashes, quotes, bullet, ellipsis, euro, arrows, minus, times): 330
-  glyphs of the default font, 1024 x 512, about 150 ms, once, when it is
-  loaded (never mid-frame). A character it lacks draws as '?'. Kerning:
+  glyphs of the default font in a corner of a page of 2048 x 2048 (4 MB),
+  about 150 ms, once, when it is loaded (never mid-frame). Kerning:
   the font's kern table between the glyphs held, plus GPOS between Basic
   Latin's. A 4 x 4 solid block in the atlas lets rectangles share the
   text's draw call. The default font is Roboto Medium (Apache 2.0, from
   ImGui's misc/fonts), built into the engine (`embed_file.cmake`). Only
-  fonts the project ships are loaded: stb_truetype trusts its input.
+  fonts the project ships and the system's own are loaded: stb_truetype
+  trusts its input.
+- **Every alphabet** (`ui::GlyphMaker`): a font that grows notes each
+  other character text asks it for (Cyrillic, Greek, Chinese, Japanese,
+  Korean, symbols); the maker makes them on the job system, those shown
+  now first, from the font's own outlines (Roboto has Greek, Cyrillic,
+  Vietnamese; kerned with their own alphabet), else from the first of a
+  list of font files that has it, each file read there when a character
+  first gets that far. The outline is filled in four times finer and the
+  distance to its edge taken by a transform of the squares (Felzenszwalb),
+  half a millisecond to two a glyph however many strokes it has, CFF
+  outlines too; within 4 of 255 of stb's by the edge. Wide characters are
+  made 1.35 times finer. A frame copies the finished ones in (32 at most,
+  under 0.1 ms) and uploads the rows written to; up to 8 pages (32 MB,
+  about 5,500 Chinese characters). Until made a character takes its room
+  and shows nothing; one in no font draws as '?'; one that has no width
+  (a joiner, a mark of direction) draws nothing. The editor gives it the
+  system's fonts (`system_fonts.h`: on Windows Segoe UI, then YaHei, Yu
+  Gothic, JhengHei, Malgun, the language's own first, then Segoe UI
+  Symbol), so a game ships none, and asks for all of a language's text,
+  the languages' names, a screen's text as it is loaded and all a voice
+  line's subtitles beforehand. Another language with other fonts first
+  forgets what was made: Japan and China draw the same character
+  differently. Not done: right to left scripts and those whose letters
+  join (Arabic, Hebrew, Hindi).
 - **Text** (`ui::measure`, `Canvas::text`): UTF-8 read strictly (bad
   bytes, overlongs and surrogates as U+FFFD), kerned, line breaks, wrap at
-  the last space within a width (a word wider than it broken where it
-  stops fitting), align left, centre or right, line spacing, outline and
+  the last space within a width, or between two Chinese or Japanese
+  characters, but not before a mark that closes or after one that opens
+  (a word wider than it broken where it stops fitting), align left, centre or right, line spacing, outline and
   drop shadow. The baseline is snapped to a pixel.
 - **Canvas** (`ui::Canvas`): rectangles, frames, lines, images and text
   in pixels into one `rhi::UiDrawList`; consecutive draws with the same
