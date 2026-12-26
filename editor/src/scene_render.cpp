@@ -65,7 +65,7 @@ std::array<u32, 4> texture_refs(const world::Material& m, bool textured, SceneFr
                             TextureLibrary::k_no_ref};
     if (out.textures == nullptr || !textured || m.maps.empty()) return refs;
     const auto [it, added] = out.maps_seen.try_emplace(&m.maps);
-    if (added) it->second = out.textures->request(m.maps);
+    if (added) it->second = out.textures->request(m.maps, m.skin && !m.eye ? &*m.skin : nullptr);
     return it->second;
 }
 
@@ -103,11 +103,11 @@ void set_textures(render::Material& r, const std::array<u32, 4>& refs, const Tex
 constexpr u32 k_no_face = ~0u;
 
 // The slot of an entity's face (k_no_face when they are all taken), its maps asked for.
-u32 face_slot(SceneFrame& out, world::EntityId entity, const std::shared_ptr<const FaceWrinkles>& wrinkles) {
+u32 face_slot(SceneFrame& out, world::EntityId entity, const std::shared_ptr<const FaceWrinkles>& wrinkles, const world::SkinLook& skin) {
     u32 free_slot = k_no_face;
     for (usize i = 0; i < out.faces.size(); ++i) {
-        if (out.faces[i].entity == entity && out.faces[i].wrinkles == wrinkles) return static_cast<u32>(i);
-        // (The entity's mesh changed: its slot goes on to the new one's, as nothing drawn
+        if (out.faces[i].entity == entity && out.faces[i].wrinkles == wrinkles && out.faces[i].areas == skin.shine.areas) return static_cast<u32>(i);
+        // (The entity's mesh or its skin's areas changed: its slot goes on to the new one's, as nothing drawn
         // names the old any more.)
         if (out.faces[i].entity == entity) {
             free_slot = static_cast<u32>(i);
@@ -124,6 +124,7 @@ u32 face_slot(SceneFrame& out, world::EntityId entity, const std::shared_ptr<con
     face = {};
     face.entity = entity;
     face.wrinkles = wrinkles;
+    face.areas = skin.shine.areas;
     face.maps.fill(TextureLibrary::k_no_ref);
     if (out.textures != nullptr) {
         for (u32 set = 0; set < render::k_wrinkle_sets; ++set) {
@@ -131,6 +132,7 @@ u32 face_slot(SceneFrame& out, world::EntityId entity, const std::shared_ptr<con
                 TextureLibrary::Key(wrinkles->normal[set], TextureLibrary::Slot::normal, wrinkles->normal_green_down));
             TextureLibrary::Key rough(wrinkles->roughness[set], TextureLibrary::Slot::roughness_metal);
             rough.grey = 1;
+            rough.shine.areas = skin.shine.areas; // (as glossy by area as the skin it lies over)
             rough.normal = wrinkles->normal[set]; // (rougher far off by its own creases, as a material's is by its normal map)
             face.maps[3 + set] = out.textures->request(rough);
             face.maps[6 + set] = out.textures->request(
@@ -222,7 +224,8 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         key.bits[53] = displacement;
         std::memcpy(&key.bits[54], &s.displacement_depth, 4);
         key.bits[55] = s.relief_levels;
-        const float gloss = std::isfinite(s.gloss) ? std::clamp(s.gloss, 0.0f, 1.0f) + 0.0f : 1.0f; // (as the renderer takes it)
+        // (As the renderer takes it: 2 more with a shine of its own, whose maps are the roughness texture's.)
+        const float gloss = (std::isfinite(s.gloss) ? std::clamp(s.gloss, 0.0f, 1.0f) + 0.0f : 1.0f) + (s.shine.empty() ? 0.0f : 2.0f);
         std::memcpy(&key.bits[k_skin_gloss_word], &gloss, 4);
         key.bits[k_skin_through_word] = through;
         key.bits[14] |= skin_sized ? 4u : 0u;
@@ -328,6 +331,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
             look.detail_tiling = s.detail_tiling;
             look.detail_strength = s.detail_strength;
             look.gloss = s.gloss;
+            look.shine = !s.shine.empty();
             look.detail_normal = out.textures != nullptr ? out.textures->id(detail) : render::k_no_texture;
             look.displacement = out.textures != nullptr ? out.textures->id(displacement) : render::k_no_texture;
             look.transmission_map = out.textures != nullptr ? out.textures->id(through) : render::k_no_texture;
@@ -724,7 +728,7 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
             // (Its slot taken only for a look that will name it: skin, on a mesh with uvs.)
             const auto face_of = [&](const world::Material& used) {
                 return wrinkles != nullptr && part.name == wrinkles->part && file->has_uvs && used.skin.has_value()
-                           ? face_slot(out, entity, file->skinned->wrinkles)
+                           ? face_slot(out, entity, file->skinned->wrinkles, *used.skin)
                            : k_no_face;
             };
             // An animated character's skin can glow (a growth pulse): its skin looks are its own.
@@ -1349,10 +1353,11 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
         const u32 first = static_cast<u32>(cell.instances.size());
         const usize decals = cell.decals.size();
         const usize lights = cell.lights.size();
+        const usize reflectors = cell.reflectors.size();
         const auto slot = [&] {
             cell.slots.push_back({id, first, static_cast<u32>(cell.instances.size()) - first, static_cast<u32>(decals),
                                   static_cast<u32>(cell.decals.size() - decals), static_cast<u32>(lights),
-                                  static_cast<u32>(cell.lights.size() - lights)});
+                                  static_cast<u32>(cell.lights.size() - lights), cell.reflectors.size() > reflectors});
         };
         if (e->shape != world::Shape::kit) {
             render::MeshId own = render::k_no_mesh;
@@ -1381,7 +1386,7 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
             continue;
         }
         emit_lamp(e->lamp, at, cell, lamp_shadow_id(e->lamp, id, 0), e->shape); // the placement's own, then its pieces'
-        const world::Kit* kit = scene.find_kit(e->kit);
+        const world::Kit* kit = scene.kit_of(*e);
         if (kit == nullptr) {
             slot();
             continue;
@@ -1393,6 +1398,7 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
             if (l != out.piece_poses->end()) loose = &l->second;
         }
         if (loose == nullptr || loose->empty()) {
+            if (kit->breakable) emit_mirror(e->mirror, at, cell); // (one made breakable: it shows its image till it breaks)
             // Whole: as made once this rebuild, placed (a tower's floors are one kit many times over).
             const KitMade& made = kit_made(*kit, made_kits, renderer, meshes, out);
             for (u32 i = 0; i < kit->pieces.size(); ++i) {
@@ -1620,7 +1626,7 @@ bool rebuild_moved(const world::Scene& scene, const MeshLibrary& meshes, SceneFr
         const bool moves = entity_moves(out, *e);
         const render::Blotches blotches = entity_blotches(*e, moves);
         if (e->shape == world::Shape::kit) {
-            const world::Kit* kit = scene.find_kit(e->kit);
+            const world::Kit* kit = scene.kit_of(*e);
             const u32 own_lamp = e->lamp.on ? 1u : 0u;
             if (kit == nullptr) {
                 if (slot->count == 0 && slot->decals == 0 && slot->lights == own_lamp) {
@@ -1651,6 +1657,8 @@ bool rebuild_moved(const world::Scene& scene, const MeshLibrary& meshes, SceneFr
             // Which pieces are drawn now (as emit draws them: a pre-cut file's whole until it breaks).
             const bool whole_kit = world::has_whole(*kit);
             const bool broken = loose != nullptr && !loose->empty();
+            // (A mirror moves with it, goes as it breaks and is there again mended; one that lies broken shows none.)
+            if (slot->mirrors || (e->mirror.on && kit->breakable && !broken)) return false;
             std::vector<u8>& drawn = out.piece_drawn;
             drawn.assign(kit->pieces.size(), 1);
             if (whole_kit || broken) {
@@ -2024,6 +2032,10 @@ void place_figures(SceneFrame& out, SceneFrame::Cell& cell) {
 
 bool same_kit(const world::Kit& a, const world::Kit& b) {
     if (a.name != b.name || a.pieces.size() != b.pieces.size()) {
+        return false;
+    }
+    if (!(a.other_cuts == b.other_cuts) && !std::equal(a.other_cuts.begin(), a.other_cuts.end(), b.other_cuts.begin(), b.other_cuts.end(),
+                                                       [](const world::Kit& x, const world::Kit& y) { return x.pieces == y.pieces; })) {
         return false;
     }
     for (usize i = 0; i < a.pieces.size(); ++i) {

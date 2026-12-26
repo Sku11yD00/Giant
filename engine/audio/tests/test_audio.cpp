@@ -8,6 +8,7 @@
 
 #include "giant_test.h"
 
+#include <map>
 #include <algorithm>
 #include <atomic>
 #include <cstddef>
@@ -692,6 +693,35 @@ GIANT_TEST("audio sounds: make_loop cross-fades the end into the start: round th
     for (const float x : shorter.samples) GIANT_CHECK(std::isfinite(x));
 }
 
+GIANT_TEST("audio sounds: what breaks: each starts and ends quiet, peaks at 1, and is dull or bright as its material is") {
+    struct Of {
+        const char* name;
+        Sound sound;
+        float seconds;
+    };
+    const Of all[] = {{"crumble", synth_crumble(), 1.1f}, {"snap", synth_snap(), 0.6f},   {"shatter", synth_shatter(), 1.2f},
+                      {"clang", synth_clang(), 1.4f},     {"thud", synth_thud(), 0.9f},   {"creak", synth_creak(), 1.0f},
+                      {"explosion", synth_explosion(), 2.4f}};
+    std::map<std::string, float> bright;
+    for (const Of& o : all) {
+        const std::vector<float>& x = o.sound.samples;
+        GIANT_CHECK(std::fabs(static_cast<float>(x.size()) / static_cast<float>(k_sample_rate) - o.seconds) < 0.001f);
+        float peak = 0.0f, sum = 0.0f, change = 0.0f;
+        for (usize i = 0; i < x.size(); ++i) {
+            GIANT_CHECK(std::isfinite(x[i]));
+            peak = std::max(peak, std::fabs(x[i]));
+            sum += x[i] * x[i];
+            if (i > 0) change += (x[i] - x[i - 1]) * (x[i] - x[i - 1]);
+        }
+        GIANT_CHECK(std::fabs(peak - 1.0f) < 1e-4f && std::fabs(x.front()) < 0.05f && std::fabs(x.back()) < 0.01f);
+        // (The middle of its power, about: a sine of f changes by 2 pi f / rate a sample.)
+        bright[o.name] = std::sqrt(change / sum) * static_cast<float>(k_sample_rate) / 6.2831853f;
+        std::printf("    %s: about %.0f Hz\n", o.name, static_cast<double>(bright[o.name]));
+    }
+    GIANT_CHECK(bright["shatter"] > 1.5f * bright["crumble"] && bright["shatter"] > 3000.0f && bright["thud"] < 600.0f && bright["explosion"] < 1500.0f && bright["creak"] < 1500.0f);
+    GIANT_CHECK(synth_crumble().samples == synth_crumble().samples); // (the same every time)
+}
+
 GIANT_TEST("audio sounds: a splash is long and low with bubbles after, a plop short; both start and end quiet") {
     const Sound splash = synth_splash(), plop = synth_plop();
     GIANT_CHECK(splash.samples.size() == k_sample_rate * 6 / 5 && plop.samples.size() == k_sample_rate / 4);
@@ -835,7 +865,7 @@ GIANT_TEST("audio sounds: thunder cracks, then rolls low and dies away") {
 }
 
 GIANT_TEST("audio sounds: water and weather loops play round with no seam and are as loud as each other") {
-    for (const Sound& s : {synth_lapping(), synth_river(), synth_underwater(), synth_rain(), synth_rain_roof(), synth_wind()}) {
+    for (const Sound& s : {synth_lapping(), synth_river(), synth_underwater(), synth_fire(), synth_rain(), synth_rain_roof(), synth_wind()}) {
         GIANT_CHECK(s.samples.size() >= k_sample_rate * 6);
         double sum = 0.0;
         float peak = 0.0f;

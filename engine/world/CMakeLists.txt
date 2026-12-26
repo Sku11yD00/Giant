@@ -16,6 +16,7 @@ giant_module(world
   src/scatter_graph.cpp
   src/dense_mask.cpp
   src/weather.cpp
+  src/weather_zone.cpp
   src/wind.cpp
   src/water.cpp
   src/chop.cpp
@@ -44,6 +45,7 @@ giant_module_tests(world
     tests/test_roads.cpp
     tests/test_crush_map.cpp
     tests/test_weather.cpp
+    tests/test_weather_zone.cpp
     tests/test_clock.cpp
     tests/test_water.cpp
     tests/test_chop.cpp

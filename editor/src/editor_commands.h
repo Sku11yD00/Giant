@@ -157,6 +157,10 @@ class EffectsState;
 class CutsceneState;
 class CutsceneExport;
 class ExportFrames;
+class BreakEffects;
+class SmokeState;
+class FireState;
+class Explosives;
 class WeatherEffects;
 class WaterFalls;
 class WaterSurf;
@@ -572,6 +576,11 @@ struct EditorState {
     // The weather's particles (rain splashes, storm leaves and grit); set by
     // main (and tests). Null: none.
     WeatherEffects* weather_effects = nullptr;
+    // Dust, chips and sound of what breaks (destruction plan, step 6); set by main.
+    BreakEffects* break_effects = nullptr;
+    Explosives* explosives = nullptr; // charges planted; set by main
+    SmokeState* smoke = nullptr; // smoke and dust that fill rooms; set by main
+    FireState* fire = nullptr; // what burns; set by main
     // Waterfalls' mist and spray (water_falls.h); set by main (and tests). Null: none.
     WaterFalls* water_falls = nullptr;
     // A sea's breakers' spray (water_surf.h); set by main. Null: none.
@@ -936,6 +945,8 @@ void register_profiler_commands(ai::CommandRegistry& registry, EditorState& stat
 void register_sound_commands(ai::CommandRegistry& registry, EditorState& state);
 // set_look_zone, remove_look_zone, get_look_zones: places with a picture look of their own.
 void register_look_zone_commands(ai::CommandRegistry& registry, EditorState& state);
+// set_weather_zone, remove_weather_zone, use_weather_zones, get_weather_zones (weather_zone_commands.cpp): places with a weather of their own.
+void register_weather_zone_commands(ai::CommandRegistry& registry, EditorState& state);
 // The frame's render settings with the zones' look laid over them (added, multiplied and held to
 // the settings' own ranges; a default look changes nothing).
 void lay_zone_look(render::RenderSettings& settings, const world::ZoneLook& look);

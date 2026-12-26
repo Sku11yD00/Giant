@@ -501,6 +501,9 @@ GIANT_TEST("weather: snow in the air hides the distance, a blizzard most, and a 
     GIANT_CHECK(snowing.density > 0.001f && snowing.density < 0.004f); // about a kilometre or two of sight
     GIANT_CHECK(blizzard.density > 0.015f);                             // under 200 m
     GIANT_CHECK(blizzard.falloff > 0.0f && snowing.falloff > 0.0f);
+    // Its parts are all of it.
+    GIANT_CHECK(std::abs(blizzard.snow + blizzard.rain + blizzard.drift - blizzard.density) < 1e-6f);
+    GIANT_CHECK(blizzard.snow > 0.01f && blizzard.rain == 0.0f && blizzard.drift > 0.005f && blizzard.drift_falloff > blizzard.falloff);
     GIANT_CHECK(std::log(2.0f) / blizzard.falloff > 100.0f); // the low drift does not squash the falling snow down
     // Rain greys the distance too, thinner than snow: a storm's downpour a kilometre or so
     // of sight, steady rain several, and none of it counted as blown snow.

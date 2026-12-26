@@ -57,7 +57,7 @@ Effect vent() {
 
 GIANT_TEST("effects: the built-in library is whole, valid, and every look its effects name is there") {
     const std::set<std::string> names = {"smoke", "fire", "sparks", "dust_kick", "spray", "surf_spray", "mist", "splash", "embers", "debris_chips",
-                                           "splinters", "leaves", "rain_splash", "grit", "pulse_sparkle", "pulse_aura"};
+                                           "splinters", "brick_chips", "plaster_chips", "glass_shards", "break_dust", "brick_dust", "plaster_dust", "explosion", "blast_smoke", "room_smoke", "room_dust", "leaves", "rain_splash", "grit", "pulse_sparkle", "pulse_aura"};
     std::set<std::string> looks, effects;
     for (const ParticleLook& l : built_in_particle_looks()) {
         GIANT_CHECK(!check_particle_look(l));
@@ -131,6 +131,13 @@ GIANT_TEST("effects: bad looks, emitters, effects and entity effects are refused
     GIANT_CHECK(!bad_look([](ParticleLook& l) { l.form = ParticleForm::wisp; }));
     GIANT_CHECK(std::string_view(to_string(ParticleForm::wisp)) == "wisp");
     GIANT_CHECK(particle_form_from_string("wisp") == ParticleForm::wisp);
+    // So is a flame; a fire's are.
+    GIANT_CHECK(!bad_look([](ParticleLook& l) { l.form = ParticleForm::flame; }));
+    GIANT_CHECK(std::string_view(to_string(ParticleForm::flame)) == "flame" && particle_form_from_string("flame") == ParticleForm::flame);
+    GIANT_CHECK(find_particle_look({}, "fire")->form == ParticleForm::flame);
+    GIANT_CHECK(!bad_look([](ParticleLook& l) { l.form = ParticleForm::fireball; }));
+    GIANT_CHECK(std::string_view(to_string(ParticleForm::fireball)) == "fireball" && particle_form_from_string("fireball") == ParticleForm::fireball);
+    GIANT_CHECK(find_particle_look({}, "explosion")->form == ParticleForm::fireball);
     GIANT_CHECK(!bad_look([](ParticleLook& l) { l.gravity = -2.0f; })); // falling up is allowed
 
     GIANT_CHECK(!check_effect(vent()));

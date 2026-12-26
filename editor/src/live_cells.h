@@ -13,6 +13,7 @@
 #include "giant/sim/scene_physics.h"
 #include "giant/world/scene.h"
 
+#include <functional>
 #include <span>
 #include <unordered_map>
 #include <unordered_set>
@@ -38,8 +39,20 @@ inline constexpr float k_live_turned_dot = 0.999f; // |dot| of the rotations: ~5
 // Every cell holding one of the sources' entities (in the scene, not a person's: those are not
 // kept in cells) that moved off where its entity is, both where its entity is kept and where it
 // is posed now, and the cells of broken kits' loose pieces with their kits', into `out` (cleared
-// first; kept to reuse its storage).
+// first; kept to reuse its storage). A kit that `as_kept` says is down just as its save has it
+// holds nothing: a city wrecked in an earlier session streams out as a whole one does.
 void live_cells(const world::Scene& scene, std::span<const LiveSource> sources, const LivePieces* pieces,
-                std::unordered_set<world::CellCoord, world::CellCoordHash>& out);
+                std::unordered_set<world::CellCoord, world::CellCoordHash>& out,
+                const std::function<bool(world::EntityId)>& as_kept = {});
+
+// Something going on that is no pose (a charge planted, a piece alight): what it is on (0: nothing)
+// and where. Their cells, added to `out`: the wall a charge is on is there when it goes off, and a
+// house burns on behind the player's back.
+struct LivePlace {
+    world::EntityId on = 0;
+    DVec3 at{};
+};
+void hold_places(const world::Scene& scene, std::span<const LivePlace> places,
+                 std::unordered_set<world::CellCoord, world::CellCoordHash>& out);
 
 } // namespace giant::editor

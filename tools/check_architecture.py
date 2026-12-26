@@ -11,11 +11,16 @@ reads that table, so the doc and the check can never disagree. It checks:
   module's private `src/` folder;
 - C++20 `import` of another module;
 - `giant_module(<name> ... DEPENDS ...)` in CMake files.
+
+It also fails on a file a merge was left unfinished in, and on a Python tool
+that does not parse: the tests that run those tools take an hour to say so.
 """
 
 from __future__ import annotations
 
+import ast
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -185,6 +190,24 @@ def check_cmake(allowed: dict[str, set[str]], errors: list[str]) -> None:
                     errors.append(f"{rel}: '{name}' may not DEPEND on '{token}'")
 
 
+def check_merges(errors: list[str]) -> None:
+    """No conflict marker left in any tracked file."""
+    found = subprocess.run(["git", "grep", "-nIE", r"^(<{7}|>{7}) "], cwd=ROOT, capture_output=True, text=True)
+    if found.returncode > 1:
+        errors.append("git grep for merge markers failed: " + found.stderr.strip())
+    for line in found.stdout.splitlines():
+        errors.append(f"merge left unfinished: {line[:120]}")
+
+
+def check_tools(errors: list[str]) -> None:
+    """Every Python tool parses."""
+    for path in sorted((ROOT / "tools").rglob("*.py")):
+        try:
+            ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        except SyntaxError as e:
+            errors.append(f"{path.relative_to(ROOT)}:{e.lineno}: does not parse ({e.msg})")
+
+
 def main() -> int:
     allowed = read_allowed()
     errors: list[str] = []
@@ -200,6 +223,8 @@ def main() -> int:
         check_sources("editor", EDITOR, allowed, errors)
 
     check_cmake(allowed, errors)
+    check_merges(errors)
+    check_tools(errors)
 
     if errors:
         print("Architecture check failed:")

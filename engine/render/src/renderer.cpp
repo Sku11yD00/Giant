@@ -32,6 +32,7 @@
 #include "render_shaders.h"
 #include "shadow_pages.h"
 #include "skin_lod.h"
+#include "sky_zones.h"
 #include "smaa.h"
 #include "streaming.h"
 #include "relief.h"
@@ -350,6 +351,9 @@ constexpr u32 k_aerial_size = 32; // its k_aerial_size
 constexpr u32 k_fog_light_width = 160; // its k_fog_light_width, _height, _slices
 constexpr u32 k_fog_light_height = 90;
 constexpr u32 k_fog_light_slices = 64;
+constexpr u32 k_zone_fog_width = 256; // its k_zone_fog_width, _height, _marks
+constexpr u32 k_zone_fog_height = 144;
+constexpr u32 k_zone_fog_marks = 48;
 constexpr u32 k_cloud_map_size = 512;
 // The high clouds' frame (sky_common.slang's k_high_cloud_*: the same numbers): the way
 // their wisps lie (20 degrees round from +x) and the pattern's repeat along and across it.
@@ -518,9 +522,9 @@ Renderer::~Renderer() {
           m_smaa_blend, m_shrink, m_voxel_view, m_smaa_blend_hdr, m_shrink_hdr, m_voxel_view_hdr, m_post_hdr, m_reflect, m_resolve_direct, m_shadow_mesh, m_shadow_vertex,
           m_shadow_clear_pages, m_shadow_clear_words, m_lamp_bounds_faces, m_light_clear, m_light_voxels, m_sky_view_pass,
           m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_sky_multi_pass, m_sky_aerial_pass,
-          m_air_light_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_dof_pass, m_bloom_up, m_post,
+          m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_dof_pass, m_bloom_up, m_post,
           m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_water_sea, m_water_lip, m_particle_prepare, m_particle_draw, m_particle_composite,
-          m_resolve_spread, m_resolve_direct_spread, m_resolve_lean, m_resolve_direct_lean, m_mirror_pass, m_resolve_spread_lean, m_resolve_direct_spread_lean, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
+          m_resolve_spread, m_resolve_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
           m_hair_shadow_sums, m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass,
           m_relief_step, m_relief_pick, m_relief_need, m_relief_emit, m_raster_relief[0], m_raster_relief[1],
           m_raster_relief[2]}) {
@@ -528,6 +532,7 @@ Renderer::~Renderer() {
     }
     for (const rhi::BufferHandle b : {m_relief_patches, m_relief_triangles, m_relief_candidates}) m_device.destroy(b);
     for (const rhi::TextureHandle t : m_subsurface) m_device.destroy(t);
+    m_device.destroy(m_skin_color);
     m_device.destroy(m_water_light);
     m_device.destroy(m_water_depth);
     for (const rhi::TextureHandle t : {m_glass_vis, m_glass_depth, m_glass_light}) m_device.destroy(t);
@@ -572,7 +577,7 @@ Renderer::~Renderer() {
         m_device.destroy(b);
     }
     for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_cloud_noise, m_cloud_stir[0], m_cloud_stir[1], m_cloud_shadow, m_clouds_a, m_clouds_raw, m_clouds_raw_b, m_clouds_b, m_cover, m_cover_falling, m_shore[0], m_shore[1], m_chop_move[0][0], m_chop_move[0][1], m_chop_move[0][2], m_chop_move[1][0], m_chop_move[1][1], m_chop_move[1][2], m_chop_move[2][0], m_chop_move[2][1], m_chop_move[2][2], m_chop_lean[0][0], m_chop_lean[0][1], m_chop_lean[0][2], m_chop_lean[1][0], m_chop_lean[1][1], m_chop_lean[1][2], m_chop_lean[2][0], m_chop_lean[2][1], m_chop_lean[2][2], m_ripples[0], m_ripples[1], m_foam_pattern, m_sea_ice[0], m_sea_ice[1], m_sky_multi,
-                                       m_sky_aerial, m_sky_aerial_through, m_sky_ambient, m_air_light, m_aurora_map}) {
+                                       m_sky_aerial, m_sky_aerial_through, m_sky_ambient, m_air_light, m_zone_fog[0], m_zone_fog[1], m_aurora_map}) {
         m_device.destroy(t);
     }
     m_device.destroy(m_voxel_light);
@@ -758,6 +763,7 @@ bool Renderer::init() {
     pipelines.compute(m_cover_pass, shaders::weather_cover_cs(), "weather: cover from above");
     pipelines.compute(m_sky_multi_pass, shaders::sky_multi_cs(), "sky: light scattered many times");
     pipelines.compute(m_sky_aerial_pass, shaders::sky_aerial_cs(), "sky: the air over the view");
+    pipelines.compute(m_zone_fog_pass, shaders::zone_fog_cs(), "sky: the weather zones' fog over the view");
     pipelines.compute(m_air_light_pass, shaders::fog_light_cs(), "sky: the light in the air");
     pipelines.compute(m_sky_ambient_pass, shaders::sky_ambient_cs(), "sky: its light from all round");
     pipelines.compute(m_aurora_pass, shaders::aurora_cs(), "sky: aurora map");
@@ -913,18 +919,12 @@ bool Renderer::init() {
     resolve.cull = rhi::CullMode::none;
     resolve.name = "shade visibility";
     pipelines.add(m_resolve, resolve);
-    resolve.pixel = shaders::resolve_lean_ps(); // the same, the sun from cs_sun (RenderSettings::sun_pass), or no shadows
-    resolve.name = "shade visibility (lean: no sun lookup)";
-    pipelines.add(m_resolve_lean, resolve);
     resolve.pixel = shaders::resolve_direct_ps(); // without screen reflections: the radiance alone
     resolve.color_formats = {};
     resolve.color_formats[0] = rhi::Format::rgba16_float;
     resolve.color_count = 1;
     resolve.name = "shade visibility (no screen reflections)";
     pipelines.add(m_resolve_direct, resolve);
-    resolve.pixel = shaders::resolve_direct_lean_ps();
-    resolve.name = "shade visibility (no screen reflections; lean: no sun lookup)";
-    pipelines.add(m_resolve_direct_lean, resolve);
     resolve.pixel = shaders::resolve_mirror_ps(); // a mirrored view (shade_mirror): without what it never shows
     resolve.name = "shade a mirrored view";
     pipelines.add(m_mirror_pass, resolve);
@@ -935,23 +935,19 @@ bool Renderer::init() {
     // With skin's light set aside for subsurface.slang (a target more).
     resolve.pixel = shaders::resolve_direct_spread_ps();
     resolve.color_formats[1] = rhi::Format::rgba16_float;
-    resolve.color_count = 2;
+    resolve.color_formats[2] = rhi::Format::rgba8_unorm;
+    resolve.color_count = 3;
     resolve.name = "shade visibility, skin set aside (no screen reflections)";
     pipelines.add(m_resolve_direct_spread, resolve);
-    resolve.pixel = shaders::resolve_direct_spread_lean_ps();
-    resolve.name = "shade visibility, skin set aside (no screen reflections; lean: no sun lookup)";
-    pipelines.add(m_resolve_direct_spread_lean, resolve);
     resolve.pixel = shaders::resolve_spread_ps();
     resolve.color_formats[0] = rhi::Format::rgba16_float;
     resolve.color_formats[1] = rhi::Format::rg32_uint;
     resolve.color_formats[2] = rhi::Format::rgba16_float;
     resolve.color_formats[3] = rhi::Format::rgba16_float;
-    resolve.color_count = 4;
+    resolve.color_formats[4] = rhi::Format::rgba8_unorm;
+    resolve.color_count = 5;
     resolve.name = "shade visibility, skin set aside";
     pipelines.add(m_resolve_spread, resolve);
-    resolve.pixel = shaders::resolve_spread_lean_ps();
-    resolve.name = "shade visibility, skin set aside (lean: no sun lookup)";
-    pipelines.add(m_resolve_spread_lean, resolve);
     rhi::GraphicsPipelineDesc reflect;
     reflect.vertex = shaders::reflect_vs();
     reflect.pixel = shaders::reflect_ps();
@@ -1163,10 +1159,10 @@ bool Renderer::init() {
           m_smaa_blend_hdr, m_shrink_hdr, m_voxel_view_hdr, m_post_hdr,
           m_reflect, m_resolve_direct, m_shadow_vertex, m_shadow_clear_pages, m_shadow_clear_words, m_lamp_bounds_faces, m_light_clear,
           m_light_voxels, m_sky_view_pass, m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass,
-          m_sky_multi_pass, m_sky_aerial_pass, m_air_light_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram,
+          m_sky_multi_pass, m_sky_aerial_pass, m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram,
           m_bloom_down, m_dof_pass, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy,
           m_water, m_water_sea, m_water_lip, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
-          m_resolve_direct_spread, m_resolve_lean, m_resolve_direct_lean, m_mirror_pass, m_resolve_spread_lean, m_resolve_direct_spread_lean, m_subsurface_pass, m_hair_pose, m_hair_shadow_front, m_hair_shadow_sums,
+          m_resolve_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front, m_hair_shadow_sums,
           m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass, m_glass}) {
         if (!p.valid()) {
             log_error("render", "could not create the renderer's pipelines");
@@ -2475,7 +2471,6 @@ bool Renderer::ensure_targets(u32 width, u32 height, bool super, bool hdr) {
     m_bounce_ready = false;
     m_device.destroy(m_sun_shadow);
     m_sun_shadow = {};
-    m_sun_ready = false;
     m_device.destroy(m_edge_surfaces); // by the frame's size: made again when next wanted
     m_edge_surfaces = {};
     m_edge_room = 0;
@@ -2489,6 +2484,8 @@ bool Renderer::ensure_targets(u32 width, u32 height, bool super, bool hdr) {
         m_device.destroy(t); // the frame's size: made again when next used
         t = {};
     }
+    m_device.destroy(m_skin_color);
+    m_skin_color = {};
     m_device.destroy(m_terrain_surface); // the frame's size: made again below
     m_device.destroy(m_terrain_normal);
     m_terrain_surface = {};
@@ -2698,8 +2695,6 @@ bool Renderer::ensure_post_targets() {
         desc.name = "sun shadows";
         m_sun_shadow = m_device.create_texture(desc);
     }
-    m_sun_ready = m_sun_shadow.valid() && m_sun_pass.valid() && m_resolve_lean.valid() && m_resolve_direct_lean.valid() &&
-                  m_resolve_spread_lean.valid() && m_resolve_direct_spread_lean.valid();
     ok = ok && m_sun_shadow.valid();
     // Particles' sums: half the frame's size, as ambient occlusion's; the
     // light with them over it, the frame's size.
@@ -2746,7 +2741,7 @@ bool Renderer::ensure_post_targets() {
     if (!ok && !m_post_logged) {
         // Tried again with the next resize.
         m_post_logged = true;
-        log_error("render", "could not create bloom's, ambient occlusion's, contact shadows', terrain layers' or particles' textures (out of GPU memory?)");
+        log_error("render", "could not create bloom's, ambient occlusion's, the sun's or contact shadows', terrain layers' or particles' textures (out of GPU memory?)");
     }
     return ok;
 }
@@ -5596,23 +5591,44 @@ bool Renderer::shade_mirror(rhi::CommandList& cmd, const FrameData& data, const 
     e.light_cluster_offset = data.mirror_light_cluster_offset;
     e.light_entry_offset = data.mirror_light_entry_offset;
     e.light_shadow_offset = data.mirror_light_shadow_offset;
+    bool zone_fog = false;
     if (sky && m_sky_params != nullptr) {
         gpu::SkyParams p = *m_sky_params;
         p.flags &= ~1u;         // no clouds before its pixels (the cloud targets are the frame's)
         p.atmosphere &= ~2u;    // nor the air over the view (its froxels are the frame's)
         p.fog_light_far = 0.0f; // nor the light in the air (the same)
         p.weather_flags &= ~1u; // nor rain or snow falling (the frame's falls over the mirror already)
+        // The zones' fog over its own view (what of it a pixel is, by its own image's size).
+        zone_fog = p.zone_fog != 0u;
+        if (zone_fog) p.zone_fog = m_device.read_descriptor(m_zone_fog[1]) + 1u;
+        p.full_size[0] = static_cast<float>(m_mirror_targets[m_mirror_set].width);
+        p.full_size[1] = static_cast<float>(m_mirror_targets[m_mirror_set].height);
         p.bolt_light = 0.0f;    // nor a bolt (its points are from the frame's camera; the frame draws it over the mirror's part)
         const rhi::TransientMemory params = cmd.upload(bytes_of_one(p));
         e.sky_params = params.data != nullptr ? params.descriptor : data.frame.descriptor;
         e.sky_params_offset = params.data != nullptr ? params.offset : 0u;
         e.sky_on = params.data != nullptr ? 1u : 0u;
+        zone_fog = zone_fog && params.data != nullptr;
     }
     const rhi::TransientMemory extras_memory = cmd.upload(bytes_of_one(e));
     if (extras_memory.data == nullptr) {
         return false; // out of memory: no mirror this frame
     }
     cmd.begin_timing("mirror");
+    if (zone_fog) {
+        gpu::SkyPush fog{};
+        fog.params = e.sky_params;
+        fog.params_offset = e.sky_params_offset;
+        fog.frame = m_mirror_frame.descriptor;
+        fog.frame_offset = m_mirror_frame.offset;
+        fog.target = m_device.write_descriptor(m_zone_fog[1]);
+        fog.bodies = data.frame.descriptor;
+        cmd.barrier(m_zone_fog[1], rhi::ResourceState::shader_write);
+        cmd.set_pipeline(m_zone_fog_pass);
+        cmd.push(fog);
+        cmd.dispatch((k_zone_fog_width + 7) / 8, (k_zone_fog_height + 7) / 8);
+        cmd.barrier(m_zone_fog[1], rhi::ResourceState::shader_read);
+    }
     // Shaded as the frame is, by a pass of its own without what is left out above (under half the shader). (Every pixel of
     // its box is written, and the frame reads no other: nothing to clear.)
     rhi::RenderPassDesc shade;
@@ -6749,7 +6765,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
 
     // Decals in view, binned into screen tiles (lit view only).
-    if (!frame.decals.empty() && settings.debug_view == DebugView::lit) {
+    if ((!frame.decals.empty() || !frame.decals_over.empty()) && settings.debug_view == DebugView::lit) {
         // An image decal's textures: asked for at the level its size on screen needs (a texel a
         // pixel), as no material's feedback covers them.
         const DecalTexture decal_texture = [this](TextureId id, bool srgb, float pixels) {
@@ -6759,7 +6775,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             return slot->descriptor;
         };
         bin_decals(frame.decals, frame.view.position, view_proj, frustum, width, height, *m_decal_bins, decal_texture,
-                   m_bloom_first);
+                   m_bloom_first, frame.decals_over);
     } else {
         m_decal_bins->decals.clear();
         m_decal_bins->overflow = false;
@@ -7079,7 +7095,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // The weather's cover map reads the voxel world too.
     const bool weather_cover = frame.sky.on && settings.weather_cover && settings.voxel_world &&
                                (frame.sky.rain > 0.0f || frame.sky.snow > 0.0f || frame.sky.wetness > 0.0f ||
-                                frame.sky.snow_cover > 0.0f);
+                                frame.sky.snow_cover > 0.0f || frame.sky.zone_count > 0u);
     if (far_field || m_gi_on || settings.debug_view == DebugView::voxels || weather_cover) {
         m_voxel_levels.resize(m_voxels->levels());
         m_voxels->write_levels(m_voxel_levels.data(), frame.view.position);
@@ -7456,6 +7472,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             m_device.destroy(t);
             t = {};
         }
+        m_device.destroy(m_skin_color);
+        m_skin_color = {};
     }
     // Hair posed, and its shadow tiles (the lit view): shading reads them
     // for hair's shade on the world, draw_hair for its shade on itself.
@@ -7476,6 +7494,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     if (spread) {
         pass.colors[pass.color_count] = {m_subsurface[0], rhi::LoadOp::clear, {0.0f, 0.0f, 0.0f, 0.0f}};
+        ++pass.color_count;
+        pass.colors[pass.color_count] = {m_skin_color, rhi::LoadOp::clear, {1.0f, 1.0f, 1.0f, 1.0f}};
         ++pass.color_count;
     }
     // Texture streaming's feedback, cleared for this frame's pixels (lit views).
@@ -7793,15 +7813,12 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     extras.bounce = half_bounce ? m_device.read_descriptor(m_bounce_light) : data.frame.descriptor;
     extras.bounce_on = half_bounce ? 1u : 0u;
     m_stats.half_size_bounce = half_bounce;
-    // The sun's shadows likewise (but in the shadow views, which show the lookup's own working).
-    const bool sun_pass = frame.settings.sun_pass && m_shadows_on && lit_view && m_sun_ready && !shadow_view;
+    // The sun's shadows likewise (in the shadow views it hands on how its lookup went).
+    // (No memory for its texture: the sun with no shadows on it, until the next size.)
+    const bool sun_pass = m_shadows_on && lit_view && m_sun_shadow.valid();
     extras.sun = sun_pass ? m_device.read_descriptor(m_sun_shadow) : data.frame.descriptor;
     extras.sun_on = sun_pass ? 1u : 0u;
     m_stats.sun_pass = sun_pass;
-    // The lean shading, with no soft lookup of its own: also with no shadows at all, where every such
-    // lookup comes to full sun (a third less shader, for the same picture).
-    const bool lean = sun_pass || (!m_shadows_on && m_sun_ready);
-    m_stats.lean_shading = lean;
     // Edge pixels' other surfaces in a pass of their own (resolve.slang's cs_edges): with the
     // own surface's sun and bounce light from their passes, which it lends them.
     if (!m_multisampled && m_edge_surfaces.valid()) {
@@ -7809,7 +7826,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         m_edge_surfaces = {};
     }
     // (Its list keeps a pixel's x and y in 14 bits each.)
-    bool edge_pass = frame.settings.edge_pass && sun_pass && m_multisampled && (half_bounce || !gi) &&
+    bool edge_pass = frame.settings.edge_pass && sun_pass && !shadow_view && m_multisampled && (half_bounce || !gi) &&
                      m_width <= 16384 && m_height <= 16384 &&
                      m_edge_reset.valid() && m_edge_args.valid() && m_edge_shade.valid();
     if (edge_pass && !m_edge_surfaces.valid() && !m_edges_failed) {
@@ -7937,13 +7954,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     cmd.begin_timing("shading"); // (after the mirror's own)
     cmd.begin_render_pass(pass);
-    if (lean) {
-        cmd.set_pipeline(screen_reflections ? (spread ? m_resolve_spread_lean : m_resolve_lean)
-                                            : (spread ? m_resolve_direct_spread_lean : m_resolve_direct_lean));
-    } else {
-        cmd.set_pipeline(screen_reflections ? (spread ? m_resolve_spread : m_resolve)
-                                            : (spread ? m_resolve_direct_spread : m_resolve_direct));
-    }
+    cmd.set_pipeline(screen_reflections ? (spread ? m_resolve_spread : m_resolve)
+                                        : (spread ? m_resolve_direct_spread : m_resolve_direct));
     cmd.push(push);
     cmd.draw(3);
     ++m_stats.draws;
@@ -9809,7 +9821,7 @@ bool Renderer::ensure_voxel_light() {
 }
 
 bool Renderer::ensure_subsurface() {
-    if (m_subsurface[0].valid() && m_subsurface[1].valid()) return true;
+    if (m_subsurface[0].valid() && m_subsurface[1].valid() && m_skin_color.valid()) return true;
     for (u32 i = 0; i < 2; ++i) {
         if (m_subsurface[i].valid()) continue;
         rhi::TextureDesc desc;
@@ -9821,7 +9833,16 @@ bool Renderer::ensure_subsurface() {
         desc.name = i == 0 ? "skin: light to spread, then all the light" : "skin: light spread across";
         m_subsurface[i] = m_device.create_texture(desc);
     }
-    if (m_subsurface[0].valid() && m_subsurface[1].valid()) return true;
+    if (!m_skin_color.valid()) {
+        rhi::TextureDesc desc;
+        desc.width = m_width;
+        desc.height = m_height;
+        desc.format = rhi::Format::rgba8_unorm;
+        desc.usage = rhi::TextureUsage::sampled | rhi::TextureUsage::render_target;
+        desc.name = "skin: its colour laid on after the spread";
+        m_skin_color = m_device.create_texture(desc);
+    }
+    if (m_subsurface[0].valid() && m_subsurface[1].valid() && m_skin_color.valid()) return true;
     if (!m_subsurface_logged) {
         m_subsurface_logged = true; // (tried again each frame, logged once)
         log_error("render", "could not create the skin's subsurface scattering textures (out of GPU memory?)");
@@ -9854,7 +9875,9 @@ void Renderer::spread_skin(rhi::CommandList& cmd, const FrameData& data, const r
     // Down, added to the rest of the light: [1] and the radiance into [0].
     cmd.barrier(m_subsurface[1], rhi::ResourceState::shader_read);
     cmd.barrier(m_radiance, rhi::ResourceState::shader_read);
+    cmd.barrier(m_skin_color, rhi::ResourceState::shader_read);
     cmd.barrier(m_subsurface[0], rhi::ResourceState::shader_write);
+    p.color = m_device.read_descriptor(m_skin_color);
     p.source = m_device.read_descriptor(m_subsurface[1]);
     p.radiance = m_device.read_descriptor(m_radiance);
     p.target = m_device.write_descriptor(m_subsurface[0]);
@@ -10035,6 +10058,10 @@ bool Renderer::ensure_sky_targets() {
          "sky: what comes through the air over the view");
     make(m_air_light, k_fog_light_width * k_fog_light_slices, k_fog_light_height, rhi::Format::rgba16_float,
          "sky: the light in the air");
+    make(m_zone_fog[0], k_zone_fog_width * k_zone_fog_marks, k_zone_fog_height, rhi::Format::rgba16_float,
+         "sky: the weather zones' fog over the view");
+    make(m_zone_fog[1], k_zone_fog_width * k_zone_fog_marks, k_zone_fog_height, rhi::Format::rgba16_float,
+         "sky: the weather zones' fog over a mirror's view");
     if (!m_sky_ambient.valid()) {
         m_sky_ambient_made = false;
     }
@@ -10044,11 +10071,11 @@ bool Renderer::ensure_sky_targets() {
     if (!m_aurora_map.valid() && m_aurora_kept != nullptr) {
         *m_aurora_kept = {}; // (made new: nothing in it yet)
     }
-    make(m_aurora_map, k_aurora_map_size, k_aurora_map_size, rhi::Format::rgba16_float, "sky: aurora");
+    make(m_aurora_map, k_aurora_map_size, k_aurora_map_size + k_aurora_soft_size, rhi::Format::rgba16_float, "sky: aurora");
     make(m_sky_ambient, 9, 1, rhi::Format::rgba16_float, "sky: its light from all round");
     if (!m_sky_view.valid() || !m_cloud_map.valid() || !m_cloud_noise.valid() || !m_cloud_shadow.valid() || !m_cover.valid() || !m_cover_falling.valid() || !m_clouds_a.valid() ||
         !m_clouds_b.valid() || !m_clouds_raw.valid() || !m_clouds_raw_b.valid() || !m_sky_multi.valid() || !m_sky_aerial.valid() || !m_sky_aerial_through.valid() ||
-        !m_sky_ambient.valid() || !m_air_light.valid() || !m_aurora_map.valid()) {
+        !m_sky_ambient.valid() || !m_air_light.valid() || !m_zone_fog[0].valid() || !m_zone_fog[1].valid() || !m_aurora_map.valid()) {
         m_sky_failed = true;
         log_error("render", "could not create the sky's textures (out of GPU memory?); the flat sky stays");
         return false;
@@ -10219,9 +10246,27 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     p.flash = flash_seen(light.flash, m_frame_exposure);
     // (Night vision for the sky's own: the clouds' light and the land past the scene's ground.)
     p.night = night_vision_amount(settings, light);
-    const bool layer = p.cloud_cover > 0.0f && p.cloud_density > 0.0f;
+    bool layer = p.cloud_cover > 0.0f && p.cloud_density > 0.0f;
     if (!layer) p.cloud_cover = 0.0f; // (the sky's light and the night's glow go by the layer's cover alone)
-    const bool clouds = settings.clouds && (layer || p.storm_count > 0u);
+    // Weather zones: what differs by place, over what the rest has.
+    bool zone_ground = false;
+    fill_sky_zones(p, sky, cam, settings.clouds);
+    bool zone_fog = false; // (fog somewhere, by place)
+    bool curtains = false; // (rain or snow falling in one, drawn with the clouds)
+    if (p.zone_count > 0u) {
+        layer = p.zone_clouds != 0u;
+        zone_ground = p.outside_wetness > 0.0f || p.outside_snow_cover > 0.0f;
+        bool fog = p.outside_fog_density > 0.0f;
+        for (u32 i = 0; i < p.zone_count; ++i) {
+            zone_ground = zone_ground || p.zones[i].wetness > 0.0f || p.zones[i].snow_cover > 0.0f;
+            fog = fog || p.zones[i].fog_density > 0.0f;
+            curtains = curtains || p.zones[i].falling_snow + p.zones[i].falling_rain > 0.0f;
+        }
+        // (Fog somewhere: the shaders' fog is on, by place, though the camera's has none.)
+        if (fog) p.fog_density = std::max(p.fog_density, 1e-12f);
+        zone_fog = fog;
+    }
+    const bool clouds = settings.clouds && (layer || p.storm_count > 0u || curtains);
     const bool shadows = clouds && layer && settings.cloud_shadows && sun.y > 0.0f;
     // The shadow map: a square on the camera, its corner snapped to the
     // map's texels in the world (so it does not crawl as the camera moves).
@@ -10359,7 +10404,7 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
         aurora_draw = aurora_rows(aurora_next, unit(sky.aurora), p.celestial_z[0], p.celestial_z[2], sky.time);
         p.rainbow[1] = unit(sky.aurora);
         p.rainbow[2] = static_cast<float>(m_device.read_descriptor(m_aurora_map)); // (an index: exact in a float)
-        p.rainbow[3] = static_cast<float>(aurora_next.side);
+        p.rainbow[3] = aurora_next.soft;
     }
     // (Snow blown off the ground: 8 bits in atmosphere's 8 to 15.)
     p.atmosphere = (p.atmosphere & ~0xff00u) | (static_cast<u32>(unit(sky.blown) * 255.0f + 0.5f) << 8u);
@@ -10382,7 +10427,7 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     p.pixel_angle = 2.0f * std::tan(degrees_to_radians(std::clamp(frame.view.vertical_fov_degrees, 1.0f, 170.0f)) * 0.5f) /
                     static_cast<float>(std::max(m_height, 1u)) * m_shown_scale;
     const bool falling = settings.precipitation && (p.rain > 0.0f || p.snow > 0.0f);
-    const bool surfaces = settings.wet_surfaces && (p.wetness > 0.0f || p.snow_cover > 0.0f);
+    const bool surfaces = settings.wet_surfaces && (p.wetness > 0.0f || p.snow_cover > 0.0f || zone_ground);
     const bool voxels = m_voxels != nullptr && data.voxel_levels.data != nullptr && m_voxels->levels() > 0;
     // The cover map: a square on the camera snapped to its metre texels. Made from the voxel
     // world, and from big bodies over it (a giant: not in the voxel world), which shelter too.
@@ -10413,6 +10458,7 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
         p.voxel_level_count = m_voxels->levels();
         p.voxel_bricks_per_axis = static_cast<u32>(m_voxels->clipmap().desc().bricks_per_axis);
     }
+    p.zone_fog = zone_fog ? m_device.read_descriptor(m_zone_fog[0]) + 1u : 0u;
     // The light in the air (filled before shading, air_light below): with
     // fog or dust to show it, and a sun or lamps to light it.
     p.fog_light = m_device.read_descriptor(m_air_light);
@@ -10505,14 +10551,21 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     } else {
         m_sky_ambient_made = false; // (on again: the flat colours until it is filled again)
     }
-    if (aurora_draw.count > 0) {
+    if (aurora_draw.count > 0 || aurora_draw.soft) {
         cmd.barrier(m_aurora_map, rhi::ResourceState::shader_write);
         cmd.set_pipeline(m_aurora_pass);
         push.target = m_device.write_descriptor(m_aurora_map);
-        push.target_b = aurora_draw.first;
-        cmd.push(push);
+        if (aurora_draw.count > 0) {
+            push.target_b = aurora_draw.first;
+            cmd.push(push);
+            cmd.dispatch(k_aurora_map_size / 16, aurora_draw.count / 16); // (cs_aurora's groups are 16 square)
+        }
+        if (aurora_draw.soft) { // (other rows of it: neither waits for the other)
+            push.target_b = k_aurora_map_size;
+            cmd.push(push);
+            cmd.dispatch(k_aurora_soft_size / 16, k_aurora_soft_size / 16);
+        }
         push.target_b = 0u;
-        cmd.dispatch(groups(aurora_next.side), groups(aurora_draw.count));
         cmd.barrier(m_aurora_map, rhi::ResourceState::shader_read);
     }
     if (m_aurora_kept == nullptr) m_aurora_kept = std::make_unique<AuroraMap>();
@@ -10535,6 +10588,15 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
         push.bodies = bodies;
         push.bodies_offset = bodies_offset;
         cmd.barrier(now_map, rhi::ResourceState::shader_read);
+    }
+    if (zone_fog) {
+        // Before the clouds and shading, which read it.
+        cmd.barrier(m_zone_fog[0], rhi::ResourceState::shader_write);
+        cmd.set_pipeline(m_zone_fog_pass);
+        push.target = m_device.write_descriptor(m_zone_fog[0]);
+        cmd.push(push);
+        cmd.dispatch(groups(k_zone_fog_width), groups(k_zone_fog_height));
+        cmd.barrier(m_zone_fog[0], rhi::ResourceState::shader_read);
     }
     if (shadows) {
         cmd.barrier(m_cloud_shadow, rhi::ResourceState::shader_write);

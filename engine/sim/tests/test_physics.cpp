@@ -6,6 +6,7 @@
 
 #include "giant_test.h"
 
+#include <array>
 #include <bit>
 #include <cmath>
 #include <chrono>
@@ -276,6 +277,27 @@ GIANT_TEST("physics: a convex hull made once is scaled and mirrored without bein
     GIANT_CHECK(std::fabs(hit_at({0.0, 0.0, 0.0}, {1.0f, 0.0f, 0.0f}) - 9.0) < 0.01);
     GIANT_CHECK(std::fabs(hit_at({10.0, 10.0, 0.0}, {0.0f, -1.0f, 0.0f}) - 8.5) < 0.01);
     GIANT_CHECK(std::fabs(hit_at({10.0, 0.0, 10.0}, {0.0f, 0.0f, -1.0f}) - 8.0) < 0.01);
+}
+
+GIANT_TEST("physics: a hull too thin to be one collides as its box, and the parts after it keep their numbers") {
+    JobSystem jobs(2);
+    PhysicsWorld physics(jobs);
+    BodyDesc d;
+    ConvexShape cube, sliver, dot, line;
+    for (int i = 0; i < 8; ++i) {
+        const Vec3 c{(i & 1) ? 0.5f : -0.5f, (i & 2) ? 0.5f : -0.5f, (i & 4) ? 0.5f : -0.5f};
+        cube.points.push_back(c);
+        sliver.points.push_back(c * 0.0004f + Vec3{0.1f, 0.0f, 0.0f});
+        dot.points.push_back({});
+        line.points.push_back({c.x, 0.0f, 0.0f});
+    }
+    const std::array<ConvexShape, 6> shapes{cube, sliver, dot, line, cube, cube};
+    for (usize i = 0; i < shapes.size(); ++i) d.parts.push_back({shapes[i], {3.0f * static_cast<float>(i), 0.0f, 0.0f}, {}});
+    GIANT_CHECK(physics.add(d) != k_no_body);
+    for (const u32 i : {0u, 4u, 5u}) {
+        const std::optional<RayHit> h = physics.raycast({3.0 * i, 10.0, 0.0}, {0.0f, -1.0f, 0.0f}, 20.0);
+        GIANT_CHECK(h && h->part == i && std::fabs(h->distance - 9.5) < 0.01);
+    }
 }
 
 GIANT_TEST("physics stress: short surface-only casts over rolling ground among boxes, as particles' chords") {
