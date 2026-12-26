@@ -24,7 +24,7 @@
 // square metre (its chance to grow there times a clump's leaf, as wide as
 // its mesh and as tall, half filled, over its spacing squared) and how
 // tall it stands, over a grid about the camera (k_foliage_shade_side
-// texels of k_foliage_shade_texel metres). A point `above` metres over the
+// texels of foliage_shade_texel metres). A point `above` metres over the
 // ground under it has the leaf above it over it (Beer-Lambert through the
 // layer, leaves turned every way): the sun gets through exp(-0.5 leaf /
 // the sun's height) of that, the sky exp(-0.7 leaf). Smooth, so no blade
@@ -34,6 +34,7 @@
 #include "giant/core/math.h"
 #include "giant/render/renderer.h"
 
+#include <algorithm>
 #include <functional>
 #include <optional>
 #include <span>
@@ -76,7 +77,13 @@ std::optional<FoliagePoint> foliage_point(const FoliageKind& kind, i32 i, i32 j,
 
 // The grass shade's grid: texels a side, and metres a texel (about the camera, fixed in the world).
 inline constexpr u32 k_foliage_shade_side = 256;
-inline constexpr double k_foliage_shade_texel = 0.5;
+inline constexpr double k_foliage_shade_texel = 0.5; // the least
+// The grid's texel for kinds reaching `reach` metres: the least that holds them and the edge it fades out over
+// (8 m), or a ring of ground between the grid's end and the far look (terrain.slang's far_grass, over the reach's
+// last third) stood in full sun among them.
+inline double foliage_shade_texel(float reach) {
+    return std::max(k_foliage_shade_texel, (static_cast<double>(reach) + 8.0) / (0.5 * k_foliage_shade_side - 1.0));
+}
 
 // What the shade needs of a kind's mesh: its top over its foot and its
 // bounds' radius (metres, at scale 1), and whether its material is blades

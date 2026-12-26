@@ -4184,7 +4184,7 @@ void Renderer::shade_grass(rhi::CommandList& cmd, const rhi::TransientMemory& pa
         if (g.shade != 0u) reach = std::max(reach, g.reach);
     }
     if (!(reach > 0.0f) || !m_grass_shade.valid()) return;
-    const double t = k_foliage_shade_texel;
+    const double t = foliage_shade_texel(reach);
     const double half = 0.5 * k_foliage_shade_side;
     const double cx = std::clamp(std::floor(eye.x / t), -2.0e9, 2.0e9), cz = std::clamp(std::floor(eye.z / t), -2.0e9, 2.0e9);
     gpu::FoliagePush p;
@@ -4205,6 +4205,7 @@ void Renderer::shade_grass(rhi::CommandList& cmd, const rhi::TransientMemory& pa
     cmd.barrier(m_grass_shade, rhi::ResourceState::shader_read);
     m_grass_base_x = p.base_x;
     m_grass_base_z = p.base_z;
+    m_grass_texel = p.texel;
     m_grass_reach = std::min(reach, static_cast<float>(half * t * 1.4143));
     m_grass_shaded = true;
 }
@@ -7693,7 +7694,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     extras.grass_on = grass ? 1u : 0u;
     extras.grass_base_x = m_grass_base_x;
     extras.grass_base_z = m_grass_base_z;
-    extras.grass_texel = static_cast<float>(k_foliage_shade_texel);
+    extras.grass_texel = m_grass_texel;
     extras.grass_strength = grass_strength;
     extras.grass_side = k_foliage_shade_side;
     extras.grass_reach = m_grass_reach;
