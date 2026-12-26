@@ -1,0 +1,57 @@
+﻿python : [info] editor: the main thread runs a step ahead of the worker threads
+At line:1 char:803
++ ... ake_bankl'; python mouth_shots.py C:\Users\gagem\Downloads\giant-edit ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: ([info] editor: ... worker threads:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+[info] platform: window created (1600x900 pixels, video driver windows)
+[info] rhi: device: d3d12 on NVIDIA GeForce RTX 5090, mesh shaders yes, shader model 6.6 yes
+[info] rhi: d3d12: HDR10 output on
+[info] editor: renderer ready
+[info] audio: playing on dummy
+[info] editor: commands ready
+[info] editor: MCP server listening on stdin/stdout
+[info] graphics: this PC: NVIDIA GeForce RTX 5090, 31 GB; 62 GB RAM; 32 threads; 3840 x 2160 at 120 Hz. Picked ultra 
+(the card (NVIDIA GeForce RTX 5090, rated 460 against an RTX 3060's 100) holds ultra at 3840 x 2160)
+[info] platform: gamepad: Xbox One Controller
+[info] editor: first frame drawn
+mo_shots: fullscreen: False
+mo_shots: window 3840 x 2160
+mo_shots: sea: mouth at {'level': 0.0, 'width': 15.559432566014237, 'x': 848.9874635083607, 'z': -19.538925195621555}, end {'level': 0.0, 'width': 15.559432566014237, 'x': 848.9874635083607, 'z': -19.538925195621555}, way 0.86 -0.51, points [(840.6, -14.6, 0.66, 15.5), (842.3, -15.6, 0.53, 15.5), (844.0, -16.6, 0.4, 15.5), (845.7, -17.6, 0.27, 15.5), (847.4, -18.6, 0.13, 15.6), (849.0, -19.5, 0.0, 15.6)], flow 3.0699806213378906
+mo_shots: lake: mouth at {'level': 27.936250686645508, 'width': 19.03461456298828, 'x': -241.2778923164259, 'z': -93.9339805041888}, end {'level': 27.936250686645508, 'width': 19.161537170410156, 'x': -209.51625206815746, 'z': -85.14954331793527}, way 0.98 0.21, points [(-242.2, -94.1, 28.0, 11.1), (-241.3, -93.9, 27.94, 19.0), (-230.6, -91.4, 27.94, 19.1), (-220.1, -88.5, 27.94, 19.1), (-210.5, -85.5, 27.94, 19.2), (-209.5, -85.1, 27.94, 19.2)], flow 3.487323045730591
+[info] editor: frame time 16.185344 ms
+[info] editor: frame time 20.714490 ms
+mo_shots: mo_sea_bankl_fair eye [833.8, 3.0, -26.9] look [855.7, 0.0, -23.5]
+[info] editor: frame time 20.909448 ms
+[info] editor: frame time 21.078308 ms
+mo_shots: mo_sea_bankr_fair eye [848.0, 3.0, -2.7] look [855.7, 0.0, -23.5]
+[info] editor: frame time 21.816082 ms
+[info] editor: frame time 22.794720 ms
+mo_shots: mo_sea_down_fair eye [827.5, 4.0, -6.9] look [862.4, 0.0, -27.4]
+[info] editor: frame time 22.663525 ms
+mo_shots: mo_sea_above_fair eye [843.6, 24.9, -16.4] look [855.7, 0.0, -23.5]
+[info] editor: frame time 25.346918 ms
+[info] editor: frame time 22.714830 ms
+mo_shots: mo_sea_high_fair eye [835.6, 62.2, -11.7] look [865.1, 0.0, -29.0]
+[info] editor: frame time 19.325074 ms
+mo_shots: mo_lake_bankl_fair eye [-248.9, 31.1, -113.0] look [-232.0, 27.9, -92.0]
+[info] editor: frame time 19.299128 ms
+mo_shots: mo_lake_down_fair eye [-271.1, 34.5, -100.2] look [-222.7, 27.9, -90.0]
+[info] editor: frame time 20.727992 ms
+mo_shots: mo_lake_above_fair eye [-248.7, 58.4, -95.5] look [-232.0, 27.9, -92.0]
+[info] editor: frame time 19.167549 ms
+mo_shots: mo_sea_bankl_fresh eye [833.8, 3.0, -26.9] look [855.7, 0.0, -23.5]
+[info] editor: frame time 19.683785 ms
+[info] editor: frame time 21.533809 ms
+mo_shots: mo_sea_bankr_fresh eye [848.0, 3.0, -2.7] look [855.7, 0.0, -23.5]
+[info] editor: frame time 22.820290 ms
+mo_shots: mo_sea_down_fresh eye [827.5, 4.0, -6.9] look [862.4, 0.0, -27.4]
+[info] editor: frame time 25.864654 ms
+[info] editor: frame time 23.117118 ms
+mo_shots: mo_sea_above_fresh eye [843.6, 24.9, -16.4] look [855.7, 0.0, -23.5]
+[info] editor: frame time 22.970671 ms
+[info] editor: frame time 22.774691 ms
+mo_shots: mo_sea_high_fresh eye [835.6, 62.2, -11.7] look [865.1, 0.0, -29.0]
+mo_shots: DONE
+[info] editor: rendered 4752 frames
