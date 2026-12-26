@@ -2,6 +2,7 @@
 // (footfall_state.h). View state, not undoable.
 #include "editor_commands.h"
 #include "footfall_state.h"
+#include "footprint_trail.h"
 #include "play_state.h"
 
 #include "giant/core/assert.h"
@@ -56,6 +57,21 @@ Json footfalls_json(const FootfallState& f, const PlayState* play) {
             {"waiting", f.waiting()},
             {"dropped", f.dropped()},
             {"recent", std::move(recent)}};
+}
+
+Json footprints_json(const FootprintTrail& t) {
+    const FootprintTrail::Settings& s = t.settings();
+    return {{"on", s.on},
+            {"depth", s.depth},
+            {"reach", s.reach},
+            {"most", s.most},
+            {"prints", t.prints().size()},
+            {"made", t.made()},
+            {"dropped", t.dropped()},
+            {"waiting", t.waiting()},
+            {"pictures", t.pictures()},
+            {"pictures_made", t.pictures_made()},
+            {"tracked", t.tracked()}};
 }
 
 } // namespace
@@ -131,6 +147,50 @@ void register_footfall_commands(ai::CommandRegistry& registry, EditorState& stat
          [&state](const Json&, CommandContext&) {
              if (state.footfalls == nullptr) return CommandResult::failure("footfalls are not available");
              return CommandResult::success(footfalls_json(*state.footfalls, state.play));
+         }});
+    add(registry,
+        {"set_footprints",
+         "Footprints too small for the terrain to hold (a person's, a crowd's, the player's), drawn near the camera "
+         "while simulating: each a print sunk into the ground by parallax, shaped by the foot's own sole as it "
+         "came down (bare toes, a flat sole, a heel's tip; the player's figure's own, else a shoe's), the ground "
+         "keeping its own colour (a little darker where pressed; wet: darker and glossier; snow: bluer), "
+         "`depth` metres deep for a person's foot on dirt (default 0.015; times the foot's length over 26 cm and "
+         "the ground's give: snow 2.5, mud 1.6, sand 1.3, grass 0.7, gravel 0.4, rock 0.05; under 2 mm: none). "
+         "Left by every animated character with foot joints within `reach` metres of the camera (default 40, 5 to "
+         "500; drawn to there, fading over its last quarter) as its feet come down, unless the footfalls "
+         "(set_footfalls) already press that foot into the terrain; and by the player every 0.7 m walked. None on "
+         "what is not terrain, none while paused. `most` (default 512, to 4096; 0: none) are kept, the oldest go "
+         "first. One picture a sole a depth (48 kept), one new a frame. `on` false: none. Only what is given "
+         "changes. View state: not undoable, not saved; stopping the simulation clears them. Returns get_footprints.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"properties",
+               {{"on", {{"type", "boolean"}}},
+                {"depth", {{"type", "number"}, {"minimum", 0}, {"maximum", 0.5}, {"description", "Metres, a person's foot on dirt."}}},
+                {"reach", {{"type", "number"}, {"minimum", 5}, {"maximum", 500}}},
+                {"most", {{"type", "integer"}, {"minimum", 0}, {"maximum", 4096}}}}}},
+         false,
+         [&state](const Json& args, CommandContext&) {
+             if (state.footprints == nullptr) return CommandResult::failure("footprints are not available");
+             FootprintTrail::Settings s = state.footprints->settings();
+             if (args.contains("on")) s.on = args["on"].get<bool>();
+             if (args.contains("depth")) s.depth = args["depth"].get<float>();
+             if (args.contains("reach")) s.reach = args["reach"].get<float>();
+             if (args.contains("most")) s.most = args["most"].get<u32>();
+             state.footprints->set_settings(s);
+             return CommandResult::success(footprints_json(*state.footprints));
+         }});
+    add(registry,
+        {"get_footprints",
+         "The small footprints drawn near the camera (set_footprints): the settings (`on`, `depth`, `reach`, "
+         "`most`), how many are kept (`prints`), `made` ever, `dropped` (no picture to be had, or too many "
+         "waiting), `waiting` for their picture, `pictures` kept and `pictures_made` ever, and the characters "
+         "within reach followed (`tracked`).",
+         Json{{"type", "object"}, {"additionalProperties", false}},
+         true,
+         [&state](const Json&, CommandContext&) {
+             if (state.footprints == nullptr) return CommandResult::failure("footprints are not available");
+             return CommandResult::success(footprints_json(*state.footprints));
          }});
 }
 

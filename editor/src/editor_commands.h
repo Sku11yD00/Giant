@@ -177,6 +177,7 @@ class UseState;
 class CheckpointState;
 class RideState;
 class FootfallState;
+class FootprintTrail;
 class GrowthState;
 class GrowthPulses;
 class PeopleState;
@@ -568,6 +569,8 @@ struct EditorState {
     GrowthPulses* pulses = nullptr;
     // What the steps of those grown do (footfall_state.h); set by main (and tests).
     FootfallState* footfalls = nullptr;
+    // Footprints too small for the terrain, drawn near the camera (footprint_trail.h); set by main (and tests).
+    FootprintTrail* footprints = nullptr;
     // Entities that follow the player or another (follow); set by main (and tests). Null: none follow.
     FollowerState* followers = nullptr;
     // Characters reaching down, offering a hand, carrying the player (hand_state.h); set by main
@@ -785,7 +788,7 @@ void register_nav_commands(ai::CommandRegistry& registry, EditorState& state);
 // The walker commands (walker_commands.cpp).
 void register_walker_commands(ai::CommandRegistry& registry, EditorState& state);
 void register_growth_commands(ai::CommandRegistry& registry, EditorState& state);
-// The footfall commands (footfall_commands.cpp).
+// The footfall commands, and set_footprints and get_footprints (footfall_commands.cpp).
 void register_footfall_commands(ai::CommandRegistry& registry, EditorState& state);
 // The sound commands (audio_commands.cpp).
 void register_audio_commands(ai::CommandRegistry& registry, EditorState& state);

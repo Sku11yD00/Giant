@@ -18,6 +18,7 @@ struct Decal {
 };
 static const uint k_decal_bytes = 128;
 static const uint k_decal_image = 6;
+static const uint k_decal_press = 0x100u; // src/decals.h k_decal_press_bit
 static const uint k_decal_no_map = 0xFFFFFFFFu; // rhi::k_no_descriptor
 static const uint k_decal_tile = 16;
 
@@ -33,7 +34,7 @@ Decal load_decal(ByteAddressBuffer b, uint at) {
     d.seed = tail.w;
     [unroll] for (uint m = 0; m < 4; ++m) { d.maps[m] = k_decal_no_map; }
     d.height_surface = 0.5;
-    if ((tail.z & 0xffffu) == k_decal_image) {
+    if ((tail.z & 0xffu) == k_decal_image) {
         const uint4 maps = b.Load4(at + 96);
         d.maps[0] = maps.x;
         d.maps[1] = maps.y;
@@ -234,8 +235,9 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
         if (any(abs(p) > 0.5)) {
             continue;
         }
-        const uint shape = d.shape & 0xffffu;
-        const float hole = float(d.shape >> 16) * 0.01; // metres deep (0: flat)
+        const uint shape = d.shape & 0xffu;
+        const bool press = (d.shape & k_decal_press) != 0u; // (a print: the surface keeps its look)
+        const float hole = float(d.shape >> 16) * (press ? 0.001 : 0.01); // metres deep (0: flat)
         if (shape == 5) {
             // Wet: all of the box, its top edge (the waterline) soft; how
             // wet is handed on (weather_surface wets the surface with it,
@@ -341,6 +343,14 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
             }
             sun_open = lerp(sun_open, open, a);
             const float shade = lerp(1.0, 0.5, deep); // (a hole's floor sees less sky)
+            if (press) {
+                // A print: the surface's own look, tinted and shaded where it is pressed (its
+                // flat margin untouched), its roughness scaled.
+                const float pressed = a * smoothstep(0.0, 0.15, deep);
+                base = base * lerp(float3(1.0, 1.0, 1.0), d.color_opacity.rgb * lerp(1.0, 0.75, deep), pressed);
+                roughness = roughness * lerp(1.0, d.emissive_roughness.a, pressed);
+                continue;
+            }
             base = lerp(base, d.color_opacity.rgb * colour.rgb * shade, a);
             float rough = d.emissive_roughness.a;
             if (d.maps[2] != k_decal_no_map) {

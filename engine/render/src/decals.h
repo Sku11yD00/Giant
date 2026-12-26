@@ -20,6 +20,9 @@ namespace giant::render {
 inline constexpr u32 k_decal_tile = 16;              // pixels
 inline constexpr u32 k_max_decals = 1u << 16;        // per frame, in view
 inline constexpr u32 k_max_decal_entries = 1u << 21; // (tile, decal) pairs
+// gpu::Decal::shape: the shape in its low 8 bits, this bit for a press (Decal::press: its depth,
+// the high 16 bits, in millimetres; else a hole's, in centimetres).
+inline constexpr u32 k_decal_press_bit = 1u << 8;
 
 struct DecalBins {
     std::vector<gpu::Decal> decals; // those in view, in frame order

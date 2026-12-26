@@ -5,6 +5,7 @@
 #include "../src/play_state.h"
 #include "../src/footfall_state.h"
 #include "../src/footprint.h"
+#include "../src/footprint_trail.h"
 #include "../src/growth_state.h"
 #include "../src/nav_state.h"
 #include "../src/physics_state.h"
@@ -641,4 +642,217 @@ GIANT_TEST("footprints stress: broken soles, huge and tiny sizes, every ground, 
             for (const float h : *t.find({x, z})) GIANT_CHECK(std::isfinite(h));
         }
     }
+}
+
+namespace {
+
+// Flat ground 2 m up, four tiles, and a trail whose pictures are kept here (as main's renderer would).
+struct Trail {
+    world::Scene scene;
+    FootprintTrail trail;
+    struct Picture {
+        rhi::TextureDesc desc;
+        std::vector<u8> bytes;
+        bool dropped = false;
+    };
+    std::vector<Picture> pictures;
+    world::Ground weather{};
+    Trail() {
+        scene.terrain.set_samples(64);
+        for (i32 z = 0; z <= 1; ++z) {
+            for (i32 x = 0; x <= 1; ++x) scene.terrain.set({x, z}, world::Terrain::Heights(64 * 64, 2.0f));
+        }
+        trail.make_texture = [this](const rhi::TextureDesc& desc, std::span<const u8> bytes) {
+            pictures.push_back({desc, std::vector<u8>(bytes.begin(), bytes.end())});
+            return static_cast<render::TextureId>(pictures.size() - 1);
+        };
+        trail.drop_texture = [this](render::TextureId id) { pictures.at(id).dropped = true; };
+        frame(); // (the first sees the scene and run: from here on the same)
+    }
+    void frame(std::optional<FootprintTrail::Player> player = std::nullopt, double seconds = 1.0 / 60.0, bool simulating = true) {
+        trail.update(scene, nullptr, nullptr, nullptr, player, {64.0, 4.0, 64.0}, weather, simulating, 1, seconds);
+    }
+    bool land(double x, double z, Vec3 forward = {1.0f, 0.0f, 0.0f}, double y = 2.0, bool left = true) {
+        return trail.land(scene, FootprintTrail::shoe({x, y, z}, forward, left), nullptr, nullptr, weather, left);
+    }
+    // The height picture's value (0 deepest, 255 level) at a point of the print's box (-0.5 to 0.5 each way).
+    int height(const render::Decal& d, float bx, float bz) const {
+        const Picture& p = pictures.at(d.height_map);
+        const u32 i = std::min(p.desc.width - 1, static_cast<u32>((bx + 0.5f) * static_cast<float>(p.desc.width)));
+        const u32 j = std::min(p.desc.height - 1, static_cast<u32>((bz + 0.5f) * static_cast<float>(p.desc.height)));
+        return p.bytes.at(4u * (j * p.desc.width + i));
+    }
+};
+
+} // namespace
+
+GIANT_TEST("footprint trail: a shoe on the ground leaves a pressed print, its shape the sole's, as deep as the ground gives") {
+    Trail t;
+    GIANT_CHECK(t.land(30.0, 30.0));
+    GIANT_CHECK(t.trail.prints().size() == 1 && t.pictures.size() == 1);
+    if (t.trail.prints().size() != 1) return;
+    const render::Decal d = t.trail.prints()[0];
+    GIANT_CHECK(d.press && d.shape == render::DecalShape::image && d.height_map == 0 && d.height_surface == 1.0f);
+    GIANT_CHECK(t.pictures[0].desc.format == rhi::Format::rgba8_unorm);
+    // Dirt (no layers): a person's foot 1.5 cm deep.
+    GIANT_CHECK(std::fabs(d.depth - 0.015f) < 1e-4f);
+    GIANT_CHECK(d.reach == t.trail.settings().reach);
+    // Its box: along the toes (+x) a little longer than the shoe, across a little wider, centred on it, on the ground.
+    GIANT_CHECK(d.size.x > 0.26f && d.size.x < 0.34f);
+    GIANT_CHECK(d.size.z > 0.1f && d.size.z < 0.17f);
+    GIANT_CHECK(std::fabs(d.position.x - 30.0) < 0.02 && std::fabs(d.position.z - 30.0) < 0.02 && std::fabs(d.position.y - 2.0) < 1e-6);
+    const Vec3 along = rotate(d.rotation, {1.0f, 0.0f, 0.0f});
+    GIANT_CHECK(along.x > 0.999f);
+    // Its picture: the heel and ball pressed (dark), the margin level (white), the arch's inner side shallower than its outer.
+    GIANT_CHECK(t.height(d, -0.3f, 0.0f) < 40);
+    GIANT_CHECK(t.height(d, 0.25f, 0.0f) < 40);
+    GIANT_CHECK(t.height(d, -0.49f, -0.49f) == 255 && t.height(d, 0.49f, 0.49f) == 255);
+    GIANT_CHECK(t.height(d, 0.0f, 0.25f) > t.height(d, 0.0f, -0.25f));
+    // Turned: the box turns with the toes.
+    GIANT_CHECK(t.land(40.0, 40.0, {0.0f, 0.0f, 1.0f}));
+    const Vec3 turned = rotate(t.trail.prints().back().rotation, {1.0f, 0.0f, 0.0f});
+    GIANT_CHECK(turned.z > 0.999f);
+    GIANT_CHECK(t.pictures.size() == 1); // (the same sole, depth and edge: the same picture)
+    // Snow lying: deeper (2.5 times), bluer; a new picture for the new depth, one a frame.
+    t.weather.snow_cover = 1.0f;
+    t.frame();
+    GIANT_CHECK(t.land(50.0, 50.0));
+    const render::Decal snow = t.trail.prints().back();
+    GIANT_CHECK(snow.depth > 0.03f && snow.base_color.z > snow.base_color.x);
+    GIANT_CHECK(t.pictures.size() == 2);
+    // Wet ground: darker and glossier than dry.
+    t.weather = {};
+    t.weather.wetness = 1.0f;
+    t.frame();
+    GIANT_CHECK(t.land(52.0, 50.0));
+    GIANT_CHECK(t.trail.prints().back().base_color.x < d.base_color.x && t.trail.prints().back().roughness < d.roughness);
+}
+
+GIANT_TEST("footprint trail: none off the ground, off the terrain, too shallow, paused, or with nothing to draw them") {
+    Trail t;
+    GIANT_CHECK(!t.land(30.0, 30.0, {1.0f, 0.0f, 0.0f}, 3.0));     // a metre up: in the air, or on a floor
+    GIANT_CHECK(!t.land(300.0, 300.0, {1.0f, 0.0f, 0.0f}, 2.0));   // no terrain there
+    PosedSole up = FootprintTrail::shoe({30.0, 2.0, 30.0}, {1.0f, 0.0f, 0.0f}, true);
+    up.forward = {0.0f, 1.0f, 0.0f}; // pointing straight up: no way along the ground
+    GIANT_CHECK(!t.trail.land(t.scene, up, nullptr, nullptr, {}));
+    FootprintTrail::Settings s = t.trail.settings();
+    s.depth = 0.001f; // under 2 mm
+    t.trail.set_settings(s);
+    GIANT_CHECK(!t.land(30.0, 30.0));
+    s.depth = NAN; // (put within range: the default)
+    t.trail.set_settings(s);
+    GIANT_CHECK(t.trail.settings().depth == 0.015f);
+    GIANT_CHECK(t.land(30.0, 30.0));
+    // Stopping the simulation clears them; paused, the player's walking leaves none.
+    t.frame(std::nullopt, 1.0 / 60.0, false);
+    GIANT_CHECK(t.trail.prints().empty());
+    t.frame();
+    for (int i = 0; i < 60; ++i) t.frame(FootprintTrail::Player{0, {30.0, 2.0, 30.0 + 0.1 * i}}, 0.0);
+    GIANT_CHECK(t.trail.prints().empty());
+    // Off: none, and none kept.
+    s = t.trail.settings();
+    s.on = false;
+    t.trail.set_settings(s);
+    GIANT_CHECK(!t.land(30.0, 30.0));
+    // Nothing to make pictures with: dropped, counted.
+    s.on = true;
+    t.trail.set_settings(s);
+    FootprintTrail bare;
+    bare.update(t.scene, nullptr, nullptr, nullptr, std::nullopt, {}, {}, true, 1, 1.0 / 60.0);
+    GIANT_CHECK(!bare.land(t.scene, FootprintTrail::shoe({30.0, 2.0, 30.0}, {1.0f, 0.0f, 0.0f}, true), nullptr, nullptr, {}));
+    GIANT_CHECK(bare.dropped() == 1 && bare.prints().empty());
+}
+
+GIANT_TEST("footprint trail: the player leaves a print each stride, left and right in turn, the way they walk") {
+    Trail t;
+    // Walking toward +z, 6 m at 6 cm a frame.
+    for (int i = 0; i <= 100; ++i) t.frame(FootprintTrail::Player{0, {30.0, 2.0, 30.0 + 0.06 * i}});
+    const auto prints = t.trail.prints();
+    GIANT_CHECK(prints.size() == 8);
+    for (usize k = 0; k < prints.size(); ++k) {
+        const render::Decal& d = prints[k];
+        GIANT_CHECK(rotate(d.rotation, {1.0f, 0.0f, 0.0f}).z > 0.999f);
+        // Left (toward +x walking +z) first, then right.
+        const double aside = (k % 2 == 0 ? 1.0 : -1.0) * FootprintTrail::k_player_aside;
+        GIANT_CHECK(std::fabs(d.position.x - 30.0 - aside) < 0.03);
+        if (k > 0) GIANT_CHECK(std::fabs(d.position.z - prints[k - 1].position.z - FootprintTrail::k_player_stride) < 0.07);
+    }
+    // A left and a right picture (their arches on their own inner sides).
+    GIANT_CHECK(t.pictures.size() == 2);
+    // Put somewhere else: no step; its figure putting its own feet down: none here (not tracked: an animated figure would).
+    t.frame(FootprintTrail::Player{0, {10.0, 2.0, 10.0}});
+    GIANT_CHECK(t.trail.prints().size() == 8);
+}
+
+GIANT_TEST("footprint trail stress: a crowd's thousands of prints kept to `most`, pictures bounded, one made a frame, in budget") {
+    Trail t;
+    FootprintTrail::Settings s = t.trail.settings();
+    s.most = 3;
+    t.trail.set_settings(s);
+    for (int i = 0; i < 5; ++i) GIANT_CHECK(t.land(20.0 + i, 20.0));
+    GIANT_CHECK(t.trail.prints().size() == 3 && std::fabs(t.trail.prints()[0].position.x - 22.0) < 0.05);
+    s.most = 512;
+    t.trail.set_settings(s);
+    // Feet of every size and many grounds (each a new depth: a new picture, one a frame, the rest wait).
+    const auto start = std::chrono::steady_clock::now();
+    usize most_waiting = 0;
+    for (int n = 0; n < 20000; ++n) {
+        if (n % 20 == 0) {
+            t.weather.snow_cover = static_cast<float>((n / 20) % 5) * 0.25f;
+            t.weather.wetness = static_cast<float>((n / 100) % 3) * 0.5f;
+            t.frame();
+        }
+        const float size = 0.3f + static_cast<float>(n % 37) * 0.1f; // a child's to a 4x giant's (too narrow for the terrain)
+        const double a = 0.37 * n;
+        PosedSole shoe = FootprintTrail::shoe({10.0 + std::fmod(n * 0.731, 100.0), 2.0, 10.0 + std::fmod(n * 0.377, 100.0)},
+                                              {static_cast<float>(std::cos(a)), 0.0f, static_cast<float>(std::sin(a))}, n % 2 == 0);
+        for (Vec3& p : shoe.points) p = p * size;
+        shoe.cell *= size;
+        t.trail.land(t.scene, shoe, nullptr, nullptr, t.weather, n % 2 == 0);
+        most_waiting = std::max(most_waiting, t.trail.waiting());
+    }
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    GIANT_CHECK(t.trail.prints().size() == 512);
+    GIANT_CHECK(t.trail.pictures() <= FootprintTrail::k_max_looks);
+    GIANT_CHECK(most_waiting <= FootprintTrail::k_max_waiting);
+    // One picture a frame at most: 1000 frames.
+    GIANT_CHECK(t.trail.pictures_made() <= 1000 + 2);
+    usize live = 0;
+    for (const auto& p : t.pictures) {
+        live += p.dropped ? 0 : 1;
+        GIANT_CHECK(p.desc.width <= k_max_print_side && p.desc.height <= k_max_print_side);
+    }
+    GIANT_CHECK(live == t.trail.pictures());
+    // Every print draws a picture still kept, with good numbers.
+    for (const render::Decal& d : t.trail.prints()) {
+        GIANT_CHECK(d.height_map < t.pictures.size() && !t.pictures[d.height_map].dropped);
+        GIANT_CHECK(std::isfinite(d.depth) && d.depth > 0.0f && d.depth <= render::k_max_press_depth);
+        GIANT_CHECK(std::isfinite(d.size.x) && d.size.x > 0.0f && std::isfinite(d.position.x));
+    }
+    // (Sanitizers on: several times slower than a release build; a crowd lands a few dozen feet a second.)
+    GIANT_CHECK(ms < 20000.0 * 1.0);
+    // Broken soles: none, no bad numbers.
+    PosedSole nan_sole = FootprintTrail::shoe({30.0, 2.0, 30.0}, {1.0f, 0.0f, 0.0f}, true);
+    nan_sole.points[3].x = NAN;
+    nan_sole.cell = NAN;
+    GIANT_CHECK(!t.trail.land(t.scene, nan_sole, nullptr, nullptr, {}));
+    PosedSole huge = FootprintTrail::shoe({30.0, 2.0, 30.0}, {1.0f, 0.0f, 0.0f}, true);
+    for (Vec3& p : huge.points) p = p * 1000.0f;
+    GIANT_CHECK(!t.trail.land(t.scene, huge, nullptr, nullptr, {}));
+}
+
+GIANT_TEST("footprint trail: set_footprints and get_footprints") {
+    Trail t;
+    ai::CommandRegistry commands;
+    EditorState state;
+    state.footprints = &t.trail;
+    register_footfall_commands(commands, state);
+    const ai::CommandResult set = commands.execute("set_footprints", {{"depth", 0.03}, {"reach", 60.0}, {"most", 100}}, {});
+    GIANT_CHECK(set.ok);
+    GIANT_CHECK(t.trail.settings().most == 100 && std::fabs(t.trail.settings().reach - 60.0f) < 1e-6f);
+    GIANT_CHECK(t.land(30.0, 30.0));
+    const ai::CommandResult got = commands.execute("get_footprints", Json::object(), {});
+    GIANT_CHECK(got.ok && got.value["prints"].get<int>() == 1 && got.value["pictures"].get<int>() == 1);
+    GIANT_CHECK(std::fabs(got.value["depth"].get<double>() - 0.03) < 1e-6);
+    GIANT_CHECK(!commands.execute("set_footprints", {{"most", 5000}}, {}).ok);
 }

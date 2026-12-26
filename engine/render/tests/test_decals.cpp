@@ -116,6 +116,32 @@ GIANT_TEST("decals: a hole's depth rides in the shape's high bits, in centimetre
     GIANT_CHECK(to_gpu(d, {}).shape == 0);
 }
 
+GIANT_TEST("decals: a press (a print) is marked, its depth in millimetres; only an image with its height map presses") {
+    Decal d;
+    d.shape = DecalShape::image;
+    d.press = true;
+    d.depth = 0.0123f;
+    const DecalTexture texture = [](TextureId id, bool, float) { return id + 100; };
+    gpu::Decal g = to_gpu(d, {}, texture, 64.0f); // (no height map: neither sunk nor a press)
+    GIANT_CHECK(g.shape == static_cast<u32>(DecalShape::image));
+    d.height_map = 7;
+    g = to_gpu(d, {}, texture, 64.0f);
+    GIANT_CHECK((g.shape & 0xffu) == static_cast<u32>(DecalShape::image) && (g.shape & k_decal_press_bit) != 0 && (g.shape >> 16) == 12);
+    d.depth = 1000.0f; // (held to the most a press holds)
+    GIANT_CHECK((to_gpu(d, {}, texture, 64.0f).shape >> 16) == static_cast<u32>(k_max_press_depth * 1000.0f));
+    d.depth = NAN;
+    GIANT_CHECK((to_gpu(d, {}, texture, 64.0f).shape >> 16) == 0);
+    // Not a press: a hole's centimetres, no mark.
+    d.press = false;
+    d.depth = 0.2f;
+    g = to_gpu(d, {}, texture, 64.0f);
+    GIANT_CHECK((g.shape & k_decal_press_bit) == 0 && (g.shape >> 16) == 20);
+    // Another shape marked a press: not one.
+    d.shape = DecalShape::disc;
+    d.press = true;
+    GIANT_CHECK((to_gpu(d, {}).shape & k_decal_press_bit) == 0 && (to_gpu(d, {}).shape >> 16) == 20);
+}
+
 GIANT_TEST("decals: an image keeps its shape and takes its maps' descriptors, the colour map as sRGB; it sinks only with a height map") {
     Decal d;
     d.shape = DecalShape::image;

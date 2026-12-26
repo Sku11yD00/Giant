@@ -48,9 +48,12 @@ gpu::Decal to_gpu(const Decal& d, const DVec3& camera, const DecalTexture& textu
     // A hole's depth, in whole centimetres (only the shapes that show one).
     const bool holed = d.shape == DecalShape::disc || d.shape == DecalShape::rectangle || d.shape == DecalShape::splat ||
                        (d.shape == DecalShape::image && out.maps[3] != rhi::k_no_descriptor);
-    if (holed && d.depth > 0.0f) {
-        const float cm = std::min(d.depth, k_max_decal_depth) * 100.0f;
-        out.shape |= static_cast<u32>(std::lround(cm)) << 16;
+    // A press (an image with its height map) keeps the surface's look, its depth in millimetres.
+    const bool press = d.press && d.shape == DecalShape::image && out.maps[3] != rhi::k_no_descriptor;
+    if (press) out.shape |= k_decal_press_bit;
+    if (holed && d.depth > 0.0f && std::isfinite(d.depth)) {
+        const float units = press ? std::min(d.depth, k_max_press_depth) * 1000.0f : std::min(d.depth, k_max_decal_depth) * 100.0f;
+        out.shape |= std::min(static_cast<u32>(std::lround(units)), 0xFFFFu) << 16;
     }
     out.seed = d.seed;
     return out;

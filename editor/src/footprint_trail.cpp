@@ -1,0 +1,381 @@
+#include "footprint_trail.h"
+
+#include "animation_state.h"
+#include "growth_state.h"
+
+#include "giant/anim/motion.h"
+
+#include <initializer_list>
+
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+namespace giant::editor {
+
+namespace {
+
+float in_range(float v, float lo, float hi, float fallback) { return std::isfinite(v) ? std::clamp(v, lo, hi) : fallback; }
+
+// The level way `forward` points (unit fx, fz), or none when it points (nearly) straight up or down.
+bool level_way(const Vec3& forward, double& fx, double& fz) {
+    const double x = forward.x, z = forward.z;
+    const double level = std::hypot(x, z);
+    const double all = std::sqrt(x * x + z * z + static_cast<double>(forward.y) * forward.y);
+    if (!(level > 1e-6) || !(level > 0.1 * all)) return false;
+    fx = x / level;
+    fz = z / level;
+    return true;
+}
+
+// The ground's slope at (x, z): its up, from its heights `step` metres round (level where there are none).
+Vec3 ground_up(const world::Terrain& terrain, double x, double z, double step) {
+    const auto h = [&](double px, double pz, double fallback) { return terrain.height_at(px, pz).value_or(fallback); };
+    const double c = h(x, z, 0.0);
+    const double dx = (h(x + step, z, c) - h(x - step, z, c)) / (2.0 * step);
+    const double dz = (h(x, z + step, c) - h(x, z - step, c)) / (2.0 * step);
+    return normalize_or_zero(Vec3{static_cast<float>(-dx), 1.0f, static_cast<float>(-dz)});
+}
+
+} // namespace
+
+void FootprintTrail::set_settings(const Settings& settings) {
+    Settings s = settings;
+    s.depth = in_range(s.depth, 0.0f, 0.5f, 0.015f);
+    s.reach = in_range(s.reach, 5.0f, 500.0f, 40.0f);
+    s.most = std::min<u32>(s.most, 4096);
+    m_settings = s;
+    if (!m_settings.on) {
+        clear();
+        return;
+    }
+    trim();
+}
+
+PosedSole FootprintTrail::shoe(const DVec3& feet, const Vec3& forward, bool left) {
+    PosedSole out;
+    out.origin = feet;
+    out.cell = 0.01f;
+    double fx = 1.0, fz = 0.0;
+    if (!level_way(forward, fx, fz)) {
+        fx = 1.0;
+        fz = 0.0;
+    }
+    out.forward = Vec3{static_cast<float>(fx), 0.0f, static_cast<float>(fz)};
+    // A shoe's outline: its heel 6 cm wide, its waist 7, its ball 10, rounding off at the toe; the waist's
+    // inner side lifted 6 mm (the arch).
+    for (int i = 0; i <= 26; ++i) {
+        const float u = 0.01f * static_cast<float>(i); // from the heel
+        const float t = u / 0.26f;
+        float half = t < 0.2f ? 0.03f + 0.005f * std::sqrt(t / 0.2f)
+                              : (t < 0.45f ? 0.035f : (t < 0.75f ? 0.035f + 0.015f * (t - 0.45f) / 0.3f : 0.05f * std::sqrt(std::max(0.0f, 1.0f - std::pow((t - 0.75f) / 0.25f, 2.0f)))));
+        half = std::max(half, 0.012f);
+        for (float v = -half; v <= half + 1e-4f; v += 0.01f) {
+            // (Across is toward its right: a left foot's inner side.)
+            const float inner = left ? v : -v;
+            const float lift = (t > 0.3f && t < 0.6f && inner > 0.0f) ? 0.006f * (inner / half) : 0.0f;
+            const double along = static_cast<double>(u) - 0.13;
+            out.points.push_back(Vec3{static_cast<float>(fx * along - fz * v), lift, static_cast<float>(fz * along + fx * v)});
+        }
+    }
+    return out;
+}
+
+void FootprintTrail::clear() {
+    m_prints.clear();
+    m_print_look.clear();
+    m_waiting.clear();
+    m_tracked.clear();
+    m_player_last.reset();
+    m_player_walked = 0.0;
+    m_player_left = true;
+    for (Look& l : m_looks) l.users = 0;
+}
+
+void FootprintTrail::trim() {
+    const usize most = m_settings.on ? m_settings.most : 0;
+    if (m_prints.size() <= most) return;
+    const usize drop = m_prints.size() - most;
+    for (usize k = 0; k < drop; ++k) {
+        Look& l = m_looks[m_print_look[k]];
+        if (l.users > 0) --l.users;
+    }
+    m_prints.erase(m_prints.begin(), m_prints.begin() + static_cast<std::ptrdiff_t>(drop));
+    m_print_look.erase(m_print_look.begin(), m_print_look.begin() + static_cast<std::ptrdiff_t>(drop));
+}
+
+void FootprintTrail::push(const render::Decal& decal, usize look) {
+    m_prints.push_back(decal);
+    m_print_look.push_back(look);
+    ++m_looks[look].users;
+    ++m_made;
+    trim();
+}
+
+void FootprintTrail::decals(std::vector<render::Decal>& out) const { out.insert(out.end(), m_prints.begin(), m_prints.end()); }
+
+FootprintTrail::Look* FootprintTrail::look_for(const PosedSole& posed, const anim::FootSole* sole, bool left,
+                                               const std::shared_ptr<const void>& file, float sink, float soften, bool& waits) {
+    waits = false;
+    // One picture a sole, by how deep it sinks for its size (steps of a half power of two) and how its edge slumps.
+    const i32 sink_step = static_cast<i32>(std::lround(2.0 * std::log2(static_cast<double>(sink) / static_cast<double>(posed.cell))));
+    const i32 soften_step = static_cast<i32>(std::lround(soften * 4.0f));
+    for (Look& l : m_looks) {
+        if (l.sole == sole && l.left == left && l.file == file && l.sink_step == sink_step && l.soften_step == soften_step) {
+            l.used = m_frame;
+            return &l;
+        }
+    }
+    if (!make_texture) return nullptr;
+    if (m_pictures_this_frame >= 1) {
+        waits = true;
+        return nullptr;
+    }
+    // Room: the picture no print uses that was used longest ago goes.
+    usize slot = m_looks.size();
+    if (m_looks.size() >= k_max_looks) {
+        u64 oldest = std::numeric_limits<u64>::max();
+        for (usize k = 0; k < m_looks.size(); ++k) {
+            if (m_looks[k].users == 0 && m_looks[k].used < oldest) {
+                oldest = m_looks[k].used;
+                slot = k;
+            }
+        }
+        if (slot == m_looks.size()) return nullptr;
+    }
+    // Pressed at its step's depth, no rim (a picture only sinks), its edge slumped as the ground's.
+    const float step_sink = posed.cell * static_cast<float>(std::exp2(0.5 * sink_step));
+    const world::GroundGive flat{1.0f, 0.0f, soften};
+    const std::optional<world::Dent> dent = press_sole(posed, step_sink, flat, 0.0);
+    if (!dent || dent->stamp == nullptr || !(dent->depth > 0.0f)) return nullptr;
+    const world::DentStamp& stamp = *dent->stamp;
+    std::vector<u8> bytes(usize{stamp.along} * stamp.across * 4u);
+    for (usize k = 0; k < stamp.offsets.size(); ++k) {
+        // Black the deepest, white level with the ground (Decal::height_surface 1).
+        const float share = std::clamp(-stamp.offsets[k] / dent->depth, 0.0f, 1.0f);
+        const u8 h = static_cast<u8>(std::lround((1.0f - share) * 255.0f));
+        bytes[4 * k] = bytes[4 * k + 1] = bytes[4 * k + 2] = h;
+        bytes[4 * k + 3] = 255;
+    }
+    rhi::TextureDesc desc;
+    desc.width = stamp.along;
+    desc.height = stamp.across;
+    desc.format = rhi::Format::rgba8_unorm;
+    desc.name = "footprint";
+    const render::TextureId texture = make_texture(desc, bytes);
+    ++m_pictures_this_frame;
+    if (texture == render::k_no_texture) return nullptr;
+    ++m_pictures_made;
+    Look look;
+    look.sole = sole;
+    look.left = left;
+    look.sink_step = sink_step;
+    look.soften_step = soften_step;
+    look.file = file;
+    look.texture = texture;
+    look.along = stamp.along;
+    look.across = stamp.across;
+    const double cell = static_cast<double>(posed.cell);
+    look.cell = stamp.cell / cell;
+    look.u0 = stamp.u0 / cell;
+    look.v0 = stamp.v0 / cell;
+    look.used = m_frame;
+    if (slot < m_looks.size()) {
+        if (drop_texture && m_looks[slot].texture != render::k_no_texture) drop_texture(m_looks[slot].texture);
+        m_looks[slot] = std::move(look);
+        return &m_looks[slot];
+    }
+    m_looks.push_back(std::move(look));
+    return &m_looks.back();
+}
+
+FootprintTrail::Made FootprintTrail::print(const world::Scene& scene, const PosedSole& posed, const anim::FootSole* sole,
+                                           const std::shared_ptr<const void>& file, const world::Ground& weather, bool left) {
+    if (!m_settings.on || m_settings.most == 0 || posed.points.size() < 4 || !(posed.cell > 0.0f) || !std::isfinite(posed.cell)) {
+        return Made::none;
+    }
+    double fx = 1.0, fz = 0.0;
+    if (!level_way(posed.forward, fx, fz)) return Made::none;
+    const DVec3 middle = sole_middle(posed);
+    if (!std::isfinite(middle.x) || !std::isfinite(middle.y) || !std::isfinite(middle.z)) return Made::none;
+    // Its size: how long it is along its toes, over a person's foot.
+    double lo = 1e300, hi = -1e300;
+    for (const Vec3& p : posed.points) {
+        const double u = p.x * fx + p.z * fz;
+        lo = std::min(lo, u);
+        hi = std::max(hi, u);
+    }
+    const double length_m = hi - lo;
+    if (!(length_m > 0.0) || length_m > 50.0) return Made::none;
+    // On the terrain: its lowest point at the ground there (not on a floor, a roof, in the air).
+    const std::optional<double> ground = scene.terrain.height_at(middle.x, middle.z);
+    if (!ground || std::fabs(middle.y - *ground) > std::max(0.15, 0.5 * length_m)) return Made::none;
+    const world::GroundGive give = world::ground_give_at(scene.terrain, scene.terrain.material, middle.x, middle.z, weather.wetness, weather.snow_cover);
+    const float size = static_cast<float>(length_m) / k_person_foot;
+    const float g = std::isfinite(give.give) ? std::max(give.give, 0.0f) : 1.0f;
+    const float sink = std::min(m_settings.depth * size * g, render::k_max_press_depth);
+    if (!(sink >= k_least_sink)) return Made::none;
+    const float soften = std::isfinite(give.soften) ? std::clamp(give.soften, 0.0f, 1.0f) : 0.0f;
+    bool waits = false;
+    Look* look = look_for(posed, sole, sole == nullptr && left, file, sink, soften, waits);
+    if (look == nullptr) {
+        if (waits && m_waiting.size() < k_max_waiting) {
+            m_waiting.push_back({posed, sole, file, weather, left});
+            return Made::waits;
+        }
+        ++m_dropped;
+        return Made::none;
+    }
+    // Its box: the picture's grid (each texel a sample) at this sole's cell, centred where the grid is.
+    const double cell = look->cell * static_cast<double>(posed.cell);
+    const double uc = (look->u0 + 0.5 * static_cast<double>(look->along - 1) * look->cell) * static_cast<double>(posed.cell);
+    const double vc = (look->v0 + 0.5 * static_cast<double>(look->across - 1) * look->cell) * static_cast<double>(posed.cell);
+    const double cx = middle.x + uc * fx - vc * fz, cz = middle.z + uc * fz + vc * fx;
+    const double cy = scene.terrain.height_at(cx, cz).value_or(*ground);
+    render::Decal d;
+    d.position = DVec3{cx, cy, cz};
+    // Its x along the toes, z across, y up the ground's slope there.
+    const Quat turn = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, static_cast<float>(std::atan2(-fz, fx)));
+    const Vec3 up = ground_up(scene.terrain, cx, cz, std::max(0.25, 0.5 * length_m));
+    const float tilt = std::acos(std::clamp(up.y, -1.0f, 1.0f));
+    const Quat lean = tilt > 1e-4f ? quat_from_axis_angle(cross(Vec3{0.0f, 1.0f, 0.0f}, up), tilt) : Quat{};
+    d.rotation = normalize(lean * turn);
+    // Just tall enough to take the ground under it (the hole is only seen): little of the foot standing in it.
+    d.size = Vec3{static_cast<float>(look->along) * static_cast<float>(cell), 0.06f + 0.2f * static_cast<float>(length_m),
+                  static_cast<float>(look->across) * static_cast<float>(cell)};
+    d.shape = render::DecalShape::image;
+    d.press = true;
+    d.height_map = look->texture;
+    d.height_surface = 1.0f;
+    d.depth = sink;
+    d.softness = 0.02f;
+    d.reach = m_settings.reach;
+    d.seed = static_cast<u32>(m_made);
+    // Pressed ground is packed: a little darker; wet, it holds water (darker, glossier); snow packs
+    // bluish and smoother.
+    const float wet = std::clamp(weather.wetness, 0.0f, 1.0f);
+    const float snow = std::clamp(std::max(weather.snow_cover, g >= 2.0f ? 1.0f : 0.0f), 0.0f, 1.0f);
+    const float dark = 0.9f - 0.15f * wet - (g > 1.4f ? 0.05f : 0.0f);
+    d.base_color = Vec3{dark, dark, dark} * (1.0f - snow) + Vec3{0.86f, 0.92f, 1.0f} * snow;
+    d.roughness = (1.0f - 0.4f * wet) * (1.0f - 0.2f * snow);
+    d.opacity = 1.0f;
+    push(d, static_cast<usize>(look - m_looks.data()));
+    return Made::printed;
+}
+
+bool FootprintTrail::land(const world::Scene& scene, const PosedSole& posed, const anim::FootSole* sole, std::shared_ptr<const void> file,
+                          const world::Ground& weather, bool left) {
+    return print(scene, posed, sole, file, weather, left) != Made::none;
+}
+
+void FootprintTrail::update(const world::Scene& scene, const AnimationState* animation, const GrowthState* growth,
+                            const FootfallState* footfalls, const std::optional<Player>& player, const DVec3& eye,
+                            const world::Ground& weather, bool simulating, u64 runs, double seconds) {
+    ++m_frame;
+    m_pictures_this_frame = 0;
+    if (!simulating || scene.identity() != m_scene || runs != m_run) {
+        clear();
+        m_scene = scene.identity();
+        m_run = runs;
+        if (!simulating) return;
+    }
+    if (!m_settings.on) {
+        clear();
+        return;
+    }
+    if (!(seconds > 0.0)) return; // (the game's time stands still: the feet stand as they were)
+    // Those waiting for their picture first, in turn (one picture a frame).
+    for (usize n = m_waiting.size(); n > 0 && m_pictures_this_frame == 0; --n) {
+        Waiting w = std::move(m_waiting.front());
+        m_waiting.pop_front();
+        print(scene, w.posed, w.sole, w.file, w.weather, w.left);
+    }
+    const double reach = static_cast<double>(m_settings.reach);
+    const double reach2 = reach * reach;
+    for (auto& [id, t] : m_tracked) t.seen = false;
+    bool figure_walks = false; // the player's figure puts its own feet down
+    if (animation != nullptr) {
+        for (const auto& [id, owned] : animation->all()) {
+            const AnimationState::Animated& a = *owned;
+            if (a.skinned == nullptr || !a.posed || a.held_pose || a.skinned->soles.empty()) continue;
+            const DVec3 d = a.at.position - eye;
+            if (!(d.x * d.x + d.y * d.y + d.z * d.z <= reach2)) continue;
+            Tracked& t = m_tracked[id];
+            t.seen = true;
+            if (t.file.get() != a.skinned.get()) {
+                const anim::MotionJoints joints = anim::find_motion_joints(a.skinned->skeleton);
+                t.file = a.skinned;
+                t.joints = joints.left_foot != anim::k_no_joint && joints.right_foot != anim::k_no_joint;
+                t.left_joint = joints.left_foot;
+                t.right_joint = joints.right_foot;
+                t.left_sole = t.right_sole = nullptr;
+                for (const anim::FootSole& sole : a.skinned->soles) {
+                    if (sole.joint == joints.left_foot) t.left_sole = &sole;
+                    if (sole.joint == joints.right_foot) t.right_sole = &sole;
+                }
+                t.left = {};
+                t.right = {};
+            }
+            if (!t.joints || t.left_joint >= a.model.size() || t.right_joint >= a.model.size()) continue;
+            if (player && player->figure == id) figure_walks = true;
+            // Its feet's heights at the scene's size (its growth taken out), in its clips' own time.
+            const float size = growth != nullptr ? std::max(growth->size(id), 1e-3f) : 1.0f;
+            const float tall = std::fabs(a.at.scale.y) / size;
+            const float tempo = animation->tempo_of ? animation->tempo_of(id) : 1.0f;
+            for (const bool left : {true, false}) {
+                const Mat4& m = a.model[left ? t.left_joint : t.right_joint];
+                if (!FootfallState::put_down(left ? t.left : t.right, m.at(1, 3) * tall, static_cast<float>(seconds), tempo)) continue;
+                const anim::FootSole* sole = left ? t.left_sole : t.right_sole;
+                if (sole == nullptr) continue;
+                const std::optional<PosedSole> posed = pose_sole(*sole, a.model, a.at);
+                if (!posed) continue;
+                // The footfalls press this one into the terrain itself (grown, and wide enough to show).
+                if (footfalls != nullptr && footfalls->settings().on && size >= footfalls->settings().least_size) {
+                    double fx = 1.0, fz = 0.0;
+                    if (level_way(posed->forward, fx, fz)) {
+                        double lo = 1e300, hi = -1e300;
+                        for (const Vec3& p : posed->points) {
+                            const double v = p.z * fx - p.x * fz;
+                            lo = std::min(lo, v);
+                            hi = std::max(hi, v);
+                        }
+                        if (0.5 * (hi - lo) >= scene.terrain.spacing()) continue;
+                    }
+                }
+                print(scene, *posed, sole, t.file, weather, left);
+            }
+        }
+    }
+    std::erase_if(m_tracked, [](const auto& entry) { return !entry.second.seen; });
+    // The player: a shoe's print each stride on the ground, left and right in turn, the way they walk.
+    if (!player || figure_walks) {
+        m_player_last.reset();
+        m_player_walked = 0.0;
+        return;
+    }
+    const DVec3 feet = player->feet;
+    if (!m_player_last) {
+        m_player_last = feet;
+        return;
+    }
+    const double dx = feet.x - m_player_last->x, dz = feet.z - m_player_last->z;
+    const double moved = std::hypot(dx, dz);
+    if (moved > 5.0 || !std::isfinite(moved)) { // (put somewhere else: no step)
+        m_player_last = feet;
+        m_player_walked = 0.0;
+        return;
+    }
+    if (moved < 1e-4) return;
+    m_player_walked += moved;
+    const Vec3 way{static_cast<float>(dx / moved), 0.0f, static_cast<float>(dz / moved)};
+    m_player_last = feet;
+    if (m_player_walked < k_player_stride) return;
+    m_player_walked = std::fmod(m_player_walked, k_player_stride);
+    // (Walking toward +z, its left is toward +x, as a walker's.)
+    const double aside = (m_player_left ? 1.0 : -1.0) * k_player_aside;
+    const DVec3 at{feet.x + static_cast<double>(way.z) * aside, feet.y, feet.z - static_cast<double>(way.x) * aside};
+    print(scene, shoe(at, way, m_player_left), nullptr, nullptr, weather, m_player_left);
+    m_player_left = !m_player_left;
+}
+
+} // namespace giant::editor

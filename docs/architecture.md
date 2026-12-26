@@ -6145,8 +6145,37 @@ sole reaching past 300 m (a person's oval at a thousand times reaches
 that far) presses a person's oval times its size as before, given by the
 ground the same way. A print still needs a sole two of the terrain's
 spacings wide, so at the default 1 m spacing prints show from a foot 2 m
-wide (about seven times a person's); finer prints, for people and small
-giants, are another part. Cost: a sole is at most 40 by 40 points (1,600;
+wide (about seven times a person's). Finer prints, for people, crowds,
+the player and small giants, are drawn instead
+(editor/src/footprint_trail.h, `set_footprints`): each a pressed image
+decal (`render::Decal::press`: sunk by parallax through its height
+picture as any image decal's hole, but the surface keeps its own colour
+and roughness, only multiplied by the print's tint, darker deeper, where
+it is pressed; its depth kept to the millimetre, 65 m at most), its
+picture the sole's own print (`press_sole` with no rim, black the
+deepest), one picture a sole and depth step (half powers of two of the
+sink over the sole's cell) and edge slump, shared by every print of it,
+so a crowd of one file makes a few (48 kept, the least lately used that
+no print draws goes first; one new a frame, prints waiting for theirs, 64
+at most). Every animated character with foot joints and a sole within
+`reach` (40 m) of the camera puts its feet down as the footfalls find
+them (`put_down`), unless the footfalls press that foot into the terrain
+(grown to `least_size` and two spacings wide); the player leaves a
+shoe's print every 0.7 m when their figure does not walk. A print is
+made only on terrain (its sole's lowest point within half its length of
+the ground there), at least 2 mm deep (a person's 1.5 cm on dirt, times
+its foot's length over 26 cm and the ground's give, wet and snow
+included), its box laid on the ground's slope and just tall enough to
+take it (6 cm and a fifth of its length), drawn to `reach` fading;
+`most` (512) are kept, the oldest go first. Cost: a landing poses its
+sole and looks its picture up (a few microseconds); a picture is a grid
+of at most 96 by 96 bytes four times (36 KB); each print is one image
+decal binned on the CPU like the rest, its pixels marching the height
+picture (up to 11 reads, 6 for the sun's shade of its walls). Left open:
+a decal takes any surface facing up inside its box, so a shoe standing
+in its own fresh print is shaded by it for the moment it stands there;
+no rim is drawn (a picture only sinks); prints are not saved and fresh
+snow does not fill them. Cost of the terrain prints: a sole is at most 40 by 40 points (1,600;
 some 25 KB a foot at import), posed once a footfall put down (two matrix
 products a point), and pressed only when a print is due (after the cheap
 checks: depth, how soon, tiles dented) into a grid of at most 96 by 96
