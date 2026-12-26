@@ -2,6 +2,7 @@
 
 #include "editor_commands.h"
 #include "road_dress.h"
+#include "road_edit.h"
 #include "road_wear.h"
 #include "world_streaming.h"
 
@@ -312,12 +313,8 @@ std::optional<usize> named_path_step(const EditorState& state, const ai::Json& a
         k = args["step"].get<usize>();
     } else {
         const std::string name = args["name"].get<std::string>();
-        for (usize i = 0; i < steps.size(); ++i) {
-            if (steps[i].name == name) {
-                k = i;
-                break;
-            }
-        }
+        const std::vector<std::string> names = path_names(state.scene.recipe);
+        if (!name.empty()) k = static_cast<usize>(std::find(names.begin(), names.end(), name) - names.begin());
     }
     if (k >= steps.size()) {
         error = "the recipe has no such step";
@@ -328,6 +325,16 @@ std::optional<usize> named_path_step(const EditorState& state, const ai::Json& a
         return std::nullopt;
     }
     return k;
+}
+
+void put_path_step(EditorState& state, ai::CommandContext& context, usize k, world::RecipeStep step) {
+    auto was = std::make_shared<const world::RecipeStep>(state.scene.recipe.steps[k]);
+    auto is = std::make_shared<const world::RecipeStep>(std::move(step));
+    const auto put = [&state, k](const world::RecipeStep& s) {
+        if (k < state.scene.recipe.steps.size()) state.scene.recipe.steps[k] = s;
+    };
+    context.record(scene_change(state, [put, was] { put(*was); }, [put, is] { put(*is); }));
+    put(*is);
 }
 
 namespace {
@@ -344,21 +351,10 @@ Json stretches_json(const world::BakedStretches& baked) {
     return out;
 }
 
-// Puts `step` in the recipe at `k`, undoably (a look: the ground is not touched).
-void set_step(EditorState& state, CommandContext& context, usize k, world::RecipeStep step) {
-    auto was = std::make_shared<const world::RecipeStep>(state.scene.recipe.steps[k]);
-    auto is = std::make_shared<const world::RecipeStep>(std::move(step));
-    const auto put = [&state, k](const world::RecipeStep& s) {
-        if (k < state.scene.recipe.steps.size()) state.scene.recipe.steps[k] = s;
-    };
-    context.record(scene_change(state, [put, was] { put(*was); }, [put, is] { put(*is); }));
-    put(*is);
-}
-
 Json step_schema() {
     return {{"step", {{"type", "integer"}, {"minimum", 0}, {"maximum", world::k_max_recipe_steps - 1},
                       {"description", "The path step's index in the ground recipe (get_ground_recipe)."}}},
-            {"name", {{"type", "string"}, {"maxLength", world::k_max_recipe_name}, {"description", "Or the path step's name."}}}};
+            {"name", {{"type", "string"}, {"maxLength", world::k_max_recipe_name}, {"description", "Or the path's name (one with none, or another's, is \"Road 2\" and so on)."}}}};
 }
 
 void add(ai::CommandRegistry& registry, ai::CommandDesc desc) {
@@ -425,7 +421,7 @@ void register_road_commands(ai::CommandRegistry& registry, EditorState& state) {
                                                                           : Vec3{1.0f, 1.0f, 1.0f})) {
                  return CommandResult::failure(*bad);
              }
-             set_step(state, context, *k, std::move(out));
+             put_path_step(state, context, *k, std::move(out));
              Json added = Json::array();
              for (const auto& [a, b] : counts.stretches) added.push_back({{"from", a}, {"to", b}});
              return CommandResult::success({{"added", std::move(added)},
@@ -464,7 +460,7 @@ void register_road_commands(ai::CommandRegistry& registry, EditorState& state) {
              if (had > 0) std::erase_if(out.baked.edit(), hit);
              const usize removed = had - out.baked.size();
              if (removed == 0) return CommandResult::failure("no baked stretch there");
-             set_step(state, context, *k, std::move(out));
+             put_path_step(state, context, *k, std::move(out));
              return CommandResult::success({{"removed", removed}, {"baked", stretches_json(state.scene.recipe.steps[*k].baked)}});
          }});
 
@@ -633,7 +629,7 @@ void register_road_commands(ai::CommandRegistry& registry, EditorState& state) {
                  // (Whether its place is there now or not: a change may outlive it.)
                  if (std::erase_if(out.prop_changes, named) == 0) return CommandResult::failure("that prop is not changed");
                  const usize left = out.prop_changes.size();
-                 set_step(state, context, *k, std::move(out));
+                 put_path_step(state, context, *k, std::move(out));
                  return CommandResult::success({{"changed", left}});
              }
              // (The place must be one its rule makes, whatever was changed before.)
@@ -664,7 +660,7 @@ void register_road_commands(ai::CommandRegistry& registry, EditorState& state) {
              }
              if (const std::optional<std::string> bad = world::check_recipe_step(out)) return CommandResult::failure(*bad);
              const usize changed = out.prop_changes.size();
-             set_step(state, context, *k, std::move(out));
+             put_path_step(state, context, *k, std::move(out));
              return CommandResult::success({{"changed", changed}});
          }});
 }

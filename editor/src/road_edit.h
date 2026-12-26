@@ -31,6 +31,12 @@ class RoadProps;
 // index (`baked_from`) instead of given as text.
 ai::Json recipe_steps_json(const world::GroundRecipe& recipe);
 
+// Each path step's name, no two alike (an empty string for the other steps): its own, or, where it has none or an
+// earlier path has it too, one made from it ("Road 2"). What commands and the editor call it by.
+std::vector<std::string> path_names(const world::GroundRecipe& recipe);
+// The first free one for a new path ("Road 3").
+std::string new_path_name(const world::GroundRecipe& recipe, world::PathSurface surface);
+
 // `changes` of the path `was` carried over to `now` (its line, or its rules' numbers, differ):
 // each goes to the place of its rule nearest where its own was, if one is within half the rule's
 // spacing (4 m at least) and no other change has it; else it is dropped, as is one of a rule whose kit or

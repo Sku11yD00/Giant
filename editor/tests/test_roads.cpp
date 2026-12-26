@@ -1819,25 +1819,26 @@ Ray down_at(double x, double z) { return {{x, 60.0, z}, {0.0f, -1.0f, 0.0f}}; }
 GIANT_TEST("set_path: only the settings named change, null puts one back, refused as a recipe is, one undo step") {
     RoadFixture f;
     const world::RecipeStep before = f.road();
-    GIANT_CHECK(f.run("set_path", {{"name", "main"}, {"set", {{"wear", 0.6}, {"road", {{"puddles", 1.5}, {"roughness", 0.4}}}}}}).ok);
+    GIANT_CHECK(f.run("set_path", {{"name", "main"}, {"wear", 0.6}, {"road", {{"puddles", 1.5}, {"roughness", 0.4}}}}).ok);
     GIANT_CHECK(near(f.road().wear, 0.6f) && near(f.road().road_puddles, 1.5f) && near(f.road().road_roughness, 0.4f));
     GIANT_CHECK(f.road().path == before.path && f.road().props == before.props && f.road().road_color == before.road_color);
-    GIANT_CHECK(f.run("set_path", {{"step", 0}, {"set", {{"road", {{"puddles", nullptr}}}}}}).ok);
+    GIANT_CHECK(f.run("set_path", {{"step", 0}, {"road", {{"puddles", nullptr}}}}).ok);
     GIANT_CHECK(f.road().road_puddles == 1.0f && near(f.road().road_roughness, 0.4f)); // (its default; the rest kept)
     GIANT_CHECK(f.run("undo").ok && near(f.road().road_puddles, 1.5f));
     GIANT_CHECK(f.run("undo").ok && f.road() == before);
-    GIANT_CHECK(!f.run("set_path", {{"step", 0}, {"set", {{"wear", 7}}}}).ok);
-    GIANT_CHECK(!f.run("set_path", {{"step", 0}, {"set", {{"kind", "river"}}}}).ok);
-    GIANT_CHECK(!f.run("set_path", {{"step", 0}, {"set", Json::object()}}).ok);
-    GIANT_CHECK(!f.run("set_path", {{"step", 3}, {"set", {{"wear", 0.1}}}}).ok);
+    GIANT_CHECK(!f.run("set_path", {{"step", 0}, {"wear", 7}}).ok);
+    GIANT_CHECK(!f.run("set_path", {{"step", 0}, {"kind", "river"}}).ok);
+    GIANT_CHECK(!f.run("set_path", {{"step", 0}}).ok);
+    GIANT_CHECK(!f.run("set_path", {{"step", 3}, {"wear", 0.1}}).ok);
+    GIANT_CHECK(!f.run("set_path", {{"name", "none such"}, {"wear", 0.1}}).ok && !f.run("set_path", {{"name", ""}, {"wear", 0.1}}).ok);
     GIANT_CHECK(f.road() == before);
     // A plain path stands no props.
-    GIANT_CHECK(f.run("set_path", {{"step", 0}, {"set", {{"surface", "plain"}}}}).ok && f.road().props.empty());
+    GIANT_CHECK(f.run("set_path", {{"step", 0}, {"surface", "plain"}}).ok && f.road().props.empty());
     // Baked stretches stay with it, and with the others when a path before it goes.
-    GIANT_CHECK(f.run("undo").ok && f.run("set_path", {{"step", 0}, {"set", {{"wear", 0.8}}}}).ok);
+    GIANT_CHECK(f.run("undo").ok && f.run("set_path", {{"step", 0}, {"wear", 0.8}}).ok);
     GIANT_CHECK(f.run("bake_path", {{"step", 0}, {"mode", "next"}, {"length", 64}}).ok);
     const world::BakedStretches baked = f.road().baked;
-    GIANT_CHECK(!baked.empty() && f.run("set_path", {{"step", 0}, {"set", {{"name", "old road"}}}}).ok);
+    GIANT_CHECK(!baked.empty() && f.run("set_path", {{"step", 0}, {"new_name", "old road"}}).ok);
     GIANT_CHECK(f.road().baked == baked && f.road().name == "old road");
 }
 
@@ -1847,7 +1848,7 @@ GIANT_TEST("change_path_point: a point moved, added, taken out; the ground follo
     GIANT_CHECK(f.run("change_path_point", {{"step", 0}, {"point", 1}, {"x", 200}, {"z", 120}}).ok);
     GIANT_CHECK(f.road().path.size() == 3 && f.road().path[1].z == 120.0 && f.road().path[1].width == 7.0f);
     // (A trail's worn dip: there now, and where the road lay no more.)
-    GIANT_CHECK(f.run("set_path", {{"step", 0}, {"set", {{"surface", "trail"}, {"dip", 0.3}}}}).ok);
+    GIANT_CHECK(f.run("set_path", {{"step", 0}, {"surface", "trail"}, {"dip", 0.3}}).ok);
     GIANT_CHECK(ground(200.0, 120.0) < 4.8 && ground(200.0, 60.0) > 4.99);
     const ai::CommandResult added = f.run("change_path_point", {{"step", 0}, {"do", "add"}, {"point", 3}, {"x", 490}, {"z", 200}});
     GIANT_CHECK(added.ok && added.value["points"] == 4 && f.road().path[3].z == 200.0 && f.road().path[3].width == 7.0f);
@@ -1889,7 +1890,7 @@ GIANT_TEST("props changed by hand stay with the props nearest where they were wh
     // One undo brings the road and the changes back as they were.
     GIANT_CHECK(f.run("undo").ok && f.road().prop_changes.size() == 2 && f.road().prop_changes[0].slot == out.slot);
     // A road moved far away has none of its old props: their changes go.
-    GIANT_CHECK(f.run("set_path", {{"step", 0}, {"set", {{"path", {{{"x", 10}, {"z", 240}, {"width", 7}}, {{"x", 480}, {"z", 240}, {"width", 7}}}}}}}).ok);
+    GIANT_CHECK(f.run("set_path", {{"step", 0}, {"path", {{{"x", 10}, {"z", 240}, {"width", 7}}, {{"x", 480}, {"z", 240}, {"width", 7}}}}}).ok);
     GIANT_CHECK(f.road().prop_changes.empty() && !f.road().props.empty());
 }
 
@@ -1905,7 +1906,7 @@ GIANT_TEST("roads under the pointer: the road, the nearer of two, a prop beside 
     steps.push_back({{"kind", "path"}, {"surface", "trail"}, {"path", {{{"x", 10}, {"z", 65}, {"width", 5}}, {{"x", 480}, {"z", 65}, {"width", 5}}}}});
     GIANT_CHECK(f.run("set_ground_recipe", {{"steps", steps}}).ok);
     GIANT_CHECK(picker.pick(f.state.scene, down_at(120.0, 63.2))->step == 1 && picker.pick(f.state.scene, down_at(120.0, 61.0))->step == 0);
-    GIANT_CHECK(f.run("set_path", {{"step", 1}, {"set", {{"enabled", false}}}}).ok);
+    GIANT_CHECK(f.run("set_path", {{"step", 1}, {"enabled", false}}).ok);
     GIANT_CHECK(picker.pick(f.state.scene, down_at(120.0, 63.2))->step == 0);
     // A pole, from the side; past it, and behind a hill of ground, nothing.
     f.stand();
@@ -1928,4 +1929,66 @@ GIANT_TEST("roads under the pointer: the road, the nearer of two, a prop beside 
     const std::optional<PathHandle> held = path_handle_at(handles, camera, (*at)[0] + 4.0f, (*at)[1], 1600.0f, 900.0f);
     GIANT_CHECK(held && !held->between && held->index == 1);
     GIANT_CHECK(!path_handle_at(handles, camera, (*at)[0] + 40.0f, (*at)[1], 1600.0f, 900.0f));
+}
+
+GIANT_TEST("a road's look changed among many long roads takes that road's work, not the recipe's") {
+    Fixture f;
+    register_road_edit_commands(f.commands, f.state);
+    world::GroundRecipe& recipe = f.state.scene.recipe;
+    for (int r = 0; r < 60; ++r) {
+        world::RecipeStep s;
+        s.kind = world::RecipeStepKind::path;
+        s.surface = world::PathSurface::road;
+        for (int i = 0; i < 200; ++i) s.path.push_back({i * 40.0, r * 50.0 + 10.0 * std::sin(i * 0.3), 7.0f});
+        recipe.steps.push_back(std::move(s));
+    }
+    const auto start = std::chrono::steady_clock::now();
+    for (int i = 0; i < 20; ++i) {
+        const ai::CommandResult r = f.commands.execute("set_path", {{"step", 57}, {"road", {{"roughness", 0.3 + 0.01 * i}}}}, {5, true});
+        if (!r.ok) log_warning("test", r.error);
+        GIANT_CHECK(r.ok);
+    }
+    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / 20.0;
+    log_info("test", "a road's look among 60 roads of 200 points: " + std::to_string(ms) + " ms a change");
+    GIANT_CHECK(near(recipe.steps[57].road_roughness, 0.49f) && recipe.steps[56].road_roughness == 0.75f);
+    GIANT_CHECK(f.run("undo").ok && recipe.steps[57].road_roughness == 0.75f); // (one drag, one step)
+    // Asking what is under the pointer each frame: the lines are kept.
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {255, 255}}, {"samples", 64}, {"height", 5}}).ok);
+    PathPicker picker;
+    GIANT_CHECK(picker.pick(f.state.scene, down_at(100.0, 105.0)).has_value());
+    const auto then = std::chrono::steady_clock::now();
+    for (int i = 0; i < 100; ++i) (void)picker.pick(f.state.scene, down_at(100.0 + i, 105.0));
+    const double pick_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - then).count() / 100.0;
+    log_info("test", "the road under the pointer among them: " + std::to_string(pick_ms) + " ms");
+}
+
+GIANT_TEST("paths are called by names no two share, whatever the recipe says") {
+    Fixture f;
+    register_road_commands(f.commands, f.state);
+    register_road_edit_commands(f.commands, f.state);
+    world::GroundRecipe& recipe = f.state.scene.recipe;
+    const auto lay = [&recipe](const char* name, world::PathSurface surface, world::RecipeStepKind kind = world::RecipeStepKind::path) {
+        world::RecipeStep s;
+        s.kind = kind;
+        s.name = name;
+        s.surface = surface;
+        const double z = 50.0 * static_cast<double>(recipe.steps.size());
+        s.path = {{0.0, z, 6.0f}, {100.0, z, 6.0f}};
+        recipe.steps.push_back(std::move(s));
+    };
+    using world::PathSurface;
+    lay("", PathSurface::road);
+    lay("High Street", PathSurface::road);
+    lay("High Street", PathSurface::road);
+    lay("High Street", PathSurface::plain, world::RecipeStepKind::river);
+    lay("Road 1", PathSurface::road);
+    lay("", PathSurface::trail);
+    lay("High Street 2", PathSurface::road);
+    const std::vector<std::string> names = path_names(recipe);
+    GIANT_CHECK((names == std::vector<std::string>{"Road 2", "High Street", "High Street 3", "", "Road 1", "Trail 1", "High Street 2"}));
+    GIANT_CHECK(new_path_name(recipe, PathSurface::road) == "Road 3" && new_path_name(recipe, PathSurface::plain) == "Path 1");
+    // Each is found by it; one renamed keeps the others' names theirs.
+    GIANT_CHECK(f.run("set_path", {{"name", "High Street 3"}, {"wear", 0.5}}).ok && recipe.steps[2].wear == 0.5f);
+    GIANT_CHECK(!f.run("set_path", {{"name", "Road 2"}, {"new_name", "High Street 3"}}).ok);
+    GIANT_CHECK(f.run("set_path", {{"name", "Road 2"}, {"new_name", "Mill Lane"}}).ok && recipe.steps[0].name == "Mill Lane");
 }

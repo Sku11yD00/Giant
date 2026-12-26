@@ -1,5 +1,6 @@
 #include "path_draw_tool.h"
 
+#include "road_edit.h"
 #include "terrain_brush_tool.h"
 
 #include <cmath>
@@ -25,7 +26,7 @@ DrawnPath drawn_path_steps(const world::GroundRecipe& recipe, const PathDrawSett
     ai::Json points = ai::Json::array();
     for (const world::GroundPoint& p : draw.points) points.push_back({{"x", p.x}, {"z", p.z}, {"width", width}});
     ai::Json step = {{"kind", "path"},
-                     {"name", draw.surface == world::PathSurface::road ? "road" : "trail"},
+                     {"name", new_path_name(recipe, draw.surface)},
                      {"surface", world::path_surface_name(draw.surface)},
                      {"path", std::move(points)},
                      // Blended into the ground over about its width (a road a little more).
