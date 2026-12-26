@@ -1484,6 +1484,115 @@ GIANT_TEST("textures: set_entity takes maps, refuses missing files, and get_text
     GIANT_CHECK(run("reload_textures", Json::object()).ok);
 }
 
+GIANT_TEST("textures: a file whose own look is a cut-out is drawn cut out with nothing set by hand: a grass card, a "
+           "fence, a bush whose stem keeps its own surface") {
+    const std::filesystem::path dir = fresh_dir("giant_gltf_own_cut");
+    std::vector<u8> rgba(16 * 16 * 4, 200);
+    for (usize i = 0; i < 16 * 8; ++i) rgba[i * 4 + 3] = 0; // half of it is holes
+    const std::string png = encode_png_rgba(16, 16, rgba);
+    const auto write = [&](const char* name, const std::string& most, bool alone, const std::string& other = R"({"name":"stem"})") {
+        const std::vector<u8> glb = geometry::testing::two_material_quad("n.png", png, other, most, alone);
+        std::ofstream(dir / name, std::ios::binary)
+            .write(reinterpret_cast<const char*>(glb.data()), static_cast<std::streamsize>(glb.size()));
+        return (dir / name).generic_string();
+    };
+    const std::string leaf = R"({"name":"MI_Lavender","alphaMode":"MASK","alphaCutoff":0.33,"doubleSided":true,)"
+                             R"("extras":{"giant_leaves":true,"giant_through":0.25},)"
+                             R"("pbrMetallicRoughness":{"baseColorTexture":{"index":0},"roughnessFactor":0.4,"metallicFactor":0}})";
+    const std::string grass = write("grass.glb", leaf, true);
+    const std::string bush = write("bush.glb", leaf, false);
+    const std::string shrub = write("shrub.glb", R"({"name":"wood"})", false, leaf);
+    const std::string fence = write("fence.glb", R"({"name":"fence","alphaMode":"MASK",)"
+                                                 R"("pbrMetallicRoughness":{"baseColorTexture":{"index":0}}})", true);
+    const std::string hair = write("hair.glb", R"({"name":"hair","alphaMode":"MASK",)"
+                                               R"("pbrMetallicRoughness":{"baseColorTexture":{"index":0}}})", true);
+    const std::string water = write("water.glb", R"({"name":"water","alphaMode":"BLEND","pbrMetallicRoughness":)"
+                                                 R"({"baseColorFactor":[1,1,1,0.2],"baseColorTexture":{"index":0}}})", true);
+    const std::string rock = write("rock.glb", R"({"name":"rock","pbrMetallicRoughness":{"baseColorTexture":{"index":0}}})", true);
+
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    auto renderer = render::Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    ai::CommandRegistry commands;
+    MeshLibrary meshes(renderer.get());
+    EditorState state;
+    state.meshes = &meshes;
+    register_scene_commands(commands, state);
+    register_scatter_commands(commands, state);
+    const auto run = [&](const char* name, const Json& args) { return commands.execute(name, args, {}); };
+    const auto put = [&](const Json& args) -> const world::Entity* {
+        const auto r = run("create_entity", args);
+        GIANT_CHECK(r.ok);
+        return r.ok ? state.scene.find(r.value["id"].get<world::EntityId>()) : nullptr;
+    };
+    const auto leaves = [](const world::Material& m) {
+        return m.alpha_cutoff == 0.33f && m.two_sided && m.translucency == 0.25f && m.canopy == 0.05f && m.roughness == 0.6f &&
+               m.surface == world::Surface::foliage;
+    };
+    const auto solid = [](const world::Material& m) {
+        return m.alpha_cutoff == 0.0f && !m.two_sided && m.translucency == 0.0f && m.canopy == 0.0f;
+    };
+    const world::Entity* e = put({{"name", "grass"}, {"mesh", grass}});
+    GIANT_CHECK(e != nullptr && leaves(e->material));
+    if (e == nullptr) return;
+    const world::EntityId id = e->id;
+    GIANT_CHECK(meshes.find(grass)->parts.empty() && meshes.find(grass)->whole_material && leaves(*meshes.find(grass)->whole_material));
+    for (const std::string& w : meshes.find(grass)->warnings) GIANT_CHECK(w.find("drawn solid") == std::string::npos);
+    // (How it flutters is not the file's to say.)
+    GIANT_CHECK(run("set_entity", {{"id", id}, {"mesh", rock}}).ok && run("set_entity", {{"id", id}, {"flutter", 0.5}}).ok &&
+                run("set_entity", {{"id", id}, {"mesh", grass}}).ok && state.scene.find(id)->material.flutter == 0.5f);
+    // What is given by hand wins, 0 too.
+    e = put({{"name", "by hand"}, {"mesh", grass}, {"alpha_cutoff", 0}, {"two_sided", false}, {"translucency", 0.1}});
+    GIANT_CHECK(e != nullptr && e->material.alpha_cutoff == 0.0f && !e->material.two_sided && e->material.translucency == 0.1f);
+    // Another file in its place takes the leaves' surface off; a value set by hand stays.
+    GIANT_CHECK(run("set_entity", {{"id", id}, {"mesh", rock}}).ok && solid(state.scene.find(id)->material) &&
+                state.scene.find(id)->material.surface != world::Surface::foliage);
+    GIANT_CHECK(run("set_entity", {{"id", id}, {"translucency", 0.7}}).ok && run("set_entity", {{"id", id}, {"mesh", grass}}).ok &&
+                run("set_entity", {{"id", id}, {"translucency", 0.7}}).ok && run("set_entity", {{"id", id}, {"mesh", rock}}).ok);
+    GIANT_CHECK(state.scene.find(id)->material.translucency == 0.7f && state.scene.find(id)->material.alpha_cutoff == 0.0f);
+    // A fence is cut out from its one side, and is no leaf.
+    e = put({{"name", "fence"}, {"mesh", fence}});
+    GIANT_CHECK(e != nullptr && e->material.alpha_cutoff == 0.5f && !e->material.two_sided && e->material.canopy == 0.0f &&
+                e->material.surface != world::Surface::foliage);
+    // Nearly all clear with a map (water, smoke): solid, not cut away whole.
+    e = put({{"name", "water"}, {"mesh", water}});
+    GIANT_CHECK(e != nullptr && solid(e->material));
+    // Hair alone in its file still asks for the entity's settings.
+    e = put({{"name", "hair"}, {"mesh", hair}});
+    GIANT_CHECK(e != nullptr && solid(e->material) && !e->material.hair_cards && !meshes.find(hair)->warnings.empty());
+    // Scattered, the same.
+    GIANT_CHECK(run("add_scatter_layer", {{"name", "meadow"}, {"items", {{{"shape", "mesh"}, {"mesh", grass}}}}}).ok);
+    GIANT_CHECK(state.scene.scatter.size() == 1 && leaves(state.scene.scatter[0].items[0].material));
+    // A bush: most of it leaves (the entity's look), its stem solid and one-sided; one with more wood: the other way round.
+    for (const std::string& file : {bush, shrub}) {
+        const bool leaves_first = file == bush;
+        world::Scene one;
+        e = put({{"name", "plant"}, {"mesh", file}});
+        const MeshLibrary::Mesh* mesh = meshes.find(file);
+        GIANT_CHECK(e != nullptr && mesh != nullptr && mesh->parts.size() == 2);
+        if (e == nullptr || mesh == nullptr || mesh->parts.size() != 2) return;
+        GIANT_CHECK(leaves_first ? leaves(e->material) : solid(e->material));
+        GIANT_CHECK(mesh->parts[1].own_surface == leaves_first && mesh->parts[1].cut_out == !leaves_first);
+        SceneFrame frame;
+        scene_frame(state.scene, *renderer, meshes, frame);
+        int seen = 0;
+        for (const render::Instance& i : frame.instances) {
+            for (usize p = 0; p < 2; ++p) {
+                if (i.mesh != mesh->parts[p].id) continue;
+                ++seen;
+                const render::Material& m = frame.materials[i.material];
+                const bool leafy = (p == 0) == leaves_first;
+                GIANT_CHECK(m.two_sided == leafy && m.translucency == (leafy ? 0.25f : 0.0f) && m.canopy == (leafy ? 0.05f : 0.0f) &&
+                            m.alpha_cutoff == (leafy ? 0.33f : 0.0f));
+            }
+        }
+        GIANT_CHECK(seen == 2);
+    }
+}
+
 GIANT_TEST("textures: a character file's hair comes in as hair cards: a cut-out part named as hair, drawn two-sided "
            "and cut out whatever the entity's surface") {
     const std::filesystem::path dir = fresh_dir("giant_gltf_hair");
@@ -1821,8 +1930,8 @@ GIANT_TEST("textures: a glTF's own look comes with it, its images named inside i
         const MeshLibrary::Mesh* mesh = meshes.find(quad);
         GIANT_CHECK(mesh != nullptr && mesh->parts.size() == 2 && mesh->parts[1].material &&
                     mesh->parts[1].material->metallic == 0.0f && mesh->parts[1].material->maps.empty());
-        // Drawn whole (scatter), rust covers under three quarters: its look without its maps.
-        GIANT_CHECK(mesh != nullptr && mesh->whole_material && mesh->whole_material->maps.empty() &&
+        // Scattered in parts too, rust the item's own look: with its maps, though under three quarters is rust.
+        GIANT_CHECK(mesh != nullptr && mesh->scattered_parts == 2 && mesh->whole_material && !mesh->whole_material->maps.empty() &&
                     std::fabs(mesh->whole_material->roughness - 0.3f) < 1e-6f);
     }
     // The quad without "paint": rust alone, with its maps.
@@ -1880,9 +1989,9 @@ GIANT_TEST("textures: a glTF's own look comes with it, its images named inside i
     const auto layer = run("add_scatter_layer", {{"name", "crates"}, {"items", {{{"mesh", only}}}}});
     GIANT_CHECK(layer.ok && state.scene.scatter.size() == 1 &&
                 state.scene.scatter[0].items[0].material.maps.occlusion == only + "#image2");
-    // One given the file with two materials draws it whole: rust's values without its maps.
+    // One given the file with two materials draws it in parts: rust's values and maps on rust alone.
     const auto mixed = run("add_scatter_layer", {{"name", "quads"}, {"items", {{{"mesh", quad}}}}});
-    GIANT_CHECK(mixed.ok && state.scene.scatter.size() == 2 && state.scene.scatter[1].items[0].material.maps.empty() &&
+    GIANT_CHECK(mixed.ok && state.scene.scatter.size() == 2 && !state.scene.scatter[1].items[0].material.maps.empty() &&
                 std::fabs(state.scene.scatter[1].items[0].material.roughness - 0.3f) < 1e-6f);
     // Maps may name an image inside a glTF directly.
     GIANT_CHECK(run("set_entity", {{"id", id}, {"maps", {{"base_color", only + "#image0"}}}}).ok);
@@ -1906,7 +2015,7 @@ GIANT_TEST("textures: a glTF's own look comes with it, its images named inside i
     GIANT_CHECK(textures.entry(vrm_base)->status == TextureLibrary::Status::ready);
 }
 
-GIANT_TEST("mesh parts: waiting for textures asks for every part's maps; a scattered kit's piece, drawn whole, leaves the first part's maps out") {
+GIANT_TEST("mesh parts: waiting for textures asks for every part's maps; a scattered kit's piece and a scattered file are drawn in parts, each with its maps") {
     const std::filesystem::path dir = fresh_dir("giant_parts_maps");
     std::vector<u8> rgba(16 * 16 * 4, 200);
     const std::string png = encode_png_rgba(16, 16, rgba);
@@ -1929,8 +2038,7 @@ GIANT_TEST("mesh parts: waiting for textures asks for every part's maps; a scatt
         std::ofstream(dir / "flipped.glb", std::ios::binary).write(text.data(), static_cast<std::streamsize>(text.size()));
     }
     {
-        // "paint" given its metal map on the first uvs: its part keeps it, but drawn whole (it
-        // covers two triangles of three) the map goes and with it the metal, which the file says.
+        // "paint" given its metal map on the first uvs: its part keeps it, scattered too (in parts).
         std::string text(glb.begin(), glb.end());
         const std::string a = R"("indices":2,"material":0})";
         const std::string b = R"("indices":3,"material":1})";
@@ -1949,10 +2057,8 @@ GIANT_TEST("mesh parts: waiting for textures asks for every part's maps; a scatt
         GIANT_CHECK(mesh != nullptr && mesh->parts.size() == 2 && mesh->parts[0].material && mesh->whole_material);
         if (mesh == nullptr || mesh->parts.size() != 2 || !mesh->parts[0].material || !mesh->whole_material) return;
         GIANT_CHECK(!mesh->parts[0].material->maps.roughness_metal.empty() && mesh->parts[0].material->metallic == 1.0f);
-        GIANT_CHECK(mesh->whole_material->maps.empty() && mesh->whole_material->metallic == 0.0f);
-        usize told = 0;
-        for (const std::string& w : mesh->warnings) told += w.starts_with("drawn whole (scattered): ") ? usize{1} : usize{0};
-        GIANT_CHECK(told == 1);
+        GIANT_CHECK(mesh->scattered_parts == 2 && mesh->whole_material == mesh->material);
+        for (const std::string& w : mesh->warnings) GIANT_CHECK(!w.starts_with("drawn whole (scattered): "));
     }
     {
         ai::CommandRegistry commands;
@@ -2009,8 +2115,8 @@ GIANT_TEST("mesh parts: waiting for textures asks for every part's maps; a scatt
     MeshLibrary meshes(renderer.get());
     const MeshLibrary::Mesh* mesh = meshes.load(quad).mesh;
     GIANT_CHECK(mesh != nullptr && mesh->parts.size() == 2 && mesh->material && !mesh->material->maps.empty() &&
-                mesh->whole_material && mesh->whole_material->maps.empty());
-    if (mesh == nullptr || !mesh->material) return;
+                mesh->scattered_parts == 2 && mesh->whole_material == mesh->material);
+    if (mesh == nullptr || !mesh->material || mesh->parts.size() != 2) return;
     TextureLibrary textures(renderer.get(), {});
     SceneFrame frame;
     frame.textures = &textures;
@@ -2037,23 +2143,139 @@ GIANT_TEST("mesh parts: waiting for textures asks for every part's maps; a scatt
     layer.items = {item};
     scene.scatter.push_back(layer);
     ScatterPlacer placer;
+    placer.meshes = &meshes;
     placer.finish(scene, scene.terrain.take_changes());
+    GIANT_CHECK(placer.stats().instances == placer.stats().points * 4); // two pieces of two parts
     scene_frame(scene, *renderer, meshes, frame, nullptr, nullptr, &placer);
-    usize from_file = 0, own = 0;
+    usize from_file = 0, own = 0, rest = 0;
     for (const render::Instance& i : frame.instances) {
         if (i.mesh == render::k_no_mesh) continue;
-        GIANT_CHECK(i.mesh == mesh->id); // whole, not in parts
+        if (i.mesh == mesh->parts[1].id) {
+            ++rest; // "paint" as the file has it: no maps
+            GIANT_CHECK(frame.material_textures[i.material][0] == TextureLibrary::k_no_ref);
+            continue;
+        }
+        GIANT_CHECK(i.mesh == mesh->parts[0].id);
         const std::array<u32, 4>& refs = frame.material_textures[i.material];
         if (frame.materials[i.material].roughness == 0.9f) {
             ++own;
             GIANT_CHECK(refs[0] != TextureLibrary::k_no_ref); // a map given to the piece itself stays
         } else {
             ++from_file;
-            GIANT_CHECK(refs[0] == TextureLibrary::k_no_ref && refs[1] == TextureLibrary::k_no_ref &&
-                        refs[3] == TextureLibrary::k_no_ref); // rust's maps would lie over paint's triangle
+            GIANT_CHECK(refs[0] != TextureLibrary::k_no_ref); // rust's maps, on rust's triangles alone
         }
     }
-    GIANT_CHECK(from_file > 0 && own == from_file);
+    GIANT_CHECK(from_file > 0 && own == from_file && rest == 2 * own);
+
+    // A scatter item given the file itself: the same, and a cell placed before the file came is
+    // placed again, counting its parts, when it does.
+    scene.scatter[0].items[0] = {};
+    scene.scatter[0].items[0].shape = world::Shape::mesh;
+    scene.scatter[0].items[0].mesh = mesh->path;
+    scene.scatter[0].items[0].material = *mesh->whole_material;
+    ScatterPlacer early;
+    MeshLibrary empty(renderer.get());
+    early.meshes = &empty;
+    early.finish(scene, scene.terrain.take_changes());
+    const u64 points = early.stats().points;
+    GIANT_CHECK(points > 0 && early.stats().instances == points);
+    {
+        // Until then a point draws what it was counted as: the file whole (nothing of the cell left
+        // out), without the first part's maps, which would lie over the other's triangles.
+        SceneFrame before;
+        before.textures = &textures;
+        scene_frame(scene, *renderer, meshes, before, nullptr, nullptr, &early);
+        usize whole = 0;
+        for (const render::Instance& i : before.instances) {
+            if (i.mesh == render::k_no_mesh) continue;
+            GIANT_CHECK(i.mesh == mesh->id && before.material_textures[i.material][0] == TextureLibrary::k_no_ref);
+            ++whole;
+        }
+        GIANT_CHECK(whole == points && !mesh->whole_maps);
+    }
+    // The parts bend in the wind as the whole does: by the same height.
+    GIANT_CHECK(renderer->mesh_top(mesh->id) > 0.0f && renderer->mesh_top(mesh->parts[0].id) == renderer->mesh_top(mesh->id) &&
+                renderer->mesh_top(mesh->parts[1].id) == renderer->mesh_top(mesh->id));
+    early.meshes = &meshes;
+    early.finish(scene, scene.terrain.take_changes());
+    GIANT_CHECK(early.stats().points == points && early.stats().instances == points * 2);
+    {
+        SceneFrame item_frame;
+        item_frame.textures = &textures;
+        scene_frame(scene, *renderer, meshes, item_frame, nullptr, nullptr, &early);
+        std::array<usize, 2> drawn{};
+        for (const render::Instance& i : item_frame.instances) {
+            for (usize p = 0; p < 2; ++p) drawn[p] += i.mesh == mesh->parts[p].id ? 1u : 0u;
+        }
+        GIANT_CHECK(drawn[0] == points && drawn[1] == points);
+
+        // Dense: a kind a part, alike but for mesh and look (so they grow in the same places), one of
+        // them counted for shade; with no room for all of a file's parts it is drawn whole.
+        scene.scatter[0].dense = true;
+        scene.scatter[0].spacing = 0.5f;
+        scene_frame(scene, *renderer, meshes, item_frame, nullptr, nullptr, &early);
+        GIANT_CHECK(item_frame.foliage.size() == 2);
+        if (item_frame.foliage.size() == 2) {
+            const render::FoliageKind& a = item_frame.foliage[0];
+            const render::FoliageKind& b = item_frame.foliage[1];
+            GIANT_CHECK(a.mesh == mesh->parts[0].id && b.mesh == mesh->parts[1].id && a.material != b.material);
+            GIANT_CHECK(a.seed == b.seed && a.density == b.density && a.spacing == b.spacing && a.jitter == b.jitter);
+            GIANT_CHECK(a.counts != b.counts);
+            GIANT_CHECK(mesh->parts[0].area > 0.0f && mesh->parts[1].area > 0.0f && std::fabs(a.share + b.share - 1.0f) < 1e-5f &&
+                        a.share > 0.0f && b.share > 0.0f);
+        }
+        const world::ScatterItem again = scene.scatter[0].items[0];
+        scene.scatter[0].items.assign(12, again);
+        scene_frame(scene, *renderer, meshes, item_frame, nullptr, nullptr, &early);
+        std::array<usize, 3> kinds{};
+        usize counted = 0;
+        for (const render::FoliageKind& f : item_frame.foliage) {
+            kinds[0] += f.mesh == mesh->parts[0].id ? 1u : 0u;
+            kinds[1] += f.mesh == mesh->parts[1].id ? 1u : 0u;
+            kinds[2] += f.mesh == mesh->id ? 1u : 0u;
+            counted += f.counts ? 1u : 0u;
+        }
+        GIANT_CHECK(item_frame.foliage.size() == render::k_max_foliage_kinds && kinds[0] == 4 && kinds[1] == 4 && kinds[2] == 8 &&
+                    counted == 12);
+    }
+    {
+        // A cell of trees, each a kit of six pieces of two parts, all knocked down at once: every one
+        // is drawn where it lies, however many things it is made of.
+        world::Kit big = scene.kits[0];
+        big.name = "tree";
+        big.pieces.resize(1);
+        big.pieces.resize(6, big.pieces[0]);
+        scene.kits.push_back(big);
+        world::ScatterItem tree;
+        tree.shape = world::Shape::kit;
+        tree.kit = "tree";
+        scene.scatter[0].dense = false;
+        scene.scatter[0].spacing = 8.0f;
+        scene.scatter[0].items = {tree};
+        ScatterPlacer wood;
+        wood.meshes = &meshes;
+        wood.finish(scene, scene.terrain.take_changes());
+        const ScatterPlacer::Cell* cell = wood.find({0, 0});
+        GIANT_CHECK(cell != nullptr && cell->points.size() > 10 && cell->instances == cell->points.size() * 12);
+        if (cell == nullptr) return;
+        sim::FallenTrees fallen;
+        fallen[{0, 0}].serial = cell->serial;
+        for (u32 k = 0; k < cell->points.size(); ++k) {
+            sim::FallenTree t;
+            t.point = k;
+            t.at = cell->points[k].transform;
+            t.at.rotation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, 1.57f);
+            fallen[{0, 0}].trees.push_back(t);
+        }
+        SceneFrame wood_frame;
+        wood_frame.textures = &textures;
+        scene_frame(scene, *renderer, meshes, wood_frame, nullptr, nullptr, &wood, nullptr, {}, nullptr, &fallen);
+        usize lying = 0;
+        for (const render::Instance& i : wood_frame.instances) {
+            lying += i.mesh != render::k_no_mesh && std::fabs(i.rotation.x) > 0.5f ? 1u : 0u;
+        }
+        GIANT_CHECK(lying == cell->points.size() * 12);
+    }
     textures.finish();
 }
 

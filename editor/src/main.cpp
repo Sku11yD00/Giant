@@ -759,6 +759,7 @@ int run(const Options& options) {
     state.far_ground = &far_ground;
     road_meshes.wanted = [&far_ground](world::CellCoord c) { return far_ground.draws_tile(c); }; // (drawn with its ground)
     editor::ScatterPlacer scatter;
+    scatter.meshes = &meshes;
     u64 scatter_crush_runs = 0, scatter_crush_scene = 0; // as the crushed scatter was last for
     state.scatter = &scatter;
     editor::FarScatter far_scatter(renderer.get()); // after the renderer: released first

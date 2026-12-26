@@ -1400,9 +1400,11 @@ void box_of(std::span<const geometry::Vertex> vertices, Vec3& center, Vec3& half
 
 } // namespace
 
+float Renderer::mesh_top(MeshId mesh) const { return mesh < m_meshes.size() && m_meshes[mesh].live ? m_meshes[mesh].top : 0.0f; }
+
 MeshId Renderer::add_mesh(geometry::ClusterMesh data) { return add_mesh(prepare_mesh(std::move(data))); }
 
-std::shared_ptr<PreparedMesh> Renderer::prepare_mesh(geometry::ClusterMesh data) {
+std::shared_ptr<PreparedMesh> Renderer::prepare_mesh(geometry::ClusterMesh data, float top) {
     if (data.empty()) return nullptr;
     const std::shared_ptr<PreparedMesh> out = std::make_shared<PreparedMesh>();
     if (!describe_mesh(data, out->clusters, out->groups, out->nodes, out->tree_levels)) return nullptr;
@@ -1411,6 +1413,7 @@ std::shared_ptr<PreparedMesh> Renderer::prepare_mesh(geometry::ClusterMesh data)
     for (const geometry::Vertex& v : data.vertices) {
         if (std::isfinite(v.position.y)) out->top = std::max(out->top, v.position.y);
     }
+    if (std::isfinite(top)) out->top = std::max(out->top, top);
     box_of(data.vertices, out->box_center, out->box_half);
     out->data = std::make_shared<const geometry::ClusterMesh>(std::move(data));
     return out;
@@ -3892,10 +3895,11 @@ void Renderer::grow_foliage(rhi::CommandList& cmd, const FrameData& data, const 
         }
         g.mask_texel = static_cast<float>(tile / k_foliage_mask_side);
         // Blades (its material's flag, set as the materials went up) shade the ground and each other.
-        g.shade = f.material < m_gpu_materials.size() && (m_gpu_materials[f.material].flags & gpu::k_material_blades) != 0u ? 1u : 0u;
-        g.tint = far_grass_leaf(f, s) * far_setting;
+        const bool blades = f.material < m_gpu_materials.size() && (m_gpu_materials[f.material].flags & gpu::k_material_blades) != 0u;
+        g.shade = f.counts && blades ? 1u : 0u;
+        g.tint = far_grass_leaf(f, s) * far_setting * (std::isfinite(f.share) ? std::clamp(f.share, 0.0f, 1.0f) : 1.0f);
         g.far_bits = (f.far_without_mask ? 1u : 0u) |
-                     (g.shade != 0u ? static_cast<u32>(std::lround(near_shade * 255.0f)) << 8 : 0u);
+                     (blades || f.among_blades ? static_cast<u32>(std::lround(near_shade * 255.0f)) << 8 : 0u);
         // Its colour from afar: the material's, by its texture's average where alpha keeps it.
         Vec3 c;
         const Material fallback{}; // (the default, last in the GPU's table, as g.material falls back to)

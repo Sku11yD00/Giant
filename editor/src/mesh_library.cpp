@@ -315,18 +315,20 @@ bool named_as_leaves(std::string_view name) {
     return leaves();
 }
 
-// `part`: one part of a mesh drawn in parts after the first, which keeps
-// what the file says of its surface: a cut-out or blended material with a
-// base colour map is cut out by the map's alpha (at the file's cutoff or,
-// blended, at 0.4; from both sides if the file says so), and one named as
-// hair is hair cards (lit as hair, from both sides). `cut_out`: it is.
+// `part`: a look that keeps what the file says of its surface: a cut-out or
+// blended material with a base colour map is cut out by the map's alpha (at
+// the file's cutoff or, blended, at 0.4; from both sides if the file says
+// so), leaves (said by the file, or a cut-out named so) are lit as leaves,
+// and one named as hair is hair cards (lit as hair, from both sides).
+// `cut_out`: it is. Not `part`: a skinned file's own look, a body's.
+// `own`: the file's own look, which entities take: never hair cards.
 // `shell`: a clear shell that is not drawn. One named as glass (any part,
 // or the file's only look) is see-through glass instead, tinted by the
 // file's colour as far as its alpha says (a clearer one tints less); not
 // without `maps` (a look for the whole file that covers too little of it).
 world::Material file_material(const geometry::ImportedMaterial& m, const std::string& mesh_path, bool maps,
                               std::vector<std::string>& warnings, bool part = false, bool* cut_out = nullptr,
-                              bool shell = false) {
+                              bool shell = false, bool own = false) {
     world::Material out;
     out.base_color = m.base_color;
     out.roughness = m.roughness;
@@ -380,7 +382,7 @@ world::Material file_material(const geometry::ImportedMaterial& m, const std::st
         if (shell) {
             warnings.push_back("\"" + m.name + "\" is a clear shell (blended, nearly all clear): not drawn, as nothing is "
                                "blended, unless the entity gives the part a look");
-        } else if (part && !out.maps.base_color.empty()) {
+        } else if (part && !out.maps.base_color.empty() && !(own && (hair || clear_shell(m)))) {
             // (glTF's alpha is the map's times the factor's: the cutoff is the map's share of it.)
             out.alpha_cutoff = m.blended ? 0.4f : std::clamp(m.alpha_cutoff / std::max(m.alpha, 0.05f), 0.05f, 0.95f);
             out.two_sided = m.two_sided;
@@ -393,8 +395,13 @@ world::Material file_material(const geometry::ImportedMaterial& m, const std::st
                 out.casts_shadow = !named_as_lashes(m.name);
             } else if (m.blended) {
                 warnings.push_back("\"" + m.name + "\" is blended in its file: drawn cut out where its colour map's alpha "
-                                   "is under 0.4, solid elsewhere (nothing is blended); give the part an alpha_cutoff to move it");
+                                   "is under 0.4, solid elsewhere (nothing is blended); give the " +
+                                   (own ? "entity" : "part") + " an alpha_cutoff to move it");
             }
+        } else if (!maps && !m.base_color_image.empty()) {
+            warnings.push_back("\"" + m.name + "\" is a cut-out among other materials, none of them most of the file: one look "
+                               "for all of it has no maps, so it is drawn solid; place it as an entity, or scatter files of "
+                               "one material each");
         } else if (out.maps.base_color.empty()) {
             warnings.push_back("\"" + m.name + "\" is a cut-out or blended material with no base colour map to cut it out "
                                "by: drawn solid");
@@ -405,6 +412,17 @@ world::Material file_material(const geometry::ImportedMaterial& m, const std::st
             warnings.push_back("\"" + m.name + "\" is a cut-out or blended material drawn solid (it is the file's own "
                                "look, which takes the entity's surface): give the entity an alpha_cutoff");
         }
+    }
+    // Leaves: both sides, the sun through them and no mirrors, as an assembly's leaf parts
+    // (read_assembly), but lit as modelled: `canopy` only marks them as leaves (shaded as layers).
+    // A crown's 0.5 turns the normals out from the middle of the thing, which is right for a tree
+    // and darkens a tuft's foot and the far rim of a flat ground cover.
+    if (part && !shell && !out.hair_cards && (m.leaves || (out.alpha_cutoff > 0.0f && named_as_leaves(m.name)))) {
+        out.two_sided = true;
+        out.translucency = m.through > 0.0f ? m.through : 0.35f;
+        out.canopy = 0.05f;
+        out.roughness = std::max(out.roughness, 0.6f);
+        if (m.leaves) out.surface = world::Surface::foliage; // (whatever its name was taken for: "Maple" is no wood here)
     }
     return out;
 }
@@ -853,7 +871,7 @@ std::optional<AssemblySource> read_assembly(const std::string& path, std::string
             if ((named_as_leaves(file_look.name) || file_look.leaves) && !source.look->glass && !source.look->hair_cards) {
                 source.look->two_sided = true;
                 if (source.look->translucency <= 0.0f) source.look->translucency = file_look.through > 0.0f ? file_look.through : 0.35f;
-                if (source.look->canopy <= 0.0f) source.look->canopy = 0.5f;
+                source.look->canopy = 0.5f;
                 // And no leaf is a mirror: an Unreal leaf's "roughness amount" (0.34 on that maple)
                 // scales a map it does not carry here, and read as its roughness it gave every
                 // leaf a pixel a cone through the voxel world and a ray across the screen (the
@@ -1946,6 +1964,14 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
                           imported.triangle_materials.size() == imported.mesh.indices.size() / 3;
     std::vector<geometry::ClusterMesh> part_clusters;
     std::vector<std::string> seam_warnings;
+    std::unordered_map<u16, float> areas; // of the parts, by material (none for a cut piece, never scattered)
+    if (in_parts && imported.triangle_materials.size() * 3 == imported.mesh.indices.size()) {
+        for (usize t = 0; t < imported.triangle_materials.size(); ++t) {
+            const auto at = [&](usize corner) { return imported.mesh.vertices[imported.mesh.indices[t * 3 + corner]].position; };
+            const float area = 0.5f * length(cross(at(1) - at(0), at(2) - at(0)));
+            if (std::isfinite(area)) areas[imported.triangle_materials[t]] += area;
+        }
+    }
     if (in_parts && cut_made != nullptr) {
         for (const PartSource& source : sources) {
             const CutMade::Piece::Part* part = cut_part(cut_made->pieces[cut_piece], source.material);
@@ -2001,6 +2027,10 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
     }
     step("clusters");
     if (stopped()) return fail(path + ": stopped");
+    float top = 0.0f; // (the whole's: its parts bend in the wind as one)
+    for (const geometry::Vertex& v : imported.mesh.vertices) {
+        if (std::isfinite(v.position.y)) top = std::max(top, v.position.y);
+    }
     imported.mesh = {}; // free the source triangles before uploading
     if (clusters.empty()) {
         return fail(path + ": the file has no usable triangles");
@@ -2229,14 +2259,16 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
         for (usize p = 0; p < sources.size(); ++p) {
             Part& part = mesh->parts.emplace_back();
             part.triangles = part_clusters[p].source_triangles;
+            part.area = areas[sources[p].material];
             part.name = names[p];
             if (sources[p].material != geometry::k_default_material) {
                 // (Told of by the part's name, which is what its look is given by.)
                 geometry::ImportedMaterial m = imported.materials[sources[p].material];
                 m.name = part.name;
-                const bool later = p > 0 && imported.has_uvs;
+                // (A character's own look is its body's: never cut out.)
+                const bool keeps = (p > 0 || !imported.skinned) && imported.has_uvs;
                 part.hidden = p > 0 && clear_shell(m) && !named_as_glass(m.name);
-                part.material = file_material(m, look_path, true, mesh->warnings, later, &part.cut_out, part.hidden);
+                part.material = file_material(m, look_path, true, mesh->warnings, keeps, &part.cut_out, part.hidden, p == 0);
             }
         }
         if (cc) {
@@ -2257,6 +2289,10 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
                 if (!part.cut_out) {
                     part.material->alpha_cutoff = 0.0f;
                     part.material->hair_cards.reset();
+                    if (part.material->canopy > 0.0f) { // (nor lit as leaves)
+                        part.material->canopy = part.material->translucency = 0.0f;
+                        part.material->two_sided = false;
+                    }
                 }
                 // An eye takes its side's eye occlusion shell's shade from its upper lid (the shell
                 // itself is not drawn: blended over the eye), the lid's way read off its uvs.
@@ -2297,20 +2333,47 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
         } else if (!cc_why.empty()) {
             mesh->warnings.push_back(cc_why);
         }
+        // What a file's leaves are drawn with is not its wood's: where the first part (the entity's
+        // own look) is cut out or leaves, the solid others keep the file's surface.
+        if (const std::optional<world::Material>& first = mesh->parts.front().material;
+            first && (first->alpha_cutoff > 0.0f || first->canopy > 0.0f)) {
+            for (usize p = 1; p < mesh->parts.size(); ++p) {
+                Part& part = mesh->parts[p];
+                if (part.cut_out || part.hidden || (part.material && part.material->canopy > 0.0f)) continue;
+                part.own_surface = true;
+                if (part.material && sources[p].material != geometry::k_default_material) {
+                    part.material->two_sided = part.material->two_sided || imported.materials[sources[p].material].two_sided;
+                }
+            }
+        }
         // Entities given the file take its biggest part's look for their own fields.
         mesh->material = mesh->parts.front().material;
-        if (sources.front().material != geometry::k_default_material) {
+        usize seen = 1;
+        for (usize p = 1; p < mesh->parts.size(); ++p) seen += mesh->parts[p].hidden ? 0u : 1u;
+        if (seen <= k_max_scattered_parts) {
+            mesh->scattered_parts = static_cast<u32>(seen);
+            mesh->whole_material = mesh->material;
+            u64 triangles = 0;
+            for (const Part& part : mesh->parts) triangles += part.triangles;
+            mesh->whole_maps = u64{mesh->parts.front().triangles} * 4 >= triangles * 3;
+        } else if (sources.front().material != geometry::k_default_material) {
             const geometry::ImportedMaterial& busiest = imported.materials[sources.front().material];
             u64 total = imported.default_material_triangles;
             for (const geometry::ImportedMaterial& m : imported.materials) total += m.triangles;
             // (Mostly the same warnings as the part's look gave: only the new ones told.)
             std::vector<std::string> told;
-            mesh->whole_material = file_material(busiest, look_path, busiest.triangles * 4 >= total * 3, told);
+            mesh->whole_material = file_material(busiest, look_path, busiest.triangles * 4 >= total * 3, told,
+                                                 !imported.skinned && imported.has_uvs, nullptr, false, true);
             if (cut_made != nullptr) told.clear(); // (a kit's piece: never scattered)
             for (std::string& w : told) {
                 if (std::find(mesh->warnings.begin(), mesh->warnings.end(), w) == mesh->warnings.end()) {
                     mesh->warnings.push_back("drawn whole (scattered): " + std::move(w));
                 }
+            }
+            if (mesh->whole_material->alpha_cutoff > 0.0f) {
+                mesh->warnings.push_back("drawn whole (scattered): \"" + busiest.name + "\" is a cut-out and is drawn on all of "
+                                         "it, so the other materials' triangles are cut out by its map too (placed as a "
+                                         "thing of its own, each part keeps its look)");
             }
         }
     } else if (!imported.materials.empty()) {
@@ -2321,7 +2384,8 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
             mesh->warnings.push_back("most of the file has no material; entities given it take the default look unless they give one");
         } else {
             const bool maps = busiest.triangles * 4 >= total * 3;
-            mesh->material = file_material(busiest, look_path, maps, mesh->warnings);
+            mesh->material = file_material(busiest, look_path, maps, mesh->warnings, !imported.skinned && imported.has_uvs,
+                                           nullptr, false, true);
             // (Drawn whole: a Character Creator prop. Its look from the JSON beside it, never
             // hidden or cut out, as it is the entity's own.)
             if (const CcMaterial* material = maps ? cc_of(0) : nullptr) {
@@ -2364,7 +2428,7 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
         out->whole = render::Renderer::prepare_mesh(std::move(clusters));
         if (!out->whole) return fail(path + ": could not upload the mesh to the GPU");
         for (geometry::ClusterMesh& part : part_clusters) {
-            out->parts.push_back(render::Renderer::prepare_mesh(std::move(part)));
+            out->parts.push_back(render::Renderer::prepare_mesh(std::move(part), top));
             if (!out->parts.back()) return fail(path + ": could not upload the mesh's parts to the GPU");
         }
         step("tables");

@@ -5,6 +5,7 @@
 #include "giant/core/text.h"
 #include "giant/core/text_files.h"
 #include "giant/core/thread_time.h"
+#include "giant/geometry/assembly.h"
 #include "giant/geometry/fbx.h"
 #include "giant/geometry/gltf.h"
 #include "giant/texture/texture.h"
@@ -20,6 +21,9 @@ namespace giant::editor {
 namespace {
 
 constexpr u32 k_file_magic = 0x31485447; // "GTH1"
+constexpr u64 k_max_part_bytes = 256ull * 1024ull * 1024ull; // an assembly's mesh files together: no picture past it
+constexpr u64 k_max_drawn_triangles = 8'000'000;             // about, of an assembly: past it its commonest parts are thinned
+constexpr usize k_max_outline_corners = 20'000'000;          // looked at for the outline of several meshes, about
 
 u8 to_byte(float v) { return static_cast<u8>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f); }
 // Linear light to the sRGB the picture is shown in.
@@ -39,26 +43,55 @@ std::optional<std::vector<u8>> read_file(const std::filesystem::path& file) {
 
 } // namespace
 
-Thumbnail draw_mesh_thumbnail(const geometry::TriangleMesh& mesh, const std::vector<Vec3>& triangle_colors, u32 side) {
+namespace {
+
+// A mesh to draw, where `at` puts it; every `step`th of its triangles.
+struct DrawnMesh {
+    const geometry::TriangleMesh* mesh = nullptr;
+    const std::vector<Vec3>* colors = nullptr; // one a triangle (draw_mesh_thumbnail's)
+    const geometry::AssemblyPlacement* at = nullptr; // null: where it is
+    usize step = 1;
+    const std::vector<u16>* materials = nullptr; // each triangle's; only those of `only` are drawn (null: all)
+    u16 only = 0;
+};
+
+constexpr Vec3 k_no_color{0.62f, 0.62f, 0.62f}; // a triangle given none
+
+// Seen from the front, right and above; their outline as seen fitted to the picture.
+// (Stopped half way when `stop` says so: what there is by then.)
+Thumbnail draw_meshes(std::span<const DrawnMesh> meshes, u32 side, const std::atomic<bool>* stop = nullptr) {
     const u32 big = side * 2; // drawn at twice the size, averaged down: smooth edges
     Thumbnail out;
     out.side = side;
     out.rgba.assign(static_cast<usize>(side) * side * 4, 0);
-    if (mesh.vertices.empty() || mesh.indices.size() < 3 || side == 0) return out;
+    if (side == 0) return out;
 
-    // Seen from the front, right and above; its outline as seen fitted to the picture.
     const Vec3 forward = normalize_or_zero(Vec3{-0.62f, -0.42f, -0.66f}); // where the camera looks
     const Vec3 right = normalize_or_zero(cross(forward, Vec3{0.0f, 1.0f, 0.0f}));
     const Vec3 up = cross(right, forward);
     const Vec3 light = normalize_or_zero(Vec3{0.45f, 0.8f, 0.4f});
+    const auto stopped = [stop] { return stop != nullptr && stop->load(std::memory_order_relaxed); };
+    const auto put = [](const DrawnMesh& m, usize i) {
+        const Vec3 p = m.mesh->vertices[i].position;
+        return m.at == nullptr ? p : m.at->position + rotate(m.at->rotation, Vec3{p.x * m.at->scale.x, p.y * m.at->scale.y, p.z * m.at->scale.z});
+    };
+    // Past very many corners in all, the outline is found from every second, third... of the big meshes' ones.
+    usize all_corners = 0;
+    for (const DrawnMesh& m : meshes) all_corners += m.mesh->vertices.size();
+    const usize thinner = meshes.size() == 1 ? 1 : all_corners / k_max_outline_corners + 1;
     float x_lo = 1e30f, x_hi = -1e30f, y_lo = 1e30f, y_hi = -1e30f;
-    for (const geometry::Vertex& v : mesh.vertices) {
-        const float x = dot(v.position, right), y = dot(v.position, up);
-        if (!std::isfinite(x) || !std::isfinite(y)) continue;
-        x_lo = std::min(x_lo, x);
-        x_hi = std::max(x_hi, x);
-        y_lo = std::min(y_lo, y);
-        y_hi = std::max(y_hi, y);
+    for (const DrawnMesh& m : meshes) {
+        if (stopped()) return out;
+        const usize every = std::min(thinner, m.mesh->vertices.size() / 4096 + 1);
+        for (usize i = 0; i < m.mesh->vertices.size(); i += every) {
+            const Vec3 p = put(m, i);
+            const float x = dot(p, right), y = dot(p, up);
+            if (!std::isfinite(x) || !std::isfinite(y)) continue;
+            x_lo = std::min(x_lo, x);
+            x_hi = std::max(x_hi, x);
+            y_lo = std::min(y_lo, y);
+            y_hi = std::max(y_hi, y);
+        }
     }
     if (!(x_lo <= x_hi) || !(y_lo <= y_hi)) return out;
     const float extent = std::max({x_hi - x_lo, y_hi - y_lo, 1e-6f});
@@ -69,48 +102,71 @@ Thumbnail draw_mesh_thumbnail(const geometry::TriangleMesh& mesh, const std::vec
     struct Projected {
         float x, y, depth;
     };
-    std::vector<Projected> points(mesh.vertices.size());
-    for (usize i = 0; i < mesh.vertices.size(); ++i) {
-        const Vec3 p = mesh.vertices[i].position;
-        points[i] = {static_cast<float>(big) * 0.5f + (dot(p, right) - cx) * scale,
-                     static_cast<float>(big) * 0.5f - (dot(p, up) - cy) * scale, dot(p, forward)};
-    }
+    std::vector<Vec3> placed; // the mesh's corners where they are drawn, one mesh at a time
+    std::vector<Projected> points;
+    const auto project = [&](Vec3 p) {
+        return Projected{static_cast<float>(big) * 0.5f + (dot(p, right) - cx) * scale,
+                         static_cast<float>(big) * 0.5f - (dot(p, up) - cy) * scale, dot(p, forward)};
+    };
     std::vector<float> depth(static_cast<usize>(big) * big, 1e30f);
     std::vector<Vec3> color(static_cast<usize>(big) * big);
-    const usize triangles = mesh.indices.size() / 3;
-    for (usize t = 0; t < triangles; ++t) {
-        const u32 ia = mesh.indices[t * 3], ib = mesh.indices[t * 3 + 1], ic = mesh.indices[t * 3 + 2];
-        if (ia >= points.size() || ib >= points.size() || ic >= points.size()) continue;
-        const Projected a = points[ia], b = points[ib], c = points[ic];
-        if (!std::isfinite(a.x + a.y + a.depth + b.x + b.y + b.depth + c.x + c.y + c.depth)) continue;
-        const Vec3 base = t < triangle_colors.size() ? triangle_colors[t] : Vec3{0.62f, 0.62f, 0.62f};
-        if (base.x < 0.0f) continue; // left out (glass, clear shells)
-        const float area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-        if (std::abs(area) < 1e-12f) continue;
-        // Its face, lit from both sides (a model's inside shows through gaps).
-        const Vec3 pa = mesh.vertices[ia].position, pb = mesh.vertices[ib].position, pc = mesh.vertices[ic].position;
-        Vec3 n = normalize_or_zero(cross(pb - pa, pc - pa));
-        if (dot(n, forward) > 0.0f) n = -n;
-        const float lit = std::max(dot(n, light), 0.0f) * 0.85f + (0.5f + 0.5f * n.y) * 0.35f + 0.08f;
-        const Vec3 shade = base * lit;
-        const int x0 = std::max(0, static_cast<int>(std::floor(std::min({a.x, b.x, c.x}))));
-        const int x1 = std::min(static_cast<int>(big) - 1, static_cast<int>(std::ceil(std::max({a.x, b.x, c.x}))));
-        const int y0 = std::max(0, static_cast<int>(std::floor(std::min({a.y, b.y, c.y}))));
-        const int y1 = std::min(static_cast<int>(big) - 1, static_cast<int>(std::ceil(std::max({a.y, b.y, c.y}))));
-        const float inv = 1.0f / area;
-        for (int y = y0; y <= y1; ++y) {
-            const float py = static_cast<float>(y) + 0.5f;
-            for (int x = x0; x <= x1; ++x) {
-                const float px = static_cast<float>(x) + 0.5f;
-                const float w0 = ((b.x - px) * (c.y - py) - (b.y - py) * (c.x - px)) * inv;
-                const float w1 = ((c.x - px) * (a.y - py) - (c.y - py) * (a.x - px)) * inv;
-                const float w2 = 1.0f - w0 - w1;
-                if (w0 < 0.0f || w1 < 0.0f || w2 < 0.0f) continue;
-                const float d = w0 * a.depth + w1 * b.depth + w2 * c.depth;
-                const usize at = static_cast<usize>(y) * big + static_cast<usize>(x);
-                if (d >= depth[at]) continue;
-                depth[at] = d;
-                color[at] = shade;
+    u32 nth = 0;
+    for (const DrawnMesh& m : meshes) {
+        if (stopped()) return out;
+        const usize corners = m.mesh->vertices.size();
+        placed.resize(corners);
+        points.resize(corners);
+        const auto move = [&](usize i) {
+            placed[i] = put(m, i);
+            points[i] = project(placed[i]);
+        };
+        // (Thinned: only the corners its drawn triangles have.)
+        if (m.step == 1) {
+            for (usize i = 0; i < corners; ++i) move(i);
+        }
+        const std::vector<u32>& indices = m.mesh->indices;
+        const usize triangles = indices.size() / 3;
+        // (Thinned ones start apart, so that places near each other fill each other's gaps.)
+        for (usize t = m.step > 1 ? (++nth * 2654435761u >> 16) % m.step : 0; t < triangles; t += m.step) {
+            if (m.materials != nullptr && (t >= m.materials->size() || (*m.materials)[t] != m.only)) continue;
+            const u32 ia = indices[t * 3], ib = indices[t * 3 + 1], ic = indices[t * 3 + 2];
+            if (ia >= points.size() || ib >= points.size() || ic >= points.size()) continue;
+            if (m.step > 1) {
+                move(ia);
+                move(ib);
+                move(ic);
+            }
+            const Projected a = points[ia], b = points[ib], c = points[ic];
+            if (!std::isfinite(a.x + a.y + a.depth + b.x + b.y + b.depth + c.x + c.y + c.depth)) continue;
+            const Vec3 base = m.colors != nullptr && t < m.colors->size() ? (*m.colors)[t] : k_no_color;
+            if (base.x < 0.0f) continue; // left out (glass, clear shells)
+            const float area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+            if (std::abs(area) < 1e-12f) continue;
+            // Its face, lit from both sides (a model's inside shows through gaps).
+            const Vec3 pa = placed[ia], pb = placed[ib], pc = placed[ic];
+            Vec3 n = normalize_or_zero(cross(pb - pa, pc - pa));
+            if (dot(n, forward) > 0.0f) n = -n;
+            const float lit = std::max(dot(n, light), 0.0f) * 0.85f + (0.5f + 0.5f * n.y) * 0.35f + 0.08f;
+            const Vec3 shade = base * lit;
+            const int x0 = std::max(0, static_cast<int>(std::floor(std::min({a.x, b.x, c.x}))));
+            const int x1 = std::min(static_cast<int>(big) - 1, static_cast<int>(std::ceil(std::max({a.x, b.x, c.x}))));
+            const int y0 = std::max(0, static_cast<int>(std::floor(std::min({a.y, b.y, c.y}))));
+            const int y1 = std::min(static_cast<int>(big) - 1, static_cast<int>(std::ceil(std::max({a.y, b.y, c.y}))));
+            const float inv = 1.0f / area;
+            for (int y = y0; y <= y1; ++y) {
+                const float py = static_cast<float>(y) + 0.5f;
+                for (int x = x0; x <= x1; ++x) {
+                    const float px = static_cast<float>(x) + 0.5f;
+                    const float w0 = ((b.x - px) * (c.y - py) - (b.y - py) * (c.x - px)) * inv;
+                    const float w1 = ((c.x - px) * (a.y - py) - (c.y - py) * (a.x - px)) * inv;
+                    const float w2 = 1.0f - w0 - w1;
+                    if (w0 < 0.0f || w1 < 0.0f || w2 < 0.0f) continue;
+                    const float d = w0 * a.depth + w1 * b.depth + w2 * c.depth;
+                    const usize at = static_cast<usize>(y) * big + static_cast<usize>(x);
+                    if (d >= depth[at]) continue;
+                    depth[at] = d;
+                    color[at] = shade;
+                }
             }
         }
     }
@@ -138,6 +194,13 @@ Thumbnail draw_mesh_thumbnail(const geometry::TriangleMesh& mesh, const std::vec
         }
     }
     return out;
+}
+
+} // namespace
+
+Thumbnail draw_mesh_thumbnail(const geometry::TriangleMesh& mesh, const std::vector<Vec3>& triangle_colors, u32 side) {
+    const DrawnMesh one{&mesh, &triangle_colors, nullptr, 1, nullptr, 0};
+    return draw_meshes({&one, 1}, side);
 }
 
 Thumbnail shrink_image(u32 width, u32 height, const std::vector<u8>& rgba, u32 side) {
@@ -209,26 +272,39 @@ std::optional<Vec3> average_color(const std::filesystem::path& model, const geom
 
 } // namespace
 
-std::optional<Thumbnail> model_thumbnail(const std::filesystem::path& file, std::string& error) {
-    const std::string ext = ascii_lower(path_to_utf8(file.extension()));
-    const geometry::ImportResult imported = ext == ".fbx" ? geometry::import_fbx_file(file) : geometry::import_gltf_file(file);
-    if (!imported.ok()) {
-        error = imported.error;
-        return std::nullopt;
-    }
-    // Each material's colour: its base colour times its colour map's average (a few maps read, small ones
-    // first is not known: the first 8), glass and other see-through shells left out.
+namespace {
+
+geometry::ImportResult import_model(const std::filesystem::path& file) {
+    return geometry::is_fbx_path(file) ? geometry::import_fbx_file(file) : geometry::import_gltf_file(file);
+}
+
+// The colour maps' averages read for a picture, each map once (a tree's branches share theirs), a few at most.
+struct MapColors {
+    std::unordered_map<std::string, std::optional<Vec3>> averages;
+    bool missing = false; // one could not be read
+};
+constexpr usize k_max_maps = 8;
+
+// Each triangle's colour: its material's base colour times its colour map's average, glass and other see-through
+// shells left out (not a plant's with a colour map: its leaves, drawn cut out, as the editor does).
+std::vector<Vec3> model_colors(const std::filesystem::path& file, const geometry::ImportResult& imported, MapColors& maps, bool plant) {
     std::vector<Vec3> material_colors;
-    usize maps_read = 0;
     for (const geometry::ImportedMaterial& m : imported.materials) {
         Vec3 c = m.base_color;
-        if (m.blended) {
+        if (m.blended && !(plant && !m.base_color_image.empty())) {
             material_colors.push_back({-1.0f, 0.0f, 0.0f});
             continue;
         }
-        if (!m.base_color_image.empty() && maps_read < 8) {
-            ++maps_read;
-            if (const std::optional<Vec3> average = average_color(file, m.base_color_image)) c = {c.x * average->x, c.y * average->y, c.z * average->z};
+        if (!m.base_color_image.empty()) {
+            const std::string map = m.base_color_image.embedded >= 0
+                                        ? path_to_utf8(file) + "#" + std::to_string(m.base_color_image.embedded)
+                                        : path_to_utf8((file.parent_path() / path_from_utf8(m.base_color_image.path)).lexically_normal());
+            auto known = maps.averages.find(map);
+            if (known == maps.averages.end() && maps.averages.size() < k_max_maps) {
+                known = maps.averages.emplace(map, average_color(file, m.base_color_image)).first;
+                maps.missing |= !known->second;
+            }
+            if (known != maps.averages.end() && known->second) c = {c.x * known->second->x, c.y * known->second->y, c.z * known->second->z};
         }
         material_colors.push_back(c);
     }
@@ -237,7 +313,147 @@ std::optional<Thumbnail> model_thumbnail(const std::filesystem::path& file, std:
     for (const u16 m : imported.triangle_materials) {
         colors.push_back(m < material_colors.size() ? material_colors[m] : Vec3{0.8f, 0.8f, 0.8f});
     }
-    return draw_mesh_thumbnail(imported.mesh, colors, k_thumbnail_side);
+    return colors;
+}
+
+} // namespace
+
+std::optional<Thumbnail> model_thumbnail(const std::filesystem::path& file, std::string& error) {
+    const geometry::ImportResult imported = import_model(file);
+    if (!imported.ok()) {
+        error = imported.error;
+        return std::nullopt;
+    }
+    MapColors maps;
+    return draw_mesh_thumbnail(imported.mesh, model_colors(file, imported, maps, false), k_thumbnail_side);
+}
+
+namespace {
+
+// Where a part's mesh file is, or none: beside the assembly or in a folder under it only, as the editor takes them.
+std::optional<std::filesystem::path> part_file(const std::filesystem::path& assembly, const geometry::AssemblyFilePart& part) {
+    const std::filesystem::path relative = path_from_utf8(part.mesh).lexically_normal();
+    if (relative.empty() || relative.is_absolute() || relative.has_root_path() || *relative.begin() == "..") return std::nullopt;
+    return assembly.parent_path() / relative;
+}
+
+} // namespace
+
+u64 assembly_stamp(const std::filesystem::path& file) {
+    u64 h = fnv1a("");
+    const std::optional<std::vector<u8>> text = read_file(file);
+    if (!text) return h;
+    const geometry::AssemblyFileResult read =
+        geometry::parse_assembly_file({reinterpret_cast<const char*>(text->data()), text->size()});
+    std::string last;
+    for (const geometry::AssemblyFilePart& part : read.file.parts) {
+        const std::optional<std::filesystem::path> mesh = part.mesh == last ? std::nullopt : part_file(file, part);
+        last = part.mesh;
+        if (!mesh) continue;
+        std::error_code e;
+        const auto size = std::filesystem::file_size(*mesh, e);
+        const auto time = std::filesystem::last_write_time(*mesh, e).time_since_epoch().count();
+        h = fnv1a(part.mesh + "|" + (e ? std::string("none") : std::to_string(size) + ":" + std::to_string(time)), h);
+    }
+    return h;
+}
+
+std::optional<Thumbnail> assembly_thumbnail(const std::filesystem::path& file, std::string& error, const std::atomic<bool>* stop) {
+    const std::optional<std::vector<u8>> text = read_file(file);
+    if (!text) {
+        error = "cannot be read";
+        return std::nullopt;
+    }
+    const geometry::AssemblyFileResult read =
+        geometry::parse_assembly_file({reinterpret_cast<const char*>(text->data()), text->size()});
+    if (!read.error.empty()) {
+        error = read.error;
+        return std::nullopt;
+    }
+    // Each mesh file once, however many parts are of it; each part its own material's triangles of it.
+    struct File {
+        geometry::ImportResult imported;
+        std::vector<Vec3> colors;
+    };
+    struct Part {
+        const File* file = nullptr;
+        std::optional<u16> only; // its material in the file (none: all of it)
+        u64 triangles = 0;       // at each place
+        u64 places = 0;
+    };
+    std::unordered_map<std::string, File> files; // (its values stay where they are)
+    std::vector<Part> parts(read.file.parts.size());
+    MapColors maps;
+    u64 bytes = 0;
+    for (usize i = 0; i < parts.size(); ++i) {
+        const geometry::AssemblyFilePart& part = read.file.parts[i];
+        const auto [it, fresh] = files.try_emplace(part.mesh);
+        File& f = it->second;
+        if (fresh) {
+            const std::optional<std::filesystem::path> mesh = part_file(file, part);
+            if (!mesh) {
+                error = "part \"" + part.name + "\" (" + part.mesh + "): meshes must be beside the assembly file or in a folder under it";
+                return std::nullopt;
+            }
+            if (stop != nullptr && stop->load()) {
+                error = "stopped";
+                return std::nullopt;
+            }
+            const auto count = [&bytes](const std::filesystem::path& f_) {
+                std::error_code size_error;
+                const u64 size = static_cast<u64>(std::filesystem::file_size(f_, size_error));
+                if (!size_error) bytes += size;
+            };
+            count(*mesh);
+            if (!geometry::is_fbx_path(*mesh)) {
+                for (const std::filesystem::path& buffer : geometry::gltf_buffer_files(*mesh)) count(buffer);
+            }
+            if (bytes > k_max_part_bytes) {
+                error = "its parts are too big for a picture";
+                return std::nullopt;
+            }
+            f.imported = import_model(*mesh);
+            if (!f.imported.ok()) {
+                error = "part \"" + part.name + "\" (" + part.mesh + "): " + f.imported.error;
+                return std::nullopt;
+            }
+            f.colors = model_colors(*mesh, f.imported, maps, true);
+        }
+        Part& p = parts[i];
+        p.file = &f;
+        p.triangles = f.imported.mesh.indices.size() / 3;
+        const std::vector<geometry::ImportedMaterial>& materials = f.imported.materials;
+        const auto own = std::find_if(materials.begin(), materials.end(), [&](const geometry::ImportedMaterial& m) { return m.name == part.material; });
+        if (!part.material.empty() && own != materials.end()) {
+            p.only = static_cast<u16>(own - materials.begin());
+            p.triangles = own->triangles;
+        }
+    }
+    // A picture this small shows no more for more of them: a part whose places pass its share is thinned (a trunk
+    // placed once and big enough to pass it has triangles far smaller than a texel).
+    for (const geometry::AssemblyPlacement& at : read.file.placements) ++parts[at.part].places;
+    u64 triangles = 0;
+    for (const Part& p : parts) triangles += p.triangles * p.places;
+    if (triangles == 0) {
+        error = "nothing is placed";
+        return std::nullopt;
+    }
+    const u64 share = triangles <= k_max_drawn_triangles ? triangles : std::max<u64>(k_max_drawn_triangles / parts.size(), 1);
+    std::vector<DrawnMesh> drawn;
+    drawn.reserve(read.file.placements.size());
+    for (const geometry::AssemblyPlacement& at : read.file.placements) {
+        const Part& p = parts[at.part];
+        const usize step = static_cast<usize>((p.triangles * p.places + share - 1) / share);
+        drawn.push_back({&p.file->imported.mesh, &p.file->colors, &at, std::max<usize>(step, 1),
+                         p.only ? &p.file->imported.triangle_materials : nullptr, p.only.value_or(0)});
+    }
+    Thumbnail out = draw_meshes(drawn, k_thumbnail_side, stop);
+    if (stop != nullptr && stop->load()) {
+        error = "stopped";
+        return std::nullopt;
+    }
+    out.keep = !maps.missing;
+    return out;
 }
 
 std::optional<Thumbnail> texture_thumbnail(const std::filesystem::path& file, std::string& error) {
@@ -367,6 +583,7 @@ Thumbnails::Thumbnails(rhi::Device* device, std::filesystem::path cache)
     (void)add_maker("texture", texture_thumbnail);
     (void)add_maker("hdr", hdr_thumbnail);
     (void)add_maker("sound", sound_thumbnail);
+    (void)add_maker("assembly", [this](const std::filesystem::path& file, std::string& error) { return assembly_thumbnail(file, error, &m_stop); });
     m_slots.assign(static_cast<usize>(k_pages) * k_slots_per_page, 0);
     if (!m_cache.empty()) {
         // The disk cache cut back to 3/4 of its most, oldest first (on the worker).
@@ -417,7 +634,13 @@ ThumbnailRef Thumbnails::get(const std::filesystem::path& root, const AssetEntry
     auto [it, fresh] = m_entries.try_emplace(k);
     Entry& e = it->second;
     e.used = m_frame;
-    if (fresh) {
+    bool ask = fresh;
+    // One that failed is tried again now and then while it is looked at: its files may still have been arriving.
+    if (e.state == State::failed && e.tries < k_tries && e.failed + k_retry_frames <= m_frame) {
+        e.state = State::wanted;
+        ask = true;
+    }
+    if (ask) {
         {
             const std::lock_guard lock(m_mutex);
             const bool maker_may = m_makers.contains(type) && entry.bytes <= k_max_file_bytes; // (the fallback too)
@@ -452,7 +675,7 @@ void Thumbnails::work() {
         }
         Done done{job.key, std::nullopt};
         try {
-            const std::filesystem::path cached = m_cache.empty() ? std::filesystem::path{} : m_cache / thumbnail_file_name(job.key);
+            const std::filesystem::path cached = m_cache.empty() ? std::filesystem::path{} : m_cache / thumbnail_file_name(job.type == "assembly" ? job.key ^ assembly_stamp(job.file) : job.key);
             if (!cached.empty()) {
                 if (const std::optional<std::vector<u8>> bytes = read_file(cached)) {
                     done.picture = read_thumbnail_file(*bytes);
@@ -469,7 +692,7 @@ void Thumbnails::work() {
                 if (done.picture && done.picture->side != k_thumbnail_side) done.picture.reset();
                 if (done.picture) {
                     m_made.fetch_add(1);
-                    if (!cached.empty()) {
+                    if (!cached.empty() && done.picture->keep) {
                         std::error_code dir_error;
                         std::filesystem::create_directories(m_cache, dir_error);
                         // Written beside, then renamed: a picture half written is never read back.
@@ -503,6 +726,8 @@ void Thumbnails::take_done() {
         if (it == m_entries.end()) continue; // forgotten meanwhile
         if (!d.picture) {
             it->second.state = State::failed;
+            it->second.failed = m_frame;
+            ++it->second.tries;
             continue;
         }
         it->second.picture = std::move(*d.picture);
