@@ -774,6 +774,7 @@ bool Renderer::init() {
     pipelines.compute(m_ao_gtao, shaders::ao_gtao_cs(), "ambient occlusion");
     pipelines.compute(m_bounce_pass, shaders::resolve_bounce_cs(), "bounce light at half size");
     pipelines.compute(m_sun_pass, shaders::resolve_sun_cs(), "sun shadows in a pass of their own");
+    pipelines.compute(m_sun_view_pass, shaders::resolve_sun_view_cs(), "sun shadows: how they were found");
     pipelines.compute(m_edge_reset, shaders::resolve_edge_reset_cs(), "edge surfaces: list emptied");
     pipelines.compute(m_edge_args, shaders::resolve_edge_args_cs(), "edge surfaces: counted");
     pipelines.compute(m_edge_shade, shaders::resolve_edges_cs(), "edge surfaces: shaded");
@@ -1157,7 +1158,7 @@ bool Renderer::init() {
           m_reflect, m_resolve_direct, m_shadow_vertex, m_shadow_clear_pages, m_shadow_clear_words, m_lamp_bounds_faces, m_light_clear,
           m_light_voxels, m_sky_view_pass, m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass,
           m_sky_multi_pass, m_sky_aerial_pass, m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram,
-          m_bloom_down, m_dof_pass, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy,
+          m_bloom_down, m_dof_pass, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_sun_view_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy,
           m_water, m_water_sea, m_water_lip, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
           m_resolve_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front, m_hair_shadow_sums,
           m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass, m_glass}) {
@@ -7807,13 +7808,6 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // The sun's shadows likewise (in the shadow views it hands on how its lookup went).
     // (No memory for its texture: the sun with no shadows on it, until the next size.)
     const bool sun_pass = m_shadows_on && lit_view && m_sun_shadow.valid();
-    if (sun_pass && shadow_view && !m_sun_view_pass.valid()) {
-        // (Made when a shadow view is first looked at: a debug view's shader is no part of a start.)
-        rhi::ComputePipelineDesc seen;
-        seen.compute = shaders::resolve_sun_view_cs();
-        seen.name = "sun shadows: how they were found";
-        m_sun_view_pass = m_device.create_pipeline(seen);
-    }
     extras.sun = sun_pass ? m_device.read_descriptor(m_sun_shadow) : data.frame.descriptor;
     extras.sun_on = sun_pass ? 1u : 0u;
     m_stats.sun_pass = sun_pass;
@@ -7894,13 +7888,13 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
         }
     }
     if (sun_pass) {
-        // (resolve.slang's cs_sun, the same way; with the edge pass on, it lists the edge
+        // (resolve.slang's cs_sun, or cs_sun_view in the shadow views, the same way; with the edge pass on, it lists the edge
         // pixels' other surfaces too.)
         cmd.begin_timing("sun shadows");
         cmd.barrier(m_sun_shadow, rhi::ResourceState::shader_write);
         gpu::ResolvePush sun = push;
         sun.behind = m_device.write_descriptor(m_sun_shadow);
-        cmd.set_pipeline(shadow_view && m_sun_view_pass.valid() ? m_sun_view_pass : m_sun_pass);
+        cmd.set_pipeline(shadow_view ? m_sun_view_pass : m_sun_pass);
         cmd.push(sun);
         cmd.dispatch((m_width + 7) / 8, (m_height + 7) / 8);
         cmd.barrier(m_sun_shadow, rhi::ResourceState::shader_read);
