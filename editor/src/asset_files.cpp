@@ -37,7 +37,11 @@ bool names_in(const world::MaterialMaps& m, const std::string& from) {
 }
 bool names_in(const world::Material& m, const std::string& from) {
     return names_in(m.maps, from) || (m.skin && (renamed_path(m.skin->detail_normal, from, from) || renamed_path(m.skin->displacement, from, from) ||
-                                            renamed_path(m.skin->transmission_map, from, from)));
+                                            renamed_path(m.skin->transmission_map, from, from) ||
+                                            renamed_path(m.skin->shine.mask, from, from) || renamed_path(m.skin->shine.cavity_map, from, from) ||
+                                            std::any_of(m.skin->shine.areas.begin(), m.skin->shine.areas.end(), [&from](const world::SkinShineArea& a) {
+                                                return renamed_path(a.mask, from, from).has_value();
+                                            })));
 }
 bool names_in(const world::Entity& e, const std::string& from) {
     if (renamed_path(e.mesh, from, from) || renamed_path(e.hair.file, from, from) || names_in(e.material, from)) return true;
@@ -58,6 +62,9 @@ usize rename_material(world::Material& m, const std::string& from, const std::st
         n += rename_one(m.skin->detail_normal, from, to);
         n += rename_one(m.skin->displacement, from, to);
         n += rename_one(m.skin->transmission_map, from, to);
+        n += rename_one(m.skin->shine.mask, from, to);
+        n += rename_one(m.skin->shine.cavity_map, from, to);
+        for (world::SkinShineArea& a : m.skin->shine.areas) n += rename_one(a.mask, from, to);
     }
     return n;
 }
@@ -89,10 +96,10 @@ usize rename_asset_paths(world::Scene& scene, const std::string& from, const std
         n += here;
     }
     for (world::Kit& k : scene.kits) {
-        for (world::KitPiece& p : k.pieces) {
+        world::each_piece(k, [&](world::KitPiece& p) {
             n += rename_one(p.mesh, from, to);
             n += rename_material(p.material, from, to);
-        }
+        });
     }
     for (world::Prefab& prefab : scene.prefabs) {
         for (world::Entity& part : prefab.parts) {
@@ -122,6 +129,7 @@ usize rename_asset_paths(world::Scene& scene, const std::string& from, const std
     }
     if (in_animations > 0) scene.set_character_animations(std::move(animations));
     n += in_animations;
+    for (world::UiFont& font : scene.ui_fonts) n += rename_one(font.path, from, to);
     for (world::RecipeStep& step : scene.recipe.steps) n += rename_one(step.file, from, to); // height maps
     for (world::TerrainLayer& layer : scene.terrain.material.layers) {
         n += rename_maps(layer.maps, from, to);

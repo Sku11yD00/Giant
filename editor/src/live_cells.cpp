@@ -24,7 +24,8 @@ bool moved_off(const world::Transform& pose, const world::Transform& kept) {
 } // namespace
 
 void live_cells(const world::Scene& scene, std::span<const LiveSource> sources, const LivePieces* pieces,
-                std::unordered_set<world::CellCoord, world::CellCoordHash>& out) {
+                std::unordered_set<world::CellCoord, world::CellCoordHash>& out,
+                const std::function<bool(world::EntityId)>& as_kept) {
     out.clear();
     for (const LiveSource& source : sources) {
         if (source.poses == nullptr) continue;
@@ -49,11 +50,22 @@ void live_cells(const world::Scene& scene, std::span<const LiveSource> sources, 
     if (pieces == nullptr) return;
     for (const auto& [id, list] : *pieces) {
         const world::Entity* e = scene.find(id);
-        if (e == nullptr || list.empty()) continue;
+        if (e == nullptr || list.empty() || (as_kept && as_kept(id))) continue;
         out.insert(world::cell_of(e->transform.position));
         for (const sim::PiecePose& piece : list) {
             if (in_world(piece.at.position)) out.insert(world::cell_of(piece.at.position));
         }
+    }
+}
+
+void hold_places(const world::Scene& scene, std::span<const LivePlace> places,
+                 std::unordered_set<world::CellCoord, world::CellCoordHash>& out) {
+    world::EntityId last = 0;
+    for (const LivePlace& p : places) {
+        if (in_world(p.at)) out.insert(world::cell_of(p.at));
+        if (p.on == 0 || p.on == last) continue; // (a house's many pieces, one after another)
+        last = p.on;
+        if (const world::Entity* e = scene.find(p.on); e != nullptr && in_world(e->transform.position)) out.insert(world::cell_of(e->transform.position));
     }
 }
 

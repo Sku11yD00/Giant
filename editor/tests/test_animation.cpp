@@ -5,6 +5,7 @@
 #include "../src/game_ui.h"
 #include "../src/editor_commands.h"
 #include "../src/footfall_state.h"
+#include "../src/footprint_trail.h"
 #include "../src/growth_state.h"
 #include "../src/hit_targets.h"
 #include "../src/lip_shapes.h"
@@ -3096,4 +3097,53 @@ GIANT_TEST("animation: set_swell scales named joints over the pose, passes over 
     GIANT_CHECK(f.animation->set_swell(arm, {}) && a->swell.empty());
     f.frame_step(0.0);
     GIANT_CHECK(near(column(a->model[1]), before));
+}
+
+GIANT_TEST("animation: footprints follow the characters with soles near the camera, and only those") {
+    Fixture f;
+    // The reacher (feet and their soles), standing on ground at its feet.
+    const std::filesystem::path path = std::filesystem::temp_directory_path() / "giant_animation_tests" / "reacher.glb";
+    std::filesystem::create_directories(path.parent_path());
+    const std::vector<u8> bytes = geometry::testing::skinned_reacher();
+    std::ofstream(path, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    f.arm = path.generic_string();
+    f.state.scene.terrain.set_samples(64);
+    for (i32 z = -1; z <= 0; ++z) {
+        for (i32 x = -1; x <= 0; ++x) f.state.scene.terrain.set({x, z}, world::Terrain::Heights(64 * 64, 0.0f));
+    }
+    const world::EntityId id = f.add_arm();
+    f.arm = walker_file(); // (no soles: never followed)
+    const world::EntityId plain = f.add_arm(2.0);
+    GIANT_CHECK(f.run("set_animation", {{"id", id}, {"clip", "idle"}}).ok);
+    GIANT_CHECK(f.run("set_animation", {{"id", plain}, {"clip", "walk"}}).ok);
+    FootprintTrail trail;
+    const auto frames = [&](const DVec3& eye, int count) {
+        for (int i = 0; i < count; ++i) {
+            f.frame_step(1.0 / 30.0);
+            trail.update(f.state.scene, f.animation.get(), nullptr, nullptr, std::nullopt, eye, {}, true, 1, 1.0 / 30.0);
+        }
+    };
+    frames({0.0, 2.0, 5.0}, 10);
+    const AnimationState::Animated* reacher = f.animation->find(id);
+    GIANT_CHECK(reacher != nullptr && reacher->skinned != nullptr && reacher->skinned->soles.size() == 2);
+    // Shown to the editor (the character's Animation card): its soles found, the plain walker's none.
+    GIANT_CHECK(f.run("get_animation", {{"id", id}}).value["soles"].get<int>() == 2);
+    GIANT_CHECK(f.run("get_animation", {{"id", plain}}).value["soles"].get<int>() == 0);
+    GIANT_CHECK(trail.tracked() == 1);
+    // Standing (its feet never lifted): none put down.
+    GIANT_CHECK(trail.prints().empty());
+    // Far off: followed no more.
+    frames({200.0, 2.0, 200.0}, 2);
+    GIANT_CHECK(trail.tracked() == 0);
+    // Walked off while simulating (its walker's pose; the scene keeps where it started): followed
+    // where it is drawn, not where the scene has it.
+    DrawnPoseMaps::Map walked;
+    world::Transform there = f.state.scene.find(id)->transform;
+    there.position = {200.0, 0.0, 200.0};
+    walked[id] = there;
+    trail.drawn.walkers = &walked;
+    frames({200.0, 2.0, 200.0}, 2);
+    GIANT_CHECK(trail.tracked() == 1);
+    frames({0.0, 2.0, 5.0}, 2);
+    GIANT_CHECK(trail.tracked() == 0);
 }

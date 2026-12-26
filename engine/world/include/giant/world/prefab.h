@@ -58,6 +58,18 @@ void copy_prefab_field(PrefabField field, const Entity& from, Entity& to);
 Entity prefab_member(const Entity& part, const PrefabLink& link, const Entity* own = nullptr, PrefabFields keep = 0);
 // `entity` as a part: its place relative to `origin`, no id, no link.
 Entity prefab_part(const Entity& entity, const Transform& origin, u64 key);
+// The ends of `rope` tied to one of `members` (each an entity's id and its part's key) tied to that part
+// instead: a part, or a member, whose rope goes with its own instance. And back: tied to the entity that
+// is that part.
+struct PartOf {
+    EntityId id = 0;
+    u64 part = 0;
+};
+void tie_to_parts(RopeSettings& rope, std::span<const PartOf> members);
+void tie_to_entities(RopeSettings& rope, std::span<const PartOf> members);
+// The entity an end of the rope `rope` is tied to: its id, 0 for one not tied or whose part is not there.
+// (A tie by part looks through the scene's list.)
+EntityId tied_to(const Scene& scene, const Entity& rope, const RopeTie& tie);
 // The key a new part takes: never one used before (Prefab::next_key, past every key in use).
 u64 next_part_key(const Prefab& prefab);
 const Entity* find_part(const Prefab& prefab, u64 key);

@@ -93,6 +93,10 @@ GIANT_TEST("decals: a wet decal keeps its shape; unknown shapes are cracks") {
     Decal d;
     d.shape = DecalShape::wet;
     GIANT_CHECK(to_gpu(d, {}).shape == 5);
+    d.shape = DecalShape::web;
+    GIANT_CHECK(to_gpu(d, {}).shape == 8);
+    d.shape = DecalShape::fracture;
+    GIANT_CHECK(to_gpu(d, {}).shape == 9);
     d.shape = static_cast<DecalShape>(40);
     GIANT_CHECK(to_gpu(d, {}).shape == static_cast<u32>(DecalShape::cracks));
 }
@@ -114,6 +118,50 @@ GIANT_TEST("decals: a hole's depth rides in the shape's high bits, in centimetre
     GIANT_CHECK(to_gpu(d, {}).shape == 0);
     d.depth = 0.004f; // (under half a centimetre: flat)
     GIANT_CHECK(to_gpu(d, {}).shape == 0);
+}
+
+GIANT_TEST("decals: a press (a print) is marked, its depth in millimetres; only an image with its height map presses") {
+    Decal d;
+    d.shape = DecalShape::image;
+    d.press = true;
+    d.depth = 0.0123f;
+    const DecalTexture texture = [](TextureId id, bool, float) { return id + 100; };
+    gpu::Decal g = to_gpu(d, {}, texture, 64.0f); // (no height map: neither sunk nor a press, and shows nothing)
+    GIANT_CHECK(g.shape == static_cast<u32>(DecalShape::image) && g.color_opacity[3] == 0.0f);
+    // Its picture gone (no descriptor): nothing shown, not a grey card.
+    d.height_map = 7;
+    const DecalTexture gone = [](TextureId, bool, float) { return rhi::k_no_descriptor; };
+    GIANT_CHECK(to_gpu(d, {}, gone, 64.0f).color_opacity[3] == 0.0f);
+    d.height_map = k_no_texture;
+    d.height_map = 7;
+    g = to_gpu(d, {}, texture, 64.0f);
+    GIANT_CHECK((g.shape & 0xffu) == static_cast<u32>(DecalShape::image) && (g.shape & k_decal_press_bit) != 0 && (g.shape >> 16) == 12);
+    d.depth = 1000.0f; // (held to the most a press holds)
+    GIANT_CHECK((to_gpu(d, {}, texture, 64.0f).shape >> 16) == static_cast<u32>(k_max_press_depth * 1000.0f));
+    d.depth = NAN;
+    GIANT_CHECK((to_gpu(d, {}, texture, 64.0f).shape >> 16) == 0);
+    // Not a press: a hole's centimetres, no mark.
+    GIANT_CHECK(to_gpu(d, {}, texture, 64.0f).color_opacity[3] > 0.0f);
+    d.press = false;
+    d.depth = 0.2f;
+    g = to_gpu(d, {}, texture, 64.0f);
+    GIANT_CHECK((g.shape & k_decal_press_bit) == 0 && (g.shape >> 16) == 20);
+    // Another shape marked a press: not one.
+    d.shape = DecalShape::disc;
+    d.press = true;
+    GIANT_CHECK((to_gpu(d, {}).shape & k_decal_press_bit) == 0 && (to_gpu(d, {}).shape >> 16) == 20);
+    // A print with no picture is not even binned.
+    const Camera cam(64, 64);
+    std::vector<Decal> prints(2);
+    for (Decal& p : prints) {
+        p.position = {0.0, 0.0, -10.0};
+        p.shape = DecalShape::image;
+        p.press = true;
+    }
+    prints[1].height_map = 3;
+    DecalBins bins;
+    bin_decals(prints, {}, cam.view_proj, cam.frustum, 64, 64, bins, texture);
+    GIANT_CHECK(bins.decals.size() == 1 && (bins.decals[0].shape & k_decal_press_bit) != 0);
 }
 
 GIANT_TEST("decals: an image keeps its shape and takes its maps' descriptors, the colour map as sRGB; it sinks only with a height map") {
@@ -210,6 +258,30 @@ GIANT_TEST("decals: limits drop decals, not the frame") {
     GIANT_CHECK(bins.overflow);
     GIANT_CHECK(bins.entries.size() <= k_max_decal_entries);
     GIANT_CHECK(!bins.decals.empty());
+}
+
+GIANT_TEST("decals: a picture larger than the screen has the screen's tiles and room for as many") {
+    std::vector<Decal> decals(100);
+    for (Decal& d : decals) d.size = {50.0f, 50.0f, 50.0f}; // each covers the screen
+    const Camera small(1920, 1080);
+    DecalBins screen, large;
+    bin_decals(decals, {}, small.view_proj, small.frustum, 1920, 1080, screen);
+    GIANT_CHECK(!screen.overflow && screen.decals.size() == 100);
+    for (const u32 halvings : {1u, 2u, 3u}) {
+        const Camera cam(1920u << halvings, 1080u << halvings);
+        bin_decals(decals, {}, cam.view_proj, cam.frustum, 1920u << halvings, 1080u << halvings, large, {}, halvings);
+        GIANT_CHECK(!large.overflow && large.halvings == halvings && large.columns == screen.columns && large.rows == screen.rows);
+        GIANT_CHECK(large.tiles == screen.tiles && large.entries == screen.entries);
+    }
+    // Small ones, each in the tiles of the pixels it covers, at whatever size.
+    for (usize i = 0; i < decals.size(); ++i) {
+        decals[i].size = {0.4f, 0.4f, 0.4f};
+        decals[i].position = {double(i % 10) - 4.5, double(i / 10) * 0.5 - 2.25, -10.0};
+    }
+    bin_decals(decals, {}, small.view_proj, small.frustum, 1920, 1080, screen);
+    const Camera cam(1920 * 4, 1080 * 4);
+    bin_decals(decals, {}, cam.view_proj, cam.frustum, 1920 * 4, 1080 * 4, large, {}, 2);
+    GIANT_CHECK(screen.decals.size() == 100 && large.tiles == screen.tiles && large.entries == screen.entries);
 }
 
 GIANT_TEST("decals: materials and decals reach the frame; draw calls stay the same") {
