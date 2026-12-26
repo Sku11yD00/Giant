@@ -366,6 +366,38 @@ GIANT_TEST("ui glyphs: a screen laid out before its letters came is laid out aga
     std::filesystem::remove(path_from_utf8(boxes));
 }
 
+GIANT_TEST("ui glyphs: a typeface asked for by name; what it has not, the letters of the alphabet too, from the fonts behind it") {
+    // A font of boxes for Chinese alone: its Latin comes from the engine's.
+    std::string error;
+    const std::shared_ptr<const FontFace> only = FontFace::open(box_font(0x4E00, 50), 0, error);
+    GIANT_CHECK(only != nullptr);
+    const std::unique_ptr<Font> title = Font::load(only, error, {});
+    const std::unique_ptr<Font> text = new_font();
+    GIANT_CHECK(title != nullptr);
+    if (title == nullptr) return;
+    JobSystem jobs(2);
+    GlyphMaker maker(jobs);
+    maker.set_files(*title, {}, {title->face(), text->face()}); // (its own is not tried twice)
+    text->set_named({{"title", title.get()}});
+    GIANT_CHECK(&text->named("title") == title.get() && &text->named("x") == text.get() && &text->named("") == text.get());
+    Values values;
+    const std::unique_ptr<Screen> screen = Screen::load(R"({"type": "panel", "children": [{"type": "text", "id": "t", "text": "Abé 一", "font": "title", "font_size": 40}]})", error);
+    GIANT_CHECK(screen != nullptr);
+    if (screen == nullptr) return;
+    screen->lay_out(*text, values, {1280, 720}, 1.0f);
+    settle(maker, *title);
+    screen->lay_out(*text, values, {1280, 720}, 1.0f);
+    for (const char32_t c : std::u32string_view(U"Abé一")) GIANT_CHECK(title->has(c) && !title->glyph(c).empty);
+    TextStyle style;
+    style.size = 40.0f;
+    GIANT_CHECK(std::fabs(screen->find("t")->rect.w - measure(*title, "Abé 一", style).x) < 0.01f);
+    // (The same letters, by the em.)
+    GIANT_CHECK(std::fabs(title->glyph(U'A').advance / title->em() - text->glyph(U'A').advance / text->em()) < 0.01f);
+    const u64 before = text->changes();
+    text->set_named({});
+    GIANT_CHECK(text->changes() > before && &text->named("title") == text.get());
+}
+
 GIANT_TEST("ui glyphs: a font file cut short anywhere is refused or drawn, never read past its end") {
     const std::span<const u8> whole = default_font_ttf();
     int refused = 0;

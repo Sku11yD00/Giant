@@ -1116,6 +1116,19 @@ std::string string_key_problem(std::string_view key);
 std::string string_text_problem(std::string_view text);
 std::string language_problem(const Language& language); // all of its own (not whether its code is taken)
 
+// A typeface of the game's UI: a font file of the game's by the `name` a
+// screen's widget asks for it ("font": "title"). The one named "text" is what
+// everything with no font named is written in, instead of the engine's own.
+struct UiFont {
+    std::string name;
+    std::string path; // of a .ttf, .otf or .ttc, as a mesh's
+    bool operator==(const UiFont&) const = default;
+};
+inline constexpr usize k_max_ui_fonts = 8;
+inline constexpr usize k_max_ui_font_name = 32; // bytes: lower-case letters, digits and '_'
+inline constexpr std::string_view k_text_font = "text";
+std::string ui_font_problem(const UiFont& font); // (empty: nothing; not whether the file is there)
+
 // A trigger zone (Godot's Area3D, s&box's trigger): a box or a sphere in the
 // world that runs commands when something goes in (`on_enter`) or comes out
 // (`on_exit`) while the world is played: a door that opens as the player
@@ -1622,6 +1635,8 @@ public:
     // compares that and the scene's generation, not every string, each frame).
     std::vector<Language> languages;
     u64 languages_revision = 0; // (not saved)
+    // The game UI's typefaces, at most k_max_ui_fonts, each name once (not tracked: compare).
+    std::vector<UiFont> ui_fonts;
     // Trigger zones, by name in creation order (not tracked: compare).
     std::vector<TriggerZone> triggers;
     // Use points, by name in creation order (not tracked: compare).
@@ -1792,6 +1807,7 @@ struct WorldIndex {
     std::vector<CameraRig> camera_rigs;
     std::vector<KeyBind> key_binds;
     std::vector<Language> languages;
+    std::vector<UiFont> ui_fonts;
     std::vector<TriggerZone> triggers;
     std::vector<UsePoint> uses;
     std::vector<NavLink> nav_links;

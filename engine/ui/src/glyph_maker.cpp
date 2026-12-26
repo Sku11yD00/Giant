@@ -16,6 +16,7 @@ namespace giant::ui {
 // jobs of the one before finish into theirs, which nobody looks at).
 struct GlyphMaker::Shared {
     std::shared_ptr<const FontFace> own;
+    std::vector<std::shared_ptr<const FontFace>> faces;
     float em = 0.0f;
     int spread = 0;
     struct Bytes { // of a file (a collection's fonts share them)
@@ -56,10 +57,14 @@ struct GlyphMaker::Shared {
 
     MadeGlyph make(char32_t c) {
         MadeGlyph made;
-        if (own != nullptr && own->make(c, em, spread, 1.0f, true, made)) return made;
+        const float detail = is_wide(c) ? Font::k_wide_detail : 1.0f;
+        if (own != nullptr && own->make(c, em, spread, detail, true, made)) return made;
+        for (const std::shared_ptr<const FontFace>& face : faces) {
+            if (face->make(c, em, spread, detail, false, made)) return made;
+        }
         for (const std::unique_ptr<Other>& o : others) {
             std::call_once(o->once, [&] { open(*o); });
-            if (o->face != nullptr && o->face->make(c, em, spread, is_wide(c) ? Font::k_wide_detail : 1.0f, false, made)) return made;
+            if (o->face != nullptr && o->face->make(c, em, spread, detail, false, made)) return made;
         }
         made.c = c;
         return made;
@@ -70,13 +75,16 @@ GlyphMaker::GlyphMaker(JobSystem& jobs) : m_jobs(jobs) {}
 
 GlyphMaker::~GlyphMaker() { m_jobs.wait(m_group); }
 
-void GlyphMaker::set_files(Font& font, std::vector<FontFile> files) {
-    if (m_shared != nullptr && m_shared->own == font.face() && files == m_files) return;
+void GlyphMaker::set_files(Font& font, std::vector<FontFile> files, std::vector<std::shared_ptr<const FontFace>> faces) {
+    std::erase_if(faces, [&](const auto& face) { return face == nullptr || face == font.face(); });
+    if (m_shared != nullptr && m_shared->own == font.face() && files == m_files && faces == m_faces) return;
     // (The fonts read before are let go of on a job: tens of megabytes given back take a millisecond.)
     if (m_shared != nullptr) m_jobs.submit(m_group, [before = std::move(m_shared)]() mutable { before.reset(); });
     m_files = std::move(files);
+    m_faces = std::move(faces);
     m_shared = std::make_shared<Shared>();
     m_shared->own = font.face();
+    m_shared->faces = m_faces;
     m_shared->em = font.em();
     m_shared->spread = font.reach();
     for (const FontFile& f : m_files) {
@@ -100,7 +108,7 @@ void GlyphMaker::set_files(Font& font, std::vector<FontFile> files) {
 void GlyphMaker::want(const Font& font, std::string_view utf8) {
     for (usize i = 0; i < utf8.size();) {
         const char32_t c = next_code_point(utf8, i);
-        if (c >= 0x80) font.want(c);
+        font.want(c);
     }
 }
 

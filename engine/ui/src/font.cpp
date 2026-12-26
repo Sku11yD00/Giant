@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -52,9 +53,15 @@ std::vector<char32_t> charset() {
     return out;
 }
 
+std::string desc_problem(const FontDesc& desc) {
+    const bool good = desc.pixel_size >= 8.0f && desc.pixel_size <= 256.0f && desc.spread >= 1 && desc.spread <= 64 && desc.atlas_width >= 64 &&
+                      desc.atlas_width <= 8192 && desc.atlas_height >= 64 && desc.atlas_height <= k_max_height;
+    return good ? "" : "pixel_size 8 to 256, spread 1 to 64, atlas_width 64 to 8192, atlas_height 64 to 4096";
+}
+
 // Text may ask for it to be made: not a control character, a lone surrogate or no character at all.
 bool may_be_drawn(char32_t c) {
-    return c >= 0xA0 && c <= 0x10FFFF && !(c >= 0xD800 && c <= 0xDFFF) && c != 0xFFFD && (c & 0xFFFE) != 0xFFFE &&
+    return c > 0x20 && !(c >= 0x7F && c <= 0xA0) && c <= 0x10FFFF && !(c >= 0xD800 && c <= 0xDFFF) && c != 0xFFFD && (c & 0xFFFE) != 0xFFFE &&
            !(c >= 0xE000 && c <= 0xF8FF) && !has_no_width(c);
 }
 
@@ -268,7 +275,11 @@ bool FontFace::make(char32_t c, float em, int base_spread, float detail, bool ke
 
 std::span<const u8> default_font_ttf() { return embedded::default_font(); }
 
-Font::Font() = default;
+Font::Font() {
+    // (Each font's begin apart: one made where another was is not taken for it.)
+    static std::atomic<u64> s_made{0};
+    m_changes = s_made.fetch_add(1) << 32;
+}
 Font::~Font() = default;
 Font::Font(Font&&) noexcept = default;
 Font& Font::operator=(Font&&) noexcept = default;
@@ -278,23 +289,21 @@ std::unique_ptr<Font> Font::load_default(std::string& error, const FontDesc& des
 }
 
 std::unique_ptr<Font> Font::load(std::span<const u8> ttf, std::string& error, const FontDesc& desc) {
-    error.clear();
-    if (!(desc.pixel_size >= 8.0f && desc.pixel_size <= 256.0f) || desc.spread < 1 || desc.spread > 64 ||
-        desc.atlas_width < 64 || desc.atlas_width > 8192 || desc.atlas_height < 64 || desc.atlas_height > k_max_height) {
-        error = "pixel_size 8 to 256, spread 1 to 64, atlas_width 64 to 8192, atlas_height 64 to 4096";
-        return nullptr;
-    }
+    error = desc_problem(desc);
+    if (!error.empty()) return nullptr;
     if (ttf.size() < 12 || ttf.size() > (64u << 20)) {
         error = "not a font";
         return nullptr;
     }
-    // stb_truetype reads from where the bytes are: kept for the load only.
-    stbtt_fontinfo info{};
-    const int offset = stbtt_GetFontOffsetForIndex(ttf.data(), 0);
-    if (offset < 0 || stbtt_InitFont(&info, ttf.data(), offset) == 0) {
-        error = "not a font (TrueType or OpenType with TrueType outlines)";
-        return nullptr;
-    }
+    std::shared_ptr<const FontFace> face = FontFace::open(std::vector<u8>(ttf.begin(), ttf.end()), 0, error);
+    return face != nullptr ? load(std::move(face), error, desc) : nullptr;
+}
+
+std::unique_ptr<Font> Font::load(std::shared_ptr<const FontFace> face, std::string& error, const FontDesc& desc) {
+    error = desc_problem(desc);
+    if (face == nullptr) error = "no font";
+    if (!error.empty()) return nullptr;
+    const stbtt_fontinfo& info = face->m_data->info;
     std::unique_ptr<Font> font(new Font());
     Font& f = *font;
     f.m_desc = desc;
@@ -311,10 +320,11 @@ std::unique_ptr<Font> Font::load(std::span<const u8> ttf, std::string& error, co
         int index = 0; // the font's glyph
         Glyph glyph;
         int w = 0, h = 0;
-        unsigned char* pixels = nullptr;
+        std::vector<u8> pixels;
     };
     std::vector<Made> made;
     const float per_pixel = 128.0f / static_cast<float>(desc.spread);
+    const float em = f.m_scale / stbtt_ScaleForMappingEmToPixels(&info, 1.0f);
     for (const char32_t c : charset()) {
         const int index = stbtt_FindGlyphIndex(&info, static_cast<int>(c));
         if (index == 0 && c != 0x20) continue; // (not in the font)
@@ -325,8 +335,18 @@ std::unique_ptr<Font> Font::load(std::span<const u8> ttf, std::string& error, co
         stbtt_GetGlyphHMetrics(&info, index, &advance, &bearing);
         m.glyph.advance = static_cast<float>(advance) * f.m_scale;
         int xoff = 0, yoff = 0;
-        m.pixels = stbtt_GetGlyphSDF(&info, f.m_scale, index, desc.spread, 128, per_pixel, &m.w, &m.h, &xoff, &yoff);
-        if (m.pixels != nullptr && m.w > 0 && m.h > 0) {
+        MadeGlyph filled;
+        if (info.cff.size != 0) { // (its curves are cubic, which stb measures no distance to)
+            if (face->make(c, em, desc.spread, 1.0f, false, filled) && !filled.glyph.empty) {
+                m.glyph = filled.glyph;
+                m.w = filled.w;
+                m.h = filled.h;
+                m.pixels = std::move(filled.distance);
+            }
+        } else if (unsigned char* pixels = stbtt_GetGlyphSDF(&info, f.m_scale, index, desc.spread, 128, per_pixel, &m.w, &m.h, &xoff, &yoff);
+                   pixels != nullptr && m.w > 0 && m.h > 0) {
+            m.pixels.assign(pixels, pixels + static_cast<usize>(m.w) * static_cast<usize>(m.h));
+            stbtt_FreeSDF(pixels, nullptr);
             m.glyph.empty = false;
             m.glyph.x0 = static_cast<float>(xoff);
             m.glyph.y0 = static_cast<float>(yoff);
@@ -335,14 +355,8 @@ std::unique_ptr<Font> Font::load(std::span<const u8> ttf, std::string& error, co
         } else {
             m.w = m.h = 0;
         }
-        made.push_back(m);
+        made.push_back(std::move(m));
     }
-    const auto free_all = [&] {
-        for (Made& m : made) {
-            if (m.pixels != nullptr) stbtt_FreeSDF(m.pixels, nullptr);
-            m.pixels = nullptr;
-        }
-    };
     if (made.empty()) {
         error = "the font has none of the characters";
         return nullptr;
@@ -370,7 +384,6 @@ std::unique_ptr<Font> Font::load(std::span<const u8> ttf, std::string& error, co
     stbrp_context packer{};
     stbrp_init_target(&packer, width, static_cast<int>(k_max_height), nodes.data(), static_cast<int>(nodes.size()));
     if (stbrp_pack_rects(&packer, rects.data(), static_cast<int>(rects.size())) == 0) {
-        free_all();
         error = "the glyphs do not fit an atlas " + std::to_string(width) + " wide and " +
                 std::to_string(k_max_height) + " high";
         return nullptr;
@@ -399,13 +412,12 @@ std::unique_ptr<Font> Font::load(std::span<const u8> ttf, std::string& error, co
         }
         Made& m = made[static_cast<usize>(r.id)];
         for (int y = 0; y < m.h; ++y)
-            for (int x = 0; x < m.w; ++x) put(r.x + x, r.y + y, m.pixels[y * m.w + x]);
+            for (int x = 0; x < m.w; ++x) put(r.x + x, r.y + y, m.pixels[static_cast<usize>(y) * static_cast<usize>(m.w) + static_cast<usize>(x)]);
         m.glyph.u0 = static_cast<float>(r.x) * iw;
         m.glyph.v0 = static_cast<float>(r.y) * ih;
         m.glyph.u1 = static_cast<float>(r.x + m.w) * iw;
         m.glyph.v1 = static_cast<float>(r.y + m.h) * ih;
     }
-    free_all();
 
     f.m_low.assign(k_low, Glyph{});
     std::vector<bool> low_has(k_low, false);
@@ -462,15 +474,15 @@ std::unique_ptr<Font> Font::load(std::span<const u8> ttf, std::string& error, co
     }
     for (const auto& [key, k] : shared) f.m_kerning.emplace(key, k);
 
-    f.m_face = FontFace::open(std::vector<u8>(ttf.begin(), ttf.end()), 0, error);
-    f.m_em = f.m_scale / stbtt_ScaleForMappingEmToPixels(&info, 1.0f);
+    f.m_em = em;
+    f.m_face = std::move(face);
     f.m_blank.advance = 0.55f * f.m_em;
     f.m_wide_blank.advance = f.m_em;
     return font;
 }
 
 const Glyph& Font::glyph(char32_t c) const {
-    if (c < k_low) return m_low[c];
+    if (c < k_low && (m_held[c] || !m_growing)) return m_low[c];
     const auto it = m_high.find(c);
     if (it != m_high.end()) return it->second;
     if (!m_growing || !may_be_drawn(c)) return m_fallback;
@@ -489,12 +501,20 @@ const Glyph& Font::glyph(char32_t c) const {
 void Font::grow(bool on) {
     m_growing = on;
     if (!on || !m_stage.empty()) return;
-    m_stage.assign(0x110000, Stage::none);
+    m_stage.resize(0x110000);
+    begin_stages();
+}
+
+void Font::begin_stages() {
+    std::fill(m_stage.begin(), m_stage.end(), Stage::none);
     for (const auto& [c, g] : m_high) m_stage[c] = Stage::settled;
+    for (char32_t c = 0; c < k_low; ++c) {
+        if (m_held[c]) m_stage[c] = Stage::settled;
+    }
 }
 
 void Font::want(char32_t c) const {
-    if (!m_growing || c < k_low || !may_be_drawn(c) || m_stage[c] != Stage::none) return;
+    if (!m_growing || !may_be_drawn(c) || m_stage[c] != Stage::none) return;
     m_stage[c] = Stage::later;
     m_later.push_back(c);
     ++m_later_left;
@@ -572,7 +592,7 @@ bool Font::room_for(int w, int h, u8& page, int& x, int& y, Page::Rows& shelf_ro
 }
 
 bool Font::put(const MadeGlyph& made) {
-    if (!m_growing || made.c < k_low || made.c > 0x10FFFF || m_stage[made.c] == Stage::settled) return true;
+    if (!m_growing || made.c > 0x10FFFF || m_stage[made.c] == Stage::settled) return true;
     const bool was_shown = m_stage[made.c] == Stage::shown;
     if (was_shown) --m_shown_left;
     if (m_stage[made.c] == Stage::later) --m_later_left;
@@ -630,10 +650,7 @@ bool Font::put(const MadeGlyph& made) {
 
 void Font::forget_put() {
     m_more.clear();
-    if (!m_stage.empty()) {
-        std::fill(m_stage.begin(), m_stage.end(), Stage::none);
-        for (const auto& [c, g] : m_high) m_stage[c] = Stage::settled;
-    }
+    if (!m_stage.empty()) begin_stages();
     m_wanted.clear();
     m_later.clear();
     m_later_at = m_later_left = m_shown_left = 0;
@@ -650,7 +667,7 @@ void Font::forget_put() {
 }
 
 bool Font::has(char32_t c) const {
-    if (c < k_low) return m_held[c];
+    if (c < k_low && m_held[c]) return true;
     if (m_high.count(c) != 0) return true;
     const auto more = m_more.find(c);
     return more != m_more.end() && !more->second.stand_in;

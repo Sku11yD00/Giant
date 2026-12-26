@@ -12329,6 +12329,18 @@ and load, settings), which also route the real mouse and keys to screens.
   forgets what was made: Japan and China draw the same character
   differently. Not done: right to left scripts and those whose letters
   join (Arabic, Hebrew, Hindi).
+- **A game's own typefaces** (`set_ui_font`, `remove_ui_font`, undoable;
+  `world::Scene::ui_fonts`, at most 8, kept with the world and packaged
+  with the game as any file it names): .ttf, .otf (its cubic outlines
+  measured as the glyphs made later are) or .ttc, each by a name. The one
+  named "text" is what everything is written in; a widget asks for another
+  with `"font": "title"` (`Font::named`: one not there is the text's).
+  Read and made into their first page on a job, put on together once all
+  are, the ones before shown till then; a page is 4 MB on each side. A
+  letter one has not, Latin too, comes from the text's, the others as they
+  are listed, the engine's, then the system's. One gone or broken is said
+  in the log and in `get_game_ui` `typefaces`, and what asked for it is
+  written in the text's or the engine's.
 - **Text** (`ui::measure`, `Canvas::text`): UTF-8 read strictly (bad
   bytes, overlongs and surrogates as U+FFFD), kerned, line breaks, wrap at
   the last space within a width, or between two Chinese or Japanese
@@ -13267,8 +13279,7 @@ and load, settings), which also route the real mouse and keys to screens.
   there nothing settles, so the pond's bakes are checked on a real GPU
   only.
 
-Known limits: one typeface (with the system's fonts behind it for other
-alphabets); no colour emoji; text shaping is per character (no ligatures,
+Known limits: no colour emoji; text shaping is per character (no ligatures,
 no joined or right to left letters, no GPOS beyond the kerning of Basic
 Latin, Greek and Cyrillic).
 

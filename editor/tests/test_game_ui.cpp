@@ -472,3 +472,116 @@ GIANT_TEST("game ui: another language's letters made beforehand and drawn on the
     device->wait_idle();
     device->destroy(target);
 }
+
+GIANT_TEST("game ui: the game's own typefaces, text's and titles', read on a job; undone, refused, gone, and changed every few frames") {
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "giant_ui_fonts";
+    std::error_code ec;
+    std::filesystem::create_directories(folder, ec);
+    const auto write = [&](const char* name, std::span<const u8> bytes) {
+        std::ofstream(folder / name, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+        return path_to_utf8(folder / name);
+    };
+    const std::span<const u8> roboto = ui::default_font_ttf();
+    const std::string body = write("body.ttf", roboto), title = write("title.ttf", roboto), cut = write("cut.ttf", roboto.first(roboto.size() / 2));
+
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    const std::unique_ptr<rhi::Device> device = rhi::create_device(desc);
+    GIANT_CHECK(device != nullptr);
+    if (device == nullptr) return;
+    JobSystem jobs(2);
+    PhysicsState physics;
+    PlayState play{physics};
+    GameUi game_ui(device.get(), &jobs);
+    EditorState state;
+    state.physics = &physics;
+    state.play = &play;
+    state.game_ui = &game_ui;
+    ai::CommandRegistry commands;
+    register_game_ui_commands(commands, state);
+    game_ui.show = GameUi::Show::always;
+    Translations translations;
+    rhi::TextureDesc t;
+    t.width = 640;
+    t.height = 360;
+    t.format = rhi::Format::rgba8_srgb;
+    t.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(t);
+    double worst = 0.0;
+    const auto frame = [&] {
+        const auto from = std::chrono::steady_clock::now();
+        translations.update(state.scene, 1, "", game_ui.values);
+        game_ui.follow_fonts(state.scene);
+        game_ui.follow_language(translations, state.scene);
+        game_ui.update(state, 1.0 / 60.0, 640.0f, 360.0f);
+        rhi::CommandList* cmd = device->begin_frame(nullptr);
+        if (cmd == nullptr) return;
+        game_ui.upload();
+        const rhi::UiDrawList list = game_ui.list();
+        cmd->draw_ui(target, rhi::UiFrame{{&list, 1}, 200.0f});
+        game_ui.after_draw(*cmd);
+        device->end_frame();
+        worst = std::max(worst, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    };
+    const auto settle = [&] {
+        int frames = 0;
+        do frame();
+        while ((game_ui.fonts_coming() || game_ui.letters_to_come() > 0) && ++frames < 20000);
+        GIANT_CHECK(!game_ui.fonts_coming() && game_ui.letters_to_come() == 0);
+    };
+    const auto run = [&](const char* name, Json args) { return commands.execute(name, args, {}); };
+    std::string why;
+    GIANT_CHECK(game_ui.load_screen("s", R"({"type": "panel", "stretch": [true, true], "children": [
+        {"type": "text", "id": "t", "text": "Глава 1", "font": "title", "font_size": 60}, {"type": "text", "id": "b", "text": "ab", "font": "none"}]})", 0, why));
+    settle();
+    const ui::Font* engines = game_ui.font();
+    GIANT_CHECK(engines->has(U'Г'));
+    // Refused: no file, no font, a wrong name.
+    GIANT_CHECK(!run("set_ui_font", {{"path", "nowhere.ttf"}}).ok && !run("set_ui_font", {{"path", cut}}).ok && !run("set_ui_font", {{"path", body}, {"name", "No"}}).ok &&
+                !run("set_ui_font", {{"path", "a.txt"}}).ok && !run("remove_ui_font", {{"name", "title"}}).ok && state.scene.ui_fonts.empty());
+    // A title's: the screen's title is of it, its own letters, the rest as before.
+    ai::CommandResult r = run("set_ui_font", {{"path", title}, {"name", "title"}});
+    GIANT_CHECK(r.ok && r.value["ui_fonts"].size() == 1);
+    settle();
+    GIANT_CHECK(game_ui.font() == engines && game_ui.fonts().size() == 1 && game_ui.fonts()[0].font != nullptr && game_ui.fonts()[0].font->has(U'Г') &&
+                &engines->named("title") == game_ui.fonts()[0].font && &engines->named("none") == engines);
+    // The text's.
+    GIANT_CHECK(run("set_ui_font", {{"path", body}}).ok);
+    settle();
+    GIANT_CHECK(game_ui.font() != engines && game_ui.font() == game_ui.fonts()[1].font && &game_ui.font()->named("title") == game_ui.fonts()[0].font &&
+                &engines->named("title") == engines && game_ui.vertices() > 0);
+    r = run("get_game_ui", Json::object());
+    GIANT_CHECK(r.ok && r.value["typefaces"].size() == 2 && r.value["typefaces"][1]["on"] == true && r.value["typefaces"][1]["name"] == "text");
+    // Kept with the world, read back; wrong ones refused.
+    const std::string saved = world::save_scene(state.scene);
+    world::Scene back;
+    GIANT_CHECK(!world::load_scene(saved, back).has_value() && back.ui_fonts == state.scene.ui_fonts && back.ui_fonts.size() == 2);
+    for (const char* bad : {R"({"format": "giant-scene", "version": 1, "ui_fonts": [{"name": "a", "path": "a.ttf"}, {"name": "a", "path": "b.ttf"}]})",
+                            R"({"format": "giant-scene", "version": 1, "ui_fonts": [{"name": "A", "path": "a.ttf"}]})",
+                            R"({"format": "giant-scene", "version": 1, "ui_fonts": [{"name": "a", "path": "a.wav"}]})"}) {
+        GIANT_CHECK(world::load_scene(bad, back).has_value());
+    }
+    // A file gone since: said so, the engine's drawn instead.
+    std::filesystem::remove(folder / "body.ttf");
+    const std::vector<world::UiFont> both = state.scene.ui_fonts;
+    state.scene.ui_fonts = {};
+    settle();
+    GIANT_CHECK(game_ui.font() == engines && game_ui.fonts().empty());
+    state.scene.ui_fonts = both;
+    settle();
+    GIANT_CHECK(game_ui.font() == engines && !game_ui.fonts()[1].error.empty() && game_ui.fonts()[0].font != nullptr);
+    // Changed every few frames, drawn all the while.
+    (void)write("body.ttf", roboto);
+    for (int i = 0; i < 60; ++i) {
+        state.scene.ui_fonts = i % 3 == 0 ? both : i % 3 == 1 ? std::vector<world::UiFont>{both[1]} : std::vector<world::UiFont>{};
+        for (int k = 0; k < i % 7; ++k) frame();
+    }
+    state.scene.ui_fonts = both;
+    settle();
+    GIANT_CHECK(game_ui.fonts().size() == 2 && game_ui.fonts()[0].font != nullptr && game_ui.fonts()[1].font == game_ui.font());
+    std::printf("    a frame at most %.2f ms\n", worst);
+    device->wait_idle();
+    device->destroy(target);
+    std::filesystem::remove_all(folder, ec);
+}

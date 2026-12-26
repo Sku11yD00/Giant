@@ -33,7 +33,8 @@ public:
 
     // The files tried after the font's own outlines, in order. Another list: what was made is forgotten
     // and made anew (the same character is drawn differently in Japan and in China).
-    void set_files(Font& font, std::vector<FontFile> files);
+    // `faces`: fonts already open (the game's others, the engine's), tried before the files.
+    void set_files(Font& font, std::vector<FontFile> files, std::vector<std::shared_ptr<const FontFace>> faces = {});
     const std::vector<FontFile>& files() const { return m_files; }
 
     // Text that will be shown: its characters made once those shown now are.
@@ -53,6 +54,7 @@ private:
     JobSystem& m_jobs;
     WaitGroup m_group;
     std::vector<FontFile> m_files;
+    std::vector<std::shared_ptr<const FontFace>> m_faces;
     std::shared_ptr<Shared> m_shared;
     usize m_in_flight = 0; // jobs of m_shared
     bool m_page_coming = false;

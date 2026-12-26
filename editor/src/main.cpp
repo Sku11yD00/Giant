@@ -2488,6 +2488,7 @@ int run(const Options& options) {
         mark(editor::FramePhase::audio);
         // The game's text in the player's language (made again only when the languages or the pick change).
         translations.update(state.scene, state.scene_generation, menus.settings().language, game_ui.values);
+        game_ui.follow_fonts(state.scene);
         game_ui.follow_language(translations, state.scene);
         // The game's UI from this frame's camera (the player's eyes, in play): markers meet the scene drawn.
         game_ui.update(state, delta, static_cast<float>(window->pixel_width()),

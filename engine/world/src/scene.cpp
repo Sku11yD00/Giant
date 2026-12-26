@@ -412,7 +412,7 @@ Scene::Scene(const Scene& other)
     : lighting(other.lighting), kits(other.kits), prefabs(other.prefabs), terrain(other.terrain), scatter(other.scatter), scatter_graphs(other.scatter_graphs),
       recipe(other.recipe),
       weather(other.weather), clock(other.clock), player_start(other.player_start), fall_limit(other.fall_limit), camera_rigs(other.camera_rigs), key_binds(other.key_binds),
-      languages(other.languages), languages_revision(other.languages_revision), triggers(other.triggers), uses(other.uses), nav_links(other.nav_links),
+      languages(other.languages), languages_revision(other.languages_revision), ui_fonts(other.ui_fonts), triggers(other.triggers), uses(other.uses), nav_links(other.nav_links),
       water(other.water), places(other.places),
       person_looks(other.person_looks), people(other.people), next_person_id(other.next_person_id),
       routines(other.routines), behaviours(other.behaviours), routes(other.routes),
@@ -427,7 +427,7 @@ Scene::Scene(const Scene& other)
 Scene::Scene(Scene&& other) noexcept
     : lighting(other.lighting), kits(std::move(other.kits)), prefabs(std::move(other.prefabs)), terrain(std::move(other.terrain)),
       scatter(std::move(other.scatter)), scatter_graphs(std::move(other.scatter_graphs)), recipe(std::move(other.recipe)), weather(other.weather), clock(other.clock), player_start(other.player_start), fall_limit(other.fall_limit),
-      camera_rigs(std::move(other.camera_rigs)), key_binds(std::move(other.key_binds)), languages(std::move(other.languages)), languages_revision(other.languages_revision), triggers(std::move(other.triggers)), uses(std::move(other.uses)), nav_links(std::move(other.nav_links)),
+      camera_rigs(std::move(other.camera_rigs)), key_binds(std::move(other.key_binds)), languages(std::move(other.languages)), languages_revision(other.languages_revision), ui_fonts(std::move(other.ui_fonts)), triggers(std::move(other.triggers)), uses(std::move(other.uses)), nav_links(std::move(other.nav_links)),
       water(std::move(other.water)), places(std::move(other.places)), person_looks(std::move(other.person_looks)),
       people(std::move(other.people)), next_person_id(other.next_person_id),
       routines(std::move(other.routines)), behaviours(std::move(other.behaviours)), routes(std::move(other.routes)),
@@ -478,6 +478,7 @@ Scene& Scene::operator=(Scene&& other) noexcept {
         key_binds = std::move(other.key_binds);
         languages = std::move(other.languages);
         languages_revision = other.languages_revision;
+        ui_fonts = std::move(other.ui_fonts);
         triggers = std::move(other.triggers);
         uses = std::move(other.uses);
         nav_links = std::move(other.nav_links);
@@ -1452,6 +1453,12 @@ Json languages_json(const std::vector<Language>& list) {
     return out;
 }
 
+Json ui_fonts_json(const std::vector<UiFont>& list) {
+    Json out = Json::array();
+    for (const UiFont& f : list) out.push_back({{"name", f.name}, {"path", f.path}});
+    return out;
+}
+
 Json character_animations_json(const std::vector<CharacterAnimations>& list) {
     Json out = Json::array();
     for (const CharacterAnimations& c : list) out.push_back({{"mesh", c.mesh}, {"files", c.files}});
@@ -2263,6 +2270,19 @@ std::string language_problem(const Language& l) {
     return {};
 }
 
+std::string ui_font_problem(const UiFont& font) {
+    if (font.name.empty() || font.name.size() > k_max_ui_font_name) return "a font's name is 1 to " + std::to_string(k_max_ui_font_name) + " characters";
+    for (const char c : font.name)
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) return "a font's name is lower-case letters, digits and '_'";
+    if (font.path.empty() || font.path.size() > k_max_mesh_path_bytes) return "a font's path is 1 to " + std::to_string(k_max_mesh_path_bytes) + " bytes";
+    for (const char c : font.path)
+        if (static_cast<unsigned char>(c) < 0x20) return "a font's path has no control characters";
+    std::string end = font.path.size() > 4 ? font.path.substr(font.path.size() - 4) : std::string();
+    for (char& c : end) c = c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+    if (end != ".ttf" && end != ".otf" && end != ".ttc") return "a font is a .ttf, .otf or .ttc file";
+    return {};
+}
+
 const char* to_string(CameraRigKind kind) {
     switch (kind) {
     case CameraRigKind::follow: return "follow";
@@ -2484,6 +2504,7 @@ std::string save_scene(const Scene& scene) {
     }
     if (scene.fall_limit) out["fall_limit"] = fall_limit_json(*scene.fall_limit);
     if (!scene.languages.empty()) out["languages"] = languages_json(scene.languages);
+    if (!scene.ui_fonts.empty()) out["ui_fonts"] = ui_fonts_json(scene.ui_fonts);
     if (!scene.camera_rigs.empty()) out["camera_rigs"] = camera_rigs_json(scene.camera_rigs);
     if (!scene.triggers.empty()) out["triggers"] = triggers_json(scene.triggers);
     if (!scene.uses.empty()) out["uses"] = uses_json(scene.uses);
@@ -2853,6 +2874,32 @@ void read_languages(Reader& root, std::vector<Language>& out, std::string& error
     }
     if (!error.empty()) return;
     out = std::move(languages);
+}
+
+void read_ui_fonts(Reader& root, std::vector<UiFont>& out, std::string& error) {
+    const Json* list = root.get("ui_fonts", false);
+    if (list == nullptr || !root.ok()) return;
+    if (!list->is_array() || list->size() > k_max_ui_fonts) {
+        root.fail("ui_fonts", "must be an array of at most " + std::to_string(k_max_ui_fonts) + " fonts");
+        return;
+    }
+    std::vector<UiFont> fonts;
+    for (usize i = 0; i < list->size(); ++i) {
+        Reader r((*list)[i], "ui_fonts[" + std::to_string(i) + "]", error);
+        UiFont f;
+        r.string("name", f.name, true, k_max_ui_font_name);
+        r.string("path", f.path, true, k_max_mesh_path_bytes);
+        r.finish();
+        if (!r.ok()) return;
+        std::string problem = ui_font_problem(f);
+        if (std::any_of(fonts.begin(), fonts.end(), [&](const UiFont& other) { return other.name == f.name; })) problem = "its name is there twice";
+        if (!problem.empty()) {
+            r.fail("", problem);
+            return;
+        }
+        fonts.push_back(std::move(f));
+    }
+    out = std::move(fonts);
 }
 
 void read_camera_rigs(Reader& root, std::vector<CameraRig>& out, std::string& error) {
@@ -6015,6 +6062,7 @@ std::optional<LoadError> load_scene(std::string_view text, Scene& out) {
     }
     read_key_binds(root, scene.key_binds, error);
     read_languages(root, scene.languages, error);
+    read_ui_fonts(root, scene.ui_fonts, error);
     read_camera_rigs(root, scene.camera_rigs, error);
     read_triggers(root, scene.triggers, error);
     read_uses(root, scene.uses, error);
@@ -6174,6 +6222,7 @@ std::string save_world_index(const WorldIndex& world) {
     }
     if (world.fall_limit) out["fall_limit"] = fall_limit_json(*world.fall_limit);
     if (!world.languages.empty()) out["languages"] = languages_json(world.languages);
+    if (!world.ui_fonts.empty()) out["ui_fonts"] = ui_fonts_json(world.ui_fonts);
     if (!world.camera_rigs.empty()) out["camera_rigs"] = camera_rigs_json(world.camera_rigs);
     if (!world.triggers.empty()) out["triggers"] = triggers_json(world.triggers);
     if (!world.uses.empty()) out["uses"] = uses_json(world.uses);
@@ -6272,6 +6321,7 @@ std::optional<LoadError> load_world_index(std::string_view text, WorldIndex& out
     }
     read_key_binds(root, world.key_binds, error);
     read_languages(root, world.languages, error);
+    read_ui_fonts(root, world.ui_fonts, error);
     read_camera_rigs(root, world.camera_rigs, error);
     read_triggers(root, world.triggers, error);
     read_uses(root, world.uses, error);

@@ -12,7 +12,8 @@
 //
 // Sized by the window: 1 UI unit is a pixel at 1080 lines high (scaled by
 // height / 1080). The font's atlas is made and uploaded once, when this is
-// made (characters beyond Latin join it as text brings them); a frame's UI is one canvas (a few draw calls). View state: nothing
+// made (characters beyond Latin join it as text brings them); a game's own
+// typefaces (set_ui_font) are read on a job; a frame's UI is one canvas (a few draw calls). View state: nothing
 // of it is saved or undone.
 #pragma once
 
@@ -24,6 +25,8 @@
 #include "giant/ui/hud.h"
 #include "giant/ui/screen.h"
 
+#include "giant/world/scene.h"
+
 #include <array>
 #include <deque>
 #include <map>
@@ -34,13 +37,15 @@
 #include <vector>
 
 namespace giant::world {
-class Scene;
 }
 
 namespace giant::editor {
 
 struct EditorState;
 class Translations;
+
+// A font file of the game's opened (nullptr, and `error` set: it is not there, or is no font). Any thread.
+std::shared_ptr<const ui::FontFace> read_ui_font(const std::string& path, std::string& error);
 
 class GameUi {
 public:
@@ -172,10 +177,20 @@ public:
     // Inside a frame, before it is drawn: glyphs made since to the GPU; and after it is drawn.
     void upload();
     void after_draw(rhi::CommandList& cmd);
-    const ui::GlyphMaker* glyphs() const { return m_glyphs.get(); }
+    const ui::GlyphMaker* glyphs() const { return m_glyphs; }
     bool asking() const { return m_asking != nullptr; } // the language's text still being gone through
     // Characters of what is shown that are still being made (a picture of it waits for them).
-    usize letters_to_come() const { return m_font != nullptr ? m_font->shown_to_come() : 0; }
+    usize letters_to_come() const;
+    // The game's own typefaces (world::Scene::ui_fonts): read and made on a job when they change, put on once all
+    // are (the ones before shown till then). Each frame, before follow_language.
+    void follow_fonts(const world::Scene& scene);
+    // Of each asked for: whether it is on, still coming (neither), or why it cannot be.
+    struct FontStatus {
+        std::string name, path, error;
+        const ui::Font* font = nullptr;
+    };
+    const std::vector<FontStatus>& fonts() const { return m_fonts; }
+    bool fonts_coming() const { return m_reading != nullptr; }
 
     // Each frame: built for a `width` by `height` pixel target.
     void update(const EditorState& state, double seconds, float width, float height);
@@ -184,7 +199,7 @@ public:
     bool showing(const EditorState& state) const;
     rhi::UiDrawList list() const { return m_shown ? m_canvas.list() : rhi::UiDrawList{}; }
 
-    const ui::Font* font() const { return m_font.get(); }
+    const ui::Font* font() const { return m_font; } // what text with no typeface named is written in
     const std::string& error() const { return m_error; } // the font's, if it failed
     float scale() const { return m_scale; }
     usize toasts() const { return m_toasts.size(); }
@@ -212,19 +227,39 @@ private:
         double left = 0.0; // seconds
     };
     rhi::Device* m_device = nullptr;
-    std::vector<rhi::TextureHandle> m_atlas; // by the font's page
-    std::unique_ptr<ui::Font> m_font;
-    std::unique_ptr<ui::GlyphMaker> m_glyphs;
+    // A font, what makes its glyphs and where they are on the GPU.
+    struct Typeface {
+        std::unique_ptr<ui::Font> font;
+        std::unique_ptr<ui::GlyphMaker> glyphs;
+        std::vector<rhi::TextureHandle> atlas; // by the font's page
+        // Of each page: no texture could be made (its characters are not drawn), and one was, but what it holds is
+        // not yet written (undefined: not drawn from).
+        std::array<bool, ui::Font::k_max_pages> failed{}, empty{};
+    };
+    JobSystem* m_jobs = nullptr;
+    WaitGroup m_group;
+    Typeface m_own;                  // the engine's (always kept: what the game's have not is drawn from it)
+    std::vector<Typeface> m_games;   // the game's
+    ui::Font* m_font = nullptr;      // of m_own, or the game's "text"
+    ui::GlyphMaker* m_glyphs = nullptr;
+    struct Reading; // the game's fonts being read on a job
+    std::shared_ptr<Reading> m_reading;
+    std::vector<world::UiFont> m_fonts_asked;
+    std::vector<FontStatus> m_fonts;
+    void put_on_fonts();
+    void set_glyph_files(); // every font's, for the language
+    template <typename F> void each_face(F&& f) {
+        f(m_own);
+        for (Typeface& t : m_games) f(t);
+    }
     u64 m_language_seen = ~u64{0}; // Translations::builds
     std::string m_language;
     void begin_language(const Translations& translations, const world::Scene& scene);
-    // Of each page: no texture could be made (its characters are not drawn), and one was, but what it holds is
-    // not yet written (undefined: not drawn from).
-    std::array<bool, ui::Font::k_max_pages> m_page_failed{}, m_page_empty{};
     // The language's strings still to be asked for, some a frame.
     std::shared_ptr<const ui::Values::Strings> m_asking;
     ui::Values::Strings::const_iterator m_asking_at;
-    bool upload_page(usize page);
+    bool upload_page(Typeface& face, usize page);
+    void let_go(Typeface& face); // its textures
     std::string m_error;
     ui::Canvas m_canvas;
     std::deque<Toast> m_toasts;

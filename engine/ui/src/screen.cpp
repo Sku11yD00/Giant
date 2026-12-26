@@ -161,7 +161,7 @@ struct Loader {
         if (!j.is_object()) return fail(where, "a widget is an object");
         if (!only(j, where,
                   {"type", "id", "anchor", "pivot", "offset", "size", "stretch", "layout", "gap", "padding", "clip",
-                   "visible", "background", "border", "border_color", "color", "text", "font_size", "align", "wrap",
+                   "visible", "background", "border", "border_color", "color", "text", "font", "font_size", "align", "wrap",
                    "outline", "outline_color", "shadow", "value", "max", "direction", "image", "hover", "span", "fade",
                    "children"}))
             return false;
@@ -198,7 +198,7 @@ struct Loader {
             !flag(j, here, "clip", w.clip) || !text(j, here, "visible", w.visible, 129) ||
             !color(j, here, "background", w.background) || !number(j, here, "border", 0.0f, 1000.0f, w.border) ||
             !color(j, here, "border_color", w.border_color) || !color(j, here, "color", w.color) ||
-            !text(j, here, "text", w.text) || !number(j, here, "font_size", 1.0f, 1000.0f, w.font_size) ||
+            !text(j, here, "text", w.text) || !text(j, here, "font", w.font, 32) || !number(j, here, "font_size", 1.0f, 1000.0f, w.font_size) ||
             !choice<Align>(j, here, "align", {{"left", Align::left}, {"center", Align::center}, {"right", Align::right}},
                            w.align) ||
             !flag(j, here, "wrap", w.wrap) || !number(j, here, "outline", 0.0f, 100.0f, w.outline) ||
@@ -269,6 +269,7 @@ struct Layouter {
 
     TextStyle style_of(const Widget& w) const {
         TextStyle s;
+        s.font = &(w.font.empty() ? font : font.named(w.font));
         s.size = w.font_size * scale;
         s.color = w.color;
         s.outline = w.outline * scale;
@@ -295,7 +296,7 @@ struct Layouter {
         if ((w.type == WidgetType::text || w.type == WidgetType::button) && (size.x == 0.0f || size.y == 0.0f)) {
             TextStyle s = style_of(w);
             if (w.wrap) s.wrap = inner;
-            const Vec2 t = measure(font, w.shown_text, s);
+            const Vec2 t = measure(*s.font, w.shown_text, s);
             if (size.x == 0.0f) size.x = t.x + pad;
             if (size.y == 0.0f) size.y = t.y + pad;
         }
@@ -405,6 +406,7 @@ void draw_compass(Canvas& canvas, const Font& font, const Values& values, float 
     canvas.push_clip(in);
     static constexpr const char* k_names[8] = {"N", "NE", "E", "SE", "S", "SW", "W", "NW"};
     TextStyle s;
+    s.font = &(w.font.empty() ? font : font.named(w.font));
     s.color = color;
     s.align = Align::center;
     s.outline = w.outline * scale;
@@ -436,7 +438,6 @@ void draw_compass(Canvas& canvas, const Font& font, const Values& values, float 
     // Where it looks: a mark in the middle.
     canvas.rect({std::round(cx) - t, in.y, 2.0f * t, in.h}, faded(color, 0.35f));
     canvas.pop_clip();
-    (void)font;
 }
 
 void draw_widget(Canvas& canvas, const Font& font, const Values& values, float scale, const Widget& w,
@@ -456,6 +457,7 @@ void draw_widget(Canvas& canvas, const Font& font, const Values& values, float s
     case WidgetType::button: {
         if (w.shown_text.empty()) break;
         TextStyle s;
+        s.font = &(w.font.empty() ? font : font.named(w.font));
         s.size = w.font_size * scale;
         s.color = faded(w.color, alpha);
         s.outline = w.outline * scale;
@@ -469,10 +471,10 @@ void draw_widget(Canvas& canvas, const Font& font, const Values& values, float s
             // Not wrapped: aligned in the box, one line a line break.
             s.wrap = 0.0f;
             const float x = w.align == Align::left ? in.x : w.align == Align::center ? in.x + 0.5f * in.w : in.x + in.w;
-            const Vec2 t = measure(font, shown, s);
+            const Vec2 t = measure(*s.font, shown, s);
             canvas.text({x, in.y + 0.5f * (in.h - t.y)}, shown, s);
         } else {
-            const Vec2 t = measure(font, shown, s);
+            const Vec2 t = measure(*s.font, shown, s);
             canvas.text({in.x, in.y + std::max(0.5f * (in.h - t.y), 0.0f)}, shown, s);
         }
         break;

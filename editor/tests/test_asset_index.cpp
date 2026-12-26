@@ -135,7 +135,7 @@ GIANT_TEST("asset commands: list, search and look again; the scanner swaps in a 
         GIANT_CHECK(!commands.execute("list_assets").ok); // no browser here
         state.assets = &scanner;
         ai::CommandResult r = commands.execute("list_asset_types");
-        GIANT_CHECK(r.ok && r.value["types"].size() == 8 && r.value["types"][0]["command"] == "place_asset");
+        GIANT_CHECK(r.ok && r.value["types"].size() == 9 && r.value["types"][0]["command"] == "place_asset");
         r = commands.execute("rescan_assets", {{"wait", true}});
         GIANT_CHECK(r.ok && r.value["assets"] == 8 && r.value["scanning"] == false);
         const u64 version = scanner.version();

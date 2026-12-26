@@ -24,6 +24,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -70,6 +71,7 @@ public:
 
 private:
     FontFace();
+    friend class Font;
     struct Data;
     std::unique_ptr<Data> m_data;
 };
@@ -93,6 +95,8 @@ public:
     // what it begins with does not fit an atlas 4096 high. Only for fonts the game
     // ships: stb_truetype trusts its input (a malformed file may crash it).
     static std::unique_ptr<Font> load(std::span<const u8> ttf, std::string& error, const FontDesc& desc = {});
+    // From an open file (any FontFace: CFF outlines too).
+    static std::unique_ptr<Font> load(std::shared_ptr<const FontFace> face, std::string& error, const FontDesc& desc = {});
     // The default font (Roboto Medium), built into the engine.
     static std::unique_ptr<Font> load_default(std::string& error, const FontDesc& desc = {});
 
@@ -125,7 +129,23 @@ public:
     usize no_room_count() const { return m_no_room; }
     // Raised when characters text was laid out with turned out to have other sizes than the room they had
     // been given: what was laid out is to be laid out anew.
-    u64 changes() const { return m_changes; }
+    u64 changes() const {
+        u64 all = m_changes;
+        for (const auto& [name, font] : m_named) all += font->m_changes;
+        return all;
+    }
+    // Other typefaces text may ask for by name (a screen's titles): whoever holds them keeps them as long as
+    // this one is used. One not there is this one.
+    void set_named(std::vector<std::pair<std::string, const Font*>> named) {
+        m_changes = changes() + 1; // (more than it has ever said, whatever the new ones' are)
+        m_named = std::move(named);
+    }
+    const Font& named(std::string_view name) const {
+        for (const auto& [n, font] : m_named) {
+            if (n == name) return *font;
+        }
+        return *this;
+    }
     static u64 pair_key(char32_t a, char32_t b) { return (static_cast<u64>(a) << 32) | static_cast<u64>(b); }
     // Its own outlines, and an em's height at the pixel size.
     const std::shared_ptr<const FontFace>& face() const { return m_face; }
@@ -182,6 +202,7 @@ private:
     std::vector<bool> m_held;     // by code point, below 0x180
     std::unordered_map<char32_t, Glyph> m_high;
     // Growing: what was put, what was asked for and is still to come (or never will), in the order noted.
+    void begin_stages();
     bool room_for(int w, int h, u8& page, int& x, int& y, Page::Rows& shelf);
     std::shared_ptr<const FontFace> m_face;
     float m_em = 0.0f;
@@ -195,6 +216,7 @@ private:
     mutable usize m_later_left = 0, m_shown_left = 0;
     usize m_later_at = 0;
     u64 m_changes = 0;
+    std::vector<std::pair<std::string, const Font*>> m_named;
     Glyph m_blank, m_wide_blank;
     usize m_put = 0, m_missing = 0, m_no_room = 0;
     int m_first_used = 0;       // the first page's rows it began with

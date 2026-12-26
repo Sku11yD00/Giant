@@ -9,10 +9,14 @@
 #include "viewport_camera.h"
 
 #include "giant/core/log.h"
+#include "giant/core/text.h"
 
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 
 namespace giant::editor {
 
@@ -35,79 +39,224 @@ std::string GameUi::localized(const std::string& text) const {
     return text.find("{#") == std::string::npos ? text : ui::fill_text(text, values);
 }
 
-GameUi::GameUi(rhi::Device* device, JobSystem* jobs) : m_device(device) {
+// The game's fonts, read and made on a job.
+struct GameUi::Reading {
+    std::vector<world::UiFont> asked;
+    struct Made {
+        std::unique_ptr<ui::Font> font;
+        std::string error;
+    };
+    std::vector<Made> made;
+    std::atomic<bool> done{false};
+
+    void run() {
+        made.resize(asked.size());
+        for (usize i = 0; i < asked.size(); ++i) {
+            try {
+                if (const std::shared_ptr<const ui::FontFace> face = read_ui_font(asked[i].path, made[i].error)) {
+                    made[i].font = ui::Font::load(face, made[i].error);
+                }
+            } catch (const std::exception& e) { // (no memory for it)
+                made[i].error = e.what();
+            }
+        }
+        done.store(true, std::memory_order_release);
+    }
+};
+
+std::shared_ptr<const ui::FontFace> read_ui_font(const std::string& path, std::string& error) {
+    error.clear();
+    std::vector<u8> bytes;
+    try {
+        const std::filesystem::path file = path_from_utf8(path);
+        std::error_code ec;
+        const auto size = std::filesystem::file_size(file, ec);
+        if (ec || !std::filesystem::is_regular_file(file, ec)) {
+            error = path + " is not there";
+            return nullptr;
+        }
+        if (size > (u64{64} << 20)) {
+            error = path + " is larger than 64 MB";
+            return nullptr;
+        }
+        bytes.resize(static_cast<usize>(size));
+        std::ifstream in(file, std::ios::binary);
+        if (bytes.empty() || !in.read(reinterpret_cast<char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()))) {
+            error = path + " could not be read";
+            return nullptr;
+        }
+    } catch (const std::exception&) {
+        error = path + " is not a path";
+        return nullptr;
+    }
+    std::shared_ptr<const ui::FontFace> face = ui::FontFace::open(std::move(bytes), 0, error);
+    if (face == nullptr) error = path + ": " + error;
+    return face;
+}
+
+GameUi::GameUi(rhi::Device* device, JobSystem* jobs) : m_device(device), m_jobs(jobs) {
     values.set_strings(Translations::engine_strings_shared()); // (the engine's English, until a game's language is put on)
-    m_font = ui::Font::load_default(m_error);
+    m_own.font = ui::Font::load_default(m_error);
+    m_font = m_own.font.get();
     if (m_font == nullptr) {
         log_error("editor", "the game UI's font: " + m_error);
         return;
     }
-    if (jobs != nullptr) {
-        m_glyphs = std::make_unique<ui::GlyphMaker>(*jobs);
-        m_glyphs->set_files(*m_font, system_fonts({}));
+    if (m_jobs != nullptr) {
+        m_own.glyphs = std::make_unique<ui::GlyphMaker>(*m_jobs);
+        m_glyphs = m_own.glyphs.get();
+        set_glyph_files();
     }
     if (m_device == nullptr) return;
-    if (!upload_page(0)) {
+    if (!upload_page(m_own, 0)) {
         m_error = "could not make the font's texture";
         log_error("editor", "the game UI: " + m_error);
     }
 }
 
 GameUi::~GameUi() {
-    for (const rhi::TextureHandle t : m_atlas) {
-        if (t.valid()) m_device->destroy(t);
-    }
+    if (m_jobs != nullptr) m_jobs->wait(m_group);
+    each_face([&](Typeface& face) { let_go(face); });
 }
 
-bool GameUi::upload_page(usize page) {
-    const std::vector<u8>& pixels = m_font->pages()[page].pixels;
-    if (m_atlas.size() <= page) m_atlas.resize(page + 1);
-    if (m_atlas[page].valid()) {
-        const usize row = m_font->atlas_width();
-        for (const ui::Font::Page::Rows& r : m_font->pages()[page].dirty) {
+void GameUi::let_go(Typeface& face) {
+    for (const rhi::TextureHandle t : face.atlas) {
+        if (t.valid()) m_device->destroy(t);
+    }
+    face.atlas.clear();
+}
+
+bool GameUi::upload_page(Typeface& face, usize page) {
+    ui::Font& font = *face.font;
+    const std::vector<u8>& pixels = font.pages()[page].pixels;
+    if (face.atlas.size() <= page) face.atlas.resize(page + 1);
+    if (face.atlas[page].valid()) {
+        const usize row = font.atlas_width();
+        for (const ui::Font::Page::Rows& r : font.pages()[page].dirty) {
             // (Not taken, no room for it this frame: all of them again the next.)
-            if (!m_device->write_texture(m_atlas[page], 0, r.from, {pixels.data() + r.from * row, (r.to - r.from) * row})) return true;
+            if (!m_device->write_texture(face.atlas[page], 0, r.from, {pixels.data() + r.from * row, (r.to - r.from) * row})) return true;
         }
-        m_font->clean(page);
-        if (m_page_empty[page]) m_font->more_textures[page] = rhi::ui_texture_id(m_atlas[page]);
-        m_page_empty[page] = false;
+        font.clean(page);
+        if (face.empty[page]) font.more_textures[page] = rhi::ui_texture_id(face.atlas[page]);
+        face.empty[page] = false;
         return true;
     }
     rhi::TextureDesc desc;
-    desc.width = m_font->atlas_width();
-    desc.height = m_font->atlas_height();
+    desc.width = font.atlas_width();
+    desc.height = font.atlas_height();
     desc.format = rhi::Format::r8_unorm;
     desc.usage = rhi::TextureUsage::sampled;
     desc.name = "game UI font atlas";
     // (The first as it is loaded; another is made empty before it is needed, and its rows written as they fill.)
-    m_atlas[page] = page == 0 ? m_device->create_texture(desc, pixels) : m_device->create_texture(desc);
-    if (!m_atlas[page].valid()) return false;
-    m_page_empty[page] = page != 0;
+    face.atlas[page] = page == 0 ? m_device->create_texture(desc, pixels) : m_device->create_texture(desc);
+    if (!face.atlas[page].valid()) return false;
+    face.empty[page] = page != 0;
     if (page == 0) {
-        m_font->clean(page);
-        m_font->texture = rhi::ui_texture_id(m_atlas[page]);
+        font.clean(page);
+        font.texture = rhi::ui_texture_id(face.atlas[page]);
     }
     return true;
 }
 
 void GameUi::upload() {
-    if (m_device == nullptr || m_font == nullptr || m_font->texture == 0) return;
-    for (usize i = 0; i < m_font->pages().size(); ++i) {
-        if (m_page_failed[i]) continue;
-        const bool begun = i < m_atlas.size() && m_atlas[i].valid();
-        if (begun && m_font->pages()[i].dirty.empty()) continue;
-        if (!upload_page(i) || (!begun && !m_font->pages()[i].dirty.empty() && !upload_page(i))) {
-            m_page_failed[i] = true; // (not tried each frame: again with another language)
-            log_error("editor", "the game UI: no room for more of its font");
+    if (m_device == nullptr || m_font == nullptr) return;
+    each_face([&](Typeface& face) {
+        if (face.font == nullptr || face.font->texture == 0) return;
+        for (usize i = 0; i < face.font->pages().size(); ++i) {
+            if (face.failed[i]) continue;
+            const bool begun = i < face.atlas.size() && face.atlas[i].valid();
+            if (begun && face.font->pages()[i].dirty.empty()) continue;
+            if (!upload_page(face, i) || (!begun && !face.font->pages()[i].dirty.empty() && !upload_page(face, i))) {
+                face.failed[i] = true; // (not tried each frame: again with another language)
+                log_error("editor", "the game UI: no room for more of its font");
+            }
         }
-    }
+    });
 }
 
 void GameUi::after_draw(rhi::CommandList& cmd) {
     // (Drawing moved them to shader_read; write_texture takes a texture in its common state.)
-    for (const rhi::TextureHandle t : m_atlas) {
-        if (t.valid()) cmd.barrier(t, rhi::ResourceState::common);
+    each_face([&](const Typeface& face) {
+        for (const rhi::TextureHandle t : face.atlas) {
+            if (t.valid()) cmd.barrier(t, rhi::ResourceState::common);
+        }
+    });
+}
+
+usize GameUi::letters_to_come() const {
+    usize n = m_own.font != nullptr ? m_own.font->shown_to_come() : 0;
+    for (const Typeface& face : m_games) n += face.font->shown_to_come();
+    return n + (m_reading != nullptr ? 1 : 0);
+}
+
+void GameUi::set_glyph_files() {
+    // What one has not is drawn from the text's, the game's others as they are listed, the engine's, then the system's.
+    std::vector<std::shared_ptr<const ui::FontFace>> faces;
+    if (m_font != nullptr) faces.push_back(m_font->face());
+    for (const Typeface& face : m_games) faces.push_back(face.font->face());
+    if (m_own.font != nullptr) faces.push_back(m_own.font->face());
+    std::vector<std::shared_ptr<const ui::FontFace>> once;
+    for (std::shared_ptr<const ui::FontFace>& face : faces) {
+        if (std::find(once.begin(), once.end(), face) == once.end()) once.push_back(std::move(face));
     }
+    const std::vector<ui::FontFile> files = system_fonts(m_language);
+    each_face([&](Typeface& face) {
+        if (face.glyphs != nullptr) face.glyphs->set_files(*face.font, files, once);
+    });
+}
+
+void GameUi::follow_fonts(const world::Scene& scene) {
+    if (m_own.font == nullptr) return;
+    if (m_reading != nullptr && m_reading->done.load(std::memory_order_acquire)) put_on_fonts();
+    if (scene.ui_fonts == m_fonts_asked) return;
+    m_fonts_asked = scene.ui_fonts;
+    m_fonts.clear();
+    for (const world::UiFont& f : m_fonts_asked) m_fonts.push_back({f.name, f.path, {}, nullptr});
+    m_reading = std::make_shared<Reading>(); // (one still being read finishes for nobody)
+    m_reading->asked = m_fonts_asked;
+    if (m_fonts_asked.empty() || m_jobs == nullptr) {
+        m_reading->run();
+        put_on_fonts();
+        return;
+    }
+    m_jobs->submit(m_group, [reading = m_reading] { reading->run(); });
+}
+
+void GameUi::put_on_fonts() {
+    const std::shared_ptr<Reading> read = std::move(m_reading);
+    m_reading = nullptr;
+    m_own.font->set_named({});
+    for (Typeface& face : m_games) let_go(face);
+    m_games.clear();
+    m_games.reserve(read->made.size()); // (their fonts are pointed at)
+    m_font = m_own.font.get();
+    m_glyphs = m_own.glyphs.get();
+    m_fonts.clear();
+    std::vector<std::pair<std::string, const ui::Font*>> named;
+    for (usize i = 0; i < read->made.size(); ++i) {
+        FontStatus status{read->asked[i].name, read->asked[i].path, std::move(read->made[i].error), nullptr};
+        if (read->made[i].font != nullptr) {
+            Typeface face;
+            face.font = std::move(read->made[i].font);
+            if (m_device != nullptr && !upload_page(face, 0)) {
+                status.error = "no room for its texture";
+            } else {
+                if (m_jobs != nullptr) face.glyphs = std::make_unique<ui::GlyphMaker>(*m_jobs);
+                status.font = face.font.get();
+                named.emplace_back(status.name, status.font);
+                if (status.name == world::k_text_font) {
+                    m_font = face.font.get();
+                    m_glyphs = face.glyphs.get();
+                }
+                m_games.push_back(std::move(face));
+            }
+        }
+        if (!status.error.empty()) log_warning("editor", "the game's font '" + status.name + "': " + status.error);
+        m_fonts.push_back(std::move(status));
+    }
+    m_font->set_named(std::move(named));
+    set_glyph_files();
+    m_language_seen = ~u64{0}; // (its text asked for again, of these)
 }
 
 void GameUi::follow_language(const Translations& translations, const world::Scene& scene) {
@@ -126,10 +275,12 @@ void GameUi::follow_language(const Translations& translations, const world::Scen
 void GameUi::begin_language(const Translations& translations, const world::Scene& scene) {
     const bool other = translations.language() != m_language;
     m_language_seen = translations.builds();
-    m_page_failed = {};
+    each_face([](Typeface& face) { face.failed = {}; });
     m_language = translations.language();
-    m_glyphs->set_files(*m_font, system_fonts(m_language));
-    if (other && m_font->no_room_count() > 0) m_font->forget_put(); // (full of what the language before said)
+    set_glyph_files();
+    each_face([&](Typeface& face) {
+        if (other && face.font->no_room_count() > 0) face.font->forget_put(); // (full of what the language before said)
+    });
     // The languages' names first (a player picks one by it), then all that this one says.
     for (const world::Language& l : scene.languages) ui::GlyphMaker::want(*m_font, l.name);
     m_asking = translations.strings();
@@ -439,7 +590,9 @@ void GameUi::update(const EditorState& state, double seconds, float width, float
         values.erase("player.on_ground");
         values.erase("player.climbing");
     }
-    if (m_glyphs != nullptr) m_glyphs->update(*m_font);
+    each_face([](Typeface& face) {
+        if (face.glyphs != nullptr) face.glyphs->update(*face.font);
+    });
     for (Toast& t : m_toasts) t.left -= seconds;
     std::erase_if(m_toasts, [](const Toast& t) { return t.left <= 0.0; });
     for (Spoken& sp : m_spoken) sp.seconds += seconds * static_cast<double>(sp.rate);
