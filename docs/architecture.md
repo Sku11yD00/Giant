@@ -1494,6 +1494,9 @@ triangles but draws ~245,000; a conifer ~500,000.
   export_meshes.py` writes both for a material of Unreal's foliage or
   subsurface shading (the pack's subsurface colour against its base
   tint), and the pack's base tint as the glTF base colour factor. The
+  colour of the light through a leaf (its own map, or its colour map
+  under a tint) goes into the glb as `KHR_materials_diffuse_transmission`:
+  factor times colour is half of Unreal's subsurface colour. The
   editor's `create_kit` with `from_file` then makes a ready kit of such
   an export: a piece for each material the assembly's parts name.
   `tools/unreal/giant_export.py <project>.uproject <content path>` is

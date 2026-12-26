@@ -410,6 +410,24 @@ def main():
     check("a mask", maps({"Albedo": "a", "Mask": "b"}, "BLEND_MASKED"), {"c": "a", "a": "b"})
     check("no mask", maps({"Albedo": "a", "Mask": "b"}), {"c": "a"})
 
+    # The light through a leaf: its own map, or the leaf's colour map under a subsurface colour.
+    def light(textures, vectors=None, scalars=None, model="MSM_TWO_SIDED_FOLIAGE", srgb=None):
+        material = {"textures": textures, "vectors": vectors or {}, "scalars": scalars or {}, "shading_model": model,
+                    "blend_mode": "BLEND_MASKED", "two_sided": True, "srgb": srgb or {}}
+        return module.light_through(material, module.surface_maps(material, module.Names(), {}))
+
+    plant = {"Color_Tex": "T_P_Color", "Normal_Tex": "T_P_Normal", "Subsurface_Tex": "T_P_SColor"}
+    check("its own map", light(plant), (0.5, [1.0, 1.0, 1.0], "T_P_SColor"))
+    check("stronger than white", light(plant, scalars={"Subsurface_Multiplier": 1.5}), (0.75, [1.0, 1.0, 1.0], "T_P_SColor"))
+    check("no names", light({t: t for t in plant.values()}), (0.5, [1.0, 1.0, 1.0], "T_P_SColor"))
+    check("a strength", light(plant, srgb={"T_P_SColor": False}), None)
+    check("a mask", light({"Color": "a", "Translucency Mask": "b"}), None)
+    check("the colour map again", light({"Albedo": "a", "Translucency": "a"}, {"SSS Color Tint": [0.2, 0.4, 0.1, 1.0]}), (0.5, [0.2, 0.4, 0.1], "a"))
+    check("a colour alone", light({"Albedo": "a"}, {"SSS Color Tint": [0.2, 0.4, 0.1, 1.0]}, {"SSS Color Intensity": 5.0}),
+          (1.0, [0.5, 1.0, 0.25], "a"))
+    check("nothing said", light({"Albedo": "a"}), None)
+    check("no leaf", light(plant, model="MSM_DEFAULT_LIT"), None)
+
     print("export_meshes: %s" % ("all good" if not check.failed else "%d failed" % check.failed))
     return 1 if check.failed else 0
 

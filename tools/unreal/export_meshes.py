@@ -634,7 +634,8 @@ def base_tint(material):
 
 SSS_NAMES = ("sss color tint", "sss colour tint", "subsurface color", "subsurface colour", "sss color", "sss tint",
              "transmission color", "translucency color")
-SSS_INTENSITY_NAMES = ("sss color intensity", "sss intensity", "subsurface intensity", "transmission intensity")
+SSS_INTENSITY_NAMES = ("sss color intensity", "sss intensity", "subsurface intensity", "transmission intensity",
+                       "subsurface multiplier", "sss multiplier", "subsurface strength", "sss strength")
 
 
 def brightness(rgb):
@@ -908,9 +909,44 @@ def material_maps(material):
     return out
 
 
+# A map of the light's colour through a leaf, by its parameter or (named by none) its own name; and what
+# says it holds something else of it.
+THROUGH_WORDS = {"subsurface", "sss", "translucency", "translucent", "transmission", "scolor"}
+NOT_A_THROUGH_COLOR = {"mask", "amount", "power", "strength", "thickness", "roughness", "profile", "normal"}
+
+
+def through_map(material):
+    """The texture a foliage material gives its subsurface colour, or None. A linear one is a strength, not a colour."""
+    for parameter, texture in material.get("textures", {}).items():
+        said = set(words(parameter)) | ({"scolor"} if "scolor" in parameter.lower() else set())
+        if (THROUGH_WORDS & said and not NOT_A_THROUGH_COLOR & said and material.get("srgb", {}).get(texture, True) and
+                not stand_in_texture(MapName(texture))):
+            return texture
+    return None
+
+
+def light_through(material, maps):
+    """A leaf's glTF diffuse transmission: (factor, colour, texture), or None when the material says no colour of
+    its own for it. Factor times colour is half of Unreal's subsurface colour: glTF parts the light between the two
+    faces, Unreal adds the far side's to the near one's. A colour over 1 goes into the factor."""
+    if leaf_through(material, base_tint(material)) is None:
+        return None
+    vectors = {k.lower().replace("_", " "): v for k, v in material.get("vectors", {}).items()}
+    scalars = numbers_by_name(material)
+    color = next((vectors[n] for n in SSS_NAMES if n in vectors), None)
+    texture = maps.get("through")
+    if color is None and texture is None:
+        return None
+    gain = next((scalars[n] for n in SSS_INTENSITY_NAMES if n in scalars), 1.0)
+    rgb = [max(0.0, c * gain) for c in (color[:3] if color is not None else (1.0, 1.0, 1.0))]
+    peak = min(2.0, max(1.0, *rgb))
+    # (No map of its own: both colours multiply the leaf's colour map.)
+    return 0.5 * peak, [round(min(1.0, c / peak), 4) for c in rgb], texture or maps.get("base") or maps.get("plain_base")
+
+
 def surface_maps(material, names, made):
-    """What a material's glTF maps are, as file names: {"base", "normal", "packed", "occlusion"} (those it
-    has), whether "packed" holds "roughness" and "metal", and "plain_base" (the colour map without the
+    """What a material's glTF maps are, as file names: {"base", "normal", "packed", "occlusion", "through"} (those
+    it has; "through" is a leaf's subsurface colour), whether "packed" holds "roughness" and "metal", and "plain_base" (the colour map without the
     opacity put into it). Files to be put together from the project's textures are noted in `made`: file
     name -> channels, each (texture, channel 0-3, inverted, sRGB to be undone[, times]) or a constant; or, for
     a normal map, [texture, how much stronger its bumps are]."""
@@ -943,6 +979,9 @@ def surface_maps(material, names, made):
         # (A glossy map on a crown's leaves costs reflections for each of them, and shows as sparkle.)
         rough = metal = None
         occlusion = occlusion if occlusion and occlusion[1] == 0 else None
+        through = through_map(material)
+        if through:
+            out["through"] = through
     if rough or metal:
         out["roughness"], out["metal"] = bool(rough), bool(metal)
         scalar = metal_scalar(material)
@@ -1088,6 +1127,15 @@ def name_glb_materials(path, record, out_dir):
             extras = m.get("extras") if isinstance(m.get("extras"), dict) else {}
             extras.update({"giant_leaves": True, "giant_through": round(through, 4)})
             m["extras"] = extras
+        light = light_through(src, maps)
+        if light:
+            said = {"diffuseTransmissionFactor": light[0], "diffuseTransmissionColorFactor": light[1]}
+            t = texture(light[2])
+            if t:
+                said["diffuseTransmissionColorTexture"] = t
+            m.setdefault("extensions", {})["KHR_materials_diffuse_transmission"] = said
+            if "KHR_materials_diffuse_transmission" not in doc.setdefault("extensionsUsed", []):
+                doc["extensionsUsed"].append("KHR_materials_diffuse_transmission")
     if images:
         doc["images"] = [{"uri": u} for u in images]
         doc["textures"] = textures
