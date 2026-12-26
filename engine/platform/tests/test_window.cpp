@@ -305,6 +305,7 @@ GIANT_TEST("platform: the screen a window is on tells its desktop size and refre
     GIANT_CHECK((mode.width == 0) == (mode.height == 0));
     GIANT_CHECK(mode.width <= 32768 && mode.height <= 32768 && mode.refresh_hz <= 1000);
     if (mode.width != 0) GIANT_CHECK(mode.width >= desc.width / 4 && mode.height >= 1);
+    (void)giant::platform::on_battery(); // (whichever it is: asked without a fault)
 }
 
 GIANT_TEST("platform: a picture drawn by the processor is shown, one of another size is refused, and the window goes on") {

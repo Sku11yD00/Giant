@@ -1077,6 +1077,8 @@ Json weather_json(const Weather& w) {
         {"wetness", w.wetness},
         {"snow_cover", w.snow_cover},
         {"ice", w.ice},
+        {"sea_ice", w.sea_ice},
+        {"extreme_cold", w.extreme_cold},
         {"ground_level", w.ground_level},
     };
 }
@@ -1917,6 +1919,7 @@ Json terrain_material_json(const TerrainMaterial& m) {
             if (!l.relief_map.empty()) j["relief_map"] = l.relief_map;
             if (l.relief != 0.0f) j["relief"] = l.relief;
             if (!l.patches) j["patches"] = false;
+            if (l.ground != GroundKind::automatic) j["ground"] = to_string(l.ground);
             layers.push_back(std::move(j));
         }
         out["layers"] = std::move(layers);
@@ -3632,6 +3635,8 @@ void read_weather(const Json& json, std::optional<Weather>& out, std::string& er
     r.number("wetness", w.wetness, 0, 1);
     r.number("snow_cover", w.snow_cover, 0, 1);
     r.number("ice", w.ice, 0, 1);
+    r.number("sea_ice", w.sea_ice, 0, 1);
+    r.number("extreme_cold", w.extreme_cold, 0, 1);
     r.number("ground_level", w.ground_level, -10000, 10000);
     r.finish();
     if (error.empty()) out = w;
@@ -4795,6 +4800,15 @@ void read_terrain_layer(Reader& r, const std::string& path, TerrainLayer& l, std
     r.number("height_blend", l.height_blend, 0, k_max_terrain_layer_height);
     r.string("relief_map", l.relief_map, false, k_max_mesh_path_bytes);
     r.number("relief", l.relief, 0, k_max_terrain_relief);
+    if (r.get("ground", false) != nullptr) {
+        std::string ground;
+        r.string("ground", ground);
+        if (const auto kind = ground_kind_from_string(ground)) {
+            l.ground = *kind;
+        } else if (r.ok()) {
+            r.fail("ground", "must be automatic, rock, gravel, dirt, grass, sand, mud or snow");
+        }
+    }
     read_maps(r, path, l.maps, error);
     if (r.ok() && (!l.maps.metallic.empty() || !l.maps.opacity.empty())) {
         r.fail("maps", "metallic and opacity images have no place on the ground's layers");

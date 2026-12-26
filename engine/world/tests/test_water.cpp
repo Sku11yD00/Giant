@@ -392,3 +392,34 @@ GIANT_TEST("water: a lake's row of crossings says what the lake says of each pla
     lake_row(hidden, 1.0, row);
     GIANT_CHECK(row.empty());
 }
+
+GIANT_TEST("water: ice puts the swell down, evenly as it closes, and up again as it goes") {
+    const auto grown = [](float ice) {
+        SwellTrack track;
+        track.update({14.0f, 0.0f, 0.0f}, 0.0, ice);
+        return swell_most(track.swell());
+    };
+    const float open = grown(0.0f);
+    GIANT_CHECK(std::fabs(open - swell_most(sea_swell({14.0f, 0.0f, 0.0f}))) < 1e-5f);
+    float last = open;
+    for (int i = 1; i <= 20; ++i) {
+        const float now = grown(static_cast<float>(i) / 20.0f);
+        GIANT_CHECK(now < last);
+        last = now;
+    }
+    GIANT_CHECK(last < 0.06f * open && last > 0.0f);
+    GIANT_CHECK(grown(std::nanf("")) == open && grown(7.0f) == last);
+    // Freezing and thawing while it runs: no step.
+    SwellTrack track;
+    double most_step = 0.0;
+    double was = 0.0;
+    for (int i = 0; i < 60 * 120; ++i) {
+        const double t = i / 60.0;
+        const float ice = static_cast<float>(0.5 - 0.5 * std::cos(t / 120.0 * 6.2831853));
+        track.update({14.0f, 0.0f, 0.0f}, t, ice);
+        const double h = swell_height(track.swell(), 100.0, 50.0, t);
+        if (i > 0) most_step = std::max(most_step, std::fabs(h - was));
+        was = h;
+    }
+    GIANT_CHECK(most_step < 0.08);
+}
