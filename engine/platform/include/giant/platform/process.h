@@ -89,4 +89,9 @@ private:
 ProcessResult run_process(const std::filesystem::path& program, std::span<const std::string> args,
                           const std::filesystem::path& log, const std::atomic<bool>* stop = nullptr);
 
+// Ends this program at once, with nothing run on the way out: no destructors, no waiting for other
+// threads. Only for when there is nothing to save and a thread that cannot be stopped is at work (a
+// graphics driver compiling for tens of seconds after the window was closed). Flush the log before.
+[[noreturn]] void end_process_now(int code);
+
 } // namespace giant::platform

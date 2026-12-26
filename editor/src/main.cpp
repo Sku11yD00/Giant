@@ -7,6 +7,7 @@
 //                [--scripts path/to/Scripts.dll] [--allow-mods-scripts-by-command]
 //                [--allow-scripts-by-command] [--chat-asks] [--muted]
 //                [--game path/to/world [--player-settings file]] [--foliage-instances N]
+//                [--pipeline-threads N]
 //
 // With game.json beside it (a folder made by package_game) the program is
 // that game without being told: see take_packaged_game.
@@ -29,6 +30,8 @@
 // --foliage-instances N: room for N instances of GPU foliage a frame (RendererDesc::
 // foliage_instances; 4096 to 4194304, 64 bytes each; default 524288): dense grass grown past
 // it is thinned alike. Set at start-up, never mid-game (stress tests of denser fields).
+// --pipeline-threads N: the graphics pipelines are made on N threads as it starts (1 to 64; default
+// all of the processor's but one, 8 at the most): how a first start goes on a smaller processor.
 // --muted starts the run with every sound muted (the gates and probes, beside someone's own
 // work): the toolbar's speaker button, Ctrl+M or mute_sounds lets them be heard again. Not kept.
 #include "chat_bridge.h"
@@ -54,6 +57,7 @@
 #include "water_rocks.h"
 #include "weather_effects.h"
 #include "ui/imgui_layer.h"
+#include "ui/start_screen.h"
 #include "viewport_camera.h"
 #include "far_ground.h"
 #include "far_scatter.h"
@@ -124,6 +128,7 @@
 #include "giant/platform/crash_report.h"
 #include "giant/platform/line_reader.h"
 #include "giant/platform/process_memory.h"
+#include "giant/platform/process.h"
 #include "giant/platform/window.h"
 #include "giant/render/renderer.h"
 #include "giant/rhi/rhi.h"
@@ -186,6 +191,7 @@ struct Options {
     std::string player_settings; // a game: the file its settings are kept in (empty: in the person's settings folder)
     std::string game; // a world folder to run as a game (its menus lead, no editor panels); empty: the editor
     u32 foliage_instances = render::RendererDesc{}.foliage_instances; // --foliage-instances
+    u32 pipeline_threads = 0; // --pipeline-threads (0: by the processor)
 };
 
 // The command line as UTF-8. On Windows, main's argv is in the ANSI code
@@ -263,6 +269,13 @@ bool parse_options(const std::vector<std::string>& argv, Options& out) {
                 return false;
             }
             out.foliage_instances = static_cast<u32>(n);
+        } else if (arg == "--pipeline-threads" && i + 1 < argc) {
+            const u64 n = std::strtoull(argv[++i].c_str(), nullptr, 10);
+            if (n < 1 || n > 64) {
+                log_error("editor", "--pipeline-threads needs 1 to 64");
+                return false;
+            }
+            out.pipeline_threads = static_cast<u32>(n);
         } else if (arg == "--scripts" && i + 1 < argc) {
             out.scripts = argv[++i];
         } else if (arg == "--player-settings" && i + 1 < argc) {
@@ -636,11 +649,30 @@ int run(const Options& options) {
 
     render::RendererDesc renderer_desc;
     renderer_desc.foliage_instances = options.foliage_instances;
-    // (A first run makes the driver compile every pipeline, many seconds of it: the window's events are looked at
-    // between them, or Windows shows it as not responding and offers to close it.)
-    device->set_between_pipelines([&window] { (void)window->poll_events(); });
-    auto renderer = render::Renderer::create(*device, renderer_desc);
-    device->set_between_pipelines({});
+    renderer_desc.pipeline_threads = options.pipeline_threads;
+    std::unique_ptr<render::Renderer> renderer;
+    std::vector<platform::InputEvent> start_input; // what came in meanwhile and still counts
+    {
+        // (Its first start on a PC, the driver compiles the shaders: a bar meanwhile, and the window
+        // answers. For the editor and an exported game alike.)
+        editor::StartScreen start(*window, window_desc.title, !options.game.empty(), !options.hidden);
+        renderer_desc.progress = [&start](const rhi::PipelineProgress& p) {
+            if (!start.show(p) && p.done < p.total) {
+                // Closed meanwhile. What the driver has under way cannot be stopped and takes it up to
+                // a minute; nothing is open yet that needs putting away, so the program ends here.
+                log_info("editor", "the window was closed as it started");
+                flush_console_log();
+                platform::end_process_now(0);
+            }
+            return !start.closed();
+        };
+        renderer = render::Renderer::create(*device, renderer_desc);
+        if (start.closed()) {
+            log_info("editor", "the window was closed as it started");
+            return 0;
+        }
+        start_input = start.take_kept_input();
+    }
     if (renderer == nullptr) {
         return 1;
     }
@@ -1691,6 +1723,10 @@ int run(const Options& options) {
         }
         mark(editor::FramePhase::mcp);
         auto input = window->take_input_events();
+        if (!start_input.empty()) {
+            input.insert(input.begin(), start_input.begin(), start_input.end());
+            start_input.clear();
+        }
         // The gamepad's buttons among them, as keys (in a menu its left stick is the d-pad too, but
         // not while the Controls page waits for a key to bind).
         // The editor's own panels and tools are not the pad's: its buttons count in play and in a game.
@@ -2614,6 +2650,9 @@ int run(const Options& options) {
     }
 
     menus.store(); // (a game: its settings as they are now, the window's size with them)
+    // Gone from the screen as it is closed. (A driver that has just compiled every shader, as on a
+    // first start, held the device's end up for 23 s, the window standing there answering nothing.)
+    window->hide();
     device->wait_idle();
     if (unseen_image.valid()) device->destroy(unseen_image);
     log_info("editor", "rendered " + std::to_string(device->frames_completed()) + " frames");
