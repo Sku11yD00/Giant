@@ -3158,6 +3158,7 @@ void EditorPanels::draw_weather() {
     slider("Haze", "haze", w->haze, 0.0f, 10.0f);
     slider("Rain / snow", "precipitation", w->precipitation, 0.0f, 1.0f);
     slider("Temperature", "temperature", w->temperature, -50.0f, 50.0f, "%.0f C");
+    if (bool deep = w->extreme_cold > 0.5f; ImGui::Checkbox("Extreme cold", &deep)) set("extreme_cold", deep ? 1.0f : 0.0f);
     slider("Storms", "storms", w->storms, 0.0f, 1.0f);
     slider("Changes", "changes", w->changes, 0.0f, 1.0f);
     slider("Ground level", "ground_level", w->ground_level, -10000.0f, 10000.0f, "%.0f m");
@@ -3165,11 +3166,12 @@ void EditorPanels::draw_weather() {
     slider("Ground wet", "wetness", w->wetness, 0.0f, 1.0f);
     slider("Snow lying", "snow_cover", w->snow_cover, 0.0f, 1.0f);
     slider("Ice", "ice", w->ice, 0.0f, 1.0f);
+    slider("Sea ice", "sea_ice", w->sea_ice, 0.0f, 1.0f);
     if (m_state.weather != nullptr) {
         const world::Ground g = m_state.weather->ground();
         const world::Falling f = world::falling(m_state.weather->shown() ? *m_state.weather->shown() : *w);
-        ImGui::TextDisabled("Now: ground %.0f%% wet, %.0f%% snow, %.0f%% ice; falling: rain %.2f, snow %.2f",
-                            g.wetness * 100.0f, g.snow_cover * 100.0f, g.ice * 100.0f, f.rain, f.snow);
+        ImGui::TextDisabled("Now: ground %.0f%% wet, %.0f%% snow, %.0f%% ice, sea %.0f%% ice; falling: rain %.2f, snow %.2f",
+                            g.wetness * 100.0f, g.snow_cover * 100.0f, g.ice * 100.0f, g.sea_ice * 100.0f, f.rain, f.snow);
     }
     if (ImGui::Button("Clear weather")) {
         run("clear_weather");

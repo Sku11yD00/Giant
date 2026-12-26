@@ -636,9 +636,17 @@ int run(const Options& options) {
 
     render::RendererDesc renderer_desc;
     renderer_desc.foliage_instances = options.foliage_instances;
+    // (A first run makes the driver compile every pipeline, many seconds of it: the window's events are looked at
+    // between them, or Windows shows it as not responding and offers to close it.)
+    device->set_between_pipelines([&window] { (void)window->poll_events(); });
     auto renderer = render::Renderer::create(*device, renderer_desc);
+    device->set_between_pipelines({});
     if (renderer == nullptr) {
         return 1;
+    }
+    if (!window->poll_events()) {
+        log_info("editor", "the window was closed while the editor started");
+        return 0;
     }
     log_info("editor", "renderer ready"); // (start-up's steps, so a run that dies in one says which)
 
@@ -1408,7 +1416,7 @@ int run(const Options& options) {
                     sea_chop.finish(chop_jobs);
                     chop_begun = false;
                 } else {
-                    sea_chop.update(weather.wind().velocity, water_seconds); // (a frame recorded with no step before it)
+                    sea_chop.update(weather.wind().velocity * world::open_sea(weather.ground().sea_ice), water_seconds); // (a frame recorded with no step before it)
                 }
                 // (A calm: no chop, the sea drawn as without it.)
                 if (sea_chop.roughness() > 0.0f || sea_chop.foam() > 0.01f) { // (foam outlasts the wind that laid it)
@@ -1480,7 +1488,8 @@ int run(const Options& options) {
                 if (w.kind != world::WaterKind::sea || !w.visible || !(world::swell_scale(w) > 0.0f)) continue;
                 if (!found || static_cast<double>(w.level) > sea_still) sea_still = static_cast<double>(w.level);
                 found = true;
-                most = std::max(most, render::water_swash(world::swell_scale(w), world::surf_share(w), weather.wind().velocity));
+                most = std::max(most, render::water_swash(world::swell_scale(w), world::surf_share(w) * (1.0f - weather.ground().sea_ice),
+                                                          weather.wind().velocity * world::open_sea(weather.ground().sea_ice)));
             }
             if (found) {
                 if (input.settings.water_breakers) {
@@ -2066,7 +2075,7 @@ int run(const Options& options) {
         // (Physics stepped on by a command, step_physics or step_play: the clock with it.)
         water_seconds = std::max(water_seconds, physics.world().swell_seconds() +
                                                     physics.world().step_fraction() * sim::PhysicsWorld::k_step_seconds);
-        swell_track.update(weather.wind().velocity, water_seconds);
+        swell_track.update(weather.wind().velocity, water_seconds, weather.ground().sea_ice);
         physics.world().set_swell(swell_track.swell(), water_seconds);
         physics.world().set_water_obstacles(water_rocks.near_physics());
         water_seconds += game_delta;
@@ -2074,7 +2083,7 @@ int run(const Options& options) {
         if (!chop_begun && state.render_settings.water && state.render_settings.water_chop) {
             for (const world::Water& w : state.scene.water) {
                 if (w.kind == world::WaterKind::sea && w.visible && world::swell_scale(w) > 0.0f) {
-                    sea_chop.begin(weather.wind().velocity, water_seconds, chop_jobs);
+                    sea_chop.begin(weather.wind().velocity * world::open_sea(weather.ground().sea_ice), water_seconds, chop_jobs);
                     chop_begun = true;
                     break;
                 }
@@ -2370,7 +2379,8 @@ int run(const Options& options) {
                     if (!(world::surf_share(w) > 0.0f) || (found && static_cast<double>(w.level) <= sea)) continue;
                     found = true;
                     sea = static_cast<double>(w.level);
-                    breakers = render::water_breakers(world::swell_scale(w), world::surf_share(w), weather.wind().velocity, water_seconds);
+                    breakers = render::water_breakers(world::swell_scale(w), world::surf_share(w) * (1.0f - weather.ground().sea_ice),
+                                                      weather.wind().velocity * world::open_sea(weather.ground().sea_ice), water_seconds);
                 }
             }
             water_surf.update(effects, [&state](double x, double z) { return state.scene.terrain.height_at(x, z); }, sea, breakers,
@@ -2423,7 +2433,8 @@ int run(const Options& options) {
             editor::WaterHeard heard = water_hearing.update(
                 [&pw](double x, double z) { return pw.water_at(x, z); },
                 [&state](double x, double z) { return state.scene.terrain.height_at(x, z); }, state.camera.position,
-                wind, [&pw, &state](double level) { return pw.water_reaches(state.camera.position, level); });
+                wind, [&pw, &state](double level) { return pw.water_reaches(state.camera.position, level); }, 2,
+                weather.ground().ice, weather.ground().sea_ice);
             if (water_wake.awake()) {
                 // Water pouring into a hole, over a lip: heard with the rivers, from where it runs white.
                 editor::hear_rush(heard, state.camera.position, water_wake.rush().at, water_wake.rush().loud);

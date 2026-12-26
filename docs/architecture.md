@@ -3277,11 +3277,29 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   grows at a steady rate below 0 degrees (an hour to all at -10, ten at -1)
   and thaws above (two hours at 10); water.slang freezes still water out
   from the shallows as it grows (`k_ice_reach` metres deep at half, all
-  of it at 1; never the sea nor water running over 0.8 m/s): flat, lit as
+  of it at 1; never water running over 0.8 m/s, and the sea has its own,
+  below): flat, lit as
   a rough surface (dark clear ice where no snow lies, a faint mirror; the
   ground's snow in drifts over it), hiding most of what lies under it.
   Ice is a look only: nothing walks on it and the water sim does not
-  know it. The renderer's `Sky` takes what falls, the wind,
+  know it. The sea's ice (`Ground::sea_ice`) freezes from -1.8 degrees, a
+  third as fast, up to what the wind lets close (`world::sea_ice_most`:
+  0.6 in a gale), and is drawn as floes: wide ones, middling ones between
+  them, pancakes with raised rims in the water left, grease ice between,
+  pressure ridges where it closes, thicker fast to the shore. All of it is
+  read out of two 512^2 pictures that tile (`render/src/sea_ice.h`: each
+  cell's own number, the share of ice from which its floe is there, and
+  the distance to its edge; made on a thread as the first sea is drawn),
+  so the floes come one by one and their leads close as it freezes; past a
+  few metres a pixel their even share. It rides the swell and puts the
+  waves down: `world::open_sea` of the wind raises the chop, the surf and
+  the whitecaps, and `SwellTrack` takes the ice too (physics floats on the
+  same). Under `Weather::extreme_cold` (a switch, 0 to 1 so that it
+  blends) `world::air_temperature` is -35 at most, water freezes twenty
+  times as fast, and `world::sea_smoke` stands off open water: wisps drawn
+  in the water pass over the water's own pixels (what stands in them is
+  not hidden). Banks and beaches the water wets glaze over as far as the
+  water has frozen (resolve.slang, by `shore_wet`'s third value). The renderer's `Sky` takes what falls, the wind,
   the ground and a time. In the sky passes a cover map (256^2, a metre a
   texel round the camera, r32) marches the voxel world straight down per
   column (from 800 m above, or the coarsest window's top, to the finest
@@ -3525,9 +3543,9 @@ moved, turned off or given other numbers, and the ground follows.
   riffle's or step's lip and stands all but level to the next, always at or
   under its even slope, so it keeps within its banks. A step drops at 70 %
   and by less than a waterfall's 1.5 m, counting what the ground above it has
-  just dropped, no two steps alike in length; a river up to 8 m wide steps
-  whole, a wider one less and less (`step_share`), from 20 m only 0.3 of it: a
-  swell over its boulders, no stairs from bank to bank; over a ledge of the ground's own
+  just dropped, no two steps alike in length; a river up to 7 m wide steps
+  whole, a wider one less and less (`step_share`), from 13 m not at all: it
+  runs down its even slope, no stairs from bank to bank; over a ledge of the ground's own
   the water is left as it falls. A river too long for all its steps
   (`k_max_water_points`) is drawn from lip to lip where they are left out.
   Beds are blended over a width either side where one class meets another
@@ -7914,6 +7932,10 @@ starts out, the bore white from its foot over its crest with foam
 thinning out behind, patches left lying in the shallows; past the bed's
 reach the surf is the bands of foam by the pixel's own bed depth, as
 before. Physics knows none of it: a swimmer is not carried by a breaker.
+No wave breaks where it could not have come in (`breaker_room`): with the
+bed as high again within 66 m out to sea, or rising quite another way than
+the shore as a whole does (24 and 48 m either way, by the ground under the
+water's level only: `breaker_turn`), as down the sides of a river's channel.
 The bed's slope under a breaker is taken over a 6 m span (`bed_shelf`), so
 a crest does not kink at each terrain cell. A lip's left-out corners clip
 their triangles (`SV_ClipDistance`), the lip rides the swell with the wave,
