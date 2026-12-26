@@ -120,6 +120,7 @@ struct SkinOptions {
     bool morphs = false;
     bool morph_names = true; // targetNames given (else none)
     bool repeated_names = false; // the arm's targets both named "smile"
+    bool copied_target = false;  // with repeated_names: the arm's second target the first's own accessors
     std::string arm_target_names; // the arm's two targets' names in their stead, a JSON list ("": smile, blink)
     bool mirrored_uvs = false; // uvs mirrored across the middle row (its vertices split for tangents)
     std::string elbow_name = "elbow"; // the elbow joint's name (a jaw's, say)
@@ -253,7 +254,8 @@ inline std::vector<u8> skinned_arm(const SkinOptions& o = {}) {
                             n(index_view) + R"(,"componentType":5125},"values":{"bufferView":)" + n(value_view) + "}}}");
         const usize blink = accessors.size() - 1;
         const usize tip = add(std::vector<float>{0, 0, 0, 0, 0, 0.5f, 0, 0, 0}, R"("componentType":5126,"count":3,"type":"VEC3")");
-        arm_targets = R"(,"targets":[{"POSITION":)" + n(sp_) + R"(,"NORMAL":)" + n(sn_) + R"(},{"POSITION":)" + n(blink) + "}]";
+        arm_targets = R"(,"targets":[{"POSITION":)" + n(sp_) + R"(,"NORMAL":)" + n(sn_) + R"(},{"POSITION":)" +
+                      (o.copied_target ? n(sp_) + R"(,"NORMAL":)" + n(sn_) : n(blink)) + "}]";
         sword_targets = R"(,"targets":[{"POSITION":)" + n(tip) + "}]";
         arm_mesh_extra = R"("name":"arm","weights":[)" + std::to_string(o.smile_rest) + R"(,0],)";
         if (o.morph_names) {

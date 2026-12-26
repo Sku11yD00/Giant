@@ -9,7 +9,6 @@
 
 #include "giant_test.h"
 
-#include <chrono>
 #include <cmath>
 
 using namespace giant;
@@ -154,9 +153,9 @@ GIANT_TEST("smoke: a hundred blasts at once in the open keep to the puffs a fram
     for (int i = 0; i < 100; ++i) (void)f.ok("explode", {{"position", {-45.0 + 10.0 * (i % 10), 1.0, -60.0 + 10.0 * (i / 10)}}, {"kilograms", 20.0}});
     double worst = 0.0, sum = 0.0;
     for (int i = 0; i < 240; ++i) {
-        const auto t = std::chrono::steady_clock::now();
+        const giant::test::Work work;
         f.smoke.update(f.state, 1.0 / 60.0, {4.0f, 0.0f, 0.0f});
-        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
+        const double ms = work.ms();
         worst = std::max(worst, ms);
         sum += ms;
         GIANT_CHECK(f.smoke.drawn() <= f.effects.smoke_births_per_frame);

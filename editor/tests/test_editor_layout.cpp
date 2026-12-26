@@ -100,6 +100,13 @@ GIANT_TEST("editor layout: the UI's size is automatic by the window's height, or
     GIANT_CHECK_NEAR(EditorLayout::auto_ui_scale(1440.0f), 1.2f, 1e-6f);
     GIANT_CHECK(EditorLayout::auto_ui_scale(100000.0f) == 2.5f);
     GIANT_CHECK(EditorLayout::auto_ui_scale(0.0f) == 1.0f && EditorLayout::auto_ui_scale(NAN) == 1.0f);
+    // The system's display scaling (Windows at 125% and more), where it asks for more than the height does...
+    GIANT_CHECK(EditorLayout::auto_ui_scale(1080.0f, 1.0f) == 1.0f && EditorLayout::auto_ui_scale(1080.0f, 1.25f) == 1.25f);
+    GIANT_CHECK(EditorLayout::auto_ui_scale(1440.0f, 1.5f) == 1.5f && EditorLayout::auto_ui_scale(2160.0f, 3.0f) == 3.0f);
+    GIANT_CHECK_NEAR(EditorLayout::auto_ui_scale(2160.0f, 1.5f), 1.8f, 1e-6f);
+    // ...and only as far as the window still holds the UI.
+    GIANT_CHECK_NEAR(EditorLayout::auto_ui_scale(1080.0f, 3.0f), 1.55f, 1e-6f);
+    GIANT_CHECK(EditorLayout::auto_ui_scale(700.0f, 2.0f) == 1.0f && EditorLayout::auto_ui_scale(1080.0f, NAN) == 1.0f);
     // In twentieths: a window being resized does not change it every pixel.
     GIANT_CHECK(EditorLayout::auto_ui_scale(1500.0f) == EditorLayout::auto_ui_scale(1505.0f));
     EditorLayout layout;
@@ -137,6 +144,15 @@ GIANT_TEST("editor layout: open panels, the preset and the UI's size are kept an
     g.state.layout.read_setting_line("Closed=Outliner");
     GIANT_CHECK(g.state.layout.find("Log")->open && !g.state.layout.find("Outliner")->open);
     GIANT_CHECK(g.state.layout.settings_read());
+    // What the docked places were sized for.
+    GIANT_CHECK(!g.state.layout.dock_frame().valid());
+    f.state.layout.set_dock_frame({3765.5f, 2003.0f, 27.0f});
+    for (const std::string& line : f.state.layout.settings_lines()) g.state.layout.read_setting_line(line);
+    GIANT_CHECK((g.state.layout.dock_frame() == DockFrame{3765.5f, 2003.0f, 27.0f}));
+    for (const char* bad : {"Docked=", "Docked=1,2", "Docked=1600,900,15,3", "Docked=nan,900,15", "Docked=0,0,0", "Docked=1600,900,x"}) {
+        g.state.layout.read_setting_line(bad);
+        GIANT_CHECK((g.state.layout.dock_frame() == DockFrame{3765.5f, 2003.0f, 27.0f}));
+    }
     GIANT_CHECK(!Fixture().state.layout.settings_read());
 }
 
@@ -183,6 +199,13 @@ GIANT_TEST("editor layout: the automatic UI size follows a resized window once i
     GIANT_CHECK(layout.settled_ui_scale(1800.0f, 10.2) == 1.0f);
     GIANT_CHECK(layout.settled_ui_scale(2160.0f, 10.3) == 1.0f);
     GIANT_CHECK(layout.settled_ui_scale(2160.0f, 10.3 + EditorLayout::k_resize_settle_seconds) == EditorLayout::auto_ui_scale(2160.0f));
+    // Dragged onto a screen at 200%, and back before it held still: nothing is made anew on the way.
+    GIANT_CHECK(layout.settled_ui_scale(1440.0f, 12.0) == EditorLayout::auto_ui_scale(2160.0f));
+    GIANT_CHECK(layout.settled_ui_scale(1440.0f, 12.4) == 1.2f);
+    GIANT_CHECK(layout.settled_ui_scale(1440.0f, 13.0, 2.0f) == 1.2f);
+    GIANT_CHECK(layout.settled_ui_scale(1440.0f, 13.1) == 1.2f);
+    GIANT_CHECK(layout.settled_ui_scale(1440.0f, 14.0, 2.0f) == 1.2f);
+    GIANT_CHECK(layout.settled_ui_scale(1440.0f, 14.4, 2.0f) == 2.0f);
     (void)layout.set_ui_scale_setting(2.0f);
     GIANT_CHECK(layout.settled_ui_scale(1080.0f, 20.0) == 2.0f); // set: the window's height does not matter
 }

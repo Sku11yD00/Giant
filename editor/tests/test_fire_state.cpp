@@ -12,7 +12,6 @@
 
 #include <algorithm>
 #include <array>
-#include <chrono>
 #include <cmath>
 #include <utility>
 #include <vector>
@@ -96,9 +95,9 @@ struct Fixture {
             explosives.update(state, dt);
             effects.follow(state.scene, state.scene.untaken_changes());
             effects.update(state.scene, state.camera.position, dt, [](double, double) { return std::optional<double>(0.0); });
-            const auto t = std::chrono::steady_clock::now();
+            const giant::test::Work work;
             fire.update(state, dt, wind, rain);
-            worst = std::max(worst, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count());
+            worst = std::max(worst, work.ms());
             smoke.update(state, dt, wind);
             breaking.update(state, dt);
             for (const render::ParticleBurst& b : effects.take()) {
@@ -433,9 +432,9 @@ GIANT_TEST("fire: a blast in a town of ten thousand brick houses costs its frame
     (void)f.ok("simulate", {{"on", true}});
     double all = 0.0;
     for (int i = 0; i < 100; ++i) {
-        const auto t = std::chrono::steady_clock::now();
+        const giant::test::Work work;
         GIANT_CHECK(f.fire.heat(f.state, {1000.0, 50.0, 1000.0}, 10.0f, 2.0f) == 0);
-        all += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
+        all += work.ms();
     }
     std::printf("  100 blasts: %.2f ms\n", all);
     GIANT_CHECK(giant::test::in_time(all < 30.0));

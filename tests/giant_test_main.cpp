@@ -6,11 +6,50 @@
 #include <cstdlib>
 #include <cstring>
 
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#else
+#include <time.h>
+#endif
+
 namespace giant::test {
 
 namespace {
 // Atomic so checks may run inside jobs on other threads.
 std::atomic<int> g_failures_in_current_test{0};
+
+double clock_ms() {
+    return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
+
+// The processor time of the calling thread; the clock's where it cannot be told.
+double thread_ms() {
+#if defined(_WIN32)
+    FILETIME made, ended, kernel, user;
+    if (GetThreadTimes(GetCurrentThread(), &made, &ended, &kernel, &user) == 0) return clock_ms();
+    const auto of = [](const FILETIME& t) {
+        return (static_cast<double>(t.dwHighDateTime) * 4294967296.0 + static_cast<double>(t.dwLowDateTime)) * 1e-4;
+    };
+    return of(kernel) + of(user);
+#else
+    timespec t{};
+    if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t) != 0) return clock_ms();
+    return static_cast<double>(t.tv_sec) * 1000.0 + static_cast<double>(t.tv_nsec) * 1e-6;
+#endif
+}
+}
+
+Work::Work() : m_clock_ms(clock_ms()), m_thread_ms(thread_ms()) {}
+
+double Work::ms() const {
+    const double clock = clock_ms() - m_clock_ms, thread = thread_ms() - m_thread_ms;
+    return thread < clock ? thread : clock;
 }
 
 std::vector<TestCase>& registry() {

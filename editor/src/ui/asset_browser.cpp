@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <array>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -133,10 +134,10 @@ void AssetBrowser::draw() {
         m_asked_notes = m_state.asset_notes;
         scanner->ask(m_asked, m_asked_notes);
     }
-    draw_bar(index);
-
     // The preview pane on the right: shown when asked for and there is room (a narrow panel keeps its tiles).
-    const bool preview = m_preview && ImGui::GetContentRegionAvail().x > ImGui::GetFontSize() * 40.0f;
+    const bool preview_fits = ImGui::GetContentRegionAvail().x > ImGui::GetFontSize() * 45.0f;
+    draw_bar(index, preview_fits);
+    const bool preview = m_preview && preview_fits;
     // (two tables: each keeps its own column widths when the preview comes and goes)
     if (ImGui::BeginTable(preview ? "##assets_split3" : "##assets_split", preview ? 3 : 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV, ImVec2(0.0f, 0.0f))) {
         ImGui::TableSetupColumn("folders", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 12.0f);
@@ -208,7 +209,7 @@ bool AssetBrowser::selection_shown() const {
     return false;
 }
 
-void AssetBrowser::draw_bar(const AssetIndex& index) {
+void AssetBrowser::draw_bar(const AssetIndex& index, bool preview_fits) {
     const AssetQuery& view = m_state.asset_view.query;
     // Where: each folder up the path is a button back to it.
     if (ImGui::SmallButton("All")) show({{"folder", ""}, {"favorites", false}, {"tag", ""}});
@@ -228,13 +229,15 @@ void AssetBrowser::draw_bar(const AssetIndex& index) {
         }
         at = end + 1;
     }
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.0f);
+    // (The rest wraps in a narrow panel.)
+    const float em = ImGui::GetFontSize();
+    beside(em * 14.0f);
+    ImGui::SetNextItemWidth(em * 14.0f);
     if (ImGui::InputTextWithHint("##asset_search", "Search assets", m_search.data(), m_search.size())) {
         show({{"search", std::string(m_search.data())}});
     }
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.0f);
+    beside(em * 7.0f);
+    ImGui::SetNextItemWidth(em * 7.0f);
     const AssetType* chosen = view.type.empty() ? nullptr : m_state.assets->types().find(view.type);
     if (ImGui::BeginCombo("##asset_type", chosen != nullptr ? chosen->label.c_str() : "All kinds")) {
         if (ImGui::Selectable("All kinds", view.type.empty())) show({{"type", ""}});
@@ -244,40 +247,45 @@ void AssetBrowser::draw_bar(const AssetIndex& index) {
         }
         ImGui::EndCombo();
     }
-    ImGui::SameLine();
+    beside(checkbox_width("Sub-folders"));
     bool below = view.below;
     if (ImGui::Checkbox("Sub-folders", &below)) show({{"below", below}});
     item_help("Show the assets in folders below this one too");
-    ImGui::SameLine();
+    beside(button_width("Tiles"));
     if (ImGui::SmallButton(m_state.asset_view.tiles ? "List" : "Tiles")) show({{"tiles", !m_state.asset_view.tiles}});
     item_help(m_state.asset_view.tiles ? "Show the assets as a list, with their sizes" : "Show the assets as tiles with pictures");
-    ImGui::SameLine();
+    beside(checkbox_width("Preview"));
+    ImGui::BeginDisabled(!preview_fits);
     ImGui::Checkbox("Preview", &m_preview);
-    item_help("The picked asset, big, with what it is and what can be done with it");
+    ImGui::EndDisabled();
+    item_help(preview_fits ? "The picked asset, big, with what it is and what can be done with it"
+                           : "The picked asset, big: shown once this panel is wide enough for it");
     if (m_state.asset_view.tiles) {
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5.0f);
+        beside(em * 5.0f);
+        ImGui::SetNextItemWidth(em * 5.0f);
         float size = m_state.asset_view.tile_size;
         if (ImGui::SliderFloat("##tile_size", &size, AssetView::k_tile_smallest, AssetView::k_tile_largest, "Size",
                                ImGuiSliderFlags_AlwaysClamp)) show({{"tile_size", size}});
         item_help("How big the tiles are (or hold Ctrl and turn the mouse wheel over them)");
     }
-    ImGui::SameLine();
+    beside(button_width("Look again"));
     ImGui::BeginDisabled(m_state.assets->scanning());
     if (ImGui::SmallButton("Look again")) run("rescan_assets");
     ImGui::EndDisabled();
     item_help("Look at the files again (it also does by itself every half minute)");
-    ImGui::SameLine();
+    std::array<char, 96> count{};
     const AssetAnswer* answer = m_state.assets->answer();
     if (m_state.importer != nullptr && m_state.importer->busy()) {
         const usize n = m_state.importer->copied_so_far();
-        ImGui::TextDisabled("Copying... %zu file%s", n, n == 1 ? "" : "s");
+        std::snprintf(count.data(), count.size(), "Copying... %zu file%s", n, n == 1 ? "" : "s");
     } else if (m_state.assets->scanning()) {
-        ImGui::TextDisabled("Looking...");
+        std::snprintf(count.data(), count.size(), "Looking...");
     } else {
-        ImGui::TextDisabled("%zu of %zu%s", answer != nullptr ? answer->found.size() : usize{0}, index.entries.size(),
+        std::snprintf(count.data(), count.size(), "%zu of %zu%s", answer != nullptr ? answer->found.size() : usize{0}, index.entries.size(),
                             index.truncated ? " (too many: the first only)" : "");
     }
+    beside(ImGui::CalcTextSize(count.data()).x);
+    ImGui::TextDisabled("%s", count.data());
 }
 
 void AssetBrowser::draw_folders(const AssetIndex& index) {

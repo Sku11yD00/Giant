@@ -125,29 +125,33 @@ bool EditorLayout::set_ui_scale_setting(float scale) {
     return true;
 }
 
-float EditorLayout::auto_ui_scale(float points_high) {
+float EditorLayout::auto_ui_scale(float points_high, float system_scale) {
     // About the size 1080p-to-1200p screens are drawn at, as many points high
-    // as the window is (the system's own display scaling is in the points
-    // already). In steps of a twentieth, so resizing a window does not make
-    // the text crawl.
+    // as the window is; bigger where the system's display scaling asks for it
+    // (Windows at 150%: points are pixels there), as long as the window still
+    // holds 700 points of the UI. In steps of a twentieth, so resizing a
+    // window does not make the text crawl.
     if (!std::isfinite(points_high) || points_high <= 0.0f) return 1.0f;
-    const float s = std::clamp(points_high / 1200.0f, 1.0f, 2.5f);
-    return std::round(s * 20.0f) / 20.0f;
+    const float by_window = std::clamp(points_high / 1200.0f, 1.0f, 2.5f);
+    const float by_system = std::isfinite(system_scale) ? std::min({system_scale, points_high / 700.0f, k_max_scale}) : 1.0f;
+    return std::round(std::max(by_window, by_system) * 20.0f) / 20.0f;
 }
 
-float EditorLayout::ui_scale(float points_high) const {
-    return m_ui_scale > 0.0f ? m_ui_scale : auto_ui_scale(points_high);
+float EditorLayout::ui_scale(float points_high, float system_scale) const {
+    return m_ui_scale > 0.0f ? m_ui_scale : auto_ui_scale(points_high, system_scale);
 }
 
-float EditorLayout::settled_ui_scale(float points_high, double now) {
-    if (points_high != m_seen_high) {
+float EditorLayout::settled_ui_scale(float points_high, double now, float system_scale) {
+    if (points_high != m_seen_high || system_scale != m_seen_system) {
         m_seen_high = points_high;
+        m_seen_system = system_scale;
         m_seen_since = now;
     }
     if (m_settled_high <= 0.0f || now - m_seen_since >= k_resize_settle_seconds) {
         m_settled_high = points_high; // (the first height is taken at once)
+        m_settled_system = system_scale;
     }
-    return ui_scale(m_settled_high);
+    return ui_scale(m_settled_high, m_settled_system);
 }
 
 std::vector<std::string> EditorLayout::settings_lines() const {
@@ -166,9 +170,20 @@ std::vector<std::string> EditorLayout::settings_lines() const {
         if (!closed.empty()) closed += ',';
         closed += p.name;
     }
-    return {"Open=" + open, "Closed=" + closed, "Preset=" + m_preset, "UiScale=" + std::string(scale, end),
-            std::string("Muted=") + (m_muted ? "1" : "0"), "Theme=" + m_theme.theme, "Accent=" + to_hex(m_theme.accent),
-            "Density=" + std::string(density_name(m_theme.density))};
+    std::vector<std::string> out{"Open=" + open, "Closed=" + closed, "Preset=" + m_preset, "UiScale=" + std::string(scale, end),
+                                 std::string("Muted=") + (m_muted ? "1" : "0"), "Theme=" + m_theme.theme,
+                                 "Accent=" + to_hex(m_theme.accent), "Density=" + std::string(density_name(m_theme.density))};
+    if (m_dock_frame.valid()) {
+        std::string line = "Docked=";
+        for (const float v : {m_dock_frame.width, m_dock_frame.height, m_dock_frame.em}) {
+            const auto [to, bad] = std::to_chars(scale, scale + sizeof(scale), v);
+            (void)bad;
+            if (line.back() != '=') line += ',';
+            line.append(scale, to);
+        }
+        out.push_back(std::move(line));
+    }
+    return out;
 }
 
 void EditorLayout::read_setting_line(std::string_view line) {
@@ -194,6 +209,17 @@ void EditorLayout::read_setting_line(std::string_view line) {
         float scale = 0.0f;
         const auto [ptr, ec] = std::from_chars(value.data(), value.data() + value.size(), scale);
         if (ec == std::errc() && ptr == value.data() + value.size()) (void)set_ui_scale_setting(scale);
+    } else if (key == "Docked") {
+        DockFrame frame;
+        const char* at = value.data();
+        const char* const end = value.data() + value.size();
+        for (float* v : {&frame.width, &frame.height, &frame.em}) {
+            const auto [ptr, ec] = std::from_chars(at, end, *v);
+            const bool last = v == &frame.em;
+            if (ec != std::errc() || !std::isfinite(*v) || (last ? ptr != end : ptr == end || *ptr != ',')) return;
+            at = ptr + 1;
+        }
+        if (frame.valid()) m_dock_frame = frame;
     } else if (key == "Muted") {
         if (value == "1" || value == "0") m_muted = value == "1";
     } else if (key == "Theme") {
