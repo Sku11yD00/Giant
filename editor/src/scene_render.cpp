@@ -2858,17 +2858,16 @@ void TerrainPaintSync::update(world::Terrain& terrain, const world::GroundRecipe
     }
     same = same && k == m_paths->size();
     if (!same || grid) {
-        std::vector<world::SurfacedPath> all = world::surfaced_paths(recipe);
-        std::erase_if(all, [](const world::SurfacedPath& p) { return p.layer == 0; });
-        m_paths = std::make_shared<const std::vector<world::SurfacedPath>>(std::move(all));
-        world::PathTiles next = m_tile_size > 0.0 ? world::path_tiles(*m_paths, m_tile_size) : world::PathTiles{};
+        auto all = std::make_shared<std::vector<world::SurfacedPath>>(*m_paths); // (the makers hold the old list)
+        const world::PathsChange change = world::follow_surfaced_paths(*all, recipe, true);
+        m_paths = std::move(all);
         if (grid) {
             for (const auto& [c, t] : m_tiles) mark(c); // (the old tiles' paint went with the grid)
-            for (const auto& [c, t] : next) mark(c);
+            m_tiles = m_tile_size > 0.0 ? world::path_tiles(*m_paths, m_tile_size) : world::PathTiles{};
+            for (const auto& [c, t] : m_tiles) mark(c);
         } else {
-            for (const world::CellCoord c : world::changed_path_tiles(m_tiles, next)) mark(c);
+            for (const world::CellCoord c : world::follow_path_tiles(m_tiles, *m_paths, change, m_tile_size)) mark(c);
         }
-        m_tiles = std::move(next);
         m_present.clear();
         m_edits = ~u64{0};
     }

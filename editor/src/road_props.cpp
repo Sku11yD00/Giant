@@ -244,18 +244,30 @@ bool RoadProps::follow(const world::GroundRecipe& recipe, const world::Terrain& 
     // keep off it). (A road's paint or edge alone is no other road.)
     std::vector<Box> passed;
     if (roads_differ) {
-        std::vector<world::SurfacedPath> roads = world::surfaced_paths(recipe);
+        const auto pass = [&](const world::SurfacedPath& p) {
+            Box& b = passed.emplace_back();
+            for (const world::RecipePathSample& s : p.line) b.add(s.x, s.z, 0.5 * static_cast<double>(s.width) + 2.0);
+        };
         const auto not_in = [&](const std::vector<world::SurfacedPath>& those, const std::vector<world::SurfacedPath>& these) {
             for (const world::SurfacedPath& p : those) {
                 if (std::any_of(these.begin(), these.end(), [&](const world::SurfacedPath& o) { return o.points == p.points; })) continue;
-                Box& b = passed.emplace_back();
-                for (const world::RecipePathSample& s : p.line) b.add(s.x, s.z, 0.5 * static_cast<double>(s.width) + 2.0);
+                pass(p);
             }
         };
-        not_in(m_roads, roads);
-        not_in(roads, m_roads);
-        m_roads = std::move(roads);
-        m_taken.emplace(m_roads);
+        std::vector<world::SurfacedPath> before = m_roads;
+        const world::PathsChange change = world::follow_surfaced_paths(m_roads, recipe);
+        if (change.renumbered) {
+            not_in(before, m_roads);
+            not_in(m_roads, before);
+        } else {
+            for (usize i = 0; i < change.changed.size(); ++i) {
+                const world::SurfacedPath& now = m_roads[change.changed[i]];
+                if (now.points == change.was[i].points) continue;
+                pass(change.was[i]);
+                pass(now);
+            }
+        }
+        if (m_taken) m_taken->follow(m_roads, change); else m_taken.emplace(m_roads);
     }
     if (differ) {
         std::vector<std::unique_ptr<Path>> old = std::move(m_paths);

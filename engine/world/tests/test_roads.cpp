@@ -539,3 +539,69 @@ GIANT_TEST("roads: baked floats are saved short and read back exactly, over many
     // (Short: no float written with a double's 17 digits.)
     GIANT_CHECK(text.size() < 2000u * 130u);
 }
+
+GIANT_TEST("surfaced paths followed through any edits are those worked out anew, tiles and all, and only what differs is told") {
+    u32 seed = 3;
+    const auto pick = [&seed](double low, double high) {
+        seed = seed * 1664525u + 1013904223u;
+        return low + (high - low) * static_cast<double>(seed >> 8) / 16777216.0;
+    };
+    const auto step = [&] {
+        RecipeStep s;
+        s.kind = RecipeStepKind::path;
+        s.surface = pick(0, 10) < 1.0 ? PathSurface::plain : pick(0, 1) < 0.5 ? PathSurface::road : PathSurface::trail;
+        s.layer = static_cast<u32>(pick(0, 2.99));
+        s.edge = static_cast<float>(pick(0, 3));
+        const int n = 2 + static_cast<int>(pick(0, 4));
+        for (int i = 0; i < n; ++i) s.path.push_back({pick(-600, 600), pick(-600, 600), static_cast<float>(pick(2, 9))});
+        return s;
+    };
+    GroundRecipe recipe;
+    for (int i = 0; i < 12; ++i) recipe.steps.push_back(step());
+    for (const bool painted_only : {false, true}) {
+        const auto anew = [&] {
+            std::vector<SurfacedPath> all = surfaced_paths(recipe);
+            if (painted_only) std::erase_if(all, [](const SurfacedPath& p) { return p.layer == 0; });
+            return all;
+        };
+        std::vector<SurfacedPath> paths = anew();
+        PathTiles tiles = path_tiles(paths, 64.0);
+        for (int edit = 0; edit < 50; ++edit) {
+            for (int more = pick(0, 1) < 0.2 ? 3 : 1; more > 0; --more) {
+                const usize k = static_cast<usize>(pick(0, static_cast<double>(recipe.steps.size()) - 0.001));
+                const auto at = recipe.steps.begin() + static_cast<std::ptrdiff_t>(k);
+                const double what = pick(0, 6);
+                if (what < 3.0) {
+                    recipe.steps[k].path[0].x += pick(-30, 30);
+                } else if (what < 3.5) {
+                    recipe.steps[k].enabled = !recipe.steps[k].enabled;
+                } else if (what < 4.0) {
+                    recipe.steps[k].layer = static_cast<u32>(pick(0, 2.99));
+                } else if (what < 4.7) {
+                    recipe.steps.insert(at, step());
+                } else if (what < 5.4 && recipe.steps.size() > 5) {
+                    recipe.steps.erase(at);
+                } else {
+                    std::swap(recipe.steps[k], recipe.steps[0]);
+                }
+            }
+            const std::vector<SurfacedPath> before = paths;
+            const PathTiles tiles_before = tiles;
+            const PathsChange change = follow_surfaced_paths(paths, recipe, painted_only);
+            const std::vector<SurfacedPath> want = anew();
+            GIANT_CHECK(paths == want && change.any == !(before == want));
+            GIANT_CHECK(change.changed.size() == change.was.size());
+            for (usize i = 0; i < change.changed.size(); ++i) GIANT_CHECK(change.was[i] == before[change.changed[i]]);
+            for (usize k = 0; k < paths.size(); ++k) GIANT_CHECK(paths[k].line.size() == want[k].line.size() && paths[k].x0 == want[k].x0);
+            std::vector<CellCoord> told = follow_path_tiles(tiles, paths, change, 64.0);
+            const PathTiles tiles_want = path_tiles(want, 64.0);
+            GIANT_CHECK(tiles.size() == tiles_want.size());
+            for (const auto& [c, t] : tiles_want) GIANT_CHECK(tiles.contains(c) && tiles.at(c).key == t.key && tiles.at(c).runs == t.runs);
+            std::vector<CellCoord> differ = changed_path_tiles(tiles_before, tiles_want);
+            const auto by = [](CellCoord a, CellCoord b) { return a.z != b.z ? a.z < b.z : a.x < b.x; };
+            std::sort(told.begin(), told.end(), by);
+            std::sort(differ.begin(), differ.end(), by);
+            GIANT_CHECK(told == differ);
+        }
+    }
+}

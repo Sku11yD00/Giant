@@ -307,8 +307,8 @@ void RoadScars::update(std::span<const PhysicsState::DentMark> dents, const worl
                        const world::Terrain& terrain, bool simulating, u64 runs, u64 scene) {
     // The roads and trails, followed every frame (on a recipe's change, not on a stomp's frame).
     if (!world::same_surfaced_paths(m_paths, recipe)) {
-        m_paths = world::surfaced_paths(recipe);
-        m_tiles = world::path_tiles(m_paths, world::k_cell_size);
+        const world::PathsChange change = world::follow_surfaced_paths(m_paths, recipe);
+        (void)world::follow_path_tiles(m_tiles, m_paths, change, world::k_cell_size);
     }
     m_looks.clear();
     m_steps.clear();

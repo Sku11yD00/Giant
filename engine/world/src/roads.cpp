@@ -156,32 +156,86 @@ u64 bits_of(T v) {
 
 } // namespace
 
+namespace {
+
+// The path of a step as the paint and the masks read it (no line: nothing lies on it).
+SurfacedPath surfaced_path(const RecipeStep& s) {
+    SurfacedPath p;
+    p.surface = s.surface;
+    p.layer = s.layer;
+    p.edge = s.edge;
+    p.points = s.path;
+    const std::vector<RecipePathSample> spline = recipe_path_spline(s.path);
+    if (spline.size() < 2) return p;
+    double widest = 0.0;
+    for (const RecipePathSample& q : spline) widest = std::max(widest, 0.5 * static_cast<double>(q.width));
+    p.reach = widest + static_cast<double>(s.edge) * (1.0 + k_wander);
+    const usize stride = std::clamp<usize>(static_cast<usize>(p.reach * k_piece_of_reach), 1, k_most_stride);
+    for (usize k = 0; k < spline.size(); k += stride) p.line.push_back(spline[k]);
+    if ((spline.size() - 1) % stride != 0) p.line.push_back(spline.back());
+    p.x0 = p.z0 = std::numeric_limits<double>::max();
+    p.x1 = p.z1 = std::numeric_limits<double>::lowest();
+    for (const RecipePathSample& q : p.line) {
+        p.x0 = std::min(p.x0, q.x - p.reach);
+        p.z0 = std::min(p.z0, q.z - p.reach);
+        p.x1 = std::max(p.x1, q.x + p.reach);
+        p.z1 = std::max(p.z1, q.z + p.reach);
+    }
+    return p;
+}
+
+bool is_of(const SurfacedPath& p, const RecipeStep& s) {
+    return p.surface == s.surface && p.layer == s.layer && p.edge == s.edge && p.points == s.path;
+}
+
+} // namespace
+
 std::vector<SurfacedPath> surfaced_paths(const GroundRecipe& recipe) {
     std::vector<SurfacedPath> out;
     for (const RecipeStep& s : recipe.steps) {
         if (!surfaced(s)) continue;
-        SurfacedPath p;
-        p.surface = s.surface;
-        p.layer = s.layer;
-        p.edge = s.edge;
-        p.points = s.path;
-        const std::vector<RecipePathSample> spline = recipe_path_spline(s.path);
-        if (spline.size() < 2) continue;
-        double widest = 0.0;
-        for (const RecipePathSample& q : spline) widest = std::max(widest, 0.5 * static_cast<double>(q.width));
-        p.reach = widest + static_cast<double>(s.edge) * (1.0 + k_wander);
-        const usize stride = std::clamp<usize>(static_cast<usize>(p.reach * k_piece_of_reach), 1, k_most_stride);
-        for (usize k = 0; k < spline.size(); k += stride) p.line.push_back(spline[k]);
-        if ((spline.size() - 1) % stride != 0) p.line.push_back(spline.back());
-        p.x0 = p.z0 = std::numeric_limits<double>::max();
-        p.x1 = p.z1 = std::numeric_limits<double>::lowest();
-        for (const RecipePathSample& q : p.line) {
-            p.x0 = std::min(p.x0, q.x - p.reach);
-            p.z0 = std::min(p.z0, q.z - p.reach);
-            p.x1 = std::max(p.x1, q.x + p.reach);
-            p.z1 = std::max(p.z1, q.z + p.reach);
+        SurfacedPath p = surfaced_path(s);
+        if (!p.line.empty()) out.push_back(std::move(p));
+    }
+    return out;
+}
+
+PathsChange follow_surfaced_paths(std::vector<SurfacedPath>& paths, const GroundRecipe& recipe, bool painted_only) {
+    PathsChange out;
+    std::vector<const RecipeStep*> steps;
+    for (const RecipeStep& s : recipe.steps) {
+        if (surfaced(s) && (!painted_only || s.layer != 0)) steps.push_back(&s);
+    }
+    std::vector<SurfacedPath> old = std::move(paths);
+    std::vector<u8> taken(old.size(), 0);
+    paths.clear();
+    paths.reserve(steps.size());
+    std::vector<u32> fresh;
+    for (usize k = 0; k < steps.size(); ++k) {
+        // (Counted from either end: where one came or went the rest are still found.)
+        const usize from_end = steps.size() - k;
+        usize at = old.size();
+        if (k < old.size() && taken[k] == 0 && is_of(old[k], *steps[k])) {
+            at = k;
+        } else if (from_end <= old.size() && taken[old.size() - from_end] == 0 && is_of(old[old.size() - from_end], *steps[k])) {
+            at = old.size() - from_end;
         }
-        out.push_back(std::move(p));
+        if (at < old.size()) {
+            taken[at] = 1;
+            out.renumbered = out.renumbered || at != paths.size();
+            paths.push_back(std::move(old[at]));
+            continue;
+        }
+        SurfacedPath p = surfaced_path(*steps[k]);
+        if (p.line.empty()) continue;
+        fresh.push_back(static_cast<u32>(paths.size()));
+        paths.push_back(std::move(p));
+    }
+    out.renumbered = out.renumbered || paths.size() != old.size();
+    out.any = out.renumbered || !fresh.empty();
+    if (!out.renumbered) {
+        for (const u32 k : fresh) out.was.push_back(std::move(old[k]));
+        out.changed = std::move(fresh);
     }
     return out;
 }
@@ -196,7 +250,7 @@ bool same_surfaced_paths(std::span<const SurfacedPath> paths, const GroundRecipe
         if (!surfaced(s)) continue;
         if (k >= paths.size()) return false;
         const SurfacedPath& p = paths[k++];
-        if (p.surface != s.surface || p.layer != s.layer || p.edge != s.edge || p.points != s.path) return false;
+        if (!is_of(p, s)) return false;
     }
     // (A step whose spline came out empty is left out of both alike: surfaced_paths drops it.)
     return k == paths.size();
@@ -236,37 +290,83 @@ void path_cover_runs(std::span<const SurfacedPath> paths, std::span<const PathRu
     }
 }
 
-PathTiles path_tiles(std::span<const SurfacedPath> paths, double tile_size) {
-    PathTiles out;
-    if (!(tile_size > 0.0)) return out;
+namespace {
+
+// Calls `each(tile, piece, key)` for every tile each piece of a path's line reaches, piece by piece.
+template <typename Each> void each_piece_tile(const SurfacedPath& p, double tile_size, const Each& each) {
     const auto tile = [&](double v) {
         return static_cast<i32>(std::clamp(std::floor(v / tile_size), -2147483648.0, 2147483647.0));
     };
-    for (usize k = 0; k < paths.size(); ++k) {
-        const SurfacedPath& p = paths[k];
-        const u64 of_path = mix(bits_of(p.edge) ^ (u64{p.layer} << 40) ^ (u64{static_cast<u8>(p.surface)} << 48));
-        const double extra = static_cast<double>(p.edge) * (1.0 + k_wander);
-        for (usize s = 0; s + 1 < p.line.size(); ++s) {
-            const RecipePathSample &a = p.line[s], &b = p.line[s + 1];
-            const double r = 0.5 * static_cast<double>(std::max(a.width, b.width)) + extra;
-            const i32 tx0 = tile(std::min(a.x, b.x) - r), tx1 = tile(std::max(a.x, b.x) + r);
-            const i32 tz0 = tile(std::min(a.z, b.z) - r), tz1 = tile(std::max(a.z, b.z) + r);
-            // The piece wherever it is in the line: its ends and widths (summed into the key, so
-            // where it is in the line is not part of it).
-            const u64 widths = bits_of(a.width) << 32 | bits_of(b.width);
-            const u64 piece = mix(of_path ^ mix(bits_of(a.x) ^ mix(bits_of(a.z) ^ mix(bits_of(b.x) ^ mix(bits_of(b.z) ^ widths)))));
-            for (i32 z = tz0; z <= tz1; ++z) {
-                for (i32 x = tx0; x <= tx1; ++x) {
-                    PathTile& t = out[CellCoord{x, z}];
-                    t.key += piece;
-                    if (!t.runs.empty() && t.runs.back().path == k && t.runs.back().last + 1 == s) {
-                        t.runs.back().last = static_cast<u32>(s);
-                    } else {
-                        t.runs.push_back({static_cast<u32>(k), static_cast<u32>(s), static_cast<u32>(s)});
-                    }
-                }
-            }
+    const u64 of_path = mix(bits_of(p.edge) ^ (u64{p.layer} << 40) ^ (u64{static_cast<u8>(p.surface)} << 48));
+    const double extra = static_cast<double>(p.edge) * (1.0 + k_wander);
+    for (usize s = 0; s + 1 < p.line.size(); ++s) {
+        const RecipePathSample &a = p.line[s], &b = p.line[s + 1];
+        const double r = 0.5 * static_cast<double>(std::max(a.width, b.width)) + extra;
+        const i32 tx0 = tile(std::min(a.x, b.x) - r), tx1 = tile(std::max(a.x, b.x) + r);
+        const i32 tz0 = tile(std::min(a.z, b.z) - r), tz1 = tile(std::max(a.z, b.z) + r);
+        // The piece wherever it is in the line: its ends and widths (summed into the key, so
+        // where it is in the line is not part of it).
+        const u64 widths = bits_of(a.width) << 32 | bits_of(b.width);
+        const u64 piece = mix(of_path ^ mix(bits_of(a.x) ^ mix(bits_of(a.z) ^ mix(bits_of(b.x) ^ mix(bits_of(b.z) ^ widths)))));
+        for (i32 z = tz0; z <= tz1; ++z) {
+            for (i32 x = tx0; x <= tx1; ++x) each(CellCoord{x, z}, static_cast<u32>(s), piece);
         }
+    }
+}
+
+// Path `k`'s runs into the tiles, among the others' in the paths' order.
+void add_path_tiles(PathTiles& tiles, const SurfacedPath& p, u32 k, double tile_size) {
+    each_piece_tile(p, tile_size, [&](CellCoord c, u32 s, u64 piece) {
+        PathTile& t = tiles[c];
+        t.key += piece;
+        auto after = t.runs.end();
+        while (after != t.runs.begin() && (after - 1)->path > k) --after;
+        if (after != t.runs.begin() && (after - 1)->path == k && (after - 1)->last + 1 == s) {
+            (after - 1)->last = s;
+        } else {
+            t.runs.insert(after, {k, s, s});
+        }
+    });
+}
+
+} // namespace
+
+PathTiles path_tiles(std::span<const SurfacedPath> paths, double tile_size) {
+    PathTiles out;
+    if (!(tile_size > 0.0)) return out;
+    for (usize k = 0; k < paths.size(); ++k) add_path_tiles(out, paths[k], static_cast<u32>(k), tile_size);
+    return out;
+}
+
+std::vector<CellCoord> follow_path_tiles(PathTiles& tiles, std::span<const SurfacedPath> paths, const PathsChange& change, double tile_size) {
+    if (change.renumbered || !(tile_size > 0.0)) {
+        PathTiles now = path_tiles(paths, tile_size);
+        std::vector<CellCoord> out = changed_path_tiles(tiles, now);
+        tiles = std::move(now);
+        return out;
+    }
+    std::unordered_map<CellCoord, u64, CellCoordHash> keys; // the tiles touched, as they were (0: not there)
+    const auto note = [&](CellCoord c) {
+        const auto it = tiles.find(c);
+        keys.try_emplace(c, it == tiles.end() ? 0 : it->second.key);
+    };
+    for (usize i = 0; i < change.changed.size(); ++i) {
+        const u32 k = change.changed[i];
+        each_piece_tile(change.was[i], tile_size, [&](CellCoord c, u32, u64 piece) {
+            note(c);
+            PathTile& t = tiles[c];
+            t.key -= piece;
+            std::erase_if(t.runs, [k](const PathRun& r) { return r.path == k; });
+        });
+        each_piece_tile(paths[k], tile_size, [&](CellCoord c, u32, u64) { note(c); });
+        add_path_tiles(tiles, paths[k], k, tile_size);
+    }
+    std::vector<CellCoord> out;
+    for (const auto& [c, key] : keys) {
+        const auto it = tiles.find(c);
+        const bool gone = it == tiles.end() || it->second.runs.empty();
+        if (gone && it != tiles.end()) tiles.erase(it);
+        if (gone || it->second.key != key) out.push_back(c);
     }
     return out;
 }

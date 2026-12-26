@@ -124,7 +124,7 @@ void FoliageMaskSync::update(const world::Scene& scene, const DVec3& around, dou
     if (!kept_off) {
         m_paths.clear();
     } else if (!world::same_surfaced_paths(m_paths, scene.recipe)) {
-        m_paths = world::surfaced_paths(scene.recipe);
+        (void)world::follow_surfaced_paths(m_paths, scene.recipe);
     }
     m_bits.update(scene.scatter, world::has_water(scene.water), !m_paths.empty());
     if (m_bits.held() != held) m_held_from = m_count + 1; // (tiles marked from now on are made without them)
