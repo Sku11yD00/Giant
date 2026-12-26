@@ -7454,7 +7454,11 @@ comes down to a sea's level, at a lake's level from there on, brought down
 over its last two widths from up to 1 m over (over a sea only where the
 ground is under it, and never where it ends in another river), nothing drawn
 of one all under it; physics keeps the river's own levels, at most that metre
-off), the river's mouth (W4c,
+off; and where a river goes from wide to narrow in a step, as a recipe's does
+where it runs into its lake, it is drawn narrowing 0.35 m a metre, as far as
+the ground beside it stands over the water and hides it and never at a
+waterfall, `ease_widths`: its current's streaks were drawn out into a line
+from bank to bank), the river's mouth (W4c,
 `WaterMeshes::river_plume`): from its last point that runs (below a fall
 into the water, the fall's foot: the fall is drawn as one) its current is
 carried out into the still water as a plume, fastest down its middle and

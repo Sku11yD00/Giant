@@ -143,10 +143,19 @@ public:
     // raised if by no more than k_meet_over. One that ends at most that over a lake it lies in, or over the sea where
     // `ground` is under the sea's level, comes down to it over its last k_meet_widths widths, unless it ends in another
     // river. (Only a river that ended at the very level had a mouth: any other met the water in a hard line.)
+    // And every river's sudden narrowings are eased (ease_widths).
     // None: every river already does (nothing copied). Called when the water changes, not each frame.
     static std::optional<std::vector<world::Water>> meet_still(std::span<const world::Water> water, const Ground& ground = {});
     static constexpr float k_meet_over = 1.0f; // metres
     static constexpr double k_meet_widths = 2.0;
+    // A river drawn from wide to narrow in a step (a recipe's is laid as wide as a lake's walls reach where it runs into
+    // it, 19 m from 11 a metre before) has its current's streaks drawn out into a line from bank to bank there (PC
+    // water_meet1). It narrows k_width_ease metres a metre instead, as far as `ground` beside it stands over the water
+    // all the way out and hides what is laid under it; never at a waterfall. Whether it changed any of `path`.
+    static bool ease_widths(std::vector<world::RiverPoint>& path, const Ground& ground);
+    static constexpr double k_width_ease = 0.35;
+    static constexpr double k_ease_jump = 1.0; // metres narrower in a step, less is left
+    static constexpr double k_ease_look = 0.5; // metres from look to look out at the ground beside it
 
     // Follows the scene's water (bodies that changed made again).
     void update(std::span<const world::Water> water, const Ground& ground = {});
