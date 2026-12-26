@@ -1512,7 +1512,7 @@ int run(const Options& options) {
         state.water_swell = world::swell_most(swell);
         // The water's surfaces: drawn in the lit view with the water on,
         // in the voxel world (lakes and rivers) whatever is drawn.
-        water_meshes.update(state.scene.water);
+        water_meshes.update(state.scene.water, [&state](double x, double z) { return state.scene.terrain.height_at(x, z); });
         water_meshes.set_cut(water_wake.cut()); // (the water that moves is drawn there instead)
         input.water_sim = water_wake.input();
         input.water_vertices = water_meshes.vertices();
@@ -2497,7 +2497,7 @@ int run(const Options& options) {
         smoke.update(state, game_delta, weather.wind().velocity); // (before what broke is taken)
         break_effects.update(state, game_delta); // dust, chips and sound out of the seams that opened
         // Waterfalls' mist and spray (their own share of the births).
-        water_falls.update(effects, state.scene.water, water_meshes.version(), state.camera.position, game_delta,
+        water_falls.update(effects, water_meshes.met(), water_meshes.version(), state.camera.position, game_delta,
                            {river_below.running() ? std::string_view(river_below.river()) : std::string_view(),
                             [&river_below](usize point) { return river_below.flow_at(point); }});
         // Spray where the breakers' lips land (the highest visible sea with surf; the waterfalls' setting and
