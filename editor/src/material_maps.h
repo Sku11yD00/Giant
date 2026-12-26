@@ -91,6 +91,57 @@ inline std::string apply_maps(const ai::Json& json, world::MaterialMaps& maps) {
     return {};
 }
 
+// The "shine" of a skin (world::SkinShine). Built a level at a time: written as one nested list
+// inside skin_schema, MSVC ran out of memory trying every way its braces could be read (C1060).
+inline ai::Json skin_shine_schema() {
+    const auto image = [](const char* description) {
+        ai::Json j = ai::Json::object();
+        j["type"] = "string";
+        j["maxLength"] = world::k_max_mesh_path_bytes;
+        j["description"] = description;
+        return j;
+    };
+    ai::Json one = ai::Json::object();
+    one["type"] = "number";
+    one["minimum"] = 0;
+    one["maximum"] = 2;
+    ai::Json gloss = ai::Json::object();
+    gloss["type"] = "array";
+    gloss["items"] = std::move(one);
+    gloss["minItems"] = 4;
+    gloss["maxItems"] = 4;
+    gloss["description"] = "Each part's smoothness times this (over 1 shinier).";
+    ai::Json area = ai::Json::object();
+    area["type"] = "object";
+    area["additionalProperties"] = false;
+    area["required"] = std::vector<std::string>{"mask", "gloss"};
+    area["properties"]["mask"] = image("Image with a part of the skin in each of its four channels.");
+    area["properties"]["mask"]["minLength"] = 1;
+    area["properties"]["gloss"] = std::move(gloss);
+    ai::Json areas = ai::Json::object();
+    areas["type"] = "array";
+    areas["maxItems"] = world::k_max_skin_shine_areas;
+    areas["items"] = std::move(area);
+    areas["description"] = "Parts of the skin shinier or duller than the rest (nose, cheeks, lips); replaces the list.";
+    ai::Json cavity = ai::Json::object();
+    cavity["type"] = "number";
+    cavity["minimum"] = 0;
+    cavity["maximum"] = 1;
+    cavity["description"] = "How much the cavity map counts. Default 0.5.";
+    ai::Json shine = ai::Json::object();
+    shine["type"] = "object";
+    shine["additionalProperties"] = false;
+    shine["description"] = "How its shine varies over it, so it does not look like wax: cooked into the roughness "
+                           "texture (needs a roughness map), free to draw. Character Creator characters come with "
+                           "theirs.";
+    shine["properties"]["mask"] =
+        image("Image whose red says how much of its highlights and reflections the skin keeps; \"\" for none.");
+    shine["properties"]["cavity_map"] = image("Likewise, dark in the pores and creases; \"\" for none.");
+    shine["properties"]["cavity"] = std::move(cavity);
+    shine["properties"]["areas"] = std::move(areas);
+    return shine;
+}
+
 // A material's skin over MCP (world::SkinLook): the "skin" argument
 // entities and scatter items share, and how it reads back.
 inline ai::Json skin_schema() {
@@ -155,34 +206,7 @@ inline ai::Json skin_schema() {
                                  {"description", "How finely skin relief may cut each triangle edge near "
                                                  "the camera: up to 2^levels pieces (0: no relief; render "
                                                  "setting skin_relief turns it off for all). Default 5."}}},
-              {"shine",
-               {{"type", "object"},
-                {"additionalProperties", false},
-                {"properties",
-                 {{"mask", {{"type", "string"}, {"maxLength", world::k_max_mesh_path_bytes},
-                            {"description", "Image whose red says how much of its highlights and reflections the skin keeps; \"\" for none."}}},
-                  {"cavity_map", {{"type", "string"}, {"maxLength", world::k_max_mesh_path_bytes},
-                                  {"description", "Likewise, dark in the pores and creases; \"\" for none."}}},
-                  {"cavity", number(0, 1, "How much the cavity map counts. Default 0.5.")},
-                  {"areas",
-                   {{"type", "array"},
-                    {"maxItems", world::k_max_skin_shine_areas},
-                    {"items",
-                     {{"type", "object"},
-                      {"additionalProperties", false},
-                      {"required", {"mask", "gloss"}},
-                      {"properties",
-                       {{"mask", {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_mesh_path_bytes},
-                                  {"description", "Image with a part of the skin in each of its four channels."}}},
-                        {"gloss", {{"type", "array"},
-                                   {"items", {{"type", "number"}, {"minimum", 0}, {"maximum", 2}}},
-                                   {"minItems", 4},
-                                   {"maxItems", 4},
-                                   {"description", "Each part's smoothness times this (over 1 shinier)."}}}}}}},
-                    {"description", "Parts of the skin shinier or duller than the rest (nose, cheeks, lips); replaces the list."}}}}},
-                {"description", "How its shine varies over it, so it does not look like wax: cooked into the "
-                                "roughness texture (needs a roughness map), free to draw. Character Creator "
-                                "characters come with theirs."}}}}},
+              {"shine", skin_shine_schema()}}},
             {"description",
              "Skin (characters): its light spreads under the surface and passes through thin parts, "
              "with a two-lobe highlight (render setting subsurface_scattering spreads it). Fields "

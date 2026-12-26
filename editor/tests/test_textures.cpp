@@ -2210,7 +2210,12 @@ GIANT_TEST("textures: skin's shine cooks into its roughness: areas glossier or d
     GIANT_CHECK(textures.request(world::MaterialMaps{}, &skin)[2] == TextureLibrary::k_no_ref);
     // Set, read back and cleared as set_entity takes it.
     std::optional<world::SkinLook> set;
-    GIANT_CHECK(apply_skin(Json{{"shine", {{"mask", skin.shine.mask}, {"cavity", 0.25}, {"areas", {{{"mask", skin.shine.areas[0].mask}, {"gloss", {1.5, 1, 1, 1}}}}}}}}, set).empty());
+    Json given = Json::object();
+    given["shine"]["mask"] = skin.shine.mask;
+    given["shine"]["cavity"] = 0.25;
+    given["shine"]["areas"][0]["mask"] = skin.shine.areas[0].mask;
+    given["shine"]["areas"][0]["gloss"] = std::vector<float>{1.5f, 1.0f, 1.0f, 1.0f};
+    GIANT_CHECK(apply_skin(given, set).empty());
     GIANT_CHECK(set && set->shine.areas == skin.shine.areas && set->shine.mask == skin.shine.mask && set->shine.cavity == 0.25f);
     const Json shown = skin_json(*set);
     std::optional<world::SkinLook> again;
