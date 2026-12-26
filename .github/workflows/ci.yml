@@ -61,6 +61,7 @@ jobs:
       - run: >
           cmake --preset ${{ matrix.preset }} -DGIANT_REQUIRE_DOTNET=ON
           ${{ matrix.compiler == 'gcc' && matrix.preset == 'dev' && '-DGIANT_COMPILE_SHADERS=ON' || '' }}
+        env: {GITHUB_TOKEN: '${{ github.token }}'} # (giant_download's second host)
       - run: cmake --build --preset ${{ matrix.preset }}
       - run: ctest --preset ${{ matrix.preset }}
 
@@ -88,6 +89,7 @@ jobs:
       # and the release build's tests run in jobs of their own beside this one (windows-render,
       # windows-release-tests): in one job they ran past the six hours a job may take.
       - run: cmake --preset msvc-release -DGIANT_REQUIRE_VALIDATION=ON -DGIANT_REQUIRE_DOTNET=ON
+        env: {GITHUB_TOKEN: '${{ github.token }}'} # (giant_download's second host)
       - run: cmake --build --preset msvc-release
       - name: Package the editor
         shell: pwsh
@@ -112,6 +114,7 @@ jobs:
           name: giant-editor-windows
           path: giant-editor-windows
       - run: cmake --preset msvc -DGIANT_REQUIRE_VALIDATION=ON -DGIANT_REQUIRE_DOTNET=ON
+        env: {GITHUB_TOKEN: '${{ github.token }}'} # (giant_download's second host)
       - run: cmake --build --preset msvc
       - run: ctest --preset msvc -E "^render_"
       - name: Keep the editor screenshot from the MCP test
@@ -140,6 +143,7 @@ jobs:
           key: downloads-${{ runner.os }}-${{ hashFiles('third_party/CMakeLists.txt') }}
           restore-keys: downloads-${{ runner.os }}-
       - run: cmake --preset msvc -DGIANT_REQUIRE_VALIDATION=ON -DGIANT_REQUIRE_DOTNET=ON
+        env: {GITHUB_TOKEN: '${{ github.token }}'} # (giant_download's second host)
       - run: cmake --build --preset msvc
       - run: ctest --preset msvc -R "^render_"
 
@@ -163,5 +167,6 @@ jobs:
           key: downloads-${{ runner.os }}-${{ hashFiles('third_party/CMakeLists.txt') }}
           restore-keys: downloads-${{ runner.os }}-
       - run: cmake --preset msvc-release -DGIANT_REQUIRE_VALIDATION=ON -DGIANT_REQUIRE_DOTNET=ON
+        env: {GITHUB_TOKEN: '${{ github.token }}'} # (giant_download's second host)
       - run: cmake --build --preset msvc-release
       - run: ctest --preset msvc-release
