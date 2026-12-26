@@ -7809,10 +7809,10 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     const bool sun_pass = m_shadows_on && lit_view && m_sun_shadow.valid();
     if (sun_pass && shadow_view && !m_sun_view_pass.valid()) {
         // (Made when a shadow view is first looked at: a debug view's shader is no part of a start.)
-        rhi::ComputePipelineDesc view;
-        view.compute = shaders::resolve_sun_view_cs();
-        view.name = "sun shadows: how they were found";
-        m_sun_view_pass = m_device.create_pipeline(view);
+        rhi::ComputePipelineDesc seen;
+        seen.compute = shaders::resolve_sun_view_cs();
+        seen.name = "sun shadows: how they were found";
+        m_sun_view_pass = m_device.create_pipeline(seen);
     }
     extras.sun = sun_pass ? m_device.read_descriptor(m_sun_shadow) : data.frame.descriptor;
     extras.sun_on = sun_pass ? 1u : 0u;
