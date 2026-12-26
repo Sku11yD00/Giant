@@ -1,0 +1,36 @@
+[info] editor: the main thread runs a step ahead of the worker threads
+[info] platform: window created (1600x900 pixels, video driver windows)
+[info] rhi: device: d3d12 on NVIDIA GeForce RTX 5090, mesh shaders yes, shader model 6.6 yes
+[info] rhi: d3d12: HDR10 output on
+[info] editor: the start screen is up while the graphics driver compiles the shaders (its null device only holds its fonts)
+[info] rhi: device: null on null device, mesh shaders yes, shader model 6.6 yes
+[info] rhi: d3d12: 127 pipelines in 19.6 s on 8 threads; longest 'shade visibility (no screen reflections)' 19.5 s, 'shade visibility' 18.9 s, 'shade visibility, skin set aside' 18.8 s
+[info] editor: the start screen drew 299 frames; the longest wait for one was 0.05 s
+[info] editor: renderer ready
+[info] audio: playing on dummy
+[info] editor: commands ready
+[info] editor: MCP server listening on stdin/stdout
+[info] graphics: this PC: NVIDIA GeForce RTX 5090, 31 GB; 62 GB RAM; 32 threads; 3840 x 2160 at 120 Hz. Picked ultra (the card (NVIDIA GeForce RTX 5090, rated 460 against an RTX 3060's 100) holds ultra at 3840 x 2160)
+[info] platform: gamepad: Xbox One Controller
+[info] editor: first frame drawn
+[info] editor: frame time 8.652803 ms
+[info] editor: frame time 8.362071 ms
+[info] editor: frame time 8.361502 ms
+[info] editor: frame time 8.333337 ms
+[info] editor: frame time 8.332465 ms
+[info] editor: frame time 8.333474 ms
+[info] editor: frame time 8.390545 ms
+[info] editor: frame time 8.333873 ms
+[info] editor: frame time 8.374716 ms
+[info] editor: frame time 8.375587 ms
+[info] editor: frame time 8.359717 ms
+[info] editor: frame time 8.334129 ms
+[info] editor: frame time 8.374078 ms
+[info] editor: frame time 8.362472 ms
+[info] editor: frame time 8.333500 ms
+[info] editor: frame time 8.446281 ms
+[info] editor: frame time 8.476943 ms
+[info] editor: frame time 8.330280 ms
+[info] editor: frame time 8.376251 ms
+[info] editor: frame time 8.376557 ms
+[info] editor: rendered 12400 frames
