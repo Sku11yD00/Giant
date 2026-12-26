@@ -683,11 +683,22 @@ int run(const Options& options) {
     editor::TerrainMeshes terrain_meshes(renderer.get()); // after the renderer: released first
     editor::RoadMeshes road_meshes(renderer.get());
     editor::RoadScars road_scars; // what stomps leave on roads and trails
+    std::vector<Vec3> road_tints; // each surfaced path's colour image's average colour (scratch)
+    std::vector<u8> road_tints_known; // beside it: read (or none to read)
+    struct RoadTintSeen {
+        editor::TextureLibrary::Ref ref = editor::TextureLibrary::k_no_ref;
+        Vec3 tint{1.0f, 1.0f, 1.0f};
+        bool known = false;
+    };
+    std::unordered_map<std::string, RoadTintSeen> road_tints_seen; // by colour image, as asked for
     road_scars.chunk_mesh = renderer->builtin(render::BuiltinMesh::cube);
     state.road_meshes = &road_meshes;
     state.road_scars = &road_scars;
     editor::RoadWear road_wear; // cracks, patches, potholes, ruts and mud holes along roads and trails
     state.road_wear = &road_wear;
+    editor::RoadProps road_props; // the kits rules stand along roads and trails (poles and wires, signs, guard rails)
+    state.road_props = &road_props;
+    bool road_props_all = false; // behind a loading screen: every chunk at once
     state.terrain_meshes = &terrain_meshes;
     state.machine_memory = platform::physical_memory();
     editor::TerrainPaintSync terrain_paint; // the tiles' paint, handed to the renderer
@@ -716,6 +727,13 @@ int run(const Options& options) {
     state.hits = &hit_targets;
     editor::PhysicsState physics;
     state.physics = &physics;
+    // (Ground dented in play streams out with its cell and comes back dented.)
+    world_streaming.ground_can_go = [&physics](const world::Terrain& t, world::CellCoord c, u64 v) {
+        return physics.ground_can_go(t, c, v);
+    };
+    world_streaming.ground_go = [&physics](world::Terrain& t, world::CellCoord c) { physics.ground_go(t, c); };
+    world_streaming.ground_back = [&physics](world::Terrain& t, world::CellCoord c) { physics.ground_back(t, c); };
+    world_streaming.ground_forget = [&physics](world::CellCoord c) { physics.ground_forget(c); };
     physics.set_hit_targets(&hit_targets);
     editor::PlayState play(physics);
     state.play = &play;
@@ -984,6 +1002,8 @@ int run(const Options& options) {
     scene_frame.roads = &road_meshes;
     scene_frame.road_scars = &road_scars;
     scene_frame.road_wear = &road_wear;
+    scene_frame.road_props = &road_props;
+    scene_frame.wire_mesh = renderer->builtin(render::BuiltinMesh::cube);
     physics.take_frame_changes = [&scene_frame] { return scene_frame.take_for_followers(); };
     editor::EditorPanels panels(commands, state, log_history);
     // After the registry, so scripts' OnStop can still run commands.
@@ -1127,6 +1147,7 @@ int run(const Options& options) {
             ground_relief.builds = loading ? 4u : 1u; // (its four workers: a build is most of a second of one)
             road_meshes.set_budgets(loading);
             road_wear.set_budgets(loading);
+            road_props_all = loading;
         }
         terrain_meshes.set_camera(state.camera.position); // (far tiles coarser: TerrainMeshes::coarse_far)
         terrain_meshes.update(state.scene.terrain);
@@ -1817,6 +1838,7 @@ int run(const Options& options) {
         // Build the UI first: what it changes shows in this frame.
         (void)assets.poll(); // a finished look at the files, swapped in
         editor::take_imports(state); // files copied in from Explorer
+        if (!play.playing()) editor::place_loaded(commands, state); // what was dropped before its file was read
         thumbnails.new_frame();
         ui->set_theme(state.layout.theme());
         ui->set_ui_scale(state.layout.settled_ui_scale(static_cast<float>(window->point_height()), std::chrono::duration<double>(clock::now().time_since_epoch()).count()));
@@ -2207,10 +2229,44 @@ int run(const Options& options) {
         footfalls.update(state.scene, physics, growth, &walkers, &animation, game_delta); // what its steps do to the world
         {
             const std::vector<editor::PhysicsState::DentMark> dents = physics.take_dents();
+            // A textured road's colour multiplies its image: its wear, scars and thrown chunks
+            // take their shades from the image's average colour too (white until it is read).
+            // Each image is asked for once (not every frame: asking marks it used) and its
+            // average kept once read, so a reload or an unload leaves the shades as they were.
+            road_tints.clear();
+            road_tints_known.clear();
+            for (const world::RecipeStep& s : state.scene.recipe.steps) {
+                if (!(s.enabled && s.kind == world::RecipeStepKind::path && s.surface != world::PathSurface::plain && s.path.size() >= 2)) continue;
+                Vec3 tint{1.0f, 1.0f, 1.0f};
+                bool known = true;
+                if (!s.road_maps.base_color.empty()) {
+                    auto seen = road_tints_seen.find(s.road_maps.base_color);
+                    if (seen == road_tints_seen.end()) {
+                        if (road_tints_seen.size() >= 4096) road_tints_seen.clear(); // (a session's worth of looks tried)
+                        seen = road_tints_seen.emplace(s.road_maps.base_color, RoadTintSeen{textures.request(s.road_maps)[0]}).first;
+                    }
+                    RoadTintSeen& t = seen->second;
+                    const editor::TextureLibrary::Entry* e = textures.entry(t.ref);
+                    if (e != nullptr && e->status == editor::TextureLibrary::Status::ready && !e->previewed) {
+                        t.tint = e->summary.average[0];
+                        t.known = true;
+                    } else if (e != nullptr && e->status == editor::TextureLibrary::Status::failed) {
+                        t.known = true; // (no image: its colour alone)
+                    }
+                    tint = t.tint;
+                    known = t.known;
+                }
+                road_tints.push_back(tint);
+                road_tints_known.push_back(known ? 1 : 0);
+            }
+            road_scars.set_tints(road_tints);
+            road_wear.set_tints(road_tints, road_tints_known);
             road_scars.update(dents, state.scene.recipe, state.scene.terrain, physics.simulating(), physics.runs(),
                               state.scene.identity());
             road_wear.update(state.scene.recipe, state.scene.terrain, terrain_meshes.last_changes(), dents,
                              physics.simulating(), physics.runs(), state.scene.identity(), state.camera.position);
+            road_props.update(state.scene.recipe, state.scene.terrain, terrain_meshes.last_changes(), physics.simulating(),
+                              state.camera.position, road_props_all ? 0.0 : editor::RoadProps::k_budget_ms);
             // Scatter under deep dents crushed (rocks and roots along a stomped road); stopping
             // (or a new run or scene) brings it back.
             if (!physics.simulating() || physics.runs() != scatter_crush_runs || state.scene.identity() != scatter_crush_scene) {

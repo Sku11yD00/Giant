@@ -19,10 +19,13 @@
 #include <imgui.h>
 
 #include <array>
+#include <filesystem>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <string>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 
 namespace giant::editor {
@@ -76,12 +79,19 @@ private:
     EditorState& m_state;
     bool m_in_drawer = false;
     std::array<char, 256> m_search{};    // the box (show_assets' search is copied in when it differs)
-    bool m_tiles = true;
     bool m_preview = true;               // the preview pane (when the panel is wide enough)
     std::string m_preview_path;          // the pick looked up, in the list of this version
     u64 m_preview_version = ~u64{0};
     std::optional<u32> m_preview_entry;
-    float m_tile_size = 5.5f;            // in font heights
+    // A picture file chosen in the system's dialog for an asset (it answers later, maybe on another
+    // thread): set as its picture on the next frame.
+    struct Chosen {
+        std::mutex mutex;
+        std::optional<std::pair<std::string, std::filesystem::path>> picked; // the asset, the file
+    };
+    std::shared_ptr<Chosen> m_chosen = std::make_shared<Chosen>();
+    void choose_picture(const std::string& asset);
+    void take_chosen_picture();
 
     AssetQuery m_asked;                  // the newest search asked for
     u64 m_asked_version = ~u64{0};       // and the list it was asked of
@@ -91,6 +101,10 @@ private:
     // The folder tree's rows in sight (opened folders' children), redone when the list or an opening changes.
     std::unordered_set<std::string> m_open_folders{""};
     std::vector<u32> m_folder_rows;
+    // Each tag and how many assets carry it, counted again only when the notes change (a new snapshot), not
+    // each frame: 50,000 tagged assets take milliseconds to count.
+    std::shared_ptr<const AssetNotes> m_tags_of;
+    std::vector<std::pair<std::string, usize>> m_tags;
     std::shared_ptr<const AssetNotes> m_asked_notes; // the notes the newest search was asked with
     // The popups: what they are for, and what is typed.
     std::string m_rename_path;       // the asset or folder renamed

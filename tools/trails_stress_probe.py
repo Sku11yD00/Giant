@@ -577,12 +577,876 @@ def main() -> int:
         row("I unbake", ms=round(ms), removed=gone.get("removed"))
         shot("unbaked_along", [a["x"], 1.7, a["z"]], [b["x"], 0, b["z"]])
 
+    def section_j():
+        """Pictures of a road's soft edge and of roads joining (a real GPU): the edge close, a crossing, from far,
+        then the same edge hard (soft_edge 0)."""
+        if not real:
+            row("J skipped", why="no real GPU")
+            return
+        ground(size=256)
+        main_path = [{"x": -220 + 11 * k, "z": 50 * math.sin(k * 0.22), "width": 7} for k in range(41)]
+
+        def steps(soft):
+            return [
+                {"kind": "path", "name": "main road", "path": main_path, "surface": "road", "layer": 1, "falloff": 6,
+                 "road": {"soft_edge": soft}},
+                {"kind": "path", "name": "side road", "surface": "road", "layer": 1, "falloff": 6,
+                 "road": {"soft_edge": soft, "color": [0.2, 0.19, 0.18]},
+                 "path": [{"x": 20 + 25 * math.sin(k * 0.25), "z": -210 + 10.5 * k, "width": 5} for k in range(41)]},
+            ]
+        # (A soft edge frays into the ground's layers: the ground needs some.)
+        tool("set_terrain_layers", {"layers": [{"base_color": [0.16, 0.32, 0.08], "tiling": 4.0},
+                                               {"base_color": [0.45, 0.36, 0.24], "tiling": 4.0}]})
+        _, ms = timed("set_ground_recipe", {"steps": steps(1.0)})
+        row("J roads made", ms=round(ms), layers=len(tool("get_terrain").get("layers", [])))
+        tool("set_time", {"on": True, "hours": 15, "day": 172, "latitude": 48, "speed": 1.0})
+
+        def shot(name, position, look):
+            h = heights([[position[0], position[2]], [look[0], look[2]]])
+            eye = [position[0], (h[0] or 0) + position[1], position[2]]
+            tool("set_camera", {"position": eye, "look_at": [look[0], (h[1] or 0) + 0.2, look[2]]})
+            time.sleep(1.5)
+            editor.hover(60)
+            tool("capture_screenshot", {"max_width": 1920, "file_name": f"soft_{name}"})
+            row(f"J {name}", gpu_ms=gpu(), frames=frames(60))
+
+        b = main_path[14]
+
+        def views(tag):
+            shot(f"edge_close_{tag}", [b["x"] - 1, 1.0, b["z"] - 6.5], [b["x"] + 3, 0, b["z"] - 3.5])
+            shot(f"edge_above_{tag}", [b["x"], 6, b["z"] - 3.6], [b["x"] + 0.5, 0, b["z"] - 3.5])
+            shot(f"edge_along_{tag}", [main_path[10]["x"], 1.7, main_path[10]["z"] - 3], [b["x"], 0, b["z"] - 3])
+            shot(f"cross_close_{tag}", [-6, 3, -62], [5, 0, -49])
+            shot(f"cross_above_{tag}", [5, 22, -50], [5.5, 0, -49])
+            shot(f"far_{tag}", [b["x"] - 60, 30, b["z"] - 150], [b["x"] + 40, 0, b["z"]])
+        views("soft")
+        _, ms = timed("set_ground_recipe", {"steps": steps(0.5)})
+        row("J half soft", ms=round(ms))
+        shot("edge_close_half", [b["x"] - 1, 1.0, b["z"] - 6.5], [b["x"] + 3, 0, b["z"] - 3.5])
+        _, ms = timed("set_ground_recipe", {"steps": steps(0.0)})
+        row("J hard", ms=round(ms))
+        views("hard")
+
+    def section_k():
+        """What a dark streak on a road's surface is made by (a real GPU): the same view with shadows, occlusion,
+        bounce light and edge samples off in turn, and each debug view."""
+        if not real:
+            row("K skipped", why="no real GPU")
+            return
+        ground(size=256)
+        main_path = [{"x": -220 + 11 * k, "z": 50 * math.sin(k * 0.22), "width": 7} for k in range(41)]
+        tool("set_terrain_layers", {"layers": [{"base_color": [0.16, 0.32, 0.08], "tiling": 4.0},
+                                               {"base_color": [0.45, 0.36, 0.24], "tiling": 4.0}]})
+        tool("set_ground_recipe", {"steps": [{"kind": "path", "name": "main road", "path": main_path,
+                                              "surface": "road", "layer": 1, "falloff": 6}]})
+        tool("set_time", {"on": True, "hours": 15, "day": 172, "latitude": 48, "speed": 1.0})
+        b = main_path[14]
+
+        def shot(name, position=None, look=None):
+            position = position or [b["x"] - 1, 1.0, b["z"] - 6.5]
+            look = look or [b["x"] + 3, 0, b["z"] - 3.5]
+            h = heights([[position[0], position[2]], [look[0], look[2]]])
+            eye = [position[0], (h[0] or 0) + position[1], position[2]]
+            tool("set_camera", {"position": eye, "look_at": [look[0], (h[1] or 0) + 0.2, look[2]]})
+            time.sleep(1.0)
+            editor.hover(40)
+            tool("capture_screenshot", {"max_width": 1920, "file_name": f"streak_{name}"})
+            row(f"K {name}")
+        shot("base")
+        shot("nearer", [b["x"] - 0.5, 0.6, b["z"] - 4.5], [b["x"] + 2, 0, b["z"] - 1.5])
+        shot("above", [b["x"] + 1, 5, b["z"] - 2.1], [b["x"] + 1.3, 0, b["z"] - 2])
+        for key in ("shadows", "ambient_occlusion", "gi", "multisampling", "reflections", "screen_space_reflections"):
+            try:
+                tool("set_render_settings", {key: False})
+                shot(f"no_{key}")
+                tool("set_render_settings", {key: True})
+            except Exception as error:  # (a setting this build does not know)
+                row(f"K {key} refused", why=str(error)[:120])
+        for hours in (9, 12):
+            tool("set_time", {"on": True, "hours": hours, "day": 172, "latitude": 48, "speed": 1.0})
+            shot(f"hour_{hours}")
+
+    def section_l():
+        """More on the dark streak (a real GPU): the view in each debug view, from other heights, and with the
+        road's far part left out."""
+        if not real:
+            row("L skipped", why="no real GPU")
+            return
+        ground(size=256)
+        main_path = [{"x": -220 + 11 * k, "z": 50 * math.sin(k * 0.22), "width": 7} for k in range(41)]
+        tool("set_terrain_layers", {"layers": [{"base_color": [0.16, 0.32, 0.08], "tiling": 4.0},
+                                               {"base_color": [0.45, 0.36, 0.24], "tiling": 4.0}]})
+
+        def road(path):
+            tool("set_ground_recipe", {"steps": [{"kind": "path", "name": "main road", "path": path,
+                                                  "surface": "road", "layer": 1, "falloff": 6}]})
+        road(main_path)
+        tool("set_time", {"on": True, "hours": 15, "day": 172, "latitude": 48, "speed": 1.0})
+        b = main_path[14]
+
+        def shot(name, up=1.0):
+            position = [b["x"] - 1, up, b["z"] - 6.5]
+            look = [b["x"] + 3, 0, b["z"] - 3.5]
+            h = heights([[position[0], position[2]], [look[0], look[2]]])
+            eye = [position[0], (h[0] or 0) + position[1], position[2]]
+            tool("set_camera", {"position": eye, "look_at": [look[0], (h[1] or 0) + 0.2, look[2]]})
+            time.sleep(1.0)
+            editor.hover(40)
+            tool("capture_screenshot", {"max_width": 1920, "file_name": f"streak2_{name}"})
+            row(f"L {name}", eye=eye, ground=h)
+        shot("base")
+        for view in ("clusters", "triangles", "lod_levels", "lighting"):
+            tool("set_render_settings", {"debug_view": view})
+            shot(view)
+        tool("set_render_settings", {"debug_view": "lit"})
+        for up in (0.7, 1.3, 1.6, 2.5):
+            shot(f"up_{str(up).replace('.', 'p')}", up)
+        road(main_path[:19])
+        shot("near_part_only")
+        road(main_path[8:19])
+        shot("short")
+        road(main_path)
+        tool("set_water", {"on": False}) if False else None
+        row("L terrain", terrain={k: v for k, v in tool("get_terrain").items() if k in ("roads", "water", "tiles", "spacing")})
+
+    def section_m():
+        """The dark streak with every on/off render setting flipped in turn (a real GPU)."""
+        if not real:
+            row("M skipped", why="no real GPU")
+            return
+        ground(size=256)
+        main_path = [{"x": -220 + 11 * k, "z": 50 * math.sin(k * 0.22), "width": 7} for k in range(8, 19)]
+        tool("set_terrain_layers", {"layers": [{"base_color": [0.16, 0.32, 0.08], "tiling": 4.0},
+                                               {"base_color": [0.45, 0.36, 0.24], "tiling": 4.0}]})
+        tool("set_ground_recipe", {"steps": [{"kind": "path", "name": "main road", "path": main_path,
+                                              "surface": "road", "layer": 1, "falloff": 6}]})
+        tool("set_time", {"on": True, "hours": 15, "day": 172, "latitude": 48, "speed": 1.0})
+        b = main_path[6]
+        position = [b["x"] - 1, 1.0, b["z"] - 6.5]
+        look = [b["x"] + 3, 0, b["z"] - 3.5]
+        h = heights([[position[0], position[2]], [look[0], look[2]]])
+        eye = [position[0], (h[0] or 0) + position[1], position[2]]
+        tool("set_camera", {"position": eye, "look_at": [look[0], (h[1] or 0) + 0.2, look[2]]})
+
+        def shot(name):
+            time.sleep(0.8)
+            editor.hover(40)
+            tool("capture_screenshot", {"max_width": 1920, "file_name": f"streak3_{name}"})
+        shot("base")
+        settings = tool("get_render_settings")
+        flags = sorted(k for k, v in settings.items() if isinstance(v, bool))
+        row("M flags", flags=flags)
+        for key in flags:
+            try:
+                tool("set_render_settings", {key: not settings[key]})
+                shot(key)
+                tool("set_render_settings", {key: settings[key]})
+            except Exception as error:
+                row(f"M {key} refused", why=str(error)[:120])
+        shot("base_again")
+
+    def section_o():
+        """The thin dark line across a crossing, from above, with every on/off render setting flipped in turn,
+        then with the roads' edges hard and with the roads given the other way round (a real GPU)."""
+        if not real:
+            row("O skipped", why="no real GPU")
+            return
+        ground(size=256)
+        main_path = [{"x": -220 + 11 * k, "z": 50 * math.sin(k * 0.22), "width": 7} for k in range(41)]
+        side_path = [{"x": 20 + 25 * math.sin(k * 0.25), "z": -210 + 10.5 * k, "width": 5} for k in range(41)]
+
+        def steps(soft, swapped=False):
+            roads = [{"kind": "path", "name": "main road", "path": main_path, "surface": "road", "layer": 1,
+                      "falloff": 6, "road": {"soft_edge": soft}},
+                     {"kind": "path", "name": "side road", "path": side_path, "surface": "road", "layer": 1,
+                      "falloff": 6, "road": {"soft_edge": soft}}]
+            return roads[::-1] if swapped else roads
+        tool("set_terrain_layers", {"layers": [{"base_color": [0.16, 0.32, 0.08], "tiling": 4.0},
+                                               {"base_color": [0.45, 0.36, 0.24], "tiling": 4.0}]})
+        tool("set_ground_recipe", {"steps": steps(1.0)})
+        tool("set_time", {"on": True, "hours": 15, "day": 172, "latitude": 48, "speed": 1.0})
+        h = heights([[5, -50], [5.5, -49]])
+        tool("set_camera", {"position": [5, (h[0] or 0) + 22, -50], "look_at": [5.5, (h[1] or 0) + 0.2, -49]})
+
+        def shot(name):
+            time.sleep(0.8)
+            editor.hover(40)
+            tool("capture_screenshot", {"max_width": 1920, "file_name": f"line_{name}"})
+        shot("base")
+        settings = tool("get_render_settings")
+        flags = sorted(k for k, v in settings.items() if isinstance(v, bool))
+        row("O flags", flags=flags)
+        for key in flags:
+            try:
+                tool("set_render_settings", {key: not settings[key]})
+                shot(key)
+                tool("set_render_settings", {key: settings[key]})
+            except Exception as error:
+                row(f"O {key} refused", why=str(error)[:120])
+        for name, hours in (("hour_9", 9), ("hour_12", 12)):
+            tool("set_time", {"on": True, "hours": hours, "day": 172, "latitude": 48, "speed": 1.0})
+            shot(name)
+        tool("set_time", {"on": True, "hours": 15, "day": 172, "latitude": 48, "speed": 1.0})
+        tool("set_ground_recipe", {"steps": steps(0.0)})
+        shot("hard_edges")
+        tool("set_ground_recipe", {"steps": steps(1.0, swapped=True)})
+        shot("swapped")
+        tool("set_ground_recipe", {"steps": steps(1.0)[:1]})
+        shot("one_road")
+        tool("set_ground_recipe", {"steps": steps(1.0)})
+        shot("base_again")
+
+    def section_n():
+        """Pictures of soft road edges on a ground of real scans (a real GPU): TRAILS_FAB names a folder beside
+        the probe with one folder a surface (unpacked texture sets; local test files, never committed)."""
+        fab = os.environ.get("TRAILS_FAB", "")
+        if not real or not fab:
+            row("N skipped", why="no real GPU" if not real else "TRAILS_FAB not set")
+            return
+        here = os.path.dirname(os.path.abspath(__file__))
+
+        def find(folder, words):
+            for root, _, names in os.walk(folder):
+                for name in sorted(names):
+                    low = name.lower()
+                    if low.endswith((".png", ".jpg", ".jpeg")) and any(w in low for w in words):
+                        return os.path.relpath(os.path.join(root, name), here).replace("\\", "/")
+            return ""
+        base = os.path.join(here, fab)
+        surfaces = sorted(d for d in os.listdir(base) if os.path.isdir(os.path.join(base, d)))
+        scans = {}
+        for name in surfaces:
+            folder = os.path.join(base, name)
+            col = find(folder, ("basecolor", "albedo", "diffuse"))
+            if not col:
+                continue
+            maps = {"base_color": col}
+            nor = find(folder, ("normal",))
+            rgh = find(folder, ("_roughness.",))
+            amb = find(folder, ("_ao", "occlusion"))
+            if nor:
+                maps["normal"] = nor
+            if rgh:
+                maps["roughness"] = rgh
+            if amb:
+                maps["occlusion"] = amb
+            scans[name] = {"base_color": [1, 1, 1], "tiling": 2.0, "maps": maps,
+                           "relief_map": find(folder, ("displacement", "height"))}
+        row("N scans", found=sorted(scans))
+        if len(scans) < 2:
+            problems.append("N: fewer than two scans found")
+            return
+
+        def pick(words, other):
+            for name in scans:
+                if any(w in name.lower() for w in words) and name != other:
+                    return name
+            return next(n for n in scans if n != other)
+        under = pick(("forest", "dirt"), "")
+        shoulder = pick(("gravel", "desert"), under)
+        main_path = [{"x": -220 + 11 * k, "z": 50 * math.sin(k * 0.22), "width": 7} for k in range(41)]
+        steps = [
+            {"kind": "path", "name": "main road", "path": main_path, "surface": "road", "layer": 1, "falloff": 6},
+            {"kind": "path", "name": "side road", "surface": "road", "layer": 1, "falloff": 6,
+             "path": [{"x": 20 + 25 * math.sin(k * 0.25), "z": -210 + 10.5 * k, "width": 5} for k in range(41)]},
+        ]
+        b = main_path[14]
+
+        def shot(name, position, look):
+            h = heights([[position[0], position[2]], [look[0], look[2]]])
+            eye = [position[0], (h[0] or 0) + position[1], position[2]]
+            tool("set_camera", {"position": eye, "look_at": [look[0], (h[1] or 0) + 0.2, look[2]]})
+            time.sleep(2.0)
+            editor.hover(90)
+            tool("capture_screenshot", {"max_width": 1920, "file_name": f"scan_{name}"})
+            row(f"N {name}", gpu_ms=gpu(), frames=frames(60))
+
+        def views(tag):
+            shot(f"edge_close_{tag}", [b["x"] - 1, 1.0, b["z"] - 6.5], [b["x"] + 3, 0, b["z"] - 3.5])
+            shot(f"edge_walk_{tag}", [b["x"] - 4, 1.7, b["z"] - 1], [b["x"] + 6, 0, b["z"] - 9])
+            shot(f"edge_above_{tag}", [b["x"], 6, b["z"] - 3.6], [b["x"] + 0.5, 0, b["z"] - 3.5])
+            shot(f"edge_along_{tag}", [main_path[10]["x"], 1.7, main_path[10]["z"] - 3], [b["x"], 0, b["z"] - 3])
+            shot(f"cross_close_{tag}", [-6, 3, -62], [5, 0, -49])
+            shot(f"cross_above_{tag}", [5, 22, -50], [5.5, 0, -49])
+            shot(f"far_{tag}", [b["x"] - 60, 30, b["z"] - 150], [b["x"] + 40, 0, b["z"]])
+        for tag, relief in (("flat", 0.0), ("relief", 0.3)):
+            ground(size=256)
+            layers = []
+            for name in (under, shoulder):
+                layer = {k: v for k, v in scans[name].items() if k != "relief_map"}
+                if relief > 0.0 and scans[name]["relief_map"]:
+                    layer["relief"] = relief
+                    layer["relief_map"] = scans[name]["relief_map"]
+                layers.append(layer)
+            _, ms = timed("set_terrain_layers", {"layers": layers})
+            row(f"N layers {tag}", ms=round(ms), under=under, shoulder=shoulder)
+            tool("set_terrain_relief", {"on": relief > 0.0, "detail": 6, "reach": 1})
+            _, ms = timed("set_ground_recipe", {"steps": steps})
+            row(f"N roads {tag}", ms=round(ms))
+            tool("set_time", {"on": True, "hours": 15, "day": 172, "latitude": 48, "speed": 1.0})
+            time.sleep(6.0)  # (the scans' images arrive)
+            views(tag)
+            if tag == "flat":
+                hard = [dict(s, road={"soft_edge": 0.0}) for s in steps]
+                tool("set_ground_recipe", {"steps": hard})
+                shot("edge_close_hard", [b["x"] - 1, 1.0, b["z"] - 6.5], [b["x"] + 3, 0, b["z"] - 3.5])
+                shot("edge_above_hard", [b["x"], 6, b["z"] - 3.6], [b["x"] + 0.5, 0, b["z"] - 3.5])
+
+    def section_p():
+        """Pictures of roads wearing real road textures, where they cross (a real GPU): TRAILS_ROADS names a
+        folder beside the probe with one folder a road surface, TRAILS_FAB the ground scans as in N (all local
+        test files, never committed)."""
+        fab = os.environ.get("TRAILS_FAB", "")
+        roads_dir = os.environ.get("TRAILS_ROADS", "")
+        if not real or not roads_dir:
+            row("P skipped", why="no real GPU" if not real else "TRAILS_ROADS not set")
+            return
+        here = os.path.dirname(os.path.abspath(__file__))
+
+        def find(folder, words, never=()):
+            for root, _, names in os.walk(folder):
+                for name in sorted(names):
+                    low = name.lower()
+                    if (low.endswith((".png", ".jpg", ".jpeg", ".tga")) and any(w in low for w in words)
+                            and not any(w in low for w in never)):
+                        return os.path.relpath(os.path.join(root, name), here).replace("\\", "/")
+            return ""
+
+        def maps_of(folder):
+            col = find(folder, ("basecolor", "base_color", "albedo", "diffuse", "_color", "_bc.", "_d."))
+            if not col:
+                return None
+            maps = {"base_color": col}
+            packed = find(folder, ("ormh", "_orm", "_arm", "occlusionroughnessmetal"))
+            for key, words, never in (("normal", ("normal", "_n.", "_nrm"), ()),
+                                      ("roughness", ("roughness", "_r."), ("ormh", "_orm")),
+                                      ("occlusion", ("_ao", "ambient", "occlusion"), ("ormh", "_orm", "roughnessmetal")),
+                                      ("metallic", ("metallic", "metalness"), ("ormh", "_orm", "roughnessmetal"))):
+                got = find(folder, words, never)
+                if got:
+                    maps[key] = got
+            if packed and "roughness" not in maps:
+                maps["roughness_metal"] = packed
+                maps.setdefault("occlusion", packed)
+            return maps
+        base = os.path.join(here, roads_dir)
+        looks = {}
+        for name in sorted(os.listdir(base)):
+            if os.path.isdir(os.path.join(base, name)):
+                maps = maps_of(os.path.join(base, name))
+                row(f"P maps {name}", maps=maps)
+                if maps:
+                    looks[name] = maps
+        if not looks:
+            problems.append("P: no road textures found")
+            return
+        ground(size=256)
+        layers = []
+        if fab and os.path.isdir(os.path.join(here, fab)):
+            for name in sorted(os.listdir(os.path.join(here, fab))):
+                folder = os.path.join(here, fab, name)
+                if os.path.isdir(folder) and any(w in name.lower() for w in ("forest", "gravel")):
+                    got = maps_of(folder)
+                    if got:
+                        layers.append({"base_color": [1, 1, 1], "tiling": 2.0,
+                                       "maps": {k: v for k, v in got.items() if k in ("base_color", "normal", "roughness", "occlusion")}})
+        if len(layers) >= 2:
+            try:
+                tool("set_terrain_layers", {"layers": layers[:2]})
+            except Exception as error:
+                row("P ground scans refused", why=str(error)[:160])
+        main_path = [{"x": -220 + 11 * k, "z": 50 * math.sin(k * 0.22), "width": 7} for k in range(41)]
+        side_path = [{"x": 20 + 25 * math.sin(k * 0.25), "z": -210 + 10.5 * k, "width": 5} for k in range(41)]
+        slant_path = [{"x": -150 + 6 * k, "z": -120 + 5.0 * k, "width": 6} for k in range(41)]
+        b = main_path[14]
+
+        def roads(first, second, tiling=4.0, soft=1.0, third=None):
+            def look(name):
+                return {"color": [1, 1, 1], "roughness": 0.8, "tiling": tiling, "maps": looks[name], "soft_edge": soft}
+            out = [{"kind": "path", "name": "main road", "path": main_path, "surface": "road", "layer": 1,
+                    "falloff": 6, "road": look(first)},
+                   {"kind": "path", "name": "side road", "path": side_path, "surface": "road", "layer": 1,
+                    "falloff": 6, "road": look(second)}]
+            if third:
+                out.append({"kind": "path", "name": "slant road", "path": slant_path, "surface": "road", "layer": 1,
+                            "falloff": 6, "road": look(third)})
+            return out
+
+        def shot(name, position, look):
+            h = heights([[position[0], position[2]], [look[0], look[2]]])
+            eye = [position[0], (h[0] or 0) + position[1], position[2]]
+            tool("set_camera", {"position": eye, "look_at": [look[0], (h[1] or 0) + 0.2, look[2]]})
+            time.sleep(2.0)
+            editor.hover(90)
+            tool("capture_screenshot", {"max_width": 1920, "file_name": f"tex_{name}"})
+            row(f"P {name}", gpu_ms=gpu(), frames=frames(60))
+        tool("set_time", {"on": True, "hours": 15, "day": 172, "latitude": 48, "speed": 1.0})
+        names = sorted(looks)
+        first_set = True
+        for at, name in enumerate(names):
+            try:
+                _, ms = timed("set_ground_recipe", {"steps": roads(name, name, third=name)})
+            except Exception as error:
+                problems.append(f"P: {name} refused: {str(error)[:160]}")
+                continue
+            row(f"P roads {name}", ms=round(ms))
+            time.sleep(8.0 if first_set else 5.0)  # (the images arrive)
+            first_set = False
+            shot(f"{name}_cross_above", [5, 22, -50], [5.5, 0, -49])
+            shot(f"{name}_cross_close", [-6, 3, -62], [5, 0, -49])
+            shot(f"{name}_cross_walk", [-22, 1.7, -46.5], [10, 0, -49])
+            shot(f"{name}_cross_feet", [1, 1.2, -55], [6, 0, -49])
+            shot(f"{name}_edge_close", [b["x"] - 1, 1.0, b["z"] - 6.5], [b["x"] + 3, 0, b["z"] - 3.5])
+            shot(f"{name}_along", [main_path[10]["x"], 1.7, main_path[10]["z"] - 3], [b["x"], 0, b["z"] - 3])
+            shot(f"{name}_far", [b["x"] - 60, 30, b["z"] - 150], [b["x"] + 40, 0, b["z"]])
+            if at == 0:
+                tool("set_ground_recipe", {"steps": roads(name, name, soft=0.0, third=name)})
+                time.sleep(2.0)
+                shot(f"{name}_cross_above_hard", [5, 22, -50], [5.5, 0, -49])
+                tool("set_ground_recipe", {"steps": roads(name, name, tiling=1.5, third=name)})
+                time.sleep(2.0)
+                shot(f"{name}_cross_above_tiling1p5", [5, 22, -50], [5.5, 0, -49])
+                shot(f"{name}_cross_feet_tiling1p5", [1, 1.2, -55], [6, 0, -49])
+        if len(names) >= 2:  # two different surfaces meeting
+            for first, second in ((names[0], names[-1]), (names[-1], names[0])):
+                tool("set_ground_recipe", {"steps": roads(first, second, third=second)})
+                time.sleep(5.0)
+                shot(f"mix_{first}_x_{second}_above", [5, 22, -50], [5.5, 0, -49])
+                shot(f"mix_{first}_x_{second}_close", [-6, 3, -62], [5, 0, -49])
+        # where the slanted road meets the main one (a crossing at an angle): found by the nearest points
+        best = min(((p["x"] - q["x"]) ** 2 + (p["z"] - q["z"]) ** 2, p) for p in slant_path for q in main_path)[1]
+        tool("set_ground_recipe", {"steps": roads(names[0], names[0], third=names[0])})
+        time.sleep(4.0)
+        shot("slant_cross_above", [best["x"], 24, best["z"] - 1], [best["x"] + 0.5, 0, best["z"]])
+        shot("slant_cross_close", [best["x"] - 12, 3, best["z"] - 10], [best["x"], 0, best["z"]])
+        # the wear (cracks, patches, potholes) spawned along the textured roads, then stomps on them
+        for at, name in enumerate(names[:2]):
+            worn = [dict(s, wear=1.0) for s in roads(name, name, third=name)]
+            _, ms = timed("set_ground_recipe", {"steps": worn})
+            time.sleep(6.0)
+            row(f"P wear {name}", ms=round(ms), roads=tool("get_terrain").get("roads"))
+            shot(f"wear_{name}_cross_above", [5, 22, -50], [5.5, 0, -49])
+            shot(f"wear_{name}_cross_close", [-6, 3, -62], [5, 0, -49])
+            shot(f"wear_{name}_cross_feet", [1, 1.2, -55], [6, 0, -49])
+            shot(f"wear_{name}_along", [main_path[10]["x"], 1.7, main_path[10]["z"] - 3], [b["x"], 0, b["z"] - 3])
+            shot(f"wear_{name}_above_road", [b["x"], 9, b["z"]], [b["x"] + 0.5, 0, b["z"] + 0.2])
+        tool("simulate", {"on": True})
+        time.sleep(1.0)
+        worst = 0.0
+        for k in range(24):  # footprints up the main road, through the crossing
+            q = main_path[16 + k % 8]
+            _, ms = timed("dent_ground", {"point": [q["x"] + (1.5 if k % 2 else -1.5) + 0.4 * k, 0, q["z"]],
+                                          "radius": 1.2, "depth": 0.45, "stretch": 2.5, "yaw": 20})
+            worst = max(worst, ms)
+        _, big = timed("dent_ground", {"point": [5, 0, -49], "radius": 7, "depth": 2.5})
+        time.sleep(3.0)
+        row("P stomps", worst_footprint_ms=round(worst, 1), crater_ms=round(big, 1), frames=frames(120),
+            roads=tool("get_terrain").get("roads"))
+        shot("stomp_cross_above", [5, 26, -50], [5.5, 0, -49])
+        shot("stomp_cross_close", [-8, 4, -64], [5, 0, -49])
+        shot("stomp_cross_rim", [-3, 1.7, -58], [5, -1, -49])
+        tool("simulate", {"on": False})
+
+    def section_q():
+        """Long roads thick with picture decals (a real GPU): the probe draws its own pothole and crack pictures
+        (colour with an outline, and a height image) beside itself, adds any in TRAILS_DECALS (a folder beside the
+        probe, one folder a decal; local test files, never committed), lays them every few metres along 5 km of
+        roads, and looks: does a pothole sink, how many are drawn, what a flight along them costs, and whether
+        any pops in on the way to it."""
+        if not real:
+            row("Q skipped", why="no real GPU")
+            return
+        import struct
+        import zlib
+        here = os.path.dirname(os.path.abspath(__file__))
+        made = os.path.join(here, "trails_decals_made")
+        os.makedirs(made, exist_ok=True)
+
+        def png(path, size, channels, pixel):
+            raw = bytearray()
+            for y in range(size):
+                raw.append(0)
+                for x in range(size):
+                    raw.extend(pixel(x, y))
+            def chunk(kind, data):
+                return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xffffffff)
+            head = struct.pack(">IIBBBBB", size, size, 8, {1: 0, 4: 6}[channels], 0, 0, 0)
+            with open(path, "wb") as f:
+                f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", head) + chunk(b"IDAT", zlib.compress(bytes(raw), 6)) + chunk(b"IEND", b""))
+        r = random.Random(5)
+        size = 256
+        noise = [[r.random() for _ in range(size)] for _ in range(size)]
+        lobes = [(r.uniform(0, math.tau), r.uniform(0.04, 0.12), k) for k in range(2, 7)]
+
+        def hole(x, y):  # 0 outside to 1 at the middle, a ragged rim
+            dx, dz = (x + 0.5) / size * 2 - 1, (y + 0.5) / size * 2 - 1
+            a = math.atan2(dz, dx)
+            rim = 0.72 + sum(amp * math.sin(k * a + ph) for ph, amp, k in lobes)
+            return max(0.0, min(1.0, (rim - math.hypot(dx, dz)) / 0.25))
+        png(os.path.join(made, "pothole_color.png"), size, 4,
+            lambda x, y: (int(40 + 50 * noise[y][x]), int(36 + 45 * noise[y][x]), int(32 + 40 * noise[y][x]),
+                          int(255 * min(1.0, hole(x, y) * 3))))
+        png(os.path.join(made, "pothole_height.png"), size, 1,
+            lambda x, y: (int(204 * (1 - hole(x, y) ** 0.7) + 10 * noise[y][x] * hole(x, y)),))
+        line = [0.5 + 0.18 * math.sin(k * 0.05) + 0.05 * math.sin(k * 0.31 + 1) for k in range(size)]
+
+        def crack(x, y):
+            return max(0.0, 1 - abs((y + 0.5) / size - line[x]) / 0.02) * min(1.0, x / 20, (size - 1 - x) / 20)
+        png(os.path.join(made, "crack_color.png"), size, 4,
+            lambda x, y: (18, 17, 16, int(255 * crack(x, y))))
+        png(os.path.join(made, "crack_height.png"), size, 1, lambda x, y: (int(204 * (1 - crack(x, y))),))
+        rel = "trails_decals_made/"
+        pictures = [
+            {"maps": {"base_color": rel + "pothole_color.png"}, "height_map": rel + "pothole_height.png",
+             "height_surface": 0.8, "depth": 0.15, "size": 1.6, "spread": 0.5, "every": 4, "turn": 1},
+            {"maps": {"base_color": rel + "crack_color.png"}, "height_map": rel + "crack_height.png",
+             "height_surface": 0.8, "depth": 0.04, "size": 3.0, "spread": 0.4, "every": 3, "turn": 0.3},
+        ]
+
+        def find(folder, words, never=()):
+            for root, _, names in os.walk(folder):
+                for name in sorted(names):
+                    low = name.lower()
+                    if (low.endswith((".png", ".jpg", ".jpeg", ".tga")) and any(w in low for w in words)
+                            and not any(w in low for w in never)):
+                        return os.path.relpath(os.path.join(root, name), here).replace("\\", "/")
+            return ""
+        extra = os.environ.get("TRAILS_DECALS", "")
+        if extra and os.path.isdir(os.path.join(here, extra)):
+            for name in sorted(os.listdir(os.path.join(here, extra))):
+                folder = os.path.join(here, extra, name)
+                if not os.path.isdir(folder):
+                    continue
+                col = find(folder, ("basecolor", "base_color", "albedo", "diffuse", "_color", "_bc.", "_d."))
+                if not col:
+                    continue
+                maps = {"base_color": col}
+                for key, words in (("normal", ("normal", "_n.", "_nrm")), ("roughness", ("roughness", "_r.")),
+                                   ("opacity", ("opacity", "alpha", "mask"))):
+                    got = find(folder, words)
+                    if got:
+                        maps[key] = got
+                picture = {"maps": maps, "size": 2.0, "spread": 0.4, "every": 6, "turn": 1}
+                high = find(folder, ("height", "displacement", "_h.", "_disp"))
+                if high:
+                    picture.update(height_map=high, height_surface=0.5, depth=0.08)
+                row(f"Q decal {name}", picture=picture)
+                pictures.append(picture)
+        ground(size=1024)
+        long_road = [{"x": -950 + 19 * k, "z": 120 * math.sin(k * 0.11), "width": 8} for k in range(101)]
+        second = [{"x": -950 + 19 * k, "z": 300 + 90 * math.sin(k * 0.13 + 1), "width": 7} for k in range(101)]
+        third = [{"x": 200 * math.sin(k * 0.09), "z": -950 + 19 * k, "width": 6} for k in range(101)]
+
+        def steps(pics, wear=1.0):
+            return [{"kind": "path", "name": f"road {i}", "path": path, "surface": "road", "layer": 1, "falloff": 6,
+                     "wear": wear, "wear_pictures": pics} for i, path in enumerate((long_road, second, third))]
+
+        def stats():
+            info = tool("get_engine_info")
+            return {"gpu_ms": info.get("gpu", {}).get("frame_ms"), "decals": editor.last_frame().get("decals"),
+                    "roads": tool("get_terrain").get("roads")}
+
+        def shot(name, position, look):
+            h = heights([[position[0], position[2]], [look[0], look[2]]])
+            eye = [position[0], (h[0] or 0) + position[1], position[2]]
+            tool("set_camera", {"position": eye, "look_at": [look[0], (h[1] or 0) + 0.2, look[2]]})
+            time.sleep(2.0)
+            editor.hover(90)
+            tool("capture_screenshot", {"max_width": 1920, "file_name": f"dec_{name}"})
+            row(f"Q {name}", frames=frames(60), **stats())
+        tool("set_time", {"on": True, "hours": 15, "day": 172, "latitude": 48, "speed": 1.0})
+        a = long_road[50]
+        tool("set_camera", {"position": [a["x"], 60, a["z"] - 20], "look_at": [a["x"], 20, a["z"]]})
+        try:
+            _, ms = timed("set_ground_recipe", {"steps": steps([])})
+        except Exception as error:
+            problem(f"Q: plain worn roads refused: {str(error)[:200]}")
+            return
+        time.sleep(8.0)
+        row("Q no pictures", ms=round(ms), frames=frames(120), **stats())
+        try:
+            _, ms = timed("set_ground_recipe", {"steps": steps(pictures)})
+        except Exception as error:
+            problem(f"Q: wear pictures refused: {str(error)[:200]}")
+            return
+        time.sleep(10.0)
+        row("Q with pictures", ms=round(ms), kinds=len(pictures), frames=frames(120), **stats())
+        b = long_road[51]
+        mid = [(a["x"] + b["x"]) / 2, 0, (a["z"] + b["z"]) / 2]
+        shot("above", [mid[0], 7, mid[2]], [mid[0] + 0.3, 0, mid[2] + 0.1])
+        shot("above_high", [mid[0], 40, mid[2]], [mid[0] + 0.3, 0, mid[2] + 0.1])
+        shot("walk", [a["x"], 1.7, a["z"]], [b["x"], 0, b["z"]])
+        shot("feet", [a["x"], 0.5, a["z"]], [b["x"], 0, b["z"]])
+        shot("along_far", [a["x"], 6, a["z"]], [long_road[60]["x"], 0, long_road[60]["z"]])
+        # the way to one spot on the road, from past the wear's reach to it: nothing may jump into view
+        for metres in (340, 300, 270, 250, 230, 200, 150, 80):
+            shot(f"approach_{metres}", [mid[0] - metres, 12, mid[2]], [mid[0], 0, mid[2]])
+        # flights along the whole road: a car's speed and a far faster one
+        for speed in (30.0, 90.0, 300.0):
+            hop = speed / 120.0
+            path = []
+            x = long_road[2]["x"]
+            while x < long_road[98]["x"] and len(path) < 6000:
+                z = 120 * math.sin((x + 950) / 19 * 0.11)
+                path.append(([x, 0, z], [x + 30, 0, 120 * math.sin((x + 980) / 19 * 0.11)]))
+                x += hop
+            hs = heights([[p[0][0], p[0][2]] for p in path[::40]])
+            flight = []
+            for k, (position, look) in enumerate(path):
+                y = (hs[min(k // 40, len(hs) - 1)] or 0)
+                flight.append(([position[0], y + 2.0, position[2]], [look[0], y + 0.5, look[2]]))
+            most = {"decals": 0, "wear": 0}
+
+            def each(stop, last):
+                most["decals"] = max(most["decals"], last.get("decals") or 0)
+                if stop % 200 == 0:
+                    wear = ((tool("get_terrain").get("roads") or {}).get("wear") or {})
+                    most["wear"] = max(most["wear"], wear.get("decals", 0))
+            times = sorted(editor.fly(flight, each)) or [0.0]
+            over = sum(1 for t in times if t > 2 * times[len(times) // 2])
+            row(f"Q flight {int(speed)} m/s", stops=len(flight), median=round(times[len(times) // 2], 3),
+                p99=round(times[int(len(times) * 0.99) - 1], 3), worst=round(times[-1], 3), frames_over_twice_median=over,
+                most_drawn=most["decals"], most_wear=most["wear"])
+        # stomps through the pictures
+        tool("set_camera", {"position": [mid[0] - 14, 6, mid[2] - 14], "look_at": mid})
+        time.sleep(3.0)
+        tool("simulate", {"on": True})
+        time.sleep(1.0)
+        before = stats()
+        _, big = timed("dent_ground", {"point": mid, "radius": 6, "depth": 2.0})
+        time.sleep(3.0)
+        row("Q crater", ms=round(big, 1), before=before, after=stats(), frames=frames(120))
+        shot("crater", [mid[0] - 12, 5, mid[2] - 12], mid)
+        tool("simulate", {"on": False})
+
+    def section_r():
+        """Roads and trails in the weather (a real GPU): the worn roads and a rutted trail dry, in light rain,
+        in a downpour, drying after it, under snow and with ice: pictures and costs, to see what rain and snow
+        do on them today and where it looks wrong."""
+        if not real:
+            row("R skipped", why="no real GPU")
+            return
+        ground(size=256)
+        main_path = [{"x": -220 + 11 * k, "z": 50 * math.sin(k * 0.22), "width": 7} for k in range(41)]
+        side_path = [{"x": 20 + 25 * math.sin(k * 0.25), "z": -210 + 10.5 * k, "width": 5} for k in range(41)]
+        cart = [{"x": -200 + 10 * k, "z": 120 + 30 * math.sin(k * 0.3), "width": 3} for k in range(41)]
+        steps = [{"kind": "path", "name": "main road", "path": main_path, "surface": "road", "layer": 1, "falloff": 6, "wear": 1.0},
+                 {"kind": "path", "name": "side road", "path": side_path, "surface": "road", "layer": 1, "falloff": 6, "wear": 0.5},
+                 trail("cart track", cart, wear=1.0)]
+        _, ms = timed("set_ground_recipe", {"steps": steps})
+        row("R roads", ms=round(ms))
+        time.sleep(6.0)
+        tool("set_time", {"on": True, "hours": 15, "day": 172, "latitude": 48, "speed": 1.0})
+        b = main_path[14]
+        c = cart[20]
+
+        def shot(name, position, look):
+            h = heights([[position[0], position[2]], [look[0], look[2]]])
+            eye = [position[0], (h[0] or 0) + position[1], position[2]]
+            tool("set_camera", {"position": eye, "look_at": [look[0], (h[1] or 0) + 0.2, look[2]]})
+            time.sleep(1.5)
+            editor.hover(90)
+            tool("capture_screenshot", {"max_width": 1920, "file_name": f"rain_{name}"})
+            row(f"R {name}", gpu_ms=gpu(), frames=frames(60))
+
+        def looks(tag):
+            shot(f"{tag}_cross_close", [-6, 3, -62], [5, 0, -49])
+            shot(f"{tag}_cross_feet", [1, 1.2, -55], [6, 0, -49])
+            shot(f"{tag}_road_walk", [main_path[10]["x"], 1.7, main_path[10]["z"]], [b["x"], 0, b["z"]])
+            shot(f"{tag}_road_above", [b["x"], 9, b["z"]], [b["x"] + 0.5, 0, b["z"] + 0.2])
+            shot(f"{tag}_road_far", [b["x"] - 60, 30, b["z"] - 150], [b["x"] + 40, 0, b["z"]])
+            shot(f"{tag}_trail_walk", [cart[16]["x"], 1.7, cart[16]["z"]], [c["x"], 0, c["z"]])
+            shot(f"{tag}_trail_above", [c["x"], 7, c["z"]], [c["x"] + 0.5, 0, c["z"] + 0.2])
+        for tag, weather in (("dry", {"precipitation": 0, "wetness": 0, "snow_cover": 0, "ice": 0, "temperature": 15}),
+                             ("light", {"precipitation": 0.3, "wetness": 0.4, "temperature": 12, "cloud_cover": 0.8}),
+                             ("downpour", {"precipitation": 1.0, "wetness": 1.0, "temperature": 12, "cloud_cover": 1.0}),
+                             ("after", {"precipitation": 0, "wetness": 0.6, "temperature": 15, "cloud_cover": 0.3}),
+                             ("snow", {"precipitation": 0.6, "wetness": 0, "snow_cover": 0.6, "temperature": -5, "cloud_cover": 1.0}),
+                             ("ice", {"precipitation": 0, "wetness": 0.3, "snow_cover": 0, "ice": 0.7, "temperature": -8, "cloud_cover": 0.3})):
+            try:
+                tool("set_weather", weather)
+            except Exception as error:
+                # (A field this build does not take: the rest without it.)
+                row(f"R {tag} refused", why=str(error)[:200])
+                try:
+                    tool("set_weather", {k: v for k, v in weather.items() if k in ("precipitation", "wetness", "snow_cover", "temperature")})
+                except Exception as again:
+                    problem(f"R: weather {tag} refused: {str(again)[:160]}")
+                    continue
+            time.sleep(6.0)
+            got = tool("get_weather")
+            row(f"R weather {tag}", ground=got.get("ground"), falling=got.get("falling"))
+            looks(tag)
+        # stomps in the rain: a footprint and a crater on the wet road
+        tool("set_weather", {"precipitation": 0.8, "wetness": 1.0, "snow_cover": 0, "ice": 0, "temperature": 12})
+        time.sleep(4.0)
+        tool("simulate", {"on": True})
+        time.sleep(1.0)
+        q = main_path[16]
+        _, foot = timed("dent_ground", {"point": [q["x"], 0, q["z"]], "radius": 1.2, "depth": 0.45, "stretch": 2.5, "yaw": 20})
+        _, big = timed("dent_ground", {"point": [5, 0, -49], "radius": 7, "depth": 2.5})
+        time.sleep(3.0)
+        row("R stomps in rain", footprint_ms=round(foot, 1), crater_ms=round(big, 1), frames=frames(120))
+        shot("stomp_crater", [-8, 4, -64], [5, 0, -49])
+        shot("stomp_footprint", [q["x"] - 5, 2, q["z"] - 5], [q["x"], 0, q["z"]])
+        tool("simulate", {"on": False})
+        tool("set_weather", {"precipitation": 0, "wetness": 0, "snow_cover": 0, "ice": 0, "temperature": 15})
+
+    def section_s():
+        """Roadside props (dress_road): one road of every style with bends, drops and a crossing, looked at
+        close in sun, rain, snow and at night; then a 15 km net of dressed roads timed standing, flying and
+        while one prop is changed by hand. Without a real GPU: everything but the pictures."""
+        ground(size=256)
+        # A bend tight enough to guard, a crossing, and a road along a cut (its drop guarded).
+        country = [{"x": -230 + 12 * k, "z": -60 + (0 if k < 18 else 9 * (k - 18)) , "width": 7} for k in range(20)]
+        x, z, a = country[-1]["x"], country[-1]["z"], math.atan2(9, 12)
+        for _ in range(26):
+            a += 0.2 if a < 1.9 else 0.0
+            x, z = x + 9 * math.cos(a), z + 9 * math.sin(a)
+            if abs(x) < 245 and abs(z) < 245:
+                country.append({"x": round(x, 2), "z": round(z, 2), "width": 7})
+        town = [{"x": -150, "z": -230 + 11.5 * k, "width": 8} for k in range(40)]
+        highway = [{"x": -230 + 12 * k, "z": 120 + 25 * math.sin(k * 0.12), "width": 12} for k in range(39)]
+        cart = [{"x": 100 + 20 * math.sin(k * 0.3), "z": -220 + 9 * k, "width": 3} for k in range(20)]
+        steps = [{"kind": "path", "name": n, "path": p, "surface": "road", "layer": 1, "falloff": 6, "wear": 0.4}
+                 for n, p in (("country", country), ("town", town), ("highway", highway))] + [trail("cart track", cart, wear=0.5)]
+        _, ms = timed("set_ground_recipe", {"steps": steps})
+        row("S roads", ms=round(ms))
+        for k, style in enumerate(("country", "town", "highway", "trail")):
+            got, ms = timed("dress_road", {"step": k, "style": style})
+            listed = tool("get_road_props", {"step": k, "limit": 1})
+            row(f"S dressed {style}", ms=round(ms, 1), count=got["count"], made=got["kits_made"], wires=listed["wires"],
+                rules=listed["rules"])
+            if listed["missing_kits"]:
+                problem(f"S: {style} misses kits {listed['missing_kits']}")
+        time.sleep(4.0)
+        # Every prop on the ground's own spot, none on another road.
+        roads = [country, town, highway, cart]
+        for k in range(4):
+            props = tool("get_road_props", {"step": k, "limit": 2000})["props"]
+            bad = 0
+            for p in props:
+                for j, other in enumerate(roads):
+                    if j == k:
+                        continue
+                    for q, r in zip(other, other[1:]):
+                        dx, dz = r["x"] - q["x"], r["z"] - q["z"]
+                        t = max(0.0, min(1.0, ((p["x"] - q["x"]) * dx + (p["z"] - q["z"]) * dz) / (dx * dx + dz * dz)))
+                        if math.hypot(p["x"] - q["x"] - t * dx, p["z"] - q["z"] - t * dz) < 0.5 * q["width"] - 0.3:
+                            bad += 1
+                            break
+            row(f"S on other roads {k}", props=len(props), bad=bad)
+            if bad:
+                problem(f"S: {bad} props of road {k} stand on another road")
+
+        def props_of(k, kit):
+            return [p for p in tool("get_road_props", {"step": k, "limit": 2000})["props"] if kit in p["kit"]]
+
+        def shot(name, position, look, up=1.0):
+            h = heights([[position[0], position[2]], [look[0], look[2]]])
+            eye = [position[0], (h[0] or 0) + position[1], position[2]]
+            tool("set_camera", {"position": eye, "look_at": [look[0], (h[1] or 0) + up, look[2]]})
+            time.sleep(1.0)
+            editor.hover(60)
+            tool("capture_screenshot", {"max_width": 1920, "file_name": f"props_{name}"})
+            row(f"S {name}", gpu_ms=gpu(), frames=frames(60))
+
+        if real:
+            tool("set_time", {"on": True, "hours": 15, "day": 172, "latitude": 48, "speed": 0.0})
+            rail, chev = props_of(0, "guard rail"), props_of(0, "chevron")
+            pole, sign, lamp = props_of(0, "power pole"), props_of(0, "speed sign"), props_of(1, "street lamp")
+            c = country[10]
+            mid = rail[len(rail) // 2] if rail else {"x": c["x"], "z": c["z"]}
+
+            def looks(tag, all_of_them=False):
+                shot(f"{tag}_country_walk", [country[4]["x"], 1.7, country[4]["z"]], [country[12]["x"], 0, country[12]["z"]], 3.0)
+                shot(f"{tag}_bend", [country[17]["x"], 1.7, country[17]["z"]], [mid["x"], 0, mid["z"]])
+                shot(f"{tag}_rail_close", [mid["x"] - 3.5, 1.3, mid["z"] - 3.5], [mid["x"], 0, mid["z"]], 0.5)
+                shot(f"{tag}_town_walk", [town[6]["x"], 1.7, town[6]["z"]], [town[14]["x"], 0, town[14]["z"]], 3.0)
+                if not all_of_them:
+                    return
+                shot(f"{tag}_above", [mid["x"] - 40, 35, mid["z"] - 40], [mid["x"], 0, mid["z"]])
+                shot(f"{tag}_highway_walk", [highway[5]["x"], 1.7, highway[5]["z"]], [highway[14]["x"], 0, highway[14]["z"]], 2.0)
+                shot(f"{tag}_trail_walk", [cart[4]["x"], 1.7, cart[4]["z"]], [cart[9]["x"], 0, cart[9]["z"]], 1.0)
+                for name, p, back, high in (("pole", pole, 11, 6.0), ("chevron", chev, 4, 1.2), ("sign", sign, 4, 2.2), ("lamp", lamp, 9, 5.0)):
+                    if p:
+                        one = p[len(p) // 2]
+                        shot(f"{tag}_{name}_close", [one["x"] - back, 1.7, one["z"] - 2], [one["x"], 0, one["z"]], high)
+                shot(f"{tag}_crossing", [-165, 4, -80], [-150, 0, -60], 1.0)
+            looks("sun", True)
+            for tag, weather in (("rain", {"precipitation": 1.0, "wetness": 1.0, "temperature": 12, "cloud_cover": 1.0}),
+                                 ("after", {"precipitation": 0, "wetness": 0.8, "temperature": 15, "cloud_cover": 0.3}),
+                                 ("snow", {"precipitation": 0.6, "wetness": 0, "snow_cover": 0.8, "temperature": -5, "cloud_cover": 1.0})):
+                tool("set_weather", weather)
+                time.sleep(6.0)
+                looks(tag)
+            tool("set_weather", {"precipitation": 0, "wetness": 0, "snow_cover": 0, "temperature": 15, "cloud_cover": 0.2})
+            tool("set_time", {"on": True, "hours": 23, "day": 172, "latitude": 48, "speed": 0.0})
+            time.sleep(4.0)
+            shot("night_town", [town[6]["x"], 1.7, town[6]["z"]], [town[14]["x"], 0, town[14]["z"]], 3.0)
+            tool("set_time", {"on": True, "hours": 15, "day": 172, "latitude": 48, "speed": 0.0})
+        # --- many: a net of dressed roads
+        ground(size=1024, samples=32)
+        lines = []
+        for k in range(4):
+            along = [{"x": -980 + 40 * j, "z": -750 + 500 * k + 40 * math.sin(j * 0.5 + k), "width": 7} for j in range(50)]
+            lines.append(along)
+            lines.append([{"x": p["z"] + 13, "z": p["x"], "width": 7} for p in along])
+        tool("set_ground_recipe", {"steps": [{"kind": "path", "name": f"net {k}", "path": p, "surface": "road", "falloff": 6}
+                                             for k, p in enumerate(lines)]})
+        before = frames(120)
+        total = wires = 0
+        worst = 0.0
+        for k in range(len(lines)):
+            got, ms = timed("dress_road", {"step": k, "style": ("country", "town", "highway")[k % 3]})
+            worst = max(worst, ms)
+            listed = tool("get_road_props", {"step": k, "limit": 1})
+            total, wires = total + got["count"], wires + listed["wires"]
+        time.sleep(4.0)
+        tool("set_camera", {"position": [-600, 60, -900], "look_at": [0, 0, 0]})
+        stats = tool("get_terrain", {"points": [[0, 0]]}).get("roads", {}).get("props")
+        row("S net", props=total, wires=wires, dress_worst_ms=round(worst, 1), frames_before=before, frames=frames(120), gpu_ms=gpu(),
+            stats=stats)
+        spot = tool("get_road_props", {"step": 0, "limit": 40})["props"]
+        slow = []
+        for k, p in enumerate(spot[:20]):
+            recorded = editor.begin_frames()
+            _, ms = timed("change_road_prop", {"step": 0, "rule": p["rule"], "slot": p["slot"], "dx": 0.5 + 0.1 * k})
+            editor.hover(10)
+            times, recorded = editor.read_frames([], recorded, 0)
+            editor.end_frames(times)
+            slow.append(max(times or [0.0]))
+        row("S one changed", frame_ms=[round(t, 1) for t in slow])
+        if real:
+            for speed in (30, 90):
+                # (The way's start first: a jump there is not part of the flight.)
+                start = heights([[-980, -750]])[0] or 0
+                tool("set_camera", {"position": [-980, start + 6, -745], "look_at": [-920, start + 2, -745]})
+                editor.hover(240)
+                recorded = editor.begin_frames()
+                times = []
+                x = -980.0
+                last = time.monotonic()
+                while x < 980:
+                    now = time.monotonic()
+                    x += speed * (now - last)
+                    last = now
+                    h = heights([[x, -750]])[0] or 0
+                    tool("set_camera", {"position": [x, h + 6, -745], "look_at": [x + 60, h + 2, -745]})
+                    times, recorded = editor.read_frames(times, recorded, 0)
+                editor.end_frames(times)
+                times = sorted(times) or [0.0]
+                row(f"S flight {speed}", median=round(times[len(times) // 2], 2), p99=round(times[int(len(times) * 0.99) - 1], 2),
+                    max=round(times[-1], 2), count=len(times))
+            shot("net_above", [-600, 160, -900], [-300, 0, -500])
+
     try:
         info = tool("get_engine_info")
         row("start", adapter=info.get("adapter"), backend=info.get("backend"), version=info.get("version"))
         for letter, fn in (("A", section_a), ("B", section_b), ("C", section_c), ("D", section_d),
                            ("E", section_e), ("F", section_f), ("G", section_g), ("H", section_h),
-                           ("I", section_i)):
+                           ("I", section_i), ("J", section_j), ("K", section_k), ("L", section_l), ("M", section_m), ("N", section_n), ("O", section_o), ("P", section_p), ("Q", section_q), ("R", section_r),
+                           ("S", section_s)):
             if letter in sections:
                 safe(letter, fn)
         errors = [line for line in tool("get_log").get("lines", []) if "error" in str(line).lower()][:20]
