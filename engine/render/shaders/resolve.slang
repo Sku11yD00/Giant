@@ -439,6 +439,14 @@ Hit surface_at(Frame f, Extras e, float4 position, uint2 vis) {
     h.laid_soft = dot(laid_soft, w);
     h.laid_section = laid0 * w.x + laid1 * w.y + laid2 * w.z;
     h.laid = inst.laid;
+    if (h.laid && h.laid_soft > 0.0) {
+        // A road's bank runs in under the ground beside it, and is drawn as if it lay a little higher
+        // the further it is (raster.slang): seen where it is still just under the ground, it stood in
+        // the ground's own shadow, a thin dark line along a far road's edge (the owner's PC,
+        // 2026-12-26). So looked up as high as it is drawn.
+        const float over = abs(eye.y - h.world.y);
+        h.shadow_world.y += min(f.grow.w * max(depth_ahead(f, h.world), 0.0), k_laid_most * over) * h.laid_soft;
+    }
     const bool skin = (h.flags & (k_material_skin | k_material_eye | k_material_hair_cards)) != 0u;
     if (any(h.textures != k_no_texture) || skin || h.laid) { // (a laid mesh's: its grain, laid_grain)
         // How far the uv moves to the neighbouring pixels: their rays met
@@ -446,6 +454,12 @@ Hit surface_at(Frame f, Extras e, float4 position, uint2 vis) {
         // right at its edges).
         h.uv = uv0 * w.x + uv1 * w.y + uv2 * w.z;
         const float2 uv_here = uv0 * here.x + uv1 * here.y + uv2 * here.z;
+        // (A road's where the ray meets its plane, not brought onto the triangle: an edge pixel's other
+        // triangle, half a pixel but a metre off, was read 0.7 m to the side, a pale tick across a wheel's
+        // track at every row of the road's points; the owner's PC, 2026-12-26.)
+        if (h.laid && here.w > 0.0 && all(abs(here.xyz) < 8.0)) {
+            h.uv = uv_here;
+        }
         h.uv_dx = uv_step(plane_barycentrics(dir + f.ray_x.xyz * (2.0 / f.width), a - eye, b - eye, c - eye), uv_here, uv0, uv1, uv2,
                           float2(1.0, 0.0));
         h.uv_dy = uv_step(plane_barycentrics(dir - f.ray_y.xyz * (2.0 / f.height), a - eye, b - eye, c - eye), uv_here, uv0, uv1, uv2,
@@ -2494,7 +2508,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
             ground_shape.settled = safe_normalize(lerp(undecaled_n, float3(0.0, 1.0, 0.0), 1.0 - saturate(undecaled_n.y)), surface_n);
         }
         ground_shape.deep = decal_low;
-        weather_surface(sky, world, decal_wet, ground_shape, base, rough, metal, n, surface_n, across_ground, puddle, covered);
+        // (A road's bank from as high as it is drawn, or the ground over it kept the snow off it.)
+        weather_surface(sky, s.laid ? s.shadow_world : world, decal_wet, ground_shape, base, rough, metal, n, surface_n, across_ground, puddle, covered);
         // (Snow fills potholes and cracks: their walls shade nothing any more.)
         const float filled = covered > puddle ? covered : 0.0;
         decal_sun = lerp(decal_sun, 1.0, filled);
