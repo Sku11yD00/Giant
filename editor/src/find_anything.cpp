@@ -92,30 +92,46 @@ std::string first_sentence(const std::string& text) {
 
 } // namespace
 
-std::optional<i32> fuzzy_score(std::string_view text, std::string_view query) {
+FuzzyQuery make_fuzzy_query(std::string_view query) {
+    FuzzyQuery q;
+    std::string word;
+    for (usize at = 0; at <= query.size(); ++at) {
+        const char c = at < query.size() ? query[at] : ' ';
+        if (c != ' ') {
+            word.push_back(lower(c));
+        } else if (!word.empty()) {
+            q.words.push_back(std::move(word));
+            word.clear();
+        }
+    }
+    return q;
+}
+
+std::optional<i32> fuzzy_score(std::string_view text, const FuzzyQuery& query) {
+    if (query.words.empty()) return std::nullopt;
+    // Cheap first: each word's letters in order somewhere (a whole match has them too); most names fail here.
+    for (const std::string& word : query.words) {
+        usize at = 0;
+        for (const char w : word) {
+            while (at < text.size() && lower(text[at]) != w) ++at;
+            if (at == text.size()) return std::nullopt;
+            ++at;
+        }
+    }
     const usize slash = text.find_last_of('/');
     const usize name_at = slash == std::string_view::npos ? 0 : slash + 1;
     i32 total = 0;
-    bool any = false;
-    std::string word;
-    usize at = 0;
-    while (at <= query.size()) {
-        const char c = at < query.size() ? query[at] : ' ';
-        ++at;
-        if (c != ' ') {
-            word.push_back(lower(c));
-            continue;
-        }
-        if (word.empty()) continue;
+    for (const std::string& word : query.words) {
         const std::optional<i32> s = word_score(text, word, name_at);
         if (!s) return std::nullopt;
         total += *s;
-        any = true;
-        word.clear();
     }
-    if (!any) return std::nullopt;
     // Shorter names first among equals.
     return total - static_cast<i32>(std::min<usize>(text.size() - name_at, 60));
+}
+
+std::optional<i32> fuzzy_score(std::string_view text, std::string_view query) {
+    return fuzzy_score(text, make_fuzzy_query(query));
 }
 
 bool add_find_source(std::vector<FindSource>& sources, FindSource source) {
@@ -290,7 +306,11 @@ void FindAnything::begin(const std::vector<FindSource>& sources) {
             }
             at = end + 1;
         }
-        m_source_queries.push_back({named ? rest : m_query, named});
+        {
+            std::string text = named ? rest : m_query;
+            FuzzyQuery words = make_fuzzy_query(text);
+            m_source_queries.push_back({std::move(text), std::move(words), named});
+        }
     }
     // The short lists first (panels, layouts, commands before 200,000 files): their hits show at once.
     std::stable_sort(m_order.begin(), m_order.end(), [&counts](u32 a, u32 b) { return counts[a] < counts[b]; });
@@ -326,7 +346,7 @@ bool FindAnything::step(const std::vector<FindSource>& sources, double seconds) 
             while (!out_of_time && item < count) {
                 if (q.text.empty()) {
                     keep(src.weight + 200, s, item); // only its kind named: all of them
-                } else if (const std::optional<i32> score = fuzzy_score(src.text(item), q.text)) {
+                } else if (const std::optional<i32> score = fuzzy_score(src.text(item), q.words)) {
                     keep(*score + src.weight + (q.named ? 200 : 0), s, item);
                 }
                 ++item;

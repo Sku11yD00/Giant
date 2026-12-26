@@ -211,11 +211,31 @@ bool EditorLayout::set_theme(const ThemeSettings& theme) {
     return true;
 }
 
+void EditorLayout::note_ui_ms(std::string_view panel, float ms) {
+    for (auto& [name, cost] : m_ui_costs) {
+        if (name == panel) {
+            cost += (ms - cost) * 0.05f; // (about the last 20 frames)
+            return;
+        }
+    }
+    m_ui_costs.emplace_back(std::string(panel), ms);
+}
+
+float EditorLayout::ui_ms(std::string_view panel) const {
+    for (const auto& [name, cost] : m_ui_costs) {
+        if (name == panel) return cost;
+    }
+    return 0.0f;
+}
+
 ai::Json EditorLayout::to_json() const {
     ai::Json panels = ai::Json::array();
     for (const PanelSpec& p : m_panels) {
-        panels.push_back({{"name", p.name}, {"menu", p.menu}, {"about", p.about}, {"open", p.open}, {"slot", dock_slot_name(p.slot)}});
+        panels.push_back({{"name", p.name}, {"menu", p.menu}, {"about", p.about}, {"open", p.open}, {"slot", dock_slot_name(p.slot)},
+                          {"ui_ms", ui_ms(p.name)}});
     }
+    ai::Json costs = ai::Json::object();
+    for (const auto& [name, cost] : m_ui_costs) costs[name] = cost;
     ai::Json presets = ai::Json::array();
     for (const LayoutPreset& p : m_presets) {
         presets.push_back({{"name", p.name}, {"about", p.about}, {"panels", p.panels.empty() ? ai::Json(m_default_open) : ai::Json(p.panels)}});
@@ -227,6 +247,7 @@ ai::Json EditorLayout::to_json() const {
             {"preset", m_preset},
             {"placeables", placeables},
             {"ui_scale", m_ui_scale},
+            {"ui_ms", std::move(costs)},
             {"muted", muted()},
             {"theme", {{"theme", m_theme.theme}, {"accent", to_hex(m_theme.accent)}, {"density", density_name(m_theme.density)}}}};
 }
