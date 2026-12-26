@@ -99,14 +99,17 @@ GIANT_TEST("weather: the sun reddens low and in haze; clouds grey the sky") {
     GIANT_CHECK(weather_light(l, clear).gloom == 0.0f);
     GIANT_CHECK(weather_light(l, *weather_preset("fair")).gloom < 0.03f);
     // Snow on the ground holds the day lighter, by how much lies; not the night; no number is none.
-    GIANT_CHECK(std::abs(weather_light(l, clear, std::nullopt, 1.0f).gloom + k_snow_lift) < 1e-5f);
-    GIANT_CHECK(std::abs(weather_light(l, clear, std::nullopt, 0.5f).gloom + 0.5f * k_snow_lift) < 1e-5f);
+    GIANT_CHECK(std::abs(weather_light(l, clear, std::nullopt, 1.0f).gloom + k_snow_lift_clear) < 1e-5f);
+    GIANT_CHECK(std::abs(weather_light(l, clear, std::nullopt, 0.5f).gloom + 0.5f * k_snow_lift_clear) < 1e-5f);
     GIANT_CHECK(weather_light(l, clear, 0.0f, 1.0f).gloom == 0.0f);
     GIANT_CHECK(weather_light(l, clear, std::nullopt, std::nanf("")).gloom == 0.0f);
     GIANT_CHECK(weather_light(l, clear, std::nullopt, 7.0f).gloom >= -k_snow_lift - 1e-5f);
     const float dull = weather_light(l, overcast).gloom;
     const float stormy = weather_light(l, *weather_preset("storm")).gloom;
     GIANT_CHECK(dull > 0.25f && dull < 0.6f);
+    // More under a shut deck, where the meter has snow and sky alike mid grey; a storm's snow is held darker than a dull day's.
+    const float dull_snow = weather_light(l, overcast, std::nullopt, 1.0f).gloom;
+    GIANT_CHECK(dull_snow < -k_snow_lift_clear && dull_snow >= -k_snow_lift && weather_light(l, *weather_preset("storm"), std::nullopt, 1.0f).gloom > dull_snow);
     GIANT_CHECK(stormy > 0.9f && stormy <= 1.0f);
     // Night: no sun.
     l.sun_elevation_degrees = -20.0f;

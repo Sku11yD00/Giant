@@ -314,8 +314,10 @@ WeatherLight weather_light(const Lighting& l, const Weather& w, std::optional<fl
     // Snow on the ground: lighter by day, by how much of it lies (a meter reads a snowfield as
     // mid grey, and so the snow was drawn: flat grey at noon).
     const float snow = std::isfinite(snow_cover) ? std::clamp(snow_cover, 0.0f, 1.0f) : 0.0f;
-    const float lift = k_snow_lift * snow * day;
-    if (std::isfinite(lift)) out.gloom -= std::clamp(lift, 0.0f, k_snow_lift); // (a sun that is no number: none)
+    const float closed = std::isfinite(shut) ? shut * shut * shut : 0.0f;
+    const float lift = (k_snow_lift_clear + (k_snow_lift - k_snow_lift_clear) * closed) * snow * day;
+    // (White ground lights a deck from below: most of its gloom goes.)
+    if (std::isfinite(lift)) out.gloom = out.gloom * (1.0f - 0.75f * snow) - std::clamp(lift, 0.0f, k_snow_lift); // (a sun that is no number: none)
     return out;
 }
 
