@@ -227,13 +227,16 @@ static_assert(sizeof(Light) == 112);
 // (tan) and a spot's right axis.
 struct LightShadow {
     float near;
-    u32 tile; // its first face's first quarter tile (128 x 128 texels); its faces follow one another
-    u32 drawn;
+    u32 tile : 16; // its first face's first quarter tile (128 x 128 texels); its faces follow one another
+    u32 size : 10; // texels across each face (256 or 128)
+    u32 drawn : 6; // a bit a face
     float tan_half;
     float right[3];
-    u32 size; // texels across each face (256 or 128)
+    float forward[3]; // a spot's direction as its face was drawn
+    float offset[3];  // where its faces were drawn from, metres from where the light is now
 };
-static_assert(sizeof(LightShadow) == 32);
+// (Three reads in the shader, written out at every place a lamp's shadow is looked up.)
+static_assert(sizeof(LightShadow) == 48);
 
 struct MeshEntry {
     u32 residency;  // u32 per group: its geometry's byte offset in the pool, or k_not_resident
@@ -398,7 +401,8 @@ struct CullPush {
     u32 relief_reach_count;
     // Instances from this one on are the GPU's foliage: past foliage_reach metres from the
     // view's eye they are left out (a mirror's view: RenderSettings::planar_water_foliage).
-    // ~0u: none counted so.
+    // ~0u: none counted so, and foliage_reach above 0 is then a lamp's shadow_housing: an
+    // instance no larger, which the view's eye (the lamp) is inside of, is left out.
     u32 foliage_from;
     float foliage_reach;
 };
@@ -1600,7 +1604,7 @@ struct ParticleStyle {
     float color_end[3];
     float soft;
     float emissive[3];
-    u32 flags; // bit 0: streak, bit 1: lit, bit 2: usable (a bad style draws nothing), bit 3: wisp
+    u32 flags; // bit 0: streak, bit 1: lit, bit 2: usable (a bad style draws nothing), bit 3: wisp, bit 4: flame, bit 5: ball of fire
     float wobble;
     float pad[3];
 };
@@ -1609,6 +1613,8 @@ inline constexpr u32 k_particle_style_streak = 1u;
 inline constexpr u32 k_particle_style_lit = 2u;
 inline constexpr u32 k_particle_style_usable = 4u;
 inline constexpr u32 k_particle_style_wisp = 8u;
+inline constexpr u32 k_particle_style_flame = 16u;
+inline constexpr u32 k_particle_style_fireball = 32u;
 
 // One particle as this frame draws it (particles.slang's cs_prepare writes
 // it, vs_main reads it): where, how big, lit and fogged.
@@ -1617,12 +1623,12 @@ struct ParticleDrawn {
     float size;      // half its width (metres; 0: not drawn)
     float light[3];  // the light it gives towards the camera (lit, emissive, fogged; before exposure)
     float opacity;
-    float axis[3];   // a streak: half its length along its motion (camera-relative); a puff: 0
+    float axis[3];   // a streak: half its length along its motion (camera-relative), as a flame; a puff: 0
     float soft;      // metres it fades into what it meets
     u32 seed;
     float view_z;    // its centre's depth along the view
-    u32 streak;      // 1: drawn as a streak (a capsule), even when not moving
-    float pad;
+    u32 streak;      // 1: drawn as a streak (a capsule), even when not moving; 2: a wisp; 3: a flame; 4: a ball of fire
+    float age;       // seconds (a ball of fire: the share of its life)
 };
 static_assert(sizeof(ParticleDrawn) == 64);
 

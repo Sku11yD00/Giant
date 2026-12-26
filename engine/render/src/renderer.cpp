@@ -4503,12 +4503,17 @@ void Renderer::draw_local_shadows(rhi::CommandList& cmd, FrameData& data, const 
             if (fi + 1 < faces.size() && same_light(faces[fi + 1], f)) {
                 LocalShadows::light_planes(f, frame.view.position, k.planes);
             }
+            const Vec3 eye = to_camera_relative(f.position, frame.view.position);
+            k.ray_x[3] = eye.x; // (common.slang's eye_of: the light, for its housing)
+            k.ray_y[3] = eye.y;
+            k.ray_z[3] = eye.z;
             const rhi::TransientMemory cull_k = cmd.upload(bytes_of_one(k));
             if (cull_k.data == nullptr) {
                 m_local_shadows->undo_draws(fi); // cleared, not drawn: drawn again later
                 break;
             }
-            const gpu::CullPush push = cull_push(c, data, cull_k, false);
+            gpu::CullPush push = cull_push(c, data, cull_k, false);
+            push.foliage_reach = f.housing; // (foliage_from is ~0u: cull.slang's houses_eye)
             cull_first_pass(cmd, c, data, push);
             ++m_local_culls;
             cmd.barrier(c.args, rhi::ResourceState::indirect_argument);
@@ -6759,7 +6764,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
 
     // Decals in view, binned into screen tiles (lit view only).
-    if (!frame.decals.empty() && settings.debug_view == DebugView::lit) {
+    if ((!frame.decals.empty() || !frame.decals_over.empty()) && settings.debug_view == DebugView::lit) {
         // An image decal's textures: asked for at the level its size on screen needs (a texel a
         // pixel), as no material's feedback covers them.
         const DecalTexture decal_texture = [this](TextureId id, bool srgb, float pixels) {
@@ -6769,7 +6774,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             return slot->descriptor;
         };
         bin_decals(frame.decals, frame.view.position, view_proj, frustum, width, height, *m_decal_bins, decal_texture,
-                   m_bloom_first);
+                   m_bloom_first, frame.decals_over);
     } else {
         m_decal_bins->decals.clear();
         m_decal_bins->overflow = false;

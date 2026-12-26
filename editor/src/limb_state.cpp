@@ -22,6 +22,7 @@ using pose::place;
 using pose::stretch;
 
 bool finite(const DVec3& p) { return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z); }
+bool finite(const Vec3& v) { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); }
 
 // The least turn that takes unit `from` to unit `to`.
 Quat least_turn(const Vec3& from, const Vec3& to) {
@@ -102,9 +103,27 @@ u32 LimbState::bodies_of(world::EntityId id) const {
     return n;
 }
 
+LimbBlow limb_blow(const LimbSweep& sweep, const DVec3& point, const Vec3& normal) {
+    LimbBlow out;
+    const Vec3 v = sweep.velocity;
+    const float speed = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+    if (!std::isfinite(speed) || speed <= 0.0f || !std::isfinite(sweep.mass) || sweep.mass <= 0.0f ||
+        !std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z)) {
+        return out;
+    }
+    const float facing = std::sqrt(normal.x * normal.x + normal.y * normal.y + normal.z * normal.z);
+    // (The surface's normal faces the limb: it closes against it.)
+    const float closing = std::isfinite(facing) && facing > 1e-6f ? -(v.x * normal.x + v.y * normal.y + v.z * normal.z) / facing : speed;
+    if (!(closing > sim::PhysicsWorld::k_least_strike_speed)) return out;
+    out.blow = sweep.mass * closing;
+    out.direction = v * (1.0f / speed);
+    return out;
+}
+
 void LimbState::update(const Around& around) {
     PhysicsState& physics = around.physics;
     sim::PhysicsWorld& world = physics.world();
+    m_sweeps.clear();
     if (!m_settings.on || !physics.simulating() || around.scene.identity() != m_scene || world.clears() != m_clears) {
         m_scene = around.scene.identity();
         if (!m_giants.empty()) clear(physics);
@@ -342,6 +361,33 @@ void LimbState::update(const Around& around) {
             }
             const bool have = limb.body != sim::k_no_body && world.contains(limb.body);
             if (!have) forget(physics, limb, false);
+            // What it strikes with (k_strike_share times its flesh at the density of water): a capsule's
+            // volume; a hull's about a tenth of the cube on its length (a foot's, a thigh's).
+            const float strike_mass =
+                k_strike_share * 1000.0f *
+                (is_hull ? 0.8f * radius * radius * radius
+                         : 3.14159265f * radius * radius * (2.0f * half + 4.0f / 3.0f * radius));
+            const DVec3 before = limb.at;
+            const bool moving_on = have;
+            // A limb with a body this frame: its sweep (what roadside things are met against).
+            const auto swept = [&]() {
+                LimbSweep& sw = m_sweeps.emplace_back();
+                sw.giant = id;
+                sw.radius = radius;
+                sw.mass = std::isfinite(strike_mass) ? strike_mass : 0.0f;
+                if (is_hull) {
+                    sw.a = sw.b = limb.at;
+                } else {
+                    const DVec3 h{way.x * static_cast<double>(half), way.y * static_cast<double>(half), way.z * static_cast<double>(half)};
+                    sw.a = limb.at - h;
+                    sw.b = limb.at + h;
+                }
+                if (moving_on && around.seconds > 0.0 && limb.moved > 0.0) {
+                    const DVec3 d = (limb.at - before) * (1.0 / around.seconds);
+                    sw.velocity = {static_cast<float>(d.x), static_cast<float>(d.y), static_cast<float>(d.z)};
+                    if (!finite(sw.velocity)) sw.velocity = {};
+                }
+            };
             if (!wanted) {
                 forget(physics, limb, true);
                 continue;
@@ -376,6 +422,7 @@ void LimbState::update(const Around& around) {
             if (have && !resized) {
                 send();
                 ++has;
+                swept();
                 continue;
             }
             if (made_now >= k_limbs_a_frame || (have && again_now >= k_limbs_again_a_frame) || (!have && full)) {
@@ -384,6 +431,7 @@ void LimbState::update(const Around& around) {
                     ++m_stats.waiting;
                     send();
                     ++has;
+                    swept();
                 } else if (full) {
                     ++m_stats.left_out;
                 } else {
@@ -403,6 +451,7 @@ void LimbState::update(const Around& around) {
                         if (have) {
                             send();
                             ++has;
+                            swept();
                         } else {
                             m_covered[i] = 0;
                         }
@@ -461,12 +510,14 @@ void LimbState::update(const Around& around) {
                 if (have) {
                     send(); // (it keeps the one it has)
                     ++has;
+                    swept();
                     ++m_stats.waiting;
                 } else {
                     ++m_stats.left_out;
                 }
                 continue;
             }
+            const sim::BodyId replaced = limb.body;
             if (have) {
                 forget(physics, limb, true);
                 ++again_now;
@@ -475,10 +526,13 @@ void LimbState::update(const Around& around) {
             limb.made_scale = scale;
             m_owner[limb.body] = id;
             physics.set_stand_in(limb.body, id);
+            world.set_striker(limb.body, strike_mass, replaced);
+            world.set_part_of(limb.body, id); // (walking as a character, her own limbs do not hold her)
             if (have) send();
             ++made_now;
             ++m_stats.made;
             ++has;
+            swept();
         }
         room -= std::min(room, has);
         m_stats.bodies += has;

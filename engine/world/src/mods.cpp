@@ -845,13 +845,13 @@ bool each_mod_file(World& world, const Each& each) {
         }
     }
     for (usize i = 0; i < world.kits.size(); ++i) {
-        for (usize p = 0; p < world.kits[i].pieces.size(); ++p) {
-            auto& piece = world.kits[i].pieces[p];
-            const std::string at = "kits[" + std::to_string(i) + "].pieces[" + std::to_string(p) + "].";
-            if (!each(piece.mesh, at + "mesh") || !material(piece.material, at + "material.")) {
-                return false;
-            }
-        }
+        usize p = 0; // (its other cuts' after its own)
+        bool on = true;
+        each_piece(world.kits[i], [&](auto& piece) {
+            const std::string at = "kits[" + std::to_string(i) + "].pieces[" + std::to_string(p++) + "].";
+            on = on && each(piece.mesh, at + "mesh") && material(piece.material, at + "material.");
+        });
+        if (!on) return false;
     }
     return true;
 }

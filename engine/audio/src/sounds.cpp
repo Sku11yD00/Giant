@@ -162,6 +162,214 @@ Sound synth_footfall(u32 seed) {
     return s;
 }
 
+namespace {
+
+// In over `in` seconds, out over the last `out` of `whole`: no click at either end.
+float faded(float t, float whole, float in, float out) { return std::clamp(std::min(t / in, (whole - t) / out), 0.0f, 1.0f); }
+
+// Many small things heard one by one after a break (bits knocking down, shards ringing): each a
+// decaying tone with a click of noise, coming ever more seldom.
+struct Bits {
+    struct Bit {
+        float start = -1.0f, pitch = 0.0f, level = 0.0f, dies = 0.01f, phase = 0.0f;
+    };
+    std::array<Bit, 12> bits{};
+    usize at = 0;
+    float next = 0.0f;
+    Noise when;
+    explicit Bits(u32 seed, float first) : next(first), when(seed) {}
+    float unit() { return when.next() * 0.5f + 0.5f; }
+    // `gap`: seconds between them at first; `thins`: how much longer each second makes it.
+    float step(float t, float last, float gap, float thins, float low, float high, float dies, float noise) {
+        while (t >= next && next < last) {
+            Bit& b = bits[at];
+            at = (at + 1) % bits.size();
+            const float u = unit();
+            b = {next, low * std::pow(high / low, u), (0.3f + 0.7f * unit()) * std::exp(-1.5f * next / last), dies * (1.4f - 0.8f * u), 0.0f};
+            next += gap * (0.3f + 1.4f * unit()) * (1.0f + thins * next);
+        }
+        float sum = 0.0f;
+        for (Bit& b : bits) {
+            const float age = t - b.start;
+            if (b.start < 0.0f || age > 7.0f * b.dies) continue;
+            b.phase += 2.0f * k_pi * b.pitch / static_cast<float>(k_sample_rate);
+            sum += b.level * std::exp(-age / b.dies) * std::min(age / 0.0004f, 1.0f) * (std::sin(b.phase) + 0.6f * std::exp(-age / 0.0015f) * noise);
+        }
+        return sum;
+    }
+};
+
+} // namespace
+
+Sound synth_crumble(u32 seed) {
+    Sound s;
+    constexpr float whole = 1.1f;
+    s.samples.resize(static_cast<usize>(whole * k_sample_rate));
+    Noise noise(seed);
+    Bits bits(seed * 31u + 1u, 0.05f);
+    float dull = 0.0f, low = 0.0f, grit = 0.0f, phase = 0.0f;
+    const float a_dull = pole(1400.0f), a_low = pole(220.0f), a_grit = pole(5000.0f);
+    for (usize i = 0; i < s.samples.size(); ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(k_sample_rate);
+        const float x = noise.next();
+        dull += a_dull * (x - dull);
+        low += a_low * (dull - low);
+        grit += a_grit * (x - grit);
+        phase += 2.0f * k_pi * (62.0f + 70.0f * std::exp(-t / 0.04f)) / static_cast<float>(k_sample_rate);
+        const float crack = (grit - 0.4f * dull) * std::exp(-t / 0.012f);
+        const float jolt = std::sin(phase) * std::exp(-t / 0.11f) * std::min(t / 0.003f, 1.0f);
+        const float grinding = (dull - low) * 1.5f * std::exp(-t / 0.22f) + (grit - dull) * 0.18f * std::exp(-t / 0.35f);
+        s.samples[i] = (crack + 0.7f * jolt + 0.8f * grinding + 0.45f * bits.step(t, 0.95f, 0.012f, 4.0f, 350.0f, 1900.0f, 0.009f, x)) *
+                       faded(t, whole, 0.0008f, 0.08f);
+    }
+    normalize(s, 1.0f);
+    return s;
+}
+
+Sound synth_snap(u32 seed) {
+    Sound s;
+    constexpr float whole = 0.6f;
+    s.samples.resize(static_cast<usize>(whole * k_sample_rate));
+    Noise noise(seed);
+    Bits fibres(seed * 31u + 1u, 0.012f);
+    float bright = 0.0f, dull = 0.0f, body = 0.0f;
+    const float a_bright = pole(7000.0f), a_dull = pole(900.0f);
+    for (usize i = 0; i < s.samples.size(); ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(k_sample_rate);
+        const float x = noise.next();
+        bright += a_bright * (x - bright);
+        dull += a_dull * (x - dull);
+        body += 2.0f * k_pi * (240.0f + 160.0f * std::exp(-t / 0.02f)) / static_cast<float>(k_sample_rate);
+        const float crack = (bright - dull) * std::exp(-t / 0.006f) * 1.4f;
+        const float wood = (std::sin(body) + 0.5f * std::sin(2.7f * body)) * std::exp(-t / 0.028f);
+        s.samples[i] = (crack + 0.7f * wood + 0.5f * fibres.step(t, 0.45f, 0.006f, 14.0f, 700.0f, 3200.0f, 0.0035f, x)) *
+                       faded(t, whole, 0.0005f, 0.06f);
+    }
+    normalize(s, 1.0f);
+    return s;
+}
+
+Sound synth_shatter(u32 seed) {
+    Sound s;
+    constexpr float whole = 1.2f;
+    s.samples.resize(static_cast<usize>(whole * k_sample_rate));
+    Noise noise(seed);
+    Bits shards(seed * 31u + 1u, 0.004f), small(seed * 37u + 3u, 0.05f);
+    float low = 0.0f;
+    const float a_low = pole(2500.0f);
+    for (usize i = 0; i < s.samples.size(); ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(k_sample_rate);
+        const float x = noise.next();
+        low += a_low * (x - low);
+        const float burst = (x - low) * (std::exp(-t / 0.018f) + 0.25f * std::exp(-t / 0.12f));
+        s.samples[i] = (0.8f * burst + 0.55f * shards.step(t, 0.9f, 0.007f, 6.0f, 2200.0f, 7500.0f, 0.03f, x) +
+                        0.35f * small.step(t, 1.05f, 0.011f, 3.0f, 4000.0f, 11000.0f, 0.014f, x)) *
+                       faded(t, whole, 0.0005f, 0.1f);
+    }
+    normalize(s, 1.0f);
+    return s;
+}
+
+Sound synth_clang(u32 seed) {
+    Sound s;
+    constexpr float whole = 1.4f;
+    s.samples.resize(static_cast<usize>(whole * k_sample_rate));
+    Noise noise(seed);
+    // A plate's partials: in no simple ratio, the high ones gone first.
+    constexpr std::array<float, 7> ratio{1.0f, 1.58f, 2.24f, 2.92f, 4.17f, 5.43f, 7.31f};
+    std::array<float, 7> phase{};
+    float buzz = 0.0f;
+    const float a_buzz = pole(3500.0f);
+    for (usize i = 0; i < s.samples.size(); ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(k_sample_rate);
+        const float x = noise.next();
+        buzz += a_buzz * (x - buzz);
+        float ring = 0.0f;
+        for (usize k = 0; k < ratio.size(); ++k) {
+            const float n = static_cast<float>(k);
+            phase[k] += 2.0f * k_pi * 210.0f * ratio[k] * (1.0f + 0.006f * std::sin(2.0f * k_pi * (3.0f + n) * t)) / static_cast<float>(k_sample_rate);
+            ring += std::sin(phase[k]) * std::exp(-t * (3.0f + 2.2f * n)) / (1.0f + 0.35f * n);
+        }
+        const float rasp = 0.35f * ring * std::sin(2.0f * k_pi * 47.0f * t) * std::exp(-t / 0.12f);
+        s.samples[i] = (0.6f * ring + rasp + buzz * 1.2f * std::exp(-t / 0.01f)) * faded(t, whole, 0.0008f, 0.15f);
+    }
+    normalize(s, 1.0f);
+    return s;
+}
+
+Sound synth_thud(u32 seed) {
+    Sound s;
+    constexpr float whole = 0.9f;
+    s.samples.resize(static_cast<usize>(whole * k_sample_rate));
+    Noise noise(seed);
+    Bits bits(seed * 31u + 1u, 0.03f);
+    float dull = 0.0f, low = 0.0f, phase = 0.0f;
+    const float a_dull = pole(700.0f), a_low = pole(120.0f);
+    for (usize i = 0; i < s.samples.size(); ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(k_sample_rate);
+        const float x = noise.next();
+        dull += a_dull * (x - dull);
+        low += a_low * (dull - low);
+        phase += 2.0f * k_pi * (52.0f + 85.0f * std::exp(-t / 0.035f)) / static_cast<float>(k_sample_rate);
+        const float boom = (std::sin(phase) + 0.35f * std::sin(2.0f * phase)) * std::exp(-t / 0.13f) * std::min(t / 0.002f, 1.0f);
+        const float slap = (dull - low) * 2.2f * (std::exp(-t / 0.018f) + 0.3f * std::exp(-t / 0.16f));
+        s.samples[i] = (boom + 0.7f * slap + 0.16f * bits.step(t, 0.6f, 0.03f, 5.0f, 300.0f, 1300.0f, 0.008f, x)) * faded(t, whole, 0.0008f, 0.12f);
+    }
+    normalize(s, 1.0f);
+    return s;
+}
+
+Sound synth_explosion(u32 seed) {
+    Sound s;
+    constexpr float whole = 2.4f;
+    s.samples.resize(static_cast<usize>(whole * k_sample_rate));
+    Noise noise(seed);
+    Bits bits(seed * 31u + 1u, 0.35f);
+    float bright = 0.0f, dull = 0.0f, low = 0.0f, deep = 0.0f, phase = 0.0f;
+    const float a_bright = pole(6000.0f), a_dull = pole(900.0f), a_low = pole(180.0f), a_deep = pole(25.0f);
+    for (usize i = 0; i < s.samples.size(); ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(k_sample_rate);
+        const float x = noise.next();
+        bright += a_bright * (x - bright);
+        dull += a_dull * (x - dull);
+        low += a_low * (dull - low);
+        deep += a_deep * (low - deep);
+        phase += 2.0f * k_pi * (34.0f + 60.0f * std::exp(-t / 0.08f)) / static_cast<float>(k_sample_rate);
+        const float edge = bright * 1.3f * std::exp(-t / 0.02f);
+        const float roar = (dull - low) * 2.2f * std::exp(-t / 0.16f) + (low - deep) * 5.5f * std::exp(-t / 0.55f);
+        const float thump = std::sin(phase) * std::exp(-t / 0.28f) * std::min(t / 0.003f, 1.0f) * 1.2f;
+        s.samples[i] = std::tanh(1.4f * (edge + roar + thump)) * faded(t, whole, 0.0005f, 0.5f) +
+                       0.05f * bits.step(t, 1.9f, 0.03f, 1.0f, 300.0f, 1600.0f, 0.009f, x) * faded(t, whole, 0.0005f, 0.3f);
+    }
+    normalize(s, 1.0f);
+    return s;
+}
+
+Sound synth_creak(u32 seed) {
+    Sound s;
+    constexpr float whole = 1.0f;
+    s.samples.resize(static_cast<usize>(whole * k_sample_rate));
+    Noise noise(seed);
+    // Stick and slip: clicks some 35 to 90 a second, each ringing what creaks at two pitches.
+    float next = 0.02f, since = 1.0f, level = 0.0f, a = 0.0f, b = 0.0f;
+    for (usize i = 0; i < s.samples.size(); ++i) {
+        const float t = static_cast<float>(i) / static_cast<float>(k_sample_rate);
+        since += 1.0f / static_cast<float>(k_sample_rate);
+        if (t >= next) {
+            since = 0.0f;
+            level = 0.6f + 0.4f * noise.next();
+            next += (1.0f + 0.35f * noise.next()) / (35.0f + 55.0f * std::sin(k_pi * std::min(t / whole, 1.0f)));
+        }
+        const float bend = 1.0f + 0.35f * t;
+        a += 2.0f * k_pi * 310.0f * bend / static_cast<float>(k_sample_rate);
+        b += 2.0f * k_pi * 745.0f * bend / static_cast<float>(k_sample_rate);
+        const float ring = (std::sin(a) + 0.6f * std::sin(b)) * std::exp(-since / 0.007f) * std::min(since / 0.0005f, 1.0f);
+        s.samples[i] = ring * level * std::sin(k_pi * std::min(t / whole, 1.0f)) * faded(t, whole, 0.02f, 0.1f);
+    }
+    normalize(s, 1.0f);
+    return s;
+}
+
 Sound synth_splash(u32 seed) {
     Sound s;
     s.samples.resize(k_sample_rate * 6 / 5); // 1.2 s
@@ -310,6 +518,38 @@ Sound synth_river(u32 seed) {
             bubble = std::sin(phase) * std::exp(-age / 0.008f);
         }
         out[i] = (hi - lo) * (1.0f + drift * 3.0f) + bubble * 0.15f;
+    }
+    return looped(std::move(out), n, fade, 0.12f);
+}
+
+Sound synth_fire(u32 seed) {
+    // 7 s: a low roar (noise from 60 to 500 Hz, surging) and crackles (bursts of bright noise a few
+    // milliseconds long, some 14 a second, uneven, now and then a loud pop).
+    const usize n = k_sample_rate * 7, fade = k_sample_rate / 2;
+    std::vector<float> out(n + fade, 0.0f);
+    Noise noise(seed);
+    Noise when(seed * 23u + 7u);
+    float lo = 0.0f, mid = 0.0f, drift = 0.0f, tick_lo = 0.0f;
+    const float a_lo = pole(60.0f), a_mid = pole(500.0f), a_drift = pole(1.2f), a_tick = pole(1800.0f);
+    double next = 0.02, start = -10.0;
+    float loud = 0.0f, dies = 0.004f;
+    for (usize i = 0; i < out.size(); ++i) {
+        const double t = static_cast<double>(i) / k_sample_rate;
+        const float x = noise.next();
+        mid += a_mid * (x - mid);
+        lo += a_lo * (mid - lo);
+        drift += a_drift * (noise.next() - drift);
+        tick_lo += a_tick * (x - tick_lo);
+        if (t >= next) {
+            start = next;
+            const float r = when.next() * 0.5f + 0.5f;
+            loud = 0.15f + 0.85f * r * r * r;
+            dies = 0.0015f + 0.005f * (when.next() * 0.5f + 0.5f);
+            next += 0.005 + 0.13 * static_cast<double>(when.next() * 0.5f + 0.5f);
+        }
+        const float age = static_cast<float>(t - start);
+        const float crackle = age < 0.05f ? (x - tick_lo) * std::exp(-age / dies) * loud : 0.0f;
+        out[i] = (mid - lo) * (1.0f + std::clamp(drift * 12.0f, -0.7f, 1.5f)) + crackle * 0.6f;
     }
     return looped(std::move(out), n, fade, 0.12f);
 }

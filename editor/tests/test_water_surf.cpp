@@ -139,6 +139,41 @@ GIANT_TEST("water surf: spray is born on the band a lip lands in, under a crest,
     const u32 up_the_side = run(mouth, cut, b, {7.0, 2.0, 0.0}, 1200).across, on_a_shelf = run(open_side, one_side, b, {7.0, 2.0, 0.0}, 1200).across;
     std::printf("    spray: %u bursts along a shelf's edge, %u with a channel's far side past it\n", on_a_shelf, up_the_side);
     GIANT_CHECK(on_a_shelf > 20 && up_the_side * 2 < on_a_shelf);
+    // Nor where what is known of the ground ends close by, on any one side.
+    for (const double ends : {30.0, 45.0})
+        for (int side = 0; side < 4; ++side) {
+            const WaterSurf::Ground edge = [&, ends, side](double x, double z) {
+                const double out = side == 0 ? x : side == 1 ? -x : side == 2 ? z : -z;
+                return out < ends ? cut(x, z) : std::nullopt;
+            };
+            WaterSurf by_edge;
+            GIANT_CHECK(run(by_edge, edge, b, {7.0, 2.0, 0.0}, 1200).across * 2 < on_a_shelf);
+        }
+    // Every straight beach keeps its own whichever way of the compass it faces, however steep; so do islands and coves.
+    // (Spray leaves about as often: the points tried differ with the way it faces.)
+    for (const double rises : {0.1, 0.2, 0.3}) {
+        u32 least = ~0u, most = 0;
+        for (double deg = 0.0; deg <= 90.0; deg += 5.0) {
+            const double cx = std::cos(deg * 0.017453292519943295), cz = std::sin(deg * 0.017453292519943295);
+            const WaterSurf::Ground plane = [=](double x, double z) { return std::optional<double>(-rises * (x * cx + z * cz)); };
+            WaterSurf facing;
+            const u32 got = run(facing, plane, b, {4.0 * cx, 2.0, 4.0 * cz}, 480).bursts;
+            least = std::min(least, got);
+            most = std::max(most, got);
+        }
+        std::printf("    spray: %u to %u bursts on a beach of %.1f, by the way it faces\n", least, most, rises);
+        GIANT_CHECK(least > 10 && least * 2 > most);
+    }
+    for (const double round : {40.0, -40.0}) { // (an island's radius; a cove's)
+        const auto ground_at = [round](double off) { return [round, off](double x, double z) {
+            const double out = std::hypot(x + (round > 0.0 ? off : -off), z) - std::fabs(round);
+            return std::optional<double>(-0.2 * (round > 0.0 ? out : -out));
+        }; };
+        WaterSurf curved;
+        const u32 got = run(curved, ground_at(40.0), b, {4.0, 2.0, 0.0}).bursts;
+        std::printf("    spray: %u bursts %s\n", got, round > 0.0 ? "about an island" : "in a cove");
+        GIANT_CHECK(got > 10);
+    }
     // But a beach beside a cliff, or with a tall rock 24 m along it, keeps its own.
     const WaterSurf::Ground cliff = [](double x, double z) { return std::optional<double>(z > 20.0 ? 15.0 : -0.07 * x); };
     const WaterSurf::Ground stack = [](double x, double z) { return std::optional<double>(z > 20.0 && z < 28.0 ? 8.0 : -0.07 * x); };

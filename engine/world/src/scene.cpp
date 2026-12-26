@@ -13,6 +13,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <charconv>
 #include <cmath>
 #include <atomic>
@@ -89,6 +90,67 @@ float surface_density(Surface s) {
     }
     return 1000.0f;
 }
+
+usize KitCuts::size() const { return m_kits != nullptr ? m_kits->size() : 0; }
+const Kit& KitCuts::operator[](usize i) const { return (*m_kits)[i]; }
+const Kit* KitCuts::begin() const { return m_kits != nullptr ? m_kits->data() : nullptr; }
+const Kit* KitCuts::end() const { return m_kits != nullptr ? m_kits->data() + m_kits->size() : nullptr; }
+void KitCuts::set(std::vector<Kit> kits) {
+    m_kits = kits.empty() ? nullptr : std::make_shared<const std::vector<Kit>>(std::move(kits));
+}
+bool KitCuts::operator==(const KitCuts& other) const {
+    return m_kits == other.m_kits || (m_kits != nullptr && other.m_kits != nullptr && *m_kits == *other.m_kits);
+}
+
+namespace {
+constexpr char k_cut_name = '\x1f'; // between a kit's name and which of its other cuts it is
+}
+
+u32 default_kit_cuts(usize pieces) { return static_cast<u32>(std::clamp<usize>(1000 / std::max<usize>(pieces, 1), 2, 4)); }
+
+const Kit& cut_for(const Kit& kit, u64 id) {
+    if (kit.other_cuts.empty()) return kit;
+    u64 h = id * 0x9E3779B97F4A7C15ull; // (ids side by side, any of them)
+    h ^= h >> 32;
+    h *= 0xD6E8FEB86659FD93ull;
+    h ^= h >> 32;
+    const usize n = static_cast<usize>(h % (kit.other_cuts.size() + 1));
+    return n == 0 ? kit : kit.other_cuts[n - 1];
+}
+
+void match_cuts(Kit& kit) {
+    if (kit.other_cuts.empty()) return;
+    std::vector<Kit> cuts(kit.other_cuts.begin(), kit.other_cuts.end());
+    for (usize n = 0; n < cuts.size(); ++n) {
+        std::vector<KitPiece> pieces = std::move(cuts[n].pieces);
+        Kit& cut = cuts[n];
+        cut = Kit{};
+        cut.name = kit.name + k_cut_name + std::to_string(n + 2);
+        cut.pieces = std::move(pieces);
+        cut.breakable = kit.breakable;
+        cut.strength = kit.strength;
+        cut.hold = kit.hold;
+        cut.break_effects = kit.break_effects;
+        cut.bend = kit.bend;
+        cut.burns = kit.burns;
+        cut.joins = kit.joins;
+        cut.own_look = kit.own_look;
+        cut.cuts = 1;
+    }
+    kit.other_cuts.set(std::move(cuts));
+}
+
+bool same_pieces(const Kit& a, const Kit& b) {
+    if (!(a.pieces == b.pieces)) return false;
+    return a.other_cuts == b.other_cuts || std::equal(a.other_cuts.begin(), a.other_cuts.end(), b.other_cuts.begin(), b.other_cuts.end(),
+                                                      [](const Kit& x, const Kit& y) { return x.pieces == y.pieces; });
+}
+
+bool kit_name_ok(std::string_view name) {
+    return std::none_of(name.begin(), name.end(), [](char c) { return static_cast<unsigned char>(c) < 0x20; });
+}
+
+std::string_view name_of_kit(std::string_view cut) { return cut.substr(0, cut.rfind(k_cut_name)); }
 
 bool has_whole(const Kit& kit) {
     return std::any_of(kit.pieces.begin(), kit.pieces.end(), [](const KitPiece& p) { return p.whole; });
@@ -290,6 +352,16 @@ GrimeValues grime_of(const Material& m) {
     return g;
 }
 
+float piece_strength(const Kit& kit, usize piece) {
+    const float strength = kit.strength > 0.0f ? kit.strength : k_default_kit_strength;
+    if (piece < kit.pieces.size()) {
+        if (kit.pieces[piece].strength > 0.0f) return kit.pieces[piece].strength;
+        const Material& m = kit.pieces[piece].material;
+        if (m.glass || m.surface == Surface::glass) return strength * k_glass_strength_share;
+    }
+    return strength;
+}
+
 const char* to_string(Surface surface) {
     switch (surface) {
     case Surface::standard: return "standard";
@@ -314,6 +386,117 @@ std::optional<Surface> surface_from_string(std::string_view name) {
         if (name == to_string(s)) return s;
     }
     return std::nullopt;
+}
+
+namespace {
+
+// Words that say what a thing is made of, and how surely: what it is (3: leaves, on whatever
+// tree), what it is built of (2), and what only hints at it (1: what lies on it, a kind of tree,
+// a window, whose frame is no glass). The surest word in a name wins, the first of those as sure:
+// "Mossy_Rock" is stone, "Window_Frame_Wood" wood, "Maple_Leaf" foliage.
+struct SurfaceWord {
+    std::string_view word;
+    Surface surface;
+    u8 sure = 2;
+};
+constexpr SurfaceWord k_surface_words[] = {
+    {"leaf", Surface::foliage, 3}, {"leaves", Surface::foliage, 3}, {"foliage", Surface::foliage, 3}, {"needles", Surface::foliage, 3},
+    {"fern", Surface::foliage, 3}, {"shrub", Surface::foliage, 3}, {"hedge", Surface::foliage, 3}, {"bush", Surface::foliage, 3},
+    {"drywall", Surface::drywall}, {"plasterboard", Surface::drywall}, {"gypsum", Surface::drywall}, {"sheetrock", Surface::drywall},
+    {"plaster", Surface::plaster}, {"stucco", Surface::plaster},
+    {"brick", Surface::brick}, {"brickwork", Surface::brick}, {"masonry", Surface::brick},
+    {"concrete", Surface::concrete}, {"cement", Surface::concrete}, {"asphalt", Surface::concrete}, {"tarmac", Surface::concrete},
+    {"cinder", Surface::concrete}, {"cinderblock", Surface::concrete}, {"pavement", Surface::concrete},
+    {"stone", Surface::stone}, {"rock", Surface::stone}, {"rocky", Surface::stone}, {"marble", Surface::stone}, {"granite", Surface::stone},
+    {"cobble", Surface::stone}, {"slate", Surface::stone}, {"basalt", Surface::stone}, {"boulder", Surface::stone}, {"cliff", Surface::stone},
+    {"travertine", Surface::stone}, {"terrazzo", Surface::stone},
+    {"glass", Surface::glass}, {"glazing", Surface::glass},
+    {"metal", Surface::metal}, {"metallic", Surface::metal}, {"steel", Surface::metal}, {"iron", Surface::metal}, {"chrome", Surface::metal},
+    {"aluminium", Surface::metal}, {"aluminum", Surface::metal}, {"copper", Surface::metal}, {"brass", Surface::metal}, {"bronze", Surface::metal},
+    {"rebar", Surface::metal}, {"girder", Surface::metal}, {"stainless", Surface::metal}, {"galvanized", Surface::metal}, {"galvanised", Surface::metal},
+    {"corrugated", Surface::metal},
+    {"wood", Surface::wood}, {"wooden", Surface::wood}, {"timber", Surface::wood}, {"plank", Surface::wood}, {"lumber", Surface::wood},
+    {"bark", Surface::wood}, {"parquet", Surface::wood},
+    {"skin", Surface::flesh}, {"flesh", Surface::flesh},
+    {"rust", Surface::metal, 1}, {"rusty", Surface::metal, 1}, {"rusted", Surface::metal, 1},
+    {"window", Surface::glass, 1}, {"windshield", Surface::glass, 1}, {"windscreen", Surface::glass, 1}, {"mirror", Surface::glass, 1},
+    {"oak", Surface::wood, 1}, {"pine", Surface::wood, 1}, {"birch", Surface::wood, 1}, {"maple", Surface::wood, 1}, {"walnut", Surface::wood, 1},
+    {"cedar", Surface::wood, 1}, {"spruce", Surface::wood, 1}, {"mahogany", Surface::wood, 1}, {"tree", Surface::wood, 1}, {"branch", Surface::wood, 1},
+    {"log", Surface::wood, 1},
+    {"grass", Surface::foliage, 1}, {"ivy", Surface::foliage, 1}, {"moss", Surface::foliage, 1},
+    {"dirt", Surface::dirt, 1}, {"mud", Surface::dirt, 1}, {"soil", Surface::dirt, 1}, {"sand", Surface::dirt, 1}, {"gravel", Surface::dirt, 1},
+};
+// Words a longer one may end in ("limestone", "driftwood", "redbrick"): not "glass" (fibreglass is none).
+constexpr std::string_view k_surface_ends[] = {"stone", "wood", "brick", "concrete", "steel", "leaf", "leaves"};
+// What a word may run on into ("stonewall", "woodfloor", "metalroof").
+constexpr std::string_view k_built[] = {"wall", "walls", "floor", "floors", "flooring", "roof", "roofing", "plank", "planks", "panel", "panels", "beam", "beams",
+                                        "door", "doors", "tile", "tiles", "block", "blocks", "fence", "grain", "trim", "ceiling", "path", "pillar",
+                                        "column", "frame", "sheet", "plate", "work", "siding", "pane", "board", "boards"};
+// Beside "window" these say it is what goes round the glass.
+constexpr std::string_view k_round_glass[] = {"frame", "trim", "sill", "ledge", "shutter", "shutters", "casing", "molding", "moulding"};
+
+// The words of a name, in small letters: runs of letters, parted where a capital starts a word
+// ("M_RedBrick_01": m, red, brick; "PBRStone": pbr, stone).
+std::vector<std::string> words_of(std::string_view text) {
+    const auto letter = [](char c) { return std::isalpha(static_cast<unsigned char>(c)) != 0; };
+    const auto big = [](char c) { return std::isupper(static_cast<unsigned char>(c)) != 0; };
+    std::vector<std::string> words;
+    std::string word;
+    const auto end = [&] {
+        if (!word.empty()) words.push_back(std::move(word));
+        word.clear();
+    };
+    for (usize i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (!letter(c)) {
+            end();
+            continue;
+        }
+        if (big(c) && !word.empty() && (!big(text[i - 1]) || (i + 1 < text.size() && letter(text[i + 1]) && !big(text[i + 1])))) end();
+        word.push_back(static_cast<char>(std::tolower(static_cast<unsigned char>(c))));
+    }
+    end();
+    return words;
+}
+
+std::optional<Surface> surface_in(std::string_view text) {
+    const std::vector<std::string> words = words_of(text);
+    const bool round_glass = std::any_of(words.begin(), words.end(), [](const std::string& w) {
+        return std::find(std::begin(k_round_glass), std::end(k_round_glass), w) != std::end(k_round_glass);
+    });
+    std::optional<Surface> best;
+    u8 sure = 0;
+    for (const std::string_view word : words) {
+        for (const SurfaceWord& w : k_surface_words) {
+            if (w.sure <= sure || !word.starts_with(w.word)) continue;
+            if (round_glass && w.surface == Surface::glass && w.sure == 1) continue;
+            const std::string_view rest = word.substr(w.word.size());
+            const bool whole = rest.empty() || rest == "s" || rest == "es";
+            const bool runs_on = w.sure == 2 && std::find(std::begin(k_built), std::end(k_built), rest) != std::end(k_built);
+            if (whole || runs_on) best = w.surface, sure = w.sure;
+        }
+        for (const std::string_view ending : k_surface_ends) {
+            const std::string_view one = word.ends_with('s') && !ending.ends_with('s') ? word.substr(0, word.size() - 1) : word;
+            if (!one.ends_with(ending) || one.size() == ending.size()) continue;
+            for (const SurfaceWord& w : k_surface_words)
+                if (w.word == ending && w.sure > sure) best = w.surface, sure = w.sure;
+        }
+    }
+    return best;
+}
+
+} // namespace
+
+Surface guess_surface(std::string_view material_name, std::span<const std::string_view> image_names, float metallic, bool glass) {
+    if (const auto s = surface_in(material_name)) return *s;
+    for (const std::string_view image : image_names) {
+        // (An image's own name, not its folders': "Textures/Wood/..." says less than the file's.)
+        const usize slash = image.find_last_of("/\\");
+        if (const auto s = surface_in(slash == std::string_view::npos ? image : image.substr(slash + 1))) return *s;
+    }
+    if (glass) return Surface::glass;
+    if (metallic >= 0.5f) return Surface::metal;
+    return Surface::standard;
 }
 
 std::optional<BodyKind> body_from_string(std::string_view name) {
@@ -354,6 +537,11 @@ const Kit* Scene::find_kit(std::string_view name) const {
         }
     }
     return nullptr;
+}
+
+const Kit* Scene::kit_of(const Entity& placement) const {
+    const Kit* kit = placement.shape == Shape::kit ? find_kit(placement.kit) : nullptr;
+    return kit != nullptr ? &cut_for(*kit, placement.id) : nullptr;
 }
 
 Kit* Scene::find_kit(std::string_view name) {
@@ -790,6 +978,26 @@ void Scene::set_layer(Damage& layer, std::unordered_multimap<EntityId, CellCoord
     }
 }
 
+u32 kit_cut(const Kit& kit) {
+    // (The file uncut first, then the pieces, all of one cut.)
+    for (usize i = 0; i < kit.pieces.size() && i < 2; ++i) {
+        const std::string& mesh = kit.pieces[i].mesh;
+        const usize from = mesh.rfind(k_cut_mesh_marker);
+        const usize to = mesh.rfind('/');
+        if (from == std::string::npos || kit.pieces[i].shape != Shape::mesh || to <= from) continue;
+        u32 h = 2166136261u;
+        for (usize c = from; c < to; ++c) h = (h ^ static_cast<unsigned char>(mesh[c])) * 16777619u;
+        return h == 0 ? 1 : h;
+    }
+    return 0;
+}
+
+bool Scene::cut_as(const KeptKit& kept) const {
+    if (kept.cut == 0) return true;
+    const Kit* kit = find_kit(kept.kit);
+    return kit == nullptr || kit_cut(cut_for(*kit, kept.entity)) == kept.cut;
+}
+
 const KeptKit* Scene::kept_kit(EntityId id, const Transform* placed) const {
     // The game's records first; the kept ones only of cells the game holds nothing of.
     for (const bool game : {true, false}) {
@@ -804,6 +1012,7 @@ const KeptKit* Scene::kept_kit(EntityId id, const Transform* placed) const {
             const auto it = std::lower_bound(records.begin(), records.end(), id,
                                              [](const KeptKit& k, EntityId v) { return k.entity < v; });
             if (it == records.end() || it->entity != id) continue;
+            if (!cut_as(*it)) continue;
             if (placed == nullptr) return &*it;
             if (it->position == placed->position && it->rotation == placed->rotation && it->scale == placed->scale)
                 return &*it;
@@ -1526,30 +1735,47 @@ Json lighting_json(const Lighting& l) {
     };
 }
 
+Json kit_pieces_json(std::span<const KitPiece> all) {
+    Json pieces = Json::array();
+    for (const KitPiece& p : all) {
+        Json piece = {{"name", p.name}};
+        write_look(piece, p.shape, p.mesh, {}, p.transform, p.material, p.decal);
+        if (!(p.lamp == Lamp{})) piece["lamp"] = lamp_json(p.lamp);
+        if (p.parent != k_no_parent) piece["parent"] = p.parent;
+        if (p.level != 0) piece["level"] = p.level;
+        if (p.whole) piece["whole"] = true;
+        if (!p.hull.empty()) {
+            Json hull = Json::array();
+            for (const Vec3& v : p.hull) hull.push_back(vec3_json(v));
+            piece["hull"] = std::move(hull);
+            if (!p.hull_parts.empty()) piece["hull_parts"] = p.hull_parts;
+        }
+        if (p.strength != 0.0f) piece["strength"] = p.strength;
+        if (p.support) piece["support"] = true;
+        if (p.anchor) piece["anchor"] = true;
+        pieces.push_back(std::move(piece));
+    }
+    return pieces;
+}
+
 Json kits_json(std::span<const Kit> kits) {
     Json out = Json::array();
     for (const Kit& k : kits) {
-        Json pieces = Json::array();
-        for (const KitPiece& p : k.pieces) {
-            Json piece = {{"name", p.name}};
-            write_look(piece, p.shape, p.mesh, {}, p.transform, p.material, p.decal);
-            if (!(p.lamp == Lamp{})) piece["lamp"] = lamp_json(p.lamp);
-            if (p.parent != k_no_parent) piece["parent"] = p.parent;
-            if (p.level != 0) piece["level"] = p.level;
-            if (p.whole) piece["whole"] = true;
-            if (!p.hull.empty()) {
-                Json hull = Json::array();
-                for (const Vec3& v : p.hull) hull.push_back(vec3_json(v));
-                piece["hull"] = std::move(hull);
-            }
-            if (p.strength != 0.0f) piece["strength"] = p.strength;
-            if (p.support) piece["support"] = true;
-            if (p.anchor) piece["anchor"] = true;
-            pieces.push_back(std::move(piece));
-        }
-        Json kit = {{"name", k.name}, {"pieces", std::move(pieces)}};
+        Json kit = {{"name", k.name}, {"pieces", kit_pieces_json(k.pieces)}};
         if (k.breakable) kit["breakable"] = true;
         if (k.strength != 0.0f) kit["strength"] = k.strength;
+        if (k.hold != 1.0f) kit["hold"] = k.hold;
+        if (k.break_effects != 1.0f) kit["break_effects"] = k.break_effects;
+        if (k.bend != 1.0f) kit["bend"] = k.bend;
+        if (k.burns != 1.0f) kit["burns"] = k.burns;
+        if (!k.joins) kit["joins"] = false;
+        if (k.own_look) kit["own_look"] = true;
+        if (k.cuts != 0) kit["cuts"] = k.cuts;
+        if (!k.other_cuts.empty()) {
+            Json cuts = Json::array();
+            for (const Kit& cut : k.other_cuts) cuts.push_back(kit_pieces_json(cut.pieces));
+            kit["other_cuts"] = std::move(cuts);
+        }
         out.push_back(std::move(kit));
     }
     return out;
@@ -2221,6 +2447,7 @@ Json damage_json(CellDamage damage) {
         Json kits = Json::array();
         for (const KeptKit& k : damage.kits) {
             Json kit = {{"entity", k.entity}, {"kit", k.kit}};
+            if (k.cut != 0) kit["cut"] = k.cut;
             transform_json(kit, k.position, k.rotation, k.scale);
             Json pieces = Json::array();
             for (const KeptPiece& p : k.pieces) {
@@ -3368,7 +3595,7 @@ void read_particle_looks(Reader& root, std::vector<ParticleLook>& out, std::stri
             if (const auto f = particle_form_from_string(form)) {
                 l.form = *f;
             } else {
-                r.fail("form", "must be puff, streak or wisp");
+                r.fail("form", "must be puff, streak, wisp or flame");
             }
         }
         r.boolean("lit", l.lit);
@@ -4744,7 +4971,7 @@ void read_routes(Reader& root, Routes& routes, std::string& error) {
     if (const auto bad = check_routes(routes)) error = "routes: " + *bad;
 }
 
-// A pre-cut piece's own keys (KitPiece: parent, level, whole, hull, strength,
+// A pre-cut piece's own keys (KitPiece: parent, level, whole, hull, hull_parts, strength,
 // support, anchor). `index`: its place in the kit (a parent comes before it).
 void read_breakable_piece(Reader& r, const std::string& path, KitPiece& p, usize index, std::string& error) {
     if (!r.ok()) return;
@@ -4761,7 +4988,26 @@ void read_breakable_piece(Reader& r, const std::string& path, KitPiece& p, usize
     r.boolean("whole", p.whole);
     if (r.ok() && p.whole && p.parent != k_no_parent) r.fail("whole", "a whole piece is cut from nothing (no parent)");
     if (const Json* hull = r.get("hull", false); hull != nullptr && r.ok()) {
-        if (!hull->is_array() || hull->size() < 4 || hull->size() > k_max_hull_points) {
+        // Several hulls: how many of the points are each one's.
+        if (const Json* parts = r.get("hull_parts", false)) {
+            if (!parts->is_array() || parts->empty() || parts->size() > k_max_hull_parts) {
+                r.fail("hull_parts", "must be an array of 1 to " + std::to_string(k_max_hull_parts) + " counts of points");
+                return;
+            }
+            usize points = 0;
+            for (const Json& n : *parts) {
+                if (!n.is_number_unsigned() || n.get<u64>() < 4 || n.get<u64>() > k_max_hull_points) {
+                    r.fail("hull_parts", "each must be 4 to " + std::to_string(k_max_hull_points));
+                    return;
+                }
+                p.hull_parts.push_back(static_cast<u32>(n.get<u64>()));
+                points += p.hull_parts.back();
+            }
+            if (!hull->is_array() || hull->size() != points) {
+                r.fail("hull", "must be an array of as many points as hull_parts counts (" + std::to_string(points) + ")");
+                return;
+            }
+        } else if (!hull->is_array() || hull->size() < 4 || hull->size() > k_max_hull_points) {
             r.fail("hull", "must be an array of 4 to " + std::to_string(k_max_hull_points) + " points");
             return;
         }
@@ -4789,44 +5035,71 @@ void read_breakable_piece(Reader& r, const std::string& path, KitPiece& p, usize
     (void)error;
 }
 
+// A kit's pieces, or those of another of its cuts, under `key` of it.
+void read_kit_pieces(Reader& r, const Json& pieces, const std::string& path, const std::string& key, std::vector<KitPiece>& out, std::string& error) {
+    if (!pieces.is_array() || pieces.empty() || pieces.size() > k_max_kit_pieces) {
+        r.fail(key, "must be an array of 1 to " + std::to_string(k_max_kit_pieces) + " pieces");
+    } else {
+        std::vector<usize> cut_from(pieces.size(), 0); // pieces cut from each
+        for (usize i = 0; i < pieces.size() && error.empty(); ++i) {
+            const std::string piece_path = path + "." + key + "[" + std::to_string(i) + "]";
+            KitPiece p;
+            Reader pr(pieces[i], piece_path, error);
+            pr.string("name", p.name, false, k_max_name_bytes);
+            read_look(pr, piece_path, p.shape, p.mesh, nullptr, p.transform, p.material, p.decal, error);
+            read_lamp(pr, piece_path, p.lamp, error);
+            read_breakable_piece(pr, piece_path, p, i, error);
+            if (pr.ok() && p.parent != k_no_parent) {
+                // Cut from a piece that can come loose (not the uncut look), a level below it, and
+                // no more pieces under one than a file may cut (breakable.h's 64).
+                const KitPiece& from = out[p.parent];
+                if (from.whole) pr.fail("parent", "must not be a whole piece (nothing is cut from the uncut look)");
+                if (pr.ok() && p.level != 0 && from.level != 0 && p.level != from.level + 1) {
+                    pr.fail("level", "must be one below its parent's (" + std::to_string(from.level + 1) + ")");
+                }
+                if (pr.ok() && ++cut_from[p.parent] > k_max_piece_children) {
+                    pr.fail("parent", "has more than " + std::to_string(k_max_piece_children) + " pieces cut from it");
+                }
+            }
+            pr.finish();
+            out.push_back(std::move(p));
+        }
+    }
+}
+
 void read_kit(const Json& json, const std::string& path, Kit& k, std::string& error) {
     Reader r(json, path, error);
     r.string("name", k.name, true, k_max_name_bytes);
+    if (r.ok() && !kit_name_ok(k.name)) r.fail("name", "must have no control characters");
     if (r.ok() && k.name.empty()) {
         r.fail("name", "must not be empty");
     }
-    if (const Json* pieces = r.get("pieces", true); pieces != nullptr && r.ok()) {
-        if (!pieces->is_array() || pieces->empty() || pieces->size() > k_max_kit_pieces) {
-            r.fail("pieces", "must be an array of 1 to " + std::to_string(k_max_kit_pieces) + " pieces");
-        } else {
-            std::vector<usize> cut_from(pieces->size(), 0); // pieces cut from each
-            for (usize i = 0; i < pieces->size() && error.empty(); ++i) {
-                const std::string piece_path = path + ".pieces[" + std::to_string(i) + "]";
-                KitPiece p;
-                Reader pr((*pieces)[i], piece_path, error);
-                pr.string("name", p.name, false, k_max_name_bytes);
-                read_look(pr, piece_path, p.shape, p.mesh, nullptr, p.transform, p.material, p.decal, error);
-                read_lamp(pr, piece_path, p.lamp, error);
-                read_breakable_piece(pr, piece_path, p, i, error);
-                if (pr.ok() && p.parent != k_no_parent) {
-                    // Cut from a piece that can come loose (not the uncut look), a level below it, and
-                    // no more pieces under one than a file may cut (breakable.h's 64).
-                    const KitPiece& from = k.pieces[p.parent];
-                    if (from.whole) pr.fail("parent", "must not be a whole piece (nothing is cut from the uncut look)");
-                    if (pr.ok() && p.level != 0 && from.level != 0 && p.level != from.level + 1) {
-                        pr.fail("level", "must be one below its parent's (" + std::to_string(from.level + 1) + ")");
-                    }
-                    if (pr.ok() && ++cut_from[p.parent] > k_max_piece_children) {
-                        pr.fail("parent", "has more than " + std::to_string(k_max_piece_children) + " pieces cut from it");
-                    }
-                }
-                pr.finish();
-                k.pieces.push_back(std::move(p));
-            }
-        }
-    }
+    if (const Json* pieces = r.get("pieces", true); pieces != nullptr && r.ok()) read_kit_pieces(r, *pieces, path, "pieces", k.pieces, error);
     r.boolean("breakable", k.breakable);
     r.number("strength", k.strength, 0, k_max_kit_strength);
+    r.number("hold", k.hold, 0, k_max_kit_hold);
+    r.number("break_effects", k.break_effects, 0, k_max_kit_break_effects);
+    r.number("bend", k.bend, 0, k_max_kit_bend);
+    r.number("burns", k.burns, 0, k_max_kit_burns);
+    r.boolean("joins", k.joins);
+    r.boolean("own_look", k.own_look);
+    if (const Json* cuts = r.get("cuts", false); cuts != nullptr) {
+        if (!cuts->is_number_unsigned() || cuts->get<u64>() == 0 || cuts->get<u64>() > k_most_kit_cuts) {
+            r.fail("cuts", "must be a whole number from 1 to " + std::to_string(k_most_kit_cuts));
+        } else {
+            k.cuts = cuts->get<u32>();
+        }
+    }
+    if (const Json* others = r.get("other_cuts", false); others != nullptr && r.ok()) {
+        if (!others->is_array() || others->size() >= k_most_kit_cuts) {
+            r.fail("other_cuts", "must be an array of at most " + std::to_string(k_most_kit_cuts - 1) + " cuts, each an array of pieces");
+        } else {
+            std::vector<Kit> cuts(others->size());
+            for (usize i = 0; i < cuts.size() && r.ok(); ++i) read_kit_pieces(r, (*others)[i], path, "other_cuts[" + std::to_string(i) + "]", cuts[i].pieces, error);
+            k.other_cuts.set(std::move(cuts));
+            match_cuts(k);
+        }
+    }
     r.finish();
 }
 
@@ -4874,6 +5147,10 @@ void read_damage(Reader& r, const std::string& path, CellCoord cell, CellDamage&
             Reader kr((*kits)[i], kit_path, error);
             kr.id("entity", k.entity, true);
             kr.string("kit", k.kit, true, k_max_name_bytes);
+            if (u64 cut = 0; kr.get("cut", false) != nullptr) {
+                kr.id("cut", cut, false, std::numeric_limits<u32>::max());
+                k.cut = static_cast<u32>(cut);
+            }
             read_transform(kr, k.position, k.rotation, k.scale);
             if (kr.ok() && !seen.insert(k.entity).second) kr.fail("entity", "is listed twice");
             if (kr.ok() && !(cell_of(k.position) == cell)) kr.fail("position", where);

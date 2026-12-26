@@ -272,7 +272,7 @@ GIANT_TEST("lamps: shadows on give each lamp its own id, the same frame to frame
     const world::EntityId b = f.create({{"shape", "cube"},
                                         {"position", {2.0, 2.0, 0.0}},
                                         {"scale", {0.2, 0.2, 0.2}},
-                                        {"lamp", {{"on", true}}}}); // no shadows
+                                        {"lamp", {{"on", true}, {"shadows", false}}}});
     GIANT_CHECK(floor != 0 && a != 0 && b != 0);
     const auto got = f.run("get_entity", {{"id", a}});
     GIANT_CHECK(got.ok && got.value["lamp"]["shadows"] == true && got.value["lamp"]["shadow_near"] == 0.4f);
@@ -312,4 +312,31 @@ GIANT_TEST("lamps: shadows on give each lamp its own id, the same frame to frame
     const render::RenderStats& off = f.frame_step();
     GIANT_CHECK(off.lights == 4 && off.local_shadows == 2);
     GIANT_CHECK(!f.run("set_entity", {{"id", a}, {"lamp", {{"shadow_near", 0.0}}}}).ok);
+}
+
+GIANT_TEST("lamps: cast shadows unless told not to, and shine out of what houses them") {
+    Fixture f;
+    const auto housing_of = [&](const char* shape, const Json& scale, const Json& lamp) {
+        const world::EntityId id = f.create({{"shape", shape}, {"scale", scale}, {"lamp", lamp}});
+        GIANT_CHECK(id != 0);
+        f.frame_step();
+        GIANT_CHECK(f.frame.lights.size() == 1);
+        const bool casts = !f.frame.lights.empty() && f.frame.lights[0].shadow_id != 0;
+        const float got = casts ? f.frame.lights[0].shadow_housing : -1.0f;
+        // (Nothing about its shape changes how near walls cast.)
+        if (casts) GIANT_CHECK(f.frame.lights[0].shadow_near == 0.1f);
+        GIANT_CHECK(f.run("delete_entities", {{"ids", {id}}}).ok);
+        f.frame_step();
+        return got;
+    };
+    const auto near = [](float a, float b) { return std::fabs(a - b) < 0.02f; };
+    // A lantern's size, whoever's it is; past it, the box or ball it is well inside of.
+    GIANT_CHECK(near(housing_of("cube", {0.4, 0.4, 0.4}, {{"on", true}}), 0.5f));
+    GIANT_CHECK(near(housing_of("plane", {3.0, 1.0, 3.0}, {{"on", true}}), 0.5f));
+    GIANT_CHECK(near(housing_of("cube", {2.0, 0.05, 0.3}, {{"on", true}}), 1.75f));
+    GIANT_CHECK(near(housing_of("sphere", {12.0, 12.0, 12.0}, {{"on", true}}), 6.06f));
+    // On its face, or hung under it: only a lantern's.
+    GIANT_CHECK(near(housing_of("cube", {6.0, 0.2, 6.0}, {{"on", true}, {"offset", {0.0, -0.5, 0.0}}}), 0.5f));
+    GIANT_CHECK(near(housing_of("cube", {4.0, 4.0, 4.0}, {{"on", true}, {"offset", {0.0, -1.5, 0.0}}}), 0.5f));
+    GIANT_CHECK(housing_of("cube", {0.4, 0.4, 0.4}, {{"on", true}, {"shadows", false}}) == -1.0f);
 }

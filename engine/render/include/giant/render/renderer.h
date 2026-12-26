@@ -660,6 +660,11 @@ enum class DecalShape : u32 {
     // down where the map is black, level with the surface where it is `height_surface` or
     // brighter. Any map may be missing (no colour map: base_color alone).
     image,
+    // Dented (metal): the surface looks pushed in, `depth` deep at the middle, its own colour and
+    // finish kept (the decal's are left out).
+    dent,
+    web, // glass cracked round where it was struck (seeded): spokes and broken rings
+    fracture, // stone, brick, plaster cracked by a blow (seeded): cracks wandering out from it, forking and thinning
 };
 
 // A box that stamps a material onto whatever surfaces lie inside it, seen
@@ -678,7 +683,7 @@ struct Decal {
     float softness = 0.1f; // edge fade, as a fraction of the stamp
     u32 seed = 0;          // varies splat and cracks
     // A hole this many metres deep seen in it (0: flat): disc, rectangle and splat stamps look
-    // sunk into the surface (a pothole, a crater) by parallax, their walls and floor shaded
+    // sunk into the surface (a pothole, a crater; a dent, always) by parallax, their walls and floor shaded
     // with the bent normal and darker deeper; the surface itself stays where it is (its
     // outline, shadows and what stands on it do not change). The walls slope over `softness`
     // of the stamp (small: a pothole's steep sides; large: a crater's bowl). Up to
@@ -940,9 +945,11 @@ inline constexpr u32 k_cover_bodies = 64;
 // is always the same place, so nothing flickers without history), drawn
 // as soft quads. A style is how one looks and moves over its life.
 enum class ParticleShape : u32 {
-    puff,   // a soft round blot (smoke, dust, spray, fire)
+    puff,   // a soft round blot (smoke, dust, spray)
     streak, // stretched along its motion (sparks, rain splashes, chips)
     wisp,   // a puff torn to shreds, each its own way (a veil of spray)
+    flame,  // a licking tongue, tall along its motion, never shown so bright that it turns white
+    fireball, // a thick billow of burning gas: glowing out of its folds, darker as it cools until it is smoke
 };
 
 // What a particle does where it meets the world (FrameInput::particle_world): goes through
@@ -1112,6 +1119,12 @@ struct LocalLight {
     // within. The same frame to frame, unique among the frame's lights (and their shadow ids).
     u32 room_id = 0;
     float shadow_near = 0.1f;   // metres: nothing nearer the light than this casts (its own lamp's shade)
+    // Its housing: an instance the light is well inside of (its mesh's box and sphere), itself no
+    // larger than this (metres, its bounding sphere's radius), casts none of its shadows, whatever
+    // its shape: a bulb's glass, a lantern's box. Walls round it, which it is not inside of, do.
+    // Past half a metre only one about as large as this (within 3%): the thing carrying it, not a
+    // room of one mesh round both. 0: all cast. (Skinned meshes always do.)
+    float shadow_housing = 0.0f;
 };
 // Lights one frame shades at most (the nearest of FrameInput::lights in
 // view), and at most per cluster of the screen (the nearest again).
@@ -1423,7 +1436,8 @@ struct RenderSettings {
     bool hair_shadows = true;
     // Their shadows (lights with a shadow_id; needs `shadows` and GPU
     // culling): faces of shadow tiles drawn a frame at most (nearest first;
-    // a face not drawn yet lets its light through).
+    // a face not drawn yet lets its light through), or five more, as a moved light's six are
+    // drawn together.
     bool local_shadows = true;
     u32 local_shadow_faces_per_frame = 24;
     // A lamp far enough that a texel of a small shadow tile (128 x 128, a
@@ -2037,6 +2051,7 @@ struct FrameInput {
     // k_max_terrain_layers).
     std::span<const TerrainLayer> terrain_layers;
     std::span<const Decal> decals;
+    std::span<const Decal> decals_over; // more, drawn over those (what comes and goes: the scene's need no copy)
     // Dust in the air, nearest first (lit views; past k_max_dust_puffs left out).
     std::span<const DustPuff> dust;
     // Characters' bodies in the light (lit views; see Occluder).

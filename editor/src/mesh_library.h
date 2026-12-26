@@ -34,6 +34,7 @@
 #include "giant/anim/player.h"
 #include "giant/core/types.h"
 #include "giant/geometry/clusters.h"
+#include "giant/geometry/fracture.h"
 #include "giant/geometry/gltf.h"
 #include "giant/geometry/soft_parts.h"
 #include "giant/render/renderer.h"
@@ -181,6 +182,7 @@ public:
         Vec3 box_max{-1.0f, -1.0f, -1.0f};
         std::vector<Vec3> pick_triangles;
         float import_seconds = 0.0f;
+        u64 stamp = 0; // of its file's triangles as it was read (cut_stamp); 0 for what no file holds whole
         std::vector<std::string> warnings;
         bool has_uvs = false; // the file has texture coordinates (material maps draw only then)
         // The file's own look: its material with the most triangles (values,
@@ -272,9 +274,64 @@ public:
     // a mesh file beside it (drawn whole, one look: its file's busiest material's).
     static constexpr std::string_view k_assembly_extension = ".assembly";
     static bool is_assembly_file(std::string_view path); // by its ending, in any case, with or without "|<material>"
+    // A box to be cut to break, no file behind it: "@box/<width>x<height>x<depth>" in whole
+    // millimetres, middle at its origin, a cube entity's uvs. What a cube of glass or a mirror
+    // shatters from (make_breakable), so its shards have its real thickness however it is stretched.
+    static constexpr std::string_view k_box_prefix = "@box/";
+    static std::string box_path(const Vec3& size); // (each side 1 mm to 10 km)
+    static std::optional<Vec3> box_size(std::string_view path); // metres
     // What draws a choppable assembly cut ("<assembly path>#chop/<open, top, stump, stump_face,
     // top_face, bark<stage> or wood<stage>>"): made with the assembly, never asked for by hand.
     static constexpr std::string_view k_chop_marker = "#chop/";
+    // One piece of a mesh file cut to break (geometry/fracture.h): "<file>#cut/<style>/<pieces>/
+    // <under>/<seed>/<stamp>/<piece>", the piece's mesh about its own middle (CutMade::Piece::
+    // middle), its cut faces of a material of their own named "Inside <its busiest>". The stamp is
+    // of the file's triangles and the cutter's version, so a piece never comes from another cut
+    // than its kit was made of: a file exported anew is another cut (recut_kits makes the kit again).
+    // Made by a breakable kit from a file (create_kit), never asked for by hand.
+    static constexpr std::string_view k_cut_marker = world::k_cut_mesh_marker;
+    struct CutAsk {
+        std::string file; // normalised
+        geometry::BreakStyle style = geometry::BreakStyle::chunks;
+        u32 pieces = 0;
+        u32 under = 0;
+        u32 seed = 0;
+        u64 stamp = 0; // 0: of the file as it is now
+        bool operator==(const CutAsk&) const = default;
+    };
+    // The ask in a piece's path, if it is one.
+    static std::optional<CutAsk> cut_ask(std::string_view path);
+    struct CutMade {
+        struct Piece {
+            u32 parent = 0xFFFFFFFFu; // the first-level piece it was cut from
+            u32 level = 1;
+            Vec3 middle;              // where its mesh's own origin is, in the file's frame
+            std::vector<Vec3> hull;   // its collision about `middle`, as world::KitPiece's hull
+            std::vector<u32> hull_parts;
+            u16 material = 0;         // the file's material most of its outside has (its parent's, with none)
+            // Its mesh about `middle`, ready to draw: whole, and each material's triangles (the
+            // file's material, one past them the cut faces', or none), most triangles first.
+            geometry::ClusterMesh clusters;
+            struct Part {
+                u16 material = 0;
+                u32 triangles = 0;
+                geometry::ClusterMesh clusters; // empty with one part only: the whole is it
+            };
+            std::vector<Part> parts;
+        };
+        CutAsk ask;
+        std::vector<Piece> pieces;
+        u32 open_pieces = 0; // left open (a mesh with holes)
+        std::shared_ptr<const geometry::ImportResult> source; // the file as read
+    };
+    static std::string cut_path(const CutAsk& ask, u32 piece);
+    // Cuts a file's mesh as asked, or reads the cut back from the disk where one like it was made
+    // (cluster_cache.h's folder) (kept until forget_cuts: its pieces' imports that follow use it;
+    // `fresh` reads the file again). Null with why (a stamp that is not the file's: it has changed).
+    std::shared_ptr<const CutMade> cut(const CutAsk& ask, bool fresh, std::string& error);
+    // The stamp a cut of the file as it is now has; 0 if it cannot be read.
+    u64 cut_stamp(const std::string& file);
+    static void forget_cuts();
 
     // Without a renderer (tests), meshes are imported and measured only.
     // `clusters`: the folder big meshes' built clusters are kept in (cluster_cache.h); empty: none kept.

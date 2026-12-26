@@ -103,6 +103,7 @@ struct ImportedMaterial {
     float through = 0.0f;
     float roughness = 1.0f;
     float metallic = 1.0f;
+    bool says_metallic = false; // the file gives it a look at all (none: metallic is only glTF's default)
     Vec3 emissive{};
     bool names_emissive = false; // the file gives an emissive map (not read): `emissive` scales it, and is not the whole surface's
     ImportedImage base_color_image;

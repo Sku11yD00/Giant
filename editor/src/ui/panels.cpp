@@ -2435,11 +2435,12 @@ void EditorPanels::draw_properties() {
             }
             if (const world::Kit* kit = m_state.scene.find_kit(e->kit)) {
                 ImGui::TextDisabled("%zu pieces (their own materials)", kit->pieces.size());
+                if (!kit->other_cuts.empty()) ImGui::TextDisabled("Breaks in one of %zu ways", kit->other_cuts.size() + 1);
             }
         }
         if (e->shape == world::Shape::decal) {
             int mask = static_cast<int>(e->decal.shape);
-            const char* const masks[] = {"disc", "rectangle", "ring", "splat", "cracks"};
+            const char* const masks[] = {"disc", "rectangle", "ring", "splat", "cracks", "image"};
             if (ImGui::Combo("Stamp", &mask, masks, IM_ARRAYSIZE(masks))) {
                 set("decal", {{"shape", masks[mask]}});
             }
@@ -2606,7 +2607,8 @@ void EditorPanels::draw_properties() {
         if (ImGui::Checkbox("Visible", &visible)) {
             set("visible", visible);
         }
-        if (e->shape == world::Shape::cube || e->shape == world::Shape::plane || e->shape == world::Shape::mesh) {
+        if (e->shape == world::Shape::cube || e->shape == world::Shape::plane || e->shape == world::Shape::mesh ||
+            (e->shape == world::Shape::kit && !(e->mirror == world::Mirror{}))) { // (one made breakable)
             const world::Mirror& mirror = e->mirror;
             bool on = mirror.on;
             if (ImGui::Checkbox("Mirror", &on)) {

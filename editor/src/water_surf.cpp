@@ -79,18 +79,19 @@ void WaterSurf::update(EffectsState& effects, const Ground& ground, double level
             last = there;
         }
         if (highest > *here - 0.5 * std::clamp(5.0 * shelving, 0.02, 0.1)) continue;
-        // (As its breaker_turn: none where the bed rises quite another way than the shore as a whole, by the ground
+        // (As its breaker_turn: none where the bed rises steeply across the way to the shore as a whole, by the ground
         // the waves run over.)
-        const auto turned = [&](double reach_out) {
-            const std::optional<double> ahead_x = ground(x + reach_out, z), back_x = ground(x - reach_out, z);
-            const std::optional<double> ahead_z = ground(x, z + reach_out), back_z = ground(x, z - reach_out);
-            if (!ahead_x || !back_x || !ahead_z || !back_z) return false;
+        const auto rise = [&](double way_x, double way_z) -> std::optional<double> { // (its breaker_rise)
+            const std::optional<double> ahead = ground(x + way_x * k_shore, z + way_z * k_shore), back = ground(x - way_x * k_shore, z - way_z * k_shore);
+            if (!ahead && !back) return std::nullopt;
             const auto under = [&](double h) { return std::clamp(h, level - 2.5 * depth, level); };
-            const double whole_x = (under(*ahead_x) - under(*back_x)) / (2.0 * reach_out), whole_z = (under(*ahead_z) - under(*back_z)) / (2.0 * reach_out);
-            const double rises = std::hypot(whole_x, whole_z);
-            return rises > 0.008 && whole_x * rise_x + whole_z * rise_z < k_turn * rises * shelving;
+            return (under(ahead.value_or(*here)) - under(back.value_or(*here))) / (k_shore * (ahead && back ? 2.0 : 1.0));
         };
-        if (turned(k_shore) || turned(2.0 * k_shore)) continue;
+        const std::optional<double> up = rise(rise_x / shelving, rise_z / shelving), aside = rise(-rise_z / shelving, rise_x / shelving);
+        if (up && aside) {
+            const double rises = std::hypot(*up, *aside);
+            if (rises > 0.008 && shelving * (*up < 0.0 ? rises : std::fabs(*aside)) > k_turn * rises * rises) continue;
+        }
         const float shore_x = static_cast<float>(rise_x / shelving);
         const float shore_z = static_cast<float>(rise_z / shelving);
         const float h = static_cast<float>(stands);

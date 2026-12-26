@@ -3,8 +3,7 @@
 // hit throws up what its surface is made of (sparks off metal, chips and
 // dust off stone and brick, splinters off wood, leaves off foliage, dust
 // off dirt; nothing off flesh), turned to the surface; things going into
-// water throw spray, more the bigger and faster; a collapse throws chips,
-// a felled tree leaves, a crater earth (with the dust clouds sim::Dust
+// water throw spray, more the bigger and faster; a felled tree leaves, a crater earth (with the dust clouds sim::Dust
 // draws); the player running on dry ground kicks dust every few strides.
 #pragma once
 
