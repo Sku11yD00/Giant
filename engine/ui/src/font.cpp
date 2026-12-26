@@ -59,11 +59,21 @@ std::string desc_problem(const FontDesc& desc) {
     return good ? "" : "pixel_size 8 to 256, spread 1 to 64, atlas_width 64 to 8192, atlas_height 64 to 4096";
 }
 
+// Of the em, a space of another kind (0: it is none): what no font has of them is blank, not '?'.
+float space_of(char32_t c) {
+    if (c == 0x3000 || c == 0x2003 || c == 0x2001) return 1.0f;
+    if (c == 0x2002 || c == 0x2000 || c == 0x2007) return 0.5f;
+    if (c >= 0x2004 && c <= 0x200A) return 0.25f;
+    return c == 0x202F || c == 0x205F ? 0.2f : 0.0f;
+}
+
 // Text may ask for it to be made: not a control character, a lone surrogate or no character at all.
 bool may_be_drawn(char32_t c) {
     return c > 0x20 && !(c >= 0x7F && c <= 0xA0) && c <= 0x10FFFF && !(c >= 0xD800 && c <= 0xDFFF) && c != 0xFFFD && (c & 0xFFFE) != 0xFFFE &&
            !(c >= 0xE000 && c <= 0xF8FF) && !has_no_width(c);
 }
+// (An icon font's own icons; what another font has there is something else.)
+bool own_use(char32_t c) { return c >= 0xE000 && c <= 0xF8FF; }
 
 // Squared distances (Felzenszwalb and Huttenlocher): each of `n` values, `step` apart, becomes the least of
 // value + squared distance over all of them.
@@ -177,6 +187,11 @@ std::shared_ptr<const FontFace> FontFace::open(std::shared_ptr<const std::vector
     const int offset = several && u64{16} + 4 * static_cast<u64>(index) > d.bytes->size() ? -1 : stbtt_GetFontOffsetForIndex(d.bytes->data(), index);
     if (!tables_within(*d.bytes, offset) || stbtt_InitFont(&d.info, d.bytes->data(), offset) == 0) {
         error = "not a font (TrueType or OpenType)";
+        return nullptr;
+    }
+    // (Units an em is divided in: 16 to 16384 in any font.)
+    if (const float unit = stbtt_ScaleForMappingEmToPixels(&d.info, 1.0f); !(unit >= 1.0f / 16384.5f && unit <= 1.0f / 15.5f)) {
+        error = "a font whose sizes make no sense";
         return nullptr;
     }
     return face;
@@ -313,6 +328,16 @@ std::unique_ptr<Font> Font::load(std::shared_ptr<const FontFace> face, std::stri
     f.m_ascent = static_cast<float>(ascent) * f.m_scale;
     f.m_descent = static_cast<float>(-descent) * f.m_scale;
     f.m_line_height = static_cast<float>(ascent - descent + gap) * f.m_scale;
+    const float to_em = stbtt_ScaleForMappingEmToPixels(&info, 1.0f);
+    float em = f.m_scale / to_em;
+    if (ascent - descent <= 0 || !std::isfinite(em) || em < 0.3f * desc.pixel_size || em > 2.5f * desc.pixel_size || f.m_line_height > 4.0f * desc.pixel_size) {
+        // (Its line's height is not its letters': an icon font's, or a broken one's. The usual, by its em.)
+        em = 0.85f * desc.pixel_size;
+        f.m_scale = em * to_em;
+        f.m_ascent = 0.93f * em;
+        f.m_descent = 0.25f * em;
+        f.m_line_height = f.m_ascent + f.m_descent;
+    }
 
     // Each glyph's distance field (as stb makes it: 128 on the outline, `spread` pixels to 0 or 255).
     struct Made {
@@ -324,7 +349,6 @@ std::unique_ptr<Font> Font::load(std::shared_ptr<const FontFace> face, std::stri
     };
     std::vector<Made> made;
     const float per_pixel = 128.0f / static_cast<float>(desc.spread);
-    const float em = f.m_scale / stbtt_ScaleForMappingEmToPixels(&info, 1.0f);
     for (const char32_t c : charset()) {
         const int index = stbtt_FindGlyphIndex(&info, static_cast<int>(c));
         if (index == 0 && c != 0x20) continue; // (not in the font)
@@ -333,10 +357,15 @@ std::unique_ptr<Font> Font::load(std::shared_ptr<const FontFace> face, std::stri
         m.index = index;
         int advance = 0, bearing = 0;
         stbtt_GetGlyphHMetrics(&info, index, &advance, &bearing);
-        m.glyph.advance = static_cast<float>(advance) * f.m_scale;
-        int xoff = 0, yoff = 0;
+        // (A font with no space: it would be the box of what it has not.)
+        m.glyph.advance = index != 0 ? static_cast<float>(advance) * f.m_scale : 0.28f * em;
+        int xoff = 0, yoff = 0, bx0 = 0, by0 = 0, bx1 = 0, by1 = 0;
+        if (index != 0) stbtt_GetGlyphBitmapBox(&info, index, f.m_scale, f.m_scale, &bx0, &by0, &bx1, &by1);
+        const float most = 4.0f * em; // (as FontFace::make's)
         MadeGlyph filled;
-        if (info.cff.size != 0) { // (its curves are cubic, which stb measures no distance to)
+        if (index == 0 || static_cast<float>(bx1 - bx0) > most || static_cast<float>(by1 - by0) > most) {
+            // (nothing to draw)
+        } else if (info.cff.size != 0) { // (its curves are cubic, which stb measures no distance to)
             if (face->make(c, em, desc.spread, 1.0f, false, filled) && !filled.glyph.empty) {
                 m.glyph = filled.glyph;
                 m.w = filled.w;
@@ -432,7 +461,21 @@ std::unique_ptr<Font> Font::load(std::shared_ptr<const FontFace> face, std::stri
         if (m.index != 0) by_index[m.index].push_back(m.c);
     }
     f.m_count = made.size();
-    if (low_has[U'?']) f.m_fallback = f.m_low[U'?'];
+    if (low_has[U'?']) {
+        f.m_fallback = f.m_low[U'?'];
+    } else { // (a font without one: a box)
+        f.m_fallback.empty = false;
+        f.m_fallback.advance = 0.55f * em;
+        f.m_fallback.x0 = 0.06f * em;
+        f.m_fallback.x1 = 0.49f * em;
+        f.m_fallback.y0 = -0.7f * em;
+        f.m_fallback.u0 = f.m_fallback.u1 = f.m_solid_u;
+        f.m_fallback.v0 = f.m_fallback.v1 = f.m_solid_v;
+    }
+    if (!low_has[0xA0]) { // (a no-break space is a space)
+        f.m_low[0xA0] = f.m_low[U' '];
+        low_has[0xA0] = true;
+    }
     // Nothing held reads as the fallback (a space has no pixels but is held).
     for (char32_t c = 0; c < k_low; ++c) {
         if (!low_has[c]) f.m_low[c] = f.m_fallback;
@@ -485,9 +528,10 @@ const Glyph& Font::glyph(char32_t c) const {
     if (c < k_low && (m_held[c] || !m_growing)) return m_low[c];
     const auto it = m_high.find(c);
     if (it != m_high.end()) return it->second;
-    if (!m_growing || !may_be_drawn(c)) return m_fallback;
+    if (!m_growing) return m_fallback;
     const auto more = m_more.find(c);
     if (more != m_more.end()) return more->second;
+    if (!may_be_drawn(c) && !(own_use(c) && m_face->has(c))) return m_fallback;
     Stage& stage = m_stage[c];
     if (stage != Stage::shown) {
         if (stage == Stage::later) --m_later_left; // (shown now: before those only noted)
@@ -514,7 +558,7 @@ void Font::begin_stages() {
 }
 
 void Font::want(char32_t c) const {
-    if (!m_growing || !may_be_drawn(c) || m_stage[c] != Stage::none) return;
+    if (!m_growing || !(may_be_drawn(c) || own_use(c)) || m_stage[c] != Stage::none || (own_use(c) && !m_face->has(c))) return;
     m_stage[c] = Stage::later;
     m_later.push_back(c);
     ++m_later_left;
@@ -605,6 +649,12 @@ bool Font::put(const MadeGlyph& made) {
         const float room = (is_wide(made.c) ? m_wide_blank : m_blank).advance;
         if (was_shown && (kerned || std::fabs(advance - room) > 0.001f * m_em)) ++m_changes;
     };
+    if (!made.found && space_of(made.c) > 0.0f) {
+        g = Glyph{};
+        g.advance = space_of(made.c) * m_em;
+        laid_out_as(g.advance, false);
+        return true;
+    }
     if (!made.found) {
         ++m_missing;
         laid_out_as(g.advance, false);

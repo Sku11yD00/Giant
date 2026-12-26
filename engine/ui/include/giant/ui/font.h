@@ -56,7 +56,8 @@ struct MadeGlyph {
 class FontFace {
 public:
     // `index`: which font of a collection. Null (and `error` set) if it cannot be read. Only for fonts the
-    // game ships or the system has: stb_truetype trusts its input (one cut short is refused).
+    // game ships or the system has: stb_truetype trusts its input (one cut
+    // short or with impossible sizes is refused; one with other bytes changed inside may crash it).
     static std::shared_ptr<const FontFace> open(std::vector<u8> bytes, int index, std::string& error);
     static std::shared_ptr<const FontFace> open(std::shared_ptr<const std::vector<u8>> bytes, int index, std::string& error);
     ~FontFace();

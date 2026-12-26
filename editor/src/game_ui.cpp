@@ -47,14 +47,15 @@ struct GameUi::Reading {
         std::string error;
     };
     std::vector<Made> made;
-    std::atomic<bool> done{false};
+    std::atomic<bool> done{false}, stop{false};
 
     void run() {
         made.resize(asked.size());
-        for (usize i = 0; i < asked.size(); ++i) {
+        for (usize i = 0; i < asked.size() && !stop; ++i) {
             try {
                 if (const std::shared_ptr<const ui::FontFace> face = read_ui_font(asked[i].path, made[i].error)) {
                     made[i].font = ui::Font::load(face, made[i].error);
+                    if (made[i].font != nullptr) made[i].font->grow(true); // (its tables made here)
                 }
             } catch (const std::exception& e) { // (no memory for it)
                 made[i].error = e.what();
@@ -115,8 +116,10 @@ GameUi::GameUi(rhi::Device* device, JobSystem* jobs) : m_device(device), m_jobs(
 }
 
 GameUi::~GameUi() {
+    if (m_reading != nullptr) m_reading->stop = true;
     if (m_jobs != nullptr) m_jobs->wait(m_group);
     each_face([&](Typeface& face) { let_go(face); });
+    for (Typeface& face : m_coming) let_go(face);
 }
 
 void GameUi::let_go(Typeface& face) {
@@ -207,26 +210,47 @@ void GameUi::set_glyph_files() {
 
 void GameUi::follow_fonts(const world::Scene& scene) {
     if (m_own.font == nullptr) return;
-    if (m_reading != nullptr && m_reading->done.load(std::memory_order_acquire)) put_on_fonts();
-    if (scene.ui_fonts == m_fonts_asked) return;
+    std::erase_if(m_leaving, [](Typeface& face) { return face.glyphs == nullptr || face.glyphs->stopped(); });
+    if (m_reading != nullptr && m_reading->done.load(std::memory_order_acquire)) (void)put_on_fonts();
+    if (scene.ui_fonts == m_fonts_asked && (scene.ui_fonts_revision == m_fonts_revision || scene.ui_fonts.empty())) return;
     m_fonts_asked = scene.ui_fonts;
+    m_fonts_revision = scene.ui_fonts_revision;
     m_fonts.clear();
     for (const world::UiFont& f : m_fonts_asked) m_fonts.push_back({f.name, f.path, {}, nullptr});
+    if (m_reading != nullptr) m_reading->stop = true;
+    for (Typeface& face : m_coming) let_go(face);
+    m_coming.clear();
     m_reading = std::make_shared<Reading>(); // (one still being read finishes for nobody)
     m_reading->asked = m_fonts_asked;
     if (m_fonts_asked.empty() || m_jobs == nullptr) {
         m_reading->run();
-        put_on_fonts();
+        while (!put_on_fonts()) {}
         return;
     }
     m_jobs->submit(m_group, [reading = m_reading] { reading->run(); });
 }
 
-void GameUi::put_on_fonts() {
-    const std::shared_ptr<Reading> read = std::move(m_reading);
+bool GameUi::put_on_fonts() {
+    const std::shared_ptr<Reading> read = m_reading;
+    // Their textures, one a frame (four megabytes each).
+    if (m_coming.size() < read->made.size()) {
+        Reading::Made& made = read->made[m_coming.size()];
+        Typeface face;
+        face.font = std::move(made.font);
+        if (face.font != nullptr && m_device != nullptr && !upload_page(face, 0)) {
+            made.error = "no room for its texture";
+            face.font = nullptr;
+        }
+        m_coming.push_back(std::move(face));
+        if (m_coming.size() < read->made.size()) return false;
+    }
     m_reading = nullptr;
+    m_any_yet = true;
     m_own.font->set_named({});
-    for (Typeface& face : m_games) let_go(face);
+    for (Typeface& face : m_games) {
+        let_go(face);
+        if (face.glyphs != nullptr && !face.glyphs->stopped()) m_leaving.push_back(std::move(face)); // (its last letters are not waited for)
+    }
     m_games.clear();
     m_games.reserve(read->made.size()); // (their fonts are pointed at)
     m_font = m_own.font.get();
@@ -235,28 +259,24 @@ void GameUi::put_on_fonts() {
     std::vector<std::pair<std::string, const ui::Font*>> named;
     for (usize i = 0; i < read->made.size(); ++i) {
         FontStatus status{read->asked[i].name, read->asked[i].path, std::move(read->made[i].error), nullptr};
-        if (read->made[i].font != nullptr) {
-            Typeface face;
-            face.font = std::move(read->made[i].font);
-            if (m_device != nullptr && !upload_page(face, 0)) {
-                status.error = "no room for its texture";
-            } else {
-                if (m_jobs != nullptr) face.glyphs = std::make_unique<ui::GlyphMaker>(*m_jobs);
-                status.font = face.font.get();
-                named.emplace_back(status.name, status.font);
-                if (status.name == world::k_text_font) {
-                    m_font = face.font.get();
-                    m_glyphs = face.glyphs.get();
-                }
-                m_games.push_back(std::move(face));
+        if (Typeface& face = m_coming[i]; face.font != nullptr) {
+            if (m_jobs != nullptr) face.glyphs = std::make_unique<ui::GlyphMaker>(*m_jobs);
+            status.font = face.font.get();
+            named.emplace_back(status.name, status.font);
+            if (status.name == world::k_text_font) {
+                m_font = face.font.get();
+                m_glyphs = face.glyphs.get();
             }
+            m_games.push_back(std::move(face));
         }
         if (!status.error.empty()) log_warning("editor", "the game's font '" + status.name + "': " + status.error);
         m_fonts.push_back(std::move(status));
     }
+    m_coming.clear();
     m_font->set_named(std::move(named));
     set_glyph_files();
     m_language_seen = ~u64{0}; // (its text asked for again, of these)
+    return true;
 }
 
 void GameUi::follow_language(const Translations& translations, const world::Scene& scene) {
@@ -617,6 +637,9 @@ void GameUi::update(const EditorState& state, double seconds, float width, float
         return;
     }
     const float s = m_scale;
+    // A game that has just begun: its text comes in its own typeface, not first in the engine's (two seconds at most).
+    m_canvas.text_hidden = state.game_mode && !m_any_yet && m_reading != nullptr && m_first_wait < 2.0;
+    if (m_canvas.text_hidden) m_first_wait += seconds;
     m_canvas.begin(width, height, *m_font);
     const float cx = std::round(0.5f * width), cy = std::round(0.5f * height);
 

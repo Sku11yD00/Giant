@@ -27,7 +27,9 @@ class GlyphMaker {
 public:
     // `jobs` outlives it. For one font: the last set_files was given.
     explicit GlyphMaker(JobSystem& jobs);
-    ~GlyphMaker(); // (waits for the few being made)
+    ~GlyphMaker(); // (waits for the few being made: some milliseconds, none once `stopped`)
+    // Not used again: what is being made is given up at the next glyph. True once nothing is.
+    bool stopped();
     GlyphMaker(const GlyphMaker&) = delete;
     GlyphMaker& operator=(const GlyphMaker&) = delete;
 

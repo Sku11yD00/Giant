@@ -250,6 +250,7 @@ std::optional<std::string> WorldStreaming::open(const std::filesystem::path& fol
     base.key_binds = index.key_binds;
     base.languages = index.languages;
     base.ui_fonts = index.ui_fonts;
+    ++base.ui_fonts_revision;
     ++base.languages_revision;
     base.triggers = index.triggers;
     base.uses = index.uses;

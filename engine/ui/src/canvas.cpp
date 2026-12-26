@@ -322,7 +322,7 @@ Vec2 Canvas::text(Vec2 at, std::string_view utf8, const TextStyle& style) {
     const Font* font = style.font != nullptr ? style.font : m_font;
     if (font == nullptr || !finite(at.x) || !finite(at.y)) return {};
     const Vec2 size = measure(*font, utf8, style);
-    if (size.x <= 0.0f && size.y <= 0.0f) return size;
+    if (text_hidden || (size.x <= 0.0f && size.y <= 0.0f)) return size;
     // (A shadow only with room for the text too: the text is never the one dropped.)
     if (finite(style.shadow) && style.shadow > 0.0f && m_vertices.size() + 8 * utf8.size() <= k_max_vertices) {
         glyphs(at, utf8, style, *font, {std::min(style.shadow, 64.0f), std::min(style.shadow, 64.0f)}, style.shadow_color);

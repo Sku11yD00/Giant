@@ -167,7 +167,10 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
 
     // The game's typefaces put to `to`, undoably.
     const auto put_fonts = [&state](CommandContext& context, std::vector<world::UiFont> to) {
-        const auto apply = [&state](const std::vector<world::UiFont>& fonts) { state.scene.ui_fonts = fonts; };
+        const auto apply = [&state](const std::vector<world::UiFont>& fonts) { 
+            state.scene.ui_fonts = fonts;
+            ++state.scene.ui_fonts_revision;
+        };
         std::vector<world::UiFont> before = state.scene.ui_fonts;
         apply(to);
         context.record(scene_change(
@@ -185,7 +188,7 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
          "(\"font\": \"title\"; lower-case letters, digits and '_'). The one named \"text\" (the default) is what "
          "everything with no \"font\" is written in: menus, subtitles, toasts, markers. Letters it has not come from "
          "the game's others in the order given, then the engine's, then the system's. At most 8; the same name is "
-         "replaced. Refused when the file is not there or is no font. On within a second (get_game_ui `typefaces`). "
+         "replaced, and its file read again. Refused when the file is not there or is no font (only for fonts you trust: one with bytes changed inside may crash). On within a second (get_game_ui `typefaces`). "
          "Undoable. Returns `ui_fonts`.",
          Json{{"type", "object"},
               {"additionalProperties", false},
@@ -211,6 +214,7 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
              if (at == fonts.end()) fonts.push_back(std::move(font));
              else *at = std::move(font);
              if (fonts != state.scene.ui_fonts) put_fonts(context, std::move(fonts));
+             else ++state.scene.ui_fonts_revision; // (its file may be another: read again)
              return CommandResult::success(fonts_json());
          }});
 

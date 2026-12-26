@@ -5,9 +5,11 @@
 #include "giant/ui/canvas.h"
 
 #include <algorithm>
+#include <atomic>
 #include <exception>
 #include <filesystem>
 #include <fstream>
+#include <map>
 #include <mutex>
 
 namespace giant::ui {
@@ -19,19 +21,33 @@ struct GlyphMaker::Shared {
     std::vector<std::shared_ptr<const FontFace>> faces;
     float em = 0.0f;
     int spread = 0;
-    struct Bytes { // of a file (a collection's fonts share them)
+    struct Bytes { // of a file (a collection's fonts and every maker share them)
         std::string path;
         std::once_flag once;
         std::shared_ptr<const std::vector<u8>> bytes;
+        // The one of `path`, as long as any maker has it.
+        static std::shared_ptr<Bytes> of(const std::string& path) {
+            static std::mutex s_mutex;
+            static std::map<std::string, std::weak_ptr<Bytes>> s_files;
+            const std::lock_guard lock(s_mutex);
+            std::weak_ptr<Bytes>& held = s_files[path];
+            std::shared_ptr<Bytes> b = held.lock();
+            if (b == nullptr) {
+                b = std::make_shared<Bytes>();
+                b->path = path;
+                held = b;
+            }
+            return b;
+        }
     };
     struct Other {
         FontFile file;
-        Bytes* from = nullptr;
+        std::shared_ptr<Bytes> from;
         std::once_flag once;
         std::shared_ptr<const FontFace> face; // (null: none, or unreadable)
     };
-    std::vector<std::unique_ptr<Bytes>> bytes;
     std::vector<std::unique_ptr<Other>> others;
+    std::atomic<bool> stop{false}; // nobody waits for what is being made
     std::mutex mutex;
     std::vector<std::vector<MadeGlyph>> done;
     std::vector<u8> page; // another of the atlas, made
@@ -73,12 +89,21 @@ struct GlyphMaker::Shared {
 
 GlyphMaker::GlyphMaker(JobSystem& jobs) : m_jobs(jobs) {}
 
-GlyphMaker::~GlyphMaker() { m_jobs.wait(m_group); }
+GlyphMaker::~GlyphMaker() {
+    (void)stopped();
+    m_jobs.wait(m_group);
+}
+
+bool GlyphMaker::stopped() {
+    if (m_shared != nullptr) m_shared->stop = true;
+    return m_group.done();
+}
 
 void GlyphMaker::set_files(Font& font, std::vector<FontFile> files, std::vector<std::shared_ptr<const FontFace>> faces) {
     std::erase_if(faces, [&](const auto& face) { return face == nullptr || face == font.face(); });
     if (m_shared != nullptr && m_shared->own == font.face() && files == m_files && faces == m_faces) return;
     // (The fonts read before are let go of on a job: tens of megabytes given back take a millisecond.)
+    if (m_shared != nullptr) m_shared->stop = true;
     if (m_shared != nullptr) m_jobs.submit(m_group, [before = std::move(m_shared)]() mutable { before.reset(); });
     m_files = std::move(files);
     m_faces = std::move(faces);
@@ -89,15 +114,9 @@ void GlyphMaker::set_files(Font& font, std::vector<FontFile> files, std::vector<
     m_shared->spread = font.reach();
     for (const FontFile& f : m_files) {
         if (std::any_of(m_shared->others.begin(), m_shared->others.end(), [&](const auto& o) { return o->file == f; })) continue;
-        auto from = std::find_if(m_shared->bytes.begin(), m_shared->bytes.end(), [&](const auto& b) { return b->path == f.path; });
-        if (from == m_shared->bytes.end()) {
-            m_shared->bytes.push_back(std::make_unique<Shared::Bytes>());
-            m_shared->bytes.back()->path = f.path;
-            from = m_shared->bytes.end() - 1;
-        }
         m_shared->others.push_back(std::make_unique<Shared::Other>());
         m_shared->others.back()->file = f;
-        m_shared->others.back()->from = from->get();
+        m_shared->others.back()->from = Shared::Bytes::of(f.path);
     }
     m_in_flight = 0;
     m_page_coming = false;
@@ -152,6 +171,7 @@ void GlyphMaker::update(Font& font) {
             std::vector<MadeGlyph> batch;
             batch.reserve(chars.size());
             for (const char32_t c : chars) {
+                if (shared->stop) return;
                 MadeGlyph made;
                 try {
                     made = shared->make(c);

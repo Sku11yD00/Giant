@@ -12336,7 +12336,12 @@ and load, settings), which also route the real mouse and keys to screens.
   named "text" is what everything is written in; a widget asks for another
   with `"font": "title"` (`Font::named`: one not there is the text's).
   Read and made into their first page on a job, put on together once all
-  are, the ones before shown till then; a page is 4 MB on each side. A
+  are, the ones before shown till then (a game that has just begun draws
+  no text until they are, two seconds at most); a page is 4 MB on each
+  side. Setting one again reads its file again. An icon font's own
+  characters (U+E000 on) are drawn from it alone; a font with no space or
+  '?' has a blank and a box; one whose line height is not its letters' is
+  sized by its em. A
   letter one has not, Latin too, comes from the text's, the others as they
   are listed, the engine's, then the system's. One gone or broken is said
   in the log and in `get_game_ui` `typefaces`, and what asked for it is

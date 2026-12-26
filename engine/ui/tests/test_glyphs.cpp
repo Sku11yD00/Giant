@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <random>
@@ -396,6 +397,63 @@ GIANT_TEST("ui glyphs: a typeface asked for by name; what it has not, the letter
     const u64 before = text->changes();
     text->set_named({});
     GIANT_CHECK(text->changes() > before && &text->named("title") == text.get());
+}
+
+GIANT_TEST("ui glyphs: odd fonts: icons only, no space nor '?', heights and units that make no sense") {
+    std::string error;
+    // Icons where a font keeps its own: its own drawn, never looked for in another.
+    const std::unique_ptr<Font> icons = Font::load(FontFace::open(box_font(0xF000, 40), 0, error), error, {});
+    const std::unique_ptr<Font> text = new_font();
+    GIANT_CHECK(icons != nullptr);
+    if (icons == nullptr) return;
+    JobSystem jobs(2);
+    GlyphMaker maker(jobs), texts(jobs);
+    maker.set_files(*icons, {}, {text->face()});
+    texts.set_files(*text, {}, {icons->face()});
+    TextStyle style;
+    const std::string line = "a b " + utf8(0xF005) + utf8(0xF500);
+    for (int i = 0; i < 2; ++i) {
+        (void)measure(*icons, line, style);
+        (void)measure(*text, line, style);
+        settle(maker, *icons);
+        settle(texts, *text);
+    }
+    GIANT_CHECK(icons->has(U'\uF005') && !icons->glyph(U'\uF005').empty && !icons->has(U'\uF500') && icons->has(U'a') && !text->has(U'\uF005'));
+    // No space and no '?' of its own: a blank, and a box for what no font has. A no-break space is a space, others blank too.
+    const Glyph &space = icons->glyph(U' '), &none = icons->glyph(U'\uF500');
+    GIANT_CHECK(space.empty && space.advance > 0.2f * icons->em() && space.advance < 0.4f * icons->em() && icons->glyph(0xA0).advance == space.advance);
+    GIANT_CHECK(!none.empty && none.advance > 0.0f && none.u0 == icons->solid_u());
+    for (const char32_t c : {U'\u202F', U'\u2007', U'\u3000'}) (void)icons->glyph(c);
+    settle(maker, *icons);
+    for (const char32_t c : {U'\u202F', U'\u2007', U'\u3000'}) GIANT_CHECK(icons->glyph(c).empty && icons->glyph(c).advance > 0.0f);
+    // A line's height of any two numbers: its letters are drawn at a size by its em; no units: refused.
+    const auto table = [](std::vector<u8>& bytes, const char* tag) {
+        for (usize at = 12; at + 16 <= bytes.size(); at += 16) {
+            if (std::memcmp(bytes.data() + at, tag, 4) == 0) {
+                return (usize{bytes[at + 8]} << 24) | (usize{bytes[at + 9]} << 16) | (usize{bytes[at + 10]} << 8) | usize{bytes[at + 11]};
+            }
+        }
+        return usize{0};
+    };
+    const auto put16 = [](std::vector<u8>& bytes, usize at, int v) {
+        bytes[at] = static_cast<u8>((v >> 8) & 255);
+        bytes[at + 1] = static_cast<u8>(v & 255);
+    };
+    const std::span<const u8> whole = default_font_ttf();
+    for (const auto& [up, down] : {std::pair{20, 0}, {1, 0}, {-1000, 500}, {0, 0}, {30000, -30000}, {32767, 32767}}) {
+        std::vector<u8> bytes(whole.begin(), whole.end());
+        const usize hhea = table(bytes, "hhea");
+        put16(bytes, hhea + 4, up);
+        put16(bytes, hhea + 6, down);
+        const std::unique_ptr<Font> odd = Font::load(FontFace::open(std::move(bytes), 0, error), error, {});
+        GIANT_CHECK(odd != nullptr && odd->em() > 20.0f && odd->em() < 60.0f && odd->line_height() > 20.0f && odd->line_height() < 80.0f && odd->ascent() > 0.0f &&
+                    odd->glyph(U'H').advance > 10.0f);
+    }
+    for (const int units : {0, 1, 15, 40000}) {
+        std::vector<u8> bytes(whole.begin(), whole.end());
+        put16(bytes, table(bytes, "head") + 18, units);
+        GIANT_CHECK(FontFace::open(std::move(bytes), 0, error) == nullptr && !error.empty());
+    }
 }
 
 GIANT_TEST("ui glyphs: a font file cut short anywhere is refused or drawn, never read past its end") {

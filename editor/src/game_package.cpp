@@ -358,6 +358,16 @@ WorldFiles world_files(const fs::path& world_folder, const fs::path& working_fol
             return out;
         }
         names_in(*text, working_folder, std::string(), seen, files, outside);
+        // (A name that is no file is any text; a typeface is known to be one, and a game without it looks wrong.)
+        if (name_of(file) != "world.json" || text->find("\"ui_fonts\"") == std::string::npos) continue;
+        const Json world = Json::parse(*text, nullptr, false);
+        if (!world.is_object() || !world.contains("ui_fonts") || !world["ui_fonts"].is_array()) continue;
+        for (const Json& font : world["ui_fonts"]) {
+            if (!font.is_object() || !font.contains("path") || !font["path"].is_string()) continue;
+            const std::string path = font["path"].get<std::string>();
+            std::error_code ec;
+            if (!fs::is_regular_file(working_folder / path_from_utf8(path), ec)) out.gone.push_back(path);
+        }
     }
     follow_gltf(working_folder, files, outside, out.unread);
     out.files.assign(files.begin(), files.end());
@@ -440,6 +450,7 @@ PackageResult package_game(const PackageRequest& request) {
     // The files the world names, and those asked for, at the paths they are named by.
     WorldFiles used = world_files(request.world, request.working);
     if (!used.error.empty()) return fail(used.error);
+    for (const std::string& font : used.gone) result.notes.push_back("the typeface " + font + " is not there: what is written in it shows in another");
     std::set<std::string> named(used.files.begin(), used.files.end());
     std::set<std::string> outside(used.outside.begin(), used.outside.end());
     for (const std::string& asked : request.include) {

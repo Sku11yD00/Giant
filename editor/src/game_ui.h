@@ -245,8 +245,13 @@ private:
     struct Reading; // the game's fonts being read on a job
     std::shared_ptr<Reading> m_reading;
     std::vector<world::UiFont> m_fonts_asked;
+    u64 m_fonts_revision = 0;
+    std::vector<Typeface> m_coming;  // read, their textures made one a frame
+    std::vector<Typeface> m_leaving; // let go of, the few letters being made not yet given up
+    double m_first_wait = 0.0;       // seconds a game's first typefaces were waited for, its text not drawn
+    bool m_any_yet = false;
     std::vector<FontStatus> m_fonts;
-    void put_on_fonts();
+    bool put_on_fonts(); // false: not all their textures yet
     void set_glyph_files(); // every font's, for the language
     template <typename F> void each_face(F&& f) {
         f(m_own);

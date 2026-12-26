@@ -1635,8 +1635,10 @@ public:
     // compares that and the scene's generation, not every string, each frame).
     std::vector<Language> languages;
     u64 languages_revision = 0; // (not saved)
-    // The game UI's typefaces, at most k_max_ui_fonts, each name once (not tracked: compare).
+    // The game UI's typefaces, at most k_max_ui_fonts, each name once (not tracked: compare; the revision
+    // counted up when one is set, its file maybe another under the same path).
     std::vector<UiFont> ui_fonts;
+    u64 ui_fonts_revision = 0; // (not saved)
     // Trigger zones, by name in creation order (not tracked: compare).
     std::vector<TriggerZone> triggers;
     // Use points, by name in creation order (not tracked: compare).

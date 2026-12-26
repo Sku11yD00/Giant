@@ -54,6 +54,8 @@ char32_t next_code_point(std::string_view text, usize& at);
 
 class Canvas {
 public:
+    // Text takes its room but is not drawn (its typeface is still being read).
+    bool text_hidden = false;
     // A new frame `width` by `height` pixels; text with no font of its own
     // and rectangles use `font` (its texture must be set: else nothing is drawn).
     void begin(float width, float height, const Font& font);

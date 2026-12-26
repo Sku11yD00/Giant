@@ -571,8 +571,12 @@ GIANT_TEST("game ui: the game's own typefaces, text's and titles', read on a job
     state.scene.ui_fonts = both;
     settle();
     GIANT_CHECK(game_ui.font() == engines && !game_ui.fonts()[1].error.empty() && game_ui.fonts()[0].font != nullptr);
-    // Changed every few frames, drawn all the while.
+    // Written again under the same path: read again as it is set again.
     (void)write("body.ttf", roboto);
+    GIANT_CHECK(run("set_ui_font", {{"path", body}}).ok && state.scene.ui_fonts == both);
+    settle();
+    GIANT_CHECK(game_ui.font() != engines && game_ui.fonts()[1].error.empty());
+    // Changed every few frames, drawn all the while.
     for (int i = 0; i < 60; ++i) {
         state.scene.ui_fonts = i % 3 == 0 ? both : i % 3 == 1 ? std::vector<world::UiFont>{both[1]} : std::vector<world::UiFont>{};
         for (int k = 0; k < i % 7; ++k) frame();
@@ -581,6 +585,19 @@ GIANT_TEST("game ui: the game's own typefaces, text's and titles', read on a job
     settle();
     GIANT_CHECK(game_ui.fonts().size() == 2 && game_ui.fonts()[0].font != nullptr && game_ui.fonts()[1].font == game_ui.font());
     std::printf("    a frame at most %.2f ms\n", worst);
+    // Let go of while hundreds of letters are being made: not waited for.
+    std::string many;
+    for (u32 i = 0; i < 600; ++i) {
+        const u32 c = 0x4E00 + i * 7;
+        many += {static_cast<char>(0xE0 | (c >> 12)), static_cast<char>(0x80 | ((c >> 6) & 63)), static_cast<char>(0x80 | (c & 63))};
+    }
+    GIANT_CHECK(game_ui.load_screen("m", Json{{"type", "text"}, {"text", many}, {"font", "title"}, {"wrap", true}}.dump(), 0, why));
+    for (int i = 0; i < 4; ++i) frame();
+    worst = 0.0;
+    state.scene.ui_fonts = {};
+    frame();
+    std::printf("    let go of while %zu letters are made: %.2f ms\n", many.size() / 3, worst);
+    settle();
     device->wait_idle();
     device->destroy(target);
     std::filesystem::remove_all(folder, ec);
