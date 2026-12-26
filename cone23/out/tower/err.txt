@@ -1,0 +1,108 @@
+[info] editor: the main thread runs a step ahead of the worker threads
+[info] platform: window created (1600x900 pixels, video driver windows)
+[info] rhi: device: d3d12 on NVIDIA GeForce RTX 5090, mesh shaders yes, shader model 6.6 yes
+[info] rhi: d3d12: HDR10 output on
+[info] rhi: d3d12: 127 pipelines in 0.0 s on 8 threads; longest 'shade visibility' 0.0 s, 'glass' 0.0 s, 'water' 0.0 s
+[info] editor: renderer ready
+[info] audio: playing on dummy
+[info] editor: commands ready
+[info] editor: MCP server listening on stdin/stdout
+[info] graphics: this PC: NVIDIA GeForce RTX 5090, 31 GB; 62 GB RAM; 32 threads; 3840 x 2160 at 120 Hz. Picked ultra (the card (NVIDIA GeForce RTX 5090, rated 460 against an RTX 3060's 100) holds ultra at 3840 x 2160)
+[info] platform: gamepad: Xbox One Controller
+[info] editor: first frame drawn
+[warning] editor: ropes: more than 32768 boxes and balls (fixed cubes, planes, spheres and kits' pieces): the rest keep no rope out
+[info] editor: frame time 8.419295 ms
+[info] editor: frame time 8.433331 ms
+[info] editor: frame time 8.345439 ms
+[info] editor: frame time 8.333455 ms
+[info] editor: frame time 8.334280 ms
+[info] editor: frame time 8.332941 ms
+[info] editor: frame time 8.334297 ms
+[info] editor: frame time 8.330855 ms
+[info] editor: frame time 8.350849 ms
+[info] editor: frame time 8.389578 ms
+[info] editor: frame time 8.359243 ms
+[info] editor: frame time 8.334862 ms
+[info] editor: frame time 8.333233 ms
+[info] editor: frame time 8.331529 ms
+[info] editor: frame time 8.334015 ms
+[info] editor: frame time 8.333631 ms
+[info] editor: frame time 8.390083 ms
+[info] editor: frame time 8.373783 ms
+[info] editor: frame time 8.334984 ms
+[info] editor: frame time 8.333683 ms
+[info] editor: frame time 8.332375 ms
+[info] editor: frame time 8.334373 ms
+[info] editor: frame time 8.331611 ms
+[info] editor: frame time 8.378414 ms
+[info] editor: frame time 8.403452 ms
+[info] editor: frame time 8.361286 ms
+[info] editor: frame time 8.334846 ms
+[info] editor: frame time 8.333590 ms
+[info] editor: frame time 8.329995 ms
+[info] editor: frame time 8.334821 ms
+[info] editor: frame time 8.333021 ms
+[info] editor: frame time 8.392454 ms
+[info] editor: frame time 8.387218 ms
+[info] editor: frame time 8.333438 ms
+[info] editor: frame time 8.334323 ms
+[info] editor: frame time 8.333381 ms
+[info] editor: frame time 8.331507 ms
+[info] editor: frame time 8.335210 ms
+[info] editor: frame time 8.333349 ms
+[info] editor: frame time 8.390349 ms
+[info] editor: frame time 8.401511 ms
+[info] editor: frame time 8.336078 ms
+[info] editor: frame time 8.333899 ms
+[info] editor: frame time 8.329749 ms
+[info] editor: frame time 8.335489 ms
+[info] editor: frame time 8.331025 ms
+[info] editor: frame time 8.347712 ms
+[info] editor: frame time 8.387790 ms
+[info] editor: frame time 8.375718 ms
+[info] editor: frame time 8.335127 ms
+[info] editor: frame time 8.333184 ms
+[info] editor: frame time 8.333082 ms
+[info] editor: frame time 8.333930 ms
+[info] editor: frame time 8.334645 ms
+[info] editor: frame time 8.389584 ms
+[info] editor: frame time 8.401531 ms
+[info] editor: frame time 8.334155 ms
+[info] editor: frame time 8.335003 ms
+[info] editor: frame time 8.331011 ms
+[info] editor: frame time 8.333634 ms
+[info] editor: frame time 8.333370 ms
+[info] editor: frame time 8.375472 ms
+[info] editor: frame time 8.389610 ms
+[info] editor: frame time 8.361754 ms
+[info] editor: frame time 8.334524 ms
+[info] editor: frame time 8.333311 ms
+[info] editor: frame time 8.331339 ms
+[info] editor: frame time 8.334549 ms
+[info] editor: frame time 8.330594 ms
+[info] editor: frame time 8.362471 ms
+[info] editor: frame time 8.373774 ms
+[info] editor: frame time 8.334165 ms
+[info] editor: frame time 8.334053 ms
+[info] editor: frame time 8.333811 ms
+[info] editor: frame time 8.331020 ms
+[info] editor: frame time 8.335463 ms
+[info] editor: frame time 8.334061 ms
+[info] editor: frame time 8.405013 ms
+[info] editor: frame time 8.388170 ms
+[info] editor: frame time 8.335431 ms
+[info] editor: frame time 8.333466 ms
+[info] editor: frame time 8.330518 ms
+[info] editor: frame time 8.333843 ms
+[info] editor: frame time 8.333366 ms
+[info] editor: frame time 8.360756 ms
+[info] editor: frame time 8.375726 ms
+[info] editor: frame time 8.347770 ms
+[info] editor: frame time 8.331692 ms
+[info] editor: frame time 8.335078 ms
+[info] editor: frame time 8.332263 ms
+[info] editor: frame time 8.333481 ms
+[info] editor: frame time 8.333431 ms
+[info] editor: frame time 8.377112 ms
+[info] editor: frame time 8.359498 ms
+[info] editor: frame time 8.333227 ms

@@ -1,0 +1,77 @@
+indoor_outdoor: NVIDIA GeForce RTX 5090
+indoor_outdoor: W noon: outside scene -2.503509521484375 stops, inside -8.047934532165527: 5.54 stops apart; eye +0.03 out / +3.60 in (+3.57); settles 10.44 s going in, 0.8 s coming out; under-shoot coming out -0.05; start/end outside differ -0.12; frames median 8.33 p99 9.65 worst 10.1 hitches 0
+indoor_outdoor: W noon_run: outside scene -2.5035910606384277 stops, inside -8.047933578491211: 5.54 stops apart; eye +0.03 out / +3.60 in (+3.57); settles 4.33 s going in, 1.88 s coming out; under-shoot coming out -0.0; start/end outside differ -0.12; frames median 8.35 p99 9.58 worst 10.0 hitches 0
+indoor_outdoor: W_noon_out_door {'mult': 1.5669889450073242, 'stops': -3.1219260692596436, 'lum': 0.0739, 'clipped': 0.0, 'crushed': 0.005, 'blue_red': 0.785}
+indoor_outdoor: W_noon_threshold {'mult': 12.125731468200684, 'stops': -7.694741249084473, 'lum': 0.0539, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.343}
+indoor_outdoor: W_noon_room {'mult': 12.125731468200684, 'stops': -7.6494903564453125, 'lum': 0.0323, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.345}
+indoor_outdoor: W_noon_room_out {'mult': 12.125731468200684, 'stops': -7.309262275695801, 'lum': 0.1551, 'clipped': 0.105, 'crushed': 0.0, 'blue_red': 0.422}
+indoor_outdoor: W_noon_back_room {'mult': 12.125731468200684, 'stops': -8.106966972351074, 'lum': 0.0212, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.478}
+indoor_outdoor: W_noon_ceiling_joint {'mult': 12.125731468200684, 'stops': -7.458869934082031, 'lum': 0.0316, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.165}
+indoor_outdoor: W_noon_window_patch {'mult': 12.125731468200684, 'stops': -7.453564643859863, 'lum': 0.0692, 'clipped': 0.031, 'crushed': 0.0, 'blue_red': 0.398}
+indoor_outdoor: W_noon_corner_floor {'mult': 12.125731468200684, 'stops': -7.683900833129883, 'lum': 0.0376, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.364}
+indoor_outdoor: W noon: room still for 60 frames, scene stops spread 0.000
+indoor_outdoor: W noon: room lum 0.0323 clipped 0.0 crushed 0.0 blue/red 0.345; looking out: doorway clipped 0.498, wall lum 0.0316; back room lum 0.0212
+indoor_outdoor: W storm: outside scene -3.3787028789520264 stops, inside -8.34212875366211: 4.96 stops apart; eye -0.10 out / +3.60 in (+3.70); settles 10.44 s going in, 0.47 s coming out; under-shoot coming out -0.06; start/end outside differ +0.08; frames median 8.35 p99 9.79 worst 10.3 hitches 0
+indoor_outdoor: W_storm_out_door {'mult': 1.312733769416809, 'stops': -3.8665053844451904, 'lum': 0.0548, 'clipped': 0.0, 'crushed': 0.002, 'blue_red': 0.571}
+indoor_outdoor: W_storm_threshold {'mult': 12.125731468200684, 'stops': -7.507763385772705, 'lum': 0.058, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.265}
+indoor_outdoor: W_storm_room {'mult': 12.125731468200684, 'stops': -7.602699279785156, 'lum': 0.0347, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.249}
+indoor_outdoor: W_storm_room_out {'mult': 12.125731468200684, 'stops': -7.381232738494873, 'lum': 0.1527, 'clipped': 0.046, 'crushed': 0.0, 'blue_red': 0.282}
+indoor_outdoor: W_storm_back_room {'mult': 12.125731468200684, 'stops': -8.547554969787598, 'lum': 0.018, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.476}
+indoor_outdoor: W_storm_ceiling_joint {'mult': 12.125731468200684, 'stops': -7.327434062957764, 'lum': 0.0354, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.134}
+indoor_outdoor: W_storm_window_patch {'mult': 12.125731468200684, 'stops': -7.2385945320129395, 'lum': 0.0783, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.303}
+indoor_outdoor: W_storm_corner_floor {'mult': 12.125731468200684, 'stops': -7.673139572143555, 'lum': 0.0393, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.248}
+indoor_outdoor: W storm: room still for 60 frames, scene stops spread 0.001
+indoor_outdoor: W storm: room lum 0.0347 clipped 0.0 crushed 0.0 blue/red 0.249; looking out: doorway clipped 0.246, wall lum 0.0305; back room lum 0.018
+indoor_outdoor: W blizzard: outside scene -2.4693338871002197 stops, inside -7.9645490646362305: 5.50 stops apart; eye -0.58 out / +3.60 in (+4.18); settles 10.44 s going in, 0.7 s coming out; under-shoot coming out -0.07; start/end outside differ -0.40; frames median 8.33 p99 9.79 worst 10.4 hitches 0
+indoor_outdoor: PROBLEM blizzard: the same outside view ends -0.40 stops off where it began
+indoor_outdoor: W_blizzard_out_door {'mult': 1.041510820388794, 'stops': -3.0975699424743652, 'lum': 0.0698, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.685}
+indoor_outdoor: W_blizzard_threshold {'mult': 12.125731468200684, 'stops': -6.978701114654541, 'lum': 0.0794, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.38}
+indoor_outdoor: W_blizzard_room {'mult': 12.125731468200684, 'stops': -7.212954044342041, 'lum': 0.0443, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.307}
+indoor_outdoor: W_blizzard_room_out {'mult': 12.125731468200684, 'stops': -6.9726080894470215, 'lum': 0.1916, 'clipped': 0.102, 'crushed': 0.0, 'blue_red': 0.345}
+indoor_outdoor: W_blizzard_back_room {'mult': 12.125731468200684, 'stops': -7.770859718322754, 'lum': 0.0307, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.476}
+indoor_outdoor: W_blizzard_ceiling_joint {'mult': 12.125731468200684, 'stops': -7.1218976974487305, 'lum': 0.0411, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.15}
+indoor_outdoor: W_blizzard_window_patch {'mult': 12.125731468200684, 'stops': -7.042765140533447, 'lum': 0.0919, 'clipped': 0.036, 'crushed': 0.0, 'blue_red': 0.296}
+indoor_outdoor: W_blizzard_corner_floor {'mult': 12.125731468200684, 'stops': -7.385784149169922, 'lum': 0.0471, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.29}
+indoor_outdoor: W blizzard: room still for 60 frames, scene stops spread 0.000
+indoor_outdoor: W blizzard: room lum 0.0443 clipped 0.0 crushed 0.0 blue/red 0.307; looking out: doorway clipped 0.683, wall lum 0.0394; back room lum 0.0307
+indoor_outdoor: W fog: outside scene -2.3539834022521973 stops, inside -8.182766914367676: 5.83 stops apart; eye -0.05 out / +3.60 in (+3.65); settles 10.44 s going in, 0.42 s coming out; under-shoot coming out -0.13; start/end outside differ -0.26; frames median 8.34 p99 9.55 worst 10.2 hitches 0
+indoor_outdoor: W_fog_out_door {'mult': 0.8849343657493591, 'stops': -2.2320609092712402, 'lum': 0.1323, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.626}
+indoor_outdoor: W_fog_threshold {'mult': 12.125731468200684, 'stops': -6.829150676727295, 'lum': 0.0837, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.35}
+indoor_outdoor: W_fog_room {'mult': 12.125731468200684, 'stops': -6.924161911010742, 'lum': 0.0468, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.205}
+indoor_outdoor: W_fog_room_out {'mult': 12.125731468200684, 'stops': -6.703851222991943, 'lum': 0.2092, 'clipped': 0.133, 'crushed': 0.0, 'blue_red': 0.256}
+indoor_outdoor: W_fog_back_room {'mult': 12.125731468200684, 'stops': -8.496654510498047, 'lum': 0.018, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.545}
+indoor_outdoor: W_fog_ceiling_joint {'mult': 12.125731468200684, 'stops': -7.401468276977539, 'lum': 0.0404, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.142}
+indoor_outdoor: W_fog_window_patch {'mult': 12.125731468200684, 'stops': -6.810584545135498, 'lum': 0.0727, 'clipped': 0.034, 'crushed': 0.0, 'blue_red': 0.221}
+indoor_outdoor: W_fog_corner_floor {'mult': 12.125731468200684, 'stops': -7.189249515533447, 'lum': 0.0516, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.229}
+indoor_outdoor: W fog: room still for 60 frames, scene stops spread 0.000
+indoor_outdoor: W fog: room lum 0.0468 clipped 0.0 crushed 0.0 blue/red 0.205; looking out: doorway clipped 0.758, wall lum 0.0561; back room lum 0.018
+indoor_outdoor: W night_lamp: outside scene -10.650551795959473 stops, inside -7.4893646240234375: -3.16 stops apart; eye +5.68 out / +3.60 in (-2.08); settles 10.44 s going in, 0.0 s coming out; under-shoot coming out -0.15; start/end outside differ -0.05; frames median 8.34 p99 9.59 worst 10.2 hitches 0
+indoor_outdoor: W_night_lamp_out_door {'mult': 52.35393524169922, 'stops': -10.684157371520996, 'lum': 0.0826, 'clipped': 0.074, 'crushed': 0.0, 'blue_red': 0.534}
+indoor_outdoor: W_night_lamp_threshold {'mult': 5.266646862030029, 'stops': -4.870669841766357, 'lum': 0.2603, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.293}
+indoor_outdoor: W_night_lamp_room {'mult': 4.452010631561279, 'stops': -4.6282453536987305, 'lum': 0.1398, 'clipped': 0.0, 'crushed': 0.014, 'blue_red': 0.237}
+indoor_outdoor: W_night_lamp_room_out {'mult': 4.826291561126709, 'stops': -4.744845867156982, 'lum': 0.2316, 'clipped': 0.0, 'crushed': 0.095, 'blue_red': 0.31}
+indoor_outdoor: W_night_lamp_back_room {'mult': 21.3286190032959, 'stops': -9.388649940490723, 'lum': 0.0085, 'clipped': 0.0, 'crushed': 0.028, 'blue_red': 1.347}
+indoor_outdoor: W_night_lamp_ceiling_joint {'mult': 9.47606086730957, 'stops': -5.7182183265686035, 'lum': 0.1188, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.208}
+indoor_outdoor: W_night_lamp_window_patch {'mult': 4.889592170715332, 'stops': -4.763645172119141, 'lum': 0.0821, 'clipped': 0.0, 'crushed': 0.038, 'blue_red': 0.167}
+indoor_outdoor: W_night_lamp_corner_floor {'mult': 4.143524169921875, 'stops': -4.524789333343506, 'lum': 0.1148, 'clipped': 0.0, 'crushed': 0.0, 'blue_red': 0.224}
+indoor_outdoor: W night_lamp: room still for 60 frames, scene stops spread 0.000
+indoor_outdoor: W night_lamp: room lum 0.1398 clipped 0.0 crushed 0.014 blue/red 0.237; looking out: doorway clipped 0.002, wall lum 0.1688; back room lum 0.0085
+indoor_outdoor: SUMMARY
+   W noon: outside scene -2.503509521484375 stops, inside -8.047934532165527: 5.54 stops apart; eye +0.03 out / +3.60 in (+3.57); settles 10.44 s going in, 0.8 s coming out; under-shoot coming out -0.05; start/end outside differ -0.12; frames median 8.33 p99 9.65 worst 10.1 hitches 0
+   W noon_run: outside scene -2.5035910606384277 stops, inside -8.047933578491211: 5.54 stops apart; eye +0.03 out / +3.60 in (+3.57); settles 4.33 s going in, 1.88 s coming out; under-shoot coming out -0.0; start/end outside differ -0.12; frames median 8.35 p99 9.58 worst 10.0 hitches 0
+   W noon: room still for 60 frames, scene stops spread 0.000
+   W noon: room lum 0.0323 clipped 0.0 crushed 0.0 blue/red 0.345; looking out: doorway clipped 0.498, wall lum 0.0316; back room lum 0.0212
+   W storm: outside scene -3.3787028789520264 stops, inside -8.34212875366211: 4.96 stops apart; eye -0.10 out / +3.60 in (+3.70); settles 10.44 s going in, 0.47 s coming out; under-shoot coming out -0.06; start/end outside differ +0.08; frames median 8.35 p99 9.79 worst 10.3 hitches 0
+   W storm: room still for 60 frames, scene stops spread 0.001
+   W storm: room lum 0.0347 clipped 0.0 crushed 0.0 blue/red 0.249; looking out: doorway clipped 0.246, wall lum 0.0305; back room lum 0.018
+   W blizzard: outside scene -2.4693338871002197 stops, inside -7.9645490646362305: 5.50 stops apart; eye -0.58 out / +3.60 in (+4.18); settles 10.44 s going in, 0.7 s coming out; under-shoot coming out -0.07; start/end outside differ -0.40; frames median 8.33 p99 9.79 worst 10.4 hitches 0
+   W blizzard: room still for 60 frames, scene stops spread 0.000
+   W blizzard: room lum 0.0443 clipped 0.0 crushed 0.0 blue/red 0.307; looking out: doorway clipped 0.683, wall lum 0.0394; back room lum 0.0307
+   W fog: outside scene -2.3539834022521973 stops, inside -8.182766914367676: 5.83 stops apart; eye -0.05 out / +3.60 in (+3.65); settles 10.44 s going in, 0.42 s coming out; under-shoot coming out -0.13; start/end outside differ -0.26; frames median 8.34 p99 9.55 worst 10.2 hitches 0
+   W fog: room still for 60 frames, scene stops spread 0.000
+   W fog: room lum 0.0468 clipped 0.0 crushed 0.0 blue/red 0.205; looking out: doorway clipped 0.758, wall lum 0.0561; back room lum 0.018
+   W night_lamp: outside scene -10.650551795959473 stops, inside -7.4893646240234375: -3.16 stops apart; eye +5.68 out / +3.60 in (-2.08); settles 10.44 s going in, 0.0 s coming out; under-shoot coming out -0.15; start/end outside differ -0.05; frames median 8.34 p99 9.59 worst 10.2 hitches 0
+   W night_lamp: room still for 60 frames, scene stops spread 0.000
+   W night_lamp: room lum 0.1398 clipped 0.0 crushed 0.014 blue/red 0.237; looking out: doorway clipped 0.002, wall lum 0.1688; back room lum 0.0085
+indoor_outdoor: PROBLEMS 1
+   blizzard: the same outside view ends -0.40 stops off where it began

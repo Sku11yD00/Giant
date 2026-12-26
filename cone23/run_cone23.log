@@ -1,3 +1,8 @@
 begin 06:14:34
 tunnel rc 1 2.1 min driver resets 0 06:16:40
 haze rc 1 6.9 min driver resets 0 06:23:37
+weathers rc 1 5.4 min driver resets 0 06:29:02
+tower rc OUT OF TIME 8.0 min driver resets 0 06:37:02
+dungeon rc 0 2.4 min driver resets 0 06:39:26
+inside_out rc 0 2.3 min driver resets 0 06:41:46
+ALLDONE 06:41:46
