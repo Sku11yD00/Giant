@@ -2808,9 +2808,17 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         color = under_sky_lit(sky, extras, f, color, view_dir, eye_distance, pixel, through);
     }
     color = apply_dust(extras, f, color, view_dir, eye_distance, through);
-    if (s.laid) {
-        if (surface_n.y < 0.5) color = float3(0.0, 4.0, 0.0);
-        else if (sun <= 0.05) color = float3(4.0, 0.0, 0.0);
+    {   // (markers: laid = full colours, the ground = half as strong and mixed)
+        const float bright = dot(base, float3(0.3333, 0.3333, 0.3333));
+        if (s.laid) {
+            if (surface_n.y < 0.5) color = float3(0.0, 4.0, 0.0);        // green: a wall
+            else if (sun <= 0.05) color = float3(4.0, 0.0, 0.0);         // red: no sun
+            else if (bright < 0.4) color = float3(0.0, 0.0, 4.0);        // blue: dark surface, no snow
+        } else {
+            if (surface_n.y < 0.5) color = float3(0.0, 4.0, 4.0);        // cyan
+            else if (sun <= 0.05) color = float3(4.0, 4.0, 0.0);         // yellow
+            else if (bright < 0.4) color = float3(4.0, 0.0, 4.0);        // magenta
+        }
     }
     Shaded o = lit_output(color);
     if (shadow_view_on) {
