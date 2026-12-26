@@ -19,6 +19,7 @@
 #include "giant/world/effects.h"
 #include "giant/world/scene.h"
 
+#include <algorithm>
 #include <array>
 #include <functional>
 #include <optional>
@@ -59,6 +60,10 @@ public:
         u32 weather_cut = 0;  // the weather's left out: past its budgets, the burst cap, or a look found nowhere
         u32 water = 0;        // particles the waterfalls gave (add_burst, Share::water)
         u32 water_cut = 0;    // theirs left out, likewise
+        u32 breaks = 0;       // particles breaking things gave (add_burst, Share::breaks)
+        u32 breaks_cut = 0;   // theirs left out, likewise
+        u32 smoke = 0;        // particles smoke in rooms gave (add_burst, Share::smoke)
+        u32 smoke_cut = 0;    // its left out, likewise
         u32 lights = 0;       // effect lights given (lights())
         u32 lights_cut = 0;   // left out: past k_max_effect_lights
     };
@@ -85,6 +90,13 @@ public:
     u32 water_births_per_frame = render::k_max_particles_born / 16;
     u32 water_grounded_per_frame = render::k_max_particles_grounded / 16;
 
+    // What breaks (add_burst, Share::breaks: break_effects.h), apart from all of them.
+    u32 break_births_per_frame = render::k_max_particles_born / 8;
+    u32 break_grounded_per_frame = render::k_max_particles_grounded / 8;
+    // The smoke and dust in rooms (Share::smoke: smoke_state.h); none of it lands.
+    u32 smoke_births_per_frame = render::k_max_particles_born / 16; // (and a fire's flames: fire_state.h)
+    u32 smoke_births_left() const { return smoke_births_per_frame - std::min(m_smoke_born, smoke_births_per_frame); }
+
     EffectsState();
 
     // The scene's changes followed (entities whose effect is on, visible,
@@ -106,7 +118,7 @@ public:
     // mist and spray): `burst`'s style is set here, its ground counts it as
     // landing. Within its share's budgets (all or nothing) and the burst cap;
     // false: left out (counted). Call after update, before the bursts are taken.
-    enum class Share : u8 { weather, water };
+    enum class Share : u8 { weather, water, breaks, smoke };
     bool add_burst(std::string_view look, render::ParticleBurst burst, Share share = Share::weather);
     // Everything spawned forgotten, carries reset; the next follow looks over
     // every entity again.
@@ -124,6 +136,9 @@ public:
     // removed name's slot reused only when the table is full.
     std::optional<u32> style_index(std::string_view look) const;
     std::span<const render::ParticleStyle> styles() const { return m_styles; }
+    // One more light this frame, from outside the effects (a fire's): as an effect's own would be, `key`
+    // keeping its flicker and shadow. False: past k_max_effect_lights. Call after update.
+    bool add_light(const world::EffectLight& light, const DVec3& at, double clock, u64 key);
     // This frame's effect lights (with the scene's lamps in the frame).
     std::span<const render::LocalLight> lights() const { return m_lights; }
     // Seconds of the game clock the effects have run (flickers follow it).
@@ -203,6 +218,10 @@ private:
     u32 m_weather_grounded = 0;
     u32 m_water_born = 0;
     u32 m_water_grounded = 0;
+    u32 m_break_born = 0;
+    u32 m_break_grounded = 0;
+    u32 m_smoke_born = 0;
+    u32 m_smoke_grounded = 0;
     bool m_taken = true;
     Stats m_stats;
 };

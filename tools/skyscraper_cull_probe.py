@@ -663,7 +663,7 @@ def main() -> int:
 
                 conditions = [(name, 12.0, {"preset": name}) for name in
                               ("clear", "fair", "cloudy", "overcast", "rain", "storm", "thunderheads", "snow", "blizzard",
-                               "fog")]
+                               "arctic", "fog")]
                 conditions += [("morning", 7.0, {"preset": "clear"}), ("evening", 18.5, {"preset": "clear"}),
                                ("night", 23.0, {"preset": "clear"}), ("storm_night", 23.0, {"preset": "storm"})]
                 for name, hours, weather in conditions:

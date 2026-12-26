@@ -211,7 +211,10 @@ void register_layout_commands(ai::CommandRegistry& registry, EditorState& state)
         {"list_panels",
          "The editor window's panels (name, Window-menu group, what each is for, open or not, where it docks), the "
          "layouts to pick from (set_editor_layout) and the one picked, what the toolbar's Add menu places (each a "
-         "create_entity's arguments) and the UI's size (ui_scale: 0 is automatic).",
+         "create_entity's arguments), the UI's size (ui_scale: 0 is automatic), and what drawing each panel costs a frame "
+         "(`ui_ms` on each, and `ui_ms` by name with the bars' and the viewport overlays' own: smoothed over some 20 frames; "
+         "a closed panel keeps its last; one behind another tab costs about nothing; Find anything and the asset drawer "
+         "are under \"(find anything)\").",
          Json{{"type", "object"}, {"additionalProperties", false}},
          true,
          [&state](const Json&, CommandContext&) { return CommandResult::success(state.layout.to_json()); }});
@@ -256,7 +259,7 @@ void register_layout_commands(ai::CommandRegistry& registry, EditorState& state)
         {"set_editor_layout",
          "Picks a layout of the editor's panels (preset: list_panels names them; the panels it shows open, the rest "
          "close, and they dock in their places) and how big the UI is drawn (ui_scale 0.5 to 3; 0 is automatic, by the "
-         "window's height). redock true docks the open panels in their places again, as they are. View state, kept "
+         "window's height and the system's display scaling). redock true docks the open panels in their places again, as they are. View state, kept "
          "between runs: not undoable. Nothing changes if any argument is refused.",
          Json::parse(R"({"type": "object", "additionalProperties": false,
              "properties": {"preset": {"type": "string", "minLength": 1, "maxLength": 128},

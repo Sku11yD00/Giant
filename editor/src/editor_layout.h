@@ -57,6 +57,16 @@ struct LayoutPreset {
     std::vector<std::string> panels; // empty: those open as added (Default)
 };
 
+// What a layout's sizes were made for: the dock space's size and the font's height, in points.
+struct DockFrame {
+    float width = 0.0f;
+    float height = 0.0f;
+    float em = 0.0f;
+
+    bool valid() const { return width >= 100.0f && height >= 100.0f && em >= 4.0f; }
+    bool operator==(const DockFrame&) const = default;
+};
+
 class EditorLayout {
 public:
     EditorLayout();
@@ -93,17 +103,23 @@ public:
     void request_dock(std::string name) { m_dock_request = std::move(name); }
     const std::string& preset() const { return m_preset; } // the last one picked
 
-    // The UI's size: 0 is automatic (by the window's height in points), else
-    // the scale itself (0.5 to 3).
+    // What the docked places' sizes were last made for (ui/dock_layout.h), kept with them: a
+    // layout kept in one window opens in proportion in another. Not valid(): not known.
+    const DockFrame& dock_frame() const { return m_dock_frame; }
+    void set_dock_frame(const DockFrame& frame) { m_dock_frame = frame; }
+
+    // The UI's size: 0 is automatic (by the window's height in points and
+    // the system's display scaling), else the scale itself (0.5 to 3).
     float ui_scale_setting() const { return m_ui_scale; }
     bool set_ui_scale_setting(float scale); // false if out of range
-    // What the UI is drawn at in a window `points_high` points high.
-    float ui_scale(float points_high) const;
-    static float auto_ui_scale(float points_high);
-    // The same while the window is resized: the height followed only once it
-    // has held still for k_resize_settle_seconds (`now`, seconds), so the
+    // What the UI is drawn at in a window `points_high` points high, on a screen whose system asks
+    // for text `system_scale` times as big (platform::Window::point_scale).
+    float ui_scale(float points_high, float system_scale = 1.0f) const;
+    static float auto_ui_scale(float points_high, float system_scale = 1.0f);
+    // The same while the window is resized, or dragged to a screen with another
+    // display scaling: they are followed only once they have held still for k_resize_settle_seconds (`now`, seconds), so the
     // font is not made again at each step of a drag.
-    float settled_ui_scale(float points_high, double now);
+    float settled_ui_scale(float points_high, double now, float system_scale = 1.0f);
     static constexpr double k_resize_settle_seconds = 0.3;
     static constexpr float k_min_ui_scale = 0.5f;
     static constexpr float k_max_ui_scale = 3.0f;
@@ -134,6 +150,15 @@ public:
     // Whether a kept line was read (a layout file from before this list has none).
     bool settings_read() const { return m_settings_read; }
 
+    // What drawing each panel costs (its contents, on the main thread), smoothed over the last 20 frames
+    // or so (a panel behind another tab costs about nothing, so its number falls; a closed one keeps its
+    // last). The rest under "(menu bar)", "(toolbar)", "(status bar)", "(side rail)", "(viewport)" (with
+    // the play ring), "(viewport tools)" (scatter graph overlay, path pen) and "(find anything)" (with the
+    // asset drawer). Shown in list_panels (`ui_ms`): which panel to look at when the UI grows slow.
+    void note_ui_ms(std::string_view panel, float ms);
+    float ui_ms(std::string_view panel) const;
+    const std::vector<std::pair<std::string, float>>& ui_costs() const { return m_ui_costs; }
+
     // What list_panels says.
     ai::Json to_json() const;
 
@@ -145,13 +170,17 @@ private:
     std::optional<std::string> m_dock_request;
     std::vector<std::string> m_to_front;
     std::string m_preset = "Default";
+    DockFrame m_dock_frame;
     float m_ui_scale = 0.0f;
     bool m_muted = false, m_muted_for_run = false;
     ThemeSettings m_theme;
     bool m_settings_read = false;
     float m_settled_high = 0.0f; // the window height the UI follows (settled_ui_scale)
-    float m_seen_high = 0.0f;    // the height last seen, and since when
+    float m_settled_system = 1.0f; // and the system's display scaling with it
+    float m_seen_high = 0.0f;    // those last seen, and since when
+    float m_seen_system = 1.0f;
     double m_seen_since = 0.0;
+    std::vector<std::pair<std::string, float>> m_ui_costs; // (few: a panel's name and its smoothed ms)
 };
 
 const char* dock_slot_name(DockSlot slot);

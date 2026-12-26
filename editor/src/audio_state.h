@@ -74,7 +74,8 @@ inline constexpr double k_water_jump = 8.0; // moved further in a call: every wa
 class WaterHearing {
 public:
     WaterHeard update(const WaterLookup& water, const GroundLookup& ground, const DVec3& listener, float wind,
-                      const std::function<bool(double level)>& reached = {}, u32 ways = 2);
+                      const std::function<bool(double level)>& reached = {}, u32 ways = 2, float ice = 0.0f,
+                      float sea_ice = 0.0f);
 
 private:
     struct Found {
@@ -128,7 +129,8 @@ private:
 class AudioState {
 public:
     // The made sounds added: gunshot, crack, impact, click, tone, footfall, growth_pulse; lapping,
-    // sea, river, underwater; rain, rain_roof, wind, thunder; splash, plop. `lip_cache`: the folder lip sync baked for loaded sounds is kept in
+    // sea, river, underwater; rain, rain_roof, wind, thunder; splash, plop; crumble,
+    // snap, shatter, clang, thud, creak, explosion. `lip_cache`: the folder lip sync baked for loaded sounds is kept in
     // (main: giant_cache/lipsync in the working folder; empty: none kept, baked each time).
     explicit AudioState(std::filesystem::path lip_cache = {});
     ~AudioState(); // a lip sync bake under way finishes first; those not begun are dropped
@@ -270,12 +272,13 @@ public:
     using EntityPlace = std::function<std::optional<DVec3>(u64 id)>;
     void set_soundscape(const world::Scene& scene, const PhysicsState* physics, const DVec3& listener,
                         const EntityPlace& where);
-    static constexpr u32 k_first_emitter_slot = k_weather_slot + 3; // (after the weather's three)
+    static constexpr u32 k_fire_slot = k_weather_slot + 3; // (after the weather's three)
+    static constexpr u32 k_first_emitter_slot = k_fire_slot + 1;
     static constexpr u32 k_emitter_slots = static_cast<u32>(audio::k_max_ambience) - k_first_emitter_slot;
     // (The water's four, the weather's three and the emitters' each have slots of their own:
     // two that shared one would each silence the other's sound every frame.)
     static constexpr u32 k_weather_slots = 3;
-    static_assert(k_weather_slot >= 4 && k_first_emitter_slot >= k_weather_slot + k_weather_slots && k_emitter_slots == 12);
+    static_assert(k_weather_slot >= 4 && k_fire_slot >= k_weather_slot + k_weather_slots && k_emitter_slots == 12);
     static constexpr u32 k_emitter_casts = 16;
     static constexpr float k_occluded_lowpass = 900.0f;
     struct EmitterHeard {
@@ -344,6 +347,22 @@ public:
     bool footfall(const world::Scene& scene, const PhysicsState* physics, const DVec3& at, float size, float impulse,
                   float gain = 1.0f);
     static float footfall_loudness(float impulse);
+    // What burns, heard as one ("fire", played round and round): `gain` 0 to 1 at the ear, from
+    // `direction` (unit), `spread` 0 to 1 all round.
+    void set_fire(float gain, const Vec3& direction, float spread);
+    // Something breaking (BreakEffects chooses which, and how many a frame): `loudness` at 1 m, but
+    // never over `most` at the listener, with a knock's echoes. None that would be heard under
+    // k_unheard. False: not played.
+    bool breaking(const world::Scene& scene, const PhysicsState* physics, audio::SoundId sound, const DVec3& at, float loudness,
+                  float rate, float most);
+    u64 breaks() const { return m_breaks; }
+    usize breaking_now() const { return m_breaking.size(); }
+    static constexpr usize k_most_breaking = 24; // of the mixer's voices
+    static constexpr usize k_loud_breaking = 8;  // more, for what is twice as loud as the quietest of those
+    void stop_all() {
+        m_mixer.stop_all();
+        m_breaking.clear();
+    }
     static constexpr u32 k_max_footfalls = 4;
     static constexpr float k_unheard = 0.002f, k_footfall_most = 1.0f;
     static constexpr double k_footfall_reach = 5000.0;
@@ -451,6 +470,12 @@ private:
     DVec3 m_listener{};
     Vec3 m_right{1, 0, 0}, m_up{0, 1, 0};
     u64 m_played = 0;
+    u64 m_breaks = 0;
+    struct Breaking {
+        double left = 0.0; // seconds until it is over
+        float heard = 0.0f;
+    };
+    std::vector<Breaking> m_breaking; // those sounding
     u64 m_shots = 0, m_impacts = 0, m_splashes = 0, m_footfalls = 0, m_pulses = 0;
     u32 m_impacts_this_frame = 0, m_shots_this_frame = 0, m_splashes_this_frame = 0, m_footfalls_this_frame = 0;
     float m_last_footfall = 0.0f, m_last_footfall_rate = 1.0f, m_last_footfall_heard = 0.0f;
@@ -466,6 +491,7 @@ public:
 private:
     float m_air = 1.0f, m_snow = 0.0f;
     WeatherHeard m_weather_heard;
+    bool m_fire_heard = false;
     std::array<u64, 32> m_strikes{}; // the last strikes met (heard or not), a ring
     u32 m_strike_next = 0;
     u64 m_thunders = 0;

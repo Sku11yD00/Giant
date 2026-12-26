@@ -27,6 +27,14 @@ struct EditorState;
 // there. Higher is better.
 std::optional<i32> fuzzy_score(std::string_view text, std::string_view query);
 
+// A query split into its lower-case words once, so a search over 100,000 names does not split it again for
+// each one.
+struct FuzzyQuery {
+    std::vector<std::string> words;
+};
+FuzzyQuery make_fuzzy_query(std::string_view query);
+std::optional<i32> fuzzy_score(std::string_view text, const FuzzyQuery& query);
+
 // A command choosing a hit runs. In args, the string "{ahead}" becomes a point a few metres ahead of the
 // camera and "{id}" the id the step before returned.
 struct FindStep {
@@ -91,6 +99,7 @@ private:
     };
     struct SourceQuery {
         std::string text; // the query without the words naming this source's kind
+        FuzzyQuery words; // text, split
         bool named = false;
     };
     void begin(const std::vector<FindSource>& sources);

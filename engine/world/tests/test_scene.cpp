@@ -438,6 +438,8 @@ GIANT_TEST("world: ropes save and load, only when set, within their ranges, and 
     chain.rope.thickness = 0.08f;
     chain.rope.look = RopeLook::chain;
     chain.rope.weight = 4.0f;
+    chain.rope.tie_start = {3, 0, {0.0f, -0.5f, 0.25f}};
+    chain.rope.tie_end = {0, 7, {}}; // (a part of its prefab instance)
     scene.add(chain);
     Entity plain = named("Line");
     plain.shape = Shape::rope; // the default rope: still written (it is one)
@@ -464,7 +466,12 @@ GIANT_TEST("world: ropes save and load, only when set, within their ranges, and 
     odd.weight = NAN;
     GIANT_CHECK(!rope_problem(odd).empty());
     for (const char* bad_scene :
-         {R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "shape": "rope", "rope": {"look": "wire"}}]})",
+         {R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "shape": "rope", "rope": {"tie_end": {"to": 1}}}]})",
+          R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "shape": "rope", "rope": {"tie_start": {}}}]})",
+          R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "shape": "rope", "rope": {"tie_start": {"to": 2, "part": 1}}}]})",
+          R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "shape": "rope", "rope": {"tie_start": {"to": 2, "at": [0, 2000, 0]}}}]})",
+          R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "shape": "rope", "rope": {"tie_start": 3}}]})",
+          R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "shape": "rope", "rope": {"look": "wire"}}]})",
           R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "shape": "rope", "rope": {"slack": 9}}]})",
           R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "shape": "rope", "rope": {"end": [0, 0, 0]}}]})",
           R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "shape": "rope", "rope": {"end": [90, 90, 0]}}]})",
@@ -832,6 +839,12 @@ GIANT_TEST("world: kits and decals save and load") {
     GIANT_CHECK(loaded.find_kit("lamp") != nullptr && loaded.find_kit("lamp")->pieces[1].decal.seed == 77);
     GIANT_CHECK(loaded.entities()[1].decal.shape == DecalShape::splat);
     GIANT_CHECK(loaded.entities()[1].decal.seed == 4294967295u);
+    // One building with what it touches unless said otherwise, its look its file's: only then written.
+    GIANT_CHECK(loaded.find_kit("lamp")->joins && !loaded.find_kit("lamp")->own_look && !contains(text, "joins") && !contains(text, "own_look"));
+    Scene alone = loaded, again;
+    alone.kits[0].joins = false;
+    alone.kits[0].own_look = true;
+    GIANT_CHECK(!load_scene(save_scene(alone), again).has_value() && !again.find_kit("lamp")->joins && again.find_kit("lamp")->own_look && again.kits == alone.kits);
 
     // A placement of a kit the file does not have, and nested kits, are refused.
     std::string missing = text;
@@ -1637,6 +1650,10 @@ GIANT_TEST("world: skin saves and loads, only when set, and is checked") {
     skin.displacement_depth = 0.002f;
     skin.relief_levels = 3;
     skin.transmission_map = "maps/thin.png";
+    skin.shine.mask = "maps/spec.png";
+    skin.shine.cavity_map = "maps/cavity.png";
+    skin.shine.cavity = 0.25f;
+    skin.shine.areas = {{"maps/nose.png", {1.5f, 0.75f, 1.0f, 0.0f}}, {"maps/neck.png", {2.0f, 1.0f, 1.0f, 1.0f}}};
     face.material.skin = skin;
     scene.add(face);
     scene.add(named("Rock"));
@@ -1669,10 +1686,15 @@ GIANT_TEST("world: skin saves and loads, only when set, and is checked") {
     GIANT_CHECK(sparse_text.find("detail_strength") == std::string::npos && sparse_text.find("gloss") == std::string::npos);
     GIANT_CHECK(sparse_text.find("displacement") == std::string::npos && sparse_text.find("relief_levels") == std::string::npos);
     GIANT_CHECK(sparse.find(1)->material.skin->transmission_map.empty() && sparse_text.find("transmission_map") == std::string::npos);
+    GIANT_CHECK(sparse.find(1)->material.skin->shine.empty() && sparse_text.find("shine") == std::string::npos);
     for (const char* bad_skin : {R"({"scatter": 0.5})", R"({"lobe_roughness": [0.05, 1]})", R"({"lobe_roughness": [1]})",
                                  R"({"transmission": 2})", R"({"detail_tiling": 0.5})", R"({"detail_strength": 1.5})", R"({"gloss": -0.1})", R"({"glow": 1})",
                                  R"({"displacement_depth": 0.5})", R"({"displacement_depth": -0.001})", R"({"relief_levels": 7})",
-                                 R"({"relief_levels": 2.5})", R"({"displacement": 3})"}) {
+                                 R"({"relief_levels": 2.5})", R"({"displacement": 3})",
+                                 R"({"shine": {"cavity": 2}})", R"({"shine": {"other": 1}})", R"({"shine": {"areas": 3}})",
+                                 R"({"shine": {"areas": [{"gloss": [1, 1, 1, 1]}]}})", R"({"shine": {"areas": [{"mask": "a", "gloss": [1, 1, 1]}]}})",
+                                 R"({"shine": {"areas": [{"mask": "a", "gloss": [1, 1, 1, 3]}]}})",
+                                 R"({"shine": {"areas": [{"mask": "a", "gloss": [1, 1, 1, 1]}, {"mask": "a", "gloss": [1, 1, 1, 1]}, {"mask": "a", "gloss": [1, 1, 1, 1]}, {"mask": "a", "gloss": [1, 1, 1, 1]}]}})"}) {
         Scene bad;
         const std::string json = std::string(R"({"format": "giant-scene", "version": 1, "entities": [{"id": 1, "material": {"skin": )") +
                                  bad_skin + "}}]}";
@@ -2662,7 +2684,9 @@ GIANT_TEST("world: a pre-cut kit's levels, hulls and what each piece is made of 
     top.shape = Shape::mesh;
     top.mesh = "pillar.glb|L1_top";
     top.level = 1;
-    top.hull = {{-0.5f, -0.5f, -0.5f}, {0.5f, -0.5f, -0.5f}, {0.0f, 0.5f, -0.5f}, {0.125f, 0.1f, 0.5f}};
+    top.hull = {{-0.5f, -0.5f, -0.5f}, {0.5f, -0.5f, -0.5f}, {0.0f, 0.5f, -0.5f}, {0.125f, 0.1f, 0.5f},
+                {1.5f, -0.5f, -0.5f},  {2.5f, -0.5f, -0.5f}, {2.0f, 0.5f, -0.5f}, {2.125f, 0.1f, 0.5f}, {2.0f, 0.0f, 0.75f}};
+    top.hull_parts = {4, 5}; // two hulls
     top.material.surface = Surface::concrete;
     top.strength = 2500.0f;
     top.support = true;
@@ -2703,6 +2727,9 @@ GIANT_TEST("world: a pre-cut kit's levels, hulls and what each piece is made of 
           R"({"format": "giant-scene", "version": 1, "kits": [{"name": "k", "pieces": [{}, {"parent": 0, "whole": true}]}]})",
           R"({"format": "giant-scene", "version": 1, "kits": [{"name": "k", "pieces": [{"hull": [[0,0,0],[1,0,0],[0,1,0]]}]}]})",
           R"({"format": "giant-scene", "version": 1, "kits": [{"name": "k", "pieces": [{"hull": [[0,0,0],[1,0,0],[0,1,0],[0,0]]}]}]})",
+          R"({"format": "giant-scene", "version": 1, "kits": [{"name": "k", "pieces": [{"hull": [[0,0,0],[1,0,0],[0,1,0],[0,0,1]], "hull_parts": [5]}]}]})",
+          R"({"format": "giant-scene", "version": 1, "kits": [{"name": "k", "pieces": [{"hull": [[0,0,0],[1,0,0],[0,1,0],[0,0,1]], "hull_parts": [2, 2]}]}]})",
+          R"({"format": "giant-scene", "version": 1, "kits": [{"name": "k", "pieces": [{"hull": [[0,0,0],[1,0,0],[0,1,0],[0,0,1]], "hull_parts": []}]}]})",
           R"({"format": "giant-scene", "version": 1, "kits": [{"name": "k", "pieces": [{"strength": -1}]}]})",
           R"({"format": "giant-scene", "version": 1, "kits": [{"name": "k", "pieces": [{"anchor": 1}]}]})"}) {
         Scene bad;
@@ -2724,4 +2751,48 @@ GIANT_TEST("world: a pre-cut piece is cut from a piece that can come loose, a le
     GIANT_CHECK(!load_scene(many + "]}]}", ok).has_value());
     Scene bad;
     GIANT_CHECK(load_scene(many + R"(, {"parent": 0, "level": 2}]}]})", bad).has_value());
+}
+
+GIANT_TEST("what a material is made of is guessed from its name, its images' names, then its look") {
+    const auto guess = [](std::string_view name, std::initializer_list<std::string_view> images = {}, float metallic = 0.0f, bool glass = false) {
+        return guess_surface(name, std::span<const std::string_view>(images.begin(), images.size()), metallic, glass);
+    };
+    GIANT_CHECK(guess("M_RedBrick_01") == Surface::brick);
+    GIANT_CHECK(guess("T_Wood_Oak") == Surface::wood);
+    GIANT_CHECK(guess("oak_bark") == Surface::wood);
+    GIANT_CHECK(guess("Concrete_Wall") == Surface::concrete);
+    GIANT_CHECK(guess("plasterboard") == Surface::drywall); // not plaster
+    GIANT_CHECK(guess("Plaster_White") == Surface::plaster);
+    GIANT_CHECK(guess("stone_brick") == Surface::stone); // the first of the words as sure
+    GIANT_CHECK(guess("WindowGlass") == Surface::glass);
+    GIANT_CHECK(guess("RustySteelBeam") == Surface::metal);
+    GIANT_CHECK(guess("Material.001") == Surface::standard);
+    // The surest word wins: what it is built of over what lies on it, leaves over their tree.
+    const std::pair<std::string_view, Surface> names[] = {
+        {"Mossy_Rock", Surface::stone}, {"Moss_Rock_02", Surface::stone}, {"Grass_Rock", Surface::stone}, {"Dirty_Concrete", Surface::concrete},
+        {"Dirt_Brick_Wall", Surface::brick}, {"Rust_Concrete", Surface::concrete}, {"Rusty_Wood", Surface::wood}, {"Rusty_Panel", Surface::metal},
+        {"Muddy_Boots", Surface::standard}, {"Sandstone", Surface::stone}, {"Limestone_Wall", Surface::stone}, {"Flagstones", Surface::stone},
+        {"Sandbag", Surface::standard}, {"Sandpaper", Surface::standard}, {"Rustic_Wood_Planks", Surface::wood}, {"Window_Frame_Wood", Surface::wood},
+        {"MI_Window_Trim_Metal", Surface::metal}, {"Window_Frame", Surface::standard}, {"Mirror_Frame_Oak", Surface::wood}, {"Window", Surface::glass},
+        {"MI_Maple_Leaf_Master", Surface::foliage}, {"OakLeaves", Surface::foliage}, {"Birch_Leaves", Surface::foliage}, {"PineNeedles", Surface::foliage},
+        {"Rocket_Body", Surface::standard}, {"Rocking_Chair", Surface::standard}, {"SkinnedMesh_Mat", Surface::standard}, {"Std_Skin_Body", Surface::flesh},
+        {"Beam_Steel", Surface::metal}, {"LightBeam", Surface::standard}, {"Car_Trunk", Surface::standard}, {"Pineapple", Surface::standard},
+        {"Driftwood", Surface::wood}, {"MI_OLDWOOD", Surface::wood}, {"Hardwood_Floor", Surface::wood}, {"Fiberglass", Surface::standard},
+        {"redbrick", Surface::brick}, {"stonewall", Surface::stone}, {"PBRStone", Surface::stone}, {"T_Bricks_D", Surface::brick},
+        {"MI_Tree_Bark", Surface::wood}, {"Grass_01", Surface::foliage}, {"Ground_Sand", Surface::dirt}, {"ironwork", Surface::metal},
+        {"CinderBlock", Surface::concrete}, {"Metallic_Paint", Surface::metal}};
+    for (const auto& [name, surface] : names) {
+        if (guess(name) != surface) std::printf("  %.*s: %s, not %s\n", static_cast<int>(name.size()), name.data(), to_string(guess(name)), to_string(surface));
+        GIANT_CHECK(guess(name) == surface);
+    }
+    // A word inside another is no word: no iron in the environment, no slate in translate.
+    GIANT_CHECK(guess("environment") == Surface::standard);
+    GIANT_CHECK(guess("translate") == Surface::standard);
+    // The images say when the name does not; their folders do not.
+    GIANT_CHECK(guess("Material.001", {"Textures/Wood/T_Granite_D.png"}) == Surface::stone);
+    GIANT_CHECK(guess("Material.001", {"tex/basecolor.png", "tex/oak_planks_normal.png"}) == Surface::wood);
+    // Else the look.
+    GIANT_CHECK(guess("Material.001", {}, 1.0f) == Surface::metal);
+    GIANT_CHECK(guess("Material.001", {}, 0.2f, true) == Surface::glass);
+    GIANT_CHECK(guess("Brick", {}, 1.0f) == Surface::brick); // the name wins over the look
 }

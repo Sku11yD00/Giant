@@ -32,6 +32,13 @@ inline constexpr u32 k_chop_stages = 12;     // as sim::ForestSettings::chop_sta
 inline constexpr u32 k_chop_sides = 16;
 inline constexpr float k_chop_deepest = 0.85f; // of the trunk's width, the stage before it falls
 
+// The part of a mesh on the side of a plane `normal` points to (dot(p - point, normal) >= 0):
+// triangles crossing it end there, their new corners shared along it and put on it. `edges` gets
+// each kept triangle's new edge on the plane (two vertices returned: where its outline leaves the kept side, then where it comes back), and
+// `from` each triangle returned's triangle of `mesh`, and `edge_from` each edge's, when given.
+TriangleMesh clip_by_plane(const TriangleMesh& mesh, const Vec3& point, const Vec3& normal,
+                           std::vector<std::array<u32, 2>>* edges = nullptr, std::vector<u32>* from = nullptr,
+                           std::vector<u32>* edge_from = nullptr);
 // The part of a mesh between two heights (y; an infinite one: no cut that side): triangles
 // crossing a cut end there, their new corners shared along it.
 TriangleMesh slice_mesh(const TriangleMesh& mesh, float low, float high);

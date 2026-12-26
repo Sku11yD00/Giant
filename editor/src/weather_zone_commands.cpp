@@ -1,5 +1,5 @@
 // Weather zones' commands (world/weather_zone.h): set_weather_zone,
-// remove_weather_zone, get_weather_zones: places with a weather of their own.
+// remove_weather_zone, use_weather_zones, get_weather_zones: places with a weather of their own.
 // Scene data (saved, undoable); a change can come in over seconds (view only:
 // the scene holds where it is going).
 #include "editor_commands.h"
@@ -40,14 +40,20 @@ Json local_json(const world::LocalWeather& w) {
             {"wetness", w.wetness},             {"snow_cover", w.snow_cover},       {"ice", w.ice}};
 }
 
+// Whether the zones are there (a loaded game's over the scene's), or the scene's weather everywhere.
+bool zones_on(const EditorState& state) {
+    return state.saves != nullptr ? state.saves->weather_zones_on(state.scene) : !state.scene.weather_everywhere;
+}
+
 // How much a zone has the view now: as shown (mid-change), else as set.
 float in_view(const EditorState& state, const world::WeatherZone& z) {
+    const float on = state.weather != nullptr && state.weather->zones_on_remaining() > 0.0 ? state.weather->zones_share() : zones_on(state) ? 1.0f : 0.0f;
     if (state.weather != nullptr && state.weather->zone_remaining(z.name) > 0.0) {
         for (const WeatherState::Zone& shown : state.weather->zones()) {
-            if (shown.zone.name == z.name) return world::weather_zone_weight(shown.zone, state.camera.position.x, state.camera.position.z);
+            if (shown.zone.name == z.name) return world::weather_zone_weight(shown.zone, state.camera.position.x, state.camera.position.z) * on;
         }
     }
-    return world::weather_zone_weight(z, state.camera.position.x, state.camera.position.z);
+    return world::weather_zone_weight(z, state.camera.position.x, state.camera.position.z) * on;
 }
 
 // The weather the zones stand in: a loaded game's over the scene's.
@@ -84,6 +90,7 @@ Json zones_report(const EditorState& state, const std::string& only = {}) {
             {"count", list.size()},
             {"most", world::k_max_weather_zones},
             {"view_in", inside},
+            {"on", zones_on(state)},
             {"scene_has_weather", weather_round(state).has_value()}};
 }
 
@@ -235,11 +242,37 @@ void register_weather_zone_commands(ai::CommandRegistry& registry, EditorState& 
          }});
 
     add(registry,
+        {"use_weather_zones",
+         "Weather zones or one weather everywhere: `on` true has the scene's weather zones (set_weather_zone) there, "
+         "seen from afar and walked into (as a scene starts); false has the scene's own weather (set_weather) the "
+         "same everywhere, the zones kept, their ground going on, but none shown. `over_seconds` brings the change in "
+         "over that long. For a game's settings too: a game save keeps it. Saved with the scene or world. Undoable. "
+         "Returns get_weather_zones's report.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", {"on"}},
+              {"properties", {{"on", {{"type", "boolean"}}}, {"over_seconds", number(0, 3600, "Bring the change in over this long. Default 0.")}}}},
+         false,
+         [&state](const Json& args, CommandContext& context) {
+             const bool everywhere = !args["on"].get<bool>(), before = state.scene.weather_everywhere;
+             if (state.saves != nullptr) state.saves->drop_zones_on(); // a loaded game's gives way
+             if (state.weather != nullptr) state.weather->transition_zones_on(args.value("over_seconds", 0.0));
+             if (everywhere != before) {
+                 state.scene.weather_everywhere = everywhere;
+                 context.record(scene_change(
+                     state, [&state, before] { state.scene.weather_everywhere = before; },
+                     [&state, everywhere] { state.scene.weather_everywhere = everywhere; }));
+             }
+             return CommandResult::success(zones_report(state));
+         }});
+
+    add(registry,
         {"get_weather_zones",
          "The weather zones (set_weather_zone) in the order they were made: each one's place, radius, edge, strength, "
          "enabled, weather, its ground now (wetness, snow_cover, ice; null: not shown yet) and `view_in` (how much it "
          "has the view, 0 to 1). `name`: that one only. With them `count`, `most`, `view_in` (how many have the view) "
-         "and `scene_has_weather` (false: set_weather first, or no zone shows).",
+         "and `scene_has_weather` (false: set_weather first, or no zone shows), and `on` (false: the scene's weather is "
+         "the same everywhere, use_weather_zones).",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", {{"name", name_schema()}}}},
          true,
          [&state](const Json& args, CommandContext&) {

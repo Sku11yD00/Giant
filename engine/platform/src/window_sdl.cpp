@@ -16,6 +16,7 @@
 
 #include <array>
 #include <cmath>
+#include <memory>
 #include <string>
 #include <string_view>
 
@@ -125,6 +126,8 @@ bool Window::request_fullscreen(bool on) {
 
 bool Window::fullscreen() const { return (SDL_GetWindowFlags(m_impl->window) & SDL_WINDOW_FULLSCREEN) != 0; }
 
+bool on_battery() { return SDL_GetPowerInfo(nullptr, nullptr) == SDL_POWERSTATE_ON_BATTERY; }
+
 Window::ScreenMode Window::screen_mode() const {
     ScreenMode out;
     const SDL_DisplayID display = SDL_GetDisplayForWindow(m_impl->window);
@@ -142,6 +145,8 @@ bool Window::maximized() const { return (SDL_GetWindowFlags(m_impl->window) & SD
 
 bool Window::focusable() const { return (SDL_GetWindowFlags(m_impl->window) & SDL_WINDOW_NOT_FOCUSABLE) == 0; }
 
+bool Window::focused() const { return (SDL_GetWindowFlags(m_impl->window) & SDL_WINDOW_INPUT_FOCUS) != 0; }
+
 void Window::request_size(u32 width, u32 height) {
     SDL_SetWindowSize(m_impl->window, static_cast<int>(width), static_cast<int>(height));
     SDL_SyncWindow(m_impl->window);
@@ -157,6 +162,15 @@ u32 Window::point_height() const {
     int h = 0;
     SDL_GetWindowSize(m_impl->window, nullptr, &h);
     return static_cast<u32>(h > 0 ? h : 0);
+}
+
+float Window::point_scale() const {
+    return point_scale(SDL_GetWindowDisplayScale(m_impl->window), SDL_GetWindowPixelDensity(m_impl->window));
+}
+
+float Window::point_scale(float display_scale, float pixel_density) {
+    if (!(display_scale > 0.0f) || !(pixel_density > 0.0f)) return 1.0f; // (0: SDL could not tell)
+    return display_scale / pixel_density;
 }
 
 u32 Window::sdl_window_id_for_tests() const { return SDL_GetWindowID(m_impl->window); }
@@ -345,9 +359,60 @@ bool open_in_file_manager(const std::filesystem::path& folder) {
     return SDL_OpenURL(url.c_str());
 }
 
+namespace {
+
+// What the dialog's callback needs, kept until it is called (SDL keeps pointers to the filters).
+struct Choice {
+    std::vector<FileKind> kinds;
+    std::vector<SDL_DialogFileFilter> filters;
+    std::function<void(std::optional<std::filesystem::path>)> done;
+};
+
+void SDLCALL chosen(void* data, const char* const* files, int) {
+    std::unique_ptr<Choice> choice(static_cast<Choice*>(data));
+    std::optional<std::filesystem::path> file;
+    if (files != nullptr && files[0] != nullptr) {
+        const std::string utf8 = files[0];
+        file = std::filesystem::path(std::u8string(utf8.begin(), utf8.end()));
+    }
+    if (choice->done) choice->done(std::move(file));
+}
+
+} // namespace
+
+void choose_file(Window* window, std::vector<FileKind> kinds, std::function<void(std::optional<std::filesystem::path>)> done) {
+    auto choice = std::make_unique<Choice>();
+    choice->kinds = std::move(kinds);
+    choice->done = std::move(done);
+    for (const FileKind& k : choice->kinds) choice->filters.push_back({k.name.c_str(), k.endings.c_str()});
+    SDL_Window* sdl = window != nullptr ? window->m_impl->window : nullptr;
+    Choice* data = choice.release(); // (the callback takes it back, whatever happens: SDL always calls it)
+    SDL_ShowOpenFileDialog(chosen, data, sdl, data->filters.data(), static_cast<int>(data->filters.size()), nullptr, false);
+}
+
 bool Window::wait_events(i32 timeout_ms) {
     SDL_WaitEventTimeout(nullptr, timeout_ms); // wakes on any event, leaves it queued
     return poll_events();
+}
+
+bool Window::show_pixels(std::span<const u32> pixels, u32 width, u32 height) {
+    if (pixels.size() < usize{width} * height || width == 0 || height == 0) return false;
+    // (The system's own drawing, never through a graphics device.)
+    SDL_SetHintWithPriority(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0", SDL_HINT_OVERRIDE);
+    SDL_Surface* const to = SDL_GetWindowSurface(m_impl->window);
+    if (to == nullptr || to->w != static_cast<int>(width) || to->h != static_cast<int>(height)) return false;
+    if (!SDL_ConvertPixels(to->w, to->h, SDL_PIXELFORMAT_XRGB8888, pixels.data(), to->w * 4, to->format, to->pixels, to->pitch)) {
+        return false;
+    }
+    return SDL_UpdateWindowSurface(m_impl->window);
+}
+
+void Window::end_pixels() {
+    if (SDL_WindowHasSurface(m_impl->window)) SDL_DestroyWindowSurface(m_impl->window);
+}
+
+void Window::hide() {
+    SDL_HideWindow(m_impl->window);
 }
 
 std::vector<InputEvent> Window::take_input_events() {

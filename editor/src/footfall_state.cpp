@@ -10,6 +10,8 @@
 #include <algorithm>
 #include <cmath>
 #include <initializer_list>
+#include <memory>
+#include <optional>
 
 namespace giant::editor {
 
@@ -120,8 +122,10 @@ void FootfallState::clear() {
     m_since_print = 1.0e9;
 }
 
-void FootfallState::put(world::EntityId id, const DVec3& at, float yaw, float size, bool left) {
+void FootfallState::put(world::EntityId id, const DVec3& at, float yaw, float size, bool left,
+                        std::shared_ptr<const PosedSole> sole) {
     Footfall f;
+    f.sole = std::move(sole);
     f.entity = id;
     f.at = at;
     f.yaw = yaw;
@@ -137,30 +141,43 @@ void FootfallState::put(world::EntityId id, const DVec3& at, float yaw, float si
 
 void FootfallState::work(world::Scene& scene, PhysicsState& physics, Footfall fall) {
     const Blow b = blow(m_settings, fall.size);
-    // A print: one that shows (two of the terrain's spacings wide at least), not too soon after
-    // the last, not where one already is, and not once enough of the ground is dented.
-    bool print = b.depth > 0.0f && b.half_width >= scene.terrain.spacing() &&
+    // How deep a foot that size sinks into dirt, and how the ground here gives.
+    const float s = number(fall.size, 0.01f, 1000.0f, 1.0f);
+    const float sink = std::min(m_settings.depth * s, 100.0f);
+    fall.ground = world::ground_give_at(scene.terrain, scene.terrain.material, fall.at.x, fall.at.z, weather.wetness, weather.snow_cover);
+    // A print only when it is deep enough to show, not too soon after the last, and not once enough
+    // of the ground is dented (asked first: they cost nothing).
+    bool print = std::min(sink * fall.ground.give, 100.0f) >= k_least_depth &&
                  m_since_print >= static_cast<double>(m_settings.print_seconds) &&
                  physics.ground().tiles() < static_cast<usize>(m_settings.most_tiles);
+    // Its shape: pressed by its sole as it was posed; else a person's foot's oval times its size.
+    std::optional<world::Dent> dent;
+    if (print && fall.sole != nullptr) dent = press_sole(*fall.sole, sink, fall.ground, scene.terrain.spacing());
+    fall.shaped = dent.has_value();
+    if (print && !dent) {
+        world::Dent oval;
+        oval.radius = b.half_width;
+        oval.depth = std::min(sink * fall.ground.give, 100.0f);
+        oval.rim = fall.ground.rim;
+        oval.stretch = b.stretch;
+        oval.yaw = 1.5707963f - fall.yaw; // (a dent's is from +x toward +z)
+        dent = oval;
+    }
+    // And one that shows (two of the terrain's spacings wide at least), not where one already is.
+    print = print && dent->radius >= scene.terrain.spacing();
     for (usize i = 0; print && i < m_prints.size(); ++i) {
         const Print& p = m_prints[i];
-        print = std::hypot(p.at.x - fall.at.x, p.at.z - fall.at.z) >= std::max(p.half_width, b.half_width);
+        print = std::hypot(p.at.x - fall.at.x, p.at.z - fall.at.z) >= std::max(p.half_width, dent->radius);
     }
     if (print) {
-        world::Dent dent;
-        dent.radius = b.half_width;
-        dent.depth = b.depth;
-        dent.rim = 0.15f;
-        dent.stretch = b.stretch;
-        dent.yaw = 1.5707963f - fall.yaw; // (a dent's is from +x toward +z)
-        fall.tiles = physics.dent(scene, dent, fall.at);
+        fall.tiles = physics.dent(scene, *dent, fall.at);
         fall.printed = true;
         ++m_printed;
         m_since_print = 0.0;
         if (m_prints.size() >= k_prints) m_prints.pop_front();
         Print made;
         made.at = fall.at;
-        made.half_width = b.half_width;
+        made.half_width = dent->radius;
         m_prints.push_back(made);
     }
     if (b.impulse > 0.0f && b.reach > 0.0f) {
@@ -219,6 +236,11 @@ void FootfallState::update(world::Scene& scene, PhysicsState& physics, const Gro
                 t.joints = joints.left_foot != anim::k_no_joint && joints.right_foot != anim::k_no_joint;
                 t.left_joint = joints.left_foot;
                 t.right_joint = joints.right_foot;
+                t.left_sole = t.right_sole = nullptr;
+                for (const anim::FootSole& sole : a->skinned->soles) {
+                    if (sole.joint == joints.left_foot) t.left_sole = &sole;
+                    if (sole.joint == joints.right_foot) t.right_sole = &sole;
+                }
                 t.left = {};
                 t.right = {};
             }
@@ -237,6 +259,20 @@ void FootfallState::update(world::Scene& scene, PhysicsState& physics, const Gro
                         m_feet_now.push_back({id, at.position + DVec3{where.x, where.y, where.z}, b.half_width, b.stretch, yaw});
                     }
                     if (!put_down(left ? t.left : t.right, p.y * tall, static_cast<float>(seconds), tempo)) continue;
+                    // Its sole as posed now: the print's shape, and where it lies (under the sole, the
+                    // way its toes point); else at the joint, the way it faces.
+                    const anim::FootSole* sole = left ? t.left_sole : t.right_sole;
+                    std::optional<PosedSole> posed;
+                    if (sole != nullptr) posed = pose_sole(*sole, a->model, at);
+                    if (posed) {
+                        const DVec3 middle = sole_middle(*posed);
+                        // (Pointing nearly straight down, on its toes: the way it faces.)
+                        const float level = std::hypot(posed->forward.x, posed->forward.z);
+                        const float toes = level > 0.1f * length(posed->forward) ? std::atan2(posed->forward.x, posed->forward.z) : yaw;
+                        put(id, {middle.x, at.position.y, middle.z}, toes, g.size, left,
+                            std::make_shared<const PosedSole>(std::move(*posed)));
+                        continue;
+                    }
                     const Vec3 out = rotate(at.rotation, Vec3{p.x * at.scale.x, 0.0f, p.z * at.scale.z});
                     put(id, at.position + DVec3{static_cast<double>(out.x), 0.0, static_cast<double>(out.z)}, yaw, g.size,
                         left);

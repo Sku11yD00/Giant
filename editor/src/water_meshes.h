@@ -118,14 +118,40 @@ public:
     static constexpr double k_plume_fan = 2.5;
     static constexpr double k_plume_side = 0.75;
     static constexpr double k_plume_thins = 3.0; // widths out over a sea by which it has thinned out to nothing
+    static constexpr double k_mouth_widths = 1.5; // widths up a river from its mouth over which it thins out over its plume
+    static constexpr double k_mouth_most = 40.0;  // metres, at the most
+    static constexpr double k_mouth_rise = 0.6;   // and no higher than this over its mouth, metres
+    static constexpr double k_mouth_near = 0.02, k_mouth_over = 0.15; // metres over the sea: a plume thins out from the second on, all it does by the first
+    // A river's steps' lips, bowed down the river (`bow`): a stretch this short, dropping this much and this steeply
+    // is a step; its lip bows this share of the width, so many metres at most; a row gathers no more than this share
+    // of the way to the next; columns so many metres apart; straight again within so many metres of its course's wrap.
+    static constexpr double k_bow_step = 6.0, k_bow_drop = 0.04, k_bow_slope = 0.1, k_bow_share = 0.12, k_bow_most = 1.8, k_bow_gather = 0.45,
+                            k_bow_column = 1.8, k_bow_wrap = 8.0;
+    static constexpr usize k_bow_corners = 12800; // its points times its columns, at the most
     static constexpr float k_churn_per_speed = 0.15f;
     static constexpr float k_churn_most = 0.35f;
     static constexpr double k_churn_widths = 2.0;
     static constexpr double k_plume_piece = 0.125;
     static constexpr double k_plume_fine = 2.0; // metres: a plume's corners apart on a sea (it rides the swell)
 
+    using Ground = std::function<std::optional<double>(double x, double z)>;
+    // The water as its rivers meet the still water at their last ends, whatever levels they were given and whichever
+    // was made first; the scene's own is not touched (take the sea away and the river runs on as it did). A river that
+    // runs on under the sea is trimmed where it comes down to its level (all of it under: its path emptied, nothing
+    // drawn, its look kept so that looks count as the scene's bodies do). One that runs down under a lake it ends in
+    // stands at the lake's level from there on; one all under it is emptied where the lake is over its start too, else
+    // raised if by no more than k_meet_over. One that ends at most that over a lake it lies in, or over the sea where
+    // `ground` is under the sea's level, comes down to it over its last k_meet_widths widths, unless it ends in another
+    // river. (Only a river that ended at the very level had a mouth: any other met the water in a hard line.)
+    // None: every river already does (nothing copied). Called when the water changes, not each frame.
+    static std::optional<std::vector<world::Water>> meet_still(std::span<const world::Water> water, const Ground& ground = {});
+    static constexpr float k_meet_over = 1.0f; // metres
+    static constexpr double k_meet_widths = 2.0;
+
     // Follows the scene's water (bodies that changed made again).
-    void update(std::span<const world::Water> water);
+    void update(std::span<const world::Water> water, const Ground& ground = {});
+    // The water as last drawn: the scene's, its rivers met with the still water they end in (meet_still).
+    std::span<const world::Water> met() const { return m_met ? std::span<const world::Water>(*m_met) : std::span<const world::Water>(m_seen); }
     // A rectangle (x0, z0, x1, z1) left out of the lakes' and rivers'
     // surfaces (the triangles crossing it cut at its sides), or none: where
     // the water that moves is drawn instead (WaterWake's window). Seas are
@@ -198,7 +224,12 @@ private:
         // whether that is a sea (its corners ride the swell, as the sea under them).
         u32 still = 0;
         bool swell = false;
+        double still_level = 0.0; // that water's level
     };
+    // How far a plume `over` metres over a sea's level lies on that sea (1: at its level; 0: over its bed alone).
+    static double near_still(double over);
+    // The columns a plume `widest` metres wide at most is cut in (fine on a sea, whose swell it rides).
+    static u32 plume_columns(bool swell, double widest);
     // One end of a piece of plume: where, its level and width, which way is
     // downstream there, and how far out from the mouth.
     struct PlumeEnd {
@@ -214,6 +245,7 @@ private:
                             const std::function<bool(double, double)>& inside = {});
     std::vector<Body> m_bodies; // as the scene has them
     std::vector<world::Water> m_seen;
+    std::optional<std::vector<world::Water>> m_met;
     bool m_built = false;
     std::optional<Cut> m_cut;
     u64 m_version = 0;

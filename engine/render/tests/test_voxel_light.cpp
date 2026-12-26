@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <limits>
 #include <memory>
 #include <set>
@@ -455,35 +456,52 @@ GIANT_TEST("gi light: a body's bricks do not wait behind those of a jump, during
     walker.voxel = 0.5;
     walker.first = 0.0625;
     std::vector<VoxelBodyChange> bodies{walker};
-    const auto lit_in = [&](u32 frames) { // hers, in so many frames
-        u32 n = 0;
-        for (u32 frame = 0; frame < frames; ++frame) {
+    const auto is_hers = [&](u32 index) {
+        u32 level = 0;
+        voxel::BrickCoord brick;
+        if (!b.voxels->pool_brick(index, level, brick)) return false;
+        const DVec3 lo = b.voxels->clipmap().brick_min(level, brick);
+        const double size = b.voxels->clipmap().brick_size(level);
+        return lo.x <= walker.hi.x && lo.y <= walker.hi.y && lo.z <= walker.hi.z && lo.x + size >= walker.lo.x &&
+               lo.y + size >= walker.lo.y && lo.z + size >= walker.lo.z;
+    };
+    // The longest any brick of hers waits in so many frames, whoever's turn lights it: how many times
+    // they are lit ahead of the round is chance (the builds finish in any order, so the round comes
+    // by hers sooner or later).
+    const auto longest_wait = [&](u32 frames) {
+        std::vector<u32> lit(b.voxels->capacity(), 0); // per pool index: the frame that last did, from 1
+        u32 longest = 0, hers = 0;
+        for (u32 frame = 1; frame <= frames; ++frame) {
             b.step();
             light.plan(*b.voxels, k_budget, bodies);
             GIANT_CHECK(light.stats().lit <= k_budget);
-            for (u32 k = 0; k < light.stats().again; ++k) {
-                const gpu::LightJob& job = light.jobs()[k];
-                const DVec3 lo = b.voxels->clipmap().brick_min(job.level, {job.brick[0], job.brick[1], job.brick[2]});
-                const double size = b.voxels->clipmap().brick_size(job.level);
-                n += lo.x <= walker.hi.x && lo.z <= walker.hi.z && lo.x + size >= walker.lo.x && lo.z + size >= walker.lo.z ? 1u : 0u;
+            for (const gpu::LightJob& job : light.jobs()) {
+                longest = is_hers(job.index) ? std::max(longest, frame - lit[job.index]) : longest;
+                lit[job.index] = frame;
             }
         }
-        return n;
+        for (u32 i = 0; i < b.voxels->capacity(); ++i) {
+            if (!is_hers(i)) continue;
+            ++hers;
+            longest = std::max(longest, frames + 1 - lit[i]); // (still waiting)
+        }
+        GIANT_CHECK(hers > 0);
+        return longest;
     };
-    lit_in(40);
-    const u32 alone = lit_in(40);
+    // Each lit again as soon as it has rested, give or take the few frames all of hers take.
+    constexpr u32 k_soon = k_voxel_light_rest + 4;
+    longest_wait(40);
+    GIANT_CHECK(longest_wait(40) <= k_soon);
     light.jumped({0.0, 1.0, 0.0});
-    const u32 during = lit_in(40);
-    lit_in(k_voxel_light_jump_frames - 40);
-    const u32 after = lit_in(40);
-    GIANT_CHECK(alone > 0 && during * 10 >= alone * 9 && after * 10 >= alone * 9);
+    GIANT_CHECK(longest_wait(k_voxel_light_jump_frames) <= k_soon);
+    GIANT_CHECK(longest_wait(40) <= k_soon);
     // She comes only once all round is waiting for the jump: hers no later for it.
     bodies.clear();
-    lit_in(20);
+    longest_wait(20);
     light.jumped({0.0, 1.0, 0.0});
-    lit_in(3); // (the pool looked through: all of the box's bricks wait)
+    longest_wait(3); // (the pool looked through: all of the box's bricks wait)
     bodies.push_back(walker);
-    GIANT_CHECK(lit_in(10) * 4 * 10 >= alone * 7);
+    GIANT_CHECK(longest_wait(20) <= k_soon);
 }
 
 GIANT_TEST("gi light: a box's coarse bricks have a part of the share, its finer ones the rest") {
@@ -654,6 +672,45 @@ GIANT_TEST("gi light: the bricks a frame are held to the GPU time, between the l
         GIANT_CHECK(allowed >= 45 && allowed <= 55);
         GIANT_CHECK(std::abs(both.fixed_ms() - 1.0f) < 0.15f);
         (void)varied;
+    }
+    // The dense wood on an RTX 5090: 1.4 ms fixed, 0.003 a brick, and timings that jitter with a long
+    // frame now and then. (It read the noise as dear bricks and sat at the least, 32: a round of the
+    // pool took up to 15 s.)
+    {
+        VoxelLightBudget wood;
+        u32 seed = 1;
+        u64 sum = 0;
+        for (int i = 0; i < 3000; ++i) {
+            const u32 lit = wood.vary(wood.bricks(256, 1.5f));
+            seed = seed * 1664525u + 1013904223u;
+            const float jitter = (static_cast<float>(seed >> 16) / 65535.0f - 0.5f) * 0.4f;
+            wood.measured(1.4f + 0.003f * static_cast<float>(lit) + jitter + (i % 53 == 0 ? 0.8f : 0.0f), lit);
+            if (i >= 1000) sum += lit;
+        }
+        std::printf("    in a dense wood: %.0f bricks a frame\n", static_cast<double>(sum) / 2000.0);
+        GIANT_CHECK(sum / 2000 >= 90 && sum / 2000 <= 160);
+    }
+    // Out of a forest into a town, on a mainstream card, with only the frames whose count is the last
+    // one's measured (as the renderer does): the bricks come back within seconds.
+    {
+        VoxelLightBudget walk;
+        u32 seed = 7, last = 0;
+        const auto go = [&](int frames, float fixed, float each) {
+            u32 allowed = 0;
+            for (int i = 0; i < frames; ++i) {
+                allowed = walk.bricks(256, 1.5f);
+                const u32 lit = walk.vary(allowed);
+                seed = seed * 1664525u + 1013904223u;
+                const float jitter = 1.0f + (static_cast<float>(seed >> 16) / 65535.0f - 0.5f) * 0.1f;
+                if (lit == last) walk.measured((fixed + each * static_cast<float>(lit)) * jitter, lit);
+                last = lit;
+            }
+            return allowed;
+        };
+        const u32 forest = go(1000, 1.4f, 0.03f);
+        const u32 town = go(600, 0.5f, 0.005f);
+        std::printf("    forest %u bricks a frame, then the town %u\n", forest, town);
+        GIANT_CHECK(forest <= 40 && town >= 150);
     }
     // Over the time however few, and each brick dear: the least.
     {

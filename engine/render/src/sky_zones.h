@@ -61,6 +61,7 @@ inline void fill_sky_zones(gpu::SkyParams& p, const Sky& sky, const DVec3& camer
         g.fog_falloff = here.fog_falloff;
         g.ice = here.ice;
         g.strength = std::min(z.strength, 1.0f);
+        g.cloud_strength = z.cloud_strength >= 0.0f ? std::min(z.cloud_strength, 1.0f) : g.strength;
         g.bank = held(z.bank, 0.0f, 1.0f, 0.0f);
         const bool falls = curtains && here.falling_snow + here.falling_rain > 0.0f;
         g.falling_snow = falls ? here.falling_snow : 0.0f;

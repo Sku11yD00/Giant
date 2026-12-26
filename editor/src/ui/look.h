@@ -29,6 +29,18 @@ void set_look(const Look& look);
 
 ImVec4 to_imvec(Rgb rgb, float alpha = 1.0f);
 
+// The next control goes beside the last one while the line has `width` left for it, else under it:
+// a row of controls wraps in a narrow panel instead of being cut off.
+void beside(float width);
+float button_width(const char* label);   // a small button's, for beside
+float checkbox_width(const char* label); // a checkbox's with its label
+// How wide a control with its label at the right is in `room`: ImGui's own share (65%), less where the
+// label would not have 10 font heights left.
+float labelled_width(float room, float em);
+// The next control holds three numbers under this label: where labelled_width leaves them too little to
+// be read, it takes all the label does not need, up to 14 font heights.
+void room_for_numbers(const char* label);
+
 // A tooltip card on the item just drawn, once it has been hovered a moment
 // (disabled items too, so a greyed button says why). `title` in bold, `keys`
 // as a key chip beside it, then `about`, wrapped. Any may be empty.

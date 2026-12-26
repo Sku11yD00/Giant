@@ -35,7 +35,8 @@ struct Fixture {
     }
     ai::CommandResult run(const char* name, const Json& args = Json::object()) { return commands.execute(name, args, {}); }
     void step(double seconds) {
-        weather.update(state.scene.weather, seconds, state.camera.position, state.scene_generation, state.scene.weather_zones);
+        weather.update(state.scene.weather, seconds, state.camera.position, state.scene_generation, state.scene.weather_zones,
+                       !state.scene.weather_everywhere);
     }
     void steps(int count, double seconds) {
         for (int i = 0; i < count; ++i) step(seconds);
@@ -115,6 +116,20 @@ GIANT_TEST("weather zones: the view has the weather and the ground of where it s
     GIANT_CHECK(f.weather.ground().snow_cover == 0.25f);
 }
 
+GIANT_TEST("weather zones: the sea's ice is the scene's, in a zone as out of it") {
+    Fixture f;
+    GIANT_CHECK(f.run("set_weather", {{"preset", "fair"}, {"temperature", -20}, {"wind_speed", 0}, {"sea_ice", 0.5}}).ok);
+    GIANT_CHECK(f.run("set_weather_zone", {{"name", "warm"}, {"preset", "rain"}, {"temperature", 20}, {"x", 0}, {"z", 0}, {"radius", 500}, {"edge", 100}}).ok);
+    f.step(0.01);
+    GIANT_CHECK(f.weather.zones()[0].here == 1.0f && f.weather.shown()->temperature == 20.0f);
+    GIANT_CHECK(std::abs(f.weather.ground().sea_ice - 0.5f) < 0.01f);
+    // Two hours in the warm zone, by the scene's frost: it closes, seen from in there and from outside alike.
+    f.steps(7200, 1.0);
+    const float inside = f.weather.ground().sea_ice;
+    GIANT_CHECK(inside > 0.9f && f.weather.ground().ice == 0.0f && f.weather.scene_ground().ice > 0.9f);
+    GIANT_CHECK(f.weather.scene_ground().sea_ice == inside && f.weather.ground_at(9000.0, 0.0).sea_ice == inside);
+}
+
 GIANT_TEST("weather zones: a change comes in over its seconds, travels, and ends where it is going") {
     Fixture f;
     GIANT_CHECK(f.run("set_weather", {{"preset", "clear"}}).ok);
@@ -123,7 +138,7 @@ GIANT_TEST("weather zones: a change comes in over its seconds, travels, and ends
     f.step(0.0);
     GIANT_CHECK(f.weather.shown()->precipitation == 0.0f); // (up from nothing)
     f.steps(5, 1.0);
-    GIANT_CHECK(std::abs(f.weather.shown()->precipitation - 0.5f) < 1e-3f);
+    GIANT_CHECK(std::abs(f.weather.shown()->precipitation - 0.125f) < 1e-3f);
     f.steps(6, 1.0);
     GIANT_CHECK(f.weather.shown()->precipitation == 1.0f);
     // It moves off: over its seconds, not at once.
@@ -138,7 +153,7 @@ GIANT_TEST("weather zones: a change comes in over its seconds, travels, and ends
     GIANT_CHECK(f.weather.shown()->precipitation == 1.0f);
     GIANT_CHECK(f.run("set_weather_zone", {{"name", "rain"}, {"enabled", false}, {"over_seconds", 4}}).ok);
     f.steps(2, 1.0);
-    GIANT_CHECK(std::abs(f.weather.shown()->precipitation - 0.5f) < 1e-3f);
+    GIANT_CHECK(std::abs(f.weather.shown()->precipitation - 0.125f) < 1e-3f);
     f.steps(3, 1.0);
     GIANT_CHECK(f.weather.shown()->precipitation == 0.0f);
     GIANT_CHECK(f.run("undo").ok);
@@ -218,6 +233,125 @@ GIANT_TEST("weather zones: asked again mid-change, remade in one frame, brought 
     GIANT_CHECK(std::abs(squall.falling_snow + squall.rest_density - squall.fog_density) < 1e-5f && squall.rest_falloff > squall.fog_falloff);
 }
 
+GIANT_TEST("weather zones: switched to the same weather everywhere and back, at once or over seconds") {
+    Fixture f;
+    GIANT_CHECK(f.run("set_weather", {{"preset", "fair"}}).ok);
+    GIANT_CHECK(f.run("set_weather_zone", {{"name", "pass"}, {"preset", "blizzard"}, {"x", 0}, {"z", 0}, {"radius", 500}, {"snow_cover", 0.5}}).ok);
+    f.step(0.1);
+    render::Sky sky;
+    sky.on = true;
+    const auto drawn = [&] {
+        weather_sky_zones(sky, f.weather, f.state.camera.position);
+        return sky.zone_count;
+    };
+    GIANT_CHECK(f.weather.shown()->precipitation == 1.0f && drawn() == 1 && sky.zones[0].strength == 1.0f);
+    // Off at once: the scene's weather and ground in the zone's middle, nothing to draw; the zone is kept, snowed on unseen.
+    auto r = f.run("use_weather_zones", {{"on", false}});
+    GIANT_CHECK(r.ok && r.value["on"] == false && r.value["count"] == 1 && r.value["view_in"] == 0 && r.value["zones"][0]["view_in"] == 0.0);
+    f.step(0.1);
+    GIANT_CHECK(*f.weather.shown() == *f.state.scene.weather && f.weather.ground().snow_cover == 0.0f && drawn() == 0);
+    GIANT_CHECK(f.weather.ground_at(0.0, 0.0).snow_cover == 0.0f);
+    const float before = f.weather.zones()[0].ground.snow_cover;
+    f.steps(600, 1.0);
+    GIANT_CHECK(f.weather.zones()[0].ground.snow_cover > before && f.weather.ground().snow_cover == 0.0f);
+    // The same again changes nothing, and is no step to undo; an undo has the zones back, a redo takes them.
+    GIANT_CHECK(f.run("use_weather_zones", {{"on", false}}).ok && f.run("undo").ok && !f.state.scene.weather_everywhere);
+    f.step(0.1);
+    GIANT_CHECK(f.weather.shown()->precipitation == 1.0f && drawn() == 1);
+    GIANT_CHECK(f.run("redo").ok && f.state.scene.weather_everywhere);
+    f.step(0.1);
+    // Back over four seconds: up without a jump, the drawn zone with it, turned round halfway.
+    GIANT_CHECK(f.run("use_weather_zones", {{"on", true}, {"over_seconds", 4}}).ok);
+    float last = 0.0f, most = 0.0f, thick = 0.0f, clouds = 0.0f, clouds_most = 0.0f;
+    // What a ray through the middle of the zone's snowfall loses, seen from outside.
+    const auto depth = [&] { return sky.zones[0].strength * (sky.zones[0].here.falling_snow - sky.outside.falling_snow) * 1000.0f; };
+    const float whole = [&] {
+        WeatherState other;
+        other.update(f.state.scene.weather, 0.1, {}, 1, f.state.scene.weather_zones);
+        weather_sky_zones(sky, other, {});
+        return depth();
+    }();
+    const auto watch = [&](int steps) {
+        for (int i = 0; i < steps; ++i) {
+            f.step(0.1);
+            most = std::max(most, std::abs(f.weather.zones_share() - last));
+            last = f.weather.zones_share();
+            GIANT_CHECK((drawn() == 1) == (last > 0.0f) && (last == 0.0f || sky.zones[0].strength == last));
+            if (last > 0.0f) thick = depth();
+            // (Its clouds evenly all the way: with the cube they closed in the last tenth.)
+            const float now = last <= 0.0f ? 0.0f : sky.zones[0].cloud_strength < 0.0f ? 1.0f : sky.zones[0].cloud_strength;
+            clouds_most = std::max(clouds_most, std::abs(now - clouds));
+            clouds = now;
+        }
+    };
+    watch(20);
+    GIANT_CHECK(std::abs(last - 0.125f) < 0.01f && f.weather.zones_on_remaining() > 1.9);
+    // Half way, a snowfall nothing is seen through when whole lets some light by, and hides some.
+    GIANT_CHECK(whole > 5.0f && thick < 2.0f && thick > 0.01f * whole);
+    GIANT_CHECK(std::abs(clouds - 0.5f) < 0.01f);
+    GIANT_CHECK(std::abs(f.run("get_weather_zones").value["zones"][0]["view_in"].get<float>() - 0.125f) < 0.01f);
+    GIANT_CHECK(f.run("use_weather_zones", {{"on", false}, {"over_seconds", 2}}).ok);
+    watch(10);
+    GIANT_CHECK(std::abs(last - 0.0156f) < 0.005f);
+    GIANT_CHECK(f.run("use_weather_zones", {{"on", true}, {"over_seconds", 2}}).ok);
+    watch(25);
+    GIANT_CHECK(clouds == 1.0f && clouds_most < 0.045f); // (0.0375 a step, coming back from a quarter in 2 s)
+    GIANT_CHECK(last == 1.0f && most < 0.12f && f.weather.zones_on_remaining() == 0.0 && f.weather.shown()->precipitation == 1.0f);
+    // Without a weather a change under way is over; so it is told.
+    GIANT_CHECK(f.run("use_weather_zones", {{"on", false}, {"over_seconds", 100}}).ok);
+    f.step(1.0);
+    GIANT_CHECK(f.weather.zones_on_remaining() > 0.0 && f.run("clear_weather").ok);
+    f.step(0.1);
+    GIANT_CHECK(f.weather.zones_on_remaining() == 0.0 && f.run("get_weather_zones").value["zones"][0]["view_in"] == 0.0);
+    GIANT_CHECK(f.run("use_weather_zones", {{"on", true}}).ok && f.run("set_weather", {{"preset", "fair"}}).ok);
+    f.step(0.1);
+    GIANT_CHECK(f.weather.zones_share() == 1.0f);
+    // A scene that opens with it off starts so, whatever was on its way.
+    GIANT_CHECK(f.run("use_weather_zones", {{"on", false}, {"over_seconds", 100}}).ok);
+    ++f.state.scene_generation;
+    f.step(0.1);
+    GIANT_CHECK(f.weather.zones_share() == 0.0f && f.weather.zones_on_remaining() == 0.0);
+    GIANT_CHECK(!f.run("use_weather_zones").ok && !f.run("use_weather_zones", {{"on", 1}}).ok && !f.run("use_weather_zones", {{"on", true}, {"over_seconds", -1}}).ok);
+}
+
+GIANT_TEST("weather zones: one coming up or going, turned round on its way, has no jump in its fog or its clouds") {
+    Fixture f;
+    GIANT_CHECK(f.run("set_weather", {{"preset", "fair"}}).ok);
+    f.step(0.1);
+    render::Sky sky;
+    sky.on = true;
+    float fog = 0.0f, clouds = 0.0f, fog_most = 0.0f, clouds_most = 0.0f;
+    const auto watch = [&](int steps) {
+        for (int i = 0; i < steps; ++i) {
+            f.step(0.1);
+            weather_sky_zones(sky, f.weather, {});
+            const bool there = sky.zone_count == 1;
+            const render::SkyZone& z = sky.zones[0];
+            const float fog_now = there ? z.strength * (z.here.fog_density - sky.outside.fog_density) : 0.0f;
+            const float clouds_now = !there ? 0.0f : z.cloud_strength < 0.0f ? z.strength : z.cloud_strength;
+            fog_most = std::max(fog_most, std::abs(fog_now - fog));
+            clouds_most = std::max(clouds_most, std::abs(clouds_now - clouds));
+            fog = fog_now;
+            clouds = clouds_now;
+        }
+    };
+    const auto order = [&](bool on, double seconds) {
+        return f.run("set_weather_zone", {{"name", "z"}, {"preset", "fog"}, {"x", 0}, {"z", 0}, {"radius", 500}, {"enabled", on}, {"over_seconds", seconds}}).ok;
+    };
+    GIANT_CHECK(order(true, 5.0));
+    watch(60);
+    const float whole = fog;
+    GIANT_CHECK(whole > 0.0f && clouds == 1.0f && clouds_most < 0.025f && fog_most < 0.12f * whole);
+    GIANT_CHECK(order(false, 5.0));
+    watch(20);
+    GIANT_CHECK(std::abs(clouds - 0.6f) < 0.02f);
+    GIANT_CHECK(order(true, 5.0));
+    watch(20);
+    GIANT_CHECK(order(false, 5.0));
+    watch(60);
+    GIANT_CHECK(fog == 0.0f && clouds == 0.0f && clouds_most < 0.05f && fog_most < 0.12f * whole);
+}
+
 GIANT_TEST("weather zones: thousands of random orders, jumps and steps leave a weather that could be set, for next to nothing") {
     Fixture f;
     GIANT_CHECK(f.run("set_weather", {{"preset", "rain"}}).ok);
@@ -227,7 +361,7 @@ GIANT_TEST("weather zones: thousands of random orders, jumps and steps leave a w
     const auto unit = [](float v) { return v >= 0.0f && v <= 1.0f; };
     for (int i = 0; i < 4000; ++i) {
         const std::string name = "z" + std::to_string(rng() % 24);
-        switch (rng() % 12) {
+        switch (rng() % 13) {
         case 0: (void)f.run("remove_weather_zone", {{"name", name}}); break;
         case 1: (void)f.run("undo"); break;
         case 2: (void)f.run("redo"); break;
@@ -236,6 +370,7 @@ GIANT_TEST("weather zones: thousands of random orders, jumps and steps leave a w
         case 5: if (rng() % 8 == 0) (void)f.run("clear_weather"); break;
         case 6: (void)f.run("set_weather_zone", {{"name", name}, {"enabled", rng() % 2 == 0}, {"over_seconds", pick(0, 3)}}); break;
         case 7: ++f.state.scene_generation; break;
+        case 8: (void)f.run("use_weather_zones", {{"on", rng() % 2 == 0}, {"over_seconds", pick(-1, 3) < 0 ? 0.0 : 2.0}}); break;
         default:
             (void)f.run("set_weather_zone", {{"name", name}, {"preset", std::string(names[rng() % names.size()])}, {"x", pick(-2000, 2000)},
                                        {"z", pick(-2000, 2000)}, {"radius", pick(10, 3000)}, {"strength", pick(0, 1)}, {"over_seconds", pick(-1, 3) < 0 ? 0.0 : 2.0}});
@@ -252,6 +387,7 @@ GIANT_TEST("weather zones: thousands of random orders, jumps and steps leave a w
                 GIANT_CHECK(unit(g.wetness) && unit(g.snow_cover) && unit(g.ice));
             }
         }
+        GIANT_CHECK(unit(f.weather.zones_share()));
         const world::Ground g = f.weather.ground();
         GIANT_CHECK(unit(g.wetness) && unit(g.snow_cover) && unit(g.ice));
         const world::Ground here = f.weather.ground_at(f.state.camera.position.x, f.state.camera.position.z);
@@ -260,6 +396,7 @@ GIANT_TEST("weather zones: thousands of random orders, jumps and steps leave a w
     // Left alone, every zone arrives where the scene has it.
     if (!f.state.scene.weather) GIANT_CHECK(f.run("set_weather", {{"preset", "fair"}}).ok);
     f.steps(10, 1.0);
+    GIANT_CHECK(f.weather.zones_share() == (f.state.scene.weather_everywhere ? 0.0f : 1.0f));
     for (usize z = 0; z < f.weather.zones().size(); ++z) {
         const world::WeatherZone& to = f.state.scene.weather_zones[z];
         const world::WeatherZone& is = f.weather.zones()[z].zone;

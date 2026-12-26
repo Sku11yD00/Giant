@@ -6,16 +6,19 @@
 #include "../terrain_brush_tool.h"
 #include "../viewport_pick.h"
 #include "../physics_state.h"
+#include "../rope_state.h"
 #include "../play_state.h"
 #include "../people_routines.h"
 #include "../people_senses.h"
 #include "../people_travel.h"
 #include "../clock_state.h"
+#include "../game_saves.h"
 #include "../weather_state.h"
 #include "../world_streaming.h"
 
 #include "giant/core/log.h"
 #include "giant/sim/swing.h"
+#include "giant/world/prefab.h"
 #include "giant/world/ground_recipe.h"
 #include "giant/world/people.h"
 #include "giant/world/scatter_graph.h"
@@ -41,6 +44,7 @@
 #include "giant/core/assert.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cfloat>
 #include <cstdio>
 #include <cstring>
@@ -233,16 +237,35 @@ void EditorPanels::draw(const FrameInfo& frame) {
     m_frame = frame;
     EditorLayout& layout = m_state.layout;
     // The bars first: the dock space fills what they leave.
+    using Clock = std::chrono::steady_clock;
+    const auto ms_since = [](Clock::time_point t) { return std::chrono::duration<float, std::milli>(Clock::now() - t).count(); };
+    Clock::time_point from_bar = Clock::now();
+    const auto bar_done = [&](std::string_view name) {
+        layout.note_ui_ms(name, ms_since(from_bar));
+        from_bar = Clock::now();
+    };
     draw_menu_bar();
+    bar_done("(menu bar)");
     draw_toolbar();
+    bar_done("(toolbar)");
     draw_status_bar();
+    bar_done("(status bar)");
     draw_rail();
+    bar_done("(side rail)");
+    // (Asked before the dock space is drawn, which gives it this window's size.)
+    DockFrame kept_docks;
+    if (!m_layout_built && layout.settings_read() && !layout.dock_frame().valid()) {
+        // A layout kept before its sizes were known: made for a window about a bar or three higher.
+        kept_dockspace_size(kept_docks.width, kept_docks.height);
+        kept_docks.em = ImGui::GetStyle().FontSizeBase * layout.ui_scale(kept_docks.height * 1.08f);
+    }
     const ImGuiID dockspace =
         ImGui::DockSpaceOverViewport(0, nullptr, ImGuiDockNodeFlags_PassthruCentralNode);
-    if (const std::optional<std::string> preset = layout.take_dock_request()) {
-        build_default_layout(dockspace);
-    } else if (!m_layout_built && !layout.settings_read()) {
-        build_default_layout(dockspace); // first run, or a layout from before these panels
+    const bool asked = layout.take_dock_request().has_value();
+    if (asked || (!m_layout_built && !layout.settings_read())) {
+        build_default_layout(dockspace); // asked for, a first run, or a layout from before these panels
+    } else {
+        follow_window(dockspace, kept_docks);
     }
     m_layout_built = true;
     ImVec2 view_min(0.0f, 0.0f);
@@ -250,8 +273,10 @@ void EditorPanels::draw(const FrameInfo& frame) {
     if (const ImGuiDockNode* central = ImGui::DockBuilderGetCentralNode(dockspace)) {
         view_min = central->Pos;
         view_max = ImVec2(central->Pos.x + central->Size.x, central->Pos.y + central->Size.y);
+        const Clock::time_point view_from = Clock::now();
         m_viewport.draw(view_min.x, view_min.y, view_max.x, view_max.y);
         draw_play_ring(view_min.x, view_min.y, view_max.x, view_max.y);
+        layout.note_ui_ms("(viewport)", ms_since(view_from));
     }
     {
         const ImVec2 all = ImGui::GetIO().DisplaySize;
@@ -264,8 +289,10 @@ void EditorPanels::draw(const FrameInfo& frame) {
     }
     if (!m_state.game_mode) {
         const PanelSpec* graph_panel = layout.find(ScatterGraphPanel::k_name);
+        const Clock::time_point overlays_from = Clock::now();
         m_scatter_graph.draw_overlay(graph_panel != nullptr && graph_panel->open);
         draw_path_pen();
+        layout.note_ui_ms("(viewport tools)", ms_since(overlays_from));
     }
 
     // Global shortcuts, unless a text field has the keyboard.
@@ -299,20 +326,29 @@ void EditorPanels::draw(const FrameInfo& frame) {
     }
     for (PanelSpec& panel : layout.panels()) {
         if (!panel.open) continue;
+        const Clock::time_point from = Clock::now();
         const bool shown = ImGui::Begin(panel.name.c_str(), &panel.open, panel.window_flags);
         // Its tab (or title bar) explains the panel when hovered (Begin leaves it as the last item).
         item_help(panel.name, panel.about);
         if (shown) {
+            // Sliders leave the label at their right its room, however narrow the panel.
+            ImGui::PushItemWidth(labelled_width(ImGui::GetContentRegionAvail().x, ImGui::GetFontSize()));
             if (panel.draw) panel.draw();
+            ImGui::PopItemWidth();
         } else if (panel.hidden) {
             panel.hidden();
         }
         ImGui::End();
+        layout.note_ui_ms(panel.name, ms_since(from));
     }
     // (A preview the timeline holds ends with its panel, or another scene.)
     const PanelSpec* timeline_panel = layout.find(TimelinePanel::k_name);
     m_timeline.follow(timeline_panel != nullptr && timeline_panel->open);
-    m_quick.draw(view_min.x, view_min.y, view_max.x, view_max.y); // over the panels
+    {
+        const Clock::time_point quick_from = Clock::now();
+        m_quick.draw(view_min.x, view_min.y, view_max.x, view_max.y); // over the panels
+        layout.note_ui_ms("(find anything)", ms_since(quick_from)); // and the asset drawer
+    }
     // A panel shown since (show_panel, show_assets): its tab in front, over the fresh layout's choice in its place,
     // until it has stayed in front a few frames (a tab bar picks each tab newly added to it).
     for (std::string& name : m_state.layout.take_to_front()) {
@@ -542,6 +578,26 @@ void EditorPanels::draw_chat_request(const ChatGate::Request& request) {
     }
 }
 
+namespace {
+
+// What the docked places have to fit now.
+DockFrame dock_frame_now() {
+    // (What this frame's bars leave: WorkSize has last frame's, and on the first none at all.)
+    const ImVec2 size = static_cast<const ImGuiViewportP*>(ImGui::GetMainViewport())->GetBuildWorkRect().GetSize();
+    return {size.x, size.y, ImGui::GetFontSize()};
+}
+
+} // namespace
+
+void EditorPanels::follow_window(unsigned int dockspace_id, const DockFrame& kept) {
+    DockFrame made_for = m_state.layout.dock_frame();
+    const ImVec2 window = ImGui::GetMainViewport()->Size;
+    if (m_dock_follower.follow(dockspace_id, made_for, dock_frame_now(), kept, window.x, window.y, ImGui::GetTime())) {
+        ImGui::MarkIniSettingsDirty();
+    }
+    m_state.layout.set_dock_frame(made_for);
+}
+
 void EditorPanels::build_default_layout(unsigned int dockspace_id) {
     // Columns left and right of the viewport, a strip under it; each column parts in two (top and
     // bottom) only where both halves have an open panel, so no empty space is left.
@@ -553,11 +609,15 @@ void EditorPanels::build_default_layout(unsigned int dockspace_id) {
     };
     ImGui::DockBuilderRemoveNode(dockspace_id);
     ImGui::DockBuilderAddNode(dockspace_id, ImGuiDockNodeFlags_DockSpace);
-    ImGui::DockBuilderSetNodeSize(dockspace_id, ImGui::GetMainViewport()->WorkSize);
+    const DockFrame frame = dock_frame_now();
+    ImGui::DockBuilderSetNodeSize(dockspace_id, ImVec2(frame.width, frame.height));
+    const DockSizes sizes = default_dock_sizes(frame);
+    m_state.layout.set_dock_frame(frame);
     ImGuiID center = dockspace_id;
     ImGuiID slots[6] = {};
     if (any_open(DockSlot::left) || any_open(DockSlot::left_bottom)) {
         const ImGuiID left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.2f, nullptr, &center);
+        ImGui::DockBuilderGetNode(left)->SizeRef.x = sizes.left;
         slots[static_cast<int>(DockSlot::left)] = left;
         slots[static_cast<int>(DockSlot::left_bottom)] = left;
         if (any_open(DockSlot::left) && any_open(DockSlot::left_bottom)) {
@@ -568,6 +628,7 @@ void EditorPanels::build_default_layout(unsigned int dockspace_id) {
     }
     if (any_open(DockSlot::right) || any_open(DockSlot::right_bottom)) {
         const ImGuiID right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.26f, nullptr, &center);
+        ImGui::DockBuilderGetNode(right)->SizeRef.x = sizes.right;
         slots[static_cast<int>(DockSlot::right)] = right;
         slots[static_cast<int>(DockSlot::right_bottom)] = right;
         if (any_open(DockSlot::right) && any_open(DockSlot::right_bottom)) {
@@ -577,7 +638,9 @@ void EditorPanels::build_default_layout(unsigned int dockspace_id) {
         }
     }
     if (any_open(DockSlot::bottom)) {
-        slots[static_cast<int>(DockSlot::bottom)] = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.26f, nullptr, &center);
+        const ImGuiID bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.26f, nullptr, &center);
+        ImGui::DockBuilderGetNode(bottom)->SizeRef.y = sizes.bottom;
+        slots[static_cast<int>(DockSlot::bottom)] = bottom;
     }
     bool front_chosen[6] = {};
     m_front_tabs.clear();
@@ -716,7 +779,7 @@ void EditorPanels::draw_menu_bar() {
     // (The menu bar's right margin: as BeginMenuBar keeps it.)
     const float name_x = ImGui::GetWindowWidth() - name_w - std::max(style.WindowPadding.x, style.ItemSpacing.x);
     draw_find_box(name_x - style.ItemSpacing.x * 2.0f);
-    ImGui::SameLine(std::max(ImGui::GetCursorPosX(), name_x));
+    ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), name_x)); // (not SameLine(x): that counts from the bar's group)
     ImGui::BeginGroup();
     ImGui::TextColored(look().text2, "%s", name.c_str());
     if (dirty) {
@@ -968,9 +1031,9 @@ struct ToolChoice {
 };
 constexpr std::array<ToolChoice, 4> k_tools = {{
     {ViewportTool::Kind::pick, icons::mouse_pointer_2, "Pick", "Click a thing in the viewport to pick it. No handles.", "Q"},
-    {ViewportTool::Kind::move, icons::move, "Move", "Arrows on what is picked: drag one to move it along it.", "W"},
-    {ViewportTool::Kind::turn, icons::rotate_cw, "Turn", "Rings on what is picked: drag one to turn it.", "E"},
-    {ViewportTool::Kind::size, icons::scale_3d, "Size", "Boxes on what is picked: drag one to make it bigger or smaller.", "R"},
+    {ViewportTool::Kind::position, icons::move, "Position", "Arrows on what is picked: drag one to change its position along it.", "W"},
+    {ViewportTool::Kind::rotation, icons::rotate_cw, "Rotation", "Rings on what is picked: drag one to change its rotation.", "E"},
+    {ViewportTool::Kind::scale, icons::scale_3d, "Scale", "Boxes on what is picked: drag one to change its scale (bigger or smaller).", "R"},
 }};
 
 } // namespace
@@ -998,11 +1061,11 @@ void EditorPanels::draw_toolbar() {
         }
         bar_divider();
         {
-            const bool sizing = tool.kind == ViewportTool::Kind::size;
+            const bool sizing = tool.kind == ViewportTool::Kind::scale;
             ImGui::BeginDisabled(sizing || tool.kind == ViewportTool::Kind::pick);
             const bool local = tool.local || sizing; // (size handles: always the thing's own)
             if (bar_button(local ? icons::box : icons::globe, local ? "Local" : "World", "axes", false, local ? "Local axes" : "World axes",
-                           sizing ? "Size handles always follow the thing's own axes."
+                           sizing ? "Scale handles always follow the thing's own axes."
                                   : "Click to switch: handles along the world's axes, or the thing's own (Local).")) {
                 run("set_viewport_tool", {{"local", !tool.local}});
             }
@@ -1010,24 +1073,50 @@ void EditorPanels::draw_toolbar() {
         }
         ImGui::SameLine(0.0f, tight);
         if (bar_button(icons::magnet, nullptr, "snap", tool.snap, "Snap",
-                       "Drag in even steps (the step is beside it). Holding Ctrl while dragging does the opposite: free when snapping, in steps when not.")) {
+                       "Place things exactly: moves and drops land on one world grid (the step beside it), pieces click flush with "
+                       "the walls, floors and roofs near them, turns land on whole steps. Holding Ctrl while dragging does the "
+                       "opposite. Right-click for the grid's settings.")) {
             run("set_viewport_tool", {{"snap", !tool.snap}});
+        }
+        if (ImGui::BeginPopupContextItem("snap settings")) {
+            if (ImGui::MenuItem("Snap to pieces", nullptr, tool.snap_pieces)) run("set_viewport_tool", {{"snap_pieces", !tool.snap_pieces}});
+            item_help("Snap to pieces", "A moved thing clicks flush with the faces of things near it, so modular pieces meet edge to edge.");
+            if (ImGui::MenuItem("Show grid", nullptr, tool.show_grid)) run("set_viewport_tool", {{"show_grid", !tool.show_grid}});
+            item_help("Show grid", "Draw the grid under what is moved or dropped while snapping.");
+            float reach = tool.snap_reach;
+            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
+            if (ImGui::DragFloat("Reach", &reach, 0.01f, 0.01f, 10.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp)) {
+                run("set_viewport_tool", {{"snap_reach", reach}});
+            }
+            item_help("Reach", "How close a piece must come to another before it clicks flush with it.");
+            ImGui::SeparatorText("Lands on the grid");
+            constexpr GridAnchor k_anchors[] = {GridAnchor::automatic, GridAnchor::pivot, GridAnchor::corner};
+            constexpr const char* k_anchor_labels[] = {"Automatic", "Origin", "Box corner"};
+            for (usize i = 0; i < std::size(k_anchors); ++i) {
+                if (ImGui::RadioButton(k_anchor_labels[i], tool.grid_anchor == k_anchors[i])) {
+                    run("set_viewport_tool", {{"grid_anchor", to_string(k_anchors[i])}});
+                }
+            }
+            item_help("Lands on the grid", "Automatic: a piece's origin where it sits on a corner or edge of the piece (as modular kits "
+                                           "are made), else the piece's lowest corner. Origin: always its origin. Box corner: always its "
+                                           "lowest corner.");
+            ImGui::EndPopup();
         }
         ImGui::SameLine(0.0f, tight);
         {
             ImGui::SetNextItemWidth(ImGui::GetFontSize() * 4.0f);
-            float step = tool.kind == ViewportTool::Kind::turn ? tool.snap_turn : tool.kind == ViewportTool::Kind::size ? tool.snap_size : tool.snap_move;
-            const char* field = tool.kind == ViewportTool::Kind::turn ? "snap_turn" : tool.kind == ViewportTool::Kind::size ? "snap_size" : "snap_move";
+            float step = tool.kind == ViewportTool::Kind::rotation ? tool.snap_rotation : tool.kind == ViewportTool::Kind::scale ? tool.snap_scale : tool.snap_position;
+            const char* field = tool.kind == ViewportTool::Kind::rotation ? "snap_rotation" : tool.kind == ViewportTool::Kind::scale ? "snap_scale" : "snap_position";
             bool changed = false;
-            if (tool.kind == ViewportTool::Kind::turn) {
+            if (tool.kind == ViewportTool::Kind::rotation) {
                 changed = ImGui::DragFloat("##step", &step, 0.5f, 1.0f, 90.0f, "%.0f deg", ImGuiSliderFlags_AlwaysClamp);
-            } else if (tool.kind == ViewportTool::Kind::size) {
+            } else if (tool.kind == ViewportTool::Kind::scale) {
                 changed = ImGui::DragFloat("##step", &step, 0.01f, 0.01f, 10.0f, "x%.2f", ImGuiSliderFlags_AlwaysClamp);
             } else {
                 changed = ImGui::DragFloat("##step", &step, 0.05f, 0.01f, 100.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
             }
             if (changed) run("set_viewport_tool", {{field, step}});
-            item_help("Snap step", "How far each step goes while snapping: metres moving, degrees turning, a part of the size sizing. "
+            item_help("Snap step", "How far each step goes while snapping: metres for position, degrees for rotation, a part of the scale for scale. "
                                    "Drag sideways or double-click to type.");
         }
         bar_divider();
@@ -1247,8 +1336,9 @@ void EditorPanels::draw_status_bar() {
                 m_frame_numbers = frame_numbers_text(n);
             }
             const char* numbers = m_frame_numbers.c_str();
-            ImGui::SameLine(std::max(ImGui::GetCursorPosX() + ImGui::GetStyle().ItemSpacing.x * 2.0f,
-                                     ImGui::GetContentRegionMax().x - ImGui::CalcTextSize(numbers).x));
+            // (Not SameLine(x): that counts from the bar's group, and put the last letters at the window's edge.)
+            ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX() + ImGui::GetStyle().ItemSpacing.x * 2.0f,
+                                          ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - ImGui::CalcTextSize(numbers).x));
             ImGui::TextDisabled("%s", numbers);
             item_help("This frame", "UI: the panels' time on the main thread. GPU: the graphics card's frame. VRAM: video memory "
                                     "used of what the card offers. Then the whole frame, averaged, and frames a second. "
@@ -1339,14 +1429,14 @@ void EditorPanels::draw_scatter() {
                                "%.2f", ImGuiSliderFlags_Logarithmic)) {
             set("spacing", std::clamp(spacing, fewest, world::k_max_scatter_spacing));
         }
+        bool bare = l.keep_off_paths;
+        if (ImGui::Checkbox("Keep off trails and roads", &bare)) set("keep_off_paths", bare);
+        item_help("Off the ground recipe's trails and roads, and off the poles and wires along them (a graph that looks at paths itself is left alone)");
         if (l.dense) {
             ImGui::TextDisabled("Dense: grown by the GPU round the camera");
             bool dry = l.keep_out_of_water;
             if (ImGui::Checkbox("Keep out of water", &dry)) set("keep_out_of_water", dry);
             item_help("Off ground under lakes, rivers and the sea (no cost without water)");
-            bool bare = l.keep_off_paths;
-            if (ImGui::Checkbox("Keep off trails and roads", &bare)) set("keep_off_paths", bare);
-            item_help("Off the ground recipe's trails and roads (no cost without any)");
             const bool outlined = l.outline.size() >= 3;
             if (l.area || outlined || !l.erase.empty()) {
                 ImGui::TextDisabled("%s%s%zu erased dabs", l.area ? "Inside an area; " : "", outlined ? "inside an outline; " : "",
@@ -1459,6 +1549,7 @@ void EditorPanels::draw_water() {
         float turbidity = w.turbidity;
         if (ImGui::SliderFloat("Murk", &turbidity, 0.0f, 1.0f, "%.2f")) set("turbidity", std::clamp(turbidity, 0.0f, 1.0f));
         float color[3] = {w.color.x, w.color.y, w.color.z};
+        room_for_numbers("Colour");
         if (ImGui::ColorEdit3("Colour", color)) {
             set("color", {std::clamp(color[0], 0.0f, 1.0f), std::clamp(color[1], 0.0f, 1.0f), std::clamp(color[2], 0.0f, 1.0f)});
         }
@@ -1588,7 +1679,8 @@ void EditorPanels::draw_terrain_layers() {
                            {"max_height", l.max_height},
                            {"height_blend", l.height_blend},
                            {"relief_map", l.relief_map},
-                           {"relief", l.relief}});
+                           {"relief", l.relief},
+                           {"ground", world::to_string(l.ground)}});
         }
         return out;
     };
@@ -1612,6 +1704,7 @@ void EditorPanels::draw_terrain_layers() {
                 set(std::move(list));
             };
             float color[3] = {l.base_color.x, l.base_color.y, l.base_color.z};
+            room_for_numbers("Colour");
             if (ImGui::ColorEdit3("Colour", color, ImGuiColorEditFlags_Float)) {
                 field("base_color", triple_json(Vec3{std::clamp(color[0], 0.0f, 1.0f), std::clamp(color[1], 0.0f, 1.0f),
                                                      std::clamp(color[2], 0.0f, 1.0f)}));
@@ -1644,6 +1737,29 @@ void EditorPanels::draw_terrain_layers() {
             if (ImGui::IsItemHovered()) {
                 ImGui::SetTooltip("Near by the images lie in irregular patches (turned, moved), so the same stone does not\n"
                                   "stand in rows. Off for ground with a direction: wind ripples, paving. Needs far tiling on.");
+            }
+            {
+                // What the ground is to a foot: automatic (as found from the images), or set.
+                static constexpr world::GroundKind k_kinds[] = {world::GroundKind::automatic, world::GroundKind::rock,
+                                                                world::GroundKind::gravel,    world::GroundKind::dirt,
+                                                                world::GroundKind::grass,     world::GroundKind::sand,
+                                                                world::GroundKind::mud,       world::GroundKind::snow};
+                const std::string shown = l.ground == world::GroundKind::automatic
+                                              ? std::string("automatic (") + world::to_string(world::ground_kind_of(l)) + ")"
+                                              : std::string(world::to_string(l.ground));
+                if (ImGui::BeginCombo("Ground", shown.c_str())) {
+                    for (const world::GroundKind k : k_kinds) {
+                        if (ImGui::Selectable(world::to_string(k), k == l.ground)) field("ground", world::to_string(k));
+                    }
+                    ImGui::EndCombo();
+                }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("What this ground is to a foot pressed into it: how deep footprints sink (snow deepest,\n"
+                                      "then mud, sand, dirt, grass, gravel; rock takes none), the rim pushed up round them\n"
+                                      "(mud's highest) and how soft their edges are (sand's softest). Automatic: from the\n"
+                                      "images' file names, else pale grey ground is snow, else dirt. Wet weather turns it\n"
+                                      "toward mud and lying snow toward snow on top of this.");
+                }
             }
             if (!l.relief_map.empty()) {
                 float relief = l.relief;
@@ -1947,6 +2063,7 @@ void EditorPanels::draw_ground_recipe() {
                         // The road mesh's look (its maps: the set_ground_recipe command's road.maps).
                         const Vec3 shown = m_road_color_step == static_cast<int>(i) ? m_road_color : s.road_color;
                         float color[3] = {shown.x, shown.y, shown.z};
+                        room_for_numbers("Road colour");
                         if (ImGui::ColorEdit3("Road colour", color, ImGuiColorEditFlags_Float)) {
                             m_road_color = {color[0], color[1], color[2]};
                             m_road_color_step = static_cast<int>(i);
@@ -2071,18 +2188,18 @@ void EditorPanels::draw_ground_recipe() {
         set(std::move(list));
     };
     if (ImGui::SmallButton("+ Noise")) add({{"kind", "noise"}, {"amount", 4.0}, {"wavelength", 96.0}});
-    ImGui::SameLine();
+    beside(button_width("+ Terrace"));
     if (ImGui::SmallButton("+ Terrace")) add({{"kind", "terrace"}, {"amount", 4.0}});
-    ImGui::SameLine();
+    beside(button_width("+ Raise"));
     if (ImGui::SmallButton("+ Raise")) add({{"kind", "raise"}, {"amount", 1.0}});
-    ImGui::SameLine();
+    beside(button_width("+ Erode"));
     if (ImGui::SmallButton("+ Erode")) {
         // Rain over 256 m round the camera, as a start.
         const DVec3 c = m_state.camera.position;
         add({{"kind", "erode"}, {"amount", 1.0}, {"falloff", 16.0},
              {"outline", {{c.x - 128.0, c.z - 128.0}, {c.x + 128.0, c.z - 128.0}, {c.x + 128.0, c.z + 128.0}, {c.x - 128.0, c.z + 128.0}}}});
     }
-    ImGui::SameLine();
+    beside(button_width("+ Flatten"));
     if (ImGui::SmallButton("+ Flatten")) {
         // To the ground under the camera, as a start.
         const DVec3 c = m_state.camera.position;
@@ -2092,7 +2209,7 @@ void EditorPanels::draw_ground_recipe() {
     // numbers are the step's own after; set_ground_recipe over MCP places it exactly).
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.55f);
     ImGui::InputTextWithHint("##map", "height map file (.png, .r16, .raw, .pgm)", m_recipe_file.data(), m_recipe_file.size());
-    ImGui::SameLine();
+    beside(button_width("+ Import"));
     ImGui::BeginDisabled(m_recipe_file[0] == '\0');
     const auto map = [&](const char* kind) {
         const DVec3 c = m_state.camera.position;
@@ -2100,7 +2217,7 @@ void EditorPanels::draw_ground_recipe() {
              {"from", {c.x - 512.0, c.z - 512.0}}, {"to", {c.x + 512.0, c.z + 512.0}}});
     };
     if (ImGui::SmallButton("+ Import")) map("import");
-    ImGui::SameLine();
+    beside(button_width("+ Stamp"));
     if (ImGui::SmallButton("+ Stamp")) map("stamp");
     ImGui::EndDisabled();
     ImGui::EndDisabled();
@@ -2130,7 +2247,7 @@ void EditorPanels::draw_outliner() {
         run("delete_entities", {{"ids", {m_state.selected}}});
     }
     ImGui::EndDisabled();
-    ImGui::SameLine();
+    beside(button_width("Selected to kit"));
     {
         const world::Entity* selected = m_state.scene.find(m_state.selected);
         ImGui::BeginDisabled(selected == nullptr || selected->shape == world::Shape::kit);
@@ -2144,7 +2261,7 @@ void EditorPanels::draw_outliner() {
         // Prefabs: the selected entity made one, or, in an instance, its changes applied to every
         // instance, undone, or unlinked.
         const bool linked = selected != nullptr && !selected->prefab.name.empty();
-        ImGui::SameLine();
+        beside(button_width("Selected to prefab"));
         ImGui::BeginDisabled(selected == nullptr || linked || selected->person != 0);
         if (ImGui::SmallButton("Selected to prefab")) {
             usize n = m_state.scene.prefabs.size() + 1;
@@ -2160,13 +2277,13 @@ void EditorPanels::draw_outliner() {
         ImGui::EndDisabled();
         if (linked) {
             ImGui::TextDisabled("In prefab \"%s\"", selected->prefab.name.c_str());
-            ImGui::SameLine();
             const world::EntityId id = m_state.selected;
             // (This entity's changes alone: another's in the instance stay its own.)
+            beside(button_width("Apply to all"));
             if (ImGui::SmallButton("Apply to all")) run("apply_prefab", {{"id", id}, {"ids", {id}}});
-            ImGui::SameLine();
+            beside(button_width("Revert"));
             if (ImGui::SmallButton("Revert")) run("revert_prefab", {{"id", id}});
-            ImGui::SameLine();
+            beside(button_width("Unpack"));
             if (ImGui::SmallButton("Unpack")) run("unpack_prefab", {{"id", id}});
         }
     }
@@ -2174,23 +2291,39 @@ void EditorPanels::draw_outliner() {
     const auto& entities = m_state.scene.entities();
     // Those the search finds, worked out again only when the search, the scene or its size changed
     // (an open world may hold a great many: not every frame).
-    const std::string filter = m_outliner_filter.data();
+    const std::string_view filter(m_outliner_filter.data());
     // (A rename, or one gone and another come in one step, is a change: commands' count. Cells streamed
     // in or out change the size.)
     // (At most four times a second for those: cells streaming in change the size each frame.)
     const bool other = entities.size() != m_outliner_rows_of || m_state.scene_generation != m_outliner_rows_scene ||
                        m_commands.changes() != m_outliner_rows_changes;
-    if (filter != m_outliner_rows_filter || (other && ImGui::GetTime() - m_outliner_rows_at >= 0.25)) {
+    const bool new_search = filter != m_outliner_rows_filter;
+    if (new_search || (other && !m_outliner_searching && ImGui::GetTime() - m_outliner_rows_at >= 0.25)) {
         m_outliner_rows_at = ImGui::GetTime();
         m_outliner_rows_filter = filter;
         m_outliner_rows_of = entities.size();
         m_outliner_rows_scene = m_state.scene_generation;
         m_outliner_rows_changes = m_commands.changes();
-        m_outliner_rows.clear();
-        if (!filter.empty()) {
-            for (usize i = 0; i < entities.size(); ++i) {
-                if (contains_ignoring_case(entities[i].name, filter)) m_outliner_rows.push_back(entities[i].id);
-            }
+        m_outliner_finding.clear();
+        m_outliner_find_at = 0;
+        m_outliner_searching = !filter.empty();
+        // A new search shows its finds as they come; a search again (the scene changed) keeps showing the
+        // last one's until it is through.
+        if (new_search) m_outliner_rows.clear();
+    }
+    if (m_outliner_searching) {
+        // At most a fifth of a millisecond a frame (the clock read every 1,024 names).
+        const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds(200);
+        usize& at = m_outliner_find_at;
+        at = std::min(at, entities.size()); // (fewer since: the rest is looked at again next time)
+        while (at < entities.size()) {
+            if (contains_ignoring_case(entities[at].name, m_outliner_rows_filter)) m_outliner_finding.push_back(entities[at].id);
+            if ((++at & 1023u) == 0 && std::chrono::steady_clock::now() >= until) break;
+        }
+        if (at >= entities.size()) {
+            m_outliner_rows.swap(m_outliner_finding);
+            m_outliner_finding.clear();
+            m_outliner_searching = false;
         }
     }
     const usize shown = filter.empty() ? entities.size() : m_outliner_rows.size();
@@ -2260,7 +2393,9 @@ void EditorPanels::draw_outliner() {
 void EditorPanels::draw_properties() {
     const world::Entity* e = m_state.scene.find(m_state.selected);
     if (e == nullptr) {
+        ImGui::PushTextWrapPos(0.0f);
         ImGui::TextDisabled("Nothing picked. Pick something in the Outliner to see its settings here.");
+        ImGui::PopTextWrapPos();
         return;
     }
     const ai::Json id = e->id;
@@ -2278,6 +2413,7 @@ void EditorPanels::draw_properties() {
     if (cards.begin("Transform", icons::move, {"Position", "Rotation", "Scale"})) {
         double position[3] = {e->transform.position.x, e->transform.position.y,
                               e->transform.position.z};
+        room_for_numbers("Position");
         if (ImGui::DragScalarN("Position", ImGuiDataType_Double, position, 3, 0.05f, nullptr, nullptr,
                                "%.3f")) {
             set("position", {position[0], position[1], position[2]});
@@ -2287,11 +2423,13 @@ void EditorPanels::draw_properties() {
         if (Cards::reset_dot(std::abs(r.pitch) + std::abs(r.yaw) + std::abs(r.roll) > 1e-3f, "Rotation")) {
             set("rotation", {{"pitch", 0.0}, {"yaw", 0.0}, {"roll", 0.0}});
         }
+        room_for_numbers("Rotation");
         if (ImGui::DragFloat3("Rotation", rotation, 0.5f, -360.0f, 360.0f, "%.1f")) {
             set("rotation", {{"pitch", rotation[0]}, {"yaw", rotation[1]}, {"roll", rotation[2]}});
         }
         float scale[3] = {e->transform.scale.x, e->transform.scale.y, e->transform.scale.z};
         if (Cards::reset_dot(!same3(e->transform.scale, Vec3{1.0f, 1.0f, 1.0f}), "Scale")) set("scale", {1.0, 1.0, 1.0});
+        room_for_numbers("Scale");
         if (ImGui::DragFloat3("Scale", scale, 0.02f, 0.0001f, 1e6f, "%.3f")) {
             for (float& v : scale) {
                 v = std::max(v, 0.0001f);
@@ -2336,11 +2474,12 @@ void EditorPanels::draw_properties() {
             }
             if (const world::Kit* kit = m_state.scene.find_kit(e->kit)) {
                 ImGui::TextDisabled("%zu pieces (their own materials)", kit->pieces.size());
+                if (!kit->other_cuts.empty()) ImGui::TextDisabled("Breaks in one of %zu ways", kit->other_cuts.size() + 1);
             }
         }
         if (e->shape == world::Shape::decal) {
             int mask = static_cast<int>(e->decal.shape);
-            const char* const masks[] = {"disc", "rectangle", "ring", "splat", "cracks"};
+            const char* const masks[] = {"disc", "rectangle", "ring", "splat", "cracks", "image"};
             if (ImGui::Combo("Stamp", &mask, masks, IM_ARRAYSIZE(masks))) {
                 set("decal", {{"shape", masks[mask]}});
             }
@@ -2389,6 +2528,7 @@ void EditorPanels::draw_properties() {
         }
         if (e->shape == world::Shape::rope) {
             float end[3] = {e->rope.end.x, e->rope.end.y, e->rope.end.z};
+            room_for_numbers("Other end");
             if (ImGui::DragFloat3("Other end", end, 0.02f, -100.0f, 100.0f, "%.2f m")) {
                 world::RopeSettings tried = e->rope;
                 tried.end = {end[0], end[1], end[2]};
@@ -2415,6 +2555,31 @@ void EditorPanels::draw_properties() {
             if (ImGui::SliderFloat("Weight", &rope_weight, 0.01f, 50.0f, "%.2f kg/m", ImGuiSliderFlags_Logarithmic)) {
                 set("rope", {{"weight", std::clamp(rope_weight, 0.01f, 50.0f)}});
             }
+            for (const bool start : {true, false}) {
+                const world::RopeTie& tie = start ? e->rope.tie_start : e->rope.tie_end;
+                const char* const key = start ? "tie_start" : "tie_end";
+                ImGui::PushID(key);
+                const char* const which = start ? "First end" : "Other end";
+                if (!tie.tied()) {
+                    if (ImGui::Button("Tie to what it is at")) set("rope", {{key, ai::Json::object()}});
+                    ImGui::SameLine();
+                    ImGui::TextDisabled("%s: not tied", which);
+                } else {
+                    // (Hidden, or not followed yet: looked for in the scene.)
+                    world::EntityId to = m_state.ropes != nullptr ? m_state.ropes->tied_to(e->id)[start ? 0 : 1] : 0;
+                    if (to == 0) to = world::tied_to(m_state.scene, *e, tie);
+                    const world::Entity* thing = m_state.scene.find(to);
+                    if (ImGui::Button("Untie")) set("rope", {{key, nullptr}});
+                    ImGui::SameLine();
+                    if (thing == nullptr) ImGui::TextDisabled("%s: tied to a thing that is gone", which);
+                    else ImGui::Text("%s: tied to %s (%llu)", which, thing->name.c_str(), static_cast<unsigned long long>(to));
+                    float at[3] = {tie.at.x, tie.at.y, tie.at.z};
+                    if (thing != nullptr && ImGui::DragFloat3("Where on it", at, 0.01f, -world::k_max_rope_tie_at, world::k_max_rope_tie_at, "%.2f")) {
+                        set("rope", {{key, {{"at", {at[0], at[1], at[2]}}}}});
+                    }
+                }
+                ImGui::PopID();
+            }
         }
         if (e->shape == world::Shape::mesh || !e->mesh.empty()) {
             ImGui::TextWrapped("Mesh: %s", e->mesh.empty() ? "(none)" : e->mesh.c_str());
@@ -2438,6 +2603,7 @@ void EditorPanels::draw_properties() {
         const world::Material plain{};
         float color[3] = {e->material.base_color.x, e->material.base_color.y, e->material.base_color.z};
         if (Cards::reset_dot(!same3(e->material.base_color, plain.base_color), "Base colour")) set("base_color", triple_json(plain.base_color));
+        room_for_numbers("Base colour");
         if (ImGui::ColorEdit3("Base colour", color, ImGuiColorEditFlags_Float)) {
             for (float& v : color) {
                 v = std::clamp(v, 0.0f, 1.0f);
@@ -2456,6 +2622,7 @@ void EditorPanels::draw_properties() {
         }
         float emissive[3] = {e->material.emissive.x, e->material.emissive.y, e->material.emissive.z};
         if (Cards::reset_dot(!same3(e->material.emissive, plain.emissive), "Emissive")) set("emissive", triple_json(plain.emissive));
+        room_for_numbers("Emissive");
         if (ImGui::ColorEdit3("Emissive", emissive, ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR)) {
             for (float& v : emissive) {
                 v = std::clamp(v, 0.0f, 1000.0f);
@@ -2482,7 +2649,8 @@ void EditorPanels::draw_properties() {
         if (ImGui::Checkbox("Visible", &visible)) {
             set("visible", visible);
         }
-        if (e->shape == world::Shape::cube || e->shape == world::Shape::plane || e->shape == world::Shape::mesh) {
+        if (e->shape == world::Shape::cube || e->shape == world::Shape::plane || e->shape == world::Shape::mesh ||
+            (e->shape == world::Shape::kit && !(e->mirror == world::Mirror{}))) { // (one made breakable)
             const world::Mirror& mirror = e->mirror;
             bool on = mirror.on;
             if (ImGui::Checkbox("Mirror", &on)) {
@@ -2513,6 +2681,7 @@ void EditorPanels::draw_properties() {
                                    {"height", std::max(static_cast<double>(std::clamp(size[1], 0.01f, 1000.0f)), 0.01)}});
                 }
                 float offset[3] = {mirror.offset.x, mirror.offset.y, mirror.offset.z};
+                room_for_numbers("Mirror offset");
                 if (ImGui::DragFloat3("Mirror offset", offset, 0.01f, -100.0f, 100.0f, "%.2f")) {
                     set("mirror", {{"offset", {std::clamp(offset[0], -100.0f, 100.0f), std::clamp(offset[1], -100.0f, 100.0f),
                                                std::clamp(offset[2], -100.0f, 100.0f)}}});
@@ -2538,6 +2707,7 @@ void EditorPanels::draw_properties() {
                     set("lamp", {{"kind", kinds[kind]}});
                 }
                 float color[3] = {e->lamp.color.x, e->lamp.color.y, e->lamp.color.z};
+                room_for_numbers("Light colour");
                 if (ImGui::ColorEdit3("Light colour", color)) {
                     set("lamp", {{"color", {std::clamp(color[0], 0.0f, 1.0f), std::clamp(color[1], 0.0f, 1.0f),
                                             std::clamp(color[2], 0.0f, 1.0f)}}});
@@ -2551,6 +2721,7 @@ void EditorPanels::draw_properties() {
                     set("lamp", {{"range", std::clamp(range, 0.1f, 1000.0f)}});
                 }
                 float offset[3] = {e->lamp.offset.x, e->lamp.offset.y, e->lamp.offset.z};
+                room_for_numbers("Light offset");
                 if (ImGui::DragFloat3("Light offset", offset, 0.01f, -100.0f, 100.0f, "%.2f")) {
                     set("lamp", {{"offset", {std::clamp(offset[0], -100.0f, 100.0f), std::clamp(offset[1], -100.0f, 100.0f),
                                              std::clamp(offset[2], -100.0f, 100.0f)}}});
@@ -2759,6 +2930,7 @@ void EditorPanels::draw_properties() {
                     set("hair", {{"redness", std::clamp(redness, 0.0f, 1.0f)}});
                 }
                 float tint[3] = {h.tint.x, h.tint.y, h.tint.z};
+                room_for_numbers("Dye");
                 if (ImGui::ColorEdit3("Dye", tint)) {
                     set("hair", {{"tint", {std::clamp(tint[0], 0.0f, 1.0f), std::clamp(tint[1], 0.0f, 1.0f), std::clamp(tint[2], 0.0f, 1.0f)}}});
                 }
@@ -2823,6 +2995,7 @@ void EditorPanels::draw_lighting() {
         set("sun_azimuth_degrees", std::clamp(azimuth, 0.0f, 360.0f));
     }
     float sun_color[3] = {l.sun_color.x, l.sun_color.y, l.sun_color.z};
+    room_for_numbers("Sun colour");
     if (ImGui::ColorEdit3("Sun colour", sun_color, ImGuiColorEditFlags_Float)) {
         set("sun_color", triple_json(Vec3{std::clamp(sun_color[0], 0.0f, 1.0f),
                                           std::clamp(sun_color[1], 0.0f, 1.0f),
@@ -2833,12 +3006,14 @@ void EditorPanels::draw_lighting() {
         set("sun_intensity", std::clamp(sun, 0.0f, 100.0f));
     }
     float sky[3] = {l.sky_color.x, l.sky_color.y, l.sky_color.z};
+    room_for_numbers("Sky colour");
     if (ImGui::ColorEdit3("Sky colour", sky, ImGuiColorEditFlags_Float)) {
         set("sky_color", triple_json(Vec3{std::clamp(sky[0], 0.0f, 1.0f),
                                           std::clamp(sky[1], 0.0f, 1.0f),
                                           std::clamp(sky[2], 0.0f, 1.0f)}));
     }
     float ground[3] = {l.ground_color.x, l.ground_color.y, l.ground_color.z};
+    room_for_numbers("Ground bounce");
     if (ImGui::ColorEdit3("Ground bounce", ground, ImGuiColorEditFlags_Float)) {
         set("ground_color", triple_json(Vec3{std::clamp(ground[0], 0.0f, 1.0f),
                                              std::clamp(ground[1], 0.0f, 1.0f),
@@ -2971,6 +3146,7 @@ void EditorPanels::draw_look() {
     }
     const auto grade = [&](const char* label, const char* key, const Vec3& now, float lo, float hi) {
         float v[3] = {now.x, now.y, now.z};
+        room_for_numbers(label);
         if (ImGui::SliderFloat3(label, v, lo, hi, "%.2f")) {
             run("set_render_settings", {{key, ai::Json::array({std::clamp(v[0], lo, hi), std::clamp(v[1], lo, hi), std::clamp(v[2], lo, hi)})}});
         }
@@ -3093,6 +3269,7 @@ void EditorPanels::draw_weather() {
     slider("Haze", "haze", w->haze, 0.0f, 10.0f);
     slider("Rain / snow", "precipitation", w->precipitation, 0.0f, 1.0f);
     slider("Temperature", "temperature", w->temperature, -50.0f, 50.0f, "%.0f C");
+    if (bool deep = w->extreme_cold > 0.5f; ImGui::Checkbox("Extreme cold", &deep)) set("extreme_cold", deep ? 1.0f : 0.0f);
     slider("Storms", "storms", w->storms, 0.0f, 1.0f);
     slider("Changes", "changes", w->changes, 0.0f, 1.0f);
     slider("Ground level", "ground_level", w->ground_level, -10000.0f, 10000.0f, "%.0f m");
@@ -3100,11 +3277,12 @@ void EditorPanels::draw_weather() {
     slider("Ground wet", "wetness", w->wetness, 0.0f, 1.0f);
     slider("Snow lying", "snow_cover", w->snow_cover, 0.0f, 1.0f);
     slider("Ice", "ice", w->ice, 0.0f, 1.0f);
+    slider("Sea ice", "sea_ice", w->sea_ice, 0.0f, 1.0f);
     if (m_state.weather != nullptr) {
         const world::Ground g = m_state.weather->ground();
         const world::Falling f = world::falling(m_state.weather->shown() ? *m_state.weather->shown() : *w);
-        ImGui::TextDisabled("Now: ground %.0f%% wet, %.0f%% snow, %.0f%% ice; falling: rain %.2f, snow %.2f",
-                            g.wetness * 100.0f, g.snow_cover * 100.0f, g.ice * 100.0f, f.rain, f.snow);
+        ImGui::TextDisabled("Now: ground %.0f%% wet, %.0f%% snow, %.0f%% ice, sea %.0f%% ice; falling: rain %.2f, snow %.2f",
+                            g.wetness * 100.0f, g.snow_cover * 100.0f, g.ice * 100.0f, g.sea_ice * 100.0f, f.rain, f.snow);
     }
     if (ImGui::Button("Clear weather")) {
         run("clear_weather");
@@ -3116,7 +3294,13 @@ void EditorPanels::draw_weather() {
 void EditorPanels::draw_weather_zones() {
     ImGui::SeparatorText("Weather zones");
     const std::vector<world::WeatherZone>& zones = m_state.scene.weather_zones;
-    ImGui::BeginDisabled(zones.size() >= world::k_max_weather_zones);
+    const bool there = m_state.saves != nullptr ? m_state.saves->weather_zones_on(m_state.scene) : !m_state.scene.weather_everywhere;
+    if (ImGui::RadioButton("Zones", there) && !there) run("use_weather_zones", {{"on", true}, {"over_seconds", 3.0}});
+    ImGui::SetItemTooltip("Places can have a weather of their own, seen from afar and walked into.");
+    ImGui::SameLine();
+    if (ImGui::RadioButton("Same weather everywhere", !there) && there) run("use_weather_zones", {{"on", false}, {"over_seconds", 3.0}});
+    ImGui::SetItemTooltip("The weather above is round you wherever you go. The zones below are kept, but not shown.");
+    ImGui::BeginDisabled(!there || zones.size() >= world::k_max_weather_zones);
     if (ImGui::BeginCombo("Add here", "choose...")) {
         for (const std::string_view preset : world::weather_preset_names()) {
             if (!ImGui::Selectable(std::string(preset).c_str())) continue;
@@ -3220,14 +3404,14 @@ void EditorPanels::draw_clock() {
 
 void EditorPanels::draw_people() {
     const world::Scene& scene = m_state.scene;
-    ImGui::SetNextItemWidth(180.0f);
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.0f);
     if (ImGui::InputTextWithHint("##people_filter", "name, look, home, routine, behaviour or id", m_people_filter_buffer.data(),
                                  m_people_filter_buffer.size())) {
         m_people_list.filter.text = m_people_filter_buffer.data();
     }
-    ImGui::SameLine();
+    beside(checkbox_width("Alarmed"));
     ImGui::Checkbox("Alarmed", &m_people_list.filter.alarmed);
-    ImGui::SameLine();
+    beside(checkbox_width("Travelling"));
     ImGui::Checkbox("Travelling", &m_people_list.filter.travelling);
     // Not drawn for a while (closed, or behind another tab): the list begins again.
     const int frame = ImGui::GetFrameCount();
@@ -3545,27 +3729,36 @@ void EditorPanels::draw_log() {
         ImGui::SameLine();
         ImGui::Checkbox("Follow", &m_log_follow);
         ImGui::SameLine();
-        const auto all = m_log.recent(2000, static_cast<LogLevel>(m_log_level));
-        if (ImGui::Button("Clear") && !all.empty()) {
-            m_log_hidden_before = all.back().sequence; // view only: the AI still sees them
+        if (const u64 newest = m_log.newest();
+            newest != m_log_seen || m_log_level != m_log_seen_level || m_log_hidden_before != m_log_seen_hidden ||
+            m_log_filter != m_log_seen_filter) {
+            m_log_seen = newest;
+            m_log_seen_level = m_log_level;
+            m_log_seen_hidden = m_log_hidden_before;
+            m_log_seen_filter = m_log_filter;
+            m_log_all = m_log.recent(2000, static_cast<LogLevel>(m_log_level));
+            m_log_shown.clear();
+            for (u32 i = 0; i < m_log_all.size(); ++i) {
+                const StoredLogRecord& record = m_log_all[i];
+                if (record.sequence > m_log_hidden_before &&
+                    (contains_ignoring_case(record.text, m_log_filter) ||
+                     contains_ignoring_case(record.channel, m_log_filter))) {
+                    m_log_shown.push_back(i);
+                }
+            }
+        }
+        if (ImGui::Button("Clear") && !m_log_all.empty()) {
+            m_log_hidden_before = m_log_all.back().sequence; // view only: the AI still sees them
         }
         ImGui::Separator();
 
         if (ImGui::BeginChild("lines", ImVec2(0, 0), ImGuiChildFlags_None,
                               ImGuiWindowFlags_HorizontalScrollbar)) {
-            std::vector<const StoredLogRecord*> shown;
-            for (const auto& record : all) {
-                if (record.sequence > m_log_hidden_before &&
-                    (contains_ignoring_case(record.text, m_log_filter) ||
-                     contains_ignoring_case(record.channel, m_log_filter))) {
-                    shown.push_back(&record);
-                }
-            }
             ImGuiListClipper clipper;
-            clipper.Begin(static_cast<int>(shown.size()));
+            clipper.Begin(static_cast<int>(m_log_shown.size()));
             while (clipper.Step()) {
                 for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
-                    const StoredLogRecord& r = *shown[static_cast<usize>(i)];
+                    const StoredLogRecord& r = m_log_all[m_log_shown[static_cast<usize>(i)]];
                     ImGui::TextColored(level_color(r.level), "[%s] %s: %s", to_string(r.level),
                                        r.channel.c_str(), r.text.c_str());
                 }
@@ -3593,11 +3786,17 @@ void EditorPanels::draw_commands() {
         if (undo.empty() && redo.empty()) {
             ImGui::TextDisabled("Nothing to undo yet.");
         }
-        for (const auto& name : undo) {
-            ImGui::BulletText("%s", name.c_str());
-        }
-        for (auto it = redo.rbegin(); it != redo.rend(); ++it) {
-            ImGui::TextDisabled("  (undone) %s", it->c_str());
+        ImGuiListClipper history; // (only the steps in sight drawn)
+        history.Begin(static_cast<int>(undo.size() + redo.size()));
+        while (history.Step()) {
+            for (int row = history.DisplayStart; row < history.DisplayEnd; ++row) {
+                const usize i = static_cast<usize>(row);
+                if (i < undo.size()) {
+                    ImGui::BulletText("%s", undo[i].c_str());
+                } else {
+                    ImGui::TextDisabled("  (undone) %s", redo[redo.size() - 1 - (i - undo.size())].c_str());
+                }
+            }
         }
 
         ImGui::SeparatorText("All commands");
@@ -3606,19 +3805,33 @@ void EditorPanels::draw_commands() {
         if (ImGui::BeginTable("commands", 2,
                               ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV |
                                   ImGuiTableFlags_Resizable)) {
-            ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, 140.0f);
+            ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 11.0f);
             ImGui::TableSetupColumn("What it does");
             ImGui::TableHeadersRow();
-            for (const auto& command : m_commands.commands()) {
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn();
-                ImGui::TextUnformatted(command.name.c_str());
-                if (command.read_only) {
-                    ImGui::SameLine();
-                    ImGui::TextDisabled("(read)");
+            // One line a command (the whole description in its hover tip), and only the rows in sight
+            // are drawn: a few hundred commands cost what a screenful does.
+            const auto& commands = m_commands.commands();
+            ImGuiListClipper clipper;
+            clipper.Begin(static_cast<int>(commands.size()));
+            while (clipper.Step()) {
+                for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
+                    const auto& command = commands[static_cast<usize>(row)];
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn();
+                    const std::string& text = command.description;
+                    ImGui::TextUnformatted(command.name.c_str());
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s\n\n%s", command.name.c_str(), text.c_str());
+                    if (command.read_only) {
+                        ImGui::SameLine();
+                        ImGui::TextDisabled("(read)");
+                    }
+                    ImGui::TableNextColumn();
+                    const usize line_end = std::min(text.find('\n'), text.size());
+                    const bool cut = line_end < text.size() ||
+                                     ImGui::CalcTextSize(text.data(), text.data() + line_end).x > ImGui::GetContentRegionAvail().x;
+                    ImGui::TextUnformatted(text.data(), text.data() + line_end);
+                    if (cut && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s", text.c_str());
                 }
-                ImGui::TableNextColumn();
-                ImGui::TextWrapped("%s", command.description.c_str());
             }
             ImGui::EndTable();
         }

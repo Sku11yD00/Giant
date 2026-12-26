@@ -316,6 +316,11 @@ ImGuiLayer::~ImGuiLayer() {
     for (const UiTexture& t : m_textures) {
         m_device.destroy(t.texture); // deferred until the GPU is done with it
     }
+    if (Look l = look(); m_text_font != nullptr && l.text_font == m_text_font) {
+        l.text_font = nullptr; // (they go with the context: no panel may draw with them)
+        l.bold_font = nullptr;
+        set_look(l);
+    }
     if (m_context != nullptr) {
         ImGui::DestroyContext(m_context);
     }

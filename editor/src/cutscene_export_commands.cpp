@@ -4,6 +4,7 @@
 #include "asset_files.h"
 #include "audio_state.h"
 #include "cutscene_export.h"
+#include "large_photo.h"
 #include "cutscene_state.h"
 #include "editor_commands.h"
 #include "growth_state.h"
@@ -83,6 +84,9 @@ CommandResult export_cutscene(EditorState& state, const Json& args) {
     CutsceneExport& exporter = *state.cutscene_export;
     exporter.poll();
     if (exporter.running()) return CommandResult::failure("an export is under way (cancel_export stops it)");
+    if (state.large_photo != nullptr && state.large_photo->running()) {
+        return CommandResult::failure("a picture is being taken (get_photo_mode `taking`; take_photo `cancel` gives it up)");
+    }
     const std::string name = args["name"].get<std::string>();
     const auto found = std::find_if(state.scene.cutscenes.begin(), state.scene.cutscenes.end(),
                                     [&](const world::Cutscene& c) { return c.name == name; });

@@ -44,6 +44,14 @@ public:
     // assembly's far mesh simplifies its trunk each time it is made: assembly_far_mesh's `simplify`).
     geometry::TriangleMesh simplify(const geometry::TriangleMesh& part, float error, u32 leaf_triangles, std::span<const u8> locked);
 
+    // Bytes kept under a name in the same folder and room (a cut mesh's pieces: MeshLibrary::cut):
+    // `kept` gives them back, empty if there are none (what they hold is the caller's to check),
+    // `keep` writes them, false if it could not (or nothing is kept: no folder).
+    std::vector<u8> kept(const std::string& name) const;
+    bool keep(const std::string& name, const std::vector<u8>& bytes);
+
+    static u64 checksum(std::span<const u8> bytes);
+
     struct Stats {
         u64 read = 0;    // builds read back
         u64 built = 0;   // builds made and kept

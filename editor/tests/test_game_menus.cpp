@@ -1614,13 +1614,14 @@ GIANT_TEST("game menus: the Graphics page: Auto picks for the PC and again on an
         // A level by hand is kept whatever PC the game starts on next; Detect again goes back to Auto.
         for (int i = 0; i < 3; ++i) click("quality.down");
         GIANT_CHECK(!menus.settings().graphics_auto && menus.settings().graphics == render::GraphicsQuality::low);
+        GIANT_CHECK(menus.graphics_in_force(true) == render::GraphicsQuality::low); // (what destruction goes by)
         menus.detect_graphics(common);
         GIANT_CHECK(!menus.settings().graphics_auto && menus.settings().graphics == render::GraphicsQuality::low);
         GIANT_CHECK(ui.values.text("graphics.note") == "Recommended for this PC: High");
         // As text and back.
         std::vector<std::string> problems;
         const std::string text = settings_text(menus.settings());
-        GIANT_CHECK(text.find("\"graphics\": {\"auto\":false,\"level\":\"low\"") != std::string::npos);
+        GIANT_CHECK(text.find("\"graphics\": {\"auto\":false,\"checked\":0,\"level\":\"low\"") != std::string::npos);
         GIANT_CHECK(settings_from_text(text, problems) == menus.settings() && problems.empty());
         click("detect");
         GIANT_CHECK(menus.settings().graphics_auto && menus.settings().graphics == render::GraphicsQuality::high);
@@ -1708,4 +1709,183 @@ GIANT_TEST("game menus: a game's first start picks its graphics and keeps the pi
     }
     std::error_code ec;
     std::filesystem::remove_all(folder, ec);
+}
+
+namespace {
+
+// `seconds` of frames of `frame_ms` with the card's `gpu_ms`; the first verdict that is not watching.
+FrameCheck::Verdict fed(FrameCheck& check, double seconds, float frame_ms, float gpu_ms, u32 hz = 60) {
+    const int frames = static_cast<int>(seconds * 1000.0 / static_cast<double>(frame_ms));
+    for (int i = 0; i < frames; ++i)
+        if (const FrameCheck::Verdict v = check.frame(frame_ms, gpu_ms, hz); v != FrameCheck::Verdict::watching) return v;
+    return FrameCheck::Verdict::watching;
+}
+
+} // namespace
+
+GIANT_TEST("frame check: too slow only when the card is over a frame's time for long; hitches, the CPU, vsync and slow screens are not that") {
+    using Verdict = FrameCheck::Verdict;
+    const auto over = [](double seconds, float frame_ms, float gpu_ms, u32 hz) {
+        FrameCheck check;
+        return fed(check, seconds, frame_ms, gpu_ms, hz);
+    };
+    // 40 a second by the card: told after the settling and four windows, not before.
+    GIANT_CHECK(over(28.0, 25.0f, 24.0f, 144) == Verdict::watching);
+    GIANT_CHECK(over(32.0, 25.0f, 24.0f, 144) == Verdict::too_slow);
+    GIANT_CHECK(over(32.0, 25.0f, 24.0f, 0) == Verdict::too_slow); // (the screen's rate not known: 60)
+    // Slow by the CPU; at 60 by vsync with a card clocked down to just that; over 60 on a fast screen; a 30 Hz screen.
+    GIANT_CHECK(over(300.0, 40.0f, 9.0f, 60) == Verdict::watching);
+    GIANT_CHECK(over(300.0, 16.7f, 17.0f, 60) == Verdict::watching);
+    GIANT_CHECK(over(300.0, 12.0f, 11.9f, 240) == Verdict::watching);
+    GIANT_CHECK(over(300.0, 33.4f, 30.0f, 30) == Verdict::watching);
+    // Held to 30 by a driver's cap, the card clocked down (or slow by the CPU so): neither too slow nor held.
+    GIANT_CHECK(over(1500.0, 33.3f, 17.0f, 60) == Verdict::watching);
+    // Just under 60 by the card (57): not held, too slow. A hair over a frame's time: held.
+    GIANT_CHECK(over(32.0, 17.5f, 17.3f, 60) == Verdict::too_slow);
+    GIANT_CHECK(over(700.0, 16.9f, 16.0f, 60) == Verdict::holds);
+    // 10 a second, by the card.
+    GIANT_CHECK(over(32.0, 100.0f, 98.0f, 60) == Verdict::too_slow);
+    // Frames of one and two refreshes by turns, 40 a second: too slow.
+    FrameCheck turns;
+    Verdict by_turns = Verdict::watching;
+    for (int i = 0; i < 40 * 32 && by_turns == Verdict::watching; ++i) by_turns = turns.frame(i % 2 == 0 ? 16.7f : 33.3f, 24.5f, 60);
+    GIANT_CHECK(by_turns == Verdict::too_slow);
+    // No time of the card's, or nonsense: nothing told.
+    GIANT_CHECK(over(300.0, 40.0f, 0.0f, 60) == Verdict::watching);
+    GIANT_CHECK(over(300.0, 40.0f, std::numeric_limits<float>::quiet_NaN(), 60) == Verdict::watching);
+    FrameCheck odd;
+    GIANT_CHECK(odd.frame(std::numeric_limits<float>::quiet_NaN(), 40.0f, 60) == Verdict::watching && odd.frame(-1.0f, 40.0f, 60) == Verdict::watching);
+    // A heavy place of 15 s, again and again with a good stretch between: no.
+    FrameCheck places;
+    for (int i = 0; i < 10; ++i) {
+        GIANT_CHECK(fed(places, 14.0, 25.0f, 24.0f) == Verdict::watching);
+        GIANT_CHECK(fed(places, 12.0, 10.0f, 9.0f, 144) == Verdict::watching);
+    }
+    // A hitch every tenth frame: not too slow (nor held); every two hundredth: it holds.
+    FrameCheck many;
+    for (int i = 0; i < 60 * 60 * 5; ++i)
+        GIANT_CHECK((i % 10 == 0 ? many.frame(80.0f, 70.0f, 60) : many.frame(16.7f, 12.0f, 60)) == Verdict::watching);
+    FrameCheck hitches;
+    Verdict told = Verdict::watching;
+    for (int i = 0; i < 60 * 60 * 30 && told == Verdict::watching; ++i) told = i % 200 == 0 ? hitches.frame(80.0f, 70.0f, 60) : hitches.frame(16.7f, 12.0f, 60);
+    GIANT_CHECK(told == Verdict::holds);
+    // A menu every 20 s: never four windows on end.
+    FrameCheck menus_often;
+    for (int i = 0; i < 20; ++i) {
+        GIANT_CHECK(fed(menus_often, 20.0, 25.0f, 24.0f) == Verdict::watching);
+        menus_often.interrupted();
+    }
+    // Held time adds up across menus.
+    FrameCheck held;
+    told = Verdict::watching;
+    int stretches = 0;
+    for (; stretches < 100 && told == Verdict::watching; ++stretches) {
+        told = fed(held, 60.0, 16.7f, 12.0f);
+        held.interrupted();
+    }
+    GIANT_CHECK(told == Verdict::holds && stretches >= 11 && stretches <= 14);
+}
+
+static constexpr u32 k_window = 1600 * 900; // (a window's pixels)
+
+GIANT_TEST("game menus: a game on Auto the PC cannot hold goes a level down and keeps it; not in menus, by hand or in the editor") {
+    const std::filesystem::path folder = fresh_folder();
+    const auto slow = [](GameMenus& m, double seconds, bool watched = true, u32 pixels = k_window) {
+        for (int i = 0; i < static_cast<int>(seconds * 40.0); ++i) m.check_frame({25.0f, 24.0f, pixels, 60, watched});
+    };
+    const auto smooth = [](GameMenus& m, double seconds, u32 pixels) {
+        for (int i = 0; i < static_cast<int>(seconds * 120.0); ++i) m.check_frame({8.33f, 7.0f, pixels, 120, true});
+    };
+    {
+        Stage st(folder, true);
+        if (st.device == nullptr) return;
+        GameMenus& menus = *st.menus;
+        const render::Hardware pc = a_pc("NVIDIA GeForce RTX 5090", 32, 2560, 1440);
+        menus.detect_graphics(pc);
+        GIANT_CHECK(menus.settings().graphics == render::GraphicsQuality::ultra && menus.settings().graphics_checked == 0);
+        // Under the main menu, not playing: nothing.
+        slow(menus, 100.0);
+        GIANT_CHECK(menus.settings().graphics == render::GraphicsQuality::ultra);
+        GIANT_CHECK(st.run("play", {{"on", true}}).ok);
+        menus.close();
+        GIANT_CHECK(st.play.playing() && menus.menu() == GameMenus::Menu::none);
+        // Not watched (behind another window, photo mode, an export, on a battery): nothing.
+        slow(menus, 100.0, false);
+        GIANT_CHECK(menus.settings().graphics == render::GraphicsQuality::ultra);
+        // A menu over play: nothing.
+        menus.open(GameMenus::Menu::pause);
+        slow(menus, 100.0);
+        GIANT_CHECK(menus.settings().graphics == render::GraphicsQuality::ultra);
+        menus.close();
+        // Played: too slow after some 30 s, and a level down with the next menu, not in the midst of play;
+        // still Auto, for this PC, said on the page.
+        slow(menus, 40.0);
+        GIANT_CHECK(menus.settings().graphics == render::GraphicsQuality::ultra);
+        menus.open(GameMenus::Menu::pause);
+        slow(menus, 0.1);
+        GIANT_CHECK(menus.settings().graphics == render::GraphicsQuality::high && menus.settings().graphics_auto);
+        GIANT_CHECK(st.game_ui->values.text("graphics.note") == "Lowered from Ultra to keep the game smooth");
+        const Json got = st.run("get_graphics").value;
+        GIANT_CHECK(got["lowered"] == true && got["checked"] == false && got["recommended"] == "ultra" && got["level"] == "high");
+        // Kept: the file says it, and the next start on this PC does not pick over it.
+        std::vector<std::string> problems;
+        const GameMenus::Settings kept = settings_from_text(settings_text(menus.settings()), problems);
+        GIANT_CHECK(problems.empty() && kept == menus.settings());
+        menus.detect_graphics(pc);
+        GIANT_CHECK(menus.settings().graphics == render::GraphicsQuality::high);
+        menus.close();
+        // No menu for long: after two minutes of play all the same.
+        slow(menus, 100.0);
+        GIANT_CHECK(menus.settings().graphics == render::GraphicsQuality::high);
+        slow(menus, 60.0);
+        GIANT_CHECK(menus.settings().graphics == render::GraphicsQuality::medium);
+        // Down to Low and no further, however slow.
+        slow(menus, 400.0);
+        GIANT_CHECK(menus.settings().graphics == render::GraphicsQuality::low);
+        // Detect again: anew. Held ten minutes: checked, kept as text, and slow after that changes nothing.
+        menus.detect_graphics(pc, true);
+        GIANT_CHECK(menus.settings().graphics == render::GraphicsQuality::ultra && menus.settings().graphics_checked == 0);
+        // (Half of it in a window, half over the whole screen: neither ten minutes.)
+        smooth(menus, 400.0, k_window);
+        smooth(menus, 400.0, 2560 * 1440);
+        GIANT_CHECK(menus.settings().graphics_checked == 0);
+        smooth(menus, 640.0, k_window);
+        GIANT_CHECK(menus.settings().graphics_checked == k_window);
+        GIANT_CHECK(settings_from_text(settings_text(menus.settings()), problems) == menus.settings() && problems.empty());
+        slow(menus, 200.0);
+        GIANT_CHECK(menus.settings().graphics == render::GraphicsQuality::ultra);
+        // Made larger than it was held at: watched again. (Minimized: no picture, nothing.)
+        slow(menus, 200.0, true, 0);
+        GIANT_CHECK(menus.settings().graphics == render::GraphicsQuality::ultra);
+        slow(menus, 155.0, true, 2560 * 1440);
+        GIANT_CHECK(menus.settings().graphics == render::GraphicsQuality::high);
+        // Detect again while a lower level waits: what was picked stands.
+        menus.detect_graphics(pc, true);
+        slow(menus, 60.0);
+        menus.detect_graphics(pc, true);
+        menus.open(GameMenus::Menu::pause);
+        slow(menus, 1.0);
+        GIANT_CHECK(menus.settings().graphics == render::GraphicsQuality::ultra);
+        menus.close();
+        // Another PC: picked and watched anew.
+        menus.detect_graphics(a_pc("NVIDIA GeForce RTX 3060", 12, 1920, 1080));
+        GIANT_CHECK(menus.settings().graphics == render::GraphicsQuality::high && menus.settings().graphics_checked == 0);
+        // A level by hand is the player's: left.
+        GIANT_CHECK(st.run("set_graphics", {{"level", "ultra"}}).ok);
+        slow(menus, 100.0);
+        GIANT_CHECK(menus.settings().graphics == render::GraphicsQuality::ultra && !menus.settings().graphics_auto);
+    }
+    std::error_code ec;
+    std::filesystem::remove_all(folder, ec);
+    const std::filesystem::path second = fresh_folder();
+    {
+        // The editor's play: never.
+        Stage st(second, false);
+        if (st.device == nullptr) return;
+        st.menus->detect_graphics(a_pc("NVIDIA GeForce RTX 5090", 32, 2560, 1440));
+        GIANT_CHECK(st.run("play", {{"on", true}}).ok);
+        slow(*st.menus, 100.0);
+        GIANT_CHECK(st.menus->settings().graphics == render::GraphicsQuality::ultra);
+    }
+    std::filesystem::remove_all(second, ec);
 }

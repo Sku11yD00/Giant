@@ -41,7 +41,7 @@ House                (an empty; extras: giant_breakable = 1, giant_material = "b
 | --- | --- | --- |
 | `giant_breakable` | 1 on the root | (required) |
 | `giant_material` | concrete, brick, stone, wood, plaster, drywall, glass or metal: the piece's material `surface` in Giant (its weight, and its bullet, sound and dust behaviour) | its parent's, then the root's, else what its look says |
-| `giant_strength` | the blow in N·s it takes to come loose | the kit's (1500) |
+| `giant_strength` | the blow in N·s it takes to come loose | the kit's (1500), a glass piece 2% of it |
 | `giant_support` | 1: it carries weight (a column, a beam, a load-bearing wall) | 0 |
 | `giant_anchor` | 1: it stands as if on the ground whatever its height | 0 |
 
@@ -55,6 +55,32 @@ its parent's, an unknown material, too small, too many triangles, flat
 with no depth, a name used twice in the file or with `| / \ #` in it) and
 keeps what it can. A piece left out takes the pieces cut from it with it.
 
+## The Blender add-on
+
+`tools/blender/giant_breakable` does all of the above with two buttons. In
+the Windows download it is `giant_breakable.zip`; from the repository, zip
+the folder.
+
+1. Blender 4.2 or newer: Edit > Preferences > Get Extensions, the arrow at
+   the top right > Install from Disk, pick the zip.
+2. Select a closed mesh. In the 3D view press N, open the **Giant** tab and
+   press **Make Breakable**. It guesses what the mesh is made of from its
+   materials (the panel says what), cuts it as that breaks (long splinters
+   for wood, courses for brick, shards for glass), cuts each piece again a level
+   down where that suits it, and names and tags everything. The panel at the
+   bottom left (F9) changes it: **Made of**; **Pieces** (0: by its material);
+   **Pieces under each** (-1: by its material, 0: no second level); **Seed**
+   (another way to break); **Keep the uncut look**.
+3. Press **Export Breakable .glb** (what was just made is selected; later, select
+   any piece of it first), and give the file to `create_kit`.
+
+It is cut as it looks and as big as it is: modifiers, scale and constraints are
+counted in. Hollow buildings and ones of several closed parts are fine. The original
+is hidden, not changed. An open or flat mesh is not cut, and it says what to do about
+it. It makes no more pieces than Giant takes (2000 a file), and none that would be
+smaller than about 5 cm, and says so when that is fewer than asked for. `tools/blender/test_giant_breakable.py` checks the
+add-on (`pip install bpy`, then run it).
+
 ## In the engine
 
 `create_kit {"name": ..., "from_file": "house.glb"}` makes a breakable kit
@@ -62,3 +88,19 @@ keeps what it can. A piece left out takes the pieces cut from it with it.
 `"house.glb|L1_left"` and so on; the result has `pieces`, `whole`,
 `levels` (pieces per level 1 to 4) and `problems`. See
 `docs/architecture.md`, "Pre-cut breakable files".
+
+A file that is not pre-cut need not be: `create_kit` with `from_file` and
+`breakable: true` cuts any still mesh file by what its material's name (or
+its images', or its look) says it is made of: brick in courses, wood
+splintering along its length, glass in shards from the middle, plaster
+and drywall to crumbs, metal in a few pieces, the rest in chunks, each
+piece cut again a level below. A file of over 300,000 triangles is not cut.
+Concrete, stone, brick, plaster and drywall break with ragged edges by
+themselves; a hand-cut file keeps its own.
+Exported anew, it is cut again by itself when the scene loads. `surface`
+says what it is made of when the guess is wrong; `cut: false` keeps it whole; `break_style`,
+What is larger than a wall is cut into more (a house of 8 m into some 120 pieces, a
+block of flats into 200, each in turn into its own). `cut_pieces`, `cut_under` and `cut_seed` choose otherwise.
+It is cut in four ways (two when it is of hundreds of pieces) and each copy you place breaks by one of
+them, so a row of the same wall does not break alike; `cut_ways` 1 to 8 says otherwise. Pre-cut by hand
+only what must break a particular way (a hero wall, a door frame).

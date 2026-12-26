@@ -89,8 +89,8 @@ class VoxelLightBudget {
 public:
     // `most`: the settings' bricks a frame; `target_ms` <= 0, or nothing
     // measured yet: `most`. Else what fits the time, between
-    // k_voxel_light_least (or `most`, if fewer) and `most`: `most` where
-    // the fixed part alone is over the time and `most` bricks add little to it.
+    // k_voxel_light_least (or `most`, if fewer) and `most`; a quarter of the
+    // time is the bricks' however long the fixed part takes.
     u32 bricks(u32 most, float target_ms) const;
     // This frame's bricks from bricks()' `allowed`: in a few frames now and
     // then, half, for the fit. Called once a frame.
@@ -111,6 +111,7 @@ private:
     double m_n = 0.0, m_t = 0.0, m_nn = 0.0, m_nt = 0.0;
     u32 m_samples = 0; // measured since forget()
     u32 m_fresh = 0;   // ...since the fit started again
+    u32 m_dearer = 0;  // frames in a row far over the fit
     bool m_fitted = false;
     float m_fixed = 0.0f;
     float m_slope = 0.0f;

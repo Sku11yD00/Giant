@@ -68,11 +68,11 @@ gpu::Instance to_gpu(const Instance& in, const DVec3& anchor, u32 anchor_at, u32
 
 } // namespace
 
-InstanceStore::InstanceStore(rhi::Device& device) : m_device(device) {
-    rhi::ComputePipelineDesc desc;
-    desc.compute = shaders::instance_store_rebase_cs();
-    desc.name = "instances: carried into a grown store";
-    m_rebase = m_device.create_pipeline(desc);
+InstanceStore::InstanceStore(rhi::Device& device, PipelineList* list) : m_device(device) {
+    PipelineList own;
+    PipelineList& pipelines = list != nullptr ? *list : own;
+    pipelines.compute(m_rebase, shaders::instance_store_rebase_cs(), "instances: carried into a grown store");
+    if (list == nullptr) own.make(m_device);
 }
 
 InstanceStore::~InstanceStore() {

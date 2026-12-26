@@ -227,9 +227,9 @@ ModsLaid lay_mods(const std::filesystem::path& world_folder, world::Scene& scene
             look.mesh = MeshLibrary::normalize(look.mesh); // (one spelling per file, as the world's own)
         }
         for (world::Kit& kit : worlds[i].kits) {
-            for (world::KitPiece& piece : kit.pieces) {
+            world::each_piece(kit, [](world::KitPiece& piece) {
                 if (!piece.mesh.empty()) piece.mesh = MeshLibrary::normalize(piece.mesh);
-            }
+            });
         }
         given[i] = &worlds[i];
     }

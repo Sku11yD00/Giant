@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 #include <limits>
 #include <thread>
 #include <vector>
@@ -587,5 +588,12 @@ ProcessResult Process::wait(const std::atomic<bool>* stop) {
 }
 
 #endif
+
+void end_process_now(int code) {
+#if defined(_WIN32)
+    ::TerminateProcess(::GetCurrentProcess(), static_cast<UINT>(code)); // (ExitProcess would run the driver's own way out)
+#endif
+    std::_Exit(code);
+}
 
 } // namespace giant::platform

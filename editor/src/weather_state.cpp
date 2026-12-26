@@ -32,12 +32,13 @@ namespace {
 
 world::Ground held(const world::Ground& g) {
     const auto unit = [](float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f; };
-    return {unit(g.wetness), unit(g.snow_cover), unit(g.ice)};
+    return {unit(g.wetness), unit(g.snow_cover), unit(g.ice), unit(g.sea_ice)};
 }
 
+// (The sea's ice is the scene's everywhere: a zone's is its land and ponds'.)
 world::Ground over(const world::Ground& a, const world::Ground& b, float share) {
     const auto mix = [share](float from, float to) { return from + (to - from) * share; };
-    return {mix(a.wetness, b.wetness), mix(a.snow_cover, b.snow_cover), mix(a.ice, b.ice)};
+    return {mix(a.wetness, b.wetness), mix(a.snow_cover, b.snow_cover), mix(a.ice, b.ice), a.sea_ice};
 }
 
 // A scene's zone as shown once there: one that is off has no strength.
@@ -54,7 +55,9 @@ world::WeatherZone between(const world::WeatherZone& a, const world::WeatherZone
     z.z = a.z + (b.z - a.z) * t;
     z.radius = a.radius + (b.radius - a.radius) * f;
     z.edge = std::min(a.edge + (b.edge - a.edge) * f, z.radius);
-    z.strength = a.strength + (b.strength - a.strength) * f;
+    // (Evenly in what is seen of it, about: see WeatherState::zones_share.)
+    const float from = std::cbrt(a.strength), root = from + (std::cbrt(b.strength) - from) * f;
+    z.strength = root * root * root;
     const world::Weather base;
     z.weather = world::local_weather(world::blend(world::with_local(base, a.weather), world::with_local(base, b.weather), f));
     return z;
@@ -131,7 +134,7 @@ void WeatherState::set_zone_ground(const std::string& name, const world::Ground&
 world::Ground WeatherState::ground_at(double x, double z) const {
     world::Ground g = m_ground;
     for (const Zone& one : m_zones) {
-        if (const float share = world::weather_zone_weight(one.zone, x, z); share > 0.0f) g = over(g, one.ground, share);
+        if (const float share = world::weather_zone_weight(one.zone, x, z) * zones_share(); share > 0.0f) g = over(g, one.ground, share);
     }
     return g;
 }
@@ -193,6 +196,7 @@ void WeatherState::follow_zones(std::span<const world::WeatherZone> zones, doubl
             if (const double* s = asked(z.name); s != nullptr && *s > 0.0) {
                 track.from = made.zone;
                 track.from.strength = 0.0f;
+                track.from_seen = 0.0f;
                 track.duration = *s;
                 made.zone = track.from;
             }
@@ -222,16 +226,22 @@ void WeatherState::follow_zones(std::span<const world::WeatherZone> zones, doubl
             t.elapsed = 0.0;
             t.duration = s != nullptr ? *s : 0.0;
             t.from = z.zone;
+            t.from_seen = z.zone.strength > 0.0f ? std::sqrt(z.seen) : 0.0f;
             if (!(t.duration > 0.0)) z.zone = arrived(t.target);
         }
         t.made = false;
+        z.seen = 1.0f;
         if (t.duration > 0.0) {
             t.elapsed += seconds;
             if (t.elapsed >= t.duration) {
                 t.duration = 0.0;
                 z.zone = arrived(t.target);
             } else {
-                z.zone = between(t.from, arrived(t.target), t.elapsed / t.duration);
+                const world::WeatherZone to = arrived(t.target);
+                z.zone = between(t.from, to, t.elapsed / t.duration);
+                // (From how much of it was seen, so one turned round half way has no jump in it.)
+                const float root = t.from_seen + ((to.strength > 0.0f ? 1.0f : 0.0f) - t.from_seen) * static_cast<float>(t.elapsed / t.duration);
+                z.seen = root * root;
             }
         }
     }
@@ -239,7 +249,7 @@ void WeatherState::follow_zones(std::span<const world::WeatherZone> zones, doubl
 }
 
 void WeatherState::update(const std::optional<world::Weather>& target, double seconds, const DVec3& camera,
-                          u64 scene, std::span<const world::WeatherZone> zones) {
+                          u64 scene, std::span<const world::WeatherZone> zones, bool zones_on) {
     seconds = std::isfinite(seconds) ? std::clamp(seconds, 0.0, 1.0) : 0.0; // a stall does not jump the weather
     // A change, or a command asking again (the same weather at once ends a blend).
     if (!(target == m_target) || m_requested) {
@@ -272,6 +282,8 @@ void WeatherState::update(const std::optional<world::Weather>& target, double se
         m_zone_seconds.clear();
         m_zone_ground.clear();
         m_zones_gone.clear();
+        m_zones_on_asked.reset();
+        m_zones_on_left = 0.0;
         m_ground_on = false;
         m_scene = scene;
         return;
@@ -309,9 +321,23 @@ void WeatherState::update(const std::optional<world::Weather>& target, double se
     // The zones the camera is in, over the scene's weather (its clouds' drift and storms stay).
     const bool restart = !m_ground_on || scene != m_scene;
     follow_zones(zones, seconds, restart);
+    // Zones on or off: there at once, or over the seconds asked for (asked again: over those, from here).
+    if (restart || zones_on != m_zones_on || m_zones_on_asked) {
+        m_zones_on_left = restart ? 0.0 : m_zones_on_asked.value_or(0.0);
+        m_zones_on = zones_on;
+        m_zones_on_asked.reset();
+    }
+    const float share_to = m_zones_on ? 1.0f : 0.0f;
+    if (m_zones_on_left > seconds) {
+        m_zones_share += (share_to - m_zones_share) * static_cast<float>(seconds / m_zones_on_left);
+        m_zones_on_left -= seconds;
+    } else {
+        m_zones_share = share_to;
+        m_zones_on_left = 0.0;
+    }
     world::Weather outside = *m_shown;
     for (Zone& z : m_zones) {
-        z.here = world::weather_zone_weight(z.zone, camera.x, camera.z);
+        z.here = world::weather_zone_weight(z.zone, camera.x, camera.z) * zones_share();
         if (z.here > 0.0f) m_shown = world::weather_into(*m_shown, z.zone.weather, z.here);
     }
     m_shown->precipitation = std::max(m_shown->precipitation, m_storm_rain);
@@ -322,10 +348,19 @@ void WeatherState::update(const std::optional<world::Weather>& target, double se
     // shows or the scene is replaced; after that it goes on under what is
     // shown (a new weather blends in over a dry or wet ground as it is).
     if (restart) {
-        m_ground = {m_target->wetness, m_target->snow_cover, m_target->ice};
+        m_ground = {m_target->wetness, m_target->snow_cover, m_target->ice, m_target->sea_ice};
+        m_ground_from = m_ground;
+        m_ground_since = 0.0;
         m_ground_on = true;
     } else {
-        m_ground = world::weather_ground(m_ground, outside, seconds);
+        // (Not a frame's worth added to the last: the sea freezes and thaws by less in a frame than a float
+        // near 1 can hold, and at a high frame rate never did. From where it stood, up to two seconds ago.)
+        m_ground_since += seconds;
+        m_ground = world::weather_ground(m_ground_from, outside, m_ground_since);
+        if (m_ground_since >= 2.0) {
+            m_ground_from = m_ground;
+            m_ground_since = 0.0;
+        }
         for (Zone& z : m_zones) {
             world::Weather there = world::with_local(outside, z.zone.weather);
             if (z.here > 0.0f) there.precipitation = std::max(there.precipitation, m_storm_rain);
@@ -336,12 +371,18 @@ void WeatherState::update(const std::optional<world::Weather>& target, double se
     m_scene = scene;
 }
 
+void WeatherState::transition_zones_on(double seconds) {
+    m_zones_on_asked = std::isfinite(seconds) ? std::clamp(seconds, 0.0, 1e9) : 0.0;
+}
+
 void WeatherState::set_time(double seconds) {
     if (std::isfinite(seconds)) m_time = std::clamp(seconds, 0.0, 1e9);
 }
 
 void WeatherState::set_ground(const world::Ground& ground) {
     m_ground = held(ground);
+    m_ground_from = m_ground;
+    m_ground_since = 0.0;
     m_ground_on = true;
     lay_ground();
 }
@@ -425,7 +466,7 @@ render::SkyPlace sky_place(const world::Weather& w, const world::Ground& ground)
 
 void weather_sky_zones(render::Sky& sky, const WeatherState& weather, const DVec3& camera) {
     sky.zone_count = 0;
-    if (!sky.on || !weather.outside()) return;
+    if (!sky.on || !weather.outside() || !(weather.zones_share() > 0.0f)) return;
     const std::span<const WeatherState::Zone> zones = weather.zones();
     std::array<std::pair<double, usize>, world::k_max_weather_zones> near{};
     usize count = 0;
@@ -444,6 +485,7 @@ void weather_sky_zones(render::Sky& sky, const WeatherState& weather, const DVec
     }
     std::sort(begin, begin + static_cast<std::ptrdiff_t>(count), [](const auto& a, const auto& b) { return a.second < b.second; });
     sky.outside = sky_place(*weather.outside(), weather.scene_ground());
+    const float share = weather.zones_share(), share_root = std::cbrt(share);
     for (usize i = 0; i < count; ++i) {
         const WeatherState::Zone& from = zones[near[i].second];
         render::SkyZone& to = sky.zones[i];
@@ -451,9 +493,19 @@ void weather_sky_zones(render::Sky& sky, const WeatherState& weather, const DVec
         to.z = from.zone.z;
         to.radius = from.zone.radius;
         to.edge = from.zone.edge;
-        to.strength = from.zone.strength;
-        to.bank = 1.0f;
+        to.strength = from.zone.strength * share;
         to.here = sky_place(world::with_local(*weather.outside(), from.zone.weather), from.ground);
+        to.cloud_strength = -1.0f; // (as its strength)
+        to.bank = 1.0f;
+        if (const float seen = from.seen * share_root * share_root; seen < 1.0f) {
+            // (Its clouds evenly over a change, not as its cube.)
+            to.cloud_strength = seen > 0.0f ? std::min(to.strength / seen, 1.0f) : 0.0f;
+            const auto less = [seen](float& here, float outside) { here = outside + (here - outside) * seen; };
+            less(to.here.fog_density, sky.outside.fog_density);
+            less(to.here.rest_density, sky.outside.rest_density);
+            less(to.here.falling_snow, sky.outside.falling_snow);
+            less(to.here.falling_rain, sky.outside.falling_rain);
+        }
     }
     sky.zone_count = static_cast<u32>(count);
 }
@@ -493,6 +545,8 @@ render::Sky weather_sky(const world::Lighting& lighting, const std::optional<wor
     sky.wetness = ground.wetness;
     sky.snow_cover = ground.snow_cover;
     sky.ice = ground.ice;
+    sky.sea_ice = ground.sea_ice;
+    sky.sea_smoke = world::sea_smoke(w);
     sky.time = time;
     return sky;
 }

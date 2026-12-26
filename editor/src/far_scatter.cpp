@@ -115,7 +115,7 @@ ScatterShapes ScatterShapeMaker::shapes(const world::Scene& scene, const render:
                 average = it->second;
             } else {
                 // (Asked for once, as the item drawn near asks: kept once read, never asked again.)
-                const TextureLibrary::Entry* e = textures->entry(textures->request(m.maps)[0]);
+                const TextureLibrary::Entry* e = textures->entry(textures->request(m.maps, m.skin && !m.eye ? &*m.skin : nullptr)[0]);
                 if (e != nullptr && e->status != TextureLibrary::Status::cooking) {
                     if (e->status != TextureLibrary::Status::failed) average = e->summary.average_at(m.alpha_cutoff);
                     m_averages.emplace(key, average);

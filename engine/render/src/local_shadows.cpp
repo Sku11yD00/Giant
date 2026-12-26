@@ -302,6 +302,7 @@ constexpr usize k_logged_boxes = 64;        // a plan's changes kept apart (more
 // Plans a lamp measured alone waits before it is again (its reading on its way: the frames in
 // flight and the ring of copies, with room to spare).
 constexpr u64 k_measure_wait = 8;
+constexpr u64 k_longest_wait = 30; // frames a moved light's faces wait for room in the budget
 constexpr u64 k_measure_most_wait = 256; // (one moving every time it is measured)
 
 bool shadow_id_merged(u32 id) { return (id & 0x80000000u) != 0u; } // (lights.cpp: far lamp groups' ids)
@@ -571,6 +572,7 @@ void LocalShadows::measure(std::span<const ShadowCandidate> lamps, u32 budget) {
             face_axes(l.kind, direction, face, f.forward, f.right);
             f.tan_half = tan_half(l.kind, outer, k_local_shadow_small);
             f.near = box_near(l, range);
+            f.housing = std::isfinite(l.shadow_housing) ? std::max(l.shadow_housing, 0.0f) : 0.0f;
             f.range = range;
             f.first_tile = first; // (its faces share one culling)
             f.id = key;
@@ -733,6 +735,9 @@ void LocalShadows::plan(std::span<const ShadowCandidate> candidates, const DVec3
                     e.was_first = e.first;
                     e.was_size = e.size;
                     e.was_drawn = e.drawn;
+                    e.was_position = e.drawn_position;
+                    e.was_direction = e.drawn_direction;
+                    e.was_right = e.drawn_right;
                 } else {
                     give_back(e.first, count * quarters(e.size));
                 }
@@ -769,6 +774,11 @@ void LocalShadows::plan(std::span<const ShadowCandidate> candidates, const DVec3
         t.shadowed = true;
         Entry& e = it->second;
         e.used = m_frame;
+        const float housing = std::isfinite(l.shadow_housing) ? std::max(l.shadow_housing, 0.0f) : 0.0f;
+        if (e.housing != housing) {
+            e.housing = housing;
+            e.dirty = every; // (drawn again; what was drawn standing in meanwhile)
+        }
         // Changed: drawn again, unshadowed until then (old depths would put
         // shadows in the wrong places). Its range alone, or moved: drawn again, what was drawn
         // (to the old range; from near enough) standing in meanwhile.
@@ -790,32 +800,33 @@ void LocalShadows::plan(std::span<const ShadowCandidate> candidates, const DVec3
         if (!(e.position == l.position) || !(e.direction == direction)) {
             e.position = l.position;
             e.direction = direction;
-            e.dirty = (1u << count) - 1u;
-            const double tolerance = std::max(0.01, 0.01 * double(range));
-            Vec3 forward;
-            Vec3 right;
-            face_axes(e.kind, direction, 0, forward, right);
-            for (u32 f = 0; f < count; ++f) {
-                const DVec3 d = e.face_position[f] - l.position;
-                // (A spot's right axis too: it can jump as the axis turns.)
-                if (d.x * d.x + d.y * d.y + d.z * d.z > tolerance * tolerance ||
-                    (l.kind == LightKind::spot &&
-                     (dot(e.face_direction[f], direction) < 0.9999f || dot(e.face_right, right) < 0.9999f))) {
-                    e.drawn &= ~(1u << f);
-                    e.was_drawn &= ~(1u << f);
-                }
-            }
+            e.dirty = every;
+            // Its old shadow stands in while it fits: looked up from where it was drawn, so a
+            // lantern swinging in the wind casts a steady one, a frame or two late. Not from so
+            // far that the light and its shadow would come from two places; a spot's one tile
+            // covers little more than its cone, so less far.
+            const double tolerance =
+                l.kind == LightKind::spot ? std::max(0.01, 0.01 * double(range)) : std::max(0.1, 0.05 * double(range));
+            const auto too_far = [&](const DVec3& from, const Vec3& axis) {
+                const DVec3 d = from - l.position;
+                return d.x * d.x + d.y * d.y + d.z * d.z > tolerance * tolerance ||
+                       (l.kind == LightKind::spot && dot(axis, direction) < 0.9999f);
+            };
+            if (too_far(e.drawn_position, e.drawn_direction)) e.drawn = 0;
+            if (too_far(e.was_position, e.was_direction)) e.was_drawn = 0;
         }
     }
     // Faces to draw: those with nothing to shade with first, then those
-    // whose old depths stand in, each drawn longest ago first (never drawn
+    // whose light has moved well away from where they were drawn (a torch
+    // carried past swinging lanterns), then others whose old depths stand
+    // in, each drawn longest ago first (never drawn
     // before all, nearest lights first), so lights changing every frame
     // share the budget and every face of theirs comes round. (While faces
     // with nothing drawn fill the budget, stale ones wait.)
     struct Want {
         u32 order; // in `taken`
         u32 face;
-        u32 stale;  // 0: nothing drawn there, 1: old depths stand in
+        u32 stale;  // 0: nothing drawn there, 1: old depths stand in, the light well away from there, 2: stand in
         u64 frame;  // when last drawn
         u64 age;    // frames since, a large tile's counted twice
     };
@@ -830,10 +841,13 @@ void LocalShadows::plan(std::span<const ShadowCandidate> candidates, const DVec3
         // (Stale faces of near lights, on large tiles, come round twice as often as far ones'
         // when there are more than the budget: a walker's shadow under the lamp beside the
         // camera moves more smoothly than one down the street needs to.)
+        const DVec3 off = e.drawn_position - e.position;
+        const double well = std::max(0.01, 0.01 * double(e.range));
+        const u32 old = e.drawn != 0 && off.x * off.x + off.y * off.y + off.z * off.z > well * well ? 1u : 2u;
         const u64 weight = e.size == k_local_shadow_small ? 1u : 2u;
         for (u32 face = 0; face < e.count; ++face) {
             if ((e.dirty & (1u << face)) == 0u) continue;
-            wants.push_back({i, face, (stands >> face) & 1u, e.face_frame[face], (m_frame - e.face_frame[face]) * weight});
+            wants.push_back({i, face, ((stands >> face) & 1u) != 0u ? old : 0u, e.face_frame[face], (m_frame - e.face_frame[face]) * weight});
         }
     }
     std::stable_sort(wants.begin(), wants.end(), [](const Want& a, const Want& b) {
@@ -842,7 +856,32 @@ void LocalShadows::plan(std::span<const ShadowCandidate> candidates, const DVec3
         if (a.stale != 0u && a.age != b.age) return a.age > b.age;
         return a.order < b.order;
     });
-    if (wants.size() > budget) wants.resize(budget);
+    // (A light moved since its faces were drawn has them all drawn at once, or waits: each is
+    // looked up from the one place they were drawn from, and meets its neighbours there. One
+    // a frame may take more than the budget: the first of all, or where it has waited long, so
+    // that lights with nothing drawn, which go first, never leave it waiting for good.)
+    std::vector<Want> picked;
+    std::vector<u8> done(taken.size(), 0);
+    bool over = budget == 0;
+    for (const Want& w : wants) {
+        if (picked.size() >= budget && over) break;
+        if (done[w.order] != 0) continue;
+        const Entry& e = m_entries.at(taken[w.order].id);
+        const bool moved = e.drawn != 0 && (!(e.drawn_position == e.position) || !(e.drawn_direction == e.direction));
+        if (!moved) {
+            if (picked.size() < budget) picked.push_back(w);
+            continue;
+        }
+        done[w.order] = 1;
+        if (picked.size() + e.count > budget) {
+            if (over || (!picked.empty() && m_frame - w.frame < k_longest_wait)) continue;
+            over = true;
+        }
+        for (u32 face = 0; face < e.count; ++face) {
+            picked.push_back({w.order, face, w.stale, w.frame, w.age});
+        }
+    }
+    wants.swap(picked);
     // Drawn a light at a time (its faces share one culling), in face order.
     std::sort(wants.begin(), wants.end(),
               [](const Want& a, const Want& b) { return a.order != b.order ? a.order < b.order : a.face < b.face; });
@@ -855,6 +894,7 @@ void LocalShadows::plan(std::span<const ShadowCandidate> candidates, const DVec3
         face_axes(e.kind, e.direction, w.face, f.forward, f.right);
         f.tan_half = tan_half(e.kind, e.outer, e.size);
         f.near = e.near;
+        f.housing = e.housing;
         f.range = e.range;
         f.first_tile = e.first;
         f.id = taken[w.order].id;
@@ -864,9 +904,12 @@ void LocalShadows::plan(std::span<const ShadowCandidate> candidates, const DVec3
         f.direction = e.direction;
         f.outer = e.outer;
         m_draws.push_back(f);
-        e.face_position[w.face] = e.position;
-        e.face_direction[w.face] = e.direction;
-        if (w.face == 0) e.face_right = f.right;
+        if (!(e.drawn_position == e.position) || !(e.drawn_direction == e.direction)) {
+            e.drawn = 0; // (those drawn from where it was)
+            e.drawn_position = e.position;
+            e.drawn_direction = e.direction;
+        }
+        if (w.face == 0) e.drawn_right = f.right;
         e.face_frame[w.face] = m_frame;
         e.dirty &= ~(1u << w.face);
         e.drawn |= 1u << w.face;
@@ -888,14 +931,23 @@ void LocalShadows::plan(std::span<const ShadowCandidate> candidates, const DVec3
         Shadowed s;
         s.light = t.light;
         s.record.near = e.near;
-        s.record.tile = was ? e.was_first : e.first;
-        s.record.drawn = drawn;
+        s.record.tile = (was ? e.was_first : e.first) & 0xffffu;
+        s.record.drawn = drawn & 0x3fu;
         s.record.tan_half = tan_half(e.kind, e.outer, size);
-        s.record.size = size;
-        // (The right axis its face was drawn with.)
-        s.record.right[0] = e.face_right.x;
-        s.record.right[1] = e.face_right.y;
-        s.record.right[2] = e.face_right.z;
+        s.record.size = size & 0x3ffu;
+        // (As its faces were drawn.)
+        const Vec3& right = was ? e.was_right : e.drawn_right;
+        const Vec3& forward = was ? e.was_direction : e.drawn_direction;
+        const DVec3 offset = (was ? e.was_position : e.drawn_position) - e.position;
+        s.record.right[0] = right.x;
+        s.record.right[1] = right.y;
+        s.record.right[2] = right.z;
+        s.record.offset[0] = static_cast<float>(offset.x);
+        s.record.offset[1] = static_cast<float>(offset.y);
+        s.record.offset[2] = static_cast<float>(offset.z);
+        s.record.forward[0] = forward.x;
+        s.record.forward[1] = forward.y;
+        s.record.forward[2] = forward.z;
         m_shadowed.push_back(s);
     }
 }

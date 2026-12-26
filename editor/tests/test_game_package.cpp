@@ -235,6 +235,10 @@ GIANT_TEST("game package: the folder holds the program by the game's name, the w
     put(work.working / "extra" / "prop.gltf", R"({"buffers": [{"uri": "prop.bin"}]})");
     put(work.working / "extra" / "prop.bin", "bin");
     request.include = {"./sounds/", "assets/unused.png", "sounds/shot.wav", "extra/prop.gltf", "top.png"};
+    // The editor's pictures for its Assets panel stay out (a world's snapshot and own picture, an asset's beside it).
+    put(request.world / "snapshot.png", "x");
+    put(request.world / "Picture.png", "x");
+    put(request.world / "mods" / "more" / "mod.json.picture.png", "x");
     const PackageResult made = package_game(request);
     GIANT_CHECK(made.error.empty());
     const std::set<std::string> expected = {"Long Road.exe",

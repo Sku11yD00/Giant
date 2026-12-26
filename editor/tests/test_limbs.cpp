@@ -83,7 +83,7 @@ struct Fixture {
         hands.follow(around(), seconds);
         const auto played = play.player();
         limbs.update({state.scene, physics, animation, meshes, &growth, nullptr, &hands,
-                      played ? played->position : state.camera.position});
+                      played ? played->position : state.camera.position, seconds});
         growth.update(state.scene, physics.simulating(), physics.runs(), seconds);
     }
     void frames(double seconds) {
@@ -476,4 +476,58 @@ GIANT_TEST("limbs: her bones' hulls stand for their capsules, a twist joint's to
     GIANT_CHECK(f.limbs.stats().waiting == 0 && f.limbs.bodies_of(id) == hulls);
     hit = shin(40.0f);
     GIANT_CHECK(hit && f.limbs.owner(hit->body) == id && std::fabs(hit->point.z - 0.055 * 40.0) < 0.15);
+}
+
+GIANT_TEST("limbs: a giant walked into a breakable wall knocks pieces out by her limbs; her sweeps and blows are told") {
+    Fixture f;
+    // A wall of 1 m blocks, 12 wide and 20 high, across her way at x = 14 (strength 2,000 N s each).
+    Json blocks = Json::array();
+    for (int y = 0; y < 20; ++y) {
+        for (int z = -6; z < 6; ++z) {
+            blocks.push_back({{"shape", "cube"}, {"position", {0.0, 0.5 + y, 0.5 + z}}, {"scale", {1.0, 1.0, 1.0}}});
+        }
+    }
+    GIANT_CHECK(f.run("create_kit", {{"name", "wall"}, {"pieces", blocks}}).ok);
+    GIANT_CHECK(f.run("set_kit_breakable", {{"name", "wall"}, {"breakable", true}, {"strength", 2000}}).ok);
+    const world::EntityId wall =
+        f.run("create_entity", {{"kit", "wall"}, {"shape", "kit"}, {"position", {14.0, 0.0, 0.0}}}).value["id"];
+    const world::EntityId id = f.figure();
+    f.simulate();
+    GIANT_CHECK(f.growth.grow(f.state.scene, id, 10.0f, 0.0).empty());
+    f.frames(1.5);
+    GIANT_CHECK(f.limbs.stats().bodies > 0);
+    // Standing still: her sweeps are there, with no speed, and nothing struck.
+    GIANT_CHECK(!f.limbs.sweeps().empty());
+    for (const LimbSweep& s : f.limbs.sweeps()) {
+        GIANT_CHECK(s.giant == id && s.mass > 0.0f && s.radius > 0.0f);
+        GIANT_CHECK(s.velocity.x == 0.0f && s.velocity.y == 0.0f && s.velocity.z == 0.0f);
+    }
+    GIANT_CHECK(f.physics.bodies().stats().broken_kits == 0);
+    (void)f.physics.take_blows();
+    // Walked at 6 m/s toward it and through.
+    bool moving = false, told = false;
+    for (int i = 0; i < 300; ++i) {
+        GIANT_CHECK(f.run("set_entity", {{"id", id}, {"position", {0.1 * (i + 1), 0.0, 0.0}}}).ok);
+        f.frame();
+        for (const LimbSweep& s : f.limbs.sweeps()) moving = moving || s.velocity.x > 5.0f;
+        for (const PhysicsState::Blow& b : f.physics.take_blows()) {
+            told = told || (b.kind == PhysicsState::BlowKind::limb && b.from == id && b.impulse > 0.0f);
+        }
+    }
+    GIANT_CHECK(moving && told);
+    GIANT_CHECK(f.physics.bodies().stats().broken_kits == 1 && f.physics.bodies().stats().loose_pieces + f.physics.bodies().stats().rubble > 10);
+    (void)wall;
+    // A blow worked out for a prop met head on: her mass times her speed.
+    LimbSweep s;
+    s.mass = 100.0f;
+    s.velocity = {3.0f, 0.0f, 4.0f};
+    LimbBlow b = limb_blow(s, {0.0, 0.0, 0.0}, {});
+    GIANT_CHECK(std::fabs(b.blow - 500.0f) < 1e-3f && std::fabs(b.direction.z - 0.8f) < 1e-5f);
+    // Against a surface facing her (normal -x): only the closing part counts; moving away, none.
+    b = limb_blow(s, {0.0, 0.0, 0.0}, {-1.0f, 0.0f, 0.0f});
+    GIANT_CHECK(std::fabs(b.blow - 300.0f) < 1e-3f);
+    b = limb_blow(s, {0.0, 0.0, 0.0}, {1.0f, 0.0f, 0.0f});
+    GIANT_CHECK(b.blow == 0.0f);
+    s.velocity = {NAN, 0.0f, 0.0f};
+    GIANT_CHECK(limb_blow(s, {0.0, 0.0, 0.0}, {}).blow == 0.0f);
 }

@@ -26,7 +26,7 @@ std::vector<std::pair<std::string, usize>> AssetNotes::all_tags() const {
 std::optional<std::string> renamed_path(const std::string& path, const std::string& from, const std::string& to) {
     if (from.empty()) return std::nullopt;
     if (path == from) return to;
-    if (path.size() > from.size() && path.compare(0, from.size(), from) == 0 && (path[from.size()] == '/' || path[from.size()] == '#')) {
+    if (path.size() > from.size() && path.compare(0, from.size(), from) == 0 && (path[from.size()] == '/' || path[from.size()] == '#' || path[from.size()] == '|')) {
         return to + path.substr(from.size());
     }
     return std::nullopt;
