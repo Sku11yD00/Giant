@@ -62,6 +62,24 @@ void help_card(std::string_view title, std::string_view about, std::string_view 
     }
 }
 
+void beside(float width) {
+    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + width <= right) ImGui::SameLine();
+}
+
+float button_width(const char* label) { return ImGui::CalcTextSize(label).x + ImGui::GetStyle().FramePadding.x * 2.0f; }
+
+float checkbox_width(const char* label) {
+    return ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(label).x;
+}
+
+float labelled_width(float room, float em) { return std::max(std::min(room * 0.65f, room - em * 10.0f), em * 5.0f); }
+
+void room_for_numbers(const char* label) {
+    const float left = ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemInnerSpacing.x - ImGui::CalcTextSize(label, nullptr, true).x;
+    ImGui::SetNextItemWidth(std::max(ImGui::CalcItemWidth(), std::min(left, ImGui::GetFontSize() * 14.0f)));
+}
+
 void item_help(std::string_view title, std::string_view about, std::string_view keys) {
     if (about.empty() && keys.empty()) return; // (a title alone says nothing the item does not)
     if (!ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip | ImGuiHoveredFlags_AllowWhenDisabled)) return;

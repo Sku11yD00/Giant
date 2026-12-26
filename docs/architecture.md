@@ -5254,27 +5254,39 @@ conversion does:
   shape weights' curves are put on the clip after the glTF read, a morph
   channel per shape with its own keys (glTF's form, every target at every
   key, would not fit a face of hundreds of shapes over a long clip).
-- Materials: the colour, roughness and metalness values ufbx finds, and
-  the colour and normal maps that are image files in the FBX's folder (by
-  the file's relative name, else its own name beside the FBX, in
-  `textures` or in `<file>.fbm`; never a path outside the folder). Opacity
-  marks the material blended (cut out by its colour map's alpha, as glTF
-  ones are, or by an opacity map that is a file of its own). FBX keeps
-  roughness, metalness and opacity as an image each, where glTF packs
-  them: a physically based material's are handed on beside the glTF
-  (`ImportedMaterial::roughness_image`, `metallic_image`,
-  `opacity_image`) and cooked together by the editor
+- Materials: the colour, roughness and metalness values ufbx finds, the
+  emission colour times its factor (a map, when there is one, is the
+  colour), and the colour, normal, occlusion and emission maps: image files
+  in the FBX's folder (by the file's relative name, else its own name beside
+  the FBX, in `textures` or in `<file>.fbm`; never a path outside the
+  folder), else the image the FBX keeps inside it. Such a map is said by its
+  texture file's index (`ImportedImage::embedded`); `read_gltf_image` on an
+  .fbx reads it back (`read_fbx_image`: the file read again without meshes
+  or animation, every image inside it kept once for the reads that follow and
+  let go when each has been read). Opacity marks the material blended (cut
+  out by its colour map's alpha, as glTF ones are, or by an opacity map of
+  its own). FBX keeps roughness, metalness and opacity as an image each,
+  where glTF packs them: a physically based material's travel in the
+  material's extras by image index (`giant_roughness_image`,
+  `giant_metallic_image`, `giant_opacity_image`), so materials sharing a
+  name keep theirs (`ImportedMaterial::roughness_image`, `metallic_image`,
+  `opacity_image`), and are cooked together by the editor
   (`MaterialMaps::roughness`, `metallic`, `opacity`: "Textures from files").
+- A blend shape repeating a name in its mesh: an exact copy of an earlier
+  one (Character Creator writes its hair shapes twice) is passed over, it
+  adds nothing; one that moves otherwise is kept as "name (2)", with its
+  own weight curve. glTF targets are treated alike.
 A one-off check while it was built (not a test in the repo: the files are
 ufbx's own samples) set posed imports against the reference meshes ufbx
 ships for files from Blender, Maya and 3ds Max (skinned, with pivots and Z
 up): within a tenth of a millimetre at the keys. Where a mesh's clusters
 do not agree on where it was bound (meshes bound in different poses to one
 skeleton), each vertex is placed by its own bones' binds, weighted. Not
-read yet, and warned of: a map that is not a file in the FBX's folder
-(images kept inside the FBX too), a Phong material's shininess map (it
-runs the other way from roughness), in-between blend shapes, a second uv
-set.
+read yet, and warned of: a map that is neither a file in the FBX's folder
+nor kept inside it, a Phong material's shininess map (it runs the other way
+from roughness), in-between blend shapes, a map laid on a second uv set
+(drawn on the first; a second set no map uses, as a lightmap's, is not
+warned of: nothing is lost).
 Cameras and lights are not read, without a word. A character keeps 512
 morph targets, as from glTF: weight curves of shapes past them are
 dropped, counted in one warning. Blend shapes of a file with no skin are
@@ -5282,10 +5294,11 @@ skipped, as glTF's are. Cost: a load-time step only (nothing at run time).
 The import runs where a glTF's does, on the thread that asked for it, and
 keeps no cooked copy, so a big character is read again each time the
 editor or game starts with it (a cooked cache is its own piece). While it
-runs it holds ufbx's scene, then the .glb, then the glTF read, one after
-the other (each freed before the next grows), so its peak is the largest
-of them beside what is already made, not their sum (not measured on a
-full Character Creator export yet).
+runs it holds ufbx's scene (with the images kept inside the file, read
+to know they are there; an animations-only read leaves them), then the
+.glb, then the glTF read, one after the other (each freed before the next
+grows), so its peak is the largest of them beside what is already made,
+not their sum (not measured on a full Character Creator export yet).
 
 **Animations in files of their own** (`add_animations`). A character is
 made once and its animations over time: Character Creator's "FBX Options:
@@ -5674,18 +5687,25 @@ Skin (C4a). A material with a skin look (`Material::skin_look` into
 `FrameInput::skin_looks`, packed in `gpu::Material::flags` as
 `k_material_skin` and the look's index + 1 in bits 8 to 15) is shaded with
 a two-lobe highlight (GGX at the roughness times 0.75 and 1.3, the second
-15 %) and its diffuse light spreads under the surface. With
+15 %) and its diffuse light spreads under the surface. It mirrors 0.028 of
+the light met face on (plastic's is 0.04) and rises to half along its edges,
+not to all, unless it is wet (roughness 0.12 and less: to all, 0.3 and up:
+half): an even bright glaze round every edge is what makes skin look like
+wax. With
 `RenderSettings::subsurface_scattering` on, resolve's `ps_spread` /
 `ps_direct_spread` leave the skin's diffuse light (sun, sky, bounce, lamps;
-times the look's strength, past the fog) out of the radiance and write it
-to a target of its own; `subsurface.slang` then blurs it across and down
+times the look's strength, past the fog) out of the radiance and write it,
+over the square root of the skin's colour, to a target of its own and that
+square root to another (rgba8); `subsurface.slang` then blurs it across and down
 the screen (17 taps of the separable kernel from d'Eon's six-Gaussian skin
 profile, `src/subsurface.h`, scaled by the look's scatter in metres at the
 pixel's distance, at most 0.18 of the view's height, its main taps
 taken as two past 64 pixels; a tap off the skin or further in depth
-than the scatter takes the middle's light) and adds it to the radiance into
+than the scatter takes the middle's light), lays the square root of the
+pixel's own colour on it (all of the colour before the blur melts freckles,
+pores and lip lines into wax; d'Eon and Luebke 2007 split it so) and adds it to the radiance into
 that target, which stands for the radiance from there (screen reflections,
-water, post). Its two full-size rgba16f targets are made on the first frame
+water, post). Its two full-size rgba16f targets and the rgba8 one are made on the first frame
 whose skin spreads (the setting on, a lit view) and freed after 600 frames
 without. Timed as
 "subsurface scattering"; it runs only on frames with a skin material whose
@@ -5742,6 +5762,18 @@ in the tangent frame turned to it, over the material's own normal map
 (skin pixels rebuild uvs and tangents even without material textures);
 streaming's feedback asks for it the tiling's levels finer than the
 material's maps.
+
+How skin's shine varies (`world::SkinShine`, a look's `shine`). One even
+gloss over nose, cheeks, lips and pores alike is much of what looks like
+wax, so a Character Creator import takes what the export's JSON says of it:
+the Specular Mask, the Cavity Map by its Cavity Strength, and the masks of
+the face's (or body's) areas with a roughness scale each, as a share of the
+unmasked skin's. All of it is cooked into the material's roughness texture
+(`TextureLibrary::pack_shine`): the areas' gloss in the roughness itself, how
+much of its highlights and reflections the skin keeps in the second channel,
+where other materials have metal (`render::SkinLook::shine` says so to the
+shader; skin is no metal). So it takes no texture, no memory and no sample
+more. Where it is wet the film fills the pores and the mask gives way.
 
 Skin at giant sizes. A giant's skin is a person's drawn hundreds of times
 larger: her pores grow with her, and a camera near her shin sees the
@@ -13910,8 +13942,20 @@ Latin, Greek and Cyrillic).
   atlas only when the UI's size changes); after the UI is drawn its textures
   go back to their common state so the next frame can write them. The UI's
   size is automatic (the window's height in points over 1200, 1 to 2.5, in
-  twentieths: 1.8 on a 4K screen at 100%; followed once a resize has held
-  still 0.3 s) or set (0.5 to 3).
+  twentieths: 1.8 on a 4K screen at 100%; more where the system's display
+  scaling asks for it, `Window::point_scale`, as long as the window holds 700
+  points of the UI; followed once a resize has held still 0.3 s) or set (0.5
+  to 3).
+- **Docked places sized for the window and the text**
+  (`editor/src/ui/dock_layout.h`): the default columns and bottom strip take
+  a share of the window, held between what their panels need and can use in
+  font heights (`default_dock_sizes`). ImGui keeps a side place's size in
+  points whatever the window does, so when the window or the text changes and
+  holds still, `fit_docks` sizes each place anew in the same proportion to the
+  default: a default layout stays the default, one arranged by hand stays as
+  arranged. What the sizes were made for is kept with the layout (`Docked=`);
+  a layout kept without it is taken as made for the dock space it was kept
+  with, and places too small to use are given their default size once.
 - **Unsaved changes** in the status bar come from `CommandRegistry::changes()`
   (each command that recorded a change, each undo and redo) against the count
   when the world was opened or last saved (`WorldStreaming::saves`), not the

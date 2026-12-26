@@ -363,6 +363,78 @@ void TextureLibrary::pack_occlusion(texture::Image& image, const texture::Image*
     }
 }
 
+void TextureLibrary::pack_shine(texture::Image& image, const world::SkinShine& shine, const texture::Image* mask,
+                                const texture::Image* cavity, std::span<const texture::Image* const> areas) {
+    if (!whole(image)) return;
+    // One channel of an image, read a row at a time at the packed one's size (0 to 1, bilinear). The
+    // columns' taps are found once: worked out for every texel of every mask, a head's took seconds.
+    struct Channel {
+        const texture::Image* image;
+        u32 channel;
+        float more;
+        std::vector<u32> x0, x1;
+        std::vector<float> tx, row;
+        Channel(const texture::Image& from, u32 which, float amount, u32 width)
+            : image(&from), channel(which), more(amount), x0(width), x1(width), tx(width), row(width) {
+            for (u32 x = 0; x < width; ++x) {
+                const float at = std::clamp((static_cast<float>(x) + 0.5f) / static_cast<float>(width) * static_cast<float>(from.width) - 0.5f,
+                                            0.0f, static_cast<float>(from.width - 1));
+                x0[x] = static_cast<u32>(at);
+                x1[x] = std::min(x0[x] + 1, from.width - 1);
+                tx[x] = at - static_cast<float>(x0[x]);
+            }
+        }
+        void read(u32 y, u32 height) {
+            const float at = std::clamp((static_cast<float>(y) + 0.5f) / static_cast<float>(height) * static_cast<float>(image->height) - 0.5f,
+                                        0.0f, static_cast<float>(image->height - 1));
+            const u32 y0 = static_cast<u32>(at), y1 = std::min(y0 + 1, image->height - 1);
+            const float ty = at - static_cast<float>(y0);
+            const u8* const top = image->rgba.data() + static_cast<usize>(y0) * image->width * 4 + channel;
+            const u8* const low = image->rgba.data() + static_cast<usize>(y1) * image->width * 4 + channel;
+            for (usize x = 0; x < row.size(); ++x) {
+                const usize a = usize{x0[x]} * 4, b = usize{x1[x]} * 4;
+                const float upper = static_cast<float>(top[a]) * (1.0f - tx[x]) + static_cast<float>(top[b]) * tx[x];
+                const float lower = static_cast<float>(low[a]) * (1.0f - tx[x]) + static_cast<float>(low[b]) * tx[x];
+                row[x] = (upper * (1.0f - ty) + lower * ty) / 255.0f;
+            }
+        }
+    };
+    const float deep = std::isfinite(shine.cavity) ? std::clamp(shine.cavity, 0.0f, 1.0f) : 0.5f;
+    std::vector<Channel> parts; // (only the channels that change something)
+    for (usize a = 0; a < areas.size() && a < shine.areas.size(); ++a) {
+        if (areas[a] == nullptr || !whole(*areas[a])) continue;
+        const texture::Image& from = *areas[a];
+        // (An image with no alpha of its own reads as 255 all over: no area, not all of the skin.)
+        bool alpha = false;
+        for (usize i = 3; !alpha && i < static_cast<usize>(from.width) * from.height * 4; i += 4) alpha = from.rgba[i] != 255;
+        for (u32 c = 0; c < (alpha ? 4u : 3u); ++c) {
+            const float gloss = shine.areas[a].gloss[c];
+            if (std::isfinite(gloss) && std::abs(gloss - 1.0f) > 1e-4f) parts.emplace_back(from, c, std::clamp(gloss, 0.0f, 2.0f) - 1.0f, image.width);
+        }
+    }
+    std::vector<Channel> kept; // what it keeps of its highlights: 1 less `more` of what each lacks
+    if (mask != nullptr && whole(*mask)) kept.emplace_back(*mask, 0u, 1.0f, image.width);
+    if (cavity != nullptr && whole(*cavity) && deep > 0.0f) kept.emplace_back(*cavity, 0u, deep, image.width);
+    for (u32 y = 0; y < image.height; ++y) {
+        for (Channel& p : parts) p.read(y, image.height);
+        for (Channel& k : kept) k.read(y, image.height);
+        u8* texel = &image.rgba[static_cast<usize>(y) * image.width * 4];
+        for (u32 x = 0; x < image.width; ++x, texel += 4) {
+            float gloss = 1.0f;
+            for (const Channel& p : parts) gloss += p.more * p.row[x];
+            if (gloss != 1.0f) {
+                const float smooth = std::clamp((255.0f - static_cast<float>(texel[1])) * std::max(gloss, 0.0f), 0.0f, 255.0f);
+                texel[1] = static_cast<u8>(255.0f - smooth + 0.5f);
+            }
+            float keeps = 1.0f;
+            for (const Channel& k : kept) keeps *= 1.0f - k.more * (1.0f - k.row[x]);
+            texel[0] = 255;
+            texel[2] = static_cast<u8>(std::clamp(keeps, 0.0f, 1.0f) * 255.0f + 0.5f);
+            texel[3] = 255;
+        }
+    }
+}
+
 namespace {
 constexpr u32 k_opacity_fine_enough = 1024;
 } // namespace
@@ -436,6 +508,19 @@ usize TextureLibrary::KeyHash::operator()(const Key& k) const {
         h = (h ^ static_cast<u64>(k.grey)) * k_fnv_prime;
     }
     if (!k.occlusion.empty()) h = hash_text(h ^ 0x6f63636cu, k.occlusion);
+    if (!k.shine.empty()) {
+        const auto number = [&h](float v) {
+            u32 bits = 0;
+            std::memcpy(&bits, &v, 4);
+            h = (h ^ bits) * k_fnv_prime;
+        };
+        h = hash_text(hash_text(h ^ 0x7368696eu, k.shine.mask), k.shine.cavity_map);
+        number(k.shine.cavity);
+        for (const world::SkinShineArea& a : k.shine.areas) {
+            h = hash_text(h, a.mask);
+            for (const float g : a.gloss) number(g);
+        }
+    }
     h = (h ^ static_cast<u64>(k.slot)) * k_fnv_prime;
     h = (h ^ (k.green_down ? 1u : 0u)) * k_fnv_prime;
     return static_cast<usize>(h);
@@ -489,6 +574,18 @@ bool TextureLibrary::built_in_image(std::string_view path, texture::Image& out) 
     return true;
 }
 
+namespace {
+// Every image a skin's shine names.
+template <class Each>
+void for_shine_images(const world::SkinShine& shine, const Each& each) {
+    if (!shine.mask.empty()) each(shine.mask);
+    if (!shine.cavity_map.empty()) each(shine.cavity_map);
+    for (const world::SkinShineArea& a : shine.areas) {
+        if (!a.mask.empty()) each(a.mask);
+    }
+}
+} // namespace
+
 std::filesystem::path TextureLibrary::cache_file(const Key& key) const {
     return cache_file(key, max_size);
 }
@@ -518,6 +615,11 @@ std::filesystem::path TextureLibrary::cache_file(const Key& key, u32 max_side) c
         state = hash_file_state(state, key.occlusion, occlusion_ok);
         state = hash_u64(state, occlusion_ok ? 7u : 8u); // (a missing one cooks as open ground, and says so)
     }
+    for_shine_images(key.shine, [&](const std::string& path) {
+        bool shine_ok = true;
+        state = hash_file_state(state, path, shine_ok);
+        state = hash_u64(state, shine_ok ? 9u : 10u); // (a missing one changes nothing, and says so)
+    });
     if (!ok) return {};
     return m_cache / (hex(named) + "-" + hex(state) + ".gtex");
 }
@@ -532,6 +634,9 @@ TextureLibrary::Ref TextureLibrary::request(const Key& given) {
         if (!key.normal.empty()) key.normal = MeshLibrary::normalize(given.normal);
         if (!key.second.empty()) key.second = MeshLibrary::normalize(given.second);
         if (!key.occlusion.empty()) key.occlusion = MeshLibrary::normalize(given.occlusion);
+        if (!key.shine.mask.empty()) key.shine.mask = MeshLibrary::normalize(given.shine.mask);
+        if (!key.shine.cavity_map.empty()) key.shine.cavity_map = MeshLibrary::normalize(given.shine.cavity_map);
+        for (world::SkinShineArea& a : key.shine.areas) a.mask = MeshLibrary::normalize(a.mask);
         auto known = m_lookup.find(key);
         if (known == m_lookup.end()) {
             known = m_lookup.emplace(key, static_cast<Ref>(m_entries.size())).first;
@@ -595,7 +700,7 @@ std::array<TextureLibrary::Ref, 3> TextureLibrary::request(const world::HairCard
     return {request(flow), request(root), request(id)};
 }
 
-std::array<TextureLibrary::Ref, 4> TextureLibrary::request(const world::MaterialMaps& maps) {
+std::array<TextureLibrary::Ref, 4> TextureLibrary::request(const world::MaterialMaps& maps, const world::SkinLook* skin) {
     const bool green_down = maps.normal_green_down && !maps.normal.empty();
     const auto key = [](const std::string& path, Slot slot, bool down) {
         Key k;
@@ -614,6 +719,7 @@ std::array<TextureLibrary::Ref, 4> TextureLibrary::request(const world::Material
         surface.path = maps.metallic;
         surface.grey = 2;
     }
+    if (skin != nullptr && !surface.path.empty()) surface.shine = skin->shine;
     Key color = key(maps.base_color, Slot::base_color, false);
     if (!maps.base_color.empty() && maps.opacity != maps.base_color) color.second = maps.opacity; // (the same file: its own alpha)
     return {request(color), request(key(maps.normal, Slot::normal, green_down)),
@@ -806,6 +912,21 @@ void TextureLibrary::cook_into(const Key& key, u32 max_side, u32 preview_side, D
                         done->warning += (done->warning.empty() ? "" : "; ") + ("occlusion map " + key.occlusion + " left out: " + why);
                     }
                     pack_occlusion(image, has ? &occlusion : nullptr, true);
+                }
+                if (key.slot == Slot::roughness_metal && !key.shine.empty()) {
+                    const auto load = [&](const std::string& path, texture::Image& to) -> const texture::Image* {
+                        if (path.empty()) return nullptr;
+                        std::string why;
+                        if (load_image(path, to, why)) return &to;
+                        done->warning += (done->warning.empty() ? "" : "; ") + ("skin's shine map " + path + " left out: " + why);
+                        return nullptr;
+                    };
+                    texture::Image mask, cavity;
+                    std::array<texture::Image, world::k_max_skin_shine_areas> area;
+                    std::array<const texture::Image*, world::k_max_skin_shine_areas> areas{};
+                    const usize count = std::min(key.shine.areas.size(), areas.size());
+                    for (usize a = 0; a < count; ++a) areas[a] = load(key.shine.areas[a].mask, area[a]);
+                    pack_shine(image, key.shine, load(key.shine.mask, mask), load(key.shine.cavity_map, cavity), std::span(areas.data(), count));
                 }
                 if (key.slot == Slot::roughness_metal && !key.normal.empty()) {
                     std::string why;

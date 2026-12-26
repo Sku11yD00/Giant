@@ -164,6 +164,15 @@ u32 Window::point_height() const {
     return static_cast<u32>(h > 0 ? h : 0);
 }
 
+float Window::point_scale() const {
+    return point_scale(SDL_GetWindowDisplayScale(m_impl->window), SDL_GetWindowPixelDensity(m_impl->window));
+}
+
+float Window::point_scale(float display_scale, float pixel_density) {
+    if (!(display_scale > 0.0f) || !(pixel_density > 0.0f)) return 1.0f; // (0: SDL could not tell)
+    return display_scale / pixel_density;
+}
+
 u32 Window::sdl_window_id_for_tests() const { return SDL_GetWindowID(m_impl->window); }
 
 namespace {

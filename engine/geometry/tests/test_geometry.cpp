@@ -304,9 +304,13 @@ GIANT_TEST("geometry: a material's alpha mode, cutoff and sides are read") {
     GIANT_CHECK(blend.cut_out && blend.blended && blend.alpha_cutoff == 0.5f);
     const ImportedMaterial wild = paint(R"({"name":"p","alphaMode":"MASK","alphaCutoff":7})");
     GIANT_CHECK(wild.cut_out && wild.alpha_cutoff == 1.0f);
-    // Whether a glow has a map to place it is told (the map itself is not read).
+    // A glow's map is told and handed on.
     const ImportedMaterial glow = paint(R"({"name":"p","emissiveFactor":[1,1,1],"emissiveTexture":{"index":0}})");
     GIANT_CHECK(glow.names_emissive && glow.emissive.x == 1.0f && !mask.names_emissive);
+    GIANT_CHECK(!glow.emissive_image.empty() && mask.emissive_image.empty());
+    // An FBX's maps of one thing each, by image index in the extras (out of range: none).
+    const ImportedMaterial own = paint(R"({"name":"p","extras":{"giant_roughness_image":0,"giant_opacity_image":9}})");
+    GIANT_CHECK(!own.roughness_image.empty() && own.metallic_image.empty() && own.opacity_image.empty());
     // Leaves said by the file (the Unreal export's extras), and how much light comes through them.
     GIANT_CHECK(!mask.leaves && mask.through == 0.0f);
     const ImportedMaterial leaf = paint(R"({"name":"p","extras":{"giant_leaves":true,"giant_through":0.25}})");
@@ -1298,18 +1302,30 @@ GIANT_TEST("geometry: a skinned glTF's morph targets: named, merged by name, spa
         GIANT_CHECK(ms[0].deltas.size() == 3 && ms[0].weight == 0.0f && ms[1].weight == 0.25f);
     }
 
-    // A name repeated in one mesh: the first target stands, the second is
-    // skipped (with a warning), nothing moves twice.
+    // A name repeated in one mesh: the first target keeps the name, the second is kept too as
+    // "smile (2)" (with a warning), so nothing it moves is lost and nothing moves twice.
     o.morph_names = true;
     o.repeated_names = true;
     r = import_gltf_memory(skinned_arm(o));
-    GIANT_CHECK(r.ok() && r.skinned && r.skinned->mesh.morphs.size() == 1);
-    if (r.skinned && r.skinned->mesh.morphs.size() == 1) {
-        GIANT_CHECK(sorted(r.skinned->mesh.morphs[0]) && r.skinned->mesh.morphs[0].deltas.size() == 4 + 3);
+    GIANT_CHECK(r.ok() && r.skinned && r.skinned->mesh.morphs.size() == 2);
+    if (r.skinned && r.skinned->mesh.morphs.size() == 2) {
+        const auto& ms = r.skinned->mesh.morphs;
+        GIANT_CHECK(ms[0].name == "smile" && ms[1].name == "smile (2)");
+        GIANT_CHECK(sorted(ms[0]) && sorted(ms[1]) && ms[0].deltas.size() == 4 + 3 && !ms[1].deltas.empty());
         GIANT_CHECK(std::any_of(r.warnings.begin(), r.warnings.end(),
-                                [](const std::string& w) { return w.find("repeating a name") != std::string::npos; }));
+                                [](const std::string& w) { return w.find("moving otherwise were kept") != std::string::npos; }));
         GIANT_CHECK(!build_skinned_clusters(r.skinned->mesh, true).mesh.empty());
     }
+    // An exact copy under the same name (Character Creator's hair shapes): passed over, nothing lost.
+    o.copied_target = true;
+    r = import_gltf_memory(skinned_arm(o));
+    GIANT_CHECK(r.ok() && r.skinned && r.skinned->mesh.morphs.size() == 1);
+    if (r.skinned && r.skinned->mesh.morphs.size() == 1) {
+        GIANT_CHECK(r.skinned->mesh.morphs[0].name == "smile" && r.skinned->mesh.morphs[0].deltas.size() == 4 + 3);
+        GIANT_CHECK(std::any_of(r.warnings.begin(), r.warnings.end(),
+                                [](const std::string& w) { return w.find("exactly were passed over") != std::string::npos; }));
+    }
+    o.copied_target = false;
     o.repeated_names = false;
 
     // Uvs mirrored across the middle row split its two vertices for
@@ -1394,14 +1410,14 @@ GIANT_TEST("geometry: a skinned glTF's morph weight animation: a channel per tar
     anim::sample_morphs(*pout, 0.5f, w);
     GIANT_CHECK(std::fabs(w[0] - 0.625f) < 1e-5f && std::fabs(w[1] + 0.05f) < 1e-5f);
 
-    // A repeated name in the body: its second target (blink) dropped, so
-    // the body's clip keeps one channel.
+    // A repeated name in the body: its second target kept as "smile (2)",
+    // and its animation with it (a channel of its own).
     o.repeated_names = true;
     r = import_gltf_memory(skinned_arm(o));
     GIANT_CHECK(r.ok() && r.skinned.has_value());
     if (r.skinned) {
         for (const anim::Clip& c : r.skinned->clips) {
-            if (c.name == "smile") GIANT_CHECK(c.channels.size() == 1 && c.channels[0].joint == 0);
+            if (c.name == "smile") GIANT_CHECK(c.channels.size() == 2 && c.channels[0].joint == 0 && c.channels[1].joint == 1);
         }
     }
 }

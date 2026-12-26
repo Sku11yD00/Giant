@@ -251,12 +251,20 @@ void EditorPanels::draw(const FrameInfo& frame) {
     bar_done("(status bar)");
     draw_rail();
     bar_done("(side rail)");
+    // (Asked before the dock space is drawn, which gives it this window's size.)
+    DockFrame kept_docks;
+    if (!m_layout_built && layout.settings_read() && !layout.dock_frame().valid()) {
+        // A layout kept before its sizes were known: made for a window about a bar or three higher.
+        kept_dockspace_size(kept_docks.width, kept_docks.height);
+        kept_docks.em = ImGui::GetStyle().FontSizeBase * layout.ui_scale(kept_docks.height * 1.08f);
+    }
     const ImGuiID dockspace =
         ImGui::DockSpaceOverViewport(0, nullptr, ImGuiDockNodeFlags_PassthruCentralNode);
-    if (const std::optional<std::string> preset = layout.take_dock_request()) {
-        build_default_layout(dockspace);
-    } else if (!m_layout_built && !layout.settings_read()) {
-        build_default_layout(dockspace); // first run, or a layout from before these panels
+    const bool asked = layout.take_dock_request().has_value();
+    if (asked || (!m_layout_built && !layout.settings_read())) {
+        build_default_layout(dockspace); // asked for, a first run, or a layout from before these panels
+    } else {
+        follow_window(dockspace, kept_docks);
     }
     m_layout_built = true;
     ImVec2 view_min(0.0f, 0.0f);
@@ -322,7 +330,10 @@ void EditorPanels::draw(const FrameInfo& frame) {
         // Its tab (or title bar) explains the panel when hovered (Begin leaves it as the last item).
         item_help(panel.name, panel.about);
         if (shown) {
+            // Sliders leave the label at their right its room, however narrow the panel.
+            ImGui::PushItemWidth(labelled_width(ImGui::GetContentRegionAvail().x, ImGui::GetFontSize()));
             if (panel.draw) panel.draw();
+            ImGui::PopItemWidth();
         } else if (panel.hidden) {
             panel.hidden();
         }
@@ -566,6 +577,26 @@ void EditorPanels::draw_chat_request(const ChatGate::Request& request) {
     }
 }
 
+namespace {
+
+// What the docked places have to fit now.
+DockFrame dock_frame_now() {
+    // (What this frame's bars leave: WorkSize has last frame's, and on the first none at all.)
+    const ImVec2 size = static_cast<const ImGuiViewportP*>(ImGui::GetMainViewport())->GetBuildWorkRect().GetSize();
+    return {size.x, size.y, ImGui::GetFontSize()};
+}
+
+} // namespace
+
+void EditorPanels::follow_window(unsigned int dockspace_id, const DockFrame& kept) {
+    DockFrame made_for = m_state.layout.dock_frame();
+    const ImVec2 window = ImGui::GetMainViewport()->Size;
+    if (m_dock_follower.follow(dockspace_id, made_for, dock_frame_now(), kept, window.x, window.y, ImGui::GetTime())) {
+        ImGui::MarkIniSettingsDirty();
+    }
+    m_state.layout.set_dock_frame(made_for);
+}
+
 void EditorPanels::build_default_layout(unsigned int dockspace_id) {
     // Columns left and right of the viewport, a strip under it; each column parts in two (top and
     // bottom) only where both halves have an open panel, so no empty space is left.
@@ -577,11 +608,15 @@ void EditorPanels::build_default_layout(unsigned int dockspace_id) {
     };
     ImGui::DockBuilderRemoveNode(dockspace_id);
     ImGui::DockBuilderAddNode(dockspace_id, ImGuiDockNodeFlags_DockSpace);
-    ImGui::DockBuilderSetNodeSize(dockspace_id, ImGui::GetMainViewport()->WorkSize);
+    const DockFrame frame = dock_frame_now();
+    ImGui::DockBuilderSetNodeSize(dockspace_id, ImVec2(frame.width, frame.height));
+    const DockSizes sizes = default_dock_sizes(frame);
+    m_state.layout.set_dock_frame(frame);
     ImGuiID center = dockspace_id;
     ImGuiID slots[6] = {};
     if (any_open(DockSlot::left) || any_open(DockSlot::left_bottom)) {
         const ImGuiID left = ImGui::DockBuilderSplitNode(center, ImGuiDir_Left, 0.2f, nullptr, &center);
+        ImGui::DockBuilderGetNode(left)->SizeRef.x = sizes.left;
         slots[static_cast<int>(DockSlot::left)] = left;
         slots[static_cast<int>(DockSlot::left_bottom)] = left;
         if (any_open(DockSlot::left) && any_open(DockSlot::left_bottom)) {
@@ -592,6 +627,7 @@ void EditorPanels::build_default_layout(unsigned int dockspace_id) {
     }
     if (any_open(DockSlot::right) || any_open(DockSlot::right_bottom)) {
         const ImGuiID right = ImGui::DockBuilderSplitNode(center, ImGuiDir_Right, 0.26f, nullptr, &center);
+        ImGui::DockBuilderGetNode(right)->SizeRef.x = sizes.right;
         slots[static_cast<int>(DockSlot::right)] = right;
         slots[static_cast<int>(DockSlot::right_bottom)] = right;
         if (any_open(DockSlot::right) && any_open(DockSlot::right_bottom)) {
@@ -601,7 +637,9 @@ void EditorPanels::build_default_layout(unsigned int dockspace_id) {
         }
     }
     if (any_open(DockSlot::bottom)) {
-        slots[static_cast<int>(DockSlot::bottom)] = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.26f, nullptr, &center);
+        const ImGuiID bottom = ImGui::DockBuilderSplitNode(center, ImGuiDir_Down, 0.26f, nullptr, &center);
+        ImGui::DockBuilderGetNode(bottom)->SizeRef.y = sizes.bottom;
+        slots[static_cast<int>(DockSlot::bottom)] = bottom;
     }
     bool front_chosen[6] = {};
     m_front_tabs.clear();
@@ -740,7 +778,7 @@ void EditorPanels::draw_menu_bar() {
     // (The menu bar's right margin: as BeginMenuBar keeps it.)
     const float name_x = ImGui::GetWindowWidth() - name_w - std::max(style.WindowPadding.x, style.ItemSpacing.x);
     draw_find_box(name_x - style.ItemSpacing.x * 2.0f);
-    ImGui::SameLine(std::max(ImGui::GetCursorPosX(), name_x));
+    ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), name_x)); // (not SameLine(x): that counts from the bar's group)
     ImGui::BeginGroup();
     ImGui::TextColored(look().text2, "%s", name.c_str());
     if (dirty) {
@@ -1297,8 +1335,9 @@ void EditorPanels::draw_status_bar() {
                 m_frame_numbers = frame_numbers_text(n);
             }
             const char* numbers = m_frame_numbers.c_str();
-            ImGui::SameLine(std::max(ImGui::GetCursorPosX() + ImGui::GetStyle().ItemSpacing.x * 2.0f,
-                                     ImGui::GetContentRegionMax().x - ImGui::CalcTextSize(numbers).x));
+            // (Not SameLine(x): that counts from the bar's group, and put the last letters at the window's edge.)
+            ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX() + ImGui::GetStyle().ItemSpacing.x * 2.0f,
+                                          ImGui::GetWindowWidth() - ImGui::GetStyle().WindowPadding.x - ImGui::CalcTextSize(numbers).x));
             ImGui::TextDisabled("%s", numbers);
             item_help("This frame", "UI: the panels' time on the main thread. GPU: the graphics card's frame. VRAM: video memory "
                                     "used of what the card offers. Then the whole frame, averaged, and frames a second. "
@@ -1509,6 +1548,7 @@ void EditorPanels::draw_water() {
         float turbidity = w.turbidity;
         if (ImGui::SliderFloat("Murk", &turbidity, 0.0f, 1.0f, "%.2f")) set("turbidity", std::clamp(turbidity, 0.0f, 1.0f));
         float color[3] = {w.color.x, w.color.y, w.color.z};
+        room_for_numbers("Colour");
         if (ImGui::ColorEdit3("Colour", color)) {
             set("color", {std::clamp(color[0], 0.0f, 1.0f), std::clamp(color[1], 0.0f, 1.0f), std::clamp(color[2], 0.0f, 1.0f)});
         }
@@ -1662,6 +1702,7 @@ void EditorPanels::draw_terrain_layers() {
                 set(std::move(list));
             };
             float color[3] = {l.base_color.x, l.base_color.y, l.base_color.z};
+            room_for_numbers("Colour");
             if (ImGui::ColorEdit3("Colour", color, ImGuiColorEditFlags_Float)) {
                 field("base_color", triple_json(Vec3{std::clamp(color[0], 0.0f, 1.0f), std::clamp(color[1], 0.0f, 1.0f),
                                                      std::clamp(color[2], 0.0f, 1.0f)}));
@@ -2034,6 +2075,7 @@ void EditorPanels::draw_ground_recipe() {
                         // The road mesh's look (its maps: the set_ground_recipe command's road.maps).
                         const Vec3 shown = m_road_color_step == static_cast<int>(i) ? m_road_color : s.road_color;
                         float color[3] = {shown.x, shown.y, shown.z};
+                        room_for_numbers("Road colour");
                         if (ImGui::ColorEdit3("Road colour", color, ImGuiColorEditFlags_Float)) {
                             m_road_color = {color[0], color[1], color[2]};
                             m_road_color_step = static_cast<int>(i);
@@ -2156,18 +2198,18 @@ void EditorPanels::draw_ground_recipe() {
         set(std::move(list));
     };
     if (ImGui::SmallButton("+ Noise")) add({{"kind", "noise"}, {"amount", 4.0}, {"wavelength", 96.0}});
-    ImGui::SameLine();
+    beside(button_width("+ Terrace"));
     if (ImGui::SmallButton("+ Terrace")) add({{"kind", "terrace"}, {"amount", 4.0}});
-    ImGui::SameLine();
+    beside(button_width("+ Raise"));
     if (ImGui::SmallButton("+ Raise")) add({{"kind", "raise"}, {"amount", 1.0}});
-    ImGui::SameLine();
+    beside(button_width("+ Erode"));
     if (ImGui::SmallButton("+ Erode")) {
         // Rain over 256 m round the camera, as a start.
         const DVec3 c = m_state.camera.position;
         add({{"kind", "erode"}, {"amount", 1.0}, {"falloff", 16.0},
              {"outline", {{c.x - 128.0, c.z - 128.0}, {c.x + 128.0, c.z - 128.0}, {c.x + 128.0, c.z + 128.0}, {c.x - 128.0, c.z + 128.0}}}});
     }
-    ImGui::SameLine();
+    beside(button_width("+ Flatten"));
     if (ImGui::SmallButton("+ Flatten")) {
         // To the ground under the camera, as a start.
         const DVec3 c = m_state.camera.position;
@@ -2177,7 +2219,7 @@ void EditorPanels::draw_ground_recipe() {
     // numbers are the step's own after; set_ground_recipe over MCP places it exactly).
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.55f);
     ImGui::InputTextWithHint("##map", "height map file (.png, .r16, .raw, .pgm)", m_recipe_file.data(), m_recipe_file.size());
-    ImGui::SameLine();
+    beside(button_width("+ Import"));
     ImGui::BeginDisabled(m_recipe_file[0] == '\0');
     const auto map = [&](const char* kind) {
         const DVec3 c = m_state.camera.position;
@@ -2185,7 +2227,7 @@ void EditorPanels::draw_ground_recipe() {
              {"from", {c.x - 512.0, c.z - 512.0}}, {"to", {c.x + 512.0, c.z + 512.0}}});
     };
     if (ImGui::SmallButton("+ Import")) map("import");
-    ImGui::SameLine();
+    beside(button_width("+ Stamp"));
     if (ImGui::SmallButton("+ Stamp")) map("stamp");
     ImGui::EndDisabled();
     ImGui::EndDisabled();
@@ -2213,7 +2255,7 @@ void EditorPanels::draw_outliner() {
         run("delete_entities", {{"ids", {m_state.selected}}});
     }
     ImGui::EndDisabled();
-    ImGui::SameLine();
+    beside(button_width("Selected to kit"));
     {
         const world::Entity* selected = m_state.scene.find(m_state.selected);
         ImGui::BeginDisabled(selected == nullptr || selected->shape == world::Shape::kit);
@@ -2227,7 +2269,7 @@ void EditorPanels::draw_outliner() {
         // Prefabs: the selected entity made one, or, in an instance, its changes applied to every
         // instance, undone, or unlinked.
         const bool linked = selected != nullptr && !selected->prefab.name.empty();
-        ImGui::SameLine();
+        beside(button_width("Selected to prefab"));
         ImGui::BeginDisabled(selected == nullptr || linked || selected->person != 0);
         if (ImGui::SmallButton("Selected to prefab")) {
             usize n = m_state.scene.prefabs.size() + 1;
@@ -2243,13 +2285,13 @@ void EditorPanels::draw_outliner() {
         ImGui::EndDisabled();
         if (linked) {
             ImGui::TextDisabled("In prefab \"%s\"", selected->prefab.name.c_str());
-            ImGui::SameLine();
             const world::EntityId id = m_state.selected;
             // (This entity's changes alone: another's in the instance stay its own.)
+            beside(button_width("Apply to all"));
             if (ImGui::SmallButton("Apply to all")) run("apply_prefab", {{"id", id}, {"ids", {id}}});
-            ImGui::SameLine();
+            beside(button_width("Revert"));
             if (ImGui::SmallButton("Revert")) run("revert_prefab", {{"id", id}});
-            ImGui::SameLine();
+            beside(button_width("Unpack"));
             if (ImGui::SmallButton("Unpack")) run("unpack_prefab", {{"id", id}});
         }
     }
@@ -2359,7 +2401,9 @@ void EditorPanels::draw_outliner() {
 void EditorPanels::draw_properties() {
     const world::Entity* e = m_state.scene.find(m_state.selected);
     if (e == nullptr) {
+        ImGui::PushTextWrapPos(0.0f);
         ImGui::TextDisabled("Nothing picked. Pick something in the Outliner to see its settings here.");
+        ImGui::PopTextWrapPos();
         return;
     }
     const ai::Json id = e->id;
@@ -2377,6 +2421,7 @@ void EditorPanels::draw_properties() {
     if (cards.begin("Transform", icons::move, {"Position", "Rotation", "Scale"})) {
         double position[3] = {e->transform.position.x, e->transform.position.y,
                               e->transform.position.z};
+        room_for_numbers("Position");
         if (ImGui::DragScalarN("Position", ImGuiDataType_Double, position, 3, 0.05f, nullptr, nullptr,
                                "%.3f")) {
             set("position", {position[0], position[1], position[2]});
@@ -2386,11 +2431,13 @@ void EditorPanels::draw_properties() {
         if (Cards::reset_dot(std::abs(r.pitch) + std::abs(r.yaw) + std::abs(r.roll) > 1e-3f, "Rotation")) {
             set("rotation", {{"pitch", 0.0}, {"yaw", 0.0}, {"roll", 0.0}});
         }
+        room_for_numbers("Rotation");
         if (ImGui::DragFloat3("Rotation", rotation, 0.5f, -360.0f, 360.0f, "%.1f")) {
             set("rotation", {{"pitch", rotation[0]}, {"yaw", rotation[1]}, {"roll", rotation[2]}});
         }
         float scale[3] = {e->transform.scale.x, e->transform.scale.y, e->transform.scale.z};
         if (Cards::reset_dot(!same3(e->transform.scale, Vec3{1.0f, 1.0f, 1.0f}), "Scale")) set("scale", {1.0, 1.0, 1.0});
+        room_for_numbers("Scale");
         if (ImGui::DragFloat3("Scale", scale, 0.02f, 0.0001f, 1e6f, "%.3f")) {
             for (float& v : scale) {
                 v = std::max(v, 0.0001f);
@@ -2489,6 +2536,7 @@ void EditorPanels::draw_properties() {
         }
         if (e->shape == world::Shape::rope) {
             float end[3] = {e->rope.end.x, e->rope.end.y, e->rope.end.z};
+            room_for_numbers("Other end");
             if (ImGui::DragFloat3("Other end", end, 0.02f, -100.0f, 100.0f, "%.2f m")) {
                 world::RopeSettings tried = e->rope;
                 tried.end = {end[0], end[1], end[2]};
@@ -2563,6 +2611,7 @@ void EditorPanels::draw_properties() {
         const world::Material plain{};
         float color[3] = {e->material.base_color.x, e->material.base_color.y, e->material.base_color.z};
         if (Cards::reset_dot(!same3(e->material.base_color, plain.base_color), "Base colour")) set("base_color", triple_json(plain.base_color));
+        room_for_numbers("Base colour");
         if (ImGui::ColorEdit3("Base colour", color, ImGuiColorEditFlags_Float)) {
             for (float& v : color) {
                 v = std::clamp(v, 0.0f, 1.0f);
@@ -2581,6 +2630,7 @@ void EditorPanels::draw_properties() {
         }
         float emissive[3] = {e->material.emissive.x, e->material.emissive.y, e->material.emissive.z};
         if (Cards::reset_dot(!same3(e->material.emissive, plain.emissive), "Emissive")) set("emissive", triple_json(plain.emissive));
+        room_for_numbers("Emissive");
         if (ImGui::ColorEdit3("Emissive", emissive, ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR)) {
             for (float& v : emissive) {
                 v = std::clamp(v, 0.0f, 1000.0f);
@@ -2639,6 +2689,7 @@ void EditorPanels::draw_properties() {
                                    {"height", std::max(static_cast<double>(std::clamp(size[1], 0.01f, 1000.0f)), 0.01)}});
                 }
                 float offset[3] = {mirror.offset.x, mirror.offset.y, mirror.offset.z};
+                room_for_numbers("Mirror offset");
                 if (ImGui::DragFloat3("Mirror offset", offset, 0.01f, -100.0f, 100.0f, "%.2f")) {
                     set("mirror", {{"offset", {std::clamp(offset[0], -100.0f, 100.0f), std::clamp(offset[1], -100.0f, 100.0f),
                                                std::clamp(offset[2], -100.0f, 100.0f)}}});
@@ -2664,6 +2715,7 @@ void EditorPanels::draw_properties() {
                     set("lamp", {{"kind", kinds[kind]}});
                 }
                 float color[3] = {e->lamp.color.x, e->lamp.color.y, e->lamp.color.z};
+                room_for_numbers("Light colour");
                 if (ImGui::ColorEdit3("Light colour", color)) {
                     set("lamp", {{"color", {std::clamp(color[0], 0.0f, 1.0f), std::clamp(color[1], 0.0f, 1.0f),
                                             std::clamp(color[2], 0.0f, 1.0f)}}});
@@ -2677,6 +2729,7 @@ void EditorPanels::draw_properties() {
                     set("lamp", {{"range", std::clamp(range, 0.1f, 1000.0f)}});
                 }
                 float offset[3] = {e->lamp.offset.x, e->lamp.offset.y, e->lamp.offset.z};
+                room_for_numbers("Light offset");
                 if (ImGui::DragFloat3("Light offset", offset, 0.01f, -100.0f, 100.0f, "%.2f")) {
                     set("lamp", {{"offset", {std::clamp(offset[0], -100.0f, 100.0f), std::clamp(offset[1], -100.0f, 100.0f),
                                              std::clamp(offset[2], -100.0f, 100.0f)}}});
@@ -2881,6 +2934,7 @@ void EditorPanels::draw_properties() {
                     set("hair", {{"redness", std::clamp(redness, 0.0f, 1.0f)}});
                 }
                 float tint[3] = {h.tint.x, h.tint.y, h.tint.z};
+                room_for_numbers("Dye");
                 if (ImGui::ColorEdit3("Dye", tint)) {
                     set("hair", {{"tint", {std::clamp(tint[0], 0.0f, 1.0f), std::clamp(tint[1], 0.0f, 1.0f), std::clamp(tint[2], 0.0f, 1.0f)}}});
                 }
@@ -2945,6 +2999,7 @@ void EditorPanels::draw_lighting() {
         set("sun_azimuth_degrees", std::clamp(azimuth, 0.0f, 360.0f));
     }
     float sun_color[3] = {l.sun_color.x, l.sun_color.y, l.sun_color.z};
+    room_for_numbers("Sun colour");
     if (ImGui::ColorEdit3("Sun colour", sun_color, ImGuiColorEditFlags_Float)) {
         set("sun_color", triple_json(Vec3{std::clamp(sun_color[0], 0.0f, 1.0f),
                                           std::clamp(sun_color[1], 0.0f, 1.0f),
@@ -2955,12 +3010,14 @@ void EditorPanels::draw_lighting() {
         set("sun_intensity", std::clamp(sun, 0.0f, 100.0f));
     }
     float sky[3] = {l.sky_color.x, l.sky_color.y, l.sky_color.z};
+    room_for_numbers("Sky colour");
     if (ImGui::ColorEdit3("Sky colour", sky, ImGuiColorEditFlags_Float)) {
         set("sky_color", triple_json(Vec3{std::clamp(sky[0], 0.0f, 1.0f),
                                           std::clamp(sky[1], 0.0f, 1.0f),
                                           std::clamp(sky[2], 0.0f, 1.0f)}));
     }
     float ground[3] = {l.ground_color.x, l.ground_color.y, l.ground_color.z};
+    room_for_numbers("Ground bounce");
     if (ImGui::ColorEdit3("Ground bounce", ground, ImGuiColorEditFlags_Float)) {
         set("ground_color", triple_json(Vec3{std::clamp(ground[0], 0.0f, 1.0f),
                                              std::clamp(ground[1], 0.0f, 1.0f),
@@ -3093,6 +3150,7 @@ void EditorPanels::draw_look() {
     }
     const auto grade = [&](const char* label, const char* key, const Vec3& now, float lo, float hi) {
         float v[3] = {now.x, now.y, now.z};
+        room_for_numbers(label);
         if (ImGui::SliderFloat3(label, v, lo, hi, "%.2f")) {
             run("set_render_settings", {{key, ai::Json::array({std::clamp(v[0], lo, hi), std::clamp(v[1], lo, hi), std::clamp(v[2], lo, hi)})}});
         }
@@ -3350,14 +3408,14 @@ void EditorPanels::draw_clock() {
 
 void EditorPanels::draw_people() {
     const world::Scene& scene = m_state.scene;
-    ImGui::SetNextItemWidth(180.0f);
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 12.0f);
     if (ImGui::InputTextWithHint("##people_filter", "name, look, home, routine, behaviour or id", m_people_filter_buffer.data(),
                                  m_people_filter_buffer.size())) {
         m_people_list.filter.text = m_people_filter_buffer.data();
     }
-    ImGui::SameLine();
+    beside(checkbox_width("Alarmed"));
     ImGui::Checkbox("Alarmed", &m_people_list.filter.alarmed);
-    ImGui::SameLine();
+    beside(checkbox_width("Travelling"));
     ImGui::Checkbox("Travelling", &m_people_list.filter.travelling);
     // Not drawn for a while (closed, or behind another tab): the list begins again.
     const int frame = ImGui::GetFrameCount();
