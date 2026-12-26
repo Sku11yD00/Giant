@@ -248,6 +248,24 @@ std::optional<float> hit_entity(const world::Scene& scene, const world::Entity& 
 
 } // namespace
 
+struct KitPicker::Known {
+    std::unordered_map<std::string_view, KitInfo> kits;
+};
+
+KitPicker::KitPicker(const world::Scene& scene, const MeshLibrary* meshes)
+    : m_scene(scene), m_meshes(meshes), m_known(std::make_unique<Known>()) {
+    m_stand.shape = world::Shape::kit;
+}
+KitPicker::~KitPicker() = default;
+
+std::optional<double> KitPicker::hit(const std::string& kit, const world::Transform& at, const Ray& ray, double limit) {
+    if (m_scene.find_kit(kit) == nullptr) return std::nullopt;
+    m_stand.kit = kit;
+    m_stand.transform = at;
+    const std::optional<float> h = hit_entity(m_scene, m_stand, m_meshes, ray, limit, m_known->kits);
+    return h ? std::optional<double>(static_cast<double>(*h)) : std::nullopt;
+}
+
 DropHit drop_point(const world::Scene& scene, const MeshLibrary* meshes, const Ray& ray, double max_distance, double fallback) {
     const DVec3 d{ray.direction.x, ray.direction.y, ray.direction.z};
     const auto along = [&](double s) { return DVec3{ray.origin.x + d.x * s, ray.origin.y + d.y * s, ray.origin.z + d.z * s}; };

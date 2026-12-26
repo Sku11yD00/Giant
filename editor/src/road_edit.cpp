@@ -1,0 +1,380 @@
+#include "road_edit.h"
+
+#include "road_bake.h"
+#include "road_props.h"
+
+#include "giant/core/assert.h"
+#include "giant/world/road_props.h"
+#include "giant/world/roads.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace giant::editor {
+
+namespace {
+
+using ai::CommandContext;
+using ai::CommandResult;
+using ai::Json;
+
+double squared(double v) { return v * v; }
+
+// Where `step`'s rules would stand their props with nothing changed by hand.
+std::vector<world::RoadPropPlace> unchanged_places(const world::RecipeStep& step, const world::Terrain& terrain) {
+    return world::road_prop_places(world::recipe_path_spline(step.path), step.props, {},
+                                   [&](double x, double z) { return terrain.height_at(x, z); });
+}
+
+} // namespace
+
+Json recipe_steps_json(const world::GroundRecipe& recipe) {
+    Json list = Json::parse(world::save_ground_recipe(recipe, false));
+    for (usize k = 0; k < recipe.steps.size() && k < list.size(); ++k) {
+        if (!recipe.steps[k].baked.empty()) list[k]["baked_from"] = k;
+    }
+    return list;
+}
+
+std::vector<world::RoadPropChange> carry_prop_changes(const world::RecipeStep& was, const world::RecipeStep& now,
+                                                      const world::Terrain& terrain) {
+    std::vector<world::RoadPropChange> out;
+    if (was.prop_changes.empty() || now.props.empty()) return out;
+    if (was.path == now.path && was.props == now.props) return was.prop_changes;
+    const std::vector<world::RoadPropPlace> before = unchanged_places(was, terrain);
+    const std::vector<world::RoadPropPlace> after = unchanged_places(now, terrain);
+    // Every change with every place it may go to, the nearest pairs taken first.
+    struct Pair {
+        double d2;
+        usize change, place;
+    };
+    std::vector<Pair> pairs;
+    for (usize i = 0; i < was.prop_changes.size(); ++i) {
+        const world::RoadPropChange& c = was.prop_changes[i];
+        if (c.rule >= now.props.size() || c.rule >= was.props.size()) continue;
+        const world::RoadPropRule& rule = now.props[c.rule];
+        if (rule.kit != was.props[c.rule].kit || rule.placing != was.props[c.rule].placing) continue;
+        const auto at = std::find_if(before.begin(), before.end(),
+                                     [&](const world::RoadPropPlace& p) { return p.rule == c.rule && p.slot == c.slot; });
+        if (at == before.end()) continue;
+        const double reach2 = squared(std::max(4.0, 0.5 * static_cast<double>(rule.spacing)));
+        for (usize k = 0; k < after.size(); ++k) {
+            // (Its own side: a rail over the road is another one.)
+            if (after[k].rule != c.rule || after[k].left != at->left) continue;
+            const double d2 = squared(after[k].x - at->x) + squared(after[k].z - at->z);
+            if (d2 <= reach2) pairs.push_back({d2, i, k});
+        }
+    }
+    std::stable_sort(pairs.begin(), pairs.end(), [](const Pair& a, const Pair& b) { return a.d2 < b.d2; });
+    std::vector<u8> gone(was.prop_changes.size(), 0), taken(after.size(), 0);
+    for (const Pair& p : pairs) {
+        if (gone[p.change] != 0 || taken[p.place] != 0) continue;
+        gone[p.change] = taken[p.place] = 1;
+        world::RoadPropChange c = was.prop_changes[p.change];
+        c.slot = after[p.place].slot;
+        out.push_back(std::move(c));
+    }
+    return out;
+}
+
+std::optional<PathHit> PathPicker::pick(const world::Scene& scene, const Ray& ray, double max_distance, double margin) {
+    const std::vector<world::RecipeStep>& steps = scene.recipe.steps;
+    m_lines.resize(steps.size());
+    bool any = false;
+    for (usize k = 0; k < steps.size(); ++k) {
+        const world::RecipeStep& s = steps[k];
+        Line& line = m_lines[k];
+        if (s.kind != world::RecipeStepKind::path || !s.enabled) {
+            line = {};
+            continue;
+        }
+        any = true;
+        if (line.points == s.path) continue;
+        line.points = s.path;
+        line.samples = world::recipe_path_spline(s.path);
+        line.runs.clear();
+        for (usize i = 0; i + 1 < line.samples.size(); i += k_run) {
+            Line::Box box{1e300, 1e300, -1e300, -1e300};
+            for (usize j = i; j < line.samples.size() && j <= i + k_run; ++j) {
+                const world::RecipePathSample& p = line.samples[j];
+                const double half = 0.5 * static_cast<double>(p.width);
+                box = {std::min(box.x0, p.x - half), std::min(box.z0, p.z - half), std::max(box.x1, p.x + half), std::max(box.z1, p.z + half)};
+            }
+            line.runs.push_back(box);
+        }
+    }
+    if (!any) return std::nullopt;
+    const std::optional<DVec3> ground = terrain_ray_hit(scene.terrain, ray.origin, ray.direction, max_distance);
+    if (!ground) return std::nullopt;
+    std::optional<PathHit> best;
+    double best_share = 0.0;
+    for (usize k = 0; k < m_lines.size(); ++k) {
+        const Line& line = m_lines[k];
+        for (usize r = 0; r < line.runs.size(); ++r) {
+            const Line::Box& b = line.runs[r];
+            if (ground->x < b.x0 - margin || ground->x > b.x1 + margin || ground->z < b.z0 - margin || ground->z > b.z1 + margin) continue;
+            for (usize i = r * k_run; i + 1 < line.samples.size() && i < (r + 1) * k_run; ++i) {
+                const world::RecipePathSample &a = line.samples[i], &c = line.samples[i + 1];
+                const double dx = c.x - a.x, dz = c.z - a.z, len2 = dx * dx + dz * dz;
+                const double t = len2 > 0.0 ? std::clamp(((ground->x - a.x) * dx + (ground->z - a.z) * dz) / len2, 0.0, 1.0) : 0.0;
+                const double aside = std::hypot(ground->x - (a.x + dx * t), ground->z - (a.z + dz * t));
+                const double half = 0.5 * (static_cast<double>(a.width) + (static_cast<double>(c.width) - static_cast<double>(a.width)) * t) + margin;
+                if (aside > half) continue;
+                const double share = aside / half;
+                if (best && share >= best_share) continue;
+                best_share = share;
+                best = PathHit{k, a.along + (c.along - a.along) * t, aside, length(*ground - ray.origin), *ground};
+            }
+        }
+    }
+    return best;
+}
+
+std::optional<RoadPropHit> pick_road_prop(const world::Scene& scene, const MeshLibrary* meshes, const RoadProps& props, const Ray& ray,
+                                          double max_distance) {
+    // Nothing is met past the ground.
+    if (const auto ground = terrain_ray_hit(scene.terrain, ray.origin, ray.direction, max_distance)) {
+        max_distance = std::min(max_distance, length(*ground - ray.origin) + 0.25);
+    }
+    // The cells along the ray, and those beside them (a prop leans over its cell's edge).
+    std::vector<world::CellCoord> cells;
+    const double size = world::k_cell_size;
+    const double flat = std::hypot(static_cast<double>(ray.direction.x), static_cast<double>(ray.direction.z)) * max_distance;
+    const usize marks = static_cast<usize>(std::ceil(flat / (0.5 * size))) + 1;
+    for (usize i = 0; i <= marks; ++i) {
+        const double t = max_distance * static_cast<double>(i) / static_cast<double>(marks);
+        const i32 cx = static_cast<i32>(std::floor((ray.origin.x + static_cast<double>(ray.direction.x) * t) / size));
+        const i32 cz = static_cast<i32>(std::floor((ray.origin.z + static_cast<double>(ray.direction.z) * t) / size));
+        for (i32 z = -1; z <= 1; ++z) {
+            for (i32 x = -1; x <= 1; ++x) {
+                const world::CellCoord c{cx + x, cz + z};
+                if (props.any(c) && std::find(cells.begin(), cells.end(), c) == cells.end()) cells.push_back(c);
+            }
+        }
+    }
+    std::optional<RoadPropHit> best;
+    std::vector<const RoadProp*> here;
+    std::vector<const RoadPropWire*> wires;
+    KitPicker kits(scene, meshes);
+    for (const world::CellCoord c : cells) {
+        here.clear();
+        wires.clear();
+        props.on(c, here, wires);
+        for (const RoadProp* p : here) {
+            const std::optional<world::Transform> at = road_prop_transform(*p, scene.terrain);
+            if (!at) continue;
+            const std::optional<double> hit = kits.hit(props.kit_name(p->kit), *at, ray, best ? best->distance : max_distance);
+            if (!hit) continue;
+            const std::optional<u32> step = props.step_of(p->path);
+            if (step) best = RoadPropHit{*step, p->rule, p->slot, *hit, at->position};
+        }
+    }
+    return best;
+}
+
+std::vector<PathHandle> path_handles(const world::RecipeStep& step, const world::Terrain& terrain) {
+    std::vector<PathHandle> out;
+    const std::vector<world::RecipePathSample> line = world::recipe_path_spline(step.path);
+    if (step.path.size() < 2 || line.size() < 2) return out;
+    const auto put = [&](usize index, bool between, double x, double z, float width) {
+        out.push_back({index, between, {x, terrain.height_at(x, z).value_or(0.0) + 0.1, z}, width});
+    };
+    // The spline goes through its points in order: each is the next sample nearest to it.
+    usize from = 0;
+    for (usize i = 0; i < step.path.size(); ++i) {
+        const world::RecipePathPoint& p = step.path[i];
+        if (i > 0) {
+            usize to = from;
+            double nearest = 1e300;
+            for (usize s = from; s < line.size(); ++s) {
+                const double d2 = squared(line[s].x - p.x) + squared(line[s].z - p.z);
+                if (d2 < nearest) {
+                    nearest = d2;
+                    to = s;
+                }
+                if (nearest < 1e-6 && d2 > 1.0) break; // (met: a later pass by it is not this point)
+            }
+            const double middle = 0.5 * (line[from].along + line[to].along);
+            usize m = from;
+            while (m < to && line[m].along < middle) ++m;
+            put(i, true, line[m].x, line[m].z, line[m].width);
+            from = to;
+        }
+        put(i, false, p.x, p.z, p.width);
+    }
+    return out;
+}
+
+std::optional<PathHandle> path_handle_at(const std::vector<PathHandle>& handles, const EditorCamera& camera, float x, float y,
+                                         float width, float height, float reach) {
+    const ViewProjector project(camera, width, height);
+    std::optional<PathHandle> best;
+    float nearest = reach;
+    for (const PathHandle& h : handles) {
+        const auto at = project(h.at);
+        if (!at) continue;
+        const float d = std::hypot((*at)[0] - x, (*at)[1] - y);
+        if (d > reach) continue;
+        const bool better = !best || (best->between != h.between ? best->between : d < nearest);
+        if (!better) continue;
+        best = h;
+        nearest = d;
+    }
+    return best;
+}
+
+namespace {
+
+Json path_named() {
+    return {{"step", {{"type", "integer"}, {"minimum", 0}, {"maximum", world::k_max_recipe_steps - 1},
+                      {"description", "The path step's index in the ground recipe (get_ground_recipe)."}}},
+            {"name", {{"type", "string"}, {"maxLength", world::k_max_recipe_name}, {"description", "Or the path step's name."}}}};
+}
+
+// Runs set_ground_recipe's own work on `steps`, in this command's undo step.
+CommandResult give(ai::CommandRegistry& registry, Json steps, CommandContext& context) {
+    const ai::CommandDesc* set = registry.find("set_ground_recipe");
+    if (set == nullptr) return CommandResult::failure("there is no set_ground_recipe");
+    return set->run({{"steps", std::move(steps)}}, context);
+}
+
+// Gives the recipe with step `k` as `step`, its props' changes carried over to its new line.
+CommandResult give_step(ai::CommandRegistry& registry, const EditorState& state, usize k, Json step, CommandContext& context) {
+    const world::RecipeStep& was = state.scene.recipe.steps[k];
+    Json steps = recipe_steps_json(state.scene.recipe);
+    if (!was.prop_changes.empty() && step.contains("prop_changes") && step["prop_changes"] == steps[k].value("prop_changes", Json())) {
+        // (Read as the recipe will be: a path that cannot be is refused below, with its reason.)
+        Json alone = step;
+        alone.erase("baked_from");
+        world::GroundRecipe read;
+        alone.erase("prop_changes");
+        if (!world::load_ground_recipe(Json::array({alone}).dump(), read) && read.steps.size() == 1) {
+            read.steps[0].prop_changes = carry_prop_changes(was, read.steps[0], state.scene.terrain);
+            const Json saved = Json::parse(world::save_ground_recipe(read, false));
+            if (saved[0].contains("prop_changes")) step["prop_changes"] = saved[0]["prop_changes"];
+            else step.erase("prop_changes");
+        }
+    }
+    steps[k] = std::move(step);
+    return give(registry, std::move(steps), context);
+}
+
+void add(ai::CommandRegistry& registry, ai::CommandDesc desc) {
+    const bool added = registry.add(std::move(desc));
+    GIANT_ASSERT(added, "road edit command could not be registered");
+}
+
+} // namespace
+
+void register_road_edit_commands(ai::CommandRegistry& registry, EditorState& state) {
+    Json set_props = path_named();
+    set_props["set"] = {{"type", "object"},
+                        {"description", "The settings to change, named as in the step (set_ground_recipe): name, enabled, surface, path, amount, "
+                                        "falloff, layer, edge, dip, wear, wear_pictures, props, road {color, roughness, tiling, maps, soft_edge, "
+                                        "puddles, snow_tracks}. What is not named stays; null puts a setting back to automatic (its default)."}};
+    add(registry,
+        {"set_path",
+         "Changes one trail or road (a path step of the ground recipe): only the settings given in `set`, the rest as it "
+         "is; null puts one back to its automatic value. The ground follows as with set_ground_recipe (and fails with "
+         "\"loading ground\" as it does: give it again). Props changed by hand stay with the props nearest where they were when "
+         "the line or a rule's spacing changes. Undoable.",
+         Json{{"type", "object"}, {"additionalProperties", false}, {"required", {"set"}}, {"properties", set_props}},
+         false,
+         [&registry, &state](const Json& args, CommandContext& context) {
+             std::string error;
+             const std::optional<usize> k = named_path_step(state, args, error);
+             if (!k) return CommandResult::failure(error);
+             const Json& set = args["set"];
+             if (set.empty()) return CommandResult::failure("`set` names nothing to change");
+             if (set.contains("kind") || set.contains("baked") || set.contains("baked_from")) {
+                 return CommandResult::failure("a path's kind cannot be changed, nor its baked stretches here (bake_path, unbake_path)");
+             }
+             Json step = recipe_steps_json(state.scene.recipe)[*k];
+             step.merge_patch(set);
+             // (A plain path carries no roadside.)
+             if (step.value("surface", Json("plain")) == Json("plain")) {
+                 step.erase("props");
+                 step.erase("prop_changes");
+             }
+             if (!step.contains("props")) step.erase("prop_changes");
+             return give_step(registry, state, *k, std::move(step), context);
+         }});
+
+    Json point_props = path_named();
+    point_props["point"] = {{"type", "integer"}, {"minimum", 0}, {"maximum", world::k_max_recipe_path},
+                            {"description", "The point's index along the path; with `do` add, the index the new one gets (the number of points: "
+                                            "after the last)."}};
+    point_props["do"] = {{"type", "string"}, {"enum", {"move", "add", "remove"}}, {"description", "Default move."}};
+    point_props["x"] = {{"type", "number"}, {"minimum", -1e7}, {"maximum", 1e7}, {"description", "World metres."}};
+    point_props["z"] = {{"type", "number"}, {"minimum", -1e7}, {"maximum", 1e7}, {"description", "World metres."}};
+    point_props["width"] = {{"type", "number"}, {"minimum", 0.5}, {"maximum", world::k_max_recipe_path_width},
+                            {"description", "The path's width there, metres (default as it was; a new point's, its neighbours')."}};
+    add(registry,
+        {"change_path_point",
+         "Moves, adds or removes one point of a trail's or road's line (a path step of the ground recipe): the ground, the "
+         "road, its wear and its roadside follow, and props changed by hand stay with the props nearest where they were. Fails with \"loading "
+         "ground\" as set_ground_recipe does. Returns how many points the path has. Undoable.",
+         Json{{"type", "object"}, {"additionalProperties", false}, {"required", {"point"}}, {"properties", point_props}},
+         false,
+         [&registry, &state](const Json& args, CommandContext& context) {
+             std::string error;
+             const std::optional<usize> k = named_path_step(state, args, error);
+             if (!k) return CommandResult::failure(error);
+             Json step = recipe_steps_json(state.scene.recipe)[*k];
+             std::vector<world::RecipePathPoint> points = state.scene.recipe.steps[*k].path;
+             const usize i = args["point"].get<usize>();
+             const std::string what = args.value("do", std::string("move"));
+             const bool placed = args.contains("x") && args.contains("z");
+             if (args.contains("x") != args.contains("z")) return CommandResult::failure("give x and z together");
+             if (what == "add") {
+                 if (!placed) return CommandResult::failure("give x and z: where the point goes");
+                 if (i > points.size()) return CommandResult::failure("the path has " + std::to_string(points.size()) + " points");
+                 if (points.size() >= world::k_max_recipe_path) {
+                     return CommandResult::failure("a path takes at most " + std::to_string(world::k_max_recipe_path) + " points");
+                 }
+                 const float before = points[i > 0 ? i - 1 : 0].width, after = points[std::min(i, points.size() - 1)].width;
+                 world::RecipePathPoint p = points.front();
+                 p.x = args["x"].get<double>();
+                 p.z = args["z"].get<double>();
+                 p.width = args.value("width", 0.5f * (before + after));
+                 points.insert(points.begin() + static_cast<std::ptrdiff_t>(i), p);
+             } else {
+                 if (i >= points.size()) return CommandResult::failure("the path has " + std::to_string(points.size()) + " points");
+                 if (what == "remove") {
+                     if (placed || args.contains("width")) return CommandResult::failure("a point taken out has no x, z or width");
+                     if (points.size() <= 2) return CommandResult::failure("a path needs 2 points: remove_path takes all of it away");
+                     points.erase(points.begin() + static_cast<std::ptrdiff_t>(i));
+                 } else {
+                     if (!placed && !args.contains("width")) return CommandResult::failure("give x and z, or width");
+                     if (placed) {
+                         points[i].x = args["x"].get<double>();
+                         points[i].z = args["z"].get<double>();
+                     }
+                     points[i].width = args.value("width", points[i].width);
+                 }
+             }
+             Json path = Json::array();
+             for (const world::RecipePathPoint& p : points) path.push_back({{"x", p.x}, {"z", p.z}, {"width", p.width}});
+             step["path"] = std::move(path);
+             CommandResult r = give_step(registry, state, *k, std::move(step), context);
+             if (r.ok) r.value["points"] = points.size();
+             return r;
+         }});
+
+    add(registry,
+        {"remove_path",
+         "Takes a trail or road (a path step) out of the ground recipe: its ground goes back, its road, wear and roadside go. Fails with "
+         "\"loading ground\" as set_ground_recipe does. Undoable.",
+         Json{{"type", "object"}, {"additionalProperties", false}, {"properties", path_named()}},
+         false,
+         [&registry, &state](const Json& args, CommandContext& context) {
+             std::string error;
+             const std::optional<usize> k = named_path_step(state, args, error);
+             if (!k) return CommandResult::failure(error);
+             Json steps = recipe_steps_json(state.scene.recipe);
+             steps.erase(*k);
+             return give(registry, std::move(steps), context);
+         }});
+}
+
+} // namespace giant::editor

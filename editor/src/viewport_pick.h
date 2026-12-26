@@ -18,7 +18,9 @@
 #include "giant/core/math.h"
 #include "giant/world/scene.h"
 
+#include <memory>
 #include <optional>
+#include <string>
 
 namespace giant::editor {
 
@@ -39,6 +41,24 @@ struct PickHit {
 // `meshes` may be null: imported meshes are then not met.
 std::optional<PickHit> pick(const world::Scene& scene, const MeshLibrary* meshes, const Ray& ray,
                             double max_distance = 1e6);
+
+// Kits that stand where no entity does (a road's props): each kit's pieces looked up once.
+class KitPicker {
+public:
+    KitPicker(const world::Scene& scene, const MeshLibrary* meshes);
+    ~KitPicker();
+    KitPicker(const KitPicker&) = delete;
+    KitPicker& operator=(const KitPicker&) = delete;
+    // Metres along the ray to the kit's first piece, within `limit` (no such kit, or not met: none).
+    std::optional<double> hit(const std::string& kit, const world::Transform& at, const Ray& ray, double limit);
+
+private:
+    struct Known;
+    const world::Scene& m_scene;
+    const MeshLibrary* m_meshes;
+    world::Entity m_stand; // the kit as an entity, moved from prop to prop
+    std::unique_ptr<Known> m_known;
+};
 
 // Where something dropped along the ray lands: the nearer of the first
 // entity it meets and the ground (the terrain) within max_distance; else the

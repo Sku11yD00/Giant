@@ -1254,24 +1254,9 @@ void emit_road_props(const world::Scene& scene, const render::Renderer& renderer
             kit = scene.find_kit(out.road_props->kit_name(p->kit));
         }
         if (kit == nullptr) continue;
-        const std::optional<double> ground = scene.terrain.height_at(p->x, p->z);
-        if (!ground) continue;
-        world::Transform at;
-        at.position = {p->x, *ground, p->z};
-        at.rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, -p->yaw);
-        if (p->span > 0.0f) {
-            // (A guard: tipped with the ground under its two ends.)
-            at.scale.x = p->stretch;
-            const double e = 0.5 * static_cast<double>(p->span * p->stretch), ux = std::cos(static_cast<double>(p->yaw)) * e,
-                         uz = std::sin(static_cast<double>(p->yaw)) * e;
-            const std::optional<double> back = scene.terrain.height_at(p->x - ux, p->z - uz),
-                                        fore = scene.terrain.height_at(p->x + ux, p->z + uz);
-            if (back && fore) {
-                const double tip = std::clamp(std::atan2(*fore - *back, 2.0 * e), -0.6, 0.6);
-                at.rotation = normalize(at.rotation * quat_from_axis_angle({0.0f, 0.0f, 1.0f}, static_cast<float>(tip)));
-                at.position.y = 0.5 * (*back + *fore);
-            }
-        }
+        const std::optional<world::Transform> stood = road_prop_transform(*p, scene.terrain);
+        if (!stood) continue;
+        const world::Transform& at = *stood;
         // (Its lamps' shadows kept by what names the prop: its path, rule and slot.)
         const world::EntityId lamp_owner = 0x8000000000000000ull | (u64{p->path} << 40) | (u64{p->rule} << 32) | p->slot;
         const bool whole_kit = world::has_whole(*kit);

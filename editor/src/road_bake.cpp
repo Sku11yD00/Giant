@@ -301,14 +301,7 @@ Crushed crush_baked(world::GroundRecipe& recipe, std::span<const ScatterPlacer::
     return out;
 }
 
-namespace {
-
-using ai::CommandContext;
-using ai::CommandResult;
-using ai::Json;
-
-// The path step a command names: `step` (its index in the recipe) or `name` (the first of that name).
-std::optional<usize> named_step(const EditorState& state, const Json& args, std::string& error) {
+std::optional<usize> named_path_step(const EditorState& state, const ai::Json& args, std::string& error) {
     const std::vector<world::RecipeStep>& steps = state.scene.recipe.steps;
     if (args.contains("step") == args.contains("name")) {
         error = "give the path step as `step` (its index) or `name`, one of them";
@@ -336,6 +329,12 @@ std::optional<usize> named_step(const EditorState& state, const Json& args, std:
     }
     return k;
 }
+
+namespace {
+
+using ai::CommandContext;
+using ai::CommandResult;
+using ai::Json;
 
 Json stretches_json(const world::BakedStretches& baked) {
     Json out = Json::array();
@@ -397,7 +396,7 @@ void register_road_commands(ai::CommandRegistry& registry, EditorState& state) {
          false,
          [&state](const Json& args, CommandContext& context) {
              std::string error;
-             const std::optional<usize> k = named_step(state, args, error);
+             const std::optional<usize> k = named_path_step(state, args, error);
              if (!k) return CommandResult::failure(error);
              const world::RecipeStep& step = state.scene.recipe.steps[*k];
              const std::vector<world::RecipePathSample> line = world::recipe_path_spline(step.path);
@@ -451,7 +450,7 @@ void register_road_commands(ai::CommandRegistry& registry, EditorState& state) {
          false,
          [&state](const Json& args, CommandContext& context) {
              std::string error;
-             const std::optional<usize> k = named_step(state, args, error);
+             const std::optional<usize> k = named_path_step(state, args, error);
              if (!k) return CommandResult::failure(error);
              const double from = args.value("from", 0.0);
              const double to = args.value("to", world::k_max_recipe_path_length);
@@ -490,7 +489,7 @@ void register_road_commands(ai::CommandRegistry& registry, EditorState& state) {
          false,
          [&state](const Json& args, CommandContext& context) {
              std::string error;
-             const std::optional<usize> k = named_step(state, args, error);
+             const std::optional<usize> k = named_path_step(state, args, error);
              if (!k) return CommandResult::failure(error);
              world::RecipeStep step = state.scene.recipe.steps[*k];
              if (step.surface == world::PathSurface::plain) return CommandResult::failure("only a trail or road is dressed (its `surface`)");
@@ -550,7 +549,7 @@ void register_road_commands(ai::CommandRegistry& registry, EditorState& state) {
          true,
          [&state](const Json& args, CommandContext&) {
              std::string error;
-             const std::optional<usize> k = named_step(state, args, error);
+             const std::optional<usize> k = named_path_step(state, args, error);
              if (!k) return CommandResult::failure(error);
              const world::RecipeStep& step = state.scene.recipe.steps[*k];
              const std::vector<world::RecipePathSample> line = world::recipe_path_spline(step.path);
@@ -624,7 +623,7 @@ void register_road_commands(ai::CommandRegistry& registry, EditorState& state) {
          false,
          [&state](const Json& args, CommandContext& context) {
              std::string error;
-             const std::optional<usize> k = named_step(state, args, error);
+             const std::optional<usize> k = named_path_step(state, args, error);
              if (!k) return CommandResult::failure(error);
              world::RecipeStep out = state.scene.recipe.steps[*k];
              const u32 rule = args["rule"].get<u32>(), slot = args["slot"].get<u32>();

@@ -485,6 +485,35 @@ std::vector<world::CellCoord> RoadProps::take_changed() {
     return out;
 }
 
+std::optional<world::Transform> road_prop_transform(const RoadProp& prop, const world::Terrain& terrain) {
+    const std::optional<double> ground = terrain.height_at(prop.x, prop.z);
+    if (!ground) return std::nullopt;
+    world::Transform at;
+    at.position = {prop.x, *ground, prop.z};
+    at.rotation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, -prop.yaw);
+    if (prop.span > 0.0f) {
+        // (A guard: tipped with the ground under its two ends.)
+        at.scale.x = prop.stretch;
+        const double e = 0.5 * static_cast<double>(prop.span * prop.stretch), ux = std::cos(static_cast<double>(prop.yaw)) * e,
+                     uz = std::sin(static_cast<double>(prop.yaw)) * e;
+        const std::optional<double> back = terrain.height_at(prop.x - ux, prop.z - uz),
+                                    fore = terrain.height_at(prop.x + ux, prop.z + uz);
+        if (back && fore) {
+            const double tip = std::clamp(std::atan2(*fore - *back, 2.0 * e), -0.6, 0.6);
+            at.rotation = normalize(at.rotation * quat_from_axis_angle({0.0f, 0.0f, 1.0f}, static_cast<float>(tip)));
+            at.position.y = 0.5 * (*back + *fore);
+        }
+    }
+    return at;
+}
+
+std::optional<u32> RoadProps::step_of(u32 path) const {
+    for (const std::unique_ptr<Path>& p : m_paths) {
+        if (p->id == path) return p->step;
+    }
+    return std::nullopt;
+}
+
 std::vector<RoadProp> RoadProps::of_step(u32 step) const {
     std::vector<RoadProp> out;
     for (const std::unique_ptr<Path>& p : m_paths) {

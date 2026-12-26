@@ -20,6 +20,7 @@
 #include "giant/world/ground_recipe.h"
 #include "giant/world/road_props.h"
 #include "giant/world/roads.h"
+#include "giant/world/scene.h"
 #include "giant/world/terrain.h"
 
 #include <memory>
@@ -46,6 +47,9 @@ struct RoadProp {
     float span = 0.0f;
     float stretch = 1.0f; // its kit along x, so rails meet round a bend
 };
+
+// Where a prop's kit stands on the ground as it is (a guard tipped with it); none: no ground there.
+std::optional<world::Transform> road_prop_transform(const RoadProp& prop, const world::Terrain& terrain);
 
 // A wire from one prop to the next: the props' places, and how far from each it hangs (across
 // the road, along the prop's arm), `height` metres over the ground at the prop, sagging `sag` of
@@ -89,6 +93,8 @@ public:
     const RoadPropsStats& stats() const { return m_stats; }
     // The props of a recipe step, along it, as made so far.
     std::vector<RoadProp> of_step(u32 step) const;
+    // The recipe step a prop's path is (RoadProp::path).
+    std::optional<u32> step_of(u32 path) const;
 
     static constexpr u32 k_wire_points = 9;      // a wire's line: 8 straight pieces
     static constexpr float k_wire_width = 0.03f; // metres

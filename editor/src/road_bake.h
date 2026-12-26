@@ -11,6 +11,7 @@
 #include "physics_state.h"
 #include "scatter_placer.h"
 
+#include "giant/ai/json.h"
 #include "giant/world/ground_recipe.h"
 #include "giant/world/scene.h"
 
@@ -20,6 +21,12 @@
 #include <vector>
 
 namespace giant::editor {
+
+struct EditorState;
+
+// The path step a command names: `step` (its index in the recipe) or `name` (the first of that
+// name), one of them; none (and why) otherwise.
+std::optional<usize> named_path_step(const EditorState& state, const ai::Json& args, std::string& error);
 
 struct BakeCounts {
     std::vector<std::pair<double, double>> stretches; // added, [from, to) metres along
