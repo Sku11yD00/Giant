@@ -765,6 +765,35 @@ GIANT_TEST("footprint trail: a foot coming down heel first or on its toes still 
     }
 }
 
+GIANT_TEST("footprint trail: a coarse mesh's sole, curved up at heel and toes, still prints whole and smooth") {
+    for (const float yaw : {0.0f, 0.52f}) { // (along x, and turned 30 degrees)
+        Trail t;
+        const PosedSole shoe = FootprintTrail::shoe({30.0, 2.0, 30.0}, {1.0f, 0.0f, 0.0f}, true);
+        // Every third point of the shoe's 1 cm lattice (a coarse mesh: points 3 cm apart, the
+        // picture's cells 1 cm), its heel and toes curving up 3 cm (more than a print on dirt is deep).
+        PosedSole sole = shoe;
+        sole.points.clear();
+        for (const Vec3& p : shoe.points) {
+            const int i = static_cast<int>(std::lround((p.x + 0.13f) * 100.0f)), j = static_cast<int>(std::lround(p.z * 100.0f));
+            if (((i % 3) + 3) % 3 != 0 || ((j % 3) + 3) % 3 != 0) continue;
+            const float curve = 0.03f * (p.x / 0.13f) * (p.x / 0.13f);
+            const float c = std::cos(yaw), sn = std::sin(yaw);
+            sole.points.push_back(Vec3{p.x * c - p.z * sn, p.y + curve, p.x * sn + p.z * c});
+        }
+        sole.forward = Vec3{std::cos(yaw), 0.0f, std::sin(yaw)};
+        GIANT_CHECK(sole.points.size() > 20);
+        GIANT_CHECK(t.trail.land(t.scene, sole, nullptr, nullptr, t.weather, true));
+        const std::vector<render::Decal> drawn = t.drawn();
+        GIANT_CHECK(drawn.size() == 1);
+        // Heel to toe pressed (0 deepest, 255 level), and no level ground between the points
+        // along its middle: no grid of pits.
+        int worst = 0;
+        for (float along = -0.3f; along <= 0.3f; along += 0.02f) worst = std::max(worst, t.height(drawn.at(0), along, 0.0f));
+        GIANT_CHECK(worst < 180);
+        GIANT_CHECK(t.height(drawn.at(0), 0.0f, 0.0f) < 100);
+    }
+}
+
 GIANT_TEST("footprint trail: none off the ground, off the terrain, too shallow, paused, out of reach, or with nothing to draw them") {
     Trail t;
     GIANT_CHECK(!t.land(30.0, 30.0, {1.0f, 0.0f, 0.0f}, 3.0));   // a metre up: in the air, or on a floor

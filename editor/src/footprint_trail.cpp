@@ -51,6 +51,63 @@ PosedSole level_sole(PosedSole sole) {
     return sole;
 }
 
+// The sole as a person's print takes it, `sink` metres deep: laid flat (level_sole); its relief
+// squeezed into half the depth (a sole curves up at heel and toes more than a print is deep, and
+// soft ground takes all of it as the foot rolls through the step: pressed as it stands, only its
+// middle showed); and its points spread over the gaps between them (a coarse mesh's sole is a
+// lattice of points: each fell in one cell of the finer picture, a grid of pits with level ground
+// between).
+PosedSole print_sole(const PosedSole& posed, float sink) {
+    PosedSole sole = level_sole(posed);
+    const usize n = sole.points.size();
+    if (n < 4 || !(sink > 0.0f)) return sole;
+    // Relief: the 90th of its heights over its lowest, squeezed into half the depth.
+    std::vector<float> rise(n);
+    float low = std::numeric_limits<float>::max();
+    for (const Vec3& p : sole.points) low = std::min(low, p.y);
+    for (usize k = 0; k < n; ++k) rise[k] = sole.points[k].y - low;
+    const usize at = n * 9 / 10;
+    std::nth_element(rise.begin(), rise.begin() + static_cast<std::ptrdiff_t>(at), rise.end());
+    const float high = rise[at];
+    if (high > 0.5f * sink && std::isfinite(high)) {
+        const float squeeze = 0.5f * sink / high;
+        for (Vec3& p : sole.points) p.y = low + (p.y - low) * squeeze;
+    }
+    // Spacing: the median distance to the nearest other point (of up to 64 points, every so many).
+    const usize step = std::max<usize>(1, n / 64);
+    std::vector<float> nearest;
+    for (usize i = 0; i < n; i += step) {
+        float best = std::numeric_limits<float>::max();
+        for (usize j = 0; j < n; ++j) {
+            if (j == i) continue;
+            const float dx = sole.points[j].x - sole.points[i].x, dz = sole.points[j].z - sole.points[i].z;
+            const float d = dx * dx + dz * dz;
+            if (d > 1e-12f) best = std::min(best, d);
+        }
+        if (best < std::numeric_limits<float>::max()) nearest.push_back(std::sqrt(best));
+    }
+    if (nearest.empty()) return sole;
+    std::nth_element(nearest.begin(), nearest.begin() + static_cast<std::ptrdiff_t>(nearest.size() / 2), nearest.end());
+    const float spacing = nearest[nearest.size() / 2];
+    // Spread when the points stand further apart than the picture's cells (as press_sole lays it).
+    if (!(spacing > 0.75f * sole.cell) || !std::isfinite(spacing)) return sole;
+    const float r = std::min(spacing, 0.1f) * 0.5f;
+    const int each = std::clamp(static_cast<int>(std::ceil(r / std::max(sole.cell, 1e-4f))), 1, 4);
+    std::vector<Vec3> spread;
+    spread.reserve(n * static_cast<usize>((2 * each + 1) * (2 * each + 1)));
+    for (const Vec3& p : sole.points) {
+        for (int a = -each; a <= each; ++a) {
+            for (int c = -each; c <= each; ++c) {
+                const float ox = r * static_cast<float>(a) / static_cast<float>(each);
+                const float oz = r * static_cast<float>(c) / static_cast<float>(each);
+                spread.push_back(Vec3{p.x + ox, p.y, p.z + oz});
+            }
+        }
+    }
+    sole.points = std::move(spread);
+    return sole;
+}
+
 // The level way `forward` points (unit fx, fz), or none when it points (nearly) straight up or down.
 bool level_way(const Vec3& forward, double& fx, double& fz) {
     const double x = forward.x, z = forward.z;
@@ -241,7 +298,7 @@ FootprintTrail::Look* FootprintTrail::look_for(const PosedSole& posed, const Key
     const float step_sink = posed.cell * static_cast<float>(std::exp2(0.5 * key.sink_step));
     // (Its edge slumped a little at least: a coarse mesh's sole is ragged cell to cell.)
     const world::GroundGive flat{1.0f, 0.0f, std::max(soften, k_least_soften)};
-    const std::optional<world::Dent> dent = press_sole(level_sole(posed), step_sink, flat, 0.0);
+    const std::optional<world::Dent> dent = press_sole(print_sole(posed, step_sink), step_sink, flat, 0.0);
     if (!dent || dent->stamp == nullptr || !(dent->depth > 0.0f)) return nullptr;
     const world::DentStamp& stamp = *dent->stamp;
     Look look;
@@ -376,7 +433,7 @@ FootprintTrail::Made FootprintTrail::print(const world::Scene& scene, const Pose
     const float wet = std::clamp(weather.wetness, 0.0f, 1.0f);
     const float snow = std::clamp(std::max(weather.snow_cover, g >= 2.0f ? 1.0f : 0.0f), 0.0f, 1.0f);
     const float dark = 0.9f - 0.15f * wet - (g > 1.4f ? 0.05f : 0.0f);
-    d.base_color = Vec3{dark, dark, dark} * (1.0f - snow) + Vec3{0.9f, 0.94f, 1.0f} * snow;
+    d.base_color = Vec3{dark, dark, dark} * (1.0f - snow) + Vec3{0.94f, 0.96f, 1.0f} * snow;
     d.roughness = (1.0f - 0.4f * wet) * (1.0f - 0.2f * snow);
     d.opacity = 1.0f;
     push(d, static_cast<usize>(look - m_looks.data()));

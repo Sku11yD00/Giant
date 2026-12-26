@@ -6758,7 +6758,7 @@ overlap in view). The GPU's cost at 4K on an RTX 5090 was 0.9 ms with
 2,900 prints in view (4096 kept, 60 m), all on screen at once; the
 shader passes a pixel outside a print's stamp before its march. Cost: a landing poses its sole
 and looks its picture up (a few microseconds); a new picture is one
-`press_sole` (at most 96 by 96) of the sole laid flat (its tilt as it came down taken out, its arch and toes kept: a heel-first step would press only its heel's sliver a centimetre deep) on the main thread, once a frame at
+`press_sole` (at most 96 by 96) of the sole laid flat (its tilt as it came down taken out: a heel-first step would press only its heel's sliver a centimetre deep), its relief squeezed into half the depth (a sole curving up at heel and toes still prints whole, as soft ground takes the rolling foot) and its points spread over the gaps between them (a coarse mesh's lattice of points pressed a grid of pits) on the main thread, once a frame at
 most, and some 48 KB with its levels; a frame copies the prints into its
 decal list (4096 prints: under 5 ms a frame with sanitizers on in the
 stress test, a fraction of that in release) and bins those in view;
