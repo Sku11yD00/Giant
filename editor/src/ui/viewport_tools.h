@@ -1,5 +1,5 @@
 // What the mouse and keys do in the viewport itself (between the panels):
-// click to pick, the move, turn and size handles on what is picked (ImGuizmo),
+// click to pick, the position, rotation and scale handles on what is picked (ImGuizmo),
 // and the keys Q, W, E, R (the tool: EditorState::tool, set_viewport_tool; its
 // buttons are the toolbar's), F (frame it), Delete and Ctrl+D (copy). Every change is a
 // command (select_entity, pick_entity, set_entity, focus_entity,
