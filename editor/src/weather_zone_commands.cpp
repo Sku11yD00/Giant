@@ -4,6 +4,7 @@
 // the scene holds where it is going).
 #include "editor_commands.h"
 #include "game_saves.h"
+#include "ui/weather_zone_things.h"
 #include "weather_state.h"
 
 #include "giant/core/assert.h"
@@ -134,6 +135,8 @@ const std::optional<world::Weather>& weather_round_zones(const EditorState& stat
 }
 
 void register_weather_zone_commands(ai::CommandRegistry& registry, EditorState& state) {
+    // (Again on another registry over the same state, as tests do: the kind is there already.)
+    (void)state.placed.add(weather_zone_kind(state));
     Json presets = Json::array();
     for (const std::string_view name : world::weather_preset_names()) presets.push_back(std::string(name));
     add(registry,

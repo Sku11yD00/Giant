@@ -18,6 +18,8 @@
 #include "find_anything.h"
 #include "grid_snap.h"
 #include "mods.h"
+#include "panel_sections.h"
+#include "placed_things.h"
 
 #include <algorithm>
 #include <array>
@@ -479,6 +481,16 @@ struct EditorState {
     EditorLayout layout;
     // Cards other parts of the editor add to the Details panel (details_cards.h).
     DetailsCards details_cards;
+    // Things with a place that are not entities, by kind (placed_things.h), and which is picked: none while
+    // an entity is (`selected`). Whether the viewport marks them (set_placed_markers) is view state too.
+    PlacedThings placed;
+    std::optional<PlacedPick> placed_pick;
+    bool placed_markers = true;
+    // A command whose form the Commands panel opens next (show_command).
+    std::string command_form;
+    // Sections added to panels, and the toolbar's Test menu (panel_sections.h).
+    PanelSections sections;
+    TestActions tests;
     // Imported meshes; set by main (and tests). Entities with shape mesh
     // name a file in it.
     MeshLibrary* meshes = nullptr;
@@ -950,6 +962,9 @@ void register_weather_zone_commands(ai::CommandRegistry& registry, EditorState& 
 // Whether the zones are there, or the scene's weather everywhere; and the weather they stand in (a loaded game's over the scene's, both).
 bool weather_zones_on(const EditorState& state);
 const std::optional<world::Weather>& weather_round_zones(const EditorState& state);
+// list_placed, select_placed, focus_placed, set_placed_markers; and the engine's kinds of placed things
+// (placed_things.h) put in state.placed.
+void register_placed_commands(ai::CommandRegistry& registry, EditorState& state);
 // The frame's render settings with the zones' look laid over them (added, multiplied and held to
 // the settings' own ranges; a default look changes nothing).
 void lay_zone_look(render::RenderSettings& settings, const world::ZoneLook& look);

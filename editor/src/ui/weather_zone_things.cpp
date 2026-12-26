@@ -80,7 +80,7 @@ void draw_place(const EditorState& state, const PlacedItem& item, DetailsEdit& e
     const Sliders slider{state, item, edit};
     if (bool on = z->enabled; ImGui::Checkbox("On", &on)) change(state, item, edit, "enabled", on);
     item_note("Off: kept, but its weather is not there.");
-    beside("Move here");
+    beside(button_width("Move here"));
     if (ImGui::Button("Move here")) {
         edit.run("set_weather_zone", {{"name", item.name}, {"x", state.camera.position.x}, {"z", state.camera.position.z}});
     }
@@ -146,7 +146,9 @@ PlacedKind weather_zone_kind(EditorState& state) {
     k.kind = "weather_zone";
     k.title = "Weather zone";
     k.group = "Zones";
+    k.order = 130;
     k.icon = icons::cloud;
+    k.hue = {0x7f, 0xc4, 0xe8};
     k.about = "A place with a weather of its own in the scene's: a snowed-in pass, a wood always in fog, a rainy coast. "
               "Seen from afar and walked into. A new one rains until its Weather card is given another.";
     k.count = [&state] { return state.scene.weather_zones.size(); };

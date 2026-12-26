@@ -117,7 +117,7 @@ void WeatherPanel::draw_zones() {
     const bool there = weather_zones_on(m_state);
     if (ImGui::RadioButton("Zones", there) && !there) run("use_weather_zones", {{"on", true}, {"over_seconds", 3.0}});
     ImGui::SetItemTooltip("Places can have a weather of their own, seen from afar and walked into.");
-    beside("Same weather everywhere");
+    beside(checkbox_width("Same weather everywhere"));
     if (ImGui::RadioButton("Same weather everywhere", !there) && there) run("use_weather_zones", {{"on", false}, {"over_seconds", 3.0}});
     ImGui::SetItemTooltip("The weather above is round you wherever you go. The zones are kept, but not shown.");
     const usize count = m_state.scene.weather_zones.size();

@@ -109,13 +109,15 @@ inline constexpr const char route[] = "\xee\x94\xbe"; // route, U+E53E
 inline constexpr const char circle[] = "\xee\x81\xb6"; // circle, U+E076
 inline constexpr const char component[] = "\xee\x8a\xad"; // component, U+E2AD
 inline constexpr const char spline[] = "\xee\x8e\x8b"; // spline, U+E38B
+inline constexpr const char flask_conical[] = "\xee\x83\x95"; // flask-conical, U+E0D5
+inline constexpr const char gamepad_2[] = "\xee\x83\x9f"; // gamepad-2, U+E0DF
 
 // Every icon above with its code point (for the test, and for listing).
 struct Entry {
     std::string_view name;
     u32 code;
 };
-inline constexpr std::array<Entry, 96> all{{
+inline constexpr std::array<Entry, 98> all{{
     {"mouse-pointer-2", 0xE1C3},
     {"move", 0xE121},
     {"rotate-cw", 0xE149},
@@ -212,6 +214,8 @@ inline constexpr std::array<Entry, 96> all{{
     {"circle", 0xE076},
     {"component", 0xE2AD},
     {"spline", 0xE38B},
+    {"flask-conical", 0xE0D5},
+    {"gamepad-2", 0xE0DF},
 }};
 // The lowest and highest code points the font is asked for (its glyphs are loaded as drawn).
 inline constexpr u32 first_code = 0xE038;

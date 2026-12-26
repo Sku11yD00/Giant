@@ -65,11 +65,4 @@ float weather_slider_width() {
     return std::max(room - ImGui::CalcTextSize("Cloud thickness").x - ImGui::GetStyle().ItemInnerSpacing.x, room * 0.3f);
 }
 
-void beside(const char* label) {
-    const ImGuiStyle& style = ImGui::GetStyle();
-    const float wide = ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + ImGui::CalcTextSize(label).x; // (the widest of the three)
-    const float end = ImGui::GetItemRectMax().x + style.ItemSpacing.x + std::max(wide, ImGui::CalcTextSize(label).x + 2.0f * style.FramePadding.x);
-    if (end <= ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x) ImGui::SameLine();
-}
-
 } // namespace giant::editor

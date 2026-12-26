@@ -229,3 +229,20 @@ GIANT_TEST("weather zone things: a preset's button gives a zone that preset's gr
     }
     GIANT_CHECK(snow.size() >= 2);
 }
+
+GIANT_TEST("weather zone things: in + Add, the Outliner's groups and Details by their registration, copied by it") {
+    Fixture f;
+    const PlacedKind* kind = f.state.placed.find("weather_zone");
+    GIANT_CHECK(kind != nullptr);
+    if (kind == nullptr) return;
+    for (PlacedCard& card : weather_zone_cards(f.state)) GIANT_CHECK(f.state.placed.add_card("weather_zone", std::move(card)));
+    GIANT_CHECK(f.state.placed.cards("weather_zone").size() == 2);
+    const auto run = [&](const std::optional<PlacedCommand>& c) { return c && f.run(c->command, c->args).ok; };
+    GIANT_CHECK(run(PlacedThings::make_new(*kind, {10, 0, 20})) && f.zones()[0].name == "Weather zone 1" && f.zones()[0].x == 10.0);
+    GIANT_CHECK(f.run("set_weather_zone", {{"name", "Weather zone 1"}, {"edge", 33}, {"temperature", -7}}).ok);
+    GIANT_CHECK(PlacedThings::may_copy(*kind) && run(PlacedThings::copy_of(*kind, 0, {100, 0, 0})));
+    GIANT_CHECK(f.zones().size() == 2 && f.zones()[1].name == "Weather zone 2" && f.zones()[1].x == 110.0 && f.zones()[1].z == 20.0);
+    GIANT_CHECK(f.zones()[1].edge == 33.0f && f.zones()[1].weather == f.zones()[0].weather && f.zones()[1].radius == f.zones()[0].radius);
+    GIANT_CHECK(f.run(f.kind.remove, {{"name", PlacedThings::take_away(*kind, "Weather zone 1").args["name"]}}).ok);
+    GIANT_CHECK(PlacedThings::index_of(*kind, "Weather zone 2") == usize{0} && f.state.placed.total() == 1);
+}
