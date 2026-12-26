@@ -634,6 +634,10 @@ struct FoliageKind {
     // for a kind whose mask keeps it out of water alone (no area, outline or erased dabs), which
     // stands on to the horizon.
     bool far_without_mask = false;
+    // Whether its leaf counts: in the shade blades throw on the ground and in the far ground's
+    // colour. One kind only of a plant grown in parts (a kind each, in the same places), or the
+    // plant would be counted over and over.
+    bool counts = true;
     bool operator==(const FoliageKind&) const = default;
 };
 inline constexpr u32 k_max_foliage_kinds = 16;
@@ -2569,7 +2573,10 @@ public:
     // reads nothing of a renderer's and may run on any thread; add_mesh
     // then only makes its buffers (the size of its cluster tables, not of
     // its triangles). None, and k_no_mesh, for a mesh add_mesh refuses.
-    static std::shared_ptr<PreparedMesh> prepare_mesh(geometry::ClusterMesh mesh);
+    // `top`: how high the thing it is a part of stands, where that is higher than its own highest
+    // corner: sway bends by the height over the foot as a share of it, so a plant's stem, leaves
+    // and flowers, each a mesh, bend as one only when they share it.
+    static std::shared_ptr<PreparedMesh> prepare_mesh(geometry::ClusterMesh mesh, float top = 0.0f);
     MeshId add_mesh(std::shared_ptr<PreparedMesh> prepared);
     // A skinned mesh (geometry::build_skinned_clusters, its original
     // triangles alone or with its levels of detail), with `joints` joints.
@@ -2744,6 +2751,7 @@ public:
     u32 far_tiles() const;
     // Null for an unknown or removed id.
     const geometry::ClusterMesh* mesh(MeshId mesh) const;
+    float mesh_top(MeshId mesh) const; // the height it bends in the wind by (prepare_mesh's `top`); 0: no such mesh
 
     // Records the frame into `target`: an rgba8_srgb render target (the
     // swap chain's back buffer or an offscreen image). Clears it to the
