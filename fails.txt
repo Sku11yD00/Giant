@@ -1,0 +1,7 @@
+render: d3d12 a soft shadow crosses the seam of two ground pieces without a line
+render: d3d12 a shadow's edge is soft far from what casts it and sharp by it
+render: d3d12 multisampled, edge pixels' other surfaces shaded in their own pass
+render: d3d12 casts sun shadows from shadow pages
+render: d3d12 a soft shadow's slanting edge is a straight line
+render: d3d12 a weather zone is where it stands
+still water mirrors
