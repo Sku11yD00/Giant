@@ -421,7 +421,6 @@ if(GIANT_BUILD_TESTS)
   # fast was cut off at 4200 s with 1066 tests done, all passing. A hang limit.
   foreach(shard RANGE 1 3)
     add_test(NAME editor_commands_${shard} COMMAND giant_editor_tests --shard=${shard}/3)
-    # (test_start_screen.cpp has a window)
-    set_tests_properties(editor_commands_${shard} PROPERTIES TIMEOUT 4200 ENVIRONMENT "SDL_VIDEO_DRIVER=dummy")
+    set_tests_properties(editor_commands_${shard} PROPERTIES TIMEOUT 4200)
   endforeach()
 endif()
