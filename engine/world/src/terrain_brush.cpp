@@ -306,7 +306,36 @@ void apply_brush(Terrain& terrain, const Brush& brush, double x, double z, std::
     }
 }
 
+double DentStamp::reach() const {
+    if (along < 2 || across < 2 || along > k_max_dent_stamp_side || across > k_max_dent_stamp_side ||
+        offsets.size() != static_cast<usize>(along) * across || !(cell > 0.0) || !std::isfinite(cell) ||
+        !std::isfinite(u0) || !std::isfinite(v0)) {
+        return 0.0;
+    }
+    const double u1 = u0 + cell * static_cast<double>(along - 1), v1 = v0 + cell * static_cast<double>(across - 1);
+    return std::sqrt(std::max(u0 * u0, u1 * u1) + std::max(v0 * v0, v1 * v1));
+}
+
+float DentStamp::at(double du, double dv) const {
+    const double fi = (du - u0) / cell, fj = (dv - v0) / cell;
+    if (!(fi > -1.0) || !(fj > -1.0) || fi >= static_cast<double>(along) || fj >= static_cast<double>(across)) return 0.0f;
+    const i64 i = static_cast<i64>(std::floor(fi)), j = static_cast<i64>(std::floor(fj));
+    const float a = static_cast<float>(fi - static_cast<double>(i)), b = static_cast<float>(fj - static_cast<double>(j));
+    const auto get = [&](i64 x, i64 y) -> float {
+        if (x < 0 || y < 0 || x >= static_cast<i64>(along) || y >= static_cast<i64>(across)) return 0.0f;
+        const float o = offsets[static_cast<usize>(y) * along + static_cast<usize>(x)];
+        return std::isfinite(o) ? o : 0.0f;
+    };
+    const float top = get(i, j) * (1.0f - a) + get(i + 1, j) * a;
+    const float bottom = get(i, j + 1) * (1.0f - a) + get(i + 1, j + 1) * a;
+    return top * (1.0f - b) + bottom * b;
+}
+
 double dent_reach(const Dent& dent) {
+    if (dent.stamp != nullptr) {
+        const double reach = dent.stamp->reach();
+        return reach <= k_max_dent_reach ? reach : 0.0;
+    }
     if (!(dent.radius > 0.0) || !std::isfinite(dent.radius)) return 0.0;
     const double stretch = std::isfinite(dent.stretch) ? std::max(1.0, static_cast<double>(dent.stretch)) : 1.0;
     const double reach = 1.5 * dent.radius * stretch;
@@ -314,6 +343,7 @@ double dent_reach(const Dent& dent) {
 }
 
 float dent_offset(const Dent& dent, double du, double dv) {
+    if (dent.stamp != nullptr) return dent.stamp->reach() > 0.0 ? dent.stamp->at(du, dv) : 0.0f;
     if (!(dent.radius > 0.0) || !std::isfinite(dent.radius) || !std::isfinite(dent.depth)) return 0.0f;
     const double stretch = std::isfinite(dent.stretch) ? std::max(1.0, static_cast<double>(dent.stretch)) : 1.0;
     const double a = du / (dent.radius * stretch);
@@ -342,10 +372,24 @@ void apply_dent(Terrain& terrain, const Dent& dent, double x, double z, std::vec
     const double s = terrain.spacing();
     const i64 n = terrain.samples();
     const double cu = std::cos(static_cast<double>(dent.yaw)), su = std::sin(static_cast<double>(dent.yaw));
-    // The turned ellipse's bounds (rim included).
-    const double stretch = reach / (1.5 * dent.radius);
-    const double ex = 1.5 * dent.radius * std::sqrt(stretch * stretch * cu * cu + su * su);
-    const double ez = 1.5 * dent.radius * std::sqrt(stretch * stretch * su * su + cu * cu);
+    // The turned ellipse's bounds (rim included); a stamp's: its turned grid's.
+    double ex = reach, ez = reach;
+    if (dent.stamp != nullptr) {
+        const DentStamp& st = *dent.stamp;
+        ex = ez = 0.0;
+        const double us[2] = {st.u0, st.u0 + st.cell * static_cast<double>(st.along - 1)};
+        const double vs[2] = {st.v0, st.v0 + st.cell * static_cast<double>(st.across - 1)};
+        for (const double u : us) {
+            for (const double v : vs) {
+                ex = std::max(ex, std::fabs(u * cu - v * su));
+                ez = std::max(ez, std::fabs(u * su + v * cu));
+            }
+        }
+    } else {
+        const double stretch = reach / (1.5 * dent.radius);
+        ex = 1.5 * dent.radius * std::sqrt(stretch * stretch * cu * cu + su * su);
+        ez = 1.5 * dent.radius * std::sqrt(stretch * stretch * su * su + cu * cu);
+    }
     const i64 i0 = static_cast<i64>(std::ceil((x - ex) / s)), i1 = static_cast<i64>(std::floor((x + ex) / s));
     const i64 j0 = static_cast<i64>(std::ceil((z - ez) / s)), j1 = static_cast<i64>(std::floor((z + ez) / s));
     if (i1 < i0 || j1 < j0) return;
@@ -360,7 +404,8 @@ void apply_dent(Terrain& terrain, const Dent& dent, double x, double z, std::vec
                 for (i64 i = std::max(i0, cx * n); i <= std::min(i1, cx * n + n - 1); ++i) {
                     const double dx = static_cast<double>(i) * s - x;
                     const double dz = static_cast<double>(j) * s - z;
-                    const float off = dent_offset(dent, dx * cu + dz * su, dz * cu - dx * su);
+                    const double du = dx * cu + dz * su, dv = dz * cu - dx * su;
+                    const float off = dent.stamp != nullptr ? dent.stamp->at(du, dv) : dent_offset(dent, du, dv);
                     if (off == 0.0f) continue;
                     const usize at = static_cast<usize>((j - cz * n) * n + (i - cx * n));
                     const float h = heights != nullptr ? (*heights)[at] : (*source)[at];
