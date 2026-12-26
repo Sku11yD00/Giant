@@ -4792,9 +4792,14 @@ What breaks costs by distance from the camera, in rings:
   fixed body in its way when it flies), its thinnest side down, turned by
   a hash of its placement and index, on the first fixed body a ray down
   finds that is not its own building (what is falling, or may yet fall,
-  would leave it in the air; one flying does stop on its building's floors
-  and flies on when they go, `m_perched`); at most `rubble_rays` (4096) rays a blow,
-  past them, or when nothing is found, at its building's foot. It heaps:
+  would leave it in the air; one flying does stop on its building's floors).
+  What comes to lie on any building, its own or next door's, is kept count
+  of by the body it is on (`m_perched`); when that body is gone, broken,
+  moved or streamed out, a ray looks what is there now and it flies on if
+  nothing is (`fly_on`, 1,024 rays an update). At most `rubble_rays` (4096)
+  rays a blow to come down on; past them about one for every 4 m square of
+  ground, buildings that may go left out (`m_ground_seen`). Nothing found:
+  at its building's foot. It heaps:
   how high rubble lies is kept by square metre (`m_heaps`), a piece lies on
   what is there, tipped, and rolls to a lower square while the side is
   steeper than 0.7 m a metre. At most `max_flying` (32,768) fly at once,

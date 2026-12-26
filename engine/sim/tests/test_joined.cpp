@@ -145,6 +145,29 @@ struct Town {
     }
 };
 
+// Each piece of them in 8, or a floor's in 4: some 3,000 in a tower of five storeys.
+void cut_fine(std::vector<world::Kit>& kits) {
+    for (world::Kit& k : kits) {
+        std::vector<world::KitPiece> fine;
+        for (const world::KitPiece& p : k.pieces) {
+            const bool flat = p.transform.scale.y < 0.5f;
+            for (int a = 0; a < 2; ++a) {
+                for (int c = 0; c < (flat ? 2 : 4); ++c) {
+                    world::KitPiece q = p;
+                    q.transform.scale.x *= 0.5f;
+                    float& other = flat ? q.transform.scale.z : q.transform.scale.y;
+                    const float was = other;
+                    other = was / (flat ? 2.0f : 4.0f);
+                    q.transform.position.x += (a - 0.5) * static_cast<double>(q.transform.scale.x);
+                    (flat ? q.transform.position.z : q.transform.position.y) += (c + 0.5) * static_cast<double>(other) - 0.5 * static_cast<double>(was);
+                    fine.push_back(q);
+                }
+            }
+        }
+        k.pieces = std::move(fine);
+    }
+}
+
 } // namespace
 
 GIANT_TEST("joined: a tower of wall and floor kits stands with a wall out, and comes down with most of its ground floor") {
@@ -760,25 +783,7 @@ GIANT_TEST("joined: what comes to touch only a wall that was away and is back, o
 
 GIANT_TEST("joined: a tower cut small comes down storey by storey, not as a cloud") {
     Town town;
-    for (world::Kit& k : town.scene.kits) { // (each piece in 8, or 4: some 3,000 in five storeys)
-        std::vector<world::KitPiece> fine;
-        for (const world::KitPiece& p : k.pieces) {
-            const bool flat = p.transform.scale.y < 0.5f;
-            for (int a = 0; a < 2; ++a) {
-                for (int c = 0; c < (flat ? 2 : 4); ++c) {
-                    world::KitPiece q = p;
-                    q.transform.scale.x *= 0.5f;
-                    float& other = flat ? q.transform.scale.z : q.transform.scale.y;
-                    const float was = other;
-                    other = was / (flat ? 2.0f : 4.0f);
-                    q.transform.position.x += (a - 0.5) * static_cast<double>(q.transform.scale.x);
-                    (flat ? q.transform.position.z : q.transform.position.y) += (c + 0.5) * static_cast<double>(other) - 0.5 * static_cast<double>(was);
-                    fine.push_back(q);
-                }
-            }
-        }
-        k.pieces = std::move(fine);
-    }
+    cut_fine(town.scene.kits);
     constexpr usize storeys = 5;
     const std::vector<EntityId> parts = town.tower(static_cast<int>(storeys));
     const usize a_storey = parts.size() / storeys;
@@ -820,4 +825,106 @@ GIANT_TEST("joined: a tower cut small comes down storey by storey, not as a clou
     // (In bodies of 256 pieces and grown any way round, a fifth of these two were thrown out.)
     GIANT_CHECK(storey(2).second < 0.1 && storey(3).second < 0.1);
     GIANT_CHECK(storey(storeys - 1).first < 6.0); // (it stood at 14 m)
+}
+
+GIANT_TEST("joined: whatever fell upstairs or next door comes down when that goes, after loading too and with no rays left") {
+    for (const u32 rays : {4096u, 40u}) {
+        for (const bool joins : {true, false}) {
+            ScenePhysicsSettings how;
+            how.rubble_rays = rays;
+            Town t(how, joins);
+            cut_fine(t.scene.kits);
+            std::vector<EntityId> all;
+            for (const double x : {-5.0, 5.0}) {
+                for (const double z : {-5.0, 5.0}) {
+                    for (const EntityId id : t.tower(3, {x, 0.0, z})) all.push_back(id);
+                }
+            }
+            t.run(5);
+            while (t.follow.entities_waiting()) t.run(1);
+            for (int round = 0; round < 6; ++round) {
+                const double x = round % 2 == 0 ? -7.0 : 4.0, z = round % 3 == 0 ? 6.0 : -3.0;
+                t.follow.impact({x, 4.0 + 1.5 * (round % 4), z}, 2.0f, 60000.0f);
+                t.run(60);
+            }
+            // The highest that lies or flies, and how many lie higher over anything than rubble heaps up.
+            const auto high = [&](const char* when) {
+                double top = 0.0;
+                usize over = 0;
+                for (const EntityId id : all) {
+                    const auto it = t.follow.piece_poses().find(id);
+                    if (it == t.follow.piece_poses().end()) continue;
+                    for (const auto& p : it->second) {
+                        if (p.split) continue;
+                        top = std::max(top, p.at.position.y);
+                        const auto under = t.physics.raycast(p.at.position + DVec3{0.0, 0.1, 0.0}, {0.0f, -1.0f, 0.0f}, 100.0);
+                        const bool up = under && p.at.position.y - under->point.y > 1.5;
+                        over += up ? 1u : 0u;
+                    }
+                }
+                const auto now = t.follow.stats();
+                std::printf("       %u rays, %s, %s: the highest at %.1f m, %zu in the air; joined %u, loose %u, rubble %u\n", rays,
+                            joins ? "joined" : "each alone", when, top, over, now.joined, now.loose_pieces, now.rubble);
+                return over;
+            };
+            (void)high("wrecked");
+            world::Damage kept;
+            for (const world::KeptKit& k : t.follow.damage()) kept[world::cell_of(k.position)].kits.push_back(k);
+            for (auto& [c, d] : kept) {
+                world::sort_damage(d);
+                t.scene.set_damage(c, d);
+            }
+            t.run(5);
+            while (t.follow.entities_waiting()) t.run(1);
+            for (int round = 0; round < 2; ++round) {
+                t.follow.impact({0.0, 0.0, 0.0}, 100.0f, 9.0e6f);
+                t.run(400);
+            }
+            GIANT_CHECK(high("then all struck") == 0);
+        }
+    }
+}
+
+GIANT_TEST("joined: rubble on the roof next door, chips a save has there too, comes down when that roof is broken, or taken away") {
+    for (const int how_goes : {0, 1, 2}) { // broken; deleted; saved, loaded, broken
+        ScenePhysicsSettings how;
+        how.max_loose = 8; // (nearly all of it rubble)
+        Town t(how, false);
+        cut_fine(t.scene.kits);
+        cut_fine(t.scene.kits); // (chips, too small to be lain on)
+        const std::vector<EntityId> high = t.tower(3), low = t.tower(1, {9.0, 0.0, 0.0});
+        t.run(5);
+        while (t.follow.entities_waiting()) t.run(1);
+        t.follow.impact({0.0, 8.0, 0.0}, 7.0f, 60000.0f);
+        t.run(240);
+        const auto on_roof = [&](double over) { // of the tower's, past its own walls
+            usize n = 0;
+            for (const EntityId id : high) {
+                const auto it = t.follow.piece_poses().find(id);
+                if (it == t.follow.piece_poses().end()) continue;
+                for (const auto& p : it->second) n += !p.split && p.at.position.x > 5.5 && p.at.position.y > over ? 1u : 0u;
+            }
+            return n;
+        };
+        const usize lay = on_roof(3.0);
+        if (how_goes == 2) {
+            world::Damage kept;
+            for (const world::KeptKit& k : t.follow.damage()) kept[world::cell_of(k.position)].kits.push_back(k);
+            for (auto& [c, d] : kept) {
+                world::sort_damage(d);
+                t.scene.set_damage(c, d);
+            }
+            t.run(5);
+            while (t.follow.entities_waiting()) t.run(1);
+            GIANT_CHECK(on_roof(3.0) == lay);
+        }
+        if (how_goes == 1) {
+            for (const EntityId id : low) t.scene.remove(id);
+        } else {
+            t.out(low, 512);
+        }
+        t.run(300);
+        std::printf("       %s: %zu on the roof, then %zu over 2 m\n", how_goes == 0 ? "broken" : how_goes == 1 ? "taken away" : "loaded, broken", lay, on_roof(2.0));
+        GIANT_CHECK(lay > 20 && on_roof(2.0) == 0);
+    }
 }

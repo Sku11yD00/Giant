@@ -355,6 +355,12 @@ constexpr float k_big_share = 2.0f;
 // Rubble: thrown so far at most; taking up more room than its own (heaped any way up); no steeper than
 // so much a metre; one piece spread over so many metres of ground each way at most.
 constexpr float k_most_throw = 10.0f;
+// Rubble whose floor went: so many rays an update looking what is under it now, and so many updates waited for
+// a building that is being made again.
+constexpr usize k_perch_rays = 1024;
+constexpr u32 k_perch_waits = 60;
+constexpr double k_perch_heap = 1.0; // m: a chip of a save lies on a building no further under it
+constexpr double k_ground_seen = 4.0; // m: past the rays a blow may cast, the ground is looked for once in so much of it
 constexpr float k_heaped = 1.6f;
 constexpr float k_steep = 0.7f;
 constexpr i64 k_heap_reach = 3;
@@ -498,7 +504,7 @@ struct ScenePhysics::Broken {
     std::vector<u32> standing_parts; // the standing body's parts: which piece each is
     BodyId lies = k_no_body;         // the kept and resting pieces', till something touches them (ScenePhysics::lay_kept)
     std::vector<u32> lying_parts;    // its parts, likewise
-    DVec3 lies_lo{}, lies_hi{};      // round all that lies
+    DVec3 lies_lo{1.0, 1.0, 1.0}, lies_hi{}; // round all that lies (nothing: the wrong way round)
     std::vector<std::vector<PreparedShape>> lying_hulls; // by piece, of those hull_shapes has none ready of (made once)
     float lowest = 0.0f;             // the lowest piece's bottom in the placement's frame
     float reach = 0.0f;              // the farthest any piece's bounds reach from the placement's origin
@@ -713,6 +719,7 @@ bool ScenePhysics::clear(usize others) {
     m_flights.clear();
     m_flying = 0;
     m_perched.clear();
+    m_unperched.clear();
     m_firm.clear();
     m_blows.clear();
     m_heaps.clear();
@@ -899,6 +906,10 @@ u32 ScenePhysics::sync_entity(const world::Scene& scene, world::EntityId id, std
         // Moved by an edit: put there, at rest, and drawn there.
         if (t.body != k_no_body) {
             m_physics.set_transform(t.body, e->transform.position, e->transform.rotation);
+            if (const auto on = m_perched.find(t.body); on != m_perched.end()) { // (what lay on it does not go with it)
+                m_unperched.insert(m_unperched.end(), on->second.begin(), on->second.end());
+                m_perched.erase(on);
+            }
             if (t.dynamic) m_physics.set_velocity(t.body, {}, {});
         }
         t.look.transform = e->transform;
@@ -1259,7 +1270,7 @@ usize ScenePhysics::update_poses() {
     settle_strains();  // and what gives under what it is left carrying
     if (!m_blows.empty() && m_physics.stats().steps != m_blown) { // a big blow going on
         m_blown = m_physics.stats().steps;
-        m_rays_left = m_settings.rubble_rays;
+        new_rays();
         usize loosened = 0;
         for (usize left = m_blows.size(); left > 0 && 4 * loosened < m_settings.blow_pieces; --left) {
             const auto [id, blow] = m_blows.front();
@@ -1270,6 +1281,7 @@ usize ScenePhysics::update_poses() {
         }
     }
     mind_bends(); // (after all that breaks: what still hangs, from what is there now)
+    fly_on();
     // Those the last step moved join those on their way between steps (both in id order).
     m_blend_scratch.clear();
     std::set_union(m_blending.begin(), m_blending.end(), m_physics.moved().begin(), m_physics.moved().end(),
@@ -1653,7 +1665,7 @@ ScenePhysics::Stands ScenePhysics::tip(BodyId body, PieceOf& of, const BodyState
 
 void ScenePhysics::let_fall(std::span<const BodyId> bodies, Falls how) {
     if (bodies.empty()) return;
-    m_rays_left = m_settings.rubble_rays;
+    new_rays();
     std::vector<BodyId> fallen;
     for (const BodyId body : bodies) {
         const auto found = m_piece_bodies.find(body);
@@ -1781,6 +1793,8 @@ void ScenePhysics::reset_poses() {
     }
     m_worn.clear();
     m_strains.clear();
+    m_perched.clear();
+    m_unperched.clear();
     drop_bends();
     m_crumbling.clear();
     m_blows.clear();
@@ -2047,7 +2061,7 @@ std::vector<usize> ScenePhysics::strike(std::span<const Strike> strikes) {
         const float speed = std::isfinite(s.speed) && s.speed > 0.0f ? std::min(s.speed, k_max_push) : k_bullet_push;
         mine->pushes.push_back({piece, normalize_or_zero(s.direction) * speed});
     }
-    m_rays_left = m_settings.rubble_rays;
+    new_rays();
     // (Several of one building joined just now: one blow, counted on the first.)
     for (usize k = 0; k < through.size(); ++k) {
         if (join(through[k].entity) == through[k].entity) continue;
@@ -2111,7 +2125,7 @@ usize ScenePhysics::give_way(std::span<const std::pair<world::EntityId, u32>> pi
     std::sort(left.begin(), left.end());
     left.erase(std::unique(left.begin(), left.end()), left.end());
     usize went = 0;
-    m_rays_left = m_settings.rubble_rays;
+    new_rays();
     for (usize from = 0; from < left.size();) {
         const world::EntityId id = left[from].first;
         usize to = from;
@@ -2343,10 +2357,11 @@ void ScenePhysics::mend(world::EntityId id, Tracked& t, std::vector<BodyId>& gon
         m_flying -= flights->second.size();
         m_flights.erase(flights);
     }
-    m_perched.erase(id);
     m_firm.erase(id);
     if (const auto heaped = m_heaped.find(id); heaped != m_heaped.end()) {
-        for (const auto& [heap, high] : heaped->second) {
+        std::unordered_map<Heap, float, HeapHash> gave; // (what flew on took its own back: fly_on)
+        for (const auto& [heap, high] : heaped->second) gave[heap] += high;
+        for (const auto& [heap, high] : gave) {
             const auto at = m_heaps.find(heap);
             if (at != m_heaps.end() && (at->second -= high) < 1.0e-3f) m_heaps.erase(at);
         }
@@ -2793,39 +2808,6 @@ usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std
         }
     }
     if (lifted && b.lies != k_no_body) lay_kept(id, t, *kit, true);
-    // What flew onto a floor of it that went now flies on from there.
-    if (const auto on = m_perched.find(id); on != m_perched.end()) {
-        std::vector<Perched> before;
-        std::swap(before, on->second);
-        PhysicsWorld::RayFilter own;
-        own.body = t.body;
-        for (const Perched& p : before) {
-            if (b.pieces[p.piece].body != k_no_body || in_chunk[p.piece] != 0) continue;
-            const auto pose = std::find_if(poses.begin(), poses.end(), [&p](const PiecePose& q) { return q.piece == p.piece; });
-            if (pose == poses.end()) continue;
-            std::vector<Flight>& flights = m_flights[id];
-            const auto flown = std::find_if(flights.begin(), flights.end(), [&p](const Flight& f) { return f.piece == p.piece; });
-            if (flown != flights.end() && flown->began == static_cast<double>(m_physics.stats().steps)) {
-                on->second.push_back(p); // (just now, onto what stands now)
-                continue;
-            }
-            const DVec3 to = flown != flights.end() ? flown->end.position : pose->at.position;
-            if (t.body != k_no_body && m_physics.raycast({to.x, std::max(to.y, p.floor) + 0.1, to.z}, {0.0f, -1.0f, 0.0f}, std::max(to.y - p.floor, 0.0) + 0.3, own)) {
-                m_perched[id].push_back(p);
-                continue;
-            }
-            if (flown != flights.end()) {
-                flights.erase(flown);
-                --m_flying;
-            }
-            Flight f = come_down(id, kit->pieces[p.piece], pose->at, {}, p.piece, t.look.transform.position.y + foot_of(id, t, p.piece), true);
-            pose->still = 0;
-            m_flights[id].push_back(std::move(f));
-            ++m_flying;
-        }
-        if (m_flights[id].empty()) m_flights.erase(id);
-        if (m_perched[id].empty()) m_perched.erase(id);
-    }
     if (const auto flights = m_flights.find(id); flights != m_flights.end()) {
         std::sort(flights->second.begin(), flights->second.end(), [](const Flight& x, const Flight& y) { return x.piece < y.piece; });
         m_settling.insert(id);
@@ -2858,12 +2840,102 @@ usize ScenePhysics::loosen(world::EntityId id, Tracked& t, const std::vector<std
     mind_bends(id); // (what hung from the standing body hangs from the new one, before any step runs)
     if (any_standing) strain(id);
     // What lay on it (another building's too) and has nothing under it now does not stay up there.
-    if (m_laid > 0) {
+    if (m_laid > 0 || m_kept > 0) {
         std::vector<Box> from;
         for (const u32 i : newly) from.push_back(lying_box(kit->pieces[i], piece_place(t.look.transform, kit->pieces[i].transform)));
         let_go(std::move(from));
     }
     return newly.size();
+}
+
+void ScenePhysics::fly_on() {
+    if (m_perched.empty() && m_unperched.empty()) return;
+    for (auto it = m_perched.begin(); it != m_perched.end();) {
+        if (m_by_body.contains(it->first)) {
+            ++it;
+            continue;
+        }
+        m_unperched.insert(m_unperched.end(), it->second.begin(), it->second.end());
+        it = m_perched.erase(it);
+    }
+    if (m_unperched.empty()) return;
+    // (What is being made again, whole or as a save has it, is waited for, not for ever.)
+    if (!entities_waiting()) m_unperched_waits = 0;
+    else if (m_unperched_waits < k_perch_waits && ++m_unperched_waits < k_perch_waits) return;
+    new_rays();
+    PhysicsWorld::RayFilter fixed;
+    fixed.fixed_only = true;
+    std::map<world::EntityId, std::vector<Flight>> off; // what flies on, by building
+    const auto by_piece = [](const Flight& f, u32 i) { return f.piece < i; };
+    usize done = 0;
+    for (usize cost = 0; done < m_unperched.size() && done < 8 * k_perch_rays && cost < k_perch_rays; ++done) {
+        Perched p = m_unperched[done];
+        std::tie(p.of, p.piece) = inside(p.of, p.piece); // (joined since)
+        const auto found = m_entities.find(p.of);
+        if (found == m_entities.end() || found->second.broken == nullptr || found->second.remake) continue;
+        const Tracked& of = found->second;
+        const world::Kit* kit = find_kit(of.look.kit);
+        if (kit == nullptr || p.piece >= of.broken->pieces.size() || p.piece >= kit->pieces.size()) continue;
+        Broken::Piece& piece = of.broken->pieces[p.piece];
+        if (!(piece.rubble || piece.kept) || piece.split || piece.body != k_no_body) continue;
+        std::vector<PiecePose>& poses = m_piece_poses[p.of];
+        const auto pose = std::lower_bound(poses.begin(), poses.end(), p.piece, [](const PiecePose& q, u32 i) { return q.piece < i; });
+        if (pose == poses.end() || pose->piece != p.piece) continue;
+        std::vector<Flight>* flights = nullptr;
+        if (const auto some = m_flights.find(p.of); some != m_flights.end()) flights = &some->second;
+        const auto flown = flights != nullptr ? std::lower_bound(flights->begin(), flights->end(), p.piece, by_piece) : std::vector<Flight>::iterator{};
+        const bool flying = flights != nullptr && flown != flights->end() && flown->piece == p.piece;
+        const DVec3 to = flying ? flown->end.position : pose->at.position;
+        if (to.x != p.at.x || to.y != p.at.y || to.z != p.at.z) continue; // (it has gone elsewhere since)
+        ++cost;
+        if (const std::optional<RayHit> hit = m_physics.raycast({to.x, std::max(to.y, p.floor) + 0.1, to.z}, {0.0f, -1.0f, 0.0f},
+                                                               std::max(to.y - p.floor, 0.0) + 0.3, fixed)) {
+            p.looked = true;
+            p.floor = hit->point.y;
+            if (m_by_body.contains(hit->body)) m_perched[hit->body].push_back(p);
+            continue;
+        }
+        if (!p.looked) continue; // (as a save has it, on nothing: left so)
+        if (piece.kept) {
+            piece.kept = false;
+            piece.rubble = true;
+            --m_kept;
+            ++m_rubble;
+        }
+        cost += 3; // (to come down takes as many more)
+        const bool flies = flying || m_flying < m_settings.max_flying;
+        if (p.raises > 0.0f) { // (nor does it lie on itself)
+            std::vector<std::pair<Heap, float>>& given = m_heaped[p.of];
+            for (i64 x = 0; x < p.wide; ++x) {
+                for (i64 z = 0; z < p.wide; ++z) {
+                    const Heap covered{p.on.x + x - p.wide / 2, p.on.y, p.on.z + z - p.wide / 2};
+                    const auto heap = m_heaps.find(covered);
+                    if (heap == m_heaps.end()) continue;
+                    if ((heap->second -= p.raises) < 1.0e-3f) m_heaps.erase(heap);
+                    given.push_back({covered, -p.raises});
+                }
+            }
+        }
+        Flight f = come_down(p.of, kit->pieces[p.piece], pose->at, {}, p.piece, of.look.transform.position.y + foot_of(p.of, of, p.piece), flies);
+        pose->creeping = 0;
+        pose->still = flies ? 0 : PiecePose::k_still;
+        if (flying) *flown = std::move(f);
+        else if (flies) off[p.of].push_back(std::move(f));
+        else pose->at = f.end;
+        m_settling.insert(p.of);
+        m_redraw.push_back(p.of);
+    }
+    m_unperched.erase(m_unperched.begin(), m_unperched.begin() + static_cast<std::ptrdiff_t>(done));
+    for (auto& [id, more] : off) {
+        const auto before = [](const Flight& x, const Flight& y) { return x.piece < y.piece; };
+        std::stable_sort(more.begin(), more.end(), before);
+        more.erase(std::unique(more.begin(), more.end(), [](const Flight& x, const Flight& y) { return x.piece == y.piece; }), more.end());
+        m_flying += more.size();
+        std::vector<Flight>& all = m_flights[id];
+        const auto had = static_cast<std::ptrdiff_t>(all.size());
+        all.insert(all.end(), std::make_move_iterator(more.begin()), std::make_move_iterator(more.end()));
+        std::inplace_merge(all.begin(), all.begin() + had, all.end(), before);
+    }
 }
 
 // Placements that touch, broken as one building.
@@ -3370,11 +3442,11 @@ void ScenePhysics::append(world::EntityId in, std::vector<Joining>& parts) {
                     }
                 }
             }
+            lies = lies || was.lies_lo.x <= was.lies_hi.x; // (chips alone: no body, but they lie there)
             if (was.lies != k_no_body) {
                 gone.push_back(was.lies);
                 m_by_body.erase(was.lies);
                 --m_laid;
-                lies = true;
             }
             if (const auto poses = m_piece_poses.find(p.id); poses != m_piece_poses.end()) {
                 std::vector<PiecePose>& all = m_piece_poses[in];
@@ -3388,12 +3460,6 @@ void ScenePhysics::append(world::EntityId in, std::vector<Joining>& parts) {
             if (auto heaped = m_heaped.extract(p.id); !heaped.empty()) {
                 std::vector<std::pair<Heap, float>>& to = m_heaped[in];
                 to.insert(to.end(), heaped.mapped().begin(), heaped.mapped().end());
-            }
-            if (auto perched = m_perched.extract(p.id); !perched.empty()) {
-                for (Perched& on : perched.mapped()) {
-                    on.piece += from;
-                    m_perched[in].push_back(on);
-                }
             }
             own.broken.reset();
             m_broken.erase(p.id);
@@ -3646,7 +3712,6 @@ void ScenePhysics::leave(world::EntityId id, Tracked& t) {
         m_flying -= std::erase_if(flights->second, [&](const Flight& f) { return its(f.piece); });
         if (flights->second.empty()) m_flights.erase(flights);
     }
-    if (const auto perched = m_perched.find(in); perched != m_perched.end()) std::erase_if(perched->second, [&](const Perched& p) { return its(p.piece); });
     if (const auto poses = m_piece_poses.find(in); poses != m_piece_poses.end()) std::erase_if(poses->second, [&](const PiecePose& p) { return its(p.piece); });
     std::erase_if(all.wear, [&](const auto& w) { return its(w.first); });
     if (lay && b.lies != k_no_body) lay_kept(in, all, j.kit, true);
@@ -3856,7 +3921,7 @@ void ScenePhysics::push(world::EntityId id, const Tracked& t, u32 piece, BodyId 
 
 usize ScenePhysics::settle_strains() {
     if (m_strains.empty()) return 0;
-    m_rays_left = m_settings.rubble_rays;
+    new_rays();
     const u64 now = m_physics.stats().steps;
     std::vector<world::EntityId> ids; // (in id order: the same every run)
     for (const auto& [id, s] : m_strains) {
@@ -4138,6 +4203,10 @@ BodyDesc ScenePhysics::make_kept(world::EntityId id, Tracked& t, const world::Ki
     }
     std::sort(poses.begin(), poses.end(), [](const PiecePose& x, const PiecePose& y) { return x.piece < y.piece; });
     t.kept.assign(kept.begin(), kept.end());
+    for (const PiecePose& pose : poses) { // (what the chips lie on, a heap's height under them)
+        const Broken::Piece& piece = b.pieces[pose.piece];
+        if (!piece.split && std::cbrt(piece.volume) < k_lies_solid) m_unperched.push_back({id, pose.piece, pose.at.position, pose.at.position.y - k_perch_heap, false, {}, 0, 0.0f});
+    }
     lay_kept(id, t, kit);
     d = standing_body(id, t, kit);
     m_broken.insert(id);
@@ -4365,7 +4434,7 @@ usize ScenePhysics::free_lying(world::EntityId id, Tracked& t, const world::Kit&
 }
 
 void ScenePhysics::let_go(std::vector<Box> from) {
-    if (m_laid == 0 || from.empty()) return;
+    if ((m_laid == 0 && m_kept == 0) || from.empty()) return;
     struct Lying {
         u32 pose = 0;
         Box box;
@@ -4383,11 +4452,14 @@ void ScenePhysics::let_go(std::vector<Box> from) {
     std::unordered_map<BodyId, usize> by_body;
     for (const world::EntityId id : m_broken) {
         const auto it = m_entities.find(id);
-        if (it == m_entities.end() || it->second.broken == nullptr || it->second.broken->lies == k_no_body || it->second.remake) continue;
+        if (it == m_entities.end() || it->second.broken == nullptr || it->second.remake) continue;
+        if (it->second.broken->lies_lo.x > it->second.broken->lies_hi.x) continue; // (nothing lies there)
         if (const world::Kit* kit = find_kit(it->second.look.kit)) sites.push_back({id, &it->second, kit, {}, {}, {}});
     }
     std::sort(sites.begin(), sites.end(), [](const Site& x, const Site& y) { return x.id < y.id; });
-    for (usize n = 0; n < sites.size(); ++n) by_body[sites[n].t->broken->lies] = n;
+    for (usize n = 0; n < sites.size(); ++n) {
+        if (sites[n].t->broken->lies != k_no_body) by_body[sites[n].t->broken->lies] = n; // (chips alone: none)
+    }
     // Whether something fixed is under it, a hand's breadth down at the most, that is not going itself.
     PhysicsWorld::RayFilter fixed;
     fixed.fixed_only = true;
@@ -4604,7 +4676,8 @@ ScenePhysics::Flight ScenePhysics::come_down(world::EntityId id, const world::Ki
     // go); within the rays a blow may cast (rule 9), else on its building's foot.
     PhysicsWorld::RayFilter filter;
     filter.fixed_only = true;
-    // (Flying, in sight: on its floors too, flown on when they go: m_perched.)
+    // (Flying, in sight: on its floors too. On a building, its own or another: flown on when
+    // that goes, fly_on.)
     const auto own = m_entities.find(id);
     const BodyId standing = flies && own != m_entities.end() ? own->second.body : k_no_body;
     filter.accept = [id, standing](BodyId body, u64 user) { return user != id || (body == standing && standing != k_no_body); };
@@ -4615,14 +4688,35 @@ ScenePhysics::Flight ScenePhysics::come_down(world::EntityId id, const world::Ki
             way = way * (std::max(0.0f, free) / far);
         }
     }
-    bool perched = false;
+    BodyId on_body = k_no_body;
     const auto ground = [&](double x, double z) {
-        perched = false;
+        on_body = k_no_body;
         const double foot = std::min(f.from.y - static_cast<double>(half), base);
-        if (m_rays_left == 0) return foot;
+        if (m_rays_left == 0) {
+            // (One ray more for every few metres of ground: the foot of a storey standing by itself is up in the air.)
+            const auto square = [](double v) { return static_cast<i32>(std::floor(std::clamp(v / k_ground_seen, -1.0e9, 1.0e9))); };
+            const world::CellCoord in{square(x), square(z)};
+            const auto seen = m_ground_seen.find(in);
+            if (seen != m_ground_seen.end() && seen->second <= f.from.y) return std::min(foot, seen->second);
+            // (Not looked for yet, or that was a deck over this one.)
+            PhysicsWorld::RayFilter others;
+            others.fixed_only = true;
+            others.accept = [this](BodyId, u64 user) { // (no building that may go: it is not kept count of)
+                const auto of = m_entities.find(user);
+                if (of == m_entities.end() || of->second.look.shape != world::Shape::kit) return true;
+                const world::Kit* kit = find_kit(of->second.look.kit);
+                return kit == nullptr || !kit->breakable;
+            };
+            if (const std::optional<RayHit> hit = m_physics.raycast({x, f.from.y, z}, {0.0f, -1.0f, 0.0f}, 1000.0, others)) {
+                m_ground_seen[in] = hit->point.y;
+                on_body = hit->body;
+                return std::min(foot, hit->point.y);
+            }
+            return foot;
+        }
         --m_rays_left;
         const std::optional<RayHit> hit = m_physics.raycast({x, f.from.y, z}, {0.0f, -1.0f, 0.0f}, 1000.0, filter);
-        perched = hit && standing != k_no_body && hit->body == standing;
+        if (hit) on_body = hit->body;
         return hit ? hit->point.y : foot;
     };
     f.to = {f.from.x + static_cast<double>(way.x), 0.0, f.from.z + static_cast<double>(way.z)};
@@ -4663,7 +4757,6 @@ ScenePhysics::Flight ScenePhysics::come_down(world::EntityId id, const world::Ki
         on = heap_of(f.to.x, f.to.z);
     }
     const float under = high(on);
-    if (perched) m_perched[id].push_back({index, floor});
     // What it takes of the ground it covers.
     const i64 wide = std::clamp<i64>(static_cast<i64>(std::ceil(std::max(across.x, across.z))), 1, k_heap_reach);
     const float raises = k_heaped * s.x * s.y * s.z * k_hull_fill / static_cast<float>(wide * wide);
@@ -4687,6 +4780,7 @@ ScenePhysics::Flight ScenePhysics::come_down(world::EntityId id, const world::Ki
     if (!flies) f.to.y = std::min(f.to.y, std::max(f.from.y, floor + static_cast<double>(half)));
     const Vec3 lies = rotate(f.end.rotation, f.middle);
     f.end.position = f.to - DVec3{lies.x, lies.y, lies.z};
+    if (on_body != k_no_body && m_by_body.contains(on_body)) m_perched[on_body].push_back({id, index, f.end.position, floor, true, on, wide, raises});
     if (!flies) return f;
     // Down, then a last small hop off the ground.
     f.falls = falling(f.to.y);
@@ -4707,8 +4801,13 @@ ScenePhysics::Flight ScenePhysics::come_down(world::EntityId id, const world::Ki
     return f;
 }
 
-void ScenePhysics::break_from_hits() {
+void ScenePhysics::new_rays() {
     m_rays_left = m_settings.rubble_rays;
+    m_ground_seen.clear();
+}
+
+void ScenePhysics::break_from_hits() {
+    new_rays();
     // The blows on breakable kits' standing bodies, by placement.
     std::vector<std::pair<world::EntityId, std::vector<std::pair<u32, Vec3>>>> blows;
     std::vector<Strike> strikes; // a giant's limbs' (ContactHit::striker): worn through
@@ -5789,7 +5888,7 @@ usize ScenePhysics::break_loose(std::span<const Landing> hits, bool crumbling) {
 }
 
 usize ScenePhysics::impact(const DVec3& point, float radius, float impulse) {
-    m_rays_left = m_settings.rubble_rays;
+    new_rays();
     if (!std::isfinite(radius) || radius <= 0.0f || !std::isfinite(impulse) || impulse <= 0.0f ||
         !std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z)) {
         return 0;
