@@ -45,7 +45,8 @@ void register_limb_commands(ai::CommandRegistry& registry, EditorState& state) {
          "person's size and up) gets a kinematic capsule for each of its bone capsules `least_radius` thick "
          "or more (default 0.1), moved with its pose each frame: the player walks into her, climbs her, "
          "stands on her and is carried, things are pushed, rays and bullets meet her (the hit's entity is "
-         "hers, its surface flesh). `on` false removes them all. `most` bodies in all (default 512, at most "
+         "hers, its surface flesh), and they strike what is fixed as they move into it: a kick, or a shoulder "
+         "pushing on, wears a breakable kit's pieces down until they come loose. `on` false removes them all. `most` bodies in all (default 512, at most "
          "1024; the giants nearest the player, or the camera when nobody plays, first). One further from "
          "there than `within` metres (default 150) and 20 of her thickest radii has none. Only what is "
          "given changes. View state: not saved.",

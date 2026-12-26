@@ -46,9 +46,12 @@ const char* k_json = R"({
                 "Custom Shader": {
                   "Shader Name": "RLSkin",
                   "Image": {"MicroNormal": {"Texture Path": "textures/pores.png"},
-                            "Transmission Map": {"Texture Path": "textures/body_TransMap.png"}},
+                            "Transmission Map": {"Texture Path": "textures/body_TransMap.png"},
+                            "Cavity Map": {"Texture Path": "textures/body_Cavity.png"},
+                            "RGBA Area Mask": {"Texture Path": "textures/body_Areas.tga"}},
                   "Variable": {"MicroNormal Tiling": 25, "MicroNormal Strength": 0.4, "Skin Color": [255, 200, 180], "Odd": "text",
-                               "_Specular": 0.6, "Micro Roughness Scale": 0.166, "Unmasked Roughness Scale": -0.11}
+                               "_Specular": 0.6, "Micro Roughness Scale": 0.166, "Unmasked Roughness Scale": -0.11,
+                               "Cavity Strength": 0.1, "R Channel Roughness Scale": 0.0, "B Channel Roughness Scale": -0.216}
                 },
                 "Subsurface Scatter": {"Falloff": [255, 94, 66], "Radius": 1.5}
               },
@@ -124,7 +127,7 @@ GIANT_TEST("character creator: the export's JSON is read by material: its maps, 
     GIANT_CHECK(skin.base_color == "textures/body_Diffuse.png" && skin.normal == "textures/body_Normal.png");
     GIANT_CHECK(skin.roughness == "textures/body_Roughness.png" && skin.metallic == "textures/body_Metallic.png");
     GIANT_CHECK(skin.occlusion == "textures/body_AO.png" && skin.opacity.empty() && skin.micro_normal == "textures/pores.png");
-    GIANT_CHECK(skin.number("MicroNormal Tiling", 0.0) == 25.0 && skin.number("Odd", -1.0) == -1.0 && skin.numbers.size() == 5);
+    GIANT_CHECK(skin.number("MicroNormal Tiling", 0.0) == 25.0 && skin.number("Odd", -1.0) == -1.0 && skin.numbers.size() == 8);
     GIANT_CHECK(skin.scatter_radius && *skin.scatter_radius == 1.5);
     GIANT_CHECK(skin.displacement == "textures/body_Displacement.png" && skin.displacement_strength == 50.0);
     GIANT_CHECK(skin.transmission == "textures/body_TransMap.png");
@@ -133,6 +136,8 @@ GIANT_TEST("character creator: the export's JSON is read by material: its maps, 
     const std::vector<std::string> images = cc_image_names(*cc);
     GIANT_CHECK(std::find(images.begin(), images.end(), "textures/body_Displacement.png") != images.end());
     GIANT_CHECK(std::find(images.begin(), images.end(), "textures/body_TransMap.png") != images.end());
+    GIANT_CHECK(std::find(images.begin(), images.end(), "textures/body_Cavity.png") != images.end());
+    GIANT_CHECK(std::find(images.begin(), images.end(), "textures/body_Areas.tga") != images.end());
     GIANT_CHECK(std::find(images.begin(), images.end(), "textures/eye_Displacement.png") == images.end());
     // Flesh and a tongue take a skin look too (with its relief): their maps go along as well.
     {
@@ -179,7 +184,8 @@ GIANT_TEST("character creator: the export's JSON is read by material: its maps, 
 GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engine's looks; shells the eye's look gives are not drawn") {
     const Folder folder("giant_cc_looks");
     for (const char* file : {"body_Normal.png", "body_Roughness.png", "body_AO.png", "pores.png", "eye.png", "hair.png",
-                             "hair_Opacity.png", "lash.png", "lash_Opacity.png", "body_Displacement.png", "body_TransMap.png"}) {
+                             "hair_Opacity.png", "lash.png", "lash_Opacity.png", "body_Displacement.png", "body_TransMap.png",
+                             "body_Cavity.png", "body_Areas.tga"}) {
         folder.put(file);
     }
     std::string error;
@@ -214,6 +220,15 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
         GIANT_CHECK(std::abs(body.skin->displacement_depth - 0.001f) < 1e-7f && body.skin->relief_levels == 5);
         // Where it is thin: its Transmission Map, the light through her ears and fingers.
         GIANT_CHECK(body.skin->transmission_map == folder.at("body_TransMap.png") && body.skin->transmission == 1.0f);
+        // Its shine over it: the cavity map, and each masked area's gloss against the rest's
+        // (1 - 0.166 less its own scale, over 0.944); a channel whose scale is left out as 0.
+        const world::SkinShine& shine = body.skin->shine;
+        GIANT_CHECK(shine.mask.empty() && shine.cavity_map == folder.at("body_Cavity.png") && std::abs(shine.cavity - 0.1f) < 1e-6f);
+        GIANT_CHECK(shine.areas.size() == 1 && shine.areas[0].mask == folder.at("body_Areas.tga"));
+        if (shine.areas.size() == 1) {
+            const float* const g = shine.areas[0].gloss;
+            GIANT_CHECK(std::abs(g[0] - 0.834f / 0.944f) < 1e-4f && g[1] == g[0] && std::abs(g[2] - 1.05f / 0.944f) < 1e-4f && g[3] == g[0]);
+        }
     }
     GIANT_CHECK(warnings.size() == 1 && warned(warnings, "body_Metallic.png") && warned(warnings, "Std_Skin_Body"));
     warnings.clear();
@@ -223,7 +238,7 @@ GIANT_TEST("character creator: skin, eyes, teeth, tongue and hair take the engin
     GIANT_CHECK(nails.skin.has_value() && nails.skin->detail_normal.empty() && nails.skin->detail_tiling == 20.0f &&
                 nails.skin->detail_strength == 1.0f && std::abs(nails.skin->gloss - 0.82795f) < 1e-4f &&
                 nails.skin->displacement.empty() && nails.skin->transmission_map.empty() &&
-                nails.skin->displacement_depth == 0.0f && warnings.empty());
+                nails.skin->displacement_depth == 0.0f && nails.skin->shine == world::SkinShine{} && warnings.empty());
 
     // The cornea with a colour map is the eye; the eyeball under it is then not drawn.
     world::Material cornea;
