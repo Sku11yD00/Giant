@@ -1,16 +1,18 @@
 // Photo mode: begun and ended by command (refused out of play), the view
 // flown by keys and mouse within its reach, zoomed, tilted, focused, handed
 // back as it was; bad numbers held; a frame's work small.
+#include "../src/cutscene_state.h"
 #include "../src/editor_commands.h"
+#include "../src/large_photo.h"
 #include "../src/photo_mode.h"
 #include "../src/viewport_camera.h"
 
 #include "giant_test.h"
 
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <vector>
 
@@ -200,6 +202,18 @@ GIANT_TEST("photo mode: the mouse turns it (finer zoomed in), the wheel zooms, k
     GIANT_CHECK(!photo.handle_input({key(Key::p, true, true)}, keys, binds).leave && !photo.handle_input({key(Key::p, false)}, keys, binds).leave);
     GIANT_CHECK(keys.set_bind("p", Key::o, binds).empty());
     GIANT_CHECK(!photo.handle_input({key(Key::p, true)}, keys, binds).leave && photo.handle_input({key(Key::o, true)}, keys, binds).leave);
+    // On a pad's B (the player freed it and put it there): it leaves, and is not the size.
+    std::vector<world::KeyBind> on_pad(1);
+    on_pad[0].key = "pad_b";
+    on_pad[0].command = "set_photo_mode";
+    PlayerKeys freed = PlayerKeys::defaults();
+    for (auto& of : freed.actions) {
+        for (Key& k : of) {
+            if (k == Key::pad_b) k = Key::unknown;
+        }
+    }
+    const PhotoMode::Asked by_pad = photo.handle_input({key(Key::pad_b, true)}, freed, on_pad);
+    GIANT_CHECK(by_pad.leave && !by_pad.sized);
     // The mouse at the player's own speed.
     photo.end();
     photo.begin(camera);
@@ -290,7 +304,7 @@ GIANT_TEST("photo stress: a frame of photo mode with every key held and a storm 
     for (const Key k : {Key::w, Key::d, Key::e, Key::v, Key::right_bracket, Key::equals, Key::left_shift}) events.push_back(key(k, true));
     events.push_back(key(Key::f, true));
     for (int i = 0; i < 1000; ++i) events.push_back(mouse(static_cast<float>(i % 7) - 3.0f, static_cast<float>(i % 5) - 2.0f));
-    const auto start = std::chrono::steady_clock::now();
+    const giant::test::Work start;
     const int frames = 20000;
     for (int i = 0; i < frames; ++i) {
         (void)photo.handle_input(events);
@@ -298,7 +312,7 @@ GIANT_TEST("photo stress: a frame of photo mode with every key held and a storm 
         const PhotoView drawn(photo, camera);
         if (i == 0) events.erase(events.begin(), events.begin() + 8); // (the keys stay held; F pressed once)
     }
-    const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count() / frames;
+    const double us = start.us() / frames;
     std::printf("photo mode frame: %.2f us with 1000 mouse moves\n", us);
     const DVec3 off = photo.shot().position - photo.anchor();
     GIANT_CHECK(std::sqrt(off.x * off.x + off.y * off.y + off.z * off.z) <= 1000.0 + 1e-6 && std::isfinite(photo.shot().yaw));
@@ -328,13 +342,238 @@ GIANT_TEST("photo writer: pictures are encoded and written on its thread, all th
         // A 4K picture: what the main thread no longer waits for.
         std::vector<u8> big(static_cast<usize>(3840) * 2160 * 4);
         for (usize i = 0; i < big.size(); ++i) big[i] = static_cast<u8>((i * 2654435761u) >> 13);
-        const auto start = std::chrono::steady_clock::now();
+        const giant::test::Work start;
         writer.write(folder / "big.png", 3840, 2160, std::move(big));
-        const double handed_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        const double handed_ms = start.ms(); // (encoded here it would be a hundred times that)
         writer.wait();
-        const double all_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-        std::printf("photo writer: a 4K picture handed over in %.3f ms, on disk after %.0f ms\n", handed_ms, all_ms);
+        std::printf("photo writer: a 4K picture handed over in %.3f ms\n", handed_ms);
         GIANT_CHECK(std::filesystem::exists(folder / "big.png") && handed_ms < 50.0);
     }
+    std::filesystem::remove_all(folder, error);
+}
+
+GIANT_TEST("large photo: the size chosen by P, kept from one time to the next; the scale that fits the card") {
+    PhotoMode photo;
+    EditorCamera camera = eyes();
+    photo.begin(camera);
+    GIANT_CHECK(photo.shot().size == 1);
+    for (const u32 next : {2u, 4u, 8u, 1u, 2u}) {
+        const PhotoMode::Asked asked = photo.handle_input({key(Key::p, true), key(Key::p, true, true), key(Key::p, false)});
+        GIANT_CHECK(asked.sized && !asked.take && photo.shot().size == next);
+    }
+    // A pad's B goes through them too, though a move (down) is on it by default; not again while held.
+    for (const u32 next : {4u, 8u, 1u, 2u}) {
+        const PhotoMode::Asked asked =
+            photo.handle_input({key(Key::pad_b, true), key(Key::pad_b, true, true), key(Key::pad_b, false)});
+        GIANT_CHECK(asked.sized && !asked.take && photo.shot().size == next);
+    }
+    photo.end();
+    photo.begin(camera);
+    GIANT_CHECK(photo.shot().size == 2);
+    PhotoShot odd = photo.shot();
+    odd.size = 0;
+    photo.set_shot(odd);
+    GIANT_CHECK(photo.shot().size == 1);
+    odd.size = 99;
+    photo.set_shot(odd);
+    GIANT_CHECK(photo.shot().size == PhotoMode::k_most_size);
+    // Not known how much there is: all but a texture's most side.
+    GIANT_CHECK(photo_scale_that_fits(8, 1920, 1080, 0, {}) == 8 && photo_scale_that_fits(8, 2560, 1440, 0, {}) == 6);
+    GIANT_CHECK(photo_scale_that_fits(8, 3840, 2160, 0, {}) == 4 && photo_scale_that_fits(8, 20000, 100, 0, {}) == 1);
+    GIANT_CHECK(photo_scale_that_fits(0, 1920, 1080, 0, {}) == 1 && photo_scale_that_fits(4, 0, 0, 0, {}) == 4);
+    // An RTX 3060 (12 GB) with 4 in use, the frame 400 MB of them: 4 times (8K) fits, 8 does not. Full: none.
+    const u64 gb = u64{1} << 30, frame = u64{400} << 20;
+    GIANT_CHECK(photo_scale_that_fits(4, 1920, 1080, frame, {4 * gb, 12 * gb}) == 4);
+    const u32 most = photo_scale_that_fits(8, 1920, 1080, frame, {4 * gb, 12 * gb});
+    GIANT_CHECK(most >= 4 && most < 8);
+    GIANT_CHECK(photo_scale_that_fits(8, 1920, 1080, frame, {13 * gb, 12 * gb}) == 1);
+    // More room never fits less; what fits is within the room.
+    for (u64 used = 0; used < 12; ++used) {
+        const u32 fits = photo_scale_that_fits(8, 1920, 1080, frame, {used * gb, 12 * gb});
+        GIANT_CHECK(fits >= photo_scale_that_fits(8, 1920, 1080, frame, {(used + 1) * gb, 12 * gb}));
+        GIANT_CHECK(fits == 1 || frame * fits * fits <= (12 - used) * gb + frame);
+    }
+}
+
+GIANT_TEST("large photo: settled once nothing came in for some frames; what never comes is not waited for") {
+    ViewSettle s;
+    // All in from the start: a few looks all the same (the first look's count is the view before's).
+    u32 frames = 0;
+    while (!s.settled(0)) ++frames;
+    GIANT_CHECK(frames == ViewSettle::k_quiet && !s.gave_up());
+    // Coming in slowly, with quiet frames between: only a run of them counts.
+    s.begin();
+    for (u32 left = 100; left > 0; --left) GIANT_CHECK(!s.settled(left) && !s.settled(left % 3 == 0 ? 0 : left));
+    for (u32 i = 1; i < ViewSettle::k_quiet; ++i) GIANT_CHECK(!s.settled(0));
+    GIANT_CHECK(s.settled(0) && !s.gave_up());
+    // Stuck: given up after a while. Coming and going for ever: too.
+    s.begin();
+    for (frames = 1; !s.settled(7); ++frames) {}
+    GIANT_CHECK(s.gave_up() && frames <= ViewSettle::k_stall + 3);
+    s.begin();
+    u64 left = 1000000;
+    for (frames = 1; !s.settled(--left); ++frames) {}
+    GIANT_CHECK(s.gave_up() && frames == ViewSettle::k_most);
+}
+
+GIANT_TEST("large photo: of one moment, no longer it once another scene opens or a cutscene begins, ends or is another") {
+    EditorState state;
+    CutsceneState cutscenes;
+    state.cutscenes = &cutscenes;
+    for (const char* name : {"a", "b"}) {
+        world::Cutscene film;
+        film.name = name;
+        film.seconds = 5.0;
+        state.scene.cutscenes.push_back(film);
+    }
+    LargePhotoJob still, filmed;
+    note_photo_subject(state, still);
+    GIANT_CHECK(photo_subject_gone(state, still) == nullptr);
+    GIANT_CHECK(cutscenes.play(state.scene, "a", 0.0, 0.0f).empty());
+    GIANT_CHECK(photo_subject_gone(state, still) != nullptr);
+    note_photo_subject(state, filmed);
+    GIANT_CHECK(photo_subject_gone(state, filmed) == nullptr);
+    GIANT_CHECK(cutscenes.play(state.scene, "b", 0.0, 0.0f).empty());
+    GIANT_CHECK(photo_subject_gone(state, filmed) != nullptr);
+    cutscenes.cancel();
+    GIANT_CHECK(photo_subject_gone(state, filmed) != nullptr && photo_subject_gone(state, still) == nullptr);
+    ++state.scene_generation;
+    GIANT_CHECK(photo_subject_gone(state, still) != nullptr);
+}
+
+GIANT_TEST("large photo stress: taken, cancelled at every stage, refused twice at once; no file left empty, no memory kept (null device)") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::null;
+    auto device = rhi::create_device(desc);
+    GIANT_CHECK(device != nullptr);
+    if (device == nullptr) return;
+    const std::filesystem::path folder = std::filesystem::temp_directory_path() / "giant_large_photo_test";
+    std::error_code error;
+    std::filesystem::remove_all(folder, error);
+    std::filesystem::create_directories(folder, error);
+    const auto held = [&] {
+        u64 bytes = 0;
+        for (const rhi::LiveResourceGroup& g : device->live_resources()) bytes += g.bytes;
+        return bytes;
+    };
+    const auto frame = [&](LargePhoto& large, u64 busy) {
+        large.settle(busy);
+        rhi::CommandList* cmd = device->begin_frame(nullptr);
+        GIANT_CHECK(cmd != nullptr);
+        if (cmd != nullptr && large.taking()) {
+            rhi::RenderPassDesc clear;
+            clear.colors[0] = {large.target(), rhi::LoadOp::clear, {1.0f, 1.0f, 1.0f, 1.0f}};
+            cmd->begin_render_pass(clear);
+            cmd->end_render_pass();
+        }
+        if (cmd != nullptr) large.drawn(*cmd);
+        device->end_frame();
+    };
+    const auto job = [&](const std::string& name) {
+        LargePhotoJob j;
+        j.path = folder / (name + ".png");
+        j.width = 1280;
+        j.height = 720;
+        j.scale = 4;
+        std::ofstream(j.path, std::ios::binary).flush();
+        return j;
+    };
+    PhotoWriter writer;
+    const u64 before = held();
+    {
+        LargePhoto large(*device);
+        GIANT_CHECK(!large.poll(writer) && !large.taking());
+        large.cancel("nothing"); // (none under way)
+        GIANT_CHECK(large.last_error().empty());
+        GIANT_CHECK(large.start(job("a")).empty() && large.taking() && held() > before);
+        GIANT_CHECK(!large.start(job("b")).empty()); // (one at a time)
+        int frames = 0;
+        for (; large.running() && frames < 100; ++frames) {
+            frame(large, frames < 10 ? 5 : 0);
+            (void)large.poll(writer);
+        }
+        writer.wait();
+        GIANT_CHECK(frames > 10 && frames < 30 && large.last_error().empty() && std::filesystem::file_size(folder / "a.png") > 100);
+        // Cancelled after any number of frames, waiting for the GPU's copy too.
+        for (int after = 0; after < 12; ++after) {
+            const std::string name = "c" + std::to_string(after);
+            GIANT_CHECK(large.start(job(name)).empty());
+            for (int i = 0; i < after; ++i) frame(large, 0);
+            large.cancel("changed their mind");
+            GIANT_CHECK(!large.running() && large.last_error() == "changed their mind" && !std::filesystem::exists(folder / (name + ".png")));
+        }
+        // Slow frames with something coming for ever: taken once the seconds are over, not after hundreds of frames.
+        GIANT_CHECK(large.start(job("slow")).empty());
+        for (frames = 0; large.running() && frames < 100; ++frames) {
+            large.settle(static_cast<u64>(100000 - frames), 1.0);
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            large.drawn(*cmd);
+            device->end_frame();
+            if (large.taking()) GIANT_CHECK(!large.gave_up());
+            (void)large.poll(writer);
+        }
+        writer.wait();
+        GIANT_CHECK(!large.running() && large.gave_up() && frames >= 15 && frames < 25 && std::filesystem::file_size(folder / "slow.png") > 100);
+        // A PC that slept in the middle of it: that is no time drawn.
+        GIANT_CHECK(large.start(job("slept")).empty());
+        large.settle(500, 3600.0);
+        large.settle(400, 3600.0);
+        GIANT_CHECK(large.taking() && !large.gave_up());
+        large.cancel("enough");
+        // The program ended: one drawn is written, one not leaves nothing; none under way is nothing to do.
+        GIANT_CHECK(large.start(job("last")).empty());
+        while (large.taking()) frame(large, 0);
+        GIANT_CHECK(large.running());
+        device->wait_idle();
+        large.finish(writer);
+        writer.wait();
+        GIANT_CHECK(!large.running() && std::filesystem::file_size(folder / "last.png") > 100);
+        GIANT_CHECK(large.start(job("undone")).empty());
+        frame(large, 3);
+        large.finish(writer);
+        large.finish(writer);
+        GIANT_CHECK(!large.running() && !std::filesystem::exists(folder / "undone.png"));
+        // No such size: nothing begun.
+        LargePhotoJob none = job("n");
+        none.width = 0;
+        GIANT_CHECK(!large.start(none).empty() && !large.running());
+        none.width = k_photo_most_side + 1;
+        GIANT_CHECK(!large.start(none).empty() && !large.running());
+        // Ended with one under way: its memory is given back.
+        GIANT_CHECK(large.start(job("z")).empty());
+        frame(large, 3);
+    }
+    GIANT_CHECK(!std::filesystem::exists(folder / "z.png")); // (nor its empty file left)
+    // The view held while it is recorded, and back whatever moved it.
+    {
+        EditorCamera live = eyes(), asked = eyes();
+        asked.position.x += 500.0;
+        const DVec3 was = live.position;
+        {
+            const CameraHeld held_there(live, &asked);
+            GIANT_CHECK(live.position.x == asked.position.x);
+            const CameraHeld nothing(live, nullptr);
+        }
+        GIANT_CHECK(live.position.x == was.x);
+    }
+    for (int i = 0; i < 4; ++i) {
+        (void)device->begin_frame(nullptr);
+        device->end_frame();
+    }
+    device->wait_idle();
+    GIANT_CHECK(held() == before);
+    // The game's UI as large in the picture: places and clips by the scale, all else as it was.
+    const rhi::UiVertex vertices[] = {{1, 2, 0.5f, 0.25f, 7}, {3, 4, 0, 1, 8}, {5, 6, 1, 0, 9}};
+    const u32 indices[] = {0, 1, 2};
+    rhi::UiDrawCommand command;
+    command.index_count = 3;
+    command.clip_max_x = 10.0f;
+    command.clip_max_y = 20.0f;
+    std::vector<rhi::UiVertex> v;
+    std::vector<rhi::UiDrawCommand> c;
+    const rhi::UiDrawList list{vertices, indices, {&command, 1}};
+    const rhi::UiDrawList large = scaled_ui(list, 4.0f, v, c);
+    GIANT_CHECK(large.vertices.size() == 3 && large.vertices[1].x == 12.0f && large.vertices[1].y == 16.0f && large.vertices[0].u == 0.5f &&
+                large.vertices[2].color == 9 && large.indices.size() == 3 && large.commands[0].clip_max_y == 80.0f && large.commands[0].index_count == 3);
     std::filesystem::remove_all(folder, error);
 }

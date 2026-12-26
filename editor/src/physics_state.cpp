@@ -1,5 +1,7 @@
 #include "physics_state.h"
 
+#include "mesh_collision.h"
+
 #include "live_snapshot.h"
 
 #include "giant/geometry/chop.h"
@@ -60,7 +62,7 @@ sim::Ballistics::Target PhysicsState::target_of(const sim::RayHit& hit) const {
             out.surface = e->material.surface;
             return out;
         }
-        const world::Kit* kit = m_scene_at->find_kit(e->kit);
+        const world::Kit* kit = m_scene_at->kit_of(*e);
         if (kit != nullptr && owner.piece && *owner.piece < kit->pieces.size()) {
             out.surface = kit->pieces[*owner.piece].material.surface;
         }
@@ -76,7 +78,8 @@ sim::Ballistics::Target PhysicsState::target_of(const sim::RayHit& hit) const {
             const ScatterPlacer::Layers& layers = *placed->layers;
             if (p.layer < layers.size() && p.item < layers[p.layer].items.size()) {
                 const world::Surface own = layers[p.layer].items[p.item].material.surface;
-                if (own != world::Surface::standard) out.surface = own;
+                // (Its look may be its leaves': what is struck is the trunk.)
+                if (own != world::Surface::standard && own != world::Surface::foliage) out.surface = own;
             }
         }
         return out;
@@ -121,6 +124,10 @@ std::vector<PhysicsState::ShotHit> PhysicsState::take(std::span<const sim::Bulle
         }
         if (!apply) continue;
         m_physics.add_impulse(hit.body, hit.impulse, hit.point); // dynamic bodies only
+        if (hit.owner != 0 && !s.character && !s.tree && stand_in(hit.body) == 0 && hit.energy > 0.0f && m_scene_at != nullptr) {
+            m_marks.add(*m_scene_at, m_bodies,
+                        {static_cast<world::EntityId>(hit.owner), hit.piece, hit.point, hit.normal, hit.energy * blow_per_joule, true});
+        }
         if (hit.owner != 0 && hit.piece && hit.energy > 0.0f) {
             strikes.push_back({hit.owner, *hit.piece, hit.energy * blow_per_joule, hit.direction});
             struck_by.push_back(out.size() - 1);
@@ -136,6 +143,12 @@ std::vector<PhysicsState::ShotHit> PhysicsState::take(std::span<const sim::Bulle
     return out;
 }
 
+void PhysicsState::set_destruction(const DestructionQuality& quality) {
+    m_destruction = quality;
+    m_bodies.set_settings(quality.physics(sim::ScenePhysicsSettings{}));
+    m_marks.set_share(quality.amounts().marks);
+}
+
 void PhysicsState::take_hits() {
     if (!m_ballistics.hits().empty()) take(m_ballistics.hits(), true);
 }
@@ -147,7 +160,39 @@ void PhysicsState::take_splashes() {
     if (on_splashes) on_splashes(entries);
 }
 
+void PhysicsState::add_blow(const Blow& blow) {
+    if (m_blows.size() >= k_most_blows) m_blows.erase(m_blows.begin(), m_blows.begin() + static_cast<std::ptrdiff_t>(k_most_blows / 4));
+    m_blows.push_back(blow);
+    ++m_blow_counts[static_cast<usize>(blow.kind)];
+}
+
+void PhysicsState::shove(world::EntityId from, const sim::RayHit& on, const Vec3& way, float impulse, float speed) {
+    if (!m_on || !std::isfinite(impulse) || !(impulse > 0.0f)) return;
+    const sim::ScenePhysics::Owner owner = m_bodies.owner_of(on.body, on.part);
+    if (owner.entity == 0 || !owner.piece) return;
+    add_blow({BlowKind::limb, from, on.point, 0.0f, impulse, way, true});
+    if (m_scene_at != nullptr) m_marks.add(*m_scene_at, m_bodies, {owner.entity, owner.piece, on.point, way * -1.0f, impulse, false});
+    const sim::ScenePhysics::Strike strike{owner.entity, *owner.piece, impulse, way, speed};
+    m_bodies.strike(std::span<const sim::ScenePhysics::Strike>(&strike, 1));
+}
+
 void PhysicsState::after_step(u32 steps) {
+    for (const sim::ContactHit& h : m_physics.hits()) {
+        if (!h.striker) continue;
+        add_blow({BlowKind::limb, stand_in(h.a), h.point, 0.0f, h.impulse, h.normal, h.pressed});
+    }
+    // What hit what, marked before it may break (m_bodies.update_poses).
+    m_marks.begin_frame();
+    if (m_scene_at != nullptr) {
+        for (const sim::ContactHit& h : m_physics.hits()) {
+            const auto mark = [&](sim::BodyId body, u32 part, const Vec3& out) {
+                const sim::ScenePhysics::Owner on = m_bodies.owner_of(body, part);
+                if (on.entity != 0) m_marks.add(*m_scene_at, m_bodies, {on.entity, on.piece, h.point, out, h.impulse, false});
+            };
+            mark(h.b, h.part_b, h.normal * -1.0f); // (the normal runs from a to b: out of b is back)
+            if (!h.striker) mark(h.a, h.part_a, h.normal);
+        }
+    }
     take_splashes();
     m_wet.after_step(m_physics, static_cast<double>(steps) * sim::PhysicsWorld::k_step_seconds);
 }
@@ -276,6 +321,8 @@ void PhysicsState::notice_scene(const world::Scene& scene) {
     m_ballistics.clear();
     m_recent.clear();
     m_wet.clear(); // (its bodies' ids made again)
+    m_marks.clear();
+    m_blows.clear();
     m_ground.forget(); // another scene's ground
     m_crush.clear(m_crushed);
     m_water_left.clear(); // (and the water left on it)
@@ -295,9 +342,16 @@ void PhysicsState::notice_scene(const world::Scene& scene) {
     }
 }
 
+void PhysicsState::set_mesh_shapes(MeshCollision* shapes) {
+    m_mesh_shapes = shapes;
+    m_bodies.set_mesh_shapes(shapes);
+}
+
 void PhysicsState::set_simulating(bool on) {
     if (on == m_on) return;
     m_on = on;
+    m_blows.clear();
+    m_blow_counts[0] = m_blow_counts[1] = 0;
     if (on) {
         ++m_runs;
         m_physics.wake_in_water(); // (the water kept while editing woke nothing: what it reaches floats now)
@@ -311,6 +365,7 @@ void PhysicsState::set_simulating(bool on) {
         m_dust.clear();
         m_ballistics.clear();
         m_wet.clear(); // (the bodies back where they were: dry)
+        m_marks.clear();
         m_restore_ground = true; // with the scene, at the next update
     }
 }
@@ -778,7 +833,7 @@ world::Damage PhysicsState::game_damage_now(world::Scene& scene) {
     const auto placed_as = [&](const world::KeptKit& k) {
         const world::Entity* e = scene.find(k.entity);
         return e != nullptr && e->shape == world::Shape::kit && e->kit == k.kit && e->transform.position == k.position &&
-               e->transform.rotation == k.rotation && e->transform.scale == k.scale;
+               e->transform.rotation == k.rotation && e->transform.scale == k.scale && scene.cut_as(k);
     };
     // The broken placements as the bodies have them (only those in the scene as they are placed now).
     for (world::KeptKit& k : m_bodies.damage()) {
@@ -825,7 +880,7 @@ PhysicsState::KeptDamage PhysicsState::keep_damage(world::Scene& scene, std::spa
             const world::Entity* e = scene.find(k.entity);
             return e != nullptr && (e->shape != world::Shape::kit || e->kit != k.kit ||
                                     !(e->transform.position == k.position) || !(e->transform.rotation == k.rotation) ||
-                                    !(e->transform.scale == k.scale));
+                                    !(e->transform.scale == k.scale) || !scene.cut_as(k));
         });
         if (d.kits.size() != was) touched.insert(c);
     }
@@ -835,7 +890,7 @@ PhysicsState::KeptDamage PhysicsState::keep_damage(world::Scene& scene, std::spa
         // out, moved or deleted since the last sync is not this damage's).
         const world::Entity* e = scene.find(k.entity);
         if (e == nullptr || e->shape != world::Shape::kit || e->kit != k.kit || !(e->transform.position == k.position) ||
-            !(e->transform.rotation == k.rotation) || !(e->transform.scale == k.scale)) {
+            !(e->transform.rotation == k.rotation) || !(e->transform.scale == k.scale) || !scene.cut_as(k)) {
             continue;
         }
         if (std::any_of(not_kept.begin(), not_kept.end(), [&](const world::Kit& kit) { return kit.name == k.kit; })) {
@@ -932,6 +987,83 @@ PhysicsState::ChopHit PhysicsState::chop(const DVec3& origin, const Vec3& direct
     return out;
 }
 
+PhysicsState::Aim PhysicsState::aim(const DVec3& origin, const Vec3& direction, float reach, sim::BodyId ignore) const {
+    Aim out;
+    const Vec3 way = normalize_or_zero(direction);
+    if (!std::isfinite(reach) || !(reach > 0.0f) || length(way) < 0.5f) return out;
+    sim::PhysicsWorld::RayFilter filter;
+    filter.accept = [this, ignore](sim::BodyId body, u64) { return body != ignore && !m_physics.is_character_body(body); };
+    const auto hit = m_physics.raycast(origin, way, static_cast<double>(reach), filter);
+    if (!hit) return out;
+    out.hit = true;
+    out.point = hit->point;
+    out.normal = hit->normal;
+    out.surface = surface_of(*hit);
+    const sim::ScenePhysics::Owner owner = m_bodies.owner_of(hit->body, hit->part);
+    out.entity = owner.entity;
+    out.piece = owner.piece;
+    out.body = hit->body;
+    out.part = hit->part;
+    return out;
+}
+
+PhysicsState::Swing PhysicsState::swing(const DVec3& origin, const Vec3& direction, float reach, float impulse, sim::BodyId ignore) {
+    Swing out;
+    if (!m_on || !std::isfinite(impulse) || !(impulse > 0.0f)) return out;
+    static_cast<Aim&>(out) = aim(origin, direction, reach, ignore);
+    if (!out.hit) return out;
+    const Vec3 way = normalize_or_zero(direction);
+    if (out.entity != 0 && m_scene_at != nullptr) {
+        m_marks.add(*m_scene_at, m_bodies, {out.entity, out.piece, out.point, out.normal, impulse, false});
+    }
+    sim::BreakEvent told;
+    told.kind = sim::BreakKind::landed;
+    told.surface = out.surface;
+    told.entity = out.entity;
+    told.at = out.point;
+    told.out = out.normal;
+    told.spread = 0.08f;
+    told.size = 0.25f;
+    told.impulse = impulse;
+    m_bodies.tell(told);
+    add_blow({BlowKind::limb, 0, out.point, 0.0f, impulse, way, false});
+    if (m_bodies.breaks(out.body) && out.piece) {
+        const sim::ScenePhysics::Strike strike{out.entity, *out.piece, impulse, way, 4.0f};
+        out.loosened = m_bodies.strike(std::span<const sim::ScenePhysics::Strike>(&strike, 1)).front();
+        return out;
+    }
+    m_physics.add_impulse(out.body, way * impulse, out.point);
+    out.loosened = m_bodies.knock(out.body, out.part, impulse, way);
+    return out;
+}
+
+// A blast's marks: on what a few rays out from it meet, as hard as it is there.
+void PhysicsState::mark_blast(const DVec3& point, float radius, float impulse) {
+    if (!m_on || m_scene_at == nullptr || !m_marks.settings.on || !std::isfinite(radius) || !(radius > 0.0f) ||
+        !std::isfinite(impulse) || !(impulse > 0.0f) || !std::isfinite(point.x) || !std::isfinite(point.y) || !std::isfinite(point.z)) {
+        return;
+    }
+    constexpr u32 k_rays = 32;
+    // (Past people and her own limbs: a footfall's lies inside her foot.)
+    sim::PhysicsWorld::RayFilter marked;
+    marked.accept = [this](sim::BodyId body, u64) {
+        return stand_in(body) == 0 && !m_physics.is_character_body(body) && !m_physics.ragdoll_bone(body);
+    };
+    for (u32 k = 0; k < k_rays; ++k) {
+        // Evenly round it (a Fibonacci sphere).
+        const float y = 1.0f - 2.0f * (static_cast<float>(k) + 0.5f) / static_cast<float>(k_rays);
+        const float round = std::sqrt(std::max(0.0f, 1.0f - y * y));
+        const float turn = 2.39996323f * static_cast<float>(k);
+        const Vec3 way{round * std::cos(turn), y, round * std::sin(turn)};
+        const std::optional<sim::RayHit> hit = m_physics.raycast(point, way, static_cast<double>(radius), marked);
+        if (!hit) continue;
+        const sim::ScenePhysics::Owner on = m_bodies.owner_of(hit->body, hit->part);
+        if (on.entity == 0) continue;
+        const float taken = impulse * (1.0f - static_cast<float>(hit->distance) / radius);
+        m_marks.add(*m_scene_at, m_bodies, {on.entity, on.piece, hit->point, hit->normal, taken, false});
+    }
+}
+
 PhysicsState::Impact PhysicsState::impact(const DVec3& point, float radius, float impulse, world::EntityId from,
                                           u32 points) {
     Impact out;
@@ -967,8 +1099,12 @@ PhysicsState::Impact PhysicsState::impact(const DVec3& point, float radius, floa
             looked += placed.points.size();
         }
     }
+    mark_blast(point, radius, impulse);
     out.loosened = m_bodies.impact(point, radius, impulse);
     out.felled = m_forest.impact(point, radius, impulse);
+    if (m_on && std::isfinite(radius) && radius > 0.0f && std::isfinite(impulse) && impulse > 0.0f) {
+        add_blow({BlowKind::footfall, from, point, radius, impulse, {}, false});
+    }
     const world::EntityId outer = m_blow_from;
     m_blow_from = from;
     if (on_impact) on_impact(point, radius, impulse);
