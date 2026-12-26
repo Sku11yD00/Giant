@@ -998,6 +998,55 @@ GIANT_TEST("dent_ground: terrain edits, their undo and a new scene's undo never 
     GIANT_CHECK(!run("dent_ground", {{"point", {32.0, 0.0, 32.0}}, {"radius", 100.0}, {"depth", 1.0}, {"stretch", 3.0}}).ok);
 }
 
+GIANT_TEST("scatter items: one is changed, added and taken out by itself, the graph's picks following (set_scatter_item)") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_kit", {{"name", "oak"}, {"pieces", {{{"shape", "cube"}}}}}).ok);
+    GIANT_CHECK(f.run("add_scatter_layer", {{"name", "mix"},
+                                            {"items", {{{"shape", "cube"}, {"sway", 1}}, {{"shape", "sphere"}, {"weight", 3}}, {{"kit", "oak"}}}}})
+                    .ok);
+    const auto items = [&]() -> const std::vector<world::ScatterItem>& { return f.state.scene.scatter[0].items; };
+    const auto set = [&](Json fields) {
+        fields["layer"] = "mix";
+        return f.run("set_scatter_item", fields).ok;
+    };
+    // Only what is given; the others and its own other fields stay.
+    const std::vector<world::ScatterItem> was = items();
+    GIANT_CHECK(set({{"index", 0}, {"flutter", 2}, {"tree", {{"height", 12}}}}));
+    GIANT_CHECK(items()[0].material.sway == 1.0f && items()[0].material.flutter == 2.0f && items()[0].tree->height == 12.0f);
+    GIANT_CHECK(set({{"index", 0}, {"tree", {{"trunk_radius", 0.5}}}}) && items()[0].tree->height == 12.0f && items()[0].tree->trunk_radius == 0.5f);
+    GIANT_CHECK(items()[1] == was[1] && items()[2] == was[2]);
+    GIANT_CHECK(set({{"index", 0}, {"tree", nullptr}}) && !items()[0].tree);
+    GIANT_CHECK(f.run("undo").ok && items()[0].tree);
+    // A kit in a shape's place and back; both at once refused.
+    GIANT_CHECK(set({{"index", 1}, {"kit", "oak"}}) && items()[1].shape == world::Shape::kit && items()[1].weight == 3.0f);
+    GIANT_CHECK(!set({{"index", 1}, {"kit", "oak"}, {"mesh", "a.glb"}}));
+    GIANT_CHECK(f.run("undo").ok && items()[1] == was[1]);
+    // Refused, changing nothing.
+    const std::vector<world::ScatterItem> before = items();
+    GIANT_CHECK(!set({{"index", 3}, {"weight", 1}}) && !set({{"remove", true}}) && !set({{"index", 0}, {"kit", "none"}}));
+    GIANT_CHECK(!set({{"index", 0}, {"tree", {{"height", 0.2}, {"trunk_radius", 1}}}}) && !set({{"index", 0}, {"mesh", "none.glb"}}));
+    GIANT_CHECK(!f.run("set_scatter_item", {{"layer", "none"}, {"index", 0}}).ok && items() == before);
+    // Its graph picks items by number: they follow one taken out, and the only one a node places stays.
+    GIANT_CHECK(f.run("set_scatter_layer",
+                      {{"name", "mix"},
+                       {"graph", {{"nodes", {{{"id", "s"}, {"op", "sample"}},
+                                             {{"id", "a"}, {"op", "items"}, {"inputs", {"s"}}, {"items", {0, 2}}},
+                                             {{"id", "b"}, {"op", "items"}, {"inputs", {"a"}}, {"items", {2}}}}}}}})
+                    .ok);
+    GIANT_CHECK(!set({{"index", 2}, {"remove", true}}) && items().size() == 3);
+    GIANT_CHECK(set({{"index", 0}, {"remove", true}}) && items().size() == 2);
+    const std::vector<world::ScatterNode>& nodes = f.state.scene.scatter[0].graph->nodes;
+    GIANT_CHECK(nodes[1].items == std::vector<u32>{1} && nodes[2].items == std::vector<u32>{1});
+    GIANT_CHECK(f.run("undo").ok && items().size() == 3 && f.state.scene.scatter[0].graph->nodes[1].items == (std::vector<u32>{0, 2}));
+    // Added with no index, up to the most a layer holds; the last one left cannot go.
+    GIANT_CHECK(set({{"shape", "sphere"}}) && items().size() == 4);
+    while (items().size() < world::k_max_scatter_items && set({{"shape", "cube"}})) {}
+    GIANT_CHECK(items().size() == world::k_max_scatter_items && !set({{"shape", "cube"}}));
+    GIANT_CHECK(f.run("set_scatter_layer", {{"name", "mix"}, {"graph", nullptr}}).ok);
+    while (items().size() > 1 && set({{"index", 0}, {"remove", true}})) {}
+    GIANT_CHECK(items().size() == 1 && !set({{"index", 0}, {"remove", true}}));
+}
+
 GIANT_TEST("scatter commands: add, change, list and remove layers, all undoable") {
     Fixture f;
     GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {127, 63}}, {"samples", 16}, {"height", 1}}).ok);

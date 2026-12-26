@@ -4,6 +4,7 @@
 #include "editor_commands.h"
 #include "material_maps.h"
 #include "mesh_library.h"
+#include "scatter_by_kind.h"
 #include "texture_library.h"
 #include "physics_state.h"
 #include "play_state.h"
@@ -2968,6 +2969,8 @@ std::string land(EditorState& state, Placing& p) {
         if (m == nullptr) return path + ": not loaded";
         tree |= m->chop != nullptr;
     }
+    std::vector<const MeshLibrary::Mesh*> meshes;
+    for (const std::string& path : p.paths) meshes.push_back(state.meshes->find(path));
     Json fields{{"name", file_stem(p.file) + " " + std::to_string(state.scene.next_id())}};
     if (p.args.contains("position")) fields["position"] = p.args["position"];
     std::shared_ptr<KitChange> made;
@@ -2997,6 +3000,40 @@ std::string land(EditorState& state, Placing& p) {
         fields["shape"] = "mesh";
         fields["mesh"] = p.file;
     }
+    if (p.scatter) {
+        ScatterAdded added;
+        added.item.shape = made || fields.contains("kit") ? world::Shape::kit : world::Shape::mesh;
+        if (added.item.shape == world::Shape::kit) {
+            added.item.kit = fields["kit"];
+        } else {
+            added.item.mesh = p.file;
+            take_file_look(*meshes[0], added.item.material, Json::object(), true);
+        }
+        if (p.args.contains("layer")) {
+            added.layer = p.args["layer"];
+            scatter_by_kind(meshes, added.item, nullptr);
+        } else {
+            world::ScatterLayer layer;
+            const auto taken = [&state](const std::string& name) {
+                return std::any_of(state.scene.scatter.begin(), state.scene.scatter.end(),
+                                   [&](const world::ScatterLayer& l) { return l.name == name; });
+            };
+            const std::string stem = file_stem(p.file);
+            layer.name = stem;
+            for (u32 n = 2; taken(layer.name); ++n) layer.name = stem + " " + std::to_string(n);
+            added.layer = layer.name;
+            scatter_by_kind(meshes, added.item, &layer);
+            added.made = std::move(layer);
+        }
+        if (std::string error = added.apply(state.scene, true); !error.empty()) {
+            if (made) made->apply(state.scene, false);
+            return error;
+        }
+        p.strewn = std::move(added);
+        p.kit = std::move(made);
+        p.landed = true;
+        return {};
+    }
     Entity e;
     std::string error = new_entity(fields, state, e);
     EntityId id = 0;
@@ -3013,6 +3050,94 @@ std::string land(EditorState& state, Placing& p) {
     p.kit = std::move(made);
     p.landed = true;
     return {};
+}
+
+// Whether anything of the scene places kit `name`.
+bool kit_placed(const world::Scene& scene, const std::string& name) {
+    const auto places = [&](const auto& thing) { return thing.shape == world::Shape::kit && thing.kit == name; };
+    if (placements(scene, name) > 0) return true;
+    for (const world::ScatterLayer& l : scene.scatter) {
+        if (std::any_of(l.items.begin(), l.items.end(), places)) return true;
+    }
+    return std::any_of(scene.prefabs.begin(), scene.prefabs.end(),
+                       [&](const world::Prefab& p) { return std::any_of(p.parts.begin(), p.parts.end(), places); });
+}
+
+// place_asset, and scatter_asset (`scatter`): a file read (in the background when it is not there yet) and put in
+// the world, or in a scatter layer.
+CommandResult place_file(const Json& args, bool scatter, EditorState& state, CommandContext& context) {
+    if (state.meshes == nullptr) return CommandResult::failure("meshes cannot be imported in this editor");
+    auto placing = std::make_shared<Placing>();
+    Placing& p = *placing;
+    p.args = args;
+    p.scatter = scatter;
+    p.file = MeshLibrary::normalize(args["path"].get<std::string>());
+    p.scene = state.scene_generation;
+    const bool assembly = MeshLibrary::is_assembly_file(p.file);
+    if (std::error_code none; !p.file.starts_with('@') && !std::filesystem::exists(path_from_utf8(p.file), none)) {
+        return CommandResult::failure(p.file + ": no such file");
+    }
+    // (An .assembly is read to know its materials: not on this thread, unless asked to wait.)
+    const bool wait = args.value("wait", false);
+    bool now = wait || (!assembly && state.meshes->find(p.file) != nullptr);
+    if (!now || wait) {
+        if (state.play != nullptr && state.play->playing()) {
+            return CommandResult::failure("playing: a file is imported while editing (play off first)");
+        }
+    }
+    if (now) {
+        p.paths = MeshLibrary::whole_file_paths(p.file, p.failed);
+        for (const std::string& path : p.paths) {
+            if (const MeshLibrary::Loaded m = state.meshes->load(path); m.mesh == nullptr) return CommandResult::failure(m.error);
+        }
+        if (p.failed.empty()) p.failed = land(state, p);
+        if (!p.failed.empty()) return CommandResult::failure(p.failed);
+    } else {
+        if (state.placing.size() >= k_max_placing) {
+            return CommandResult::failure("already " + std::to_string(k_max_placing) + " things wait for their files");
+        }
+        begin_reading(p);
+        state.placing.push_back(placing);
+        if (!scatter) state.selected = 0; // (what lands is picked, unless something else was meanwhile)
+    }
+    // One step, whether it stands there yet or not: undone before it does, it never comes.
+    context.record(scene_change(
+        state,
+        [&state, placing] {
+            std::erase(state.placing, placing);
+            if (!placing->landed) return;
+            if (placing->strewn) {
+                placing->strewn->apply(state.scene, false);
+            } else {
+                state.scene.remove(placing->entity.id);
+                if (state.selected == placing->entity.id) state.selected = 0;
+            }
+            // (Another of the same file, read at the same time, may stand of its kit.)
+            if (placing->kit && !kit_placed(state.scene, placing->kit->name)) placing->kit->apply(state.scene, false);
+        },
+        [&state, placing] {
+            if (placing->landed) {
+                if (placing->kit) placing->kit->apply(state.scene, true);
+                if (placing->strewn) {
+                    placing->strewn->apply(state.scene, true);
+                    return;
+                }
+                if (state.scene.find(placing->entity.id) == nullptr) state.scene.add(placing->entity);
+            } else {
+                placing->failed.clear();
+                placing->next = 0;
+                if (placing->paths.empty()) begin_reading(*placing);
+                state.placing.push_back(placing);
+            }
+        }));
+    if (!p.landed) return CommandResult::success({{"loading", true}, {"path", p.file}});
+    if (p.strewn) {
+        return CommandResult::success({{"layer", p.strewn->layer},
+                                       {"new_layer", p.strewn->made.has_value()},
+                                       {"shape", world::to_string(p.strewn->item.shape)},
+                                       {"tree", p.strewn->item.tree.has_value()}});
+    }
+    return CommandResult::success(entity_json(p.entity));
 }
 
 } // namespace
@@ -3050,12 +3175,13 @@ void place_loaded(ai::CommandRegistry& registry, EditorState& state) {
         }
         if (p.failed.empty()) p.failed = land(state, p);
         if (!p.failed.empty()) {
-            log_warning("editor", "place_asset: " + p.failed);
+            if (p.scatter) state.strew_failed = p.failed;
+            log_warning("editor", (p.scatter ? "scatter_asset: " : "place_asset: ") + p.failed);
             continue;
         }
         ++landed;
         // (Never out of the hand of a drag, which moves what is selected.)
-        if (state.selected == 0) state.selected = p.entity.id;
+        if (state.selected == 0 && !p.scatter) state.selected = p.entity.id;
     }
     state.placing = std::move(waiting);
     for (const auto& [path, answer] : answers) {
@@ -3137,63 +3263,40 @@ void register_scene_commands(ai::CommandRegistry& registry, EditorState& state) 
                 {"stand", {{"type", "boolean"}}},
                 {"wait", {{"type", "boolean"}}}}}},
          false,
+         [&state](const Json& args, CommandContext& context) { return place_file(args, false, state, context); }});
+
+    add(registry,
+        {"scatter_asset",
+         "Strews a file over the ground: a model (.glb, .gltf, .fbx) or a tree or plant made of parts (.assembly) becomes "
+         "an item of scatter layer `layer`, or a new layer named after the file when none is given. How it is placed is "
+         "worked out from the file: its spacing by its width, a tree with a trunk an axe can cut falls when struck, "
+         "leaves move in the wind, small things stop being drawn far off. set_scatter_item and set_scatter_layer change "
+         "any of it. A file not read yet is read in the background (`loading`: true) and strewn once it is there; wait "
+         "true reads it now. Undoable, one step.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", {"path"}},
+              {"properties",
+               {{"path", {{"type", "string"}, {"minLength", 1}, {"maxLength", 1023}}},
+                {"layer", {{"type", "string"}, {"minLength", 1}, {"maxLength", world::k_max_name_bytes}}},
+                {"wait", {{"type", "boolean"}}}}}},
+         false,
          [&state](const Json& args, CommandContext& context) {
-             if (state.meshes == nullptr) return CommandResult::failure("meshes cannot be imported in this editor");
-             auto placing = std::make_shared<Placing>();
-             Placing& p = *placing;
-             p.args = args;
-             p.file = MeshLibrary::normalize(args["path"].get<std::string>());
-             p.scene = state.scene_generation;
-             const bool assembly = MeshLibrary::is_assembly_file(p.file);
-             if (std::error_code none; !p.file.starts_with('@') && !std::filesystem::exists(path_from_utf8(p.file), none)) {
-                 return CommandResult::failure(p.file + ": no such file");
-             }
-             // (An .assembly is read to know its materials: not on this thread, unless asked to wait.)
-             const bool wait = args.value("wait", false);
-             bool now = wait || (!assembly && state.meshes->find(p.file) != nullptr);
-             if (!now || wait) {
-                 if (state.play != nullptr && state.play->playing()) {
-                     return CommandResult::failure("playing: a file is imported while editing (play off first)");
+             if (args.contains("layer")) {
+                 const std::string name = args["layer"].get<std::string>();
+                 const auto l = std::find_if(state.scene.scatter.begin(), state.scene.scatter.end(),
+                                             [&](const world::ScatterLayer& s) { return s.name == name; });
+                 if (l == state.scene.scatter.end()) return CommandResult::failure("no scatter layer named \"" + name + "\"");
+                 if (l->dense && MeshLibrary::is_assembly_file(MeshLibrary::normalize(args["path"].get<std::string>()))) {
+                     return CommandResult::failure("layer \"" + name + "\" is dense (grown by the GPU): it takes models, not a tree or "
+                                                   "plant made of parts. Give that a layer of its own");
+                 }
+                 if (l->items.size() >= world::k_max_scatter_items) {
+                     return CommandResult::failure("layer \"" + name + "\" has " + std::to_string(l->items.size()) + " items, the most one holds");
                  }
              }
-             if (now) {
-                 p.paths = MeshLibrary::whole_file_paths(p.file, p.failed);
-                 for (const std::string& path : p.paths) {
-                     if (const MeshLibrary::Loaded m = state.meshes->load(path); m.mesh == nullptr) return CommandResult::failure(m.error);
-                 }
-                 if (p.failed.empty()) p.failed = land(state, p);
-                 if (!p.failed.empty()) return CommandResult::failure(p.failed);
-             } else {
-                 if (state.placing.size() >= k_max_placing) {
-                     return CommandResult::failure("already " + std::to_string(k_max_placing) + " things wait for their files");
-                 }
-                 begin_reading(p);
-                 state.placing.push_back(placing);
-                 state.selected = 0; // (what lands is picked, unless something else was meanwhile)
-             }
-             // One step, whether it stands there yet or not: undone before it does, it never comes.
-             context.record(scene_change(
-                 state,
-                 [&state, placing] {
-                     std::erase(state.placing, placing);
-                     if (!placing->landed) return;
-                     state.scene.remove(placing->entity.id);
-                     if (state.selected == placing->entity.id) state.selected = 0;
-                     if (placing->kit) placing->kit->apply(state.scene, false);
-                 },
-                 [&state, placing] {
-                     if (placing->landed) {
-                         if (placing->kit) placing->kit->apply(state.scene, true);
-                         if (state.scene.find(placing->entity.id) == nullptr) state.scene.add(placing->entity);
-                     } else {
-                         placing->failed.clear();
-                         placing->next = 0;
-                         if (placing->paths.empty()) begin_reading(*placing);
-                         state.placing.push_back(placing);
-                     }
-                 }));
-             if (!p.landed) return CommandResult::success({{"loading", true}, {"path", p.file}});
-             return CommandResult::success(entity_json(p.entity));
+             state.strew_failed.clear();
+             return place_file(args, true, state, context);
          }});
 
     add(registry,

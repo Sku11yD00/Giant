@@ -431,7 +431,17 @@ struct KitChange {
     void apply(world::Scene& scene, bool forward) const;
 };
 
-// One file place_asset puts in the world: shared by the list of those on their way and its undo step.
+// A file scatter_asset put in a scatter layer, as its undo step keeps it: the item, and the layer when it was
+// made for it.
+struct ScatterAdded {
+    std::string layer;
+    world::ScatterItem item;
+    std::optional<world::ScatterLayer> made;
+    // Puts it in (again), or takes it out: what is wrong, or "" (a layer gone since: nothing to take out).
+    std::string apply(world::Scene& scene, bool forward) const;
+};
+
+// One file place_asset puts in the world, or scatter_asset in a scatter layer: shared by the list of those on their way and its undo step.
 struct Placing {
     ai::Json args; // the command's
     std::string file;
@@ -443,6 +453,8 @@ struct Placing {
     bool landed = false; // in the scene: this entity, and the kit made for it (null: it was there)
     world::Entity entity;
     std::shared_ptr<KitChange> kit;
+    bool scatter = false;            // scatter_asset's: into layer args["layer"] (none: a new one)
+    std::optional<ScatterAdded> strewn; // landed so
 };
 
 struct EditorState {
@@ -484,6 +496,9 @@ struct EditorState {
     MeshLibrary* meshes = nullptr;
     // What place_asset was asked for whose files are on their way (place_loaded, each frame).
     std::vector<std::shared_ptr<Placing>> placing;
+    // Why the last file scatter_asset read in the background could not be strewn ("": it was, or none was asked for
+    // since): the Scatter panel says it.
+    std::string strew_failed;
     // The asset browser's list of files under the working folder (asset_index.h);
     // set by main (and tests). Null: list_assets is refused.
     AssetScanner* assets = nullptr;

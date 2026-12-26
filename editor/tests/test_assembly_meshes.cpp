@@ -4,6 +4,7 @@
 #include "../src/editor_commands.h"
 #include "../src/material_maps.h"
 #include "../src/mesh_library.h"
+#include "../src/scatter_by_kind.h"
 
 #include "giant_test.h"
 #include "gltf_test_files.h"
@@ -405,6 +406,128 @@ GIANT_TEST("assembly meshes: a kit of a file read in the background is made when
         mesh = run("import_mesh", {{"path", "no/such.glb"}, {"background", true}});
     }
     GIANT_CHECK(!mesh.ok && mesh.error.find("no/such.glb") != std::string::npos);
+}
+
+GIANT_TEST("assembly meshes: a file strewn over the ground becomes a layer, or an item of one, set up by what it is (scatter_asset)") {
+    const fs::path dir = fs::temp_directory_path() / ("giant_strew_" + std::to_string(std::random_device{}()));
+    fs::create_directories(dir);
+    const std::vector<u8> glb = geometry::testing::two_material_quad("normal.png");
+    std::ofstream(dir / "quad.glb", std::ios::binary).write(reinterpret_cast<const char*>(glb.data()), static_cast<std::streamsize>(glb.size()));
+    std::ofstream(dir / "maple.assembly") << "assembly 1\n"
+                                             "part stem quad.glb bark\n"
+                                             "part leaf quad.glb leaf\n"
+                                             "place stem 0 0 0 0 0 0 1 1 1 1\n"
+                                             "place leaf 0 1 0 0 0 0 1 1 1 1\n";
+    const std::string maple = (dir / "maple.assembly").string(), quad = (dir / "quad.glb").string();
+    ai::CommandRegistry commands;
+    MeshLibrary meshes{nullptr};
+    EditorState state;
+    state.meshes = &meshes;
+    register_scene_commands(commands, state);
+    register_scatter_commands(commands, state);
+    const auto run = [&](const char* name, const ai::Json& args) { return commands.execute(name, args, {}); };
+    const ai::Json none = ai::Json::object();
+    const auto wait = [&] {
+        for (int frame = 0; frame < 60000 && !state.placing.empty(); ++frame) {
+            meshes.poll();
+            place_loaded(commands, state);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    };
+    const std::vector<world::ScatterLayer>& layers = state.scene.scatter;
+
+    // Behind the editor: a layer named after the file with its kit; what was picked stays picked. One step, both ways.
+    state.selected = 7;
+    ai::CommandResult r = run("scatter_asset", {{"path", maple}});
+    GIANT_CHECK(r.ok && r.value.value("loading", false) && layers.empty() && state.selected == 7);
+    wait();
+    GIANT_CHECK(layers.size() == 1 && layers[0].name == "maple" && layers[0].items.size() == 1 && layers[0].items[0].kit == "maple");
+    GIANT_CHECK(state.scene.kits.size() == 1 && state.scene.entities().empty() && state.selected == 7);
+    GIANT_CHECK(run("undo", none).ok && layers.empty() && state.scene.kits.empty());
+    GIANT_CHECK(run("redo", none).ok && layers.size() == 1 && state.scene.kits.size() == 1);
+    // Undone before it is there: it never comes.
+    GIANT_CHECK(run("scatter_asset", {{"path", maple}}).ok && run("undo", none).ok && state.placing.empty() && layers.size() == 1);
+    // Into a layer that is there, the same kit; a second layer of the file has a name of its own.
+    r = run("scatter_asset", {{"path", quad}, {"layer", "maple"}, {"wait", true}});
+    GIANT_CHECK(r.ok && r.value["new_layer"] == false && layers[0].items.size() == 2 && layers[0].items[1].shape == world::Shape::mesh);
+    r = run("scatter_asset", {{"path", maple}, {"wait", true}});
+    GIANT_CHECK(r.ok && r.value["layer"] == "maple 2" && layers.size() == 2 && state.scene.kits.size() == 1);
+    GIANT_CHECK(run("undo", none).ok && layers.size() == 1 && run("undo", none).ok && layers[0].items.size() == 1);
+    GIANT_CHECK(run("redo", none).ok && layers[0].items.size() == 2);
+    // Landed after a later edit: that edit's undo and redo keep it, in a layer of its own and in the edited (and
+    // renamed) one; its own undo takes it out.
+    fs::copy_file(dir / "quad.glb", dir / "after.glb");
+    fs::copy_file(dir / "quad.glb", dir / "too.glb");
+    GIANT_CHECK(run("scatter_asset", {{"path", (dir / "after.glb").string()}}).ok);
+    GIANT_CHECK(run("scatter_asset", {{"path", (dir / "too.glb").string()}, {"layer", "maple"}}).ok);
+    GIANT_CHECK(run("set_scatter_layer", {{"name", "maple"}, {"density", 0.5}}).ok);
+    wait();
+    GIANT_CHECK(layers.size() == 2 && layers[0].items.size() == 3 && layers[0].density == 0.5f);
+    GIANT_CHECK(run("undo", none).ok && layers.size() == 2 && layers[0].items.size() == 3 && layers[0].density == 1.0f);
+    GIANT_CHECK(run("redo", none).ok && layers.size() == 2 && layers[0].items.size() == 3 && layers[0].density == 0.5f);
+    GIANT_CHECK(run("undo", none).ok && run("undo", none).ok && layers[0].items.size() == 2 && run("undo", none).ok && layers.size() == 1);
+    GIANT_CHECK(run("redo", none).ok && run("redo", none).ok && run("redo", none).ok && layers.size() == 2 && layers[0].items.size() == 3);
+    GIANT_CHECK(run("undo", none).ok && run("undo", none).ok && run("undo", none).ok && layers.size() == 1 && layers[0].items.size() == 2);
+    // A dense layer takes no tree of parts: said at once.
+    GIANT_CHECK(run("add_scatter_layer", {{"name", "grass"}, {"dense", true}, {"spacing", 0.5}, {"items", {{{"shape", "cube"}}}}}).ok);
+    GIANT_CHECK(!run("scatter_asset", {{"path", maple}, {"layer", "grass"}}).ok && state.placing.empty() && run("undo", none).ok);
+    // Refused; a layer removed while its file was read: said, nothing changed.
+    GIANT_CHECK(!run("scatter_asset", {{"path", quad}, {"layer", "none"}}).ok && !run("scatter_asset", {{"path", "none.glb"}}).ok);
+    fs::copy_file(dir / "quad.glb", dir / "late.glb");
+    GIANT_CHECK(run("scatter_asset", {{"path", (dir / "late.glb").string()}, {"layer", "maple"}}).ok);
+    GIANT_CHECK(run("remove_scatter_layer", {{"name", "maple"}}).ok);
+    wait();
+    GIANT_CHECK(layers.empty() && state.placing.empty() && !state.strew_failed.empty());
+
+    // By what it is: a wood with a trunk an axe can cut falls, its height the tree's and its neighbours a crown away.
+    const MeshLibrary::Mesh* const wood = meshes.load("@assembly/broadleaf/5/wood").mesh;
+    const MeshLibrary::Mesh* const leaves = meshes.load("@assembly/broadleaf/5/leaves").mesh;
+    GIANT_CHECK(wood != nullptr && leaves != nullptr && wood->chop != nullptr);
+    if (wood == nullptr || leaves == nullptr || wood->chop == nullptr) return;
+    world::ScatterItem item;
+    item.shape = world::Shape::kit;
+    item.kit = "oak";
+    world::ScatterLayer layer;
+    const MeshLibrary::Mesh* const both[] = {wood, leaves};
+    scatter_by_kind(both, item, &layer);
+    GIANT_CHECK(item.tree && item.tree->trunk_radius == wood->chop->radius);
+    GIANT_CHECK(item.tree && item.tree->height >= wood->box_max.y - 0.01f && item.tree->height >= leaves->box_max.y - 0.01f);
+    GIANT_CHECK(layer.spacing >= 2.0f && layer.spacing <= 1.5f * (leaves->box_max.x - leaves->box_min.x) && layer.draw_distance == 0.0f);
+    // A low plant of cut-out leaves: moved by the wind, and not drawn far off; nothing known: as it was.
+    MeshLibrary::Mesh plant;
+    plant.box_min = {-0.2f, 0.0f, -0.2f};
+    plant.box_max = {0.2f, 0.5f, 0.2f};
+    plant.material = world::Material{};
+    plant.material->alpha_cutoff = 0.5f;
+    world::ScatterItem herb;
+    herb.shape = world::Shape::mesh;
+    world::ScatterLayer herbs;
+    const MeshLibrary::Mesh* const one[] = {&plant};
+    scatter_by_kind(one, herb, &herbs);
+    GIANT_CHECK(herb.material.sway > 0.0f && herb.material.flutter > 0.0f && !herb.tree && herbs.spacing == 2.0f);
+    GIANT_CHECK(herbs.draw_distance >= world::k_min_scatter_draw_distance && herbs.draw_distance <= 100.0f);
+    // A hut with some ivy cut out is no plant; a tall thing of little width stays within its share of the budget.
+    MeshLibrary::Mesh hut = plant;
+    hut.material->alpha_cutoff = 0.0f;
+    hut.box_max.y = 9.0f;
+    hut.parts.resize(2);
+    hut.parts[0].triangles = 900;
+    hut.parts[1].triangles = 100;
+    hut.parts[1].cut_out = true;
+    world::ScatterItem shed;
+    shed.shape = world::Shape::mesh;
+    world::ScatterLayer sheds;
+    const MeshLibrary::Mesh* const built[] = {&hut};
+    scatter_by_kind(built, shed, &sheds);
+    GIANT_CHECK(shed.material.sway == 0.0f && sheds.draw_distance > 100.0f);
+    GIANT_CHECK(3.15f * sheds.draw_distance * sheds.draw_distance / (sheds.spacing * sheds.spacing) < 140000.0f);
+    world::ScatterItem crate;
+    const MeshLibrary::Mesh* const nothing[] = {nullptr};
+    const world::ScatterItem plain;
+    scatter_by_kind(nothing, crate, nullptr);
+    GIANT_CHECK(crate == plain);
+    std::error_code ignored;
+    fs::remove_all(dir, ignored);
 }
 
 GIANT_TEST("assembly meshes: a file placed in the world is read behind the editor and stands there once it is there (place_asset)") {

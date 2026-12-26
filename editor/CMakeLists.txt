@@ -188,6 +188,8 @@ add_executable(giant_editor
   src/ui/panels.cpp
   src/ui/viewport_tools.cpp
   src/ui/scatter_graph_panel.cpp
+  src/ui/scatter_panel.cpp
+  src/ui/foliage_card.cpp
   src/ui/timeline_panel.cpp
   src/ui/profiler_panel.cpp
   src/ui/asset_browser.cpp
