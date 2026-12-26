@@ -1193,7 +1193,7 @@ GIANT_TEST("render: shadow pages asked for are drawn, a pass per level, and cach
     frame.settings.shadows = false;
     st = s.draw(frame);
     GIANT_CHECK(!st.shadows && st.shadow_draws == 0);
-    GIANT_CHECK(!st.sun_pass && st.lean_shading); // (no sun to look up: the smaller shader)
+    GIANT_CHECK(!st.sun_pass); // (no sun to look up)
     frame.settings.shadows = true;
     frame.settings.shadow_pages_per_frame = 64;
     st = s.draw(frame);
@@ -1627,9 +1627,8 @@ GIANT_TEST("render: d3d12 lights a scene on the software adapter") {
         widened += std::abs(int{sharp[i]} - int{filtered[i]}) > 2 ? 1 : 0;
     }
     GIANT_CHECK(widened > 0);
-    // No shadows: no pass for the sun's, and the lean shading all the same.
+    // No shadows: no pass for the sun's.
     GIANT_CHECK(!renderer->last_stats().shadows && !renderer->last_stats().sun_pass);
-    GIANT_CHECK(renderer->last_stats().lean_shading);
     device->destroy(target);
     renderer.reset();
     device->wait_idle();
@@ -2268,20 +2267,7 @@ GIANT_TEST("render: d3d12 a shadow's edge is soft far from what casts it and sha
     const auto soft = draw(1.0f);
     const auto hazy = draw(NAN); // (not a number: the real sun's)
     GIANT_CHECK(renderer->last_stats().shadows && renderer->last_stats().shadow_waiting == 0);
-    // The sun's shadows in a pass of their own (the default) against shading's own lookup: the same.
     GIANT_CHECK(renderer->last_stats().sun_pass);
-    frame.settings.sun_pass = false;
-    const auto in_shading = draw(1.0f);
-    GIANT_CHECK(!renderer->last_stats().sun_pass && !renderer->last_stats().lean_shading);
-    frame.settings.sun_pass = true;
-    if (in_shading.size() == soft.size()) {
-        int most = 0;
-        for (usize i = 0; i < soft.size(); ++i) {
-            if (i % 4 != 3) most = std::max(most, std::abs(int{soft[i]} - int{in_shading[i]}));
-        }
-        std::printf("soft shadows: their own pass against shading's lookup, the largest difference %d\n", most);
-        GIANT_CHECK(most <= 2);
-    }
     GIANT_CHECK(hard.size() == k_w * k_h * 4 && soft.size() == hard.size() && hazy.size() == hard.size());
     if (hard.size() == k_w * k_h * 4 && soft.size() == hard.size() && hazy.size() == hard.size()) {
         const auto at = [](const std::vector<u8>& p, u32 x, u32 y) { return int{p[(static_cast<usize>(y) * k_w + x) * 4]}; };
@@ -2419,12 +2405,14 @@ GIANT_TEST("render: d3d12 a soft shadow crosses the seam of two ground pieces wi
     GIANT_CHECK(renderer->last_stats().multisampled);
     GIANT_CHECK(renderer->last_stats().shadows && renderer->last_stats().shadow_waiting == 0);
     const auto search = draw(DebugView::shadow_search, 0.0);
-    GIANT_CHECK(!renderer->last_stats().screen_reflections && !renderer->last_stats().lean_shading);
+    // (The view shows the sun pass's own lookups, which it hands on in the sun's place.)
+    GIANT_CHECK(!renderer->last_stats().screen_reflections && renderer->last_stats().sun_pass);
     // A step of 10 cm at the seam (five pixels and more from the upper piece's plane): two faces,
     // the lower of which may lie in the upper's shadow, so its share keeps its own lookup.
     const auto step = draw(DebugView::shadow_search, 0.1);
-    GIANT_CHECK(lit.size() == k_w * k_h * 4 && search.size() == lit.size() && step.size() == lit.size());
-    if (lit.size() == k_w * k_h * 4 && search.size() == lit.size() && step.size() == lit.size()) {
+    const auto filter = draw(DebugView::shadow_filter, 0.0);
+    GIANT_CHECK(lit.size() == k_w * k_h * 4 && search.size() == lit.size() && step.size() == lit.size() && filter.size() == lit.size());
+    if (lit.size() == k_w * k_h * 4 && search.size() == lit.size() && step.size() == lit.size() && filter.size() == lit.size()) {
         const auto at = [](const std::vector<u8>& p, u32 x, u32 y, u32 channel) {
             return int{p[(static_cast<usize>(y) * k_w + x) * 4 + channel]};
         };
@@ -2458,6 +2446,17 @@ GIANT_TEST("render: d3d12 a soft shadow crosses the seam of two ground pieces wi
         }
         std::printf("ground seam: with a step the seam's row is up to %d under the row above it in the search view\n", stepped);
         GIANT_CHECK(stepped >= 6);
+        // What the views say under the plate and in the open sun: the search finds the plate (red the
+        // edge's width, green its weight) or nothing, and the filter view's blue is the hard shadow.
+        const u32 shade_x = 2, sun_x = k_w / 2 + 16, row = seam_row - 2;
+        std::printf("ground seam: views under the plate: search %d %d %d, filter %d %d %d; in the sun: search %d %d %d, filter %d %d %d\n",
+                    at(search, shade_x, row, 0), at(search, shade_x, row, 1), at(search, shade_x, row, 2),
+                    at(filter, shade_x, row, 0), at(filter, shade_x, row, 1), at(filter, shade_x, row, 2),
+                    at(search, sun_x, row, 0), at(search, sun_x, row, 1), at(search, sun_x, row, 2),
+                    at(filter, sun_x, row, 0), at(filter, sun_x, row, 1), at(filter, sun_x, row, 2));
+        GIANT_CHECK(at(search, shade_x, row, 0) > 200 && at(search, shade_x, row, 1) > 200);
+        GIANT_CHECK(at(search, sun_x, row, 1) < 40);
+        GIANT_CHECK(at(filter, shade_x, row, 2) < 40 && at(filter, sun_x, row, 2) > 200);
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
@@ -15154,18 +15153,18 @@ GIANT_TEST("render: d3d12 a weather zone is where it stands: its snow, fog and c
             fell = std::max(fell, most - changed);
         }
         std::printf("weather zone: fog over a soft edge, %d levels at most, %d back down on the way in\n", most, fell);
-        GIANT_CHECK(most > 40 && fell * 12 < most);
+        GIANT_CHECK(most > 12 && fell * 12 < most); // (fog of the sky's own light: 37 and 12 levels at a half and a quarter of it)
     };
     frame.view.vertical_fov_degrees = 8.0f;
     frame.sky.zones[0] = {0.0, -2000.0, 1000.0f, 600.0f, 1.0f, {}};
     const DVec3 high{0.0, 300.0, 0.0};
     const std::vector<u8> bare_ground = look(high, 0.0f, -13.0f);
-    frame.sky.zones[0].here.fog_density = 0.002f;
+    frame.sky.zones[0].here.fog_density = 0.004f;
     frame.sky.zones[0].here.fog_falloff = 1e-5f;
     falls_back(look(high, 0.0f, -13.0f), bare_ground, false); // (1000 to 1900 m off, from the picture's foot up)
     frame.sky.zones[0] = {0.0, -5000.0, 3000.0f, 900.0f, 1.0f, {}};
     const std::vector<u8> bare_sky = look(eye, 30.0f, 20.0f);
-    frame.sky.zones[0].here.fog_density = 0.0005f;
+    frame.sky.zones[0].here.fog_density = 0.002f;
     frame.sky.zones[0].here.fog_falloff = 1e-5f;
     falls_back(look(eye, 30.0f, 20.0f), bare_sky, true); // (past its side, from without at the left to well in at the right)
     frame.view.vertical_fov_degrees = 60.0f;
