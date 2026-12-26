@@ -391,6 +391,33 @@ GIANT_TEST("editor character cards: a drag whose card goes away is over, and a l
     s.draw();
     GIANT_CHECK(s.count("set_limbs") == 1 && std::fabs(s.limbs.settings().from_radius - before - 0.2f) < 0.12f);
 
+    // The last moment of a clip can be looked at (not its start again).
+    GIANT_CHECK(s.commands.execute("step_animation", {{"paused", true}}, {}).ok);
+    const auto list = s.where("Animation", "Clip");
+    GIANT_CHECK(list.has_value());
+    if (!list) return;
+    s.click(*list);
+    s.draw();
+    GIANT_CHECK(!GImGui->OpenPopupStack.empty() && GImGui->OpenPopupStack.back().Window != nullptr);
+    if (GImGui->OpenPopupStack.empty() || GImGui->OpenPopupStack.back().Window == nullptr) return;
+    const ImGuiWindow* popup = GImGui->OpenPopupStack.back().Window;
+    s.click(ImVec2(popup->Pos.x + 30.0f, popup->Pos.y + ImGui::GetStyle().WindowPadding.y + 6.0f));
+    GIANT_CHECK(s.count("play_animation") == 1);
+    const auto moment = s.where("Animation", "Moment");
+    GIANT_CHECK(moment.has_value());
+    if (!moment) return;
+    s.mouse = *moment;
+    s.draw();
+    s.down = true;
+    s.draw();
+    s.mouse.x = 299.0f;
+    s.draw();
+    s.down = false;
+    s.draw();
+    const AnimationState::Animated* shown = s.animation.find(s.picked);
+    GIANT_CHECK(shown != nullptr && shown->player.main().time > 0.9f);
+    GIANT_CHECK(s.commands.execute("step_animation", {{"paused", false}}, {}).ok);
+
     // Its saved clip gone from its file: another tried, then back to standing at rest, the saved one left as it was.
     if (world::Entity* e = s.state.scene.modify(s.picked)) e->animation.clip = "gone";
     s.step();
@@ -455,10 +482,18 @@ GIANT_TEST("editor character cards: a recording's own words show, stay its own, 
     GIANT_CHECK(sync != nullptr && sync->lines.size() == 1 && sync->lines[0].text == "The words of b.");
     // Back to the first: not the second's words.
     add(a);
-    GIANT_CHECK(s.audio.names().size() > 1);
+    // Written anew by another (Claude, a script): the box follows, and the button keeps it and who says it.
+    add(b);
+    GIANT_CHECK(s.commands.execute("bake_lip_sync", {{"path", b}, {"text", "Newer words."}, {"speaker", "Guard"}}, {0, true}).ok);
+    s.draw();
+    const auto newer = s.where("Animation", "Make subtitles");
+    if (newer) s.click(*newer);
+    ran = s.last("bake_lip_sync");
+    GIANT_CHECK(ran != nullptr && (*ran)["text"] == "Newer words." && (*ran)["speaker"] == "Guard");
+    add(a);
     const auto first = s.where("Animation", "Make subtitles");
     if (first) s.click(*first);
-    GIANT_CHECK(s.count("bake_lip_sync") == 1);
+    GIANT_CHECK(s.count("bake_lip_sync") == 2);
 }
 
 GIANT_TEST("editor character cards stress: clicks, drags and typing anywhere, while the character changes under them") {

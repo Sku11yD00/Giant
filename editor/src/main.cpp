@@ -1921,7 +1921,8 @@ int run(const Options& options) {
             for (const platform::InputEvent& e : input) {
                 if (e.type != platform::InputEvent::Type::key || !e.down || e.repeat) continue;
                 // (A key the world binds in play is the world's: the toolbar's buttons still pause.)
-                if (play.playing() && key_binds.keys.bind_of(e.key, state.scene.key_binds) != nullptr) continue;
+                // (And a move's is the player's.)
+                if (play.playing() && (key_binds.keys.moves(e.key) || key_binds.keys.bind_of(e.key, state.scene.key_binds) != nullptr)) continue;
                 if (e.key == platform::Key::f7) {
                     (void)commands.execute("pause_game", {{"on", !state.pause.on}}, {});
                 } else if (e.key == platform::Key::f8) {
@@ -1948,8 +1949,6 @@ int run(const Options& options) {
         // still; resuming takes them back (and drops the panels' focus).
         if (play.playing() != was_playing) {
             was_playing = play.playing();
-            // (Every animation held to look at a pose, Details' Hold all: a game begins with them moving.)
-            if (was_playing) animation.set_paused(false);
             viewport_camera.reset(); // keys held when play started or stopped never arrive
         }
         // (Paused from the toolbar or F7: the mouse is the editor's too.)

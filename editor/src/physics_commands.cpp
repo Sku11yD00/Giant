@@ -1489,6 +1489,8 @@ void register_physics_commands(ai::CommandRegistry& registry, EditorState& state
                  if (!state.play->start(state.scene, state.camera, state.scene_generation)) {
                      return CommandResult::failure("the player could not be put there");
                  }
+                 // (Every animation held to look at a pose, step_animation: a game begins with them moving.)
+                 if (state.animation != nullptr) state.animation->set_paused(false);
              } else {
                  state.play->stop(state.camera);
              }

@@ -85,6 +85,10 @@ bool PlayerKeys::held(PlayerAction action, Key key) const {
     return a < k_player_actions && real(key) && std::find(actions[a].begin(), actions[a].end(), key) != actions[a].end();
 }
 
+bool PlayerKeys::moves(Key key) const {
+    return real(key) && std::any_of(actions.begin(), actions.end(), [key](const auto& keys) { return std::find(keys.begin(), keys.end(), key) != keys.end(); });
+}
+
 Key PlayerKeys::bind_key(std::string_view authored) const {
     for (const Moved& m : moved)
         if (m.from == authored) return m.to;

@@ -632,7 +632,7 @@ void register_animation_commands(ai::CommandRegistry& registry, EditorState& sta
 
     add(registry,
         {"step_animation",
-         "Pauses or resumes every animation (`paused`), and moves every animated entity's time on by "
+         "Pauses or resumes every animation (`paused`; starting play resumes them), and moves every animated entity's time on by "
          "`seconds` now, paused or not (for checking a pose, or a screenshot at an exact moment). View "
          "state. Returns how many animate, wait for a place or stand frozen past the limit.",
          Json{{"type", "object"},

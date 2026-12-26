@@ -20,6 +20,7 @@
 #include "giant/sim/hit_shapes.h"
 
 #include <imgui.h>
+#include <imgui_internal.h> // ClearActiveID
 
 #include <algorithm>
 #include <array>
@@ -149,6 +150,8 @@ struct FileBox {
         if (ImGui::InputTextWithHint(label, hint, text.data(), text.size(), ImGuiInputTextFlags_EnterReturnsTrue) && text[0] != '\0') {
             file = text.data();
         }
+        const ImGuiID box = ImGui::GetItemID();
+        const bool typed = file.has_value();
         if (ImGui::IsItemEdited()) error.clear();
         item_help(title, about);
         if (auto dropped = dropped_asset(drops)) file = std::move(dropped);
@@ -156,6 +159,7 @@ struct FileBox {
         chosen.button(state, kind, endings, for_what);
         if (auto picked = chosen.take(for_what)) file = std::move(picked);
         if (file) {
+            if (!typed && ImGui::GetActiveID() == box) ImGui::ClearActiveID(); // (what was being typed gives way to it)
             error = take(*file);
             text = {};
             if (!error.empty()) (void)file->copy(text.data(), text.size() - 1);
@@ -206,7 +210,9 @@ struct AnimationCard {
     std::string mesh;
     HeldNumber speed;
     FileBox add_file, add_voice;
-    std::string try_a, try_b, sound, words, words_of_sound;
+    std::string try_a, try_b, sound, words, speaker, words_of_sound;
+    std::weak_ptr<const audio::LipSync> words_from; // the lip sync they were read from
+    bool words_typed = false;                       // changed since
     float weight = 0.5f;
     bool in_step = true;
     std::weak_ptr<const MeshLibrary::Skinned> looked; // the model `mouth` was looked for in
@@ -390,9 +396,10 @@ struct AnimationCard {
             if (ImGui::Checkbox("In step", &in_step)) show();
             item_help("In step", "Both at the same part of their length, so the feet of a walk and a run land together.");
         } else if (!try_a.empty() && by_command) {
-            const float length = skinned.clips[skinned.find_clip(try_a)].duration;
+            // (Just under its length: at it, one that repeats is at its start again.)
+            const float length = std::nextafter(skinned.clips[skinned.find_clip(try_a)].duration, 0.0f);
             if (ImGui::SliderFloat("Moment", &at, 0.0f, length, "%.2f s", ImGuiSliderFlags_AlwaysClamp)) {
-                edit.run("play_animation", {{"id", of}, {"clip", try_a}, {"start", std::max(at, 0.0f)}, {"blend_seconds", 0.0}});
+                edit.run("play_animation", {{"id", of}, {"clip", try_a}, {"start", std::clamp(at, 0.0f, std::max(length, 0.0f))}, {"blend_seconds", 0.0}});
             }
             item_help("Moment", "Drag to any part of the clip. Hold all keeps it there.");
         }
@@ -424,8 +431,13 @@ struct AnimationCard {
     void take_words() {
         words_of_sound = sound;
         words.clear();
+        speaker.clear();
+        words_typed = false;
+        words_from.reset();
         if (sound.empty()) return;
         if (const auto sync = state.audio->lipsync(sound); sync != nullptr) {
+            words_from = sync;
+            speaker = sync->speaker;
             for (const audio::SubtitleLine& line : sync->lines) {
                 if (!words.empty()) words += ' ';
                 words += line.text;
@@ -461,7 +473,8 @@ struct AnimationCard {
                            if (why.empty()) sound = called;
                            return why;
                        });
-        if (sound != words_of_sound) take_words();
+        // (Another sound's, or this one's written anew, by this card or by another: unless new ones are being typed.)
+        if (sound != words_of_sound || (!words_typed && !sound.empty() && state.audio->lipsync(sound) != words_from.lock())) take_words();
         const bool saying = state.animation->speaking(of);
         if (saying) {
             if (ImGui::Button("Stop")) edit.run("stop_sounds", Json::object());
@@ -486,12 +499,20 @@ struct AnimationCard {
         }
         if (!mouth) note("This model has no mouth shapes or jaw bone: its mouth will not move.", true);
         ImGui::SetNextItemWidth(-FLT_MIN);
-        if (const auto typed = text_box<k_most_words>("##words", "What is said, for subtitles", words)) words = *typed;
-        const bool fits = words.size() < k_most_words;
+        const bool fits = words.size() < k_most_words; // (else shown, not changed: an edit would cut them)
+        ImGui::PushID(sound.c_str());                  // (this sound's own: another chosen as it is typed in never gets it)
+        ImGui::BeginDisabled(!fits);
+        if (const auto typed = text_box<k_most_words>("##words", "What is said, for subtitles", words)) {
+            words = *typed;
+            words_typed = true;
+        }
+        ImGui::EndDisabled();
+        ImGui::PopID();
         item_help("Words", "The line as text, for its subtitles.");
         ImGui::BeginDisabled(words.empty() || !fits);
         if (ImGui::Button("Make subtitles")) {
-            edit.run("bake_lip_sync", {{"path", state.audio->path_of(sound)}, {"text", words}, {"speaker", name}});
+            edit.run("bake_lip_sync", {{"path", state.audio->path_of(sound)}, {"text", words}, {"speaker", speaker.empty() ? name : speaker}});
+            words_typed = false;
         }
         ImGui::EndDisabled();
         item_help("Make subtitles", words.empty() ? "Type what is said first."
