@@ -3414,13 +3414,16 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   this cost 0.35 ms at 1600x900 and 1.6 ms at 4K on an RTX 5090, so no pixel
   does: the lights stand so far off that they depend only on the direction,
   and `cs_aurora` keeps them in a sky map (1536 square, an octahedron's upper
-  half, 0.04 to 0.16 degrees a texel, 18 MB) that
-  the sky reads once a pixel. An eighth of it is drawn a frame
+  half, 0.04 to 0.16 degrees a texel, 28 MB with the soft one below) that
+  the sky reads once a pixel. A texel unlike one beside it is the mean of four
+  looks (one drew a curtain's hard edge in steps, teeth on a 4K screen). An eighth of it is drawn a frame
   (`src/aurora_map.h`: no row over about half a second of sky time old, in
   which nothing drifts by a texel's width to speak of), all of it when the
   pole or the clock jumps, none of it in a pause. While its strength changes
-  every texel moves: the map is then kept at half the side, whole each frame
-  (a quarter of the work), and made sharp again the frame the change ends.
+  every texel moves: a soft map of half the side, whole each frame (a quarter
+  of the work), then stands in. As a change starts the sharp map fades out as
+  it last was; as it ends it is filled strip by strip unseen and blended back
+  in (0.3 s each), so neither the sharpness nor the work a frame jumps.
   The rainbow
   (`Weather::rainbow`, 1 by default; `rainbow` in sky_common.slang, after the
   clouds and fog in `under_sky`) is light added round the point opposite the
@@ -12385,6 +12388,62 @@ board it would go through, or a glance off, are not followed; a resolved
 shot is); the far ground past the terrain's tiles is not met; there is no
 Doppler, and wind does not carry sound.
 
+Weather zones (`world/weather_zone.h`, editor `weather_zone_commands.cpp`):
+a circle on the ground with a weather of its own in the scene's, whatever
+the height, coming in over `edge` metres in from its rim; at most 64, kept
+with the scene or the world's index, the later laid over the earlier. A
+zone holds only what belongs to a place (`LocalWeather`: the clouds' cover
+and density, wind near the ground, fog, haze, what falls, temperature and
+its ground); the layer's height, size and drift, the storms, high clouds,
+rainbow and aurora stay the scene's, so walking into one never moves the
+sky. `WeatherState` lays those the camera is in over the scene's weather
+(`shown`; `outside` is without them), after the wander and before a storm's
+rain, and keeps a ground for each, stepped under the zone's own weather
+wherever the camera is (`ground` where the camera is, `ground_at` anywhere,
+`scene_ground` outside them; a game save keeps them all). `transition_zone`
+brings a change in over seconds: weather, strength, place and size.
+`Scene::weather_everywhere` (`use_weather_zones`, the weather panel's
+switch) has the scene's weather the same everywhere: the zones are kept and
+their ground goes on, but `zones_share` takes all of their strength, so the
+renderer is given none; a game save keeps the switch. Both that and a zone
+made or taken away over seconds rise as a cube of the time, and what falls
+and lies as fog as its fifth power (`Zone::seen`): evenly, a rain curtain
+kilometres off stayed whole until the last moment and popped.
+Drawing: `weather_sky_zones` gives the renderer the eight nearest
+(`Sky::zones`, `Sky::outside`), packed after the rainbow in SkyParams
+(`src/sky_zones.h`). What the camera is in (light, sound, what falls round
+it, the sky's own air) still goes by the blended values; what stands
+somewhere goes by its place: `cloud_here` (the march, its light and the
+cloud shadow map; a zone's clouds reach 1.8 km past its rim, as they hang
+kilometres up), `ground_here` (wet, snowy and icy surfaces, water) and the
+fog, whose depth along a ray is taken in the pieces the zones' rims cut it
+into, each in closed form, the edge cut by three rims one in another and
+each piece as much in the zone as its middle is; a ray well inside one zone
+takes that zone's fog in one piece. That walk (`FogWalk`) is long, so it is done once a frame, in a pass of
+its own that only runs with zones that have fog (`cs_zone_fog`): 256 x 144 rays over the view, 48 marks along
+each at distances growing by a fixed ratio to 30 km, holding the fog's depth, the share of its light that is a
+bank's and how fast the fog thins with height there. Shading and the clouds look it up (`zone_fog_at`), one
+fog between two marks being exact; a mirror's view has a table of its own. (Written out in the shading
+shaders it cost 1 to 3 ms at 4K on an RTX 5090 with no zone in the scene, and made them so big that the
+software renderer's first frame lost the device on CI.) The cloud march leaves out the zones its ray does not come by (`zones_along`).
+Falling rain and snow are in that fog (`world::snow_haze`) for the first
+150 m from a camera in the zone (`fall_near`: none from outside, growing
+over the edge as it comes in); further off the cloud march draws them
+(`march_fall`): curtains from the clouds' base to the ground, torn by the
+billows' noise and leaning with the wind, lit by the sky under the clouds'
+edge and the sun they let by, so a snowfall is seen from afar and stops at
+its clouds (as fog it was a smooth tube in the sky's own colour). Where the
+fog before them hides clouds and curtains, neither is marched. Only the
+rest is fog there (`SkyPlace::rest_density`), and seen from outside that is
+a bank (`SkyZone::bank`): billowed, its rim uneven, lit as the cloud it is
+(`bank_light`), which goes over to the fog's colour from within as the
+camera comes in. The clouds' and the ground's rims bend off the circle
+(`zone_bends`). With clouds off all of it is fog. With
+no zones each of these is the one test and the values as before. Not yet:
+rainbows in a zone's rain, thunderstorms in one zone alone, and the light on
+what lies in a zone the camera is not in is the camera's (only its cloud
+shadows are its own).
+
 Look zones (Unity's local Volumes; `world/look_zone.h`, editor
 `look_zone_commands.cpp`): a box or sphere with a picture look of its own
 (`ZoneLook`: white balance, lift, gamma, gain, vignette, grain, exposure
@@ -15396,7 +15455,7 @@ reflections are as sharp moving as standing still.
   20 bytes a pixel: 41 MB at 1080p, 74 MB at 1440p and 166 MB at 4K at the
   default 1, and about 18 MB of culling lists; made at the first lit frame
   with the setting on, not when the first mirror comes into view: rule 9)
-  and shaded by `ps_direct` with the frame's own extras less what goes by
+  and shaded by `ps_mirror` with the frame's own extras less what goes by
   the frame's pixels; both passes are scissored to the reflector's box on
   screen. Its cost: the culling of all instances once more (the frame's
   culls them twice), then the drawing and shading of its share of the
