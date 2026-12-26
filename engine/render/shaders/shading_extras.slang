@@ -119,6 +119,7 @@ struct Extras {
     uint grime_count;
     uint grime_on;
     float3 grime_place; // the camera's place wrapped at gpu::k_grime_wrap metres
+    uint far_light; // resolve.slang's cs_far: rgb the far field's light, a how far (far_on 0: not made)
 };
 
 Extras load_extras(uint descriptor, uint offset) {
@@ -284,6 +285,7 @@ Extras load_extras(uint descriptor, uint offset) {
     o.grime_count = gm.z;
     o.grime_on = gm.w;
     o.grime_place = asfloat(b.Load3(at + 616));
+    o.far_light = b.Load(at + 628);
     return o;
 }
 

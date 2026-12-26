@@ -6,6 +6,17 @@ endif()
 file(READ ${INPUT} hex HEX)
 string(LENGTH "${hex}" hex_length)
 math(EXPR size "${hex_length} / 2")
+# A shader too large for the software graphics card (WARP), which the Windows tests draw with: it loses
+# its device on one of about 592,000 bytes, with no word why, hours into a run. Stopped here instead, at
+# the build's start, with room to spare. Real cards take long to make such a pipeline too.
+set(GIANT_SHADER_MOST_BYTES 524288)
+if(NAMESPACE STREQUAL "shaders" AND size GREATER GIANT_SHADER_MOST_BYTES)
+  message(FATAL_ERROR
+    "shader ${NAME}: ${size} bytes, over the ${GIANT_SHADER_MOST_BYTES} one may have. The Windows tests' "
+    "software graphics card is lost at about 592,000. Do not raise the limit: move a part that needs little "
+    "from the rest into a pass of its own, as resolve.slang's cs_sun, cs_bounce and cs_far, whose results "
+    "shading then reads (docs/architecture.md, \"Shader sizes\").")
+endif()
 if(size EQUAL 0)
   set(body "    return {};\n")
 else()

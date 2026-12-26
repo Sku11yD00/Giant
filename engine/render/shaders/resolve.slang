@@ -2089,6 +2089,151 @@ float3 shadow_seen_from_pass(Extras extras, uint2 pixel) {
 
 // `spread`: skin's diffuse light goes to Shaded::subsurface (for
 // subsurface.slang to spread) instead of radiance.
+// The far field: past far_start the meshes are left out (the CPU drops instances wholly beyond it) and
+// the voxel world stands in, in front of whatever mesh is drawn there (lit views only). In a pass of its
+// own (cs_far): with it in shading, which shades a surface already, that was a fifth larger.
+// What the voxels show along `dir`, between far_start and `mesh_t` metres: rgb their light, a how far
+// they are, metres (0: none met).
+float4 far_light(Frame f, Extras extras, uint2 pixel, float3 dir, float mesh_t, float4 skip) {
+    const bool lighting_view = f.debug_view == k_view_lighting;
+    const bool far_woods_view = f.debug_view == k_view_far_woods;
+    const bool sky_on = extras.sky_on != 0u;
+    const Sky sky = load_sky(extras.sky_params, extras.sky_params_offset);
+    VoxelWorld w;
+    w.pool = extras.voxel_pool;
+    w.table = extras.voxel_table;
+    w.levels = extras.voxel_levels;
+    w.levels_offset = extras.voxel_levels_offset;
+    w.level_count = extras.voxel_level_count;
+    w.bricks_per_axis = extras.voxel_bricks_per_axis;
+    w.stand_ins = 1u; // the far field: only what the CPU left out (meshes drawn keep their own look)
+    w.lamps = extras.gi_lamps;
+    w.lamps_on = extras.gi_on != 0u ? extras.gi_lamps_on : 0u;
+    float t;
+    uint packed;
+    uint hit_at;
+    float4 woods;
+    if (!march_voxels_woods(w, dir, extras.far_start, mesh_t, skip, t, packed, hit_at, woods)) {
+        return float4(0.0, 0.0, 0.0, 0.0);
+    }
+    const float3 world = dir * t;
+    const float3 vn = seen_normal(packed, dir);
+    const float far_pixel = t * 2.0 / max(f.p11 * f.height, 1e-6);
+    // (4 taps: a far wood's shadows are coarse texels already.)
+    float sun = sun_visibility(extras.shadows, world, vn, f.sun_direction.xyz, far_pixel * shown_pixels(f), false, false);
+    if (sky_on) {
+        sun *= cloud_shadow(sky, world);
+    }
+    // A far wood (a cut voxel) is lit by the sky as trees are, never by the light word of
+    // the voxel met: those differ voxel to voxel (lit on the wood's top, next to none
+    // deeper in, unlit ones not yet lit), a checker of cubes. On a crown carved in its
+    // top: its normal, and the sky's light and its colour less down its sides and
+    // between crowns; met through its side or from inside (where the trees drawn end,
+    // at a clearing, a step between columns): as under trees.
+    const bool wood = cut_voxel(packed);
+    // On a crown (carved at its top), or on a wall of leaves (a side face: crowns
+    // standing out of it, lit a little less than a top's).
+    const bool on_wall = wood && woods.w < -2.0;
+    const bool on_crown = wood && (woods.w >= 0.0 || on_wall);
+    const bool thin = wood && cut_keep(packed) < 1.0;
+    // (Crowns smaller than a few pixels are taken as their mean, their normal as the
+    // wood's: no sparkle of light and dark crowns far out.)
+    const float crown_detail = saturate(k_crown_size / (4.0 * far_pixel) - 0.5);
+    // (Their slopes sooner: by a pixel's reach along the ground, long where the view
+    // skims the wood.)
+    // (Not to level: a wood with no relief at all is flat paint. To a part of them, from
+    // a reach of one crown to three.)
+    const float reach = far_pixel / max(abs(dir.y), 0.05);
+    const float slope_detail = crown_detail * lerp(k_crown_relief, 1.0, saturate(1.5 - reach / (2.0 * k_crown_size)));
+    const float crown_h = lerp(k_crown_mean, on_wall ? -2.0 - woods.w : woods.w, crown_detail);
+    const float wood_sky = !wood ? 1.0 : on_crown ? lerp(k_among_trees, on_wall ? k_wall_sky : 1.0, crown_h)
+                         : woods.w < -1.5 ? k_among_trees : 1.0;
+    // The voxel's own light word.
+    float4 bounce = float4(0.0, 0.0, 0.0, 0.0);
+    if (extras.gi_on != 0 && !wood) {
+        const uint slot = hit_slot(hit_at, packed, -dir); // (a thin voxel: the face seen)
+        const uint lw = write_buffer(extras.gi_light).Load(slot * 4);
+        // (With the lamps' light on it: no lamp lights the far field itself.)
+        bounce = light_lit(lw) ? float4(unpack_light(lw) + voxel_lamp(w, slot), 1.0) : bounce;
+    }
+    float3 albedo = lighting_view ? k_lighting_albedo : unpack_color(packed);
+    if (on_crown && !lighting_view) {
+        albedo *= lerp(thin ? k_thin_foot : k_crown_foot, 1.0, crown_h);
+    }
+    if (thin && on_crown) {
+        sun *= lerp(k_thin_shade, 1.0, smoothstep(0.0, k_thin_lit, crown_h));
+    }
+    float far_rough = k_far_roughness;
+    float far_metal = 0.0;
+    float3 far_n = !on_crown ? vn : normalize(lerp(vn, woods.xyz, on_wall ? max(slope_detail, 0.5) : slope_detail));
+    if (sky_on && !lighting_view) {
+        float far_puddle;
+        float far_covered;
+        weather_surface(sky, world, 0.0, albedo, far_rough, far_metal, far_n, vn, far_pixel, far_puddle, far_covered);
+        // (No normal map's spread out here to widen a wet film's highlight: on the
+        // voxels' stepped tops it would be a hard glint that crawls.)
+        far_rough = max(far_rough, 0.3);
+    }
+    float3 spec_weight;
+    float3 spec_light;
+    float3 far_diffuse;
+    float3 color = shade(extras, f, world, far_n, albedo, far_rough, far_metal, float3(0.0, 0.0, 0.0), 0.0,
+                         sun, bounce, float4(0.0, 0.0, 0.0, 0.0), 0.0, wood_sky,
+                         float3(0.0, 0.0, 0.0),
+                         float3(0.0, 0.0, 0.0), one_lobe(), spec_weight, spec_light, far_diffuse);
+    // A voxel's flat face mirrors the sky and the sun at a skimming view as a pond
+    // would; a wood's leaves, each its own way up and in each other's shade, far less
+    // (k_wood_sheen of it: with all of it a dark wood's far tiles were grey and pale
+    // beside its trees drawn, with none dark and flat).
+    if (wood) {
+        color = lerp(far_diffuse, color, thin ? k_thin_sheen : k_wood_sheen);
+    }
+    float far_through = 1.0;
+    if (sky_on) {
+        color = under_sky_lit(sky, extras, f, color, dir, t, pixel, far_through);
+    }
+    if (far_woods_view) {
+        const float3 tint = !wood ? float3(1.0, 0.0, 1.0) : on_wall ? float3(1.0, 0.5, 0.0)
+                          : on_crown ? float3(1.0, 0.0, 0.0)
+                          : woods.w < -1.5 ? float3(1.0, 1.0, 0.0) : float3(0.0, 0.3, 1.0);
+        color = lerp(color, tint * max(luminance(color), 0.05) * 3.0, 0.6);
+    }
+    return float4(min(apply_dust(extras, f, color, dir, t, far_through), float3(60000.0, 60000.0, 60000.0)), t);
+}
+
+// A stand-in drawn as a mesh (straddling the distance, moving, or not in the voxel world yet): its own
+// voxels must not cover it. An always-mesh instance has none, and the stand-ins on it (trees on a terrain
+// tile) must still show. (xyz its middle, w its radius; -1: nothing to skip.)
+float4 far_skip(Extras extras, Hit s) {
+    return !s.always_mesh && s.radius <= extras.far_radius ? float4(s.center, s.radius) : float4(0.0, 0.0, 0.0, -1.0);
+}
+
+// How far off anything of an instance can be, metres from the camera (over what moves it: sway, a pose).
+float far_reach(Instance inst) {
+    const float4 bounds = load_mesh(read_buffer(push.meshes), push.mesh_offset + inst.mesh * k_mesh_bytes).bounds;
+    return length(to_world(inst, bounds.xyz)) + bounds.w * inst.max_scale * 1.5;
+}
+
+// ps_glass's surfaces are not the pixel's own of the visibility buffer, which cs_far marches to.
+static bool g_glass_pass = false;
+
+// Whether the far field's voxels (cs_far's `far`) stand in front of a surface of this pixel: always when
+// it is the one marched to (a below 0: the pixel's own was); with multisampling the march went to the
+// pixel's furthest.
+bool far_covers(Extras extras, float4 far, bool hit, Hit s, float3 dir, bool own) {
+    const float mesh_t = hit ? length(s.world) : 3.0e38;
+    if (far.a == 0.0 || !(mesh_t > extras.far_start)) {
+        return false;
+    }
+    if (!hit || (far.a < 0.0 && own && !g_glass_pass)) {
+        return true;
+    }
+    // (Kept as a half, a two thousandth off: a little room for it.)
+    const float t = abs(far.a);
+    const float4 skip = far_skip(extras, s);
+    return t * (1.0 - 1.0 / 1024.0) <= mesh_t && !(skip.w > 0.0 && length(dir * t - skip.xyz) < skip.w - t / 1024.0);
+}
+
 // What one surface in a pixel shows: `vis` its triangle (x 0: nothing
 // drawn) and `s` what surface_at made of it, seen along `position` (the
 // pixel's middle, or one of its samples). `own`: the pixel's own surface
@@ -2105,9 +2250,6 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     const uint2 pixel = uint2(position.xy);
     const bool hit = vis.x != 0;
     float variance = normal_change;
-    // The far field: past far_start the meshes are left out (the CPU drops
-    // instances wholly beyond it) and the voxel world stands in, in front
-    // of whatever mesh is drawn there (lit views only).
     const bool lighting_view = f.debug_view == k_view_lighting;
     const bool far_woods_view = f.debug_view == k_view_far_woods;
     const bool parts_view = f.debug_view == k_view_diffuse || f.debug_view == k_view_specular || f.debug_view == k_view_bounce;
@@ -2128,106 +2270,11 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     w.stand_ins = 1u; // the far field: only what the CPU left out (meshes drawn keep their own look)
     w.lamps = extras.gi_lamps;
     w.lamps_on = extras.gi_on != 0u ? extras.gi_lamps_on : 0u;
+    // (The far field's voxels, where they stand in front: far_light.)
     if (lit_path && extras.far_on != 0) {
-        const float mesh_t = hit ? length(s.world) : 3.0e38;
-        // A stand-in drawn as a mesh (straddling the distance, moving, or
-        // not in the voxel world yet): its own voxels must not cover it.
-        // An always-mesh instance has none, and the stand-ins on it (trees
-        // on a terrain tile) must still show.
-        const float4 skip = hit && !s.always_mesh && s.radius <= extras.far_radius ? float4(s.center, s.radius)
-                                                            : float4(0.0, 0.0, 0.0, -1.0);
-        if (mesh_t > extras.far_start) {
-            const float2 ndc = float2((position.x / f.width) * 2.0 - 1.0, 1.0 - (position.y / f.height) * 2.0);
-            const float3 dir = normalize(f.ray_x.xyz * ndc.x + f.ray_y.xyz * ndc.y + f.ray_z.xyz);
-            float t;
-            uint packed;
-            uint hit_at;
-            float4 woods;
-            if (march_voxels_woods(w, dir, extras.far_start, mesh_t, skip, t, packed, hit_at, woods)) {
-                const float3 world = dir * t;
-                const float3 vn = seen_normal(packed, dir);
-                const float far_pixel = t * 2.0 / max(f.p11 * f.height, 1e-6);
-                // (4 taps: a far wood's shadows are coarse texels already.)
-                float sun = sun_visibility(extras.shadows, world, vn, f.sun_direction.xyz, far_pixel * shown_pixels(f), false, false);
-                if (sky_on) {
-                    sun *= cloud_shadow(sky, world);
-                }
-                // A far wood (a cut voxel) is lit by the sky as trees are, never by the light word of
-                // the voxel met: those differ voxel to voxel (lit on the wood's top, next to none
-                // deeper in, unlit ones not yet lit), a checker of cubes. On a crown carved in its
-                // top: its normal, and the sky's light and its colour less down its sides and
-                // between crowns; met through its side or from inside (where the trees drawn end,
-                // at a clearing, a step between columns): as under trees.
-                const bool wood = cut_voxel(packed);
-                // On a crown (carved at its top), or on a wall of leaves (a side face: crowns
-                // standing out of it, lit a little less than a top's).
-                const bool on_wall = wood && woods.w < -2.0;
-                const bool on_crown = wood && (woods.w >= 0.0 || on_wall);
-                const bool thin = wood && cut_keep(packed) < 1.0;
-                // (Crowns smaller than a few pixels are taken as their mean, their normal as the
-                // wood's: no sparkle of light and dark crowns far out.)
-                const float crown_detail = saturate(k_crown_size / (4.0 * far_pixel) - 0.5);
-                // (Their slopes sooner: by a pixel's reach along the ground, long where the view
-                // skims the wood.)
-                // (Not to level: a wood with no relief at all is flat paint. To a part of them, from
-                // a reach of one crown to three.)
-                const float reach = far_pixel / max(abs(dir.y), 0.05);
-                const float slope_detail = crown_detail * lerp(k_crown_relief, 1.0, saturate(1.5 - reach / (2.0 * k_crown_size)));
-                const float crown_h = lerp(k_crown_mean, on_wall ? -2.0 - woods.w : woods.w, crown_detail);
-                const float wood_sky = !wood ? 1.0 : on_crown ? lerp(k_among_trees, on_wall ? k_wall_sky : 1.0, crown_h)
-                                     : woods.w < -1.5 ? k_among_trees : 1.0;
-                // The voxel's own light word.
-                float4 bounce = float4(0.0, 0.0, 0.0, 0.0);
-                if (extras.gi_on != 0 && !wood) {
-                    const uint slot = hit_slot(hit_at, packed, -dir); // (a thin voxel: the face seen)
-                    const uint lw = write_buffer(extras.gi_light).Load(slot * 4);
-                    // (With the lamps' light on it: no lamp lights the far field itself.)
-                    bounce = light_lit(lw) ? float4(unpack_light(lw) + voxel_lamp(w, slot), 1.0) : bounce;
-                }
-                float3 albedo = lighting_view ? k_lighting_albedo : unpack_color(packed);
-                if (on_crown && !lighting_view) {
-                    albedo *= lerp(thin ? k_thin_foot : k_crown_foot, 1.0, crown_h);
-                }
-                if (thin && on_crown) {
-                    sun *= lerp(k_thin_shade, 1.0, smoothstep(0.0, k_thin_lit, crown_h));
-                }
-                float far_rough = k_far_roughness;
-                float far_metal = 0.0;
-                float3 far_n = !on_crown ? vn : normalize(lerp(vn, woods.xyz, on_wall ? max(slope_detail, 0.5) : slope_detail));
-                if (sky_on && !lighting_view) {
-                    float far_puddle;
-                    float far_covered;
-                    weather_surface(sky, world, 0.0, albedo, far_rough, far_metal, far_n, vn, far_pixel, far_puddle, far_covered);
-                    // (No normal map's spread out here to widen a wet film's highlight: on the
-                    // voxels' stepped tops it would be a hard glint that crawls.)
-                    far_rough = max(far_rough, 0.3);
-                }
-                float3 spec_weight;
-                float3 spec_light;
-                float3 far_diffuse;
-                float3 color = shade(extras, f, world, far_n, albedo, far_rough, far_metal, float3(0.0, 0.0, 0.0), 0.0,
-                                     sun, bounce, float4(0.0, 0.0, 0.0, 0.0), 0.0, wood_sky,
-                                     float3(0.0, 0.0, 0.0),
-                                     float3(0.0, 0.0, 0.0), one_lobe(), spec_weight, spec_light, far_diffuse);
-                // A voxel's flat face mirrors the sky and the sun at a skimming view as a pond
-                // would; a wood's leaves, each its own way up and in each other's shade, far less
-                // (k_wood_sheen of it: with all of it a dark wood's far tiles were grey and pale
-                // beside its trees drawn, with none dark and flat).
-                if (wood) {
-                    color = lerp(far_diffuse, color, thin ? k_thin_sheen : k_wood_sheen);
-                }
-                float far_through = 1.0;
-                if (sky_on) {
-                    color = under_sky_lit(sky, extras, f, color, dir, t, pixel, far_through);
-                }
-                if (far_woods_view) {
-                    const float3 tint = !wood ? float3(1.0, 0.0, 1.0) : on_wall ? float3(1.0, 0.5, 0.0)
-                                      : on_crown ? float3(1.0, 0.0, 0.0)
-                                      : woods.w < -1.5 ? float3(1.0, 1.0, 0.0) : float3(0.0, 0.3, 1.0);
-                    color = lerp(color, tint * max(luminance(color), 0.05) * 3.0, 0.6);
-                }
-                return lit_output(apply_dust(extras, f, color, dir, t, far_through));
-            }
+        const float4 far = read_texture(extras.far_light).Load(int3(int2(pixel), 0));
+        if (far_covers(extras, far, hit, s, view_dir, own)) {
+            return lit_output(far.rgb);
         }
     }
     if (!hit) {
@@ -3071,6 +3118,7 @@ float4 ps_mirror(float4 position : SV_Position) : SV_Target {
 
 [shader("pixel")]
 float4 ps_glass(float4 position : SV_Position) : SV_Target {
+    g_glass_pass = true;
     const int2 pixel = int2(position.xy);
     Texture2D<float4> light = read_texture(push.behind);
     const float4 behind = light.Load(int3(pixel, 0));
@@ -3462,6 +3510,74 @@ void sun_of_pixel(uint3 id, bool view) {
                            ? sun_visibility(extras.shadows, s.shadow_world, -surface_n, l, pixel_size, true, true, steepest)
                            : 1.0;
     target[pixel] = uint2(asuint(sun), asuint(back));
+}
+
+// The far field's light, a pixel each (far_light; the target, rgba16_float, in ps_glass's `behind`): to the
+// surface drawn, or with multisampling to the furthest of the pixel's, before which shading looks what of
+// it stands in front of each (far_covers).
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_far(uint3 id : SV_DispatchThreadID) {
+    const Frame f = load_frame(push.frame, push.frame_offset);
+    const uint2 pixel = id.xy;
+    if (any(pixel >= uint2(uint(f.width), uint(f.height)))) {
+        return;
+    }
+    const Extras extras = load_extras(push.extras, push.extras_offset);
+    const float2 ndc = float2(((float(pixel.x) + 0.5) / f.width) * 2.0 - 1.0, 1.0 - ((float(pixel.y) + 0.5) / f.height) * 2.0);
+    const float3 ray = f.ray_x.xyz * ndc.x + f.ray_y.xyz * ndc.y + f.ray_z.xyz;
+    float mesh_t = 0.0;
+    float4 skip = float4(0.0, 0.0, 0.0, -1.0);
+    bool to_own = true;
+    const uint2 vis = read_texture_uint2(push.vis).Load(int3(int2(pixel), 0));
+    if (vis.x == 0u) {
+        mesh_t = 3.0e38;
+    } else {
+        // (By its drawn depth first, a quarter nearer than it is at most (a laid mesh's, k_laid_most):
+        // most pixels are near, and stop here.)
+        const float ahead = f.near_plane / max(read_texture_float(push.depth).Load(int3(int2(pixel), 0)), 1.0e-9);
+        if (ahead * length(ray) > extras.far_start * 0.7) {
+            const Hit s = surface_at(f, extras, float4(float2(pixel) + 0.5, 0.5, 1.0), vis);
+            mesh_t = length(s.world);
+            skip = far_skip(extras, s);
+        }
+    }
+    const uint groups = extras.sample_groups != k_no_texture ? read_texture_uint(extras.sample_groups).Load(int3(int2(pixel), 0)) : 0u;
+    if (groups != 0u && mesh_t < 3.0e38) {
+        Texture2DMS<uint2> samples = read_texture_ms_uint2(extras.sample_vis);
+        [loop] for (uint g = 0u; g < 3u; ++g) {
+            if (group_samples(groups, g) == 0u) {
+                continue;
+            }
+            const int at = int(group_sample(groups, g));
+            const uint2 v = samples.Load(int2(pixel), at);
+            if (v.x == 0u) {
+                mesh_t = 3.0e38;
+                skip.w = -1.0;
+                to_own = false;
+                break;
+            }
+            // (Only one of an instance that reaches so far.)
+            const uint instance = read_buffer(push.visible).Load(push.visible_offset + (v.x - 1u) * 8u);
+            const Instance inst = load_instance(read_buffer(push.instances), push.instance_offset + instance * k_instance_bytes);
+            if (!(far_reach(inst) > extras.far_start)) {
+                continue;
+            }
+            const Hit h = surface_at(f, extras, float4(float2(pixel) + 0.5 + samples.GetSamplePosition(at), 0.5, 1.0), v);
+            const float far = length(h.world);
+            if (far > mesh_t) {
+                mesh_t = far;
+                skip = far_skip(extras, h);
+                to_own = false;
+            }
+        }
+    }
+    float4 light = float4(0.0, 0.0, 0.0, 0.0);
+    if (mesh_t > extras.far_start) {
+        light = far_light(f, extras, pixel, normalize(ray), mesh_t, skip);
+        light.a = to_own ? -light.a : light.a;
+    }
+    write_texture(push.behind)[pixel] = light;
 }
 
 [shader("compute")]

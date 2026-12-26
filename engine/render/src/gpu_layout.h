@@ -816,7 +816,8 @@ struct ResolveExtras {
     // The camera's place wrapped at k_grime_wrap metres (each axis 0 to k_grime_wrap): grime's
     // blotches laid in the world (camera-relative + this) stay put as the camera moves.
     float grime_place[3];
-    float grime_pad;
+    // The far field's light from its own pass (resolve.slang's cs_far), the frame's size (far_on 0: none).
+    u32 far_light;
 };
 static_assert(sizeof(ResolveExtras) == 632);
 static_assert(offsetof(ResolveExtras, shore_on) == 568);

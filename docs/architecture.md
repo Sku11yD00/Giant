@@ -495,6 +495,21 @@ an offline cooker can use it without a device.
   doubled the software renderer's frame time (the Windows CI gates). No history; timed as
   "contact shadows"; `RenderStats::contact_shadows`; MCP
   `set_render_settings`.
+- **The far field's pass.** Past `far_field_distance` the voxel world
+  stands in for the meshes left out (`march_voxels_woods`). A compute
+  pass (`resolve.slang`'s `cs_far`, timed as "far field", after "air
+  light"; only while a far field is marched) marches it once a pixel, to
+  the surface drawn there or, with multisampling, the furthest of the
+  pixel's, lights and fogs what it meets (`far_light`), and writes that
+  light and its distance to an rgba16_float target the frame's size (66 MB
+  at 4K). Shading, the edge pass and glass show it where it stands in front
+  of their surface (`far_covers`). Inside shading it was 88 KB of 464.
+- **Shader sizes.** WARP, the software card Windows CI draws with, loses
+  its device on a shader of about 592,000 bytes of DXIL, without saying
+  why. The build stops at any over 524,288 (`cmake/embed_file.cmake`), with
+  its name and size. The way out is a pass of its own for a part that needs
+  little from the rest: the sun's shadows (`cs_sun`), bounce light
+  (`cs_bounce`), the terrain's layers, the far field (`cs_far`).
 - **Terrain layers (photoreal part 5a).** A material with
   `Material::terrain` is shaded from `FrameInput::terrain_layers` (up to
   8; `gpu::Material` grew to 64 bytes for its flags). A full-size compute

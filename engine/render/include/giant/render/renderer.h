@@ -3221,6 +3221,10 @@ private:
     // The sun's shadows in a pass of their own (resolve.slang's cs_sun).
     rhi::PipelineHandle m_sun_pass;
     rhi::PipelineHandle m_sun_view_pass; // (the shadow views')
+    // The far field's light in a pass of its own (resolve.slang's cs_far).
+    rhi::PipelineHandle m_far_pass;
+    rhi::TextureHandle m_far_light;
+    bool m_far_failed = false; // no memory for it at this size
     rhi::TextureHandle m_sun_shadow;
     // The edge pass (RenderSettings::edge_pass): resolve.slang's cs_edge_* and cs_edges, their
     // buffer (gpu::ResolveExtras::edges; made when first wanted, by the frame's size) and the

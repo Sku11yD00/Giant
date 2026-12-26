@@ -3595,6 +3595,44 @@ GIANT_TEST("render: d3d12 a far wood, met from above, through its side or from i
         std::printf("far wood under its top in the far_woods view, from z %.0f: red %d, green %d\n", from, red, green);
         GIANT_CHECK(from > 10.0 ? red > green && green > red / 4 : green > red);
     }
+    // A post close by, before the wood (multisampled: at its edges the pixel's own surface or another of
+    // its is the far field's, whose light comes from one march a pixel): nowhere lighter or darker than
+    // the picture without multisampling is right around, so no hole and no ring along the post.
+    std::vector<Instance> post(1);
+    post[0].mesh = renderer->builtin(BuiltinMesh::cube);
+    post[0].position = DVec3{32.05, 6.4, 14.0};
+    post[0].rotation = quat_from_axis_angle({0.0f, 0.0f, 1.0f}, 0.3f);
+    post[0].scale = {0.2f, 0.9f, 0.2f};
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.7f, 0.1f, 0.1f};
+    frame.instances = post;
+    frame.materials = materials;
+    const auto single = draw(4);
+    frame.settings.multisampling = true;
+    for (const bool edges : {true, false}) { // (the others shaded in the edge pass, then in shading itself)
+        frame.settings.edge_pass = edges;
+        const auto smooth = draw(4);
+        GIANT_CHECK(single.size() == size && smooth.size() == size);
+        int mixed = 0, worst = 0;
+        for (u32 y = 1; y + 1 < k_h && smooth.size() == size && single.size() == size; ++y) {
+            for (u32 x = 1; x + 1 < k_w; ++x) {
+                for (usize c = 0; c < 3; ++c) {
+                    int least = 255, most = 0;
+                    for (u32 k = 0; k < 9; ++k) {
+                        const int v = single[(usize{y + k / 3 - 1} * k_w + x + k % 3 - 1) * 4 + c];
+                        least = std::min(least, v);
+                        most = std::max(most, v);
+                    }
+                    const usize at = (usize{y} * k_w + x) * 4 + c;
+                    worst = std::max({worst, least - int{smooth[at]}, int{smooth[at]} - most});
+                    if (c == 0 && std::abs(int{smooth[at]} - int{single[at]}) > 12) ++mixed;
+                }
+            }
+        }
+        std::printf("far wood behind a post, edge pass %s: %d mixed pixels, at most %d outside what is around them\n",
+                    edges ? "on" : "off", mixed, worst);
+        GIANT_CHECK(renderer->last_stats().far_field && mixed > 10 && worst <= 8);
+    }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);
