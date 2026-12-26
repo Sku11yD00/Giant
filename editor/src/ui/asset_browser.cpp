@@ -416,6 +416,17 @@ void AssetBrowser::folder_menu(const std::string& folder) {
             m_rename_path = folder;
             m_open_rename = true;
         }
+        // (Modular pieces: their roles from their files' names, the module measured.)
+        if (!folder.empty() && m_state.assets != nullptr && ImGui::MenuItem("Make a building set")) {
+            const std::filesystem::path path = m_state.assets->index().root / path_from_utf8(folder);
+            const std::string name = path_to_utf8(path.filename());
+            const bool taken = std::any_of(m_state.scene.building_sets.begin(), m_state.scene.building_sets.end(),
+                                           [&](const world::BuildingSet& b) { return b.name == name; });
+            run("make_building_set", {{"name", name}, {"folder", path_to_utf8(path)}, {"replace", taken}});
+            run("show_panel", {{"name", "Building"}});
+        }
+        item_help("Make a building set", "A building set of the modular pieces in this folder, each given a role from its file's name "
+                                         "(Wall, Corner, Window, Door, Floor, Roof, Stairs...). Change roles on the Building panel.");
         ImGui::EndPopup();
     }
 }

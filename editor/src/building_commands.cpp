@@ -24,6 +24,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <set>
 #include <memory>
@@ -1061,6 +1062,69 @@ CommandResult place_pieces(EditorState& state, CommandContext& context, const st
 
 } // namespace
 
+const std::vector<const BuildingPiece*>& PieceLookup::pieces_for(const BuildingSet& set, BuildingRole role) {
+    const auto key = std::make_pair(&set, role);
+    auto at = m_pieces.find(key);
+    if (at == m_pieces.end()) at = m_pieces.emplace(key, world::pieces_of(set, role)).first;
+    return at->second;
+}
+
+namespace {
+
+// The set piece whose kit is `base`: a set's own kit by name, a mesh piece's by its file and the name placing
+// gives it ("<set>: <role> <file>", maybe numbered). Several (one kit for two roles): the one whose role the
+// thing is named after, else the first.
+std::optional<PlacedPiece> find_piece(const world::Scene& scene, PieceLookup& lookup, const std::string& base, const std::string& mesh,
+                                      const std::string& named) {
+    std::optional<PlacedPiece> first;
+    for (const BuildingSet& set : scene.building_sets) {
+        for (usize r = 0; r < world::k_building_role_count; ++r) {
+            const auto role = static_cast<BuildingRole>(r);
+            const std::vector<const BuildingPiece*>& choices = lookup.pieces_for(set, role);
+            for (usize v = 0; v < choices.size(); ++v) {
+                const BuildingPiece& p = *choices[v];
+                const bool same = !p.kit.empty() ? p.kit == base
+                                                 : !mesh.empty() && p.mesh == mesh &&
+                                                       base.starts_with(kit_name(set.name, std::string(world::to_string(role)) + " " + stem_of(p.mesh)));
+                if (!same) continue;
+                const PlacedPiece of{&set, role, v, {1.0f, 1.0f, 1.0f}};
+                if (named == world::to_string(role)) return of;
+                if (!first) first = of;
+            }
+        }
+    }
+    return first;
+}
+
+} // namespace
+
+std::optional<PlacedPiece> building_piece_of(const world::Scene& scene, const world::Entity& e, PieceLookup* lookup) {
+    if (e.shape != world::Shape::kit || scene.building_sets.empty()) return std::nullopt;
+    PieceLookup own;
+    PieceLookup& l = lookup != nullptr ? *lookup : own;
+    const world::Kit* kit = scene.find_kit(e.kit);
+    // (A cut kit is a copy: its mesh is the piece's.)
+    const std::string mesh = kit != nullptr && kit->pieces.size() == 1 ? kit->pieces[0].mesh : std::string();
+    // The whole name first; else a cut of a piece's kit, read back only when it names itself again.
+    std::optional<PlacedPiece> of = find_piece(scene, l, e.kit, mesh, e.name);
+    if (of) return of;
+    const usize at = e.kit.rfind(" cut ");
+    if (at == std::string::npos) return std::nullopt;
+    const std::string base = e.kit.substr(0, at);
+    const char* tail = e.kit.c_str() + at + 5;
+    float x = 0.0f, y = 1.0f, z = 1.0f;
+    char rest = 0;
+    const int n = std::sscanf(tail, "%f %f %f%c", &x, &y, &z, &rest);
+    if (n != 1 && n != 3) return std::nullopt;
+    char again[64];
+    if (n == 1) std::snprintf(again, sizeof again, " cut %.4f", static_cast<double>(x));
+    else std::snprintf(again, sizeof again, " cut %.4f %.4f %.4f", static_cast<double>(x), static_cast<double>(y), static_cast<double>(z));
+    if (std::string_view(tail - 5) != again) return std::nullopt;
+    of = find_piece(scene, l, base, mesh, e.name);
+    if (of) of->by = {x, y, z};
+    return of;
+}
+
 void register_building_commands(ai::CommandRegistry& registry, EditorState& state) {
     add(registry,
         {"make_building_set",
@@ -1212,6 +1276,57 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
              return CommandResult::success(std::move(out));
          }});
 
+    const std::function<CommandResult(const Json&, CommandContext&)> grey_box_run =
+[&state](const Json& args, CommandContext& context) {
+        BuildingSet set;
+        set.name = args.value("name", std::string("grey box"));
+        set.width = args.value("width", 4.0f);
+        set.height = args.value("height", 3.0f);
+        set.thickness = args.value("thickness", 0.2f);
+        std::vector<BuildingSet> sets = state.scene.building_sets;
+        BuildingSet* existing = find_set(sets, set.name);
+        if (existing == nullptr && sets.size() >= world::k_max_building_sets) {
+            return CommandResult::failure("there are 256 building sets already (the most): remove one");
+        }
+        if (existing != nullptr && !args.value("replace", false)) {
+            return CommandResult::failure("a building set named \"" + set.name + "\" exists; give replace: true to make it anew");
+        }
+        auto kits = std::make_shared<std::vector<world::Kit>>();
+        auto before = std::make_shared<KitsBefore>();
+        for (auto& [role, kit] : grey_box_kits(set.name, set.width, set.height, set.thickness)) {
+            kit.name = kit_name(set.name, world::to_string(role));
+            if (kit.pieces.size() > world::k_max_kit_pieces) {
+                return CommandResult::failure("the module is too big for a kit's blocks: make it smaller");
+            }
+            set.pieces.push_back({role, std::string(), kit.name, 1.0f});
+            const world::Kit* had = state.scene.find_kit(kit.name);
+            const bool own = existing != nullptr && std::any_of(existing->pieces.begin(), existing->pieces.end(),
+                                                                [&](const BuildingPiece& p) { return p.kit == kit.name; });
+            if (had != nullptr && !own) {
+                return CommandResult::failure("a kit named \"" + kit.name + "\" is already something else: give the set another name");
+            }
+            before->kits.emplace_back(kit.name, had != nullptr ? std::optional<world::Kit>(*had) : std::nullopt);
+            kits->push_back(std::move(kit));
+        }
+        if (existing != nullptr) *existing = set;
+        else sets.push_back(set);
+        // (Only its own kits are kept for undo, not every kit of the scene.)
+        auto sets_before = std::make_shared<std::vector<BuildingSet>>(state.scene.building_sets);
+        auto sets_after = std::make_shared<std::vector<BuildingSet>>(std::move(sets));
+        put_kits(state.scene, *kits);
+        state.scene.building_sets = *sets_after;
+        context.record(scene_change(
+            state,
+            [&state, before, sets_before] {
+                before->put_back(state.scene);
+                state.scene.building_sets = *sets_before;
+            },
+            [&state, kits, sets_after] {
+                put_kits(state.scene, *kits);
+                state.scene.building_sets = *sets_after;
+            }));
+        return CommandResult::success(set_json(set));
+    };
     add(registry,
         {"make_grey_box_set",
          "Makes a grey-box building set to block out buildings before any art exists: breakable kits of concrete "
@@ -1230,56 +1345,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                 {"thickness", number_schema(0.05, 10)},
                 {"replace", {{"type", "boolean"}}}}}},
          false,
-         [&state](const Json& args, CommandContext& context) {
-             BuildingSet set;
-             set.name = args.value("name", std::string("grey box"));
-             set.width = args.value("width", 4.0f);
-             set.height = args.value("height", 3.0f);
-             set.thickness = args.value("thickness", 0.2f);
-             std::vector<BuildingSet> sets = state.scene.building_sets;
-             BuildingSet* existing = find_set(sets, set.name);
-             if (existing == nullptr && sets.size() >= world::k_max_building_sets) {
-                 return CommandResult::failure("there are 256 building sets already (the most): remove one");
-             }
-             if (existing != nullptr && !args.value("replace", false)) {
-                 return CommandResult::failure("a building set named \"" + set.name + "\" exists; give replace: true to make it anew");
-             }
-             auto kits = std::make_shared<std::vector<world::Kit>>();
-             auto before = std::make_shared<KitsBefore>();
-             for (auto& [role, kit] : grey_box_kits(set.name, set.width, set.height, set.thickness)) {
-                 kit.name = kit_name(set.name, world::to_string(role));
-                 if (kit.pieces.size() > world::k_max_kit_pieces) {
-                     return CommandResult::failure("the module is too big for a kit's blocks: make it smaller");
-                 }
-                 set.pieces.push_back({role, std::string(), kit.name, 1.0f});
-                 const world::Kit* had = state.scene.find_kit(kit.name);
-                 const bool own = existing != nullptr && std::any_of(existing->pieces.begin(), existing->pieces.end(),
-                                                                     [&](const BuildingPiece& p) { return p.kit == kit.name; });
-                 if (had != nullptr && !own) {
-                     return CommandResult::failure("a kit named \"" + kit.name + "\" is already something else: give the set another name");
-                 }
-                 before->kits.emplace_back(kit.name, had != nullptr ? std::optional<world::Kit>(*had) : std::nullopt);
-                 kits->push_back(std::move(kit));
-             }
-             if (existing != nullptr) *existing = set;
-             else sets.push_back(set);
-             // (Only its own kits are kept for undo, not every kit of the scene.)
-             auto sets_before = std::make_shared<std::vector<BuildingSet>>(state.scene.building_sets);
-             auto sets_after = std::make_shared<std::vector<BuildingSet>>(std::move(sets));
-             put_kits(state.scene, *kits);
-             state.scene.building_sets = *sets_after;
-             context.record(scene_change(
-                 state,
-                 [&state, before, sets_before] {
-                     before->put_back(state.scene);
-                     state.scene.building_sets = *sets_before;
-                 },
-                 [&state, kits, sets_after] {
-                     put_kits(state.scene, *kits);
-                     state.scene.building_sets = *sets_after;
-                 }));
-             return CommandResult::success(set_json(set));
-         }});
+         grey_box_run});
 
     add(registry,
         {"set_building_set",
@@ -1531,6 +1597,60 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
 
     Json building_points = point_list;
     building_points["minItems"] = 3;
+    const std::function<CommandResult(const Json&, CommandContext&)> build_building_run =
+[&state, points_of, result, too_many](const Json& args, CommandContext& context) {
+        const BuildingSet* set = find_set(state.scene.building_sets, args["set"].get<std::string>());
+        if (set == nullptr) return CommandResult::failure("no building set named \"" + args["set"].get<std::string>() + "\"");
+        const std::vector<DVec3> points = points_of(args["points"]);
+        if (args.contains("storeys") && args.contains("height")) return CommandResult::failure("give storeys or height, not both");
+        // As many storeys as fit in `height` (at least one).
+        const usize storeys = args.contains("height")
+                                  ? std::clamp<usize>(static_cast<usize>(std::floor(args["height"].get<double>() / static_cast<double>(set->height) + 1e-6)), 1, 50)
+                                  : args.value("storeys", usize{1});
+        if (too_many(*set, points, true)) {
+            return CommandResult::failure("more than 20,000 pieces: build it in parts");
+        }
+        const std::string roof_name = args.value("roof", std::string("auto"));
+        const RoofKind roof = roof_name == "none" ? RoofKind::none : roof_name == "flat" ? RoofKind::flat
+                              : roof_name == "gable"                       ? RoofKind::gable
+                                                                           : RoofKind::automatic;
+        // A gable piece's own height (the first one's, when it is a mesh file), to raise it to the roof.
+        double gable_height = 0.0;
+        for (const BuildingPiece& p : set->pieces) {
+            if (p.role != BuildingRole::gable || p.mesh.empty() || state.meshes == nullptr) continue;
+            if (const MeshLibrary::Loaded m = state.meshes->load(p.mesh); m.mesh != nullptr && m.mesh->box_max.y > m.mesh->box_min.y) {
+                gable_height = static_cast<double>(m.mesh->box_max.y - m.mesh->box_min.y);
+            }
+            break;
+        }
+        // Stairs switch back in a well of one tile, so a set's stairs must climb along x within a module and
+        // take at most half of it across (as the grey box's): a mesh flight that does not is left out (said).
+        bool stairs = args.value("stairs", true);
+        std::string no_stairs;
+        for (const BuildingPiece& p : set->pieces) {
+            if (!stairs || p.role != BuildingRole::stairs || p.mesh.empty() || state.meshes == nullptr) continue;
+            const MeshLibrary::Loaded m = state.meshes->load(p.mesh);
+            if (m.mesh == nullptr) continue; // (placing says why)
+            const float along = m.mesh->box_max.x - m.mesh->box_min.x;
+            const float across = m.mesh->box_max.z - m.mesh->box_min.z;
+            if (along > set->width * 1.05f || across > set->width * 0.55f) {
+                stairs = false;
+                no_stairs = stem_of(p.mesh) + " is not a flight half a module wide climbing along x within one module";
+            }
+        }
+        const BuildingPlan plan = plan_building(*set, points, storeys, args.value("floors", true), roof,
+                                                args.value("pitch", k_default_roof_pitch), k_max_placed, gable_height,
+                                                args.value("windows", usize{2}), args.value("door", true), stairs);
+        if (!plan.problem.empty()) return CommandResult::failure(plan.problem);
+        if (plan.places.empty()) return CommandResult::failure("the outline makes nothing (too small, or all in one place)");
+        CommandResult r = result(place_pieces(state, context, set->name, plan.places), plan.cut);
+        if (r.ok) {
+            r.value["roof"] = plan.roof == RoofKind::gable ? "gable" : plan.roof == RoofKind::flat ? "flat" : "none";
+            r.value["storeys"] = storeys;
+            if (!no_stairs.empty()) r.value["no_stairs"] = no_stairs;
+        }
+        return r;
+    };
     add(registry,
         {"build_building",
          "Builds a whole building from a building set round the outline `points` [[x, y, z], ...] (3 to 1024, "
@@ -1566,59 +1686,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                 {"stairs", {{"type", "boolean"}}},
                 {"height", number_schema(0.1, 1000)}}}},
          false,
-         [&state, points_of, result, too_many](const Json& args, CommandContext& context) {
-             const BuildingSet* set = find_set(state.scene.building_sets, args["set"].get<std::string>());
-             if (set == nullptr) return CommandResult::failure("no building set named \"" + args["set"].get<std::string>() + "\"");
-             const std::vector<DVec3> points = points_of(args["points"]);
-             if (args.contains("storeys") && args.contains("height")) return CommandResult::failure("give storeys or height, not both");
-             // As many storeys as fit in `height` (at least one).
-             const usize storeys = args.contains("height")
-                                       ? std::clamp<usize>(static_cast<usize>(std::floor(args["height"].get<double>() / static_cast<double>(set->height) + 1e-6)), 1, 50)
-                                       : args.value("storeys", usize{1});
-             if (too_many(*set, points, true)) {
-                 return CommandResult::failure("more than 20,000 pieces: build it in parts");
-             }
-             const std::string roof_name = args.value("roof", std::string("auto"));
-             const RoofKind roof = roof_name == "none" ? RoofKind::none : roof_name == "flat" ? RoofKind::flat
-                                   : roof_name == "gable"                       ? RoofKind::gable
-                                                                                : RoofKind::automatic;
-             // A gable piece's own height (the first one's, when it is a mesh file), to raise it to the roof.
-             double gable_height = 0.0;
-             for (const BuildingPiece& p : set->pieces) {
-                 if (p.role != BuildingRole::gable || p.mesh.empty() || state.meshes == nullptr) continue;
-                 if (const MeshLibrary::Loaded m = state.meshes->load(p.mesh); m.mesh != nullptr && m.mesh->box_max.y > m.mesh->box_min.y) {
-                     gable_height = static_cast<double>(m.mesh->box_max.y - m.mesh->box_min.y);
-                 }
-                 break;
-             }
-             // Stairs switch back in a well of one tile, so a set's stairs must climb along x within a module and
-             // take at most half of it across (as the grey box's): a mesh flight that does not is left out (said).
-             bool stairs = args.value("stairs", true);
-             std::string no_stairs;
-             for (const BuildingPiece& p : set->pieces) {
-                 if (!stairs || p.role != BuildingRole::stairs || p.mesh.empty() || state.meshes == nullptr) continue;
-                 const MeshLibrary::Loaded m = state.meshes->load(p.mesh);
-                 if (m.mesh == nullptr) continue; // (placing says why)
-                 const float along = m.mesh->box_max.x - m.mesh->box_min.x;
-                 const float across = m.mesh->box_max.z - m.mesh->box_min.z;
-                 if (along > set->width * 1.05f || across > set->width * 0.55f) {
-                     stairs = false;
-                     no_stairs = stem_of(p.mesh) + " is not a flight half a module wide climbing along x within one module";
-                 }
-             }
-             const BuildingPlan plan = plan_building(*set, points, storeys, args.value("floors", true), roof,
-                                                     args.value("pitch", k_default_roof_pitch), k_max_placed, gable_height,
-                                                     args.value("windows", usize{2}), args.value("door", true), stairs);
-             if (!plan.problem.empty()) return CommandResult::failure(plan.problem);
-             if (plan.places.empty()) return CommandResult::failure("the outline makes nothing (too small, or all in one place)");
-             CommandResult r = result(place_pieces(state, context, set->name, plan.places), plan.cut);
-             if (r.ok) {
-                 r.value["roof"] = plan.roof == RoofKind::gable ? "gable" : plan.roof == RoofKind::flat ? "flat" : "none";
-                 r.value["storeys"] = storeys;
-                 if (!no_stairs.empty()) r.value["no_stairs"] = no_stairs;
-             }
-             return r;
-         }});
+         build_building_run});
 
     add(registry,
         {"swap_building_pieces",
@@ -1638,72 +1706,16 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                 {"variant", {{"type", "integer"}, {"minimum", 0}}}}}},
          false,
          [&state](const Json& args, CommandContext& context) {
-             // Which set, role and variant a kit is (and the cut after it, if any).
-             struct Of {
-                 const BuildingSet* set = nullptr;
-                 BuildingRole role = BuildingRole::wall;
-                 usize variant = 0;
-                 Vec3 by{1.0f, 1.0f, 1.0f};
-             };
-             // (Looked up once a kit name and entity name.)
-             std::unordered_map<std::string, std::optional<Of>> known;
-             std::map<std::pair<const BuildingSet*, BuildingRole>, std::vector<const BuildingPiece*>> pieces;
+             using Of = PlacedPiece;
+             PieceLookup lookup;
              const auto pieces_for = [&](const BuildingSet& set, BuildingRole role) -> const std::vector<const BuildingPiece*>& {
-                 const auto key = std::make_pair(&set, role);
-                 auto at = pieces.find(key);
-                 if (at == pieces.end()) at = pieces.emplace(key, world::pieces_of(set, role)).first;
-                 return at->second;
+                 return lookup.pieces_for(set, role);
              };
-             // The set piece whose kit is `base`: a set's own kit by name, a mesh piece's by its file and the name
-             // placing gives it ("<set>: <role> <file>", maybe numbered). Several (one kit for two roles): the one
-             // whose role the thing is named after, else the first.
-             const auto find_piece = [&](const std::string& base, const std::string& mesh, const std::string& named) -> std::optional<Of> {
-                 std::optional<Of> first;
-                 for (const BuildingSet& set : state.scene.building_sets) {
-                     for (usize r = 0; r < world::k_building_role_count; ++r) {
-                         const auto role = static_cast<BuildingRole>(r);
-                         const std::vector<const BuildingPiece*>& choices = pieces_for(set, role);
-                         for (usize v = 0; v < choices.size(); ++v) {
-                             const BuildingPiece& p = *choices[v];
-                             const bool same = !p.kit.empty() ? p.kit == base
-                                                              : !mesh.empty() && p.mesh == mesh &&
-                                                                    base.starts_with(kit_name(set.name, std::string(world::to_string(role)) + " " + stem_of(p.mesh)));
-                             if (!same) continue;
-                             const Of of{&set, role, v, {1.0f, 1.0f, 1.0f}};
-                             if (named == world::to_string(role)) return of;
-                             if (!first) first = of;
-                         }
-                     }
-                 }
-                 return first;
-             };
+             std::unordered_map<std::string, std::optional<Of>> known;
              const auto piece_of = [&](const world::Entity& e) -> std::optional<Of> {
                  const std::string key = e.kit + '\n' + e.name;
                  if (const auto k = known.find(key); k != known.end()) return k->second;
-                 const world::Kit* kit = state.scene.find_kit(e.kit);
-                 // (A cut kit is a copy: its mesh is the piece's.)
-                 const std::string mesh = kit != nullptr && kit->pieces.size() == 1 ? kit->pieces[0].mesh : std::string();
-                 // The whole name first; else a cut of a piece's kit, read back only when it names itself again.
-                 std::optional<Of> of = find_piece(e.kit, mesh, e.name);
-                 if (!of) {
-                     if (const usize at = e.kit.rfind(" cut "); at != std::string::npos) {
-                         const std::string base = e.kit.substr(0, at);
-                         const char* tail = e.kit.c_str() + at + 5;
-                         float x = 0.0f, y = 1.0f, z = 1.0f;
-                         char rest = 0;
-                         const int n = std::sscanf(tail, "%f %f %f%c", &x, &y, &z, &rest);
-                         if (n == 1 || n == 3) {
-                             char again[64];
-                             if (n == 1) std::snprintf(again, sizeof again, " cut %.4f", static_cast<double>(x));
-                             else std::snprintf(again, sizeof again, " cut %.4f %.4f %.4f", static_cast<double>(x), static_cast<double>(y), static_cast<double>(z));
-                             if (std::string_view(tail - 5) == again) {
-                                 of = find_piece(base, mesh, e.name);
-                                 if (of) of->by = {x, y, z};
-                             }
-                         }
-                     }
-                 }
-                 return known[key] = of;
+                 return known[key] = building_piece_of(state.scene, e, &lookup);
              };
              const std::vector<world::EntityId> ids = args["ids"].get<std::vector<world::EntityId>>();
              std::optional<BuildingRole> to_role;
@@ -1796,6 +1808,36 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
              Json kit_of = Json::object();
              for (const Swap& s : *swaps) kit_of[std::to_string(s.id)] = s.kit;
              return CommandResult::success({{"kits", std::move(kit_of)}, {"kits_made", std::move(kits_made)}, {"swapped", swaps->size()}});
+         }});
+
+    add(registry,
+        {"add_grey_box_building",
+         "Puts a grey-box house at `position` [x, y, z] (the Add menu's Buildings > Grey-box building): the grey-box "
+         "set made first if the scene has none (make_grey_box_set), then build_building round a 12 x 8 m outline on "
+         "its grid centred there, 2 storeys with windows, a door, stairs and a gable roof. One undo step. Returns "
+         "what build_building does, and `id` its first piece.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", {"position"}},
+              {"properties", {{"position", {{"type", "array"}, {"minItems", 3}, {"maxItems", 3}, {"items", {{"type", "number"}}}}}}}},
+         false,
+         [&state, grey_box_run, build_building_run](const Json& args, CommandContext& context) {
+             const std::string name = "grey box";
+             if (find_set(state.scene.building_sets, name) == nullptr) {
+                 const CommandResult made = grey_box_run(Json{{"name", name}}, context);
+                 if (!made.ok) return made;
+             }
+             const BuildingSet* set = find_set(state.scene.building_sets, name);
+             const double w = static_cast<double>(set->width);
+             const auto p = args["position"].get<std::vector<double>>();
+             // (Its corner on the set's grid, the house round the point.)
+             const double x = std::round((p[0] - 1.5 * w) / w) * w;
+             const double z = std::round((p[2] - w) / w) * w;
+             const Json points = Json::array({Json::array({x, p[1], z}), Json::array({x + 3 * w, p[1], z}),
+                                              Json::array({x + 3 * w, p[1], z + 2 * w}), Json::array({x, p[1], z + 2 * w})});
+             CommandResult r = build_building_run(Json{{"set", name}, {"points", points}, {"storeys", 2}}, context);
+             if (r.ok && !r.value["ids"].empty()) r.value["id"] = r.value["ids"][0];
+             return r;
          }});
 }
 

@@ -122,7 +122,7 @@ bool contains_ignoring_case(const std::string& text, const std::string& needle) 
 
 EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, const LogHistory& log)
     : m_commands(commands), m_state(state), m_log(log), m_viewport(commands, state), m_scatter_graph(commands, state), m_timeline(commands, state), m_assets(commands, state), m_quick(commands, state),
-      m_profiler(commands, state) {
+      m_profiler(commands, state), m_building(commands, state) {
     // Every panel, in one list (editor_layout.h): a new one is one more line here (or an add_panel from
     // its own file), and it is in the Window menu, the layouts and list_panels/show_panel by itself.
     EditorLayout& layout = m_state.layout;
@@ -167,6 +167,9 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
         [this] { m_assets.draw(); });
     add(k_log, "Debug", DockSlot::bottom, "Messages, warnings and errors.", [this] { draw_log(); });
     add(k_engine, "Debug", DockSlot::bottom, "Frame times, GPU passes and counts.", [this] { draw_engine(m_frame); });
+    add(BuildingPanel::k_name, "Scene", DockSlot::left_bottom,
+        "Building sets of modular pieces (their roles and module) and what the Build tool's next building gets.",
+        [this] { m_building.draw(); }, false);
     add(ProfilerPanel::k_name, "Debug", DockSlot::bottom,
         "The last 600 frames as bars split by what each was spent on, hitches caught, a frame's phases and GPU passes.",
         [this] { m_profiler.draw(); }, false);
@@ -1005,6 +1008,16 @@ float bar_button_width(const char* icon, const char* label) {
 }
 
 // Between buttons of one group.
+// A narrow arrow beside a toolbar button, opening its options (nobody finds a right-click alone).
+bool bar_arrow(const char* id, std::string_view title, std::string_view about) {
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.0f, 0.0f, 0.0f, 0.0f));
+    const std::string text = std::string(icons::chevron_down) + "##" + id;
+    const bool pressed = ImGui::Button(text.c_str(), ImVec2(ImGui::GetFrameHeight() * 0.6f, ImGui::GetFrameHeight()));
+    ImGui::PopStyleColor();
+    item_help(title, about);
+    return pressed;
+}
+
 float bar_tight() { return ImGui::GetStyle().ItemSpacing.x * 0.35f; }
 
 // A thin upright line between groups, and how wide it is with the room on each side.
@@ -1033,8 +1046,9 @@ constexpr std::array<ToolChoice, 5> k_tools = {{
     {ViewportTool::Kind::rotation, icons::rotate_cw, "Rotation", "Rings on what is picked: drag one to change its rotation.", "E"},
     {ViewportTool::Kind::scale, icons::scale_3d, "Scale", "Boxes on what is picked: drag one to change its scale (bigger or smaller).", "R"},
     {ViewportTool::Kind::build, icons::house, "Build",
-     "Click on the ground to draw walls from a building set, on its grid. Enter or double-click builds; Backspace "
-     "takes a point back, Esc all. Right-click for the set and walls or a room.",
+     "Click on the ground to draw walls or a building's footprint from a building set, on its grid. Enter or "
+     "double-click builds; Backspace takes a point back, Esc all. The arrow beside it for its options. V swaps a "
+     "picked piece for its next variant.",
      "B"},
 }};
 
@@ -1061,8 +1075,11 @@ void EditorPanels::draw_toolbar() {
                 run("set_viewport_tool", {{"tool", tool_name(t.kind)}});
             }
         }
-        // (Right-click Build: which building set, and walls or a room.)
-        if (ImGui::BeginPopupContextItem("build settings")) {
+        // Build's options: the arrow beside it (or a right-click on it) opens them; the rest on the Building panel.
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("build settings");
+        ImGui::SameLine(0.0f, 0.0f);
+        if (bar_arrow("build_arrow", "Build options", "The building set, walls or a whole building, storeys and roof.")) ImGui::OpenPopup("build settings");
+        if (ImGui::BeginPopup("build settings")) {
             if (m_state.scene.building_sets.empty()) {
                 ImGui::TextDisabled("No building sets yet.");
                 if (ImGui::Selectable("Make a grey-box set")) run("make_grey_box_set");
@@ -1079,11 +1096,11 @@ void EditorPanels::draw_toolbar() {
             ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
             if (ImGui::SliderInt("Storeys", &storeys, 1, 50)) run("set_viewport_tool", {{"build_storeys", storeys}});
             bool roofed = tool.build_roof;
-            if (ImGui::Checkbox("Roof (a gable on rectangles, else flat)", &roofed)) run("set_viewport_tool", {{"build_roof", roofed}});
-            float pitch = tool.build_pitch;
-            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.0f);
-            if (ImGui::SliderFloat("Roof pitch", &pitch, 5.0f, 75.0f, "%.0f deg")) run("set_viewport_tool", {{"build_pitch", pitch}});
+            if (ImGui::Checkbox("Roof", &roofed)) run("set_viewport_tool", {{"build_roof", roofed}});
             ImGui::EndDisabled();
+            ImGui::Separator();
+            if (ImGui::Selectable("More...")) run("show_panel", {{"name", BuildingPanel::k_name}});
+            item_help("More", "The Building panel: the sets' pieces and module, roof shape and pitch, windows, door and stairs.");
             ImGui::EndPopup();
         }
         bar_divider();
@@ -1102,10 +1119,21 @@ void EditorPanels::draw_toolbar() {
         if (bar_button(icons::magnet, nullptr, "snap", tool.snap, "Snap",
                        "Place things exactly: moves and drops land on one world grid (the step beside it), pieces click flush with "
                        "the walls, floors and roofs near them, turns land on whole steps. Holding Ctrl while dragging does the "
-                       "opposite. Right-click for the grid's settings.")) {
+                       "opposite. The arrow beside it (or a right-click) for the grid's settings.")) {
             run("set_viewport_tool", {{"snap", !tool.snap}});
         }
-        if (ImGui::BeginPopupContextItem("snap settings")) {
+        if (ImGui::IsItemClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("snap settings");
+        ImGui::SameLine(0.0f, 0.0f);
+        if (bar_arrow("snap_arrow", "Snap options", "Snap to pieces, the grid shown, reach, which point lands on the grid.")) {
+            ImGui::OpenPopup("snap settings");
+        }
+        if (ImGui::BeginPopup("snap settings")) {
+            ImGui::BeginDisabled(m_state.scene.find(m_state.selected) == nullptr);
+            if (ImGui::Selectable("Snap the picked things to the grid")) run("snap_to_grid", {{"ids", {m_state.selected}}});
+            ImGui::EndDisabled();
+            item_help("Snap the picked things to the grid", "Line the picked thing up on the grid now, its turn on whole steps, flush with "
+                                                            "pieces near it (one undo step).");
+            ImGui::Separator();
             if (ImGui::MenuItem("Snap to pieces", nullptr, tool.snap_pieces)) run("set_viewport_tool", {{"snap_pieces", !tool.snap_pieces}});
             item_help("Snap to pieces", "A moved thing clicks flush with the faces of things near it, so modular pieces meet edge to edge.");
             if (ImGui::MenuItem("Show grid", nullptr, tool.show_grid)) run("set_viewport_tool", {{"show_grid", !tool.show_grid}});
@@ -1261,7 +1289,7 @@ void EditorPanels::draw_add_menu() {
     for (const std::string& group : layout.placeable_groups()) {
         ImGui::SeparatorText(group.c_str());
         for (const Placeable& p : layout.placeables()) {
-            if (p.group == group && ImGui::MenuItem(p.name.c_str())) create_ahead(p.args);
+            if (p.group == group && ImGui::MenuItem(p.name.c_str())) create_ahead(p.args, p.command);
         }
     }
     if (!m_state.scene.kits.empty()) {
@@ -2262,15 +2290,16 @@ void EditorPanels::draw_ground_recipe() {
     ImGui::PopID();
 }
 
-void EditorPanels::create_ahead(ai::Json args) {
+void EditorPanels::create_ahead(ai::Json args, const std::string& command) {
     // In front of the camera, so it shows up where the person looks.
     const DVec3 at = ahead_of_camera(m_state.camera, 5.0);
     args["position"] = {at.x, at.y, at.z};
-    const ai::CommandResult result = m_commands.execute("create_entity", args, {});
+    const std::string name = command.empty() ? "create_entity" : command;
+    const ai::CommandResult result = m_commands.execute(name.c_str(), args, {});
     if (result.ok) {
-        run("select_entity", {{"id", result.value["id"]}});
+        if (result.value.contains("id")) run("select_entity", {{"id", result.value["id"]}});
     } else {
-        log_warning("editor", "create_entity: " + result.error);
+        log_warning("editor", name + ": " + result.error);
     }
 }
 

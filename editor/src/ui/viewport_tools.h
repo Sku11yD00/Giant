@@ -128,6 +128,7 @@ private:
         bool roof = true;
         float pitch = 0.0f;
         std::string problem; // why it would not build
+        std::string roof_shape;
     };
     BuildPlan m_build_plan;
 };

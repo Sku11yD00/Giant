@@ -186,6 +186,7 @@ add_executable(giant_editor
   src/ui/scatter_graph_panel.cpp
   src/ui/timeline_panel.cpp
   src/ui/profiler_panel.cpp
+  src/ui/building_panel.cpp
   src/ui/asset_browser.cpp
   src/ui/quick_find.cpp
   src/ui/theme.cpp

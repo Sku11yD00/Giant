@@ -1114,3 +1114,38 @@ GIANT_TEST("building street stress: 20,000 pieces of whole houses build, draw as
     GIANT_CHECK(kits < usize{200}); // cut roof rows and gables in sixteenths: few, shared
     GIANT_CHECK(state.scene.entities().empty());
 }
+
+GIANT_TEST("building editor places: a grey-box house from the Add menu in one undo step, the tool's options for new buildings") {
+    Fixture f;
+    register_viewport_commands(f.commands, f.state);
+    // No set yet: the grey-box set is made, then the house; both go with one undo.
+    const usize steps = f.commands.undo_history().size();
+    const ai::CommandResult r = f.run("add_grey_box_building", {{"position", {10.0, 0.0, 10.0}}});
+    GIANT_CHECK(r.ok);
+    GIANT_CHECK(r.value.contains("id") && r.value["storeys"] == 2 && r.value["roof"] == "gable");
+    GIANT_CHECK(f.state.scene.building_sets.size() == usize{1});
+    usize doors = 0, windows = 0, flights = 0;
+    for (const world::Entity& e : f.state.scene.entities()) {
+        doors += e.name == "door";
+        windows += e.name == "window";
+        flights += e.name == "stairs";
+    }
+    GIANT_CHECK(doors == usize{1} && windows > usize{0} && flights == usize{1});
+    GIANT_CHECK(f.commands.undo_history().size() == steps + 1);
+    GIANT_CHECK(f.commands.undo());
+    GIANT_CHECK(f.state.scene.entities().empty() && f.state.scene.building_sets.empty() && f.state.scene.kits.empty());
+    // Again with the set there: only a house.
+    GIANT_CHECK(f.commands.redo());
+    GIANT_CHECK(f.run("add_grey_box_building", {{"position", {40.0, 0.0, 10.0}}}).ok);
+    GIANT_CHECK(f.state.scene.building_sets.size() == usize{1});
+    // The Build tool's options for new buildings, kept and refused as they should be.
+    const ai::CommandResult t = f.run("set_viewport_tool", {{"build_roof_shape", "flat"}, {"build_windows", 3}, {"build_door", false}, {"build_stairs", false}});
+    GIANT_CHECK(t.ok);
+    GIANT_CHECK(f.state.tool.build_roof_shape == "flat" && f.state.tool.build_windows == 3u && !f.state.tool.build_door && !f.state.tool.build_stairs);
+    GIANT_CHECK(!f.run("set_viewport_tool", {{"build_roof_shape", "hip"}}).ok);
+    GIANT_CHECK(!f.run("set_viewport_tool", {{"build_windows", 17}}).ok);
+    // A piece read back to its set, role and variant (the Building piece card's view of it).
+    const world::Entity& any = f.state.scene.entities().front();
+    const std::optional<PlacedPiece> of = building_piece_of(f.state.scene, any);
+    GIANT_CHECK(of.has_value() && of->set->name == "grey box");
+}

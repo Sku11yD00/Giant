@@ -15,6 +15,7 @@
 #include "scatter_graph_panel.h"
 #include "timeline_panel.h"
 #include "profiler_panel.h"
+#include "building_panel.h"
 #include "asset_browser.h"
 #include "quick_find.h"
 #include "cards.h"
@@ -58,7 +59,8 @@ private:
     void save();            // Ctrl+S: the open world, or asks for a folder to make one
     u64 layout_signature() const; // changes when what is kept of the layout changes
     void draw_outliner();
-    void create_ahead(ai::Json args); // create_entity 5 m in front of the camera, selected
+    // create_entity (or `command`, taking a position and returning an id) 5 m in front of the camera, selected.
+    void create_ahead(ai::Json args, const std::string& command = {});
     void draw_properties();
     void draw_lighting();
     void draw_look(); // the tone mapper and its look, changed live
@@ -100,6 +102,7 @@ private:
     AssetBrowser m_assets;    // the Assets panel
     QuickFind m_quick;        // Ctrl+P's find box and Ctrl+Space's asset drawer
     ProfilerPanel m_profiler; // the Profiler panel: frames as bars, hitches caught
+    BuildingPanel m_building; // the Building panel: building sets and new buildings; the Building piece card
     std::vector<std::string> m_front_tabs; // a fresh layout's front tab in each place, chosen once docked
     u64 m_front_tabs_until = 0;            // (given up after a few frames)
     struct ShownTab {

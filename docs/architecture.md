@@ -13737,7 +13737,20 @@ farthest from the door among those; a stress test of 200 houses of every
 size from 8 x 4 to 24 x 20 m, 2 to 5 storeys and both windings checks that
 every top storey is reached (choosing by distance alone stranded 80 of
 them). A set's mesh stairs must climb along x within a module and be half
-a module wide, else build_building leaves them out and says so. `height` instead of
+a module wide, else build_building leaves them out and says so.
+
+*In the editor.* As the editor map places them: the toolbar's Snap and
+Build each have an arrow beside them opening their options (a right-click
+does too), Snap's with "Snap the picked things to the grid" (snap_to_grid);
+Build's short list ends in "More...", the Building panel (Scene group,
+ui/building_panel.cpp): the building sets (pick, grey box, from a folder,
+module, each piece's role and weight) and every option for new buildings,
+kept on the viewport tool (build_roof_shape, build_windows, build_door,
+build_stairs). The Details card "Building piece" (order 400) shows a picked
+piece's set, role and variant (building_piece_of) and swaps them; the Add
+menu's Buildings > Grey-box building runs add_grey_box_building (the
+grey-box set made first if there is none, one undo step; Placeable's
+`command`); the Assets panel's folder menu has "Make a building set". `height` instead of
 `storeys` fits as many storeys as a height holds, as Building Generator
 does. Stress (debug, ASan): a street of 197 houses of 2 to 4 storeys, 20,023
 pieces, builds in about 1 s (the slowest house 64 ms), makes 47 kits, draws

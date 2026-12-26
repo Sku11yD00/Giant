@@ -200,7 +200,8 @@ void add_default_find_sources(std::vector<FindSource>& sources, ai::CommandRegis
                                         const Placeable& p = state.layout.placeables()[i];
                                         ai::Json args = p.args;
                                         args["position"] = "{ahead}";
-                                        return FindHit{"", "Add " + p.name, p.group, {{"create_entity", args}, {"select_entity", {{"id", "{id}"}}}}, 0};
+                                        return FindHit{"", "Add " + p.name, p.group,
+                                                       {{p.command.empty() ? std::string("create_entity") : p.command, args}, {"select_entity", {{"id", "{id}"}}}}, 0};
                                     }});
     // Commands: run when they need nothing; else the Commands panel, where they are listed.
     (void)add_find_source(sources, {"Command", 20, [&registry] { return static_cast<u64>(registry.commands().size()); },

@@ -264,9 +264,9 @@ void ViewportTools::draw_build(bool in_view) {
     // the walls cut to fit, said beside the pointer.
     if (!(m_build_plan.at == at) || m_build_plan.points != m_build_points.size() || m_build_plan.room != building_mode ||
         m_build_plan.set != set->name || m_build_plan.width != set->width || m_build_plan.storeys != tool.build_storeys ||
-        m_build_plan.roof != tool.build_roof || m_build_plan.pitch != tool.build_pitch) {
+        m_build_plan.roof != tool.build_roof || m_build_plan.pitch != tool.build_pitch || m_build_plan.roof_shape != tool.build_roof_shape) {
         m_build_plan = {at, m_build_points.size(), building_mode, set->name, set->width, 0, 0, 0.0, tool.build_storeys, tool.build_roof,
-                        tool.build_pitch, {}};
+                        tool.build_pitch, {}, tool.build_roof_shape};
         std::vector<DVec3> next = m_build_points;
         if (!closing) next.push_back(at);
         const bool closed = building_mode || closing;
@@ -278,7 +278,9 @@ void ViewportTools::draw_build(bool in_view) {
         if (m_build_plan.length / step >= 20000.0) {
             m_build_plan.problem = "too long: more than 20,000 pieces";
         } else if (building_mode && next.size() >= 3) {
-            const BuildingPlan whole = plan_building(*set, next, tool.build_storeys, true, tool.build_roof ? RoofKind::automatic : RoofKind::none,
+            // (Windows, the door and stairs change pieces' roles, not their count.)
+            const RoofKind shape = tool.build_roof_shape == "flat" ? RoofKind::flat : tool.build_roof_shape == "gable" ? RoofKind::gable : RoofKind::automatic;
+            const BuildingPlan whole = plan_building(*set, next, tool.build_storeys, true, tool.build_roof ? shape : RoofKind::none,
                                                      tool.build_pitch, 20000);
             m_build_plan.pieces = whole.places.size();
             m_build_plan.cut = whole.cut;
@@ -362,8 +364,11 @@ void ViewportTools::draw_build(bool in_view) {
     if (!building_mode) args["closed"] = closed;
     if (building_mode) {
         args["storeys"] = tool.build_storeys;
-        args["roof"] = tool.build_roof ? "auto" : "none";
+        args["roof"] = tool.build_roof ? tool.build_roof_shape : std::string("none");
         args["pitch"] = tool.build_pitch;
+        args["windows"] = tool.build_windows;
+        args["door"] = tool.build_door;
+        args["stairs"] = tool.build_stairs;
     }
     const ai::CommandResult result = m_commands.execute(command, args, {});
     // (Refused: the points stay, to fix and try again.)

@@ -6,6 +6,7 @@
 
 #include "giant/world/building_set.h"
 
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -68,6 +69,24 @@ std::vector<PiecePlace> plan_floor(const world::BuildingSet& set, std::span<cons
 // more; with `door`, the middle wall of the longest side (the first of equal ones) a door. Roles the set
 // lacks are left walls. Cut walls, half walls and posts are kept.
 void add_openings(const world::BuildingSet& set, std::span<PiecePlace> storey, usize window_every, bool door);
+
+// Which building set, role and variant (its number among the set's pieces of that role) a placed thing is,
+// and the cut after it (`by`, 1 1 1: none), read back from its kit; none for a thing not from a set.
+struct PlacedPiece {
+    const world::BuildingSet* set = nullptr;
+    world::BuildingRole role = world::BuildingRole::wall;
+    usize variant = 0;
+    Vec3 by{1.0f, 1.0f, 1.0f};
+};
+// The set's pieces of a role, listed once (for many lookups in one step).
+class PieceLookup {
+public:
+    const std::vector<const world::BuildingPiece*>& pieces_for(const world::BuildingSet& set, world::BuildingRole role);
+
+private:
+    std::map<std::pair<const world::BuildingSet*, world::BuildingRole>, std::vector<const world::BuildingPiece*>> m_pieces;
+};
+std::optional<PlacedPiece> building_piece_of(const world::Scene& scene, const world::Entity& e, PieceLookup* lookup = nullptr);
 
 // How a building is topped (build_building): `automatic` a gable roof on a four-sided outline with
 // right angles, else flat.
