@@ -438,7 +438,7 @@ GIANT_TEST("fire: a blast in a town of ten thousand brick houses costs its frame
         all += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
     }
     std::printf("  100 blasts: %.2f ms\n", all);
-    GIANT_CHECK(all < 30.0);
+    GIANT_CHECK(!giant::test::k_timed || all < 30.0);
 }
 
 GIANT_TEST("fire: thirty houses alight at once keep to how many may burn, what is drawn and their time") {

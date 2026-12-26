@@ -698,6 +698,101 @@ GIANT_TEST("ground damage: dents follow in the terrain; restore puts every tile 
     damage.restore(t);
 }
 
+GIANT_TEST("ground damage: a dented tile goes away with its cell and comes back dented; stopping and saves leave it be") {
+    Terrain t;
+    t.set_samples(32);
+    t.set({0, 0}, Terrain::Heights(1024, 5.0f));
+    t.set({1, 0}, Terrain::Heights(1024, 5.0f));
+    const u64 v0 = t.version({0, 0});
+    GroundDamage damage;
+    Dent d;
+    d.radius = 6.0;
+    d.depth = 2.0f;
+    std::vector<CellCoord> changed;
+    damage.dent(t, d, 20.0, 20.0, changed); // tile 0 alone
+    GIANT_CHECK(changed.size() == 1 && damage.under(t, {0, 0}) == v0 && !damage.under(t, {1, 0}));
+    const Terrain::Heights dented = *t.find({0, 0});
+    // Away: the tile as it was (heights and version: its cell matches its file), the dents kept aside.
+    GIANT_CHECK(damage.send_away(t, {0, 0}) && !damage.send_away(t, {1, 0}));
+    GIANT_CHECK(t.version({0, 0}) == v0 && t.height_at(20.0, 20.0).value() == 5.0);
+    GIANT_CHECK(damage.away_tiles() == 1 && damage.away({0, 0}) != nullptr && *damage.away({0, 0}) == dented);
+    GIANT_CHECK(!damage.under(t, {0, 0}) && damage.ours_tiles(t).empty());
+    t.remove({0, 0}); // (the cell streams out)
+    // Saves meanwhile leave it aside; so does a dent elsewhere.
+    damage.lift(t);
+    damage.put_back(t);
+    damage.dent(t, d, 84.0, 20.0, changed); // tile 1
+    GIANT_CHECK(damage.away_tiles() == 1 && damage.tiles() == 2);
+    // Back from its file (a new version): dented again, as it went.
+    t.set({0, 0}, Terrain::Heights(1024, 5.0f));
+    const u64 file = t.version({0, 0});
+    GIANT_CHECK(damage.bring_back(t, {0, 0}) && !damage.bring_back(t, {0, 0}));
+    GIANT_CHECK(*t.find({0, 0}) == dented && damage.under(t, {0, 0}) == file && damage.away_tiles() == 0);
+    // Away again, and stopping: nothing to put back there (its file is as authored), the rest is.
+    GIANT_CHECK(damage.send_away(t, {0, 0}));
+    t.remove({0, 0});
+    GIANT_CHECK(damage.restore(t) == 1 && t.height_at(84.0, 20.0).value() == 5.0 && damage.tiles() == 0);
+    t.set({0, 0}, Terrain::Heights(1024, 5.0f));
+    GIANT_CHECK(!damage.bring_back(t, {0, 0}) && t.height_at(20.0, 20.0).value() == 5.0);
+    // Kept for good (keep_damage): those in are; one out stays a dent, kept aside.
+    damage.dent(t, d, 20.0, 20.0, changed);
+    damage.dent(t, d, 84.0, 20.0, changed);
+    GIANT_CHECK(damage.send_away(t, {1, 0}));
+    t.remove({1, 0});
+    const std::vector<GroundDamage::Kept> kept = damage.keep(t);
+    GIANT_CHECK(kept.size() == 1 && (kept[0].cell == CellCoord{0, 0}) && damage.away_tiles() == 1);
+    // Under another layer: under_version follows the tile at the version over ours.
+    damage.forget();
+    damage.dent(t, d, 20.0, 20.0, changed);
+    const u64 ours = t.version({0, 0});
+    GIANT_CHECK(damage.under_version(t, {0, 0}, ours).has_value() && !damage.under_version(t, {0, 0}, ours + 1));
+    damage.restore(t);
+}
+
+GIANT_TEST("ground damage: dents over a game's ground go away and come back in layers, as PhysicsState sends them") {
+    Terrain t;
+    t.set_samples(32);
+    t.set({0, 0}, Terrain::Heights(1024, 5.0f));
+    const u64 file = t.version({0, 0});
+    GroundDamage game, play; // a loaded game's ground, and this run's dents over it
+    GIANT_CHECK(game.press(t, {0, 0}, Terrain::Heights(1024, 4.0f)));
+    const u64 game_ours = t.version({0, 0});
+    Dent d;
+    d.radius = 6.0;
+    d.depth = 2.0f;
+    std::vector<CellCoord> changed;
+    play.dent(t, d, 20.0, 20.0, changed);
+    const Terrain::Heights both = *t.find({0, 0});
+    // The chain down to the file: the dents' tile was the game's, the game's was the file's.
+    GIANT_CHECK(play.under(t, {0, 0}) == game_ours && game.under_version(t, {0, 0}, game_ours) == file);
+    GIANT_CHECK(!game.under(t, {0, 0})); // (not at the top)
+    // Away: the dents first, then the game's: the file's tile, version and all.
+    GIANT_CHECK(play.send_away(t, {0, 0}) && game.send_away(t, {0, 0}));
+    GIANT_CHECK(t.version({0, 0}) == file && t.height_at(20.0, 20.0).value() == 5.0);
+    t.remove({0, 0});
+    t.set({0, 0}, Terrain::Heights(1024, 5.0f));
+    // Back: the game's first, then the dents over it, as they were.
+    GIANT_CHECK(game.bring_back(t, {0, 0}) && play.bring_back(t, {0, 0}));
+    GIANT_CHECK(*t.find({0, 0}) == both && t.height_at(2.0, 2.0).value() == 4.0);
+    // Stopping (the dents) then the game closed: the file's heights.
+    play.restore(t);
+    GIANT_CHECK(t.height_at(20.0, 20.0).value() == 4.0);
+    game.restore(t);
+    GIANT_CHECK(t.height_at(20.0, 20.0).value() == 5.0);
+    // A tile of another size back: what was kept aside goes (it cannot go back).
+    play.dent(t, d, 20.0, 20.0, changed);
+    GIANT_CHECK(play.send_away(t, {0, 0}));
+    t.remove({0, 0});
+    Terrain other;
+    other.set_samples(16);
+    GIANT_CHECK(!play.bring_back(other, {0, 0}) && play.away_tiles() == 1); // (another terrain: untouched)
+    // A dent over an entry kept aside whose tile is in again (not brought back): a fresh dent there.
+    t.set({0, 0}, Terrain::Heights(1024, 5.0f));
+    play.dent(t, d, 20.0, 20.0, changed);
+    GIANT_CHECK(play.away_tiles() == 0 && play.under(t, {0, 0}).has_value());
+    play.restore(t);
+}
+
 GIANT_TEST("terrain dent: turned, its length runs from +x toward +z; past the farthest reach, nothing") {
     Terrain t;
     t.set_samples(32);

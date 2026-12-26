@@ -283,6 +283,17 @@ public:
     // The game's ground gone (as authored again; dents simulated over it go too).
     void clear_game_ground(world::Scene& scene);
     const world::GroundDamage& game_ground() const { return m_game_ground; }
+    // Dented ground streaming out and back with its cell (WorldStreaming's ground hooks), so a
+    // dent does not keep its cell, and its far-ground chunk, loaded:
+    // whether `cell`'s tile differs from `file_version` (its file's) by this simulation's dents
+    // and a game's ground alone (not while stopped and not yet put back, or a GroundAsSaved lives);
+    bool ground_can_go(const world::Terrain& terrain, world::CellCoord cell, u64 file_version) const;
+    // the tile as its file has it now, the dented heights kept aside (both layers);
+    void ground_go(world::Terrain& terrain, world::CellCoord cell);
+    // and, its cell in again, pressed in over it as they were.
+    void ground_back(world::Terrain& terrain, world::CellCoord cell);
+    // Or, the tile that came back being another (an undo's), the heights kept aside forgotten.
+    void ground_forget(world::CellCoord cell);
     // What a game save keeps of the ground: every tile a game's ground or a
     // simulation's dents show now, as it is (touching nothing).
     std::unordered_map<world::CellCoord, world::Terrain::Heights, world::CellCoordHash> ground_now(world::Scene& scene);

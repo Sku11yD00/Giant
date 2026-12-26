@@ -215,6 +215,17 @@ public:
     // that near it, whatever the load radius. Not set: saving changes nothing of what the
     // world's files already say (a new world then has none).
     std::function<std::optional<float>(const world::Entity&)> seen_from;
+    // Ground play dented (PhysicsState::ground_can_go and the rest). Set: a far cell whose tile
+    // differs from its file by such dents alone goes all the same, the dented heights kept aside
+    // (ground_go), and has them pressed in again when it is back (ground_back); nor does such a
+    // tile keep its far-ground chunk's other cells (the far ground, drawn from the chunk's file,
+    // shows the ground undented out there). Not set: a dented cell stays until saved, as any edit.
+    std::function<bool(const world::Terrain&, world::CellCoord, u64 file_version)> ground_can_go;
+    std::function<void(world::Terrain&, world::CellCoord)> ground_go;
+    std::function<void(world::Terrain&, world::CellCoord)> ground_back;
+    // A cell in again whose tile the scene had already, another than the file's (an undo's while
+    // it was out): its kept heights forgotten (they were over what is gone).
+    std::function<void(world::CellCoord)> ground_forget;
     // How far the cell's file is seen from (0: it goes by the load radius alone).
     float seen_far(world::CellCoord cell) const;
     // Play's own, on top of the files': cells holding something that has grown since
@@ -277,6 +288,8 @@ private:
     static bool same_tile(const world::Terrain& terrain, world::CellCoord coord, const Cell& cell);
     // Whether the tile's paint is as its file holds it.
     static bool same_paint(const world::Terrain& terrain, world::CellCoord coord, const Cell& cell);
+    // Whether the tile differs from its file by play's dents alone (ground_can_go), so it may go.
+    bool played_ground(const world::Terrain& terrain, world::CellCoord coord, const Cell& cell) const;
     // Whether the scene's kept damage in a loaded cell is the file's.
     static bool same_damage(const world::Scene& scene, world::CellCoord coord, const Cell& cell);
 

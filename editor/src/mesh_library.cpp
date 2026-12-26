@@ -9,6 +9,7 @@
 #include "giant/anim/motion.h"
 #include "giant/core/jobs.h"
 #include "giant/core/log.h"
+#include "giant/core/text.h"
 #include "giant/core/thread_time.h"
 #include "giant/geometry/assembly.h"
 #include "giant/geometry/breakable.h"
@@ -759,11 +760,6 @@ std::optional<TreeName> assembly_tree_name(std::string_view path) {
     return tree_name(as_tree);
 }
 
-bool is_assembly_file(std::string_view path) {
-    const std::string_view file = path.substr(0, path.find('|'));
-    return file.size() > MeshLibrary::k_assembly_extension.size() && file.ends_with(MeshLibrary::k_assembly_extension);
-}
-
 std::optional<AssemblySource> read_assembly(const std::string& path, std::string& error) {
     if (const std::optional<TreeName> tree = assembly_tree_name(path)) {
         // The last tree grown kept: its wood and leaves are asked for one after the other, and
@@ -1104,6 +1100,12 @@ std::optional<Vec3> MeshLibrary::box_size(std::string_view path) {
     return Vec3{static_cast<float>(mm[0]) * 0.001f, static_cast<float>(mm[1]) * 0.001f, static_cast<float>(mm[2]) * 0.001f};
 }
 
+bool MeshLibrary::is_assembly_file(std::string_view path) {
+    const std::string_view file = path.substr(0, path.find('|'));
+    return file.size() > k_assembly_extension.size() &&
+           ascii_lower(file.substr(file.size() - k_assembly_extension.size())) == k_assembly_extension;
+}
+
 std::vector<std::string> MeshLibrary::whole_file_paths(std::string_view path, std::string& error) {
     error.clear();
     const std::string file = normalize(path.substr(0, path.find('|')));
@@ -1349,7 +1351,7 @@ CutSource cut_source(const std::string& file, bool fresh, std::string& error) {
     }
     const std::optional<Vec3> box = MeshLibrary::box_size(file);
     if (!box && (file.find('|') != std::string::npos || file.find(MeshLibrary::k_cut_marker) != std::string::npos ||
-        file.find(MeshLibrary::k_chop_marker) != std::string::npos || file.starts_with('@') || is_assembly_file(file))) {
+        file.find(MeshLibrary::k_chop_marker) != std::string::npos || file.starts_with('@') || MeshLibrary::is_assembly_file(file))) {
         error = "only a mesh file is cut (not an object of one, an assembly or a tree)";
         return {};
     }

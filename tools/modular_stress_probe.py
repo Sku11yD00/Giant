@@ -503,7 +503,7 @@ def main() -> int:
         check(stands < 9, f"D: something stands {stands:.1f} m after a blow over all of it")
         tool("clear_damage")
         tool("simulate", {"on": False})
-        editor.hover(5)
+        settle()
         p = tool("get_physics")
         check(p["joined"] == 0 and p["broken_kits"] == 0 and p["loose_pieces"] == 0 and p["rubble"] == 0, f"D: not mended: {p['broken_kits']} still broken")
 

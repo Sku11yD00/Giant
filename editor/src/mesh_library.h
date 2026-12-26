@@ -272,6 +272,7 @@ public:
     // the file names unless the path ends "|<material>" ("trees/oak.assembly|leaves"); each part
     // a mesh file beside it (drawn whole, one look: its file's busiest material's).
     static constexpr std::string_view k_assembly_extension = ".assembly";
+    static bool is_assembly_file(std::string_view path); // by its ending, in any case, with or without "|<material>"
     // A box to be cut to break, no file behind it: "@box/<width>x<height>x<depth>" in whole
     // millimetres, middle at its origin, a cube entity's uvs. What a cube of glass or a mirror
     // shatters from (make_breakable), so its shards have its real thickness however it is stretched.

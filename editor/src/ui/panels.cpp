@@ -40,6 +40,7 @@
 #include "giant/core/assert.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cfloat>
 #include <cstdio>
 #include <cstring>
@@ -232,10 +233,21 @@ void EditorPanels::draw(const FrameInfo& frame) {
     m_frame = frame;
     EditorLayout& layout = m_state.layout;
     // The bars first: the dock space fills what they leave.
+    using Clock = std::chrono::steady_clock;
+    const auto ms_since = [](Clock::time_point t) { return std::chrono::duration<float, std::milli>(Clock::now() - t).count(); };
+    Clock::time_point from_bar = Clock::now();
+    const auto bar_done = [&](std::string_view name) {
+        layout.note_ui_ms(name, ms_since(from_bar));
+        from_bar = Clock::now();
+    };
     draw_menu_bar();
+    bar_done("(menu bar)");
     draw_toolbar();
+    bar_done("(toolbar)");
     draw_status_bar();
+    bar_done("(status bar)");
     draw_rail();
+    bar_done("(side rail)");
     const ImGuiID dockspace =
         ImGui::DockSpaceOverViewport(0, nullptr, ImGuiDockNodeFlags_PassthruCentralNode);
     if (const std::optional<std::string> preset = layout.take_dock_request()) {
@@ -249,8 +261,10 @@ void EditorPanels::draw(const FrameInfo& frame) {
     if (const ImGuiDockNode* central = ImGui::DockBuilderGetCentralNode(dockspace)) {
         view_min = central->Pos;
         view_max = ImVec2(central->Pos.x + central->Size.x, central->Pos.y + central->Size.y);
+        const Clock::time_point view_from = Clock::now();
         m_viewport.draw(view_min.x, view_min.y, view_max.x, view_max.y);
         draw_play_ring(view_min.x, view_min.y, view_max.x, view_max.y);
+        layout.note_ui_ms("(viewport)", ms_since(view_from));
     }
     {
         const ImVec2 all = ImGui::GetIO().DisplaySize;
@@ -263,8 +277,10 @@ void EditorPanels::draw(const FrameInfo& frame) {
     }
     if (!m_state.game_mode) {
         const PanelSpec* graph_panel = layout.find(ScatterGraphPanel::k_name);
+        const Clock::time_point overlays_from = Clock::now();
         m_scatter_graph.draw_overlay(graph_panel != nullptr && graph_panel->open);
         draw_path_pen();
+        layout.note_ui_ms("(viewport tools)", ms_since(overlays_from));
     }
 
     // Global shortcuts, unless a text field has the keyboard.
@@ -298,6 +314,7 @@ void EditorPanels::draw(const FrameInfo& frame) {
     }
     for (PanelSpec& panel : layout.panels()) {
         if (!panel.open) continue;
+        const Clock::time_point from = Clock::now();
         const bool shown = ImGui::Begin(panel.name.c_str(), &panel.open, panel.window_flags);
         // Its tab (or title bar) explains the panel when hovered (Begin leaves it as the last item).
         item_help(panel.name, panel.about);
@@ -307,11 +324,16 @@ void EditorPanels::draw(const FrameInfo& frame) {
             panel.hidden();
         }
         ImGui::End();
+        layout.note_ui_ms(panel.name, ms_since(from));
     }
     // (A preview the timeline holds ends with its panel, or another scene.)
     const PanelSpec* timeline_panel = layout.find(TimelinePanel::k_name);
     m_timeline.follow(timeline_panel != nullptr && timeline_panel->open);
-    m_quick.draw(view_min.x, view_min.y, view_max.x, view_max.y); // over the panels
+    {
+        const Clock::time_point quick_from = Clock::now();
+        m_quick.draw(view_min.x, view_min.y, view_max.x, view_max.y); // over the panels
+        layout.note_ui_ms("(find anything)", ms_since(quick_from)); // and the asset drawer
+    }
     // A panel shown since (show_panel, show_assets): its tab in front, over the fresh layout's choice in its place,
     // until it has stayed in front a few frames (a tab bar picks each tab newly added to it).
     for (std::string& name : m_state.layout.take_to_front()) {
@@ -967,9 +989,9 @@ struct ToolChoice {
 };
 constexpr std::array<ToolChoice, 4> k_tools = {{
     {ViewportTool::Kind::pick, icons::mouse_pointer_2, "Pick", "Click a thing in the viewport to pick it. No handles.", "Q"},
-    {ViewportTool::Kind::move, icons::move, "Move", "Arrows on what is picked: drag one to move it along it.", "W"},
-    {ViewportTool::Kind::turn, icons::rotate_cw, "Turn", "Rings on what is picked: drag one to turn it.", "E"},
-    {ViewportTool::Kind::size, icons::scale_3d, "Size", "Boxes on what is picked: drag one to make it bigger or smaller.", "R"},
+    {ViewportTool::Kind::position, icons::move, "Position", "Arrows on what is picked: drag one to change its position along it.", "W"},
+    {ViewportTool::Kind::rotation, icons::rotate_cw, "Rotation", "Rings on what is picked: drag one to change its rotation.", "E"},
+    {ViewportTool::Kind::scale, icons::scale_3d, "Scale", "Boxes on what is picked: drag one to change its scale (bigger or smaller).", "R"},
 }};
 
 } // namespace
@@ -997,11 +1019,11 @@ void EditorPanels::draw_toolbar() {
         }
         bar_divider();
         {
-            const bool sizing = tool.kind == ViewportTool::Kind::size;
+            const bool sizing = tool.kind == ViewportTool::Kind::scale;
             ImGui::BeginDisabled(sizing || tool.kind == ViewportTool::Kind::pick);
             const bool local = tool.local || sizing; // (size handles: always the thing's own)
             if (bar_button(local ? icons::box : icons::globe, local ? "Local" : "World", "axes", false, local ? "Local axes" : "World axes",
-                           sizing ? "Size handles always follow the thing's own axes."
+                           sizing ? "Scale handles always follow the thing's own axes."
                                   : "Click to switch: handles along the world's axes, or the thing's own (Local).")) {
                 run("set_viewport_tool", {{"local", !tool.local}});
             }
@@ -1015,18 +1037,18 @@ void EditorPanels::draw_toolbar() {
         ImGui::SameLine(0.0f, tight);
         {
             ImGui::SetNextItemWidth(ImGui::GetFontSize() * 4.0f);
-            float step = tool.kind == ViewportTool::Kind::turn ? tool.snap_turn : tool.kind == ViewportTool::Kind::size ? tool.snap_size : tool.snap_move;
-            const char* field = tool.kind == ViewportTool::Kind::turn ? "snap_turn" : tool.kind == ViewportTool::Kind::size ? "snap_size" : "snap_move";
+            float step = tool.kind == ViewportTool::Kind::rotation ? tool.snap_rotation : tool.kind == ViewportTool::Kind::scale ? tool.snap_scale : tool.snap_position;
+            const char* field = tool.kind == ViewportTool::Kind::rotation ? "snap_rotation" : tool.kind == ViewportTool::Kind::scale ? "snap_scale" : "snap_position";
             bool changed = false;
-            if (tool.kind == ViewportTool::Kind::turn) {
+            if (tool.kind == ViewportTool::Kind::rotation) {
                 changed = ImGui::DragFloat("##step", &step, 0.5f, 1.0f, 90.0f, "%.0f deg", ImGuiSliderFlags_AlwaysClamp);
-            } else if (tool.kind == ViewportTool::Kind::size) {
+            } else if (tool.kind == ViewportTool::Kind::scale) {
                 changed = ImGui::DragFloat("##step", &step, 0.01f, 0.01f, 10.0f, "x%.2f", ImGuiSliderFlags_AlwaysClamp);
             } else {
                 changed = ImGui::DragFloat("##step", &step, 0.05f, 0.01f, 100.0f, "%.2f m", ImGuiSliderFlags_AlwaysClamp);
             }
             if (changed) run("set_viewport_tool", {{field, step}});
-            item_help("Snap step", "How far each step goes while snapping: metres moving, degrees turning, a part of the size sizing. "
+            item_help("Snap step", "How far each step goes while snapping: metres for position, degrees for rotation, a part of the scale for scale. "
                                    "Drag sideways or double-click to type.");
         }
         bar_divider();
@@ -2182,23 +2204,39 @@ void EditorPanels::draw_outliner() {
     const auto& entities = m_state.scene.entities();
     // Those the search finds, worked out again only when the search, the scene or its size changed
     // (an open world may hold a great many: not every frame).
-    const std::string filter = m_outliner_filter.data();
+    const std::string_view filter(m_outliner_filter.data());
     // (A rename, or one gone and another come in one step, is a change: commands' count. Cells streamed
     // in or out change the size.)
     // (At most four times a second for those: cells streaming in change the size each frame.)
     const bool other = entities.size() != m_outliner_rows_of || m_state.scene_generation != m_outliner_rows_scene ||
                        m_commands.changes() != m_outliner_rows_changes;
-    if (filter != m_outliner_rows_filter || (other && ImGui::GetTime() - m_outliner_rows_at >= 0.25)) {
+    const bool new_search = filter != m_outliner_rows_filter;
+    if (new_search || (other && !m_outliner_searching && ImGui::GetTime() - m_outliner_rows_at >= 0.25)) {
         m_outliner_rows_at = ImGui::GetTime();
         m_outliner_rows_filter = filter;
         m_outliner_rows_of = entities.size();
         m_outliner_rows_scene = m_state.scene_generation;
         m_outliner_rows_changes = m_commands.changes();
-        m_outliner_rows.clear();
-        if (!filter.empty()) {
-            for (usize i = 0; i < entities.size(); ++i) {
-                if (contains_ignoring_case(entities[i].name, filter)) m_outliner_rows.push_back(entities[i].id);
-            }
+        m_outliner_finding.clear();
+        m_outliner_find_at = 0;
+        m_outliner_searching = !filter.empty();
+        // A new search shows its finds as they come; a search again (the scene changed) keeps showing the
+        // last one's until it is through.
+        if (new_search) m_outliner_rows.clear();
+    }
+    if (m_outliner_searching) {
+        // At most a fifth of a millisecond a frame (the clock read every 1,024 names).
+        const auto until = std::chrono::steady_clock::now() + std::chrono::microseconds(200);
+        usize& at = m_outliner_find_at;
+        at = std::min(at, entities.size()); // (fewer since: the rest is looked at again next time)
+        while (at < entities.size()) {
+            if (contains_ignoring_case(entities[at].name, m_outliner_rows_filter)) m_outliner_finding.push_back(entities[at].id);
+            if ((++at & 1023u) == 0 && std::chrono::steady_clock::now() >= until) break;
+        }
+        if (at >= entities.size()) {
+            m_outliner_rows.swap(m_outliner_finding);
+            m_outliner_finding.clear();
+            m_outliner_searching = false;
         }
     }
     const usize shown = filter.empty() ? entities.size() : m_outliner_rows.size();
@@ -3474,27 +3512,36 @@ void EditorPanels::draw_log() {
         ImGui::SameLine();
         ImGui::Checkbox("Follow", &m_log_follow);
         ImGui::SameLine();
-        const auto all = m_log.recent(2000, static_cast<LogLevel>(m_log_level));
-        if (ImGui::Button("Clear") && !all.empty()) {
-            m_log_hidden_before = all.back().sequence; // view only: the AI still sees them
+        if (const u64 newest = m_log.newest();
+            newest != m_log_seen || m_log_level != m_log_seen_level || m_log_hidden_before != m_log_seen_hidden ||
+            m_log_filter != m_log_seen_filter) {
+            m_log_seen = newest;
+            m_log_seen_level = m_log_level;
+            m_log_seen_hidden = m_log_hidden_before;
+            m_log_seen_filter = m_log_filter;
+            m_log_all = m_log.recent(2000, static_cast<LogLevel>(m_log_level));
+            m_log_shown.clear();
+            for (u32 i = 0; i < m_log_all.size(); ++i) {
+                const StoredLogRecord& record = m_log_all[i];
+                if (record.sequence > m_log_hidden_before &&
+                    (contains_ignoring_case(record.text, m_log_filter) ||
+                     contains_ignoring_case(record.channel, m_log_filter))) {
+                    m_log_shown.push_back(i);
+                }
+            }
+        }
+        if (ImGui::Button("Clear") && !m_log_all.empty()) {
+            m_log_hidden_before = m_log_all.back().sequence; // view only: the AI still sees them
         }
         ImGui::Separator();
 
         if (ImGui::BeginChild("lines", ImVec2(0, 0), ImGuiChildFlags_None,
                               ImGuiWindowFlags_HorizontalScrollbar)) {
-            std::vector<const StoredLogRecord*> shown;
-            for (const auto& record : all) {
-                if (record.sequence > m_log_hidden_before &&
-                    (contains_ignoring_case(record.text, m_log_filter) ||
-                     contains_ignoring_case(record.channel, m_log_filter))) {
-                    shown.push_back(&record);
-                }
-            }
             ImGuiListClipper clipper;
-            clipper.Begin(static_cast<int>(shown.size()));
+            clipper.Begin(static_cast<int>(m_log_shown.size()));
             while (clipper.Step()) {
                 for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
-                    const StoredLogRecord& r = *shown[static_cast<usize>(i)];
+                    const StoredLogRecord& r = m_log_all[m_log_shown[static_cast<usize>(i)]];
                     ImGui::TextColored(level_color(r.level), "[%s] %s: %s", to_string(r.level),
                                        r.channel.c_str(), r.text.c_str());
                 }
@@ -3522,11 +3569,17 @@ void EditorPanels::draw_commands() {
         if (undo.empty() && redo.empty()) {
             ImGui::TextDisabled("Nothing to undo yet.");
         }
-        for (const auto& name : undo) {
-            ImGui::BulletText("%s", name.c_str());
-        }
-        for (auto it = redo.rbegin(); it != redo.rend(); ++it) {
-            ImGui::TextDisabled("  (undone) %s", it->c_str());
+        ImGuiListClipper history; // (only the steps in sight drawn)
+        history.Begin(static_cast<int>(undo.size() + redo.size()));
+        while (history.Step()) {
+            for (int row = history.DisplayStart; row < history.DisplayEnd; ++row) {
+                const usize i = static_cast<usize>(row);
+                if (i < undo.size()) {
+                    ImGui::BulletText("%s", undo[i].c_str());
+                } else {
+                    ImGui::TextDisabled("  (undone) %s", redo[redo.size() - 1 - (i - undo.size())].c_str());
+                }
+            }
         }
 
         ImGui::SeparatorText("All commands");
@@ -3535,19 +3588,33 @@ void EditorPanels::draw_commands() {
         if (ImGui::BeginTable("commands", 2,
                               ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV |
                                   ImGuiTableFlags_Resizable)) {
-            ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, 140.0f);
+            ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 11.0f);
             ImGui::TableSetupColumn("What it does");
             ImGui::TableHeadersRow();
-            for (const auto& command : m_commands.commands()) {
-                ImGui::TableNextRow();
-                ImGui::TableNextColumn();
-                ImGui::TextUnformatted(command.name.c_str());
-                if (command.read_only) {
-                    ImGui::SameLine();
-                    ImGui::TextDisabled("(read)");
+            // One line a command (the whole description in its hover tip), and only the rows in sight
+            // are drawn: a few hundred commands cost what a screenful does.
+            const auto& commands = m_commands.commands();
+            ImGuiListClipper clipper;
+            clipper.Begin(static_cast<int>(commands.size()));
+            while (clipper.Step()) {
+                for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
+                    const auto& command = commands[static_cast<usize>(row)];
+                    ImGui::TableNextRow();
+                    ImGui::TableNextColumn();
+                    const std::string& text = command.description;
+                    ImGui::TextUnformatted(command.name.c_str());
+                    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s\n\n%s", command.name.c_str(), text.c_str());
+                    if (command.read_only) {
+                        ImGui::SameLine();
+                        ImGui::TextDisabled("(read)");
+                    }
+                    ImGui::TableNextColumn();
+                    const usize line_end = std::min(text.find('\n'), text.size());
+                    const bool cut = line_end < text.size() ||
+                                     ImGui::CalcTextSize(text.data(), text.data() + line_end).x > ImGui::GetContentRegionAvail().x;
+                    ImGui::TextUnformatted(text.data(), text.data() + line_end);
+                    if (cut && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("%s", text.c_str());
                 }
-                ImGui::TableNextColumn();
-                ImGui::TextWrapped("%s", command.description.c_str());
             }
             ImGui::EndTable();
         }
