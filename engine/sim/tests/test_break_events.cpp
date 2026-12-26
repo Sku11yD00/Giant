@@ -1,7 +1,6 @@
 #include "giant/sim/break_events.h"
 #include "giant_test.h"
 
-#include <chrono>
 #include <cmath>
 #include <limits>
 
@@ -48,11 +47,11 @@ GIANT_TEST("break events: bad numbers are left out, a flood is held to the most,
     bad = torn({std::numeric_limits<double>::infinity(), 0.0, 0.0}, 1.0f);
     told.add(bad);
     GIANT_CHECK(told.events().empty());
-    const auto from = std::chrono::steady_clock::now();
+    const giant::test::Work work;
     for (int k = 0; k < 100000; ++k) {
         told.add(torn({(k % 100) * 1.0, (k / 100 % 20) * 1.0, (k / 2000) * 1.0}, 1.0f));
     }
-    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
+    const double ms = work.ms();
     double area = 0.0;
     for (const BreakEvent& e : told.events()) {
         area += static_cast<double>(e.area);
