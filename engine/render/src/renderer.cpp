@@ -522,13 +522,8 @@ Renderer::~Renderer() {
           m_smaa_blend, m_shrink, m_voxel_view, m_smaa_blend_hdr, m_shrink_hdr, m_voxel_view_hdr, m_post_hdr, m_reflect, m_resolve_direct, m_shadow_mesh, m_shadow_vertex,
           m_shadow_clear_pages, m_shadow_clear_words, m_lamp_bounds_faces, m_light_clear, m_light_voxels, m_sky_view_pass,
           m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_sky_multi_pass, m_sky_aerial_pass,
-<<<<<<< HEAD
           m_air_light_pass, m_zone_fog_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_dof_pass, m_bloom_up, m_post,
-          m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_water_sea, m_water_lip, m_particle_prepare, m_particle_draw, m_particle_composite,
-=======
-          m_air_light_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_dof_pass, m_bloom_up, m_post,
           m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_view_pass, m_sun_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_water_sea, m_water_lip, m_particle_prepare, m_particle_draw, m_particle_composite,
->>>>>>> 945c5873 (The shadow views' sun lookup in a shader of its own, made when first looked at)
           m_resolve_spread, m_resolve_direct_spread, m_mirror_pass, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
           m_hair_shadow_sums, m_hair_light_pass, m_hair_front, m_hair_draw, m_hair_composite, m_hair_depth_pass,
           m_relief_step, m_relief_pick, m_relief_need, m_relief_emit, m_raster_relief[0], m_raster_relief[1],
