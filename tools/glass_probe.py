@@ -538,6 +538,7 @@ def main():
                 base = {"reflections": True, "gi": True, "shadows": True, "physical_sky": True, "local_lights": True,
                         "screen_space_reflections": True}
                 for label, change in (("all on", {}), ("no voxel reflections", {"reflections": False}), ("no bounce light", {"gi": False}),
+                                      ("no smooth reflections", {"smooth_reflections": False}),
                                       ("no shadows", {"shadows": False}), ("no physical sky", {"physical_sky": False}),
                                       ("no lamps", {"local_lights": False}), ("all on again", {})):
                     tool("set_render_settings", {**base, **change})

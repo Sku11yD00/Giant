@@ -2161,6 +2161,11 @@ Sky of_view(Sky s) {
 // the wear's film over the glass at this pixel (glass_wear), rgb its colour, a the roughness it takes.
 static bool g_glass_pass = false;
 static float4 g_glass_film = float4(0.0, 0.0, 0.0, 0.0);
+// And how much of the light it gives back there (its Fresnel): seen nearly square on it shows a
+// twentieth of its reflection, which the voxel cone's single nearest voxels do for as well as the
+// eight blended round each (smooth reflections, half the glass pass's cost on a tower's face).
+static float g_glass_fresnel = 1.0;
+static const float k_glass_smooth_fresnel = 0.12;
 
 // What cs_sun found for a pixel's own surface: the sun's share on the side towards it, and through
 // from behind. No pass, for want of shadows: all of it.
@@ -2805,7 +2810,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
             const float3 r = reflect(-safe_normalize(-from_eye, n), n);
             VoxelWorld all_voxels = w;
             all_voxels.stand_ins = 0u; // everything reflects, not only the far field's stand-ins
-            g_smooth_reflections = (extras.reflect_on & 8u) != 0u;
+            g_smooth_reflections = (extras.reflect_on & 8u) != 0u && !(g_glass_pass && g_glass_fresnel < k_glass_smooth_fresnel);
             cone = trace_reflection(all_voxels, write_buffer(extras.gi_light), f, world, surface_n, r,
                                     clamp(roughness * roughness, 0.03, 0.577));
         }
@@ -3521,6 +3526,7 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
     const GlassWear wear = glass_wear(extras, s, distance * 2.0 / max(f.p11 * f.height * max(n_dot_v, 0.2), 1e-6), weather);
     g_glass_pass = true;
     g_glass_film = float4(wear.film, wear.rough);
+    g_glass_fresnel = fresnel;
     rough = max(rough, wear.blur);
     // What is behind: looked up to the side the glass bends the view (against its normal's lean), over a
     // disc as wide as it is rough; a pixel showing something before the glass is left out.
