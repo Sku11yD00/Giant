@@ -1737,7 +1737,9 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
              const std::vector<world::EntityId> ids = args["ids"].get<std::vector<world::EntityId>>();
              std::optional<BuildingRole> to_role;
              if (args.contains("role")) to_role = world::building_role_from_string(args["role"].get<std::string>());
-             const std::optional<usize> to_variant = args.contains("variant") ? std::optional<usize>(args["variant"].get<usize>()) : std::nullopt;
+             // (A flag and a number, not an optional: GCC at -O1 takes the optional for unset.)
+             const bool by_variant = args.contains("variant");
+             const usize to_variant = by_variant ? args["variant"].get<usize>() : 0;
              // One maker a set (its kits made once).
              std::vector<std::unique_ptr<KitMaker>> makers;
              const auto maker_of = [&](const BuildingSet& set) -> KitMaker& {
@@ -1768,13 +1770,13 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                      return CommandResult::failure(at_index() + "the set \"" + of->set->name + "\" has no " + world::to_string(role) + " piece");
                  }
                  const BuildingPiece* piece = nullptr;
-                 if (to_variant) {
-                     if (*to_variant >= choices.size()) {
+                 if (by_variant) {
+                     if (to_variant >= choices.size()) {
                          return CommandResult::failure(at_index() + "the set has " + std::to_string(choices.size()) + " " +
                                                        world::to_string(role) + " pieces (variant 0 to " +
                                                        std::to_string(choices.size() - 1) + ")");
                      }
-                     piece = choices[*to_variant];
+                     piece = choices[to_variant];
                  } else if (role == of->role) {
                      piece = choices[(of->variant + 1) % choices.size()];
                  } else {
