@@ -1,4 +1,5 @@
 #include "giant/geometry/fbx.h"
+#include "giant/geometry/gltf.h"
 
 #include "fbx_test_files.h"
 #include "giant_test.h"
@@ -309,7 +310,7 @@ GIANT_TEST("fbx: a second mesh bound in another pose is set on the one skeleton 
                        {1.5f, 1.5f, 0}, 1e-4f));
 }
 
-GIANT_TEST("fbx: an opacity map of its own is handed on beside the colour map; a second uv set is said to be left out") {
+GIANT_TEST("fbx: an opacity map of its own is handed on beside the colour map; a second uv set is said only when a map is on it") {
     // An opacity map in a file that is not the colour map's: the part is blended, the map named.
     std::string text = fbx_with(skinned_strip_fbx(), "\tAnimationStack: 600,",
                                 "\tTexture: 502, \"Texture::Holes\", \"\" {\n\t\tType: \"TextureVideoClip\"\n\t\tVersion: 202\n"
@@ -336,10 +337,60 @@ GIANT_TEST("fbx: an opacity map of its own is handed on beside the colour map; a
                     "\t\tLayer: 1 {\n\t\t\tVersion: 100\n\t\t\tLayerElement:  {\n\t\t\t\tType: \"LayerElementUV\"\n\t\t\t\tTypedIndex: 1\n"
                     "\t\t\t}\n\t\t}\n\t}\n\tGeometry: 101,");
     r = import_fbx_memory(bytes_of(text));
-    GIANT_CHECK(r.ok() && r.skinned.has_value() && warned(r, "second set of texture coordinates"));
+    // (No map is laid on it, as a lightmap's set: nothing is lost, nothing said.)
+    GIANT_CHECK(r.ok() && r.skinned.has_value() && !warned(r, "texture coordinates"));
     if (!r.ok() || !r.skinned) return;
     const u32 corner = vertex_at(r.skinned->mesh.mesh, {2, 0.5f, 0});
     GIANT_CHECK(corner != ~0u && std::fabs(r.skinned->mesh.mesh.vertices[corner].uv.u - 1.0f) < 1e-5f);
+    // The colour map laid on it: said.
+    text = fbx_with(text, "\t\tTextureName: \"Texture::Colour\"\n",
+                    "\t\tTextureName: \"Texture::Colour\"\n\t\tProperties70:  {\n\t\t\tP: \"UVSet\", \"KString\", \"\", \"\", \"map2\"\n\t\t}\n");
+    r = import_fbx_memory(bytes_of(text));
+    GIANT_CHECK(r.ok() && warned(r, "second set of texture coordinates"));
+}
+
+GIANT_TEST("fbx: an image kept inside the file is its map, read back from the file; its glow is kept") {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "giant_fbx_embedded";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    std::filesystem::create_directories(dir);
+    // The colour map's file is not beside it: its image is inside ("PNGDATA"). The material glows
+    // orange at twice its colour, as an emission map paints it.
+    std::string text = fbx_with(skinned_strip_fbx(), "\tAnimationStack: 600,",
+                                "\tVideo: 700, \"Video::Colour\", \"Clip\" {\n\t\tType: \"Clip\"\n"
+                                "\t\tFileName: \"C:\\Art\\Hero\\textures\\skin colour.png\"\n"
+                                "\t\tRelativeFilename: \"textures\\skin colour.png\"\n\t\tContent: , \"UE5HREFUQQ==\"\n\t}\n"
+                                "\tTexture: 503, \"Texture::Glow\", \"\" {\n\t\tType: \"TextureVideoClip\"\n\t\tVersion: 202\n"
+                                "\t\tFileName: \"C:\\Art\\Hero\\glow.png\"\n\t\tRelativeFilename: \"glow.png\"\n\t}\n"
+                                "\tAnimationStack: 600,");
+    text = fbx_with(text, "\t\t\tP: \"DiffuseColor\", \"Color\", \"\", \"A\",0.5,0.25,1\n",
+                    "\t\t\tP: \"DiffuseColor\", \"Color\", \"\", \"A\",0.5,0.25,1\n"
+                    "\t\t\tP: \"EmissiveColor\", \"Color\", \"\", \"A\",1,0.5,0\n"
+                    "\t\t\tP: \"EmissiveFactor\", \"Number\", \"\", \"A\",2\n");
+    text = fbx_with(text, "\tC: \"OP\",501,400, \"NormalMap\"",
+                    "\tC: \"OP\",501,400, \"NormalMap\"\n\tC: \"OO\",700,500\n\tC: \"OP\",503,400, \"EmissiveColor\"");
+    { std::ofstream(dir / "hero.fbx", std::ios::binary) << text; }
+    { std::ofstream(dir / "glow.png", std::ios::binary) << "png"; }
+    const ImportResult r = import_fbx_file(dir / "hero.fbx");
+    if (!r.ok()) std::fprintf(stderr, "    %s\n", r.error.c_str());
+    GIANT_CHECK(r.ok() && r.materials.size() == 1);
+    if (r.ok() && r.materials.size() == 1) {
+        const ImportedMaterial& m = r.materials[0];
+        GIANT_CHECK(m.base_color_image.path.empty() && m.base_color_image.embedded >= 0);
+        std::vector<u8> bytes;
+        std::string error;
+        GIANT_CHECK(read_gltf_image(dir / "hero.fbx", static_cast<u32>(std::max(m.base_color_image.embedded, 0)), bytes, error));
+        GIANT_CHECK(std::string(bytes.begin(), bytes.end()) == "PNGDATA");
+        GIANT_CHECK(!read_gltf_image(dir / "hero.fbx", 99, bytes, error) && bytes.empty());
+        GIANT_CHECK(!warned(r, "skin colour.png")); // (only the normal map, which is nowhere, is left out)
+        // Its glow: colour times factor, and its map.
+        GIANT_CHECK(close3(m.emissive, {2.0f, 1.0f, 0.0f}));
+        GIANT_CHECK(m.names_emissive && m.emissive_image.path == "glow.png");
+    }
+    // The plain file (no emission said): no glow.
+    const ImportResult plain = import_fbx_memory(bytes_of(skinned_strip_fbx()));
+    GIANT_CHECK(plain.ok() && plain.materials.size() == 1 && close3(plain.materials[0].emissive, {0, 0, 0}) && !plain.materials[0].names_emissive);
+    std::filesystem::remove_all(dir, ec);
 }
 
 GIANT_TEST("fbx: the image files a file names are listed for packing, and a file that cannot be read says so") {

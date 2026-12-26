@@ -264,12 +264,6 @@ struct WeldHash {
 };
 
 // A blend shape's weight over a clip (the clip by its place among those written).
-// Maps a material has that glTF has no place for: image files from the FBX's folder.
-struct FbxMaterialMaps {
-    std::string name;
-    std::string roughness, metallic, opacity;
-};
-
 struct FbxMorphCurve {
     usize clip = 0;
     std::string name;
@@ -449,7 +443,11 @@ private:
         }
         placement.turn = ufbx_matrix_for_normals(&placement.place);
         const bool mirrored = static_cast<double>(ufbx_matrix_determinant(&placement.place)) < 0.0;
-        if (mesh.uv_sets.count > 1) warn("a second set of texture coordinates was left out (the first is read)");
+        // (Only the first uv set is read: said when a map of the mesh's is laid on another, the
+        // only loss. A set no map uses, as a lightmap's, changes nothing here.)
+        if (mesh.uv_sets.count > 1 && maps_on_other_uvs(mesh)) {
+            warn("a map laid on a second set of texture coordinates is drawn on the first (the only set read)");
+        }
 
         std::vector<Part> parts;
         std::vector<u32> corners(std::max<usize>(mesh.max_face_triangles, 1) * 3);
@@ -819,23 +817,58 @@ private:
         return true;
     }
 
-    // The image file a texture names, from the FBX's folder: "" (warned of) if it is not to be had.
-    std::string map_file(const ufbx_texture* texture, const std::string& material) {
-        if (texture == nullptr) return {};
-        if (texture->type != UFBX_TEXTURE_FILE && texture->file_textures.count > 0) texture = texture->file_textures.data[0];
-        std::string base;
-        std::string chosen = image_path(*texture, m_look, m_folder, m_stem, base);
-        if (chosen.empty()) {
-            warn("a map of \"" + material + "\" (" + (base.empty() ? std::string("unnamed") : base) +
-                 ") is not a file in the FBX's folder and was left out (images kept inside an FBX are not read: export them as files)");
+    // A map of one of the mesh's materials laid on one of its uv sets but the first (by the
+    // texture's named set; one naming none, or a set the mesh lacks, is on the first).
+    static bool maps_on_other_uvs(const ufbx_mesh& mesh) {
+        const std::string_view first(mesh.uv_sets.data[0].name.data, mesh.uv_sets.data[0].name.length);
+        for (usize m = 0; m < mesh.materials.count; ++m) {
+            const ufbx_material* material = mesh.materials.data[m];
+            if (material == nullptr) continue;
+            for (usize t = 0; t < material->textures.count; ++t) {
+                const ufbx_texture* texture = file_texture(material->textures.data[t].texture);
+                if (texture == nullptr || texture->uv_set.length == 0) continue;
+                const std::string_view named(texture->uv_set.data, texture->uv_set.length);
+                if (named == first) continue;
+                for (usize u = 1; u < mesh.uv_sets.count; ++u) {
+                    if (named == std::string_view(mesh.uv_sets.data[u].name.data, mesh.uv_sets.data[u].name.length)) return true;
+                }
+            }
         }
-        return chosen;
+        return false;
     }
 
-    // The same, as an index in m_images: -1 if it is not to be had.
+    // The file texture a texture shows (a layered or procedural one's first file).
+    static const ufbx_texture* file_texture(const ufbx_texture* texture) {
+        if (texture != nullptr && texture->type != UFBX_TEXTURE_FILE && texture->file_textures.count > 0) texture = texture->file_textures.data[0];
+        return texture;
+    }
+
+    // The image a texture names as an index in m_images: a file in the FBX's folder, else the
+    // image kept inside the FBX (read back by read_gltf_image with its texture file's index); -1
+    // (warned of) if it is neither.
     i32 image(const ufbx_texture* texture, const std::string& material) {
-        const std::string chosen = map_file(texture, material);
-        if (chosen.empty()) return -1;
+        texture = file_texture(texture);
+        if (texture == nullptr) return -1;
+        std::string base;
+        const std::string chosen = image_path(*texture, m_look, m_folder, m_stem, base);
+        if (chosen.empty()) {
+            // (An image inside the file: its texture file's own bytes.)
+            const bool inside_file = texture->has_file && texture->file_index < m_scene.texture_files.count &&
+                                     m_scene.texture_files.data[texture->file_index].content.size > 0;
+            if (!inside_file) {
+                warn("a map of \"" + material + "\" (" + (base.empty() ? std::string("unnamed") : base) +
+                     ") is not a file in the FBX's folder nor kept inside it, and was left out");
+                return -1;
+            }
+            const std::string key = "\n" + std::to_string(texture->file_index); // (never a path)
+            if (const auto had = m_image_of.find(key); had != m_image_of.end()) return had->second;
+            const i32 index = static_cast<i32>(m_images.size());
+            // (A data URI marks it as kept in the file; its bytes are read only when drawn.)
+            m_images.push_back("{\"uri\":\"data:application/octet-stream;base64,\"}");
+            m_image_file.push_back(static_cast<i32>(texture->file_index));
+            m_image_of.emplace(key, index);
+            return index;
+        }
         const auto had = m_image_of.find(chosen);
         if (had != m_image_of.end()) return had->second;
         std::string uri;
@@ -851,6 +884,7 @@ private:
         }
         const i32 index = static_cast<i32>(m_images.size());
         m_images.push_back("{\"uri\":" + json_text(uri) + "}");
+        m_image_file.push_back(-1);
         m_image_of.emplace(chosen, index);
         return index;
     }
@@ -878,16 +912,18 @@ private:
         const double alpha = material.pbr.opacity.has_value && opacity_map == nullptr ? unit(material.pbr.opacity.value_real, 1.0) : 1.0;
         const double roughness = material.pbr.roughness.has_value ? unit(material.pbr.roughness.value_real, 0.6) : 0.6;
         const double metallic = material.pbr.metalness.has_value ? unit(material.pbr.metalness.value_real, 0.0) : 0.0;
-        // Roughness and metalness maps, an image each, are handed on beside the glTF (which has
-        // one packed image for both): only from a material that is physically based in the file
-        // (a Phong one's would be its shininess, which runs the other way).
-        FbxMaterialMaps own;
-        own.name = name;
+        // Roughness and metalness maps, an image each, are handed on in the material's extras
+        // (glTF has one packed image for both): only from a material that is physically based in
+        // the file (a Phong one's would be its shininess, which runs the other way).
+        std::vector<std::string> own;
+        const auto own_map = [&](const char* key, i32 at) {
+            if (at >= 0) own.push_back(std::string("\"") + key + "\":" + std::to_string(at));
+        };
         const bool physical = material.shader_type != UFBX_SHADER_UNKNOWN && material.shader_type != UFBX_SHADER_FBX_LAMBERT &&
                               material.shader_type != UFBX_SHADER_FBX_PHONG;
         if (physical) {
-            own.roughness = map_file(material.pbr.roughness.texture, name);
-            own.metallic = map_file(material.pbr.metalness.texture, name);
+            own_map("giant_roughness_image", image(material.pbr.roughness.texture, name));
+            own_map("giant_metallic_image", image(material.pbr.metalness.texture, name));
         } else if (material.pbr.roughness.texture != nullptr || material.pbr.metalness.texture != nullptr ||
                    material.fbx.specular_exponent.texture != nullptr) {
             warn("a shininess map of \"" + name + "\" is not read (the material is not a physically based one in the file): "
@@ -899,15 +935,43 @@ private:
         if (color_image >= 0) json += ",\"baseColorTexture\":{\"index\":" + std::to_string(color_image) + "}";
         json += "}";
         if (normal_image >= 0) json += ",\"normalTexture\":{\"index\":" + std::to_string(normal_image) + "}";
+        // Its ambient occlusion map.
+        if (const i32 occlusion = image(material.pbr.ambient_occlusion.texture, name); occlusion >= 0) {
+            json += ",\"occlusionTexture\":{\"index\":" + std::to_string(occlusion) + "}";
+        }
+        // The light it gives off: its emission colour times its factor (past 1 as glTF's
+        // KHR_materials_emissive_strength), and its emission map.
+        {
+            const ufbx_material_map& colour = material.pbr.emission_color;
+            const double factor = material.pbr.emission_factor.has_value ? static_cast<double>(material.pbr.emission_factor.value_real) : 1.0;
+            const ufbx_texture* glow_map = colour.texture != nullptr ? colour.texture : material.pbr.emission_factor.texture;
+            const i32 glow_image = image(glow_map, name);
+            double glow[3] = {0.0, 0.0, 0.0};
+            if (colour.has_value || glow_image >= 0) {
+                const double f = std::isfinite(factor) ? std::clamp(factor, 0.0, 1000.0) : 1.0;
+                // (A map with no colour given glows as painted.)
+                const bool painted = glow_image >= 0 && !colour.has_value;
+                glow[0] = (painted ? 1.0 : std::clamp(static_cast<double>(colour.value_vec4.x), 0.0, 1000.0)) * f;
+                glow[1] = (painted ? 1.0 : std::clamp(static_cast<double>(colour.value_vec4.y), 0.0, 1000.0)) * f;
+                glow[2] = (painted ? 1.0 : std::clamp(static_cast<double>(colour.value_vec4.z), 0.0, 1000.0)) * f;
+                for (double& g : glow) g = std::isfinite(g) ? g : 0.0;
+            }
+            const double brightest = std::max({glow[0], glow[1], glow[2]});
+            if (brightest > 0.0) {
+                const double strength = std::max(brightest, 1.0);
+                json += ",\"emissiveFactor\":[" + number(glow[0] / strength) + "," + number(glow[1] / strength) + "," + number(glow[2] / strength) + "]";
+                if (strength > 1.0) json += ",\"extensions\":{\"KHR_materials_emissive_strength\":{\"emissiveStrength\":" + number(strength) + "}}";
+                if (glow_image >= 0) json += ",\"emissiveTexture\":{\"index\":" + std::to_string(glow_image) + "}";
+            }
+        }
         if (opacity_map != nullptr || alpha < 1.0) {
             json += ",\"alphaMode\":\"BLEND\"";
             // (An opacity map that is the colour map's own file is that map's alpha.)
             if (opacity_map != nullptr && (color_map == nullptr || text(opacity_map->filename) != text(color_map->filename))) {
-                own.opacity = map_file(opacity_map, name);
+                own_map("giant_opacity_image", image(opacity_map, name));
             }
         }
-        if (!own.roughness.empty() || !own.metallic.empty() || !own.opacity.empty()) m_material_maps.push_back(std::move(own));
-        m_material_names.push_back(name);
+        if (!own.empty()) json += ",\"extras\":{" + joined(own) + "}";
         index = static_cast<i32>(m_materials.size());
         m_materials.push_back(json + "}");
         return index;
@@ -1098,8 +1162,7 @@ private:
 
 public:
     std::vector<FbxMorphCurve> m_morph_curves;
-    std::vector<FbxMaterialMaps> m_material_maps;
-    std::vector<std::string> m_material_names; // every material written, as named
+    std::vector<i32> m_image_file; // per image written: its texture file's index when kept inside the FBX, else -1
     usize m_clips = 0; // animations written, in the clips' order
 
 private:
@@ -1210,25 +1273,16 @@ void add_morph_curves(const std::vector<FbxMorphCurve>& curves, usize clips, Imp
     }
 }
 
-// Hands the maps glTF has no place for to the materials read, by name (a name two of the
-// file's materials share: left out, said once).
-void add_material_maps(const std::vector<FbxMaterialMaps>& maps, const std::vector<std::string>& names, ImportResult& result) {
-    bool shared = false;
-    for (const FbxMaterialMaps& own : maps) {
-        if (std::count(names.begin(), names.end(), own.name) != 1) {
-            shared = true;
-            continue;
+// An FBX's images kept inside it are its texture files: each material's map of one is said by
+// that file's index (read_gltf_image reads it back), not by its place among the .glb's images.
+void point_at_texture_files(const std::vector<i32>& image_file, ImportResult& result) {
+    for (ImportedMaterial& m : result.materials) {
+        for (ImportedImage* image : {&m.base_color_image, &m.normal_image, &m.roughness_metal_image, &m.occlusion_image, &m.emissive_image,
+                                     &m.roughness_image, &m.metallic_image, &m.opacity_image}) {
+            if (image->embedded < 0) continue;
+            const usize at = static_cast<usize>(image->embedded);
+            image->embedded = at < image_file.size() ? image_file[at] : -1;
         }
-        for (ImportedMaterial& m : result.materials) {
-            if (m.name != own.name) continue;
-            m.roughness_image.path = own.roughness;
-            m.metallic_image.path = own.metallic;
-            m.opacity_image.path = own.opacity;
-        }
-    }
-    if (shared) {
-        const std::string said = "materials sharing a name: their roughness, metalness and opacity maps were left out";
-        if (std::find(result.warnings.begin(), result.warnings.end(), said) == result.warnings.end()) result.warnings.push_back(said);
     }
 }
 
@@ -1240,8 +1294,7 @@ ImportResult import(std::span<const u8> bytes, const std::string& path_utf8, boo
     std::string json;
     std::vector<u8> bin;
     std::vector<FbxMorphCurve> curves;
-    std::vector<FbxMaterialMaps> maps;
-    std::vector<std::string> material_names;
+    std::vector<i32> image_file;
     usize clips = 0;
     {
         ufbx_load_opts opts{};
@@ -1253,7 +1306,7 @@ ImportResult import(std::span<const u8> bytes, const std::string& path_utf8, boo
         opts.generate_missing_normals = true;
         opts.normalize_normals = true;
         opts.clean_skin_weights = true;
-        opts.ignore_embedded = true;      // (images inside the file are not read)
+        opts.ignore_embedded = false;     // (images inside the file: their maps are read from it)
         opts.load_external_files = false; // (nothing the file names is opened by ufbx)
         opts.temp_allocator.memory_limit = k_max_fbx_memory;
         opts.result_allocator.memory_limit = k_max_fbx_memory;
@@ -1280,8 +1333,7 @@ ImportResult import(std::span<const u8> bytes, const std::string& path_utf8, boo
         json = std::move(converter.m_json);
         bin = converter.take_bin();
         curves = std::move(converter.m_morph_curves);
-        maps = std::move(converter.m_material_maps);
-        material_names = std::move(converter.m_material_names);
+        image_file = std::move(converter.m_image_file);
         clips = converter.m_clips;
     }
     // The scene is freed by here; the buffer once the .glb holds it; the .glb once it is read.
@@ -1293,7 +1345,7 @@ ImportResult import(std::span<const u8> bytes, const std::string& path_utf8, boo
     std::vector<u8>().swap(glb);
     result.warnings.insert(result.warnings.begin(), warnings.begin(), warnings.end());
     if (result.ok() && result.skinned && !curves.empty()) add_morph_curves(curves, clips, result);
-    if (result.ok() && !maps.empty()) add_material_maps(maps, material_names, result);
+    if (result.ok()) point_at_texture_files(image_file, result);
     return result;
 }
 
@@ -1338,24 +1390,34 @@ ImportResult import_fbx_file(const std::filesystem::path& path) { return import_
 
 ImportResult import_fbx_animations(const std::filesystem::path& path) { return import_fbx_path(path, true); }
 
-bool fbx_image_names(const std::filesystem::path& path, std::vector<std::string>& names) {
-    names.clear();
+namespace {
+
+// The file read for its materials and textures alone (with the images kept inside it when
+// `embedded`); null if it cannot be.
+std::unique_ptr<ufbx_scene, SceneDeleter> load_materials(const std::filesystem::path& path, bool embedded) {
     std::ifstream file(path, std::ios::binary | std::ios::ate);
-    if (!file) return false;
+    if (!file) return nullptr;
     const std::streamoff length = file.tellg();
-    if (length <= 0 || static_cast<u64>(length) > k_max_import_file_bytes) return false;
+    if (length <= 0 || static_cast<u64>(length) > k_max_import_file_bytes) return nullptr;
     std::vector<u8> bytes(static_cast<usize>(length));
     file.seekg(0);
-    if (!file.read(reinterpret_cast<char*>(bytes.data()), length)) return false;
+    if (!file.read(reinterpret_cast<char*>(bytes.data()), length)) return nullptr;
     ufbx_load_opts opts{};
     opts.ignore_geometry = true;
     opts.ignore_animation = true;
-    opts.ignore_embedded = true;
+    opts.ignore_embedded = !embedded;
     opts.load_external_files = false;
     opts.temp_allocator.memory_limit = k_max_fbx_memory;
     opts.result_allocator.memory_limit = k_max_fbx_memory;
     ufbx_error error{};
-    const std::unique_ptr<ufbx_scene, SceneDeleter> scene(ufbx_load_memory(bytes.data(), bytes.size(), &opts, &error));
+    return std::unique_ptr<ufbx_scene, SceneDeleter>(ufbx_load_memory(bytes.data(), bytes.size(), &opts, &error));
+}
+
+} // namespace
+
+bool fbx_image_names(const std::filesystem::path& path, std::vector<std::string>& names) {
+    names.clear();
+    const std::unique_ptr<ufbx_scene, SceneDeleter> scene = load_materials(path, false);
     if (!scene) return false;
     std::error_code ec;
     std::filesystem::path full = std::filesystem::absolute(path, ec);
@@ -1370,6 +1432,23 @@ bool fbx_image_names(const std::filesystem::path& path, std::vector<std::string>
         std::string name = image_path(texture, true, folder, stem, base);
         if (!name.empty() && std::find(names.begin(), names.end(), name) == names.end()) names.push_back(std::move(name));
     }
+    return true;
+}
+
+bool read_fbx_image(const std::filesystem::path& path, u32 index, std::vector<u8>& out, std::string& error) {
+    out.clear();
+    const std::unique_ptr<ufbx_scene, SceneDeleter> scene = load_materials(path, true);
+    if (!scene) {
+        error = "the FBX could not be read again for an image kept inside it";
+        return false;
+    }
+    if (index >= scene->texture_files.count || scene->texture_files.data[index].content.size == 0) {
+        error = "the FBX keeps no image " + std::to_string(index) + " inside it";
+        return false;
+    }
+    const ufbx_blob& content = scene->texture_files.data[index].content;
+    const u8* data = static_cast<const u8*>(content.data);
+    out.assign(data, data + content.size);
     return true;
 }
 
