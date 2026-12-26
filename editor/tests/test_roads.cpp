@@ -550,6 +550,37 @@ GIANT_TEST("road mesh: a soft edge's vertices and its wall's carry its mark, a w
     for (const geometry::Vertex& v : road_mesh({s}, 2.0f, 0.35f).vertices) GIANT_CHECK(std::abs(v.uv.u) < 3.0f);
 }
 
+GIANT_TEST("road meshes: roads crossing on dented ground have no step across them where a side meets the other") {
+    Fixture f;
+    GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {63, 63}}, {"samples", 64}, {"height", 5}}).ok);
+    for (const double k : {0.0, 1.0, 2.0, 3.0, 4.0, 5.0}) {
+        GIANT_CHECK(f.run("sculpt_terrain", {{"op", "lower"}, {"points", {{25.0 + k * 2.1, 25.0 + k * 1.7}}}, {"radius", 1.6}, {"strength", 0.3}}).ok);
+    }
+    world::GroundRecipe recipe;
+    for (const auto& path : {std::vector<world::RecipePathPoint>{{4.0, 30.0, 6.0f}, {60.0, 30.0, 6.0f}},
+                             std::vector<world::RecipePathPoint>{{12.0, 4.0, 6.0f}, {52.0, 60.0, 6.0f}}}) {
+        world::RecipeStep s;
+        s.kind = world::RecipeStepKind::path;
+        s.surface = world::PathSurface::road;
+        s.path = path;
+        recipe.steps.push_back(s);
+    }
+    RoadMeshes roads(nullptr);
+    roads.finish(f.state.scene.terrain, recipe);
+    usize cuts = 0;
+    float most = 0.0f;
+    for (const RoadStrip& s : roads.strips(f.state.scene.terrain, {0, 0})) {
+        const usize n = s.across;
+        for (usize r = 0; r + 1 < s.along.size(); ++r) {
+            if (!(s.along[r + 1] - s.along[r] < 0.02f)) continue;
+            ++cuts;
+            for (usize c = 1; c + 1 < n; ++c) most = std::max(most, std::abs(s.points[(r + 1) * n + c].y - s.points[r * n + c].y));
+        }
+    }
+    std::printf("road cuts: %zu, the highest step across one %.4f m\n", cuts, static_cast<double>(most));
+    GIANT_CHECK(cuts >= 8 && most < 0.012f); // (a centimetre along a dent's own slope)
+}
+
 GIANT_TEST("road meshes: a road's edges are soft by its setting, hard where they lie on another road; a road moved on the next tile makes this one again") {
     Fixture f;
     GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {191, 127}}, {"samples", 32}, {"height", 5}}).ok);
@@ -687,6 +718,18 @@ GIANT_TEST("road meshes: a road's edges are soft by its setting, hard where they
             }
         }
         GIANT_CHECK(changes == 8); // (each road's two sides, onto the other and off it)
+        // Level ground: the cuts tip no normal, and the tracks' fade starts before them.
+        for (const RoadStrip& s : crossing.strips(terrain, {0, 0})) {
+            const geometry::TriangleMesh mesh = road_mesh({s}, 4.0f, 0.0f);
+            for (const geometry::Vertex& v : mesh.vertices) GIANT_CHECK(v.normal.y > 0.998f); // (3.6 degrees)
+            std::vector<geometry::Vertex> points(s.points.size());
+            for (usize k = 0; k < points.size(); ++k) points[k].position = s.points[k];
+            const std::vector<u32> words = road_words({s}, points);
+            const usize n = s.across;
+            for (usize r = 0; r + 1 < s.along.size(); ++r) {
+                if (s.along[r + 1] - s.along[r] < 0.02f) GIANT_CHECK(words[r * n] == words[(r + 1) * n]);
+            }
+        }
     }
     // A hard-edged road: no flag set.
     for (const RoadStrip& s : roads.strips(terrain, {2, 1})) {

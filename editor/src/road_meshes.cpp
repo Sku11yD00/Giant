@@ -39,6 +39,10 @@ world::CellCoord cell_of(double x, double z) {
     return {static_cast<i32>(std::floor(x / world::k_cell_size)), static_cast<i32>(std::floor(z / world::k_cell_size))};
 }
 
+// Whether a strip's rows r and r + 1 are the two sides of one cut, a centimetre apart (strips_of: where
+// a side meets another road): one place, as far as slopes, heights and fades go.
+bool one_cut(const RoadStrip& s, usize r) { return s.along[r + 1] - s.along[r] < 0.02f; }
+
 } // namespace
 
 geometry::TriangleMesh road_mesh(const std::vector<RoadStrip>& strips, float tiling, float skirt,
@@ -92,6 +96,8 @@ geometry::TriangleMesh road_mesh(const std::vector<RoadStrip>& strips, float til
         float up = 0.0f;
         const usize first_index = mesh.indices.size() - usize{rows - 1} * (n - 1) * 6;
         for (usize k = first_index; k < mesh.indices.size(); k += 3) {
+            // (Not a cut's own: the few millimetres its side dips there, over a centimetre, are no slope to light.)
+            if (one_cut(s, (k - first_index) / (usize{n - 1} * 6))) continue;
             geometry::Vertex& a = mesh.vertices[mesh.indices[k]];
             geometry::Vertex& b = mesh.vertices[mesh.indices[k + 1]];
             geometry::Vertex& c = mesh.vertices[mesh.indices[k + 2]];
@@ -196,7 +202,11 @@ std::vector<u32> road_words(const std::vector<RoadStrip>& strips, const std::vec
         words.reserve(words.size() + s.points.size());
         const bool dips = s.under.size() == s.points.size();
         for (usize r = 0; r < s.along.size(); ++r) {
-            const bool joined = dips && (s.under[r * n] != 0 || s.under[r * n + n - 1] != 0);
+            // (A cut's outer row with its inner one: what the tracks and puddles do fades out over the
+            // road before it, instead of stopping in a line across it.)
+            const auto dipped = [&](usize row) { return s.under[row * n] != 0 || s.under[row * n + n - 1] != 0; };
+            const bool joined = dips && (dipped(r) || (r > 0 && one_cut(s, r - 1) && dipped(r - 1)) ||
+                                         (r + 1 < s.along.size() && one_cut(s, r) && dipped(r + 1)));
             const u32 word = geometry::pack_laid(s.half[r], joined);
             for (usize c = 0; c < n; ++c) words[place(s.points[r * n + c])] = word;
             if (s.feet.size() == s.along.size() * 2) words[place(s.feet[r * 2])] = words[place(s.feet[r * 2 + 1])] = word;
@@ -489,6 +499,15 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
                 }
             }
         }
+        // (A cut's two rows alike, or each raised by its own side's squares they stood a step apart.)
+        for (usize r = 0; r + 1 < rows; ++r) {
+            if (!one_cut(made, r)) continue;
+            for (usize k = r * across; k < (r + 1) * across; ++k) raise[k] = raise[k + across] = std::max(raise[k], raise[k + across]);
+        }
+        for (usize r = rows - 1; r-- > 0;) {
+            if (!one_cut(made, r)) continue;
+            for (usize k = r * across; k < (r + 1) * across; ++k) raise[k] = raise[k + across];
+        }
         for (usize k = 0; k < raise.size(); ++k) made.points[k].y += static_cast<float>(std::min(raise[k], static_cast<double>(k_most_raise)));
     };
     // (A row past each end of the run is read too, then dropped: a row's raise comes from the
@@ -614,7 +633,8 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
         return on_another(r.x + r.sx * side * r.half, r.z + r.sz * side * r.half, r.along, 2.0 * r.half);
     };
     // Puts a row down (`i`: the sample it counts as, for the run's ends); false where there is no ground.
-    const auto add_row = [&](const Row& r, u32 i, bool road_end) {
+    // `joined`: whether its two sides lie on another road.
+    const auto add_row = [&](const Row& r, u32 i, bool road_end, std::array<bool, 2> joined_sides) {
         for (u32 c = 0; c < across; ++c) {
             const double t = static_cast<double>(c) / static_cast<double>(across - 1) * 2.0 - 1.0;
             const double x = r.x + r.sx * t * r.half, z = r.z + r.sz * t * r.half;
@@ -630,7 +650,8 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
         // (A road's very end lying on another road: the whole row, which has no wall to hide.)
         for (u32 c = 0; c < across; ++c) {
             const bool edge_point = c == 0 || c + 1 == across;
-            const bool joined = (edge_point || road_end) && on_another(row_at[c][0], row_at[c][1], r.along, 2.0 * r.half);
+            const bool joined = edge_point ? joined_sides[c == 0 ? 0 : 1]
+                                           : road_end && on_another(row_at[c][0], row_at[c][1], r.along, 2.0 * r.half);
             if (edge_point) {
                 strip.soft.push_back(!joined ? soft_level : u8{0});
                 // A soft edge's foot stands out from it, under the ground there; straight down
@@ -687,10 +708,11 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
             const u32 as = i > run.last + 1 ? i : i - 1;
             for (usize k = 0; k < count; ++k) {
                 if (cuts[k] <= 0.0 || cuts[k] >= 1.0 || (k > 0 && cuts[k] - cuts[k - 1] < 1e-6)) continue;
-                if (!add_row(between(*last, *here, cuts[k]), as, false)) close();
+                const Row cut = between(*last, *here, cuts[k]);
+                if (!add_row(cut, as, false, {edge_joined(cut, -1.0), edge_joined(cut, 1.0)})) close();
             }
         }
-        if (!add_row(*here, i, i == 0 || usize{i} + 1 == sp.size())) {
+        if (!add_row(*here, i, i == 0 || usize{i} + 1 == sp.size(), joined)) {
             close(); // (no ground under it: the road breaks there)
             last.reset();
             continue;
