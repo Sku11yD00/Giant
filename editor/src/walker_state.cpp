@@ -93,12 +93,14 @@ struct WalkerState::Underfoot final : nav::Ground {
         return true;
     }
     // Down to the ground under (x, z), one standing at `height`: none in a stretch's slope (45 degrees) and a step.
-    std::optional<double> under(double x, double z, double height) const {
+    // (`steep`: whether that is more than one stands on.)
+    std::optional<double> under(double x, double z, double height, bool* steep = nullptr) const {
         // (A platform that moves or floats is ground as any is; those standing below a ledge are not.)
         sim::PhysicsWorld::RayFilter solid;
         solid.accept = [this](sim::BodyId id, u64) { return !world.is_character_body(id); };
         const std::optional<sim::RayHit> hit = world.raycast({x, height + step, z}, {0.0f, -1.0f, 0.0f}, 2.0 * step + k_stretch, solid);
         if (!hit) return std::nullopt;
+        if (steep != nullptr) *steep = hit->distance > 1e-4 && std::fabs(hit->normal.y) < k_steep; // (a wall's underside flush with the floor is as level)
         return hit->distance > 1e-4 ? hit->point.y : height; // (inside something: a wall, no drop)
     }
     bool in_the_way(const DVec3& from, const DVec3& to) const override { return on_map && nav::walled(map, from, to); }
@@ -122,24 +124,30 @@ struct WalkerState::Underfoot final : nav::Ground {
     // Where the map says so, half a metre at a time: whether there is a ledge indeed, more than a step down, and
     // not the ground on the other side of a door's jamb, or a flight of stairs come down aslant.
     bool ledge(const DVec3& from, const DVec3& to) const {
-        const double dx = to.x - from.x, dz = to.z - from.z, way = std::hypot(dx, dz);
-        if (!(way > 1e-6)) return true;
+        // (As far past `to` as the map is wary of one: a crowd's shove needs that much room.)
+        const double dx = to.x - from.x, dz = to.z - from.z, far_way = std::hypot(dx, dz), way = far_way + k_wary;
+        if (!(far_way > 1e-6)) return true;
         sim::PhysicsWorld::RayFilter solid;
         solid.accept = [this](sim::BodyId id, u64) { return !world.is_character_body(id); };
-        const std::optional<sim::RayHit> wall = world.raycast({from.x, from.y + step + 0.05, from.z}, {static_cast<float>(dx / way), 0.0f, static_cast<float>(dz / way)}, way, solid);
+        const std::optional<sim::RayHit> wall = world.raycast({from.x, from.y + step + 0.05, from.z}, {static_cast<float>(dx / far_way), 0.0f, static_cast<float>(dz / far_way)}, way, solid);
         const double open = wall ? static_cast<double>(wall->distance) : way;
         const int parts = static_cast<int>(std::clamp(std::ceil(open / k_close), 1.0, 64.0));
-        double height = from.y, before = from.y; // (a slope too steep to stand on is one as well: told over two parts)
+        double height = from.y, before = from.y;
+        bool was_steep = false; // (a bank too steep to stand on is one as well: twice running, not a stair's rounded nose)
         for (int k = 1; k <= parts; ++k) {
-            const double t = open / way * k / parts;
-            const std::optional<double> g = under(from.x + dx * t, from.z + dz * t, height);
-            if (!g || *g < before - step) return true;
+            const double t = open / far_way * k / parts;
+            bool steep = false;
+            const std::optional<double> g = under(from.x + dx * t, from.z + dz * t, height, &steep);
+            if (!g || *g < before - step || (steep && was_steep && *g < height)) return true;
+            was_steep = steep;
             before = height;
             height = *g;
         }
         return false;
     }
     static constexpr double k_close = 0.125;
+    static constexpr double k_wary = 0.5;
+    static constexpr float k_steep = 0.695f; // the cosine of 46 degrees (a character stands on 45)
     static constexpr double k_stretch = 0.5; // metres looked at a time
     static constexpr double k_level = 1.75;
     static constexpr int k_level_most = 8;   // samples each way

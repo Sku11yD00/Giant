@@ -169,7 +169,7 @@ Steering PathFollower::steer(const DVec3& at, std::span<const Neighbour> near, c
         const DVec3& prev = m_corner > 0 ? m_path[m_corner - 1] : c;
         const double past = (at.x - c.x) * (c.x - prev.x) + (at.z - c.z) * (c.z - prev.z);
         const double off = flat_distance(at, c);
-        if (off > (m_corner > 0 ? static_cast<double>(corner) : k_on_corner) && !(past > 0.0)) break;
+        if (off > (m_corner > 0 ? static_cast<double>(corner) : std::max(k_on_corner, static_cast<double>(speed) / 60.0)) && !(past > 0.0)) break;
         // (Shoved past it to one side, or round it too soon, the way on may lead over a drop, as at the mouth
         // of a bridge, or into a door's jamb: up to the corner itself, then.)
         if (ground != nullptr && off > k_on_corner) {

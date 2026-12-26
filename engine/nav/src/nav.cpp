@@ -694,9 +694,10 @@ bool PathSearch::snap(const DVec3& p, bool stands, i64& oi, i64& oj, bool& missi
     const i64 r = static_cast<i64>(std::ceil(reach / k_nav_spacing));
     work += static_cast<u64>((2 * r + 1) * (2 * r + 1));
     double best = std::numeric_limits<double>::infinity(), best_dy = 0.0;
-    // (On another storey than asked for: the roof over a wall, one stood by indoors. And where one stands, more
-    // than a step off: the flight of stairs one stands beside.)
-    int best_off = 3;
+    // Counted as farther than they are: those on another storey than asked for (the roof over a wall, one stood by
+    // indoors; no more than so much, for a height is given loosely, as 0), and where one stands, those more than a
+    // step off (the flight of stairs one stands beside).
+    constexpr double k_off = 0.8, k_far_off = 10.0;
     const double storey = static_cast<double>(m_map.settings().clearance), step = static_cast<double>(m_map.settings().step_height);
     bool best_unsure = false; // (where perhaps nobody gets: see advance())
     for (i64 dj = -r; dj <= r; ++dj) {
@@ -714,14 +715,14 @@ bool PathSearch::snap(const DVec3& p, bool stands, i64& oi, i64& oj, bool& missi
                 return false;
             }
             if (!s.walkable) continue;
-            // Nearest, of those no more than a storey off if there are any; among equals, the one nearest in height.
+            // Nearest; among equals, the one nearest in height.
             const double dy = std::isfinite(p.y) ? std::fabs(s.height - p.y) : 0.0;
             if (s.unsure && m_sure) continue;
-            const int off = dy > storey ? 2 : stands && dy > step ? 1 : 0;
-            if (off != best_off ? off < best_off : d < best || (d == best && dy < best_dy)) {
+            const double off = dy > storey ? (stands ? k_far_off : k_off) : stands && dy > step ? k_off : 0.0;
+            const double as_far = off > 0.0 ? (std::sqrt(d) + off) * (std::sqrt(d) + off) : d;
+            if (as_far < best || (as_far == best && dy < best_dy)) {
                 best_unsure = s.unsure;
-                best_off = off;
-                best = d;
+                best = as_far;
                 best_dy = dy;
                 oi = ci + di;
                 oj = cj + dj;

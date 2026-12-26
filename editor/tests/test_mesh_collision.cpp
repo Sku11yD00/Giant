@@ -683,7 +683,9 @@ GIANT_TEST("mesh collision: people come out of a raised doorway from anywhere in
     for (int k = 0; k < k_houses; ++k) {
         const float width = 1.0f + 0.3f * any(rng), door = -1.9f + 3.8f * any(rng), floor = 0.55f + 0.6f * any(rng);
         const std::string path = f.file(("raised" + std::to_string(k) + ".glb").c_str());
-        write_file(path, {{k_plain, house(width, door, floor)}});
+        std::vector<Vec3> shell = house(width, door, floor);
+        for (Vec3& p : shell) p = p + Vec3{any(rng) - 0.5f, any(rng) - 0.5f, any(rng) - 0.5f} * 4e-6f; // (as uneven as files are)
+        write_file(path, {{k_plain, shell}});
         GIANT_CHECK(f.meshes->load(path).mesh != nullptr);
         world::Entity e;
         e.shape = world::Shape::mesh;
@@ -709,5 +711,48 @@ GIANT_TEST("mesh collision: people come out of a raised doorway from anywhere in
     for (usize k = 0; k < who.size(); ++k) {
         const ai::Json w = f.walker(who[k]);
         GIANT_CHECK(w["phase"] == "arrived" && std::fabs(w["feet"][1].get<double>()) < 0.05);
+    }
+}
+
+GIANT_TEST("mesh collision: a crowd keeps off a bank too steep to stand on as off a ledge") {
+    for (const float degrees : {90.0f, 65.0f, 48.0f}) {
+        constexpr float k_high = 0.9f;
+        constexpr int k_people = 14;
+        std::vector<Vec3> bank;
+        add_box(bank, {-8.0f, -0.5f, -8.0f}, {0.0f, k_high, 8.0f});
+        if (degrees < 89.0f) {
+            const float out = k_high / std::tan(degrees_to_radians(degrees));
+            const Vec3 a{0.0f, k_high, -8.0f}, b{0.0f, k_high, 8.0f}, c{out, 0.0f, 8.0f}, d{out, 0.0f, -8.0f};
+            bank.insert(bank.end(), {a, b, c, a, c, d});
+        }
+        Walks f;
+        world::Entity ground;
+        ground.shape = world::Shape::plane;
+        ground.transform.position = {40.0, 0.0, 40.0};
+        ground.transform.scale = {140.0f, 1.0f, 140.0f};
+        f.state.scene.add(ground);
+        const std::string path = f.file("bank.glb");
+        write_file(path, {{k_plain, bank}});
+        GIANT_CHECK(f.meshes->load(path).mesh != nullptr);
+        world::Entity e;
+        e.shape = world::Shape::mesh;
+        e.mesh = path;
+        e.transform.position = {40.1, 0.0, 40.2};
+        f.state.scene.add(e);
+        std::vector<world::EntityId> who;
+        for (int k = 0; k < k_people; ++k) who.push_back(f.person({33.6 + 0.8 * (k % 3), static_cast<double>(k_high) + 0.02, 37.0 + 0.9 * (k / 3)}));
+        GIANT_CHECK(f.commands.execute("simulate", {{"on", true}}).ok);
+        f.physics.flush(f.state.scene);
+        f.walk({}, 1);
+        for (int round = 0; round < 2; ++round) { // to one spot by its lip, then along it
+            for (int k = 0; k < k_people; ++k) {
+                const double z = round == 0 ? 40.0 : 36.0 + 0.6 * k;
+                GIANT_CHECK(f.commands.execute("walk_to", {{"id", who[static_cast<usize>(k)]}, {"to", {39.5, k_high, z}}, {"speed", 1.4 + 0.3 * (k % 4)}}).ok);
+            }
+            f.walk(who, 20);
+        }
+        int fell = 0;
+        for (const world::EntityId id : who) fell += f.walker(id)["feet"][1].get<double>() < static_cast<double>(k_high) - 0.3 ? 1 : 0;
+        GIANT_CHECK(fell <= 1); // (6 of the 14 did)
     }
 }
