@@ -21,6 +21,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -1113,10 +1114,20 @@ std::optional<PlacedPiece> building_piece_of(const world::Scene& scene, const wo
     if (at == std::string::npos) return std::nullopt;
     const std::string base = e.kit.substr(0, at);
     const char* tail = e.kit.c_str() + at + 5;
+    // One factor or three, spaced, and nothing after (the round trip below checks the spelling).
     float x = 0.0f, y = 1.0f, z = 1.0f;
-    char rest = 0;
-    const int n = std::sscanf(tail, "%f %f %f%c", &x, &y, &z, &rest);
-    if (n != 1 && n != 3) return std::nullopt;
+    const char* end = e.kit.c_str() + e.kit.size();
+    int n = 0;
+    const char* at_number = tail;
+    for (float* v : {&x, &y, &z}) {
+        if (at_number >= end) break;
+        const auto [next, error] = std::from_chars(at_number, end, *v);
+        if (error != std::errc()) return std::nullopt;
+        ++n;
+        at_number = next < end && *next == ' ' ? next + 1 : next;
+        if (next == end) break;
+    }
+    if (at_number != end || (n != 1 && n != 3)) return std::nullopt;
     char again[64];
     if (n == 1) std::snprintf(again, sizeof again, " cut %.4f", static_cast<double>(x));
     else std::snprintf(again, sizeof again, " cut %.4f %.4f %.4f", static_cast<double>(x), static_cast<double>(y), static_cast<double>(z));
