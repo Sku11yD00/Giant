@@ -1,5 +1,5 @@
-// Footprints too small for the terrain to hold: a person's, a crowd's, the
-// player's, near the camera. The terrain holds a print only two of its
+// Footprints too small for the terrain to hold: a person's, the player's, a
+// small giant's, near the camera. The terrain holds a print only two of its
 // spacings wide (a metre apart by default: a foot some seven times a
 // person's), so these are drawn instead: each a pressed picture decal
 // (render::Decal::press) sunk into the ground by parallax, its shape the
@@ -7,25 +7,30 @@
 // giant's: bare toes, a flat sole, a heel's tip), the ground keeping its own
 // colour and roughness, only darker where pressed (and duller, glossier or
 // bluer by what it is: wet, mud, snow), as deep as the ground there gives
-// (world::GroundGive: snow deep, mud and sand soft, rock nothing).
+// (world::GroundGive: snow deep, mud and sand soft, rock and paved roads
+// nothing). The renderer lays a print on the terrain alone: never on a road's
+// mesh, a rock, or the shoe standing in it.
 //
 // Who leaves them: every animated character with foot joints and a sole
 // within `reach` metres of the camera, as its feet come down
-// (FootfallState::put_down), whatever its size, unless the footfalls already
-// press that foot into the terrain (grown enough and wide enough); and the
-// player, a print every stride as they walk on the ground (their figure's own
-// sole when it is posed, else a shoe's). None on what is not terrain (a floor,
-// a roof, a rock mesh: its sole stands off the ground), none while the
-// game's time stands still.
+// (FootfallState::put_down), whatever its size, unless it is grown and the
+// footfalls press that foot into the terrain (grown enough and wide enough);
+// and the player within reach, a shoe's print every stride as they walk on
+// the ground, when their figure does not put its own feet down. None where
+// the sole's lowest point is off the terrain (a floor, a roof, in the air),
+// none while the game's time stands still.
 //
-// Bounded: each picture is made once a sole (by how deep it sinks and how its
-// edge slumps; a crowd of one file shares a few), at most one new picture a
-// frame (k_max_looks kept; one no print uses goes first), the prints waiting
-// for theirs k_max_waiting at most; `most` prints are kept (the oldest go),
-// each drawn to `reach` (fading over its last quarter: past it, nothing).
+// Bounded: each picture is made once a sole and pose (by how deep it sinks,
+// how its edge slumps and how long the sole is posed: a crowd of one file
+// shares a few), at most one a frame (k_max_looks kept; one no print uses goes
+// first), the prints waiting for theirs k_max_waiting at most; it reaches the
+// GPU inside a frame (make_pictures: staged, never waited for). `most` prints
+// are kept (the oldest go), each drawn to `reach` (fading over its last
+// quarter); those left past it are dropped every k_cull_frames frames.
 //
 // View state: not undone, not saved; stopping the simulation, another run or
-// another scene clears the prints (their pictures are kept for the next).
+// another scene clears the prints (their pictures are kept for the next,
+// unless nothing else holds their file any more).
 #pragma once
 
 #include "footfall_state.h"
@@ -53,7 +58,7 @@ public:
     struct Settings {
         bool on = true;
         float depth = 0.015f; // metres a person's foot sinks into dirt (times its size and the ground's give; 0 to 0.5)
-        float reach = 40.0f;  // metres from the camera they are made and drawn (5 to 500)
+        float reach = 40.0f;  // metres from the camera they are made and drawn (5 to 150)
         u32 most = 512;       // prints kept, the oldest go first (0: none; to 4096)
     };
     const Settings& settings() const { return m_settings; }
@@ -64,6 +69,7 @@ public:
     static constexpr float k_least_sink = 0.002f;  // metres: shallower leaves nothing (rock)
     static constexpr usize k_max_looks = 48;       // pictures kept
     static constexpr usize k_max_waiting = 64;     // prints waiting for their picture
+    static constexpr u64 k_cull_frames = 30;       // how often prints left past reach are dropped
     static constexpr double k_player_stride = 0.7; // metres between the player's prints
     static constexpr double k_player_aside = 0.09; // metres each foot is off the middle of the way
 
@@ -72,7 +78,8 @@ public:
     std::function<render::TextureId(const rhi::TextureDesc&, std::span<const u8>)> make_texture;
     std::function<void(render::TextureId)> drop_texture;
 
-    // The player this frame (playing): where their feet are; `figure` (0: none) is the entity drawn as their body (its own soles when it is posed).
+    // The player this frame (playing): where their feet are; `figure` (0: none) is the entity
+    // drawn as their body (its own soles when it is posed).
     struct Player {
         world::EntityId figure = 0;
         DVec3 feet{};
@@ -90,9 +97,13 @@ public:
     bool land(const world::Scene& scene, const PosedSole& posed, const anim::FootSole* sole, std::shared_ptr<const void> file,
               const world::Ground& weather, bool left = false);
 
-    // The prints, oldest first (to the frame's decals).
+    // Inside a frame (the renderer recording: its uploads staged, not waited for), before
+    // decals(): the pictures made since sent to the GPU (make_texture).
+    void make_pictures();
+    // The prints whose pictures are on the GPU, oldest first (to the frame's decals).
     void decals(std::vector<render::Decal>& out) const;
-    std::span<const render::Decal> prints() const { return m_prints; }
+    // Every print kept (one whose picture is not sent yet has no height map).
+    const std::deque<render::Decal>& prints() const { return m_prints; }
     void clear();
 
     u64 made() const { return m_made; }        // printed, ever
@@ -107,14 +118,19 @@ public:
     static PosedSole shoe(const DVec3& feet, const Vec3& forward, bool left);
 
 private:
-    // A picture: one sole's print at one depth and edge.
-    struct Look {
+    struct Key {
         const anim::FootSole* sole = nullptr;
         bool left = false; // (a shoe's)
-        i32 sink_step = 0;
-        i32 soften_step = 0;
+        i32 sink_step = 0, soften_step = 0, length_step = 0;
+        bool operator==(const Key&) const = default;
+    };
+    // A picture: one sole's print at one depth, edge and length.
+    struct Look {
+        Key key;
         std::shared_ptr<const void> file;
         render::TextureId texture = render::k_no_texture;
+        rhi::TextureDesc desc;
+        std::vector<u8> bytes; // until make_pictures sends them
         // Its grid (as press_sole laid it), in the posed sole's cells: what each print scales.
         u32 along = 0, across = 0;
         double cell = 1.0, u0 = 0.0, v0 = 0.0;
@@ -140,14 +156,15 @@ private:
     enum class Made { printed, waits, none };
     Made print(const world::Scene& scene, const PosedSole& posed, const anim::FootSole* sole, const std::shared_ptr<const void>& file,
                const world::Ground& weather, bool left);
-    Look* look_for(const PosedSole& posed, const anim::FootSole* sole, bool left, const std::shared_ptr<const void>& file, float sink,
-                   float soften, bool& waits);
+    Look* look_for(const PosedSole& posed, const Key& key, const std::shared_ptr<const void>& file, float soften, bool& waits);
     void push(const render::Decal& decal, usize look);
     void trim();
+    void cull(const DVec3& eye);
+    void drop_unheld_looks();
 
     Settings m_settings;
-    std::vector<render::Decal> m_prints;
-    std::vector<usize> m_print_look; // each print's picture (an index in m_looks)
+    std::deque<render::Decal> m_prints;
+    std::deque<usize> m_print_look; // each print's picture (an index in m_looks)
     std::vector<Look> m_looks;
     std::deque<Waiting> m_waiting;
     std::unordered_map<world::EntityId, Tracked> m_tracked;

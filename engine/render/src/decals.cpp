@@ -51,6 +51,7 @@ gpu::Decal to_gpu(const Decal& d, const DVec3& camera, const DecalTexture& textu
     // A press (an image with its height map) keeps the surface's look, its depth in millimetres.
     const bool press = d.press && d.shape == DecalShape::image && out.maps[3] != rhi::k_no_descriptor;
     if (press) out.shape |= k_decal_press_bit;
+    if (d.press && d.shape == DecalShape::image && !press) out.color_opacity[3] = 0.0f; // (a print whose picture is gone shows nothing, not a card)
     if (holed && d.depth > 0.0f && std::isfinite(d.depth)) {
         const float units = press ? std::min(d.depth, k_max_press_depth) * 1000.0f : std::min(d.depth, k_max_decal_depth) * 100.0f;
         out.shape |= std::min(static_cast<u32>(std::lround(units)), 0xFFFFu) << 16;
@@ -78,6 +79,9 @@ void bin_decals(std::span<const Decal> decals, const DVec3& camera, const Mat4& 
     std::vector<Rect> rects;
     u64 entries = 0;
     for (const Decal& d : decals) {
+        if (d.press && d.shape == DecalShape::image && d.height_map == k_no_texture) {
+            continue; // (a print with no picture: nothing to show)
+        }
         const Vec3 t = to_camera_relative(d.position, camera);
         const Vec3 half = {std::fabs(d.size.x) * 0.5f, std::fabs(d.size.y) * 0.5f, std::fabs(d.size.z) * 0.5f};
         const float radius = length(half);

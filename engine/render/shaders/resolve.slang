@@ -2374,7 +2374,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     float decal_sun; // the sun a hole decal's own walls let in
     apply_decals(push.decals, push.decal_offset, push.tile_offset, push.entry_offset, push.tile_columns,
                  push.tile_rows, pixel, world, from_eye, n, pixel_size, base, rough, metal, emissive,
-                 f.sun_direction.xyz, decal_wet, decal_sun);
+                 f.sun_direction.xyz, (material_flags & k_material_terrain) != 0u, decal_wet, decal_sun);
     // The water beside it: the ground under it and in a band over its edge wet (shore_wet; by what the
     // ground is, as any wet: porous earth and sand darken, rock and what is smooth gloss).
     // (Under the water it is soaked, not filmed: darker by its pores, its gloss left to the water over it.)

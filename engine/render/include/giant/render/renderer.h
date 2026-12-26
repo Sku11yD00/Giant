@@ -696,7 +696,9 @@ struct Decal {
     // A print pressed into the surface (an image decal with a height map: a footprint in snow,
     // mud or sand): sunk by its height map as above, but the surface keeps its own look, its
     // colour only multiplied by base_color (and darker deeper, as a hole's floor) and its
-    // roughness by `roughness`, its metal and glow as they are. Its depth is kept to the
+    // roughness by `roughness`, its metal and glow as they are. It takes terrain surfaces alone
+    // (not a road's mesh, a rock, or a foot standing in it), and where presses overlap only the
+    // deepest tints. One whose height map is none or gone shows nothing. Its depth is kept to the
     // millimetre (up to k_max_press_depth), a hole's to the centimetre.
     bool press = false;
 };

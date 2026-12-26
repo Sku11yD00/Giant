@@ -214,13 +214,18 @@ float3 sunk_normal(Decal d, float3 n, float hole, float2 grad) {
 // Blends every decal over `pixel` into the surface's material; `wet`
 // (0 to 1) takes the most of the wet decals there. A hole decal (Decal::depth) also bends
 // `n` to its walls and floor where it is seen, and `sun_open` (0 to 1) is how much of the sun
-// (its direction `sun`) its own walls let in there.
+// (its direction `sun`) its own walls let in there. A print (press) takes only the terrain
+// (`ground`: not a road, a rock or a shoe standing in it), the deepest of those over the pixel
+// tinting it once (prints walked over each other do not darken it again and again).
 void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_offset, uint columns,
                   uint rows, uint2 pixel, float3 world, float3 from_eye, inout float3 n, float pixel_size, inout float3 base,
-                  inout float roughness, inout float metallic, inout float3 emissive, float3 sun, out float wet,
+                  inout float roughness, inout float metallic, inout float3 emissive, float3 sun, bool ground, out float wet,
                   out float sun_open) {
     wet = 0.0;
     sun_open = 1.0;
+    float pressed_most = 0.0;            // the deepest print's share over the pixel
+    float3 press_tint = float3(1.0, 1.0, 1.0);
+    float press_rough = 1.0;
     if (columns == 0) {
         return;
     }
@@ -238,6 +243,9 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
         const uint shape = d.shape & 0xffu;
         const bool press = (d.shape & k_decal_press) != 0u; // (a print: the surface keeps its look)
         const float hole = float(d.shape >> 16) * (press ? 0.001 : 0.01); // metres deep (0: flat)
+        if (press && !ground) {
+            continue;
+        }
         if (shape == 5) {
             // Wet: all of the box, its top edge (the waterline) soft; how
             // wet is handed on (weather_surface wets the surface with it,
@@ -341,16 +349,20 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
             } else if (any(sunk != float2(0.0, 0.0))) {
                 n = safe_normalize(lerp(n, sunk_normal(d, n, hole, sunk), a), n);
             }
-            sun_open = lerp(sun_open, open, a);
-            const float shade = lerp(1.0, 0.5, deep); // (a hole's floor sees less sky)
             if (press) {
                 // A print: the surface's own look, tinted and shaded where it is pressed (its
-                // flat margin untouched), its roughness scaled.
+                // flat margin untouched), its roughness scaled: the deepest print's, after the loop.
                 const float pressed = a * smoothstep(0.0, 0.15, deep);
-                base = base * lerp(float3(1.0, 1.0, 1.0), d.color_opacity.rgb * lerp(1.0, 0.75, deep), pressed);
-                roughness = roughness * lerp(1.0, d.emissive_roughness.a, pressed);
+                sun_open = min(sun_open, lerp(1.0, open, pressed));
+                if (pressed * (0.5 + deep) > pressed_most) {
+                    pressed_most = pressed * (0.5 + deep);
+                    press_tint = lerp(float3(1.0, 1.0, 1.0), d.color_opacity.rgb * lerp(1.0, 0.75, deep), pressed);
+                    press_rough = lerp(1.0, d.emissive_roughness.a, pressed);
+                }
                 continue;
             }
+            sun_open = lerp(sun_open, open, a);
+            const float shade = lerp(1.0, 0.5, deep); // (a hole's floor sees less sky)
             base = lerp(base, d.color_opacity.rgb * colour.rgb * shade, a);
             float rough = d.emissive_roughness.a;
             if (d.maps[2] != k_decal_no_map) {
@@ -428,4 +440,6 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
         metallic = lerp(metallic, d.metallic, a);
         emissive = lerp(emissive, d.emissive_roughness.rgb, a);
     }
+    base *= press_tint;
+    roughness *= press_rough;
 }

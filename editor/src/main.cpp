@@ -1369,6 +1369,7 @@ int run(const Options& options) {
             input.crush_now = physics.crush().now();
         }
         input.decals = scene_frame.decals;
+        footprints.make_pictures(); // (inside the frame: staged with its uploads, never waited for)
         wet_decals.clear();
         physics.wet().decals(physics.world(), wet_decals);
         if (!wet_decals.empty() || !footprints.prints().empty()) { // (after the scene's: a print and wet over a stain)

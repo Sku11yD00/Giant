@@ -122,8 +122,13 @@ GIANT_TEST("decals: a press (a print) is marked, its depth in millimetres; only 
     d.press = true;
     d.depth = 0.0123f;
     const DecalTexture texture = [](TextureId id, bool, float) { return id + 100; };
-    gpu::Decal g = to_gpu(d, {}, texture, 64.0f); // (no height map: neither sunk nor a press)
-    GIANT_CHECK(g.shape == static_cast<u32>(DecalShape::image));
+    gpu::Decal g = to_gpu(d, {}, texture, 64.0f); // (no height map: neither sunk nor a press, and shows nothing)
+    GIANT_CHECK(g.shape == static_cast<u32>(DecalShape::image) && g.color_opacity[3] == 0.0f);
+    // Its picture gone (no descriptor): nothing shown, not a grey card.
+    d.height_map = 7;
+    const DecalTexture gone = [](TextureId, bool, float) { return rhi::k_no_descriptor; };
+    GIANT_CHECK(to_gpu(d, {}, gone, 64.0f).color_opacity[3] == 0.0f);
+    d.height_map = k_no_texture;
     d.height_map = 7;
     g = to_gpu(d, {}, texture, 64.0f);
     GIANT_CHECK((g.shape & 0xffu) == static_cast<u32>(DecalShape::image) && (g.shape & k_decal_press_bit) != 0 && (g.shape >> 16) == 12);
@@ -132,6 +137,7 @@ GIANT_TEST("decals: a press (a print) is marked, its depth in millimetres; only 
     d.depth = NAN;
     GIANT_CHECK((to_gpu(d, {}, texture, 64.0f).shape >> 16) == 0);
     // Not a press: a hole's centimetres, no mark.
+    GIANT_CHECK(to_gpu(d, {}, texture, 64.0f).color_opacity[3] > 0.0f);
     d.press = false;
     d.depth = 0.2f;
     g = to_gpu(d, {}, texture, 64.0f);
@@ -140,6 +146,18 @@ GIANT_TEST("decals: a press (a print) is marked, its depth in millimetres; only 
     d.shape = DecalShape::disc;
     d.press = true;
     GIANT_CHECK((to_gpu(d, {}).shape & k_decal_press_bit) == 0 && (to_gpu(d, {}).shape >> 16) == 20);
+    // A print with no picture is not even binned.
+    const Camera cam(64, 64);
+    std::vector<Decal> prints(2);
+    for (Decal& p : prints) {
+        p.position = {0.0, 0.0, -10.0};
+        p.shape = DecalShape::image;
+        p.press = true;
+    }
+    prints[1].height_map = 3;
+    DecalBins bins;
+    bin_decals(prints, {}, cam.view_proj, cam.frustum, 64, 64, bins, texture);
+    GIANT_CHECK(bins.decals.size() == 1 && (bins.decals[0].shape & k_decal_press_bit) != 0);
 }
 
 GIANT_TEST("decals: an image keeps its shape and takes its maps' descriptors, the colour map as sRGB; it sinks only with a height map") {
