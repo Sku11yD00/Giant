@@ -3529,9 +3529,9 @@ moved, turned off or given other numbers, and the ground follows.
   riffle's or step's lip and stands all but level to the next, always at or
   under its even slope, so it keeps within its banks. A step drops at 70 %
   and by less than a waterfall's 1.5 m, counting what the ground above it has
-  just dropped, no two steps alike in length; a river up to 8 m wide steps
-  whole, a wider one less and less (`step_share`), from 20 m only 0.3 of it: a
-  swell over its boulders, no stairs from bank to bank; over a ledge of the ground's own
+  just dropped, no two steps alike in length; a river up to 7 m wide steps
+  whole, a wider one less and less (`step_share`), from 13 m not at all: it
+  runs down its even slope, no stairs from bank to bank; over a ledge of the ground's own
   the water is left as it falls. A river too long for all its steps
   (`k_max_water_points`) is drawn from lip to lip where they are left out.
   Beds are blended over a width either side where one class meets another
@@ -7862,6 +7862,10 @@ starts out, the bore white from its foot over its crest with foam
 thinning out behind, patches left lying in the shallows; past the bed's
 reach the surf is the bands of foam by the pixel's own bed depth, as
 before. Physics knows none of it: a swimmer is not carried by a breaker.
+No wave breaks where it could not have come in (`breaker_room`): with the
+bed as high again within 66 m out to sea, or rising quite another way than
+the shore as a whole does (24 and 48 m either way, by the ground under the
+water's level only: `breaker_turn`), as down the sides of a river's channel.
 The bed's slope under a breaker is taken over a 6 m span (`bed_shelf`), so
 a crest does not kink at each terrain cell. A lip's left-out corners clip
 their triangles (`SV_ClipDistance`), the lip rides the swell with the wave,

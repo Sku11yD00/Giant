@@ -79,14 +79,18 @@ void WaterSurf::update(EffectsState& effects, const Ground& ground, double level
             last = there;
         }
         if (highest > *here - 0.5 * std::clamp(5.0 * shelving, 0.02, 0.1)) continue;
-        // (And none where the bed rises quite another way than the shore as a whole.)
-        const std::optional<double> ahead_x = ground(x + k_shore, z), back_x = ground(x - k_shore, z);
-        const std::optional<double> ahead_z = ground(x, z + k_shore), back_z = ground(x, z - k_shore);
-        if (ahead_x && back_x && ahead_z && back_z) {
-            const double whole_x = (*ahead_x - *back_x) / (2.0 * k_shore), whole_z = (*ahead_z - *back_z) / (2.0 * k_shore);
+        // (As its breaker_turn: none where the bed rises quite another way than the shore as a whole, by the ground
+        // the waves run over.)
+        const auto turned = [&](double reach_out) {
+            const std::optional<double> ahead_x = ground(x + reach_out, z), back_x = ground(x - reach_out, z);
+            const std::optional<double> ahead_z = ground(x, z + reach_out), back_z = ground(x, z - reach_out);
+            if (!ahead_x || !back_x || !ahead_z || !back_z) return false;
+            const auto under = [&](double h) { return std::clamp(h, level - 2.5 * depth, level); };
+            const double whole_x = (under(*ahead_x) - under(*back_x)) / (2.0 * reach_out), whole_z = (under(*ahead_z) - under(*back_z)) / (2.0 * reach_out);
             const double rises = std::hypot(whole_x, whole_z);
-            if (rises > 0.008 && whole_x * rise_x + whole_z * rise_z < k_turn * rises * shelving) continue;
-        }
+            return rises > 0.008 && whole_x * rise_x + whole_z * rise_z < k_turn * rises * shelving;
+        };
+        if (turned(k_shore) || turned(2.0 * k_shore)) continue;
         const float shore_x = static_cast<float>(rise_x / shelving);
         const float shore_z = static_cast<float>(rise_z / shelving);
         const float h = static_cast<float>(stands);
