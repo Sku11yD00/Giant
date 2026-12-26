@@ -13544,6 +13544,36 @@ keys in main, as in play the panels get none; a world that binds either
 in play (`bind_key`) keeps it, and a cutscene export's frames drop the
 pause.
 
+**Grid snapping** (`grid_snap.h`, `viewport_pick.h`). With Snap on (Ctrl
+held while dragging does the other), moving along the world's axes lands
+on one world grid `snap_position` apart, not steps from where the drag began
+(ImGuizmo's own snap counts from the start, so a piece that began off the
+grid stayed off it): the handles get their own unsnapped matrix back each
+frame (`ViewportTools::m_raw`), and the place sent to `set_entity` is
+snapped on the axes the drag moved (`moved_axes`, a 0.1 mm tolerance, as
+the handles' float maths leaves ~1e-6 m on the others). `grid_anchor`
+says which point lands on the grid: automatic takes the thing's origin
+where it lies on a face of its box (a modular piece made with its origin on
+a corner or edge), else the box's low face. With `snap_pieces` the moved
+box then clicks flush with the faces of boxes within `snap_reach`
+(per axis, `snap_to_pieces`), so walls, floors and roofs meet with no gap;
+nothing records the join (destruction finds touching pieces itself).
+Upright things turned about the up axis land on whole `snap_rotation` steps
+(`snapped_yaw`); pitched ones keep their turn. Model drops land on the
+grid at the height under the grid point. `snap_to_grid` does the same to
+placed things as one undo step. Steps are cleaned to the decimal typed
+(`grid_step`) so the grid stays on round numbers far out. The grid is
+drawn on the background draw list under what is moved or dropped, coarser
+by 4s when too fine to see.
+
+*Frame budget.* A drag gathers the boxes within 16 m once at its start
+and again only when it leaves them (`snap_neighbours`: one walk of the
+scene with each kit's own box worked out once; ~60 ms under the debug and
+sanitizer build for 22,000 entities with 2,000 kits, an editor-only
+one-off), kept in 8 m cells so each frame tries only those near it
+(0.006 ms a frame in that build). The picked thing's box for the grid is
+found again only when it or the scene changes.
+
 While playing or simulating the viewport's edge is lit (amber in play,
 the accent simulating) with a banner at its top saying which and how to
 stop or pause, over the scene and under the panels, so play is never
