@@ -156,11 +156,7 @@ struct Hit {
     float3 world;  // camera-relative
     float3 shadow_world; // where shadows are looked up: world, but skin relief's flat triangle under it, and
                          // skin's lifted to the curved surface its corners' normals describe (terminator_point),
-<<<<<<< HEAD
-                         // and a road's bank as high as it is drawn (raster.slang)
-=======
                          // and a road as high as it is drawn (raster.slang)
->>>>>>> wet-roads
     float3 n;      // unit
     float2 uv;     // the mesh's texture coordinates here
     float2 uv_dx;  // and their change to the next pixel right and down (ray
@@ -444,17 +440,6 @@ Hit surface_at(Frame f, Extras e, float4 position, uint2 vis) {
     h.laid_soft = dot(laid_soft, w);
     h.laid_section = laid0 * w.x + laid1 * w.y + laid2 * w.z;
     h.laid = inst.laid;
-<<<<<<< HEAD
-    const float softest = max(laid_soft.x, max(laid_soft.y, laid_soft.z)); // (its edge's: the road's own setting)
-    if (h.laid && softest > 0.0) {
-        // A road's bank runs in under the ground beside it, and is drawn as if it lay a little higher
-        // the further it is (raster.slang): seen where it is still just under the ground, it stood in
-        // the ground's own shadow, a thin dark line along a far road's edge (the owner's PC,
-        // 2026-12-26). So looked up as high as it is drawn, from
-        // nothing at the points next in from its edge.
-        const float over = abs(eye.y - h.world.y);
-        h.shadow_world.y += min(f.grow.w * max(depth_ahead(f, h.world), 0.0), k_laid_most * over) * h.laid_soft / softest;
-=======
     if (h.laid) {
         // A road is drawn as if it lay a little higher the further it is, some pixels (raster.slang): its
         // bank, or its wall at a crossing's corner, seen where it is still just under the ground, stood in
@@ -462,7 +447,6 @@ Hit surface_at(Frame f, Extras e, float4 position, uint2 vis) {
         // owner's PC, 2026-12-26). So looked up as high as it is drawn.
         const float over = abs(eye.y - h.world.y);
         h.shadow_world.y += min(f.grow.w * max(depth_ahead(f, h.world), 0.0), k_laid_most * over);
->>>>>>> wet-roads
     }
     const bool skin = (h.flags & (k_material_skin | k_material_eye | k_material_hair_cards)) != 0u;
     if (any(h.textures != k_no_texture) || skin || h.laid) { // (a laid mesh's: its grain, laid_grain)
