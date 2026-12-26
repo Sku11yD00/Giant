@@ -7447,7 +7447,12 @@ water past a river's first or last point, and past a point inside it the
 stretch beyond has the water at its own width, the stretch before only
 in the wedge outside a bend; where a river's end points lie
 in a lake at its level, within 0.25 m (or, at its last end only, at a
-sea's level within as much), the river's mouth (W4c,
+sea's level within as much; whatever levels it was given,
+`WaterMeshes::meet_still` first brings a river's last end to the still
+water it lies in, in what is drawn and never in the scene: trimmed where it
+comes down to a sea's level, at a lake's level from there on, brought down
+at its last point from up to 1 m over, hidden where
+all of it is under), the river's mouth (W4c,
 `WaterMeshes::river_plume`): from its last point that runs (below a fall
 into the water, the fall's foot: the fall is drawn as one) its current is
 carried out into the still water as a plume, fastest down its middle and

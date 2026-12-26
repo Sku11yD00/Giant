@@ -148,10 +148,65 @@ double WaterMeshes::fall_lip_speed(double flow) {
     return std::clamp(k_fall_lip * f, k_fall_lip_least, k_fall_lip_most);
 }
 
+std::optional<std::vector<world::Water>> WaterMeshes::meet_still(std::span<const world::Water> water) {
+    std::optional<std::vector<world::Water>> out;
+    for (usize i = 0; i < water.size(); ++i) {
+        const world::Water& w = water[i];
+        if (w.kind != world::WaterKind::river || !w.visible || w.path.size() < 2) continue;
+        const world::RiverPoint& end = w.path.back();
+        if (!std::isfinite(end.level) || still_at(water, end, true) != nullptr) continue;
+        // The highest still water over its end, else the highest lake (or the sea) just under it.
+        const world::Water* meets = nullptr;
+        for (const world::Water& l : water) {
+            if (l.kind == world::WaterKind::river || !l.visible || !std::isfinite(l.level)) continue;
+            const bool sea = l.kind == world::WaterKind::sea;
+            if (end.level - l.level > k_meet_over) continue;
+            if (meets != nullptr && !(l.level > meets->level)) continue;
+            if (!sea) {
+                double x0, z0, x1, z1, nearness = 0.0;
+                if (!world::water_bounds(l, x0, z0, x1, z1) || end.x < x0 || end.x > x1 || end.z < z0 || end.z > z1) continue;
+                if (!world::water_part_at(l, 0, end.x, end.z, nearness)) continue;
+            }
+            meets = &l;
+        }
+        if (meets == nullptr) continue;
+        if (!out) out.emplace(water.begin(), water.end());
+        world::Water& river = (*out)[i];
+        std::vector<world::RiverPoint>& path = river.path;
+        const float level = meets->level;
+        if (end.level > level) {
+            path.back().level = level;
+            continue;
+        }
+        // (Its first point under the water with none over it after that.)
+        usize under = path.size();
+        while (under > 0 && path[under - 1].level < level) --under;
+        if (under == 0) {
+            river.visible = false;
+            continue;
+        }
+        const world::RiverPoint a = path[under - 1], b = path[under];
+        const double t = std::clamp((static_cast<double>(a.level) - level) / std::max(static_cast<double>(a.level) - b.level, 1e-9), 0.0, 1.0);
+        const world::RiverPoint at{a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t, a.width + (b.width - a.width) * static_cast<float>(t), level};
+        // (No scrap of a stretch where it comes down to the level at one of its own points: that is the place.)
+        const bool own = t * std::hypot(b.x - a.x, b.z - a.z) < 0.05;
+        if (own) path[under - 1].level = level;
+        if (meets->kind == world::WaterKind::sea) {
+            path.resize(under);
+            if (!own) path.push_back(at);
+            if (path.size() < 2) river.visible = false;
+        } else {
+            for (usize q = under; q < path.size(); ++q) path[q].level = level;
+            if (!own && path.size() < world::k_max_water_points) path.insert(path.begin() + static_cast<std::ptrdiff_t>(under), at);
+        }
+    }
+    return out;
+}
+
 std::vector<WaterMeshes::FallSheet> WaterMeshes::fall_sheets(std::span<const world::Water> water,
                                                             const world::Water& river) {
     if (river.kind != world::WaterKind::river || river.path.size() < 2) return {};
-    const world::Water* still = still_at(water, river.path.back(), true);
+    const world::Water* still = still_at(water, river.path.back(), true); // (as meet_still leaves them)
     return fall_sheets(river, still != nullptr, still != nullptr ? static_cast<double>(still->level) : 0.0);
 }
 
@@ -704,6 +759,8 @@ void WaterMeshes::update(std::span<const world::Water> water) {
     if (!m_built || !std::ranges::equal(water, m_seen)) {
         m_seen.assign(water.begin(), water.end());
         m_built = true;
+        const std::optional<std::vector<world::Water>> met = meet_still(water);
+        if (met) water = *met;
         std::vector<Body> bodies;
         bodies.reserve(water.size());
         std::vector<u8> taken(m_bodies.size(), 0);

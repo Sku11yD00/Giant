@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <random>
 
 using namespace giant;
@@ -1295,6 +1296,70 @@ GIANT_TEST("water meshes: a river's mouth leaves no hole and no line, however it
     }
     // (A river far wider than its last steps are long turns its banks back over the shore: a handful there.)
     GIANT_CHECK(looked > 5000 && holes * 2000 < looked);
+}
+
+GIANT_TEST("water meshes: a river meets the still water it ends in by itself, whatever its levels and whichever was made first") {
+    std::mt19937 rng(641);
+    const auto real = [&](double lo, double hi) { return std::uniform_real_distribution<double>(lo, hi)(rng); };
+    const auto drawn = [](const std::vector<world::Water>& water) {
+        WaterMeshes m;
+        m.update(water);
+        std::vector<double> places;
+        for (const render::WaterVertex& v : m.vertices()) places.insert(places.end(), {v.position.x, v.position.y, v.position.z, static_cast<double>(v.flow_x)});
+        return places;
+    };
+    usize under = 0, over = 0, hidden = 0;
+    for (u32 round = 0; round < 400; ++round) {
+        world::Water river;
+        river.name = "river";
+        river.kind = world::WaterKind::river;
+        river.flow = static_cast<float>(real(0.2, 4.0));
+        double x = 0.0, z = 0.0, level = real(-1.0, 6.0);
+        const usize n = 2 + round % 23;
+        for (usize i = 0; i < n; ++i) {
+            river.path.push_back({x, z, static_cast<float>(real(1.0, 30.0)), static_cast<float>(level)});
+            x += real(0.5, 30.0);
+            z += real(-8.0, 8.0);
+            level -= round % 5 == 0 && i % 4 == 0 ? 0.0 : real(0.0, 1.5);
+        }
+        const bool sea = round % 2 == 0;
+        world::Water still = lake({{-50, -900}, {900, -900}, {900, 900}, {-50, 900}}, 0.0f);
+        still.name = "still";
+        if (sea) {
+            still.kind = world::WaterKind::sea;
+            still.outline.clear();
+        }
+        const std::vector<world::Water> after{river, still}, before{still, river};
+        const auto met = WaterMeshes::meet_still(after), met_before = WaterMeshes::meet_still(before);
+        GIANT_CHECK(met.has_value() == met_before.has_value());
+        const float end = river.path.back().level;
+        if (std::fabs(end) <= 0.25f || end > WaterMeshes::k_meet_over) {
+            GIANT_CHECK(!met); // (it meets it already, or stands well over it)
+            continue;
+        }
+        GIANT_CHECK(met && (*met)[0].path == (*met_before)[1].path && (*met)[1] == still);
+        if (!met) continue;
+        GIANT_CHECK(!WaterMeshes::meet_still(*met)); // (and once is enough)
+        const world::Water& m = (*met)[0];
+        if (!m.visible) {
+            GIANT_CHECK(river.path.front().level < 0.05f || (sea && river.path[1].level < 0.05f));
+            ++hidden;
+            continue;
+        }
+        end > 0.0f ? ++over : ++under;
+        GIANT_CHECK(m.path.size() >= 2 && m.path.back().level == 0.0f);
+        bool same_above = true, never_under = true, on_its_way = true;
+        for (usize i = 0; i < m.path.size(); ++i) {
+            never_under = never_under && m.path[i].level >= 0.0f;
+            on_its_way = on_its_way && (i == 0 || m.path[i].x > m.path[i - 1].x);
+            if (m.path[i].level > 0.0f) same_above = same_above && m.path[i] == river.path[i];
+        }
+        GIANT_CHECK(same_above && never_under && on_its_way);
+        // Drawn just as the same river given those levels by hand is.
+        if (round % 8 < 2) GIANT_CHECK(drawn(after) == drawn(*met) && !drawn(after).empty());
+    }
+    std::printf("    met: %zu ran on under the still water, %zu ended over it, %zu lay all under it\n", under, over, hidden);
+    GIANT_CHECK(under > 100 && over > 10 && hidden > 10);
 }
 
 GIANT_TEST("water meshes: a step's lip bows down the river unevenly, no row past the next, over any steps") {

@@ -134,6 +134,16 @@ public:
     static constexpr double k_plume_piece = 0.125;
     static constexpr double k_plume_fine = 2.0; // metres: a plume's corners apart on a sea (it rides the swell)
 
+    // The water as its rivers meet the still water at their last ends, whatever levels they were given and whichever
+    // was made first; the scene's own is not touched (take the sea away and the river runs on as it did). A river
+    // that runs on under the sea is trimmed where it comes down to its level (hidden: all of it is under); one that
+    // runs down under a lake it ends in stands at the lake's level from there on, and one that ends a little over
+    // the sea or a lake it lies in (k_meet_over) comes down to it at its last point. Without this
+    // only a river that ended at the very level had a mouth: any other met the water in a hard line.
+    // None: every river already does (nothing copied).
+    static std::optional<std::vector<world::Water>> meet_still(std::span<const world::Water> water);
+    static constexpr float k_meet_over = 1.0f; // metres over it
+
     // Follows the scene's water (bodies that changed made again).
     void update(std::span<const world::Water> water);
     // A rectangle (x0, z0, x1, z1) left out of the lakes' and rivers'
