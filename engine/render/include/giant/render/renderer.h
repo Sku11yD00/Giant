@@ -55,6 +55,7 @@ struct AssemblyPlacement;
 struct Material;
 struct MaterialWind;
 struct MaterialGrime;
+struct WaterBed;
 struct GpuOccluder;
 struct GpuCoverBody;
 struct VoxelLevel;
@@ -483,6 +484,11 @@ struct Material {
     // smoother the material the fainter (none under roughness 0.1: mirrors and polish stay clean).
     float grime_noise = 0.0f;
     float grime_noise_size = 3.0f;
+    // Dirt splashed up from the ground (0 to 1; world::Grime::ground) grime_ground_height metres
+    // (0.05 to 10), on what stands on it with Blotches::world, over the ground's heights as
+    // set_foliage_heights holds them, within k_grime_ground_reach of the camera.
+    float grime_ground = 0.0f;
+    float grime_ground_height = 0.6f;
 };
 
 // One of the ground's layers (FrameInput::terrain_layers), for materials
@@ -630,6 +636,13 @@ struct FoliageKind {
     // for a kind whose mask keeps it out of water alone (no area, outline or erased dabs), which
     // stands on to the horizon.
     bool far_without_mask = false;
+    // A plant grown in parts is a kind a part, in the same places. One of them alone counts in the
+    // shade blades throw on the ground (`counts`), or the plant would shade over and over; the far
+    // ground takes each part's colour by its share of the plant's surface (`share`, all of a plant's
+    // adding to 1), lit as blades where any part is (`among_blades`).
+    bool counts = true;
+    float share = 1.0f;
+    bool among_blades = false;
     bool operator==(const FoliageKind&) const = default;
 };
 inline constexpr u32 k_max_foliage_kinds = 16;
@@ -1936,6 +1949,9 @@ inline constexpr u32 k_max_seas = 4;
 // scene with a sea), and dies away over shallows and on dry ground (water.slang's shoaling); past it, as
 // over deep water.
 inline constexpr float k_water_bed_reach = 192.0f;
+// Dirt splashed up from the ground (Material::grime_ground) shows within this many metres of the camera
+// (fading over the last third), where set_foliage_heights has given the ground's heights.
+inline constexpr float k_grime_ground_reach = 128.0f;
 // Something standing in running water (world::WaterObstacle, the same
 // numbers): the water's flow parts round it, piles at its nose, dips at its
 // sides, runs slow behind it with eddies shed from either side in turn,
@@ -2571,7 +2587,10 @@ public:
     // reads nothing of a renderer's and may run on any thread; add_mesh
     // then only makes its buffers (the size of its cluster tables, not of
     // its triangles). None, and k_no_mesh, for a mesh add_mesh refuses.
-    static std::shared_ptr<PreparedMesh> prepare_mesh(geometry::ClusterMesh mesh);
+    // `top`: how high the thing it is a part of stands, where that is higher than its own highest
+    // corner: sway bends by the height over the foot as a share of it, so a plant's stem, leaves
+    // and flowers, each a mesh, bend as one only when they share it.
+    static std::shared_ptr<PreparedMesh> prepare_mesh(geometry::ClusterMesh mesh, float top = 0.0f);
     MeshId add_mesh(std::shared_ptr<PreparedMesh> prepared);
     // A skinned mesh (geometry::build_skinned_clusters, its original
     // triangles alone or with its levels of detail), with `joints` joints.
@@ -2746,6 +2765,7 @@ public:
     u32 far_tiles() const;
     // Null for an unknown or removed id.
     const geometry::ClusterMesh* mesh(MeshId mesh) const;
+    float mesh_top(MeshId mesh) const; // the height it bends in the wind by (prepare_mesh's `top`); 0: no such mesh
 
     // Records the frame into `target`: an rgba8_srgb render target (the
     // swap chain's back buffer or an offscreen image). Clears it to the
@@ -3463,7 +3483,10 @@ private:
     std::vector<float> m_reflector_cover; // the most of the screen each counts for (mirror.h's `cover`)
     bool m_mirror_sea = false;            // this frame's reflector is a sea's surface
     // The shore map (FrameInput::water_shore): two, the one not in use written when a new map comes.
-    // The ground's heights as the foliage pass left them this frame, for the sea's bed (draw_water).
+    // The ground's heights this frame, for the sea's bed (draw_water) and grime near the ground (shading).
+    // take_ground_heights: moves their store on, where the foliage pass has not this frame.
+    void take_ground_heights(rhi::CommandList& cmd);
+    gpu::WaterBed ground_heights_of(const View& view) const;
     u32 m_bed_table = 0, m_bed_table_offset = 0, m_bed_mask = 0;
     rhi::BufferHandle m_bed_pool;
     bool m_bed_on = false;

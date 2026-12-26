@@ -760,6 +760,7 @@ int run(const Options& options) {
     state.far_ground = &far_ground;
     road_meshes.wanted = [&far_ground](world::CellCoord c) { return far_ground.draws_tile(c); }; // (drawn with its ground)
     editor::ScatterPlacer scatter;
+    scatter.meshes = &meshes;
     u64 scatter_crush_runs = 0, scatter_crush_scene = 0; // as the crushed scatter was last for
     state.scatter = &scatter;
     editor::FarScatter far_scatter(renderer.get()); // after the renderer: released first
@@ -1445,8 +1446,11 @@ int run(const Options& options) {
                     }
                 }
             }
+            // (And dirt splashed up from it, on whatever stands on it.)
+            if (input.settings.grime) ground_reach = std::max(ground_reach, static_cast<double>(render::k_grime_ground_reach));
             const std::vector<world::CellCoord> crushed = physics.take_crushed();
-            foliage_ground.update(state.scene.terrain, physics.crush(), crushed, state.camera.position, ground_reach, *renderer);
+            foliage_ground.update(state.scene.terrain, physics.crush(), crushed, state.camera.position, ground_reach, *renderer,
+                                  reach > 0.0);
             foliage_mask.update(state.scene, state.camera.position, reach, *renderer);
             input.foliage = scene_frame.foliage;
             input.foliage_coming = scene_frame.foliage_coming;

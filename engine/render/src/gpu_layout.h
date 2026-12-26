@@ -168,9 +168,12 @@ struct MaterialGrime {
     // k_grime_wrap metres: the world's wrapped place, ResolveExtras::grime_place, shows no seam).
     float noise_frequency;
     u32 noise_period; // cells across k_grime_wrap (the larger layer's; the finer one has twice)
+    float ground;            // 0 to 1: dirt splashed up from the ground
+    float ground_height;     // metres up it reaches
+    float pad[2];
 };
 inline constexpr double k_grime_wrap = 4096.0; // metres: ResolveExtras::grime_place wraps at it
-static_assert(sizeof(MaterialGrime) == 16);
+static_assert(sizeof(MaterialGrime) == 32);
 
 // A material's wind (FrameConstants::wind_table), one per material.
 struct MaterialWind {
@@ -623,6 +626,25 @@ struct ResolvePush {
 };
 static_assert(sizeof(ResolvePush) == 116);
 
+// Where the ground's heights are (ground_heights.slang's WaterBed): the foliage's tiles, a hashed table of
+// them and their pool, GroundTileStore. For the sea's bed, right before the swell in the water's upload; for
+// grime near the ground, ResolveExtras::grime_ground. All 0: none.
+struct WaterBed {
+    u32 table;        // descriptor
+    u32 table_offset; // bytes into it
+    u32 mask;         // its entries - 1
+    u32 pool;         // descriptor
+    u32 samples;      // a tile's side
+    float spacing;    // metres between samples
+    i32 tile_x;       // the camera's tile
+    i32 tile_z;
+    float corner_x;   // that tile's corner, camera-relative
+    float corner_z;
+    float eye_y;      // the camera's height (the heights are the world's)
+    u32 on;
+};
+static_assert(sizeof(WaterBed) == 48);
+
 // The rest of what shading needs, in the frame's transient memory.
 struct ResolveExtras {
     // The voxel world (voxel_march.slang), for the far field (beyond
@@ -819,8 +841,10 @@ struct ResolveExtras {
     // blotches laid in the world (camera-relative + this) stay put as the camera moves.
     float grime_place[3];
     float grime_pad;
+    WaterBed grime_ground; // the ground's heights, for dirt splashed up from it (on 0: none)
 };
-static_assert(sizeof(ResolveExtras) == 632);
+static_assert(sizeof(ResolveExtras) == 680);
+static_assert(offsetof(ResolveExtras, grime_ground) == 632); // (resolve.slang's k_grime_ground_at)
 static_assert(offsetof(ResolveExtras, shore_on) == 568);
 // The edge pass's buffer (ResolveExtras::edges): a header (the count asked for, the count listed),
 // then a word a pixel, then the list (a word a surface: pixel x, y and which other), then each
@@ -1499,23 +1523,6 @@ static_assert(sizeof(WaterObstacle) == 32);
 // r + k_obstacle_carry * 2 r / k_obstacle_strouhal * k_obstacle_eddies + 3 r = 36 r; to its sides k_obstacle_reach, 6 r:
 // that box's corner 36.5 r off).
 inline constexpr float k_water_obstacle_reach = 37.0f;
-// The sea's bed (water.slang's WaterBed): where the ground's heights are (the foliage's tiles: a hashed
-// table of tiles and their pool, GroundTileStore), right before the swell in the water's upload. All 0: none.
-struct WaterBed {
-    u32 table;        // descriptor
-    u32 table_offset; // bytes into it
-    u32 mask;         // its entries - 1
-    u32 pool;         // descriptor
-    u32 samples;      // a tile's side
-    float spacing;    // metres between samples
-    i32 tile_x;       // the camera's tile
-    i32 tile_z;
-    float corner_x;   // that tile's corner, camera-relative
-    float corner_z;
-    float eye_y;      // the camera's height (the heights are the world's)
-    u32 on;
-};
-static_assert(sizeof(WaterBed) == 48);
 inline constexpr u32 k_water_bed_bytes = 48;
 // The seas' chop (water.slang's WaterChop): its fields' textures, right before the bed in the water's
 // upload. `on` 0: none.
