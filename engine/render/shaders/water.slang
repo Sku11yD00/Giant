@@ -167,7 +167,7 @@ static const uint k_off_whitecaps = 128u; // the foam the chop laid
 static const uint k_off_sky = 256u;       // the sky in the mirror (the flat hemisphere's light in its place)
 static const uint k_off_lamps = 512u;     // the lamps' highlights
 static const uint k_off_air = 1024u;      // the air and dust in front of it
-                                          // (2048: ps_over's draw, which only costs less: the picture is the same)
+                                          // (2048: ps_over's draw, which only costs less)
 static const float k_mirror_margin = 0.005;    // mirror.h's: the mirrored view's plane that far under the water's
 static const float k_planar_ray_least = 1.0;  // metres: the nearest the mirrored view's image is looked up along the ray
 static const float k_planar_ray_sky = 400.0;  // and the farthest (the sky, or what is that far)
@@ -916,15 +916,16 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
     float rapids = 0.0;
     uint slope = 0u;
     if (push.sea_on != 0u) {
-        // A sea's rings round the camera, far to near: each band from the
-        // outside in (two triangles a segment), then the fan at the camera.
+        // A sea's rings round the camera, near to far (a wave hides what is behind it before that is shaded), its lips'
+        // far to near (blended over one another): each band's two triangles a segment, then the fan at the camera.
         const uint t = vertex_id / 3u;
         const uint corner = vertex_id % 3u;
         const uint band_triangles = (push.sea_rings - 2u) * 2u * k_sea_segments;
         uint ring;
         uint segment;
         if (t < band_triangles) {
-            const uint band = push.sea_rings - 2u - t / (2u * k_sea_segments);
+            const uint nth = t / (2u * k_sea_segments);
+            const uint band = push.sea_on == 1u ? nth + 1u : push.sea_rings - 2u - nth;
             const uint local = t % (2u * k_sea_segments);
             const uint s = local / 2u;
             // (band, s), (band + 1, s), (band + 1, s + 1); (band, s), (band + 1, s + 1), (band, s + 1)
@@ -2087,6 +2088,9 @@ float sea_smoke(Sky s, float2 at, float3 v, float distance, float along) {
     return k_smoke_most * (1.0 - exp(-s.sea_smoke * k_smoke_thick * thick * in_it));
 }
 
+// (Tested before it is shaded: it counts what it sees of the water in a buffer, and a pixel that writes one is
+// shaded whole and only then tested unless told so. What it discards is behind the scene: any sea farther there is too.)
+[earlydepthstencil]
 [shader("pixel")]
 float4 ps_main(WaterVaryings i) : SV_Target {
     const Frame f = load_frame(push.frame, push.frame_offset);

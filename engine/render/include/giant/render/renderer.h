@@ -1776,7 +1776,7 @@ WaterBreakers water_breakers(float waves, float surf, const Vec3& wind_velocity,
 // RenderSettings::water_parts_off's bits: what stands in the water parting it, the made-up waves, the chop's
 // slopes, the sun's and clouds' shadows on it, caustics, the water's own colour, lumps of froth, the chop's
 // whitecaps, the sky in the mirror, the lamps' highlights, the air in front of it; and `hiding`, of a sea what other
-// water covers, not left out of its drawing (the picture is the same with it or without).
+// water covers, not left out of its drawing (the same picture, but for what is counted as seen of each: Renderer::water_seen).
 inline constexpr u32 k_water_part_obstacles = 1u << 0;
 inline constexpr u32 k_water_part_waves = 1u << 1;
 inline constexpr u32 k_water_part_chop = 1u << 2;

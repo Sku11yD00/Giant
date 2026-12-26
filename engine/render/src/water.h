@@ -69,7 +69,7 @@ inline constexpr double k_sea_edge = 2.0e6;
 inline constexpr u32 k_sea_segments = 256;
 // The rings' radii, the first 0 (the camera).
 const std::vector<float>& sea_radii();
-// A sea's triangles (far to near: each band of rings from the outside in,
+// A sea's triangles (near to far, its lips far to near: a band of rings after the other,
 // then the fan round the camera).
 u32 sea_triangles();
 
