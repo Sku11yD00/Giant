@@ -142,9 +142,14 @@ std::optional<std::string> check_scatter_layers(std::span<const ScatterLayer> la
 // reads (scatter_cell, scatter_graph_reach, the world nodes' reach) takes these.
 std::vector<ScatterLayer> placed_layers(std::span<const ScatterLayer> layers, std::span<const ScatterSubgraph> graphs);
 // Whether `layers` with `graphs` place what `placed` (made by placed_layers) does: without copying
-// them (a changed library graph changes every layer running it).
+// them (a changed library graph changes every layer running it). Their items' grime may differ: it
+// moves nothing and changes no shape (same_scatter_grime).
 bool same_placed_layers(std::span<const ScatterLayer> layers, std::span<const ScatterSubgraph> graphs,
                         std::span<const ScatterLayer> placed);
+// Whether each item of layers that place alike has the same grime (dense layers aside, placed by nothing).
+bool same_scatter_grime(std::span<const ScatterLayer> layers, std::span<const ScatterLayer> placed);
+// Whether two layers' items are the same but for their grime.
+bool same_but_grime(const std::vector<ScatterItem>& a, const std::vector<ScatterItem>& b);
 // Where `layers` place otherwise than `placed` (made by placed_layers) when only brush dabs differ
 // (a layer's erase, a paint node's): the 64 m cells the dabs added or taken away touch (more than
 // 64: one box round them all). What reads points near them lies within k_max_scatter_brush_reach

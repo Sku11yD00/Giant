@@ -38,6 +38,7 @@
 #include "entity_kinds.h"
 #include "icons.h"
 #include "look.h"
+#include "scatter_items.h"
 #include "setting_tips.h"
 
 #include <imgui.h>
@@ -1466,6 +1467,11 @@ void EditorPanels::draw_scatter() {
         const auto set = [&](const char* field, ai::Json value) {
             run("set_scatter_layer", {{"name", name}, {field, std::move(value)}}, edit_group());
         };
+        const auto its_things = [&] {
+            draw_scatter_items(l, [&](usize item, ai::Json grime) {
+                run("set_scatter_item_grime", {{"layer", name}, {"item", item}, {"grime", std::move(grime)}}, edit_group());
+            });
+        };
         bool visible = l.visible;
         if (ImGui::Checkbox(name.c_str(), &visible)) set("visible", visible);
         item_help("Draws this layer. Off: kept, but nothing of it is seen or planted.");
@@ -1512,6 +1518,7 @@ void EditorPanels::draw_scatter() {
         }
         if (l.graph) { // its nodes say where (set_scatter_layer graph; inspect_scatter_graph)
             ImGui::TextDisabled("Placed by a graph of %zu nodes", l.graph->nodes.size());
+            its_things();
             ImGui::PopID();
             continue;
         }
@@ -1577,6 +1584,7 @@ void EditorPanels::draw_scatter() {
             item_help("Metres this layer keeps away from the plants of that one.");
             ImGui::PopID();
         }
+        its_things();
         ImGui::PopID();
     }
 }

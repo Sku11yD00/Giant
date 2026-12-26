@@ -37,6 +37,7 @@ struct ScatterStats {
     u32 building = 0;   // cells waiting to be placed, or being placed
     u32 cut_short = 0;  // cells cut short or left out (k_max_instances_per_cell, max_instances)
     u64 placed = 0;     // cells placed, ever
+    u64 repainted = 0;  // cells given new grime where they stand, ever
     u64 unchanged = 0;  // of them, placed again just as they were drawn (nothing drawn again), ever
     u64 discarded = 0;  // placements made and not wanted by the time they came (a newer one was on its way), ever
 };
@@ -164,6 +165,11 @@ private:
     void bring_forward(); // the cells wanted first (m_front) to the queue's front, nearest first
     u64 key_of(const world::Terrain& terrain, world::CellCoord cell) const;
     void drop_all();
+    // Gives the cells placed the layers' newest grime, nearest first, `room` instances a frame (one cell
+    // at least): drawn anew where they stand, nothing placed.
+    void repaint(usize room);
+    // Whether a cell made from `from` is one m_layers makes, but for grime (it may take m_layers).
+    bool only_grime_differs(const Layers& from) const;
     static bool same_drawn(const Placed& now, const Result& r);
     static bool out_of_reach(const world::ScatterLayer& l, double distance2); // past its draw_distance
     double reach_distance2(world::CellCoord cell) const; // to the camera's cell, centre to centre (squared)
@@ -179,6 +185,7 @@ private:
     u64 m_serial = 0;
     u64 m_placed_count = 0;
     u64 m_unchanged = 0;
+    u64 m_repainted = 0;
     u64 m_discarded = 0;
     u64 m_instances = 0; // in m_cells
     world::CellCoord m_camera_cell{0, 0};
@@ -202,6 +209,7 @@ private:
     };
     std::unordered_map<world::CellCoord, Flight, world::CellCoordHash> m_wanted; // the newest placement in flight
     std::deque<Result> m_arrived;
+    std::deque<world::CellCoord> m_repaint; // cells still to take the newest grime (repaint)
     std::vector<world::CellCoord> m_changed;
     u32 m_in_flight = 0;
 

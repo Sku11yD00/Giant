@@ -14222,9 +14222,14 @@ changed; a changed one gets the reset dot, which puts it back to automatic.
 The hover tip says the automatic value either way. The command's field
 takes the value, or null for automatic. The Grime card (grime_card.cpp) is
 one: what a thing's surface lays over its look, each value changeable on it.
-It shows only what the thing takes: nothing on glass, skin, eyes, hair, kits
-and decals, only the brightness on cloth, ropes and anything with bones, and
-nothing from the ground on what can move (a dynamic body, a swing).
+It shows only what the thing takes: nothing on glass, skin, eyes, hair and
+decals, only the brightness on cloth, ropes and anything with bones, and
+nothing from the ground on what can move (a dynamic body, a swing). On a kit
+it says where its pieces' grime comes from. The Scatter panel has the same
+rows (`grime_rows`) for each thing a layer spreads, in a folded list
+(ui/scatter_items.h) whose changes are set_scatter_item_grime. Such a change
+places nothing again: ScatterPlacer hands the cells the new grime where they
+stand (`repaint`), nearest first, a few thousand instances a frame.
 
 ## Placed things, the Game panel and command forms (the whole editor in reach)
 
