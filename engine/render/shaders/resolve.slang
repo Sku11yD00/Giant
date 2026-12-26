@@ -2055,9 +2055,9 @@ SunLent no_sun_lent() {
 // Bounce light from its own pass (RenderSettings::half_size_bounce, cs_bounce): shade_pixel's
 // own pixels, the main view's frame alone.
 static bool g_bounce_pass = false;
-// Set by the lean entries (ps_main_lean and the rest), the main view's with the sun pass on, or with
-// no shadows: the sun's shadows read from cs_sun's, no soft lookup in the shader at all (a constant
-// once inlined).
+// Set by all that shade the frame's own pixels (ps_main and the rest, cs_edges): the sun's shadows
+// read from cs_sun's, no soft lookup in the shader at all (a constant once inlined; with one they
+// were half as big again). Not a mirrored view's or glass's: no pass looks theirs up.
 static bool g_lean = false;
 // How much of a glass surface decals cover (a crack, soot, paint): shade_surface's, for ps_glass.
 static float g_glass_covered = 0.0;
@@ -2100,6 +2100,22 @@ float2 sun_from_pass(Extras extras, uint2 pixel) {
         return float2(1.0, 1.0); // (`sun` is no texture then: never read)
     }
     return asfloat(read_texture_uint2(extras.sun).Load(int3(int2(pixel), 0)));
+}
+
+// The shadow views (DebugView::shadow_search, shadow_filter): how the last sun_visibility went, and how
+// cs_sun's for the pixel's own surface did, which in these views it writes in the sun's place.
+float3 shadow_seen_now(Frame f) {
+    return f.debug_view == k_view_shadow_filter ? g_shadow_filter : g_shadow_search;
+}
+uint2 pack_shadow_seen(float3 seen) {
+    return uint2(f32tof16(seen.x) | (f32tof16(seen.y) << 16u), f32tof16(seen.z));
+}
+float3 shadow_seen_from_pass(Extras extras, uint2 pixel) {
+    if (extras.sun_on == 0u) {
+        return float3(0.0, 0.0, 0.0);
+    }
+    const uint2 got = read_texture_uint2(extras.sun).Load(int3(int2(pixel), 0));
+    return float3(f16tof32(got.x), f16tof32(got.x >> 16u), f16tof32(got.y));
 }
 
 // `spread`: skin's diffuse light goes to Shaded::subsurface (for
@@ -2543,13 +2559,13 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     if (!same_face || !g_lean) {
         // (An edge pixel's other surfaces, a share of a pixel each: 4 taps, not 16. Under trees most
         // pixels are edges: the owner's PC at 4K, 2026-12-12, multisampling a third of the shading pass.)
-        // (The own surface's from its pass, cs_sun, in the lean shading (g_lean), which holds no
-        // soft lookup of its own: the others' 4 taps there, hair cards' too.)
+        // (The own surface's from its pass, cs_sun (g_lean): shading holds no soft lookup of its
+        // own; the others' 4 taps there, hair cards' too.)
         if (g_lean) {
-            sun = own ? sun_from_pass(extras, pixel).x
+            sun = own ? (shadow_view_on ? 1.0 : sun_from_pass(extras, pixel).x)
                       : sun_visibility(extras.shadows, s.shadow_world, sun_side, f.sun_direction.xyz,
                                        pixel_size * shown_pixels(f), false, false, steepest);
-            shadow_seen = f.debug_view == k_view_shadow_filter ? g_shadow_filter : g_shadow_search; // (this lookup's)
+            if (shadow_view_on) shadow_seen = own ? shadow_seen_from_pass(extras, pixel) : shadow_seen_now(f); // (this lookup's)
         } else {
             // The side towards the sun, then through a thin surface from behind (where its light is
             // used, below): one soft lookup in the shader, gone round twice. Each copy of it is about a
@@ -2565,7 +2581,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                     from_behind_sun = seen;
                 } else {
                     sun = seen;
-                    shadow_seen = f.debug_view == k_view_shadow_filter ? g_shadow_filter : g_shadow_search; // (this lookup's)
+                    if (shadow_view_on) shadow_seen = shadow_seen_now(f); // (this lookup's)
                 }
             }
         }
@@ -2814,7 +2830,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         o.radiance = float4(shadow_seen, 0.0); // (as written: no exposure, bloom or tone curve)
     }
     // (The highlights' and the bounce light's views show those alone.)
-    if (scatter_strength > 0.0 && f.debug_view != k_view_specular && f.debug_view != k_view_bounce) {
+    if (scatter_strength > 0.0 && !shadow_view_on && f.debug_view != k_view_specular && f.debug_view != k_view_bounce) {
         o.skin_color = skin_color_after(base * (1.0 - saturate(metal)));
         o.subsurface = float4(min(spread_light * through / o.skin_color, float3(60000.0, 60000.0, 60000.0)), scatter);
     }
@@ -3029,6 +3045,7 @@ struct Output {
 // With screen reflections: the three targets for reflect.slang to finish.
 [shader("pixel")]
 Output ps_main(float4 position : SV_Position) {
+    g_lean = true;
     const Shaded s = shade_pixel(position, false);
     Output o;
     o.radiance = s.radiance;
@@ -3040,6 +3057,7 @@ Output ps_main(float4 position : SV_Position) {
 // Without: the light alone, for post.slang.
 [shader("pixel")]
 float4 ps_direct(float4 position : SV_Position) : SV_Target {
+    g_lean = true;
     return shade_pixel(position, false).radiance;
 }
 
@@ -3055,6 +3073,7 @@ struct OutputSpread {
 
 [shader("pixel")]
 OutputSpread ps_spread(float4 position : SV_Position) {
+    g_lean = true;
     const Shaded s = shade_pixel(position, true);
     OutputSpread o;
     o.radiance = s.radiance;
@@ -3073,6 +3092,7 @@ struct DirectSpread {
 
 [shader("pixel")]
 DirectSpread ps_direct_spread(float4 position : SV_Position) {
+    g_lean = true;
     const Shaded s = shade_pixel(position, true);
     DirectSpread o;
     o.radiance = s.radiance;
@@ -3093,54 +3113,11 @@ static const float k_glass_bend = 0.25;  // metres to the side at refraction 1, 
 static const float k_glass_blur = 40.0;  // pixels (at 1080 lines) a wholly rough glass spreads what is behind it
 static const uint k_glass_taps = 9u;
 
-// The same with the sun from cs_sun, or no shadows (g_lean).
-
-[shader("pixel")]
-Output ps_main_lean(float4 position : SV_Position) {
-    g_lean = true;
-    const Shaded s = shade_pixel(position, false);
-    Output o;
-    o.radiance = s.radiance;
-    o.gloss = s.gloss;
-    o.reflected = s.reflected;
-    return o;
-}
-
-[shader("pixel")]
-float4 ps_direct_lean(float4 position : SV_Position) : SV_Target {
-    g_lean = true;
-    return shade_pixel(position, false).radiance;
-}
-
 // A mirrored view's (Renderer::shade_mirror): it has no sun pass of its own, so its shadows are looked up here.
 [shader("pixel")]
 float4 ps_mirror(float4 position : SV_Position) : SV_Target {
     g_mirror = true;
     return shade_pixel(position, false).radiance;
-}
-
-[shader("pixel")]
-OutputSpread ps_spread_lean(float4 position : SV_Position) {
-    g_lean = true;
-    const Shaded s = shade_pixel(position, true);
-    OutputSpread o;
-    o.radiance = s.radiance;
-    o.gloss = s.gloss;
-    o.reflected = s.reflected;
-    o.subsurface = s.subsurface;
-    o.skin_color = float4(s.skin_color, 1.0);
-    return o;
-}
-
-[shader("pixel")]
-DirectSpread ps_direct_spread_lean(float4 position : SV_Position) {
-    g_lean = true;
-    const Shaded s = shade_pixel(position, true);
-    DirectSpread o;
-    o.radiance = s.radiance;
-    o.subsurface = s.subsurface;
-    o.skin_color = float4(s.skin_color, 1.0);
-    return o;
 }
 
 [shader("pixel")]
@@ -3475,13 +3452,14 @@ void list_edges(Extras extras, uint2 pixel, bool inside) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The sun's shadows in a pass of their own (RenderSettings::sun_pass), as the bounce light: the
+// The sun's shadows in a pass of their own, as the bounce light: the
 // own surface of each pixel, its lookups as shade_surface makes them, out of the shading pass, whose
 // size keeps few of its waves in flight while the lookups' reads follow one another (the owner's
 // PC at 4K, 2026-12-13: sun shadows 3 to 6 ms of the woods' shading). With them here the shading
-// pass that reads them (ps_*_lean, g_lean) holds no soft lookup of its own at all, and is smaller.
+// pass that reads them (g_lean) holds no soft lookup of its own at all, and is a third smaller.
 // Shading's own push: `behind` holds the target (rg32_uint: x the sun's share on the side towards
-// it, y through from behind for a thin surface that is not a leaf, both as floats).
+// it, y through from behind for a thin surface that is not a leaf, both as floats; in the shadow
+// views how the first was found instead: pack_shadow_seen).
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void cs_sun(uint3 id : SV_DispatchThreadID) {
@@ -3523,6 +3501,10 @@ void cs_sun(uint3 id : SV_DispatchThreadID) {
     const float steepest = (material_flags & k_material_skin) != 0u ? lerp(4.0, 16.0, skin_grows) : 4.0;
     const float pixel_size = length(from_eye) * 2.0 / max(f.p11 * f.height, 1e-6) * shown_pixels(f);
     const float sun = sun_visibility(extras.shadows, s.shadow_world, sun_side, l, pixel_size, !leaf || blade, true, steepest);
+    if (f.debug_view == k_view_shadow_search || f.debug_view == k_view_shadow_filter) {
+        target[pixel] = pack_shadow_seen(shadow_seen_now(f));
+        return;
+    }
     // Through from behind (shade_surface's translucency, but for leaves, which reuse `sun`, and
     // hair cards, which have their backlight): looked up whichever way the shaded normal turns.
     const bool glass = (material_flags & k_material_glass) != 0u;

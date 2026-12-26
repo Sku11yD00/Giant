@@ -176,8 +176,12 @@ class Valley:
             end = r["path"][-1]
             if lake and abs(end["level"] - lake["level"]) < 0.3:
                 into_lake = r
-            if abs(end["level"] - SEA_LEVEL) < 0.01:
-                into_sea = r
+            if end["level"] <= SEA_LEVEL and r["path"][0]["level"] > SEA_LEVEL:
+                # (As far as it is drawn: down to the sea's level.)
+                k = next(i for i, q in enumerate(r["path"]) if q["level"] <= SEA_LEVEL)
+                a, b = r["path"][k - 1], r["path"][k]
+                t = (a["level"] - SEA_LEVEL) / max(a["level"] - b["level"], 1e-9)
+                into_sea = dict(r, path=r["path"][:k] + [{n: a[n] + (b[n] - a[n]) * t for n in a}])
         return into_lake, into_sea
 
     def places(self, falls):
@@ -249,16 +253,7 @@ def build(tool, folder):
     for b in tool("get_water")["water"]:
         if b["kind"] == "lake" and b["level"] < SEA_LEVEL + 0.5:
             tool("remove_water", {"name": b["name"]})  # (a pool the recipe left where the sea now is)
-    for b in tool("get_water")["water"]:
-        path = b.get("path") or []
-        if b["kind"] == "river" and path and path[-1]["level"] < SEA_LEVEL:
-            # The recipe's river runs on past the shore, under where the sea will be: it ends at the sea's
-            # level instead, so its current spreads into the sea (a mouth's plume wants the two levels the same).
-            k = next(i for i, q in enumerate(path) if q["level"] <= SEA_LEVEL + 0.25)
-            cut = [dict(q) for q in path[:k + 1]]
-            cut[-1]["level"] = SEA_LEVEL
-            if len(cut) >= 2:
-                tool("set_water", {"name": b["name"], "path": cut})
+    # (The recipe's river runs on past the shore, under the sea: the engine trims it where it meets the sea's level.)
     tool("create_water", {"name": "sea", "kind": "sea", "level": SEA_LEVEL, "waves": 1.5})
     # (The woods were laid before the sea was: trees stood in it to their crowns, foam ringed round them.)
     # (Placed layers by the ground's height: keep_out_of_water holds only the dense ones.)
@@ -345,7 +340,9 @@ class Show:
     def crates_now(self):
         x, z, p = self.ahead(0.0)
         water = Valley(self.tool)
-        river = min(water.rivers(), key=lambda r: min(math.hypot(q["x"] - x, q["z"] - z) for q in r["path"]))
+        into_sea = water.mouths()[1]  # (as far as the sea: no crates under it)
+        rivers = [into_sea if into_sea and r["name"] == into_sea["name"] else r for r in water.rivers()]
+        river = min(rivers, key=lambda r: min(math.hypot(q["x"] - x, q["z"] - z) for q in r["path"]))
         k = min(range(len(river["path"])), key=lambda i: math.hypot(river["path"][i]["x"] - x, river["path"][i]["z"] - z))
         k = max(k - 6, 0)
         q, (dx, dz) = river["path"][k], self.direction(river, k)
