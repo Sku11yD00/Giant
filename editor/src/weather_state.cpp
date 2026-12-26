@@ -54,7 +54,9 @@ world::WeatherZone between(const world::WeatherZone& a, const world::WeatherZone
     z.z = a.z + (b.z - a.z) * t;
     z.radius = a.radius + (b.radius - a.radius) * f;
     z.edge = std::min(a.edge + (b.edge - a.edge) * f, z.radius);
-    z.strength = a.strength + (b.strength - a.strength) * f;
+    // (Evenly in what is seen of it, about: see WeatherState::zones_share.)
+    const float from = std::cbrt(a.strength), root = from + (std::cbrt(b.strength) - from) * f;
+    z.strength = root * root * root;
     const world::Weather base;
     z.weather = world::local_weather(world::blend(world::with_local(base, a.weather), world::with_local(base, b.weather), f));
     return z;
@@ -131,7 +133,7 @@ void WeatherState::set_zone_ground(const std::string& name, const world::Ground&
 world::Ground WeatherState::ground_at(double x, double z) const {
     world::Ground g = m_ground;
     for (const Zone& one : m_zones) {
-        if (const float share = world::weather_zone_weight(one.zone, x, z) * m_zones_share; share > 0.0f) g = over(g, one.ground, share);
+        if (const float share = world::weather_zone_weight(one.zone, x, z) * zones_share(); share > 0.0f) g = over(g, one.ground, share);
     }
     return g;
 }
@@ -225,13 +227,19 @@ void WeatherState::follow_zones(std::span<const world::WeatherZone> zones, doubl
             if (!(t.duration > 0.0)) z.zone = arrived(t.target);
         }
         t.made = false;
+        z.seen = 1.0f;
         if (t.duration > 0.0) {
             t.elapsed += seconds;
             if (t.elapsed >= t.duration) {
                 t.duration = 0.0;
                 z.zone = arrived(t.target);
             } else {
-                z.zone = between(t.from, arrived(t.target), t.elapsed / t.duration);
+                const world::WeatherZone to = arrived(t.target);
+                z.zone = between(t.from, to, t.elapsed / t.duration);
+                if (const float full = std::max(t.from.strength, to.strength); full > 0.0f && std::min(t.from.strength, to.strength) <= 0.0f) {
+                    const float root = std::cbrt(z.zone.strength / full);
+                    z.seen = root * root;
+                }
             }
         }
     }
@@ -327,7 +335,7 @@ void WeatherState::update(const std::optional<world::Weather>& target, double se
     }
     world::Weather outside = *m_shown;
     for (Zone& z : m_zones) {
-        z.here = world::weather_zone_weight(z.zone, camera.x, camera.z) * m_zones_share;
+        z.here = world::weather_zone_weight(z.zone, camera.x, camera.z) * zones_share();
         if (z.here > 0.0f) m_shown = world::weather_into(*m_shown, z.zone.weather, z.here);
     }
     m_shown->precipitation = std::max(m_shown->precipitation, m_storm_rain);
@@ -464,6 +472,7 @@ void weather_sky_zones(render::Sky& sky, const WeatherState& weather, const DVec
     }
     std::sort(begin, begin + static_cast<std::ptrdiff_t>(count), [](const auto& a, const auto& b) { return a.second < b.second; });
     sky.outside = sky_place(*weather.outside(), weather.scene_ground());
+    const float share = weather.zones_share(), share_root = std::cbrt(share);
     for (usize i = 0; i < count; ++i) {
         const WeatherState::Zone& from = zones[near[i].second];
         render::SkyZone& to = sky.zones[i];
@@ -471,9 +480,16 @@ void weather_sky_zones(render::Sky& sky, const WeatherState& weather, const DVec
         to.z = from.zone.z;
         to.radius = from.zone.radius;
         to.edge = from.zone.edge;
-        to.strength = from.zone.strength * weather.zones_share();
+        to.strength = from.zone.strength * share;
         to.bank = 1.0f;
         to.here = sky_place(world::with_local(*weather.outside(), from.zone.weather), from.ground);
+        if (const float seen = from.seen * share_root * share_root; seen < 1.0f) {
+            const auto less = [seen](float& here, float outside) { here = outside + (here - outside) * seen; };
+            less(to.here.fog_density, sky.outside.fog_density);
+            less(to.here.rest_density, sky.outside.rest_density);
+            less(to.here.falling_snow, sky.outside.falling_snow);
+            less(to.here.falling_rain, sky.outside.falling_rain);
+        }
     }
     sky.zone_count = static_cast<u32>(count);
 }

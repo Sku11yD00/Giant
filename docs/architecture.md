@@ -11630,7 +11630,10 @@ brings a change in over seconds: weather, strength, place and size.
 `Scene::weather_everywhere` (`use_weather_zones`, the weather panel's
 switch) has the scene's weather the same everywhere: the zones are kept and
 their ground goes on, but `zones_share` takes all of their strength, so the
-renderer is given none; a game save keeps the switch.
+renderer is given none; a game save keeps the switch. Both that and a zone
+made or taken away over seconds rise as a cube of the time, and what falls
+and lies as fog as its fifth power (`Zone::seen`): evenly, a rain curtain
+kilometres off stayed whole until the last moment and popped.
 Drawing: `weather_sky_zones` gives the renderer the eight nearest
 (`Sky::zones`, `Sky::outside`), packed after the rainbow in SkyParams
 (`src/sky_zones.h`). What the camera is in (light, sound, what falls round

@@ -43,8 +43,10 @@ public:
     void transition_zone(std::string name, double seconds);
     // The zones all come up or go (update's `zones_on`, changed or not) over `seconds` from the next update.
     void transition_zones_on(double seconds);
-    // How much of its strength each zone has now: 1 with the zones on, 0 with the scene's weather everywhere.
-    float zones_share() const { return m_zones_share; }
+    // How much of its strength each zone has now: 1 with the zones on, 0 with the scene's weather
+    // everywhere; between them it rises as a cube, or thick weather is all there in the first moments
+    // of a change and gone in the last (a 400 m curtain of rain hides as much at 0.1 as at 1).
+    float zones_share() const { return m_zones_share * m_zones_share * m_zones_share; }
     // Seconds left of that change (0: none).
     double zones_on_remaining() const { return m_zones_on_left; }
     // The zone of that name is made anew: whatever one of that name was (removed since the
@@ -63,6 +65,9 @@ public:
         world::WeatherZone zone;
         world::Ground ground;
         float here = 0.0f;
+        // How much of its fog and what falls is drawn from afar, besides its strength: less than 1
+        // only while it comes up from nothing or goes (its curtains thicker than all else in it).
+        float seen = 1.0f;
     };
     // The scene's, in its order.
     std::span<const Zone> zones() const { return m_zones; }
@@ -146,7 +151,7 @@ private:
         double elapsed = 0.0;
         bool made = false; // this update
     };
-    float m_zones_share = 1.0f;
+    float m_zones_share = 1.0f;           // evenly in time (zones_share its cube)
     double m_zones_on_left = 0.0;         // seconds until the share is there
     std::optional<double> m_zones_on_asked; // transition_zones_on's, since the last update
     bool m_zones_on = true;               // as last seen

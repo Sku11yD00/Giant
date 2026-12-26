@@ -124,7 +124,7 @@ GIANT_TEST("weather zones: a change comes in over its seconds, travels, and ends
     f.step(0.0);
     GIANT_CHECK(f.weather.shown()->precipitation == 0.0f); // (up from nothing)
     f.steps(5, 1.0);
-    GIANT_CHECK(std::abs(f.weather.shown()->precipitation - 0.5f) < 1e-3f);
+    GIANT_CHECK(std::abs(f.weather.shown()->precipitation - 0.125f) < 1e-3f);
     f.steps(6, 1.0);
     GIANT_CHECK(f.weather.shown()->precipitation == 1.0f);
     // It moves off: over its seconds, not at once.
@@ -139,7 +139,7 @@ GIANT_TEST("weather zones: a change comes in over its seconds, travels, and ends
     GIANT_CHECK(f.weather.shown()->precipitation == 1.0f);
     GIANT_CHECK(f.run("set_weather_zone", {{"name", "rain"}, {"enabled", false}, {"over_seconds", 4}}).ok);
     f.steps(2, 1.0);
-    GIANT_CHECK(std::abs(f.weather.shown()->precipitation - 0.5f) < 1e-3f);
+    GIANT_CHECK(std::abs(f.weather.shown()->precipitation - 0.125f) < 1e-3f);
     f.steps(3, 1.0);
     GIANT_CHECK(f.weather.shown()->precipitation == 0.0f);
     GIANT_CHECK(f.run("undo").ok);
@@ -248,24 +248,35 @@ GIANT_TEST("weather zones: switched to the same weather everywhere and back, at 
     f.step(0.1);
     // Back over four seconds: up without a jump, the drawn zone with it, turned round halfway.
     GIANT_CHECK(f.run("use_weather_zones", {{"on", true}, {"over_seconds", 4}}).ok);
-    float last = 0.0f, most = 0.0f;
+    float last = 0.0f, most = 0.0f, thick = 0.0f;
+    // What a ray through the middle of the zone's snowfall loses, seen from outside.
+    const auto depth = [&] { return sky.zones[0].strength * (sky.zones[0].here.falling_snow - sky.outside.falling_snow) * 1000.0f; };
+    const float whole = [&] {
+        WeatherState other;
+        other.update(f.state.scene.weather, 0.1, {}, 1, f.state.scene.weather_zones);
+        weather_sky_zones(sky, other, {});
+        return depth();
+    }();
     const auto watch = [&](int steps) {
         for (int i = 0; i < steps; ++i) {
             f.step(0.1);
             most = std::max(most, std::abs(f.weather.zones_share() - last));
             last = f.weather.zones_share();
             GIANT_CHECK((drawn() == 1) == (last > 0.0f) && (last == 0.0f || sky.zones[0].strength == last));
+            if (last > 0.0f) thick = depth();
         }
     };
     watch(20);
-    GIANT_CHECK(std::abs(last - 0.5f) < 0.02f && f.weather.zones_on_remaining() > 1.9);
-    GIANT_CHECK(std::abs(f.run("get_weather_zones").value["zones"][0]["view_in"].get<float>() - 0.5f) < 0.02f);
+    GIANT_CHECK(std::abs(last - 0.125f) < 0.01f && f.weather.zones_on_remaining() > 1.9);
+    // Half way, a snowfall nothing is seen through when whole lets some light by, and hides some.
+    GIANT_CHECK(whole > 5.0f && thick < 2.0f && thick > 0.01f * whole);
+    GIANT_CHECK(std::abs(f.run("get_weather_zones").value["zones"][0]["view_in"].get<float>() - 0.125f) < 0.01f);
     GIANT_CHECK(f.run("use_weather_zones", {{"on", false}, {"over_seconds", 2}}).ok);
     watch(10);
-    GIANT_CHECK(std::abs(last - 0.25f) < 0.02f);
+    GIANT_CHECK(std::abs(last - 0.0156f) < 0.005f);
     GIANT_CHECK(f.run("use_weather_zones", {{"on", true}, {"over_seconds", 2}}).ok);
     watch(25);
-    GIANT_CHECK(last == 1.0f && most < 0.05f && f.weather.zones_on_remaining() == 0.0 && f.weather.shown()->precipitation == 1.0f);
+    GIANT_CHECK(last == 1.0f && most < 0.12f && f.weather.zones_on_remaining() == 0.0 && f.weather.shown()->precipitation == 1.0f);
     // Without a weather a change under way is over; so it is told.
     GIANT_CHECK(f.run("use_weather_zones", {{"on", false}, {"over_seconds", 100}}).ok);
     f.step(1.0);
