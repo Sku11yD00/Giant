@@ -145,6 +145,7 @@ public:
 
     std::span<const u32> clears() const { return m_clears; }       // pool indices
     std::span<const gpu::LightJob> jobs() const { return m_jobs; }
+    std::span<gpu::LightJob> jobs() { return m_jobs; } // (their `ground` is filled after plan(): VoxelGround)
     const VoxelLightStats& stats() const { return m_stats; }
 
 private:

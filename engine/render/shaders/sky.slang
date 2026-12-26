@@ -37,17 +37,78 @@ void cs_sky_view(uint3 id : SV_DispatchThreadID) {
     write_texture(push.target)[id.xy] = float4(min(c, float3(60000.0, 60000.0, 60000.0)), 1.0);
 }
 
-// The northern lights by direction, rows target_b on (src/aurora_map.h).
+// The weather zones' fog over the view (sky_common.slang zone_fog_at): along each ray of a coarse grid,
+// its depth to each mark and what of its light there is a zone's bank. By the ray and the
+// zones alone, not by what the ray meets: it runs smoothly from ray to ray over any scene.
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void cs_aurora(uint3 id : SV_DispatchThreadID) {
-    const uint2 at = uint2(id.x, id.y + push.target_b);
-    const Sky s = load_sky(push.params, push.params_offset);
-    if (float(max(at.x, at.y)) >= s.aurora_side) {
+void cs_zone_fog(uint3 id : SV_DispatchThreadID) {
+    if (id.x >= k_zone_fog_width || id.y >= k_zone_fog_height) {
         return;
     }
-    const float3 dir = aurora_map_dir((float2(at) + 0.5) / s.aurora_side);
-    write_texture(push.target)[at] = float4(aurora_light(s, dir), 1.0);
+    const Sky s = load_sky(push.params, push.params_offset);
+    const Frame f = load_frame(push.frame, push.frame_offset);
+    const float2 uv = (float2(id.xy) + 0.5) / float2(k_zone_fog_width, k_zone_fog_height);
+    const float3 dir = safe_normalize(f.ray_x.xyz * (uv.x * 2.0 - 1.0) + f.ray_y.xyz * (1.0 - uv.y * 2.0) + f.ray_z.xyz, float3(0.0, 0.0, -1.0));
+    FogWalk w = fog_walk(s, dir, k_zone_fog_to, s.fall_near);
+    float4 last = float4(0.0, 0.0, 0.0, 0.01); // the fog's depth, the share of its light that is a bank's, that by its sun, and how fast it thins with height
+    float thins = 0.0;
+    [loop] for (uint k = 0u; k < k_zone_fog_marks; ++k) {
+        if (last.x < 20.0) { // (else shut: the rest as here)
+            const float depth = fog_walk_to(s, dir, w, zone_fog_mark(s, dir, float(k + 1u)));
+            // (Its falloff on the mean from the last mark to here; none there: the last one's.)
+            last.w = depth - last.x > 1e-6 ? clamp((w.thins_to - thins) / (depth - last.x), 0.0, 10.0) : last.w;
+            last.xyz = float3(min(depth, 60000.0), w.lit_to);
+            thins = w.thins_to;
+        }
+        write_texture(push.target)[uint2(k * k_zone_fog_width + id.x, id.y)] = last;
+    }
+}
+
+// The northern lights by direction (src/aurora_map.h): the sharp map's rows from target_b on, or
+// from its size on the soft map under it. A curtain's edge is hard, and one look a texel drew it
+// in steps that showed as teeth on a 4K screen: a texel unlike one beside it is the mean of four
+// looks across it (the group's own texels and the ring round them are looked at first).
+groupshared float g_aurora[324]; // 18 x 18: how bright each is
+float3 aurora_texel(Sky s, float2 at, bool soft) {
+    const float size = soft ? k_aurora_soft_size : k_aurora_map_size;
+    return aurora_light(s, aurora_map_dir(saturate((at - float2(0.0, soft ? k_aurora_map_size : 0.0)) / size)));
+}
+[shader("compute")]
+[numthreads(16, 16, 1)]
+void cs_aurora(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint3 own : SV_GroupThreadID, uint index : SV_GroupIndex) {
+    const Sky s = load_sky(push.params, push.params_offset);
+    const bool soft = push.target_b >= uint(k_aurora_map_size);
+    const float2 corner = float2(group.xy * 16u + uint2(0u, push.target_b)); // the group's first texel
+    float3 light = float3(0.0, 0.0, 0.0);
+    // This thread's own texel, then (64 of the 256) one of the ring, its corners left out.
+    [loop] for (uint turn = 0u; turn < 2u; ++turn) {
+        int2 cell = int2(own.xy) + 1;
+        if (turn == 1u) {
+            if (index >= 64u) {
+                break;
+            }
+            const int along = int(index % 16u) + 1;
+            const uint side = index / 16u;
+            cell = side == 0u ? int2(along, 0) : (side == 1u ? int2(17, along) : (side == 2u ? int2(along, 17) : int2(0, along)));
+        }
+        const float3 c = aurora_texel(s, corner + float2(cell) - 0.5, soft);
+        g_aurora[cell.y * 18 + cell.x] = c.r + c.g + c.b;
+        light = turn == 0u ? c : light;
+    }
+    GroupMemoryBarrierWithGroupSync();
+    const uint here = (own.y + 1u) * 18u + own.x + 1u;
+    const float mine = g_aurora[here];
+    const float least = min(min(g_aurora[here - 1u], g_aurora[here + 1u]), min(g_aurora[here - 18u], g_aurora[here + 18u]));
+    const float most = max(max(g_aurora[here - 1u], g_aurora[here + 1u]), max(g_aurora[here - 18u], g_aurora[here + 18u]));
+    if (max(most, mine) - min(least, mine) > 0.1 * max(most, mine) + 0.002) {
+        static const float2 k_across[4] = { float2(-0.125, -0.375), float2(0.375, -0.125), float2(0.125, 0.375), float2(-0.375, 0.125) };
+        light = float3(0.0, 0.0, 0.0);
+        [loop] for (uint look = 0u; look < 4u; ++look) {
+            light += aurora_texel(s, corner + float2(own.xy) + 0.5 + k_across[look], soft) * 0.25;
+        }
+    }
+    write_texture(push.target)[id.xy + uint2(0u, push.target_b)] = float4(light, 1.0);
 }
 
 // --- The physical sky's tables -----------------------------------------------------
@@ -428,9 +489,9 @@ void cs_cloud_shadow(uint3 id : SV_DispatchThreadID) {
     float depth = 0.0;
     for (uint i = 0; i < steps; ++i) {
         const float3 p = start + dir * ((float(i) + 0.5) * ds);
-        depth += cloud_shape(s, p, 0.0) * ds;
+        depth += cloud_shape(s, p, 0.0) * cloud_here(s, p.xz).y * ds;
     }
-    const float t = exp(-depth * s.cloud_density * k_cloud_extinction);
+    const float t = exp(-depth * k_cloud_extinction);
     // Light through many clouds is never quite black (it scatters through).
     write_texture(push.target)[id.xy] = float4(max(t, 0.06), 0.0, 0.0, 1.0);
 }
@@ -469,7 +530,8 @@ float tau_to_sun(Sky s, float3 p) {
     // Up, the way out is the column's own top (cloud_outline_stirred's `tall`, fading from
     // under half of it): the layer's top lies well above the billows, and counting the clear
     // air up to it put a low sun out on the deck's tops too.
-    const float broad = smoothstep(0.6, 0.95, s.cloud_cover);
+    const float2 here = cloud_here(s, p.xz);
+    const float broad = smoothstep(0.6, 0.95, here.x);
     if (broad > 0.0) {
         const float hp = saturate((height_at(s.cam_alt, p) - s.cloud_base) / thickness);
         const float sy = s.sun_direction.y;
@@ -481,7 +543,7 @@ float tau_to_sun(Sky s, float3 p) {
         const float out_of = left * thickness / max(abs(sy), 0.005);
         depth += broad * 0.35 * clamp(out_of - reach, 0.0, 200000.0);
     }
-    return depth * s.cloud_density * k_cloud_extinction;
+    return depth * here.y * k_cloud_extinction;
 }
 
 // The phase of the three octaves of cloud_sun_scatter for a view at
@@ -804,6 +866,16 @@ float3 air_depth_to(AirAlong a, float far) {
     return a.rate_r * lr + float3(a.rate_m, a.rate_m, a.rate_m) * lm;
 }
 
+static float2 g_uv; // where on the screen this thread's ray is
+
+// What the fog lets through to `distance` along the thread's ray, and what of its light is a bank's.
+float3 fog_along(Sky s, float3 dir, float distance) {
+    [branch] if (s.zone_count == 0u) {
+        return float3(fog_plain(s, dir, distance), 0.0, 0.0);
+    }
+    return zone_fog_at(s, g_uv, dir, distance);
+}
+
 AirAlong air_along(Sky s, float3 dir) {
     AirAlong a;
     a.on = (s.atmosphere & 2u) != 0u;
@@ -871,8 +943,8 @@ AirAlong air_along(Sky s, float3 dir) {
             a.shade1 = air_depth_to(a, a.sh1).g;
         }
         if (a.fog_on) {
-            a.fog0 = fog_transmittance(s, dir, min(a.sh0, 30000.0));
-            a.fog1 = fog_transmittance(s, dir, min(a.sh1, 30000.0));
+            a.fog0 = fog_along(s, dir, min(a.sh0, 30000.0)).x;
+            a.fog1 = fog_along(s, dir, min(a.sh1, 30000.0)).x;
         }
     }
     return a;
@@ -902,9 +974,10 @@ float3 through_air(Sky s, AirAlong a, float3 in_light, float t) {
     }
     if (a.fog_on) {
         const float reach = min(t, 30000.0); // (as far as the fog goes over the scene)
-        const float through = fog_transmittance(s, a.dir, reach);
+        const float3 fog = fog_along(s, a.dir, reach);
+        const float through = fog.x;
         const float lit = fog_lit_to(a, reach, through);
-        seen = seen * through + (a.fog * lit + a.fog_shade * (1.0 - lit)) * (1.0 - through);
+        seen = seen * through + fog_light_to(s, a.dir, fog, a.fog) * lit + a.fog_shade * ((1.0 - lit) * (1.0 - through));
     }
     return seen;
 }
@@ -1040,10 +1113,223 @@ float4 march_storm(Sky s, Storm c, float3 dir, float scene, float jitter, float3
     return float4(light, transmittance);
 }
 
+// --- What falls in the weather zones --------------------------------------------------
+
+static const uint k_fall_steps = 16u;
+// How far what falls leans with the wind, metres a metre up at most, and its curtains repeat over.
+static const float k_fall_lean = 0.22;
+static const float k_fall_metres = 1300.0;
+static const float k_fall_top = 150.0; // metres into the clouds it goes on for
+
+// How far off its circle a zone's curtains reach, a share of its edge.
+static const float k_fall_ragged = 0.4;
+
+// The falling snow (x) and rain (y) a metre at camera-relative `p`, `up` metres over the weather's
+// ground level, and in `inside` how far into its zone that is: as fog_density_at takes the zones, a
+// later one's in the place of an earlier's. `top`: where the clouds' base is.
+float2 fall_at(Sky s, float3 p, float up, float top, float2 lean, out float inside) {
+    float2 fall = float2(0.0, 0.0);
+    inside = 0.0;
+    // What is here fell from upwind: the curtains stand on the ground where the zone is.
+    const float2 foot = p.xz + lean * up;
+    float4 n = float4(0.0, 0.0, 0.0, 0.0);
+    bool torn = false;
+    [loop] for (uint left = s.zones_on; left != 0u; left &= left - 1u) {
+        const uint i = firstbitlow(left);
+        float4 shape = sky_zone(s, i, 0u);
+        const float off = length(foot - shape.xy);
+        if (off >= shape.z + shape.w * k_fall_ragged) {
+            continue;
+        }
+        if (!torn) {
+            // (Drawn straight down: the noise of the place it comes to, not of its height, though a
+            // little of that: a curtain is torn, not ruled.)
+            const float3 place = billow_at(s, float3(foot.x, 0.0, foot.y), k_fall_metres);
+            n = cloud_noise(s, float3(place.xy, 0.37 + up / 9000.0));
+            torn = true;
+        }
+        // (For a camera in it, thinning with height as the fog it goes on from does,
+        // world::snow_haze: as deep as the clouds, a downpour hid the sky from under it.)
+        const float within = sky_zone_reach(shape, float2(0.0, 0.0));
+        const float base = max(top, 1.0);
+        float2 thin = lerp(float2(1.0, 1.0), exp2(-up / float2(0.5 * base, min(0.5 * base, 200.0))), within);
+        // (A zone of a few metres is snow about a spot: gone a few times its width up, no pillar.)
+        thin *= lerp(1.0, exp2(-up / (3.0 * max(shape.z, 1.0))), saturate(1.0 - shape.z / 300.0));
+        shape.z += shape.w * (n.b - 0.6) * sky_zone(s, i, 64u).x;
+        const float reach = sky_zone_reach(shape, foot);
+        if (reach > 0.0) {
+            const float share = reach * sky_zone(s, i, 48u).y;
+            fall = lerp(fall, sky_zone(s, i, 48u).zw * thin, share);
+            // (And in the folds between its broad curtains: lit all alike, a thick fall was a flat wall.)
+            inside = lerp(inside, clamp((shape.z - off) / max(shape.z * 0.6, 1.0), 0.0, 1.0) + (0.55 - n.g) * 1.2, share);
+        }
+    }
+    const float curtains = clamp((n.r * 1.5 + n.g * 1.1) * 1.4 - 0.2, 0.25, 1.9); // (about 1 over all)
+    return fall * (curtains * (1.0 - smoothstep(top, top + k_fall_top, up)));
+}
+
+// Whether something behind the clouds may be so bright that it shows through a hundredth of them or
+// of the fog: the sun's or moon's disc, a bolt. (There nothing that hides it may be left out.)
+bool bright_behind(Sky s, float3 dir) {
+    return dot(dir, s.sun_direction) > 0.998 || s.bolt_light > 0.0;
+}
+
+// Snow and rain falling in the weather zones further off than the fog has them (Sky::fall_near),
+// along a camera ray up to `scene` metres: curtains from under the clouds to the ground. Their light
+// (rgb) and transmittance (a); `first` and `end` as march_storm's, and in `mean` the metres to what shows.
+float4 march_fall(Sky s, float3 dir, float scene, float jitter, float3 above, float3 below, AirAlong air, out float first, out float end,
+                  out float mean) {
+    first = 3.0e38;
+    end = 0.0;
+    mean = 0.0;
+    // Between the ground and the clouds.
+    const float top = max(s.cloud_base - s.fog_floor, 100.0);
+    const float eye = s.cam_alt - s.fog_floor;
+    float near = max(s.fall_near, 1.0);
+    float far = min(scene, 40000.0);
+    if (dir.y > 1e-5) {
+        far = min(far, (top + k_fall_top - eye) / dir.y);
+    } else if (dir.y < -1e-5) {
+        near = max(near, (eye - top - k_fall_top) / -dir.y);
+        far = min(far, max(eye, 0.0) / -dir.y + 500.0); // (the ground may lie under the weather's level)
+    } else if (eye > top + k_fall_top) {
+        return float4(0.0, 0.0, 0.0, 1.0);
+    }
+    if (far <= near) {
+        return float4(0.0, 0.0, 0.0, 1.0);
+    }
+    // (Nothing of it is seen through the fog before it, as in a blizzard.)
+    if (air.fog_on && !bright_behind(s, dir) && fog_along(s, dir, near).x < 0.01) {
+        return float4(0.0, 0.0, 0.0, 1.0);
+    }
+    const float wind = length(s.wind);
+    const float2 way = wind > 0.01 ? s.wind / wind : float2(0.0, 0.0);
+    // (Rain falls some 8 m a second, snow a few: leaning to k_fall_lean at most.)
+    const float2 lean = way * (k_fall_lean * (1.0 - exp(-wind / 12.0)));
+    // The stretches of the ray in one zone or another, the nearest first, those that meet as one:
+    // the steps are shared out over them, none over the clear air between.
+    const float2 off = lean * (0.5 * (top + k_fall_top));
+    float2 spans[k_max_sky_zones];
+    [unroll] for (uint k = 0u; k < k_max_sky_zones; ++k) {
+        spans[k] = float2(0.0, 0.0);
+    }
+    uint count = 0u;
+    [loop] for (uint left = s.zones_on; left != 0u; left &= left - 1u) {
+        const uint i = firstbitlow(left);
+        const float2 falls = sky_zone(s, i, 48u).zw;
+        if (falls.x + falls.y <= 0.0) {
+            continue;
+        }
+        const float4 shape = sky_zone(s, i, 0u);
+        float2 span;
+        if (!storm_bounds(shape.xy - off, shape.z + shape.w * k_fall_ragged + length(off), dir, span.x, span.y)) {
+            continue;
+        }
+        span = float2(max(span.x, near), min(span.y, far));
+        if (span.y <= span.x) {
+            continue;
+        }
+        // (Put in its place, with those it meets taken into it.)
+        uint kept = 0u;
+        float2 rest[k_max_sky_zones] = spans;
+        bool put = false;
+        [loop] for (uint k = 0u; k < count; ++k) {
+            const float2 one = spans[k];
+            if (one.y < span.x) {
+                rest[kept++] = one;
+            } else if (one.x > span.y) {
+                if (!put) {
+                    rest[kept++] = span;
+                    put = true;
+                }
+                rest[kept++] = one;
+            } else {
+                span = float2(min(span.x, one.x), max(span.y, one.y));
+            }
+        }
+        if (!put) {
+            rest[kept++] = span;
+        }
+        count = kept;
+        [loop] for (uint k = 0u; k < count; ++k) {
+            spans[k] = rest[k];
+        }
+    }
+    float whole = 0.0;
+    [loop] for (uint k = 0u; k < count; ++k) {
+        whole += spans[k].y - spans[k].x;
+    }
+    if (whole <= 0.0) {
+        return float4(0.0, 0.0, 0.0, 1.0);
+    }
+    float transmittance = 1.0;
+    float snowy = 0.0;  // the share of it that is snow
+    float deep = 0.0;   // and how far in it lies
+    float high = 0.0;   // and how high
+    float past = 0.0; // (metres along the stretches)
+    for (uint k = 0u; k < k_fall_steps && transmittance > 0.01; ++k) {
+        // (Steps longer the farther along, as far off less is made out.)
+        const float u1 = float(k + 1u) / float(k_fall_steps);
+        const float next = whole * u1 * (0.4 + 0.6 * u1);
+        float t = lerp(past, next, jitter);
+        [loop] for (uint j = 0u; j < count; ++j) { // (from metres along the stretches to metres along the ray)
+            const float long = spans[j].y - spans[j].x;
+            if (t <= long || j + 1u == count) {
+                t = spans[j].x + min(t, long);
+                break;
+            }
+            t -= long;
+        }
+        const float3 p = dir * t;
+        const float up = max(height_at(s.cam_alt, p) - s.fog_floor, 0.0);
+        float inside;
+        const float2 fall = fall_at(s, p, up, top, lean, inside);
+        const float sigma = fall.x + fall.y;
+        if (sigma > 0.0) {
+            first = min(first, max(t - (next - past), near));
+            end = min(t + (next - past), far);
+            const float shown = transmittance * (1.0 - exp(-sigma * (next - past)));
+            transmittance -= shown;
+            mean += shown * t;
+            snowy += shown * (fall.x / sigma);
+            deep += shown * inside;
+            high += shown * saturate(up / (top + k_fall_top));
+        }
+        past = next;
+    }
+    const float shown = 1.0 - transmittance;
+    if (shown < 0.001) {
+        first = 3.0e38;
+        return float4(0.0, 0.0, 0.0, 1.0);
+    }
+    mean /= shown;
+    snowy /= shown;
+    deep /= shown;
+    high /= shown;
+    if (transmittance <= 0.01) {
+        transmittance = 0.0;
+    }
+    // Its light: the sky's from round under the clouds' edge, less far in and up under the base; the
+    // ground's from below; the sun's where the clouds let it by. Snow pale, rain a dark grey.
+    // (Their mean shade there, not the shadow map's: one look at one distance a texel drew the
+    // clouds' shadow over the curtain in wavy bands, and cut it off from its cloud.)
+    const float sunlit = cloud_mean_shade_of(s, cloud_here(s, dir.xz * mean));
+    const float3 sun = sun_through_cloud(s);
+    const float mu = dot(dir, s.sun_direction);
+    const float3 grey = float3(0.2126, 0.7152, 0.0722);
+    const float3 open = lerp(above, dot(above, grey).xxx, 0.8);
+    const float3 land = lerp(below, dot(below, grey).xxx, 0.8);
+    const float under = lerp(1.0, 0.72, clamp(deep, -0.4, 1.3)) * lerp(1.0, 0.8, high);
+    const float3 snow = open * 0.95 + land * 0.35 + sun * (sunlit * (0.08 + 0.09 * (0.5 - 0.5 * mu) + 0.06 * min(hg_phase(mu, 0.7) * 2.0, 1.5)));
+    const float3 rain = open * 0.3 + land * 0.2 + sun * (sunlit * (0.01 + 0.05 * min(hg_phase(mu, 0.8), 1.0)));
+    const float3 lit = lerp(rain, snow, snowy) * under + float3(0.8, 0.86, 1.0) * (s.flash * 0.3);
+    return float4(through_air(s, air, lit, mean) * (1.0 - transmittance), transmittance);
+}
+
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void cs_clouds(uint3 id : SV_DispatchThreadID) {
-    const Sky s = load_sky(push.params, push.params_offset);
+    Sky s = load_sky(push.params, push.params_offset);
     if (float(id.x) >= s.half_size.x || float(id.y) >= s.half_size.y) {
         return;
     }
@@ -1062,6 +1348,10 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
     const float scene = depth > 0.0 ? f.near_plane / depth * ray_length : 3.0e38;
     const float scene_km = min(scene * 0.001, k_no_cloud_km);
 
+    g_uv = centre / s.full_size;
+    // (Weather zones: those the ray comes by, or its samples' light on the way to the sun.)
+    s.zones_on = zones_along(s, dir, 1.1 * max(s.cloud_top - s.cloud_base, 0.0) * length(s.sun_direction.xz) + k_zone_cloud_bends +
+                                         k_fall_lean * max(s.cloud_base - s.fog_floor, 0.0)); // (their rims' bends, and what falls leaning)
     const AirAlong air = air_along(s, dir);
     float3 light = float3(0.0, 0.0, 0.0);
     float transmittance = 1.0;
@@ -1104,12 +1394,16 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
     // How far off the layer fades into the sky behind it: past its own height
     // over a high camera (looking down on a deck from 50 km it stays).
     const float fade_from = 25000.0 + max(s.cam_alt - s.cloud_top, 0.0);
-    if (leave > enter && enter < fade_from + 35000.0 && s.cloud_cover > 0.0 && s.cloud_density > 0.0) {
+    const float2 met = cloud_here(s, dir.xz * enter); // (the clouds where the ray comes to them)
+    const bool clouds = s.zone_count > 0u ? s.zone_clouds != 0u : s.cloud_cover > 0.0 && s.cloud_density > 0.0;
+    // (None through a fog that hides them, as a blizzard's.)
+    const bool hidden = clouds && air.fog_on && leave > enter && s.cam_alt < s.cloud_base && !bright_behind(s, dir) &&
+                        fog_along(s, dir, min(enter, 30000.0)).x < 0.003;
+    if (leave > enter && enter < fade_from + 35000.0 && clouds && !hidden) {
         const uint steps = clamp(uint(s.cloud_steps), 8u, 256u);
         const float ds = (leave - enter) / float(steps);
         const float mu = dot(dir, s.sun_direction);
         const float3 phases = cloud_phases(mu);
-        const float sigma_scale = s.cloud_density * k_cloud_extinction;
         // Under a broad deck the light from all round is the deck's own (the
         // sun's, scattered through it many times): grey, not the blue sky's.
         const float3 lum = float3(0.2126, 0.7152, 0.0722);
@@ -1204,9 +1498,10 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
                 if (first >= k_no_cloud_km) {
                     first = clear_until * 0.001;
                 }
-                const float sigma = shape * sigma_scale;
+                const float2 here = cloud_here(s, p.xz);
+                const float sigma = shape * (here.y * k_cloud_extinction);
                 // Lower in a cloud, less of the sky's light reaches in.
-                const float3 ambient = lerp(lerp(below * 0.5 + above * 0.3, above, h), deck_light, s.cloud_cover) *
+                const float3 ambient = lerp(lerp(below * 0.5 + above * 0.3, above, h), deck_light, here.x) *
                                        lerp(0.7, 1.0, h);
                 // The sky's light from all round, scattered evenly (a third reaches the eye).
                 const float3 in_light =
@@ -1225,7 +1520,7 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
         // a third through at a high sun: the disc there was a crisp ball with no sunlight
         // on the ground, the shadow map's deck being shut). What little comes through is
         // taken as the cloud's own light: a bright patch where the sun stands, no ball.
-        const float shut_deck = smoothstep(0.75, 1.0, saturate(s.cloud_cover * 1.2 + 0.03));
+        const float shut_deck = smoothstep(0.75, 1.0, saturate(met.x * 1.2 + 0.03));
         if (shut_deck > 0.0 && transmittance > 0.01 && transmittance < 0.6) {
             const float shut = shut_deck * (1.0 - smoothstep(0.3, 0.6, transmittance));
             light += transmittance * shut * last_in;
@@ -1257,6 +1552,7 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
         }
     }
     // (Only where the layer's clouds are along it: past them the march's end says nothing.)
+    float storm_first = 3.0e38; // metres to the nearest thunderstorm along it
     float end_km = leave > enter && first < k_no_cloud_km ? min(leave * 0.001, k_no_cloud_km) : k_no_cloud_km;
     if (s.storm_count > 0u && transmittance_before > 0.01) {
         // The thunderstorms (nearest first, as the CPU lists them), each
@@ -1267,12 +1563,12 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
         const float3 above = sky_light_of(s);
         const float3 below = ground_light_of(s);
         const float jitter = dither(id.xy);
-        float reach = min(scene, opaque);
+        float reach = min(scene, hidden ? min(opaque, enter) : opaque);
         // Over a shut deck, looking down: a storm's parts under its top are hidden in it (its
         // rain and the tower's foot, laid over the deck as a grey cylinder seen from high up).
         // (Eased in with the deck's cover and density: no pop as a weather blend shuts it; on the
         // round deck, as cloud_span draws it.)
-        const float shut = smoothstep(0.85, 0.95, s.cloud_cover) * saturate(s.cloud_density * 4.0);
+        const float shut = smoothstep(0.85, 0.95, met.x) * saturate(met.y * 4.0);
         if (s.cam_alt > s.cloud_top && shut > 0.0) {
             const float2 deck = sphere_hits(s.cam_alt, s.cloud_top, dir.y);
             if (deck.x > 0.0) {
@@ -1303,7 +1599,29 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
             light = light_before + transmittance_before * (storm_light + storm_through * behind);
             transmittance = transmittance_before * storm_through * behind_through;
             first = min(first, nearest * 0.001);
+            storm_first = nearest;
             end_km = min(max(end_km < k_no_cloud_km ? end_km : 0.0, last * 0.001), k_no_cloud_km);
+        }
+    }
+    if (s.zone_count > 0u) {
+        // What falls in the weather zones. It is under the layer: before it for a camera down there,
+        // behind it for one over it (one order going over to the other through the base), and
+        // behind a thunderstorm that stands nearer.
+        float from;
+        float to;
+        float mean;
+        const float4 m = march_fall(s, dir, scene, dither(id.xy), sky_light_of(s), ground_light_of(s), air, from, to, mean);
+        if (m.a < 0.999) {
+            const float behind = storm_first < mean ? 1.0 : smoothstep(s.cloud_base, s.cloud_base + k_fall_top, s.cam_alt);
+            light = lerp(m.rgb + m.a * light, light + transmittance * m.rgb, behind);
+            // (Where the cloud is said to begin and end: between the two's, by how much each shows. A
+            // thin curtain close by must not put a deck kilometres off at the camera's feet.)
+            const float shown = 1.0 - transmittance;
+            const float falls = (1.0 - m.a) / max(1.0 - m.a + shown * m.a, 1e-4);
+            const bool alone = first >= k_no_cloud_km;
+            first = alone ? from * 0.001 : lerp(first, from * 0.001, first > from * 0.001 ? falls : 0.0);
+            end_km = min(max(alone ? 0.0 : end_km, to * 0.001), k_no_cloud_km);
+            transmittance *= m.a;
         }
     }
     // (By night the moon's light on them as the rods see it: grey, not a low moon's orange.)
@@ -1315,7 +1633,7 @@ void cs_clouds(uint3 id : SV_DispatchThreadID) {
     float fog_lit = 1.0;
     if (air.fog_on) {
         const float reach = min(scene, 30000.0);
-        fog_lit = fog_lit_to(air, reach, fog_transmittance(s, dir, reach));
+        fog_lit = fog_lit_to(air, reach, fog_along(s, dir, reach).x);
     }
     write_texture(push.target_b)[id.xy] = float4(first, scene_km, end_km, fog_lit);
 }

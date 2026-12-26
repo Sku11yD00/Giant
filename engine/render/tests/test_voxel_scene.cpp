@@ -1524,6 +1524,13 @@ GIANT_TEST("voxel scene: leafy stand-ins are far woods' voxels only in levels of
     GIANT_CHECK(b.voxels->stats().pending == 0);
     GIANT_CHECK(b.voxel_at(face, packed, 0) && !voxel::cut_voxel(packed));
     GIANT_CHECK(b.voxel_at(face, packed, 1) && !voxel::cut_voxel(packed));
+    // Its wood, which only sways: a plain voxel that air passes through, as nothing that stands still is.
+    GIANT_CHECK((packed & voxel::k_leaf_bit) == 0);
+    b.materials[0].sway = 0.15f;
+    ++b.version;
+    settle();
+    GIANT_CHECK(b.voxel_at(face, packed, 0) && !voxel::cut_voxel(packed) && (packed & voxel::k_leaf_bit) != 0);
+    b.materials[0].sway = 0.0f;
     // With canopy as well.
     b.materials[0].canopy = 0.5f;
     ++b.version;

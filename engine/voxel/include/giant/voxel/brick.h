@@ -52,6 +52,11 @@ inline constexpr float k_crown_voxel = 4.0f;
 // root, so darks keep their steps) and unit normal (octahedral, 8 bits per
 // axis), in one u32: colour in the low 16 bits.
 u32 pack_voxel(const Vec3& color, const Vec3& normal);
+// A tree (its leaves and its wood: what bends in the wind) or cut-outs alone (grass, a leafy card, a fence of
+// wire): this bit, between green and blue (5 bits a colour; a cut voxel's green has it, and is a wood
+// by its code). Air passes through them: air_shelter.slang takes no crown, bough or trunk for a roof or a
+// wall (boughs did for one: a dense wood in fog was dark as a room, its rays 7 ms, PC 2026-12-26).
+inline constexpr u32 k_leaf_bit = 1u << 5;
 Vec3 unpack_color(u32 voxel);
 Vec3 unpack_normal(u32 voxel); // unit (a zero normal packs as +Y; water's is +Y)
 // A thin voxel: a wall, floor or roof thinner than the voxel, its faces' normals cancelling. It
@@ -215,6 +220,8 @@ public:
         m_leaves = canopy && leaves;
         m_bare = canopy && !leaves && bare;
     }
+    // Triangles added from now on are what bends in the wind (a tree, its wood too: k_leaf_bit).
+    void set_airy(bool airy) { m_airy = airy; }
     bool empty() const { return m_touched == 0; }
     Brick build() const;
     // The dither threshold of voxel `index` under the current seed, in (0, 1].
@@ -228,6 +235,7 @@ private:
         float weight = 0.0f;
         float cover = 0.0f; // cut-out triangles' coverage times area, over the voxel's face
         bool solid = false; // a triangle with full coverage touches it
+        bool hard = false;  // and one that is no tree's (set_airy): no k_leaf_bit
         float lying = 0.0f; // solid upward triangles' area in the voxel, over its face (own only)
     };
     struct Sum {
@@ -268,6 +276,7 @@ private:
     std::array<u16, k_brick_voxels> m_list{}; // the touched voxels, so reset clears only them
     float m_voxel_size = 1.0f;
     bool m_water = false; // add_triangle adds water (add_water_triangle)
+    bool m_airy = false;   // triangles added let air through (set_airy)
     bool m_canopy = false; // stand-in triangles added are leafy crowns' (set_canopy)
     bool m_leaves = false; // and leaves made as triangles
     bool m_bare = false;   // or bare wood

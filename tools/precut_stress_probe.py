@@ -11,6 +11,10 @@ Sections (each can be run alone: python precut_stress_probe.py exe A C):
   D  bad files: cut short, no root, 2,001 pieces, 70 children under one piece, five levels deep,
      a 1 cm piece, a material no one knows, a hull of one point; each said, none takes the editor down
   E  rounds: 8 rounds of a blow, simulating off (every piece put back) and on (memory each round)
+  F  cut at import: an ordinary (not pre-cut) hollow brick house of about AUTOCUT_TRIANGLES triangles
+     made a breakable kit (cut by its guessed material, timed), again (replace), every break style,
+     the most pieces (refused past a kit's limit, said why), an open sheet (its open cuts said);
+     then TOWN x TOWN placements of it simulating, 30 blows and a 1 km blow, as C
 One row a step to precut_stress_out/steps.jsonl (as destruction_stress_probe.py's).
 
     python precut_stress_probe.py giant_editor [sections] [--backend null --hidden ...]"""
@@ -30,6 +34,7 @@ SIDE = int(os.environ.get("PRECUT_SIDE", "6"))  # first-level blocks a side (6: 
 TOWN = int(os.environ.get("PRECUT_TOWN", "10"))  # placements a side
 BLOCK = 1.5  # a first-level block's size (m)
 SPACING = 16.0
+AUTOCUT_TRIANGLES = int(os.environ.get("AUTOCUT_TRIANGLES", "20000"))
 
 
 def cube_buffer():
@@ -97,6 +102,68 @@ def building(side=SIDE, eighths=True, breakable=True):
     return glb(nodes, roots, breakable)
 
 
+def grid_box(low, high, n, inward=False):
+    """A box from `low` to `high`, each face n x n quads: positions and triangles."""
+    pos, tris = [], []
+    for axis in range(3):
+        for side in (0, 1):
+            u, v = (axis + 1) % 3, (axis + 2) % 3
+            base = len(pos)
+            for i in range(n + 1):
+                for j in range(n + 1):
+                    p = [0.0, 0.0, 0.0]
+                    p[axis] = high[axis] if side else low[axis]
+                    p[u] = low[u] + (high[u] - low[u]) * i / n
+                    p[v] = low[v] + (high[v] - low[v]) * j / n
+                    pos.append(p)
+            for i in range(n):
+                for j in range(n):
+                    a, b, c, d = base + i * (n + 1) + j, base + (i + 1) * (n + 1) + j, base + (i + 1) * (n + 1) + j + 1, base + i * (n + 1) + j + 1
+                    out = (side == 1) != inward
+                    tris += [(a, b, c), (a, c, d)] if out else [(a, c, b), (a, d, c)]
+    return pos, tris
+
+
+def plain_glb(parts, name="House"):
+    """A GLB of one node, one mesh of `parts` (material name, positions, triangles): an ordinary file."""
+    bin_chunk, views, accessors, prims, materials = b"", [], [], [], []
+    for material, pos, tris in parts:
+        p = b"".join(struct.pack("<3f", *q) for q in pos)
+        t = b"".join(struct.pack("<3I", *q) for q in tris)
+        for data, kind in ((p, "VEC3"), (t, "SCALAR")):
+            views.append({"buffer": 0, "byteOffset": len(bin_chunk), "byteLength": len(data)})
+            acc = {"bufferView": len(views) - 1, "componentType": 5126 if kind == "VEC3" else 5125,
+                   "count": len(pos) if kind == "VEC3" else len(tris) * 3, "type": kind}
+            if kind == "VEC3":
+                acc["min"] = [min(q[k] for q in pos) for k in range(3)]
+                acc["max"] = [max(q[k] for q in pos) for k in range(3)]
+            accessors.append(acc)
+            bin_chunk += data
+        materials.append({"name": material})
+        prims.append({"attributes": {"POSITION": len(accessors) - 2}, "indices": len(accessors) - 1,
+                      "material": len(materials) - 1})
+    gltf = {"asset": {"version": "2.0"}, "buffers": [{"byteLength": len(bin_chunk)}], "bufferViews": views,
+            "accessors": accessors, "materials": materials, "meshes": [{"name": name, "primitives": prims}],
+            "nodes": [{"name": name, "mesh": 0}], "scenes": [{"nodes": [0]}], "scene": 0}
+    text = json.dumps(gltf, separators=(",", ":")).encode()
+    text += b" " * (-len(text) % 4)
+    bin_chunk += b"\0" * (-len(bin_chunk) % 4)
+    total = 12 + 8 + len(text) + 8 + len(bin_chunk)
+    return (struct.pack("<3I", 0x46546C67, 2, total) + struct.pack("<2I", len(text), 0x4E4F534A) + text
+            + struct.pack("<2I", len(bin_chunk), 0x004E4942) + bin_chunk)
+
+
+def hollow_house(triangles):
+    """A brick house 8 x 6 x 6 m, walls 25 cm, hollow, with a glass pane: about `triangles` triangles."""
+    n = max(2, int((triangles / 24) ** 0.5))
+    outer = grid_box([-4, 0, -3], [4, 6, 3], n)
+    inner = grid_box([-3.75, 0.25, -2.75], [3.75, 5.75, 2.75], n, inward=True)
+    pos = outer[0] + inner[0]
+    tris = outer[1] + [(a + len(outer[0]), b + len(outer[0]), c + len(outer[0])) for a, b, c in inner[1]]
+    pane = grid_box([-1, 2, 3.02], [1, 4, 3.04], 2)
+    return plain_glb([("M_RedBrick_Wall", pos, tris), ("Window_Glass", pane[0], pane[1])])
+
+
 def chain(depth):
     """One piece cut `depth` levels deep (L1 > L2 > ... ), each half its parent."""
     nodes = []
@@ -148,7 +215,7 @@ def main() -> int:
             options.append(a)
         else:
             letters.append(a)
-    sections = set("".join(letters).upper()) or set("ABCDE")
+    sections = set("".join(letters).upper()) or set("ABCDEF")
     here = os.path.dirname(os.path.abspath(__file__))
     out = os.path.join(here, "precut_stress_out")
     os.makedirs(out, exist_ok=True)
@@ -362,6 +429,85 @@ def main() -> int:
                 timed(f"round_{k}_blow", "impact", {"point": [0, 2, 0], "radius": 40, "impulse": 1.0e6}, frames=30)
                 timed(f"round_{k}_off", "simulate", {"on": False}, frames=10)
         safe("E", e)
+
+    if "F" in sections:
+        def f():
+            tool("simulate", {"on": False})
+            auto = write("plain_house.glb", hollow_house(AUTOCUT_TRIANGLES))
+            made = timed("autocut_import", "create_kit", {"name": "auto", "from_file": auto, "breakable": True,
+                                                          "replace": True}, extra={"triangles": AUTOCUT_TRIANGLES})
+            if made:
+                cut = made.get("cut") or {}
+                if cut.get("break_style") != "courses" or cut.get("made_of") != "brick":
+                    failures.append(f"autocut_import: cut {cut}")
+                if made.get("problems"):
+                    failures.append(f"autocut_import: problems {made['problems'][:3]}")
+                if not made.get("whole") or (made.get("levels") or [0])[0] < 8:
+                    failures.append(f"autocut_import: levels {made.get('levels')} whole {made.get('whole')}")
+            timed("autocut_again", "create_kit", {"name": "auto", "from_file": auto, "breakable": True, "replace": True})
+            for style in ("chunks", "grain", "shards", "crumbs", "few"):
+                timed(f"autocut_{style}", "create_kit", {"name": f"auto_{style}", "from_file": auto, "breakable": True,
+                                                         "break_style": style, "replace": True})
+            # 200 first-level pieces, 32 under each: past a kit's 4,096 pieces, refused and said.
+            timed("autocut_most", "create_kit", {"name": "auto_most", "from_file": auto, "breakable": True,
+                                                 "cut_pieces": 200, "cut_under": 32}, expect_fail=True)
+            timed("autocut_200", "create_kit", {"name": "auto_200", "from_file": auto, "breakable": True,
+                                                "cut_pieces": 200, "cut_under": 0, "replace": True})
+            # An open flat sheet is cut (a pane, a poster), its pieces left open said.
+            sheet = write("sheet.glb", plain_glb([("Concrete", [[-2, 0, 0], [2, 0, 0], [2, 3, 0], [-2, 3, 0]],
+                                                   [(0, 1, 2), (0, 2, 3)])], "Sheet"))
+            made = timed("autocut_sheet", "create_kit", {"name": "sheet", "from_file": sheet, "breakable": True, "replace": True})
+            if made and not any("could not be closed" in p for p in made.get("problems", [])):
+                failures.append(f"autocut_sheet: open pieces not said {str(made)[:200]}")
+            # A box of no thickness cannot be cut: made whole, and said; asked for, refused.
+            flat = write("flat.glb", plain_glb([("Concrete", *grid_box([-2, 0, 0], [2, 3, 0], 1))], "Flat"))
+            made = timed("autocut_flat", "create_kit", {"name": "flat", "from_file": flat, "breakable": True, "replace": True})
+            if made and (made.get("cut") or not any("not cut" in p for p in made.get("problems", []))):
+                failures.append(f"autocut_flat: {str(made)[:300]}")
+            timed("autocut_flat_asked", "create_kit", {"name": "flat2", "from_file": flat, "breakable": True, "cut": True},
+                  expect_fail=True)
+            # A box with no lid: cut, its pieces left open said.
+            box = [[x, y, z] for x in (-2, 2) for y in (0, 3) for z in (-2, 2)]
+            sides = [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (0, 2, 6, 4), (1, 5, 7, 3)]
+            lidless = plain_glb([("Concrete", box, [t for a, b, c, d in sides for t in ((a, b, c), (a, c, d))])], "Bin")
+            made = timed("autocut_lidless", "create_kit", {"name": "bin", "from_file": write("bin.glb", lidless),
+                                                           "breakable": True, "replace": True})
+            if made and not any("could not be closed" in p for p in made.get("problems", [])):
+                failures.append(f"autocut_lidless: open pieces not said {str(made)[:200]}")
+            # A town of them, broken as C breaks the pre-cut one.
+            half = (TOWN - 1) * SPACING / 2
+            spots = [[-half + i * SPACING + 1000, 0.0, -half + j * SPACING] for i in range(TOWN) for j in range(TOWN)]
+            if tool("get_terrain")["tiles"] == 0:
+                g = TOWN * SPACING
+                timed("ground_f", "create_terrain", {"from": [-g + 1000, -g], "to": [g + 1000, g], "samples": 64})
+            timed("autocut_place", "create_entities", {"entities": [{"kit": "auto", "position": p} for p in spots]}, frames=30)
+            tool("set_camera", {"position": [1000, 60, -TOWN * SPACING], "look_at": [1000, 0, 0]})
+            # Saved and loaded again: every piece from its name; then its file exported anew: cut again.
+            town = os.path.join(os.path.dirname(auto), "autocut_town.json")
+            timed("autocut_save", "save_scene", {"path": town})
+            made = timed("autocut_load", "load_scene", {"path": town}, frames=30)
+            if made and (made.get("mesh_errors") or made.get("kits_cut_again")):
+                failures.append(f"autocut_load: {str(made)[:300]}")
+            write("plain_house.glb", hollow_house(AUTOCUT_TRIANGLES * 3 // 4))
+            made = timed("autocut_load_changed", "load_scene", {"path": town}, frames=30)
+            if made and (made.get("mesh_errors") or "auto" not in (made.get("kits_cut_again") or [])):
+                failures.append(f"autocut_load_changed: {str(made)[:300]}")
+            tool("simulate", {"on": True})
+            settle("autocut_bodies_made")
+            for k in range(30):
+                x, _, z = spots[(k * 7) % len(spots)]
+                timed(f"autocut_blow_{k}", "impact", {"point": [x + 4.3, 2.0, z], "radius": 1.6, "impulse": 2.0e4},
+                      frames=2 if k % 10 else 120)
+            if tool("get_physics")["loose_pieces"] == 0:
+                failures.append("autocut: 30 blows loosened nothing")
+            timed("autocut_blows_settle_5s", "step_physics", {"seconds": 5.0}, frames=120)
+            timed("autocut_blow_1km", "impact", {"point": [1000, 0, 0], "radius": 1000, "impulse": 1.0e8}, frames=30)
+            for k in range(6):
+                editor.hover(60)
+                row(f"autocut_1km_falling_{k}", None, frames_since())
+            timed("autocut_1km_settle_5s", "step_physics", {"seconds": 5.0}, frames=120)
+            tool("simulate", {"on": False})
+        safe("F", f)
 
     try:
         tool("simulate", {"on": False})

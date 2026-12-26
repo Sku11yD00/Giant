@@ -20,6 +20,7 @@ giant_module(render
     src/voxel_light.cpp
     src/voxel_bodies.cpp
     src/voxel_lamps.cpp
+    src/voxel_ground.cpp
     src/bolt_shape.cpp
     src/exposure.cpp
     src/brdf.cpp
@@ -73,11 +74,7 @@ giant_shaders(render
     shaders/resolve.slang:cs_edges:compute:resolve_edges_cs
     shaders/resolve.slang:ps_spread:pixel:resolve_spread_ps
     shaders/resolve.slang:ps_direct_spread:pixel:resolve_direct_spread_ps
-    shaders/resolve.slang:ps_main_lean:pixel:resolve_lean_ps
-    shaders/resolve.slang:ps_direct_lean:pixel:resolve_direct_lean_ps
     shaders/resolve.slang:ps_mirror:pixel:resolve_mirror_ps
-    shaders/resolve.slang:ps_spread_lean:pixel:resolve_spread_lean_ps
-    shaders/resolve.slang:ps_direct_spread_lean:pixel:resolve_direct_spread_lean_ps
     shaders/reflect.slang:vs_main:vertex:reflect_vs
     shaders/reflect.slang:ps_main:pixel:reflect_ps
     shaders/water.slang:vs_copy:vertex:water_copy_vs
@@ -132,8 +129,10 @@ giant_shaders(render
     shaders/sky.slang:cs_cloud_filter:compute:cloud_filter_cs
     shaders/sky.slang:cs_sky_multi:compute:sky_multi_cs
     shaders/sky.slang:cs_sky_aerial:compute:sky_aerial_cs
+    shaders/sky.slang:cs_zone_fog:compute:zone_fog_cs
     shaders/sky.slang:cs_aurora:compute:aurora_cs
     shaders/fog_light.slang:cs_fog_light:compute:fog_light_cs
+    shaders/air_shelter.slang:cs_air_shelter:compute:air_shelter_cs
     shaders/sky.slang:cs_sky_ambient:compute:sky_ambient_cs
     shaders/ao.slang:cs_gtao:compute:ao_gtao_cs
     shaders/ao.slang:cs_denoise:compute:ao_denoise_cs
@@ -174,11 +173,13 @@ giant_module_tests(render
     tests/test_voxel_light.cpp
     tests/test_voxel_bodies.cpp
     tests/test_voxel_lamps.cpp
+    tests/test_voxel_ground.cpp
     tests/test_instance_store.cpp
     tests/test_foliage.cpp
     tests/test_skin.cpp
     tests/test_exposure.cpp
     tests/test_aurora_map.cpp
+    tests/test_sky_zones.cpp
     tests/test_bolt_shape.cpp
     tests/test_brdf.cpp
     tests/test_subsurface.cpp

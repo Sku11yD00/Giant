@@ -7,7 +7,12 @@
 // view's are. Each slice holds, from the camera to its end:
 //   rgb: the light added on the way: the lamps' in the fog and the dust,
 //        and the sun's in the dust, each dimmed by the fog before it;
-//   a:   the share of the fog on the way that the sun reaches (1: all).
+//   a:   the share of the fog on the way that the sun reaches (1: all);
+//        with the camera under the ground, the share over the land.
+// and, in the target's lower half, with the weather's haze kept out of closed
+// rooms (air_shelter.slang: a room's air is left out of all the above but the
+// dust's part):
+//   r:   the share of the fog on the way that would be in them.
 // Shading (sky_common.slang's fog_light_at, shading_extras.slang's
 // clouds_and_fog) darkens the fog by the share in shade and adds the light.
 // Open ground in fog is as it was (the share is 1 there). A ray stops at
@@ -21,6 +26,7 @@
 //
 // Layouts: FogLightPush in src/gpu_layout.h.
 #include "shading_extras.slang"
+#include "land_map.slang"
 
 struct FogLightPush {
     uint frame;
@@ -31,6 +37,11 @@ struct FogLightPush {
     float dust;  // what the dust in the air scatters, per metre
     uint sun_on; // 1: the sun (or moon) gives light
     uint depth;  // read descriptor: the frame's depth
+    uint land;   // the land's heights round the camera (LandMap; land_on 0: none)
+    uint land_offset;
+    float land_x;
+    float land_z;
+    uint land_on;    // 1: the camera is under the ground: `a` is the share of the fog over the land instead
 };
 ConstantBuffer<FogLightPush> push : register(b0);
 
@@ -107,50 +118,75 @@ void cs_fog_light(uint3 id : SV_DispatchThreadID) {
     const bool sun_on = push.sun_on != 0u;
     const bool lamps_on = e.local.count != 0u;
     const float sun_phase = hg_phase(dot(dir, s.sun_direction), k_dust_g);
+    const bool shelter = s.shelter.w >= 0.0;
+    const float camera_open = shelter ? air_open(s, float3(0.0, 0.0, 0.0), 1.0) : 1.0;
+    float inside = 0.0; // (the share of the fog so far in closed rooms)
     const float n = float(k_fog_light_slices);
     const float far_end = max(s.fog_light_far, 1.0);
     float3 light = float3(0.0, 0.0, 0.0);
     float depth = 0.0;  // the fog's optical depth so far
+    float clear_depth = 0.0; // (of it, what is not in closed rooms)
     float lit = 0.0;    // the fog on the way the sun reaches,
     float weight = 0.0; // of all of it (as much as comes through to the camera)
     float share = 1.0;
+    LandMap land;
+    land.buffer = push.land;
+    land.offset = push.land_offset;
+    land.corner = float2(push.land_x, push.land_z);
+    land.on = push.land_on != 0u;
+    float out_over = 0.0; // (under the ground: whether the last slice was over the land)
     float from = 0.0;
     [loop] for (uint k = 0; k < k_fog_light_slices; ++k) {
         const float end = (float(k) + 1.0) / n;
         const float to = far_end * end * end;
         // (Past what the froxel shows, or through fog nothing comes back through: as it was there.)
-        if (from <= end_at && depth < 12.0) {
+        if (from <= end_at && clear_depth < 12.0) {
             const float ds = to - from;
             const float t = from + 0.5 * ds;
             const float3 p = eye + dir * t;
-            const float fog = fog_density_at(s, p.y);
+            const float fog = fog_density_at(s, p);
             // The dust thins out as the haze does past 3 km over the weather's ground level (a scene
             // on high ground keeps its dust): from tens of km up the same dust as on the ground lit
             // the black of space a tan haze.
             const float dust = push.dust * exp(-clamp((s.cam_alt - s.fog_floor + p.y - 3000.0) / k_mie_height, 0.0, 80.0));
-            const float through = exp(-(depth + fog * (0.5 * ds)));
             float sun = 1.0;
+            if (land.on) {
+                float over;
+                if (over_land(land, p, over)) {
+                    out_over = saturate(0.5 + over);
+                }
+            }
+            // (Not in a closed room, nor under the ground.)
+            const float fog_here = fog * (shelter ? air_open(s, p, camera_open) * (land.on ? lerp(1.0, out_over, saturate(s.under)) : 1.0) : 1.0);
+            const float through = exp(-(clear_depth + fog_here * (0.5 * ds)));
             if (sun_on) {
                 // (As wide as the slice is long too: a shadow finer than the slice would flicker as it slides.)
                 sun = sun_in_air(e.shadows, p, max(t * spread, 0.5 * ds));
             }
             // (With no fog the share is the plain average along the ray.)
-            const float w = (through * fog + 1e-7) * ds;
+            const float w = (through * fog_here + 1e-7) * ds;
             weight += w;
-            lit += w * sun;
+            lit += w * (land.on ? out_over : sun);
             share = lit / weight;
             float3 in_light = float3(0.0, 0.0, 0.0);
             if (lamps_on) {
-                in_light = lamps_in_air(e, f, position, eye, dir, from, to, t * forward) * (fog + dust);
+                in_light = lamps_in_air(e, f, position, eye, dir, from, to, t * forward) * (fog_here + dust);
             }
             if (sun_on && dust > 0.0) {
                 in_light += s.sun_light * (sun * cloud_shadow(s, p) * sun_phase * dust * ds);
             }
             light += in_light * through;
             depth += fog * ds;
+            clear_depth += fog_here * ds;
+            // (No fog met yet: none of it is in a room. A weather zone's, met further on, is measured
+            // a little otherwise by zone_fog_at, which would then lose what it has before that.)
+            inside = depth > 1e-9 ? saturate(1.0 - clear_depth / depth) : 0.0;
         }
         from = to;
         const uint2 at = uint2(k * k_fog_light_width + id.x, id.y);
         write_texture(push.target)[at] = float4(min(light, float3(60000.0, 60000.0, 60000.0)), share);
+        if (shelter) {
+            write_texture(push.target)[at + uint2(0u, k_fog_light_height)] = float4(inside, 0.0, 0.0, 0.0);
+        }
     }
 }

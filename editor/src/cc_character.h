@@ -58,6 +58,10 @@ struct CcMaterial {
     std::string base_color, normal, roughness, metallic, occlusion, opacity;
     std::string micro_normal; // the skin's (teeth's, tongue's) fine normal map
     std::string transmission; // "Custom Shader"."Image"."Transmission Map": where skin is thin (white)
+    std::string specular_mask; // "Specular Mask": how much of its highlights skin keeps
+    std::string cavity;       // "Cavity Map": dark in the pores and creases
+    // Masks of the skin's areas with roughness scales of their own (a head's three, then a body's one).
+    std::array<std::string, 4> areas;
     // "Textures"."Displacement" (exports with Bake Normal to Displacement): its height map, and
     // its "Strength" (0 to 100; 100 when the file gives none).
     std::string displacement;

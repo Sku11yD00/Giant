@@ -1193,7 +1193,7 @@ GIANT_TEST("render: shadow pages asked for are drawn, a pass per level, and cach
     frame.settings.shadows = false;
     st = s.draw(frame);
     GIANT_CHECK(!st.shadows && st.shadow_draws == 0);
-    GIANT_CHECK(!st.sun_pass && st.lean_shading); // (no sun to look up: the smaller shader)
+    GIANT_CHECK(!st.sun_pass); // (no sun to look up)
     frame.settings.shadows = true;
     frame.settings.shadow_pages_per_frame = 64;
     st = s.draw(frame);
@@ -1627,9 +1627,8 @@ GIANT_TEST("render: d3d12 lights a scene on the software adapter") {
         widened += std::abs(int{sharp[i]} - int{filtered[i]}) > 2 ? 1 : 0;
     }
     GIANT_CHECK(widened > 0);
-    // No shadows: no pass for the sun's, and the lean shading all the same.
+    // No shadows: no pass for the sun's.
     GIANT_CHECK(!renderer->last_stats().shadows && !renderer->last_stats().sun_pass);
-    GIANT_CHECK(renderer->last_stats().lean_shading);
     device->destroy(target);
     renderer.reset();
     device->wait_idle();
@@ -2015,6 +2014,99 @@ GIANT_TEST("render: d3d12 grime's blotches lie in the world without a seam at it
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 dirt splashed up from the ground darkens the foot of what stands on it, over the ground's own heights") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 64, k_h = 96;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // Ground 100 m up over the tiles round the place (none drawn: only its heights).
+    const DVec3 foot{-6'400.0 + 20.0, 100.0, 640.0 + 20.0};
+    renderer->set_foliage_ground_grid(64.0, 64);
+    const auto ground = [&](float height) {
+        for (i32 z = 9; z <= 11; ++z) {
+            for (i32 x = -101; x <= -99; ++x) {
+                GIANT_CHECK(renderer->set_foliage_heights(x, z, std::vector<float>(usize{64} * 64, height)));
+            }
+        }
+    };
+    ground(100.0f);
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.5f, 0.5f, 0.5f};
+    materials[0].roughness = 0.8f;
+    materials[0].grime_ground_height = 1.0f;
+    // A wall 4 m high, its foot on the ground, seen square on.
+    std::vector<Instance> instances(1);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::cube);
+    instances[0].position = foot + DVec3{0.0, 2.0, 0.0};
+    instances[0].scale = {6.0f, 4.0f, 0.4f};
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.antialiasing = false;
+    frame.settings.gi = false;
+    frame.settings.shadows = false;
+    frame.settings.contact_shadows = false;
+    frame.settings.ambient_occlusion = false;
+    frame.view.position = foot + DVec3{0.0, 2.0, 5.0};
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.0f, 0.3f, 1.0f});
+    frame.lighting.sun_light = {2.0f, 2.0f, 2.0f};
+    frame.lighting.sky_light = {0.1f, 0.1f, 0.1f};
+    frame.lighting.ground_light = {0.1f, 0.1f, 0.1f};
+    const auto draw = [&](float amount, Blotches blotches) {
+        materials[0].grime_ground = amount;
+        instances[0].blotches = blotches;
+        frame.materials = materials;
+        frame.instances = instances;
+        for (int i = 0; i < 12; ++i) { // (the heights' tiles uploaded within the frames' budget)
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    // The wall's red `up` metres over its foot, in the middle of the view.
+    const auto at = [&](const std::vector<u8>& p, double up) {
+        const double across = std::tan(degrees_to_radians(frame.view.vertical_fov_degrees) * 0.5);
+        const double y = (0.5 - 0.5 * (up - 2.0) / (4.8 * across)) * k_h; // (its face 0.2 m nearer than its middle)
+        const usize row = static_cast<usize>(std::clamp(y, 0.0, k_h - 1.0));
+        return p.size() == usize{k_w} * k_h * 4 ? int{p[(row * k_w + k_w / 2) * 4]} : -1;
+    };
+    const auto off = draw(0.0f, Blotches::world);
+    const auto on = draw(1.0f, Blotches::world);
+    const auto rides = draw(1.0f, Blotches::own); // (what can move takes none)
+    ground(98.0f);
+    const auto high = draw(1.0f, Blotches::world); // (the ground 2 m under its foot: clean)
+    std::printf("ground dirt: foot off %d on %d own %d high %d; 2.5 m up off %d on %d\n", at(off, 0.1), at(on, 0.1), at(rides, 0.1),
+                at(high, 0.1), at(off, 2.5), at(on, 2.5));
+    GIANT_CHECK(at(off, 0.1) > 40 && at(on, 0.1) >= 0 && at(on, 0.1) < at(off, 0.1) - 20);
+    GIANT_CHECK(std::abs(at(on, 2.5) - at(off, 2.5)) <= 2);
+    GIANT_CHECK(std::abs(at(rides, 0.1) - at(off, 0.1)) <= 2);
+    GIANT_CHECK(std::abs(at(high, 0.1) - at(off, 0.1)) <= 2);
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 a material that casts no shadow (eyelashes) leaves none; made to cast, it does") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
@@ -2175,20 +2267,7 @@ GIANT_TEST("render: d3d12 a shadow's edge is soft far from what casts it and sha
     const auto soft = draw(1.0f);
     const auto hazy = draw(NAN); // (not a number: the real sun's)
     GIANT_CHECK(renderer->last_stats().shadows && renderer->last_stats().shadow_waiting == 0);
-    // The sun's shadows in a pass of their own (the default) against shading's own lookup: the same.
     GIANT_CHECK(renderer->last_stats().sun_pass);
-    frame.settings.sun_pass = false;
-    const auto in_shading = draw(1.0f);
-    GIANT_CHECK(!renderer->last_stats().sun_pass && !renderer->last_stats().lean_shading);
-    frame.settings.sun_pass = true;
-    if (in_shading.size() == soft.size()) {
-        int most = 0;
-        for (usize i = 0; i < soft.size(); ++i) {
-            if (i % 4 != 3) most = std::max(most, std::abs(int{soft[i]} - int{in_shading[i]}));
-        }
-        std::printf("soft shadows: their own pass against shading's lookup, the largest difference %d\n", most);
-        GIANT_CHECK(most <= 2);
-    }
     GIANT_CHECK(hard.size() == k_w * k_h * 4 && soft.size() == hard.size() && hazy.size() == hard.size());
     if (hard.size() == k_w * k_h * 4 && soft.size() == hard.size() && hazy.size() == hard.size()) {
         const auto at = [](const std::vector<u8>& p, u32 x, u32 y) { return int{p[(static_cast<usize>(y) * k_w + x) * 4]}; };
@@ -2326,12 +2405,14 @@ GIANT_TEST("render: d3d12 a soft shadow crosses the seam of two ground pieces wi
     GIANT_CHECK(renderer->last_stats().multisampled);
     GIANT_CHECK(renderer->last_stats().shadows && renderer->last_stats().shadow_waiting == 0);
     const auto search = draw(DebugView::shadow_search, 0.0);
-    GIANT_CHECK(!renderer->last_stats().screen_reflections && !renderer->last_stats().lean_shading);
+    // (The view shows the sun pass's own lookups, which it hands on in the sun's place.)
+    GIANT_CHECK(!renderer->last_stats().screen_reflections && renderer->last_stats().sun_pass);
     // A step of 10 cm at the seam (five pixels and more from the upper piece's plane): two faces,
     // the lower of which may lie in the upper's shadow, so its share keeps its own lookup.
     const auto step = draw(DebugView::shadow_search, 0.1);
-    GIANT_CHECK(lit.size() == k_w * k_h * 4 && search.size() == lit.size() && step.size() == lit.size());
-    if (lit.size() == k_w * k_h * 4 && search.size() == lit.size() && step.size() == lit.size()) {
+    const auto filter = draw(DebugView::shadow_filter, 0.0);
+    GIANT_CHECK(lit.size() == k_w * k_h * 4 && search.size() == lit.size() && step.size() == lit.size() && filter.size() == lit.size());
+    if (lit.size() == k_w * k_h * 4 && search.size() == lit.size() && step.size() == lit.size() && filter.size() == lit.size()) {
         const auto at = [](const std::vector<u8>& p, u32 x, u32 y, u32 channel) {
             return int{p[(static_cast<usize>(y) * k_w + x) * 4 + channel]};
         };
@@ -2365,6 +2446,17 @@ GIANT_TEST("render: d3d12 a soft shadow crosses the seam of two ground pieces wi
         }
         std::printf("ground seam: with a step the seam's row is up to %d under the row above it in the search view\n", stepped);
         GIANT_CHECK(stepped >= 6);
+        // What the views say under the plate and in the open sun: the search finds the plate (red the
+        // edge's width, green its weight) or nothing, and the filter view's blue is the hard shadow.
+        const u32 shade_x = 2, sun_x = k_w / 2 + 16, row = seam_row - 2;
+        std::printf("ground seam: views under the plate: search %d %d %d, filter %d %d %d; in the sun: search %d %d %d, filter %d %d %d\n",
+                    at(search, shade_x, row, 0), at(search, shade_x, row, 1), at(search, shade_x, row, 2),
+                    at(filter, shade_x, row, 0), at(filter, shade_x, row, 1), at(filter, shade_x, row, 2),
+                    at(search, sun_x, row, 0), at(search, sun_x, row, 1), at(search, sun_x, row, 2),
+                    at(filter, sun_x, row, 0), at(filter, sun_x, row, 1), at(filter, sun_x, row, 2));
+        GIANT_CHECK(at(search, shade_x, row, 0) > 200 && at(search, shade_x, row, 1) > 200);
+        GIANT_CHECK(at(search, sun_x, row, 1) < 40);
+        GIANT_CHECK(at(filter, shade_x, row, 2) < 40 && at(filter, sun_x, row, 2) > 200);
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
@@ -3055,6 +3147,45 @@ GIANT_TEST("render: d3d12 a shut room is dark inside by day, an open one lit") {
     instances.erase(instances.begin() + 5);
     const double hole = middle(draw(inside, at_wall));
     instances.insert(instances.begin() + 5, behind);
+    // Thick fog outside: none of it in the shut room (its glow filled one, lit by the sky outside, on
+    // the owner's machine, 2026-12-25), and as it was in the open and under a roof on two posts of wall.
+    frame.settings.debug_view = DebugView::lit;
+    frame.settings.clouds = false;
+    frame.sky.on = true;
+    const auto fogged = [&](const DVec3& eye, const EulerDegrees& look, bool sheltered) {
+        frame.sky.fog_density = 0.1f;
+        frame.settings.weather_cover = sheltered;
+        return middle(draw(eye, look));
+    };
+    frame.sky.fog_density = 0.0f;
+    const double no_fog = middle(draw(inside, at_wall));
+    const double fog_in = fogged(inside, at_wall, true);
+    const double fog_in_was = fogged(inside, at_wall, false);
+    frame.settings.shadows = false; // (the room is told by its voxels, not by its shadow)
+    const double unshadowed_no_fog = [&] { frame.sky.fog_density = 0.0f; return middle(draw(inside, at_wall)); }();
+    const double unshadowed = fogged(inside, at_wall, true);
+    frame.settings.shadows = true;
+    const DVec3 on_ground = origin + DVec3{8.0, 1.6, 8.0};
+    const double fog_out = fogged(on_ground, EulerDegrees{}, true);
+    const double fog_out_was = fogged(on_ground, EulerDegrees{}, false);
+    const std::vector<Instance> room = instances;
+    instances.erase(instances.begin() + 4, instances.begin() + 6); // (the walls across Z gone: a roofed passage)
+    const double fog_porch = fogged(inside, EulerDegrees{}, true);
+    const double fog_porch_was = fogged(inside, EulerDegrees{}, false);
+    instances = room;
+    std::printf("fog: the shut room %.4f (without fog %.4f, let in %.4f), the open ground %.4f (%.4f), a roofed passage %.4f (%.4f)\n",
+                fog_in, no_fog, fog_in_was, fog_out, fog_out_was, fog_porch, fog_porch_was);
+    GIANT_CHECK(fog_in >= 0.0 && no_fog >= 0.0 && fog_out > 0.02 && fog_porch > 0.02);
+    std::printf("without shadows: the shut room %.4f (without fog %.4f)\n", unshadowed, unshadowed_no_fog);
+    GIANT_CHECK(std::abs(unshadowed - unshadowed_no_fog) < 0.15 * unshadowed_no_fog + 0.002);
+    // (Let in, two stops more than the room has: 0.0026 over 0.0006 here, 2.3 stops on an RTX 5090. Else nothing is tested.)
+    GIANT_CHECK(fog_in_was > 2.5 * no_fog);
+    GIANT_CHECK(std::abs(fog_in - no_fog) < 0.25 * (fog_in_was - no_fog));
+    GIANT_CHECK(std::abs(fog_out - fog_out_was) < 0.02 * fog_out_was);
+    GIANT_CHECK(fog_porch > 0.75 * fog_porch_was);
+    frame.sky = {};
+    frame.settings.weather_cover = true;
+    frame.settings.debug_view = DebugView::lighting;
     instances.pop_back(); // no roof
     const double open = middle(draw(inside, at_wall));
     std::printf("shut room's far wall under the roof %.4f, lower down %.4f\n", edge, below);
@@ -3073,6 +3204,49 @@ GIANT_TEST("render: d3d12 a shut room is dark inside by day, an open one lit") {
     // lights it, half again as much at least (1.9 times there).
     GIANT_CHECK(shut * 8.0 < outside);
     GIANT_CHECK(shut * 1.5 < open);
+
+    // A tunnel 5 m high and 6.4 m wide, 15 m under the ground, no lamp in it, its far part in voxels as
+    // coarse as its walls are thick: their cones start in the void round it. The land's heights given,
+    // no sky's light is there; without, the open sky's was (the owner's machine, 2026-12-25).
+    struct Level final : GroundHeights {
+        double y = 0.0;
+        double drop_from = -1.0e30; // z before which the land lies 20 m lower
+        At height(double, double z, double& h) const override {
+            h = z < drop_from ? y - 20.0 : y;
+            return At::land;
+        }
+        u64 version() const override { return drop_from > -1.0e29 ? 2 : 1; }
+    } level;
+    level.y = origin.y;
+    instances.resize(1);
+    instances[0].scale = {300.0f, 1.0f, 300.0f};
+    const float half_long = 70.0f;
+    const double floor_at = -15.0;
+    cube(0.0, floor_at - 0.5, 0.0, 8.2f, 1.0f, 2.0f * half_long);
+    cube(-3.5, floor_at + 2.5, 0.0, 0.6f, 5.0f, 2.0f * half_long);
+    cube(3.5, floor_at + 2.5, 0.0, 0.6f, 5.0f, 2.0f * half_long);
+    cube(0.0, floor_at + 5.3, 0.0, 8.2f, 0.6f, 2.0f * half_long);
+    cube(0.0, floor_at + 2.5, -half_long, 8.2f, 6.2f, 0.6f);
+    cube(0.0, floor_at + 2.5, half_long, 8.2f, 6.2f, 0.6f);
+    const DVec3 below_ground = origin + DVec3{0.0, floor_at + 1.7, 60.0};
+    frame.settings.air_light = false;
+    frame.lighting.exposure = 16.0f; // (the picture's 8 bits hold a 16th of the light)
+    const double void_sky = middle(draw(below_ground, EulerDegrees{})) / 16.0;
+    frame.ground = &level;
+    const double dark = middle(draw(below_ground, EulerDegrees{})) / 16.0;
+    frame.lighting.exposure = 1.0f;
+    const double land = middle(draw(origin + DVec3{0.0, 1.6, 60.0}, EulerDegrees{-60.0f, 0.0f, 0.0f}));
+    // Its far end open in a hillside, the land beyond 20 m lower: daylight comes in level through the mouth.
+    instances.erase(instances.end() - 2);
+    level.drop_from = origin.z - half_long - 2.0;
+    frame.lighting.exposure = 16.0f;
+    const double mouth = middle(draw(origin + DVec3{0.0, floor_at + 1.7, -half_long + 6.0}, EulerDegrees{-60.0f, 180.0f, 0.0f})) / 16.0;
+    std::printf("the floor in its mouth in a hillside %.5f\n", mouth);
+    GIANT_CHECK(mouth > dark * 4.0 + 0.002);
+    std::printf("tunnel 15 m under the ground %.5f, the land not given %.5f, the ground over it %.4f\n", dark, void_sky, land);
+    GIANT_CHECK(dark >= 0.0 && land > 0.12); // (the open land as light as ever)
+    GIANT_CHECK(dark * 100.0 < land);
+    GIANT_CHECK(dark <= void_sky + 1e-4);
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);
@@ -4715,6 +4889,94 @@ GIANT_TEST("render: d3d12 snow in a gale looking straight up or down is not in r
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 snowflakes keep their size in a middling wind: no slabs between a calm fall and a gale's streaks") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 128, k_h = 128;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // Night, a lamp at the eye: what falls shines against the dark.
+    std::vector<LocalLight> lights(1);
+    lights[0].position = {0.0, 2.0, 0.0};
+    lights[0].range = 20.0f;
+    lights[0].intensity = 40.0f;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    frame.settings.physical_sky = false;
+    frame.settings.air_light = false;
+    frame.settings.air_dust = 0.0f;
+    frame.view.position = {0.0, 2.0, 0.0};
+    frame.view.vertical_fov_degrees = 40.0f;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, -0.8f, 0.2f});
+    frame.lighting.sun_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sky_light = {0.004f, 0.005f, 0.008f};
+    frame.lighting.ground_light = {0.002f, 0.002f, 0.002f};
+    frame.lighting.exposure = 4.0f;
+    frame.lights = lights;
+    frame.sky.on = true;
+    const auto draw = [&] {
+        for (int i = 0; i < 6; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        return device->read_texture(target);
+    };
+    // The share of a level view that falling snow lights, over several moments.
+    const auto lit = [&](float wind) {
+        frame.sky.wind = {wind, 0.0f, 0.0f};
+        frame.sky.snow = 0.0f;
+        const std::vector<u8> bare = draw();
+        if (bare.size() != usize{k_w} * k_h * 4) return -1.0;
+        usize count = 0;
+        constexpr int k_moments = 4;
+        for (int moment = 0; moment < k_moments; ++moment) {
+            frame.sky.time = 10.0 + 1.37 * moment;
+            frame.sky.snow = 1.0f;
+            const std::vector<u8> with = draw();
+            GIANT_CHECK(renderer->last_stats().falling);
+            GIANT_CHECK(with.size() == bare.size());
+            if (with.size() != bare.size()) return -1.0;
+            for (usize i = 0; i < with.size(); i += 4) {
+                const int more = with[i] + with[i + 1] + with[i + 2] - bare[i] - bare[i + 1] - bare[i + 2];
+                if (more > 9) ++count;
+            }
+        }
+        return static_cast<double>(count) / (static_cast<double>(k_w) * k_h * k_moments);
+    };
+    const double calm = lit(0.0f), breeze = lit(12.0f), strong = lit(15.0f), gale = lit(22.0f);
+    std::printf("  snow lights %.3f of the view calm, %.3f at 12 m/s, %.3f at 15, %.3f in a gale\n", calm, breeze, strong, gale);
+    GIANT_CHECK(calm > 0.01);
+    GIANT_CHECK(gale > calm); // (streaks four times a flake's length)
+    // A flake on its way to being a streak covers no more than the streak does (blended by their
+    // coordinates, the two shapes cancelled out: slabs seven times a flake's size at 12 m/s).
+    GIANT_CHECK(breeze <= gale * 1.1);
+    GIANT_CHECK(strong <= gale * 1.1);
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 rain and snow by day can be told from the sky behind them looking up") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
@@ -5559,10 +5821,10 @@ GIANT_TEST("render: d3d12 the aurora: green curtains in the night sky, none at 0
     frame.lighting.exposure = 4.0f;
     frame.sky.on = true;
     frame.sky.stars = 10.0f; // (the night's brightness times ten, at a day's exposure)
-    const auto draw = [&](float pitch, float yaw) {
+    const auto draw = [&](float pitch, float yaw, int frames = 3) {
         frame.view.orientation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, degrees_to_radians(yaw)) *
                                  quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(pitch));
-        for (int i = 0; i < 3; ++i) {
+        for (int i = 0; i < frames; ++i) {
             rhi::CommandList* cmd = device->begin_frame(nullptr);
             GIANT_CHECK(cmd != nullptr);
             if (cmd != nullptr) {
@@ -5675,6 +5937,18 @@ GIANT_TEST("render: d3d12 the aurora: green curtains in the night sky, none at 0
     for (usize i = 0; i < kept.size() && i < fresh.size(); i += 4) apart += std::abs(kept[i + 1] - fresh[i + 1]) > 12 ? 1 : 0;
     std::printf("aurora: %ld pixels of the map kept up apart from the map made whole\n", apart);
     GIANT_CHECK(kept.size() == fresh.size() && apart * 200 < static_cast<long>(k_w * k_h));
+    // While its strength turns the soft map is seen (one frame, a pause: it alone): the same lights in
+    // the same places.
+    frame.sky.aurora = 0.995f;
+    const std::vector<u8> soft = draw(50.0f, 0.0f, 1);
+    long off = 0, total = 0, total_soft = 0;
+    for (usize i = 0; i < soft.size() && i < fresh.size(); i += 4) {
+        off += std::abs(soft[i + 1] - fresh[i + 1]) > 32 ? 1 : 0;
+        total += fresh[i + 1];
+        total_soft += soft[i + 1];
+    }
+    std::printf("aurora: the soft map %ld pixels off the sharp one, its light %ld to %ld\n", off, total_soft, total);
+    GIANT_CHECK(soft.size() == fresh.size() && off * 25 < static_cast<long>(k_w * k_h) && std::abs(total_soft - total) * 20 < total);
     GIANT_CHECK(moved * 200 > static_cast<long>(k_w * k_h));
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
@@ -7139,6 +7413,236 @@ GIANT_TEST("render: multisampling adds its sorting pass after the raster passes,
         GIANT_CHECK(s.renderer->last_stats().multisampled);
     }
     s.device->destroy(small);
+}
+
+GIANT_TEST("render: a picture larger than the screen: detail by its own pixels, memory by their number (null device)") {
+    NullScene s;
+    if (s.renderer == nullptr) return;
+    const auto target_of = [&](u32 scale) {
+        rhi::TextureDesc t;
+        t.width = 320 * scale;
+        t.height = 180 * scale;
+        t.format = rhi::Format::rgba8_srgb;
+        t.usage = rhi::TextureUsage::render_target;
+        return s.device->create_texture(t);
+    };
+    std::vector<Instance> instances(24);
+    for (usize i = 0; i < instances.size(); ++i) {
+        instances[i].mesh = s.renderer->builtin(BuiltinMesh::sphere);
+        instances[i].position = {double(i % 6) * 0.5 - 1.25, 1.0, -1.5 - 1.5 * double(i)};
+    }
+    FrameInput frame;
+    frame.instances = instances;
+    frame.view.position = {0.0, 1.5, 0.0};
+    frame.settings.gpu_culling = false; // the counts are this frame's
+    frame.settings.depth_of_field = true;
+    frame.settings.dof_focus = 3.0f;
+    const auto settle = [&](rhi::TextureHandle target, float scale) {
+        frame.picture_scale = scale;
+        RenderStats st;
+        for (int i = 0; i < 20; ++i) {
+            rhi::CommandList* cmd = s.device->begin_frame(nullptr);
+            s.renderer->render(*cmd, target, frame);
+            s.device->end_frame();
+            st = s.renderer->last_stats();
+            if (i >= 2 && st.streamed_in == 0 && st.waiting == 0) break;
+        }
+        return st;
+    };
+    const rhi::TextureHandle screen = target_of(1);
+    const RenderStats plain = settle(screen, 1.0f);
+    const u64 bytes = s.renderer->target_bytes();
+    GIANT_CHECK(plain.triangles > 0 && bytes > u64{320} * 180 * 60);
+    for (const u32 scale : {2u, 3u, 4u, 8u}) {
+        const rhi::TextureHandle large = target_of(scale);
+        const RenderStats st = settle(large, static_cast<float>(scale));
+        // Finer than the screen's, and as fine as any target of its size.
+        GIANT_CHECK(st.triangles > plain.triangles && st.post_draws == plain.post_draws);
+        // (Its memory is known before from the screen's: by the pixels, bloom's levels and the like within a tenth.)
+        const double grown = double(s.renderer->target_bytes()) / double(bytes) / double(scale * scale);
+        GIANT_CHECK(grown > 0.9 && grown < 1.1);
+        // Its scale alone changed, the size as it was: bloom's levels made again, nothing else.
+        const u64 before = s.renderer->target_bytes();
+        const RenderStats as_screen = settle(large, 1.0f);
+        GIANT_CHECK(as_screen.triangles == st.triangles && s.renderer->target_bytes() < before + before / 10);
+        s.device->destroy(large);
+    }
+    // No number, or out of range: held to 1 to 8.
+    for (const float odd : {std::numeric_limits<float>::quiet_NaN(), -3.0f, 0.0f, 1.0f}) GIANT_CHECK(settle(screen, odd).triangles == plain.triangles);
+    GIANT_CHECK(settle(screen, 1.0e9f).triangles == plain.triangles);
+    // With supersampling on top, as deep as it goes; and back.
+    frame.settings.supersampling = 2.0f;
+    GIANT_CHECK(settle(screen, 8.0f).post_draws == plain.post_draws + 1);
+    frame.settings.supersampling = 1.0f;
+    GIANT_CHECK(settle(screen, 1.0f).post_draws == plain.post_draws && s.renderer->target_bytes() == bytes);
+    s.device->destroy(screen);
+    // A mirror's targets are the frame's size: counted as well (the device holds at least so much more).
+    const auto held = [&] {
+        u64 sum = 0;
+        for (const rhi::LiveResourceGroup& g : s.device->live_resources()) sum += g.texture ? g.bytes : 0;
+        return sum;
+    };
+    const rhi::TextureHandle again = target_of(1);
+    frame.settings.gpu_culling = true;
+    frame.settings.planar_reflections = false;
+    (void)settle(again, 1.0f);
+    const u64 without = s.renderer->target_bytes(), held_before = held();
+    frame.settings.planar_reflections = true;
+    (void)settle(again, 1.0f);
+    const u64 more = s.renderer->target_bytes() - without;
+    // (Visibility, depth, light: 20 bytes a pixel, and as much of a sea's at half the size.)
+    GIANT_CHECK(more >= u64{320} * 180 * 20 && more <= held() - held_before);
+    s.device->destroy(again);
+}
+
+GIANT_TEST("render: d3d12 a picture larger than the screen glows, blurs and reflects as wide as on the screen") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 320, k_h = 192;
+    // A bright ball before dark ones over a half shiny floor: its glow, its reflection's blur, and
+    // those off the focus.
+    std::vector<Instance> instances(5);
+    for (usize i = 0; i < 4; ++i) {
+        instances[i].mesh = renderer->builtin(BuiltinMesh::sphere);
+        instances[i].position = {double(i) * 1.4 - 2.1, 1.0, i == 1 ? -5.0 : -4.0 - 2.0 * double(i)};
+        instances[i].material = i == 1 ? 1 : 0;
+    }
+    instances[4].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[4].scale = {40.0f, 1.0f, 40.0f};
+    instances[4].material = 2;
+    std::vector<Material> materials(3);
+    materials[0].base_color = {0.3f, 0.3f, 0.3f};
+    materials[1].base_color = {1.0f, 1.0f, 1.0f};
+    materials[1].emissive = {12.0f, 12.0f, 12.0f};
+    materials[2].base_color = {0.05f, 0.05f, 0.05f};
+    materials[2].roughness = 0.35f;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.shadows = false;
+    frame.settings.gi = false;
+    frame.settings.physical_sky = false;
+    frame.settings.voxel_far_field = false;
+    frame.settings.film_grain = 0.0f;
+    frame.settings.bloom = true;
+    frame.settings.bloom_strength = 0.4f;
+    frame.settings.depth_of_field = true;
+    frame.settings.dof_focus = 5.0f;
+    frame.settings.dof_blur = 1.0f;
+    frame.settings.dof_falloff = 3.0f;
+    frame.view.position = {0.0, 1.6, 1.0};
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.sun_light = {0.4f, 0.4f, 0.4f};
+    // The picture drawn `scale` times finer than k_w x k_h, each block of its pixels averaged into one (green, 0 to 255).
+    const auto draw = [&](u32 scale, float told) {
+        rhi::TextureDesc t;
+        t.width = k_w * scale;
+        t.height = k_h * scale;
+        t.format = rhi::Format::rgba8_srgb;
+        t.usage = rhi::TextureUsage::render_target;
+        const rhi::TextureHandle target = device->create_texture(t);
+        frame.picture_scale = told;
+        for (int i = 0, quiet = 0; i < 64 && (i < 3 || quiet < 4); ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd == nullptr) break;
+            renderer->render(*cmd, target, frame);
+            device->end_frame();
+            const RenderStats& st = renderer->last_stats();
+            quiet = st.streamed_in == 0 && st.waiting == 0 ? quiet + 1 : 0;
+        }
+        device->wait_idle();
+        const std::vector<u8> image = device->read_texture(target);
+        device->destroy(target);
+        std::vector<double> out(usize{k_w} * k_h, 0.0);
+        GIANT_CHECK(image.size() == usize{t.width} * t.height * 4);
+        if (image.size() != usize{t.width} * t.height * 4) return out;
+        for (u32 y = 0; y < t.height; ++y) {
+            for (u32 x = 0; x < t.width; ++x) {
+                out[usize{y / scale} * k_w + x / scale] += double(image[(usize{y} * t.width + x) * 4 + 1]) / double(scale * scale);
+            }
+        }
+        return out;
+    };
+    const auto apart = [](const std::vector<double>& a, const std::vector<double>& b) {
+        double sum = 0.0;
+        for (usize i = 0; i < a.size(); ++i) sum += std::abs(a[i] - b[i]);
+        return sum / double(a.size());
+    };
+    const std::vector<double> screen = draw(1, 1.0f);
+    const double told = apart(screen, draw(4, 4.0f));
+    const double untold = apart(screen, draw(4, 1.0f));
+    std::printf("    four times finer: %.2f of 255 from the screen's picture, %.2f with its pixels taken for the screen's\n", told, untold);
+    GIANT_CHECK(told < 2.5);
+    GIANT_CHECK(told < 0.6 * untold);
+    GIANT_CHECK(apart(screen, draw(1, 1.0f)) < 0.01); // (and the screen's own after it as before)
+    // Off the focus alone: the bright ball, in focus, throws no halo on the blurred ones and floor round it.
+    frame.settings.bloom = false;
+    frame.settings.reflections = false;
+    frame.settings.dof_focus = 6.0f;
+    frame.settings.dof_falloff = 1.0f;
+    const std::vector<double> blurred = draw(1, 1.0f), blurred_large = draw(4, 4.0f);
+    const auto worst_row = [&](const std::vector<double>& a, const std::vector<double>& b) {
+        double most = 0.0; // of the means of blocks of 8 x 8, the most brighter
+        for (u32 y = 0; y + 8 <= k_h; y += 8) {
+            for (u32 x = 0; x + 8 <= k_w; x += 8) {
+                double sum = 0.0;
+                for (u32 j = 0; j < 64; ++j) sum += b[usize{y + j / 8} * k_w + x + j % 8] - a[usize{y + j / 8} * k_w + x + j % 8];
+                most = std::max(most, sum / 64.0);
+            }
+        }
+        return most;
+    };
+    const double halo = worst_row(blurred, blurred_large);
+    std::printf("    blur alone: %.2f of 255 apart, a block at most %.2f brighter\n", apart(blurred, blurred_large), halo);
+    GIANT_CHECK(apart(blurred, blurred_large) < 2.5 && halo < 12.0);
+    // The picture shown on the window while it is taken: its colours, on an sRGB screen and an HDR10 one.
+    for (const bool hdr : {false, true}) {
+        rhi::TextureDesc t;
+        t.width = k_w * 4;
+        t.height = k_h * 4;
+        t.format = rhi::Format::rgba8_srgb;
+        t.usage = rhi::TextureUsage::render_target | rhi::TextureUsage::sampled;
+        const rhi::TextureHandle picture = device->create_texture(t);
+        t.width = k_w;
+        t.height = k_h;
+        if (hdr) t.format = rhi::Format::rgb10a2_unorm;
+        const rhi::TextureHandle window = device->create_texture(t);
+        rhi::CommandList* cmd = device->begin_frame(nullptr);
+        GIANT_CHECK(cmd != nullptr);
+        if (cmd == nullptr) return;
+        rhi::RenderPassDesc clear;
+        clear.colors[0] = {picture, rhi::LoadOp::clear, {1.0f, 0.5f, 0.0f, 1.0f}};
+        cmd->begin_render_pass(clear);
+        cmd->end_render_pass();
+        renderer->show_picture(*cmd, picture, window, 200.0f);
+        device->end_frame();
+        device->wait_idle();
+        const std::vector<u8> seen = device->read_texture(window);
+        GIANT_CHECK(seen.size() == usize{k_w} * k_h * 4);
+        if (seen.size() == usize{k_w} * k_h * 4) {
+            for (const usize at : {usize{0}, usize{k_w} * k_h / 2 + 7, usize{k_w} * k_h - 1}) {
+                if (hdr) {
+                    u32 bits = 0;
+                    std::memcpy(&bits, seen.data() + at * 4, 4);
+                    // (By hand 568, 526, 322: the wide gamut takes some of red's share to green.)
+                    const u32 red = bits & 1023u, green = (bits >> 10) & 1023u, blue = (bits >> 20) & 1023u;
+                    GIANT_CHECK(red > 540 && red < 600 && green > 480 && green < red && blue < green);
+                } else {
+                    GIANT_CHECK(seen[at * 4] == 255 && std::abs(int(seen[at * 4 + 1]) - 188) <= 1 && seen[at * 4 + 2] == 0);
+                }
+            }
+        }
+        device->destroy(picture);
+        device->destroy(window);
+    }
 }
 
 GIANT_TEST("render: d3d12 multisampled, an edge crossing a pixel fades in by quarter steps, lit or over the plain background") {
@@ -11378,6 +11882,155 @@ GIANT_TEST("render: d3d12 skin spreads a lamp's light past its cone's edge, red 
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 skin keeps its freckles under the spread light, and shines softly along its edges unless wet") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 128, k_h = 128;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // Light and dark stripes, 4 texels each of 64 over 2 m: 125 mm, some 14 pixels from 1 m up.
+    std::vector<u8> stripes(64 * 64 * 4, 255);
+    for (usize i = 0; i < 64 * 64; ++i) {
+        const u8 c = (i % 64) / 4 % 2 == 0 ? 220 : 130;
+        for (usize k = 0; k < 3; ++k) stripes[i * 4 + k] = c;
+    }
+    const TextureId striped = renderer->add_texture(material_desc(64, 64, rhi::Format::rgba8_srgb), stripes);
+    GIANT_CHECK(striped != k_no_texture);
+    std::vector<Instance> instances(1);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = DVec3{300.0, 0.0, 0.0};
+    instances[0].scale = {2.0f, 1.0f, 2.0f};
+    std::vector<Material> materials(1);
+    materials[0].base_color = {1.0f, 1.0f, 1.0f};
+    materials[0].roughness = 1.0f;
+    materials[0].base_color_texture = striped;
+    std::vector<SkinLook> looks(1);
+    looks[0].scatter = 0.6f; // (some 60 pixels: wider than a stripe)
+    looks[0].lobe_roughness[0] = 1.0f;
+    looks[0].lobe_mix = 0.0f;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.tone_mapper = ToneMapper::linear;
+    frame.settings.bloom = false;
+    frame.settings.shadows = false;
+    frame.settings.gi = false;
+    frame.settings.physical_sky = false;
+    frame.settings.reflections = false;
+    frame.settings.screen_space_reflections = false;
+    frame.settings.antialiasing = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.contact_shadows = false;
+    frame.view.position = {300.0, 1.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -1.5707963f);
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.skin_looks = looks;
+    frame.lighting.background = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sun_direction = {0.0f, 1.0f, 0.0f};
+    frame.lighting.sun_light = {2.5f, 2.5f, 2.5f};
+    frame.lighting.sky_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.ground_light = {0.0f, 0.0f, 0.0f};
+    std::vector<u8> image;
+    const auto draw = [&](bool skin, bool spread) {
+        materials[0].skin_look = skin ? 0u : k_no_skin_look;
+        frame.settings.subsurface_scattering = spread;
+        int quiet = 0;
+        for (int i = 0; i < 64 && (i < 3 || quiet < 4); ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+            const RenderStats& st = renderer->last_stats();
+            quiet = st.streamed_in == 0 && st.waiting == 0 ? quiet + 1 : 0;
+        }
+        device->wait_idle();
+        image = device->read_texture(target);
+        GIANT_CHECK(image.size() >= static_cast<usize>(k_w) * k_h * 4);
+        image.resize(static_cast<usize>(k_w) * k_h * 4);
+    };
+    const auto light = [&](u32 x) { // the middle row's red, linear
+        const double c = image[(static_cast<usize>(k_h / 2) * k_w + x) * 4] / 255.0;
+        return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+    };
+    struct Stripes {
+        double contrast;
+        double mean;
+    };
+    const auto look_at_stripes = [&] {
+        double least = 1.0, most = 0.0, sum = 0.0;
+        for (u32 x = 36; x < 92; ++x) { // (two stripes of each, the floor's edges far off)
+            least = std::min(least, light(x));
+            most = std::max(most, light(x));
+            sum += light(x);
+        }
+        return Stripes{(most - least) / std::max(most + least, 1e-6), sum / 56.0};
+    };
+    draw(true, false);
+    const Stripes sharp = look_at_stripes();
+    draw(true, true);
+    const Stripes soft = look_at_stripes();
+    std::printf("    stripes on skin: contrast %.3f, spread %.3f; mean %.3f, spread %.3f\n", sharp.contrast, soft.contrast,
+                sharp.mean, soft.mean);
+    // Half of the colour is laid on after the spread, so at least that much of its contrast stays
+    // however far the light goes; some is lost, and the light is as much as it was.
+    GIANT_CHECK(sharp.contrast > 0.3 && soft.contrast > 0.45 * sharp.contrast && soft.contrast < 0.9 * sharp.contrast);
+    GIANT_CHECK(std::abs(soft.mean / std::max(sharp.mean, 1e-6) - 1.0) < 0.08);
+    // The highlight alone (black skin), seen in the sun's mirror direction: face on, then 10
+    // degrees over the floor, then so and wet.
+    materials[0].base_color = {0.0f, 0.0f, 0.0f};
+    materials[0].base_color_texture = k_no_texture;
+    const auto shine = [&](double up_degrees, float rough, float sun) {
+        const double up = up_degrees * 3.14159265358979 / 180.0;
+        materials[0].roughness = rough;
+        frame.view.position = {300.0, std::sin(up), std::cos(up)};
+        frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, static_cast<float>(-up));
+        frame.lighting.sun_direction = {0.0f, static_cast<float>(std::sin(up)), static_cast<float>(-std::cos(up))};
+        frame.lighting.sun_light = {sun, sun, sun};
+        draw(false, true);
+        const double plain = light(k_w / 2);
+        draw(true, true);
+        const double skin = light(k_w / 2);
+        std::printf("    highlight %g degrees up, roughness %g: plain %.3f, skin %.3f\n", up_degrees, static_cast<double>(rough),
+                    plain, skin);
+        GIANT_CHECK(plain > 0.03 && plain < 0.99);
+        return skin / std::max(plain, 1e-6);
+    };
+    const double face_on = shine(90.0, 0.6f, 10.0f);
+    const double along = shine(10.0, 0.6f, 1.0f);
+    const double wet = shine(10.0, 0.1f, 0.002f);
+    GIANT_CHECK(face_on > 0.6 && face_on < 0.8);
+    GIANT_CHECK(along > 0.4 && along < 0.62);
+    GIANT_CHECK(wet > 0.9 && wet < 1.05);
+    // Its shine in the roughness texture's second channel (0.4 here): that much of its highlight;
+    // the same texture is metal to anything else, and to skin that says nothing of a shine.
+    materials[0].roughness_metal_texture =
+        renderer->add_texture(material_desc(4, 4, rhi::Format::rgba8_unorm), [] {
+            std::vector<u8> texels(64, 255);
+            for (usize i = 0; i < 16; ++i) texels[i * 4 + 1] = 102;
+            return texels;
+        }());
+    looks[0].shine = true;
+    const double kept = shine(90.0, 0.6f, 10.0f);
+    looks[0].shine = false;
+    const double all_of_it = shine(90.0, 0.6f, 10.0f);
+    GIANT_CHECK(std::abs(kept / std::max(all_of_it, 1e-6) - 0.4) < 0.05);
+    GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 skin lets the sun and a shadowed lamp through a thin slab, red most; thick or plain stays dark") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
@@ -13123,10 +13776,17 @@ GIANT_TEST("render: the light in the air is worked out before shading, with fog 
     // Fog, and the sun's shadows to fall through it; without them the sun alone changes nothing.
     frame.sky.fog_density = 0.02f;
     st = s.draw(frame);
-    GIANT_CHECK(st.shadows && st.air_light);
+    GIANT_CHECK(st.shadows && st.air_light && st.air_shelter);
     frame.settings.shadows = false;
     st = s.draw(frame);
-    GIANT_CHECK(!st.air_light);
+    GIANT_CHECK(st.air_light && st.air_shelter); // (fog is dark in a closed room, whatever the sun)
+    frame.settings.voxel_world = false; // (nothing to tell a room by)
+    st = s.draw(frame);
+    GIANT_CHECK(!st.air_light && !st.air_shelter);
+    frame.settings.voxel_world = true;
+    frame.settings.weather_cover = false;
+    st = s.draw(frame);
+    GIANT_CHECK(!st.air_light && !st.air_shelter);
     frame.settings.shadows = true;
     st = s.draw(frame);
     GIANT_CHECK(st.air_light);
@@ -14444,6 +15104,196 @@ GIANT_TEST("render: d3d12 the ground under the water's level and just over it is
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);
+}
+
+GIANT_TEST("render: d3d12 a weather zone is where it stands: its snow, fog and clouds seen from outside, none past it, and the whole weather from within") {
+    WarpScene w;
+    if (!w.make()) {
+        return; // not on Windows
+    }
+    std::vector<Instance> instances(1);
+    instances[0].mesh = w.renderer->builtin(BuiltinMesh::plane);
+    instances[0].scale = {4000.0f, 1.0f, 4000.0f};
+    instances[0].always_mesh = true;
+    std::vector<Material> materials(1);
+    materials[0].base_color = {0.1f, 0.1f, 0.1f};
+    materials[0].roughness = 0.9f;
+    FrameInput frame;
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.lighting.sun_direction = {0.3f, 0.9f, 0.2f};
+    frame.settings.auto_exposure = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    frame.settings.bloom = false;
+    frame.sky.on = true;
+    const auto look = [&](const DVec3& from, float yaw, float pitch) {
+        frame.view.position = from;
+        frame.view.orientation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, degrees_to_radians(yaw)) *
+                                 quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(pitch));
+        return w.draw(frame, 3);
+    };
+    constexpr usize k_size = usize{WarpScene::k_w} * WarpScene::k_h * 4;
+    // How far two pictures are apart (green), and how many pixels by more than 6 levels, in columns from..to.
+    struct Apart {
+        int most = 0;
+        int many = 0;
+    };
+    const auto apart = [&](const std::vector<u8>& a, const std::vector<u8>& b, u32 from = 0, u32 to = WarpScene::k_w) {
+        Apart out;
+        GIANT_CHECK(a.size() == k_size && b.size() == k_size);
+        if (a.size() != k_size || b.size() != k_size) return out;
+        for (u32 y = 0; y < WarpScene::k_h; ++y) {
+            for (u32 x = from; x < to; ++x) {
+                const int d = std::abs(WarpScene::px(a, x, y)[1] - WarpScene::px(b, x, y)[1]);
+                out.most = std::max(out.most, d);
+                out.many += d > 6 ? 1 : 0;
+            }
+        }
+        return out;
+    };
+    // Snow over the east half, seen from above: white there, bare ground west of it.
+    frame.sky.zone_count = 1;
+    frame.sky.zones[0] = {1000.0, 0.0, 1000.0f, 5.0f, 1.0f, {}};
+    frame.sky.zones[0].here.snow_cover = 1.0f;
+    const std::vector<u8> down = look({0.0, 60.0, 0.0}, 0.0f, -90.0f);
+    const int west = WarpScene::px(down, 8, 24)[1], east = WarpScene::px(down, 56, 24)[1];
+    std::printf("weather zone: ground %d outside, %d under its snow\n", west, east);
+    GIANT_CHECK(east > west + 60);
+    // A bank of fog 600 m off to the north: hides what is that way, nothing to its sides nor behind the eye.
+    frame.sky.zones[0] = {0.0, -600.0, 100.0f, 50.0f, 1.0f, {}};
+    const DVec3 eye{0.0, 2.0, 0.0};
+    const std::vector<u8> plain_north = look(eye, 0.0f, 0.0f), plain_south = look(eye, 180.0f, 0.0f);
+    frame.sky.zones[0].here.fog_density = 0.05f;
+    frame.sky.zones[0].here.fog_falloff = 0.01f;
+    const std::vector<u8> bank = look(eye, 0.0f, 0.0f), away = look(eye, 180.0f, 0.0f);
+    const Apart middle = apart(bank, plain_north, 26, 38), sides = apart(bank, plain_north, 0, 14), behind = apart(away, plain_south);
+    std::printf("weather zone: fog bank changes %d pixels of the middle, %d of the side, %d behind (most %d, %d, %d)\n", middle.many, sides.many,
+                behind.many, middle.most, sides.most, behind.most);
+    GIANT_CHECK(middle.many > 20 && sides.many == 0 && behind.many == 0);
+    // A great thin bank laid over that one: its own fog there, not none at all, nor the dense one's.
+    frame.sky.zone_count = 2;
+    frame.sky.zones[1] = {0.0, -600.0, 5000.0f, 50.0f, 1.0f, {}};
+    frame.sky.zones[1].here.fog_density = 0.002f;
+    frame.sky.zones[1].here.fog_falloff = 0.01f;
+    const std::vector<u8> both = look(eye, 0.0f, 0.0f);
+    frame.sky.zones[0] = frame.sky.zones[1];
+    frame.sky.zone_count = 1;
+    const std::vector<u8> thin = look(eye, 0.0f, 0.0f);
+    const Apart over = apart(both, thin), some = apart(thin, plain_north);
+    std::printf("weather zone: a thin bank over a dense one, %d pixels off the thin one alone; it changes %d\n", over.many, some.many);
+    GIANT_CHECK(over.many == 0 && some.many > 100);
+    // Zones in it (a part of the way strong, over each other and over its rim's inside) of the very same
+    // fog change nothing of it: every piece of the ray is some zone's, once.
+    frame.sky.zone_count = 4;
+    for (u32 i = 1; i < 4; ++i) {
+        frame.sky.zones[i] = frame.sky.zones[0];
+        frame.sky.zones[i].x = 150.0 * i - 300.0;
+        frame.sky.zones[i].z = -250.0 * i;
+        frame.sky.zones[i].radius = 300.0f + 100.0f * static_cast<float>(i);
+        frame.sky.zones[i].edge = 200.0f;
+        frame.sky.zones[i].strength = 0.3f * static_cast<float>(i);
+    }
+    const Apart within = apart(look(eye, 0.0f, 0.0f), thin);
+    std::printf("weather zones: three of the same fog in a bank, %d pixels off it alone (most %d)\n", within.many, within.most);
+    GIANT_CHECK(within.many == 0);
+    // Snow falling 6 km to the north, and none of it fog: curtains from the clouds' base to the ground
+    // that way, nothing over the base, nothing the other way. Without the cloud pass it is fog again.
+    frame.sky.zone_count = 1;
+    frame.sky.zones[0] = {0.0, -6000.0, 800.0f, 250.0f, 1.0f, {}, 1.0f};
+    const std::vector<u8> none_north = look(eye, 0.0f, 5.0f), none_up = look(eye, 0.0f, 50.0f), none_south = look(eye, 180.0f, 5.0f);
+    SkyPlace& snowing = frame.sky.zones[0].here;
+    snowing.fog_density = 0.01f;
+    snowing.fog_falloff = 0.001f;
+    snowing.falling_snow = 0.01f;
+    const Apart falls = apart(look(eye, 0.0f, 5.0f), none_north), over_it = apart(look(eye, 0.0f, 50.0f), none_up),
+                past_it = apart(look(eye, 180.0f, 5.0f), none_south);
+    std::printf("weather zone: snow falling far off changes %d pixels that way (most %d), %d over the clouds' base, %d the other way\n", falls.many,
+                falls.most, over_it.many, past_it.many);
+    GIANT_CHECK(falls.many > 60 && over_it.many == 0 && past_it.many == 0);
+    frame.settings.clouds = false;
+    const std::vector<u8> as_fog = look(eye, 0.0f, 5.0f);
+    snowing = {};
+    const Apart fog_alone = apart(as_fog, look(eye, 0.0f, 5.0f));
+    std::printf("weather zone: with clouds off its snow is fog, %d pixels\n", fog_alone.many);
+    GIANT_CHECK(fog_alone.many > 60);
+    frame.settings.clouds = true;
+    // Cloud over a place to the north alone, looking up that way; blue the other way.
+    frame.sky.zones[0] = {0.0, -4000.0, 2000.0f, 200.0f, 1.0f, {}};
+    const std::vector<u8> clear_north = look(eye, 0.0f, 25.0f), clear_south = look(eye, 180.0f, 25.0f);
+    frame.sky.zones[0].here.cloud_cover = 1.0f;
+    frame.sky.zones[0].here.cloud_density = 0.7f;
+    const Apart cloud = apart(look(eye, 0.0f, 25.0f), clear_north), blue = apart(look(eye, 180.0f, 25.0f), clear_south);
+    std::printf("weather zone: its clouds change %d pixels that way (most %d), %d the other (most %d)\n", cloud.many, cloud.most, blue.many, blue.most);
+    GIANT_CHECK(cloud.many > 100 && blue.many == 0);
+    // Fog over a wide soft edge comes on evenly: never less of it farther in (rings on the ground at
+    // the edge's rims, where a pixel's own distance hid the next rim from its fog; upright lines in
+    // the sky, where a ray only just missed one).
+    const auto falls_back = [&](const std::vector<u8>& foggy, const std::vector<u8>& without, bool across) {
+        int most = 0, fell = 0;
+        const u32 count = across ? WarpScene::k_w : WarpScene::k_h;
+        for (u32 i = 0; i < count; ++i) {
+            const u32 x = across ? i : WarpScene::k_w / 2, y = across ? WarpScene::k_h / 2 : WarpScene::k_h - 1 - i;
+            int changed = 0;
+            for (usize c = 0; c < 3; ++c) changed += std::abs(WarpScene::px(foggy, x, y)[c] - WarpScene::px(without, x, y)[c]);
+            most = std::max(most, changed);
+            fell = std::max(fell, most - changed);
+        }
+        std::printf("weather zone: fog over a soft edge, %d levels at most, %d back down on the way in\n", most, fell);
+        GIANT_CHECK(most > 12 && fell * 12 < most); // (fog of the sky's own light: 37 and 12 levels at a half and a quarter of it)
+    };
+    frame.view.vertical_fov_degrees = 8.0f;
+    frame.sky.zones[0] = {0.0, -2000.0, 1000.0f, 600.0f, 1.0f, {}};
+    const DVec3 high{0.0, 300.0, 0.0};
+    const std::vector<u8> bare_ground = look(high, 0.0f, -13.0f);
+    frame.sky.zones[0].here.fog_density = 0.004f;
+    frame.sky.zones[0].here.fog_falloff = 1e-5f;
+    falls_back(look(high, 0.0f, -13.0f), bare_ground, false); // (1000 to 1900 m off, from the picture's foot up)
+    frame.sky.zones[0] = {0.0, -5000.0, 3000.0f, 900.0f, 1.0f, {}};
+    const std::vector<u8> bare_sky = look(eye, 30.0f, 20.0f);
+    frame.sky.zones[0].here.fog_density = 0.002f;
+    frame.sky.zones[0].here.fog_falloff = 1e-5f;
+    falls_back(look(eye, 30.0f, 20.0f), bare_sky, true); // (past its side, from without at the left to well in at the right)
+    frame.view.vertical_fov_degrees = 60.0f;
+    // Deep in a zone wider than can be seen: the same picture as that weather everywhere.
+    SkyPlace all;
+    all.cloud_cover = 0.95f;
+    all.cloud_density = 0.7f;
+    all.fog_density = 0.002f;
+    all.fog_falloff = 0.004f;
+    all.wetness = 0.6f;
+    all.snow_cover = 0.4f;
+    frame.sky.cloud_cover = all.cloud_cover;
+    frame.sky.cloud_density = all.cloud_density;
+    frame.sky.fog_density = all.fog_density;
+    frame.sky.fog_falloff = all.fog_falloff;
+    frame.sky.wetness = all.wetness;
+    frame.sky.snow_cover = all.snow_cover;
+    frame.sky.zone_count = 0;
+    const std::vector<u8> everywhere = look(eye, 30.0f, 5.0f);
+    frame.sky.zone_count = 1;
+    frame.sky.zones[0] = {0.0, 0.0, 200000.0f, 1000.0f, 1.0f, all};
+    frame.sky.outside.snow_cover = all.snow_cover; // (the land past the scene's ground is outside every zone)
+    const Apart same = apart(look(eye, 30.0f, 5.0f), everywhere);
+    std::printf("weather zone: within one, %d pixels apart from its weather everywhere (most %d)\n", same.many, same.most);
+    GIANT_CHECK(same.many == 0);
+    // And from high over a fog that lies low: its table's marks run on under the ground, where it is
+    // thicker without end, and none of that may come up into the picture (rings on the ground).
+    frame.sky.zone_count = 0;
+    frame.sky.cloud_cover = 0.0f;
+    frame.sky.fog_density = 0.018f;
+    frame.sky.fog_falloff = 1.0f / 60.0f;
+    const std::vector<u8> low_everywhere = look({0.0, 800.0, 0.0}, 0.0f, -45.0f);
+    frame.sky.zone_count = 1;
+    frame.sky.zones[0].here.cloud_cover = 0.0f;
+    frame.sky.zones[0].here.fog_density = 0.018f;
+    frame.sky.zones[0].here.fog_falloff = 1.0f / 60.0f;
+    const Apart from_high = apart(look({0.0, 800.0, 0.0}, 0.0f, -45.0f), low_everywhere);
+    std::printf("weather zone: low fog from high over it, %d pixels apart from the same everywhere (most %d)\n", from_high.many, from_high.most);
+    GIANT_CHECK(from_high.many == 0);
+    GIANT_CHECK(w.device->validation_errors() == 0);
 }
 
 GIANT_TEST("render: the voxel brick pool by the GPU's memory unless set") {

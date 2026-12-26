@@ -40,6 +40,7 @@ constexpr u32 k_thumbnail_side = 128;
 struct Thumbnail {
     u32 side = 0;
     std::vector<u8> rgba; // side * side * 4, rows top to bottom, straight alpha (0 where nothing is)
+    bool keep = true;     // false: not all of it could be read, so it is made anew the next session
 };
 
 // Draws triangles (one colour each, linear RGB 0..1; empty: grey; a negative
@@ -60,6 +61,11 @@ std::optional<Thumbnail> sound_thumbnail(const std::filesystem::path& file, std:
 // A sound's wave, `side` texels a side, white on clear: each column's lowest to highest sample, its
 // loudness (RMS) brighter in the middle, scaled so the loudest peak reaches nine tenths of the way.
 Thumbnail draw_waveform(std::span<const float> samples, u32 side);
+// ... and for trees and plants in parts (.assembly): every part where it is placed, of its own material.
+// (`stop`: given up when it turns true.)
+std::optional<Thumbnail> assembly_thumbnail(const std::filesystem::path& file, std::string& error, const std::atomic<bool>* stop = nullptr);
+// Another number once one of its parts' files is another (their sizes and times).
+u64 assembly_stamp(const std::filesystem::path& file);
 
 // The thumbnail file's name for one version of an asset (Thumbnails::key).
 std::string thumbnail_file_name(u64 key);
@@ -85,6 +91,9 @@ public:
     static constexpr usize k_max_wanted = 256;                      // asked for, not yet made (the oldest asked are dropped)
     static constexpr u64 k_max_file_bytes = 64ull * 1024ull * 1024ull; // bigger files get no picture
     static constexpr u64 k_cache_bytes = 256ull * 1024ull * 1024ull;   // the disk cache is cut back to 3/4 past this
+
+    static constexpr u32 k_tries = 3;                               // one that cannot be read is tried so often ...
+    static constexpr u64 k_retry_frames = 900;                      // ... this many frames apart, while in sight
 
     // `device` null: pictures are made and cached, never uploaded (tests). `cache` empty: none on disk.
     Thumbnails(rhi::Device* device, std::filesystem::path cache);
@@ -125,6 +134,8 @@ private:
         Thumbnail picture; // ready: until written into the sheet
         u32 slot = 0;      // uploaded: its slot (page * k_slots_per_page + row)
         u64 used = 0;      // the frame it was last asked for
+        u64 failed = 0;    // the frame it last failed in
+        u32 tries = 0;     // how often it failed
     };
     struct Job {
         u64 key = 0;
