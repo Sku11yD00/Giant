@@ -1,0 +1,33 @@
+haze: day fog room no haze -8.78, kept out -8.63, let in -6.38 stops
+haze: day fog window no haze -7.46, kept out -7.39, let in -6.10 stops
+haze: day fog open no haze -2.37, kept out -1.99, let in -1.99 stops
+haze: day fog porch no haze -2.81, kept out -2.67, let in -2.66 stops
+haze: day fog street no haze -2.92, kept out -2.83, let in -2.83 stops
+haze: day blizzard room no haze -8.61, kept out -8.44, let in -5.58 stops
+haze: day blizzard window no haze -7.14, kept out -7.06, let in -5.39 stops
+haze: day blizzard open no haze -3.69, kept out -2.30, let in -2.30 stops
+haze: day blizzard porch no haze -3.67, kept out -2.91, let in -2.89 stops
+haze: day blizzard street no haze -3.28, kept out -2.92, let in -2.91 stops
+haze: night fog room no haze -13.30, kept out -13.16, let in -10.88 stops
+haze: night fog window no haze -12.27, kept out -12.20, let in -10.71 stops
+haze: night fog open no haze -8.03, kept out -7.28, let in -7.27 stops
+haze: night fog porch no haze -8.46, kept out -7.96, let in -7.93 stops
+haze: night fog street no haze -8.48, kept out -8.16, let in -8.16 stops
+haze: night blizzard room no haze -13.18, kept out -13.01, let in -10.19 stops
+haze: night blizzard window no haze -12.05, kept out -11.95, let in -10.09 stops
+haze: night blizzard open no haze -8.36, kept out -7.26, let in -7.26 stops
+haze: night blizzard porch no haze -8.59, kept out -7.91, let in -7.88 stops
+haze: night blizzard street no haze -8.44, kept out -8.00, let in -7.99 stops
+haze: zone room no zone -8.80, kept out -8.63, let in -6.38 stops
+haze: zone open no zone -2.70, kept out -2.02, let in -2.02 stops
+haze: zone from_outside no zone -2.53, kept out -1.97, let in -1.97 stops
+haze: cost beside houses: air shelter 0.022, air light 0.125, sky 0.071 ms
+haze: walk in at the door largest step 0.262 stops, 0.155 with the haze let in
+haze: walk past the house largest step 0.013 stops, 0.013 with the haze let in
+haze: walk up past its roof largest step 0.019 stops, 0.019 with the haze let in
+chop_probe: chop_broadleaf1 made in 0.1 s (with its chop meshes)
+chop_probe: chop_broadleaf2 made in 0.1 s (with its chop meshes)
+chop_probe: chop_conifer1 made in 0.1 s (with its chop meshes)
+haze: wood: kept out -5.90, let in -5.90 stops; air shelter 0.058 ms
+haze: shed in the wood: air shelter 0.473 ms
+PASS

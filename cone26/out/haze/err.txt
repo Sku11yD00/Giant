@@ -1,0 +1,104 @@
+[info] editor: the main thread runs a step ahead of the worker threads
+[info] platform: window created (1600x900 pixels, video driver windows)
+[info] rhi: device: d3d12 on NVIDIA GeForce RTX 5090, mesh shaders yes, shader model 6.6 yes
+[info] rhi: d3d12: HDR10 output on
+[info] rhi: d3d12: 127 pipelines in 0.0 s on 8 threads; longest 'shade visibility, skin set aside' 0.0 s, 'glass' 0.0 s, 'water: a sea' 0.0 s
+[info] editor: renderer ready
+[info] audio: playing on dummy
+[info] editor: commands ready
+[info] editor: MCP server listening on stdin/stdout
+[info] graphics: this PC: NVIDIA GeForce RTX 5090, 31 GB; 62 GB RAM; 32 threads; 3840 x 2160 at 120 Hz. Picked ultra (the card (NVIDIA GeForce RTX 5090, rated 460 against an RTX 3060's 100) holds ultra at 3840 x 2160)
+[info] platform: gamepad: Xbox One Controller
+[info] editor: first frame drawn
+[info] editor: frame time 8.387749 ms
+[info] editor: frame time 8.376051 ms
+[info] editor: frame time 8.430430 ms
+[info] editor: frame time 8.389382 ms
+[info] editor: frame time 8.391027 ms
+[info] editor: frame time 8.372509 ms
+[info] editor: frame time 8.389124 ms
+[info] editor: frame time 8.361876 ms
+[info] editor: frame time 8.389403 ms
+[info] editor: frame time 8.389713 ms
+[info] editor: frame time 8.374287 ms
+[info] editor: frame time 8.376429 ms
+[info] editor: frame time 8.389236 ms
+[info] editor: frame time 8.375213 ms
+[info] editor: frame time 8.417661 ms
+[info] editor: frame time 8.375599 ms
+[info] editor: frame time 8.576725 ms
+[info] editor: frame time 8.388848 ms
+[info] editor: frame time 8.391356 ms
+[info] editor: frame time 8.443056 ms
+[info] editor: frame time 8.389936 ms
+[info] editor: frame time 8.392057 ms
+[info] editor: frame time 8.443294 ms
+[info] editor: frame time 8.375669 ms
+[info] editor: frame time 8.388625 ms
+[info] editor: frame time 8.390110 ms
+[info] editor: frame time 8.389638 ms
+[info] editor: frame time 8.416820 ms
+[info] editor: frame time 8.402813 ms
+[info] editor: frame time 8.375977 ms
+[info] editor: frame time 8.374968 ms
+[info] editor: frame time 8.375547 ms
+[info] editor: frame time 8.389129 ms
+[info] editor: frame time 8.375087 ms
+[info] editor: frame time 8.374616 ms
+[info] editor: frame time 8.375420 ms
+[info] editor: frame time 8.417659 ms
+[info] editor: frame time 8.347729 ms
+[info] editor: frame time 8.403200 ms
+[info] editor: frame time 8.417815 ms
+[info] editor: frame time 8.389757 ms
+[info] editor: frame time 8.374861 ms
+[info] editor: frame time 8.403269 ms
+[info] editor: frame time 8.375369 ms
+[info] editor: frame time 8.377151 ms
+[info] editor: frame time 8.373523 ms
+[info] editor: frame time 8.375612 ms
+[info] editor: frame time 8.389338 ms
+[info] editor: frame time 8.405141 ms
+[info] editor: frame time 8.372979 ms
+[info] editor: frame time 8.403264 ms
+[info] editor: frame time 8.418250 ms
+[info] editor: frame time 8.375233 ms
+[info] editor: frame time 8.389441 ms
+[info] editor: frame time 8.389500 ms
+[info] editor: frame time 8.375591 ms
+[info] editor: frame time 8.458635 ms
+[info] editor: frame time 8.333998 ms
+[info] editor: frame time 8.333701 ms
+[info] editor: frame time 8.388944 ms
+[info] editor: frame time 8.374134 ms
+[info] editor: frame time 8.333868 ms
+[info] editor: frame time 8.364217 ms
+[info] editor: frame time 8.399929 ms
+[info] editor: frame time 8.333877 ms
+[info] editor: frame time 8.389322 ms
+[info] editor: frame time 8.403655 ms
+[info] editor: frame time 8.333577 ms
+[info] editor: frame time 8.333050 ms
+[info] editor: frame time 8.334018 ms
+[info] editor: frame time 8.333693 ms
+[info] editor: frame time 8.332769 ms
+[info] editor: frame time 8.333643 ms
+[info] editor: frame time 8.335774 ms
+[info] editor: frame time 8.331264 ms
+[info] editor: frame time 8.333183 ms
+[info] editor: frame time 8.332789 ms
+[info] editor: frame time 8.333937 ms
+[info] editor: frame time 8.332947 ms
+[info] editor: imported @assembly/broadleaf/1/wood: 556 triangles, 15 clusters in 4 levels (0.02 s), 183 cut meshes
+[info] editor: imported @assembly/broadleaf/1/leaves: 58652 triangles, 3720 clusters in 14 levels (0.08 s)
+[info] editor: imported @assembly/broadleaf/2/wood: 810 triangles, 19 clusters in 5 levels (0.02 s), 183 cut meshes
+[info] editor: imported @assembly/broadleaf/2/leaves: 74284 triangles, 4769 clusters in 14 levels (0.10 s)
+[info] editor: imported @assembly/conifer/1/wood: 538 triangles, 17 clusters in 4 levels (0.01 s), 183 cut meshes
+[info] editor: imported @assembly/conifer/1/leaves: 48384 triangles, 3059 clusters in 15 levels (0.08 s)
+[info] editor: cooked texture @image/end_grain (base_color): 512x512, 10 mips (0.10 s)
+[info] editor: frame time 8.837475 ms
+[info] editor: frame time 8.333744 ms
+[info] editor: frame time 8.417576 ms
+[info] editor: loaded cooked texture @image/end_grain (base_color): 512x512, 10 mips (0.01 s)
+[info] editor: frame time 8.417192 ms
+[info] editor: rendered 50110 frames
