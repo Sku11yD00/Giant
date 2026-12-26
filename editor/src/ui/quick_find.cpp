@@ -16,8 +16,9 @@ namespace {
 
 constexpr const char* k_find_popup = "##find_anything";
 constexpr const char* k_drawer_window = "Asset drawer##drawer";
-// What finding may take of a frame: a tenth of the 120 Hz budget.
-constexpr double k_find_seconds_a_frame = 0.0008;
+// What finding may take of a frame: a twentieth of the 120 Hz budget (150,000 names are looked through in
+// about a fifth of a second, with the query split once and most names refused by a quick letter check).
+constexpr double k_find_seconds_a_frame = 0.0004;
 
 ImVec4 kind_colour(const std::string& kind) {
     if (kind == "Thing") return ImVec4(0.55f, 0.80f, 1.00f, 1.0f);

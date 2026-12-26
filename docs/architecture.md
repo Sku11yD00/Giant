@@ -1300,8 +1300,9 @@ an offline cooker can use it without a device.
   share); ground behind a ground edge (a crest against a farther slope)
   is shaded with the crest's layers, since there is one terrain texel a
   pixel (more often with three or four surfaces shaded: two grounds
-  behind one crown's edge); skin on an edge pixel keeps its light where it lands (not
-  spread); a mirror-like surface behind an edge shows the sky's and the
+  behind one crown's edge); skin behind another surface's edge keeps its light where it lands
+  (the edge pixel's own surface spreads its light, by its share: kept in the
+  radiance's alpha, 0.5 to 1, for `subsurface.slang`); a mirror-like surface behind an edge shows the sky's and the
   ground's colours in that share, not its reflection (no voxel cone, no
   screen reflection there), a pixel's rim round things standing on a
   polished floor; sky seen through gaps in a crown takes the clouds as the
@@ -1723,7 +1724,20 @@ cell's work, not the world's:
   it too (the ground ahead). Worked out only on the frames unloading
   runs (`unloads_next`, every `unload_every`). Stopping play drops the
   poses and the hold. Known limit: no cap, so a whole town knocked over
-  and walked away from stays loaded until play stops. An
+  and walked away from stays loaded until play stops. Ground dented in
+  play (footprints, craters, a loaded game's ground: `GroundDamage`)
+  streams out with its cell too: a far cell whose tile differs from its
+  file by those alone (`PhysicsState::ground_can_go`, the version chain
+  dents -> game's ground -> file) has the tile put back as its file has
+  it, the dented heights kept aside (`send_away`; `get_physics`
+  `ground.away`), and pressed in again when the cell loads
+  (`bring_back`; an undo's other tile there forgets them). Such a tile
+  no longer keeps its far-ground chunk's other cells in either. Game
+  saves keep the dents that are out; stopping drops them (the files never
+  had them); `keep_damage` cannot keep those out (`tiles_out_not_kept`).
+  Known limits: out there the far ground, drawn from the chunk's file,
+  shows the ground undented (a crater pops at the load radius); the
+  dented heights of a tile out are kept whole (16-64 KB a tile). An
   entity moved (or put back by an undo) into a cell still on disk makes
   that cell load at once, and an entity id already in the scene is
   skipped when its cell loads (the scene's copy is newer). Saving writes
@@ -5161,7 +5175,8 @@ times the look's strength, past the fog) out of the radiance and write it
 to a target of its own; `subsurface.slang` then blurs it across and down
 the screen (17 taps of the separable kernel from d'Eon's six-Gaussian skin
 profile, `src/subsurface.h`, scaled by the look's scatter in metres at the
-pixel's distance, at most 64 pixels; a tap off the skin or further in depth
+pixel's distance, at most 0.18 of the view's height, its main taps
+taken as two past 64 pixels; a tap off the skin or further in depth
 than the scatter takes the middle's light) and adds it to the radiance into
 that target, which stands for the radiance from there (screen reflections,
 water, post). Its two full-size rgba16f targets are made on the first frame
@@ -5195,11 +5210,16 @@ so light through a slowly thickening part can band), and to a texel's
 slope across the nearer surface (8 mm texels on the finest level).
 A look with a `transmission_map` (linear, one channel: Character
 Creator's Transmission Map, white where she is thin) lets the map's share
-through instead, as Character Creator and its importers do (transmission =
-map x the skin's Subsurface Falloff, 255, 94, 77, `k_skin_through_tint` x
-base colour), on the side facing away from the light alone (max(0, -n.l),
-as theirs: wrapped past the terminator it lit a backlit hand's whole back
-to the knuckles) times `transmission`: the profile through
+through instead: the map's share x a tint x base colour, on the side facing
+away from the light alone (lit past the terminator it lit a backlit hand's
+whole back to the knuckles) but evenly over it, fading out toward it
+(-n.l from 0.35 to 0.1). The tint
+(`k_skin_through_tint`, 0.38 of a lit side's red, far redder than the
+skin's Subsurface Falloff) and the share (`through_share`: the square of
+the map's rise from 0.75 to 0.9, so an ear's white rim and the nostrils
+show, its bowl hardly, and her fingers, 0.6 to 0.72, not at all, as
+there) are fitted to Character Creator 5's
+picture of a backlit ear; times `transmission`: the profile through
 the shadow depths was right for a 15 mm slab of broad skin, but an ear's
 5 mm of a face's look passed under 2% red, and the depths' texel of slack
 left only a hard orange line on the helix (the owner's PC, 2026-12-24, 1x
@@ -5620,7 +5640,7 @@ largest scale its instance is drawn at (`render::Material::skin_sized`,
 scatter by `Instance::max_scale`, so one look serves every size and one
 growing changes nothing in the material or look tables): a giant's skin is a
 person's seen bigger, the spread as far across her (the renderer takes
-scatter to 100 m; the pass's reach stays at most 64 pixels, so it costs no more; a tap is weighed by the lesser
+scatter to 100 m; the pass's reach stays at most 0.18 of the view's height, and its taps at most 27 an axis; a tap is weighed by the lesser
 of the two skins' scatter, so a person before her does not bleed onto
 her). Light through her thin parts goes by the look's own scatter, not
 the grown one: a grown hand is as thick as it looks and lets nothing
@@ -6099,10 +6119,53 @@ terrain tiles are dented (256). A walking giant puts a foot down about
 every half second times the root of its size (1.6 s at ten times, 5 s at
 a hundred). Not measured on a mainstream machine, and no gate measures a
 footfall yet: what a dented tile's rebuild costs there is the unknown.
+The print is the foot's own (editor/src/footprint.h): a skinned file's
+importer reads each foot's underside (`anim::fit_sole`, the same skin as
+the foot's hull, the shin's twist joints' heel included: the lowest
+vertex in each cell of a grid laid level under the foot as bound, 40
+cells along it, each point kept in the space of the joint that moves it
+most), so whatever is worn on the foot, skinned to it as the rest, is
+what presses: a bare foot leaves its toes apart and a shallow arch, a
+flat sole the whole sole, a high heel only its tip and the ball. When a
+foot comes down its sole is posed as it is then (`pose_sole`: through its
+joints, toes bent, then the entity's size and turn) and the footfall lies
+at its outline's middle, its yaw the way its toes point. Worked, it is
+pressed (`press_sole`) as a `world::Dent` carrying its own shape
+(`world::DentStamp`, at most 96 samples a side, the sole's own spacing,
+centred on the middle of its outline along and across the foot): its
+lowest point sinks the size's depth times how far the ground gives (100 m
+at most), every other point as much less as it stands higher (a heel that
+lands first digs deeper at the heel; an arch higher than the print is deep
+leaves none), its edge slumped and a rim pushed up round it by the
+ground, and the whole smoothed over half the terrain's spacing each way,
+so what the ground can hold is what every reader of the dent finds at a
+point (the terrain, crushed foliage, stirred water, scatter and road
+scars read the same stamp; foliage is bent and road decals cleared over
+its bounding oval). The ground's give is the layers' as they show there
+(`world::ground_give_at`: bands and paint, the stack the renderer draws),
+each layer's `ground` (`world::GroundKind`: rock 0.05 of dirt's depth,
+gravel 0.4, grass 0.7, dirt 1, sand 1.3 with the softest edge, mud 1.6
+with the highest rim, snow 2.5 and crisp), automatic by default (from the
+words of its images' file names, "Snow_Fresh", "Muddy_Ground", a word
+with stone or rock in it, "sandstone", rock; else a layer with no images
+that is pale grey is snow; else dirt; set it on the layer, the Terrain
+panel's Ground, to override), with the weather's ground on it (wet ground
+goes toward mud, lying snow toward snow). A plain shape, a file with no
+sole (fewer than 8 foot vertices), a foot pointing straight down, or a
+sole reaching past 300 m (a person's oval at a thousand times reaches
+that far) presses a person's oval times its size as before, given by the
+ground the same way. A print still needs a sole two of the terrain's
+spacings wide, so at the default 1 m spacing prints show from a foot 2 m
+wide (about seven times a person's); finer prints, for people and small
+giants, are another part. Cost: a sole is at most 40 by 40 points (1,600;
+some 25 KB a foot at import), posed once a footfall put down (two matrix
+products a point), and pressed only when a print is due (after the cheap
+checks: depth, how soon, tiles dented) into a grid of at most 96 by 96
+with box blurs by running sums; a thousand such prints of a dense shoe at
+thirty times take 3.7 s with sanitizers on (debug).
 Left open: a footfall does not hurt or push the player or loose bodies
-under it (it is heard and shakes the view: part 13, below), presses nothing into a floor that is no terrain, the print is the
-same whatever the ground is made of and is flat however the foot is
-tilted; a foot's print is at its ankle joint, not its sole's middle;
+under it (it is heard and shakes the view: part 13, below), presses nothing into a floor that is no terrain;
+no per-character override of the print yet (its file's sole is used);
 dented tiles stay dented for the run and are kept whole by game saves;
 the print limits are the run's, not each giant's (once 256 tiles are
 dented, by craters too, no more prints); a giant who is one of the
@@ -13011,8 +13074,8 @@ case), a kind filter, sub-folders on or off. What it shows is
 "show the rocks folder"). Kinds of asset are one list (`AssetTypes`,
 asset_index.h): a name, file endings, a colour, a badge, a marker file that
 makes a folder one asset (a world: world.json), and the command
-double-clicking one runs with its arguments (a model: `create_entity` ahead
-of the camera; a world: `open_world`). A new kind is one `add` (data, no
+double-clicking one runs with its arguments (a model, or a tree in parts
+(.assembly): `place_asset` ahead of the camera; a world: `open_world`). A new kind is one `add` (data, no
 switch to extend); `AssetScanner::add_type` takes more until the first look.
 Build trees, caches, saves, dot folders, links and junctions are not looked
 into; at most 200,000 assets and 50,000 folders.
@@ -13079,7 +13142,7 @@ The menu bar carries the menus, a Find anything box in its middle (a
 click runs `show_find_anything`, as Ctrl+P does) and, at its right, the
 open world's folder name with an amber dot while it has changes not
 saved. The toolbar under it has three groups: on the left how the
-viewport's mouse works (Pick, Move, Turn and Size, keys Q, W, E and R;
+viewport's mouse works (Pick, Position, Rotation and Scale, keys Q, W, E and R;
 World or Local axes; Snap and its step) and Add; in the middle Play,
 Simulate, Pause (F7) and Step (F8); on the right Undo, Redo, Mute, Save
 and the layout. Buttons are icons with a tooltip card each; the middle
@@ -13203,6 +13266,28 @@ new picture is a new thumbnail. Kinds with no picture yet show a Lucide icon
 for their kind; Ctrl and the mouse wheel over the tiles size them; the list
 view shows each one's small picture before its name.
 
+## The editor UI under load (editor redesign, piece 6)
+
+The editor's own drawing is held to half a millisecond a frame on a
+mainstream card's computer with 100,000 things in the scene and 50,000
+assets, at 4K with the UI at 200% and at 720p. Each panel's drawing is timed
+(`EditorLayout::note_ui_ms`, smoothed over about 20 frames) and listed by
+list_panels as `ui_ms`, per panel and for the bars ("(menu bar)",
+"(toolbar)", "(status bar)", "(side rail)"), the viewport with its play
+ring ("(viewport)"), its tools ("(viewport tools)") and Find anything with
+the asset drawer ("(find anything)"), so a new panel that grows slow shows
+by name. The long lists are drawn through ImGui's list clipper, so only rows
+in sight cost anything: the Outliner, the Assets folders, tiles and list,
+the Log, and the Commands panel's history and list of every command (one
+line each, the whole description in its hover tip). Work behind a list is
+redone only when its input changes: the Log copies and filters its 2,000
+lines when a line arrives or the filter, level or Clear changes, and the
+Assets panel counts its tags when the asset notes change. Find anything
+splits its query into lower-case words once per search, refuses a name at
+once unless each word's letters are in it in order, and looks through names
+for at most 0.4 ms a frame (about a fifth of a second for 150,000 names, the
+best hits so far shown as it goes).
+
 ## Asset thumbnails (editor UI plan, piece 4)
 
 Tiles show a 128-texel picture of the asset where its kind has a maker
@@ -13251,8 +13336,18 @@ always on the frame it is let go.
 
 Letting go runs the kind's drop command (`AssetType::drop`, data like its
 double-click command: one more kind is one function), one undo step, and
-selects what it made. A model is `create_entity` with `stand`: lifted so
-its lowest point (its file's box, turned and sized) rests where it lands. A
+selects what it made. A model is `place_asset` with `stand`: lifted so
+its lowest point (its file's box, turned and sized) rests where it lands. An
+.assembly (a tree exported from Unreal) is a kit of its materials, made by
+the first drop and used by the next ones. A file not read yet is read in the
+background (`MeshLibrary::load_later`; `EditorState::placing` keeps what
+waits) and `place_loaded` puts it there on the frame it is in the library,
+between frames and at most 16 a frame. The undo step is the drop's own:
+undone before the file is there, it never comes, and what lands clears no
+redo. Kits are kept in undo steps by name (`KitChange`), so a step made
+while one was on its way does not take its kit with it. What lands is
+selected only when nothing else is: never out of the hand of a drag. A scene
+opened meanwhile gets nothing of it. A
 texture is `set_entity` on the thing it lands on, as the map its file name
 says (`texture_map_for`: the last word, sizes and variants like _4k, _1001,
 _gl skipped; _albedo/_diff colour, _nrm/_nor normal with DirectX ones
@@ -13266,8 +13361,8 @@ not painted; a mesh drawn in parts gets it on its main part (said so).
 `plan_asset_drop` gives an AI agent the same: what a drop at a point of the
 view (or along a ray) would do and the command to run, changing nothing.
 Known limit: picking walks every entity (a ball test each), so on very
-large scenes a moving pointer costs a little each frame; the first drop of
-a model not yet imported reads it on the main thread, as a double-click does.
+large scenes a moving pointer costs a little each frame; nothing shows where a
+thing will stand while its file is read (the status bar says it is on its way).
 
 `show_panel` and `show_assets` bring the panel's tab to the front of its
 place (`EditorLayout::show`), over a fresh layout's own choice there. The

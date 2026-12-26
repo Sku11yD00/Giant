@@ -51,9 +51,11 @@ SLOT_HALF = 3.5                # half its width
 DEPTH = 15.0                   # the tunnel's floor under the ground at the mouth
 TUNNEL = 360.0                 # its length past the ramp
 SEG = 20.0                     # a tunnel piece's length
+# The giant's footfalls dent the ground all along her walk, across all four far-ground chunks (512 m):
+# dented ground streams out with its cell and comes back dented (it keeps no chunk in), checked deep.
 GIANT = (-300.0, -300.0)       # where the giant starts; she walks to GIANT_TO
 GIANT_TO = (-300.0, 300.0)
-STACK = (-60.0, -40.0)         # the crates knocked over before going down
+STACK = (-60.0, -40.0)          # the crates knocked over before going down
 STREAM_RADIUS = 192.0          # cells load this far round the camera (unloading 64 m past it)
 
 
@@ -171,8 +173,9 @@ def main() -> int:
         if err:
             failures.append(f"create_entities: {err}")
         # Outside: a crate stack to knock over, a giant to walk the hills.
+        sg = ground(*STACK)  # (the hills there: not the flattened strip's height)
         crates = [{"name": f"crate{i}", "shape": "cube", "body": "dynamic",
-                   "position": [STACK[0], g + 0.5 + i * 1.02, STACK[1]], "base_color": [0.6, 0.45, 0.3]}
+                   "position": [STACK[0], sg + 0.5 + i * 1.02, STACK[1]], "base_color": [0.6, 0.45, 0.3]}
                   for i in range(5)]
         crate_ids = tool("create_entities", {"entities": crates})["ids"]
         tool("import_mesh", {"path": person})
@@ -223,7 +226,14 @@ def main() -> int:
         _, err = try_tool("walk_to", {"id": her, "to": [GIANT_TO[0], ground(*GIANT_TO), GIANT_TO[1]], "speed": 1.0})
         if err:
             failures.append(f"walk_to: {err}")
-        try_tool("impact", {"point": [STACK[0], g + 2.0, STACK[1] - 1.0], "radius": 3, "impulse": 4000})
+        # (Knocked over: `impact` loosens breakable kits only, so a heavy slug into the top crates.)
+        editor.hover(60)  # (the stack settles: knocked over is judged from here)
+        stacked = [where(i) for i in crate_ids]
+        for i in (3, 4):
+            _, err = try_tool("fire", {"origin": [STACK[0], sg + 0.5 + i * 1.02, STACK[1] - 6.0], "direction": [0, 0, 1],
+                                       "speed": 120.0, "mass": 100.0, "penetration": 0.01})
+            if err:
+                failures.append(f"fire at the crates: {err}")
         editor.hover(120)
         # (open_world's view jump, made before play: its loading shares end before the walk is timed.)
         for _ in range(60):
@@ -231,12 +241,22 @@ def main() -> int:
                 break
             editor.hover(20)
         state = {"recorded": tool("get_engine_info")["frame_times"]["recorded"]}
-        walk = {"times": [], "arriving": {}, "falls": [], "stuck": []}
+        walk = {"times": [], "worst_by_leg": {}, "slow": [], "arriving": {}, "falls": [], "stuck": []}
         leg_now = ["start"]
 
         def frames_since():
-            info = tool("get_engine_info")
+            # (Slow: a hitch on this machine, as judged at the end; 40 ms until the walk has a median.)
+            t = walk["times"]
+            m = sorted(t)[len(t) // 2] if len(t) >= 100 else None
+            over = max(1.5 * m, m + 2.0) if m else 40.0
+            info = tool("get_engine_info", {"phases_since": state["recorded"], "phases_over_ms": over})
             ft = info["frame_times"]
+            # (A slow frame's phases, where it was on the walk: what to fix.)
+            for f in (ft.get("phases") or {}).get("slow", []):
+                if len(walk["slow"]) < 20:
+                    walk["slow"].append({"leg": leg_now[0], "ms": f["ms"], "cpu_ms": f["cpu_ms"],
+                                         "phases": dict(sorted(f["phases"].items(), key=lambda kv: -kv[1])[:5]),
+                                         "device": f.get("device")})
             new = ft["recorded"] - state["recorded"]
             state["recorded"] = ft["recorded"]
             recent = ft["recent_ms"]
@@ -247,14 +267,20 @@ def main() -> int:
         def walk_to(name, to, limit_s=90.0, sprint=True):
             """Walks the player to `to` (x, z), steering each few frames; True once within 1.2 m."""
             start = time.perf_counter()
+            # (Only the walk's own frames: those of a save, a picture or a wait before it are not, and
+            # go to what came before.)
+            frames_since()
             leg_now[0] = name
+            leg_times = []
             last = tool("get_player")
             while time.perf_counter() - start < limit_s:
                 p = last["position"]
                 dx, dz = to[0] - p[0], to[1] - p[2]
                 if math.hypot(dx, dz) < 1.2:
                     tool("set_player_input", {"forward": 0.0})
-                    walk["times"] += frames_since()
+                    leg_times += frames_since()
+                    walk["times"] += leg_times
+                    walk["worst_by_leg"][name] = round(max(leg_times, default=0.0), 1)
                     return True
                 tool("set_player_input", {"forward": 1.0, "sprint": sprint, "yaw": yaw_to(dx, dz), "pitch": 0})
                 editor.hover(4)
@@ -265,17 +291,35 @@ def main() -> int:
                 if vy < -5.0 and not now.get("on_ground"):
                     walk["falls"].append({"leg": name, "at": [round(v, 1) for v in now["position"]], "vy": round(vy, 1)})
                 last = now
-                if len(walk["times"]) < 100000:
-                    walk["times"] += frames_since()
+                if len(walk["times"]) + len(leg_times) < 100000:
+                    leg_times += frames_since()
             tool("set_player_input", {"forward": 0.0})
+            walk["times"] += leg_times
+            walk["worst_by_leg"][name] = round(max(leg_times, default=0.0), 1)
             walk["stuck"].append({"leg": name, "at": [round(v, 2) for v in last["position"]]})
             return False
 
         def drawn():
-            info = tool("get_engine_info")
-            lf = info["last_frame"]
+            # (One frame's GPU time is noisy: the median of 11 frames, and each pass's median.)
+            reads = []
+            for _ in range(11):
+                editor.hover(2)
+                reads.append(tool("get_engine_info"))
+            lf = reads[-1]["last_frame"]
+            med = lambda xs: sorted(xs)[len(xs) // 2]  # noqa: E731
+            by_pass = {}
+            for info in reads:
+                for q in info["gpu"].get("passes") or []:
+                    by_pass.setdefault(q["name"], []).append(q["ms"])
+            passes = sorted(((n, med(v)) for n, v in by_pass.items()), key=lambda nv: -nv[1])[:10]
             return {"instances": lf["scene_instances"], "clusters": lf["scene_clusters"],
-                    "triangles": lf["scene_triangles"], "gpu_ms": round(info["gpu"]["frame_ms"], 2)}
+                    "triangles": lf["scene_triangles"],
+                    "gpu_ms": round(med([i["gpu"]["frame_ms"] for i in reads]), 2),
+                    "gpu_passes": {n: round(ms, 3) for n, ms in passes}}
+
+        def face_slot():
+            # (The same view at the mouth going down and coming back: looking down the slot, +x.)
+            tool("set_player_input", {"forward": 0.0, "yaw": yaw_to(1.0, 0.0), "pitch": 0})
 
         legs = [("to the doorway", (hx, hz - 8)), ("into the building", (hx, hz)), ("out again", (hx, hz - 8)),
                 ("to the mouth", (MOUTH[0] - 3.0, MOUTH[1])), ("down the ramp", (x0 + 2.0, MOUTH[1])),
@@ -285,6 +329,7 @@ def main() -> int:
         for name, to in legs:
             ok = walk_to(name, to)
             if name == "to the mouth":
+                face_slot()
                 editor.hover(30)
                 # Streamed in as the walk came near (it was past the load radius at the start).
                 reopened = ground(*mid)
@@ -312,12 +357,13 @@ def main() -> int:
                 failures.append(f"walk: deep in the tunnel the feet are {under_floor:.2f} m over its floor")
             editor.hover(30)
             seen["deep"] = drawn()
+            seen["deep_hours"] = ((try_tool("get_time")[0] or {}).get("shown") or {}).get("hours")
             shot("dungeon_deep")
             # Down here a while: the outside goes on without the player. Its cells are past the load
             # radius now, so streaming would let them go; the giant (a walker, grown) and the knocked
             # crates keep theirs loaded (get_world's held) and walk and lie on. Looked at as it goes:
             # a cell let go drops her walk (no walker) and brings her back at her start.
-            deep_watch = {"held": [], "lost_walk": 0, "from_start_m": []}
+            deep_watch = {"held": [], "ground_away": [], "dents": 0, "lost_walk": 0, "from_start_m": []}
 
             def from_start():
                 # (Gone from the scene, or not walking: none.)
@@ -328,6 +374,9 @@ def main() -> int:
             for _ in range(6 if not real else 12):
                 editor.hover(100)
                 deep_watch["held"].append(tool("get_world").get("held", 0))
+                gr = (tool("get_physics").get("ground") or {})
+                deep_watch["ground_away"].append(gr.get("away", 0))
+                deep_watch["dents"] = gr.get("dents", 0)
                 d = from_start()
                 if d is None:
                     # (Arrived and stopped is no loss: she stands at her goal.)
@@ -339,6 +388,11 @@ def main() -> int:
             walk["deep_watch"] = deep_watch
             if deep_watch["lost_walk"]:
                 failures.append(f"alive: the giant stopped walking {deep_watch['lost_walk']} times while the player was underground")
+            # Her footprints behind her stream out with their cells (and keep no far-ground chunk in).
+            if not deep_watch["dents"]:
+                failures.append("streaming: the giant made no dents: dented ground streaming out was not tested")
+            elif not any(deep_watch["ground_away"]):
+                failures.append(f"streaming: the giant's {deep_watch['dents']} dents never streamed out with their cells")
             if not any(deep_watch["held"]):
                 failures.append("alive: no cell was held for the live things outside while underground")
             # She walks straight away from her start: put back (her cell let go and read again), she
@@ -369,10 +423,12 @@ def main() -> int:
                         failures.append("load_game: the slot is ground again")
                     state["recorded"] = tool("get_engine_info")["frame_times"]["recorded"]
             # --- and back out ----------------------------------------------------------------------------
+            out_ok = True
             for name, to in [("back along the tunnel", (x0 + 2.0, MOUTH[1])), ("up the ramp", (MOUTH[0] + 1.5, MOUTH[1])),
                              ("out onto the hills", (MOUTH[0] - 10.0, MOUTH[1] - 10.0))]:
                 if not walk_to(name, to):
                     failures.append(f"walk: stuck on the way {name} at {walk['stuck'][-1]['at']}")
+                    out_ok = False
                     break
             # What went on outside meanwhile.
             giant_after = her_feet()
@@ -380,9 +436,9 @@ def main() -> int:
             crates_after = [where(i) for i in crate_ids]
             crates_moved = max(math.dist(a, b) for a, b in zip(crates_after, inside["crates_before"]))
             # (Knocked over: the top crate is no longer where the stack put it.)
-            fell = math.dist(inside["crates_before"][-1], crates[-1]["position"])
+            fell = math.dist(inside["crates_before"][-1], stacked[-1])
             if fell < 0.5:
-                notes.append(f"the impact did not knock the stack over (top crate {fell:.2f} m from its place): crates not judged")
+                failures.append(f"the shots did not knock the stack over (top crate {fell:.2f} m from where it stood): crates not judged")
             weather = tool("get_weather")
             alive = {"giant_walked_m": round(moved, 1), "crates_moved_m": round(crates_moved, 3),
                      "weather_blend": weather.get("progress"), "raining": (weather.get("sky") or {}).get("rain")}
@@ -397,6 +453,18 @@ def main() -> int:
                 failures.append(f"alive: the knocked crates moved {crates_moved:.2f} m (they lay still: a reset or a reload?)")
             if json.dumps(weather.get("weather"), sort_keys=True) != inside.get("weather_set") or weather.get("progress") != 1.0:
                 failures.append(f"alive: the storm set going down did not come in (blend {weather.get('progress')})")
+            # The hills again, from the mouth as before, in the storm and at the hour the deep view was
+            # measured in (going down it was fair weather, and the clock runs): like with like.
+            if out_ok:
+                if walk_to("back to the mouth", (MOUTH[0] - 3.0, MOUTH[1])):
+                    face_slot()
+                    if seen.get("deep_hours") is not None:
+                        try_tool("set_time", {"on": True, "hours": seen["deep_hours"]})
+                    editor.hover(30)
+                    seen["hills_storm"] = drawn()
+                    shot("dungeon_mouth_storm")
+                else:
+                    notes.append("could not walk back to the mouth: the hills were not measured again in the storm")
         try_tool("play", {"on": False})
         times = walk.pop("times")
         if times:
@@ -421,6 +489,12 @@ def main() -> int:
         if walk["falls"]:
             failures.append(f"walk: the player fell {len(walk['falls'])} times: {walk['falls'][:4]}")
         walk["drawn"] = seen
+        if seen.get("deep") and seen.get("hills_storm") and seen["hills_storm"]["gpu_ms"] > 0:
+            ratio = seen["deep"]["gpu_ms"] / seen["hills_storm"]["gpu_ms"]
+            walk["deep_gpu_over_hills_storm"] = round(ratio, 2)
+            if real and ratio > 1.5:
+                notes.append(f"GPU: deep in the tunnel costs {ratio:.1f}x the hills (same weather and hour): "
+                             f"{seen['deep']['gpu_passes']} against {seen['hills_storm']['gpu_passes']}")
         if seen.get("deep") and seen.get("hills") and seen["hills"]["clusters"]:
             share = seen["deep"]["clusters"] / max(1, seen["hills"]["clusters"])
             walk["deep_draws_share_of_hills"] = round(share, 3)
