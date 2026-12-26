@@ -11217,6 +11217,142 @@ GIANT_TEST("render: d3d12 skin spreads a lamp's light past its cone's edge, red 
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 skin keeps its freckles under the spread light, and shines softly along its edges unless wet") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) return; // not on Windows
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) return;
+    constexpr u32 k_w = 128, k_h = 128;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    // Light and dark stripes, 4 texels each of 64 over 2 m: 125 mm, some 14 pixels from 1 m up.
+    std::vector<u8> stripes(64 * 64 * 4, 255);
+    for (usize i = 0; i < 64 * 64; ++i) {
+        const u8 c = (i % 64) / 4 % 2 == 0 ? 220 : 130;
+        for (usize k = 0; k < 3; ++k) stripes[i * 4 + k] = c;
+    }
+    const TextureId striped = renderer->add_texture(material_desc(64, 64, rhi::Format::rgba8_srgb), stripes);
+    GIANT_CHECK(striped != k_no_texture);
+    std::vector<Instance> instances(1);
+    instances[0].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[0].position = DVec3{300.0, 0.0, 0.0};
+    instances[0].scale = {2.0f, 1.0f, 2.0f};
+    std::vector<Material> materials(1);
+    materials[0].base_color = {1.0f, 1.0f, 1.0f};
+    materials[0].roughness = 1.0f;
+    materials[0].base_color_texture = striped;
+    std::vector<SkinLook> looks(1);
+    looks[0].scatter = 0.6f; // (some 60 pixels: wider than a stripe)
+    looks[0].lobe_roughness[0] = 1.0f;
+    looks[0].lobe_mix = 0.0f;
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.tone_mapper = ToneMapper::linear;
+    frame.settings.bloom = false;
+    frame.settings.shadows = false;
+    frame.settings.gi = false;
+    frame.settings.physical_sky = false;
+    frame.settings.reflections = false;
+    frame.settings.screen_space_reflections = false;
+    frame.settings.antialiasing = false;
+    frame.settings.ambient_occlusion = false;
+    frame.settings.contact_shadows = false;
+    frame.view.position = {300.0, 1.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -1.5707963f);
+    frame.instances = instances;
+    frame.materials = materials;
+    frame.skin_looks = looks;
+    frame.lighting.background = {0.0f, 0.0f, 0.0f};
+    frame.lighting.sun_direction = {0.0f, 1.0f, 0.0f};
+    frame.lighting.sun_light = {2.5f, 2.5f, 2.5f};
+    frame.lighting.sky_light = {0.0f, 0.0f, 0.0f};
+    frame.lighting.ground_light = {0.0f, 0.0f, 0.0f};
+    std::vector<u8> image;
+    const auto draw = [&](bool skin, bool spread) {
+        materials[0].skin_look = skin ? 0u : k_no_skin_look;
+        frame.settings.subsurface_scattering = spread;
+        int quiet = 0;
+        for (int i = 0; i < 64 && (i < 3 || quiet < 4); ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+            const RenderStats& st = renderer->last_stats();
+            quiet = st.streamed_in == 0 && st.waiting == 0 ? quiet + 1 : 0;
+        }
+        device->wait_idle();
+        image = device->read_texture(target);
+        GIANT_CHECK(image.size() >= static_cast<usize>(k_w) * k_h * 4);
+        image.resize(static_cast<usize>(k_w) * k_h * 4);
+    };
+    const auto light = [&](u32 x) { // the middle row's red, linear
+        const double c = image[(static_cast<usize>(k_h / 2) * k_w + x) * 4] / 255.0;
+        return c <= 0.04045 ? c / 12.92 : std::pow((c + 0.055) / 1.055, 2.4);
+    };
+    struct Stripes {
+        double contrast;
+        double mean;
+    };
+    const auto look_at_stripes = [&] {
+        double least = 1.0, most = 0.0, sum = 0.0;
+        for (u32 x = 36; x < 92; ++x) { // (two stripes of each, the floor's edges far off)
+            least = std::min(least, light(x));
+            most = std::max(most, light(x));
+            sum += light(x);
+        }
+        return Stripes{(most - least) / std::max(most + least, 1e-6), sum / 56.0};
+    };
+    draw(true, false);
+    const Stripes sharp = look_at_stripes();
+    draw(true, true);
+    const Stripes soft = look_at_stripes();
+    std::printf("    stripes on skin: contrast %.3f, spread %.3f; mean %.3f, spread %.3f\n", sharp.contrast, soft.contrast,
+                sharp.mean, soft.mean);
+    // Half of the colour is laid on after the spread, so at least that much of its contrast stays
+    // however far the light goes; some is lost, and the light is as much as it was.
+    GIANT_CHECK(sharp.contrast > 0.3 && soft.contrast > 0.45 * sharp.contrast && soft.contrast < 0.9 * sharp.contrast);
+    GIANT_CHECK(std::abs(soft.mean / std::max(sharp.mean, 1e-6) - 1.0) < 0.08);
+    // The highlight alone (black skin), seen in the sun's mirror direction: face on, then 10
+    // degrees over the floor, then so and wet.
+    materials[0].base_color = {0.0f, 0.0f, 0.0f};
+    materials[0].base_color_texture = k_no_texture;
+    const auto shine = [&](double up_degrees, float rough, float sun) {
+        const double up = up_degrees * 3.14159265358979 / 180.0;
+        materials[0].roughness = rough;
+        frame.view.position = {300.0, std::sin(up), std::cos(up)};
+        frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, static_cast<float>(-up));
+        frame.lighting.sun_direction = {0.0f, static_cast<float>(std::sin(up)), static_cast<float>(-std::cos(up))};
+        frame.lighting.sun_light = {sun, sun, sun};
+        draw(false, true);
+        const double plain = light(k_w / 2);
+        draw(true, true);
+        const double skin = light(k_w / 2);
+        std::printf("    highlight %g degrees up, roughness %g: plain %.3f, skin %.3f\n", up_degrees, static_cast<double>(rough),
+                    plain, skin);
+        GIANT_CHECK(plain > 0.03 && plain < 0.99);
+        return skin / std::max(plain, 1e-6);
+    };
+    const double face_on = shine(90.0, 0.6f, 10.0f);
+    const double along = shine(10.0, 0.6f, 1.0f);
+    const double wet = shine(10.0, 0.1f, 0.0003f);
+    GIANT_CHECK(face_on > 0.6 && face_on < 0.8);
+    GIANT_CHECK(along > 0.4 && along < 0.62);
+    GIANT_CHECK(wet > 0.9 && wet < 1.05);
+    GIANT_CHECK(!device->device_lost() && device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 skin lets the sun and a shadowed lamp through a thin slab, red most; thick or plain stays dark") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;

@@ -3163,6 +3163,7 @@ private:
     rhi::PipelineHandle m_resolve_direct_spread_lean;
     rhi::PipelineHandle m_subsurface_pass;
     std::array<rhi::TextureHandle, 2> m_subsurface{};
+    rhi::TextureHandle m_skin_color; // the share of the skin's colour laid on after the spread
     bool m_subsurface_logged = false;
     u32 m_subsurface_idle = 0;
     std::array<float, 4 * 17> m_subsurface_kernel{}; // SubsurfaceTap each (src/subsurface.h)

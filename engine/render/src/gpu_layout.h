@@ -968,8 +968,9 @@ struct SubsurfacePush {
     u32 height;
     u32 direction; // 0 across, 1 down (and adds to radiance)
     u32 taps;
+    u32 color; // the vertical pass: the skin's colour laid on after the spread
 };
-static_assert(sizeof(SubsurfacePush) == 48);
+static_assert(sizeof(SubsurfacePush) == 52);
 
 // resolve.slang's dust puff: centre camera-relative.
 struct GpuDustPuff {

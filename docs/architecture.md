@@ -5144,18 +5144,25 @@ Skin (C4a). A material with a skin look (`Material::skin_look` into
 `FrameInput::skin_looks`, packed in `gpu::Material::flags` as
 `k_material_skin` and the look's index + 1 in bits 8 to 15) is shaded with
 a two-lobe highlight (GGX at the roughness times 0.75 and 1.3, the second
-15 %) and its diffuse light spreads under the surface. With
+15 %) and its diffuse light spreads under the surface. It mirrors 0.028 of
+the light met face on (plastic's is 0.04) and rises to half along its edges,
+not to all, unless it is wet (roughness 0.12 and less: to all, 0.3 and up:
+half): an even bright glaze round every edge is what makes skin look like
+wax. With
 `RenderSettings::subsurface_scattering` on, resolve's `ps_spread` /
 `ps_direct_spread` leave the skin's diffuse light (sun, sky, bounce, lamps;
-times the look's strength, past the fog) out of the radiance and write it
-to a target of its own; `subsurface.slang` then blurs it across and down
+times the look's strength, past the fog) out of the radiance and write it,
+over the square root of the skin's colour, to a target of its own and that
+square root to another (rgba8); `subsurface.slang` then blurs it across and down
 the screen (17 taps of the separable kernel from d'Eon's six-Gaussian skin
 profile, `src/subsurface.h`, scaled by the look's scatter in metres at the
 pixel's distance, at most 0.18 of the view's height, its main taps
 taken as two past 64 pixels; a tap off the skin or further in depth
-than the scatter takes the middle's light) and adds it to the radiance into
+than the scatter takes the middle's light), lays the square root of the
+pixel's own colour on it (all of the colour before the blur melts freckles,
+pores and lip lines into wax; d'Eon and Luebke 2007 split it so) and adds it to the radiance into
 that target, which stands for the radiance from there (screen reflections,
-water, post). Its two full-size rgba16f targets are made on the first frame
+water, post). Its two full-size rgba16f targets and the rgba8 one are made on the first frame
 whose skin spreads (the setting on, a lit view) and freed after 600 frames
 without. Timed as
 "subsurface scattering"; it runs only on frames with a skin material whose
