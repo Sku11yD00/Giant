@@ -6,6 +6,7 @@
 #include "editor_commands.h"
 #include "game_ui.h"
 #include "game_menus.h"
+#include "game_saves.h"
 #include "large_photo.h"
 #include "photo_mode.h"
 #include "play_state.h"
@@ -272,7 +273,8 @@ void register_photo_commands(ai::CommandRegistry& registry, EditorState& state) 
          "as shown out of it). The file is encoded and written on another thread (there a moment after this "
          "returns; get_photo_mode `writing` counts those still to come). A "
          "larger one is drawn over the next frames, finer detail coming in, the game standing still meanwhile "
-         "(`taking`: true; get_photo_mode's `taking` is gone and `pictures` one more once it is done; one at a time), "
+         "(`taking`: true; get_photo_mode's `taking` is gone and `pictures` one more once it is done; one at a time; given up by `cancel` true, by play "
+         "stopped, a menu opened or closed, a game loaded or another scene), "
          "at the largest scale the graphics card has room for (`asked_scale` when that is less); what glows, blurs and grains "
          "is as wide as on the screen. Returns `saved_to`, `width`, `height`, "
          "and, unless larger, with `preview` (default true) the picture scaled to at most `max_width` (default 1024) to look at.",
@@ -282,10 +284,17 @@ void register_photo_commands(ai::CommandRegistry& registry, EditorState& state) 
                {{"name", {{"type", "string"}, {"minLength", 1}, {"maxLength", 64}}},
                 {"ui", {{"type", "boolean"}}},
                 {"scale", {{"type", "integer"}, {"minimum", 1}, {"maximum", PhotoMode::k_most_size}}},
+                {"cancel", {{"type", "boolean"}, {"description", "Give up the larger picture being taken (alone)."}}},
                 {"preview", {{"type", "boolean"}}},
                 {"max_width", {{"type", "integer"}, {"minimum", 64}, {"maximum", 3840}}}}}},
          false,
          [&state](const Json& args, CommandContext&) {
+             if (args.value("cancel", false)) {
+                 if (args.size() > 1) return CommandResult::failure("cancel goes alone");
+                 const bool one = state.large_photo != nullptr && state.large_photo->running();
+                 if (one) state.large_photo->cancel("given up by command");
+                 return CommandResult::success({{"cancelled", one}});
+             }
              if (!state.render_screenshot || state.window == nullptr) return CommandResult::failure("pictures are not available here");
              const std::string given = args.value("name", std::string());
              if (!safe_name(given)) return CommandResult::failure("name may only use letters, digits, - and _");
@@ -325,12 +334,16 @@ void register_photo_commands(ai::CommandRegistry& registry, EditorState& state) 
                  job.camera = state.camera;
                  job.ui = args.value("ui", !in_photo_mode);
                  job.scene_generation = state.scene_generation;
+                 job.playing = state.play != nullptr && state.play->playing();
+                 job.menu = state.menus != nullptr ? static_cast<u32>(state.menus->menu()) : 0;
+                 job.loads = state.saves != nullptr ? state.saves->status().loads : 0;
                  if (std::string why = state.large_photo->start(std::move(job)); !why.empty()) return CommandResult::failure(std::move(why));
                  {
                      std::ofstream holds(path, std::ios::binary); // (kept at once, as below)
                  }
                  if (in_photo_mode) state.photo->forget_take();
-                 if (state.game_ui != nullptr) state.game_ui->toast("{#photo.taking} " + size_text(width * scale, height * scale), 10.0);
+                 // (Not over a picture with the game's UI in it: it would be in the picture.)
+                 if (state.game_ui != nullptr && !args.value("ui", !in_photo_mode)) state.game_ui->toast("{#photo.taking} " + size_text(width * scale, height * scale), 10.0);
                  Json out{{"saved_to", path_to_utf8(std::filesystem::absolute(path, error))}, {"width", width * scale}, {"height", height * scale},
                           {"scale", scale}, {"taking", true}};
                  if (scale < asked) out["asked_scale"] = asked;

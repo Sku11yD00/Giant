@@ -83,6 +83,15 @@ PhotoMode::Asked PhotoMode::handle_input(const std::vector<platform::InputEvent>
         case InputEvent::Type::mouse_wheel: m_wheel += e.y; break;
         case InputEvent::Type::key: {
             const auto hold = [&](usize i) { m_held[i] = e.down; };
+            const auto next_size = [&] {
+                m_shot.size = m_shot.size >= k_most_size ? 1 : std::bit_ceil(m_shot.size + 1);
+                asked.sized = true;
+            };
+            // (A pad's B is the size, also with a move on it: its triggers sink and rise here.)
+            if (e.key == Key::pad_b) {
+                if (e.down && !e.repeat) next_size();
+                break;
+            }
             // The player's own moves first: a key they put a move on flies the view with it.
             // (Use is not one of them: its key is whatever it is here, E up or a pad's X.)
             if (const std::optional<PlayerAction> move = keys.action_of(e.key); move && *move != PlayerAction::use) {
@@ -130,11 +139,7 @@ PhotoMode::Asked PhotoMode::handle_input(const std::vector<platform::InputEvent>
             case Key::x: m_shot.tilt = 0.0f; break;
             case Key::pad_x:
             case Key::h: m_shot.hide_ui = !m_shot.hide_ui; break;
-            case Key::pad_left_stick:
-            case Key::p:
-                m_shot.size = m_shot.size >= k_most_size ? 1 : std::bit_ceil(m_shot.size + 1);
-                asked.sized = true;
-                break;
+            case Key::p: next_size(); break;
             case Key::pad_right_stick:
             case Key::f:
                 if (m_shot.focus > 0.0f) {

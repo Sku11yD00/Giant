@@ -11,7 +11,7 @@
 // world binds to set_photo_mode). A gamepad: the sticks fly and turn, the
 // triggers sink and rise, the shoulders tilt, the d-pad zooms (up, down)
 // and pulls the focus (left, right), the right stick pressed turns depth
-// of field on and off, the left stick pressed goes through the sizes, Back levels, X hides the UI, Y takes a picture and
+// of field on and off, B goes through the sizes (the triggers sink and rise), Back levels, X hides the UI, Y takes a picture and
 // Start leaves. A key the player has put a move on is
 // that move's, not one of these. The view stays within `reach` metres of
 // where it was when the mode began (a game says how far a player may look
@@ -128,10 +128,8 @@ private:
 // The game's camera as photo mode sees it while a frame is drawn, and as it was after.
 class PhotoView {
 public:
-    // `from`: another camera to begin from (null: `camera` as it is).
-    PhotoView(const PhotoMode& photo, EditorCamera& camera, const EditorCamera* from = nullptr)
-        : m_camera(camera), m_kept(camera), m_on(photo.on() || from != nullptr) {
-        if (m_on) camera = photo.view(from != nullptr ? *from : camera);
+    PhotoView(const PhotoMode& photo, EditorCamera& camera) : m_camera(camera), m_kept(camera), m_on(photo.on()) {
+        if (m_on) camera = photo.view(camera);
     }
     ~PhotoView() {
         if (m_on) m_camera = m_kept;

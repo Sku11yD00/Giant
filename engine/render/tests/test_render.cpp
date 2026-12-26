@@ -7041,6 +7041,23 @@ GIANT_TEST("render: a picture larger than the screen: detail by its own pixels, 
     frame.settings.supersampling = 1.0f;
     GIANT_CHECK(settle(screen, 1.0f).post_draws == plain.post_draws && s.renderer->target_bytes() == bytes);
     s.device->destroy(screen);
+    // A mirror's targets are the frame's size: counted as well (the device holds at least so much more).
+    const auto held = [&] {
+        u64 sum = 0;
+        for (const rhi::LiveResourceGroup& g : s.device->live_resources()) sum += g.texture ? g.bytes : 0;
+        return sum;
+    };
+    const rhi::TextureHandle again = target_of(1);
+    frame.settings.gpu_culling = true;
+    frame.settings.planar_reflections = false;
+    (void)settle(again, 1.0f);
+    const u64 without = s.renderer->target_bytes(), held_before = held();
+    frame.settings.planar_reflections = true;
+    (void)settle(again, 1.0f);
+    const u64 more = s.renderer->target_bytes() - without;
+    // (Visibility, depth, light: 20 bytes a pixel, and as much of a sea's at half the size.)
+    GIANT_CHECK(more >= u64{320} * 180 * 20 && more <= held() - held_before);
+    s.device->destroy(again);
 }
 
 GIANT_TEST("render: d3d12 a picture larger than the screen glows, blurs and reflects as wide as on the screen") {
@@ -7131,6 +7148,66 @@ GIANT_TEST("render: d3d12 a picture larger than the screen glows, blurs and refl
     GIANT_CHECK(told < 2.5);
     GIANT_CHECK(told < 0.6 * untold);
     GIANT_CHECK(apart(screen, draw(1, 1.0f)) < 0.01); // (and the screen's own after it as before)
+    // Off the focus alone: the bright ball, in focus, throws no halo on the blurred ones and floor round it.
+    frame.settings.bloom = false;
+    frame.settings.reflections = false;
+    frame.settings.dof_focus = 6.0f;
+    frame.settings.dof_falloff = 1.0f;
+    const std::vector<double> blurred = draw(1, 1.0f), blurred_large = draw(4, 4.0f);
+    const auto worst_row = [&](const std::vector<double>& a, const std::vector<double>& b) {
+        double most = 0.0; // of the means of blocks of 8 x 8, the most brighter
+        for (u32 y = 0; y + 8 <= k_h; y += 8) {
+            for (u32 x = 0; x + 8 <= k_w; x += 8) {
+                double sum = 0.0;
+                for (u32 j = 0; j < 64; ++j) sum += b[usize{y + j / 8} * k_w + x + j % 8] - a[usize{y + j / 8} * k_w + x + j % 8];
+                most = std::max(most, sum / 64.0);
+            }
+        }
+        return most;
+    };
+    const double halo = worst_row(blurred, blurred_large);
+    std::printf("    blur alone: %.2f of 255 apart, a block at most %.2f brighter\n", apart(blurred, blurred_large), halo);
+    GIANT_CHECK(apart(blurred, blurred_large) < 2.5 && halo < 12.0);
+    // The picture shown on the window while it is taken: its colours, on an sRGB screen and an HDR10 one.
+    for (const bool hdr : {false, true}) {
+        rhi::TextureDesc t;
+        t.width = k_w * 4;
+        t.height = k_h * 4;
+        t.format = rhi::Format::rgba8_srgb;
+        t.usage = rhi::TextureUsage::render_target;
+        const rhi::TextureHandle picture = device->create_texture(t);
+        t.width = k_w;
+        t.height = k_h;
+        if (hdr) t.format = rhi::Format::rgb10a2_unorm;
+        const rhi::TextureHandle window = device->create_texture(t);
+        rhi::CommandList* cmd = device->begin_frame(nullptr);
+        GIANT_CHECK(cmd != nullptr);
+        if (cmd == nullptr) return;
+        rhi::RenderPassDesc clear;
+        clear.colors[0] = {picture, rhi::LoadOp::clear, {1.0f, 0.5f, 0.0f, 1.0f}};
+        cmd->begin_render_pass(clear);
+        cmd->end_render_pass();
+        renderer->show_picture(*cmd, picture, window, 200.0f);
+        device->end_frame();
+        device->wait_idle();
+        const std::vector<u8> seen = device->read_texture(window);
+        GIANT_CHECK(seen.size() == usize{k_w} * k_h * 4);
+        if (seen.size() == usize{k_w} * k_h * 4) {
+            for (const usize at : {usize{0}, usize{k_w} * k_h / 2 + 7, usize{k_w} * k_h - 1}) {
+                if (hdr) {
+                    u32 bits = 0;
+                    std::memcpy(&bits, seen.data() + at * 4, 4);
+                    // (200 nits are 0.58 of PQ; the wide gamut takes some of red's share to green.)
+                    const u32 red = bits & 1023u, green = (bits >> 10) & 1023u, blue = (bits >> 20) & 1023u;
+                    GIANT_CHECK(red > 540 && red < 600 && green > 480 && green < red && blue < green);
+                } else {
+                    GIANT_CHECK(seen[at * 4] == 255 && std::abs(int(seen[at * 4 + 1]) - 188) <= 1 && seen[at * 4 + 2] == 0);
+                }
+            }
+        }
+        device->destroy(picture);
+        device->destroy(window);
+    }
 }
 
 GIANT_TEST("render: d3d12 multisampled, an edge crossing a pixel fades in by quarter steps, lit or over the plain background") {

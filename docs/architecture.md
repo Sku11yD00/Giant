@@ -12998,7 +12998,10 @@ and load, settings), which also route the real mouse and keys to screens.
   textures, light and ground it asks for are in (`ViewSettle`: nothing
   coming for four frames; what stops coming is not waited for). That frame
   is copied to a readback buffer, read once the GPU is done, and encoded
-  and written by `PhotoWriter`. The card's room is asked first
+  and written by `PhotoWriter`. Fifteen seconds of it at most are drawn;
+  play stopped, a menu, a loaded game, another scene or `cancel` give it
+  up. Its shadows are planned as the screen's (the pages and the lamps'
+  atlas are of one size), its decal tiles are as many as the screen's. The card's room is asked first
   (`photo_scale_that_fits`: what the window's frame takes,
   `Renderer::target_bytes`, by the pixels): the largest scale that fits is
   taken and said.

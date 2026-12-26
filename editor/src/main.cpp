@@ -1085,6 +1085,10 @@ int run(const Options& options) {
     std::vector<rhi::UiDrawCommand> large_ui_commands;
     const auto record_frame = [&](rhi::CommandList& cmd, rhi::TextureHandle scene_target, rhi::TextureHandle ui_target) {
         mark(editor::FramePhase::other);
+        // (A picture larger than the window being taken: from where it was asked for, all that comes in
+        // round the view too, whatever moves the camera since.)
+        const bool for_large = large_photo.taking() && scene_target == large_photo.target();
+        const editor::CameraHeld camera_held(state.camera, for_large ? &large_photo.job().camera : nullptr);
         // The people's trips moved on by the time simulated (stopped: everyone back where the scene has them).
         const editor::PeopleTravel::Clock travel_clock = editor::PeopleTravel::clock_of(physics);
         travel.update(state.scene, travel_clock.run, travel_clock.seconds);
@@ -1240,10 +1244,8 @@ int run(const Options& options) {
             cutscenes.apply_camera(state.camera);
         }
         // Photo mode: this frame is drawn from its view; the game's camera is the player's again after.
-        // (A picture larger than the window being taken: from where it was asked for, whatever is flown since.)
-        const bool for_large = large_photo.taking() && !in_screenshot;
         const editor::PhotoMode& shown_photo = for_large ? large_photo.job().mode : photo;
-        const editor::PhotoView photo_view(shown_photo, state.camera, for_large ? &large_photo.job().camera : nullptr);
+        const editor::PhotoView photo_view(shown_photo, state.camera);
         const std::vector<world::EntityId> grown_ids = growth.take_moved();
         moved.insert(moved.end(), grown_ids.begin(), grown_ids.end());
         const std::vector<world::CellCoord> tree_redraw = physics.take_tree_redraw();
@@ -1576,7 +1578,8 @@ int run(const Options& options) {
                 phase_ms[static_cast<usize>(editor::FramePhase::count) + i] += renderer->last_cpu_ms()[i];
             }
         }
-        state.scene_stats = renderer->last_stats();
+        // (A screenshot in the middle of a larger picture says nothing of what that still waits for.)
+        if (!in_screenshot || !large_photo.taking()) state.scene_stats = renderer->last_stats();
         cmd.begin_timing("UI");
         thumbnails.upload();   // pictures finished on its worker, a few a frame
         ui->upload_textures(); // the font's new glyphs, before they are drawn
@@ -1734,6 +1737,9 @@ int run(const Options& options) {
         // A picture larger than the window: its pixels to the writer once the GPU is done with them; given
         // up when another scene is opened under it.
         if (large_photo.taking() && large_photo.job().scene_generation != state.scene_generation) large_photo.cancel("another scene was opened");
+        if (large_photo.taking() && large_photo.job().playing != play.playing()) large_photo.cancel("play began or stopped");
+        if (large_photo.taking() && large_photo.job().loads != saves.status().loads) large_photo.cancel("a game was loaded");
+        if (large_photo.taking() && large_photo.job().menu != static_cast<u32>(menus.menu())) large_photo.cancel("a menu was opened or closed");
         if (large_photo.poll(photo_writer)) {
             photo.taken();
             game_ui.toast("{#photo.saved}", 2.0);
@@ -2044,7 +2050,8 @@ int run(const Options& options) {
                 if (state.scene_stats.gi) busy += state.scene_stats.gi_waiting;
                 cutscene_export.settle(busy);
                 // (A larger picture waits for the finer clusters it asks for too, and shadows' pages.)
-                large_photo.settle(busy + state.scene_stats.waiting + state.scene_stats.streamed_in + state.scene_stats.shadow_waiting);
+                large_photo.settle(busy + state.scene_stats.waiting + state.scene_stats.streamed_in + state.scene_stats.shadow_waiting,
+                                   static_cast<double>(delta));
             }
             // (A player that travelled is held where it was put until the world there is in.)
             play.world_coming = screen || view_jump.on();
@@ -2150,7 +2157,7 @@ int run(const Options& options) {
         cutscenes.aim(state.scene);
         cutscenes.apply_camera(state.camera);
         // Photo mode: the player's figure shown (the picture's view has left its eyes).
-        if (photo.on()) play.seen_from_outside = true;
+        if (photo.on() || (large_photo.taking() && large_photo.job().mode.on())) play.seen_from_outside = true;
         if (!(menus.paused() || photo.on() || large_photo.taking()) || export_frames) (void)cutscenes.run_fired(commands); // (a menu over play: events wait)
         // Trigger zones: what each watches found in it or not, and the commands of those that went in or
         // came out run (a menu over play: they wait; play stopped: forgotten, no exits).
@@ -2212,7 +2219,7 @@ int run(const Options& options) {
         }
         mark(editor::FramePhase::physics);
         // Animation LOD by screen size: the export's image's while it takes frames.
-        animation.set_view(editor::to_view(state.camera), export_frames          ? cutscene_export.job().height
+        animation.set_view(editor::to_view(large_photo.taking() ? large_photo.job().camera : state.camera), export_frames          ? cutscene_export.job().height
                                                                 : large_photo.taking() ? large_photo.job().height
                                                                                        : window->pixel_height());
         // (Those posed for skin relief alone only while it runs: it needs GPU culling.)
@@ -2600,7 +2607,8 @@ int run(const Options& options) {
             // (What has grown is seen from as far as its size now takes it.)
             world_streaming.set_seen_more(
                 growth.seen_more(state.scene, world_streaming.seen_from, editor::k_seen_far_least, world::k_max_seen_far));
-            world_streaming.update(state.scene, state.scene_generation, state.camera.position, scene_frame);
+            world_streaming.update(state.scene, state.scene_generation,
+                                   large_photo.taking() ? large_photo.job().camera.position : state.camera.position, scene_frame);
             world_streaming.settings.entities_per_frame = a_frame;
             world_streaming.settings.reads_in_flight = at_once;
             world_streaming.settings.more_readers = readers;
@@ -2635,6 +2643,7 @@ int run(const Options& options) {
 
     menus.store(); // (a game: its settings as they are now, the window's size with them)
     device->wait_idle();
+    large_photo.finish(photo_writer); // (one drawn already is kept)
     if (unseen_image.valid()) device->destroy(unseen_image);
     log_info("editor", "rendered " + std::to_string(device->frames_completed()) + " frames");
     const u32 validation_errors = device->validation_errors();

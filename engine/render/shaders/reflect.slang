@@ -167,10 +167,11 @@ float4 ps_main(float4 position : SV_Position) : SV_Target {
                     // narrow cone's: the pixel there is not what the ray met).
                     const float3 end = from + r * end_t;
                     const float across = 2.0 * cone_tan * end_t / max(length(end) * pixel_tan, 1e-6);
-                    if (across > 3.0) {
+                    const float wide = across / float(1u << push.first); // (in the screen's pixels)
+                    if (wide > 3.0) {
                         const float4 seen = seen_light(radiance, f, end_px, across);
                         const float3 used = read_texture(push.fallback).Load(int3(pixel, 0)).rgb;
-                        color += weight * (end_trust * saturate(across - 3.0) * (1.0 - sky_share)) * (seen.rgb - used * seen.a);
+                        color += weight * (end_trust * saturate(wide - 3.0) * (1.0 - sky_share)) * (seen.rgb - used * seen.a);
                     }
                 }
             }

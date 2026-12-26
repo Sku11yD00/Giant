@@ -65,13 +65,17 @@ struct LargePhotoJob {
     PhotoMode mode;             // as it was (off: the camera's own view)
     EditorCamera camera;        // the game's
     bool ui = false;            // the game's UI drawn in it
-    u64 scene_generation = 0;   // another scene opened: cancelled
+    // What it is of; when one of these is another, it is given up.
+    u64 scene_generation = 0;
+    bool playing = false;
+    u32 menu = 0;  // the game menu open (GameMenus::Menu)
+    u64 loads = 0; // games loaded
 };
 
 class LargePhoto {
 public:
     explicit LargePhoto(rhi::Device& device) : m_device(device) {}
-    ~LargePhoto() { release(); }
+    ~LargePhoto(); // (one under way is given up; finish() first to keep one already drawn)
     LargePhoto(const LargePhoto&) = delete;
     LargePhoto& operator=(const LargePhoto&) = delete;
 
@@ -84,22 +88,27 @@ public:
     const LargePhotoJob& job() const { return m_job; }
     rhi::TextureHandle target() const { return m_target; }
     // While taking, before the frame is drawn: how much was still coming in for the frame before.
-    void settle(u64 busy);
+    // (Past k_most_seconds of it, taken as it is: a frame may take a slow card a quarter of a second.)
+    static constexpr double k_most_seconds = 15.0;
+    void settle(u64 busy, double seconds = 0.0);
     // The frame about to be drawn is the one kept.
     bool keeps() const { return m_keep; }
     // After the frame was recorded into target(), before it ends.
     void drawn(rhi::CommandList& list);
     // Each frame: the pixels handed to `writer` once the GPU is done. True: just now.
     bool poll(PhotoWriter& writer);
+    // The program's end, the GPU idle: one drawn already is read and handed to `writer`, one not is given up.
+    void finish(PhotoWriter& writer);
     // Given up (its empty file removed). Nothing when none is under way.
     void cancel(const std::string& why);
     u32 frames() const { return m_settle.frames(); }
-    bool gave_up() const { return m_settle.gave_up(); }
+    bool gave_up() const { return m_settle.gave_up() || m_seconds >= k_most_seconds; }
     const std::string& last_error() const { return m_error; } // the last one's, "" when it went well
 
 private:
     enum class Stage : u8 { idle, taking, reading };
     void release();
+    bool hand_over(rhi::TextureReadbacks::Status status, std::vector<u8>& pixels, PhotoWriter& writer);
 
     rhi::Device& m_device;
     Stage m_stage = Stage::idle;
@@ -108,8 +117,27 @@ private:
     rhi::TextureReadbacks m_readbacks;
     u64 m_ticket = 0;
     ViewSettle m_settle;
+    double m_seconds = 0.0; // drawn for it
     bool m_keep = false;
     std::string m_error;
+};
+
+// `camera` as `as` while this lives (null: left alone), then as it was.
+class CameraHeld {
+public:
+    CameraHeld(EditorCamera& camera, const EditorCamera* as) : m_camera(camera), m_kept(camera), m_on(as != nullptr) {
+        if (m_on) camera = *as;
+    }
+    ~CameraHeld() {
+        if (m_on) m_camera = m_kept;
+    }
+    CameraHeld(const CameraHeld&) = delete;
+    CameraHeld& operator=(const CameraHeld&) = delete;
+
+private:
+    EditorCamera& m_camera;
+    EditorCamera m_kept;
+    bool m_on;
 };
 
 // `list` as drawn on a target `scale` times the size (`vertices` and `commands` hold it).

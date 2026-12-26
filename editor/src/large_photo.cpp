@@ -4,6 +4,7 @@
 #include "giant/core/text.h"
 
 #include <algorithm>
+#include <cmath>
 #include <system_error>
 #include <utility>
 
@@ -55,13 +56,21 @@ std::string LargePhoto::start(LargePhotoJob job) {
     m_job = std::move(job);
     m_error.clear();
     m_settle.begin();
+    m_seconds = 0.0;
     m_keep = false;
     m_stage = Stage::taking;
     return {};
 }
 
-void LargePhoto::settle(u64 busy) {
-    if (taking()) m_keep = m_settle.settled(busy);
+LargePhoto::~LargePhoto() {
+    cancel("the program ended");
+    release();
+}
+
+void LargePhoto::settle(u64 busy, double seconds) {
+    if (!taking()) return;
+    if (std::isfinite(seconds) && seconds > 0.0) m_seconds += seconds;
+    m_keep = m_settle.settled(busy) || (m_seconds >= k_most_seconds && m_settle.frames() > 1);
 }
 
 void LargePhoto::drawn(rhi::CommandList& list) {
@@ -79,6 +88,19 @@ bool LargePhoto::poll(PhotoWriter& writer) {
     if (m_stage != Stage::reading) return false;
     std::vector<u8> pixels;
     const rhi::TextureReadbacks::Status status = m_readbacks.try_finish(m_ticket, pixels);
+    return hand_over(status, pixels, writer);
+}
+
+void LargePhoto::finish(PhotoWriter& writer) {
+    if (m_stage == Stage::reading) {
+        std::vector<u8> pixels;
+        const rhi::TextureReadbacks::Status status = m_readbacks.finish(m_ticket, pixels);
+        (void)hand_over(status, pixels, writer);
+    }
+    cancel("the program ended");
+}
+
+bool LargePhoto::hand_over(rhi::TextureReadbacks::Status status, std::vector<u8>& pixels, PhotoWriter& writer) {
     if (status == rhi::TextureReadbacks::Status::pending) return false;
     if (status == rhi::TextureReadbacks::Status::failed) {
         cancel("the picture could not be read back from the GPU");

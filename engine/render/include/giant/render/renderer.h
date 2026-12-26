@@ -2014,6 +2014,8 @@ struct FrameInput {
     // screen. What goes by pixels on screen (glow's and blurs' widths, grain, how far
     // ambient occlusion and contact shadows look, how thick rain is drawn) then stays as it
     // is seen on the screen, while detail (LOD, hair, textures) is by the target's own pixels.
+    // Shadows (the sun's level, lamps' tiles) are the screen's too: their pages and atlas are of
+    // one size, and a picture that asked for finer would find no room for some.
     float picture_scale = 1.0f;
     // Seconds since the last frame, for auto exposure's easing (0: held;
     // at most 1 counts).

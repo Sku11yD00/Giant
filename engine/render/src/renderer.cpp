@@ -2354,6 +2354,10 @@ u64 Renderer::target_bytes() const {
     add(m_bloom_downs);
     add(m_bloom_ups);
     add(m_subsurface);
+    for (const MirrorTargets& t : m_mirror_targets) {
+        const rhi::TextureHandle mirror[] = {t.vis, t.depth, t.radiance};
+        add(mirror);
+    }
     for (const rhi::BufferHandle b : {m_hzb, m_edge_surfaces}) {
         if (const rhi::BufferDesc* desc = m_device.describe(b); desc != nullptr) bytes += desc->size;
     }
@@ -6722,7 +6726,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             note_wanted(id, static_cast<u32>(std::bit_width(static_cast<u32>(std::clamp(pixels, 1.0f, 65536.0f)))));
             return slot->descriptor;
         };
-        bin_decals(frame.decals, frame.view.position, view_proj, frustum, width, height, *m_decal_bins, decal_texture);
+        bin_decals(frame.decals, frame.view.position, view_proj, frustum, width, height, *m_decal_bins, decal_texture,
+                   m_bloom_first);
     } else {
         m_decal_bins->decals.clear();
         m_decal_bins->overflow = false;
@@ -6740,7 +6745,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             data.decal_offset = data.decals.offset;
             data.tile_offset = data.decals.offset + static_cast<u32>(decal_bytes);
             data.entry_offset = data.tile_offset + static_cast<u32>(tile_bytes);
-            data.tile_columns = bins.columns;
+            data.tile_columns = bins.columns | (bins.halvings << 24); // (see decals.slang)
             data.tile_rows = bins.rows;
         }
     }
@@ -6931,7 +6936,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             // binning: m_local_changed.)
             // (A pixel's angle: small tiles for lamps whose texels are no larger.)
             const float view_fov = degrees_to_radians(std::clamp(frame.view.vertical_fov_degrees, 1.0f, 170.0f));
-            m_local_shadows->pixel_angle = 2.0f * std::tan(view_fov * 0.5f) / static_cast<float>(m_frame_height);
+            m_local_shadows->pixel_angle = 2.0f * std::tan(view_fov * 0.5f) / static_cast<float>(m_frame_height) *
+                                           (m_shown_scale / m_super_scale); // (a larger picture's lamps share the atlas as the screen's do)
             m_local_shadows->small_texels =
                 std::isfinite(settings.local_shadow_small_texels) ? std::clamp(settings.local_shadow_small_texels, 0.0f, 4.0f) : 1.0f;
             m_local_shadows->plan(candidates, frame.view.position, m_local_changed, m_shadows->changed_all(),
@@ -9344,9 +9350,10 @@ void Renderer::post(rhi::CommandList& cmd, const FrameData& data, const FrameInp
     if (dof) {
         cmd.barrier(m_depth, rhi::ResourceState::shader_read);
         // (Of a frame finer than the screen the light around each pixel is gathered from it halved
-        // down to the screen's pixels, bloom's levels, done with: as many taps miss nothing between them.)
+        // down to twice the screen's pixels, bloom's levels, done with: as many taps miss little
+        // between them, and little of a sharp bright thing's light is mixed into what is round it.)
         rhi::TextureHandle around = light;
-        for (u32 i = 0; i < m_bloom_first && m_bloom_ready; ++i) {
+        for (u32 i = 0; i + 1 < m_bloom_first && m_bloom_ready; ++i) {
             gpu::PostPush down{};
             down.frame = data.frame.descriptor;
             down.frame_offset = data.frame.offset;

@@ -977,8 +977,10 @@ def player_gate(tool, call, check):
     # One twice as large each way: drawn over the next frames, one at a time.
     large = tool("take_photo", {"scale": 2})
     wait = call("tools/call", {"name": "take_photo", "arguments": {}})
-    check(large["taking"] is True and large["width"] == 2 * taken["width"] and wait.get("isError") is True,
-          f"a larger picture is begun, one at a time, got {large}, {wait}")
+    film = call("tools/call", {"name": "export_cutscene", "arguments": {"name": "none"}})
+    check(large["taking"] is True and large["width"] == 2 * taken["width"] and wait.get("isError") is True and
+          film.get("isError") is True and "picture" in film["content"][0]["text"],
+          f"a larger picture is begun, one at a time, and no film meanwhile, got {large}, {wait}, {film}")
     for _ in range(2000):
         now = tool("get_photo_mode")
         if "taking" not in now and now["writing"] == 0:
@@ -990,6 +992,12 @@ def player_gate(tool, call, check):
           struct.unpack(">II", head[16:24]) == (large["width"], large["height"]),
           f"the larger picture is saved, got {now}, {head}")
     os.remove(large["saved_to"])
+    # Another given up: no file left.
+    large = tool("take_photo", {"scale": 2})
+    gone = tool("take_photo", {"cancel": True})
+    now = tool("get_photo_mode")
+    check(gone["cancelled"] is True and "taking" not in now and "last_error" in now and not os.path.exists(large["saved_to"]) and
+          tool("take_photo", {"cancel": True})["cancelled"] is False, f"a larger picture is given up, got {gone}, {now}")
     left = tool("set_photo_mode", {"toggle": True})
     call("ping")
     check(not left["on"], f"photo mode left, got {left}")

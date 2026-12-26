@@ -350,6 +350,12 @@ GIANT_TEST("large photo: the size chosen by P, kept from one time to the next; t
         const PhotoMode::Asked asked = photo.handle_input({key(Key::p, true), key(Key::p, true, true), key(Key::p, false)});
         GIANT_CHECK(asked.sized && !asked.take && photo.shot().size == next);
     }
+    // A pad's B goes through them too, though a move (down) is on it by default; not again while held.
+    for (const u32 next : {4u, 8u, 1u, 2u}) {
+        const PhotoMode::Asked asked =
+            photo.handle_input({key(Key::pad_b, true), key(Key::pad_b, true, true), key(Key::pad_b, false)});
+        GIANT_CHECK(asked.sized && !asked.take && photo.shot().size == next);
+    }
     photo.end();
     photo.begin(camera);
     GIANT_CHECK(photo.shot().size == 2);
@@ -460,6 +466,31 @@ GIANT_TEST("large photo stress: taken, cancelled at every stage, refused twice a
             large.cancel("changed their mind");
             GIANT_CHECK(!large.running() && large.last_error() == "changed their mind" && !std::filesystem::exists(folder / (name + ".png")));
         }
+        // Slow frames with something coming for ever: taken once the seconds are over, not after hundreds of frames.
+        GIANT_CHECK(large.start(job("slow")).empty());
+        for (frames = 0; large.running() && frames < 100; ++frames) {
+            large.settle(static_cast<u64>(100000 - frames), 1.0);
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            large.drawn(*cmd);
+            device->end_frame();
+            if (large.taking()) GIANT_CHECK(!large.gave_up());
+            (void)large.poll(writer);
+        }
+        writer.wait();
+        GIANT_CHECK(!large.running() && large.gave_up() && frames >= 15 && frames < 25 && std::filesystem::file_size(folder / "slow.png") > 100);
+        // The program ended: one drawn is written, one not leaves nothing; none under way is nothing to do.
+        GIANT_CHECK(large.start(job("last")).empty());
+        while (large.taking()) frame(large, 0);
+        GIANT_CHECK(large.running());
+        device->wait_idle();
+        large.finish(writer);
+        writer.wait();
+        GIANT_CHECK(!large.running() && std::filesystem::file_size(folder / "last.png") > 100);
+        GIANT_CHECK(large.start(job("undone")).empty());
+        frame(large, 3);
+        large.finish(writer);
+        large.finish(writer);
+        GIANT_CHECK(!large.running() && !std::filesystem::exists(folder / "undone.png"));
         // No such size: nothing begun.
         LargePhotoJob none = job("n");
         none.width = 0;
@@ -469,6 +500,19 @@ GIANT_TEST("large photo stress: taken, cancelled at every stage, refused twice a
         // Ended with one under way: its memory is given back.
         GIANT_CHECK(large.start(job("z")).empty());
         frame(large, 3);
+    }
+    GIANT_CHECK(!std::filesystem::exists(folder / "z.png")); // (nor its empty file left)
+    // The view held while it is recorded, and back whatever moved it.
+    {
+        EditorCamera live = eyes(), asked = eyes();
+        asked.position.x += 500.0;
+        const DVec3 was = live.position;
+        {
+            const CameraHeld held_there(live, &asked);
+            GIANT_CHECK(live.position.x == asked.position.x);
+            const CameraHeld nothing(live, nullptr);
+        }
+        GIANT_CHECK(live.position.x == was.x);
     }
     for (int i = 0; i < 4; ++i) {
         (void)device->begin_frame(nullptr);
