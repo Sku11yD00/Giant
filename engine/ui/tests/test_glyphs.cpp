@@ -3,6 +3,7 @@
 // a box of its own size for each character it has.
 #include "giant/ui/canvas.h"
 #include "giant/ui/glyph_maker.h"
+#include "giant/ui/screen.h"
 
 #include "giant/core/text.h"
 
@@ -225,13 +226,17 @@ GIANT_TEST("ui glyphs stress: thousands over the pages, none over another; full;
 #ifdef NDEBUG
         constexpr u32 k_many = 3000, k_past = 1500;
 #else
-        constexpr u32 k_many = 900, k_past = 900; // (the sanitizers' builds are many times slower)
+        constexpr u32 k_many = 900, k_past = 1300; // (the sanitizers' builds are many times slower)
 #endif
         for (u32 i = 0; i < k_many; ++i) text += utf8(0x4E00 + static_cast<u32>(random() % 20000));
         GlyphMaker::want(*font, text);
         const usize asked = font->wanted();
-        // One shown now is made before all those that will be.
+        // One shown now is made before all those that will be, one of them too: the last asked for.
         (void)font->glyph(U'Ж');
+        usize last = text.size() - 3;
+        const char32_t shown = next_code_point(text, last);
+        (void)font->glyph(shown);
+        GIANT_CHECK(font->wanted() == asked + 1 && font->shown_to_come() == 2);
         double worst = 0.0;
         int shown_at = -1, frames = 0;
         for (; maker.busy(*font) && frames < 60000; ++frames) {
@@ -239,12 +244,12 @@ GIANT_TEST("ui glyphs stress: thousands over the pages, none over another; full;
             maker.update(*font);
             worst = std::max(worst, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
             gpu.take(*font);
-            if (shown_at < 0 && font->has(U'Ж')) shown_at = static_cast<int>(font->put_count());
+            if (shown_at < 0 && font->has(U'Ж') && font->has(shown)) shown_at = static_cast<int>(font->put_count());
             std::this_thread::sleep_for(std::chrono::microseconds(300));
         }
         std::printf("    %zu glyphs on %zu pages in %d frames, a frame at most %.2f ms\n", font->put_count(), font->pages().size(), frames, worst);
         GIANT_CHECK(font->put_count() == asked + 1 && font->missing_count() == 0 && font->no_room_count() == 0);
-        GIANT_CHECK(shown_at >= 0 && shown_at <= static_cast<int>(GlyphMaker::k_batch * GlyphMaker::k_most_jobs));
+        GIANT_CHECK(font->shown_to_come() == 0 && shown_at >= 0 && shown_at <= static_cast<int>(GlyphMaker::k_batch * GlyphMaker::k_most_jobs));
         GIANT_CHECK(gpu.same(*font));
         // None over another, all within their page.
         const auto apart = [&] {
@@ -313,6 +318,68 @@ GIANT_TEST("ui glyphs stress: thousands over the pages, none over another; full;
     std::filesystem::remove(path_from_utf8(others));
 }
 
+GIANT_TEST("ui glyphs: a screen laid out before its letters came is laid out again once they have; text over many pages is a few commands") {
+    const std::string boxes = font_file("giant_test_boxes4.ttf", box_font(0x4E00, 6000));
+    JobSystem jobs(2);
+    const std::unique_ptr<Font> font = new_font();
+    GlyphMaker maker(jobs);
+    maker.set_files(*font, {{boxes, 0}});
+    const std::string_view json = R"({"type": "panel", "stretch": [true, true], "children": [
+        {"type": "button", "id": "a", "text": "Широкоформатный", "padding": 8}, {"type": "text", "id": "b", "text": "文字 тест"}]})";
+    std::string error;
+    Values values;
+    const auto widths = [&](Screen& s) {
+        s.lay_out(*font, values, {1280, 720}, 1.0f);
+        return std::pair{s.find("a")->rect.w, s.find("b")->rect.w};
+    };
+    const std::unique_ptr<Screen> early = Screen::load(json, error);
+    GIANT_CHECK(early != nullptr);
+    if (early == nullptr) return;
+    const auto before = widths(*early);
+    settle(maker, *font);
+    const std::unique_ptr<Screen> late = Screen::load(json, error);
+    GIANT_CHECK(widths(*late) != before && widths(*early) == widths(*late));
+    // (Settled, nothing raises it: a screen is not laid out for letters it does not show.)
+    const u64 changes = font->changes();
+    GlyphMaker::want(*font, "Ωμέγα 漢");
+    settle(maker, *font);
+    GIANT_CHECK(font->has(U'Ω') && font->changes() == changes);
+    // One line with characters of all the pages, a shadow under it.
+    FontDesc small;
+    small.atlas_width = small.atlas_height = 512;
+    const std::unique_ptr<Font> paged = new_font(small);
+    maker.set_files(*paged, {{boxes, 0}});
+    std::string all, line;
+    for (u32 i = 0; i < 700; ++i) all += utf8(0x4E00 + i);
+    GlyphMaker::want(*paged, all);
+    settle(maker, *paged);
+    GIANT_CHECK(paged->pages().size() >= 5 && paged->no_room_count() == 0);
+    for (u32 i = 0; i < 700; ++i) line += utf8(0x4E00 + i * 263 % 700);
+    paged->texture = 1;
+    for (usize i = 1; i < Font::k_max_pages; ++i) paged->more_textures[i] = 1 + i;
+    Canvas canvas;
+    canvas.begin(4000, 4000, *paged);
+    TextStyle style;
+    style.shadow = 2.0f;
+    canvas.text({0, 0}, line, style);
+    GIANT_CHECK(canvas.commands() <= 2 * paged->pages().size() && canvas.vertices() == 700 * 4 * 2);
+    std::filesystem::remove(path_from_utf8(boxes));
+}
+
+GIANT_TEST("ui glyphs: a font file cut short anywhere is refused or drawn, never read past its end") {
+    const std::span<const u8> whole = default_font_ttf();
+    int refused = 0;
+    for (usize i = 0; i < 60; ++i) {
+        const usize n = i < 20 ? i : whole.size() * i / 60;
+        std::string error;
+        const std::shared_ptr<const FontFace> face = FontFace::open(std::vector<u8>(whole.begin(), whole.begin() + static_cast<std::ptrdiff_t>(n)), 0, error);
+        MadeGlyph made;
+        if (face == nullptr) ++refused;
+        else for (const char32_t c : std::u32string_view(U"AЖώ")) (void)face->make(c, 40.0f, 8, 1.0f, true, made);
+    }
+    GIANT_CHECK(refused >= 55);
+}
+
 GIANT_TEST("ui text: Chinese and Japanese lines broken between characters, not before what closes nor after what opens") {
     const std::unique_ptr<Font> font = new_font();
     JobSystem jobs(1);
@@ -336,15 +403,22 @@ GIANT_TEST("ui text: Chinese and Japanese lines broken between characters, not b
     GIANT_CHECK(lines("一二三四五。六七八九十", 5.0f) == 3); // 一二三四 五。六七八 九十
     GIANT_CHECK(lines("一二三四「五六」", 5.0f) == 2);       // 一二三四 「五六」
     GIANT_CHECK(lines("「「「「「「「「", 3.0f) == 3);       // (nothing but what opens: broken where it must)
+    // Kept together by a no-break space or a joiner; parted by a space of no width, in any script.
+    GIANT_CHECK(lines("一二三四\u2060五", 4.0f) == 2 && lines("一二三\u2060四五", 3.0f) == 2 && lines("一二三四五六", 3.0f) == 2);
+    GIANT_CHECK(lines("一二\u2060三\u2060四五", 3.0f) == 3); // 一 二三四 五
+    style.wrap = 5.0f * em;
+    const float parted = measure(*font, "aaaaaa\u200Bbbbbbb", style).x, whole = measure(*font, "aaaaaabbbbbb", style).x;
+    GIANT_CHECK(std::fabs(parted - std::max(measure(*font, "aaaaaa", style).x, measure(*font, "bbbbbb", style).x)) < 0.01f && whole > parted);
     // Latin words among them whole; Korean at its spaces only.
     GIANT_CHECK(lines("一二三four五", 4.0f) == 2);
     GIANT_CHECK(lines("가나다 라마바", 5.0f) == 2);
     // Any text at any width: never wider, and every line but the last holds something.
     std::mt19937 random(3);
-    const std::u32string_view some = U"一二三。「」、ーっabc de!가나 (ア)";
+    const std::u32string_view some = U"一二三。「」、ーっabc de!가나 (ア)\u2060\u200B\u00A0\u3000";
     for (int i = 0; i < 3000; ++i) {
         std::string text;
         for (u32 n = static_cast<u32>(random() % 40); n > 0; --n) text += utf8(some[random() % some.size()]);
+        text.erase(0, text.find_first_not_of(' ')); // (a line is not broken after only the spaces it begins with)
         style.wrap = em * (1.3f + static_cast<float>(random() % 100) * 0.1f);
         const Vec2 size = measure(*font, text, style);
         GIANT_CHECK(size.x <= style.wrap + 0.01f && size.y < 42.0f * font->line_height());

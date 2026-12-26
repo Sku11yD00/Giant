@@ -203,6 +203,7 @@ private:
     usize m_text_bytes = 0;
     // As last laid out (so it is not again while nothing changed).
     const Font* m_font = nullptr;
+    u64 m_font_changes = 0; // (Font::changes)
     const Values* m_values = nullptr;
     bool m_dirty = false; // a fade out ended: laid out again
     std::vector<std::pair<std::string, u64>> m_reads; // the values its layout read, and their generations

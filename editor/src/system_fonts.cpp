@@ -3,6 +3,7 @@
 #include "giant/core/text.h"
 #include "giant/core/text_files.h"
 
+#include <algorithm>
 #include <array>
 
 namespace giant::editor {
@@ -14,13 +15,23 @@ enum Script : u8 { japanese, simplified, traditional, korean, scripts };
 // Which script's font comes first: the language's, then the others in an order of their own.
 std::array<Script, scripts> order_of(std::string_view language) {
     const std::string_view base = language.substr(0, language.find_first_of("_-"));
+    // (One of the parts after the first.)
+    const auto part = [&](std::string_view wanted) {
+        for (usize at = base.size(); at < language.size();) {
+            const usize end = std::min(language.find_first_of("_-", at + 1), language.size());
+            if (language.substr(at + 1, end - at - 1) == wanted) return true;
+            at = end;
+        }
+        return false;
+    };
     Script first = simplified;
-    if (base == "ja") first = japanese;
-    if (base == "ko") first = korean;
+    // (And what they are often taken for: the countries' codes, the longer ones.)
+    if (base == "ja" || base == "jp" || base == "jpn") first = japanese;
+    if (base == "ko" || base == "kr" || base == "kor") first = korean;
+    if (base == "tw" || base == "hk") first = traditional;
     if (base == "zh" || base == "yue") {
-        const bool old_forms = base == "yue" || language.find("tw") != std::string_view::npos ||
-                               language.find("hk") != std::string_view::npos || language.find("mo") != std::string_view::npos ||
-                               language.find("hant") != std::string_view::npos;
+        // (The script it names, before the country.)
+        const bool old_forms = part("hant") || (!part("hans") && (base == "yue" || part("tw") || part("hk") || part("mo")));
         first = old_forms ? traditional : simplified;
     }
     std::array<Script, scripts> out{first};
@@ -57,6 +68,9 @@ std::vector<ui::FontFile> windows_fonts(std::string_view language, const std::fi
         case scripts: break;
         }
     }
+    add(out, folder / "LeelawUI.ttf"); // (Thai, Lao, Khmer)
+    add(out, folder / "ebrima.ttf");   // (Ethiopic, N'Ko, Tifinagh, Vai)
+    add(out, folder / "mmrtext.ttf");  // (Burmese)
     add(out, folder / "seguisym.ttf");
     return out;
 }

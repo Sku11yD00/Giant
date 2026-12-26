@@ -12312,21 +12312,29 @@ and load, settings), which also route the real mouse and keys to screens.
   outlines too; within 4 of 255 of stb's by the edge. Wide characters are
   made 1.35 times finer. A frame copies the finished ones in (32 at most,
   under 0.1 ms) and uploads the rows written to; up to 8 pages (32 MB,
-  about 5,500 Chinese characters). Until made a character takes its room
-  and shows nothing; one in no font draws as '?'; one that has no width
-  (a joiner, a mark of direction) draws nothing. The editor gives it the
+  and as much on the GPU, about 5,500 Chinese characters), the next made
+  on a job while the last is half empty. Until made a character takes
+  about its room and shows nothing, and a screen laid out with it is laid
+  out again once it is there; one in no font draws as '?'; one that has
+  no width (a joiner, a mark of direction) draws nothing. A text's glyphs
+  are drawn page by page: a command a page. The editor gives it the
   system's fonts (`system_fonts.h`: on Windows Segoe UI, then YaHei, Yu
   Gothic, JhengHei, Malgun, the language's own first, then Segoe UI
-  Symbol), so a game ships none, and asks for all of a language's text,
+  Symbol; Leelawadee UI for Thai, Lao and Khmer), so a game ships none,
+  and asks for all of a language's text (64 KB of it a frame),
   the languages' names, a screen's text as it is loaded and all a voice
-  line's subtitles beforehand. Another language with other fonts first
+  line's subtitles beforehand. Which of Japan's, China's, Taiwan's or
+  Korea's comes first is the language's code (`ja`, `zh`, `zh_tw`, `ko`):
+  a game written in one of them names its language. Another language with other fonts first
   forgets what was made: Japan and China draw the same character
   differently. Not done: right to left scripts and those whose letters
   join (Arabic, Hebrew, Hindi).
 - **Text** (`ui::measure`, `Canvas::text`): UTF-8 read strictly (bad
   bytes, overlongs and surrogates as U+FFFD), kerned, line breaks, wrap at
   the last space within a width, or between two Chinese or Japanese
-  characters, but not before a mark that closes or after one that opens
+  characters, but not before a mark that closes or after one that opens,
+  nor beside a no-break space or a joiner; a space of no width (U+200B) is
+  a place to break in any script (Thai's words)
   (a word wider than it broken where it stops fitting), align left, centre or right, line spacing, outline and
   drop shadow. The baseline is snapped to a pixel.
 - **Canvas** (`ui::Canvas`): rectangles, frames, lines, images and text
@@ -13259,10 +13267,10 @@ and load, settings), which also route the real mouse and keys to screens.
   there nothing settles, so the pond's bakes are checked on a real GPU
   only.
 
-Known limits: one font, no scripts beyond Latin (no CJK, Arabic or
-Cyrillic yet: the atlas would grow, or glyphs be made on demand on a
-job); no colour emoji; text shaping is per character (no ligatures or
-GPOS beyond Basic Latin's kerning).
+Known limits: one typeface (with the system's fonts behind it for other
+alphabets); no colour emoji; text shaping is per character (no ligatures,
+no joined or right to left letters, no GPOS beyond the kerning of Basic
+Latin, Greek and Cyrillic).
 
 ## The editor's window (editor UI plan, piece 1)
 

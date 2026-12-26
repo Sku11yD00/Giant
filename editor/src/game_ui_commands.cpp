@@ -42,7 +42,7 @@ Json status_json(const GameUi& g) {
                 {"on_gpu", f->texture != 0},
                 {"pages", f->pages().size()},
                 {"added", f->put_count()},
-                {"to_come", f->wanted() + (g.glyphs() != nullptr ? g.glyphs()->in_flight() : 0)},
+                {"to_come", f->wanted() + (g.glyphs() != nullptr ? g.glyphs()->in_flight() : 0) + (g.asking() ? 1 : 0)},
                 {"missing", f->missing_count()},
                 {"no_room", f->no_room_count()}};
         Json files = Json::array();
@@ -123,7 +123,9 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
          "`name`, `layer`, `widgets`, `focused` button), how many `values`, `images` and queued `events`, last "
          "frame's `vertices`, "
          "`draw_calls` and `build_ms` (CPU), and its `font` (`glyphs`, `atlas` [width, height], `pixel_size` "
-         "the glyphs were made at, `on_gpu`) or `error`.",
+         "the glyphs were made at, `on_gpu`; every alphabet's letters are made as they are needed: `pages` of the "
+         "atlas, letters `added`, `to_come` (a screenshot right after a new text or language wants 0), `missing` "
+         "(in no font: drawn as '?'), `no_room`, `falls_back_on` the system's fonts, in order) or `error`.",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}},
          true,
          [&state](const Json&, CommandContext&) {
@@ -151,7 +153,7 @@ void register_game_ui_commands(ai::CommandRegistry& registry, EditorState& state
 
     add(registry,
         {"show_toast",
-         "Shows `text` (UTF-8, at most 256 bytes; Latin letters and common symbols, others as '?') at the "
+         "Shows `text` (UTF-8, at most 256 bytes; any alphabet the system has a font for but those read right to left) at the "
          "bottom of the game's UI for `seconds` (default 3, 0.1 to 30; the last half second fading), newest "
          "lowest, at most 4 at once. Shown when the game UI is (set_game_ui). View state. Returns get_game_ui.",
          Json{{"type", "object"},

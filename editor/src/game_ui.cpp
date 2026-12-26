@@ -64,9 +64,13 @@ bool GameUi::upload_page(usize page) {
     if (m_atlas.size() <= page) m_atlas.resize(page + 1);
     if (m_atlas[page].valid()) {
         const usize row = m_font->atlas_width();
+        bool taken = true;
         for (const ui::Font::Page::Rows& r : m_font->pages()[page].dirty) {
-            (void)m_device->write_texture(m_atlas[page], 0, r.from, {pixels.data() + r.from * row, (r.to - r.from) * row}); // (a refusal is logged by the device)
+            taken = m_device->write_texture(m_atlas[page], 0, r.from, {pixels.data() + r.from * row, (r.to - r.from) * row}) && taken;
         }
+        // (Not taken, no room for it this frame: again the next, for a second.)
+        if (!taken && ++m_refused < 60) return true;
+        m_refused = 0;
         m_font->clean(page);
         return true;
     }
@@ -76,9 +80,10 @@ bool GameUi::upload_page(usize page) {
     desc.format = rhi::Format::r8_unorm;
     desc.usage = rhi::TextureUsage::sampled;
     desc.name = "game UI font atlas";
-    m_atlas[page] = m_device->create_texture(desc, pixels);
+    // (The first as it is loaded; another is made empty before it is needed, and its rows written as they fill.)
+    m_atlas[page] = page == 0 ? m_device->create_texture(desc, pixels) : m_device->create_texture(desc);
     if (!m_atlas[page].valid()) return false;
-    m_font->clean(page);
+    if (page == 0) m_font->clean(page);
     (page == 0 ? m_font->texture : m_font->more_textures[page]) = rhi::ui_texture_id(m_atlas[page]);
     return true;
 }
@@ -86,9 +91,12 @@ bool GameUi::upload_page(usize page) {
 void GameUi::upload() {
     if (m_device == nullptr || m_font == nullptr || m_font->texture == 0 || m_page_failed) return;
     for (usize i = 0; i < m_font->pages().size(); ++i) {
-        if (!m_font->pages()[i].dirty.empty() && !upload_page(i)) {
+        const bool begun = i < m_atlas.size() && m_atlas[i].valid();
+        if (begun && m_font->pages()[i].dirty.empty()) continue;
+        if (!upload_page(i) || (!begun && !m_font->pages()[i].dirty.empty() && !upload_page(i))) {
             m_page_failed = true; // (its characters are not drawn; not tried each frame)
             log_error("editor", "the game UI: no room for more of its font");
+            return;
         }
     }
 }
@@ -101,16 +109,28 @@ void GameUi::after_draw(rhi::CommandList& cmd) {
 }
 
 void GameUi::follow_language(const Translations& translations, const world::Scene& scene) {
-    if (m_glyphs == nullptr || (translations.builds() == m_language_seen && translations.language() == m_language)) return;
+    if (m_glyphs == nullptr) return;
+    if (translations.builds() != m_language_seen || translations.language() != m_language) begin_language(translations, scene);
+    // (A long game's text is a million letters: some tens of thousands a frame, a fraction of a millisecond.)
+    if (m_asking == nullptr) return;
+    usize bytes = 0;
+    for (; m_asking_at != m_asking->end() && bytes < 65536; ++m_asking_at) {
+        ui::GlyphMaker::want(*m_font, m_asking_at->second);
+        bytes += m_asking_at->second.size() + 16;
+    }
+    if (m_asking_at == m_asking->end()) m_asking.reset();
+}
+
+void GameUi::begin_language(const Translations& translations, const world::Scene& scene) {
+    const bool other = translations.language() != m_language;
     m_language_seen = translations.builds();
     m_language = translations.language();
     m_glyphs->set_files(*m_font, system_fonts(m_language));
+    if (other && m_font->no_room_count() > 0) m_font->forget_put(); // (full of what the language before said)
     // The languages' names first (a player picks one by it), then all that this one says.
     for (const world::Language& l : scene.languages) ui::GlyphMaker::want(*m_font, l.name);
-    if (translations.strings() != nullptr) {
-        for (const auto& [key, text] : *translations.strings()) ui::GlyphMaker::want(*m_font, text);
-    }
-    m_font->make_room(m_font->wanted());
+    m_asking = translations.strings();
+    if (m_asking != nullptr) m_asking_at = m_asking->begin();
 }
 
 void GameUi::say(std::string speaker, std::shared_ptr<const audio::LipSync> sync, float rate) {

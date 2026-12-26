@@ -25,7 +25,6 @@
 #include <span>
 #include <string>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -39,6 +38,7 @@ struct Glyph {
     float advance = 0.0f; // at the atlas's pixel size
     bool empty = true;    // nothing to draw (a space)
     u8 page = 0;          // of the atlas
+    bool stand_in = false; // the fallback, for a character no font has or there was no room for
 };
 
 // A glyph made on another thread, on its way into a font (Font::put).
@@ -55,8 +55,9 @@ struct MadeGlyph {
 class FontFace {
 public:
     // `index`: which font of a collection. Null (and `error` set) if it cannot be read. Only for fonts the
-    // game ships or the system has: stb_truetype trusts its input.
+    // game ships or the system has: stb_truetype trusts its input (one cut short is refused).
     static std::shared_ptr<const FontFace> open(std::vector<u8> bytes, int index, std::string& error);
+    static std::shared_ptr<const FontFace> open(std::shared_ptr<const std::vector<u8>> bytes, int index, std::string& error);
     ~FontFace();
     FontFace(const FontFace&) = delete;
     FontFace& operator=(const FontFace&) = delete;
@@ -100,24 +101,31 @@ public:
     bool has(char32_t c) const;
 
     // Characters it is asked for and does not hold are noted, to be made (a GlyphMaker's).
-    void grow(bool on) { m_growing = on; }
+    void grow(bool on);
     // `c` will be shown later: noted behind those shown now.
     void want(char32_t c) const;
     // The next noted, those shown first: at most `most` more in `out`.
     void take_wanted(std::vector<char32_t>& out, usize most);
-    usize wanted() const { return m_wanted.size() + (m_later.size() - m_later_at); }
+    usize wanted() const { return m_wanted.size() + m_later_left; }
+    // Characters text was laid out with that are still to come (noted or being made).
+    usize shown_to_come() const { return m_shown_left; }
     // One made: into the atlas (or known to be in no font). False: no room left, it draws as the fallback.
     bool put(const MadeGlyph& made);
     // Chinese and Japanese characters are made this much finer than the rest: many thin strokes.
     static constexpr float k_wide_detail = 1.35f;
-    // Room for about `more` wide glyphs made now rather than in the middle of a frame.
-    void make_room(usize more);
+    // Another page will be needed soon: `pixels` (atlas_width * atlas_height zeros), made on another thread,
+    // is it. (With none ready `put` makes one itself, a millisecond of a frame.)
+    bool wants_page() const;
+    void add_page(std::vector<u8> pixels);
     // All that was put forgotten (another language's fonts): asked for anew as text shows it.
     void forget_put();
     // Characters put, those no font has, and those there was no room for.
     usize put_count() const { return m_put; }
     usize missing_count() const { return m_missing; }
     usize no_room_count() const { return m_no_room; }
+    // Raised when characters text was laid out with turned out to have other sizes than the room they had
+    // been given: what was laid out is to be laid out anew.
+    u64 changes() const { return m_changes; }
     static u64 pair_key(char32_t a, char32_t b) { return (static_cast<u64>(a) << 32) | static_cast<u64>(b); }
     // Its own outlines, and an em's height at the pixel size.
     const std::shared_ptr<const FontFace>& face() const { return m_face; }
@@ -139,7 +147,8 @@ public:
 
     u32 atlas_width() const { return m_width; }
     u32 atlas_height() const { return m_height; }
-    // Its pages, one byte a pixel, width * height each; `dirty`: the rows changed since clean().
+    // Its pages, one byte a pixel, width * height each; `dirty`: the rows changed since clean() (a new page has
+    // none: only the rows glyphs are put in are ever drawn from).
     static constexpr usize k_max_pages = 8;
     struct Page {
         std::vector<u8> pixels;
@@ -174,14 +183,18 @@ private:
     std::unordered_map<char32_t, Glyph> m_high;
     // Growing: what was put, what was asked for and is still to come (or never will), in the order noted.
     bool room_for(int w, int h, u8& page, int& x, int& y, Page::Rows& shelf);
-    void add_page();
     std::shared_ptr<const FontFace> m_face;
     float m_em = 0.0f;
     bool m_growing = false;
     std::unordered_map<char32_t, Glyph> m_more;
-    mutable std::unordered_set<char32_t> m_asked;
-    mutable std::vector<char32_t> m_wanted, m_later; // (m_later from m_later_at on)
+    // Of each code point (one that grows): not asked for; noted for later (in m_later); being made, not yet shown;
+    // laid out with its room before it came; settled (held, put, or known not to come).
+    enum class Stage : u8 { none, later, making, shown, settled };
+    mutable std::vector<Stage> m_stage;
+    mutable std::vector<char32_t> m_wanted, m_later; // (m_later from m_later_at on: those still at Stage::later)
+    mutable usize m_later_left = 0, m_shown_left = 0;
     usize m_later_at = 0;
+    u64 m_changes = 0;
     Glyph m_blank, m_wide_blank;
     usize m_put = 0, m_missing = 0, m_no_room = 0;
     int m_first_used = 0;       // the first page's rows it began with
@@ -199,6 +212,8 @@ private:
 // but breaks at its spaces).
 bool is_wide(char32_t c);
 bool breaks_beside(char32_t c);
+// Nothing to draw and no room to take: joiners, marks of direction, a byte order mark, which look an emoji has.
+bool has_no_width(char32_t c);
 
 // The default font's TTF bytes.
 std::span<const u8> default_font_ttf();

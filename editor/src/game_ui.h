@@ -172,6 +172,9 @@ public:
     void upload();
     void after_draw(rhi::CommandList& cmd);
     const ui::GlyphMaker* glyphs() const { return m_glyphs.get(); }
+    bool asking() const { return m_asking != nullptr; } // the language's text still being gone through
+    // Characters of what is shown that are still being made (a picture of it waits for them).
+    usize letters_to_come() const { return m_font != nullptr ? m_font->shown_to_come() : 0; }
 
     // Each frame: built for a `width` by `height` pixel target.
     void update(const EditorState& state, double seconds, float width, float height);
@@ -213,7 +216,12 @@ private:
     std::unique_ptr<ui::GlyphMaker> m_glyphs;
     u64 m_language_seen = ~u64{0}; // Translations::builds
     std::string m_language;
+    void begin_language(const Translations& translations, const world::Scene& scene);
     bool m_page_failed = false;
+    u32 m_refused = 0; // frames running that the device did not take what was changed
+    // The language's strings still to be asked for, some a frame.
+    std::shared_ptr<const ui::Values::Strings> m_asking;
+    ui::Values::Strings::const_iterator m_asking_at;
     bool upload_page(usize page);
     std::string m_error;
     ui::Canvas m_canvas;

@@ -392,9 +392,9 @@ GIANT_TEST("game ui: another language's letters made beforehand and drawn on the
         for (const ui::FontFile& f : windows_fonts(language, folder)) names += path_to_utf8(path_from_utf8(f.path).stem()) + " ";
         return names;
     };
-    GIANT_CHECK(order("") == "segoeui msyh YuGothM msjh malgun seguisym " && order("ru") == order("") && order("zh") == order(""));
+    GIANT_CHECK(order("") == "segoeui msyh YuGothM msjh malgun seguisym " && order("jp") == order("ja") && order("ru") == order("") && order("zh") == order(""));
     GIANT_CHECK(order("ja") == "segoeui YuGothM msyh msjh malgun seguisym " && order("ja_jp") == order("ja"));
-    GIANT_CHECK(order("zh_tw") == "segoeui msjh msyh YuGothM malgun seguisym " && order("zh_hant_hk") == order("zh_tw"));
+    GIANT_CHECK(order("zh_tw") == "segoeui msjh msyh YuGothM malgun seguisym " && order("zh_hant_hk") == order("zh_tw") && order("zh_hans_hk") == order("zh") && order("yue") == order("zh_tw"));
     GIANT_CHECK(order("ko") == "segoeui malgun msyh YuGothM msjh seguisym ");
     std::filesystem::remove(folder / "YuGothM.ttc");
     GIANT_CHECK(order("ja") == "segoeui meiryo msyh msjh malgun seguisym ");
@@ -446,7 +446,7 @@ GIANT_TEST("game ui: another language's letters made beforehand and drawn on the
     const auto settle = [&](const char* picked) {
         int frames = 0;
         do frame(picked);
-        while (game_ui.glyphs()->busy(*game_ui.font()) && ++frames < 20000);
+        while ((game_ui.asking() || game_ui.glyphs()->busy(*game_ui.font())) && ++frames < 20000);
         GIANT_CHECK(!game_ui.glyphs()->busy(*game_ui.font()));
     };
     // English: the other languages' names are made (a player picks one by it), before any is shown.

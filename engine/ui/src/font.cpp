@@ -55,7 +55,7 @@ std::vector<char32_t> charset() {
 // Text may ask for it to be made: not a control character, a lone surrogate or no character at all.
 bool may_be_drawn(char32_t c) {
     return c >= 0xA0 && c <= 0x10FFFF && !(c >= 0xD800 && c <= 0xDFFF) && c != 0xFFFD && (c & 0xFFFE) != 0xFFFE &&
-           !(c >= 0xE000 && c <= 0xF8FF);
+           !(c >= 0xE000 && c <= 0xF8FF) && !has_no_width(c);
 }
 
 // Squared distances (Felzenszwalb and Huttenlocher): each of `n` values, `step` apart, becomes the least of
@@ -118,8 +118,33 @@ bool breaks_beside(char32_t c) {
     return is_wide(c) && !(c >= 0x1100 && c <= 0x115F) && !(c >= 0x3130 && c <= 0x318F) && !(c >= 0xAC00 && c <= 0xD7A3);
 }
 
+bool has_no_width(char32_t c) {
+    return c == 0xAD || (c >= 0x200B && c <= 0x200F) || (c >= 0x202A && c <= 0x202E) || (c >= 0x2060 && c <= 0x206F) || c == 0xFEFF ||
+           (c >= 0xFE00 && c <= 0xFE0F) || (c >= 0xE0000 && c <= 0xE0FFF);
+}
+
+namespace {
+
+// Whether each table the font at `offset` names lies within the file: one cut short is refused, not read past its end.
+bool tables_within(const std::vector<u8>& bytes, int offset) {
+    if (offset < 0 || static_cast<usize>(offset) + 12 > bytes.size()) return false;
+    const auto word = [&](usize i) {
+        return (u64{bytes[i]} << 24) | (u64{bytes[i + 1]} << 16) | (u64{bytes[i + 2]} << 8) | u64{bytes[i + 3]};
+    };
+    const usize at = static_cast<usize>(offset);
+    const usize tables = usize{bytes[at + 4]} * 256 + bytes[at + 5];
+    if (at + 12 + tables * 16 > bytes.size()) return false;
+    for (usize i = 0; i < tables; ++i) {
+        const usize entry = at + 12 + i * 16;
+        if (word(entry + 8) + word(entry + 12) > bytes.size()) return false;
+    }
+    return true;
+}
+
+} // namespace
+
 struct FontFace::Data {
-    std::vector<u8> bytes;
+    std::shared_ptr<const std::vector<u8>> bytes;
     stbtt_fontinfo info{};
 };
 
@@ -127,16 +152,20 @@ FontFace::FontFace() : m_data(std::make_unique<Data>()) {}
 FontFace::~FontFace() = default;
 
 std::shared_ptr<const FontFace> FontFace::open(std::vector<u8> bytes, int index, std::string& error) {
+    return open(std::make_shared<const std::vector<u8>>(std::move(bytes)), index, error);
+}
+
+std::shared_ptr<const FontFace> FontFace::open(std::shared_ptr<const std::vector<u8>> bytes, int index, std::string& error) {
     error.clear();
-    if (bytes.size() < 12 || bytes.size() > (256u << 20)) {
+    if (bytes == nullptr || bytes->size() < 12 || bytes->size() > (256u << 20)) {
         error = "not a font";
         return nullptr;
     }
     std::shared_ptr<FontFace> face(new FontFace());
     Data& d = *face->m_data;
     d.bytes = std::move(bytes);
-    const int offset = stbtt_GetFontOffsetForIndex(d.bytes.data(), std::max(index, 0));
-    if (offset < 0 || static_cast<usize>(offset) + 12 > d.bytes.size() || stbtt_InitFont(&d.info, d.bytes.data(), offset) == 0) {
+    const int offset = stbtt_GetFontOffsetForIndex(d.bytes->data(), std::max(index, 0));
+    if (!tables_within(*d.bytes, offset) || stbtt_InitFont(&d.info, d.bytes->data(), offset) == 0) {
         error = "not a font (TrueType or OpenType)";
         return nullptr;
     }
@@ -350,7 +379,8 @@ std::unique_ptr<Font> Font::load(std::span<const u8> ttf, std::string& error, co
     height = std::min(height, k_max_height);
     f.m_width = desc.atlas_width;
     f.m_height = height;
-    f.add_page();
+    f.add_page(std::vector<u8>(static_cast<usize>(f.m_width) * f.m_height, 0));
+    f.m_pages[0].dirty.push_back({0, f.m_height});
     f.m_first_used = f.m_pages[0].used = used;
     const auto put = [&](int x, int y, u8 a) {
         f.m_pages[0].pixels[static_cast<usize>(y) * f.m_width + static_cast<usize>(x)] = a;
@@ -443,30 +473,56 @@ const Glyph& Font::glyph(char32_t c) const {
     if (!m_growing || !may_be_drawn(c)) return m_fallback;
     const auto more = m_more.find(c);
     if (more != m_more.end()) return more->second;
-    if (m_asked.insert(c).second) m_wanted.push_back(c);
+    Stage& stage = m_stage[c];
+    if (stage != Stage::shown) {
+        if (stage == Stage::later) --m_later_left; // (shown now: before those only noted)
+        if (stage != Stage::making) m_wanted.push_back(c);
+        stage = Stage::shown;
+        ++m_shown_left;
+    }
     return is_wide(c) ? m_wide_blank : m_blank;
 }
 
+void Font::grow(bool on) {
+    m_growing = on;
+    if (!on || !m_stage.empty()) return;
+    m_stage.assign(0x110000, Stage::none);
+    for (const auto& [c, g] : m_high) m_stage[c] = Stage::settled;
+}
+
 void Font::want(char32_t c) const {
-    if (!m_growing || !may_be_drawn(c) || c < k_low || m_high.count(c) != 0) return;
-    if (m_asked.insert(c).second) m_later.push_back(c);
+    if (!m_growing || c < k_low || !may_be_drawn(c) || m_stage[c] != Stage::none) return;
+    m_stage[c] = Stage::later;
+    m_later.push_back(c);
+    ++m_later_left;
 }
 
 void Font::take_wanted(std::vector<char32_t>& out, usize most) {
     const usize now = std::min(most, m_wanted.size());
     out.insert(out.end(), m_wanted.begin(), m_wanted.begin() + static_cast<std::ptrdiff_t>(now));
     m_wanted.erase(m_wanted.begin(), m_wanted.begin() + static_cast<std::ptrdiff_t>(now));
-    for (usize left = most - now; left > 0 && m_later_at < m_later.size(); --left) out.push_back(m_later[m_later_at++]);
+    for (usize left = most - now; left > 0 && m_later_at < m_later.size();) {
+        const char32_t c = m_later[m_later_at++];
+        if (m_stage[c] != Stage::later) continue; // (shown since: it went before)
+        m_stage[c] = Stage::making;
+        out.push_back(c);
+        --m_later_left;
+        --left;
+    }
     if (m_later_at == m_later.size()) {
         m_later.clear();
         m_later_at = 0;
     }
 }
 
-void Font::add_page() {
+bool Font::wants_page() const {
+    return m_growing && m_pages.size() < k_max_pages && static_cast<u32>(m_pages.back().used) * 2 > m_height;
+}
+
+void Font::add_page(std::vector<u8> pixels) {
+    if (m_pages.size() >= k_max_pages || pixels.size() != static_cast<usize>(m_width) * m_height) return;
     Page p;
-    p.pixels.assign(static_cast<usize>(m_width) * m_height, 0);
-    p.dirty.push_back({0, m_height}); // (all of it: its texture is new)
+    p.pixels = std::move(pixels);
     m_pages.push_back(std::move(p));
 }
 
@@ -484,7 +540,7 @@ bool Font::room_for(int w, int h, u8& page, int& x, int& y, Page::Rows& shelf_ro
     for (usize i = 0;; ++i) {
         if (i == m_pages.size()) {
             if (m_pages.size() >= k_max_pages) break;
-            add_page();
+            add_page(std::vector<u8>(static_cast<usize>(m_width) * m_height, 0));
         }
         Page& p = m_pages[i];
         // The lowest shelf it fits on without wasting a quarter of it; else a new one.
@@ -495,6 +551,9 @@ bool Font::room_for(int w, int h, u8& page, int& x, int& y, Page::Rows& shelf_ro
         if (best != nullptr) return take(i, *best);
         const int shelf = std::min((h + 3) / 4 * 4, height - p.used);
         if (shelf >= h) {
+            // (Emptied: what was put there before forget_put.)
+            std::fill_n(p.pixels.begin() + static_cast<std::ptrdiff_t>(static_cast<usize>(p.used) * m_width),
+                        static_cast<usize>(shelf) * m_width, u8{0});
             p.shelves.push_back({p.used, shelf, 0});
             p.used += shelf;
             return take(i, p.shelves.back());
@@ -509,23 +568,27 @@ bool Font::room_for(int w, int h, u8& page, int& x, int& y, Page::Rows& shelf_ro
     return false;
 }
 
-void Font::make_room(usize more) {
-    const float side = (m_em + 2.0f * static_cast<float>(m_desc.spread)) * k_wide_detail;
-    const float per_page = 0.85f * static_cast<float>(m_width) * static_cast<float>(m_height) / (side * side);
-    const usize pages = static_cast<usize>(std::ceil(static_cast<float>(m_put + more + 400) / per_page));
-    while (m_pages.size() < std::min(pages, k_max_pages)) add_page();
-}
-
 bool Font::put(const MadeGlyph& made) {
-    if (made.c < k_low || m_high.count(made.c) != 0) return true;
-    m_asked.insert(made.c);
+    if (!m_growing || made.c < k_low || made.c > 0x10FFFF || m_stage[made.c] == Stage::settled) return true;
+    const bool was_shown = m_stage[made.c] == Stage::shown;
+    if (was_shown) --m_shown_left;
+    if (m_stage[made.c] == Stage::later) --m_later_left;
+    m_stage[made.c] = Stage::settled;
     Glyph& g = m_more[made.c];
     g = m_fallback;
+    g.stand_in = true;
+    // Text laid out with the room it was given before: right only if that was its size.
+    const auto laid_out_as = [&](float advance, bool kerned) {
+        const float room = (is_wide(made.c) ? m_wide_blank : m_blank).advance;
+        if (was_shown && (kerned || std::fabs(advance - room) > 0.001f * m_em)) ++m_changes;
+    };
     if (!made.found) {
         ++m_missing;
+        laid_out_as(g.advance, false);
         return true;
     }
     if (made.glyph.empty) {
+        laid_out_as(made.glyph.advance, !made.kerning.empty());
         g = made.glyph;
         ++m_put;
         return true;
@@ -536,6 +599,7 @@ bool Font::put(const MadeGlyph& made) {
     if (made.w <= 0 || made.h <= 0 || made.distance.size() != static_cast<usize>(made.w) * static_cast<usize>(made.h) ||
         !room_for(made.w + k_gap, made.h + k_gap, page, x, y, rows)) {
         ++m_no_room;
+        laid_out_as(g.advance, false);
         return false;
     }
     Page& p = m_pages[page];
@@ -546,6 +610,7 @@ bool Font::put(const MadeGlyph& made) {
     if (std::none_of(p.dirty.begin(), p.dirty.end(), [&](const Page::Rows& r) { return r.from <= rows.from && r.to >= rows.to; })) {
         p.dirty.push_back(rows);
     }
+    laid_out_as(made.glyph.advance, !made.kerning.empty());
     g = made.glyph;
     g.page = page;
     const float iw = 1.0f / static_cast<float>(m_width), ih = 1.0f / static_cast<float>(m_height);
@@ -562,33 +627,30 @@ bool Font::put(const MadeGlyph& made) {
 
 void Font::forget_put() {
     m_more.clear();
-    m_asked.clear();
+    if (!m_stage.empty()) {
+        std::fill(m_stage.begin(), m_stage.end(), Stage::none);
+        for (const auto& [c, g] : m_high) m_stage[c] = Stage::settled;
+    }
     m_wanted.clear();
     m_later.clear();
-    m_later_at = 0;
+    m_later_at = m_later_left = m_shown_left = 0;
+    ++m_changes;
     m_put = m_missing = m_no_room = 0;
     for (const u64 key : m_put_kerning) m_kerning.erase(key);
     m_put_kerning.clear();
     for (usize i = 0; i < m_pages.size(); ++i) {
         Page& p = m_pages[i];
-        const int keep = i == 0 ? m_first_used : 0;
-        if (p.used <= keep) continue;
-        // (Emptied: what is put where a wider one was has nothing beside it.)
-        std::fill(p.pixels.begin() + static_cast<std::ptrdiff_t>(static_cast<usize>(keep) * m_width),
-                  p.pixels.begin() + static_cast<std::ptrdiff_t>(static_cast<usize>(p.used) * m_width), u8{0});
-        const Page::Rows emptied{static_cast<u32>(keep), static_cast<u32>(p.used)};
-        std::erase_if(p.dirty, [&](const Page::Rows& r) { return r.from >= emptied.from && r.to <= emptied.to; });
-        p.dirty.push_back(emptied);
+        // (Its pixels stay, drawn by nothing, until a shelf is begun over them.)
         p.shelves.clear();
-        p.used = keep;
+        p.used = i == 0 ? m_first_used : 0;
     }
 }
 
 bool Font::has(char32_t c) const {
     if (c < k_low) return m_held[c];
     if (m_high.count(c) != 0) return true;
-    const auto more = m_more.find(c); // (not one that draws as the fallback)
-    return more != m_more.end() && !(more->second.u0 == m_fallback.u0 && more->second.v0 == m_fallback.v0 && !more->second.empty);
+    const auto more = m_more.find(c);
+    return more != m_more.end() && !more->second.stand_in;
 }
 
 float Font::kerning(char32_t a, char32_t b) const {

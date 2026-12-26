@@ -101,6 +101,12 @@ private:
     std::vector<rhi::UiDrawCommand> m_commands;
     std::vector<Rect> m_clips;
     Shade m_last;
+    // A glyph's quad on another page than the text's first, put off till after it (glyphs').
+    struct Apart {
+        u8 page = 0;
+        float x0 = 0.0f, y0 = 0.0f, x1 = 0.0f, y1 = 0.0f, u0 = 0.0f, v0 = 0.0f, u1 = 0.0f, v1 = 0.0f;
+    };
+    std::vector<Apart> m_apart;
 };
 
 } // namespace giant::ui

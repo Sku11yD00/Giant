@@ -3,7 +3,8 @@
 // other font files that has the character (Chinese, Japanese and Korean are
 // in none a game would build in: each is several megabytes). The files are
 // read there too, each when a character first gets as far as it. The frame
-// only hands characters over and copies finished glyphs in, a few at a time.
+// only hands characters over and copies finished glyphs in, a few at a time;
+// another page of the atlas is made there too, before the last one is full.
 #pragma once
 
 #include "giant/core/jobs.h"
@@ -24,7 +25,7 @@ struct FontFile {
 
 class GlyphMaker {
 public:
-    // `jobs` outlives it.
+    // `jobs` outlives it. For one font: the last set_files was given.
     explicit GlyphMaker(JobSystem& jobs);
     ~GlyphMaker(); // (waits for the few being made)
     GlyphMaker(const GlyphMaker&) = delete;
@@ -54,6 +55,7 @@ private:
     std::vector<FontFile> m_files;
     std::shared_ptr<Shared> m_shared;
     usize m_in_flight = 0; // jobs of m_shared
+    bool m_page_coming = false;
     std::vector<char32_t> m_next;
     std::vector<std::vector<MadeGlyph>> m_done;
 };

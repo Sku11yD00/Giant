@@ -764,7 +764,7 @@ void Screen::lay_out(const Font& font, const Values& values, Vec2 size, float sc
     // Nothing changed: as it was (its text still counted).
     const bool same_reads = std::all_of(m_reads.begin(), m_reads.end(),
                                         [&](const auto& r) { return values.generation(r.first) == r.second; });
-    if (!m_dirty && m_font == &font && m_values == &values && same_reads && m_size.x == size.x && m_size.y == size.y &&
+    if (!m_dirty && m_font == &font && m_font_changes == font.changes() && m_values == &values && same_reads && m_size.x == size.x && m_size.y == size.y &&
         m_origin.x == origin.x && m_origin.y == origin.y && m_scale == scale && m_budget == budget) {
         if (text_budget != nullptr) *text_budget -= std::min(*text_budget, m_text_bytes);
         return;
@@ -775,6 +775,7 @@ void Screen::lay_out(const Font& font, const Values& values, Vec2 size, float sc
     m_text_bytes = l.used;
     if (text_budget != nullptr) *text_budget -= std::min(*text_budget, m_text_bytes);
     m_font = &font;
+    m_font_changes = font.changes();
     m_values = &values;
     m_dirty = false;
     std::sort(l.read.begin(), l.read.end());

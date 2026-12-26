@@ -2064,7 +2064,8 @@ int run(const Options& options) {
                 if (state.scene_stats.gi) busy += state.scene_stats.gi_waiting;
                 cutscene_export.settle(busy);
                 // (A larger picture waits for the finer clusters it asks for too, and shadows' pages.)
-                large_photo.settle(busy + state.scene_stats.waiting + state.scene_stats.streamed_in + state.scene_stats.shadow_waiting,
+                large_photo.settle(busy + state.scene_stats.waiting + state.scene_stats.streamed_in + state.scene_stats.shadow_waiting +
+                                       (large_photo.job().ui ? game_ui.letters_to_come() : 0),
                                    static_cast<double>(delta));
             }
             // (A player that travelled is held where it was put until the world there is in.)
