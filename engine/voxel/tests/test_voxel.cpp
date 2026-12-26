@@ -393,6 +393,7 @@ GIANT_TEST("voxel: trees and cut-outs carry the leaf bit, walls do not, colours 
         BrickBuilder builder;
         builder.reset(0.5f);
         builder.set_canopy(canopy, leaves, bare);
+        builder.set_airy(canopy);
         // (Enough layers of a cut-out to fill every voxel it is in.)
         for (int i = 0; i < 12; ++i) builder.add_triangle(a, b, c, green, stand_in, coverage);
         return builder.build().voxels[voxel_index(1, 1, 1)];
@@ -417,6 +418,7 @@ GIANT_TEST("voxel: trees and cut-outs carry the leaf bit, walls do not, colours 
         builder.reset(0.5f);
         builder.add_triangle(a, b, c, green, roof, 1.0f, {}, !roof);
         builder.set_canopy(roof, roof);
+        builder.set_airy(roof);
         for (int i = 0; i < 12; ++i) builder.add_triangle(a, b, c, green, true, roof ? 1.0f : 0.5f);
         const Brick brick = builder.build();
         const u32 v = brick.voxels[voxel_index(1, 1, 1)];

@@ -1223,8 +1223,13 @@ struct ShelterPush {
     float x;    // the cells' lowest corner, camera-relative
     float y;
     float z;
+    u32 before; // read descriptor: the cells as the last frame left them
+    i32 moved_x; // their corner now less their corner then, in cells
+    i32 moved_y;
+    i32 moved_z;
+    u32 turn;   // which of k_shelter_turns groups of cells is asked again this frame (k_shelter_turns: all)
 };
-static_assert(sizeof(ShelterPush) == 24);
+static_assert(sizeof(ShelterPush) == 44);
 
 // sky.slang's SkyPush (all its passes).
 struct SkyPush {

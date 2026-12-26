@@ -8,6 +8,10 @@
 // or an eave keeps its haze, and a room with a window does not. Trees are no roof (k_no_leaves):
 // a wood keeps its haze, its crowns shade it as they did.
 //
+// Only an eighth of the cells (k_shelter_turns, whole groups of threads) is asked again each frame, and
+// those come new into reach as the camera moves; the others keep their answer (a wide shed in a dense wood
+// took 7 ms asked whole, PC 2026-12-26). Nothing is blended: a door opened shows within 8 frames.
+//
 // Out (two channels, weighted for the linear filter): r: open * known, g: known (0: a cell in the
 // ground, a wall or a slab, which says nothing of the air beside it).
 //
@@ -22,9 +26,15 @@ struct ShelterPush {
     float x;     // the cells' lowest corner, camera-relative
     float y;
     float z;
+    uint before;  // read descriptor: the cells as the last frame left them
+    int moved_x;  // their corner now less their corner then, in cells
+    int moved_y;
+    int moved_z;
+    uint turn;    // which of k_shelter_turns groups of cells is asked again this frame (k_shelter_turns: all)
 };
 ConstantBuffer<ShelterPush> push : register(b0);
 
+static const uint k_shelter_turns = 8; // (renderer.cpp's of the same name)
 static const float k_shelter_reach = 40.0; // metres a way out must be free
 static const float k_shelter_roof = 400.0; // how high a roof is looked for
 static const float k_shelter_floor = 60.0; // and how deep what a room stands on
@@ -50,8 +60,16 @@ bool free_way(VoxelWorld w, float3 p, float3 dir, float reach, out float met, ou
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
-void cs_air_shelter(uint3 id : SV_DispatchThreadID) {
+void cs_air_shelter(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID) {
     if (id.x >= k_shelter_cells * k_shelter_layers || id.y >= k_shelter_cells) {
+        return;
+    }
+    const uint3 cell = uint3(id.x % k_shelter_cells, id.x / k_shelter_cells, id.y);
+    const int3 was = int3(cell) + int3(push.moved_x, push.moved_y, push.moved_z);
+    if (push.turn < k_shelter_turns && (group.x + 3u * group.y) % k_shelter_turns != push.turn && all(was >= int3(0, 0, 0)) &&
+        all(was < int3(k_shelter_cells, k_shelter_layers, k_shelter_cells))) {
+        write_texture(push.target)[id.xy] =
+            read_texture(push.before).Load(int3(was.y * int(k_shelter_cells) + was.x, was.z, 0));
         return;
     }
     const Sky s = load_sky(push.params, push.params_offset);
@@ -65,7 +83,6 @@ void cs_air_shelter(uint3 id : SV_DispatchThreadID) {
     w.stand_ins = k_no_leaves; // everything else shelters
     w.lamps = 0u;
     w.lamps_on = 0u;
-    const uint3 cell = uint3(id.x % k_shelter_cells, id.x / k_shelter_cells, id.y);
     const float3 p = float3(push.x, push.y, push.z) + float3(cell) + k_shelter_at;
     float open = 1.0;
     float known = 1.0;

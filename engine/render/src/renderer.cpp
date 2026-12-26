@@ -367,6 +367,7 @@ constexpr u32 k_fog_light_height = 90;
 constexpr u32 k_fog_light_slices = 64;
 constexpr u32 k_shelter_cells = 32;  // its k_shelter_cells, k_shelter_layers
 constexpr u32 k_shelter_layers = 12;
+constexpr u32 k_shelter_turns = 8;   // and k_shelter_turns
 constexpr u32 k_zone_fog_width = 256; // its k_zone_fog_width, _height, _marks
 constexpr u32 k_zone_fog_height = 144;
 constexpr u32 k_zone_fog_marks = 48;
@@ -593,7 +594,7 @@ Renderer::~Renderer() {
                                       m_histogram_readback[2]}) {
         m_device.destroy(b);
     }
-    for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_cloud_noise, m_cloud_stir[0], m_cloud_stir[1], m_cloud_shadow, m_clouds_a, m_clouds_raw, m_clouds_raw_b, m_clouds_b, m_shelter, m_cover, m_cover_falling, m_shore[0], m_shore[1], m_chop_move[0][0], m_chop_move[0][1], m_chop_move[0][2], m_chop_move[1][0], m_chop_move[1][1], m_chop_move[1][2], m_chop_move[2][0], m_chop_move[2][1], m_chop_move[2][2], m_chop_lean[0][0], m_chop_lean[0][1], m_chop_lean[0][2], m_chop_lean[1][0], m_chop_lean[1][1], m_chop_lean[1][2], m_chop_lean[2][0], m_chop_lean[2][1], m_chop_lean[2][2], m_ripples[0], m_ripples[1], m_foam_pattern, m_sea_ice[0], m_sea_ice[1], m_sky_multi,
+    for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_cloud_noise, m_cloud_stir[0], m_cloud_stir[1], m_cloud_shadow, m_clouds_a, m_clouds_raw, m_clouds_raw_b, m_clouds_b, m_shelter[0], m_shelter[1], m_cover, m_cover_falling, m_shore[0], m_shore[1], m_chop_move[0][0], m_chop_move[0][1], m_chop_move[0][2], m_chop_move[1][0], m_chop_move[1][1], m_chop_move[1][2], m_chop_move[2][0], m_chop_move[2][1], m_chop_move[2][2], m_chop_lean[0][0], m_chop_lean[0][1], m_chop_lean[0][2], m_chop_lean[1][0], m_chop_lean[1][1], m_chop_lean[1][2], m_chop_lean[2][0], m_chop_lean[2][1], m_chop_lean[2][2], m_ripples[0], m_ripples[1], m_foam_pattern, m_sea_ice[0], m_sea_ice[1], m_sky_multi,
                                        m_sky_aerial, m_sky_aerial_through, m_sky_ambient, m_air_light, m_zone_fog[0], m_zone_fog[1], m_aurora_map}) {
         m_device.destroy(t);
     }
@@ -10130,7 +10131,10 @@ bool Renderer::ensure_sky_targets() {
     make(m_cloud_shadow, k_cloud_shadow_size, k_cloud_shadow_size, rhi::Format::rgba16_float, "cloud shadows");
     make(m_cover, k_cover_size, k_cover_size, rhi::Format::r32_float, "weather: cover from above");
     make(m_cover_falling, k_cover_size, k_cover_size, rhi::Format::r32_float, "weather: cover from above, with big bodies");
-    make(m_shelter, k_shelter_cells * k_shelter_layers, k_shelter_cells, rhi::Format::rgba16_float, "weather: how open the air is");
+    for (rhi::TextureHandle& t : m_shelter) {
+        if (!t.valid()) m_shelter_held = false;
+        make(t, k_shelter_cells * k_shelter_layers, k_shelter_cells, rhi::Format::rgba16_float, "weather: how open the air is");
+    }
     const u32 hw = std::max((m_width + 1) / 2, 1u);
     const u32 hh = std::max((m_height + 1) / 2, 1u);
     make(m_clouds_a, hw, hh, rhi::Format::rgba16_float, "clouds: light");
@@ -10158,7 +10162,7 @@ bool Renderer::ensure_sky_targets() {
     }
     make(m_aurora_map, k_aurora_map_size, k_aurora_map_size + k_aurora_soft_size, rhi::Format::rgba16_float, "sky: aurora");
     make(m_sky_ambient, 9, 1, rhi::Format::rgba16_float, "sky: its light from all round");
-    if (!m_sky_view.valid() || !m_cloud_map.valid() || !m_cloud_noise.valid() || !m_cloud_shadow.valid() || !m_cover.valid() || !m_cover_falling.valid() || !m_shelter.valid() || !m_clouds_a.valid() ||
+    if (!m_sky_view.valid() || !m_cloud_map.valid() || !m_cloud_noise.valid() || !m_cloud_shadow.valid() || !m_cover.valid() || !m_cover_falling.valid() || !m_shelter[0].valid() || !m_shelter[1].valid() || !m_clouds_a.valid() ||
         !m_clouds_b.valid() || !m_clouds_raw.valid() || !m_clouds_raw_b.valid() || !m_sky_multi.valid() || !m_sky_aerial.valid() || !m_sky_aerial_through.valid() ||
         !m_sky_ambient.valid() || !m_air_light.valid() || !m_zone_fog[0].valid() || !m_zone_fog[1].valid() || !m_aurora_map.valid()) {
         m_sky_failed = true;
@@ -10565,7 +10569,10 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     p.shelter[0] = into(cam.x, k_shelter_cells * 0.5);
     p.shelter[1] = into(cam.y, k_shelter_layers / 3.0);
     p.shelter[2] = into(cam.z, k_shelter_cells * 0.5);
-    p.shelter[3] = m_shelter_on ? static_cast<float>(m_device.read_descriptor(m_shelter)) : -1.0f;
+    if (m_shelter_on) m_shelter_now ^= 1u;
+    const bool shelter_held = m_shelter_held;
+    m_shelter_held = false; // (until this frame's are made)
+    p.shelter[3] = m_shelter_on ? static_cast<float>(m_device.read_descriptor(m_shelter[m_shelter_now])) : -1.0f;
     params = cmd.upload(bytes_of_one(p));
     if (params.data == nullptr) {
         m_air_light_on = false;
@@ -10723,12 +10730,28 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
         shelter.x = -p.shelter[0];
         shelter.y = -p.shelter[1];
         shelter.z = -p.shelter[2];
-        cmd.barrier(m_shelter, rhi::ResourceState::shader_write);
+        const std::array<double, 3> corner{std::round(cam.x - p.shelter[0]), std::round(cam.y - p.shelter[1]),
+                                           std::round(cam.z - p.shelter[2])};
+        const auto moved = [&](usize axis) {
+            return static_cast<i32>(std::clamp(corner[axis] - m_shelter_corner[axis], -1024.0, 1024.0));
+        };
+        shelter.moved_x = moved(0);
+        shelter.moved_y = moved(1);
+        shelter.moved_z = moved(2);
+        shelter.turn = shelter_held ? m_shelter_turn : k_shelter_turns;
+        m_shelter_turn = (m_shelter_turn + 1) % k_shelter_turns;
+        m_shelter_corner = corner;
+        const rhi::TextureHandle before = m_shelter[m_shelter_now ^ 1u];
+        const rhi::TextureHandle now = m_shelter[m_shelter_now];
+        cmd.barrier(before, rhi::ResourceState::shader_read);
+        cmd.barrier(now, rhi::ResourceState::shader_write);
         cmd.set_pipeline(m_shelter_pass);
-        shelter.target = m_device.write_descriptor(m_shelter);
+        shelter.before = m_device.read_descriptor(before);
+        shelter.target = m_device.write_descriptor(now);
         cmd.push(shelter);
         cmd.dispatch(groups(k_shelter_cells * k_shelter_layers), groups(k_shelter_cells));
-        cmd.barrier(m_shelter, rhi::ResourceState::shader_read);
+        cmd.barrier(now, rhi::ResourceState::shader_read);
+        m_shelter_held = true;
         cmd.end_timing();
     }
     if (clouds) {

@@ -179,7 +179,7 @@ try:
     say("wood: kept out %.2f, let in %.2f stops; air shelter %.3f ms" % (got["kept"], got["let"], passes.get("air shelter", 0.0)))
     check(f"wood: {got['kept']:.2f} stops, {got['let']:.2f} as it was", abs(got["kept"] - got["let"]) < 0.1)
     check("wood: the air shelter takes %.3f ms (1 at most)" % passes.get("air shelter", 0.0), passes.get("air shelter", 0.0) < 1.0)
-    # The dearest there is: a wide roof on posts in that wood, every cell under it looking out through the trees.
+    # The dearest there is: a wide roof over that wood, every cell under it looking out through the trees.
     t("create_entity", {"name": "shed", "shape": "cube", "position": [1.0, G + 9.0, 1.0], "scale": [30.0, 0.4, 30.0],
                         "base_color": [0.4, 0.3, 0.2]})
     time.sleep(4.0)

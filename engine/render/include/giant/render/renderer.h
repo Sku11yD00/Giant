@@ -3649,7 +3649,12 @@ private:
     bool m_stir_kept = false;
     double m_stir_until = -1.0;
     rhi::TextureHandle m_cloud_shadow; // rgba16_float, sunlight through the clouds over the ground
-    rhi::TextureHandle m_shelter;      // rgba16_float, how open the air round the camera is (air_shelter.slang)
+    // rgba16_float, how open the air round the camera is (air_shelter.slang): this frame's (m_shelter_now) and the last's.
+    std::array<rhi::TextureHandle, 2> m_shelter;
+    u32 m_shelter_now = 0;
+    u32 m_shelter_turn = 0;            // of the cells asked again a frame
+    std::array<double, 3> m_shelter_corner{}; // the last frame's cells' lowest corner (whole metres)
+    bool m_shelter_held = false;       // the last frame's are there to go on from
     bool m_shelter_on = false;         // made this frame
     rhi::TextureHandle m_cover;        // r32_float, camera-relative height of what is on top (rain and snow)
     rhi::TextureHandle m_cover_falling; // the same with big bodies in it (what falls stops at a giant overhead too)

@@ -253,6 +253,7 @@ void BrickBuilder::reset(float voxel_size, u32 seed) {
     m_seed = seed;
     m_touched = 0;
     m_canopy = false;
+    m_airy = false;
     m_leaves = false;
     m_bare = false;
     m_brick_leaves = 0.0f;
@@ -297,7 +298,7 @@ void BrickBuilder::add(u32 index, const Vec3& color, const Vec3& normal, float c
         part.cover += cover; // its share of the voxel's plan, whole triangles too
     } else if (coverage >= 1.0f) {
         part.solid = true;
-        part.hard = part.hard || !m_canopy;
+        part.hard = part.hard || !m_airy;
     } else {
         part.cover += cover;
     }
@@ -468,7 +469,7 @@ u32 BrickBuilder::add_point(const Vec3& at, u32 triangles, float area, const Vec
     }
     if (coverage >= 1.0f) {
         part.solid = true;
-        part.hard = part.hard || !m_canopy;
+        part.hard = part.hard || !m_airy;
     } else {
         part.cover += cover;
     }
