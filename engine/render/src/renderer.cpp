@@ -2736,7 +2736,7 @@ bool Renderer::ensure_post_targets() {
     if (!ok && !m_post_logged) {
         // Tried again with the next resize.
         m_post_logged = true;
-        log_error("render", "could not create bloom's, ambient occlusion's, contact shadows', terrain layers' or particles' textures (out of GPU memory?)");
+        log_error("render", "could not create bloom's, ambient occlusion's, the sun's or contact shadows', terrain layers' or particles' textures (out of GPU memory?)");
     }
     return ok;
 }
@@ -7800,7 +7800,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     extras.bounce_on = half_bounce ? 1u : 0u;
     m_stats.half_size_bounce = half_bounce;
     // The sun's shadows likewise (in the shadow views it hands on how its lookup went).
-    const bool sun_pass = m_shadows_on && lit_view;
+    // (No memory for its texture: the sun with no shadows on it, until the next size.)
+    const bool sun_pass = m_shadows_on && lit_view && m_sun_shadow.valid();
     extras.sun = sun_pass ? m_device.read_descriptor(m_sun_shadow) : data.frame.descriptor;
     extras.sun_on = sun_pass ? 1u : 0u;
     m_stats.sun_pass = sun_pass;

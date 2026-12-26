@@ -2145,7 +2145,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 const float3 world = dir * t;
                 const float3 vn = seen_normal(packed, dir);
                 const float far_pixel = t * 2.0 / max(f.p11 * f.height, 1e-6);
-                // (The lean shading's 4 taps: a far wood's shadows are coarse texels already.)
+                // (The frame's own shading, 4 taps: a far wood's shadows are coarse texels already.)
                 float sun = sun_visibility(extras.shadows, world, vn, f.sun_direction.xyz, far_pixel * shown_pixels(f), !g_lean, !g_lean);
                 if (sky_on) {
                     sun *= cloud_shadow(sky, world);
@@ -2764,7 +2764,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     if (shadow_view_on) {
         o.radiance = float4(shadow_seen, 0.0); // (as written: no exposure, bloom or tone curve)
     }
-    if (scatter_strength > 0.0) {
+    if (scatter_strength > 0.0 && !shadow_view_on) {
         o.subsurface = float4(min(spread_light * through, float3(60000.0, 60000.0, 60000.0)), scatter);
     }
     const float screen_weight =
@@ -3380,7 +3380,7 @@ void list_edges(Extras extras, uint2 pixel, bool inside) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// The sun's shadows in a pass of their own , as the bounce light: the
+// The sun's shadows in a pass of their own, as the bounce light: the
 // own surface of each pixel, its lookups as shade_surface makes them, out of the shading pass, whose
 // size keeps few of its waves in flight while the lookups' reads follow one another (the owner's
 // PC at 4K, 2026-12-13: sun shadows 3 to 6 ms of the woods' shading). With them here the shading
