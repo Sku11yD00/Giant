@@ -744,10 +744,17 @@ GIANT_TEST("rhi: the null device checks and counts draws, dispatches and UI") {
     draw_desc.color_formats[0] = Format::rgba8_srgb;
     draw_desc.depth_format = Format::depth32_float;
     draw_desc.depth = DepthMode::test_write;
+    // (What start-up looks at its window's events with: before each pipeline, either kind; and none once taken off.)
+    int between = 0;
+    device->set_between_pipelines([&between] { ++between; });
     const PipelineHandle draw = device->create_pipeline(draw_desc);
     ComputePipelineDesc fill_desc;
     fill_desc.compute = shaders::test_fill_cs();
     const PipelineHandle fill = device->create_pipeline(fill_desc);
+    GIANT_CHECK(between == 2);
+    device->set_between_pipelines({});
+    device->destroy(device->create_pipeline(fill_desc));
+    GIANT_CHECK(between == 2);
     BufferDesc index_desc;
     index_desc.size = 12;
     index_desc.usage = BufferUsage::index;

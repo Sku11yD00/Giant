@@ -21,9 +21,11 @@
 #include "giant/core/types.h"
 
 #include <array>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace giant::rhi {
@@ -644,6 +646,10 @@ public:
     // and size (a texture's smaller levels into a texture made at one of
     // them, or back).
     virtual bool copy_texture_levels(TextureHandle dst, u32 dst_mip, TextureHandle src, u32 src_mip, u32 count) = 0;
+    // `between` runs before each pipeline is made, on the thread that makes it (none: empty). Start-up makes some
+    // hundreds, and with the driver's cache empty (a first run, a new driver) that takes many seconds: a program
+    // looks at its window's events there, or Windows calls the window dead and offers to close it.
+    void set_between_pipelines(std::function<void()> between) { m_between_pipelines = std::move(between); }
     virtual PipelineHandle create_pipeline(const GraphicsPipelineDesc& desc) = 0;
     virtual PipelineHandle create_pipeline(const ComputePipelineDesc& desc) = 0;
     virtual void destroy(BufferHandle buffer) = 0;
@@ -738,6 +744,15 @@ public:
     virtual u32 validation_errors() const = 0;
     // Whether the validation layer is really running.
     virtual bool validation_enabled() const = 0;
+
+protected:
+    // (Each backend's create_pipeline, first.)
+    void between_pipelines() const {
+        if (m_between_pipelines) m_between_pipelines();
+    }
+
+private:
+    std::function<void()> m_between_pipelines;
 };
 
 // A texture read back without the CPU waiting for the GPU (a video
