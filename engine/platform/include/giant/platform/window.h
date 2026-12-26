@@ -6,7 +6,9 @@
 #include "giant/platform/input.h"
 
 #include <filesystem>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -37,6 +39,17 @@ struct NativeWindow {
 
 // Opens a folder in the system's file manager (Explorer, Finder, the desktop's). False if it could not.
 bool open_in_file_manager(const std::filesystem::path& folder);
+
+class Window;
+// One kind of file the system's Open dialog offers: its name and endings ("Pictures", "png;jpg").
+struct FileKind {
+    std::string name;
+    std::string endings;
+};
+// Shows the system's Open dialog for one file (over `window`; null: on its own) and returns at once:
+// `done` gets the file chosen, or nothing (cancelled, or no dialog here), later and maybe on another
+// thread. Endings: ';' between them, no dots.
+void choose_file(Window* window, std::vector<FileKind> kinds, std::function<void(std::optional<std::filesystem::path>)> done);
 
 class Window {
 public:
@@ -123,6 +136,8 @@ public:
 
     // The SDL window ID; tests use it to post synthetic OS events.
     u32 sdl_window_id_for_tests() const;
+
+    friend void choose_file(Window* window, std::vector<FileKind> kinds, std::function<void(std::optional<std::filesystem::path>)> done);
 
     struct Impl;
     struct ConstructKey {

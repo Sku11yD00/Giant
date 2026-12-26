@@ -4,6 +4,7 @@
 
 #include "mesh_library.h"
 #include "road_meshes.h"
+#include "road_props.h"
 #include "road_scars.h"
 #include "road_wear.h"
 #include "terrain_meshes.h"
@@ -213,6 +214,13 @@ struct SceneFrame {
     std::vector<const RoadScar*> scar_scratch;
     // Wear along roads and trails near the camera (road_wear.h; null: none), with their cells' ground.
     RoadWear* road_wear = nullptr;
+    // Roadside props (road_props.h; null: none): the kits its rules stand along trails and roads,
+    // and the wires between them (`wire_mesh`: a unit cube stretched along each piece), drawn with
+    // their cells.
+    RoadProps* road_props = nullptr;
+    render::MeshId wire_mesh = render::k_no_mesh;
+    std::vector<const RoadProp*> prop_scratch;
+    std::vector<const RoadPropWire*> wire_scratch;
     std::vector<std::array<u32, 4>> material_textures; // per material
     // Each material's own two_sided and alpha_cutoff (materials[i] has them
     // only while the material is used: each kind is a raster pass).
@@ -305,6 +313,7 @@ struct SceneFrame {
         u32 changed_count = 0;
         bool ground = false; // it draws a terrain tile (so it stays without entities)
         bool scattered = false; // it draws scatter placements (so it stays too)
+        bool propped = false; // it draws roadside props (road_props.h)
         // Its place in `instances`: capacity instances from first, the
         // ones past its own holes. placed: it has one (maybe of none).
         u32 first = 0;

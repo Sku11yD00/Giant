@@ -121,6 +121,8 @@ add_executable(giant_editor
   src/road_meshes.cpp
   src/road_scars.cpp
     src/road_wear.cpp
+    src/road_props.cpp
+    src/road_dress.cpp
     src/road_bake.cpp
   src/scatter_graph_edit.cpp
   src/scatter_preview.cpp
@@ -381,7 +383,7 @@ if(GIANT_BUILD_TESTS)
     tests/test_ground_recipe_commands.cpp tests/test_roads.cpp
     tests/test_water_looks.cpp tests/test_tree_meshes.cpp tests/test_physics.cpp tests/test_wet.cpp tests/test_animation.cpp tests/test_cloth.cpp tests/test_rope.cpp tests/test_hair.cpp tests/test_pose_bakes.cpp tests/test_figures.cpp tests/test_swing.cpp tests/test_lamps.cpp tests/test_mirrors.cpp tests/test_nav.cpp tests/test_walkers.cpp tests/test_walker_size.cpp tests/test_footfalls.cpp tests/test_followers.cpp tests/test_hands.cpp tests/test_limbs.cpp tests/test_rides.cpp tests/test_key_binds.cpp tests/test_camera_rigs.cpp
     tests/test_photo_mode.cpp tests/test_nav_links.cpp tests/test_link_clips.cpp tests/test_unseen_frames.cpp
-    tests/test_gamepad_play.cpp tests/test_triggers.cpp tests/test_uses.cpp tests/test_checkpoints.cpp tests/test_play_view.cpp tests/test_growth.cpp tests/test_ragdolls.cpp tests/test_audio.cpp tests/test_game_saves.cpp tests/test_game_ui.cpp tests/test_game_menus.cpp tests/test_view_jump.cpp tests/test_game_package.cpp tests/test_textures.cpp tests/test_cluster_cache.cpp tests/test_cc_character.cpp tests/test_face_wrinkles.cpp tests/test_chat.cpp tests/test_script_commands.cpp tests/test_mods.cpp tests/test_mcp_pump.cpp tests/test_editor_layout.cpp tests/test_asset_drop.cpp tests/test_asset_files.cpp tests/test_find_anything.cpp tests/test_viewport_pick.cpp tests/test_asset_index.cpp tests/test_asset_thumbnails.cpp tests/test_steady_passes.cpp tests/test_jiggle.cpp tests/test_scatter_graph_panel.cpp
+    tests/test_gamepad_play.cpp tests/test_triggers.cpp tests/test_uses.cpp tests/test_checkpoints.cpp tests/test_play_view.cpp tests/test_growth.cpp tests/test_ragdolls.cpp tests/test_audio.cpp tests/test_game_saves.cpp tests/test_game_ui.cpp tests/test_game_menus.cpp tests/test_view_jump.cpp tests/test_game_package.cpp tests/test_textures.cpp tests/test_cluster_cache.cpp tests/test_cc_character.cpp tests/test_face_wrinkles.cpp tests/test_chat.cpp tests/test_script_commands.cpp tests/test_mods.cpp tests/test_mcp_pump.cpp tests/test_editor_layout.cpp tests/test_asset_drop.cpp tests/test_asset_files.cpp tests/test_find_anything.cpp tests/test_viewport_pick.cpp tests/test_asset_index.cpp tests/test_asset_thumbnails.cpp tests/test_asset_pictures.cpp tests/test_steady_passes.cpp tests/test_jiggle.cpp tests/test_scatter_graph_panel.cpp
     tests/test_assembly_meshes.cpp
     tests/test_snapshots.cpp tests/test_timeline.cpp tests/test_cutscene_export.cpp
     tests/test_translations.cpp
@@ -394,7 +396,7 @@ if(GIANT_BUILD_TESTS)
     tests/test_soundscape.cpp tests/test_look_zones.cpp
                  src/scene_commands.cpp src/terrain_commands.cpp src/terrain_meshes.cpp src/ground_relief.cpp src/ground_scan.cpp src/far_ground.cpp src/terrain_brush_tool.cpp src/viewport_camera.cpp
                  src/scatter_brush_tool.cpp src/path_draw_tool.cpp src/road_meshes.cpp src/road_scars.cpp
-    src/road_wear.cpp src/road_bake.cpp src/scatter_graph_edit.cpp src/scatter_preview.cpp
+    src/road_wear.cpp src/road_props.cpp src/road_dress.cpp src/road_bake.cpp src/scatter_graph_edit.cpp src/scatter_preview.cpp
                  src/scatter_placer.cpp
   src/scatter_world.cpp src/foliage_mask_sync.cpp src/far_scatter.cpp src/scatter_commands.cpp src/scatter_biomes.cpp src/weather_state.cpp src/weather_commands.cpp src/clock_state.cpp src/clock_commands.cpp src/water_commands.cpp src/people_commands.cpp src/people_state.cpp src/people_figures.cpp src/people_routines.cpp src/people_senses.cpp src/people_list.cpp src/people_travel.cpp src/route_commands.cpp src/effects_commands.cpp src/prefab_commands.cpp src/effects_state.cpp src/particle_world.cpp src/cutscene_commands.cpp src/cutscene_state.cpp src/cutscene_export.cpp src/cutscene_export_commands.cpp src/timeline_rows.cpp src/event_effects.cpp src/weather_effects.cpp src/water_falls.cpp src/water_surf.cpp src/water_shore.cpp src/water_rocks.cpp src/water_meshes.cpp src/water_wake.cpp src/river_below.cpp src/lakes_filling.cpp src/physics_state.cpp src/wet_things.cpp src/physics_commands.cpp src/play_state.cpp
                  src/mesh_library.cpp src/cluster_cache.cpp src/cc_character.cpp src/face_wrinkles.cpp src/texture_library.cpp src/scene_render.cpp src/world_streaming.cpp src/live_cells.cpp src/frame_times.cpp
