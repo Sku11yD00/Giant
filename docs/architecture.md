@@ -13081,7 +13081,7 @@ The menu bar carries the menus, a Find anything box in its middle (a
 click runs `show_find_anything`, as Ctrl+P does) and, at its right, the
 open world's folder name with an amber dot while it has changes not
 saved. The toolbar under it has three groups: on the left how the
-viewport's mouse works (Pick, Move, Turn and Size, keys Q, W, E and R;
+viewport's mouse works (Pick, Position, Rotation and Scale, keys Q, W, E and R;
 World or Local axes; Snap and its step) and Add; in the middle Play,
 Simulate, Pause (F7) and Step (F8); on the right Undo, Redo, Mute, Save
 and the layout. Buttons are icons with a tooltip card each; the middle
@@ -13204,6 +13204,28 @@ The tile's picture is keyed by the asset's file and its picture's time, so a
 new picture is a new thumbnail. Kinds with no picture yet show a Lucide icon
 for their kind; Ctrl and the mouse wheel over the tiles size them; the list
 view shows each one's small picture before its name.
+
+## The editor UI under load (editor redesign, piece 6)
+
+The editor's own drawing is held to half a millisecond a frame on a
+mainstream card's computer with 100,000 things in the scene and 50,000
+assets, at 4K with the UI at 200% and at 720p. Each panel's drawing is timed
+(`EditorLayout::note_ui_ms`, smoothed over about 20 frames) and listed by
+list_panels as `ui_ms`, per panel and for the bars ("(menu bar)",
+"(toolbar)", "(status bar)", "(side rail)"), the viewport with its play
+ring ("(viewport)"), its tools ("(viewport tools)") and Find anything with
+the asset drawer ("(find anything)"), so a new panel that grows slow shows
+by name. The long lists are drawn through ImGui's list clipper, so only rows
+in sight cost anything: the Outliner, the Assets folders, tiles and list,
+the Log, and the Commands panel's history and list of every command (one
+line each, the whole description in its hover tip). Work behind a list is
+redone only when its input changes: the Log copies and filters its 2,000
+lines when a line arrives or the filter, level or Clear changes, and the
+Assets panel counts its tags when the asset notes change. Find anything
+splits its query into lower-case words once per search, refuses a name at
+once unless each word's letters are in it in order, and looks through names
+for at most 0.4 ms a frame (about a fifth of a second for 150,000 names, the
+best hits so far shown as it goes).
 
 ## Asset thumbnails (editor UI plan, piece 4)
 

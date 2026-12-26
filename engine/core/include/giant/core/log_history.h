@@ -31,6 +31,8 @@ public:
 
     // The newest `count` records at or above `min_level`, oldest first.
     std::vector<StoredLogRecord> recent(usize count, LogLevel min_level = LogLevel::trace) const;
+    // The newest record's sequence (0 before any): a panel copies recent() again only when it moved.
+    u64 newest() const;
 
 private:
     struct Shared {
