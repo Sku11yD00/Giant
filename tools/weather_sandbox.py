@@ -10,6 +10,7 @@ keyboard):
 
     1 to 0       the weather, blended in over 6 s: clear, fair, cloudy, overcast, rain, storm, thunderheads,
                  snow, blizzard, fog
+    R            arctic: the hard frost of the far north (ponds, then the sea, freeze over)
     O / P        the weather changes on its own (its spells, two hours each, passed in two minutes) / it stays
     - / =        the wind: calm / a gale (kept as the weather changes, until set again)
     [ / ]        ground fog thinner / thicker, in 6 steps from none to dense (about 15 m seen); kept as the
@@ -50,7 +51,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gate_common import Editor  # noqa: E402
 import sandbox  # noqa: E402
 
-PRESETS = ("clear", "fair", "cloudy", "overcast", "rain", "storm", "thunderheads", "snow", "blizzard", "fog")
+PRESETS = ("clear", "fair", "cloudy", "overcast", "rain", "storm", "thunderheads", "snow", "blizzard", "fog", "arctic")
+PRESET_KEYS = ("1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "r")  # one each, in that order
 BLEND_SECONDS = 6.0
 TIMES = (("f1", 3.67, "dawn twilight"), ("f2", 4.33, "sunrise"), ("f3", 8.0, "morning"), ("f4", 12.0, "noon"),
          ("f5", 17.0, "afternoon"), ("f6", 19.75, "sunset"), ("f7", 20.5, "dusk"), ("f8", 23.5, "night"))
@@ -97,11 +99,11 @@ def key_plan():
     """The keys: (key, action, what it says on screen, what the pause menu's Controls page says). Each key shows
     a toast at once; the script, reading which key was pressed, does the rest."""
     plan = []
-    for i, name in enumerate(PRESETS):
-        key = str((i + 1) % 10)
+    for i, (key, name) in enumerate(zip(PRESET_KEYS, PRESETS, strict=True)):
         # (Two lines: all ten on one ran past the panel's edge on the PC.)
         says = ("1 to 5  weather: " + ", ".join(PRESETS[:5]) if i == 0 else
-                "6 to 0  weather: " + ", ".join(PRESETS[5:]) if i == 5 else None)
+                "6 to 0  weather: " + ", ".join(PRESETS[5:10]) if i == 5 else
+                "R  weather: arctic, water freezes over" if i == 10 else None)
         plan.append((key, ("weather", name), says, f"the weather: {name}"))
     plan += [("o", ("changes", 0.8), "O / P  the weather changes on its own / stays", "the weather changes on its own"),
              ("p", ("changes", 0.0), None, "the weather stays as it is"),
@@ -456,10 +458,10 @@ def check(editor, box, plan):
     expect(len(binds["binds"]) == len(plan) and not any(b.get("refused") for b in binds["binds"]),
            f"every key is bound and none refused: {binds['binds']}")
     box.wait_frames = editor.hover
-    for i, name in enumerate(PRESETS):
-        press(str((i + 1) % 10))
+    for key, name in zip(PRESET_KEYS, PRESETS, strict=True):
+        press(key)
         w = tool("get_weather")["weather"]
-        expect(w is not None and box.preset == name, f"key {(i + 1) % 10} chose {name}: {box.preset}")
+        expect(w is not None and box.preset == name, f"key {key} chose {name}: {box.preset}")
         if name == "clear":
             expect(w["cloud_cover"] == 0.0, f"1 clears the sky: {w['cloud_cover']}")
         if name == "overcast":

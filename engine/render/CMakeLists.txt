@@ -24,6 +24,7 @@ giant_module(render
     src/bolt_shape.cpp
     src/exposure.cpp
     src/brdf.cpp
+    src/sea_ice.cpp
     src/water.cpp
     src/subsurface.cpp
     src/relief.cpp

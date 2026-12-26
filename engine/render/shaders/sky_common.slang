@@ -53,6 +53,7 @@ static const uint k_storms_at = 432u; // (each 48 bytes)
 static const uint k_bolt_at = k_storms_at + k_max_storms * 48u;
 // (After the bolt's light, its 172 points, 28 balls and bound: gpu_layout.h's SkyParams::rainbow.)
 static const uint k_rainbow_at = k_bolt_at + 16u + 172u * 16u + 28u * 16u + 16u;
+static const uint k_cold_at = k_rainbow_at + 16u;
 // The physical sky's tables (sizes the CPU makes them): light scattered
 // many times by height and the sun's height; the air over the view
 // (k_aerial_size froxels across, up and deep, the slices side by side).
@@ -158,6 +159,8 @@ struct Sky {
     float fog_floor;      // metres above 0 the fog (and snow in the air) is measured up from
     float2 drift_place;   // the camera's place along and across the wind (metres, wrapped: blown snow)
     float fall_lift;      // the camera's height over the one what falls is leant from (metres, falling_kind)
+    float sea_ice;        // 0 to 1: how much of the seas is ice (water.slang)
+    float sea_smoke;      // 0 to 1: the fog that stands off open water in a hard frost (water.slang)
     float place_y;        // the camera's height wrapped at k_weather_wrap metres (place's y)
 };
 // Light in the air (fog_light.slang): froxels across, up and deep, the
@@ -308,12 +311,15 @@ Sky load_sky(uint descriptor, uint offset) {
     s.high_at = r27.zw;
     s.bolt_buffer = descriptor;
     s.bolt_offset = offset + k_bolt_at + 16u;
+    const float2 cold = load4(b, offset + k_cold_at).xy;
+    s.sea_ice = cold.x;
+    s.sea_smoke = cold.y;
     s.rainbow = load4(b, offset + k_rainbow_at).x;
     s.aurora = load4(b, offset + k_rainbow_at).y;
     s.aurora_map = uint(load4(b, offset + k_rainbow_at).z);
     s.aurora_side = load4(b, offset + k_rainbow_at).w;
-    s.under = load4(b, offset + k_rainbow_at + 16u).x;
-    s.shelter = load4(b, offset + k_rainbow_at + 32u);
+    s.under = load4(b, offset + k_cold_at + 16u).x;
+    s.shelter = load4(b, offset + k_cold_at + 32u);
     return s;
 }
 

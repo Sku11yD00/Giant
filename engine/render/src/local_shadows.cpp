@@ -931,10 +931,10 @@ void LocalShadows::plan(std::span<const ShadowCandidate> candidates, const DVec3
         Shadowed s;
         s.light = t.light;
         s.record.near = e.near;
-        s.record.tile = was ? e.was_first : e.first;
-        s.record.drawn = drawn;
+        s.record.tile = (was ? e.was_first : e.first) & 0xffffu;
+        s.record.drawn = drawn & 0x3fu;
         s.record.tan_half = tan_half(e.kind, e.outer, size);
-        s.record.size = size;
+        s.record.size = size & 0x3ffu;
         // (As its faces were drawn.)
         const Vec3& right = was ? e.was_right : e.drawn_right;
         const Vec3& forward = was ? e.was_direction : e.drawn_direction;

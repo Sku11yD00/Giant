@@ -1077,6 +1077,8 @@ Json weather_json(const Weather& w) {
         {"wetness", w.wetness},
         {"snow_cover", w.snow_cover},
         {"ice", w.ice},
+        {"sea_ice", w.sea_ice},
+        {"extreme_cold", w.extreme_cold},
         {"ground_level", w.ground_level},
     };
 }
@@ -3633,6 +3635,8 @@ void read_weather(const Json& json, std::optional<Weather>& out, std::string& er
     r.number("wetness", w.wetness, 0, 1);
     r.number("snow_cover", w.snow_cover, 0, 1);
     r.number("ice", w.ice, 0, 1);
+    r.number("sea_ice", w.sea_ice, 0, 1);
+    r.number("extreme_cold", w.extreme_cold, 0, 1);
     r.number("ground_level", w.ground_level, -10000, 10000);
     r.finish();
     if (error.empty()) out = w;
