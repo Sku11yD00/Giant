@@ -231,7 +231,47 @@ void ScatterPlacer::drop_all() {
     m_cut_short.clear();
     m_capped.clear();
     m_wanted.clear();
+    m_repaint.clear();
     m_instances = 0;
+}
+
+bool ScatterPlacer::only_grime_differs(const Layers& from) const {
+    if (from.size() != m_layers->size()) return false;
+    for (usize k = 0; k < from.size(); ++k) {
+        const world::ScatterLayer &a = from[k], &b = (*m_layers)[k];
+        if (a.name != b.name || a.dense != b.dense || !world::same_but_grime(a.items, b.items)) return false;
+    }
+    return true;
+}
+
+void ScatterPlacer::repaint(usize room) {
+    usize spent = 0;
+    // (Cells hold a few lists of layers between them: each looked at once.)
+    std::unordered_map<const Layers*, bool> takes;
+    std::vector<u8> named;
+    while (!m_repaint.empty() && spent < room) {
+        const world::CellCoord coord = m_repaint.front();
+        m_repaint.pop_front();
+        const auto it = m_cells.find(coord);
+        if (it == m_cells.end()) continue;
+        Cell& cell = it->second.cell;
+        if (cell.layers == m_layers) continue; // (placed since)
+        const auto [known, fresh] = takes.try_emplace(cell.layers.get(), false);
+        if (fresh) known->second = only_grime_differs(*cell.layers);
+        if (!known->second) continue; // (other layers since: it is placed again)
+        named.assign(m_layers->size(), 0);
+        bool differs = false;
+        for (const world::ScatterPoint& p : cell.points) {
+            if (named[p.layer] != 0) continue;
+            named[p.layer] = 1;
+            differs = differs || !world::same_scatter_grime(std::span(*m_layers).subspan(p.layer, 1), std::span(*cell.layers).subspan(p.layer, 1));
+        }
+        cell.layers = m_layers; // (its serial stays: what stands on its points stands as it did)
+        if (!differs) continue;
+        spent += cell.instances;
+        ++m_repainted;
+        m_changed.push_back(coord);
+    }
 }
 
 double ScatterPlacer::farthest2() const {
@@ -294,7 +334,12 @@ void ScatterPlacer::update(const world::Scene& scene, const world::TerrainChange
             if (draws != 1) kits = mix(mix(kits, at), draws);
         }
     }
-    if (!world::same_placed_layers(scene.scatter, scene.scatter_graphs, *m_layers) || kits != m_kits) {
+    const bool regrimed = !world::same_scatter_grime(scene.scatter, *m_layers);
+    const bool replace = !world::same_placed_layers(scene.scatter, scene.scatter_graphs, *m_layers) || kits != m_kits;
+    if (regrimed && !replace) {
+        m_layers = std::make_shared<const Layers>(world::placed_layers(scene.scatter, scene.scatter_graphs));
+    }
+    if (replace) {
         // Brush strokes alone: only the cells near them are placed again (their keys take the stamp).
         const auto brushed = kits == m_kits ? world::brushed_areas(scene.scatter, scene.scatter_graphs, *m_layers) : std::nullopt;
         // (Subgraphs expanded, dense layers blanked.)
@@ -307,6 +352,15 @@ void ScatterPlacer::update(const world::Scene& scene, const world::TerrainChange
             all = true;
         }
     }
+    if (regrimed) { // (from the nearest again: a slider dragged shows at once where the camera is)
+        std::vector<std::pair<double, world::CellCoord>> cells;
+        cells.reserve(m_cells.size());
+        for (const auto& [cell, placed] : m_cells) cells.emplace_back(distance2(cell), cell);
+        std::sort(cells.begin(), cells.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+        m_repaint.clear();
+        for (const auto& [d, cell] : cells) m_repaint.push_back(cell);
+    }
+    repaint(instances_per_frame);
     // The world the graphs look at (made on a worker): where it changed, the cells near are placed again.
     m_world.update(scene, *m_layers);
     std::vector<world::ScatterArea> world_areas;
@@ -394,6 +448,8 @@ void ScatterPlacer::update(const world::Scene& scene, const world::TerrainChange
             m_arrived.pop_front();
             continue;
         }
+        // (Placed while the grime changed: it arrives with the newest.)
+        if (r.placed.layers != m_layers && only_grime_differs(*r.placed.layers)) r.placed.layers = m_layers;
         // The same points from the same layers' items as drawn now (another layer changed, or the
         // world away from what it reads): nothing changes, nothing is drawn again, no budget taken.
         if (const auto now = m_cells.find(r.cell); now != m_cells.end() && same_drawn(now->second, r)) {
@@ -650,7 +706,7 @@ void ScatterPlacer::finish(const world::Scene& scene, const world::TerrainChange
         m_jobs.wait(m_jobs_done);
         m_more.wait();
         update(scene, {});
-        if (m_queue.empty() && m_in_flight == 0 && m_arrived.empty()) break;
+        if (m_queue.empty() && m_in_flight == 0 && m_arrived.empty() && m_repaint.empty()) break;
     }
     looks_per_frame = looks;
     cells_in_flight = flights;
@@ -669,6 +725,7 @@ ScatterStats ScatterPlacer::stats() const {
     for (const world::CellCoord c : m_capped) s.cut_short += m_cut_short.contains(c) ? 0u : 1u;
     s.placed = m_placed_count;
     s.unchanged = m_unchanged;
+    s.repainted = m_repainted;
     s.discarded = m_discarded;
     return s;
 }

@@ -470,6 +470,14 @@ void record(EditorState& state, CommandContext& context, Layers before, Layers a
         [&state, after = std::move(after)] { state.scene.scatter = after; }));
 }
 
+// set_scatter_item_grime's newest undo step: its merge group, whose grime, and what it redoes to.
+struct GrimeStep {
+    u64 group = 0;
+    std::string layer;
+    usize item = 0;
+    world::Grime after;
+};
+
 using Graphs = std::vector<world::ScatterSubgraph>;
 
 // Records the layers and the library of graphs, `before` -> `after`.
@@ -641,6 +649,53 @@ void register_scatter_commands(ai::CommandRegistry& registry, EditorState& state
                  record(state, context, std::move(before), layers);
              }
              return CommandResult::success(layer_json(changed));
+         }});
+
+    add(registry,
+        {"set_scatter_item_grime",
+         "Changes the grime of one thing a scatter layer spreads (`item`: its index in the layer's items, from 0): "
+         "only the values given, null puts one back to automatic; its other settings and the layer's other items "
+         "stay. A kit item is refused: its pieces have their own. Returns its `grime` and `grime_drawn` (automatic values and all). Undoable.",
+         Json{{"type", "object"},
+              {"additionalProperties", false},
+              {"required", {"layer", "item", "grime"}},
+              {"properties",
+               {{"layer", {{"type", "string"}}},
+                {"item", {{"type", "integer"}, {"minimum", 0}, {"maximum", world::k_max_scatter_items - 1}}},
+                {"grime", grime_schema()}}}},
+         false,
+         [&state, step = std::make_shared<std::shared_ptr<GrimeStep>>()](const Json& args, CommandContext& context) {
+             Layers& layers = state.scene.scatter;
+             const std::string name = args["layer"].get<std::string>();
+             ScatterLayer* layer = find(layers, name);
+             if (layer == nullptr) return CommandResult::failure("no scatter layer named \"" + name + "\"");
+             const usize index = args["item"].get<usize>();
+             if (index >= layer->items.size()) {
+                 return CommandResult::failure("the layer \"" + name + "\" has " + std::to_string(layer->items.size()) +
+                                               " items (item counts from 0)");
+             }
+             if (layer->items[index].shape == world::Shape::kit) {
+                 return CommandResult::failure("a kit's pieces have their own grime: create_kit with replace changes them");
+             }
+             world::Material changed = layer->items[index].material;
+             const world::Grime before = changed.grime;
+             apply_grime(args["grime"], changed.grime);
+             if (changed.grime != before) {
+                 layer->items[index].material.grime = changed.grime;
+                 std::shared_ptr<GrimeStep>& last = *step;
+                 if (context.merging() && last != nullptr && last->group == context.merge_group() && last->layer == name &&
+                     last->item == index) {
+                     last->after = changed.grime; // (a drag: the step's undo still puts back where it began)
+                 } else {
+                     const auto set = [&state, name, index](const world::Grime& grime) {
+                         ScatterLayer* l = find(state.scene.scatter, name);
+                         if (l != nullptr && index < l->items.size()) l->items[index].material.grime = grime;
+                     };
+                     last = std::make_shared<GrimeStep>(GrimeStep{context.merge_group(), name, index, changed.grime});
+                     context.record(scene_change(state, [set, before] { set(before); }, [set, made = last] { set(made->after); }));
+                 }
+             }
+             return CommandResult::success({{"grime", grime_json(changed.grime)}, {"grime_drawn", grime_drawn_json(changed)}});
          }});
 
     add(registry,

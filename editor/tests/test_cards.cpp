@@ -3,6 +3,7 @@
 #include "../src/editor_commands.h"
 #include "../src/mesh_library.h"
 #include "../src/ui/cards.h"
+#include "../src/ui/scatter_items.h"
 #include "../src/ui/setting_filter.h"
 
 #include "giant_test.h"
@@ -13,8 +14,10 @@
 #include <array>
 #include <cmath>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace giant;
@@ -92,15 +95,15 @@ namespace {
 
 // A headless ImGui frame around `draw` (no window, no GPU): enough to lay out and click controls.
 template <typename Draw>
-void imgui_frame(ImVec2 mouse, bool down, Draw&& draw) {
+void imgui_frame(ImVec2 mouse, bool down, Draw&& draw, float tall = 400.0f) {
     ImGuiIO& io = ImGui::GetIO();
-    io.DisplaySize = ImVec2(800, 600);
+    io.DisplaySize = ImVec2(800, tall + 200.0f);
     io.DeltaTime = 1.0f / 60.0f;
     io.AddMousePosEvent(mouse.x, mouse.y);
     io.AddMouseButtonEvent(0, down);
     ImGui::NewFrame();
     ImGui::SetNextWindowPos(ImVec2(0, 0));
-    ImGui::SetNextWindowSize(ImVec2(400, 400));
+    ImGui::SetNextWindowSize(ImVec2(400, tall));
     ImGui::Begin("cards test", nullptr, ImGuiWindowFlags_NoDecoration);
     draw();
     ImGui::End();
@@ -301,5 +304,138 @@ GIANT_TEST("editor cards: the Grime card shows a surface's own values, a drag ch
     GIANT_CHECK(card->shows(cloth) && rows() == 1);
     set({{"glass", true}});
     GIANT_CHECK(!card->shows(*state.scene.find(id)));
+    ImGui::DestroyContext(ctx);
+}
+
+GIANT_TEST("editor cards: a kit's Grime card says where its pieces' grime is, with no row to change") {
+    ai::CommandRegistry commands;
+    MeshLibrary meshes{nullptr};
+    EditorState state;
+    state.meshes = &meshes;
+    register_scene_commands(commands, state);
+    const DetailsCardSpec* card = state.details_cards.find("Grime");
+    GIANT_CHECK(card != nullptr && card->order == 300);
+    if (card == nullptr) return;
+    world::Entity kit;
+    kit.shape = world::Shape::kit;
+    kit.kit = "house";
+    GIANT_CHECK(card->shows(kit));
+    world::Entity decal;
+    decal.shape = world::Shape::decal;
+    GIANT_CHECK(!card->shows(decal));
+    ImGuiContext* ctx = ImGui::CreateContext();
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    ImGui::GetIO().IniFilename = nullptr;
+    Cards cards;
+    int sets = 0;
+    float top = 0.0f, bottom = 0.0f, left = 0.0f;
+    DetailsEdit edit;
+    edit.set = [&](std::string_view, ai::Json) { ++sets; };
+    const auto draw = [&] {
+        if (cards.begin(card->title, "", std::span<const std::string>(card->settings))) {
+            left = ImGui::GetCursorScreenPos().x;
+            top = ImGui::GetCursorScreenPos().y;
+            card->draw(kit, edit);
+            bottom = ImGui::GetCursorScreenPos().y;
+            cards.end();
+        }
+    };
+    for (int i = 0; i < 3; ++i) imgui_frame(ImVec2(-100, -100), false, draw);
+    GIANT_CHECK(bottom > top);
+    for (float y = top; y < bottom; y += 6.0f) { // (dragged over everywhere: nothing there to change)
+        imgui_frame(ImVec2(left + 20.0f, y), false, draw);
+        imgui_frame(ImVec2(left + 20.0f, y), true, draw);
+        imgui_frame(ImVec2(left + 60.0f, y), true, draw);
+        imgui_frame(ImVec2(left + 60.0f, y), false, draw);
+    }
+    GIANT_CHECK(sets == 0);
+    ImGui::DestroyContext(ctx);
+}
+
+GIANT_TEST("editor cards: each thing a scatter layer spreads has the grime rows it takes, changing that thing alone") {
+    GIANT_CHECK([] {
+        world::ScatterItem i;
+        i.shape = world::Shape::mesh;
+        i.mesh = "assets/big rocks/rock.a.glb";
+        return scatter_item_name(i);
+    }() == "rock.a");
+    ai::CommandRegistry commands;
+    MeshLibrary meshes{nullptr};
+    EditorState state;
+    state.meshes = &meshes;
+    register_scene_commands(commands, state);
+    register_scatter_commands(commands, state);
+    const ai::CommandResult made = commands.execute(
+        "add_scatter_layer",
+        {{"name", "rocks"},
+         {"items", {{{"shape", "cube"}, {"surface", "stone"}}, {{"shape", "cube"}, {"surface", "stone"}}, {{"shape", "sphere"}, {"glass", true}}}}},
+        {});
+    GIANT_CHECK(made.ok);
+    if (!made.ok) return;
+    ImGuiContext* ctx = ImGui::CreateContext();
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    ImGui::GetIO().IniFilename = nullptr;
+    std::set<usize> touched;
+    float height = 0.0f, left = 0.0f, row = 0.0f;
+    ImVec2 list{};
+    const auto draw = [&] {
+        list = ImGui::GetCursorScreenPos();
+        left = list.x;
+        row = ImGui::GetFrameHeight();
+        draw_scatter_items(state.scene.scatter.front(), [&](usize item, ai::Json grime) {
+            touched.insert(item);
+            GIANT_CHECK(commands.execute("set_scatter_item_grime", {{"layer", "rocks"}, {"item", item}, {"grime", std::move(grime)}},
+                                         {}).ok);
+        });
+        height = ImGui::GetCursorScreenPos().y - list.y;
+    };
+    // Folded until it is clicked: a long layer takes one line.
+    for (int i = 0; i < 3; ++i) imgui_frame(ImVec2(-100, -100), false, draw, 1200.0f);
+    GIANT_CHECK(height < row * 2.0f);
+    const ImVec2 fold(left + ImGui::GetFontSize() * 0.5f, list.y + ImGui::GetTextLineHeight() * 0.5f);
+    imgui_frame(fold, false, draw, 1200.0f);
+    imgui_frame(fold, true, draw, 1200.0f);
+    imgui_frame(fold, false, draw, 1200.0f);
+    for (int i = 0; i < 3; ++i) imgui_frame(ImVec2(-100, -100), false, draw, 1200.0f);
+    GIANT_CHECK(height > row * 14.0f); // (two of six rows, a line for the glass one, three headers)
+    const float open_height = height;
+    GIANT_CHECK(touched.empty() && state.scene.scatter[0].items[0].material.grime == world::Grime{}); // (looked at only)
+    // Dragged a little all the way down: every row of the two stones chosen, each its own, none of the glass one's.
+    for (float y = list.y + row * 1.2f; y < list.y + open_height; y += 5.0f) {
+        const ImVec2 at(left + 60.0f, y);
+        imgui_frame(at, false, draw, 1200.0f);
+        imgui_frame(at, true, draw, 1200.0f);
+        for (int i = 1; i <= 4; ++i) imgui_frame(ImVec2(at.x + 5.0f * static_cast<float>(i), at.y), true, draw, 1200.0f);
+        imgui_frame(ImVec2(at.x + 20.0f, at.y), false, draw, 1200.0f);
+        imgui_frame(ImVec2(at.x + 20.0f, at.y), false, draw, 1200.0f);
+        if (height < open_height - row) { // (a header, folded by it: open again)
+            imgui_frame(at, true, draw, 1200.0f);
+            imgui_frame(at, false, draw, 1200.0f);
+            imgui_frame(at, false, draw, 1200.0f);
+        }
+    }
+    GIANT_CHECK(touched == (std::set<usize>{0, 1}));
+    for (usize k = 0; k < 2; ++k) {
+        const world::Grime& g = state.scene.scatter[0].items[k].material.grime;
+        GIANT_CHECK(g.copy_tone && g.noise && g.noise_size && g.ground && g.ground_height && g.seam);
+    }
+    GIANT_CHECK(state.scene.scatter[0].items[2].material.grime == world::Grime{});
+    // Grown by the GPU: its brightness alone.
+    state.scene.scatter[0].dense = true;
+    for (int i = 0; i < 3; ++i) imgui_frame(ImVec2(-100, -100), false, draw, 1200.0f);
+    GIANT_CHECK(height < open_height - row * 9.0f);
+    // A file with bones stands still when scattered: every row, as it is drawn.
+    state.scene.scatter[0].dense = false;
+    state.scene.scatter[0].items.resize(1);
+    for (int i = 0; i < 3; ++i) imgui_frame(ImVec2(-100, -100), false, draw, 1200.0f);
+    const float one = height;
+    state.scene.scatter[0].items[0].shape = world::Shape::mesh;
+    state.scene.scatter[0].items[0].mesh = "assets/tree.glb";
+    for (int i = 0; i < 3; ++i) imgui_frame(ImVec2(-100, -100), false, draw, 1200.0f);
+    GIANT_CHECK(std::abs(height - one) < 1.0f);
+    // Many: folded, a line each.
+    state.scene.scatter[0].items.assign(20, state.scene.scatter[0].items[0]);
+    for (int i = 0; i < 3; ++i) imgui_frame(ImVec2(-100, -100), false, draw, 1200.0f);
+    GIANT_CHECK(height < row * 45.0f);
     ImGui::DestroyContext(ctx);
 }

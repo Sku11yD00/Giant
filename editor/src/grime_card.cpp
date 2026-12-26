@@ -5,31 +5,66 @@
 #include "ui/cards.h"
 #include "ui/icons.h"
 
+#include <imgui.h>
+
 #include <optional>
+#include <string>
 #include <string_view>
+#include <utility>
 
 namespace giant::editor {
 
 namespace {
 
-// One value: the automatic one dimmed until it is chosen; null puts it back (set_entity's grime).
-void value(DetailsEdit& edit, std::string_view label, const char* field, float automatic, std::optional<float> chosen,
+// One value: the automatic one dimmed until it is chosen; null puts it back (apply_grime).
+void value(const SetGrime& set, std::string_view label, const char* field, float automatic, std::optional<float> chosen,
            float min, float max, const char* format, std::string_view about) {
     const AutoEdit<float> v = Cards::auto_float(label, automatic, chosen, min, max, format, about);
     if (!v.changed) return;
-    edit.set("grime", {{field, v.value ? ai::Json(*v.value) : ai::Json(nullptr)}});
+    set({{field, v.value ? ai::Json(*v.value) : ai::Json(nullptr)}});
 }
 
-// What of it a thing takes, as scene_render draws it (emit, entity_blotches): what bends out of shape
-// only its copy's brightness, what can move no dirt from ground it may leave.
-bool bends(const EditorState& state, const world::Entity& e) {
-    if (world::hangs(e.shape)) return true;
-    const MeshLibrary::Mesh* file = e.shape == world::Shape::mesh && state.meshes != nullptr ? state.meshes->find(e.mesh) : nullptr;
+// Cloth, ropes and skinned files.
+bool bends_out_of_shape(const EditorState& state, world::Shape shape, const std::string& mesh) {
+    if (world::hangs(shape)) return true;
+    const MeshLibrary::Mesh* file = shape == world::Shape::mesh && state.meshes != nullptr ? state.meshes->find(mesh) : nullptr;
     return file != nullptr && file->skinned != nullptr;
 }
-bool stays(const world::Entity& e) { return e.body != world::BodyKind::dynamic && !e.swing.on; }
 
 } // namespace
+
+bool takes_grime(world::Shape shape, const world::Material& m) {
+    return shape != world::Shape::kit && shape != world::Shape::decal && !m.glass && !m.skin && !m.eye && !m.hair_cards;
+}
+
+void grime_rows(const world::Material& material, GrimeRows rows, const SetGrime& set) {
+    const world::Grime given = material.grime; // (a copy: `set` may change the material)
+    world::Material plain = material;
+    plain.grime = {};
+    const world::GrimeValues automatic = world::grime_of(plain);
+    value(set, "Brightness spread", "copy_tone", automatic.copy_tone, given.copy_tone, 0.0f, 1.0f, "%.2f",
+          "How much copies of the same thing differ in brightness.");
+    if (rows == GrimeRows::brightness) return;
+    value(set, "Blotches", "noise", automatic.noise, given.noise, 0.0f, 1.0f, "%.2f",
+          "Large soft patches of dirt, running on from one piece to the next (what can move carries its own).");
+    value(set, "Blotch size", "noise_size", automatic.noise_size, given.noise_size, world::k_grime_noise_size_min,
+          world::k_grime_noise_size_max, "%.2f m", "How large the patches are.");
+    if (rows == GrimeRows::blotches) return;
+    value(set, "Ground dirt", "ground", automatic.ground, given.ground, 0.0f, 1.0f, "%.2f",
+          "Dirt splashed up its sides from the terrain. 0 on inside walls keeps them clean.");
+    value(set, "Ground dirt height", "ground_height", automatic.ground_height, given.ground_height,
+          world::k_grime_ground_height_min, world::k_grime_ground_height_max, "%.2f m", "How far up the dirt reaches.");
+    value(set, "Ground creep", "seam", automatic.seam, given.seam, 0.0f, world::k_grime_seam_max, "%.2f m",
+          "How far the terrain's own grass, sand or snow creeps up its foot, so it meets the ground in no hard line. "
+          "Less on small things, none on what stands on a road. 0 on inside walls keeps them clean.");
+}
+
+void kit_grime_line() {
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::TextDisabled("Each piece keeps the grime of the thing it was made from. To change it, make the kit again from things with "
+                        "the grime you want.");
+    ImGui::PopTextWrapPos();
+}
 
 void add_grime_card(EditorState& state) {
     DetailsCardSpec card;
@@ -37,31 +72,21 @@ void add_grime_card(EditorState& state) {
     card.icon = icons::layers;
     card.about = "Dirt and wear laid over its look, worked out from its surface (brick, wood, metal...).";
     card.settings = {"Brightness spread", "Blotches", "Blotch size", "Ground dirt", "Ground dirt height", "Ground creep"};
-    // (A kit's pieces and a decal have materials of their own; glass, skin, eyes and hair take no grime: grime_of.)
-    card.shows = [](const world::Entity& e) {
-        const world::Material& m = e.material;
-        return e.shape != world::Shape::kit && e.shape != world::Shape::decal && !m.glass && !m.skin && !m.eye && !m.hair_cards;
-    };
+    card.order = 300;
+    // (A decal has a look of its own; glass, skin, eyes and hair take no grime: grime_of. A kit says where its pieces' is.)
+    card.shows = [](const world::Entity& e) { return e.shape == world::Shape::kit || takes_grime(e.shape, e.material); };
     card.draw = [&state](const world::Entity& e, DetailsEdit& edit) {
-        const world::Grime& given = e.material.grime;
-        world::Material plain = e.material;
-        plain.grime = {};
-        const world::GrimeValues automatic = world::grime_of(plain);
-        value(edit, "Brightness spread", "copy_tone", automatic.copy_tone, given.copy_tone, 0.0f, 1.0f, "%.2f",
-              "How much copies of the same thing differ in brightness.");
-        if (bends(state, e)) return;
-        value(edit, "Blotches", "noise", automatic.noise, given.noise, 0.0f, 1.0f, "%.2f",
-              "Large soft patches of dirt, running on from one piece to the next (what can move carries its own).");
-        value(edit, "Blotch size", "noise_size", automatic.noise_size, given.noise_size, world::k_grime_noise_size_min,
-              world::k_grime_noise_size_max, "%.2f m", "How large the patches are.");
-        if (!stays(e)) return;
-        value(edit, "Ground dirt", "ground", automatic.ground, given.ground, 0.0f, 1.0f, "%.2f",
-              "Dirt splashed up its sides from the terrain. 0 on inside walls keeps them clean.");
-        value(edit, "Ground dirt height", "ground_height", automatic.ground_height, given.ground_height,
-              world::k_grime_ground_height_min, world::k_grime_ground_height_max, "%.2f m", "How far up the dirt reaches.");
-        value(edit, "Ground creep", "seam", automatic.seam, given.seam, 0.0f, world::k_grime_seam_max, "%.2f m",
-              "How far the terrain's own grass, sand or snow creeps up its foot, so it meets the ground in no hard line. "
-              "Less on small things, none on what stands on a road. 0 on inside walls keeps them clean.");
+        if (e.shape == world::Shape::kit) {
+            kit_grime_line();
+            return;
+        }
+        // As scene_render draws it (emit, entity_blotches): what bends takes only its copy's brightness,
+        // what can move no dirt from ground it may leave.
+        const bool stays = e.body != world::BodyKind::dynamic && !e.swing.on;
+        const GrimeRows rows = bends_out_of_shape(state, e.shape, e.mesh) ? GrimeRows::brightness
+                               : stays                                    ? GrimeRows::all
+                                                                          : GrimeRows::blotches;
+        grime_rows(e.material, rows, [&edit](ai::Json values) { edit.set("grime", std::move(values)); });
     };
     state.details_cards.add(std::move(card));
 }
