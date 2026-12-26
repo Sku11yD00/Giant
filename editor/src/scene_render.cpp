@@ -30,9 +30,10 @@ constexpr usize k_eye_more_words = 21;
 constexpr usize k_eye_key_words = 12 + k_eye_more_words;
 // Skin's transmission map's ref (then the grime's words, k_grime_word).
 constexpr usize k_skin_through_word = k_eye_more_word + k_eye_more_words;
-// The material's grime (world::Grime: its copy tone, noise and noise size), from here to the key's end.
+// The material's grime (world::Grime: its copy tone, noise and its size, dirt from the ground and its height, its seam,
+// glass's smudges, prints, dust and spots), from here to the key's end.
 constexpr usize k_grime_word = k_skin_through_word + 1;
-constexpr usize k_grime_words = 3;
+constexpr usize k_grime_words = 10;
 static_assert(k_grime_word + k_grime_words == std::size(SceneFrame::MaterialKey{}.bits), "the material key's words");
 // A hair card look's key words: MaterialKey bits 42 to 51, then from k_hair_key_more on
 // (SceneFrame::k_hair_key_more_words of them: Character Creator's numbers and maps).
@@ -65,7 +66,7 @@ std::array<u32, 4> texture_refs(const world::Material& m, bool textured, SceneFr
                             TextureLibrary::k_no_ref};
     if (out.textures == nullptr || !textured || m.maps.empty()) return refs;
     const auto [it, added] = out.maps_seen.try_emplace(&m.maps);
-    if (added) it->second = out.textures->request(m.maps);
+    if (added) it->second = out.textures->request(m.maps, m.skin && !m.eye ? &*m.skin : nullptr);
     return it->second;
 }
 
@@ -103,11 +104,11 @@ void set_textures(render::Material& r, const std::array<u32, 4>& refs, const Tex
 constexpr u32 k_no_face = ~0u;
 
 // The slot of an entity's face (k_no_face when they are all taken), its maps asked for.
-u32 face_slot(SceneFrame& out, world::EntityId entity, const std::shared_ptr<const FaceWrinkles>& wrinkles) {
+u32 face_slot(SceneFrame& out, world::EntityId entity, const std::shared_ptr<const FaceWrinkles>& wrinkles, const world::SkinLook& skin) {
     u32 free_slot = k_no_face;
     for (usize i = 0; i < out.faces.size(); ++i) {
-        if (out.faces[i].entity == entity && out.faces[i].wrinkles == wrinkles) return static_cast<u32>(i);
-        // (The entity's mesh changed: its slot goes on to the new one's, as nothing drawn
+        if (out.faces[i].entity == entity && out.faces[i].wrinkles == wrinkles && out.faces[i].areas == skin.shine.areas) return static_cast<u32>(i);
+        // (The entity's mesh or its skin's areas changed: its slot goes on to the new one's, as nothing drawn
         // names the old any more.)
         if (out.faces[i].entity == entity) {
             free_slot = static_cast<u32>(i);
@@ -124,6 +125,7 @@ u32 face_slot(SceneFrame& out, world::EntityId entity, const std::shared_ptr<con
     face = {};
     face.entity = entity;
     face.wrinkles = wrinkles;
+    face.areas = skin.shine.areas;
     face.maps.fill(TextureLibrary::k_no_ref);
     if (out.textures != nullptr) {
         for (u32 set = 0; set < render::k_wrinkle_sets; ++set) {
@@ -131,6 +133,7 @@ u32 face_slot(SceneFrame& out, world::EntityId entity, const std::shared_ptr<con
                 TextureLibrary::Key(wrinkles->normal[set], TextureLibrary::Slot::normal, wrinkles->normal_green_down));
             TextureLibrary::Key rough(wrinkles->roughness[set], TextureLibrary::Slot::roughness_metal);
             rough.grey = 1;
+            rough.shine.areas = skin.shine.areas; // (as glossy by area as the skin it lies over)
             rough.normal = wrinkles->normal[set]; // (rougher far off by its own creases, as a material's is by its normal map)
             face.maps[3 + set] = out.textures->request(rough);
             face.maps[6 + set] = out.textures->request(
@@ -184,10 +187,19 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
     // (Every part of a mesh drawn in parts takes the entity's grime, as it takes its wind: `bends`
     // is the entity's material there. Parts shaded by looks of their own, skin, eyes, hair cards and
     // glass, take none: the renderer leaves them out by what they are drawn as.)
-    const world::GrimeValues grime = terrain ? world::GrimeValues{0.0f, 0.0f} : world::grime_of(bends);
+    // (Glass's wear is the look's own, as glass is: a window in a house's file takes the window's.)
+    const world::GrimeValues grime = terrain ? world::GrimeValues{0.0f, 0.0f}
+                                             : world::grime_of(m.glass ? m : bends);
     std::memcpy(&key.bits[k_grime_word], &grime.copy_tone, 4);
     std::memcpy(&key.bits[k_grime_word + 1], &grime.noise, 4);
     std::memcpy(&key.bits[k_grime_word + 2], &grime.noise_size, 4);
+    std::memcpy(&key.bits[k_grime_word + 3], &grime.ground, 4);
+    std::memcpy(&key.bits[k_grime_word + 4], &grime.ground_height, 4);
+    std::memcpy(&key.bits[k_grime_word + 5], &grime.seam, 4);
+    std::memcpy(&key.bits[k_grime_word + 6], &grime.smudges, 4);
+    std::memcpy(&key.bits[k_grime_word + 7], &grime.prints, 4);
+    std::memcpy(&key.bits[k_grime_word + 8], &grime.dust, 4);
+    std::memcpy(&key.bits[k_grime_word + 9], &grime.spots, 4);
     u32 detail = TextureLibrary::k_no_ref;
     u32 displacement = TextureLibrary::k_no_ref;
     u32 through = TextureLibrary::k_no_ref;
@@ -222,7 +234,8 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         key.bits[53] = displacement;
         std::memcpy(&key.bits[54], &s.displacement_depth, 4);
         key.bits[55] = s.relief_levels;
-        const float gloss = std::isfinite(s.gloss) ? std::clamp(s.gloss, 0.0f, 1.0f) + 0.0f : 1.0f; // (as the renderer takes it)
+        // (As the renderer takes it: 2 more with a shine of its own, whose maps are the roughness texture's.)
+        const float gloss = (std::isfinite(s.gloss) ? std::clamp(s.gloss, 0.0f, 1.0f) + 0.0f : 1.0f) + (s.shine.empty() ? 0.0f : 2.0f);
         std::memcpy(&key.bits[k_skin_gloss_word], &gloss, 4);
         key.bits[k_skin_through_word] = through;
         key.bits[14] |= skin_sized ? 4u : 0u;
@@ -293,6 +306,13 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
         r.copy_tone = grime.copy_tone;
         r.grime_noise = grime.noise;
         r.grime_noise_size = grime.noise_size;
+        r.grime_ground = grime.ground;
+        r.grime_ground_height = grime.ground_height;
+        r.grime_seam = grime.seam;
+        r.glass_smudges = grime.smudges;
+        r.glass_prints = grime.prints;
+        r.glass_dust = grime.dust;
+        r.glass_spots = grime.spots;
         // Skin: a look alike (values and detail map) is shared, so a crowd
         // of one look in many colours takes one.
         u32 look_index = render::k_no_skin_look;
@@ -328,6 +348,7 @@ u32 material_index(const world::Material& m, SceneFrame& out, bool textured = fa
             look.detail_tiling = s.detail_tiling;
             look.detail_strength = s.detail_strength;
             look.gloss = s.gloss;
+            look.shine = !s.shine.empty();
             look.detail_normal = out.textures != nullptr ? out.textures->id(detail) : render::k_no_texture;
             look.displacement = out.textures != nullptr ? out.textures->id(displacement) : render::k_no_texture;
             look.transmission_map = out.textures != nullptr ? out.textures->id(through) : render::k_no_texture;
@@ -724,7 +745,7 @@ void emit(world::Shape shape, const std::string& mesh_path, const world::Transfo
             // (Its slot taken only for a look that will name it: skin, on a mesh with uvs.)
             const auto face_of = [&](const world::Material& used) {
                 return wrinkles != nullptr && part.name == wrinkles->part && file->has_uvs && used.skin.has_value()
-                           ? face_slot(out, entity, file->skinned->wrinkles)
+                           ? face_slot(out, entity, file->skinned->wrinkles, *used.skin)
                            : k_no_face;
             };
             // An animated character's skin can glow (a growth pulse): its skin looks are its own.
@@ -1047,6 +1068,8 @@ void emit_ground(const world::Scene& scene, const TerrainMeshes* terrain, const 
     m.roughness = scene.terrain.material.roughness;
     m.grime.copy_tone = 0.0f; // (none on the ground, layered or not)
     m.grime.noise = 0.0f;
+    m.grime.ground = 0.0f;
+    m.grime.seam = 0.0f;
     const auto put = [&](render::MeshId mesh, double x, double z) {
         render::Instance i;
         i.position = {x, 0.0, z};
@@ -1217,6 +1240,21 @@ const KitMade& kit_made(const world::Kit& kit, std::unordered_map<const world::K
     return k;
 }
 
+// What of a cell's instances [first, end) stands on a road (Blotches::paved: the ground's grass does not
+// creep up a barrier in the middle of the tarmac). True if any changed.
+bool stand_on_roads(const SceneFrame& out, SceneFrame::Cell& cell, u32 first, u32 end) {
+    bool changed = false;
+    for (u32 k = first; k < end && k < cell.instances.size(); ++k) {
+        render::Instance& i = cell.instances[k];
+        if (i.ground || i.laid || (i.blotches != render::Blotches::world && i.blotches != render::Blotches::paved)) continue;
+        const render::Blotches now =
+            out.roads != nullptr && out.roads->covers(i.position.x, i.position.z) ? render::Blotches::paved : render::Blotches::world;
+        changed = changed || now != i.blotches;
+        i.blotches = now;
+    }
+    return changed;
+}
+
 // Rebuilds a cell's instances and decals from its entities (and its
 // terrain tile). False if a material lost its last user (the table should
 // be compacted).
@@ -1349,10 +1387,11 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
         const u32 first = static_cast<u32>(cell.instances.size());
         const usize decals = cell.decals.size();
         const usize lights = cell.lights.size();
+        const usize reflectors = cell.reflectors.size();
         const auto slot = [&] {
             cell.slots.push_back({id, first, static_cast<u32>(cell.instances.size()) - first, static_cast<u32>(decals),
                                   static_cast<u32>(cell.decals.size() - decals), static_cast<u32>(lights),
-                                  static_cast<u32>(cell.lights.size() - lights)});
+                                  static_cast<u32>(cell.lights.size() - lights), cell.reflectors.size() > reflectors});
         };
         if (e->shape != world::Shape::kit) {
             render::MeshId own = render::k_no_mesh;
@@ -1381,7 +1420,7 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
             continue;
         }
         emit_lamp(e->lamp, at, cell, lamp_shadow_id(e->lamp, id, 0), e->shape); // the placement's own, then its pieces'
-        const world::Kit* kit = scene.find_kit(e->kit);
+        const world::Kit* kit = scene.kit_of(*e);
         if (kit == nullptr) {
             slot();
             continue;
@@ -1393,6 +1432,7 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
             if (l != out.piece_poses->end()) loose = &l->second;
         }
         if (loose == nullptr || loose->empty()) {
+            if (kit->breakable) emit_mirror(e->mirror, at, cell); // (one made breakable: it shows its image till it breaks)
             // Whole: as made once this rebuild, placed (a tower's floors are one kit many times over).
             const KitMade& made = kit_made(*kit, made_kits, renderer, meshes, out);
             for (u32 i = 0; i < kit->pieces.size(); ++i) {
@@ -1465,6 +1505,7 @@ bool rebuild(const world::Scene& scene, const render::Renderer& renderer, const 
             tail_points(fallen, chopped, cell.fallen_points);
         }
     }
+    stand_on_roads(out, cell, cell.ground_count, static_cast<u32>(cell.instances.size()));
     cell.version = new_version();
     cell.dirty = false;
     cell.fallen_dirty = false;
@@ -1506,6 +1547,10 @@ bool rebuild_ground(const world::Scene& scene, const TerrainMeshes* terrain, con
     cell.prev_version = cell.version;
     cell.changed_first = 0;
     cell.changed_count = cell.ground_count;
+    if (const u32 all = static_cast<u32>(cell.instances.size()); stand_on_roads(out, cell, cell.ground_count, all)) {
+        for (u32 k = cell.ground_count; k < all; ++k) out.instances[cell.first + k] = cell.instances[k];
+        cell.changed_count = all; // (a road moved under what stands there)
+    }
     cell.version = new_version();
     cell.ground_dirty = false;
     ++out.cells_rebuilt;
@@ -1620,7 +1665,7 @@ bool rebuild_moved(const world::Scene& scene, const MeshLibrary& meshes, SceneFr
         const bool moves = entity_moves(out, *e);
         const render::Blotches blotches = entity_blotches(*e, moves);
         if (e->shape == world::Shape::kit) {
-            const world::Kit* kit = scene.find_kit(e->kit);
+            const world::Kit* kit = scene.kit_of(*e);
             const u32 own_lamp = e->lamp.on ? 1u : 0u;
             if (kit == nullptr) {
                 if (slot->count == 0 && slot->decals == 0 && slot->lights == own_lamp) {
@@ -1651,6 +1696,8 @@ bool rebuild_moved(const world::Scene& scene, const MeshLibrary& meshes, SceneFr
             // Which pieces are drawn now (as emit draws them: a pre-cut file's whole until it breaks).
             const bool whole_kit = world::has_whole(*kit);
             const bool broken = loose != nullptr && !loose->empty();
+            // (A mirror moves with it, goes as it breaks and is there again mended; one that lies broken shows none.)
+            if (slot->mirrors || (e->mirror.on && kit->breakable && !broken)) return false;
             std::vector<u8>& drawn = out.piece_drawn;
             drawn.assign(kit->pieces.size(), 1);
             if (whole_kit || broken) {
@@ -1728,6 +1775,7 @@ bool rebuild_moved(const world::Scene& scene, const MeshLibrary& meshes, SceneFr
     if (lo >= hi) {
         return true; // no instance moved
     }
+    stand_on_roads(out, cell, lo, hi);
     for (u32 k = lo; k < hi; ++k) out.instances[cell.first + k] = cell.instances[k];
     if (in_place && cell.prev_version != 0) {
         // Changed from the same version as the other in-place change: one range holding both.
@@ -2024,6 +2072,10 @@ void place_figures(SceneFrame& out, SceneFrame::Cell& cell) {
 
 bool same_kit(const world::Kit& a, const world::Kit& b) {
     if (a.name != b.name || a.pieces.size() != b.pieces.size()) {
+        return false;
+    }
+    if (!(a.other_cuts == b.other_cuts) && !std::equal(a.other_cuts.begin(), a.other_cuts.end(), b.other_cuts.begin(), b.other_cuts.end(),
+                                                       [](const world::Kit& x, const world::Kit& y) { return x.pieces == y.pieces; })) {
         return false;
     }
     for (usize i = 0; i < a.pieces.size(); ++i) {
@@ -2917,7 +2969,7 @@ void FoliageGroundSync::drop(render::Renderer& renderer) {
 
 void FoliageGroundSync::update(const world::Terrain& terrain, const world::CrushMap& crush,
                                std::span<const world::CellCoord> crushed, const DVec3& around, double reach,
-                               render::Renderer& renderer) {
+                               render::Renderer& renderer, bool foliage) {
     m_sent = 0;
     reach = std::min(reach, static_cast<double>(render::k_max_foliage_reach));
     if (!(reach > 0.0) || terrain.empty() || !std::isfinite(around.x) || !std::isfinite(around.z)) {
@@ -2932,7 +2984,9 @@ void FoliageGroundSync::update(const world::Terrain& terrain, const world::Crush
         renderer.set_foliage_ground_grid(m_tile_size, m_samples); // drops what it had
     }
     const double size = m_tile_size;
-    const bool crushes = size == world::k_cell_size;
+    const bool crushes = foliage && size == world::k_cell_size;
+    const bool crush_starts = crushes && !m_crushes; // (foliage come since: every tile it has not been sent)
+    m_crushes = crushes;
     const auto span = [&](double margin, double v, i64& lo, i64& hi) {
         lo = static_cast<i64>(std::floor((v - reach - margin) / size));
         hi = static_cast<i64>(std::floor((v + reach + margin) / size));
@@ -3003,6 +3057,12 @@ void FoliageGroundSync::update(const world::Terrain& terrain, const world::Crush
         }
     }
     if (!crushes) return;
+    if (crush_starts) {
+        for (const auto& [c, version] : m_heights) {
+            if (m_crush.contains(c) || crush.find(c) != nullptr) send_crush(c);
+        }
+        return;
+    }
     for (const world::CellCoord c : crushed) {
         if (m_heights.contains(c)) send_crush(c); // (the rest: sent when they come into the window)
     }

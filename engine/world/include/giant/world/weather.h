@@ -94,6 +94,12 @@ struct SnowHaze {
     float density = 0.0f; // optical depth a metre at height 0
     float falloff = 0.0f; // per metre up (its height to halve: ln 2 / falloff)
     float blown = 0.0f;   // 0 to 1: how much lying snow the wind lifts (the renderer's drifting streaks)
+    // Its parts at height 0 (they add up to `density`): what falls from the clouds, and the drift off
+    // the ground with its own falloff.
+    float snow = 0.0f;
+    float rain = 0.0f;
+    float drift = 0.0f;
+    float drift_falloff = 0.0f;
 };
 SnowHaze snow_haze(const Weather& w, float snow_cover);
 
@@ -103,6 +109,14 @@ struct Ground {
     float snow_cover = 0.0f;
     float ice = 0.0f; // still water frozen over: 0 open, 1 all of it
     float sea_ice = 0.0f; // the sea's: 0 open, floes between, 1 closed
+    // What the weather has done to what stands out in it, for grime to follow (glass first): how
+    // much rain has rinsed off its dust and grease (whole after about 10 minutes of hard rain; the
+    // dust settles again over about two dry days), the water spots its drops leave as they dry
+    // (laid as a wet surface dries in the open, rinsed off by the next rain, gone in about a week),
+    // and frost (below 0 degrees: about 10 minutes at -5, melting in about a minute at 10).
+    float rinsed = 0.0f;
+    float spotted = 0.0f;
+    float frost = 0.0f;
     bool operator==(const Ground&) const = default;
 };
 // `seconds` later (any step size gives about the same result): rain wets

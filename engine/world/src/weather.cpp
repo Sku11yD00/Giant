@@ -251,8 +251,10 @@ Ground ground_step(Ground ground, const Weather& w, double seconds) {
     const double dry_rate = (0.3 + 0.7 * warm) * (1.0 + wind / 10.0) * (1.0 - 0.5 * cloud) / 2400.0;
     const double snow_rate = f.snow / 480.0;                 // 8 minutes to cover
     const double melt_rate = t > 0.0 ? t / 6000.0 : 0.0;     // 10 minutes at 10 degrees
-    double wet = std::clamp(static_cast<double>(ground.wetness), 0.0, 1.0);
-    double snow = std::clamp(static_cast<double>(ground.snow_cover), 0.0, 1.0);
+    // (A bad value starts at 0: a NaN must not spread into the rest.)
+    const auto unit_of = [](float v) { return std::isfinite(v) ? std::clamp(static_cast<double>(v), 0.0, 1.0) : 0.0; };
+    double wet = unit_of(ground.wetness);
+    double snow = unit_of(ground.snow_cover);
     // Snow: towards 1 while it falls, melting away when warm.
     const double snow_before = snow;
     if (const double sum = snow_rate + melt_rate; sum > 0.0) {
@@ -271,7 +273,7 @@ Ground ground_step(Ground ground, const Weather& w, double seconds) {
     }
     // Ice: still water freezes over at a steady rate below 0 (an hour at
     // -10 degrees, ten at -1) and thaws above it (two hours at 10).
-    double ice = std::clamp(static_cast<double>(ground.ice), 0.0, 1.0);
+    double ice = unit_of(ground.ice);
     // (Extreme cold is a switch to be watched at work: twenty times as fast, a pond over in under a minute
     // and the sea closed in about three.)
     const double deep = std::isfinite(w.extreme_cold) ? std::clamp(static_cast<double>(w.extreme_cold), 0.0, 1.0) : 0.0;
@@ -279,7 +281,7 @@ Ground ground_step(Ground ground, const Weather& w, double seconds) {
     ice += (t < 0.0 ? -t / 36000.0 * haste : -t / 72000.0) * seconds;
     // The sea's: salt keeps it open to -1.8 degrees; no more of it than the wind lets close, and what is
     // more breaks up in the wind (an hour or so from closed to a gale's).
-    double sea_ice = std::clamp(static_cast<double>(ground.sea_ice), 0.0, 1.0);
+    double sea_ice = unit_of(ground.sea_ice);
     const double most = sea_ice_most(w);
     if (t >= -1.8) {
         sea_ice -= (t + 1.8) / 216000.0 * seconds;
@@ -287,8 +289,31 @@ Ground ground_step(Ground ground, const Weather& w, double seconds) {
         sea_ice = std::min(sea_ice + (-1.8 - t) / 108000.0 * haste * seconds, most);
     }
     if (sea_ice > most) sea_ice = std::max(sea_ice - 0.4 / 3600.0 * seconds, most);
+    // Rinsed: towards rain's share of rain against the dust settling again (two days).
+    double rinsed = (std::isfinite(ground.rinsed) ? std::clamp(static_cast<double>(ground.rinsed), 0.0, 1.0) : 0.0);
+    const double rinse_in = f.rain / 600.0;
+    const double settle = (1.0 - f.rain) / 172800.0;
+    if (const double sum = rinse_in + settle; sum > 0.0) {
+        const double target = rinse_in / sum;
+        rinsed = target + (rinsed - target) * std::exp(-sum * seconds);
+    }
+    // Spots: each share of the wetness that dries in the open leaves its marks (a soaked
+    // surface drying out spots it about 0.6), rain rinses them off, a week wears them away.
+    double spotted = (std::isfinite(ground.spotted) ? std::clamp(static_cast<double>(ground.spotted), 0.0, 1.0) : 0.0);
+    spotted *= std::exp(-(f.rain / 300.0 + 1.0 / 604800.0) * seconds);
+    const double wet_before = unit_of(ground.wetness);
+    if (f.rain <= 0.0) spotted += 0.6 * (1.0 - snow) * std::max(wet_before - wet, 0.0); // (none under snow)
+    // Frost: grows below 0 (towards whole, faster the colder), melts above it.
+    double frost = (std::isfinite(ground.frost) ? std::clamp(static_cast<double>(ground.frost), 0.0, 1.0) : 0.0);
+    if (t < 0.0) {
+        frost = 1.0 + (frost - 1.0) * std::exp(-(-t / 3000.0) * seconds);
+    } else {
+        frost *= std::exp(-((t + 0.5) / 600.0) * seconds);
+    }
     return {static_cast<float>(std::clamp(wet, 0.0, 1.0)), static_cast<float>(std::clamp(snow, 0.0, 1.0)),
-            static_cast<float>(std::clamp(ice, 0.0, 1.0)), static_cast<float>(std::clamp(sea_ice, 0.0, 1.0))};
+            static_cast<float>(std::clamp(ice, 0.0, 1.0)), static_cast<float>(std::clamp(sea_ice, 0.0, 1.0)),
+            static_cast<float>(std::clamp(rinsed, 0.0, 1.0)),
+            static_cast<float>(std::clamp(spotted, 0.0, 1.0)), static_cast<float>(std::clamp(frost, 0.0, 1.0))};
 }
 
 } // namespace
@@ -802,6 +827,10 @@ SnowHaze snow_haze(const Weather& w, float snow_cover) {
     SnowHaze h;
     h.density = falling_snow + rain_haze + blown;
     h.blown = lifted;
+    h.snow = falling_snow;
+    h.rain = rain_haze;
+    h.drift = blown;
+    h.drift_falloff = blown_falloff;
     // (Keeping the depth straight up: harmonic, not a density-weighted rate.)
     h.falloff = h.density > 0.0f
                     ? h.density / (falling_snow / fall_falloff + rain_haze / rain_falloff + blown / blown_falloff)

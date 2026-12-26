@@ -106,6 +106,8 @@ public:
     };
     // The road meshes drawn on a tile (in the tile's place: its corner at height 0).
     void pieces(world::CellCoord cell, std::vector<Piece>& out) const;
+    // Whether (x, z) lies on a road (within half its width of its line).
+    bool covers(double x, double z) const;
     // Tiles whose pieces (or their looks) changed since the last call.
     std::vector<world::CellCoord> take_changed();
     RoadMeshStats stats() const;

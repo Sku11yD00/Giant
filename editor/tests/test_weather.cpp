@@ -269,6 +269,21 @@ GIANT_TEST("weather state: the ground wets in rain, snows over in the cold, and 
     GIANT_CHECK(sky.snow > 0.0f && sky.rain == 0.0f && sky.snow_cover == 1.0f && sky.time > 599.0);
     GIANT_CHECK(std::fabs(sky.ice - 0.25f) < 0.01f && sky.blown == 0.0f); // (the snow preset's wind lifts none)
     GIANT_CHECK(sky.wind.x > 0.0f); // the preset's wind blows east
+    // What the weather leaves on what stands out (glass's wear): set by hand, read back, handed on;
+    // run on under rain, rinsed by itself; out of range refused.
+    GIANT_CHECK(f.run("set_weather", {{"frost", 0.5}, {"spotted", 0.25}}).ok);
+    f.weather.update(f.state.scene.weather, 0.01, {}, 99);
+    const Json left = f.run("get_weather").value["ground"];
+    GIANT_CHECK(std::fabs(left["frost"].get<float>() - 0.5f) < 0.01f && std::fabs(left["spotted"].get<float>() - 0.25f) < 0.01f &&
+                left["rinsed"].get<float>() == 0.0f);
+    const render::Sky weathered = weather_sky(f.state.scene.lighting, f.weather.shown(), f.weather.cloud_offset(),
+                                              f.weather.ground(), f.weather.time());
+    GIANT_CHECK(std::fabs(weathered.frost - 0.5f) < 0.01f && std::fabs(weathered.spotted - 0.25f) < 0.01f);
+    GIANT_CHECK(f.run("set_weather", {{"preset", "rain"}, {"advance_seconds", 3600}}).ok);
+    GIANT_CHECK(f.weather.ground().rinsed > 0.9f && f.weather.ground().spotted < 0.01f && f.weather.ground().frost < 0.01f);
+    GIANT_CHECK(!f.run("set_weather", {{"frost", 1.5}}).ok && !f.run("set_weather", {{"advance_seconds", -1}}).ok);
+    GIANT_CHECK(f.run("set_weather", {{"preset", "snow"}, {"snow_cover", 1}, {"frost", 0}}).ok);
+    f.weather.update(f.state.scene.weather, 0.1, {}, 99);
     // No weather: no ground.
     GIANT_CHECK(f.run("clear_weather").ok);
     f.weather.update(f.state.scene.weather, 0.1, {}, 99);
@@ -338,7 +353,7 @@ GIANT_TEST("weather: the wind near the ground follows it, gusting harder in a st
     auto read = f.run("get_entity", {{"id", id}}).value;
     GIANT_CHECK(read["grime_drawn"]["copy_tone"].get<float>() == 0.1f && read["grime"]["copy_tone"].is_null());
     GIANT_CHECK(f.run("set_entity", {{"id", id}, {"surface", "brick"}}).ok);
-    GIANT_CHECK(f.run("get_entity", {{"id", id}}).value["grime_drawn"]["copy_tone"].get<float>() == 0.08f);
+    GIANT_CHECK(f.run("get_entity", {{"id", id}}).value["grime_drawn"]["copy_tone"].get<float>() == 0.03f);
     GIANT_CHECK(f.run("set_entity", {{"id", id}, {"grime", {{"copy_tone", 0.4}}}}).ok);
     GIANT_CHECK(f.state.scene.find(id)->material.grime.copy_tone == 0.4f);
     read = f.run("get_entity", {{"id", id}}).value;
@@ -352,14 +367,37 @@ GIANT_TEST("weather: the wind near the ground follows it, gusting harder in a st
     GIANT_CHECK(!f.run("set_entity", {{"id", id}, {"grime", {{"tone", 0.1}}}}).ok);
     // Its blotches: automatic by surface (brick), given and read back, checked.
     read = f.run("get_entity", {{"id", id}}).value;
-    GIANT_CHECK(read["grime"]["noise"].is_null() && read["grime_drawn"]["noise"].get<float>() == 0.35f &&
+    GIANT_CHECK(read["grime"]["noise"].is_null() && read["grime_drawn"]["noise"].get<float>() == 0.25f &&
                 read["grime_drawn"]["noise_size"].get<float>() == 3.0f);
     GIANT_CHECK(f.run("set_entity", {{"id", id}, {"grime", {{"noise", 0.6}, {"noise_size", 10}}}}).ok);
     GIANT_CHECK(f.state.scene.find(id)->material.grime.noise == 0.6f && f.state.scene.find(id)->material.grime.noise_size == 10.0f);
     GIANT_CHECK(f.run("set_entity", {{"id", id}, {"grime", {{"noise", nullptr}}}}).ok);
-    GIANT_CHECK(f.run("get_entity", {{"id", id}}).value["grime_drawn"]["noise"].get<float>() == 0.35f);
+    GIANT_CHECK(f.run("get_entity", {{"id", id}}).value["grime_drawn"]["noise"].get<float>() == 0.25f);
     GIANT_CHECK(!f.run("set_entity", {{"id", id}, {"grime", {{"noise_size", 0.1}}}}).ok);
     GIANT_CHECK(!f.run("set_entity", {{"id", id}, {"grime", {{"noise", 2}}}}).ok);
+    // Dirt from the ground: the same.
+    GIANT_CHECK(read["grime_drawn"]["ground"].get<float>() == 0.5f && read["grime_drawn"]["ground_height"].get<float>() == 0.8f);
+    GIANT_CHECK(f.run("set_entity", {{"id", id}, {"grime", {{"ground", 0.9}, {"ground_height", 2}}}}).ok);
+    read = f.run("get_entity", {{"id", id}}).value;
+    GIANT_CHECK(read["grime"]["ground"].get<float>() == 0.9f && read["grime"]["ground_height"].get<float>() == 2.0f);
+    GIANT_CHECK(f.run("set_entity", {{"id", id}, {"grime", {{"ground", nullptr}}}}).ok);
+    GIANT_CHECK(!f.state.scene.find(id)->material.grime.ground.has_value());
+    GIANT_CHECK(!f.run("set_entity", {{"id", id}, {"grime", {{"ground_height", 11}}}}).ok);
+    GIANT_CHECK(read["grime_drawn"]["seam"].get<float>() == 0.1f && read["grime"]["seam"].is_null());
+    GIANT_CHECK(f.run("set_entity", {{"id", id}, {"grime", {{"seam", 0}}}}).ok && f.state.scene.find(id)->material.grime.seam == 0.0f);
+    GIANT_CHECK(!f.run("set_entity", {{"id", id}, {"grime", {{"seam", 0.6}}}}).ok);
+    // Glass's wear: none on the brick; on glass automatic, given, read back and checked.
+    GIANT_CHECK(read["grime_drawn"]["prints"].get<float>() == 0.0f);
+    GIANT_CHECK(f.run("set_entity", {{"id", id}, {"glass", true}}).ok);
+    read = f.run("get_entity", {{"id", id}}).value;
+    GIANT_CHECK(read["grime_drawn"]["prints"].get<float>() == world::k_glass_prints &&
+                read["grime_drawn"]["spots"].get<float>() == world::k_glass_spots && read["grime"]["prints"].is_null() &&
+                read["grime_drawn"]["noise"].get<float>() == 0.0f);
+    GIANT_CHECK(f.run("set_entity", {{"id", id}, {"grime", {{"prints", 0.9}, {"dust", 0}}}}).ok);
+    GIANT_CHECK(f.state.scene.find(id)->material.grime.prints == 0.9f && f.state.scene.find(id)->material.grime.dust == 0.0f);
+    GIANT_CHECK(f.run("get_entity", {{"id", id}}).value["grime_drawn"]["dust"].get<float>() == 0.0f);
+    GIANT_CHECK(!f.run("set_entity", {{"id", id}, {"grime", {{"smudges", 1.2}}}}).ok);
+    GIANT_CHECK(f.run("set_entity", {{"id", id}, {"glass", false}}).ok);
     // How far out things sway, and the shadow pages kept up for them.
     GIANT_CHECK(f.run("set_render_settings", {{"wind_distance", 80}, {"wind_shadow_pages_per_frame", 0}}).ok);
     GIANT_CHECK(f.state.render_settings.wind_distance == 80.0f && f.state.render_settings.wind_shadow_pages_per_frame == 0);

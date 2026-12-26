@@ -40,8 +40,8 @@ struct ReflectPush {
     uint level3;
     uint level4;
     uint level5;
-    uint pad0;
-    uint pad1;
+    uint first; // the frame's halvings down to the screen's pixels: level0 is halved once more
+    uint pad;
 };
 ConstantBuffer<ReflectPush> push : register(b0);
 
@@ -65,9 +65,9 @@ float3 unpack_octahedral(uint packed) {
 float4 seen_light(Texture2D<float4> radiance, Frame f, int2 px, float across) {
     const float4 sharp = radiance.Load(int3(px, 0));
     const float4 lit = float4(sharp.rgb * saturate(sharp.a), saturate(sharp.a));
-    // A level's texels are 2^(level + 1) pixels, spread over about twice that by its taps
+    // A level's texels are 2^(level + 1) of the screen's pixels, spread over about twice that by its taps
     // (half a level finer than the cone's width: about a highlight's spread).
-    const float level = min(log2(max(across, 1.0)) - 1.5, float(push.blur) - 1.0);
+    const float level = min(log2(max(across, 1.0)) - 1.5 - float(push.first), float(push.blur) - 1.0);
     if (push.blur == 0u || level <= -1.0) {
         return lit;
     }
@@ -167,10 +167,11 @@ float4 ps_main(float4 position : SV_Position) : SV_Target {
                     // narrow cone's: the pixel there is not what the ray met).
                     const float3 end = from + r * end_t;
                     const float across = 2.0 * cone_tan * end_t / max(length(end) * pixel_tan, 1e-6);
-                    if (across > 3.0) {
+                    const float wide = across / float(1u << push.first); // (in the screen's pixels)
+                    if (wide > 3.0) {
                         const float4 seen = seen_light(radiance, f, end_px, across);
                         const float3 used = read_texture(push.fallback).Load(int3(pixel, 0)).rgb;
-                        color += weight * (end_trust * saturate(across - 3.0) * (1.0 - sky_share)) * (seen.rgb - used * seen.a);
+                        color += weight * (end_trust * saturate(wide - 3.0) * (1.0 - sky_share)) * (seen.rgb - used * seen.a);
                     }
                 }
             }

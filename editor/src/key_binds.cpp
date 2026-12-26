@@ -83,7 +83,7 @@ constexpr std::string_view k_key_commands[] = {
     "grow", "stop_growth", "growth_pulse", "order", "ride", "dismount", "follow", "stop_following", "offer_hand", "pick_up",
     "put_down", "withdraw_hand", "speak", "play_sound", "stop_sounds", "walk_to", "stop_walker", "play_animation",
     "blend_animations", "set_morphs", "set_footfalls", "set_limbs", "ragdoll_entity", "get_up", "stop_ragdoll",
-    "impact", "chop_tree", "fire", "dent_ground", "spawn_effect", "push_cloth", "push_ropes", "push_swing", "make_noise", "carry_player",
+    "impact", "swing", "explode", "plant_explosive", "detonate", "chop_tree", "fire", "dent_ground", "spawn_effect", "push_cloth", "push_ropes", "push_swing", "make_noise", "carry_player",
     "show_toast", "ui_set_values", "ui_fade", "save_game", "load_game", "open_menu", "set_player_view",
     "play_cutscene", "stop_cutscene", "play_sound_emitter", "use_camera_rig", "shake_camera", "enable_trigger",
     "set_photo_mode", "rumble_gamepad", "enable_use", "set_checkpoint", "respawn",

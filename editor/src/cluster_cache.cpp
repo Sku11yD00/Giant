@@ -183,6 +183,16 @@ bool ClusterCache::unpack(std::span<const u8> bytes, geometry::ClusterMesh& out)
 
 ClusterCache::ClusterCache(std::filesystem::path folder) : m_folder(std::move(folder)) {}
 
+u64 ClusterCache::checksum(std::span<const u8> bytes) { return hash_bytes(k_fnv_basis, bytes.data(), bytes.size()); }
+
+std::vector<u8> ClusterCache::kept(const std::string& name) const {
+    return m_folder.empty() ? std::vector<u8>{} : read_file(m_folder / (name + ".gclusters"));
+}
+
+bool ClusterCache::keep(const std::string& name, const std::vector<u8>& bytes) {
+    return !m_folder.empty() && write_file(m_folder / (name + ".gclusters"), bytes);
+}
+
 std::string ClusterCache::clusters_name(const geometry::TriangleMesh& mesh, std::span<const u8> locked, u32 leaf_triangles) {
     u64 h = hash_bytes(k_fnv_basis, &k_version, sizeof(k_version));
     h = hash_bytes(h, &geometry::k_cluster_build_version, sizeof(u32));

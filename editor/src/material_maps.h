@@ -91,6 +91,57 @@ inline std::string apply_maps(const ai::Json& json, world::MaterialMaps& maps) {
     return {};
 }
 
+// The "shine" of a skin (world::SkinShine). Built a level at a time: written as one nested list
+// inside skin_schema, MSVC ran out of memory trying every way its braces could be read (C1060).
+inline ai::Json skin_shine_schema() {
+    const auto image = [](const char* description) {
+        ai::Json j = ai::Json::object();
+        j["type"] = "string";
+        j["maxLength"] = world::k_max_mesh_path_bytes;
+        j["description"] = description;
+        return j;
+    };
+    ai::Json one = ai::Json::object();
+    one["type"] = "number";
+    one["minimum"] = 0;
+    one["maximum"] = 2;
+    ai::Json gloss = ai::Json::object();
+    gloss["type"] = "array";
+    gloss["items"] = std::move(one);
+    gloss["minItems"] = 4;
+    gloss["maxItems"] = 4;
+    gloss["description"] = "Each part's smoothness times this (over 1 shinier).";
+    ai::Json area = ai::Json::object();
+    area["type"] = "object";
+    area["additionalProperties"] = false;
+    area["required"] = std::vector<std::string>{"mask", "gloss"};
+    area["properties"]["mask"] = image("Image with a part of the skin in each of its four channels.");
+    area["properties"]["mask"]["minLength"] = 1;
+    area["properties"]["gloss"] = std::move(gloss);
+    ai::Json areas = ai::Json::object();
+    areas["type"] = "array";
+    areas["maxItems"] = world::k_max_skin_shine_areas;
+    areas["items"] = std::move(area);
+    areas["description"] = "Parts of the skin shinier or duller than the rest (nose, cheeks, lips); replaces the list.";
+    ai::Json cavity = ai::Json::object();
+    cavity["type"] = "number";
+    cavity["minimum"] = 0;
+    cavity["maximum"] = 1;
+    cavity["description"] = "How much the cavity map counts. Default 0.5.";
+    ai::Json shine = ai::Json::object();
+    shine["type"] = "object";
+    shine["additionalProperties"] = false;
+    shine["description"] = "How its shine varies over it, so it does not look like wax: cooked into the roughness "
+                           "texture (needs a roughness map), free to draw. Character Creator characters come with "
+                           "theirs.";
+    shine["properties"]["mask"] =
+        image("Image whose red says how much of its highlights and reflections the skin keeps; \"\" for none.");
+    shine["properties"]["cavity_map"] = image("Likewise, dark in the pores and creases; \"\" for none.");
+    shine["properties"]["cavity"] = std::move(cavity);
+    shine["properties"]["areas"] = std::move(areas);
+    return shine;
+}
+
 // A material's skin over MCP (world::SkinLook): the "skin" argument
 // entities and scatter items share, and how it reads back.
 inline ai::Json skin_schema() {
@@ -154,7 +205,8 @@ inline ai::Json skin_schema() {
                                  {"maximum", 6},
                                  {"description", "How finely skin relief may cut each triangle edge near "
                                                  "the camera: up to 2^levels pieces (0: no relief; render "
-                                                 "setting skin_relief turns it off for all). Default 5."}}}}},
+                                                 "setting skin_relief turns it off for all). Default 5."}}},
+              {"shine", skin_shine_schema()}}},
             {"description",
              "Skin (characters): its light spreads under the surface and passes through thin parts, "
              "with a two-lobe highlight (render setting subsurface_scattering spreads it). Fields "
@@ -218,6 +270,25 @@ inline std::string apply_skin(const ai::Json& json, std::optional<world::SkinLoo
             return bad;
         }
     }
+    if (const auto shine = json.find("shine"); shine != json.end()) {
+        if (const auto map = shine->find("mask"); map != shine->end()) {
+            if (std::string bad = look_image(map->get<std::string>(), "skin.shine.mask", s.shine.mask); !bad.empty()) return bad;
+        }
+        if (const auto map = shine->find("cavity_map"); map != shine->end()) {
+            if (std::string bad = look_image(map->get<std::string>(), "skin.shine.cavity_map", s.shine.cavity_map); !bad.empty()) return bad;
+        }
+        s.shine.cavity = shine->value("cavity", s.shine.cavity);
+        if (const auto areas = shine->find("areas"); areas != shine->end()) {
+            s.shine.areas.clear();
+            for (const ai::Json& given : *areas) {
+                world::SkinShineArea a;
+                if (std::string bad = look_image(given["mask"].get<std::string>(), "skin.shine.areas.mask", a.mask); !bad.empty()) return bad;
+                for (usize c = 0; c < 4; ++c) a.gloss[c] = given["gloss"][c].get<float>();
+                s.shine.areas.push_back(std::move(a));
+            }
+        }
+        if (s.shine.empty()) s.shine = {};
+    }
     skin = std::move(s);
     return {};
 }
@@ -237,6 +308,18 @@ inline ai::Json skin_json(const world::SkinLook& s) {
     if (!s.transmission_map.empty()) j["transmission_map"] = s.transmission_map;
     if (!s.detail_normal.empty()) j["detail_normal"] = s.detail_normal;
     if (s.detail_green_down) j["detail_green_down"] = true;
+    if (!s.shine.empty()) {
+        ai::Json shine = {{"cavity", s.shine.cavity}};
+        if (!s.shine.mask.empty()) shine["mask"] = s.shine.mask;
+        if (!s.shine.cavity_map.empty()) shine["cavity_map"] = s.shine.cavity_map;
+        if (!s.shine.areas.empty()) {
+            shine["areas"] = ai::Json::array();
+            for (const world::SkinShineArea& a : s.shine.areas) {
+                shine["areas"].push_back({{"mask", a.mask}, {"gloss", {a.gloss[0], a.gloss[1], a.gloss[2], a.gloss[3]}}});
+            }
+        }
+        j["shine"] = std::move(shine);
+    }
     return j;
 }
 
@@ -621,8 +704,8 @@ inline std::string apply_skin_and_eye(const ai::Json& args, world::Material& mat
     return {};
 }
 
-// A mesh's file's own look (its material's values and maps) onto
-// `material`, keeping what files do not say (surface, wind), then what
+// A mesh's file's own look (its material's values and maps, what it is made of when its names
+// say) onto `material`, keeping what files do not say (wind), then what
 // `args` give over it (base colour, roughness, metallic, emissive, maps:
 // already applied to `material`, kept). The default look if the file has
 // none (so a look taken from another file does not stay). `whole`: for
@@ -635,6 +718,9 @@ inline void take_file_look(const MeshLibrary::Mesh& mesh, world::Material& mater
     material.roughness = args.contains("roughness") ? given.roughness : file.roughness;
     material.metallic = args.contains("metallic") ? given.metallic : file.metallic;
     material.emissive = args.contains("emissive") ? given.emissive : file.emissive;
+    // What it is made of, as the file's look says it (guessed from its names: world::guess_surface),
+    // where nothing has said yet.
+    if (!args.contains("surface") && material.surface == world::Surface::standard) material.surface = file.surface;
     // (Glass is the file's too: a file whose own look is glass makes it glass, another takes it off.)
     if (!args.contains("glass")) material.glass = file.glass;
     // (Skin and an eye too, where the file says so: a Character Creator character's own look is its
@@ -685,6 +771,9 @@ inline ai::Json maps_json(const world::MaterialMaps& maps) {
 // share. Each value is automatic (its surface's, world::grime_of) until given; null makes it
 // automatic again.
 inline ai::Json grime_schema() {
+    const auto glass_wear = [](const char* about) {
+        return ai::Json{{"type", {"number", "null"}}, {"minimum", 0}, {"maximum", 1}, {"description", about}};
+    };
     return {{"type", "object"},
             {"additionalProperties", false},
             {"properties",
@@ -695,8 +784,8 @@ inline ai::Json grime_schema() {
                 {"description", "How much copies of it differ in brightness: each placed copy (entity, kit "
                                 "piece, scattered item) keeps a tone of its own, its colour times 1 - v/2 to "
                                 "1 + v/2, so repeated walls, curbs, crates and rocks do not look cloned. "
-                                "Automatic by surface (brick and metal 0.08, concrete 0.07, stone 0.1, "
-                                "plaster 0.06, drywall 0.05, wood 0.14, dirt "
+                                "Automatic by surface (metal 0.08, stone 0.1, wood 0.14; what is laid edge "
+                                "to edge little: brick and concrete 0.03, plaster and drywall 0.02; dirt "
                                 "0.22, foliage 0.16, standard 0.1, flesh 0; skin, eyes, hair cards and glass "
                                 "none); 0 turns it off; null: automatic again. On a mesh in parts, every part "
                                 "takes the entity's."}}},
@@ -709,7 +798,7 @@ inline ai::Json grime_schema() {
                                 "little rougher where dirtier, colour times 1 - 0.6v to 1 + 0.6v at the "
                                 "extremes. Things that can move (not a fixed body, or swinging) carry theirs "
                                 "with them; characters, cloth, ropes and very smooth things (roughness under 0.1) "
-                                "take none. Automatic by surface (concrete, brick and stone 0.35, dirt 0.3, metal, "
+                                "take none. Automatic by surface (stone and dirt 0.3, concrete and brick 0.25, metal, "
                                 "plaster and standard 0.2, drywall 0.08, wood 0.15, foliage 0.1, flesh 0); 0 turns it off; null: automatic again."}}},
               {"noise_size",
                {{"type", {"number", "null"}},
@@ -718,10 +807,45 @@ inline ai::Json grime_schema() {
                 {"description", "Metres across the largest blotches (a finer layer half as large over them). "
                                 "Automatic by surface (concrete, dirt, stone and plaster 4, brick, drywall and "
                                 "standard 3, metal and "
-                                "foliage 2, wood 1.5); null: automatic again."}}}}},
+                                "foliage 2, wood 1.5); null: automatic again."}}},
+              {"ground",
+               {{"type", {"number", "null"}},
+                {"minimum", 0},
+                {"maximum", 1},
+                {"description", "Dirt splashed up from the terrain: the foot of what stands on it is browner, darker "
+                                "and rougher, fading out ground_height metres up with a ragged edge. On sides, "
+                                "not tops or undersides; not on what can move, characters, cloth, ropes, roads or very "
+                                "smooth things. A ground floor's inside walls take it too: give those 0. "
+                                "Automatic by surface (brick, concrete and stone 0.5, wood and plaster 0.4, standard 0.3, "
+                                "metal 0.25, dirt, foliage, drywall and flesh 0); 0 turns it off; null: automatic again."}}},
+              {"ground_height",
+               {{"type", {"number", "null"}},
+                {"minimum", world::k_grime_ground_height_min},
+                {"maximum", world::k_grime_ground_height_max},
+                {"description", "How far up that dirt reaches, metres. Automatic by surface (brick, concrete, "
+                                "stone and plaster 0.8, wood and standard 0.6, metal 0.4); null: automatic again."}}},
+              {"seam",
+               {{"type", {"number", "null"}},
+                {"minimum", 0},
+                {"maximum", world::k_grime_seam_max},
+                {"description", "How far up it the terrain's own look (grass, sand, snow) creeps, metres, with a "
+                                "ragged edge, so nothing meets the ground in a hard line; a rock's shoulders too, "
+                                "not flat tops, nor what stands on a road; 0 on inside walls whose floor lies flush with "
+                                "the terrain keeps them clean. Automatic by surface (dirt 0.15, brick, concrete, "
+                                "stone and plaster 0.1, wood and standard 0.08, metal 0.05, foliage, drywall and flesh 0); 0 turns it off; null: automatic again."}}},
+              {"smudges", glass_wear("Glass only: greasy wipes and smears that haze its reflections and a little of "
+                                     "what shows through. Automatic 0.3; 0 turns it off; null: automatic again.")},
+              {"prints", glass_wear("Glass only: fingerprints, ridged up close, a faint oval haze further off; many "
+                                    "more on what is held (under a metre across: cups, bottles) than on windows. "
+                                    "Automatic 0.25; 0 turns it off; null: automatic again.")},
+              {"dust", glass_wear("Glass only: a pale dry film, heaviest on faces turned up, dimming what shows "
+                                  "through. Automatic 0.15; 0 turns it off; null: automatic again.")},
+              {"spots", glass_wear("Glass only: dried water drops, chalky rings a few millimetres across. Automatic "
+                                   "0.15; 0 turns it off; null: automatic again.")}}},
             {"description", "Grime laid over the material where it is drawn, automatic by its surface "
                             "until a value is given. Under decals; not on the ground (its layers have "
-                            "their own drift), skin, eyes, hair cards or glass."}};
+                            "their own drift), skin, eyes or hair cards. Glass takes its own wear alone "
+                            "(smudges, prints, dust, spots), the rest none."}};
 }
 
 // Applies `json` (grime_schema) to `grime`.
@@ -735,19 +859,31 @@ inline void apply_grime(const ai::Json& json, world::Grime& grime) {
     apply("copy_tone", grime.copy_tone);
     apply("noise", grime.noise);
     apply("noise_size", grime.noise_size);
+    apply("ground", grime.ground);
+    apply("seam", grime.seam);
+    apply("ground_height", grime.ground_height);
+    apply("smudges", grime.smudges);
+    apply("prints", grime.prints);
+    apply("dust", grime.dust);
+    apply("spots", grime.spots);
 }
 
 // How it reads back (grime_schema's shape, so it can be given back as it is): the values given, null
 // for those left automatic.
 inline ai::Json grime_json(const world::Grime& grime) {
     const auto value = [](const std::optional<float>& v) { return v ? ai::Json(*v) : ai::Json(nullptr); };
-    return {{"copy_tone", value(grime.copy_tone)}, {"noise", value(grime.noise)}, {"noise_size", value(grime.noise_size)}};
+    return {{"copy_tone", value(grime.copy_tone)}, {"noise", value(grime.noise)}, {"noise_size", value(grime.noise_size)},
+            {"ground", value(grime.ground)}, {"ground_height", value(grime.ground_height)}, {"seam", value(grime.seam)},
+            {"smudges", value(grime.smudges)}, {"prints", value(grime.prints)}, {"dust", value(grime.dust)},
+            {"spots", value(grime.spots)}};
 }
 
 // What is drawn, automatic values and all (get_entity's `grime_drawn`).
 inline ai::Json grime_drawn_json(const world::Material& m) {
     const world::GrimeValues drawn = world::grime_of(m);
-    return {{"copy_tone", drawn.copy_tone}, {"noise", drawn.noise}, {"noise_size", drawn.noise_size}};
+    return {{"copy_tone", drawn.copy_tone}, {"noise", drawn.noise}, {"noise_size", drawn.noise_size},
+            {"ground", drawn.ground}, {"ground_height", drawn.ground_height}, {"seam", drawn.seam},
+            {"smudges", drawn.smudges}, {"prints", drawn.prints}, {"dust", drawn.dust}, {"spots", drawn.spots}};
 }
 
 } // namespace giant::editor

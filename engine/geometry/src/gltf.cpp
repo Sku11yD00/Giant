@@ -1715,6 +1715,7 @@ ImportedMaterial read_material(const cgltf_data& data, const cgltf_material& m, 
         out.alpha = unit(pbr.base_color_factor[3], 1);
         out.roughness = unit(pbr.roughness_factor, 1);
         out.metallic = unit(pbr.metallic_factor, 1);
+        out.says_metallic = true;
         out.base_color_image = read_image(data, pbr.base_color_texture, warnings);
         out.roughness_metal_image = read_image(data, pbr.metallic_roughness_texture, warnings);
         out.names_roughness_metal = pbr.metallic_roughness_texture.texture != nullptr;
@@ -1742,6 +1743,9 @@ ImportedMaterial read_material(const cgltf_data& data, const cgltf_material& m, 
     out.blended = m.alpha_mode == cgltf_alpha_mode_blend;
     out.alpha_cutoff = m.alpha_mode == cgltf_alpha_mode_mask ? unit(m.alpha_cutoff, 0.5f) : 0.5f;
     out.two_sided = m.double_sided != 0;
+    if (m.has_transmission) out.transmission = unit(m.transmission.transmission_factor, 0);
+    if (m.has_volume && std::isfinite(m.volume.thickness_factor) && m.volume.thickness_factor > 0.0f)
+        out.thickness = m.volume.thickness_factor;
     if (m.extras.data != nullptr) {
         const std::string_view extras = m.extras.data;
         out.leaves = extras_value(extras, "giant_leaves").starts_with("true");

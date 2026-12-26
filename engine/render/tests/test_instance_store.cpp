@@ -108,6 +108,12 @@ GIANT_TEST("instance store: a copy's tone rides over its material's index, sprea
     GIANT_CHECK((ga.material & gpu::k_blotches_own_bit) != 0u && (ga.material & gpu::k_blotches_none_bit) == 0u);
     GIANT_CHECK((gb.material & gpu::k_blotches_none_bit) != 0u);
     GIANT_CHECK((gb.material & (gpu::k_laid_bit | gpu::k_always_mesh_bit | gpu::k_blotches_own_bit)) == 0u);
+    // On a road: both bits.
+    b.blotches = Blotches::paved;
+    GIANT_CHECK(s.update({a, b}, {}, DVec3{}, {0, 1}, gpu::k_material_index_mask));
+    const std::vector<u8> paved = s.device->read_buffer(s.store->buffer());
+    std::memcpy(&gb, paved.data() + sizeof(ga), sizeof(gb));
+    GIANT_CHECK((gb.material & gpu::k_blotches_none_bit) != 0u && (gb.material & gpu::k_blotches_own_bit) != 0u);
     // Out of range: the default, the mask's whole value, with the tone untouched over it.
     Instance c = at(3.0, 1.0);
     c.material = gpu::k_material_index_mask + 5;

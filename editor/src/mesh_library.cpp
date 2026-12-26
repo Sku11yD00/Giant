@@ -1,4 +1,5 @@
 #include "mesh_library.h"
+#include "giant/geometry/roughen.h"
 
 #include "texture_library.h"
 
@@ -6,6 +7,7 @@
 #include "live_snapshot.h"
 
 #include "giant/anim/motion.h"
+#include "giant/core/jobs.h"
 #include "giant/core/log.h"
 #include "giant/core/text.h"
 #include "giant/core/thread_time.h"
@@ -21,6 +23,7 @@
 #include <chrono>
 #include <array>
 #include <cmath>
+#include <cstring>
 #include <cstddef>
 #include <cstdio>
 #include <charconv>
@@ -31,6 +34,7 @@
 #include <map>
 #include <optional>
 #include <set>
+#include <numeric>
 #include <mutex>
 #include <new>
 #include <span>
@@ -328,6 +332,12 @@ world::Material file_material(const geometry::ImportedMaterial& m, const std::st
     out.roughness = m.roughness;
     out.metallic = m.metallic;
     out.emissive = m.emissive;
+    // What it is made of, by its name and its images' (what breaks it how, how it sounds struck).
+    const std::string_view images[] = {m.base_color_image.path, m.normal_image.path, m.roughness_metal_image.path,
+                                       m.occlusion_image.path, m.roughness_image.path, m.metallic_image.path};
+    // (A metallic factor with a map is the map's scale, not what the whole is: only one alone says.)
+    const bool metal_mapped = m.names_roughness_metal || !m.metallic_image.empty();
+    out.surface = world::guess_surface(m.name, images, metal_mapped || !m.says_metallic ? 0.0f : m.metallic, clear_shell(m) && named_as_glass(m.name));
     if (maps) {
         out.maps.base_color = image_path(m.base_color_image, mesh_path, warnings);
         out.maps.normal = image_path(m.normal_image, mesh_path, warnings);
@@ -353,6 +363,20 @@ world::Material file_material(const geometry::ImportedMaterial& m, const std::st
         out.emissive = {};
         warnings.push_back("\"" + m.name + "\"'s emissive map is not drawn, so it gives off no light: give the "
                            "entity or its part an emissive for an even glow");
+    }
+    // Glass by the file's own word (KHR_materials_transmission, as Blender writes glass, whatever its
+    // alpha mode or name): tinted by its colour (and map), bending what is behind as a solid one does
+    // (KHR_materials_volume) or as a pane.
+    if (maps && m.transmission >= 0.5f) {
+        out.glass = true;
+        out.two_sided = true;
+        out.metallic = 0.0f;
+        out.emissive = {};
+        // Bent by how thick it is: a 2.5 mm tumbler wall barely (0.05), a 2.5 cm glass block or
+        // a solid paperweight fully (0.5). A cup's walls are thin, so it must not lens like a ball.
+        out.refraction = std::clamp(m.thickness * 20.0f, 0.05f, 0.5f);
+        out.surface = world::Surface::glass;
+        return out; // (its colour map, if any, tints what shows through: stained glass)
     }
     if (maps && clear_shell(m) && named_as_glass(m.name)) {
         const float tint = std::clamp(m.alpha * 2.5f, 0.0f, 1.0f);
@@ -675,6 +699,20 @@ struct TreeName {
     u32 seed = 0;
     bool leaves = false;
 };
+
+constexpr float k_most_box_mm = 1.0e7f;
+
+// A box as an import (MeshLibrary::k_box_prefix): all of one material, which the kit's pieces say the look of.
+geometry::ImportResult box_import(const Vec3& size) {
+    geometry::ImportResult out;
+    out.mesh = geometry::make_cube();
+    for (geometry::Vertex& v : out.mesh.vertices) v.position = {v.position.x * size.x, v.position.y * size.y, v.position.z * size.z};
+    out.has_uvs = true;
+    out.triangle_materials.assign(out.mesh.indices.size() / 3, 0);
+    out.materials.emplace_back();
+    out.materials.back().triangles = out.triangle_materials.size();
+    return out;
+}
 
 std::optional<TreeName> tree_name(std::string_view path) {
     if (!path.starts_with(MeshLibrary::k_tree_prefix)) return std::nullopt;
@@ -1055,6 +1093,27 @@ bool valid_utf8(std::string_view text) {
 }
 } // namespace
 
+std::string MeshLibrary::box_path(const Vec3& size) {
+    const auto mm = [](float side) { return std::to_string(static_cast<u32>(std::clamp(std::round(std::fabs(side) * 1000.0f), 1.0f, k_most_box_mm))); };
+    return std::string(k_box_prefix) + mm(size.x) + "x" + mm(size.y) + "x" + mm(size.z);
+}
+
+std::optional<Vec3> MeshLibrary::box_size(std::string_view path) {
+    if (!path.starts_with(k_box_prefix)) return std::nullopt;
+    const char* at = path.data() + k_box_prefix.size();
+    const char* const end = path.data() + path.size();
+    std::array<u32, 3> mm{};
+    for (usize i = 0; i < 3; ++i) {
+        if (i > 0 && (at == end || *at++ != 'x')) return std::nullopt;
+        if (at == end || *at == '0') return std::nullopt; // (one name a box: no "0012")
+        const auto [next, failed] = std::from_chars(at, end, mm[i]);
+        if (failed != std::errc{} || static_cast<float>(mm[i]) > k_most_box_mm) return std::nullopt;
+        at = next;
+    }
+    if (at != end) return std::nullopt;
+    return Vec3{static_cast<float>(mm[0]) * 0.001f, static_cast<float>(mm[1]) * 0.001f, static_cast<float>(mm[2]) * 0.001f};
+}
+
 bool MeshLibrary::is_assembly_file(std::string_view path) {
     const std::string_view file = path.substr(0, path.find('|'));
     return file.size() > k_assembly_extension.size() &&
@@ -1065,7 +1124,7 @@ std::vector<std::string> MeshLibrary::whole_file_paths(std::string_view path, st
     error.clear();
     const std::string file = normalize(path.substr(0, path.find('|')));
     if (path.find('|') != std::string_view::npos || tree_name(path) || path.starts_with(k_assembly_prefix) ||
-        !is_assembly_file(file)) {
+        path.starts_with(k_box_prefix) || !is_assembly_file(file)) {
         return {normalize(path)};
     }
     std::ifstream in(from_utf8(file), std::ios::binary);
@@ -1218,6 +1277,441 @@ void MeshLibrary::read_file_objects(const std::string& file, std::span<const std
     for (usize i = 0; i < wanted.size(); ++i) m_read_objects[base + "|" + wanted[i]] = std::move(read[i]);
 }
 
+// "<file>#cut/<style>/<pieces>/<under>/<seed>/<stamp>/<piece>": what is asked, and which piece.
+std::optional<MeshLibrary::CutAsk> cut_name(std::string_view path, u32& piece, std::string& error) {
+    const usize at = path.rfind(MeshLibrary::k_cut_marker);
+    if (at == std::string_view::npos) return std::nullopt;
+    MeshLibrary::CutAsk ask;
+    ask.file = std::string(path.substr(0, at));
+    std::vector<std::string_view> parts;
+    std::string_view rest = path.substr(at + MeshLibrary::k_cut_marker.size());
+    for (usize slash = rest.find('/'); slash != std::string_view::npos; slash = rest.find('/')) {
+        parts.push_back(rest.substr(0, slash));
+        rest = rest.substr(slash + 1);
+    }
+    parts.push_back(rest);
+    const auto number = [](std::string_view text, auto& out, int base) {
+        const auto [end, failed] = std::from_chars(text.data(), text.data() + text.size(), out, base);
+        // (As it is written: "04" would be another name for 4.)
+        return failed == std::errc{} && end == text.data() + text.size() && !text.empty() && (base == 16 || text.size() == 1 || text[0] != '0');
+    };
+    if (parts.size() != 6 || !geometry::break_style_from_string(parts[0], ask.style) || !number(parts[1], ask.pieces, 10) ||
+        !number(parts[2], ask.under, 10) || !number(parts[3], ask.seed, 10) || !number(parts[4], ask.stamp, 16) || ask.stamp == 0 ||
+        !number(parts[5], piece, 10)) {
+        error = "not a cut piece's name (\"<file>#cut/<style>/<pieces>/<under>/<seed>/<stamp>/<piece>\")";
+        return MeshLibrary::CutAsk{};
+    }
+    return ask;
+}
+
+namespace {
+
+// One material's triangles of a mesh of several, as clusters. `seams`: which of its corners lie
+// on seams, if asked for.
+geometry::ClusterMesh part_clusters_of(const geometry::TriangleMesh& mesh, const std::vector<u16>& materials, u16 material,
+                                       const std::vector<u8>& seam_vertices, std::vector<u8>* seams = nullptr) {
+    // Where it meets the other parts it keeps every corner at every level, so
+    // the parts never crack apart however coarse each is drawn.
+    std::vector<u8> on = geometry::part_seams(mesh, materials, material, seam_vertices);
+    // (A corner where two parts meet grows one way in both: the whole mesh's
+    // normals count there, or a hard edge between two materials would open.)
+    geometry::ClusterMesh made =
+        geometry::build_clusters(geometry::part_of(mesh, materials, material), on, geometry::Growing{true, mesh.vertices});
+    if (seams != nullptr) *seams = std::move(on);
+    return made;
+}
+
+// The files read to be cut and the cuts made, kept while a kit's or a scene's pieces are asked for
+// one after another (forget_cuts lets them go): a few of each, the oldest gone first.
+struct CutSource {
+    std::string file;
+    u64 stamp = 0;
+    std::shared_ptr<const geometry::ImportResult> read;
+};
+constexpr usize k_cuts_kept = 4;
+constexpr usize k_cut_hulls = 12; // convex parts of a piece, at most (world::k_max_hull_parts)
+static_assert(k_cut_hulls <= world::k_max_hull_parts);
+std::mutex g_cut_mutex;
+std::vector<CutSource> g_cut_sources;
+std::vector<std::shared_ptr<const MeshLibrary::CutMade>> g_cuts;
+
+u64 stamp_of(const geometry::TriangleMesh& mesh, const std::vector<u16>& materials) {
+    u64 h = 1469598103934665603ull ^ geometry::k_cut_version;
+    const auto add = [&h](const void* data, usize bytes) {
+        const u8* p = static_cast<const u8*>(data);
+        usize i = 0;
+        for (; i + 8 <= bytes; i += 8) {
+            u64 v;
+            std::memcpy(&v, p + i, 8);
+            h = (h ^ v) * 1099511628211ull;
+            h ^= h >> 29;
+        }
+        for (; i < bytes; ++i) h = (h ^ p[i]) * 1099511628211ull;
+        h = (h ^ bytes) * 1099511628211ull;
+    };
+    static_assert(sizeof(geometry::Vertex) == 48); // (no padding)
+    add(mesh.vertices.data(), mesh.vertices.size() * sizeof(geometry::Vertex));
+    add(mesh.indices.data(), mesh.indices.size() * sizeof(u32));
+    add(materials.data(), materials.size() * sizeof(u16));
+    return h == 0 ? 1 : h;
+}
+
+// A mesh file as it is to be cut, read once for all that ask. Empty `read` with why.
+CutSource cut_source(const std::string& file, bool fresh, std::string& error) {
+    if (!fresh) {
+        const std::lock_guard<std::mutex> lock(g_cut_mutex);
+        for (const CutSource& s : g_cut_sources)
+            if (s.file == file) return s;
+    }
+    const std::optional<Vec3> box = MeshLibrary::box_size(file);
+    if (!box && (file.find('|') != std::string::npos || file.find(MeshLibrary::k_cut_marker) != std::string::npos ||
+        file.find(MeshLibrary::k_chop_marker) != std::string::npos || file.starts_with('@') || MeshLibrary::is_assembly_file(file))) {
+        error = "only a mesh file is cut (not an object of one, an assembly or a tree)";
+        return {};
+    }
+    const std::filesystem::path path = from_utf8(file);
+    auto read = std::make_shared<geometry::ImportResult>(box ? box_import(*box) : geometry::is_fbx_path(path) ? geometry::import_fbx_file(path) : geometry::import_gltf_file(path));
+    if (!read->ok()) {
+        error = read->error;
+        return {};
+    }
+    if (read->skinned) {
+        error = "a skinned mesh does not break (cut a still one)";
+        return {};
+    }
+    CutSource source{file, stamp_of(read->mesh, read->triangle_materials), read};
+    const std::lock_guard<std::mutex> lock(g_cut_mutex);
+    std::erase_if(g_cut_sources, [&](const CutSource& s) { return s.file == file; });
+    if (g_cut_sources.size() >= k_cuts_kept) g_cut_sources.erase(g_cut_sources.begin());
+    g_cut_sources.push_back(source);
+    return source;
+}
+
+// The piece's materials in use, most triangles first (at a tie the file's order, none last), as
+// an import lists them.
+std::vector<MeshLibrary::CutMade::Piece::Part> parts_of(const std::vector<u16>& materials) {
+    std::map<u16, u32> count; // (none is the largest number)
+    for (const u16 m : materials) ++count[m];
+    std::vector<MeshLibrary::CutMade::Piece::Part> parts;
+    for (const auto& [material, triangles] : count) {
+        parts.emplace_back();
+        parts.back().material = material;
+        parts.back().triangles = triangles;
+    }
+    std::stable_sort(parts.begin(), parts.end(), [](const auto& a, const auto& b) { return a.triangles > b.triangles; });
+    return parts;
+}
+
+// Cuts and makes every piece ready: its middle, hulls, material and clusters.
+bool make_cut(const geometry::ImportResult& read, u16 inside, MeshLibrary::CutMade& made, std::string& error) {
+    // (The person waits for it: on every core but one.)
+    JobSystem jobs;
+    const MeshLibrary::CutAsk& ask = made.ask;
+    geometry::CutResult cut = geometry::cut_mesh(read.mesh, read.triangle_materials, inside, ask.style, ask.pieces, ask.under, ask.seed, &jobs);
+    if (!cut.ok()) {
+        error = cut.error;
+        return false;
+    }
+    const geometry::Roughen rough(read.mesh, ask.style);
+    made.open_pieces = cut.open_pieces;
+    made.pieces.resize(cut.pieces.size());
+    jobs.parallel_for(made.pieces.size(), 1, [&](usize begin, usize end) {
+        for (usize i = begin; i < end; ++i) {
+            geometry::CutPiece& c = cut.pieces[i];
+            MeshLibrary::CutMade::Piece& p = made.pieces[i];
+            p.parent = c.parent;
+            p.level = c.level;
+            Vec3 low{std::numeric_limits<float>::max(), std::numeric_limits<float>::max(), std::numeric_limits<float>::max()};
+            Vec3 high = low * -1.0f;
+            for (const u32 v : c.mesh.indices) {
+                const Vec3& q = c.mesh.vertices[v].position;
+                low = {std::min(low.x, q.x), std::min(low.y, q.y), std::min(low.z, q.z)};
+                high = {std::max(high.x, q.x), std::max(high.y, q.y), std::max(high.z, q.z)};
+            }
+            p.middle = (low + high) * 0.5f;
+            // (Its hulls without its teeth: those of two pieces that meet would reach into each other.)
+            geometry::TriangleMesh smooth = c.mesh;
+            for (geometry::Vertex& v : smooth.vertices) v.position = v.position - p.middle;
+            for (const std::vector<Vec3>& part : geometry::convex_parts(smooth, k_cut_hulls)) {
+                if (part.size() < 4) continue;
+                p.hull_parts.push_back(static_cast<u32>(part.size()));
+                p.hull.insert(p.hull.end(), part.begin(), part.end());
+            }
+            if (p.hull_parts.size() == 1) p.hull_parts.clear();
+            // (Before its middle is taken off: two that meet read the same places to the last bit.)
+            rough.apply(c.mesh, c.triangle_materials, inside);
+            for (geometry::Vertex& v : c.mesh.vertices) v.position = v.position - p.middle;
+            // What most of its outside is of.
+            std::vector<double> area(static_cast<usize>(inside) + 1, 0.0);
+            for (usize t = 0; t < c.triangle_materials.size(); ++t) {
+                const u16 m = c.triangle_materials[t];
+                if (m >= inside) continue;
+                const Vec3& a = c.mesh.vertices[c.mesh.indices[t * 3]].position;
+                area[m] += static_cast<double>(length(cross(c.mesh.vertices[c.mesh.indices[t * 3 + 1]].position - a, c.mesh.vertices[c.mesh.indices[t * 3 + 2]].position - a)));
+            }
+            const auto most = std::max_element(area.begin(), area.end());
+            p.material = *most > 0.0 ? static_cast<u16>(most - area.begin()) : inside;
+            p.parts = parts_of(c.triangle_materials);
+            if (p.parts.size() >= 2) {
+                const std::vector<u8> seam_vertices = geometry::seam_vertices(c.mesh, c.triangle_materials);
+                for (MeshLibrary::CutMade::Piece::Part& part : p.parts) part.clusters = part_clusters_of(c.mesh, c.triangle_materials, part.material, seam_vertices);
+            }
+            p.clusters = geometry::build_clusters(c.mesh);
+            c = {}; // (its triangles are in the clusters now)
+        }
+    });
+    // (Cut from the middle of a wall, with no outside: what it was cut from is of. The busiest else.)
+    for (MeshLibrary::CutMade::Piece& p : made.pieces)
+        if (p.material == inside) p.material = p.parent < made.pieces.size() && made.pieces[p.parent].material != inside ? made.pieces[p.parent].material : u16{0};
+    return true;
+}
+
+// A cut kept on disk. The name says all it was made by (what the file's triangles were and the
+// cutter's version are in the stamp); its last eight bytes are the rest's checksum.
+constexpr u32 k_kept_cut_version = 1; // the layout, and what make_cut works out beside the cut
+struct KeptCut {
+    u32 version = k_kept_cut_version;
+    u32 pieces = 0;
+    u32 open_pieces = 0;
+    u32 materials = 0;
+};
+struct KeptPiece {
+    u32 parent = 0;
+    u32 level = 0;
+    Vec3 middle;
+    u32 material = 0;
+    u32 hull = 0;
+    u32 hull_parts = 0;
+    u32 parts = 0;
+};
+static_assert(sizeof(KeptCut) == 16 && sizeof(KeptPiece) == 36);
+
+std::string kept_cut_name(const MeshLibrary::CutAsk& ask) {
+    std::array<char, 16> stamp{};
+    const auto end = std::to_chars(stamp.data(), stamp.data() + stamp.size(), ask.stamp, 16);
+    return "cut-" + std::string(geometry::to_string(ask.style)) + "-" + std::to_string(ask.pieces) + "-" + std::to_string(ask.under) + "-" +
+           std::to_string(ask.seed) + "-" + std::string(stamp.data(), end.ptr) + "-" + std::to_string(geometry::k_cluster_build_version) + "-" +
+           std::to_string(k_kept_cut_version);
+}
+
+void put_bytes(std::vector<u8>& out, const void* data, usize bytes) {
+    const u8* p = static_cast<const u8*>(data);
+    out.insert(out.end(), p, p + bytes);
+}
+template <typename T>
+bool take_item(std::span<const u8>& in, T& item) {
+    if (in.size() < sizeof(T)) return false;
+    std::memcpy(&item, in.data(), sizeof(T));
+    in = in.subspan(sizeof(T));
+    return true;
+}
+template <typename T>
+bool take_items(std::span<const u8>& in, usize count, std::vector<T>& items) {
+    if (count > in.size() / sizeof(T)) return false;
+    items.resize(count);
+    if (count > 0) std::memcpy(items.data(), in.data(), count * sizeof(T));
+    in = in.subspan(count * sizeof(T));
+    return true;
+}
+void put_clusters(std::vector<u8>& out, const geometry::ClusterMesh& mesh) {
+    const std::vector<u8> bytes = ClusterCache::pack(mesh);
+    const u64 size = bytes.size();
+    put_bytes(out, &size, sizeof(size));
+    put_bytes(out, bytes.data(), bytes.size());
+}
+bool take_clusters(std::span<const u8>& in, geometry::ClusterMesh& mesh) {
+    u64 size = 0;
+    if (!take_item(in, size) || size > in.size() || !ClusterCache::unpack(in.first(static_cast<usize>(size)), mesh)) return false;
+    in = in.subspan(static_cast<usize>(size));
+    return true;
+}
+
+std::vector<u8> pack_cut(const MeshLibrary::CutMade& made, u16 inside) {
+    std::vector<u8> out;
+    KeptCut head;
+    head.pieces = static_cast<u32>(made.pieces.size());
+    head.open_pieces = made.open_pieces;
+    head.materials = inside;
+    put_bytes(out, &head, sizeof(head));
+    for (const MeshLibrary::CutMade::Piece& p : made.pieces) {
+        const KeptPiece k{p.parent, p.level, p.middle, p.material, static_cast<u32>(p.hull.size()), static_cast<u32>(p.hull_parts.size()),
+                          static_cast<u32>(p.parts.size())};
+        put_bytes(out, &k, sizeof(k));
+        put_bytes(out, p.hull.data(), p.hull.size() * sizeof(Vec3));
+        put_bytes(out, p.hull_parts.data(), p.hull_parts.size() * sizeof(u32));
+        put_clusters(out, p.clusters);
+        for (const MeshLibrary::CutMade::Piece::Part& part : p.parts) {
+            const std::array<u32, 2> about{part.material, part.triangles};
+            put_bytes(out, about.data(), sizeof(about));
+            if (p.parts.size() >= 2) put_clusters(out, part.clusters);
+        }
+    }
+    const u64 sum = ClusterCache::checksum(out);
+    put_bytes(out, &sum, sizeof(sum));
+    return out;
+}
+
+// False (and `made` without pieces) for no bytes, or bytes that are not a cut of this file: it is
+// then cut anew.
+bool unpack_cut(std::span<const u8> in, u16 inside, MeshLibrary::CutMade& made) {
+    const auto bad = [&made] {
+        made.pieces.clear();
+        made.open_pieces = 0;
+        return false;
+    };
+    if (in.size() < sizeof(u64)) return bad();
+    u64 sum = 0;
+    std::memcpy(&sum, in.data() + in.size() - sizeof(sum), sizeof(sum));
+    in = in.first(in.size() - sizeof(sum));
+    if (ClusterCache::checksum(in) != sum) return bad();
+    KeptCut head;
+    if (!take_item(in, head) || head.version != k_kept_cut_version || head.materials != inside || head.pieces < 2 ||
+        head.pieces > in.size() / sizeof(KeptPiece) || head.open_pieces > head.pieces) {
+        return bad();
+    }
+    made.pieces.resize(head.pieces);
+    made.open_pieces = head.open_pieces;
+    for (u32 i = 0; i < head.pieces; ++i) {
+        MeshLibrary::CutMade::Piece& p = made.pieces[i];
+        KeptPiece k;
+        if (!take_item(in, k)) return bad();
+        if ((k.parent != geometry::k_cut_no_parent && k.parent >= i) || k.level < 1 || k.level > 2 || k.material > inside || k.parts == 0 ||
+            k.parts > usize{inside} + 2 || k.hull_parts > k_cut_hulls || !std::isfinite(k.middle.x + k.middle.y + k.middle.z)) {
+            return bad();
+        }
+        p.parent = k.parent;
+        p.level = k.level;
+        p.middle = k.middle;
+        p.material = static_cast<u16>(k.material);
+        if (!take_items(in, k.hull, p.hull) || !take_items(in, k.hull_parts, p.hull_parts) || !take_clusters(in, p.clusters)) return bad();
+        for (const Vec3& q : p.hull)
+            if (!std::isfinite(q.x + q.y + q.z)) return bad();
+        u64 points = 0;
+        for (const u32 n : p.hull_parts) points += n;
+        if (!p.hull_parts.empty() && points != p.hull.size()) return bad();
+        p.parts.resize(k.parts);
+        for (MeshLibrary::CutMade::Piece::Part& part : p.parts) {
+            std::array<u32, 2> about{};
+            if (!take_item(in, about) || (about[0] > inside && about[0] != geometry::k_default_material) || about[1] == 0) return bad();
+            part.material = static_cast<u16>(about[0]);
+            part.triangles = about[1];
+            if (k.parts >= 2 && !take_clusters(in, part.clusters)) return bad();
+        }
+    }
+    return in.empty() || bad();
+}
+
+} // namespace
+
+std::optional<MeshLibrary::CutAsk> MeshLibrary::cut_ask(std::string_view path) {
+    u32 piece = 0;
+    std::string why;
+    std::optional<CutAsk> ask = cut_name(path, piece, why);
+    return ask && why.empty() ? ask : std::nullopt;
+}
+
+std::string MeshLibrary::cut_path(const CutAsk& ask, u32 piece) {
+    std::array<char, 16> stamp{};
+    const auto end = std::to_chars(stamp.data(), stamp.data() + stamp.size(), ask.stamp, 16);
+    return ask.file + std::string(k_cut_marker) + geometry::to_string(ask.style) + "/" + std::to_string(ask.pieces) + "/" +
+           std::to_string(ask.under) + "/" + std::to_string(ask.seed) + "/" + std::string(stamp.data(), end.ptr) + "/" + std::to_string(piece);
+}
+
+u64 MeshLibrary::cut_stamp(const std::string& file) {
+    std::string ignored;
+    return cut_source(normalize(file), false, ignored).stamp;
+}
+
+void MeshLibrary::forget_cuts() {
+    const std::lock_guard<std::mutex> lock(g_cut_mutex);
+    g_cut_sources.clear();
+    g_cuts.clear();
+}
+
+std::shared_ptr<const MeshLibrary::CutMade> MeshLibrary::cut(const CutAsk& asked, bool fresh, std::string& error) {
+    CutAsk ask = asked;
+    ask.file = normalize(ask.file);
+    if (fresh) {
+        const std::lock_guard<std::mutex> lock(g_cut_mutex);
+        std::erase_if(g_cuts, [&](const auto& c) { return c->ask.file == ask.file; }); // (their looks may be the old file's)
+    }
+    const CutSource source = cut_source(ask.file, fresh, error);
+    if (source.read == nullptr) return nullptr;
+    if (ask.stamp != 0 && ask.stamp != source.stamp) {
+        error = "its file has changed since it was cut (make the kit again: create_kit with replace)";
+        return nullptr;
+    }
+    ask.stamp = source.stamp;
+    {
+        const std::lock_guard<std::mutex> lock(g_cut_mutex);
+        for (const auto& c : g_cuts)
+            if (c->ask == ask) return c;
+    }
+    auto made = std::make_shared<CutMade>();
+    made->ask = ask;
+    made->source = source.read;
+    const geometry::ImportResult& read = *source.read;
+    if (read.materials.size() + 1 >= geometry::k_default_material) {
+        error = "too many materials to give the cut faces one of their own";
+        return nullptr;
+    }
+    // (A box's cut faces are of what the box is of: a shard of a mirror has one look all round.)
+    const u16 inside = box_size(ask.file) ? u16{0} : static_cast<u16>(read.materials.size());
+    const std::string kept_name = kept_cut_name(ask);
+    if (!unpack_cut(m_clusters.kept(kept_name), inside, *made)) {
+        const auto start = std::chrono::steady_clock::now();
+        if (!make_cut(read, inside, *made, error)) return nullptr;
+        const float seconds = std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
+        m_clusters.keep(kept_name, pack_cut(*made, inside));
+        log_info("editor", "cut " + ask.file + " into " + std::to_string(made->pieces.size()) + " pieces (" + geometry::to_string(ask.style) +
+                               ", " + std::to_string(seconds) + " s)");
+    }
+    std::shared_ptr<const CutMade> out = made;
+    const std::lock_guard<std::mutex> lock(g_cut_mutex);
+    if (g_cuts.size() >= k_cuts_kept) g_cuts.erase(g_cuts.begin());
+    g_cuts.push_back(out);
+    return out;
+}
+
+namespace {
+
+// A cut piece as an import of its own, its triangles already in clusters: its materials (the
+// file's in use and "Inside", the cut faces' (a copy of the look its outside has, named for it)),
+// most triangles first, as its parts are.
+geometry::ImportResult cut_piece_import(const MeshLibrary::CutMade& made, u32 piece) {
+    geometry::ImportResult out;
+    out.has_uvs = made.source->has_uvs;
+    const MeshLibrary::CutMade::Piece& p = made.pieces[piece];
+    const std::vector<geometry::ImportedMaterial>& file = made.source->materials;
+    for (const MeshLibrary::CutMade::Piece::Part& part : p.parts) {
+        if (part.material == geometry::k_default_material) {
+            out.default_material_triangles = part.triangles;
+            continue;
+        }
+        const u16 of = part.material < file.size() ? part.material : p.material;
+        geometry::ImportedMaterial m = of < file.size() ? file[of] : geometry::ImportedMaterial{};
+        if (part.material == file.size()) m.name = m.name.empty() ? "Inside" : "Inside " + m.name; // (so glass is glass inside too)
+        m.triangles = part.triangles;
+        out.materials.push_back(std::move(m));
+    }
+    return out;
+}
+
+// The part of a cut piece an import's material (its place in cut_piece_import's list, or none) is.
+const MeshLibrary::CutMade::Piece::Part* cut_part(const MeshLibrary::CutMade::Piece& piece, u16 material) {
+    u16 at = 0;
+    for (const MeshLibrary::CutMade::Piece::Part& part : piece.parts) {
+        if (part.material == geometry::k_default_material) {
+            if (material == geometry::k_default_material) return &part;
+        } else if (at++ == material) {
+            return &part;
+        }
+    }
+    return nullptr;
+}
+
+} // namespace
+
 std::optional<geometry::ImportResult> MeshLibrary::take_read(const std::string& path, bool again) {
     const usize bar = path.find('|');
     if (bar == std::string::npos || !is_gltf_path(path.substr(0, bar))) return std::nullopt;
@@ -1262,7 +1756,17 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
         steps += text;
         lap = now;
     };
-    const std::filesystem::path file = from_utf8(path);
+    // A piece of a mesh file cut to break: the file's, read and cut once for all its pieces.
+    u32 cut_piece = 0;
+    std::string cut_why;
+    std::optional<CutAsk> cut_ask = cut_name(path, cut_piece, cut_why);
+    if (cut_ask && !cut_why.empty()) {
+        // (A file in a folder that happens to be named so is a file.)
+        std::error_code ignored;
+        if (!std::filesystem::exists(from_utf8(path), ignored)) return fail(path + ": " + cut_why);
+        cut_ask.reset();
+    }
+    const std::filesystem::path file = from_utf8(cut_ask ? cut_ask->file : path);
     const std::optional<TreeName> tree = tree_name(path);
     // "file.glb|object": an object of a glTF alone (a pre-cut breakable file's piece). Its look
     // reads the file's own images (`look_path`).
@@ -1272,10 +1776,12 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
         node_file = path.substr(0, bar);
         node_name = path.substr(bar + 1);
     }
-    const std::string& look_path = node_file.empty() ? path : node_file;
+    const std::string& look_path = cut_ask ? cut_ask->file : node_file.empty() ? path : node_file;
     u32 leaf_triangles = 0;
     geometry::ImportResult imported;
     std::shared_ptr<const AssemblySource> assembly; // what is drawn as one (null: a plain mesh)
+    std::shared_ptr<const CutMade> cut_made;
+    u64 stamp = 0;
     const std::optional<ChopName> chop = chop_name(path);
     const std::string& source_path = chop ? chop->base : path;
     std::optional<world::Material> chop_look;
@@ -1359,8 +1865,18 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
             // One piece of a pre-cut file ("house.glb|L1_wall_03"): that object alone, in its own
             // frame (`object`: read with the others of its file, by take_read, else now).
             imported = object ? std::move(*object) : geometry::import_gltf_node(from_utf8(node_file), node_name);
+        } else if (cut_ask) {
+            cut_made = cut(*cut_ask, false, cut_why);
+            if (cut_made == nullptr) return fail(path + ": " + cut_why);
+            if (cut_piece >= cut_made->pieces.size()) {
+                return fail(path + ": the cut has " + std::to_string(cut_made->pieces.size()) + " pieces");
+            }
+            imported = cut_piece_import(*cut_made, cut_piece);
         } else {
-            imported = geometry::is_fbx_path(file) ? geometry::import_fbx_file(file) : geometry::import_gltf_file(file);
+            const std::optional<Vec3> box = box_size(path);
+            if (!box && path.starts_with(k_box_prefix)) return fail(path + ": not a box's name (\"@box/<width>x<height>x<depth>\", whole millimetres)");
+            imported = box ? box_import(*box) : geometry::is_fbx_path(file) ? geometry::import_fbx_file(file) : geometry::import_gltf_file(file);
+            if (imported.ok()) stamp = stamp_of(imported.mesh, imported.triangle_materials);
         }
     }
     if (!imported.ok()) {
@@ -1377,7 +1893,7 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
     std::optional<CcCharacter> cc;
     std::string cc_why;
     if (geometry::is_fbx_path(file)) cc = read_cc_character_beside(file, cc_why);
-    const std::string folder = to_utf8(from_utf8(path).parent_path());
+    const std::string folder = to_utf8(file.parent_path());
     const auto cc_of = [&](u16 material) -> const CcMaterial* {
         return cc && material != geometry::k_default_material ? cc->find(imported.materials[material].name) : nullptr;
     };
@@ -1444,18 +1960,17 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
                           imported.triangle_materials.size() == imported.mesh.indices.size() / 3;
     std::vector<geometry::ClusterMesh> part_clusters;
     std::vector<std::string> seam_warnings;
-    if (in_parts) {
+    if (in_parts && cut_made != nullptr) {
+        for (const PartSource& source : sources) {
+            const CutMade::Piece::Part* part = cut_part(cut_made->pieces[cut_piece], source.material);
+            if (part == nullptr || part->clusters.empty()) return fail(path + ": a material's triangles could not be made into clusters");
+            part_clusters.push_back(part->clusters);
+        }
+    } else if (in_parts) {
         const std::vector<u8> seam_vertices = geometry::seam_vertices(imported.mesh, imported.triangle_materials);
         for (const PartSource& source : sources) {
-            // Where it meets the other parts it keeps every corner at every level, so
-            // the parts never crack apart however coarse each is drawn.
-            const std::vector<u8> seams =
-                geometry::part_seams(imported.mesh, imported.triangle_materials, source.material, seam_vertices);
-            // (A corner where two parts meet grows one way in both: the whole mesh's
-            // normals count there, or a hard edge between two materials would open.)
-            part_clusters.push_back(geometry::build_clusters(
-                geometry::part_of(imported.mesh, imported.triangle_materials, source.material), seams,
-                geometry::Growing{true, imported.mesh.vertices}));
+            std::vector<u8> seams;
+            part_clusters.push_back(part_clusters_of(imported.mesh, imported.triangle_materials, source.material, seam_vertices, &seams));
             // Much of a big part on seams (materials woven through each other): it cannot
             // thin with distance, which the file's author should hear of.
             const usize on_seams = static_cast<usize>(std::count_if(seams.begin(), seams.end(), [](u8 s) { return s != 0; }));
@@ -1475,7 +1990,7 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
     // (A tree's leaves merge into fewer, larger ones far away, rather than simplify as a surface.)
     step("parts");
     // (Kept on disk when big: a trunk of millions of triangles builds once, not every session.)
-    geometry::ClusterMesh clusters = m_clusters.build(imported.mesh, chop_locks.size() == imported.mesh.vertices.size() ? std::span<const u8>(chop_locks) : std::span<const u8>{}, leaf_triangles);
+    geometry::ClusterMesh clusters = cut_made != nullptr ? cut_made->pieces[cut_piece].clusters : m_clusters.build(imported.mesh, chop_locks.size() == imported.mesh.vertices.size() ? std::span<const u8>(chop_locks) : std::span<const u8>{}, leaf_triangles);
     // (A Character Creator eye's upper lid, which way in its uvs: worked out while the
     // triangles are at hand.)
     // (And how far its opening reaches along that way: the eye occlusion shell over it, not drawn.)
@@ -1667,6 +2182,7 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
     }
     auto mesh = std::make_unique<Mesh>();
     mesh->path = path;
+    mesh->stamp = stamp;
     mesh->triangles = clusters.source_triangles;
     mesh->clusters = static_cast<u32>(clusters.clusters.size());
     mesh->levels = clusters.levels;
@@ -1733,7 +2249,7 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
                 geometry::ImportedMaterial m = imported.materials[sources[p].material];
                 m.name = part.name;
                 const bool later = p > 0 && imported.has_uvs;
-                part.hidden = p > 0 && clear_shell(m) && !named_as_glass(m.name);
+                part.hidden = p > 0 && clear_shell(m) && !named_as_glass(m.name) && m.transmission < 0.5f; // (glass by its word: drawn)
                 part.material = file_material(m, look_path, true, mesh->warnings, later, &part.cut_out, part.hidden);
             }
         }
@@ -1804,6 +2320,7 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
             // (Mostly the same warnings as the part's look gave: only the new ones told.)
             std::vector<std::string> told;
             mesh->whole_material = file_material(busiest, look_path, busiest.triangles * 4 >= total * 3, told);
+            if (cut_made != nullptr) told.clear(); // (a kit's piece: never scattered)
             for (std::string& w : told) {
                 if (std::find(mesh->warnings.begin(), mesh->warnings.end(), w) == mesh->warnings.end()) {
                     mesh->warnings.push_back("drawn whole (scattered): " + std::move(w));

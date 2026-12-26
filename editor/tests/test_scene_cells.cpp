@@ -1,5 +1,6 @@
 // The scene handed to the renderer by world cell: only what changed is rebuilt.
 #include "../src/mesh_library.h"
+#include "../src/road_meshes.h"
 #include "../src/road_props.h"
 #include "../src/scene_render.h"
 
@@ -291,7 +292,7 @@ GIANT_TEST("scene cells: copies share one material and keep tones of their own, 
     GIANT_CHECK(now.size() == 5);
     if (now.size() != 5) return;
     GIANT_CHECK(now[0].material == now[1].material && now[1].material == now[2].material);
-    GIANT_CHECK(c.frame.materials[now[0].material].copy_tone == 0.08f);  // brick's
+    GIANT_CHECK(c.frame.materials[now[0].material].copy_tone == 0.03f);  // brick's
     GIANT_CHECK(c.frame.materials[now[3].material].copy_tone == 0.1f);  // a plain piece's
     std::vector<u32> seeds;
     for (const render::Instance& i : now) seeds.push_back(i.seed);
@@ -337,7 +338,7 @@ GIANT_TEST("scene cells: grime's blotches are automatic by surface; what can mov
     if (now.size() != 3) return;
     const render::Material& w = c.frame.materials[now[0].material];
     const render::Material& k = c.frame.materials[now[1].material];
-    GIANT_CHECK(w.grime_noise == 0.35f && w.grime_noise_size == 4.0f);
+    GIANT_CHECK(w.grime_noise == 0.25f && w.grime_noise_size == 4.0f);
     GIANT_CHECK(k.grime_noise == 0.15f && k.grime_noise_size == 1.5f);
     GIANT_CHECK(now[0].blotches == render::Blotches::world && now[1].blotches == render::Blotches::own &&
                 now[2].blotches == render::Blotches::own);
@@ -378,6 +379,41 @@ GIANT_TEST("scene cells: a whole kit's pieces carry their grime where the kit ca
     }
 }
 
+GIANT_TEST("scene cells: what stands on a road is marked paved, as it moves on and off it") {
+    Cells c;
+    if (c.renderer == nullptr) return;
+    const world::EntityId on = c.add(30.0, 20.0), off = c.add(30.0, 40.0);
+    world::Entity crate;
+    crate.transform.position = {40.0, 0.0, 20.0};
+    crate.body = world::BodyKind::dynamic;
+    c.scene.add(crate);
+    world::Terrain terrain;
+    world::GroundRecipe recipe;
+    world::RecipeStep road;
+    road.kind = world::RecipeStepKind::path;
+    road.surface = world::PathSurface::road;
+    road.path = {{10.0, 20.0, 7.0f}, {60.0, 20.0, 7.0f}};
+    recipe.steps.push_back(road);
+    RoadMeshes roads(nullptr);
+    roads.finish(terrain, recipe);
+    c.frame.roads = &roads;
+    c.build();
+    const auto drawn = [&](double x, double z) {
+        for (const render::Instance& i : c.live()) {
+            if (i.position.x == x && i.position.z == z) return i.blotches;
+        }
+        return render::Blotches::none;
+    };
+    GIANT_CHECK(drawn(30.0, 20.0) == render::Blotches::paved && drawn(30.0, 40.0) == render::Blotches::world);
+    GIANT_CHECK(drawn(40.0, 20.0) == render::Blotches::own); // (what can move: as ever)
+    // Dragged off it, and the other on.
+    c.scene.modify(on)->transform.position.z = 45.0;
+    c.scene.modify(off)->transform.position.z = 21.0;
+    c.build();
+    GIANT_CHECK(drawn(30.0, 45.0) == render::Blotches::world && drawn(30.0, 21.0) == render::Blotches::paved);
+    c.frame.roads = nullptr;
+}
+
 GIANT_TEST("scene cells: a kit's piece given other grime or another surface is drawn anew") {
     Cells c;
     if (c.renderer == nullptr) return;
@@ -396,7 +432,7 @@ GIANT_TEST("scene cells: a kit's piece given other grime or another surface is d
         const std::vector<render::Instance> now = c.live();
         return now.size() == 1 ? c.frame.materials[now[0].material].grime_noise : -1.0f;
     };
-    GIANT_CHECK(noise() == 0.35f);
+    GIANT_CHECK(noise() == 0.25f);
     c.scene.kits[0].pieces[0].material.surface = world::Surface::wood;
     GIANT_CHECK(noise() == 0.15f);
     c.scene.kits[0].pieces[0].material.grime.noise = 0.0f;
@@ -735,8 +771,8 @@ GIANT_TEST("scene cells: a mesh in parts draws one instance a part, and all of t
     c.scene.modify(id)->material.surface = world::Surface::brick;
     c.build();
     std::vector<render::Instance> brick = c.live();
-    GIANT_CHECK(brick.size() == 3 && c.frame.materials[brick[0].material].copy_tone == 0.08f &&
-                c.frame.materials[brick[1].material].copy_tone == 0.08f && c.frame.materials[brick[2].material].copy_tone == 0.1f);
+    GIANT_CHECK(brick.size() == 3 && c.frame.materials[brick[0].material].copy_tone == 0.03f &&
+                c.frame.materials[brick[1].material].copy_tone == 0.03f && c.frame.materials[brick[2].material].copy_tone == 0.1f);
     c.scene.modify(id)->material.grime.copy_tone = 0.0f;
     c.build();
     brick = c.live();
