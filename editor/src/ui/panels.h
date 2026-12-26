@@ -123,6 +123,10 @@ private:
     usize m_outliner_rows_of = 0;
     u64 m_outliner_rows_scene = 0;
     u64 m_outliner_rows_changes = 0;
+    // A search looked through a slice a frame (100,000 names take milliseconds): found so far, and where.
+    std::vector<world::EntityId> m_outliner_finding;
+    usize m_outliner_find_at = 0;
+    bool m_outliner_searching = false;
     // What the status bar's "Unsaved changes" is counted from: the commands' changes as the world was
     // last opened or saved.
     u64 m_world_session = 0;
@@ -153,6 +157,14 @@ private:
     u64 m_log_hidden_before = 0; // "Clear" hides lines up to this sequence
     std::array<char, 128> m_log_filter_buffer{}; // ImGui edits this in place
     std::string m_log_filter;
+    // The lines shown, made again only when a line arrives or the level, filter or Clear changes (not each
+    // frame: 2,000 lines copied and searched a frame cost more than the rest of the panel).
+    std::vector<StoredLogRecord> m_log_all;
+    std::vector<u32> m_log_shown; // indices into m_log_all
+    u64 m_log_seen = ~u64{0};
+    int m_log_seen_level = -1;
+    u64 m_log_seen_hidden = ~u64{0};
+    std::string m_log_seen_filter;
     std::array<char, 1024> m_import_path{}; // the "Add mesh" field
 
     PeopleList m_people_list;                       // the People panel's (filter and those shown)
