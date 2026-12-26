@@ -1,0 +1,1 @@
+{P p=d;p.M=5;p.ct=.3;p.near_=2;p.steps=64;p.concave=.25;p.rot=2;p.own=.25;p.it=2;p.head=6;p.cov=true;p.fa=5;p.fb=4;p.wide=1;p.big=1.5;p.cap=1;p.cc=1;add("X5",p);p.nw=1;add("X6",p);p.nw=2;add("X7",p);p.nw=3;add("X8",p);}
