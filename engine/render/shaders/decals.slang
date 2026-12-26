@@ -402,11 +402,27 @@ void apply_decals(uint buffer, uint decal_offset, uint tile_offset, uint entry_o
                     open = press ? 1.0 : hole_sun(true, d, shape, 0.0, walls, hole, at, deep, sun, up, aa, mip);
                     if (d.maps[1] == k_decal_no_map) {
                         // No normal map of its own: its walls are lit by the height map's slope.
-                        const float e = max(aa, 0.015);
-                        [loop] for (uint c = 0; c < 2; ++c) {
-                            const float2 off = c == 0 ? float2(e, 0.0) : float2(0.0, e);
-                            const float to = image_profile(d.maps[3], d.height_surface, at + off, walls, mip);
-                            sunk += c == 0 ? float2((to - deep) / e, 0.0) : float2(0.0, (to - deep) / e);
+                        if (press) {
+                            // A print's: either side over a texel each way (a texel is a centimetre of
+                            // sole: its slope from one sample on, a step from texel to texel, lit its
+                            // walls in squares seen close).
+                            uint w, h;
+                            read_texture_nonuniform(d.maps[3]).GetDimensions(w, h);
+                            const float2 e = max(float2(aa, aa), 2.0 / float2(max(w, 1u), max(h, 1u)));
+                            [loop] for (uint c = 0; c < 2; ++c) {
+                                const float2 off = c == 0 ? float2(e.x, 0.0) : float2(0.0, e.y);
+                                const float slope = (image_profile(d.maps[3], d.height_surface, at + off, walls, mip) -
+                                                     image_profile(d.maps[3], d.height_surface, at - off, walls, mip)) /
+                                                    (2.0 * (c == 0 ? e.x : e.y));
+                                sunk += c == 0 ? float2(slope, 0.0) : float2(0.0, slope);
+                            }
+                        } else {
+                            const float e = max(aa, 0.015);
+                            [loop] for (uint c = 0; c < 2; ++c) {
+                                const float2 off = c == 0 ? float2(e, 0.0) : float2(0.0, e);
+                                const float to = image_profile(d.maps[3], d.height_surface, at + off, walls, mip);
+                                sunk += c == 0 ? float2((to - deep) / e, 0.0) : float2(0.0, (to - deep) / e);
+                            }
                         }
                     }
                 }
