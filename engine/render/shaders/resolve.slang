@@ -155,7 +155,8 @@ float2 uv_step(float4 there, float2 uv_here, float2 uv0, float2 uv1, float2 uv2,
 struct Hit {
     float3 world;  // camera-relative
     float3 shadow_world; // where shadows are looked up: world, but skin relief's flat triangle under it, and
-                         // skin's lifted to the curved surface its corners' normals describe (terminator_point)
+                         // skin's lifted to the curved surface its corners' normals describe (terminator_point),
+                         // and a road's bank as high as it is drawn (raster.slang)
     float3 n;      // unit
     float2 uv;     // the mesh's texture coordinates here
     float2 uv_dx;  // and their change to the next pixel right and down (ray
@@ -439,13 +440,15 @@ Hit surface_at(Frame f, Extras e, float4 position, uint2 vis) {
     h.laid_soft = dot(laid_soft, w);
     h.laid_section = laid0 * w.x + laid1 * w.y + laid2 * w.z;
     h.laid = inst.laid;
-    if (h.laid && h.laid_soft > 0.0) {
+    const float softest = max(laid_soft.x, max(laid_soft.y, laid_soft.z)); // (its edge's: the road's own setting)
+    if (h.laid && softest > 0.0) {
         // A road's bank runs in under the ground beside it, and is drawn as if it lay a little higher
         // the further it is (raster.slang): seen where it is still just under the ground, it stood in
         // the ground's own shadow, a thin dark line along a far road's edge (the owner's PC,
-        // 2026-12-26). So looked up as high as it is drawn.
+        // 2026-12-26). So looked up as high as it is drawn, from
+        // nothing at the points next in from its edge.
         const float over = abs(eye.y - h.world.y);
-        h.shadow_world.y += min(f.grow.w * max(depth_ahead(f, h.world), 0.0), k_laid_most * over) * h.laid_soft;
+        h.shadow_world.y += min(f.grow.w * max(depth_ahead(f, h.world), 0.0), k_laid_most * over) * h.laid_soft / softest;
     }
     const bool skin = (h.flags & (k_material_skin | k_material_eye | k_material_hair_cards)) != 0u;
     if (any(h.textures != k_no_texture) || skin || h.laid) { // (a laid mesh's: its grain, laid_grain)
@@ -2241,7 +2244,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 if (sky_on && !lighting_view) {
                     float far_puddle;
                     float far_covered;
-                    weather_surface(sky, world, 0.0, {}, albedo, far_rough, far_metal, far_n, vn, far_pixel, far_puddle, far_covered);
+                    float far_buried;
+                    weather_surface(sky, world, 0.0, {}, albedo, far_rough, far_metal, far_n, vn, far_pixel, far_puddle, far_covered, far_buried);
                     // (No normal map's spread out here to widen a wet film's highlight: on the
                     // voxels' stepped tops it would be a hard glint that crawls.)
                     far_rough = max(far_rough, 0.3);
@@ -2496,23 +2500,20 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         const float across_ground = pixel_size / max(abs(dot(surface_n, from_eye)) / max(eye_distance, 1e-6), 0.1);
         float puddle;
         float covered;
+        float buried;
         GroundShape ground_shape = {};
         if ((sky.weather_flags & 2u) != 0u) {
             ground_shape = road_shape(extras, s, laid_ground);
         }
         ground_shape.low += decal_low;
         ground_shape.soil = soil;
-        // (A road's bank, and the ground's own steep edge blended into it, level out as they are buried.)
         ground_shape.settled = undecaled_n;
-        if (s.laid) {
-            ground_shape.settled = safe_normalize(lerp(undecaled_n, float3(0.0, 1.0, 0.0), 1.0 - saturate(undecaled_n.y)), surface_n);
-        }
         ground_shape.deep = decal_low;
         // (A road's bank from as high as it is drawn, or the ground over it kept the snow off it.)
-        weather_surface(sky, s.laid ? s.shadow_world : world, decal_wet, ground_shape, base, rough, metal, n, surface_n, across_ground, puddle, covered);
-        // (Snow fills potholes and cracks: their walls shade nothing any more.)
-        const float filled = covered > puddle ? covered : 0.0;
-        decal_sun = lerp(decal_sun, 1.0, filled);
+        weather_surface(sky, s.laid ? s.shadow_world : world, decal_wet, ground_shape, base, rough, metal, n, surface_n, across_ground, puddle, covered,
+                        buried);
+        // (Snow fills potholes and cracks: their walls shade nothing any more. A crater it only lines keeps its shade.)
+        decal_sun = lerp(decal_sun, 1.0, buried);
         // (Snow and standing water fill the hollows the ground layers' occlusion images shade.)
         layer_occlusion = lerp(layer_occlusion, 1.0, covered);
         // (Standing water is flat however bumpy what is under it: its highlights as sharp as its mirror.)

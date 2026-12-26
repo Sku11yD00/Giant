@@ -110,6 +110,13 @@ geometry::TriangleMesh road_mesh(const std::vector<RoadStrip>& strips, float til
         if (up < 0.0f) {
             for (usize k = first_index; k < mesh.indices.size(); k += 3) std::swap(mesh.indices[k + 1], mesh.indices[k + 2]);
         }
+        // (A row with a cut on both sides has no slope of its own: its neighbour's, not level.)
+        for (u32 k = top + n; k < mesh.vertices.size(); ++k) {
+            if (length(mesh.vertices[k].normal) <= 1e-12f) mesh.vertices[k].normal = mesh.vertices[k - n].normal;
+        }
+        for (u32 k = static_cast<u32>(mesh.vertices.size()) - n; k-- > top;) {
+            if (length(mesh.vertices[k].normal) <= 1e-12f) mesh.vertices[k].normal = mesh.vertices[k + n].normal;
+        }
         const float sign = up < 0.0f ? -1.0f : 1.0f;
         for (u32 k = top; k < mesh.vertices.size(); ++k) {
             const Vec3 nrm = mesh.vertices[k].normal * sign;
@@ -216,8 +223,9 @@ std::vector<u32> road_words(const std::vector<RoadStrip>& strips, const std::vec
             // (A cut's outer row with its inner one: what the tracks and puddles do fades out over the
             // road before it, instead of stopping in a line across it.)
             const auto dipped = [&](usize row) { return s.under[row * n] != 0 || s.under[row * n + n - 1] != 0; };
-            const bool joined = dips && (dipped(r) || (r > 0 && one_cut(s, r - 1) && dipped(r - 1)) ||
-                                         (r + 1 < s.along.size() && one_cut(s, r) && dipped(r + 1)));
+            bool joined = dips && dipped(r);
+            for (usize q = r; dips && !joined && q > 0 && one_cut(s, q - 1); --q) joined = dipped(q - 1);
+            for (usize q = r; dips && !joined && q + 1 < s.along.size() && one_cut(s, q); ++q) joined = dipped(q + 1);
             const u32 word = geometry::pack_laid(s.half[r], joined);
             for (usize c = 0; c < n; ++c) words[place(s.points[r * n + c])] = word;
             if (s.feet.size() == s.along.size() * 2) words[place(s.feet[r * 2])] = words[place(s.feet[r * 2 + 1])] = word;
@@ -573,6 +581,7 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
     // around whose box comes within the run's.
     struct Near {
         u32 road = 0, at = 0;
+        double x0 = 0.0, z0 = 0.0, x1 = 0.0, z1 = 0.0; // the box round its surface
     };
     std::vector<Near> about;
     {
@@ -590,11 +599,11 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
                     const std::vector<world::RecipePathSample>& os = m_roads[other.road].spline;
                     for (u32 k = other.first; k <= other.last && k + 1 < os.size(); ++k) {
                         const double reach = 0.5 * static_cast<double>(std::max(os[k].width, os[k + 1].width));
-                        if (std::max(os[k].x, os[k + 1].x) + reach < x0 || std::min(os[k].x, os[k + 1].x) - reach > x1 ||
-                            std::max(os[k].z, os[k + 1].z) + reach < z0 || std::min(os[k].z, os[k + 1].z) - reach > z1) {
-                            continue;
-                        }
-                        about.push_back({other.road, k});
+                        const Near piece{other.road, k,
+                                         std::min(os[k].x, os[k + 1].x) - reach, std::min(os[k].z, os[k + 1].z) - reach,
+                                         std::max(os[k].x, os[k + 1].x) + reach, std::max(os[k].z, os[k + 1].z) + reach};
+                        if (piece.x1 < x0 || piece.x0 > x1 || piece.z1 < z0 || piece.z0 > z1) continue;
+                        about.push_back(piece);
                     }
                 }
             }
@@ -602,6 +611,7 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
     }
     const auto on_another = [&](double x, double z, double along, double width) {
         for (const Near& piece : about) {
+            if (x < piece.x0 || x > piece.x1 || z < piece.z0 || z > piece.z1) continue;
             const std::vector<world::RecipePathSample>& os = m_roads[piece.road].spline;
             const world::RecipePathSample &p = os[piece.at], &q = os[piece.at + 1];
             const double reach = 0.5 * static_cast<double>(std::max(p.width, q.width));

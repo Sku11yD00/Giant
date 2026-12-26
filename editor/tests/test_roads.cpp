@@ -335,6 +335,27 @@ GIANT_TEST("road mesh: a repeated row turns no wall inward; a strip's first and 
     GIANT_CHECK(std::count(locked.begin(), locked.end(), geometry::k_vertex_locked) == 2 * (3 + 2 * 2));
 }
 
+GIANT_TEST("road mesh: rows a centimetre apart (cuts), at an end or between two, are lit by the slope they lie on") {
+    RoadStrip s;
+    s.across = 3;
+    for (const float z : {0.0f, 0.01f, 5.0f, 5.01f, 5.02f, 10.0f, 10.01f}) {
+        for (const float x : {-3.0f, 0.0f, 3.0f}) s.points.push_back({x, z * 0.5f, z});
+        s.along.push_back(z);
+        s.half.push_back(3.0f);
+        s.side.push_back({1.0f, 0.0f, 0.0f});
+        s.under.insert(s.under.end(), {0, 0, z == 5.0f ? u8{1} : u8{0}});
+    }
+    const Vec3 slope = normalize_or_zero(Vec3{0.0f, 1.0f, -0.5f});
+    const geometry::TriangleMesh m = road_mesh({s}, 2.0f, 0.0f);
+    for (const geometry::Vertex& v : m.vertices) GIANT_CHECK(dot(v.normal, slope) > 0.9999f);
+    // And the whole chain counts as on the other road, as the row in it that is.
+    std::vector<geometry::Vertex> points(s.points.size());
+    for (usize k = 0; k < points.size(); ++k) points[k].position = s.points[k];
+    const std::vector<u32> words = road_words({s}, points);
+    GIANT_CHECK(words[6] == geometry::pack_laid(3.0f, true) && words[9] == words[6] && words[12] == words[6]);
+    GIANT_CHECK(words[3] != words[6] && words[15] != words[6]);
+}
+
 GIANT_TEST("road meshes: nearest tiles first, a few a frame; none where there is no ground or it is not wanted; one road changed leaves the others") {
     Fixture f;
     GIANT_CHECK(f.run("create_terrain", {{"from", {0, 0}}, {"to", {255, 63}}, {"samples", 64}, {"height", 5}}).ok);
