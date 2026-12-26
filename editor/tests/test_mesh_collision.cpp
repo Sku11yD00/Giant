@@ -2,7 +2,9 @@
 // worker, the scene's mesh entities solid by them.
 #include "../src/editor_commands.h"
 #include "../src/mesh_collision.h"
+#include "../src/nav_state.h"
 #include "../src/physics_state.h"
+#include "../src/walker_state.h"
 
 #include "giant_test.h"
 #include "gltf_test_files.h"
@@ -308,4 +310,184 @@ GIANT_TEST("mesh collision: which parts give way") {
     GIANT_CHECK(soft_part("OakLeaves02", &plain, false) && soft_part("MI_Fern_a", &sheet, false) && soft_part("Pine Needles", nullptr, false));
     GIANT_CHECK(!soft_part("ChairLegs", &sheet, true) && !soft_part("Furniture", &sheet, true) && !soft_part("Splash_guard", &sheet, true));
     GIANT_CHECK(!soft_part("fence", &sheet, true) && !soft_part("", nullptr, false) && !soft_part("rock", &plain, false));
+}
+
+namespace {
+
+// Who walks among what the fixture's scene has.
+struct Walks : Fixture {
+    NavState nav{renderer.get(), meshes.get(), nullptr};
+    WalkerState walkers{physics, nav};
+    Walks() {
+        state.nav = &nav;
+        state.walkers = &walkers;
+        register_physics_commands(commands, state);
+        register_nav_commands(commands, state);
+        register_walker_commands(commands, state);
+        connect_walkers(state);
+    }
+    world::EntityId person(const DVec3& feet) {
+        world::Entity e;
+        e.transform.position = feet + DVec3{0.0, 0.9, 0.0};
+        e.transform.scale = {0.5f, 1.8f, 0.5f};
+        e.body = world::BodyKind::none;
+        return state.scene.add(e);
+    }
+    // Until all of `who` have come to where they were sent, or cannot: at most so long.
+    void walk(const std::vector<world::EntityId>& who, double seconds) {
+        for (double t = 0.0; t < seconds; t += 0.1) {
+            nav.follow(state.scene, state.scene.take_changes());
+            nav.update(state.scene);
+            if (nav.building() != 0) std::this_thread::sleep_for(std::chrono::milliseconds(2)); // (the workers' turn)
+            GIANT_CHECK(commands.execute("step_physics", {{"seconds", 0.1}}).ok);
+            if (std::all_of(who.begin(), who.end(), [&](world::EntityId id) {
+                    const std::string phase = walker(id)["phase"];
+                    return phase == "arrived" || phase == "failed";
+                })) {
+                return;
+            }
+        }
+    }
+    ai::Json walker(world::EntityId id) { return commands.execute("get_walker", {{"id", id}}).value["walker"]; }
+};
+
+// A house 6 x 5 m inside, a doorway `width` wide in its -z wall at `door`, its floor `floor` up, with steps to it.
+std::vector<Vec3> house(float width, float door, float floor) {
+    std::vector<Vec3> m;
+    const float x = 3.0f, z = 2.5f, t = 0.2f, top = floor + 3.0f;
+    add_box(m, {-x - t, -0.5f, -z - t}, {x + t, floor, z + t});
+    add_box(m, {-x - t, top, -z - t}, {x + t, top + 0.2f, z + t});
+    add_box(m, {-x - t, floor, z}, {x + t, top, z + t});
+    add_box(m, {-x - t, floor, -z}, {-x, top, z});
+    add_box(m, {x, floor, -z}, {x + t, top, z});
+    add_box(m, {-x - t, floor, -z - t}, {door - width * 0.5f, top, -z});
+    add_box(m, {door + width * 0.5f, floor, -z - t}, {x + t, top, -z});
+    add_box(m, {door - width * 0.5f, floor + 2.05f, -z - t}, {door + width * 0.5f, top, -z});
+    const int steps = static_cast<int>(std::ceil(floor / 0.19f)) - 1;
+    for (int k = 0; k < steps; ++k) {
+        add_box(m, {door - 0.8f, -0.3f, -z - t - 0.3f * static_cast<float>(steps - k)}, {door + 0.8f, floor * static_cast<float>(k + 1) / static_cast<float>(steps + 1), -z - t});
+    }
+    return m;
+}
+
+} // namespace
+
+GIANT_TEST("mesh collision: people walk into a town's houses by their doorways and up their steps, and out again") {
+    Walks f;
+    world::Entity ground;
+    ground.shape = world::Shape::plane;
+    ground.transform.position = {60.0, 0.0, 60.0};
+    ground.transform.scale = {140.0f, 1.0f, 140.0f};
+    f.state.scene.add(ground);
+    std::mt19937 rng(11);
+    std::uniform_real_distribution<float> any(0.0f, 1.0f);
+#ifdef NDEBUG
+    constexpr int k_side = 6;
+#else
+    constexpr int k_side = 2;
+#endif
+    struct One {
+        world::EntityId who = 0;
+        DVec3 at{};
+        Quat turn{};
+        float floor = 0.0f, width = 0.0f, yaw = 0.0f;
+    };
+    std::vector<One> all;
+    for (int k = 0; k < k_side * k_side; ++k) {
+        One o;
+        o.floor = k % 3 == 0 ? 0.6f + 0.6f * any(rng) : 0.12f;
+        o.width = 0.95f + 0.4f * any(rng);
+        const float door = -2.0f + 4.0f * any(rng);
+        const std::string path = f.file(("house" + std::to_string(k) + ".glb").c_str());
+        write_file(path, {{k_plain, house(o.width, door, o.floor)}});
+        GIANT_CHECK(f.meshes->load(path).mesh != nullptr);
+        o.at = {10.0 + 20.0 * (k % k_side) + static_cast<double>(any(rng)), 0.0, 10.0 + 20.0 * (k / k_side) + static_cast<double>(any(rng))};
+        o.yaw = 360.0f * any(rng);
+        o.turn = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, degrees_to_radians(o.yaw));
+        world::Entity e;
+        e.shape = world::Shape::mesh;
+        e.mesh = path;
+        e.transform.position = o.at;
+        e.transform.rotation = o.turn;
+        f.state.scene.add(e);
+        const Vec3 from = rotate(o.turn, Vec3{0.0f, 0.0f, -7.0f});
+        o.who = f.person(o.at + DVec3{from.x, 0.0, from.z});
+        all.push_back(o);
+    }
+    GIANT_CHECK(f.commands.execute("simulate", {{"on", true}}).ok);
+    f.physics.flush(f.state.scene);
+    const auto go = [&](bool in) {
+        for (const One& o : all) {
+            const Vec3 to = rotate(o.turn, in ? Vec3{0.0f, o.floor, 0.3f} : Vec3{0.0f, 0.0f, -7.0f});
+            GIANT_CHECK(f.commands.execute("walk_to", {{"id", o.who}, {"to", {o.at.x + to.x, o.at.y + to.y, o.at.z + to.z}}}).ok);
+        }
+        std::vector<world::EntityId> who;
+        for (const One& o : all) who.push_back(o.who);
+        f.walk(who, 60.0);
+        int there = 0;
+        for (const One& o : all) {
+            const ai::Json w = f.walker(o.who);
+            const DVec3 off = DVec3{w["feet"][0].get<double>(), w["feet"][1].get<double>(), w["feet"][2].get<double>()} - o.at;
+            const Vec3 l = rotate(conjugate(o.turn), Vec3{static_cast<float>(off.x), static_cast<float>(off.y), static_cast<float>(off.z)});
+            const bool inside = std::fabs(l.x) < 3.0f && std::fabs(l.z) < 2.5f && std::fabs(l.y - o.floor) < 0.1f;
+            const bool outside = l.z < -6.0f && std::fabs(l.y) < 0.1f;
+            const bool ok = w["phase"] == "arrived" && (in ? inside : outside);
+            there += ok ? 1 : 0;
+            if (!ok) {
+                std::printf("  %s: %s at (%.2f, %.2f, %.2f) of a house with its floor at %.2f, its door %.2f wide, turned %.0f\n", in ? "in" : "out",
+                            w["phase"].get<std::string>().c_str(), static_cast<double>(l.x), static_cast<double>(l.y), static_cast<double>(l.z),
+                            static_cast<double>(o.floor), static_cast<double>(o.width), static_cast<double>(o.yaw));
+            }
+        }
+        GIANT_CHECK(there == static_cast<int>(all.size()));
+    };
+    go(true);
+    go(false);
+}
+
+GIANT_TEST("mesh collision: a cave placed at a hole in the ground is walked into down its mouth, to its end and out") {
+    Walks f;
+    world::Terrain& t = f.state.scene.terrain;
+    for (int cz = -1; cz <= 1; ++cz) {
+        for (int cx = -1; cx <= 0; ++cx) t.set({cx, cz}, world::Terrain::Heights(usize{t.samples()} * t.samples(), 10.0f));
+    }
+    // Down from the ground's edge, 45 m long, rough and winding, 4 m wide, seen from within.
+    std::mt19937 rng(3);
+    std::uniform_real_distribution<float> any(-0.05f, 0.05f);
+    constexpr int k_along = 180, k_round = 40;
+    const auto bend = [](float u) { return 6.0f * std::sin(0.15f * u); };
+    std::vector<Vec3> ring, c;
+    for (int i = 0; i <= k_along; ++i) {
+        const float u = 45.0f * static_cast<float>(i) / k_along, down = -std::min(4.0f, 0.4f * u);
+        for (int j = 0; j < k_round; ++j) {
+            const float v = 6.2831853f * static_cast<float>(j) / k_round;
+            ring.push_back({u, down + 1.0f + std::max(-1.0f, 2.0f * std::sin(v)) + any(rng), bend(u) + 2.0f * std::cos(v) + any(rng)});
+        }
+    }
+    for (int i = 0; i < k_along; ++i) {
+        for (int j = 0; j < k_round; ++j) {
+            const Vec3 &p = ring[static_cast<usize>(i * k_round + j)], &q = ring[static_cast<usize>(i * k_round + (j + 1) % k_round)];
+            const Vec3 &r = ring[static_cast<usize>((i + 1) * k_round + j)], &s = ring[static_cast<usize>((i + 1) * k_round + (j + 1) % k_round)];
+            c.insert(c.end(), {p, q, r, q, s, r});
+        }
+    }
+    const std::string path = f.file("cave.glb");
+    write_file(path, {{k_plain, c}});
+    GIANT_CHECK(f.meshes->load(path).mesh != nullptr);
+    f.put(path, {63.7, 10.0, 32.0});
+    const world::EntityId who = f.person({55.0, 10.0, 32.0});
+    GIANT_CHECK(f.commands.execute("simulate", {{"on", true}}).ok);
+    f.physics.flush(f.state.scene);
+    const auto go = [&](const DVec3& to) {
+        const ai::CommandResult asked = f.commands.execute("walk_to", {{"id", who}, {"to", {to.x, to.y, to.z}}});
+        GIANT_CHECK(asked.ok);
+        f.walk({who}, 80.0);
+        const ai::Json w = f.walker(who);
+        GIANT_CHECK(w["phase"] == "arrived");
+        GIANT_CHECK_NEAR(w["feet"][1].get<double>(), to.y, 0.2);
+        GIANT_CHECK(std::hypot(w["feet"][0].get<double>() - to.x, w["feet"][2].get<double>() - to.z) < 1.2);
+        std::printf("  %s at (%.1f, %.1f, %.1f)\n", w["phase"].get<std::string>().c_str(), w["feet"][0].get<double>(), w["feet"][1].get<double>(), w["feet"][2].get<double>());
+    };
+    go({63.7 + 42.0, 6.0, 32.0 + static_cast<double>(bend(42.0f))});
+    go({55.0, 10.0, 32.0});
 }

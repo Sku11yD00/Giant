@@ -92,11 +92,29 @@ inline constexpr float k_swim_cost = 5.0f; // a metre swum counts as this many w
 inline constexpr u32 k_coarse_block = 16; // samples a side of a block of the coarse map (8 m)
 inline constexpr u32 k_coarse_side = k_nav_side / k_coarse_block; // blocks a tile side
 
-// Something in the way (or stood on, if low enough): a box in the world.
+// What a thing is made of where a box round it would not do (a house one walks into, a cave):
+// triangles, asked for a tile at a time, from any thread.
+class Solid {
+public:
+    virtual ~Solid() = default;
+    // At least those within the box `lo` to `hi`, none off by more than `error` where that saves any (all in
+    // its own space): three corners each, counter-clockwise from outside, put at the end of `out`.
+    virtual void triangles(const Vec3& lo, const Vec3& hi, float error, std::vector<Vec3>& out) const = 0;
+    // Solid from behind too (a sheet): stood on whichever way it faces.
+    virtual bool both_sides() const { return false; }
+};
+
+// Something in the way (or stood on, if low enough): a box in the world, or what `solid` is within it.
 struct Obstacle {
     DVec3 center{};
     Quat rotation{};
     Vec3 half{0.5f, 0.5f, 0.5f}; // half its size along its own axes, metres
+    // Its triangles, scaled, turned by `rotation` and put at `origin`: walls that are walls and
+    // doorways that are open, floors, ramps and stairs (as high as they go) that are walked.
+    // The box above holds it whole.
+    std::shared_ptr<const Solid> solid;
+    DVec3 origin{};
+    Vec3 scale{1.0f, 1.0f, 1.0f};
 };
 
 // A move the ground does not give (see the top of the file).
@@ -115,7 +133,16 @@ inline constexpr u32 k_no_link = 0xffffffffu;
 struct NavTile {
     world::CellCoord cell;
     std::vector<float> height; // per sample (row by row along +z, each along +x): where one stands (NaN: no ground)
-    std::vector<u8> walkable;  // 1: can be stood on; 2: deep water there, swum (NavMap::Sample::deep)
+    std::vector<u8> walkable;  // 1: can be stood on; 2: deep water there, swum (NavMap::Sample::deep); 3: stood on, but aside,
+                               // with (from bit 2 on, a bit each) the ways one does not go from there: +x, -x, +z, -z
+    // The samples whose middle is too near something, though a spot beside it is not, and which alone join
+    // the ground on two sides (a doorway narrower than the samples can tell): how far from the middle that
+    // spot is, metres. In the order of the samples.
+    struct Aside {
+        u32 sample = 0;
+        float x = 0.0f, z = 0.0f;
+    };
+    std::vector<Aside> asides;
     u32 walkable_count = 0;
     u64 version = 0; // new each build, unique in the process
     // The coarse map (build_coarse; build_tile makes it): each sample's region
@@ -198,6 +225,8 @@ public:
         bool walkable = false;
         float height = 0.0f;
         bool deep = false; // walkable by swimming (water wade_depth or more over the ground)
+        bool aside = false; // passed beside its middle (NavTile::asides)
+        u8 shut = 0;        // then the ways one does not go from there, though there is ground (a thin wall): bits, +x, -x, +z, -z
     };
     Sample sample(i64 gi, i64 gj) const;
     // (Clamped to +-1e12 m: far past any world, inside i64.)

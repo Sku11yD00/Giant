@@ -18,6 +18,7 @@
 
 #include "giant/core/jobs.h"
 #include "giant/geometry/clusters.h"
+#include "giant/nav/nav.h"
 #include "giant/sim/scene_physics.h"
 #include "mesh_library.h"
 
@@ -39,6 +40,51 @@ bool soft_part(std::string_view name, const world::Material* look, bool cut_out)
 // The triangles of `mesh` with nothing coarser than `error` (mesh units): one whole level of detail,
 // without cracks. Appended, three points' indices each.
 void collision_triangles(const geometry::ClusterMesh& mesh, float error, sim::TriangleShape& out);
+
+// A mesh of the library's as what it collides with.
+struct SolidParts {
+    std::vector<std::shared_ptr<const geometry::ClusterMesh>> solid, all; // its parts that do not give way, and all
+    bool both_sides = false, all_both_sides = false; // a part of them is drawn from both sides
+    bool skinned = false;
+    bool operator==(const SolidParts&) const = default;
+};
+SolidParts solid_parts(const std::string& path, const MeshLibrary::Mesh& mesh, const render::Renderer& renderer);
+
+// The same for who finds the way (nav.h's Solid), each mesh's made once and shared. Main thread; what it
+// gives is read from any.
+class MeshSolids {
+public:
+    MeshSolids(const MeshLibrary& library, const render::Renderer& renderer) : m_library(library), m_renderer(renderer) {}
+    struct Solid final : nav::Solid {
+        std::vector<std::shared_ptr<const geometry::ClusterMesh>> parts;
+        bool sheet = false;
+        Vec3 lo{}, hi{}; // holds it whole
+        void triangles(const Vec3& from, const Vec3& to, float error, std::vector<Vec3>& out) const override;
+        bool both_sides() const override { return sheet; }
+    };
+    // `known` false: not there (yet), or skinned: nobody knows what is in the way. `solid` null: nothing is.
+    struct Found {
+        bool known = false;
+        std::shared_ptr<const Solid> solid;
+        Vec3 lo{}, hi{}; // the box that holds it (asked for as a box or a hull: as tight as its body's)
+    };
+    Found find(const std::string& mesh, world::Collision collision);
+    // Those nobody has any more let go.
+    void tidy();
+
+private:
+    struct Entry {
+        u64 seen = ~u64{0}; // the library's version when looked at
+        bool there = false;
+        SolidParts parts;
+        std::shared_ptr<const Solid> solid, all;
+        bool boxed = false; // the tight box is known (made when first asked for)
+        Vec3 lo{}, hi{};
+    };
+    const MeshLibrary& m_library;
+    const render::Renderer& m_renderer;
+    std::unordered_map<std::string, Entry> m_entries;
+};
 
 class MeshCollision final : public sim::MeshShapes {
 public:
@@ -80,9 +126,7 @@ private:
     struct Entry {
         bool there = false;    // the library has it
         bool coming = false;   // it is being read
-        std::vector<std::shared_ptr<const geometry::ClusterMesh>> solid, all; // its parts that do not give way, and all
-        bool both_sides = false, all_both_sides = false; // a part of them is drawn from both sides
-        bool skinned = false;
+        SolidParts parts;
         float reach = 0.0f; // of its origin
         std::array<std::shared_ptr<Made>, ways> made;
     };

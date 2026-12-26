@@ -103,6 +103,112 @@ void collision_triangles(const ClusterMesh& mesh, float error, sim::TriangleShap
     });
 }
 
+SolidParts solid_parts(const std::string& path, const MeshLibrary::Mesh& m, const render::Renderer& renderer) {
+    SolidParts now;
+    now.skinned = m.skinned != nullptr;
+    const auto add = [&](render::MeshId id, bool soft, bool both) {
+        std::shared_ptr<const ClusterMesh> data = renderer.shared_mesh(id);
+        if (data == nullptr) return;
+        if (!soft) {
+            now.solid.push_back(data);
+            now.both_sides = now.both_sides || both;
+        }
+        now.all_both_sides = now.all_both_sides || both;
+        now.all.push_back(std::move(data));
+    };
+    // (An assembly's own name for what it is: "trees/oak.assembly|leaves"; a tree made from rules: ".../leaves".)
+    const usize bar = path.find_last_of("|/");
+    const std::string_view last = bar == std::string::npos ? std::string_view{} : std::string_view(path).substr(bar + 1);
+    const bool leaves = last == "leaves" || (path.find('|') != std::string::npos && soft_part(last, nullptr, true));
+    if (m.parts.empty()) {
+        const world::Material* look = m.material ? &*m.material : m.whole_material ? &*m.whole_material : nullptr;
+        add(m.id, leaves || soft_part(look != nullptr ? last : std::string_view{}, look, false), look != nullptr && look->two_sided);
+    } else {
+        for (const MeshLibrary::Part& p : m.parts) {
+            const world::Material* look = p.material ? &*p.material : nullptr;
+            // (A clear shell that is not drawn, a cornea's, stops nothing either.)
+            add(p.id, leaves || p.hidden || soft_part(p.name, look, p.cut_out), look != nullptr && look->two_sided);
+        }
+    }
+    return now;
+}
+
+void MeshSolids::Solid::triangles(const Vec3& from, const Vec3& to, float error, std::vector<Vec3>& out) const {
+    for (const auto& p : parts) {
+        each_cluster(*p, error, [&](const geometry::Cluster& c) {
+            const Vec3 m = c.bounds.center;
+            const float r = c.bounds.radius;
+            if (m.x + r < from.x || m.x - r > to.x || m.y + r < from.y || m.y - r > to.y || m.z + r < from.z || m.z - r > to.z) return;
+            for (u32 k = 0; k < c.triangle_count * 3; ++k) out.push_back(p->vertices[p->indices[c.first_index + k]].position);
+        });
+    }
+}
+
+MeshSolids::Found MeshSolids::find(const std::string& mesh, world::Collision collision) {
+    Entry& e = m_entries[mesh];
+    if (e.seen != m_library.version()) {
+        e.seen = m_library.version();
+        const MeshLibrary::Mesh* m = m_library.find_normalized(mesh);
+        e.there = m != nullptr;
+        SolidParts now = m != nullptr ? solid_parts(mesh, *m, m_renderer) : SolidParts{};
+        // (As it was: the same solid, so nothing built of it is built again.)
+        if (!(now == e.parts)) {
+            const auto make = [](const Parts& parts, bool both) -> std::shared_ptr<const Solid> {
+                if (parts.empty()) return nullptr;
+                auto out = std::make_shared<Solid>();
+                out->parts = parts;
+                out->sheet = both;
+                bool first = true;
+                for (const auto& p : parts) {
+                    for (const geometry::Cluster& c : p->clusters) {
+                        const Vec3 r{c.bounds.radius, c.bounds.radius, c.bounds.radius}, l = c.bounds.center - r, h = c.bounds.center + r;
+                        out->lo = first ? l : Vec3{std::min(out->lo.x, l.x), std::min(out->lo.y, l.y), std::min(out->lo.z, l.z)};
+                        out->hi = first ? h : Vec3{std::max(out->hi.x, h.x), std::max(out->hi.y, h.y), std::max(out->hi.z, h.z)};
+                        first = false;
+                    }
+                }
+                if (first) return nullptr;
+                return out;
+            };
+            const bool same = now.solid == now.all && now.both_sides == now.all_both_sides;
+            e.solid = make(now.solid, now.both_sides);
+            e.all = same ? e.solid : make(now.all, now.all_both_sides);
+            e.parts = std::move(now);
+            e.boxed = false;
+        }
+    }
+    const bool own = collision != world::Collision::automatic;
+    if (!e.there || (e.parts.skinned && !own)) return {};
+    Found out;
+    out.known = true;
+    out.solid = own && (collision == world::Collision::exact || e.solid == nullptr) ? e.all : e.solid;
+    if (out.solid == nullptr) return out;
+    out.lo = out.solid->lo;
+    out.hi = out.solid->hi;
+    if (collision != world::Collision::box && collision != world::Collision::hull) return out;
+    if (!e.boxed) {
+        e.boxed = true;
+        e.lo = out.lo;
+        e.hi = out.hi;
+        // (From its level of about as many triangles as its hulls are made from.)
+        sim::TriangleShape t;
+        const float error = error_for(out.solid->parts, MeshCollision::k_hull_triangles, 0.05f * radius_of(out.solid->parts));
+        for (const auto& p : out.solid->parts) collision_triangles(*p, error, t);
+        bounds_of(t.points, e.lo, e.hi);
+    }
+    out.lo = e.lo;
+    out.hi = e.hi;
+    return out;
+}
+
+void MeshSolids::tidy() {
+    std::erase_if(m_entries, [](const auto& e) {
+        const Entry& of = e.second;
+        const long own = of.solid == of.all ? 2 : 1; // (an entry's own hold on it)
+        return (of.solid == nullptr || of.solid.use_count() <= own) && (of.all == nullptr || of.all.use_count() <= own);
+    });
+}
+
 MeshCollision::MeshCollision(const MeshLibrary& library, const render::Renderer& renderer, const sim::PhysicsWorld& physics)
     : m_library(library), m_renderer(renderer), m_physics(physics), m_seen(library.version()) {}
 
@@ -116,39 +222,14 @@ bool MeshCollision::look(const std::string& mesh, Entry& e) const {
     Entry now;
     if (m != nullptr) {
         now.there = true;
-        now.skinned = m->skinned != nullptr;
-        const auto add = [&](render::MeshId id, bool soft, bool both) {
-            std::shared_ptr<const ClusterMesh> data = m_renderer.shared_mesh(id);
-            if (data == nullptr) return;
-            if (!soft) {
-                now.solid.push_back(data);
-                now.both_sides = now.both_sides || both;
-            }
-            now.all_both_sides = now.all_both_sides || both;
-            now.all.push_back(std::move(data));
-        };
-        // (An assembly's own name for what it is: "trees/oak.assembly|leaves"; a tree made from rules: ".../leaves".)
-        const usize bar = mesh.find_last_of("|/");
-        const std::string_view last = bar == std::string::npos ? std::string_view{} : std::string_view(mesh).substr(bar + 1);
-        const bool leaves = last == "leaves" || (mesh.find('|') != std::string::npos && soft_part(last, nullptr, true));
-        if (m->parts.empty()) {
-            const world::Material* look = m->material ? &*m->material : m->whole_material ? &*m->whole_material : nullptr;
-            add(m->id, leaves || soft_part(look != nullptr ? last : std::string_view{}, look, false), look != nullptr && look->two_sided);
-        } else {
-            for (const MeshLibrary::Part& p : m->parts) {
-                const world::Material* look = p.material ? &*p.material : nullptr;
-                // (A clear shell that is not drawn, a cornea's, stops nothing either.)
-                add(p.id, leaves || p.hidden || soft_part(p.name, look, p.cut_out), look != nullptr && look->two_sided);
-            }
-        }
-        now.reach = radius_of(now.all);
+        now.parts = solid_parts(mesh, *m, m_renderer);
+        now.reach = radius_of(now.parts.all);
     }
     now.coming = false;
     if (m == nullptr) {
         for (const auto& [path, how] : m_library.loading()) now.coming = now.coming || (path == mesh && !how.done);
     }
-    if (now.there == e.there && now.coming == e.coming && now.skinned == e.skinned && now.solid == e.solid && now.all == e.all &&
-        now.both_sides == e.both_sides && now.all_both_sides == e.all_both_sides) {
+    if (now.there == e.there && now.coming == e.coming && now.parts == e.parts) {
         return false;
     }
     for (const std::shared_ptr<Made>& made : e.made) {
@@ -211,20 +292,20 @@ sim::MeshShapes::Found MeshCollision::find(const std::string& mesh, world::Colli
     }
     if (e.coming) return {Found::Is::waiting, {}, 50.0f}; // (how large it is, nobody knows yet)
     const bool own = collision != world::Collision::automatic;
-    if (!e.there || (e.skinned && !own)) return {};
+    if (!e.there || (e.parts.skinned && !own)) return {};
     const Way way = collision == world::Collision::box      ? box
                     : collision == world::Collision::hull   ? hull
                     : collision == world::Collision::hulls || moves ? hulls
                     : own                                   ? exact_all
                                                             : exact;
-    if (!own && e.solid.empty()) return {}; // (nothing of it stops anyone)
+    if (!own && e.parts.solid.empty()) return {}; // (nothing of it stops anyone)
     std::shared_ptr<Made>& made = e.made[way];
     if (made == nullptr) {
         made = std::make_shared<Made>();
         made->way = way;
         // (A file with nothing but leaves, asked for all the same: its leaves.)
-        made->of = own && (way == exact_all || e.solid.empty()) ? e.all : e.solid;
-        made->both_sides = made->of == e.all ? e.all_both_sides : e.both_sides;
+        made->of = own && (way == exact_all || e.parts.solid.empty()) ? e.parts.all : e.parts.solid;
+        made->both_sides = made->of == e.parts.all ? e.parts.all_both_sides : e.parts.both_sides;
         if (made->of.empty()) {
             made->done.store(true, std::memory_order_release);
         } else {
