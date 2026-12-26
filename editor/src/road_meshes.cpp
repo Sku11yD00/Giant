@@ -548,7 +548,7 @@ std::vector<RoadStrip> RoadMeshes::strips_of(const world::Terrain& terrain, worl
     {
         double x0 = std::numeric_limits<double>::max(), z0 = x0, x1 = std::numeric_limits<double>::lowest(), z1 = x1;
         for (u32 i = from; i <= to; ++i) {
-            const double half = 0.5 * static_cast<double>(sp[i].width);
+            const double half = 0.5 * static_cast<double>(sp[i].width) + k_bank; // (its banks' feet with it)
             x0 = std::min(x0, sp[i].x - half), x1 = std::max(x1, sp[i].x + half);
             z0 = std::min(z0, sp[i].z - half), z1 = std::max(z1, sp[i].z + half);
         }

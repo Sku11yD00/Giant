@@ -737,7 +737,8 @@ void cs_terrain(uint3 id : SV_DispatchThreadID) {
     float3 world = a * w3.x + b3 * w3.y + c3 * w3.z; // camera-relative
     // A road's wall is the ground beside it, not a cliff's layers: shaded as level ground, the wall
     // laid out flat from its top (else its layers, laid from above, run down it in streaks).
-    const bool wall = laid_ground > 0.0 && geo.y < 0.5;
+    // (Upright ones only: a bank down over a crater, however steep, is lit by its own slope.)
+    const bool wall = laid_ground > 0.0 && geo.y < 0.1;
     float3 seen_n = geo; // the plane the footprint is taken on
     float2 out_of_wall = float2(0.0, 0.0);
     if (wall) {
