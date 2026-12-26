@@ -3385,7 +3385,7 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   `WeatherLight::gloom` (stops, up to 1 under a storm by day) goes to the
   renderer as `Lighting::gloom`, taken off auto exposure's compensation
   (within its limits), so a storm is not lifted to a sunny day's brightness (and under 0, to
-  `k_snow_lift`, 1.4 to 1.8 stops lighter by day over ground all under snow, the most under a shut deck: a meter alone draws a
+  `k_snow_lift_clear`, 1.4 stops, lighter by day over ground all under snow, `k_snow_lift`, 1.8, under a shut deck, where most of the gloom goes too but for a storm's: a meter alone draws a
   snowfield mid grey; the lift goes by the snow in view, `editor::snow_in_view`: less under a
   roof, none with snow not drawn, and never takes the exposure past its limit,
   `exposure_lifted`: a room or a wood the limit holds back gets none), and rain adds a grey haze to the fog

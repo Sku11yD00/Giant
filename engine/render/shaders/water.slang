@@ -2107,8 +2107,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
             n = normalize(lerp(n, flat, frozen));
             // (As on the ground: none with snowy surfaces off, none under shelter.)
             if ((sky.weather_flags & 2u) != 0u && lying.y > 0.0) {
-                const float drifts = weather_noise(at, 3.2, 53u);
-                snowed = saturate(lying.y * 1.4 - drifts * 0.4) * frozen * open_sky(sky, p, float3(0.0, 1.0, 0.0));
+                snowed = snow_lies(at, lying.y, 0.0, footprint) * frozen * open_sky(sky, p, float3(0.0, 1.0, 0.0));
             }
         }
     }

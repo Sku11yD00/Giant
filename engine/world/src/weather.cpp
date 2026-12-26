@@ -316,8 +316,12 @@ WeatherLight weather_light(const Lighting& l, const Weather& w, std::optional<fl
     const float snow = std::isfinite(snow_cover) ? std::clamp(snow_cover, 0.0f, 1.0f) : 0.0f;
     const float closed = std::isfinite(shut) ? shut * shut * shut : 0.0f;
     const float lift = (k_snow_lift_clear + (k_snow_lift - k_snow_lift_clear) * closed) * snow * day;
-    // (White ground lights a deck from below: most of its gloom goes.)
-    if (std::isfinite(lift)) out.gloom = out.gloom * (1.0f - 0.75f * snow) - std::clamp(lift, 0.0f, k_snow_lift); // (a sun that is no number: none)
+    // (White ground and a deck light each other: a dull day's gloom mostly goes. A storm's stays: darker
+    // than a dull day over the same snow.)
+    const float heavy = std::isfinite(deep) ? closed * std::clamp(deep * 1.5f - 0.5f, 0.0f, 1.0f) : 0.0f;
+    if (std::isfinite(lift)) {
+        out.gloom = out.gloom * (1.0f - 0.75f * snow * (1.0f - heavy)) - std::clamp(lift, 0.0f, k_snow_lift) * (1.0f - 0.25f * heavy);
+    } // (a sun that is no number: none)
     return out;
 }
 

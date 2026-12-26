@@ -141,7 +141,7 @@ GIANT_TEST("weather: the renderer's sky and light follow it, and stay flat witho
     GIANT_CHECK(under.gloom > 0.9f && under.gloom <= 1.0f);
     GIANT_CHECK(weather_lighting(l, *world::weather_preset("fair")).gloom < 0.03f);
     // Snow on the ground holds a fair day lighter (under 0), and a scene with no weather not at all.
-    GIANT_CHECK(weather_lighting(l, *world::weather_preset("fair"), std::nullopt, 1.0f).gloom < -0.9f);
+    GIANT_CHECK(weather_lighting(l, *world::weather_preset("fair"), std::nullopt, 1.0f).gloom < -0.95f * world::k_snow_lift_clear);
     GIANT_CHECK(weather_lighting(l, std::nullopt, std::nullopt, 1.0f).gloom == 0.0f);
     // The snow in view: the ground's cover in the open, none under a roof or with snow not drawn.
     GIANT_CHECK(snow_in_view(0.8f, 0.0f, true) == 0.8f);

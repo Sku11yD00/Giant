@@ -1742,7 +1742,9 @@ float3 fog_horizon(Sky s, float3 level) {
         return sky;
     }
     const float under = 1.0 - saturate((s.cam_alt - s.cloud_base) / max(s.cloud_top - s.cloud_base, 1.0));
-    return lerp(sky, sky_light_of(s), smoothstep(0.6, 0.95, s.cloud_cover) * (0.5 + 0.5 * saturate(s.cloud_density)) * under);
+    // (By night no brighter than the clouds are.)
+    const float3 deck = sky_light_of(s) * lerp(1.0, k_night_glow_clouded, sky_night(s));
+    return lerp(sky, deck, smoothstep(0.6, 0.95, s.cloud_cover) * (0.5 + 0.5 * saturate(s.cloud_density)) * under);
 }
 
 // The colour fog fades towards, looking along `dir`: the horizon's.
@@ -2118,8 +2120,9 @@ float snow_lies(float2 at, float cover, float tilt, float pixel) {
 // water (0 to 1; its highlights' spread from the bumps under it gone too).
 // `pixel`: metres a pixel spans there (the puddles' edges a pixel soft).
 // `covered`: how much of it lies under standing water or snow (what was in its hollows is not seen).
+// `moves`: it may move (render::Blotches not `world`): snow lies evenly on it, or the ground's patches slid over it.
 void weather_surface(Sky s, float3 p, float wet_already, inout float3 base, inout float rough, inout float metal,
-                     inout float3 n, float3 surface_n, float pixel, out float puddle, out float covered) {
+                     inout float3 n, float3 surface_n, float pixel, bool moves, out float puddle, out float covered) {
     puddle = 0.0;
     covered = 0.0;
     if ((s.weather_flags & 2u) == 0u) {
@@ -2199,7 +2202,9 @@ void weather_surface(Sky s, float3 p, float wet_already, inout float3 base, inou
     if (lying.y > 0.0) {
         const float lumps = weather_noise(at, 2.0, 23u); // cells that divide k_weather_wrap
         const float facing = smoothstep(0.3, 0.7, up + (lumps - 0.5) * 0.2) * open;
-        snow = snow_lies(at, lying.y, saturate(1.0 - dot(n, surface_n)), pixel) * facing;
+        if (facing > 0.0) {
+            snow = snow_lies(at, lying.y, saturate(1.0 - dot(n, surface_n)), moves ? 4.0 : pixel) * facing;
+        }
         // (What stands out of it is dusted.)
         const float3 white = float3(0.88, 0.91, 0.97); // (a little bluer than grey: under a low warm sun it read cream)
         base = lerp(lerp(base, white, 0.12 * saturate(lying.y * 3.0) * facing), white, snow);
