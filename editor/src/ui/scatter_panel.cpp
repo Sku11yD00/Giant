@@ -3,6 +3,7 @@
 #include "asset_browser.h"
 #include "icons.h"
 #include "look.h"
+#include "setting_tips.h"
 
 #include "../scatter_brush_tool.h"
 
@@ -55,7 +56,7 @@ void ScatterPanel::draw() {
         ImGui::PopStyleColor();
     }
     for (const std::shared_ptr<Placing>& p : m_state.placing) {
-        if (p->scatter) ImGui::TextDisabled("Reading %s...", p->file.substr(p->file.rfind('/') + 1).c_str());
+        if (p->scatter) hint("Reading %s...", p->file.substr(p->file.rfind('/') + 1).c_str());
     }
     const std::vector<ScatterLayer>& layers = m_state.scene.scatter;
     if (layers.empty()) {
@@ -68,19 +69,16 @@ void ScatterPanel::draw() {
         draw_layer(l);
         ImGui::PopID();
     }
-    if (ImGui::Button("Add layer")) ImGui::OpenPopup("add_layer");
-    item_help("Add layer", "Spread something over the ground. Its spacing, wind and how far it is drawn are worked out from the file; "
+    if (ImGui::Button("+ Layer")) ImGui::OpenPopup("add_layer");
+    item_help("New layer", "Spread something over the ground. Its spacing, wind and how far it is drawn are worked out from the file; "
                            "change any of them after.");
     if (ImGui::BeginPopup("add_layer")) {
         draw_add_popup("");
         ImGui::EndPopup();
     }
-    beside(button_width("Biome..."));
-    if (ImGui::Button("Biome...")) {
-        m_state.layout.set_open(ScatterGraphPanel::k_name, true);
-        ImGui::SetWindowFocus(ScatterGraphPanel::k_name);
-    }
-    item_help("Biome", "Ready-made layers for a forest, meadow, riverbank or rocky slope: the Scatter graph panel's Add a biome.");
+    beside(button_width("+ Biome"));
+    if (ImGui::Button("+ Biome")) run("show_command", {{"name", "add_scatter_biome"}});
+    item_help("Biome", "Ready-made layers for a forest, meadow, riverbank or rocky slope.");
     drop_target("", true);
 
     std::vector<Queued> queued = std::move(m_queued);
@@ -95,6 +93,7 @@ void ScatterPanel::draw_layer(const ScatterLayer& l) {
     const std::string& name = l.name;
     bool visible = l.visible;
     if (ImGui::Checkbox(name.c_str(), &visible)) run("set_scatter_layer", {{"name", name}, {"visible", visible}}, edit_group());
+    item_help("Draws this layer. Off: kept, but nothing of it is seen or planted.");
     drop_target(name, false);
     if (ImGui::BeginPopupContextItem("layer_menu")) {
         if (ImGui::MenuItem("Remove layer")) run("remove_scatter_layer", {{"name", name}});
@@ -124,8 +123,8 @@ void ScatterPanel::draw_layer(const ScatterLayer& l) {
     }
     if (brushing) ImGui::PopStyleColor();
     item_help(l.dense ? "Erase or restore it by dragging over the ground (Scatter graph panel: its "
-                                    "settings; closing that panel turns the brush off)"
-                                  : "Erase, paint or restore it by dragging over the ground (Scatter graph panel: its "
+                        "settings; closing that panel turns the brush off)"
+                      : "Erase, paint or restore it by dragging over the ground (Scatter graph panel: its "
                                     "settings; closing that panel turns the brush off)");
     draw_items(l);
     draw_rules(l);
@@ -304,7 +303,7 @@ void ScatterPanel::draw_rules(const ScatterLayer& l) {
         }
     }
     if (l.graph) { // its nodes say where (set_scatter_layer graph; inspect_scatter_graph)
-        ImGui::TextDisabled("Placed by a graph of %zu nodes", l.graph->nodes.size());
+        hint("Placed by a graph of %zu nodes", l.graph->nodes.size());
         return;
     }
     // Layers that avoid this one keep it at least a quarter of their distance apart.
@@ -324,13 +323,13 @@ void ScatterPanel::draw_rules(const ScatterLayer& l) {
     if (ImGui::Checkbox("Keep off trails and roads", &bare)) set("keep_off_paths", bare);
     item_help("Off the ground recipe's trails and roads, and off the poles and wires along them (a graph that looks at paths itself is left alone)");
     if (l.dense) {
-        ImGui::TextDisabled("Dense: grown by the GPU round the camera");
+        hint("Dense: grown by the GPU round the camera");
         bool dry = l.keep_out_of_water;
         if (ImGui::Checkbox("Keep out of water", &dry)) set("keep_out_of_water", dry);
         item_help("Off ground under lakes, rivers and the sea (no cost without water)");
         const bool outlined = l.outline.size() >= 3;
         if (l.area || outlined || !l.erase.empty()) {
-            ImGui::TextDisabled("%s%s%zu erased dabs", l.area ? "Inside an area; " : "", outlined ? "inside an outline; " : "",
+            hint("%s%s%zu erased dabs", l.area ? "Inside an area; " : "", outlined ? "inside an outline; " : "",
                                 l.erase.size());
         }
         float reach = l.reach;
@@ -345,7 +344,7 @@ void ScatterPanel::draw_rules(const ScatterLayer& l) {
     if (ImGui::SliderFloat("Steepest (deg)", &slope, l.slope_min, 90.0f, "%.0f")) {
         set("slope_max", std::clamp(slope, l.slope_min, 90.0f));
     }
-    if (!l.outline.empty()) ImGui::TextDisabled("Inside an outline of %zu points", l.outline.size());
+    if (!l.outline.empty()) hint("Inside an outline of %zu points", l.outline.size());
     // Its avoid rules' distances (set_scatter_layer's avoid adds or takes them out).
     for (usize k = 0; k < l.avoid.size(); ++k) {
         const world::ScatterAvoid& a = l.avoid[k];
@@ -366,6 +365,7 @@ void ScatterPanel::draw_rules(const ScatterLayer& l) {
             }
             set("avoid", std::move(rules));
         }
+        item_help("Metres this layer keeps away from the plants of that one.");
         ImGui::PopID();
     }
 }
