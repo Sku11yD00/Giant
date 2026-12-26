@@ -1733,6 +1733,18 @@ float3 sun_through_cloud(Sky s) {
     return lerp(s.sun_light, float3(grey, grey, grey), 0.8 * saturate((s.sun_direction.y - 0.1) * 3.0));
 }
 
+// What lights fog from the horizon along `level`: the sky there, or under a shut deck the deck's own
+// light (the table is the open sky over it: a dull day's haze of falling or drifting snow was drawn
+// in its blue over the grey clouds).
+float3 fog_horizon(Sky s, float3 level) {
+    const float3 sky = sample_sky(s, level);
+    if ((s.flags & 1u) == 0u || s.cloud_cover <= 0.6) {
+        return sky;
+    }
+    const float under = 1.0 - saturate((s.cam_alt - s.cloud_base) / max(s.cloud_top - s.cloud_base, 1.0));
+    return lerp(sky, sky_light_of(s), smoothstep(0.6, 0.95, s.cloud_cover) * (0.5 + 0.5 * saturate(s.cloud_density)) * under);
+}
+
 // The colour fog fades towards, looking along `dir`: the horizon's.
 float3 fog_color(Sky s, float3 dir) {
     const float3 level = normalize(float3(dir.x, max(dir.y, 0.03), dir.z));
@@ -1740,7 +1752,7 @@ float3 fog_color(Sky s, float3 dir) {
     // it lit a blizzard's snow haze orange towards a low sun.)
     // (Lightning's flash lights the fog as it does the land.)
     const float mu = dot(dir, s.sun_direction);
-    float3 fog = sample_sky(s, level) * 0.6 + (sky_light_of(s) + float3(0.8, 0.86, 1.0) * s.flash) * 0.4 +
+    float3 fog = fog_horizon(s, level) * 0.6 + (sky_light_of(s) + float3(0.8, 0.86, 1.0) * s.flash) * 0.4 +
                  s.sun_light * (hg_phase(mu, 0.6) * 0.15 * cloud_air_shade(s, s.cam_alt));
     // A thick fog is a cloud on the ground, and lit as one from within: white by day, the sun and
     // the sky scattered through it many times (the horizon's colour, under a sky blue over it, made
@@ -1765,7 +1777,7 @@ static const float k_storm_shade_fog = 0.25;
 float3 fog_shade_color(Sky s, float3 dir) {
     const float3 level = normalize(float3(dir.x, max(dir.y, 0.03), dir.z));
     // (Half way to grey: the light under a storm is its base's as much as the open sky's round it.)
-    const float3 open = sample_sky(s, level) * 0.6 + (sky_light_of(s) + float3(0.8, 0.86, 1.0) * s.flash) * 0.4;
+    const float3 open = fog_horizon(s, level) * 0.6 + (sky_light_of(s) + float3(0.8, 0.86, 1.0) * s.flash) * 0.4;
     const float grey = dot(open, float3(0.2126, 0.7152, 0.0722));
     return night_seen_by(s.night, lerp(open, float3(grey, grey, grey), 0.5) * k_storm_shade_fog);
 }

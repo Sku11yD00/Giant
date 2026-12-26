@@ -5526,6 +5526,78 @@ GIANT_TEST("render: d3d12 fair-weather clouds have shaded sides and gaps of blue
     device->destroy(target);
 }
 
+GIANT_TEST("render: d3d12 a haze of drifting snow under a shut deck is grey as the deck, not the open sky's blue") {
+    rhi::DeviceDesc desc;
+    desc.backend = rhi::Backend::d3d12;
+    desc.software_adapter = true;
+    desc.debug_layer = true;
+    auto device = rhi::create_device(desc);
+    if (device == nullptr) {
+        return; // not on Windows
+    }
+    auto renderer = Renderer::create(*device);
+    GIANT_CHECK(renderer != nullptr);
+    if (renderer == nullptr) {
+        return;
+    }
+    constexpr u32 k_w = 64, k_h = 64;
+    rhi::TextureDesc target_desc;
+    target_desc.width = k_w;
+    target_desc.height = k_h;
+    target_desc.format = rhi::Format::rgba8_srgb;
+    target_desc.usage = rhi::TextureUsage::render_target;
+    const rhi::TextureHandle target = device->create_texture(target_desc);
+    FrameInput frame;
+    frame.settings.auto_exposure = false;
+    frame.settings.bloom = false;
+    frame.settings.gi = false;
+    frame.settings.voxel_world = false;
+    frame.settings.shadows = false;
+    frame.settings.antialiasing = false;
+    frame.view.position = {0.0, 2.0, 0.0};
+    frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, degrees_to_radians(20.0f));
+    frame.view.vertical_fov_degrees = 20.0f;
+    frame.lighting.sun_direction = normalize_or_zero(Vec3{0.3f, 0.9f, 0.5f});
+    frame.lighting.sun_light = {3.0f, 2.85f, 2.6f};
+    frame.lighting.exposure = 1.5f;
+    frame.sky.on = true;
+    frame.sky.sun_top = {3.4f, 3.4f, 3.4f};
+    frame.sky.cloud_cover = 1.0f;
+    frame.sky.cloud_density = 0.8f;
+    frame.sky.cloud_base = 1200.0f;
+    frame.sky.cloud_top = 2800.0f;
+    // How much bluer than red the sky is, a share of its light.
+    const auto blue = [&](float fog) {
+        frame.sky.fog_density = fog;
+        frame.sky.fog_falloff = 0.0116f; // (half as thick 60 m up: snow blown off the ground)
+        for (int i = 0; i < 4; ++i) {
+            rhi::CommandList* cmd = device->begin_frame(nullptr);
+            GIANT_CHECK(cmd != nullptr);
+            if (cmd != nullptr) {
+                renderer->render(*cmd, target, frame);
+                device->end_frame();
+            }
+        }
+        device->wait_idle();
+        const std::vector<u8> p = device->read_texture(target);
+        double red = 0.0, more = 0.0;
+        for (usize i = 0; i + 3 < p.size(); i += 4) {
+            red += p[i];
+            more += static_cast<double>(p[i + 2]) - static_cast<double>(p[i]);
+        }
+        GIANT_CHECK(red > 0.0);
+        return more / std::max(red, 1.0);
+    };
+    const double without = blue(0.0f), with = blue(0.01f);
+    std::printf("drifting snow under a deck: bluer by %.3f without, %.3f with\n", without, with);
+    GIANT_CHECK(with < without + 0.08);
+    frame.sky.cloud_cover = 0.0f; // (under an open sky the haze has its blue as before)
+    GIANT_CHECK(blue(0.003f) > with + 0.1);
+    GIANT_CHECK(!device->device_lost());
+    GIANT_CHECK(device->validation_errors() == 0);
+    device->destroy(target);
+}
+
 GIANT_TEST("render: d3d12 a giant's leg through an overcast deck clears a hole in it that stays a while, then closes") {
     rhi::DeviceDesc desc;
     desc.backend = rhi::Backend::d3d12;
