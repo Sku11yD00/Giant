@@ -2763,6 +2763,13 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     const float3 spread_light = (diffuse_sun + diffuse_lamps) * scatter_strength;
     color -= spread_light;
     // The light's parts alone (debug views; skin's spread light is left out of them).
+#if SPECKS == 1
+    color = float3(sun, occlusion, saturate(dot(n, f.sun_direction.xyz)));
+#elif SPECKS == 2
+    color = float3(sun, sun, sun);
+#elif SPECKS == 3
+    color = base;
+#endif
     const float3 mirrored = max(color + spread_light - diffuse_sun - diffuse_lamps - emissive, float3(0.0, 0.0, 0.0));
     if (f.debug_view == k_view_diffuse) {
         color -= mirrored;
