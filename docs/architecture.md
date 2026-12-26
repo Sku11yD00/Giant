@@ -1296,8 +1296,9 @@ an offline cooker can use it without a device.
   share); ground behind a ground edge (a crest against a farther slope)
   is shaded with the crest's layers, since there is one terrain texel a
   pixel (more often with three or four surfaces shaded: two grounds
-  behind one crown's edge); skin on an edge pixel keeps its light where it lands (not
-  spread); a mirror-like surface behind an edge shows the sky's and the
+  behind one crown's edge); skin behind another surface's edge keeps its light where it lands
+  (the edge pixel's own surface spreads its light, by its share: kept in the
+  radiance's alpha, 0.5 to 1, for `subsurface.slang`); a mirror-like surface behind an edge shows the sky's and the
   ground's colours in that share, not its reflection (no voxel cone, no
   screen reflection there), a pixel's rim round things standing on a
   polished floor; sky seen through gaps in a crown takes the clouds as the
@@ -3565,7 +3566,15 @@ moved, turned off or given other numbers, and the ground follows.
   over it. Dense scatter layers keep off trails and roads (`keep_off_paths`,
   default on) through the grass mask, where the cover is over a half; the
   mask holds the paths as it holds water, and a moved path makes only its
-  old and new boxes' tiles again. The editor's path pen (Terrain panel,
+  old and new boxes' tiles again. Placed layers (trees, bushes, rocks) keep off
+  them as they are placed: the scatter's world features hold, for each trail
+  or road, its own strip with a margin, a spot round each prop where its rules
+  (and changes by hand) stand it, and a strip under each wire from pole to
+  pole; a point in one is not placed, in the near placements, the far canopy and for layers avoiding that one alike.
+  A layer whose graph looks at paths itself is left to it, and what `bake_path`
+  froze stands. Rails along a drop are not known there (they read the ground):
+  only the road's margin keeps clear of those. A cell with no such
+  path near pays one look-up. The editor's path pen (Terrain panel,
   "Draw trail" / "Draw road"; `editor/src/path_draw_tool.h`) lays points
   with clicks on the ground and adds the step with set_ground_recipe.
 - **Road meshes (roads piece 2).** A road step also lays a mesh along its
@@ -3747,8 +3756,7 @@ moved, turned off or given other numbers, and the ground follows.
   breakable, but a prop has no body yet: it joins the destruction system once
   that is in. Limits: a prop is known by its step, rule and slot (steps
   reordered, it is another; it needs an id of its own before it can break);
-  a prop cannot be picked in the viewport; trees and scatter do not keep off
-  poles and wires; props end where the loaded ground does; a dent draws its
+  a prop cannot be picked in the viewport; props end where the loaded ground does; a dent draws its
   whole cell's props again; wires do not sway; street lamps burn by day too.
 - **Baked stretches (roads piece 7).** `bake_path` freezes a stretch of a
   path step (`[from, to)` metres along its spline; `next` bakes on from
@@ -5535,7 +5543,8 @@ times the look's strength, past the fog) out of the radiance and write it
 to a target of its own; `subsurface.slang` then blurs it across and down
 the screen (17 taps of the separable kernel from d'Eon's six-Gaussian skin
 profile, `src/subsurface.h`, scaled by the look's scatter in metres at the
-pixel's distance, at most 64 pixels; a tap off the skin or further in depth
+pixel's distance, at most 0.18 of the view's height, its main taps
+taken as two past 64 pixels; a tap off the skin or further in depth
 than the scatter takes the middle's light) and adds it to the radiance into
 that target, which stands for the radiance from there (screen reflections,
 water, post). Its two full-size rgba16f targets are made on the first frame
@@ -5569,11 +5578,16 @@ so light through a slowly thickening part can band), and to a texel's
 slope across the nearer surface (8 mm texels on the finest level).
 A look with a `transmission_map` (linear, one channel: Character
 Creator's Transmission Map, white where she is thin) lets the map's share
-through instead, as Character Creator and its importers do (transmission =
-map x the skin's Subsurface Falloff, 255, 94, 77, `k_skin_through_tint` x
-base colour), on the side facing away from the light alone (max(0, -n.l),
-as theirs: wrapped past the terminator it lit a backlit hand's whole back
-to the knuckles) times `transmission`: the profile through
+through instead: the map's share x a tint x base colour, on the side facing
+away from the light alone (lit past the terminator it lit a backlit hand's
+whole back to the knuckles) but evenly over it, fading out toward it
+(-n.l from 0.35 to 0.1). The tint
+(`k_skin_through_tint`, 0.38 of a lit side's red, far redder than the
+skin's Subsurface Falloff) and the share (`through_share`: the square of
+the map's rise from 0.75 to 0.9, so an ear's white rim and the nostrils
+show, its bowl hardly, and her fingers, 0.6 to 0.72, not at all, as
+there) are fitted to Character Creator 5's
+picture of a backlit ear; times `transmission`: the profile through
 the shadow depths was right for a 15 mm slab of broad skin, but an ear's
 5 mm of a face's look passed under 2% red, and the depths' texel of slack
 left only a hard orange line on the helix (the owner's PC, 2026-12-24, 1x
@@ -5994,7 +6008,7 @@ largest scale its instance is drawn at (`render::Material::skin_sized`,
 scatter by `Instance::max_scale`, so one look serves every size and one
 growing changes nothing in the material or look tables): a giant's skin is a
 person's seen bigger, the spread as far across her (the renderer takes
-scatter to 100 m; the pass's reach stays at most 64 pixels, so it costs no more; a tap is weighed by the lesser
+scatter to 100 m; the pass's reach stays at most 0.18 of the view's height, and its taps at most 27 an axis; a tap is weighed by the lesser
 of the two skins' scatter, so a person before her does not bleed onto
 her). Light through her thin parts goes by the look's own scatter, not
 the grown one: a grown hand is as thick as it looks and lets nothing
@@ -6473,10 +6487,53 @@ terrain tiles are dented (256). A walking giant puts a foot down about
 every half second times the root of its size (1.6 s at ten times, 5 s at
 a hundred). Not measured on a mainstream machine, and no gate measures a
 footfall yet: what a dented tile's rebuild costs there is the unknown.
+The print is the foot's own (editor/src/footprint.h): a skinned file's
+importer reads each foot's underside (`anim::fit_sole`, the same skin as
+the foot's hull, the shin's twist joints' heel included: the lowest
+vertex in each cell of a grid laid level under the foot as bound, 40
+cells along it, each point kept in the space of the joint that moves it
+most), so whatever is worn on the foot, skinned to it as the rest, is
+what presses: a bare foot leaves its toes apart and a shallow arch, a
+flat sole the whole sole, a high heel only its tip and the ball. When a
+foot comes down its sole is posed as it is then (`pose_sole`: through its
+joints, toes bent, then the entity's size and turn) and the footfall lies
+at its outline's middle, its yaw the way its toes point. Worked, it is
+pressed (`press_sole`) as a `world::Dent` carrying its own shape
+(`world::DentStamp`, at most 96 samples a side, the sole's own spacing,
+centred on the middle of its outline along and across the foot): its
+lowest point sinks the size's depth times how far the ground gives (100 m
+at most), every other point as much less as it stands higher (a heel that
+lands first digs deeper at the heel; an arch higher than the print is deep
+leaves none), its edge slumped and a rim pushed up round it by the
+ground, and the whole smoothed over half the terrain's spacing each way,
+so what the ground can hold is what every reader of the dent finds at a
+point (the terrain, crushed foliage, stirred water, scatter and road
+scars read the same stamp; foliage is bent and road decals cleared over
+its bounding oval). The ground's give is the layers' as they show there
+(`world::ground_give_at`: bands and paint, the stack the renderer draws),
+each layer's `ground` (`world::GroundKind`: rock 0.05 of dirt's depth,
+gravel 0.4, grass 0.7, dirt 1, sand 1.3 with the softest edge, mud 1.6
+with the highest rim, snow 2.5 and crisp), automatic by default (from the
+words of its images' file names, "Snow_Fresh", "Muddy_Ground", a word
+with stone or rock in it, "sandstone", rock; else a layer with no images
+that is pale grey is snow; else dirt; set it on the layer, the Terrain
+panel's Ground, to override), with the weather's ground on it (wet ground
+goes toward mud, lying snow toward snow). A plain shape, a file with no
+sole (fewer than 8 foot vertices), a foot pointing straight down, or a
+sole reaching past 300 m (a person's oval at a thousand times reaches
+that far) presses a person's oval times its size as before, given by the
+ground the same way. A print still needs a sole two of the terrain's
+spacings wide, so at the default 1 m spacing prints show from a foot 2 m
+wide (about seven times a person's); finer prints, for people and small
+giants, are another part. Cost: a sole is at most 40 by 40 points (1,600;
+some 25 KB a foot at import), posed once a footfall put down (two matrix
+products a point), and pressed only when a print is due (after the cheap
+checks: depth, how soon, tiles dented) into a grid of at most 96 by 96
+with box blurs by running sums; a thousand such prints of a dense shoe at
+thirty times take 3.7 s with sanitizers on (debug).
 Left open: a footfall does not hurt or push the player or loose bodies
-under it (it is heard and shakes the view: part 13, below), presses nothing into a floor that is no terrain, the print is the
-same whatever the ground is made of and is flat however the foot is
-tilted; a foot's print is at its ankle joint, not its sole's middle;
+under it (it is heard and shakes the view: part 13, below), presses nothing into a floor that is no terrain;
+no per-character override of the print yet (its file's sole is used);
 dented tiles stay dented for the run and are kept whole by game saves;
 the print limits are the run's, not each giant's (once 256 tiles are
 dented, by craters too, no more prints); a giant who is one of the

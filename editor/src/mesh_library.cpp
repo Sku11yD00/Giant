@@ -2155,6 +2155,7 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
         skinned->capsules = std::move(imported.skinned->capsules);
         skinned->soft_parts = std::move(imported.skinned->soft_parts);
         skinned->hulls = std::move(imported.skinned->hulls);
+        skinned->soles = std::move(imported.skinned->soles);
         for (const anim::BoneCapsule& c : skinned->capsules) {
             if (std::isfinite(c.radius)) skinned->thickest_capsule = std::max(skinned->thickest_capsule, c.radius);
         }

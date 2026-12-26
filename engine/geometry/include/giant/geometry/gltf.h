@@ -142,6 +142,9 @@ struct SkinnedImport {
     // is to walk into, climb and stand on, flat under and sloping over the top as the foot is. Then every other bone's that has a capsule
     // (anim::fit_bone_hull, round the vertices it moves k_bone_hull_share or more of): her legs, body and arms as the skin is, to climb.
     std::vector<anim::BoneHull> hulls;
+    // The feet's undersides (anim::fit_sole, the same skin as their hulls; shoes and all): what
+    // their footprints are pressed by. One a foot that has one, left first.
+    std::vector<anim::FootSole> soles;
 };
 
 struct ImportResult {

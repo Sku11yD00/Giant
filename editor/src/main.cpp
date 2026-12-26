@@ -2241,6 +2241,7 @@ int run(const Options& options) {
         }
         growth.update(state.scene, physics.simulating(), physics.runs(), game_delta); // drawn at its new size next frame
         pulses.update(state.scene, physics.simulating(), physics.runs(), game_delta);
+        footfalls.weather = weather.ground(); // (wet ground gives like mud, lying snow like snow)
         footfalls.update(state.scene, physics, growth, &walkers, &animation, game_delta); // what its steps do to the world
         {
             const std::vector<editor::PhysicsState::DentMark> dents = physics.take_dents();

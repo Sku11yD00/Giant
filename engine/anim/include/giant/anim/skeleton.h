@@ -200,6 +200,28 @@ inline constexpr usize k_hull_directions = 128;
 // they lie in a plane.
 BoneHull fit_hull(const Skeleton& skeleton, std::span<const Vec3> bind_positions, std::span<const u16> dominant, u32 joint,
                   u32 leg = ~u32{0}, usize min_vertices = 8);
+// A foot's underside as its skin has it (a bare sole with its toes and arch, a shoe's flat sole, a
+// heel's tip and ball): over a grid laid level under the foot as bound (the file's +y up), `cells`
+// along its length and as many across as its width takes, the lowest of the vertices fit_hull
+// takes in each cell, each kept in the space of the joint that moves it most (the foot's, a toe's,
+// the leg's twist joint at a heel), so posed it bends with the toes and tilts with the foot.
+// Whatever is worn on the foot is skin like the rest (a shoe skinned to the foot): its sole is
+// the shoe's. What a footprint is pressed by (the editor's footprint.h).
+struct FootSole {
+    u32 joint = 0; // the foot
+    struct Point {
+        u32 joint = 0;
+        Vec3 at{}; // in that joint's space
+        bool operator==(const Point&) const = default;
+    };
+    std::vector<Point> points; // none: no sole (too few vertices, or flat)
+    float cell = 0.0f;         // bind-space metres a point stands for each way (the grid's)
+    Vec3 forward{};            // the way its toes point, level when bound, in `joint`'s space
+    bool operator==(const FootSole&) const = default;
+};
+inline constexpr u32 k_sole_cells = 40;
+FootSole fit_sole(const Skeleton& skeleton, std::span<const Vec3> bind_positions, std::span<const u16> dominant, u32 joint,
+                  u32 leg = ~u32{0}, u32 cells = k_sole_cells, usize min_vertices = 8);
 // The convex shape round `points` (bind space: the vertices one bone moves, a shin's, a chest's),
 // in `joint`'s space, as fit_hull takes it; standing for `joint` alone. None when fewer than
 // `min_vertices` are given, `joint` is past the skeleton, or they lie in a plane.
