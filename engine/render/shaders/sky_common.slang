@@ -2067,6 +2067,33 @@ void wet_surface(float wet, inout float3 base, inout float rough, float metal) {
 // glosses a road; the rest of the way water gathers into puddles).
 float wet_film(float wetness) { return saturate(wetness * 4.0); }
 
+// How much of the ground at `at` (metres, wrapped) lies under snow at `cover` (0 to 1), a pixel
+// `pixel` metres wide there: snow fills the hollows first, whole and white, and what stands up out of
+// it stays bare: tufts and stones, then only the odd tuft, none from 0.85 on. (Laid over all the
+// ground at once, each spot part white, grass showed through it as through fog.) `tilt`: how far the
+// spot leans off its surface (0 flat to 1: a blade, a stone's side: bare for longer).
+// The ground's small unevenness is four sizes of noise, 2 m down to 3 cm, each its mean once a pixel
+// spans it and the snow's edge as much softer: far off the ground is as white as its share of snow.
+float snow_lies(float2 at, float cover, float tilt, float pixel) {
+    if (cover <= 0.0) return 0.0;
+    if (cover >= 0.85) return 1.0;
+    const float4 keep = saturate(2.0 - pixel / float4(0.5, 0.125, 0.03125, 0.0078125));
+    const float4 size = float4(0.34, 0.24, 0.26, 0.16);
+    float h = 0.5 + tilt * 0.25;
+    if (keep.x > 0.0) {
+        // (Bent, or the noise's square cells show in the patches' outlines.)
+        const float2 q = at + (keep.y > 0.0 ? (float2(weather_noise(at, 0.5, 29u), weather_noise(at, 0.5, 31u)) - 0.5) * 0.35 * keep.y
+                                            : float2(0.0, 0.0));
+        h += (weather_noise(q, 2.0, 23u) - 0.5) * size.x * keep.x;
+        if (keep.y > 0.0) h += (weather_noise(q, 0.5, 25u) - 0.5) * size.y * keep.y;
+        if (keep.z > 0.0) h += (weather_noise(q, 0.125, 27u) - 0.5) * size.z * keep.z;
+        if (keep.w > 0.0) h += (weather_noise(at, 0.03125, 33u) - 0.5) * size.w * keep.w;
+    }
+    const float level = 0.24 + cover * 0.7 + saturate((cover - 0.75) * 10.0) * 0.3;
+    const float edge = 0.035 + 0.37 * length((1.0 - keep) * size);
+    return smoothstep(-edge, edge, level - h) * saturate(cover * 20.0);
+}
+
 // The weather on a surface at camera-relative `p`: wet (darker where it is
 // porous, glossier, puddles in the hollows of flat ground) and snow on
 // what faces up, where the sky is open above it. `wet_already`: how wet it
@@ -2152,12 +2179,16 @@ void weather_surface(Sky s, float3 p, float wet_already, inout float3 base, inou
             rough = lerp(rough, rough + 0.06 * rain_here, (1.0 - fine) * puddle);
         }
     }
-    // Snow: on what faces up, thin first in lumps, then all over.
-    const float lumps = weather_noise(at, 1.6, 23u); // cells that divide k_weather_wrap
-    const float facing = smoothstep(0.3, 0.7, up + (lumps - 0.5) * 0.2);
-    const float snow = saturate(lying.y * 1.4 - lumps * 0.4) * facing * open;
-    // (A little bluer than grey: under a low warm sun it read cream.)
-    base = lerp(base, float3(0.88, 0.91, 0.97), snow);
+    // Snow, on what faces up.
+    float snow = 0.0;
+    if (lying.y > 0.0) {
+        const float lumps = weather_noise(at, 2.0, 23u); // cells that divide k_weather_wrap
+        const float facing = smoothstep(0.3, 0.7, up + (lumps - 0.5) * 0.2) * open;
+        snow = snow_lies(at, lying.y, saturate(1.0 - dot(n, surface_n)), pixel) * facing;
+        // (What stands out of it is dusted.)
+        const float3 white = float3(0.88, 0.91, 0.97); // (a little bluer than grey: under a low warm sun it read cream)
+        base = lerp(lerp(base, white, 0.12 * saturate(lying.y * 3.0) * facing), white, snow);
+    }
     rough = lerp(rough, 0.7, snow);
     covered = max(puddle, snow);
     // Snow blown off the ground in a gale: pale streaks a few metres long
