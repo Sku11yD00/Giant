@@ -149,7 +149,7 @@ def main() -> int:
                 times, recorded = editor.read_frames(times, recorded)
             editor.end_frames(times)
             passes = editor.gpu_passes(40)
-            most = sorted(passes.items(), key=lambda item: -item[1])[:10]
+            most = sorted(passes.items(), key=lambda item: -item[1])[:24]
             frame = editor.last_frame()
             print(f"woods_probe: {name}: settled {settled}; {describe(frame_stats(times))}; GPU ms: "
                   + ", ".join(f"{n} {ms:.2f}" for n, ms in most)
