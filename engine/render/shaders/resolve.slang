@@ -2808,6 +2808,10 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         color = under_sky_lit(sky, extras, f, color, view_dir, eye_distance, pixel, through);
     }
     color = apply_dust(extras, f, color, view_dir, eye_distance, through);
+    if (s.laid) {
+        if (surface_n.y < 0.5) color = float3(0.0, 4.0, 0.0);
+        else if (sun <= 0.05) color = float3(4.0, 0.0, 0.0);
+    }
     Shaded o = lit_output(color);
     if (shadow_view_on) {
         o.radiance = float4(shadow_seen, 0.0); // (as written: no exposure, bloom or tone curve)
