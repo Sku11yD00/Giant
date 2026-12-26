@@ -333,6 +333,7 @@ void register_road_edit_commands(ai::CommandRegistry& registry, EditorState& sta
     set_props["wear"] = number(0.0, 1.0, "0 new to 1 worn out: a road's cracks, patches and potholes, a trail's ruts and mud holes.");
     set_props["wear_pictures"] = setting({"array", "null"}, "Your own pictures scattered with the wear (set_ground_recipe's).");
     set_props["props"] = setting({"array", "null"}, "The rules its roadside is placed by (set_ground_recipe's; dress_road puts a ready-made set on).");
+    set_props["prop_changes"] = setting({"array", "null"}, "The props changed by hand (change_road_prop's); null: each is its rule's again.");
     set_props["road"] = setting({"object", "null"}, "A road's look: color, roughness, tiling, maps, soft_edge, puddles, snow_tracks (set_ground_recipe's), each null for automatic.");
     add(registry,
         {"set_path",

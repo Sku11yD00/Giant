@@ -11,11 +11,14 @@
 #include "../src/road_wear.h"
 #include "../src/scene_render.h"
 #include "../src/terrain_meshes.h"
+#include "../src/ui/road_cards.h"
 #include "../src/world_streaming.h"
 
 #include "giant_test.h"
 
 #include "giant/world/roads.h"
+
+#include <imgui.h>
 
 #include <algorithm>
 #include <array>
@@ -1991,4 +1994,97 @@ GIANT_TEST("paths are called by names no two share, whatever the recipe says") {
     GIANT_CHECK(f.run("set_path", {{"name", "High Street 3"}, {"wear", 0.5}}).ok && recipe.steps[2].wear == 0.5f);
     GIANT_CHECK(!f.run("set_path", {{"name", "Road 2"}, {"new_name", "High Street 3"}}).ok);
     GIANT_CHECK(f.run("set_path", {{"name", "Road 2"}, {"new_name", "Mill Lane"}}).ok && recipe.steps[0].name == "Mill Lane");
+}
+
+GIANT_TEST("a road's cards: nothing asked for untouched; every control dragged, clicked and typed in is a command taken") {
+    ImGuiContext* ctx = ImGui::CreateContext();
+    ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
+    ImGui::GetIO().IniFilename = nullptr;
+    for (const char* surface : {"road", "trail", "plain"}) {
+        RoadFixture f;
+        GIANT_CHECK(f.run("set_path", {{"step", 0}, {"surface", surface}, {"wear", 0.5}, {"wear_pictures", {{{"size", 1.0}}}}}).ok);
+        if (std::string_view(surface) == "road") {
+            const RoadProp pole = f.poles()[2];
+            GIANT_CHECK(f.run("change_road_prop", {{"step", 0}, {"rule", 0}, {"slot", pole.slot}, {"turn", 0.2}}).ok);
+        }
+        const world::GroundRecipe start = f.state.scene.recipe;
+        RoadCards cards;
+        usize given = 0;
+        std::vector<std::string> refused;
+        // A frame of all the cards, each fold open, the commands run as the Details panel runs them.
+        const auto frame = [&](ImVec2 mouse, bool down) {
+            ImGuiIO& io = ImGui::GetIO();
+            io.DisplaySize = ImVec2(400, 1600);
+            io.DeltaTime = 1.0f / 60.0f;
+            io.AddMousePosEvent(mouse.x, mouse.y);
+            io.AddMouseButtonEvent(0, down);
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos(ImVec2(0, 0));
+            ImGui::SetNextWindowSize(ImVec2(400, 1600));
+            ImGui::Begin("Details", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove);
+            ImGui::GetStateStorage()->SetAllInt(1);
+            const std::string name = "main";
+            DetailsEdit edit;
+            const auto run = [&](std::string_view command, Json args) {
+                ++given;
+                const ai::CommandResult r = f.commands.execute(command, args, {});
+                if (!r.ok) refused.push_back(std::string(command) + " " + args.dump() + ": " + r.error);
+            };
+            edit.run = run;
+            edit.set = [&](std::string_view field, Json value) { run("set_path", {{"name", name}, {std::string(field), std::move(value)}}); };
+            // (A copy: a command changes the recipe while the card is drawn, as the panel's fields are.)
+            const auto card = [&](auto&& draw) {
+                const world::RecipeStep step = f.road();
+                draw(RoadCards::Item{step, name, usize{1}});
+            };
+            card([&](const RoadCards::Item& it) { cards.road(it, edit); });
+            card([&](const RoadCards::Item& it) { cards.look(it, edit); });
+            card([&](const RoadCards::Item& it) { cards.wear(it, edit); });
+            card([&](const RoadCards::Item& it) { cards.roadside(it, f.state.scene, edit); });
+            card([&](const RoadCards::Item& it) { cards.bake(it, edit); });
+            if (!f.road().prop_changes.empty()) {
+                const world::RoadPropChange change = f.road().prop_changes[0];
+                world::RoadPropPlace place;
+                place.rule = change.rule;
+                place.slot = change.slot;
+                const std::string kit = f.road().props[place.rule].kit;
+                place.kit = kit;
+                card([&](const RoadCards::Item& it) {
+                    ImGui::PushID("prop");
+                    cards.prop(it, place, &change, f.state.scene, edit);
+                    ImGui::PopID();
+                });
+            }
+            ImGui::End();
+            ImGui::Render();
+        };
+        for (int i = 0; i < 4; ++i) frame({-100, -100}, false);
+        GIANT_CHECK(given == 0);
+        GIANT_CHECK(f.state.scene.recipe.steps[0] == start.steps[0]);
+        // Each row: a press, a drag to the right and back a little, let go; Escape closes what it opened. The road is
+        // put back each time, so every control is met as it was.
+        const float row = ImGui::GetFrameHeight() * 0.8f;
+        usize rows = 0;
+        for (float y = row; y < 1590.0f; y += row) {
+            for (const float x : {12.0f, 170.0f}) {
+                const usize before = given;
+                frame({x, y}, false);
+                frame({x, y}, true);
+                frame({x + 9.0f, y}, true);
+                frame({x + 30.0f, y}, true);
+                frame({x + 21.0f, y}, false);
+                ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+                frame({-100, -100}, false);
+                ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
+                frame({-100, -100}, false);
+                rows += given != before ? 1 : 0;
+                f.state.scene.recipe = start;
+            }
+        }
+        for (const std::string& r : refused) log_warning("test", r.substr(0, 400));
+        log_info("test", std::string(surface) + ": " + std::to_string(rows) + " places changed something, " + std::to_string(given) + " commands");
+        GIANT_CHECK(refused.empty());
+        GIANT_CHECK(rows >= (std::string_view(surface) == "plain" ? 6u : 20u));
+    }
+    ImGui::DestroyContext(ctx);
 }
