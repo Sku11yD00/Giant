@@ -10410,7 +10410,9 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
         cmd.barrier(m_cover, rhi::ResourceState::shader_read);
         if (p.cover_bodies != 0) cmd.barrier(m_cover_falling, rhi::ResourceState::shader_read);
     }
+    cmd.end_timing();
     if (m_shelter_on) {
+        cmd.begin_timing("air shelter");
         gpu::ShelterPush shelter{};
         shelter.params = params.descriptor;
         shelter.params_offset = params.offset;
@@ -10423,8 +10425,8 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
         cmd.push(shelter);
         cmd.dispatch(groups(k_shelter_cells * k_shelter_layers), groups(k_shelter_cells));
         cmd.barrier(m_shelter, rhi::ResourceState::shader_read);
+        cmd.end_timing();
     }
-    cmd.end_timing();
     if (clouds) {
         cmd.begin_timing("clouds");
         cmd.barrier(m_depth, rhi::ResourceState::shader_read);
