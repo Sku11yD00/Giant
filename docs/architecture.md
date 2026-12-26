@@ -3723,6 +3723,22 @@ moved, turned off or given other numbers, and the ground follows.
   it all back. Drawn with
   the cell's ground as its decals, as the scars are. `get_terrain`'s
   `roads.wear` counts the tiles, decals and those cleared.
+- **Changing one road (roads piece 13).** `set_path`, `change_path_point`
+  and `remove_path` (`editor/src/road_edit.h`) change one path step; a look
+  alone (`recipe_steps_alike`) is put in without reading the rest of the
+  recipe, anything else runs set_ground_recipe's work. Every path has a name
+  no other has (`path_names`), and so has each prop beside it ("Road 2 / 0 /
+  14"). A prop changed by hand is kept by its slot, which counts along the
+  path: when the line changes, `carry_prop_changes` gives each change to the
+  place nearest where it was. `PathPicker` and `pick_road_prop` find what is
+  under the pointer; `editor/src/ui/road_cards.h` draws the settings. What
+  moves the ground is taken when a control is let go, a look while it is
+  dragged.
+- **Edits waiting for their ground.** In an open world an edit that reaches
+  ground not loaded fails with "loading ground". Everything people do in the
+  editor goes through `GroundWait::run` (`editor/src/ground_wait.h`), which
+  keeps such an edit, and those of the recipe after it, and gives them again in
+  order once the ground is in; an undo or another scene meanwhile drops them.
 - **Roadside props (roads piece 10).** A trail or road step's `props`
   (`giant/world/road_prop_rules.h`, at most 16 rules) stand kits along it by
   themselves: one every so many metres, along the outside of bends too tight

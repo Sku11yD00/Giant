@@ -1897,7 +1897,7 @@ GIANT_TEST("props changed by hand stay with the props nearest where they were wh
     GIANT_CHECK(f.road().prop_changes.empty() && !f.road().props.empty());
 }
 
-GIANT_TEST("roads under the pointer: the road, the nearer of two, a prop beside it, its points and the spots between") {
+GIANT_TEST("roads under the pointer: the road, the nearer of two, a prop beside it") {
     RoadFixture f;
     PathPicker picker;
     const std::optional<PathHit> on = picker.pick(f.state.scene, down_at(120.0, 62.0));
@@ -1919,19 +1919,6 @@ GIANT_TEST("roads under the pointer: the road, the nearer of two, a prop beside 
     GIANT_CHECK(hit && hit->step == 0 && hit->rule == pole.rule && hit->slot == pole.slot && std::fabs(hit->distance - 30.0) < 1.0);
     GIANT_CHECK(!pick_road_prop(f.state.scene, nullptr, f.props, {{pole.x + 8.0, y, pole.z + 30.0}, {0.0f, 0.0f, -1.0f}}));
     GIANT_CHECK(!pick_road_prop(f.state.scene, nullptr, f.props, {{pole.x, y, pole.z + 30.0}, {0.0f, 0.0f, 1.0f}}));
-    // Its handles: three points, two spots between, in order along it; a point wins over a spot beside it.
-    const std::vector<PathHandle> handles = path_handles(f.road(), f.state.scene.terrain);
-    GIANT_CHECK(handles.size() == 5 && !handles[0].between && handles[1].between && handles[1].index == 1 && !handles[4].between && handles[4].index == 2);
-    GIANT_CHECK(std::fabs(handles[1].at.x - 105.0) < 3.0 && std::fabs(handles[3].at.x - 340.0) < 3.0);
-    EditorCamera camera;
-    camera.position = {200.0, 45.0, 100.0};
-    camera.yaw_degrees = 0.0f;
-    camera.pitch_degrees = -45.0f;
-    const auto at = ViewProjector(camera, 1600.0f, 900.0f)(handles[2].at);
-    GIANT_CHECK(at.has_value());
-    const std::optional<PathHandle> held = path_handle_at(handles, camera, (*at)[0] + 4.0f, (*at)[1], 1600.0f, 900.0f);
-    GIANT_CHECK(held && !held->between && held->index == 1);
-    GIANT_CHECK(!path_handle_at(handles, camera, (*at)[0] + 40.0f, (*at)[1], 1600.0f, 900.0f));
 }
 
 GIANT_TEST("a road's look changed among many long roads takes that road's work, not the recipe's") {

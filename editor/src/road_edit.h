@@ -1,6 +1,6 @@
 // Changing one trail or road of the ground recipe: the commands set_path (its
 // settings), change_path_point (its line) and remove_path, and what is under
-// the pointer (a path, one of its points, a prop beside it) for the viewport.
+// the pointer (a path, a prop beside it) for the viewport.
 //
 // Each command makes the recipe's list with that step changed and runs
 // set_ground_recipe's work on it, in the same undo step: one place checks a
@@ -93,19 +93,6 @@ struct RoadPropHit {
 };
 std::optional<RoadPropHit> pick_road_prop(const world::Scene& scene, const MeshLibrary* meshes, const RoadProps& props, const Ray& ray,
                                           double max_distance = 2000.0);
-
-// What a path's line is changed by in the viewport: its points, and between each two a spot that
-// adds one there.
-struct PathHandle {
-    usize index = 0;      // the point; for a spot between, the index a point added there gets
-    bool between = false;
-    DVec3 at;             // on the ground
-    float width = 0.0f;   // the path's there
-};
-std::vector<PathHandle> path_handles(const world::RecipeStep& step, const world::Terrain& terrain);
-// The handle within `reach` points of (x, y) in the view, the nearest; a point before a spot between.
-std::optional<PathHandle> path_handle_at(const std::vector<PathHandle>& handles, const EditorCamera& camera, float x, float y,
-                                         float width, float height, float reach = 9.0f);
 
 // set_path, change_path_point, remove_path, place_road_prop, remove_road_prop. They run the work of
 // set_ground_recipe and change_road_prop (looked up as they run).

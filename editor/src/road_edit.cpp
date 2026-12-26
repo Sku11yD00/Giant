@@ -228,57 +228,6 @@ std::optional<RoadPropHit> pick_road_prop(const world::Scene& scene, const MeshL
     return best;
 }
 
-std::vector<PathHandle> path_handles(const world::RecipeStep& step, const world::Terrain& terrain) {
-    std::vector<PathHandle> out;
-    const std::vector<world::RecipePathSample> line = world::recipe_path_spline(step.path);
-    if (step.path.size() < 2 || line.size() < 2) return out;
-    const auto put = [&](usize index, bool between, double x, double z, float width) {
-        out.push_back({index, between, {x, terrain.height_at(x, z).value_or(0.0) + 0.1, z}, width});
-    };
-    // The spline goes through its points in order: each is the next sample nearest to it.
-    usize from = 0;
-    for (usize i = 0; i < step.path.size(); ++i) {
-        const world::RecipePathPoint& p = step.path[i];
-        if (i > 0) {
-            usize to = from;
-            double nearest = 1e300;
-            for (usize s = from; s < line.size(); ++s) {
-                const double d2 = squared(line[s].x - p.x) + squared(line[s].z - p.z);
-                if (d2 < nearest) {
-                    nearest = d2;
-                    to = s;
-                }
-                if (nearest < 1e-6 && d2 > 1.0) break; // (met: a later pass by it is not this point)
-            }
-            const double middle = 0.5 * (line[from].along + line[to].along);
-            usize m = from;
-            while (m < to && line[m].along < middle) ++m;
-            put(i, true, line[m].x, line[m].z, line[m].width);
-            from = to;
-        }
-        put(i, false, p.x, p.z, p.width);
-    }
-    return out;
-}
-
-std::optional<PathHandle> path_handle_at(const std::vector<PathHandle>& handles, const EditorCamera& camera, float x, float y,
-                                         float width, float height, float reach) {
-    const ViewProjector project(camera, width, height);
-    std::optional<PathHandle> best;
-    float nearest = reach;
-    for (const PathHandle& h : handles) {
-        const auto at = project(h.at);
-        if (!at) continue;
-        const float d = std::hypot((*at)[0] - x, (*at)[1] - y);
-        if (d > reach) continue;
-        const bool better = !best || (best->between != h.between ? best->between : d < nearest);
-        if (!better) continue;
-        best = h;
-        nearest = d;
-    }
-    return best;
-}
-
 namespace {
 
 Json path_named() {
