@@ -14,6 +14,7 @@
 #include <vector>
 
 #if !defined(_WIN32)
+#include <sys/wait.h>
 #include <unistd.h>
 #endif
 
@@ -278,5 +279,25 @@ GIANT_TEST("process: descriptors the editor holds are not the program's") {
     std::fclose(held);
     std::error_code ec;
     fs::remove_all(dir, ec);
+}
+#endif
+
+#if !defined(_WIN32)
+GIANT_TEST("process: ended at once, with a thread at work and nothing run on the way out") {
+    const pid_t child = ::fork();
+    GIANT_CHECK(child >= 0);
+    if (child == 0) {
+        struct Slow {
+            ~Slow() { std::this_thread::sleep_for(std::chrono::seconds(60)); }
+        };
+        static const Slow slow; // (an ordinary exit would wait for it)
+        (void)slow;
+        end_process_now(7);
+    }
+    const auto began = std::chrono::steady_clock::now();
+    int status = 0;
+    GIANT_CHECK(::waitpid(child, &status, 0) == child);
+    GIANT_CHECK(WIFEXITED(status) && WEXITSTATUS(status) == 7);
+    GIANT_CHECK(std::chrono::steady_clock::now() - began < std::chrono::seconds(30));
 }
 #endif

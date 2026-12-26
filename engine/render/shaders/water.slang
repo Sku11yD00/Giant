@@ -2218,13 +2218,14 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // waves, no rain rings), snow lies in drifts on it as on the ground.
     float frozen = 0.0;
     float snowed = 0.0;
-    if (sky_on && sky.ice > 0.0 && push.sea_on == 0u) {
+    const float3 lying = sky_on ? ground_here(sky, p.xz) : float3(0.0, 0.0, 0.0); // (wetness, snow cover, ice)
+    if (lying.z > 0.0 && push.sea_on == 0u) {
         const float view_z = max(-dot(f.view_rows[2].xyz, p), 1e-6);
         const float bed_z = scene_scale(f, depth, pixel);
         const float bed_down = bed_z >= 1.0e37 ? 1.0e6 : max(bed_z - view_z, 0.0) * (distance / view_z) * max(-v.y, 0.0);
         // How deep the ice has reached (k_ice_reach at half, everywhere at 1),
         // its edge ragged over a metre or so.
-        const float reach = sky.ice >= 0.99999 ? 1.0e7 : k_ice_reach * sky.ice / (1.0 - sky.ice);
+        const float reach = lying.z >= 0.99999 ? 1.0e7 : k_ice_reach * lying.z / (1.0 - lying.z);
         const float ragged = weather_noise(at, 4.0, 51u) * 0.7 + weather_noise(at, 1.0, 52u) * 0.3;
         const float edge = (reach - bed_down) / (0.3 * reach + 0.2) + (ragged - 0.5) * 1.5;
         frozen = saturate(edge * 4.0) * saturate(1.0 - speed / k_ice_still) * saturate(1.0 - rapids * 4.0);
@@ -2232,9 +2233,9 @@ float4 ps_main(WaterVaryings i) : SV_Target {
             const float3 flat = normalize(float3(-lie.x, 1.0, -lie.y));
             n = normalize(lerp(n, flat, frozen));
             // (As on the ground: none with snowy surfaces off, none under shelter.)
-            if ((sky.weather_flags & 2u) != 0u && sky.snow_cover > 0.0) {
+            if ((sky.weather_flags & 2u) != 0u && lying.y > 0.0) {
                 const float drifts = weather_noise(at, 3.2, 53u);
-                snowed = saturate(sky.snow_cover * 1.4 - drifts * 0.4) * frozen * open_sky(sky, p, float3(0.0, 1.0, 0.0));
+                snowed = saturate(lying.y * 1.4 - drifts * 0.4) * frozen * open_sky(sky, p, float3(0.0, 1.0, 0.0));
             }
         }
     }
@@ -3029,7 +3030,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         // ice2 (0.72, 0.09) 65/82/90: still short, so more of both.)
         // (Under a cloud's shadow the banks lie in it too.)
         const float3 banks = k_ice_snow * f.sun_light.rgb *
-                             (saturate(f.sun_direction.y) * ((sky.weather_flags & 2u) != 0u ? saturate(sky.snow_cover) : 0.0) * cloud_shadow(sky, p) * k_ice_banks * 0.31830989);
+                             (saturate(f.sun_direction.y) * ((sky.weather_flags & 2u) != 0u ? saturate(lying.y) : 0.0) * cloud_shadow(sky, p) * k_ice_banks * 0.31830989);
         float3 ice_light = albedo * (sky_up * k_ice_sky + banks + f.sun_light.rgb * (saturate(dot(n, l)) * sun * 0.31830989));
         if (have) {
             ice_light += albedo * lamp_diffuse(e, f, i.position.xy, p, own_view_z, n);

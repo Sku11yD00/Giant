@@ -501,7 +501,7 @@ void register_audio_commands(ai::CommandRegistry& registry, EditorState& state) 
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", Json::object()}}, false,
          [&state](const Json&, CommandContext&) {
              if (state.audio == nullptr) return CommandResult::failure("audio is not available");
-             state.audio->mixer().stop_all();
+             state.audio->stop_all();
              if (state.animation != nullptr) state.animation->stop_speech(); // (their lines go with them)
              if (state.game_ui != nullptr) state.game_ui->stop_speech();
              return CommandResult::success({{"stopped", true}});
