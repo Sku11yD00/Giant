@@ -141,44 +141,97 @@ double smooth01(double t) {
     return t * t * (3.0 - 2.0 * t);
 }
 
+constexpr double k_g = 9.81;
+
 } // namespace
+
+bool WaterMeshes::steps_in_width(std::span<const world::RiverPoint> path) {
+    for (usize q = 0; q + 1 < path.size(); ++q) {
+        const double step = std::fabs(static_cast<double>(path[q + 1].width) - path[q].width);
+        if (step > k_ease_jump && step > 1.5 * k_width_ease * std::hypot(path[q + 1].x - path[q].x, path[q + 1].z - path[q].z)) return true;
+    }
+    return false;
+}
 
 bool WaterMeshes::ease_widths(std::vector<world::RiverPoint>& path, const Ground& ground) {
     if (!ground || path.size() < 2) return false;
-    // How wide, from `own` to `want`, it can be laid at `p` (its way `tx`, `tz`) under ground that stands over it all
-    // the way out on both sides.
-    const auto hidden = [&](const world::RiverPoint& p, double tx, double tz, double own, double want) {
+    struct Way {
+        double x, z;
+    };
+    // The way from `a` to `b`, none if they are in one place.
+    const auto way_of = [](const world::RiverPoint& a, const world::RiverPoint& b) -> std::optional<Way> {
+        const double run = std::hypot(b.x - a.x, b.z - a.z);
+        if (!(run > 1e-6)) return std::nullopt;
+        return Way{(b.x - a.x) / run, (b.z - a.z) / run};
+    };
+    // How wide, from `own` to `want`, it can be laid at `p` (coming the way `in`, going on the way `on`) under ground
+    // that stands over it all the way out on both sides, and at a bend's corners.
+    const auto hidden = [&](const world::RiverPoint& p, const Way& in, const Way& on, double own, double want) {
+        const auto over = [&](double x, double z) {
+            const std::optional<double> g = ground(p.x + x, p.z + z);
+            return g && *g > static_cast<double>(p.level);
+        };
+        const auto both = [&](const Way& way, double off) { return over(-way.z * off, way.x * off) && over(way.z * off, -way.x * off); };
+        const Way mid{in.x + on.x, in.z + on.z};
+        const double len = std::hypot(mid.x, mid.z); // (twice the cosine of half the bend)
+        const bool bends = len < 2.0 - 1e-6;
         double half = 0.5 * own;
         while (half < 0.5 * want) {
             const double off = std::min(half + k_ease_look, 0.5 * want);
-            const std::optional<double> l = ground(p.x - tz * off, p.z + tx * off), r = ground(p.x + tz * off, p.z - tx * off);
-            if (!l || !r || !(std::min(*l, *r) > static_cast<double>(p.level))) break;
+            if (!both(in, off)) break;
+            if (bends && !(both(on, off) && (len < 1e-6 || both({mid.x / len, mid.z / len}, off * std::min(2.0 / len, 2.0))))) break;
             half = off;
         }
         return 2.0 * half;
+    };
+    // Where its waterfalls are, by level metres down the river: from each one's lip to past where its sheet, thrown off
+    // the lip as wide as the river under it, can come down (at the quickest: fall_lip_speed).
+    struct Fall {
+        double from, to;
+    };
+    std::vector<Fall> falls;
+    double length = 0.0;
+    {
+        double drop = 0.0;
+        for (usize q = 0; q + 1 < path.size(); ++q) {
+            const double run = std::hypot(path[q + 1].x - path[q].x, path[q + 1].z - path[q].z);
+            const double down = static_cast<double>(path[q].level) - path[q + 1].level;
+            if (std::fabs(down) > 0.0 && std::fabs(down) >= k_plunge_slope * run) {
+                if (!(drop > 0.0)) falls.push_back({length, length});
+                drop += std::fabs(down);
+                falls.back().to = std::max(length + run, falls.back().from + k_fall_lip_most * std::sqrt(2.0 * drop / k_g)) + 1.0;
+            } else {
+                drop = 0.0;
+            }
+            length += run;
+        }
+    }
+    const auto at_fall = [&](double s) {
+        return std::ranges::any_of(falls, [&](const Fall& f) { return s >= f.from - 1e-3 && s <= f.to + 1e-3; });
     };
     bool any = false;
     // Down the river from its wide places, then up it.
     for (int way = 0; way < 2; ++way) {
         std::vector<world::RiverPoint> out;
         const usize n = path.size();
-        const auto falls = [&](usize q) { // (a waterfall keeps its own width, its lip's and its foot's too)
-            if (q + 1 >= n) return false;
-            const double run = std::hypot(path[q + 1].x - path[q].x, path[q + 1].z - path[q].z);
-            return std::fabs(static_cast<double>(path[q + 1].level) - path[q].level) >= k_plunge_slope * run;
-        };
         bool easing = false, eased = false;
-        double laid = 0.0;
+        double laid = 0.0, s = 0.0; // how wide it is laid, how far down this way
         out.push_back(path[0]);
         for (usize q = 0; q + 1 < n; ++q) {
             const world::RiverPoint &a = path[q], &b = path[q + 1];
-            const double run = std::hypot(b.x - a.x, b.z - a.z), wa = a.width, wb = b.width;
-            if (falls(q) || !(run > 1e-6)) {
-                easing = false;
+            const double run = std::hypot(b.x - a.x, b.z - a.z), wa = a.width, wb = b.width, from = s;
+            s += run;
+            const std::optional<Way> in = way_of(a, b);
+            if (!in) { // (one place: a step in its width or its level)
+                easing = easing && wb <= wa + 1e-6 && a.level == b.level;
                 out.push_back(b);
+                if (easing) out.back().width = static_cast<float>(laid);
                 continue;
             }
-            if (!easing && wa - wb > k_ease_jump && wa - wb > 1.5 * k_width_ease * run && !(q > 0 && falls(q - 1))) {
+            const auto fall_here = [&](double t) { return !falls.empty() && at_fall(way == 0 ? from + run * t : length - from - run * t); };
+            // (Room for the points yet to come, and two at each look.)
+            const auto room = [&] { return out.size() + (n - 1 - q) + 2 <= world::k_max_water_points; };
+            if (!easing && wa - wb > k_ease_jump && wa - wb > 1.5 * k_width_ease * run && !fall_here(0.0) && room()) {
                 easing = true;
                 laid = wa;
             }
@@ -187,7 +240,7 @@ bool WaterMeshes::ease_widths(std::vector<world::RiverPoint>& path, const Ground
                 continue;
             }
             const int looks = std::max(static_cast<int>(std::ceil(run)), 1);
-            const double tx = (b.x - a.x) / run, tz = (b.z - a.z) / run, step = run / looks;
+            const double step = run / looks;
             const auto at = [&](int look, double width) {
                 const double t = static_cast<double>(look) / looks;
                 world::RiverPoint p = look == looks ? b : a;
@@ -204,8 +257,13 @@ bool WaterMeshes::ease_widths(std::vector<world::RiverPoint>& path, const Ground
                     if (look == looks) out.push_back(b);
                     continue;
                 }
-                const double own = wa + (wb - wa) * look / looks, want = laid - k_width_ease * step;
-                const double wide = want > own && !(look == looks && falls(q + 1)) ? hidden(at(look, own), tx, tz, own, want) : own;
+                const double own = wa + (wb - wa) * look / looks, want = std::min(laid - k_width_ease * step, own + k_ease_most);
+                double wide = own;
+                if (want > own && room() && !fall_here(static_cast<double>(look) / looks)) {
+                    Way on = *in;
+                    if (look == looks && q + 2 < n) on = way_of(b, path[q + 2]).value_or(on);
+                    wide = hidden(at(look, own), *in, on, own, want);
+                }
                 // Straight from point to point: one either side of where it leaves the easing's own line.
                 const bool cut = std::fabs(wide - want) > 1e-6;
                 if (cut && look > 1) {
@@ -218,7 +276,7 @@ bool WaterMeshes::ease_widths(std::vector<world::RiverPoint>& path, const Ground
                 if (cut || !easing || look == looks) out.push_back(look == looks && !easing ? b : at(look, wide));
             }
         }
-        if (eased && out.size() <= world::k_max_water_points) {
+        if (eased) {
             path = std::move(out);
             any = true;
         }
@@ -335,13 +393,6 @@ std::optional<std::vector<world::Water>> WaterMeshes::meet_still(std::span<const
         if (!out) out.emplace(water.begin(), water.end());
         (*out)[i].path = std::move(path);
     }
-    for (usize i = 0; ground && i < water.size(); ++i) {
-        if (water[i].kind != world::WaterKind::river || !water[i].visible) continue;
-        std::vector<world::RiverPoint> path = out ? (*out)[i].path : water[i].path;
-        if (!ease_widths(path, ground)) continue;
-        if (!out) out.emplace(water.begin(), water.end());
-        (*out)[i].path = std::move(path);
-    }
     return out;
 }
 
@@ -361,7 +412,7 @@ std::vector<WaterMeshes::FallSheet> WaterMeshes::fall_sheets(const world::Water&
         !std::isfinite(river.flow)) {
         return out;
     }
-    constexpr double k_g = 9.81;
+
     const double speed = fall_lip_speed(river.flow);
     const double bend = k_g / (2.0 * speed * speed); // an arc falls this times the square of how far out it is
     // Level metres down the river to each point.
@@ -898,11 +949,45 @@ std::vector<u32> clip_ears(std::span<const world::WaterPoint> given, bool& whole
 }
 
 void WaterMeshes::update(std::span<const world::Water> water, const Ground& ground) {
-    if (!m_built || !std::ranges::equal(water, m_seen)) {
+    const bool changed = !m_built || !std::ranges::equal(water, m_seen);
+    // The ground it was laid by, looked at again a part a frame: dug away or raised since, it is laid anew.
+    bool moved = false;
+    for (usize k = 0; ground && !changed && !moved && k < std::min(k_looks_again, m_looked.size()); ++k) {
+        m_look_next = m_look_next + 1 < m_looked.size() ? m_look_next + 1 : 0;
+        const Look& look = m_looked[m_look_next];
+        moved = ground(look.x, look.z) != look.height;
+    }
+    bool lay = changed;
+    if (changed || moved) {
+        m_looked.clear();
+        m_look_next = 0;
+        Ground looked;
+        if (ground) {
+            looked = [&](double x, double z) {
+                const std::optional<double> height = ground(x, z);
+                m_looked.push_back({x, z, height});
+                return height;
+            };
+        }
+        std::optional<std::vector<world::Water>> met = meet_still(water, looked), eased;
+        const std::span<const world::Water> all = met ? std::span<const world::Water>(*met) : water;
+        for (usize i = 0; i < all.size(); ++i) {
+            if (all[i].kind != world::WaterKind::river || !all[i].visible || !steps_in_width(all[i].path)) continue;
+            std::vector<world::RiverPoint> path = all[i].path;
+            if (!ease_widths(path, looked)) continue;
+            if (!eased) eased.emplace(all.begin(), all.end());
+            (*eased)[i].path = std::move(path);
+        }
+        lay = changed || met != m_met || eased != m_eased;
+        if (lay) {
+            m_met = std::move(met);
+            m_eased = std::move(eased);
+        }
+    }
+    if (lay) {
         m_seen.assign(water.begin(), water.end());
         m_built = true;
-        m_met = meet_still(water, ground);
-        if (m_met) water = *m_met;
+        water = laid();
         std::vector<Body> bodies;
         bodies.reserve(water.size());
         std::vector<u8> taken(m_bodies.size(), 0);

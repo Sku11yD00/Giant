@@ -1492,15 +1492,68 @@ GIANT_TEST("water meshes: a river narrows bit by bit where its banks hide it, ne
         const std::vector<world::Water> scene{r};
         WaterMeshes m;
         m.update(scene, high);
-        GIANT_CHECK(m.met().size() == 1 && steepest(m.met()[0].path) < WaterMeshes::k_width_ease + 1e-3);
+        GIANT_CHECK(m.laid().size() == 1 && steepest(m.laid()[0].path) < WaterMeshes::k_width_ease + 1e-3);
+        GIANT_CHECK(m.met()[0].path == was);
+        // The ground dug away, it is laid as it is again (within a few frames), and eased when it is back; the same
+        // ground again and again lays nothing.
+        const auto frames = [&](const WaterMeshes::Ground& ground) {
+            const u64 before = m.version();
+            for (int f = 0; f < 8; ++f) m.update(scene, ground);
+            return m.version() != before;
+        };
+        GIANT_CHECK(!frames(high));
+        GIANT_CHECK(frames([](double, double) { return std::optional<double>(0.0); }) && m.laid()[0].path == was);
+        GIANT_CHECK(frames(high) && steepest(m.laid()[0].path) < WaterMeshes::k_width_ease + 1e-3);
+        GIANT_CHECK(!frames([](double, double) { return std::optional<double>(49.0); }));
         GIANT_CHECK(scene[0].path.size() == was.size());
     }
-    // A waterfall just before the wide water keeps its width, lip and foot, and nothing above it widens.
+    // A waterfall just before the wide water keeps its width from its lip to past where its sheet comes down, the sheet
+    // its own, and nothing above it widens.
+    {
+        world::Water r;
+        r.name = "force";
+        r.kind = world::WaterKind::river;
+        r.flow = 3.0f;
+        for (int x = 0; x <= 90; ++x) r.path.push_back({static_cast<double>(x), 0.0, x >= 71 ? 19.0f : 11.0f, x < 36 ? 20.0f : 10.0f});
+        world::Water wide = r;
+        GIANT_CHECK(WaterMeshes::ease_widths(wide.path, high));
+        for (const double x : {20.0, 35.0, 36.0, 40.0, 46.0}) GIANT_CHECK(width_at(wide.path, x) == 11.0);
+        GIANT_CHECK(width_at(wide.path, 65.0) > 12.0);
+        const auto own = WaterMeshes::fall_sheets(r, false), now = WaterMeshes::fall_sheets(wide, false);
+        GIANT_CHECK(own.size() == 1 && now.size() == 1 && own[0].rows.size() == now[0].rows.size());
+        for (usize k = 0; k < std::min(own[0].rows.size(), now[0].rows.size()); ++k) GIANT_CHECK(own[0].rows[k].half == now[0].rows[k].half);
+    }
+    // A bend over a hole at its outer corner: no wider there than it was.
     {
         Path p;
-        for (int x = 0; x <= 60; ++x) p.push_back({static_cast<double>(x), 0.0, x >= 41 ? 19.0f : 11.0f, x < 36 ? 20.0f : 10.0f});
-        GIANT_CHECK(WaterMeshes::ease_widths(p, high));
-        GIANT_CHECK(width_at(p, 36.0) == 11.0 && width_at(p, 35.0) == 11.0 && width_at(p, 20.0) == 11.0 && width_at(p, 38.0) > 12.0);
+        for (int k = 0; k <= 30; ++k) p.push_back({static_cast<double>(k), 0.0, 11.0f, 10.0f});
+        for (int k = 1; k <= 30; ++k) p.insert(p.begin(), {0.0, static_cast<double>(k), 11.0f, 10.0f});
+        const auto width_at_corner = [](const Path& q) {
+            for (const world::RiverPoint& at : q)
+                if (at.x == 0.0 && at.z == 0.0) return static_cast<double>(at.width);
+            return -1.0;
+        };
+        for (world::RiverPoint& q : p) q.width = q.x > 5.0 ? 19.0f : 11.0f;
+        Path q = p;
+        GIANT_CHECK(WaterMeshes::ease_widths(q, high) && width_at_corner(q) > 15.0);
+        q = p;
+        WaterMeshes::ease_widths(q, [](double x, double z) { return std::optional<double>(x < -6.0 && z < -6.0 ? 0.0 : 50.0); });
+        GIANT_CHECK(width_at_corner(q) <= 12.0 + 1e-3);
+    }
+    // As many points as a river may have: eased as far as there is room, none lost; and a huge step looks no further
+    // than k_ease_most.
+    {
+        Path p;
+        for (usize k = 0; k + 10 < world::k_max_water_points; ++k) p.push_back({1.5 * static_cast<double>(k), 0.0, k % 40 < 5 ? 19.0f : 11.0f, 10.0f});
+        const usize had = p.size();
+        GIANT_CHECK(WaterMeshes::ease_widths(p, high) && p.size() >= had && p.size() <= world::k_max_water_points);
+        Path huge{{0.0, 0.0, 2000.0f, 10.0f}, {1.0, 0.0, 2.0f, 10.0f}, {500.0, 0.0, 2.0f, 10.0f}};
+        usize looks = 0;
+        GIANT_CHECK(WaterMeshes::ease_widths(huge, [&](double, double) {
+            ++looks;
+            return std::optional<double>(50.0);
+        }));
+        GIANT_CHECK(looks < 20000 && width_at(huge, 1.0) <= 2.0 + WaterMeshes::k_ease_most + 1e-3);
     }
     // Four hundred rivers of sudden widths, between banks high here and low there: never narrower than it was, never
     // over low ground, its places and levels its own, and nothing more to do the second time.
