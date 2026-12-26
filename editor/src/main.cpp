@@ -2627,6 +2627,9 @@ int run(const Options& options) {
     }
 
     menus.store(); // (a game: its settings as they are now, the window's size with them)
+    // Gone from the screen as it is closed. (A driver that has just compiled every shader, as on a
+    // first start, held the device's end up for 23 s, the window standing there answering nothing.)
+    window->hide();
     device->wait_idle();
     if (unseen_image.valid()) device->destroy(unseen_image);
     log_info("editor", "rendered " + std::to_string(device->frames_completed()) + " frames");

@@ -398,6 +398,10 @@ void Window::end_pixels() {
     if (SDL_WindowHasSurface(m_impl->window)) SDL_DestroyWindowSurface(m_impl->window);
 }
 
+void Window::hide() {
+    SDL_HideWindow(m_impl->window);
+}
+
 std::vector<InputEvent> Window::take_input_events() {
     std::vector<InputEvent> out;
     out.swap(m_input);

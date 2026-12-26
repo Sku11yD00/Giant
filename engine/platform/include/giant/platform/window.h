@@ -119,6 +119,9 @@ public:
     bool show_pixels(std::span<const u32> pixels, u32 width, u32 height);
     void end_pixels();
 
+    // Off the screen for good, before the program ends (letting go of the device can take seconds).
+    void hide();
+
     // Asks the OS to resize (in points) or minimise the window. The change arrives as an
     // event in the next poll_events (used by tests and the editor's layouts).
     void request_size(u32 width, u32 height);

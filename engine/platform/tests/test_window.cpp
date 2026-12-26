@@ -324,4 +324,7 @@ GIANT_TEST("platform: a picture drawn by the processor is shown, one of another 
     window->end_pixels(); // (none left: nothing)
     GIANT_CHECK(window->show_pixels(picture, w, h));
     GIANT_CHECK(window->poll_events());
+    window->hide();
+    window->hide();
+    GIANT_CHECK(window->poll_events());
 }
