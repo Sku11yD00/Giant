@@ -633,39 +633,26 @@ bool bed_shelf(WaterBed w, float2 xz, out float2 rise) {
 // alone turned in at its mouth and stood in a thin white line up both of them (PC water_mouth2); no wave comes at
 // them across a channel. (High at two places next to each other: a lone rock out there holds no sea back.)
 static const float k_breaker_room[5] = { 10.5, 20.0, 32.5, 48.0, 66.0 }; // metres out (WaterSurf::k_room: keep in step)
-// And nor do waves turn square about: where the bed rises across the way to the shore as a whole (the ground
-// k_breaker_shore metres up the bed's own rise and down it, and to either side) more than k_breaker_turn times as
-// steeply as that ground does, as down a river channel's side with open water past its other one, they die down (else
-// their line turned a corner at the river's mouth and ran up beside it: PC water_mouth3, water_mouth4). Only the ground
-// the waves run over counts, from where they start to rise up to the water's own level: a cliff or a rock standing at
-// the side of a beach is no shore of theirs, nor is a hole out there. (Looked at along the bed's own rise, not along x
-// and z: a steep beach's heights all end at those two, and its shore as a whole would face a corner of the compass.)
-static const float k_breaker_shore = 48.0;              // metres (WaterSurf::k_shore)
-static const float2 k_breaker_turn = float2(1.5, 3.0);  // all of them up to the first, none from the second (k_turn, the middle)
-// How the ground rises `way`, over the looks either side there are (past the edge of what is known: from here on), or
-// false with none.
-bool breaker_rise(WaterBed w, float2 xz, float here, float level, float deepest, float2 way, out float rise) {
-    float ahead, back;
+// And nor do waves turn square about: where the bed rises quite another way than the shore as a whole does (the ground
+// k_breaker_shore metres either way, and twice that: a wide river's channel), as down a channel's side with open water
+// past its other one, they die down (else their line turned a corner at the river's mouth and ran up beside it:
+// PC water_mouth3). Only the ground the waves run over counts, from where they start to rise up to the water's own
+// level: a cliff or a rock standing at the side of a beach is no shore of theirs, nor is a hole out there.
+static const float k_breaker_shore = 24.0;               // metres (WaterSurf::k_shore)
+static const float2 k_breaker_turn = float2(0.35, 0.75); // the cosine between the two: none at the first, all from the second (k_turn)
+float breaker_turn(WaterBed w, float2 xz, float level, float deepest, float2 shoreward, float span) {
+    float4 around;
     float2 unused;
-    const bool on = bed_ground(w, xz + way * k_breaker_shore, ahead, unused);
-    const bool under = bed_ground(w, xz - way * k_breaker_shore, back, unused);
-    ahead = clamp(on ? ahead : here, level - deepest, level);
-    back = clamp(under ? back : here, level - deepest, level);
-    rise = (ahead - back) / (k_breaker_shore * (on && under ? 2.0 : 1.0));
-    return on || under;
-}
-float breaker_turn(WaterBed w, float2 xz, float level, float ground, float deepest, float2 shoreward, float shelves) {
-    float up;     // the shore as a whole: toward where the bed rises here
-    float aside;  // and square to that
-    if (!breaker_rise(w, xz, ground, level, deepest, shoreward, up) ||
-        !breaker_rise(w, xz, ground, level, deepest, float2(-shoreward.y, shoreward.x), aside)) {
+    if (!bed_ground(w, xz + float2(span, 0.0), around.x, unused) || !bed_ground(w, xz - float2(span, 0.0), around.y, unused) ||
+        !bed_ground(w, xz + float2(0.0, span), around.z, unused) || !bed_ground(w, xz - float2(0.0, span), around.w, unused)) {
         return 1.0;
     }
-    const float rises = max(length(float2(up, aside)), 1e-5);
-    // (Rising away from that shore: all of it is across.)
-    const float across = shelves * (up < 0.0 ? 1.0 : abs(aside) / rises);
+    around = clamp(around, level - deepest, level);
+    const float2 whole = float2(around.x - around.y, around.z - around.w) / (2.0 * span);
+    const float rises = length(whole);
     // (No way of its own, as on a bar or about a small island: no word on it.)
-    return 1.0 - smoothstep(k_breaker_turn.x, k_breaker_turn.y, across / rises) * smoothstep(0.004, 0.012, rises);
+    const float turned = 1.0 - smoothstep(k_breaker_turn.x, k_breaker_turn.y, dot(whole, shoreward) / max(rises, 1e-5));
+    return 1.0 - turned * smoothstep(0.004, 0.012, rises);
 }
 float breaker_room(WaterBed w, float2 xz, float level, float ground, float deepest, float2 shoreward, float shelves) {
     float highest = -1.0e6;
@@ -681,7 +668,10 @@ float breaker_room(WaterBed w, float2 xz, float level, float ground, float deepe
     }
     float open = 1.0 - smoothstep(-clamp(5.0 * shelves, 0.02, 0.1), 0.0, highest - ground);
     if (open > 0.0) {
-        open *= breaker_turn(w, xz, level, ground, deepest, shoreward, shelves);
+        open *= breaker_turn(w, xz, level, deepest, shoreward, k_breaker_shore);
+    }
+    if (open > 0.0) {
+        open = min(open, breaker_turn(w, xz, level, deepest, shoreward, 2.0 * k_breaker_shore));
     }
     return open;
 }

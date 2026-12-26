@@ -2524,7 +2524,9 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
             sun = own ? (shadow_view_on ? 1.0 : sun_from_pass(extras, pixel).x)
                       : sun_visibility(extras.shadows, s.shadow_world, sun_side, f.sun_direction.xyz,
                                        pixel_size * shown_pixels(f), false, false, steepest);
-            if (shadow_view_on) shadow_seen = own ? shadow_seen_from_pass(extras, pixel) : shadow_seen_now(f); // (this lookup's)
+            if (shadow_view_on) { // (this lookup's)
+                shadow_seen = own ? shadow_seen_from_pass(extras, pixel) : shadow_seen_now(f);
+            }
         } else {
             // The side towards the sun, then through a thin surface from behind (where its light is
             // used, below): one soft lookup in the shader, gone round twice. Each copy of it is about a
@@ -2540,7 +2542,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                     from_behind_sun = seen;
                 } else {
                     sun = seen;
-                    if (shadow_view_on) shadow_seen = shadow_seen_now(f); // (this lookup's)
+                    shadow_seen = shadow_seen_now(f); // (this lookup's)
                 }
             }
         }
@@ -3406,9 +3408,8 @@ void list_edges(Extras extras, uint2 pixel, bool inside) {
 // Shading's own push: `behind` holds the target (rg32_uint: x the sun's share on the side towards
 // it, y through from behind for a thin surface that is not a leaf, both as floats; in the shadow
 // views how the first was found instead: pack_shadow_seen).
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void cs_sun(uint3 id : SV_DispatchThreadID) {
+// `view`: for the shadow views (cs_sun_view), how the lookup went in the sun's place.
+void sun_of_pixel(uint3 id, bool view) {
     const Frame f = load_frame(push.frame, push.frame_offset);
     const uint2 pixel = id.xy;
     const Extras extras = load_extras(push.extras, push.extras_offset);
@@ -3447,7 +3448,7 @@ void cs_sun(uint3 id : SV_DispatchThreadID) {
     const float steepest = (material_flags & k_material_skin) != 0u ? lerp(4.0, 16.0, skin_grows) : 4.0;
     const float pixel_size = length(from_eye) * 2.0 / max(f.p11 * f.height, 1e-6) * shown_pixels(f);
     const float sun = sun_visibility(extras.shadows, s.shadow_world, sun_side, l, pixel_size, !leaf || blade, true, steepest);
-    if (f.debug_view == k_view_shadow_search || f.debug_view == k_view_shadow_filter) {
+    if (view) {
         target[pixel] = pack_shadow_seen(shadow_seen_now(f));
         return;
     }
@@ -3461,6 +3462,20 @@ void cs_sun(uint3 id : SV_DispatchThreadID) {
                            ? sun_visibility(extras.shadows, s.shadow_world, -surface_n, l, pixel_size, true, true, steepest)
                            : 1.0;
     target[pixel] = uint2(asuint(sun), asuint(back));
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_sun(uint3 id : SV_DispatchThreadID) {
+    sun_of_pixel(id, false);
+}
+
+// (A shader of its own: keeping what the views show cost every frame's lookups some 0.04 ms, the
+// owner's PC at 4K, 2026-12-26.)
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void cs_sun_view(uint3 id : SV_DispatchThreadID) {
+    sun_of_pixel(id, true);
 }
 
 

@@ -14911,18 +14911,18 @@ GIANT_TEST("render: d3d12 a weather zone is where it stands: its snow, fog and c
             fell = std::max(fell, most - changed);
         }
         std::printf("weather zone: fog over a soft edge, %d levels at most, %d back down on the way in\n", most, fell);
-        GIANT_CHECK(most > 12 && fell * 12 < most); // (fog of the sky's own light: 37 and 12 levels at a half and a quarter of it)
+        GIANT_CHECK(most > 40 && fell * 12 < most);
     };
     frame.view.vertical_fov_degrees = 8.0f;
     frame.sky.zones[0] = {0.0, -2000.0, 1000.0f, 600.0f, 1.0f, {}};
     const DVec3 high{0.0, 300.0, 0.0};
     const std::vector<u8> bare_ground = look(high, 0.0f, -13.0f);
-    frame.sky.zones[0].here.fog_density = 0.004f;
+    frame.sky.zones[0].here.fog_density = 0.002f;
     frame.sky.zones[0].here.fog_falloff = 1e-5f;
     falls_back(look(high, 0.0f, -13.0f), bare_ground, false); // (1000 to 1900 m off, from the picture's foot up)
     frame.sky.zones[0] = {0.0, -5000.0, 3000.0f, 900.0f, 1.0f, {}};
     const std::vector<u8> bare_sky = look(eye, 30.0f, 20.0f);
-    frame.sky.zones[0].here.fog_density = 0.002f;
+    frame.sky.zones[0].here.fog_density = 0.0005f;
     frame.sky.zones[0].here.fog_falloff = 1e-5f;
     falls_back(look(eye, 30.0f, 20.0f), bare_sky, true); // (past its side, from without at the left to well in at the right)
     frame.view.vertical_fov_degrees = 60.0f;
