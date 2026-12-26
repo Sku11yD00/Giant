@@ -5138,16 +5138,27 @@ GIANT_TEST("render: d3d12 on a road rain gathers in its tracks, sides and holes,
         }
         return n > 0 ? sum / n : 0.0;
     };
-    // Snow: packed (greyer) in the four tracks, whole between them; with no tracks, even.
-    const auto driven = draw(0.0f, 0.9f, 0.0f, 1.0f, 1.0f);
+    // Snow. Deep, the four tracks are only pressed: a little darker than between them, nearly white.
+    // Light, they are worn to the road, in streaks along it (not blots). With no tracks, even.
+    const auto shade_of = [&](const std::vector<u8>& p) { return [&p, &level](u32 x, u32 y) { return level(p, x, y); }; };
+    const auto in_tracks_of = [&](const std::vector<u8>& p) {
+        return 0.5 * (over(1.1, 1.3, shade_of(p)) + over(2.7, 2.9, shade_of(p)));
+    };
+    const auto between_of = [&](const std::vector<u8>& p) {
+        return 0.5 * (over(0.0, 0.3, shade_of(p)) + over(1.9, 2.1, shade_of(p)));
+    };
+    const auto deep = draw(0.0f, 0.9f, 0.0f, 1.0f, 1.0f);
     const auto untouched = draw(0.0f, 0.9f, 0.0f, 1.0f, 0.0f);
-    const auto shade_of = [&](const std::vector<u8>& p) { return [p, &level](u32 x, u32 y) { return level(p, x, y); }; };
-    const double tracks = 0.5 * (over(1.1, 1.3, shade_of(driven)) + over(2.7, 2.9, shade_of(driven)));
-    const double between = 0.5 * (over(0.0, 0.3, shade_of(driven)) + over(1.9, 2.1, shade_of(driven)));
-    const double even = 0.5 * (over(1.1, 1.3, shade_of(untouched)) + over(2.7, 2.9, shade_of(untouched)));
-    std::printf("road snow: tracks %.0f, between %.0f, no tracks there %.0f\n", tracks, between, even);
-    GIANT_CHECK(tracks < between * 0.85);
-    GIANT_CHECK(std::abs(even - between) < between * 0.08);
+    const auto light = draw(0.0f, 0.35f, 0.0f, 1.0f, 1.0f);
+    std::printf("road snow: deep: tracks %.0f, between %.0f, no tracks there %.0f; light: tracks %.0f, between %.0f\n",
+                in_tracks_of(deep), between_of(deep), in_tracks_of(untouched), in_tracks_of(light), between_of(light));
+    GIANT_CHECK(in_tracks_of(deep) < between_of(deep) * 0.97 && in_tracks_of(deep) > between_of(deep) * 0.7);
+    GIANT_CHECK(std::abs(in_tracks_of(untouched) - between_of(deep)) < between_of(deep) * 0.08);
+    GIANT_CHECK(in_tracks_of(light) < between_of(light) * 0.85);
+    // (How much a track changes a third of a metre further along it, beside what sets it off from the snow.)
+    const double broken = over(1.1, 1.3, [&](u32 x, u32 y) { return std::abs(level(light, x, y) - level(light, x, y + 6 < k_h ? y + 6 : y - 6)); });
+    std::printf("road snow: a track changes by %.1f along it\n", broken);
+    GIANT_CHECK(broken < 0.35 * (between_of(light) - in_tracks_of(light)));
     // Rain, just before level ground has any puddle (the same road with no section to gather it): water
     // stands along its sides and in its tracks, none on its crown.
     const auto gathered = draw(0.34f, 0.0f, 0.0f, 2.0f, 1.0f);

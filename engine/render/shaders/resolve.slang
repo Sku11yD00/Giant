@@ -564,7 +564,7 @@ float2 grime_over(Extras e, Hit s, float footprint, float rough) {
 // None where it lies on another road (two roads' lanes would cross), nor where the ground shows
 // through its soft edge (`ground`, 0 to 1). Far off the tracks are their mean, not gone.
 GroundShape road_shape(Extras e, Hit s, float ground) {
-    GroundShape o = { 0.0, 0.0, 0.0 };
+    GroundShape o = {};
     if (!s.laid || s.material >= e.road_count) {
         return o;
     }
@@ -578,17 +578,30 @@ GroundShape road_shape(Extras e, Hit s, float ground) {
     const float footprint = length(float2(s.uv_dx.x, s.uv_dy.x)) * r.x; // metres a pixel spans across the road
     const bool lanes = side >= 2.4;
     const float lane = lanes ? side * 0.5 : 0.0;
-    const float d = abs(abs(x - lane) - min(0.8, side * 0.5)) / 0.3;
+    const float off = (abs(x - lane) - min(0.8, side * 0.5)) / 0.3; // from a track's middle, in its own half widths
+    const float d = abs(off);
     // (A track is 0.64 m of it all told: two or four of them over the road's width.)
     const float mean = min((lanes ? 1.28 : 0.64) / side, 1.0);
-    const float track = lerp(mean, exp2(-d * d), saturate(2.0 - footprint / 0.4));
+    const float seen = saturate(2.0 - footprint / 0.4);
+    const float groove = exp2(-d * d);
+    const float track = lerp(mean, groove, seen);
     // (Deepest a little in from the edge and level with it at it: water there ends with the ground's
     // own, not in a line along the edge.)
     const float deepest = side - min(0.35, side * 0.2);
     const float gutter = (x < deepest ? smoothstep(side - min(1.0, side * 0.5), deepest, x) : 1.0 - smoothstep(deepest, side, x)) *
                          saturate(2.0 - footprint / 0.6);
     o.low = r.y * (0.008 * track + 0.014 * gutter - 0.006 * saturate(1.0 - x / side)) * own;
-    o.track = r.z * track * own;
+    o.driven = r.z * own;
+    o.track = track;
+    o.seen = seen;
+    o.lane = s.uv * r.x;
+    o.span = float2(footprint, length(float2(s.uv_dx.y, s.uv_dy.y)) * r.x);
+    // The groove is -groove * (1 - 0.6 off^2): pressed down in the middle, the snow pushed up along
+    // its sides. (Its slope across the road, toward +u.)
+    const float2 right = safe_normalize(float3(s.tangent.x, 0.0, s.tangent.z), float3(1.0, 0.0, 0.0)).xz;
+    const float slope = off * groove * (2.586 - 0.832 * off * off) / 0.3 * (x < lane ? -1.0 : 1.0) * (s.uv.x < 0.0 ? -1.0 : 1.0);
+    o.lean = right * (-slope * seen);
+    o.along = float2(-right.y, right.x);
     return o;
 }
 
@@ -2213,7 +2226,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 if (sky_on && !lighting_view) {
                     float far_puddle;
                     float far_covered;
-                    weather_surface(sky, world, 0.0, { 0.0, 0.0, 0.0 }, albedo, far_rough, far_metal, far_n, vn, far_pixel, far_puddle, far_covered);
+                    weather_surface(sky, world, 0.0, {}, albedo, far_rough, far_metal, far_n, vn, far_pixel, far_puddle, far_covered);
                     // (No normal map's spread out here to widen a wet film's highlight: on the
                     // voxels' stepped tops it would be a hard glint that crawls.)
                     far_rough = max(far_rough, 0.3);
@@ -2467,12 +2480,12 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         const float across_ground = pixel_size / max(abs(dot(surface_n, from_eye)) / max(eye_distance, 1e-6), 0.1);
         float puddle;
         float covered;
-        GroundShape ground_shape = { decal_low, 0.0, soil };
+        GroundShape ground_shape = {};
         if ((sky.weather_flags & 2u) != 0u) {
-            const GroundShape road = road_shape(extras, s, laid_ground);
-            ground_shape.low += road.low;
-            ground_shape.track = road.track;
+            ground_shape = road_shape(extras, s, laid_ground);
         }
+        ground_shape.low += decal_low;
+        ground_shape.soil = soil;
         weather_surface(sky, world, decal_wet, ground_shape, base, rough, metal, n, surface_n, across_ground, puddle, covered);
         // (Snow and standing water fill the hollows the ground layers' occlusion images shade.)
         layer_occlusion = lerp(layer_occlusion, 1.0, covered);

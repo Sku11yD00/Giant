@@ -17,6 +17,7 @@
 #include "giant/world/roads.h"
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <thread>
 
@@ -622,6 +623,41 @@ GIANT_TEST("road meshes: a road's edges are soft by its setting, hard where they
             }
         }
         GIANT_CHECK(dipped >= 8 && end_dipped >= 1 && raised > 20);
+    }
+    // Two soft roads side by side, 0.3 m apart: no bank's foot comes to lie on the other road, and
+    // where two tiles meet both put a row's feet in the same places.
+    {
+        world::GroundRecipe beside;
+        beside.steps = {road({{4.0, 30.0, 6.0f}, {120.0, 30.0, 6.0f}}, 1.0f), road({{4.0, 36.3, 6.0f}, {120.0, 36.3, 6.0f}}, 1.0f)};
+        RoadMeshes pair(nullptr);
+        pair.finish(terrain, beside);
+        usize out = 0, straight = 0, shared = 0;
+        std::vector<std::array<Vec3, 2>> first; // tile (0, 0)'s edge points and feet, from its own corner
+        for (const i32 tile : {0, 1}) {
+            for (const RoadStrip& s : pair.strips(terrain, {tile, 0})) {
+                const usize rows = s.along.size(), n = s.across;
+                GIANT_CHECK(s.feet.size() == rows * 2);
+                if (s.feet.size() != rows * 2) continue;
+                for (usize k = 0; k < rows * 2; ++k) {
+                    const Vec3 shift{static_cast<float>(tile * world::k_cell_size), 0.0f, 0.0f};
+                    const Vec3 edge = s.points[k / 2 * n + (k % 2 == 0 ? 0 : n - 1)] + shift, foot = s.feet[k] + shift;
+                    GIANT_CHECK(foot.z < 33.01f || foot.z > 33.29f); // (neither road's edge strip crossed)
+                    const bool inner = edge.z > 32.9f && edge.z < 33.4f;
+                    GIANT_CHECK((std::abs(foot.z - edge.z) < 0.01f) == inner);
+                    ++(inner ? straight : out);
+                    if (tile == 0) {
+                        first.push_back({edge, foot});
+                        continue;
+                    }
+                    for (const std::array<Vec3, 2>& was : first) {
+                        if (length(was[0] - edge) > 1e-3f) continue;
+                        GIANT_CHECK(length(was[1] - foot) < 1e-3f);
+                        ++shared;
+                    }
+                }
+            }
+        }
+        GIANT_CHECK(out > 20 && straight > 20 && shared >= 4);
     }
     // A hard-edged road: no flag set.
     for (const RoadStrip& s : roads.strips(terrain, {2, 1})) {

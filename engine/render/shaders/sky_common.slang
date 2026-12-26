@@ -2071,11 +2071,63 @@ float wet_film(float wetness) { return saturate(wetness * 4.0); }
 // it from their own section (resolve.slang's road_shape), sunk decals from their depth.
 struct GroundShape {
     float low;   // metres under what lies round it: water gathers there first (negative: it drains)
-    float track; // 0 to 1: how much wheels run there (snow packed thin and grey)
     float soil;  // 0 to 1: how much of it is bare soil (soaked, it turns to dark, slick mud)
+    // Where wheels run, for the snow (road_shape):
+    float driven; // 0 to 1: how much is driven there (0: no tracks at all, and none of the rest is read)
+    float track;  // 0 to 1: how far in a track the point lies (1 along its middle)
+    float seen;   // 0 to 1: how far a pixel resolves the tracks (0: `track` is their mean over the road)
+    float2 lane;  // metres across the road from its middle, and along it
+    float2 span;  // metres a pixel spans each way
+    float2 lean;  // which way a wheel's groove, a metre deep, would tip the ground there (the normal's x and z)
+    float2 along; // the way along the road (x and z)
 };
 static const float k_low_level = 12.0; // the puddles' level (0 to 1) a metre lower is worth
 static const float k_low_dry = 0.9;    // how far the level falls as the ground dries (only what lies low holds water)
+
+// What wheels have done to the snow at a point of a road (GroundShape, with something driven there)
+// under `cover` (0 to 1) of it. Real tracks are long: many wheels in nearly one line leave streaks
+// metres long and a hand wide, so what breaks them up is laid out along the road, not in the world's
+// round patches (they read as blots; the owner's pictures beside photographs, 2026-12-25). In deep
+// snow they are only pressed: nearly white, seen by the light on their grooves and raised edges and
+// up close by the tyres' tread. Each part fades to its mean as a pixel outgrows it.
+struct SnowTracks {
+    float packed;  // how much of the snow there is pressed (0 to 1)
+    float bare;    // how much of it is worn away to the road (0 to 1)
+    float2 tipped; // what its grooves and tread add to the normal (x and z)
+};
+SnowTracks snow_tracks(GroundShape shape, float cover) {
+    const float2 span = max(shape.span, 1e-4);
+    // (No line is quite straight.)
+    const float across = shape.lane.x + (weather_noise(float2(shape.lane.y / 6.0, 0.5), 1.0, 61u) - 0.5) * 0.25;
+    const float wide = saturate(2.0 - span.x / 0.07) * saturate(2.0 - span.y / 2.5);
+    const float fine = saturate(2.0 - span.x / 0.022) * saturate(2.0 - span.y / 0.8);
+    const float crumb = saturate(2.0 - span.x / 0.03) * saturate(2.0 - span.y / 0.045);
+    float streak = 0.0; // -0.5 to 0.5
+    if (wide > 0.0) {
+        streak += (weather_noise(float2(across / 0.14, shape.lane.y / 5.0), 1.0, 71u) - 0.5) * 0.55 * wide;
+    }
+    if (fine > 0.0) {
+        streak += (weather_noise(float2(across / 0.045, shape.lane.y / 1.6), 1.0, 73u) - 0.5) * 0.3 * fine;
+    }
+    if (crumb > 0.0) {
+        streak += (weather_noise(float2(shape.lane.x / 0.06, shape.lane.y / 0.09), 1.0, 79u) - 0.5) * 0.15 * crumb;
+    }
+    const float t = shape.track + streak * 1.4;
+    SnowTracks o;
+    // (Far off, the means of the same over the road: 1.1 and 0.57 of the tracks' own, measured.)
+    o.packed = lerp(saturate(shape.track * 1.1), smoothstep(0.2, 0.6, t), shape.seen) * shape.driven;
+    o.bare = lerp(saturate(shape.track * 0.57), smoothstep(0.5, 0.95, t), shape.seen) * shape.driven *
+             (1.0 - 0.95 * smoothstep(0.0, 0.9, cover));
+    o.tipped = shape.lean * (0.05 * cover * shape.driven);
+    // The tread, where the last wheel left it whole: bars 7.5 cm apart, slanting away from the
+    // track's middle, while a pixel resolves them.
+    const float tread = saturate(2.0 - span.y / 0.02) * o.packed * cover;
+    if (tread > 0.0) {
+        const float kept = smoothstep(0.4, 0.7, weather_noise(float2(shape.lane.x / 0.22, shape.lane.y / 2.3), 1.0, 83u));
+        o.tipped += shape.along * (sin(6.2831853 * (frac(shape.lane.y / 0.075) + abs(shape.lane.x) * 4.0)) * 0.22 * tread * kept);
+    }
+    return o;
+}
 
 // The weather on a surface at camera-relative `p`: wet (darker where it is
 // porous, glossier, puddles in the hollows of flat ground) and snow on
@@ -2183,22 +2235,27 @@ void weather_surface(Sky s, float3 p, float wet_already, GroundShape shape, inou
     // Snow: on what faces up, thin first in lumps, then all over.
     const float lumps = weather_noise(at, 1.6, 23u); // cells that divide k_weather_wrap
     const float facing = smoothstep(0.3, 0.7, up + (lumps - 0.5) * 0.2);
-    // (Where wheels run it is packed: thinner, so the road shows here and there through a light
-    // fall, and greyer and smoother where it lies; broken up along the track, for no two wheels
-    // ran in quite one line. An even, bare track read as a black stripe painted on the snow.)
-    float packed = saturate(shape.track);
-    float worn = 0.0; // of the snow gone where it is packed
-    if (packed > 0.0) {
-        const float breaks = lerp(0.5, weather_noise(at, 1.0, 71u), saturate(2.0 - pixel / 0.25)) * 0.55 +
-                             lerp(0.5, weather_noise(at, 0.25, 73u), saturate(2.0 - pixel / 0.0625)) * 0.3 +
-                             lerp(0.5, weather_noise(at, 0.0625, 79u), saturate(2.0 - pixel / 0.0156)) * 0.15; // (crumbs, close by)
-        packed = saturate(packed * lerp(0.55, 1.45, breaks));
-        worn = packed * (0.55 - 0.45 * lying.y) * smoothstep(0.25, 0.75, breaks) * 1.6;
-    }
-    const float snow = saturate(lying.y * 1.4 - lumps * 0.4 - worn) * facing * open;
+    float snow = saturate(lying.y * 1.4 - lumps * 0.4) * facing * open;
     // (A little bluer than grey: under a low warm sun it read cream.)
-    base = lerp(base, lerp(float3(0.88, 0.91, 0.97), float3(0.54, 0.565, 0.61), packed), snow);
-    rough = lerp(rough, lerp(0.7, 0.45, packed), snow);
+    float3 white = float3(0.88, 0.91, 0.97);
+    float white_rough = 0.7;
+    float packed = 0.0;
+    float2 tipped = float2(0.0, 0.0);
+    [branch] if (shape.driven > 0.0 && snow > 0.0) {
+        const SnowTracks t = snow_tracks(shape, saturate(lying.y));
+        packed = t.packed;
+        tipped = t.tipped * snow;
+        // Under a light fall the wheels wear through to the road, wet from the thaw under them (as
+        // dark as rain makes it, once), and throw the rest aside as brown slush.
+        const float thin = 1.0 - saturate(lying.y);
+        const float thawed = t.bare * snow;
+        wet_surface(thawed * (1.0 - wet_film(max(wet_already, lying.x))), base, rough, metal);
+        snow = lerp(snow, max(snow, 0.6 * facing * open), packed * thin) * (1.0 - t.bare);
+        white = lerp(white, lerp(float3(0.70, 0.735, 0.80), float3(0.36, 0.335, 0.30), 0.9 * thin), packed);
+        white_rough = lerp(0.7, 0.45, packed);
+    }
+    base = lerp(base, white, snow);
+    rough = lerp(rough, white_rough, snow);
     covered = max(puddle, snow);
     // Snow blown off the ground in a gale: pale streaks a few metres long
     // snaking over it along the wind (two layers sliding downwind, each
@@ -2226,7 +2283,7 @@ void weather_surface(Sky s, float3 p, float wet_already, GroundShape shape, inou
         }
     }
     metal = lerp(metal, 0.0, snow);
-    n = normalize(lerp(n, float3(0.0, 1.0, 0.0), snow * 0.5));
+    n = normalize(lerp(n, float3(0.0, 1.0, 0.0), snow * 0.5) + float3(tipped.x, 0.0, tipped.y));
 }
 
 // Rain or snow falling in front of what a pixel shows `distance` metres
