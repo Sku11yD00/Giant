@@ -5186,23 +5186,25 @@ GIANT_TEST("render: d3d12 on a road rain gathers in its tracks, sides and holes,
         frame.view.position = {0.0, 1.7, 36.0};
         frame.view.orientation = quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -0.12f);
         frame.view.vertical_fov_degrees = 20.0f;
-        frame.settings.multisampling = false;
-        const auto plain = draw(0.0f, 0.9f, 0.0f, 0.0f, 1.0f);
-        frame.settings.multisampling = true;
-        const auto sampled = draw(0.0f, 0.9f, 0.0f, 0.0f, 1.0f);
-        // (Paler than the brightest beside it without: a tick, not a softened side of a track.)
-        int ticks = 0;
-        for (u32 y = k_h / 2; y + 1 < k_h; ++y) {
-            for (u32 x = 1; x + 1 < k_w; ++x) {
-                int brightest = 0;
-                for (u32 q = y - 1; q <= y + 1; ++q) {
-                    for (u32 w = x - 1; w <= x + 1; ++w) brightest = std::max(brightest, level(plain, w, q));
+        for (const float snow : {0.35f, 0.9f}) {
+            frame.settings.multisampling = false;
+            const auto plain = draw(0.0f, snow, 0.0f, 0.0f, 1.0f);
+            frame.settings.multisampling = true;
+            const auto sampled = draw(0.0f, snow, 0.0f, 0.0f, 1.0f);
+            // (Paler than the brightest beside it without: a tick, not a softened side of a track.)
+            int ticks = 0;
+            for (u32 y = k_h / 2; y + 1 < k_h; ++y) {
+                for (u32 x = 1; x + 1 < k_w; ++x) {
+                    int brightest = 0;
+                    for (u32 q = y - 1; q <= y + 1; ++q) {
+                        for (u32 w = x - 1; w <= x + 1; ++w) brightest = std::max(brightest, level(plain, w, q));
+                    }
+                    ticks += level(sampled, x, y) > brightest + 12 ? 1 : 0;
                 }
-                ticks += level(sampled, x, y) > brightest + 12 ? 1 : 0;
             }
+            std::printf("road rows: snow %.2f: %d pale ticks with multisampling\n", static_cast<double>(snow), ticks);
+            GIANT_CHECK(ticks < 8);
         }
-        std::printf("road rows: %d pale ticks with multisampling\n", ticks);
-        GIANT_CHECK(ticks < 8);
         frame.view = above;
         instances[0].mesh = mesh;
     }
@@ -5249,22 +5251,28 @@ GIANT_TEST("render: d3d12 on a road rain gathers in its tracks, sides and holes,
     frame.view.position = {0.0, 1.5, -7.0};
     frame.view.orientation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, 3.1415927f) * quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -0.21f);
     frame.view.vertical_fov_degrees = 25.0f;
-    const auto darker = [&](float snow) {
+    const auto darker = [&](float wet, float snow) {
         frame.decals = decals;
-        const auto holed = draw(0.0f, snow, 0.0f, 0.0f, 0.0f);
+        const auto holed = draw(wet, snow, 0.0f, 0.0f, 0.0f);
         frame.decals = {};
-        const auto whole = draw(0.0f, snow, 0.0f, 0.0f, 0.0f);
+        const auto whole = draw(wet, snow, 0.0f, 0.0f, 0.0f);
         int n = 0;
         for (u32 y = 0; y < k_h; ++y) {
             for (u32 x = 0; x < k_w; ++x) n += level(holed, x, y) * 10 < level(whole, x, y) * 7 ? 1 : 0;
         }
         return n;
     };
-    const int bare_dark = darker(0.0f), buried_dark = darker(1.0f);
-    std::printf("road hole seen shallowly: dark on the bare road %d pixels, under deep snow %d\n", bare_dark, buried_dark);
-    GIANT_CHECK(bare_dark > 100);
-    GIANT_CHECK(buried_dark < 5);
+    // (The same where the snow fell on soaked ground, the hole full of water.)
+    const int bare_dark = darker(0.0f, 0.0f), buried_dark = darker(0.0f, 1.0f), soaked_dark = darker(1.0f, 1.0f);
     frame.view = above;
+    // A crater 2 m deep the snow only lines: its walls still shade its floor.
+    decals[0].depth = 2.0f;
+    const int crater_dark = darker(0.0f, 1.0f);
+    std::printf("road hole seen shallowly: dark on the bare road %d pixels, under deep snow %d, on soaked ground %d; a crater from above %d\n",
+                bare_dark, buried_dark, soaked_dark, crater_dark);
+    GIANT_CHECK(bare_dark > 100);
+    GIANT_CHECK(buried_dark < 5 && soaked_dark < 5);
+    GIANT_CHECK(crater_dark > 100);
     // A ground layer that turns to mud (seen in place of the road, level ground under 0.35 wet: no
     // puddles): darker than the same ground only wetted, not when dry or frozen, nor where a layer
     // muddy only where it is painted is not.
@@ -9007,34 +9015,37 @@ GIANT_TEST("render: d3d12 a laid instance a few centimetres under the ground's t
         GIANT_CHECK(red_laid == half && red_plain == 0 && red_deep == 0);
     }
     // A road's bank (its u marked as a soft edge's: laid_uv) as it goes in under the ground, with the sun's
-    // shadows on: as bright as with none, not in the shadow of the ground it shows over.
-    geometry::TriangleMesh bank;
-    for (const float z : {-200.0f, 200.0f}) {
-        for (const float x : {-200.0f, 200.0f}) {
-            geometry::Vertex v;
-            v.position = {x, 0.0f, z};
-            v.normal = {0.0f, 1.0f, 0.0f};
-            v.uv = {4096.0f * 7.0f + x * 0.25f, z * 0.25f};
-            bank.vertices.push_back(v);
+    // shadows on: as bright as with none, not in the shadow of the ground it shows over, however soft
+    // the road's edge is set.
+    for (const float soft : {7.0f, 2.0f}) {
+        geometry::TriangleMesh bank;
+        for (const float z : {-200.0f, 200.0f}) {
+            for (const float x : {-200.0f, 200.0f}) {
+                geometry::Vertex v;
+                v.position = {x, 0.0f, z};
+                v.normal = {0.0f, 1.0f, 0.0f};
+                v.uv = {4096.0f * soft + x * 0.25f, z * 0.25f};
+                bank.vertices.push_back(v);
+            }
         }
-    }
-    bank.indices = {0, 2, 1, 1, 2, 3};
-    const MeshId bank_mesh = renderer->add_mesh(geometry::build_clusters(bank));
-    GIANT_CHECK(bank_mesh != k_no_mesh);
-    instances[1].mesh = bank_mesh;
-    instances[1].scale = {1.0f, 1.0f, 1.0f};
-    instances[1].position = {0.0, -0.03, 0.0};
-    const auto lit = draw();
-    frame.settings.shadows = true;
-    const auto shadowed = draw();
-    GIANT_CHECK(lit.size() == size && shadowed.size() == size);
-    if (lit.size() == size && shadowed.size() == size) {
+        bank.indices = {0, 2, 1, 1, 2, 3};
+        instances[1].mesh = renderer->add_mesh(geometry::build_clusters(bank));
+        GIANT_CHECK(instances[1].mesh != k_no_mesh);
+        instances[1].scale = {1.0f, 1.0f, 1.0f};
+        instances[1].position = {0.0, -0.03, 0.0};
+        frame.settings.shadows = false;
+        const auto lit = draw();
+        frame.settings.shadows = true;
+        const auto shadowed = draw();
+        GIANT_CHECK(lit.size() == size && shadowed.size() == size);
+        if (lit.size() != size || shadowed.size() != size) continue;
         long with = 0, without = 0;
         for (usize i = size / 2; i < size; i += 4) {
             without += lit[i];
             with += shadowed[i];
         }
-        std::printf("laid: a bank under the ground's edge: red %ld lit, %ld with shadows on\n", without, with);
+        std::printf("laid: a bank under the ground's edge, softness %.0f of 7: red %ld lit, %ld with shadows on\n",
+                    static_cast<double>(soft), without, with);
         GIANT_CHECK(without > 0 && with * 100 > without * 95);
     }
     GIANT_CHECK(!device->device_lost());

@@ -3551,7 +3551,9 @@ moved, turned off or given other numbers, and the ground follows.
   with clicks on the ground and adds the step with set_ground_recipe.
 - **Road meshes (roads piece 2).** A road step also lays a mesh along its
   spline (`editor/src/road_meshes.h`): one a road a terrain tile, made of
-  the spline pieces whose middle lies over the tile, each sample a row of
+  the spline pieces whose middle lies over the tile, each sample (and,
+  a centimetre apart, each side of where one of its sides comes onto
+  another road) a row of
   points across (about a ground sample apart, 3 to 33) on the ground the
   recipe flattened and crowned (`Terrain::height_at`, lifted 4 cm), a
   0.35 m wall down each side so the edge meets ground falling away, uvs in
@@ -3582,7 +3584,9 @@ moved, turned off or given other numbers, and the ground follows.
   depth as if slid towards the eye by that height over the eye's height
   above it, a quarter of the way at most), since past where
   its lift is a pixel the ground's far triangles would otherwise show
-  through. Where it is drawn does not move; shadows take its own depth. Contact shadows,
+  through. Where it is drawn does not move; shadows take its own depth, but
+  its bank, which runs in under the ground, looks its own up as high as it is
+  drawn (Hit::shadow_world), or it stood in the ground's. Contact shadows,
   found in the drawn depth, are left off a laid mesh's own surface (seen
   low along it, the raised depth shadowed the road with itself in a dark
   stippled streak); the sun's shadow pages still fall on it.
@@ -3602,7 +3606,8 @@ moved, turned off or given other numbers, and the ground follows.
   in the word other meshes grow by) and not where it lies on another road, and snow is packed thin and grey in the tracks. Potholes,
   ruts and mud holes (sunk decals, on roads and trails alike) hand
   `weather_surface` how deep they are, so they fill before level ground
-  does and are the last to dry. Puddles freeze to a pale sheet with no
+  does and are the last to dry, and snow fills them level (`GroundShape::settled`,
+  `deep`: 0.3 m of it where its cover is whole; a deeper crater is only lined). Puddles freeze to a pale sheet with no
   rain rings. A trail's ground layer turns to mud (`TerrainLayer::mud`, automatic for a
   layer a trail is painted with, and then only where it is painted): terrain.slang
   gives how much of the ground is such soil (with its roughness, `terrain_rough_soil`)
