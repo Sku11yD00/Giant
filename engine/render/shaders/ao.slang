@@ -27,11 +27,15 @@ struct AoPush {
     uint target; // write: rgba16_float, half size
     uint width;  // of the target
     uint height;
-    uint pad0;
+    uint vis; // read, by cs_contact alone (as the next four): the visibility buffer, full size
     float radius; // metres
-    float pad1;
-    float pad2;
-    float pad3;
+    uint visible;
+    uint visible_offset;
+    uint instances;
+    uint instance_offset;
+    uint pad0;
+    uint pad1;
+    uint pad2;
 };
 ConstantBuffer<AoPush> push : register(b0);
 
@@ -266,9 +270,22 @@ void cs_denoise(uint3 id : SV_DispatchThreadID) {
 // through (r32_float, 0 to 1; 1 where nothing is drawn or the surface
 // faces away from the sun, which shading leaves dark anyway), softened
 // over the ray's last quarter and by the screen's edges.
+// A laid instance (a road) shades nothing here: its drawn depth is raised toward the eye by more
+// the further it is (raster.slang), so the ground beside a far road's edge stood in the shadow of
+// a step that is not there, in dark flecks along it (the owner's PC, 2026-12-26).
 static const uint k_contact_steps = 12;
 static const float k_contact_step_pixels = 4.0;
 static const float k_contact_pixels = 48.0;
+
+// Whether what is drawn at a pixel is laid on the ground (gpu::k_laid_bit).
+bool drawn_laid(int2 pixel) {
+    const uint entry = read_texture_uint2(push.vis).Load(int3(pixel, 0)).x;
+    if (entry == 0u) {
+        return false;
+    }
+    const uint instance = read_buffer(push.visible).Load(push.visible_offset + (entry - 1u) * 8u);
+    return (read_buffer(push.instances).Load(push.instance_offset + instance * k_instance_bytes + 52u) & 0x40000000u) != 0u;
+}
 
 [shader("compute")]
 [numthreads(8, 8, 1)]
@@ -328,12 +345,13 @@ void cs_contact(uint3 id : SV_DispatchThreadID) {
         const float2 ndc = float2(f.p00 * q.x, f.p11 * q.y) / -q.z;
         const float2 uv = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
         if (any(uv < 0.0) || any(uv >= 1.0)) break; // left the screen: the shadow pages' alone
-        const float sd = depth.Load(int3(int2(uv * float2(f.width, f.height)), 0));
+        const int2 met = int2(uv * float2(f.width, f.height));
+        const float sd = depth.Load(int3(met, 0));
         if (sd <= 0.0) continue; // sky
         const float scene_z = f.near_plane / sd;
         const float behind = -q.z - scene_z; // how far the step is behind what is drawn there
         const float bias = 0.02 + 0.002 * scene_z;
-        if (behind > bias && behind < thickness) {
+        if (behind > bias && behind < thickness && !drawn_laid(met)) { // (asked of the few that would shade)
             const float2 edge = min(uv, 1.0 - uv);
             const float fade = saturate(min(edge.x, edge.y) * 20.0) * saturate(4.0 * (1.0 - t / len));
             lit = min(lit, 1.0 - fade);

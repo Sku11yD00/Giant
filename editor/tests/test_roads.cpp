@@ -750,8 +750,10 @@ GIANT_TEST("road meshes: a road's edges are soft by its setting, hard where they
                 const geometry::Vertex &v0 = banked.vertices[banked.indices[k]], &v1 = banked.vertices[banked.indices[k + 1]],
                                        &v2 = banked.vertices[banked.indices[k + 2]];
                 const Vec3 face = cross(v1.position - v0.position, v2.position - v0.position);
-                if (std::abs(face.y) < 0.02f * length(face) || length(face) < 1e-6f) continue; // (straight down: hidden)
-                ++sloped;
+                if (length(face) < 1e-6f) continue;
+                // (Straight down too: several rows of them follow one another in the corner, and a
+                // coarser level drew their light out along the whole bank.)
+                if (std::abs(face.y) >= 0.02f * length(face)) ++sloped;
                 GIANT_CHECK(std::min({v0.normal.y, v1.normal.y, v2.normal.y}) > 0.9f);
             }
             GIANT_CHECK(sloped > 100);

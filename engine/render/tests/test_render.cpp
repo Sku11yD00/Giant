@@ -11438,6 +11438,22 @@ GIANT_TEST("render: d3d12 contact shadows darken the floor by a low block toward
     // The open floor and the block's own face (turned from the sun: unlit
     // by it either way) stay as they were.
     GIANT_CHECK(std::abs(green(on, 10, 98) - green(off, 10, 98)) <= 3);
+    // A road there instead (laid 1 cm over the floor, but drawn raised toward the eye, some 15 cm of
+    // depth nearer): the floor before its edge is in no shadow. Not laid it would be in none either, being so low.
+    instances[1].mesh = renderer->builtin(BuiltinMesh::plane);
+    instances[1].position = DVec3{500.0, 0.01, -6.9};
+    instances[1].scale = {20.0f, 1.0f, 10.0f};
+    instances[1].laid = true;
+    const std::vector<u8> road_off = draw(false);
+    const std::vector<u8> road_on = draw(true);
+    int most = 0;
+    for (u32 y = 86; y < 106; ++y) {
+        const int drop = green(road_off, 64, y) - green(road_on, 64, y);
+        most = std::max(most, drop);
+        std::printf("    before a road's edge, row %u: %d -> %d\n", y, green(road_off, 64, y), green(road_on, 64, y));
+    }
+    GIANT_CHECK(green(road_off, 64, 98) > 60 && most <= 3);
+    instances[1].laid = false;
     GIANT_CHECK(std::abs(green(on, 64, 88) - green(off, 64, 88)) <= 3);
     // By the block the sun is shut out.
     GIANT_CHECK(green(on, 64, 98) * 100 < green(off, 64, 98) * 70);
