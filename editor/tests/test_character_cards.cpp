@@ -26,7 +26,9 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -503,7 +505,12 @@ GIANT_TEST("editor character cards stress: clicks, drags and typing anywhere, wh
 #else
     constexpr int steps = 500;
 #endif
-    for (u32 seed = 1; seed <= 6; ++seed) {
+    // (Which controls six runs come upon turns on the build; on until each command below was sent once.)
+    const char* const meant[] = {"set_animation", "play_animation", "step_animation", "set_limbs", "set_hit_zones"};
+    const auto all_met = [&] {
+        return std::all_of(std::begin(meant), std::end(meant), [&](const char* name) { return commands_run.contains(name); });
+    };
+    for (u32 seed = 1; seed <= 6 || (seed <= 60 && !all_met()); ++seed) {
         Stage s;
         if (s.entity() == nullptr) return;
         const std::string other = person_file("other.glb");
@@ -557,7 +564,7 @@ GIANT_TEST("editor character cards stress: clicks, drags and typing anywhere, wh
     // What a control sends always fits its command.
     for (const std::string& r : refused) std::printf("refused: %s\n", r.c_str());
     GIANT_CHECK(refused.empty());
-    for (const char* name : {"set_animation", "play_animation", "step_animation", "set_limbs", "set_hit_zones"}) {
+    for (const char* const name : meant) {
         if (!commands_run.contains(name)) std::printf("never run: %s\n", name);
         GIANT_CHECK(commands_run.contains(name));
     }

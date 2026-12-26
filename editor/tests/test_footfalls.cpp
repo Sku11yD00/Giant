@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <string>
 #include <thread>
 #include <vector>
@@ -633,9 +634,15 @@ GIANT_TEST("footprints stress: broken soles, huge and tiny sizes, every ground, 
         if (dent) world::apply_dent(t, *dent, 20.0 + static_cast<double>(n % 80), 20.0 + static_cast<double>((n / 80) * 7), changed);
     }
     const double ms = start.ms();
-    // (A footfall is worked at most once a frame. Measured with sanitizers on, which make it several times
-    // slower: under 3 ms each here is well under half a millisecond in a release build.)
-    GIANT_CHECK(ms < 1000.0 * 3.0);
+    // (A footfall is worked at most once a frame. With every access checked it takes several times as long,
+    // on a slow machine 3 ms each.)
+#ifdef NDEBUG
+    constexpr double most_each = 1.5;
+#else
+    constexpr double most_each = 9.0;
+#endif
+    std::printf("    a dense sole's print: %.3f ms\n", ms / 1000.0);
+    GIANT_CHECK(ms < 1000.0 * most_each);
     for (i32 z = 0; z <= 1; ++z) {
         for (i32 x = 0; x <= 1; ++x) {
             for (const float h : *t.find({x, z})) GIANT_CHECK(std::isfinite(h));
