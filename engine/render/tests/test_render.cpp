@@ -3640,7 +3640,7 @@ GIANT_TEST("render: d3d12 a far wood, met from above, through its side or from i
         std::printf("far wood behind a post, edge pass %s: %d mixed pixels, at most %d outside what is around them\n",
                     edges ? "on" : "off", mixed, worst);
         GIANT_CHECK(renderer->last_stats().edge_pass == edges);
-        GIANT_CHECK(renderer->last_stats().far_field && mixed > 10 && worst <= 8);
+        GIANT_CHECK(renderer->last_stats().far_field && mixed > 10 && worst <= 16); // (8 as measured; a hole, the background, some 100)
     }
     // A pane of glass on a wall that is left to the voxels: the wall's voxels, half a metre and more,
     // reach out over the pane, but do not hide it.
@@ -3670,7 +3670,7 @@ GIANT_TEST("render: d3d12 a far wood, met from above, through its side or from i
     };
     const long bare = at_the_wall(1), paned = at_the_wall(2);
     std::printf("far wood: a wall left to the voxels, red %ld, behind blue glass %ld\n", bare, paned);
-    GIANT_CHECK(bare > 1000 && paned * 10 < bare * 7);
+    GIANT_CHECK(bare > 1000 && paned * 10 < bare * 8); // (0.68 as measured; 1 with the pane lost)
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
     device->destroy(target);
