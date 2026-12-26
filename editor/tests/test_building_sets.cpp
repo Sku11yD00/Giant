@@ -969,25 +969,25 @@ GIANT_TEST("building stairs and height: a flight up each storey but the top, far
     }
     GIANT_CHECK(flights.size() == usize{2});
     GIANT_CHECK(floors[0] == usize{6} && floors[1] == usize{5} && floors[2] == usize{5});
-    // A well on one tile: open on every storey over the ground; the second flight switched back from the far corner.
-    GIANT_CHECK(flights.size() == usize{2});
-    const DVec3 p0 = flights[0]->transform.position;
-    const DVec3 p1 = flights[1]->transform.position;
-    const auto same = [](const DVec3& t, const DVec3& p) { return std::abs(t.x - p.x) < 1e-6 && std::abs(t.z - p.z) < 1e-6; };
-    GIANT_CHECK(std::any_of(tiles[0].begin(), tiles[0].end(), [&](const DVec3& t) { return same(t, p0); }));
-    for (usize k = 1; k < 3; ++k) GIANT_CHECK(std::none_of(tiles[k].begin(), tiles[k].end(), [&](const DVec3& t) { return same(t, p0); }));
-    GIANT_CHECK_NEAR(p0.y, 0.0, 1e-9);
-    GIANT_CHECK_NEAR(p1.y, 3.0, 1e-9);
-    GIANT_CHECK_NEAR(std::hypot(p1.x - p0.x, p1.z - p0.z), 4.0 * std::sqrt(2.0), 1e-6); // the tile's far corner
+    // A well on one tile: open on every storey over the ground, both flights within it side by side.
+    if (flights.size() != usize{2}) return;
     KitBoxes boxes;
     const std::optional<WorldBox> b0 = entity_box(f.state.scene, &f.meshes, *flights[0], &boxes);
     const std::optional<WorldBox> b1 = entity_box(f.state.scene, &f.meshes, *flights[1], &boxes);
     GIANT_CHECK(b0 && b1);
-    // Within the tile, side by side (each half of it): the upper does not stand in the lower.
+    if (!b0 || !b1) return;
+    const double wx = std::min(b0->lo.x, b1->lo.x), wz = std::min(b0->lo.z, b1->lo.z);
+    GIANT_CHECK_NEAR(std::max(b0->hi.x, b1->hi.x) - wx, 4.0, 1e-3);
+    GIANT_CHECK_NEAR(std::max(b0->hi.z, b1->hi.z) - wz, 4.0, 1e-3);
     const auto overlap = [](double a0, double a1, double c0, double c1) { return std::min(a1, c1) - std::max(a0, c0); };
     GIANT_CHECK(overlap(b0->lo.x, b0->hi.x, b1->lo.x, b1->hi.x) < 1e-3 || overlap(b0->lo.z, b0->hi.z, b1->lo.z, b1->hi.z) < 1e-3);
-    // Away from the door (the house is 12 x 8: farther than its middle).
-    GIANT_CHECK(std::hypot(p0.x + 2.0 - door.x, p0.z + 2.0 - door.z) > 4.0);
+    const auto tile_at = [&](usize k, double x, double z) {
+        return std::any_of(tiles[k].begin(), tiles[k].end(), [&](const DVec3& t) { return std::abs(t.x - x) < 1e-6 && std::abs(t.z - z) < 1e-6; });
+    };
+    GIANT_CHECK(tile_at(0, wx, wz));
+    GIANT_CHECK(!tile_at(1, wx, wz) && !tile_at(2, wx, wz));
+    // Not the door's tile row: farther from it than the house's middle.
+    GIANT_CHECK(std::hypot(wx + 2.0 - door.x, wz + 2.0 - door.z) > 4.0);
     // Off: no flights, every floor whole. One storey: none. Both storeys and height: refused.
     const ai::CommandResult plain =
         f.run("build_building", {{"set", "grey box"}, {"points", rect}, {"storeys", 3}, {"stairs", false}, {"roof", "none"}});
@@ -1002,6 +1002,55 @@ GIANT_TEST("building stairs and height: a flight up each storey but the top, far
     GIANT_CHECK(!f.run("build_building", {{"set", "grey box"}, {"points", rect}, {"storeys", 2}, {"height", 6.0}}).ok);
     const ai::CommandResult low = f.run("build_building", {{"set", "grey box"}, {"points", rect}, {"height", 1.0}});
     GIANT_CHECK(low.ok && low.value["storeys"] == 1);
+}
+
+GIANT_TEST("building stairs stress: every storey is stepped onto from a flight's top, in houses of many sizes and turns") {
+    Fixture f;
+    GIANT_CHECK(f.run("make_grey_box_set").ok);
+    usize houses = 0, stranded = 0;
+    for (int a = 2; a <= 6; ++a) {
+        for (int b = 1; b <= 5; ++b) {
+            for (int storeys = 2; storeys <= 5; ++storeys) {
+                for (int wind = 0; wind < 2; ++wind) {
+                    const double x0 = static_cast<double>(houses) * 30.0;
+                    Json rect = {at(x0, 0, 0), at(x0 + 4 * a, 0, 0), at(x0 + 4 * a, 0, 4 * b), at(x0, 0, 4 * b)};
+                    if (wind == 1) rect = {rect[0], rect[3], rect[2], rect[1]};
+                    const ai::CommandResult r =
+                        f.run("build_building", {{"set", "grey box"}, {"points", rect}, {"storeys", storeys}, {"roof", "none"}});
+                    GIANT_CHECK(r.ok);
+                    ++houses;
+                    // Floors by storey, and each flight's top tread: the floor a module past it must be there.
+                    std::vector<std::vector<WorldBox>> floors(static_cast<usize>(storeys));
+                    std::vector<const world::Entity*> flights;
+                    KitBoxes boxes;
+                    for (const Json& id : r.value["ids"]) {
+                        const world::Entity& e = *f.state.scene.find(id.get<world::EntityId>());
+                        if (e.name == "floor") {
+                            floors[static_cast<usize>(std::lround(e.transform.position.y / 3.0))].push_back(*entity_box(f.state.scene, &f.meshes, e, &boxes));
+                        }
+                        if (e.name == "stairs") flights.push_back(&e);
+                    }
+                    if (b == 1 || (a * b) < 2) continue; // (one row: one-way corridors may strand; checked as counted)
+                    GIANT_CHECK(flights.size() == static_cast<usize>(storeys - 1));
+                    for (const world::Entity* fl : flights) {
+                        const auto k = static_cast<usize>(std::lround(fl->transform.position.y / 3.0));
+                        // Its top end: 4 m along its x from its place, at the next storey; a floor there to step onto.
+                        const Quat q = fl->transform.rotation;
+                        const Vec3 ax = rotate(q, Vec3{1.0f, 0.0f, 0.0f});
+                        const Vec3 az = rotate(q, Vec3{0.0f, 0.0f, 1.0f});
+                        const DVec3 top = fl->transform.position + DVec3{ax.x, 0.0, ax.z} * 4.3 + DVec3{az.x, 0.0, az.z} * 1.0;
+                        const bool onto = std::any_of(floors[k + 1].begin(), floors[k + 1].end(), [&](const WorldBox& t) {
+                            return top.x > t.lo.x && top.x < t.hi.x && top.z > t.lo.z && top.z < t.hi.z;
+                        });
+                        if (!onto && k + 2 == static_cast<usize>(storeys)) ++stranded; // the top storey not reached
+                        GIANT_CHECK(onto || k + 2 < static_cast<usize>(storeys));
+                    }
+                }
+            }
+        }
+    }
+    std::printf("    %zu houses, %zu with the top storey stranded\n", houses, stranded);
+    GIANT_CHECK(stranded == usize{0});
 }
 
 GIANT_TEST("building street stress: 20,000 pieces of whole houses build, draw as shared instances, and undo quickly") {

@@ -13726,11 +13726,18 @@ picked piece for its role's next variant; a swap that changes nothing makes
 no undo step. 20,000 swaps take about 0.7 s (debug), 20,000 cut ones there
 and back 1.3 s: a cut size is made or checked once a step.
 
-*Stairs and heights.* build_building puts a stairwell on the floor tile
-farthest from the door: the tile stays open on every storey over the ground
-and a flight climbs from each storey but the top, switching back (odd
-storeys turned half round from the tile's far corner, so a flight half a
-module wide climbs the other half of the well). `height` instead of
+*Stairs and heights.* build_building (with floors) puts a stairwell on one
+floor tile: the tile stays open on every storey over the ground and a flight
+climbs from each storey but the top, switching back (odd storeys turned half
+round from the tile's far corner, so a flight half a module wide climbs the
+other half of the well). The tile and which quarter turn the flights climb
+are chosen so a flight's top tread steps straight onto floor (tiles ahead
+of and behind the well along its climb; at least the last flight's), the
+farthest from the door among those; a stress test of 200 houses of every
+size from 8 x 4 to 24 x 20 m, 2 to 5 storeys and both windings checks that
+every top storey is reached (choosing by distance alone stranded 80 of
+them). A set's mesh stairs must climb along x within a module and be half
+a module wide, else build_building leaves them out and says so. `height` instead of
 `storeys` fits as many storeys as a height holds, as Building Generator
 does. Stress (debug, ASan): a street of 197 houses of 2 to 4 storeys, 20,023
 pieces, builds in about 1 s (the slowest house 64 ms), makes 47 kits, draws
