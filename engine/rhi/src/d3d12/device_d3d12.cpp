@@ -2125,6 +2125,7 @@ struct MeshPipelineStream {
 } // namespace
 
 PipelineHandle D3D12Device::create_pipeline(const GraphicsPipelineDesc& desc) {
+    between_pipelines();
     GIANT_ASSERT(desc.color_count <= k_max_color_targets, "too many colour targets");
     GIANT_ASSERT(desc.depth == DepthMode::none || is_depth(desc.depth_format),
                  "depth testing needs a depth format");
@@ -2227,6 +2228,7 @@ PipelineHandle D3D12Device::create_pipeline(const GraphicsPipelineDesc& desc) {
 }
 
 PipelineHandle D3D12Device::create_pipeline(const ComputePipelineDesc& desc) {
+    between_pipelines();
     if (desc.compute.empty()) {
         log_error("rhi", std::string("d3d12: pipeline '") + desc.name + "' has no shader code");
         return {};

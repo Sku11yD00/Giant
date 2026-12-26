@@ -95,10 +95,19 @@ void WeatherState::update(const std::optional<world::Weather>& target, double se
     // shows or the scene is replaced; after that it goes on under what is
     // shown (a new weather blends in over a dry or wet ground as it is).
     if (!m_ground_on || scene != m_scene) {
-        m_ground = {m_target->wetness, m_target->snow_cover, m_target->ice};
+        m_ground = {m_target->wetness, m_target->snow_cover, m_target->ice, m_target->sea_ice};
+        m_ground_from = m_ground;
+        m_ground_since = 0.0;
         m_ground_on = true;
     } else {
-        m_ground = world::weather_ground(m_ground, *m_shown, seconds);
+        // (Not a frame's worth added to the last: the sea freezes and thaws by less in a frame than a float
+        // near 1 can hold, and at a high frame rate never did. From where it stood, up to two seconds ago.)
+        m_ground_since += seconds;
+        m_ground = world::weather_ground(m_ground_from, *m_shown, m_ground_since);
+        if (m_ground_since >= 2.0) {
+            m_ground_from = m_ground;
+            m_ground_since = 0.0;
+        }
     }
     m_scene = scene;
 }
@@ -110,7 +119,10 @@ void WeatherState::set_time(double seconds) {
 void WeatherState::set_ground(const world::Ground& ground) {
     m_ground = {std::clamp(std::isfinite(ground.wetness) ? ground.wetness : 0.0f, 0.0f, 1.0f),
                 std::clamp(std::isfinite(ground.snow_cover) ? ground.snow_cover : 0.0f, 0.0f, 1.0f),
-                std::clamp(std::isfinite(ground.ice) ? ground.ice : 0.0f, 0.0f, 1.0f)};
+                std::clamp(std::isfinite(ground.ice) ? ground.ice : 0.0f, 0.0f, 1.0f),
+                std::clamp(std::isfinite(ground.sea_ice) ? ground.sea_ice : 0.0f, 0.0f, 1.0f)};
+    m_ground_from = m_ground;
+    m_ground_since = 0.0;
     m_ground_on = true;
 }
 
@@ -181,6 +193,8 @@ render::Sky weather_sky(const world::Lighting& lighting, const std::optional<wor
     sky.wetness = ground.wetness;
     sky.snow_cover = ground.snow_cover;
     sky.ice = ground.ice;
+    sky.sea_ice = ground.sea_ice;
+    sky.sea_smoke = world::sea_smoke(w);
     sky.time = time;
     return sky;
 }

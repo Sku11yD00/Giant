@@ -102,6 +102,8 @@ struct ScatterFeatureInputs {
     std::vector<RecipeStep> lines; // the recipe's rivers and paths that are turned on
     std::vector<Place> places;
     bool steps = false; // a graph looks at where the rivers' water steps down (along's `sides` steps)
+    bool clear = false; // a layer keeps off the trails and roads (scatter_keeps_off_paths)
+    bool looks = false; // a graph looks at rivers or paths
     bool operator==(const ScatterFeatureInputs&) const = default;
     bool empty() const { return water.empty() && lines.empty() && places.empty(); }
 };
@@ -131,6 +133,8 @@ struct ScatterLine {
     ScatterFeature kind = ScatterFeature::water; // water (a lake's shore), rivers (the water's or the recipe's) or paths
     bool recipe = false;                         // a recipe step's (else a body of water's)
     bool lake = false;                           // a lake's shore (closed: its last sample is its first)
+    bool clear = false;                          // ground a trail or road keeps clear (no node sees it)
+    bool pairs = false;                          // its samples are pieces of their own, two by two
     std::string name;
     u64 seed = 0; // its name and where it starts, hashed (two lines alike in name differ)
     struct Sample {
@@ -161,6 +165,12 @@ struct ScatterBaked {
     double x = 0.0, z = 0.0;
     float scale = 1.0f, yaw = 0.0f, align = 0.0f, sink = 0.0f;
 };
+// Metres from a road's and a trail's edge, and from the middle of what stands beside it (poles,
+// signs, rails; and past the outer wires), kept clear by layers that keep off paths: a trunk's own width and a little.
+inline constexpr float k_road_clear = 1.0f, k_trail_clear = 0.3f, k_prop_clear = 1.0f, k_wire_clear = 2.0f;
+// Whether a layer keeps off trails and roads (ScatterLayer::keep_off_paths): a placed one whose
+// graph, if any, does not look at paths itself. (Dense ones do by their mask: dense_mask.h.)
+bool scatter_keeps_off_paths(const ScatterLayer& layer);
 inline constexpr double k_feature_bin = 32.0; // metres a side of the squares lines and places are found by
 inline constexpr double k_lake_row = 8.0;
 inline constexpr double k_step_steep = 0.2;  // metres a metre: a river's water falling so is stepping down

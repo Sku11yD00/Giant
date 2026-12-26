@@ -42,6 +42,9 @@ public:
     static constexpr double k_steep = 0.5;      // and at most (an edge: no surf)
     static constexpr double k_band = 0.3;       // of the breaking depth: a lip lands on water from WaterBreakers::lands of it deep to this much deeper
     static constexpr double k_coarse = 0.2;     // water.slang's `coarse`: no lip where the sea's triangles are this much of a wave
+    static constexpr double k_room[5] = {10.5, 20.0, 32.5, 48.0, 66.0}; // metres out to sea looked at for ground a wave could not have come over (water.slang's k_breaker_room)
+    static constexpr double k_shore = 24.0;     // metres either way, and twice that, the shore as a whole is looked at (water.slang's k_breaker_shore)
+    static constexpr double k_turn = 0.55;      // the cosine between it and the bed's own rise here, at least (the middle of k_breaker_turn)
     static constexpr double k_steepest = 0.14;  // a wave's height of its length, at most (water.slang's k_breaker_steep)
     static constexpr double k_lean = 0.081;     // of a wave: how far on the crest is pushed (k_breaker_lean x k_breaker_width)
     static constexpr double k_throw = 1.6;      // heights the lip is thrown on past it (k_lip_throw)
