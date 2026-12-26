@@ -23,7 +23,7 @@ Vec3 mul3(const Vec3& a, const Vec3& b) { return {a.x * b.x, a.y * b.y, a.z * b.
 
 bool same(const nav::Obstacle& a, const nav::Obstacle& b) {
     return a.center == b.center && a.rotation.x == b.rotation.x && a.rotation.y == b.rotation.y &&
-           a.rotation.z == b.rotation.z && a.rotation.w == b.rotation.w && a.half == b.half;
+           a.rotation.z == b.rotation.z && a.rotation.w == b.rotation.w && a.half == b.half && a.solid == b.solid && a.origin == b.origin && a.scale == b.scale;
 }
 
 bool same(const std::vector<nav::Obstacle>& a, const std::vector<nav::Obstacle>& b) {
@@ -35,9 +35,9 @@ bool same(const std::vector<nav::Obstacle>& a, const std::vector<nav::Obstacle>&
 }
 
 // One unit shape (as drawn) scaled by `scale`, placed at `at` turned by
-// `rotation`, as a box: false for shapes that stand in nobody's way.
-bool box_of(world::Shape shape, const std::string& mesh, const Vec3& scale, const DVec3& at, const Quat& rotation,
-            const render::Renderer* renderer, const MeshLibrary* meshes, nav::Obstacle& out) {
+// `rotation`, as a box (a mesh: what of it is solid, where that is known): false for shapes that stand in nobody's way.
+bool box_of(world::Shape shape, const std::string& mesh, world::Collision collision, const Vec3& scale, const DVec3& at,
+            const Quat& rotation, const render::Renderer* renderer, const MeshLibrary* meshes, MeshSolids* solids, nav::Obstacle& out) {
     const Vec3 s = abs3(scale);
     out.rotation = rotation;
     switch (shape) {
@@ -59,6 +59,22 @@ bool box_of(world::Shape shape, const std::string& mesh, const Vec3& scale, cons
         out.center = at;
         out.half = s * 0.5f;
         if (renderer == nullptr || meshes == nullptr) return true;
+        if (solids != nullptr) {
+            const MeshSolids::Found is = solids->find(mesh, collision);
+            if (is.known) {
+                if (is.solid == nullptr) return false; // (nothing but leaves)
+                const bool box = collision == world::Collision::box || collision == world::Collision::hull;
+                const Vec3 c = rotate(rotation, mul3((is.lo + is.hi) * 0.5f, scale));
+                out.center = at + DVec3{c.x, c.y, c.z};
+                out.half = mul3((is.hi - is.lo) * 0.5f, s);
+                if (!box) {
+                    out.solid = is.solid;
+                    out.origin = at;
+                    out.scale = scale;
+                }
+                return true;
+            }
+        }
         const MeshLibrary::Mesh* found = meshes->find_normalized(mesh);
         if (found == nullptr || found->id == render::k_no_mesh) return true;
         const geometry::ClusterMesh* m = renderer->mesh(found->id);
@@ -86,17 +102,17 @@ i64 cell_floor(double metres) { return static_cast<i64>(std::floor(metres / worl
 } // namespace
 
 void nav_obstacles(const world::Scene& scene, const world::Entity& e, const render::Renderer* renderer,
-                   const MeshLibrary* meshes, std::vector<nav::Obstacle>& out, const LoosePieces* live) {
+                   const MeshLibrary* meshes, std::vector<nav::Obstacle>& out, const LoosePieces* live, MeshSolids* solids) {
     if (e.body != world::BodyKind::fixed || e.swing.on) return; // (hidden ones collide too)
     if (e.shape == world::Shape::mesh && (!e.animation.clip.empty() || !e.animation.matched.empty())) return; // a character, moving
     const world::Transform& t = e.transform;
     const Quat rot = normalize(t.rotation);
     if (e.shape != world::Shape::kit) {
         nav::Obstacle o;
-        if (box_of(e.shape, e.mesh, t.scale, t.position, rot, renderer, meshes, o)) out.push_back(o);
+        if (box_of(e.shape, e.mesh, e.collision, t.scale, t.position, rot, renderer, meshes, solids, o)) out.push_back(o);
         return;
     }
-    const world::Kit* kit = scene.find_kit(e.kit);
+    const world::Kit* kit = scene.kit_of(e);
     if (kit == nullptr) return;
     const world::KeptKit* kept = scene.kept_kit(e.id, &t);
     std::vector<u8> loose;
@@ -117,21 +133,25 @@ void nav_obstacles(const world::Scene& scene, const world::Entity& e, const rend
     for (u32 i = 0; i < kit->pieces.size(); ++i) {
         if (!loose.empty() && loose[i] != 0) continue; // knocked loose: lying elsewhere, as rubble
         const world::KitPiece& p = kit->pieces[i];
+        // (Not the uncut look, there or not; nor what another is cut into, which that stands for.)
+        if (p.whole || p.parent != world::k_no_parent) continue;
         // Where the renderer puts it.
         const Vec3 scaled{static_cast<float>(p.transform.position.x) * t.scale.x,
                           static_cast<float>(p.transform.position.y) * t.scale.y,
                           static_cast<float>(p.transform.position.z) * t.scale.z};
         const Vec3 offset = rotate(rot, scaled);
         nav::Obstacle o;
-        if (box_of(p.shape, p.mesh, mul3(t.scale, p.transform.scale), t.position + DVec3{offset.x, offset.y, offset.z},
-                   normalize(rot * p.transform.rotation), renderer, meshes, o)) {
+        if (box_of(p.shape, p.mesh, world::Collision::automatic, mul3(t.scale, p.transform.scale), t.position + DVec3{offset.x, offset.y, offset.z},
+                   normalize(rot * p.transform.rotation), renderer, meshes, solids, o)) {
             out.push_back(o);
         }
     }
 }
 
 NavState::NavState(const render::Renderer* renderer, const MeshLibrary* meshes, const ScatterPlacer* scatter)
-    : m_renderer(renderer), m_meshes(meshes), m_scatter(scatter) {}
+    : m_renderer(renderer), m_meshes(meshes), m_scatter(scatter) {
+    if (renderer != nullptr && meshes != nullptr) m_solids.emplace(*meshes, *renderer);
+}
 
 NavState::~NavState() {
     for (Building& b : m_building) m_jobs.wait(*b.done);
@@ -162,7 +182,7 @@ void NavState::unplace(world::EntityId id) {
 void NavState::follow_one(const world::Scene& scene, world::EntityId id) {
     const world::Entity* e = scene.find(id);
     Placed now;
-    if (e != nullptr) nav_obstacles(scene, *e, m_renderer, m_meshes, now.boxes, m_loose);
+    if (e != nullptr) nav_obstacles(scene, *e, m_renderer, m_meshes, now.boxes, m_loose, m_solids ? &*m_solids : nullptr);
     const auto it = m_placed.find(id);
     if (it != m_placed.end() && same(it->second.boxes, now.boxes)) return; // as it was (moved nothing that matters)
     unplace(id);
@@ -249,7 +269,7 @@ void NavState::follow(const world::Scene& scene, const world::SceneChanges& chan
         };
         for (const world::Kit& k : scene.kits) {
             const world::Kit* was = find(m_kits, k.name);
-            if (was == nullptr || !(was->pieces == k.pieces)) kits.insert(k.name);
+            if (was == nullptr || !world::same_pieces(*was, k)) kits.insert(k.name);
         }
         for (const world::Kit& k : m_kits) {
             if (find(scene.kits, k.name) == nullptr) kits.insert(k.name);
@@ -257,7 +277,10 @@ void NavState::follow(const world::Scene& scene, const world::SceneChanges& chan
         m_kits = scene.kits;
     }
     const bool meshes = m_meshes != nullptr && m_meshes->version() != m_meshes_version;
-    if (meshes) m_meshes_version = m_meshes->version();
+    if (meshes) {
+        m_meshes_version = m_meshes->version();
+        if (m_solids) m_solids->tidy();
+    }
     if (changed.all) {
         follow_all(scene);
         return;
@@ -462,7 +485,7 @@ void NavState::refollow(const world::Scene& scene, usize count) {
         const world::EntityId id = m_refollow.front();
         if (n > 0 && pieces >= refollow_pieces_per_frame) break;
         if (const world::Entity* e = scene.find(id); e != nullptr && e->shape == world::Shape::kit) {
-            if (const world::Kit* kit = scene.find_kit(e->kit)) pieces += kit->pieces.size();
+            if (const world::Kit* kit = scene.kit_of(*e)) pieces += kit->pieces.size();
         }
         m_refollow.pop_front();
         m_refollowing.erase(id);
@@ -652,11 +675,11 @@ void NavState::update(const world::Scene& scene) {
     }
     for (auto& [id, entry] : m_searches) {
         if (!entry.waits.empty()) continue;
-        if (entry.search->state() == nav::SearchState::failed && entry.search->walled_in() && !entry.checked &&
-            entry.redone < 4) {
+        const bool failed = entry.search->state() == nav::SearchState::failed;
+        if ((failed || entry.search->state() == nav::SearchState::found) && entry.search->walled_in() && !entry.checked && entry.redone < 4) {
             // Walled in as the map is: if a tile round the end is to be built
             // again (a wall there taken away), searched again once it is.
-            entry.checked = true;
+            entry.checked = failed; // (found beside it: what it crosses is looked at below too)
             if (std::fabs(entry.to.x) > nav::k_max_nav_coordinate || std::fabs(entry.to.z) > nav::k_max_nav_coordinate) continue;
             const world::CellCoord e = world::cell_of(entry.to);
             for (i32 dz = -1; dz <= 1; ++dz) {
@@ -669,7 +692,7 @@ void NavState::update(const world::Scene& scene) {
                     }
                 }
             }
-            continue;
+            if (failed) continue;
         }
         if (entry.search->state() != nav::SearchState::found) continue;
         // Found over a tile older than what it is built from (a wall put

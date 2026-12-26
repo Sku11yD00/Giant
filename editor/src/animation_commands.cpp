@@ -450,7 +450,7 @@ void register_animation_commands(ai::CommandRegistry& registry, EditorState& sta
          "(list_animations), looping or once, at a speed. An empty clip stands it in its rest pose (on an "
          "entity that cannot animate it clears the field). It starts playing at once, even when that is "
          "already what is saved (fading from what showed, if it was animated), replacing whatever "
-         "play_animation or blend_animations played. With `matched` it is motion matched instead: given "
+         "play_animation or blend_animations played (the same again only starts it over: nothing to undo). With `matched` it is motion matched instead: given "
          "clips of the file that move its hips through model space (an idle, walks, runs, turns, stops), "
          "the editor plays whichever fits the way the entity is being moved, frame by frame, with no clip "
          "named for each case (one sent walking by walk_to stands, walks and runs by itself; anything "
@@ -490,7 +490,8 @@ void register_animation_commands(ai::CommandRegistry& registry, EditorState& sta
                  after = {}; // clearing what an entity that cannot animate has: back to none at all
              } else if (!after.clip.empty() || (matched_given && !after.matched.empty())) {
                  if (mesh == nullptr) return CommandResult::failure(error);
-                 if (!after.clip.empty() && mesh->skinned->find_clip(after.clip) == anim::k_no_clip) {
+                 // (The one saved already may stay though its file lost it: it stands at rest, as it did.)
+                 if (!after.clip.empty() && after.clip != found->animation.clip && mesh->skinned->find_clip(after.clip) == anim::k_no_clip) {
                      return CommandResult::failure(mesh->path + " has no clip named \"" + after.clip +
                                                    "\"; list_animations shows them");
                  }
@@ -514,7 +515,10 @@ void register_animation_commands(ai::CommandRegistry& registry, EditorState& sta
                  if (world::Entity* target = state.scene.modify(id)) target->animation = value;
              };
              set(after);
-             context.record(scene_change(state, [set, before] { set(before); }, [set, after] { set(after); }));
+             // (The same again only starts it over: nothing to undo.)
+             if (before != after) {
+                 context.record(scene_change(state, [set, before] { set(before); }, [set, after] { set(after); }));
+             }
              if (state.animation != nullptr && state.meshes != nullptr) {
                  state.animation->follow_now(state.scene, *state.meshes, state.scene.untaken_changes());
                  state.animation->restart_saved(state.scene, id); // even when the value was already saved
@@ -628,7 +632,7 @@ void register_animation_commands(ai::CommandRegistry& registry, EditorState& sta
 
     add(registry,
         {"step_animation",
-         "Pauses or resumes every animation (`paused`), and moves every animated entity's time on by "
+         "Pauses or resumes every animation (`paused`; starting play resumes them), and moves every animated entity's time on by "
          "`seconds` now, paused or not (for checking a pose, or a screenshot at an exact moment). View "
          "state. Returns how many animate, wait for a place or stand frozen past the limit.",
          Json{{"type", "object"},

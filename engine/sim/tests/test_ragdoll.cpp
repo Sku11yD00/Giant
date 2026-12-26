@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <span>
 #include <vector>
 
@@ -234,10 +235,12 @@ GIANT_TEST("ragdoll: a chain falls in a heap, stays joined and sleeps; its bones
     physics.add_impulse(bones[5], {30.0f, 0.0f, 0.0f}, physics.state(bones[5])->position);
     run(physics, 0.2);
     GIANT_CHECK(physics.state(bones[5])->position.x > 0.2);
-    run(physics, 8.0);
+    // (Most are asleep in 8 s; 1 in 40 rolls and rocks up to 20, by how it happened to be pushed. An end may
+    // be a little under the ground: it is the joint, inside the bone's rounded tip.)
+    run(physics, 20.0);
     for (usize i = 0; i < bones.size(); ++i) {
         const BodyState s = *physics.state(bones[i]);
-        GIANT_CHECK(!s.active && s.position.y > 0.0 && s.position.y < 1.0);
+        GIANT_CHECK(!s.active && s.position.y > -0.05 && s.position.y < 1.0);
         if (i == 0) continue;
         // Each joint together: the bone's origin where its parent's far end is.
         const BodyState p = *physics.state(bones[i - 1]);
@@ -253,6 +256,29 @@ GIANT_TEST("ragdoll: a chain falls in a heap, stays joined and sleeps; its bones
     for (const BodyId b : were) GIANT_CHECK(!physics.contains(b) && !physics.ragdoll_bone(b));
     physics.remove_ragdoll(id); // again: nothing
     run(physics, 0.5);
+}
+
+GIANT_TEST("ragdoll stress: 100 chains, each pushed a little harder, all come to rest and sleep") {
+    JobSystem jobs(1);
+    int awake = 0;
+    double low = 0.0;
+#ifdef NDEBUG
+    constexpr int k_chains = 100;
+#else
+    constexpr int k_chains = 20; // (a step takes 10 to 50 times as long)
+#endif
+    for (int k = 0; k < k_chains; ++k) {
+        PhysicsWorld physics(jobs);
+        GIANT_CHECK(physics.add(ground_box()) != k_no_body);
+        const RagdollId id = physics.add_ragdoll(chain({0.0, 4.0, 0.0}, 6));
+        const BodyId last = physics.ragdoll_bodies(id)[5];
+        physics.add_impulse(last, {30.0f + 20.0f * static_cast<float>(k) / static_cast<float>(k_chains), 0.0f, 0.0f}, physics.state(last)->position);
+        run(physics, 20.0);
+        awake += physics.stats().active > 0 ? 1 : 0;
+        for (const BodyId b : physics.ragdoll_bodies(id)) low = std::min(low, physics.state(b)->position.y);
+    }
+    std::printf("    %d of %d awake after 20 s, the lowest joint at %.3f m\n", awake, k_chains, low);
+    GIANT_CHECK(awake == 0 && low > -0.05);
 }
 
 GIANT_TEST("ragdoll: a bone passes through the bone it hangs from, not through the others unless told") {

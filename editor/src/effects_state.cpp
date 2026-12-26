@@ -71,6 +71,8 @@ render::ParticleStyle to_style(const world::ParticleLook& l) {
     s.wobble = l.wobble;
     s.shape = l.form == world::ParticleForm::streak ? render::ParticleShape::streak
               : l.form == world::ParticleForm::wisp ? render::ParticleShape::wisp
+              : l.form == world::ParticleForm::flame ? render::ParticleShape::flame
+              : l.form == world::ParticleForm::fireball ? render::ParticleShape::fireball
                                                     : render::ParticleShape::puff;
     s.lit = l.lit;
     s.soft = l.soft;
@@ -108,6 +110,8 @@ void EffectsState::clear() {
     m_weather_born = 0;
     m_weather_grounded = 0;
     m_water_born = 0;
+    m_break_born = m_break_grounded = 0;
+    m_smoke_born = m_smoke_grounded = 0;
     m_water_grounded = 0;
     m_taken = true;
     m_scene = 0; // the next follow looks over every entity again
@@ -260,6 +264,8 @@ void EffectsState::update(const world::Scene& scene, const DVec3& camera, double
         m_weather_born = 0;
         m_weather_grounded = 0;
         m_water_born = 0;
+    m_break_born = m_break_grounded = 0;
+    m_smoke_born = m_smoke_grounded = 0;
         m_water_grounded = 0;
         m_taken = false;
     }
@@ -350,26 +356,67 @@ void EffectsState::update(const world::Scene& scene, const DVec3& camera, double
 }
 
 bool EffectsState::add_burst(std::string_view look, render::ParticleBurst burst, Share share) {
-    const bool water = share == Share::water;
-    u32& born = water ? m_water_born : m_weather_born;
-    u32& grounded_born = water ? m_water_grounded : m_weather_grounded;
-    const u32 births = water ? water_births_per_frame : weather_births_per_frame;
-    const u32 grounds = water ? water_grounded_per_frame : weather_grounded_per_frame;
-    u32& given = water ? m_stats.water : m_stats.weather;
-    u32& cut = water ? m_stats.water_cut : m_stats.weather_cut;
+    struct Budget {
+        u32& born;
+        u32& grounded;
+        u32 births;
+        u32 grounds;
+        u32& given;
+        u32& cut;
+    };
+    const Budget of = share == Share::water
+                          ? Budget{m_water_born, m_water_grounded, water_births_per_frame, water_grounded_per_frame, m_stats.water, m_stats.water_cut}
+                      : share == Share::breaks
+                          ? Budget{m_break_born, m_break_grounded, break_births_per_frame, break_grounded_per_frame, m_stats.breaks, m_stats.breaks_cut}
+                      : share == Share::smoke
+                          ? Budget{m_smoke_born, m_smoke_grounded, smoke_births_per_frame, 0, m_stats.smoke, m_stats.smoke_cut}
+                          : Budget{m_weather_born, m_weather_grounded, weather_births_per_frame, weather_grounded_per_frame, m_stats.weather,
+                                   m_stats.weather_cut};
     const std::optional<u32> style = style_index(look);
     const bool grounded = burst.ground > -1.0e29; // (as the renderer counts landing ones)
     if (!style || burst.count == 0 || m_bursts.size() >= k_max_bursts ||
-        burst.count > births - std::min(born, births) ||
-        (grounded && burst.count > grounds - std::min(grounded_born, grounds))) {
-        cut = cut + std::min(burst.count, ~0u - cut); // (saturating)
+        burst.count > of.births - std::min(of.born, of.births) ||
+        (grounded && burst.count > of.grounds - std::min(of.grounded, of.grounds))) {
+        of.cut += std::min(burst.count, ~0u - of.cut); // (saturating)
         return false;
     }
     burst.style = *style;
     m_bursts.push_back(burst);
-    born += burst.count;
-    if (grounded) grounded_born += burst.count;
-    given += burst.count;
+    of.born += burst.count;
+    if (grounded) of.grounded += burst.count;
+    of.given += burst.count;
+    return true;
+}
+
+namespace {
+
+render::LocalLight lamp_of(const world::EffectLight& l, const DVec3& at, double clock, u64 key) {
+    render::LocalLight out;
+    out.position = at;
+    out.color = l.color;
+    out.intensity = l.intensity * world::effect_flicker(l.flicker, clock, key);
+    out.range = l.range;
+    out.kind = render::LightKind::point;
+    out.source_radius = l.source_radius;
+    out.shadow_near = l.shadow_near;
+    if (l.shadows) { // kept by the running effect: the top bit set, the lamps' clear (scene_render.cpp)
+        u32 h = mix(static_cast<u32>(key) ^ 0x6a09e667u);
+        h = mix(h ^ static_cast<u32>(key >> 32) ^ 0xbb67ae85u);
+        const u32 id = h | 0x80000000u;
+        out.shadow_id = id != ~0u ? id : 0x80000001u; // (~0: the renderer's free tile)
+    }
+    return out;
+}
+
+} // namespace
+
+bool EffectsState::add_light(const world::EffectLight& light, const DVec3& at, double clock, u64 key) {
+    if (m_lights.size() >= k_max_effect_lights) {
+        ++m_stats.lights_cut;
+        return false;
+    }
+    m_lights.push_back(lamp_of(light, at, clock, key));
+    m_stats.lights = static_cast<u32>(m_lights.size());
     return true;
 }
 
@@ -415,21 +462,9 @@ void EffectsState::gather_lights(const world::Scene& scene, const DVec3& camera)
             continue;
         }
         const world::EffectLight& l = j.effect->light;
-        render::LocalLight out;
-        out.position = plus(j.position, rotate(j.rotation, l.offset));
-        out.color = l.color;
+        render::LocalLight out = lamp_of(l, plus(j.position, rotate(j.rotation, l.offset)), m_clock, j.key);
         // (A fire run at a fraction of its rate glows as much less.)
-        out.intensity = l.intensity * std::min(j.rate, 1.0f) * world::effect_flicker(l.flicker, m_clock, j.key);
-        out.range = l.range;
-        out.kind = render::LightKind::point;
-        out.source_radius = l.source_radius;
-        out.shadow_near = l.shadow_near;
-        if (l.shadows) { // kept by the running effect: the top bit set, the lamps' clear (scene_render.cpp)
-            u32 h = mix(static_cast<u32>(j.key) ^ 0x6a09e667u);
-            h = mix(h ^ static_cast<u32>(j.key >> 32) ^ 0xbb67ae85u);
-            const u32 id = h | 0x80000000u;
-            out.shadow_id = id != ~0u ? id : 0x80000001u; // (~0: the renderer's free tile)
-        }
+        out.intensity *= std::min(j.rate, 1.0f);
         m_lights.push_back(out);
     }
     m_stats.lights = static_cast<u32>(m_lights.size());

@@ -11,7 +11,6 @@
 #include "giant/ui/screen.h"
 #include "giant/world/scene.h"
 
-#include <chrono>
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -155,25 +154,25 @@ GIANT_TEST("translations: 32 languages of 16384 strings: made in a moment, a fra
     ui::Values values;
     values.set("n", 2.0);
     Translations t;
-    const auto start = std::chrono::steady_clock::now();
+    const giant::test::Work start;
     t.update(scene, 1, "l7", values);
-    const double build_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-    const auto frames_start = std::chrono::steady_clock::now();
+    const double build_ms = start.ms();
+    const giant::test::Work frames_start;
     for (int i = 0; i < 100000; ++i) t.update(scene, 1, "l7", values);
-    const double frame_us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - frames_start).count() / 100000.0;
-    const auto fill_start = std::chrono::steady_clock::now();
+    const double frame_us = frames_start.us() / 100000.0;
+    const giant::test::Work fill_start;
     usize bytes = 0;
     for (int i = 0; i < 10000; ++i) bytes += ui::fill_text("{#line." + std::to_string(i) + "}", values).size();
-    const double fill_us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - fill_start).count() / 10000.0;
+    const double fill_us = fill_start.us() / 10000.0;
     std::printf("    made in %.1f ms (%zu strings), a frame unchanged %.3f us, a string filled %.2f us\n", build_ms,
                 t.strings()->size(), frame_us, fill_us);
     GIANT_CHECK(ui::fill_text("{#line.5}", values) == "Text 5 in l7, 2 left" && bytes > 0);
     GIANT_CHECK(frame_us < 5.0 && fill_us < 100.0 && build_ms < 2000.0); // (debug and sanitizers)
     // The world's file with all of it: written and read back.
-    const auto save_start = std::chrono::steady_clock::now();
+    const giant::test::Work save_start;
     const std::string text = world::save_scene(scene);
     world::Scene back;
     GIANT_CHECK(!world::load_scene(text, back).has_value() && back.languages.size() == world::k_max_languages);
     std::printf("    the scene with them: %.1f MB, written and read in %.0f ms\n", static_cast<double>(text.size()) / 1.0e6,
-                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - save_start).count());
+                save_start.ms());
 }

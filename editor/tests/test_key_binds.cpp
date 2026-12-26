@@ -122,6 +122,8 @@ GIANT_TEST("key bind commands: a key is bound, replaced, read, unbound and undon
                 r.value["binds"][0]["args"]["by"] == 2 && !r.value["binds"][0].contains("refused"));
     // Kept by key; no args is an empty object.
     GIANT_CHECK(f.run("bind_key", {{"key", "f1"}, {"command", "speak"}}).ok);
+    // What a player breaks things with.
+    for (const char* tool : {"swing", "explode", "plant_explosive", "detonate"}) GIANT_CHECK(key_may_run(tool));
     GIANT_CHECK(f.run("bind_key", {{"key", "1"}, {"command", "open_menu"}}).ok);
     r = f.run("get_key_binds");
     GIANT_CHECK(r.value["binds"].size() == 3 && r.value["binds"][0]["key"] == "1" && r.value["binds"][1]["key"] == "f1" &&

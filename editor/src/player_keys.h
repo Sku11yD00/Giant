@@ -68,6 +68,7 @@ struct PlayerKeys {
     // The move `key` presses (none: no move's).
     std::optional<PlayerAction> action_of(platform::Key key) const;
     bool held(PlayerAction action, platform::Key key) const;
+    bool moves(platform::Key key) const; // any of them has it
     // The key a bind authored on `authored` is pressed with now (unknown: none, or no such key).
     platform::Key bind_key(std::string_view authored) const;
     // The bind `key` presses among `binds` (by the keys they are pressed with now: one the player moved onto it first,

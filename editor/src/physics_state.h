@@ -25,6 +25,8 @@
 #include "giant/world/scene.h"
 #include "hit_targets.h"
 #include "scatter_placer.h"
+#include "damage_marks.h"
+#include "destruction_quality.h"
 #include "wet_things.h"
 
 #include <deque>
@@ -40,6 +42,7 @@
 namespace giant::editor {
 
 class LiveReport;
+class MeshCollision;
 
 class PhysicsState {
 public:
@@ -99,6 +102,7 @@ public:
     // them there); and which to draw again (taken by the frame).
     const std::unordered_map<world::EntityId, world::Transform>& poses() const { return m_bodies.poses(); }
     std::vector<world::EntityId> take_redraw() { return m_bodies.take_redraw(); }
+    bool as_kept(world::EntityId entity) const { return m_bodies.as_kept(entity); }
     const std::unordered_map<world::EntityId, std::vector<sim::PiecePose>>& piece_poses() const {
         return m_bodies.piece_poses();
     }
@@ -127,7 +131,53 @@ public:
         sim::Forest::ChopResult chop;
     };
     ChopHit chop(const DVec3& origin, const Vec3& direction, float reach, float damage);
+    // While simulating, a tool swung along a ray (a sledgehammer): the first thing within `reach`
+    // metres takes `impulse` (N s). A breakable kit's piece wears by it as by shots, and is thrown
+    // the way of the swing when it gives; one already down comes apart; a loose thing is pushed.
+    // Marked, told as a blow (blows(), breaks_told()). `ignore`: a body it passes (the swinger's).
+    // The first thing along a ray (characters passed, and `ignore`): what it is of.
+    struct Aim {
+        bool hit = false;
+        DVec3 point{};
+        Vec3 normal{};
+        world::Surface surface = world::Surface::standard;
+        world::EntityId entity = 0;
+        std::optional<u32> piece; // a kit's
+        sim::BodyId body = sim::k_no_body;
+        u32 part = 0;
+    };
+    Aim aim(const DVec3& origin, const Vec3& direction, float reach, sim::BodyId ignore = sim::k_no_body) const;
+    struct Swing : Aim {
+        usize loosened = 0; // pieces that came loose, or it came apart into
+    };
+    // What is loose thrown off a blast (sim::ScenePhysics::throw_loose; impact is the blow that breaks).
+    usize throw_loose(const DVec3& point, float radius, float impulse) { return m_on ? m_bodies.throw_loose(point, radius, impulse) : 0; }
+    Swing swing(const DVec3& origin, const Vec3& direction, float reach, float impulse, sim::BodyId ignore = sim::k_no_body);
     world::EntityId blow_from() const { return m_blow_from; }
+    // The blows struck while simulating, as they come: each impact() (a footfall's: `from` its
+    // giant) and each hit of a giant's limb on something fixed (a kick, a shoulder pushing into a
+    // wall: sim::ContactHit::striker; `from` the giant whose limb it is, radius the contact's,
+    // 0). What reacts to blows with no body of its own (roadside props) takes them each frame;
+    // at most k_most_blows wait (the oldest go first).
+    enum class BlowKind : u8 { footfall, limb };
+    struct Blow {
+        BlowKind kind = BlowKind::footfall;
+        world::EntityId from = 0;
+        DVec3 point{};
+        float radius = 0.0f;
+        float impulse = 0.0f; // N s
+        Vec3 direction{};     // impact(): none (all round)
+        bool pressed = false; // a limb's blow pushing on (sim::ContactHit::pressed)
+    };
+    static constexpr usize k_most_blows = 1024;
+    std::vector<Blow> take_blows() { return std::exchange(m_blows, {}); }
+    const std::vector<Blow>& blows() const { return m_blows; }
+    // `from` walking into what `on` met with its whole body, held by it (a striding giant against a
+    // wall): pushed with `impulse` (N s) along `way` (unit), worn as by a limb pushing on, marked,
+    // told as a limb's blow; what gives is thrown at `speed` (m/s).
+    void shove(world::EntityId from, const sim::RayHit& on, const Vec3& way, float impulse, float speed);
+    // Blows of a kind since the simulation began (get_physics' `blows`).
+    u64 blow_count(BlowKind kind) const { return m_blow_counts[static_cast<usize>(kind)]; }
     u32 points_per_impact = 1u << 16;
     // Told of each blow (impact) and of the shots' hits as they are taken
     // (pushes, wear): what else they move (swinging things, cloth:
@@ -138,6 +188,9 @@ public:
     const sim::Dust& dust() const { return m_dust; }
     // Dust thrown up off the ground at `at`, `across` metres wide (a footfall); only while simulating.
     void puff(const DVec3& at, float across);
+    // What broke, gave and landed since clear_breaks() (BreakEffects takes them each frame).
+    const sim::BreakEvents& breaks_told() const { return m_bodies.breaks_told(); }
+    void clear_breaks() { m_bodies.clear_breaks(); }
     // Its emits since the last call forgotten (after the effects have followed them).
     void clear_dust_events() { m_dust.clear_events(); }
     Vec3 wind{};
@@ -331,6 +384,12 @@ public:
     std::function<void(std::span<const sim::WaterEntry>)> on_splashes;
     // What went in the water, wet a while after (drawn with wet decals).
     const WetThings& wet() const { return m_wet; }
+    // The cracks, dents and gouges of what has hit what since the simulation began.
+    // How much destruction there is at once (destruction_quality.h).
+    const DestructionQuality& destruction() const { return m_destruction; }
+    void set_destruction(const DestructionQuality& quality);
+    DamageMarks& marks() { return m_marks; }
+    const DamageMarks& marks() const { return m_marks; }
     u64 water_entries() const { return m_water_entries; }
     float blow_per_joule = 0.1f; // N s of wear each joule a bullet leaves in a kit piece
 
@@ -364,8 +423,13 @@ public:
     }
 
     sim::PhysicsWorld& world() { return m_physics; }
+    // What meshes collide with (null: they do not). To outlive the last update.
+    void set_mesh_shapes(MeshCollision* shapes);
+    const MeshCollision* mesh_shapes() const { return m_mesh_shapes; }
     const sim::PhysicsWorld& world() const { return m_physics; }
     const sim::ScenePhysics& bodies() const { return m_bodies; }
+    // Kits' pieces with nothing left that would bear (burnt through: FireState).
+    usize give_way(std::span<const std::pair<world::EntityId, u32>> pieces) { return m_bodies.give_way(pieces); }
 
     // Its counts, for take_snapshot (live_snapshot.h).
     void report_live(LiveReport& report) const;
@@ -395,6 +459,9 @@ private:
     sim::Dust m_dust; // before what emits into it
     std::vector<DentMark> m_dents;
     world::EntityId m_blow_from = 0;
+    std::vector<Blow> m_blows;
+    u64 m_blow_counts[2] = {};
+    void add_blow(const Blow& blow);
     world::GroundDamage m_ground;
     world::CrushMap m_crush;
     std::vector<world::CellCoord> m_crushed; // cells whose crush changed, not yet taken
@@ -416,13 +483,17 @@ private:
     u64 m_stand_in_clears = 0;
     u64 m_runs = 0;
     sim::ScenePhysics m_bodies;
+    DestructionQuality m_destruction;
     std::vector<world::EntityId> m_drive_ids;                    // (drive_posed's, grown once)
     std::unordered_map<world::EntityId, DVec3> m_drive_last;     // where each driven one was sent last
     sim::Forest m_forest; // after the world: its trunks go first
     sim::Ballistics m_ballistics;
     WetThings m_wet;
+    DamageMarks m_marks;
+    void mark_blast(const DVec3& point, float radius, float impulse);
     std::deque<ShotHit> m_recent;
     const HitTargets* m_targets = nullptr;
+    const MeshCollision* m_mesh_shapes = nullptr;
     u64 m_scene = 0;
     const world::Scene* m_scene_at = nullptr; // as last noticed (the editor's scene outlives this)
     u64 m_damage_edits = ~u64{0};             // the scene's kept damage the forest follows
