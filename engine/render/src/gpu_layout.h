@@ -1166,8 +1166,9 @@ struct ReflectPush {
     u32 depth;
     u32 on;       // 1: trace screen reflections
     u32 blur;     // how many of `levels` there are (0: every reflection sharp)
-    u32 levels[6]; // read descriptors: the radiance halved once, twice, ... (rgb times a: the lit share)
-    u32 pad[2];
+    u32 levels[6]; // read descriptors: the radiance halved `first` + 1, + 2, ... times (rgb times a: the lit share)
+    u32 first;     // the frame's halvings down to the screen's pixels
+    u32 pad;
 };
 static_assert(sizeof(ReflectPush) == 64);
 
@@ -1181,7 +1182,7 @@ struct PostPush {
     u32 target; // write descriptor: the level made, or the histogram's bins
     u32 width;  // of what is made (the histogram: the image)
     u32 height;
-    u32 flags;  // bit 0: the first level down; bit 2: bloom; bit 3: the first level uncapped; bit 4: the picture's look; bit 5: depth of field (target: its blur, read); bits 6-7: a colour-blind filter's kind, bits 8-15 its strength in 255ths
+    u32 flags;  // (depth of field's pass: a read descriptor, the light its taps gather) bit 0: the first level down; bit 2: bloom; bit 3: the first level uncapped; bit 4: the picture's look; bit 5: depth of field (target: its blur, read); bits 6-7: a colour-blind filter's kind, bits 8-15 its strength in 255ths
     float strength;
     float levels;
     float grain;       // the image, with flags bit 4: film grain's strength
@@ -1298,7 +1299,8 @@ struct ShrinkPush {
     float size[2];  // the source, texels
     u32 color;
     u32 hdr; // 1: HDR10 (PQ) source and target: decoded, averaged, encoded
-    u32 pad[2];
+    u32 looks;         // 1: a picture shown smaller (show_picture)
+    float paper_white; // and its white, nits, into an HDR10 target (0: an rgba8 one)
 };
 static_assert(sizeof(ShrinkPush) == 32);
 

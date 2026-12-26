@@ -119,13 +119,30 @@ struct ClothSettings {
 // metres across (a chain's links that wide), and drawn as a twisted rope
 // or as chain links (`look`). Heavier ones are blown about less. It
 // sags, swings in the wind, is thrown by blasts and lies on the ground
-// under it and on the fixed cubes and balls it meets; it carries no load
-// and pushes nothing.
+// under it and on the fixed cubes and balls it meets.
+//
+// An end may be tied to another entity (RopeTie): it goes where that goes
+// (a crate that falls, a lamp that swings, someone walking), and what
+// falls is held back by the rope (it hangs, swings, is towed).
 enum class RopeLook { rope, chain };
 const char* to_string(RopeLook look);
 std::optional<RopeLook> rope_look_from_string(std::string_view name);
 
 constexpr float k_max_rope_span = 100.0f; // metres between its ends
+
+// What an end of a rope is tied to, and where on it. A thing in the rope's
+// own prefab instance is named by its part (so every instance's rope is
+// tied to that instance's own), any other by its id: one of the two, or
+// neither (not tied: the end is where the rope has it). One that is not
+// there is as if not tied.
+struct RopeTie {
+    EntityId to = 0;
+    u64 part = 0;
+    Vec3 at{}; // in its own space, scaled and turned with it: [0, 0.5, 0] is a cube's top
+    bool tied() const { return to != 0 || part != 0; }
+    bool operator==(const RopeTie&) const = default;
+};
+constexpr float k_max_rope_tie_at = 1000.0f; // any of `at`
 
 struct RopeSettings {
     Vec3 end{2.0f, 0.0f, 0.0f}; // metres, in the entity's space: 0.05 to k_max_rope_span from the origin
@@ -134,6 +151,8 @@ struct RopeSettings {
     float thickness = 0.03f;    // metres, 0.005 to 0.5
     RopeLook look = RopeLook::rope;
     float weight = 0.3f;        // kilograms a metre, 0.01 (string) to 50 (ship's chain)
+    RopeTie tie_start;          // the end at the origin
+    RopeTie tie_end;            // the other (tied, it is held there whatever `hold_end` says)
     bool operator==(const RopeSettings&) const = default;
 };
 // What is wrong with it for a scene ("" nothing): its numbers and the ends' distance.
@@ -1000,7 +1019,8 @@ struct PlayerStart {
 // Godot level): while the world is played, a player whose feet come under
 // `height` is put back at the last checkpoint, the view fading in from
 // black over `fade_seconds`. None set: it falls on (a game then puts a
-// trigger zone with `respawn` under its map itself).
+// trigger zone with `respawn` under its map itself). Bodies and walkers
+// need none (sim::PhysicsWorld::fall_floor).
 struct FallLimit {
     double height = 0.0;       // metres, the world's y
     float fade_seconds = 0.6f; // 0 to 10
@@ -1099,6 +1119,19 @@ std::string language_code_problem(std::string_view code);
 std::string string_key_problem(std::string_view key);
 std::string string_text_problem(std::string_view text);
 std::string language_problem(const Language& language); // all of its own (not whether its code is taken)
+
+// A typeface of the game's UI: a font file of the game's by the `name` a
+// screen's widget asks for it ("font": "title"). The one named "text" is what
+// everything with no font named is written in, instead of the engine's own.
+struct UiFont {
+    std::string name;
+    std::string path; // of a .ttf, .otf or .ttc, as a mesh's
+    bool operator==(const UiFont&) const = default;
+};
+inline constexpr usize k_max_ui_fonts = 8;
+inline constexpr usize k_max_ui_font_name = 32; // bytes: lower-case letters, digits and '_'
+inline constexpr std::string_view k_text_font = "text";
+std::string ui_font_problem(const UiFont& font); // (empty: nothing; not whether the file is there)
 
 // A trigger zone (Godot's Area3D, s&box's trigger): a box or a sphere in the
 // world that runs commands when something goes in (`on_enter`) or comes out
@@ -1610,6 +1643,10 @@ public:
     // compares that and the scene's generation, not every string, each frame).
     std::vector<Language> languages;
     u64 languages_revision = 0; // (not saved)
+    // The game UI's typefaces, at most k_max_ui_fonts, each name once (not tracked: compare; the revision
+    // counted up when one is set, its file maybe another under the same path).
+    std::vector<UiFont> ui_fonts;
+    u64 ui_fonts_revision = 0; // (not saved)
     // Trigger zones, by name in creation order (not tracked: compare).
     std::vector<TriggerZone> triggers;
     // Use points, by name in creation order (not tracked: compare).
@@ -1780,6 +1817,7 @@ struct WorldIndex {
     std::vector<CameraRig> camera_rigs;
     std::vector<KeyBind> key_binds;
     std::vector<Language> languages;
+    std::vector<UiFont> ui_fonts;
     std::vector<TriggerZone> triggers;
     std::vector<UsePoint> uses;
     std::vector<NavLink> nav_links;
