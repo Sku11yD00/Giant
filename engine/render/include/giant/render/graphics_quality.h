@@ -10,9 +10,10 @@
 // The levels change what a frame costs, not how the world is made to look:
 // the world's own render settings are High, as authored (tuned for the most
 // common Steam PC, an RTX 3060 at 1080p); Medium and Low draw plants, hair,
-// mirrors and clouds less far and less finely and update light and shadows
-// less a frame, and Ultra more (lay_graphics_quality). Its light, colour,
-// exposure and tone are never touched. A level changed in play is a moment's
+// mirrors and clouds less far and less finely, update light and shadows
+// less a frame and leave out the finest work on edges, reflections and
+// shadows, and Ultra more (lay_graphics_quality). Its colour, exposure and
+// tone are never touched, nor what is lit at all. A level changed in play is a moment's
 // work: the shadow pages are drawn again (the LOD error differs) and the
 // mirrors' images made at their new size, once, in the menu. The picture is always drawn at the screen's own
 // size: no level renders smaller and scales up, and none blends frames
@@ -99,8 +100,10 @@ std::string hardware_text(const Hardware& hardware);
 // Medium and Low only lower costs (a value already lower stays; a limit of 0, none, is capped),
 // Ultra only raises budgets and reaches (a value already higher stays, and 0 where 0 is a choice:
 // nothing sways, no GI time cap, always the far mesh). Nothing that sets the look (exposure, tone,
-// colour, light, shadows' softness, ambient occlusion); turned off: on Low water's mirror (its
-// screen and voxel reflections stay) and skin relief.
+// colour, light, ambient occlusion), and bounce light stays on. Turned off: on Medium multisampling (edges are
+// smoothed from the finished image, `antialiasing`) and blurred screen reflections; on Low also screen reflections
+// (where the voxels have them: those and mirrors stay), bounce light's and reflections' smooth sampling, contact shadows,
+// the sun shadows' soft edges, water's mirror and skin relief.
 void lay_graphics_quality(RenderSettings& settings, GraphicsQuality quality);
 
 } // namespace giant::render

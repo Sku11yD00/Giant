@@ -12910,18 +12910,39 @@ and load, settings), which also route the real mouse and keys to screens.
   through the levels between) and Detect again (Auto); it says when a
   level by hand is not what the PC is recommended. `get_graphics` (also
   for any PC given, as a dry run), `set_graphics`.
+  A pick is a guess, so a game on Auto is watched as it is played
+  (`FrameCheck`, `GameMenus::check_frame`): where frames average more than
+  3 % over their time (60 a second, or the screen's rate if lower) and the
+  graphics card fills 85 % of them, in four stretches of 5 s in a row, the
+  game goes a level down, and is watched again. The lower level waits for
+  the next menu or loading screen (it remakes the mirrors' images: a hitch
+  in play), 2 minutes at most. After 10 minutes of play that kept the rate
+  it is watched no more, unless the picture is made larger
+  (`graphics.checked`: the pixels it was held at). Frames slow by the CPU
+  or a driver's cap count for neither, as a lower level would not mend
+  them. Only play counts: not the 10 s after a menu, a loading or a new
+  level, a window behind another's, photo mode, or a PC on its battery. It
+  never goes up by itself: another PC or Detect again picks anew. The page says it was lowered.
   The levels change what frames cost, not how the world is made to look
   (`lay_graphics_quality`, laid over the world's own render settings each
   frame): High is the world as authored (for the RTX 3060 at 1080p);
   Medium and Low only lower budgets, reaches and steps (cloud steps,
   mirror sizes and reach, GI and shadow updates a frame, plants' and
   hair's detail and reach, swaying's reach, the far field's start, the LOD
-  error; Low also leaves out water's mirror and skin relief, and what
-  poses only for it), a value the world has lower staying and a limit of
+  error) and leave out what costs most for what it shows, priced one by
+  one with `tools/graphics_cost_probe.py`: Medium multisampling (edges are
+  smoothed from the finished image alone) and blurred screen reflections;
+  Low also reflections of the screen (the voxels' and mirrors' stay; a
+  world without the voxels' keeps them), the
+  smooth sampling of bounce light and voxel reflections, contact shadows,
+  the sun shadows' soft edges, water's mirror, and skin relief with what
+  poses only for it. (Before, they saved next to nothing: Low 1 to 14 % of
+  High's frame on the RTX 5090, in a town, a field and a wood's edge, as
+  most of a frame is shading, which budgets do not touch.) A value the world has lower staying and a limit of
   0 (none) capped; Ultra only raises them, a 0 that is a choice (nothing
-  sways, no GI time cap, always the far mesh) staying. Light, colour,
+  sways, no GI time cap, always the far mesh) staying. Colour,
   exposure, tone, ambient occlusion and the light in the air are never
-  touched; no level draws smaller than the screen and scales up, or
+  touched, and bounce light is never turned off; no level draws smaller than the screen and scales up, or
   blends frames; supersampling is never picked. The editor's play lays a
   level only when one is picked by hand (Auto there: the world as
   authored); exported cutscenes never. game_gate sets High, so its
