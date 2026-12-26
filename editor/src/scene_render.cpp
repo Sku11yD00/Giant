@@ -91,6 +91,7 @@ void set_textures(render::Material& r, const TextureLibrary::MaterialRefs& refs,
     r.roughness_metal_texture = textures.id(refs[2]);
     r.occlusion_texture = textures.id(refs[3]);
     r.emissive_texture = textures.id(refs[4]);
+    r.emissive_mapped = refs[4] != TextureLibrary::k_no_ref;
     r.through_texture = textures.id(refs[5]);
     // The voxel world's view of the base colour texture, while it is drawn.
     const TextureLibrary::Entry* e = r.base_color_texture != render::k_no_texture ? textures.entry(refs[0]) : nullptr;
@@ -2064,6 +2065,7 @@ bool same_kit(const world::Kit& a, const world::Kit& b) {
             p.material.metallic != q.material.metallic || !same3(p.material.emissive, q.material.emissive) ||
             p.material.sway != q.material.sway || p.material.flutter != q.material.flutter ||
             p.material.two_sided != q.material.two_sided || p.material.translucency != q.material.translucency ||
+            p.material.through_color != q.material.through_color ||
             p.material.glass != q.material.glass || p.material.refraction != q.material.refraction ||
             p.material.alpha_cutoff != q.material.alpha_cutoff || p.material.canopy != q.material.canopy ||
             !(p.material.maps == q.material.maps) || !(p.material.skin == q.material.skin) ||

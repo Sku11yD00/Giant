@@ -319,9 +319,10 @@ gpu::MaterialGrime grime_of(const Material& m, u32 flags) {
 // A material's glow map and light-through tint (gpu::MaterialGlow): none on glass or the ground.
 template <class Descriptor>
 gpu::MaterialGlow glow_of(const Material& m, u32 flags, Descriptor&& descriptor) {
-    gpu::MaterialGlow g{{0.0f, 0.0f, 0.0f}, 0u, rhi::k_no_descriptor, rhi::k_no_descriptor, {0u, 0u}};
+    gpu::MaterialGlow g{{0.0f, 0.0f, 0.0f}, 0u, rhi::k_no_descriptor, rhi::k_no_descriptor, 0u, 0u};
     if ((flags & (gpu::k_material_terrain | gpu::k_material_glass)) != 0u) return g;
     g.emissive_map = descriptor(m.emissive_texture, true);
+    g.emissive_dark = m.emissive_mapped && g.emissive_map == rhi::k_no_descriptor ? 1u : 0u;
     if (m.through_tinted) {
         g.through_tinted = 1u;
         const auto unit = [](float v) { return std::isfinite(v) ? std::clamp(v, 0.0f, 4.0f) : 1.0f; };
@@ -6640,9 +6641,9 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     for (usize i = 0; i < material_limit; ++i) {
         m_gpu_glow.push_back(glow_of(frame.materials[i], m_gpu_materials[i].flags, texture_descriptor));
         const gpu::MaterialGlow& g = m_gpu_glow.back();
-        any_glow = any_glow || g.through_tinted != 0u || g.emissive_map != rhi::k_no_descriptor;
+        any_glow = any_glow || g.through_tinted != 0u || g.emissive_map != rhi::k_no_descriptor || g.emissive_dark != 0u;
     }
-    m_gpu_glow.push_back(gpu::MaterialGlow{{0.0f, 0.0f, 0.0f}, 0u, rhi::k_no_descriptor, rhi::k_no_descriptor, {0u, 0u}});
+    m_gpu_glow.push_back(gpu::MaterialGlow{{0.0f, 0.0f, 0.0f}, 0u, rhi::k_no_descriptor, rhi::k_no_descriptor, 0u, 0u});
     data.glow = any_glow ? cmd.upload(bytes_of(m_gpu_glow)) : rhi::TransientMemory{};
     data.kinds = 0;
     data.no_shadow = false;

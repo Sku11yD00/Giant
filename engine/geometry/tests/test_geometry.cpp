@@ -317,7 +317,8 @@ GIANT_TEST("geometry: a material's alpha mode, cutoff and sides are read") {
     GIANT_CHECK(lit.through_tinted && !lit.through_image.empty());
     GIANT_CHECK(std::abs(lit.through_color.x - 1.5f) < 1e-6f && std::abs(lit.through_color.y - 0.75f) < 1e-6f &&
                 std::abs(lit.through_color.z - 0.375f) < 1e-6f);
-    // (glTF's defaults: factor 0, colour white, so a bare one lets nothing through; out-of-range values held.)
+    // (glTF's defaults: factor 0, colour white, so a bare one lets nothing through; out-of-range factor
+    // and colour held to 0 to 1 each, before the doubling.)
     const ImportedMaterial bare = paint(R"({"name":"p","extensions":{"KHR_materials_diffuse_transmission":{}}})");
     GIANT_CHECK(bare.through_tinted && bare.through_color.x == 0.0f && bare.through_image.empty());
     const ImportedMaterial wide = paint(

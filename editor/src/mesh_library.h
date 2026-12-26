@@ -155,7 +155,11 @@ public:
             if (cut_out && material && material->hair_cards) return false;
             const bool cut = cut_out && material;
             surface.two_sided = entity.two_sided || (cut && material->two_sided);
-            surface.translucency = entity.translucency;
+            // (A part whose file gives the colour of the light through it lets it through, as its
+            // file says, where the entity says none: a tree's leaves after its bark.)
+            surface.translucency = entity.translucency == 0.0f && material && material->through_color
+                                       ? material->translucency
+                                       : entity.translucency;
             surface.canopy = entity.canopy;
             surface.casts_shadow = entity.casts_shadow && (!material || material->casts_shadow);
             surface.alpha_cutoff = entity.alpha_cutoff != 0.0f || !cut ? entity.alpha_cutoff : material->alpha_cutoff;

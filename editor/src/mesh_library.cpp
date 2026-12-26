@@ -355,7 +355,8 @@ world::Material file_material(const geometry::ImportedMaterial& m, const std::st
     }
     // The colour of the light through it, where the file says one (glTF's diffuse transmission):
     // all the light the colour says comes through (translucency 1), tinted by it and its map.
-    if (m.through_tinted) {
+    // (A colour of none lets none through: no light from behind to look up.)
+    if (m.through_tinted && std::max({m.through_color.x, m.through_color.y, m.through_color.z}) > 0.0f) {
         out.through_color = m.through_color;
         out.translucency = 1.0f;
         if (maps) out.maps.through = image_path(m.through_image, mesh_path, warnings);
@@ -369,8 +370,9 @@ world::Material file_material(const geometry::ImportedMaterial& m, const std::st
     // An emissive map says where it glows: without the map, all of it would.
     if (m.names_emissive && out.maps.emissive.empty() && (out.emissive.x > 0.0f || out.emissive.y > 0.0f || out.emissive.z > 0.0f)) {
         out.emissive = {};
-        warnings.push_back("\"" + m.name + "\"'s emissive map could not be read, so it gives off no light: give "
-                           "the entity or its part maps.emissive, or an emissive for an even glow");
+        warnings.push_back("\"" + m.name + "\"'s emissive map " + (maps ? "could not be read" : "is left out of this look") +
+                           ", so it gives off no light: give the entity or its part maps.emissive, or an emissive for "
+                           "an even glow");
     }
     if (maps && clear_shell(m) && named_as_glass(m.name)) {
         const float tint = std::clamp(m.alpha * 2.5f, 0.0f, 1.0f);
@@ -378,6 +380,10 @@ world::Material file_material(const geometry::ImportedMaterial& m, const std::st
         out.two_sided = true;
         out.metallic = 0.0f;
         out.emissive = {};
+        out.maps.emissive.clear(); // (glass draws neither: kept, they would only cost cooking)
+        out.maps.through.clear();
+        out.through_color.reset();
+        out.translucency = 0.0f;
         out.base_color = {1.0f + (m.base_color.x - 1.0f) * tint, 1.0f + (m.base_color.y - 1.0f) * tint,
                           1.0f + (m.base_color.z - 1.0f) * tint};
         out.maps.base_color.clear(); // (its alpha is the file's clearness, not a tint)

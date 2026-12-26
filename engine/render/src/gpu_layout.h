@@ -178,7 +178,8 @@ struct MaterialGlow {
     u32 through_tinted; // 1: the light through it is through_color (times through_map), not its base colour
     u32 emissive_map;   // read descriptors (rhi::k_no_descriptor: none)
     u32 through_map;
-    u32 pad[2];
+    u32 emissive_dark; // 1: its glow map is not here (yet): no glow at all, not emissive all over
+    u32 pad;
 };
 static_assert(sizeof(MaterialGlow) == 32);
 

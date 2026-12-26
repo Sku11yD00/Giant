@@ -681,17 +681,20 @@ void apply_textures(Hit s, inout float3 base, inout float rough, inout float met
 
 // A material's glow map and the colour of the sun through it (render::Material's
 // emissive_texture, through_tinted, through_color, through_texture): `glow`, what its emissive is
-// times (its map's colour; 1: none); `through`, the light-through tint in its base colour's
-// (`base`) place, its own where `tinted`.
+// times (its map's colour; 1: none; 0 while its map is not here yet); `through` and
+// `through_map`, its own light-through colour and map where `tinted` (through_of: read only
+// where light comes through, as most of a leaf's pixels face the sun).
 struct Glow {
     float3 glow;
     float3 through;
+    uint through_map;
     bool tinted;
 };
-Glow glow_of(Extras e, Hit s, float3 base) {
+Glow glow_of(Extras e, Hit s) {
     Glow g;
     g.glow = float3(1.0, 1.0, 1.0);
-    g.through = base;
+    g.through = float3(1.0, 1.0, 1.0);
+    g.through_map = k_no_texture;
     g.tinted = false;
     if (e.glow_on == 0u) {
         return g;
@@ -699,18 +702,26 @@ Glow glow_of(Extras e, Hit s, float3 base) {
     ByteAddressBuffer table = read_buffer(e.glow);
     const uint at = e.glow_offset + min(s.material, e.glow_count) * 32u;
     const uint4 a = table.Load4(at);
-    const uint2 maps = table.Load2(at + 16u);
-    if (maps.x != k_no_texture) {
-        g.glow = material_sample(maps.x, s).rgb; // (an sRGB view: linear here)
+    const uint4 b = table.Load4(at + 16u); // emissive map, through map, dark, -
+    if (b.x != k_no_texture) {
+        g.glow = material_sample(b.x, s).rgb; // (an sRGB view: linear here)
+    } else if (b.z != 0u) {
+        g.glow = float3(0.0, 0.0, 0.0);
     }
     if (a.w != 0u) {
         g.tinted = true;
         g.through = asfloat(a.xyz);
-        if (maps.y != k_no_texture) {
-            g.through *= material_sample(maps.y, s).rgb;
-        }
+        g.through_map = b.y;
     }
     return g;
+}
+
+// The tint of the light through a thin surface: its own (glow_of) where it has one, else `base`.
+float3 through_of(Glow g, Hit s, float3 base) {
+    if (!g.tinted) {
+        return base;
+    }
+    return g.through_map != k_no_texture ? g.through * material_sample(g.through_map, s).rgb : g.through;
 }
 
 // Texture streaming's feedback (Renderer::texture_residency): for one
@@ -2349,7 +2360,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     const Eye eye = eye_surface(extras, textured, safe_normalize(-from_eye, n), n);
     float skin_shine = 1.0; // how much of its highlights and reflections skin keeps here
     apply_textures(textured, base, rough, metal, occlusion, skin_shine);
-    const Glow glow = glow_of(extras, textured, base);
+    const Glow glow = glow_of(extras, textured);
     emissive *= glow.glow;
     skin_wrinkle_colors(extras, textured, base_roughness, base, rough);
     eye_colors(eye, base_roughness.rgb, base, rough, metal);
@@ -2853,7 +2864,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                                                                  pixel_size * shown_pixels(f), false, false, steepest)) * clouds
                                 : from_behind_sun * clouds;
             // (Its own tint where it has one, else its colour as shaded.)
-            color += (glow.tinted ? glow.through : base) * ((1.0 - saturate(metal)) * translucency * back * shine / k_pi) * f.sun_light.rgb;
+            color += through_of(glow, textured, base) * ((1.0 - saturate(metal)) * translucency * back * shine / k_pi) * f.sun_light.rgb;
         }
     }
     if (f.debug_view == k_view_bounce) {

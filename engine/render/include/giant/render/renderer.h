@@ -485,6 +485,9 @@ struct Material {
     // Where it glows (sRGB, over the mesh's uvs as the base colour's): `emissive` times this
     // map's colour; none: `emissive` all over.
     TextureId emissive_texture = k_no_texture;
+    // It has a glow map, drawn or not yet (still cooking, streaming or failed): while
+    // emissive_texture is none it gives off no light (`emissive` all over would be wrong).
+    bool emissive_mapped = false;
     // The colour of the sun's light through a thin surface (`translucency`'s), in the base
     // colour's place when `through_tinted`: through_color times through_texture (sRGB, the
     // base colour's uvs; none: through_color alone). A leaf's light through it is yellower than

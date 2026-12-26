@@ -769,8 +769,8 @@ GIANT_TEST("textures: a file's glow map and the colour of the light through it a
     const std::string glow_png = write_png(dir / "glow.png", 32, 32, 255, 200, 0);
     const std::string through_png = write_png(dir / "through.png", 32, 32, 220, 230, 60);
     const std::string albedo = write_png(dir / "albedo.png", 32, 32, 60, 120, 30);
-    // A leaf as tools/unreal/export_meshes.py writes one (half of Unreal's subsurface colour in
-    // KHR_materials_diffuse_transmission), glowing too (a firefly's).
+    // A leaf as the Unreal exporter writes one (tools/unreal/export_meshes.py: half of Unreal's
+    // subsurface colour in KHR_materials_diffuse_transmission), glowing too (a firefly's).
     const std::string look =
         R"("materials":[{"name":"leaf","pbrMetallicRoughness":{"baseColorTexture":{"index":0}},)"
         R"("emissiveFactor":[1,1,1],"emissiveTexture":{"index":1},)"
@@ -819,12 +819,16 @@ GIANT_TEST("textures: a file's glow map and the colour of the light through it a
     scene.add(other);
     scene_frame(scene, *renderer, meshes, frame);
     GIANT_CHECK(frame.materials.size() == 3);
+    // (Cooking still: each knows it has a glow map, so it gives off no light until it comes.)
+    for (const render::Material& r : frame.materials) {
+        GIANT_CHECK(r.emissive_mapped && r.emissive_texture == render::k_no_texture);
+    }
     textures.finish();
     scene_frame(scene, *renderer, meshes, frame);
-    usize tinted = 0, glowing = 0;
+    usize tinted = 0;
     for (const render::Material& r : frame.materials) {
-        GIANT_CHECK(r.base_color_texture != render::k_no_texture && r.emissive_texture != render::k_no_texture);
-        glowing += r.emissive_texture != render::k_no_texture ? 1u : 0u;
+        GIANT_CHECK(r.base_color_texture != render::k_no_texture && r.emissive_texture != render::k_no_texture &&
+                    r.emissive_mapped);
         if (r.through_tinted) {
             ++tinted;
             GIANT_CHECK(r.through_texture != render::k_no_texture && std::abs(r.through_color.y - 0.8f) < 1e-6f);
@@ -832,7 +836,19 @@ GIANT_TEST("textures: a file's glow map and the colour of the light through it a
             GIANT_CHECK(r.through_texture == render::k_no_texture);
         }
     }
-    GIANT_CHECK(tinted == 2 && glowing == 3);
+    GIANT_CHECK(tinted == 2);
+    // A part with its own light-through colour lets its light through where the entity says
+    // none (a tree's leaves after its bark); where the entity says how much, the entity's.
+    MeshLibrary::Part part;
+    part.material = m;
+    world::Material surface;
+    world::Material bark;
+    GIANT_CHECK(part.surface_on(bark, surface) && surface.translucency == 1.0f);
+    bark.translucency = 0.25f;
+    GIANT_CHECK(part.surface_on(bark, surface) && surface.translucency == 0.25f);
+    part.material->through_color.reset();
+    bark.translucency = 0.0f;
+    GIANT_CHECK(part.surface_on(bark, surface) && surface.translucency == 0.0f);
     usize through_entries = 0;
     for (const TextureLibrary::Entry& e : textures.entries()) {
         through_entries += e.key.path == through_png ? 1u : 0u;
