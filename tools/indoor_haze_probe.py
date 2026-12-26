@@ -4,6 +4,7 @@ of closed rooms (render setting weather_cover), let in, and with none at all.
   room      a closed house is as clear and as dark as with no haze; let in, it glows with the sky's light
   window    the same with a window: the haze outside it stays
   open, porch, street, wood   as hazy as ever
+  zone      the same with the fog a weather zone's: a room in it, the open, and the zone seen from outside
   walk      in through a door, and past the house: no jump in the picture's light from one step to the next
 Pictures to screenshots/haze_*.png, and the pass's cost. Exit 1 on a failure.
 
@@ -119,6 +120,26 @@ try:
                     check(f"{moment} {preset} {name}: {got['kept']:.2f} stops, {got['let']:.2f} as it was",
                           abs(got["kept"] - got["let"]) < (0.05 if name == "open" else 0.4))
         weather("fog")
+    # A weather zone's own fog, the scene's weather clear: out of a closed room as well, there in the open,
+    # and the same out in front of the zone, where it is seen from outside.
+    t("set_time", {"on": True, "hours": 12.0, "day": 172, "latitude": 45, "north_degrees": 0, "speed": 0})
+    t("set_weather", {"preset": "clear", "ground_level": G, "weather_seconds": 1000})
+    for name, (pos, at, same) in {"room": (*places["room"][:2], False), "open": (*places["open"][:2], True),
+                                  "from_outside": ((0.0, G + 1.7, -230.0), (0.0, G + 1.7, 0.0), True)}.items():
+        look(pos, at)
+        t("set_weather_zone", {"name": "bank", "x": 20, "z": 0, "radius": 160, "edge": 40, "preset": "fog", "enabled": False})
+        time.sleep(5.0)
+        none = stops()
+        t("set_weather_zone", {"name": "bank", "enabled": True})
+        time.sleep(3.0)
+        got = three(f"zone_{name}", 4.0)
+        say("zone", name, "no zone %.2f, kept out %.2f, let in %.2f stops" % (none, got["kept"], got["let"]))
+        if same:
+            check(f"zone {name}: {got['kept']:.2f} stops, {got['let']:.2f} as it was", abs(got["kept"] - got["let"]) < 0.05)
+        else:
+            check(f"zone {name}: {got['kept']:.2f} stops, {none:.2f} without the zone", abs(got["kept"] - none) < 0.35)
+    t("remove_weather_zone", {"name": "bank"})
+    weather("fog")
     passes = ed.gpu_passes(30)
     say("cost beside houses: " + ", ".join(f"{k} {passes.get(k, 0.0):.3f}" for k in ("air shelter", "air light", "sky")) + " ms")
 

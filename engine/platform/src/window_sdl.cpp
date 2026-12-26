@@ -164,6 +164,15 @@ u32 Window::point_height() const {
     return static_cast<u32>(h > 0 ? h : 0);
 }
 
+float Window::point_scale() const {
+    return point_scale(SDL_GetWindowDisplayScale(m_impl->window), SDL_GetWindowPixelDensity(m_impl->window));
+}
+
+float Window::point_scale(float display_scale, float pixel_density) {
+    if (!(display_scale > 0.0f) || !(pixel_density > 0.0f)) return 1.0f; // (0: SDL could not tell)
+    return display_scale / pixel_density;
+}
+
 u32 Window::sdl_window_id_for_tests() const { return SDL_GetWindowID(m_impl->window); }
 
 namespace {
@@ -384,6 +393,26 @@ void choose_file(Window* window, std::vector<FileKind> kinds, std::function<void
 bool Window::wait_events(i32 timeout_ms) {
     SDL_WaitEventTimeout(nullptr, timeout_ms); // wakes on any event, leaves it queued
     return poll_events();
+}
+
+bool Window::show_pixels(std::span<const u32> pixels, u32 width, u32 height) {
+    if (pixels.size() < usize{width} * height || width == 0 || height == 0) return false;
+    // (The system's own drawing, never through a graphics device.)
+    SDL_SetHintWithPriority(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0", SDL_HINT_OVERRIDE);
+    SDL_Surface* const to = SDL_GetWindowSurface(m_impl->window);
+    if (to == nullptr || to->w != static_cast<int>(width) || to->h != static_cast<int>(height)) return false;
+    if (!SDL_ConvertPixels(to->w, to->h, SDL_PIXELFORMAT_XRGB8888, pixels.data(), to->w * 4, to->format, to->pixels, to->pitch)) {
+        return false;
+    }
+    return SDL_UpdateWindowSurface(m_impl->window);
+}
+
+void Window::end_pixels() {
+    if (SDL_WindowHasSurface(m_impl->window)) SDL_DestroyWindowSurface(m_impl->window);
+}
+
+void Window::hide() {
+    SDL_HideWindow(m_impl->window);
 }
 
 std::vector<InputEvent> Window::take_input_events() {

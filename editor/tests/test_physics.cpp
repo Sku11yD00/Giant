@@ -461,7 +461,8 @@ GIANT_TEST("breakage commands: a breakable house, an impact knocks a wall out, s
     GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
     r = f.run("impact", {{"point", {2.3, 1.5, 0}}, {"radius", 1}, {"impulse", 1e5}});
     GIANT_CHECK(r.ok && r.value["loosened"] == 0);
-    r = f.run("set_kit_breakable", {{"name", "hut"}, {"breakable", true}, {"strength", 2000}});
+    // (Never weighed: a roof on one wall would topple off it, and this is about what holds what up.)
+    r = f.run("set_kit_breakable", {{"name", "hut"}, {"breakable", true}, {"strength", 2000}, {"hold", 0}});
     GIANT_CHECK(r.ok && r.value["strength"] == 2000.0);
     // The east wall out: the roof still on the west wall.
     r = f.run("impact", {{"point", {2.3, 1.5, 0}}, {"radius", 0.5}, {"impulse", 8000}});
@@ -485,6 +486,40 @@ GIANT_TEST("breakage commands: a breakable house, an impact knocks a wall out, s
     GIANT_CHECK(r.ok && r.value["entity"] == hut && std::fabs(r.value["point"][1].get<double>() - 3.2) < 0.01);
     // Undo the breakable setting.
     GIANT_CHECK(f.run("undo").ok && !f.state.scene.find_kit("hut")->breakable);
+}
+
+GIANT_TEST("breakage commands: how much a kit bends is set, read, saved, kept when it is made again, and undone") {
+    Fixture f;
+    f.create({{"shape", "plane"}, {"scale", {100, 1, 100}}});
+    // A slab let into a wall's face, propped at its far end.
+    const Json pieces = {{{"shape", "cube"}, {"position", {-0.25, 2.5, 0}}, {"scale", {0.5, 5, 2}}, {"surface", "concrete"}},
+                         {{"shape", "cube"}, {"position", {1.5, 3, 0}}, {"scale", {3, 0.2, 2}}, {"surface", "concrete"}},
+                         {{"shape", "cube"}, {"position", {2.8, 1.45, 0}}, {"scale", {0.2, 2.9, 0.2}}, {"surface", "concrete"}}};
+    GIANT_CHECK(f.run("create_kit", {{"name", "ledge"}, {"pieces", pieces}, {"breakable", true}}).ok);
+    f.create({{"kit", "ledge"}, {"position", {0, 0, 0}}});
+    const auto bend = [&f] { return f.state.scene.find_kit("ledge")->bend; };
+    GIANT_CHECK(bend() == 1.0f);
+    const auto broken = [&f] {
+        GIANT_CHECK(f.run("simulate", {{"on", true}}).ok);
+        GIANT_CHECK(f.run("impact", {{"point", {3.2, 0.8, 0}}, {"radius", 0.7}, {"impulse", 20000}}).ok);
+        GIANT_CHECK(f.run("step_physics", {{"seconds", 3}}).ok);
+        const ai::CommandResult r = f.run("get_physics");
+        const u32 bends = r.value["bends"].get<u32>();
+        GIANT_CHECK(r.value["loose_pieces"].get<u32>() + r.value["rubble"].get<u32>() == 2);
+        GIANT_CHECK(f.run("simulate", {{"on", false}}).ok && f.run("get_physics").value["bends"] == 0);
+        return bends;
+    };
+    GIANT_CHECK(broken() == 1);
+    GIANT_CHECK(f.run("set_kit_breakable", {{"name", "ledge"}, {"breakable", true}, {"bend", 0}}).ok && bend() == 0.0f);
+    GIANT_CHECK(broken() == 0);
+    GIANT_CHECK(f.run("set_kit_breakable", {{"name", "ledge"}, {"breakable", true}, {"bend", 2.5}}).ok && bend() == 2.5f);
+    GIANT_CHECK(f.run("get_kit", {{"name", "ledge"}}).value["bend"] == 2.5);
+    GIANT_CHECK(!f.run("set_kit_breakable", {{"name", "ledge"}, {"breakable", true}, {"bend", -1}}).ok);
+    GIANT_CHECK(!f.run("set_kit_breakable", {{"name", "ledge"}, {"breakable", true}, {"bend", 11}}).ok && bend() == 2.5f);
+    world::Scene loaded;
+    GIANT_CHECK(!world::load_scene(world::save_scene(f.state.scene), loaded) && loaded.find_kit("ledge")->bend == 2.5f);
+    GIANT_CHECK(f.run("create_kit", {{"name", "ledge"}, {"pieces", pieces}, {"breakable", true}, {"replace", true}}).ok && bend() == 2.5f);
+    GIANT_CHECK(f.run("undo").ok && f.run("undo").ok && bend() == 0.0f);
 }
 
 GIANT_TEST("ballistics commands: shots go through wood, stop in concrete, push crates and shoot out kit pieces") {

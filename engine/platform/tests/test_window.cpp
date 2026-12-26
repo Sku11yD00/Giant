@@ -135,6 +135,10 @@ GIANT_TEST("platform: a size change is reported once") {
     // The dummy driver has no high-DPI scaling, so points equal pixels.
     GIANT_CHECK(window->point_width() == 400);
     GIANT_CHECK(window->point_height() == 300);
+    GIANT_CHECK(window->point_scale() == 1.0f); // (no display scaling under the dummy driver)
+    GIANT_CHECK(platform::Window::point_scale(1.5f, 1.0f) == 1.5f); // Windows at 150%
+    GIANT_CHECK(platform::Window::point_scale(2.0f, 2.0f) == 1.0f); // a Mac's: its points are bigger already
+    GIANT_CHECK(platform::Window::point_scale(0.0f, 1.0f) == 1.0f && platform::Window::point_scale(1.0f, 0.0f) == 1.0f);
 }
 
 GIANT_TEST("platform: minimise and restore are tracked") {
@@ -306,4 +310,26 @@ GIANT_TEST("platform: the screen a window is on tells its desktop size and refre
     GIANT_CHECK(mode.width <= 32768 && mode.height <= 32768 && mode.refresh_hz <= 1000);
     if (mode.width != 0) GIANT_CHECK(mode.width >= desc.width / 4 && mode.height >= 1);
     (void)giant::platform::on_battery(); // (whichever it is: asked without a fault)
+}
+
+GIANT_TEST("platform: a picture drawn by the processor is shown, one of another size is refused, and the window goes on") {
+    auto window = hidden_window(320, 200);
+    GIANT_CHECK(window != nullptr);
+    if (window == nullptr) {
+        return;
+    }
+    const u32 w = window->pixel_width(), h = window->pixel_height();
+    const std::vector<u32> picture(static_cast<usize>(w) * h, 0x00336699u);
+    for (int i = 0; i < 3; ++i) {
+        GIANT_CHECK(window->show_pixels(picture, w, h));
+        GIANT_CHECK(window->poll_events());
+    }
+    GIANT_CHECK(!window->show_pixels(picture, w, h + 1) && !window->show_pixels(picture, w / 2, h) && !window->show_pixels({}, 0, 0));
+    window->end_pixels();
+    window->end_pixels(); // (none left: nothing)
+    GIANT_CHECK(window->show_pixels(picture, w, h));
+    GIANT_CHECK(window->poll_events());
+    window->hide();
+    window->hide();
+    GIANT_CHECK(window->poll_events());
 }

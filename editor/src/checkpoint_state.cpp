@@ -3,6 +3,7 @@
 #include "editor_commands.h"
 #include "game_menus.h"
 #include "game_ui.h"
+#include "large_photo.h"
 #include "photo_mode.h"
 #include "play_state.h"
 
@@ -152,6 +153,7 @@ bool respawn_fallen(EditorState& state) {
     if (state.checkpoints == nullptr || !state.checkpoints->fell(state)) return false;
     if (state.menus != nullptr && state.menus->menu() != GameMenus::Menu::none) return false;
     if (state.photo != nullptr && state.photo->on()) return false; // (as triggers and keys wait: the picture is not moved)
+    if (state.large_photo != nullptr && state.large_photo->taking()) return false;
     if (!respawn_player(state, state.scene.fall_limit->fade_seconds).empty()) return false; // (tried again next frame)
     state.checkpoints->count_fall();
     return true;

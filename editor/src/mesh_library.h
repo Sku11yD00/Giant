@@ -34,6 +34,7 @@
 #include "giant/anim/player.h"
 #include "giant/core/types.h"
 #include "giant/geometry/clusters.h"
+#include "giant/geometry/fracture.h"
 #include "giant/geometry/gltf.h"
 #include "giant/geometry/soft_parts.h"
 #include "giant/render/renderer.h"
@@ -144,18 +145,33 @@ public:
         // A clear shell (blended, its base colour's alpha under 0.4: a cornea over an eye,
         // glass): not drawn, as nothing is blended, unless the entity gives the part a look.
         bool hidden = false;
+        // This one is solid and the file's first part cut out or leaves, so the entity's surface is
+        // that part's alone: this keeps its file's (a bush's stem is not cut out by its leaves' cutoff).
+        bool own_surface = false;
         // The surface (sides, translucency, cut-out, canopy, shadow) the part's file look draws
         // with on an entity whose own is `entity`, into `surface` (only those five fields are
         // written): the entity's, but that a part the file cuts out is cut out at the file's
-        // cutoff while the entity has none, and is two-sided if either says so; it casts a
+        // cutoff while the entity has none, and is two-sided if either says so (leaves are lit
+        // as the file says while the entity says nothing of them); it casts a
         // shadow only if both the entity and the file's look do. False for a part that came
         // in as hair cards, which keeps the file's whole (nothing is written).
         bool surface_on(const world::Material& entity, world::Material& surface) const {
             if (cut_out && material && material->hair_cards) return false;
+            if (own_surface) {
+                const world::Material file = material.value_or(world::Material{});
+                surface.two_sided = file.two_sided;
+                surface.translucency = file.translucency;
+                surface.canopy = file.canopy;
+                surface.casts_shadow = entity.casts_shadow && file.casts_shadow;
+                surface.alpha_cutoff = file.alpha_cutoff;
+                return true;
+            }
             const bool cut = cut_out && material;
-            surface.two_sided = entity.two_sided || (cut && material->two_sided);
-            surface.translucency = entity.translucency;
-            surface.canopy = entity.canopy;
+            // (Leaves the file says so of: lit as leaves whatever the wood they hang on is.)
+            const bool leaf = material && material->canopy > 0.0f;
+            surface.two_sided = entity.two_sided || ((cut || leaf) && material->two_sided);
+            surface.translucency = entity.translucency > 0.0f || !leaf ? entity.translucency : material->translucency;
+            surface.canopy = entity.canopy > 0.0f || !leaf ? entity.canopy : material->canopy;
             surface.casts_shadow = entity.casts_shadow && (!material || material->casts_shadow);
             surface.alpha_cutoff = entity.alpha_cutoff != 0.0f || !cut ? entity.alpha_cutoff : material->alpha_cutoff;
             return true;
@@ -163,6 +179,7 @@ public:
     };
     static constexpr usize k_max_pick_triangles = 20000;
     static constexpr usize k_max_parts = 32; // a file with more materials is drawn whole, with one look
+    static constexpr usize k_max_scattered_parts = 8; // (a plant's stem, leaves, flower...; a scattered file with more: whole)
     static constexpr usize k_max_wrinkle_triangles = 400000; // a head with more comes in without expression wrinkles
     // A part of at least this many triangles with a quarter of its corners
     // where it meets other parts (kept at every level of detail) is warned of.
@@ -181,6 +198,7 @@ public:
         Vec3 box_max{-1.0f, -1.0f, -1.0f};
         std::vector<Vec3> pick_triangles;
         float import_seconds = 0.0f;
+        u64 stamp = 0; // of its file's triangles as it was read (cut_stamp); 0 for what no file holds whole
         std::vector<std::string> warnings;
         bool has_uvs = false; // the file has texture coordinates (material maps draw only then)
         // The file's own look: its material with the most triangles (values,
@@ -199,12 +217,19 @@ public:
         std::string character_creator;
         // Its parts (empty: drawn whole, `id`, with one look). The first is
         // the one an entity's own look fields are drawn on (`material` is
-        // its look, with its maps); the rest take the file's. Scatter
-        // items and scatter kits' pieces draw the whole mesh with one look.
+        // its look, with its maps); the rest take the file's.
         std::vector<Part> parts;
-        // The look for drawing it whole as one (scatter): as `material`
-        // without parts; with them the first part's, its maps only when it
-        // covers three quarters of the triangles (else they would land on
+        // How many of the parts a scattered copy draws (scatter items, scattered kits' pieces): the
+        // first and those not hidden, while they are at most k_max_scattered_parts. 0: drawn whole
+        // as one mesh with one look (no parts, or too many: each is an instance a copy).
+        u32 scattered_parts = 0;
+        // Scattered in parts, but drawn whole where there is no room for them (a cell placed before
+        // the file came, dense kinds run out): whether the first part's maps go on the whole (it
+        // covers three quarters of the triangles).
+        bool whole_maps = true;
+        // The look of a scattered copy's first part (`scattered_parts`), or of the whole drawn as
+        // one: as `material` without parts or with them scattered in parts; else the first part's,
+        // its maps only when it covers three quarters of the triangles (else they would land on
         // the other parts' uvs).
         std::optional<world::Material> whole_material;
         std::shared_ptr<const Skinned> skinned; // null: not skinned
@@ -272,9 +297,64 @@ public:
     // a mesh file beside it (drawn whole, one look: its file's busiest material's).
     static constexpr std::string_view k_assembly_extension = ".assembly";
     static bool is_assembly_file(std::string_view path); // by its ending, in any case, with or without "|<material>"
+    // A box to be cut to break, no file behind it: "@box/<width>x<height>x<depth>" in whole
+    // millimetres, middle at its origin, a cube entity's uvs. What a cube of glass or a mirror
+    // shatters from (make_breakable), so its shards have its real thickness however it is stretched.
+    static constexpr std::string_view k_box_prefix = "@box/";
+    static std::string box_path(const Vec3& size); // (each side 1 mm to 10 km)
+    static std::optional<Vec3> box_size(std::string_view path); // metres
     // What draws a choppable assembly cut ("<assembly path>#chop/<open, top, stump, stump_face,
     // top_face, bark<stage> or wood<stage>>"): made with the assembly, never asked for by hand.
     static constexpr std::string_view k_chop_marker = "#chop/";
+    // One piece of a mesh file cut to break (geometry/fracture.h): "<file>#cut/<style>/<pieces>/
+    // <under>/<seed>/<stamp>/<piece>", the piece's mesh about its own middle (CutMade::Piece::
+    // middle), its cut faces of a material of their own named "Inside <its busiest>". The stamp is
+    // of the file's triangles and the cutter's version, so a piece never comes from another cut
+    // than its kit was made of: a file exported anew is another cut (recut_kits makes the kit again).
+    // Made by a breakable kit from a file (create_kit), never asked for by hand.
+    static constexpr std::string_view k_cut_marker = world::k_cut_mesh_marker;
+    struct CutAsk {
+        std::string file; // normalised
+        geometry::BreakStyle style = geometry::BreakStyle::chunks;
+        u32 pieces = 0;
+        u32 under = 0;
+        u32 seed = 0;
+        u64 stamp = 0; // 0: of the file as it is now
+        bool operator==(const CutAsk&) const = default;
+    };
+    // The ask in a piece's path, if it is one.
+    static std::optional<CutAsk> cut_ask(std::string_view path);
+    struct CutMade {
+        struct Piece {
+            u32 parent = 0xFFFFFFFFu; // the first-level piece it was cut from
+            u32 level = 1;
+            Vec3 middle;              // where its mesh's own origin is, in the file's frame
+            std::vector<Vec3> hull;   // its collision about `middle`, as world::KitPiece's hull
+            std::vector<u32> hull_parts;
+            u16 material = 0;         // the file's material most of its outside has (its parent's, with none)
+            // Its mesh about `middle`, ready to draw: whole, and each material's triangles (the
+            // file's material, one past them the cut faces', or none), most triangles first.
+            geometry::ClusterMesh clusters;
+            struct Part {
+                u16 material = 0;
+                u32 triangles = 0;
+                geometry::ClusterMesh clusters; // empty with one part only: the whole is it
+            };
+            std::vector<Part> parts;
+        };
+        CutAsk ask;
+        std::vector<Piece> pieces;
+        u32 open_pieces = 0; // left open (a mesh with holes)
+        std::shared_ptr<const geometry::ImportResult> source; // the file as read
+    };
+    static std::string cut_path(const CutAsk& ask, u32 piece);
+    // Cuts a file's mesh as asked, or reads the cut back from the disk where one like it was made
+    // (cluster_cache.h's folder) (kept until forget_cuts: its pieces' imports that follow use it;
+    // `fresh` reads the file again). Null with why (a stamp that is not the file's: it has changed).
+    std::shared_ptr<const CutMade> cut(const CutAsk& ask, bool fresh, std::string& error);
+    // The stamp a cut of the file as it is now has; 0 if it cannot be read.
+    u64 cut_stamp(const std::string& file);
+    static void forget_cuts();
 
     // Without a renderer (tests), meshes are imported and measured only.
     // `clusters`: the folder big meshes' built clusters are kept in (cluster_cache.h); empty: none kept.

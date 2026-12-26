@@ -144,7 +144,7 @@ void cs_fog_light(uint3 id : SV_DispatchThreadID) {
             const float ds = to - from;
             const float t = from + 0.5 * ds;
             const float3 p = eye + dir * t;
-            const float fog = fog_density_at(s, p.y);
+            const float fog = fog_density_at(s, p);
             // The dust thins out as the haze does past 3 km over the weather's ground level (a scene
             // on high ground keeps its dust): from tens of km up the same dust as on the ground lit
             // the black of space a tan haze.
@@ -178,7 +178,9 @@ void cs_fog_light(uint3 id : SV_DispatchThreadID) {
             light += in_light * through;
             depth += fog * ds;
             clear_depth += fog_here * ds;
-            inside = saturate(1.0 - clear_depth / max(depth, 1e-9));
+            // (No fog met yet: none of it is in a room. A weather zone's, met further on, is measured
+            // a little otherwise by zone_fog_at, which would then lose what it has before that.)
+            inside = depth > 1e-9 ? saturate(1.0 - clear_depth / depth) : 0.0;
         }
         from = to;
         const uint2 at = uint2(k * k_fog_light_width + id.x, id.y);

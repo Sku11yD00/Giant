@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <span>
 #include <optional>
 #include <string>
 #include <vector>
@@ -92,6 +93,11 @@ public:
     // size unless the screen is high-DPI.
     u32 point_width() const;
     u32 point_height() const;
+    // How much bigger than its points the system asks text to be drawn on this window's screen: its
+    // display scaling on Windows and X11 (1.5 at 150%, where points are pixels), 1 where the points hold it already.
+    float point_scale() const;
+    // The same from the system's text scale in pixels and the pixels a point has (0: not known, so 1).
+    static float point_scale(float display_scale, float pixel_density);
 
     // True once after the drawable size changed; the swap chain should resize.
     bool take_resized();
@@ -114,6 +120,15 @@ public:
     bool wait_events(i32 timeout_ms);
 
     NativeWindow native() const;
+
+    // Shows a picture drawn by the processor, pixel_width() x pixel_height() of 0x00RRGGBB, rows top to
+    // bottom: for before a swap chain shows its first frame (after it, the system shows that one's
+    // alone). False when it cannot, or the size is another. end_pixels gives its memory back.
+    bool show_pixels(std::span<const u32> pixels, u32 width, u32 height);
+    void end_pixels();
+
+    // Off the screen for good, before the program ends (letting go of the device can take seconds).
+    void hide();
 
     // Asks the OS to resize (in points) or minimise the window. The change arrives as an
     // event in the next poll_events (used by tests and the editor's layouts).

@@ -7,6 +7,7 @@
 // are open, the layout and the UI's size are view state.
 #pragma once
 
+#include "dock_layout.h"
 #include "../chat.h"
 #include "../editor_commands.h"
 #include "../people_list.h"
@@ -62,6 +63,7 @@ private:
     void draw_lighting();
     void draw_look(); // the tone mapper and its look, changed live
     void draw_weather();
+    void draw_weather_zones();
     void draw_clock();
     void draw_terrain_brush(); // the viewport brush's settings (EditorState::brush)
     void draw_terrain_layers(); // the ground's layers (set_terrain_layers)
@@ -80,6 +82,9 @@ private:
     void draw_mods_scripts_request(); // whether a mod's scripts may run (EditorState::mods_scripts_request)
     void draw_scripts_request();      // whether a script file may be loaded (EditorState::scripts_request)
     void draw_chat_request(const ChatGate::Request& request); // whether Claude may run a command that changes something
+    // Keeps the docked places in proportion to the window and the text (ui/dock_layout.h). `kept`: what a
+    // layout from before that was made for, on its first frame.
+    void follow_window(unsigned int dockspace_id, const DockFrame& kept);
     void build_default_layout(unsigned int dockspace_id);
     // Runs a command from the UI; failures are logged for the person to see.
     void run(const char* command, const ai::Json& args = ai::Json::object(), u64 merge_group = 0);
@@ -113,6 +118,7 @@ private:
     u64 m_gpu_rows_frame = 0;
     bool m_show_demo = false;
     bool m_layout_built = false;
+    DockFollower m_dock_follower; // sizes the docked places anew when the window or the UI's size changes
     u64 m_kept_signature = 0;
     bool m_save_as = false;
     std::array<char, 1024> m_world_folder{}; // "Save as a new world"'s folder

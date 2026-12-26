@@ -291,7 +291,7 @@ GIANT_TEST("scene cells: copies share one material and keep tones of their own, 
     GIANT_CHECK(now.size() == 5);
     if (now.size() != 5) return;
     GIANT_CHECK(now[0].material == now[1].material && now[1].material == now[2].material);
-    GIANT_CHECK(c.frame.materials[now[0].material].copy_tone == 0.08f);  // brick's
+    GIANT_CHECK(c.frame.materials[now[0].material].copy_tone == 0.03f);  // brick's
     GIANT_CHECK(c.frame.materials[now[3].material].copy_tone == 0.1f);  // a plain piece's
     std::vector<u32> seeds;
     for (const render::Instance& i : now) seeds.push_back(i.seed);
@@ -337,7 +337,7 @@ GIANT_TEST("scene cells: grime's blotches are automatic by surface; what can mov
     if (now.size() != 3) return;
     const render::Material& w = c.frame.materials[now[0].material];
     const render::Material& k = c.frame.materials[now[1].material];
-    GIANT_CHECK(w.grime_noise == 0.35f && w.grime_noise_size == 4.0f);
+    GIANT_CHECK(w.grime_noise == 0.25f && w.grime_noise_size == 4.0f);
     GIANT_CHECK(k.grime_noise == 0.15f && k.grime_noise_size == 1.5f);
     GIANT_CHECK(now[0].blotches == render::Blotches::world && now[1].blotches == render::Blotches::own &&
                 now[2].blotches == render::Blotches::own);
@@ -396,7 +396,7 @@ GIANT_TEST("scene cells: a kit's piece given other grime or another surface is d
         const std::vector<render::Instance> now = c.live();
         return now.size() == 1 ? c.frame.materials[now[0].material].grime_noise : -1.0f;
     };
-    GIANT_CHECK(noise() == 0.35f);
+    GIANT_CHECK(noise() == 0.25f);
     c.scene.kits[0].pieces[0].material.surface = world::Surface::wood;
     GIANT_CHECK(noise() == 0.15f);
     c.scene.kits[0].pieces[0].material.grime.noise = 0.0f;
@@ -735,8 +735,8 @@ GIANT_TEST("scene cells: a mesh in parts draws one instance a part, and all of t
     c.scene.modify(id)->material.surface = world::Surface::brick;
     c.build();
     std::vector<render::Instance> brick = c.live();
-    GIANT_CHECK(brick.size() == 3 && c.frame.materials[brick[0].material].copy_tone == 0.08f &&
-                c.frame.materials[brick[1].material].copy_tone == 0.08f && c.frame.materials[brick[2].material].copy_tone == 0.1f);
+    GIANT_CHECK(brick.size() == 3 && c.frame.materials[brick[0].material].copy_tone == 0.03f &&
+                c.frame.materials[brick[1].material].copy_tone == 0.03f && c.frame.materials[brick[2].material].copy_tone == 0.1f);
     c.scene.modify(id)->material.grime.copy_tone = 0.0f;
     c.build();
     brick = c.live();
@@ -888,6 +888,11 @@ GIANT_TEST("mesh parts: triangles with no material are a part of their own; more
     };
     const MeshLibrary::Loaded most = many(32);
     GIANT_CHECK(most.mesh != nullptr && most.mesh->parts.size() == 32 && most.mesh->file_materials == 32);
+    // Scattered in parts up to eight; more is the whole mesh with one look, one instance a copy.
+    GIANT_CHECK(most.mesh != nullptr && most.mesh->scattered_parts == 0 && most.mesh->whole_material);
+    const MeshLibrary::Loaded eight = many(8), nine = many(9);
+    GIANT_CHECK(eight.mesh != nullptr && eight.mesh->scattered_parts == 8);
+    GIANT_CHECK(nine.mesh != nullptr && nine.mesh->parts.size() == 9 && nine.mesh->scattered_parts == 0);
     // Materials with no names: every part still has a name of its own.
     const MeshLibrary::Loaded unnamed = many_named("unnamed", {nullptr, nullptr, nullptr});
     GIANT_CHECK(unnamed.mesh != nullptr && unnamed.mesh->parts.size() == 3);

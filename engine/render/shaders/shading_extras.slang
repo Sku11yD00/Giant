@@ -70,7 +70,7 @@ struct Extras {
     uint bounce;
     uint bounce_on;
     uint sun;    // the sun's shadows from their own pass (two floats' bits)
-    uint sun_on; // 0: no such pass: looked up here, or full sun with no shadows (resolve.slang's g_lean)
+    uint sun_on; // 0: no such pass, with no shadows: full sun
     // A mirror (planar reflections, src/mirror.h): the mirrored view's light,
     // which the reflector's own pixels show (planar_on 0: none; 1: a
     // mirror, shading's; 2: water's surface, the water pass's).
@@ -451,21 +451,42 @@ float3 clouds_and_fog(Sky s, float3 color, float3 dir, float distance, uint2 pix
     color = color * air.through +
             air.light * (1.0 - air_unlit(s, shaft.a, saturate(s.fog_light_far / max(distance, 1.0)), distance));
     const float air_through = (air.through.r + air.through.g + air.through.b) * (1.0 / 3.0);
-    // (Without the fog that would be in closed rooms: they are clear.)
-    const float cleared = sheltered_fog(s, pixel, distance, s.shelter.w >= 0.0 ? fog_transmittance(s, dir, min(distance, shelter_reach(s))) : 1.0);
-    const float t = min(fog_transmittance(s, dir, min(distance, 30000.0)) * cleared, 1.0);
-    float air_lit = 1.0; // (under the ground: how much of the haze's light there is)
-    if (s.under != 0.0) {
-        const float by_reach = 1.0 - min(fog_transmittance(s, dir, min(distance, max(s.fog_light_far, 1.0))) * cleared, 1.0);
-        air_lit = 1.0 - air_unlit(s, shaft.a, saturate(by_reach / max(1.0 - t, 1e-5)), distance);
-    }
-    const float3 fog = fog_color(s, dir) * air_lit;
+    const float3 fog = fog_color(s, dir);
     const bool shaded = shaft.a < 0.9999;
     const float shade = shaded ? fog_sun_share(s) * (1.0 - shaft.a) : 0.0;
-    const float reach_t = shaded ? min(fog_transmittance(s, dir, min(distance, s.fog_light_far)) * cleared, 1.0) : 1.0;
     float fog_lit; // (the share of the fog's light that is not in a storm's shade)
     const float4 cloud = clouds_at(s, pixel, distance, first, cloud_end, fog_lit);
-    color = color * t + fog * ((1.0 - t - shade * (1.0 - reach_t)) * fog_lit);
+    const float near_reach = min(min(first, distance), s.fog_light_far);
+    const float reach = min(distance, shelter_reach(s)); // (fog_light_far's, where there is one)
+    const bool before = shaded && cloud.a < 0.9999;
+    const bool reached = shaded || s.shelter.w >= 0.0 || s.under != 0.0;
+    float near_reach_t = 1.0;
+    float reach_t = 1.0;
+    float t = 1.0;
+    float3 fog_light;
+    [branch] if (s.zone_count == 0u) {
+        near_reach_t = before ? fog_plain(s, dir, near_reach) : 1.0;
+        reach_t = reached ? fog_plain(s, dir, reach) : 1.0;
+        t = fog_plain(s, dir, min(distance, 30000.0));
+        fog_light = fog * (1.0 - t);
+    } else {
+        const float2 uv = (float2(pixel) + 0.5) / max(s.full_size, float2(1.0, 1.0));
+        near_reach_t = before ? zone_fog_at(s, uv, dir, near_reach).x : 1.0;
+        reach_t = reached ? zone_fog_at(s, uv, dir, reach).x : 1.0;
+        const float3 seen = zone_fog_at(s, uv, dir, distance);
+        t = seen.x;
+        fog_light = fog_light_to(s, dir, seen, fog);
+    }
+    // (Without the fog that would be in closed rooms, the scene's or a weather zone's: they are clear.)
+    const float cleared = sheltered_fog(s, pixel, distance, reach_t);
+    const float clear_t = min(t * cleared, 1.0);
+    fog_light *= t < 1.0 ? saturate((1.0 - clear_t) / max(1.0 - t, 1e-6)) : 1.0;
+    t = clear_t;
+    reach_t = min(reach_t * cleared, 1.0);
+    near_reach_t = min(near_reach_t * cleared, 1.0);
+    // (Under the ground: how much of the haze's light there is.)
+    const float air_lit = s.under != 0.0 ? 1.0 - air_unlit(s, shaft.a, saturate((1.0 - reach_t) / max(1.0 - t, 1e-5)), distance) : 1.0;
+    color = color * t + max(fog_light - fog * (shade * (1.0 - reach_t)), float3(0.0, 0.0, 0.0)) * (air_lit * fog_lit);
     if (fog_lit < 0.9999 && t < 0.9999) {
         color += fog_shade_color(s, dir) * (air_lit * (1.0 - t) * (1.0 - fog_lit));
     }
@@ -483,8 +504,7 @@ float3 clouds_and_fog(Sky s, float3 color, float3 dir, float distance, uint2 pix
     if (shaded) {
         // (The fog before the clouds darker by the share of it the sun does not reach, as the
         // fog over the scene beside them is: the light shafts.)
-        const float near_reach_t = min(fog_transmittance(s, dir, min(first, s.fog_light_far)) * cleared, 1.0);
-        color = max(color - fog * (shade * (1.0 - near_reach_t) * (1.0 - cloud.a) * fog_lit), float3(0.0, 0.0, 0.0));
+        color = max(color - fog * (shade * (1.0 - near_reach_t) * (1.0 - cloud.a) * (air_lit * fog_lit)), float3(0.0, 0.0, 0.0));
     }
     return color + shaft.rgb;
 }
@@ -504,7 +524,9 @@ float3 under_sky(Sky s, float3 color, float3 dir, float distance, uint2 pixel, o
     float cloud_through;
     color = clouds_and_fog(s, color, dir, distance, pixel, through, first, cloud_end, cloud_through);
     if (bolt) {
-        color = rainbow(s, color, dir, min(distance, first));
+        // (What falls in a weather zone may begin at the camera, and the bow stands on it: with
+        // zones, as far as the clouds' end.)
+        color = rainbow(s, color, dir, min(distance, s.zone_count > 0u ? cloud_end : first));
         color += bolt_glow(s, dir, distance, first, cloud_end, cloud_through);
     }
     return apply_falling(s, color, dir, distance);
@@ -551,7 +573,9 @@ float3 under_sky_lit(Sky s, Extras e, Frame f, float3 color, float3 dir, float d
     float cloud_through;
     color = clouds_and_fog(s, color, dir, distance, pixel, through, first, cloud_end, cloud_through);
     if (bolt) {
-        color = rainbow(s, color, dir, min(distance, first));
+        // (What falls in a weather zone may begin at the camera, and the bow stands on it: with
+        // zones, as far as the clouds' end.)
+        color = rainbow(s, color, dir, min(distance, s.zone_count > 0u ? cloud_end : first));
         color += bolt_glow(s, dir, distance, first, cloud_end, cloud_through);
     }
     const Falling drops = falling_drops(s, color, dir, distance);
