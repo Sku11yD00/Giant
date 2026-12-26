@@ -5,7 +5,6 @@
 #include "giant_test.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <map>
 #include <random>
@@ -787,9 +786,9 @@ GIANT_TEST("mesh shapes stress: thousands held back while thousands of meshes ar
     std::vector<double> took;
     for (int k = 0; k < 80; ++k) {
         const world::SceneChanges c = scene.take_changes();
-        const auto from = std::chrono::steady_clock::now();
+        const giant::test::Work from;
         follow.sync(scene, c.ids, c.all);
-        if (k >= 40) took.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
+        if (k >= 40) took.push_back(from.ms());
     }
     std::sort(took.begin(), took.end());
     int held = 0;

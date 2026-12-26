@@ -9,7 +9,6 @@
 
 #include "giant_test.h"
 
-#include <chrono>
 #include <cstdio>
 #include <cmath>
 #include <random>
@@ -378,20 +377,20 @@ GIANT_TEST("grid snap stress: a street of 20,000 walls and 2,000 kits of 40 piec
     const std::optional<WorldBox> box = entity_box(f.state.scene, &f.meshes, e);
     const world::EntityId skip[1] = {id};
     // Gathered where the drag reaches the last row (the whole scene is walked once: its cost is the drag's start).
-    const auto start = std::chrono::steady_clock::now();
+    const giant::test::Work start;
     const SnapNeighbours n = snap_neighbours(f.state.scene, &f.meshes, moved(*box, {-18.0, 0.0, -0.2}), k_snap_gather_radius, skip);
-    const double gather_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    const double gather_ms = start.ms();
     GIANT_CHECK(n.size() > 0 && n.size() < 200);
     // A thousand frames of dragging beside the off-grid row with the hand's wobble: flush with it every time.
     std::mt19937 rng(7);
     std::uniform_real_distribution<double> jitter(-0.04, 0.04);
-    const auto drag_start = std::chrono::steady_clock::now();
+    const giant::test::Work drag_start;
     for (int k = 0; k < 1000; ++k) {
         const DVec3 to{402.13 + jitter(rng), 1.5 + jitter(rng), 400.1 + jitter(rng)};
         const DVec3 p = snapped_position(tool, box, e.transform.position, to, {true, true, true}, &n);
         GIANT_CHECK(near(p, {402.13, 1.5, 400.1}, 1e-6));
     }
-    const double drag_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - drag_start).count();
+    const double drag_ms = drag_start.ms();
     // 10,000 kits and walls lined up in one command.
     Json ids = Json::array();
     usize kits_taken = 0, walls_taken = 0;
@@ -406,9 +405,9 @@ GIANT_TEST("grid snap stress: a street of 20,000 walls and 2,000 kits of 40 piec
         }
     }
     GIANT_CHECK(ids.size() == 10000);
-    const auto snap_start = std::chrono::steady_clock::now();
+    const giant::test::Work snap_start;
     const ai::CommandResult r = f.run("snap_to_grid", {{"ids", ids}});
-    const double snap_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - snap_start).count();
+    const double snap_ms = snap_start.ms();
     GIANT_CHECK(r.ok);
     std::printf("  gather %.1f ms (%zu boxes), a drag frame %.4f ms, snap_to_grid of %zu %.0f ms\n", gather_ms, n.size(),
                 drag_ms / 1000.0, ids.size(), snap_ms);

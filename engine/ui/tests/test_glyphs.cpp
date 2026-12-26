@@ -238,19 +238,31 @@ GIANT_TEST("ui glyphs stress: thousands over the pages, none over another; full;
         const char32_t shown = next_code_point(text, last);
         (void)font->glyph(shown);
         GIANT_CHECK(font->wanted() == asked + 1 && font->shown_to_come() == 2);
+        {
+            // (Among the first handed to be made: told by what is taken, not by which worker is done first.)
+            const std::unique_ptr<Font> like = new_font();
+            GlyphMaker same(jobs);
+            same.set_files(*like, {{boxes, 0}});
+            GlyphMaker::want(*like, text);
+            (void)like->glyph(U'Ж');
+            (void)like->glyph(shown);
+            std::vector<char32_t> first;
+            like->take_wanted(first, 2);
+            std::sort(first.begin(), first.end());
+            GIANT_CHECK(first.size() == 2 && first[0] == U'Ж' && first[1] == shown && like->shown_to_come() == 2);
+        }
         double worst = 0.0;
-        int shown_at = -1, frames = 0;
+        int frames = 0;
         for (; maker.busy(*font) && frames < 200000; ++frames) {
-            const auto from = std::chrono::steady_clock::now();
+            const giant::test::Work from;
             maker.update(*font);
-            worst = std::max(worst, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
+            worst = std::max(worst, from.ms());
             gpu.take(*font);
-            if (shown_at < 0 && font->has(U'Ж') && font->has(shown)) shown_at = static_cast<int>(font->put_count());
             std::this_thread::sleep_for(std::chrono::microseconds(300));
         }
         std::printf("    %zu glyphs on %zu pages in %d frames, a frame at most %.2f ms\n", font->put_count(), font->pages().size(), frames, worst);
         GIANT_CHECK(font->put_count() == asked + 1 && font->missing_count() == 0 && font->no_room_count() == 0);
-        GIANT_CHECK(font->shown_to_come() == 0 && shown_at >= 0 && shown_at <= static_cast<int>(GlyphMaker::k_batch * GlyphMaker::k_most_jobs));
+        GIANT_CHECK(font->shown_to_come() == 0 && font->has(U'Ж') && font->has(shown));
         GIANT_CHECK(gpu.same(*font));
         // None over another, all within their page.
         const auto apart = [&] {

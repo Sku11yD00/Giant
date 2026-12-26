@@ -5,7 +5,6 @@
 #include "giant_test.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -300,9 +299,9 @@ GIANT_TEST("nav solids: a tile of very many triangles is built in good time") {
     }
     usize triangles = 0;
     for (const Obstacle& o : all) triangles += static_cast<const Mesh&>(*o.solid).corners.size() / 3;
-    const auto start = std::chrono::steady_clock::now();
+    const giant::test::Work start;
     const NavTile tile = build_tile({0, 0}, t, all, {});
-    const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+    const double ms = start.ms();
     std::printf("  %zu triangles, %u of %u samples walked, %zu asides, %.1f ms\n", triangles, tile.walkable_count, k_nav_side * k_nav_side, tile.asides.size(), ms);
     GIANT_CHECK(tile.walkable_count > 6000);
 #ifdef NDEBUG

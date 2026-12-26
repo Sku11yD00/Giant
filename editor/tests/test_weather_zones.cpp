@@ -9,7 +9,6 @@
 
 #include "giant/world/weather.h"
 
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <random>
@@ -404,9 +403,9 @@ GIANT_TEST("weather zones: thousands of random orders, jumps and steps leave a w
     }
     // The most zones there can be, all over the view: a frame's worth of them.
     for (usize i = 0; i < world::k_max_weather_zones; ++i) (void)f.run("set_weather_zone", {{"name", "most" + std::to_string(i)}, {"preset", "snow"}});
-    const auto start = std::chrono::steady_clock::now();
+    const giant::test::Work start;
     f.steps(1000, 0.01);
-    const double us = std::chrono::duration<double, std::micro>(std::chrono::steady_clock::now() - start).count() / 1000.0;
+    const double us = start.us() / 1000.0;
     std::printf("weather zones: %zu cost %.1f us a frame\n", f.weather.zones().size(), us);
     GIANT_CHECK(us < 3000.0); // (a debug build with checks on a busy machine: tens to hundreds)
 }

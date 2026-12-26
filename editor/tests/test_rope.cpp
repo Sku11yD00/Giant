@@ -20,7 +20,6 @@
 #include "giant/world/prefab.h"
 #include "giant/world/scene.h"
 
-#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <random>
@@ -814,9 +813,9 @@ GIANT_TEST("rope: solids refused for want of room are taken once there is room")
     world::Scene& scene = f.state.scene;
     // (Followed without drawing: thirty thousand cubes drawn by the null renderer would take the test's time.)
     const auto follow = [&] {
-        const auto t0 = std::chrono::steady_clock::now();
+        const giant::test::Work t0;
         f.ropes->follow(scene, scene.take_changes());
-        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        return t0.ms();
     };
     scene.kits.push_back(house("house", 35.0f));
     // More fixed cubes than are kept, then a house: the last cubes and the house's pieces are refused.
@@ -870,9 +869,9 @@ GIANT_TEST("rope: a kit of thousands of pieces costs little to follow: placed, e
     Fixture f;
     world::Scene& scene = f.state.scene;
     const auto follow = [&] {
-        const auto t0 = std::chrono::steady_clock::now();
+        const giant::test::Work t0;
         f.ropes->follow(scene, scene.take_changes());
-        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        return t0.ms();
     };
     // (The kits are watched only while there are ropes.)
     world::Entity r;
@@ -1897,9 +1896,9 @@ GIANT_TEST("rope ties stress: 1,001 instances of a prefab with a tied rope: unpa
     std::vector<world::EntityId> ropes{rope};
     for (int k = 0; k < 1000; ++k) ropes.push_back(f.run("place_prefab", {{"name", "h"}, {"position", {k % 40, 60, 9 + k / 40}}}).value["ids"][1].get<world::EntityId>());
     const auto took = [](const auto& does) {
-        const auto t0 = std::chrono::steady_clock::now();
+        const giant::test::Work t0;
         does();
-        return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        return t0.ms();
     };
     const double copied = took([&] { GIANT_CHECK(f.run("duplicate_entities", {{"ids", ropes}}).ok); });
     GIANT_CHECK(f.commands.undo());
@@ -1994,9 +1993,9 @@ GIANT_TEST("rope ties stress: a yard of crates on ropes edited, copied, deleted,
             prune();
             if (ropes.empty()) rope();
         }
-        const auto t0 = std::chrono::steady_clock::now();
+        const giant::test::Work t0;
         f.tick();
-        const double took = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+        const double took = t0.ms();
         ms += took;
         slowest = std::max(slowest, took);
         most_tethers = std::max(most_tethers, f.physics.world().tether_count());

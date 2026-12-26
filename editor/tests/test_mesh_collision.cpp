@@ -308,14 +308,15 @@ GIANT_TEST("mesh collision: a cave of very many triangles is as it is drawn, mad
     double longest = 0.0;
     int frames = 0;
     while (f.shapes->stats().waiting != 0 && frames < 60000) {
-        const auto start = std::chrono::steady_clock::now();
+        const giant::test::Work start;
         f.physics.update(f.state.scene, {}, 0.0);
-        longest = std::max(longest, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count());
+        longest = std::max(longest, start.ms());
         ++frames;
         std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
     f.physics.update(f.state.scene, {}, 0.0);
     const MeshCollision::Stats s = f.shapes->stats();
+    GIANT_CHECK(frames > 1); // (went on while it was made)
     GIANT_CHECK(s.shapes == 1 && s.failed == 0 && s.triangles > 20000 && s.triangles <= MeshCollision::k_exact_triangles);
     // From its middle outward, everywhere: the wall is where it is drawn, and its two ends are open.
     std::mt19937 rng(5);
@@ -585,9 +586,9 @@ GIANT_TEST("mesh collision: thousands of detailed things come and go with nothin
     int frames = 0;
     const auto frame = [&](double dt) {
         const world::SceneChanges changed = f.state.scene.take_changes();
-        const auto start = std::chrono::steady_clock::now();
+        const giant::test::Work start;
         f.physics.update(f.state.scene, changed, dt);
-        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        const double ms = start.ms();
         longest = std::max(longest, ms);
         all += ms;
         ++frames;
