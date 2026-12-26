@@ -17,7 +17,7 @@
 //   physics.step(1.0);                     // walked 1.5 m along x
 //
 // Time moves in fixed steps of 1/60 s (the same result at any frame rate),
-// each spread over the job system's workers; step() runs as many as the
+// each spread over the job system's workers where there is enough to do; step() runs as many as the
 // time given holds, at most `max_steps_per_call` (fewer when steps are slow
 // and most of the frame: step_budget_ms, step_budget_share), and keeps the
 // remainder.
@@ -317,6 +317,14 @@ struct PhysicsSettings {
     Vec3 gravity{0.0f, -9.81f, 0.0f};
     // Hits under this (N s) are not reported (resting, rolling, a nudge).
     float min_hit_impulse = 50.0f;
+    // With no more bodies awake than this (characters' too) a step runs on the thread that calls step():
+    // waking the workers for so little takes longer than the work (one crate: 80 microseconds instead of
+    // 10), and takes them from what else they do. Wakes a step more than that (a heap struck), the rest of
+    // it is shared out at once. What comes out is the same either way. 0: always shared out.
+    u32 alone_up_to = 64;
+    // Three steps in a row that take longer than this alone (ms; few bodies, but costly ones) have the
+    // next two seconds' shared out. 0: however long they take.
+    double alone_ms = 0.4;
 };
 
 struct PhysicsStats {
@@ -324,6 +332,7 @@ struct PhysicsStats {
     u32 characters = 0;
     u32 active = 0;  // dynamic and kinematic bodies awake
     u64 steps = 0;   // fixed steps run since made
+    u64 alone_steps = 0; // of them, those run wholly on the calling thread (PhysicsSettings::alone_up_to)
     u32 dropped = 0; // steps a step() call left out (over max_steps_per_call or step_budget_ms), in all
     double last_step_ms = 0.0; // CPU time of the last step() call
     u64 fallen = 0;  // dynamic bodies that fell out of the world and were let lie (fall_floor), in all
@@ -490,7 +499,7 @@ struct RagdollBoneOf {
 
 class PhysicsWorld {
 public:
-    // Steps run on `jobs` (which must outlive the world).
+    // Steps are shared out on `jobs` (which must outlive the world).
     explicit PhysicsWorld(JobSystem& jobs, const PhysicsSettings& settings = {});
     ~PhysicsWorld();
     PhysicsWorld(const PhysicsWorld&) = delete;

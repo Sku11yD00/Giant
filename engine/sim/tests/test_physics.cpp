@@ -139,6 +139,90 @@ GIANT_TEST("physics: fixed steps: one long call or many short ones run the same 
     GIANT_CHECK(a.step(10.0) == 4 && a.stats().dropped > 500);
 }
 
+GIANT_TEST("physics: a step with little awake runs on the calling thread alone, and comes out the same to the last bit") {
+    JobSystem jobs(3);
+    for (u32 seed = 1; seed <= 8; ++seed) {
+        const auto world = [&](u32 alone_up_to, u64* alone, u64* steps) {
+            u32 state = seed * 2654435761u + 1u;
+            const auto unit = [&state] {
+                state = state * 1664525u + 1013904223u;
+                return static_cast<double>(state >> 8) / 16777216.0;
+            };
+            PhysicsSettings settings;
+            settings.alone_up_to = alone_up_to;
+            settings.alone_ms = 0.0; // (by what is awake alone, however slow the machine)
+            PhysicsWorld w(jobs, settings);
+            w.add(ground_box());
+            std::vector<BodyId> ids;
+            std::vector<double> places;
+            // One by one through the limit and well past it, then all come to rest and are struck again.
+            for (int frame = 0; frame < 300; ++frame) {
+                if (frame < 100) {
+                    BodyDesc b;
+                    b.motion = Motion::dynamic;
+                    b.mass = static_cast<float>(1.0 + 50.0 * unit());
+                    b.position = {4.0 * unit() - 2.0, 1.0 + 3.0 * unit(), 4.0 * unit() - 2.0};
+                    b.linear_velocity = {static_cast<float>(20.0 * unit() - 10.0), 0.0f, 0.0f};
+                    const float size = static_cast<float>(0.1 + 0.4 * unit());
+                    if (frame % 3 == 0) b.parts.push_back({SphereShape{size}, {}, {}, {}});
+                    else b.parts.push_back({BoxShape{{size, 0.3f, 0.2f}}, {}, {}, {}});
+                    ids.push_back(w.add(b));
+                }
+                if (frame >= 200 && frame % 20 == 0) {
+                    const BodyId hit = ids[static_cast<usize>(unit() * static_cast<double>(ids.size()))];
+                    w.add_impulse(hit, {100.0f, 100.0f, 0.0f}, w.state(hit)->position);
+                }
+                w.step(1.0 / 60.0);
+                for (const ContactHit& hit : w.hits()) {
+                    places.insert(places.end(), {static_cast<double>(hit.a), static_cast<double>(hit.b), static_cast<double>(hit.impulse), hit.point.x, hit.point.y});
+                }
+            }
+            for (const BodyId id : ids) {
+                const BodyState at = *w.state(id);
+                places.insert(places.end(), {at.position.x, at.position.y, at.position.z, static_cast<double>(at.linear_velocity.x), static_cast<double>(at.rotation.w)});
+            }
+            *alone = w.stats().alone_steps;
+            *steps = w.stats().steps;
+            return places;
+        };
+        u64 never = 0, always = 0, some = 0, steps = 0;
+        const std::vector<double> shared = world(0, &never, &steps);
+        const std::vector<double> by_one = world(1000000, &always, &steps);
+        const std::vector<double> usual = world(PhysicsSettings{}.alone_up_to, &some, &steps);
+        GIANT_CHECK(shared == by_one && shared == usual);
+        GIANT_CHECK(never == 0 && always == steps && some > 0 && some < steps);
+    }
+    // At rest it is alone; a heap woken by a blow is shared out within that step, and few things that cost
+    // much (here: any step at all) are shared out after three.
+    PhysicsWorld w(jobs, PhysicsSettings{.alone_ms = 0.0});
+    w.add(ground_box());
+    std::vector<std::vector<BodyId>> heap(1);
+    for (int i = 0; i < 200; ++i) heap[0].push_back(w.add(crate({1.0 * (i % 20), 0.5, 1.0 * (i / 20)})));
+    w.step(1.0 / 60.0);
+    GIANT_CHECK(w.stats().alone_steps == 0);
+    w.rest(heap);
+    for (int i = 0; i < 5; ++i) w.step(1.0 / 60.0);
+    GIANT_CHECK(w.stats().active == 0 && w.stats().alone_steps == 5);
+    BodyDesc ball;
+    ball.motion = Motion::dynamic;
+    ball.mass = 500.0f;
+    ball.position = {10.0, 1.6, 5.0};
+    ball.linear_velocity = {0.0f, -10.0f, 0.0f};
+    ball.parts.push_back({SphereShape{0.4f}, {}, {}, {}});
+    w.add(ball);
+    u64 before = w.stats().alone_steps;
+    while (w.stats().active <= 64 && w.stats().steps < 100) {
+        before = w.stats().alone_steps;
+        w.step(1.0 / 60.0);
+    }
+    GIANT_CHECK(w.stats().active > 64 && w.stats().alone_steps == before);
+    PhysicsWorld costly(jobs, PhysicsSettings{.alone_ms = 1e-9});
+    costly.add(ground_box());
+    costly.add(crate({0.0, 3.0, 0.0}));
+    for (int i = 0; i < 100; ++i) costly.step(1.0 / 60.0);
+    GIANT_CHECK(costly.stats().alone_steps == 3);
+}
+
 GIANT_TEST("physics: with a step budget, slow steps run fewer a call (the world slows down, frames do not grow)") {
     JobSystem jobs(2);
     PhysicsSettings settings;

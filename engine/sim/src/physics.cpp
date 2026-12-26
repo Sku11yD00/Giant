@@ -132,10 +132,15 @@ public:
 
 // --- Jolt's jobs on our job system --------------------------------------------
 
+u32 awake(const JPH::PhysicsSystem& system) {
+    return system.GetNumActiveBodies(JPH::EBodyType::RigidBody) + system.GetNumActiveBodies(JPH::EBodyType::SoftBody);
+}
+
 class JoltJobs final : public JPH::JobSystemWithBarrier {
 public:
     explicit JoltJobs(giant::JobSystem& jobs) : JPH::JobSystemWithBarrier(JPH::cMaxPhysicsBarriers), m_jobs(jobs) {
         m_free.Init(JPH::cMaxPhysicsJobs, JPH::cMaxPhysicsJobs);
+        m_held.reserve(JPH::cMaxPhysicsJobs);
     }
     ~JoltJobs() override { m_jobs.wait(m_group); }
     giant::JobSystem& jobs() const { return m_jobs; }
@@ -147,6 +152,33 @@ public:
     // to it. Called after each step, so busy workers can never let those
     // pile up across steps and run the free list out.
     void drain() { m_jobs.wait(m_group); }
+
+    // The next step begins on the calling thread alone: its jobs are not handed out but run by the barrier as
+    // it waits for them.
+    void begin_alone(const JPH::PhysicsSystem& system, u32 at_most) {
+        m_system = &system;
+        m_at_most = at_most;
+        m_alone.store(true, std::memory_order_relaxed);
+    }
+    // A body was woken during a step. With more than `at_most` awake (what a blow wakes, a whole heap, is met
+    // and solved in that same step) it is shared out after all: the jobs to come, and those held so far, as
+    // Jolt counts them as at work and makes no others in their place.
+    void woke() {
+        // (Alone, only the calling thread is here; shared out, the workers are, and find it so.)
+        if (!m_alone.load(std::memory_order_relaxed) || awake(*m_system) <= m_at_most) return;
+        m_alone.store(false, std::memory_order_relaxed);
+        for (Job* const held : m_held) {
+            submit(held);
+            held->Release();
+        }
+        m_held.clear();
+    }
+    // Whether the step stayed on the calling thread. The next is shared out unless begun alone.
+    bool end_alone() {
+        for (Job* const held : m_held) held->Release();
+        m_held.clear();
+        return m_alone.exchange(false, std::memory_order_relaxed);
+    }
 
     int GetMaxConcurrency() const override { return static_cast<int>(m_jobs.worker_count()) + 1; }
 
@@ -163,6 +195,14 @@ public:
 
 protected:
     void QueueJob(Job* job) override {
+        if (!m_alone.load(std::memory_order_relaxed)) {
+            submit(job);
+            return;
+        }
+        job->AddRef(); // (its barrier has it too, and runs it once all it waits for is done)
+        m_held.push_back(job);
+    }
+    void submit(Job* job) {
         job->AddRef();
         m_jobs.submit(m_group, [job] {
             job->Execute(); // a job already run (by a barrier's waiting thread) runs nothing
@@ -179,6 +219,10 @@ private:
     giant::JobSystem& m_jobs;
     WaitGroup m_group;
     Free m_free;
+    const JPH::PhysicsSystem* m_system = nullptr; // while a step runs alone
+    u32 m_at_most = 0;
+    std::vector<Job*> m_held; // so far this step, while it is alone
+    std::atomic<bool> m_alone{false};
 };
 
 // --- Conversions --------------------------------------------------------------
@@ -363,7 +407,7 @@ u32 part_of(const JPH::Body& body, const JPH::SubShapeID& id) {
     return static_cast<const JPH::CompoundShape*>(shape)->GetSubShapeIndexFromID(id, rest);
 }
 
-// Collects hard new contacts during a step (on the physics workers).
+// Collects hard new contacts during a step (on any of the threads it runs on).
 class HitListener final : public JPH::ContactListener {
 public:
     float min_impulse = 50.0f;
@@ -581,6 +625,11 @@ float swim_depth(const CharacterDesc& d) { return std::min(d.swim_depth, 0.75f *
 
 // --- The world ----------------------------------------------------------------
 
+// So many steps in a row the calling thread ran alone took longer than PhysicsSettings::alone_ms: few things
+// are awake, but costly ones, so the next steps are shared out among the workers, then it is tried alone
+// again. (A single long one is a world's first, or a thread put aside for a moment by the system.)
+constexpr u32 k_long_alone = 3;
+constexpr u32 k_shared_steps = 120;
 constexpr JPH::uint k_tether_rounds = 20; // solver rounds where one pulls (heavy things hung from light ones)
 constexpr float k_tether_swing_loss = 0.25f; // a second
 constexpr float k_tether_turn_loss = 1.0f;
@@ -1057,6 +1106,24 @@ struct PhysicsWorld::Impl {
     JPH::PhysicsSystem system;
     double carried = 0.0; // time not yet stepped
     u64 steps = 0;
+    u64 alone_steps = 0;
+    u32 shared_steps = 0; // steps still to be shared out whatever is awake: some were long alone
+    u32 long_alone = 0;   // how many in a row were
+    void alone_took(std::chrono::steady_clock::duration took) {
+        ++alone_steps;
+        long_alone = settings.alone_ms > 0.0 && std::chrono::duration<double, std::milli>(took).count() > settings.alone_ms ? long_alone + 1 : 0;
+        if (long_alone < k_long_alone) return;
+        long_alone = 0;
+        shared_steps = k_shared_steps;
+    }
+    // Whether the step about to run begins as the calling thread's alone. (What it works out is the same either way.)
+    bool step_alone() {
+        if (shared_steps > 0) {
+            --shared_steps;
+            return false;
+        }
+        return settings.alone_up_to > 0 && awake(system) <= settings.alone_up_to;
+    }
     u32 dropped = 0;
     double last_step_ms = 0.0;
     double per_step_ms = 0.0; // the time a step, smoothed over the calls that stepped (step_budget_ms's)
@@ -1781,11 +1848,12 @@ struct PhysicsWorld::Impl {
             middle_kept[w.id.GetIndex()] = static_cast<u32>(middles.size());
         }
     }
-    // Hears of each body woken, on the physics workers, before the step moves it.
+    // Hears of each body woken, on any of the step's threads, before the step moves it.
     struct Woken final : JPH::BodyActivationListener {
-        explicit Woken(const JPH::PhysicsSystem& s) : system(s) {}
+        Woken(const JPH::PhysicsSystem& s, JoltJobs& j) : system(s), jobs(j) {}
         void OnBodyActivated(const JPH::BodyID& id, JPH::uint64) override {
             if (!listening) return;
+            jobs.woke();
             const JPH::Body* b = system.GetBodyLockInterfaceNoLock().TryGetBody(id);
             if (b == nullptr) return;
             const std::lock_guard lock(mutex);
@@ -1794,11 +1862,12 @@ struct PhysicsWorld::Impl {
         }
         void OnBodyDeactivated(const JPH::BodyID&, JPH::uint64) override {}
         const JPH::PhysicsSystem& system;
+        JoltJobs& jobs;
         std::mutex mutex;
         std::vector<Middle> found; // (scratch: a step's)
         bool listening = false;    // (while a step runs)
     };
-    Woken woken{system};
+    Woken woken{system, jobs};
     // What moves as it is told (a giant's hand, a foot, a lift), where it was as the step began.
     struct Mover {
         JPH::BodyID id;
@@ -3947,6 +4016,7 @@ PhysicsWorld::~PhysicsWorld() {
 void PhysicsWorld::clear() {
     auto fresh = std::make_unique<Impl>(m_impl->jobs.jobs(), m_impl->settings);
     fresh->steps = m_impl->steps;
+    fresh->alone_steps = m_impl->alone_steps;
     fresh->dropped = m_impl->dropped;
     fresh->next_character = m_impl->next_character;
     fresh->next_ragdoll = m_impl->next_ragdoll; // (ragdolls themselves go with the old world)
@@ -4720,9 +4790,12 @@ u32 PhysicsWorld::step(double seconds) {
         m_impl->let_ride();
         m_impl->woken.found.clear();
         m_impl->woken.listening = true;
+        if (m_impl->step_alone()) m_impl->jobs.begin_alone(m_impl->system, m_impl->settings.alone_up_to);
+        const auto began = std::chrono::steady_clock::now();
         const JPH::EPhysicsUpdateError error =
             m_impl->system.Update(static_cast<float>(k_step_seconds), 1, &m_impl->temp, &m_impl->jobs);
         m_impl->jobs.drain();
+        if (m_impl->jobs.end_alone()) m_impl->alone_took(std::chrono::steady_clock::now() - began);
         m_impl->woken.listening = false;
         m_impl->keep_middles_woken();
         m_impl->end_ride();
@@ -4761,7 +4834,9 @@ u32 PhysicsWorld::step(double seconds) {
     }
     m_impl->steps += run;
     std::sort(m_hits.begin(), m_hits.end(), [](const ContactHit& x, const ContactHit& y) {
-        return std::tie(x.a, x.b, x.part_a, x.part_b, x.impulse) < std::tie(y.a, y.b, y.part_a, y.part_b, y.impulse);
+        // (To the point: two of one pair may be as hard, and the workers find them in any order.)
+        return std::tie(x.a, x.b, x.part_a, x.part_b, x.impulse, x.point.x, x.point.y, x.point.z) <
+               std::tie(y.a, y.b, y.part_a, y.part_b, y.impulse, y.point.x, y.point.y, y.point.z);
     });
     std::sort(m_moved.begin(), m_moved.end()); // the same order every run
     m_moved.erase(std::unique(m_moved.begin(), m_moved.end()), m_moved.end());
@@ -5432,6 +5507,7 @@ PhysicsStats PhysicsWorld::stats() const {
     const u32 active = m_impl->system.GetNumActiveBodies(JPH::EBodyType::RigidBody);
     s.active = active - std::min(active, s.characters);
     s.steps = m_impl->steps;
+    s.alone_steps = m_impl->alone_steps;
     s.dropped = m_impl->dropped;
     s.last_step_ms = m_impl->last_step_ms;
     s.fallen = m_impl->fallen;
