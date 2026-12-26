@@ -11,8 +11,30 @@ constexpr char32_t k_bad = 0xFFFD;
 
 bool finite(float v) { return std::isfinite(v); }
 
-// What a character is laid out and drawn as: a tab as a space, a carriage return as nothing (0).
-char32_t shown(char32_t c) { return c == U'\t' ? U' ' : c == U'\r' ? 0 : c; }
+// What a character is laid out and drawn as: a tab as a space, a carriage return and those with no
+// width (joiners, marks of direction, a byte order mark, which look an emoji has) as nothing (0).
+char32_t shown(char32_t c) {
+    if (c < 0xAD) return c == U'\t' ? U' ' : c == U'\r' ? 0 : c;
+    return has_no_width(c) ? 0 : c;
+}
+
+// A line does not begin with these (what closes, ends or goes on what is before them), nor end with
+// the others (what opens): Japan's and China's rules for breaking lines.
+constexpr std::u32string_view k_not_first =
+    U"!%),.:;?]}\u00A2\u00B0\u00B7\u00BB\u2019\u201D\u2026\u2030\u2032\u2033\u2103\u3000\u3001\u3002\u3005\u3009\u300B\u300D\u300F\u3011\u3015\u3017\u3019\u301C\u301E\u301F"
+    U"\u3041\u3043\u3045\u3047\u3049\u3063\u3083\u3085\u3087\u308E\u3095\u3096\u309B\u309C\u309D\u309E\u30A1\u30A3\u30A5\u30A7\u30A9\u30C3\u30E3\u30E5\u30E7\u30EE\u30F5\u30F6\u30FB\u30FC\u30FD\u30FE"
+    U"\u31F0\u31F1\u31F2\u31F3\u31F4\u31F5\u31F6\u31F7\u31F8\u31F9\u31FA\u31FB\u31FC\u31FD\u31FE\u31FF"
+    U"\uFF01\uFF05\uFF09\uFF0C\uFF0E\uFF1A\uFF1B\uFF1F\uFF3D\uFF5D\uFF5E\uFF60";
+constexpr std::u32string_view k_not_last =
+    U"$([{\u00A3\u00A5\u00AB\u2018\u201C\u3008\u300A\u300C\u300E\u3010\u3014\u3016\u3018\u301D\uFF04\uFF08\uFF3B\uFF5B\uFF5F\uFFE1\uFFE5";
+
+// Whether a line may end between the two, with no space there.
+bool may_break(char32_t before, char32_t c) {
+    const auto holds = [](char32_t a) { return a == 0xA0 || a == 0x2007 || a == 0x202F; }; // (spaces that keep a line together)
+    if (holds(before) || holds(c)) return false;
+    return before != 0 && before != U' ' && (breaks_beside(before) || breaks_beside(c)) &&
+           k_not_first.find(c) == std::u32string_view::npos && k_not_last.find(before) == std::u32string_view::npos;
+}
 
 // One line of laid out text: its bytes and how wide it is (at the size drawn).
 struct Line {
@@ -55,19 +77,26 @@ void lay_out(const Font& font, std::string_view text, float k, float wrap, F&& o
         trailing = breakable = false;
     };
     usize at = 0;
+    // What stood before this character that has no width but a say in where a line breaks: a joiner, or a
+    // space of no width (Thai's words, a long name's parts).
+    bool joined = false, parted = false;
     while (at < text.size()) {
         const usize here = at;
-        const char32_t c = shown(next_code_point(text, at));
+        const char32_t raw = next_code_point(text, at), c = shown(raw);
         if (c == 0) {
+            joined = joined || raw == 0x2060 || raw == 0xFEFF;
+            parted = parted || raw == 0x200B;
             if (here == begin) begin = at; // (nothing yet: the line starts after it)
             continue;
         }
         if (c == U'\n') {
             emit(here, width);
             restart(at);
+            joined = parted = false;
             continue;
         }
         if (c == U' ') {
+            joined = parted = false;
             if (!trailing) {
                 trailing = true;
                 trail_from = here;
@@ -83,9 +112,14 @@ void lay_out(const Font& font, std::string_view text, float k, float wrap, F&& o
             prev = c;
             continue;
         }
+        if (wrap > 0.0f && here > begin && !joined && (parted ? prev != 0 && prev != U' ' : may_break(prev, c))) {
+            breakable = true;
+            break_at = after_break = here;
+            width_at_break = width;
+        }
         const float step = step_of(prev, c);
         // (A line of only leading spaces is not broken: the letter joins it.)
-        if (wrap > 0.0f && width + step > wrap && here > begin && !(trailing && trail_from == begin)) {
+        if (wrap > 0.0f && width + step > wrap && prev != 0 && !(trailing && trail_from == begin)) {
             if (breakable) {
                 trailing = false;
                 on_line(Line{begin, break_at, width_at_break});
@@ -105,9 +139,10 @@ void lay_out(const Font& font, std::string_view text, float k, float wrap, F&& o
             restart(here);
             width = step_of(0, c); // (at least one letter a line)
             prev = c;
+            joined = parted = false;
             continue;
         }
-        trailing = false;
+        trailing = joined = parted = false;
         width += step;
         prev = c;
     }
@@ -287,7 +322,7 @@ Vec2 Canvas::text(Vec2 at, std::string_view utf8, const TextStyle& style) {
     const Font* font = style.font != nullptr ? style.font : m_font;
     if (font == nullptr || !finite(at.x) || !finite(at.y)) return {};
     const Vec2 size = measure(*font, utf8, style);
-    if (size.x <= 0.0f && size.y <= 0.0f) return size;
+    if (text_hidden || (size.x <= 0.0f && size.y <= 0.0f)) return size;
     // (A shadow only with room for the text too: the text is never the one dropped.)
     if (finite(style.shadow) && style.shadow > 0.0f && m_vertices.size() + 8 * utf8.size() <= k_max_vertices) {
         glyphs(at, utf8, style, *font, {std::min(style.shadow, 64.0f), std::min(style.shadow, 64.0f)}, style.shadow_color);
@@ -306,11 +341,16 @@ void Canvas::glyphs(Vec2 at, std::string_view utf8, const TextStyle& style, cons
         const float pixel = 1.0f / k / (2.0f * font.spread());
         outline = std::clamp(style.outline / k / (2.0f * font.spread()), 0.0f, std::max(0.5f - pixel, 0.0f));
     }
-    const Shade shade{font.texture, rhi::UiShade::sdf, outline, outline > 0.0f ? style.outline_color : 0u};
+    Shade shade{font.texture, rhi::UiShade::sdf, outline, outline > 0.0f ? style.outline_color : 0u};
     const float wrap = finite(style.wrap) ? std::max(style.wrap, 0.0f) : 0.0f;
     const float spacing = finite(style.line_spacing) ? std::clamp(style.line_spacing, 0.0f, 16.0f) : 1.0f;
     const float line_height = font.line_height() * k * spacing;
     usize index = 0;
+    // Those on the page the text begins on as they come, the others after, page by page: a command a page, not
+    // one a character.
+    int first = -1;
+    u32 others = 0;
+    m_apart.clear();
     lay_out(font, utf8, k, wrap, [&](const Line& l) {
         float x = at.x + offset.x;
         const float box = wrap > 0.0f ? wrap : 0.0f;
@@ -325,13 +365,30 @@ void Canvas::glyphs(Vec2 at, std::string_view utf8, const TextStyle& style, cons
             if (c == 0) continue;
             if (prev != 0) x += font.kerning(prev, c) * k;
             const Glyph& g = font.glyph(c);
-            if (!g.empty && reserve(shade, 4)) {
-                quad(x + g.x0 * k, baseline + g.y0 * k, x + g.x1 * k, baseline + g.y1 * k, g.u0, g.v0, g.u1, g.v1, color);
+            if (!g.empty) {
+                const Apart q{g.page, x + g.x0 * k, baseline + g.y0 * k, x + g.x1 * k, baseline + g.y1 * k, g.u0, g.v0, g.u1, g.v1};
+                if (first < 0) {
+                    first = g.page;
+                    shade.texture = font.page_texture(g.page);
+                }
+                if (g.page != first) {
+                    if (m_vertices.size() + 4 * m_apart.size() < k_max_vertices) m_apart.push_back(q);
+                    others |= 1u << g.page;
+                } else if (reserve(shade, 4)) {
+                    quad(q.x0, q.y0, q.x1, q.y1, q.u0, q.v0, q.u1, q.v1, color);
+                }
             }
             x += g.advance * k;
             prev = c;
         }
     });
+    for (u8 page = 0; others != 0; ++page, others >>= 1) {
+        if ((others & 1u) == 0) continue;
+        shade.texture = font.page_texture(page);
+        for (const Apart& q : m_apart) {
+            if (q.page == page && reserve(shade, 4)) quad(q.x0, q.y0, q.x1, q.y1, q.u0, q.v0, q.u1, q.v1, color);
+        }
+    }
 }
 
 } // namespace giant::ui

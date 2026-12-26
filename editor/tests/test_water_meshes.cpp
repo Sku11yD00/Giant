@@ -1445,6 +1445,239 @@ GIANT_TEST("water meshes: a river meets the still water it ends in by itself, wh
     GIANT_CHECK(WaterMeshes::fall_sheets(*falls, (*falls)[0]).front().rows.back().y > -0.5);
 }
 
+GIANT_TEST("water meshes: a river narrows bit by bit where its banks hide it, never over lower ground or at a waterfall") {
+    using Path = std::vector<world::RiverPoint>;
+    const auto width_at = [](const Path& p, double x) {
+        for (usize q = 0; q + 1 < p.size(); ++q) {
+            if (x < p[q].x || x > p[q + 1].x) continue;
+            const double t = p[q + 1].x > p[q].x ? (x - p[q].x) / (p[q + 1].x - p[q].x) : 0.0;
+            return static_cast<double>(p[q].width) + (static_cast<double>(p[q + 1].width) - p[q].width) * t;
+        }
+        return -1.0;
+    };
+    const auto steepest = [](const Path& p) {
+        double most = 0.0;
+        for (usize q = 0; q + 1 < p.size(); ++q)
+            most = std::max(most, std::fabs(static_cast<double>(p[q + 1].width) - p[q].width) / std::max(p[q + 1].x - p[q].x, 1e-3));
+        return most;
+    };
+    // The sandbox's: 11 m a metre short of the lake, 19 in it, high banks either side; and the other way about.
+    const WaterMeshes::Ground high = [](double, double) { return std::optional<double>(50.0); };
+    for (const bool into : {true, false}) {
+        Path p;
+        for (int x = 0; x <= 60; ++x) p.push_back({static_cast<double>(x), 0.0, (into ? x >= 41 : x <= 19) ? 19.0f : 11.0f, 10.0f});
+        const Path was = p;
+        GIANT_CHECK(steepest(was) > 7.9 && WaterMeshes::ease_widths(p, high) && steepest(p) < WaterMeshes::k_width_ease + 1e-3);
+        GIANT_CHECK(std::fabs(width_at(p, into ? 31.0 : 29.0) - (19.0 - 10.0 * WaterMeshes::k_width_ease)) < 0.01);
+        GIANT_CHECK(width_at(p, into ? 10.0 : 50.0) == 11.0);
+        Path again = p;
+        GIANT_CHECK(!WaterMeshes::ease_widths(again, high));
+        // No ground known, or none over the water: left as it is.
+        again = was;
+        GIANT_CHECK(!WaterMeshes::ease_widths(again, {}) && !WaterMeshes::ease_widths(again, [](double, double) { return std::optional<double>(9.0); }));
+        // One low bank, either side: left too.
+        for (const double side : {-1.0, 1.0})
+            GIANT_CHECK(!WaterMeshes::ease_widths(again, [side](double, double z) { return std::optional<double>(z * side > 0.0 ? 9.0 : 50.0); }));
+        // A bank with low ground behind it, 7 m out from the middle: no wider than that.
+        const auto levee = [](double, double z) { return std::optional<double>(std::fabs(z) > 7.0 ? 9.0 : 50.0); };
+        GIANT_CHECK(WaterMeshes::ease_widths(again, levee));
+        for (int x = into ? 0 : 20; x <= (into ? 40 : 60); ++x) GIANT_CHECK(width_at(again, x) <= 14.0 + 1e-3);
+        GIANT_CHECK(std::fabs(width_at(again, into ? 40.0 : 20.0) - 14.0) < 0.51);
+        // Drawn so by the scene's own update, and the scene's river left as it was.
+        world::Water r;
+        r.name = "beck";
+        r.kind = world::WaterKind::river;
+        r.flow = 1.0f;
+        r.path = was;
+        const std::vector<world::Water> scene{r};
+        WaterMeshes m;
+        m.update(scene, high);
+        GIANT_CHECK(m.laid().size() == 1 && steepest(m.laid()[0].path) < WaterMeshes::k_width_ease + 1e-3);
+        GIANT_CHECK(m.met()[0].path == was);
+        // The ground dug away, it is laid as it is again (within a few frames), and eased when it is back; the same
+        // ground again and again lays nothing.
+        const auto frames = [&](const WaterMeshes::Ground& ground) {
+            const u64 before = m.version();
+            for (int f = 0; f < 8; ++f) m.update(scene, ground);
+            return m.version() != before;
+        };
+        GIANT_CHECK(!frames(high));
+        GIANT_CHECK(frames([](double, double) { return std::optional<double>(0.0); }) && m.laid()[0].path == was);
+        GIANT_CHECK(frames(high) && steepest(m.laid()[0].path) < WaterMeshes::k_width_ease + 1e-3);
+        GIANT_CHECK(!frames([](double, double) { return std::optional<double>(49.0); }));
+        GIANT_CHECK(scene[0].path.size() == was.size());
+    }
+    // A waterfall just before the wide water keeps its width from its lip to past where its sheet comes down, the sheet
+    // its own, and nothing above it widens.
+    {
+        world::Water r;
+        r.name = "force";
+        r.kind = world::WaterKind::river;
+        r.flow = 3.0f;
+        for (int x = 0; x <= 90; ++x) r.path.push_back({static_cast<double>(x), 0.0, x >= 71 ? 19.0f : 11.0f, x < 36 ? 20.0f : 10.0f});
+        world::Water wide = r;
+        GIANT_CHECK(WaterMeshes::ease_widths(wide.path, high));
+        for (const double x : {20.0, 35.0, 36.0, 40.0, 46.0}) GIANT_CHECK(width_at(wide.path, x) == 11.0);
+        GIANT_CHECK(width_at(wide.path, 65.0) > 12.0);
+        const auto own = WaterMeshes::fall_sheets(r, false), now = WaterMeshes::fall_sheets(wide, false);
+        GIANT_CHECK(own.size() == 1 && now.size() == 1 && own[0].rows.size() == now[0].rows.size());
+        for (usize k = 0; k < std::min(own[0].rows.size(), now[0].rows.size()); ++k) GIANT_CHECK(own[0].rows[k].half == now[0].rows[k].half);
+    }
+    // Falls in two drops, and on to a slope, at any flow, narrow or wide water before or behind: their sheets are as wide
+    // as they were.
+    for (const float flow : {1.0f, 3.0f, 6.2f, 8.0f}) {
+        for (const int apart : {0, 1, 2, 4}) {
+            for (const float slope : {0.0f, 0.1f, 0.3f}) {
+                for (int far = 8; far <= 40; far += 2) {
+                    world::Water r;
+                    r.name = "linn";
+                    r.kind = world::WaterKind::river;
+                    r.flow = flow;
+                    float level = 60.0f;
+                    for (int x = 0; x <= 120; ++x) {
+                        if (x == 60 || (apart > 0 && x == 60 + apart)) level -= 10.0f;
+                        else if (x > 60 + apart) level -= slope;
+                        r.path.push_back({static_cast<double>(x), 0.0, x >= 60 + far || x <= 60 - far ? 25.0f : 11.0f, level});
+                    }
+                    world::Water wide = r;
+                    WaterMeshes::ease_widths(wide.path, [](double, double) { return std::optional<double>(100.0); });
+                    const auto own = WaterMeshes::fall_sheets(r, false), now = WaterMeshes::fall_sheets(wide, false);
+                    GIANT_CHECK(!own.empty() && own.size() == now.size());
+                    for (usize f = 0; f < std::min(own.size(), now.size()); ++f) {
+                        GIANT_CHECK(own[f].rows.size() == now[f].rows.size());
+                        for (usize k = 0; k < std::min(own[f].rows.size(), now[f].rows.size()); ++k) GIANT_CHECK(own[f].rows[k].half == now[f].rows[k].half);
+                    }
+                }
+            }
+        }
+    }
+    // Round a bend over pits anywhere beside it: what is drawn of it covers none it did not, but at a pit's very rim.
+    {
+        const auto covers = [](const WaterMeshes& m, double x, double z) {
+            const auto& v = m.vertices();
+            const auto& t = m.indices();
+            for (usize k = 0; k + 2 < t.size(); k += 3) {
+                const auto side = [&](u32 a, u32 b) {
+                    return (static_cast<double>(v[b].position.x) - v[a].position.x) * (z - v[a].position.z) -
+                           (static_cast<double>(v[b].position.z) - v[a].position.z) * (x - v[a].position.x);
+                };
+                const double a = side(t[k], t[k + 1]), b = side(t[k + 1], t[k + 2]), c = side(t[k + 2], t[k]);
+                if ((a > 0.0 && b > 0.0 && c > 0.0) || (a < 0.0 && b < 0.0 && c < 0.0)) return true;
+            }
+            return false;
+        };
+        std::mt19937 dice(90);
+        const auto roll = [&](double lo, double hi) { return lo + (hi - lo) * (static_cast<double>(dice() % 100000u) / 99999.0); };
+        usize laid = 0;
+        for (int round = 0; round < 120; ++round) {
+            const double turn = roll(-1.7, 1.7);
+            world::Water r;
+            r.name = "bend";
+            r.kind = world::WaterKind::river;
+            r.flow = 1.0f;
+            const int widens = static_cast<int>(roll(1.0, 25.0));
+            for (int k = -30; k <= 30; ++k) {
+                const double x = k < 0 ? k : k * std::cos(turn), z = k < 0 ? 0.0 : k * std::sin(turn);
+                r.path.push_back({x, z, k >= widens ? 25.0f : 11.0f, 10.0f});
+            }
+            const double px = roll(-12.0, 14.0), pz = roll(-16.0, 16.0), radius = roll(1.0, 4.0);
+            const WaterMeshes::Ground pit = [&](double x, double z) { return std::optional<double>(std::hypot(x - px, z - pz) < radius ? 0.0 : 50.0); };
+            WaterMeshes own, now;
+            own.update(std::vector<world::Water>{r});
+            now.update(std::vector<world::Water>{r}, pit);
+            laid += now.laid()[0].path != r.path ? 1u : 0u;
+            for (double x = -radius + 0.7; x <= radius - 0.7; x += 0.3) {
+                for (double z = -radius + 0.7; z <= radius - 0.7; z += 0.3) {
+                    if (std::hypot(x, z) > radius - 0.7) continue;
+                    if (covers(now, px + x, pz + z)) GIANT_CHECK(covers(own, px + x, pz + z));
+                }
+            }
+        }
+        std::printf("    bends: %zu of 120 eased\n", laid);
+        GIANT_CHECK(laid > 60);
+        // Ground given or taken away: laid anew.
+        world::Water r;
+        r.name = "beck";
+        r.kind = world::WaterKind::river;
+        r.flow = 1.0f;
+        for (int x = 0; x <= 60; ++x) r.path.push_back({static_cast<double>(x), 0.0, x >= 41 ? 19.0f : 11.0f, 10.0f});
+        const std::vector<world::Water> scene{r};
+        WaterMeshes m;
+        m.update(scene);
+        GIANT_CHECK(m.laid()[0].path == r.path);
+        m.update(scene, high);
+        GIANT_CHECK(m.laid()[0].path != r.path);
+        m.update(scene);
+        GIANT_CHECK(m.laid()[0].path == r.path);
+    }
+    std::mt19937 rng(658);
+    const auto any = [&](double lo, double hi) { return lo + (hi - lo) * (static_cast<double>(rng() % 100000u) / 99999.0); };
+    // As many points as a river may have: eased as far as there is room, none lost; and a huge step looks no further
+    // than k_ease_most.
+    {
+        Path p;
+        for (usize k = 0; k + 10 < world::k_max_water_points; ++k) p.push_back({1.5 * static_cast<double>(k), 0.0, k % 40 < 5 ? 19.0f : 11.0f, 10.0f});
+        const usize had = p.size();
+        for (int round = 0; round < 40; ++round) { // (and between banks cut at random)
+            Path q(p.begin(), p.end() - static_cast<std::ptrdiff_t>(any(0.0, 60.0)));
+            const usize was = q.size();
+            std::array<double, 64> out{};
+            for (double& o : out) o = any(3.0, 14.0);
+            WaterMeshes::ease_widths(q, [&](double x, double z) {
+                return std::optional<double>(std::fabs(z) < out[static_cast<usize>(std::max(x, 0.0)) % 64] ? 50.0 : 0.0);
+            });
+            GIANT_CHECK(q.size() >= was && q.size() <= world::k_max_water_points);
+        }
+        GIANT_CHECK(WaterMeshes::ease_widths(p, high) && p.size() >= had && p.size() <= world::k_max_water_points);
+        Path huge{{0.0, 0.0, 2000.0f, 10.0f}, {1.0, 0.0, 2.0f, 10.0f}, {500.0, 0.0, 2.0f, 10.0f}};
+        usize looks = 0;
+        GIANT_CHECK(WaterMeshes::ease_widths(huge, [&](double, double) {
+            ++looks;
+            return std::optional<double>(50.0);
+        }));
+        GIANT_CHECK(looks < 20000 && width_at(huge, 1.0) <= 2.0 + WaterMeshes::k_ease_most + 1e-3);
+    }
+    // Four hundred rivers of sudden widths, between banks high here and low there: never narrower than it was, never
+    // over low ground, its places and levels its own, and nothing more to do the second time.
+    usize eased = 0, wider = 0;
+    for (int round = 0; round < 400; ++round) {
+        Path p;
+        double x = 0.0, level = 40.0;
+        double width = any(3.0, 25.0);
+        while (p.size() < 30) {
+            p.push_back({x, 0.0, static_cast<float>(width), static_cast<float>(level)});
+            x += any(0.0, 1.0) < 0.5 ? 1.0 : any(0.5, 12.0);
+            if (any(0.0, 1.0) < 0.2) width = any(3.0, 25.0);
+            level -= any(0.0, 1.0) < 0.05 ? 3.0 : any(0.0, 0.05);
+        }
+        std::array<double, 80> bank{}; // how far out the high bank reaches, every 5 m, each side
+        for (double& out : bank) out = any(0.0, 1.0) < 0.5 ? 30.0 : any(1.0, 14.0);
+        const auto reach = [&](double at, double z) { return bank[std::min<usize>(static_cast<usize>(std::max(at, 0.0) / 5.0), 39) + (z > 0.0 ? 40 : 0)]; };
+        const auto ground = [&](double gx, double gz) { return std::optional<double>(std::fabs(gz) <= reach(gx, gz) ? 100.0 : 0.0); };
+        const Path was = p;
+        const bool did = WaterMeshes::ease_widths(p, ground);
+        eased += did ? 1 : 0;
+        GIANT_CHECK(did || p.size() == was.size());
+        for (usize q = 0; q + 1 < p.size(); ++q) GIANT_CHECK(p[q + 1].x > p[q].x && p[q + 1].level <= p[q].level + 1e-4f && std::isfinite(p[q].width));
+        for (double at = 0.0; at < was.back().x; at += 0.25) {
+            const double before = width_at(was, at), now = width_at(p, at);
+            GIANT_CHECK(now >= before - 1e-3);
+            if (now < before + 1e-3) continue;
+            ++wider;
+            // (Looked at every metre at most: nearer than that to where a bank changes it may be either's.)
+            const double most = 2.0 * std::max({std::min(reach(at - 1.0, 1.0), reach(at - 1.0, -1.0)), std::min(reach(at, 1.0), reach(at, -1.0)),
+                                                std::min(reach(at + 1.0, 1.0), reach(at + 1.0, -1.0))});
+            // (Nor within a metre of where the river itself was as wide over low ground.)
+            double by = std::max({before, width_at(was, at - 1.0), width_at(was, at + 1.0)});
+            for (const world::RiverPoint& q : was)
+                if (std::fabs(q.x - at) <= 1.0) by = std::max(by, static_cast<double>(q.width));
+            GIANT_CHECK(now <= std::max(most, by) + 1e-3);
+        }
+    }
+    std::printf("    eased: %zu of 400 rivers, wider at %zu places\n", eased, wider);
+    GIANT_CHECK(eased > 200 && wider > 1000);
+}
+
 GIANT_TEST("water meshes: a step's lip bows down the river unevenly, no row past the next, over any steps") {
     std::mt19937 rng(16);
     const auto any = [&](double lo, double hi) { return lo + (hi - lo) * (static_cast<double>(rng() % 100000u) / 99999.0); };

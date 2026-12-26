@@ -115,7 +115,7 @@ ScatterShapes ScatterShapeMaker::shapes(const world::Scene& scene, const render:
                 average = it->second;
             } else {
                 // (Asked for once, as the item drawn near asks: kept once read, never asked again.)
-                const TextureLibrary::Entry* e = textures->entry(textures->request(m.maps)[0]);
+                const TextureLibrary::Entry* e = textures->entry(textures->request(m.maps, m.skin && !m.eye ? &*m.skin : nullptr)[0]);
                 if (e != nullptr && e->status != TextureLibrary::Status::cooking) {
                     if (e->status != TextureLibrary::Status::failed) average = e->summary.average_at(m.alpha_cutoff);
                     m_averages.emplace(key, average);
@@ -168,6 +168,7 @@ ScatterShapes ScatterShapeMaker::shapes(const world::Scene& scene, const render:
                 shape.radius = e.radius;
                 shape.height = e.height;
                 shape.color = color_of(item.material);
+                if (item.material.two_sided && item.material.canopy > 0.0f) shape.color = render::leaves_from_afar(shape.color);
             }
             // A tree's crown lets light through; so does anything cut out.
             shape.coverage = item.tree || item.material.alpha_cutoff > 0.0f ? 0.7f : 1.0f;

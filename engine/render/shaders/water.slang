@@ -53,6 +53,7 @@
 #include "common.slang"
 #include "screen_trace.slang"
 #include "shading_extras.slang"
+#include "ground_heights.slang"
 #include "voxel_gi.slang"
 
 struct WaterPush {
@@ -167,6 +168,7 @@ static const uint k_off_whitecaps = 128u; // the foam the chop laid
 static const uint k_off_sky = 256u;       // the sky in the mirror (the flat hemisphere's light in its place)
 static const uint k_off_lamps = 512u;     // the lamps' highlights
 static const uint k_off_air = 1024u;      // the air and dust in front of it
+                                          // (2048: ps_over's draw, which only costs less)
 static const float k_mirror_margin = 0.005;    // mirror.h's: the mirrored view's plane that far under the water's
 static const float k_planar_ray_least = 1.0;  // metres: the nearest the mirrored view's image is looked up along the ray
 static const float k_planar_ray_sky = 400.0;  // and the farthest (the sky, or what is that far)
@@ -310,7 +312,6 @@ float4 to_clip(Frame f, float3 p) {
 // Over shallows the swell dies away (`shoaling`): real swell slows, shortens and breaks as the bed comes up,
 // and a swell that keeps its height there rises through the beach and stands in the land.
 static const uint k_bed_bytes = 48u;       // gpu::WaterBed
-static const uint k_bed_empty = 0xFFFFFFFFu;
 static const float k_bed_reach = 192.0;    // renderer.h's k_water_bed_reach; faded out over its last third
 static const float k_shoal_depth = 2.5;    // metres of water, times the sea's waves, under which the swell dies away
 static const float k_shoal_rise = 0.3;     // how much higher the swell stands as it starts to feel the bed
@@ -491,104 +492,7 @@ float2 ripple_slope(WaterChop c, float2 xz, float2 world, float2 flow, float foo
     return lerp(still, carried, running);
 }
 
-struct WaterBed {
-    uint table;
-    uint table_offset;
-    uint mask;
-    uint pool;
-    uint samples;
-    float spacing;
-    int tile_x;
-    int tile_z;
-    float2 corner;
-    float eye_y;
-    uint on;
-};
-WaterBed load_bed() {
-    ByteAddressBuffer b = read_buffer(push.data);
-    const uint at = push.swell_offset - k_bed_bytes;
-    WaterBed w;
-    const uint4 a = b.Load4(at);
-    w.table = a.x;
-    w.table_offset = a.y;
-    w.mask = a.z;
-    w.pool = a.w;
-    w.samples = b.Load(at + 16u);
-    w.spacing = asfloat(b.Load(at + 20u));
-    w.tile_x = int(b.Load(at + 24u));
-    w.tile_z = int(b.Load(at + 28u));
-    w.corner = asfloat(b.Load2(at + 32u));
-    w.eye_y = asfloat(b.Load(at + 40u));
-    w.on = b.Load(at + 44u);
-    return w;
-}
-int bed_floor_div(int v, int n) { return v >= 0 ? v / n : -((-v + n - 1) / n); }
-// (GroundTileStore's hash, as foliage.slang's tile_block.)
-uint bed_block(WaterBed w, int x, int z) {
-    uint h = (uint(x) * 0x9E3779B1u) ^ (uint(z) * 0x85EBCA77u);
-    h ^= h >> 15;
-    h *= 0x2C1B3C6Du;
-    h ^= h >> 12;
-    ByteAddressBuffer t = read_buffer(w.table);
-    uint at = h & w.mask;
-    for (uint k = 0; k <= w.mask; ++k) {
-        const uint4 e = t.Load4(w.table_offset + 16 + at * 16);
-        if (e.z == k_bed_empty) {
-            return k_bed_empty;
-        }
-        if (int(e.x) == x && int(e.y) == z) {
-            return e.z;
-        }
-        at = (at + 1) & w.mask;
-    }
-    return k_bed_empty;
-}
-bool bed_sample(WaterBed w, int2 l, out float h) {
-    const int n = int(w.samples);
-    const int2 t = int2(bed_floor_div(l.x, n), bed_floor_div(l.y, n));
-    const uint block = bed_block(w, w.tile_x + t.x, w.tile_z + t.y);
-    h = 0.0;
-    if (block == k_bed_empty) {
-        return false;
-    }
-    const int2 i = l - t * n;
-    h = asfloat(read_buffer(w.pool).Load(block + uint(i.y * n + i.x) * 4u));
-    return true;
-}
-// The ground's height (camera-relative) under camera-relative `xz` with its rise a metre along x and z (from
-// the cell's four corners), or false where no tile is held. (One look in the table where the four lie in
-// one tile, as most do.)
-bool bed_ground(WaterBed w, float2 xz, out float height, out float2 rise) {
-    const float2 g = (xz - w.corner) / w.spacing;
-    const int2 l = int2(int(floor(g.x)), int(floor(g.y)));
-    const float2 f = g - floor(g);
-    float a, b, c, d;
-    height = 0.0;
-    rise = float2(0.0, 0.0);
-    const int n = int(w.samples);
-    const int2 t = int2(bed_floor_div(l.x, n), bed_floor_div(l.y, n));
-    const int2 i = l - t * n;
-    if (i.x + 1 < n && i.y + 1 < n) {
-        const uint block = bed_block(w, w.tile_x + t.x, w.tile_z + t.y);
-        if (block == k_bed_empty) {
-            return false;
-        }
-        ByteAddressBuffer pool = read_buffer(w.pool);
-        const uint at = block + uint(i.y * n + i.x) * 4u;
-        const float2 near = asfloat(pool.Load2(at));
-        const float2 far = asfloat(pool.Load2(at + uint(n) * 4u));
-        a = near.x;
-        b = near.y;
-        c = far.x;
-        d = far.y;
-    } else if (!bed_sample(w, l, a) || !bed_sample(w, l + int2(1, 0), b) || !bed_sample(w, l + int2(0, 1), c) ||
-               !bed_sample(w, l + int2(1, 1), d)) {
-        return false;
-    }
-    height = lerp(lerp(a, b, f.x), lerp(c, d, f.x), f.y) - w.eye_y;
-    rise = float2(lerp(b - a, d - c, f.y), lerp(c - a, d - b, f.x)) / w.spacing;
-    return true;
-}
+WaterBed load_bed() { return load_ground_heights(read_buffer(push.data), push.swell_offset - k_bed_bytes); }
 // The ground's rise a metre over a wider span (k_bed_span samples either way, between the samples as the
 // height is): the way to the shore and how the bed shelves, for the breakers. One cell's own rise jumps from
 // cell to cell with every bump of the ground, and the waves' crests with it. False where a tile is not held.
@@ -915,15 +819,16 @@ WaterVaryings vs_main(uint vertex_id : SV_VertexID) {
     float rapids = 0.0;
     uint slope = 0u;
     if (push.sea_on != 0u) {
-        // A sea's rings round the camera, far to near: each band from the
-        // outside in (two triangles a segment), then the fan at the camera.
+        // A sea's rings round the camera, near to far (a wave hides what is behind it before that is shaded), its lips'
+        // far to near (blended over one another): each band's two triangles a segment, then the fan at the camera.
         const uint t = vertex_id / 3u;
         const uint corner = vertex_id % 3u;
         const uint band_triangles = (push.sea_rings - 2u) * 2u * k_sea_segments;
         uint ring;
         uint segment;
         if (t < band_triangles) {
-            const uint band = push.sea_rings - 2u - t / (2u * k_sea_segments);
+            const uint nth = t / (2u * k_sea_segments);
+            const uint band = push.sea_on == 1u ? nth + 1u : push.sea_rings - 2u - nth;
             const uint local = t % (2u * k_sea_segments);
             const uint s = local / 2u;
             // (band, s), (band + 1, s), (band + 1, s + 1); (band, s), (band + 1, s + 1), (band, s + 1)
@@ -2086,6 +1991,9 @@ float sea_smoke(Sky s, float2 at, float3 v, float distance, float along) {
     return k_smoke_most * (1.0 - exp(-s.sea_smoke * k_smoke_thick * thick * in_it));
 }
 
+// (Tested before it is shaded: it counts what it sees of the water in a buffer, and a pixel that writes one is
+// shaded whole and only then tested unless told so. What it discards is behind the scene: any sea farther there is too.)
+[earlydepthstencil]
 [shader("pixel")]
 float4 ps_main(WaterVaryings i) : SV_Target {
     const Frame f = load_frame(push.frame, push.frame_offset);
@@ -2325,13 +2233,14 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     // waves, no rain rings), snow lies in drifts on it as on the ground.
     float frozen = 0.0;
     float snowed = 0.0;
-    if (sky_on && sky.ice > 0.0 && push.sea_on == 0u) {
+    const float3 lying = sky_on ? ground_here(sky, p.xz) : float3(0.0, 0.0, 0.0); // (wetness, snow cover, ice)
+    if (lying.z > 0.0 && push.sea_on == 0u) {
         const float view_z = max(-dot(f.view_rows[2].xyz, p), 1e-6);
         const float bed_z = scene_scale(f, depth, pixel);
         const float bed_down = bed_z >= 1.0e37 ? 1.0e6 : max(bed_z - view_z, 0.0) * (distance / view_z) * max(-v.y, 0.0);
         // How deep the ice has reached (k_ice_reach at half, everywhere at 1),
         // its edge ragged over a metre or so.
-        const float reach = sky.ice >= 0.99999 ? 1.0e7 : k_ice_reach * sky.ice / (1.0 - sky.ice);
+        const float reach = lying.z >= 0.99999 ? 1.0e7 : k_ice_reach * lying.z / (1.0 - lying.z);
         const float ragged = weather_noise(at, 4.0, 51u) * 0.7 + weather_noise(at, 1.0, 52u) * 0.3;
         const float edge = (reach - bed_down) / (0.3 * reach + 0.2) + (ragged - 0.5) * 1.5;
         frozen = saturate(edge * 4.0) * saturate(1.0 - speed / k_ice_still) * saturate(1.0 - rapids * 4.0);
@@ -2339,9 +2248,9 @@ float4 ps_main(WaterVaryings i) : SV_Target {
             const float3 flat = normalize(float3(-lie.x, 1.0, -lie.y));
             n = normalize(lerp(n, flat, frozen));
             // (As on the ground: none with snowy surfaces off, none under shelter.)
-            if ((sky.weather_flags & 2u) != 0u && sky.snow_cover > 0.0) {
+            if ((sky.weather_flags & 2u) != 0u && lying.y > 0.0) {
                 const float drifts = weather_noise(at, 3.2, 53u);
-                snowed = saturate(sky.snow_cover * 1.4 - drifts * 0.4) * frozen * open_sky(sky, p, float3(0.0, 1.0, 0.0));
+                snowed = saturate(lying.y * 1.4 - drifts * 0.4) * frozen * open_sky(sky, p, float3(0.0, 1.0, 0.0));
             }
         }
     }
@@ -3136,7 +3045,7 @@ float4 ps_main(WaterVaryings i) : SV_Target {
         // ice2 (0.72, 0.09) 65/82/90: still short, so more of both.)
         // (Under a cloud's shadow the banks lie in it too.)
         const float3 banks = k_ice_snow * f.sun_light.rgb *
-                             (saturate(f.sun_direction.y) * ((sky.weather_flags & 2u) != 0u ? saturate(sky.snow_cover) : 0.0) * cloud_shadow(sky, p) * k_ice_banks * 0.31830989);
+                             (saturate(f.sun_direction.y) * ((sky.weather_flags & 2u) != 0u ? saturate(lying.y) : 0.0) * cloud_shadow(sky, p) * k_ice_banks * 0.31830989);
         float3 ice_light = albedo * (sky_up * k_ice_sky + banks + f.sun_light.rgb * (saturate(dot(n, l)) * sun * 0.31830989));
         if (have) {
             ice_light += albedo * lamp_diffuse(e, f, i.position.xy, p, own_view_z, n);
@@ -3165,14 +3074,13 @@ float4 ps_main(WaterVaryings i) : SV_Target {
     float through = 1.0;
     float3 color = own;
     float3 air = float3(0.0, 0.0, 0.0);
-    // (Twice over, 0.4 ms of a screen of sea, PC water_cost2; but not from one: the air tints what is behind
-    // it by colour, and falling drops hide it, which `through` alone does not say. Only the once where nothing
-    // under the water shows, `air` being what is taken off that.)
+    // (Over both at once where what lies under the water shows, `air` being what is taken off that: the clouds and
+    // the fog looked up twice over were half a millisecond and more of a screen of water, PC water_cost2, water_mouthcost1.)
     if (sky_on && (parts_off & k_off_air) == 0u) {
-        float unused;
-        color = under_sky_lit(sky, e, f, color, v, distance, uint2(pixel), through);
         [branch] if (shows_through) {
-            air = under_sky_lit(sky, e, f, air, v, distance, uint2(pixel), unused);
+            under_sky_lit(sky, e, f, color, air, v, distance, uint2(pixel), through);
+        } else {
+            color = under_sky_lit(sky, e, f, color, v, distance, uint2(pixel), through);
         }
     }
     if (have && (parts_off & k_off_air) == 0u) {
@@ -3205,6 +3113,25 @@ float4 ps_main(WaterVaryings i) : SV_Target {
                 (1.0 - smoothstep(0.85, 1.0, i.lip.z));
     }
     return float4(color, veil);
+}
+
+// Where the water drawn after the seas will cover its pixel whole (a river over the sea it runs into: over its bed,
+// below the sea's level, the sea was all shaded for nothing, 2 to 3 ms of a 4K view down a river's mouth, PC
+// water_mouthcost1): as near as can be in the depth the seas are tested against, and no colour. The same corners and
+// the same first tests as ps_main.
+struct WaterOver {
+    float4 color : SV_Target;
+    float depth : SV_Depth;
+};
+[shader("pixel")]
+WaterOver ps_over(WaterVaryings i) {
+    WaterOver o;
+    o.color = float4(0.0, 0.0, 0.0, 0.0);
+    o.depth = 1.0; // (reverse-Z: nothing passes)
+    if (read_texture_float(push.depth).Load(int3(int2(i.position.xy), 0)) > i.position.z || i.shown < 0.9999 || i.fall.z > 0.0) {
+        discard;
+    }
+    return o;
 }
 
 [shader("pixel")]

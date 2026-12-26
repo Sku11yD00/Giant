@@ -73,17 +73,14 @@ giant_shaders(render
     shaders/resolve.slang:cs_edges:compute:resolve_edges_cs
     shaders/resolve.slang:ps_spread:pixel:resolve_spread_ps
     shaders/resolve.slang:ps_direct_spread:pixel:resolve_direct_spread_ps
-    shaders/resolve.slang:ps_main_lean:pixel:resolve_lean_ps
-    shaders/resolve.slang:ps_direct_lean:pixel:resolve_direct_lean_ps
     shaders/resolve.slang:ps_mirror:pixel:resolve_mirror_ps
-    shaders/resolve.slang:ps_spread_lean:pixel:resolve_spread_lean_ps
-    shaders/resolve.slang:ps_direct_spread_lean:pixel:resolve_direct_spread_lean_ps
     shaders/reflect.slang:vs_main:vertex:reflect_vs
     shaders/reflect.slang:ps_main:pixel:reflect_ps
     shaders/water.slang:vs_copy:vertex:water_copy_vs
     shaders/water.slang:ps_copy:pixel:water_copy_ps
     shaders/water.slang:vs_main:vertex:water_vs
     shaders/water.slang:ps_main:pixel:water_ps
+    shaders/water.slang:ps_over:pixel:water_over_ps
     shaders/water_sim.slang:cs_carry:compute:water_sim_carry_cs
     shaders/water_sim.slang:cs_accelerate:compute:water_sim_accelerate_cs
     shaders/water_sim.slang:cs_flux:compute:water_sim_flux_cs
@@ -132,6 +129,7 @@ giant_shaders(render
     shaders/sky.slang:cs_cloud_filter:compute:cloud_filter_cs
     shaders/sky.slang:cs_sky_multi:compute:sky_multi_cs
     shaders/sky.slang:cs_sky_aerial:compute:sky_aerial_cs
+    shaders/sky.slang:cs_zone_fog:compute:zone_fog_cs
     shaders/sky.slang:cs_aurora:compute:aurora_cs
     shaders/fog_light.slang:cs_fog_light:compute:fog_light_cs
     shaders/sky.slang:cs_sky_ambient:compute:sky_ambient_cs
@@ -179,6 +177,7 @@ giant_module_tests(render
     tests/test_skin.cpp
     tests/test_exposure.cpp
     tests/test_aurora_map.cpp
+    tests/test_sky_zones.cpp
     tests/test_bolt_shape.cpp
     tests/test_brdf.cpp
     tests/test_subsurface.cpp
