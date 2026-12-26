@@ -69,6 +69,7 @@ ui::Values::Strings make_engine_strings() {
         {"graphics.ultra", "Ultra"},
         {"graphics.detect", "Detect again"},
         {"graphics.this_pc", "This PC: {pc}"},
+        {"graphics.lowered", "Lowered from {level} to keep the game smooth"},
         {"graphics.recommended", "Recommended for this PC: {level}"},
         {"menu.access", "Accessibility"},
         {"access.filter_label", "Colour-blind filter"},

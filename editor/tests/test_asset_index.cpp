@@ -62,10 +62,10 @@ GIANT_TEST("asset types: a new kind is one add; names and file endings are each 
     GIANT_CHECK(types.for_file("tree.GLB") == types.for_file("x.glb"));
     GIANT_CHECK(types.all()[*types.for_file("a.png")].name == "texture");
     GIANT_CHECK(!types.for_file("readme.txt") && !types.for_file("noending") && !types.for_file(".glb"));
-    GIANT_CHECK(!types.add({"model", "Again", "", {".abc"}, 0, "", "", "", "", nullptr, nullptr}));          // its name is taken
-    GIANT_CHECK(!types.add({"other", "Other", "", {".glb"}, 0, "", "", "", "", nullptr, nullptr}));          // its ending is taken
-    GIANT_CHECK(!types.add({"bad", "Bad", "", {"abc"}, 0, "", "", "", "", nullptr, nullptr}));               // not an ending
-    GIANT_CHECK(types.add({"material", "Material", "MAT", {".GMAT"}, 0, "", "", "", "", nullptr, nullptr}));
+    GIANT_CHECK(!types.add({"model", "Again", "", {".abc"}, 0, "", "", "", "", nullptr, nullptr, false}));          // its name is taken
+    GIANT_CHECK(!types.add({"other", "Other", "", {".glb"}, 0, "", "", "", "", nullptr, nullptr, false}));          // its ending is taken
+    GIANT_CHECK(!types.add({"bad", "Bad", "", {"abc"}, 0, "", "", "", "", nullptr, nullptr, false}));               // not an ending
+    GIANT_CHECK(types.add({"material", "Material", "MAT", {".GMAT"}, 0, "", "", "", "", nullptr, nullptr, false}));
     GIANT_CHECK(types.all()[*types.for_file("stone.gmat")].name == "material");
 }
 
@@ -158,7 +158,7 @@ GIANT_TEST("asset commands: list, search and look again; the scanner swaps in a 
         scanner.finish();
         (void)scanner.poll();
         GIANT_CHECK(!scanner.scanning() && scanner.index().entries.size() == 9);
-        GIANT_CHECK(!scanner.add_type({"late", "Late", "", {".late"}, 0, "", "", "", "", nullptr, nullptr})); // after the first look
+        GIANT_CHECK(!scanner.add_type({"late", "Late", "", {".late"}, 0, "", "", "", "", nullptr, nullptr, false})); // after the first look
 
         // What the panel shows, set by command: folder, words, kind, the picked one.
         r = commands.execute("show_assets", {{"folder", "assets/trees/"}, {"search", "oak"}, {"type", "model"}, {"select", "assets/trees/Oak.GLB"}});

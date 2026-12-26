@@ -214,6 +214,32 @@ follow without touching the renderer.
   are made at start-up (cmake/embed_file.cmake; a line on stderr for each says so; the build
   option `GIANT_SHADER_OVERRIDE`, on by default, off for a shipping build,
   leaves the code out).
+- **The first start.** DXIL is still the graphics driver's to compile for
+  its GPU, once: it keeps the result, and compiles again after a driver
+  update or for a shader that changed. One after another the renderer's
+  pipelines took 135 s that way on the owner's RTX 5090 (2026-12-25; 1 s on
+  the next start), nearly all of it the ten resolve shaders at 10 to 20 s
+  each, on one of 32 threads. So `Renderer::init` puts them on a
+  `PipelineList` and has them made together:
+  `Device::create_pipelines` compiles on threads of its own
+  (`src/pipeline_batch.h`: all of the processor's but one, 8 at the most: 31 s; more do
+  not help, the largest few take that long each,
+  the largest shaders first) and returns the handles in the order asked;
+  the device's pool, its messages and a lost GPU are looked at only on the
+  calling thread. That thread meanwhile calls `progress`
+  (`RendererDesc::progress`): the
+  editor's `StartScreen` (`editor/src/ui/start_screen.h`) shows a bar once
+  the making has taken 0.4 s, in the editor and in an exported game, and
+  keeps the window answering. The processor draws it (`soft_ui.h`) and the
+  system puts it in the window (`Window::show_pixels`): frames drawn through
+  the device waited for the busy driver, 2 s and more at a time. Closing the window meanwhile ends the program
+  at once (`platform::end_process_now`): the driver cannot be stopped, and
+  finishing what it had under way took 50 s. The log says how long it took,
+  on how many threads, and the three longest. `--pipeline-threads N` sets
+  the threads, to see a smaller processor's first start on a large one. A
+  new pipeline goes on the list in `init`; its handle is none until the
+  list is made, so what depends on whether one was made comes after that.
+  Not yet: the start screen's words in the game's other languages.
 
 The renderer (`render`) sits on top: plain per-frame data in (camera,
 lighting, instances), an image out. Since N1 part 3 it draws clusters
@@ -3292,11 +3318,29 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   grows at a steady rate below 0 degrees (an hour to all at -10, ten at -1)
   and thaws above (two hours at 10); water.slang freezes still water out
   from the shallows as it grows (`k_ice_reach` metres deep at half, all
-  of it at 1; never the sea nor water running over 0.8 m/s): flat, lit as
+  of it at 1; never water running over 0.8 m/s, and the sea has its own,
+  below): flat, lit as
   a rough surface (dark clear ice where no snow lies, a faint mirror; the
   ground's snow in drifts over it), hiding most of what lies under it.
   Ice is a look only: nothing walks on it and the water sim does not
-  know it. The renderer's `Sky` takes what falls, the wind,
+  know it. The sea's ice (`Ground::sea_ice`) freezes from -1.8 degrees, a
+  third as fast, up to what the wind lets close (`world::sea_ice_most`:
+  0.6 in a gale), and is drawn as floes: wide ones, middling ones between
+  them, pancakes with raised rims in the water left, grease ice between,
+  pressure ridges where it closes, thicker fast to the shore. All of it is
+  read out of two 512^2 pictures that tile (`render/src/sea_ice.h`: each
+  cell's own number, the share of ice from which its floe is there, and
+  the distance to its edge; made on a thread as the first sea is drawn),
+  so the floes come one by one and their leads close as it freezes; past a
+  few metres a pixel their even share. It rides the swell and puts the
+  waves down: `world::open_sea` of the wind raises the chop, the surf and
+  the whitecaps, and `SwellTrack` takes the ice too (physics floats on the
+  same). Under `Weather::extreme_cold` (a switch, 0 to 1 so that it
+  blends) `world::air_temperature` is -35 at most, water freezes twenty
+  times as fast, and `world::sea_smoke` stands off open water: wisps drawn
+  in the water pass over the water's own pixels (what stands in them is
+  not hidden). Banks and beaches the water wets glaze over as far as the
+  water has frozen (resolve.slang, by `shore_wet`'s third value). The renderer's `Sky` takes what falls, the wind,
   the ground and a time. In the sky passes a cover map (256^2, a metre a
   texel round the camera, r32) marches the voxel world straight down per
   column (from 800 m above, or the coarsest window's top, to the finest
@@ -3540,9 +3584,9 @@ moved, turned off or given other numbers, and the ground follows.
   riffle's or step's lip and stands all but level to the next, always at or
   under its even slope, so it keeps within its banks. A step drops at 70 %
   and by less than a waterfall's 1.5 m, counting what the ground above it has
-  just dropped, no two steps alike in length; a river up to 8 m wide steps
-  whole, a wider one less and less (`step_share`), from 20 m only 0.3 of it: a
-  swell over its boulders, no stairs from bank to bank; over a ledge of the ground's own
+  just dropped, no two steps alike in length; a river up to 7 m wide steps
+  whole, a wider one less and less (`step_share`), from 13 m not at all: it
+  runs down its even slope, no stairs from bank to bank; over a ledge of the ground's own
   the water is left as it falls. A river too long for all its steps
   (`k_max_water_points`) is drawn from lip to lip where they are left out.
   Beds are blended over a width either side where one class meets another
@@ -8491,6 +8535,10 @@ starts out, the bore white from its foot over its crest with foam
 thinning out behind, patches left lying in the shallows; past the bed's
 reach the surf is the bands of foam by the pixel's own bed depth, as
 before. Physics knows none of it: a swimmer is not carried by a breaker.
+No wave breaks where it could not have come in (`breaker_room`): with the
+bed as high again within 66 m out to sea, or rising quite another way than
+the shore as a whole does (24 and 48 m either way, by the ground under the
+water's level only: `breaker_turn`), as down the sides of a river's channel.
 The bed's slope under a breaker is taken over a 6 m span (`bed_shelf`), so
 a crest does not kink at each terrain cell. A lip's left-out corners clip
 their triangles (`SV_ClipDistance`), the lip rides the swell with the wave,
@@ -13633,18 +13681,39 @@ and load, settings), which also route the real mouse and keys to screens.
   through the levels between) and Detect again (Auto); it says when a
   level by hand is not what the PC is recommended. `get_graphics` (also
   for any PC given, as a dry run), `set_graphics`.
+  A pick is a guess, so a game on Auto is watched as it is played
+  (`FrameCheck`, `GameMenus::check_frame`): where frames average more than
+  3 % over their time (60 a second, or the screen's rate if lower) and the
+  graphics card fills 85 % of them, in four stretches of 5 s in a row, the
+  game goes a level down, and is watched again. The lower level waits for
+  the next menu or loading screen (it remakes the mirrors' images: a hitch
+  in play), 2 minutes at most. After 10 minutes of play that kept the rate
+  it is watched no more, unless the picture is made larger
+  (`graphics.checked`: the pixels it was held at). Frames slow by the CPU
+  or a driver's cap count for neither, as a lower level would not mend
+  them. Only play counts: not the 10 s after a menu, a loading or a new
+  level, a window behind another's, photo mode, or a PC on its battery. It
+  never goes up by itself: another PC or Detect again picks anew. The page says it was lowered.
   The levels change what frames cost, not how the world is made to look
   (`lay_graphics_quality`, laid over the world's own render settings each
   frame): High is the world as authored (for the RTX 3060 at 1080p);
   Medium and Low only lower budgets, reaches and steps (cloud steps,
   mirror sizes and reach, GI and shadow updates a frame, plants' and
   hair's detail and reach, swaying's reach, the far field's start, the LOD
-  error; Low also leaves out water's mirror and skin relief, and what
-  poses only for it), a value the world has lower staying and a limit of
+  error) and leave out what costs most for what it shows, priced one by
+  one with `tools/graphics_cost_probe.py`: Medium multisampling (edges are
+  smoothed from the finished image alone) and blurred screen reflections;
+  Low also reflections of the screen (the voxels' and mirrors' stay; a
+  world without the voxels' keeps them), the
+  smooth sampling of bounce light and voxel reflections, contact shadows,
+  the sun shadows' soft edges, water's mirror, and skin relief with what
+  poses only for it. (Before, they saved next to nothing: Low 1 to 14 % of
+  High's frame on the RTX 5090, in a town, a field and a wood's edge, as
+  most of a frame is shading, which budgets do not touch.) A value the world has lower staying and a limit of
   0 (none) capped; Ultra only raises them, a 0 that is a choice (nothing
-  sways, no GI time cap, always the far mesh) staying. Light, colour,
+  sways, no GI time cap, always the far mesh) staying. Colour,
   exposure, tone, ambient occlusion and the light in the air are never
-  touched; no level draws smaller than the screen and scales up, or
+  touched, and bounce light is never turned off; no level draws smaller than the screen and scales up, or
   blends frames; supersampling is never picked. The editor's play lays a
   level only when one is picked by hand (Auto there: the world as
   authored); exported cutscenes never. game_gate sets High, so its
@@ -13879,6 +13948,36 @@ the player takes no keys or mouse. F7 and F8 are read from the window's
 keys in main, as in play the panels get none; a world that binds either
 in play (`bind_key`) keeps it, and a cutscene export's frames drop the
 pause.
+
+**Grid snapping** (`grid_snap.h`, `viewport_pick.h`). With Snap on (Ctrl
+held while dragging does the other), moving along the world's axes lands
+on one world grid `snap_position` apart, not steps from where the drag began
+(ImGuizmo's own snap counts from the start, so a piece that began off the
+grid stayed off it): the handles get their own unsnapped matrix back each
+frame (`ViewportTools::m_raw`), and the place sent to `set_entity` is
+snapped on the axes the drag moved (`moved_axes`, a 0.1 mm tolerance, as
+the handles' float maths leaves ~1e-6 m on the others). `grid_anchor`
+says which point lands on the grid: automatic takes the thing's origin
+where it lies on a face of its box (a modular piece made with its origin on
+a corner or edge), else the box's low face. With `snap_pieces` the moved
+box then clicks flush with the faces of boxes within `snap_reach`
+(per axis, `snap_to_pieces`), so walls, floors and roofs meet with no gap;
+nothing records the join (destruction finds touching pieces itself).
+Upright things turned about the up axis land on whole `snap_rotation` steps
+(`snapped_yaw`); pitched ones keep their turn. Model drops land on the
+grid at the height under the grid point. `snap_to_grid` does the same to
+placed things as one undo step. Steps are cleaned to the decimal typed
+(`grid_step`) so the grid stays on round numbers far out. The grid is
+drawn on the background draw list under what is moved or dropped, coarser
+by 4s when too fine to see.
+
+*Frame budget.* A drag gathers the boxes within 16 m once at its start
+and again only when it leaves them (`snap_neighbours`: one walk of the
+scene with each kit's own box worked out once; ~60 ms under the debug and
+sanitizer build for 22,000 entities with 2,000 kits, an editor-only
+one-off), kept in 8 m cells so each frame tries only those near it
+(0.006 ms a frame in that build). The picked thing's box for the grid is
+found again only when it or the scene changes.
 
 While playing or simulating the viewport's edge is lit (amber in play,
 the accent simulating) with a banner at its top saying which and how to
@@ -15604,7 +15703,8 @@ window is such a one, as Windows may give it less time than one in front). Where
   mainstream card; fewer slices or froxels is the lever if it is over
   0.5 ms there.
 - Done: no shader compiles at run time (shaders are built ahead) and every
-  pipeline is created at load (`Renderer::init`, the device's UI pipeline).
+  pipeline is created at load (`Renderer::init`, the device's UI pipeline),
+  side by side on several threads ("The first start", Graphics layer).
   The C# GC runs in background, sustained low latency mode, and the script
   host does not allocate per frame.
 - Done in N2 part 1: resources created with initial data inside a frame

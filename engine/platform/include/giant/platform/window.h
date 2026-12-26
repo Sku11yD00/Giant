@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <span>
 #include <optional>
 #include <string>
 #include <vector>
@@ -39,6 +40,9 @@ struct NativeWindow {
 
 // Opens a folder in the system's file manager (Explorer, Finder, the desktop's). False if it could not.
 bool open_in_file_manager(const std::filesystem::path& folder);
+
+// The PC runs on its battery now (false: plugged in, no battery, or not known).
+bool on_battery();
 
 class Window;
 // One kind of file the system's Open dialog offers: its name and endings ("Pictures", "png;jpg").
@@ -112,6 +116,15 @@ public:
 
     NativeWindow native() const;
 
+    // Shows a picture drawn by the processor, pixel_width() x pixel_height() of 0x00RRGGBB, rows top to
+    // bottom: for before a swap chain shows its first frame (after it, the system shows that one's
+    // alone). False when it cannot, or the size is another. end_pixels gives its memory back.
+    bool show_pixels(std::span<const u32> pixels, u32 width, u32 height);
+    void end_pixels();
+
+    // Off the screen for good, before the program ends (letting go of the device can take seconds).
+    void hide();
+
     // Asks the OS to resize (in points) or minimise the window. The change arrives as an
     // event in the next poll_events (used by tests and the editor's layouts).
     void request_size(u32 width, u32 height);
@@ -131,6 +144,8 @@ public:
     bool maximized() const;
     // Whether it can take the keyboard's focus (not a WindowDesc::background window).
     bool focusable() const;
+    // It has the keyboard's focus now.
+    bool focused() const;
     void request_minimize();
     void request_restore();
 
