@@ -23,7 +23,7 @@ struct RecipeFootprint {
 };
 
 RecipeFootprint recipe_footprint(const RecipeStep& step);
-// Where it reads the ground the steps before it leave (recipe_step_reads).
-RecipeFootprint recipe_reads_footprint(const RecipeStep& step);
+// Where it reads the ground the steps before it leave (recipe_step_reads); `own`: its recipe_footprint.
+RecipeFootprint recipe_reads_footprint(const RecipeStep& step, const RecipeFootprint& own);
 
 } // namespace giant::world

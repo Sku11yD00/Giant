@@ -1278,10 +1278,11 @@ RecipePrepared prepare_recipe(const GroundRecipe& recipe, RecipeMaps maps, std::
     std::vector<RecipeArea> areas;
     areas.reserve(recipe.steps.size());
     for (const RecipeStep& s : recipe.steps) areas.push_back(recipe_step_area(s));
-    // The ground the steps before `i` leave at (x, z).
-    const auto ground_before = [&](usize i, double x, double z) {
+    // The steps before the one worked out that share ground with it, and the ground they leave at (x, z).
+    std::vector<usize> before;
+    const auto ground_before = [&](double x, double z) {
         float g = 0.0f;
-        for (usize k = 0; k < i; ++k) {
+        for (const usize k : before) {
             if (!areas[k].touches(x, z, x, z)) continue;
             g = recipe_step_height(recipe.steps[k], k < maps.size() ? maps[k] : nullptr, x, z, g,
                                    out.channels[k].empty() ? nullptr : &out.channels[k]);
@@ -1292,8 +1293,13 @@ RecipePrepared prepare_recipe(const GroundRecipe& recipe, RecipeMaps maps, std::
         const RecipeStep& step = recipe.steps[i];
         if (!reads_ground(step.kind) || !step.enabled || !(step.strength > 0.0f)) continue;
         if (!only.empty() && (i >= only.size() || only[i] == 0)) continue;
+        before.clear();
+        const RecipeArea reads = recipe_step_reads(step);
+        for (usize k = 0; k < i; ++k) {
+            if (reads.everywhere || areas[k].touches(reads.x0, reads.z0, reads.x1, reads.z1)) before.push_back(k);
+        }
         if (step.kind == RecipeStepKind::erode) {
-            out.channels[i].change = worn_ground(step, [&](double x, double z) { return ground_before(i, x, z); });
+            out.channels[i].change = worn_ground(step, [&](double x, double z) { return ground_before(x, z); });
             continue;
         }
         const std::vector<SplinePoint> spline = spline_of(step.path);
@@ -1303,7 +1309,7 @@ RecipePrepared prepare_recipe(const GroundRecipe& recipe, RecipeMaps maps, std::
         float widest = 0.0f;
         for (const SplinePoint& p : spline) {
             // The ground the steps before leave here (their rivers and paths too).
-            const float g = ground_before(i, p.x, p.z);
+            const float g = ground_before(p.x, p.z);
             RecipeChannel::Sample sample;
             sample.x = p.x;
             sample.z = p.z;

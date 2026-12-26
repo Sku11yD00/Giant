@@ -48,8 +48,8 @@ RecipeFootprint recipe_footprint(const RecipeStep& step) {
     return out;
 }
 
-RecipeFootprint recipe_reads_footprint(const RecipeStep& step) {
-    if (step.kind == RecipeStepKind::river || step.kind == RecipeStepKind::path) return recipe_footprint(step);
+RecipeFootprint recipe_reads_footprint(const RecipeStep& step, const RecipeFootprint& own) {
+    if (step.kind == RecipeStepKind::river || step.kind == RecipeStepKind::path) return own;
     RecipeFootprint out;
     out.area = recipe_step_reads(step);
     return out;

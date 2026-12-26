@@ -55,7 +55,7 @@ enum class PathSurface : u8 { plain, trail, road };
 const char* path_surface_name(PathSurface surface);
 std::optional<PathSurface> path_surface_of(std::string_view name);
 
-constexpr usize k_max_recipe_steps = 64;
+constexpr usize k_max_recipe_steps = 512; // (a county's roads and trails, each a step)
 constexpr usize k_max_recipe_outline = 256;       // points
 constexpr float k_max_recipe_falloff = 4096.0f;   // metres
 constexpr float k_max_recipe_wavelength = 65536.0f; // metres

@@ -7,6 +7,7 @@
 
 #include "giant_test.h"
 
+#include "giant/world/roads.h"
 #include "giant/core/png.h"
 #include "giant/world/ground_recipe.h"
 #include "giant/world/water.h"
@@ -656,4 +657,51 @@ GIANT_TEST("ground recipe commands: a road corner to corner over a wide map is t
     log_info("test", "a 6.4 km road laid and bent: " +
                          std::to_string(std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count()) + " s");
     GIANT_CHECK(r.ok && f.at(2300.0, 2360.0) < 4.7 && f.at(2300.0, 2300.0) > 4.99);
+}
+
+GIANT_TEST("ground recipe commands: a county of 500 roads and trails; one point moved works on its own road's strip, and is right") {
+    // 4 x 4 km, 500 winding roads of ~400 m, a few of them crossing.
+    Fixture f;
+    const Json ground = {{"from", {0, 0}}, {"to", {4095, 4095}}, {"samples", 16}, {"hills", {{"base", 20}, {"amplitude", 15}, {"size", 300}, {"octaves", 3}, {"seed", 9}}}};
+    GIANT_CHECK(f.run("create_terrain", ground).ok);
+    Json list = Json::array();
+    for (int k = 0; k < 500; ++k) {
+        Json path = Json::array();
+        const double x = 60.0 + 165.0 * (k % 23), z = 60.0 + 180.0 * (k / 23);
+        for (int i = 0; i < 9; ++i) {
+            const double along = 50.0 * i, side = 14.0 * std::sin(i * 0.9 + k);
+            path.push_back({{"x", std::min(4090.0, k % 2 == 0 ? x + along : x + side)}, {"z", std::min(4090.0, k % 2 == 0 ? z + side : z + along)}, {"width", 5}});
+        }
+        list.push_back({{"kind", "path"}, {"surface", k % 3 == 0 ? "trail" : "road"}, {"dip", 0.1}, {"falloff", 5}, {"path", path}});
+    }
+    const auto timed = [&](const char* what, const Json& steps) {
+        const auto start = std::chrono::steady_clock::now();
+        const ai::CommandResult r = f.run("set_ground_recipe", {{"steps", steps}});
+        log_info("test", std::string(what) + ": " +
+                             std::to_string(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count()) + " ms");
+        if (!r.ok) log_warning("test", r.error);
+        GIANT_CHECK(r.ok);
+        return r;
+    };
+    GIANT_CHECK(timed("500 roads laid at once", list).ok);
+    list[210]["path"][4]["x"] = list[210]["path"][4]["x"].get<double>() + 9.0;
+    const ai::CommandResult one = timed("one point of one road of 500 moved", list);
+    GIANT_CHECK(one.ok && one.value["tiles_changed"].get<int>() >= 1 && one.value["tiles_changed"].get<int>() < 40);
+    Fixture fresh;
+    GIANT_CHECK(fresh.run("create_terrain", ground).ok && fresh.run("set_ground_recipe", {{"steps", list}}).ok);
+    double worst = 0.0;
+    for (double z = 0.0; z < 4096.0; z += 16.0) {
+        for (double x = 0.0; x < 4096.0; x += 16.0) worst = std::max(worst, std::fabs(f.at(x, z) - fresh.at(x, z)));
+    }
+    GIANT_CHECK(worst < 1e-3);
+    // What six systems ask each frame: whether the roads are still those they hold.
+    const std::vector<world::SurfacedPath> paths = world::surfaced_paths(f.state.scene.recipe);
+    const auto start = std::chrono::steady_clock::now();
+    int same = 0;
+    for (int i = 0; i < 600; ++i) same += world::same_surfaced_paths(paths, f.state.scene.recipe) ? 1 : 0;
+    GIANT_CHECK(same == 600);
+    log_info("test", "same_surfaced_paths, six times over 500 roads: " +
+                         std::to_string(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count() / 100.0) + " ms");
+    while (list.size() <= world::k_max_recipe_steps) list.push_back(list[0]);
+    GIANT_CHECK(!f.run("set_ground_recipe", {{"steps", list}}).ok);
 }

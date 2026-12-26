@@ -1418,7 +1418,7 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                                         k != world::RecipeStepKind::erode)) {
                          continue;
                      }
-                     const world::RecipeFootprint reads = world::recipe_reads_footprint(recipe.steps[i]);
+                     const world::RecipeFootprint reads = world::recipe_reads_footprint(recipe.steps[i], new_prints[i]);
                      if (std::any_of(touched.begin(), touched.end(), [&](const world::RecipeFootprint* m) { return m->meets(reads); })) {
                          touched.push_back(&new_prints[i]);
                      }
@@ -1568,7 +1568,7 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                                          usize from) {
                      std::vector<u8> need(r.steps.size(), 0);
                      std::vector<world::RecipeFootprint> reads;
-                     for (const world::RecipeStep& s : r.steps) reads.push_back(world::recipe_reads_footprint(s));
+                     for (usize i = 0; i < r.steps.size(); ++i) reads.push_back(world::recipe_reads_footprint(r.steps[i], prints[i]));
                      for (usize i = r.steps.size(); i-- > 0;) {
                          if (reads[i].area.nowhere()) continue;
                          bool on = (rivers && r.steps[i].kind == world::RecipeStepKind::river && r.steps[i].water) ||
@@ -1585,16 +1585,22 @@ void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state
                  need_new = needed(recipe, new_prints, !same_steps || !cells.empty(), 0);
                  usize work = 0;
                  for (usize i = 0; i < recipe.steps.size(); ++i) work += reaching(new_prints[i]) * n * n;
+                 const auto before = [](const std::vector<world::RecipeFootprint>& prints, usize i) { // the steps before that share its box
+                     const world::RecipeArea& a = prints[i].area;
+                     return static_cast<usize>(std::count_if(prints.begin(), prints.begin() + static_cast<std::ptrdiff_t>(i), [&a](const world::RecipeFootprint& p) {
+                         return a.everywhere || p.area.touches(a.x0, a.z0, a.x1, a.z1);
+                     }));
+                 };
                  // A river or path reads the steps before it all along its spline, an erode step over
                  // its grid, and its drops run: those worked out, in both lists.
                  for (usize i = 0; i < recipe.steps.size(); ++i) {
                      if (need_new[i] != 0) {
-                         work += world::recipe_step_samples(recipe.steps[i]) * i + world::recipe_step_rain(recipe.steps[i]);
+                         work += world::recipe_step_samples(recipe.steps[i]) * before(new_prints, i) + world::recipe_step_rain(recipe.steps[i]);
                      }
                  }
                  for (usize i = 0; i < old.steps.size(); ++i) {
                      if (need_old[i] != 0) {
-                         work += world::recipe_step_samples(old.steps[i]) * i + world::recipe_step_rain(old.steps[i]);
+                         work += world::recipe_step_samples(old.steps[i]) * before(old_prints, i) + world::recipe_step_rain(old.steps[i]);
                      }
                  }
                  for (usize i = first; i < old.steps.size(); ++i) work += reaching(old_prints[i]) * n * n;
