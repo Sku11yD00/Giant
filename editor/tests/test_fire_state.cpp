@@ -438,7 +438,7 @@ GIANT_TEST("fire: a blast in a town of ten thousand brick houses costs its frame
         all += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count();
     }
     std::printf("  100 blasts: %.2f ms\n", all);
-    GIANT_CHECK(!giant::test::k_timed || all < 30.0);
+    GIANT_CHECK(giant::test::in_time(all < 30.0));
 }
 
 GIANT_TEST("fire: thirty houses alight at once keep to how many may burn, what is drawn and their time") {
@@ -451,7 +451,7 @@ GIANT_TEST("fire: thirty houses alight at once keep to how many may burn, what i
     f.worst = 0.0;
     f.frames(300);
     std::printf("  %zu burning: the fire's own %.2f ms at worst\n", f.fire.burning(), f.worst);
-    GIANT_CHECK(f.fire.burning() <= FireState::k_most_burning && f.effects.stats().smoke_cut == 0 && f.effects.lights().size() <= FireState::k_most_lights && (!giant::test::k_timed || f.worst < 60.0));
+    GIANT_CHECK(f.fire.burning() <= FireState::k_most_burning && f.effects.stats().smoke_cut == 0 && f.effects.lights().size() <= FireState::k_most_lights && giant::test::in_time(f.worst < 60.0));
 }
 
 GIANT_TEST("fire: a wall burns in tongues with dark between them that wander, and a crate alight beside a great fire is never dark") {

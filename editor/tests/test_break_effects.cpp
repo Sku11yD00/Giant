@@ -183,7 +183,7 @@ GIANT_TEST("breaking: a town coming down keeps to its budgets, few sounds at onc
                 static_cast<unsigned long long>(c.told), static_cast<unsigned long long>(c.drawn), static_cast<unsigned long long>(c.heard), voices,
                 most_born, worst);
     GIANT_CHECK(c.told > 1000 && c.heard > 20 && c.heard < 240 && voices <= AudioState::k_most_breaking + AudioState::k_loud_breaking);
-    GIANT_CHECK(most_born <= f.effects.break_births_per_frame && (!giant::test::k_timed || worst < 8.0));
+    GIANT_CHECK(most_born <= f.effects.break_births_per_frame && giant::test::in_time(worst < 8.0));
 }
 
 GIANT_TEST("breaking: other sounds by material, and by what happens; what is not one is refused") {
