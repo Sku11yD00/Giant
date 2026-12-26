@@ -8,8 +8,8 @@ namespace giant::world {
 
 namespace {
 
-constexpr std::array<std::string_view, 10> k_presets = {"clear", "fair",     "cloudy", "overcast", "rain",
-                                                         "storm", "thunderheads", "snow", "blizzard", "fog"};
+constexpr std::array<std::string_view, 11> k_presets = {"clear", "fair",     "cloudy", "overcast", "rain",
+                                                         "storm", "thunderheads", "snow", "blizzard", "arctic", "fog"};
 
 bool in(float v, float lo, float hi) { return std::isfinite(v) && v >= lo && v <= hi; }
 
@@ -111,6 +111,20 @@ std::optional<Weather> weather_preset(std::string_view name) {
         w.temperature = -12.0f;
         w.snow_cover = 1.0f;
         w.ice = 1.0f;
+    } else if (name == "arctic") {
+        // A still, hard frost by the polar sea: floes, smoke over the leads between them.
+        w.cloud_cover = 0.25f;
+        w.cloud_density = 0.35f;
+        w.cloud_base = 2000.0f;
+        w.cloud_thickness = 800.0f;
+        w.high_clouds = 0.5f;
+        w.wind_speed = 8.0f;
+        w.haze = 0.8f;
+        w.temperature = -30.0f;
+        w.aurora = 0.6f;
+        w.snow_cover = 1.0f;
+        w.ice = 1.0f;
+        w.sea_ice = 0.8f;
     } else if (name == "fog") {
         w.cloud_cover = 0.5f;
         w.cloud_density = 0.4f;
@@ -150,12 +164,14 @@ Weather blend(const Weather& a, const Weather& b, float t) {
     w.temperature = lerp(a.temperature, b.temperature, t);
     w.storms = lerp(a.storms, b.storms, t);
     w.changes = lerp(a.changes, b.changes, t);
+    w.extreme_cold = lerp(a.extreme_cold, b.extreme_cold, t);
     w.ground_level = lerp(a.ground_level, b.ground_level, t);
     // The ground's starting state is the target's: the editor carries the
     // ground on from what it is, not from a blend of starts.
     w.wetness = b.wetness;
     w.snow_cover = b.snow_cover;
     w.ice = b.ice;
+    w.sea_ice = b.sea_ice;
     if (t == 1.0f) w = b; // exactly the target at the end
     return w;
 }
@@ -176,9 +192,10 @@ std::optional<std::string> check_weather(const Weather& w) {
     if (!in(w.haze, 0, 10)) return "haze is 0 to 10";
     if (!in(w.precipitation, 0, 1)) return "precipitation is 0 to 1";
     if (!in(w.temperature, -50, 50)) return "temperature is -50 to 50 degrees";
-    if (!in(w.wetness, 0, 1) || !in(w.snow_cover, 0, 1) || !in(w.ice, 0, 1)) {
-        return "wetness, snow_cover and ice are 0 to 1";
+    if (!in(w.wetness, 0, 1) || !in(w.snow_cover, 0, 1) || !in(w.ice, 0, 1) || !in(w.sea_ice, 0, 1)) {
+        return "wetness, snow_cover, ice and sea_ice are 0 to 1";
     }
+    if (!in(w.extreme_cold, 0, 1)) return "extreme_cold is 0 to 1";
     if (!in(w.storms, 0, 1)) return "storms is 0 to 1";
     if (!in(w.changes, 0, 1)) return "changes is 0 to 1";
     if (!in(w.ground_level, -10000, 10000)) return "ground_level is -10000 to 10000 metres";
@@ -190,9 +207,24 @@ Vec3 wind_velocity(const Weather& w) {
     return {std::sin(a) * w.wind_speed, 0.0f, -std::cos(a) * w.wind_speed};
 }
 
+float air_temperature(const Weather& w) {
+    const float t = std::isfinite(w.temperature) ? w.temperature : 10.0f;
+    const float deep = std::isfinite(w.extreme_cold) ? std::clamp(w.extreme_cold, 0.0f, 1.0f) : 0.0f;
+    return lerp(t, std::min(t, k_extreme_cold), deep);
+}
+
+float open_sea(float sea_ice) {
+    return std::sqrt(1.0f - (std::isfinite(sea_ice) ? std::clamp(sea_ice, 0.0f, 1.0f) : 0.0f));
+}
+
+float sea_ice_most(const Weather& w) {
+    const float wind = std::isfinite(w.wind_speed) ? std::clamp(w.wind_speed, 0.0f, 200.0f) : 0.0f;
+    return std::clamp(1.0f - 0.02f * (wind - 2.0f), 0.6f, 1.0f);
+}
+
 Falling falling(const Weather& w) {
     const float p = std::isfinite(w.precipitation) ? std::clamp(w.precipitation, 0.0f, 1.0f) : 0.0f;
-    const float t = std::isfinite(w.temperature) ? w.temperature : 10.0f;
+    const float t = air_temperature(w);
     const float snow_share = std::clamp((2.0f - t) / 3.0f, 0.0f, 1.0f);
     return {p * (1.0f - snow_share), p * snow_share};
 }
@@ -202,8 +234,11 @@ namespace {
 // One step of weather_ground, short enough that the coupling between
 // melting and wetting stays close to the continuous one.
 Ground ground_step(Ground ground, const Weather& w, double seconds) {
+    for (float* v : {&ground.wetness, &ground.snow_cover, &ground.ice, &ground.sea_ice}) {
+        if (!std::isfinite(*v)) *v = 0.0f;
+    }
     const Falling f = falling(w);
-    const double t = std::isfinite(w.temperature) ? w.temperature : 10.0;
+    const double t = air_temperature(w);
     const double warm = std::clamp((t + 5.0) / 30.0, 0.0, 1.0);
     const double wind = std::isfinite(w.wind_speed) ? std::clamp(static_cast<double>(w.wind_speed), 0.0, 200.0) : 0.0;
     const double cloud = std::isfinite(w.cloud_cover) ? std::clamp(static_cast<double>(w.cloud_cover), 0.0, 1.0) : 0.0;
@@ -237,9 +272,23 @@ Ground ground_step(Ground ground, const Weather& w, double seconds) {
     // Ice: still water freezes over at a steady rate below 0 (an hour at
     // -10 degrees, ten at -1) and thaws above it (two hours at 10).
     double ice = std::clamp(static_cast<double>(ground.ice), 0.0, 1.0);
-    ice += (t < 0.0 ? -t / 36000.0 : -t / 72000.0) * seconds;
+    // (Extreme cold is a switch to be watched at work: twenty times as fast, a pond over in under a minute
+    // and the sea closed in about three.)
+    const double deep = std::isfinite(w.extreme_cold) ? std::clamp(static_cast<double>(w.extreme_cold), 0.0, 1.0) : 0.0;
+    const double haste = 1.0 + 19.0 * deep;
+    ice += (t < 0.0 ? -t / 36000.0 * haste : -t / 72000.0) * seconds;
+    // The sea's: salt keeps it open to -1.8 degrees; no more of it than the wind lets close, and what is
+    // more breaks up in the wind (an hour or so from closed to a gale's).
+    double sea_ice = std::clamp(static_cast<double>(ground.sea_ice), 0.0, 1.0);
+    const double most = sea_ice_most(w);
+    if (t >= -1.8) {
+        sea_ice -= (t + 1.8) / 216000.0 * seconds;
+    } else if (sea_ice < most) {
+        sea_ice = std::min(sea_ice + (-1.8 - t) / 108000.0 * haste * seconds, most);
+    }
+    if (sea_ice > most) sea_ice = std::max(sea_ice - 0.4 / 3600.0 * seconds, most);
     return {static_cast<float>(std::clamp(wet, 0.0, 1.0)), static_cast<float>(std::clamp(snow, 0.0, 1.0)),
-            static_cast<float>(std::clamp(ice, 0.0, 1.0))};
+            static_cast<float>(std::clamp(ice, 0.0, 1.0)), static_cast<float>(std::clamp(sea_ice, 0.0, 1.0))};
 }
 
 } // namespace
@@ -746,7 +795,7 @@ SnowHaze snow_haze(const Weather& w, float snow_cover) {
     // snow only (a thawing cover sticks). (The fog thins with height above
     // the weather's ground level, not above the ground under it: a drift kept
     // this deep still shows on hills.)
-    const float t = std::isfinite(w.temperature) ? w.temperature : 10.0f;
+    const float t = air_temperature(w);
     const float lifted = cover * smooth01(7.0f, 20.0f, wind) * std::clamp(-t / 3.0f, 0.0f, 1.0f);
     const float blown = lifted * 0.012f;
     const float blown_falloff = std::log(2.0f) / 60.0f;
@@ -762,6 +811,11 @@ SnowHaze snow_haze(const Weather& w, float snow_cover) {
                     ? h.density / (falling_snow / fall_falloff + rain_haze / rain_falloff + blown / blown_falloff)
                     : 0.0f;
     return h;
+}
+
+float sea_smoke(const Weather& w) {
+    const float wind = std::isfinite(w.wind_speed) ? std::clamp(w.wind_speed, 0.0f, 200.0f) : 0.0f;
+    return smooth01(8.0f, 25.0f, -air_temperature(w)) * (1.0f - 0.8f * smooth01(8.0f, 25.0f, wind));
 }
 
 } // namespace giant::world

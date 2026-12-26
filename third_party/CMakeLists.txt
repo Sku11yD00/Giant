@@ -9,8 +9,14 @@ include(FetchContent)
 # fetched here is tried again with a growing pause, and kept in .downloads/
 # at the top of the tree, shared by every build folder (CI caches it): a
 # file there that matches its pinned SHA-256 is not fetched again. The hash
-# is checked every time, kept file or fresh.
+# is checked every time, kept file or fresh. A file of a GitHub repository is
+# asked of jsDelivr's copy too each time GitHub refuses it (some runners are
+# refused for longer than any pause here).
 function(giant_download url path sha256)
+  set(mirror "")
+  if(url MATCHES "^https://raw\\.githubusercontent\\.com/([^/]+)/([^/]+)/([^/]+)/(.+)$")
+    set(mirror https://cdn.jsdelivr.net/gh/${CMAKE_MATCH_1}/${CMAKE_MATCH_2}@${CMAKE_MATCH_3}/${CMAKE_MATCH_4})
+  endif()
   get_filename_component(file ${path} NAME)
   set(have "")
   if(EXISTS ${path})
@@ -34,6 +40,12 @@ function(giant_download url path sha256)
         # (Fetched whole and still not the pinned file: another try would not change that.)
         file(REMOVE ${path})
         message(FATAL_ERROR "${url}: SHA-256 ${have}, expected ${sha256}")
+      endif()
+    elseif(mirror)
+      file(DOWNLOAD ${mirror} ${path} STATUS status TLS_VERIFY ON)
+      list(GET status 0 code)
+      if(code EQUAL 0)
+        file(SHA256 ${path} have) # (Not the pinned file: as if refused.)
       endif()
     endif()
   endforeach()
@@ -301,6 +313,10 @@ set_target_properties(Jolt PROPERTIES POSITION_INDEPENDENT_CODE ON)
 # Under the sanitizers Jolt is instrumented too: its threads hand bodies to
 # ours through its own atomics, which a sanitizer must see.
 giant_apply_sanitizers(Jolt)
+# (Optimized there: every check stays, and the physics stress tests take minutes, not half an hour.)
+if((GIANT_SANITIZE OR GIANT_SANITIZE_THREAD) AND NOT MSVC)
+  target_compile_options(Jolt PRIVATE -O2)
+endif()
 if(GIANT_SANITIZE_THREAD AND NOT MSVC)
   # Jolt swaps its fences for acq_rel atomics under TSan, which it detects
   # with __has_feature or __SANITIZE_THREAD__. GCC's sanitizer headers
@@ -421,7 +437,7 @@ add_library(ltc_tables INTERFACE)
 target_include_directories(ltc_tables SYSTEM INTERFACE ${ltc_gen})
 add_library(third_party::ltc ALIAS ltc_tables)
 
-# stb_image: PNG, JPEG, TGA and BMP decoding for the texture cooker (public
+# stb_image: PNG, JPEG, TGA, BMP and Radiance HDR decoding for the texture cooker (public
 # domain or MIT, you choose; v2.30). One header, pinned by commit and hash;
 # the implementation is compiled here, outside our warning flags, with only
 # the formats the cooker reads.
@@ -431,14 +447,35 @@ giant_fetch_file(https://raw.githubusercontent.com/nothings/stb/${stb_commit}/st
                  ${stb_dir}/stb_image.h 594c2fe35d49488b4382dbfaec8f98366defca819d916ac95becf3e75f4200b3)
 set(stb_impl ${CMAKE_CURRENT_BINARY_DIR}/stb_image_impl.c)
 file(WRITE ${stb_impl}.in
-  "#define _CRT_SECURE_NO_WARNINGS\n#define STB_IMAGE_IMPLEMENTATION\n#define STBI_NO_STDIO\n#define STBI_NO_LINEAR\n#define STBI_NO_HDR\n"
-  "#define STBI_ONLY_PNG\n#define STBI_ONLY_JPEG\n#define STBI_ONLY_TGA\n#define STBI_ONLY_BMP\n"
+  "#define _CRT_SECURE_NO_WARNINGS\n#define STB_IMAGE_IMPLEMENTATION\n#define STBI_NO_STDIO\n"
+  "#define STBI_ONLY_PNG\n#define STBI_ONLY_JPEG\n#define STBI_ONLY_TGA\n#define STBI_ONLY_BMP\n#define STBI_ONLY_HDR\n"
   "#define STBI_MAX_DIMENSIONS 16384\n#include \"stb_image.h\"\n")
 configure_file(${stb_impl}.in ${stb_impl} COPYONLY)
 add_library(stb_image_lib STATIC ${stb_impl})
 target_include_directories(stb_image_lib SYSTEM PUBLIC ${stb_dir})
 set_target_properties(stb_image_lib PROPERTIES POSITION_INDEPENDENT_CODE ON)
 add_library(third_party::stb_image ALIAS stb_image_lib)
+
+# tinyexr: OpenEXR decoding (BSD 3-clause; it carries OpenEXR's own
+# BSD-licensed PIZ code), for the asset browser's pictures of HDR images.
+# One header, pinned by tag and hash; inflating is stb_image's (no miniz), and
+# nothing here writes an EXR, so stb's deflate is a stub that refuses.
+set(tinyexr_tag v1.0.12)
+set(tinyexr_dir ${CMAKE_BINARY_DIR}/_deps/tinyexr-${tinyexr_tag})
+giant_fetch_file(https://raw.githubusercontent.com/syoyo/tinyexr/${tinyexr_tag}/tinyexr.h
+                 ${tinyexr_dir}/tinyexr.h e3eb50490af81dc3f5f067cf7f62955894d5db8f88a091c19bc4eef8e468095f)
+set(tinyexr_impl ${CMAKE_CURRENT_BINARY_DIR}/tinyexr_impl.cpp)
+file(WRITE ${tinyexr_impl}.in
+  "#define _CRT_SECURE_NO_WARNINGS\n#define TINYEXR_IMPLEMENTATION\n#define TINYEXR_USE_MINIZ 0\n#define TINYEXR_USE_STB_ZLIB 1\n"
+  "#define TINYEXR_USE_THREAD 0\n#define TINYEXR_USE_OPENMP 0\n#include \"tinyexr.h\"\n"
+  "extern \"C\" unsigned char* stbi_zlib_compress(unsigned char*, int, int* out_len, int) { if (out_len) *out_len = 0; return nullptr; }\n")
+configure_file(${tinyexr_impl}.in ${tinyexr_impl} COPYONLY)
+add_library(tinyexr_lib STATIC ${tinyexr_impl})
+target_include_directories(tinyexr_lib SYSTEM PUBLIC ${tinyexr_dir})
+target_link_libraries(tinyexr_lib PRIVATE stb_image_lib)
+target_compile_features(tinyexr_lib PRIVATE cxx_std_17)
+set_target_properties(tinyexr_lib PROPERTIES POSITION_INDEPENDENT_CODE ON)
+add_library(third_party::tinyexr ALIAS tinyexr_lib)
 
 # bc7enc_rdo's block encoders and decoders (MIT or public domain, you
 # choose): rgbcx (BC1, BC4, BC5) and bc7enc (BC7) for the texture cooker,

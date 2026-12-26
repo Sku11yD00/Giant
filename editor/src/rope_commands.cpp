@@ -48,7 +48,8 @@ void register_rope_commands(ai::CommandRegistry& registry, EditorState& state) {
          "going wrong, meshes drawn and waiting, poses handed to the renderer. With `id`, that line too: how long it is "
          "(`metres`), its points' `spacing`, whether it is asleep, how many of its points lie on the ground and against solids (`touching`; `solids`: those "
          "in its reach it minds, the nearest 48 at most) and bodies (`pressed`), whether a body pulled it `tight`, and where its "
-         "points are (`points`, in its entity's own space, from the end at its origin).",
+         "points are (`points`, in its entity's own space, from the end at its origin), and the entities its two ends "
+         "are tied to (`tied_to`; 0: none, or not there).",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"properties", {{"id", {{"type", "integer"}, {"minimum", 1}, {"maximum", 9007199254740991.0}}}}}},
@@ -96,6 +97,7 @@ void register_rope_commands(ai::CommandRegistry& registry, EditorState& state) {
                                 {"pressed", line->pressed()},
                                 {"tight", line->tight()},
                                 {"drawn", state.ropes->meshes().count(id) != 0},
+                                {"tied_to", state.ropes->tied_to(id)},
                                 {"points", std::move(points)}};
              }
              return CommandResult::success(std::move(out));

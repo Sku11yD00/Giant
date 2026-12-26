@@ -63,6 +63,7 @@ public:
         Vec3 right{};      // R
         float tan_half = 1.0f;
         float near = 0.1f;
+        float housing = 0.0f; // LocalLight::shadow_housing
         float range = 1.0f; // the light's, for detail
         u32 first_tile = 0; // its light's first quarter tile (the faces of one light share it)
         // Whose and which: the light's id, this face (0..count-1) of its count, and the
@@ -83,7 +84,7 @@ public:
     explicit LocalShadows(u32 tiles) : m_tiles(tiles), m_owner(usize{tiles} * 4, k_free) {}
 
     // Plans this frame: which lights keep or get tiles, which faces to draw
-    // (at most `budget`). `changed`: the casters' changed boxes; `all`: all
+    // (at most `budget`, or five more: a moved light's are drawn together). `changed`: the casters' changed boxes; `all`: all
     // casters changed.
     // `hidden`: shadow ids of lights in the view left out as hidden behind walls
     // (light_occlusion.h): their tiles are kept (not forgotten, and given up only after those
@@ -179,6 +180,9 @@ private:
         u32 was_first = 0;
         u32 was_size = 0;
         u32 was_drawn = 0;
+        DVec3 was_position{};
+        Vec3 was_direction{};
+        Vec3 was_right{};
         u64 retry = 0;      // no room for its new size: not tried again before this frame
         // What its tiles are for (this frame's light).
         DVec3 position{};
@@ -187,11 +191,13 @@ private:
         float range = 0.0f;
         float outer = 0.0f;
         float near = 0.0f;
-        // Where each face was drawn from (a light moved a little keeps its
-        // faces until drawn again; moved further, they are dropped).
-        DVec3 face_position[6]{};
-        Vec3 face_direction[6]{};
-        Vec3 face_right{};     // face 0's right axis as drawn (a spot's)
+        float housing = 0.0f;
+        // Where its drawn faces were all drawn from: they are looked up from there (the shadow
+        // fits what casts it, a frame or two behind the light) and drawn again together. A light
+        // moved far from it drops them.
+        DVec3 drawn_position{};
+        Vec3 drawn_direction{};
+        Vec3 drawn_right{};    // face 0's right axis (a spot's)
         u64 face_frame[6]{};   // when each was last drawn
     };
     // `count` quarter tiles in a row: the lowest free (large tiles) or, `top`, the highest

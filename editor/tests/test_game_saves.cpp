@@ -162,7 +162,7 @@ GIANT_TEST("game saves: what simulating broke is saved beside the world and show
         frame();
         state.camera.position = {40.0, 3.0, 20.0};
         state.camera.yaw_degrees = 33.0f;
-        weather.set_ground({0.3f, 0.0f, 0.6f}); // (ice kept too)
+        weather.set_ground({0.3f, 0.0f, 0.6f, 0.4f}); // (ice kept too)
         r = run("save_game", {{"slot", "one"}, {"wait", true}});
         GIANT_CHECK(r.ok && r.value["saves"] == 1 && r.value["error"] == "" && r.value["base_slot"] == "one");
         const u64 cells = r.value["cells"].get<u64>();
@@ -189,7 +189,7 @@ GIANT_TEST("game saves: what simulating broke is saved beside the world and show
         GIANT_CHECK(r.value["kept"]["pieces_down"] == 2 && r.value["kept"]["trees_down"] == felled);
         GIANT_CHECK(r.value["kept"]["cells"] == 1 && r.value["kept"]["game"]["cells"] == cells);
         GIANT_CHECK(weather.shown() && *weather.shown() == *world::weather_preset("rain"));
-        GIANT_CHECK(std::fabs(weather.ground().ice - 0.6f) < 0.01f);
+        GIANT_CHECK(std::fabs(weather.ground().ice - 0.6f) < 0.01f && std::fabs(weather.ground().sea_ice - 0.4f) < 0.01f);
         GIANT_CHECK(!run("keep_damage").ok); // the game's is not the world's
         // Saved again, nothing changed: only the sections are written.
         r = run("save_game", {{"slot", "one"}, {"wait", true}});
@@ -2648,7 +2648,7 @@ GIANT_TEST("game saves: each weather zone's ground is kept; one a save does not 
             for (int i = 0; i < frames; ++i) {
                 saves.update(state, 1.0 / 60.0);
                 weather.update(saves.weather() != nullptr ? *saves.weather() : state.scene.weather, 1.0 / 60.0, state.camera.position,
-                               state.scene_generation, state.scene.weather_zones);
+                               state.scene_generation, state.scene.weather_zones, saves.weather_zones_on(state.scene));
             }
         };
         GIANT_CHECK(run("set_weather", {{"preset", "fair"}}).ok);
@@ -2674,6 +2674,34 @@ GIANT_TEST("game saves: each weather zone's ground is kept; one a save does not 
             GIANT_CHECK(late.snow_cover < 0.01f);
         }
         GIANT_CHECK(std::abs(weather.scene_ground().wetness - 0.25f) < 0.01f && weather.scene_ground().snow_cover < 0.01f);
+        // Saved with the same weather everywhere (a game's setting): so after a load, until told otherwise, the
+        // scene's own switch left alone; a save with the zones there has them there.
+        GIANT_CHECK(run("use_weather_zones", {{"on", false}}).ok);
+        r = run("save_game", {{"slot", "everywhere"}, {"wait", true}});
+        GIANT_CHECK(r.ok && r.value["error"] == "" && run("use_weather_zones", {{"on", true}}).ok);
+        settle(1);
+        GIANT_CHECK(weather.zones_share() == 1.0f);
+        GIANT_CHECK(run("load_game", {{"slot", "everywhere"}, {"wait", true}}).ok);
+        settle(5);
+        GIANT_CHECK(weather.zones_share() == 0.0f && !state.scene.weather_everywhere && run("get_weather_zones").value["on"] == false);
+        // The scene's own switch changed (an undo of the last command, then a redo): it shows again.
+        GIANT_CHECK(run("undo").ok && state.scene.weather_everywhere);
+        settle(1);
+        GIANT_CHECK(weather.zones_share() == 0.0f && run("redo").ok);
+        settle(1);
+        GIANT_CHECK(weather.zones_share() == 1.0f);
+        // Loaded while the zones are on their way out: as the save has it at once.
+        GIANT_CHECK(run("use_weather_zones", {{"on", false}, {"over_seconds", 600}}).ok);
+        settle(2);
+        GIANT_CHECK(weather.zones_share() > 0.9f && run("load_game", {{"slot", "everywhere"}, {"wait", true}}).ok);
+        settle(2);
+        GIANT_CHECK(weather.zones_share() == 0.0f);
+        GIANT_CHECK(run("use_weather_zones", {{"on", true}}).ok);
+        settle(1);
+        GIANT_CHECK(weather.zones_share() == 1.0f);
+        GIANT_CHECK(run("load_game", {{"slot", "everywhere"}, {"wait", true}}).ok && run("load_game", {{"slot", "one"}, {"wait", true}}).ok);
+        settle(5);
+        GIANT_CHECK(weather.zones_share() == 1.0f && saves.weather_zones_on(state.scene));
         // A save's zone since removed is no matter.
         GIANT_CHECK(run("remove_weather_zone", {{"all", true}}).ok);
         GIANT_CHECK(run("load_game", {{"slot", "one"}, {"wait", true}}).ok);

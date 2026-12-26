@@ -460,6 +460,49 @@ GIANT_TEST("anim: a part's hull holds the vertices it and the joints under it mo
     GIANT_CHECK(fit_hull(s, points, std::span<const u16>(dominant.data(), 3), 1).points.empty());
 }
 
+GIANT_TEST("anim: a foot's sole is the lowest of its skin over a level grid: a heel's tip and ball, not its arch; toes forward") {
+    const Skeleton s = arm(); // the "foot" is the elbow, 1 m up
+    std::vector<Vec3> points;
+    std::vector<u16> dominant;
+    // A high-heeled shoe, toes along +x, 8 cm wide: the ball and toes (x 0.05 to 0.2) and the heel's tip
+    // (x -0.06 to -0.04) stand on y 0.9; the arch between (x -0.03 to 0.04) is 5 cm up; its top is flat at 1.0.
+    // A grid of vertices 5 mm apart on each.
+    for (int i = 0; i <= 52; ++i) {
+        const float x = -0.06f + 0.005f * static_cast<float>(i);
+        for (int k = 0; k <= 16; ++k) {
+            const float z = -0.04f + 0.005f * static_cast<float>(k);
+            const bool arch = x > -0.035f && x < 0.045f;
+            points.push_back({x, arch ? 0.95f : 0.9f, z});
+            dominant.push_back(1);
+            points.push_back({x, 1.0f, z});
+            dominant.push_back(1);
+        }
+    }
+    const FootSole sole = fit_sole(s, points, dominant, 1, ~u32{0}, 26);
+    GIANT_CHECK(sole.joint == 1 && sole.points.size() >= 26 * 8 && sole.points.size() <= 26 * 9);
+    GIANT_CHECK(std::fabs(sole.cell - 0.26f / 26.0f) < 1e-4f);
+    GIANT_CHECK(std::fabs(sole.forward.x - 1.0f) < 1e-4f && std::fabs(sole.forward.y) < 1e-4f && std::fabs(sole.forward.z) < 1e-4f);
+    // In the foot's space: the heel's tip and ball 10 cm under it, the arch 5, nothing from the top.
+    bool heel = false, ball = false, arch = false, top = false;
+    for (const FootSole::Point& p : sole.points) {
+        GIANT_CHECK(p.joint == 1);
+        top = top || p.at.y > -0.01f;
+        if (p.at.x < -0.045f) heel = heel || std::fabs(p.at.y + 0.1f) < 1e-4f;
+        if (p.at.x > 0.1f) ball = ball || std::fabs(p.at.y + 0.1f) < 1e-4f;
+        if (p.at.x > -0.02f && p.at.x < 0.03f) arch = arch || std::fabs(p.at.y + 0.05f) < 1e-4f;
+        if (p.at.x > -0.02f && p.at.x < 0.03f) GIANT_CHECK(p.at.y > -0.06f);
+    }
+    GIANT_CHECK(heel && ball && arch && !top);
+    // The toes the other way: the way flips with them (toes reach farther before the ankle than the heel behind).
+    std::vector<Vec3> back = points;
+    for (Vec3& p : back) p.x = -p.x;
+    GIANT_CHECK(std::fabs(fit_sole(s, back, dominant, 1, ~u32{0}, 26).forward.x + 1.0f) < 1e-4f);
+    // Too few, a joint past the skeleton, mismatched sizes: none.
+    GIANT_CHECK(fit_sole(s, points, dominant, 1, ~u32{0}, k_sole_cells, 100000).points.empty());
+    GIANT_CHECK(fit_sole(s, points, dominant, 7).points.empty());
+    GIANT_CHECK(fit_sole(s, points, std::span<const u16>(dominant.data(), 3), 1).points.empty());
+}
+
 namespace {
 
 // Morph target `target` going from `from` to `to` over a second.

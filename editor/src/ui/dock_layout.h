@@ -1,0 +1,47 @@
+// How big the docked places around the viewport are: the default sizes, and keeping a layout in
+// proportion when the window or the UI's size changes. ImGui keeps a side place's size in points
+// whatever the window does, so a layout made in the small window the editor starts in would stay
+// that small in a 4K one, with its text grown.
+#pragma once
+
+#include "../editor_layout.h"
+
+namespace giant::editor {
+
+struct DockSizes {
+    float left = 0.0f;   // the left column's width
+    float right = 0.0f;  // the right column's
+    float bottom = 0.0f; // the height of the strip under the viewport
+};
+
+// A share of the window each, held between what its panels need to be read (in font heights) and
+// what they can use, and never so much that the viewport is squeezed out.
+DockSizes default_dock_sizes(const DockFrame& frame);
+// Below these a place's labels, or a row of asset tiles, are cut off.
+DockSizes smallest_dock_sizes(const DockFrame& frame);
+
+// The places around the viewport of a dock space, sized anew for `to`: each keeps its proportion to
+// the default size, so a default layout stays the default and one arranged by hand stays as arranged.
+void fit_docks(unsigned int dockspace_id, const DockFrame& from, const DockFrame& to);
+// Places too small to use in `frame` get their default size: a layout kept by an editor from before
+// fit_docks may have been squeezed so.
+void widen_small_docks(unsigned int dockspace_id, const DockFrame& frame);
+// When to do so: once a resized window has held still as long as the UI's size waits (the places keep
+// their size while an edge is dragged), and at once when only the UI's size or the bars changed.
+class DockFollower {
+public:
+    // Once a frame. `made_for`: what the places were last sized for, brought up to `now` when they are
+    // sized anew. `kept`: what a layout file that does not say was made for (first frame only; else not
+    // valid()). `now` not valid(): minimised, nothing to fit. True if a place's size may have changed.
+    bool follow(unsigned int dockspace_id, DockFrame& made_for, const DockFrame& now, const DockFrame& kept, float window_width,
+                float window_height, double time);
+
+private:
+    float m_width = 0.0f, m_height = 0.0f; // the window last seen, and since when
+    double m_since = 0.0;
+    bool m_seen = false;
+};
+// The size a dock space from the layout's file had when it was kept (0, 0 if there is none).
+void kept_dockspace_size(float& width, float& height);
+
+} // namespace giant::editor

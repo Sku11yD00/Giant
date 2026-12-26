@@ -53,9 +53,10 @@ static const uint k_storms_at = 432u; // (each 48 bytes)
 static const uint k_bolt_at = k_storms_at + k_max_storms * 48u;
 // (After the bolt's light, its 172 points, 28 balls and bound: gpu_layout.h's SkyParams::rainbow.)
 static const uint k_rainbow_at = k_bolt_at + 16u + 172u * 16u + 28u * 16u + 16u;
+static const uint k_cold_at = k_rainbow_at + 16u;
 // Weather zones (gpu_layout.h SkyParams::zone_count, GpuSkyZone): how many and what every other
 // place has, then the zones, 80 bytes each.
-static const uint k_zones_at = k_rainbow_at + 16u;
+static const uint k_zones_at = k_cold_at + 16u;
 static const uint k_max_sky_zones = 8u;
 // A zone's clouds reach this many metres past its rim (seen from under them they are kilometres
 // up: no wider than the zone, it rained out of a blue sky with one cloud in it), thinning out over
@@ -166,6 +167,8 @@ struct Sky {
     float fog_floor;      // metres above 0 the fog (and snow in the air) is measured up from
     float2 drift_place;   // the camera's place along and across the wind (metres, wrapped: blown snow)
     float fall_lift;      // the camera's height over the one what falls is leant from (metres, falling_kind)
+    float sea_ice;        // 0 to 1: how much of the seas is ice (water.slang)
+    float sea_smoke;      // 0 to 1: the fog that stands off open water in a hard frost (water.slang)
     float place_y;        // the camera's height wrapped at k_weather_wrap metres (place's y)
     // Weather zones (0: none, and every place has the values above). With them the values above
     // are the camera's place's: ask cloud_here, ground_here and the fog's functions for another's.
@@ -333,6 +336,9 @@ Sky load_sky(uint descriptor, uint offset) {
     s.high_at = r27.zw;
     s.bolt_buffer = descriptor;
     s.bolt_offset = offset + k_bolt_at + 16u;
+    const float2 cold = load4(b, offset + k_cold_at).xy;
+    s.sea_ice = cold.x;
+    s.sea_smoke = cold.y;
     s.rainbow = load4(b, offset + k_rainbow_at).x;
     s.aurora = load4(b, offset + k_rainbow_at).y;
     s.aurora_map = uint(load4(b, offset + k_rainbow_at).z);
@@ -395,10 +401,11 @@ float2 cloud_here(Sky s, float2 xz) {
     [loop] for (uint left = s.zones_on; left != 0u; left &= left - 1u) {
         const uint i = firstbitlow(left);
         const float4 shape = sky_zone(s, i, 0u) + float4(0.0, 0.0, k_zone_cloud_out, k_zone_cloud_edge);
-        const float reach = sky_zone_reach_bent(shape, xz, k_zone_cloud_bends * sky_zone(s, i, 64u).x);
+        const float2 rim = sky_zone(s, i, 64u).xy; // its bank, its clouds' strength
+        const float reach = sky_zone_reach_bent(shape, xz, k_zone_cloud_bends * rim.x);
         if (reach > 0.0) {
             const float2 own = sky_zone(s, i, 16u).xy;
-            const float share = reach * sky_zone(s, i, 48u).y;
+            const float share = reach * rim.y;
             // (A place with no cloud has no say in how dense it is.)
             const float weigh = share * own.x / max(lerp(here.x, own.x, share), 1e-4);
             here = float2(lerp(here.x, own.x, share), lerp(here.y, own.y, saturate(weigh)));
@@ -2083,7 +2090,8 @@ struct GroundShape {
     float2 lane;  // metres across the road from its middle, and along it
     float2 span;  // metres a pixel spans each way
     float2 lean;  // which way a wheel's groove, a metre deep, would tip the ground there (the normal's x and z)
-    float2 along; // the way along the road (x and z)
+    float2 across; // the way across the road (lane.x's, x and z)
+    float2 along; // and along it (lane.y's)
 };
 static const float k_low_level = 12.0; // the puddles' level (0 to 1) a metre lower is worth
 static const float k_snow_deep = 0.3;  // metres of snow lying where its cover is whole (what it buries)
@@ -2151,11 +2159,11 @@ SnowTracks snow_tracks(GroundShape shape, float cover) {
                                                       weather_noise(float2(shape.lane.x / 0.09, shape.lane.y / 0.25), 1.0, 84u) * 0.3);
         if (kept > 0.0) {
             const float2 at = float2(across, shape.lane.y);
-            const float2 a = float2(max(0.003, 0.5 * span.x), max(0.003, 0.5 * span.y));
+            // (Tens of kilometres along a road a float steps by millimetres: over a few of its steps there.)
+            const float2 a = float2(max(0.003, 0.5 * span.x), max(max(0.003, 0.5 * span.y), abs(shape.lane.y) * 4e-7));
             const float h = tyre_print(at);
             const float2 slope = float2(tyre_print(at + float2(a.x, 0.0)) - h, tyre_print(at + float2(0.0, a.y)) - h) / a;
-            const float2 right = float2(shape.along.y, -shape.along.x);
-            o.tipped -= (right * slope.x + shape.along * slope.y) * (0.0035 * tread * kept); // (3.5 mm)
+            o.tipped -= (shape.across * slope.x + shape.along * slope.y) * (0.0035 * tread * kept); // (3.5 mm)
         }
     }
     return o;
@@ -2170,14 +2178,16 @@ SnowTracks snow_tracks(GroundShape shape, float cover) {
 // water (0 to 1; its highlights' spread from the bumps under it gone too).
 // `pixel`: metres a pixel spans there (the puddles' edges a pixel soft).
 // `covered`: how much of it lies under standing water or snow (what was in its hollows is not seen).
+// `film`: how much of it a film of water lies over (0 to 1), snow aside.
 // `buried`: how much of what sinks there (shape.deep) is filled with snow, level with what lies round it.
 // `shape`: the ground's own there (GroundShape): what lies low holds water first and longest.
 void weather_surface(Sky s, float3 p, float wet_already, GroundShape shape, inout float3 base, inout float rough, inout float metal,
                      inout float3 n, float3 surface_n, float pixel, out float puddle, out float covered,
-                     out float buried) {
+                     out float buried, out float film) {
     puddle = 0.0;
     covered = 0.0;
     buried = 0.0;
+    film = wet_already;
     if ((s.weather_flags & 2u) == 0u) {
         wet_surface(wet_already, base, rough, metal);
         return;
@@ -2195,7 +2205,8 @@ void weather_surface(Sky s, float3 p, float wet_already, GroundShape shape, inou
     base *= 1.0 - 0.45 * mud;
     rough *= 1.0 - 0.4 * mud;
     // (Walls half: rain runs off them, and a house front is no mirror.)
-    wet_surface(max(wet_film(lying.x) * open * lerp(0.5, 1.0, saturate(up)), wet_already), base, rough, metal);
+    film = max(wet_film(lying.x) * open * lerp(0.5, 1.0, saturate(up)), wet_already);
+    wet_surface(film, base, rough, metal);
     // Puddles: water standing in the low spots of the ground's small
     // unevenness (a noise of hollows 4 m, 1.3 m and 0.4 m across, its cells
     // warped so they are not round), up to a level that rises as it gets
@@ -2297,6 +2308,7 @@ void weather_surface(Sky s, float3 p, float wet_already, GroundShape shape, inou
     base = lerp(base, white, snow);
     rough = lerp(rough, white_rough, snow);
     covered = max(puddle, snow);
+    film *= 1.0 - snow;
     // Snow blown off the ground in a gale: pale streaks a few metres long
     // snaking over it along the wind (two layers sliding downwind, each
     // faded out as it starts again, so they never jump).

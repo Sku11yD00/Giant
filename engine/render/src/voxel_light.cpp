@@ -13,14 +13,11 @@ u32 VoxelLightBudget::bricks(u32 most, float target_ms) const {
     }
     const u32 least = std::min(most, k_voxel_light_least);
     const float per = ms_per_brick();
-    const float left = target_ms - fixed_ms();
+    // (A quarter of the time is the bricks' whatever the fixed part takes: in a dense wood it takes
+    // nearly all, and a few bricks a frame saved little and left the light seconds behind.)
+    const float left = std::max(target_ms - fixed_ms(), 0.25f * target_ms);
     if (!(per > 1e-7f)) {
         return most; // (bricks cost nothing past the fixed part)
-    }
-    if (!(left > 0.0f)) {
-        // Over the time however few: fewer bricks save little where all of
-        // them add under a quarter of the time (lit sooner then, at no cost).
-        return per * static_cast<float>(most) <= 0.25f * target_ms ? most : least;
     }
     const float fits = left / per;
     if (!(fits < static_cast<float>(most))) {
@@ -52,21 +49,24 @@ void VoxelLightBudget::measured(float ms, u32 lit) {
         const float rate = sample > m_per_brick ? 0.3f : 0.1f;
         m_per_brick += (sample - m_per_brick) * rate;
     }
-    // The fit: over about the last 30 frames (two or more rounds of vary()).
+    // The fit: over about the last 70 frames (a round of vary() or more).
     const double n = lit;
     const double t = ms;
     if (m_fitted) {
         // Dearer than the fit has it (into a forest): the bricks take the
         // difference at once, as the fit itself takes tens of frames.
         const double expected = static_cast<double>(m_fixed) + static_cast<double>(m_slope) * n;
-        if (t > 1.25 * expected) {
+        // (Three frames running: one long frame says nothing, and held the bricks down for a second.)
+        m_dearer = t > 1.25 * expected ? m_dearer + 1 : 0;
+        if (m_dearer >= 3) {
+            m_dearer = 0;
             m_slope = static_cast<float>((t - static_cast<double>(m_fixed)) / n);
             // (And the fit starts again: the old frames and the new
             // together would fit neither, a slope down even.)
             m_fresh = 0;
         }
     }
-    const double w = m_fresh == 0 ? 1.0 : 0.04;
+    const double w = m_fresh == 0 ? 1.0 : std::max(1.0 / static_cast<double>(m_fresh + 1), 0.015);
     m_n += (n - m_n) * w;
     m_t += (t - m_t) * w;
     m_nn += (n * n - m_nn) * w;
@@ -75,7 +75,8 @@ void VoxelLightBudget::measured(float ms, u32 lit) {
     ++m_fresh;
     const double spread = m_nn - m_n * m_n;
     // (Only from counts that differ enough: else the last fit stands.)
-    if (m_fresh >= 8 && spread > 0.02 * m_n * m_n) {
+    // (The halved frames alone, a few in a hundred, are enough: about 0.012.)
+    if (m_fresh >= 8 && spread > 0.005 * m_n * m_n) {
         const double slope = std::max((m_nt - m_n * m_t) / spread, 0.0);
         m_slope = static_cast<float>(slope);
         m_fixed = static_cast<float>(std::max(m_t - slope * m_n, 0.0));

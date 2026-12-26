@@ -126,6 +126,31 @@ GIANT_TEST("asset import: files and folders are copied in, names taken get (2), 
     const ImportReport limited = import_files({outside / "pack"}, small, "", {1, 1u << 20});
     GIANT_CHECK(limited.stopped && limited.copied.size() == 1);
 
+    // A tree's .assembly alone brings its parts, and a .glb the images it names; a .glb that lies about its size
+    // brings nothing more, and nothing outside its folder comes along.
+    const std::string json = R"({"images":[{"uri":"bark.png"},{"uri":"../secret.png"}]})";
+    const auto glb = [](const std::string& text, usize says) {
+        std::string out("glTF\2\0\0\0\0\0\0\0", 12);
+        for (const int shift : {0, 8, 16, 24}) out.push_back(static_cast<char>(says >> shift & 0xff));
+        return out + "JSON" + text;
+    };
+    write(outside / "trees" / "trunk.glb", glb(json, json.size()));
+    write(outside / "trees" / "leaf.glb", glb(json, 0xfffffff0u));
+    write(outside / "trees" / "bark.png", "bark");
+    write(outside / "trees" / "maple.assembly", "assembly 1\npart trunk trunk.glb bark\npart leaf leaf.glb leaf\npart out ../secret.png x\n"
+                                                "place trunk 0 0 0 0 0 0 1 1 1 1\nplace leaf 0 0 0 0 0 0 1 1 1 1\n");
+    // (Picked with one of its parts: that is not copied again beside it.)
+    const ImportReport tree = import_files({outside / "trees" / "bark.png", outside / "trees" / "maple.assembly"}, small, "in");
+    GIANT_CHECK(tree.copied.size() == 4 && tree.copied[0] == "in/maple/maple.assembly" && read(small / "in" / "maple" / "bark.png") == "bark");
+    GIANT_CHECK(fs::exists(small / "in" / "maple" / "trunk.glb") && fs::exists(small / "in" / "maple" / "leaf.glb") && !fs::exists(small / "in" / "secret.png"));
+    // Exported anew: its new parts are with it, the old tree is as it was.
+    write(outside / "trees" / "bark.png", "newer bark");
+    (void)import_files({outside / "trees" / "maple.assembly"}, small, "in");
+    GIANT_CHECK(read(small / "in" / "maple (2)" / "bark.png") == "newer bark" && read(small / "in" / "maple" / "bark.png") == "bark");
+    // A model into a folder holding another image of the name it needs: said.
+    const ImportReport other = import_files({outside / "trees" / "trunk.glb"}, small, "in/maple");
+    GIANT_CHECK(other.copied.size() == 1 && other.failed.size() == 1 && other.failed[0].find("bark.png") != std::string::npos);
+
     // On the importer's worker: nothing is copied on the caller's thread; poll hands the report over once.
     AssetImporter importer;
     importer.import({outside / "rock.png"}, small, "");
@@ -156,7 +181,9 @@ GIANT_TEST("asset rename: everything the world names follows a file or a folder 
     layer.maps.base_color = "assets/rocks/ground.png";
     scene.terrain.material.layers.push_back(layer);
 
-    GIANT_CHECK(rename_asset_paths(scene, "assets/rocks", "assets/stones") == 5);
+    scene.ui_fonts = {{"title", "assets/rocks/title.ttf"}};
+
+    GIANT_CHECK(rename_asset_paths(scene, "assets/rocks", "assets/stones") == 6 && scene.ui_fonts[0].path == "assets/stones/title.ttf");
     const world::Entity* after = scene.find(id);
     GIANT_CHECK(after->mesh == "assets/stones/big.glb" && after->material.maps.base_color == "assets/stones/big.glb#image0");
     GIANT_CHECK(after->material.maps.normal == "assets/rocks_other/n.png" && after->parts[0].material.maps.roughness == "assets/stones/r.png");

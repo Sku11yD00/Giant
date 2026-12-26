@@ -43,6 +43,7 @@ struct KeptPiece {
 struct KeptKit {
     u64 entity = 0;       // the placement's id (world::EntityId)
     std::string kit;      // its kit, as it was
+    u32 cut = 0;          // how the kit was cut (kit_cut): another cut's pieces are other pieces; 0: not said
     DVec3 position{};     // where it was placed (its transform, as it was)
     Quat rotation{};
     Vec3 scale{1.0f, 1.0f, 1.0f};

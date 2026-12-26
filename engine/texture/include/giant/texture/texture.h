@@ -65,10 +65,32 @@ struct Image {
     std::vector<u8> rgba; // width * height * 4 bytes
 };
 
-// Decodes a PNG, JPEG, TGA or BMP file (any channel count, 8 or 16 bits)
-// into RGBA8. Images over 16384 texels a side are refused. False with a
-// reason in `error` if the file cannot be read.
+// Decodes a PNG, JPEG, TGA, BMP (any channel count, 8 or 16 bits) or DDS
+// file (as decode_dds) into RGBA8. Images over 16384 texels a side are
+// refused. False with a reason in `error` if the file cannot be read.
 bool decode_image(std::span<const u8> file, Image& out, std::string& error);
+
+// A DDS file's largest level (an array's or cube's first picture) as stored:
+// BC1, BC2, BC3, BC4 (R in R, G and B), BC5 (R and G; B 0), BC7, and plain
+// 8 to 32-bit texels (RGBA, BGRA, BGRX, by masks, luminance, alpha). Not
+// BC6H (high dynamic range) or float formats.
+bool is_dds(std::span<const u8> file);
+bool decode_dds(std::span<const u8> file, Image& out, std::string& error);
+
+// Linear float RGBA, rows top to bottom (a high dynamic range picture).
+struct HdrImage {
+    u32 width = 0;
+    u32 height = 0;
+    std::vector<float> rgba; // width * height * 4
+};
+// A Radiance .hdr or OpenEXR file (single part, not deep; its R, G, B and A
+// channels) by its first bytes. Over 16384 a side or `max_texels` in all:
+// refused before it is decoded.
+bool is_hdr_image(std::span<const u8> file);
+bool decode_hdr_image(std::span<const u8> file, HdrImage& out, std::string& error, u64 max_texels = u64{1} << 25);
+// To look at: exposed to its log-average brightness, a Reinhard curve on
+// brightness (hue kept), sRGB-encoded RGBA8.
+Image tone_map_preview(const HdrImage& image);
 
 // One channel at 16 bits, rows top to bottom: a height map from a PNG (an
 // 8-bit file's levels are spread over 0 to 65535; a colour file's grey).

@@ -58,6 +58,11 @@ GIANT_TEST("find anything: letters in order match, names and word starts first, 
     GIANT_CHECK(*fuzzy_score("oak_tree.glb", "oak") > *fuzzy_score("old_bark.glb", "oak"));
     GIANT_CHECK(*fuzzy_score("assets/oak.glb", "oak") > *fuzzy_score("oak/assets.glb", "oak"));
     GIANT_CHECK(*fuzzy_score("Rock", "ROCK") == *fuzzy_score("rock", "rock")); // any case
+    // The split query scores the same as the text one, and only spaces split it.
+    GIANT_CHECK(make_fuzzy_query("  Pine   FOREST ").words == (std::vector<std::string>{"pine", "forest"}));
+    GIANT_CHECK(fuzzy_score("forest/big_pine.glb", make_fuzzy_query("pine forest")) ==
+                fuzzy_score("forest/big_pine.glb", "pine forest"));
+    GIANT_CHECK(!fuzzy_score("anything", make_fuzzy_query("  ")).has_value());
     // Words in any order, each must match.
     GIANT_CHECK(fuzzy_score("forest/big_pine.glb", "pine forest").has_value());
     GIANT_CHECK(!fuzzy_score("forest/big_pine.glb", "pine desert").has_value());

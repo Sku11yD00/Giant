@@ -6,7 +6,10 @@
 #include "giant/platform/input.h"
 
 #include <filesystem>
+#include <functional>
 #include <memory>
+#include <span>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -37,6 +40,20 @@ struct NativeWindow {
 
 // Opens a folder in the system's file manager (Explorer, Finder, the desktop's). False if it could not.
 bool open_in_file_manager(const std::filesystem::path& folder);
+
+// The PC runs on its battery now (false: plugged in, no battery, or not known).
+bool on_battery();
+
+class Window;
+// One kind of file the system's Open dialog offers: its name and endings ("Pictures", "png;jpg").
+struct FileKind {
+    std::string name;
+    std::string endings;
+};
+// Shows the system's Open dialog for one file (over `window`; null: on its own) and returns at once:
+// `done` gets the file chosen, or nothing (cancelled, or no dialog here), later and maybe on another
+// thread. Endings: ';' between them, no dots.
+void choose_file(Window* window, std::vector<FileKind> kinds, std::function<void(std::optional<std::filesystem::path>)> done);
 
 class Window {
 public:
@@ -76,6 +93,11 @@ public:
     // size unless the screen is high-DPI.
     u32 point_width() const;
     u32 point_height() const;
+    // How much bigger than its points the system asks text to be drawn on this window's screen: its
+    // display scaling on Windows and X11 (1.5 at 150%, where points are pixels), 1 where the points hold it already.
+    float point_scale() const;
+    // The same from the system's text scale in pixels and the pixels a point has (0: not known, so 1).
+    static float point_scale(float display_scale, float pixel_density);
 
     // True once after the drawable size changed; the swap chain should resize.
     bool take_resized();
@@ -99,6 +121,15 @@ public:
 
     NativeWindow native() const;
 
+    // Shows a picture drawn by the processor, pixel_width() x pixel_height() of 0x00RRGGBB, rows top to
+    // bottom: for before a swap chain shows its first frame (after it, the system shows that one's
+    // alone). False when it cannot, or the size is another. end_pixels gives its memory back.
+    bool show_pixels(std::span<const u32> pixels, u32 width, u32 height);
+    void end_pixels();
+
+    // Off the screen for good, before the program ends (letting go of the device can take seconds).
+    void hide();
+
     // Asks the OS to resize (in points) or minimise the window. The change arrives as an
     // event in the next poll_events (used by tests and the editor's layouts).
     void request_size(u32 width, u32 height);
@@ -118,11 +149,15 @@ public:
     bool maximized() const;
     // Whether it can take the keyboard's focus (not a WindowDesc::background window).
     bool focusable() const;
+    // It has the keyboard's focus now.
+    bool focused() const;
     void request_minimize();
     void request_restore();
 
     // The SDL window ID; tests use it to post synthetic OS events.
     u32 sdl_window_id_for_tests() const;
+
+    friend void choose_file(Window* window, std::vector<FileKind> kinds, std::function<void(std::optional<std::filesystem::path>)> done);
 
     struct Impl;
     struct ConstructKey {

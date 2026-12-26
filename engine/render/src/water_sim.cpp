@@ -59,23 +59,19 @@ WaterSim::Layout WaterSim::layout_for(u32 width, u32 height) {
     return l;
 }
 
-WaterSim::WaterSim(rhi::Device& device) : m_device(device) {
-    const auto compute = [&](rhi::ShaderCode code, const char* name) {
-        rhi::ComputePipelineDesc desc;
-        desc.compute = code;
-        desc.name = name;
-        return m_device.create_pipeline(desc);
-    };
-    m_carry = compute(shaders::water_sim_carry_cs(), "water sim: carry");
-    m_accelerate = compute(shaders::water_sim_accelerate_cs(), "water sim: accelerate");
-    m_flux = compute(shaders::water_sim_flux_cs(), "water sim: flux");
-    m_share = compute(shaders::water_sim_share_cs(), "water sim: share");
-    m_scale = compute(shaders::water_sim_scale_cs(), "water sim: scale");
-    m_apply = compute(shaders::water_sim_apply_cs(), "water sim: apply");
-    m_sources = compute(shaders::water_sim_sources_cs(), "water sim: sources");
-    m_lift_pass = compute(shaders::water_sim_lift_cs(), "water sim: lift");
-    m_lift_end = compute(shaders::water_sim_lift_end_cs(), "water sim: lift's end");
-    m_mesh_pass = compute(shaders::water_sim_mesh_cs(), "water sim: its surface");
+WaterSim::WaterSim(rhi::Device& device, PipelineList* list) : m_device(device) {
+    PipelineList own;
+    PipelineList& pipelines = list != nullptr ? *list : own;
+    pipelines.compute(m_carry, shaders::water_sim_carry_cs(), "water sim: carry");
+    pipelines.compute(m_accelerate, shaders::water_sim_accelerate_cs(), "water sim: accelerate");
+    pipelines.compute(m_flux, shaders::water_sim_flux_cs(), "water sim: flux");
+    pipelines.compute(m_share, shaders::water_sim_share_cs(), "water sim: share");
+    pipelines.compute(m_scale, shaders::water_sim_scale_cs(), "water sim: scale");
+    pipelines.compute(m_apply, shaders::water_sim_apply_cs(), "water sim: apply");
+    pipelines.compute(m_sources, shaders::water_sim_sources_cs(), "water sim: sources");
+    pipelines.compute(m_lift_pass, shaders::water_sim_lift_cs(), "water sim: lift");
+    pipelines.compute(m_lift_end, shaders::water_sim_lift_end_cs(), "water sim: lift's end");
+    pipelines.compute(m_mesh_pass, shaders::water_sim_mesh_cs(), "water sim: its surface");
     rhi::BufferDesc desc;
     desc.size = layout_for(k_water_window_cells, k_water_window_cells).end;
     desc.usage = rhi::BufferUsage::shader_read | rhi::BufferUsage::shader_write;
@@ -92,11 +88,18 @@ WaterSim::WaterSim(rhi::Device& device) : m_device(device) {
     for (Kept& k : m_kept) {
         k.buffer = m_device.create_buffer(kept);
     }
-    if (!usable()) {
-        log_error("render", "could not make the water sim's pipelines or window");
+    if (list == nullptr) {
+        own.make(m_device);
+        check_made();
     }
     m_source_words.reserve(2 * k_water_max_sources);
     m_sources_kept.reserve(k_water_max_source_entries);
+}
+
+void WaterSim::check_made() const {
+    if (!usable()) {
+        log_error("render", "could not make the water sim's pipelines or window");
+    }
 }
 
 WaterSim::~WaterSim() {

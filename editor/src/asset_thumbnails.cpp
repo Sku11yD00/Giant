@@ -1,5 +1,6 @@
 #include "asset_thumbnails.h"
 
+#include "giant/audio/sounds.h"
 #include "giant/core/log.h"
 #include "giant/core/text.h"
 #include "giant/core/text_files.h"
@@ -250,6 +251,79 @@ std::optional<Thumbnail> texture_thumbnail(const std::filesystem::path& file, st
     return shrink_image(image.width, image.height, image.rgba, k_thumbnail_side);
 }
 
+std::optional<Thumbnail> sound_thumbnail(const std::filesystem::path& file, std::string& error) {
+    const std::optional<std::vector<u8>> bytes = read_file(file);
+    if (!bytes) {
+        error = "cannot be read";
+        return std::nullopt;
+    }
+    const std::optional<audio::Sound> sound = audio::decode_wav(*bytes);
+    if (!sound) {
+        error = "not a WAV file this reads";
+        return std::nullopt;
+    }
+    return draw_waveform(sound->samples, k_thumbnail_side);
+}
+
+Thumbnail draw_waveform(std::span<const float> samples, u32 side) {
+    Thumbnail out;
+    out.side = side;
+    out.rgba.assign(static_cast<usize>(side) * side * 4, 0);
+    if (side < 8) return out;
+    // Each column's lowest and highest sample (the wave's outline) and its loudness (RMS, the bright
+    // core), scaled so the loudest peak reaches nine tenths of the way: a quiet sound still shows its shape.
+    const u32 columns = side - side / 8; // (a margin each side)
+    const u32 left = (side - columns) / 2;
+    std::vector<float> low(columns, 0.0f), high(columns, 0.0f), rms(columns, 0.0f);
+    float peak = 0.0f;
+    const usize n = samples.size();
+    for (u32 c = 0; c < columns && n > 0; ++c) {
+        const usize a = n * c / columns;
+        const usize b = std::max(a + 1, n * (c + 1) / columns);
+        double sum = 0.0;
+        for (usize i = a; i < b && i < n; ++i) {
+            const float v = std::isfinite(samples[i]) ? std::clamp(samples[i], -1.0f, 1.0f) : 0.0f;
+            low[c] = std::min(low[c], v);
+            high[c] = std::max(high[c], v);
+            sum += static_cast<double>(v) * v;
+        }
+        rms[c] = static_cast<float>(std::sqrt(sum / static_cast<double>(b - a)));
+        peak = std::max({peak, -low[c], high[c]});
+    }
+    const float scale = peak > 1e-6f ? 0.9f / peak : 0.0f;
+    const float mid = static_cast<float>(side) * 0.5f;
+    const float half = static_cast<float>(side) * 0.5f - 1.0f;
+    const auto put = [&](u32 x, u32 y, u8 alpha) {
+        u8* d = &out.rgba[(static_cast<usize>(y) * side + x) * 4];
+        d[0] = d[1] = d[2] = 255;
+        d[3] = std::max(d[3], alpha);
+    };
+    for (u32 c = 0; c < columns; ++c) {
+        const u32 x = left + c;
+        // At least the middle row: silence draws a flat line, not nothing.
+        const float top = mid - std::max(high[c] * scale * half, 0.5f);
+        const float bottom = mid - std::min(low[c] * scale * half, -0.5f);
+        const float core = std::max(rms[c] * scale * half, 0.5f);
+        for (u32 y = static_cast<u32>(std::max(0.0f, std::floor(top))); y < side && static_cast<float>(y) < bottom; ++y) {
+            const float centre = static_cast<float>(y) + 0.5f;
+            put(x, y, std::abs(centre - mid) <= core ? 240 : 150);
+        }
+    }
+    return out;
+}
+
+std::optional<Thumbnail> hdr_thumbnail(const std::filesystem::path& file, std::string& error) {
+    const std::optional<std::vector<u8>> bytes = read_file(file);
+    if (!bytes) {
+        error = "cannot be read";
+        return std::nullopt;
+    }
+    texture::HdrImage hdr;
+    if (!texture::decode_hdr_image(*bytes, hdr, error)) return std::nullopt;
+    const texture::Image shown = texture::tone_map_preview(hdr);
+    return shrink_image(shown.width, shown.height, shown.rgba, k_thumbnail_side);
+}
+
 std::string thumbnail_file_name(u64 key) {
     char out[32];
     std::snprintf(out, sizeof out, "%016llx.thumb", static_cast<unsigned long long>(key));
@@ -280,6 +354,10 @@ u64 Thumbnails::key(const std::filesystem::path& root, const AssetEntry& entry) 
     u64 h = fnv1a(path_to_utf8(root));
     h = fnv1a("|" + entry.path, h);
     h = fnv1a("|" + std::to_string(entry.bytes) + ":" + std::to_string(entry.modified), h);
+    if (entry.picture != AssetPicture::none) {
+        // Its own picture: a new one (or another kind of one) is a new thumbnail.
+        h = fnv1a("|picture" + std::to_string(static_cast<int>(entry.picture)) + ":" + std::to_string(entry.picture_modified), h);
+    }
     return h != 0 ? h : 1; // (0 marks a free slot)
 }
 
@@ -287,6 +365,8 @@ Thumbnails::Thumbnails(rhi::Device* device, std::filesystem::path cache)
     : m_device(device), m_cache(std::move(cache)), m_jobs(std::make_unique<JobSystem>(1)) {
     (void)add_maker("model", model_thumbnail);
     (void)add_maker("texture", texture_thumbnail);
+    (void)add_maker("hdr", hdr_thumbnail);
+    (void)add_maker("sound", sound_thumbnail);
     m_slots.assign(static_cast<usize>(k_pages) * k_slots_per_page, 0);
     if (!m_cache.empty()) {
         // The disk cache cut back to 3/4 of its most, oldest first (on the worker).
@@ -330,8 +410,8 @@ bool Thumbnails::add_maker(const std::string& type, Maker maker) {
 }
 
 ThumbnailRef Thumbnails::get(const std::filesystem::path& root, const AssetEntry& entry, const std::string& type) {
-    const auto maker = m_makers.find(type);
-    if (maker == m_makers.end() || entry.bytes > k_max_file_bytes) return {};
+    const bool own = entry.picture != AssetPicture::none; // (its own picture, whatever its kind)
+    if (!own && (!m_makers.contains(type) || entry.bytes > k_max_file_bytes)) return {};
     m_asked = true;
     const u64 k = key(root, entry);
     auto [it, fresh] = m_entries.try_emplace(k);
@@ -340,7 +420,9 @@ ThumbnailRef Thumbnails::get(const std::filesystem::path& root, const AssetEntry
     if (fresh) {
         {
             const std::lock_guard lock(m_mutex);
-            m_wanted.push_back({k, root / path_from_utf8(entry.path), type});
+            const bool maker_may = m_makers.contains(type) && entry.bytes <= k_max_file_bytes; // (the fallback too)
+            m_wanted.push_back({k, root / path_from_utf8(entry.path), maker_may ? type : std::string(),
+                                own ? asset_picture_file(root, entry) : std::filesystem::path{}});
             if (m_wanted.size() > k_max_wanted) {
                 // The oldest asked for (scrolled past long ago) are forgotten: asked again when seen again.
                 m_entries.erase(m_wanted.front().key);
@@ -380,7 +462,10 @@ void Thumbnails::work() {
             }
             if (!done.picture) {
                 std::string error;
-                done.picture = m_makers.at(job.type)(job.file, error);
+                // Its own picture; one that cannot be read leaves the picture drawn from it, if there is one.
+                if (!job.picture.empty()) done.picture = texture_thumbnail(job.picture, error);
+                const auto maker = m_makers.find(job.type);
+                if (!done.picture && maker != m_makers.end()) done.picture = maker->second(job.file, error);
                 if (done.picture && done.picture->side != k_thumbnail_side) done.picture.reset();
                 if (done.picture) {
                     m_made.fetch_add(1);

@@ -464,7 +464,13 @@ GIANT_TEST("link clips: the link is told by its ends when the list changes; back
 
 // GIANT_LINK_CLIP_SEED: another crowd and other things done to it (the three below are always run).
 GIANT_TEST("link clips stress: a crowd to and fro over a ladder, a plank and a gap while clips are taken, links go, characters are hidden, deleted and stopped: nobody is left playing a crossing's clip") {
+#ifdef NDEBUG
     std::vector<u32> seeds = {4242, 7, 19};
+    constexpr int k_frames = 6000; // five simulated minutes
+#else
+    std::vector<u32> seeds = {4242}; // (with every access checked it takes 20 times as long)
+    constexpr int k_frames = 1500;
+#endif
     if (const std::string more = giant::environment_path("GIANT_LINK_CLIP_SEED").string(); !more.empty()) {
         seeds = {static_cast<u32>(std::strtoul(more.c_str(), nullptr, 10))};
     }
@@ -504,7 +510,7 @@ GIANT_TEST("link clips stress: a crowd to and fro over a ladder, a plank and a g
         };
         for (usize k = 0; k < crowd.size(); ++k) send(k);
         u32 most_playing = 0;
-        for (int frame = 0; frame < 6000; ++frame) { // five simulated minutes
+        for (int frame = 0; frame < k_frames; ++frame) {
             f.nav.follow(f.state.scene, f.state.scene.untaken_changes());
             f.nav.update(f.state.scene);
             GIANT_CHECK(f.run("step_physics", {{"seconds", 0.05}}).ok);
@@ -596,7 +602,7 @@ GIANT_TEST("link clips stress: a crowd to and fro over a ladder, a plank and a g
         std::printf("    seed %u: %llu clips begun, %llu ended, most at once %u, links crossed %llu\n", seed,
                     static_cast<unsigned long long>(s.begun), static_cast<unsigned long long>(s.ended), most_playing,
                     static_cast<unsigned long long>(f.walkers.crossed()));
-        GIANT_CHECK(s.crossing == 0 && s.playing == 0 && s.begun == s.ended && s.begun >= 100 && most_playing >= 4);
+        GIANT_CHECK(s.crossing == 0 && s.playing == 0 && s.begun == s.ended && s.begun >= static_cast<u64>(k_frames / 60) && most_playing >= 4);
         for (usize k = 0; k < crowd.size(); ++k) {
             if (told[k] == 0) GIANT_CHECK(!f.by_command(crowd[k]));
         }

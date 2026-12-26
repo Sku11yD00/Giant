@@ -1,5 +1,6 @@
 set(GIANT_RHI_SOURCES
   src/rhi.cpp
+  src/pipeline_batch.cpp
   src/null/device_null.cpp
 )
 if(WIN32)
@@ -27,6 +28,7 @@ endif()
 giant_module_tests(rhi
   SOURCES
     tests/test_rhi.cpp
+    tests/test_pipeline_batch.cpp
 )
 if(GIANT_BUILD_TESTS AND GIANT_REQUIRE_VALIDATION)
   target_compile_definitions(giant_rhi_tests PRIVATE GIANT_REQUIRE_VALIDATION=1)

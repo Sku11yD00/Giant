@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 
 namespace giant::editor {
 namespace {
@@ -70,6 +71,27 @@ void WaterSurf::update(EffectsState& effects, const Ground& ground, double level
         double a = cycles - std::floor(cycles);
         if (a > 0.5) a -= 1.0;
         if (!(std::abs(a) < k_crest)) continue;
+        // (As the shader's breaker_room: none where the bed out to sea rises again as high, a channel's side.)
+        double highest = -std::numeric_limits<double>::infinity(), last = highest;
+        for (const double out : k_room) {
+            const double there = ground(x - rise_x / shelving * out, z - rise_z / shelving * out).value_or(-std::numeric_limits<double>::infinity());
+            highest = std::max(highest, std::min(last, there));
+            last = there;
+        }
+        if (highest > *here - 0.5 * std::clamp(5.0 * shelving, 0.02, 0.1)) continue;
+        // (As its breaker_turn: none where the bed rises steeply across the way to the shore as a whole, by the ground
+        // the waves run over.)
+        const auto rise = [&](double way_x, double way_z) -> std::optional<double> { // (its breaker_rise)
+            const std::optional<double> ahead = ground(x + way_x * k_shore, z + way_z * k_shore), back = ground(x - way_x * k_shore, z - way_z * k_shore);
+            if (!ahead && !back) return std::nullopt;
+            const auto under = [&](double h) { return std::clamp(h, level - 2.5 * depth, level); };
+            return (under(ahead.value_or(*here)) - under(back.value_or(*here))) / (k_shore * (ahead && back ? 2.0 : 1.0));
+        };
+        const std::optional<double> up = rise(rise_x / shelving, rise_z / shelving), aside = rise(-rise_z / shelving, rise_x / shelving);
+        if (up && aside) {
+            const double rises = std::hypot(*up, *aside);
+            if (rises > 0.008 && shelving * (*up < 0.0 ? rises : std::fabs(*aside)) > k_turn * rises * rises) continue;
+        }
         const float shore_x = static_cast<float>(rise_x / shelving);
         const float shore_z = static_cast<float>(rise_z / shelving);
         const float h = static_cast<float>(stands);

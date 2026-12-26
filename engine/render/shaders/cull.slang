@@ -70,7 +70,7 @@ struct CullPush {
     uint relief_reach_offset;
     uint relief_reach_count; // materials before the default (0: no table, no relief in this view)
     uint foliage_from;       // instances from this one on are the GPU's foliage (~0u: none counted so)
-    float foliage_reach;     // and are left out past this many metres from the view's eye
+    float foliage_reach;     // and are left out past this many metres from the view's eye (with ~0u: houses_eye)
 };
 ConstantBuffer<CullPush> push : register(b0);
 
@@ -175,6 +175,34 @@ void cs_prepare(uint3 id : SV_DispatchThreadID) {
     args.Store4(push.arg_offset + 16, uint4(128 * 3, count, 0, 0)); // vertex fallback
 }
 
+// A lamp's shadows (foliage_from ~0u, foliage_reach its housing, metres): the instance the lamp is
+// inside of, no larger than that (its bounding sphere's radius), is its own bulb or lantern and
+// casts none of them. Past a lantern's size only one about as large as that: the box carrying the
+// lamp, not a smaller room's one mesh round both. Well inside: a lamp on a ceiling panel's face is not in the panel. The sphere
+// is tested with the box, as a ball's box has corners outside it.
+static const float k_housed = 0.98;
+static const float k_lantern = 0.5; // metres: scene_render.cpp's lamp_housing
+bool houses_eye(Frame f, Instance inst, MeshEntry mesh) {
+    if (push.foliage_from != 0xFFFFFFFFu || !(push.foliage_reach > 0.0) || !(mesh.box_half.x > 0.0)) {
+        return false;
+    }
+    const float size = mesh.bounds.w * inst.max_scale;
+    if (size > push.foliage_reach || (size > k_lantern && size < 0.97 * push.foliage_reach)) {
+        return false;
+    }
+    const float3 d = eye_of(f) - float3(inst.model[0].w, inst.model[1].w, inst.model[2].w);
+    const float3 x = cross(inst.model[1].xyz, inst.model[2].xyz);
+    const float3 y = cross(inst.model[2].xyz, inst.model[0].xyz);
+    const float3 z = cross(inst.model[0].xyz, inst.model[1].xyz);
+    const float det = dot(inst.model[0].xyz, x);
+    if (det == 0.0) {
+        return false; // flat: nothing is inside it
+    }
+    const float3 p = (x * d.x + y * d.y + z * d.z) / det; // the lamp, in the mesh's own space
+    return all(abs(p - mesh.box_center) < mesh.box_half * k_housed) &&
+           length(p - mesh.bounds.xyz) < mesh.bounds.w * k_housed;
+}
+
 // Pass 0: every instance. Pass 1: those pass 0 found hidden.
 [shader("compute")]
 [numthreads(64, 1, 1)]
@@ -204,6 +232,9 @@ void cs_instances(uint3 id : SV_DispatchThreadID) {
                      relief_reach(inst, mesh.bounds.w);
     const float r = r0 + grow_reach(f, c, r0);
     if (push.pass == 0 && !sphere_in_frustum(f, c, r)) {
+        return;
+    }
+    if (houses_eye(f, inst, mesh)) {
         return;
     }
     // (A view that stops short, a mirror's: nothing too small in its image, and nothing wholly

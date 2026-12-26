@@ -5,7 +5,10 @@
 #include "../viewport_pick.h"
 
 #include "giant/core/log.h"
+#include "giant/core/text.h"
+#include "giant/platform/window.h"
 
+#include "icons.h"
 #include "look.h"
 
 #include <imgui.h>
@@ -13,6 +16,7 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <array>
 #include <cstdio>
 #include <cstring>
 #include <ctime>
@@ -32,6 +36,17 @@ std::string size_text(u64 bytes) {
         std::snprintf(out, sizeof out, "%.0f KB", static_cast<double>(bytes) / 1024.0);
     }
     return out;
+}
+
+// A kind's icon on its tile until its picture comes (a kind a plugin adds: its badge's letters).
+const char* kind_icon(const AssetType& type) {
+    static constexpr std::pair<std::string_view, const char*> k_icons[] = {
+        {"model", icons::box},       {"texture", icons::image}, {"hdr", icons::sun},     {"sound", icons::audio_waveform},
+        {"script", icons::file_code}, {"world", icons::globe},  {"data", icons::file_json}};
+    for (const auto& [name, icon] : k_icons) {
+        if (type.name == name) return icon;
+    }
+    return type.badge.c_str();
 }
 
 ImU32 dimmed(u32 abgr, float by) {
@@ -70,7 +85,26 @@ void AssetBrowser::use(const AssetEntry& entry, const AssetType& type) {
     }
 }
 
+void AssetBrowser::choose_picture(const std::string& asset) {
+    platform::choose_file(m_state.window, {{"Pictures", "png;jpg;jpeg;tga;bmp;dds;hdr;exr"}},
+                          [chosen = m_chosen, asset](std::optional<std::filesystem::path> file) {
+                              if (!file) return;
+                              const std::lock_guard lock(chosen->mutex);
+                              chosen->picked = std::pair{asset, std::move(*file)};
+                          });
+}
+
+void AssetBrowser::take_chosen_picture() {
+    std::optional<std::pair<std::string, std::filesystem::path>> picked;
+    {
+        const std::lock_guard lock(m_chosen->mutex);
+        picked.swap(m_chosen->picked);
+    }
+    if (picked) run("set_asset_picture", {{"path", picked->first}, {"from", path_to_utf8(picked->second)}});
+}
+
 void AssetBrowser::draw() {
+    take_chosen_picture();
     AssetScanner* scanner = m_state.assets;
     if (scanner == nullptr) {
         ImGui::TextDisabled("No asset browser in this run.");
@@ -100,10 +134,10 @@ void AssetBrowser::draw() {
         m_asked_notes = m_state.asset_notes;
         scanner->ask(m_asked, m_asked_notes);
     }
-    draw_bar(index);
-
     // The preview pane on the right: shown when asked for and there is room (a narrow panel keeps its tiles).
-    const bool preview = m_preview && ImGui::GetContentRegionAvail().x > ImGui::GetFontSize() * 40.0f;
+    const bool preview_fits = ImGui::GetContentRegionAvail().x > ImGui::GetFontSize() * 45.0f;
+    draw_bar(index, preview_fits);
+    const bool preview = m_preview && preview_fits;
     // (two tables: each keeps its own column widths when the preview comes and goes)
     if (ImGui::BeginTable(preview ? "##assets_split3" : "##assets_split", preview ? 3 : 2, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV, ImVec2(0.0f, 0.0f))) {
         ImGui::TableSetupColumn("folders", ImGuiTableColumnFlags_WidthFixed, ImGui::GetFontSize() * 12.0f);
@@ -116,7 +150,14 @@ void AssetBrowser::draw() {
         }
         ImGui::EndChild();
         ImGui::TableSetColumnIndex(1);
-        if (ImGui::BeginChild("##asset_tiles", ImVec2(0.0f, 0.0f))) {
+        // Ctrl and the mouse wheel over the tiles: their size, not a scroll.
+        const ImGuiIO& io = ImGui::GetIO();
+        const AssetView& view_now = m_state.asset_view;
+        const bool sizing = view_now.tiles && io.KeyCtrl;
+        if (ImGui::BeginChild("##asset_tiles", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None, sizing ? ImGuiWindowFlags_NoScrollWithMouse : 0)) {
+            if (sizing && io.MouseWheel != 0.0f && ImGui::IsWindowHovered(ImGuiHoveredFlags_ChildWindows)) {
+                show({{"tile_size", std::clamp(view_now.tile_size + io.MouseWheel * 0.5f, AssetView::k_tile_smallest, AssetView::k_tile_largest)}});
+            }
             const AssetAnswer* answer = scanner->answer();
             if (index.entries.empty()) {
                 ImGui::TextDisabled(scanner->scanning() || !scanner->asked() ? "Looking at the files..."
@@ -129,7 +170,7 @@ void AssetBrowser::draw() {
                                           : q.favorites                                   ? "No favourites yet: click a tile's star to add one."
                                           : q.search.empty() && q.tag.empty() && q.type.empty() ? "Empty: drop files here from Explorer to bring them in."
                                                                                           : "Nothing here matches.");
-            } else if (m_tiles) {
+            } else if (m_state.asset_view.tiles) {
                 draw_tiles(*answer);
             } else {
                 draw_list(*answer);
@@ -168,7 +209,7 @@ bool AssetBrowser::selection_shown() const {
     return false;
 }
 
-void AssetBrowser::draw_bar(const AssetIndex& index) {
+void AssetBrowser::draw_bar(const AssetIndex& index, bool preview_fits) {
     const AssetQuery& view = m_state.asset_view.query;
     // Where: each folder up the path is a button back to it.
     if (ImGui::SmallButton("All")) show({{"folder", ""}, {"favorites", false}, {"tag", ""}});
@@ -188,13 +229,15 @@ void AssetBrowser::draw_bar(const AssetIndex& index) {
         }
         at = end + 1;
     }
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 14.0f);
+    // (The rest wraps in a narrow panel.)
+    const float em = ImGui::GetFontSize();
+    beside(em * 14.0f);
+    ImGui::SetNextItemWidth(em * 14.0f);
     if (ImGui::InputTextWithHint("##asset_search", "Search assets", m_search.data(), m_search.size())) {
         show({{"search", std::string(m_search.data())}});
     }
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 7.0f);
+    beside(em * 7.0f);
+    ImGui::SetNextItemWidth(em * 7.0f);
     const AssetType* chosen = view.type.empty() ? nullptr : m_state.assets->types().find(view.type);
     if (ImGui::BeginCombo("##asset_type", chosen != nullptr ? chosen->label.c_str() : "All kinds")) {
         if (ImGui::Selectable("All kinds", view.type.empty())) show({{"type", ""}});
@@ -204,36 +247,45 @@ void AssetBrowser::draw_bar(const AssetIndex& index) {
         }
         ImGui::EndCombo();
     }
-    ImGui::SameLine();
+    beside(checkbox_width("Sub-folders"));
     bool below = view.below;
     if (ImGui::Checkbox("Sub-folders", &below)) show({{"below", below}});
     item_help("Show the assets in folders below this one too");
-    ImGui::SameLine();
-    if (ImGui::SmallButton(m_tiles ? "List" : "Tiles")) m_tiles = !m_tiles;
-    ImGui::SameLine();
+    beside(button_width("Tiles"));
+    if (ImGui::SmallButton(m_state.asset_view.tiles ? "List" : "Tiles")) show({{"tiles", !m_state.asset_view.tiles}});
+    item_help(m_state.asset_view.tiles ? "Show the assets as a list, with their sizes" : "Show the assets as tiles with pictures");
+    beside(checkbox_width("Preview"));
+    ImGui::BeginDisabled(!preview_fits);
     ImGui::Checkbox("Preview", &m_preview);
-    item_help("The picked asset, big, with what it is and what can be done with it");
-    if (m_tiles) {
-        ImGui::SameLine();
-        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 5.0f);
-        ImGui::SliderFloat("##tile_size", &m_tile_size, 3.5f, 12.0f, "Size");
+    ImGui::EndDisabled();
+    item_help(preview_fits ? "The picked asset, big, with what it is and what can be done with it"
+                           : "The picked asset, big: shown once this panel is wide enough for it");
+    if (m_state.asset_view.tiles) {
+        beside(em * 5.0f);
+        ImGui::SetNextItemWidth(em * 5.0f);
+        float size = m_state.asset_view.tile_size;
+        if (ImGui::SliderFloat("##tile_size", &size, AssetView::k_tile_smallest, AssetView::k_tile_largest, "Size",
+                               ImGuiSliderFlags_AlwaysClamp)) show({{"tile_size", size}});
+        item_help("How big the tiles are (or hold Ctrl and turn the mouse wheel over them)");
     }
-    ImGui::SameLine();
+    beside(button_width("Look again"));
     ImGui::BeginDisabled(m_state.assets->scanning());
     if (ImGui::SmallButton("Look again")) run("rescan_assets");
     ImGui::EndDisabled();
     item_help("Look at the files again (it also does by itself every half minute)");
-    ImGui::SameLine();
+    std::array<char, 96> count{};
     const AssetAnswer* answer = m_state.assets->answer();
     if (m_state.importer != nullptr && m_state.importer->busy()) {
         const usize n = m_state.importer->copied_so_far();
-        ImGui::TextDisabled("Copying... %zu file%s", n, n == 1 ? "" : "s");
+        std::snprintf(count.data(), count.size(), "Copying... %zu file%s", n, n == 1 ? "" : "s");
     } else if (m_state.assets->scanning()) {
-        ImGui::TextDisabled("Looking...");
+        std::snprintf(count.data(), count.size(), "Looking...");
     } else {
-        ImGui::TextDisabled("%zu of %zu%s", answer != nullptr ? answer->found.size() : usize{0}, index.entries.size(),
+        std::snprintf(count.data(), count.size(), "%zu of %zu%s", answer != nullptr ? answer->found.size() : usize{0}, index.entries.size(),
                             index.truncated ? " (too many: the first only)" : "");
     }
+    beside(ImGui::CalcTextSize(count.data()).x);
+    ImGui::TextDisabled("%s", count.data());
 }
 
 void AssetBrowser::draw_folders(const AssetIndex& index) {
@@ -264,7 +316,11 @@ void AssetBrowser::draw_folders(const AssetIndex& index) {
         ImGui::Dummy(ImVec2(ImGui::GetFrameHeight(), ImGui::GetFrameHeight()));
         ImGui::SameLine();
         if (ImGui::Selectable(label, view.favorites)) show({{"favorites", !view.favorites}, {"tag", ""}, {"folder", ""}});
-        for (const auto& [tag, count] : m_state.asset_notes->all_tags()) {
+        if (m_tags_of != m_state.asset_notes) {
+            m_tags_of = m_state.asset_notes;
+            m_tags = m_tags_of->all_tags();
+        }
+        for (const auto& [tag, count] : m_tags) {
             std::snprintf(label, sizeof label, "#%s (%zu)", tag.c_str(), count);
             ImGui::Dummy(ImVec2(ImGui::GetFrameHeight(), ImGui::GetFrameHeight()));
             ImGui::SameLine();
@@ -330,6 +386,18 @@ void AssetBrowser::context_menu(const AssetEntry& entry, const AssetType& type) 
         }
         if (ImGui::MenuItem("Show in Explorer")) run("reveal_asset", {{"path", entry.path}});
         if (ImGui::MenuItem("Copy its path")) ImGui::SetClipboardText(entry.path.c_str());
+        ImGui::Separator();
+        if (ImGui::BeginMenu("Picture")) {
+            // Its own picture on its tile (set_asset_picture): from a file, or the view as it is now.
+            if (ImGui::MenuItem("Choose a picture...")) choose_picture(entry.path);
+            item_help("Pick a picture file (PNG, JPEG, TGA, BMP, DDS, HDR or EXR) to show on its tile");
+            if (ImGui::MenuItem("Use the view as it is now")) run("set_asset_picture", {{"path", entry.path}, {"view", true}});
+            item_help("Show the viewport, as it looks now, on its tile");
+            const bool own = entry.picture == AssetPicture::beside || entry.picture == AssetPicture::own;
+            if (ImGui::MenuItem("Remove its picture", nullptr, false, own)) run("set_asset_picture", {{"path", entry.path}, {"clear", true}});
+            item_help(own ? "Show the picture drawn from it again" : "It has no picture of its own");
+            ImGui::EndMenu();
+        }
         // What tools and plugins added for this kind (AssetTypes::add_action).
         bool first = true;
         for (const AssetAction& a : m_state.assets->types().actions()) {
@@ -618,7 +686,8 @@ void AssetBrowser::drag_source(const AssetIndex& index, const AssetEntry& entry,
 void AssetBrowser::draw_tiles(const AssetAnswer& answer) {
     const AssetIndex& index = *answer.index;
     const ImGuiStyle& style = ImGui::GetStyle();
-    const float side = ImGui::GetFontSize() * m_tile_size;
+    const float tile_size = m_state.asset_view.tile_size;
+    const float side = ImGui::GetFontSize() * tile_size;
     const float label = ImGui::GetTextLineHeightWithSpacing();
     const float cell_w = side + style.ItemSpacing.x;
     const float width = ImGui::GetContentRegionAvail().x;
@@ -678,10 +747,11 @@ void AssetBrowser::draw_tiles(const AssetAnswer& answer) {
                     draw->AddImage(ImTextureRef(static_cast<ImTextureID>(picture.texture)), ImVec2(at.x + pad, at.y + pad),
                                    ImVec2(at.x + side - pad, at.y + side - pad), ImVec2(0.0f, picture.v0), ImVec2(1.0f, picture.v1));
                 } else {
-                    const float big = ImGui::GetFontSize() * std::clamp(m_tile_size * 0.35f, 1.2f, 3.0f);
-                    const ImVec2 badge = ImGui::GetFont()->CalcTextSizeA(big, FLT_MAX, 0.0f, type.badge.c_str());
+                    const float big = ImGui::GetFontSize() * std::clamp(tile_size * 0.35f, 1.2f, 3.0f);
+                    const char* icon = kind_icon(type);
+                    const ImVec2 badge = ImGui::GetFont()->CalcTextSizeA(big, FLT_MAX, 0.0f, icon);
                     draw->AddText(ImGui::GetFont(), big, ImVec2(at.x + (side - badge.x) * 0.5f, at.y + (side - badge.y) * 0.5f),
-                                  0xe0ffffffu, type.badge.c_str());
+                                  0xe0ffffffu, icon);
                 }
                 const bool fav = m_state.asset_notes->favorite(e.path);
                 if (fav || hovered) {
@@ -733,6 +803,24 @@ void AssetBrowser::draw_list(const AssetAnswer& answer) {
                 item_help(fav ? "Remove from favourites" : "Add to favourites");
             }
             ImGui::TableSetColumnIndex(1);
+            {
+                // Its picture, small (else its kind's icon in its colour), before its name.
+                const float h = ImGui::GetTextLineHeight();
+                const ImVec2 p = ImGui::GetCursorScreenPos();
+                const ThumbnailRef picture =
+                    m_state.thumbnails != nullptr ? m_state.thumbnails->get(index.root, e, type.name) : ThumbnailRef{};
+                ImDrawList* draw = ImGui::GetWindowDrawList();
+                if (picture.texture != 0) {
+                    draw->AddImage(ImTextureRef(static_cast<ImTextureID>(picture.texture)), p, ImVec2(p.x + h, p.y + h),
+                                   ImVec2(0.0f, picture.v0), ImVec2(1.0f, picture.v1));
+                } else {
+                    const char* icon = kind_icon(type);
+                    const float size = ImGui::GetFontSize() * (icon == type.badge.c_str() ? 0.6f : 1.0f);
+                    const ImVec2 t = ImGui::GetFont()->CalcTextSizeA(size, FLT_MAX, 0.0f, icon);
+                    draw->AddText(ImGui::GetFont(), size, ImVec2(p.x + (h - t.x) * 0.5f, p.y + (h - t.y) * 0.5f), type.color | 0xff000000u, icon);
+                }
+                ImGui::SetCursorScreenPos(ImVec2(p.x + h + ImGui::GetStyle().ItemSpacing.x, p.y));
+            }
             const std::string name(e.name());
             if (ImGui::Selectable(name.c_str(), selected == e.path, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowDoubleClick)) {
                 if (selected != e.path) show({{"select", e.path}});

@@ -104,6 +104,10 @@ bool WorldStreaming::same_tile(const world::Terrain& terrain, CellCoord coord, c
     return version != 0 && version == cell.saved_version;
 }
 
+bool WorldStreaming::played_ground(const world::Terrain& terrain, CellCoord coord, const Cell& cell) const {
+    return cell.saved_tile && ground_can_go && ground_go && ground_can_go(terrain, coord, cell.saved_version);
+}
+
 bool WorldStreaming::same_paint(const world::Terrain& terrain, CellCoord coord, const Cell& cell) {
     return terrain.paint_version(coord) == cell.saved_paint_version;
 }
@@ -217,9 +221,9 @@ std::optional<std::string> WorldStreaming::open(const std::filesystem::path& fol
         m = MeshLibrary::normalize(m);
     }
     for (world::Kit& kit : index.kits) {
-        for (world::KitPiece& p : kit.pieces) {
+        world::each_piece(kit, [](world::KitPiece& p) {
             if (!p.mesh.empty()) p.mesh = MeshLibrary::normalize(p.mesh);
-        }
+        });
     }
     for (world::ScatterLayer& layer : index.scatter) {
         for (world::ScatterItem& i : layer.items) {
@@ -245,6 +249,8 @@ std::optional<std::string> WorldStreaming::open(const std::filesystem::path& fol
     base.camera_rigs = index.camera_rigs;
     base.key_binds = index.key_binds;
     base.languages = index.languages;
+    base.ui_fonts = index.ui_fonts;
+    ++base.ui_fonts_revision;
     ++base.languages_revision;
     base.triggers = index.triggers;
     base.uses = index.uses;
@@ -266,6 +272,7 @@ std::optional<std::string> WorldStreaming::open(const std::filesystem::path& fol
     base.reverb_zones = index.reverb_zones;
     base.look_zones = index.look_zones;
     base.weather_zones = index.weather_zones;
+    base.weather_everywhere = index.weather_everywhere;
     base.reserve_ids_below(index.next_id);
     base.terrain.set_samples(index.terrain_samples);
     base.terrain.material = index.terrain_material;
@@ -394,6 +401,11 @@ bool WorldStreaming::follows(const world::Scene& scene) {
     log_warning("world", "the world's scene was replaced: streaming stopped (open the world again)");
     m_generation = 0;
     return false;
+}
+
+void WorldStreaming::mods_kit_cut_again(const world::Kit& was, const world::Kit& now) {
+    for (world::Kit& kit : m_mods.kits)
+        if (kit == was) kit = now;
 }
 
 std::shared_ptr<const WorldStreaming::Memo> WorldStreaming::memo(const world::Scene& scene) const {
@@ -564,11 +576,19 @@ void WorldStreaming::insert(world::Scene& scene) {
                 added += tile_weight(scene.terrain.samples());
                 cell.saved_version = scene.terrain.version(r.cell);
                 cell.saved_paint_version = scene.terrain.paint_version(r.cell);
+                // (Dented in play when it went: the dents again, over the file's.)
+                if (ground_back) ground_back(scene.terrain, r.cell);
             } else {
                 // (NaN-aware: a hole's samples are equal to each other.)
                 const bool same_heights = std::equal(there->begin(), there->end(), r.heights->begin(), r.heights->end(),
                                                      [](float a, float b) { return a == b || (std::isnan(a) && std::isnan(b)); });
                 if (same_heights) cell.saved_version = scene.terrain.version(r.cell);
+                // (Dented in play when it went: over the same heights the dents again; over others, forgotten.)
+                if (same_heights && ground_back) {
+                    ground_back(scene.terrain, r.cell);
+                } else if (!same_heights && ground_forget) {
+                    ground_forget(r.cell);
+                }
                 // Its paint likewise: clean only if the same (else the
                 // scene's is newer, and is written over the file's).
                 const world::Terrain::Paint* paint = scene.terrain.paint(r.cell);
@@ -631,7 +651,8 @@ bool WorldStreaming::unload(world::Scene& scene, const DVec3& camera, const Scen
     if (!far.empty()) {
         for (const auto& [coord, heights] : scene.terrain.tiles()) {
             const auto it = m_cells.find(coord);
-            if (it == m_cells.end() || (it->second.state == State::loaded && !same_tile(scene.terrain, coord, it->second))) {
+            if (it == m_cells.end() || (it->second.state == State::loaded && !same_tile(scene.terrain, coord, it->second) &&
+                                         !played_ground(scene.terrain, coord, it->second))) {
                 edited.insert(world::far_chunk_of_cell(coord, 1));
             }
         }
@@ -650,9 +671,17 @@ bool WorldStreaming::unload(world::Scene& scene, const DVec3& camera, const Scen
         Cell& cell = m_cells[coord];
         if (cell.saved_tile && edited.contains(world::far_chunk_of_cell(coord, 1))) continue;
         std::vector<const Entity*> now = cell_entities(scene, frame, coord);
-        if (!same_tile(scene.terrain, coord, cell) || !same_paint(scene.terrain, coord, cell) ||
-            !same_damage(scene, coord, cell) || !matches(now, cell.saved)) {
+        if (!same_paint(scene.terrain, coord, cell) || !same_damage(scene, coord, cell) || !matches(now, cell.saved)) {
             continue; // unsaved edits: stays
+        }
+        if (!same_tile(scene.terrain, coord, cell)) {
+            if (!played_ground(scene.terrain, coord, cell)) continue; // (likewise)
+            // Dented in play alone: the dents kept aside, the tile as its file has it, and it goes.
+            ground_go(scene.terrain, coord);
+            if (!same_tile(scene.terrain, coord, cell)) { // (not as told: stays, dented again)
+                if (ground_back) ground_back(scene.terrain, coord);
+                continue;
+            }
         }
         for (const Entity* e : now) {
             gone.push_back(e->id); // its origin stays: met again, it is the same entity
@@ -831,6 +860,7 @@ WorldStreaming::Saved WorldStreaming::create(const std::filesystem::path& folder
     m_index.camera_rigs = scene.camera_rigs;
     m_index.key_binds = scene.key_binds;
     m_index.languages = scene.languages;
+    m_index.ui_fonts = scene.ui_fonts;
     m_index.triggers = scene.triggers;
     m_index.uses = scene.uses;
     m_index.nav_links = scene.nav_links;
@@ -851,6 +881,7 @@ WorldStreaming::Saved WorldStreaming::create(const std::filesystem::path& folder
     m_index.reverb_zones = scene.reverb_zones;
     m_index.look_zones = scene.look_zones;
     m_index.weather_zones = scene.weather_zones;
+    m_index.weather_everywhere = scene.weather_everywhere;
     m_index.terrain_samples = scene.terrain.samples();
     m_index.terrain_material = scene.terrain.material;
     Saved saved = write(scene, std::move(meshes));
@@ -959,9 +990,9 @@ WorldStreaming::Saved WorldStreaming::write(const world::Scene& scene, std::vect
         meshes.push_back(MeshLibrary::normalize(look.mesh));
     }
     for (const world::Kit& kit : owned.kits) {
-        for (const world::KitPiece& piece : kit.pieces) {
+        world::each_piece(kit, [&meshes](const world::KitPiece& piece) {
             if (piece.shape == world::Shape::mesh) meshes.push_back(MeshLibrary::normalize(piece.mesh));
-        }
+        });
     }
     // What the scene holds, by cell.
     std::unordered_map<CellCoord, std::vector<Entity>, world::CellCoordHash> members;
@@ -1225,6 +1256,7 @@ WorldStreaming::Saved WorldStreaming::write(const world::Scene& scene, std::vect
     m_index.camera_rigs = scene.camera_rigs;
     m_index.key_binds = scene.key_binds;
     m_index.languages = scene.languages;
+    m_index.ui_fonts = scene.ui_fonts;
     m_index.triggers = scene.triggers;
     m_index.uses = scene.uses;
     m_index.nav_links = scene.nav_links;
@@ -1245,6 +1277,7 @@ WorldStreaming::Saved WorldStreaming::write(const world::Scene& scene, std::vect
     m_index.reverb_zones = scene.reverb_zones;
     m_index.look_zones = scene.look_zones;
     m_index.weather_zones = scene.weather_zones;
+    m_index.weather_everywhere = scene.weather_everywhere;
     m_index.terrain_cells.assign(m_ground.begin(), m_ground.end());
     m_index.terrain_samples = samples;
     m_index.far_owed.assign(m_far_owed.begin(), m_far_owed.end()); // empty, unless chunks failed
@@ -1462,13 +1495,13 @@ bool WorldStreaming::unsaved_settings(const world::Scene& scene) const {
     }
     return !(scene.lighting == m_index.lighting) || !(scene.prefabs == m_index.prefabs) ||
            !(scene.scatter == m_index.scatter) || !(scene.scatter_graphs == m_index.scatter_graphs) || !(scene.recipe == m_index.recipe) || !(scene.weather == m_index.weather) ||
-           !(scene.clock == m_index.clock) || !(scene.player_start == m_index.player_start) || !(scene.fall_limit == m_index.fall_limit) || !(scene.camera_rigs == m_index.camera_rigs) || !(scene.key_binds == m_index.key_binds) || !(scene.languages == m_index.languages) || !(scene.triggers == m_index.triggers) || !(scene.uses == m_index.uses) || !(scene.nav_links == m_index.nav_links) || !(scene.character_animations() == m_index.character_animations) || !(scene.water == m_index.water) || !same_people_things ||
+           !(scene.clock == m_index.clock) || !(scene.player_start == m_index.player_start) || !(scene.fall_limit == m_index.fall_limit) || !(scene.camera_rigs == m_index.camera_rigs) || !(scene.key_binds == m_index.key_binds) || !(scene.languages == m_index.languages) || !(scene.ui_fonts == m_index.ui_fonts) || !(scene.triggers == m_index.triggers) || !(scene.uses == m_index.uses) || !(scene.nav_links == m_index.nav_links) || !(scene.character_animations() == m_index.character_animations) || !(scene.water == m_index.water) || !same_people_things ||
            scene.next_person_id != m_index.next_person_id ||
            !(scene.routes == m_index.routes) ||
            !(scene.particle_looks == m_index.particle_looks) || !(scene.effects == m_index.effects) ||
            !(scene.cutscenes == m_index.cutscenes) || !(scene.sound_emitters == m_index.sound_emitters) ||
            !(scene.reverb_zones == m_index.reverb_zones) || !(scene.look_zones == m_index.look_zones) ||
-           !(scene.weather_zones == m_index.weather_zones);
+           !(scene.weather_zones == m_index.weather_zones) || scene.weather_everywhere != m_index.weather_everywhere;
 }
 
 StreamingStats WorldStreaming::stats() const {

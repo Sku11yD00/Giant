@@ -117,8 +117,9 @@ inline constexpr double k_swell_fade = 20.0;
 inline constexpr double k_swell_ease = 10.0;
 class SwellTrack {
 public:
-    // The wind at `seconds` (the water's clock).
-    void update(const Vec3& velocity, double seconds);
+    // The wind at `seconds` (the water's clock). `sea_ice` (Ground::sea_ice): ice lies on the swell and
+    // puts it down, all but a twentieth under a closed sea's.
+    void update(const Vec3& velocity, double seconds, float sea_ice = 0.0f);
     const Swell& swell() const { return m_swell; }
 
 private:

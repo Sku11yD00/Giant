@@ -74,7 +74,8 @@ def window(name, z, sign):
     return {"name": name, "shape": "cube", "position": [1.2 * sign, 1.6, z], "scale": [0.8, 0.8, 0.04],
             "base_color": [0.1, 0.1, 0.1], "emissive": [1.6, 1.1, 0.6],
             "lamp": {"on": True, "intensity": 1.0, "range": 6.0, "color": [1.0, 0.75, 0.45],
-                     "offset": [0, 0, 5.0 * sign], "source_radius": 0.1}}
+                     "offset": [0, 0, 5.0 * sign], "source_radius": 0.1,
+                     "shadows": False}}  # (the gate's casting lamps: the street lights, every fourth lantern)
 
 
 def light_the_valley(tool, town_h):
@@ -185,7 +186,7 @@ def main() -> int:
         path = flight_path(STOPS, ground)
         # Night, fair weather, the ground damp; saved with the world.
         tool("set_time", NIGHT)
-        tool("set_weather", {"preset": "fair", "wetness": 0.5, "snow_cover": 0, "ice": 0})
+        tool("set_weather", {"preset": "fair", "wetness": 0.5, "snow_cover": 0, "ice": 0, "sea_ice": 0, "extreme_cold": 0})
         world_folder = os.path.join(folder.name, "valley")
         saved = tool("save_world", {"folder": world_folder})
         print(f"night_gate: saved {saved['cells']} cells with {lamps} lamps; town at {town_h:.1f} m")

@@ -1,5 +1,6 @@
 // Assemblies as the mesh library's meshes: "@assembly/<kind>/<seed>/<wood|leaves>" (a tree made
 // as parts) and ".assembly" files (geometry/assembly.h), each drawn far as its merged mesh.
+#include "../src/asset_files.h"
 #include "../src/editor_commands.h"
 #include "../src/material_maps.h"
 #include "../src/mesh_library.h"
@@ -404,4 +405,110 @@ GIANT_TEST("assembly meshes: a kit of a file read in the background is made when
         mesh = run("import_mesh", {{"path", "no/such.glb"}, {"background", true}});
     }
     GIANT_CHECK(!mesh.ok && mesh.error.find("no/such.glb") != std::string::npos);
+}
+
+GIANT_TEST("assembly meshes: a file placed in the world is read behind the editor and stands there once it is there (place_asset)") {
+    const fs::path dir = fs::temp_directory_path() / ("giant_place_" + std::to_string(std::random_device{}()));
+    fs::create_directories(dir);
+    const std::vector<u8> glb = geometry::testing::two_material_quad("normal.png");
+    std::ofstream(dir / "quad.glb", std::ios::binary).write(reinterpret_cast<const char*>(glb.data()), static_cast<std::streamsize>(glb.size()));
+    std::ofstream(dir / "maple.assembly") << "assembly 1\n"
+                                             "part stem quad.glb bark\n"
+                                             "part leaf quad.glb leaf\n"
+                                             "place stem 0 0 0 0 0 0 1 1 1 1\n"
+                                             "place leaf 0 1 0 0 0 0 1 1 1 1\n";
+    std::ofstream(dir / "broken.assembly") << "assembly 1\npart stem nowhere.glb\nplace stem 0 0 0 0 0 0 1 1 1 1\n";
+    const std::string maple = (dir / "maple.assembly").string();
+    ai::CommandRegistry commands;
+    MeshLibrary meshes{nullptr};
+    EditorState state;
+    state.meshes = &meshes;
+    register_scene_commands(commands, state);
+    const auto run = [&](const char* name, const ai::Json& args) { return commands.execute(name, args, {}); };
+    const auto wait = [&] {
+        for (int frame = 0; frame < 60000 && !state.placing.empty(); ++frame) {
+            meshes.poll();
+            place_loaded(commands, state);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    };
+
+    // Two dropped before the file is there: nothing yet, then both, of one kit, the first there picked.
+    ai::CommandResult r = run("place_asset", {{"path", maple}, {"position", ai::Json::array({1.0, 2.0, 3.0})}, {"stand", true}});
+    GIANT_CHECK(r.ok && r.value.value("loading", false) && state.scene.entities().empty() && state.scene.kits.empty());
+    GIANT_CHECK(run("place_asset", {{"path", maple}, {"position", ai::Json::array({5.0, 0.0, 0.0})}}).ok);
+    wait();
+    GIANT_CHECK(state.scene.entities().size() == 2 && state.scene.kits.size() == 1 && meshes.loading().empty());
+    GIANT_CHECK(state.scene.kits[0].name == "maple" && state.scene.kits[0].pieces.size() == 2 && state.scene.kits[0].pieces[1].name == "leaf");
+    const world::Entity first = state.scene.entities()[0];
+    GIANT_CHECK(first.shape == world::Shape::kit && first.kit == "maple" && first.transform.position.y == 2.0 && first.name.starts_with("maple"));
+    GIANT_CHECK(state.selected == state.scene.entities()[0].id);
+    // Each one step: the first one's undo takes the kit with it, and redo brings both.
+    GIANT_CHECK(run("undo", ai::Json::object()).ok && state.scene.entities().size() == 1 && state.scene.kits.size() == 1);
+    GIANT_CHECK(run("undo", ai::Json::object()).ok && state.scene.entities().empty() && state.scene.kits.empty());
+    GIANT_CHECK(run("redo", ai::Json::object()).ok && state.scene.entities().size() == 1 && state.scene.kits.size() == 1);
+
+    // Undone while its file is read: it never comes, and nothing else was undone; redone, it does. Steps made
+    // meanwhile keep their kits, and what was undone before it landed can still be redone after.
+    GIANT_CHECK(run("place_asset", {{"path", maple}, {"position", ai::Json::array({9.0, 0.0, 0.0})}}).ok);
+    GIANT_CHECK(run("undo", ai::Json::object()).ok && state.placing.empty() && state.scene.entities().size() == 1);
+    GIANT_CHECK(run("redo", ai::Json::object()).ok && state.placing.size() == 1);
+    wait();
+    GIANT_CHECK(state.scene.entities().size() == 2 && state.scene.entities()[1].transform.position.x == 9.0);
+    GIANT_CHECK(run("undo", ai::Json::object()).ok && run("undo", ai::Json::object()).ok && state.scene.kits.empty());
+    GIANT_CHECK(run("place_asset", {{"path", maple}}).ok);
+    GIANT_CHECK(run("create_kit", {{"name", "box"}, {"pieces", {{{"shape", "cube"}}}}}).ok);
+    GIANT_CHECK(run("create_entity", ai::Json::object()).ok && run("undo", ai::Json::object()).ok);
+    const u64 changes = commands.changes();
+    state.selected = 7; // (being dragged)
+    wait();
+    GIANT_CHECK(state.selected == 7 && commands.changes() == changes + 1 && state.scene.kits.size() == 2 && commands.can_redo());
+    GIANT_CHECK(run("undo", ai::Json::object()).ok && state.scene.kits.size() == 1 && state.scene.kits[0].name == "maple");
+    GIANT_CHECK(run("redo", ai::Json::object()).ok && state.scene.kits.size() == 2);
+
+    // Of a kit as it is. Another file of that name: a kit of its own.
+    r = run("place_asset", {{"path", maple}, {"wait", true}});
+    GIANT_CHECK(r.ok && r.value.contains("id") && r.value["kit"] == "maple" && state.scene.kits.size() == 2);
+    fs::create_directories(dir / "other");
+    fs::copy_file(dir / "quad.glb", dir / "other" / "quad.glb");
+    fs::copy_file(dir / "maple.assembly", dir / "other" / "maple.assembly");
+    r = run("place_asset", {{"path", (dir / "other" / "maple.assembly").string()}, {"wait", true}});
+    GIANT_CHECK(r.ok && r.value["kit"] == "maple 2" && state.scene.kits.size() == 3);
+    r = run("place_asset", {{"path", (dir / "quad.glb").string()}, {"stand", true}, {"wait", true}});
+    GIANT_CHECK(r.ok && r.value["shape"] == "mesh" && state.scene.kits.size() == 3);
+
+    // Its file renamed: its pieces follow, materials and all.
+    GIANT_CHECK(rename_asset_paths(state.scene, MeshLibrary::normalize(maple), "trees/oak.assembly") == 2);
+    GIANT_CHECK(state.scene.find_kit("maple")->pieces[0].mesh == "trees/oak.assembly|bark");
+
+    // One that cannot be read: said in the log, nothing placed, nothing left waiting. Nor in a scene opened since.
+    const usize before = state.scene.entities().size();
+    GIANT_CHECK(run("place_asset", {{"path", (dir / "broken.assembly").string()}}).ok);
+    GIANT_CHECK(!run("place_asset", {{"path", (dir / "none.assembly").string()}}).ok);
+    std::ofstream(dir / "bad.glb") << "not a model";
+    GIANT_CHECK(run("place_asset", {{"path", (dir / "bad.glb").string()}}).ok);
+    GIANT_CHECK(!run("place_asset", {{"path", (dir / "none.glb").string()}}).ok);
+    GIANT_CHECK(!run("place_asset", {{"path", (dir / "none.glb").string()}, {"wait", true}}).ok);
+    wait();
+    GIANT_CHECK(state.placing.empty() && state.scene.entities().size() == before);
+    GIANT_CHECK(run("place_asset", {{"path", "@assembly/broadleaf/3/leaves"}}).ok && state.placing.size() == 1);
+    GIANT_CHECK(run("new_scene", ai::Json::object()).ok);
+    wait();
+    GIANT_CHECK(state.placing.empty() && state.scene.entities().empty());
+    // No more than so many at once, and no more than a few put in the scene a frame.
+    bool refused = false;
+    fs::copy_file(dir / "maple.assembly", dir / "Again.ASSEMBLY"); // (its ending in any case)
+    for (int i = 0; i < 300 && !refused; ++i) refused = !run("place_asset", {{"path", (dir / "Again.ASSEMBLY").string()}}).ok;
+    GIANT_CHECK(refused && state.placing.size() == 256);
+    usize most = 0;
+    for (int frame = 0; frame < 60000 && !state.placing.empty(); ++frame) {
+        const usize had = state.scene.entities().size();
+        meshes.poll();
+        place_loaded(commands, state);
+        most = std::max(most, state.scene.entities().size() - had);
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    GIANT_CHECK(state.placing.empty() && state.scene.entities().size() == 256 && state.scene.kits.size() == 1 && most == 16);
+    std::error_code ignored;
+    fs::remove_all(dir, ignored);
 }

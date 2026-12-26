@@ -13,6 +13,15 @@ set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 option(GIANT_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
 option(GIANT_SANITIZE_THREAD "Build with ThreadSanitizer" OFF)
 option(GIANT_BUILD_TESTS "Build unit tests" ON)
+# For CI: asserts, checked iterators and the debug runtime stay, the code itself is optimized (third-party
+# code too), so the long stress tests end hours sooner. The Linux jobs' sanitizers look for what /RTC1 did.
+option(GIANT_OPTIMIZE_DEBUG "Optimize the MSVC debug build (harder to step through)" OFF)
+if(MSVC AND GIANT_OPTIMIZE_DEBUG)
+  foreach(language C CXX)
+    string(REGEX REPLACE "/(RTC[1csu]+|Od|Ob0)" "" CMAKE_${language}_FLAGS_DEBUG "${CMAKE_${language}_FLAGS_DEBUG}")
+    string(APPEND CMAKE_${language}_FLAGS_DEBUG " /O2 /Ob2")
+  endforeach()
+endif()
 option(GIANT_REQUIRE_VALIDATION "Tests fail if the D3D12 validation layer is unavailable" OFF)
 # Shaders compile with the prebuilt Slang compiler, downloaded at configure
 # time. Windows needs them (the GPU runs them); elsewhere they are only

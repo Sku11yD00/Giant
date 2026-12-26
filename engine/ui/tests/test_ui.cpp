@@ -37,8 +37,8 @@ GIANT_TEST("ui font: the default font's glyphs as distance fields in one atlas, 
     std::printf("    default font: %zu glyphs, atlas %ux%u, %.0f ms\n", font->glyph_count(), font->atlas_width(),
                 font->atlas_height(), ms);
     GIANT_CHECK(font->glyph_count() > 300);
-    GIANT_CHECK(font->atlas_width() == 1024 && font->atlas_height() <= 1024);
-    GIANT_CHECK(font->atlas().size() == static_cast<usize>(font->atlas_width()) * font->atlas_height() * 4);
+    GIANT_CHECK(font->atlas_width() == 2048 && font->atlas_height() == 2048 && font->pages().size() == 1);
+    GIANT_CHECK(font->atlas().size() == static_cast<usize>(font->atlas_width()) * font->atlas_height());
     GIANT_CHECK(font->has(U'A') && font->has(U'é') && font->has(U'Ł') && font->has(U'…') && font->has(U' '));
     GIANT_CHECK(!font->has(U'中'));
     const Glyph& a = font->glyph(U'A');
@@ -54,10 +54,10 @@ GIANT_TEST("ui font: the default font's glyphs as distance fields in one atlas, 
     const auto alpha = [&](float u, float v) {
         const u32 x = static_cast<u32>(u * static_cast<float>(font->atlas_width()));
         const u32 y = static_cast<u32>(v * static_cast<float>(font->atlas_height()));
-        return font->atlas()[(static_cast<usize>(y) * font->atlas_width() + x) * 4 + 3];
+        return font->atlas()[(static_cast<usize>(y) * font->atlas_width() + x)];
     };
     GIANT_CHECK(alpha(font->solid_u(), font->solid_v()) == 255);
-    GIANT_CHECK(font->atlas()[0] == 255 && font->atlas()[3] == 0);
+    GIANT_CHECK(font->atlas()[0] == 0);
     GIANT_CHECK(alpha(a.u0, a.v0) < 40); // a corner of its box: well outside
     // Kerned: "AV" closer than A and V apart; metrics sensible.
     GIANT_CHECK(font->kerning(U'A', U'V') < 0.0f);
