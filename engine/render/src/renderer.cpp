@@ -532,6 +532,7 @@ Renderer::~Renderer() {
     }
     for (const rhi::BufferHandle b : {m_relief_patches, m_relief_triangles, m_relief_candidates}) m_device.destroy(b);
     for (const rhi::TextureHandle t : m_subsurface) m_device.destroy(t);
+    m_device.destroy(m_skin_color);
     m_device.destroy(m_water_light);
     m_device.destroy(m_water_depth);
     for (const rhi::TextureHandle t : {m_glass_vis, m_glass_depth, m_glass_light}) m_device.destroy(t);
@@ -934,7 +935,8 @@ bool Renderer::init() {
     // With skin's light set aside for subsurface.slang (a target more).
     resolve.pixel = shaders::resolve_direct_spread_ps();
     resolve.color_formats[1] = rhi::Format::rgba16_float;
-    resolve.color_count = 2;
+    resolve.color_formats[2] = rhi::Format::rgba8_unorm;
+    resolve.color_count = 3;
     resolve.name = "shade visibility, skin set aside (no screen reflections)";
     pipelines.add(m_resolve_direct_spread, resolve);
     resolve.pixel = shaders::resolve_spread_ps();
@@ -942,7 +944,8 @@ bool Renderer::init() {
     resolve.color_formats[1] = rhi::Format::rg32_uint;
     resolve.color_formats[2] = rhi::Format::rgba16_float;
     resolve.color_formats[3] = rhi::Format::rgba16_float;
-    resolve.color_count = 4;
+    resolve.color_formats[4] = rhi::Format::rgba8_unorm;
+    resolve.color_count = 5;
     resolve.name = "shade visibility, skin set aside";
     pipelines.add(m_resolve_spread, resolve);
     rhi::GraphicsPipelineDesc reflect;
@@ -1389,9 +1392,11 @@ void box_of(std::span<const geometry::Vertex> vertices, Vec3& center, Vec3& half
 
 } // namespace
 
+float Renderer::mesh_top(MeshId mesh) const { return mesh < m_meshes.size() && m_meshes[mesh].live ? m_meshes[mesh].top : 0.0f; }
+
 MeshId Renderer::add_mesh(geometry::ClusterMesh data) { return add_mesh(prepare_mesh(std::move(data))); }
 
-std::shared_ptr<PreparedMesh> Renderer::prepare_mesh(geometry::ClusterMesh data) {
+std::shared_ptr<PreparedMesh> Renderer::prepare_mesh(geometry::ClusterMesh data, float top) {
     if (data.empty()) return nullptr;
     const std::shared_ptr<PreparedMesh> out = std::make_shared<PreparedMesh>();
     if (!describe_mesh(data, out->clusters, out->groups, out->nodes, out->tree_levels)) return nullptr;
@@ -1400,6 +1405,7 @@ std::shared_ptr<PreparedMesh> Renderer::prepare_mesh(geometry::ClusterMesh data)
     for (const geometry::Vertex& v : data.vertices) {
         if (std::isfinite(v.position.y)) out->top = std::max(out->top, v.position.y);
     }
+    if (std::isfinite(top)) out->top = std::max(out->top, top);
     box_of(data.vertices, out->box_center, out->box_half);
     out->data = std::make_shared<const geometry::ClusterMesh>(std::move(data));
     return out;
@@ -2485,6 +2491,8 @@ bool Renderer::ensure_targets(u32 width, u32 height, bool super, bool hdr) {
         m_device.destroy(t); // the frame's size: made again when next used
         t = {};
     }
+    m_device.destroy(m_skin_color);
+    m_skin_color = {};
     m_device.destroy(m_terrain_surface); // the frame's size: made again below
     m_device.destroy(m_terrain_normal);
     m_terrain_surface = {};
@@ -3848,10 +3856,11 @@ void Renderer::grow_foliage(rhi::CommandList& cmd, const FrameData& data, const 
         }
         g.mask_texel = static_cast<float>(tile / k_foliage_mask_side);
         // Blades (its material's flag, set as the materials went up) shade the ground and each other.
-        g.shade = f.material < m_gpu_materials.size() && (m_gpu_materials[f.material].flags & gpu::k_material_blades) != 0u ? 1u : 0u;
-        g.tint = far_grass_leaf(f, s) * far_setting;
+        const bool blades = f.material < m_gpu_materials.size() && (m_gpu_materials[f.material].flags & gpu::k_material_blades) != 0u;
+        g.shade = f.counts && blades ? 1u : 0u;
+        g.tint = far_grass_leaf(f, s) * far_setting * (std::isfinite(f.share) ? std::clamp(f.share, 0.0f, 1.0f) : 1.0f);
         g.far_bits = (f.far_without_mask ? 1u : 0u) |
-                     (g.shade != 0u ? static_cast<u32>(std::lround(near_shade * 255.0f)) << 8 : 0u);
+                     (blades || f.among_blades ? static_cast<u32>(std::lround(near_shade * 255.0f)) << 8 : 0u);
         // Its colour from afar: the material's, by its texture's average where alpha keeps it.
         Vec3 c;
         const Material fallback{}; // (the default, last in the GPU's table, as g.material falls back to)
@@ -4179,7 +4188,7 @@ void Renderer::shade_grass(rhi::CommandList& cmd, const rhi::TransientMemory& pa
         if (g.shade != 0u) reach = std::max(reach, g.reach);
     }
     if (!(reach > 0.0f) || !m_grass_shade.valid()) return;
-    const double t = k_foliage_shade_texel;
+    const double t = foliage_shade_texel(reach);
     const double half = 0.5 * k_foliage_shade_side;
     const double cx = std::clamp(std::floor(eye.x / t), -2.0e9, 2.0e9), cz = std::clamp(std::floor(eye.z / t), -2.0e9, 2.0e9);
     gpu::FoliagePush p;
@@ -4200,6 +4209,7 @@ void Renderer::shade_grass(rhi::CommandList& cmd, const rhi::TransientMemory& pa
     cmd.barrier(m_grass_shade, rhi::ResourceState::shader_read);
     m_grass_base_x = p.base_x;
     m_grass_base_z = p.base_z;
+    m_grass_texel = p.texel;
     m_grass_reach = std::min(reach, static_cast<float>(half * t * 1.4143));
     m_grass_shaded = true;
 }
@@ -7471,6 +7481,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
             m_device.destroy(t);
             t = {};
         }
+        m_device.destroy(m_skin_color);
+        m_skin_color = {};
     }
     // Hair posed, and its shadow tiles (the lit view): shading reads them
     // for hair's shade on the world, draw_hair for its shade on itself.
@@ -7491,6 +7503,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     }
     if (spread) {
         pass.colors[pass.color_count] = {m_subsurface[0], rhi::LoadOp::clear, {0.0f, 0.0f, 0.0f, 0.0f}};
+        ++pass.color_count;
+        pass.colors[pass.color_count] = {m_skin_color, rhi::LoadOp::clear, {1.0f, 1.0f, 1.0f, 1.0f}};
         ++pass.color_count;
     }
     // Texture streaming's feedback, cleared for this frame's pixels (lit views).
@@ -7684,7 +7698,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     extras.grass_on = grass ? 1u : 0u;
     extras.grass_base_x = m_grass_base_x;
     extras.grass_base_z = m_grass_base_z;
-    extras.grass_texel = static_cast<float>(k_foliage_shade_texel);
+    extras.grass_texel = m_grass_texel;
     extras.grass_strength = grass_strength;
     extras.grass_side = k_foliage_shade_side;
     extras.grass_reach = m_grass_reach;
@@ -9816,7 +9830,7 @@ bool Renderer::ensure_voxel_light() {
 }
 
 bool Renderer::ensure_subsurface() {
-    if (m_subsurface[0].valid() && m_subsurface[1].valid()) return true;
+    if (m_subsurface[0].valid() && m_subsurface[1].valid() && m_skin_color.valid()) return true;
     for (u32 i = 0; i < 2; ++i) {
         if (m_subsurface[i].valid()) continue;
         rhi::TextureDesc desc;
@@ -9828,7 +9842,16 @@ bool Renderer::ensure_subsurface() {
         desc.name = i == 0 ? "skin: light to spread, then all the light" : "skin: light spread across";
         m_subsurface[i] = m_device.create_texture(desc);
     }
-    if (m_subsurface[0].valid() && m_subsurface[1].valid()) return true;
+    if (!m_skin_color.valid()) {
+        rhi::TextureDesc desc;
+        desc.width = m_width;
+        desc.height = m_height;
+        desc.format = rhi::Format::rgba8_unorm;
+        desc.usage = rhi::TextureUsage::sampled | rhi::TextureUsage::render_target;
+        desc.name = "skin: its colour laid on after the spread";
+        m_skin_color = m_device.create_texture(desc);
+    }
+    if (m_subsurface[0].valid() && m_subsurface[1].valid() && m_skin_color.valid()) return true;
     if (!m_subsurface_logged) {
         m_subsurface_logged = true; // (tried again each frame, logged once)
         log_error("render", "could not create the skin's subsurface scattering textures (out of GPU memory?)");
@@ -9861,7 +9884,9 @@ void Renderer::spread_skin(rhi::CommandList& cmd, const FrameData& data, const r
     // Down, added to the rest of the light: [1] and the radiance into [0].
     cmd.barrier(m_subsurface[1], rhi::ResourceState::shader_read);
     cmd.barrier(m_radiance, rhi::ResourceState::shader_read);
+    cmd.barrier(m_skin_color, rhi::ResourceState::shader_read);
     cmd.barrier(m_subsurface[0], rhi::ResourceState::shader_write);
+    p.color = m_device.read_descriptor(m_skin_color);
     p.source = m_device.read_descriptor(m_subsurface[1]);
     p.radiance = m_device.read_descriptor(m_radiance);
     p.target = m_device.write_descriptor(m_subsurface[0]);

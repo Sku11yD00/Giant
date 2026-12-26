@@ -261,6 +261,15 @@ GIANT_TEST("foliage: the grass's expected leaf is what its grown clumps hold, on
     compare(100, 150, -25, 25, "40 to 60 m out (the last third)");
 }
 
+GIANT_TEST("foliage: the shade's grid holds every reach and its fading edge: no ring of sunlit ground before the far look") {
+    const double texels = 0.5 * k_foliage_shade_side - 1.0; // from the camera to the grid's end
+    for (const float reach : {1.0f, 40.0f, 55.0f, 60.0f, 100.0f, k_max_foliage_reach}) {
+        const double texel = foliage_shade_texel(reach);
+        GIANT_CHECK(texel >= k_foliage_shade_texel && texels * texel - 8.0 >= static_cast<double>(reach) - 1e-6);
+    }
+    GIANT_CHECK(foliage_shade_texel(40.0f) == k_foliage_shade_texel); // (grass as it was)
+}
+
 GIANT_TEST("foliage: the grass lets through less sun and sky the deeper in it, and less of a low sun") {
     const FoliageShade s{1.2f, 0.5f};
     GIANT_CHECK(foliage_sun_through(s, 0.0f, 1.0f) < foliage_sun_through(s, 0.25f, 1.0f));
