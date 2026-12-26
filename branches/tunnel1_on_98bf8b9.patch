@@ -1,0 +1,2658 @@
+diff --git a/docs/architecture.md b/docs/architecture.md
+index 99b6c81..b0ac0e5 100644
+--- a/docs/architecture.md
++++ b/docs/architecture.md
+@@ -3067,7 +3067,7 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
+   light" in the GPU's timings), in froxels over the view: 160 x 90 rays
+   through the screen, each marched over 64 slices (slice k ends
+   `air_light_distance` * ((k + 1) / 64)^2 away, default 300 m), the
+-  slices side by side in one rgba16 float texture (10240 x 90) as the air
++  slices side by side in one rgba16 float texture (10240 x 180, the lower half for what is in closed rooms, below) as the air
+   over the view's are. Each froxel looks up:
+   - the sun's shadow (`sun_in_air`, shadow_pages.slang: four taps on the
+     finest drawn level no finer than the froxel is wide or half as long,
+@@ -3099,7 +3099,29 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
+   light goes over it all. A ray stops at the furthest thing its froxel
+   shows (nine pixels of the frame's depth) and where no fog lets
+   anything back through; the slices past there hold what it had, so
+-  nothing is looked up under the ground or behind a wall. Where nothing shades the fog the share is 1, so open ground in fog
++  nothing is looked up under the ground or behind a wall. With the
++  camera under the ground (`under_ground`: 1 m down to 4 m) the haze and
++  the clear air are lit only where they are over the land (`air_unlit`;
++  the share the pass keeps is that one then, from the same heights), so a
++  storm's haze does not glow in a tunnel and the land outside its mouth
++  keeps its own. In a closed room there is none of the
++  weather's fog or snow haze (`shaders/air_shelter.slang`, `weather_cover`
++  on, the voxel world on, and fog over 0.0001 a metre): each frame 32 x 32
++  x 12 cells a metre wide round the camera, fixed to the world, are asked
++  how open they are to the sky. A cell with nothing over it is open; one
++  under a roof is as open as the ways out of it (up to 12 rays, 8 of them
++  7 degrees up and 4 at 45, free for 40 m: one free is still a closed
++  room, three and a half open air), so porches, eaves and awnings keep
++  their haze and a room with a window does not. Leaves are no roof (a
++  voxel's `k_leaf_bit`), so woods keep theirs. A cell in the ground or a
++  wall says nothing. The pass keeps the share of the fog on the way that
++  is in closed rooms in its texture's lower half, and `clouds_and_fog`
++  leaves that much out (`sheltered_fog`); a mirror's view goes by the
++  camera's own cell for its first 12 m. Known limit: a roofed hall over
++  80 m long, 16 m wide and 5 m tall is open in its middle, and a tree too
++  big for a stand-in (`far_field_max_radius`) with leaves made as
++  triangles counts as a roof.
++  Where nothing shades the fog the share is 1, so open ground in fog
+   is exactly as without the pass. Every frame from that frame alone
+   (AGENTS.md rule 2): no history and no dither, so nothing smears or
+   crawls; the price is soft shafts (a froxel is 12 pixels wide at 1080
+@@ -3134,7 +3156,9 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
+     are left darker than day, where with no limit a wood's sunlit leaves
+     went pale mint and the night a grey twilight; and a place that asks
+     for more than that is left `exposure_dark`, 2.5, stops under at
+-    most, so a moonless night, 11 stops under day, is not black). The exposure eases there at `exposure_speed_up` stops a second
++    most, so a moonless night, 11 stops under day, is not black; but no
++    further than the dark outside asks, `outside_stops` from the sun and
++    sky, so an unlit tunnel by day stays dark to eyes used to the day). The exposure eases there at `exposure_speed_up` stops a second
+     brightening (default 3) and `exposure_speed_down` darkening (1.5), over
+     `FrameInput::delta_seconds` (the editor passes its real frame time, so
+     eyes adapt while paused too; a screenshot's extra frame passes 0). The
+@@ -14151,7 +14175,14 @@ voxels, in the world), so the image is as sharp moving as standing still.
+   filled plus how far what it meets faces it (`most_stopped`: the street
+   under a cone that climbs slowly takes its share once, not again at every
+   step; adding them up shut out most of the low sky). A cone 95% stopped ends and sees no sky (the few
+-  hundredths left lit shut rooms). A sample on the lit voxel's own level
++  hundredths left lit shut rooms). Under the ground (`FrameInput::ground`,
++  the land's heights, over each brick lit: `src/voxel_ground.h`) a cone
++  sees the sky only going up, or where its way comes out over the land
++  within 256 m (`LandMap`, heights each 4 m round the camera: a tunnel's
++  mouth in a hillside), and the land's sheet from below stops it
++  whole: the voxel world is a void under that sheet, and a tunnel's walls
++  far off, as thin as their voxels, took the open sky's light from it. A
++  sample on the lit voxel's own level
+   is the voxel it falls in (its neighbours' samples sit in the grid as its
+   own do, a voxel over); on a coarser level it is the 2 x 2 x 2 voxels
+   around the point, weighted by distance (`voxels_around`; the nearest
+diff --git a/editor/CMakeLists.txt b/editor/CMakeLists.txt
+index 2bbcb63..aa810ba 100644
+--- a/editor/CMakeLists.txt
++++ b/editor/CMakeLists.txt
+@@ -148,6 +148,7 @@ add_executable(giant_editor
+   src/prefab_commands.cpp
+   src/effects_state.cpp
+   src/particle_world.cpp
++  src/scene_ground.cpp
+   src/cutscene_commands.cpp
+   src/profiler.cpp
+   src/profiler_commands.cpp
+@@ -398,7 +399,7 @@ if(GIANT_BUILD_TESTS)
+                  src/scatter_brush_tool.cpp src/path_draw_tool.cpp src/road_meshes.cpp src/road_scars.cpp
+     src/road_wear.cpp src/road_props.cpp src/road_dress.cpp src/road_bake.cpp src/scatter_graph_edit.cpp src/scatter_preview.cpp
+                  src/scatter_placer.cpp
+-  src/scatter_world.cpp src/foliage_mask_sync.cpp src/far_scatter.cpp src/scatter_commands.cpp src/scatter_biomes.cpp src/weather_state.cpp src/weather_commands.cpp src/clock_state.cpp src/clock_commands.cpp src/water_commands.cpp src/people_commands.cpp src/people_state.cpp src/people_figures.cpp src/people_routines.cpp src/people_senses.cpp src/people_list.cpp src/people_travel.cpp src/route_commands.cpp src/effects_commands.cpp src/prefab_commands.cpp src/effects_state.cpp src/particle_world.cpp src/cutscene_commands.cpp src/cutscene_state.cpp src/cutscene_export.cpp src/cutscene_export_commands.cpp src/timeline_rows.cpp src/event_effects.cpp src/weather_effects.cpp src/water_falls.cpp src/water_surf.cpp src/water_shore.cpp src/water_rocks.cpp src/water_meshes.cpp src/water_wake.cpp src/river_below.cpp src/lakes_filling.cpp src/physics_state.cpp src/wet_things.cpp src/physics_commands.cpp src/play_state.cpp
++  src/scatter_world.cpp src/foliage_mask_sync.cpp src/far_scatter.cpp src/scatter_commands.cpp src/scatter_biomes.cpp src/weather_state.cpp src/weather_commands.cpp src/clock_state.cpp src/clock_commands.cpp src/water_commands.cpp src/people_commands.cpp src/people_state.cpp src/people_figures.cpp src/people_routines.cpp src/people_senses.cpp src/people_list.cpp src/people_travel.cpp src/route_commands.cpp src/effects_commands.cpp src/prefab_commands.cpp src/effects_state.cpp src/particle_world.cpp src/scene_ground.cpp src/cutscene_commands.cpp src/cutscene_state.cpp src/cutscene_export.cpp src/cutscene_export_commands.cpp src/timeline_rows.cpp src/event_effects.cpp src/weather_effects.cpp src/water_falls.cpp src/water_surf.cpp src/water_shore.cpp src/water_rocks.cpp src/water_meshes.cpp src/water_wake.cpp src/river_below.cpp src/lakes_filling.cpp src/physics_state.cpp src/wet_things.cpp src/physics_commands.cpp src/play_state.cpp
+                  src/mesh_library.cpp src/cluster_cache.cpp src/cc_character.cpp src/face_wrinkles.cpp src/texture_library.cpp src/scene_render.cpp src/world_streaming.cpp src/live_cells.cpp src/frame_times.cpp
+                  src/animation_state.cpp src/lip_shapes.cpp src/animation_commands.cpp src/hit_targets.cpp src/cloth_state.cpp src/rope_state.cpp src/rope_commands.cpp
+                  src/cloth_commands.cpp src/hair_state.cpp src/hair_commands.cpp src/pose_bakes.cpp src/pose_commands.cpp src/swing_commands.cpp src/swing_state.cpp src/nav_commands.cpp src/nav_state.cpp src/walker_commands.cpp src/walker_state.cpp src/link_clips.cpp src/growth_state.cpp src/growth_commands.cpp src/footfall_state.cpp src/footfall_commands.cpp src/follower_state.cpp src/hand_state.cpp src/hand_commands.cpp src/limb_state.cpp src/limb_commands.cpp src/ride_state.cpp src/order_state.cpp src/ride_commands.cpp src/key_binds.cpp src/player_keys.cpp src/key_bind_commands.cpp src/translations.cpp src/language_commands.cpp src/camera_rigs.cpp src/camera_rig_commands.cpp src/photo_mode.cpp src/photo_commands.cpp src/gamepad_commands.cpp src/trigger_state.cpp src/trigger_commands.cpp src/use_state.cpp src/use_commands.cpp src/checkpoint_state.cpp src/checkpoint_commands.cpp src/follower_commands.cpp src/ragdoll_commands.cpp src/ragdoll_state.cpp src/audio_commands.cpp src/audio_state.cpp
+diff --git a/editor/src/main.cpp b/editor/src/main.cpp
+index 1f35200..8c5a3c6 100644
+--- a/editor/src/main.cpp
++++ b/editor/src/main.cpp
+@@ -43,6 +43,7 @@
+ #include "asset_thumbnails.h"
+ #include "texture_library.h"
+ #include "foliage_mask_sync.h"
++#include "scene_ground.h"
+ #include "scene_render.h"
+ #include "cutscene_export.h"
+ #include "cutscene_state.h"
+@@ -745,6 +746,7 @@ int run(const Options& options) {
+     editor::SwingState swing(renderer.get(), &meshes);
+     state.swing = &swing;
+     editor::EffectsState effects; // entities' effects and spawned ones, born as particles
++    editor::SceneGround scene_ground; // the land's heights, as the light under it asks for them
+     const editor::PhysicsParticleWorld particle_world(physics.world()); // what their particles meet
+     state.effects = &effects;
+     editor::CutsceneState cutscenes; // the cutscene playing: the view, its entities, its events
+@@ -1536,6 +1538,8 @@ int run(const Options& options) {
+         input.occluders = occluder_frame;
+         input.wind = weather.wind();
+         input.particle_styles = effects.styles();
++        scene_ground.follow(state.scene.terrain);
++        input.ground = &scene_ground; // (the light and the haze under the land)
+         input.particle_world = &particle_world; // (what colliding styles' particles meet: traced at birth)
+         hair.place(&animation, &physics.poses(), &walkers.poses(), &swing.poses(), &ragdolls.poses(), &growth.poses()); // where each is drawn this frame
+         input.hair = hair.draws();
+diff --git a/editor/src/scene_commands.cpp b/editor/src/scene_commands.cpp
+index b0f9773..504b6c0 100644
+--- a/editor/src/scene_commands.cpp
++++ b/editor/src/scene_commands.cpp
+@@ -1248,7 +1248,7 @@ Json render_settings_json(const EditorState& state) {
+                 {"lightning", s.lightning},
+                 {"falling", s.falling},
+                 {"wet_surfaces", s.wet_surfaces},
+-                {"weather_cover", s.weather_cover}, {"wet_shores", s.water_shore}, {"water_bed", s.water_bed}, {"water_lips", s.water_lips}, {"water_chop", s.water_chop}, {"water_ripples", s.water_ripples},
++                {"weather_cover", s.weather_cover}, {"air_shelter", s.air_shelter}, {"wet_shores", s.water_shore}, {"water_bed", s.water_bed}, {"water_lips", s.water_lips}, {"water_chop", s.water_chop}, {"water_ripples", s.water_ripples},
+                  {"cover_bodies", s.weather_cover_bodies}}}}}};
+ }
+ 
+diff --git a/editor/src/scene_ground.cpp b/editor/src/scene_ground.cpp
+new file mode 100644
+index 0000000..4966917
+--- /dev/null
++++ b/editor/src/scene_ground.cpp
+@@ -0,0 +1,22 @@
++#include "scene_ground.h"
++
++#include <optional>
++
++namespace giant::editor {
++
++render::GroundHeights::At SceneGround::height(double x, double z, double& height) const {
++    if (m_terrain == nullptr || m_terrain->empty()) return At::none;
++    const std::optional<double> h = m_terrain->height_at(x, z);
++    if (h) {
++        height = *h;
++        return At::land;
++    }
++    return m_terrain->find(m_terrain->tile_of(x, z)) != nullptr ? At::hole : At::none;
++}
++
++u64 SceneGround::version() const {
++    // (Edits count up from 0 for each terrain: another scene's could match, its identity cannot.)
++    return m_terrain != nullptr ? m_terrain->identity() * 0x9E3779B97F4A7C15ull + m_terrain->edits() : 0;
++}
++
++} // namespace giant::editor
+diff --git a/editor/src/scene_ground.h b/editor/src/scene_ground.h
+new file mode 100644
+index 0000000..d33ecf4
+--- /dev/null
++++ b/editor/src/scene_ground.h
+@@ -0,0 +1,22 @@
++// The scene's land as the renderer asks for its heights (render::GroundHeights): its light and its haze
++// under the ground.
++#pragma once
++
++#include "giant/render/renderer.h"
++#include "giant/world/terrain.h"
++
++namespace giant::editor {
++
++class SceneGround final : public render::GroundHeights {
++public:
++    // The terrain asked from now on (it must stay; none before the first call: no land).
++    void follow(const world::Terrain& terrain) { m_terrain = &terrain; }
++
++    At height(double x, double z, double& height) const override;
++    u64 version() const override;
++
++private:
++    const world::Terrain* m_terrain = nullptr;
++};
++
++} // namespace giant::editor
+diff --git a/editor/tests/test_terrain.cpp b/editor/tests/test_terrain.cpp
+index c2ad129..23fcd96 100644
+--- a/editor/tests/test_terrain.cpp
++++ b/editor/tests/test_terrain.cpp
+@@ -1,6 +1,7 @@
+ // Terrain in the editor: tile meshes, drawing by cell, and the commands.
+ #include "../src/editor_commands.h"
+ #include "../src/mesh_library.h"
++#include "../src/scene_ground.h"
+ #include "../src/scene_render.h"
+ #include "../src/terrain_brush_tool.h"
+ #include "../src/ground_relief.h"
+@@ -19,6 +20,7 @@
+ #include <functional>
+ #include <fstream>
+ #include <chrono>
++#include <limits>
+ #include <map>
+ #include <set>
+ #include <random>
+@@ -2253,3 +2255,27 @@ GIANT_TEST("terrain meshes: with a renderer, a tile built finer or coarser takes
+     m.finish(t);
+     GIANT_CHECK(m.stats().tiles == 36 && renderer->live_counts().meshes == before + 36);
+ }
++
++GIANT_TEST("terrain: the renderer asks the scene's land for heights, holes and its edge, and sees every change") {
++    using At = render::GroundHeights::At;
++    SceneGround ground;
++    double h = 0.0;
++    GIANT_CHECK(ground.height(1.0, 1.0, h) == At::none); // (no land yet)
++    Terrain land;
++    ground.follow(land);
++    GIANT_CHECK(ground.height(1.0, 1.0, h) == At::none);
++    const u64 empty = ground.version();
++    Terrain::Heights flat(static_cast<usize>(land.samples()) * land.samples(), 12.5f);
++    land.set({0, 0}, flat);
++    const u64 made = ground.version();
++    GIANT_CHECK(made != empty);
++    GIANT_CHECK(ground.height(10.25, 20.75, h) == At::land && std::abs(h - 12.5) < 1e-6);
++    GIANT_CHECK(ground.height(-10.0, 20.0, h) == At::none);
++    (*land.modify({0, 0}))[static_cast<usize>(land.samples()) * 20 + 10] = std::numeric_limits<float>::quiet_NaN();
++    GIANT_CHECK(ground.version() != made);
++    GIANT_CHECK(ground.height(10.0 * land.spacing(), 20.0 * land.spacing(), h) == At::hole);
++    const Terrain other = land; // (another scene's land, as many edits made)
++    SceneGround second;
++    second.follow(other);
++    GIANT_CHECK(second.version() != ground.version());
++}
+diff --git a/engine/render/CMakeLists.txt b/engine/render/CMakeLists.txt
+index 88f181d..51fbe27 100644
+--- a/engine/render/CMakeLists.txt
++++ b/engine/render/CMakeLists.txt
+@@ -20,6 +20,7 @@ giant_module(render
+     src/voxel_light.cpp
+     src/voxel_bodies.cpp
+     src/voxel_lamps.cpp
++    src/voxel_ground.cpp
+     src/bolt_shape.cpp
+     src/exposure.cpp
+     src/brdf.cpp
+@@ -132,6 +133,7 @@ giant_shaders(render
+     shaders/sky.slang:cs_sky_aerial:compute:sky_aerial_cs
+     shaders/sky.slang:cs_aurora:compute:aurora_cs
+     shaders/fog_light.slang:cs_fog_light:compute:fog_light_cs
++    shaders/air_shelter.slang:cs_air_shelter:compute:air_shelter_cs
+     shaders/sky.slang:cs_sky_ambient:compute:sky_ambient_cs
+     shaders/ao.slang:cs_gtao:compute:ao_gtao_cs
+     shaders/ao.slang:cs_denoise:compute:ao_denoise_cs
+@@ -172,6 +174,7 @@ giant_module_tests(render
+     tests/test_voxel_light.cpp
+     tests/test_voxel_bodies.cpp
+     tests/test_voxel_lamps.cpp
++    tests/test_voxel_ground.cpp
+     tests/test_instance_store.cpp
+     tests/test_foliage.cpp
+     tests/test_skin.cpp
+diff --git a/engine/render/include/giant/render/renderer.h b/engine/render/include/giant/render/renderer.h
+index 5bb9bc7..527c4b3 100644
+--- a/engine/render/include/giant/render/renderer.h
++++ b/engine/render/include/giant/render/renderer.h
+@@ -72,6 +72,8 @@ class GroundTileStore; // src/terrain_paint.h
+ class ShadowPages;      // src/shadow_pages.h
+ class VoxelLight;       // src/voxel_light.h
+ class VoxelLightBudget; // src/voxel_light.h
++class VoxelGround; // src/voxel_ground.h
++class LandMap;
+ struct ShadowWindows;
+ struct DecalBins;       // src/decals.h
+ struct LightBins;       // src/lights.h
+@@ -936,6 +938,22 @@ public:
+     virtual bool cast(const DVec3& from, const DVec3& to, ParticleHit& hit) const = 0;
+ };
+ 
++// The land's height (FrameInput::ground), for the light and the haze under it: a tunnel's cones that
++// leave the voxel world find no sky there, and the haze in it is not the open air's.
++class GroundHeights {
++public:
++    virtual ~GroundHeights() = default;
++    enum class At : u8 {
++        none, // no land there (past its edge)
++        land,
++        hole, // a hole cut in the land (a cave's mouth)
++    };
++    // The land at (x, z), and its height (land only). Asked during render() on the calling thread.
++    virtual At height(double x, double z, double& height) const = 0;
++    // Another each time any height changes (heights are kept until it does).
++    virtual u64 version() const = 0;
++};
++
+ // Particles born together: `count` from around `position` (within
+ // `spread` metres), going `direction` (within `cone_degrees` of it; 180:
+ // any way) at speed_min to speed_max metres a second, plus `velocity` (what
+@@ -1434,7 +1452,9 @@ struct RenderSettings {
+     // gives way where holding it would leave the image black: a moonless night asks for some 11
+     // stops, and at 3.6 it would sit 7 under, nothing to be seen; with 2.5 it is a dark night
+     // (the wood, asking 5.7, and the moonlit town, 6.3, stay at or near the limit). Negative:
+-    // exposure_max is the end.
++    // exposure_max is the end. It gives way only as far as the dark outside asks: eyes used to
++    // the day do not see in an unlit tunnel (one 15 m down, 9 stops under the day outside, was
++    // lifted to look like an overcast day), those used to a moonless night do.
+     bool auto_exposure = true;
+     float exposure_compensation = 0.0f; // stops, -10 to 10
+     float exposure_min = -16.0f;        // stops, -20 to 20
+@@ -1535,7 +1555,8 @@ struct RenderSettings {
+     // Rain and snow (with FrameInput::sky on): falling (`precipitation`),
+     // on surfaces (`wet_surfaces`: the weather's only; wet decals, what
+     // went in the water, are decals), and kept off what is sheltered
+-    // (`weather_cover`: a map from above made from the voxel world).
++    // (`weather_cover`: a map from above made from the voxel world; and
++    // the weather's fog and snow haze kept out of closed rooms, `air_light` on).
+     bool precipitation = true;
+     bool wet_surfaces = true;
+     bool weather_cover = true;
+@@ -2009,6 +2030,8 @@ struct FrameInput {
+     // What colliding styles' particles meet (null: they go through, as `none`). Asked at birth only,
+     // during render() on the calling thread.
+     const ParticleWorld* particle_world = nullptr;
++    // The land's heights (null: nothing is taken for under the ground).
++    const GroundHeights* ground = nullptr;
+     // Hair (see HairDraw; the nearest k_max_hair_draws in view).
+     std::span<const HairDraw> hair;
+     // What swaying materials move in (WindClock::state).
+@@ -2202,6 +2225,7 @@ struct RenderStats {
+     bool falling = false;       // rain or snow drawn falling
+     bool wet_surfaces = false;  // wet or snowy surfaces
+     bool weather_cover = false; // the cover map made (sheltered places stay dry)
++    bool air_shelter = false;   // how open the air is worked out (the weather's haze kept out of closed rooms)
+     bool water_shore = false;   // the shore map read by shading this frame (the ground wet by the water)
+     bool water_bed = false;     // the sea read the ground's heights this frame (its shoaling, its breakers)
+     bool water_chop = false;    // the seas were drawn with the chop's fields this frame
+@@ -2933,6 +2957,8 @@ private:
+     bool ensure_voxel_light();
+     // Global illumination's voxel lighting. False: the light pool may hold
+     // stale words this frame (out of memory), so nothing may read it.
++    // The land's heights round the camera for a pass this frame (copied up once); no data: none.
++    rhi::TransientMemory land_heights(rhi::CommandList& cmd, const FrameInput& frame);
+     bool light_voxels(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame);
+     // (Until a frame first has lamps the words are all zero, as made: not
+     // written or read.)
+@@ -3436,6 +3462,9 @@ private:
+     std::vector<gpu::ShadowLevel> m_shadow_levels;
+     // Global illumination.
+     std::unique_ptr<VoxelLight> m_light_plan;
++    std::unique_ptr<VoxelGround> m_voxel_ground; // the land's height over the bricks lit
++    std::unique_ptr<LandMap> m_land_map;         // and round the camera
++    rhi::TransientMemory m_land_memory;          // this frame's copy of it (land_heights)
+     std::unique_ptr<VoxelLightBudget> m_gi_budget; // bricks a frame held to gi_ms_per_frame
+     Lighting m_gi_light_before{};   // the last frame's light outside, with m_gi_light_known (VoxelLight::jumped)
+     bool m_gi_light_known = false;
+@@ -3462,6 +3491,7 @@ private:
+     rhi::PipelineHandle m_cloud_shadow_pass;
+     rhi::PipelineHandle m_cloud_stir_pass;
+     rhi::PipelineHandle m_cover_pass;
++    rhi::PipelineHandle m_shelter_pass;
+     rhi::PipelineHandle m_clouds_pass;
+     rhi::PipelineHandle m_cloud_filter_pass; // the march's light and distances over 3x3 texels of like depth (its dither's pattern gone)
+     rhi::PipelineHandle m_sky_multi_pass;
+@@ -3506,6 +3536,8 @@ private:
+     bool m_stir_kept = false;
+     double m_stir_until = -1.0;
+     rhi::TextureHandle m_cloud_shadow; // rgba16_float, sunlight through the clouds over the ground
++    rhi::TextureHandle m_shelter;      // rgba16_float, how open the air round the camera is (air_shelter.slang)
++    bool m_shelter_on = false;         // made this frame
+     rhi::TextureHandle m_cover;        // r32_float, camera-relative height of what is on top (rain and snow)
+     rhi::TextureHandle m_cover_falling; // the same with big bodies in it (what falls stops at a giant overhead too)
+     rhi::TextureHandle m_clouds_a;     // rgba16_float, half resolution: the clouds' light and transmittance
+diff --git a/engine/render/shaders/air_shelter.slang b/engine/render/shaders/air_shelter.slang
+new file mode 100644
+index 0000000..f5ba479
+--- /dev/null
++++ b/engine/render/shaders/air_shelter.slang
+@@ -0,0 +1,99 @@
++// How open to the sky the air round the camera is (fog_light.slang reads it): cells a metre wide,
++// k_shelter_cells a side and k_shelter_layers up, fixed to the world (whole metres), so a cell says
++// the same from frame to frame as the camera moves. The haze of a fog or a blizzard is the sky's
++// light scattered: in a closed room there is none of it, and it stood there as bright as outside.
++//
++// A cell with nothing over it is open. One under a roof is as open as the ways out of it: 8 rays a
++// little over level, each way round, free for k_shelter_reach metres, and 4 half way up. So a porch
++// or an eave keeps its haze, and a room with a window does not. Leaves are no roof (k_no_leaves):
++// a wood keeps its haze, its crowns shade it as they did.
++//
++// Out (two channels, weighted for the linear filter): r: open * known, g: known (0: a cell in the
++// ground, a wall or a slab, which says nothing of the air beside it).
++//
++// Layouts: ShelterPush in src/gpu_layout.h.
++#include "sky_common.slang"
++#include "voxel_march.slang"
++
++struct ShelterPush {
++    uint params; // gpu::SkyParams (the voxel world's descriptors)
++    uint params_offset;
++    uint target; // write descriptor
++    float x;     // the cells' lowest corner, camera-relative
++    float y;
++    float z;
++};
++ConstantBuffer<ShelterPush> push : register(b0);
++
++static const float k_shelter_reach = 40.0; // metres a way out must be free
++static const float k_shelter_roof = 400.0; // how high a roof is looked for
++static const float k_shelter_floor = 60.0; // and how deep what a room stands on
++// Ground and roof over a cell nearer together than this: it is in something solid, not in a room.
++static const float k_shelter_gap = 1.6;
++static const uint k_shelter_ways = 12;    // 8 low, then 4 half way up
++static const float k_shelter_shut = 1.0;  // ways out a closed room may still have (a window, a door)
++static const float k_shelter_wide = 2.5;  // and this many more: open air
++
++bool free_way(VoxelWorld w, float3 p, float3 dir, float reach, out float met, out bool back) {
++    const float4 no_skip = float4(0.0, 0.0, 0.0, -1.0);
++    const float4 no_ground = float4(0.0, 0.0, 0.0, 0.0);
++    uint packed;
++    uint hit_at;
++    float hit_voxel;
++    float4 woods;
++    const bool hit = march_voxels_carved(w, p, dir, 0u, 0.0, reach, no_skip, no_ground, false, false, met, packed, hit_at,
++                                         hit_voxel, woods);
++    // (Met from behind, a voxel facing the way the ray goes: the land from below.)
++    back = hit && !thin_voxel(packed) && dot(unpack_normal(packed), dir) > 0.7;
++    return !hit;
++}
++
++[shader("compute")]
++[numthreads(8, 8, 1)]
++void cs_air_shelter(uint3 id : SV_DispatchThreadID) {
++    if (id.x >= k_shelter_cells * k_shelter_layers || id.y >= k_shelter_cells) {
++        return;
++    }
++    const Sky s = load_sky(push.params, push.params_offset);
++    VoxelWorld w;
++    w.pool = s.voxel_pool;
++    w.table = s.voxel_table;
++    w.levels = s.voxel_levels;
++    w.levels_offset = s.voxel_levels_offset;
++    w.level_count = min(s.voxel_level_count, k_max_levels);
++    w.bricks_per_axis = s.voxel_bricks_per_axis;
++    w.stand_ins = k_no_leaves; // everything else shelters
++    w.lamps = 0u;
++    w.lamps_on = 0u;
++    const uint3 cell = uint3(id.x % k_shelter_cells, id.x / k_shelter_cells, id.y);
++    const float3 p = float3(push.x, push.y, push.z) + float3(cell) + k_shelter_at;
++    float open = 1.0;
++    float known = 1.0;
++    float up;
++    bool under_land;
++    if (!free_way(w, p, float3(0.0, 1.0, 0.0), k_shelter_roof, up, under_land)) {
++        open = 0.0;
++        // In the ground (the land right over it, seen from below, or nothing under it: the land is a
++        // sheet), or its floor and its roof near together (in a wall or a slab): it says nothing.
++        float down;
++        bool back;
++        const bool nothing = free_way(w, p, float3(0.0, -1.0, 0.0), k_shelter_floor, down, back);
++        known = under_land || nothing || up + down < k_shelter_gap ? 0.0 : 1.0;
++        if (known > 0.0) {
++            float ways = 0.0;
++            [loop] for (uint i = 0; i < k_shelter_ways && ways < k_shelter_shut + k_shelter_wide; ++i) {
++                // (Opposite ways one after the other. The low ones 7 degrees up: a ceiling closes a long
++                // hall or a straight tunnel. The others over a street's far side from under its awnings.)
++                const bool low = i < 8u;
++                const float around = low ? float((i >> 1u) + (i & 1u) * 4u) + 0.25 : float((i & 1u) * 4u + (i & 2u)) + 0.75;
++                const float turn = around * (6.2831853 / 8.0);
++                const float3 dir = low ? float3(cos(turn) * 0.9925, 0.1219, sin(turn) * 0.9925)
++                                       : float3(cos(turn) * 0.7071, 0.7071, sin(turn) * 0.7071);
++                float met;
++                ways += free_way(w, p, dir, k_shelter_reach, met, back) ? 1.0 : 0.0;
++            }
++            open = saturate((ways - k_shelter_shut) / k_shelter_wide);
++        }
++    }
++    write_texture(push.target)[id.xy] = float4(open * known, known, 0.0, 0.0);
++}
+diff --git a/engine/render/shaders/fog_light.slang b/engine/render/shaders/fog_light.slang
+index 83c962e..30cece9 100644
+--- a/engine/render/shaders/fog_light.slang
++++ b/engine/render/shaders/fog_light.slang
+@@ -7,7 +7,12 @@
+ // view's are. Each slice holds, from the camera to its end:
+ //   rgb: the light added on the way: the lamps' in the fog and the dust,
+ //        and the sun's in the dust, each dimmed by the fog before it;
+-//   a:   the share of the fog on the way that the sun reaches (1: all).
++//   a:   the share of the fog on the way that the sun reaches (1: all);
++//        with the camera under the ground, the share over the land.
++// and, in the target's lower half, with the weather's haze kept out of closed
++// rooms (air_shelter.slang: a room's air is left out of all the above but the
++// dust's part):
++//   r:   the share of the fog on the way that would be in them.
+ // Shading (sky_common.slang's fog_light_at, shading_extras.slang's
+ // clouds_and_fog) darkens the fog by the share in shade and adds the light.
+ // Open ground in fog is as it was (the share is 1 there). A ray stops at
+@@ -21,6 +26,7 @@
+ //
+ // Layouts: FogLightPush in src/gpu_layout.h.
+ #include "shading_extras.slang"
++#include "land_map.slang"
+ 
+ struct FogLightPush {
+     uint frame;
+@@ -31,6 +37,11 @@ struct FogLightPush {
+     float dust;  // what the dust in the air scatters, per metre
+     uint sun_on; // 1: the sun (or moon) gives light
+     uint depth;  // read descriptor: the frame's depth
++    uint land;   // the land's heights round the camera (LandMap; land_on 0: none)
++    uint land_offset;
++    float land_x;
++    float land_z;
++    uint land_on;    // 1: the camera is under the ground: `a` is the share of the fog over the land instead
+ };
+ ConstantBuffer<FogLightPush> push : register(b0);
+ 
+@@ -107,19 +118,29 @@ void cs_fog_light(uint3 id : SV_DispatchThreadID) {
+     const bool sun_on = push.sun_on != 0u;
+     const bool lamps_on = e.local.count != 0u;
+     const float sun_phase = hg_phase(dot(dir, s.sun_direction), k_dust_g);
++    const bool shelter = s.shelter.w >= 0.0;
++    const float camera_open = shelter ? air_open(s, float3(0.0, 0.0, 0.0), 1.0) : 1.0;
++    float inside = 0.0; // (the share of the fog so far in closed rooms)
+     const float n = float(k_fog_light_slices);
+     const float far_end = max(s.fog_light_far, 1.0);
+     float3 light = float3(0.0, 0.0, 0.0);
+     float depth = 0.0;  // the fog's optical depth so far
++    float clear_depth = 0.0; // (of it, what is not in closed rooms)
+     float lit = 0.0;    // the fog on the way the sun reaches,
+     float weight = 0.0; // of all of it (as much as comes through to the camera)
+     float share = 1.0;
++    LandMap land;
++    land.buffer = push.land;
++    land.offset = push.land_offset;
++    land.corner = float2(push.land_x, push.land_z);
++    land.on = push.land_on != 0u;
++    float out_over = 0.0; // (under the ground: whether the last slice was over the land)
+     float from = 0.0;
+     [loop] for (uint k = 0; k < k_fog_light_slices; ++k) {
+         const float end = (float(k) + 1.0) / n;
+         const float to = far_end * end * end;
+         // (Past what the froxel shows, or through fog nothing comes back through: as it was there.)
+-        if (from <= end_at && depth < 12.0) {
++        if (from <= end_at && clear_depth < 12.0) {
+             const float ds = to - from;
+             const float t = from + 0.5 * ds;
+             const float3 p = eye + dir * t;
+@@ -128,29 +149,42 @@ void cs_fog_light(uint3 id : SV_DispatchThreadID) {
+             // on high ground keeps its dust): from tens of km up the same dust as on the ground lit
+             // the black of space a tan haze.
+             const float dust = push.dust * exp(-clamp((s.cam_alt - s.fog_floor + p.y - 3000.0) / k_mie_height, 0.0, 80.0));
+-            const float through = exp(-(depth + fog * (0.5 * ds)));
+             float sun = 1.0;
++            if (land.on) {
++                float over;
++                if (over_land(land, p, over)) {
++                    out_over = saturate(0.5 + over);
++                }
++            }
++            // (Not in a closed room, nor under the ground.)
++            const float fog_here = fog * (shelter ? air_open(s, p, camera_open) * (land.on ? lerp(1.0, out_over, saturate(s.under)) : 1.0) : 1.0);
++            const float through = exp(-(clear_depth + fog_here * (0.5 * ds)));
+             if (sun_on) {
+                 // (As wide as the slice is long too: a shadow finer than the slice would flicker as it slides.)
+                 sun = sun_in_air(e.shadows, p, max(t * spread, 0.5 * ds));
+             }
+             // (With no fog the share is the plain average along the ray.)
+-            const float w = (through * fog + 1e-7) * ds;
++            const float w = (through * fog_here + 1e-7) * ds;
+             weight += w;
+-            lit += w * sun;
++            lit += w * (land.on ? out_over : sun);
+             share = lit / weight;
+             float3 in_light = float3(0.0, 0.0, 0.0);
+             if (lamps_on) {
+-                in_light = lamps_in_air(e, f, position, eye, dir, from, to, t * forward) * (fog + dust);
++                in_light = lamps_in_air(e, f, position, eye, dir, from, to, t * forward) * (fog_here + dust);
+             }
+             if (sun_on && dust > 0.0) {
+                 in_light += s.sun_light * (sun * cloud_shadow(s, p) * sun_phase * dust * ds);
+             }
+             light += in_light * through;
+             depth += fog * ds;
++            clear_depth += fog_here * ds;
++            inside = saturate(1.0 - clear_depth / max(depth, 1e-9));
+         }
+         from = to;
+         const uint2 at = uint2(k * k_fog_light_width + id.x, id.y);
+         write_texture(push.target)[at] = float4(min(light, float3(60000.0, 60000.0, 60000.0)), share);
++        if (shelter) {
++            write_texture(push.target)[at + uint2(0u, k_fog_light_height)] = float4(inside, 0.0, 0.0, 0.0);
++        }
+     }
+ }
+diff --git a/engine/render/shaders/land_map.slang b/engine/render/shaders/land_map.slang
+new file mode 100644
+index 0000000..fe44605
+--- /dev/null
++++ b/engine/render/shaders/land_map.slang
+@@ -0,0 +1,35 @@
++#pragma once
++#include "common.slang"
++
++// The land's heights round the camera (src/voxel_ground.h LandMap): k_land_side squared floats over the
++// camera, k_land_cell metres apart from `corner` (camera-relative x, z) on; 1e30 where not known.
++static const uint k_land_side = 128;
++static const float k_land_cell = 4.0;
++struct LandMap {
++    uint buffer; // read descriptor
++    uint offset;
++    float2 corner;
++    bool on;
++};
++
++// How far `p` (camera-relative) is over the land, metres (under it: less than 0). False: not known there.
++bool over_land(LandMap m, float3 p, out float over) {
++    over = 0.0;
++    const float2 at = (p.xz - m.corner) / k_land_cell;
++    const int2 i = int2(floor(at));
++    if (!m.on || any(i < int2(0, 0)) || any(i + 1 >= int2(1, 1) * int(k_land_side))) {
++        return false;
++    }
++    ByteAddressBuffer b = read_buffer(m.buffer);
++    const uint first = m.offset + (uint(i.y) * k_land_side + uint(i.x)) * 4u;
++    const float2 low = asfloat(b.Load2(first));
++    const float2 high = asfloat(b.Load2(first + k_land_side * 4u));
++    if (max(max(low.x, low.y), max(high.x, high.y)) > 1.0e29) {
++        return false;
++    }
++    const float2 f = at - float2(i);
++    over = p.y - lerp(lerp(low.x, low.y, f.x), lerp(high.x, high.y, f.x), f.y);
++    return true;
++}
++
++
+diff --git a/engine/render/shaders/shading_extras.slang b/engine/render/shaders/shading_extras.slang
+index b4aeba0..4759bf0 100644
+--- a/engine/render/shaders/shading_extras.slang
++++ b/engine/render/shaders/shading_extras.slang
+@@ -441,22 +441,30 @@ float3 clouds_and_fog(Sky s, float3 color, float3 dir, float distance, uint2 pix
+     // `through`: how much of the scene's own light comes through.
+     // The clear air first (the physical sky's aerial perspective), then the fog.
+     const Air air = aerial_at(s, pixel, distance < 1.0e30 ? distance : 0.0);
+-    color = color * air.through + air.light;
+-    const float air_through = (air.through.r + air.through.g + air.through.b) * (1.0 / 3.0);
+-    const float t = fog_transmittance(s, dir, min(distance, 30000.0));
+-    const float3 fog = fog_color(s, dir);
+     // The light in the air (fog_light.slang): the fog within its reach is
+     // darker by the share of it the sun does not reach (light shafts), and
+     // the lamps' and the dust's light is added over it all.
+     const float4 shaft = fog_light_at(s, pixel, distance);
++    color = color * air.through +
++            air.light * (1.0 - air_unlit(s, shaft.a, saturate(s.fog_light_far / max(distance, 1.0)), distance));
++    const float air_through = (air.through.r + air.through.g + air.through.b) * (1.0 / 3.0);
++    // (Without the fog that would be in closed rooms: they are clear.)
++    const float cleared = sheltered_fog(s, pixel, distance, s.shelter.w >= 0.0 ? fog_transmittance(s, dir, min(distance, shelter_reach(s))) : 1.0);
++    const float t = min(fog_transmittance(s, dir, min(distance, 30000.0)) * cleared, 1.0);
++    float air_lit = 1.0; // (under the ground: how much of the haze's light there is)
++    if (s.under != 0.0) {
++        const float by_reach = 1.0 - min(fog_transmittance(s, dir, min(distance, max(s.fog_light_far, 1.0))) * cleared, 1.0);
++        air_lit = 1.0 - air_unlit(s, shaft.a, saturate(by_reach / max(1.0 - t, 1e-5)), distance);
++    }
++    const float3 fog = fog_color(s, dir) * air_lit;
+     const bool shaded = shaft.a < 0.9999;
+     const float shade = shaded ? fog_sun_share(s) * (1.0 - shaft.a) : 0.0;
+-    const float reach_t = shaded ? fog_transmittance(s, dir, min(distance, s.fog_light_far)) : 1.0;
++    const float reach_t = shaded ? min(fog_transmittance(s, dir, min(distance, s.fog_light_far)) * cleared, 1.0) : 1.0;
+     float fog_lit; // (the share of the fog's light that is not in a storm's shade)
+     const float4 cloud = clouds_at(s, pixel, distance, first, cloud_end, fog_lit);
+     color = color * t + fog * ((1.0 - t - shade * (1.0 - reach_t)) * fog_lit);
+     if (fog_lit < 0.9999 && t < 0.9999) {
+-        color += fog_shade_color(s, dir) * ((1.0 - t) * (1.0 - fog_lit));
++        color += fog_shade_color(s, dir) * (air_lit * (1.0 - t) * (1.0 - fog_lit));
+     }
+     through = air_through * t;
+     cloud_through = cloud.a;
+@@ -472,7 +480,7 @@ float3 clouds_and_fog(Sky s, float3 color, float3 dir, float distance, uint2 pix
+     if (shaded) {
+         // (The fog before the clouds darker by the share of it the sun does not reach, as the
+         // fog over the scene beside them is: the light shafts.)
+-        const float near_reach_t = fog_transmittance(s, dir, min(first, s.fog_light_far));
++        const float near_reach_t = min(fog_transmittance(s, dir, min(first, s.fog_light_far)) * cleared, 1.0);
+         color = max(color - fog * (shade * (1.0 - near_reach_t) * (1.0 - cloud.a) * fog_lit), float3(0.0, 0.0, 0.0));
+     }
+     return color + shaft.rgb;
+diff --git a/engine/render/shaders/sky_common.slang b/engine/render/shaders/sky_common.slang
+index 8544fc2..ad6813b 100644
+--- a/engine/render/shaders/sky_common.slang
++++ b/engine/render/shaders/sky_common.slang
+@@ -146,6 +146,8 @@ struct Sky {
+     float bolt_near;      // metres to its nearest point
+     uint bolt_buffer;     // its points and balls (bolt_glow): the params' buffer
+     uint bolt_offset;     // and where in it
++    float under;          // how far under the ground the camera is, 0 to 1 (negative: no fog_light.slang to tell its air from the open air: air_unlit)
++    float4 shelter;       // xyz: the frame's camera in air_shelter.slang's cells, metres; w: their read descriptor (negative: none)
+     float rainbow;        // 0 to 1: how plain the rainbow is where rain falls in the sun
+     float aurora;         // 0 to 1: the northern lights' strength (0: none)
+     float aurora_side;    // texels a side of that map in use, from its corner (src/aurora_map.h)
+@@ -163,6 +165,13 @@ struct Sky {
+ static const uint k_fog_light_width = 160;
+ static const uint k_fog_light_height = 90;
+ static const uint k_fog_light_slices = 64;
++// How open the air round the camera is to the sky (air_shelter.slang): metre cells, a side and up,
++// the layers side by side (renderer.cpp's of the same names).
++static const uint k_shelter_cells = 32;
++static const uint k_shelter_layers = 12;
++// Where in its cell each is asked: the middle of a voxel of 0.25 m and of 0.5 m (on a voxel's face,
++// rounding would pick the side, another as the camera moves).
++static const float k_shelter_at = 0.625;
+ // The most of the fog's light the sun's shadow takes away (fog_sun_share).
+ static const float k_fog_sun_most = 0.75;
+ static const uint k_cover_bodies = 64;      // big bodies over the cover map at most (gpu: renderer.h k_cover_bodies)
+@@ -303,6 +312,8 @@ Sky load_sky(uint descriptor, uint offset) {
+     s.aurora = load4(b, offset + k_rainbow_at).y;
+     s.aurora_map = uint(load4(b, offset + k_rainbow_at).z);
+     s.aurora_side = load4(b, offset + k_rainbow_at).w;
++    s.under = load4(b, offset + k_rainbow_at + 16u).x;
++    s.shelter = load4(b, offset + k_rainbow_at + 32u);
+     return s;
+ }
+ 
+@@ -1188,10 +1199,11 @@ float fog_density_at(Sky s, float y) {
+ 
+ // One slice of the light in the air at `uv` on the screen (kept half a
+ // froxel inside the slice, so none bleeds into the next).
+-float4 fog_light_slice(Sky s, float2 uv, uint k) {
++// `lower`: 0 the light, 1 the lower half: what fog is in closed rooms.
++float4 fog_light_slice(Sky s, float2 uv, uint k, uint lower) {
+     const float2 size = float2(k_fog_light_width, k_fog_light_height);
+     const float2 inside = clamp(uv * size, float2(0.5, 0.5), size - 0.5);
+-    const float2 at = float2((float(k) * size.x + inside.x) / (size.x * float(k_fog_light_slices)), inside.y / size.y);
++    const float2 at = float2((float(k) * size.x + inside.x) / (size.x * float(k_fog_light_slices)), (float(lower) + inside.y / size.y) * 0.5);
+     return read_texture(s.fog_light).SampleLevel(get_sampler(k_sampler_linear_clamp), at, 0.0);
+ }
+ 
+@@ -1207,15 +1219,86 @@ float4 fog_light_at(Sky s, uint2 pixel, float distance) {
+     const float2 uv = saturate((float2(pixel) + 0.5) / max(s.full_size, float2(1.0, 1.0)));
+     const float k = clamp(sqrt(min(distance / s.fog_light_far, 1.0)) * n - 1.0, -1.0, n - 1.0);
+     const float k0 = floor(k);
+-    const float4 b = fog_light_slice(s, uv, uint(min(k0 + 1.0, n - 1.0)));
++    const float4 b = fog_light_slice(s, uv, uint(min(k0 + 1.0, n - 1.0)), 0u);
+     // (Nearer than the first slice: from no light at the camera.)
+     float4 a = float4(0.0, 0.0, 0.0, b.a);
+     if (k0 >= 0.0) {
+-        a = fog_light_slice(s, uv, uint(k0));
++        a = fog_light_slice(s, uv, uint(k0), 0u);
+     }
+     return lerp(a, b, k - k0);
+ }
+ 
++// How open to the sky the air is, 0 to 1, `rel` metres from the frame's camera (air_shelter.slang's
++// cells). Past what the cells are sure to reach (k_shelter_far across, k_shelter_up, k_shelter_down;
++// from the camera, not from the cells, which move a metre at a time): open, with the camera in the
++// open; with it under a roof, as where the ray left them, for a hall goes on (to four times as far).
++static const float k_shelter_far = 15.0;
++static const float k_shelter_up = 6.5;
++static const float k_shelter_down = 3.3;
++float air_open(Sky s, float3 rel, float camera_open) {
++    if (s.shelter.w < 0.0) {
++        return 1.0;
++    }
++    const float side = float(k_shelter_cells);
++    const float layers = float(k_shelter_layers);
++    const float beside = max(abs(rel.x), abs(rel.z));
++    const float out_there = max(saturate((beside - (k_shelter_far - 4.0)) / 4.0),
++                                max(saturate((rel.y - (k_shelter_up - 2.5)) / 2.5), saturate((-rel.y - (k_shelter_down - 1.5)) / 1.5)));
++    const float past = max(beside / k_shelter_far, max(rel.y / k_shelter_up, -rel.y / k_shelter_down));
++    const float gone = lerp(saturate((past - 2.0) * 0.5), out_there, camera_open);
++    if (gone >= 1.0) {
++        return 1.0;
++    }
++    // (The cells are asked about k_shelter_at of the way across each.)
++    const float3 at = clamp(s.shelter.xyz + rel / max(past, 1.0) - k_shelter_at, float3(0.0, 0.0, 0.0),
++                            float3(side, layers, side) - 1.0);
++    const float low = min(floor(at.y), layers - 2.0);
++    Texture2D<float4> cells = read_texture(uint(s.shelter.w));
++    const SamplerState filter = get_sampler(k_sampler_linear_clamp);
++    const float v = (at.z + 0.5) / side;
++    const float2 a = cells.SampleLevel(filter, float2((low * side + at.x + 0.5) / (side * layers), v), 0.0).rg;
++    const float2 b = cells.SampleLevel(filter, float2(((low + 1.0) * side + at.x + 0.5) / (side * layers), v), 0.0).rg;
++    const float2 both = lerp(a, b, at.y - low);
++    // (Only cells in walls or the ground about it, nothing to go by: as at the camera.)
++    const float open = both.g > 0.02 ? saturate(both.r / both.g) : camera_open;
++    return lerp(open, 1.0, gone);
++}
++
++// The fog on the way to a pixel `distance` off that is in closed rooms, where the weather's does not
++// come: how much more light comes through without it (1: none; at most 1 over what the way lets
++// through). `reach_t`: what comes through the fog as far as it is known (`reach` metres: fog_light.slang's; in a
++// mirror's view, which has none, a room's length about the camera).
++float shelter_reach(Sky s) { return s.fog_light_far > 0.0 ? s.fog_light_far : 12.0; }
++float sheltered_fog(Sky s, uint2 pixel, float distance, float reach_t) {
++    if (s.shelter.w < 0.0 || !(distance > 0.0)) {
++        return 1.0;
++    }
++    float share; // of that fog, in closed rooms
++    if (s.fog_light_far > 0.0) {
++        const float n = float(k_fog_light_slices);
++        const float2 uv = saturate((float2(pixel) + 0.5) / max(s.full_size, float2(1.0, 1.0)));
++        const float k = clamp(sqrt(min(distance / s.fog_light_far, 1.0)) * n - 1.0, 0.0, n - 1.0);
++        const float k0 = min(floor(k), n - 2.0);
++        share = lerp(fog_light_slice(s, uv, uint(k0), 1u).r, fog_light_slice(s, uv, uint(k0) + 1u, 1u).r, k - k0);
++    } else {
++        share = 1.0 - air_open(s, float3(0.0, 0.0, 0.0), 1.0);
++    }
++    return pow(max(reach_t, 1e-30), -saturate(share));
++}
++
++// The share of the haze's (or the clear air's) light on the way to a pixel `distance` off that never gets
++// there: with the camera under the ground (Sky::under), the sky lights only the air over the land, out of a
++// tunnel's mouth, not that in the tunnel (`share`: fog_light_at's a, over the land). In a storm it glowed
++// in the dark 6 times brighter than the walls. `near`: how much of that haze is within the reach of
++// fog_light.slang; past it, it is lit once any of the way was over the land. With none of that to go by
++// (Sky::under negative: a mirror, `air_light` off) the first hundred metres are taken for the tunnel's.
++float air_unlit(Sky s, float share, float near, float distance) {
++    if (s.under >= 0.0) {
++        return s.under * lerp(saturate(1.0 - 20.0 * share), 1.0 - share, near);
++    }
++    return -s.under * saturate(100.0 / max(distance, 1.0));
++}
++
+ // The share of the fog's light that is the sun's own (what a shadow
+ // through the fog takes away): the sun through the clouds' mean shade
+ // against the sky's light from all round, so shafts are strong on a clear
+diff --git a/engine/render/shaders/voxel_gi.slang b/engine/render/shaders/voxel_gi.slang
+index ed5954d..7c83682 100644
+--- a/engine/render/shaders/voxel_gi.slang
++++ b/engine/render/shaders/voxel_gi.slang
+@@ -16,6 +16,7 @@
+ // Light words: 9-bit R, G, B mantissas over a shared 4-bit exponent (1-15:
+ // m / 512 * 2^(e - 9); 0: not lit yet), then the sun bit (voxel::pack_light).
+ #pragma once
++#include "land_map.slang"
+ #include "voxel_march.slang"
+ 
+ static const uint k_brick_voxels = 512;
+@@ -150,6 +151,28 @@ float3 voxel_seen_lit_face(Frame f, uint packed, float3 n, uint light, float3 la
+     return c;
+ }
+ 
++// How far under the ground the voxel being lit starts its cones, 0 to 1 (voxel_light.slang). The voxel
++// world holds the land as a sheet with nothing below it, so a cone from under it that leaves the voxel
++// world has found no sky: a tunnel's walls, in voxels as coarse as they are thick, start theirs outside
++// them, and took the open sky's light there (a tunnel 15 m down was lit from 40 m on like an overcast day,
++// 12-25). Only one going up may have (out of a hole, a shaft: all of it from k_under_slope's inverse on),
++// or one that comes out over the land on its way (a tunnel's mouth in a hillside: g_land).
++static float g_under = 0.0;
++static const float k_under_slope = 5.0;
++
++static LandMap g_land = { 0u, 0u, float2(0.0, 0.0), false };
++
++// Whether a way out from `origin` (under the land) along `dir`, nothing in it, comes over the land.
++bool comes_out(float3 origin, float3 dir) {
++    for (float t = 8.0; t < 300.0; t *= 2.0) {
++        float over;
++        if (over_land(g_land, origin + dir * t, over) && over > 0.0) {
++            return true;
++        }
++    }
++    return false;
++}
++
+ // What a filled voxel does to a cone's sample at `p` (its centre `centre`, its size `size`; `n`, `light`
+ // and `lamp` its face's on the side of the cone's origin: face_normal, face_slot): rgb what it sends back
+ // along `dir`, a how much of the sample it fills (both times its opacity). A solid
+@@ -162,13 +185,17 @@ float3 voxel_seen_lit_face(Frame f, uint packed, float3 n, uint light, float3 la
+ // eaves or a thick roof on a thin ceiling too, as dark as before; 1 or 2 here gave back less, and
+ // asking that the cone also started in front of the centre gave back none). From behind the face (a
+ // room's cone at its wall's outer face) it still only shades.
++// Under the ground (g_under) the land's own sheet over where the cone started is met from behind and stops
++// it, wherever the sample falls: passed by, it let the whole sky down into a tunnel's roof. (Not a floor
++// or a stair below it: those are passed by as ever.)
+ static const float k_passed_by = 4.0; // how fast it goes once the sample is in front of the centre (per voxel: all of it a quarter voxel on)
+-float4 voxel_met(Frame f, uint packed, float3 n, uint light, float3 lamp, float3 dir, float3 p, float3 centre,
+-                 float size) {
++float4 voxel_met(Frame f, uint packed, float3 n, uint light, float3 lamp, float3 dir, float3 origin, float3 p,
++                 float3 centre, float size) {
+     float4 met = voxel_opacity(packed) * float4(voxel_seen_lit_face(f, packed, n, light, lamp, dir), 1.0);
+     if (!water_voxel(packed) && !cut_voxel(packed)) {
+         const float away = 1.0 - saturate(k_facing_slope * (k_facing_back - dot(n, dir)));
+-        met *= 1.0 - away * saturate(k_passed_by * dot(n, p - centre) / size);
++        const float roof = n.y > 0.5 && centre.y > origin.y + 0.5 * size ? g_under : 0.0;
++        met *= 1.0 - away * (1.0 - roof) * saturate(k_passed_by * dot(n, p - centre) / size);
+     }
+     return met;
+ }
+@@ -272,6 +299,38 @@ bool voxel_at(VoxelWorld w, ByteAddressBuffer levels, ByteAddressBuffer pool, By
+     return false;
+ }
+ 
++// The light word a cone takes for a face not lit yet (`level`, the voxel's `centre`, the face's normal
++// `n`): the same surface's on the next coarser level that has it lit, whose window came by here long
++// before. None (under the ground): lit by nothing, and the bounces to come fill it in. The sky's colours stood in before,
++// and each round of the bricks took only as much off as the walls swallow: whoever walked along a tunnel
++// deep under the ground had an overcast day's light on its walls all the way, bricks coming in ahead of
++// the eye faster than it died away (the owner's machine, 2026-12-25).
++uint stand_in_word(VoxelWorld w, RWByteAddressBuffer light, ByteAddressBuffer levels, ByteAddressBuffer pool,
++                   ByteAddressBuffer table, uint level, float3 centre, float3 n) {
++    uint i = level + 1u;
++    [loop]
++    while (i < min(w.level_count, k_max_levels)) {
++        uint used;
++        bool filled;
++        uint index;
++        uint voxel;
++        float3 at;
++        if (!voxel_at(w, levels, pool, table, centre, i, used, filled, index, voxel, at)) {
++            break;
++        }
++        if (filled) {
++            const uint packed = pool.Load(index * k_brick_bytes + 64 + voxel * 4);
++            const uint word = light.Load(face_slot(index, voxel, packed, n) * 4);
++            if (light_lit(word) && dot(face_normal(packed, n), n) > 0.5) {
++                return word;
++            }
++        }
++        i = used + 1u;
++    }
++    // (Over the ground, where the sky is the likelier guess: as not lit, the sky's.)
++    return g_under > 0.0 ? 1u << 27 : 0u;
++}
++
+ // What a cone's sample at camera-relative `p` meets on `level`: the
+ // 2 x 2 x 2 voxels around the point, weighted by distance, so the answer
+ // changes smoothly as the point moves (the nearest voxel alone made every
+@@ -323,9 +382,12 @@ float4 voxels_around(VoxelWorld w, RWByteAddressBuffer light, Frame f, ByteAddre
+                     }
+                     // (A thin voxel: its face on the cone's side.)
+                     const uint slot = face_slot(index, at, packed, origin - centre);
+-                    const uint lw = light.Load(slot * 4);
++                    uint lw = light.Load(slot * 4);
++                    if (!light_lit(lw)) {
++                        lw = stand_in_word(w, light, levels, pool, table, level, centre, vn);
++                    }
+                     const float3 lamp = voxel_lamp(w, slot);
+-                    const float4 here = wt * voxel_met(f, packed, vn, lw, lamp, dir, p, centre, size);
++                    const float4 here = wt * voxel_met(f, packed, vn, lw, lamp, dir, origin, p, centre, size);
+                     met += here;
+                     depth += here.a * voxel_depth(packed, vn, dir);
+                 }
+@@ -395,9 +457,12 @@ float3 trace_cone(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 origi
+         }
+         if (filled) {
+             const uint slot = face_slot(index, voxel, packed, origin - centre); // (a thin voxel: its face on the cone's side)
+-            const uint lw = light.Load(slot * 4);
++            uint lw = light.Load(slot * 4);
++            if (!light_lit(lw)) {
++                lw = stand_in_word(w, light, levels, pool, table, used, centre, vn);
++            }
+             const float3 lamp = voxel_lamp(w, slot);
+-            met = voxel_met(f, packed, vn, lw, lamp, dir, origin + dir * t, centre, size);
++            met = voxel_met(f, packed, vn, lw, lamp, dir, origin, origin + dir * t, centre, size);
+             depth = met.a * voxel_depth(packed, vn, dir);
+         }
+         if (g_smooth_cones && used > min_level) {
+@@ -426,7 +491,11 @@ float3 trace_cone(VoxelWorld w, RWByteAddressBuffer light, Frame f, float3 origi
+     }
+     // (A cone stopped but for the last k_cone_stopped sees no sky: what the loop leaves off at is no
+     // window. It lit shut rooms with a few hundredths of the open sky.)
+-    return color + saturate((k_cone_stopped - a) / k_cone_stopped) * sky_radiance(f, dir);
++    float open = saturate((k_cone_stopped - a) / k_cone_stopped);
++    if (open > 0.0 && g_under > 0.0 && dir.y * k_under_slope < 1.0 && !comes_out(origin, dir)) {
++        open *= lerp(1.0, saturate(dir.y * k_under_slope), g_under);
++    }
++    return color + open * sky_radiance(f, dir);
+ }
+ 
+ // k_cones cones over the hemisphere around `n` from a voxel whose surface's
+diff --git a/engine/render/shaders/voxel_light.slang b/engine/render/shaders/voxel_light.slang
+index 8064180..9f74927 100644
+--- a/engine/render/shaders/voxel_light.slang
++++ b/engine/render/shaders/voxel_light.slang
+@@ -35,6 +35,11 @@ struct LightPush {
+     uint bodies_offset;
+     uint body_entries_offset;
+     uint smooth_cones;
++    uint land;        // the land's heights round the camera (LandMap; land_on 0: none)
++    uint land_offset;
++    float land_x;
++    float land_z;
++    uint land_on;
+ };
+ ConstantBuffer<LightPush> push : register(b0);
+ 
+@@ -353,10 +358,15 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
+         return;
+     }
+     g_smooth_cones = push.smooth_cones != 0u;
++    g_land.buffer = push.land;
++    g_land.offset = push.land_offset;
++    g_land.corner = float2(push.land_x, push.land_z);
++    g_land.on = push.land_on != 0u;
+     ByteAddressBuffer jobs = read_buffer(push.jobs);
+-    const uint at = push.jobs_offset + group.x * 32;
++    const uint at = push.jobs_offset + group.x * 48;
+     const uint4 head = jobs.Load4(at);
+     const int3 brick = asint(jobs.Load4(at + 16)).xyz;
++    const float4 over = asfloat(jobs.Load4(at + 32));
+     const uint index = head.x;
+     const uint level = head.y;
+     ByteAddressBuffer pool = read_buffer(push.pool);
+@@ -450,6 +460,12 @@ void cs_light(uint3 group : SV_GroupID, uint lane : SV_GroupIndex) {
+         const uint slot = light_slot(index, i, back);
+         // Out of its own voxel first, along the normal.
+         const float3 origin = centre + n * size;
++        // How far under the land it starts: from a voxel's depth on (a wall's foot at the ground's level is
++        // not), at two all of it (LightJob::ground: the land's
++        // height over the brick's corners).
++        const float2 across = saturate((origin.xz - brick_min.xz) / l.brick_size);
++        const float land = lerp(lerp(over.x, over.y, across.x), lerp(over.z, over.w, across.x), across.y);
++        g_under = saturate((land - (origin.y - brick_min.y)) / size - 1.0);
+         bool sun = false;
+         // Its bodies (see above).
+         bool body_shade = false;
+diff --git a/engine/render/shaders/voxel_march.slang b/engine/render/shaders/voxel_march.slang
+index 660fcab..061d364 100644
+--- a/engine/render/shaders/voxel_march.slang
++++ b/engine/render/shaders/voxel_march.slang
+@@ -21,6 +21,7 @@ static const uint k_max_levels = 16;
+ 
+ // Where the voxel world is, for one shader.
+ static const uint k_no_water = 2u; // VoxelWorld::stand_ins: water voxels let through
++static const uint k_no_leaves = 4u; // leaves, cut-outs and far woods let through (the march)
+ 
+ struct VoxelWorld {
+     uint pool;            // read descriptor of the bricks
+@@ -30,7 +31,8 @@ struct VoxelWorld {
+     uint level_count;
+     uint bricks_per_axis;
+     uint stand_ins;       // bit 0: only voxels with the stand-in bit (the far field), else every voxel;
+-                          // bit 1 (k_no_water): reflections skip water voxels (the water's own)
++                          // bit 1 (k_no_water): reflections skip water voxels (the water's own);
++                          // bit 2 (k_no_leaves): the march passes through leaves
+     uint lamps;           // write descriptor of the lamp words beside the light pool (voxel_gi.slang)
+     uint lamps_on;        // 0: no lamp light in the voxel world
+ };
+@@ -83,13 +85,13 @@ float exit_distance(float3 p, float3 inv_dir, float3 lo, float3 size) {
+     return max(min(tx, min(ty, tz)), 0.0);
+ }
+ 
+-// A voxel's colour (RGB565, sRGB-ish: squared to linear) and normal
++// A voxel's colour (5 bits each, green's in the upper 5 of RGB565's 6, sRGB-ish: squared to linear) and normal
+ // (octahedral, 8 bits a component), as voxel::Brick packs them.
+ // (A cut voxel's red and blue: 4 bits each over its kept crowns' bits, voxel::pack_cut_voxel.)
+ float3 unpack_color(uint v) {
+     const bool cut = ((v >> 16) & 255u) == 0u && (v >> 24) != 0u;
+     const float3 c = cut ? float3(float((v >> 12) & 15u) / 15.0, float((v >> 5) & 63u) / 63.0, float((v >> 1) & 15u) / 15.0)
+-                         : float3(float((v >> 11) & 31u) / 31.0, float((v >> 5) & 63u) / 63.0, float(v & 31u) / 31.0);
++                         : float3(float((v >> 11) & 31u) / 31.0, float((v >> 6) & 31u) / 31.0, float(v & 31u) / 31.0);
+     return c * c;
+ }
+ 
+@@ -100,6 +102,8 @@ bool water_voxel(uint v) { return (v >> 16) == 0u; }
+ // A cut voxel (voxel::pack_cut_voxel): a far tile's woods filling a slab of
+ // it, from cut_bottom to cut_top of its height, facing up.
+ bool cut_voxel(uint v) { return ((v >> 16) & 255u) == 0u && (v >> 24) != 0u; }
++// Leaves, cut-outs alone, or a far wood (voxel::k_leaf_bit): air passes through.
++bool leaf_voxel(uint v) { return cut_voxel(v) || (v & 32u) != 0u; }
+ // A thin voxel (voxel::pack_thin_voxel): a wall, floor or roof thinner than it, across an axis
+ // (its normal: the axis's positive way); its light is found for each face (voxel_gi.slang's
+ // light_slot).
+@@ -518,7 +522,7 @@ bool march_voxels_carved(VoxelWorld w, float3 origin, float3 dir, uint first_lev
+             const bool under_thin = cut_voxel(found) && crowns && voxel < k_thin_voxel && cut_keep(found) < 1.0 &&
+                                     dir.y <= 0.0 && (v.y < 7 || cut_top(found) < 1.0) &&
+                                     p.y < cell_min.y + cut_top(found) * voxel - min(k_crown_dip, voxel);
+-            if (under_thin) {
++            if (under_thin || ((w.stand_ins & k_no_leaves) != 0u && leaf_voxel(found))) {
+                 into = -1.0;
+             } else if (cut_voxel(found)) {
+                 // The woods' top: in this voxel (its slab ends under its top), at its top (nothing
+diff --git a/engine/render/src/exposure.cpp b/engine/render/src/exposure.cpp
+index 6fb52bb..d860b45 100644
+--- a/engine/render/src/exposure.cpp
++++ b/engine/render/src/exposure.cpp
+@@ -90,7 +90,8 @@ float exposure_lifted(float target, float lift, float max_stops) {
+     return std::max(target, std::min(target + lift, hi));
+ }
+ 
+-float exposure_target(float scene_stops, float compensation, float min_stops, float max_stops, float dark_stops) {
++float exposure_target(float scene_stops, float compensation, float min_stops, float max_stops, float dark_stops,
++                      float outside_stops) {
+     const float lo = std::isfinite(min_stops) ? min_stops : -16.0f;
+     const float hi = std::isfinite(max_stops) ? std::max(max_stops, lo) : std::max(16.0f, lo);
+     const float c = std::isfinite(compensation) ? compensation : 0.0f;
+@@ -98,11 +99,27 @@ float exposure_target(float scene_stops, float compensation, float min_stops, fl
+     const float asked = std::log2(k_middle_grey) - s + c;
+     const float limited = std::clamp(asked, lo, hi);
+     if (asked > hi && std::isfinite(dark_stops) && dark_stops >= 0.0f) {
+-        return std::clamp(asked - dark_stops, limited, std::max(k_exposure_most, lo));
++        float most = k_exposure_most;
++        if (std::isfinite(outside_stops)) {
++            // (At most what lifts open ground to dark_stops under middle grey, and as much on as the limit gives.)
++            const float outside = std::log2(k_middle_grey) - outside_stops + c;
++            most = std::min(most, std::max(hi, outside - dark_stops + std::max(hi, 0.0f)));
++        }
++        return std::clamp(asked - dark_stops, limited, std::max(most, limited));
+     }
+     return limited;
+ }
+ 
++float outside_stops(const Vec3& sun_direction, const Vec3& sun_light, const Vec3& sky_light) {
++    const auto luma = [](const Vec3& c) { return 0.2126f * c.x + 0.7152f * c.y + 0.0722f * c.z; };
++    const float sun = luma(sun_light) * std::max(sun_direction.y, 0.0f) * (k_outside_cloud / 3.14159265f);
++    // (A low sun's sky lights the ground far less than sky_light says, down to an eighth at the horizon.)
++    const float up = std::clamp((sun_direction.y - 0.1f) / 0.25f, 0.0f, 1.0f);
++    const float high = k_outside_low + (1.0f - k_outside_low) * up * up * (3.0f - 2.0f * up);
++    const float light = 0.2f * high * (std::max(sun, 0.0f) + std::max(luma(sky_light), 0.0f));
++    return std::isfinite(light) && light > 0.0f ? std::log2(light) : -std::numeric_limits<float>::infinity();
++}
++
+ float ease_exposure(float current, float target, float up, float down, float seconds) {
+     if (!std::isfinite(target)) {
+         return current;
+diff --git a/engine/render/src/exposure.h b/engine/render/src/exposure.h
+index bdee5f4..9d321b5 100644
+--- a/engine/render/src/exposure.h
++++ b/engine/render/src/exposure.h
+@@ -10,8 +10,10 @@
+ // second, as eyes adapt. Layout: the bins are u32 counts, in order.
+ #pragma once
+ 
++#include "giant/core/math.h"
+ #include "giant/core/types.h"
+ 
++#include <limits>
+ #include <span>
+ 
+ namespace giant::render {
+@@ -42,8 +44,21 @@ bool histogram_stops(std::span<const u32> bins, float low, float high, float& st
+ // max_stops is left no more than `dark_stops` under middle grey (a wood's
+ // shade and a moonlit night stay darker than day at max_stops, and a
+ // moonless night, which asks for 7 stops more, is not left black). No
+-// dark_stops (not finite, or negative): max_stops is the end.
+-float exposure_target(float scene_stops, float compensation, float min_stops, float max_stops, float dark_stops);
++// dark_stops (not finite, or negative): max_stops is the end. `outside_stops`:
++// the brightness of open ground outside (outside_stops(); not finite: not
++// known). Past max_stops the exposure goes no further than the dark outside
++// asks for: by day an unlit tunnel stays dark, as eyes used to the day see
++// it, by a moonless night it is lifted as the land is.
++float exposure_target(float scene_stops, float compensation, float min_stops, float max_stops, float dark_stops,
++                      float outside_stops = -std::numeric_limits<float>::infinity());
++
++// About how bright open ground is in this light (stops, as scene_stops): a
++// grey of 0.2 under the whole sky, the sun or moon on it as if seen through
++// thick cloud (k_outside_cloud: the limit gives way too early rather than
++// leave a storm's land black). -infinity: no light at all.
++inline constexpr float k_outside_cloud = 0.1f;
++inline constexpr float k_outside_low = 0.13f; // of it at a sun on the horizon
++float outside_stops(const Vec3& sun_direction, const Vec3& sun_light, const Vec3& sky_light);
+ 
+ // A target held `lift` stops lighter (a snowfield, metered down to mid grey), never past
+ // `max_stops` by it: a view the limit already holds back (a wood, a room) gets none. A lift
+diff --git a/engine/render/src/gpu_layout.h b/engine/render/src/gpu_layout.h
+index ec6b4c0..cab0282 100644
+--- a/engine/render/src/gpu_layout.h
++++ b/engine/render/src/gpu_layout.h
+@@ -1113,8 +1113,10 @@ struct SkyParams {
+     float bolt_balls[28][4];   // render::k_bolt_runs
+     float bolt_bound[4];       // a ball round all of it (a ray past it tests nothing more)
+     float rainbow[4];          // x: how plain the rainbow is, 0 to 1 (sky_common.slang k_rainbow_at); y: the aurora's strength; z: its map's read descriptor, as a number; w: its side in use, texels
++    float under[4];            // x: how far under the ground the camera is, 0 to 1 (its haze is lit over the land only; negative: no fog_light.slang to tell where)
++    float shelter[4];          // xyz: the frame's camera in air_shelter.slang's cells (metres from their lowest corner); w: their read descriptor, as a number (-1: none)
+ };
+-static_assert(sizeof(SkyParams) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16 + 16);
++static_assert(sizeof(SkyParams) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16 + 16 + 16 + 16);
+ static_assert(offsetof(SkyParams, rainbow) == 432 + 12 * sizeof(GpuStormCell) + 16 + 172 * 16 + 28 * 16 + 16); // sky_common.slang k_rainbow_at
+ static_assert(offsetof(SkyParams, bolt_light) == 432 + 12 * sizeof(GpuStormCell)); // sky_common.slang k_bolt_at
+ static_assert(offsetof(SkyParams, storms) == 432); // sky_common.slang k_storms_at
+@@ -1138,8 +1140,24 @@ struct FogLightPush {
+     float dust; // what the dust in the air scatters, per metre
+     u32 sun_on;
+     u32 depth;  // read descriptor: the frame's depth
++    u32 land;   // read descriptor: the land's heights round the camera (land_on 0: none)
++    u32 land_offset;
++    float land_x;
++    float land_z;
++    u32 land_on; // 1: the camera is under the ground (only the fog over the land is lit)
+ };
+-static_assert(sizeof(FogLightPush) == 32);
++static_assert(sizeof(FogLightPush) == 52);
++
++// air_shelter.slang's push.
++struct ShelterPush {
++    u32 params;
++    u32 params_offset;
++    u32 target; // write descriptor
++    float x;    // the cells' lowest corner, camera-relative
++    float y;
++    float z;
++};
++static_assert(sizeof(ShelterPush) == 24);
+ 
+ // sky.slang's SkyPush (all its passes).
+ struct SkyPush {
+@@ -1350,8 +1368,9 @@ struct LightJob {
+     u32 lamp_first; // its lamps (src/voxel_lamps.h): u32 entries in LightPush's list
+     u32 lamp_count;
+     i32 brick[4]; // xyz: its brick coordinate on the level; w: its bodies (src/voxel_bodies.h): first entry << 4 | count
++    float ground[4]; // the land's height over the brick's lowest corners (-x-z, +x-z, -x+z, +x+z), metres over its lowest y (src/voxel_ground.h)
+ };
+-static_assert(sizeof(LightJob) == 32);
++static_assert(sizeof(LightJob) == 48);
+ 
+ // A character's capsule in the voxel world's light (src/voxel_bodies.h), camera-relative.
+ struct VoxelBody {
+@@ -1391,8 +1410,13 @@ struct LightPush {
+     u32 bodies_offset;
+     u32 body_entries_offset;
+     u32 smooth_cones; // RenderSettings::gi_smooth_cones
++    u32 land;         // read descriptor: the land's heights round the camera (land_map.slang; land_on 0: none)
++    u32 land_offset;
++    float land_x;     // its corner, camera-relative
++    float land_z;
++    u32 land_on;
+ };
+-static_assert(sizeof(LightPush) == 84);
++static_assert(sizeof(LightPush) == 104);
+ inline constexpr u32 k_no_brick = ~0u;  // a slot with nothing in it
+ inline constexpr u32 k_unbuilt = ~1u;   // a slot not built yet: use the next coarser level
+ 
+diff --git a/engine/render/src/renderer.cpp b/engine/render/src/renderer.cpp
+index 4df93b8..c454d42 100644
+--- a/engine/render/src/renderer.cpp
++++ b/engine/render/src/renderer.cpp
+@@ -14,6 +14,7 @@
+ #include "mirror.h"
+ #include "local_shadows.h"
+ #include "voxel_bodies.h"
++#include "voxel_ground.h"
+ #include "voxel_lamps.h"
+ #include "water.h"
+ #include "aurora_map.h"
+@@ -277,6 +278,13 @@ float grow_of(const RenderSettings& s) { return std::isfinite(s.grow_pixels) ? s
+ // RenderSettings::air_dust as used: 0 to 0.01, 0 if it is no number.
+ float air_dust_of(const RenderSettings& s) { return std::isfinite(s.air_dust) ? std::clamp(s.air_dust, 0.0f, 0.01f) : 0.0f; }
+ 
++// Whether the weather's haze is thick enough to see in a room (its glow a few metres deep against
++// walls some stops darker), and is kept out of closed ones (air_shelter.slang).
++bool haze_sheltered(const FrameInput& frame) {
++    return frame.sky.on && frame.settings.weather_cover && frame.settings.voxel_world && frame.settings.air_light &&
++           std::isfinite(frame.sky.fog_density) && frame.sky.fog_density > 1e-4f;
++}
++
+ // RenderSettings::supersampling as used: 1 to 2, 1 if it is no number.
+ float supersampling_of(const RenderSettings& s) {
+     return std::isfinite(s.supersampling) ? std::clamp(s.supersampling, 1.0f, 2.0f) : 1.0f;
+@@ -347,6 +355,8 @@ constexpr u32 k_aerial_size = 32; // its k_aerial_size
+ constexpr u32 k_fog_light_width = 160; // its k_fog_light_width, _height, _slices
+ constexpr u32 k_fog_light_height = 90;
+ constexpr u32 k_fog_light_slices = 64;
++constexpr u32 k_shelter_cells = 32;  // its k_shelter_cells, k_shelter_layers
++constexpr u32 k_shelter_layers = 12;
+ constexpr u32 k_cloud_map_size = 512;
+ // The high clouds' frame (sky_common.slang's k_high_cloud_*: the same numbers): the way
+ // their wisps lie (20 degrees round from +x) and the pattern's repeat along and across it.
+@@ -512,7 +522,7 @@ Renderer::~Renderer() {
+           m_cull_traverse, m_cull_retest, m_hzb_first, m_hzb_down, m_smaa_edges, m_smaa_weights,
+           m_smaa_blend, m_shrink, m_voxel_view, m_smaa_blend_hdr, m_shrink_hdr, m_voxel_view_hdr, m_post_hdr, m_reflect, m_resolve_direct, m_shadow_mesh, m_shadow_vertex,
+           m_shadow_clear_pages, m_shadow_clear_words, m_lamp_bounds_faces, m_light_clear, m_light_voxels, m_sky_view_pass,
+-          m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_sky_multi_pass, m_sky_aerial_pass,
++          m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_shelter_pass, m_sky_multi_pass, m_sky_aerial_pass,
+           m_air_light_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram, m_bloom_down, m_dof_pass, m_bloom_up, m_post,
+           m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_edge_reset, m_edge_args, m_edge_shade, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy, m_water, m_water_sea, m_water_lip, m_particle_prepare, m_particle_draw, m_particle_composite,
+           m_resolve_spread, m_resolve_direct_spread, m_resolve_lean, m_resolve_direct_lean, m_resolve_spread_lean, m_resolve_direct_spread_lean, m_subsurface_pass, m_hair_pose, m_hair_shadow_front,
+@@ -566,7 +576,7 @@ Renderer::~Renderer() {
+                                       m_histogram_readback[2]}) {
+         m_device.destroy(b);
+     }
+-    for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_cloud_noise, m_cloud_stir[0], m_cloud_stir[1], m_cloud_shadow, m_clouds_a, m_clouds_raw, m_clouds_raw_b, m_clouds_b, m_cover, m_cover_falling, m_shore[0], m_shore[1], m_chop_move[0][0], m_chop_move[0][1], m_chop_move[0][2], m_chop_move[1][0], m_chop_move[1][1], m_chop_move[1][2], m_chop_move[2][0], m_chop_move[2][1], m_chop_move[2][2], m_chop_lean[0][0], m_chop_lean[0][1], m_chop_lean[0][2], m_chop_lean[1][0], m_chop_lean[1][1], m_chop_lean[1][2], m_chop_lean[2][0], m_chop_lean[2][1], m_chop_lean[2][2], m_ripples[0], m_ripples[1], m_foam_pattern, m_sky_multi,
++    for (const rhi::TextureHandle t : {m_sky_view, m_cloud_map, m_cloud_noise, m_cloud_stir[0], m_cloud_stir[1], m_cloud_shadow, m_clouds_a, m_clouds_raw, m_clouds_raw_b, m_clouds_b, m_shelter, m_cover, m_cover_falling, m_shore[0], m_shore[1], m_chop_move[0][0], m_chop_move[0][1], m_chop_move[0][2], m_chop_move[1][0], m_chop_move[1][1], m_chop_move[1][2], m_chop_move[2][0], m_chop_move[2][1], m_chop_move[2][2], m_chop_lean[0][0], m_chop_lean[0][1], m_chop_lean[0][2], m_chop_lean[1][0], m_chop_lean[1][1], m_chop_lean[1][2], m_chop_lean[2][0], m_chop_lean[2][1], m_chop_lean[2][2], m_ripples[0], m_ripples[1], m_foam_pattern, m_sky_multi,
+                                        m_sky_aerial, m_sky_aerial_through, m_sky_ambient, m_air_light, m_aurora_map}) {
+         m_device.destroy(t);
+     }
+@@ -757,6 +767,7 @@ bool Renderer::init() {
+     m_clouds_pass = compute(shaders::clouds_cs(), "sky: clouds");
+     m_cloud_filter_pass = compute(shaders::cloud_filter_cs(), "sky: clouds filtered");
+     m_cover_pass = compute(shaders::weather_cover_cs(), "weather: cover from above");
++    m_shelter_pass = compute(shaders::air_shelter_cs(), "weather: how open the air is");
+     m_sky_multi_pass = compute(shaders::sky_multi_cs(), "sky: light scattered many times");
+     m_sky_aerial_pass = compute(shaders::sky_aerial_cs(), "sky: the air over the view");
+     m_air_light_pass = compute(shaders::fog_light_cs(), "sky: the light in the air");
+@@ -790,6 +801,8 @@ bool Renderer::init() {
+     m_bloom_up = compute(shaders::bloom_up_cs(), "bloom: up");
+     m_light_plan = std::make_unique<VoxelLight>(m_voxels->capacity());
+     m_gi_budget = std::make_unique<VoxelLightBudget>();
++    m_voxel_ground = std::make_unique<VoxelGround>();
++    m_land_map = std::make_unique<LandMap>();
+     m_voxel_lamp_lists = std::make_unique<VoxelLamps>();
+     m_voxel_body_lists = std::make_unique<VoxelBodies>();
+     ShadowDesc shadow_desc;
+@@ -1135,7 +1148,7 @@ bool Renderer::init() {
+           m_shadow_vertex_cut, m_resolve, m_smaa_edges, m_smaa_weights, m_smaa_blend, m_shrink, m_voxel_view,
+           m_smaa_blend_hdr, m_shrink_hdr, m_voxel_view_hdr, m_post_hdr,
+           m_reflect, m_resolve_direct, m_shadow_vertex, m_shadow_clear_pages, m_shadow_clear_words, m_lamp_bounds_faces, m_light_clear,
+-          m_light_voxels, m_sky_view_pass, m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass,
++          m_light_voxels, m_sky_view_pass, m_cloud_map_pass, m_cloud_shadow_pass, m_cloud_stir_pass, m_clouds_pass, m_cloud_filter_pass, m_cover_pass, m_shelter_pass,
+           m_sky_multi_pass, m_sky_aerial_pass, m_air_light_pass, m_sky_ambient_pass, m_aurora_pass, m_skin, m_histogram_clear, m_histogram,
+           m_bloom_down, m_dof_pass, m_bloom_up, m_post, m_ao_gtao, m_ao_denoise, m_bounce_pass, m_sun_pass, m_contact_pass, m_occlusion_pass, m_terrain_pass, m_foliage_grow, m_foliage_shade, m_water_copy,
+           m_water, m_water_sea, m_water_lip, m_particle_prepare, m_particle_draw, m_particle_composite, m_resolve_spread,
+@@ -5526,6 +5539,7 @@ bool Renderer::shade_mirror(rhi::CommandList& cmd, const FrameData& data, const
+         p.flags &= ~1u;         // no clouds before its pixels (the cloud targets are the frame's)
+         p.atmosphere &= ~2u;    // nor the air over the view (its froxels are the frame's)
+         p.fog_light_far = 0.0f; // nor the light in the air (the same)
++        p.under[0] = -std::abs(p.under[0]); // (under the ground, then, no light in its air at all)
+         p.weather_flags &= ~1u; // nor rain or snow falling (the frame's falls over the mirror already)
+         p.bolt_light = 0.0f;    // nor a bolt (its points are from the frame's camera; the frame draws it over the mirror's part)
+         const rhi::TransientMemory params = cmd.upload(bytes_of_one(p));
+@@ -5698,6 +5712,8 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
+         since = now;
+     };
+     m_stats = {};
++    m_land_memory = {};
++    m_land_map->update(frame.ground, frame.view.position);
+     m_stats.foliage_room = m_desc.foliage_instances;
+     m_bed_on = false; // (the ground's heights for the sea's bed: this frame's, or none)
+     m_bed_asked = false;
+@@ -5903,6 +5919,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
+         m_gi_light_before = frame.lighting;
+         m_gi_light_known = true;
+         m_light_plan->plan(*m_voxels, m_gi_allowed, m_voxel_body_lists->changes());
++        m_voxel_ground->fill(m_light_plan->jobs(), m_voxels->clipmap(), frame.ground);
+         m_gi_lit_before[1] = m_gi_lit_before[0];
+         m_gi_lit_before[0] = m_light_plan->stats().lit;
+     } else {
+@@ -6993,7 +7010,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
+     // The weather's cover map reads the voxel world too.
+     const bool weather_cover = frame.sky.on && settings.weather_cover && settings.voxel_world &&
+                                (frame.sky.rain > 0.0f || frame.sky.snow > 0.0f || frame.sky.wetness > 0.0f ||
+-                                frame.sky.snow_cover > 0.0f);
++                                frame.sky.snow_cover > 0.0f || haze_sheltered(frame));
+     if (far_field || m_gi_on || settings.debug_view == DebugView::voxels || weather_cover) {
+         m_voxel_levels.resize(m_voxels->levels());
+         m_voxels->write_levels(m_voxel_levels.data(), frame.view.position);
+@@ -7819,6 +7836,16 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
+         const Vec3 sun_light = frame.lighting.sun_light;
+         air.sun_on = sun_light.x > 0.0f || sun_light.y > 0.0f || sun_light.z > 0.0f ? 1u : 0u;
+         air.depth = m_device.read_descriptor(m_depth);
++        air.land = data.frame.descriptor; // (not read with land_on 0)
++        if (m_sky_params != nullptr && m_sky_params->under[0] > 0.0f) {
++            const rhi::TransientMemory land = land_heights(cmd, frame);
++            if (land.data != nullptr) {
++                air.land = land.descriptor;
++                air.land_offset = land.offset;
++                m_land_map->corner(frame.view.position, air.land_x, air.land_z);
++                air.land_on = 1;
++            }
++        }
+         cmd.barrier(m_depth, rhi::ResourceState::shader_read);
+         cmd.barrier(m_air_light, rhi::ResourceState::shader_write);
+         cmd.set_pipeline(m_air_light_pass);
+@@ -9096,7 +9123,11 @@ float Renderer::update_exposure(const FrameInput& frame, bool lit_view) {
+         const float target = exposure_lifted(
+             exposure_target(m_scene_stops, std::clamp(settings.exposure_compensation, -10.0f, 10.0f) - std::max(gloom, 0.0f),
+                             std::clamp(settings.exposure_min, -20.0f, 20.0f),
+-                            std::clamp(settings.exposure_max, -20.0f, 20.0f), settings.exposure_dark),
++                            std::clamp(settings.exposure_max, -20.0f, 20.0f), settings.exposure_dark,
++                            // (Under water the deep is dark, not the eye's fault: lifted without end, as ever.)
++                            frame.underwater.on
++                                ? -std::numeric_limits<float>::infinity()
++                                : outside_stops(frame.lighting.sun_direction, frame.lighting.sun_light, frame.lighting.sky_light)),
+             -gloom, std::clamp(settings.exposure_max, -20.0f, 20.0f));
+         if (!m_exposure_known) {
+             m_exposure_known = true; // the first measurement: at once
+@@ -9669,6 +9700,17 @@ void Renderer::spread_skin(rhi::CommandList& cmd, const FrameData& data, const r
+     cmd.end_timing();
+ }
+ 
++rhi::TransientMemory Renderer::land_heights(rhi::CommandList& cmd, const FrameInput& frame) {
++    if (m_land_memory.data == nullptr && m_land_map->on()) {
++        constexpr usize k_cells = usize{LandMap::k_side} * LandMap::k_side;
++        m_land_memory = cmd.allocate(static_cast<u32>(k_cells * sizeof(float)));
++        if (m_land_memory.data != nullptr) {
++            m_land_map->write(frame.view.position, {reinterpret_cast<float*>(m_land_memory.data), k_cells});
++        }
++    }
++    return m_land_memory;
++}
++
+ bool Renderer::light_voxels(rhi::CommandList& cmd, const FrameData& data, const FrameInput& frame) {
+     m_gi_lamps = 0;
+     m_gi_bodies = 0;
+@@ -9714,6 +9756,16 @@ bool Renderer::light_voxels(rhi::CommandList& cmd, const FrameData& data, const
+         push.lamps = push.light;
+         push.lamp_lights = data.frame.descriptor;
+         push.bodies = data.frame.descriptor; // (never loaded: no job lists any)
++        push.land = data.frame.descriptor;   // (nor this with land_on 0)
++        if (!jobs.empty()) {
++            const rhi::TransientMemory land = land_heights(cmd, frame);
++            if (land.data != nullptr) {
++                push.land = land.descriptor;
++                push.land_offset = land.offset;
++                m_land_map->corner(frame.view.position, push.land_x, push.land_z);
++                push.land_on = 1;
++            }
++        }
+         if (bodies && !m_voxel_body_lists->entries().empty()) {
+             // This frame's bodies, then the jobs' entries.
+             const std::vector<gpu::VoxelBody>& bs = m_voxel_body_lists->bodies();
+@@ -9827,6 +9879,7 @@ bool Renderer::ensure_sky_targets() {
+     make(m_cloud_shadow, k_cloud_shadow_size, k_cloud_shadow_size, rhi::Format::rgba16_float, "cloud shadows");
+     make(m_cover, k_cover_size, k_cover_size, rhi::Format::r32_float, "weather: cover from above");
+     make(m_cover_falling, k_cover_size, k_cover_size, rhi::Format::r32_float, "weather: cover from above, with big bodies");
++    make(m_shelter, k_shelter_cells * k_shelter_layers, k_shelter_cells, rhi::Format::rgba16_float, "weather: how open the air is");
+     const u32 hw = std::max((m_width + 1) / 2, 1u);
+     const u32 hh = std::max((m_height + 1) / 2, 1u);
+     make(m_clouds_a, hw, hh, rhi::Format::rgba16_float, "clouds: light");
+@@ -9837,7 +9890,7 @@ bool Renderer::ensure_sky_targets() {
+     make(m_sky_aerial, k_aerial_size * k_aerial_size, k_aerial_size, rhi::Format::rgba16_float, "sky: the air over the view");
+     make(m_sky_aerial_through, k_aerial_size * k_aerial_size, k_aerial_size, rhi::Format::rgba16_float,
+          "sky: what comes through the air over the view");
+-    make(m_air_light, k_fog_light_width * k_fog_light_slices, k_fog_light_height, rhi::Format::rgba16_float,
++    make(m_air_light, k_fog_light_width * k_fog_light_slices, k_fog_light_height * 2, rhi::Format::rgba16_float,
+          "sky: the light in the air");
+     if (!m_sky_ambient.valid()) {
+         m_sky_ambient_made = false;
+@@ -9850,7 +9903,7 @@ bool Renderer::ensure_sky_targets() {
+     }
+     make(m_aurora_map, k_aurora_map_size, k_aurora_map_size, rhi::Format::rgba16_float, "sky: aurora");
+     make(m_sky_ambient, 9, 1, rhi::Format::rgba16_float, "sky: its light from all round");
+-    if (!m_sky_view.valid() || !m_cloud_map.valid() || !m_cloud_noise.valid() || !m_cloud_shadow.valid() || !m_cover.valid() || !m_cover_falling.valid() || !m_clouds_a.valid() ||
++    if (!m_sky_view.valid() || !m_cloud_map.valid() || !m_cloud_noise.valid() || !m_cloud_shadow.valid() || !m_cover.valid() || !m_cover_falling.valid() || !m_shelter.valid() || !m_clouds_a.valid() ||
+         !m_clouds_b.valid() || !m_clouds_raw.valid() || !m_clouds_raw_b.valid() || !m_sky_multi.valid() || !m_sky_aerial.valid() || !m_sky_aerial_through.valid() ||
+         !m_sky_ambient.valid() || !m_air_light.valid() || !m_aurora_map.valid()) {
+         m_sky_failed = true;
+@@ -10219,12 +10272,24 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
+     // fog or dust to show it, and a sun or lamps to light it.
+     p.fog_light = m_device.read_descriptor(m_air_light);
+     const float dust = air_dust_of(settings);
++    // (Under the ground the air is lit over the land only: that pass tells where.)
++    const float under = under_ground(frame.ground, frame.view.position);
+     const bool sun_shines = light.sun_light.x > 0.0f || light.sun_light.y > 0.0f || light.sun_light.z > 0.0f;
+     // (A sun with nothing to show its shadows by, no dust and no shadows of its own, changes nothing.)
++    // (With the weather's haze: that pass also tells how much of it is in closed rooms.)
++    m_shelter_on = voxels && haze_sheltered(frame) && p.fog_density > 0.0f;
+     m_air_light_on = settings.air_light && (p.fog_density > 0.0f || dust > 0.0f) &&
+-                     (data.light_count != 0 || (sun_shines && (dust > 0.0f || m_shadows_on)));
++                     (data.light_count != 0 || (sun_shines && (dust > 0.0f || m_shadows_on)) || under > 0.0f ||
++                      m_shelter_on);
+     p.fog_light_far =
+         m_air_light_on ? std::clamp(finite(settings.air_light_distance, 300.0f), 50.0f, 2000.0f) : 0.0f;
++    p.under[0] = m_air_light_on && m_land_map->on() ? under : -under;
++    // (On whole metres of the world, a third of the cells below the camera: a cell stays the same cell.)
++    const auto into = [](double at, double below) { return static_cast<float>(at - std::floor(at - below)); };
++    p.shelter[0] = into(cam.x, k_shelter_cells * 0.5);
++    p.shelter[1] = into(cam.y, k_shelter_layers / 3.0);
++    p.shelter[2] = into(cam.z, k_shelter_cells * 0.5);
++    p.shelter[3] = m_shelter_on ? static_cast<float>(m_device.read_descriptor(m_shelter)) : -1.0f;
+     params = cmd.upload(bytes_of_one(p));
+     if (params.data == nullptr) {
+         m_air_light_on = false;
+@@ -10358,6 +10423,22 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
+         if (p.cover_bodies != 0) cmd.barrier(m_cover_falling, rhi::ResourceState::shader_read);
+     }
+     cmd.end_timing();
++    if (m_shelter_on) {
++        cmd.begin_timing("air shelter");
++        gpu::ShelterPush shelter{};
++        shelter.params = params.descriptor;
++        shelter.params_offset = params.offset;
++        shelter.x = -p.shelter[0];
++        shelter.y = -p.shelter[1];
++        shelter.z = -p.shelter[2];
++        cmd.barrier(m_shelter, rhi::ResourceState::shader_write);
++        cmd.set_pipeline(m_shelter_pass);
++        shelter.target = m_device.write_descriptor(m_shelter);
++        cmd.push(shelter);
++        cmd.dispatch(groups(k_shelter_cells * k_shelter_layers), groups(k_shelter_cells));
++        cmd.barrier(m_shelter, rhi::ResourceState::shader_read);
++        cmd.end_timing();
++    }
+     if (clouds) {
+         cmd.begin_timing("clouds");
+         cmd.barrier(m_depth, rhi::ResourceState::shader_read);
+@@ -10395,6 +10476,7 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
+     m_stats.falling = falling;
+     m_stats.wet_surfaces = surfaces;
+     m_stats.weather_cover = cover;
++    m_stats.air_shelter = m_shelter_on;
+     m_stats.weather_cover_bodies = cover ? p.cover_bodies : 0u;
+     return true;
+ }
+diff --git a/engine/render/src/voxel_ground.cpp b/engine/render/src/voxel_ground.cpp
+new file mode 100644
+index 0000000..d2baec9
+--- /dev/null
++++ b/engine/render/src/voxel_ground.cpp
+@@ -0,0 +1,186 @@
++#include "voxel_ground.h"
++
++#include <algorithm>
++#include <cmath>
++#include <limits>
++
++namespace giant::render {
++
++namespace {
++
++constexpr usize k_columns = 4096; // kept (a power of two)
++constexpr double k_hole_reach = 64.0; // metres looked round a hole for land
++
++// The height at a point; in a hole, the lowest of the nearest land round
++// it. False: no land there.
++bool height_or_round(const GroundHeights& ground, double x, double z, double& height, u64& asked) {
++    ++asked;
++    const GroundHeights::At at = ground.height(x, z, height);
++    if (at == GroundHeights::At::land) return std::isfinite(height);
++    if (at != GroundHeights::At::hole) return false;
++    constexpr double ways[8][2] = {{1, 0}, {0.7, 0.7}, {0, 1}, {-0.7, 0.7}, {-1, 0}, {-0.7, -0.7}, {0, -1}, {0.7, -0.7}};
++    for (double reach = 2.0; reach <= k_hole_reach; reach *= 2.0) {
++        double low = std::numeric_limits<double>::infinity();
++        for (const auto& way : ways) {
++            double h = 0.0;
++            ++asked;
++            if (ground.height(x + way[0] * reach, z + way[1] * reach, h) == GroundHeights::At::land) low = std::min(low, h);
++        }
++        if (std::isfinite(low)) {
++            height = low;
++            return true;
++        }
++    }
++    return false;
++}
++
++} // namespace
++
++void VoxelGround::make(Column& c, double min_x, double min_z, double size, const GroundHeights& ground) {
++    // A grid over the brick's footprint, finer over coarse bricks (more land between their corners).
++    const u32 n = c.level == 0 ? 3u : c.level == 1 ? 5u : 9u;
++    double h[81];
++    for (u32 j = 0; j < n; ++j) {
++        for (u32 i = 0; i < n; ++i) {
++            const double x = min_x + size * i / (n - 1);
++            const double z = min_z + size * j / (n - 1);
++            if (!height_or_round(ground, x, z, h[j * n + i], m_asked)) {
++                for (double& a : c.at) a = -std::numeric_limits<double>::infinity(); // (past the land's edge)
++                return;
++            }
++        }
++    }
++    const u32 e = n - 1;
++    const double corner[4] = {h[0], h[e], h[e * n], h[e * n + e]};
++    double over = 0.0; // the most the corners' blend lies over the land
++    for (u32 j = 0; j < n; ++j) {
++        for (u32 i = 0; i < n; ++i) {
++            const double u = static_cast<double>(i) / e;
++            const double v = static_cast<double>(j) / e;
++            const double blend = (corner[0] * (1.0 - u) + corner[1] * u) * (1.0 - v) + (corner[2] * (1.0 - u) + corner[3] * u) * v;
++            over = std::max(over, blend - h[j * n + i]);
++        }
++    }
++    for (u32 k = 0; k < 4; ++k) c.at[k] = corner[k] - over;
++}
++
++void VoxelGround::fill(std::span<gpu::LightJob> jobs, const voxel::Clipmap& clipmap, const GroundHeights* ground) {
++    if (ground == nullptr) {
++        for (gpu::LightJob& job : jobs) std::fill(std::begin(job.ground), std::end(job.ground), k_none);
++        return;
++    }
++    const u64 version = ground->version();
++    if (m_columns.empty() || ground != m_of) {
++        m_columns.assign(k_columns, Column{});
++        m_of = ground;
++    }
++    u32 again = 0;
++    for (gpu::LightJob& job : jobs) {
++        const u32 hash = static_cast<u32>(job.brick[0]) * 73856093u ^ static_cast<u32>(job.brick[2]) * 19349663u ^ job.level * 83492791u;
++        Column& c = m_columns[(hash ^ (hash >> 15)) & (k_columns - 1)];
++        const DVec3 lo = clipmap.brick_min(job.level, {job.brick[0], job.brick[1], job.brick[2]});
++        const bool other = c.level != job.level || c.x != job.brick[0] || c.z != job.brick[2];
++        if (other || (c.version != version && again < k_again)) {
++            if (!other) ++again;
++            c.version = version;
++            c.x = job.brick[0];
++            c.z = job.brick[2];
++            c.level = job.level;
++            make(c, lo.x, lo.z, clipmap.brick_size(job.level), *ground);
++        }
++        for (u32 k = 0; k < 4; ++k) {
++            job.ground[k] = std::isfinite(c.at[k]) ? static_cast<float>(c.at[k] - lo.y) : k_none;
++        }
++    }
++}
++
++usize LandMap::slot(i64 x, i64 z) {
++    static_assert((k_side & (k_side - 1)) == 0);
++    return static_cast<usize>(z & (k_side - 1)) * k_side + static_cast<usize>(x & (k_side - 1));
++}
++
++void LandMap::update(const GroundHeights* ground, const DVec3& eye) {
++    const double far = std::max(std::abs(eye.x), std::abs(eye.z));
++    if (ground == nullptr || !(far < 1.0e12)) {
++        m_given = false;
++        return;
++    }
++    m_given = true;
++    const u64 version = ground->version();
++    const i64 x = static_cast<i64>(std::floor(eye.x / k_cell)) - i64{k_side / 2};
++    const i64 z = static_cast<i64>(std::floor(eye.z / k_cell)) - i64{k_side / 2};
++    if (ground != m_of || m_cells.empty()) {
++        m_cells.assign(usize{k_side} * k_side, Cell{});
++        m_of = ground;
++        m_done = false;
++        m_known = false;
++    }
++    if (x != m_x || z != m_z || version != m_version) m_done = false;
++    m_x = x;
++    m_z = z;
++    m_version = version;
++    if (m_done) return;
++    u32 left = k_a_frame;
++    // Cells of another place first, then those of an older land, from where the last frame stopped.
++    for (const bool older : {false, true}) {
++        for (usize k = 0; k < m_cells.size(); ++k) {
++            const usize at = older ? (m_cursor + k) % m_cells.size() : k;
++            Cell& c = m_cells[at];
++            const i64 cx = x + ((static_cast<i64>(at % k_side) - x) & (k_side - 1));
++            const i64 cz = z + ((static_cast<i64>(at / k_side) - z) & (k_side - 1));
++            const bool stale = older ? c.version != version : c.x != cx || c.z != cz;
++            if (!stale) continue;
++            if (left == 0) {
++                if (older) m_cursor = at;
++                return;
++            }
++            --left;
++            c.x = cx;
++            c.z = cz;
++            c.version = version;
++            if (!height_or_round(*ground, static_cast<double>(cx) * k_cell, static_cast<double>(cz) * k_cell, c.height, m_asked)) {
++                c.height = std::numeric_limits<double>::infinity();
++            } else {
++                m_known = true;
++            }
++        }
++    }
++    m_done = true;
++}
++
++void LandMap::write(const DVec3& eye, std::span<float> out) const {
++    for (u32 j = 0; j < k_side; ++j) {
++        for (u32 i = 0; i < k_side && usize{j} * k_side + i < out.size(); ++i) {
++            const Cell& c = m_cells[slot(m_x + i, m_z + j)];
++            const bool known = c.x == m_x + i && c.z == m_z + j && std::isfinite(c.height);
++            out[usize{j} * k_side + i] = known ? static_cast<float>(c.height - eye.y) : k_unknown;
++        }
++    }
++}
++
++void LandMap::corner(const DVec3& eye, float& x, float& z) const {
++    x = static_cast<float>(static_cast<double>(m_x) * k_cell - eye.x);
++    z = static_cast<float>(static_cast<double>(m_z) * k_cell - eye.z);
++}
++
++bool ground_low(const GroundHeights& ground, double x, double z, double radius, double& height) {
++    double low = std::numeric_limits<double>::infinity();
++    u64 asked = 0;
++    for (i32 j = -1; j <= 1; ++j) {
++        for (i32 i = -1; i <= 1; ++i) {
++            double h = 0.0;
++            if (!height_or_round(ground, x + i * radius, z + j * radius, h, asked)) return false;
++            low = std::min(low, h);
++        }
++    }
++    height = low;
++    return true;
++}
++
++float under_ground(const GroundHeights* ground, const DVec3& eye) {
++    double low = 0.0;
++    if (ground == nullptr || !ground_low(*ground, eye.x, eye.z, 1.0, low)) return 0.0f;
++    return static_cast<float>(std::clamp((low - eye.y - 1.0) / 3.0, 0.0, 1.0));
++}
++
++} // namespace giant::render
+diff --git a/engine/render/src/voxel_ground.h b/engine/render/src/voxel_ground.h
+new file mode 100644
+index 0000000..57a9c45
+--- /dev/null
++++ b/engine/render/src/voxel_ground.h
+@@ -0,0 +1,105 @@
++// The ground over the voxel world's bricks (FrameInput::ground), for the
++// light under it. The voxel world holds the land as a sheet of surface with
++// nothing below, so under it a cone that leaves the voxel world would find
++// the open sky: a tunnel 15 m down, seen from afar in coarse voxels, was
++// lit like an overcast day along its walls' feet and tops (12-25). Each
++// brick lit takes the ground's height over its four corners along
++// (LightJob::ground), drawn down where the land between them lies lower, so
++// that nothing over the ground is ever taken for under it; the shader gives
++// what starts under it the sky from above only (voxel_gi.slang
++// k_under_slope), or where its way comes out over the land (LandMap: a
++// tunnel's mouth in a hillside). Heights are kept by brick column; when the
++// ground changes (a crater, a brush held down) a share of them is asked for
++// again each frame and the old ones do until then.
++#pragma once
++
++#include "gpu_layout.h"
++
++#include "giant/render/renderer.h"
++#include "giant/voxel/clipmap.h"
++
++#include <limits>
++#include <span>
++#include <vector>
++
++namespace giant::render {
++
++class VoxelGround {
++public:
++    // No ground there (LightJob::ground: nothing is under it).
++    static constexpr float k_none = -1.0e30f;
++
++    // Old columns asked for again a frame, at most.
++    static constexpr u32 k_again = 128;
++
++    // Fills the jobs' `ground`: metres over their brick's lowest y. No
++    // `ground`: none.
++    void fill(std::span<gpu::LightJob> jobs, const voxel::Clipmap& clipmap, const GroundHeights* ground);
++
++    // Heights asked of the ground so far (tests, cost).
++    u64 asked() const { return m_asked; }
++
++private:
++    // The corners' heights (y up, metres in the world), by brick column.
++    struct Column {
++        i32 x = 0;
++        i32 z = 0;
++        u32 level = ~0u;
++        u64 version = 0;
++        double at[4] = {};
++    };
++    void make(Column& c, double min_x, double min_z, double size, const GroundHeights& ground);
++
++    std::vector<Column> m_columns; // by hash, the newest kept (made at the first fill)
++    const GroundHeights* m_of = nullptr;
++    u64 m_asked = 0;
++};
++
++// The land's heights round the camera on a grid (land_map.slang), for ways
++// under the ground that come out over it. Filled a few cells a frame, the
++// nearest rows as the camera moves first; cells not known yet read as 1e30.
++class LandMap {
++public:
++    static constexpr u32 k_side = 128;    // land_map.slang k_land_side
++    static constexpr double k_cell = 4.0; // metres (k_land_cell)
++    static constexpr u32 k_a_frame = 2048; // cells asked for a frame, at most
++    static constexpr float k_unknown = 1.0e30f;
++
++    void update(const GroundHeights* ground, const DVec3& eye);
++    bool on() const { return m_given && m_known; } // a ground is given and some of it known
++    // The heights over `eye`, k_side rows of k_side (along +x, rows along +z).
++    void write(const DVec3& eye, std::span<float> out) const;
++    // The first cell's place, relative to `eye` (x, z).
++    void corner(const DVec3& eye, float& x, float& z) const;
++    u64 asked() const { return m_asked; }
++
++private:
++    struct Cell {
++        i64 x = std::numeric_limits<i64>::min();
++        i64 z = 0;
++        u64 version = 0;
++        double height = 0.0; // infinite: none there
++    };
++    static usize slot(i64 x, i64 z);
++
++    std::vector<Cell> m_cells; // each at its place on the grid, wrapped
++    const GroundHeights* m_of = nullptr;
++    i64 m_x = 0; // the corner, in cells
++    i64 m_z = 0;
++    u64 m_version = 0;
++    usize m_cursor = 0;
++    bool m_done = false; // every cell is this corner's and this version's
++    bool m_given = false;
++    bool m_known = false;
++    u64 m_asked = 0;
++};
++
++// The ground's lowest height within `radius` of (x, z), or none (false): a
++// hole in it takes the land round it (up to 64 m off).
++bool ground_low(const GroundHeights& ground, double x, double z, double radius, double& height);
++
++// How far under the ground `eye` is, 0 (on it, over it, or none there) to 1
++// (4 m down and more).
++float under_ground(const GroundHeights* ground, const DVec3& eye);
++
++} // namespace giant::render
+diff --git a/engine/render/src/voxel_light.h b/engine/render/src/voxel_light.h
+index 32023bb..c9382a7 100644
+--- a/engine/render/src/voxel_light.h
++++ b/engine/render/src/voxel_light.h
+@@ -145,6 +145,7 @@ public:
+ 
+     std::span<const u32> clears() const { return m_clears; }       // pool indices
+     std::span<const gpu::LightJob> jobs() const { return m_jobs; }
++    std::span<gpu::LightJob> jobs() { return m_jobs; } // (their `ground` is filled after plan(): VoxelGround)
+     const VoxelLightStats& stats() const { return m_stats; }
+ 
+ private:
+diff --git a/engine/render/tests/test_exposure.cpp b/engine/render/tests/test_exposure.cpp
+index 945f104..8a20924 100644
+--- a/engine/render/tests/test_exposure.cpp
++++ b/engine/render/tests/test_exposure.cpp
+@@ -87,6 +87,39 @@ GIANT_TEST("exposure: the target brings the scene to middle grey, compensated, w
+     GIANT_CHECK(exposure_target(40.0f, 0.0f, -4.0f, 6.0f, 2.5f) == -4.0f); // (bright scenes: as without)
+ }
+ 
++GIANT_TEST("exposure: a dark place is lifted past the limit only as far as the dark outside asks") {
++    const float day = std::log2(k_middle_grey);
++    const float none = -std::numeric_limits<float>::infinity();
++    // An unlit tunnel, 9 stops under the day outside: held at the limit by day, black to eyes used to it.
++    GIANT_CHECK(std::abs(exposure_target(day - 9.0f, 0.0f, -16.0f, 3.6f, 2.5f, day - 0.5f) - 3.6f) < 1e-4f);
++    // The same light by a moonless night: lifted as without knowing the outside, and so is the land.
++    GIANT_CHECK(std::abs(exposure_target(day - 9.0f, 0.0f, -16.0f, 3.6f, 2.5f, day - 10.7f) - 6.5f) < 1e-4f);
++    GIANT_CHECK(std::abs(exposure_target(day - 10.7f, 0.0f, -16.0f, 3.6f, 2.5f, day - 10.7f) - 8.2f) < 1e-4f);
++    // A place far darker still that night: as far as that night's land is and the limit more, no further.
++    GIANT_CHECK(std::abs(exposure_target(day - 20.0f, 0.0f, -16.0f, 3.6f, 2.5f, day - 10.7f) - 11.8f) < 1e-4f);
++    // Nothing known of the outside, or no light there at all: as before.
++    GIANT_CHECK(exposure_target(day - 9.0f, 0.0f, -16.0f, 3.6f, 2.5f, none) == exposure_target(day - 9.0f, 0.0f, -16.0f, 3.6f, 2.5f));
++    GIANT_CHECK(exposure_target(day - 9.0f, 0.0f, -16.0f, 3.6f, 2.5f, std::nanf("")) == exposure_target(day - 9.0f, 0.0f, -16.0f, 3.6f, 2.5f));
++    // From dusk to night the place comes up without a step.
++    float before = exposure_target(day - 9.0f, 0.0f, -16.0f, 3.6f, 2.5f, day);
++    for (float dusk = 0.0f; dusk <= 11.0f; dusk += 0.1f) {
++        const float now = exposure_target(day - 9.0f, 0.0f, -16.0f, 3.6f, 2.5f, day - dusk);
++        GIANT_CHECK(now >= before - 1e-4f && now - before < 0.11f);
++        before = now;
++    }
++}
++
++GIANT_TEST("exposure: the brightness outside follows the sun and the sky") {
++    const float noon = outside_stops({0.0f, 0.77f, 0.64f}, {3.0f, 3.0f, 3.0f}, {0.2f, 0.3f, 0.5f});
++    GIANT_CHECK(noon > -5.0f && noon < -2.5f); // (under the measured -2.57: the sun as through cloud)
++    // A sun under the horizon gives nothing, however strong; half the light is a stop.
++    GIANT_CHECK(outside_stops({0.0f, -0.5f, 0.8f}, {9.0f, 9.0f, 9.0f}, {}) == -std::numeric_limits<float>::infinity());
++    GIANT_CHECK(std::abs(outside_stops({0.0f, 0.77f, 0.64f}, {1.5f, 1.5f, 1.5f}, {0.1f, 0.15f, 0.25f}) - (noon - 1.0f)) < 1e-4f);
++    // A sun on the horizon: the ground is lit far less than sky_light says.
++    GIANT_CHECK(outside_stops({1.0f, 0.0f, 0.0f}, {}, {0.2f, 0.3f, 0.5f}) < outside_stops({0.0f, 1.0f, 0.0f}, {}, {0.2f, 0.3f, 0.5f}) - 2.5f);
++    GIANT_CHECK(!std::isfinite(outside_stops({}, {std::nanf(""), 0.0f, 0.0f}, {})));
++}
++
+ GIANT_TEST("exposure: easing moves at most the speed given, faster brightening than darkening") {
+     GIANT_CHECK(std::abs(ease_exposure(0.0f, 10.0f, 3.0f, 1.0f, 0.5f) - 1.5f) < 1e-5f);
+     GIANT_CHECK(std::abs(ease_exposure(0.0f, -10.0f, 3.0f, 1.0f, 0.5f) + 0.5f) < 1e-5f);
+diff --git a/engine/render/tests/test_render.cpp b/engine/render/tests/test_render.cpp
+index df732cf..ecba3cf 100644
+--- a/engine/render/tests/test_render.cpp
++++ b/engine/render/tests/test_render.cpp
+@@ -3055,6 +3055,44 @@ GIANT_TEST("render: d3d12 a shut room is dark inside by day, an open one lit") {
+     instances.erase(instances.begin() + 5);
+     const double hole = middle(draw(inside, at_wall));
+     instances.insert(instances.begin() + 5, behind);
++    // Thick fog outside: none of it in the shut room (its glow filled one, lit by the sky outside, on
++    // the owner's machine, 2026-12-25), and as it was in the open and under a roof on two posts of wall.
++    frame.settings.debug_view = DebugView::lit;
++    frame.settings.clouds = false;
++    frame.sky.on = true;
++    const auto fogged = [&](const DVec3& eye, const EulerDegrees& look, bool sheltered) {
++        frame.sky.fog_density = 0.1f;
++        frame.settings.weather_cover = sheltered;
++        return middle(draw(eye, look));
++    };
++    frame.sky.fog_density = 0.0f;
++    const double no_fog = middle(draw(inside, at_wall));
++    const double fog_in = fogged(inside, at_wall, true);
++    const double fog_in_was = fogged(inside, at_wall, false);
++    frame.settings.shadows = false; // (the room is told by its voxels, not by its shadow)
++    const double unshadowed_no_fog = [&] { frame.sky.fog_density = 0.0f; return middle(draw(inside, at_wall)); }();
++    const double unshadowed = fogged(inside, at_wall, true);
++    frame.settings.shadows = true;
++    const DVec3 on_ground = origin + DVec3{8.0, 1.6, 8.0};
++    const double fog_out = fogged(on_ground, EulerDegrees{}, true);
++    const double fog_out_was = fogged(on_ground, EulerDegrees{}, false);
++    const std::vector<Instance> room = instances;
++    instances.erase(instances.begin() + 4, instances.begin() + 6); // (the walls across Z gone: a roofed passage)
++    const double fog_porch = fogged(inside, EulerDegrees{}, true);
++    const double fog_porch_was = fogged(inside, EulerDegrees{}, false);
++    instances = room;
++    std::printf("fog: the shut room %.4f (without fog %.4f, let in %.4f), the open ground %.4f (%.4f), a roofed passage %.4f (%.4f)\n",
++                fog_in, no_fog, fog_in_was, fog_out, fog_out_was, fog_porch, fog_porch_was);
++    GIANT_CHECK(fog_in >= 0.0 && no_fog >= 0.0 && fog_out > 0.02 && fog_porch > 0.02);
++    std::printf("without shadows: the shut room %.4f (without fog %.4f)\n", unshadowed, unshadowed_no_fog);
++    GIANT_CHECK(std::abs(unshadowed - unshadowed_no_fog) < 0.15 * unshadowed_no_fog + 0.002);
++    GIANT_CHECK(fog_in_was > no_fog + 0.005); // (or there is nothing to test)
++    GIANT_CHECK(std::abs(fog_in - no_fog) < 0.15 * (fog_in_was - no_fog) + 0.001);
++    GIANT_CHECK(std::abs(fog_out - fog_out_was) < 0.02 * fog_out_was);
++    GIANT_CHECK(fog_porch > 0.75 * fog_porch_was);
++    frame.sky = {};
++    frame.settings.weather_cover = true;
++    frame.settings.debug_view = DebugView::lighting;
+     instances.pop_back(); // no roof
+     const double open = middle(draw(inside, at_wall));
+     std::printf("shut room's far wall under the roof %.4f, lower down %.4f\n", edge, below);
+@@ -3073,6 +3111,49 @@ GIANT_TEST("render: d3d12 a shut room is dark inside by day, an open one lit") {
+     // lights it, half again as much at least (1.9 times there).
+     GIANT_CHECK(shut * 8.0 < outside);
+     GIANT_CHECK(shut * 1.5 < open);
++
++    // A tunnel 5 m high and 6.4 m wide, 15 m under the ground, no lamp in it, its far part in voxels as
++    // coarse as its walls are thick: their cones start in the void round it. The land's heights given,
++    // no sky's light is there; without, the open sky's was (the owner's machine, 2026-12-25).
++    struct Level final : GroundHeights {
++        double y = 0.0;
++        double drop_from = -1.0e30; // z before which the land lies 20 m lower
++        At height(double, double z, double& h) const override {
++            h = z < drop_from ? y - 20.0 : y;
++            return At::land;
++        }
++        u64 version() const override { return drop_from > -1.0e29 ? 2 : 1; }
++    } level;
++    level.y = origin.y;
++    instances.resize(1);
++    instances[0].scale = {300.0f, 1.0f, 300.0f};
++    const float half_long = 70.0f;
++    const double floor_at = -15.0;
++    cube(0.0, floor_at - 0.5, 0.0, 8.2f, 1.0f, 2.0f * half_long);
++    cube(-3.5, floor_at + 2.5, 0.0, 0.6f, 5.0f, 2.0f * half_long);
++    cube(3.5, floor_at + 2.5, 0.0, 0.6f, 5.0f, 2.0f * half_long);
++    cube(0.0, floor_at + 5.3, 0.0, 8.2f, 0.6f, 2.0f * half_long);
++    cube(0.0, floor_at + 2.5, -half_long, 8.2f, 6.2f, 0.6f);
++    cube(0.0, floor_at + 2.5, half_long, 8.2f, 6.2f, 0.6f);
++    const DVec3 below_ground = origin + DVec3{0.0, floor_at + 1.7, 60.0};
++    frame.settings.air_light = false;
++    frame.lighting.exposure = 16.0f; // (the picture's 8 bits hold a 16th of the light)
++    const double void_sky = middle(draw(below_ground, EulerDegrees{})) / 16.0;
++    frame.ground = &level;
++    const double dark = middle(draw(below_ground, EulerDegrees{})) / 16.0;
++    frame.lighting.exposure = 1.0f;
++    const double land = middle(draw(origin + DVec3{0.0, 1.6, 60.0}, EulerDegrees{-60.0f, 0.0f, 0.0f}));
++    // Its far end open in a hillside, the land beyond 20 m lower: daylight comes in level through the mouth.
++    instances.erase(instances.end() - 2);
++    level.drop_from = origin.z - half_long - 2.0;
++    frame.lighting.exposure = 16.0f;
++    const double mouth = middle(draw(origin + DVec3{0.0, floor_at + 1.7, -half_long + 6.0}, EulerDegrees{-60.0f, 180.0f, 0.0f})) / 16.0;
++    std::printf("the floor in its mouth in a hillside %.5f\n", mouth);
++    GIANT_CHECK(mouth > dark * 4.0 + 0.002);
++    std::printf("tunnel 15 m under the ground %.5f, the land not given %.5f, the ground over it %.4f\n", dark, void_sky, land);
++    GIANT_CHECK(dark >= 0.0 && land > 0.12); // (the open land as light as ever)
++    GIANT_CHECK(dark * 100.0 < land);
++    GIANT_CHECK(dark <= void_sky + 1e-4);
+     GIANT_CHECK(!device->device_lost());
+     GIANT_CHECK(device->validation_errors() == 0);
+     device->destroy(target);
+@@ -13017,10 +13098,17 @@ GIANT_TEST("render: the light in the air is worked out before shading, with fog
+     // Fog, and the sun's shadows to fall through it; without them the sun alone changes nothing.
+     frame.sky.fog_density = 0.02f;
+     st = s.draw(frame);
+-    GIANT_CHECK(st.shadows && st.air_light);
++    GIANT_CHECK(st.shadows && st.air_light && st.air_shelter);
+     frame.settings.shadows = false;
+     st = s.draw(frame);
+-    GIANT_CHECK(!st.air_light);
++    GIANT_CHECK(st.air_light && st.air_shelter); // (fog is dark in a closed room, whatever the sun)
++    frame.settings.voxel_world = false; // (nothing to tell a room by)
++    st = s.draw(frame);
++    GIANT_CHECK(!st.air_light && !st.air_shelter);
++    frame.settings.voxel_world = true;
++    frame.settings.weather_cover = false;
++    st = s.draw(frame);
++    GIANT_CHECK(!st.air_light && !st.air_shelter);
+     frame.settings.shadows = true;
+     st = s.draw(frame);
+     GIANT_CHECK(st.air_light);
+diff --git a/engine/render/tests/test_voxel_ground.cpp b/engine/render/tests/test_voxel_ground.cpp
+new file mode 100644
+index 0000000..6425469
+--- /dev/null
++++ b/engine/render/tests/test_voxel_ground.cpp
+@@ -0,0 +1,217 @@
++// The land over the voxel world's bricks (src/voxel_ground.h): what is under it, and never what is not.
++#include "voxel_ground.h"
++
++#include "giant_test.h"
++
++#include <algorithm>
++#include <cmath>
++#include <cstdio>
++#include <functional>
++#include <vector>
++
++using namespace giant;
++using namespace giant::render;
++
++namespace {
++
++// A land by a rule: NaN is a hole, no land past `edge`.
++struct Land final : GroundHeights {
++    std::function<double(double, double)> rule;
++    double edge = 1.0e9;
++    u64 edited = 1;
++    At height(double x, double z, double& height) const override {
++        if (std::abs(x) > edge || std::abs(z) > edge) return At::none;
++        const double h = rule(x, z);
++        if (std::isnan(h)) return At::hole;
++        height = h;
++        return At::land;
++    }
++    u64 version() const override { return edited; }
++};
++
++gpu::LightJob job_at(const voxel::Clipmap& c, u32 level, const DVec3& p) {
++    const voxel::BrickCoord b = c.brick_at(level, p);
++    gpu::LightJob j{};
++    j.level = level;
++    j.brick[0] = b.x;
++    j.brick[1] = b.y;
++    j.brick[2] = b.z;
++    return j;
++}
++
++// The land's height over a job's brick at (x, z), as voxel_light.slang blends it.
++double over(const voxel::Clipmap& c, const gpu::LightJob& j, double x, double z) {
++    const DVec3 lo = c.brick_min(j.level, {j.brick[0], j.brick[1], j.brick[2]});
++    const double u = (x - lo.x) / c.brick_size(j.level);
++    const double v = (z - lo.z) / c.brick_size(j.level);
++    return lo.y + (j.ground[0] * (1 - u) + j.ground[1] * u) * (1 - v) + (j.ground[2] * (1 - u) + j.ground[3] * u) * v;
++}
++
++} // namespace
++
++GIANT_TEST("voxel ground: level land lies over a tunnel's bricks at every level, and under none on it") {
++    const voxel::Clipmap clip;
++    Land land;
++    land.rule = [](double, double) { return 1.5; };
++    VoxelGround ground;
++    std::vector<gpu::LightJob> jobs;
++    for (u32 level = 0; level < clip.levels(); ++level) {
++        jobs.push_back(job_at(clip, level, {-100.3, -15.0, 220.7}));
++        jobs.push_back(job_at(clip, level, {-100.3, 8.0, 220.7}));
++    }
++    ground.fill(jobs, clip, &land);
++    for (const gpu::LightJob& j : jobs) {
++        const DVec3 lo = clip.brick_min(j.level, {j.brick[0], j.brick[1], j.brick[2]});
++        for (const float g : j.ground) GIANT_CHECK(std::abs(lo.y + g - 1.5) < 1e-3);
++    }
++    // Kept: the same bricks ask nothing again until the land changes, and then the new land.
++    const u64 asked = ground.asked();
++    GIANT_CHECK(asked > 0);
++    ground.fill(jobs, clip, &land);
++    GIANT_CHECK(ground.asked() == asked);
++    land.rule = [](double, double) { return -20.0; };
++    ++land.edited;
++    ground.fill(jobs, clip, &land);
++    GIANT_CHECK(ground.asked() > asked);
++    GIANT_CHECK(std::abs(over(clip, jobs[0], -100.3, 220.7) + 20.0) < 1e-3);
++    // No land given, or past its edge: nothing is under it.
++    ground.fill(jobs, clip, nullptr);
++    for (const gpu::LightJob& j : jobs) GIANT_CHECK(j.ground[0] == VoxelGround::k_none && j.ground[3] == VoxelGround::k_none);
++    land.edge = 50.0;
++    ++land.edited;
++    ground.fill(jobs, clip, &land);
++    GIANT_CHECK(jobs[0].ground[0] == VoxelGround::k_none);
++}
++
++GIANT_TEST("voxel ground: hills and cliffs are never taken for under the ground") {
++    const voxel::Clipmap clip;
++    Land land;
++    land.rule = [](double x, double z) {
++        return 30.0 * std::sin(x * 0.021) * std::cos(z * 0.017) + 6.0 * std::sin(x * 0.11 + z * 0.07) + 25.0 * std::clamp(x - 41.0, 0.0, 1.0);
++    };
++    VoxelGround ground;
++    std::vector<gpu::LightJob> jobs;
++    for (u32 level = 0; level < std::min(clip.levels(), 6u); ++level) {
++        for (int k = 0; k < 40; ++k) {
++            const double x = -300.0 + 15.7 * k;
++            const double z = 211.0 - 11.3 * k;
++            jobs.push_back(job_at(clip, level, {x, land.rule(x, z), z}));
++        }
++    }
++    ground.fill(jobs, clip, &land);
++    double worst = 0.0; // how far over the land the blend stands, in voxels
++    for (const gpu::LightJob& j : jobs) {
++        const DVec3 lo = clip.brick_min(j.level, {j.brick[0], j.brick[1], j.brick[2]});
++        const double size = clip.brick_size(j.level);
++        for (int b = 0; b <= 16; ++b) {
++            for (int a = 0; a <= 16; ++a) {
++                const double x = lo.x + size * a / 16.0;
++                const double z = lo.z + size * b / 16.0;
++                worst = std::max(worst, (over(clip, j, x, z) - land.rule(x, z)) / (size / 8.0));
++            }
++        }
++    }
++    // (Between the heights asked it may stand a little over: less than the voxel that is not taken for under.)
++    std::printf("the blend over the land at most %.2f voxels\n", worst);
++    GIANT_CHECK(worst < 1.0);
++}
++
++GIANT_TEST("voxel ground: land under a brush is asked for again a share a frame, the old heights meanwhile") {
++    const voxel::Clipmap clip;
++    Land land;
++    land.rule = [](double, double) { return 2.0; };
++    VoxelGround ground;
++    std::vector<gpu::LightJob> jobs;
++    for (int k = 0; k < 400; ++k) jobs.push_back(job_at(clip, 0, {2.0 * k + 0.5, 0.5, 0.5}));
++    ground.fill(jobs, clip, &land);
++    ++land.edited;
++    land.rule = [](double, double) { return 1.0; };
++    const u64 before = ground.asked();
++    ground.fill(jobs, clip, &land);
++    GIANT_CHECK(ground.asked() - before >= u64{VoxelGround::k_again} * 9);
++    GIANT_CHECK(ground.asked() - before < 250u * 9u); // (two columns in one place take turns)
++    for (int k = 0; k < 6; ++k) ground.fill(jobs, clip, &land);
++    for (const gpu::LightJob& j : jobs) {
++        GIANT_CHECK(std::abs(clip.brick_min(0, {j.brick[0], j.brick[1], j.brick[2]}).y + j.ground[0] - 1.0) < 1e-3);
++    }
++}
++
++GIANT_TEST("voxel ground: the land round the camera fills in, follows it and its changes, and rests") {
++    Land land;
++    land.rule = [](double x, double z) { return 0.1 * x - 0.05 * z; };
++    LandMap map;
++    std::vector<float> out(usize{LandMap::k_side} * LandMap::k_side);
++    DVec3 eye{5000.3, 90.0, -7000.9};
++    const auto settle = [&] {
++        for (int k = 0; k < 9; ++k) {
++            const u64 before = map.asked();
++            map.update(&land, eye);
++            GIANT_CHECK(map.asked() - before <= LandMap::k_a_frame);
++        }
++    };
++    const auto right = [&] {
++        map.write(eye, out);
++        float cx = 0.0f, cz = 0.0f;
++        map.corner(eye, cx, cz);
++        for (u32 j = 0; j < LandMap::k_side; ++j) {
++            for (u32 i = 0; i < LandMap::k_side; ++i) {
++                const double want = land.rule(eye.x + cx + i * LandMap::k_cell, eye.z + cz + j * LandMap::k_cell) - eye.y;
++                if (std::abs(out[usize{j} * LandMap::k_side + i] - want) > 1e-2) return false;
++            }
++        }
++        return std::abs(cx + 256.0f) <= 4.0f && std::abs(cz + 256.0f) <= 4.0f;
++    };
++    GIANT_CHECK(!map.on());
++    map.update(&land, eye);
++    GIANT_CHECK(map.on());
++    map.write(eye, out);
++    GIANT_CHECK(out.back() == LandMap::k_unknown); // (not asked for yet)
++    settle();
++    GIANT_CHECK(right());
++    const u64 rest = map.asked();
++    map.update(&land, eye);
++    GIANT_CHECK(map.asked() == rest);
++    eye = eye + DVec3{9.0, 0.0, -13.0}; // two or three cells and three or four rows
++    map.update(&land, eye);
++    GIANT_CHECK(map.asked() - rest <= 7u * LandMap::k_side && right());
++    land.rule = [](double x, double z) { return 7.0 + 0.01 * (x + z); };
++    ++land.edited;
++    settle();
++    GIANT_CHECK(right());
++    eye = {-90000.0, 20.0, 41000.0}; // a jump: nothing of the old place
++    map.update(&land, eye);
++    map.write(eye, out);
++    GIANT_CHECK(out.back() == LandMap::k_unknown);
++    settle();
++    GIANT_CHECK(right());
++    // Edited every frame: it still comes round to every cell.
++    for (int k = 0; k < 9; ++k) {
++        ++land.edited;
++        if (k == 0) land.rule = [](double, double) { return -3.0; };
++        map.update(&land, eye);
++    }
++    GIANT_CHECK(right());
++    map.update(nullptr, eye);
++    GIANT_CHECK(!map.on());
++    map.update(&land, eye); // given again, nothing changed: known still
++    GIANT_CHECK(map.on() && right());
++}
++
++GIANT_TEST("voxel ground: a hole takes the land round it, and the eye is under it only well down") {
++    const voxel::Clipmap clip;
++    Land land;
++    land.rule = [](double x, double z) { return std::abs(x) < 6.0 && std::abs(z) < 6.0 ? std::nan("") : 4.0; };
++    VoxelGround ground;
++    std::vector<gpu::LightJob> jobs{job_at(clip, 0, {0.5, -10.0, 0.5}), job_at(clip, 2, {0.5, -10.0, 0.5})};
++    ground.fill(jobs, clip, &land);
++    GIANT_CHECK(std::abs(over(clip, jobs[0], 0.5, 0.5) - 4.0) < 1e-3);
++    GIANT_CHECK(std::abs(over(clip, jobs[1], 0.5, 0.5) - 4.0) < 1e-3);
++    GIANT_CHECK(under_ground(&land, {0.0, -11.0, 0.0}) == 1.0f);
++    GIANT_CHECK(under_ground(&land, {0.0, 5.7, 0.0}) == 0.0f);
++    GIANT_CHECK(under_ground(&land, {0.0, 3.5, 0.0}) == 0.0f); // (a cellar's top step)
++    const float half = under_ground(&land, {20.0, 1.5, 0.0});
++    GIANT_CHECK(std::abs(half - 0.5f) < 1e-4f);
++    GIANT_CHECK(under_ground(nullptr, {0.0, -11.0, 0.0}) == 0.0f);
++    land.edge = 10.0;
++    GIANT_CHECK(under_ground(&land, {30.0, -11.0, 0.0}) == 0.0f);
++}
+diff --git a/engine/voxel/include/giant/voxel/brick.h b/engine/voxel/include/giant/voxel/brick.h
+index 1c59717..365bf18 100644
+--- a/engine/voxel/include/giant/voxel/brick.h
++++ b/engine/voxel/include/giant/voxel/brick.h
+@@ -52,6 +52,10 @@ inline constexpr float k_crown_voxel = 4.0f;
+ // root, so darks keep their steps) and unit normal (octahedral, 8 bits per
+ // axis), in one u32: colour in the low 16 bits.
+ u32 pack_voxel(const Vec3& color, const Vec3& normal);
++// Leaves (a tree's crown, not the bare wood in it) or cut-outs alone (grass, a leafy card, a fence of
++// wire): this bit, between green and blue (5 bits a colour; a cut voxel's green has it, and is a wood
++// by its code). Air passes through them: air_shelter.slang takes no crown for a roof.
++inline constexpr u32 k_leaf_bit = 1u << 5;
+ Vec3 unpack_color(u32 voxel);
+ Vec3 unpack_normal(u32 voxel); // unit (a zero normal packs as +Y; water's is +Y)
+ // A thin voxel: a wall, floor or roof thinner than the voxel, its faces' normals cancelling. It
+@@ -242,6 +246,7 @@ private:
+         float block_bottom = 2.0f;
+         float block_thick = 0.0f;
+         bool shapes = false;
++        bool hard = false; // solid stand-in triangles that are no tree's (a house's: k_leaf_bit)
+         float canopy = 0.0f; // of `stand`'s weight, leafy crowns' (set_canopy)
+         float bare = 0.0f;   // of it, bare wood's (set_canopy)
+         float leaves = 0.0f; // of it, leaves' made as triangles, and their colour's sum
+diff --git a/engine/voxel/src/brick.cpp b/engine/voxel/src/brick.cpp
+index 19a8439..ac2d750 100644
+--- a/engine/voxel/src/brick.cpp
++++ b/engine/voxel/src/brick.cpp
+@@ -55,7 +55,7 @@ u32 pack_voxel(const Vec3& color, const Vec3& normal) {
+     // std::max returns its first argument when a comparison fails, so a
+     // NaN colour comes out as 0.
+     const auto root = [](float c) { return std::sqrt(std::max(0.0f, c)); };
+-    const u32 rgb = to_bits(root(color.x), 31.0f) << 11 | to_bits(root(color.y), 63.0f) << 5 |
++    const u32 rgb = to_bits(root(color.x), 31.0f) << 11 | to_bits(root(color.y), 31.0f) << 6 |
+                     to_bits(root(color.z), 31.0f);
+     Vec3 n = normalize_or_zero(normal);
+     if (!(n.x == n.x && n.y == n.y && n.z == n.z) || n == Vec3{}) {
+@@ -119,7 +119,7 @@ u32 pack_cut_voxel(const Vec3& color, float bottom, float top, float keep) {
+     const auto root = [](float c) { return std::sqrt(std::max(0.0f, c)); }; // (NaN: 0)
+     const auto bits4 = [&](float c) { return static_cast<u32>(std::lround(std::min(root(c), 1.0f) * 15.0f)); };
+     const u32 quarters = keep >= 0.125f && keep < 0.875f ? static_cast<u32>(std::lround(keep * 4.0f)) : 0u;
+-    const u32 rgb = (bits4(color.x) << 1 | quarters >> 1) << 11 | (pack_voxel(color, {0.0f, 1.0f, 0.0f}) & 0x07E0u) |
++    const u32 rgb = (bits4(color.x) << 1 | quarters >> 1) << 11 | to_bits(root(color.y), 63.0f) << 5 |
+                     (bits4(color.z) << 1 | (quarters & 1u));
+     return rgb | (b << 4 | t) << 24;
+ }
+@@ -137,7 +137,7 @@ Vec3 unpack_color(u32 voxel) {
+     // (A cut voxel's red and blue: 4 bits each over the kept crowns' bits, pack_cut_voxel.)
+     const bool cut = cut_voxel(voxel);
+     const float r = cut ? static_cast<float>(voxel >> 12 & 15u) / 15.0f : static_cast<float>(voxel >> 11 & 31u) / 31.0f;
+-    const float g = static_cast<float>(voxel >> 5 & 63u) / 63.0f;
++    const float g = cut ? static_cast<float>(voxel >> 5 & 63u) / 63.0f : static_cast<float>(voxel >> 6 & 31u) / 31.0f;
+     const float b = cut ? static_cast<float>(voxel >> 1 & 15u) / 15.0f : static_cast<float>(voxel & 31u) / 31.0f;
+     return {r * r, g * g, b * b};
+ }
+@@ -279,6 +279,7 @@ void BrickBuilder::add(u32 index, const Vec3& color, const Vec3& normal, float c
+     }
+     Part& part = m_water ? sum.water : stand_in ? sum.stand : ground ? sum.ground : sum.own;
+     sum.shapes = sum.shapes || (stand_in && !m_water);
++    sum.hard = sum.hard || (stand_in && !m_water && !m_canopy && coverage >= 1.0f);
+     part.color += color * coverage;
+     part.normal += normal * coverage;
+     part.spread += Vec3{std::fabs(normal.x), std::fabs(normal.y), std::fabs(normal.z)} * coverage;
+@@ -447,6 +448,7 @@ u32 BrickBuilder::add_point(const Vec3& at, u32 triangles, float area, const Vec
+     }
+     Part& part = stand_in ? sum.stand : ground ? sum.ground : sum.own;
+     sum.shapes = sum.shapes || stand_in;
++    sum.hard = sum.hard || (stand_in && !m_canopy && coverage >= 1.0f);
+     part.color += color * (coverage * n);
+     const bool facing = std::isfinite(normals.x) && std::isfinite(normals.y) && std::isfinite(normals.z);
+     part.normal += (facing ? normals : Vec3{}) * coverage;
+@@ -659,13 +661,18 @@ Brick BrickBuilder::build() const {
+                 // stand-ins: their foot's voxels face up and out, the ground's beside them too).
+                 // (A crown's finer voxel, plain: still its leaves' colour alone where it has leaves
+                 // made as triangles, so the light it gives back is not bark's.)
++                // (Leaves on a roof or over the ground in the same voxel: a roof, and ground.)
++                const bool passed = !own.solid && !sum.hard &&
++                                    (!sum.stand.solid || (leafy && !(sum.bare >= 0.99f * sum.canopy)));
+                 const Vec3 plain = leafy && sum.leaves > 0.0f ? sum.leaf_color / sum.leaves : color;
+-                brick.set(i, pack_faced_voxel(plain, buried ? sum.stand.normal - sum.under_stand * 2.0f : sum.stand.normal, sum.stand.weight, sum.stand.spread), true);
++                brick.set(i, pack_faced_voxel(plain, buried ? sum.stand.normal - sum.under_stand * 2.0f : sum.stand.normal, sum.stand.weight, sum.stand.spread) |
++                                 (passed ? k_leaf_bit : 0u),
++                          true);
+             }
+         } else if (sum.water.weight > 0.0f && (sum.water.cover >= k_water_share || (sum.water.cover > 1e-3f && !fills(own, i)))) {
+             brick.set(i, pack_water_voxel(sum.water.color / sum.water.weight));
+         } else if (fills(own, i)) {
+-            brick.set(i, pack_faced_voxel(own.color / own.weight, own.normal, own.weight, own.spread));
++            brick.set(i, pack_faced_voxel(own.color / own.weight, own.normal, own.weight, own.spread) | (own.solid ? 0u : k_leaf_bit));
+         }
+     }
+     return brick;
+diff --git a/engine/voxel/tests/test_voxel.cpp b/engine/voxel/tests/test_voxel.cpp
+index 7a3dcd0..70f6f7e 100644
+--- a/engine/voxel/tests/test_voxel.cpp
++++ b/engine/voxel/tests/test_voxel.cpp
+@@ -386,6 +386,47 @@ GIANT_TEST("voxel: cut-out triangles fill voxels as often as they would hide wha
+     GIANT_CHECK(in_range);
+ }
+ 
++GIANT_TEST("voxel: leaves and cut-outs carry the leaf bit, walls and trunks do not, colours the same") {
++    const Vec3 a{0.0f, 0.6f, 0.0f}, b{4.0f, 0.6f, 0.0f}, c{0.0f, 0.6f, 4.0f};
++    const Vec3 green{0.1f, 0.4f, 0.1f};
++    const auto built = [&](bool stand_in, float coverage, bool canopy, bool leaves, bool bare) {
++        BrickBuilder builder;
++        builder.reset(0.5f);
++        builder.set_canopy(canopy, leaves, bare);
++        // (Enough layers of a cut-out to fill every voxel it is in.)
++        for (int i = 0; i < 12; ++i) builder.add_triangle(a, b, c, green, stand_in, coverage);
++        return builder.build().voxels[voxel_index(1, 1, 1)];
++    };
++    const u32 wall = built(false, 1.0f, false, false, false);
++    const u32 crate = built(true, 1.0f, false, false, false);
++    const u32 grass = built(false, 0.5f, false, false, false);
++    const u32 card = built(true, 0.5f, false, false, false);
++    const u32 crown = built(true, 1.0f, true, true, false);
++    const u32 trunk = built(true, 1.0f, true, false, true);
++    for (const u32 v : {wall, crate, grass, card, crown, trunk}) {
++        GIANT_CHECK(v != 0 && near(unpack_color(v), green, 0.04f));
++        GIANT_CHECK(unpack_color(v) == unpack_color(wall) && unpack_normal(v) == unpack_normal(wall));
++    }
++    GIANT_CHECK((wall & k_leaf_bit) == 0 && (crate & k_leaf_bit) == 0 && (trunk & k_leaf_bit) == 0);
++    GIANT_CHECK((grass & k_leaf_bit) != 0 && (card & k_leaf_bit) != 0 && (crown & k_leaf_bit) != 0);
++    // A roof with leaves on it, and ground or a floor with grass standing in it, are no leaves.
++    for (const bool roof : {true, false}) {
++        BrickBuilder builder;
++        builder.reset(0.5f);
++        builder.add_triangle(a, b, c, green, roof, 1.0f, {}, !roof);
++        builder.set_canopy(roof, roof);
++        for (int i = 0; i < 12; ++i) builder.add_triangle(a, b, c, green, true, roof ? 1.0f : 0.5f);
++        const Brick brick = builder.build();
++        const u32 v = brick.voxels[voxel_index(1, 1, 1)];
++        GIANT_CHECK(v != 0 && brick.stands_in(voxel_index(1, 1, 1)) && (v & k_leaf_bit) == 0);
++    }
++    // (Greys stay grey: as many steps of green as of red and blue.)
++    for (float g = 0.0f; g <= 1.0f; g += 0.05f) {
++        const Vec3 grey = unpack_color(pack_voxel({g, g, g}, {0, 1, 0}));
++        GIANT_CHECK(grey.x == grey.y && grey.y == grey.z);
++    }
++}
++
+ GIANT_TEST("voxel: a cut-out bigger than the brick, or across its edge, counts only its part inside") {
+     BrickBuilder b;
+     // One huge triangle over the whole layer: each voxel gets a voxel's
+diff --git a/tools/indoor_haze_probe.py b/tools/indoor_haze_probe.py
+new file mode 100644
+index 0000000..b4663c9
+--- /dev/null
++++ b/tools/indoor_haze_probe.py
+@@ -0,0 +1,163 @@
++#!/usr/bin/env python3
++"""The weather's haze indoors: in fog and a blizzard, by day and by a full moon, each place with the haze kept out
++of closed rooms (render setting weather_cover), let in, and with none at all.
++  room      a closed house is as clear and as dark as with no haze; let in, it glows with the sky's light
++  window    the same with a window: the haze outside it stays
++  open, porch, street, wood   as hazy as ever
++  walk      in through a door, and past the house: no jump in the picture's light from one step to the next
++Pictures to screenshots/haze_*.png, and the pass's cost. Exit 1 on a failure.
++
++    python indoor_haze_probe.py giant_editor.exe [--background]"""
++import math
++import os
++import sys
++import time
++
++sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
++import chop_probe  # noqa: E402
++from gate_common import Editor  # noqa: E402
++
++ed = Editor(os.path.abspath(sys.argv[1]), sys.argv[2:], "indoor_haze", timeout=1200,
++            cwd=os.path.dirname(os.path.abspath(__file__)))
++t = ed.tool
++failures = []
++G = 10.0
++
++
++def say(*a):
++    print("haze:", *a, flush=True)
++
++
++def check(what, good):
++    if not good:
++        failures.append(what)
++        say("FAILED", what)
++
++
++def stops():
++    return ed.last_frame().get("exposure", {}).get("scene_stops") or 0.0
++
++
++def look(pos, at):
++    t("set_camera", {"position": list(pos), "look_at": list(at)})
++
++
++def weather(preset, haze=True):
++    args = {"preset": preset, "ground_level": G, "weather_seconds": 1000}
++    t("set_weather", args)
++    if not haze:
++        t("set_weather", {"fog_density": 0.0, "precipitation": 0.0})
++
++
++def cube(x, y, z, sx, sy, sz, color=(0.62, 0.6, 0.56)):
++    return {"shape": "cube", "position": [x, G + y, z], "scale": [sx, sy, sz], "base_color": list(color), "roughness": 0.85}
++
++
++def house(x, z, door=False, window=False, half=2.5, tall=2.8, w=0.25):
++    """A house of 0.25 m walls, 5 m square inside; its door 1 m wide in the -Z wall, its window in the +X one."""
++    out = [cube(x, 0.05, z, 2 * half + 2 * w, 0.2, 2 * half + 2 * w), cube(x, tall + w / 2, z, 2 * half + 1, w, 2 * half + 1),
++           cube(x - half - w / 2, tall / 2, z, w, tall, 2 * half + 2 * w), cube(x, tall / 2, z + half + w / 2, 2 * half, tall, w)]
++    if door:
++        side = half - 0.5
++        out += [cube(x + s * (0.5 + side / 2), tall / 2, z - half - w / 2, side, tall, w) for s in (-1, 1)]
++        out.append(cube(x, (2.1 + tall) / 2, z - half - w / 2, 1.0, tall - 2.1, w))
++    else:
++        out.append(cube(x, tall / 2, z - half - w / 2, 2 * half, tall, w))
++    wall = x + half + w / 2
++    if window:
++        side = half - 0.6 + w
++        out += [cube(wall, tall / 2, z + s * (0.6 + side / 2), w, tall, side) for s in (-1, 1)]
++        out += [cube(wall, 0.45, z, w, 0.9, 1.2), cube(wall, (2.0 + tall) / 2, z, w, tall - 2.0, 1.2)]
++    else:
++        out.append(cube(wall, tall / 2, z, w, tall, 2 * half + 2 * w))
++    return out
++
++
++try:
++    t("new_scene")
++    t("create_terrain", {"from": [-256, -256], "to": [255, 255], "samples": 64,
++                         "hills": {"base": G, "amplitude": 0.0, "size": 300, "octaves": 1, "seed": 11}})
++    things = house(0, 0) + house(20, 0, window=True) + house(40, 0, door=True)
++    things += [cube(60, 3.1, 0, 6, 0.25, 6)] + [cube(60 + a, 1.5, b, 0.25, 3, 0.25) for a in (-2.8, 2.8) for b in (-2.8, 2.8)]
++    # A street 8 m wide between rows 6 m high, an awning along one side.
++    things += [cube(100, 3, s * 8.0, 60, 6, 8) for s in (-1, 1)] + [cube(100, 3.0, 3.2, 40, 0.2, 1.6)]
++    t("create_entities", {"entities": things})
++    places = {
++        "room": ((1.8, G + 1.7, 1.8), (-2.5, G + 1.2, -2.5), 0),
++        "window": ((18.2, G + 1.7, 0.4), (22.5, G + 1.4, 0.0), None),
++        "open": ((0.0, G + 1.7, -30.0), (10.0, G + 1.7, -60.0), 1),
++        "porch": ((60.0, G + 1.7, 0.0), (75.0, G + 1.7, -20.0), 1),
++        "street": ((75.0, G + 1.7, 2.8), (125.0, G + 1.7, 0.0), 1),
++    }
++
++    def three(name, wait):
++        got = {}
++        for state in ("kept", "let"):
++            t("set_render_settings", {"weather_cover": state == "kept"})
++            time.sleep(wait)
++            got[state] = stops()
++            t("capture_screenshot", {"max_width": 1600, "file_name": f"haze_{name}_{state}"})
++        t("set_render_settings", {"weather_cover": True})
++        return got
++
++    for hours, moment in ((12.0, "day"), (0.0, "night")):
++        t("set_time", {"on": True, "hours": hours, "day": 172 if moment == "day" else 16, "latitude": 45, "north_degrees": 0, "speed": 0})
++        for preset in ("fog", "blizzard"):
++            for name, (pos, at, kind) in places.items():
++                look(pos, at)
++                weather(preset, haze=False)
++                time.sleep(5.0)
++                none = stops()
++                t("capture_screenshot", {"max_width": 1600, "file_name": f"haze_{moment}_{preset}_{name}_none"})
++                weather(preset)
++                time.sleep(1.0)
++                got = three(f"{moment}_{preset}_{name}", 4.0)
++                say(moment, preset, name, "no haze %.2f, kept out %.2f, let in %.2f stops" % (none, got["kept"], got["let"]))
++                if kind == 0:
++                    check(f"{moment} {preset} {name}: {got['kept']:.2f} stops, {none:.2f} with no haze", abs(got["kept"] - none) < 0.35)
++                if kind == 1:
++                    check(f"{moment} {preset} {name}: {got['kept']:.2f} stops, {got['let']:.2f} as it was",
++                          abs(got["kept"] - got["let"]) < (0.05 if name == "open" else 0.4))
++        weather("fog")
++    passes = ed.gpu_passes(30)
++    say("cost beside houses: " + ", ".join(f"{k} {passes.get(k, 0.0):.3f}" for k in ("air shelter", "air light", "sky")) + " ms")
++
++    # In steps of 5 cm, the picture settled at each: the largest step from one to the next.
++    t("set_time", {"on": True, "hours": 12.0, "day": 172, "latitude": 45, "north_degrees": 0, "speed": 0})
++    for name, a, b, ahead in (("in at the door", (40.0, G + 1.7, -7.0), (40.0, G + 1.7, 1.0), (0.0, 0.0, 10.0)),
++                              ("past the house", (30.0, G + 1.7, -6.0), (38.0, G + 1.7, -6.0), (10.0, 1.0, 10.0)),
++                              ("up past its roof", (40.0, G + 1.0, -8.0), (40.0, G + 7.0, -8.0), (0.0, 0.0, 10.0))):
++        most = {}
++        for state in ("kept", "let"):
++            t("set_render_settings", {"weather_cover": state == "kept"})
++            count = int(math.dist(a, b) / 0.05)
++            seen = []
++            for k in range(count + 1):
++                p = [a[i] + (b[i] - a[i]) * k / count for i in range(3)]
++                look(p, [p[i] + ahead[i] for i in range(3)])
++                if k == 0:
++                    time.sleep(3.0)
++                for _ in range(4):
++                    ed.call("ping")
++                seen.append(stops())
++            most[state] = max(abs(q - p) for p, q in zip(seen, seen[1:]))
++        t("set_render_settings", {"weather_cover": True})
++        say("walk", name, "largest step %.3f stops, %.3f with the haze let in" % (most["kept"], most["let"]))
++        check(f"walk {name}: a jump of {most['kept']:.3f} stops ({most['let']:.3f} let in)", most["kept"] < most["let"] + 0.12)
++
++    t("new_scene")
++    t("create_terrain", {"from": [-256, -256], "to": [255, 255], "samples": 64,
++                         "hills": {"base": G, "amplitude": 0.0, "size": 300, "octaves": 1, "seed": 11}})
++    chop_probe.plant(ed, t, 5.0, 60.0)
++    t("set_time", {"on": True, "hours": 12.0, "day": 172, "latitude": 45, "north_degrees": 0, "speed": 0})
++    weather("fog")
++    look((1.0, G + 1.7, 1.0), (20.0, G + 1.7, 8.0))
++    time.sleep(8.0)
++    got = three("day_fog_wood", 5.0)
++    passes = ed.gpu_passes(30)
++    say("wood: kept out %.2f, let in %.2f stops; air shelter %.3f ms" % (got["kept"], got["let"], passes.get("air shelter", 0.0)))
++    check(f"wood: {got['kept']:.2f} stops, {got['let']:.2f} as it was", abs(got["kept"] - got["let"]) < 0.1)
++finally:
++    ed.close()
++print("PASS" if not failures else "FAIL: " + "; ".join(failures), flush=True)
++sys.exit(1 if failures else 0)
+diff --git a/tools/tunnel_light_probe.py b/tools/tunnel_light_probe.py
+new file mode 100644
+index 0000000..be9b5e7
+--- /dev/null
++++ b/tools/tunnel_light_probe.py
+@@ -0,0 +1,155 @@
++#!/usr/bin/env python3
++"""Light under the ground: a tunnel of cubes 360 m long, its floor 15 m under level ground, no lamp in it.
++  sealed    by day it is near black, near the eye and down its far end, standing still and walking, clear and in
++            a storm (its haze too); the eye does not lift it to look like a dull day
++  night     by a moonless night the eye lifts it as it does the land, no more
++  shaft     a hole in the ground and the roof lets daylight down to the floor under it, and no further
++  hillside  the land past its end cut down to its floor: daylight comes in through the mouth, and out of it the
++            land in fog is as light as fog is, seen from inside
++Pictures to screenshots/tunnel_*.png. Exit 1 on a failure.
++
++    python tunnel_light_probe.py giant_editor.exe [--background]"""
++import os
++import sys
++import time
++
++sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
++from gate_common import Editor  # noqa: E402
++
++GROUND, DEEP, LONG = 30.0, 15.0, 360.0
++FLOOR = GROUND - DEEP
++NEW_MOON = 183  # (the moon is new on day 1 and each 30.4 days on)
++
++ed = Editor(os.path.abspath(sys.argv[1]), sys.argv[2:], "tunnel_light", timeout=1200,
++            cwd=os.path.dirname(os.path.abspath(__file__)))
++t = ed.tool
++failures = []
++
++
++def light(wait=4.0):
++    """The scene's brightness (stops) and the eye's multiplier once settled."""
++    time.sleep(wait)
++    x = ed.last_frame().get("exposure", {})
++    return round(x.get("scene_stops") or 0.0, 2), round(x.get("multiplier") or 0.0, 2)
++
++
++def say(*a):
++    print("tunnel:", *a, flush=True)
++
++
++def check(what, good):
++    if not good:
++        failures.append(what)
++        say("FAILED", what)
++
++
++def look(x, y, at_x, at_y, z=0.0):
++    t("set_camera", {"position": [x, y, z], "look_at": [at_x, at_y, z]})
++
++
++def shot(name):
++    t("capture_screenshot", {"max_width": 1600, "file_name": "tunnel_" + name})
++
++
++def weather(preset, hours, day=172):
++    t("set_weather", {"preset": preset, "ground_level": GROUND, "weather_seconds": 1000})
++    t("set_time", {"on": True, "hours": hours, "day": day, "latitude": 45, "north_degrees": 0, "speed": 0})
++
++
++try:
++    t("new_scene")
++    t("create_terrain", {"from": [-256, -256], "to": [767, 255], "samples": 64,
++                         "hills": {"base": GROUND, "amplitude": 0.0, "size": 300, "octaves": 1, "seed": 11}})
++    cubes = []
++
++    def cube(name, centre, size, color=(0.42, 0.4, 0.37)):
++        cubes.append({"name": name, "shape": "cube", "position": list(centre), "scale": list(size),
++                      "base_color": list(color), "roughness": 0.85})
++
++    for k in range(18):
++        cx = 20.0 * (k + 0.5)
++        cube(f"floor{k}", (cx, FLOOR - 0.5, 0), (20, 1, 8.2), (0.3, 0.28, 0.25))
++        for side in (-1, 1):
++            cube(f"wall{k}{side}", (cx, FLOOR + 2.5, side * 3.8), (20, 5, 0.6))
++        cube(f"roof{k}", (cx, FLOOR + 5.3, 0), (20, 0.6, 8.2))
++    cube("end_near", (-0.3, FLOOR + 2.5, 0), (0.6, 5, 8.2))
++    cube("end_far", (LONG + 0.3, FLOOR + 2.5, 0), (0.6, 5, 8.2))
++    ids = dict(zip([c["name"] for c in cubes], t("create_entities", {"entities": cubes})["ids"]))
++
++    weather("clear", 12.0)
++    look(180.0, GROUND + 1.7, 190.0, GROUND + 1.7, 30.0)
++    outside, _ = light(6.0)
++    say("ground outside at noon", outside)
++    look(60.0, FLOOR + 1.7, 70.0, FLOOR + 2.2)
++    dark, eye = light(8.0)
++    shot("sealed")
++    say("sealed at noon", dark, "eye", eye)
++    check(f"sealed: {dark} stops, {outside} outside (8 stops under wanted)", dark < outside - 8.0)
++    check(f"sealed: the eye lifts it {eye} times by day (13 at most)", eye < 13.0)
++    begun = time.perf_counter()
++    most = -99.0
++    while (gone := (time.perf_counter() - begun) * 8.0) < 160.0:
++        look(60.0 + gone, FLOOR + 1.7, 70.0 + gone, FLOOR + 2.2)
++        time.sleep(0.05)
++        most = max(most, ed.last_frame().get("exposure", {}).get("scene_stops") or -99.0)
++    say("walking it, at most", round(most, 2))
++    check(f"walking: {most:.2f} stops, {outside} outside", most < outside - 7.0)
++    look(60.0, FLOOR + 1.7, 70.0, FLOOR + 2.2)
++    for preset in ("storm", "blizzard", "fog"):
++        weather(preset, 12.0)
++        s, eye = light(6.0)
++        shot(preset)
++        say(preset, s, "eye", eye)
++        check(f"{preset}: {s} stops in the tunnel, {outside} outside on a clear day", s < outside - 7.5 and eye < 13.0)
++    weather("clear", 0.5, NEW_MOON)
++    s, eye = light(8.0)
++    look(180.0, GROUND + 1.7, 190.0, GROUND + 1.7, 30.0)
++    land, land_eye = light(8.0)
++    shot("night_land")
++    say("night", s, "eye", eye, "the land", land, "eye", land_eye)
++    check(f"night: the land is lifted {land_eye} times only", land_eye > 20.0)
++
++    # A hole 6 m wide in the ground at x = 170, its roof piece gone, walls round the shaft.
++    weather("clear", 12.0)
++    t("sculpt_terrain", {"op": "hole", "points": [[170.0, 0.0]], "radius": 4.0})
++    t("delete_entities", {"ids": [ids["roof8"]]})
++    high = DEEP - 5.0
++    shaft = []
++    for name, c, size in (("a", (165.0, 0.0), (10.0, 8.2)), ("b", (178.0, 0.0), (4.0, 8.2))):
++        shaft.append({"name": "lid_" + name, "shape": "cube", "position": [c[0], FLOOR + 5.3, c[1]],
++                      "scale": [size[0], 0.6, size[1]], "base_color": [0.42, 0.4, 0.37]})
++    for name, c, size in (("w", (169.7, 0.0), (0.6, 6.6)), ("e", (176.3, 0.0), (0.6, 6.6)),
++                          ("n", (173.0, 3.3), (7.2, 0.6)), ("s", (173.0, -3.3), (7.2, 0.6))):
++        shaft.append({"name": "shaft_" + name, "shape": "cube", "position": [c[0], FLOOR + 5.0 + high / 2, c[1]],
++                      "scale": [size[0], high, size[1]], "base_color": [0.42, 0.4, 0.37]})
++    t("create_entities", {"entities": shaft})
++    look(173.0, FLOOR + 1.7, 173.5, FLOOR)
++    under, _ = light(8.0)
++    look(150.0, FLOOR + 1.7, 173.0, FLOOR + 1.0)
++    light(2.0)
++    shot("shaft")
++    look(60.0, FLOOR + 1.7, 50.0, FLOOR + 1.7)
++    away, _ = light(6.0)
++    say("shaft: the floor under it", under, "100 m off, looking away", away)
++    check(f"shaft: the floor under it {under} stops, {away} far off", under > away + 1.5)
++
++    # The land past its far end cut down to a metre under its floor, the end open.
++    t("sculpt_terrain", {"op": "flatten", "height": FLOOR - 1.0, "strength": 1.0, "falloff": 0.05, "radius": 60.0,
++                         "points": [[LONG + 62.0, -190.0], [LONG + 62.0, 190.0], [LONG + 160.0, 190.0], [LONG + 160.0, -190.0],
++                                    [LONG + 260.0, -190.0], [LONG + 260.0, 190.0], [LONG + 340.0, 190.0], [LONG + 340.0, -190.0]]})
++    t("delete_entities", {"ids": [ids["end_far"]]})
++    look(LONG - 12.0, FLOOR + 1.7, LONG - 18.0, FLOOR)
++    mouth, _ = light(8.0)
++    shot("mouth_floor")
++    say("hillside: the floor 12 m inside its mouth", mouth)
++    check(f"hillside: the floor in its mouth {mouth} stops, {outside} outside", mouth > outside - 6.5)
++    look(LONG - 30.0, FLOOR + 1.7, LONG, FLOOR + 1.7)
++    say("looking out", light(5.0))
++    shot("looking_out")
++    weather("fog", 12.0)
++    say("looking out in fog", light(6.0))
++    shot("looking_out_fog")
++finally:
++    ed.close()
++print("PASS" if not failures else "FAIL: " + "; ".join(failures), flush=True)
++sys.exit(1 if failures else 0)
