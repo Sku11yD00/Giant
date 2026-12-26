@@ -44,7 +44,7 @@ Json triple(double limit, const char* description) {
 DVec3 dvec3(const Json& j) { return {j[0].get<double>(), j[1].get<double>(), j[2].get<double>()}; }
 Json json(const DVec3& v) { return Json::array({v.x, v.y, v.z}); }
 
-constexpr std::array<const char*, 4> k_tool_names = {"pick", "move", "turn", "size"};
+constexpr std::array<const char*, 4> k_tool_names = {"pick", "position", "rotation", "scale"};
 
 } // namespace
 
@@ -54,7 +54,7 @@ namespace {
 
 Json tool_json(const ViewportTool& t) {
     return {{"tool", tool_name(t.kind)}, {"local", t.local}, {"snap", t.snap},
-            {"snap_move", t.snap_move}, {"snap_turn", t.snap_turn}, {"snap_size", t.snap_size},
+            {"snap_position", t.snap_position}, {"snap_rotation", t.snap_rotation}, {"snap_scale", t.snap_scale},
             {"grid_anchor", to_string(t.grid_anchor)}, {"snap_pieces", t.snap_pieces}, {"snap_reach", t.snap_reach},
             {"show_grid", t.show_grid}};
 }
@@ -259,8 +259,8 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
     add(registry,
         {"snap_to_grid",
          "Lines placed things up exactly, as the move handles do while snapping: each one's grid_anchor goes on the "
-         "world grid (`step` metres apart, default the tool's snap_move; its grid_anchor unless `anchor` is given), an "
-         "upright one's turn about the up axis on whole steps of the tool's snap_turn (`turn`, default true; a "
+         "world grid (`step` metres apart, default the tool's snap_position; its grid_anchor unless `anchor` is given), an "
+         "upright one's turn about the up axis on whole steps of the tool's snap_rotation (`turn`, default true; a "
          "pitched or leaning one keeps its turn), then (`pieces`, default the tool's snap_pieces) it clicks flush with "
          "the faces of things within the tool's snap_reach, in the order given (so a row of walls meets wall to wall). "
          "Decals, cloth, ropes and meshes not loaded have only their origin put on the grid, across (x and z), not up "
@@ -277,7 +277,7 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
          false,
          [&state](const Json& args, CommandContext& context) {
              ViewportTool tool = state.tool;
-             if (args.contains("step")) tool.snap_move = args["step"].get<float>();
+             if (args.contains("step")) tool.snap_position = args["step"].get<float>();
              if (args.contains("anchor")) tool.grid_anchor = *grid_anchor_from_string(args["anchor"].get<std::string>().c_str());
              if (args.contains("pieces")) tool.snap_pieces = args["pieces"].get<bool>();
              const bool turn = !args.contains("turn") || args["turn"].get<bool>();
@@ -300,7 +300,7 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
              for (const EntityId id : ids) {
                  Entity& e = *state.scene.modify(id);
                  before.push_back(e.transform);
-                 if (turn) e.transform.rotation = snapped_yaw(e.transform.rotation, tool.snap_turn);
+                 if (turn) e.transform.rotation = snapped_yaw(e.transform.rotation, tool.snap_rotation);
                  boxes.push_back(entity_box(state.scene, state.meshes, e, &kits));
                  if (const std::optional<WorldBox>& b = boxes.back()) {
                      all = all ? WorldBox{{std::min(all->lo.x, b->lo.x), std::min(all->lo.y, b->lo.y), std::min(all->lo.z, b->lo.z)},
@@ -312,7 +312,7 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
              // each joins once it is lined up, so each meets those before it.
              SnapNeighbours near;
              if (tool.snap_pieces && all) {
-                 near = snap_neighbours(state.scene, state.meshes, *all, grid_step(tool.snap_reach) + grid_step(tool.snap_move), ids);
+                 near = snap_neighbours(state.scene, state.meshes, *all, grid_step(tool.snap_reach) + grid_step(tool.snap_position), ids);
              }
              Json out = Json::array();
              bool moved_any = false;
@@ -344,23 +344,23 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
 
     add(registry,
         {"set_viewport_tool",
-         "Sets the viewport's tool (the toolbar's Pick, Move, Turn and Size; keys Q, W, E, R): pick only picks what is "
+         "Sets the viewport's tool (the toolbar's Pick, Position, Rotation and Scale; keys Q, W, E, R): pick only picks what is "
          "clicked, the others show their handles on it. Also `local` (the handles along the thing's own axes, else "
-         "the world's), `snap` (drag in steps; Ctrl held while dragging does the other) and the steps: `snap_move` "
+         "the world's), `snap` (drag in steps; Ctrl held while dragging does the other) and the steps: `snap_position` "
          "(metres: the world grid's spacing; moving along the world's axes, and dropping assets, lands on that grid, "
-         "not steps from where the drag began), `snap_turn` (degrees: turns land on whole steps), `snap_size` (of the "
+         "not steps from where the drag began), `snap_rotation` (degrees: turns land on whole steps), `snap_scale` (of the "
          "size). While snapping: `grid_anchor` (which point lands on the grid: automatic, the thing's origin where it "
          "lies on a face of its box, else the box's low face; pivot; corner, the box's low corner), `snap_pieces` (a "
          "moved thing clicks flush with the faces of things within `snap_reach` metres, so modular walls, floors and "
          "roofs meet edge to edge), `show_grid` (the grid drawn under what is moved or dropped). Any part, all checked "
          "first. View state: not undoable. Returns the tool as it is now.",
          Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
-             "tool": {"type": "string", "enum": ["pick", "move", "turn", "size"]},
+             "tool": {"type": "string", "enum": ["pick", "position", "rotation", "scale"]},
              "local": {"type": "boolean"},
              "snap": {"type": "boolean"},
-             "snap_move": {"type": "number", "minimum": 0.001, "maximum": 100},
-             "snap_turn": {"type": "number", "minimum": 1, "maximum": 90},
-             "snap_size": {"type": "number", "minimum": 0.001, "maximum": 10},
+             "snap_position": {"type": "number", "minimum": 0.001, "maximum": 100},
+             "snap_rotation": {"type": "number", "minimum": 1, "maximum": 90},
+             "snap_scale": {"type": "number", "minimum": 0.001, "maximum": 10},
              "grid_anchor": {"type": "string", "enum": ["automatic", "pivot", "corner"]},
              "snap_pieces": {"type": "boolean"},
              "snap_reach": {"type": "number", "minimum": 0.01, "maximum": 10},
@@ -376,9 +376,9 @@ void register_viewport_commands(ai::CommandRegistry& registry, EditorState& stat
              }
              if (args.contains("local")) t.local = args["local"].get<bool>();
              if (args.contains("snap")) t.snap = args["snap"].get<bool>();
-             if (args.contains("snap_move")) t.snap_move = args["snap_move"].get<float>();
-             if (args.contains("snap_turn")) t.snap_turn = args["snap_turn"].get<float>();
-             if (args.contains("snap_size")) t.snap_size = args["snap_size"].get<float>();
+             if (args.contains("snap_position")) t.snap_position = args["snap_position"].get<float>();
+             if (args.contains("snap_rotation")) t.snap_rotation = args["snap_rotation"].get<float>();
+             if (args.contains("snap_scale")) t.snap_scale = args["snap_scale"].get<float>();
              if (args.contains("grid_anchor")) {
                  const std::string name = args["grid_anchor"].get<std::string>();
                  const std::optional<GridAnchor> anchor = grid_anchor_from_string(name.c_str());

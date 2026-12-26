@@ -122,7 +122,7 @@ void ViewportTools::draw_drop(float view_min_x, float view_min_y, float view_max
     key.meshes = m_state.meshes != nullptr ? m_state.meshes->version() : 0;
     key.path = asset.path;
     const ViewportTool& tool = m_state.tool;
-    key.grid = tool.snap != io.KeyCtrl ? static_cast<double>(tool.snap_move) : 0.0; // (Ctrl held: the other way, as dragging)
+    key.grid = tool.snap != io.KeyCtrl ? static_cast<double>(tool.snap_position) : 0.0; // (Ctrl held: the other way, as dragging)
     if (letting_go || !m_drop.valid || !m_drop.same_place(key)) {
         const Ray ray{camera.position, camera_ray(camera, mouse.x, mouse.y, width, height)};
         key.use = plan_asset_drop(m_state.scene, m_state.meshes, *type, key.path, ray, &key.where, key.grid);
@@ -190,9 +190,9 @@ void ViewportTools::keys() {
     // (Not mid-drag: the handles must see the drag end, or they keep the mouse.)
     if (m_dragging || ImGuizmo::IsUsing()) return;
     if (viewport_key(ImGuiKey_Q)) run("set_viewport_tool", {{"tool", "pick"}});
-    if (viewport_key(ImGuiKey_W)) run("set_viewport_tool", {{"tool", "move"}});
-    if (viewport_key(ImGuiKey_E)) run("set_viewport_tool", {{"tool", "turn"}});
-    if (viewport_key(ImGuiKey_R)) run("set_viewport_tool", {{"tool", "size"}});
+    if (viewport_key(ImGuiKey_W)) run("set_viewport_tool", {{"tool", "position"}});
+    if (viewport_key(ImGuiKey_E)) run("set_viewport_tool", {{"tool", "rotation"}});
+    if (viewport_key(ImGuiKey_R)) run("set_viewport_tool", {{"tool", "scale"}});
     const world::Entity* e = movable_selection(m_state);
     if (e == nullptr) return;
     const world::EntityId id = e->id;
@@ -226,17 +226,17 @@ void ViewportTools::draw_handles() {
     const Mat4 view = handle_view(m_state.camera);
     const Mat4 projection = handle_projection(m_state.camera, width / height);
     using Kind = ViewportTool::Kind;
-    const ImGuizmo::OPERATION operation = tool.kind == Kind::move   ? ImGuizmo::TRANSLATE
-                                          : tool.kind == Kind::turn ? ImGuizmo::ROTATE
+    const ImGuizmo::OPERATION operation = tool.kind == Kind::position   ? ImGuizmo::TRANSLATE
+                                          : tool.kind == Kind::rotation ? ImGuizmo::ROTATE
                                                                     : ImGuizmo::SCALE;
     // Size handles are always the entity's own axes.
-    const ImGuizmo::MODE mode = tool.local || tool.kind == Kind::size ? ImGuizmo::LOCAL : ImGuizmo::WORLD;
+    const ImGuizmo::MODE mode = tool.local || tool.kind == Kind::scale ? ImGuizmo::LOCAL : ImGuizmo::WORLD;
     const bool snapping = tool.snap != io.KeyCtrl; // Ctrl turns snapping the other way for the drag
-    const float step = tool.kind == Kind::move ? tool.snap_move : tool.kind == Kind::turn ? tool.snap_turn : tool.snap_size;
+    const float step = tool.kind == Kind::position ? tool.snap_position : tool.kind == Kind::rotation ? tool.snap_rotation : tool.snap_scale;
     const float snap[3] = {step, step, step};
     // Moving along the world's axes lands on the world grid (and flush with pieces near it), put there below:
     // the handles' own steps count from where the drag began, which keeps a piece that began off the grid off it.
-    const bool on_grid = snapping && tool.kind == Kind::move && mode == ImGuizmo::WORLD;
+    const bool on_grid = snapping && tool.kind == Kind::position && mode == ImGuizmo::WORLD;
     const bool raw = on_grid && m_dragging && m_raw_drag == m_drag;
     Mat4 model = raw ? m_raw : handle_matrix(e->transform, m_state.camera.position);
     if (!m_dragging) m_drag_from = e->transform.position;
@@ -255,7 +255,7 @@ void ViewportTools::draw_handles() {
             box = g.box;
         }
         draw_grid(box ? DVec3{e->transform.position.x, box->lo.y, e->transform.position.z} : e->transform.position,
-                  grid_step(tool.snap_move));
+                  grid_step(tool.snap_position));
     }
     const bool changed =
         ImGuizmo::Manipulate(view.m, projection.m, operation, mode, model.m, nullptr, snapping && !on_grid ? snap : nullptr);
@@ -279,7 +279,7 @@ void ViewportTools::draw_handles() {
     if (!changed) return;
     world::Transform t = transform_from_handle(model, m_state.camera.position);
     ai::Json args = {{"id", e->id}};
-    if (tool.kind == Kind::move) {
+    if (tool.kind == Kind::position) {
         if (on_grid) {
             // The axes this drag moves (an arrow moves one, a square two): the others stay where they were.
             const std::array<bool, 3> axes = moved_axes(m_drag_from, t.position);
@@ -296,9 +296,9 @@ void ViewportTools::draw_handles() {
             t.position = snapped_position(tool, m_box_from, m_drag_from, t.position, axes, near);
         }
         args["position"] = ai::Json::array({t.position.x, t.position.y, t.position.z});
-    } else if (tool.kind == Kind::turn) {
+    } else if (tool.kind == Kind::rotation) {
         // An upright thing turned about the world's up axis lands on whole steps, not steps from where it began.
-        if (snapping && mode == ImGuizmo::WORLD) t.rotation = snapped_yaw(t.rotation, tool.snap_turn);
+        if (snapping && mode == ImGuizmo::WORLD) t.rotation = snapped_yaw(t.rotation, tool.snap_rotation);
         const EulerDegrees r = euler_from_quat(t.rotation);
         args["rotation"] = {{"pitch", r.pitch}, {"yaw", r.yaw}, {"roll", r.roll}};
     } else {

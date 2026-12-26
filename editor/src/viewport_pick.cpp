@@ -457,7 +457,7 @@ SnapNeighbours snap_neighbours(const world::Scene& scene, const MeshLibrary* mes
 DVec3 snapped_position(const ViewportTool& tool, const std::optional<WorldBox>& box, const DVec3& from, const DVec3& to,
                        std::array<bool, 3> axes, const SnapNeighbours* neighbours) {
     const std::optional<WorldBox> there = box ? std::optional<WorldBox>(moved(*box, to - from)) : std::nullopt;
-    const DVec3 on_grid = to + grid_offset(to, there, grid_step(tool.snap_move), tool.grid_anchor, axes);
+    const DVec3 on_grid = to + grid_offset(to, there, grid_step(tool.snap_position), tool.grid_anchor, axes);
     if (!there || !tool.snap_pieces || neighbours == nullptr || neighbours->size() == 0) return on_grid;
     const double reach = grid_step(tool.snap_reach);
     const WorldBox placed_box = moved(*there, on_grid - to);

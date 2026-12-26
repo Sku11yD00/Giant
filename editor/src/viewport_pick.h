@@ -100,7 +100,7 @@ inline constexpr double k_snap_gather_radius = 16.0; // metres
 // Where a thing (origin `from`, box there `box` or none) moved to `to`
 // lands with the tool's snapping (call it only while snapping): on the axes
 // `axes` allows (the ones the drag moves), its anchor on the world grid
-// (snap_move apart; grid_anchor), then, with snap_pieces, flush with the
+// (snap_position apart; grid_anchor), then, with snap_pieces, flush with the
 // faces of `neighbours` (may be null) within snap_reach. With no box only
 // its origin goes on the grid.
 DVec3 snapped_position(const ViewportTool& tool, const std::optional<WorldBox>& box, const DVec3& from, const DVec3& to,

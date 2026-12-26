@@ -155,7 +155,7 @@ GIANT_TEST("grid snap: a dragged piece lands on the grid on the moved axes and f
     DVec3 p = snapped_position(tool, box, from, {6.1, 1.53, 0.1}, {true, false, false}, &n);
     GIANT_CHECK(near(p, {6.0, 1.53, 0.1}));
     // A finer grid (0.1) with the neighbour: 6.13 -> 6.1 on the grid, then 10 cm to meet the wall's end.
-    tool.snap_move = 0.1f;
+    tool.snap_position = 0.1f;
     p = snapped_position(tool, box, from, {6.13, 1.53, 0.1}, {true, false, false}, &n);
     GIANT_CHECK(near(p, {6.0, 1.53, 0.1}));
     // snap_pieces off: only the grid.
@@ -223,7 +223,7 @@ GIANT_TEST("grid snap: neighbours are found by their cells, each once, and gathe
 GIANT_TEST("grid snap: a 0.1 m grid far from the origin stays on round numbers") {
     GIANT_CHECK(grid_step(0.1f) == 0.1 && grid_step(0.3f) == 0.3 && grid_step(0.5f) == 0.5);
     ViewportTool tool;
-    tool.snap_move = 0.1f;
+    tool.snap_position = 0.1f;
     tool.snap_pieces = false;
     tool.grid_anchor = GridAnchor::pivot;
     const DVec3 p = snapped_position(tool, std::nullopt, {}, {48213.3712, 0.0, -97310.1449}, {true, true, true}, nullptr);
@@ -233,7 +233,7 @@ GIANT_TEST("grid snap: a 0.1 m grid far from the origin stays on round numbers")
 
 GIANT_TEST("grid snap: snap_to_grid lines up a rough row of walls wall to wall, in one undo step") {
     Fixture f;
-    f.state.tool.snap_move = 0.5f;
+    f.state.tool.snap_position = 0.5f;
     std::vector<world::EntityId> walls;
     // Four 4 m walls dropped by hand: a few centimetres off, one turned 2 degrees.
     const double xs[4] = {2.06, 6.03, 9.91, 14.12};
@@ -368,7 +368,7 @@ GIANT_TEST("grid snap stress: a street of 20,000 walls and 2,000 kits of 40 piec
     }
     ViewportTool tool;
     tool.snap = true;
-    tool.snap_move = 0.5f;
+    tool.snap_position = 0.5f;
     world::Entity dragged;
     dragged.shape = world::Shape::cube;
     dragged.transform.scale = {4.0f, 3.0f, 0.2f};
