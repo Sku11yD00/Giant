@@ -358,7 +358,7 @@ def main() -> int:
             total, pts = walk_path(speed)
             cam(pts[0][1], pts[0][2])
             editor.hover(60)
-            time.sleep(2.0)
+            time.sleep(6.0)  # (the eye: after 2 it was still easing over from the last weather's rooms)
             trace = []
             times, recorded = [], editor.begin_frames()
             start = time.perf_counter()

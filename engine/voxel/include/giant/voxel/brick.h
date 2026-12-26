@@ -52,9 +52,10 @@ inline constexpr float k_crown_voxel = 4.0f;
 // root, so darks keep their steps) and unit normal (octahedral, 8 bits per
 // axis), in one u32: colour in the low 16 bits.
 u32 pack_voxel(const Vec3& color, const Vec3& normal);
-// Leaves (a tree's crown, not the bare wood in it) or cut-outs alone (grass, a leafy card, a fence of
+// A tree (its leaves, and the wood that moves with them) or cut-outs alone (grass, a leafy card, a fence of
 // wire): this bit, between green and blue (5 bits a colour; a cut voxel's green has it, and is a wood
-// by its code). Air passes through them: air_shelter.slang takes no crown for a roof.
+// by its code). Air passes through them: air_shelter.slang takes no crown, bough or trunk for a roof or a
+// wall (boughs did for one: a dense wood in fog was dark as a room, its rays 7 ms, PC 2026-12-26).
 inline constexpr u32 k_leaf_bit = 1u << 5;
 Vec3 unpack_color(u32 voxel);
 Vec3 unpack_normal(u32 voxel); // unit (a zero normal packs as +Y; water's is +Y)
@@ -232,6 +233,7 @@ private:
         float weight = 0.0f;
         float cover = 0.0f; // cut-out triangles' coverage times area, over the voxel's face
         bool solid = false; // a triangle with full coverage touches it
+        bool hard = false;  // and one that is no tree's (set_canopy): no k_leaf_bit
         float lying = 0.0f; // solid upward triangles' area in the voxel, over its face (own only)
     };
     struct Sum {
@@ -246,7 +248,6 @@ private:
         float block_bottom = 2.0f;
         float block_thick = 0.0f;
         bool shapes = false;
-        bool hard = false; // solid stand-in triangles that are no tree's (a house's: k_leaf_bit)
         float canopy = 0.0f; // of `stand`'s weight, leafy crowns' (set_canopy)
         float bare = 0.0f;   // of it, bare wood's (set_canopy)
         float leaves = 0.0f; // of it, leaves' made as triangles, and their colour's sum

@@ -386,7 +386,7 @@ GIANT_TEST("voxel: cut-out triangles fill voxels as often as they would hide wha
     GIANT_CHECK(in_range);
 }
 
-GIANT_TEST("voxel: leaves and cut-outs carry the leaf bit, walls and trunks do not, colours the same") {
+GIANT_TEST("voxel: trees and cut-outs carry the leaf bit, walls do not, colours the same") {
     const Vec3 a{0.0f, 0.6f, 0.0f}, b{4.0f, 0.6f, 0.0f}, c{0.0f, 0.6f, 4.0f};
     const Vec3 green{0.1f, 0.4f, 0.1f};
     const auto built = [&](bool stand_in, float coverage, bool canopy, bool leaves, bool bare) {
@@ -403,12 +403,14 @@ GIANT_TEST("voxel: leaves and cut-outs carry the leaf bit, walls and trunks do n
     const u32 card = built(true, 0.5f, false, false, false);
     const u32 crown = built(true, 1.0f, true, true, false);
     const u32 trunk = built(true, 1.0f, true, false, true);
-    for (const u32 v : {wall, crate, grass, card, crown, trunk}) {
+    const u32 big_trunk = built(false, 1.0f, true, false, true); // (one that stays a mesh far off)
+    for (const u32 v : {wall, crate, grass, card, crown, trunk, big_trunk}) {
         GIANT_CHECK(v != 0 && near(unpack_color(v), green, 0.04f));
         GIANT_CHECK(unpack_color(v) == unpack_color(wall) && unpack_normal(v) == unpack_normal(wall));
     }
-    GIANT_CHECK((wall & k_leaf_bit) == 0 && (crate & k_leaf_bit) == 0 && (trunk & k_leaf_bit) == 0);
+    GIANT_CHECK((wall & k_leaf_bit) == 0 && (crate & k_leaf_bit) == 0);
     GIANT_CHECK((grass & k_leaf_bit) != 0 && (card & k_leaf_bit) != 0 && (crown & k_leaf_bit) != 0);
+    GIANT_CHECK((trunk & k_leaf_bit) != 0 && (big_trunk & k_leaf_bit) != 0);
     // A roof with leaves on it, and ground or a floor with grass standing in it, are no leaves.
     for (const bool roof : {true, false}) {
         BrickBuilder builder;

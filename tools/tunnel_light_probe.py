@@ -137,12 +137,23 @@ try:
     t("sculpt_terrain", {"op": "flatten", "height": FLOOR - 1.0, "strength": 1.0, "falloff": 0.05, "radius": 60.0,
                          "points": [[LONG + 62.0, -190.0], [LONG + 62.0, 190.0], [LONG + 160.0, 190.0], [LONG + 160.0, -190.0],
                                     [LONG + 260.0, -190.0], [LONG + 260.0, 190.0], [LONG + 340.0, 190.0], [LONG + 340.0, -190.0]]})
+    # (Its slope down passes right in front of the end: a hole in it there, as any mouth in a hillside
+    # needs, the cutting's floor and walls in its place. Whole, it was a lid on the tunnel, seen through
+    # from behind and dark: this probe's own fault, PC 2026-12-26.)
+    t("sculpt_terrain", {"op": "hole", "points": [[LONG + 4.0, 0.0]], "radius": 5.0})
+    t("create_entities", {"entities": [
+        {"name": "cutting_" + name, "shape": "cube", "position": c, "scale": size, "base_color": [0.42, 0.4, 0.37]}
+        for name, c, size in (("floor", [LONG + 5.0, FLOOR - 0.5, 0.0], [10.0, 1.0, 13.0]),
+                              ("left", [LONG + 5.0, FLOOR + DEEP / 2, -5.1], [10.0, DEEP, 3.0]),
+                              ("right", [LONG + 5.0, FLOOR + DEEP / 2, 5.1], [10.0, DEEP, 3.0]),
+                              ("over", [LONG + 0.3, GROUND - (DEEP - 5.6) / 2, 0.0], [0.6, DEEP - 5.6, 8.2]))]})
     t("delete_entities", {"ids": [ids["end_far"]]})
     look(LONG - 12.0, FLOOR + 1.7, LONG - 18.0, FLOOR)
     mouth, _ = light(8.0)
     shot("mouth_floor")
     say("hillside: the floor 12 m inside its mouth", mouth)
-    check(f"hillside: the floor in its mouth {mouth} stops, {outside} outside", mouth > outside - 6.5)
+    # (A path tracer's answer for such a mouth: 6.8 stops under outside on the floor 12 m in, 8.4 at 18 m.)
+    check(f"hillside: the floor in its mouth {mouth} stops, {outside} outside", outside - 9.5 < mouth < outside - 5.0)
     look(LONG - 30.0, FLOOR + 1.7, LONG, FLOOR + 1.7)
     say("looking out", light(5.0))
     shot("looking_out")

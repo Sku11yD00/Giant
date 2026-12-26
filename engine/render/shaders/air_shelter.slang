@@ -5,7 +5,7 @@
 //
 // A cell with nothing over it is open. One under a roof is as open as the ways out of it: 8 rays a
 // little over level, each way round, free for k_shelter_reach metres, and 4 half way up. So a porch
-// or an eave keeps its haze, and a room with a window does not. Leaves are no roof (k_no_leaves):
+// or an eave keeps its haze, and a room with a window does not. Trees are no roof (k_no_leaves):
 // a wood keeps its haze, its crowns shade it as they did.
 //
 // Out (two channels, weighted for the linear filter): r: open * known, g: known (0: a cell in the

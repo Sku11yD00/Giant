@@ -279,7 +279,6 @@ void BrickBuilder::add(u32 index, const Vec3& color, const Vec3& normal, float c
     }
     Part& part = m_water ? sum.water : stand_in ? sum.stand : ground ? sum.ground : sum.own;
     sum.shapes = sum.shapes || (stand_in && !m_water);
-    sum.hard = sum.hard || (stand_in && !m_water && !m_canopy && coverage >= 1.0f);
     part.color += color * coverage;
     part.normal += normal * coverage;
     part.spread += Vec3{std::fabs(normal.x), std::fabs(normal.y), std::fabs(normal.z)} * coverage;
@@ -298,6 +297,7 @@ void BrickBuilder::add(u32 index, const Vec3& color, const Vec3& normal, float c
         part.cover += cover; // its share of the voxel's plan, whole triangles too
     } else if (coverage >= 1.0f) {
         part.solid = true;
+        part.hard = part.hard || !m_canopy;
     } else {
         part.cover += cover;
     }
@@ -448,7 +448,6 @@ u32 BrickBuilder::add_point(const Vec3& at, u32 triangles, float area, const Vec
     }
     Part& part = stand_in ? sum.stand : ground ? sum.ground : sum.own;
     sum.shapes = sum.shapes || stand_in;
-    sum.hard = sum.hard || (stand_in && !m_canopy && coverage >= 1.0f);
     part.color += color * (coverage * n);
     const bool facing = std::isfinite(normals.x) && std::isfinite(normals.y) && std::isfinite(normals.z);
     part.normal += (facing ? normals : Vec3{}) * coverage;
@@ -469,6 +468,7 @@ u32 BrickBuilder::add_point(const Vec3& at, u32 triangles, float area, const Vec
     }
     if (coverage >= 1.0f) {
         part.solid = true;
+        part.hard = part.hard || !m_canopy;
     } else {
         part.cover += cover;
     }
@@ -591,6 +591,7 @@ Brick BrickBuilder::build() const {
             own.weight += sum.ground.weight;
             own.cover += sum.ground.cover;
             own.solid = own.solid || sum.ground.solid;
+            own.hard = own.hard || sum.ground.hard;
         }
         // Blocks alone (no far tree's triangles in it): a slab of the voxel, from their lowest
         // bottom as thick as they are on the whole (so on a slope it sits on the low side's ground,
@@ -662,8 +663,7 @@ Brick BrickBuilder::build() const {
                 // (A crown's finer voxel, plain: still its leaves' colour alone where it has leaves
                 // made as triangles, so the light it gives back is not bark's.)
                 // (Leaves on a roof or over the ground in the same voxel: a roof, and ground.)
-                const bool passed = !own.solid && !sum.hard &&
-                                    (!sum.stand.solid || (leafy && !(sum.bare >= 0.99f * sum.canopy)));
+                const bool passed = !own.hard && !sum.stand.hard;
                 const Vec3 plain = leafy && sum.leaves > 0.0f ? sum.leaf_color / sum.leaves : color;
                 brick.set(i, pack_faced_voxel(plain, buried ? sum.stand.normal - sum.under_stand * 2.0f : sum.stand.normal, sum.stand.weight, sum.stand.spread) |
                                  (passed ? k_leaf_bit : 0u),
@@ -672,7 +672,7 @@ Brick BrickBuilder::build() const {
         } else if (sum.water.weight > 0.0f && (sum.water.cover >= k_water_share || (sum.water.cover > 1e-3f && !fills(own, i)))) {
             brick.set(i, pack_water_voxel(sum.water.color / sum.water.weight));
         } else if (fills(own, i)) {
-            brick.set(i, pack_faced_voxel(own.color / own.weight, own.normal, own.weight, own.spread) | (own.solid ? 0u : k_leaf_bit));
+            brick.set(i, pack_faced_voxel(own.color / own.weight, own.normal, own.weight, own.spread) | (own.hard ? 0u : k_leaf_bit));
         }
     }
     return brick;
