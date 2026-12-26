@@ -2599,15 +2599,26 @@ void EditorPanels::draw_properties() {
                     ImGui::TextDisabled("not loaded (see the log)");
                 }
                 ImGui::SameLine();
-                if (ImGui::SmallButton("Reload")) {
+                if (ImGui::SmallButton("Reimport")) {
                     run("import_mesh", {{"path", e->mesh}, {"reload", true}});
+                }
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("Read the file again (after it changed on disk).");
+                // What the import kept apart or left out, and why (import_mesh's warnings).
+                if (const MeshLibrary::Mesh* m = m_state.meshes->find(e->mesh); m != nullptr && !m->warnings.empty()) {
+                    if (ImGui::TreeNode("import_notes", "Import notes (%zu)", m->warnings.size())) {
+                        ImGui::PushTextWrapPos(0.0f);
+                        for (const std::string& w : m->warnings) ImGui::TextDisabled("%s", w.c_str());
+                        ImGui::PopTextWrapPos();
+                        ImGui::TreePop();
+                    }
                 }
             }
         }
         cards.end();
     }
-    if (cards.begin("Look", icons::palette, {"Base colour", "Colour", "Roughness", "Metallic", "Emissive", "Glass", "Glass bends", "Visible",
-                                              "Mirror", "Mirror faces", "Mirror size", "Mirror offset"})) {
+    if (cards.begin("Look", icons::palette, {"Base colour", "Colour", "Roughness", "Metallic", "Emissive", "Glow", "Glow map", "Glass",
+                                              "Glass bends", "Two-sided", "Cut-out", "Light through", "Light through colour",
+                                              "Light through map", "Visible", "Mirror", "Mirror faces", "Mirror size", "Mirror offset"})) {
         const world::Material plain{};
         float color[3] = {e->material.base_color.x, e->material.base_color.y, e->material.base_color.z};
         if (Cards::reset_dot(!same3(e->material.base_color, plain.base_color), "Base colour")) set("base_color", triple_json(plain.base_color));
@@ -2637,6 +2648,22 @@ void EditorPanels::draw_properties() {
             }
             set("emissive", triple_json(emissive));
         }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Light it gives off (Glow). With a glow map: the map's colour times this,\n"
+                              "so [1, 1, 1] shows the map as painted.");
+        }
+        // A map's file by name, with a button to take it off (set from a file's own look or by command).
+        const auto map_line = [&](const char* label, const std::string& path, const char* field, const char* tip) {
+            if (path.empty()) return;
+            const usize slash = path.find_last_of("/\\");
+            ImGui::TextDisabled("%s: %s", label, slash == std::string::npos ? path.c_str() : path.c_str() + slash + 1);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s\n%s", tip, path.c_str());
+            ImGui::SameLine();
+            ImGui::PushID(field);
+            if (ImGui::SmallButton("Remove")) set("maps", {{field, ""}});
+            ImGui::PopID();
+        };
+        map_line("Glow map", e->material.maps.emissive, "emissive", "Where it glows and in what colour (times Emissive).");
         bool glass = e->material.glass;
         if (Cards::reset_dot(glass, "Glass")) set("glass", false);
         if (ImGui::Checkbox("Glass", &glass)) {
@@ -2650,6 +2677,52 @@ void EditorPanels::draw_properties() {
             float refraction = e->material.refraction;
             if (ImGui::SliderFloat("Glass bends", &refraction, 0.0f, 1.0f)) {
                 set("refraction", std::clamp(refraction, 0.0f, 1.0f));
+            }
+        }
+        bool two_sided = e->material.two_sided;
+        if (Cards::reset_dot(two_sided, "Two-sided")) set("two_sided", false);
+        if (ImGui::Checkbox("Two-sided", &two_sided)) set("two_sided", two_sided);
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Drawn from both sides, the back lit as the front\n(leaves, grass, cloth, thin sheets).");
+        }
+        float cut = e->material.alpha_cutoff;
+        if (Cards::reset_dot(cut != 0.0f, "Cut-out")) set("alpha_cutoff", 0.0f);
+        if (ImGui::SliderFloat("Cut-out", &cut, 0.0f, 1.0f, cut == 0.0f ? "off" : "%.2f")) {
+            set("alpha_cutoff", std::clamp(cut, 0.0f, 1.0f));
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Nothing is drawn where the colour map's alpha is under this\n(leaves on cards, fences). 0: solid.");
+        }
+        if (!glass) {
+            float through = e->material.translucency;
+            if (Cards::reset_dot(through != 0.0f, "Light through")) set("translucency", 0.0f);
+            if (ImGui::SliderFloat("Light through", &through, 0.0f, 1.0f)) {
+                set("translucency", std::clamp(through, 0.0f, 1.0f));
+            }
+            if (ImGui::IsItemHovered()) {
+                ImGui::SetTooltip("How much sun shines through it to the side away from the sun\n"
+                                  "(leaves 0.3 to 0.6; 1 with a colour of its own below).");
+            }
+            if (through > 0.0f) {
+                bool own = e->material.through_color.has_value();
+                if (Cards::reset_dot(own, "Light through colour")) set("through_color", nullptr);
+                if (ImGui::Checkbox("Own colour", &own)) {
+                    set("through_color", own ? triple_json(Vec3{1.0f, 1.0f, 1.0f}) : ai::Json(nullptr));
+                }
+                if (ImGui::IsItemHovered()) {
+                    ImGui::SetTooltip("Off: the light through it takes its base colour.\n"
+                                      "On: a colour of its own (a leaf's is yellower than its face).");
+                }
+                if (own) {
+                    const Vec3 c = *e->material.through_color;
+                    float tint[3] = {c.x, c.y, c.z};
+                    room_for_numbers("Light through colour");
+                    if (ImGui::ColorEdit3("Light through colour", tint, ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR)) {
+                        for (float& v : tint) v = std::clamp(v, 0.0f, 4.0f);
+                        set("through_color", triple_json(tint));
+                    }
+                    map_line("Light through map", e->material.maps.through, "through", "The light through it, times its colour.");
+                }
             }
         }
         bool visible = e->visible;
