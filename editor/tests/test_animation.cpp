@@ -3126,6 +3126,9 @@ GIANT_TEST("animation: footprints follow the characters with soles near the came
     frames({0.0, 2.0, 5.0}, 10);
     const AnimationState::Animated* reacher = f.animation->find(id);
     GIANT_CHECK(reacher != nullptr && reacher->skinned != nullptr && reacher->skinned->soles.size() == 2);
+    // Shown to the editor (the character's Animation card): its soles found, the plain walker's none.
+    GIANT_CHECK(f.run("get_animation", {{"id", id}}).value["soles"].get<int>() == 2);
+    GIANT_CHECK(f.run("get_animation", {{"id", plain}}).value["soles"].get<int>() == 0);
     GIANT_CHECK(trail.tracked() == 1);
     // Standing (its feet never lifted): none put down.
     GIANT_CHECK(trail.prints().empty());
