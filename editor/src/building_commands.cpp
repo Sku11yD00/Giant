@@ -23,6 +23,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -456,15 +457,18 @@ void add_openings(const BuildingSet& set, std::span<PiecePlace> storey, usize wi
     for (PiecePlace& p : storey) {
         if (p.side == PiecePlace::k_no_side || p.role != BuildingRole::wall) continue;
         const u32 n = count[p.side];
-        const u32 middle = (n - 1) / 2;
-        if (door && p.side == door_side && p.along == middle) {
+        // (An even side's door: the left of its two middle walls.)
+        if (door && p.side == door_side && p.along == (n - 1) / 2) {
             p.role = BuildingRole::door;
             continue;
         }
         if (!windows) continue;
         if (n >= 3 && (p.along == 0 || p.along + 1 == n)) continue;
-        const u64 every = window_every;
-        if (p.along % every == middle % every) p.role = BuildingRole::window;
+        // Steps out from the middle, the same both ways (an even side's two middle walls both step 0), so a
+        // side is symmetric and the sides facing each other match.
+        const u64 twice = static_cast<u64>(std::abs(2 * static_cast<i64>(p.along) - static_cast<i64>(n - 1)));
+        const u64 out = n % 2 == 1 ? twice / 2 : (twice - 1) / 2;
+        if (out % window_every == 0) p.role = BuildingRole::window;
     }
 }
 
@@ -736,6 +740,7 @@ struct KitMaker {
     const BuildingSet& set;
     std::vector<world::Kit> made;
     std::unordered_map<const BuildingPiece*, std::string> kit_of;
+    std::unordered_set<std::string> cuts_done; // cut kits checked or made in this step
 
     std::optional<std::string> kit_for(const BuildingPiece& piece, std::string& why) {
         if (const auto k = kit_of.find(&piece); k != kit_of.end()) return k->second;
@@ -827,8 +832,7 @@ struct KitMaker {
         if (by.y == 1.0f && by.z == 1.0f) std::snprintf(tail, sizeof tail, " cut %.4f", static_cast<double>(by.x));
         else std::snprintf(tail, sizeof tail, " cut %.4f %.4f %.4f", static_cast<double>(by.x), static_cast<double>(by.y), static_cast<double>(by.z));
         const std::string cut_name = clipped(name, world::k_max_name_bytes - std::strlen(tail)) + tail;
-        const auto mine = [&](const world::Kit& k) { return k.name == cut_name; };
-        if (std::any_of(made.begin(), made.end(), mine)) return cut_name;
+        if (cuts_done.contains(cut_name)) return cut_name;
         const world::Kit* source = state.scene.find_kit(name);
         if (source == nullptr) {
             const auto m = std::find_if(made.begin(), made.end(), [&](const world::Kit& k) { return k.name == name; });
@@ -854,11 +858,14 @@ struct KitMaker {
             }
         }
         if (const world::Kit* had = state.scene.find_kit(cut_name)) {
-            if (*had == cut) return cut_name;
-            why = "a kit named \"" + cut_name + "\" is something else: rename it";
-            return std::nullopt;
+            if (*had != cut) {
+                why = "a kit named \"" + cut_name + "\" is something else: rename it";
+                return std::nullopt;
+            }
+        } else {
+            made.push_back(std::move(cut));
         }
-        made.push_back(std::move(cut));
+        cuts_done.insert(cut_name);
         return cut_name;
     }
 };
@@ -872,7 +879,7 @@ CommandResult place_pieces(EditorState& state, CommandContext& context, const st
          const BuildingSet set = *found;
          std::array<std::vector<const BuildingPiece*>, world::k_building_role_count> of;
          for (usize r = 0; r < of.size(); ++r) of[r] = world::pieces_of(set, static_cast<BuildingRole>(r));
-         KitMaker maker{state, set, {}, {}};
+         KitMaker maker{state, set, {}, {}, {}};
          std::vector<world::Kit>& made = maker.made;
          const auto kit_for = [&](const BuildingPiece& piece, std::string& why) { return maker.kit_for(piece, why); };
          const auto stretched_kit_for = [&](const std::string& name, Vec3 by, std::string& why) {
@@ -1497,8 +1504,8 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
          "their set where they stand, in one undo step (as Unreal's modular kit tools swap a piece in place): to "
          "`role` (a wall for a window or a door, ...; default its own) and `variant` (its number among the set's "
          "pieces of that role; default the next one when the role is kept, else picked by place as placing does). "
-         "A piece cut to fit is cut the same. Things not from a set are refused. Returns each id's new kit and "
-         "the kits made.",
+         "A piece cut to fit is cut the same. Things not from a set are refused. Returns each swapped id's new kit, "
+         "the kits made and how many were `swapped` (already that piece: left, no undo step).",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", {"ids"}},
@@ -1516,40 +1523,65 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                  usize variant = 0;
                  Vec3 by{1.0f, 1.0f, 1.0f};
              };
+             // (Looked up once a kit name and entity name.)
              std::unordered_map<std::string, std::optional<Of>> known;
-             const auto piece_of = [&](const std::string& kit) -> std::optional<Of> {
-                 if (const auto k = known.find(kit); k != known.end()) return k->second;
-                 Of of;
-                 std::string base = kit;
-                 if (const usize at = kit.rfind(" cut "); at != std::string::npos) {
-                     float x = 0.0f, y = 0.0f, z = 0.0f;
-                     char rest = 0;
-                     const char* tail = kit.c_str() + at + 5;
-                     const int n = std::sscanf(tail, "%f %f %f%c", &x, &y, &z, &rest);
-                     if (n == 3) of.by = {x, y, z};
-                     else if (std::sscanf(tail, "%f%c", &x, &rest) == 1) of.by = {x, 1.0f, 1.0f};
-                     if (n == 3 || of.by.x != 1.0f) base = kit.substr(0, at);
-                 }
-                 const world::Kit* made = state.scene.find_kit(base);
+             std::map<std::pair<const BuildingSet*, BuildingRole>, std::vector<const BuildingPiece*>> pieces;
+             const auto pieces_for = [&](const BuildingSet& set, BuildingRole role) -> const std::vector<const BuildingPiece*>& {
+                 const auto key = std::make_pair(&set, role);
+                 auto at = pieces.find(key);
+                 if (at == pieces.end()) at = pieces.emplace(key, world::pieces_of(set, role)).first;
+                 return at->second;
+             };
+             // The set piece whose kit is `base`: a set's own kit by name, a mesh piece's by its file and the name
+             // placing gives it ("<set>: <role> <file>", maybe numbered). Several (one kit for two roles): the one
+             // whose role the thing is named after, else the first.
+             const auto find_piece = [&](const std::string& base, const std::string& mesh, const std::string& named) -> std::optional<Of> {
+                 std::optional<Of> first;
                  for (const BuildingSet& set : state.scene.building_sets) {
-                     if (!base.starts_with(kit_name(set.name, ""))) continue;
                      for (usize r = 0; r < world::k_building_role_count; ++r) {
                          const auto role = static_cast<BuildingRole>(r);
-                         const std::vector<const BuildingPiece*> choices = world::pieces_of(set, role);
+                         const std::vector<const BuildingPiece*>& choices = pieces_for(set, role);
                          for (usize v = 0; v < choices.size(); ++v) {
                              const BuildingPiece& p = *choices[v];
                              const bool same = !p.kit.empty() ? p.kit == base
-                                                              : made != nullptr && made->pieces.size() == 1 && made->pieces[0].mesh == p.mesh &&
-                                                                    base.starts_with(kit_name(set.name, std::string(world::to_string(role)) + " "));
+                                                              : !mesh.empty() && p.mesh == mesh &&
+                                                                    base.starts_with(kit_name(set.name, std::string(world::to_string(role)) + " " + stem_of(p.mesh)));
                              if (!same) continue;
-                             of.set = &set;
-                             of.role = role;
-                             of.variant = v;
-                             return known[kit] = of;
+                             const Of of{&set, role, v, {1.0f, 1.0f, 1.0f}};
+                             if (named == world::to_string(role)) return of;
+                             if (!first) first = of;
                          }
                      }
                  }
-                 return known[kit] = std::nullopt;
+                 return first;
+             };
+             const auto piece_of = [&](const world::Entity& e) -> std::optional<Of> {
+                 const std::string key = e.kit + '\n' + e.name;
+                 if (const auto k = known.find(key); k != known.end()) return k->second;
+                 const world::Kit* kit = state.scene.find_kit(e.kit);
+                 // (A cut kit is a copy: its mesh is the piece's.)
+                 const std::string mesh = kit != nullptr && kit->pieces.size() == 1 ? kit->pieces[0].mesh : std::string();
+                 // The whole name first; else a cut of a piece's kit, read back only when it names itself again.
+                 std::optional<Of> of = find_piece(e.kit, mesh, e.name);
+                 if (!of) {
+                     if (const usize at = e.kit.rfind(" cut "); at != std::string::npos) {
+                         const std::string base = e.kit.substr(0, at);
+                         const char* tail = e.kit.c_str() + at + 5;
+                         float x = 0.0f, y = 1.0f, z = 1.0f;
+                         char rest = 0;
+                         const int n = std::sscanf(tail, "%f %f %f%c", &x, &y, &z, &rest);
+                         if (n == 1 || n == 3) {
+                             char again[64];
+                             if (n == 1) std::snprintf(again, sizeof again, " cut %.4f", static_cast<double>(x));
+                             else std::snprintf(again, sizeof again, " cut %.4f %.4f %.4f", static_cast<double>(x), static_cast<double>(y), static_cast<double>(z));
+                             if (std::string_view(tail - 5) == again) {
+                                 of = find_piece(base, mesh, e.name);
+                                 if (of) of->by = {x, y, z};
+                             }
+                         }
+                     }
+                 }
+                 return known[key] = of;
              };
              const std::vector<world::EntityId> ids = args["ids"].get<std::vector<world::EntityId>>();
              std::optional<BuildingRole> to_role;
@@ -1561,7 +1593,7 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                  for (auto& m : makers) {
                      if (&m->set == &set) return *m;
                  }
-                 return *makers.emplace_back(std::make_unique<KitMaker>(KitMaker{state, set, {}, {}}));
+                 return *makers.emplace_back(std::make_unique<KitMaker>(KitMaker{state, set, {}, {}, {}}));
              };
              struct Swap {
                  world::EntityId id;
@@ -1577,10 +1609,10 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                  if (!seen.insert(id).second) continue;
                  const world::Entity* e = state.scene.find(id);
                  if (e == nullptr) return CommandResult::failure(at_index() + "no thing " + std::to_string(id));
-                 const std::optional<Of> of = e->shape == world::Shape::kit ? piece_of(e->kit) : std::nullopt;
+                 const std::optional<Of> of = e->shape == world::Shape::kit ? piece_of(*e) : std::nullopt;
                  if (!of) return CommandResult::failure(at_index() + "\"" + e->name + "\" was not placed from a building set");
                  const BuildingRole role = to_role.value_or(of->role);
-                 const std::vector<const BuildingPiece*> choices = world::pieces_of(*of->set, role);
+                 const std::vector<const BuildingPiece*>& choices = pieces_for(*of->set, role);
                  if (choices.empty()) {
                      return CommandResult::failure(at_index() + "the set \"" + of->set->name + "\" has no " + world::to_string(role) + " piece");
                  }
@@ -1603,7 +1635,8 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                  if (kit && (of->by.x != 1.0f || of->by.y != 1.0f || of->by.z != 1.0f)) kit = maker.stretched_kit_for(*kit, of->by, why);
                  if (!kit) return CommandResult::failure(at_index() + why);
                  const std::string name = e->name == world::to_string(of->role) ? std::string(world::to_string(role)) : e->name;
-                 swaps->push_back({id, e->kit, *kit, e->name, name});
+                 // (Already that piece: nothing to do, no undo step for it.)
+                 if (*kit != e->kit || name != e->name) swaps->push_back({id, e->kit, *kit, e->name, name});
              }
              auto kits = std::make_shared<std::vector<world::Kit>>();
              Json kits_made = Json::array();
@@ -1633,11 +1666,14 @@ void register_building_commands(ai::CommandRegistry& registry, EditorState& stat
                      }
                  }
              };
+             if (swaps->empty()) {
+                 return CommandResult::success({{"kits", Json::object()}, {"kits_made", Json::array()}, {"swapped", 0}});
+             }
              apply(true);
              context.record(scene_change(state, [apply] { apply(false); }, [apply] { apply(true); }));
              Json kit_of = Json::object();
              for (const Swap& s : *swaps) kit_of[std::to_string(s.id)] = s.kit;
-             return CommandResult::success({{"kits", std::move(kit_of)}, {"kits_made", std::move(kits_made)}});
+             return CommandResult::success({{"kits", std::move(kit_of)}, {"kits_made", std::move(kits_made)}, {"swapped", swaps->size()}});
          }});
 }
 

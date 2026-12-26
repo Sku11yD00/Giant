@@ -13710,16 +13710,21 @@ few a building set makes.
 *Windows, doors and swaps.* build_building lays a facade out by rule, as
 Unreal's modular tools and Bethesda's kits do: plan_walls marks each whole
 wall with its side and place along it, and add_openings turns, from each
-side's middle out, every `windows`th wall into the set's window (a side's
-end walls kept solid when it has three or more), and the middle wall of the
-longest side on the ground storey into its door. Both are on by default
+side's middle out, every `windows`th wall into the set's window, the same
+both ways (an even side's two middle walls alike, so facing sides match; a
+side's end walls kept solid when it has three or more), and the middle wall
+(an even side's left one) of the longest side on the ground storey into its
+door. Both are on by default
 when the set has those pieces. swap_building_pieces swaps placed pieces in
 place for another role or the next variant: it reads a placement's kit name
-back to its set, role and variant (and the cut after it), and makes the new
+back to its set, role and variant (the whole name first, then a cut of a
+piece's kit only when the cut's name comes out the same again; a kit two
+roles share is read as the role the thing is named after), and makes the new
 kit through the same KitMaker place_building_pieces uses, so a swapped cut
 wall is cut the same and kits stay shared. V in the viewport swaps the
-picked piece for its role's next variant. 20,000 swaps take about half a
-second (debug).
+picked piece for its role's next variant; a swap that changes nothing makes
+no undo step. 20,000 swaps take about 0.7 s (debug), 20,000 cut ones there
+and back 1.3 s: a cut size is made or checked once a step.
 
 *Frame budget.* `make_building_set` (measuring the walls) and the first
 placement of each mesh file import the file on the main thread, as placing

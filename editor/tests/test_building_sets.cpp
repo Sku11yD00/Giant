@@ -672,9 +672,9 @@ GIANT_TEST("building storeys and roofs: walls a storey apart, a floor on each, a
         }
     }
     // Windows and a door by rule (by default): of each storey's 10 walls, the long sides' (3 each) middle ones
-    // and the short sides' (2 each) first, the ground's first long side's middle one a door.
-    GIANT_CHECK(walls_low == usize{6} && walls_high == usize{6});
-    GIANT_CHECK(openings_low.size() == usize{4} && openings_high.size() == usize{4});
+    // and both of each short side's (2 each), the ground's first long side's middle one a door.
+    GIANT_CHECK(walls_low == usize{4} && walls_high == usize{4});
+    GIANT_CHECK(openings_low.size() == usize{6} && openings_high.size() == usize{6});
     GIANT_CHECK(std::count(openings_low.begin(), openings_low.end(), "door") == 1);
     GIANT_CHECK(std::count(openings_high.begin(), openings_high.end(), "door") == 0);
     GIANT_CHECK(floors_low == usize{6} && floors_high == usize{6});
@@ -786,15 +786,15 @@ GIANT_TEST("building openings: windows from each side's middle out, solid ends, 
         line[p.along] = p.role == BuildingRole::window ? 'W' : p.role == BuildingRole::door ? 'D' : '-';
     }
     GIANT_CHECK(sides[0] == "-W-D-W-"); // (from the middle out, every second; the ends solid)
-    GIANT_CHECK(sides[1] == "W-");
+    GIANT_CHECK(sides[1] == "WW"); // (an even side's two middle walls alike: symmetric)
     GIANT_CHECK(sides[2] == "-W-W-W-");
-    GIANT_CHECK(sides[3] == "W-");
+    GIANT_CHECK(sides[3] == "WW");
     // Every third, no door; nothing for a set without windows or doors; cut walls stay walls.
     storey = plan_walls(set, points, true, true);
     add_openings(set, storey, 3, false);
     usize windows = 0;
     for (const PiecePlace& p : storey) windows += p.role == BuildingRole::window;
-    GIANT_CHECK(windows == usize{4}); // a long side's middle only (its ends solid), a short side's first
+    GIANT_CHECK(windows == usize{6}); // a long side's middle only (its ends solid), both of a short side's
     world::BuildingSet plain = set;
     plain.pieces.resize(1);
     storey = plan_walls(plain, points, true, true);
@@ -845,6 +845,25 @@ GIANT_TEST("building swaps: a piece swapped in place for another role or variant
     GIANT_CHECK(f.commands.redo());
     GIANT_CHECK(f.state.scene.find(ids[2])->kit == cut_now);
     GIANT_CHECK(f.state.scene.find_kit(cut_now) != nullptr);
+    // Already that piece (one wall variant): nothing swapped, no undo step.
+    const usize steps = f.commands.undo_history().size();
+    s = f.run("swap_building_pieces", {{"ids", {ids[1]}}});
+    GIANT_CHECK(s.ok && s.value["swapped"] == 0);
+    GIANT_CHECK(f.commands.undo_history().size() == steps);
+    // A set of the scene's own kits (any names): its pieces swap too.
+    world::Kit crate = *f.state.scene.find_kit("grey box: wall");
+    crate.name = "Stone wall";
+    f.state.scene.kits.push_back(crate);
+    crate.name = "Stone window";
+    f.state.scene.kits.push_back(crate);
+    write_box(f.folder / "Wall.glb", {0, 0, -0.1f}, {4, 3, 0.1f});
+    GIANT_CHECK(f.run("make_building_set", {{"name", "stone"}, {"files", {f.file("Wall.glb")}}}).ok);
+    GIANT_CHECK(f.run("set_building_set", {{"name", "stone"}, {"pieces", {{{"role", "wall"}, {"kit", "Stone wall"}}, {{"role", "window"}, {"kit", "Stone window"}}}}}).ok);
+    const ai::CommandResult stone =
+        f.run("place_building_pieces", {{"set", "stone"}, {"pieces", {{{"role", "wall"}, {"at", at(0, 0, 20)}}}}});
+    GIANT_CHECK(stone.ok);
+    GIANT_CHECK(f.run("swap_building_pieces", {{"ids", stone.value["ids"]}, {"role", "window"}}).ok);
+    GIANT_CHECK(f.state.scene.find(stone.value["ids"][0].get<world::EntityId>())->kit == "Stone window");
     // Refused: a thing not from a set, a role the set lacks, a variant past its pieces, a missing id.
     const ai::CommandResult cube = f.run("create_entity", {{"shape", "cube"}});
     GIANT_CHECK(cube.ok);
@@ -897,4 +916,31 @@ GIANT_TEST("building swaps stress: 20,000 pieces swapped in one step stay quick 
     GIANT_CHECK(windows == usize{20000});
     GIANT_CHECK(f.commands.undo());
     for (const world::Entity& e : f.state.scene.entities()) GIANT_CHECK(e.kit == "grey box: wall");
+    // 20,000 cut walls (100 sizes) to windows and back: each size's cut kit made or checked once.
+    std::vector<std::string> cut_kits;
+    for (int i = 0; i < 100; ++i) {
+        const ai::CommandResult line =
+            f.run("build_walls", {{"set", "grey box"}, {"points", {at(0, 0, 60 + i), at(4.3 + 0.01 * i, 0, 60 + i)}}, {"corners", false}});
+        GIANT_CHECK(line.ok);
+        cut_kits.push_back(f.state.scene.find(line.value["ids"].back().get<world::EntityId>())->kit);
+    }
+    Json cut_ids = Json::array();
+    for (int i = 0; i < 20000; ++i) {
+        world::Entity e;
+        e.name = "wall";
+        e.shape = world::Shape::kit;
+        e.kit = cut_kits[static_cast<usize>(i % 100)];
+        e.transform.position = {4.0 * (i % 100), 3.0 * (i / 100), 200.0};
+        cut_ids.push_back(f.state.scene.add(std::move(e)));
+    }
+    const auto start_cut = std::chrono::steady_clock::now();
+    const ai::CommandResult w = f.run("swap_building_pieces", {{"ids", cut_ids}, {"role", "window"}});
+    GIANT_CHECK(w.ok && w.value["kits_made"].size() == usize{100});
+    GIANT_CHECK(f.run("swap_building_pieces", {{"ids", cut_ids}, {"role", "wall"}}).ok);
+    const double cut_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start_cut).count();
+    std::printf("    20,000 cut pieces swapped there and back in %.0f ms\n", cut_ms);
+    GIANT_CHECK(cut_ms < 8000.0);
+    for (const Json& id : cut_ids) {
+        GIANT_CHECK(f.state.scene.find(id.get<world::EntityId>())->kit.starts_with("grey box: wall cut "));
+    }
 }
