@@ -33,6 +33,7 @@
 
 #include "bars.h"
 #include "cards.h"
+#include "destruction_panel.h"
 #include "entity_kinds.h"
 #include "icons.h"
 #include "look.h"
@@ -84,7 +85,7 @@ const char* panel_icon(std::string_view name) {
         {"Timeline", icons::clapperboard},  {"Water", icons::waves},                {"Effects", icons::sparkles},
         {"People", icons::users},           {"Chat", icons::message_square},        {"Commands", icons::terminal},
         {"Assets", icons::folder},          {"Log", icons::file},                   {"Engine", icons::gauge},
-        {"Profiler", icons::activity},
+        {"Profiler", icons::activity},     {"Destruction", icons::hammer},
     };
     for (const Named& n : k_icons) {
         if (n.name == name) return n.icon;
@@ -122,7 +123,7 @@ bool contains_ignoring_case(const std::string& text, const std::string& needle) 
 } // namespace
 
 EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, const LogHistory& log)
-    : m_commands(commands), m_state(state), m_log(log), m_viewport(commands, state), m_scatter_graph(commands, state), m_timeline(commands, state), m_assets(commands, state), m_quick(commands, state),
+    : m_commands(commands), m_state(state), m_log(log), m_viewport(commands, state), m_scatter_graph(commands, state), m_timeline(commands, state), m_destruction(commands, state), m_assets(commands, state), m_quick(commands, state),
       m_profiler(commands, state) {
     // Every panel, in one list (editor_layout.h): a new one is one more line here (or an add_panel from
     // its own file), and it is in the Window menu, the layouts and list_panels/show_panel by itself.
@@ -161,6 +162,9 @@ EditorPanels::EditorPanels(ai::CommandRegistry& commands, EditorState& state, co
         [this] { m_timeline.draw(); }, false);
     add(k_water, "World", DockSlot::left_bottom, "Lakes, rivers and the sea.", [this] { draw_water(); });
     add(k_effects, "World", DockSlot::left_bottom, "Effects running, and buttons to play each once.", [this] { draw_effects(); });
+    add(DestructionPanel::k_name, "World", DockSlot::left_bottom, "Breaking, blasts and fire: how much at once, dust, marks and smoke.",
+        [this] { m_destruction.draw(); }, false);
+    add_breaking_card(commands, state);
     add(k_people, "World", DockSlot::right_bottom, "The people: who they are, what they do and why.", [this] { draw_people(); });
     add(k_chat, "Tools", DockSlot::right_bottom, "Talk with Claude, who can drive the editor.", [this] { draw_chat(); });
     add(k_commands, "Tools", DockSlot::right_bottom, "Undo history and every command.", [this] { draw_commands(); });
@@ -2482,7 +2486,6 @@ void EditorPanels::draw_properties() {
             }
             if (const world::Kit* kit = m_state.scene.find_kit(e->kit)) {
                 ImGui::TextDisabled("%zu pieces (their own materials)", kit->pieces.size());
-                if (!kit->other_cuts.empty()) ImGui::TextDisabled("Breaks in one of %zu ways", kit->other_cuts.size() + 1);
             }
         }
         if (e->shape == world::Shape::decal) {

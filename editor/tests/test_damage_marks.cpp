@@ -159,6 +159,8 @@ GIANT_TEST("damage marks: a blast marks the walls round it; a loose piece takes 
     GIANT_CHECK(poses.size() == 1 && poses[0].at.position.z > 5.3);
     const std::vector<render::Decal> d = f.decals();
     GIANT_CHECK(d.size() >= 2 * made);
+    // (A piece this big may crack where it falls; one smaller, lying loose, does not: a heap is not all stars.)
+    GIANT_CHECK(DamageMarks::k_least_cracked < 4.0f);
     for (const render::Decal& one : d) {
         const DVec3 to = one.position - poses[0].at.position;
         const Vec3 in = rotate(conjugate(poses[0].at.rotation), {static_cast<float>(to.x), static_cast<float>(to.y), static_cast<float>(to.z)});
@@ -317,4 +319,21 @@ GIANT_TEST("damage marks: none on her limbs, and a blast in one marks what is ro
         GIANT_CHECK(f.strike(slab, std::nullopt, {-195.0 + 6.0 * (i % 60), -0.5, 305.0 + 6.0 * (i / 60)}, {0.0f, 1.0f, 0.0f}, 400.0f));
     }
     GIANT_CHECK(f.physics.marks().size() == DamageMarks::k_most_on_one);
+}
+
+GIANT_TEST("damage marks: rubble does not crack again as it tumbles, a bullet still marks it") {
+    Fixture f;
+    f.create({{"shape", "cube"}, {"position", {0, -0.5, 0}}, {"scale", {60, 1, 60}}, {"surface", "dirt"}});
+    const Json block = {{"shape", "cube"}, {"position", {0, 6, 0}}, {"scale", {1, 1, 1}}, {"surface", "concrete"}};
+    GIANT_CHECK(f.run("create_kit", {{"name", "block"}, {"pieces", {block}}}).ok);
+    GIANT_CHECK(f.run("set_kit_breakable", {{"name", "block"}, {"breakable", true}, {"strength", 1000}}).ok);
+    const world::EntityId id = f.create({{"kit", "block"}, {"position", {0, 0, 5}}});
+    GIANT_CHECK(f.run("simulate", {{"on", true}}).ok && f.run("step_physics", {{"seconds", 0.1}}).ok);
+    GIANT_CHECK(f.run("impact", {{"point", {0, 6, 3}}, {"radius", 4}, {"impulse", 20000}}).value["loosened"] == 1);
+    const usize then = f.physics.marks().size();
+    GIANT_CHECK(f.run("step_physics", {{"seconds", 3.0}}).ok && f.physics.marks().size() == then);
+    const DVec3 at = f.physics.piece_poses().at(id)[0].at.position;
+    GIANT_CHECK(at.y < 1.0);
+    GIANT_CHECK(f.run("fire", {{"origin", {at.x, at.y + 5.0, at.z}}, {"direction", {0, -1, 0}}}).ok && f.run("step_physics", {{"seconds", 0.1}}).ok);
+    GIANT_CHECK(f.physics.marks().size() == then + 1);
 }

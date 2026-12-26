@@ -194,6 +194,7 @@ public:
         // quarters of the mesh. None if the file has no materials, or glTF's
         // default covers most.
         std::optional<world::Material> material;
+        bool named_mirror = false; // that material's name says it is a mirror
         u32 file_materials = 0; // materials the file's shown meshes use
         // An FBX with a Character Creator export's JSON beside it that names its materials
         // (cc_character.h): the JSON's "Generation" ("Character Creator" if it gives none).
@@ -297,6 +298,7 @@ public:
         u32 under = 0;
         u32 seed = 0;
         u64 stamp = 0; // 0: of the file as it is now
+        std::optional<world::Surface> made_of; // what a person said it is made of (its inside shows that); none: as its names say
         bool operator==(const CutAsk&) const = default;
     };
     // The ask in a piece's path, if it is one.
@@ -322,6 +324,7 @@ public:
         CutAsk ask;
         std::vector<Piece> pieces;
         u32 open_pieces = 0; // left open (a mesh with holes)
+        bool grain_up = false; // the file is longest up (a post: wood tears along that)
         std::shared_ptr<const geometry::ImportResult> source; // the file as read
     };
     static std::string cut_path(const CutAsk& ask, u32 piece);

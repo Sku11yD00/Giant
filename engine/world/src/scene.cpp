@@ -599,7 +599,7 @@ Scene::Identity& Scene::Identity::operator=(const Identity&) {
 Scene::Scene(const Scene& other)
     : lighting(other.lighting), kits(other.kits), prefabs(other.prefabs), terrain(other.terrain), scatter(other.scatter), scatter_graphs(other.scatter_graphs),
       recipe(other.recipe),
-      weather(other.weather), clock(other.clock), player_start(other.player_start), fall_limit(other.fall_limit), camera_rigs(other.camera_rigs), key_binds(other.key_binds),
+      weather(other.weather), clock(other.clock), player_start(other.player_start), fall_limit(other.fall_limit), destruction(other.destruction), camera_rigs(other.camera_rigs), key_binds(other.key_binds),
       languages(other.languages), languages_revision(other.languages_revision), ui_fonts(other.ui_fonts), ui_fonts_revision(other.ui_fonts_revision), triggers(other.triggers), uses(other.uses), nav_links(other.nav_links),
       water(other.water), places(other.places),
       person_looks(other.person_looks), people(other.people), next_person_id(other.next_person_id),
@@ -614,7 +614,7 @@ Scene::Scene(const Scene& other)
 
 Scene::Scene(Scene&& other) noexcept
     : lighting(other.lighting), kits(std::move(other.kits)), prefabs(std::move(other.prefabs)), terrain(std::move(other.terrain)),
-      scatter(std::move(other.scatter)), scatter_graphs(std::move(other.scatter_graphs)), recipe(std::move(other.recipe)), weather(other.weather), clock(other.clock), player_start(other.player_start), fall_limit(other.fall_limit),
+      scatter(std::move(other.scatter)), scatter_graphs(std::move(other.scatter_graphs)), recipe(std::move(other.recipe)), weather(other.weather), clock(other.clock), player_start(other.player_start), fall_limit(other.fall_limit), destruction(other.destruction),
       camera_rigs(std::move(other.camera_rigs)), key_binds(std::move(other.key_binds)), languages(std::move(other.languages)), languages_revision(other.languages_revision), ui_fonts(std::move(other.ui_fonts)), ui_fonts_revision(other.ui_fonts_revision), triggers(std::move(other.triggers)), uses(std::move(other.uses)), nav_links(std::move(other.nav_links)),
       water(std::move(other.water)), places(std::move(other.places)), person_looks(std::move(other.person_looks)),
       people(std::move(other.people)), next_person_id(other.next_person_id),
@@ -662,6 +662,7 @@ Scene& Scene::operator=(Scene&& other) noexcept {
         clock = other.clock;
         player_start = other.player_start;
         fall_limit = other.fall_limit;
+        destruction = other.destruction;
         camera_rigs = std::move(other.camera_rigs);
         key_binds = std::move(other.key_binds);
         languages = std::move(other.languages);
@@ -1588,6 +1589,25 @@ Json player_start_json(const PlayerStart& s) {
 
 Json fall_limit_json(const FallLimit& f) {
     return {{"height", f.height}, {"fade", f.fade_seconds}};
+}
+
+Json destruction_json(const Destruction& d) {
+    // (Every field not at its default.)
+    const Destruction plain;
+    Json out = Json::object();
+    const auto put = [&out](const char* key, const auto& value, const auto& usual) {
+        if (!(value == usual)) out[key] = value;
+    };
+    put("dust", d.dust, plain.dust);
+    put("chips", d.chips, plain.chips);
+    put("sound", d.sound, plain.sound);
+    put("shake", d.shake, plain.shake);
+    put("smoke", d.smoke, plain.smoke);
+    put("fire", d.fire, plain.fire);
+    put("fire_spread", d.fire_spread, plain.fire_spread);
+    put("marks", d.marks, plain.marks);
+    put("most_marks", d.most_marks, plain.most_marks);
+    return out;
 }
 
 Json camera_rigs_json(const std::vector<CameraRig>& rigs) {
@@ -2779,6 +2799,7 @@ std::string save_scene(const Scene& scene) {
         out["player_start"] = player_start_json(*scene.player_start);
     }
     if (scene.fall_limit) out["fall_limit"] = fall_limit_json(*scene.fall_limit);
+    if (!(scene.destruction == Destruction{})) out["destruction"] = destruction_json(scene.destruction);
     if (!scene.languages.empty()) out["languages"] = languages_json(scene.languages);
     if (!scene.ui_fonts.empty()) out["ui_fonts"] = ui_fonts_json(scene.ui_fonts);
     if (!scene.camera_rigs.empty()) out["camera_rigs"] = camera_rigs_json(scene.camera_rigs);
@@ -3096,6 +3117,32 @@ void read_fall_limit(const Json& json, std::optional<FallLimit>& out, std::strin
     r.number("fade", f.fade_seconds, 0, 10);
     r.finish();
     if (r.ok()) out = f;
+}
+
+void read_destruction(Reader& root, Destruction& out, std::string& error) {
+    const Json* json = root.get("destruction", false);
+    if (json == nullptr || !root.ok()) return;
+    Reader r(*json, "destruction", error);
+    Destruction d;
+    const auto flag = [&r](const char* key, bool& to) {
+        const Json* v = r.get(key, false);
+        if (v == nullptr) return;
+        if (v->is_boolean()) to = v->get<bool>();
+        else r.fail(key, "must be true or false");
+    };
+    r.number("dust", d.dust, 0, k_max_destruction_times);
+    r.number("chips", d.chips, 0, k_max_destruction_times);
+    r.number("sound", d.sound, 0, k_max_destruction_times);
+    r.number("shake", d.shake, 0, k_max_destruction_times);
+    r.number("smoke", d.smoke, 0, k_max_destruction_times);
+    flag("fire", d.fire);
+    r.number("fire_spread", d.fire_spread, 0, k_max_fire_spread);
+    flag("marks", d.marks);
+    i32 most = static_cast<i32>(d.most_marks);
+    r.integer("most_marks", most, 0, static_cast<i32>(k_max_damage_marks));
+    d.most_marks = static_cast<u32>(most);
+    r.finish();
+    if (r.ok()) out = d;
 }
 
 void read_languages(Reader& root, std::vector<Language>& out, std::string& error) {
@@ -6462,6 +6509,7 @@ std::optional<LoadError> load_scene(std::string_view text, Scene& out) {
     if (const Json* fall = root.get("fall_limit", false); fall != nullptr && root.ok()) {
         read_fall_limit(*fall, scene.fall_limit, error);
     }
+    read_destruction(root, scene.destruction, error);
     read_key_binds(root, scene.key_binds, error);
     read_languages(root, scene.languages, error);
     read_ui_fonts(root, scene.ui_fonts, error);
@@ -6625,6 +6673,7 @@ std::string save_world_index(const WorldIndex& world) {
         out["player_start"] = player_start_json(*world.player_start);
     }
     if (world.fall_limit) out["fall_limit"] = fall_limit_json(*world.fall_limit);
+    if (!(world.destruction == Destruction{})) out["destruction"] = destruction_json(world.destruction);
     if (!world.languages.empty()) out["languages"] = languages_json(world.languages);
     if (!world.ui_fonts.empty()) out["ui_fonts"] = ui_fonts_json(world.ui_fonts);
     if (!world.camera_rigs.empty()) out["camera_rigs"] = camera_rigs_json(world.camera_rigs);
@@ -6725,6 +6774,7 @@ std::optional<LoadError> load_world_index(std::string_view text, WorldIndex& out
     if (const Json* fall = root.get("fall_limit", false); fall != nullptr && root.ok()) {
         read_fall_limit(*fall, world.fall_limit, error);
     }
+    read_destruction(root, world.destruction, error);
     read_key_binds(root, world.key_binds, error);
     read_languages(root, world.languages, error);
     read_ui_fonts(root, world.ui_fonts, error);

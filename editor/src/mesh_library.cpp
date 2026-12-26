@@ -1,4 +1,6 @@
 #include "mesh_library.h"
+
+#include "broken_images.h"
 #include "giant/geometry/roughen.h"
 
 #include "texture_library.h"
@@ -88,6 +90,8 @@ std::string image_path(const geometry::ImportedImage& image, const std::string& 
     std::string path;
     if (image.embedded >= 0) {
         path = mesh_path + "#image" + std::to_string(image.embedded);
+    } else if (image.path.starts_with(TextureLibrary::k_built_in_prefix)) {
+        return image.path; // (one the editor makes)
     } else {
         const std::filesystem::path folder = from_utf8(mesh_path).parent_path();
         path = MeshLibrary::normalize(to_utf8(folder / from_utf8(image.path)));
@@ -333,8 +337,11 @@ world::Material file_material(const geometry::ImportedMaterial& m, const std::st
     out.metallic = m.metallic;
     out.emissive = m.emissive;
     // What it is made of, by its name and its images' (what breaks it how, how it sounds struck).
-    const std::string_view images[] = {m.base_color_image.path, m.normal_image.path, m.roughness_metal_image.path,
-                                       m.occlusion_image.path, m.roughness_image.path, m.metallic_image.path};
+    // (Not by the images the editor makes: a chunk of who knows what shows plaster's crumb, and is no plaster.)
+    const std::string_view base_image = m.base_color_image.path;
+    const bool made_here = base_image.starts_with(TextureLibrary::k_built_in_prefix);
+    const std::string_view images[] = {made_here ? std::string_view{} : base_image, made_here ? std::string_view{} : std::string_view(m.normal_image.path),
+                                       m.roughness_metal_image.path, m.occlusion_image.path, m.roughness_image.path, m.metallic_image.path};
     // (A metallic factor with a map is the map's scale, not what the whole is: only one alone says.)
     const bool metal_mapped = m.names_roughness_metal || !m.metallic_image.empty();
     out.surface = world::guess_surface(m.name, images, metal_mapped || !m.says_metallic ? 0.0f : m.metallic, clear_shell(m) && named_as_glass(m.name));
@@ -1281,10 +1288,16 @@ std::optional<MeshLibrary::CutAsk> cut_name(std::string_view path, u32& piece, s
         // (As it is written: "04" would be another name for 4.)
         return failed == std::errc{} && end == text.data() + text.size() && !text.empty() && (base == 16 || text.size() == 1 || text[0] != '0');
     };
-    if (parts.size() != 6 || !geometry::break_style_from_string(parts[0], ask.style) || !number(parts[1], ask.pieces, 10) ||
+    // (The style, and what a person said it is made of: "chunks" or "chunks+stone".)
+    const std::string_view style = parts[0].substr(0, parts[0].find('+'));
+    if (style.size() < parts[0].size()) {
+        ask.made_of = world::surface_from_string(parts[0].substr(style.size() + 1));
+        if (!ask.made_of) parts.clear();
+    }
+    if (parts.size() != 6 || !geometry::break_style_from_string(style, ask.style) || !number(parts[1], ask.pieces, 10) ||
         !number(parts[2], ask.under, 10) || !number(parts[3], ask.seed, 10) || !number(parts[4], ask.stamp, 16) || ask.stamp == 0 ||
         !number(parts[5], piece, 10)) {
-        error = "not a cut piece's name (\"<file>#cut/<style>/<pieces>/<under>/<seed>/<stamp>/<piece>\")";
+        error = "not a cut piece's name (\"<file>#cut/<style>[+<surface>]/<pieces>/<under>/<seed>/<stamp>/<piece>\")";
         return MeshLibrary::CutAsk{};
     }
     return ask;
@@ -1599,7 +1612,8 @@ std::optional<MeshLibrary::CutAsk> MeshLibrary::cut_ask(std::string_view path) {
 std::string MeshLibrary::cut_path(const CutAsk& ask, u32 piece) {
     std::array<char, 16> stamp{};
     const auto end = std::to_chars(stamp.data(), stamp.data() + stamp.size(), ask.stamp, 16);
-    return ask.file + std::string(k_cut_marker) + geometry::to_string(ask.style) + "/" + std::to_string(ask.pieces) + "/" +
+    return ask.file + std::string(k_cut_marker) + geometry::to_string(ask.style) +
+           (ask.made_of ? "+" + std::string(world::to_string(*ask.made_of)) : std::string()) + "/" + std::to_string(ask.pieces) + "/" +
            std::to_string(ask.under) + "/" + std::to_string(ask.seed) + "/" + std::string(stamp.data(), end.ptr) + "/" + std::to_string(piece);
 }
 
@@ -1636,6 +1650,14 @@ std::shared_ptr<const MeshLibrary::CutMade> MeshLibrary::cut(const CutAsk& asked
     auto made = std::make_shared<CutMade>();
     made->ask = ask;
     made->source = source.read;
+    {
+        Vec3 lo{1.0e30f, 1.0e30f, 1.0e30f}, hi{-1.0e30f, -1.0e30f, -1.0e30f};
+        for (const geometry::Vertex& v : source.read->mesh.vertices) {
+            lo = {std::min(lo.x, v.position.x), std::min(lo.y, v.position.y), std::min(lo.z, v.position.z)};
+            hi = {std::max(hi.x, v.position.x), std::max(hi.y, v.position.y), std::max(hi.z, v.position.z)};
+        }
+        made->grain_up = hi.y - lo.y >= std::max(hi.x - lo.x, hi.z - lo.z);
+    }
     const geometry::ImportResult& read = *source.read;
     if (read.materials.size() + 1 >= geometry::k_default_material) {
         error = "too many materials to give the cut faces one of their own";
@@ -1662,13 +1684,16 @@ std::shared_ptr<const MeshLibrary::CutMade> MeshLibrary::cut(const CutAsk& asked
 namespace {
 
 // A cut piece as an import of its own, its triangles already in clusters: its materials (the
-// file's in use and "Inside", the cut faces' (a copy of the look its outside has, named for it)),
+// file's in use and "Inside", the cut faces' (what such a thing shows broken: broken_look; else a copy
+// of the look its outside has; named for it)),
 // most triangles first, as its parts are.
-geometry::ImportResult cut_piece_import(const MeshLibrary::CutMade& made, u32 piece) {
+// `inside`: the cut faces' place in that list (unchanged with none).
+geometry::ImportResult cut_piece_import(const MeshLibrary::CutMade& made, u32 piece, std::optional<u16>& inside) {
     geometry::ImportResult out;
     out.has_uvs = made.source->has_uvs;
     const MeshLibrary::CutMade::Piece& p = made.pieces[piece];
     const std::vector<geometry::ImportedMaterial>& file = made.source->materials;
+    bool broken = false; // (its cut faces are drawn with images of their own)
     for (const MeshLibrary::CutMade::Piece::Part& part : p.parts) {
         if (part.material == geometry::k_default_material) {
             out.default_material_triangles = part.triangles;
@@ -1676,10 +1701,20 @@ geometry::ImportResult cut_piece_import(const MeshLibrary::CutMade& made, u32 pi
         }
         const u16 of = part.material < file.size() ? part.material : p.material;
         geometry::ImportedMaterial m = of < file.size() ? file[of] : geometry::ImportedMaterial{};
-        if (part.material == file.size()) m.name = m.name.empty() ? "Inside" : "Inside " + m.name; // (so glass is glass inside too)
+        if (part.material == file.size()) {
+            const std::string_view images[] = {m.base_color_image.path, m.normal_image.path, m.roughness_metal_image.path};
+            const bool glass = clear_shell(m) && named_as_glass(m.name);
+            const world::Surface surface =
+                made.ask.made_of ? *made.ask.made_of
+                                 : world::guess_surface(m.name, images, m.says_metallic && !m.names_roughness_metal && m.metallic_image.empty() ? m.metallic : 0.0f, glass);
+            inside = static_cast<u16>(out.materials.size());
+            m.name = m.name.empty() ? "Inside" : "Inside " + m.name; // (so glass is glass inside too)
+            broken = broken_look(m, surface, made.ask.style, made.grain_up) || broken;
+        }
         m.triangles = part.triangles;
         out.materials.push_back(std::move(m));
     }
+    out.has_uvs = out.has_uvs || broken;
     return out;
 }
 
@@ -1744,6 +1779,7 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
     };
     // A piece of a mesh file cut to break: the file's, read and cut once for all its pieces.
     u32 cut_piece = 0;
+    std::optional<u16> cut_faces; // its material that is the cut faces'
     std::string cut_why;
     std::optional<CutAsk> cut_ask = cut_name(path, cut_piece, cut_why);
     if (cut_ask && !cut_why.empty()) {
@@ -1857,7 +1893,7 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
             if (cut_piece >= cut_made->pieces.size()) {
                 return fail(path + ": the cut has " + std::to_string(cut_made->pieces.size()) + " pieces");
             }
-            imported = cut_piece_import(*cut_made, cut_piece);
+            imported = cut_piece_import(*cut_made, cut_piece, cut_faces);
         } else {
             const std::optional<Vec3> box = box_size(path);
             if (!box && path.starts_with(k_box_prefix)) return fail(path + ": not a box's name (\"@box/<width>x<height>x<depth>\", whole millimetres)");
@@ -1916,6 +1952,13 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
     // Most triangles first (a named material before the default at a tie; else the file's order).
     std::stable_sort(sources.begin(), sources.end(),
                      [](const PartSource& a, const PartSource& b) { return a.triangles > b.triangles; });
+    // A cut piece's own look is its outside's, however much of it is cut face (a tint goes on that, and
+    // what it is made of is asked of it).
+    if (cut_made != nullptr && !sources.empty()) {
+        const auto inside = [&](const PartSource& s) { return cut_faces && s.material == *cut_faces; };
+        const auto outside = std::find_if(sources.begin(), sources.end(), [&](const PartSource& s) { return s.triangles > 0 && !inside(s); });
+        if (inside(sources.front()) && outside != sources.end()) std::rotate(sources.begin(), outside, outside + 1);
+    }
     // But never hair on cards first where anything else could be: the first part takes the
     // entity's own look and surface, and a hairstyle can have more triangles than the body.
     const auto hair_cards = [&](const PartSource& s) {
@@ -2359,6 +2402,16 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
         }
     }
     if (chop_look) mesh->material = chop_look;
+    if (cut_made != nullptr && !cut_made->source->has_uvs) {
+        // (The file's own maps draw nowhere on it, uncut or cut; only the cut faces have uvs.)
+        for (usize p = 0; p < mesh->parts.size(); ++p) {
+            if (mesh->parts[p].material && !(cut_faces && sources[p].material == *cut_faces)) mesh->parts[p].material->maps = {};
+        }
+        if (mesh->material && !(cut_faces && (sources.empty() || sources.front().material == *cut_faces))) mesh->material->maps = {};
+    }
+    if (const usize first = sources.empty() ? 0 : usize{sources.front().material}; first < imported.materials.size()) {
+        mesh->named_mirror = ascii_lower(imported.materials[first].name).find("mirror") != std::string::npos;
+    }
     if (mesh->parts.empty()) mesh->whole_material = mesh->material;
     if (m_renderer != nullptr) {
         out->whole = render::Renderer::prepare_mesh(std::move(clusters));

@@ -773,6 +773,9 @@ ai::Change scene_change(EditorState& state, std::function<void()> undo,
 void register_editor_commands(ai::CommandRegistry& registry, EditorState& state);
 // The scene, lighting and camera commands (scene_commands.cpp).
 void register_scene_commands(ai::CommandRegistry& registry, EditorState& state);
+// What breaks, burns and is marked takes the scene's amounts (world::Destruction): each frame, and at once
+// where a command changes them (physics_commands.cpp).
+void follow_destruction(EditorState& state);
 // The terrain commands (terrain_commands.cpp).
 void register_terrain_commands(ai::CommandRegistry& registry, EditorState& state);
 // Baking trails' and roads' stretches (road_bake.cpp).
