@@ -11,6 +11,7 @@
 #include "giant/world/weather_zone.h"
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 #include <utility>
 #include <vector>
@@ -134,6 +135,11 @@ void register_weather_zone_commands(ai::CommandRegistry& registry, EditorState& 
                 {"x", number(-1e8, 1e8, "World metres: its middle.")},
                 {"z", number(-1e8, 1e8, "World metres: its middle.")},
                 {"radius", number(world::k_least_zone_radius, world::k_most_zone_radius, "Metres: none of it from here out.")},
+                {"position", {{"type", "array"}, {"items", {{"type", "number"}, {"minimum", -1e8}, {"maximum", 1e8}}}, {"minItems", 3}, {"maxItems", 3},
+                              {"description", "In place of `x` and `z`: [x, height, z]; the height is not used."}}},
+                {"size", {{"type", "array"}, {"items", {{"type", "number"}, {"minimum", 0}, {"maximum", 2.0 * world::k_most_zone_radius}}}, {"minItems", 3}, {"maxItems", 3},
+                          {"description", "In place of `radius`: [width, height, depth] in metres. It is round: of the two across, "
+                                          "the one that changes says how wide it is, held to the radii it may have; the height is not used."}}},
                 {"edge", number(1, world::k_most_zone_radius, "Metres in from the rim over which it comes in, at most the radius.")},
                 {"strength", number(0, 1, "How much of it at most. Default 1.")},
                 {"enabled", {{"type", "boolean"}}},
@@ -154,6 +160,10 @@ void register_weather_zone_commands(ai::CommandRegistry& registry, EditorState& 
          false,
          [&state](const Json& args, CommandContext& context) {
              const std::string name = args["name"].get<std::string>();
+             if (args.contains("position") && (args.contains("x") || args.contains("z"))) {
+                 return CommandResult::failure("give `position`, or `x` and `z`, not both");
+             }
+             if (args.contains("size") && args.contains("radius")) return CommandResult::failure("give `size` or `radius`, not both");
              std::vector<world::WeatherZone> to = state.scene.weather_zones;
              auto at = find_named(to, name);
              const bool made = at == to.end();
@@ -177,9 +187,19 @@ void register_weather_zone_commands(ai::CommandRegistry& registry, EditorState& 
              }
              z.x = args.value("x", z.x);
              z.z = args.value("z", z.z);
+             if (args.contains("position")) {
+                 z.x = args["position"][0].get<double>();
+                 z.z = args["position"][2].get<double>();
+             }
+             const float radius_before = z.radius;
              z.radius = args.value("radius", z.radius);
-             // (Not given: a third of a new one's radius; an old one's, never past its new radius.)
-             z.edge = args.contains("edge") ? args["edge"].get<float>() : made ? z.radius / 3.0f : std::min(z.edge, z.radius);
+             if (args.contains("size")) {
+                 const float wide = 0.5f * args["size"][0].get<float>(), deep = 0.5f * args["size"][2].get<float>();
+                 const float changed = std::abs(wide - z.radius) >= std::abs(deep - z.radius) ? wide : deep;
+                 z.radius = std::clamp(changed, world::k_least_zone_radius, world::k_most_zone_radius);
+             }
+             // (Not given: a third of a new one's radius; an old one's, in proportion as it is sized, else never past its new radius.)
+             z.edge = args.contains("edge") ? args["edge"].get<float>() : made ? z.radius / 3.0f : args.contains("size") ? std::clamp(z.edge * (z.radius / radius_before), 1.0f, z.radius) : std::min(z.edge, z.radius);
              z.strength = args.value("strength", z.strength);
              z.enabled = args.value("enabled", z.enabled);
              const auto field = [&args](const char* key, float& out) { out = args.value(key, out); };

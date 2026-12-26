@@ -410,3 +410,24 @@ GIANT_TEST("weather zones: thousands of random orders, jumps and steps leave a w
     std::printf("weather zones: %zu cost %.1f us a frame\n", f.weather.zones().size(), us);
     GIANT_CHECK(us < 3000.0); // (a debug build with checks on a busy machine: tens to hundreds)
 }
+
+GIANT_TEST("weather zones: moved and sized as a thing with handles is, by position and size") {
+    Fixture f;
+    GIANT_CHECK(f.run("set_weather", {{"preset", "fair"}}).ok);
+    GIANT_CHECK(f.run("set_weather_zone", {{"name", "wood"}, {"preset", "fog"}, {"x", 10}, {"z", 20}, {"radius", 300}, {"edge", 100}}).ok);
+    const auto zone = [&]() -> const world::WeatherZone& { return f.state.scene.weather_zones[0]; };
+    GIANT_CHECK(f.run("set_weather_zone", {{"name", "wood"}, {"position", {500, 33, -700}}}).ok);
+    GIANT_CHECK(zone().x == 500.0 && zone().z == -700.0 && zone().radius == 300.0f && zone().edge == 100.0f);
+    // Whichever side across is pulled, it stays round, its edge in proportion; its height is nothing to it.
+    GIANT_CHECK(f.run("set_weather_zone", {{"name", "wood"}, {"size", {1200, 600, 600}}}).ok && zone().radius == 600.0f && zone().edge == 200.0f);
+    GIANT_CHECK(f.run("set_weather_zone", {{"name", "wood"}, {"size", {1200, 600, 300}}}).ok && zone().radius == 150.0f && zone().edge == 50.0f);
+    GIANT_CHECK(f.run("set_weather_zone", {{"name", "wood"}, {"size", {300, 9000, 300}}}).ok && zone().radius == 150.0f && zone().edge == 50.0f);
+    // Pulled through nothing, or past the widest: held.
+    GIANT_CHECK(f.run("set_weather_zone", {{"name", "wood"}, {"size", {0, 0, 0}}}).ok && zone().radius == world::k_least_zone_radius && zone().edge >= 1.0f);
+    GIANT_CHECK(f.run("set_weather_zone", {{"name", "wood"}, {"size", {200000, 1, 1}}}).ok && zone().radius == world::k_most_zone_radius &&
+                zone().edge <= zone().radius);
+    GIANT_CHECK(!f.run("set_weather_zone", {{"name", "wood"}, {"position", {0, 0, 0}}, {"x", 1}}).ok);
+    GIANT_CHECK(!f.run("set_weather_zone", {{"name", "wood"}, {"size", {10, 10, 10}}, {"radius", 50}}).ok);
+    GIANT_CHECK(!f.run("set_weather_zone", {{"name", "wood"}, {"position", {0, 0}}}).ok);
+    GIANT_CHECK(f.run("undo").ok && f.run("undo").ok && f.run("undo").ok && zone().radius == 600.0f);
+}
