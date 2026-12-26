@@ -368,6 +368,13 @@ GIANT_TEST("weather: rain rinses what stands out, its drops dry to spots, frost 
     // Kept in range from bad starts.
     const Ground bad = weather_ground({0.0f, 0.0f, 0.0f, 7.0f, -2.0f, std::nanf("")}, rain, 10.0);
     GIANT_CHECK(bad.rinsed <= 1.0f && bad.spotted >= 0.0f && bad.frost == 0.0f);
+    const Ground nan_wet = weather_ground({std::nanf(""), std::nanf(""), std::nanf("")}, sun, 600.0);
+    GIANT_CHECK(std::isfinite(nan_wet.wetness) && std::isfinite(nan_wet.spotted) && std::isfinite(nan_wet.ice));
+    // Snow melting away does not hold the spots back (it never reaches exactly 0 as it melts).
+    Weather thaw = sun;
+    thaw.temperature = 8.0f;
+    const Ground slush = weather_ground({0.8f, 0.05f}, thaw, 4.0 * 3600.0);
+    GIANT_CHECK(slush.spotted > 0.2f);
 }
 
 GIANT_TEST("weather: the wind near the ground it blows half the clouds' wind, gustier in a storm") {

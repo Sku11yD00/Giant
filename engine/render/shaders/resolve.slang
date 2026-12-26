@@ -3331,7 +3331,10 @@ GlassWear glass_wear(Extras e, Hit s, float footprint, GlassWeather weather) {
     float glint = 0.0;
     if (weather.drops > 0.0) {
         const float spread = saturate(footprint / 0.002 - 0.5);
-        const float3 down = -normalize(up - dot(up, nl) * nl + float3(1e-5, 2e-5, 3e-5));
+        // (Downhill on the pane; a flat one, a skylight, has none: its drops stand, no trails.)
+        const float3 slope = dot(up, nl) * nl - up;
+        const float tilt = length(slope);
+        const float3 down = tilt > 1e-3 ? slope / tilt : float3(0.0, 0.0, 0.0);
         if (spread < 1.0) {
             const int3 c = int3(floor(q / k_drop_cell));
             const float4 h = wear_hash(c, 51u);
@@ -3342,13 +3345,15 @@ GlassWear glass_wear(Extras e, Hit s, float footprint, GlassWeather weather) {
                 const float r = length(off) / radius;
                 if (r < 1.0) {
                     bead = 1.0 - smoothstep(0.8, 1.0, r);
-                    // (the glint up and to the side of its middle, a fifth of it across)
-                    glint = 1.0 - smoothstep(0.1, 0.25, length(off / radius + down * 0.45));
+                    // (the glint up and to the side of its middle, a fifth of it across; a pixel
+                    // wider than it, its share: no sparkle as the camera moves)
+                    glint = lerp(1.0 - smoothstep(0.1, 0.25, length(off / radius + down * 0.45)), 0.04,
+                                 saturate(footprint / (0.25 * radius) - 0.5));
                 }
             }
             // Trails: a thin wet line down from where a drop ran (only in hard rain or just after).
-            if (weather.drops > 0.5) {
-                const float3 across = normalize(cross(nl, down));
+            if (weather.drops > 0.5 && tilt > 0.2) {
+                const float3 across = cross(nl, down); // (unit: both are, and square)
                 const float a = dot(q, across) / k_trail_cell;
                 const float b = dot(q, down) / (12.0 * k_trail_cell);
                 const int3 tc = int3(int(floor(a)), int(floor(b)), int(floor(dot(q, nl) / k_trail_cell)));
@@ -3357,7 +3362,9 @@ GlassWear glass_wear(Extras e, Hit s, float footprint, GlassWeather weather) {
                 if (th.w < (weather.drops - 0.5) * 0.8 && frac(b) < 0.3 + 0.6 * th.y) {
                     const float wiggle = (grime_noise(q * 40.0, wrap, 54u) - 0.5) * 0.004;
                     const float x = abs((frac(a) - 0.2 - 0.6 * th.x) * k_trail_cell + wiggle);
-                    bead = max(bead, (1.0 - smoothstep(0.0003, 0.0007, x)) * 0.5);
+                    // (Its line widened to the pixel, fainter by as much: never thinner than a pixel.)
+                    const float width = max(0.0007, footprint);
+                    bead = max(bead, (1.0 - smoothstep(0.43 * width, width, x)) * 0.5 * (0.0007 / width) * smoothstep(0.2, 0.5, tilt));
                 }
             }
         }
@@ -3493,15 +3500,21 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
         const bool falls = (sky.weather_flags & 1u) != 0u && sky.rain > 0.0;
         const bool lies = (sky.weather_flags & 2u) != 0u;
         if (falls || lies || any(done > 0.0)) {
-            const float open = max(open_sky(sky, s.world, s.n), open_sky(sky, s.world, -s.n));
-            weather.rinsed = done.x * open;
-            weather.spotted = done.y * open;
-            weather.frost = done.z * open;
+            // (Each face's openness once. With no cover map to tell a window's outside from a glass
+            // wall deep indoors, what the weather left over days is not laid: only what falls and
+            // lies now, as on every other surface.)
+            const bool mapped = (sky.weather_flags & 4u) != 0u;
+            const float open_front = open_sky(sky, s.world, s.n);
+            const float open_back = mapped && abs(s.n.y) < 0.9 ? open_sky(sky, s.world, -s.n) : open_front; // (flat: the same texel)
+            const float open = max(open_front, open_back);
+            const float left = mapped ? open : 0.0;
+            weather.rinsed = done.x * left;
+            weather.spotted = done.y * left;
+            weather.frost = done.z * left;
             const float rain = falls ? sky.rain * max(open_sky_for(sky, s.world, s.n, true), open_sky_for(sky, s.world, -s.n, true)) : 0.0;
             weather.drops = saturate(max(rain, lies ? wet_film(sky.wetness) * 0.5 * open : 0.0));
             if (lies && sky.snow_cover > 0.0) {
-                const float3 top = s.n.y >= 0.0 ? s.n : -s.n;
-                weather.snow = saturate(sky.snow_cover * 1.4) * smoothstep(0.5, 0.8, top.y) * open_sky(sky, s.world, top);
+                weather.snow = saturate(sky.snow_cover * 1.4) * smoothstep(0.5, 0.8, abs(s.n.y)) * (s.n.y >= 0.0 ? open_front : open_back);
             }
         }
     }

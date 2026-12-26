@@ -125,7 +125,10 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
                                               "three. A preset leaves it as it is; turned off, the ice thaws only as the weather lets it.")},
                 {"advance_seconds", number(0, 30 * 86400, "Runs the ground on this long under the weather given "
                                                        "(wetting and drying, snow, ice, rinsing, spots, frost), "
-                                                       "at once: to see what hours or days of it leave.")},
+                                                       "at once, held as it is (a changing weather's drift and "
+                                                       "storms are not followed): to see what hours or days of it "
+                                                       "leave. Given alone (or with rinsed, spotted, frost only): "
+                                                       "view state, no undo step.")},
                 {"rinsed", number(0, 1, "What stands in the open, now: how much rain has rinsed off its dust and "
                                         "grease (glass's wear follows it). Then rain rinses and dry days dirty it "
                                         "again by themselves.")},
@@ -143,6 +146,30 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
                  if (state.weather == nullptr) return CommandResult::failure("no weather view");
                  state.weather->set_time(args["weather_seconds"].get<double>());
                  return CommandResult::success({{"weather_seconds", state.weather->time()}});
+             }
+             // What the weather left (and running it on) alone: view state too, as the ground is (game
+             // saves keep it): no undo step, a blend in progress and a loaded game's weather left be.
+             const auto left_alone = [&] {
+                 for (const auto& [key, value] : args.items()) {
+                     if (key != "rinsed" && key != "spotted" && key != "frost" && key != "advance_seconds") return false;
+                 }
+                 return !args.empty();
+             };
+             if (left_alone()) {
+                 if (state.weather == nullptr || !state.weather->ground_on() || !state.weather->shown())
+                     return CommandResult::failure("no weather shown yet: set one first");
+                 world::Ground g = state.weather->ground();
+                 if (args.contains("rinsed")) g.rinsed = args["rinsed"].get<float>();
+                 if (args.contains("spotted")) g.spotted = args["spotted"].get<float>();
+                 if (args.contains("frost")) g.frost = args["frost"].get<float>();
+                 // (Run on under the weather shown now, held as it is: a changing one's drift and the storms'
+                 // rain over that time are not followed.)
+                 if (args.contains("advance_seconds"))
+                     g = world::weather_ground(g, *state.weather->shown(), args["advance_seconds"].get<double>());
+                 state.weather->set_ground(g);
+                 const world::Ground now = state.weather->ground();
+                 return CommandResult::success({{"ground", {{"wetness", now.wetness}, {"snow_cover", now.snow_cover}, {"ice", now.ice},
+                                                            {"rinsed", now.rinsed}, {"spotted", now.spotted}, {"frost", now.frost}}}});
              }
              Weather w = state.scene.weather.value_or(Weather{});
              if (args.contains("preset")) {
@@ -204,8 +231,11 @@ void register_weather_commands(ai::CommandRegistry& registry, EditorState& state
                      if (args.contains("frost")) g.frost = args["frost"].get<float>();
                      state.weather->set_ground(g);
                  }
-                 if (args.contains("advance_seconds") && state.weather->ground_on()) {
-                     state.weather->set_ground(world::weather_ground(state.weather->ground(), w, args["advance_seconds"].get<double>()));
+                 if (args.contains("advance_seconds")) {
+                     // (From no ground yet: the weather's start values, then run on under it, held as it is.)
+                     const world::Ground from = state.weather->ground_on() ? state.weather->ground()
+                                                                           : world::Ground{w.wetness, w.snow_cover, w.ice};
+                     state.weather->set_ground(world::weather_ground(from, w, args["advance_seconds"].get<double>()));
                  }
              }
              record(state, context, before, w);
