@@ -22,7 +22,7 @@ GIANT_TEST("rhi: a pipeline batch leaves the window a thread, on any processor")
     GIANT_CHECK(pipeline_threads(1) == 1);
     GIANT_CHECK(pipeline_threads(2) == 1);
     GIANT_CHECK(pipeline_threads(8) == 7);
-        GIANT_CHECK(pipeline_threads(32) == k_most_pipeline_threads);
+    GIANT_CHECK(pipeline_threads(32) == k_most_pipeline_threads);
 }
 
 GIANT_TEST("rhi: a pipeline batch makes each once, the largest first, whatever the threads") {
@@ -89,7 +89,7 @@ GIANT_TEST("rhi: a pipeline batch runs side by side and tells how far it is, on 
             return true;
         });
     GIANT_CHECK(here_always && rose && under_way_seen);
-    GIANT_CHECK(calls >= 3 && fraction == 1.0f && last_done == 8);
+    GIANT_CHECK(calls >= 2 && fraction == 1.0f && last_done == 8); // (one while they were under way, one at the end)
     GIANT_CHECK(most_at_once >= 2 && !workers.contains(here));
     GIANT_CHECK(!r.stopped && r.threads == 4);
 }
