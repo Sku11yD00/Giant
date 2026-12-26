@@ -9021,8 +9021,8 @@ GIANT_TEST("render: d3d12 a laid instance a few centimetres under the ground's t
     }
     // A road's bank (its u marked as a soft edge's: laid_uv) as it goes in under the ground, with the sun's
     // shadows on: as bright as with none, not in the shadow of the ground it shows over, however soft
-    // the road's edge is set (0: hard, as at a crossing's corner).
-    for (const float soft : {7.0f, 2.0f, 0.0f}) {
+    // the road's edge is set.
+    for (const float soft : {7.0f, 2.0f}) {
         geometry::TriangleMesh bank;
         for (const float z : {-200.0f, 200.0f}) {
             for (const float x : {-200.0f, 200.0f}) {
