@@ -100,10 +100,14 @@ def main():
 
             wet = lambda passes: sum(ms for name, ms in passes.items() if "water" in name.lower())
             parts = [("obstacles", 1), ("made_up_waves", 2), ("chop_slopes", 4), ("shadows", 8), ("caustics", 16), ("own_colour", 32), ("froth", 64),
-                     ("whitecaps", 128), ("sky_mirror", 256), ("lamps", 512), ("air", 1024), ("all_parts", 2047)]
+                     ("whitecaps", 128), ("sky_mirror", 256), ("lamps", 512), ("air", 1024), ("all_parts", 2047), ("hiding", 2048)]
+            if os.environ.get("MC_PARTS"):  # (only these)
+                parts = [p for p in parts if p[0] in os.environ["MC_PARTS"].split()]
             offs = [("screen_ray", "screen_space_reflections"), ("voxel_cone", "reflections"), ("glossy", "glossy_reflections"),
                     ("planar_water", "planar_water"), ("planar_all", "planar_reflections"), ("chop", "water_chop"), ("ripples", "water_ripples"),
                     ("breakers", "water_breakers"), ("shoaling", "water_shoaling"), ("wet_shores", "wet_shores"), ("particles", "particles"), ("clouds", "clouds")]
+            if os.environ.get("MC_PARTS"):
+                offs = [p for p in offs if p[0] in os.environ["MC_PARTS"].split()]
             for name, eye, look in views:
                 tool("set_camera", {"position": [round(v, 2) for v in eye], "look_at": [round(v, 2) for v in look]})
                 if not os.environ.get("MC_QUICK"):  # (to try the script out)
