@@ -150,19 +150,20 @@ public:
     // A river drawn from wide to narrow in a step (a recipe's is laid as wide as a lake's walls reach where it runs into
     // it, 19 m from 11 a metre before) has its current's streaks drawn out into a line from bank to bank there (PC
     // water_meet1). It narrows k_width_ease metres a metre instead, as far as `ground` beside it stands over the water
-    // all the way out and hides what is laid under it; never from a waterfall's lip to where its sheet comes down. Its
-    // own points all stay, k_max_water_points at most. Whether it changed any of `path`.
+    // all the way out and hides what is laid under it; never from a waterfall's lip to where its sheet comes down nor
+    // about a sharp bend. Its own points all stay, k_max_water_points at most. Whether it changed any of `path`.
     static bool ease_widths(std::vector<world::RiverPoint>& path, const Ground& ground);
     static constexpr double k_width_ease = 0.35;
     static constexpr double k_ease_jump = 1.0; // metres narrower in a step, less is left
     static constexpr double k_ease_look = 0.5; // metres from look to look out at the ground beside it
     static constexpr double k_ease_most = 40.0; // metres wider than its own, at most
+    static constexpr double k_ease_bend = 0.985; // the cosine of a sharp bend's turn (10 degrees)
     // Whether any of its stretches goes from wide to narrow, or back, in such a step.
     static bool steps_in_width(std::span<const world::RiverPoint> path);
 
     // Follows the scene's water (bodies that changed made again).
     void update(std::span<const world::Water> water, const Ground& ground = {});
-    // The water as last drawn: the scene's, its rivers met with the still water they end in (meet_still).
+    // The water as last met: the scene's, its rivers met with the still water they end in (meet_still).
     std::span<const world::Water> met() const { return m_met ? std::span<const world::Water>(*m_met) : std::span<const world::Water>(m_seen); }
     // And as it is drawn: a river's sudden widths eased too (its points are then no more the scene's).
     std::span<const world::Water> laid() const { return m_eased ? std::span<const world::Water>(*m_eased) : met(); }
@@ -269,6 +270,7 @@ private:
     static constexpr usize k_looks_again = 256;
     std::vector<Look> m_looked;
     usize m_look_next = 0;
+    bool m_grounded = false; // laid by any ground
     bool m_built = false;
     std::optional<Cut> m_cut;
     u64 m_version = 0;

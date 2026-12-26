@@ -7458,7 +7458,8 @@ off; and where a river goes from wide to narrow in a step, as a recipe's does
 where it runs into its lake, it is drawn narrowing 0.35 m a metre, as far as
 the ground beside it stands over the water and hides it (looked at again a
 part a frame, so digging a bank away takes the water back) and never from a
-waterfall's lip to where its sheet comes down, `ease_widths`: its current's streaks were drawn out into a line
+waterfall's lip to where its sheet comes down nor about a sharp bend,
+`ease_widths`: its current's streaks were drawn out into a line
 from bank to bank), the river's mouth (W4c,
 `WaterMeshes::river_plume`): from its last point that runs (below a fall
 into the water, the fall's foot: the fall is drawn as one) its current is
