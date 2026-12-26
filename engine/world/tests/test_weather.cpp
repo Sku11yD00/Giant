@@ -994,6 +994,31 @@ GIANT_TEST("weather: dust hides what is far, dims and colours the sun, and rain 
     const WeatherLight clear = weather_light(l, *weather_preset("clear")), dusty = weather_light(l, storm);
     GIANT_CHECK(lum(dusty.sun_light) < 0.35f * lum(clear.sun_light) && dusty.gloom > 0.3f);
     GIANT_CHECK(dusty.sun_light.z / dusty.sun_light.x < 0.7f * clear.sun_light.z / clear.sun_light.x && dusty.sky_light.x > dusty.sky_light.z);
+    // Never lighter all round for it, at any sun, under clouds, whatever its colour.
+    for (const float sun : {3.0f, 10.0f, 30.0f, 60.0f, 90.0f}) {
+        for (const float cover : {0.0f, 1.0f}) {
+            for (const Vec3 color : {Vec3{0.72f, 0.5f, 0.29f}, Vec3{1.0f, 1.0f, 1.0f}}) {
+                Weather w = *weather_preset("clear");
+                w.cloud_cover = cover;
+                w.cloud_density = 1.0f;
+                w.dust_color = color;
+                l.sun_elevation_degrees = sun;
+                const auto total = [&](float dust) {
+                    w.dust = dust;
+                    const WeatherLight got = weather_light(l, w);
+                    return lum(got.sun_light) * std::sin(degrees_to_radians(sun)) + lum(got.sky_light) * 3.14159f;
+                };
+                const float none = total(0.0f);
+                for (const float dust : {0.2f, 0.5f, 1.0f}) GIANT_CHECK(total(dust) <= none * 1.001f);
+            }
+        }
+    }
+    l.sun_elevation_degrees = 45.0f;
+    // Over it the sun is as without it.
+    const WeatherLight above = weather_light(l, storm, std::nullopt, 0.0f, 4000.0f);
+    Weather without = storm;
+    without.dust = 0.0f;
+    GIANT_CHECK(lum(above.sun_light) > 0.98f * lum(weather_light(l, without).sun_light) && above.gloom < 0.03f);
     // Blended, saved, checked; a zone may have it.
     const Weather half = blend(*weather_preset("clear"), storm, 0.5f);
     GIANT_CHECK(std::fabs(half.dust - 0.5f * storm.dust) < 1e-6f);

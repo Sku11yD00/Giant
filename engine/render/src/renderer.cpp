@@ -7041,7 +7041,7 @@ void Renderer::render(rhi::CommandList& cmd, rhi::TextureHandle target, const Fr
     // The weather's cover map reads the voxel world too.
     const bool weather_cover = frame.sky.on && settings.weather_cover && settings.voxel_world &&
                                (frame.sky.rain > 0.0f || frame.sky.snow > 0.0f || frame.sky.wetness > 0.0f ||
-                                frame.sky.snow_cover > 0.0f || frame.sky.zone_count > 0u);
+                                frame.sky.snow_cover > 0.0f || frame.sky.dust_blown > 0.0f || frame.sky.zone_count > 0u);
     if (far_field || m_gi_on || settings.debug_view == DebugView::voxels || weather_cover) {
         m_voxel_levels.resize(m_voxels->levels());
         m_voxels->write_levels(m_voxel_levels.data(), frame.view.position);

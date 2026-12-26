@@ -1215,8 +1215,8 @@ void AudioState::set_weather(const world::Weather* shown, const world::Ground& g
     float thin = 1.0f;
     if (shown != nullptr) {
         const world::Falling f = world::falling(*shown);
-        // Wet air and what falls through it take the highs: rain a little, snow more, thick fog too.
-        air += 1.0f * unit(f.rain) + 2.0f * unit(f.snow) + 1.0f * unit(shown->fog_density);
+        // Wet air and what falls through it take the highs: rain a little, snow more, thick fog and dust too.
+        air += 1.0f * unit(f.rain) + 2.0f * unit(f.snow) + 1.0f * unit(shown->fog_density) + 1.0f * unit(shown->dust);
         rain = unit(f.rain);
         // Rain falls from the clouds' base down: none heard in the deck or over it (a flight up
         // through a storm kept the downpour's hiss to space; the stress probe's heights).

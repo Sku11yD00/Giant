@@ -1141,7 +1141,7 @@ struct SkyParams {
     u32 zone_count;
     u32 zone_clouds; // 1: cloud somewhere
     float outside_ice;
-    u32 zone_dust; // 1: dust in one of the zones
+    u32 zone_dust; // 0: no dust in or outside them; bit 0: some, bits 8 to 15: the share of the fog outside
     float outside_cloud_cover;
     float outside_cloud_density;
     float outside_wetness;

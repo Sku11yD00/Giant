@@ -52,6 +52,11 @@ GIANT_TEST("sky zones: packed from the camera, in their order; none is none") {
     sky.zones[0].x = sky.zones[1].x = sky.zones[2].x = 0.0;
     fill_sky_zones(p, sky, {});
     GIANT_CHECK(p.zone_clouds == 1 && p.zones[2].cloud_cover == 0.9f);
+    sky.outside.dust = 1.0f;
+    fill_sky_zones(p, sky, {});
+    GIANT_CHECK(p.zone_dust == (sky.outside.fog_density > 0.0f ? 0xff01u : 0u)); // (a storm outside, seen from a clear zone)
+    sky.outside.dust = 0.0f;
+    fill_sky_zones(p, sky, {});
     // Dust is a share of a fog: none without one, whatever comes in held.
     GIANT_CHECK(p.zone_dust == 0);
     sky.zones[1].here.dust = 0.5f;

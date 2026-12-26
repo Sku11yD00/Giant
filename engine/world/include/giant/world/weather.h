@@ -73,9 +73,10 @@ inline constexpr float k_twilight_ends = -6.0f; // degrees: none of it from here
 // (a shut deck: snow and sky are one brightness there, and a meter has it all mid grey).
 inline constexpr float k_snow_lift_clear = 1.4f;
 inline constexpr float k_snow_lift = 1.8f;
-// (`snow_cover`: the ground's, 0 to 1, as weather_ground keeps it.)
+// (`snow_cover`: the ground's, 0 to 1, as weather_ground keeps it. `height`: metres over the weather's
+// ground level: up there the dust is below.)
 WeatherLight weather_light(const Lighting& lighting, const Weather& weather,
-                           std::optional<float> daylight = std::nullopt, float snow_cover = 0.0f);
+                           std::optional<float> daylight = std::nullopt, float snow_cover = 0.0f, float height = 0.0f);
 
 // What falls: rain and snow, each 0 to 1 (together the precipitation),
 // split by temperature (all snow at -1 degrees and below, all rain at 2
@@ -107,11 +108,12 @@ struct SnowHaze {
 SnowHaze snow_haze(const Weather& w, float snow_cover);
 
 // Dust and sand in the air (Weather::dust) as fog, densest at the ground, halving every k_dust_half
-// metres: a density a metre (0.026 at 1: sight about 120 m), less in rain.
+// metres: a density a metre (0.026 at 1: sight about 115 m), less in rain.
 inline constexpr float k_dust_half = 350.0f;
 float dust_density(const Weather& w);
-// How much of the sun's light comes straight through it, by its height (the rest is the dusty air's glow).
-float dust_sun_share(const Weather& w, float sun_elevation_degrees);
+// How much of the sun's light comes straight through it, by its height, `height` metres over the
+// ground level (the rest is the dusty air's glow).
+float dust_sun_share(const Weather& w, float sun_elevation_degrees, float height = 0.0f);
 
 // The ground under the weather: how wet it is and how much snow lies, 0 to 1.
 struct Ground {

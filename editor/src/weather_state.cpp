@@ -393,10 +393,10 @@ float snow_in_view(float snow_cover, float shelter, bool drawn) {
 }
 
 render::Lighting weather_lighting(const world::Lighting& lighting, const std::optional<world::Weather>& weather,
-                                  std::optional<float> daylight, float snow_cover) {
+                                  std::optional<float> daylight, float snow_cover, float height) {
     render::Lighting out = scene_lighting(lighting, daylight);
     if (weather) {
-        const world::WeatherLight w = world::weather_light(lighting, *weather, daylight, snow_cover);
+        const world::WeatherLight w = world::weather_light(lighting, *weather, daylight, snow_cover, height);
         out.sun_light = w.sun_light;
         out.sky_light = w.sky_light;
         out.ground_light = w.ground_light;
@@ -506,7 +506,10 @@ void weather_sky_zones(render::Sky& sky, const WeatherState& weather, const DVec
             // (Its clouds evenly over a change, not as its cube.)
             to.cloud_strength = seen > 0.0f ? std::min(to.strength / seen, 1.0f) : 0.0f;
             const auto less = [seen](float& here, float outside) { here = outside + (here - outside) * seen; };
+            // (Its dust as a share of the fog there is by then.)
+            const float all = to.here.fog_density * to.here.dust, before = sky.outside.fog_density * sky.outside.dust;
             less(to.here.fog_density, sky.outside.fog_density);
+            to.here.dust = to.here.fog_density > 0.0f ? std::clamp((before + (all - before) * seen) / to.here.fog_density, 0.0f, 1.0f) : 0.0f;
             less(to.here.rest_density, sky.outside.rest_density);
             less(to.here.falling_snow, sky.outside.falling_snow);
             less(to.here.falling_rain, sky.outside.falling_rain);

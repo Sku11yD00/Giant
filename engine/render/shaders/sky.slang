@@ -269,7 +269,9 @@ void cs_sky_ambient(uint tid : SV_GroupIndex) {
     const float3 sun_on_ground = s.sun_light * max(s.sun_direction.y, 0.0);
     const float deck_value = dot(clear + sun_on_ground * (0.5 * (1.0 - shade)), lum) / k_pi_sky;
     const float3 deck = float3(deck_value, deck_value, deck_value);
-    const float3 from_above = lerp(clear, deck * k_pi_sky, clouded);
+    // (Through dust all of it comes in the dust's colour.)
+    const float dust = dust_overhead(s);
+    const float3 from_above = dusty(s, lerp(clear, deck * k_pi_sky, clouded), dust);
     const float3 ground = lerp(s.ground_light, (sun_on_ground * shade + from_above) * (k_ground_albedo / k_pi_sky), day);
     // Projected.
     float3 c0 = float3(0.0, 0.0, 0.0);
@@ -287,7 +289,7 @@ void cs_sky_ambient(uint tid : SV_GroupIndex) {
         const float sin_t = sqrt(saturate(1.0 - cos_t * cos_t));
         const float phi = 2.0 * k_pi_sky * (float(k % around) + 0.5) / float(around);
         const float3 d = float3(sin_t * cos(phi), cos_t, sin_t * sin(phi));
-        const float3 sky = lerp(s.sky_light, lerp(sample_sky(s, d), deck, clouded), day);
+        const float3 sky = lerp(s.sky_light, dusty(s, lerp(sample_sky(s, d), deck, clouded), dust), day);
         const float3 l = (cos_t > 0.0 ? sky : ground) * solid;
         c0 += l * sh_basis(d, 0u);
         c1 += l * sh_basis(d, 1u);
@@ -837,6 +839,7 @@ struct AirAlong {
     bool fog_on;
     float3 fog;      // the fog's colour along the ray
     float3 fog_shade; // and in a storm's shade
+    float bank_dust; // how much of a bank of it is dust
     float3 sky;      // the sky's light along the ray
     float3 rate_r;   // Rayleigh's and the haze's extinction a metre at the camera's height
     float rate_m;
@@ -880,8 +883,10 @@ AirAlong air_along(Sky s, float3 dir) {
     AirAlong a;
     a.on = (s.atmosphere & 2u) != 0u;
     a.fog_on = s.fog_density > 0.0;
-    a.fog = a.fog_on ? fog_color(s, dir) : float3(0.0, 0.0, 0.0);
-    a.fog_shade = a.fog_on ? fog_shade_color(s, dir) : float3(0.0, 0.0, 0.0);
+    const float2 dust = a.fog_on ? fog_dust(s, dir) : float2(0.0, 0.0);
+    a.fog = a.fog_on ? fog_color(s, dir, dust.x) : float3(0.0, 0.0, 0.0);
+    a.fog_shade = a.fog_on ? fog_shade_color(s, dir, dust.x) : float3(0.0, 0.0, 0.0);
+    a.bank_dust = dust.y;
     a.sky = float3(0.0, 0.0, 0.0);
     a.rate_r = float3(0.0, 0.0, 0.0);
     a.rate_m = 0.0;
@@ -977,7 +982,7 @@ float3 through_air(Sky s, AirAlong a, float3 in_light, float t) {
         const float3 fog = fog_along(s, a.dir, reach);
         const float through = fog.x;
         const float lit = fog_lit_to(a, reach, through);
-        seen = seen * through + fog_light_to(s, a.dir, fog, a.fog) * lit + a.fog_shade * ((1.0 - lit) * (1.0 - through));
+        seen = seen * through + fog_light_to(s, a.dir, fog, a.fog, a.bank_dust) * lit + a.fog_shade * ((1.0 - lit) * (1.0 - through));
     }
     return seen;
 }

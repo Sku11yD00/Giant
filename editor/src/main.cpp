@@ -1302,7 +1302,8 @@ int run(const Options& options) {
         // The sun (or at night the moon) where the clock puts it.
         const editor::ClockLight lit = editor::clock_light(state.scene.lighting, time_of_day.shown());
         input.lighting = editor::weather_lighting(lit.lighting, weather.shown(), lit.daylight,
-            editor::snow_in_view(weather.ground().snow_cover, weather_cover, state.render_settings.wet_surfaces));
+            editor::snow_in_view(weather.ground().snow_cover, weather_cover, state.render_settings.wet_surfaces),
+            weather.shown() ? static_cast<float>(input.view.position.y) - weather.shown()->ground_level : 0.0f);
         input.sky = editor::weather_sky(lit.lighting, weather.shown(), weather.cloud_offset(), weather.ground(),
                                         weather.time());
         editor::weather_sky_zones(input.sky, weather, input.view.position);

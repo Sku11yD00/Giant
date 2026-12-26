@@ -114,7 +114,7 @@ float3 clouded_sky(Sky s, float3 clear, float3 overhead) {
     const float clouded = (s.flags & 1u) != 0u ? saturate(s.cloud_cover) : 0.0;
     // (By night the table is the night sky's flat light, and the clouds drawn are k_night_glow_clouded of it.)
     const float grey = dot(overhead, float3(0.2126, 0.7152, 0.0722)) * lerp(1.0, k_night_glow_clouded, sky_night(s));
-    return lerp(clear, float3(grey, grey, grey), clouded);
+    return dusty(s, lerp(clear, float3(grey, grey, grey), clouded), dust_overhead(s));
 }
 // The water's edge: its surface (mirror, glint, foam) fades into the bed over the last few centimetres, the
 // line lapping in and out, so it is no hard line along the ground's triangles (PC 12-17: "stylized" edges).

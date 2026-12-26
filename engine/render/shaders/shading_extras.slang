@@ -446,7 +446,8 @@ float3 clouds_and_fog(Sky s, float3 color, float3 dir, float distance, uint2 pix
     const Air air = aerial_at(s, pixel, distance < 1.0e30 ? distance : 0.0);
     color = color * air.through + air.light;
     const float air_through = (air.through.r + air.through.g + air.through.b) * (1.0 / 3.0);
-    const float3 fog = fog_color(s, dir);
+    const float2 dust = fog_dust(s, dir);
+    const float3 fog = fog_color(s, dir, dust.x);
     // The light in the air (fog_light.slang): the fog within its reach is
     // darker by the share of it the sun does not reach (light shafts), and
     // the lamps' and the dust's light is added over it all.
@@ -473,11 +474,11 @@ float3 clouds_and_fog(Sky s, float3 color, float3 dir, float distance, uint2 pix
         reach_t = shaded ? zone_fog_at(s, uv, dir, reach).x : 1.0;
         const float3 seen = zone_fog_at(s, uv, dir, distance);
         t = seen.x;
-        fog_light = fog_light_to(s, dir, seen, fog);
+        fog_light = fog_light_to(s, dir, seen, fog, dust.y);
     }
     color = color * t + max(fog_light - fog * (shade * (1.0 - reach_t)), float3(0.0, 0.0, 0.0)) * fog_lit;
     if (fog_lit < 0.9999 && t < 0.9999) {
-        color += fog_shade_color(s, dir) * ((1.0 - t) * (1.0 - fog_lit));
+        color += fog_shade_color(s, dir, dust.x) * ((1.0 - t) * (1.0 - fog_lit));
     }
     through = air_through * t;
     cloud_through = cloud.a;
