@@ -3184,6 +3184,7 @@ DirectSpread ps_direct_spread(float4 position : SV_Position) {
 // cell's middle 40 % so they never cross into the next: no neighbour is read.
 static const float k_print_cell = 0.07;  // metres
 static const float k_spot_cell = 0.012;
+static const float k_grain_cell = 0.0015; // metres: a grain of dust's cell on glass
 static const float k_ridge = 0.00045;    // metres between a print's ridges
 static const float k_held = 0.6;         // metres: under this bounding radius it is held (a cup), prints many
 
@@ -3305,8 +3306,20 @@ GlassWear glass_wear(Extras e, Hit s, float footprint, GlassWeather weather) {
     // Dust: a dry film, grains of a millimetre or two up close, heaviest on faces turned up, patchy.
     float dust = 0.0;
     if (amount.z > 0.0) {
-        const float grains = lerp(0.6, smoothstep(0.35, 0.75, grime_noise(q * 700.0, wrap, 31u)) * 1.2,
-                                  saturate(0.0015 / max(footprint, 1e-6) - 0.5));
+        // (Round grains, one in a 1.5 mm cell, 0.3 to 0.7 mm across, over a faint film: a value
+        // noise cut at a level showed square blotches up close.)
+        const float fine = saturate(0.0005 / max(footprint, 1e-6) - 0.5); // (gone before a pixel is a grain wide)
+        float grain = 0.0;
+        if (fine > 0.0) {
+            const int3 c = int3(floor(q / k_grain_cell));
+            const float4 h = wear_hash(c, 31u);
+            const float3 to_grain = q - (float3(c) + 0.3 + 0.4 * h.xyz) * k_grain_cell;
+            if (abs(dot(to_grain, nl)) < 0.15 * k_grain_cell) {
+                const float r = length(across_surface(to_grain, nl)) / (k_grain_cell * (0.1 + 0.13 * h.w));
+                grain = 1.0 - smoothstep(0.5, 1.0, r);
+            }
+        }
+        const float grains = lerp(0.6, 0.35 + 2.2 * grain, fine);
         dust = amount.z * (0.3 + 0.7 * saturate(s.n.y)) * (0.4 + grime_noise(q * 3.0, wrap, 32u)) * grains;
     }
     // Spots: dried drops, a chalky rim and a faint middle, 2.4 to 6.8 mm across.
@@ -3379,8 +3392,9 @@ GlassWear glass_wear(Extras e, Hit s, float footprint, GlassWeather weather) {
     // Frost: feathered crystals over patches that close up as it grows, then all of it.
     float frost = 0.0;
     if (weather.frost > 0.0) {
-        const float patches = grime_noise(q * 14.0, wrap, 61u);
-        const float cover = saturate((patches + weather.frost * 1.4 - 1.0) * 4.0);
+        // (Two scales mixed, softly edged: one scale cut sharply drew square patches.)
+        const float patches = 0.65 * grime_noise(q * 14.0, wrap, 61u) + 0.35 * grime_noise(q * 37.0, wrap, 63u);
+        const float cover = smoothstep(0.0, 0.35, patches + weather.frost * 1.2 - 0.9);
         const float crystals = lerp(0.6, grime_noise(q * 600.0, wrap, 62u), saturate(0.002 / max(footprint, 1e-6) - 0.5));
         frost = cover * (0.55 + 0.45 * crystals);
     }
