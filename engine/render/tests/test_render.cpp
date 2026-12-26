@@ -5193,7 +5193,7 @@ GIANT_TEST("render: d3d12 on a road rain gathers in its tracks, sides and holes,
             const auto sampled = draw(0.0f, snow, 0.0f, 0.0f, 1.0f);
             // (Paler than the brightest beside it without: a tick, not a softened side of a track.)
             int ticks = 0;
-            for (u32 y = k_h / 2; y + 1 < k_h; ++y) {
+            for (u32 y = k_h / 5; y + 1 < k_h; ++y) { // (from some 100 m off, metres of road a pixel, to right below)
                 for (u32 x = 1; x + 1 < k_w; ++x) {
                     int brightest = 0;
                     for (u32 q = y - 1; q <= y + 1; ++q) {
@@ -5251,14 +5251,19 @@ GIANT_TEST("render: d3d12 on a road rain gathers in its tracks, sides and holes,
     frame.view.position = {0.0, 1.5, -7.0};
     frame.view.orientation = quat_from_axis_angle({0.0f, 1.0f, 0.0f}, 3.1415927f) * quat_from_axis_angle({1.0f, 0.0f, 0.0f}, -0.21f);
     frame.view.vertical_fov_degrees = 25.0f;
+    long shade = 0; // how much darker the hole made the picture, all told
     const auto darker = [&](float wet, float snow) {
         frame.decals = decals;
         const auto holed = draw(wet, snow, 0.0f, 0.0f, 0.0f);
         frame.decals = {};
         const auto whole = draw(wet, snow, 0.0f, 0.0f, 0.0f);
         int n = 0;
+        shade = 0;
         for (u32 y = 0; y < k_h; ++y) {
-            for (u32 x = 0; x < k_w; ++x) n += level(holed, x, y) * 10 < level(whole, x, y) * 7 ? 1 : 0;
+            for (u32 x = 0; x < k_w; ++x) {
+                n += level(holed, x, y) * 10 < level(whole, x, y) * 7 ? 1 : 0;
+                shade += std::max(level(whole, x, y) - level(holed, x, y), 0);
+            }
         }
         return n;
     };
@@ -5268,8 +5273,8 @@ GIANT_TEST("render: d3d12 on a road rain gathers in its tracks, sides and holes,
     // A crater 2 m deep the snow only lines: its walls still shade its floor.
     decals[0].depth = 2.0f;
     const int crater_dark = darker(0.0f, 1.0f);
-    std::printf("road hole seen shallowly: dark on the bare road %d pixels, under deep snow %d, on soaked ground %d; a crater from above %d\n",
-                bare_dark, buried_dark, soaked_dark, crater_dark);
+    std::printf("road hole seen shallowly: dark on the bare road %d pixels, under deep snow %d, on soaked ground %d; a crater from above %d, %ld darker\n",
+                bare_dark, buried_dark, soaked_dark, crater_dark, shade);
     GIANT_CHECK(bare_dark > 100);
     GIANT_CHECK(buried_dark < 5 && soaked_dark < 5);
     GIANT_CHECK(crater_dark > 100);
@@ -9032,21 +9037,27 @@ GIANT_TEST("render: d3d12 a laid instance a few centimetres under the ground's t
         instances[1].mesh = renderer->add_mesh(geometry::build_clusters(bank));
         GIANT_CHECK(instances[1].mesh != k_no_mesh);
         instances[1].scale = {1.0f, 1.0f, 1.0f};
-        instances[1].position = {0.0, -0.03, 0.0};
+        // (15 cm under: drawn over the ground from some way off, and well in its shadow.)
+        instances[1].position = {0.0, -0.15, 0.0};
         frame.settings.shadows = false;
         const auto lit = draw();
         frame.settings.shadows = true;
+        for (int i = 0; i < 12; ++i) draw(); // (the shadows' pages are asked for, read back and drawn)
         const auto shadowed = draw();
+        GIANT_CHECK(renderer->last_stats().shadows && renderer->last_stats().shadow_waiting == 0);
         GIANT_CHECK(lit.size() == size && shadowed.size() == size);
         if (lit.size() != size || shadowed.size() != size) continue;
         long with = 0, without = 0;
+        int seen = 0;
         for (usize i = size / 2; i < size; i += 4) {
+            if (int{lit[i]} <= int{lit[i + 1]} * 3 / 2 + 10) continue; // (the ground over it)
+            ++seen;
             without += lit[i];
             with += shadowed[i];
         }
-        std::printf("laid: a bank under the ground's edge, softness %.0f of 7: red %ld lit, %ld with shadows on\n",
-                    static_cast<double>(soft), without, with);
-        GIANT_CHECK(without > 0 && with * 100 > without * 95);
+        std::printf("laid: a bank under the ground's edge, softness %.0f of 7: %d pixels of it, red %ld lit, %ld with shadows on\n",
+                    static_cast<double>(soft), seen, without, with);
+        GIANT_CHECK(seen > 100 && with * 100 > without * 95);
     }
     GIANT_CHECK(!device->device_lost());
     GIANT_CHECK(device->validation_errors() == 0);
