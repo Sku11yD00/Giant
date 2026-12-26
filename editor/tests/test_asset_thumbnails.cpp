@@ -4,7 +4,9 @@
 #include "giant_test.h"
 #include "gltf_test_files.h"
 
+#include <atomic>
 #include <chrono>
+#include <cstring>
 #include <limits>
 #include <filesystem>
 #include <fstream>
@@ -57,6 +59,33 @@ std::vector<u8> tga(u16 w, u16 h) {
         }
     }
     return out;
+}
+
+// A unit square of `side` by `side` quads, no material.
+std::vector<u8> sheet_glb(u32 side) {
+    std::vector<float> points;
+    std::vector<u32> indices;
+    for (u32 y = 0; y <= side; ++y) {
+        for (u32 x = 0; x <= side; ++x) {
+            points.insert(points.end(), {static_cast<float>(x) / static_cast<float>(side), static_cast<float>(y) / static_cast<float>(side), 0.0f});
+            if (x == side || y == side) continue;
+            const u32 a = y * (side + 1) + x;
+            indices.insert(indices.end(), {a, a + 1, a + side + 2, a, a + side + 2, a + side + 1});
+        }
+    }
+    std::vector<u8> bin(points.size() * 4 + indices.size() * 4);
+    std::memcpy(bin.data(), points.data(), points.size() * 4);
+    std::memcpy(bin.data() + points.size() * 4, indices.data(), indices.size() * 4);
+    const std::string at = std::to_string(points.size() * 4);
+    return geometry::testing::make_glb(
+        R"({"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"mesh":0}],)"
+        R"("meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1}]}],)"
+        R"("buffers":[{"byteLength":)" + std::to_string(bin.size()) + R"(}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":)" + at +
+            R"(},{"buffer":0,"byteOffset":)" + at + R"(,"byteLength":)" + std::to_string(indices.size() * 4) +
+            R"(}],"accessors":[{"bufferView":0,"componentType":5126,"count":)" + std::to_string(points.size() / 3) +
+            R"(,"type":"VEC3","min":[0,0,0],"max":[1,1,0]},{"bufferView":1,"componentType":5125,"count":)" + std::to_string(indices.size()) +
+            R"(,"type":"SCALAR"}]})",
+        bin);
 }
 
 const u8* texel(const Thumbnail& t, u32 x, u32 y) { return &t.rgba[(static_cast<usize>(y) * t.side + x) * 4]; }
@@ -166,6 +195,94 @@ GIANT_TEST("thumbnails: made on the worker for models and images, kept on disk a
         thumbs.finish(); // (none can be read: all fail, nothing hangs)
         GIANT_CHECK(thumbs.made() == 0);
     }
+    std::filesystem::remove_all(dir);
+}
+
+GIANT_TEST("thumbnails: a tree in parts is drawn whole, each part of its own material where it stands") {
+    const std::filesystem::path dir = test_folder();
+    write(dir / "quad.glb", geometry::testing::two_material_quad("normal.png"));
+    const auto text = [&](const char* name, const std::string& lines) { std::ofstream(dir / name) << "assembly 1\n" << lines; };
+    const std::string parts = "part stem quad.glb paint\npart leaf quad.glb rust\n"; // white, and violet
+    text("tree.assembly", parts + "place stem 0 0 0 0 0 0 1 1 1 1\nplace leaf 0 3 0 0 0 0 1 1 1 1\n");
+    std::string error;
+    const std::optional<Thumbnail> t = assembly_thumbnail(dir / "tree.assembly", error);
+    GIANT_CHECK(t && t->side == k_thumbnail_side);
+    if (!t) return;
+    // The leaf at the top, the stem at the foot, nothing between them.
+    u32 violet_top = 0, white_foot = 0, middle = 0;
+    for (u32 y = 0; y < t->side; ++y) {
+        for (u32 x = 0; x < t->side; ++x) {
+            const u8* p = texel(*t, x, y);
+            if (p[3] < 255) continue;
+            const bool violet = p[2] > p[1] + 40, white = p[2] <= p[1] + 40;
+            if (y < t->side / 3) violet_top += violet ? 1u : 0u, middle += white ? 1u : 0u;
+            else if (y > t->side * 2 / 3) white_foot += white ? 1u : 0u, middle += violet ? 1u : 0u;
+            else ++middle;
+        }
+    }
+    GIANT_CHECK(violet_top > 200 && white_foot > 100 && middle == 0);
+
+    // A crown of very many: still a picture (thinned, not refused), and the worker makes it for its kind.
+    std::string crown = parts + "place stem 0 0 0 0 0 0 1 1 1 1\n";
+    for (int i = 0; i < 10000; ++i) {
+        crown += "place leaf " + std::to_string(i % 27 - 13) + " " + std::to_string(i / 27 % 27 + 2) + " " + std::to_string(i / 729 % 27) + " 0 0 0 1 1 1 1\n";
+    }
+    text("crown.assembly", crown);
+    const AssetEntry entry{"crown.assembly", 0, 0, 0, 100, 1};
+    Thumbnails thumbs(nullptr, {});
+    GIANT_CHECK(thumbs.has_maker("assembly") && thumbs.get(dir, entry, "assembly").texture == 0);
+    thumbs.finish();
+    GIANT_CHECK(thumbs.picture(dir, entry) != nullptr && texel(*thumbs.picture(dir, entry), 64, 50)[3] == 255);
+
+    // A mesh of many triangles at many places passes the limit: thinned, the crown still covered, the stem whole.
+    write(dir / "sheet.glb", sheet_glb(60));
+    std::string wood = "part stem quad.glb rust\npart leaf sheet.glb\nplace stem 0 0 0 0 0 0 1 6 6 6\n";
+    for (int i = 0; i < 1200; ++i) wood += "place leaf " + std::to_string(i % 6) + " " + std::to_string(6 + i / 6 % 6) + " 0 0 0 0 1 1 1 1\n";
+    text("wood.assembly", wood); // 8.6 million
+    const std::optional<Thumbnail> thin = assembly_thumbnail(dir / "wood.assembly", error);
+    GIANT_CHECK(thin.has_value());
+    if (thin) {
+        u32 covered = 0;
+        for (u32 i = 0; i < k_thumbnail_side * k_thumbnail_side; ++i) covered += thin->rgba[i * 4 + 3] == 255 ? 1u : 0u;
+        GIANT_CHECK(covered > 3000 && texel(*thin, 64, 90)[3] == 255 && texel(*thin, 64, 127)[3] == 0);
+    }
+
+    // Its picture on disk is another once a part's file is; told to stop, it does; nothing placed is no picture.
+    const u64 stamp = assembly_stamp(dir / "tree.assembly");
+    GIANT_CHECK(stamp == assembly_stamp(dir / "tree.assembly"));
+    std::vector<u8> longer = geometry::testing::two_material_quad("another_normal.png");
+    write(dir / "quad.glb", longer);
+    GIANT_CHECK(stamp != assembly_stamp(dir / "tree.assembly"));
+    const std::atomic<bool> stop{true};
+    GIANT_CHECK(!assembly_thumbnail(dir / "tree.assembly", error, &stop));
+    text("bare.assembly", parts);
+    GIANT_CHECK(!assembly_thumbnail(dir / "bare.assembly", error) && error == "nothing is placed");
+    // Only files beside it or under it.
+    text("out.assembly", "part stem ../quad.glb\nplace stem 0 0 0 0 0 0 1 1 1 1\n");
+    GIANT_CHECK(!assembly_thumbnail(dir / "out.assembly", error) && error.find("beside") != std::string::npos);
+
+    // One whose part was still on its way: tried again while it is in sight, a few times.
+    text("late.assembly", "part stem late.glb\nplace stem 0 0 0 0 0 0 1 1 1 1\n");
+    const AssetEntry late{"late.assembly", 0, 0, 0, 90, 1};
+    (void)thumbs.get(dir, late, "assembly");
+    thumbs.finish();
+    GIANT_CHECK(thumbs.picture(dir, late) == nullptr);
+    write(dir / "late.glb", longer);
+    for (u64 i = 0; i < Thumbnails::k_retry_frames; ++i) {
+        thumbs.new_frame();
+        (void)thumbs.get(dir, late, "assembly");
+    }
+    thumbs.finish();
+    GIANT_CHECK(thumbs.picture(dir, late) != nullptr);
+
+    // Ones that cannot be read: why, and no picture.
+    text("lost.assembly", "part stem nowhere.glb\nplace stem 0 0 0 0 0 0 1 1 1 1\n");
+    GIANT_CHECK(!assembly_thumbnail(dir / "lost.assembly", error) && error.find("nowhere.glb") != std::string::npos);
+    text("wrong.assembly", "place nothing 0\n");
+    error.clear();
+    GIANT_CHECK(!assembly_thumbnail(dir / "wrong.assembly", error) && !error.empty());
+    error.clear();
+    GIANT_CHECK(!assembly_thumbnail(dir / "none.assembly", error) && !error.empty());
     std::filesystem::remove_all(dir);
 }
 
