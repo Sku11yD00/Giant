@@ -246,10 +246,11 @@ struct Fixture {
         u64 n = 0;
         const auto began = std::chrono::steady_clock::now();
         while (exporter.taking_frames() && n < most) {
-            const u64 taken = exporter.taken();
+            const u64 taken = exporter.taken(), waits = exporter.waits();
             frame();
-            // (Held still for the workers: loop frames are not counted, only a minute in all.)
-            if (exporter.taken() == taken && exporter.held() == CutsceneExport::k_frames_in_flight &&
+            // (Held still for the workers, or while one readies the folder: loop frames are not counted, only a minute
+            // in all. On a busy machine a hundred thousand of them pass before a worker has its turn.)
+            if (exporter.taken() == taken && (exporter.held() == CutsceneExport::k_frames_in_flight || exporter.waits() != waits) &&
                 std::chrono::steady_clock::now() - began < std::chrono::seconds(60)) {
                 std::this_thread::sleep_for(std::chrono::microseconds(100));
                 continue;
