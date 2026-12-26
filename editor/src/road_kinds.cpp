@@ -274,6 +274,16 @@ void add_path_kind(EditorState& state, const std::shared_ptr<RoadList>& list, wo
         const world::RecipeStep* s = list->step(i);
         return PlacedCommand{"set_path", {{"name", list->name(i)}, {"path", s == nullptr ? Json::array() : points_json(s->path, by.x, by.z)}}};
     };
+    // (Beside it, clear of it: laid 2 m along it would be the same road.)
+    k.copy = [list](usize i, const DVec3& by) -> std::optional<PlacedCommand> {
+        const world::RecipeStep* s = list->step(i);
+        if (s == nullptr) return std::nullopt;
+        double widest = 0.0;
+        for (const world::RecipePathPoint& p : s->path) widest = std::max(widest, static_cast<double>(p.width));
+        const bool east = !s->path.empty() && std::fabs(s->path.back().x - s->path.front().x) > std::fabs(s->path.back().z - s->path.front().z);
+        const double aside = 2.0 * widest + static_cast<double>(s->falloff);
+        return PlacedCommand{"copy_path", {{"of", list->name(i)}, {"dx", by.x + (east ? 0.0 : aside)}, {"dz", by.z + (east ? aside : 0.0)}}};
+    };
     if (!state.placed.add(std::move(k))) return;
 
     const auto card = [&state, list](const char* title, const char* icon, const char* about, std::vector<std::string> settings, i32 order,
@@ -331,7 +341,8 @@ void add_prop_kind(EditorState& state, const std::shared_ptr<RoadList>& list) {
     k.name_field = "prop";
     k.turns = true;
     k.on_release = true;
-    k.count = [list] { return list->prop() ? usize{1} : usize{0}; };
+    // (Always the one: a name is looked up only among as many as there are, and which one is held is found by its name.)
+    k.count = [] { return usize{1}; };
     k.row = [list](usize) {
         if (!list->prop()) return PlacedRow{};
         const RoadList::Prop& p = *list->prop();

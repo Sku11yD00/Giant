@@ -1,5 +1,6 @@
 #include "editor_commands.h"
 #include "road_edit.h"
+#include "road_kinds.h"
 
 #include "giant/core/assert.h"
 #include "giant/core/image.h"
@@ -77,6 +78,7 @@ void register_editor_commands(ai::CommandRegistry& registry, EditorState& state)
     register_clock_commands(registry, state);
     register_road_commands(registry, state);
     register_road_edit_commands(registry, state);
+    add_road_kinds(state, registry);
     register_water_commands(registry, state);
     register_people_commands(registry, state);
     register_route_commands(registry, state);

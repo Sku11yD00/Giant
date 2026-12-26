@@ -14,8 +14,8 @@ namespace {
 
 // The commands whose work is on the ground recipe: with one waiting, the next must not go before it.
 bool of_the_recipe(std::string_view command) {
-    static constexpr std::array<std::string_view, 10> k_commands = {
-        "set_ground_recipe", "set_path",    "change_path_point", "remove_path",     "dress_road",
+    static constexpr std::array<std::string_view, 11> k_commands = {
+        "set_ground_recipe", "set_path",    "change_path_point", "remove_path", "copy_path", "dress_road",
         "bake_path",         "unbake_path", "change_road_prop",  "place_road_prop", "remove_road_prop"};
     return std::find(k_commands.begin(), k_commands.end(), command) != k_commands.end();
 }

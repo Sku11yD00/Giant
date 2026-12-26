@@ -15,6 +15,7 @@
 #include "chat.h"
 #include "details_cards.h"
 #include "ground_wait.h"
+#include "placed_things.h"
 #include "editor_layout.h"
 #include "find_anything.h"
 #include "mods.h"
@@ -440,6 +441,9 @@ struct EditorState {
     EditorLayout layout;
     // Cards other parts of the editor add to the Details panel (details_cards.h).
     DetailsCards details_cards;
+    PlacedThings placed;
+    std::optional<PlacedPick> placed_pick;
+    bool placed_markers = true;
     // Imported meshes; set by main (and tests). Entities with shape mesh
     // name a file in it.
     MeshLibrary* meshes = nullptr;

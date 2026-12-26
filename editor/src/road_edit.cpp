@@ -623,6 +623,39 @@ void register_road_edit_commands(ai::CommandRegistry& registry, EditorState& sta
              steps.erase(*k);
              return give(registry, std::move(steps), context);
          }});
+    add(registry,
+        {"copy_path",
+         "Lays another trail or road like one there is (`of`: its name), `dx` and `dz` metres along: its line, look, wear and roadside, what was "
+         "changed of its props by hand too; what was baked of it is not. `name`: the new one's. Fails with \"loading ground\" as "
+         "set_ground_recipe does. Undoable.",
+         Json{{"type", "object"}, {"additionalProperties", false}, {"required", {"of", "name", "dx", "dz"}},
+              {"properties",
+               {{"of", setting("string", "The one to copy.", {{"minLength", 1}, {"maxLength", world::k_max_recipe_name}})},
+                {"name", setting("string", "The new one's name (no other path's).", {{"minLength", 1}, {"maxLength", world::k_max_recipe_name}})},
+                {"dx", setting("number", "Metres along x.", {{"minimum", -1e6}, {"maximum", 1e6}})},
+                {"dz", setting("number", "Metres along z.", {{"minimum", -1e6}, {"maximum", 1e6}})}}}},
+         false,
+         [&registry, &state](const Json& args, CommandContext& context) {
+             std::string error;
+             const std::optional<usize> k = named_path_step(state, {{"name", args["of"]}}, error);
+             if (!k) return CommandResult::failure(error);
+             const std::string name = args["name"].get<std::string>();
+             const std::vector<std::string> names = path_names(state.scene.recipe);
+             if (std::find(names.begin(), names.end(), name) != names.end()) return CommandResult::failure("there is a path named '" + name + "' already");
+             if (state.scene.recipe.steps.size() >= world::k_max_recipe_steps) return CommandResult::failure("the ground recipe is full");
+             world::GroundRecipe one;
+             one.steps.push_back(state.scene.recipe.steps[*k]);
+             world::RecipeStep& step = one.steps[0];
+             step.name = name;
+             step.baked = {};
+             for (world::RecipePathPoint& p : step.path) {
+                 p.x += args["dx"].get<double>();
+                 p.z += args["dz"].get<double>();
+             }
+             Json steps = kept_steps_json(state.scene.recipe);
+             steps.push_back(std::move(Json::parse(world::save_ground_recipe(one, false))[0]));
+             return give(registry, std::move(steps), context);
+         }});
 }
 
 } // namespace giant::editor

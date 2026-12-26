@@ -3724,7 +3724,8 @@ moved, turned off or given other numbers, and the ground follows.
   the cell's ground as its decals, as the scars are. `get_terrain`'s
   `roads.wear` counts the tiles, decals and those cleared.
 - **Changing one road (roads piece 13).** `set_path`, `change_path_point`
-  and `remove_path` (`editor/src/road_edit.h`) change one path step; a look
+  and `remove_path` (`editor/src/road_edit.h`) change one path step (`copy_path`
+  lays another like it); a look
   alone (`recipe_steps_alike`) is put in without reading the rest of the
   recipe, anything else runs set_ground_recipe's work. Every path has a name
   no other has (`path_names`), and so has each prop beside it ("Road 2 / 0 /
@@ -3732,7 +3733,9 @@ moved, turned off or given other numbers, and the ground follows.
   path: when the line or the rules change, `carry_prop_changes` gives each
   change to the place of its rule nearest where it was, and leaves alone one
   whose ground is not loaded. `PathPicker` and `pick_road_prop` find what is
-  under the pointer; `editor/src/ui/road_cards.h` draws the settings. What
+  under the pointer; `editor/src/ui/road_cards.h` draws the settings.
+  `editor/src/road_kinds.h` makes roads, trails and single roadside props
+  placed things (Outliner, + Add, handles, Details). What
   moves the ground is taken when a control is let go, a look while it is
   dragged.
 - **What a road's edit works through.** A recipe holds up to 512 steps. A
