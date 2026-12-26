@@ -223,12 +223,12 @@ SolidParts solid_parts(const std::string& path, const MeshLibrary::Mesh& m, cons
     const auto add = [&](render::MeshId id, bool soft, bool both) {
         std::shared_ptr<const ClusterMesh> data = renderer.shared_mesh(id);
         if (data == nullptr) return;
-        if (!soft) {
-            now.solid.push_back(data);
-            now.both_sides = now.both_sides || both;
-        }
-        now.all_both_sides = now.all_both_sides || both;
-        now.all.push_back(std::move(data));
+        const auto put = [&](Parts& to, usize& one_sided) {
+            to.insert(both ? to.end() : to.begin() + static_cast<std::ptrdiff_t>(one_sided), data);
+            if (!both) ++one_sided;
+        };
+        if (!soft) put(now.solid, now.solid_one_sided);
+        put(now.all, now.all_one_sided);
     };
     // (An assembly's own name for what it is: "trees/oak.assembly|leaves"; a tree made from rules: ".../leaves".)
     const usize bar = path.find_last_of("|/");
@@ -247,15 +247,20 @@ SolidParts solid_parts(const std::string& path, const MeshLibrary::Mesh& m, cons
     return now;
 }
 
-void MeshSolids::Solid::triangles(const Vec3& from, const Vec3& to, float error, std::vector<Vec3>& out) const {
-    for (const auto& p : parts) {
+usize MeshSolids::Solid::triangles(const Vec3& from, const Vec3& to, float error, std::vector<Vec3>& out) const {
+    const usize before = out.size();
+    usize one = 0;
+    for (usize i = 0; i < parts.size(); ++i) {
+        const auto& p = parts[i];
         each_cluster(*p, error, [&](const geometry::Cluster& c) {
             const Vec3 m = c.bounds.center;
             const float r = c.bounds.radius;
             if (m.x + r < from.x || m.x - r > to.x || m.y + r < from.y || m.y - r > to.y || m.z + r < from.z || m.z - r > to.z) return;
             for (u32 k = 0; k < c.triangle_count * 3; ++k) out.push_back(p->vertices[p->indices[c.first_index + k]].position);
         });
+        if (i < one_sided) one = out.size() - before;
     }
+    return one;
 }
 
 void MeshSolids::look(const std::string& mesh, Entry& e) const {
@@ -268,11 +273,11 @@ void MeshSolids::look(const std::string& mesh, Entry& e) const {
         SolidParts now = m != nullptr ? solid_parts(mesh, *m, m_renderer) : SolidParts{};
         // (As it was: the same solid, so nothing built of it is built again.)
         if (!(now == e.parts)) {
-            const auto make = [](const Parts& parts, bool both) -> std::shared_ptr<const Solid> {
+            const auto make = [](const Parts& parts, usize one_sided) -> std::shared_ptr<const Solid> {
                 if (parts.empty()) return nullptr;
                 auto out = std::make_shared<Solid>();
                 out->parts = parts;
-                out->sheet = both;
+                out->one_sided = one_sided;
                 bool first = true;
                 for (const auto& p : parts) {
                     for (const geometry::Cluster& c : p->clusters) {
@@ -285,9 +290,9 @@ void MeshSolids::look(const std::string& mesh, Entry& e) const {
                 if (first) return nullptr;
                 return out;
             };
-            const bool same = now.solid == now.all && now.both_sides == now.all_both_sides;
-            e.solid = make(now.solid, now.both_sides);
-            e.all = same ? e.solid : make(now.all, now.all_both_sides);
+            const bool same = now.solid == now.all && now.solid_one_sided == now.all_one_sided;
+            e.solid = make(now.solid, now.solid_one_sided);
+            e.all = same ? e.solid : make(now.all, now.all_one_sided);
             e.parts = std::move(now);
             e.boxed = false;
         }
@@ -428,7 +433,7 @@ sim::MeshShapes::Found MeshCollision::find(const std::string& mesh, world::Colli
         made->way = way;
         // (A file with nothing but leaves, asked for all the same: its leaves.)
         made->of = own && (way == exact_all || e.parts.solid.empty()) ? e.parts.all : e.parts.solid;
-        made->both_sides = made->of == e.parts.all ? e.parts.all_both_sides : e.parts.both_sides;
+        made->both_sides = made->of == e.parts.all ? e.parts.all_one_sided < e.parts.all.size() : e.parts.solid_one_sided < e.parts.solid.size();
         if (made->of.empty()) {
             made->done.store(true, std::memory_order_release);
         } else {

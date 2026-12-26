@@ -1667,6 +1667,38 @@ struct PhysicsWorld::Impl {
         wake_ends(t);
     }
 
+    // Whether what a shape holds weighs next to nothing for its size (sheets with no thickness): `sheet` is then
+    // what one of its size does, a kilogram a square metre. (No weight at all would be thrown without end.)
+    static bool weighs_nothing(const JPH::Shape& shape, JPH::MassProperties& sheet) {
+        const JPH::Vec3 size = JPH::Vec3::sMax(shape.GetLocalBounds().GetSize(), JPH::Vec3::sReplicate(0.01f));
+        const float area = std::max({size.GetX() * size.GetY(), size.GetY() * size.GetZ(), size.GetZ() * size.GetX()});
+        if (shape.GetMassProperties().mMass >= 0.05f * area) return false;
+        sheet.SetMassAndInertiaOfSolidBox(size, 1000.0f);
+        sheet.ScaleToMass(area);
+        return true;
+    }
+
+    // Whether a body of this shape rolls: some of it a ball, a drum or a pebble of many faces.
+    static bool rolls(const JPH::Shape& shape) {
+        switch (shape.GetSubType()) {
+        case JPH::EShapeSubType::Sphere:
+        case JPH::EShapeSubType::Capsule:
+        case JPH::EShapeSubType::TaperedCapsule:
+        case JPH::EShapeSubType::Cylinder:
+        case JPH::EShapeSubType::TaperedCylinder: return true;
+        case JPH::EShapeSubType::ConvexHull: return static_cast<const JPH::ConvexHullShape&>(shape).GetNumFaces() >= 16;
+        case JPH::EShapeSubType::Scaled:
+        case JPH::EShapeSubType::RotatedTranslated:
+        case JPH::EShapeSubType::OffsetCenterOfMass: return rolls(*static_cast<const JPH::DecoratedShape&>(shape).GetInnerShape());
+        case JPH::EShapeSubType::StaticCompound:
+        case JPH::EShapeSubType::MutableCompound: {
+            const auto& parts = static_cast<const JPH::CompoundShape&>(shape).GetSubShapes();
+            return parts.size() <= 16 && std::any_of(parts.begin(), parts.end(), [](const auto& part) { return rolls(*part.mShape); });
+        }
+        default: return false;
+        }
+    }
+
     // Room for a body made (grown as bodies are made, by doubling: never in a step).
     void room_for(JPH::BodyID b) {
         const usize i = b.GetIndex();
@@ -2845,9 +2877,11 @@ struct PhysicsWorld::Impl {
         s.mAngularVelocity = to_jolt(d.angular_velocity);
         s.mUserData = d.user;
         s.mUseManifoldReduction = !d.report_parts; // merged manifolds keep one part's id
-        // Ground and cliffs: what rolls or slides over them must not catch on the seams between their triangles
-        // (a ball hopped half its height on level ground, and lost a third of its speed).
-        s.mEnhancedInternalEdgeRemoval = shape->MustBeStatic();
+        // What rolls must not catch on the seams between the ground's triangles (a ball hopped half its height on
+        // level ground, and lost a third of its speed). Not for all: rubble with edges of its own keeps
+        // rocking on them then (up to 8 of 1,000 bits still awake after 15 s; else 2), and a ragdoll's bones
+        // wedged in a gully hang still at speed (10 steps; else 1).
+        s.mEnhancedInternalEdgeRemoval = d.motion == Motion::dynamic && group == nullptr && rolls(*shape);
         if (group != nullptr) {
             s.mCollisionGroup = *group;
         }
@@ -2859,14 +2893,19 @@ struct PhysicsWorld::Impl {
             s.mMotionQuality = JPH::EMotionQuality::LinearCast;
         }
         if (d.motion == Motion::dynamic) {
+            JPH::MassProperties sheet;
+            const bool hollow = d.mass <= 0.0f && weighs_nothing(*shape, sheet);
             if (d.mass > 0.0f) {
                 s.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
                 s.mMassPropertiesOverride.mMass = d.mass;
+            } else if (hollow) {
+                s.mOverrideMassProperties = JPH::EOverrideMassProperties::MassAndInertiaProvided;
+                s.mMassPropertiesOverride = sheet;
             }
             const Vec3 more = d.extra_inertia;
             if (std::isfinite(more.x) && std::isfinite(more.y) && std::isfinite(more.z) &&
                 (more.x > 0.0f || more.y > 0.0f || more.z > 0.0f)) {
-                JPH::MassProperties given = shape->GetMassProperties();
+                JPH::MassProperties given = hollow ? sheet : shape->GetMassProperties();
                 if (d.mass > 0.0f) given.ScaleToMass(d.mass);
                 given.mInertia(0, 0) += std::max(more.x, 0.0f);
                 given.mInertia(1, 1) += std::max(more.y, 0.0f);

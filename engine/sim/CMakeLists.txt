@@ -7,6 +7,7 @@ giant_module(sim
     src/hit_shapes.cpp
     src/ballistics.cpp
     src/physics.cpp
+    src/place_grid.cpp
     src/rope.cpp
     src/scene_physics.cpp
     src/stress.cpp

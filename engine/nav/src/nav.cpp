@@ -131,7 +131,7 @@ void reach(const std::vector<u8>& in, const std::vector<u8>& walkable, const std
         const u32 k = from.back();
         from.pop_back();
         const u32 i = k % n, j = k / n;
-        const auto shut = [&](u32 s, u32 way) { return (walkable[s] & 3) == 3 && (walkable[s] >> (2 + way) & 1u) != 0; };
+        const auto shut = [&](u32 s, u32 way) { return (walkable[s] & 3) == 3 && (u32{walkable[s]} >> (2 + way) & 1u) != 0; };
         const auto look = [&](u32 q, u32 way) { // (+x, -x, +z, -z)
             if (in[q] == 0 || reached[q] != 0 || !(std::fabs(height[q] - height[k]) <= step) || shut(k, way) || shut(q, way ^ 1u)) return;
             reached[q] = 1;
@@ -687,13 +687,18 @@ PathSearch::PathSearch(const NavMap& map, const DVec3& from, const DVec3& to, co
     }
 }
 
-bool PathSearch::snap(const DVec3& p, i64& oi, i64& oj, bool& missing, u64& work) {
+bool PathSearch::snap(const DVec3& p, bool stands, i64& oi, i64& oj, bool& missing, u64& work) {
     missing = false;
     const i64 ci = NavMap::sample_of(p.x), cj = NavMap::sample_of(p.z);
     const float reach = std::isfinite(m_limits.snap_distance) ? std::clamp(m_limits.snap_distance, 0.0f, 20.0f) : 2.0f;
     const i64 r = static_cast<i64>(std::ceil(reach / k_nav_spacing));
     work += static_cast<u64>((2 * r + 1) * (2 * r + 1));
     double best = std::numeric_limits<double>::infinity(), best_dy = 0.0;
+    // Counted as farther than they are: those on another storey than asked for (the roof over a wall, one stood by
+    // indoors; no more than so much, for a height is given loosely, as 0), and where one stands, those more than a
+    // step off (the flight of stairs one stands beside).
+    constexpr double k_off = 0.8, k_far_off = 10.0;
+    const double storey = static_cast<double>(m_map.settings().clearance), step = static_cast<double>(m_map.settings().step_height);
     bool best_unsure = false; // (where perhaps nobody gets: see advance())
     for (i64 dj = -r; dj <= r; ++dj) {
         for (i64 di = -r; di <= r; ++di) {
@@ -713,9 +718,11 @@ bool PathSearch::snap(const DVec3& p, i64& oi, i64& oj, bool& missing, u64& work
             // Nearest; among equals, the one nearest in height.
             const double dy = std::isfinite(p.y) ? std::fabs(s.height - p.y) : 0.0;
             if (s.unsure && m_sure) continue;
-            if (d < best || (d == best && dy < best_dy)) {
+            const double off = dy > storey ? (stands ? k_far_off : k_off) : stands && dy > step ? k_off : 0.0;
+            const double as_far = off > 0.0 ? (std::sqrt(d) + off) * (std::sqrt(d) + off) : d;
+            if (as_far < best || (as_far == best && dy < best_dy)) {
                 best_unsure = s.unsure;
-                best = d;
+                best = as_far;
                 best_dy = dy;
                 oi = ci + di;
                 oj = cj + dj;
@@ -793,6 +800,7 @@ SearchState PathSearch::advance(u32 nodes) {
     restart();
     --m_restarts; // (nothing changed)
     m_sure = true;
+    m_sure_version = m_map.version();
     m_end_unsure = false; // (m_walled_in stays: where it was asked for, it is, whatever is found beside it)
     m_reason = "";
     m_state = SearchState::searching;
@@ -822,13 +830,15 @@ SearchState PathSearch::advance_as_is(u32 nodes) {
         return m_state;
     };
     if (!m_started) {
+        // (The map changed before the search anew began: the first may find a way now.)
+        if (m_sure && m_sure_version != m_map.version()) m_sure = m_end_unsure = m_walled_in = false;
         bool missing = false;
-        if (!snap(m_from, m_si, m_sj, missing, looked)) {
+        if (!snap(m_from, true, m_si, m_sj, missing, looked)) {
             m_state = missing ? SearchState::missing : SearchState::failed;
             m_reason = missing ? "" : "no walkable ground near the start";
             return spent();
         }
-        if (!snap(m_to, m_gi, m_gj, missing, looked)) {
+        if (!snap(m_to, false, m_gi, m_gj, missing, looked)) {
             m_state = missing ? SearchState::missing : SearchState::failed;
             m_reason = missing ? "" : "no walkable ground near the end";
             return spent();

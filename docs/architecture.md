@@ -5259,27 +5259,39 @@ conversion does:
   shape weights' curves are put on the clip after the glTF read, a morph
   channel per shape with its own keys (glTF's form, every target at every
   key, would not fit a face of hundreds of shapes over a long clip).
-- Materials: the colour, roughness and metalness values ufbx finds, and
-  the colour and normal maps that are image files in the FBX's folder (by
-  the file's relative name, else its own name beside the FBX, in
-  `textures` or in `<file>.fbm`; never a path outside the folder). Opacity
-  marks the material blended (cut out by its colour map's alpha, as glTF
-  ones are, or by an opacity map that is a file of its own). FBX keeps
-  roughness, metalness and opacity as an image each, where glTF packs
-  them: a physically based material's are handed on beside the glTF
-  (`ImportedMaterial::roughness_image`, `metallic_image`,
-  `opacity_image`) and cooked together by the editor
+- Materials: the colour, roughness and metalness values ufbx finds, the
+  emission colour times its factor (a map, when there is one, is the
+  colour), and the colour, normal, occlusion and emission maps: image files
+  in the FBX's folder (by the file's relative name, else its own name beside
+  the FBX, in `textures` or in `<file>.fbm`; never a path outside the
+  folder), else the image the FBX keeps inside it. Such a map is said by its
+  texture file's index (`ImportedImage::embedded`); `read_gltf_image` on an
+  .fbx reads it back (`read_fbx_image`: the file read again without meshes
+  or animation, every image inside it kept once for the reads that follow and
+  let go when each has been read). Opacity marks the material blended (cut
+  out by its colour map's alpha, as glTF ones are, or by an opacity map of
+  its own). FBX keeps roughness, metalness and opacity as an image each,
+  where glTF packs them: a physically based material's travel in the
+  material's extras by image index (`giant_roughness_image`,
+  `giant_metallic_image`, `giant_opacity_image`), so materials sharing a
+  name keep theirs (`ImportedMaterial::roughness_image`, `metallic_image`,
+  `opacity_image`), and are cooked together by the editor
   (`MaterialMaps::roughness`, `metallic`, `opacity`: "Textures from files").
+- A blend shape repeating a name in its mesh: an exact copy of an earlier
+  one (Character Creator writes its hair shapes twice) is passed over, it
+  adds nothing; one that moves otherwise is kept as "name (2)", with its
+  own weight curve. glTF targets are treated alike.
 A one-off check while it was built (not a test in the repo: the files are
 ufbx's own samples) set posed imports against the reference meshes ufbx
 ships for files from Blender, Maya and 3ds Max (skinned, with pivots and Z
 up): within a tenth of a millimetre at the keys. Where a mesh's clusters
 do not agree on where it was bound (meshes bound in different poses to one
 skeleton), each vertex is placed by its own bones' binds, weighted. Not
-read yet, and warned of: a map that is not a file in the FBX's folder
-(images kept inside the FBX too), a Phong material's shininess map (it
-runs the other way from roughness), in-between blend shapes, a second uv
-set.
+read yet, and warned of: a map that is neither a file in the FBX's folder
+nor kept inside it, a Phong material's shininess map (it runs the other way
+from roughness), in-between blend shapes, a map laid on a second uv set
+(drawn on the first; a second set no map uses, as a lightmap's, is not
+warned of: nothing is lost).
 Cameras and lights are not read, without a word. A character keeps 512
 morph targets, as from glTF: weight curves of shapes past them are
 dropped, counted in one warning. Blend shapes of a file with no skin are
@@ -5287,10 +5299,11 @@ skipped, as glTF's are. Cost: a load-time step only (nothing at run time).
 The import runs where a glTF's does, on the thread that asked for it, and
 keeps no cooked copy, so a big character is read again each time the
 editor or game starts with it (a cooked cache is its own piece). While it
-runs it holds ufbx's scene, then the .glb, then the glTF read, one after
-the other (each freed before the next grows), so its peak is the largest
-of them beside what is already made, not their sum (not measured on a
-full Character Creator export yet).
+runs it holds ufbx's scene (with the images kept inside the file, read
+to know they are there; an animations-only read leaves them), then the
+.glb, then the glTF read, one after the other (each freed before the next
+grows), so its peak is the largest of them beside what is already made,
+not their sum (not measured on a full Character Creator export yet).
 
 **Animations in files of their own** (`add_animations`). A character is
 made once and its animations over time: Character Creator's "FBX Options:
@@ -8083,7 +8096,14 @@ water past a river's first or last point, and past a point inside it the
 stretch beyond has the water at its own width, the stretch before only
 in the wedge outside a bend; where a river's end points lie
 in a lake at its level, within 0.25 m (or, at its last end only, at a
-sea's level within as much), the river's mouth (W4c,
+sea's level within as much; whatever levels it was given,
+`WaterMeshes::meet_still` first brings a river's last end to the still
+water it lies in, in what is drawn and never in the scene: trimmed where it
+comes down to a sea's level, at a lake's level from there on, brought down
+over its last two widths from up to 1 m over (over a sea only where the
+ground is under it, and never where it ends in another river), nothing drawn
+of one all under it; physics keeps the river's own levels, at most that metre
+off), the river's mouth (W4c,
 `WaterMeshes::river_plume`): from its last point that runs (below a fall
 into the water, the fall's foot: the fall is drawn as one) its current is
 carried out into the still water as a plume, fastest down its middle and
@@ -8569,9 +8589,11 @@ thinning out behind, patches left lying in the shallows; past the bed's
 reach the surf is the bands of foam by the pixel's own bed depth, as
 before. Physics knows none of it: a swimmer is not carried by a breaker.
 No wave breaks where it could not have come in (`breaker_room`): with the
-bed as high again within 66 m out to sea, or rising quite another way than
-the shore as a whole does (24 and 48 m either way, by the ground under the
-water's level only: `breaker_turn`), as down the sides of a river's channel.
+bed as high again within 66 m out to sea, or rising across the way to the
+shore as a whole (the ground 48 m up its own rise, down it and to either
+side, between the water's level and where waves start to rise) 1.5 to 3
+times as steeply as that ground does (`breaker_turn`),
+as down the sides of a river's channel.
 The bed's slope under a breaker is taken over a 6 m span (`bed_shelf`), so
 a crest does not kink at each terrain cell. A lip's left-out corners clip
 their triangles (`SV_ClipDistance`), the lip rides the swell with the wave,
@@ -13884,7 +13906,7 @@ and load, settings), which also route the real mouse and keys to screens.
   another working folder.
 - **The water sandbox.** `tools/water_sandbox.py` builds the valley
   gate's recipe on its own floor (a 16 m fall, an 11 m fall, the basin's
-  lake, the river cut at the sea's level where it meets it, the land
+  lake, its river running on under the sea, which the engine trims, the land
   falling under a sea), six boulders in a gentle stretch, and a pond dug
   by `sculpt_terrain` (live water leaves the recipe's own water alone).
   Its keys are bound to `show_toast` only; the script sees each press in

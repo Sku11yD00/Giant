@@ -268,6 +268,26 @@ GIANT_TEST("mesh shapes: a ball rolls over many triangles, or the ground's, as o
             GIANT_CHECK(highest < 0.255f && side < 0.02f);
             physics.remove(balls[0]);
         }
+        // Crates slide over them too: none thrown up at a seam.
+        float highest = 0.0f, shortest = 100.0f;
+        for (int k = 0; k < 40; ++k) {
+            const float a = std::uniform_real_distribution<float>(0.2f, 1.3f)(rng);
+            BodyDesc d;
+            d.motion = Motion::dynamic;
+            d.friction = 0.2f;
+            d.parts.push_back({BoxShape{{0.3f, 0.25f, 0.2f}}, {}, {}, {}});
+            d.position = {2.0 + 0.1 * k, 0.25, 2.0};
+            d.linear_velocity = {6.0f * std::cos(a), 0.0f, 6.0f * std::sin(a)};
+            const BodyId id = physics.add(d);
+            for (int s = 0; s < 90; ++s) {
+                physics.step(1.0 / 60.0);
+                highest = std::max(highest, static_cast<float>(physics.state(id)->position.y));
+            }
+            const DVec3 to = physics.state(id)->position - d.position;
+            shortest = std::min(shortest, static_cast<float>(std::hypot(to.x, to.z)));
+            physics.remove(id);
+        }
+        GIANT_CHECK(highest < 0.255f && shortest > 4.5f);
     }
 }
 
@@ -593,4 +613,187 @@ GIANT_TEST("mesh entities: many come, go and are read again at random; each has 
         follow.clear();
         GIANT_CHECK(physics.size() == 0);
     }
+}
+
+GIANT_TEST("mesh shapes: what falls as sheets with no thickness has a weight, is pushed as light things are, and comes to rest") {
+    JobSystem jobs(1);
+    for (const int sheets : {1, 6}) {
+        PhysicsWorld physics(jobs);
+        BodyDesc ground;
+        ground.parts.push_back({BoxShape{{50.0f, 1.0f, 50.0f}}, {}, {}, {}});
+        ground.position = {0.0, -1.0, 0.0};
+        physics.add(ground);
+        BodyDesc raft;
+        raft.motion = Motion::dynamic;
+        raft.position = {0.0, 1.0, 0.0};
+        for (int k = 0; k < sheets; ++k) {
+            const float x = 0.5f * static_cast<float>(k);
+            raft.parts.push_back({ConvexShape{{{x, 0.0f, -1.0f}, {x, 0.0f, 1.0f}, {x + 0.4f, 0.0f, 1.0f}, {x + 0.4f, 0.0f, -1.0f}}, 0.0f}, {}, {}, {}});
+        }
+        const BodyId id = physics.add(raft);
+        GIANT_CHECK(id != k_no_body);
+        physics.add(ball({0.2, 4.0, 0.0}, 0.2f, {1.0f, -3.0f, 0.0f}));
+        float fastest = 0.0f;
+        for (int k = 0; k < 900; ++k) {
+            physics.step(1.0 / 60.0);
+            fastest = std::max(fastest, length(physics.state(id)->linear_velocity));
+        }
+        const BodyState s = *physics.state(id);
+        GIANT_CHECK(fastest < 15.0f && length(s.linear_velocity) < 0.1f && s.position.y > -0.05 && s.position.y < 0.5 && std::fabs(s.position.x) < 10.0);
+    }
+}
+
+GIANT_TEST("mesh shapes: a place is found by any point it holds, and by no other, whatever its size and wherever it was") {
+    std::mt19937 rng(3);
+    const auto to = [&](double most) { return std::uniform_real_distribution<double>(-most, most)(rng); };
+    PlaceGrid grid;
+    std::map<u64, std::pair<DVec3, double>> all;
+    int held = 0;
+    for (int k = 0; k < 20000; ++k) {
+        const u64 id = rng() % 60;
+        const DVec3 at{to(300.0), to(50.0), to(300.0)};
+        if (rng() % 3 == 0) {
+            grid.drop(id);
+            all.erase(id);
+        } else {
+            const double reach = rng() % 40 == 0 ? 3e5 : std::pow(10.0, 0.5 + 0.5 * to(1.0)) * (rng() % 9 == 0 ? 20.0 : 1.0);
+            const DVec3 where = rng() % 2 == 0 && all.contains(id) ? all[id].first + DVec3{to(1.0), 0.0, to(1.0)} : at;
+            grid.put(id, where, reach);
+            all[id] = {where, reach};
+        }
+        const DVec3 p{to(400.0), to(50.0), to(400.0)};
+        const bool in = std::any_of(all.begin(), all.end(), [&](const auto& a) { return std::hypot(p.x - a.second.first.x, p.z - a.second.first.z) <= a.second.second; });
+        held += in ? 1 : 0;
+        GIANT_CHECK(grid.any(p) == in && grid.size() == all.size());
+    }
+    GIANT_CHECK(held > 1000 && held < 19000);
+    grid.clear();
+    GIANT_CHECK(grid.size() == 0 && !grid.any({}));
+}
+
+GIANT_TEST("mesh shapes: what falls is held for a kit's floor on its way, whatever the kit's body says") {
+    for (const world::BodyKind body : {world::BodyKind::fixed, world::BodyKind::dynamic}) {
+        JobSystem jobs(1);
+        PhysicsWorld physics(jobs);
+        Made made(physics);
+        ScenePhysics follow(physics);
+        Scene scene;
+        TriangleShape block, floor;
+        add_box(block, {-1.0f, -1.0f, -1.0f}, {1.0f, 0.0f, 1.0f});
+        add_box(floor, {-10.0f, -1.0f, -10.0f}, {10.0f, 0.0f, 10.0f});
+        made.add("block", block, false);
+        made.add("floor", floor, false);
+        follow.set_mesh_shapes(&made);
+        world::Kit kit{"k", {}};
+        for (const char* name : {"block", "floor"}) {
+            world::KitPiece piece;
+            piece.shape = world::Shape::mesh;
+            piece.mesh = name;
+            kit.pieces.push_back(piece);
+        }
+        scene.kits.push_back(kit);
+        Entity e;
+        e.shape = world::Shape::kit;
+        e.kit = "k";
+        e.body = body;
+        scene.add(e);
+        step(physics, follow, scene, 2);
+        made.arrive("block");
+        step(physics, follow, scene, 2);
+        made.changed.push_back("block"); // (its file read once more)
+        step(physics, follow, scene, 2);
+        const EntityId crate = scene.add(mesh("block", {6.0, 3.0, 0.0}, {0.3f, 0.3f, 0.3f}, world::BodyKind::dynamic));
+        step(physics, follow, scene, 100);
+        made.arrive("floor");
+        step(physics, follow, scene, 120);
+        const auto pose = follow.poses().find(crate);
+        GIANT_CHECK(pose != follow.poses().end() && pose->second.position.y > 0.0 && pose->second.position.y < 0.5);
+    }
+}
+
+GIANT_TEST("mesh shapes: one let go by a cutscene stands at home while its triangles are made; one driven is waited for where it is") {
+    JobSystem jobs(1);
+    PhysicsWorld physics(jobs);
+    Made made(physics);
+    ScenePhysics follow(physics);
+    Scene scene;
+    TriangleShape floor;
+    add_box(floor, {-10.0f, -1.0f, -10.0f}, {10.0f, 0.0f, 10.0f});
+    made.add("floor", floor);
+    made.add("far floor", floor, false);
+    follow.set_mesh_shapes(&made);
+    const EntityId lift = scene.add(mesh("floor", {})), ferry = scene.add(mesh("far floor", {100.0, 0.0, 0.0}));
+    const EntityId both[] = {lift, ferry};
+    step(physics, follow, scene, 1);
+    follow.set_driven(scene, both);
+    const auto drive = [&](int steps) {
+        for (int k = 0; k < steps; ++k) {
+            world::Transform to = scene.find(lift)->transform;
+            to.position = {0.0, 5.0, 0.0};
+            to.scale = {2.0f, 1.0f, 2.0f};
+            follow.drive(lift, to, false);
+            to.position = {300.0, 0.0, 0.0};
+            to.scale = {1.0f, 1.0f, 1.0f};
+            follow.drive(ferry, to, false);
+            step(physics, follow, scene, 1);
+        }
+    };
+    drive(30);
+    GIANT_CHECK_NEAR(physics.state(follow.body_of(lift))->position.y, 5.0, 0.01);
+    GIANT_CHECK(follow.ground_waiting(scene.terrain, {300.0, 0.0, 0.0}) && !follow.ground_waiting(scene.terrain, {100.0, 0.0, 0.0}));
+    Entity crate;
+    crate.body = world::BodyKind::dynamic;
+    crate.transform.position = {303.0, 2.0, 0.0};
+    const EntityId on = scene.add(crate);
+    drive(60);
+    made.arrive("far floor");
+    drive(90);
+    GIANT_CHECK(follow.poses().contains(on) && std::fabs(follow.poses().at(on).position.y - 0.5) < 0.05);
+    made.all["floor"].there = false;
+    follow.set_driven(scene, {});
+    step(physics, follow, scene, 10);
+    GIANT_CHECK_NEAR(physics.state(follow.body_of(lift))->position.y, 0.0, 1e-6);
+    // (At its own size again: nothing 15 m out, where it was drawn twice as wide.)
+    GIANT_CHECK(physics.raycast({5.0, 3.0, 0.0}, {0.0f, -1.0f, 0.0f}, 5.0f).has_value() && !physics.raycast({15.0, 3.0, 0.0}, {0.0f, -1.0f, 0.0f}, 5.0f).has_value());
+    made.arrive("floor");
+    step(physics, follow, scene, 5);
+    GIANT_CHECK_NEAR(physics.state(follow.body_of(lift))->position.y, 0.0, 1e-6);
+}
+
+GIANT_TEST("mesh shapes stress: thousands held back while thousands of meshes are on their way cost next to nothing") {
+    JobSystem jobs(1);
+    PhysicsWorld physics(jobs);
+    Made made(physics);
+    ScenePhysics follow(physics);
+    Scene scene;
+    TriangleShape rock;
+    add_box(rock, {-1.0f, -1.0f, -1.0f}, {1.0f, 0.0f, 1.0f});
+    made.add("rock", rock, false);
+    follow.set_mesh_shapes(&made);
+    std::mt19937 rng(1);
+    std::uniform_real_distribution<double> along(0.0, 2000.0);
+#ifdef NDEBUG
+    constexpr int k_rocks = 10000, k_crates = 2000;
+#else
+    constexpr int k_rocks = 1000, k_crates = 200;
+#endif
+    for (int k = 0; k < k_rocks; ++k) scene.add(mesh("rock", {along(rng), 0.0, along(rng)}, {0.2f, 0.2f, 0.2f}));
+    for (int k = 0; k < k_crates; ++k) {
+        Entity e;
+        e.body = world::BodyKind::dynamic;
+        e.transform.position = {along(rng), 5.0, along(rng)};
+        scene.add(e);
+    }
+    std::vector<double> took;
+    for (int k = 0; k < 80; ++k) {
+        const world::SceneChanges c = scene.take_changes();
+        const auto from = std::chrono::steady_clock::now();
+        follow.sync(scene, c.ids, c.all);
+        if (k >= 40) took.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count());
+    }
+    std::sort(took.begin(), took.end());
+    int held = 0;
+    for (const Entity& e : scene.entities()) held += e.body == world::BodyKind::dynamic && follow.body_of(e.id) == k_no_body ? 1 : 0;
+    std::printf("    %d held back by %d on their way: %.3f ms a frame\n", held, k_rocks, took[took.size() / 2]);
+    GIANT_CHECK(held > 0 && took[took.size() / 2] < 4.0);
 }

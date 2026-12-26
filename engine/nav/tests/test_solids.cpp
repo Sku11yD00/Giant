@@ -19,8 +19,11 @@ namespace {
 
 struct Mesh final : Solid {
     std::vector<Vec3> corners;
-    bool sheet = false;
-    void triangles(const Vec3& lo, const Vec3& hi, float, std::vector<Vec3>& out) const override {
+    bool sheet = false;           // all of it, or
+    usize one_sided = ~usize{0};  // ... what comes after so many corners
+    usize triangles(const Vec3& lo, const Vec3& hi, float, std::vector<Vec3>& out) const override {
+        const usize before = out.size();
+        usize one = 0;
         for (usize t = 0; t + 2 < corners.size(); t += 3) {
             const Vec3 &a = corners[t], &b = corners[t + 1], &c = corners[t + 2];
             if (std::max({a.x, b.x, c.x}) < lo.x || std::min({a.x, b.x, c.x}) > hi.x || std::max({a.y, b.y, c.y}) < lo.y ||
@@ -28,9 +31,10 @@ struct Mesh final : Solid {
                 continue;
             }
             out.insert(out.end(), {a, b, c});
+            if (!sheet && t < one_sided) one = out.size() - before;
         }
+        return one;
     }
-    bool both_sides() const override { return sheet; }
     // `faces`: which of its sides, bits -x +x -y +y -z +z.
     void box(const Vec3& lo, const Vec3& hi, u32 faces = 63) {
         const auto corner = [&](int i) { return Vec3{(i & 1) != 0 ? hi.x : lo.x, (i & 2) != 0 ? hi.y : lo.y, (i & 4) != 0 ? hi.z : lo.z}; };
@@ -447,6 +451,101 @@ GIANT_TEST("nav solids: a room of single sheets drawn from both sides is a room 
             build(map, t, std::span<const Obstacle>(&o, 1));
             PathSearch s(map, at(o, {0.0f, 0.0f, -9.0f}), at(o, {1.0f, 0.1f, 1.0f}));
             GIANT_CHECK(run(s) == SearchState::found && at(o, {}).z - 2.0 < s.path().back().z);
+        }
+    }
+}
+
+GIANT_TEST("nav solids: a closed stage beside a pane drawn from both sides is got up on by its stairs") {
+    const world::Terrain t = level(10.0f);
+    for (const float bottom : {-0.5f, -0.01f, 0.0f, 0.01f}) {
+        for (const double x : {32.0, 64.0}) {
+            for (const float top : {1.2f, 2.2f, 3.0f}) {
+                auto m = std::make_shared<Mesh>();
+                m->box({-4.0f, bottom, -4.0f}, {4.0f, top, 4.0f});
+                const int steps = static_cast<int>(std::lround(top / 0.2f));
+                for (int k = 0; k < steps; ++k) m->box({-1.0f, bottom, -4.0f - 0.3f * static_cast<float>(steps - k)}, {1.0f, 0.2f * static_cast<float>(k + 1), -4.0f});
+                m->one_sided = m->corners.size();
+                m->box({6.0f, 0.0f, -1.0f}, {6.02f, 2.0f, 1.0f});
+                const Obstacle o = placed(m, {x, 10.0, 40.0});
+                NavMap map;
+                build(map, t, std::span<const Obstacle>(&o, 1));
+                PathSearch s(map, {x, 10.0, 25.0}, {x + 0.1, 10.0 + static_cast<double>(top), 40.1});
+                GIANT_CHECK(run(s) == SearchState::found && std::fabs(s.path().back().y - 10.0 - static_cast<double>(top)) < 0.01);
+            }
+        }
+    }
+}
+
+GIANT_TEST("nav solids: one beside a wall indoors is on the floor, not on the roof over the wall, with no terrain about") {
+    const world::Terrain none;
+    std::mt19937 rng(5);
+    std::uniform_real_distribution<double> any(0.0, 1.0);
+    int lost = 0, asked = 0;
+    for (int n = 0; n < 6; ++n) {
+        Obstacle slab;
+        slab.center = {32.0, 9.75, 32.0};
+        slab.half = {40.0f, 0.25f, 40.0f};
+        const Obstacle all[] = {placed(house(1.0f, 0.0f, 0.2f, 0.12f), {32.0 + 4.0 * any(rng), 10.0, 30.0 + 4.0 * any(rng)}, static_cast<float>(360.0 * any(rng))), slab};
+        NavMap map;
+        build(map, none, all);
+        const DVec3 out = at(all[0], {0.0f, 0.0f, -7.0f});
+        for (float x = -2.7f; x < 2.75f; x += 0.3f) {
+            for (float z = -2.2f; z < 2.25f; z += 0.4f) {
+                const DVec3 in = at(all[0], {x, 0.12f, z});
+                PathSearch go(map, in, out), come(map, out, in);
+                asked += 2;
+                lost += (run(go) == SearchState::found ? 0 : 1) + (run(come) == SearchState::found ? 0 : 1);
+            }
+        }
+    }
+    std::printf("  %d of %d ways lost\n", lost, asked);
+    GIANT_CHECK(lost == 0);
+}
+
+GIANT_TEST("nav solids: a door opened between a search's two goes is gone through") {
+    const world::Terrain t = level(10.0f);
+    const auto hall = [](bool door) {
+        auto m = std::make_shared<Mesh>();
+        m->box({-8.2f, -0.5f, -3.2f}, {8.2f, 3.0f, -3.0f});
+        m->box({-8.2f, -0.5f, 3.0f}, {8.2f, 3.0f, 3.2f});
+        m->box({8.0f, -0.5f, -3.0f}, {8.2f, 3.0f, 3.0f});
+        m->box({-8.2f, -0.5f, -3.0f}, {-8.0f, 3.0f, door ? -0.6f : 3.0f});
+        if (door) m->box({-8.2f, -0.5f, 0.6f}, {-8.0f, 3.0f, 3.0f});
+        m->box({-8.2f, 3.0f, -3.2f}, {8.2f, 3.2f, 3.2f}, 8);
+        return m;
+    };
+    const Obstacle open = placed(hall(true), {64.0, 10.0, 30.0}), shut = placed(hall(false), {64.0, 10.0, 30.0});
+    const DVec3 to{69.9, 10.0, 30.0};
+    int moments = 0, beside = 0;
+    for (int after = 1; after < 200; ++after) {
+        NavMap map;
+        build(map, t, std::span<const Obstacle>(&shut, 1));
+        map.set_tile(build_tile({1, 0}, t, std::span<const Obstacle>(&open, 1), map.settings()));
+        PathSearch s(map, {50.0, 10.0, 30.0}, to);
+        for (int k = 0; k < after && s.state() == SearchState::searching; ++k) s.advance(256);
+        if (s.state() != SearchState::searching) break;
+        map.set_tile(build_tile({0, 0}, t, std::span<const Obstacle>(&open, 1), map.settings()));
+        ++moments;
+        const bool found = run(s) == SearchState::found;
+        beside += found && std::hypot(s.path().back().x - to.x, s.path().back().z - to.z) < 0.8 ? 0 : 1;
+    }
+    GIANT_CHECK(moments > 5 && beside == 0);
+}
+
+GIANT_TEST("nav solids: one standing beside a flight of stairs starts on the ground, not on the stairs beside it") {
+    const world::Terrain t = level(10.0f);
+    auto m = std::make_shared<Mesh>();
+    m->box({-4.0f, -0.5f, -4.0f}, {4.0f, 2.2f, 4.0f});
+    for (int k = 0; k < 11; ++k) m->box({-1.0f, -0.5f, -4.0f - 0.3f * static_cast<float>(11 - k)}, {1.0f, 0.2f * static_cast<float>(k + 1), -4.0f});
+    for (const float yaw : {0.0f, 31.0f, 77.0f}) {
+        const Obstacle o = placed(m, {32.1, 10.0, 40.2}, yaw);
+        NavMap map;
+        build(map, t, std::span<const Obstacle>(&o, 1));
+        for (float z = -7.0f; z < -4.4f; z += 0.1f) {
+            for (const float x : {-1.36f, 1.36f, -1.5f, 1.5f}) {
+                PathSearch s(map, at(o, {x, 0.0f, z}), at(o, {0.0f, 2.2f, 0.0f}));
+                GIANT_CHECK(run(s) == SearchState::found && s.path().front().y < 10.41);
+            }
         }
     }
 }
