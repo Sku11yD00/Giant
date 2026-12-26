@@ -4174,6 +4174,13 @@ void EditorPanels::draw_engine(const FrameInfo& frame) {
                                   "(What it scatters in ten kilometres; 1 is a clear day.)");
             }
         }
+        bool cover = r.weather_cover;
+        if (ImGui::Checkbox("Roofs keep the weather out", &cover)) {
+            run("set_render_settings", {{"weather_cover", cover}});
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Rain, snow, puddles and the haze of fog stay out of closed rooms.\nOff: they come in everywhere.");
+        }
         bool characters = r.character_occlusion;
         if (ImGui::Checkbox("Characters shade the light round them", &characters)) {
             run("set_render_settings", {{"character_occlusion", characters}});
