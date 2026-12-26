@@ -35,4 +35,9 @@ std::vector<StoredLogRecord> LogHistory::recent(usize count, LogLevel min_level)
     return out;
 }
 
+u64 LogHistory::newest() const {
+    std::lock_guard lock(m_shared->mutex);
+    return m_shared->next_sequence - 1;
+}
+
 } // namespace giant

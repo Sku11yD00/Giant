@@ -105,7 +105,7 @@ private:
     std::vector<AssetAction> m_actions;
 };
 
-// Models (placed: create_entity), textures, sounds, scripts, worlds (opened:
+// Models and trees (placed: place_asset), textures, sounds, scripts, worlds (opened:
 // open_world), data (.json).
 AssetTypes default_asset_types();
 

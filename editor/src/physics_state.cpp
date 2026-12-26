@@ -703,6 +703,37 @@ bool PhysicsState::press_game_ground(world::Scene& scene, world::CellCoord cell,
     return pressed;
 }
 
+bool PhysicsState::ground_can_go(const world::Terrain& terrain, world::CellCoord cell, u64 file_version) const {
+    if (m_as_saved > 0 || m_restore_ground || file_version == 0) return false;
+    u64 version = terrain.version(cell);
+    bool any = false;
+    if (const std::optional<u64> under = m_ground.under(terrain, cell)) {
+        version = *under;
+        any = true;
+    }
+    if (const std::optional<u64> under = m_game_ground.under_version(terrain, cell, version)) {
+        version = *under;
+        any = true;
+    }
+    return any && version == file_version;
+}
+
+void PhysicsState::ground_go(world::Terrain& terrain, world::CellCoord cell) {
+    // The dents first (they lie over the game's ground), then the game's.
+    m_ground.send_away(terrain, cell);
+    m_game_ground.send_away(terrain, cell);
+}
+
+void PhysicsState::ground_forget(world::CellCoord cell) {
+    m_ground.drop_away(cell);
+    m_game_ground.drop_away(cell);
+}
+
+void PhysicsState::ground_back(world::Terrain& terrain, world::CellCoord cell) {
+    m_game_ground.bring_back(terrain, cell);
+    m_ground.bring_back(terrain, cell);
+}
+
 void PhysicsState::clear_game_ground(world::Scene& scene) {
     notice_scene(scene);
     restore_ground(scene);
@@ -712,6 +743,8 @@ void PhysicsState::clear_game_ground(world::Scene& scene) {
     // the dents pressed in again where their tile is as they were made over
     // (those over the game's ground go with it).
     m_ground.lift(scene.terrain);
+    // (Out with their cells: the dents over the game's ground there go with it, as the tiles in do.)
+    for (const world::CellCoord c : m_game_ground.away_cells()) m_ground.drop_away(c);
     m_game_ground.restore(scene.terrain);
     m_ground.put_back(scene.terrain);
 }
@@ -722,6 +755,10 @@ std::unordered_map<world::CellCoord, world::Terrain::Heights, world::CellCoordHa
     std::unordered_map<world::CellCoord, world::Terrain::Heights, world::CellCoordHash> out;
     for (const world::GroundDamage* layer : {&m_game_ground, &m_ground}) {
         for (const world::CellCoord c : layer->ours_tiles(scene.terrain)) out.emplace(c, *scene.terrain.find(c));
+    }
+    // And those out with their cells, as they were when they went (the dents' over the game's).
+    for (const world::GroundDamage* layer : {&m_game_ground, &m_ground}) {
+        for (const world::CellCoord c : layer->away_cells()) out[c] = *layer->away(c);
     }
     return out;
 }

@@ -125,6 +125,8 @@ public:
     // camera, panels) records none. A number views compare to tell cheaply
     // whether anything changed since they last looked.
     u64 changes() const { return m_changes; }
+    // A recorded change went on after its command (a file it waited for came): counted as one more.
+    void note_change() { ++m_changes; }
 
     bool can_undo() const { return !m_undo.empty(); }
     bool can_redo() const { return !m_redo.empty(); }

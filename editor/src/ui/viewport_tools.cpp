@@ -183,9 +183,9 @@ void ViewportTools::keys() {
     // (Not mid-drag: the handles must see the drag end, or they keep the mouse.)
     if (m_dragging || ImGuizmo::IsUsing()) return;
     if (viewport_key(ImGuiKey_Q)) run("set_viewport_tool", {{"tool", "pick"}});
-    if (viewport_key(ImGuiKey_W)) run("set_viewport_tool", {{"tool", "move"}});
-    if (viewport_key(ImGuiKey_E)) run("set_viewport_tool", {{"tool", "turn"}});
-    if (viewport_key(ImGuiKey_R)) run("set_viewport_tool", {{"tool", "size"}});
+    if (viewport_key(ImGuiKey_W)) run("set_viewport_tool", {{"tool", "position"}});
+    if (viewport_key(ImGuiKey_E)) run("set_viewport_tool", {{"tool", "rotation"}});
+    if (viewport_key(ImGuiKey_R)) run("set_viewport_tool", {{"tool", "scale"}});
     const world::Entity* e = movable_selection(m_state);
     if (e == nullptr) return;
     const world::EntityId id = e->id;
@@ -220,13 +220,13 @@ void ViewportTools::draw_handles() {
     const Mat4 projection = handle_projection(m_state.camera, width / height);
     Mat4 model = handle_matrix(e->transform, m_state.camera.position);
     using Kind = ViewportTool::Kind;
-    const ImGuizmo::OPERATION operation = tool.kind == Kind::move   ? ImGuizmo::TRANSLATE
-                                          : tool.kind == Kind::turn ? ImGuizmo::ROTATE
+    const ImGuizmo::OPERATION operation = tool.kind == Kind::position   ? ImGuizmo::TRANSLATE
+                                          : tool.kind == Kind::rotation ? ImGuizmo::ROTATE
                                                                     : ImGuizmo::SCALE;
     // Size handles are always the entity's own axes.
-    const ImGuizmo::MODE mode = tool.local || tool.kind == Kind::size ? ImGuizmo::LOCAL : ImGuizmo::WORLD;
+    const ImGuizmo::MODE mode = tool.local || tool.kind == Kind::scale ? ImGuizmo::LOCAL : ImGuizmo::WORLD;
     const bool snapping = tool.snap != io.KeyCtrl; // Ctrl turns snapping the other way for the drag
-    const float step = tool.kind == Kind::move ? tool.snap_move : tool.kind == Kind::turn ? tool.snap_turn : tool.snap_size;
+    const float step = tool.kind == Kind::position ? tool.snap_position : tool.kind == Kind::rotation ? tool.snap_rotation : tool.snap_scale;
     const float snap[3] = {step, step, step};
     const bool changed = ImGuizmo::Manipulate(view.m, projection.m, operation, mode, model.m, nullptr, snapping ? snap : nullptr);
 
@@ -236,9 +236,9 @@ void ViewportTools::draw_handles() {
     if (!changed) return;
     const world::Transform t = transform_from_handle(model, m_state.camera.position);
     ai::Json args = {{"id", e->id}};
-    if (tool.kind == Kind::move) {
+    if (tool.kind == Kind::position) {
         args["position"] = ai::Json::array({t.position.x, t.position.y, t.position.z});
-    } else if (tool.kind == Kind::turn) {
+    } else if (tool.kind == Kind::rotation) {
         const EulerDegrees r = euler_from_quat(t.rotation);
         args["rotation"] = {{"pitch", r.pitch}, {"yaw", r.yaw}, {"roll", r.roll}};
     } else {
