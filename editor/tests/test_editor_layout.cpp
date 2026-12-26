@@ -61,6 +61,21 @@ GIANT_TEST("editor layout: panels are added once by name, grouped by menu in the
     GIANT_CHECK(!layout.set_open("Nope", true));
 }
 
+GIANT_TEST("editor layout: each panel's UI cost is smoothed and listed") {
+    EditorLayout layout;
+    GIANT_CHECK(layout.add_panel(panel("Outliner", "Scene", DockSlot::left)));
+    GIANT_CHECK(layout.ui_ms("Outliner") == 0.0f); // never drawn
+    layout.note_ui_ms("Outliner", 2.0f);           // the first frame as it is
+    GIANT_CHECK(layout.ui_ms("Outliner") == 2.0f);
+    for (int i = 0; i < 200; ++i) layout.note_ui_ms("Outliner", 0.1f);
+    GIANT_CHECK(std::abs(layout.ui_ms("Outliner") - 0.1f) < 0.01f); // one slow frame forgotten
+    layout.note_ui_ms("(toolbar)", 0.05f);                           // the bars too, under their own names
+    GIANT_CHECK(layout.ui_costs().size() == 2);
+    const Json listed = layout.to_json();
+    GIANT_CHECK(std::abs(listed["panels"][0]["ui_ms"].get<double>() - 0.1) < 0.01);
+    GIANT_CHECK(std::abs(listed["ui_ms"]["(toolbar)"].get<double>() - 0.05) < 0.001);
+}
+
 GIANT_TEST("editor layout: a preset opens its panels, closes the rest and asks for its docking once") {
     Fixture f;
     EditorLayout& layout = f.state.layout;

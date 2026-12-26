@@ -40,6 +40,9 @@ struct NativeWindow {
 // Opens a folder in the system's file manager (Explorer, Finder, the desktop's). False if it could not.
 bool open_in_file_manager(const std::filesystem::path& folder);
 
+// The PC runs on its battery now (false: plugged in, no battery, or not known).
+bool on_battery();
+
 class Window;
 // One kind of file the system's Open dialog offers: its name and endings ("Pictures", "png;jpg").
 struct FileKind {
@@ -131,6 +134,8 @@ public:
     bool maximized() const;
     // Whether it can take the keyboard's focus (not a WindowDesc::background window).
     bool focusable() const;
+    // It has the keyboard's focus now.
+    bool focused() const;
     void request_minimize();
     void request_restore();
 

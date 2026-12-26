@@ -96,6 +96,7 @@ public:
         std::vector<anim::BoneCapsule> capsules; // hit shapes round the bones (joint space)
         std::vector<geometry::SoftPart> soft_parts; // buttocks, belly, thighs: sprung by morphs (jiggle.h)
         std::vector<anim::BoneHull> hulls;       // the feet's (toes, heel in), then other bones' (joint space): limb bodies (LimbState)
+        std::vector<anim::FootSole> soles;       // the feet's undersides, shoes and all: what their footprints are pressed by
         float thickest_capsule = 0.0f;           // the widest of their radii
         std::vector<Mat4> rest_model;            // each joint's model matrix in the rest pose
         // The radius of a sphere round the character as drawn in its rest pose (model space,
@@ -270,6 +271,7 @@ public:
     // the file names unless the path ends "|<material>" ("trees/oak.assembly|leaves"); each part
     // a mesh file beside it (drawn whole, one look: its file's busiest material's).
     static constexpr std::string_view k_assembly_extension = ".assembly";
+    static bool is_assembly_file(std::string_view path); // by its ending, in any case, with or without "|<material>"
     // What draws a choppable assembly cut ("<assembly path>#chop/<open, top, stump, stump_face,
     // top_face, bark<stage> or wood<stage>>"): made with the assembly, never asked for by hand.
     static constexpr std::string_view k_chop_marker = "#chop/";

@@ -7,6 +7,7 @@
 
 #include "giant/anim/motion.h"
 #include "giant/core/log.h"
+#include "giant/core/text.h"
 #include "giant/core/thread_time.h"
 #include "giant/geometry/assembly.h"
 #include "giant/geometry/breakable.h"
@@ -735,11 +736,6 @@ std::optional<TreeName> assembly_tree_name(std::string_view path) {
     return tree_name(as_tree);
 }
 
-bool is_assembly_file(std::string_view path) {
-    const std::string_view file = path.substr(0, path.find('|'));
-    return file.size() > MeshLibrary::k_assembly_extension.size() && file.ends_with(MeshLibrary::k_assembly_extension);
-}
-
 std::optional<AssemblySource> read_assembly(const std::string& path, std::string& error) {
     if (const std::optional<TreeName> tree = assembly_tree_name(path)) {
         // The last tree grown kept: its wood and leaves are asked for one after the other, and
@@ -1058,6 +1054,12 @@ bool valid_utf8(std::string_view text) {
     return true;
 }
 } // namespace
+
+bool MeshLibrary::is_assembly_file(std::string_view path) {
+    const std::string_view file = path.substr(0, path.find('|'));
+    return file.size() > k_assembly_extension.size() &&
+           ascii_lower(file.substr(file.size() - k_assembly_extension.size())) == k_assembly_extension;
+}
 
 std::vector<std::string> MeshLibrary::whole_file_paths(std::string_view path, std::string& error) {
     error.clear();
@@ -1652,6 +1654,7 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
         skinned->capsules = std::move(imported.skinned->capsules);
         skinned->soft_parts = std::move(imported.skinned->soft_parts);
         skinned->hulls = std::move(imported.skinned->hulls);
+        skinned->soles = std::move(imported.skinned->soles);
         for (const anim::BoneCapsule& c : skinned->capsules) {
             if (std::isfinite(c.radius)) skinned->thickest_capsule = std::max(skinned->thickest_capsule, c.radius);
         }

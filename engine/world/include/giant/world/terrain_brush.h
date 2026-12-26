@@ -8,6 +8,7 @@
 
 #include <functional>
 #include <limits>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -70,14 +71,43 @@ void apply_paint(Terrain& terrain, const Brush& brush, u32 layer, bool erase, do
 // tiles hold no paint again. Once a stroke, not a dab: it reads whole tiles.
 void drop_empty_paint(Terrain& terrain, std::span<const CellCoord> cells);
 
+// A dent's own shape, in place of the bowl (a footprint pressed as the foot
+// that made it was: its toes, arch and heel, its rim): how far the ground is
+// moved (metres, down negative) over a grid `cell` metres apart along the
+// dent's length (u, its `yaw`'s way) and across it (v), the first sample
+// (u0, v0) metres from the dent's centre, row i of `along` samples at
+// offsets[j * along + i]. Between samples it is taken linearly; past the
+// grid the ground is not moved. Shared: made once, read by everything that
+// follows dents (the ground, crushed foliage, water stirred) at points, so
+// whoever makes one smooths it to what the ground can hold first (a
+// footprint: editor/src/footprint.h), and all read the same shape.
+struct DentStamp {
+    u32 along = 0;
+    u32 across = 0;
+    double cell = 0.0;
+    double u0 = 0.0;
+    double v0 = 0.0;
+    std::vector<float> offsets;
+    // The farthest a sample lies from the dent's centre (0: no stamp worth the name).
+    double reach() const;
+    // At (du, dv) from the centre (callers have checked reach() > 0).
+    float at(double du, double dv) const;
+    bool operator==(const DentStamp&) const = default;
+};
+inline constexpr u32 k_max_dent_stamp_side = 256;
+
 // A dent pressed into the ground: a crater's bowl with a rim thrown up
-// round it, or (stretched along `yaw`) a footprint.
+// round it, or (stretched along `yaw`) a footprint; or `stamp`'s shape,
+// when there is one (radius, stretch and depth then only describe it: its
+// half width, length over width and deepest point, for what reads a dent
+// as an ellipse).
 struct Dent {
     double radius = 4.0;  // metres: the bowl's (stretched: half its width)
     float depth = 1.0f;   // metres at the centre
     float rim = 0.25f;    // the rim's height as a share of depth, out to 1.5 radius
     float stretch = 1.0f; // half its length over half its width, 1 or more (1: round)
     float yaw = 0.0f;     // radians: its length's way, from +x toward +z
+    std::shared_ptr<const DentStamp> stamp = nullptr;
 };
 
 // The farthest a dent reaches (larger: not a dent).
