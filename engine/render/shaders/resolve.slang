@@ -3415,8 +3415,9 @@ GlassWear glass_wear(Extras e, Hit s, float footprint, GlassWeather weather) {
         // (Two scales mixed, softly edged: one scale cut sharply drew square patches.)
         const float patches = 0.65 * grime_noise(q * 14.0, wrap, 61u) + 0.35 * grime_noise(q * 37.0, wrap, 63u);
         const float cover = smoothstep(0.0, 0.35, patches + weather.frost * 1.2 - 0.9);
-        const float crystals = lerp(0.6, grime_noise(q * 600.0, wrap, 62u), saturate(0.002 / max(footprint, 1e-6) - 0.5));
-        frost = cover * (0.55 + 0.45 * crystals);
+        // (Its crystals only once a cell spans several pixels: nearer a pixel they read as static.)
+        const float crystals = lerp(0.6, grime_noise(q * 600.0, wrap, 62u), saturate(0.0004 / max(footprint, 1e-6) - 0.5));
+        frost = cover * (0.7 + 0.3 * crystals);
     }
     const float snow = weather.snow;
     w.film = smudge * float3(0.012, 0.0118, 0.0114) + print * float3(0.02, 0.0196, 0.019) +
