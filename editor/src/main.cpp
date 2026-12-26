@@ -1953,7 +1953,8 @@ int run(const Options& options) {
         if (!play.playing()) editor::place_loaded(commands, state); // what was dropped before its file was read
         thumbnails.new_frame();
         ui->set_theme(state.layout.theme());
-        ui->set_ui_scale(state.layout.settled_ui_scale(static_cast<float>(window->point_height()), std::chrono::duration<double>(clock::now().time_since_epoch()).count()));
+        ui->set_ui_scale(state.layout.settled_ui_scale(static_cast<float>(window->point_height()), std::chrono::duration<double>(clock::now().time_since_epoch()).count(),
+                                                       window->point_scale()));
         ui->begin_frame(delta, input);
         // A menu over play takes the mouse and keys (Esc opens the pause menu).
         const float pixels_per_point = window->point_width() > 0

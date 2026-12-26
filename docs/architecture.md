@@ -5265,27 +5265,39 @@ conversion does:
   shape weights' curves are put on the clip after the glTF read, a morph
   channel per shape with its own keys (glTF's form, every target at every
   key, would not fit a face of hundreds of shapes over a long clip).
-- Materials: the colour, roughness and metalness values ufbx finds, and
-  the colour and normal maps that are image files in the FBX's folder (by
-  the file's relative name, else its own name beside the FBX, in
-  `textures` or in `<file>.fbm`; never a path outside the folder). Opacity
-  marks the material blended (cut out by its colour map's alpha, as glTF
-  ones are, or by an opacity map that is a file of its own). FBX keeps
-  roughness, metalness and opacity as an image each, where glTF packs
-  them: a physically based material's are handed on beside the glTF
-  (`ImportedMaterial::roughness_image`, `metallic_image`,
-  `opacity_image`) and cooked together by the editor
+- Materials: the colour, roughness and metalness values ufbx finds, the
+  emission colour times its factor (a map, when there is one, is the
+  colour), and the colour, normal, occlusion and emission maps: image files
+  in the FBX's folder (by the file's relative name, else its own name beside
+  the FBX, in `textures` or in `<file>.fbm`; never a path outside the
+  folder), else the image the FBX keeps inside it. Such a map is said by its
+  texture file's index (`ImportedImage::embedded`); `read_gltf_image` on an
+  .fbx reads it back (`read_fbx_image`: the file read again without meshes
+  or animation, every image inside it kept once for the reads that follow and
+  let go when each has been read). Opacity marks the material blended (cut
+  out by its colour map's alpha, as glTF ones are, or by an opacity map of
+  its own). FBX keeps roughness, metalness and opacity as an image each,
+  where glTF packs them: a physically based material's travel in the
+  material's extras by image index (`giant_roughness_image`,
+  `giant_metallic_image`, `giant_opacity_image`), so materials sharing a
+  name keep theirs (`ImportedMaterial::roughness_image`, `metallic_image`,
+  `opacity_image`), and are cooked together by the editor
   (`MaterialMaps::roughness`, `metallic`, `opacity`: "Textures from files").
+- A blend shape repeating a name in its mesh: an exact copy of an earlier
+  one (Character Creator writes its hair shapes twice) is passed over, it
+  adds nothing; one that moves otherwise is kept as "name (2)", with its
+  own weight curve. glTF targets are treated alike.
 A one-off check while it was built (not a test in the repo: the files are
 ufbx's own samples) set posed imports against the reference meshes ufbx
 ships for files from Blender, Maya and 3ds Max (skinned, with pivots and Z
 up): within a tenth of a millimetre at the keys. Where a mesh's clusters
 do not agree on where it was bound (meshes bound in different poses to one
 skeleton), each vertex is placed by its own bones' binds, weighted. Not
-read yet, and warned of: a map that is not a file in the FBX's folder
-(images kept inside the FBX too), a Phong material's shininess map (it
-runs the other way from roughness), in-between blend shapes, a second uv
-set.
+read yet, and warned of: a map that is neither a file in the FBX's folder
+nor kept inside it, a Phong material's shininess map (it runs the other way
+from roughness), in-between blend shapes, a map laid on a second uv set
+(drawn on the first; a second set no map uses, as a lightmap's, is not
+warned of: nothing is lost).
 Cameras and lights are not read, without a word. A character keeps 512
 morph targets, as from glTF: weight curves of shapes past them are
 dropped, counted in one warning. Blend shapes of a file with no skin are
@@ -5293,10 +5305,11 @@ skipped, as glTF's are. Cost: a load-time step only (nothing at run time).
 The import runs where a glTF's does, on the thread that asked for it, and
 keeps no cooked copy, so a big character is read again each time the
 editor or game starts with it (a cooked cache is its own piece). While it
-runs it holds ufbx's scene, then the .glb, then the glTF read, one after
-the other (each freed before the next grows), so its peak is the largest
-of them beside what is already made, not their sum (not measured on a
-full Character Creator export yet).
+runs it holds ufbx's scene (with the images kept inside the file, read
+to know they are there; an animations-only read leaves them), then the
+.glb, then the glTF read, one after the other (each freed before the next
+grows), so its peak is the largest of them beside what is already made,
+not their sum (not measured on a full Character Creator export yet).
 
 **Animations in files of their own** (`add_animations`). A character is
 made once and its animations over time: Character Creator's "FBX Options:
@@ -13949,8 +13962,20 @@ Latin, Greek and Cyrillic).
   atlas only when the UI's size changes); after the UI is drawn its textures
   go back to their common state so the next frame can write them. The UI's
   size is automatic (the window's height in points over 1200, 1 to 2.5, in
-  twentieths: 1.8 on a 4K screen at 100%; followed once a resize has held
-  still 0.3 s) or set (0.5 to 3).
+  twentieths: 1.8 on a 4K screen at 100%; more where the system's display
+  scaling asks for it, `Window::point_scale`, as long as the window holds 700
+  points of the UI; followed once a resize has held still 0.3 s) or set (0.5
+  to 3).
+- **Docked places sized for the window and the text**
+  (`editor/src/ui/dock_layout.h`): the default columns and bottom strip take
+  a share of the window, held between what their panels need and can use in
+  font heights (`default_dock_sizes`). ImGui keeps a side place's size in
+  points whatever the window does, so when the window or the text changes and
+  holds still, `fit_docks` sizes each place anew in the same proportion to the
+  default: a default layout stays the default, one arranged by hand stays as
+  arranged. What the sizes were made for is kept with the layout (`Docked=`);
+  a layout kept without it is taken as made for the dock space it was kept
+  with, and places too small to use are given their default size once.
 - **Unsaved changes** in the status bar come from `CommandRegistry::changes()`
   (each command that recorded a change, each undo and redo) against the count
   when the world was opened or last saved (`WorldStreaming::saves`), not the

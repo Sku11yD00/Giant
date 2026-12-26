@@ -47,7 +47,7 @@ public:
     void draw();
 
 private:
-    void draw_bar(const AssetIndex& index);
+    void draw_bar(const AssetIndex& index, bool preview_fits);
     void draw_folders(const AssetIndex& index);
     void draw_tiles(const AssetAnswer& answer);
     void draw_list(const AssetAnswer& answer);

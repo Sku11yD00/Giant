@@ -62,6 +62,11 @@ ImportResult import_fbx_memory(std::span<const u8> data);
 // the file cannot be read.
 bool fbx_image_names(const std::filesystem::path& path, std::vector<std::string>& names);
 
+// The bytes of texture file `index` kept inside an .fbx (an imported map's
+// ImportedImage::embedded), reading the file again without its meshes and
+// animation. False with why if it has none of that index.
+bool read_fbx_image(const std::filesystem::path& path, u32 index, std::vector<u8>& out, std::string& error);
+
 // True for a path ending ".fbx" (any case).
 bool is_fbx_path(const std::filesystem::path& path);
 
