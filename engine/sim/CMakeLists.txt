@@ -9,6 +9,9 @@ giant_module(sim
     src/physics.cpp
     src/rope.cpp
     src/scene_physics.cpp
+    src/stress.cpp
+    src/break_events.cpp
+    src/smoke.cpp
     src/swing.cpp
   DEPENDS core world
 )
@@ -18,6 +21,7 @@ target_link_libraries(giant_sim PRIVATE third_party::jolt)
 giant_module_tests(sim
   SOURCES
     tests/test_breakage.cpp
+    tests/test_joined.cpp
     tests/test_cloth.cpp
     tests/test_character.cpp
     tests/test_dust.cpp
@@ -30,6 +34,9 @@ giant_module_tests(sim
     tests/test_ragdoll.cpp
     tests/test_rope.cpp
     tests/test_scene_physics.cpp
+    tests/test_stress.cpp
+    tests/test_break_events.cpp
+    tests/test_smoke.cpp
     tests/test_swing.cpp
     tests/test_water_physics.cpp
   SHARDS 4
