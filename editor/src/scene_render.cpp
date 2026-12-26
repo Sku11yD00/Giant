@@ -1275,7 +1275,7 @@ void emit_road_props(const world::Scene& scene, const render::Renderer& renderer
             const world::Transform t = place(at, piece.transform);
             emit(piece.shape, piece.mesh, t, piece.material, piece.decal, renderer, meshes, out, cell, render::k_no_mesh,
                  slight(piece));
-            emit_lamp(piece.lamp, t, cell, lamp_shadow_id(piece.lamp, lamp_owner, i + 1));
+            emit_lamp(piece.lamp, t, cell, lamp_shadow_id(piece.lamp, lamp_owner, i + 1), piece.shape);
         }
     }
     if (wires.empty() || level >= 2 || out.wire_mesh == render::k_no_mesh) return;
