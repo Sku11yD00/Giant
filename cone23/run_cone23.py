@@ -31,6 +31,7 @@ def run(name, cmd, minutes, more=None):
     say(name, "rc", rc, "%.1f min" % ((time.time() - t0) / 60), "driver resets", n, time.strftime("%H:%M:%S"))
     if n: say("STOP"); sys.exit(1)
 EXE = os.path.join(NEW, "giant_editor.exe")
+for f in glob.glob(os.path.join(HERE, "tools", "*.py")): shutil.copy(f, NEW)  # the PR's own tools
 say("begin", time.strftime("%H:%M:%S"))
 run("tunnel", ["tunnel_light_probe.py"], 5)
 run("haze", ["indoor_haze_probe.py"], 11)
