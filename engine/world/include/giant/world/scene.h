@@ -1254,6 +1254,9 @@ struct Weather {
     float fog_density = 0.0f;       // 0 to 1: at 1 a dense ground fog hides things about 15 m away (0.6: about 85 m)
     float fog_height = 200.0f;      // metres, 1 to 10000: the fog thins by half each this much higher
     float haze = 1.0f;              // 0 to 10: dust and moisture in the air (paler sky, redder sun)
+    // 0 to 1: dust or sand blown through the air: 0.2 hides things about 2.5 km away, 0.5 about 600 m, 1
+    // (a sandstorm's heart) about 150 m; it dims and reddens the sun. Rain washes most of it out.
+    float dust = 0.0f;
     float precipitation = 0.0f;     // 0 to 1: how hard it rains or snows
     float temperature = 10.0f;      // degrees Celsius, -50 to 50: snow below about 0, rain above 2
     // 0 to 1: thunderstorms standing round the horizon (towers with anvils,
@@ -1274,6 +1277,8 @@ struct Weather {
     // 0 to 1: a deep freeze over whatever weather it is (a switch: 1 on; between, blending in): the air at
     // k_extreme_cold or below, so what falls is snow, and water freezing over in minutes, not hours.
     float extreme_cold = 0.0f;
+    // What the land's dust looks like (linear, 0 to 1 each): sand here; red earth, grey ash.
+    Vec3 dust_color{0.72f, 0.5f, 0.29f};
     // Metres above 0 the weather stands on, -10000 to 10000: its clouds,
     // thunderstorms, fog and snow in the air are measured up from here, not
     // from 0 (a mountain pass at 2000 m: 2000, or its fog, drifts and

@@ -8,8 +8,8 @@ namespace giant::world {
 
 namespace {
 
-constexpr std::array<std::string_view, 11> k_presets = {"clear", "fair",     "cloudy", "overcast", "rain",
-                                                         "storm", "thunderheads", "snow", "blizzard", "arctic", "fog"};
+constexpr std::array<std::string_view, 12> k_presets = {"clear", "fair",     "cloudy", "overcast", "rain",
+                                                         "storm", "thunderheads", "snow", "blizzard", "arctic", "fog", "sandstorm"};
 
 bool in(float v, float lo, float hi) { return std::isfinite(v) && v >= lo && v <= hi; }
 
@@ -133,6 +133,13 @@ std::optional<Weather> weather_preset(std::string_view name) {
         w.fog_density = 0.6f;
         w.fog_height = 60.0f;
         w.haze = 4.0f;
+    } else if (name == "sandstorm") {
+        w.cloud_cover = 0.2f;
+        w.cloud_density = 0.4f;
+        w.wind_speed = 22.0f;
+        w.haze = 4.0f;
+        w.dust = 0.8f;
+        w.temperature = 34.0f;
     } else {
         return std::nullopt;
     }
@@ -160,6 +167,8 @@ Weather blend(const Weather& a, const Weather& b, float t) {
     // Heights blend in log space: 50 m to 5000 m passes 500 m halfway.
     w.fog_height = std::exp(lerp(std::log(a.fog_height), std::log(b.fog_height), t));
     w.haze = lerp(a.haze, b.haze, t);
+    w.dust = lerp(a.dust, b.dust, t);
+    w.dust_color = a.dust_color + (b.dust_color - a.dust_color) * t;
     w.precipitation = lerp(a.precipitation, b.precipitation, t);
     w.temperature = lerp(a.temperature, b.temperature, t);
     w.storms = lerp(a.storms, b.storms, t);
@@ -190,6 +199,8 @@ std::optional<std::string> check_weather(const Weather& w) {
     if (!in(w.fog_density, 0, 1)) return "fog_density is 0 to 1";
     if (!in(w.fog_height, 1, 10000)) return "fog_height is 1 to 10000 metres";
     if (!in(w.haze, 0, 10)) return "haze is 0 to 10";
+    if (!in(w.dust, 0, 1)) return "dust is 0 to 1";
+    if (!in(w.dust_color.x, 0, 1) || !in(w.dust_color.y, 0, 1) || !in(w.dust_color.z, 0, 1)) return "dust_color is 0 to 1 each";
     if (!in(w.precipitation, 0, 1)) return "precipitation is 0 to 1";
     if (!in(w.temperature, -50, 50)) return "temperature is -50 to 50 degrees";
     if (!in(w.wetness, 0, 1) || !in(w.snow_cover, 0, 1) || !in(w.ice, 0, 1) || !in(w.sea_ice, 0, 1)) {
@@ -333,6 +344,19 @@ Vec3 sun_above_air(const Lighting& l) {
     return {l.sun_color.x / through.x, l.sun_color.y / through.y, l.sun_color.z / through.z};
 }
 
+float dust_density(const Weather& w) {
+    const float dust = std::isfinite(w.dust) ? std::clamp(w.dust, 0.0f, 1.0f) : 0.0f;
+    return 0.026f * dust * dust * (1.0f - 0.8f * falling(w).rain);
+}
+
+float dust_sun_share(const Weather& w, float sun_elevation_degrees) {
+    const float density = dust_density(w);
+    if (!(density > 0.0f)) return 1.0f;
+    const float up = std::isfinite(sun_elevation_degrees) ? std::sin(degrees_to_radians(std::clamp(sun_elevation_degrees, 0.0f, 90.0f))) : 1.0f;
+    // (A quarter of its depth: grains far larger than light's waves throw most of it on ahead.)
+    return std::exp(-0.25f * density * (k_dust_half / std::log(2.0f)) / std::max(up, 0.2f));
+}
+
 WeatherLight weather_light(const Lighting& l, const Weather& w, std::optional<float> daylight, float snow_cover) {
     WeatherLight out;
     // Below the horizon the sun stops lighting (night); the sky dims with it.
@@ -353,12 +377,31 @@ WeatherLight weather_light(const Lighting& l, const Weather& w, std::optional<fl
     const float sky_grey = luminance(out.sky_light);
     out.sky_light = out.sky_light * (1.0f - hazed) + Vec3{sky_grey, sky_grey, sky_grey} * hazed;
     out.ground_light = l.ground_color * (l.ambient_intensity * day) * (1.0f - 0.5f * covered);
+    // Dust: the sun redder and dimmer straight through it (grains take the blue), a good part of what it
+    // loses coming from all round instead, all of it the dust's colour.
+    if (const float sun_through = dust_sun_share(w, l.sun_elevation_degrees); sun_through < 1.0f) {
+        const float gone = 1.0f - sun_through;
+        const float most = std::max({w.dust_color.x, w.dust_color.y, w.dust_color.z, 1e-3f});
+        const Vec3 tint = w.dust_color * (1.0f / most);
+        const auto tinted = [](const Vec3& v, const Vec3& by, float share) {
+            return Vec3{v.x * lerp(1.0f, by.x, share), v.y * lerp(1.0f, by.y, share), v.z * lerp(1.0f, by.z, share)};
+        };
+        const float spread = luminance(out.sun_light) * gone * 0.12f;
+        const float all_round = luminance(out.sky_light) * (1.0f - 0.35f * gone) + spread;
+        const Vec3 dusty = tint * all_round;
+        out.sky_light = out.sky_light * (1.0f - gone) + dusty * gone;
+        out.ground_light = tinted(out.ground_light, tint, gone);
+        out.sun_light = tinted(out.sun_light, tint, gone) * sun_through;
+    }
     // Gloom: by how deep the deck is (thin overcast a little, a storm's 7 km a stop), where it
     // is shut (a sky of gaps is a bright day); none at night (dark already).
     const float shut = std::clamp(w.cloud_cover, 0.0f, 1.0f);
     const float deep = std::clamp(w.cloud_density, 0.0f, 1.0f) * std::clamp(w.cloud_thickness, 0.0f, 10000.0f) / 7000.0f;
     out.gloom = std::isfinite(deep) && std::isfinite(shut) ? shut * shut * shut * (0.3f + 0.7f * std::min(deep, 1.0f)) * day : 0.0f;
     if (!std::isfinite(out.gloom)) out.gloom = 0.0f; // (a sun or a deck that is no number)
+    // (A sandstorm's heart is as dark as a thunderstorm.)
+    out.gloom = std::max(out.gloom, 0.9f * (1.0f - dust_sun_share(w, 60.0f)) * day);
+    if (!std::isfinite(out.gloom)) out.gloom = 0.0f;
     out.gloom = std::clamp(out.gloom, 0.0f, 1.0f);
     // Snow on the ground: lighter by day, by how much of it lies (a meter reads a snowfield as
     // mid grey, and so the snow was drawn: flat grey at noon).

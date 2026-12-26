@@ -1072,6 +1072,7 @@ Json weather_json(const Weather& w) {
         {"fog_density", w.fog_density},
         {"fog_height", w.fog_height},
         {"haze", w.haze},
+        {"dust", w.dust},
         {"precipitation", w.precipitation},
         {"temperature", w.temperature},
         {"storms", w.storms},
@@ -1081,6 +1082,7 @@ Json weather_json(const Weather& w) {
         {"ice", w.ice},
         {"sea_ice", w.sea_ice},
         {"extreme_cold", w.extreme_cold},
+        {"dust_color", vec3_json(w.dust_color)},
         {"ground_level", w.ground_level},
     };
 }
@@ -1338,6 +1340,7 @@ Json weather_zones_json(std::span<const WeatherZone> zones) {
                    {"fog_density", w.fog_density},
                    {"fog_height", w.fog_height},
                    {"haze", w.haze},
+                   {"dust", w.dust},
                    {"precipitation", w.precipitation},
                    {"temperature", w.temperature},
                    {"wetness", w.wetness},
@@ -3657,6 +3660,7 @@ void read_weather_zones(Reader& root, std::vector<WeatherZone>& out, std::string
             wr.number("fog_density", w.fog_density, 0, 1);
             wr.number("fog_height", w.fog_height, 1, 10000);
             wr.number("haze", w.haze, 0, 10);
+            wr.number("dust", w.dust, 0, 1);
             wr.number("precipitation", w.precipitation, 0, 1);
             wr.number("temperature", w.temperature, -50, 50);
             wr.number("wetness", w.wetness, 0, 1);
@@ -3695,6 +3699,7 @@ void read_weather(const Json& json, std::optional<Weather>& out, std::string& er
     r.number("fog_density", w.fog_density, 0, 1);
     r.number("fog_height", w.fog_height, 1, 10000);
     r.number("haze", w.haze, 0, 10);
+    r.number("dust", w.dust, 0, 1);
     r.number("precipitation", w.precipitation, 0, 1);
     r.number("temperature", w.temperature, -50, 50);
     r.number("storms", w.storms, 0, 1);
@@ -3704,6 +3709,7 @@ void read_weather(const Json& json, std::optional<Weather>& out, std::string& er
     r.number("ice", w.ice, 0, 1);
     r.number("sea_ice", w.sea_ice, 0, 1);
     r.number("extreme_cold", w.extreme_cold, 0, 1);
+    r.vec3("dust_color", w.dust_color, 0, 1);
     r.number("ground_level", w.ground_level, -10000, 10000);
     r.finish();
     if (error.empty()) out = w;

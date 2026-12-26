@@ -412,6 +412,7 @@ struct Fog {
     float density = 0.0f;
     float falloff = 0.0f;
     float blown = 0.0f;
+    float dust = 0.0f; // 0 to 1: how much of `density` is dust
     // What falls (optical depth a metre), and the rest as a fog of its own.
     float falling_snow = 0.0f;
     float falling_rain = 0.0f;
@@ -432,17 +433,20 @@ Fog fog_of(const world::Weather& w, float snow_cover) {
     // depths straight up (a density-weighted rate let a low layer's steep
     // one squash all the rest down to its height).
     const world::SnowHaze snow = world::snow_haze(w, snow_cover);
+    const float dust = world::dust_density(w);
+    const float dust_falloff = std::log(2.0f) / world::k_dust_half;
     Fog out;
-    out.density = fog + snow.density;
+    out.density = fog + snow.density + dust;
+    out.dust = dust > 0.0f ? dust / out.density : 0.0f;
     out.blown = snow.blown;
     out.falling_snow = snow.snow;
     out.falling_rain = snow.rain;
-    out.rest_density = fog + snow.drift;
+    out.rest_density = fog + snow.drift + dust;
     out.rest_falloff = out.rest_density > 0.0f
-                           ? out.rest_density / (fog / fog_falloff + (snow.drift > 0.0f ? snow.drift / snow.drift_falloff : 0.0f))
+                           ? out.rest_density / (fog / fog_falloff + dust / dust_falloff + (snow.drift > 0.0f ? snow.drift / snow.drift_falloff : 0.0f))
                            : fog_falloff;
     out.falloff = out.density > 0.0f
-                      ? out.density / (fog / fog_falloff + (snow.density > 0.0f ? snow.density / snow.falloff : 0.0f))
+                      ? out.density / (fog / fog_falloff + dust / dust_falloff + (snow.density > 0.0f ? snow.density / snow.falloff : 0.0f))
                       : fog_falloff;
     return out;
 }
@@ -456,6 +460,7 @@ render::SkyPlace sky_place(const world::Weather& w, const world::Ground& ground)
             .wetness = ground.wetness,
             .snow_cover = ground.snow_cover,
             .ice = ground.ice,
+            .dust = fog.dust,
             .falling_snow = fog.falling_snow,
             .falling_rain = fog.falling_rain,
             .rest_density = fog.rest_density,
@@ -538,6 +543,10 @@ render::Sky weather_sky(const world::Lighting& lighting, const std::optional<wor
     const Fog fog = fog_of(w, ground.snow_cover);
     sky.fog_density = fog.density;
     sky.blown = fog.blown;
+    sky.dust = fog.dust;
+    sky.dust_color = w.dust_color;
+    // Streaming over the ground, as dry snow does (wet sand stays down).
+    sky.dust_blown = std::clamp(w.dust, 0.0f, 1.0f) * std::clamp((w.wind_speed - 7.0f) / 13.0f, 0.0f, 1.0f) * (1.0f - std::min(ground.wetness * 4.0f, 1.0f));
     sky.fog_falloff = fog.falloff;
     sky.rain = f.rain;
     sky.snow = f.snow;

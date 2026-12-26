@@ -3158,6 +3158,11 @@ void EditorPanels::draw_weather() {
     slider("Fog", "fog_density", w->fog_density, 0.0f, 1.0f);
     slider("Fog height", "fog_height", w->fog_height, 1.0f, 10000.0f, "%.0f m", ImGuiSliderFlags_Logarithmic);
     slider("Haze", "haze", w->haze, 0.0f, 10.0f);
+    slider("Dust", "dust", w->dust, 0.0f, 1.0f);
+    if (float rgb[3] = {w->dust_color.x, w->dust_color.y, w->dust_color.z};
+        w->dust > 0.0f && ImGui::ColorEdit3("Dust colour", rgb, ImGuiColorEditFlags_Float)) {
+        run("set_weather", {{"dust_color", {std::clamp(rgb[0], 0.0f, 1.0f), std::clamp(rgb[1], 0.0f, 1.0f), std::clamp(rgb[2], 0.0f, 1.0f)}}});
+    }
     slider("Rain / snow", "precipitation", w->precipitation, 0.0f, 1.0f);
     slider("Temperature", "temperature", w->temperature, -50.0f, 50.0f, "%.0f C");
     if (bool deep = w->extreme_cold > 0.5f; ImGui::Checkbox("Extreme cold", &deep)) set("extreme_cold", deep ? 1.0f : 0.0f);
@@ -3249,6 +3254,7 @@ void EditorPanels::draw_weather_zones() {
             slider("Fog", "fog_density", w.fog_density, 0.0f, 1.0f);
             slider("Fog height", "fog_height", w.fog_height, 1.0f, 10000.0f, "%.0f m", ImGuiSliderFlags_Logarithmic);
             slider("Haze", "haze", w.haze, 0.0f, 10.0f);
+            slider("Dust", "dust", w.dust, 0.0f, 1.0f);
             slider("Rain / snow", "precipitation", w.precipitation, 0.0f, 1.0f);
             slider("Temperature", "temperature", w.temperature, -50.0f, 50.0f, "%.0f C");
             slider("Ground wet", "wetness", w.wetness, 0.0f, 1.0f);

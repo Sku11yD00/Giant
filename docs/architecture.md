@@ -3326,7 +3326,11 @@ paths) go to the front of the queue, nearest first. The scene's instance list re
   in the water pass over the water's own pixels (what stands in them is
   not hidden). Banks and beaches the water wets glaze over as far as the
   water has frozen (resolve.slang, by `shore_wet`'s third value). The renderer's `Sky` takes what falls, the wind,
-  the ground and a time. In the sky passes a cover map (256^2, a metre a
+  the ground and a time. `Weather::dust` (sand or dust in the air) is a fog of its own density
+  (`world::dust_density`, halving every 350 m) laid into the one fog; `Sky::dust` is the share of the
+  fog that it is, and the shaders give that share of the fog's light its colour (`dusty` in
+  sky_common.slang; a zone's bank by the zone the ray comes to). `weather_light` takes the sun down and
+  reddens it by the dust above; dry ground in a wind has streaks of it. In the sky passes a cover map (256^2, a metre a
   texel round the camera, r32) marches the voxel world straight down per
   column (from 800 m above, or the coarsest window's top, to the finest
   window holding it, then down that window) and stores the height of what

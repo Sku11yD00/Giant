@@ -10290,6 +10290,9 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     p.rainbow[0] = unit(sky.rainbow);
     p.cold[0] = unit(sky.sea_ice);
     p.cold[1] = unit(sky.sea_smoke);
+    p.dust = unit(sky.dust);
+    const auto byte = [&unit](float v) { return static_cast<u32>(unit(v) * 255.0f + 0.5f); };
+    p.dust_look = byte(sky.dust_color.x) | byte(sky.dust_color.y) << 8u | byte(sky.dust_color.z) << 16u | byte(sky.dust_blown) << 24u;
     // (The northern lights, seen with the stars: read out of their map.)
     AuroraMap aurora_next = m_aurora_kept != nullptr ? *m_aurora_kept : AuroraMap{}; // (kept once this frame draws it)
     AuroraRows aurora_draw;
@@ -10320,7 +10323,7 @@ bool Renderer::draw_sky(rhi::CommandList& cmd, const FrameData& data, const Fram
     p.pixel_angle = 2.0f * std::tan(degrees_to_radians(std::clamp(frame.view.vertical_fov_degrees, 1.0f, 170.0f)) * 0.5f) /
                     static_cast<float>(std::max(m_height, 1u)) * m_super_scale;
     const bool falling = settings.precipitation && (p.rain > 0.0f || p.snow > 0.0f);
-    const bool surfaces = settings.wet_surfaces && (p.wetness > 0.0f || p.snow_cover > 0.0f || zone_ground);
+    const bool surfaces = settings.wet_surfaces && (p.wetness > 0.0f || p.snow_cover > 0.0f || (p.dust_look >> 24u) > 0u || zone_ground);
     const bool voxels = m_voxels != nullptr && data.voxel_levels.data != nullptr && m_voxels->levels() > 0;
     // The cover map: a square on the camera snapped to its metre texels. Made from the voxel
     // world, and from big bodies over it (a giant: not in the voxel world), which shelter too.

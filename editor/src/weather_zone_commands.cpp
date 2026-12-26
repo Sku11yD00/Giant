@@ -36,7 +36,7 @@ Json number(double lo, double hi, const char* description) {
 Json local_json(const world::LocalWeather& w) {
     return {{"cloud_cover", w.cloud_cover},     {"cloud_density", w.cloud_density}, {"wind_direction_degrees", w.wind_direction_degrees},
             {"wind_speed", w.wind_speed},       {"fog_density", w.fog_density},     {"fog_height", w.fog_height},
-            {"haze", w.haze},                   {"precipitation", w.precipitation}, {"temperature", w.temperature},
+            {"haze", w.haze},                   {"dust", w.dust},                   {"precipitation", w.precipitation}, {"temperature", w.temperature},
             {"wetness", w.wetness},             {"snow_cover", w.snow_cover},       {"ice", w.ice}};
 }
 
@@ -143,7 +143,8 @@ void register_weather_zone_commands(ai::CommandRegistry& registry, EditorState& 
                 {"wind_speed", number(0, 200, "Metres a second.")},
                 {"fog_density", number(0, 1, "Ground fog: 0.6 hides things about 85 m away, 1 about 15 m.")},
                 {"fog_height", number(1, 10000, "Metres: the fog thins by half each this much higher.")},
-                {"haze", number(0, 10, "Dust and moisture in the air.")},
+                {"haze", number(0, 10, "Fine dust and moisture in the air.")},
+                {"dust", number(0, 1, "Dust or sand blown through it (0.8: a sandstorm, a brown wall from outside); its colour is the scene's dust_color.")},
                 {"precipitation", number(0, 1, "How hard it rains or snows.")},
                 {"temperature", number(-50, 50, "Degrees Celsius: snow at -1 and below, rain at 2 and above.")},
                 {"wetness", number(0, 1, "How wet its ground is, now and as the scene starts.")},
@@ -190,6 +191,7 @@ void register_weather_zone_commands(ai::CommandRegistry& registry, EditorState& 
              field("fog_density", w.fog_density);
              field("fog_height", w.fog_height);
              field("haze", w.haze);
+             field("dust", w.dust);
              field("precipitation", w.precipitation);
              field("temperature", w.temperature);
              field("wetness", w.wetness);

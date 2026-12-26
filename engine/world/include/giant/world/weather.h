@@ -18,7 +18,7 @@
 
 namespace giant::world {
 
-// clear, fair, cloudy, overcast, rain, storm, thunderheads, snow, blizzard, arctic, fog; none
+// clear, fair, cloudy, overcast, rain, storm, thunderheads, snow, blizzard, arctic, fog, sandstorm; none
 // for another name.
 std::optional<Weather> weather_preset(std::string_view name);
 std::span<const std::string_view> weather_preset_names();
@@ -105,6 +105,13 @@ struct SnowHaze {
     float drift_falloff = 0.0f;
 };
 SnowHaze snow_haze(const Weather& w, float snow_cover);
+
+// Dust and sand in the air (Weather::dust) as fog, densest at the ground, halving every k_dust_half
+// metres: a density a metre (0.026 at 1: sight about 120 m), less in rain.
+inline constexpr float k_dust_half = 350.0f;
+float dust_density(const Weather& w);
+// How much of the sun's light comes straight through it, by its height (the rest is the dusty air's glow).
+float dust_sun_share(const Weather& w, float sun_elevation_degrees);
 
 // The ground under the weather: how wet it is and how much snow lies, 0 to 1.
 struct Ground {

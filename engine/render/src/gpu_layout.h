@@ -1017,7 +1017,8 @@ struct GpuSkyZone {
     float falling_rain;
     float bank;
     float cloud_strength;
-    float pad[2];
+    float dust; // the share of its fog that is
+    float pad;
 };
 static_assert(sizeof(GpuSkyZone) == 80);
 
@@ -1132,13 +1133,15 @@ struct SkyParams {
     float bolt_balls[28][4];   // render::k_bolt_runs
     float bolt_bound[4];       // a ball round all of it (a ray past it tests nothing more)
     float rainbow[4];          // x: how plain the rainbow is, 0 to 1 (sky_common.slang k_rainbow_at); y: the aurora's strength; z: its map's read descriptor, as a number; w: its soft map's share, 0 to 1
-    float cold[4];             // x: how much of the seas is ice, 0 to 1; y: the sea smoke, 0 to 1 (sky_common.slang k_cold_at)
+    float cold[2];             // x: how much of the seas is ice, 0 to 1; y: the sea smoke, 0 to 1 (sky_common.slang k_cold_at)
+    float dust;                // 0 to 1: the share of the fog that is dust
+    u32 dust_look;             // its colour, 8 bits each from the lowest, then how much of it streams over the ground
     // Weather zones (sky_common.slang k_zones_at): how many, whether there is cloud in any
     // or outside them, and what every other place has (render::Sky::outside).
     u32 zone_count;
     u32 zone_clouds; // 1: cloud somewhere
     float outside_ice;
-    float outside_pad;
+    u32 zone_dust; // 1: dust in one of the zones
     float outside_cloud_cover;
     float outside_cloud_density;
     float outside_wetness;

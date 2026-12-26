@@ -753,6 +753,7 @@ struct SkyPlace {
     float wetness = 0.0f;
     float snow_cover = 0.0f;
     float ice = 0.0f;
+    float dust = 0.0f; // as Sky's
     // A zone's alone: the part of its fog that is falling snow and rain (optical depth a metre), and
     // the rest (fog, haze, snow off the ground) as a fog of its own. What falls, further off than
     // the first 150 m, is then drawn as curtains under its clouds, and only the rest as fog. Both 0:
@@ -814,6 +815,11 @@ struct Sky {
     // Height fog: per metre at y = 0, thinning by exp(-falloff * height).
     float fog_density = 0.0f;
     float fog_falloff = 1.0f / 200.0f;
+    // Dust in it: the share of the fog that is (0 to 1), its colour (one for every zone), and how much of it
+    // the wind drives over the ground in streaks (0 to 1).
+    float dust = 0.0f;
+    Vec3 dust_color{0.72f, 0.5f, 0.29f};
+    float dust_blown = 0.0f;
     // What falls (0 to 1 each), blown by the wind (metres a second), and
     // the ground under it: wet (darker, glossier, puddles on the flat) and
     // snow on what faces up, except where something above shelters it.
