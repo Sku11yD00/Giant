@@ -14153,6 +14153,28 @@ changed; a changed one gets the reset dot, which puts it back to automatic.
 The hover tip says the automatic value either way. The command's field
 takes the value, or null for automatic.
 
+## A character's cards (skin, eyes, hair cards, shapes, jiggle)
+
+`editor/src/ui/character_cards.*` adds four Details cards: Skin, Eyes and
+hair cards, Face and body shapes, Jiggle and growth. The look settings are
+tables (name, the look's json field, limits, which are the command's own
+schema's in double: 0.02f widened is under 0.02 and refused), drawn as
+automatic settings whose automatic value is the file's look. One control
+can set all of the character's parts of a kind (`look_edit`), the first
+part on the entity and the rest under `parts`. Settings that make a new
+texture per value (dull pores, shine by area) show the dragged value and
+are set once, when the drag ends. A start and its end (an eye's shade, its
+edge fade) hold each other.
+
+A part set to exactly the look it has without one of its own keeps none,
+so it follows the file and the entity again.
+
+`Entity::character` holds what the entity's own skinned mesh is worn with:
+shape weights by name (sorted) and jiggle values, none by default, saved in
+the scene and prefabs. Shapes off the file's rest weights count as
+something to play, so a character wearing them takes an animation place
+without a clip; clips and held morphs lie over them.
+
 ## The Outliner's kinds (editor redesign, piece 4)
 
 Each row of the Outliner starts with an icon for what the thing is, in a
