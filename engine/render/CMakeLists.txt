@@ -68,6 +68,7 @@ giant_shaders(render
     shaders/resolve.slang:ps_glass:pixel:resolve_glass_ps
     shaders/resolve.slang:cs_bounce:compute:resolve_bounce_cs
     shaders/resolve.slang:cs_sun:compute:resolve_sun_cs
+    shaders/resolve.slang:cs_sun_view:compute:resolve_sun_view_cs
     shaders/resolve.slang:cs_edge_reset:compute:resolve_edge_reset_cs
     shaders/resolve.slang:cs_edge_args:compute:resolve_edge_args_cs
     shaders/resolve.slang:cs_edges:compute:resolve_edges_cs
