@@ -248,7 +248,7 @@ GIANT_TEST("weather zones: switched to the same weather everywhere and back, at 
     f.step(0.1);
     // Back over four seconds: up without a jump, the drawn zone with it, turned round halfway.
     GIANT_CHECK(f.run("use_weather_zones", {{"on", true}, {"over_seconds", 4}}).ok);
-    float last = 0.0f, most = 0.0f, thick = 0.0f;
+    float last = 0.0f, most = 0.0f, thick = 0.0f, clouds = 0.0f, clouds_most = 0.0f;
     // What a ray through the middle of the zone's snowfall loses, seen from outside.
     const auto depth = [&] { return sky.zones[0].strength * (sky.zones[0].here.falling_snow - sky.outside.falling_snow) * 1000.0f; };
     const float whole = [&] {
@@ -264,18 +264,24 @@ GIANT_TEST("weather zones: switched to the same weather everywhere and back, at 
             last = f.weather.zones_share();
             GIANT_CHECK((drawn() == 1) == (last > 0.0f) && (last == 0.0f || sky.zones[0].strength == last));
             if (last > 0.0f) thick = depth();
+            // (Its clouds evenly all the way: with the cube they closed in the last tenth.)
+            const float now = last <= 0.0f ? 0.0f : sky.zones[0].cloud_strength < 0.0f ? 1.0f : sky.zones[0].cloud_strength;
+            clouds_most = std::max(clouds_most, std::abs(now - clouds));
+            clouds = now;
         }
     };
     watch(20);
     GIANT_CHECK(std::abs(last - 0.125f) < 0.01f && f.weather.zones_on_remaining() > 1.9);
     // Half way, a snowfall nothing is seen through when whole lets some light by, and hides some.
     GIANT_CHECK(whole > 5.0f && thick < 2.0f && thick > 0.01f * whole);
+    GIANT_CHECK(std::abs(clouds - 0.5f) < 0.01f);
     GIANT_CHECK(std::abs(f.run("get_weather_zones").value["zones"][0]["view_in"].get<float>() - 0.125f) < 0.01f);
     GIANT_CHECK(f.run("use_weather_zones", {{"on", false}, {"over_seconds", 2}}).ok);
     watch(10);
     GIANT_CHECK(std::abs(last - 0.0156f) < 0.005f);
     GIANT_CHECK(f.run("use_weather_zones", {{"on", true}, {"over_seconds", 2}}).ok);
     watch(25);
+    GIANT_CHECK(clouds == 1.0f && clouds_most < 0.045f); // (0.0375 a step, coming back from a quarter in 2 s)
     GIANT_CHECK(last == 1.0f && most < 0.12f && f.weather.zones_on_remaining() == 0.0 && f.weather.shown()->precipitation == 1.0f);
     // Without a weather a change under way is over; so it is told.
     GIANT_CHECK(f.run("use_weather_zones", {{"on", false}, {"over_seconds", 100}}).ok);
@@ -292,6 +298,44 @@ GIANT_TEST("weather zones: switched to the same weather everywhere and back, at 
     f.step(0.1);
     GIANT_CHECK(f.weather.zones_share() == 0.0f && f.weather.zones_on_remaining() == 0.0);
     GIANT_CHECK(!f.run("use_weather_zones").ok && !f.run("use_weather_zones", {{"on", 1}}).ok && !f.run("use_weather_zones", {{"on", true}, {"over_seconds", -1}}).ok);
+}
+
+GIANT_TEST("weather zones: one coming up or going, turned round on its way, has no jump in its fog or its clouds") {
+    Fixture f;
+    GIANT_CHECK(f.run("set_weather", {{"preset", "fair"}}).ok);
+    f.step(0.1);
+    render::Sky sky;
+    sky.on = true;
+    float fog = 0.0f, clouds = 0.0f, fog_most = 0.0f, clouds_most = 0.0f;
+    const auto watch = [&](int steps) {
+        for (int i = 0; i < steps; ++i) {
+            f.step(0.1);
+            weather_sky_zones(sky, f.weather, {});
+            const bool there = sky.zone_count == 1;
+            const render::SkyZone& z = sky.zones[0];
+            const float fog_now = there ? z.strength * (z.here.fog_density - sky.outside.fog_density) : 0.0f;
+            const float clouds_now = !there ? 0.0f : z.cloud_strength < 0.0f ? z.strength : z.cloud_strength;
+            fog_most = std::max(fog_most, std::abs(fog_now - fog));
+            clouds_most = std::max(clouds_most, std::abs(clouds_now - clouds));
+            fog = fog_now;
+            clouds = clouds_now;
+        }
+    };
+    const auto order = [&](bool on, double seconds) {
+        return f.run("set_weather_zone", {{"name", "z"}, {"preset", "fog"}, {"x", 0}, {"z", 0}, {"radius", 500}, {"enabled", on}, {"over_seconds", seconds}}).ok;
+    };
+    GIANT_CHECK(order(true, 5.0));
+    watch(60);
+    const float whole = fog;
+    GIANT_CHECK(whole > 0.0f && clouds == 1.0f && clouds_most < 0.025f && fog_most < 0.12f * whole);
+    GIANT_CHECK(order(false, 5.0));
+    watch(20);
+    GIANT_CHECK(std::abs(clouds - 0.6f) < 0.02f);
+    GIANT_CHECK(order(true, 5.0));
+    watch(20);
+    GIANT_CHECK(order(false, 5.0));
+    watch(60);
+    GIANT_CHECK(fog == 0.0f && clouds == 0.0f && clouds_most < 0.05f && fog_most < 0.12f * whole);
 }
 
 GIANT_TEST("weather zones: thousands of random orders, jumps and steps leave a weather that could be set, for next to nothing") {

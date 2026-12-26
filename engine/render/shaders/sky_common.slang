@@ -395,10 +395,11 @@ float2 cloud_here(Sky s, float2 xz) {
     [loop] for (uint left = s.zones_on; left != 0u; left &= left - 1u) {
         const uint i = firstbitlow(left);
         const float4 shape = sky_zone(s, i, 0u) + float4(0.0, 0.0, k_zone_cloud_out, k_zone_cloud_edge);
-        const float reach = sky_zone_reach_bent(shape, xz, k_zone_cloud_bends * sky_zone(s, i, 64u).x);
+        const float2 rim = sky_zone(s, i, 64u).xy; // its bank, its clouds' strength
+        const float reach = sky_zone_reach_bent(shape, xz, k_zone_cloud_bends * rim.x);
         if (reach > 0.0) {
             const float2 own = sky_zone(s, i, 16u).xy;
-            const float share = reach * sky_zone(s, i, 48u).y;
+            const float share = reach * rim.y;
             // (A place with no cloud has no say in how dense it is.)
             const float weigh = share * own.x / max(lerp(here.x, own.x, share), 1e-4);
             here = float2(lerp(here.x, own.x, share), lerp(here.y, own.y, saturate(weigh)));

@@ -195,6 +195,7 @@ void WeatherState::follow_zones(std::span<const world::WeatherZone> zones, doubl
             if (const double* s = asked(z.name); s != nullptr && *s > 0.0) {
                 track.from = made.zone;
                 track.from.strength = 0.0f;
+                track.from_seen = 0.0f;
                 track.duration = *s;
                 made.zone = track.from;
             }
@@ -224,6 +225,7 @@ void WeatherState::follow_zones(std::span<const world::WeatherZone> zones, doubl
             t.elapsed = 0.0;
             t.duration = s != nullptr ? *s : 0.0;
             t.from = z.zone;
+            t.from_seen = z.zone.strength > 0.0f ? std::sqrt(z.seen) : 0.0f;
             if (!(t.duration > 0.0)) z.zone = arrived(t.target);
         }
         t.made = false;
@@ -236,10 +238,9 @@ void WeatherState::follow_zones(std::span<const world::WeatherZone> zones, doubl
             } else {
                 const world::WeatherZone to = arrived(t.target);
                 z.zone = between(t.from, to, t.elapsed / t.duration);
-                if (const float full = std::max(t.from.strength, to.strength); full > 0.0f && std::min(t.from.strength, to.strength) <= 0.0f) {
-                    const float root = std::cbrt(z.zone.strength / full);
-                    z.seen = root * root;
-                }
+                // (From how much of it was seen, so one turned round half way has no jump in it.)
+                const float root = t.from_seen + ((to.strength > 0.0f ? 1.0f : 0.0f) - t.from_seen) * static_cast<float>(t.elapsed / t.duration);
+                z.seen = root * root;
             }
         }
     }
@@ -481,9 +482,12 @@ void weather_sky_zones(render::Sky& sky, const WeatherState& weather, const DVec
         to.radius = from.zone.radius;
         to.edge = from.zone.edge;
         to.strength = from.zone.strength * share;
-        to.bank = 1.0f;
         to.here = sky_place(world::with_local(*weather.outside(), from.zone.weather), from.ground);
+        to.cloud_strength = -1.0f; // (as its strength)
+        to.bank = 1.0f;
         if (const float seen = from.seen * share_root * share_root; seen < 1.0f) {
+            // (Its clouds evenly over a change, not as its cube.)
+            to.cloud_strength = seen > 0.0f ? std::min(to.strength / seen, 1.0f) : 0.0f;
             const auto less = [seen](float& here, float outside) { here = outside + (here - outside) * seen; };
             less(to.here.fog_density, sky.outside.fog_density);
             less(to.here.rest_density, sky.outside.rest_density);

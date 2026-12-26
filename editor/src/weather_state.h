@@ -147,6 +147,7 @@ private:
     struct Track {
         world::WeatherZone target; // the scene's, as last seen
         world::WeatherZone from;
+        float from_seen = 1.0f; // the square root of Zone::seen there
         double duration = 0.0; // 0: there
         double elapsed = 0.0;
         bool made = false; // this update
