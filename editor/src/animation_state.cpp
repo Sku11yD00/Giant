@@ -128,7 +128,7 @@ void AnimationState::match() {
             !m_reaching.contains(id) && (a->saved.clip.empty() || a->skinned->find_clip(a->saved.clip) == anim::k_no_clip)) {
             // Nothing to play after all: its place goes to another, unless its skin's relief
             // keeps it (wanted all the same: it stands posed at rest).
-            if (!relief_wanted(id)) {
+            if (!relief_wanted(id) && !wears_shapes(*a)) {
                 m_unmatched.push_back(id);
                 continue;
             }
@@ -326,6 +326,14 @@ bool AnimationState::plays(const world::Entity& e, const MeshLibrary& meshes) co
         const auto own = std::lower_bound(e.character.shapes.begin(), e.character.shapes.end(), t.name,
                                           [](const world::ShapeWeight& s, const std::string& name) { return s.name < name; });
         if (own != e.character.shapes.end() && own->name == t.name && own->weight != t.weight) return true;
+    }
+    return false;
+}
+
+bool AnimationState::wears_shapes(const Animated& a) {
+    const std::vector<geometry::MorphTarget>& targets = a.skinned->clusters().morphs;
+    for (usize t = 0; t < a.shaped.size() && t < targets.size(); ++t) {
+        if (a.shaped[t] != 0 && a.shape[t] != targets[t].weight) return true;
     }
     return false;
 }

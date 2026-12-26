@@ -4424,7 +4424,7 @@ void read_character(Reader& r, const std::string& path, EntityCharacter& out, st
             cr.fail("shapes", "must be an object of at most " + std::to_string(k_max_entity_shapes) + " weights by name");
             return;
         }
-        for (const auto& [name, weight] : shapes->items()) { // (by name: sorted, each once)
+        for (const auto& [name, weight] : shapes->items()) { // (each once, in the file's order)
             if (name.empty() || name.size() > k_max_name_bytes || !weight.is_number() ||
                 !(std::fabs(weight.get<double>()) <= static_cast<double>(k_max_shape_weight))) {
                 cr.fail("shapes", "must hold weights within +-" + std::to_string(static_cast<int>(k_max_shape_weight)) +
@@ -4433,6 +4433,7 @@ void read_character(Reader& r, const std::string& path, EntityCharacter& out, st
             }
             out.shapes.push_back({name, weight.get<float>()});
         }
+        std::sort(out.shapes.begin(), out.shapes.end(), [](const ShapeWeight& a, const ShapeWeight& b) { return a.name < b.name; });
     }
     const auto own = [&cr](const char* key, std::optional<float>& to, float lo, float hi) {
         if (cr.get(key, false) == nullptr) return;

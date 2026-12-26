@@ -433,6 +433,8 @@ public:
     // relief on and near). Those with something to play come first for places: one only
     // posed for relief gives its place up to one of them (max_animated).
     bool relief_wanted(world::EntityId id) const;
+    // Whether the entity has something to play or shapes of its own to wear (animating or not).
+    bool would_play(const world::Entity& e, const MeshLibrary& meshes) const { return plays(e, meshes); }
 
 private:
     // The skinned file an entity draws, or null.
@@ -442,6 +444,8 @@ private:
     bool plays(const world::Entity& e, const MeshLibrary& meshes) const;
     // Whether the entity should animate now: plays, or its skin's relief (relief_wanted).
     bool wants(const world::Entity& e, const MeshLibrary& meshes) const;
+    // Whether it has a shape of its own off its rest weight (what plays() asks of the entity).
+    static bool wears_shapes(const Animated& a);
     // Takes the entity's own shapes and jiggle (posed again if they changed).
     static void take_character(Animated& a, const world::EntityCharacter& character);
     // Wanted (m_wanted) if it wants to be, else let go of (its copy dropped).

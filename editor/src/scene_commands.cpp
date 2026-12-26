@@ -766,6 +766,9 @@ std::string apply_character(const Json& given, Entity& e, EditorState& state) {
             }
             if (file == nullptr || file->skinned == nullptr) return "character.shapes: only a skinned mesh, imported, has shapes";
             if (name.empty() || name.size() > world::k_max_name_bytes) return "character.shapes: a shape's name is 1 to " + std::to_string(world::k_max_name_bytes) + " bytes";
+            if (name.starts_with(geometry::k_soft_morph_prefix) || name.starts_with(geometry::k_swell_morph_prefix)) {
+                return "character.shapes: \"" + name + "\" is moved by jiggle and growth pulses, not set";
+            }
             const auto& targets = file->skinned->clusters().morphs;
             if (std::none_of(targets.begin(), targets.end(), [&name](const auto& t) { return t.name == name; })) {
                 return "character.shapes: " + e.mesh + " has no shape (morph target) named \"" + name + "\"; list_animations names them";
@@ -849,6 +852,17 @@ std::string apply_parts(const Json& parts, Entity& e, EditorState& state) {
             if (std::string bad = apply_maps(given["maps"], look.maps); !bad.empty()) return "parts." + name + "." + bad;
         }
         if (std::string bad = apply_skin_and_eye(given, look); !bad.empty()) return "parts." + name + "." + bad;
+        // (The look it has without one of its own, as when put back by hand: none is kept, so it follows the
+        // file and the entity. A clear shell keeps one: having it is what draws it.)
+        if (!file->parts[index].hidden) {
+            world::Material plain;
+            if (file->parts[index].material) plain = *file->parts[index].material;
+            file->parts[index].surface_on(e.material, plain);
+            if (look == plain) {
+                if (had != e.parts.end()) e.parts.erase(had);
+                continue;
+            }
+        }
         if (had != e.parts.end()) {
             had->material = std::move(look);
         } else {

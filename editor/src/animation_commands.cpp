@@ -188,12 +188,12 @@ Json animation_json(const EditorState& state, world::EntityId id) {
                          " animate at once, those with something to play first; its skin's relief is drawn on a "
                          "posed copy): it stands in its rest pose";
         } else if (const bool matchable = !e->animation.matched.empty() && problem.empty();
-                   !matchable && e->animation.clip.empty()) {
+                   !matchable && e->animation.clip.empty() && !state.animation->would_play(*e, *state.meshes)) {
             out["why"] = e->visible && AnimationState::draws_skin_relief(*e, *mesh)
                              ? "nothing to play, and its skin's relief does not run or it is too far for it to "
                                "matter: it stands in its rest pose"
                              : "nothing to play: it stands in its rest pose";
-        } else if (!matchable && mesh->skinned->find_clip(e->animation.clip) == anim::k_no_clip) {
+        } else if (!matchable && !e->animation.clip.empty() && mesh->skinned->find_clip(e->animation.clip) == anim::k_no_clip) {
             out["why"] = mesh->path + " has no clip named \"" + e->animation.clip + "\": it stands in its rest pose";
         } else if (!e->visible) {
             out["why"] = "hidden";

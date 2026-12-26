@@ -9,6 +9,8 @@
 #include "../src/ui/character_cards.h"
 
 #include "giant_test.h"
+#include "cc_face_test_files.h"
+#include "fbx_test_files.h"
 #include "gltf_test_files.h"
 
 #include "giant/world/prefab.h"
@@ -43,6 +45,16 @@ std::string shape_arm() {
     return path.generic_string();
 }
 
+// A Character Creator face: two parts, both skin, one shape (Brow_Raise_In_L); and a picture beside it.
+std::string hero_file() {
+    const std::filesystem::path dir = std::filesystem::temp_directory_path() / "giant_character_tests" / "hero";
+    std::filesystem::create_directories(dir);
+    { std::ofstream(dir / "Hero.fbx", std::ios::binary) << testing::face_fbx(); }
+    { std::ofstream(dir / "Hero.json", std::ios::binary) << testing::k_face_json; }
+    { std::ofstream(dir / "Hero_NMUILMask.png", std::ios::binary) << "png"; }
+    return (dir / "Hero.fbx").generic_string();
+}
+
 struct Stage {
     MeshLibrary meshes{nullptr};
     AnimationState animation{nullptr};
@@ -50,13 +62,13 @@ struct Stage {
     ai::CommandRegistry commands;
     EditorState state;
     world::EntityId arm = 0;
-    Stage() {
+    explicit Stage(const std::string& file = shape_arm()) {
         state.meshes = &meshes;
         state.animation = &animation;
         state.growth = &growth;
         register_scene_commands(commands, state);
         register_animation_commands(commands, state);
-        const ai::CommandResult made = run("create_entity", {{"shape", "mesh"}, {"mesh", shape_arm()}});
+        const ai::CommandResult made = run("create_entity", {{"shape", "mesh"}, {"mesh", file}});
         GIANT_CHECK(made.ok);
         if (made.ok) arm = made.value["id"].get<world::EntityId>();
         step(0.0);
@@ -187,6 +199,15 @@ GIANT_TEST("character: a scene file with broken shapes or jiggle is refused, not
     };
     GIANT_CHECK(reads(good["entities"][0]["character"]));
     GIANT_CHECK(reads(Json::object()));
+    // Written by hand out of order: read sorted, so that each is found and one put back is gone.
+    Json j = good;
+    j["entities"][0]["character"] = Json{{"shapes", {{"blink", 0.5}, {"smile", 1}}}};
+    std::string text = j.dump();
+    const std::string sorted = "\"blink\":0.5,\"smile\":1";
+    GIANT_CHECK(text.find(sorted) != std::string::npos);
+    if (const usize at = text.find(sorted); at != std::string::npos) text.replace(at, sorted.size(), "\"smile\":1,\"blink\":0.5");
+    const auto turned = read(text);
+    GIANT_CHECK(turned.has_value() && turned->entities()[0].character.shapes.size() == 2 && turned->entities()[0].character.shapes[0].name == "blink");
     for (const Json& bad : {Json(3), Json::array(), Json{{"shapes", 1}}, Json{{"shapes", {{"a", "b"}}}}, Json{{"shapes", {{"a", 1e9}}}},
                             Json{{"shapes", {{"", 0.5}}}}, Json{{"shapes", {{std::string(5000, 'x'), 0.5}}}}, Json{{"jiggle", 2}},
                             Json{{"jiggle_hz", 0}}, Json{{"jiggle_hz", nullptr}}, Json{{"jiggle_amount", 4}}, Json{{"other", 1}}}) {
@@ -294,7 +315,7 @@ float frame(ImVec2 mouse, bool down, Stage& s, Cards& cards, DetailsEdit& edit, 
 
 } // namespace
 
-GIANT_TEST("character cards: shown for what has them, and stressed: thousands of random clicks and drags, every change a command that works") {
+GIANT_TEST("character cards: shown for what has them, once each") {
     Stage s;
     if (s.arm == 0) return;
     add_character_cards(s.state);
@@ -304,18 +325,66 @@ GIANT_TEST("character cards: shown for what has them, and stressed: thousands of
     GIANT_CHECK(!shown("Skin") && !shown("Eyes and hair cards") && shown("Face and body shapes") && shown("Jiggle and growth"));
     GIANT_CHECK(s.run("set_entity", {{"id", s.arm}, {"skin", Json::object()}}).ok);
     GIANT_CHECK(shown("Skin"));
+    s.state.growth = nullptr; // (and no soft parts: nothing on it)
+    GIANT_CHECK(!shown("Jiggle and growth"));
+}
+
+GIANT_TEST("character cards: a part put back to its file's look keeps none of its own; a file's value a hair past a limit goes back") {
+    Stage s(hero_file());
+    const MeshLibrary::Mesh* mesh = s.meshes.find(hero_file());
+    GIANT_CHECK(s.arm != 0 && mesh != nullptr && mesh->parts.size() == 2);
+    if (s.arm == 0 || mesh == nullptr || mesh->parts.size() != 2) return;
+    const auto entity = [&s]() -> const world::Entity& { return *s.state.scene.find(s.arm); };
+    const auto put = [&](std::string_view field, const std::optional<Json>& value) {
+        Json args = look_edit(character_parts(entity(), mesh, CharacterLook::skin), CharacterLook::skin, field, value);
+        args["id"] = s.arm;
+        const auto r = s.run("set_entity", args);
+        if (!r.ok) std::printf("       %s\n", r.error.c_str());
+        return r.ok;
+    };
+    GIANT_CHECK(character_parts(entity(), mesh, CharacterLook::skin).size() == 2);
+    const world::Entity as_placed = entity();
+    GIANT_CHECK(put("gloss", Json(0.123)) && entity().parts.size() == 1 && entity().material.skin->gloss == 0.123f);
+    GIANT_CHECK(put("gloss", std::nullopt) && entity() == as_placed);
+    // Every setting to both its ends and back, each taken: (limits as floats are not the schema's.)
+    for (const char* field : {"scatter", "strength", "transmission", "gloss", "lobe_mix", "detail_strength", "displacement_depth"}) {
+        for (const double v : {static_cast<double>(0.1f) * 100.0, -1.0}) GIANT_CHECK(put(field, Json(v))); // (held to the field's own range)
+        GIANT_CHECK(put(field, std::nullopt));
+    }
+    GIANT_CHECK(entity() == as_placed);
+    GIANT_CHECK(!s.character({{"shapes", {{"soft:belly:x", 1}}}}).ok);
+}
+
+GIANT_TEST("character cards: stressed: random clicks and drags on every control, each change one that works, each drag one undo step") {
+    Stage s(hero_file());
+    const MeshLibrary::Mesh* mesh = s.meshes.find(hero_file());
+    if (s.arm == 0 || mesh == nullptr || mesh->parts.size() != 2) return;
+    add_character_cards(s.state);
+    const std::string picture = (std::filesystem::path(hero_file()).parent_path() / "Hero_NMUILMask.png").generic_string();
+    const Json looks[] = {
+        {{"skin", {{"detail_normal", picture}, {"displacement", picture}, {"shine", {{"cavity_map", picture}, {"areas", {{{"mask", picture}, {"gloss", {1, 1, 1, 1}}}}}}}}}},
+        {{"eye", {{"painted", true}, {"limbal_to", 1.5}, {"white_to", 1.5}, {"shade_to", 0.9}}}},
+        {{"hair_cards", {{"id_map", picture}, {"flow_map", picture}, {"root_map", picture}}}},
+    };
+    const std::string second = mesh->parts[1].name;
 
     ImGuiContext* ctx = ImGui::CreateContext();
     ImGui::GetIO().BackendFlags |= ImGuiBackendFlags_RendererHasTextures;
     ImGui::GetIO().IniFilename = nullptr;
     Cards cards;
-    usize sent = 0, refused = 0;
+    usize sent = 0, refused = 0, drags = 0;
+    std::map<std::string, usize> fields;
     std::string why;
+    u64 epoch = 1;
     DetailsEdit edit;
     edit.run = [&](std::string_view command, Json args) {
         if (command != "set_entity") return; // (growth: needs a simulation)
         ++sent;
-        const auto r = s.run("set_entity", args, 7);
+        for (const char* k : {"skin", "eye", "hair_cards", "character"}) {
+            if (!args.contains(k)) continue;
+            for (const auto& [name, v] : args[k].items()) ++fields[std::string(k) + "." + name];
+        }
+        const auto r = s.run("set_entity", args, (static_cast<u64>(ImGui::GetItemID()) << 32) | epoch); // (as EditorPanels::edit_group)
         if (!r.ok) {
             ++refused;
             why = r.error;
@@ -324,35 +393,52 @@ GIANT_TEST("character cards: shown for what has them, and stressed: thousands of
     edit.set = [&](std::string_view field, Json value) { edit.run("set_entity", {{"id", s.arm}, {std::string(field), std::move(value)}}); };
     std::mt19937 rng(12);
     std::uniform_real_distribution<float> x(0.0f, 300.0f), y(0.0f, 1.0f), dx(-250.0f, 250.0f);
-    const char* const looks[] = {"skin", "eye", "hair_cards"};
-    std::map<std::string, bool> touched;
-    const auto changed = [](const world::Material& m) {
-        return (m.skin && !(*m.skin == world::SkinLook{})) || (m.eye && !(*m.eye == world::EyeLook{})) ||
-               (m.hair_cards && !(*m.hair_cards == world::HairCardLook{}));
-    };
-    for (int round = 0; round < 900; ++round) {
-        if (round % 100 == 0) GIANT_CHECK(s.run("set_entity", {{"id", s.arm}, {looks[(round / 100) % 3], Json::object()}}).ok);
+    for (int round = 0; round < 1500; ++round) {
+        if (round % 100 == 0) {
+            const auto wear = [&] {
+                Json args = looks[(round / 100) % 3];
+                args["parts"] = Json::object();
+                args["parts"][second] = looks[(round / 100) % 3];
+                args["id"] = s.arm;
+                const auto r = s.run("set_entity", args);
+                if (!r.ok) std::printf("       %s\n", r.error.c_str());
+                GIANT_CHECK(r.ok);
+            };
+            wear();
+            // (A fold never clicked is not in the storage `open` turns on: each is clicked once.)
+            for (float row = 0.0f; round < 300 && row < 2000.0f; row += 7.0f) {
+                frame(ImVec2(20, row), false, s, cards, edit, true);
+                frame(ImVec2(20, row), true, s, cards, edit);
+                frame(ImVec2(20, row), false, s, cards, edit);
+            }
+            wear();
+        }
         const float bottom = frame(ImVec2(-100, -100), false, s, cards, edit, true);
         const ImVec2 at(x(rng), y(rng) * bottom);
         frame(at, false, s, cards, edit);
+        const world::Entity before = *s.state.scene.find(s.arm);
+        ++epoch;
+        const usize sent_before = sent;
         frame(at, true, s, cards, edit);
-        const float by = round % 2 == 0 ? dx(rng) : 0.0f;
-        frame(ImVec2(at.x + by * 0.5f, at.y), true, s, cards, edit);
-        frame(ImVec2(at.x + by, at.y), true, s, cards, edit);
+        const float by = round % 4 != 0 ? dx(rng) : 0.0f;
+        for (const float t : {0.3f, 0.6f, 1.0f}) frame(ImVec2(at.x + by * t, at.y), true, s, cards, edit);
         frame(ImVec2(at.x + by, at.y), false, s, cards, edit);
         s.step(0.016);
-        const world::Entity* e = s.state.scene.find(s.arm);
-        if (e == nullptr) break;
-        touched[looks[(round / 100) % 3]] = touched[looks[(round / 100) % 3]] || changed(e->material);
-        touched["shapes"] = touched["shapes"] || (!e->character.shapes.empty());
+        if (sent > sent_before && !(before == *s.state.scene.find(s.arm))) {
+            const world::Entity after = *s.state.scene.find(s.arm);
+            GIANT_CHECK(s.commands.undo() && *s.state.scene.find(s.arm) == before); // (however many frames it took)
+            GIANT_CHECK(s.commands.redo() && *s.state.scene.find(s.arm) == after);
+            ++drags;
+        }
     }
-    for (const char* k : {"skin", "eye", "hair_cards", "shapes"}) GIANT_CHECK(touched[k]);
-    std::printf("       %zu changes sent, %zu refused %s\n", sent, refused, why.c_str());
-    GIANT_CHECK(sent > 100);
+    std::printf("       %zu changes sent in %zu drags and clicks, %zu refused %s\n      ", sent, drags, refused, why.c_str());
+    for (const auto& [name, n] : fields) std::printf(" %s %zu", name.c_str(), n);
+    std::printf("\n");
+    GIANT_CHECK(drags > 200);
     GIANT_CHECK(refused == 0);
-    for (usize t = 0; t < 2; ++t) GIANT_CHECK(!s.weight(t) || std::isfinite(*s.weight(t)));
-    const auto loaded = read(world::save_scene(s.state.scene));
-    GIANT_CHECK(loaded.has_value());
+    GIANT_CHECK(fields.size() >= 45); // (of the 49 the cards hold)
+    for (const char* k : {"skin.shine", "skin.lobe_roughness", "hair_cards.dyes", "eye.limbal_from", "character.shapes"}) GIANT_CHECK(fields[k] > 0);
+    GIANT_CHECK(read(world::save_scene(s.state.scene)).has_value());
     ImGui::DestroyContext(ctx);
 }
 
@@ -380,7 +466,7 @@ GIANT_TEST("character: stressed, a thousand random shape sets, undos and clips n
         for (const world::ShapeWeight& own : e->character.shapes) {
             const usize t = own.name == "smile" ? 0 : 1;
             const auto now = s.weight(t);
-            GIANT_CHECK(!now || near(now, own.weight));
+            GIANT_CHECK(now ? near(now, own.weight) : own.name == "smile" && own.weight == 0.25f);
         }
     }
 }

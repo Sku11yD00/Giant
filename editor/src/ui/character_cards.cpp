@@ -62,13 +62,113 @@ const Json* field_of(const Json& look, std::string_view field) {
     return in != it->end() ? &*in : nullptr;
 }
 
+enum class Kind : u8 { number, whole, color, toggle };
+
+// A setting of a look: its field in set_entity, and how its control shows it.
+struct Setting {
+    const char* field;
+    const char* label;
+    // As shown; in double, so that a limit is just the schema's own (0.02f is under 0.02).
+    double min = 0.0;
+    double max = 1.0;
+    const char* format = "%.2f";
+    const char* about = "";
+    double shown = 1.0; // times the field's value (metres shown in millimetres: 1000)
+    Kind kind = Kind::number;
+    bool more = false;  // under "More"
+    const char* needs = nullptr; // shown only when the look has this field (a map it works through)
+    bool slow = false; // each value makes a new texture: set once the drag ends
+};
+
+constexpr std::array k_skin{
+    Setting{"scatter", "Light spread", 0.5, 100.0, "%.1f mm", "How far light travels under the skin before it comes out again, red furthest.", 1000.0},
+    Setting{"strength", "Softness", 0.0, 1.0, "%.2f", "How much of the light on it spreads: 0 is hard, like painted plastic."},
+    Setting{"transmission", "Light through thin parts", 0.0, 1.0, "%.2f", "How much light from behind glows red through ears and fingers."},
+    Setting{"gloss", "Gloss", 0.0, 1.0, "%.2f", "How glossy it is, of what its roughness map says. Lower is more matte."},
+    Setting{"lobe_mix", "Broad shine", 0.0, 1.0, "%.2f", "How much of the highlight is the wide, soft one."},
+    Setting{"detail_strength", "Pores", 0.0, 1.0, "%.2f", "How deep the fine pores and wrinkles are.", 1.0, Kind::number, false, "detail_normal"},
+    Setting{"shine.cavity", "Dull pores", 0.0, 1.0, "%.2f", "How much less the pores and creases shine than the skin between them.", 1.0,
+            Kind::number, false, "shine.cavity_map", true},
+    Setting{"detail_tiling", "Pore size", 1.0, 256.0, "%.0f times", "How many times the pore map repeats: more is finer.", 1.0, Kind::number, true,
+            "detail_normal"},
+    Setting{"displacement_depth", "Relief depth", 0.0, 50.0, "%.2f mm", "How deep the skin's relief is close up, at her own size.", 1000.0,
+            Kind::number, true, "displacement"},
+    Setting{"relief_levels", "Relief detail", 0.0, 6.0, "%.0f", "How finely the skin is cut near the camera; 0 is none.", 1.0, Kind::whole, true},
+    Setting{"detail_green_down", "Pore map is DirectX's", 0.0, 1.0, "", "Turn on if pores look like bumps where they should be dents.", 1.0, Kind::toggle,
+            true, "detail_normal"},
+};
+
+constexpr std::array k_eye{
+    Setting{"iris_radius", "Iris size", 0.02, 0.5, "%.3f", "The iris's radius, of the eye's picture."},
+    Setting{"iris_brightness", "Iris brightness", 0.0, 2.0, "%.2f", "How bright the iris is drawn."},
+    Setting{"iris_color", "Iris colour", 0.0, 1.0, "", "The drawn iris's colour.", 1.0, Kind::color},
+    Setting{"pupil_radius", "Pupil size", 0.0, 0.95, "%.2f", "The drawn pupil's radius, of the iris's."},
+    Setting{"white_brightness", "White brightness", 0.0, 2.0, "%.2f", "How bright the white is drawn."},
+    Setting{"limbal_darkness", "Iris edge darkness", 0.0, 1.0, "%.2f", "How dark the ring round the iris is."},
+    Setting{"lid_shade", "Lid shade", 0.0, 1.0, "%.2f", "How far the upper lid shades the eye under it."},
+    Setting{"shade", "Corner shade", 0.0, 1.0, "%.2f", "How much darker the white gets toward its corners."},
+    Setting{"cornea_roughness", "Wet shine width", 0.045, 1.0, "%.3f", "Low is a small sharp glint, high a wide dull one."},
+    Setting{"painted", "Iris is in the picture", 0.0, 1.0, "", "On: the eye's own picture has the iris and pupil. Off: they are drawn.", 1.0, Kind::toggle, true},
+    Setting{"bulge", "Cornea bulge", 0.0, 1.0, "%.2f", "How far the clear front of the eye bulges.", 1.0, Kind::number, true},
+    Setting{"iris_depth", "Iris depth", 0.0, 0.45, "%.2f", "How far the iris lies behind it.", 1.0, Kind::number, true},
+    Setting{"limbal", "Iris edge width", 0.0, 0.5, "%.2f", "The dark ring's width, of the iris.", 1.0, Kind::number, true},
+    Setting{"limbal_from", "Edge fade start", 0.0, 4.0, "%.2f", "Where the iris starts to darken, of its radius.", 1.0, Kind::number, true},
+    Setting{"limbal_to", "Edge fade end", 0.0, 4.0, "%.2f", "Where it is darkest; 0 draws the ring instead.", 1.0, Kind::number, true},
+    Setting{"white_from", "White blend start", 0.0, 4.0, "%.2f", "Where a painted iris starts to give way to the white.", 1.0, Kind::number, true},
+    Setting{"white_to", "White blend end", 0.0, 4.0, "%.2f", "Where it has; 0 leaves it as painted.", 1.0, Kind::number, true},
+    Setting{"white_color", "White blend colour", 0.0, 1.0, "", "The white a painted iris gives way to.", 1.0, Kind::color, true},
+    Setting{"shade_from", "Corner shade start", 0.0, 1.0, "%.3f", "Where the corner shade starts, from the eye's middle.", 1.0, Kind::number, true},
+    Setting{"shade_to", "Corner shade end", 0.0, 1.0, "%.3f", "Where it is whole; 0 goes by the iris.", 1.0, Kind::number, true},
+    Setting{"shade_color", "Corner shade colour", 0.0, 1.0, "", "What the corners darken toward.", 1.0, Kind::color, true},
+    Setting{"lid_from", "Lid shade start", -1.0, 1.0, "%.3f", "Where the lid's shade starts, up from the eye's middle.", 1.0, Kind::number, true},
+    Setting{"lid_to", "Lid shade end", -1.0, 1.0, "%.3f", "Where it is whole.", 1.0, Kind::number, true},
+    Setting{"lid_color", "Lid shade colour", 0.0, 1.0, "", "What the lid's shade darkens toward.", 1.0, Kind::color, true},
+    Setting{"lid_angle", "Lid direction", -180.0, 180.0, "%.0f deg", "Which way the upper lid lies in the eye's picture.", 1.0, Kind::number, true},
+};
+
+constexpr std::array k_hair{
+    Setting{"shine", "Shine", 0.0, 4.0, "%.2f", "The white highlight across the strands."},
+    Setting{"second_shine", "Coloured shine", 0.0, 4.0, "%.2f", "The wider highlight in the hair's own colour."},
+    Setting{"backlight", "Light from behind", 0.0, 1.0, "%.2f", "How much light glows through it."},
+    Setting{"root_darkness", "Dark roots", 0.0, 1.0, "%.2f", "How much darker the roots are."},
+    Setting{"variation", "Strand variety", 0.0, 1.0, "%.2f", "How much the strands differ from each other."},
+    Setting{"recolor", "Recolour", 0.0, 1.0, "%.2f", "How much of the painted colour gives way to the two below."},
+    Setting{"root_color", "Root colour", 0.0, 1.0, "", "The roots' colour, by Recolour.", 1.0, Kind::color},
+    Setting{"tip_color", "Tip colour", 0.0, 1.0, "", "The tips' colour, by Recolour.", 1.0, Kind::color},
+    Setting{"depth_shade", "Depth shade", 0.0, 1.0, "%.2f", "How much darker the deep strands are.", 1.0, Kind::number, true},
+    Setting{"shift", "Highlight shift", -0.5, 0.5, "%.2f", "How far the highlights sit from each other, root to tip.", 1.0, Kind::number, true},
+    Setting{"strands", "Strands across", 1.0, 1024.0, "%.0f", "Strands across the whole picture.", 1.0, Kind::number, true},
+    Setting{"root_tip", "Root to tip blend", 0.0, 1.0, "%.2f", "How much of the new colour is the root and tip blend.", 1.0, Kind::number, true},
+    Setting{"id_shift_dark", "Dark strands' shift", -0.5, 0.5, "%.2f", "How far the dark strands' highlights move.", 1.0, Kind::number, true, "id_map"},
+    Setting{"id_shift_light", "Light strands' shift", -0.5, 0.5, "%.2f", "How far the light strands' highlights move.", 1.0, Kind::number, true, "id_map"},
+    Setting{"along_u", "Strands run sideways", 0.0, 1.0, "", "The strands run across the picture, not down it.", 1.0, Kind::toggle, true},
+    Setting{"flip", "Roots at the bottom", 0.0, 1.0, "", "The roots are at the bottom of the picture, not the top.", 1.0, Kind::toggle, true},
+    Setting{"flow_green_down", "Direction map is DirectX's", 0.0, 1.0, "", "Turn on if the highlights run across the strands.", 1.0, Kind::toggle, true, "flow_map"},
+};
+
+std::span<const Setting> settings_of(CharacterLook look) {
+    if (look == CharacterLook::skin) return k_skin;
+    if (look == CharacterLook::eye) return k_eye;
+    return k_hair;
+}
+
 // A look's fields left out of its json are at their defaults: read from here then.
 const Json& defaults_of(CharacterLook look) {
-    static const Json skin = look_json(nullptr, CharacterLook::skin);
-    static const Json eye = look_json(nullptr, CharacterLook::eye);
+    static const Json skin = [] {
+        Json j = look_json(nullptr, CharacterLook::skin);
+        j["detail_green_down"] = false;
+        j["shine"]["cavity"] = world::SkinShine{}.cavity;
+        return j;
+    }();
+    static const Json eye = [] {
+        Json j = look_json(nullptr, CharacterLook::eye);
+        j["painted"] = false;
+        return j;
+    }();
     static const Json hair = [] {
         Json j = look_json(nullptr, CharacterLook::hair_cards);
         const world::HairCardLook d;
+        for (const char* off : {"along_u", "flip", "flow_green_down"}) j[off] = false;
         j["recolor"] = d.recolor;
         j["root_tip"] = d.root_tip;
         j["id_shift_dark"] = d.id_shift_dark;
@@ -114,6 +214,10 @@ Json look_edit(std::span<const CharacterPart> parts, CharacterLook look, std::st
     Json out = Json::object();
     const char* const key = look_key(look);
     const usize dot = field.find('.');
+    const Setting* setting = nullptr;
+    for (const Setting& s : settings_of(look)) {
+        if (field == s.field) setting = &s;
+    }
     for (const CharacterPart& part : parts) {
         Json to;
         if (value) {
@@ -124,6 +228,10 @@ Json look_edit(std::span<const CharacterPart> parts, CharacterLook look, std::st
             if (v == nullptr) v = field_of(defaults_of(look), field);
             if (v == nullptr) continue; // (neither has it: nothing to put back)
             to = *v;
+        }
+        // (Within what set_entity takes: a float a file has at a limit is a hair past it in double.)
+        if (setting != nullptr && setting->kind == Kind::number && to.is_number()) {
+            to = std::clamp(to.get<double>(), setting->min / setting->shown, setting->max / setting->shown);
         }
         Json set = Json::object();
         if (dot == std::string_view::npos) set[std::string(field)] = std::move(to);
@@ -147,90 +255,40 @@ bool shown_shape(std::string_view name) {
 
 namespace {
 
-enum class Kind : u8 { number, whole, color };
-
-// A setting of a look: its field in set_entity, and how its control shows it.
-struct Setting {
-    const char* field;
-    const char* label;
-    float min = 0.0f;
-    float max = 1.0f;
-    const char* format = "%.2f";
-    const char* about = "";
-    float shown = 1.0f; // times the field's value (metres shown in millimetres: 1000)
-    Kind kind = Kind::number;
-    bool more = false;  // under "More"
-    const char* needs = nullptr; // shown only when the look has this field (a map it works through)
-};
-
-constexpr std::array k_skin{
-    Setting{"scatter", "Light spread", 0.5f, 100.0f, "%.1f mm", "How far light travels under the skin before it comes out again, red furthest.", 1000.0f},
-    Setting{"strength", "Softness", 0.0f, 1.0f, "%.2f", "How much of the light on it spreads: 0 is hard, like painted plastic."},
-    Setting{"transmission", "Light through thin parts", 0.0f, 1.0f, "%.2f", "How much light from behind glows red through ears and fingers."},
-    Setting{"gloss", "Gloss", 0.0f, 1.0f, "%.2f", "How glossy it is, of what its roughness map says. Lower is more matte."},
-    Setting{"lobe_mix", "Broad shine", 0.0f, 1.0f, "%.2f", "How much of the highlight is the wide, soft one."},
-    Setting{"detail_strength", "Pores", 0.0f, 1.0f, "%.2f", "How deep the fine pores and wrinkles are.", 1.0f, Kind::number, false, "detail_normal"},
-    Setting{"shine.cavity", "Dull pores", 0.0f, 1.0f, "%.2f", "How much less the pores and creases shine than the skin between them.", 1.0f,
-            Kind::number, false, "shine.cavity_map"},
-    Setting{"detail_tiling", "Pore size", 1.0f, 256.0f, "%.0f times", "How many times the pore map repeats: more is finer.", 1.0f, Kind::number, true,
-            "detail_normal"},
-    Setting{"displacement_depth", "Relief depth", 0.0f, 50.0f, "%.2f mm", "How deep the skin's relief is close up, at her own size.", 1000.0f,
-            Kind::number, true, "displacement"},
-    Setting{"relief_levels", "Relief detail", 0.0f, 6.0f, "%.0f", "How finely the skin is cut near the camera; 0 is none.", 1.0f, Kind::whole, true},
-};
-
-constexpr std::array k_eye{
-    Setting{"iris_radius", "Iris size", 0.02f, 0.5f, "%.3f", "The iris's radius, of the eye's picture."},
-    Setting{"iris_brightness", "Iris brightness", 0.0f, 2.0f, "%.2f", "How bright the iris is drawn."},
-    Setting{"iris_color", "Iris colour", 0.0f, 1.0f, "", "The drawn iris's colour.", 1.0f, Kind::color},
-    Setting{"pupil_radius", "Pupil size", 0.0f, 0.95f, "%.2f", "The drawn pupil's radius, of the iris's."},
-    Setting{"white_brightness", "White brightness", 0.0f, 2.0f, "%.2f", "How bright the white is drawn."},
-    Setting{"limbal_darkness", "Iris edge darkness", 0.0f, 1.0f, "%.2f", "How dark the ring round the iris is."},
-    Setting{"lid_shade", "Lid shade", 0.0f, 1.0f, "%.2f", "How far the upper lid shades the eye under it."},
-    Setting{"shade", "Corner shade", 0.0f, 1.0f, "%.2f", "How much darker the white gets toward its corners."},
-    Setting{"cornea_roughness", "Wet shine width", 0.045f, 1.0f, "%.3f", "Low is a small sharp glint, high a wide dull one."},
-    Setting{"bulge", "Cornea bulge", 0.0f, 1.0f, "%.2f", "How far the clear front of the eye bulges.", 1.0f, Kind::number, true},
-    Setting{"iris_depth", "Iris depth", 0.0f, 0.45f, "%.2f", "How far the iris lies behind it.", 1.0f, Kind::number, true},
-    Setting{"limbal", "Iris edge width", 0.0f, 0.5f, "%.2f", "The dark ring's width, of the iris.", 1.0f, Kind::number, true},
-    Setting{"limbal_from", "Edge fade start", 0.0f, 4.0f, "%.2f", "Where the iris starts to darken, of its radius.", 1.0f, Kind::number, true},
-    Setting{"limbal_to", "Edge fade end", 0.0f, 4.0f, "%.2f", "Where it is darkest; 0 draws the ring instead.", 1.0f, Kind::number, true},
-    Setting{"white_from", "White blend start", 0.0f, 4.0f, "%.2f", "Where a painted iris starts to give way to the white.", 1.0f, Kind::number, true},
-    Setting{"white_to", "White blend end", 0.0f, 4.0f, "%.2f", "Where it has; 0 leaves it as painted.", 1.0f, Kind::number, true},
-    Setting{"white_color", "White blend colour", 0.0f, 1.0f, "", "The white a painted iris gives way to.", 1.0f, Kind::color, true},
-    Setting{"shade_from", "Corner shade start", 0.0f, 1.0f, "%.3f", "Where the corner shade starts, from the eye's middle.", 1.0f, Kind::number, true},
-    Setting{"shade_to", "Corner shade end", 0.0f, 1.0f, "%.3f", "Where it is whole; 0 goes by the iris.", 1.0f, Kind::number, true},
-    Setting{"shade_color", "Corner shade colour", 0.0f, 1.0f, "", "What the corners darken toward.", 1.0f, Kind::color, true},
-    Setting{"lid_from", "Lid shade start", -1.0f, 1.0f, "%.3f", "Where the lid's shade starts, up from the eye's middle.", 1.0f, Kind::number, true},
-    Setting{"lid_to", "Lid shade end", -1.0f, 1.0f, "%.3f", "Where it is whole.", 1.0f, Kind::number, true},
-    Setting{"lid_color", "Lid shade colour", 0.0f, 1.0f, "", "What the lid's shade darkens toward.", 1.0f, Kind::color, true},
-    Setting{"lid_angle", "Lid direction", -180.0f, 180.0f, "%.0f deg", "Which way the upper lid lies in the eye's picture.", 1.0f, Kind::number, true},
-};
-
-constexpr std::array k_hair{
-    Setting{"shine", "Shine", 0.0f, 4.0f, "%.2f", "The white highlight across the strands."},
-    Setting{"second_shine", "Coloured shine", 0.0f, 4.0f, "%.2f", "The wider highlight in the hair's own colour."},
-    Setting{"backlight", "Light from behind", 0.0f, 1.0f, "%.2f", "How much light glows through it."},
-    Setting{"root_darkness", "Dark roots", 0.0f, 1.0f, "%.2f", "How much darker the roots are."},
-    Setting{"variation", "Strand variety", 0.0f, 1.0f, "%.2f", "How much the strands differ from each other."},
-    Setting{"recolor", "Recolour", 0.0f, 1.0f, "%.2f", "How much of the painted colour gives way to the two below."},
-    Setting{"root_color", "Root colour", 0.0f, 1.0f, "", "The roots' colour, by Recolour.", 1.0f, Kind::color},
-    Setting{"tip_color", "Tip colour", 0.0f, 1.0f, "", "The tips' colour, by Recolour.", 1.0f, Kind::color},
-    Setting{"depth_shade", "Depth shade", 0.0f, 1.0f, "%.2f", "How much darker the deep strands are.", 1.0f, Kind::number, true},
-    Setting{"shift", "Highlight shift", -0.5f, 0.5f, "%.2f", "How far the highlights sit from each other, root to tip.", 1.0f, Kind::number, true},
-    Setting{"strands", "Strands across", 1.0f, 1024.0f, "%.0f", "Strands across the whole picture.", 1.0f, Kind::number, true},
-    Setting{"root_tip", "Root to tip blend", 0.0f, 1.0f, "%.2f", "How much of the new colour is the root and tip blend.", 1.0f, Kind::number, true},
-    Setting{"id_shift_dark", "Dark strands' shift", -0.5f, 0.5f, "%.2f", "How far the dark strands' highlights move.", 1.0f, Kind::number, true, "id_map"},
-    Setting{"id_shift_light", "Light strands' shift", -0.5f, 0.5f, "%.2f", "How far the light strands' highlights move.", 1.0f, Kind::number, true, "id_map"},
-};
-
 // What the cards keep between frames: which part each look's card shows, the shapes' search, the growth asked.
 struct CharacterCardsState {
     std::array<std::string, 3> part{}; // by CharacterLook: a part's name; "" for all of them
     std::array<char, 64> find{};
     bool only_changed = false;
+    // A slow setting being dragged (Setting::slow): what it is, and the value to set when let go.
+    std::string held;
+    float held_value = 0.0f;
     float grow_to = 2.0f;
     float grow_seconds = 8.0f;
 };
+
+// Cards::auto_float for a setting whose every value makes a new texture: it shows what is dragged, and
+// changes once, when the drag ends. `key`: which setting of which thing.
+AutoEdit<float> slow_float(CharacterCardsState& keep, const std::string& key, const char* label, float automatic, std::optional<float> chosen, float min,
+                           float max, const char* format, std::string_view about) {
+    const bool holding = keep.held == key;
+    AutoEdit<float> out = Cards::auto_float(label, automatic, holding ? std::optional<float>(keep.held_value) : chosen, min, max, format, about);
+    if (out.changed && !out.value) { // (the dot)
+        if (holding) keep.held.clear();
+        return out;
+    }
+    if (out.changed) {
+        keep.held = key;
+        keep.held_value = *out.value;
+        out = {};
+    }
+    if (keep.held == key && !ImGui::IsItemActive()) {
+        out.changed = true;
+        out.value = keep.held_value;
+        keep.held.clear();
+    }
+    return out;
+}
 
 // The part chosen in a combo ("All N" first when there are several): the parts a control changes.
 std::span<const CharacterPart> choose_part(const char* what, const std::vector<CharacterPart>& parts, std::string& chosen) {
@@ -294,17 +352,34 @@ struct Shown {
     }
 };
 
-void draw_setting(const world::Entity& e, DetailsEdit& edit, const Shown& of, const Setting& s) {
+// Where an eye's shade, fade or blend starts and ends: a start past its end means nothing, so each is
+// held by the other, put back together, and a start waits until there is an end.
+struct Pair {
+    const char* from;
+    const char* to;
+    bool zero_off; // an end of 0: off
+};
+constexpr std::array k_pairs{Pair{"limbal_from", "limbal_to", true}, Pair{"white_from", "white_to", true}, Pair{"shade_from", "shade_to", true},
+                             Pair{"lid_from", "lid_to", false}};
+
+void draw_setting(CharacterCardsState& keep, const world::Entity& e, DetailsEdit& edit, const Shown& of, const Setting& s) {
     if (s.needs != nullptr && field_of(of.now.front(), s.needs) == nullptr) return;
     const Json* const at = of.value(of.now.front(), s.field);
     if (at == nullptr) return;
     const Json* own = of.value(of.automatic.front(), s.field);
     if (own == nullptr) own = at; // (the file's look has none: nothing to go back to)
+    const Pair* pair = nullptr;
+    for (const Pair& p : k_pairs) {
+        if (of.look == CharacterLook::eye && (std::string_view(p.from) == s.field || std::string_view(p.to) == s.field)) pair = &p;
+    }
     const bool differs = of.differs(s.field);
+    const auto put_back = [&] {
+        Json args = look_edit(of.parts, of.look, pair != nullptr ? pair->from : s.field, std::nullopt);
+        if (pair != nullptr) args.merge_patch(look_edit(of.parts, of.look, pair->to, std::nullopt));
+        send(e, edit, std::move(args));
+    };
     if (s.kind == Kind::color) {
-        if (Cards::reset_dot(differs, s.label, "Chosen by hand. Click the dot to put the file's back (one undo step).")) {
-            send(e, edit, look_edit(of.parts, of.look, s.field, std::nullopt));
-        }
+        if (Cards::reset_dot(differs, s.label, "Chosen by hand. Click the dot to put the file's back (one undo step).")) put_back();
         float c[3] = {(*at)[0].get<float>(), (*at)[1].get<float>(), (*at)[2].get<float>()};
         room_for_numbers(s.label);
         if (ImGui::ColorEdit3(s.label, c, ImGuiColorEditFlags_Float)) {
@@ -314,33 +389,140 @@ void draw_setting(const world::Entity& e, DetailsEdit& edit, const Shown& of, co
         item_help(s.label, s.about);
         return;
     }
-    const AutoEdit<float> out = Cards::auto_float(s.label, own->get<float>() * s.shown, differs ? std::optional<float>(at->get<float>() * s.shown) : std::nullopt,
-                                                  s.min, s.max, s.format, s.about);
-    if (!out.changed) return;
-    std::optional<Json> to;
-    if (out.value) {
-        const double unit = static_cast<double>(s.shown);
-        const double v = std::clamp(static_cast<double>(*out.value), static_cast<double>(s.min), static_cast<double>(s.max));
-        if (s.kind == Kind::whole) to = static_cast<int>(std::lround(v));
-        else to = v / unit;
+    if (s.kind == Kind::toggle) {
+        const AutoEdit<bool> out = Cards::auto_check(s.label, own->get<bool>(), differs ? std::optional<bool>(at->get<bool>()) : std::nullopt, s.about);
+        if (out.changed && out.value) send(e, edit, look_edit(of.parts, of.look, s.field, Json(*out.value)));
+        else if (out.changed) put_back();
+        return;
     }
-    send(e, edit, look_edit(of.parts, of.look, s.field, to));
+    double min = s.min, max = s.max;
+    bool waits = false;
+    if (pair != nullptr) {
+        const bool start = std::string_view(pair->from) == s.field;
+        const double other = of.value(of.now.front(), start ? pair->to : pair->from)->get<double>();
+        if (start) {
+            max = std::max(min, other);
+            waits = pair->zero_off && other <= 0.0;
+        } else {
+            min = std::min(max, other);
+        }
+    }
+    const float shown = static_cast<float>(s.shown);
+    const float automatic = own->get<float>() * shown;
+    const std::optional<float> chosen = differs ? std::optional<float>(at->get<float>() * shown) : std::nullopt;
+    ImGui::BeginDisabled(waits);
+    const AutoEdit<float> out =
+        s.slow ? slow_float(keep, std::to_string(e.id) + s.field, s.label, automatic, chosen, static_cast<float>(min), static_cast<float>(max), s.format, s.about)
+               : Cards::auto_float(s.label, automatic, chosen, static_cast<float>(min), static_cast<float>(max), s.format, s.about);
+    ImGui::EndDisabled();
+    if (!out.changed) return;
+    if (!out.value) {
+        put_back();
+        return;
+    }
+    const double v = std::clamp(static_cast<double>(*out.value), min, max);
+    send(e, edit, look_edit(of.parts, of.look, s.field, s.kind == Kind::whole ? Json(std::lround(v)) : Json(v / s.shown)));
 }
 
-void draw_settings(const world::Entity& e, DetailsEdit& edit, std::span<const CharacterPart> parts, CharacterLook look,
-                   std::span<const Setting> settings) {
+void draw_settings(CharacterCardsState& keep, const world::Entity& e, DetailsEdit& edit, std::span<const CharacterPart> parts, CharacterLook look) {
     const Shown of(parts, look);
-    // (A drawn iris's colour and pupil do nothing on an eye whose picture has them.)
+    // (A drawn iris's colour and pupil do nothing on an eye whose picture has them, nor its blend on one drawn.)
     const bool painted = look == CharacterLook::eye && of.now.front().value("painted", false);
     const auto skipped = [&](const Setting& s) {
-        return painted && (std::string_view(s.field) == "iris_color" || std::string_view(s.field) == "pupil_radius");
+        const std::string_view field = s.field;
+        if (look != CharacterLook::eye) return false;
+        return painted ? field == "iris_color" || field == "pupil_radius" : field.starts_with("white_") && field != "white_brightness";
     };
-    for (const Setting& s : settings) {
-        if (!s.more && !skipped(s)) draw_setting(e, edit, of, s);
+    for (const Setting& s : settings_of(look)) {
+        if (!s.more && !skipped(s)) draw_setting(keep, e, edit, of, s);
     }
     if (!ImGui::TreeNodeEx("More", ImGuiTreeNodeFlags_NoTreePushOnOpen)) return;
-    for (const Setting& s : settings) {
-        if (s.more && !skipped(s)) draw_setting(e, edit, of, s);
+    for (const Setting& s : settings_of(look)) {
+        if (s.more && !skipped(s)) draw_setting(keep, e, edit, of, s);
+    }
+}
+
+// The highlight's two widths: one field, a list of two.
+void draw_lobes(const world::Entity& e, DetailsEdit& edit, std::span<const CharacterPart> parts) {
+    static constexpr const char* labels[2] = {"Sharp shine width", "Broad shine width"};
+    static constexpr const char* about[2] = {"How wide the skin's small sharp highlight is, times its roughness.",
+                                             "How wide its soft highlight is, times its roughness."};
+    const world::SkinLook& now = *parts.front().now->skin;
+    const world::SkinLook file = parts.front().file != nullptr ? *parts.front().file->skin : world::SkinLook{};
+    for (usize i = 0; i < 2; ++i) {
+        const float at = now.lobe_roughness[i], own = file.lobe_roughness[i];
+        const AutoEdit<float> out = Cards::auto_float(labels[i], own, at != own ? std::optional<float>(at) : std::nullopt, 0.1f, 4.0f, "%.2f", about[i]);
+        if (!out.changed) continue;
+        Json both = Json::array({now.lobe_roughness[0], now.lobe_roughness[1]});
+        both[i] = std::clamp(static_cast<double>(out.value.value_or(own)), 0.1, 4.0);
+        for (Json& v : both) v = std::clamp(v.get<double>(), 0.1, 4.0);
+        send(e, edit, look_edit(parts, CharacterLook::skin, "lobe_roughness", both));
+    }
+}
+
+// The two dyes over the strands, by their numbers in the strand map.
+void draw_dyes(const world::Entity& e, DetailsEdit& edit, std::span<const CharacterPart> parts) {
+    const world::HairCardLook& now = *parts.front().now->hair_cards;
+    if (now.id_map.empty() || !ImGui::TreeNodeEx("Dyes", ImGuiTreeNodeFlags_NoTreePushOnOpen)) return;
+    const world::HairCardLook file = parts.front().file != nullptr ? *parts.front().file->hair_cards : world::HairCardLook{};
+    for (usize i = 0; i < 2; ++i) {
+        ImGui::PushID(static_cast<int>(i));
+        ImGui::TextDisabled(i == 0 ? "First dye" : "Second dye");
+        world::HairDye dye = now.dyes[i];
+        const world::HairDye& own = file.dyes[i];
+        bool changed = false;
+        const auto number = [&](const char* label, float world::HairDye::*field, float min, float max, const char* about) {
+            const float at = dye.*field;
+            const AutoEdit<float> out = Cards::auto_float(label, own.*field, at != own.*field ? std::optional<float>(at) : std::nullopt, min, max, "%.2f", about);
+            if (!out.changed) return;
+            dye.*field = std::clamp(out.value.value_or(own.*field), min, max);
+            changed = true;
+        };
+        const auto color = [&] {
+            if (Cards::reset_dot(!(dye.color == own.color), "Colour", "Chosen by hand. Click the dot to put the file's back (one undo step).")) {
+                dye.color = own.color;
+                changed = true;
+            }
+            float c[3] = {dye.color.x, dye.color.y, dye.color.z};
+            room_for_numbers("Colour");
+            if (ImGui::ColorEdit3("Colour", c, ImGuiColorEditFlags_Float)) {
+                for (float& v : c) v = std::isfinite(v) ? std::clamp(v, 0.0f, 1.0f) : 0.0f;
+                dye.color = {c[0], c[1], c[2]};
+                changed = true;
+            }
+        };
+        const auto send_dye = [&] { // (at once after its control: the undo step goes by it)
+            if (!changed) return;
+            changed = false;
+            world::HairCardLook to = now;
+            to.dyes[i] = dye;
+            Json list = Json::array();
+            for (const world::HairDye& d : to.dyes) {
+                list.push_back({{"color", {d.color.x, d.color.y, d.color.z}},
+                                {"strength", d.strength},
+                                {"from", d.from},
+                                {"peak", d.peak},
+                                {"to", d.to},
+                                {"root_mask", d.root_mask},
+                                {"root_mask_invert", d.root_mask_invert}});
+            }
+            send(e, edit, look_edit(parts, CharacterLook::hair_cards, "dyes", list));
+        };
+        color();
+        send_dye();
+        number("Strength", &world::HairDye::strength, 0.0f, 1.0f, "How much of the dye shows; 0 is none.");
+        send_dye();
+        number("First strand", &world::HairDye::from, 0.0f, dye.peak, "The lowest strand number it dyes.");
+        send_dye();
+        number("Strongest strand", &world::HairDye::peak, dye.from, dye.to, "The strand number it dyes wholly.");
+        send_dye();
+        number("Last strand", &world::HairDye::to, dye.peak, 1.0f, "The highest strand number it dyes.");
+        send_dye();
+        number("Kept to the tips", &world::HairDye::root_mask, 0.0f, 1.0f, "How far it keeps off the roots.");
+        send_dye();
+        number("Toward the roots", &world::HairDye::root_mask_invert, 0.0f, 1.0f, "Turns that round, toward the roots.");
+        send_dye();
+        ImGui::PopID();
     }
 }
 
@@ -360,7 +542,7 @@ const char* area_name(std::string_view mask, usize channel) {
 }
 
 // One part's shine by area: the mask's four channels, each times the skin's smoothness.
-void draw_areas(const world::Entity& e, DetailsEdit& edit, std::span<const CharacterPart> parts) {
+void draw_areas(CharacterCardsState& keep, const world::Entity& e, DetailsEdit& edit, std::span<const CharacterPart> parts) {
     const world::SkinShine& shine = parts.front().now->skin->shine;
     if (shine.areas.empty() || !ImGui::TreeNodeEx("Shine by area", ImGuiTreeNodeFlags_NoTreePushOnOpen)) return;
     if (parts.size() > 1) {
@@ -376,7 +558,8 @@ void draw_areas(const world::Entity& e, DetailsEdit& edit, std::span<const Chara
             const char* const name = area_name(area.mask, c);
             if (name == nullptr) continue;
             const float own = known ? file->areas[i].gloss[c] : 1.0f;
-            const AutoEdit<float> out = Cards::auto_float(name, own, area.gloss[c] != own ? std::optional<float>(area.gloss[c]) : std::nullopt, 0.0f, 2.0f,
+            const std::string key = std::to_string(e.id) + "area" + std::to_string(i * 4 + c) + parts.front().name;
+            const AutoEdit<float> out = slow_float(keep, key, name, own, area.gloss[c] != own ? std::optional<float>(area.gloss[c]) : std::nullopt, 0.0f, 2.0f,
                                                           "%.2f", "How smooth this area is, times the rest of the skin: over 1 shines more.");
             if (!out.changed) continue;
             world::SkinLook to = *parts.front().now->skin;
@@ -420,8 +603,9 @@ void draw_skin(EditorState& state, CharacterCardsState& keep, const world::Entit
     const std::vector<CharacterPart> all = character_parts(e, mesh_of(state, e), CharacterLook::skin);
     if (all.empty()) return;
     const auto parts = choose_part("Part", all, keep.part[0]);
-    draw_settings(e, edit, parts, CharacterLook::skin, k_skin);
-    draw_areas(e, edit, parts);
+    draw_settings(keep, e, edit, parts, CharacterLook::skin);
+    draw_lobes(e, edit, parts);
+    draw_areas(keep, e, edit, parts);
     static constexpr std::array<std::pair<const char*, const char*>, 5> maps{{{"detail_normal", "Pores"},
                                                                               {"transmission_map", "Thin parts"},
                                                                               {"shine.mask", "Shine"},
@@ -435,14 +619,15 @@ void draw_eyes_and_hair(EditorState& state, CharacterCardsState& keep, const wor
     if (const std::vector<CharacterPart> eyes = character_parts(e, mesh, CharacterLook::eye); !eyes.empty()) {
         ImGui::PushID("eyes");
         ImGui::SeparatorText("Eyes");
-        draw_settings(e, edit, choose_part("Eye", eyes, keep.part[1]), CharacterLook::eye, k_eye);
+        draw_settings(keep, e, edit, choose_part("Eye", eyes, keep.part[1]), CharacterLook::eye);
         ImGui::PopID();
     }
     if (const std::vector<CharacterPart> hair = character_parts(e, mesh, CharacterLook::hair_cards); !hair.empty()) {
         ImGui::PushID("hair");
         ImGui::SeparatorText("Hair cards, brows and lashes");
         const auto parts = choose_part("Part", hair, keep.part[2]);
-        draw_settings(e, edit, parts, CharacterLook::hair_cards, k_hair);
+        draw_settings(keep, e, edit, parts, CharacterLook::hair_cards);
+        draw_dyes(e, edit, parts);
         static constexpr std::array<std::pair<const char*, const char*>, 3> maps{{{"flow_map", "Strand direction"},
                                                                                   {"root_map", "Root to tip"},
                                                                                   {"id_map", "Strand numbers"}}};
@@ -551,7 +736,7 @@ void draw_jiggle(EditorState& state, CharacterCardsState& keep, const world::Ent
     ImGui::DragFloat("Over", &keep.grow_seconds, 0.1f, 0.0f, 3600.0f, "%.1f s", ImGuiSliderFlags_AlwaysClamp);
     item_help("How long it takes; 0 is at once.");
     ImGui::BeginDisabled(!running);
-    if (ImGui::Button("Grow")) edit.run("grow", {{"id", e.id}, {"size", keep.grow_to}, {"seconds", keep.grow_seconds}});
+    if (ImGui::Button("Grow")) edit.run("grow", {{"id", e.id}, {"size", std::clamp(static_cast<double>(keep.grow_to), 0.01, 1000.0)}, {"seconds", keep.grow_seconds}});
     beside(button_width("Pulse"));
     if (ImGui::Button("Pulse")) edit.run("growth_pulse", {{"id", e.id}});
     const bool grown = state.growth->find(e.id) != nullptr;
@@ -573,7 +758,7 @@ void add_character_cards(EditorState& state) {
     skin.title = "Skin";
     skin.icon = icons::droplet;
     skin.about = "How light goes into the skin, how it shines and how deep its pores are, for one part of the body or all of it.";
-    skin.settings = labels_of({k_skin}, {"Part", "Shine by area", "Pictures"});
+    skin.settings = labels_of({k_skin}, {"Part", "Sharp shine width", "Broad shine width", "Shine by area", "Pictures"});
     skin.order = 100;
     skin.shows = [&state](const world::Entity& e) { return !character_parts(e, mesh_of(state, e), CharacterLook::skin).empty(); };
     skin.draw = [&state, keep](const world::Entity& e, DetailsEdit& edit) {
@@ -586,7 +771,7 @@ void add_character_cards(EditorState& state) {
     eyes.title = "Eyes and hair cards";
     eyes.icon = icons::eye;
     eyes.about = "The iris, the white and the wet shine of the eyes; the shine and colour of hair, brows and lashes made of cards.";
-    eyes.settings = labels_of({k_eye, k_hair}, {"Eye", "Part", "Brows", "Lashes", "Pictures"});
+    eyes.settings = labels_of({k_eye, k_hair}, {"Eye", "Part", "Brows", "Lashes", "Dyes", "Pictures"});
     eyes.order = 110;
     eyes.shows = [&state](const world::Entity& e) {
         const MeshLibrary::Mesh* const mesh = mesh_of(state, e);
@@ -622,7 +807,10 @@ void add_character_cards(EditorState& state) {
     jiggle.about = "How her soft parts move, saved with the scene, and growing her while playing.";
     jiggle.settings = {"Soft parts move", "How far", "Bounce speed", "Settles", "Grow to", "Pulse"};
     jiggle.order = 140;
-    jiggle.shows = [&state](const world::Entity& e) { return skinned_of(state, e) != nullptr; };
+    jiggle.shows = [&state](const world::Entity& e) { 
+        const MeshLibrary::Mesh* const mesh = skinned_of(state, e);
+        return mesh != nullptr && (state.growth != nullptr || (state.animation != nullptr && has_jiggle(*mesh)));
+    };
     jiggle.draw = [&state, keep](const world::Entity& e, DetailsEdit& edit) {
         const world::Entity as_shown = e; // (a change replaces its parts under what is drawn from them)
         draw_jiggle(state, *keep, as_shown, edit);
