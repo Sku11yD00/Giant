@@ -85,7 +85,7 @@ struct ScenePhysicsSettings {
     // Pieces flying at once at most; more lie where they come down at once.
     u32 max_flying = 32768;
     // Rays a blow (an impact, a step's hits) casts at most to lay rubble on
-    // what is under it; past them rubble lies at its building's foot.
+    // what is under it; past them one more for every few metres of ground.
     u32 rubble_rays = 4096;
     // Moving bodies' poses as drawn (PhysicsWorld::drawn): between the last
     // two fixed steps each update, smooth at any frame rate. Off: where the
@@ -314,6 +314,8 @@ public:
     std::optional<world::Transform> body_at(world::EntityId entity) const;
     world::EntityId entity_of(BodyId body) const;
     BodyId body_of(world::EntityId entity) const;
+    // The body of a breakable kit placement's loose piece (none: it stands, or lies as rubble).
+    BodyId body_of_piece(world::EntityId entity, u32 piece) const;
 
     // Entities moved by something else (a cutscene's tracks): while driven their bodies are
     // kinematic, whatever their own body says (kits aside: a house stays fixed), so they push
@@ -344,6 +346,7 @@ public:
     ScenePhysicsStats stats() const;
     // What meshes collide with (null: they do not). It must outlive this, or be taken back.
     void set_mesh_shapes(MeshShapes* shapes);
+    bool grounds_waiting() const; // any body or ground still to be made
     // True while ground near `at` (its tile and those round it, or a mesh
     // that stands there) is still on its way: what walks or falls there
     // would go through.
@@ -401,7 +404,8 @@ private:
     void drop_pose(world::EntityId id);
     // update_poses' start: an update further for what moves (moving()).
     void settle_poses();
-    const world::Kit* find_kit(const std::string& name) const;
+    const world::Kit* find_kit(const std::string& name) const; // (or one of its other cuts, by that one's)
+    const world::Kit* kit_for(const world::Entity& e) const;   // a placement's, as it breaks (world::cut_for)
     // A mesh's shape at `scale` added to `d` as a part (what it says of the mesh otherwise), and `id` told
     // when that changes.
     void add_mesh(world::EntityId id, const std::string& mesh, world::Collision collision, const Vec3& scale, const Vec3& offset,
@@ -446,6 +450,35 @@ private:
     // What was at `from` no longer holds anything: what lay on it, of any building, and has nothing else
     // under it comes down, and what lay on that; as bodies while there is room, else as rubble.
     void let_go(std::vector<Box> from);
+    // These of its poses, which lie, come down: as bodies while there is room, the rest as rubble.
+    void drop_from(world::EntityId id, Tracked& t, const world::Kit& kit, std::vector<u32>& going);
+    // What lies as one fixed body may have lain on what has gone since without a word (a loose piece that
+    // rolled away, a body given up beside it): every two seconds while anything moves, and once more when all
+    // is still, what lies is gone over a little an update, and what touches nothing else comes down.
+    void look_at_lying();
+    struct Look {
+        struct Lying {
+            world::EntityId id = 0;
+            u32 piece = 0;
+            DVec3 at{};
+            Box box;
+            bool seen = false;
+        };
+        u64 began = 0, stirred = 0;          // steps
+        std::vector<world::EntityId> sites;  // to go over (none: not looking)
+        usize next = 0;                      // of them
+        std::vector<Lying> lying;
+        std::unordered_map<world::CellCoord, std::vector<u32>, world::CellCoordHash> squares; // of `lying`, by its middle
+        float widest = 0.0f;
+        usize at = 0;                        // of `lying`: all before it seen
+        std::vector<u32> group;              // of `lying`, touching each other
+        usize met = 0;                       // of it: whom those touch found
+        usize asked = 0;                     // of it
+        std::unordered_set<BodyId> bodies;   // of `sites`, as `lying` was gathered
+        std::map<world::EntityId, std::vector<std::pair<u32, DVec3>>> going; // what hangs: the pieces, and where
+        std::map<std::pair<world::EntityId, u32>, DVec3> let_go; // from where, last
+    };
+    Look m_look;
     // The pieces of what lies as they lie.
     static Box lying_box(const world::KitPiece& piece, const world::Transform& at);
     // One that lay there comes down as rubble (its pose, and the counts).
@@ -570,8 +603,9 @@ private:
     };
     struct HullShapes; // (below)
     std::shared_ptr<Chunk> chunk_of(const world::Kit& kit, const Vec3& scale, std::span<const u32> pieces) const;
-    // `pieces` by which are joined to one another (each group in order, k_most_chunk at most).
-    std::vector<std::vector<u32>> joined(const Broken& b, std::span<const u32> pieces) const;
+    // `pieces` by which are joined to one another (each group in order; more than k_most_chunk parted
+    // between storeys, `up` in the placement's frame).
+    std::vector<std::vector<u32>> joined(const Broken& b, std::span<const u32> pieces, const Vec3& up) const;
     // One loose body of `pieces` of a placement standing (or falling) at `at`; `shape` its ready
     // shape, if there is one.
     BodyDesc loose_body(world::EntityId id, const world::Kit& kit, const Broken& b, std::span<const u32> pieces,
@@ -611,30 +645,6 @@ private:
         double began = 0.0;       // steps
     };
     static world::Transform along(const Flight& f, float seconds);
-    // Flown pieces lying (or to lie) on what still stands of their own building, and the height of
-    // the floor: flown on when that goes.
-    struct Perched {
-        u32 piece = 0;
-        double floor = 0.0;
-    };
-    std::unordered_map<world::EntityId, std::vector<Perched>> m_perched;
-    // How a loose piece placed `at` comes down as rubble: thrown by `push` (m/s), flat on what is
-    // under it and on the rubble there already (`base`: the building's foot, if nothing). `flies`:
-    // falling as long as it takes; else thrown as far as half a second carries it.
-    Flight come_down(world::EntityId id, const world::KitPiece& piece, const world::Transform& at,
-                     const Vec3& push, u32 index, double base, bool flies);
-    // Flown pieces drawn where they are now; how many.
-    usize fly();
-    // Whether a piece so big (m across, about) is worth a body with `awake` awake.
-    bool worth_body(float across, usize awake) const;
-    // What is not of a building and met loose pieces of one: until which step it is looked ahead of.
-    std::map<BodyId, u64> m_pushing;
-    BodyId m_pushed_last = k_no_body; // whose turn it was last, of those there were no looks left for
-    u64 m_pushed_step = 0;            // the step they were last looked at after
-    std::unordered_map<BodyId, std::pair<u32, float>> m_knocked; // knock()'s wear: which piece, how much
-    std::unordered_map<world::EntityId, std::vector<Flight>> m_flights; // each in piece order
-    usize m_flying = 0;    // how many
-    double m_flown = -1.0; // when they were last drawn (steps)
     // How high rubble lies, by a metre of ground (and which ground: 3 m of height): what comes down
     // next lies on it, or rolls off it when it is steep. What each building's gave, to take back.
     struct Heap {
@@ -647,6 +657,41 @@ private:
                                       (static_cast<u64>(h.z) * 0x165667B19E3779F9ull));
         }
     };
+    // Rubble lying (or to lie) on a building's body, its own or another's: how it lies, and the height of
+    // the floor. When that body goes, whatever took it away, it is looked at again (m_unperched) and flies
+    // on if nothing is under it.
+    struct Perched {
+        world::EntityId of = 0;
+        u32 piece = 0;
+        DVec3 at{};
+        double floor = 0.0;
+        bool looked = false; // it is known to have been on something (else: a save's, not looked at yet)
+        Heap on;             // what it raised the heap there by (come_down), taken back as it flies on
+        i64 wide = 0;
+        float raises = 0.0f;
+    };
+    std::map<BodyId, std::vector<Perched>> m_perched;
+    std::vector<Perched> m_unperched;
+    u32 m_unperched_waits = 0;
+    // How a loose piece placed `at` comes down as rubble: thrown by `push` (m/s), flat on what is
+    // under it and on the rubble there already (`base`: the building's foot, if nothing). `flies`:
+    // falling as long as it takes; else thrown as far as half a second carries it.
+    Flight come_down(world::EntityId id, const world::KitPiece& piece, const world::Transform& at,
+                     const Vec3& push, u32 index, double base, bool flies);
+    // Rubble with nothing under it any more comes down from there (so many an update).
+    void fly_on();
+    // Flown pieces drawn where they are now; how many.
+    usize fly();
+    // Whether a piece so big (m across, about) is worth a body with `awake` awake.
+    bool worth_body(float across, usize awake) const;
+    // What is not of a building and met loose pieces of one: until which step it is looked ahead of.
+    std::map<BodyId, u64> m_pushing;
+    BodyId m_pushed_last = k_no_body; // whose turn it was last, of those there were no looks left for
+    u64 m_pushed_step = 0;            // the step they were last looked at after
+    std::unordered_map<BodyId, std::pair<u32, float>> m_knocked; // knock()'s wear: which piece, how much
+    std::unordered_map<world::EntityId, std::vector<Flight>> m_flights; // each in piece order
+    usize m_flying = 0;    // how many
+    double m_flown = -1.0; // when they were last drawn (steps)
     std::unordered_map<Heap, float, HeapHash> m_heaps;
     std::unordered_map<world::EntityId, std::vector<std::pair<Heap, float>>> m_heaped;
 
@@ -822,6 +867,8 @@ private:
     u32 m_kept = 0; // pieces down as kept damage says
     u32 m_laid = 0; // placements with a body of what lies (Broken::lies)
     mutable u32 m_rays_left = 0; // rubble_rays left in this blow
+    std::unordered_map<world::CellCoord, double, world::CellCoordHash> m_ground_seen; // past them: how high the ground is, by square of it
+    void new_rays();             // (a blow begins)
     // Ground tiles to look at, and those whose shape is being made.
     std::unordered_map<world::CellCoord, Tile, world::CellCoordHash> m_tiles;
     std::deque<world::CellCoord> m_tile_queue;

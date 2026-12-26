@@ -6,10 +6,13 @@
 #include "giant/ai/commands.h"
 #include "giant/core/text.h"
 #include "giant/core/thread_time.h"
+#include "giant/geometry/assembly.h"
 
 #include <algorithm>
+#include <cstring>
 #include <fstream>
 #include <sstream>
+#include <unordered_set>
 #include <system_error>
 
 namespace giant::editor {
@@ -86,10 +89,10 @@ usize rename_asset_paths(world::Scene& scene, const std::string& from, const std
         n += here;
     }
     for (world::Kit& k : scene.kits) {
-        for (world::KitPiece& p : k.pieces) {
+        world::each_piece(k, [&](world::KitPiece& p) {
             n += rename_one(p.mesh, from, to);
             n += rename_material(p.material, from, to);
-        }
+        });
     }
     for (world::Prefab& prefab : scene.prefabs) {
         for (world::Entity& part : prefab.parts) {
@@ -119,6 +122,7 @@ usize rename_asset_paths(world::Scene& scene, const std::string& from, const std
     }
     if (in_animations > 0) scene.set_character_animations(std::move(animations));
     n += in_animations;
+    for (world::UiFont& font : scene.ui_fonts) n += rename_one(font.path, from, to);
     for (world::RecipeStep& step : scene.recipe.steps) n += rename_one(step.file, from, to); // height maps
     for (world::TerrainLayer& layer : scene.terrain.material.layers) {
         n += rename_maps(layer.maps, from, to);
@@ -171,6 +175,7 @@ struct Copier {
     ImportReport report;
     usize files = 0;
     u64 bytes = 0;
+    std::unordered_set<std::string> brought; // the files copied, by where they came from
 
     bool stopped() {
         if (stop != nullptr && stop->load()) report.stopped = true;
@@ -206,16 +211,70 @@ struct Copier {
         }
         ++files;
         bytes += size;
+        brought.insert(path_to_utf8(from.lexically_normal()));
         if (progress != nullptr) progress->fetch_add(1);
         if (const auto rel = under(into, root)) report.copied.push_back(*rel);
         return true;
     }
 
-    // A glTF's own files, named relative to it, beside its copy (when not there already).
-    void gltf_files(const fs::path& from, const fs::path& to) {
+    // A file named relative to `from`, beside its copy `to` (when not there already). False when it is not one of
+    // its folder's, or was not copied.
+    bool beside(const std::string& name, const fs::path& from, const fs::path& to) {
+        if (name.empty() || name.find("..") != std::string::npos || name[0] == '/') return false;
+        const fs::path rel = path_from_utf8(name);
+        if (rel.has_root_name() || rel.has_root_directory()) return false; // ("\\x.bin" on Windows: a drive's root)
+        const fs::path src = from.parent_path() / rel;
+        const fs::path dst = to.parent_path() / rel;
+        std::error_code ec;
+        if (!under(dst, to.parent_path()) || !under(src, from.parent_path())) return false;
+        if (!fs::is_regular_file(src, ec)) return false;
+        if (fs::exists(dst, ec)) {
+            // (Said, not hidden: what is there is what will be drawn.)
+            if (!brought.contains(path_to_utf8(src.lexically_normal())) && fs::file_size(src, ec) != fs::file_size(dst, ec)) {
+                report.failed.push_back(path_to_utf8(src) + ": another file of that name is there already, and is used in its place");
+            }
+            return false;
+        }
+        return file(src, dst);
+    }
+
+    // What a file copied names and cannot do without: a glTF's buffers and images, an assembly's parts.
+    void own_files(const fs::path& from, const fs::path& to) {
+        const std::string ending = ascii_lower(path_to_utf8(from.extension()));
+        if (ending == ".gltf" || ending == ".glb") gltf_files(from, to, ending == ".glb");
+        if (ending == ".assembly") assembly_files(from, to);
+    }
+
+    void assembly_files(const fs::path& from, const fs::path& to) {
         std::ifstream in(from, std::ios::binary);
         std::stringstream text;
         text << in.rdbuf();
+        const geometry::AssemblyFileResult read = geometry::parse_assembly_file(text.str());
+        if (!read.error.empty()) return; // (said when it is placed)
+        for (const geometry::AssemblyFilePart& part : read.file.parts) {
+            if (stopped()) return;
+            const fs::path rel = path_from_utf8(part.mesh);
+            if (beside(part.mesh, from, to)) own_files(from.parent_path() / rel, to.parent_path() / rel);
+        }
+    }
+
+    // A glTF's own files, named relative to it, beside its copy (when not there already).
+    void gltf_files(const fs::path& from, const fs::path& to, bool binary) {
+        std::ifstream in(from, std::ios::binary);
+        std::stringstream text;
+        if (binary) {
+            // (.glb: 12 bytes of header, then its JSON's length and kind, then the JSON.)
+            unsigned char head[20] = {};
+            if (!in.read(reinterpret_cast<char*>(head), sizeof head) || std::memcmp(head, "glTF", 4) != 0) return;
+            const usize size = usize{head[12]} | usize{head[13]} << 8 | usize{head[14]} << 16 | usize{head[15]} << 24;
+            std::error_code ec;
+            if (size > fs::file_size(from, ec) || ec) return;
+            std::string json(size, '\0');
+            if (!in.read(json.data(), static_cast<std::streamsize>(size))) return;
+            text << json;
+        } else {
+            text << in.rdbuf();
+        }
         const ai::Json json = ai::Json::parse(text.str(), nullptr, false);
         if (json.is_discarded() || !json.is_object()) return;
         for (const char* list : {"buffers", "images"}) {
@@ -223,10 +282,7 @@ struct Copier {
             for (const ai::Json& item : json[list]) {
                 if (!item.is_object() || !item.contains("uri") || !item["uri"].is_string()) continue;
                 const std::string uri = item["uri"].get<std::string>();
-                if (uri.empty() || uri.rfind("data:", 0) == 0 || uri.find("://") != std::string::npos || uri.find("..") != std::string::npos ||
-                    uri[0] == '/') {
-                    continue; // inside the file, on the web, or outside its folder
-                }
+                if (uri.rfind("data:", 0) == 0 || uri.find("://") != std::string::npos) continue; // inside the file, or on the web
                 // (Percent-escaped spaces, as exporters write them.)
                 std::string plain;
                 for (usize i = 0; i < uri.size(); ++i) {
@@ -237,13 +293,7 @@ struct Copier {
                         plain.push_back(uri[i]);
                     }
                 }
-                const fs::path rel = path_from_utf8(plain);
-                if (rel.has_root_name() || rel.has_root_directory()) continue; // ("\\x.bin" on Windows: a drive's root)
-                const fs::path src = from.parent_path() / rel;
-                const fs::path dst = to.parent_path() / rel;
-                std::error_code ec;
-                if (!under(dst, to.parent_path()) || !under(src, from.parent_path())) continue;
-                if (fs::is_regular_file(src, ec) && !fs::exists(dst, ec)) file(src, dst);
+                (void)beside(plain, from, to);
             }
         }
     }
@@ -269,11 +319,16 @@ struct Copier {
 
 ImportReport import_files(const std::vector<fs::path>& files, const fs::path& root, const std::string& folder,
                           ImportLimits limits, const std::atomic<bool>* stop, std::atomic<usize>* progress) {
-    Copier copier{root, limits, stop, progress, {}, 0, 0};
+    Copier copier{root, limits, stop, progress, {}, 0, 0, {}};
     copier.report.folder = folder;
     const fs::path into = folder.empty() ? root : root / path_from_utf8(folder);
-    for (const fs::path& source : files) {
+    // Trees first: the parts one brings are then not copied again beside it when they were picked with it.
+    const auto is_tree = [](const fs::path& p) { return ascii_lower(path_to_utf8(p.extension())) == ".assembly"; };
+    std::vector<fs::path> order = files;
+    std::stable_partition(order.begin(), order.end(), is_tree);
+    for (const fs::path& source : order) {
         if (copier.stopped()) break;
+        if (copier.brought.contains(path_to_utf8(source.lexically_normal()))) continue;
         std::error_code ec;
         const fs::file_status st = fs::symlink_status(source, ec);
         if (ec || !fs::exists(st)) {
@@ -289,11 +344,13 @@ ImportReport import_files(const std::vector<fs::path>& files, const fs::path& ro
             copier.report.failed.push_back(path_to_utf8(source) + ": holds the working folder, so it cannot be copied into it");
             continue;
         }
-        const fs::path to = free_path(into / source.filename());
+        // (A tree's parts have the same names in each export of it: a folder of its own keeps them together.)
+        const fs::path to = is_tree(source) && fs::is_regular_file(st) ? free_path(into / source.stem()) / source.filename()
+                                                                      : free_path(into / source.filename());
         if (fs::is_directory(st)) {
             copier.folder(source, to);
         } else if (fs::is_regular_file(st)) {
-            if (copier.file(source, to) && ascii_lower(path_to_utf8(source.extension())) == ".gltf") copier.gltf_files(source, to);
+            if (copier.file(source, to)) copier.own_files(source, to);
         } else {
             copier.report.failed.push_back(path_to_utf8(source) + ": not a file or folder");
         }

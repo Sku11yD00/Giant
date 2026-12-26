@@ -885,7 +885,8 @@ void ScatterGraphPanel::draw_biome_popup() {
     if (m_state.meshes != nullptr) {
         for (const auto& mesh : m_state.meshes->meshes()) {
             // (Not a tree's own cut meshes, nor a breakable kit's pieces.)
-            if (mesh->path.find(MeshLibrary::k_chop_marker) != std::string::npos || mesh->path.find(MeshLibrary::k_cut_marker) != std::string::npos) continue;
+            if (mesh->path.find(MeshLibrary::k_chop_marker) != std::string::npos || mesh->path.find(MeshLibrary::k_cut_marker) != std::string::npos ||
+                mesh->path.starts_with(MeshLibrary::k_box_prefix)) continue;
             choices.emplace_back("mesh:" + mesh->path, std::filesystem::path(mesh->path).filename().string());
         }
     }

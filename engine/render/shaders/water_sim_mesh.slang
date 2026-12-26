@@ -99,7 +99,8 @@ void cs_mesh(uint3 id : SV_DispatchThreadID) {
         m.Store3(at, asuint(float3(mesh_push.origin_x + float(x) * mesh_push.spacing, mesh_push.origin_y + level,
                                    mesh_push.origin_z + float(z) * mesh_push.spacing)));
         m.Store(at + 12u, mesh_push.look);
-        m.Store2(at + 16u, asuint(velocity));
+        // (The last eight bits of x say how far water has thinned out, gpu_layout.h WaterVertex: none of this has.)
+        m.Store2(at + 16u, uint2(asuint(velocity.x) & ~0xffu, asuint(velocity.y)));
         // White water from 2 m/s, all of it by 6; and where it falls (over a hole's lip, down a
         // breach): from a surface sloping 1 in 4, all of it by 1 in 1, running 0.5 m/s and more (piece 6).
         // (Only where it moves: a film standing on a steep bank slopes as its ground does.)

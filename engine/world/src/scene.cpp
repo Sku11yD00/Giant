@@ -91,6 +91,67 @@ float surface_density(Surface s) {
     return 1000.0f;
 }
 
+usize KitCuts::size() const { return m_kits != nullptr ? m_kits->size() : 0; }
+const Kit& KitCuts::operator[](usize i) const { return (*m_kits)[i]; }
+const Kit* KitCuts::begin() const { return m_kits != nullptr ? m_kits->data() : nullptr; }
+const Kit* KitCuts::end() const { return m_kits != nullptr ? m_kits->data() + m_kits->size() : nullptr; }
+void KitCuts::set(std::vector<Kit> kits) {
+    m_kits = kits.empty() ? nullptr : std::make_shared<const std::vector<Kit>>(std::move(kits));
+}
+bool KitCuts::operator==(const KitCuts& other) const {
+    return m_kits == other.m_kits || (m_kits != nullptr && other.m_kits != nullptr && *m_kits == *other.m_kits);
+}
+
+namespace {
+constexpr char k_cut_name = '\x1f'; // between a kit's name and which of its other cuts it is
+}
+
+u32 default_kit_cuts(usize pieces) { return static_cast<u32>(std::clamp<usize>(1000 / std::max<usize>(pieces, 1), 2, 4)); }
+
+const Kit& cut_for(const Kit& kit, u64 id) {
+    if (kit.other_cuts.empty()) return kit;
+    u64 h = id * 0x9E3779B97F4A7C15ull; // (ids side by side, any of them)
+    h ^= h >> 32;
+    h *= 0xD6E8FEB86659FD93ull;
+    h ^= h >> 32;
+    const usize n = static_cast<usize>(h % (kit.other_cuts.size() + 1));
+    return n == 0 ? kit : kit.other_cuts[n - 1];
+}
+
+void match_cuts(Kit& kit) {
+    if (kit.other_cuts.empty()) return;
+    std::vector<Kit> cuts(kit.other_cuts.begin(), kit.other_cuts.end());
+    for (usize n = 0; n < cuts.size(); ++n) {
+        std::vector<KitPiece> pieces = std::move(cuts[n].pieces);
+        Kit& cut = cuts[n];
+        cut = Kit{};
+        cut.name = kit.name + k_cut_name + std::to_string(n + 2);
+        cut.pieces = std::move(pieces);
+        cut.breakable = kit.breakable;
+        cut.strength = kit.strength;
+        cut.hold = kit.hold;
+        cut.break_effects = kit.break_effects;
+        cut.bend = kit.bend;
+        cut.burns = kit.burns;
+        cut.joins = kit.joins;
+        cut.own_look = kit.own_look;
+        cut.cuts = 1;
+    }
+    kit.other_cuts.set(std::move(cuts));
+}
+
+bool same_pieces(const Kit& a, const Kit& b) {
+    if (!(a.pieces == b.pieces)) return false;
+    return a.other_cuts == b.other_cuts || std::equal(a.other_cuts.begin(), a.other_cuts.end(), b.other_cuts.begin(), b.other_cuts.end(),
+                                                      [](const Kit& x, const Kit& y) { return x.pieces == y.pieces; });
+}
+
+bool kit_name_ok(std::string_view name) {
+    return std::none_of(name.begin(), name.end(), [](char c) { return static_cast<unsigned char>(c) < 0x20; });
+}
+
+std::string_view name_of_kit(std::string_view cut) { return cut.substr(0, cut.rfind(k_cut_name)); }
+
 bool has_whole(const Kit& kit) {
     return std::any_of(kit.pieces.begin(), kit.pieces.end(), [](const KitPiece& p) { return p.whole; });
 }
@@ -172,6 +233,13 @@ std::string rope_problem(const RopeSettings& rope) {
     if (!in(rope.thickness, 0.005f, 0.5f)) return "rope: thickness must be 0.005 to 0.5";
     if (!in(rope.weight, 0.01f, 50.0f)) return "rope: weight must be 0.01 to 50";
     if (rope.look != RopeLook::rope && rope.look != RopeLook::chain) return "rope: look must be rope or chain";
+    for (const RopeTie* tie : {&rope.tie_start, &rope.tie_end}) {
+        if (tie->to != 0 && tie->part != 0) return "rope: an end is tied to an entity or to a part, not both";
+        if (!in(tie->at.x, -k_max_rope_tie_at, k_max_rope_tie_at) || !in(tie->at.y, -k_max_rope_tie_at, k_max_rope_tie_at) ||
+            !in(tie->at.z, -k_max_rope_tie_at, k_max_rope_tie_at)) {
+            return "rope: where an end is tied must be within 1000 of the thing's origin, in its own space";
+        }
+    }
     return {};
 }
 
@@ -489,6 +557,11 @@ const Kit* Scene::find_kit(std::string_view name) const {
     return nullptr;
 }
 
+const Kit* Scene::kit_of(const Entity& placement) const {
+    const Kit* kit = placement.shape == Shape::kit ? find_kit(placement.kit) : nullptr;
+    return kit != nullptr ? &cut_for(*kit, placement.id) : nullptr;
+}
+
 Kit* Scene::find_kit(std::string_view name) {
     return const_cast<Kit*>(static_cast<const Scene*>(this)->find_kit(name));
 }
@@ -545,12 +618,12 @@ Scene::Scene(const Scene& other)
     : lighting(other.lighting), kits(other.kits), prefabs(other.prefabs), terrain(other.terrain), scatter(other.scatter), scatter_graphs(other.scatter_graphs),
       recipe(other.recipe),
       weather(other.weather), clock(other.clock), player_start(other.player_start), fall_limit(other.fall_limit), camera_rigs(other.camera_rigs), key_binds(other.key_binds),
-      languages(other.languages), languages_revision(other.languages_revision), triggers(other.triggers), uses(other.uses), nav_links(other.nav_links),
+      languages(other.languages), languages_revision(other.languages_revision), ui_fonts(other.ui_fonts), ui_fonts_revision(other.ui_fonts_revision), triggers(other.triggers), uses(other.uses), nav_links(other.nav_links),
       water(other.water), places(other.places),
       person_looks(other.person_looks), people(other.people), next_person_id(other.next_person_id),
       routines(other.routines), behaviours(other.behaviours), routes(other.routes),
       particle_looks(other.particle_looks), effects(other.effects), cutscenes(other.cutscenes),
-      sound_emitters(other.sound_emitters), reverb_zones(other.reverb_zones), look_zones(other.look_zones),
+      sound_emitters(other.sound_emitters), reverb_zones(other.reverb_zones), look_zones(other.look_zones), weather_zones(other.weather_zones), weather_everywhere(other.weather_everywhere),
       m_character_animations(other.m_character_animations),
       m_character_animations_stamp(other.m_character_animations_stamp), m_entities(other.m_entities),
       m_index(other.m_index),
@@ -560,13 +633,13 @@ Scene::Scene(const Scene& other)
 Scene::Scene(Scene&& other) noexcept
     : lighting(other.lighting), kits(std::move(other.kits)), prefabs(std::move(other.prefabs)), terrain(std::move(other.terrain)),
       scatter(std::move(other.scatter)), scatter_graphs(std::move(other.scatter_graphs)), recipe(std::move(other.recipe)), weather(other.weather), clock(other.clock), player_start(other.player_start), fall_limit(other.fall_limit),
-      camera_rigs(std::move(other.camera_rigs)), key_binds(std::move(other.key_binds)), languages(std::move(other.languages)), languages_revision(other.languages_revision), triggers(std::move(other.triggers)), uses(std::move(other.uses)), nav_links(std::move(other.nav_links)),
+      camera_rigs(std::move(other.camera_rigs)), key_binds(std::move(other.key_binds)), languages(std::move(other.languages)), languages_revision(other.languages_revision), ui_fonts(std::move(other.ui_fonts)), ui_fonts_revision(other.ui_fonts_revision), triggers(std::move(other.triggers)), uses(std::move(other.uses)), nav_links(std::move(other.nav_links)),
       water(std::move(other.water)), places(std::move(other.places)), person_looks(std::move(other.person_looks)),
       people(std::move(other.people)), next_person_id(other.next_person_id),
       routines(std::move(other.routines)), behaviours(std::move(other.behaviours)), routes(std::move(other.routes)),
       particle_looks(std::move(other.particle_looks)),
       effects(std::move(other.effects)), cutscenes(std::move(other.cutscenes)),
-      sound_emitters(std::move(other.sound_emitters)), reverb_zones(std::move(other.reverb_zones)), look_zones(std::move(other.look_zones)), m_character_animations(std::move(other.m_character_animations)),
+      sound_emitters(std::move(other.sound_emitters)), reverb_zones(std::move(other.reverb_zones)), look_zones(std::move(other.look_zones)), weather_zones(std::move(other.weather_zones)), weather_everywhere(other.weather_everywhere), m_character_animations(std::move(other.m_character_animations)),
       m_character_animations_stamp(other.m_character_animations_stamp), m_entities(std::move(other.m_entities)),
       m_index(std::move(other.m_index)), m_next_id(other.m_next_id), m_damage(std::move(other.m_damage)),
       m_kept_kits(std::move(other.m_kept_kits)), m_game(std::move(other.m_game)),
@@ -611,6 +684,8 @@ Scene& Scene::operator=(Scene&& other) noexcept {
         key_binds = std::move(other.key_binds);
         languages = std::move(other.languages);
         languages_revision = other.languages_revision;
+        ui_fonts = std::move(other.ui_fonts);
+        ui_fonts_revision = other.ui_fonts_revision;
         triggers = std::move(other.triggers);
         uses = std::move(other.uses);
         nav_links = std::move(other.nav_links);
@@ -632,6 +707,8 @@ Scene& Scene::operator=(Scene&& other) noexcept {
         sound_emitters = std::move(other.sound_emitters);
         reverb_zones = std::move(other.reverb_zones);
         look_zones = std::move(other.look_zones);
+        weather_zones = std::move(other.weather_zones);
+        weather_everywhere = other.weather_everywhere;
         m_entities = std::move(other.m_entities);
         m_index = std::move(other.m_index);
         m_next_id = other.m_next_id;
@@ -936,7 +1013,7 @@ u32 kit_cut(const Kit& kit) {
 bool Scene::cut_as(const KeptKit& kept) const {
     if (kept.cut == 0) return true;
     const Kit* kit = find_kit(kept.kit);
-    return kit == nullptr || kit_cut(*kit) == kept.cut;
+    return kit == nullptr || kit_cut(cut_for(*kit, kept.entity)) == kept.cut;
 }
 
 const KeptKit* Scene::kept_kit(EntityId id, const Transform* placed) const {
@@ -1238,6 +1315,8 @@ Json weather_json(const Weather& w) {
         {"wetness", w.wetness},
         {"snow_cover", w.snow_cover},
         {"ice", w.ice},
+        {"sea_ice", w.sea_ice},
+        {"extreme_cold", w.extreme_cold},
         {"ground_level", w.ground_level},
     };
 }
@@ -1478,6 +1557,35 @@ Json look_zones_json(std::span<const LookZone> zones) {
     return list;
 }
 
+Json weather_zones_json(std::span<const WeatherZone> zones) {
+    Json list = Json::array();
+    for (const WeatherZone& z : zones) {
+        const LocalWeather& w = z.weather;
+        Json one{{"name", z.name},
+                 {"x", z.x},
+                 {"z", z.z},
+                 {"radius", z.radius},
+                 {"edge", z.edge},
+                 {"weather",
+                  {{"cloud_cover", w.cloud_cover},
+                   {"cloud_density", w.cloud_density},
+                   {"wind_direction_degrees", w.wind_direction_degrees},
+                   {"wind_speed", w.wind_speed},
+                   {"fog_density", w.fog_density},
+                   {"fog_height", w.fog_height},
+                   {"haze", w.haze},
+                   {"precipitation", w.precipitation},
+                   {"temperature", w.temperature},
+                   {"wetness", w.wetness},
+                   {"snow_cover", w.snow_cover},
+                   {"ice", w.ice}}}};
+        if (z.strength != 1.0f) one["strength"] = z.strength;
+        if (!z.enabled) one["enabled"] = false;
+        list.push_back(std::move(one));
+    }
+    return list;
+}
+
 Json player_start_json(const PlayerStart& s) {
     return {{"position", dvec3_json(s.position)}, {"yaw", s.yaw_degrees}};
 }
@@ -1606,6 +1714,12 @@ Json languages_json(const std::vector<Language>& list) {
     return out;
 }
 
+Json ui_fonts_json(const std::vector<UiFont>& list) {
+    Json out = Json::array();
+    for (const UiFont& f : list) out.push_back({{"name", f.name}, {"path", f.path}});
+    return out;
+}
+
 Json character_animations_json(const std::vector<CharacterAnimations>& list) {
     Json out = Json::array();
     for (const CharacterAnimations& c : list) out.push_back({{"mesh", c.mesh}, {"files", c.files}});
@@ -1636,29 +1750,33 @@ Json lighting_json(const Lighting& l) {
     };
 }
 
+Json kit_pieces_json(std::span<const KitPiece> all) {
+    Json pieces = Json::array();
+    for (const KitPiece& p : all) {
+        Json piece = {{"name", p.name}};
+        write_look(piece, p.shape, p.mesh, {}, p.transform, p.material, p.decal);
+        if (!(p.lamp == Lamp{})) piece["lamp"] = lamp_json(p.lamp);
+        if (p.parent != k_no_parent) piece["parent"] = p.parent;
+        if (p.level != 0) piece["level"] = p.level;
+        if (p.whole) piece["whole"] = true;
+        if (!p.hull.empty()) {
+            Json hull = Json::array();
+            for (const Vec3& v : p.hull) hull.push_back(vec3_json(v));
+            piece["hull"] = std::move(hull);
+            if (!p.hull_parts.empty()) piece["hull_parts"] = p.hull_parts;
+        }
+        if (p.strength != 0.0f) piece["strength"] = p.strength;
+        if (p.support) piece["support"] = true;
+        if (p.anchor) piece["anchor"] = true;
+        pieces.push_back(std::move(piece));
+    }
+    return pieces;
+}
+
 Json kits_json(std::span<const Kit> kits) {
     Json out = Json::array();
     for (const Kit& k : kits) {
-        Json pieces = Json::array();
-        for (const KitPiece& p : k.pieces) {
-            Json piece = {{"name", p.name}};
-            write_look(piece, p.shape, p.mesh, {}, p.transform, p.material, p.decal);
-            if (!(p.lamp == Lamp{})) piece["lamp"] = lamp_json(p.lamp);
-            if (p.parent != k_no_parent) piece["parent"] = p.parent;
-            if (p.level != 0) piece["level"] = p.level;
-            if (p.whole) piece["whole"] = true;
-            if (!p.hull.empty()) {
-                Json hull = Json::array();
-                for (const Vec3& v : p.hull) hull.push_back(vec3_json(v));
-                piece["hull"] = std::move(hull);
-                if (!p.hull_parts.empty()) piece["hull_parts"] = p.hull_parts;
-            }
-            if (p.strength != 0.0f) piece["strength"] = p.strength;
-            if (p.support) piece["support"] = true;
-            if (p.anchor) piece["anchor"] = true;
-            pieces.push_back(std::move(piece));
-        }
-        Json kit = {{"name", k.name}, {"pieces", std::move(pieces)}};
+        Json kit = {{"name", k.name}, {"pieces", kit_pieces_json(k.pieces)}};
         if (k.breakable) kit["breakable"] = true;
         if (k.strength != 0.0f) kit["strength"] = k.strength;
         if (k.hold != 1.0f) kit["hold"] = k.hold;
@@ -1667,6 +1785,12 @@ Json kits_json(std::span<const Kit> kits) {
         if (k.burns != 1.0f) kit["burns"] = k.burns;
         if (!k.joins) kit["joins"] = false;
         if (k.own_look) kit["own_look"] = true;
+        if (k.cuts != 0) kit["cuts"] = k.cuts;
+        if (!k.other_cuts.empty()) {
+            Json cuts = Json::array();
+            for (const Kit& cut : k.other_cuts) cuts.push_back(kit_pieces_json(cut.pieces));
+            kit["other_cuts"] = std::move(cuts);
+        }
         out.push_back(std::move(kit));
     }
     return out;
@@ -2085,6 +2209,7 @@ Json terrain_material_json(const TerrainMaterial& m) {
             if (!l.relief_map.empty()) j["relief_map"] = l.relief_map;
             if (l.relief != 0.0f) j["relief"] = l.relief;
             if (!l.patches) j["patches"] = false;
+            if (l.ground != GroundKind::automatic) j["ground"] = to_string(l.ground);
             layers.push_back(std::move(j));
         }
         out["layers"] = std::move(layers);
@@ -2270,6 +2395,14 @@ Json entity_json(const Entity& e) {
         const RopeSettings& p = e.rope;
         entity["rope"] = {{"end", {p.end.x, p.end.y, p.end.z}}, {"hold_end", p.hold_end}, {"slack", p.slack},
                           {"thickness", p.thickness},           {"look", to_string(p.look)}, {"weight", p.weight}};
+        const auto tie = [&](const char* key, const RopeTie& t) { // (only when tied: older scenes read and write the same)
+            if (!t.tied()) return;
+            entity["rope"][key] = {{"at", {t.at.x, t.at.y, t.at.z}}};
+            if (t.to != 0) entity["rope"][key]["to"] = t.to;
+            else entity["rope"][key]["part"] = t.part;
+        };
+        tie("tie_start", p.tie_start);
+        tie("tie_end", p.tie_end);
     }
     if (!(e.swing == SwingSettings{})) {
         const SwingSettings& w = e.swing;
@@ -2415,6 +2548,19 @@ std::string language_problem(const Language& l) {
         if (std::string p = string_key_problem(key); !p.empty()) return p;
         if (std::string p = string_text_problem(text); !p.empty()) return "'" + key + "': " + p;
     }
+    return {};
+}
+
+std::string ui_font_problem(const UiFont& font) {
+    if (font.name.empty() || font.name.size() > k_max_ui_font_name) return "a font's name is 1 to " + std::to_string(k_max_ui_font_name) + " characters";
+    for (const char c : font.name)
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) return "a font's name is lower-case letters, digits and '_'";
+    if (font.path.empty() || font.path.size() > k_max_mesh_path_bytes) return "a font's path is 1 to " + std::to_string(k_max_mesh_path_bytes) + " bytes";
+    for (const char c : font.path)
+        if (static_cast<unsigned char>(c) < 0x20) return "a font's path has no control characters";
+    std::string end = font.path.size() > 4 ? font.path.substr(font.path.size() - 4) : std::string();
+    for (char& c : end) c = c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+    if (end != ".ttf" && end != ".otf" && end != ".ttc") return "a font is a .ttf, .otf or .ttc file";
     return {};
 }
 
@@ -2639,6 +2785,7 @@ std::string save_scene(const Scene& scene) {
     }
     if (scene.fall_limit) out["fall_limit"] = fall_limit_json(*scene.fall_limit);
     if (!scene.languages.empty()) out["languages"] = languages_json(scene.languages);
+    if (!scene.ui_fonts.empty()) out["ui_fonts"] = ui_fonts_json(scene.ui_fonts);
     if (!scene.camera_rigs.empty()) out["camera_rigs"] = camera_rigs_json(scene.camera_rigs);
     if (!scene.triggers.empty()) out["triggers"] = triggers_json(scene.triggers);
     if (!scene.uses.empty()) out["uses"] = uses_json(scene.uses);
@@ -2665,6 +2812,8 @@ std::string save_scene(const Scene& scene) {
     if (!scene.sound_emitters.empty()) out["sound_emitters"] = sound_emitters_json(scene.sound_emitters);
     if (!scene.reverb_zones.empty()) out["reverb_zones"] = reverb_zones_json(scene.reverb_zones);
     if (!scene.look_zones.empty()) out["look_zones"] = look_zones_json(scene.look_zones);
+    if (!scene.weather_zones.empty()) out["weather_zones"] = weather_zones_json(scene.weather_zones);
+    if (scene.weather_everywhere) out["weather_everywhere"] = true;
     if (const Terrain& t = scene.terrain;
         !t.empty() || t.samples() != k_default_terrain_samples || !(t.material == TerrainMaterial{})) {
         out["terrain"] = terrain_json(t);
@@ -3008,6 +3157,32 @@ void read_languages(Reader& root, std::vector<Language>& out, std::string& error
     }
     if (!error.empty()) return;
     out = std::move(languages);
+}
+
+void read_ui_fonts(Reader& root, std::vector<UiFont>& out, std::string& error) {
+    const Json* list = root.get("ui_fonts", false);
+    if (list == nullptr || !root.ok()) return;
+    if (!list->is_array() || list->size() > k_max_ui_fonts) {
+        root.fail("ui_fonts", "must be an array of at most " + std::to_string(k_max_ui_fonts) + " fonts");
+        return;
+    }
+    std::vector<UiFont> fonts;
+    for (usize i = 0; i < list->size(); ++i) {
+        Reader r((*list)[i], "ui_fonts[" + std::to_string(i) + "]", error);
+        UiFont f;
+        r.string("name", f.name, true, k_max_ui_font_name);
+        r.string("path", f.path, true, k_max_mesh_path_bytes);
+        r.finish();
+        if (!r.ok()) return;
+        std::string problem = ui_font_problem(f);
+        if (std::any_of(fonts.begin(), fonts.end(), [&](const UiFont& other) { return other.name == f.name; })) problem = "its name is there twice";
+        if (!problem.empty()) {
+            r.fail("", problem);
+            return;
+        }
+        fonts.push_back(std::move(f));
+    }
+    out = std::move(fonts);
 }
 
 void read_camera_rigs(Reader& root, std::vector<CameraRig>& out, std::string& error) {
@@ -3770,6 +3945,40 @@ void read_look_zones(Reader& root, std::vector<LookZone>& out, std::string& erro
     });
 }
 
+void read_weather_zones(Reader& root, std::vector<WeatherZone>& out, std::string& error) {
+    read_named_list(root, "weather_zones", k_max_weather_zones, out, error, [&](Reader& r, const std::string& path, WeatherZone& z) {
+        r.string("name", z.name, true, k_max_name_bytes);
+        r.get("x", true);
+        r.number("x", z.x, -1e8, 1e8);
+        r.get("z", true);
+        r.number("z", z.z, -1e8, 1e8);
+        r.number("radius", z.radius, k_least_zone_radius, k_most_zone_radius);
+        r.number("edge", z.edge, 1, k_most_zone_radius);
+        r.number("strength", z.strength, 0, 1);
+        r.boolean("enabled", z.enabled);
+        if (const Json* own = r.get("weather", false); own != nullptr && r.ok()) {
+            Reader wr(*own, path + ".weather", error);
+            LocalWeather& w = z.weather;
+            wr.number("cloud_cover", w.cloud_cover, 0, 1);
+            wr.number("cloud_density", w.cloud_density, 0, 1);
+            wr.number("wind_direction_degrees", w.wind_direction_degrees, -360, 360);
+            wr.number("wind_speed", w.wind_speed, 0, 200);
+            wr.number("fog_density", w.fog_density, 0, 1);
+            wr.number("fog_height", w.fog_height, 1, 10000);
+            wr.number("haze", w.haze, 0, 10);
+            wr.number("precipitation", w.precipitation, 0, 1);
+            wr.number("temperature", w.temperature, -50, 50);
+            wr.number("wetness", w.wetness, 0, 1);
+            wr.number("snow_cover", w.snow_cover, 0, 1);
+            wr.number("ice", w.ice, 0, 1);
+            wr.finish();
+        }
+        if (r.ok()) {
+            if (const std::string bad = weather_zone_problem(z); !bad.empty()) r.fail("", bad);
+        }
+    });
+}
+
 void read_cutscenes(Reader& root, std::vector<Cutscene>& out, std::string& error) {
     read_named_list(root, "cutscenes", k_max_cutscenes, out, error, [&](Reader& r, const std::string&, Cutscene& c) {
         read_one_cutscene(r, c, error);
@@ -3802,6 +4011,8 @@ void read_weather(const Json& json, std::optional<Weather>& out, std::string& er
     r.number("wetness", w.wetness, 0, 1);
     r.number("snow_cover", w.snow_cover, 0, 1);
     r.number("ice", w.ice, 0, 1);
+    r.number("sea_ice", w.sea_ice, 0, 1);
+    r.number("extreme_cold", w.extreme_cold, 0, 1);
     r.number("ground_level", w.ground_level, -10000, 10000);
     r.finish();
     if (error.empty()) out = w;
@@ -4261,6 +4472,20 @@ void read_entity(const Json& json, const std::string& path, Entity& e, std::stri
             }
         }
         pr.number("weight", e.rope.weight, 0.01, 50);
+        const auto tie = [&](const char* key, RopeTie& out) {
+            const Json* t = pr.get(key, false);
+            if (t == nullptr || !pr.ok()) return;
+            Reader tr(*t, path + ".rope." + key, error);
+            tr.vec3("at", out.at, -k_max_rope_tie_at, k_max_rope_tie_at);
+            if (t->is_object() && t->contains("part")) {
+                tr.id("part", out.part, true, k_max_prefab_part_key);
+            } else {
+                tr.id("to", out.to, true, k_max_any_entity_id); // (a person too)
+            }
+            tr.finish();
+        };
+        tie("tie_start", e.rope.tie_start);
+        tie("tie_end", e.rope.tie_end);
         if (pr.ok() && !rope_problem(e.rope).empty()) pr.fail("end", "must be 0.05 to 100 metres from the origin");
         pr.finish();
     }
@@ -4831,42 +5056,46 @@ void read_breakable_piece(Reader& r, const std::string& path, KitPiece& p, usize
     (void)error;
 }
 
+// A kit's pieces, or those of another of its cuts, under `key` of it.
+void read_kit_pieces(Reader& r, const Json& pieces, const std::string& path, const std::string& key, std::vector<KitPiece>& out, std::string& error) {
+    if (!pieces.is_array() || pieces.empty() || pieces.size() > k_max_kit_pieces) {
+        r.fail(key, "must be an array of 1 to " + std::to_string(k_max_kit_pieces) + " pieces");
+    } else {
+        std::vector<usize> cut_from(pieces.size(), 0); // pieces cut from each
+        for (usize i = 0; i < pieces.size() && error.empty(); ++i) {
+            const std::string piece_path = path + "." + key + "[" + std::to_string(i) + "]";
+            KitPiece p;
+            Reader pr(pieces[i], piece_path, error);
+            pr.string("name", p.name, false, k_max_name_bytes);
+            read_look(pr, piece_path, p.shape, p.mesh, nullptr, p.transform, p.material, p.decal, error);
+            read_lamp(pr, piece_path, p.lamp, error);
+            read_breakable_piece(pr, piece_path, p, i, error);
+            if (pr.ok() && p.parent != k_no_parent) {
+                // Cut from a piece that can come loose (not the uncut look), a level below it, and
+                // no more pieces under one than a file may cut (breakable.h's 64).
+                const KitPiece& from = out[p.parent];
+                if (from.whole) pr.fail("parent", "must not be a whole piece (nothing is cut from the uncut look)");
+                if (pr.ok() && p.level != 0 && from.level != 0 && p.level != from.level + 1) {
+                    pr.fail("level", "must be one below its parent's (" + std::to_string(from.level + 1) + ")");
+                }
+                if (pr.ok() && ++cut_from[p.parent] > k_max_piece_children) {
+                    pr.fail("parent", "has more than " + std::to_string(k_max_piece_children) + " pieces cut from it");
+                }
+            }
+            pr.finish();
+            out.push_back(std::move(p));
+        }
+    }
+}
+
 void read_kit(const Json& json, const std::string& path, Kit& k, std::string& error) {
     Reader r(json, path, error);
     r.string("name", k.name, true, k_max_name_bytes);
+    if (r.ok() && !kit_name_ok(k.name)) r.fail("name", "must have no control characters");
     if (r.ok() && k.name.empty()) {
         r.fail("name", "must not be empty");
     }
-    if (const Json* pieces = r.get("pieces", true); pieces != nullptr && r.ok()) {
-        if (!pieces->is_array() || pieces->empty() || pieces->size() > k_max_kit_pieces) {
-            r.fail("pieces", "must be an array of 1 to " + std::to_string(k_max_kit_pieces) + " pieces");
-        } else {
-            std::vector<usize> cut_from(pieces->size(), 0); // pieces cut from each
-            for (usize i = 0; i < pieces->size() && error.empty(); ++i) {
-                const std::string piece_path = path + ".pieces[" + std::to_string(i) + "]";
-                KitPiece p;
-                Reader pr((*pieces)[i], piece_path, error);
-                pr.string("name", p.name, false, k_max_name_bytes);
-                read_look(pr, piece_path, p.shape, p.mesh, nullptr, p.transform, p.material, p.decal, error);
-                read_lamp(pr, piece_path, p.lamp, error);
-                read_breakable_piece(pr, piece_path, p, i, error);
-                if (pr.ok() && p.parent != k_no_parent) {
-                    // Cut from a piece that can come loose (not the uncut look), a level below it, and
-                    // no more pieces under one than a file may cut (breakable.h's 64).
-                    const KitPiece& from = k.pieces[p.parent];
-                    if (from.whole) pr.fail("parent", "must not be a whole piece (nothing is cut from the uncut look)");
-                    if (pr.ok() && p.level != 0 && from.level != 0 && p.level != from.level + 1) {
-                        pr.fail("level", "must be one below its parent's (" + std::to_string(from.level + 1) + ")");
-                    }
-                    if (pr.ok() && ++cut_from[p.parent] > k_max_piece_children) {
-                        pr.fail("parent", "has more than " + std::to_string(k_max_piece_children) + " pieces cut from it");
-                    }
-                }
-                pr.finish();
-                k.pieces.push_back(std::move(p));
-            }
-        }
-    }
+    if (const Json* pieces = r.get("pieces", true); pieces != nullptr && r.ok()) read_kit_pieces(r, *pieces, path, "pieces", k.pieces, error);
     r.boolean("breakable", k.breakable);
     r.number("strength", k.strength, 0, k_max_kit_strength);
     r.number("hold", k.hold, 0, k_max_kit_hold);
@@ -4875,6 +5104,23 @@ void read_kit(const Json& json, const std::string& path, Kit& k, std::string& er
     r.number("burns", k.burns, 0, k_max_kit_burns);
     r.boolean("joins", k.joins);
     r.boolean("own_look", k.own_look);
+    if (const Json* cuts = r.get("cuts", false); cuts != nullptr) {
+        if (!cuts->is_number_unsigned() || cuts->get<u64>() == 0 || cuts->get<u64>() > k_most_kit_cuts) {
+            r.fail("cuts", "must be a whole number from 1 to " + std::to_string(k_most_kit_cuts));
+        } else {
+            k.cuts = cuts->get<u32>();
+        }
+    }
+    if (const Json* others = r.get("other_cuts", false); others != nullptr && r.ok()) {
+        if (!others->is_array() || others->size() >= k_most_kit_cuts) {
+            r.fail("other_cuts", "must be an array of at most " + std::to_string(k_most_kit_cuts - 1) + " cuts, each an array of pieces");
+        } else {
+            std::vector<Kit> cuts(others->size());
+            for (usize i = 0; i < cuts.size() && r.ok(); ++i) read_kit_pieces(r, (*others)[i], path, "other_cuts[" + std::to_string(i) + "]", cuts[i].pieces, error);
+            k.other_cuts.set(std::move(cuts));
+            match_cuts(k);
+        }
+    }
     r.finish();
 }
 
@@ -5002,6 +5248,15 @@ void read_terrain_layer(Reader& r, const std::string& path, TerrainLayer& l, std
     r.number("height_blend", l.height_blend, 0, k_max_terrain_layer_height);
     r.string("relief_map", l.relief_map, false, k_max_mesh_path_bytes);
     r.number("relief", l.relief, 0, k_max_terrain_relief);
+    if (r.get("ground", false) != nullptr) {
+        std::string ground;
+        r.string("ground", ground);
+        if (const auto kind = ground_kind_from_string(ground)) {
+            l.ground = *kind;
+        } else if (r.ok()) {
+            r.fail("ground", "must be automatic, rock, gravel, dirt, grass, sand, mud or snow");
+        }
+    }
     read_maps(r, path, l.maps, error);
     if (r.ok() && (!l.maps.metallic.empty() || !l.maps.opacity.empty())) {
         r.fail("maps", "metallic and opacity images have no place on the ground's layers");
@@ -6114,6 +6369,10 @@ void read_entities(Reader& root, std::string& error, Take take) {
         const std::string path = "entities[" + std::to_string(i) + "]";
         Entity entity;
         read_entity((*entities)[i], path, entity, error);
+        // (A prefab's part has a key for an id, which another entity's id may be.)
+        for (const RopeTie* tie : {&entity.rope.tie_start, &entity.rope.tie_end}) {
+            if (error.empty() && tie->to != 0 && tie->to == entity.id) error = path + ".rope: an end must not be tied to the rope itself";
+        }
         if (error.empty()) {
             error = take(path, std::move(entity));
         }
@@ -6189,6 +6448,7 @@ std::optional<LoadError> load_scene(std::string_view text, Scene& out) {
     }
     read_key_binds(root, scene.key_binds, error);
     read_languages(root, scene.languages, error);
+    read_ui_fonts(root, scene.ui_fonts, error);
     read_camera_rigs(root, scene.camera_rigs, error);
     read_triggers(root, scene.triggers, error);
     read_uses(root, scene.uses, error);
@@ -6211,6 +6471,8 @@ std::optional<LoadError> load_scene(std::string_view text, Scene& out) {
     read_sound_emitters(root, scene.sound_emitters, error);
     read_reverb_zones(root, scene.reverb_zones, error);
     read_look_zones(root, scene.look_zones, error);
+    read_weather_zones(root, scene.weather_zones, error);
+    root.boolean("weather_everywhere", scene.weather_everywhere);
     if (const Json* terrain = root.get("terrain", false); terrain != nullptr && root.ok()) {
         read_terrain(*terrain, scene.terrain, error);
     }
@@ -6348,6 +6610,7 @@ std::string save_world_index(const WorldIndex& world) {
     }
     if (world.fall_limit) out["fall_limit"] = fall_limit_json(*world.fall_limit);
     if (!world.languages.empty()) out["languages"] = languages_json(world.languages);
+    if (!world.ui_fonts.empty()) out["ui_fonts"] = ui_fonts_json(world.ui_fonts);
     if (!world.camera_rigs.empty()) out["camera_rigs"] = camera_rigs_json(world.camera_rigs);
     if (!world.triggers.empty()) out["triggers"] = triggers_json(world.triggers);
     if (!world.uses.empty()) out["uses"] = uses_json(world.uses);
@@ -6374,6 +6637,8 @@ std::string save_world_index(const WorldIndex& world) {
     if (!world.sound_emitters.empty()) out["sound_emitters"] = sound_emitters_json(world.sound_emitters);
     if (!world.reverb_zones.empty()) out["reverb_zones"] = reverb_zones_json(world.reverb_zones);
     if (!world.look_zones.empty()) out["look_zones"] = look_zones_json(world.look_zones);
+    if (!world.weather_zones.empty()) out["weather_zones"] = weather_zones_json(world.weather_zones);
+    if (world.weather_everywhere) out["weather_everywhere"] = true;
     std::vector<std::string> meshes = world.meshes;
     std::sort(meshes.begin(), meshes.end());
     meshes.erase(std::unique(meshes.begin(), meshes.end()), meshes.end());
@@ -6446,6 +6711,7 @@ std::optional<LoadError> load_world_index(std::string_view text, WorldIndex& out
     }
     read_key_binds(root, world.key_binds, error);
     read_languages(root, world.languages, error);
+    read_ui_fonts(root, world.ui_fonts, error);
     read_camera_rigs(root, world.camera_rigs, error);
     read_triggers(root, world.triggers, error);
     read_uses(root, world.uses, error);
@@ -6466,6 +6732,8 @@ std::optional<LoadError> load_world_index(std::string_view text, WorldIndex& out
     read_sound_emitters(root, world.sound_emitters, error);
     read_reverb_zones(root, world.reverb_zones, error);
     read_look_zones(root, world.look_zones, error);
+    read_weather_zones(root, world.weather_zones, error);
+    root.boolean("weather_everywhere", world.weather_everywhere);
     if (const Json* meshes = root.get("meshes", false); meshes != nullptr && root.ok()) {
         if (!meshes->is_array()) {
             root.fail("meshes", "must be an array of paths");

@@ -64,6 +64,8 @@ Json walker_json(const EditorState& state, world::EntityId id, const WalkerState
             }
         }
     }
+    if (w.fell > 0) out["fell"] = w.fell; // times it fell out of the world and was put back where it stood
+    if (w.lost) out["lost"] = true;
     if (w.turn_wait > 0.0) out["waiting_turn"] = w.turn_wait; // seconds, at a link another is over
     // The links still ahead on its way (each its place in get_nav_links when the way was found).
     Json links = Json::array();
@@ -183,7 +185,8 @@ void register_walker_commands(ai::CommandRegistry& registry, EditorState& state)
          "The walkers: how many, and how many are searching for the way, walking, arrived or failed. With "
          "`id`, that one: `phase`, `feet` (where it stands), `target`, `speed`, `velocity`, its `path` "
          "(corners), the `corner` it walks to, metres `remaining`, `searches` (1, more when it got stuck "
-         "and looked again) and, failed, the `reason`; one grown also its `size`, its `pace` (m/s at that "
+         "and looked again), `fell` (times it fell out of the world, under get_physics' `fall_floor`, and was "
+         "put back where it last stood; `lost` while no ground is left there: it is put back once there is) and, failed, the `reason`; one grown also its `size`, its `pace` (m/s at that "
          "size), its `radius` and whether it is `striding`.",
          Json{{"type", "object"}, {"additionalProperties", false}, {"properties", {{"id", id_schema()}}}},
          true,

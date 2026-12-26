@@ -25,7 +25,7 @@ namespace giant::world {
 // along their motion (sparks, chips); wisps are puffs torn to shreds, each
 // its own way (a veil of spray: a row of round blots reads as a row of
 // round blots); flames are licking tongues, tall along their motion (fire).
-enum class ParticleForm : u8 { puff, streak, wisp, flame };
+enum class ParticleForm : u8 { puff, streak, wisp, flame, fireball };
 const char* to_string(ParticleForm form);
 std::optional<ParticleForm> particle_form_from_string(std::string_view name);
 

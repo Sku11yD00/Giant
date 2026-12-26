@@ -170,6 +170,39 @@ Entity prefab_part(const Entity& entity, const Transform& origin, u64 key) {
     return out;
 }
 
+void tie_to_parts(RopeSettings& rope, std::span<const PartOf> members) {
+    for (RopeTie* tie : {&rope.tie_start, &rope.tie_end}) {
+        if (tie->to == 0) continue;
+        for (const PartOf& m : members) {
+            if (m.id != tie->to) continue;
+            tie->to = 0;
+            tie->part = m.part;
+            break;
+        }
+    }
+}
+
+void tie_to_entities(RopeSettings& rope, std::span<const PartOf> members) {
+    for (RopeTie* tie : {&rope.tie_start, &rope.tie_end}) {
+        if (tie->part == 0) continue;
+        const auto it = std::find_if(members.begin(), members.end(), [&](const PartOf& m) { return m.part == tie->part; });
+        // (A part not there: tied to nothing, now for good.)
+        if (it == members.end()) *tie = {};
+        else *tie = {it->id, 0, tie->at};
+    }
+}
+
+EntityId tied_to(const Scene& scene, const Entity& rope, const RopeTie& tie) {
+    if (tie.part == 0) return tie.to;
+    if (rope.prefab.name.empty()) return 0;
+    for (const Entity& e : scene.entities()) {
+        if (e.prefab.part == tie.part && e.prefab.instance == rope.prefab.instance && e.person == 0 && e.prefab.name == rope.prefab.name) {
+            return e.id;
+        }
+    }
+    return 0;
+}
+
 u64 next_part_key(const Prefab& prefab) {
     u64 top = 0;
     for (const Entity& p : prefab.parts) top = std::max(top, p.id);

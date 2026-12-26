@@ -16,12 +16,14 @@
 #include "details_cards.h"
 #include "editor_layout.h"
 #include "find_anything.h"
+#include "grid_snap.h"
 #include "mods.h"
 
 #include <algorithm>
 #include <array>
 #include <filesystem>
 #include <functional>
+#include <future>
 #include <memory>
 #include <optional>
 #include <span>
@@ -175,6 +177,8 @@ class Translations;
 class CameraRigs;
 class PhotoMode;
 class PhotoWriter;
+class LargePhoto;
+struct LargePhotoJob;
 class TriggerState;
 class UseState;
 class CheckpointState;
@@ -371,18 +375,36 @@ struct FreeInShares {
     }
 };
 
-// The viewport's tool (the toolbar's Pick, Move, Turn and Size; Q, W, E, R) and its steps
+// The viewport's tool (the toolbar's Pick, Position, Rotation and Scale; Q, W, E, R) and its steps
 // (set_viewport_tool). View state, not undoable.
 struct ViewportTool {
-    enum class Kind : u8 { pick, move, turn, size };
-    Kind kind = Kind::move;  // pick: a click picks, no handles shown
+    enum class Kind : u8 { pick, position, rotation, scale };
+    Kind kind = Kind::position;  // pick: a click picks, no handles shown
     bool local = false;      // the handles along the thing's own axes (else the world's)
     bool snap = false;       // moves in steps (Ctrl held while dragging does the other)
-    float snap_move = 0.5f;  // metres
-    float snap_turn = 15.0f; // degrees
-    float snap_size = 0.1f;  // of the size
+    float snap_position = 0.5f;  // metres: the world grid's spacing (moves and drops land on it, world axes)
+    float snap_rotation = 15.0f; // degrees
+    float snap_scale = 0.1f;  // a part of the scale
+    // While snapping (grid_snap.h): which point of a thing lands on the grid, whether a
+    // moved thing clicks flush with the faces of things within `snap_reach` metres, and
+    // whether the grid is drawn under what is moved or dropped.
+    GridAnchor grid_anchor = GridAnchor::automatic;
+    bool snap_pieces = true;
+    float snap_reach = 0.25f;
+    bool show_grid = true;
 };
 const char* tool_name(ViewportTool::Kind kind);
+
+// Nav links drawn in the editor's viewport (set_nav_view; nav_link_view.h). View state.
+struct NavLinkView {
+    bool links = true;        // drawn while editing (never while playing)
+    float distance = 150.0f;  // metres from the camera a link is drawn within (1 to k_max_distance)
+    u32 max_links = 512;      // drawn at most (to k_max_links)
+    u32 drawn = 0;            // links drawn last frame
+    u32 lines = 0;            // and the lines that took
+    static constexpr float k_max_distance = 5000.0f;
+    static constexpr u32 k_max_links = 4096;
+};
 
 // The toolbar's Pause and Step (pause_game; F7 and F8): play and simulating stand still while paused,
 // and a step lets `steps` frames of 1/60 s through. Forgotten once neither plays nor simulates. View state.
@@ -398,6 +420,29 @@ struct GamePause {
         return k_step_seconds;
     }
     bool holds() const { return on && steps == 0; }
+};
+
+// One kit made, changed or removed, as an undo step keeps it: by its name, so that steps apart leave each
+// other's kits alone.
+struct KitChange {
+    std::string name;
+    std::optional<world::Kit> before, after;
+    usize at = 0; // where it goes in the list when it is put back
+    void apply(world::Scene& scene, bool forward) const;
+};
+
+// One file place_asset puts in the world: shared by the list of those on their way and its undo step.
+struct Placing {
+    ai::Json args; // the command's
+    std::string file;
+    std::future<std::pair<std::vector<std::string>, std::string>> reading; // an .assembly's meshes, or why not
+    std::vector<std::string> paths;                                        // the meshes it waits for
+    usize next = 0;                                                        // the first not known to be there
+    u64 scene = 0;                                                         // the scene it is for (scene_generation)
+    std::string failed;
+    bool landed = false; // in the scene: this entity, and the kit made for it (null: it was there)
+    world::Entity entity;
+    std::shared_ptr<KitChange> kit;
 };
 
 struct EditorState {
@@ -437,6 +482,8 @@ struct EditorState {
     // Imported meshes; set by main (and tests). Entities with shape mesh
     // name a file in it.
     MeshLibrary* meshes = nullptr;
+    // What place_asset was asked for whose files are on their way (place_loaded, each frame).
+    std::vector<std::shared_ptr<Placing>> placing;
     // The asset browser's list of files under the working folder (asset_index.h);
     // set by main (and tests). Null: list_assets is refused.
     AssetScanner* assets = nullptr;
@@ -458,6 +505,8 @@ struct EditorState {
     bool asset_drawer = false;
     // The viewport's tool and its steps (set_viewport_tool). View state.
     ViewportTool tool;
+    // Nav links drawn in the viewport (set_nav_view). View state.
+    NavLinkView nav_view;
     // Play and simulating paused (pause_game). View state.
     GamePause pause;
     // Material textures cooked from image files (get_textures); set by main
@@ -569,6 +618,7 @@ struct EditorState {
     bool picture_ui = true;
     // Where take_photo writes (a game: beside the person's settings; else `photos` in the working folder).
     std::filesystem::path photo_folder = "photos";
+    LargePhoto* large_photo = nullptr; // a picture larger than the window being taken (large_photo.h); set by main (none: not taken)
     PhotoWriter* photo_writer = nullptr; // pictures encoded and written off the main thread; set by main (none: at once)
     CameraRigs* camera_rigs = nullptr; // camera rigs and shake while playing (camera_rigs.h); set by main
     TriggerState* triggers = nullptr; // trigger zones while playing (trigger_state.h); set by main
@@ -818,6 +868,12 @@ void register_photo_commands(ai::CommandRegistry& registry, EditorState& state);
 // player is told on beginning. Empty: begun; else why not (not playing, a menu open, a cutscene has
 // the view).
 std::string begin_photo_mode(EditorState& state, float reach);
+// What a larger picture is of, noted as it is asked for; and why it is no longer that (a string that
+// lives for ever; null: it still is): another scene, play begun or stopped, a menu, a cutscene, a loaded game.
+void note_photo_subject(const EditorState& state, LargePhotoJob& job);
+const char* photo_subject_gone(const EditorState& state, const LargePhotoJob& job);
+// The picture size chosen in photo mode, said on the game's UI in pixels (what the card has room for).
+void say_photo_size(EditorState& state);
 // Encodes and writes pictures on a thread of its own, one at a time; the program's end waits for
 // the last. What could not be written is logged.
 class PhotoWriter {
@@ -889,6 +945,8 @@ void register_profiler_commands(ai::CommandRegistry& registry, EditorState& stat
 void register_sound_commands(ai::CommandRegistry& registry, EditorState& state);
 // set_look_zone, remove_look_zone, get_look_zones: places with a picture look of their own.
 void register_look_zone_commands(ai::CommandRegistry& registry, EditorState& state);
+// set_weather_zone, remove_weather_zone, use_weather_zones, get_weather_zones (weather_zone_commands.cpp): places with a weather of their own.
+void register_weather_zone_commands(ai::CommandRegistry& registry, EditorState& state);
 // The frame's render settings with the zones' look laid over them (added, multiplied and held to
 // the settings' own ranges; a default look changes nothing).
 void lay_zone_look(render::RenderSettings& settings, const world::ZoneLook& look);
@@ -899,6 +957,9 @@ float zone_exposure(const world::ZoneLook& look);
 // sharp at pose.focus metres, the sharp band and its falloff in proportion to it (near focus, a thin
 // band), blurred as much as pose.focus_blur (less, focused past world::k_cutscene_focus_far). A pose without focus leaves the settings as they are.
 void lay_shot_focus(render::RenderSettings& settings, const world::CameraPose& pose);
+// Once a frame (main, between frames; not in play): what place_asset was asked for whose files are there now,
+// placed and selected; one whose file cannot be read is said in the log.
+void place_loaded(ai::CommandRegistry& registry, EditorState& state);
 // Once a frame (main): finished copies said in the log, looked at again and picked in the Assets panel.
 void take_imports(EditorState& state);
 // The person's answer to EditorState::mods_scripts_request, given in the editor's window (the panels'

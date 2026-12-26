@@ -43,6 +43,41 @@ u32 mix(u32 v) {
 }
 float unit(u32 v) { return static_cast<float>(v >> 8) / static_cast<float>(1u << 24); }
 
+// A smooth noise (0 to 1) of places `size` metres apart.
+float swell(const DVec3& at, double size, u32 seed) {
+    const double p[3] = {at.x / size, at.y / size, at.z / size};
+    u32 cell[3];
+    float s[3];
+    for (usize a = 0; a < 3; ++a) {
+        const double low = std::floor(p[a]);
+        cell[a] = static_cast<u32>(static_cast<i64>(low));
+        const float t = static_cast<float>(p[a] - low);
+        s[a] = t * t * (3.0f - 2.0f * t);
+    }
+    float sum = 0.0f;
+    for (u32 c = 0; c < 8; ++c) {
+        float share = 1.0f;
+        u32 h = seed;
+        for (u32 a = 0; a < 3; ++a) {
+            const u32 high = (c >> a) & 1u;
+            share *= high != 0 ? s[a] : 1.0f - s[a];
+            h = mix(h + cell[a] + high) * 0x9E3779B9u;
+        }
+        sum += share * unit(mix(h));
+    }
+    return sum;
+}
+
+// How fiercely what burns at `at` flames now (0: only smoulders; 1: at its most): a fire is not one even sheet
+// but tongues a metre or two across that wander up over what burns, dark between them.
+// (Farther off in bigger tongues, by doubling: a size that followed the camera would shuffle them as it moved.)
+float fierce(const DVec3& at, double clock, double far_off) {
+    const double size = std::exp2(std::clamp(std::ceil(std::log2(std::max(far_off, 1.0) / 60.0)), 0.0, 6.0));
+    const DVec3 up{at.x, 0.7 * at.y - 0.5 * clock, at.z};
+    const float n = 0.65f * swell(up, size, 5u) + 0.35f * swell(up, 0.4 * size, 9u);
+    return std::clamp((n - 0.36f) / 0.3f, 0.0f, 1.0f);
+}
+
 // How far a turned box reaches each way of the axes.
 Vec3 reach_of(const Quat& turn, const Vec3& half) {
     const Vec3 x = rotate(turn, {half.x, 0, 0}), y = rotate(turn, {0, half.y, 0}), z = rotate(turn, {0, 0, half.z});
@@ -55,7 +90,7 @@ float side_of(const Vec3& half) { return 4.0f * std::max({half.x * half.y, half.
 
 const world::Material* material_of(const world::Scene& scene, const world::Entity& e, u32 piece) {
     if (e.shape != world::Shape::kit) return piece == FireState::k_no_piece ? &e.material : nullptr;
-    const world::Kit* kit = scene.find_kit(e.kit);
+    const world::Kit* kit = scene.kit_of(e);
     return kit != nullptr && piece < kit->pieces.size() ? &kit->pieces[piece].material : nullptr;
 }
 
@@ -179,7 +214,7 @@ FireState::Spot* FireState::spot(const EditorState& state, world::EntityId entit
     if (e == nullptr || !e->visible) return nullptr;
     const world::Material* m = material_of(state.scene, *e, piece);
     if (m == nullptr || m->glass || !(takes_light(m->surface) > 0.0f)) return nullptr;
-    const world::Kit* kit = e->shape == world::Shape::kit ? state.scene.find_kit(e->kit) : nullptr;
+    const world::Kit* kit = e->shape == world::Shape::kit ? state.scene.kit_of(*e) : nullptr;
     if (kit != nullptr && !(kit->burns > 0.0f)) return nullptr;
     Spot s;
     s.entity = entity;
@@ -200,7 +235,7 @@ bool FireState::warm(const EditorState& state, world::EntityId entity, u32 piece
     if (m == nullptr || !(heat > 0.0f)) return false;
     Spot* s = spot(state, entity, piece);
     if (s == nullptr || s->lit || !(s->fuel > 0.0f)) return false;
-    const world::Kit* kit = e->shape == world::Shape::kit ? state.scene.find_kit(e->kit) : nullptr;
+    const world::Kit* kit = e->shape == world::Shape::kit ? state.scene.kit_of(*e) : nullptr;
     s->heat += heat * takes_light(m->surface) * (kit != nullptr ? kit->burns : 1.0f);
     if (s->heat < 1.0f) return false;
     s->heat = 1.0f;
@@ -211,12 +246,12 @@ bool FireState::warm(const EditorState& state, world::EntityId entity, u32 piece
 
 const FireState::House* FireState::house(const world::Entity& e, const world::Kit& kit) {
     for (const std::unique_ptr<House>& h : m_houses) {
-        if (h->kit == e.kit && h->pieces == kit.pieces.size() && h->scale == e.transform.scale) return h.get();
+        if (h->kit == kit.name && h->pieces == kit.pieces.size() && h->scale == e.transform.scale) return h.get();
     }
     if (m_tables_left == 0) return nullptr; // (its turn comes)
     --m_tables_left;
     if (m_houses.size() >= 256) m_houses.erase(m_houses.begin());
-    m_houses.push_back(std::make_unique<House>(House{e.kit, kit.pieces.size(), e.transform.scale, std::vector<std::vector<u32>>(kit.pieces.size())}));
+    m_houses.push_back(std::make_unique<House>(House{kit.name, kit.pieces.size(), e.transform.scale, std::vector<std::vector<u32>>(kit.pieces.size())}));
     House& h = *m_houses.back();
     // (In the kit's own frame, along x: each against those that begin before it ends.)
     struct Reach {
@@ -275,7 +310,7 @@ usize FireState::heat(EditorState& state, const DVec3& at, float radius, float h
         const auto loose = bodies.piece_poses().find(may.entity);
         // (Loose pieces of it may lie farther off than it reaches.)
         if (apart > static_cast<double>(radius) + may.reach + (loose != bodies.piece_poses().end() ? 200.0 : 0.0)) continue;
-        const world::Kit* kit = state.scene.find_kit(e->kit);
+        const world::Kit* kit = state.scene.kit_of(*e);
         if (kit == nullptr) continue;
         for (u32 i = 0; i < kit->pieces.size(); ++i) {
             if (!(takes_light(kit->pieces[i].material.surface) > 0.0f)) continue;
@@ -350,7 +385,7 @@ void FireState::burn(EditorState& state, usize index, float seconds, const Vec3&
             }
             return;
         }
-        const world::Kit* of = e->shape == world::Shape::kit ? state.scene.find_kit(e->kit) : nullptr;
+        const world::Kit* of = e->shape == world::Shape::kit ? state.scene.kit_of(*e) : nullptr;
         // (Another thing than it was lit as, or a kit with fewer pieces.)
         if (s.piece == k_no_piece ? e->shape == world::Shape::kit : (of == nullptr || s.piece >= of->pieces.size())) {
             gone(s);
@@ -376,7 +411,7 @@ void FireState::burn(EditorState& state, usize index, float seconds, const Vec3&
     }
     const Spot was = m_spots[index];
     const world::Entity& e = *state.scene.find(was.entity);
-    const world::Kit* kit = e.shape == world::Shape::kit ? state.scene.find_kit(e.kit) : nullptr;
+    const world::Kit* kit = e.shape == world::Shape::kit ? state.scene.kit_of(e) : nullptr;
     if (!place(state, m_spots[index])) {
         // Come apart: what was cut from it is as it was; else it is gone.
         gone(m_spots[index]);
@@ -535,17 +570,20 @@ struct Place {
     DVec3 at{};
     double top = -1.0e30;
 };
+bool before(const Place& a, const Place& b) { return a.x != b.x ? a.x < b.x : a.y != b.y ? a.y < b.y : a.z < b.z; }
+Place place_of(const DVec3& at, double wide_as) {
+    return {static_cast<i64>(std::floor(at.x / wide_as)), static_cast<i64>(std::floor(at.y / wide_as)), static_cast<i64>(std::floor(at.z / wide_as))};
+}
 std::vector<Place> places(std::span<const FireState::Spot> spots, double wide_as) {
     std::vector<Place> out;
     for (const FireState::Spot& s : spots) {
         if (!s.lit) continue;
-        Place p{static_cast<i64>(std::floor(s.at.x / wide_as)), static_cast<i64>(std::floor(s.at.y / wide_as)), static_cast<i64>(std::floor(s.at.z / wide_as))};
+        Place p = place_of(s.at, wide_as);
         p.area = std::clamp(side_of(s.half), 0.05f, 50.0f);
         p.at = s.at * static_cast<double>(p.area);
         p.top = s.at.y;
         out.push_back(p);
     }
-    const auto before = [](const Place& a, const Place& b) { return a.x != b.x ? a.x < b.x : a.y != b.y ? a.y < b.y : a.z < b.z; };
     std::stable_sort(out.begin(), out.end(), before);
     usize n = 0;
     for (usize i = 0; i < out.size(); ++i) {
@@ -560,6 +598,12 @@ std::vector<Place> places(std::span<const FireState::Spot> spots, double wide_as
     out.resize(n);
     for (Place& p : out) p.at = p.at * (1.0 / static_cast<double>(p.area));
     return out;
+}
+// What burns in the place of `all` (places()' own) that `at` is in, m².
+float area_at(const std::vector<Place>& all, const DVec3& at, double wide_as) {
+    const Place here = place_of(at, wide_as);
+    const auto found = std::lower_bound(all.begin(), all.end(), here, before);
+    return found != all.end() && !before(here, *found) ? found->area : 0.0f;
 }
 
 } // namespace
@@ -623,11 +667,15 @@ void FireState::show(EditorState& state, double seconds) {
             for (const Spot& s : m_spots) all += s.lit ? flames(s, across) : 0.0f;
             const float thin = std::min(1.0f, 0.9f * room / std::max(all, 1.0f));
             const float wider = std::min(1.0f / std::sqrt(thin), 2.5f); // (fewer, larger: it is covered as well)
+            const std::vector<Place> round = places(m_spots, k_light_place);
             for (u32 i = 0; i < m_spots.size(); ++i) {
                 const Spot& s = m_spots[i];
                 if (!s.lit) continue;
                 const float want = flames(s, across) * thin;
                 u32 seed = mix(i * 0x9E3779B9u ^ mix(m_frame));
+                // (A small fire burns all over: a crate alight is never dark, whatever burns elsewhere.)
+                const float least = std::clamp(3.0f / std::max(area_at(round, s.at, k_light_place), 0.1f), 0.05f, 0.8f);
+                const double far_off = length(s.at - eye);
                 const u32 count = static_cast<u32>(want) + (unit(seed) < want - std::floor(want) ? 1u : 0u);
                 for (u32 k = 0; k < count; ++k) {
                     std::array<float, 3> r{};
@@ -642,10 +690,12 @@ void FireState::show(EditorState& state, double seconds) {
                     Vec3 out{};
                     (axis == 0 ? out.x : axis == 1 ? out.y : out.z) = r[axis] * 0.25f * across;
                     b.position = s.at + wide(rotate(s.turn, Vec3{r[0] * s.half.x, r[1] * s.half.y, r[2] * s.half.z} + out));
+                    const float strong = std::max(fierce(b.position, m_clock, far_off), least);
+                    if (unit(seed = mix(seed + 0x9E3779B9u)) > strong) continue;
                     b.cone_degrees = 25.0f;
                     b.speed_min = 0.5f * std::sqrt(across);
                     b.speed_max = 1.5f * std::sqrt(across);
-                    b.size_scale = 1.8f * across * wider; // (the look's is half a metre)
+                    b.size_scale = 1.8f * across * wider * (0.5f + 1.1f * strong); // (the look's is half a metre)
                     b.seed = seed;
                     (void)state.effects->add_burst("fire", b, EffectsState::Share::smoke);
                     if (k == 0 && (seed & 15u) == 0) {

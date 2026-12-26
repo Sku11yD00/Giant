@@ -124,7 +124,7 @@ void SmokeState::broke(EditorState& state) {
         const auto [scale, fresh] = scales.emplace(e.entity, 1.0f);
         if (fresh) {
             const world::Entity* of = state.scene.find(e.entity);
-            const world::Kit* kit = of != nullptr ? state.scene.find_kit(of->kit) : nullptr;
+            const world::Kit* kit = of != nullptr ? state.scene.kit_of(*of) : nullptr;
             if (kit != nullptr) scale->second = kit->break_effects;
         }
         const float raw = e.kind == sim::BreakKind::landed ? k_landed_dust * e.impulse : e.kind == sim::BreakKind::torn ? k_seam_dust * e.area : 0.0f;

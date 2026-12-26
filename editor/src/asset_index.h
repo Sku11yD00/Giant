@@ -73,6 +73,9 @@ struct AssetType {
     // Dropping one in the viewport (dragged from the browser): what it does
     // there (none: it is not dropped in the world, and the pointer says so).
     std::function<AssetUse(const std::string& path, const AssetDrop& drop)> drop;
+    // A drop places a new thing: while the viewport snaps, where it lands is on the grid (a texture painted
+    // onto a thing is not moved off what the pointer is over).
+    bool lands_on_grid = false;
 };
 
 // A command on the Assets panel's right-click menu, for assets of some kinds: a tool or plugin adds its own
@@ -105,7 +108,7 @@ private:
     std::vector<AssetAction> m_actions;
 };
 
-// Models (placed: create_entity), textures, sounds, scripts, worlds (opened:
+// Models and trees (placed: place_asset), textures, sounds, scripts, worlds (opened:
 // open_world), data (.json).
 AssetTypes default_asset_types();
 

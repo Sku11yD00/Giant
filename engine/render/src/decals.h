@@ -27,6 +27,7 @@ struct DecalBins {
     std::vector<u32> entries;       // decal indices, tile by tile
     u32 columns = 0;
     u32 rows = 0;
+    u32 halvings = 0; // a tile is k_decal_tile << this pixels wide
     bool overflow = false; // a limit was reached: some decals were left out
 };
 
@@ -40,9 +41,10 @@ using DecalTexture = std::function<u32(TextureId id, bool srgb, float pixels)>;
 gpu::Decal to_gpu(const Decal& decal, const DVec3& camera, const DecalTexture& texture = {}, float pixels = 0.0f);
 
 // `view_proj` takes camera-relative positions to clip space. Decals past their reach are left
-// out. (`over`: more of them, drawn over those.)
+// out. `halvings`: the tiles are 2^halvings times as wide (a frame finer than the screen has as many
+// as the screen's would, and room for as many decals). `over`: more of them, drawn over those.
 void bin_decals(std::span<const Decal> decals, const DVec3& camera, const Mat4& view_proj,
                 const geometry::Frustum& frustum, u32 width, u32 height, DecalBins& out,
-                const DecalTexture& texture = {}, std::span<const Decal> over = {});
+                const DecalTexture& texture = {}, u32 halvings = 0, std::span<const Decal> over = {});
 
 } // namespace giant::render

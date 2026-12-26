@@ -100,5 +100,7 @@ themselves; a hand-cut file keeps its own.
 Exported anew, it is cut again by itself when the scene loads. `surface`
 says what it is made of when the guess is wrong; `cut: false` keeps it whole; `break_style`,
 What is larger than a wall is cut into more (a house of 8 m into some 120 pieces, a
-block of flats into 200, each in turn into its own). `cut_pieces`, `cut_under` and `cut_seed` choose otherwise. Pre-cut by hand
+block of flats into 200, each in turn into its own). `cut_pieces`, `cut_under` and `cut_seed` choose otherwise.
+It is cut in four ways (two when it is of hundreds of pieces) and each copy you place breaks by one of
+them, so a row of the same wall does not break alike; `cut_ways` 1 to 8 says otherwise. Pre-cut by hand
 only what must break a particular way (a hero wall, a door frame).

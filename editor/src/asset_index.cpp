@@ -108,15 +108,15 @@ AssetTypes default_asset_types() {
     AssetTypes types;
     // (Colours: ImGui's ABGR, 0xAABBGGRR.)
     AssetType model{"model", "Model", "3D", {".glb", ".gltf", ".fbx"}, 0xffd08a3c,
-                    "A 3D model (glTF or FBX): double-click to place it ahead of the camera.", "", "create_entity",
-                    "Place ahead of the camera", nullptr, nullptr};
+                    "A 3D model (glTF or FBX): double-click to place it ahead of the camera.", "", "place_asset",
+                    "Place ahead of the camera", nullptr, nullptr, false};
     model.args = [](const std::string& path, const DVec3& ahead) {
-        return ai::Json{{"shape", "mesh"}, {"mesh", path}, {"position", ai::Json::array({ahead.x, ahead.y, ahead.z})}};
+        return ai::Json{{"path", path}, {"position", ai::Json::array({ahead.x, ahead.y, ahead.z})}};
     };
     // Dropped: standing where the pointer meets the ground or a thing (its lowest point there).
     model.drop = [](const std::string& path, const AssetDrop& drop) {
-        AssetUse use{"create_entity",
-                     ai::Json{{"shape", "mesh"}, {"mesh", path}, {"position", ai::Json::array({drop.point.x, drop.point.y, drop.point.z})},
+        AssetUse use{"place_asset",
+                     ai::Json{{"path", path}, {"position", ai::Json::array({drop.point.x, drop.point.y, drop.point.z})},
                               {"stand", true}},
                      drop.entity != 0 ? "Place on " + drop.entity_name : "Place here"};
         if (drop.in_air) {
@@ -126,9 +126,19 @@ AssetTypes default_asset_types() {
         }
         return use;
     };
+    model.lands_on_grid = true;
+    // A tree or plant in parts (an Unreal Nanite assembly exported): placed whole, as models are.
+    AssetType assembly = model;
+    assembly.name = "assembly";
+    assembly.label = "Tree or plant";
+    assembly.badge = "TREE";
+    assembly.extensions = {".assembly"};
+    assembly.color = 0xff4a9a3c;
+    assembly.about = "A tree or plant made of parts (exported from Unreal): double-click to place it ahead of the camera.";
     types.add(std::move(model));
+    types.add(std::move(assembly));
     AssetType texture{"texture", "Texture", "IMG", {".png", ".jpg", ".jpeg", ".tga", ".bmp", ".dds"}, 0xff4fae5b,
-                      "An image a material can use as a map: drag it onto a thing to paint it.", "", "", "", nullptr, nullptr};
+                      "An image a material can use as a map: drag it onto a thing to paint it.", "", "", "", nullptr, nullptr, false};
     // Dropped on a thing: its map of the kind the file's name says (a colour map shows as painted).
     texture.drop = [](const std::string& path, const AssetDrop& drop) {
         if (drop.entity == 0) return AssetUse{"", {}, "Drop it onto a thing to paint it"};
@@ -156,14 +166,18 @@ AssetTypes default_asset_types() {
     };
     types.add(std::move(texture));
     types.add({"hdr", "HDR image", "HDR", {".hdr", ".exr"}, 0xff2f9fd8,
-               "A high dynamic range picture (Radiance HDR or OpenEXR), as a sky's or a light's is.", "", "", "", nullptr, nullptr});
-    types.add({"sound", "Sound", "SND", {".wav"}, 0xff3cb8e0, "A sound (WAV).", "", "", "", nullptr, nullptr});
-    types.add({"script", "Script", "C#", {".cs"}, 0xffb05fa8, "A C# script.", "", "", "", nullptr, nullptr});
+               "A high dynamic range picture (Radiance HDR or OpenEXR), as a sky's or a light's is.", "", "", "", nullptr, nullptr, false});
+    types.add({"sound", "Sound", "SND", {".wav"}, 0xff3cb8e0, "A sound (WAV).", "", "", "", nullptr, nullptr, false});
+    AssetType font{"font", "Font", "Aa", {".ttf", ".otf", ".ttc"}, 0xff8fb0d8, "A font: double-click to write the game's text in it (set_ui_font; by another name, a screen's titles).",
+                   "", "set_ui_font", "Use for the game's text", nullptr, nullptr, false};
+    font.args = [](const std::string& path, const DVec3&) { return ai::Json{{"path", path}}; };
+    types.add(std::move(font));
+    types.add({"script", "Script", "C#", {".cs"}, 0xffb05fa8, "A C# script.", "", "", "", nullptr, nullptr, false});
     AssetType world{"world", "World", "WLD", {}, 0xff3c6ee0, "A world (a folder holding world.json): double-click to open it.",
-                    "world.json", "open_world", "Open this world", nullptr, nullptr};
+                    "world.json", "open_world", "Open this world", nullptr, nullptr, false};
     world.args = [](const std::string& path, const DVec3&) { return ai::Json{{"folder", path}}; };
     types.add(std::move(world));
-    types.add({"data", "Data", "{}", {".json"}, 0xff8c8c8c, "A text data file (JSON).", "", "", "", nullptr, nullptr});
+    types.add({"data", "Data", "{}", {".json"}, 0xff8c8c8c, "A text data file (JSON).", "", "", "", nullptr, nullptr, false});
     return types;
 }
 

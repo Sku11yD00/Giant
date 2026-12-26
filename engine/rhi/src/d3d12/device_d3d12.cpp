@@ -8,6 +8,7 @@
 #include "../backends.h"
 #include "../heap_ranges.h"
 #include "../labels.h"
+#include "../pipeline_batch.h"
 #include "../pool.h"
 #include "../spare.h"
 
@@ -38,8 +39,11 @@
 #include <cstring>
 #include <deque>
 #include <filesystem>
+#include <new>
+#include <numeric>
 #include <optional>
 #include <string>
+#include <variant>
 #include <vector>
 
 namespace giant::rhi {
@@ -124,6 +128,7 @@ std::wstring widen(const char* text) {
 // (sRGB and UNORM views of colour, depth and float views of depth).
 DXGI_FORMAT resource_format(Format f) {
     switch (f) {
+    case Format::r8_unorm: return DXGI_FORMAT_R8_UNORM;
     case Format::rgba8_unorm:
     case Format::rgba8_srgb: return DXGI_FORMAT_R8G8B8A8_TYPELESS;
     case Format::rgba16_float: return DXGI_FORMAT_R16G16B16A16_FLOAT;
@@ -147,6 +152,7 @@ DXGI_FORMAT resource_format(Format f) {
 // The view format for sampling and render targets.
 DXGI_FORMAT view_format(Format f) {
     switch (f) {
+    case Format::r8_unorm: return DXGI_FORMAT_R8_UNORM;
     case Format::rgba8_unorm: return DXGI_FORMAT_R8G8B8A8_UNORM;
     case Format::rgba8_srgb: return DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
     case Format::depth32_float: return DXGI_FORMAT_R32_FLOAT; // for sampling
@@ -446,6 +452,8 @@ public:
     bool copy_texture_levels(TextureHandle dst, u32 dst_mip, TextureHandle src, u32 src_mip, u32 count) override;
     PipelineHandle create_pipeline(const GraphicsPipelineDesc& desc) override;
     PipelineHandle create_pipeline(const ComputePipelineDesc& desc) override;
+    std::vector<PipelineHandle> create_pipelines(std::span<const PipelineDesc> descs,
+                                                 const PipelineBatchOptions& options) override;
     void destroy(BufferHandle buffer) override;
     void destroy(TextureHandle texture) override;
     void destroy(PipelineHandle pipeline) override;
@@ -576,6 +584,9 @@ private:
     struct DeferredCopy;
     // The copies of m_deferred recorded on `list` (a frame's upload list, or the immediate one).
     void record_deferred(ID3D12GraphicsCommandList* list, bool in_frame);
+    HRESULT compile_pipeline(const GraphicsPipelineDesc& desc, DxPipeline& p) const;
+    HRESULT compile_pipeline(const ComputePipelineDesc& desc, DxPipeline& p) const;
+    PipelineHandle add_pipeline(HRESULT made, DxPipeline&& p, const char* name);
     // Where to write `size` bytes to be copied by the next frame, `copy` filled in but for its
     // buffer; null when too much is held already (or no memory): wait for the copy instead.
     u8* stage_deferred(u64 size, DeferredCopy& copy);
@@ -2124,7 +2135,10 @@ struct MeshPipelineStream {
 
 } // namespace
 
-PipelineHandle D3D12Device::create_pipeline(const GraphicsPipelineDesc& desc) {
+// Has the driver compile one. Runs on any thread (D3D12's devices make objects on many at once): touches
+// nothing of this device but what never changes once it is made, and leaves what is not (the pool, the
+// validation messages, whether the GPU is lost) to add_pipeline. S_FALSE: refused and logged here.
+HRESULT D3D12Device::compile_pipeline(const GraphicsPipelineDesc& desc, DxPipeline& p) const {
     GIANT_ASSERT(desc.color_count <= k_max_color_targets, "too many colour targets");
     GIANT_ASSERT(desc.depth == DepthMode::none || is_depth(desc.depth_format),
                  "depth testing needs a depth format");
@@ -2135,12 +2149,12 @@ PipelineHandle D3D12Device::create_pipeline(const GraphicsPipelineDesc& desc) {
     if (geometry.empty() || desc.pixel.empty()) {
         log_error("rhi", std::string("d3d12: pipeline '") + desc.name +
                              "' has no shader code (built without GIANT_COMPILE_SHADERS?)");
-        return {};
+        return S_FALSE;
     }
     if (mesh && !m_info.mesh_shaders) {
         log_error("rhi", std::string("d3d12: pipeline '") + desc.name +
                              "' needs mesh shaders, which this GPU lacks");
-        return {};
+        return S_FALSE;
     }
     D3D12_GRAPHICS_PIPELINE_STATE_DESC pso{};
     pso.pRootSignature = m_root.Get();
@@ -2188,11 +2202,11 @@ PipelineHandle D3D12Device::create_pipeline(const GraphicsPipelineDesc& desc) {
     pso.NumRenderTargets = desc.color_count;
     pso.SampleDesc.Count = desc.samples;
     pso.RasterizerState.MultisampleEnable = desc.samples > 1 ? TRUE : FALSE;
-    DxPipeline p;
+    HRESULT made = E_FAIL;
     if (mesh) {
         ComPtr<ID3D12Device2> device2;
-        if (!check(m_device.As(&device2), "ID3D12Device2")) {
-            return {};
+        if (const HRESULT found = m_device.As(&device2); FAILED(found)) {
+            return found;
         }
         MeshPipelineStream stream;
         stream.root.value = m_root.Get();
@@ -2210,12 +2224,12 @@ PipelineHandle D3D12Device::create_pipeline(const GraphicsPipelineDesc& desc) {
         stream.sample.value = pso.SampleDesc;
         stream.topology.value = pso.PrimitiveTopologyType;
         D3D12_PIPELINE_STATE_STREAM_DESC stream_desc{sizeof(stream), &stream};
-        if (!check_gpu(device2->CreatePipelineState(&stream_desc, IID_PPV_ARGS(&p.state)), desc.name)) {
-            return {};
-        }
-    } else if (!check_gpu(m_device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&p.state)),
-                          desc.name)) {
-        return {};
+        made = device2->CreatePipelineState(&stream_desc, IID_PPV_ARGS(&p.state));
+    } else {
+        made = m_device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&p.state));
+    }
+    if (FAILED(made)) {
+        return made;
     }
     p.state->SetName(widen(desc.name).c_str());
     p.mesh = mesh;
@@ -2223,24 +2237,85 @@ PipelineHandle D3D12Device::create_pipeline(const GraphicsPipelineDesc& desc) {
     p.color_count = desc.color_count;
     p.depth_format = desc.depth_format;
     p.samples = desc.samples;
-    return m_pipelines.add(std::move(p));
+    return made;
 }
 
-PipelineHandle D3D12Device::create_pipeline(const ComputePipelineDesc& desc) {
+HRESULT D3D12Device::compile_pipeline(const ComputePipelineDesc& desc, DxPipeline& p) const {
     if (desc.compute.empty()) {
         log_error("rhi", std::string("d3d12: pipeline '") + desc.name + "' has no shader code");
-        return {};
+        return S_FALSE;
     }
     D3D12_COMPUTE_PIPELINE_STATE_DESC pso{};
     pso.pRootSignature = m_root.Get();
     pso.CS = {desc.compute.data(), desc.compute.size()};
-    DxPipeline p;
     p.compute = true;
-    if (!check_gpu(m_device->CreateComputePipelineState(&pso, IID_PPV_ARGS(&p.state)), desc.name)) {
+    const HRESULT made = m_device->CreateComputePipelineState(&pso, IID_PPV_ARGS(&p.state));
+    if (SUCCEEDED(made)) {
+        p.state->SetName(widen(desc.name).c_str());
+    }
+    return made;
+}
+
+PipelineHandle D3D12Device::add_pipeline(HRESULT made, DxPipeline&& p, const char* name) {
+    if (made == S_FALSE || !check_gpu(made, name) || p.state == nullptr) {
         return {};
     }
-    p.state->SetName(widen(desc.name).c_str());
     return m_pipelines.add(std::move(p));
+}
+
+PipelineHandle D3D12Device::create_pipeline(const GraphicsPipelineDesc& desc) {
+    DxPipeline p;
+    const HRESULT made = compile_pipeline(desc, p);
+    return add_pipeline(made, std::move(p), desc.name);
+}
+
+PipelineHandle D3D12Device::create_pipeline(const ComputePipelineDesc& desc) {
+    DxPipeline p;
+    const HRESULT made = compile_pipeline(desc, p);
+    return add_pipeline(made, std::move(p), desc.name);
+}
+
+std::vector<PipelineHandle> D3D12Device::create_pipelines(std::span<const PipelineDesc> descs,
+                                                          const PipelineBatchOptions& options) {
+    GIANT_ASSERT(!m_recording, "create_pipelines is not for inside a frame");
+    const auto name_of = [&](usize i) { return std::visit([](const auto& desc) { return desc.name; }, descs[i]); };
+    std::vector<u64> bytes(descs.size());
+    for (usize i = 0; i < descs.size(); ++i) {
+        if (const auto* g = std::get_if<GraphicsPipelineDesc>(&descs[i])) {
+            bytes[i] = g->vertex.size() + g->mesh.size() + g->pixel.size();
+        } else {
+            bytes[i] = std::get<ComputePipelineDesc>(descs[i]).compute.size();
+        }
+    }
+    std::vector<DxPipeline> pipelines(descs.size());
+    std::vector<HRESULT> made(descs.size(), S_FALSE);
+    const auto compile = [&](u32 i) {
+        try {
+            made[i] = std::visit([&](const auto& desc) { return compile_pipeline(desc, pipelines[i]); }, descs[i]);
+        } catch (const std::bad_alloc&) {
+            made[i] = E_OUTOFMEMORY;
+        }
+    };
+    const BatchResult run = run_pipeline_batch(bytes, options.threads, compile, options.progress);
+    std::vector<PipelineHandle> handles(descs.size());
+    for (usize i = 0; i < descs.size(); ++i) {
+        handles[i] = add_pipeline(made[i], std::move(pipelines[i]), name_of(i));
+    }
+    // (Said each start: a slow first start on someone's PC is explained by its log.)
+    std::vector<usize> slowest(descs.size());
+    std::iota(slowest.begin(), slowest.end(), usize{0});
+    const usize named = std::min<usize>(slowest.size(), 3);
+    std::partial_sort(slowest.begin(), slowest.begin() + static_cast<std::ptrdiff_t>(named), slowest.end(),
+                      [&](usize a, usize b) { return run.seconds[a] > run.seconds[b]; });
+    char text[96];
+    std::snprintf(text, sizeof(text), "d3d12: %zu pipelines in %.1f s on %u threads", descs.size(), run.total, run.threads);
+    std::string line = text;
+    for (usize k = 0; k < named; ++k) {
+        std::snprintf(text, sizeof(text), "%.1f s", std::max(run.seconds[slowest[k]], 0.0));
+        line += std::string(k == 0 ? "; longest '" : ", '") + name_of(slowest[k]) + "' " + text;
+    }
+    log_info("rhi", line + (run.stopped ? " (stopped)" : ""));
+    return handles;
 }
 
 void D3D12Device::destroy(PipelineHandle handle) {
@@ -3242,8 +3317,8 @@ void D3D12CommandList::draw_ui(TextureHandle target, const UiFrame& ui) {
             const TextureHandle texture = texture_from_ui_id(cmd.texture);
             const DxTexture* tex = m_device.texture(texture);
             GIANT_ASSERT(tex != nullptr && tex->read != k_no_descriptor &&
-                             tex->desc.format == Format::rgba8_unorm && !(texture == target),
-                         "UI command needs a live, sampled rgba8_unorm texture (not the target)");
+                             tex->desc.format == (cmd.shade == UiShade::sdf ? Format::r8_unorm : Format::rgba8_unorm) && !(texture == target),
+                         "UI command needs a live, sampled texture of its shade's format (not the target)");
             if (tex != nullptr && tex->read != k_no_descriptor && !(texture == target) &&
                 tex->state != ResourceState::shader_read) {
                 barrier(texture, ResourceState::shader_read);

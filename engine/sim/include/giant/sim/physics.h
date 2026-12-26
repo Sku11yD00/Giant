@@ -326,6 +326,7 @@ struct PhysicsStats {
     u64 steps = 0;   // fixed steps run since made
     u32 dropped = 0; // steps a step() call left out (over max_steps_per_call or step_budget_ms), in all
     double last_step_ms = 0.0; // CPU time of the last step() call
+    u64 fallen = 0;  // dynamic bodies that fell out of the world and were let lie (fall_floor), in all
 };
 
 // A walking character (the player, later people in the town): a capsule
@@ -393,6 +394,26 @@ struct CharacterState {
     bool swimming = false;
     float water_depth = 0.0f; // of the water over its feet (0: none)
 };
+
+// --- Tethers ------------------------------------------------------------------
+//
+// Two places no farther apart than `length` (a rope between them, drawn by
+// others: sim::Ropes): each on a body, or in the world (moved by giving it
+// anew). It pulls, never pushes; only dynamic bodies are held back. A body
+// farther off than that as it is tied is brought in at 5 m/s at most.
+struct Tether {
+    struct End {
+        BodyId body = k_no_body; // k_no_body: `at` in the world
+        Vec3 local{};            // on the body, metres from its position, turned with it
+        DVec3 at{};
+        bool operator==(const End&) const = default;
+    };
+    End ends[2];
+    float length = 1.0f; // metres, over 0
+    u64 key = 0;         // whose it is (the rope's id): the same one again from call to call. 0: found by its places
+    bool operator==(const Tether&) const = default;
+};
+inline constexpr usize k_max_tethers = 1024;
 
 // --- Ragdolls -----------------------------------------------------------------
 //
@@ -506,6 +527,12 @@ public:
     // before is stale, and may name a new body later: forget them all.
     // Characters stay (made again where they were; their bodies' ids change).
     void clear();
+    // The tethers from the next step on, in place of those given last (each
+    // frame; the same as before costs a look). The first k_max_tethers with
+    // numbers in them; an end on a body no longer there holds nothing.
+    // Bodies whose tethers changed or went are woken.
+    void set_tethers(std::span<const Tether> tethers);
+    usize tether_count() const;
     bool contains(BodyId id) const;
     usize size() const;
 
@@ -861,6 +888,16 @@ public:
                                   const RayFilter& filter) const;
 
     PhysicsStats stats() const;
+
+    // Falling out of the world: a dynamic body that has come under the fall floor, still going down, is
+    // let lie where it is, asleep (it would fall for good, costing every step; what moves it wakes it, and
+    // it is let lie again). The floor is `k_fall_under` metres under the lowest there ever was to come down
+    // on: fixed bodies, those moved about (a lift), water's surface; none yet: nothing is let lie. It only
+    // ever goes down, and those it leaves over it fall on. Under it dynamic bodies pass through each other
+    // (they would heap up, one waking all). Looked at every k_fall_look steps.
+    static constexpr double k_fall_under = 200.0;
+    static constexpr u32 k_fall_look = 30;
+    std::optional<double> fall_floor() const;
 
 private:
     struct Impl;

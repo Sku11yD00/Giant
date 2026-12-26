@@ -9,6 +9,7 @@
 #include "giant/anim/motion.h"
 #include "giant/core/jobs.h"
 #include "giant/core/log.h"
+#include "giant/core/text.h"
 #include "giant/core/thread_time.h"
 #include "giant/geometry/assembly.h"
 #include "giant/geometry/breakable.h"
@@ -685,6 +686,20 @@ struct TreeName {
     bool leaves = false;
 };
 
+constexpr float k_most_box_mm = 1.0e7f;
+
+// A box as an import (MeshLibrary::k_box_prefix): all of one material, which the kit's pieces say the look of.
+geometry::ImportResult box_import(const Vec3& size) {
+    geometry::ImportResult out;
+    out.mesh = geometry::make_cube();
+    for (geometry::Vertex& v : out.mesh.vertices) v.position = {v.position.x * size.x, v.position.y * size.y, v.position.z * size.z};
+    out.has_uvs = true;
+    out.triangle_materials.assign(out.mesh.indices.size() / 3, 0);
+    out.materials.emplace_back();
+    out.materials.back().triangles = out.triangle_materials.size();
+    return out;
+}
+
 std::optional<TreeName> tree_name(std::string_view path) {
     if (!path.starts_with(MeshLibrary::k_tree_prefix)) return std::nullopt;
     std::string_view rest = path.substr(MeshLibrary::k_tree_prefix.size());
@@ -743,11 +758,6 @@ std::optional<TreeName> assembly_tree_name(std::string_view path) {
     if (!path.starts_with(MeshLibrary::k_assembly_prefix)) return std::nullopt;
     const std::string as_tree = std::string(MeshLibrary::k_tree_prefix) + std::string(path.substr(MeshLibrary::k_assembly_prefix.size()));
     return tree_name(as_tree);
-}
-
-bool is_assembly_file(std::string_view path) {
-    const std::string_view file = path.substr(0, path.find('|'));
-    return file.size() > MeshLibrary::k_assembly_extension.size() && file.ends_with(MeshLibrary::k_assembly_extension);
 }
 
 std::optional<AssemblySource> read_assembly(const std::string& path, std::string& error) {
@@ -1069,11 +1079,38 @@ bool valid_utf8(std::string_view text) {
 }
 } // namespace
 
+std::string MeshLibrary::box_path(const Vec3& size) {
+    const auto mm = [](float side) { return std::to_string(static_cast<u32>(std::clamp(std::round(std::fabs(side) * 1000.0f), 1.0f, k_most_box_mm))); };
+    return std::string(k_box_prefix) + mm(size.x) + "x" + mm(size.y) + "x" + mm(size.z);
+}
+
+std::optional<Vec3> MeshLibrary::box_size(std::string_view path) {
+    if (!path.starts_with(k_box_prefix)) return std::nullopt;
+    const char* at = path.data() + k_box_prefix.size();
+    const char* const end = path.data() + path.size();
+    std::array<u32, 3> mm{};
+    for (usize i = 0; i < 3; ++i) {
+        if (i > 0 && (at == end || *at++ != 'x')) return std::nullopt;
+        if (at == end || *at == '0') return std::nullopt; // (one name a box: no "0012")
+        const auto [next, failed] = std::from_chars(at, end, mm[i]);
+        if (failed != std::errc{} || static_cast<float>(mm[i]) > k_most_box_mm) return std::nullopt;
+        at = next;
+    }
+    if (at != end) return std::nullopt;
+    return Vec3{static_cast<float>(mm[0]) * 0.001f, static_cast<float>(mm[1]) * 0.001f, static_cast<float>(mm[2]) * 0.001f};
+}
+
+bool MeshLibrary::is_assembly_file(std::string_view path) {
+    const std::string_view file = path.substr(0, path.find('|'));
+    return file.size() > k_assembly_extension.size() &&
+           ascii_lower(file.substr(file.size() - k_assembly_extension.size())) == k_assembly_extension;
+}
+
 std::vector<std::string> MeshLibrary::whole_file_paths(std::string_view path, std::string& error) {
     error.clear();
     const std::string file = normalize(path.substr(0, path.find('|')));
     if (path.find('|') != std::string_view::npos || tree_name(path) || path.starts_with(k_assembly_prefix) ||
-        !is_assembly_file(file)) {
+        path.starts_with(k_box_prefix) || !is_assembly_file(file)) {
         return {normalize(path)};
     }
     std::ifstream in(from_utf8(file), std::ios::binary);
@@ -1312,13 +1349,14 @@ CutSource cut_source(const std::string& file, bool fresh, std::string& error) {
         for (const CutSource& s : g_cut_sources)
             if (s.file == file) return s;
     }
-    if (file.find('|') != std::string::npos || file.find(MeshLibrary::k_cut_marker) != std::string::npos ||
-        file.find(MeshLibrary::k_chop_marker) != std::string::npos || file.starts_with('@') || is_assembly_file(file)) {
+    const std::optional<Vec3> box = MeshLibrary::box_size(file);
+    if (!box && (file.find('|') != std::string::npos || file.find(MeshLibrary::k_cut_marker) != std::string::npos ||
+        file.find(MeshLibrary::k_chop_marker) != std::string::npos || file.starts_with('@') || MeshLibrary::is_assembly_file(file))) {
         error = "only a mesh file is cut (not an object of one, an assembly or a tree)";
         return {};
     }
     const std::filesystem::path path = from_utf8(file);
-    auto read = std::make_shared<geometry::ImportResult>(geometry::is_fbx_path(path) ? geometry::import_fbx_file(path) : geometry::import_gltf_file(path));
+    auto read = std::make_shared<geometry::ImportResult>(box ? box_import(*box) : geometry::is_fbx_path(path) ? geometry::import_fbx_file(path) : geometry::import_gltf_file(path));
     if (!read->ok()) {
         error = read->error;
         return {};
@@ -1474,12 +1512,12 @@ bool take_clusters(std::span<const u8>& in, geometry::ClusterMesh& mesh) {
     return true;
 }
 
-std::vector<u8> pack_cut(const MeshLibrary::CutMade& made) {
+std::vector<u8> pack_cut(const MeshLibrary::CutMade& made, u16 inside) {
     std::vector<u8> out;
     KeptCut head;
     head.pieces = static_cast<u32>(made.pieces.size());
     head.open_pieces = made.open_pieces;
-    head.materials = static_cast<u32>(made.source->materials.size());
+    head.materials = inside;
     put_bytes(out, &head, sizeof(head));
     for (const MeshLibrary::CutMade::Piece& p : made.pieces) {
         const KeptPiece k{p.parent, p.level, p.middle, p.material, static_cast<u32>(p.hull.size()), static_cast<u32>(p.hull_parts.size()),
@@ -1603,13 +1641,14 @@ std::shared_ptr<const MeshLibrary::CutMade> MeshLibrary::cut(const CutAsk& asked
         error = "too many materials to give the cut faces one of their own";
         return nullptr;
     }
-    const u16 inside = static_cast<u16>(read.materials.size());
+    // (A box's cut faces are of what the box is of: a shard of a mirror has one look all round.)
+    const u16 inside = box_size(ask.file) ? u16{0} : static_cast<u16>(read.materials.size());
     const std::string kept_name = kept_cut_name(ask);
     if (!unpack_cut(m_clusters.kept(kept_name), inside, *made)) {
         const auto start = std::chrono::steady_clock::now();
         if (!make_cut(read, inside, *made, error)) return nullptr;
         const float seconds = std::chrono::duration<float>(std::chrono::steady_clock::now() - start).count();
-        m_clusters.keep(kept_name, pack_cut(*made));
+        m_clusters.keep(kept_name, pack_cut(*made, inside));
         log_info("editor", "cut " + ask.file + " into " + std::to_string(made->pieces.size()) + " pieces (" + geometry::to_string(ask.style) +
                                ", " + std::to_string(seconds) + " s)");
     }
@@ -1820,7 +1859,9 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
             }
             imported = cut_piece_import(*cut_made, cut_piece);
         } else {
-            imported = geometry::is_fbx_path(file) ? geometry::import_fbx_file(file) : geometry::import_gltf_file(file);
+            const std::optional<Vec3> box = box_size(path);
+            if (!box && path.starts_with(k_box_prefix)) return fail(path + ": not a box's name (\"@box/<width>x<height>x<depth>\", whole millimetres)");
+            imported = box ? box_import(*box) : geometry::is_fbx_path(file) ? geometry::import_fbx_file(file) : geometry::import_gltf_file(file);
             if (imported.ok()) stamp = stamp_of(imported.mesh, imported.triangle_materials);
         }
     }
@@ -2114,6 +2155,7 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
         skinned->capsules = std::move(imported.skinned->capsules);
         skinned->soft_parts = std::move(imported.skinned->soft_parts);
         skinned->hulls = std::move(imported.skinned->hulls);
+        skinned->soles = std::move(imported.skinned->soles);
         for (const anim::BoneCapsule& c : skinned->capsules) {
             if (std::isfinite(c.radius)) skinned->thickest_capsule = std::max(skinned->thickest_capsule, c.radius);
         }
@@ -2264,6 +2306,7 @@ std::unique_ptr<MeshLibrary::Prepared> MeshLibrary::prepare(const std::string& p
             // (Mostly the same warnings as the part's look gave: only the new ones told.)
             std::vector<std::string> told;
             mesh->whole_material = file_material(busiest, look_path, busiest.triangles * 4 >= total * 3, told);
+            if (cut_made != nullptr) told.clear(); // (a kit's piece: never scattered)
             for (std::string& w : told) {
                 if (std::find(mesh->warnings.begin(), mesh->warnings.end(), w) == mesh->warnings.end()) {
                     mesh->warnings.push_back("drawn whole (scattered): " + std::move(w));

@@ -176,7 +176,7 @@ GIANT_TEST("weather: the aurora is a value of its own: none by default, checked,
     const Weather plain;
     GIANT_CHECK(plain.aurora == 0.0f);
     for (const std::string_view name : weather_preset_names()) {
-        GIANT_CHECK(weather_preset(name)->aurora == 0.0f); // (the night sky's business, not a weather's)
+        GIANT_CHECK((weather_preset(name)->aurora == 0.0f) == (name != "arctic")); // (the night sky's business; the arctic's alone)
     }
     Weather a = plain, b = plain;
     b.aurora = 1.0f;
@@ -501,6 +501,9 @@ GIANT_TEST("weather: snow in the air hides the distance, a blizzard most, and a 
     GIANT_CHECK(snowing.density > 0.001f && snowing.density < 0.004f); // about a kilometre or two of sight
     GIANT_CHECK(blizzard.density > 0.015f);                             // under 200 m
     GIANT_CHECK(blizzard.falloff > 0.0f && snowing.falloff > 0.0f);
+    // Its parts are all of it.
+    GIANT_CHECK(std::abs(blizzard.snow + blizzard.rain + blizzard.drift - blizzard.density) < 1e-6f);
+    GIANT_CHECK(blizzard.snow > 0.01f && blizzard.rain == 0.0f && blizzard.drift > 0.005f && blizzard.drift_falloff > blizzard.falloff);
     GIANT_CHECK(std::log(2.0f) / blizzard.falloff > 100.0f); // the low drift does not squash the falling snow down
     // Rain greys the distance too, thinner than snow: a storm's downpour a kilometre or so
     // of sight, steady rain several, and none of it counted as blown snow.
@@ -897,4 +900,61 @@ GIANT_TEST("weather: light, haze, ground and storms stay numbers in range whatev
             }
         }
     }
+}
+
+GIANT_TEST("weather: the sea freezes slower than a pond, stays open under wind, and extreme cold is a switch") {
+    Weather frost;
+    frost.wind_speed = 2.0f;
+    frost.temperature = -10.0f;
+    // A third as fast as still water, and from -1.8 degrees only.
+    const Ground one = weather_ground({}, frost, 3600.0);
+    GIANT_CHECK(std::fabs(one.sea_ice - 8.2f / 30.0f) < 0.01f && one.ice > 0.99f);
+    frost.temperature = -1.0f;
+    GIANT_CHECK(weather_ground({}, frost, 7200.0).sea_ice == 0.0f && weather_ground({}, frost, 7200.0).ice > 0.1f);
+    Ground closed;
+    closed.sea_ice = 1.0f;
+    GIANT_CHECK(weather_ground(closed, frost, 3600.0).sea_ice < 1.0f); // (at -1 it already thaws)
+    // Wind keeps leads open, and breaks up a sea it finds closed.
+    Weather gale = frost;
+    gale.temperature = -30.0f;
+    gale.wind_speed = 25.0f;
+    const float most = sea_ice_most(gale);
+    GIANT_CHECK(most >= 0.6f && most < 0.7f && sea_ice_most(frost) == 1.0f);
+    GIANT_CHECK(std::fabs(weather_ground({}, gale, 86400.0).sea_ice - most) < 1e-3f);
+    const float breaking = weather_ground(closed, gale, 1800.0).sea_ice;
+    GIANT_CHECK(breaking < 0.95f && breaking > most && std::fabs(weather_ground(closed, gale, 7200.0).sea_ice - most) < 1e-3f);
+    // Extreme cold over a warm rain: -35 degrees, snow, a pond over in a minute, the sea in about three.
+    Weather deep = *weather_preset("rain");
+    deep.wind_speed = 2.0f;
+    GIANT_CHECK(falling(deep).rain > 0.0f && air_temperature(deep) == deep.temperature && sea_smoke(deep) == 0.0f);
+    deep.extreme_cold = 1.0f;
+    GIANT_CHECK(air_temperature(deep) == k_extreme_cold && falling(deep).rain == 0.0f && falling(deep).snow > 0.0f);
+    GIANT_CHECK(sea_smoke(deep) == 1.0f);
+    GIANT_CHECK(weather_ground({}, deep, 60.0).ice == 1.0f);
+    GIANT_CHECK(weather_ground({}, deep, 60.0).sea_ice < 0.5f && weather_ground({}, deep, 180.0).sea_ice > 0.99f);
+    deep.temperature = -45.0f; // (colder already: left as it is)
+    GIANT_CHECK(air_temperature(deep) == -45.0f);
+    // Any step size: about the same ice.
+    Ground steps;
+    for (int i = 0; i < 6000; ++i) steps = weather_ground(steps, gale, 1.0 / 60.0);
+    GIANT_CHECK(std::fabs(steps.sea_ice - weather_ground({}, gale, 100.0).sea_ice) < 2e-3f);
+    // Halfway through a blend it is halfway cold; saved and loaded; checked; the arctic is cold with an iced sea.
+    const Weather half = blend(*weather_preset("clear"), deep, 0.5f);
+    GIANT_CHECK(std::fabs(half.extreme_cold - 0.5f) < 1e-6f);
+    Weather back;
+    GIANT_CHECK(!load_weather(save_weather(deep), back).has_value() && back == deep);
+    for (const float v : {-0.1f, 1.1f, std::nanf("")}) {
+        Weather bad;
+        bad.sea_ice = v;
+        GIANT_CHECK(check_weather(bad).has_value());
+        bad = Weather{};
+        bad.extreme_cold = v;
+        GIANT_CHECK(check_weather(bad).has_value());
+        const float share = open_sea(v);
+        GIANT_CHECK(share >= 0.0f && share <= 1.0f);
+        const Ground g = weather_ground({v, v, v, v}, bad, 5.0); // (never out of range, whatever comes in)
+        GIANT_CHECK(g.sea_ice >= 0.0f && g.sea_ice <= 1.0f && g.ice >= 0.0f && g.wetness >= 0.0f && g.snow_cover >= 0.0f);
+    }
+    const Weather arctic = *weather_preset("arctic");
+    GIANT_CHECK(arctic.sea_ice > 0.5f && arctic.sea_ice <= sea_ice_most(arctic) && sea_smoke(arctic) > 0.9f);
 }

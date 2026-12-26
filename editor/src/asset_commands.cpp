@@ -1,6 +1,6 @@
 // The asset browser's commands (rule 7): what kinds of asset there are, the
 // assets under a folder (by words and kind), and a fresh look at the files.
-// Double-clicking one runs its kind's command (a model: create_entity; a
+// Double-clicking one runs its kind's command (a model: place_asset; a
 // world: open_world); show_assets sets what the Assets panel shows;
 // plan_asset_drop says what dropping one in the viewport would do.
 #include "asset_index.h"
@@ -31,7 +31,7 @@ void register_asset_commands(ai::CommandRegistry& registry, EditorState& state) 
     add(registry,
         {"list_asset_types",
          "The kinds of asset the browser knows: name (what list_assets' type takes), label, file endings, and the "
-         "command double-clicking one runs (empty: none; create_entity places a model, open_world opens a world), and "
+         "command double-clicking one runs (empty: none; place_asset places a model or a tree, open_world opens a world), and "
          "whether one can be dropped in the viewport (drops; plan_asset_drop). actions: the commands tools added to "
          "the panel's right-click menu (\"{path}\" in args is the asset's path).",
          Json{{"type", "object"}, {"additionalProperties", false}},
@@ -59,9 +59,10 @@ void register_asset_commands(ai::CommandRegistry& registry, EditorState& state) 
          "What dragging an asset from the Assets panel and letting go over the viewport would do, changing nothing: "
          "where it lands (the nearer of the first thing and the ground under a point of the view, x and y in the "
          "window's points from its top left, or along a ray: origin and direction; nothing met: in_air) and the "
-         "command that does it with its arguments (run it to drop it: a model is create_entity standing there, a "
+         "command that does it with its arguments (run it to drop it: a model is place_asset standing there, a "
          "texture set_entity painting the thing as the map its file name says), or why it cannot (can false, label). "
-         "type defaults to the kind its file ending says.",
+         "type defaults to the kind its file ending says. While the viewport snaps (set_viewport_tool's snap), where "
+         "it lands is put on the world grid (x and z; snap_position apart).",
          Json{{"type", "object"},
               {"additionalProperties", false},
               {"required", {"path"}},
@@ -107,7 +108,8 @@ void register_asset_commands(ai::CommandRegistry& registry, EditorState& state) 
                  return CommandResult::failure("give x and y, or origin and direction");
              }
              AssetDrop where;
-             const AssetUse use = plan_asset_drop(state.scene, state.meshes, *type, path, ray, &where);
+             const double grid = state.tool.snap ? static_cast<double>(state.tool.snap_position) : 0.0;
+             const AssetUse use = plan_asset_drop(state.scene, state.meshes, *type, path, ray, &where, grid);
              Json out{{"can", !use.command.empty()}, {"label", use.label}, {"caution", use.caution},
                       {"type", type->name}, {"point", Json::array({where.point.x, where.point.y, where.point.z})},
                       {"entity", where.entity}, {"in_air", where.in_air}};

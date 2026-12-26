@@ -2485,7 +2485,7 @@ GIANT_TEST("rubble: what goes over the edge of the world is not brought back up 
         GIANT_CHECK(lowest > 0.0 || y <= lowest + 0.1); // (never back up)
         lowest = std::min(lowest, y);
     }
-    GIANT_CHECK(lowest < -400.0 && physics.stats().active == 0 && follow.stats().loose_pieces == 0);
+    GIANT_CHECK(lowest < -90.0 && physics.stats().active == 0 && follow.stats().loose_pieces == 0);
 }
 
 GIANT_TEST("rubble: what lies on a slow lift rides it, though more of its building still falls elsewhere") {

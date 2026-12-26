@@ -36,7 +36,7 @@ class JobSystem;
 
 namespace giant::geometry {
 
-inline constexpr u32 k_cut_version = 3;
+inline constexpr u32 k_cut_version = 4;
 
 enum class BreakStyle : u8 { chunks, courses, grain, shards, crumbs, few };
 const char* to_string(BreakStyle style);

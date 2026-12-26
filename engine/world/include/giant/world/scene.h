@@ -18,10 +18,13 @@
 #include "giant/world/soundscape.h"
 #include "giant/world/ground_recipe.h"
 #include "giant/world/terrain.h"
+#include "giant/world/weather_zone.h"
 
+#include <algorithm>
 #include <map>
 #include <optional>
 #include <span>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -119,13 +122,30 @@ struct ClothSettings {
 // metres across (a chain's links that wide), and drawn as a twisted rope
 // or as chain links (`look`). Heavier ones are blown about less. It
 // sags, swings in the wind, is thrown by blasts and lies on the ground
-// under it and on the fixed cubes and balls it meets; it carries no load
-// and pushes nothing.
+// under it and on the fixed cubes and balls it meets.
+//
+// An end may be tied to another entity (RopeTie): it goes where that goes
+// (a crate that falls, a lamp that swings, someone walking), and what
+// falls is held back by the rope (it hangs, swings, is towed).
 enum class RopeLook { rope, chain };
 const char* to_string(RopeLook look);
 std::optional<RopeLook> rope_look_from_string(std::string_view name);
 
 constexpr float k_max_rope_span = 100.0f; // metres between its ends
+
+// What an end of a rope is tied to, and where on it. A thing in the rope's
+// own prefab instance is named by its part (so every instance's rope is
+// tied to that instance's own), any other by its id: one of the two, or
+// neither (not tied: the end is where the rope has it). One that is not
+// there is as if not tied.
+struct RopeTie {
+    EntityId to = 0;
+    u64 part = 0;
+    Vec3 at{}; // in its own space, scaled and turned with it: [0, 0.5, 0] is a cube's top
+    bool tied() const { return to != 0 || part != 0; }
+    bool operator==(const RopeTie&) const = default;
+};
+constexpr float k_max_rope_tie_at = 1000.0f; // any of `at`
 
 struct RopeSettings {
     Vec3 end{2.0f, 0.0f, 0.0f}; // metres, in the entity's space: 0.05 to k_max_rope_span from the origin
@@ -134,6 +154,8 @@ struct RopeSettings {
     float thickness = 0.03f;    // metres, 0.005 to 0.5
     RopeLook look = RopeLook::rope;
     float weight = 0.3f;        // kilograms a metre, 0.01 (string) to 50 (ship's chain)
+    RopeTie tie_start;          // the end at the origin
+    RopeTie tie_end;            // the other (tied, it is held there whatever `hold_end` says)
     bool operator==(const RopeSettings&) const = default;
 };
 // What is wrong with it for a scene ("" nothing): its numbers and the ends' distance.
@@ -165,8 +187,9 @@ struct SwingSettings {
 // light): a point light at its origin plus `offset` (in its own space,
 // scaled and turned with it; for cloth, whose scale is unused, in metres), or a spot shining down its own -Y. Its light
 // at 1 m is colour x intensity, in the sun's units (the default sun is 3),
-// fading to nothing at `range`. With `shadows` it casts them (the nearest few
-// lamps in view); without, it lights through walls. A rect is a glowing
+// fading to nothing at `range`. With `shadows` (on unless told not to) it casts
+// them (the nearest in view); without, it lights its
+// room's box, unshadowed. A rect is a glowing
 // panel (a window, a TV, a softbox) `width` along its own X by `height`
 // along its own Z (scaled with it), shining down its own -Y like a spot:
 // lit by its whole face, its highlights its shape.
@@ -187,7 +210,7 @@ struct Lamp {
     float source_radius = 0.05f;  // metres, 0 to 10: the bulb's size (point and spot)
     float width = 1.0f;           // rect: metres, 0.01 to 100, along its own X (before its scale)
     float height = 1.0f;          // rect: metres, 0.01 to 100, along its own Z (before its scale)
-    bool shadows = false;         // casts shadows (the nearest few in view)
+    bool shadows = true;          // casts shadows (the nearest 128 in view, points about 100); off: unshadowed in its room
     float shadow_near = 0.1f;     // metres, 0.01 to 10: nothing nearer the light casts (its own shade)
     bool operator==(const Lamp&) const = default;
 };
@@ -201,7 +224,8 @@ struct Lamp {
 // cube's top with offset [0, 0.5, 0]). The entity's own smooth surface there
 // shows the mirrored world (give it a metallic material with roughness under
 // 0.1); this says only where the mirror is. Kept while off. Cube, plane and
-// mesh entities (a flat face to show it).
+// mesh entities (a flat face to show it), and a breakable kit placed (what
+// make_breakable made of one) until something comes loose.
 enum class MirrorFacing : u8 { front, up };
 const char* to_string(MirrorFacing facing);
 std::optional<MirrorFacing> mirror_facing_from_string(std::string_view name);
@@ -287,7 +311,8 @@ std::optional<Surface> surface_from_string(std::string_view name);
 // sun or a shadow-casting lamp passes through its thin parts (ears,
 // fingers); `transmission_map` (an image file, as MaterialMaps' paths;
 // empty: none) says where it is thin (Character Creator's Transmission
-// Map: white the ears, nostrils and fingers, black where nothing passes):
+// Map: white the ears' rims and nostrils, black where nothing passes; it
+// shows from 0.75, whole from 0.9):
 // with one, that light is the map's share of it, reddened, whatever the
 // character's size, wherever nothing thicker than such a part (at her size)
 // stands between it and the light; without, the light's way through her by
@@ -727,6 +752,24 @@ constexpr float k_max_kit_strength = 1e9f;
 // share of its strength: a pane a person leans on holds, one bumped by a giant shatters.
 constexpr float k_glass_strength_share = 0.02f;
 
+struct Kit;
+
+// The other ways a kit is cut to break (Kit::other_cuts): copied and compared as one thing, whole kits
+// being compared every frame.
+class KitCuts {
+public:
+    bool empty() const { return m_kits == nullptr; }
+    usize size() const;
+    const Kit& operator[](usize i) const;
+    const Kit* begin() const;
+    const Kit* end() const;
+    void set(std::vector<Kit> kits);
+    bool operator==(const KitCuts& other) const;
+
+private:
+    std::shared_ptr<const std::vector<Kit>> m_kits; // never an empty one
+};
+
 struct Kit {
     std::string name; // unique in the scene
     std::vector<KitPiece> pieces;
@@ -757,8 +800,47 @@ struct Kit {
     // Its uncut piece's look is its own, not its file's (a tint given to the wall it was made of): kept when
     // the file is exported anew and cut again.
     bool own_look = false;
+    // How many ways it is cut to break, its own pieces the first, so that placements side by side do not
+    // break alike: 0 as many as suits it (default_kit_cuts), 1 the one.
+    u32 cuts = 0;
+    // The others: each this kit in all but its pieces and its name (match_cuts), which no list shows. Each
+    // placement breaks by one of them all, always the same (cut_for).
+    KitCuts other_cuts{};
     bool operator==(const Kit&) const = default;
 };
+inline constexpr u32 k_most_kit_cuts = 8;
+// Four, fewer for a kit of hundreds of pieces (a whole building: seldom two side by side).
+u32 default_kit_cuts(usize pieces);
+// The kit as placement `id` of it breaks: `kit` or one of its other cuts. Pieces of a placement (by their
+// index: sim::PiecePose, KeptPiece) are this kit's.
+const Kit& cut_for(const Kit& kit, u64 id);
+// Its other cuts' names and settings made as its own (after any change to those).
+void match_cuts(Kit& kit);
+// The kit's own name of one of its cuts' (any other name: the same).
+std::string_view name_of_kit(std::string_view cut);
+// Each piece of a kit, its other cuts' too.
+template <typename F>
+void each_piece(const Kit& kit, F&& f) {
+    for (const KitPiece& p : kit.pieces) f(p);
+    for (const Kit& cut : kit.other_cuts) {
+        for (const KitPiece& p : cut.pieces) f(p);
+    }
+}
+template <typename F>
+void each_piece(Kit& kit, F&& f) {
+    for (KitPiece& p : kit.pieces) f(p);
+    if (kit.other_cuts.empty()) return;
+    std::vector<Kit> cuts(kit.other_cuts.begin(), kit.other_cuts.end());
+    for (Kit& cut : cuts) {
+        for (KitPiece& p : cut.pieces) f(p);
+    }
+    // (Nothing changed: still the one thing its copies hold, told the same at a glance.)
+    if (!std::equal(cuts.begin(), cuts.end(), kit.other_cuts.begin())) kit.other_cuts.set(std::move(cuts));
+}
+// The same pieces, in every way they are cut (whatever their settings).
+bool same_pieces(const Kit& a, const Kit& b);
+// Whether a kit may be called this: no control characters (its cuts are told by one).
+bool kit_name_ok(std::string_view name);
 // The blow a kit's piece takes before it comes loose (N s): its own (KitPiece::strength), else the
 // kit's, a glass piece's k_glass_strength_share of it. A piece out of range: the kit's.
 float piece_strength(const Kit& kit, usize piece);
@@ -998,7 +1080,9 @@ struct ScatterLayer {
     float draw_distance = 0.0f;
     // Dense only: none grows on ground under water (lakes, rivers, the sea).
     bool keep_out_of_water = true;
-    // Dense only: none grows on the ground recipe's trails and roads (world/roads.h).
+    // None on the ground recipe's trails and roads (world/roads.h), and none placed right by them or
+    // by what stands along them, under its wires too (scatter_graph.h's k_road_clear). A layer
+    // whose graph looks at paths itself (distance_to, along) says where it goes: held by neither.
     bool keep_off_paths = true;
     u32 seed = 1;
     bool visible = true;
@@ -1054,7 +1138,8 @@ struct PlayerStart {
 // Godot level): while the world is played, a player whose feet come under
 // `height` is put back at the last checkpoint, the view fading in from
 // black over `fade_seconds`. None set: it falls on (a game then puts a
-// trigger zone with `respawn` under its map itself).
+// trigger zone with `respawn` under its map itself). Bodies and walkers
+// need none (sim::PhysicsWorld::fall_floor).
 struct FallLimit {
     double height = 0.0;       // metres, the world's y
     float fade_seconds = 0.6f; // 0 to 10
@@ -1153,6 +1238,19 @@ std::string language_code_problem(std::string_view code);
 std::string string_key_problem(std::string_view key);
 std::string string_text_problem(std::string_view text);
 std::string language_problem(const Language& language); // all of its own (not whether its code is taken)
+
+// A typeface of the game's UI: a font file of the game's by the `name` a
+// screen's widget asks for it ("font": "title"). The one named "text" is what
+// everything with no font named is written in, instead of the engine's own.
+struct UiFont {
+    std::string name;
+    std::string path; // of a .ttf, .otf or .ttc, as a mesh's
+    bool operator==(const UiFont&) const = default;
+};
+inline constexpr usize k_max_ui_fonts = 8;
+inline constexpr usize k_max_ui_font_name = 32; // bytes: lower-case letters, digits and '_'
+inline constexpr std::string_view k_text_font = "text";
+std::string ui_font_problem(const UiFont& font); // (empty: nothing; not whether the file is there)
 
 // A trigger zone (Godot's Area3D, s&box's trigger): a box or a sphere in the
 // world that runs commands when something goes in (`on_enter`) or comes out
@@ -1324,6 +1422,10 @@ struct Weather {
     float wetness = 0.0f;
     float snow_cover = 0.0f;
     float ice = 0.0f; // still water frozen over (0 open, 1 all of it)
+    float sea_ice = 0.0f; // the sea's (0 open water, floes between, 1 closed from shore to shore)
+    // 0 to 1: a deep freeze over whatever weather it is (a switch: 1 on; between, blending in): the air at
+    // k_extreme_cold or below, so what falls is snow, and water freezing over in minutes, not hours.
+    float extreme_cold = 0.0f;
     // Metres above 0 the weather stands on, -10000 to 10000: its clouds,
     // thunderstorms, fog and snow in the air are measured up from here, not
     // from 0 (a mountain pass at 2000 m: 2000, or its fog, drifts and
@@ -1627,6 +1729,8 @@ public:
     // load_scene keep them so).
     std::vector<Kit> kits;
     const Kit* find_kit(std::string_view name) const;
+    // What a placement is made of: its kit, as it breaks (cut_for); null: the scene has no such kit.
+    const Kit* kit_of(const Entity& placement) const;
     // By name, in creation order; names unique (prefab.h).
     std::vector<Prefab> prefabs;
     const Prefab* find_prefab(std::string_view name) const;
@@ -1660,6 +1764,10 @@ public:
     // compares that and the scene's generation, not every string, each frame).
     std::vector<Language> languages;
     u64 languages_revision = 0; // (not saved)
+    // The game UI's typefaces, at most k_max_ui_fonts, each name once (not tracked: compare; the revision
+    // counted up when one is set, its file maybe another under the same path).
+    std::vector<UiFont> ui_fonts;
+    u64 ui_fonts_revision = 0; // (not saved)
     // Trigger zones, by name in creation order (not tracked: compare).
     std::vector<TriggerZone> triggers;
     // Use points, by name in creation order (not tracked: compare).
@@ -1700,6 +1808,11 @@ public:
     // Places with a look of their own (look_zone.h), by name in creation order, at most
     // k_max_look_zones (not tracked: compare).
     std::vector<LookZone> look_zones;
+    // Places with a weather of their own (weather_zone.h), by name in creation order (a later one
+    // over an earlier where they meet), at most k_max_weather_zones (not tracked: compare).
+    std::vector<WeatherZone> weather_zones;
+    // The scene's weather is the same everywhere: its zones are kept but none is there.
+    bool weather_everywhere = false;
 
     // Damage kept (damage.h), by cell: copied, saved and loaded with the
     // scene, not undone by itself (commands record it). Setting a cell's
@@ -1833,6 +1946,7 @@ struct WorldIndex {
     std::vector<CameraRig> camera_rigs;
     std::vector<KeyBind> key_binds;
     std::vector<Language> languages;
+    std::vector<UiFont> ui_fonts;
     std::vector<TriggerZone> triggers;
     std::vector<UsePoint> uses;
     std::vector<NavLink> nav_links;
@@ -1854,6 +1968,8 @@ struct WorldIndex {
     std::vector<SoundEmitter> sound_emitters;
     std::vector<ReverbZone> reverb_zones;
     std::vector<LookZone> look_zones;
+    std::vector<WeatherZone> weather_zones;
+    bool weather_everywhere = false; // as Scene::weather_everywhere
     std::vector<std::string> meshes; // imported when the world opens
     std::vector<CellCoord> cells;    // cells that have a file
     // The ground: one sample spacing and material for every tile, and the

@@ -10,6 +10,7 @@ keyboard):
 
     1 to 0       the weather, blended in over 6 s: clear, fair, cloudy, overcast, rain, storm, thunderheads,
                  snow, blizzard, fog
+    R            arctic: the hard frost of the far north (ponds, then the sea, freeze over)
     O / P        the weather changes on its own (its spells, two hours each, passed in two minutes) / it stays
     - / =        the wind: calm / a gale (kept as the weather changes, until set again)
     [ / ]        ground fog thinner / thicker, in 6 steps from none to dense (about 15 m seen); kept as the
@@ -20,8 +21,11 @@ keyboard):
     M            the moon: full / new (the night's light; the sun's place moves a little with the day)
     I            the aurora, seen at night: none / faint in the north / strong / full, overhead (kept as the
                  weather changes)
+    ;            a weather zone, a kilometre off past the end of the street, with a weather of its own: none / a
+                 blizzard / fog / a storm (seen from outside; the last two views stand beside it and in it)
     Z / X        the view: lifted to the previous / next place to look from (over the square at 30 m, 300 m
-                 up, at the clouds, over them, over the forest); you stand on a small platform there
+                 up, at the clouds, over them, over the forest, beside the weather zone and in it); you stand
+                 on a small platform there
     H            back down to the street
     G            a light put down a few metres in front of you, of the kind chosen (V): a lantern, a street
                  light, a campfire, a floodlight aimed where you look, or a searchlight's beam up into the sky
@@ -50,7 +54,8 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from gate_common import Editor  # noqa: E402
 import sandbox  # noqa: E402
 
-PRESETS = ("clear", "fair", "cloudy", "overcast", "rain", "storm", "thunderheads", "snow", "blizzard", "fog")
+PRESETS = ("clear", "fair", "cloudy", "overcast", "rain", "storm", "thunderheads", "snow", "blizzard", "fog", "arctic")
+PRESET_KEYS = ("1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "r")  # one each, in that order
 BLEND_SECONDS = 6.0
 TIMES = (("f1", 3.67, "dawn twilight"), ("f2", 4.33, "sunrise"), ("f3", 8.0, "morning"), ("f4", 12.0, "noon"),
          ("f5", 17.0, "afternoon"), ("f6", 19.75, "sunset"), ("f7", 20.5, "dusk"), ("f8", 23.5, "night"))
@@ -65,7 +70,11 @@ FOG_STEPS = (0.0, 0.15, 0.35, 0.6, 0.8, 1.0)
 # Where the lift takes you: (name, feet x, metres over the town, z). The first is the street, where play starts.
 VIEWS = (("the street", 0.0, 0.0, 36.0), ("over the square, 30 m", 0.0, 30.0, 48.0), ("300 m up", 0.0, 300.0, 0.0),
          ("at the clouds, 1.5 km", 0.0, 1500.0, 0.0), ("over the clouds, 6 km", 0.0, 6000.0, 0.0),
-         ("over the forest, 100 m", 600.0, 100.0, 600.0))
+         ("over the forest, 100 m", 600.0, 100.0, 600.0), ("beside the weather zone (;)", 0.0, 80.0, -200.0),
+         ("in the weather zone (;)", 0.0, 80.0, -1000.0))
+# The weather zone ; sets: its weathers in turn (None: no zone), and where it stands.
+ZONES = (None, "blizzard", "fog", "storm")
+ZONE_PLACE = {"x": 0.0, "z": -1000.0, "radius": 600.0, "edge": 200.0}
 LIFT_PARK = -60.0          # metres under the town where the lift waits
 # The lights G puts down: (name, metres ahead, lamp, the body it hangs on: (height of its middle, scale, emissive
 # share) or None, its pole: height or None, aim: None (as the lamp's kind has it), 'ahead' (where you look,
@@ -97,11 +106,11 @@ def key_plan():
     """The keys: (key, action, what it says on screen, what the pause menu's Controls page says). Each key shows
     a toast at once; the script, reading which key was pressed, does the rest."""
     plan = []
-    for i, name in enumerate(PRESETS):
-        key = str((i + 1) % 10)
+    for i, (key, name) in enumerate(zip(PRESET_KEYS, PRESETS, strict=True)):
         # (Two lines: all ten on one ran past the panel's edge on the PC.)
         says = ("1 to 5  weather: " + ", ".join(PRESETS[:5]) if i == 0 else
-                "6 to 0  weather: " + ", ".join(PRESETS[5:]) if i == 5 else None)
+                "6 to 0  weather: " + ", ".join(PRESETS[5:10]) if i == 5 else
+                "R  weather: arctic, water freezes over" if i == 10 else None)
         plan.append((key, ("weather", name), says, f"the weather: {name}"))
     plan += [("o", ("changes", 0.8), "O / P  the weather changes on its own / stays", "the weather changes on its own"),
              ("p", ("changes", 0.0), None, "the weather stays as it is"),
@@ -117,6 +126,10 @@ def key_plan():
              ("y", ("clock", 0.0), None, "the clock stops"),
              ("m", ("moon", None), "M  the moon full / new", "the moon: full or new"),
              ("i", ("aurora", None), "I  the aurora at night: none, faint, strong, full", "the aurora: the next strength"),
+             ("semicolon", ("zone", None), ";  a weather zone past the street's end: none, blizzard, fog, storm",
+              "the weather zone: the next weather"),
+             ("backslash", ("zones_on", None), "\\  weather zones / the same weather everywhere",
+              "weather zones, or the same weather everywhere"),
              ("z", ("view", -1), "Z / X  lifted to the previous / next view, H back to the street",
               "the previous place to look from"),
              ("x", ("view", 1), None, "the next place to look from"),
@@ -168,6 +181,8 @@ class Sandbox:
         self.note, self.note_since = "", 0.0
         self.wind, self.fog = None, None   # set by keys: kept over presets
         self.aurora = 0                    # which of AURORA: kept over presets too
+        self.zone = 0                      # which of ZONES
+        self.zones_on = True               # or the same weather everywhere
         self.blend_end = 0.0               # when the preset's blend ends (a later change must not cut it)
         self.weather_clock, self.ticked = None, time.monotonic()
         self.light_kind, self.colour, self.brightness = 0, 0, 1.0
@@ -177,6 +192,8 @@ class Sandbox:
 
     def weather_line(self):
         extra = ", changing on its own" if self.changes > 0.0 else ""
+        if ZONES[self.zone]:
+            extra += f"  (weather zone: {ZONES[self.zone]})" if self.zones_on else "  (the same weather everywhere)"
         return f"Weather: {self.preset}{extra}"
 
     def lights_line(self):
@@ -284,6 +301,17 @@ class Sandbox:
         elif kind == "aurora":
             self.aurora = (self.aurora + 1) % len(AURORA)
             tool("set_weather", {"aurora": AURORA[self.aurora], "over_seconds": over(2.0)})
+        elif kind == "zone":
+            to = (self.zone + 1) % len(ZONES)
+            if ZONES[to] is None:
+                tool("set_weather_zone", {"name": "sandbox", "strength": 0.0, "over_seconds": 3.0})
+            else:
+                tool("set_weather_zone", {"name": "sandbox", "preset": ZONES[to], "strength": 1.0, "over_seconds": 3.0,
+                                          **ZONE_PLACE})
+            self.zone = to
+        elif kind == "zones_on":
+            self.zones_on = not self.zones_on
+            tool("use_weather_zones", {"on": self.zones_on, "over_seconds": 3.0})
         elif kind == "moon":
             self.day = MOON_DAYS[1] if self.day == MOON_DAYS[0] else MOON_DAYS[0]
             tool("set_time", {"day": self.day})
@@ -456,10 +484,10 @@ def check(editor, box, plan):
     expect(len(binds["binds"]) == len(plan) and not any(b.get("refused") for b in binds["binds"]),
            f"every key is bound and none refused: {binds['binds']}")
     box.wait_frames = editor.hover
-    for i, name in enumerate(PRESETS):
-        press(str((i + 1) % 10))
+    for key, name in zip(PRESET_KEYS, PRESETS, strict=True):
+        press(key)
         w = tool("get_weather")["weather"]
-        expect(w is not None and box.preset == name, f"key {(i + 1) % 10} chose {name}: {box.preset}")
+        expect(w is not None and box.preset == name, f"key {key} chose {name}: {box.preset}")
         if name == "clear":
             expect(w["cloud_cover"] == 0.0, f"1 clears the sky: {w['cloud_cover']}")
         if name == "overcast":
@@ -518,6 +546,19 @@ def check(editor, box, plan):
         expect((clock.get("clock") or {}).get("day") == box.day, f"M sets the moon's day {box.day}")
         lits.append((clock.get("moon") or {}).get("lit", -1.0))
     expect(max(lits) > 0.95 and min(lits) < 0.05, f"M gives a full moon and a new one: {lits}")
+    # The weather zone: each weather in turn, and gone again.
+    for want in ZONES[1:] + ZONES[:1]:
+        press("semicolon")
+        if want == "fog":
+            for on in (False, True):
+                press("backslash")
+                expect(tool("get_weather_zones")["on"] is on, f"\\ has the weather zones {'on' if on else 'off'}")
+        zone = tool("get_weather_zones", {"name": "sandbox"})["zones"][0]
+        expect(zone["strength"] == (1.0 if want else 0.0), f"; sets the weather zone to {want}: {zone}")
+        if want:
+            is_there = zone["weather"]
+            expect((is_there["precipitation"] > 0.9) == (want != "fog") and (is_there["fog_density"] > 0.5) == (want == "fog"),
+                   f"; gives the weather zone a {want}: {is_there}")
     # The lift: up through every view, then home.
     for i in range(1, len(VIEWS)):
         press("x")

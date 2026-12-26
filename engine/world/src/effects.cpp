@@ -398,20 +398,21 @@ std::vector<ParticleLook> make_looks() {
         out.push_back(l);
     }
     {
-        ParticleLook l = look("explosion"); // the ball of fire: bright at once, gone in half a second
-        l.life_min = 0.25f;
-        l.life_max = 0.6f;
-        l.size_start = 0.5f;
-        l.size_end = 1.8f;
-        l.color_start = {1.0f, 0.75f, 0.4f};
-        l.color_end = {0.35f, 0.1f, 0.03f};
-        l.opacity_start = 0.9f;
+        ParticleLook l = look("explosion"); // the ball of fire: bright at once, black smoke in a second
+        l.form = ParticleForm::fireball;
+        l.life_min = 0.45f;
+        l.life_max = 1.2f;
+        l.size_start = 0.6f;
+        l.size_end = 1.9f;
+        l.color_start = {0.05f, 0.045f, 0.04f};
+        l.color_end = {0.10f, 0.095f, 0.09f};
+        l.opacity_start = 1.0f;
         l.opacity_end = 0.0f;
-        l.emissive = {30.0f, 12.0f, 3.0f};
-        l.emissive_end = 0.05f;
-        l.gravity = -0.05f;
+        l.emissive = {30.0f, 14.0f, 1.2f};
+        l.emissive_end = 0.0f;
+        l.gravity = 0.0f;
+        l.buoyancy = 2.5f;
         l.drag = 4.0f;
-        l.lit = false;
         l.soft = 0.6f;
         out.push_back(l);
     }
@@ -650,7 +651,14 @@ const T* find_named(std::span<const T> scene, std::span<const T> built_in, std::
 } // namespace
 
 const char* to_string(ParticleForm form) {
-    return form == ParticleForm::streak ? "streak" : form == ParticleForm::wisp ? "wisp" : form == ParticleForm::flame ? "flame" : "puff";
+    switch (form) {
+    case ParticleForm::streak: return "streak";
+    case ParticleForm::wisp: return "wisp";
+    case ParticleForm::flame: return "flame";
+    case ParticleForm::fireball: return "fireball";
+    case ParticleForm::puff: break;
+    }
+    return "puff";
 }
 
 std::optional<ParticleForm> particle_form_from_string(std::string_view name) {
@@ -658,6 +666,7 @@ std::optional<ParticleForm> particle_form_from_string(std::string_view name) {
     if (name == "streak") return ParticleForm::streak;
     if (name == "wisp") return ParticleForm::wisp;
     if (name == "flame") return ParticleForm::flame;
+    if (name == "fireball") return ParticleForm::fireball;
     return std::nullopt;
 }
 
@@ -728,9 +737,10 @@ std::optional<std::string> check_particle_look(const ParticleLook& l) {
                    l.collide == ParticleCollision::stick || l.collide == ParticleCollision::die)
                       ? std::string{}
                       : std::string("collide must be none, bounce, stick or die"),
-                  (l.form == ParticleForm::puff || l.form == ParticleForm::streak || l.form == ParticleForm::wisp || l.form == ParticleForm::flame)
+                  (l.form == ParticleForm::puff || l.form == ParticleForm::streak || l.form == ParticleForm::wisp || l.form == ParticleForm::flame ||
+                   l.form == ParticleForm::fireball)
                       ? std::string{}
-                      : std::string("form must be puff, streak, wisp or flame")});
+                      : std::string("form must be puff, streak, wisp, flame or fireball")});
 }
 
 std::optional<std::string> check_emitter(const Emitter& e) {

@@ -1623,27 +1623,39 @@ float3 skin_transmittance(float mm) {
 static const float k_skin_least_through = 0.002; // metres a size grown past 1 (a thin ear's)
 
 // With a transmission map (gpu::SkinLook::transmission_map): its share
-// passes, tinted k_skin_through_tint (Character Creator's skin Subsurface
-// Falloff, 255, 94, 77: its importers' transmission is map x falloff x base
-// colour), wherever what stands between the point and the light is no
-// thicker than k_skin_through_thin times the character's size (an ear's or
-// a finger's, with a shadow texel's slack), none past twice that (the head
-// behind a backlit ear, her other hand). The same at any size: a giant's
-// ears glow as a person's do, as Character Creator draws them.
-static const float3 k_skin_through_tint = float3(1.0, 0.37, 0.3);
+// passes, k_skin_through_tint of what a side facing the light squarely gives
+// back, much the same whichever way the far side faces, wherever what stands between the
+// point and the light is no thicker than k_skin_through_thin times the
+// character's size (an ear's or a finger's, with a shadow texel's slack),
+// none past twice that (the head behind a backlit ear, her other hand). The
+// same at any size: a giant's ears glow as a person's do.
+//
+// The tint, the map's curve and the evenness are fitted to Character Creator
+// 5's picture of a backlit ear (one lamp behind it, two views, 2026-12-25;
+// each shaded pixel's ray cast through the same mesh and map, the light spread
+// under the skin taken out by subsurface.h's profile): 22% off in the red,
+// against 27% for a wider curve (0.35 to 0.85) by max(0, -n.l), which left the
+// ear's outer rim (map 0.9) 2.5 times too dim and its bowl (0.6 to 0.8) about
+// right. All of the light passing by Creator's own Subsurface Falloff (255, 94,
+// 77) made ears glow salmon pink, several times brighter than there.
+static const float3 k_skin_through_tint = float3(0.38, 0.053, 0.021);
 static const float k_skin_through_thin = 0.03; // metres, at a person's size
+// How squarely the far side faces away before anything passes, and all of it: none by the
+// terminator, where the sun's coarse shadow texels lose a sheet's thickness (sun_thickness_on:
+// not known within some 10 degrees of it), so the glow has faded before that can cut it off.
+static const float k_skin_through_edge = 0.1;
+static const float k_skin_through_side = 0.35;
 
 // A transmission map's texel as the share that passes: Character Creator's
-// maps grey the whole face and the back of the hand (0.3 to 0.45) as well as
-// white ears and nostrils (0.9) and fingers (0.6 to 0.75); taken whole, a
-// lamp behind her head lit her jaw, temple and forehead red and a backlit
-// hand glowed over its whole back (the owner's PC, 2026-12-24). Remapped
-// from k_skin_through_from (nothing) to k_skin_through_to (all), as
-// Reallusion's HDRP importer remaps its thickness: only the thin parts.
-static const float k_skin_through_from = 0.35;
-static const float k_skin_through_to = 0.85;
+// maps grey the whole face and the back of the hand (0.3 to 0.45), fingers
+// (0.6 to 0.72) and the ear's bowl as well as its white outer rim and nostrils
+// (0.9), and only the whitest show in it. Rising as the square from
+// k_skin_through_from (nothing) to k_skin_through_to (all).
+static const float k_skin_through_from = 0.75;
+static const float k_skin_through_to = 0.9;
 float through_share(float texel) {
-    return saturate((texel - k_skin_through_from) / (k_skin_through_to - k_skin_through_from));
+    const float t = saturate((texel - k_skin_through_from) / (k_skin_through_to - k_skin_through_from));
+    return t * t;
 }
 
 // Light through thin skin from a light in direction `l` (unit) whose light
@@ -1660,11 +1672,10 @@ float3 through_skin(float3 base, float3 n, float3 l, float3 light, float thickne
         return float3(0.0, 0.0, 0.0);
     }
     if (through.w >= 0.0) {
-        // (Only the side facing away from the light, as Character Creator's own: max(0, -n.l).
-        // Wrapped past the terminator, as the profile is, the map lit the whole back of a
-        // backlit hand to its knuckles; the owner's PC, 2026-12-24.)
+        // (Only the side facing away from the light: lit past the terminator too, the map lit
+        // the whole back of a backlit hand to its knuckles; the owner's PC, 2026-12-24.)
         const float open = 1.0 - smoothstep(through.z, 2.0 * through.z, thickness);
-        return k_skin_through_tint * base * (through.w * open * saturate(-dot(n, l)) / k_pi) * light;
+        return k_skin_through_tint * base * (through.w * open * smoothstep(k_skin_through_edge, k_skin_through_side, -dot(n, l)) / k_pi) * light;
     }
     return skin_transmittance(max(thickness, through.z) * through.y) * base * (saturate(0.3 - dot(n, l)) / k_pi) * light;
 }
@@ -2017,6 +2028,39 @@ static bool g_bounce_pass = false;
 // no shadows: the sun's shadows read from cs_sun's, no soft lookup in the shader at all (a constant
 // once inlined).
 static bool g_lean = false;
+// How much of a glass surface decals cover (a crack, soot, paint): shade_surface's, for ps_glass.
+static float g_glass_covered = 0.0;
+// Set by ps_mirror, a mirrored view's shading (Renderer::shade_mirror): what it leaves out is left
+// out of the shader too, not only skipped (constants once inlined).
+static bool g_mirror = false;
+
+// The extras and the sky a mirrored view is shaded with: what goes by the frame's own pixels is off.
+// (Off in what shade_mirror hands over as well: turn one on again in both.)
+Extras of_view(Extras e) {
+    if (!g_mirror) return e;
+    e.far_on = 0u;
+    e.reflect_on = 0u;
+    e.ao_on = 0u;
+    e.contact_on = 0u;
+    e.grass_on = 0u;
+    e.occlusion_on = 0u;
+    e.terrain_on = 0u;
+    e.hair_casters = 0u;
+    e.dust_count = 0u;
+    e.sample_groups = k_no_texture;
+    e.edge_on = 0u;
+    e.planar_on = 0u;
+    return e;
+}
+Sky of_view(Sky s) {
+    if (!g_mirror) return s;
+    s.flags &= ~1u;
+    s.atmosphere &= ~2u;
+    s.fog_light_far = 0.0;
+    s.weather_flags &= ~1u;
+    s.bolt_light = 0.0;
+    return s;
+}
 
 // What cs_sun found for a pixel's own surface: the sun's share on the side towards it, and through
 // from behind. No pass, for want of shadows: all of it.
@@ -2055,7 +2099,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     const bool lit_path = f.debug_view == 0 || lighting_view || far_woods_view || parts_view || shadow_view_on;
     const bool sky_on = lit_path && extras.sky_on != 0u;
     // (Off, the descriptor is the frame's: read, never used.)
-    const Sky sky = load_sky(extras.sky_params, extras.sky_params_offset);
+    const Sky sky = of_view(load_sky(extras.sky_params, extras.sky_params_offset));
     const float2 pixel_ndc = float2((position.x / f.width) * 2.0 - 1.0, 1.0 - (position.y / f.height) * 2.0);
     const float3 view_dir = normalize(f.ray_x.xyz * pixel_ndc.x + f.ray_y.xyz * pixel_ndc.y + f.ray_z.xyz);
     VoxelWorld w;
@@ -2087,8 +2131,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                 const float3 world = dir * t;
                 const float3 vn = seen_normal(packed, dir);
                 const float far_pixel = t * 2.0 / max(f.p11 * f.height, 1e-6);
-                // (The lean shading's 4 taps: a far wood's shadows are coarse texels already.)
-                float sun = sun_visibility(extras.shadows, world, vn, f.sun_direction.xyz, far_pixel * shown_pixels(f), !g_lean, !g_lean);
+                // (4 taps: a far wood's shadows are coarse texels already.)
+                float sun = sun_visibility(extras.shadows, world, vn, f.sun_direction.xyz, far_pixel * shown_pixels(f), false, false);
                 if (sky_on) {
                     sun *= cloud_shadow(sky, world);
                 }
@@ -2361,25 +2405,46 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     const float pixel_size = eye_distance * 2.0 / max(f.p11 * f.height, 1e-6);
     float decal_wet;
     float decal_sun; // the sun a hole decal's own walls let in
-    apply_decals(push.decals, push.decal_offset, push.tile_offset, push.entry_offset, push.tile_columns,
-                 push.tile_rows, pixel, world, from_eye, n, pixel_size, base, rough, metal, emissive,
-                 f.sun_direction.xyz, decal_wet, decal_sun);
+    float decal_covers;
+    apply_decals(push.decals, push.decal_offset, push.tile_offset, push.entry_offset, g_mirror ? 0u : push.tile_columns,
+                 g_mirror ? 0u : push.tile_rows, pixel, world, from_eye, n, pixel_size, base, rough, metal, emissive,
+                 f.sun_direction.xyz, decal_wet, decal_sun, decal_covers);
+    const float3 on_glass = base; // (what is stamped on it, by its share: glass has no colour of its own)
+    if (glass) g_glass_covered = decal_covers;
     // The water beside it: the ground under it and in a band over its edge wet (shore_wet; by what the
     // ground is, as any wet: porous earth and sand darken, rock and what is smooth gloss).
     // (Under the water it is soaked, not filmed: darker by its pores, its gloss left to the water over it.)
+    float unglazed = rough;
     if (!lighting_view) {
         const bool ground = (material_flags & (k_material_skin | k_material_eye | k_material_hair_cards | k_material_blades)) == 0u &&
                             !lobes.hair;
-        const float2 shore = shore_wet(extras, world, ground);
+        const float3 shore = shore_wet(extras, world, ground);
         // (Darker by all of it, film and soak together: wet_surface darkens by the film again, taken out here.)
         const float porous = saturate(rough * 1.3) * (1.0 - saturate(metal));
         base *= lerp(1.0, 0.45, (shore.x + shore.y) * porous) / lerp(1.0, 0.45, shore.x * porous);
-        decal_wet = max(decal_wet, shore.x);
+        float film = shore.x;
+        unglazed = rough;
+        // In a frost (as far as the water itself has frozen) what the water left on its banks is ice: a pale,
+        // slick glaze over the ground, broken up by patches the spray never reached.
+        const float frost = sky_on ? saturate(3.0 * max(sky.ice, sky.sea_ice)) : 0.0;
+        [branch] if (frost > 0.0 && shore.z > 0.0) {
+            const float2 place = sky.place + world.xz;
+            // (Finer than the pixel lies on the ground: the noise's mean.)
+            const float lies = pixel_size / max(abs(dot(surface_n, from_eye)) / max(eye_distance, 1e-6), 0.02);
+            const float patchy = 0.5 + (weather_noise(place, 0.5, 71u) - 0.5) * 0.6 * saturate(2.0 - lies / 0.25) +
+                                 (weather_noise(place, 0.125, 72u) - 0.5) * 0.4 * saturate(2.0 - lies / 0.0625);
+            const float glaze = frost * smoothstep(0.35, 0.6, 1.5 * sqrt(shore.z) - patchy) * saturate(surface_n.y * 2.0);
+            base = lerp(base, float3(0.55, 0.64, 0.70) * (0.75 + 0.5 * patchy), 0.75 * glaze);
+            rough = lerp(rough, 0.16 + 0.25 * patchy, glaze);
+            metal *= 1.0 - glaze;
+            film *= 1.0 - glaze;
+        }
+        decal_wet = max(decal_wet, film);
     }
     // Voxel cones follow the dry surface: rain makes all open ground glossy,
     // and a cone on every wet pixel would cost the frame what a storm must
     // not (the wet gloss shows in the screen's reflections and the sky's).
-    const float dry_rough = rough;
+    const float dry_rough = unglazed; // (nor on a frozen shore's glaze)
     if (sky_on && !lighting_view) {
         // wet (the rain's or a wet decal's), puddles, snow
         const float across_ground = pixel_size / max(abs(dot(surface_n, from_eye)) / max(eye_distance, 1e-6), 0.1);
@@ -2394,8 +2459,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
         wet_surface(decal_wet, base, rough, metal);
     }
     if (glass) {
-        // (Wet or snowed on, still its gloss alone: no colour of its own.)
-        base = float3(0.0, 0.0, 0.0);
+        // (Wet or snowed on, still its gloss alone, and what is stamped on it.)
+        base = on_glass;
         metal = 0.0;
     }
     if (lighting_view) {
@@ -2433,7 +2498,8 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
     const float steepest = (material_flags & k_material_skin) != 0u ? lerp(4.0, 16.0, skin_grows) : 4.0;
     float sun = sun_lent.sun;
     float3 shadow_seen = sun_lent.seen;
-    if (!same_face) {
+    float from_behind_sun = 1.0; // (the sun's share through a thin surface from behind; not where g_lean)
+    if (!same_face || !g_lean) {
         // (An edge pixel's other surfaces, a share of a pixel each: 4 taps, not 16. Under trees most
         // pixels are edges: the owner's PC at 4K, 2026-12-12, multisampling a third of the shading pass.)
         // (The own surface's from its pass, cs_sun, in the lean shading (g_lean), which holds no
@@ -2442,11 +2508,26 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
             sun = own ? sun_from_pass(extras, pixel).x
                       : sun_visibility(extras.shadows, s.shadow_world, sun_side, f.sun_direction.xyz,
                                        pixel_size * shown_pixels(f), false, false, steepest);
+            shadow_seen = f.debug_view == k_view_shadow_filter ? g_shadow_filter : g_shadow_search; // (this lookup's)
         } else {
-            sun = sun_visibility(extras.shadows, s.shadow_world, sun_side, f.sun_direction.xyz,
-                                 pixel_size * shown_pixels(f), (!leaf || blade) && own, own || lobes.hair, steepest);
+            // The side towards the sun, then through a thin surface from behind (where its light is
+            // used, below): one soft lookup in the shader, gone round twice. Each copy of it is about a
+            // tenth of the whole, and with three the software GPU the tests draw on lost its
+            // device (0x887A0005) over a mirror's shading.
+            const bool through_thin = translucency > 0.0 && !leaf && !lobes.hair && dot(n, f.sun_direction.xyz) < 0.0;
+            [loop] for (uint side = same_face ? 1u : 0u; side < (through_thin ? 2u : 1u); ++side) {
+                const bool behind = side == 1u;
+                const float seen = sun_visibility(extras.shadows, s.shadow_world, behind ? -surface_n : sun_side,
+                                                  f.sun_direction.xyz, pixel_size * shown_pixels(f),
+                                                  (behind || !leaf || blade) && own, own || (lobes.hair && !behind), steepest);
+                if (behind) {
+                    from_behind_sun = seen;
+                } else {
+                    sun = seen;
+                    shadow_seen = f.debug_view == k_view_shadow_filter ? g_shadow_filter : g_shadow_search; // (this lookup's)
+                }
+            }
         }
-        shadow_seen = f.debug_view == k_view_shadow_filter ? g_shadow_filter : g_shadow_search; // (this lookup's)
     }
     if (own) {
         sun_lent.n = surface_n;
@@ -2669,8 +2750,7 @@ Shaded shade_surface(Frame f, Extras extras, float4 position, uint2 vis, Hit s, 
                                 : g_lean ? (own ? sun_from_pass(extras, pixel).y
                                                 : sun_visibility(extras.shadows, s.shadow_world, -surface_n, f.sun_direction.xyz,
                                                                  pixel_size * shown_pixels(f), false, false, steepest)) * clouds
-                                : sun_visibility(extras.shadows, s.shadow_world, -surface_n, f.sun_direction.xyz, pixel_size * shown_pixels(f),
-                                                 true, true, steepest) * clouds;
+                                : from_behind_sun * clouds;
             color += base * ((1.0 - saturate(metal)) * translucency * back * shine / k_pi) * f.sun_light.rgb;
         }
     }
@@ -2764,7 +2844,7 @@ Shaded shade_pixel(float4 position, bool spread) {
     const uint2 pixel = uint2(position.xy);
     const uint2 vis = read_texture_uint2(push.vis).Load(int3(int2(pixel), 0));
     const Frame f = load_frame(push.frame, push.frame_offset);
-    const Extras extras = load_extras(push.extras, push.extras_offset);
+    const Extras extras = of_view(load_extras(push.extras, push.extras_offset));
     Hit s = no_hit();
     if (vis.x != 0u) {
         s = surface_at(f, extras, position, vis);
@@ -2801,8 +2881,10 @@ Shaded shade_pixel(float4 position, bool spread) {
     // One surface a turn, the own one first. A loop, so that the shading is
     // in the shader once: written out for each it multiplied the pixel
     // shaders, and with them the time a driver takes to make their pipelines.
-    // (Skin on an edge keeps its light where it lands: a share of a pixel
-    // cannot be set aside and spread.)
+    // (The own surface's skin light is set aside to spread on an edge too, whole, its share
+    // of the pixel in the radiance's alpha for subsurface.slang; the others' stays where it
+    // lands. Left where it landed, the pixels along the rim of a backlit ear, unlit
+    // themselves, drew a dotted black line through the light spread round them.)
     Shaded o = plain_output(float3(0.0, 0.0, 0.0));
     Mixed m;
     m.lit = float3(0.0, 0.0, 0.0);
@@ -2842,9 +2924,11 @@ Shaded shade_pixel(float4 position, bool spread) {
             share = float(group_samples(groups, turn - 1u)) / float(listed);
         }
         const bool own = turn == 0u;
-        const Shaded shaded = shade_surface(f, extras, through, v, h, change, own && spread && groups == 0u, own, beside, lent, lendable, sun_lent);
+        const Shaded shaded = shade_surface(f, extras, through, v, h, change, own && spread, own, beside, lent, lendable, sun_lent);
         if (groups != 0u) {
-            const float weight = mix_in(m, f, shaded.radiance, share);
+            // (With what it set aside: it counts by all its light.)
+            const float4 whole = float4(shaded.radiance.rgb + shaded.subsurface.rgb, shaded.radiance.a);
+            const float weight = mix_in(m, f, whole, share);
             if (own) {
                 own_weight = weight;
                 own_share = share;
@@ -2873,7 +2957,10 @@ Shaded shade_pixel(float4 position, bool spread) {
         // The own surface's part of the whole: its screen reflection, which
         // reflect.slang adds, counts for as much.
         const float part = lerp(own_weight / max(m.lit_weight, 1.0e-6), own_share, plainly);
-        o.radiance = float4(light, 1.0);
+        // (Its light set aside comes back spread, times its part: over a half in the alpha, lit
+        // still. 1 where nothing was set aside.)
+        o.radiance = float4(max(light - o.subsurface.rgb * part, float3(0.0, 0.0, 0.0)),
+                            o.subsurface.a > 0.0 ? 0.5 + 0.5 * saturate(part) : 1.0);
         const uint3 q = uint3(round(float3(o.gloss.x & 1023u, (o.gloss.x >> 10u) & 1023u, (o.gloss.x >> 20u) & 1023u) * part));
         o.gloss.x = q.x | (q.y << 10u) | (q.z << 20u);
         return o;
@@ -2969,6 +3056,13 @@ Output ps_main_lean(float4 position : SV_Position) {
 [shader("pixel")]
 float4 ps_direct_lean(float4 position : SV_Position) : SV_Target {
     g_lean = true;
+    return shade_pixel(position, false).radiance;
+}
+
+// A mirrored view's (Renderer::shade_mirror): it has no sun pass of its own, so its shadows are looked up here.
+[shader("pixel")]
+float4 ps_mirror(float4 position : SV_Position) : SV_Target {
+    g_mirror = true;
     return shade_pixel(position, false).radiance;
 }
 
@@ -3075,7 +3169,7 @@ float4 ps_glass(float4 position : SV_Position) : SV_Target {
     bool lendable = false;
     SunLent sun_lent = no_sun_lent();
     const Shaded own = shade_surface(f, extras, position, vis, s, 0.0, false, true, false, lent, lendable, sun_lent);
-    const float3 shown = own.radiance.rgb + max(through - air, float3(0.0, 0.0, 0.0)) * tint * (1.0 - fresnel);
+    const float3 shown = own.radiance.rgb + max(through - air, float3(0.0, 0.0, 0.0)) * tint * ((1.0 - fresnel) * (1.0 - g_glass_covered));
     return float4(min(shown, float3(60000.0, 60000.0, 60000.0)), 1.0);
 }
 
