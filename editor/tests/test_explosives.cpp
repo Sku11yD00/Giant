@@ -273,5 +273,5 @@ GIANT_TEST("explosives: bad numbers are refused, no more than the most, and a hu
         f.frames(1);
     }
     std::printf("  256 charges in a town of 16: worst frame of blasts %.1f ms, %llu went off\n", worst, static_cast<unsigned long long>(f.explosives.blasts()));
-    GIANT_CHECK(f.explosives.blasts() == Explosives::k_most_charges && (!giant::test::k_timed || worst < 60.0));
+    GIANT_CHECK(f.explosives.blasts() == Explosives::k_most_charges && giant::test::in_time(worst < 60.0));
 }

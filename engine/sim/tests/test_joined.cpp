@@ -592,7 +592,7 @@ GIANT_TEST("joined: what a terrace of nearly 4,000 pieces costs to join, and eac
     std::sort(after.begin(), after.end());
     std::sort(frames.begin(), frames.end());
     std::printf("  joined in %.1f ms; a blow %.1f ms (worst %.1f); a frame %.1f ms (worst %.1f)\n", first, after[20], after.back(), frames[20], frames.back());
-    GIANT_CHECK((!giant::test::k_timed || (first < 400.0 && after[20] < 100.0)));
+    GIANT_CHECK(giant::test::in_time(first < 400.0 && after[20] < 100.0));
 }
 
 GIANT_TEST("joined: a storm of blows and edits leaves every placement with a body or its pieces, and nothing behind") {
@@ -812,7 +812,7 @@ GIANT_TEST("joined: a wall dragged about for minutes beside a broken building co
         if (i % 10 == 9) GIANT_CHECK(t.follow.stats().joined == a.size());
     }
     std::printf("  %.1f ms the first hundred moves, %.1f the last\n", worst[0], worst[1]);
-    GIANT_CHECK((!giant::test::k_timed || worst[1] < 2.0 * worst[0] + 20.0));
+    GIANT_CHECK(giant::test::in_time(worst[1] < 2.0 * worst[0] + 20.0));
     GIANT_CHECK(t.down(a) == was && t.follow.stats().refused == 0);
     // All of its ground storey out: nothing is held up by where the wall was.
     std::vector<EntityId> ground;
