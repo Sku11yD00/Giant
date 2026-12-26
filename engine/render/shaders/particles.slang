@@ -67,8 +67,12 @@ static const uint k_style_streak = 1u;
 static const uint k_style_lit = 2u;
 static const uint k_style_usable = 4u;
 static const uint k_style_wisp = 8u;
+static const uint k_style_flame = 16u;
+static const uint k_style_fireball = 32u;
 static const float k_fade_in = 0.1;           // the share of its life it fades in over
 static const float k_near_fade = 0.5;         // metres from the camera over which it fades out
+static const float k_flame_tall = 1.1;      // a flame: this much taller than its width, each way
+static const float k_flame_brightest = 1.9; // a flame's light as exposed, at most
 
 struct Particle {
     float3 position; // at birth, relative to the anchor
@@ -190,7 +194,8 @@ struct ParticleDrawn {
     float soft;
     uint seed;
     float view_z;
-    uint streak; // 1: drawn as a streak (a capsule), even when not moving; 2: a wisp (a torn puff)
+    uint streak; // 1: drawn as a streak (a capsule), even when not moving; 2: a wisp (a torn puff); 3: a flame; 4: a ball of fire (both: and over 8 bits up, 0 to 255: ParticleVaryings::own_light)
+    float age;   // seconds: a flame's licks run up it
 };
 
 ParticleDrawn none() {
@@ -204,6 +209,7 @@ ParticleDrawn none() {
     d.seed = 0u;
     d.view_z = 0.0;
     d.streak = 0u;
+    d.age = 0.0;
     return d;
 }
 
@@ -211,14 +217,14 @@ void store_drawn(RWByteAddressBuffer b, uint at, ParticleDrawn d) {
     b.Store4(at, asuint(float4(d.center, d.size)));
     b.Store4(at + 16u, asuint(float4(d.light, d.opacity)));
     b.Store4(at + 32u, asuint(float4(d.axis, d.soft)));
-    b.Store4(at + 48u, uint4(d.seed, asuint(d.view_z), d.streak, 0u));
+    b.Store4(at + 48u, uint4(d.seed, asuint(d.view_z), d.streak, asuint(d.age)));
 }
 
 ParticleDrawn load_drawn(ByteAddressBuffer b, uint at) {
     const float4 a = asfloat(b.Load4(at));
     const float4 c = asfloat(b.Load4(at + 16u));
     const float4 e = asfloat(b.Load4(at + 32u));
-    const uint3 g = b.Load3(at + 48u);
+    const uint4 g = b.Load4(at + 48u);
     ParticleDrawn d;
     d.center = a.xyz;
     d.size = a.w;
@@ -229,6 +235,7 @@ ParticleDrawn load_drawn(ByteAddressBuffer b, uint at) {
     d.seed = g.x;
     d.view_z = asfloat(g.y);
     d.streak = g.z;
+    d.age = asfloat(g.w);
     return d;
 }
 
@@ -275,7 +282,13 @@ void cs_prepare(uint3 id : SV_DispatchThreadID) {
     const float size = 0.5 * lerp(s.size_start, s.size_end, a) * p.size;
     const float opacity = lerp(s.opacity_start, s.opacity_end, a) * saturate(a / k_fade_in);
     // In view (a ball as big as it, and its streak), else not drawn.
-    const float3 axis = (s.flags & k_style_streak) != 0u ? velocity * (0.5 / 60.0) : float3(0.0, 0.0, 0.0);
+    float3 axis = (s.flags & k_style_streak) != 0u ? velocity * (0.5 / 60.0) : float3(0.0, 0.0, 0.0);
+    if ((s.flags & k_style_flame) != 0u) {
+        // A tongue twice as tall as it is wide, the way it goes (still: up).
+        axis = safe_normalize(velocity, float3(0.0, 1.0, 0.0)) * (size * k_flame_tall);
+        // (It stands on where it is, its foot there: not its middle.)
+        center += axis * (0.8 * (1.0 + k_flame_tall) / k_flame_tall);
+    }
     const float reach = size + length(axis);
     const float view_z = -dot(f.view_rows[2].xyz, center);
     bool seen = size > 0.0 && opacity > 0.0 && view_z + reach > f.near_plane;
@@ -294,6 +307,9 @@ void cs_prepare(uint3 id : SV_DispatchThreadID) {
     const uint2 pixel = uint2(min(position, float2(f.width, f.height) - 1.0));
     const float3 color = lerp(s.color_start, s.color_end, a);
     float3 light = s.emissive * lerp(1.0, s.emissive_end, a);
+    // (A ball of fire cools faster than it goes: its last third is smoke, lit as any.)
+    if ((s.flags & k_style_fireball) != 0u) light *= (1.0 - a) * (1.0 - a);
+    const float own = max(light.r, max(light.g, light.b));
     const bool have = push.extras_on != 0u;
     // (Without, the frame's descriptor: read, never used.)
     const Extras e = load_extras(have ? push.extras : push.frame, have ? push.extras_offset : 0u);
@@ -339,15 +355,18 @@ void cs_prepare(uint3 id : SV_DispatchThreadID) {
         light += color * lit;
     }
     // The air between it and the camera, as over a surface there.
+    float clear = 1.0; // the share of it that comes through
     if (sky_on) {
         float through;
         // (The drops in front lit as round it: the sun's shadow, the lamps.)
         light = have ? under_sky_lit(sky, e, f, light, v, distance, pixel, through, false)
                      : under_sky(sky, light, v, distance, pixel, through, false);
+        clear *= through;
     }
     if (have) {
         float through = 1.0;
         light = apply_dust(e, f, light, v, distance, through);
+        clear *= through;
     }
     ParticleDrawn d;
     d.center = center;
@@ -358,7 +377,13 @@ void cs_prepare(uint3 id : SV_DispatchThreadID) {
     d.soft = s.soft;
     d.seed = seed;
     d.view_z = view_z;
-    d.streak = (s.flags & k_style_streak) != 0u ? 1u : ((s.flags & k_style_wisp) != 0u ? 2u : 0u);
+    d.streak = (s.flags & k_style_streak) != 0u ? 1u : ((s.flags & k_style_wisp) != 0u ? 2u : ((s.flags & k_style_flame) != 0u ? 3u : ((s.flags & k_style_fireball) != 0u ? 4u : 0u)));
+    d.age = d.streak == 4u ? a : age;
+    if (d.streak >= 3u) {
+        // How much of what is seen is its own light, not what lights it or the air's before it (which keep their colour).
+        const float seen_light = max(light.r, max(light.g, light.b));
+        d.streak |= uint(saturate(own * clear / max(seen_light, 1e-6)) * 255.0 + 0.5) << 8;
+    }
     store_drawn(out_buffer, out_at, d);
 }
 
@@ -366,7 +391,9 @@ struct ParticleVaryings {
     float4 position : SV_Position;
     float2 uv : UV;          // across the quad: -1 to 1 (a streak: x past 1 along its length)
     nointerpolation float body : BODY;   // a streak: its length's half over its size (0: not moving as seen)
-    nointerpolation uint streak : STREAK; // 1: a streak (no lumps); 2: a wisp (torn by its lumps)
+    nointerpolation uint streak : STREAK; // 1: a streak (no lumps); 2: a wisp (torn by its lumps); 3: a flame; 4: a ball of fire
+    nointerpolation float age : AGE;             // seconds (a ball of fire: the share of its life)
+    nointerpolation float own_light : OWN_LIGHT; // a flame, a ball of fire: the share of its light that is its own, not the air's
     nointerpolation float4 light : LIGHT; // rgb: its light, a: opacity
     nointerpolation float soft : SOFT;
     nointerpolation uint seed : SEED;
@@ -388,7 +415,9 @@ ParticleVaryings vs_main(uint vertex_id : SV_VertexID) {
     const float angle = 6.2831853 * unit(mix(d.seed));
     o.own = float4(cos(angle), sin(angle), float2(unit(mix(d.seed + 7u)), unit(mix(d.seed + 13u))) * 17.0);
     o.body = 0.0;
-    o.streak = d.streak;
+    o.streak = d.streak & 0xffu;
+    o.own_light = float(d.streak >> 8) / 255.0;
+    o.age = d.age;
     o.uv = corner;
     if (!(d.size > 0.0)) {
         o.position = float4(0.0, 0.0, 0.0, 0.0); // (all corners at one point: nothing drawn)
@@ -437,6 +466,72 @@ struct Sums {
     float4 reveal : SV_Target1; // r: opacity (the blend keeps what shows through)
 };
 
+// McGuire and Bavoil's weight by depth (their equation 9): nearer
+// counts for more where layers overlap.
+float depth_weight(float view_z) {
+    const float z = max(view_z, 1e-3);
+    const float zw = z / 5.0;
+    const float zf = z / 200.0;
+    return clamp(10.0 / (1e-5 + zw * zw + zf * zf * zf * zf * zf * zf), 1e-2, 3e3);
+}
+
+// What fire of the light `light` gives off at `heat` (0: its rim, about to go out; 1: its core), as shares of
+// it: deep orange, orange, then yellow going white, each its own brightness, so that the core stands out of the
+// rest. Never so bright as shown that all of it is white: a fire at night keeps its colour, as the eye sees it.
+float3 fire_glow(float heat, float3 light, float own_light, float exposure) {
+    const float3 rim = float3(0.2, 0.052, 0.04);
+    const float3 middle = float3(0.48, 0.28, 0.22);
+    const float3 core = float3(1.0, 1.24, 4.2);
+    const float3 glow = lerp(lerp(rim, middle, smoothstep(0.0, 0.5, heat)), core, smoothstep(0.45, 1.0, heat));
+    const float peak = max(light.r, max(light.g, light.b)) * own_light * exposure;
+    return glow * min(1.0, k_flame_brightest / max(peak, 1e-6));
+}
+
+// A tongue of flame: wide low down and narrowing upward, its outline eaten into by noise it
+// leaves behind as it rises, more the higher; its core yellow going white, its rim and tip deep orange.
+Sums flame(ParticleVaryings i, Frame f, float scene_z) {
+    Sums o;
+    o.accum = float4(0.0, 0.0, 0.0, 0.0);
+    o.reveal = float4(0.0, 0.0, 0.0, 0.0);
+    const float texel = fwidth(i.uv.y); // (before anything leaves: neighbours' differences)
+    const float behind = scene_z - i.view_z;
+    const float soft = i.soft > 0.0 ? saturate(behind / i.soft) : (behind > 0.0 ? 1.0 : 0.0);
+    const float room = i.light.a * soft * saturate((i.view_z - f.near_plane) / k_near_fade);
+    if (!(room >= 1.0 / 512.0)) {
+        discard;
+        return o;
+    }
+    const float tall = saturate(i.body / k_flame_tall * 1.5); // seen from the side 1, along its length (from over it) 0
+    // 0 at its foot, 1 at its tip; along its length it has neither, only its middle.
+    const float t = lerp(0.3, saturate(0.5 * (i.uv.x / (1.0 + i.body) + 1.0)), tall);
+    const float up = i.uv.x - i.age * 1.6;
+    const float bend = (lumps(float2(i.own.z, up * 1.1 + i.own.w), i.seed).x - 0.5) * 1.1 * t;
+    const float wide = lumps(float2((i.uv.y + bend) * 1.7 + i.own.z, up + i.own.w), i.seed + 3u).x;
+    // (The finer noise fades to its mean as it gets small on screen, as a puff's.)
+    const float seen = saturate(2.0 - texel * 7.8);
+    const float fine = seen > 0.0 ? lerp(0.5, lumps(float2(i.uv.y * 3.9 + i.own.w, up * 2.1 + i.own.z), i.seed + 31u).x, seen) : 0.5;
+    const float curls = 0.62 * wide + 0.38 * fine - 0.5;
+    const float half_wide = 0.8 * sqrt(saturate(t / 0.22)) * (1.0 - 0.75 * t);
+    const float off = lerp(length(i.uv), abs(i.uv.y + bend), tall);
+    const float edge = half_wide - off + curls * (0.5 + 1.1 * t);
+    const float thick = (0.35 * smoothstep(0.0, 0.12, edge) + 0.65 * smoothstep(0.0, 0.6, edge)) *
+                        (1.0 - smoothstep(0.7, 1.0, t)) * smoothstep(0.0, 0.12, t) *
+                        smoothstep(0.0, 0.1, 1.0 - lerp(length(i.uv), abs(i.uv.y), tall)); // (never cut off flat at its quad's sides)
+    const float alpha = saturate(room * thick * 0.85);
+    if (alpha < 1.0 / 512.0) {
+        discard;
+        return o;
+    }
+    const float heat = saturate(edge * 1.6) * (1.0 - 0.55 * t);
+    const float3 own = fire_glow(heat, i.light.rgb, i.own_light, f.exposure);
+    const float3 light = i.light.rgb * lerp(float3(1.0, 1.0, 1.0), own, i.own_light);
+    // (The hottest of what overlaps shows the most.)
+    const float w = depth_weight(i.view_z) * (0.08 + 4.0 * heat * heat * heat);
+    o.accum = float4(min(light, float3(60000.0, 60000.0, 60000.0)) * alpha, alpha) * w;
+    o.reveal = float4(alpha, alpha, alpha, alpha);
+    return o;
+}
+
 Sums ps_main(ParticleVaryings i) {
     const Frame f = load_frame(push.frame, push.frame_offset);
     // The scene's depth at the full-size pixel standing for this one
@@ -444,12 +539,17 @@ Sums ps_main(ParticleVaryings i) {
     const int2 full = int2(i.position.xy) * 2;
     const float d = read_texture_float(push.depth).Load(int3(full, 0));
     const float scene_z = d > 0.0 ? f.near_plane / d : 3.0e38;
+    if (i.streak == 3u) {
+        return flame(i, f, scene_z);
+    }
     // Shape: round (a streak: a capsule along its length).
     const float along = max(abs(i.uv.x) - i.body, 0.0);
     const float r2 = along * along + i.uv.y * i.uv.y;
     const float body = saturate(1.0 - r2);
     float shape = body * body;
     float shade = 1.0;
+    float3 glow = float3(1.0, 1.0, 1.0);
+    float more = 1.0; // it counts so much more where several overlap
     // (Its size on screen, taken before anything leaves: neighbours' differences.)
     const float texel = fwidth(i.uv.y);
     const bool wisp = i.streak == 2u;
@@ -460,6 +560,7 @@ Sums ps_main(ParticleVaryings i) {
     // (Nothing worked out where even its thickest would not show: behind the scene, faded out, past its rim.)
     const float most = i.streak == 1u ? shape
                        : wisp         ? smoothstep(0.0, 0.5, body)
+         : i.streak == 4u ? smoothstep(0.0, 0.22, body + 0.33) * smoothstep(0.0, 0.15, body)
                                       : saturate(body + 0.4) * smoothstep(0.0, 0.6, body) * 0.8;
     Sums o;
     o.accum = float4(0.0, 0.0, 0.0, 0.0);
@@ -484,20 +585,24 @@ Sums ps_main(ParticleVaryings i) {
         shape = wisp ? saturate((body * 1.25 - 0.7 + curls * 2.6) * 1.6) * smoothstep(0.0, 0.5, body)
                      : saturate(body - 0.2 + curls * 1.2) * smoothstep(0.0, 0.6, body) * 0.8;
         shade = 1.0 + (wisp ? 1.4 : 1.0) * curls;
+        if (i.streak == 4u) {
+            // A ball of fire: thick to its rim, glowing out of its folds and dark over its billows, darker as
+            // it cools until it is smoke.
+            shape = smoothstep(0.0, 0.22, body - 0.12 + curls * 0.9) * smoothstep(0.0, 0.15, body);
+            const float heat = saturate(0.35 + 0.75 * body + 2.6 * curls - 1.15 * i.age);
+            glow = lerp(float3(1.0, 1.0, 1.0), fire_glow(heat, i.light.rgb, i.own_light, f.exposure), i.own_light);
+            shade = lerp(shade, 1.0, i.own_light);
+            more = 0.15 + 3.0 * heat * heat;
+        }
     }
     const float alpha = saturate(room * shape);
     if (alpha < 1.0 / 512.0) {
         discard;
         return o;
     }
-    // McGuire and Bavoil's weight by depth (their equation 9): nearer
-    // counts for more where layers overlap.
-    const float z = max(i.view_z, 1e-3);
-    const float zw = z / 5.0;
-    const float zf = z / 200.0;
-    const float w = clamp(10.0 / (1e-5 + zw * zw + zf * zf * zf * zf * zf * zf), 1e-2, 3e3);
+    const float w = depth_weight(i.view_z) * more;
     // (Kept finite: the sums are 32-bit, the light as lit_output keeps it.)
-    o.accum = float4(min(i.light.rgb * shade, float3(60000.0, 60000.0, 60000.0)) * alpha, alpha) * w;
+    o.accum = float4(min(i.light.rgb * glow * shade, float3(60000.0, 60000.0, 60000.0)) * alpha, alpha) * w;
     o.reveal = float4(alpha, alpha, alpha, alpha);
     return o;
 }

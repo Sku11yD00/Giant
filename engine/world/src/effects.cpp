@@ -62,24 +62,25 @@ std::vector<ParticleLook> make_looks() {
         out.push_back(l);
     }
     {
-        ParticleLook l = look("fire"); // flames: bright, short-lived, shrinking as they rise
-        l.life_min = 0.5f;
+        ParticleLook l = look("fire"); // flames: licking tongues, short-lived, shrinking as they rise
+        l.form = ParticleForm::flame;
+        l.life_min = 0.45f;
         l.life_max = 1.0f;
         l.size_start = 0.5f;
-        l.size_end = 0.15f;
+        l.size_end = 0.22f;
         l.color_start = {0.1f, 0.06f, 0.03f};
         l.color_end = {0.05f, 0.05f, 0.05f};
-        l.opacity_start = 0.9f;
+        l.opacity_start = 1.0f;
         l.opacity_end = 0.0f;
-        l.emissive = {8.0f, 3.0f, 0.6f};
-        l.emissive_end = 0.1f;
+        l.emissive = {3.0f, 1.4f, 0.12f};
+        l.emissive_end = 0.75f;
         l.gravity = 0.0f;
-        l.buoyancy = 3.0f;
+        l.buoyancy = 5.0f;
         l.drag = 2.0f;
         l.wind = 0.5f;
         l.wobble = 0.1f;
         l.lit = false;
-        l.soft = 0.3f;
+        l.soft = 0.12f;
         out.push_back(l);
     }
     {
@@ -292,6 +293,169 @@ std::vector<ParticleLook> make_looks() {
         out.push_back(l);
     }
     {
+        ParticleLook l = look("brick_chips"); // bits of fired clay
+        l.life_min = 1.2f;
+        l.life_max = 2.6f;
+        l.size_start = 0.06f;
+        l.size_end = 0.06f;
+        l.color_start = {0.42f, 0.17f, 0.1f};
+        l.color_end = {0.42f, 0.17f, 0.1f};
+        l.opacity_start = 1.0f;
+        l.opacity_end = 0.0f;
+        l.drag = 0.2f;
+        l.wind = 0.1f;
+        l.form = ParticleForm::streak;
+        l.soft = 0.02f;
+        l.collide = ParticleCollision::bounce;
+        l.bounce = 0.3f;
+        l.friction = 0.5f;
+        out.push_back(l);
+    }
+    {
+        ParticleLook l = look("plaster_chips"); // flakes of plaster and board
+        l.life_min = 1.2f;
+        l.life_max = 2.6f;
+        l.size_start = 0.05f;
+        l.size_end = 0.05f;
+        l.color_start = {0.72f, 0.7f, 0.66f};
+        l.color_end = {0.72f, 0.7f, 0.66f};
+        l.opacity_start = 1.0f;
+        l.opacity_end = 0.0f;
+        l.drag = 0.2f;
+        l.wind = 0.1f;
+        l.form = ParticleForm::streak;
+        l.soft = 0.02f;
+        l.collide = ParticleCollision::bounce;
+        l.bounce = 0.15f;
+        l.friction = 0.5f;
+        out.push_back(l);
+    }
+    {
+        ParticleLook l = look("glass_shards"); // slivers of glass, bright where they catch the light
+        l.life_min = 1.2f;
+        l.life_max = 2.6f;
+        l.size_start = 0.035f;
+        l.size_end = 0.035f;
+        l.color_start = {0.75f, 0.85f, 0.85f};
+        l.color_end = {0.75f, 0.85f, 0.85f};
+        l.opacity_start = 1.0f;
+        l.opacity_end = 0.0f;
+        l.drag = 0.2f;
+        l.wind = 0.1f;
+        l.form = ParticleForm::streak;
+        l.soft = 0.02f;
+        l.collide = ParticleCollision::bounce;
+        l.bounce = 0.35f;
+        l.friction = 0.5f;
+        out.push_back(l);
+    }
+    {
+        ParticleLook l = look("break_dust"); // ground concrete and stone out of an opening crack
+        l.life_min = 1.8f;
+        l.life_max = 4.5f;
+        l.size_start = 0.35f;
+        l.size_end = 2.2f;
+        l.color_start = {0.42f, 0.41f, 0.39f};
+        l.color_end = {0.5f, 0.49f, 0.47f};
+        l.opacity_start = 0.55f;
+        l.opacity_end = 0.0f;
+        l.gravity = 0.03f;
+        l.drag = 2.2f;
+        l.wobble = 0.25f;
+        l.soft = 0.6f;
+        out.push_back(l);
+    }
+    {
+        ParticleLook l = look("brick_dust"); // the same out of brickwork: redder
+        l.life_min = 1.8f;
+        l.life_max = 4.5f;
+        l.size_start = 0.35f;
+        l.size_end = 2.2f;
+        l.color_start = {0.44f, 0.29f, 0.23f};
+        l.color_end = {0.5f, 0.42f, 0.37f};
+        l.opacity_start = 0.55f;
+        l.opacity_end = 0.0f;
+        l.gravity = 0.03f;
+        l.drag = 2.2f;
+        l.wobble = 0.25f;
+        l.soft = 0.6f;
+        out.push_back(l);
+    }
+    {
+        ParticleLook l = look("plaster_dust"); // and out of plaster and drywall: near white
+        l.life_min = 1.8f;
+        l.life_max = 4.5f;
+        l.size_start = 0.35f;
+        l.size_end = 2.2f;
+        l.color_start = {0.68f, 0.67f, 0.64f};
+        l.color_end = {0.7f, 0.69f, 0.67f};
+        l.opacity_start = 0.55f;
+        l.opacity_end = 0.0f;
+        l.gravity = 0.03f;
+        l.drag = 2.2f;
+        l.wobble = 0.25f;
+        l.soft = 0.6f;
+        out.push_back(l);
+    }
+    {
+        ParticleLook l = look("explosion"); // the ball of fire: bright at once, black smoke in a second
+        l.form = ParticleForm::fireball;
+        l.life_min = 0.45f;
+        l.life_max = 1.2f;
+        l.size_start = 0.6f;
+        l.size_end = 1.9f;
+        l.color_start = {0.05f, 0.045f, 0.04f};
+        l.color_end = {0.10f, 0.095f, 0.09f};
+        l.opacity_start = 1.0f;
+        l.opacity_end = 0.0f;
+        l.emissive = {30.0f, 14.0f, 1.2f};
+        l.emissive_end = 0.0f;
+        l.gravity = 0.0f;
+        l.buoyancy = 2.5f;
+        l.drag = 4.0f;
+        l.soft = 0.6f;
+        out.push_back(l);
+    }
+    {
+        // What fills a room (SmokeState): a metre across at birth (its puffs say how big), hardly moving by
+        // itself, since the smoke's own cells carry it. room_dust: the same off broken masonry.
+        ParticleLook l = look("room_smoke");
+        l.life_min = 2.0f;
+        l.life_max = 3.0f;
+        l.size_start = 1.0f;
+        l.size_end = 1.3f;
+        l.color_start = {0.20f, 0.195f, 0.19f};
+        l.color_end = {0.26f, 0.255f, 0.25f};
+        l.opacity_start = 0.4f;
+        l.opacity_end = 0.0f;
+        l.gravity = 0.0f;
+        l.wind = 0.0f;
+        l.wobble = 0.15f;
+        l.soft = 0.8f;
+        out.push_back(l);
+        l.name = "room_dust";
+        l.color_start = {0.50f, 0.47f, 0.43f};
+        l.color_end = {0.56f, 0.53f, 0.49f};
+        l.opacity_start = 0.36f;
+        out.push_back(l);
+    }
+    {
+        ParticleLook l = look("blast_smoke"); // what is left of it: dark, rising, thinning
+        l.life_min = 3.0f;
+        l.life_max = 7.0f;
+        l.size_start = 0.6f;
+        l.size_end = 3.5f;
+        l.color_start = {0.09f, 0.085f, 0.08f};
+        l.color_end = {0.26f, 0.25f, 0.24f};
+        l.opacity_start = 0.6f;
+        l.opacity_end = 0.0f;
+        l.gravity = -0.03f;
+        l.drag = 1.8f;
+        l.wobble = 0.3f;
+        l.soft = 0.8f;
+        out.push_back(l);
+    }
+    {
         ParticleLook l = look("leaves"); // shaken off a falling tree: fluttering down, carried by the wind
         l.life_min = 4.0f;
         l.life_max = 7.0f;
@@ -411,8 +575,40 @@ std::vector<Effect> make_effects() {
         e.size = {0.4f, 0.0f, 0.0f};
         out.push_back({"embers", {e}, 10.0f, {}});
     }
+    for (const char* name : {"room_smoke", "room_dust"}) {
+        Emitter e = emitter(name, 6.0f, 0, 180.0f, 0.0f, 0.15f, false);
+        e.shape = EmitterShape::sphere;
+        e.size = {1.0f, 0.0f, 0.0f};
+        e.size_scale = 1.5f;
+        out.push_back({name, {e}, 10.0f, {}});
+    }
     out.push_back({"debris_chips", {emitter("debris_chips", 0.0f, 24, 60.0f, 2.0f, 6.0f, true)}, 0.0f, {}});
     out.push_back({"splinters", {emitter("splinters", 0.0f, 16, 50.0f, 2.0f, 6.0f, true)}, 0.0f, {}});
+    out.push_back({"brick_chips", {emitter("brick_chips", 0.0f, 24, 60.0f, 2.0f, 6.0f, true)}, 0.0f, {}});
+    out.push_back({"plaster_chips", {emitter("plaster_chips", 0.0f, 20, 60.0f, 1.0f, 4.0f, true)}, 0.0f, {}});
+    out.push_back({"glass_shards", {emitter("glass_shards", 0.0f, 40, 70.0f, 1.5f, 5.0f, true)}, 0.0f, {}});
+    out.push_back({"break_dust", {emitter("break_dust", 0.0f, 10, 90.0f, 0.5f, 2.5f, true)}, 0.0f, {}});
+    out.push_back({"brick_dust", {emitter("brick_dust", 0.0f, 10, 90.0f, 0.5f, 2.5f, true)}, 0.0f, {}});
+    out.push_back({"plaster_dust", {emitter("plaster_dust", 0.0f, 10, 90.0f, 0.5f, 2.5f, true)}, 0.0f, {}});
+    {
+        Effect f{"explosion", {}, 0.0f, {}};
+        Emitter ball = emitter("explosion", 0.0f, 24, 150.0f, 2.0f, 9.0f, false);
+        ball.shape = EmitterShape::sphere;
+        ball.size = {0.3f, 0.0f, 0.0f};
+        Emitter sparks = emitter("sparks", 0.0f, 40, 120.0f, 6.0f, 18.0f, true);
+        Emitter smoke = emitter("blast_smoke", 0.0f, 24, 150.0f, 0.5f, 4.0f, false);
+        smoke.shape = EmitterShape::sphere;
+        smoke.size = {0.5f, 0.0f, 0.0f};
+        f.emitters = {ball, sparks, smoke};
+        f.light.on = true; // the flash
+        out.push_back(f);
+    }
+    {
+        Emitter e = emitter("blast_smoke", 0.0f, 24, 150.0f, 0.5f, 4.0f, false);
+        e.shape = EmitterShape::sphere;
+        e.size = {0.5f, 0.0f, 0.0f};
+        out.push_back({"blast_smoke", {e}, 0.0f, {}});
+    }
     {
         Emitter e = emitter("leaves", 0.0f, 60, 180.0f, 0.5f, 2.0f, true);
         e.shape = EmitterShape::sphere;
@@ -455,13 +651,22 @@ const T* find_named(std::span<const T> scene, std::span<const T> built_in, std::
 } // namespace
 
 const char* to_string(ParticleForm form) {
-    return form == ParticleForm::streak ? "streak" : form == ParticleForm::wisp ? "wisp" : "puff";
+    switch (form) {
+    case ParticleForm::streak: return "streak";
+    case ParticleForm::wisp: return "wisp";
+    case ParticleForm::flame: return "flame";
+    case ParticleForm::fireball: return "fireball";
+    case ParticleForm::puff: break;
+    }
+    return "puff";
 }
 
 std::optional<ParticleForm> particle_form_from_string(std::string_view name) {
     if (name == "puff") return ParticleForm::puff;
     if (name == "streak") return ParticleForm::streak;
     if (name == "wisp") return ParticleForm::wisp;
+    if (name == "flame") return ParticleForm::flame;
+    if (name == "fireball") return ParticleForm::fireball;
     return std::nullopt;
 }
 
@@ -532,9 +737,10 @@ std::optional<std::string> check_particle_look(const ParticleLook& l) {
                    l.collide == ParticleCollision::stick || l.collide == ParticleCollision::die)
                       ? std::string{}
                       : std::string("collide must be none, bounce, stick or die"),
-                  (l.form == ParticleForm::puff || l.form == ParticleForm::streak || l.form == ParticleForm::wisp)
+                  (l.form == ParticleForm::puff || l.form == ParticleForm::streak || l.form == ParticleForm::wisp || l.form == ParticleForm::flame ||
+                   l.form == ParticleForm::fireball)
                       ? std::string{}
-                      : std::string("form must be puff, streak or wisp")});
+                      : std::string("form must be puff, streak, wisp, flame or fireball")});
 }
 
 std::optional<std::string> check_emitter(const Emitter& e) {

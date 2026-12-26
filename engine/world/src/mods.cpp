@@ -827,7 +827,11 @@ bool each_mod_file(World& world, const Each& each) {
                each(m.maps.opacity, where + "maps.opacity") &&
                (!m.skin || (each(m.skin->detail_normal, where + "skin.detail_normal") &&
                             each(m.skin->displacement, where + "skin.displacement") &&
-                            each(m.skin->transmission_map, where + "skin.transmission_map"))) &&
+                            each(m.skin->transmission_map, where + "skin.transmission_map") &&
+                            each(m.skin->shine.mask, where + "skin.shine.mask") &&
+                            each(m.skin->shine.cavity_map, where + "skin.shine.cavity_map") &&
+                            std::all_of(m.skin->shine.areas.begin(), m.skin->shine.areas.end(),
+                                        [&](auto& a) { return each(a.mask, where + "skin.shine.areas.mask"); }))) &&
                (!m.hair_cards || (each(m.hair_cards->flow_map, where + "hair_cards.flow_map") &&
                                   each(m.hair_cards->root_map, where + "hair_cards.root_map") &&
                                   each(m.hair_cards->id_map, where + "hair_cards.id_map")));
@@ -845,13 +849,13 @@ bool each_mod_file(World& world, const Each& each) {
         }
     }
     for (usize i = 0; i < world.kits.size(); ++i) {
-        for (usize p = 0; p < world.kits[i].pieces.size(); ++p) {
-            auto& piece = world.kits[i].pieces[p];
-            const std::string at = "kits[" + std::to_string(i) + "].pieces[" + std::to_string(p) + "].";
-            if (!each(piece.mesh, at + "mesh") || !material(piece.material, at + "material.")) {
-                return false;
-            }
-        }
+        usize p = 0; // (its other cuts' after its own)
+        bool on = true;
+        each_piece(world.kits[i], [&](auto& piece) {
+            const std::string at = "kits[" + std::to_string(i) + "].pieces[" + std::to_string(p++) + "].";
+            on = on && each(piece.mesh, at + "mesh") && material(piece.material, at + "material.");
+        });
+        if (!on) return false;
     }
     return true;
 }
