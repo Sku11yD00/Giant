@@ -1303,11 +1303,12 @@ GIANT_TEST("water meshes: a river meets the still water it ends in by itself, wh
     const auto real = [&](double lo, double hi) { return std::uniform_real_distribution<double>(lo, hi)(rng); };
     const auto drawn = [](const std::vector<world::Water>& water) {
         WaterMeshes m;
-        m.update(water);
+        m.update(water, [](double, double) { return std::optional<double>(-20.0); });
         std::vector<double> places;
         for (const render::WaterVertex& v : m.vertices()) places.insert(places.end(), {v.position.x, v.position.y, v.position.z, static_cast<double>(v.flow_x)});
         return places;
     };
+    const WaterMeshes::Ground deep = [](double, double) { return std::optional<double>(-20.0); };
     usize under = 0, over = 0, hidden = 0;
     for (u32 round = 0; round < 400; ++round) {
         world::Water river;
@@ -1330,7 +1331,7 @@ GIANT_TEST("water meshes: a river meets the still water it ends in by itself, wh
             still.outline.clear();
         }
         const std::vector<world::Water> after{river, still}, before{still, river};
-        const auto met = WaterMeshes::meet_still(after), met_before = WaterMeshes::meet_still(before);
+        const auto met = WaterMeshes::meet_still(after, deep), met_before = WaterMeshes::meet_still(before, deep);
         GIANT_CHECK(met.has_value() == met_before.has_value());
         const float end = river.path.back().level;
         if (std::fabs(end) <= 0.25f || end > WaterMeshes::k_meet_over) {
@@ -1339,9 +1340,9 @@ GIANT_TEST("water meshes: a river meets the still water it ends in by itself, wh
         }
         GIANT_CHECK(met && (*met)[0].path == (*met_before)[1].path && (*met)[1] == still);
         if (!met) continue;
-        GIANT_CHECK(!WaterMeshes::meet_still(*met)); // (and once is enough)
+        GIANT_CHECK(!WaterMeshes::meet_still(*met, deep)); // (and once is enough)
         const world::Water& m = (*met)[0];
-        if (!m.visible) {
+        if (m.path.empty()) {
             GIANT_CHECK(river.path.front().level < 0.05f || (sea && river.path[1].level < 0.05f));
             ++hidden;
             continue;
@@ -1352,14 +1353,74 @@ GIANT_TEST("water meshes: a river meets the still water it ends in by itself, wh
         for (usize i = 0; i < m.path.size(); ++i) {
             never_under = never_under && m.path[i].level >= 0.0f;
             on_its_way = on_its_way && (i == 0 || m.path[i].x > m.path[i - 1].x);
-            if (m.path[i].level > 0.0f) same_above = same_above && m.path[i] == river.path[i];
+            if (m.path[i].level > 0.0f && !(end > 0.0f && i + 2 == m.path.size())) same_above = same_above && m.path[i] == river.path[i]; // (but where it starts down)
         }
         GIANT_CHECK(same_above && never_under && on_its_way);
+        // Into the sea it ends where it came down to it; into the lake it runs on to its own end.
+        const world::RiverPoint last = m.path.back();
+        if (end < 0.0f && sea) {
+            usize k = 0;
+            while (river.path[k].level >= 0.0f) ++k;
+            const world::RiverPoint &a = river.path[k - 1], &b = river.path[k];
+            const double t = static_cast<double>(a.level) / (static_cast<double>(a.level) - b.level);
+            GIANT_CHECK(std::hypot(last.x - (a.x + (b.x - a.x) * t), last.z - (a.z + (b.z - a.z) * t)) < 0.06);
+        } else {
+            GIANT_CHECK(last.x == river.path.back().x && last.z == river.path.back().z);
+        }
         // Drawn just as the same river given those levels by hand is.
         if (round % 8 < 2) GIANT_CHECK(drawn(after) == drawn(*met) && !drawn(after).empty());
     }
     std::printf("    met: %zu ran on under the still water, %zu ended over it, %zu lay all under it\n", under, over, hidden);
     GIANT_CHECK(under > 100 && over > 10 && hidden > 10);
+
+    // One river, by its levels 10 m apart, and what it is given to meet.
+    const auto river_of = [](std::string name, std::vector<float> levels, double z = 0.0) {
+        world::Water r;
+        r.name = std::move(name);
+        r.kind = world::WaterKind::river;
+        r.flow = 1.0f;
+        for (usize i = 0; i < levels.size(); ++i) r.path.push_back({10.0 * static_cast<double>(i), z, 4.0f, levels[i]});
+        return r;
+    };
+    world::Water sea;
+    sea.name = "sea";
+    sea.kind = world::WaterKind::sea;
+    const auto lake_at = [](double x0, double x1, float level) { return lake({{x0, -50}, {x1, -50}, {x1, 50}, {x0, 50}}, level); };
+    // A lake beside its end, a hidden one and a river well over the water: left alone. Of two at its end, the higher.
+    GIANT_CHECK(!WaterMeshes::meet_still(std::vector{river_of("r", {3, 2, -1}), lake_at(25, 60, 0.0f)}, deep));
+    world::Water unseen = lake_at(15, 60, 0.0f);
+    unseen.visible = false;
+    GIANT_CHECK(!WaterMeshes::meet_still(std::vector{river_of("r", {3, 2, -1}), unseen}, deep));
+    GIANT_CHECK(!WaterMeshes::meet_still(std::vector{river_of("r", {5, 4, 3}), lake_at(15, 60, 0.0f), sea}, deep));
+    const auto two = WaterMeshes::meet_still(std::vector{river_of("r", {3, 2, -1}), sea, lake_at(15, 60, 1.0f)}, deep);
+    GIANT_CHECK(two && (*two)[0].path.back().level == 1.0f && (*two)[0].path.size() == 4);
+    // Just over the sea: down to it only where the ground is under it, and never where it ends in another river.
+    const std::vector<world::Water> shore{river_of("r", {3, 2, 0.8f}), sea};
+    GIANT_CHECK(WaterMeshes::meet_still(shore, deep) && !WaterMeshes::meet_still(shore));
+    GIANT_CHECK(!WaterMeshes::meet_still(shore, [](double, double) { return std::optional<double>(0.4); }));
+    world::Water into = river_of("main", {0.9f, 0.8f, 0.7f, 0.0f});
+    for (usize i = 0; i < into.path.size(); ++i) into.path[i] = {20.0, 20.0 * static_cast<double>(i) - 20.0, 6.0f, into.path[i].level};
+    GIANT_CHECK(!WaterMeshes::meet_still(std::vector{shore[0], into, sea}, deep));
+    // A river a little under a lake all the way stands at its level, not gone; far under one that does not cover it, left.
+    const auto held = WaterMeshes::meet_still(std::vector{river_of("r", {-0.3f, -0.4f, -0.5f}), lake_at(15, 60, 0.0f)});
+    GIANT_CHECK(held && (*held)[0].path.size() == 3 && (*held)[0].path.front().level == 0.0f);
+    GIANT_CHECK(!WaterMeshes::meet_still(std::vector{river_of("r", {-3, -4, -5}), lake_at(15, 60, 0.0f)}));
+    // A sheer fall into the sea keeps its lip.
+    world::Water sheer = river_of("r", {21, 20, -2});
+    sheer.path[2].x = 10.04;
+    const auto fell = WaterMeshes::meet_still(std::vector{sheer, sea});
+    GIANT_CHECK(fell && (*fell)[0].path.size() == 3 && (*fell)[0].path[1].level == 20.0f && (*fell)[0].path[2].level == 0.0f);
+    // Rivers all under the sea draw nothing, yet looks still count as the scene's bodies do (the live water's: WaterWake).
+    world::Water murky = lake_at(100, 200, 4.0f);
+    murky.turbidity = 0.7f;
+    WaterMeshes with;
+    with.update(std::vector{river_of("sunk", {-1, -2, -3}), murky, sea}, deep);
+    GIANT_CHECK(with.looks().size() == 3 && with.met()[0].path.empty() && with.vertices().size() == 4);
+    GIANT_CHECK(std::ranges::all_of(with.vertices(), [](const render::WaterVertex& v) { return (v.look & 0xffu) == 1u; }));
+    // No fall under the sea: a cliff that goes on down under it is a fall as far as its level.
+    const auto falls = WaterMeshes::meet_still(std::vector{river_of("r", {12, 11.9f, -8, -8.1f}), sea});
+    GIANT_CHECK(falls && WaterMeshes::fall_sheets(*falls, (*falls)[0]).size() == 1);
+    GIANT_CHECK(WaterMeshes::fall_sheets(*falls, (*falls)[0]).front().rows.back().y > -0.5);
 }
 
 GIANT_TEST("water meshes: a step's lip bows down the river unevenly, no row past the next, over any steps") {

@@ -176,7 +176,7 @@ class Valley:
             end = r["path"][-1]
             if lake and abs(end["level"] - lake["level"]) < 0.3:
                 into_lake = r
-            if end["level"] < SEA_LEVEL + 0.01 and r["path"][0]["level"] > SEA_LEVEL:
+            if end["level"] <= SEA_LEVEL and r["path"][0]["level"] > SEA_LEVEL:
                 # (As far as it is drawn: down to the sea's level.)
                 k = next(i for i, q in enumerate(r["path"]) if q["level"] <= SEA_LEVEL)
                 a, b = r["path"][k - 1], r["path"][k]
@@ -340,7 +340,9 @@ class Show:
     def crates_now(self):
         x, z, p = self.ahead(0.0)
         water = Valley(self.tool)
-        river = min(water.rivers(), key=lambda r: min(math.hypot(q["x"] - x, q["z"] - z) for q in r["path"]))
+        into_sea = water.mouths()[1]  # (as far as the sea: no crates under it)
+        rivers = [into_sea if into_sea and r["name"] == into_sea["name"] else r for r in water.rivers()]
+        river = min(rivers, key=lambda r: min(math.hypot(q["x"] - x, q["z"] - z) for q in r["path"]))
         k = min(range(len(river["path"])), key=lambda i: math.hypot(river["path"][i]["x"] - x, river["path"][i]["z"] - z))
         k = max(k - 6, 0)
         q, (dx, dz) = river["path"][k], self.direction(river, k)

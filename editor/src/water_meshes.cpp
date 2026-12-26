@@ -148,57 +148,108 @@ double WaterMeshes::fall_lip_speed(double flow) {
     return std::clamp(k_fall_lip * f, k_fall_lip_least, k_fall_lip_most);
 }
 
-std::optional<std::vector<world::Water>> WaterMeshes::meet_still(std::span<const world::Water> water) {
+std::optional<std::vector<world::Water>> WaterMeshes::meet_still(std::span<const world::Water> water, const Ground& ground) {
     std::optional<std::vector<world::Water>> out;
+    // (Each body's bounds once, when first asked for: a shore may have thousands of points.)
+    struct Bounds {
+        double x0 = 0.0, z0 = 0.0, x1 = 0.0, z1 = 0.0;
+        bool made = false, any = false;
+    };
+    std::vector<Bounds> bounds(water.size());
+    const auto may_hold = [&](usize k, const world::RiverPoint& p) {
+        Bounds& b = bounds[k];
+        if (!b.made) {
+            b.made = true;
+            b.any = world::water_bounds(water[k], b.x0, b.z0, b.x1, b.z1);
+        }
+        return b.any && p.x >= b.x0 && p.x <= b.x1 && p.z >= b.z0 && p.z <= b.z1;
+    };
+    const auto in_lake = [&](usize k, const world::RiverPoint& p) {
+        double nearness = 0.0;
+        return may_hold(k, p) && world::water_part_at(water[k], 0, p.x, p.z, nearness).has_value();
+    };
+    // (A tributary ends in its river, not in the sea a little under it.)
+    const auto in_river = [&](usize own, const world::RiverPoint& p) {
+        for (usize k = 0; k < water.size(); ++k) {
+            const world::Water& r = water[k];
+            if (k == own || r.kind != world::WaterKind::river || !r.visible || !may_hold(k, p)) continue;
+            for (usize q = 0; q + 1 < r.path.size(); ++q) {
+                double nearness = 0.0;
+                const std::optional<world::WaterHere> here = world::water_part_at(r, q, p.x, p.z, nearness);
+                if (here && std::fabs(here->level - p.level) <= k_meet_over) return true;
+            }
+        }
+        return false;
+    };
     for (usize i = 0; i < water.size(); ++i) {
         const world::Water& w = water[i];
         if (w.kind != world::WaterKind::river || !w.visible || w.path.size() < 2) continue;
         const world::RiverPoint& end = w.path.back();
-        if (!std::isfinite(end.level) || still_at(water, end, true) != nullptr) continue;
-        // The highest still water over its end, else the highest lake (or the sea) just under it.
+        // The highest still water at its end (one it is at already: nothing to do).
         const world::Water* meets = nullptr;
-        for (const world::Water& l : water) {
-            if (l.kind == world::WaterKind::river || !l.visible || !std::isfinite(l.level)) continue;
-            const bool sea = l.kind == world::WaterKind::sea;
-            if (end.level - l.level > k_meet_over) continue;
-            if (meets != nullptr && !(l.level > meets->level)) continue;
-            if (!sea) {
-                double x0, z0, x1, z1, nearness = 0.0;
-                if (!world::water_bounds(l, x0, z0, x1, z1) || end.x < x0 || end.x > x1 || end.z < z0 || end.z > z1) continue;
-                if (!world::water_part_at(l, 0, end.x, end.z, nearness)) continue;
-            }
+        usize meets_at = 0;
+        bool at_one = false;
+        for (usize k = 0; k < water.size() && !at_one; ++k) {
+            const world::Water& l = water[k];
+            if (l.kind == world::WaterKind::river || !l.visible || !(end.level - l.level <= k_meet_over)) continue;
+            const bool at_it = std::fabs(l.level - end.level) <= k_still_level;
+            if (!at_it && meets != nullptr && !(l.level > meets->level)) continue;
+            if (l.kind != world::WaterKind::sea && !in_lake(k, end)) continue;
+            at_one = at_it;
             meets = &l;
+            meets_at = k;
         }
-        if (meets == nullptr) continue;
-        if (!out) out.emplace(water.begin(), water.end());
-        world::Water& river = (*out)[i];
-        std::vector<world::RiverPoint>& path = river.path;
+        if (meets == nullptr || at_one) continue;
         const float level = meets->level;
+        const bool sea = meets->kind == world::WaterKind::sea;
+        std::vector<world::RiverPoint> path = w.path;
+        const auto between = [](const world::RiverPoint& a, const world::RiverPoint& b, double t) {
+            const float f = static_cast<float>(t);
+            return world::RiverPoint{a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t, a.width + (b.width - a.width) * f, a.level + (b.level - a.level) * f};
+        };
         if (end.level > level) {
+            if (sea) {
+                const std::optional<double> bed = ground ? ground(end.x, end.z) : std::nullopt;
+                if (!bed || !(*bed < static_cast<double>(level))) continue;
+            }
+            if (in_river(i, end)) continue;
+            const world::RiverPoint a = path[path.size() - 2];
+            const double run = std::hypot(end.x - a.x, end.z - a.z), down = k_meet_widths * std::max(static_cast<double>(end.width), 1.0);
+            if (run > 1.5 * down && path.size() < world::k_max_water_points) path.insert(path.end() - 1, between(a, end, 1.0 - down / run));
             path.back().level = level;
-            continue;
-        }
-        // (Its first point under the water with none over it after that.)
-        usize under = path.size();
-        while (under > 0 && path[under - 1].level < level) --under;
-        if (under == 0) {
-            river.visible = false;
-            continue;
-        }
-        const world::RiverPoint a = path[under - 1], b = path[under];
-        const double t = std::clamp((static_cast<double>(a.level) - level) / std::max(static_cast<double>(a.level) - b.level, 1e-9), 0.0, 1.0);
-        const world::RiverPoint at{a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t, a.width + (b.width - a.width) * static_cast<float>(t), level};
-        // (No scrap of a stretch where it comes down to the level at one of its own points: that is the place.)
-        const bool own = t * std::hypot(b.x - a.x, b.z - a.z) < 0.05;
-        if (own) path[under - 1].level = level;
-        if (meets->kind == world::WaterKind::sea) {
-            path.resize(under);
-            if (!own) path.push_back(at);
-            if (path.size() < 2) river.visible = false;
         } else {
-            for (usize q = under; q < path.size(); ++q) path[q].level = level;
-            if (!own && path.size() < world::k_max_water_points) path.insert(path.begin() + static_cast<std::ptrdiff_t>(under), at);
+            // (Its first point under the water with none over it after that.)
+            usize under = path.size();
+            while (under > 0 && path[under - 1].level < level) --under;
+            if (under == 0) {
+                if (sea || in_lake(meets_at, path.front())) {
+                    path.clear();
+                } else if (level - path.front().level <= k_meet_over) {
+                    for (world::RiverPoint& p : path) p.level = level;
+                } else {
+                    continue;
+                }
+            } else {
+                const world::RiverPoint a = path[under - 1], b = path[under];
+                const double t = std::clamp((static_cast<double>(a.level) - level) / std::max(static_cast<double>(a.level) - b.level, 1e-9), 0.0, 1.0);
+                world::RiverPoint at = between(a, b, t);
+                at.level = level;
+                // (No scrap of a stretch where it comes down to the level at one of its own points: that is the place.
+                // By height too: a sheer fall's lip stands right over its foot.)
+                const bool own = t * std::hypot(b.x - a.x, b.z - a.z) < 0.05 && a.level - level < 0.02f;
+                if (own) path[under - 1].level = level;
+                if (sea) {
+                    path.resize(under);
+                    if (!own) path.push_back(at);
+                    if (path.size() < 2) path.clear();
+                } else {
+                    for (usize q = under; q < path.size(); ++q) path[q].level = level;
+                    if (!own && path.size() < world::k_max_water_points) path.insert(path.begin() + static_cast<std::ptrdiff_t>(under), at);
+                }
+            }
         }
+        if (!out) out.emplace(water.begin(), water.end());
+        (*out)[i].path = std::move(path);
     }
     return out;
 }
@@ -755,12 +806,12 @@ std::vector<u32> clip_ears(std::span<const world::WaterPoint> given, bool& whole
     return out;
 }
 
-void WaterMeshes::update(std::span<const world::Water> water) {
+void WaterMeshes::update(std::span<const world::Water> water, const Ground& ground) {
     if (!m_built || !std::ranges::equal(water, m_seen)) {
         m_seen.assign(water.begin(), water.end());
         m_built = true;
-        const std::optional<std::vector<world::Water>> met = meet_still(water);
-        if (met) water = *met;
+        m_met = meet_still(water, ground);
+        if (m_met) water = *m_met;
         std::vector<Body> bodies;
         bodies.reserve(water.size());
         std::vector<u8> taken(m_bodies.size(), 0);

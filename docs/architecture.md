@@ -7451,8 +7451,10 @@ sea's level within as much; whatever levels it was given,
 `WaterMeshes::meet_still` first brings a river's last end to the still
 water it lies in, in what is drawn and never in the scene: trimmed where it
 comes down to a sea's level, at a lake's level from there on, brought down
-at its last point from up to 1 m over, hidden where
-all of it is under), the river's mouth (W4c,
+over its last two widths from up to 1 m over (over a sea only where the
+ground is under it, and never where it ends in another river), nothing drawn
+of one all under it; physics keeps the river's own levels, at most that metre
+off), the river's mouth (W4c,
 `WaterMeshes::river_plume`): from its last point that runs (below a fall
 into the water, the fall's foot: the fall is drawn as one) its current is
 carried out into the still water as a plume, fastest down its middle and
@@ -13031,7 +13033,7 @@ and load, settings), which also route the real mouse and keys to screens.
   another working folder.
 - **The water sandbox.** `tools/water_sandbox.py` builds the valley
   gate's recipe on its own floor (a 16 m fall, an 11 m fall, the basin's
-  lake, the river cut at the sea's level where it meets it, the land
+  lake, its river running on under the sea, which the engine trims, the land
   falling under a sea), six boulders in a gentle stretch, and a pond dug
   by `sculpt_terrain` (live water leaves the recipe's own water alone).
   Its keys are bound to `show_toast` only; the script sees each press in

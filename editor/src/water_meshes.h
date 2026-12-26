@@ -134,18 +134,24 @@ public:
     static constexpr double k_plume_piece = 0.125;
     static constexpr double k_plume_fine = 2.0; // metres: a plume's corners apart on a sea (it rides the swell)
 
+    using Ground = std::function<std::optional<double>(double x, double z)>;
     // The water as its rivers meet the still water at their last ends, whatever levels they were given and whichever
-    // was made first; the scene's own is not touched (take the sea away and the river runs on as it did). A river
-    // that runs on under the sea is trimmed where it comes down to its level (hidden: all of it is under); one that
-    // runs down under a lake it ends in stands at the lake's level from there on, and one that ends a little over
-    // the sea or a lake it lies in (k_meet_over) comes down to it at its last point. Without this
-    // only a river that ended at the very level had a mouth: any other met the water in a hard line.
-    // None: every river already does (nothing copied).
-    static std::optional<std::vector<world::Water>> meet_still(std::span<const world::Water> water);
-    static constexpr float k_meet_over = 1.0f; // metres over it
+    // was made first; the scene's own is not touched (take the sea away and the river runs on as it did). A river that
+    // runs on under the sea is trimmed where it comes down to its level (all of it under: its path emptied, nothing
+    // drawn, its look kept so that looks count as the scene's bodies do). One that runs down under a lake it ends in
+    // stands at the lake's level from there on; one all under it is emptied where the lake is over its start too, else
+    // raised if by no more than k_meet_over. One that ends at most that over a lake it lies in, or over the sea where
+    // `ground` is under the sea's level, comes down to it over its last k_meet_widths widths, unless it ends in another
+    // river. (Only a river that ended at the very level had a mouth: any other met the water in a hard line.)
+    // None: every river already does (nothing copied). Called when the water changes, not each frame.
+    static std::optional<std::vector<world::Water>> meet_still(std::span<const world::Water> water, const Ground& ground = {});
+    static constexpr float k_meet_over = 1.0f; // metres
+    static constexpr double k_meet_widths = 2.0;
 
     // Follows the scene's water (bodies that changed made again).
-    void update(std::span<const world::Water> water);
+    void update(std::span<const world::Water> water, const Ground& ground = {});
+    // The water as last drawn: the scene's, its rivers met with the still water they end in (meet_still).
+    std::span<const world::Water> met() const { return m_met ? std::span<const world::Water>(*m_met) : std::span<const world::Water>(m_seen); }
     // A rectangle (x0, z0, x1, z1) left out of the lakes' and rivers'
     // surfaces (the triangles crossing it cut at its sides), or none: where
     // the water that moves is drawn instead (WaterWake's window). Seas are
@@ -239,6 +245,7 @@ private:
                             const std::function<bool(double, double)>& inside = {});
     std::vector<Body> m_bodies; // as the scene has them
     std::vector<world::Water> m_seen;
+    std::optional<std::vector<world::Water>> m_met;
     bool m_built = false;
     std::optional<Cut> m_cut;
     u64 m_version = 0;
